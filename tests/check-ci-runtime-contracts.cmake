@@ -1238,9 +1238,9 @@ require_runtime_source("tests/test-torrents-requests.cpp"
   "TestFastCancellationAuthority ();")
 require_runtime_source("tests/CMakeLists.txt" "test-torrents-requests")
 require_runtime_source("tests/CMakeLists.txt" "test-ssu2-proxy-lifecycle")
-require_runtime_source("android/app/src/main/java/org/openi2pd/router/TorrentSafStorageService.java"
+require_runtime_source("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorageService.java"
   "TorrentSafTransfer.exact(offset, count,")
-require_runtime_source("android/app/src/main/java/org/openi2pd/router/TorrentSafStorageService.java"
+require_runtime_source("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorageService.java"
   "TorrentSafTransfer.exact(offset, bytes.length,")
 require_runtime_order("privsep/Worker.h"
   "void Disown ()" "worker_pid_t Pid () const"
@@ -1452,28 +1452,28 @@ require_runtime_order("libi2pd_client/TorrentsTunnel.cpp"
   "previous->second.swap (replacement);" "rollback.dismiss ();")
 require_runtime_source("libi2pd_client/TorrentsTunnel.cpp"
   "if (trackersRegistered) ReleaseTorrentTrackers (torrent->GetInfoHash ());")
-require_runtime_source("android/app/src/main/java/org/openi2pd/router/TorrentSafStorage.java"
+require_runtime_source("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorage.java"
   "session.remote::revokeTree);")
-require_runtime_source("android/app/src/main/java/org/openi2pd/router/TorrentSafStorage.java"
+require_runtime_source("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorage.java"
   "session.remote::closeFile);")
-require_runtime_order("android/app/src/main/java/org/openi2pd/router/TorrentSafStorage.java"
+require_runtime_order("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorage.java"
   "public static long open(long root," "public static byte[] read("
   "run(session -> fileId(session, id) != 0, false)" "close(id);" "return id;")
-require_runtime_order("android/app/src/main/java/org/openi2pd/router/TorrentSafAdmission.java"
+require_runtime_order("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafAdmission.java"
   "static long publish(" "\n}\n"
   "boolean committed = false;" "committed = publisher.test(capability);"
   "} finally {" "if (!committed)" "release.release(capability);")
 
-require_runtime_order("android/app/src/main/java/org/openi2pd/router/TorrentSafStorage.java"
+require_runtime_order("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorage.java"
   "private static long rootId(" "private static long fileId("
   "TorrentSafAdmission.acquire(" "session.remote.authorizeTree("
   "roots.get(id) != root" "root.remoteId = admitted;" "session.remote::revokeTree);")
-require_runtime_order("android/app/src/main/java/org/openi2pd/router/TorrentSafStorage.java"
+require_runtime_order("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorage.java"
   "private static long fileId(" "public static long open("
   "TorrentSafAdmission.acquire(" "session.remote.openFile("
   "files.get(id) != file" "file.remoteId = admitted;" "session.remote::closeFile);")
 
-require_runtime_source("android/app/src/main/java/org/openi2pd/router/TorrentSafAdmission.java"
+require_runtime_source("android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafAdmission.java"
   "return publish(operation.acquire(), publisher, release);")
 
 # Registration refusal must complete callers without losing either index.
@@ -1543,7 +1543,7 @@ require_runtime_source("tests/test-torrents-admission.cpp"
 # A guard in a different JNI entry cannot authorize these operands.
 foreach(reload IN ITEMS "sam-reload" "block-reload" "http-reload")
   require_runtime_region("android/app/src/main/cpp/i2pd_android.cpp"
-    "JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin ("
-    "JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel ("
+    "JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin ("
+    "JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startTunnel ("
     "verb.view () == \"${reload}\"")
 endforeach()

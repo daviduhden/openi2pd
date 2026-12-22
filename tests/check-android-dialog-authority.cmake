@@ -6,7 +6,7 @@
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")
 endif()
-set(java "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router")
+set(java "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router")
 file(READ "${java}/UiDialogEpoch.java" epoch)
 foreach(required IN ITEMS "MAX_DIALOGS = 8;" "Token current;"
     "token == current" "visible.size() >= MAX_DIALOGS" "current = null;"
@@ -105,8 +105,8 @@ foreach(mutation IN ITEMS ticket admission)
   endif()
 endforeach()
 foreach(test_path IN ITEMS
-    "android/app/src/test/java/org/openi2pd/router/UiConfirmationAuthorityTest.java"
-    "android/app/src/androidTest/java/org/openi2pd/router/MainActivityConfirmationTest.java")
+    "android/app/src/test/java/dev/uhden/i2pd/router/UiConfirmationAuthorityTest.java"
+    "android/app/src/androidTest/java/dev/uhden/i2pd/router/MainActivityConfirmationTest.java")
   if(NOT EXISTS "${PROJECT_ROOT}/${test_path}")
     message(FATAL_ERROR "Missing confirmation regression: ${test_path}")
   endif()

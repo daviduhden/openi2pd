@@ -18,7 +18,7 @@ Defines native Android application resources.
     android:fillViewport="true"
     tools:context=".StatisticsFragment">
 
-    <org.openi2pd.router.MaxWidthLinearLayout
+    <dev.uhden.i2pd.router.MaxWidthLinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
@@ -60,7 +60,7 @@ Defines native Android application resources.
                     android:minHeight="48dp"
                     android:text="@string/statistics_chart_window" />
 
-                <org.openi2pd.router.TrafficChartView
+                <dev.uhden.i2pd.router.TrafficChartView
                     android:id="@+id/traffic_chart"
                     android:layout_width="match_parent"
                     android:layout_height="@dimen/chart_height"
@@ -433,5 +433,5 @@ Defines native Android application resources.
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-    </org.openi2pd.router.MaxWidthLinearLayout>
+    </dev.uhden.i2pd.router.MaxWidthLinearLayout>
 </androidx.core.widget.NestedScrollView>

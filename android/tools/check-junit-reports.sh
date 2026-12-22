@@ -57,7 +57,7 @@ for report in "$dir"/TEST-*.xml; do
 		# The API 29 CI image must exercise the broker. Other devices
 		# may skip these tests when the native restriction is unavailable.
 		covered=$(xmllint --nonet --xpath 'boolean(//testsuite[
-          @name="org.openi2pd.router.TorrentSafBrokerContractTest"
+          @name="dev.uhden.i2pd.router.TorrentSafBrokerContractTest"
           and not(testcase/skipped)
           and testcase[@name="replacedControlCannotRetireTheBroker"]
           and testcase[@name="retireIsGenerationFencedAndRebindYieldsANewGeneration"]
@@ -68,7 +68,7 @@ for report in "$dir"/TEST-*.xml; do
 	fi
 	if [ "$require_unit" = true ]; then
 		covered=$(xmllint --nonet --xpath 'boolean(
-          //testsuite[@name="org.openi2pd.router.RouterControlOpTest"
+          //testsuite[@name="dev.uhden.i2pd.router.RouterControlOpTest"
             and not(testcase/skipped)
             and testcase[@name="documentAndStorageOperandsAreClosed"]
             and testcase[@name="adminOperandsAreClosed"]
@@ -77,7 +77,7 @@ for report in "$dir"/TEST-*.xml; do
 			unit_op_executed=true
 		fi
 		covered=$(xmllint --nonet --xpath 'boolean(
-          //testsuite[@name="org.openi2pd.router.CommentPresentationTest"
+          //testsuite[@name="dev.uhden.i2pd.router.CommentPresentationTest"
             and not(testcase/skipped)
             and testcase[@name="newestAndOlderPagesExposeBothDirections"]
             and testcase[@name="staleEmptyPageCorrectsToLastRetainedPage"]
@@ -88,7 +88,7 @@ for report in "$dir"/TEST-*.xml; do
 	fi
 	if [ "$require_device" = true ]; then
 		covered=$(xmllint --nonet --xpath 'boolean(
-          //testsuite[@name="org.openi2pd.router.RouterComponentAuthorityTest"
+          //testsuite[@name="dev.uhden.i2pd.router.RouterComponentAuthorityTest"
             and not(testcase/skipped)
             and testcase[@name="exportedComponentsAreMinimalAndProcessScoped"]
             and testcase[@name="routerForegroundTypeMatchesTheApiFloor"]
@@ -97,7 +97,7 @@ for report in "$dir"/TEST-*.xml; do
 			device_manifest_executed=true
 		fi
 		covered=$(xmllint --nonet --xpath 'boolean(
-          //testsuite[@name="org.openi2pd.router.RouterControlClientDeviceTest"
+          //testsuite[@name="dev.uhden.i2pd.router.RouterControlClientDeviceTest"
             and not(testcase/skipped)
             and testcase[@name="binderFailureFailsPendingOnceAndFencesLaterRequests"]])' "$report")
 		if [ "$covered" = true ]; then

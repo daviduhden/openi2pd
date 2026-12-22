@@ -274,7 +274,7 @@ jobs:
         run: >-
           perl android/tools/check-android-jni-symbols.pl
           --generated-header
-          android/app/build/generated/openi2pd-jni/debug/org_openi2pd_router_I2PD_JNI.h
+          android/app/build/generated/openi2pd-jni/debug/dev_uhden_i2pd_router_I2PD_JNI.h
       - name: Generate and check Android Javadoc
         run: |
           cd android
@@ -301,7 +301,7 @@ jobs:
             fi
           done
           broker_fixture() {
-            printf '%s\n' '<testsuite name="org.openi2pd.router.TorrentSafBrokerContractTest" tests="3" errors="0" failures="0">' \
+            printf '%s\n' '<testsuite name="dev.uhden.i2pd.router.TorrentSafBrokerContractTest" tests="3" errors="0" failures="0">' \
               '<testcase name="replacedControlCannotRetireTheBroker"/>' \
               '<testcase name="retireIsGenerationFencedAndRebindYieldsANewGeneration"/>' \
               '<testcase name="reboundBrokerAnswersTheWholeTypedSurface">'"$1"'</testcase>' '</testsuite>' > "$report"
@@ -319,13 +319,13 @@ jobs:
           fi
           rm -f "$report"
           printf '%s\n' \
-            '<testsuite name="org.openi2pd.router.RouterControlOpTest" tests="3" errors="0" failures="0">' \
+            '<testsuite name="dev.uhden.i2pd.router.RouterControlOpTest" tests="3" errors="0" failures="0">' \
             '<testcase name="documentAndStorageOperandsAreClosed"/>' \
             '<testcase name="adminOperandsAreClosed"/>' \
             '<testcase name="reviewRevisionAndOperandBoundsStayCanonical"/>' \
             '</testsuite>' > "$fixture/TEST-unit-op.xml"
           printf '%s\n' \
-            '<testsuite name="org.openi2pd.router.CommentPresentationTest" tests="3" errors="0" failures="0">' \
+            '<testsuite name="dev.uhden.i2pd.router.CommentPresentationTest" tests="3" errors="0" failures="0">' \
             '<testcase name="newestAndOlderPagesExposeBothDirections"/>' \
             '<testcase name="staleEmptyPageCorrectsToLastRetainedPage"/>' \
             '<testcase name="displayedRangeIsClampedAndNeverExceedsTotal"/>' \
@@ -333,13 +333,13 @@ jobs:
           sh android/tools/check-junit-reports.sh "$fixture" --require-unit-tests
           rm -f "$fixture"/TEST-unit-*.xml
           printf '%s\n' \
-            '<testsuite name="org.openi2pd.router.RouterComponentAuthorityTest" tests="3" errors="0" failures="0">' \
+            '<testsuite name="dev.uhden.i2pd.router.RouterComponentAuthorityTest" tests="3" errors="0" failures="0">' \
             '<testcase name="exportedComponentsAreMinimalAndProcessScoped"/>' \
             '<testcase name="routerForegroundTypeMatchesTheApiFloor"/>' \
             '<testcase name="cleartextPlatformTrafficStaysDisabled"/>' \
             '</testsuite>' > "$fixture/TEST-device-manifest.xml"
           printf '%s\n' \
-            '<testsuite name="org.openi2pd.router.RouterControlClientDeviceTest" tests="1" errors="0" failures="0">' \
+            '<testsuite name="dev.uhden.i2pd.router.RouterControlClientDeviceTest" tests="1" errors="0" failures="0">' \
             '<testcase name="binderFailureFailsPendingOnceAndFencesLaterRequests"/>' \
             '</testsuite>' > "$fixture/TEST-device-client.xml"
           sh android/tools/check-junit-reports.sh "$fixture" --require-device-tests
@@ -373,8 +373,8 @@ jobs:
           expected_jni=$(mktemp)
           actual_jni=$(mktemp)
           trap 'rm -f "$native" "$dex_file" "$strings_out" "$expected_jni" "$actual_jni"' EXIT
-          grep -oE 'Java_org_openi2pd_router_I2PD_1JNI_[A-Za-z0-9_]+' \
-            ../android/app/src/main/cpp/org_openi2pd_router_I2PD_JNI.h |
+          grep -oE 'Java_dev_uhden_i2pd_router_I2PD_1JNI_[A-Za-z0-9_]+' \
+            ../android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h |
             sort -u > "$expected_jni"
           test -s "$expected_jni"
           for variant in debug release; do
@@ -407,7 +407,7 @@ jobs:
                 grep -Fq "$machine" <<<"$file_output"
                 if [[ "$library" == libi2pd.so ]]; then
                   nm -D --defined-only "$native" | awk '{ print $NF }' |
-                    grep '^Java_org_openi2pd_router_I2PD_1JNI_' |
+                    grep '^Java_dev_uhden_i2pd_router_I2PD_1JNI_' |
                     sort -u > "$actual_jni"
                   diff -u "$expected_jni" "$actual_jni"
                 fi

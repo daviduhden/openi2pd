@@ -56,10 +56,10 @@ was created.
 - `android/app/src/main/cpp/DaemonAndroid.cpp`, `i2pd_android.cpp` — checked
   native start result and failure cleanup, mutex-protected data-dir/language
   state and ordinary-UTF-8-to-UTF-16 JNI string conversion.
-- `android/app/src/main/java/org/openi2pd/router/RouterService.java`,
+- `android/app/src/main/java/dev/uhden/i2pd/router/RouterService.java`,
   `RouterRepository.java` — explicit start/stop/restart, timeout shutdown and
   lifecycle-safe binder ownership.
-- `android/app/src/androidTest/java/org/openi2pd/router/RouterServiceLifecycleTest.java`
+- `android/app/src/androidTest/java/dev/uhden/i2pd/router/RouterServiceLifecycleTest.java`
   — bind/unbind instrumentation smoke test; not run.
 - `android/app/src/main/assets/certificates` — corrected the dangling
   upstream symlink to the in-tree `contrib/certificates` directory.
@@ -722,8 +722,8 @@ validation was performed.
 | `android/app/src/main/res/values-<language>/` | Deleted all 16 language catalogs; `values/` remains the sole string catalog. |
 | `android/fastlane/metadata/android/` | Retained only `en-US`; removed localized store descriptions. |
 | `android/app/src/main/res/xml/locales_config.xml`, `AndroidManifest.xml`, `android/app/build.gradle` | Declared only `en` through `localeConfig` and `androidResources.localeFilters`. |
-| `android/app/src/main/java/org/openi2pd/router/{DaemonWrapper,I2PD_JNI,UiFormat,LogAdapter,LogsFragment}.java`, `android/app/src/main/cpp/{DaemonAndroid,i2pd_android}.*`, generated JNI header | Removed dead app-locale/native `SetLanguage` plumbing; pinned formatting/case-folding to English/root locale. |
-| `android/app/src/androidTest/java/org/openi2pd/router/EnglishOnlyResourceTest.java`, `android/tools/check-english-only.pl`, `.github/workflows/build.yml` | Prepared a device test and compile-free CI guard for English-only resources/locales. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/{DaemonWrapper,I2PD_JNI,UiFormat,LogAdapter,LogsFragment}.java`, `android/app/src/main/cpp/{DaemonAndroid,i2pd_android}.*`, generated JNI header | Removed dead app-locale/native `SetLanguage` plumbing; pinned formatting/case-folding to English/root locale. |
+| `android/app/src/androidTest/java/dev/uhden/i2pd/router/EnglishOnlyResourceTest.java`, `android/tools/check-english-only.pl`, `.github/workflows/build.yml` | Prepared a device test and compile-free CI guard for English-only resources/locales. |
 | `android/README.md`, `docs/android-modernization.md`, `docs/REBRANDING.md`, `TODO.md`, `ROADMAP.md`, `PROGRESS.md` | Documented the policy and pending manual CI/device validation. |
 
 ## OpenBSD native privilege separation (2026-10-19)
@@ -826,7 +826,7 @@ validation was performed.
 |---|---|
 | `android/app/build.gradle` | Pinned Build Tools 36.0.0 and NDK r30 LTS `30.0.16248370`; documented current stable AndroidX/Material pins; Java 25 source/target and exact JDK 25 toolchain remain unchanged. |
 | `android/tools/java25-probe/check-config.sh` | Checks Build Tools/NDK pins, rejects `java.util.Timer`, and requires the service-owned graceful deadline and explicit `stopping` state. |
-| `android/app/src/main/java/org/openi2pd/router/DaemonWrapper.java` | Removed the `java.util.Timer`; added `State.stopping`, deadline ownership and stop-before-native state publication. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/DaemonWrapper.java` | Removed the `java.util.Timer`; added `State.stopping`, deadline ownership and stop-before-native state publication. |
 | `android/tools/check-english-only.pl` | Ignores documentation comments when scanning for runtime locale overrides, so explanatory `Locale.setDefault` text does not fail the policy. |
 | `RouterService.java` | Added the main-handler graceful deadline, worker-enqueued stop, cancellation on stop/restart/timeout/destroy, and restart-intent persistence. |
 | `UiFormat.java`, `UiFormatTest.java` | Added `stopping` presentation mapping and explicit stopping subtitle handling. |
@@ -839,13 +839,13 @@ validation was performed.
 
 | Path | Change |
 |---|---|
-| `android/app/src/main/java/org/openi2pd/router/MainActivity.java` | Tinted the toolbar mark for light/dark themes, added the service-disconnected banner/Retry action, compared toolbar subtitles before setting them, and moved graceful-stop enablement to `UiFormat.canGraceful`. |
-| `android/app/src/main/java/org/openi2pd/router/UiFormat.java`, `RouterSnapshot.java` | Added lifecycle-based control capabilities, live-status detection, unknown/status-failure copy, state colour roles and `setTextIfChanged`; a started router with a failed snapshot remains stoppable. |
-| `android/app/src/main/java/org/openi2pd/router/DashboardFragment.java`, `NetworkFragment.java`, `TunnelsFragment.java`, `StatisticsFragment.java` | Guarded zero counters when no native status exists, used 15-second rates, restored the chart cursor, added the graceful progress bar and avoided redundant text updates. |
-| `android/app/src/main/java/org/openi2pd/router/LogsFragment.java` | Fixed the `logs_empty` `LinearLayout`/`TextView` crash, added a live empty-state text id, search debounce, result summary and screen-reader hiding of the empty list. |
-| `android/app/src/main/java/org/openi2pd/router/TrafficChartView.java`, `MaxWidthLinearLayout.java` | Added a dashed upload series and a capped, centred content width for tablets/unfolded devices. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/MainActivity.java` | Tinted the toolbar mark for light/dark themes, added the service-disconnected banner/Retry action, compared toolbar subtitles before setting them, and moved graceful-stop enablement to `UiFormat.canGraceful`. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/UiFormat.java`, `RouterSnapshot.java` | Added lifecycle-based control capabilities, live-status detection, unknown/status-failure copy, state colour roles and `setTextIfChanged`; a started router with a failed snapshot remains stoppable. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/DashboardFragment.java`, `NetworkFragment.java`, `TunnelsFragment.java`, `StatisticsFragment.java` | Guarded zero counters when no native status exists, used 15-second rates, restored the chart cursor, added the graceful progress bar and avoided redundant text updates. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/LogsFragment.java` | Fixed the `logs_empty` `LinearLayout`/`TextView` crash, added a live empty-state text id, search debounce, result summary and screen-reader hiding of the empty list. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/TrafficChartView.java`, `MaxWidthLinearLayout.java` | Added a dashed upload series and a capped, centred content width for tablets/unfolded devices. |
 | Android layouts/strings/dimens | Added the global service banner, navigation dividers, quick-action/live-metric headings, Connections label, explicit disabled initial controls, vertical rhythm, graceful progress and accessibility live regions. |
-| `android/app/src/test/java/org/openi2pd/router/UiFormatTest.java`, `android/app/src/androidTest/java/org/openi2pd/router/MainActivityNavigationTest.java` | Added live-metric/unknown-status/error-stop coverage and a device regression check for the Logs empty state. |
+| `android/app/src/test/java/dev/uhden/i2pd/router/UiFormatTest.java`, `android/app/src/androidTest/java/dev/uhden/i2pd/router/MainActivityNavigationTest.java` | Added live-metric/unknown-status/error-stop coverage and a device regression check for the Logs empty state. |
 | `docs/android-modernization.md`, `TODO.md` | Documented the second UI pass and its pending dynamic validation; no build, Lint, APK, ART or device result is claimed. |
 
 ## Upstream documentation integration and coherence pass (2026-10-19)
@@ -875,7 +875,7 @@ validation was performed.
 | `android/app/src/main/assets/i2pd.conf` | Set `upnp.enabled = true` and `upnp.name = openi2pd` by default. |
 | `android/app/src/main/res/xml/preferences_root.xml`, `SettingsFragment.java`, `strings.xml` | Restored the UPnP enable/forward-name controls with default-on state and explanatory summaries. |
 | `android/app/src/main/AndroidManifest.xml`, `MainActivity.java` | Declared the Android 17 local-network permission and Wi-Fi multicast permission; request the local-network runtime permission with the notification prompt. |
-| `android/app/src/main/java/org/openi2pd/router/RouterService.java` | Holds a Wi-Fi `MulticastLock` while the router is running (when UPnP is enabled) and releases it on stop/failure/destroy. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/RouterService.java` | Holds a Wi-Fi `MulticastLock` while the router is running (when UPnP is enabled) and releases it on stop/failure/destroy. |
 | `docs/android-modernization.md`, `docs/user-guide/configuration.md`, `docs/build-system.md`, `docs/dependencies.md`, `docs/devs/building/android.md`, `TODO.md`, `PROGRESS.md` | Documented the default, permission model, JNI dependency and pending dynamic validation. |
 
 ## CTest subsystem and manual-CI integration pass (2026-10-19)
@@ -1328,7 +1328,7 @@ was performed; no commit or push.
 
 | Paths | Change |
 |---|---|
-| `android/app/src/main/java/org/openi2pd/router/TorrentSafStorageService.java`, `ITorrentSafStorage.aidl` | Progressive export growth with exact-size `finishExport`/abort; document-ID + size revalidation before every transfer; write-mode extension of shorter existing documents; exported/cancelled targets truncate to zero on normal failure. |
+| `android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorageService.java`, `ITorrentSafStorage.aidl` | Progressive export growth with exact-size `finishExport`/abort; document-ID + size revalidation before every transfer; write-mode extension of shorter existing documents; exported/cancelled targets truncate to zero on normal failure. |
 | `TorrentSafStorage.java`, `TorrentSafGrants.java`, `TorrentSafPolicy.java` | Reference-counted persisted tree grants; next-open root re-resolution; failed handles removed instead of leaking; framework-free range/export/identity policy. |
 | `android/app/src/main/cpp/i2pd_android.cpp` | `SafPayload` tracks logical handles, closes them on tree-generation change, and re-resolves the root on every open/remove; selected-tree changes no longer require a daemon restart for future opens. |
 | `libi2pd_client/TorrentsTunnel.cpp`, `Torrents.cpp` | SAF startup uses the shared one-piece-per-disk-job verification chain and reads the private resume bitfield; zero-length files emit no fragment/open. |

@@ -117,7 +117,7 @@ Defines native Android application resources.
             run intent; they never start a router that the operator
             stopped. -->
         <receiver
-            android:name="org.openi2pd.router.receivers.BootUpReceiver"
+            android:name="dev.uhden.i2pd.router.receivers.BootUpReceiver"
             android:process=":router"
             android:enabled="true"
             android:exported="false"

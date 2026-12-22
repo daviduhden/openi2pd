@@ -1,0 +1,934 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright and
+ * license details.
+ *
+ * openi2pd: AddressBookFragment.
+ *
+ * Native Material address-book list, add-or-replace dialogs and
+ * subscription source administration. The screen talks only through
+ * RouterViewModel's worker-backed JNI bridge; it never reads
+ * address-book files, key material or storage paths.
+ */
+
+package dev.uhden.i2pd.router;
+
+import android.os.Bundle;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.fragment.app.Fragment;
+import androidx.lifecycle.ViewModelProvider;
+import com.google.android.material.button.MaterialButton;
+import com.google.android.material.checkbox.MaterialCheckBox;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
+
+/**
+ * Bounded address-book administration; no files or native handles reach
+ * the UI.
+ *
+ * <p>Every read and mutation is a request to {@link RouterViewModel},
+ * which owns the worker hop into the daemon-owned administrative queue;
+ * this fragment never touches native code, address-book files, key
+ * material or storage paths, and the returned strings are treated as
+ * untrusted display text.</p>
+ *
+ * <p><b>Lifecycle and async results.</b> All work runs on the main
+ * thread except the bridge call itself. Each bridge callback captures
+ * {@link #generation}; {@code onDestroyView} increments it, so a late
+ * result is discarded instead of addressing a released row list. {@link
+ * #busy} makes each mutation single-flight: while one request is
+ * outstanding every other action returns early, so a double tap cannot
+ * enqueue two mutations for the same name.</p>
+ *
+ * <p>Dialogs capture view authority when opened, recheck admission when
+ * clicked and are dismissed when that view is destroyed. A dialog from
+ * an old view can never submit work through its recreated successor.</p>
+ *
+ * <p><b>Bounds.</b> The length filters mirror the native JNI limits
+ * published by {@link RuntimeAdminPolicy}, and at most 200 address rows
+ * and 200 blocked patterns are materialised as views; the lists are
+ * display views of daemon state, never an authority that is edited in
+ * place.</p>
+ */
+public final class AddressBookFragment extends Fragment {
+    /* Bounds enforced by the native JNI entry points. */
+    private static final int MAX_NAME = RuntimeAdminPolicy.MAX_ADDRESS_NAME;
+    private static final int MAX_DESTINATION = RuntimeAdminPolicy.MAX_DESTINATION;
+    private static final int MAX_SUBSCRIPTION_URL = RuntimeAdminPolicy.MAX_SUBSCRIPTION_URL;
+
+    private RouterViewModel model;
+    private LinearLayout rows;
+    private LinearLayout subscriptionRows;
+    private TextView status;
+    private boolean busy;
+    private final UiDialogEpoch dialogs = new UiDialogEpoch();
+    /*
+     * View generation. Bridge callbacks are asynchronous, so the ones
+     * that rebuild a row list capture the current value and discard
+     * their result once {@link #onDestroyView()} has incremented it; a
+     * late result must never address a released list or a detached
+     * view.
+     */
+    private int generation;
+    private int pickerOwner = -1;
+    private HostsTransfer.Review exportReview;
+    private final ActivityResultLauncher<String[]> openHosts = registerForActivityResult(
+            new ActivityResultContracts.OpenDocument(), uri -> documentSelected(uri, false));
+    private final ActivityResultLauncher<String> saveHosts = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("text/plain"), uri -> documentSelected(uri, true));
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
+            @Nullable Bundle state) {
+        dialogs.openView();
+        model = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
+        UiFactory.Column column = UiFactory.scrollingColumn(requireContext());
+        ScrollView scroll = column.scroll();
+        LinearLayout content = column.content();
+        status = new TextView(requireContext());
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(status);
+        button(content, R.string.address_book_refresh, ignored -> refresh());
+        button(content, R.string.book_search, ignored -> searchDialog());
+        button(content, R.string.address_book_add, ignored -> addDialog());
+        button(content, R.string.address_book_block, ignored -> blockDialog());
+        button(content, R.string.address_book_blocked_list, ignored -> blockedDialog());
+        button(content, R.string.book_review, ignored -> review(""));
+        button(content, R.string.hosts_import, ignored -> chooseDocument(null));
+        button(content, R.string.hosts_export, ignored -> filterExport());
+        rows = new LinearLayout(requireContext());
+        rows.setOrientation(LinearLayout.VERTICAL);
+        content.addView(rows);
+
+        TextView subscriptionTitle = new TextView(requireContext());
+        subscriptionTitle.setText(R.string.address_book_subscriptions);
+        content.addView(subscriptionTitle);
+        button(content, R.string.address_book_subscription_add, ignored -> addSubscriptionDialog());
+        subscriptionRows = new LinearLayout(requireContext());
+        subscriptionRows.setOrientation(LinearLayout.VERTICAL);
+        content.addView(subscriptionRows);
+        RouterViewModel.HostsPicker picker = model.hostsPicker();
+        if (picker != null) {
+            if (!picker.export() || (picker.ticket().matches("[0-9a-f]{32}")
+                                            && picker.bytes() > 0
+                                            && picker.bytes() <= HostsTransfer.MAX_EXPORT)) {
+                pickerOwner = generation;
+                exportReview = picker.export()
+                        ? new HostsTransfer.Review(
+                                picker.ticket(), picker.bytes(), 0, 0, 0, 0, 0)
+                        : null;
+                busy = true;
+                status.setText(R.string.address_book_loading);
+            } else {
+                model.clearHostsPicker();
+            }
+        }
+        return scroll;
+    }
+
+    private boolean changingConfigurations() {
+        return getActivity() != null && getActivity().isChangingConfigurations();
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        refresh();
+    }
+
+    @Override
+    public void onDestroyView() {
+        dialogs.retireView();
+        if (!changingConfigurations()) {
+            cancelHosts(exportReview);
+            exportReview = null;
+            pickerOwner = -1;
+            if (model != null) model.clearHostsPicker();
+        }
+        ++generation;
+        busy = false;
+        rows = null;
+        subscriptionRows = null;
+        status = null;
+        super.onDestroyView();
+    }
+
+    private void button(LinearLayout parent, int label, View.OnClickListener action) {
+        MaterialButton button = UiFactory.button(requireContext());
+        button.setText(label);
+        button.setOnClickListener(action);
+        parent.addView(button);
+    }
+
+    /*
+     * Reload address rows and subscription sources, then rebuild both
+     * lists.
+     *
+     * <p>Main thread. Single-flight through {@link #busy}; the two
+     * bridge callbacks are independent, so either list can render
+     * before the other. Both capture {@link #generation} and discard a
+     * result that arrives after the view was destroyed. Row text is the
+     * daemon's {@code name|destination| blinded} line and is used
+     * verbatim for display only; a row click opens a removal
+     * confirmation instead of mutating the book.</p>
+     */
+    private void refresh() {
+        if (busy || status == null)
+            return;
+        busy = true;
+        status.setText(R.string.address_book_loading);
+        int expected = generation;
+        model.readAddressBook(response -> {
+            if (expected != generation || status == null || !isAdded())
+                return;
+            busy = false;
+            rows.removeAllViews();
+            int count = 0;
+            for (String line : (response == null ? "" : response).split("\\n")) {
+                String[] fields = line.split("\\|", -1);
+                if (fields.length != 3 || fields[0].isEmpty() || fields[1].isEmpty())
+                    continue;
+                String name = fields[0];
+                String destination = fields[1];
+                boolean blinded = "1".equals(fields[2]);
+                MaterialButton row = UiFactory.button(requireContext());
+                if (blinded) {
+                    String qualifier = getString(R.string.address_book_blinded);
+                    row.setText(getString(
+                            R.string.address_book_entry_row_blinded, name, destination, qualifier));
+                    UiFactory.applyRowSemantics(row,
+                            getString(R.string.address_book_entry_accessibility_blinded, name,
+                                    destination, qualifier));
+                } else {
+                    row.setText(getString(R.string.address_book_entry_row, name, destination));
+                    UiFactory.applyRowSemantics(row,
+                            getString(
+                                    R.string.address_book_entry_accessibility, name, destination));
+                }
+                row.setOnClickListener(ignored -> removeDialog(name));
+                rows.addView(row);
+                if (!blinded) button(rows, R.string.book_choices, ignored -> review(name));
+                if (++count >= 200)
+                    break;
+            }
+            if (count == 0)
+                status.setText(R.string.address_book_empty);
+            else
+                status.setText("");
+        });
+        model.readSubscriptions(response -> {
+            if (expected != generation || subscriptionRows == null || status == null || !isAdded())
+                return;
+            subscriptionRows.removeAllViews();
+            java.util.List<String> urls = RuntimeAdminPolicy.parseSubscriptions(
+                    response == null ? "" : response);
+            for (String url : urls) {
+                MaterialButton row = UiFactory.button(requireContext());
+                row.setText(url);
+                row.setOnClickListener(ignored -> removeSubscription(url));
+                subscriptionRows.addView(row);
+            }
+            if (urls.isEmpty()) {
+                TextView empty = new TextView(requireContext());
+                empty.setText(R.string.address_book_subscriptions_empty);
+                subscriptionRows.addView(empty);
+            }
+        });
+    }
+
+    private void addDialog() {
+        var dialogToken = dialogs.token();
+        if (!maySubmitDialog(dialogToken))
+            return;
+        LinearLayout form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = getResources().getDimensionPixelSize(R.dimen.margin_medium);
+        form.setPadding(padding, padding, padding, 0);
+        TextInputLayout nameLayout = new TextInputLayout(requireContext());
+        nameLayout.setHint(getString(R.string.address_book_name));
+        TextInputEditText name = new TextInputEditText(requireContext());
+        name.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(MAX_NAME)});
+        nameLayout.addView(name);
+        form.addView(nameLayout);
+        TextInputLayout destinationLayout = new TextInputLayout(requireContext());
+        destinationLayout.setHint(getString(R.string.address_book_destination));
+        TextInputEditText destination = new TextInputEditText(requireContext());
+        destination.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(MAX_DESTINATION)});
+        destinationLayout.addView(destination);
+        form.addView(destinationLayout);
+        // The daemon never re-points an existing name for a plain add;
+        // the checkbox is the explicit overwrite request.
+        MaterialCheckBox replace = new MaterialCheckBox(requireContext());
+        replace.setText(R.string.address_book_replace_hint);
+        form.addView(replace);
+
+        showDialog(dialogToken,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.address_book_add)
+                        .setView(form)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
+                            if (maySubmitDialog(dialogToken))
+                                submitAdd(name.getText().toString(),
+                                        destination.getText().toString(), replace.isChecked());
+                        }));
+    }
+
+    /*
+     * Validate and submit one add-or-replace request.
+     *
+     * <p>The name and destination are trimmed and checked against the
+     * native bounds before any request is queued; an invalid pair is
+     * reported locally and never reaches the daemon. {@code replace} is
+     * a request to review an overwrite. A plain add never re-points an
+     * existing name, and an {@code Exists} outcome is answered with a
+     * separate confirmation rather than a silent second write. Outcome
+     * tokens are matched against {@link RuntimeAdminPolicy}; nothing is
+     * assumed about their text.</p>
+     */
+    private void submitAdd(String name, String destination, boolean replace) {
+        if (busy || status == null)
+            return;
+        String cleanName = name == null ? "" : name.trim();
+        String cleanDestination = destination == null ? "" : destination.trim();
+        if (!RuntimeAdminPolicy.isValidAddressName(cleanName)
+                || !RuntimeAdminPolicy.isValidDestination(cleanDestination)) {
+            status.setText(R.string.address_book_invalid);
+            return;
+        }
+        busy = true;
+        status.setText(R.string.address_book_saving);
+        int expected = generation;
+        model.addAddressChecked(cleanName, cleanDestination, false, outcome -> {
+            if (expected != generation || status == null || !isAdded())
+                return;
+            busy = false;
+            if (RuntimeAdminPolicy.isOk(outcome)) {
+                status.setText(R.string.address_book_added);
+                refresh();
+            } else if (RuntimeAdminPolicy.isExists(outcome)) {
+                // The daemon reports the existing name instead of
+                // silently overwriting it; offer the explicit
+                // replacement.
+                status.setText(R.string.address_book_exists);
+                if (replace) confirmReplace(cleanName, cleanDestination);
+            } else if ("invalid".equals(outcome)) {
+                status.setText(R.string.address_book_invalid);
+            } else {
+                status.setText(R.string.address_book_failed);
+            }
+        });
+    }
+
+    private void confirmReplace(String name, String destination) {
+        int owner = generation;
+        busy = true;
+        model.addressReview("ADDRESS-FIND a " + name + " 0 *", raw -> {
+            if (owner != generation || status == null || !isAdded()) return;
+            busy = false;
+            String[] lines = raw == null ? new String[0] : raw.split("\n");
+            if (lines.length < 3 || !lines[0].matches("revision=[1-9][0-9]{0,19}")
+                    || !lines[2].regionMatches(true, 0, "entry=" + name + "|", 0, 7 + name.length())) {
+                status.setText(R.string.address_book_failed);
+                return;
+            }
+            confirmRevision(name, destination, lines[0].substring(9), lines[2].substring(6));
+        });
+    }
+
+    private void confirmRevision(String name, String destination, String revision, String current) {
+        var dialogToken = dialogs.token();
+        if (!maySubmitDialog(dialogToken))
+            return;
+        showDialog(dialogToken,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setMessage(getString(R.string.address_book_replace_confirm, name) + "\n" + current)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.address_book_replace_hint, (dialog, which) -> {
+                            if (maySubmitDialog(dialogToken))
+                                submitDecision(dialogToken, "ADMIN ADDRESS-CAS " + revision + " " + name + " " + destination);
+                        }));
+    }
+
+    private void searchDialog() {
+        searchDialog(null);
+    }
+
+    private void searchDialog(String aliases) {
+        if (busy) return;
+        var token = dialogs.token();
+        var choices = aliases == null ? RuntimeAdminPolicy.BookSource.values()
+                : new RuntimeAdminPolicy.BookSource[]{RuntimeAdminPolicy.BookSource.PUBLIC,
+                        RuntimeAdminPolicy.BookSource.FEED, RuntimeAdminPolicy.BookSource.UNKNOWN};
+        String[] names = new String[choices.length];
+        for (int i = 0; i < names.length; ++i) {
+            names[i] = getString(switch (choices[i]) {
+                case PUBLIC -> R.string.book_public;
+                case FEED -> R.string.book_feed;
+                case UNKNOWN -> R.string.book_unknown;
+                case PRIVATE -> R.string.book_private;
+            });
+        }
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(aliases == null ? R.string.book_search : R.string.book_aliases)
+                .setItems(names, (dialog, index) -> {
+                    if (!maySubmitDialog(token)) return;
+                    if (aliases == null) searchPrefix(choices[index], names[index]);
+                    else {
+                        String query = choices[index].aliases(aliases);
+                        if (query != null) search(query, "0 *");
+                    }
+                }).setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void searchPrefix(RuntimeAdminPolicy.BookSource source, String title) {
+        var token = dialogs.token();
+        var box = new TextInputLayout(requireContext());
+        box.setHint(R.string.book_query);
+        var input = new com.google.android.material.textfield.TextInputEditText(box.getContext());
+        input.setSaveEnabled(false);
+        input.setSingleLine(true);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
+        box.addView(input);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(title).setView(box)
+                .setPositiveButton(R.string.book_search, (d, w) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String query = source.query(String.valueOf(input.getText()));
+                    if (query != null) search(query, "0 *");
+                    else status.setText(R.string.address_book_invalid);
+                }).setNegativeButton(R.string.action_cancel, null),
+                source == RuntimeAdminPolicy.BookSource.PRIVATE);
+    }
+
+    private void search(String query, String cursor) {
+        search(query, cursor, false);
+    }
+
+    private void search(String query, String cursor, boolean restarted) {
+        int owner = generation;
+        busy = true;
+        model.addressReview(query + " " + cursor, raw -> {
+            if (generation != owner || status == null || !isAdded()) return;
+            busy = false;
+            if (!restarted && RuntimeAdminPolicy.restartBook(cursor, raw)) {
+                search(query, "0 *", true);
+                return;
+            }
+            String[] lines = raw == null ? new String[0] : raw.split("\n");
+            if (lines.length < 2 || lines.length > 12 || !RuntimeAdminPolicy.bookRevision(cursor, lines[0])
+                    || !lines[1].matches("next=[A-Za-z0-9_.-]{0,255}")) {
+                status.setText(R.string.address_book_failed);
+                return;
+            }
+            var token = dialogs.token();
+            boolean personal = query.startsWith("ADDRESS-FIND p ");
+            var results = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(restarted ? R.string.book_restarted : R.string.book_search)
+                    .setNegativeButton(R.string.action_cancel, null);
+            if (lines.length == 2) results.setMessage(R.string.book_no_choices);
+            else {
+                String[] labels = new String[lines.length - 2];
+                String[] names = new String[labels.length];
+                for (int i = 0; i < labels.length; ++i) {
+                    if (!lines[i + 2].startsWith("entry=")) return;
+                    var fields = lines[i + 2].substring(6).split("\\|", -1);
+                    if (fields.length != 3 || !fields[0].matches("[A-Za-z0-9_.-]{1,255}")
+                            || !fields[1].matches("[A-Za-z2-7]{1,255}")
+                            || !fields[2].matches(personal ? "p|shadow" : "u|f")) {
+                        status.setText(R.string.address_book_failed);
+                        return;
+                    }
+                    names[i] = fields[0];
+                    int source = switch (fields[2]) {
+                        case "u" -> R.string.book_unknown;
+                        case "f" -> R.string.book_feed;
+                        case "shadow" -> R.string.book_shadow;
+                        default -> R.string.book_private;
+                    };
+                    labels[i] = fields[0] + " · " + getString(source) + "\n" + fields[1];
+                }
+                results.setItems(labels, (d, which) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String name = names[which];
+                    if (personal) privateBinding(lines[0].substring(9), "- " + name);
+                    else review(name);
+                });
+            }
+            if (lines[1].length() > 5)
+                results.setPositiveButton(R.string.book_more, (d, w) -> {
+                    if (maySubmitDialog(token)) search(query, lines[0].substring(9) + " " + lines[1].substring(5));
+                });
+            if (personal) results.setNeutralButton(R.string.address_book_save, (d, w) -> {
+                if (maySubmitDialog(token)) privateBinding(lines[0].substring(9), "+ ");
+            });
+            showDialog(token, results, personal);
+        });
+    }
+
+    private void privateBinding(String revision, String initial) {
+        var token = dialogs.token();
+        if (!maySubmitDialog(token)) return;
+        var box = new TextInputLayout(requireContext());
+        box.setHint(R.string.private_binding);
+        var field = new TextInputEditText(box.getContext());
+        field.setSingleLine(true);
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(686)});
+        field.setText(initial);
+        box.addView(field);
+        var shadow = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+        shadow.setText(R.string.private_shadow);
+        var form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.addView(box);
+        form.addView(shadow);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.private_binding).setView(form)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.address_book_save, (dialog, button) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String line = String.valueOf(field.getText());
+                    boolean add = line.matches("[+] [A-Za-z0-9_.-]{1,67} [A-Za-z0-9~=-]{516,616}");
+                    if (!add && !line.matches("- [A-Za-z0-9_.-]{1,67}")) {
+                        status.setText(R.string.address_book_invalid);
+                        return;
+                    }
+                    submitDecision(token, (add ? "ADMIN PRIVATE-BIND " : "ADMIN PRIVATE-REMOVE ")
+                            + revision + (shadow.isChecked() ? " shadow " : " strict ") + line.substring(2));
+                }), true);
+    }
+
+    private void addSubscriptionDialog() {
+        var dialogToken = dialogs.token();
+        if (!maySubmitDialog(dialogToken))
+            return;
+        TextInputLayout layout = new TextInputLayout(requireContext());
+        layout.setHint(R.string.address_book_subscription_hint);
+        TextInputEditText input = new TextInputEditText(requireContext());
+        input.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(MAX_SUBSCRIPTION_URL)});
+        layout.addView(input);
+        showDialog(dialogToken,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.address_book_subscription_add)
+                        .setView(layout)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
+                            if (!maySubmitDialog(dialogToken))
+                                return;
+                            String url = input.getText() == null
+                                    ? ""
+                                    : input.getText().toString().trim();
+                            submitSubscription(url, true);
+                        }));
+    }
+
+    private void submitSubscription(String url, boolean add) {
+        if (busy || status == null)
+            return;
+        if (!RuntimeAdminPolicy.isValidSubscriptionUrl(url)) {
+            status.setText(R.string.address_book_subscription_failed);
+            return;
+        }
+        busy = true;
+        int expected = generation;
+        model.subscriptionCommand(url, add, outcome -> {
+            if (expected != generation || status == null || !isAdded())
+                return;
+            busy = false;
+            if (RuntimeAdminPolicy.isOk(outcome)) {
+                status.setText(add ? R.string.address_book_subscription_added
+                                   : R.string.address_book_subscription_removed);
+                refresh();
+            } else {
+                status.setText(R.string.address_book_subscription_failed);
+            }
+        });
+    }
+
+    private void removeSubscription(String url) {
+        var dialogToken = dialogs.token();
+        if (!maySubmitDialog(dialogToken))
+            return;
+        showDialog(dialogToken,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setMessage(
+                                getString(R.string.address_book_subscription_remove) + "\n" + url)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(
+                                R.string.address_book_subscription_remove, (dialog, which) -> {
+                                    if (maySubmitDialog(dialogToken))
+                                        submitSubscription(url, false);
+                                }));
+    }
+
+    private void blockDialog() {
+        var dialogToken = dialogs.token();
+        if (!maySubmitDialog(dialogToken))
+            return;
+        TextInputLayout layout = new TextInputLayout(requireContext());
+        layout.setHint(R.string.address_book_block_hint);
+        TextInputEditText input = new TextInputEditText(requireContext());
+        input.setFilters(
+                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(255)});
+        layout.addView(input);
+        showDialog(dialogToken,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.address_book_block)
+                        .setView(layout)
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
+                            if (!maySubmitDialog(dialogToken))
+                                return;
+                            String pattern = input.getText() == null
+                                    ? ""
+                                    : input.getText().toString().trim();
+                            if (pattern.isEmpty() || busy || status == null)
+                                return;
+                            busy = true;
+                            int expected = generation;
+                            model.blockAddress(pattern, blocked -> {
+                                if (expected != generation || status == null || !isAdded())
+                                    return;
+                                busy = false;
+                                status.setText(blocked ? R.string.address_book_blocked
+                                                       : R.string.address_book_block_failed);
+                                if (blocked)
+                                    refresh();
+                            });
+                        }));
+    }
+
+    private void blockedDialog() {
+        var dialogToken = dialogs.token();
+        if (!maySubmitDialog(dialogToken))
+            return;
+        // The listing is asynchronous. Both its reply and its later
+        // click must remain authorized by the view that requested it.
+        final int expected = generation;
+        model.readBlockedAddresses(response -> {
+            if (expected != generation || status == null || !isAdded())
+                return;
+            java.util.ArrayList<String> patterns = new java.util.ArrayList<>();
+            for (String line : (response == null ? "" : response).split("\\n")) {
+                if (!line.isEmpty() && patterns.size() < 200)
+                    patterns.add(line);
+            }
+            if (patterns.isEmpty()) {
+                status.setText(R.string.address_book_blocked_empty);
+                return;
+            }
+            showDialog(dialogToken,
+                    new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.address_book_blocked_list)
+                            .setItems(patterns.toArray(new String[0]),
+                                    (dialog, which) -> {
+                                        String pattern = patterns.get(which);
+                                        if (!maySubmitDialog(dialogToken))
+                                            return;
+                                        busy = true;
+                                        int unblockGeneration = generation;
+                                        model.unblockAddress(pattern, unblocked -> {
+                                            if (unblockGeneration != generation || status == null
+                                                    || !isAdded())
+                                                return;
+                                            busy = false;
+                                            status.setText(unblocked
+                                                            ? R.string.address_book_unblocked
+                                                            : R.string.address_book_block_failed);
+                                            if (unblocked)
+                                                refresh();
+                                        });
+                                    })
+                            .setNegativeButton(R.string.action_cancel, null));
+        });
+    }
+
+    /** Hold only the current view's temporary document selection. */
+    private void chooseDocument(HostsTransfer.Review plan) {
+        if (busy || status == null || !isAdded() || pickerOwner != -1) return;
+        busy = true;
+        pickerOwner = generation;
+        exportReview = plan;
+        try {
+            model.saveHostsPicker(plan != null, plan == null ? "" : plan.ticket(),
+                    plan == null ? 0 : plan.bytes());
+            if (plan == null) openHosts.launch(new String[]{"text/plain", "application/octet-stream"});
+            else saveHosts.launch("hosts.txt");
+        } catch (RuntimeException unavailable) {
+            busy = false;
+            pickerOwner = -1;
+            exportReview = null;
+            model.clearHostsPicker();
+            cancelHosts(plan);
+            status.setText(R.string.hosts_failed);
+        }
+    }
+
+    private void documentSelected(android.net.Uri uri, boolean save) {
+        int owner = pickerOwner;
+        if (owner == -1) return;
+        pickerOwner = -1;
+        model.clearHostsPicker();
+        var plan = exportReview;
+        exportReview = null;
+        if (owner != generation || !isAdded() || status == null) {
+            cancelHosts(plan);
+            return;
+        }
+        busy = false;
+        if (uri == null || !"content".equals(uri.getScheme()) || save != (plan != null)) {
+            cancelHosts(plan);
+            if (status != null) status.setText("");
+            return;
+        }
+        if (!save) {
+            previewHosts("HOSTS-IMPORT " + uri, false);
+            return;
+        }
+        busy = true;
+        model.addressReview("HOSTS-SAVE " + plan.ticket() + " " + plan.bytes() + " " + uri, outcome -> {
+            if (generation != owner || !isAdded() || status == null) return;
+            busy = false;
+            status.setText("ok".equals(outcome) ? R.string.hosts_saved : R.string.hosts_failed);
+        });
+    }
+
+    private void cancelHosts(HostsTransfer.Review plan) {
+        if (plan != null && model != null)
+            model.addressReview("HOSTS-CANCEL " + plan.ticket(), ignored -> {});
+    }
+
+    private void filterExport() {
+        if (busy || status == null) return;
+        var token = dialogs.token();
+        var layout = new LinearLayout(requireContext());
+        layout.setOrientation(LinearLayout.VERTICAL);
+        var box = new TextInputLayout(requireContext());
+        box.setHint(R.string.hosts_scope);
+        var input = new TextInputEditText(box.getContext());
+        input.setSaveEnabled(false);
+        input.setText("a *");
+        box.addView(input);
+        layout.addView(box);
+        var alternatives = new MaterialCheckBox(requireContext());
+        alternatives.setText(R.string.hosts_alternatives);
+        layout.addView(alternatives);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.hosts_export).setView(layout)
+                .setPositiveButton(R.string.hosts_review, (d, w) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String query = String.valueOf(input.getText());
+                    if (query.matches("[afu] ([A-Za-z0-9_.-]{1,255}|[*])"))
+                        previewHosts("HOSTS-EXPORT " + query.charAt(0)
+                                + (alternatives.isChecked() ? " all " : " primary ") + query.substring(2), true);
+                    else status.setText(R.string.hosts_failed);
+                }).setNegativeButton(R.string.action_cancel, null), true);
+    }
+
+    private void previewHosts(String command, boolean save) {
+        int owner = generation;
+        busy = true;
+        model.addressReview(command, raw -> {
+            if (generation != owner || !isAdded() || status == null) return;
+            busy = false;
+            var plan = HostsTransfer.parse(raw);
+            if (plan == null) {
+                status.setText(R.string.hosts_failed);
+                return;
+            }
+            String summary = save ? getString(R.string.hosts_export_summary, plan.records(), plan.missing())
+                    : getString(R.string.hosts_import_summary, plan.records(), plan.duplicates(),
+                            plan.conflicts(), plan.blocked());
+            if (plan.records() == 0) {
+                status.setText(summary);
+                cancelHosts(plan);
+                return;
+            }
+            var token = dialogs.token();
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.hosts_review).setMessage(summary)
+                    .setPositiveButton(save ? R.string.hosts_export : R.string.hosts_import, (d, w) -> {
+                        if (!maySubmitDialog(token)) return;
+                        if (save) chooseDocument(plan);
+                        else submitDecision(token, "ADMIN HOSTS-APPLY " + plan.ticket());
+                    }).setNegativeButton(R.string.action_cancel, (d, w) -> cancelHosts(plan))
+                    .setOnCancelListener(d -> cancelHosts(plan)), true);
+        });
+    }
+
+    private void review(String name) {
+        if (busy || status == null || (!name.isEmpty() && !name.matches("[A-Za-z0-9_.-]{1,255}"))) return;
+        int expected = generation;
+        busy = true;
+        model.addressReview(name.isEmpty() ? "ADDRESS-PENDING" : "ADDRESS-CHOICES " + name, raw -> {
+            if (generation != expected || !isAdded() || status == null) return;
+            busy = false;
+            var items = RuntimeAdminPolicy.decisions(name, raw);
+            if (items.isEmpty()) {
+                status.setText(R.string.book_no_choices);
+                return;
+            }
+            String[] labels = new String[items.size()];
+            for (int i = 0; i < items.size(); ++i) labels[i] = items.get(i).description();
+            var token = dialogs.token();
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(name.isEmpty() ? R.string.book_review : R.string.book_choices)
+                    .setItems(labels, (dialog, index) -> {
+                        if (!maySubmitDialog(token)) return;
+                        var item = items.get(index);
+                        if (!item.label().isEmpty()) {
+                            bindingActions(token, name, item);
+                            return;
+                        }
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setMessage(item.description())
+                                .setPositiveButton(R.string.book_approve,
+                                        (d, w) -> submitDecision(token, item.accept()))
+                                .setNeutralButton(R.string.book_reject,
+                                        (d, w) -> submitDecision(token, item.decline()))
+                                .setNegativeButton(R.string.action_cancel, null));
+                    })
+                    .setNegativeButton(R.string.action_cancel, null));
+        });
+    }
+
+    private void bindingActions(UiDialogEpoch.Token token, String name, RuntimeAdminPolicy.AddressDecision item) {
+        String[] actions = item.accept().isEmpty()
+                ? new String[]{getString(R.string.book_aliases), getString(R.string.book_note)}
+                : new String[]{getString(R.string.book_aliases), getString(R.string.book_note),
+                        getString(R.string.book_promote), getString(R.string.book_drop)};
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(item.description())
+                .setItems(actions, (d, index) -> {
+                    if (!maySubmitDialog(token)) return;
+                    if (index == 0) searchDialog(item.label());
+                    else if (index == 1) editNote(token, name + " " + item.label());
+                    else if (!item.accept().isEmpty()) {
+                        String command = index == 2 ? item.accept() : item.decline();
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setMessage(item.description())
+                                .setPositiveButton(actions[index], (choice, w) -> submitDecision(token, command))
+                                .setNegativeButton(R.string.action_cancel, null));
+                    }
+                }).setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void editNote(UiDialogEpoch.Token token, String binding) {
+        int owner = generation;
+        busy = true;
+        model.addressReview("ADDRESS-NOTE " + binding, raw -> {
+            if (generation != owner || status == null || !isAdded()) return;
+            busy = false;
+            if (!maySubmitDialog(token)) return;
+            var note = RuntimeAdminPolicy.addressNote(raw);
+            if (note == null) {
+                status.setText(R.string.address_book_failed);
+                return;
+            }
+            var box = new TextInputLayout(requireContext());
+            box.setHint(R.string.book_note);
+            var input = new TextInputEditText(box.getContext());
+            input.setSaveEnabled(false);
+            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            // The dialog also sets FLAG_SECURE before show on API 29+.
+            if (android.os.Build.VERSION.SDK_INT >= 30)
+                input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+            input.setSingleLine(true);
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            input.setText(note.text());
+            box.addView(input);
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(binding).setMessage(R.string.book_note_hint).setView(box)
+                    .setPositiveButton(R.string.address_book_save, (d, w) -> {
+                        if (!maySubmitDialog(token)) return;
+                        var value = input.getText();
+                        String encoded = RuntimeAdminPolicy.noteToken(value == null ? null : value.toString());
+                        if (encoded == null) status.setText(R.string.address_book_invalid);
+                        else submitDecision(token, "ADMIN ADDRESS-NOTE " + note.revision() + " " + binding + " " + encoded);
+                    }).setNegativeButton(R.string.action_cancel, null), true);
+        });
+    }
+
+    private void submitDecision(UiDialogEpoch.Token token, String request) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        int expected = generation;
+        model.addressReview(request, result -> {
+            if (generation != expected || !isAdded() || status == null) return;
+            busy = false;
+            String reply = result == null ? "" : result;
+            if (reply.contains("\nresult=ok\n")) refresh();
+            else status.setText(reply.contains("\nresult=accepted\n")
+                    ? R.string.book_queued : R.string.address_book_failed);
+        });
+    }
+
+    private void removeDialog(String name) {
+        var dialogToken = dialogs.token();
+        if (!maySubmitDialog(dialogToken))
+            return;
+        showDialog(dialogToken,
+                new MaterialAlertDialogBuilder(requireContext())
+                        .setMessage(getString(R.string.address_book_remove_confirm, name))
+                        .setNegativeButton(R.string.action_cancel, null)
+                        .setPositiveButton(R.string.address_book_remove, (dialog, which) -> {
+                            if (!maySubmitDialog(dialogToken))
+                                return;
+                            busy = true;
+                            int expected = generation;
+                            model.removeAddress(name, removed -> {
+                                if (expected != generation || status == null || !isAdded())
+                                    return;
+                                busy = false;
+                                status.setText(removed ? R.string.address_book_removed
+                                                       : R.string.address_book_failed);
+                                if (removed)
+                                    refresh();
+                            });
+                        }));
+    }
+
+    private boolean maySubmitDialog(UiDialogEpoch.Token token) {
+        return dialogs.maySubmit(token, status != null && isAdded(), busy);
+    }
+
+    /* Show one dialog owned by the captured view, never its successor. */
+    private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder) {
+        showDialog(token, builder, false);
+    }
+
+    private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, boolean privateDetail) {
+        if (!maySubmitDialog(token))
+            return;
+        var dialog = builder.create();
+        if (privateDetail) {
+            var window = dialog.getWindow();
+            if (window == null) return;
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        }
+        var registration = dialogs.replace(token, dialog::dismiss);
+        if (registration == null)
+            return;
+        dialog.setOnDismissListener(ignored -> dialogs.dismissed(registration));
+        dialog.show();
+    }
+}

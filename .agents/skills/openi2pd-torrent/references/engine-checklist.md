@@ -19,7 +19,7 @@ Use with `SKILL.md`. This is a source map, not a parity or isolation claim.
 | State | `TorrentsState.*` | version 1, atomic no-follow replacement |
 | Storage | `TorrentPayloadStorage.h` (implementation in `Torrents.cpp`) | no-follow containment, storage-domain I/O |
 | Isolated storage | `TorrentStorageWorker.*`, `privsep/TorrentStorage.*` | numeric handles, bounded IPC, fail closed |
-| SAF | `android/app/src/main/java/org/openi2pd/router/TorrentSaf*`, AIDL, JNI | URI authority, exact documents/tree, generation fencing |
+| SAF | `android/app/src/main/java/dev/uhden/i2pd/router/TorrentSaf*`, AIDL, JNI | URI authority, exact documents/tree, generation fencing |
 | RPC | `TorrentsRPC.*` | optional, separate from TUI; no browser surface |
 
 ## Invariants

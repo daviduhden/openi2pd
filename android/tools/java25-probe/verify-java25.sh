@@ -23,7 +23,7 @@
 set -eu
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-source_file="$script_dir/src/org/openi2pd/java25probe/Java25Probe.java"
+source_file="$script_dir/src/dev/uhden/i2pd/java25probe/Java25Probe.java"
 keep_file="$script_dir/keep.pro"
 
 if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then
@@ -51,7 +51,7 @@ echo
 echo "== javac --release 25 =="
 "$javac_bin" --release 25 -d "$classes_dir" "$source_file"
 
-major=$("$javap_bin" -verbose "$classes_dir/org/openi2pd/java25probe/Java25Probe.class" |
+major=$("$javap_bin" -verbose "$classes_dir/dev/uhden/i2pd/java25probe/Java25Probe.class" |
 	awk '/major version/ { print $3; exit }')
 echo "Java25Probe.class major version: $major"
 if [ "$major" != "69" ]; then
@@ -61,7 +61,7 @@ fi
 
 echo
 echo "== run on the build JDK (not ART) =="
-"$java_bin" -cp "$classes_dir" org.openi2pd.java25probe.Java25Probe
+"$java_bin" -cp "$classes_dir" dev.uhden.i2pd.java25probe.Java25Probe
 
 if [ -n "${R8_JAR:-}" ] || [ -n "${ANDROID_JAR:-}" ]; then
 	if [ -z "${R8_JAR:-}" ] || [ -z "${ANDROID_JAR:-}" ]; then

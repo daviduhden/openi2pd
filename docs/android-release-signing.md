@@ -1,7 +1,7 @@
 # Android release signing
 
 The Android package is `dev.uhden.i2pd`. The Gradle module is `:i2pd`
-in `android/app`. Java and JNI retain `org.openi2pd.router`. Android
+in `android/app`. Java and JNI use `dev.uhden.i2pd.router`. Android
 installs this package alongside the old package IDs, with separate app
 data and permissions. Export any data needed from earlier installations.
 

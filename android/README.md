@@ -15,7 +15,7 @@ there is no Git submodule and no external i2pd checkout.
 
 The native router is compiled by the main CMake project through
 `app/src/main/cpp/CMakeLists.txt` and exposed to Java through
-`org.openi2pd.router.I2PD_JNI`. The former HTTP administrative console and its
+`dev.uhden.i2pd.router.I2PD_JNI`. The former HTTP administrative console and its
 WebView activity have been removed; the app shows the router status, service
 state and local control actions natively.
 
@@ -101,10 +101,15 @@ this environment; CI/device execution is required.
 
 ## Identity migration
 
-The application ID is `dev.uhden.i2pd`. Java and JNI retain the
-`org.openi2pd.router` namespace. Android installs this package separately
-from both `org.openi2pd.router` and the upstream `org.purplei2p.i2pd`. Back up/export data before switching; automatic
-migration from the old app-specific directory is not implemented yet.
+The application ID remains `dev.uhden.i2pd`. Java, AIDL and JNI use
+`dev.uhden.i2pd.router`. Rebuild the app and its native libraries together
+because the exported JNI symbols and Binder descriptors include the
+namespace. Existing router intent actions and extras keep their values.
+
+Android installs this application separately from older packages with IDs
+`org.openi2pd.router` and `org.purplei2p.i2pd`. Back up or export data before
+switching from those packages. Automatic migration from their app-specific
+directories is unavailable.
 
 ## Security
 

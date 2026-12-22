@@ -36,7 +36,7 @@ for the source/class-file/runtime distinction.
 - `android/app/build.gradle`, `android/build.gradle`,
   `android/gradle.properties`, wrapper properties and
   `android/tools/java25-probe/check-config.sh`.
-- `android/app/src/main/java/org/openi2pd/router/` — `RouterCommand`,
+- `android/app/src/main/java/dev/uhden/i2pd/router/` — `RouterCommand`,
   `RouterService`,
   `RouterRepository`, `RouterViewModel`, `DaemonWrapper`, `I2PD_JNI`,
   `RouterConfigStore`, `TorrentControl`, `TorrentSaf*`, fragments/activities.
@@ -127,6 +127,9 @@ run Gradle, install an APK or run a device test.
   artifact path, not an extra ABI filter alone.
 
 ## Known issues and decisions
+- Check the dev/uhden/i2pd root in every source set and the Java 25
+  probe. Match the router suffix in JNI, Binder, XML, shrinker rules,
+  reports and test fixture producers. Keep existing Intent tokens.
 
 - Resolve rating labels once per dialog before calling setText. A
   conditional that mixes a resource ID with a String cannot select

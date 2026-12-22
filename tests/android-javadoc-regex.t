@@ -53,7 +53,7 @@ sub check_source {
 }
 
 my $source = <<'JAVA';
-package org.openi2pd.router;
+package dev.uhden.i2pd.router;
 class Probe {
     /**
      * Keep {@code command <tunnel> # literal spaces} as code.
@@ -122,7 +122,7 @@ is( $code, 0, 'legal headers and plain ordinary comments are accepted' );
 
 my $private = <<'JAVA';
 /* File description uses {@code value} without becoming API docs. */
-package org.openi2pd.router;
+package dev.uhden.i2pd.router;
 class Probe {
     /* Private implementation refers to {@link Probe}. */
     private static void consume(String value) {}

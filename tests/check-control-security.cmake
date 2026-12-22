@@ -1335,8 +1335,8 @@ endif()
 # SAF destructors that never attach a thread or push a local frame.
 file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/DaemonAndroid.h" android_daemon_header)
 file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/DaemonAndroid.cpp" android_daemon_source)
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/DaemonWrapper.java" android_daemon_wrapper)
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/I2PD_JNI.java" android_jni_java)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/DaemonWrapper.java" android_daemon_wrapper)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/I2PD_JNI.java" android_jni_java)
 
 foreach(required IN ITEMS
     "enum class ProcessRole : int"
@@ -1366,19 +1366,19 @@ endforeach()
 # claim the broker role before installing anything. A conflict never
 # starts a router.
 string(REGEX MATCH
-  "Java_org_openi2pd_router_I2PD_1JNI_startDaemon[^}]*HasProcessRole \\(i2p::android::ProcessRole::Router\\)[^}]*i2p::android::start \\(\\)"
+  "Java_dev_uhden_i2pd_router_I2PD_1JNI_startDaemon[^}]*HasProcessRole \\(i2p::android::ProcessRole::Router\\)[^}]*i2p::android::start \\(\\)"
   android_start_role "${android_jni}")
 if(android_start_role STREQUAL "")
   message(FATAL_ERROR "startDaemon does not require the router process role before starting")
 endif()
 string(REGEX MATCH
-  "Java_org_openi2pd_router_I2PD_1JNI_installSafStorageBridge[^}]*HasProcessRole \\(i2p::android::ProcessRole::Router\\)"
+  "Java_dev_uhden_i2pd_router_I2PD_1JNI_installSafStorageBridge[^}]*HasProcessRole \\(i2p::android::ProcessRole::Router\\)"
   android_bridge_role "${android_jni}")
 if(android_bridge_role STREQUAL "")
   message(FATAL_ERROR "SAF bridge installation does not require the router process role")
 endif()
 string(REGEX MATCH
-  "Java_org_openi2pd_router_I2PD_1JNI_restrictSafStorageProcess[^}]*ClaimProcessRole \\(i2p::android::ProcessRole::StorageBroker\\)"
+  "Java_dev_uhden_i2pd_router_I2PD_1JNI_restrictSafStorageProcess[^}]*ClaimProcessRole \\(i2p::android::ProcessRole::StorageBroker\\)"
   android_broker_role "${android_jni}")
 if(android_broker_role STREQUAL "")
   message(FATAL_ERROR "restrictSafStorageProcess does not claim the storage-broker role")
@@ -1413,7 +1413,7 @@ endif()
 
 # requestStop sets one atomic and must never wait for the native-call
 # guard.
-string(REGEX MATCH "Java_org_openi2pd_router_I2PD_1JNI_requestStopNative[^}]*NativeCallGuard"
+string(REGEX MATCH "Java_dev_uhden_i2pd_router_I2PD_1JNI_requestStopNative[^}]*NativeCallGuard"
   android_requeststop_guard "${android_jni}")
 if(NOT android_requeststop_guard STREQUAL "")
   message(FATAL_ERROR "requestStop takes the native-call guard, so it cannot cancel a start")
@@ -1507,17 +1507,17 @@ endif()
 # These are compile-free guards for contracts whose real compilation
 # happens in the manual Android job; they catch an accidental
 # protocol/state downgrade in the Linux static lane first.
-file(READ "${PROJECT_ROOT}/android/app/src/main/aidl/org/openi2pd/router/ITorrentSafStorage.aidl"
+file(READ "${PROJECT_ROOT}/android/app/src/main/aidl/dev/uhden/i2pd/router/ITorrentSafStorage.aidl"
   android_saf_aidl)
-file(READ "${PROJECT_ROOT}/android/app/src/main/aidl/org/openi2pd/router/ITorrentSafControl.aidl"
+file(READ "${PROJECT_ROOT}/android/app/src/main/aidl/dev/uhden/i2pd/router/ITorrentSafControl.aidl"
   android_saf_control)
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/TorrentSafStorageService.java"
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorageService.java"
   android_saf_broker)
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/RouterRunState.java"
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterRunState.java"
   android_run_state)
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/RouterService.java"
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterService.java"
   android_router_service)
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/AddressBookFragment.java"
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/AddressBookFragment.java"
   android_address_book)
 file(READ "${PROJECT_ROOT}/android/app/src/main/AndroidManifest.xml" android_manifest)
 
@@ -1849,7 +1849,7 @@ if(socks_weak_done EQUAL -1)
 endif()
 
 # Provider work must reject queue saturation, never fall back to the UI.
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/TorrentSafTaskExecutor.java"
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafTaskExecutor.java"
   saf_executor_source)
 foreach(required IN ITEMS "MAX_QUEUED_TASKS = 16" "new ThreadPoolExecutor(1, 1, 0L"
     "new ArrayBlockingQueue<>(MAX_QUEUED_TASKS)" "new ThreadPoolExecutor.AbortPolicy()")
@@ -1898,8 +1898,8 @@ foreach(required IN ITEMS "ScopeExit cleanup" "BN_clear_free" "RAND_bytes (T, si
   endif()
 endforeach()
 
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/DaemonWrapper.java" restart_wrapper)
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/DeferredRestart.java" restart_continuation)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/DaemonWrapper.java" restart_wrapper)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/DeferredRestart.java" restart_continuation)
 foreach(required IN ITEMS "deferredRestart.cancel();" "deferredRestart.ready();"
     "catch (RuntimeException | Error failure)" "finishStart(failed, false);")
   string(FIND "${restart_wrapper}" "${required}" restart_failure_guard)
@@ -1965,7 +1965,7 @@ string(FIND "${sam_creation_body}" "localDestination->Acquire ();" sam_acquire)
 if(sam_duplicate EQUAL -1 OR sam_acquire EQUAL -1 OR sam_duplicate GREATER sam_acquire)
   message(FATAL_ERROR "SAM must reject duplicate registration before transferring destination ownership")
 endif()
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/TorrentDocumentReader.java" document_reader)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentDocumentReader.java" document_reader)
 string(FIND "${document_reader}" "checkCancellation(canceled);" reader_first_cancel)
 string(FIND "${document_reader}" "int length = input.read" reader_input)
 string(REGEX MATCH "int length = input.read[^;]+;[\n\r ]+checkCancellation\\(canceled\\);" reader_cancel_boundary "${document_reader}")
@@ -1973,7 +1973,7 @@ if(reader_first_cancel EQUAL -1 OR reader_first_cancel GREATER reader_input
     OR NOT reader_cancel_boundary OR document_reader MATCHES "Thread.interrupted\\(")
   message(FATAL_ERROR "SAF import must check cancellation around reads without clearing interruption")
 endif()
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/TorrentSafStorage.java" grant_source)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafStorage.java" grant_source)
 string(REGEX MATCH
   "catch [(]android[.]os[.]RemoteException [|] RuntimeException broken[)] [{][^}]*[}]"
   saf_handshake_failure "${grant_source}")
@@ -2184,7 +2184,7 @@ foreach(required IN ITEMS "acquireTemporaryGrant" "releaseTemporaryGrant"
   endif()
 endforeach()
 
-file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/TorrentSafGrantLeases.java" lease_source)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafGrantLeases.java" lease_source)
 foreach(required IN ITEMS "MAX_LEASES = 32" "MAX_URI_LENGTH = 8192"
     "token.owner == this" "compareAndSet(false, true)"
     "int missing = requested & ~retained.getAsInt();"

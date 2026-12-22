@@ -204,8 +204,8 @@ dependency. It added source resources only:
 - semantic light/dark palettes in `values/colors.xml` and
   `values-night/colors.xml`, wired into the existing Material 3 theme;
 - a full-colour About mark and a single-colour notification/Quick Settings
-  mark; the manifest label is now `openi2pd`, the Java namespace remains
-  `org.openi2pd.router`, and the release application ID is `dev.uhden.i2pd`.
+  mark; the manifest label is now `openi2pd`, the Java namespace is
+  `dev.uhden.i2pd.router`, and the release application ID is `dev.uhden.i2pd`.
 
 These are XML resources, not Java APIs. AAPT2 resource linking, APK packaging,
 Lint, resource crunching and device rendering were not run here; see the
@@ -302,7 +302,7 @@ It does not identify the D8/R8 artifact AGP 9.4.1 uses for the app, nor prove
 current `minSdk 29` DEX generation.
 
 The probe was also used in a **synthetic** Android project outside the
-repository (application id `org.openi2pd.java25probe`, no native code, no
+repository (package `dev.uhden.i2pd.java25probe`, no native code, no
 AndroidX) with Gradle 9.8.1, AGP 9.4.1 and the JDK 25 toolchain:
 
 ```sh

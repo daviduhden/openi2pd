@@ -39,7 +39,7 @@ The executable remains `i2pd`, and existing native configuration files,
 service names and data directories remain compatible. OpenBSD services store
 data in `/var/i2pd`; Linux services use `/var/lib/i2pd`. The Android
 application ID is `dev.uhden.i2pd` with Java namespace
-`org.openi2pd.router`; earlier package IDs have separate app data.
+`dev.uhden.i2pd.router`; earlier package IDs have separate app data.
 
 ## Build
 

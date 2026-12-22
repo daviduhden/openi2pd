@@ -30,13 +30,13 @@ usage(2) unless defined $root;
 
 my $java = File::Spec->catfile(
     $root,    'android', 'app', 'src',
-    'main',   'java',    'org', 'openi2pd',
+    'main',   'java',    'dev', 'uhden', 'i2pd',
     'router', 'I2PD_JNI.java'
 );
 my $native = File::Spec->catfile( $root, 'android', 'app', 'src', 'main', 'cpp',
     'i2pd_android.cpp' );
 my $header = File::Spec->catfile( $root, 'android', 'app', 'src', 'main', 'cpp',
-    'org_openi2pd_router_I2PD_JNI.h' );
+    'dev_uhden_i2pd_router_I2PD_JNI.h' );
 
 for my $path ( $java, $header, $native ) {
     usage(2) unless defined $path && -f $path;
@@ -171,7 +171,7 @@ sub cpp_signatures {
     my ( $source, $label, $terminator ) = @_;
     my %entries;
     my $jni_export = qr{ \bJNIEXPORT \s+ (\w+) \s+ JNICALL \s+ }x;
-    my $jni_symbol = qr{ Java_org_openi2pd_router_I2PD_1JNI_(\w+) }x;
+    my $jni_symbol = qr{ Java_dev_uhden_i2pd_router_I2PD_1JNI_(\w+) }x;
     while (
         $source =~ /
         $jni_export $jni_symbol \s*
@@ -262,8 +262,8 @@ otherwise the usage text is printed and the script exits 2.
 =head1 DESCRIPTION
 
 Compile-free parity check between the C<native> declarations in
-F<android/app/src/main/java/org/openi2pd/router/I2PD_JNI.java>, the
-declarations in F<android/app/src/main/cpp/org_openi2pd_router_I2PD_JNI.h>
+F<android/app/src/main/java/dev/uhden/i2pd/router/I2PD_JNI.java>, the
+declarations in F<android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h>
 and the C<Java_...> functions in
 F<android/app/src/main/cpp/i2pd_android.cpp>. A missing definition is the
 static form of a runtime C<UnsatisfiedLinkError>; a header declaration or a

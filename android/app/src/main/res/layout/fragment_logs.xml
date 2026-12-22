@@ -9,7 +9,7 @@ Defines native Android application resources.
 
 -->
 
-<org.openi2pd.router.MaxWidthLinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<dev.uhden.i2pd.router.MaxWidthLinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
@@ -168,4 +168,4 @@ Defines native Android application resources.
         android:layout_marginTop="@dimen/margin_small"
         android:minHeight="@dimen/touch_target"
         android:text="@string/action_clear_logs" />
-</org.openi2pd.router.MaxWidthLinearLayout>
+</dev.uhden.i2pd.router.MaxWidthLinearLayout>

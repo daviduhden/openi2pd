@@ -39,12 +39,12 @@ provenance.
 
 ### Android
 
-- Namespace: `org.purplei2p.i2pd` → `org.openi2pd.router`; the application ID
-  is `dev.uhden.i2pd` (this historical entry records the earlier package
-  decision, not the current manifest).
+- Java and AIDL use `dev.uhden.i2pd.router`. The installation ID
+  remains `dev.uhden.i2pd`. Keep previously issued Intent actions and
+  extra keys stable across the source package change.
 - Java package directory and all imports/manifest entries updated.
 - JNI header and exported function symbols updated to
-  `Java_org_openi2pd_router_I2PD_1JNI_*`.
+  `Java_dev_uhden_i2pd_router_I2PD_1JNI_*`.
 - App label and visible identity use `openi2pd`; the in-app UI ships en/es/ru/zh-CN. Fastlane metadata may be localized separately.
 - App-specific data directory `i2pd` → `open-i2pd`.
 - WebView console, `[http]` preferences, permission gates and broad storage

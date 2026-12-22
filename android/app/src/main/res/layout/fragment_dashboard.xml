@@ -18,7 +18,7 @@ Defines native Android application resources.
     android:fillViewport="true"
     tools:context=".DashboardFragment">
 
-    <org.openi2pd.router.MaxWidthLinearLayout
+    <dev.uhden.i2pd.router.MaxWidthLinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
@@ -479,5 +479,5 @@ Defines native Android application resources.
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
         </LinearLayout>
-    </org.openi2pd.router.MaxWidthLinearLayout>
+    </dev.uhden.i2pd.router.MaxWidthLinearLayout>
 </androidx.core.widget.NestedScrollView>

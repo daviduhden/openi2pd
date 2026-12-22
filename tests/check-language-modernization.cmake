@@ -40,9 +40,9 @@ set(connector_header "${PROJECT_ROOT}/libi2pd/TransportConnector.h")
 set(transports_header "${PROJECT_ROOT}/libi2pd/Transports.h")
 set(tui_server_source "${PROJECT_ROOT}/daemon/TuiServer.cpp")
 set(identity_source "${PROJECT_ROOT}/libi2pd/Identity.cpp")
-set(command_java "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/RouterCommand.java")
-set(log_level_java "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/LogLevel.java")
-set(router_service_java "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/RouterService.java")
+set(command_java "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterCommand.java")
+set(log_level_java "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/LogLevel.java")
+set(router_service_java "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterService.java")
 
 foreach(path IN ITEMS
     "${agents}" "${top_cmake}" "${android_gradle}" "${cpp_doc}" "${java_doc}"
@@ -67,6 +67,27 @@ read_required("${identity_source}" identity_text)
 read_required("${command_java}" command_text)
 read_required("${log_level_java}" log_level_text)
 read_required("${router_service_java}" router_service_text)
+
+# Keep the installation ID independent of the Java package suffix.
+assert_present("${gradle_text}" "namespace = 'dev.uhden.i2pd.router'" "Android namespace")
+assert_present("${gradle_text}" "applicationId \"dev.uhden.i2pd\"" "Android installation ID")
+foreach(tree IN ITEMS app/src/main/java app/src/main/aidl app/src/debug/java
+    app/src/test/java app/src/androidTest/java tools/java25-probe/src)
+  set(root "${PROJECT_ROOT}/android/${tree}")
+  file(GLOB_RECURSE sources RELATIVE "${root}" "${root}/*.java" "${root}/*.aidl")
+  if(NOT sources)
+    message(FATAL_ERROR "Missing Android package sources under ${tree}")
+  endif()
+  foreach(source IN LISTS sources)
+    if(NOT source MATCHES "^dev/uhden/i2pd/")
+      message(FATAL_ERROR "Unexpected Android package root in ${tree}/${source}")
+    endif()
+    get_filename_component(directory "${source}" DIRECTORY)
+    string(REPLACE "/" "." package_name "${directory}")
+    read_required("${root}/${source}" source_text)
+    assert_present("${source_text}" "package ${package_name};" "${tree}/${source}")
+  endforeach()
+endforeach()
 
 assert_present("${agents_text}" "Modern language utilization policy"
   "AGENTS.md must keep the permanent modernization policy")

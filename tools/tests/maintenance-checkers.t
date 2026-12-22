@@ -1870,26 +1870,26 @@ sub android_jni_symbol_fixtures {
     my $tmp  = tempdir( CLEANUP => 1 );
     my $java = File::Spec->catfile(
         $tmp,     'android', 'app', 'src',
-        'main',   'java',    'org', 'openi2pd',
+        'main',   'java',    'dev', 'uhden', 'i2pd',
         'router', 'I2PD_JNI.java'
     );
     my $header = File::Spec->catfile( $tmp, 'android', 'app', 'src', 'main',
-        'cpp', 'org_openi2pd_router_I2PD_JNI.h' );
+        'cpp', 'dev_uhden_i2pd_router_I2PD_JNI.h' );
     my $native = File::Spec->catfile( $tmp, 'android', 'app', 'src', 'main',
         'cpp', 'i2pd_android.cpp' );
 
     write_file( $java,
-            "package org.openi2pd.router;\n"
+            "package dev.uhden.i2pd.router;\n"
           . "final class I2PD_JNI {\n"
           . "    public static native void probeOne();\n"
           . "}\n" );
     write_file( $header,
             "JNIEXPORT void JNICALL "
-          . "Java_org_openi2pd_router_I2PD_1JNI_probeOne (JNIEnv *, jclass) noexcept;\n"
+          . "Java_dev_uhden_i2pd_router_I2PD_1JNI_probeOne (JNIEnv *, jclass) noexcept;\n"
     );
     write_file( $native,
             "JNIEXPORT void JNICALL "
-          . "Java_org_openi2pd_router_I2PD_1JNI_probeOne (JNIEnv *, jclass) noexcept {}\n"
+          . "Java_dev_uhden_i2pd_router_I2PD_1JNI_probeOne (JNIEnv *, jclass) noexcept {}\n"
     );
 
     my ( $code, $out ) = run_checker( $jni_checker, '--root', $tmp );
@@ -1923,7 +1923,7 @@ sub android_jni_symbol_fixtures {
 
     write_file( $native,
             "JNIEXPORT void JNICALL "
-          . "Java_org_openi2pd_router_I2PD_1JNI_probeTwo (JNIEnv *, jclass) noexcept {}\n"
+          . "Java_dev_uhden_i2pd_router_I2PD_1JNI_probeTwo (JNIEnv *, jclass) noexcept {}\n"
     );
     ( $code, $out ) = run_checker( $jni_checker, '--root', $tmp );
     is( $code, 1, 'JNI checker rejects an extra definition' );
@@ -1942,7 +1942,7 @@ sub android_javadoc_fixtures {
     my $android = File::Spec->catdir( $tmp, 'android' );
     my $java    = File::Spec->catfile(
         $android, 'app', 'src',      'main',
-        'java',   'org', 'openi2pd', 'router',
+        'java',   'dev', 'uhden', 'i2pd', 'router',
         'Probe.java'
     );
 
@@ -1956,7 +1956,7 @@ sub android_javadoc_fixtures {
     # rejects raw placeholders, JDK-internal block tags, inline tags
     # used as block tags and mismatched @param names.
     write_file( $java,
-            "package org.openi2pd.router;\n"
+            "package dev.uhden.i2pd.router;\n"
           . "class Probe {\n"
           . "    /**\n"
           . "     * Keeps the historic `TORRENT-DETAIL <tunnel> <id>` line.\n"
@@ -1974,7 +1974,7 @@ sub android_javadoc_fixtures {
     );
 
     write_file( $java,
-            "package org.openi2pd.router;\n"
+            "package dev.uhden.i2pd.router;\n"
           . "class Probe {\n"
           . "    /**\n"
           . "     * Keeps the historic {\@code TORRENT-DETAIL <tunnel> <id>} line.\n"
@@ -1987,7 +1987,7 @@ sub android_javadoc_fixtures {
     is( $code, 0, 'Javadoc checker accepts an escaped placeholder' );
 
     write_file( $java,
-            "package org.openi2pd.router;\n"
+            "package dev.uhden.i2pd.router;\n"
           . "class Probe {\n"
           . "    /**\n"
           . "     * Probe.\n"
@@ -2007,7 +2007,7 @@ sub android_javadoc_fixtures {
     );
 
     write_file( $java,
-            "package org.openi2pd.router;\n"
+            "package dev.uhden.i2pd.router;\n"
           . "class Probe {\n"
           . "    /**\n"
           . "     * Probe.\n"

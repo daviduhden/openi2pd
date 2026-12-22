@@ -137,9 +137,9 @@ grep -Fq 'java25D8Container.canonicalFile != java25R8Container.canonicalFile' "$
 if grep -RInE 'java\.util\.Timer|TimerTask' "$root/android/app/src/main/java"; then
 	fail 'graceful shutdown uses a java.util.Timer instead of the service worker'
 fi
-grep -Fq 'State.stopping' "$root/android/app/src/main/java/org/openi2pd/router/DaemonWrapper.java" ||
+grep -Fq 'State.stopping' "$root/android/app/src/main/java/dev/uhden/i2pd/router/DaemonWrapper.java" ||
 	fail 'DaemonWrapper has no explicit stopping state'
-grep -Fq 'gracefulStopExpired' "$root/android/app/src/main/java/org/openi2pd/router/RouterService.java" ||
+grep -Fq 'gracefulStopExpired' "$root/android/app/src/main/java/dev/uhden/i2pd/router/RouterService.java" ||
 	fail 'RouterService does not schedule the graceful-stop deadline'
 
 # These JDK APIs are not provided by Android's java.* bootclasspath.

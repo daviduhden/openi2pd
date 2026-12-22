@@ -12,8 +12,8 @@ Documents project documentation.
 
 This page is a historical snapshot of the first status/log and administration
 methods. The authoritative declaration list is
-`android/app/src/main/java/org/openi2pd/router/I2PD_JNI.java` with the generated
-header `android/app/src/main/cpp/org_openi2pd_router_I2PD_JNI.h`; the
+`android/app/src/main/java/dev/uhden/i2pd/router/I2PD_JNI.java` with the generated
+header `android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h`; the
 compile-free `android/tools/check-android-jni-symbols.pl` check keeps all 56
 native declarations, header declarations and C++ definitions in parity. It now
 also covers process-role selection, SAF storage, torrent metadata/commands,

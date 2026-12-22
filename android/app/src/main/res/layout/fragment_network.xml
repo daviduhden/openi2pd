@@ -18,7 +18,7 @@ Defines native Android application resources.
     android:fillViewport="true"
     tools:context=".NetworkFragment">
 
-    <org.openi2pd.router.MaxWidthLinearLayout
+    <dev.uhden.i2pd.router.MaxWidthLinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
@@ -269,5 +269,5 @@ Defines native Android application resources.
             android:layout_height="wrap_content"
             android:minHeight="@dimen/touch_target"
             android:text="@string/peer_test_v6" />
-    </org.openi2pd.router.MaxWidthLinearLayout>
+    </dev.uhden.i2pd.router.MaxWidthLinearLayout>
 </androidx.core.widget.NestedScrollView>

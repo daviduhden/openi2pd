@@ -233,8 +233,8 @@ RouterService (started + bound, non-exported, :router process)
   in both light and dark themes. The launcher icon, splash and notification
   icon are also not dynamically recoloured.
 - The user-facing label is `openi2pd` (`app_name` and the About licence
-  summary). The Java namespace remains `org.openi2pd.router`; the release
-  application ID is `dev.uhden.i2pd`, while service actions, JNI symbol names,
+  summary). The Java namespace is `dev.uhden.i2pd.router`; the release
+  application ID is `dev.uhden.i2pd`, while service actions,
   configuration/data paths and protocol names remain compatibility
   identifiers.
 

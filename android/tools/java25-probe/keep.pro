@@ -13,5 +13,5 @@
 -dontshrink
 -dontoptimize
 -dontobfuscate
--keep class org.openi2pd.java25probe.Java25Probe { *; }
--keep class org.openi2pd.java25probe.Java25Probe$* { *; }
+-keep class dev.uhden.i2pd.java25probe.Java25Probe { *; }
+-keep class dev.uhden.i2pd.java25probe.Java25Probe$* { *; }

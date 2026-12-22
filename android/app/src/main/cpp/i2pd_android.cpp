@@ -19,7 +19,7 @@
 // The checked-in declaration header is the signature contract. Including it
 // makes a changed return/parameter type or a missing `noexcept` a compile
 // error; the compile-free symbol checker can only compare names.
-#include "org_openi2pd_router_I2PD_JNI.h"
+#include "dev_uhden_i2pd_router_I2PD_JNI.h"
 #include <array>
 #include <atomic>
 #include <openssl/crypto.h>
@@ -1066,7 +1066,7 @@ namespace i2p::android
 		static jclass bridge = nullptr;
 		if (!bridge)
 		{
-			ScopedLocalRef<jclass> type (env, env->FindClass ("org/openi2pd/router/Su3Bridge"));
+			ScopedLocalRef<jclass> type (env, env->FindClass ("dev/uhden/i2pd/router/Su3Bridge"));
 			if (!type || env->ExceptionCheck ()) return false;
 			bridge = static_cast<jclass> (env->NewGlobalRef (type.get ()));
 			if (!bridge || env->ExceptionCheck ()) return false;
@@ -1081,7 +1081,7 @@ namespace i2p::android
 	}
 }
 
-extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_initializeSu3Verifier (
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_initializeSu3Verifier (
 	JNIEnv *, jclass) noexcept
 {
 	try
@@ -1094,7 +1094,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_initial
 	catch (...) { return JNI_FALSE; }
 }
 
-extern "C" JNIEXPORT jobjectArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_extractSu3 (
+extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_extractSu3 (
 	JNIEnv * env, jclass, jbyteArray signer, jbyteArray key, jbyteArray archive, jboolean fresh) noexcept
 {
 	if (!su3WorkerReady.load ()
@@ -1126,7 +1126,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_ext
 	catch (...) { return nullptr; }
 }
 
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getABICompiledWith (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getABICompiledWith (JNIEnv * env, jclass) noexcept
 {
 #if defined(__arm__)
 #if defined(__ARM_ARCH_7A__)
@@ -1175,7 +1175,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getABICompiledWith 
  * @return "ok", a bounded diagnostic, START_CANCELED_RESULT, or the
  * fixed role-conflict token
  */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startDaemon (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startDaemon (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1201,7 +1201,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startDaemon (JNIEnv
 	 * keep the caller from starting a router or obtaining document
 	 * authority.
 	 */
-extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_claimProcessRole (
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_claimProcessRole (
 	JNIEnv * env, jclass, jint role) noexcept
 {
 	try
@@ -1217,7 +1217,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_claimPr
 }
 
 /* Process role: 0 none, 1 router, 2 storage, 3 SU3 verifier. */
-extern "C" JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_processRole (JNIEnv *, jclass) noexcept
+extern "C" JNIEXPORT jint JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_processRole (JNIEnv *, jclass) noexcept
 {
 	return static_cast<jint> (i2p::android::CurrentProcessRole ());
 }
@@ -1227,14 +1227,14 @@ extern "C" JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_processRole
 	 * native lock: a start transition owns the native-call guard for its
 	 * whole duration, so a guarded stop request could never reach it.
 	 */
-extern "C" JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestStopNative (JNIEnv *, jclass) noexcept
+extern "C" JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestStopNative (JNIEnv *, jclass) noexcept
 {
 	i2p::android::RequestStartCancel ();
 }
 
 /// Publish a hint for the active router only. The service owner
 /// performs the normal shutdown sequence on an emergency.
-extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_memoryPressureNative (
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_memoryPressureNative (
 	JNIEnv *, jclass, jboolean low) noexcept
 {
 	if (!i2p::android::HasProcessRole (i2p::android::ProcessRole::Router)) return JNI_FALSE;
@@ -1259,7 +1259,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_memoryP
  * can ask for it without waiting behind a start that is copying
  * packaged assets.
  */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getDataDir (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getDataDir (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1282,7 +1282,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getDataDir (JNIEnv 
  * remaining SAF payload capabilities are released on this attached JNI
  * thread so no JNI runs from a payload destructor.
  */
-JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopDaemon (JNIEnv * env, jclass) noexcept
+JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopDaemon (JNIEnv * env, jclass) noexcept
 {
 	JniVoidCall (env,
 		[] ()
@@ -1302,7 +1302,7 @@ JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopDaemon (JNIEnv * e
 		});
 }
 
-JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopAcceptingTunnels (JNIEnv * env, jclass) noexcept
+JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopAcceptingTunnels (JNIEnv * env, jclass) noexcept
 {
 	JniVoidCall (env,
 		[] ()
@@ -1313,7 +1313,7 @@ JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopAcceptingTunnels (
 		});
 }
 
-JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_startAcceptingTunnels (JNIEnv * env, jclass) noexcept
+JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startAcceptingTunnels (JNIEnv * env, jclass) noexcept
 {
 	JniVoidCall (env,
 		[] ()
@@ -1324,7 +1324,7 @@ JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_startAcceptingTunnels 
 		});
 }
 
-JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_reloadTunnelsConfigs (JNIEnv * env, jclass) noexcept
+JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_reloadTunnelsConfigs (JNIEnv * env, jclass) noexcept
 {
 	JniVoidCall (env,
 		[] ()
@@ -1345,7 +1345,7 @@ JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_reloadTunnelsConfigs (
 	 * `disabled`, `accepted`, `busy` or `unavailable`. No URL, path or
 	 * option is accepted from Java.
 	 */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestReseed (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1360,7 +1360,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIE
 
 // The SAF source never becomes a path or a command operand. The
 // extra Java byte is the overflow witness and never enters the ring.
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importLease (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importLease (
 	JNIEnv * env, jclass, jbyteArray data, jint length) noexcept
 {
 	return JniStringCall (env, [&] () -> jstring
@@ -1379,7 +1379,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importLease (
 	}, "failed");
 }
 
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_leaseAccess (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_leaseAccess (
 	JNIEnv * env, jclass, jstring ticket) noexcept
 {
 	return JniStringCall (env, [&] () -> jstring
@@ -1401,7 +1401,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_leaseAccess (
 	}, "failed");
 }
 
-JNIEXPORT jbyteArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_exportReseed (JNIEnv * env, jclass) noexcept
+JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_exportReseed (JNIEnv * env, jclass) noexcept
 {
 	try
 	{
@@ -1433,7 +1433,7 @@ JNIEXPORT jbyteArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_exportReseed (JN
 
 // The SAF worker submits a bounded byte snapshot. No URI or path
 // crosses JNI. NetDb owns the same single-flight reseed job as TUI.
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importReseed (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importReseed (
 	JNIEnv * env, jclass, jbyteArray data) noexcept
 {
 	return JniStringCall (env, [&] () -> jstring
@@ -1456,7 +1456,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importReseed (
 }
 
 /* Change transit acceptance through the daemon-owned typed queue. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setTransit (JNIEnv * env, jclass, jboolean enabled) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setTransit (JNIEnv * env, jclass, jboolean enabled) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1472,7 +1472,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setTransit (JNIEnv 
 }
 
 /* Apply one closed bandwidth class without writing configuration. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setBandwidth (JNIEnv * env, jclass, jstring bandwidth) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setBandwidth (JNIEnv * env, jclass, jstring bandwidth) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1492,7 +1492,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setBandwidth (JNIEn
 }
 
 /* Apply a bounded share ratio without writing config. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setShareRatio (JNIEnv * env, jclass, jint percent) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setShareRatio (JNIEnv * env, jclass, jint percent) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1516,7 +1516,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setShareRatio (JNIE
 	 * The record never waits for the job and never carries a URL or
 	 * credential.
 	 */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getReseedStatus (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getReseedStatus (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1557,7 +1557,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getReseedStatus (JN
 	 * labels cross the boundary; no private key, identity file or storage
 	 * path.
 	 */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTunnelServices (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getTunnelServices (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1589,7 +1589,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTunnelServices (
 
 // The same page encoder and daemon queue serve both native UIs.
 // A timeout does not grant another application of the revision.
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 	JNIEnv * env, jclass, jstring action, jstring argument, jint revision) noexcept
 {
 	return JniStringCall (
@@ -1680,7 +1680,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 }
 
 /* Start one configured tunnel by its bounded service name. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startTunnel (JNIEnv * env, jclass, jstring name) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1698,7 +1698,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel (JNIEnv
 }
 
 /* Stop one configured tunnel by its bounded service name. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopTunnel (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopTunnel (JNIEnv * env, jclass, jstring name) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1730,7 +1730,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopTunnel (JNIEnv 
 	 * `exists`; `true` is the explicit overwrite.
 	 * @return `ok`, `exists`, `invalid`, `unavailable` or `failed`
 	 */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addAddressWithResult (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addAddressWithResult (
 	JNIEnv * env, jclass, jstring name, jstring destination, jboolean replace) noexcept
 {
 	return JniStringCall (
@@ -1761,7 +1761,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addAddressWithResul
 }
 
 /* Address-book subscription sources, one bounded URL per line. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSubscriptions (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSubscriptions (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1782,7 +1782,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSubscriptions (J
 }
 
 /* Add a validated subscription source through a typed daemon verb. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addSubscription (JNIEnv * env, jclass, jstring url) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addSubscription (JNIEnv * env, jclass, jstring url) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1800,7 +1800,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addSubscription (JN
 }
 
 /* Remove one subscription source by its exact URL. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeSubscription (JNIEnv * env, jclass, jstring url) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeSubscription (JNIEnv * env, jclass, jstring url) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1818,7 +1818,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeSubscription 
 }
 
 /* Ban one router identity (base64) until the router restarts. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_banRouter (JNIEnv * env, jclass, jstring hash) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_banRouter (JNIEnv * env, jclass, jstring hash) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1836,7 +1836,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_banRouter (JNIEnv *
 }
 
 /* Remove one in-memory router ban. */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_unbanRouter (JNIEnv * env, jclass, jstring hash) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unbanRouter (JNIEnv * env, jclass, jstring hash) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1861,7 +1861,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_unbanRouter (JNIEnv
 	 * taken so an unknown name cannot change any router state. Nothing is
 	 * written to i2pd.conf and no restart is required.
 	 */
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_setRuntimeLogLevel (JNIEnv * env, jclass, jstring jlevel) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setRuntimeLogLevel (JNIEnv * env, jclass, jstring jlevel) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -1892,7 +1892,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_setRuntimeLogLevel
  * the update against start/stop and ignores it once the router is not
  * Running.
  */
-JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_onNetworkStateChanged (
+JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_onNetworkStateChanged (
 	JNIEnv * env, jclass, jboolean isConnected) noexcept
 {
 	JniVoidCall (env,
@@ -1915,7 +1915,7 @@ JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_onNetworkStateChanged 
  * deliberately outside the native-call lock: the daemon start worker
  * sets it while the router may still be waiting for packaged assets.
  */
-JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_setDataDir (JNIEnv * env, jclass, jstring jdataDir) noexcept
+JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setDataDir (JNIEnv * env, jclass, jstring jdataDir) noexcept
 {
 	JniVoidCall (env,
 		[&] ()
@@ -1932,7 +1932,7 @@ JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_setDataDir (JNIEnv * e
 		});
 }
 
-JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTransitTunnelsCount (JNIEnv * env, jclass) noexcept
+JNIEXPORT jint JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getTransitTunnelsCount (JNIEnv * env, jclass) noexcept
 {
 	return JniScalarCall<jint> (
 		env,
@@ -1945,7 +1945,7 @@ JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTransitTunnelsCount
 		0);
 }
 
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSummary (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getStatusSummary (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -1984,7 +1984,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSummary (J
 		"Status unavailable");
 }
 
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSnapshot (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getStatusSnapshot (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -2012,7 +2012,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSnapshot (
 		ERROR_SNAPSHOT);
 }
 
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getRecentLogs (
 	JNIEnv * env, jclass, jlong afterSequence, jint limit) noexcept
 {
 	return JniStringCall (
@@ -2029,7 +2029,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (
 }
 
 /// Closed dispatch for local reviews and typed control requests.
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 	JNIEnv * env, jclass, jstring input) noexcept
 {
 	return JniStringCall (env, [&] () -> jstring
@@ -2104,7 +2104,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 	}, "");
 }
 
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getAddressBook (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getAddressBook (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -2129,7 +2129,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getAddressBook (JNI
 		"");
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeAddress (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeAddress (JNIEnv * env, jclass, jstring name) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2148,7 +2148,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeAddress (JNI
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_blockAddress (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_blockAddress (JNIEnv * env, jclass, jstring name) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2167,7 +2167,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_blockAddress (JNIE
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_unblockAddress (JNIEnv * env, jclass, jstring name) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unblockAddress (JNIEnv * env, jclass, jstring name) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2186,7 +2186,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_unblockAddress (JN
 		JNI_FALSE);
 }
 
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBlockedAddresses (JNIEnv * env, jclass) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getBlockedAddresses (JNIEnv * env, jclass) noexcept
 {
 	return JniStringCall (
 		env,
@@ -2218,7 +2218,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBlockedAddresses
  * refused or unknown request is answered with a protocol error, never
  * an exception, and the router must be Running.
  */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_torrentCommand (JNIEnv * env, jclass, jbyteArray request) noexcept
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (JNIEnv * env, jclass, jbyteArray request) noexcept
 {
 	return JniStringCall (
 		env,
@@ -2297,7 +2297,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_torrentCommand (JNI
  * router is refused with the fixed protocol error, and the result is a
  * protocol response.
  */
-JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importTorrent (
+JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importTorrent (
 	JNIEnv * env, jclass, jint tunnelIndex, jbyteArray metadata) noexcept
 {
 	return JniStringCall (
@@ -2322,7 +2322,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importTorrent (
 
 // The broker parses bytes without attaching the torrent to any
 // service, creating files, or publishing identities.
-JNIEXPORT jlong JNICALL Java_org_openi2pd_router_I2PD_1JNI_previewInbox (JNIEnv * env, jclass, jbyteArray metadata) noexcept
+JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_previewInbox (JNIEnv * env, jclass, jbyteArray metadata) noexcept
 {
 	return JniScalarCall<jlong> (env, [&] () -> jlong
 	{
@@ -2343,7 +2343,7 @@ JNIEXPORT jlong JNICALL Java_org_openi2pd_router_I2PD_1JNI_previewInbox (JNIEnv 
 	}, 0);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getHTTPProxyState (JNIEnv * env, jclass) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getHTTPProxyState (JNIEnv * env, jclass) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2355,7 +2355,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getHTTPProxyState 
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSOCKSProxyState (JNIEnv * env, jclass) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSOCKSProxyState (JNIEnv * env, jclass) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2367,7 +2367,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSOCKSProxyState
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBOBState (JNIEnv * env, jclass) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getBOBState (JNIEnv * env, jclass) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2379,7 +2379,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBOBState (JNIEn
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSAMState (JNIEnv * env, jclass) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSAMState (JNIEnv * env, jclass) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2391,7 +2391,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSAMState (JNIEn
 		JNI_FALSE);
 }
 
-JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getI2CPState (JNIEnv * env, jclass) noexcept
+JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getI2CPState (JNIEnv * env, jclass) noexcept
 {
 	return JniScalarCall<jboolean> (
 		env,
@@ -2403,7 +2403,7 @@ JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getI2CPState (JNIE
 		JNI_FALSE);
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_buildTorrentMetadata (JNIEnv * env, jclass,
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadata (JNIEnv * env, jclass,
 	jbyteArray name, jobjectArray paths, jlongArray lengths, jint pieceLength, jbyteArray hashes, jobjectArray trackers,
 	jboolean privateTorrent) noexcept
 {
@@ -3001,7 +3001,7 @@ namespace
 void DetachSafPayloads () noexcept { }
 }
 #endif
-extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_installSafStorageBridge (
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_installSafStorageBridge (
 	JNIEnv * env, jclass, jclass type) noexcept
 {
 #ifndef NO_TORRENTS
@@ -3158,7 +3158,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_install
 #include <cerrno>
 #include <cstddef>
 #endif
-extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_restrictSafStorageProcess (
+extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_restrictSafStorageProcess (
 	JNIEnv * env, jclass) noexcept
 {
 	// This is the storage broker's first and only router-capable native
