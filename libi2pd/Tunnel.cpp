@@ -887,7 +887,7 @@ namespace tunnel
 		// Stop the transit worker first: it is the only producer that can add
 		// transit tunnels to m_Tunnels from its own thread.
 		m_TransitTunnels.Stop ();
-		m_Queue.WakeUp ();
+		m_Queue.WakeForStop ();
 		if (m_Thread)
 		{
 			if (m_Thread->joinable ()) m_Thread->join ();
@@ -953,7 +953,7 @@ namespace tunnel
 		{
 			try
 			{
-				auto queueReady = m_Queue.Wait (1, 0); // 1 sec
+				const auto queueReady = m_Queue.WaitForData (std::chrono::seconds (1), m_IsRunning);
 				if (!m_IsRunning.load (std::memory_order_relaxed)) break;
 				if (queueReady)
 				{

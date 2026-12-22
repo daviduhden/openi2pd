@@ -24,8 +24,9 @@ namespace tunnel
 		auto currentTransport = m_CurrentTransport.lock ();
 		if (!currentTransport)
 		{
-			// try to obtain transport from pending request or send thought
-			// transport is not complete
+			// Harvest a completed pending result, or forward through
+			// Transports while that request is still in flight. A
+			// completed session that never established is discarded.
 			if (m_PendingTransport.valid ()) // pending request?
 			{
 				if (m_PendingTransport.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
@@ -66,6 +67,9 @@ namespace tunnel
 
 	void TunnelTransportSender::Reset ()
 	{
+		// Drop cached and pending session state. Releasing the future
+		// does not cancel the in-flight transports task; a later send
+		// starts a new lookup or connects again.
 		m_CurrentTransport.reset ();
 		if (m_PendingTransport.valid ())
 			m_PendingTransport = std::future<std::shared_ptr<i2p::transport::TransportSession>> ();

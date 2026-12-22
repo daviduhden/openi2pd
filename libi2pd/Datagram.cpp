@@ -373,7 +373,8 @@ namespace datagram
 			ls = m_Owner->FindLeaseSet (identity.GetIdentHash ());
 			if (ls)
 			{
-				if (ls->IsEncryptionKey (from->GetRemoteStaticKeyType (), from->GetRemoteStaticKey ()))
+				const auto remoteKey = from->GetRemoteStaticKeyIdentity ();
+				if (ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 					verified = true;
 				else
 				{
@@ -467,7 +468,8 @@ namespace datagram
 		if (from)
 		{
 			ls = m_Owner->FindLeaseSet (identity.GetIdentHash ());
-			if (ls && !ls->IsEncryptionKey (from->GetRemoteStaticKeyType (), from->GetRemoteStaticKey ()))
+			const auto remoteKey = from->GetRemoteStaticKeyIdentity ();
+			if (ls && !ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 			{
 				LogPrint (eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram2 from ",
 					identity.GetIdentHash ().ToBase32 ());
@@ -572,11 +574,18 @@ namespace datagram
 		}
 		i2p::data::IdentHash ident (buf);
 		// If the ratchet session already established the peer destination,
-		// the unauthenticated sender hash must not contradict it.
-		if (from && from->GetDestinationPtr () && *from->GetDestinationPtr () != ident)
+		// the unauthenticated sender hash must not contradict it. Read the
+		// destination as one value snapshot rather than a borrowed pointer.
+		if (from)
 		{
-			LogPrint (eLogError, "Datagram: datagram3 sender hash mismatch for ", ident.ToBase32 ());
-			return;
+			if (const auto destination = from->GetDestinationIdentity ())
+			{
+				if (*destination != ident)
+				{
+					LogPrint (eLogError, "Datagram: datagram3 sender hash mismatch for ", ident.ToBase32 ());
+					return;
+				}
+			}
 		}
 		size_t offset = 34;
 		bool isOptions = false;
@@ -603,36 +612,51 @@ namespace datagram
 		// above.
 		auto session = FindSession (ident);
 		bool acknowledgeSession = false;
+		bool authenticated = false;
 		std::shared_ptr<const i2p::data::LeaseSet> ls;
 		if (session) ls = session->GetRemoteLeaseSet ();
 		if (ls && ls->IsExpired ()) ls = nullptr;
 		if (!ls) ls = m_Owner->FindLeaseSet (ident);
 		if (ls)
 		{
-			if (from && !ls->IsEncryptionKey (from->GetRemoteStaticKeyType (), from->GetRemoteStaticKey ()))
+			std::optional<i2p::garlic::RatchetSessionKey> remoteKey;
+			if (from)
 			{
-				LogPrint (
-					eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram3 from ", ident.ToBase32 ());
-				return;
+				remoteKey = from->GetRemoteStaticKeyIdentity ();
+				if (!ls->IsEncryptionKey (remoteKey->keyType, remoteKey->publicKey.data ()))
+				{
+					LogPrint (
+						eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram3 from ", ident.ToBase32 ());
+					return;
+				}
 			}
 			// Datagram3 itself is unauthenticated. Only a ratchet session whose
 			// destination matches, or whose static key is present in the cached
 			// LeaseSet, may create/refresh a reply session. Hash-only delivery
 			// below remains available without authentication.
-			const bool authenticated = from
-				&& (from->GetDestinationPtr ()
-						? *from->GetDestinationPtr () == ident
-						: ls->IsEncryptionKey (from->GetRemoteStaticKeyType (), from->GetRemoteStaticKey ()));
+			if (from)
+			{
+				if (const auto destination = from->GetDestinationIdentity ())
+					authenticated = *destination == ident;
+				else if (remoteKey)
+					authenticated = ls->IsEncryptionKey (remoteKey->keyType, remoteKey->publicKey.data ());
+			}
 			if (authenticated)
 			{
-				if (!session)
+				if (from && !from->MatchOrSetDestination (ident))
 				{
-					session = ObtainSession (ident);
-					if (session) session->SetVersion (eDatagramV3);
+					LogPrint (eLogWarning, "Datagram: datagram3 session destination changed for ", ident.ToBase32 ());
 				}
-				if (session) session->SetRemoteLeaseSet (ls);
-				if (from && !from->GetDestinationPtr ()) from->SetDestination (ident);
-				acknowledgeSession = session != nullptr;
+				else
+				{
+					if (!session)
+					{
+						session = ObtainSession (ident);
+						if (session) session->SetVersion (eDatagramV3);
+					}
+					if (session) session->SetRemoteLeaseSet (ls);
+					acknowledgeSession = session != nullptr;
+				}
 			}
 			else
 				LogPrint (eLogWarning, "Datagram: unauthenticated datagram3 will not create a reply session");
@@ -644,10 +668,11 @@ namespace datagram
 		else
 		{
 			// Internal consumers such as the torrent tracker still use the
-			// full-identity callback. Only promote when a verified cached
-			// LeaseSet is available; a Datagram3 hash alone is never trusted.
+			// full-identity callback. Promote only after ratchet-session
+			// authentication; a cached LeaseSet or hash alone is never proof
+			// of the sender's identity.
 			auto receiver = FindReceiver (toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3);
-			if (receiver && ls)
+			if (receiver && ls && authenticated)
 				receiver->Invoke (
 					*ls->GetIdentity (), fromPort, toPort, buf + offset, len - offset, isOptions ? &options : nullptr);
 			else

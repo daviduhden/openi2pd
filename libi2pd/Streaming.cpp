@@ -1058,6 +1058,12 @@ namespace stream
 
 	void Stream::ProcessAck (Packet * packet)
 	{
+		// An ACK covers every sent packet with sequence <= ackThrough
+		// except those listed in its NACK array; NACKed packets remain
+		// in m_SentPackets and are tracked in m_NACKedPackets for
+		// retransmission. The same pass samples RTT with resend and
+		// tunnel-change filtering, updates congestion windows and
+		// jitter, and reschedules loss and timeout work.
 		bool acknowledged = false;
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		uint32_t ackThrough = packet->GetAckThrough ();
@@ -3732,6 +3738,11 @@ namespace stream
 
 	void StreamingDestination::RetainFinal (Stream & stream, std::unique_ptr<Packet> fin, bool peerClosed)
 	{
+		// Keep only the final packet and minimal peer/path authority
+		// needed to ACK or retry it after the Stream leaves the map.
+		// Retention is bounded to three retries and a five-minute hard
+		// deadline, and is refused for a stream that is no longer the
+		// live owner of its receive stream ID.
 		if (!m_Started.load () || !fin || !stream.m_RemoteIdentity) return;
 		try
 		{
@@ -3823,6 +3834,10 @@ namespace stream
 
 	void StreamingDestination::HandleFinal (Packet & packet, uint16_t from, uint16_t to)
 	{
+		// Late packets for a retained FIN/CLOSE are accepted only from
+		// the remembered ports and lease encryption key. A valid peer
+		// FIN is answered with a plain ACK without creating a stream;
+		// a RESET releases the retention entry.
 		std::shared_ptr<FinalExchange> state;
 		{
 			std::lock_guard lock (m_StreamsMutex);

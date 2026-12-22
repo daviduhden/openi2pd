@@ -178,6 +178,8 @@ namespace tunnel
 		{
 			return m_CurrentTransport.lock ();
 		}
+		/// Drop the cached session and any pending transports result.
+		/// The in-flight transports task is not cancelled.
 		void Reset ();
 
 	private:

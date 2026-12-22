@@ -5,13 +5,15 @@
  * openi2pd: test datagram options.
  *
  * Checks Datagram2/3 options parsing, including a zero-length mapping,
- * bounded length prefixes, trailing application data and empty gzip
- * output, matching Java's permissive but bounded load path.
+ * bounded length prefixes, trailing application data, empty gzip output
+ * and gzip inflator reuse/reset after malformed input, matching Java's
+ * permissive but bounded load path.
  *
  */
 
 #include <array>
 #include <cassert>
+#include <sstream>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -19,6 +21,130 @@
 
 #include "Datagram.h"
 #include "Gzip.h"
+
+namespace
+{
+std::vector<uint8_t> CompressGzip (const std::vector<uint8_t> & input)
+{
+	i2p::data::GzipDeflator deflator;
+	std::vector<uint8_t> output (input.size () + 4096);
+	const size_t written
+		= deflator.Deflate (input.data (), input.size (), output.data (), output.size ());
+	assert (written > 0);
+	output.resize (written);
+	return output;
+}
+
+std::vector<uint8_t> MalformedGzip ()
+{
+	std::vector<uint8_t> corrupt (20, 0xff);
+	corrupt[0] = 0x1f;
+	corrupt[1] = 0x8b;
+	corrupt[2] = 0x08;
+	for (size_t i = 3; i < 10; ++i) corrupt[i] = 0;
+	corrupt[9] = 0xff;
+	corrupt[10] = 0x06; // reserved deflate block type
+	return corrupt;
+}
+
+void TestGzipInflatorReuseAndMalformed ()
+{
+	const std::vector<uint8_t> payload { 'g', 'z', 'i', 'p', ' ', 'r', 'e', 'u', 's', 'e', ' ', 't', 'e', 's', 't' };
+	const std::string expectedPayload (reinterpret_cast<const char *> (payload.data ()), payload.size ());
+	const auto compressed = CompressGzip (payload);
+	const auto corrupt = MalformedGzip ();
+
+	i2p::data::GzipInflator inflator;
+	std::array<uint8_t, 256> output { };
+	// Null buffers must be rejected before dereferencing.
+	assert (inflator.Inflate (nullptr, 20, output.data (), output.size ()) == 0);
+	assert (inflator.Inflate (compressed.data (), compressed.size (), nullptr, output.size ()) == 0);
+
+	size_t written = inflator.Inflate (compressed.data (), compressed.size (), output.data (), output.size ());
+	assert (written == payload.size ());
+	assert (std::memcmp (output.data (), payload.data (), payload.size ()) == 0);
+	// Fixed-buffer reuse resets the previous stream.
+	written = inflator.Inflate (compressed.data (), compressed.size (), output.data (), output.size ());
+	assert (written == payload.size ());
+	assert (std::memcmp (output.data (), payload.data (), payload.size ()) == 0);
+
+	// A malformed stream fails without ending the zlib state; the next valid
+	// stream must still inflate after reset.
+	assert (inflator.Inflate (corrupt.data (), corrupt.size (), output.data (), output.size ()) == 0);
+	written = inflator.Inflate (compressed.data (), compressed.size (), output.data (), output.size ());
+	assert (written == payload.size ());
+
+	size_t checkedLen = 0;
+	assert (!inflator.InflateChecked (corrupt.data (), corrupt.size (), output.data (), output.size (), checkedLen));
+	assert (checkedLen == 0);
+	assert (inflator.InflateChecked (compressed.data (), compressed.size (), output.data (), output.size (), checkedLen));
+	assert (checkedLen == payload.size ());
+	assert (std::memcmp (output.data (), payload.data (), payload.size ()) == 0);
+
+	// Streaming overload resets between complete streams and remains usable
+	// after a zlib error (it must not call inflateEnd).
+	{
+		std::ostringstream first;
+		inflator.Inflate (compressed.data (), compressed.size (), first);
+		assert (first && first.str () == expectedPayload);
+		std::ostringstream second;
+		inflator.Inflate (compressed.data (), compressed.size (), second);
+		assert (second && second.str () == expectedPayload);
+		std::ostringstream malformed;
+		inflator.Inflate (corrupt.data (), corrupt.size (), malformed);
+		assert (malformed.fail ());
+		std::ostringstream truncated;
+		inflator.Inflate (compressed.data (), 20, truncated);
+		assert (truncated.fail ());
+		std::ostringstream nullInput;
+		inflator.Inflate (static_cast<const uint8_t *> (nullptr), 20, nullInput);
+		assert (nullInput.fail ());
+		std::ostringstream recovered;
+		inflator.Inflate (compressed.data (), compressed.size (), recovered);
+		assert (recovered && recovered.str () == expectedPayload);
+	}
+
+	// The istream overload must feed one gzip member across multiple 16 KiB
+	// reads and reset on reuse.
+	std::vector<uint8_t> largeInput (40000);
+	uint32_t state = 0x12345678u;
+	for (auto & byte : largeInput)
+	{
+		state = state * 1664525u + 1013904223u;
+		byte = static_cast<uint8_t> (state >> 24);
+	}
+	const auto largeCompressed = CompressGzip (largeInput);
+	assert (largeCompressed.size () > 16384);
+	const std::string largeExpected (reinterpret_cast<const char *> (largeInput.data ()), largeInput.size ());
+	const std::string largeWire (reinterpret_cast<const char *> (largeCompressed.data ()), largeCompressed.size ());
+	for (int pass = 0; pass < 2; ++pass)
+	{
+		std::istringstream in (largeWire);
+		std::ostringstream out;
+		inflator.Inflate (in, out);
+		assert (out);
+		const std::string decoded = out.str ();
+		assert (decoded.size () == largeInput.size ());
+		assert (std::memcmp (decoded.data (), largeInput.data (), largeInput.size ()) == 0);
+	}
+	{
+		const auto corruptWire = std::string (reinterpret_cast<const char *> (corrupt.data ()), corrupt.size ());
+		std::istringstream in (corruptWire);
+		std::ostringstream out;
+		inflator.Inflate (in, out);
+		assert (out.fail ());
+		const auto truncatedWire = largeWire.substr (0, 20);
+		std::istringstream truncatedIn (truncatedWire);
+		std::ostringstream truncatedOut;
+		inflator.Inflate (truncatedIn, truncatedOut);
+		assert (truncatedOut.fail ());
+		std::istringstream recoveredIn (largeWire);
+		std::ostringstream recoveredOut;
+		inflator.Inflate (recoveredIn, recoveredOut);
+		assert (recoveredOut && recoveredOut.str () == largeExpected);
+	}
+}
+} // namespace
 
 int main ()
 {
@@ -108,6 +234,8 @@ int main ()
 	assert (inflator.InflateChecked (gzip, sizeof (gzip), uncompressed, sizeof (uncompressed), uncompressedLen));
 	assert (uncompressedLen == 0);
 	assert (uncompressed[0] == 0xaa);
+
+	TestGzipInflatorReuseAndMalformed ();
 
 	return 0;
 }

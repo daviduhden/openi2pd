@@ -109,6 +109,48 @@ void TestQueueDelay ()
 	assert (!queue.UnderPressure (350ms));
 }
 
+void TestQueueWakeupAndDrain ()
+{
+	using namespace std::chrono_literals;
+	i2p::util::Queue<std::shared_ptr<int>, 4, QueueClock> queue;
+	std::atomic<bool> running { true };
+	auto item = std::make_shared<int> (1);
+	assert (!queue.Wait (0, 0));
+	assert (queue.PutIfBelow (item, 4));
+	// Data queued before Wait is observed without another notification.
+	assert (queue.Wait (0, 0));
+	assert (queue.GetSize () == 1);
+	assert (queue.GetNextWithTimeout (0) == item);
+	assert (!queue.GetNextWithTimeout (0));
+
+	// WaitForData returns immediately for pre-existing data and a whole
+	// batch drain preserves FIFO order.
+	auto second = std::make_shared<int> (2);
+	auto third = std::make_shared<int> (3);
+	assert (queue.PutIfBelow (second, 4));
+	assert (queue.PutIfBelow (third, 4));
+	assert (queue.WaitForData (0ms, running));
+	std::list<std::shared_ptr<int>> batch;
+	queue.GetWholeQueue (batch);
+	assert (batch.size () == 2 && batch.front () == second && batch.back () == third);
+	assert (!queue.WaitForData (0ms, running));
+	assert (queue.IsEmpty ());
+
+	// A stopped worker must wake promptly, preserve queued work for the
+	// teardown drain and not report readiness while running is false.
+	assert (queue.PutIfBelow (item, 4));
+	running.store (false, std::memory_order_relaxed);
+	queue.WakeForStop ();
+	assert (!queue.WaitForData (1000ms, running));
+	assert (queue.GetSize () == 1);
+	batch.clear ();
+	queue.GetWholeQueue (batch);
+	assert (batch.size () == 1 && batch.front () == item);
+	assert (queue.IsEmpty ());
+	running.store (true, std::memory_order_relaxed);
+	assert (!queue.WaitForData (0ms, running));
+}
+
 void TestStoppedServiceRejectsWithoutCounting ()
 {
 	using namespace i2p::tunnel;
@@ -131,6 +173,7 @@ int main ()
 {
 	TestQueueBound ();
 	TestQueueDelay ();
+	TestQueueWakeupAndDrain ();
 	TestStoppedServiceRejectsWithoutCounting ();
 	return 0;
 }
