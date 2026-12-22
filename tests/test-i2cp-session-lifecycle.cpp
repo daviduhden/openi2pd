@@ -36,6 +36,7 @@
 #include "I2PEndian.h"
 #include "RouterContext.h"
 #include "Timestamp.h"
+#include "Transports.h"
 #include "version.h"
 #include "Blinding.h"
 #include "i2cp-meta-fixture.h"
@@ -498,6 +499,10 @@ void TestBandwidthLimits ()
 	i2p::context.SetBandwidth (300);
 	clearOption ("transport.inboundkib");
 	clearOption ("transport.outboundkib");
+	clearOption ("transport.burstkib");
+	assert (i2p::config::TransportBurstKiB () == 256);
+	setOption ("transport.burstkib", 0);
+	assert (i2p::config::TransportBurstKiB () == 0);
 	setOption ("transport.burstkib", 512);
 	setOption ("i2cp.inboundlimit", 180);
 	setOption ("i2cp.outboundlimit", 90);
@@ -520,6 +525,16 @@ void TestBandwidthLimits ()
 		assert (frame.size () == 64);
 		return frame;
 	};
+	// Keep changes to the global option map on the same executor
+	// as the handler. Socket delivery alone is not a memory fence.
+	auto configure = [&server] (auto change)
+	{
+		std::packaged_task<void ()> task (std::move (change));
+		auto done = task.get_future ();
+		boost::asio::post (server.GetService (), [task = std::move (task)] () mutable { task (); });
+		assert (done.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+		done.get ();
+	};
 	auto frame = readLimits ();
 	assert (field (frame, 0) == 180);
 	assert (field (frame, 1) == 90);
@@ -532,9 +547,12 @@ void TestBandwidthLimits ()
 
 	// Unset client overrides use Java's router * 2 / 3 rule. A burst rate
 	// below the steady limit is clamped up to it.
-	clearOption ("i2cp.inboundlimit");
-	clearOption ("i2cp.outboundlimit");
-	setOption ("transport.burstkib", 128);
+	configure ([clearOption, setOption]
+		{
+			clearOption ("i2cp.inboundlimit");
+			clearOption ("i2cp.outboundlimit");
+			setOption ("transport.burstkib", 128);
+		});
 	frame = readLimits ();
 	assert (field (frame, 0) == 200);
 	assert (field (frame, 1) == 200);
@@ -546,11 +564,23 @@ void TestBandwidthLimits ()
 	for (size_t i = 7; i < 16; ++i) assert (field (frame, i) == 0);
 
 	// Values are clamped to the positive 32-bit range and never truncated.
-	setOption ("i2cp.inboundlimit", std::numeric_limits<uint32_t>::max ());
+	configure ([setOption] { setOption ("i2cp.inboundlimit", std::numeric_limits<uint32_t>::max ()); });
 	frame = readLimits ();
 	assert (field (frame, 0) == static_cast<uint32_t> (std::numeric_limits<int32_t>::max ()));
+	configure ([clearOption] { clearOption ("i2cp.inboundlimit"); });
+
+	// Active bursts can differ. The other direction retains its
+	// own configured fallback until its budget starts.
+	i2p::transport::transports.Budget (true).Reset (600, 900);
+	frame = readLimits ();
+	assert (field (frame, 0) == 400 && field (frame, 1) == 200);
+	assert (field (frame, 2) == 600 && field (frame, 3) == 900);
+	assert (field (frame, 4) == 300 && field (frame, 5) == 300);
+	i2p::transport::transports.Budget (false).Reset (450, 700);
+	frame = readLimits ();
+	assert (field (frame, 1) == 300 && field (frame, 4) == 450);
+	assert (field (frame, 3) == 900 && field (frame, 5) == 700);
 	server.Stop ();
-	clearOption ("i2cp.inboundlimit");
 	clearOption ("i2cp.outboundlimit");
 	clearOption ("transport.burstkib");
 	if (previousBandwidth)
@@ -1048,7 +1078,6 @@ int main ()
 	server.Stop ();
 	TestHostLookupProtocolAndLogPrivacy ();
 	TestGetDateConditional ();
-	TestBandwidthLimits ();
 	TestServerLifecycle ();
 	TestAuth (true);
 	TestAuth (false);
@@ -1057,5 +1086,7 @@ int main ()
 	TestDelivery (true);
 	TestSubsessions (true);
 	TestSubsessions (false);
+	// This fixture initializes process-wide transport budgets.
+	TestBandwidthLimits ();
 	return 0;
 }

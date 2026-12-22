@@ -99,6 +99,11 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Compare I2CP BandwidthLimits fields 3 and 5 under asymmetric
+  transport snapshots. Equal startup credits can conceal reuse of
+  the larger credit for both directions. Check absent and explicit
+  zero burst values before transport startup clamps the raw option.
+
 - Keep I2CP server snapshots read-only. Session handlers pin a mutable
   destination under the same mutex and release the lock before use.
   Capture HostLookup option flags by value because the request borrows

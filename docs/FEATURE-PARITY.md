@@ -1074,3 +1074,11 @@ negative cache, layered torrent bandwidth policy, creation metadata
 options, the Android first-run wizard, and broader Android/TUI
 diagnostic pages. They remain implementation or policy decisions rather
 than validated features; no completion is claimed for them here.
+
+## December 22 follow-up to PROP-1213
+
+The I2CP reply now preserves independent inbound and outbound burst
+credit even when one budget is still uninitialized. Normal startup
+currently configures equal credits. See the [source comparison](INTEROPERABILITY.md).
+Implemented / static, Pending CI compilation and Pending CI tests.
+This change does not establish full client protocol parity.

@@ -14,6 +14,7 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include <cstdint>
 #include <string>
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/variables_map.hpp>
@@ -34,6 +35,7 @@ namespace i2p
 namespace config
 {
 	extern boost::program_options::variables_map m_Options;
+	inline constexpr std::uint32_t DEFAULT_TRANSPORT_BURST_KIB = 256;
 
 	/*
 	 * @brief Initialize list of acceptable parameters
@@ -162,6 +164,14 @@ namespace config
 	template <typename T> bool GetOption (const std::string & name, T & value)
 	{
 		return GetOption (name.c_str (), value);
+	}
+
+	/// Read the raw burst limit before applying budget clamps.
+	/// Embedders may omit registration of the CLI defaults.
+	inline std::uint32_t TransportBurstKiB ()
+	{
+		std::uint32_t value;
+		return GetOption ("transport.burstkib", value) ? value : DEFAULT_TRANSPORT_BURST_KIB;
 	}
 
 	bool GetOptionAsAny (const char * name, boost::any & value);

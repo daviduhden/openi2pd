@@ -1528,3 +1528,22 @@ RSA signing/key generation, Sybil analysis, client destination negative
 cache, full layered torrent bandwidth policy, creation metadata options
 and Android/TUI diagnostic expansions. They are not claimed as
 interoperable or complete by this fixture, documentation or CI note.
+
+## December 22 I2CP bandwidth comparison
+
+The latest stable Java tag was rechecked against both remotes.
+`i2p-2.14.1` peels from `1e85daffd1d5ab4add91a0fc7af30525dcca2808`
+to `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Development suffixes
+remain separate. See the [I2CP specification](https://i2p.net/en/docs/specs/i2cp/)
+and [Java handleGetBWLimits](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/router/java/src/net/i2p/router/client/ClientMessageEventListener.java#L838-L845).
+
+Java reads each direction independently. Native replies now resolve
+each burst from its own transport snapshot, falling back to configuration
+only for an uninitialized direction. Preserve the native steady-rate
+floor, client overrides, two-thirds default and one-second window.
+The loopback fixture covers asymmetric and partially initialized budgets.
+Live differential validation remains pending.
+
+Transport startup and I2CP share the 256 KiB default when an embedder
+has no registered burst option. An explicit zero remains subject to
+the normal 128 KiB minimum and steady-rate floor in the reply.

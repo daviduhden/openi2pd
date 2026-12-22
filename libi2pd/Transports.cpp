@@ -243,10 +243,10 @@ namespace transport
 		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel))
 			return; // Start/Stop are single lifecycle calls; never replace a live thread
 		i2p::util::SealInitialClock ();
-		uint32_t inRate = 0, outRate = 0, burst = 256;
+		uint32_t inRate = 0, outRate = 0;
 		i2p::config::GetOption ("transport.inboundkib", inRate);
 		i2p::config::GetOption ("transport.outboundkib", outRate);
-		i2p::config::GetOption ("transport.burstkib", burst);
+		const auto burst = i2p::config::TransportBurstKiB ();
 		m_InBudget.Reset (inRate, burst);
 		m_OutBudget.Reset (outRate, burst);
 		if (m_Thread)

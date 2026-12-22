@@ -3274,14 +3274,15 @@ namespace client
 		};
 		const uint32_t routerIn = routerLimit (true);
 		const uint32_t routerOut = routerLimit (false);
-		uint32_t burstKiB = 0;
-		if (inBudget.burstKiB || outBudget.burstKiB)
-			burstKiB = std::max (inBudget.burstKiB, outBudget.burstKiB);
-		else if (!i2p::config::GetOption ("transport.burstkib", burstKiB))
-			burstKiB = 256;
-		burstKiB = static_cast<uint32_t> (std::clamp<uint64_t> (burstKiB, 128, 65536));
-		const uint32_t routerInBurst = std::max (routerIn, burstKiB);
-		const uint32_t routerOutBurst = std::max (routerOut, burstKiB);
+		// Each direction owns its burst credit. During initialization
+		// only one budget may have a live snapshot.
+		const auto burstLimit = [] (uint32_t rate, uint32_t credit)
+		{
+			if (!credit) credit = i2p::config::TransportBurstKiB ();
+			return std::max (rate, std::clamp (credit, 128u, 65536u));
+		};
+		const uint32_t routerInBurst = burstLimit (routerIn, inBudget.burstKiB);
+		const uint32_t routerOutBurst = burstLimit (routerOut, outBudget.burstKiB);
 		const auto clientLimit = [&clamp] (uint32_t configured, uint32_t router)
 		{
 			if (configured) return clamp (configured);
