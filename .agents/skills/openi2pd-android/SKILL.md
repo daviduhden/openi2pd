@@ -128,6 +128,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Resolve rating labels once per dialog before calling setText. A
+  conditional that mixes a resource ID with a String cannot select
+  an overload. Check both draft restoration and nested selection.
+
 - Check manifest assertions against the public SDK for the oldest
   device. Read the foreground service mask from ServiceInfo through
   getForegroundServiceType() and guard newer bits by API level.

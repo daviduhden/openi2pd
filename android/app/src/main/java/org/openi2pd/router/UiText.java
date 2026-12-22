@@ -104,6 +104,11 @@ final class UiText {
         return resource == 0 ? token : context.getString(resource);
     }
 
+    // Keep each dialog's localized labels indexed by wire rating.
+    static String[] commentRatingOptions(String unrated) {
+        return new String[] {unrated, "1/5", "2/5", "3/5", "4/5", "5/5"};
+    }
+
     /*
      * Bounded comment page decision. The server clamps an offset past the
      * retained set to an empty page; an empty non-zero page is corrected

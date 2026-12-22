@@ -4,8 +4,8 @@
  *
  * openi2pd: CommentPresentationTest.
  *
- * Pure-JVM tests for bounded comment page normalization and stale-page
- * correction. No Android Context, emulator or native library is used.
+ * Pure-JVM tests for comment rating labels and bounded paging.
+ * No Android Context, emulator or native library is used.
  */
 package org.openi2pd.router;
 
@@ -16,6 +16,17 @@ import org.junit.Test;
 
 public final class CommentPresentationTest {
     private static final int PAGE = TorrentControl.COMMENT_PAGE;
+
+    @Test
+    public void ratingLabelsRetainTheDialogLocaleAndWireOrder() {
+        String[] first = UiText.commentRatingOptions("Unrated");
+        String[] second = UiText.commentRatingOptions("Sin valorar");
+        assertEquals("Unrated", first[0]);
+        assertEquals("Sin valorar", second[0]);
+        assertEquals(6, second.length);
+        for (int rating = 1; rating <= 5; ++rating)
+            assertEquals(rating + "/5", second[rating]);
+    }
 
     @Test
     public void newestAndOlderPagesExposeBothDirections() {

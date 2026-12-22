@@ -2877,18 +2877,18 @@ public final class TorrentsFragment extends Fragment {
         textLayout.addView(text);
         form.addView(textLayout);
         final int[] rating = {initialRating};
+        String[] options = UiText.commentRatingOptions(getString(R.string.torrent_comment_no_rating));
         MaterialButton chooseRating = UiFactory.button(requireContext());
-        chooseRating.setText(initialRating == 0 ? R.string.torrent_comment_no_rating
-                                                : initialRating + "/5");
+        chooseRating.setText(options[initialRating]);
         chooseRating.setOnClickListener(ignored -> {
             if (!dialogOwner.ready())
                 return;
-            String[] options = {getString(R.string.torrent_comment_no_rating), "1/5", "2/5", "3/5",
-                    "4/5", "5/5"};
             dialogBuilder()
                     .setTitle(R.string.torrent_comment_rating)
                     .setSingleChoiceItems(options, rating[0],
                             (choice, value) -> {
+                                if (!dialogOwner.ready())
+                                    return;
                                 rating[0] = value;
                                 commentDraftRating = value;
                                 chooseRating.setText(options[value]);
