@@ -102,6 +102,10 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- In catalog fixtures, quote the entire expected diagnostic with
+  `\Q...\E`. Single quotes inside a Perl /x pattern do not preserve
+  spaces. Include a control with a space removed from the key.
+
 - Hosts import and export prompts localize only the review labels,
   counts and confirmation hints. Preserve the a/f/u source tokens,
   wildcard and file extension, and keep ticket values and document

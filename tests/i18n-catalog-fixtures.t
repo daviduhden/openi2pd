@@ -116,6 +116,12 @@ sub fixture_result {
     return run_checker($tmp);
 }
 
+# A literal catalog key can include spaces and regex metacharacters.
+sub missing_literal {
+    my ($diagnostic) = @_;
+    return qr/\Q$diagnostic\E/x;
+}
+
 my @base = ( [ 'Status', 'Estado' ] );
 
 my ( $code, $out ) = fixture_result( \@base, [], {}, {} );
@@ -134,11 +140,13 @@ like( $out, qr/1[ ]keys/x, 'clean fixture reports coverage' );
     {},
 );
 is( $code, 1, 'autoconf ASK* macro literals require catalog entries' );
-like( $out, qr/missing[ ]source[ ]literal[ ]'Ask probe'/x,
+like( $out, missing_literal("missing source literal 'Ask probe'"),
     'ASKYN_MACRO confirmation operand is harvested' );
-like( $out, qr/missing[ ]source[ ]literal[ ]'Enter probe'/x,
+unlike( $out, missing_literal("missing source literal 'Askprobe'"),
+    'a missing space changes the catalog key' );
+like( $out, missing_literal("missing source literal 'Enter probe'"),
     'ASKYN_MACRO prompt operand is harvested' );
-like( $out, qr/missing[ ]source[ ]literal[ ]'Bool probe'/x,
+like( $out, missing_literal("missing source literal 'Bool probe'"),
     'ASK_BOOL operand is harvested' );
 
 ( $code, $out ) = fixture_result(
@@ -148,7 +156,7 @@ like( $out, qr/missing[ ]source[ ]literal[ ]'Bool probe'/x,
     {},
 );
 is( $code, 1, 'optional mail client literals require catalog entries' );
-like( $out, qr/missing[ ]source[ ]literal[ ]'Mail probe'/x,
+like( $out, missing_literal("missing source literal 'Mail probe'"),
     'mail/main.cpp is harvested when present' );
 
 ( $code, $out ) = fixture_result(
@@ -162,7 +170,7 @@ like( $out, qr/missing[ ]source[ ]literal[ ]'Mail probe'/x,
     {},
 );
 is( $code, 1, 'fixed TUI label tables require catalog entries' );
-like( $out, qr/missing[ ]source[ ]literal[ ]'Files probe'/x,
+like( $out, missing_literal("missing source literal 'Files probe'"),
     'tabNames label table is harvested' );
 
 ( $code, $out ) = fixture_result(
@@ -176,9 +184,9 @@ like( $out, qr/missing[ ]source[ ]literal[ ]'Files probe'/x,
     {},
 );
 is( $code, 1, 'ternary tr() labels require catalog entries' );
-like( $out, qr/missing[ ]source[ ]literal[ ]'Probe yes'/x,
+like( $out, missing_literal("missing source literal 'Probe yes'"),
     'ternary true label is harvested' );
-like( $out, qr/missing[ ]source[ ]literal[ ]'Probe no'/x,
+like( $out, missing_literal("missing source literal 'Probe no'"),
     'ternary false label is harvested' );
 
 ( $code, $out ) = fixture_result(
@@ -192,7 +200,7 @@ like( $out, qr/missing[ ]source[ ]literal[ ]'Probe no'/x,
     {},
 );
 is( $code, 1, 'ntr plural keys must exist in every catalog' );
-like( $out, qr/missing[ ]plural[ ]source[ ]literal[ ]'%d items'/x,
+like( $out, missing_literal("missing plural source literal '%d items'"),
     'plural lookup is keyed by the English plural operand' );
 
 ( $code, $out ) = fixture_result(
