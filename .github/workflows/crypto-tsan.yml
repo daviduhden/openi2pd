@@ -36,7 +36,7 @@ jobs:
         run: |
           set -euo pipefail
           diagnostic="$RUNNER_TEMP/crypto-tsan"
-          export LD_LIBRARY_PATH="$diagnostic/prefix/lib:${LD_LIBRARY_PATH:-}"
+          export LD_LIBRARY_PATH="$diagnostic/prefix/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export OPENSSL_MODULES="$diagnostic/prefix/lib/ossl-modules"
           cmake -S build -B "$diagnostic/project" -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \

@@ -122,7 +122,7 @@ runs:
               ln -sfn "${binutils_prefix}/bin/${tool}" "${toolchain_bin}/${tool}"
             fi
           done
-          ld_path="${gcc_prefix}/lib64:${gcc_prefix}/lib:${llvm_prefix}/lib:${ld_path}"
+          ld_path="${gcc_prefix}/lib64:${gcc_prefix}/lib:${llvm_prefix}/lib${ld_path:+:${ld_path}}"
         fi
         if [ "$INSTALL_LIBRARIES" = 'true' ]; then
           boost_prefix="$(brew --prefix boost)"
@@ -134,12 +134,12 @@ runs:
             echo "BOOST_ROOT=${boost_prefix}"
             echo "OPENSSL_ROOT_DIR=${openssl_prefix}"
             echo "ZLIB_ROOT=${zlib_prefix}"
-            echo "CMAKE_PREFIX_PATH=${boost_prefix}:${openssl_prefix}:${miniupnpc_prefix}:${ncurses_prefix}:${zlib_prefix}:${CMAKE_PREFIX_PATH:-}"
-            echo "CMAKE_INCLUDE_PATH=${ncurses_prefix}/include:${CMAKE_INCLUDE_PATH:-}"
-            echo "CMAKE_LIBRARY_PATH=${ncurses_prefix}/lib:${CMAKE_LIBRARY_PATH:-}"
-            echo "PKG_CONFIG_PATH=${boost_prefix}/lib/pkgconfig:${openssl_prefix}/lib/pkgconfig:${miniupnpc_prefix}/lib/pkgconfig:${ncurses_prefix}/lib/pkgconfig:${zlib_prefix}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+            echo "CMAKE_PREFIX_PATH=${boost_prefix}:${openssl_prefix}:${miniupnpc_prefix}:${ncurses_prefix}:${zlib_prefix}${CMAKE_PREFIX_PATH:+:${CMAKE_PREFIX_PATH}}"
+            echo "CMAKE_INCLUDE_PATH=${ncurses_prefix}/include${CMAKE_INCLUDE_PATH:+:${CMAKE_INCLUDE_PATH}}"
+            echo "CMAKE_LIBRARY_PATH=${ncurses_prefix}/lib${CMAKE_LIBRARY_PATH:+:${CMAKE_LIBRARY_PATH}}"
+            echo "PKG_CONFIG_PATH=${boost_prefix}/lib/pkgconfig:${openssl_prefix}/lib/pkgconfig:${miniupnpc_prefix}/lib/pkgconfig:${ncurses_prefix}/lib/pkgconfig:${zlib_prefix}/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
           } >> "$GITHUB_ENV"
-          ld_path="${zlib_prefix}/lib:${miniupnpc_prefix}/lib:${ncurses_prefix}/lib:${openssl_prefix}/lib:${boost_prefix}/lib:${prefix}/lib:${ld_path}"
+          ld_path="${zlib_prefix}/lib:${miniupnpc_prefix}/lib:${ncurses_prefix}/lib:${openssl_prefix}/lib:${boost_prefix}/lib:${prefix}/lib${ld_path:+:${ld_path}}"
         fi
 
         if [ -n "$ld_path" ]; then

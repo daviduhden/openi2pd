@@ -612,6 +612,11 @@ sub has_junit_path {
         next unless $args->[$index] eq '--output-junit';
         my $path = $args->[ $index + 1 ];
         return 0 if $path eq q{""} || $path eq q{''};
+        return 0 if $path =~ /^-/x;
+        # Shell redirections such as 2>&1, 1>log or report>log are not
+        # report paths even when their first character is alphanumeric.
+        return 0 if $path =~ /^[0-9]*[<>]/x;
+        return 0 if $path !~ /^['"]/x && $path =~ /[<>]/x;
         return $path =~ /^ [^<>-] /x;
     }
     return 0;
@@ -915,9 +920,11 @@ sub sanitizer_evidence_errors {
 sub sanitizer_image_errors {
     my ( $active, $upload ) = @_;
     my @violations;
-    my $record = indented_named_step( $active,
+    my $identity_step = indented_named_step( $active,
         'Record sanitizer reproduction identities' ) // q{};
-    my ($list) = $record =~ / for [ ] image [ ] in [ ] ([^;\n]+) ; [ ] do /x;
+    # Shell backslash-newline continuations join the real loop list.
+    ( my $loop_step = $identity_step ) =~ s/\\\r?\n[ \t]*/ /gx;
+    my ($list) = $loop_step =~ / for [ ] image [ ] in [ ] ([^;\n]+) ; [ ] do /x;
     my %hashed = map { $_ => 1 } split /\s+/x, $list // q{};
     for my $image (
         qw(test-eddsa test-i2ptunnel-stop test-i2ptunnel-targets
@@ -933,14 +940,21 @@ sub sanitizer_image_errors {
               "validation.yml: sanitizer executable evidence missing: $image";
         }
     }
+    # Publishing the binaries alone loses the revision and hashes.
+    if ( !defined $upload || $upload !~ /^[ ]+sanitizer-evidence[ ]*$/mx ) {
+        push @violations,
+          'validation.yml: sanitizer identity evidence missing: upload directory';
+    }
     for my $marker (
-        'sha256sum "$image_path"',
+        'if: always()',
+        'set -euo pipefail',
+        'sha256sum "$image_path" >> sanitizer-evidence/images.sha256',
         'image_path="build-sanitizers/tests/$image"',
         'sanitizer-evidence/revision.txt',
         'sanitizer-evidence/missing-images.txt'
       )
     {
-        if ( index( $record, $marker ) < 0 ) {
+        if ( index( $identity_step, $marker ) < 0 ) {
             push @violations,
               "validation.yml: sanitizer identity evidence missing: $marker";
         }

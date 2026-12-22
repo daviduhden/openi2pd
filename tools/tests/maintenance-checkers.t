@@ -399,7 +399,11 @@ sub reusable_workflow_fixtures {
     write_file( $caller, $step . "ctest -N && $valid\n" );
     ( $code, $out ) = run_checker($checker);
     is( $code, 0, 'quoted separators stay inside CTest arguments' );
-    for my $operand ( q{""}, q{''}, '--verbose', '> log', q{} ) {
+    for my $operand (
+        q{""}, q{''}, '--verbose', '> log', q{},
+        '2>/dev/null', '2>&1', '1>log', 'report>log'
+      )
+    {
         my $command = "ctest.exe --no-tests=error --output-junit $operand";
         write_file( $caller, $step . "$command\n" );
         ( $code, $out ) = run_checker($checker);
@@ -1324,7 +1328,8 @@ sub validation_workflow_fixtures {
         'test-i2np-dispatch-policy test-tui-ipc-regression',
         'build-sanitizers/tests/test-ntcp2-session-confirmed-payload',
         'sanitizer-evidence/revision.txt',
-        'sha256sum'
+        'sha256sum "$image_path"',
+        'sanitizer-evidence/images.sha256'
       )
     {
         my $candidate = $validation_source;
@@ -1360,21 +1365,26 @@ sub validation_workflow_fixtures {
             'sanitizer capture diagnostic'
         );
     }
-    for my $log_name ( 'sanitizer-configure.log', 'sanitizer-build.log' ) {
+    for my $log_name ( 'sanitizer-configure.log', 'sanitizer-build.log',
+        'sanitizer-evidence' ) {
         my $candidate = $validation_source;
         my $changed   = $candidate =~ s/^[ \t]*\Q$log_name\E[ \t]*\n//mx;
-        ok( $changed, 'sanitizer upload mutation preserves tee capture' );
+        ok( $changed, 'sanitizer upload mutation preserves evidence creation' );
         write_file( $validation, $candidate );
         ( $code, $out ) = run_checker($checker);
         is( $code, 1, 'sanitizer capture requires artifact publication' );
+        my $kind = $log_name eq 'sanitizer-evidence' ? 'identity' : 'build';
+        my $expected = "sanitizer $kind evidence missing: upload";
         like(
             $out,
-            qr/sanitizer[ ]build[ ]evidence[ ]missing:[ ]upload/x,
+            qr/\Q$expected\E/x,
             'sanitizer upload diagnostic'
         );
     }
     for my $boundary (
         [ 'Build and run sanitizer CTest matrix', 'set -euo pipefail' ],
+        [ 'Record sanitizer reproduction identities', 'if: always()' ],
+        [ 'Record sanitizer reproduction identities', 'set -euo pipefail' ],
         [ 'Upload sanitizer test logs',           'if: always()' ] )
     {
         my ( $step, $operand ) = @{$boundary};
@@ -1386,10 +1396,13 @@ s{($step_heading[ ]\Q$step\E\n(?:(?!$step_heading).)*?)\Q$operand\E}{$1 . 'missi
         write_file( $validation, $candidate );
         ( $code, $out ) = run_checker($checker);
         is( $code, 1,
-            'sanitizer pipeline and unconditional upload are required' );
+            'sanitizer pipeline and unconditional evidence steps are required' );
+        my $kind = $step eq 'Record sanitizer reproduction identities'
+          ? 'identity' : 'build';
+        my $expected = "sanitizer $kind evidence missing";
         like(
             $out,
-            qr/sanitizer[ ]build[ ]evidence[ ]missing/x,
+            qr/\Q$expected\E/x,
             'sanitizer failure-boundary diagnostic'
         );
     }

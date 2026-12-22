@@ -226,9 +226,13 @@ jobs:
         uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax
       - name: Locate LLVM symbolizer
         run: |
-          clang_path=$(readlink -f "$(command -v clang)")
-          symbolizer="$(dirname "$clang_path")/llvm-symbolizer"
-          if [ -n "$symbolizer" ]; then
+          clang_command="$(command -v clang || true)"
+          clang_path=""
+          if [ -n "$clang_command" ]; then
+            clang_path="$(readlink -f "$clang_command")"
+          fi
+          if [ -n "$clang_path" ]; then
+            symbolizer="$(dirname "$clang_path")/llvm-symbolizer"
             if [ -x "$symbolizer" ]; then
               echo "ASAN_SYMBOLIZER_PATH=$symbolizer" >> "$GITHUB_ENV"
               exit 0
@@ -258,7 +262,7 @@ jobs:
           crypto_flags=()
           if [ "$SANITIZER_NAME" = tsan ]; then
             test "$TSAN_OPENSSL_PREFIX" = "$RUNNER_TEMP/crypto-tsan/prefix"
-            export LD_LIBRARY_PATH="$TSAN_OPENSSL_PREFIX/lib:${LD_LIBRARY_PATH:-}"
+            export LD_LIBRARY_PATH="$TSAN_OPENSSL_PREFIX/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export OPENSSL_MODULES="$TSAN_OPENSSL_PREFIX/lib/ossl-modules"
             crypto_flags=(
               "-DOPENSSL_ROOT_DIR=$TSAN_OPENSSL_PREFIX"
@@ -285,6 +289,7 @@ jobs:
       - name: Record sanitizer reproduction identities
         if: always()
         run: |
+          set -euo pipefail
           mkdir -p sanitizer-evidence
           git rev-parse HEAD > sanitizer-evidence/revision.txt
           for image in test-eddsa test-i2ptunnel-stop test-i2ptunnel-targets \
