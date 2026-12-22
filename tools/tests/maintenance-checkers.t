@@ -526,7 +526,7 @@ q{Android AVD producer and emulator must share a verified lookup directory};
     my $missing_token = $android_source;
     ok(
         $missing_token =~
-          s/^[ ]{10}github-token: \$\{\{ github\.token \}\}\n//mx,
+          s/^[ ]{10}github-token:[ ]\$\{\{[ ]github\.token[ ]\}\}\n//mx,
         'fixture removes the explicit artifact-download token'
     );
     write_file( $android, $missing_token );
@@ -541,7 +541,7 @@ q{Android AVD producer and emulator must share a verified lookup directory};
     my $legacy_cert_label = $android_source;
     ok(
         $legacy_cert_label =~
-          s/V3\.0 Signer: certificate SHA-256 digest:/Signer #1 certificate SHA-256 digest:/x,
+          s/\QV3.0 Signer: certificate SHA-256 digest:\E/Signer #1 certificate SHA-256 digest:/x,
         'fixture restores the legacy apksigner certificate label'
     );
     write_file( $android, $legacy_cert_label );
@@ -1481,6 +1481,7 @@ sub agent_maintenance_workflow_fixtures {
         qr/interpreter[ ]policy[ ]requires[ ]Perl/x,
         'runtime rejection identifies the interpreter policy'
     );
+    write_file( $maintenance, $maintenance_source );
     return;
 }
 

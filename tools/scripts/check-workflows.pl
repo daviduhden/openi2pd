@@ -1111,7 +1111,7 @@ q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
     for my $marker (
         q{source_ref:},
         q{description: Exact commit or tag for rebuilding a published release},
-        q{path: .workflow-stage},
+        "path: .workflow-stage\n",
         q{sparse-checkout: .github/actions/stage-candidate},
         q{.workflow-stage/.github/actions/stage-candidate/action.yml},
         q{source_ref: ${{ inputs.source_ref }}}
