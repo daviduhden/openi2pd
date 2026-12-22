@@ -10168,3 +10168,20 @@ evidence and pending checks.
   `openi2pd-build`, `openi2pd-i2p-interop`) and the agent-knowledge
   validator passed locally. All changes remain Implemented / static,
   Pending CI compilation and Pending CI tests.
+- The completed Windows MSVC job (`157981740150`) exposed three further
+  `libi2pd` compile defects beyond LeaseSet/NetDb: `Reseed.cpp` called
+  the non-existent free `boost::asio::async_read_some` instead of the
+  socket member, `RouterInfo::SaveToArtifact` reassigned a `const`
+  `identityLen`, and `LocalRouterInfo` could not access the private
+  `CloneAddresses`/`InstallAddresses` helpers. They are corrected by
+  moving the two copy-on-write address helpers to protected, using
+  `sock.async_read_some`, and making `identityLen` mutable before
+  hashing. Earlier failed jobs did not reach these translation units;
+  fresh CI remains required.
+- Static Android review found two latent failures: the JUnit report
+  checker required both unit or both device suites inside one XML file
+  although Gradle emits one report per class, and `DisplayTextTest`
+  expected a sanitized string that omitted the preserved `g`. The
+  checker now tracks each required suite across separate reports and the
+  workflow self-test covers split fixtures; the expectation is corrected.
+  Android JVM/device execution remains Pending CI tests.

@@ -3692,4 +3692,10 @@ maintenance/workflow fixtures lost escaped spaces, matched only a path
 prefix, and failed to restore a shared temporary workflow. The fixes
 are Implemented / static only. Fresh manual CI is required before
 claiming compilation, static-lane, packaging, sanitizer, fuzzer,
-Android, OpenBSD or Windows validation for this correction.
+Android, OpenBSD or Windows validation for this correction. The
+completed MSVC job also exposed `Reseed.cpp`'s free
+`boost::asio::async_read_some`, a const `identityLen` reassignment in
+`RouterInfo.cpp`, and private address helpers needed by
+`LocalRouterInfo`; those are corrected statically as well. Android
+static review also corrected the JUnit report guard to combine
+per-class XML reports and the `DisplayTextTest` sanitizer expectation.

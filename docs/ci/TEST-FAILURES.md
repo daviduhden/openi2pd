@@ -2589,3 +2589,18 @@ at repository-root `tests/i18n-catalog-fixtures.t`; use
 `${PROJECT_ROOT}`. The later `perl tests/i18n-catalog-fixtures.t` and
 static checker steps in that job were skipped and remain pending on the
 corrected revision.
+
+### TF-826F-03 — JUnit guard required two classes in one report
+
+The Android workflow calls `android/tools/check-junit-reports.sh`
+with `--require-unit-tests` and `--require-device-tests`, but Gradle
+writes one `TEST-<class>.xml` report per test class. The previous
+compound XPath required `RouterControlOpTest` and
+`CommentPresentationTest` in the same XML file (and likewise both
+device suites), so it would reject valid split reports even when all
+classes executed. Track each required suite independently across the
+report loop and require both flags at the end. The workflow self-test
+now supplies split XML fixtures for both lanes. `DisplayTextTest`
+also expected `"abcde f \uFFFDh"` after sanitizing input containing
+`...f\u0000g...`; `DisplayText.sanitize` preserves the `g`, so the
+expectation must be `"abcde f g\uFFFDh"`.

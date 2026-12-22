@@ -1091,3 +1091,11 @@ For dashboard liveness, trace progress.sequence through metric row 23,
 the bounded Binder codec and SamplerWatch. Preserve the 23-row reader
 migration. A UI delivery gap restarts observation, and an unchanged
 receipt says nothing about a specific executor until sampling resumes.
+
+Gradle and instrumentation emit one `TEST-<class>.xml` per test class.
+`android/tools/check-junit-reports.sh` must accumulate each required
+suite across reports before requiring unit or device coverage; never
+require two classes in one XPath report predicate. Keep the workflow
+split-report fixtures synchronized. Sanitizer expectations must account
+for retained ordinary characters as well as replaced controls and lone
+surrogates.

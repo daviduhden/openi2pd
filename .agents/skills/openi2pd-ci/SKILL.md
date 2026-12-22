@@ -1096,3 +1096,8 @@ Cross-directory fixture paths in `tools/CMakeLists.txt` use
 `${PROJECT_ROOT}` rather than `${CMAKE_CURRENT_SOURCE_DIR}`; otherwise
 `tools/tests/perl-portability.t` and the optional Perl::Critic inventory
 disagree with recursive discovery.
+
+A Windows MSVC build compiles translation units in parallel, so a failed
+job log can disclose multiple independent compile defects even after the
+first library error. Read the complete failed job log and correct every
+reported translation unit rather than stopping at the first error.

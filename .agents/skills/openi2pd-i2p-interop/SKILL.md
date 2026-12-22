@@ -921,3 +921,10 @@ advertised MTU and the last attempted test. None proves a live mapping.
   lifecycle rather than the base private container. Keep SAM and other
   `GetService()` bindings by reference because `io_context` is
   non-copyable.
+
+- `LocalRouterInfo` needs `RouterInfo::CloneAddresses()` and
+  `InstallAddresses()` to stay protected; the single-address `CloneAddress`
+  helper remains private. Reseed proxy CONNECT chunks use the socket's
+  member `async_read_some`, not a free `boost::asio::async_read_some`.
+  RouterInfo artifact identity-length locals must be mutable before they
+  are validated and hashed.

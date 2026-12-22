@@ -2917,3 +2917,29 @@ deleted const-context overload. Keep a mutable reference
 (`auto & service = m_Owner.GetService()`); no other copied
 `GetService()` binding exists in the tree. Packaging jobs stopped
 before package or container validation.
+
+### CE-826F-04 — Reseed used a non-existent free async_read_some
+
+Windows MSVC run `51154019572` job `157981740150` reported
+`Reseed.cpp:1898`: `async_read_some` is not a member of
+`boost::asio` (nor a free composed operation). The proxy CONNECT
+response chunk must be read through the member operation
+`sock.async_read_some(boost::asio::buffer(responseChunk), ...)`;
+`boost::asio::async_read`/`async_write` remain the free operations.
+No other free `async_read_some` call exists in the tree.
+
+### CE-826F-05 — RouterInfo artifact length const assignment
+
+The same MSVC job rejected `RouterInfo.cpp:1402`: `identityLen` was
+declared `const size_t` and later normalized to zero when the identity
+prefix was invalid or longer than the buffer. Keep the local mutable
+before hashing; the invalid path still skips SHA256 and rejects the
+artifact.
+
+### CE-826F-06 — LocalRouterInfo could not reach address helpers
+
+The same job rejected `LocalRouterInfo` calls to `CloneAddresses()` and
+`InstallAddresses()` at `RouterInfo.cpp:2590..2642` because the helpers
+were declared private in `RouterInfo`. Make those two copy-on-write
+address helpers protected while `CloneAddress` remains private.
+No other derived-class call to a private RouterInfo helper exists.
