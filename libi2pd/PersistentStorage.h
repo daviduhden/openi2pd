@@ -87,6 +87,9 @@ using ArtifactRemover = std::function<bool (StorageArtifact kind, std::string_vi
 constexpr size_t MAX_ARTIFACT_SIZE = 16 * 1024;
 constexpr size_t MAX_STORED_TAGS = 4096;
 constexpr size_t STORED_TAG_BYTES = 68;
+/// RouterInfo cache leaves are bounded by the RouterInfo wire cap.
+constexpr size_t ROUTER_CACHE_LIMIT = 4096;
+constexpr size_t PROFILE_CACHE_LIMIT = 16384;
 
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
@@ -127,7 +130,6 @@ struct PrivateInputSpec
 /// derived from the canonical identity by the worker.
 inline constexpr std::string_view ROUTER_CACHE_INPUT = "ri-";
 inline constexpr std::string_view PROFILE_CACHE_INPUT = "pp-";
-inline constexpr size_t ROUTER_CACHE_LIMIT = 4096;
 
 /// Closed selectors for the data worker. The only caller-supplied
 /// directory component is the fixed family directory.
@@ -163,7 +165,7 @@ constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 		if (hash.find_first_not_of (alphabet) == name.npos && alphabet.find (hash.back ()) % 4 == 0)
 		{
 			if (name.starts_with (ROUTER_CACHE_INPUT)) return { 14, ROUTER_CACHE_LIMIT };
-			return { 15, MAX_ARTIFACT_SIZE };
+			return { 15, PROFILE_CACHE_LIMIT };
 		}
 	}
 	return { 0, 0 };
@@ -203,10 +205,10 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF && size == TRAFFIC_ARCHIVE_SIZE;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
+	case StorageArtifact::RouterInfoCache: return size && size <= ROUTER_CACHE_LIMIT;
+	case StorageArtifact::PeerProfile: return size && size <= PROFILE_CACHE_LIMIT;
 	case StorageArtifact::AddressEtag:
 	case StorageArtifact::AddressIdentity:
-	case StorageArtifact::RouterInfoCache:
-	case StorageArtifact::PeerProfile:
 	case StorageArtifact::DestinationKeys: return size && size <= MAX_ARTIFACT_SIZE;
 	}
 	return false;

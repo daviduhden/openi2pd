@@ -10,6 +10,7 @@
  *
  */
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <chrono>
@@ -183,6 +184,62 @@ struct NetDbRequestTestAccess
 		assert (failures == 1 && !replacement->IsActive () && replacement->GetNumAttempts () == 1);
 		replacement.reset ();
 		service->Stop ();
+	}
+
+	static void CheckDiscoveredBounds (const IdentHash & key, const IdentHash & peer)
+	{
+		auto service = std::make_shared<NetDbRequests> ();
+		service->m_Accepting.store (true);
+		auto & io = service->GetIOService ();
+		auto request = service->CreateRequest (key, true, true);
+		assert (request && request->CreateRequestMessage (peer));
+
+		std::vector<IdentHash> peers;
+		IdentHash zero;
+		zero.Fill (0);
+		peers.push_back (key);
+		peers.push_back (peer);
+		peers.push_back (context.GetIdentHash ());
+		peers.push_back (zero);
+		std::array<IdentHash, 16> unique;
+		for (size_t i = 0; i < unique.size (); ++i)
+		{
+			unique[i].Fill (0);
+			htobe32buf (unique[i], static_cast<uint32_t> (0x7000 + i));
+			peers.push_back (unique[i]);
+		}
+		peers.push_back (unique.front ());
+		auto reply = CreateDatabaseSearchReply (key, std::move (peers));
+		assert (reply && reply->GetPayloadLength () >= IdentHash::len);
+		std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len,
+			peer.data (), IdentHash::len);
+		reply->UpdateChks ();
+		service->PostDatabaseSearchReplyMsg (std::move (reply));
+		assert (io.poll () == 1);
+		assert (!request->IsActive () && !service->FindRequest (key));
+		// Target key, queried sender, self, zero and duplicates are dropped;
+		// the 16 distinct peers are queued exactly once.
+		assert (service->m_DiscoveredRouterHashes.size () == unique.size ());
+		for (const auto & hash : unique)
+			assert (std::ranges::find (service->m_DiscoveredRouterHashes, hash)
+				!= service->m_DiscoveredRouterHashes.end ());
+
+		uint32_t next = 0x10000;
+		while (service->m_DiscoveredRouterHashes.size () < MAX_DISCOVERED_ROUTER_HASHES)
+		{
+			IdentHash hash;
+			hash.Fill (0);
+			htobe32buf (hash, next++);
+			assert (service->QueueDiscoveredRouter (hash));
+		}
+		IdentHash overflow;
+		overflow.Fill (0xff);
+		assert (!service->QueueDiscoveredRouter (overflow));
+		assert (!service->QueueDiscoveredRouter (unique.front ()));
+		assert (service->m_DiscoveredRouterHashes.size () == MAX_DISCOVERED_ROUTER_HASHES);
+		request.reset ();
+		service->Stop ();
+		assert (service->m_DiscoveredRouterHashes.empty ());
 	}
 
 	static void CheckDrops (const IdentHash & key, const IdentHash & first, const IdentHash & second)
@@ -426,6 +483,7 @@ int main ()
 		i2p::context.GetIdentHash (), { MakeHash (62), MakeHash (63), MakeHash (64) });
 	i2p::data::NetDbRequestTestAccess::CheckRefresh ();
 	i2p::data::NetDbRequestTestAccess::CheckReferrals (MakeHash (81), MakeHash (82), MakeHash (83), MakeHash (84));
+	i2p::data::NetDbRequestTestAccess::CheckDiscoveredBounds (MakeHash (91), MakeHash (92));
 	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));
 	TestDirectExploratoryLookupType ();
 	TestResponseSenderTracking ();

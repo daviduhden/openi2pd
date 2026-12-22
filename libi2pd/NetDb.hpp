@@ -358,6 +358,32 @@ namespace data
 	}
 
 	/*
+	 * Java LeaseSet.isCurrent(Router.CLOCK_FUDGE_FACTOR): a stored
+	 * LeaseSet remains usable through the 60-second clock fudge after its
+	 * authoritative expiration. LS1 objects already include
+	 * LEASE_ENDDATE_THRESHOLD in GetExpirationTime(), so remove that
+	 * local margin before applying the Java window. Type 7 (Meta) uses
+	 * the canonical latest-entry expiration set by the parser.
+	 */
+	bool IsLeaseSetCurrentForNetDb (const LeaseSet & leaseSet, uint64_t nowMs);
+
+	/*
+	 * Java HandleFloodfillDatabaseStoreMessageJob.sendAck and
+	 * HandleFloodfillDatabaseLookupMessageJob.sendClosest return our
+	 * RouterInfo as a go-away only from a non-floodfill. A store ack for
+	 * our own router hash never includes a second copy of our RouterInfo.
+	 */
+	inline bool ShouldSendStoreGoAway (bool floodfillEnabled, const IdentHash & storedKey, const IdentHash & localHash) noexcept
+	{
+		return !floodfillEnabled && storedKey != localHash;
+	}
+
+	inline bool ShouldSendLookupGoAway (bool floodfillEnabled) noexcept
+	{
+		return !floodfillEnabled;
+	}
+
+	/*
 	 * Delivery path of a DatabaseStore/DatabaseLookup.
 	 *
 	 * Java's InboundMessageDistributor treats a message that crossed an
@@ -403,16 +429,13 @@ namespace data
 		return IsDirectDatabaseStoreOrigin (origin) && replyToken != 0;
 	}
 
-	// A LeaseSet is stored only when the DatabaseStore itself was direct;
-	// a tunnel-delivered one is answered by the tunnel's originator, not
-	// us.
+	// Java InboundMessageDistributor stores a tunnel-delivered
+	// DatabaseStore after clearing its reply fields; only the
+	// acknowledgement depends on the origin. Keep this explicit so a
+	// future change cannot reintroduce the old "drop every tunnel store"
+	// rule, which broke LeaseSet publication and floodfill propagation.
 	inline bool AcceptsUnsolicitedDatabaseStore (DatabaseStoreOrigin /* origin */)
 	{
-		// Java InboundMessageDistributor stores a tunnel-delivered
-		// DatabaseStore after clearing its reply fields; only the
-		// acknowledgement depends on the origin. Keep this explicit so a
-		// future change cannot reintroduce the old "drop every tunnel store"
-		// rule, which broke LeaseSet publication and floodfill propagation.
 		return true;
 	}
 
@@ -775,6 +798,10 @@ namespace data
 		void MonitorFloodfill (uint64_t now);
 		void HandleDatabaseStoreMsg (std::shared_ptr<const I2NPMessage> msg);
 		void HandleDatabaseLookupMsg (std::shared_ptr<const I2NPMessage> msg);
+		// Send an acknowledgement or go-away store to a direct peer or
+		// through the requested reply tunnel. A null message is ignored.
+		bool SendDatabaseStoreReply (
+			const IdentHash & replyIdent, uint32_t replyTunnelID, std::shared_ptr<I2NPMessage> replyMsg);
 		// Java LookupThrottler/FloodThrottler: bound lookup replies and
 		// repeated floods independently of the stored-entry deduplication.
 		bool ShouldThrottleLookup (const IdentHash & from, uint32_t tunnelID);

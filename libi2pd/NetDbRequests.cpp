@@ -372,6 +372,15 @@ namespace data
 		return nullptr;
 	}
 
+	bool NetDbRequests::QueueDiscoveredRouter (const IdentHash & router)
+	{
+		if (router.IsZero ()) return false;
+		if (std::ranges::find (m_DiscoveredRouterHashes, router) != m_DiscoveredRouterHashes.end ()) return false;
+		if (m_DiscoveredRouterHashes.size () >= MAX_DISCOVERED_ROUTER_HASHES) return false;
+		m_DiscoveredRouterHashes.push_back (router);
+		return true;
+	}
+
 	void NetDbRequests::FinishMiss (const std::shared_ptr<RequestedDestination> & request, bool remote)
 	{
 		const auto & key = request->GetDestination ();
@@ -604,6 +613,11 @@ namespace data
 			return;
 		}
 		LogPrint (eLogDebug, "NetDbReq: DatabaseSearchReply for ", reply.key.ToBase64 (), " num=", reply.peers.size ());
+		if (reply.key.IsZero ())
+		{
+			LogPrint (eLogWarning, "NetDbReq: Database search reply has zero search key");
+			return;
+		}
 		if (reply.from.IsZero ())
 		{
 			LogPrint (eLogWarning, "NetDbReq: Database search reply has zero sender hash");
@@ -625,6 +639,25 @@ namespace data
 				" from unexpected sender ", reply.from.ToBase64 ());
 			return;
 		}
+		const bool isExploratory = dest->IsExploratory ();
+		// Late answers are not correlated with an expired request. For an
+		// exploratory search Java's selector expires at MAX_EXPLORE_TIME
+		// (30 s); do not let a late reply consume the lookup or enqueue
+		// referrals for a successor.
+		const auto monotonicMs = i2p::util::GetMonotonicMilliseconds ();
+		if (isExploratory)
+		{
+			if (monotonicMs >= dest->GetCreationTime () + MAX_EXPLORATORY_REQUEST_TIME)
+			{
+				FinishMiss (dest, false);
+				return;
+			}
+		}
+		else if (std::chrono::steady_clock::now () >= dest->m_Deadline)
+		{
+			FinishMiss (dest, true);
+			return;
+		}
 		// The local RouterInfo can exist before the destination
 		// keys. Without the latter we cannot filter self-referrals.
 		// Reject before spending the sender's one reply.
@@ -639,16 +672,10 @@ namespace data
 			return;
 		}
 
-		const bool isExploratory = dest->IsExploratory ();
 		if (isExploratory)
 		{
 			m_RequestedDestinations.erase (reply.key);
 			dest->Fail ();
-		}
-		else if (std::chrono::steady_clock::now () >= dest->m_Deadline)
-		{
-			FinishMiss (dest, true);
-			return;
 		}
 
 		// try responses
@@ -672,17 +699,20 @@ namespace data
 		for (size_t i = 0; i < num; i++)
 		{
 			const auto & router = reply.peers[i];
-			// Java SingleLookupJob skips our own hash and the sender; a zero
-			// hash is not a router identity. Deduplicate within one reply so
-			// repeated entries cannot multiply lookup work.
-			if (router.IsZero () || router == reply.from || router == ourIdent) continue;
+			// Java SingleLookupJob skips our own hash, the sender and the
+			// searched key; a zero hash is not a router identity.
+			// Deduplicate within one reply so repeated entries cannot
+			// multiply lookup work.
+			if (router.IsZero () || router == reply.from || router == ourIdent || router == reply.key) continue;
 			if (!seenPeers.insert (router).second) continue;
 			if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDbReq: ", i, ": ", router.ToBase64 ());
 
 			if (isExploratory)
-				// postpone request
-				m_DiscoveredRouterHashes.push_back (router);
-			else if (router != reply.key && !dest->IsRequestedPeer (router)
+			{
+				// Postpone request, deduplicated and bounded across replies.
+				QueueDiscoveredRouter (router);
+			}
+			else if (!dest->IsRequestedPeer (router)
 				&& dest->m_Referrals.size () < NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES
 				&& std::ranges::find (dest->m_Referrals, router) == dest->m_Referrals.end ()
 				&& !IsRouterBanned (router))

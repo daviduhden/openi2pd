@@ -26,7 +26,9 @@ namespace i2p::fs
 {
 	/// Call only for a trusted fixed leaf or a validated managed
 	/// name under trusted ancestors. The view expires on return.
-	/// Throws on unsafe POSIX modes, links, short or missing files.
+	/// Throws on unsafe mode or ownership (POSIX), links, short or
+	/// missing files, and limits above 65536 bytes. The local buffer
+	/// is cleansed on return.
 	template <typename Consumer>
 	auto ReadPrivateLeaf (const char * name, size_t limit, Consumer consume)
 	{
@@ -36,6 +38,8 @@ namespace i2p::fs
 		auto invalid = [] { throw std::runtime_error ("Invalid local service file"); };
 		// Release all client locks before parsing. TLS consumers
 		// perform a second private read while using the chain.
+		// ReadDelegatedInput returns nullopt in direct mode and a count
+		// (zero for refusal) when an input worker is installed.
 		if (auto count = i2p::data::ReadDelegatedInput (name, std::span<char> (records.data (), limit)))
 		{
 			if (!*count) invalid ();
@@ -44,6 +48,10 @@ namespace i2p::fs
 		const auto path = i2p::fs::DataDirPath (name);
 		size_t used = 0;
 #ifdef _WIN32
+		// Reject reparse points, multiply-linked files, non-disk types
+		// and sizes outside 1..limit before reading. The lease-access
+		// leaf is checked again after the read so a size or link change
+		// during the read bails out.
 		const auto file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ,
 			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (file == INVALID_HANDLE_VALUE) invalid ();
@@ -62,6 +70,11 @@ namespace i2p::fs
 		if (lease && (!GetFileInformationByHandle (file, &info) || info.nNumberOfLinks != 1
 			|| info.nFileSizeHigh || info.nFileSizeLow != count || !IsPrivateLeaseInput (file))) invalid ();
 #else
+		// O_NOFOLLOW and O_NONBLOCK avoid symlinks and FIFO blocking
+		// before the regular-file check; the pre-read fstat enforces
+		// one link, owner root/self and no group/world mode bits. The
+		// post-read fstat detects truncation or link changes during
+		// the read.
 		const int file = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 		if (file < 0) invalid ();
 		auto closeFile = i2p::modern::ScopeExit ([file] { close (file); });

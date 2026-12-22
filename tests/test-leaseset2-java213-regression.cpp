@@ -37,6 +37,7 @@ struct MetaEntry
 	uint32_t endDate;
 	uint8_t type;
 	uint8_t cost;
+	uint16_t flags = 0;
 };
 
 void AppendBe16 (std::vector<uint8_t> & buffer, uint16_t value)
@@ -156,7 +157,7 @@ std::vector<uint8_t> BuildMetaBody (const PrivateKeys & keys, uint32_t published
 	for (size_t i = 0; i < entries.size (); ++i)
 	{
 		buffer.resize (buffer.size () + 32, static_cast<uint8_t> (0x30 + i)); // target hash
-		AppendBe16 (buffer, 0); // flags
+		AppendBe16 (buffer, entries[i].flags); // flags
 		buffer.push_back (entries[i].type);
 		buffer.push_back (entries[i].cost);
 		AppendBe32 (buffer, entries[i].endDate);
@@ -208,10 +209,112 @@ void TestTruncatedSignatureWithSkipVerify ()
 	std::vector<uint8_t> key (32, 0x55);
 	auto buffer
 		= BuildLeaseSet2 (keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 });
-	auto leaseSet = ParseLeaseSet2 (buffer);
-	assert (leaseSet.IsValid ());
+	LeaseSet2 fresh (buffer[0], buffer.data () + 1, buffer.size () - 2, false);
+	assert (!fresh.IsValid ());
+
+	auto leaseSet = ParseLeaseSet2 (buffer, true);
+	assert (leaseSet.IsValid () && leaseSet.GetNonExpiredLeases ().size () == 1);
+	const std::vector<uint8_t> oldBuffer (
+		leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
+	const auto oldExpiration = leaseSet.GetExpirationTime ();
 	leaseSet.Update (buffer.data () + 1, buffer.size () - 2, nullptr, false);
-	assert (!leaseSet.IsValid ());
+	assert (leaseSet.IsValid ());
+	assert (leaseSet.GetBufferLen () == oldBuffer.size ());
+	assert (!memcmp (leaseSet.GetBuffer (), oldBuffer.data (), oldBuffer.size ()));
+	assert (leaseSet.GetExpirationTime () == oldExpiration);
+	assert (leaseSet.GetNonExpiredLeases ().size () == 1);
+}
+
+void TestUpdateTransactionAndFreshness ()
+{
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto now = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	std::vector<uint8_t> key (32, 0x56);
+	const auto sections = std::vector<KeySection> { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } };
+	auto first = BuildLeaseSet2 (keys, now - 60, 300, 0, sections, { now + 300 });
+	LeaseSet2 leaseSet = ParseLeaseSet2 (first, true);
+	assert (leaseSet.IsValid () && leaseSet.GetNonExpiredLeases ().size () == 1);
+	const std::vector<uint8_t> oldBuffer (
+		leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
+	const auto oldExpiration = leaseSet.GetExpirationTime ();
+	const auto oldEarliest = leaseSet.GetEarliestLeaseDate ();
+	assert (leaseSet.GetEncryptionType () == CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+
+	auto checkPreserved = [&] ()
+	{
+		assert (leaseSet.IsValid ());
+		assert (leaseSet.GetBufferLen () == oldBuffer.size ());
+		assert (!memcmp (leaseSet.GetBuffer (), oldBuffer.data (), oldBuffer.size ()));
+		assert (leaseSet.GetExpirationTime () == oldExpiration);
+		assert (leaseSet.GetEarliestLeaseDate () == oldEarliest);
+		assert (leaseSet.GetEncryptionType () == CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		assert (leaseSet.GetNonExpiredLeases ().size () == 1);
+	};
+
+	// A malformed signed candidate never replaces the valid snapshot.
+	auto tampered = first;
+	tampered.back () ^= 1;
+	leaseSet.Update (tampered.data () + 1, tampered.size () - 1, nullptr, true);
+	checkPreserved ();
+	std::vector<uint8_t> truncated (first.begin () + 1, first.begin () + 20);
+	leaseSet.Update (truncated.data (), truncated.size (), nullptr, false);
+	checkPreserved ();
+
+	// A valid older or equal-published candidate is stale and ignored.
+	auto older = BuildLeaseSet2 (keys, now - 120, 300, 0, sections, { now + 300 });
+	leaseSet.Update (older.data () + 1, older.size () - 1, nullptr, true);
+	checkPreserved ();
+	auto duplicate = BuildLeaseSet2 (keys, now - 60, 300, 0, sections, { now + 260 });
+	leaseSet.Update (duplicate.data () + 1, duplicate.size () - 1, nullptr, true);
+	checkPreserved ();
+
+	// A strictly newer valid candidate replaces the stored snapshot.
+	auto newer = BuildLeaseSet2 (keys, now - 30, 300, 0, sections, { now + 300 });
+	leaseSet.Update (newer.data () + 1, newer.size () - 1, nullptr, true);
+	assert (leaseSet.IsValid ());
+	assert (leaseSet.GetPublishedTimestamp () == now - 30);
+	assert (leaseSet.GetBufferLen () == newer.size () - 1);
+	assert (!memcmp (leaseSet.GetBuffer (), newer.data () + 1, newer.size () - 1));
+}
+
+void TestLeaseSet1UpdateTransaction ()
+{
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto first = BuildLeaseSet1 (keys, { now + 300000 });
+	LeaseSet leaseSet (first.data (), first.size (), true);
+	assert (leaseSet.IsValid ());
+	const std::vector<uint8_t> oldBuffer (
+		leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
+	const auto oldEarliest = leaseSet.GetEarliestLeaseDate ();
+	auto checkPreserved = [&] ()
+	{
+		assert (leaseSet.IsValid ());
+		assert (leaseSet.GetBufferLen () == oldBuffer.size ());
+		assert (!memcmp (leaseSet.GetBuffer (), oldBuffer.data (), oldBuffer.size ()));
+		assert (leaseSet.GetEarliestLeaseDate () == oldEarliest);
+		assert (!leaseSet.GetNonExpiredLeases ().empty ());
+	};
+
+	auto tampered = first;
+	tampered.back () ^= 1;
+	leaseSet.Update (tampered.data (), tampered.size (), nullptr, true);
+	checkPreserved ();
+	std::vector<uint8_t> truncated (first.begin (), first.begin () + 40);
+	leaseSet.Update (truncated.data (), truncated.size (), nullptr, true);
+	checkPreserved ();
+	auto older = BuildLeaseSet1 (keys, { now + 120000 });
+	leaseSet.Update (older.data (), older.size (), nullptr, true);
+	checkPreserved ();
+
+	auto newer = BuildLeaseSet1 (keys, { now + 400000 });
+	leaseSet.Update (newer.data (), newer.size (), nullptr, true);
+	assert (leaseSet.IsValid ());
+	assert (leaseSet.GetBufferLen () == newer.size ());
+	assert (!memcmp (leaseSet.GetBuffer (), newer.data (), newer.size ()));
+	assert (leaseSet.GetEarliestLeaseDate () == static_cast<uint64_t> (now + 400000));
 }
 
 void TestStandardLeaseFreshness ()
@@ -303,6 +406,17 @@ void TestLeaseSet2KeySections ()
 	{
 		std::vector<uint8_t> key (32, 0x7C);
 		std::vector<uint8_t> properties { 1, 'a', '=', 1, '1', ';', 1, 'a', '=', 1, '2', ';' };
+		auto buffer = BuildLeaseSet2 (
+			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, properties);
+		auto leaseSet = ParseLeaseSet2 (buffer);
+		assert (!leaseSet.IsValid ());
+	}
+
+	// Java re-serialises properties sorted before verification, so an
+	// unsorted wire mapping cannot be canonical even with a valid signature.
+	{
+		std::vector<uint8_t> key (32, 0x7C);
+		std::vector<uint8_t> properties { 1, 'b', '=', 1, '2', ';', 1, 'a', '=', 1, '1', ';' };
 		auto buffer = BuildLeaseSet2 (
 			keys, now - 60, 300, 0, { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key } }, { now + 300 }, properties);
 		auto leaseSet = ParseLeaseSet2 (buffer);
@@ -405,6 +519,14 @@ void TestMetaLeaseValidation ()
 		std::vector<MetaEntry> entries { { now + 300, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1 } };
 		std::vector<uint8_t> revocations (32, 0);
 		auto buffer = BuildMetaLeaseSet (keys, now - 60, 360, entries, revocations);
+		assert (!ParseLeaseSet2 (buffer).IsValid ());
+	}
+
+	// MetaLease.writeBytes() always emits zero flags; a signed entry with
+	// non-zero flags would fail Java's re-serialisation signature check.
+	{
+		std::vector<MetaEntry> entries { { now + 300, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1, 1 } };
+		auto buffer = BuildMetaLeaseSet (keys, now - 60, 360, entries);
 		assert (!ParseLeaseSet2 (buffer).IsValid ());
 	}
 
@@ -538,6 +660,8 @@ int main ()
 {
 	TestOfflineSignatureAtEndOfBuffer ();
 	TestTruncatedSignatureWithSkipVerify ();
+	TestUpdateTransactionAndFreshness ();
+	TestLeaseSet1UpdateTransaction ();
 	TestStandardLeaseFreshness ();
 	TestLeaseSet1CanonicalBuffer ();
 	TestLeaseSet2KeySections ();

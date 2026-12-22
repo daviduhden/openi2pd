@@ -17,6 +17,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "Base.h"
@@ -33,10 +34,25 @@
 // DatabaseLookup reply-key rules. No network, filesystem, netDb thread
 // or request manager is started.
 
+namespace i2p
+{
+// Local router keys are required for the DatabaseStore handler's
+// self-key and go-away comparisons.
+struct RouterPublicationTestAccess
+{
+	static void Initialize (const data::PrivateKeys & keys)
+	{
+		context.m_Keys = keys;
+		context.GetRouterInfo ().SetRouterIdentity (context.m_Keys.GetPublic ());
+		assert (context.GetIdentity () && context.GetRouterInfo ().GetIdentity ());
+	}
+};
+}
+
 namespace i2p::data
 {
-// Friend declared by NetDb; the cache tests use only deterministic
-// cap and maintenance helpers.
+// Friend declared by NetDb; the tests use only deterministic cap,
+// maintenance and handler helpers.
 struct NetDbLifecycleTestAccess
 {
 	static void SetLeaseSetCap (NetDb & database, size_t cap)
@@ -45,6 +61,10 @@ struct NetDbLifecycleTestAccess
 		database.m_LeaseSetCapOverride = cap;
 	}
 	static void ManageLeaseSets (NetDb & database) { database.ManageLeaseSets (); }
+	static void HandleDatabaseStore (NetDb & database, std::shared_ptr<const i2p::I2NPMessage> message)
+	{
+		database.HandleDatabaseStoreMsg (std::move (message));
+	}
 };
 }
 
@@ -155,6 +175,38 @@ std::vector<uint8_t> BuildLeaseSet2 (
 	buffer.resize (buffer.size () + 32, 0x55); // gateway
 	AppendBe32 (buffer, 0x01020304); // tunnel ID
 	AppendBe32 (buffer, leaseEnd);
+	AppendSignature (buffer, keys);
+	return buffer;
+}
+
+struct MetaEntry
+{
+	uint32_t endDate;
+	uint8_t type;
+	uint8_t cost;
+};
+
+std::vector<uint8_t> BuildMetaLeaseSet (const PrivateKeys & keys, uint32_t published, uint16_t expires,
+	const std::vector<MetaEntry> & entries, uint16_t flags = 0)
+{
+	assert (entries.size () <= MAX_NUM_LEASES);
+	std::vector<uint8_t> buffer;
+	buffer.push_back (NETDB_STORE_TYPE_META_LEASESET2); // covered by the LS2 signature
+	AppendIdentity (buffer, keys);
+	AppendBe32 (buffer, published);
+	AppendBe16 (buffer, expires);
+	AppendBe16 (buffer, flags);
+	AppendBe16 (buffer, 0); // empty properties
+	buffer.push_back (static_cast<uint8_t> (entries.size ()));
+	for (size_t i = 0; i < entries.size (); ++i)
+	{
+		buffer.resize (buffer.size () + 32, static_cast<uint8_t> (0x30 + i)); // target hash
+		AppendBe16 (buffer, 0); // flags
+		buffer.push_back (entries[i].type);
+		buffer.push_back (entries[i].cost);
+		AppendBe32 (buffer, entries[i].endDate);
+	}
+	buffer.push_back (0); // no revocations: canonical MetaLeaseSet form
 	AppendSignature (buffer, keys);
 	return buffer;
 }
@@ -291,6 +343,14 @@ void TestLeaseSet1StoreAndReplacement ()
 	assert (db.AddLeaseSet (ident, current.data (), current.size ()));
 	auto stored = db.FindLeaseSet (ident);
 	assert (stored && stored->IsValid ());
+	// LS1 GetExpirationTime() includes LEASE_ENDDATE_THRESHOLD; the
+	// netDb freshness helper removes that local margin before applying
+	// Java's 60-second clock fudge.
+	const auto ls1Expiration = stored->GetExpirationTime ();
+	assert (IsLeaseSetCurrentForNetDb (
+		*stored, ls1Expiration + LEASESET2_CLOCK_FUDGE - LEASE_ENDDATE_THRESHOLD - 1));
+	assert (!IsLeaseSetCurrentForNetDb (
+		*stored, ls1Expiration + LEASESET2_CLOCK_FUDGE - LEASE_ENDDATE_THRESHOLD));
 
 	// Java validate(): the earliest lease may not already be older than
 	// 10 minutes, even if another lease in the same set is still current.
@@ -328,6 +388,9 @@ void TestLeaseSet2ReplacementAndReplay ()
 	assert (db.AddLeaseSet2 (ident, current.data () + 1, current.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2));
 	auto stored = db.FindLeaseSet (ident);
 	assert (stored && stored->IsValid ());
+	const auto ls2Expiration = stored->GetExpirationTime ();
+	assert (IsLeaseSetCurrentForNetDb (*stored, ls2Expiration + LEASESET2_CLOCK_FUDGE - 1));
+	assert (!IsLeaseSetCurrentForNetDb (*stored, ls2Expiration + LEASESET2_CLOCK_FUDGE));
 
 	// A far-future replacement is rejected during validation.
 	auto future = BuildLeaseSet2 (keys, now - 60, now + 20 * 60);
@@ -522,6 +585,150 @@ void TestLeaseSetCachePurgeAndOfflineCleanup ()
 	assert (status.depth == 0 && status.expired == 3);
 }
 
+void TestMetaLeaseSetNetDbAdmission ()
+{
+	auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto ident = keys.GetPublic ()->GetIdentHash ();
+	const uint32_t nowSec = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	const uint32_t latest = nowSec + 600;
+	const uint32_t earliest = nowSec + 300;
+	std::vector<MetaEntry> entries { { earliest, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1 },
+		{ latest, NETDB_STORE_TYPE_META_LEASESET2, 5 } };
+
+	NetDb db;
+	const uint32_t published = nowSec - 120;
+	auto canonical = BuildMetaLeaseSet (keys, published, static_cast<uint16_t> (latest - published), entries);
+	assert (db.AddLeaseSet2 (
+		ident, canonical.data () + 1, canonical.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	auto stored = db.FindLeaseSet (ident);
+	assert (stored && stored->IsValid ());
+	assert (stored->GetStoreType () == NETDB_STORE_TYPE_META_LEASESET2);
+	assert (stored->GetExpirationTime () == static_cast<uint64_t> (latest) * 1000);
+	assert (stored->GetEarliestLeaseDate () == static_cast<uint64_t> (earliest) * 1000);
+
+	// Java isCurrent(CLOCK_FUDGE_FACTOR): the canonical Meta expiry
+	// remains usable through the 60-second clock fudge and is stale at
+	// exactly expires + fudge.
+	const auto expires = stored->GetExpirationTime ();
+	assert (IsLeaseSetCurrentForNetDb (*stored, expires));
+	assert (IsLeaseSetCurrentForNetDb (*stored, expires + LEASESET2_CLOCK_FUDGE - 1));
+	assert (!IsLeaseSetCurrentForNetDb (*stored, expires + LEASESET2_CLOCK_FUDGE));
+
+	// Older published timestamp: valid parsing, rejected replay. The
+	// staler published value cannot replace even with a later entry.
+	const uint32_t olderPublished = nowSec - 240;
+	const uint32_t olderLatest = nowSec + 700;
+	auto replay = BuildMetaLeaseSet (keys, olderPublished,
+		static_cast<uint16_t> (olderLatest - olderPublished),
+		{ { nowSec + 400, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1 },
+			{ olderLatest, NETDB_STORE_TYPE_META_LEASESET2, 1 } });
+	assert (!db.AddLeaseSet2 (
+		ident, replay.data () + 1, replay.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	assert (db.FindLeaseSet (ident) == stored);
+
+	// Newer published timestamp replaces the stored Meta LeaseSet.
+	const uint32_t newerPublished = nowSec - 60;
+	const uint32_t newerLatest = nowSec + 700;
+	auto newer = BuildMetaLeaseSet (keys, newerPublished,
+		static_cast<uint16_t> (newerLatest - newerPublished),
+		{ { nowSec + 300, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1 },
+			{ newerLatest, NETDB_STORE_TYPE_META_LEASESET2, 5 } });
+	assert (db.AddLeaseSet2 (
+		ident, newer.data () + 1, newer.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	auto updated = db.FindLeaseSet (ident);
+	assert (updated && updated != stored && updated->IsValid ());
+	assert (updated->GetExpirationTime () == static_cast<uint64_t> (newerLatest) * 1000);
+
+	// Unpublished Meta (0x02) and a non-canonical header expiry (Java's
+	// re-serialised signature check would reject it) leave the cache as is.
+	const uint32_t unpublishedPublished = nowSec - 30;
+	const uint32_t unpublishedLatest = nowSec + 400;
+	auto unpublished = BuildMetaLeaseSet (keys, unpublishedPublished,
+		static_cast<uint16_t> (unpublishedLatest - unpublishedPublished),
+		{ { unpublishedLatest, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1 } }, 0x0002);
+	assert (!db.AddLeaseSet2 (
+		ident, unpublished.data () + 1, unpublished.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	const uint32_t mismatchedPublished = nowSec - 45;
+	const uint32_t mismatchedLatest = nowSec + 500;
+	auto mismatched = BuildMetaLeaseSet (keys, mismatchedPublished,
+		static_cast<uint16_t> (mismatchedLatest - mismatchedPublished - 1),
+		{ { mismatchedLatest, NETDB_STORE_TYPE_STANDARD_LEASESET2, 1 } });
+	assert (!db.AddLeaseSet2 (
+		ident, mismatched.data () + 1, mismatched.size () - 1, NETDB_STORE_TYPE_META_LEASESET2));
+	assert (db.FindLeaseSet (ident) == updated);
+}
+
+void TestNonFloodfillLeaseSetStore ()
+{
+	// Java's main netDb keeps published LeaseSets even when the router is
+	// not a floodfill; the role only changes the cache cap.
+	assert (!i2p::context.IsFloodfill ());
+	auto routerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	RouterPublicationTestAccess::Initialize (routerKeys);
+	auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto ident = keys.GetPublic ()->GetIdentHash ();
+	const uint32_t nowSec = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	auto ls2 = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+	std::vector<uint8_t> payload (DATABASE_STORE_HEADER_SIZE, 0);
+	memcpy (payload.data () + DATABASE_STORE_KEY_OFFSET, ident.data (), 32);
+	payload[DATABASE_STORE_TYPE_OFFSET] = NETDB_STORE_TYPE_STANDARD_LEASESET2;
+	payload.insert (payload.end (), ls2.begin () + 1, ls2.end ());
+	auto message = i2p::CreateI2NPMessage (i2p::eI2NPDatabaseStore, payload.data (), payload.size (), 0x5151);
+	assert (message);
+
+	NetDb db;
+	NetDbLifecycleTestAccess::HandleDatabaseStore (db, message);
+	auto stored = db.FindLeaseSet (ident);
+	assert (stored && stored->IsValid () && stored->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
+}
+
+void TestRequestDestinationBuildsCompletion ()
+{
+	const auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto ident = keys.GetPublic ()->GetIdentHash ();
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto buffer = BuildRouterInfo (keys, now - 60 * 1000, false, "2.13.0");
+
+	NetDb db;
+	// Without a request manager the waiter still receives its failure.
+	bool failed = false;
+	db.RequestDestination (ident, [&] (std::shared_ptr<RouterInfo> router)
+	{
+		assert (!router);
+		failed = true;
+	});
+	assert (failed);
+
+	// A stored current router completes locally, matching Java
+	// lookupRouterInfo()'s local check, without starting a request.
+	assert (db.AddRouterInfo (ident, buffer.data (), buffer.size ()));
+	auto local = db.FindRouter (ident);
+	assert (local);
+	bool completed = false;
+	db.RequestDestination (ident, [&] (std::shared_ptr<RouterInfo> router)
+	{
+		assert (router == local);
+		completed = true;
+	});
+	assert (completed);
+}
+
+void TestFloodfillGoAwayPredicates ()
+{
+	IdentHash local, other;
+	local.Fill (0x11);
+	other.Fill (0x22);
+	assert (!ShouldSendStoreGoAway (true, other, local));
+	assert (!ShouldSendStoreGoAway (false, local, local));
+	assert (ShouldSendStoreGoAway (false, other, local));
+	assert (!ShouldSendLookupGoAway (true));
+	assert (ShouldSendLookupGoAway (false));
+}
+
 void TestDatabaseLookupReplyKeyParser ()
 {
 	DatabaseLookupReplyKey parsed;
@@ -601,6 +808,10 @@ int main ()
 	TestLeaseSetCacheEviction ();
 	TestLeaseSet2CacheAdmission ();
 	TestLeaseSetCachePurgeAndOfflineCleanup ();
+	TestMetaLeaseSetNetDbAdmission ();
+	TestNonFloodfillLeaseSetStore ();
+	TestRequestDestinationBuildsCompletion ();
+	TestFloodfillGoAwayPredicates ();
 	TestDatabaseLookupReplyKeyParser ();
 	return 0;
 }

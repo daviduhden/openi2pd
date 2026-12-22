@@ -16,6 +16,7 @@
 #include <boost/asio.hpp>
 
 #include "Destination.h"
+#include "api.h"
 #include "ECIESX25519AEADRatchetSession.h"
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
@@ -297,6 +298,11 @@ int main ()
 	destination->Store (payload, nullptr);
 	auto cached = destination->FindLeaseSet (remote);
 	assert (cached && cached->IsValid () && !cached->IsIncompatibleCrypto ());
+	// A cached LeaseSet without a default streaming destination makes
+	// ClientDestination::CreateStream() return null; the embeddable API must
+	// propagate that failure instead of dereferencing the stream.
+	assert (!i2p::api::CreateStream (destination, remote));
+	assert (!i2p::api::CreateStream (nullptr, remote));
 
 	// A newer authenticated-session advertisement cannot replace it,
 	// including when future DatabaseStore option bits are set.

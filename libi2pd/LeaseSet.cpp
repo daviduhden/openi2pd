@@ -83,12 +83,21 @@ namespace data
 			if (!size) return true;
 			if (len < (size_t)size + 2) return false;
 			size_t offset = 2, end = (size_t)size + 2;
+			// Java re-serialises OrderedProperties sorted by key before
+			// verifying the signature, so an unsorted mapping cannot be
+			// canonical. Reject it here rather than accepting bytes that
+			// every Java peer fails to verify.
+			std::string_view previous;
+			bool havePrevious = false;
 			while (offset < end)
 			{
 				uint8_t keyLen = buf[offset++];
 				if (keyLen > end - offset) return false;
 				auto key = std::string_view (reinterpret_cast<const char *> (buf + offset), keyLen);
 				offset += keyLen;
+				if (havePrevious && !(previous < key)) return false;
+				previous = key;
+				havePrevious = true;
 				if (offset >= end || buf[offset] != '=') return false;
 				offset++;
 				if (offset >= end) return false;
@@ -142,13 +151,19 @@ namespace data
 	}
 
 	LeaseSet::LeaseSet (const uint8_t * buf, size_t len, bool storeLeases)
-		: m_IsValid (true)
+		: m_IsValid (false)
 		, m_IsIncompatibleCrypto (false)
 		, m_StoreLeases (storeLeases)
 		, m_ExpirationTime (0)
+		, m_BufferLen (0)
 	{
+		if (!buf || !len || len > MAX_LS_BUFFER_SIZE)
+		{
+			LogPrint (eLogError, "LeaseSet: Invalid buffer length ", len);
+			return;
+		}
 		m_Buffer = std::make_unique<uint8_t[]> (len);
-		if (len) memcpy (m_Buffer.get (), buf, len);
+		memcpy (m_Buffer.get (), buf, len);
 		m_BufferLen = len;
 		ReadFromBuffer ();
 	}
@@ -156,14 +171,92 @@ namespace data
 	void LeaseSet::Update (
 		const uint8_t * buf, size_t len, std::shared_ptr<LocalDestination> /* dest */, bool verifySignature)
 	{
-		SetBuffer (buf, len);
-		ReadFromBuffer (false, verifySignature);
+		if (!buf || !len || len > MAX_LS_BUFFER_SIZE)
+		{
+			LogPrint (eLogError, "LeaseSet: Updated buffer length ", len, " is invalid. Not changed");
+			return;
+		}
+		// Parse and verify into a separate object; only a complete valid
+		// candidate may replace the current snapshot.
+		LeaseSet candidate (IsStoreLeases ());
+		candidate.SetBuffer (buf, len);
+		candidate.ReadFromBuffer (false, verifySignature);
+		if (!candidate.IsValid ())
+		{
+			LogPrint (eLogWarning, "LeaseSet: Updated LeaseSet is invalid. Not changed");
+			return;
+		}
+		const auto identity = GetIdentity ();
+		const auto candidateIdentity = candidate.GetIdentity ();
+		if (identity && (!candidateIdentity || candidateIdentity->GetIdentHash () != identity->GetIdentHash ()))
+		{
+			LogPrint (eLogWarning, "LeaseSet: Updated LeaseSet belongs to another destination. Not changed");
+			return;
+		}
+		if (IsValid () && candidate.GetEarliestLeaseDate () <= GetEarliestLeaseDate ())
+		{
+			LogPrint (eLogDebug, "LeaseSet: Updated LeaseSet is not newer. Not changed");
+			return;
+		}
+		CommitUpdate (candidate);
 	}
 
 	void LeaseSet::PopulateLeases ()
 	{
-		m_StoreLeases = true;
-		ReadFromBuffer (false);
+		const uint8_t * buf = GetBuffer ();
+		const size_t len = GetBufferLen ();
+		if (!buf || !len || len > MAX_LS_BUFFER_SIZE) return;
+		// Re-parse into a candidate and commit only a valid snapshot so a
+		// failed refresh cannot clear the existing validity or leases.
+		LeaseSet candidate (true);
+		candidate.SetBuffer (buf, len);
+		candidate.ReadFromBuffer (false);
+		if (!candidate.IsValid ()) return;
+		const auto identity = GetIdentity ();
+		const auto candidateIdentity = candidate.GetIdentity ();
+		if (identity && (!candidateIdentity || candidateIdentity->GetIdentHash () != identity->GetIdentHash ()))
+			return;
+		CommitUpdate (candidate);
+	}
+
+	void LeaseSet::CommitUpdate (LeaseSet & candidate)
+	{
+		if (m_StoreLeases)
+		{
+			// Keep the identity of retained Lease handles for matching
+			// tunnelIDs/gateways and zero removed handles as documented.
+			std::set<std::shared_ptr<Lease>, LeaseCmp> merged;
+			for (const auto & oldLease : m_Leases) oldLease->isUpdated = false;
+			for (const auto & newLease : candidate.m_Leases)
+			{
+				auto old = m_Leases.find (newLease);
+				if (old != m_Leases.end ())
+				{
+					(*old)->endDate = newLease->endDate;
+					(*old)->isUpdated = true;
+					merged.insert (*old);
+				}
+				else
+				{
+					newLease->isUpdated = true;
+					merged.insert (newLease);
+				}
+			}
+			for (const auto & oldLease : m_Leases)
+				if (!oldLease->isUpdated) oldLease->endDate = 0;
+			candidate.m_Leases.swap (merged);
+		}
+		using std::swap;
+		swap (m_IsValid, candidate.m_IsValid);
+		swap (m_IsIncompatibleCrypto, candidate.m_IsIncompatibleCrypto);
+		swap (m_StoreLeases, candidate.m_StoreLeases);
+		swap (m_Leases, candidate.m_Leases);
+		swap (m_ExpirationTime, candidate.m_ExpirationTime);
+		swap (m_EarliestLeaseDate, candidate.m_EarliestLeaseDate);
+		swap (m_Identity, candidate.m_Identity);
+		swap (m_EncryptionKey, candidate.m_EncryptionKey);
+		swap (m_Buffer, candidate.m_Buffer);
+		swap (m_BufferLen, candidate.m_BufferLen);
 	}
 
 	/*
@@ -204,24 +297,17 @@ namespace data
 			LogPrint (eLogWarning, "LeaseSet: RSA destination signature type is not accepted");
 			return;
 		}
-		size_t size = m_Identity->GetFullLen ();
-		if (size + 256 > m_BufferLen)
+		const size_t identityLen = m_Identity->GetFullLen ();
+		if (identityLen > m_BufferLen || identityLen + 256 > m_BufferLen)
 		{
-			LogPrint (eLogError, "LeaseSet: Identity length ", int (size), " exceeds buffer size ", int (m_BufferLen));
-			m_IsValid = false;
+			LogPrint (eLogError, "LeaseSet: Identity length ", int (identityLen), " exceeds buffer size ",
+				int (m_BufferLen));
 			return;
 		}
-		if (m_StoreLeases)
-		{
-			if (!m_EncryptionKey) m_EncryptionKey = std::make_unique<uint8_t[]> (256);
-			memcpy (m_EncryptionKey.get (), m_Buffer.get () + size, 256);
-		}
-		size += 256; // encryption key
-		size += m_Identity->GetSigningPublicKeyLen (); // unused signing key
+		size_t size = identityLen + 256 + m_Identity->GetSigningPublicKeyLen (); // keys
 		if (size + 1 > m_BufferLen)
 		{
 			LogPrint (eLogError, "LeaseSet: ", int (size), " exceeds buffer size ", int (m_BufferLen));
-			m_IsValid = false;
 			return;
 		}
 		uint8_t num = m_Buffer[size];
@@ -230,13 +316,11 @@ namespace data
 		if (!num || num > MAX_NUM_LEASES)
 		{
 			LogPrint (eLogError, "LeaseSet: Incorrect number of leases", (int)num);
-			m_IsValid = false;
 			return;
 		}
-		if (size + num * LEASE_SIZE > m_BufferLen)
+		if (size + static_cast<size_t> (num) * LEASE_SIZE > m_BufferLen)
 		{
 			LogPrint (eLogError, "LeaseSet: ", int (size), " exceeds buffer size ", int (m_BufferLen));
-			m_IsValid = false;
 			return;
 		}
 
@@ -246,39 +330,75 @@ namespace data
 		// changing any stored leases so a forged far-future LS1 cannot occupy
 		// a netDb entry indefinitely.
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		const uint8_t * leases = m_Buffer.get () + size;
+		const size_t leasesOffset = size;
+		const uint8_t * leases = m_Buffer.get () + leasesOffset;
 		uint64_t earliestLease = UINT64_MAX;
+		bool hasActiveLease = false;
 		for (int i = 0; i < num; i++)
 		{
 			auto endDate = bufbe64toh (leases + i * LEASE_SIZE + 36);
 			if (endDate > ts + LEASESET_MAX_LEASE_FUTURE + LEASESET2_CLOCK_FUDGE)
 			{
 				LogPrint (eLogWarning, "LeaseSet: Lease end date is too far in the future ", endDate);
-				m_IsValid = false;
 				return;
 			}
 			if (endDate < earliestLease) earliestLease = endDate;
+			if (ts < endDate + LEASE_ENDDATE_THRESHOLD) hasActiveLease = true;
 		}
 		if (earliestLease + LEASESET_MAX_LEASE_AGE <= ts)
 		{
 			LogPrint (eLogWarning, "LeaseSet: Earliest lease is too old ", earliestLease);
-			m_IsValid = false;
 			return;
 		}
+		if (!hasActiveLease)
+		{
+			LogPrint (eLogWarning, "LeaseSet: All leases are expired. Dropped");
+			return;
+		}
+		const size_t signedSize = leasesOffset + static_cast<size_t> (num) * LEASE_SIZE;
+		const size_t signatureLen = m_Identity->GetSignatureLen ();
+		// The signature is a structural field even when its cryptographic
+		// verification is skipped by a caller that already authenticated
+		// the bytes.
+		if (signatureLen > m_BufferLen - signedSize)
+		{
+			LogPrint (eLogError, "LeaseSet: Signature exceeds buffer size ", int (m_BufferLen));
+			return;
+		}
+		if (verifySignature)
+		{
+			// Verify before touching leases or the buffer length so a forged
+			// signature cannot install unauthenticated leases.
+			if (!m_Identity->Verify (m_Buffer.get (), signedSize, m_Buffer.get () + signedSize))
+			{
+				LogPrint (eLogWarning, "LeaseSet: Verification failed");
+				return;
+			}
+			// Java re-serializes an LS1 from its parsed structure and never
+			// re-serves bytes outside the signed body. Trim trailing
+			// unauthenticated padding so floodfills store and serve one
+			// canonical representation.
+			SetBufferLen (signedSize + signatureLen);
+		}
+		if (m_StoreLeases)
+		{
+			if (!m_EncryptionKey) m_EncryptionKey = std::make_unique<uint8_t[]> (256);
+			memcpy (m_EncryptionKey.get (), m_Buffer.get () + identityLen, 256);
+		}
 		m_EarliestLeaseDate = earliestLease;
-
 		UpdateLeasesBegin ();
 		// process leases
 		m_ExpirationTime = 0;
+		const uint8_t * p = leases;
 		for (int i = 0; i < num; i++)
 		{
 			Lease lease;
-			lease.tunnelGateway = leases;
-			leases += 32; // gateway
-			lease.tunnelID = bufbe32toh (leases);
-			leases += 4; // tunnel ID
-			lease.endDate = bufbe64toh (leases);
-			leases += 8; // end date
+			lease.tunnelGateway = p;
+			p += 32; // gateway
+			lease.tunnelID = bufbe32toh (p);
+			p += 4; // tunnel ID
+			lease.endDate = bufbe64toh (p);
+			p += 8; // end date
 			UpdateLease (lease, ts);
 		}
 		if (!m_ExpirationTime)
@@ -290,28 +410,6 @@ namespace data
 		m_ExpirationTime += LEASE_ENDDATE_THRESHOLD;
 		UpdateLeasesEnd ();
 		m_IsValid = true;
-
-		// verify
-		if (verifySignature)
-		{
-			auto signedSize = leases - m_Buffer.get ();
-			if (signedSize + m_Identity->GetSignatureLen () > m_BufferLen)
-			{
-				LogPrint (eLogError, "LeaseSet: Signature exceeds buffer size ", int (m_BufferLen));
-				m_IsValid = false;
-			}
-			else if (!m_Identity->Verify (m_Buffer.get (), signedSize, leases))
-			{
-				LogPrint (eLogWarning, "LeaseSet: Verification failed");
-				m_IsValid = false;
-			}
-			else
-				// Java re-serializes an LS1 from its parsed structure and never
-				// re-serves bytes outside the signed body. Trim trailing
-				// unauthenticated padding so floodfills store and serve one
-				// canonical representation.
-				SetBufferLen (signedSize + m_Identity->GetSignatureLen ());
-		}
 	}
 
 	void LeaseSet::UpdateLeasesBegin ()
@@ -424,9 +522,10 @@ namespace data
 
 	bool LeaseSet::IsExpired () const
 	{
-		// A Meta LS2 has no tunnel leases; its header expiration is
-		// authoritative (proposal 123). Do not treat it as an empty LS1.
-		if (m_StoreLeases && IsEmpty () && GetStoreType () != NETDB_STORE_TYPE_META_LEASESET2) return true;
+		// Only LS1 derives expiry from its lease list. LS2 (standard,
+		// encrypted outer or Meta) has a signed header expiry even when no
+		// leases were stored.
+		if (m_StoreLeases && IsEmpty () && GetStoreType () == NETDB_STORE_TYPE_LEASESET) return true;
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		return ts > m_ExpirationTime;
 	}
@@ -463,6 +562,14 @@ namespace data
 				int (m_BufferLen));
 	}
 
+	LeaseSet2::LeaseSet2 (uint8_t storeType, bool storeLeases, CryptoKeyType preferredCrypto)
+		: LeaseSet (storeLeases)
+		, m_StoreType (storeType)
+		, m_EncryptionType (0)
+		, m_PreferredEncryptionType (preferredCrypto)
+	{
+	}
+
 	LeaseSet2::LeaseSet2 (uint8_t storeType, const uint8_t * buf, size_t len, bool storeLeases,
 		std::shared_ptr<LocalDestination> dest, CryptoKeyType preferredCrypto)
 		: LeaseSet (storeLeases)
@@ -470,6 +577,11 @@ namespace data
 		, m_EncryptionType (0)
 		, m_PreferredEncryptionType (preferredCrypto)
 	{
+		if (!buf || !len || len > MAX_LS_BUFFER_SIZE)
+		{
+			LogPrint (eLogError, "LeaseSet2: Invalid buffer length ", len);
+			return;
+		}
 		SetBuffer (buf, len);
 		if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 			ReadFromBufferEncrypted (GetBuffer (), GetBufferLen (), nullptr, dest, nullptr);
@@ -484,25 +596,92 @@ namespace data
 		, m_EncryptionType (0)
 		, m_PreferredEncryptionType (preferredCrypto)
 	{
+		if (!buf || !len || len > MAX_LS_BUFFER_SIZE)
+		{
+			LogPrint (eLogError, "LeaseSet2: Invalid encrypted buffer length ", len);
+			return;
+		}
 		SetBuffer (buf, len);
 		ReadFromBufferEncrypted (GetBuffer (), GetBufferLen (), key, dest, secret, expectedAuth);
+	}
+
+	void LeaseSet2::ClearEncryptionState ()
+	{
+		m_EncryptionType = 0;
+		m_Encryptor.Store (std::shared_ptr<i2p::crypto::CryptoKeyEncryptor> { });
 	}
 
 	void LeaseSet2::Update (
 		const uint8_t * buf, size_t len, std::shared_ptr<LocalDestination> dest, bool verifySignature)
 	{
-		SetBuffer (buf, len);
+		if (!buf || !len || len > MAX_LS_BUFFER_SIZE)
+		{
+			LogPrint (eLogError, "LeaseSet2: Updated buffer length ", len, " is invalid. Not changed");
+			return;
+		}
 		// The layout of the new buffer follows this object's outer layer,
 		// not GetStoreType(): after a successful decryption that accessor
 		// reports the inner type while the object still receives type-5
 		// buffers keyed by the blinded store hash.
-		if (!m_IsEncryptedOuter)
-			ReadFromBuffer (GetBuffer (), GetBufferLen (), dest, false, verifySignature);
-		else
+		const bool encryptedOuter = m_IsEncryptedOuter || m_StoreType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
+		LeaseSet2 candidate (encryptedOuter ? static_cast<uint8_t> (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2) : m_StoreType,
+			IsStoreLeases (), m_PreferredEncryptionType);
+		candidate.SetBuffer (buf, len);
+		if (encryptedOuter)
 			// A floodfill cannot decrypt type 5 and has no secret/blinded key
 			// here. Validate and keep the outer layer instead of leaving the
 			// previous buffer's validity and leases in place.
-			ReadFromBufferEncrypted (GetBuffer (), GetBufferLen (), nullptr, dest, nullptr);
+			candidate.ReadFromBufferEncrypted (candidate.GetBuffer (), candidate.GetBufferLen (), nullptr, dest, nullptr);
+		else
+			candidate.ReadFromBuffer (candidate.GetBuffer (), candidate.GetBufferLen (), dest, false, verifySignature);
+		if (!candidate.IsValid ())
+		{
+			LogPrint (eLogWarning, "LeaseSet2: Updated LeaseSet is invalid. Not changed");
+			return;
+		}
+		if (encryptedOuter)
+		{
+			if (m_HasStoreHash
+				&& (!candidate.m_HasStoreHash || candidate.m_StoreHash != m_StoreHash))
+			{
+				LogPrint (eLogWarning, "LeaseSet2: Updated encrypted LeaseSet has another store key. Not changed");
+				return;
+			}
+		}
+		else
+		{
+			const auto identity = GetIdentity ();
+			const auto candidateIdentity = candidate.GetIdentity ();
+			if (identity
+				&& (!candidateIdentity || candidateIdentity->GetIdentHash () != identity->GetIdentHash ()))
+			{
+				LogPrint (eLogWarning, "LeaseSet2: Updated LeaseSet belongs to another destination. Not changed");
+				return;
+			}
+		}
+		if (IsValid () && candidate.GetPublishedTimestamp () <= m_PublishedTimestamp)
+		{
+			LogPrint (eLogDebug, "LeaseSet2: Updated LeaseSet is not newer. Not changed");
+			return;
+		}
+		// Commit the validated base state and the derived LS2 fields only
+		// after every check passed. The old snapshot is retired through the
+		// atomic encryptor pointer and destroyed with the candidate.
+		CommitUpdate (candidate);
+		using std::swap;
+		swap (m_StoreType, candidate.m_StoreType);
+		swap (m_PublishedTimestamp, candidate.m_PublishedTimestamp);
+		swap (m_IsPublic, candidate.m_IsPublic);
+		swap (m_IsPublishedEncrypted, candidate.m_IsPublishedEncrypted);
+		swap (m_IsEncryptedOuter, candidate.m_IsEncryptedOuter);
+		swap (m_TransientVerifier, candidate.m_TransientVerifier);
+		swap (m_EncryptionType, candidate.m_EncryptionType);
+		auto retiredEncryptor = m_Encryptor.Exchange (candidate.m_Encryptor.Load ());
+		candidate.m_Encryptor.Store (std::move (retiredEncryptor));
+		swap (m_EncryptionKeys, candidate.m_EncryptionKeys);
+		swap (m_StoreHash, candidate.m_StoreHash);
+		swap (m_HasStoreHash, candidate.m_HasStoreHash);
+		swap (m_Properties, candidate.m_Properties);
 	}
 
 	bool LeaseSet2::IsNewer (const uint8_t * buf, size_t len) const
@@ -520,12 +699,22 @@ namespace data
 		m_TransientVerifier = nullptr;
 		m_IsPublic = true;
 		m_IsPublishedEncrypted = false;
-		m_EncryptionType = 0;
-		m_Encryptor = nullptr;
+		m_PublishedTimestamp = 0;
+		ClearEncryptionState ();
 		SetIsIncompatibleCrypto (false);
 		SetEarliestLeaseDate (0);
 		m_EncryptionKeys.clear ();
 		m_Properties.CleanUp ();
+		auto rejectParsed = [this] ()
+		{
+			SetIsValid (false);
+			SetExpirationTime (0);
+			SetEarliestLeaseDate (0);
+			ClearEncryptionState ();
+			m_EncryptionKeys.clear ();
+			m_Leases.clear ();
+			m_Properties.CleanUp ();
+		};
 
 		// standard LS2 header
 		std::shared_ptr<const IdentityEx> identity;
@@ -576,11 +765,20 @@ namespace data
 		{
 		case NETDB_STORE_TYPE_STANDARD_LEASESET2:
 			s = ReadStandardLS2TypeSpecificPart (buf + offset, len - offset, dest);
+			if (!s)
+			{
+				rejectParsed ();
+				return;
+			}
 			break;
 		case NETDB_STORE_TYPE_META_LEASESET2: s = ReadMetaLS2TypeSpecificPart (buf + offset, len - offset); break;
 		default: LogPrint (eLogWarning, "LeaseSet2: Store type ", (int)m_StoreType, " is not supported"); return;
 		}
-		if (!s) return;
+		if (!s)
+		{
+			rejectParsed ();
+			return;
+		}
 		offset += s;
 		// The signature is part of the structure even when the caller already
 		// verified it (Update/PopulateLeases). Reject a truncated trailing
@@ -591,6 +789,7 @@ namespace data
 		{
 			LogPrint (eLogWarning, "LeaseSet2: short buffer: wanted ", int (offset + signatureLen), " bytes, have ",
 				int (len));
+			rejectParsed ();
 			return;
 		}
 		if (verifySignature || m_TransientVerifier)
@@ -602,8 +801,13 @@ namespace data
 		}
 		else
 			SetIsValid (true);
-		offset += signatureLen;
-		SetBufferLen (offset);
+		if (!IsValid ())
+			rejectParsed ();
+		else
+		{
+			offset += signatureLen;
+			SetBufferLen (offset);
+		}
 	}
 
 	template <typename Verifier>
@@ -701,13 +905,12 @@ namespace data
 		if (newEncryptor)
 		{
 			m_EncryptionType = newEncryptionType;
-			m_Encryptor = newEncryptor; // TODO: atomic
+			m_Encryptor.Store (newEncryptor);
 			SetIsIncompatibleCrypto (false);
 		}
 		else
 		{
-			m_EncryptionType = 0;
-			m_Encryptor = nullptr;
+			ClearEncryptionState ();
 			SetIsIncompatibleCrypto (true);
 		}
 
@@ -838,7 +1041,14 @@ namespace data
 		{
 			const uint8_t * entry = buf + offset;
 			// flags at entry[32..33], type at entry[34], cost at entry[35],
-			// 4-byte expiration at entry[36..39].
+			// 4-byte expiration at entry[36..39]. Java's MetaLease.readBytes()
+			// skips the flags and writeBytes() always emits zero, so a signed
+			// entry with non-zero flags cannot re-serialise to the same bytes.
+			if (bufbe16toh (entry + 32) != 0)
+			{
+				LogPrint (eLogWarning, "LeaseSet2: Non-zero Meta lease flags are not canonical");
+				return 0;
+			}
 			uint64_t endDate = bufbe32toh (entry + 36) * 1000LL;
 			if (endDate < earliestEntry) earliestEntry = endDate;
 			if (endDate > latestEntry) latestEntry = endDate;
@@ -918,7 +1128,7 @@ namespace data
 		m_IsPublic = true;
 		m_IsPublishedEncrypted = false;
 		m_EncryptionType = 0;
-		m_Encryptor = nullptr;
+		ClearEncryptionState ();
 		SetIsIncompatibleCrypto (false);
 		SetEarliestLeaseDate (0);
 		m_EncryptionKeys.clear ();
@@ -969,6 +1179,7 @@ namespace data
 		// Java's getReceivedAsPublished() excludes unpublished entries for
 		// every LS2 type, including encrypted LS2.
 		if (flags & LEASESET2_FLAG_UNPUBLISHED_LEASESET) m_IsPublic = false;
+		if (flags & LEASESET2_FLAG_PUBLISHED_ENCRYPTED) m_IsPublishedEncrypted = true;
 		if (flags & LEASESET2_FLAG_OFFLINE_KEYS)
 		{
 			// transient key
@@ -1103,6 +1314,8 @@ namespace data
 					|| memcmp (identity->GetSigningPublicKeyBuffer (), key->GetPublicKey (), key->GetPublicKeyLen ()))
 				{
 					SetIsValid (false);
+					ClearEncryptionState ();
+					m_EncryptionKeys.clear ();
 					return;
 				}
 				// Keep the outer timestamp/flags for IsNewer/IsPublic and do
@@ -1292,7 +1505,7 @@ namespace data
 	bool LeaseSet2::Encrypt (const uint8_t * data, uint8_t * encrypted) const
 	{
 		if (!encrypted) return false;
-		auto encryptor = m_Encryptor; // TODO: atomic
+		auto encryptor = m_Encryptor.Load ();
 		return encryptor && encryptor->Encrypt (data, encrypted);
 	}
 
@@ -1333,7 +1546,7 @@ namespace data
 	uint64_t LeaseSet2::ExtractPublishedTimestamp (const uint8_t * buf, size_t len, uint64_t & expiration) const
 	{
 		if (!buf || len < 8) return 0;
-		if (m_IsEncryptedOuter)
+		if (m_IsEncryptedOuter || m_StoreType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 		{
 			// encrypted LS2. The object's buffer may already hold the
 			// decrypted inner layer, so this is decided by the outer layer
@@ -1374,13 +1587,25 @@ namespace data
 		std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels)
 		: m_ExpirationTime (0)
 		, m_Identity (identity)
+		, m_BufferLen (0)
 	{
+		if (!m_Identity || !encryptionPublicKey)
+		{
+			LogPrint (eLogError, "LeaseSet: Can't create a local LeaseSet without identity and encryption key");
+			return;
+		}
 		int num = static_cast<int> (tunnels.size ());
 		if (num > MAX_NUM_LEASES) num = MAX_NUM_LEASES;
 		// identity
 		auto signingKeyLen = m_Identity->GetSigningPublicKeyLen ();
 		m_BufferLen
 			= m_Identity->GetFullLen () + 256 + signingKeyLen + 1 + num * LEASE_SIZE + m_Identity->GetSignatureLen ();
+		if (m_BufferLen > MAX_LS_BUFFER_SIZE)
+		{
+			LogPrint (eLogError, "LeaseSet: Local LeaseSet buffer is too long ", m_BufferLen);
+			m_BufferLen = 0;
+			return;
+		}
 		m_Buffer = std::make_unique<uint8_t[]> (m_BufferLen);
 		auto offset = m_Identity->ToBuffer (m_Buffer.get (), m_BufferLen);
 		memcpy (m_Buffer.get () + offset, encryptionPublicKey, 256);
@@ -1397,6 +1622,11 @@ namespace data
 		int skipped = 0;
 		for (int i = 0; i < num; i++)
 		{
+			if (!tunnels[i])
+			{
+				skipped++;
+				continue;
+			}
 			uint64_t ts = tunnels[i]->GetCreationTime () + i2p::tunnel::TUNNEL_EXPIRATION_TIMEOUT
 				- i2p::tunnel::TUNNEL_EXPIRATION_THRESHOLD; // 1 minute before expiration
 			ts *= 1000; // in milliseconds
@@ -1432,12 +1662,13 @@ namespace data
 	LocalLeaseSet::LocalLeaseSet (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len)
 		: m_ExpirationTime (0)
 		, m_Identity (identity)
+		, m_BufferLen (0)
 	{
-		if (buf)
+		if (buf && len && len <= MAX_LS_BUFFER_SIZE)
 		{
 			m_BufferLen = len;
 			m_Buffer = std::make_unique<uint8_t[]> (m_BufferLen);
-			if (len) memcpy (m_Buffer.get (), buf, len);
+			memcpy (m_Buffer.get (), buf, len);
 		}
 		else
 		{
@@ -1578,6 +1809,11 @@ namespace data
 	{
 		auto identity = keys.GetPublic ();
 		if (!identity || !identity->IsValid ()) return;
+		if (storeType != NETDB_STORE_TYPE_STANDARD_LEASESET2)
+		{
+			LogPrint (eLogError, "LeaseSet2: Local builder supports only standard LeaseSet2");
+			return;
+		}
 		// assume standard LS2
 		int num = static_cast<int> (tunnels.size ());
 		if (num > MAX_NUM_LEASES) num = MAX_NUM_LEASES;
@@ -1734,6 +1970,11 @@ namespace data
 		: LocalLeaseSet (identity, nullptr, 0)
 	{
 		if (!buf) len = 0;
+		if (len > MAX_LS_BUFFER_SIZE)
+		{
+			LogPrint (eLogError, "LeaseSet2: Local buffer is too long ", len);
+			return;
+		}
 		m_BufferLen = len;
 		m_Buffer = std::make_unique<uint8_t[]> (m_BufferLen + 1);
 		if (len) memcpy (m_Buffer.get () + 1, buf, len);
@@ -1759,6 +2000,13 @@ namespace data
 		if (!ls->GetBuffer () || !ls->GetBufferLen ())
 		{
 			LogPrint (eLogError, "LeaseSet2: Can't encrypt an uninitialised inner LeaseSet");
+			return;
+		}
+		const uint8_t innerStoreType = ls->GetStoreType ();
+		if (innerStoreType != NETDB_STORE_TYPE_STANDARD_LEASESET2
+			&& innerStoreType != NETDB_STORE_TYPE_META_LEASESET2)
+		{
+			LogPrint (eLogError, "LeaseSet2: Unsupported inner LeaseSet type ", (int)innerStoreType);
 			return;
 		}
 		// Java rejects per-client auth without client keys. Silently falling
@@ -1870,7 +2118,9 @@ namespace data
 		// outerInput = subcredential || publishedTimestamp
 		htobe32buf (subcredential + 32, static_cast<uint32_t> (timestamp));
 		// keys = HKDF(outerSalt, outerInput, "ELS2_L1K", 44)
-		uint8_t keys1[64]; // 44 bytes actual data
+		uint8_t keys1[64] { }; // 44 bytes actual data
+		auto cleanseKeys1
+			= i2p::modern::ScopeExit ([&keys1] () { OPENSSL_cleanse (keys1, sizeof (keys1)); });
 		if (RAND_bytes (m_Buffer.get () + offset, 32) != 1) // outerSalt = CSRNG(32)
 		{
 			LogPrint (eLogError, "LeaseSet2: Can't generate the outer salt");
@@ -1890,7 +2140,9 @@ namespace data
 		m_Buffer[offset] = layer1Flags;
 		offset++; // layer 1 flags
 		// auth data
-		uint8_t innerInput[68]; // authCookie || subcredential || publishedTimestamp
+		uint8_t innerInput[68] { }; // authCookie || subcredential || publishedTimestamp
+		auto cleanseInnerInput
+			= i2p::modern::ScopeExit ([&innerInput] () { OPENSSL_cleanse (innerInput, sizeof (innerInput)); });
 		if (layer1Flags)
 		{
 			if (RAND_bytes (innerInput, 32) != 1) // authCookie
@@ -1911,7 +2163,9 @@ namespace data
 		}
 		// Layer 2
 		// keys = HKDF(outerSalt, outerInput, "ELS2_L2K", 44)
-		uint8_t keys2[64]; // 44 bytes actual data
+		uint8_t keys2[64] { }; // 44 bytes actual data
+		auto cleanseKeys2
+			= i2p::modern::ScopeExit ([&keys2] () { OPENSSL_cleanse (keys2, sizeof (keys2)); });
 		if (RAND_bytes (m_Buffer.get () + offset, 32) != 1) // innerSalt = CSRNG(32)
 		{
 			LogPrint (eLogError, "LeaseSet2: Can't generate the inner salt");
@@ -1958,6 +2212,7 @@ namespace data
 		std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len)
 		: LocalLeaseSet2 (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, identity, buf, len)
 	{
+		if (!identity) return;
 		// fill inner LeaseSet2
 		auto blindedKey = std::make_shared<BlindedPublicKey> (identity);
 		i2p::data::LeaseSet2 ls (buf, len, blindedKey); // inner layer
@@ -1965,7 +2220,9 @@ namespace data
 		{
 			m_InnerLeaseSet
 				= std::make_shared<LocalLeaseSet2> (ls.GetStoreType (), identity, ls.GetBuffer (), ls.GetBufferLen ());
-			m_StoreHash = blindedKey->GetStoreHash ();
+			char date[9];
+			i2p::util::GetDateString (ls.GetPublishedTimestamp (), date);
+			m_StoreHash = blindedKey->GetStoreHash (date);
 		}
 		else
 			LogPrint (eLogError, "LeaseSet2: Couldn't extract inner layer");

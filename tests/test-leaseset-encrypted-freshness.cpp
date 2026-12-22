@@ -211,6 +211,11 @@ void TestOuterTimestampSurvivesBothParses ()
 	assert (olderOuter->GetStoreType () == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
 	assert (olderOuter->GetPublishedTimestamp () == now - 120);
 	assert (newerOuter->GetPublishedTimestamp () == now - 60);
+	// An encrypted outer layer has a signed header expiration even when
+	// leases are not stored or visible before decryption.
+	LeaseSet2 outerWithLeases (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, olderBuffer.data () + 1,
+		olderBuffer.size () - 1, true);
+	assert (outerWithLeases.IsValid () && !outerWithLeases.IsExpired ());
 
 	// The sealer must not merely be well formed: one changed byte in the
 	// signed prefix has to break the outer signature. This is the
@@ -473,6 +478,23 @@ void TestDecryptedLeaseSetKeepsOuterLayout ()
 	assert (decrypted.GetStoreType () == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
 	assert (decrypted.GetPublishedTimestamp () == now - 60);
 	assert (decrypted.GetExpirationTime () == static_cast<uint64_t> (now + 840) * 1000);
+
+	// A malformed or stale encrypted candidate keeps that valid outer
+	// snapshot intact.
+	const std::vector<uint8_t> outerBytes (
+		decrypted.GetBuffer (), decrypted.GetBuffer () + decrypted.GetBufferLen ());
+	auto tamperedOuter = newerBuffer;
+	tamperedOuter[tamperedOuter.size () - 65] ^= 0x01;
+	decrypted.Update (tamperedOuter.data () + 1, tamperedOuter.size () - 1, nullptr, true);
+	assert (decrypted.IsValid ());
+	assert (decrypted.GetPublishedTimestamp () == now - 60);
+	assert (decrypted.GetBufferLen () == outerBytes.size ());
+	assert (!memcmp (decrypted.GetBuffer (), outerBytes.data (), outerBytes.size ()));
+	decrypted.Update (olderBuffer.data () + 1, olderBuffer.size () - 1, nullptr, true);
+	assert (decrypted.IsValid ());
+	assert (decrypted.GetPublishedTimestamp () == now - 60);
+	assert (decrypted.GetBufferLen () == outerBytes.size ());
+	assert (!memcmp (decrypted.GetBuffer (), outerBytes.data (), outerBytes.size ()));
 }
 }
 

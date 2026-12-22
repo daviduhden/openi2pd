@@ -31,6 +31,16 @@ extern "C" int LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 	(void)i2p::data::LeaseSetBufferValidate (data, size, expires);
 	(void)i2p::GetI2NPMessageLength (data, size);
 
+	i2p::data::LeaseSet leaseSet1 (data, size, false);
+	(void)leaseSet1.IsValid ();
+	const uint8_t leaseSetTypes[] = { i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2,
+		i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, i2p::data::NETDB_STORE_TYPE_META_LEASESET2 };
+	for (auto type : leaseSetTypes)
+	{
+		i2p::data::LeaseSet2 leaseSet (type, data, size, false);
+		(void)leaseSet.IsValid ();
+	}
+
 	i2p::data::RouterInfo routerInfo (data, size);
 	(void)routerInfo.IsUnreachable ();
 

@@ -330,17 +330,38 @@ namespace data
 			return false;
 		}
 		size_t signedLen = len - signatureLen;
-		if (!identity->Verify (buf, signedLen, buf + signedLen))
-		{
-			LogPrint (eLogWarning, "RouterInfo: Updated signature verification failed. Not changed");
-			return false;
-		}
 		size_t identityLen = identity->GetFullLen ();
 		if (identityLen >= signedLen)
 		{
 			LogPrint (eLogError, "RouterInfo: Identity length ", identityLen, " leaves no signed body");
 			return false;
 		}
+		// The update is bound to the cached identity bytes, not only its
+		// signing key: a valid signature over a different identity prefix
+		// must not replace the stored descriptor buffer.
+		std::vector<uint8_t> expectedIdentity (identityLen);
+		if (identity->ToBuffer (expectedIdentity.data (), expectedIdentity.size ()) != identityLen
+			|| std::memcmp (buf, expectedIdentity.data (), identityLen) != 0)
+		{
+			LogPrint (eLogWarning, "RouterInfo: Updated identity prefix does not match. Not changed");
+			return false;
+		}
+		if (!identity->Verify (buf, signedLen, buf + signedLen))
+		{
+			LogPrint (eLogWarning, "RouterInfo: Updated signature verification failed. Not changed");
+			return false;
+		}
+		// Prepare the replacement buffer before the parser commits any
+		// state. The buffer is a fresh shared snapshot, so readers holding
+		// GetSharedBuffer() keep the previous immutable bytes.
+		auto newBuffer = NewBuffer ();
+		if (!newBuffer)
+		{
+			LogPrint (eLogError, "RouterInfo: Can't allocate buffer for the updated RouterInfo");
+			return false;
+		}
+		std::memcpy (newBuffer->data (), buf, len);
+		newBuffer->SetBufferLen (len);
 		// ReadFromBuffer() commits its result only after the complete body
 		// has been validated. A signed but malformed update therefore leaves
 		// the previously cached RouterInfo untouched instead of destroying it
@@ -348,14 +369,17 @@ namespace data
 		bool foreignNetId = false;
 		if (!ReadFromBuffer (buf + identityLen, signedLen - identityLen, &foreignNetId))
 		{
+			// A rejected update must not alter the retained descriptor's
+			// foreign-netId verdict either.
+			(void)foreignNetId;
 			LogPrint (eLogError, "RouterInfo: Updated RouterInfo is malformed. Not changed");
-			if (foreignNetId) m_HasForeignNetId.store (true);
 			return false;
 		}
 		// Install the validated body first; publish the updated flag only
 		// after it is visible. A persistence pass can then never snapshot the
-		// old body while consuming the new update flag.
-		UpdateBuffer (buf, len);
+		// old body while consuming the new update flag. A rejected update
+		// above has neither installed a buffer nor changed the parsed state.
+		InstallSignedBuffer (std::move (newBuffer));
 		m_IsUpdated.store (true);
 		return true;
 	}
@@ -415,7 +439,10 @@ namespace data
 			// directory.
 			ReadFromBuffer (true);
 		else
+		{
+			m_Buffer = nullptr;
 			m_IsUnreachable.store (true);
+		}
 	}
 
 	void RouterInfo::ReadFromBuffer (bool verifySignature)
@@ -1178,22 +1205,84 @@ namespace data
 		return caps;
 	}
 
-	void RouterInfo::UpdateIntroducers (std::shared_ptr<Address> address, uint64_t ts)
+	std::shared_ptr<RouterInfo::Address> RouterInfo::CloneAddress (const Address & source) const
 	{
-		if (!address || !address->ssu) return;
+		auto copy = NewAddress ();
+		if (!copy) return nullptr;
+		copy->transportStyle = source.transportStyle;
+		copy->host = source.host;
+		copy->s = source.s;
+		copy->i = source.i;
+		copy->v = source.v;
+		copy->pqVersions = source.pqVersions;
+		copy->port = source.port;
+		copy->date = source.date;
+		copy->caps = source.caps;
+		copy->published = source.published;
+		if (source.ssu)
+			copy->ssu = std::make_unique<SSUExt> (*source.ssu);
+		else
+			copy->ssu.reset ();
+		return copy;
+	}
+
+	RouterInfo::AddressesPtr RouterInfo::CloneAddresses () const
+	{
+		auto current = GetAddresses ();
+		auto copy = NewAddresses ();
+		if (!copy) return nullptr;
+		if (!current) return copy;
+		for (size_t i = 0; i < static_cast<size_t> (eNumTransports); i++)
+		{
+			if (!(*current)[i]) continue;
+			auto cloned = CloneAddress (*(*current)[i]);
+			if (!cloned) return nullptr;
+			(*copy)[i] = std::move (cloned);
+		}
+		return copy;
+	}
+
+	bool RouterInfo::InstallAddresses (AddressesPtr addresses)
+	{
+		if (!addresses) return false;
+		CompatibleTransports supported = 0, reachable = 0, published = 0;
+		ComputeAddressTransports (*addresses, supported, reachable, published);
+		m_Addresses.Store (std::move (addresses));
+		m_SupportedTransports.store (supported);
+		m_ReachableTransports.store (reachable);
+		m_PublishedTransports.store (published);
+		return true;
+	}
+
+	bool RouterInfo::UpdateIntroducers (std::shared_ptr<Address> address, uint64_t ts)
+	{
+		if (!address || !address->ssu) return false;
 		std::lock_guard<std::mutex> lock (address->ssu->mutex);
 		int numValid = 0;
+		bool changed = false;
 		for (auto & it : address->ssu->introducers)
 		{
 			// Proposal 133: iexp is optional. A missing expiration means the
 			// introducer does not expire (Java UDPAddress uses exp == 0).
-			if (it.iTag && !it.iExp) it.iExp = std::numeric_limits<uint32_t>::max ();
+			if (it.iTag && !it.iExp)
+			{
+				it.iExp = std::numeric_limits<uint32_t>::max ();
+				changed = true;
+			}
 			if (it.iTag && ts < it.iExp && !it.iH.IsZero ())
 				numValid++;
-			else
+			else if (it.iTag)
+			{
 				it.iTag = 0;
+				changed = true;
+			}
 		}
-		if (!numValid) address->ssu->introducers.resize (0);
+		if (!numValid && !address->ssu->introducers.empty ())
+		{
+			address->ssu->introducers.resize (0);
+			changed = true;
+		}
+		return changed;
 	}
 
 	bool RouterInfo::IsNewer (const uint8_t * buf, size_t len) const
@@ -1214,6 +1303,9 @@ namespace data
 			std::span<char> (reinterpret_cast<char *> (buffer->data ()), buffer->size ()));
 		if (!count || !*count) return nullptr;
 		auto parsed = std::make_shared<RouterInfo> (std::move (buffer), *count);
+		// The caller owns the artifact-name binding and rejection path so a
+		// misplaced or corrupt cache file can still be diagnosed and removed
+		// by NetDb; loaders must verify the identity hash and reachability.
 		parsed->SetUpdated (false);
 		return parsed;
 	}
@@ -1229,6 +1321,7 @@ namespace data
 			if (!snapshot || snapshot->IsUnreachable () || !snapshot->GetRouterIdentity ()
 				|| snapshot->GetIdentHash () != GetIdentHash ()) return nullptr;
 			auto verified = snapshot->GetSharedBuffer ();
+			if (!verified) return nullptr;
 			std::lock_guard lock (m_BufferMutex);
 			if (!m_Buffer && snapshot->GetTimestamp () == GetTimestamp ()) m_Buffer = std::move (verified);
 			return m_Buffer ? m_Buffer->data () : nullptr;
@@ -1253,7 +1346,7 @@ namespace data
 
 	bool RouterInfo::SaveToFile (const std::string & fullPath, std::shared_ptr<Buffer> buf)
 	{
-		if (!buf) return false;
+		if (!buf || !buf->GetBufferLen ()) return false;
 		// Replace the previous descriptor through the shared atomic writer:
 		// unique no-follow temporary file, fsync, then rename. A crash or
 		// short write must not truncate the last valid cached RouterInfo, and
@@ -1296,15 +1389,17 @@ namespace data
 		// trusting the caller: the name must decode to a 32-byte hash and
 		// the descriptor's identity prefix must hash to it.
 		IdentHash expected { };
-		if (expected.FromBase64 (identBase64) != IdentHash::len)
+		if (expected.FromBase64 (identBase64) != IdentHash::len
+			|| expected.ToBase64 () != identBase64)
 		{
-			LogPrint (eLogError, "RouterInfo: Artifact name is not an identity hash");
+			LogPrint (eLogError, "RouterInfo: Artifact name is not a canonical identity hash");
 			return false;
 		}
 		const size_t identityLen = GetIdentityBufferLen (buf->data (), len);
 		// SHA256() writes through its third argument, and IdentHash exposes
 		// only a const data() view, so hash into a local array and compare.
 		uint8_t actual[IdentHash::len] { };
+		if (!identityLen || identityLen > len) identityLen = 0;
 		if (identityLen) SHA256 (buf->data (), identityLen, actual);
 		if (!identityLen || std::memcmp (actual, expected.data (), IdentHash::len) != 0)
 		{
@@ -1370,30 +1465,26 @@ namespace data
 		// object in both slots let UpdateAddress()/PublishNTCP2Address() set
 		// a v4 host on the v6 object (and vice versa), silently dropping a
 		// family from our own RouterInfo. Split it exactly like SSU2.
-		auto addresses = GetAddresses ();
-		auto add = [&] (bool v4)
+		bool v4 = caps & AddressCaps::eV4, v6 = caps & AddressCaps::eV6;
+		if (!v4 && !v6) return;
+		auto addresses = CloneAddresses ();
+		if (!addresses) return;
+		auto add = [&] (bool isV4)
 		{
 			auto addr = std::make_shared<Address> ();
 			addr->port = port;
 			addr->transportStyle = eTransportNTCP2;
 			addr->caps = static_cast<uint8_t> (
-				(caps & ~(AddressCaps::eV4 | AddressCaps::eV6)) | (v4 ? AddressCaps::eV4 : AddressCaps::eV6));
+				(caps & ~(AddressCaps::eV4 | AddressCaps::eV6)) | (isV4 ? AddressCaps::eV4 : AddressCaps::eV6));
 			addr->date = 0;
 			addr->published = false;
 			memcpy (addr->s, staticKey, 32);
 			memcpy (addr->i, iv, 16);
-			if (v4)
-			{
-				m_SupportedTransports.fetch_or (eNTCP2V4);
+			if (isV4)
 				(*addresses)[eNTCP2V4Idx] = addr;
-			}
 			else
-			{
-				m_SupportedTransports.fetch_or (eNTCP2V6);
 				(*addresses)[eNTCP2V6Idx] = addr;
-			}
 		};
-		bool v4 = caps & AddressCaps::eV4, v6 = caps & AddressCaps::eV6;
 		if (v4 && v6)
 		{
 			add (true);
@@ -1401,8 +1492,9 @@ namespace data
 		}
 		else if (v4)
 			add (true);
-		else if (v6)
+		else
 			add (false);
+		InstallAddresses (std::move (addresses));
 	}
 
 	void RouterInfo::AddNTCP2Address (
@@ -1422,36 +1514,23 @@ namespace data
 			if (host.is_v4 ()) addr->caps |= eV4;
 			if (host.is_v6 ()) addr->caps |= eV6;
 		}
-		auto addresses = GetAddresses ();
-		// An unspecified host (0.0.0.0/::) is not a usable endpoint; keep it
-		// supported (it carries the keys) but never claim it is reachable.
-		const bool endpoint = !host.is_unspecified () && port;
-		if (addr->IsV4 ())
-		{
-			m_SupportedTransports.fetch_or (eNTCP2V4);
-			if (endpoint) m_ReachableTransports.fetch_or (eNTCP2V4);
-			(*addresses)[eNTCP2V4Idx] = addr;
-		}
+		auto addresses = CloneAddresses ();
+		if (!addresses) return;
+		if (addr->IsV4 ()) (*addresses)[eNTCP2V4Idx] = addr;
 		if (addr->IsV6 ())
 		{
 			if (i2p::util::net::IsYggdrasilAddress (addr->host))
-			{
-				m_SupportedTransports.fetch_or (eNTCP2V6Mesh);
-				if (endpoint) m_ReachableTransports.fetch_or (eNTCP2V6Mesh);
 				(*addresses)[eNTCP2V6MeshIdx] = addr;
-			}
 			else
-			{
-				m_SupportedTransports.fetch_or (eNTCP2V6);
-				if (endpoint) m_ReachableTransports.fetch_or (eNTCP2V6);
 				(*addresses)[eNTCP2V6Idx] = addr;
-			}
 		}
+		InstallAddresses (std::move (addresses));
 	}
 
 	void RouterInfo::RemoveNTCP2Address (bool v4)
 	{
-		auto addresses = GetAddresses ();
+		auto addresses = CloneAddresses ();
+		if (!addresses) return;
 		if (v4)
 		{
 			if ((*addresses)[eNTCP2V6Idx]) (*addresses)[eNTCP2V6Idx]->caps &= ~AddressCaps::eV4;
@@ -1462,14 +1541,16 @@ namespace data
 			if ((*addresses)[eNTCP2V4Idx]) (*addresses)[eNTCP2V4Idx]->caps &= ~AddressCaps::eV6;
 			(*addresses)[eNTCP2V6Idx].reset ();
 		}
-		UpdateSupportedTransports ();
+		InstallAddresses (std::move (addresses));
 	}
 
 	void RouterInfo::AddSSU2Address (const uint8_t * staticKey, const uint8_t * introKey, int port, uint8_t caps)
 	{
-		auto addresses = GetAddresses ();
 		bool v4 = caps & AddressCaps::eV4, v6 = caps & AddressCaps::eV6;
+		if (!v4 && !v6) return;
 		bool split = v4 && v6;
+		auto addresses = CloneAddresses ();
+		if (!addresses) return;
 		auto add = [&] (bool isV4)
 		{
 			auto addr = std::make_shared<Address> ();
@@ -1482,15 +1563,9 @@ namespace data
 			memcpy (addr->s, staticKey, 32);
 			memcpy (addr->i, introKey, 32);
 			if (isV4)
-			{
-				m_SupportedTransports |= eSSU2V4;
 				(*addresses)[eSSU2V4Idx] = addr;
-			}
 			else
-			{
-				m_SupportedTransports |= eSSU2V6;
 				(*addresses)[eSSU2V6Idx] = addr;
-			}
 		};
 		if (split)
 		{
@@ -1499,8 +1574,9 @@ namespace data
 		}
 		else if (v4)
 			add (true);
-		else if (v6)
+		else
 			add (false);
+		InstallAddresses (std::move (addresses));
 	}
 
 	void RouterInfo::AddSSU2Address (
@@ -1524,25 +1600,17 @@ namespace data
 			if (host.is_v4 ()) addr->caps |= eV4;
 			if (host.is_v6 ()) addr->caps |= eV6;
 		}
-		auto addresses = GetAddresses ();
-		const bool endpoint = !host.is_unspecified () && port;
-		if (addr->IsV4 ())
-		{
-			m_SupportedTransports.fetch_or (eSSU2V4);
-			if (endpoint) m_ReachableTransports.fetch_or (eSSU2V4);
-			(*addresses)[eSSU2V4Idx] = addr;
-		}
-		if (addr->IsV6 ())
-		{
-			m_SupportedTransports.fetch_or (eSSU2V6);
-			if (endpoint) m_ReachableTransports.fetch_or (eSSU2V6);
-			(*addresses)[eSSU2V6Idx] = addr;
-		}
+		auto addresses = CloneAddresses ();
+		if (!addresses) return;
+		if (addr->IsV4 ()) (*addresses)[eSSU2V4Idx] = addr;
+		if (addr->IsV6 ()) (*addresses)[eSSU2V6Idx] = addr;
+		InstallAddresses (std::move (addresses));
 	}
 
 	void RouterInfo::RemoveSSU2Address (bool v4)
 	{
-		auto addresses = GetAddresses ();
+		auto addresses = CloneAddresses ();
+		if (!addresses) return;
 		if (v4)
 		{
 			if ((*addresses)[eSSU2V6Idx]) (*addresses)[eSSU2V6Idx]->caps &= ~AddressCaps::eV4;
@@ -1553,7 +1621,7 @@ namespace data
 			if ((*addresses)[eSSU2V4Idx]) (*addresses)[eSSU2V4Idx]->caps &= ~AddressCaps::eV6;
 			(*addresses)[eSSU2V6Idx].reset ();
 		}
-		UpdateSupportedTransports ();
+		InstallAddresses (std::move (addresses));
 	}
 
 	bool RouterInfo::IsNTCP2 (bool v4only) const
@@ -1588,7 +1656,8 @@ namespace data
 	{
 		if (IsV6 ())
 		{
-			auto addresses = GetAddresses ();
+			auto addresses = CloneAddresses ();
+			if (!addresses) return;
 			if ((*addresses)[eNTCP2V6Idx])
 			{
 				if ((*addresses)[eNTCP2V6Idx]->IsV4 () && (*addresses)[eNTCP2V4Idx])
@@ -1601,7 +1670,7 @@ namespace data
 					(*addresses)[eSSU2V4Idx]->caps &= ~AddressCaps::eV6;
 				(*addresses)[eSSU2V6Idx].reset ();
 			}
-			UpdateSupportedTransports ();
+			InstallAddresses (std::move (addresses));
 		}
 	}
 
@@ -1609,7 +1678,8 @@ namespace data
 	{
 		if (IsV4 ())
 		{
-			auto addresses = GetAddresses ();
+			auto addresses = CloneAddresses ();
+			if (!addresses) return;
 			if ((*addresses)[eNTCP2V4Idx])
 			{
 				if ((*addresses)[eNTCP2V4Idx]->IsV6 () && (*addresses)[eNTCP2V6Idx])
@@ -1622,7 +1692,7 @@ namespace data
 					(*addresses)[eSSU2V6Idx]->caps &= ~AddressCaps::eV4;
 				(*addresses)[eSSU2V4Idx].reset ();
 			}
-			UpdateSupportedTransports ();
+			InstallAddresses (std::move (addresses));
 		}
 	}
 
@@ -1639,9 +1709,10 @@ namespace data
 	{
 		if (IsMesh ())
 		{
-			m_SupportedTransports &= static_cast<CompatibleTransports> (~eNTCP2V6Mesh);
-			m_ReachableTransports &= static_cast<CompatibleTransports> (~eNTCP2V6Mesh);
-			(*GetAddresses ())[eNTCP2V6MeshIdx].reset ();
+			auto addresses = CloneAddresses ();
+			if (!addresses) return;
+			(*addresses)[eNTCP2V6MeshIdx].reset ();
+			InstallAddresses (std::move (addresses));
 		}
 	}
 
@@ -1810,8 +1881,9 @@ namespace data
 		// A split address object belongs to exactly one family slot. Applying
 		// the caller's combined "46" mask to every object would make a
 		// v4-only address claim eV6 while the v6 slot stays empty.
-		auto addresses = GetAddresses ();
+		auto addresses = CloneAddresses ();
 		if (!addresses) return;
+		bool changed = false;
 		for (uint8_t i = 0; i < eNumTransports; i++)
 		{
 			auto & addr = (*addresses)[i];
@@ -1826,9 +1898,14 @@ namespace data
 			case eNTCP2V6MeshIdx: family = eV6; break;
 			default: continue;
 			}
-			addr->caps &= ~(eV4 | eV6);
-			if (transports & family) addr->caps |= family;
+			const uint8_t caps = static_cast<uint8_t> ((addr->caps & ~(eV4 | eV6)) | ((transports & family) ? family : 0));
+			if (caps != addr->caps)
+			{
+				addr->caps = caps;
+				changed = true;
+			}
 		}
+		if (changed) InstallAddresses (std::move (addresses));
 	}
 
 	void RouterInfo::UpdateSupportedTransports ()
@@ -1845,39 +1922,49 @@ namespace data
 	void RouterInfo::UpdateIntroducers (uint64_t ts)
 	{
 		if (ts * 1000 < m_Timestamp.load () + INTRODUCER_UPDATE_INTERVAL) return;
-		if (m_ReachableTransports.load () & eSSU2V4)
+		auto current = GetAddresses ();
+		if (!current) return;
+		const auto reachable = m_ReachableTransports.load ();
+		const bool checkV4 = (reachable & eSSU2V4) && (*current)[eSSU2V4Idx]
+			&& (*current)[eSSU2V4Idx]->UsesIntroducer ();
+		const bool checkV6 = (reachable & eSSU2V6) && (*current)[eSSU2V6Idx]
+			&& (*current)[eSSU2V6Idx]->UsesIntroducer ();
+		if (!checkV4 && !checkV6) return;
+		auto addresses = CloneAddresses ();
+		if (!addresses) return;
+		bool changed = false;
+		if (checkV4)
 		{
-			auto addr = (*GetAddresses ())[eSSU2V4Idx];
+			auto addr = (*addresses)[eSSU2V4Idx];
 			if (addr && addr->UsesIntroducer ())
 			{
-				UpdateIntroducers (addr, ts);
-				if (!addr->UsesIntroducer ()) // no more valid introducers
-					m_ReachableTransports.fetch_and (static_cast<CompatibleTransports> (~eSSU2V4));
+				changed |= UpdateIntroducers (addr, ts);
+				if (!addr->UsesIntroducer ()) changed = true; // no more valid introducers
 			}
 		}
-		if (m_ReachableTransports.load () & eSSU2V6)
+		if (checkV6)
 		{
-			auto addr = (*GetAddresses ())[eSSU2V6Idx];
+			auto addr = (*addresses)[eSSU2V6Idx];
 			if (addr && addr->UsesIntroducer ())
 			{
-				UpdateIntroducers (addr, ts);
-				if (!addr->UsesIntroducer ()) // no more valid introducers
-					m_ReachableTransports.fetch_and (static_cast<CompatibleTransports> (~eSSU2V6));
+				changed |= UpdateIntroducers (addr, ts);
+				if (!addr->UsesIntroducer ()) changed = true; // no more valid introducers
 			}
 		}
+		if (changed) InstallAddresses (std::move (addresses));
 	}
 
 	void RouterInfo::UpdateBuffer (const uint8_t * buf, size_t len)
 	{
-		std::lock_guard<std::mutex> l (m_BufferMutex);
-		m_IsBufferScheduledToDelete.store (false);
-		if (!m_Buffer) m_Buffer = NewBuffer ();
-		if (!m_Buffer || !buf) return;
-		if (len > m_Buffer->size ()) len = m_Buffer->size ();
-		// Update(GetBuffer(), GetBufferLen()) would otherwise call memcpy()
-		// with identical source and destination.
-		if (buf != m_Buffer->data ()) memcpy (m_Buffer->data (), buf, len);
-		m_Buffer->SetBufferLen (len);
+		if (!buf) return;
+		if (len > MAX_RI_BUFFER_SIZE) len = MAX_RI_BUFFER_SIZE;
+		auto buffer = NewBuffer ();
+		if (!buffer) return;
+		std::memcpy (buffer->data (), buf, len);
+		buffer->SetBufferLen (len);
+		// Publish a fresh immutable snapshot; retained GetSharedBuffer()
+		// references keep observing the previous bytes.
+		InstallSignedBuffer (std::move (buffer));
 	}
 
 	std::shared_ptr<RouterInfo::Buffer> RouterInfo::CopyBuffer () const
@@ -2010,6 +2097,14 @@ namespace data
 			// signature buffer below what Sign() writes.
 			LogPrint (eLogError, "RouterInfo: Unsupported signature length ", signatureLen);
 			return false;
+		}
+		for (const auto & property : m_Properties)
+		{
+			if (property.first.size () > 255 || property.second.size () > 255)
+			{
+				LogPrint (eLogError, "RouterInfo: Property exceeds the 255-byte mapping limit");
+				return false;
+			}
 		}
 		const uint64_t previousTimestamp = GetTimestamp ();
 		RefreshTimestamp ();
@@ -2186,6 +2281,7 @@ namespace data
 		{
 			auto addr_ptr = (*addresses)[idx];
 			if (!addr_ptr) continue;
+			if (addr_ptr->transportStyle != eTransportNTCP2 && addr_ptr->transportStyle != eTransportSSU2) continue;
 			if (idx == eNTCP2V6Idx && (addr_ptr == (*addresses)[eNTCP2V4Idx] || mergeNTCP2)) continue;
 			if (idx == eSSU2V6Idx && addr_ptr == (*addresses)[eSSU2V4Idx]) continue;
 			numAddresses++;
@@ -2195,6 +2291,7 @@ namespace data
 		{
 			auto addr_ptr = (*addresses)[idx];
 			if (!addr_ptr) continue;
+			if (addr_ptr->transportStyle != eTransportNTCP2 && addr_ptr->transportStyle != eTransportSSU2) continue;
 			if (idx == eNTCP2V6Idx && (addr_ptr == (*addresses)[eNTCP2V4Idx] || mergeNTCP2)) continue;
 			if (idx == eSSU2V6Idx && addr_ptr == (*addresses)[eSSU2V4Idx]) continue;
 			const Address & address = *addr_ptr;
@@ -2490,30 +2587,30 @@ namespace data
 	bool LocalRouterInfo::AddSSU2Introducer (const Introducer & introducer, bool v4)
 	{
 		if (!introducer.iTag) return false; // Java requires tag > 0
-		auto addresses = GetAddresses ();
+		auto addresses = CloneAddresses ();
 		if (!addresses) return false;
 		auto addr = (*addresses)[v4 ? eSSU2V4Idx : eSSU2V6Idx];
 		if (!addr || !addr->ssu) return false;
-		std::lock_guard<std::mutex> lock (addr->ssu->mutex);
-		for (auto & intro : addr->ssu->introducers)
-			if (intro.iTag == introducer.iTag) return false; // already presented
-		// SSU2 RouterAddress mappings only define itag0..2/ih0..2/iexp0..2.
-		if (addr->ssu->introducers.size () >= MAX_RI_INTRODUCERS)
 		{
-			LogPrint (eLogWarning, "RouterInfo: Too many SSU2 introducers, not added");
-			return false;
+			std::lock_guard<std::mutex> lock (addr->ssu->mutex);
+			for (auto & intro : addr->ssu->introducers)
+				if (intro.iTag == introducer.iTag) return false; // already presented
+			// SSU2 RouterAddress mappings only define itag0..2/ih0..2/iexp0..2.
+			if (addr->ssu->introducers.size () >= MAX_RI_INTRODUCERS)
+			{
+				LogPrint (eLogWarning, "RouterInfo: Too many SSU2 introducers, not added");
+				return false;
+			}
+			addr->ssu->introducers.push_back (introducer);
+			if (!addr->ssu->introducers.back ().iExp)
+				addr->ssu->introducers.back ().iExp = std::numeric_limits<uint32_t>::max ();
 		}
-		addr->ssu->introducers.push_back (introducer);
-		if (!addr->ssu->introducers.back ().iExp)
-			addr->ssu->introducers.back ().iExp = std::numeric_limits<uint32_t>::max ();
-		SetReachableTransports (
-			static_cast<CompatibleTransports> (GetReachableTransports () | (addr->IsV4 () ? eSSU2V4 : eSSU2V6)));
-		return true;
+		return InstallAddresses (std::move (addresses));
 	}
 
 	bool LocalRouterInfo::RemoveSSU2Introducer (const IdentHash & h, bool v4)
 	{
-		auto addresses = GetAddresses ();
+		auto addresses = CloneAddresses ();
 		if (!addresses) return false;
 		auto addr = (*addresses)[v4 ? eSSU2V4Idx : eSSU2V6Idx];
 		if (addr && addr->ssu)
@@ -2523,10 +2620,7 @@ namespace data
 				if (h == it->iH)
 				{
 					addr->ssu->introducers.erase (it);
-					if (addr->ssu->introducers.empty ())
-						SetReachableTransports (
-							GetReachableTransports () & (CompatibleTransports) ~(addr->IsV4 () ? eSSU2V4 : eSSU2V6));
-					return true;
+					return InstallAddresses (std::move (addresses));
 				}
 		}
 		return false;
@@ -2534,7 +2628,7 @@ namespace data
 
 	bool LocalRouterInfo::UpdateSSU2Introducer (const IdentHash & h, bool v4, uint32_t iTag, uint32_t iExp)
 	{
-		auto addresses = GetAddresses ();
+		auto addresses = CloneAddresses ();
 		if (!addresses) return false;
 		auto addr = (*addresses)[v4 ? eSSU2V4Idx : eSSU2V6Idx];
 		if (addr && addr->ssu)
@@ -2545,7 +2639,7 @@ namespace data
 				{
 					it.iTag = iTag;
 					it.iExp = iExp;
-					return true;
+					return InstallAddresses (std::move (addresses));
 				}
 		}
 		return false;

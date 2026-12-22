@@ -13,6 +13,7 @@
  */
 
 #include "version.h"
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -23,6 +24,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -120,9 +122,10 @@ std::vector<uint8_t> IdentityBuffer (const PrivateKeys & keys)
 	return buffer;
 }
 
-std::vector<uint8_t> SignRouterInfo (const PrivateKeys & keys, const std::vector<uint8_t> & body)
+std::vector<uint8_t> SignRouterInfo (const PrivateKeys & keys, const std::vector<uint8_t> & body,
+	const std::vector<uint8_t> * identityOverride = nullptr)
 {
-	std::vector<uint8_t> buffer = IdentityBuffer (keys);
+	std::vector<uint8_t> buffer = identityOverride ? *identityOverride : IdentityBuffer (keys);
 	buffer.insert (buffer.end (), body.begin (), body.end ());
 	std::vector<uint8_t> signature (keys.GetPublic ()->GetSignatureLen ());
 	keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ());
@@ -206,6 +209,8 @@ int main ()
 		RouterInfo router (first.data (), first.size ());
 		assert (!router.IsUnreachable ());
 		router.SetUpdated (false);
+		const auto oldSnapshot = router.GetSharedBuffer ();
+		assert (oldSnapshot && oldSnapshot->GetBufferLen () == first.size ());
 
 		const auto second = SignRouterInfo (keys, BuildBody (MakeSpec (timestamp + 10, "22222", "OP")));
 		assert (router.Update (second.data (), second.size ()));
@@ -215,6 +220,10 @@ int main ()
 		assert (router.IsExtraBandwidth ());
 		assert (router.GetBufferLen () == second.size ());
 		assert (std::memcmp (router.GetBuffer (), second.data (), second.size ()) == 0);
+		// Existing shared snapshots keep the previous immutable bytes.
+		assert (router.GetSharedBuffer () != oldSnapshot);
+		assert (oldSnapshot->GetBufferLen () == first.size ());
+		assert (std::memcmp (oldSnapshot->data (), first.data (), first.size ()) == 0);
 
 		// A signed body with trailing bytes is malformed. Update() must fail
 		// without touching the state, the buffer or the updated flag.
@@ -235,6 +244,20 @@ int main ()
 		const auto netIdBuffer = SignRouterInfo (keys, BuildBody (wrongNetId));
 		assert (!router.Update (netIdBuffer.data (), netIdBuffer.size ()));
 		ExpectSameState (router, timestamp + 10, 22222, 25000);
+		assert (!router.HasForeignNetId ());
+
+		// A signature valid under the cached key but over a different
+		// identity prefix must not replace the cached descriptor bytes.
+		auto mutatedIdentity = IdentityBuffer (keys);
+		assert (!mutatedIdentity.empty ());
+		mutatedIdentity[0] ^= 0x01;
+		const auto badPrefix = SignRouterInfo (
+			keys, BuildBody (MakeSpec (timestamp + 35, "55555", "OP")), &mutatedIdentity);
+		assert (!router.Update (badPrefix.data (), badPrefix.size ()));
+		assert (!router.IsUpdated ());
+		ExpectSameState (router, timestamp + 10, 22222, 25000);
+		assert (router.GetBufferLen () == second.size ());
+		assert (std::memcmp (router.GetBuffer (), second.data (), second.size ()) == 0);
 
 		// A signature-valid body whose only address is unusable must not be
 		// treated as malformed: Java keeps a fresh zero-usable-address
@@ -363,6 +386,8 @@ int main ()
 		assert (!RouterInfo::SaveToArtifact ("not-a-hash", shared));
 		assert (!RouterInfo::SaveToArtifact (ownName, nullptr));
 		assert (!RouterInfo::SaveToArtifact (ownName, std::make_shared<RouterInfo::Buffer> ()));
+		assert (!RouterInfo::ReadFromArtifact ("not-a-hash"));
+		assert (!RouterInfo::ReadFromArtifact (std::string (44, 'A')));
 	}
 
 	// File round-trip: the constructor now verifies the signature on load
@@ -570,6 +595,129 @@ int main ()
 		assert (!local.CreateBuffer (reloaded));
 		assert (local.GetBufferLen () == goodLen);
 		assert (local.GetTimestamp () == goodTimestamp);
+	}
+
+	// Address snapshots are immutable: RouterInfo mutators copy-on-write
+	// the container and address objects instead of modifying shared state.
+	{
+		const auto buffer = SignRouterInfo (keys, BuildBody (MakeSpec (timestamp, "12345")));
+		RouterInfo router (buffer.data (), buffer.size ());
+		assert (!router.IsUnreachable ());
+		auto snapshot = router.GetAddresses ();
+		assert (snapshot && (*snapshot)[RouterInfo::eSSU2V4Idx]);
+		const auto original = (*snapshot)[RouterInfo::eSSU2V4Idx];
+		const auto originalPort = original->port;
+		const auto originalCaps = original->caps;
+		router.RemoveSSU2Address (true);
+		assert (router.GetSSU2V4Address () == nullptr);
+		assert ((*snapshot)[RouterInfo::eSSU2V4Idx] == original);
+		assert (original->port == originalPort && original->caps == originalCaps);
+
+		const uint8_t staticKey[32] = { 0x11 };
+		const uint8_t introKey[32] = { 0x22 };
+		router.AddSSU2Address (staticKey, introKey, 23456, RouterInfo::AddressCaps::eV4);
+		auto current = router.GetAddresses ();
+		assert (current && current != snapshot);
+		assert ((*current)[RouterInfo::eSSU2V4Idx]);
+		assert ((*current)[RouterInfo::eSSU2V4Idx]->port == 23456);
+		assert ((*snapshot)[RouterInfo::eSSU2V4Idx] == original && original->port == originalPort);
+
+		auto capsSnapshot = router.GetAddresses ();
+		const auto beforeCaps = (*capsSnapshot)[RouterInfo::eSSU2V4Idx]->caps;
+		router.SetUnreachableAddressesTransportCaps (0);
+		assert ((*capsSnapshot)[RouterInfo::eSSU2V4Idx]->caps == beforeCaps);
+		assert ((*router.GetAddresses ())[RouterInfo::eSSU2V4Idx]->caps != beforeCaps);
+	}
+
+	// Local SSU2 introducer updates use the same COW snapshot rule.
+	{
+		LocalRouterInfo local;
+		local.SetRouterIdentity (keys.GetPublic ());
+		const uint8_t staticKey[32] = { 0x11 };
+		const uint8_t introKey[32] = { 0x22 };
+		local.AddSSU2Address (staticKey, introKey, 12345, RouterInfo::AddressCaps::eV4);
+		auto before = local.GetAddresses ();
+		auto beforeAddr = (*before)[RouterInfo::eSSU2V4Idx];
+		assert (beforeAddr && beforeAddr->ssu);
+		RouterInfo::Introducer introducer;
+		introducer.iTag = 7;
+		introducer.iExp = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 3600);
+		introducer.iH.Fill (0x33);
+		assert (local.AddSSU2Introducer (introducer, true));
+		assert (beforeAddr->ssu->GetNumIntroducers () == 0);
+		auto after = local.GetAddresses ();
+		assert (after && after != before);
+		assert ((*after)[RouterInfo::eSSU2V4Idx] != beforeAddr);
+		assert ((*after)[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 1);
+		auto retained = local.GetAddresses ();
+		assert (local.RemoveSSU2Introducer (introducer.iH, true));
+		assert ((*retained)[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 1);
+		assert ((*local.GetAddresses ())[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 0);
+	}
+
+	// Oversized properties fail CreateBuffer without advancing the
+	// timestamp or replacing the previous signed buffer.
+	{
+		LocalRouterInfo local;
+		local.SetRouterIdentity (keys.GetPublic ());
+		const uint8_t staticKey[32] = { 0x11 };
+		const uint8_t iv[16] = { 0x22 };
+		local.AddNTCP2Address (staticKey, iv, 12345, RouterInfo::AddressCaps::eV4);
+		local.SetProperty ("netId", std::to_string (i2p::context.GetNetID ()));
+		local.SetProperty ("router.version", "2.50.0");
+		local.SetProperty ("caps", "L");
+		assert (local.CreateBuffer (keys));
+		const auto saved = local.GetSharedBuffer ();
+		const auto savedTimestamp = local.GetTimestamp ();
+		const size_t savedLen = local.GetBufferLen ();
+		local.SetProperty ("oversized", std::string (256, 'x'));
+		assert (!local.CreateBuffer (keys));
+		assert (local.GetSharedBuffer () == saved);
+		assert (local.GetTimestamp () == savedTimestamp);
+		assert (local.GetBufferLen () == savedLen);
+	}
+
+	// Concurrent COW address updates and CreateBuffer keep every signer
+	// snapshot internally consistent.
+	{
+		LocalRouterInfo local;
+		local.SetRouterIdentity (keys.GetPublic ());
+		const uint8_t staticKey[32] = { 0x11 };
+		const uint8_t introKey[32] = { 0x22 };
+		local.AddSSU2Address (staticKey, introKey, 12345, RouterInfo::AddressCaps::eV4);
+		local.SetProperty ("netId", std::to_string (i2p::context.GetNetID ()));
+		local.SetProperty ("router.version", "2.50.0");
+		local.SetProperty ("caps", "L");
+		assert (local.CreateBuffer (keys));
+		std::atomic<bool> failed { false };
+		std::jthread signer (
+			[&] ()
+			{
+				for (int i = 0; i < 64; i++)
+					if (!local.CreateBuffer (keys)) failed.store (true, std::memory_order_relaxed);
+			});
+		std::jthread introducers (
+			[&] ()
+			{
+				for (int i = 0; i < 64; i++)
+				{
+					RouterInfo::Introducer introducer;
+					introducer.iTag = static_cast<uint32_t> (i + 1);
+					introducer.iExp = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 3600);
+					introducer.iH.Fill (static_cast<uint8_t> (0x40 + i));
+					if (!local.AddSSU2Introducer (introducer, true))
+						failed.store (true, std::memory_order_relaxed);
+					auto snap = local.GetAddresses ();
+					if (!snap || !(*snap)[RouterInfo::eSSU2V4Idx]
+						|| !(*snap)[RouterInfo::eSSU2V4Idx]->ssu)
+						failed.store (true, std::memory_order_relaxed);
+					if (!local.RemoveSSU2Introducer (introducer.iH, true))
+						failed.store (true, std::memory_order_relaxed);
+				}
+			});
+		signer.join ();
+		introducers.join ();
+		assert (!failed.load ());
 	}
 
 	return 0;

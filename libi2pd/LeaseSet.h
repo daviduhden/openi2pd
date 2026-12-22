@@ -27,6 +27,7 @@
 #include "Identity.h"
 #include "Timestamp.h"
 #include "I2PEndian.h"
+#include "AtomicSharedPtr.h"
 #include "Blinding.h"
 #include "Crypto.h"
 #include "CryptoKey.h"
@@ -55,7 +56,9 @@ namespace data
 		uint32_t tunnelID;
 		uint64_t endDate; // 0 means invalid
 		bool isUpdated; // transient
-		/* Return true if expiry is within t plus the clock fudge. */
+		/// True when expired or expiring within @a t milliseconds of
+		/// wall clock. A nonzero @a fudge advances the reference time by
+		/// a CSPRNG value in [0, fudge) to spread expiry decisions.
 		bool ExpiresWithin (const uint64_t t, const uint64_t fudge = 1000) const
 		{
 			auto expire = i2p::util::GetMillisecondsSinceEpoch ();
@@ -110,6 +113,11 @@ namespace data
 		LeaseSet (const uint8_t * buf, size_t len, bool storeLeases = true);
 		virtual ~LeaseSet () = default;
 		/// Replace and parse the stored buffer.
+		/// A malformed candidate leaves the previous state and buffer
+		/// untouched. A valid candidate must belong to the same identity
+		/// when one is already installed and, while the current entry is
+		/// valid, must be strictly newer; stale or duplicate candidates
+		/// are ignored.
 		/// @warning verifySignature=false skips signature
 		///          verification and is only suitable when the caller has
 		///          already authenticated the exact bytes.
@@ -125,7 +133,15 @@ namespace data
 		bool IsValid () const { return m_IsValid; };
 		bool IsIncompatibleCrypto () const { return m_IsIncompatibleCrypto; };
 		void SetIsIncompatibleCrypto (bool isIncompatibleCrypto) { m_IsIncompatibleCrypto = isIncompatibleCrypto; };
+		/// Return shared handles to unexpired leases. With
+		/// @a withThreshold true, LEASE_ENDDATE_THRESHOLD is added;
+		/// false subtracts it for an early-expiry margin. Retained
+		/// handles see `endDate == 0` after Update removes them and are
+		/// not a lock-free snapshot.
 		const std::vector<std::shared_ptr<const Lease>> GetNonExpiredLeases (bool withThreshold = true) const;
+		/// Like GetNonExpiredLeases() but skips leases for which the
+		/// callback returns true. The callback runs synchronously and
+		/// must be non-null.
 		const std::vector<std::shared_ptr<const Lease>> GetNonExpiredLeasesExcluding (
 			LeaseInspectFunc exclude, bool withThreshold = true) const;
 		bool HasExpiredLeases () const;
@@ -160,6 +176,10 @@ namespace data
 		void UpdateLeasesBegin ();
 		void UpdateLeasesEnd ();
 		void UpdateLease (const Lease & lease, uint64_t ts);
+		/// Install an already validated candidate in one swap. Existing
+		/// matching lease handles keep their identity and updated expiry;
+		/// removed handles have endDate cleared to zero.
+		void CommitUpdate (LeaseSet & candidate);
 
 		// called from LeaseSet2
 		LeaseSet (bool storeLeases);
@@ -254,10 +274,12 @@ namespace data
 		CryptoKeyType GetEncryptionType () const override { return m_EncryptionType; };
 
 	private:
+		LeaseSet2 (uint8_t storeType, bool storeLeases, CryptoKeyType preferredCrypto);
 		void ReadFromBuffer (const uint8_t * buf, size_t len, std::shared_ptr<LocalDestination> dest,
 			bool readIdentity = true, bool verifySignature = true);
 		void ReadFromBufferEncrypted (const uint8_t * buf, size_t len, std::shared_ptr<const BlindedPublicKey> key,
 			std::shared_ptr<LocalDestination> dest, const uint8_t * secret, uint8_t expectedAuth = 0);
+		void ClearEncryptionState ();
 		size_t ReadStandardLS2TypeSpecificPart (
 			const uint8_t * buf, size_t len, std::shared_ptr<LocalDestination> dest);
 		size_t ReadMetaLS2TypeSpecificPart (const uint8_t * buf, size_t len);
@@ -317,14 +339,23 @@ namespace data
 		std::shared_ptr<i2p::crypto::Verifier> m_TransientVerifier;
 		CryptoKeyType m_EncryptionType;
 		const CryptoKeyType m_PreferredEncryptionType;
-		std::shared_ptr<i2p::crypto::CryptoKeyEncryptor> m_Encryptor; // for standardLS2
+		// Published for concurrent Encrypt() readers while Update()
+		// replaces the parsed snapshot.
+		i2p::util::AtomicSharedPtr<i2p::crypto::CryptoKeyEncryptor> m_Encryptor; // for standardLS2
 		std::vector<EncryptionKeySection> m_EncryptionKeys; // all advertised key sections, wire order
 		IdentHash m_StoreHash;
 		bool m_HasStoreHash = false;
 		i2p::util::Mapping m_Properties;
 	};
 
-	// also called from Streaming.cpp
+	/// Parse and verify an offline-signature block at @a offset:
+	/// expiration (4), transient signing type (2), transient public key
+	/// and a long-term signature by @a verifier over the first
+	/// 6 + public-key bytes. Advances @a offset past the block.
+	/// @return The owned transient verifier with its public key set, or
+	///         null for truncation, expiry earlier than current time, an
+	///         RSA transient key when @a allowRSA is false, or a failed
+	///         verification. Also called from Streaming.cpp.
 	template <typename Verifier>
 	std::shared_ptr<i2p::crypto::Verifier> ProcessOfflineSignature (
 		const Verifier & verifier, const uint8_t * buf, size_t len, size_t & offset, bool allowRSA)
@@ -372,9 +403,16 @@ namespace data
 		virtual ~LocalLeaseSet () = default;
 
 		virtual uint8_t * GetBuffer () const { return m_Buffer.get (); };
-		uint8_t * GetSignature () { return GetBuffer () + GetBufferLen () - GetSignatureLen (); };
+		uint8_t * GetSignature ()
+		{
+			uint8_t * buffer = GetBuffer ();
+			const size_t len = GetBufferLen ();
+			const size_t signatureLen = GetSignatureLen ();
+			if (!buffer || signatureLen > len) return nullptr;
+			return buffer + len - signatureLen;
+		};
 		virtual size_t GetBufferLen () const { return m_BufferLen; };
-		size_t GetSignatureLen () const { return m_Identity->GetSignatureLen (); };
+		size_t GetSignatureLen () const { return m_Identity ? m_Identity->GetSignatureLen () : 0; };
 		uint8_t * GetLeases () { return m_Leases; };
 
 		const IdentHash & GetIdentHash () const { return m_Identity->GetIdentHash (); };
@@ -439,6 +477,8 @@ namespace data
 
 		virtual ~LocalLeaseSet2 () = default;
 
+		/// Borrow the LS2 body; the byte before it is the store type.
+		/// Returns null until initialized.
 		uint8_t * GetBuffer () const { return m_Buffer ? m_Buffer.get () + 1 : nullptr; };
 		size_t GetBufferLen () const { return m_BufferLen; };
 

@@ -56,6 +56,12 @@ namespace data
 	// still allowing far more concurrent lookups than a healthy router
 	// needs.
 	const size_t MAX_NUM_PENDING_REQUESTS = 4096;
+	// Bounded exploratory referral queue. Java SearchJob deduplicates
+	// followed peer hashes inside each search; this executor has one
+	// shared queue for all exploratory replies, so an authenticated
+	// queried peer must not be able to grow it or make the timer re-query
+	// the same identity indefinitely.
+	const size_t MAX_DISCOVERED_ROUTER_HASHES = 1024;
 
 	/// Per-run RI history owned by the request executor. The
 	/// first miss starts a fixed window. Hits never extend it.
@@ -185,6 +191,9 @@ namespace data
 			bool direct = false, RequestedDestination::RequestComplete requestComplete = nullptr);
 		std::shared_ptr<RequestedDestination> FindRequest (const IdentHash & ident) const;
 		bool SendNextRequest (std::shared_ptr<RequestedDestination> dest);
+		// Add one exploratory referral if it is non-zero, not already
+		// queued and below MAX_DISCOVERED_ROUTER_HASHES.
+		bool QueueDiscoveredRouter (const IdentHash & router);
 
 		void HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg, uint64_t admittedThrough);
 		void RequestRouter (const IdentHash & router);

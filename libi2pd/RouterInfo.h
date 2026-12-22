@@ -334,7 +334,10 @@ namespace data
 		int GetVersion () const { return m_Version.load (); };
 		virtual void SetProperty (std::string_view /* key */, std::string_view /* value */) { };
 		virtual void ClearProperties () { };
-		AddressesPtr GetAddresses () const; // should be called for local RI only, otherwise must return shared_ptr
+		/// Shared immutable address snapshot. Mutators install a new
+		/// copy-on-write snapshot so readers retaining this pointer never
+		/// observe partial or in-place address changes.
+		AddressesPtr GetAddresses () const;
 		std::shared_ptr<const Address> GetNTCP2V4Address () const;
 		std::shared_ptr<const Address> GetNTCP2V6Address () const;
 		std::shared_ptr<const Address> GetPublishedNTCP2V4Address () const;
@@ -447,9 +450,11 @@ namespace data
 			std::lock_guard<std::mutex> l (m_BufferMutex);
 			return m_Buffer ? m_Buffer->data () : nullptr;
 		};
-		/// Request one canonical cache entry. A missing or failed
-		/// worker yields null. Check identity and reachability before
-		/// accepting the returned signature-checked parse.
+		/// Request one canonical cache entry. A missing or failed worker
+		/// yields null. The returned parse may be invalid so NetDb can
+		/// diagnose and remove a corrupt cache file; callers must bind the
+		/// parsed identity hash to @a ident, check reachability and apply
+		/// policy before accepting it.
 		static std::shared_ptr<RouterInfo> ReadFromArtifact (const std::string & ident);
 		/// Restore a missing buffer. Delegated reads use this peer's
 		/// hash and must match its published time. The raw pointer
@@ -506,13 +511,17 @@ namespace data
 		bool HasProfile () const { return m_Profile.Load () != nullptr; };
 
 		/// Replace this descriptor from an already received buffer. The
-		/// identity is retained and every field is re-parsed from the new
-		/// body, which must still verify under the stored identity's signing
-		/// key. RSA router identities, a missing identity, an oversized
-		/// buffer or a failed signature/parse check leave the previous state
-		/// untouched and return false. The freshness comparison is the
-		/// caller's decision: a netDb store path must apply IsNewer() first,
-		/// because Update() itself does not compare timestamps.
+		/// identity prefix must match the stored identity bytes and every
+		/// field is re-parsed from the new body, which must still verify
+		/// under the stored identity's signing key. RSA router identities, a
+		/// missing identity, a mismatched prefix, an oversized buffer or a
+		/// failed signature/parse check leave the previous state, buffer
+		/// snapshots and foreign-netId verdict untouched and return false.
+		/// A successful update installs a fresh buffer snapshot so readers
+		/// that retained GetSharedBuffer() keep the previous immutable bytes.
+		/// The freshness comparison is the caller's decision: a netDb store
+		/// path must apply IsNewer() first, because Update() itself does not
+		/// compare timestamps.
 		bool Update (const uint8_t * buf, size_t len);
 		/// True when the supplied buffer carries a strictly newer published
 		/// timestamp than the stored descriptor. The buffer must already
@@ -578,7 +587,10 @@ namespace data
 		std::tuple<std::string_view, std::string_view, size_t> ExtractParam (const uint8_t * buf, size_t len) const;
 		void ExtractCaps (std::string_view value, uint8_t & caps, char & bandwidthCap, Congestion & congestion) const;
 		uint8_t ExtractAddressCaps (std::string_view value) const;
-		void UpdateIntroducers (std::shared_ptr<Address> address, uint64_t ts);
+		bool UpdateIntroducers (std::shared_ptr<Address> address, uint64_t ts);
+		std::shared_ptr<Address> CloneAddress (const Address & source) const;
+		AddressesPtr CloneAddresses () const;
+		bool InstallAddresses (AddressesPtr addresses);
 		template <typename Filter> std::shared_ptr<const Address> GetAddress (Filter filter) const;
 		virtual bool StoresProperties () const { return false; };
 		virtual std::shared_ptr<Buffer> NewBuffer () const;
