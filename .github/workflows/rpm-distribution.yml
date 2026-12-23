@@ -1,0 +1,638 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: Fedora RPM and Atomic validation.
+#
+# Manual evidence workflow for the Fedora RPM split, SELinux
+# policy compilation, mock builds and real Fedora Cloud/bootc VM
+# validation. The source archive is deterministically generated from the
+# checked-out main revision into the rpmbuild SOURCES directory; old
+# published release assets are never downloaded here and the repository
+# source.sha256 is not modified.
+#
+
+---
+name: Fedora RPM and Atomic validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      pinned_images:
+        description: Use reviewed Fedora container image digests instead of mutable tags
+        type: boolean
+        default: false
+      run_vm:
+        description: Run the Fedora Cloud and bootc VM validation jobs
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rpm-build:
+    name: Fedora RPM build (${{ matrix.release }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        release: [44, 45, rawhide]
+    env:
+      FEDORA_RELEASE: ${{ matrix.release }}
+      FEDORA_44_IMAGE: ${{ inputs.pinned_images && 'fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e' || 'fedora:44' }}
+      FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
+      FEDORA_RAWHIDE_IMAGE: ${{ inputs.pinned_images && 'fedora:rawhide@sha256:78bb31de333664aa76c4bf54306791cd294c0bd4fbcfc4346e2286261de544c4' || 'fedora:rawhide' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Fedora container image
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$FEDORA_RELEASE" in
+            44) image="$FEDORA_44_IMAGE" ;;
+            45) image="$FEDORA_45_IMAGE" ;;
+            rawhide) image="$FEDORA_RAWHIDE_IMAGE" ;;
+            *) echo "unsupported Fedora release: $FEDORA_RELEASE" >&2; exit 1 ;;
+          esac
+          mkdir -p evidence "rpm-out/fedora-${FEDORA_RELEASE}"
+          echo "FEDORA_IMAGE=$image" >> "$GITHUB_ENV"
+          timeout --kill-after=30s 600s docker pull "$image"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' "$image" \
+            | tee "evidence/fedora-image-${FEDORA_RELEASE}.txt"
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(awk '
+            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
+            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
+            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
+            END {
+              if (major=="" || minor=="" || micro=="") exit 1
+              print major "." minor "." micro
+            }
+          ' libi2pd/version.h)
+          prefix="openi2pd-$version"
+          mkdir -p dist
+          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          for copy in 1 2; do
+            git archive --format=tar --prefix="$prefix/" HEAD \
+              | gzip -n > "$tmp/$copy.tar.gz"
+          done
+          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
+          archive="dist/$prefix-source.tar.gz"
+          mv "$tmp/1.tar.gz" "$archive"
+          gzip -t "$archive"
+          sha=$(sha256sum "$archive" | awk '{print $1}')
+          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
+          revision=$(git rev-parse HEAD)
+          epoch=$(git show -s --format=%ct HEAD)
+          {
+            printf 'I2PD_VERSION=%s\n' "$version"
+            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
+            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
+            printf 'SOURCE_REVISION=%s\n' "$revision"
+            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
+          } >> "$GITHUB_ENV"
+          {
+            printf 'source_origin=checked-out-commit-archive\n'
+            printf 'source_revision=%s\n' "$revision"
+            printf 'source_archive=%s\n' "$(basename "$archive")"
+            printf 'source_archive_sha256=%s\n' "$sha"
+          } > dist/BUILDINFO
+          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+      - name: Build and validate Fedora RPMs
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=30s 4500s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e FEDORA_RELEASE="$FEDORA_RELEASE" \
+            -e FEDORA_IMAGE="$FEDORA_IMAGE" \
+            -e SOURCE_ARCHIVE="$SOURCE_ARCHIVE" \
+            -e SOURCE_SHA256_FILE="$SOURCE_SHA256_FILE" \
+            -e SOURCE_REVISION="$SOURCE_REVISION" \
+            -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            -e SOURCE_ORIGIN=checked-out-commit-archive \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e OUTPUT_DIR="rpm-out/fedora-${FEDORA_RELEASE}" \
+            "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
+            2>&1 | tee "evidence/fedora-rpm-build-${FEDORA_RELEASE}.log"
+      - name: Stage RPM build evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="rpm-out/fedora-${FEDORA_RELEASE}"
+          mkdir -p "$out"
+          for file in "evidence/fedora-image-${FEDORA_RELEASE}.txt" \
+            "evidence/fedora-rpm-build-${FEDORA_RELEASE}.log"; do
+            if [ -f "$file" ]; then
+              cp -- "$file" "$out/"
+            fi
+          done
+          {
+            printf 'revision=%s\n' "$GITHUB_SHA"
+            printf 'repository=%s\n' "$GITHUB_REPOSITORY"
+            printf 'workflow=%s\n' "$GITHUB_WORKFLOW"
+            printf 'run_id=%s\n' "$GITHUB_RUN_ID"
+            printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+            printf 'fedora_release=%s\n' "$FEDORA_RELEASE"
+            printf 'fedora_image=%s\n' "${FEDORA_IMAGE:-unavailable}"
+            if [ -f dist/BUILDINFO ]; then
+              cat dist/BUILDINFO
+            fi
+          } > "$out/workflow-provenance.txt"
+      - name: Upload Fedora RPM evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: rpm-fedora-${{ matrix.release }}
+          path: |
+            rpm-out/fedora-${{ matrix.release }}
+            evidence
+          if-no-files-found: warn
+          retention-days: 7
+
+  selinux-policy:
+    name: SELinux policy compilation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SELINUX_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install host CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends cmake
+      - name: Compile SELinux policy in Fedora
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p selinux-out
+          timeout --kill-after=30s 1200s docker run --rm \
+            -v "$PWD:/work" -w /work "$SELINUX_IMAGE" \
+            bash -euxo pipefail -c '
+              dnf -y --setopt=install_weak_deps=False install \
+                selinux-policy-devel checkpolicy make m4 gawk bzip2
+              make -C contrib/selinux \
+                -f /usr/share/selinux/devel/Makefile \
+                NAME=targeted openi2pd.pp
+              test -s contrib/selinux/openi2pd.pp
+              bzip2 -9 -c contrib/selinux/openi2pd.pp \
+                > selinux-out/openi2pd.pp.bz2
+            ' 2>&1 | tee selinux-out/build.log
+      - name: Verify SELinux policy and static contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -- contrib/selinux/openi2pd.pp selinux-out/openi2pd.pp
+          test -s selinux-out/openi2pd.pp
+          test -s selinux-out/openi2pd.pp.bz2
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake \
+            2>&1 | tee selinux-out/static-check.log
+          (
+            cd selinux-out
+            {
+              printf 'revision=%s\n' "$GITHUB_SHA"
+              printf 'repository=%s\n' "$GITHUB_REPOSITORY"
+              printf 'run_id=%s\n' "$GITHUB_RUN_ID"
+              printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+              printf 'image=%s\n' "$SELINUX_IMAGE"
+            } > BUILDINFO
+            sha256sum openi2pd.pp openi2pd.pp.bz2 BUILDINFO > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+      - name: Upload SELinux policy evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: i2pd-selinux-policy
+          path: selinux-out
+          if-no-files-found: warn
+          retention-days: 7
+
+  mock-build:
+    name: Fedora mock rebuild
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      FEDORA_RELEASE: "45"
+      FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare Fedora mock image
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence mock-out "rpm-out/mock-srpm"
+          echo "FEDORA_IMAGE=$FEDORA_45_IMAGE" >> "$GITHUB_ENV"
+          timeout --kill-after=30s 600s docker pull "$FEDORA_45_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$FEDORA_45_IMAGE" | tee evidence/mock-image.txt
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(awk '
+            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
+            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
+            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
+            END {
+              if (major=="" || minor=="" || micro=="") exit 1
+              print major "." minor "." micro
+            }
+          ' libi2pd/version.h)
+          prefix="openi2pd-$version"
+          mkdir -p dist
+          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          for copy in 1 2; do
+            git archive --format=tar --prefix="$prefix/" HEAD \
+              | gzip -n > "$tmp/$copy.tar.gz"
+          done
+          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
+          archive="dist/$prefix-source.tar.gz"
+          mv "$tmp/1.tar.gz" "$archive"
+          gzip -t "$archive"
+          sha=$(sha256sum "$archive" | awk '{print $1}')
+          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
+          revision=$(git rev-parse HEAD)
+          epoch=$(git show -s --format=%ct HEAD)
+          {
+            printf 'I2PD_VERSION=%s\n' "$version"
+            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
+            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
+            printf 'SOURCE_REVISION=%s\n' "$revision"
+            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
+          } >> "$GITHUB_ENV"
+          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+      - name: Build source RPM for mock
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=30s 1800s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e FEDORA_RELEASE="$FEDORA_RELEASE" \
+            -e FEDORA_IMAGE="$FEDORA_IMAGE" \
+            -e MODE=srpm-only \
+            -e SOURCE_ARCHIVE="$SOURCE_ARCHIVE" \
+            -e SOURCE_SHA256_FILE="$SOURCE_SHA256_FILE" \
+            -e SOURCE_REVISION="$SOURCE_REVISION" \
+            -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            -e SOURCE_ORIGIN=checked-out-commit-archive \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e OUTPUT_DIR=rpm-out/mock-srpm \
+            "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
+            2>&1 | tee evidence/mock-srpm.log
+      - name: Rebuild RPMs with mock in Fedora
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=30s 3600s docker run --rm \
+            --privileged --cap-add SYS_ADMIN \
+            -v "$PWD:/work" -w /work "$FEDORA_IMAGE" \
+            bash -euxo pipefail -c '
+              dnf -y --setopt=install_weak_deps=False install \
+                mock mock-core-configs rpm-build
+              srpm=$(find /work/rpm-out/mock-srpm/SRPMS \
+                -type f -name "*.src.rpm" -print -quit)
+              test -n "$srpm"
+              mock --root fedora-45-x86_64 \
+                --resultdir /work/mock-out --rebuild "$srpm"
+            ' 2>&1 | tee evidence/mock-build.log
+      - name: Stage mock evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p mock-out
+          mock_rpm_found="$(find mock-out -type f -name '*.rpm' -print -quit)"
+          if [ -n "$mock_rpm_found" ]; then
+            (
+              cd mock-out
+              mapfile -d '' -t rpms < <(
+                find . -type f -name '*.rpm' -printf '%P\0' | sort -z
+              )
+              {
+                printf 'revision=%s\n' "$GITHUB_SHA"
+                printf 'repository=%s\n' "$GITHUB_REPOSITORY"
+                printf 'run_id=%s\n' "$GITHUB_RUN_ID"
+                printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+                printf 'fedora_image=%s\n' "${FEDORA_IMAGE:-unavailable}"
+                if [ -n "${SOURCE_ARCHIVE:-}" ] && [ -f "../$SOURCE_ARCHIVE" ]; then
+                  printf 'source_archive_sha256=%s\n' \
+                    "$(sha256sum "../$SOURCE_ARCHIVE" | awk '{print $1}')"
+                else
+                  printf 'source_archive_sha256=unavailable\n'
+                fi
+              } > BUILDINFO
+              sha256sum "${rpms[@]}" BUILDINFO > SHA256SUMS
+              sha256sum -c SHA256SUMS
+            )
+          fi
+          printf 'revision=%s\n' "$GITHUB_SHA" > evidence/provenance.txt
+      - name: Upload Fedora mock evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: mock-fedora-45
+          path: |
+            mock-out
+            rpm-out/mock-srpm
+            evidence
+          if-no-files-found: warn
+          retention-days: 7
+
+  fedora-vm-validation:
+    name: Fedora Cloud VM validation
+    if: ${{ inputs.run_vm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      FEDORA_RELEASE: "45"
+      FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install VM validation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends qemu-system-x86 qemu-utils \
+            cloud-image-utils openssh-client curl ca-certificates genisoimage
+      - name: Prepare Fedora image and directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence "rpm-out/fedora-${FEDORA_RELEASE}" \
+            "vm-evidence/fedora-${FEDORA_RELEASE}"
+          echo "FEDORA_IMAGE=$FEDORA_45_IMAGE" >> "$GITHUB_ENV"
+          timeout --kill-after=30s 600s docker pull "$FEDORA_45_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$FEDORA_45_IMAGE" | tee "evidence/fedora-image-${FEDORA_RELEASE}.txt"
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(awk '
+            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
+            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
+            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
+            END {
+              if (major=="" || minor=="" || micro=="") exit 1
+              print major "." minor "." micro
+            }
+          ' libi2pd/version.h)
+          prefix="openi2pd-$version"
+          mkdir -p dist
+          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          for copy in 1 2; do
+            git archive --format=tar --prefix="$prefix/" HEAD \
+              | gzip -n > "$tmp/$copy.tar.gz"
+          done
+          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
+          archive="dist/$prefix-source.tar.gz"
+          mv "$tmp/1.tar.gz" "$archive"
+          gzip -t "$archive"
+          sha=$(sha256sum "$archive" | awk '{print $1}')
+          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
+          revision=$(git rev-parse HEAD)
+          epoch=$(git show -s --format=%ct HEAD)
+          {
+            printf 'I2PD_VERSION=%s\n' "$version"
+            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
+            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
+            printf 'SOURCE_REVISION=%s\n' "$revision"
+            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
+          } >> "$GITHUB_ENV"
+          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+      - name: Build base and upgrade RPMs in Fedora
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=30s 3600s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e FEDORA_RELEASE="$FEDORA_RELEASE" \
+            -e FEDORA_IMAGE="$FEDORA_IMAGE" \
+            -e BUILD_UPGRADE_RPM=1 \
+            -e SOURCE_ARCHIVE="$SOURCE_ARCHIVE" \
+            -e SOURCE_SHA256_FILE="$SOURCE_SHA256_FILE" \
+            -e SOURCE_REVISION="$SOURCE_REVISION" \
+            -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            -e SOURCE_ORIGIN=checked-out-commit-archive \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e OUTPUT_DIR="rpm-out/fedora-${FEDORA_RELEASE}" \
+            "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
+            2>&1 | tee evidence/fedora-vm-rpm-build.log
+      - name: Boot Fedora Cloud VM and validate packages
+        shell: bash
+        env:
+          RPM_DIR: ${{ github.workspace }}/rpm-out/fedora-45
+          EVIDENCE_DIR: ${{ github.workspace }}/vm-evidence/fedora-45
+          VM_BOOT_TIMEOUT_SECONDS: "1200"
+        run: |
+          set -euo pipefail
+          timeout --kill-after=30s 6600s bash contrib/ci/fedora-vm-test.sh \
+            2>&1 | tee evidence/fedora-vm-test.log
+      - name: Stage VM validation provenance
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vm-evidence/fedora-45
+          if [ -f evidence/fedora-vm-test.log ]; then
+            cp -- evidence/fedora-vm-test.log \
+              vm-evidence/fedora-45/fedora-vm-test.log
+          fi
+          {
+            printf 'revision=%s\n' "$GITHUB_SHA"
+            printf 'repository=%s\n' "$GITHUB_REPOSITORY"
+            printf 'run_id=%s\n' "$GITHUB_RUN_ID"
+            printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+            printf 'fedora_image=%s\n' "${FEDORA_IMAGE:-unavailable}"
+            if [ -f dist/BUILDINFO ]; then cat dist/BUILDINFO; fi
+          } > vm-evidence/fedora-45/workflow-provenance.txt
+      - name: Upload Fedora Cloud VM evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fedora-vm-validation-evidence
+          path: |
+            vm-evidence/fedora-45
+            rpm-out/fedora-45
+            evidence
+          if-no-files-found: warn
+          retention-days: 7
+
+  fedora-atomic-vm:
+    name: Fedora bootc Atomic VM validation
+    if: ${{ inputs.run_vm }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      FEDORA_RELEASE: "45"
+      FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
+      BOOTC_BASE_IMAGE: quay.io/fedora/fedora-bootc:45
+      BOOTC_BUILDER_IMAGE: quay.io/centos-bootc/bootc-image-builder:latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require KVM access
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ ! -e /dev/kvm ]; then
+            echo "fedora-atomic-vm requires /dev/kvm; runner has no KVM device" >&2
+            exit 1
+          fi
+          if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+            echo "fedora-atomic-vm requires readable and writable /dev/kvm" >&2
+            exit 1
+          fi
+      - name: Install bootc VM validation tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends podman uidmap qemu-system-x86 \
+            qemu-utils curl ca-certificates
+      - name: Prepare Fedora image and directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence "rpm-out/fedora-${FEDORA_RELEASE}" \
+            "atomic-vm-evidence/fedora-${FEDORA_RELEASE}"
+          echo "FEDORA_IMAGE=$FEDORA_45_IMAGE" >> "$GITHUB_ENV"
+          timeout --kill-after=30s 600s docker pull "$FEDORA_45_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$FEDORA_45_IMAGE" | tee "evidence/fedora-image-${FEDORA_RELEASE}.txt"
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          version=$(awk '
+            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
+            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
+            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
+            END {
+              if (major=="" || minor=="" || micro=="") exit 1
+              print major "." minor "." micro
+            }
+          ' libi2pd/version.h)
+          prefix="openi2pd-$version"
+          mkdir -p dist
+          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
+          trap 'rm -rf "$tmp"' EXIT
+          for copy in 1 2; do
+            git archive --format=tar --prefix="$prefix/" HEAD \
+              | gzip -n > "$tmp/$copy.tar.gz"
+          done
+          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
+          archive="dist/$prefix-source.tar.gz"
+          mv "$tmp/1.tar.gz" "$archive"
+          gzip -t "$archive"
+          sha=$(sha256sum "$archive" | awk '{print $1}')
+          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
+          revision=$(git rev-parse HEAD)
+          epoch=$(git show -s --format=%ct HEAD)
+          {
+            printf 'I2PD_VERSION=%s\n' "$version"
+            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
+            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
+            printf 'SOURCE_REVISION=%s\n' "$revision"
+            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
+          } >> "$GITHUB_ENV"
+          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+      - name: Build RPMs for bootc image in Fedora
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=30s 3600s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e FEDORA_RELEASE="$FEDORA_RELEASE" \
+            -e FEDORA_IMAGE="$FEDORA_IMAGE" \
+            -e SOURCE_ARCHIVE="$SOURCE_ARCHIVE" \
+            -e SOURCE_SHA256_FILE="$SOURCE_SHA256_FILE" \
+            -e SOURCE_REVISION="$SOURCE_REVISION" \
+            -e SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
+            -e SOURCE_ORIGIN=checked-out-commit-archive \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e OUTPUT_DIR="rpm-out/fedora-${FEDORA_RELEASE}" \
+            "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
+            2>&1 | tee evidence/fedora-atomic-rpm-build.log
+      - name: Build bootc image and validate in KVM VM
+        shell: bash
+        env:
+          RPM_DIR: ${{ github.workspace }}/rpm-out/fedora-45
+          EVIDENCE_DIR: ${{ github.workspace }}/atomic-vm-evidence/fedora-45
+          VM_TIMEOUT_SECONDS: "1200"
+        run: |
+          set -euo pipefail
+          timeout --kill-after=30s 10200s bash contrib/ci/fedora-atomic-vm-test.sh \
+            2>&1 | tee evidence/fedora-atomic-vm-test.log
+      - name: Stage bootc VM validation provenance
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p atomic-vm-evidence/fedora-45
+          if [ -f evidence/fedora-atomic-vm-test.log ]; then
+            cp -- evidence/fedora-atomic-vm-test.log \
+              atomic-vm-evidence/fedora-45/fedora-atomic-vm-test.log
+          fi
+          {
+            printf 'revision=%s\n' "$GITHUB_SHA"
+            printf 'repository=%s\n' "$GITHUB_REPOSITORY"
+            printf 'run_id=%s\n' "$GITHUB_RUN_ID"
+            printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+            printf 'fedora_image=%s\n' "${FEDORA_IMAGE:-unavailable}"
+            printf 'bootc_base_image=%s\n' "$BOOTC_BASE_IMAGE"
+            printf 'bootc_builder_image=%s\n' "$BOOTC_BUILDER_IMAGE"
+            if [ -f dist/BUILDINFO ]; then cat dist/BUILDINFO; fi
+          } > atomic-vm-evidence/fedora-45/workflow-provenance.txt
+      - name: Upload Fedora bootc VM evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fedora-atomic-vm-evidence
+          path: |
+            atomic-vm-evidence/fedora-45
+            rpm-out/fedora-45
+            evidence
+          if-no-files-found: warn
+          retention-days: 7

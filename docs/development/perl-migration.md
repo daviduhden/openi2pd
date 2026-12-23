@@ -43,6 +43,7 @@ invocation returns to a maintained build consumer.
 | `tools/scripts/i2pdctl` | I2PControl client | syntax, `prove`, install layout, portability |
 | `tools/scripts/check-doc-links.pl` | offline Markdown link checker | syntax, `perl-doc-links`, portability, negative fixture |
 | `tools/scripts/check-workflows.pl` | manual-only workflow and empty-CTest guard | syntax, `workflow-static`, `skills-static` |
+| `tools/scripts/update-packaging-metadata.pl` | synchronized version/source/spec/Homebrew/OpenBSD/man metadata validator and updater | syntax, `perl-update-packaging-metadata`, portability |
 | `scripts/validate-agent-knowledge.pl` and `scripts/lib/` | substantive instruction synchronization, section and local-link gate; TOML configuration | syntax, Test::More, `agent-maintenance.yml` gate and manual validation |
 | `tests/agent_knowledge_validator/test_validator.t` | black-box validator contract and Git fixtures | syntax, `prove`, portability and manual validation |
 | `tools/scripts/check-doc-nav.pl` | MkDocs navigation/unlisted-page checker | syntax, `docs-nav-static`, portability |
@@ -53,6 +54,7 @@ invocation returns to a maintained build consumer.
 | `tools/tests/validate-branding.t` | Test::More branding wrapper | `perl-validate-branding` |
 | `tools/tests/perl-portability.t` | Python-free/core-module/permissions guard | `perl-portability` |
 | `tools/tests/maintenance-checkers.t` | negative fixtures for the link/nav/JNI/Javadoc/Doxygen checkers | `perl-maintenance-checkers` |
+| `tools/tests/update-packaging-metadata.t` | packaging metadata update/check fixtures and atomic-write regressions | `perl-update-packaging-metadata`, `prove` |
 | `tests/interop/check-vectors.pl` | static interoperability fixtures | syntax, `interop-static` |
 | `android/tools/check-android-locales.pl` | compile-free four-locale parity guard | syntax, `android-locale-policy` |
 | `android/tools/check-android-javadoc.pl` | compile-free doclint comment guard (unregistered tags, raw placeholders, `@param` names) | syntax, `android-javadoc-static`, negative fixture |
@@ -130,6 +132,7 @@ perl -c tools/scripts/check-doc-nav.pl
 perl -c tools/scripts/check-doxygen-params.pl
 perl -c tools/scripts/validate-branding.pl
 perl -c tools/scripts/check-workflows.pl
+perl -c tools/scripts/update-packaging-metadata.pl
 perl -c tests/interop/check-vectors.pl
 perl -c android/tools/check-android-locales.pl
 perl -c android/tools/check-android-javadoc.pl
@@ -137,6 +140,7 @@ perl -c android/tools/check-android-jni-symbols.pl
 perl -c i18n/check-i18n-catalogs.pl
 prove -v tools/tests/i2pdctl.t
 prove -v tools/tests/maintenance-checkers.t
+prove -v tools/tests/update-packaging-metadata.t
 prove -v tools/tests/cpp-comment-integrity.t
 I2PDCTL_TLS_BACKEND=openssl prove -v tools/tests/i2pdctl.t
 prove -v tools/tests/validate-branding.t

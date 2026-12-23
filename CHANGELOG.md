@@ -7,6 +7,49 @@ openi2pd: Changelog.
 
 # Changelog
 
+## Unreleased
+
+### Packaging, SELinux and Homebrew (Implemented / static; pending manual CI)
+
+- Added Fedora 44/45/Rawhide RPM packaging guidance and updated the `contrib/rpm`
+  package split for `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and
+  `i2pd-doc`. The recipe uses CMake/Ninja `%cmake`/`%cmake_build`/`%cmake_install`,
+  `%autosetup`, RelWithDebInfo debuginfo/debugsource, unit-labeled `%check`
+  tests, declarative sysusers/tmpfiles account and directory creation, no
+  package-owned `/var` payload or symlinks, no imperative useradd and no service
+  start on installation. Existing `i2pd` identifiers, paths and the
+  `open-i2pd` journal identifier remain unchanged; `/etc/openi2pd` and similar
+  renamed paths were not introduced.
+- Documented Fedora Atomic (Silverblue, Kinoite, Sway/Budgie Atomic, CoreOS,
+  Universal Blue, Secureblue) and `rpm-ostree`/`bootc` use: layered or baked
+  RPMs, overrides/rebase/rollback, preserving `/etc` configuration and `/var`
+  state, declarative service enablement and SELinux policy rebuild on
+  deployment.
+- Added the `contrib/selinux` `openi2pd` policy design and `i2pd-selinux`
+  subpackage documentation: `openi2pd_t` core, `openi2pd_tui_t` TUI and worker
+  domains for supervisor, log, router/data/torrent storage, network, signer
+  and reseed verifier; per-role `/proc/self/attr/exec` transitions with
+  `nnp_transition`; port types for HTTP, SOCKS, SAM, BOB, I2CP, I2PControl and
+  SAM UDP; and booleans for unreserved ports, privileged ports, syslog, UPnP
+  and legacy core state writes. The core still combines network and persistent
+  writes by default, so this is not a claim of global privilege separation.
+- Added documentation and tap guidance for the Linux-only
+  `daviduhden/homebrew-openi2pd` formula: v4.1.0 release source asset build,
+  Linux x86_64/arm64 CMake/Ninja dependencies, prefix `etc/i2pd`/`var` paths,
+  `post_install_steps` configuration preservation, `brew services` user operation,
+  `brew services stop` SIGTERM semantics, conflicts with the upstream core
+  `i2pd` formula, and a prepared manual-only bottle workflow. macOS Apple
+  Silicon/Intel remains unsupported; use the upstream formula there. No
+  bottles are published or validated.
+- Added the Packaging documentation section (Fedora RPM, Fedora Atomic and
+  bootc, SELinux policy and Homebrew on Linux), updated installation,
+  platform and dependency/build-system documentation, removed the stale
+  "Fedora through 43" wording in favor of the unconditional Fedora
+  Boost.JSON/URL guard, and recorded packaging dependencies for Fedora and
+  Linux Homebrew. These changes are implemented statically and await manual CI
+  validation; no Fedora repository, RPM assets or Homebrew bottles are
+  published by this entry, and the 4.1.0 release history above is unchanged.
+
 ## 4.1.0 — 2026-12-23
 
 A hardening and stability release on the 4.0.0 baseline. Product version

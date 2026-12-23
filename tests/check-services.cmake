@@ -123,6 +123,7 @@ set(openbsd_port_install "${PROJECT_ROOT}/contrib/openbsd/port/install-examples.
 set(openbsd_plist "${PROJECT_ROOT}/contrib/openbsd/port/PLIST")
 set(openbsd_descr "${PROJECT_ROOT}/contrib/openbsd/port/pkg/DESCR")
 set(service_doc "${PROJECT_ROOT}/docs/service-management.md")
+set(systemd_readme "${PROJECT_ROOT}/contrib/systemd/README.md")
 
 read_required("${systemd_unit}" systemd_text)
 read_required("${debian_systemd}" debian_systemd_text)
@@ -153,6 +154,7 @@ read_required("${openbsd_port_install}" openbsd_port_install_text)
 read_required("${openbsd_plist}" openbsd_plist_text)
 read_required("${openbsd_descr}" openbsd_descr_text)
 read_required("${service_doc}" service_doc_text)
+read_required("${systemd_readme}" systemd_readme_text)
 
 # No service file may request the removed self-daemonising mode, claim
 # notification readiness or assert full privilege separation. Those
@@ -230,6 +232,9 @@ foreach(required IN ITEMS
     "WorkingDirectory=/var/lib/i2pd"
     "UMask=0077"
     "NoNewPrivileges=yes"
+    "ProtectKernelLogs=yes"
+    "MemoryDenyWriteExecute=yes"
+    "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
     "ProtectSystem=strict"
     "ReadWritePaths=/var/lib/i2pd /run/i2pd"
     "ProtectHome=yes"
@@ -262,8 +267,37 @@ require_single_line("${systemd_text}" "Type=exec" "systemd unit")
 require_single_line("${systemd_text}" "ExecStart=" "systemd unit")
 require_single_line("${systemd_text}" "CapabilityBoundingSet=" "systemd unit")
 foreach(forbidden IN ITEMS "Type=forking" "Type=notify" "Type=simple" "Alias="
-    "KillMode=control-group" "KillMode=process")
+    "KillMode=control-group" "KillMode=process"
+    "PrivateDevices=yes" "SystemCallFilter=" "ConfigurationDirectory=openi2pd")
   forbid_text("${systemd_text}" "${forbidden}" "systemd unit")
+endforeach()
+# The comments explain why these directives are deliberately omitted, so
+# reject any assignment form with optional whitespace rather than only
+# the canonical spelling above.
+foreach(pattern IN ITEMS
+    "PrivateDevices[ \t]*=[ \t]*yes"
+    "SystemCallFilter[ \t]*="
+    "ConfigurationDirectory[ \t]*=[ \t]*openi2pd")
+  string(REGEX MATCH "${pattern}" forbidden_match "${systemd_text}")
+  if(NOT forbidden_match STREQUAL "")
+    message(FATAL_ERROR
+      "systemd unit matches forbidden directive pattern '${pattern}': "
+      "'${forbidden_match}'")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "contrib/i2pd.service"
+    "i2pd.service"
+    "ReadWritePaths"
+    "ExecStart="
+    "--log=stdout"
+    "privsep.log"
+    "RestrictAddressFamilies"
+    "AF_NETLINK"
+    "SELinux"
+    "i2pd-selinux"
+    "docs/packaging/SELINUX.md")
+  require_text("${systemd_readme_text}" "${required}" "systemd README")
 endforeach()
 require_text("${systemd_sysusers_text}" "u i2pd" "systemd sysusers")
 require_text("${systemd_sysusers_text}" "/usr/sbin/nologin" "systemd sysusers")
@@ -788,7 +822,12 @@ foreach(required IN ITEMS
     "KillMode=mixed" "rc_stop_signal=INT" "SIGTERM" "SIGINT"
     "660" "600 s" "no readiness" "open-i2pd" "<datadir>/i2pd.pid"
     "There is no readiness protocol" "runit has no per-service stop timeout"
-    "process group" "exit code" "SIGHUP" "SIGUSR1" "SIGABRT")
+    "process group" "exit code" "SIGHUP" "SIGUSR1" "SIGABRT"
+    "ProtectKernelLogs=yes" "MemoryDenyWriteExecute=yes"
+    "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
+    "PrivateDevices" "SystemCallFilter" "ReadWritePaths"
+    "privsep.user" "i2pd-selinux" "docs/packaging/SELINUX.md"
+    "contrib/systemd/README.md")
   require_text("${service_doc_text}" "${required}" "service-management documentation")
 endforeach()
 

@@ -3,13 +3,14 @@
 #
 # openi2pd: i2pd.spec.
 #
-# RPM spec for the prebuilt static musl i2pd binary, packaging
-# certificates, configuration, systemd unit and service scriptlets.
+# Fedora RPM spec for the prebuilt static musl i2pd binary. The inputs
+# come from contrib/static/package.sh: Source0 is the binary under the
+# target architecture name and %{srcdir} points at the source tree. Only
+# the daemon, configuration, certificates, man page, systemd sysusers/
+# tmpfiles policy, logrotate fragment and licenses are packaged.
 #
 
 %global debug_package %{nil}
-%global __os_install_post %{nil}
-%global _build_id_links none
 
 Name:           i2pd
 Version:        %{ver}
@@ -18,9 +19,11 @@ Summary:        I2P router written in C++ (static build)
 License:        BSD-3-Clause
 URL:            https://github.com/daviduhden/openi2pd
 Source0:        i2pd-%{_target_cpu}
-Requires(pre):  /usr/sbin/useradd
-Requires(pre):  /usr/sbin/groupadd
-Requires(pre):  /usr/bin/getent
+
+BuildRequires: systemd-rpm-macros
+
+Requires: systemd
+Requires: logrotate
 
 %description
 I2P router written in C++. Fully static binary (musl, bundled OpenSSL,
@@ -31,65 +34,66 @@ Boost, zlib and miniupnpc) that does not depend on the distribution release.
 
 %install
 S=%{srcdir}
-install -D -m 755 %{SOURCE0} %{buildroot}/usr/bin/i2pd
-install -d -m 755 %{buildroot}/usr/share/i2pd
-install -d -m 700 %{buildroot}/var/lib/i2pd
-install -d -m 700 %{buildroot}/var/log/i2pd
-install -D -m 644 $S/contrib/i2pd.conf %{buildroot}/etc/i2pd/i2pd.conf
-install -D -m 644 $S/contrib/subscriptions.txt %{buildroot}/etc/i2pd/subscriptions.txt
-install -D -m 644 $S/contrib/tunnels.conf %{buildroot}/etc/i2pd/tunnels.conf
-install -D -m 644 $S/contrib/tunnels.d/README %{buildroot}/etc/i2pd/tunnels.conf.d/README
-install -D -m 644 $S/contrib/i2pd.logrotate %{buildroot}/etc/logrotate.d/i2pd
-install -D -m 644 $S/contrib/i2pd.service %{buildroot}/usr/lib/systemd/system/i2pd.service
-install -D -m 644 $S/man/i2pd.1 %{buildroot}/usr/share/man/man1/i2pd.1
-install -D -m 644 $S/LICENSE %{buildroot}/usr/share/licenses/i2pd/LICENSE
-install -D -m 644 $S/NOTICE %{buildroot}/usr/share/licenses/i2pd/NOTICE
-install -D -m 644 $S/contrib/static/BUNDLED-NOTICES %{buildroot}/usr/share/licenses/i2pd/BUNDLED-NOTICES
-install -D -m 644 $S/ChangeLog %{buildroot}/usr/share/doc/i2pd/ChangeLog
-install -D -m 644 $S/README.md %{buildroot}/usr/share/doc/i2pd/README.md
-cp -r $S/contrib/certificates %{buildroot}/usr/share/i2pd/certificates
-ln -s /usr/share/i2pd/certificates %{buildroot}/var/lib/i2pd/certificates
-
-%pre
-getent group i2pd >/dev/null || groupadd -r i2pd
-getent passwd i2pd >/dev/null || \
-  useradd -r -g i2pd -s /sbin/nologin -d /var/lib/i2pd -c 'I2P Service' i2pd
-exit 0
+install -D -m 0755 %{SOURCE0} %{buildroot}%{_bindir}/i2pd
+install -d -m 0755 %{buildroot}%{_datadir}/i2pd
+install -D -m 0644 "$S/contrib/i2pd.conf" \
+  %{buildroot}%{_sysconfdir}/i2pd/i2pd.conf
+install -D -m 0644 "$S/contrib/subscriptions.txt" \
+  %{buildroot}%{_sysconfdir}/i2pd/subscriptions.txt
+install -D -m 0644 "$S/contrib/tunnels.conf" \
+  %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf
+install -D -m 0644 "$S/contrib/tunnels.d/README" \
+  %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf.d/README
+install -D -m 0644 "$S/contrib/i2pd.logrotate" \
+  %{buildroot}%{_sysconfdir}/logrotate.d/i2pd
+install -D -m 0644 "$S/contrib/i2pd.service" \
+  %{buildroot}%{_unitdir}/i2pd.service
+install -D -m 0644 "$S/contrib/sysusers.d/i2pd.conf" \
+  %{buildroot}%{_sysusersdir}/openi2pd.conf
+install -D -m 0644 "$S/contrib/tmpfiles.d/i2pd.conf" \
+  %{buildroot}%{_tmpfilesdir}/openi2pd.conf
+install -D -m 0644 "$S/man/i2pd.1" \
+  %{buildroot}%{_mandir}/man1/i2pd.1
+install -D -m 0644 "$S/LICENSE" %{buildroot}%{_licensedir}/i2pd/LICENSE
+install -D -m 0644 "$S/NOTICE" %{buildroot}%{_licensedir}/i2pd/NOTICE
+install -D -m 0644 "$S/contrib/static/BUNDLED-NOTICES" \
+  %{buildroot}%{_licensedir}/i2pd/BUNDLED-NOTICES
+install -D -m 0644 "$S/ChangeLog" %{buildroot}%{_docdir}/i2pd/ChangeLog
+install -D -m 0644 "$S/README.md" %{buildroot}%{_docdir}/i2pd/README.md
+cp -r "$S/contrib/certificates" \
+  %{buildroot}%{_datadir}/i2pd/certificates
 
 %post
-systemctl daemon-reload >/dev/null 2>&1 || :
-if [ $1 -eq 1 ]; then
-  systemctl preset i2pd.service >/dev/null 2>&1 || :
-fi
+%systemd_post i2pd.service
+%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
 
 %preun
-if [ $1 -eq 0 ]; then
-  systemctl --no-reload disable --now i2pd.service >/dev/null 2>&1 || :
-fi
+%systemd_preun i2pd.service
 
 %postun
-systemctl daemon-reload >/dev/null 2>&1 || :
-if [ $1 -ge 1 ]; then
-  systemctl try-restart i2pd.service >/dev/null 2>&1 || :
-fi
+%systemd_postun_with_restart i2pd.service
 
 %files
-%license /usr/share/licenses/i2pd/LICENSE
-%license /usr/share/licenses/i2pd/NOTICE
+%dir %{_licensedir}/i2pd
+%license %{_licensedir}/i2pd/LICENSE
+%license %{_licensedir}/i2pd/NOTICE
 %license /usr/share/licenses/i2pd/BUNDLED-NOTICES
-%doc /usr/share/doc/i2pd/ChangeLog
-%doc /usr/share/doc/i2pd/README.md
-/usr/bin/i2pd
-%dir /etc/i2pd
-%config(noreplace) /etc/i2pd/i2pd.conf
-%config(noreplace) /etc/i2pd/tunnels.conf
-%config(noreplace) /etc/i2pd/subscriptions.txt
-%dir /etc/i2pd/tunnels.conf.d
-%doc /etc/i2pd/tunnels.conf.d/README
-%config(noreplace) /etc/logrotate.d/i2pd
-/usr/lib/systemd/system/i2pd.service
-/usr/share/man/man1/i2pd.1*
-/usr/share/i2pd
-%dir %attr(0700,i2pd,i2pd) /var/lib/i2pd
-/var/lib/i2pd/certificates
-%dir %attr(0700,i2pd,i2pd) /var/log/i2pd
+%dir %{_docdir}/i2pd
+%{_docdir}/i2pd/ChangeLog
+%{_docdir}/i2pd/README.md
+%{_bindir}/i2pd
+%dir %{_sysconfdir}/i2pd
+%config(noreplace) %{_sysconfdir}/i2pd/i2pd.conf
+%config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf
+%config(noreplace) %{_sysconfdir}/i2pd/subscriptions.txt
+%dir %{_sysconfdir}/i2pd/tunnels.conf.d
+%{_sysconfdir}/i2pd/tunnels.conf.d/README
+%config(noreplace) %{_sysconfdir}/logrotate.d/i2pd
+%{_unitdir}/i2pd.service
+%{_sysusersdir}/openi2pd.conf
+%{_tmpfilesdir}/openi2pd.conf
+%{_mandir}/man1/i2pd.1*
+%dir %{_datadir}/i2pd
+%dir %{_datadir}/i2pd/certificates
+%{_datadir}/i2pd/certificates/family
+%{_datadir}/i2pd/certificates/reseed

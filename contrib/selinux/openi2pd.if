@@ -1,0 +1,110 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+
+## <summary>openi2pd SELinux policy interfaces.</summary>
+
+########################################
+## <summary>
+##	Execute a domain transition to run the openi2pd router core.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed to transition.
+##	</summary>
+## </param>
+#
+interface(`openi2pd_domtrans',`
+	gen_require(`
+		type openi2pd_t, openi2pd_exec_t;
+	')
+
+	domtrans_pattern($1, openi2pd_exec_t, openi2pd_t)
+')
+
+########################################
+## <summary>
+##	Execute a domain transition to run the openi2pd TUI client.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed to transition.
+##	</summary>
+## </param>
+#
+interface(`openi2pd_domtrans_tui',`
+	gen_require(`
+		type openi2pd_tui_t, openi2pd_tui_exec_t;
+	')
+
+	domtrans_pattern($1, openi2pd_tui_exec_t, openi2pd_tui_t)
+')
+
+########################################
+## <summary>
+##	Read the openi2pd configuration files under /etc/i2pd.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed to read the configuration.
+##	</summary>
+## </param>
+#
+interface(`openi2pd_read_conf',`
+	gen_require(`
+		type openi2pd_conf_t;
+	')
+
+	files_search_etc($1)
+	list_dirs_pattern($1, openi2pd_conf_t, openi2pd_conf_t)
+	read_files_pattern($1, openi2pd_conf_t, openi2pd_conf_t)
+	read_lnk_files_pattern($1, openi2pd_conf_t, openi2pd_conf_t)
+')
+
+########################################
+## <summary>
+##	Read the openi2pd certificate files under /usr/share/i2pd.
+## </summary>
+## <param name="domain">
+##	<summary>
+##	Domain allowed to read the certificates.
+##	</summary>
+## </param>
+#
+interface(`openi2pd_read_certs',`
+	gen_require(`
+		type openi2pd_cert_t;
+	')
+
+	files_search_usr($1)
+	allow $1 openi2pd_cert_t:dir list_dir_perms;
+	read_files_pattern($1, openi2pd_cert_t, openi2pd_cert_t)
+	read_lnk_files_pattern($1, openi2pd_cert_t, openi2pd_cert_t)
+	allow $1 openi2pd_cert_t:file map;
+')
+
+########################################
+## <summary>
+##	Connect to the openi2pd local TUI socket.
+## </summary>
+## <desc>
+##	<p>
+##	Allows only traversal of /var/lib/i2pd and the labeled local TUI
+##	socket; it does not grant read access to router state or keys.
+##	</p>
+## </desc>
+## <param name="domain">
+##	<summary>
+##	Domain allowed to connect to the TUI socket.
+##	</summary>
+## </param>
+#
+interface(`openi2pd_connect_tui',`
+	gen_require(`
+		type openi2pd_t, openi2pd_var_lib_t, openi2pd_tui_sock_t;
+	')
+
+	files_search_var_lib($1)
+	stream_connect_pattern(
+		$1, openi2pd_var_lib_t, openi2pd_tui_sock_t, openi2pd_t
+	)
+')

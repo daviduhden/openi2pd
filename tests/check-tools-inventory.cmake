@@ -81,7 +81,10 @@ foreach(bin IN LISTS deb_bins)
 endforeach()
 sorted_unique(deb_tools ${deb_tools})
 
-# Both RPM specs hand-install each tool.
+# Both RPM specs install the tools from the CMake Tools component and
+# list each executable in their tools subpackage. Accept the bindir file
+# entries used by the component-install specs, ignoring the router, TUI
+# and i2pdctl client.
 set(rpm_tools)
 foreach(spec IN ITEMS "${PROJECT_ROOT}/contrib/rpm/i2pd.spec"
     "${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec")
@@ -89,11 +92,15 @@ foreach(spec IN ITEMS "${PROJECT_ROOT}/contrib/rpm/i2pd.spec"
     continue()
   endif()
   file(READ "${spec}" rpm_text)
-  string(REGEX MATCHALL "tools/[A-Za-z0-9_]+[ \t]+%\\{buildroot\\}%\\{_bindir\\}/[A-Za-z0-9_]+"
-    rpm_pairs "${rpm_text}")
-  foreach(pair IN LISTS rpm_pairs)
-    string(REGEX REPLACE "^tools/([A-Za-z0-9_]+).*" "\\1" name "${pair}")
-    list(APPEND rpm_tools "${name}")
+  string(REGEX MATCHALL "%\\{_bindir\\}/[A-Za-z0-9_]+" rpm_entries "${rpm_text}")
+  foreach(entry IN LISTS rpm_entries)
+    string(REGEX REPLACE "^%\\{_bindir\\}/" "" name "${entry}")
+    if(name STREQUAL "i2pd" OR name STREQUAL "i2pd-tui" OR name STREQUAL "i2pdctl")
+      continue()
+    endif()
+    if(name IN_LIST tools_list)
+      list(APPEND rpm_tools "${name}")
+    endif()
   endforeach()
 endforeach()
 sorted_unique(rpm_tools ${rpm_tools})

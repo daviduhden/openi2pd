@@ -1,0 +1,13 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd SELinux file contexts.
+
+/usr/bin/i2pd -- gen_context(system_u:object_r:openi2pd_exec_t,s0)
+/usr/bin/i2pd-tui -- gen_context(system_u:object_r:openi2pd_tui_exec_t,s0)
+/etc/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_conf_t,s0)
+/usr/share/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_cert_t,s0)
+/var/lib/i2pd/i2pd-tui.sock -s gen_context(system_u:object_r:openi2pd_tui_sock_t,s0)
+/var/lib/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_var_lib_t,s0)
+/run/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_var_run_t,s0)
+/var/log/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_log_file_t,s0)

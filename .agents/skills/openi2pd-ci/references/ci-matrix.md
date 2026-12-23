@@ -20,7 +20,10 @@ Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
 | `crypto-tsan.yml` | crypto-tsan | shared tsan-openssl composite builds pinned crypto/providers with Clang TSan; focused registry test, linked paths and images retained; full sanitizer TSan row reuses the composite |
 | `build-openbsd.yml` | OpenBSD | LibreSSL build, full CTest, platform tests |
 | `build-windows.yml` | windows-manual, build (MSYS2/Clang64), build-msvc | compiled CHM; full Windows graph/CTest; TUI/API/install |
-| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts; Service staging; static Debian package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge |
+| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts including SELinux policy; Service staging; static Debian package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge |
+| `rpm-distribution.yml` | rpm-build, selinux-policy, mock-build, fedora-vm-validation, fedora-atomic-vm | Fedora 44/45/Rawhide SRPM/RPM/rpmlint, SELinux policy compile, Mock, real Fedora SELinux/service/upgrade VM and bootc/rpm-ostree VM; pre-release commit archive, manual-only |
+| `homebrew-formula.yml` | formula-linux | Linux x86_64/arm64 formula style/audit/source install/test/linkage/service metadata and optional bottle artifacts; never publishes |
+| `packaging-metadata.yml` | metadata | package version/spec/source checksum/formula/OpenBSD/man/i2pdctl metadata check or workspace patch artifact; never commits or pushes |
 | `release-preparation.yml` | source, recovery | manual pre-publication archive/evidence and loopback recovery soak |
 | `agent-maintenance.yml` | instruction-sync | compile-free validator, skills, workflow and portability contracts |
 | `security.yml` | dependency-review (manual range), sbom | explicit `base_ref`/`head_ref` dependency review; high-severity threshold; no license policy; asynchronous SPDX SBOM export with SHA-256 and artifact retention; no automatic pull-request trigger |
@@ -61,7 +64,25 @@ docs interop platform android ci static packaging services unit install smoke
 cli integration`.
 `fuzz`, `reference` and `critic` remain outside the normal-build gate. Add a
 new gate-relevant label to that explicit loop; `agent-skills-static` is part of
-the `ci;static` gate.
+the `ci;static` gate. `selinux-policy-static` (label
+`ci;packaging;security;static`) reads policy sources, worker transitions,
+service unit, RPM integration and README; it does not compile or load policy.
+
+## Packaging validation boundaries
+
+- `Fedora RPM and Atomic validation` container jobs verify rpmbuild/SRPM/
+  debuginfo-debugsource/rpmlint/Mock/payload contracts only. SELinux
+  enforcing, systemd service start/stop, upgrade preservation and
+  rpm-ostree/bootc immutable-host behavior require the real VM jobs; a plain
+  container is not evidence for those. The validation source archive is a
+  deterministic `git archive` of the checked-out commit, while the tracked
+  `contrib/rpm/source.sha256` continues to pin the published release asset.
+- `Homebrew formula validation` is Linux-only because upstream CMake rejects
+  macOS; no macOS bottles or support are claimed. `brew services` is a user
+  service and does not replace the packaged systemd unit, sysusers/tmpfiles
+  or SELinux policy.
+- `Packaging metadata validation and update` never writes Git history; it
+  validates or prepares a workspace patch for release publication.
 
 Platform-only tests register only on their host:
 `test-privsep-openbsd-*`, `test-torrent-storage-openbsd`,

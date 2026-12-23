@@ -71,7 +71,7 @@ EOF
 		lintian --fail-on error "$OUT/i2pd_${VERSION}_linux-all_amd64.deb"
 	fi
 elif [ "$FORMAT" = rpm ]; then
-	dnf -q -y install rpm-build >/dev/null
+	dnf -q -y install rpm-build systemd-rpm-macros >/dev/null
 	mkdir -p "$WORK/sources"
 	while IFS= read -r a; do
 		[ -n "$a" ] || continue

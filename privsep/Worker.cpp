@@ -65,6 +65,99 @@ namespace i2p::privsep
 {
 namespace
 {
+#if defined(__linux__)
+	/*
+	 * Optional SELinux role transition. The worker re-executes the same
+	 * file for every role, so the kernel cannot select a per-role domain
+	 * from argv alone. When the core is already confined to an
+	 * openi2pd_* domain, replace the type component of its current
+	 * context with the role domain and write that context to
+	 * /proc/self/attr/exec before execve. Outside that confined policy
+	 * (including systems without SELinux) the helper is a no-op.
+	 */
+	constexpr const char * SELINUX_CURRENT_PATH = "/proc/self/attr/current";
+	constexpr const char * SELINUX_EXEC_PATH = "/proc/self/attr/exec";
+
+	const char * SELinuxRoleType (WorkerRole role) noexcept
+	{
+		switch (role)
+		{
+		case WorkerRole::Supervisor: return "openi2pd_supervisor_t";
+		case WorkerRole::Log: return "openi2pd_log_t";
+		case WorkerRole::RouterStorage:
+		case WorkerRole::RouterStorageInherited: return "openi2pd_router_storage_t";
+		case WorkerRole::DataStorage:
+		case WorkerRole::DataStorageInherited: return "openi2pd_data_storage_t";
+		case WorkerRole::TorrentStorage:
+		case WorkerRole::TorrentStorageInherited:
+		case WorkerRole::TorrentStorageSupervisor: return "openi2pd_torrent_storage_t";
+		case WorkerRole::Network: return "openi2pd_network_t";
+		case WorkerRole::RouterSigner: return "openi2pd_signer_t";
+		case WorkerRole::ReseedVerifier: return "openi2pd_reseed_verifier_t";
+		}
+		return nullptr;
+	}
+
+	std::string PrepareSELinuxExecContext (WorkerRole role)
+	{
+		const char * target = SELinuxRoleType (role);
+		if (!target) return { };
+		const int fd = ::open (SELINUX_CURRENT_PATH, O_RDONLY | O_CLOEXEC);
+		if (fd < 0) return { };
+		std::array<char, 512> buffer { };
+		size_t length = 0;
+		while (length + 1 < buffer.size ())
+		{
+			const ssize_t received = ::read (fd, buffer.data () + length, buffer.size () - 1 - length);
+			if (received < 0 && errno == EINTR) continue;
+			if (received <= 0) break;
+			length += static_cast<size_t> (received);
+		}
+		::close (fd);
+		while (length > 0 && (buffer[length - 1] == '\0' || buffer[length - 1] == '\n' || buffer[length - 1] == '\r'))
+			--length;
+		if (length == 0 || length + 1 >= buffer.size ()) return { };
+		const std::string_view current (buffer.data (), length);
+		const auto first = current.find (':');
+		if (first == std::string_view::npos) return { };
+		const auto second = current.find (':', first + 1);
+		if (second == std::string_view::npos) return { };
+		const auto third = current.find (':', second + 1);
+		if (third == std::string_view::npos) return { };
+		const auto currentType = current.substr (second + 1, third - second - 1);
+		if (currentType.rfind ("openi2pd_", 0) != 0 || currentType == target) return { };
+		std::string context;
+		context.reserve (current.size () - currentType.size () + std::strlen (target));
+		context.append (current.substr (0, second + 1));
+		context.append (target);
+		context.append (current.substr (third));
+		return context;
+	}
+
+	// Async-signal-safe once the context was prepared before fork.
+	bool ApplySELinuxExecContext (std::string_view context) noexcept
+	{
+		if (context.empty ()) return true;
+		const int fd = ::open (SELINUX_EXEC_PATH, O_WRONLY | O_CLOEXEC);
+		if (fd < 0) return false;
+		size_t offset = 0;
+		bool ok = true;
+		while (offset < context.size ())
+		{
+			const ssize_t written = ::write (fd, context.data () + offset, context.size () - offset);
+			if (written < 0 && errno == EINTR) continue;
+			if (written <= 0)
+			{
+				ok = false;
+				break;
+			}
+			offset += static_cast<size_t> (written);
+		}
+		if (::close (fd) != 0) ok = false;
+		return ok;
+	}
+#endif
+
 	void CloseFrom (int lowfd)
 	{
 #if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
@@ -287,7 +380,7 @@ namespace
 	 */
 	[[noreturn]] void ExecWorkerChild (WorkerRole role, const std::string & executable, int channelFd,
 		int parentChannelFd, int inheritedRootFd, const std::array<uint8_t, WORKER_HELLO_NONCE_SIZE> & nonce,
-		const WorkerCredentials & credentials)
+		const WorkerCredentials & credentials, [[maybe_unused]] std::string_view selinuxContext)
 	{
 		// Restarts fork from the multi-threaded router. Drop to the
 		// configured service identity first, so every later descriptor
@@ -352,6 +445,12 @@ namespace
 		if (!WriteWorkerHelloRecord (
 				role, nonce, static_cast<uint32_t> (::geteuid ()), static_cast<uint32_t> (::getegid ())))
 			_exit (127);
+#if defined(__linux__)
+		// A confined core fails closed when the role context cannot be
+		// installed; an unconfined or non-SELinux host passes an empty
+		// context and keeps the existing behavior.
+		if (!ApplySELinuxExecContext (selinuxContext)) _exit (127);
+#endif
 		// dup2 cleared FD_CLOEXEC on fd3/fd4/fd5; everything above is
 		// foreign.
 		CloseFrom (6);
@@ -999,6 +1098,11 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 	}
 	const int channelFd = child.Fd ();
 	const int parentChannelFd = parent.Fd ();
+#if defined(__linux__)
+	const std::string selinuxContext = PrepareSELinuxExecContext (*roleId);
+#else
+	const std::string_view selinuxContext;
+#endif
 	pid_t pid = fork ();
 	if (pid < 0)
 	{
@@ -1010,7 +1114,7 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 		// Restarts fork from the multi-threaded router. The child may only
 		// use async-signal-safe operations until execv: no allocation, no
 		// setenv, no stdio and no C++ objects with locks.
-		ExecWorkerChild (*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials);
+		ExecWorkerChild (*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials, selinuxContext);
 	}
 	// Parent
 	WipeBytes (nonce.data (), nonce.size ());
@@ -1079,6 +1183,11 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 	}
 	const int channelFd = pair->second.Fd ();
 	const int parentChannelFd = pair->first.Fd ();
+#if defined(__linux__)
+	const std::string selinuxContext = PrepareSELinuxExecContext (*roleId);
+#else
+	const std::string_view selinuxContext;
+#endif
 	const pid_t intermediate = ::fork ();
 	if (intermediate < 0)
 	{
@@ -1093,7 +1202,7 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 		const pid_t broker = ::fork ();
 		if (broker < 0) _exit (127);
 		if (broker > 0) _exit (0);
-		ExecWorkerChild (*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials);
+		ExecWorkerChild (*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials, selinuxContext);
 	}
 	WipeBytes (nonce.data (), nonce.size ());
 	if (inheritedRoot >= 0) ::close (inheritedRoot);

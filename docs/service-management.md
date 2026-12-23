@@ -165,6 +165,16 @@ client must run as the service account or use an explicitly configured socket
 path with suitable ownership; do not weaken the socket to a world-writable
 path.
 
+The packaged systemd service already runs the router as `i2pd`, so for that
+unit `privsep.user` and `privsep.group` can stay empty (use the daemon
+identity) or match `i2pd`. The `_i2pd` account is the OpenBSD convention, not
+a Linux service default. An unprivileged core cannot switch a worker child
+to a different uid/gid, so a different configured account fails startup; a
+root core can drop workers only to a non-root identity. Worker credential
+handling clears supplementary groups only when the core runs as root, so keep
+the `i2pd` service account free of additional supplementary groups when
+enabling worker isolation.
+
 ## systemd
 
 The packaged unit is `i2pd.service`; no second alias is installed. The unit
@@ -210,12 +220,17 @@ systemctl cat i2pd.service
 ```
 
 The packaged `ExecStart` explicitly passes `--log=stdout`, sending output to
-journald. To use `log = file` and `logfile = /var/log/i2pd/i2pd.log`, replace
-`ExecStart` in a systemd drop-in and remove that command-line override as well
-as updating the configuration. `LogsDirectory=i2pd` creates the directory
-with mode 0700 and makes it writable under `ProtectSystem=strict`.
-`SyslogIdentifier=open-i2pd` is a frozen compatibility identifier for journal
-filters; the product name remains `openi2pd` and the unit is `i2pd.service`.
+journald. Command-line options override `i2pd.conf`, so to use `log = file`
+and `logfile = /var/log/i2pd/i2pd.log`, replace `ExecStart` in a systemd
+drop-in (clearing it with an empty `ExecStart=` first) and remove that
+command-line override as well as updating the configuration.
+`LogsDirectory=i2pd` creates the directory with mode 0700 and makes it
+writable under `ProtectSystem=strict`. Enabling `privsep.log` has the same
+requirement: isolated logging rejects a foreground/stdout sink, so remove
+`--log=stdout` and select `log = file` or `log = syslog`, or set
+`privsep.log = false`. `SyslogIdentifier=open-i2pd` is a frozen compatibility
+identifier for journal filters; the product name remains `openi2pd` and the
+unit is `i2pd.service`.
 
 ```sh
 journalctl -u i2pd.service -f
@@ -241,24 +256,63 @@ prefix, clear the old value with an empty `ExecStart=` assignment before adding
 the full replacement, and update `ReadWritePaths` for the new data, runtime and
 log directories.
 
+`StateDirectory`, `RuntimeDirectory` and `LogsDirectory` add their configured
+directories automatically, but paths reached through `ExecStart` or
+`i2pd.conf` are not inferred from the daemon configuration. Add every custom
+writable location to `ReadWritePaths`: a custom `datadir`, the directory
+holding `--pidfile`, a custom TUI/IPC socket directory, a `torrentsdir`, a
+custom `logfile` directory, the `addressbook.hostsfile` directory when it is
+outside `datadir`, and the directory holding `i2pcontrol.cert` and
+`i2pcontrol.key` when TLS files are created or rotated there. For example:
+
+```ini
+[Service]
+ReadWritePaths=/srv/i2pd /srv/i2pd-torrents
+```
+
+The drop-in paths and hardening notes are summarized in
+`contrib/systemd/README.md`.
+
 ### Hardening and IPC
 
 The packaged unit applies systemd hardening (`ProtectSystem=strict`,
 `ReadWritePaths=/var/lib/i2pd /run/i2pd`, `ProtectHome=yes`,
-`PrivateTmp=yes`, `RestrictNamespaces=yes`, an empty capability bounding set
-and `NoNewPrivileges=yes`). It does not make `/etc/i2pd` writable. Keep the
-data and runtime paths writable for the service account, and add any custom
-data, runtime, pidfile or socket directory to `ReadWritePaths`. A custom unit
-must stay compatible with:
+`PrivateTmp=yes`, `ProtectKernelLogs=yes`, `ProtectControlGroups=yes`,
+`ProtectKernelModules=yes`, `ProtectKernelTunables=yes`, `ProtectClock=yes`,
+`ProtectHostname=yes`, `RestrictNamespaces=yes`, `RestrictRealtime=yes`,
+`RestrictSUIDSGID=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`,
+`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`,
+`SystemCallArchitectures=native`, `UMask=0077`, an empty capability bounding
+set and `NoNewPrivileges=yes`). It does not make `/etc/i2pd` writable. Keep
+the data and runtime paths writable for the service account, and add any
+custom data, runtime, pidfile or socket directory to `ReadWritePaths`. A
+custom unit must stay compatible with:
 
-- local `AF_UNIX` listeners and sockets, including the TUI/IPC socket and an
-  I2PControl local socket;
+- local `AF_UNIX` listeners and sockets, including the TUI/IPC socket, an
+  I2PControl local socket, worker channels and `/dev/log` for syslog;
 - persistence of keys, netDb, profiles and torrent state under the data
   directory;
 - file logging under `/var/log/i2pd` when selected; a custom unit must make
   that directory writable by `i2pd`, for example with `LogsDirectory` or an
   appropriately owned directory and `ReadWritePaths`;
-- the router's outbound network access.
+- the router's outbound network access over `AF_INET` and `AF_INET6`, plus
+  `AF_NETLINK` for Linux interface discovery through `getifaddrs`.
+
+`RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK` is a closed
+list of the four families the router uses. Keep it closed; extend it only
+for a reviewed new feature rather than removing it. `ProtectKernelLogs=yes`
+blocks kernel log access while leaving userspace syslog (`/dev/log` over
+`AF_UNIX`) usable. `MemoryDenyWriteExecute=yes` is compatible because the
+router has no JIT and creates no writable executable mappings; a dependency
+that needs one would require an explicit, reviewed override. These new
+directives remain pending manual service validation.
+
+`PrivateDevices` is deliberately not enabled: `log = syslog` needs
+`/dev/log`, and a private `/dev` can hide that socket from the router or the
+isolated log worker. `SystemCallFilter` is deliberately left unset because
+no tested allow-list exists for OpenSSL, Boost.Asio networking, local IPC and
+the worker processes; a partial filter would break the router at runtime. Do
+not add either directive without focused manual service validation.
 
 Do not set `PrivateNetwork=true` for a router that must reach the I2P network.
 Do not enable `ProtectHome=true` when a configured data directory lives under
@@ -269,6 +323,30 @@ worker uses an empty network namespace or another worker sandbox needs
 namespace creation, that restriction blocks it; relax only the specific
 namespace that is required or keep that worker feature disabled. Do not weaken
 unrelated restrictions.
+
+Enabling `[privsep]` under the packaged unit needs configuration changes, not
+just `privsep.enabled = true`. `privsep.log` requires `log = file` or
+`log = syslog`, so an `ExecStart` drop-in must remove `--log=stdout` (or set
+`privsep.log = false` to keep the core logger). The service already runs as
+`i2pd`, so leave `privsep.user` and `privsep.group` empty to keep the service
+identity, or set both to `i2pd`; the `_i2pd` account belongs to the OpenBSD
+policy. A different account cannot be selected by an unprivileged core, and
+only a root core clears supplementary groups for workers, so avoid
+supplementary groups on the service account. `NoNewPrivileges=yes` also
+requires the SELinux policy to permit the matching no-new-privs transition
+for the service domain. See `contrib/systemd/README.md` for the drop-in
+summary.
+
+SELinux policy for the daemon is maintained outside this unit, in the
+`i2pd-selinux` subpackage documented by `docs/packaging/SELINUX.md`. That
+policy must allow the configured filesystem paths, local sockets and the
+`NoNewPrivileges` transition; neither the policy nor the hardened unit has
+been validated by a live service run. On Fedora and ostree/Atomic hosts, keep
+configuration in `/etc/i2pd` and state in `/var/lib/i2pd`, place drop-ins
+under `/etc/systemd/system/i2pd.service.d/`, and do not rely on writes below
+`/usr` or `/home`, which `ProtectSystem=strict` and `ProtectHome=yes` block.
+No SELinux module load, Fedora package run or `systemd-analyze verify` is
+claimed for this revision.
 
 These unit restrictions are defence in depth, **not full privilege
 separation** and not a promise of full sandboxing. The log worker and the
@@ -676,7 +754,8 @@ matrix and static-contract results in
 later changes or live manager execution:
 
 - `systemd-analyze verify` and `systemctl start/stop/status/reload/enable`
-  for `i2pd.service`;
+  for `i2pd.service`, including the `RestrictAddressFamilies`,
+  `ProtectKernelLogs` and `MemoryDenyWriteExecute` restrictions;
 - start/stop/status/reload checks for OpenRC, runit, s6/s6-rc, GNU Shepherd,
   dinit, Upstart and the SysV init script, including the five-second `finish`
   backoff and the `timeout-finish` limit;
@@ -687,7 +766,8 @@ later changes or live manager execution:
 - verification that no TUI service is installed and that the client remains
   an interactive local-IPC consumer;
 - runtime confirmation that foreground execution, local sockets, persistence
-  and logging work under each manager's sandbox.
+  and logging work under each manager's sandbox, including `log = syslog`
+  delivery to `/dev/log` under the hardened systemd unit.
 
 No readiness guarantee (`sd_notify` or equivalent) and no full privilege
 separation or full sandboxing is claimed by any service definition. Logging,

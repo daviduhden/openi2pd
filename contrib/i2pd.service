@@ -31,10 +31,14 @@ StateDirectory=i2pd
 StateDirectoryMode=0700
 RuntimeDirectory=i2pd
 RuntimeDirectoryMode=0700
-# ExecStart explicitly selects stdout. To use `log = file` and `logfile
-# = /var/log/i2pd/i2pd.log`, an administrator must also override
-# ExecStart to remove or replace --log=stdout. LogsDirectory creates the
-# target directory for the service account under ProtectSystem=strict.
+# ExecStart explicitly selects stdout, and command-line options override
+# the configuration file. To use `log = file` and `logfile =
+# /var/log/i2pd/i2pd.log`, override ExecStart in a drop-in to remove or
+# replace --log=stdout as well as updating the configuration. Enabling
+# `privsep.log` has the same requirement: remove --log=stdout and select
+# `log = file` or `log = syslog`, or set `privsep.log = false`, because
+# isolated logging rejects a foreground/stdout sink. LogsDirectory creates
+# the target directory for the service account under ProtectSystem=strict.
 LogsDirectory=i2pd
 LogsDirectoryMode=0700
 UMask=0077
@@ -84,20 +88,35 @@ StandardError=journal
 SyslogIdentifier=open-i2pd
 
 # Hardening. The local TUI/torrent IPC socket lives in the data
-# directory and must remain usable, so no PrivateNetwork and no
-# filesystem filtering of AF_UNIX are applied. No
-# RestrictAddressFamilies rule is used either:
-# the router needs AF_INET and AF_INET6 and interface discovery uses
-# netlink.
+# directory and must remain usable, so PrivateNetwork is not enabled.
+# The address families are closed to exactly the ones the router uses:
+# AF_UNIX for the TUI/IPC and I2PControl sockets, worker channels and
+# /dev/log; AF_INET and AF_INET6 for I2P transports, relays and local
+# proxies; and AF_NETLINK for Linux interface discovery via getifaddrs.
+# Do not add another family without a reviewed use case.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# Kernel log access is not required: userspace syslog uses /dev/log over
+# AF_UNIX, which this restriction does not block.
+ProtectKernelLogs=yes
+# The router has no JIT and does not create writable executable mappings.
+# A dependency that requires such mappings would need an explicit override;
+# live service validation of this directive is still pending manual CI.
+MemoryDenyWriteExecute=yes
 NoNewPrivileges=yes
+# The distribution SELinux policy must provide the matching
+# no-new-privs transition for this service domain.
 # This unit permits both router networking and persistent state updates.
 # Service-level hardening does not establish per-worker filesystem or
 # network isolation; those boundaries belong to daemon IPC startup.
 ProtectSystem=strict
-# Add any overridden datadir, pidfile directory or TUI socket directory
-# here. StateDirectory/RuntimeDirectory/LogsDirectory add their paths
-# automatically; keep the TUI socket outside /tmp: PrivateTmp makes that
-# directory namespace-private.
+# Add every custom writable path here when overriding the daemon
+# arguments or configuration: a custom datadir, the pidfile directory,
+# a custom TUI/IPC socket directory, a torrentsdir, a custom logfile
+# directory, the addressbook hostsfile directory when outside datadir,
+# and the directory holding i2pcontrol.cert/i2pcontrol.key when created
+# or rotated there. StateDirectory/RuntimeDirectory/LogsDirectory add
+# their paths automatically; keep the TUI socket outside /tmp:
+# PrivateTmp makes that directory namespace-private.
 ReadWritePaths=/var/lib/i2pd /run/i2pd
 ProtectHome=yes
 PrivateTmp=yes
@@ -118,7 +137,8 @@ SystemCallArchitectures=native
 CapabilityBoundingSet=
 # Do not add a SystemCallFilter without a tested allow-list for OpenSSL,
 # networking and the IPC worker; a partial filter would break the
-# router.
+# router. Do not enable PrivateDevices either: `log = syslog` needs
+# /dev/log, which a private /dev may omit.
 
 [Install]
 WantedBy=multi-user.target

@@ -698,6 +698,16 @@ set_tests_properties(packaging-static PROPERTIES
   LABELS "ci;packaging;install;static"
   TIMEOUT 30)
 
+# Compile-free SELinux policy contract. It reads the policy sources,
+# worker transition code, service unit, RPM integration and README only.
+add_test(NAME selinux-policy-static
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPROJECT_ROOT=${PROJECT_ROOT}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-selinux-policy.cmake")
+set_tests_properties(selinux-policy-static PROPERTIES
+  LABELS "ci;packaging;security;static"
+  TIMEOUT 60)
+
 # Static Agent Skills contract check. It reads the skill frontmatter,
 # references and required sections; it does not execute a skill or a
 # workflow.

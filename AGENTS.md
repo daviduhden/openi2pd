@@ -3855,3 +3855,81 @@ Validation `51190964832`, Packaging `51190999793`, Release preparation
 provenance are in `docs/release/4.1.0-readiness.md`; `v4.0.0` and its
 assets remain historical and must not be moved. Future fixes require a new
 immutable `vX.Y.Z` tag on validated `main`.
+
+## Fedora, Atomic, SELinux and Homebrew packaging (2026-12-23, static)
+
+The distribution surface now includes modern Fedora RPM recipes, a native
+SELinux policy and an official Homebrew tap; none of these additions is a
+new router release. Keep product version 4.1.0 in `libi2pd/version.h`, the
+immutable `v4.1.0` tag/release and historical release records unchanged
+until a separately authored and validated release is approved.
+
+- `contrib/rpm/i2pd.spec` (stable) and `i2pd-git.spec` keep package/binary/
+  service identities `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and
+  `i2pd-doc`, and preserve `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`,
+  `/var/log/i2pd`, `/usr/share/i2pd` and `i2pd.service`. Do not introduce
+  `/etc/openi2pd` or rename persisted paths in a packaging change; that
+  requires a separate migration.
+- Both specs use `%global _vpath_srcdir build` with Fedora `%cmake`,
+  `%cmake_build`, `%cmake_install`, `%ctest`, `%autosetup`, `%license`,
+  `%config(noreplace)` and the systemd scriptlet macros. Do not pass
+  `WITH_HARDENING=ON` to duplicate Fedora hardening or disable debuginfo/
+  debugsource or post-install scriptlet processing. The stable spec pins
+  the published release source archive through `contrib/rpm/source.sha256`;
+  manual pre-release RPM CI builds a deterministic `git archive` source
+  archive from the current commit and supplies its matching temporary
+  SHA-256 manifest without modifying the tracked release checksum.
+- RPM payloads are declarative and immutable-system safe: no `/var`
+  directory/symlink payload, no `%pre` `useradd`/`groupadd`, sysusers and
+  tmpfiles snippets installed under `/usr/lib`, and no service start on
+  install. TUI, tools, SELinux policy and filtered documentation are
+  independent subpackages; there is no libs/devel or snark package because
+  libraries are internal static archives and the torrent engine is built
+  into the daemon. The static musl RPM follows the same macro/sysusers/
+  tmpfiles/license rules while packaging its prebuilt binary.
+- The SELinux module lives in `contrib/selinux/openi2pd.{te,if,fc}` and is
+  packaged by `i2pd-selinux`. It defines `openi2pd_t`, distinct worker
+  domains (`openi2pd_supervisor_t`, `openi2pd_log_t`,
+  `openi2pd_router_storage_t`, `openi2pd_data_storage_t`,
+  `openi2pd_torrent_storage_t`, `openi2pd_network_t`, `openi2pd_signer_t`,
+  `openi2pd_reseed_verifier_t`) and `openi2pd_tui_t`. The log file type is
+  `openi2pd_log_file_t`, distinct from the `openi2pd_log_t` worker domain.
+  Network roles have no persistent-write grant; storage roles have no
+  external-network grant;
+  the TUI may only connect to the TUI socket and use the terminal. Never
+  add unconfined/permissive domains, broad filesystem/network grants,
+  `dontaudit` rules or unreviewed `audit2allow` output. The core still
+  retains legacy network and state-write authority, so do not claim global
+  privilege separation.
+- `privsep/Worker.cpp` selects the per-role exec context through
+  `/proc/self/attr/exec` only when the current SELinux type starts with
+  `openi2pd_`; it must fail closed in a confined process and remain a no-op
+  elsewhere without allocation after `fork`. Every domain transition must
+  include `process2 nnp_transition` because the service and spawn child use
+  `no_new_privs`. Custom paths/ports use `semanage fcontext`/`restorecon`
+  and `semanage port`, never `chcon`; optional booleans remain disabled by
+  default except `openi2pd_bind_unreserved_ports` (random transport port)
+  and the documented legacy `openi2pd_core_state_writes`.
+- The Linux-only Homebrew formula lives in
+  `contrib/homebrew/Formula/openi2pd.rb` and is mirrored in the public tap
+  <https://github.com/daviduhden/homebrew-openi2pd>. It must use
+  `depends_on :linux` until upstream adds and validates macOS; use release
+  source assets and verified SHA-256 checksums, Homebrew prefixes, persistent
+  `etc`/`var` paths outside the Cellar, declarative `post_install_steps`
+  (never a new `def post_install`), `service do` with the 660 s stop budget,
+  `test do`, `livecheck`, and `conflicts_with "i2pd"`. Do not add Java or
+  Python, publish unvalidated bottles or overwrite existing configuration.
+- `tools/scripts/update-packaging-metadata.pl` is the maintained core-Perl
+  metadata synchronizer for version, RPM specs, source checksum, formula,
+  tap copy, OpenBSD tag, man pages and `i2pdctl`; its manual workflow only
+  validates/prepares artifacts or writes the workspace and never commits or
+  pushes. New packaging workflows are manual-only (`workflow_dispatch`),
+  SHA-pinned, least-privilege and artifact-only. Plain containers validate
+  rpmbuild/rpmlint/mock/payload rules only; SELinux enforcing, systemd
+  service starts, upgrade preservation and rpm-ostree/bootc behavior require
+  a real booted VM, whose evidence remains pending until manually executed.
+- The documentation lives in `docs/packaging/FEDORA.md`,
+  `FEDORA-ATOMIC.md`, `SELINUX.md` and `HOMEBREW.md`; keep build/test/
+  installation commands, paths, booleans, ports, package split, tap URL and
+  known limitations synchronized with the implementation and the packaging/
+  CI skills.

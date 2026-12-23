@@ -912,22 +912,35 @@ foreach(_test_source IN LISTS _cpp_test_sources)
   endif()
 endforeach()
 
-# The RPM specs must not invoke GNU make or Ninja directly: they build
-# through cmake --build and pin the Ninja generator explicitly. Some
-# Fedora releases package the required Boost.JSON/URL libraries
-# separately, so the guarded build requirements must keep a defined
-# distro-macro test.
+# The RPM specs build through the Fedora CMake macros and Ninja, with
+# the project's build/ entry point selected through the vpath source
+# directory. Some Fedora releases package the required Boost.JSON/URL
+# libraries separately, so the guarded build requirements must keep a
+# defined distro-macro test. Source specs use the standard RPM macros,
+# declarative sysusers/tmpfiles, no imperative account scriptlets and no
+# packaged /var directory payload.
 foreach(_rpm_text IN ITEMS "${rpm_text}" "${rpm_git_text}")
   assert_absent("${_rpm_text}" "_smp_mflags" "RPM spec uses make/ninja directly")
   assert_absent("${_rpm_text}" "%make_build" "RPM spec uses %make_build")
   assert_absent("${_rpm_text}" "%ninja_build" "RPM spec uses %ninja_build")
   assert_absent("${_rpm_text}" "%ninja" "RPM spec uses a Ninja macro")
+  assert_absent("${_rpm_text}" "useradd " "RPM spec must not run useradd in a scriptlet")
+  assert_absent("${_rpm_text}" "groupadd " "RPM spec must not run groupadd in a scriptlet")
+  assert_absent("${_rpm_text}" "Requires(pre): %{_sbindir}/useradd"
+    "RPM spec must rely on sysusers instead of a shadow-utils %pre")
   assert_present("${_rpm_text}" "BuildRequires: cmake >= 3.24"
     "RPM spec lacks the CMake 3.24 floor")
   assert_present("${_rpm_text}" "BuildRequires: ninja-build"
     "RPM spec lacks the Ninja build dependency")
   assert_present("${_rpm_text}" "_cmake_generator Ninja"
     "RPM spec does not pin the Ninja generator")
+  assert_present("${_rpm_text}" "%global _vpath_srcdir build"
+    "RPM spec does not select the build/ CMake entry through _vpath_srcdir")
+  assert_present("${_rpm_text}" "%cmake" "RPM spec must use the Fedora CMake macro")
+  assert_present("${_rpm_text}" "%cmake_build" "RPM spec must use %cmake_build")
+  assert_present("${_rpm_text}" "%cmake_install" "RPM spec must use %cmake_install")
+  assert_present("${_rpm_text}" "%ctest" "RPM spec must use %ctest")
+  assert_present("${_rpm_text}" "%autosetup" "RPM spec must use %autosetup")
   assert_present("${_rpm_text}" "0%{?fedora}"
     "RPM spec lacks the Fedora Boost.JSON/URL requirement guard")
   assert_absent("${_rpm_text}" "0%{?fedora} <= 43"
@@ -936,7 +949,24 @@ foreach(_rpm_text IN ITEMS "${rpm_text}" "${rpm_git_text}")
     "RPM spec lacks the Boost.JSON build dependency")
   assert_present("${_rpm_text}" "boost-url"
     "RPM spec lacks the Boost.URL build dependency")
-  assert_present("${_rpm_text}" "cmake --build" "RPM spec lacks cmake --build")
+  assert_present("${_rpm_text}" "%{_sysusersdir}/openi2pd.conf"
+    "RPM spec lacks declarative sysusers policy")
+  assert_present("${_rpm_text}" "%{_tmpfilesdir}/openi2pd.conf"
+    "RPM spec lacks declarative tmpfiles policy")
+  assert_present("${_rpm_text}" "%systemd_post i2pd.service"
+    "RPM spec lacks the systemd post macro")
+  assert_present("${_rpm_text}" "%systemd_preun i2pd.service"
+    "RPM spec lacks the systemd preun macro")
+  assert_present("${_rpm_text}" "%systemd_postun_with_restart i2pd.service"
+    "RPM spec lacks the systemd restart macro")
+  assert_present("${_rpm_text}" "%config(noreplace)" "RPM spec lacks noreplace config files")
+  assert_present("${_rpm_text}" "%license" "RPM spec lacks license files")
+  assert_absent("${_rpm_text}" "%dir %attr(0700,i2pd,i2pd) %{_sharedstatedir}"
+    "RPM spec must not package /var state directories")
+  assert_absent("${_rpm_text}" "%dir %attr(0700,i2pd,i2pd) %{_localstatedir}/log"
+    "RPM spec must not package /var log directories")
+  assert_present("${_rpm_text}" "%{name}-selinux"
+    "RPM spec lacks SELinux policy subpackage")
 endforeach()
 
 # Keep first-party source free of the unbounded C string functions. The

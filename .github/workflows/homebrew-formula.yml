@@ -1,0 +1,262 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: Homebrew formula validation.
+#
+# Manual Homebrew Linux formula checks on x86_64 and arm64: style,
+# strict online audit, source build, test, linkage, service metadata,
+# installed config/cert/data layout, version parity and optional source
+# bottles. Bottles are uploaded as evidence only and are never
+# published. No secrets, taps or automatic triggers are used.
+#
+
+---
+name: Homebrew formula validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_bottles:
+        description: Build and upload source bottles as evidence (never publish)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  formula-linux:
+    name: Homebrew formula (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_ANALYTICS: "1"
+      HOMEBREW_COLOR: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve Homebrew environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p brew-evidence
+          if [ -x /home/linuxbrew/.linuxbrew/bin/brew ]; then
+            brew_bin=/home/linuxbrew/.linuxbrew/bin/brew
+            eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          else
+            brew_bin=$(command -v brew || true)
+            if [ -z "$brew_bin" ] || [ ! -x "$brew_bin" ]; then
+              echo "Homebrew is not installed on this runner" >&2
+              exit 1
+            fi
+            eval "$("$brew_bin" shellenv)"
+          fi
+          echo "HOMEBREW_BIN=$brew_bin" >> "$GITHUB_ENV"
+          brew --version | tee brew-evidence/brew-version.txt
+          brew config | tee brew-evidence/brew-config.txt
+          tap_dir="$(brew --repository)/Library/Taps/daviduhden/homebrew-openi2pd"
+          mkdir -p "$tap_dir/Formula"
+          cp -- contrib/homebrew/Formula/openi2pd.rb \
+            "$tap_dir/Formula/openi2pd.rb"
+          git -C "$tap_dir" init -q
+          git -C "$tap_dir" config user.name "openi2pd CI"
+          git -C "$tap_dir" config user.email "ci@users.noreply.github.com"
+          git -C "$tap_dir" add Formula/openi2pd.rb
+          git -C "$tap_dir" commit -q -m "formula validation checkout"
+          git -C "$tap_dir" remote add origin \
+            https://github.com/daviduhden/homebrew-openi2pd
+          echo "HOMEBREW_TAP_DIR=$tap_dir" >> "$GITHUB_ENV"
+      - name: Validate packaging metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          perl tools/scripts/update-packaging-metadata.pl --check \
+            2>&1 | tee brew-evidence/metadata-check.log
+      - name: Run Homebrew style and strict online audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$("$HOMEBREW_BIN" shellenv)"
+          brew style daviduhden/openi2pd/openi2pd 2>&1 | tee brew-evidence/style.log
+          brew audit --strict --online daviduhden/openi2pd/openi2pd 2>&1 | tee brew-evidence/audit.log
+      - name: Install formula from source
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$("$HOMEBREW_BIN" shellenv)"
+          brew install --build-from-source daviduhden/openi2pd/openi2pd 2>&1 | tee brew-evidence/install-source.log
+      - name: Verify installed formula, layout and service metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$("$HOMEBREW_BIN" shellenv)"
+          version=$(awk '
+            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
+            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
+            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
+            END {
+              if (major=="" || minor=="" || micro=="") exit 1
+              print major "." minor "." micro
+            }
+          ' libi2pd/version.h)
+          installed_version=$(i2pd --version)
+          printf '%s\n' "$installed_version" \
+            | tee brew-evidence/i2pd-version.txt
+          if ! grep -Fq "openi2pd version $version " \
+            <<<"$installed_version"; then
+            echo "installed i2pd version does not match $version" >&2
+            exit 1
+          fi
+          brew test openi2pd 2>&1 | tee brew-evidence/brew-test.log
+          brew linkage --test openi2pd \
+            2>&1 | tee brew-evidence/brew-linkage.log
+          brew services info openi2pd \
+            2>&1 | tee brew-evidence/brew-services-info.txt
+          prefix=$(brew --prefix)
+          keg=$(brew --prefix openi2pd)
+          {
+            printf 'prefix=%s\n' "$prefix"
+            printf 'keg=%s\n' "$keg"
+          } | tee brew-evidence/brew-paths.txt
+          config_dir=""
+          for candidate in "$prefix/etc/i2pd" "$prefix/etc/openi2pd"; do
+            if [ -f "$candidate/i2pd.conf" ]; then
+              config_dir="$candidate"
+              break
+            fi
+          done
+          if [ -z "$config_dir" ]; then
+            echo "installed i2pd configuration was not found outside Cellar" >&2
+            exit 1
+          fi
+          case "$config_dir" in
+            "$prefix"/Cellar/*)
+              echo "i2pd configuration is inside Cellar: $config_dir" >&2
+              exit 1
+              ;;
+          esac
+          test -f "$config_dir/i2pd.conf"
+          test -f "$config_dir/tunnels.conf"
+          certs_dir=""
+          for candidate in \
+            "$prefix/etc/i2pd/certificates" \
+            "$prefix/etc/openi2pd/certificates" \
+            "$prefix/share/i2pd/certificates" \
+            "$prefix/share/openi2pd/certificates" \
+            "$prefix/var/lib/i2pd/certificates"; do
+            case "$candidate" in
+              "$prefix"/Cellar/*) continue ;;
+            esac
+            if [ -d "$candidate" ] \
+              && [ -n "$(find "$candidate" -maxdepth 1 -name '*.crt' -print -quit)" ]; then
+              certs_dir="$candidate"
+              break
+            fi
+          done
+          if [ -z "$certs_dir" ]; then
+            echo "installed i2pd certificate directory was not found outside Cellar" >&2
+            exit 1
+          fi
+          case "$certs_dir" in
+            "$prefix"/Cellar/*)
+              echo "i2pd certificates are inside Cellar: $certs_dir" >&2
+              exit 1
+              ;;
+          esac
+          var_found=0
+          for candidate in \
+            "$prefix/var/i2pd" \
+            "$prefix/var/lib/i2pd" \
+            "$prefix/var/lib/openi2pd" \
+            "$prefix/var/log/i2pd"; do
+            case "$candidate" in
+              "$prefix"/Cellar/*) continue ;;
+            esac
+            if [ -d "$candidate" ]; then
+              var_found=1
+              printf 'var_dir=%s\n' "$candidate" \
+                | tee -a brew-evidence/brew-paths.txt
+            fi
+          done
+          if [ "$var_found" -ne 1 ]; then
+            echo "installed i2pd runtime directories were not found outside Cellar" >&2
+            exit 1
+          fi
+          if [ ! -d "$prefix/var/i2pd" ] \
+            && [ ! -d "$prefix/var/lib/i2pd" ] \
+            && [ ! -d "$prefix/var/lib/openi2pd" ]; then
+            echo "installed i2pd data directory is missing" >&2
+            exit 1
+          fi
+          for unit_dir in \
+            /etc/systemd/system \
+            /etc/systemd/user \
+            "$prefix/lib/systemd/system" \
+            "$prefix/lib/systemd/user" \
+            "$prefix/etc/systemd/system" \
+            "$prefix/etc/systemd/user"; do
+            for unit in i2pd.service openi2pd.service; do
+              if [ -e "$unit_dir/$unit" ] || [ -L "$unit_dir/$unit" ]; then
+                echo "unexpected systemd unit installed: $unit_dir/$unit" >&2
+                exit 1
+              fi
+            done
+          done
+      - name: Build source bottles for evidence
+        if: ${{ inputs.build_bottles }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          eval "$("$HOMEBREW_BIN" shellenv)"
+          mkdir -p bottles
+          tap_formula="$HOMEBREW_TAP_DIR/Formula/openi2pd.rb"
+          cp -- "$tap_formula" brew-evidence/openi2pd.rb.before-bottle
+          restore_formula() {
+            cp -- brew-evidence/openi2pd.rb.before-bottle "$tap_formula"
+          }
+          trap restore_formula EXIT
+          brew uninstall openi2pd \
+            2>&1 | tee brew-evidence/bottle-uninstall.log
+          brew install --build-bottle daviduhden/openi2pd/openi2pd 2>&1 | tee brew-evidence/bottle-install.log
+          bottle_status=0
+          brew bottle --no-rebuild --json daviduhden/openi2pd/openi2pd 2>&1 | tee brew-evidence/bottle.log || bottle_status=$?
+          restore_formula
+          trap - EXIT
+          if [ "$bottle_status" -ne 0 ]; then
+            exit "$bottle_status"
+          fi
+          find "$PWD" -maxdepth 1 -type f -name '*.bottle.*' \
+            -exec mv -t bottles {} +
+          test -n "$(find bottles -type f -name '*.bottle.*' -print -quit)"
+          ls -l bottles | tee brew-evidence/bottle-files.txt
+      - name: Upload Homebrew validation evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: homebrew-formula-${{ matrix.runner }}-evidence
+          path: |
+            brew-evidence
+            bottles
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload Homebrew source bottles (never published)
+        if: ${{ always() && inputs.build_bottles }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: homebrew-bottles-${{ matrix.runner }}
+          path: |
+            bottles/*.bottle.*
+            bottles/*.bottle.json
+          if-no-files-found: warn
+          retention-days: 7

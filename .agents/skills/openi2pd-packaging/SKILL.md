@@ -30,10 +30,24 @@ migration exists.
   they share manifests.
 - `debian/rules`, `debian/control`, install/man/tmpfiles/lintian/autopkgtest
   files, `debian/NEWS`, `debian/changelog`.
-- `contrib/i2pd.service`, `contrib/sysusers.d/`, `contrib/tmpfiles.d/` and
+- `contrib/rpm/` (`i2pd.spec`, `i2pd-git.spec`, `source.sha256`, `README.md`)
+  and `contrib/static/i2pd.spec`; check the Fedora 44/45/Rawhide and Atomic
+  contract before changing package split, scriptlets or paths.
+- `contrib/selinux/` (`openi2pd.te`, `.if`, `.fc`, `README.md`) and
+  `tests/check-selinux-policy.cmake`; the compact policy package is
+  `i2pd-selinux`, not `openi2pd-selinux`.
+- `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`,
+  `tools/scripts/update-packaging-metadata.pl` and the external tap
+  <https://github.com/daviduhden/homebrew-openi2pd>; keep the formula,
+  release asset SHA-256 and tap copy synchronized.
+- `contrib/i2pd.service`, `contrib/sysusers.d/`, `contrib/tmpfiles.d/`,
+  `contrib/systemd/README.md` and
   `contrib/{openrc,runit,s6,s6-rc,shepherd,sysvinit,upstart,dinit}/`,
   `contrib/openbsd/` (including `port/`), `contrib/apparmor/`,
   `contrib/i2pd.logrotate`, `contrib/openi2pd.desktop`, `man/`.
+- `docs/packaging/FEDORA.md`, `FEDORA-ATOMIC.md`, `SELINUX.md` and
+  `HOMEBREW.md`; every new packaging claim needs matching build/test
+  instructions and explicit pending validation status.
 - `build/CMakeLists.txt` install components and `I2PD_SERVICE_MANAGER`.
 - [`../../../docs/service-management.md`](../../../docs/service-management.md),
   [`../../../docs/user-guide/install.md`](../../../docs/user-guide/install.md) and
@@ -300,6 +314,54 @@ of manager startup and of the existing start-limit settings.
   `LICENSE.i2pd-tools` and `tools/README.md` as `README.i2pd-tools` instead of
   listing both under `%doc`. The release spec must list every installed
   desktop/icon path in `%files`.
+- Modern Fedora specs use `%global _vpath_srcdir build` and plain `%cmake`
+  (Fedora already supplies `-S`/`-B`), `%cmake_build`, `%cmake_install`,
+  `%ctest`, `%autosetup`, `%license` and `%config(noreplace)`. Do not pass
+  `-S build -B %{_vpath_builddir}` or `WITH_HARDENING=ON` to `%cmake`; the
+  former duplicates flags and the latter redefines `_FORTIFY_SOURCE`.
+  Source verification runs `sha256sum -c` from `%{_sourcedir}` before
+  `%autosetup`; the tracked `source.sha256` pins the published release
+  asset, while pre-release CI supplies a temporary manifest for a
+  deterministic current-commit archive. Never edit the tracked checksum to
+  match a generated tree archive.
+- RPM subpackages are `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and
+  `i2pd-doc`; `i2pd-git` mirrors them with `i2pd-git-*`. Do not add libs/
+  devel (internal static archives, `WITH_LIBRARY=OFF`) or snark (integrated
+  daemon engine). Do not package `/var` directories or the `/var` certificate
+  symlink; ship sysusers.d/tmpfiles.d files and rely on
+  `StateDirectory`/`RuntimeDirectory`/`LogsDirectory` plus tmpfiles. Do not
+  create users in `%pre`, install TUI assets in the daemon, or give the
+  daemon a TUI/Perl runtime dependency.
+- SELinux policy source lives in `contrib/selinux` and is built in the RPM
+  with the Fedora `selinux-policy-devel` Makefile. Domains are
+  `openi2pd_t`, the real Linux worker domains and `openi2pd_tui_t`; the file
+  type for log directories/files is `openi2pd_log_file_t`, not the worker
+  domain `openi2pd_log_t`. Worker transitions are selected in
+  `privsep/Worker.cpp` through `/proc/self/attr/exec` only when the current
+  type is `openi2pd_*`, with `nnp_transition` for the service's
+  `NoNewPrivileges`. Network roles have no persistent-write rules and storage
+  roles no external-network rules.
+  Port types are per service (`openi2pd_http_port_t`, `_socks_`, `_sam_`,
+  `_bob_`, `_i2cp_`, `_i2pcontrol_`, `_sam_udp_`) plus `openi2pd_port_t`
+  for configured transport ports; custom configuration uses
+  `semanage fcontext`/`restorecon` and `semanage port`, never `chcon`.
+  Never add permissive domains, unconfined types, `dontaudit` hiding or
+  unreviewed `audit2allow` output. Core legacy network+state writes remain.
+- The systemd unit now also sets `ProtectKernelLogs=yes`,
+  `MemoryDenyWriteExecute=yes` and
+  `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK`; it keeps
+  `PrivateDevices` and `SystemCallFilter` unset until live service evidence
+  exists. Preserve `KillMode=mixed`, `KillSignal=SIGINT`,
+  `TimeoutStopSec=660`, `NoNewPrivileges=yes`, empty
+  `CapabilityBoundingSet=`, the `OPENI2PD_RESTART`/status-75 contract and
+  the frozen `SyslogIdentifier=open-i2pd`.
+- Homebrew formula is Linux-only (`depends_on :linux`); macOS is rejected by
+  upstream CMake and has no bottles until a validated port exists. Formula
+  updates use `tools/scripts/update-packaging-metadata.pl` and the tap copy;
+  keep `post_install_steps` non-recursive for existing `var` data, preserve
+  config when absent, keep persistent paths outside the Cellar and never
+  add Java/Python or a GNU Make dependency. Bottles require manual
+  validation before publication; source builds remain supported.
 - Project documentation declares BSD-3-Clause; no standalone CC notice file is
   installed. The static Debian package keeps only the certificate
   compatibility link, not the removed config/tunnel links.

@@ -195,6 +195,17 @@ test, dispatch workflows, or modify tracked files.
   after its artifact was generated and verified from the tagged commit.
 - Do not force-push, rewrite published history, delete remote branches or
   bypass repository rulesets to complete a release.
+- New packaging metadata for a release is synchronized with
+  `tools/scripts/update-packaging-metadata.pl` (check by default; `--write`
+  only after the release source asset SHA-256 is published and verified).
+  Update the Fedora specs/source checksum, `contrib/homebrew/Formula/openi2pd.rb`
+  and the tap copy, OpenBSD tag, man pages and `i2pdctl` together; never
+  invent checksums or update historical readiness/release records. Manual
+  pre-release RPM CI builds a deterministic archive from the current commit
+  without altering the tracked release checksum. SELinux enforcing and
+  rpm-ostree/bootc must be validated in real booted VMs, not inferred from
+  container builds. The Homebrew tap is Linux-only until upstream supports
+  macOS; no macOS bottle is claimed.
 
 ## Do not
 

@@ -129,6 +129,7 @@ jobs:
         run: |
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-services.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-build-system.cmake
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake
       - name: Validate manual workflow contracts without compiling
         run: perl tools/scripts/check-workflows.pl
       - name: Validate Shell and Make source policy without compiling
@@ -169,6 +170,7 @@ jobs:
           prove -v tools/tests/i2pdctl.t tools/tests/validate-branding.t tools/tests/client-auth.t \
             tools/tests/perl-portability.t tools/tests/maintenance-checkers.t \
             tools/tests/make-drivers.t tools/tests/interop-helpers.t \
+            tools/tests/update-packaging-metadata.t \
             tests/agent_knowledge_validator/test_validator.t \
             tests/i18n-catalog-fixtures.t tests/android-javadoc-regex.t 2>&1 |
             tee perl-test-more.txt

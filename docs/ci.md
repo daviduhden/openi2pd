@@ -242,9 +242,31 @@ the component-install lane checks every tool binary, `i2pdctl` and
   manifests, preserves a conffile across reinstall, runs `autopkgtest`, and
   checks remove/purge data preservation. The same workflow now builds a
   fully static musl router, packages it as a Debian artifact and builds the
-  multi-stage container image. RPM specs and the OpenBSD port remain separate
-  pending targets; a source-only service contract never claims package
+  multi-stage container image. The service-contracts job also runs the
+  compile-free SELinux policy contract. The OpenBSD port remains a separate
+  pending target; a source-only service contract never claims package
   validation.
+- `Fedora RPM and Atomic validation` is a manual-only workflow with
+  `rpm-build` (Fedora 44, 45 and Rawhide), `selinux-policy` (policy compile
+  with `selinux-policy-devel` and static contract), `mock-build`,
+  `fedora-vm-validation` (Fedora Cloud VM: install, SELinux enforcing,
+  service start/stop, sysusers/tmpfiles, AVC audit and upgrade/remove
+  preservation) and `fedora-atomic-vm` (bootc/rpm-ostree immutable VM).
+  Container jobs validate build metadata and payload; SELinux enforcing,
+  systemd service behavior and immutable-host semantics require the real
+  VMs and remain pending until dispatched. The pre-release jobs build a
+  deterministic archive from the checked-out commit without changing the
+  tracked release source checksum.
+- `Homebrew formula validation` is a manual Linux x86_64/arm64 workflow
+  checking formula style, strict online audit, source install, test,
+  linkage, service metadata, installed layout, metadata parity and optional
+  source bottle artifacts (never published). The canonical formula is
+  `contrib/homebrew/Formula/openi2pd.rb`; the public tap is
+  `daviduhden/homebrew-openi2pd`.
+- `Packaging metadata validation and update` is a manual workspace-only
+  workflow for `tools/scripts/update-packaging-metadata.pl`; it validates
+  current metadata and, with explicit inputs, can atomically update the
+  workspace and upload a patch without committing or pushing.
 - The Windows workflow has three manual jobs: `windows-manual` builds the
   compiled offline CHM, MSYS2/Clang64 builds the complete target graph and
   runs all registered Windows tests, and the native MSVC job remains
@@ -284,6 +306,9 @@ gh workflow run "Security" --ref main -f base_ref=main -f head_ref=<reviewed-ref
 gh workflow run "Windows" --ref main
 gh workflow run "OpenBSD" --ref main
 gh workflow run "Packaging and service validation" --ref main
+gh workflow run "Fedora RPM and Atomic validation" --ref main
+gh workflow run "Homebrew formula validation" --ref main
+gh workflow run "Packaging metadata validation and update" --ref main
 gh workflow run "Release preparation" --ref main -f long_soak=true
 gh workflow run "Agent Knowledge Validation" --ref main
 gh workflow run "Instrumented OpenSSL TSan diagnostic" --ref main

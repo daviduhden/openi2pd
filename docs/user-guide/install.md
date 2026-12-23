@@ -16,6 +16,20 @@ configuration file and data paths retain the `i2pd` name for compatibility;
 distribution packages named `i2pd` may still point at the upstream PurpleI2P
 project and are not automatically an update path for this fork.
 
+Fedora RPM, Fedora Atomic/bootc, SELinux policy and Linux Homebrew packaging
+are documented in [Fedora RPM packages](../packaging/FEDORA.md),
+[Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md),
+[SELinux policy](../packaging/SELINUX.md) and
+[Homebrew on Linux](../packaging/HOMEBREW.md). Those packaging additions are
+implemented statically and await manual CI validation; no Fedora package
+repository, published RPM assets or Homebrew bottles exist yet. The validated
+4.1.0 release artifacts and evidence remain those in the
+[4.1.0 readiness register](../release/4.1.0-readiness.md). All packaging keeps
+the established `i2pd` binary, service, user/group and path identifiers
+(`/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd`,
+`/usr/share/i2pd`); alternative `/etc/openi2pd`-style paths are intentionally
+not introduced because persisted path renames require a separate migration.
+
 ## Installing the stable release (4.1.0)
 
 The current stable release is openi2pd 4.1.0, a hardening and stability
@@ -66,10 +80,13 @@ router identity. Verify provider support before upgrading.
    Record Android provider access separately. Copying a URI grants no access.
 3. Upgrade the matching daemon, libraries, tools and TUI together.
    On Debian retain local conffiles and install the matching `i2pd-tui`
-   package. On Windows check runtime DLLs and offline help. Android upgrades
-   require the same package `dev.uhden.i2pd`, the same production signing
-   identity and an increasing version code; 4.1.0 arm64 uses versionCode
-   `4010003` over 4.0.0's `4000003`.
+   package. On Fedora preserve `%config(noreplace)` files under `/etc/i2pd`
+   and upgrade the matching `i2pd`, `i2pd-tui`, `i2pd-tools`,
+   `i2pd-selinux` and `i2pd-doc` subpackages together. On Windows check
+   runtime DLLs and offline help. Android upgrades require the same package
+   `dev.uhden.i2pd`, the same production signing identity and an increasing
+   version code; 4.1.0 arm64 uses versionCode `4010003` over 4.0.0's
+   `4000003`.
 4. Verify `i2pd --version`, service startup, the existing router identity,
    configured clients, tunnel health and storage access. Recheck incomplete
    payloads before resuming uploads. Never disclose key material in reports.
@@ -81,7 +98,7 @@ router identity. Verify provider support before upgrading.
 
 | Platform | Supported installation path |
 |---|---|
-| Linux | Build from source; native service definitions and the maintained `debian/` or `contrib/rpm/` recipes |
+| Linux | Build from source; native service definitions; maintained Debian/Ubuntu (`debian/`), Fedora RPM (`contrib/rpm/`), Fedora Atomic/bootc and Linux Homebrew/Linuxbrew packages; SELinux policy |
 | OpenBSD | Build from source or use the local `contrib/openbsd/` service recipe |
 | Windows | Build with CMake/MSVC or MSYS2/Clang64, or use a fork release artifact |
 | Android | Build the integrated app under `android/` with OpenJDK 25 |
@@ -89,7 +106,9 @@ router identity. Verify provider support before upgrading.
 
 macOS, FreeBSD and Solaris are **not supported** by the CMake entry point,
 which rejects them before configuring targets. Use upstream i2pd for those
-platforms; do not treat upstream packages as openi2pd binaries.
+platforms; do not treat upstream packages as openi2pd binaries. In particular,
+the Linux-only `daviduhden/homebrew-openi2pd` tap is not supported on macOS;
+the Homebrew core `i2pd` formula on macOS is upstream PurpleI2P i2pd.
 
 ## Building from source
 
@@ -146,9 +165,15 @@ package has a different application ID and is not an update path for this fork.
 ## Linux
 
 Build from source using the [Unix guide](../devs/building/unix.md), or use the
-maintained Debian/RPM packaging recipes. Native service definitions are
-available for systemd, GNU Shepherd, OpenRC, runit, s6/s6-rc and SysVinit, and
-are selected at install time with the CMake `Service` component. See
+maintained Debian/Ubuntu, Fedora RPM, Fedora Atomic/bootc or Linux Homebrew
+packaging recipes. The Fedora, SELinux and Homebrew additions are documented
+under [Fedora RPM packages](../packaging/FEDORA.md),
+[Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md),
+[SELinux policy](../packaging/SELINUX.md) and
+[Homebrew on Linux](../packaging/HOMEBREW.md) below and are pending manual CI
+validation. Native service definitions are available for systemd, GNU
+Shepherd, OpenRC, runit, s6/s6-rc and SysVinit, and are selected at install
+time with the CMake `Service` component. See
 [Service management](../service-management.md) for enabling, start/stop,
 status, reload, logging and hardening notes. The TUI is an interactive client,
 not a service.
@@ -185,7 +210,65 @@ others) generally track the upstream PurpleI2P source, not this fork. They may
 lack the C++23 changes, local TUI, native torrent console and fork-specific
 security work. Use them only if you intentionally want upstream i2pd. The old
 third-party Debian repository, Ubuntu PPA, Fedora COPR and Flathub application
-are likewise not maintained as openi2pd release channels.
+are likewise not maintained as openi2pd release channels; the maintained
+`contrib/rpm/` recipe is separate from the unmaintained Fedora COPR channel.
+
+### Fedora RPM
+
+The maintained [`contrib/rpm/`](../../contrib/rpm) recipes target Fedora 44,
+Fedora 45 and Rawhide and provide the `i2pd`, `i2pd-tui`, `i2pd-tools`,
+`i2pd-selinux` and `i2pd-doc` subpackages. They build with CMake/Ninja, keep
+configuration under `/etc/i2pd` with `%config(noreplace)`, use declarative
+`sysusers.d`/`tmpfiles.d` account and directory creation, avoid package-owned
+`/var` payload or service start on install, and run unit-labeled tests in
+`%check`. No Fedora package repository or published RPM assets are currently
+available; build local RPMs with `rpmbuild` or Mock as described in
+[Fedora RPM packages](../packaging/FEDORA.md). Installation does not enable
+the `i2pd.service` unit; enable it explicitly after verifying configuration
+and SELinux status.
+
+### Fedora Atomic and bootc
+
+The same package split is designed for Fedora Atomic variants (Silverblue,
+Kinoite, Sway Atomic, Budgie Atomic, CoreOS, Universal Blue and Secureblue)
+and bootc images. No runtime writes under `/usr` are needed: install RPMs
+with `rpm-ostree` or bake them into a bootc Containerfile, then reboot into
+the new deployment. `/etc/i2pd` configuration is preserved and `/var/lib/i2pd`
+state persists across deployments and rollbacks. See
+[Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md) for `rpm-ostree` and
+`bootc` commands, SELinux relabeling and rollback limits. Real VM validation
+is still pending.
+
+### SELinux policy
+
+On Fedora enforcing-mode hosts, the `i2pd-selinux` subpackage installs the
+`openi2pd` policy module for the router core, privilege-separation worker
+domains and `i2pd-tui`. It defines port labels and booleans for the default
+service ports, optional syslog, UPnP and core state writes. See
+[SELinux policy](../packaging/SELINUX.md) for types, paths, booleans and
+enforcing-mode troubleshooting. Do not disable enforcement, use `chcon`, make
+domains permissive/unconfined or add `dontaudit` rules to silence denials.
+
+### Linux Homebrew (Linuxbrew)
+
+The Linux-only Homebrew tap is
+<https://github.com/daviduhden/homebrew-openi2pd>. On a Linux Homebrew
+installation, install as your normal user (never with `sudo`):
+
+```sh
+brew tap daviduhden/homebrew-openi2pd
+brew install daviduhden/openi2pd/openi2pd
+```
+
+The formula builds from the v4.1.0 release source asset with CMake/Ninja and
+Homebrew dependencies, keeps configuration under the prefix `etc/i2pd` and
+state/logs under prefix `var`, and manages the router as a logged-in user
+service through `brew services`. macOS Apple Silicon/Intel is not supported by
+openi2pd and no macOS bottles are built; use the upstream core `i2pd` formula
+on macOS instead. No openi2pd Homebrew bottles are published or validated yet,
+and the formula conflicts with the core `i2pd` formula. See
+[Homebrew on Linux](../packaging/HOMEBREW.md) for paths, services semantics,
+bottle status and troubleshooting.
 
 ## OpenBSD
 

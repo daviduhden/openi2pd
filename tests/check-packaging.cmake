@@ -52,6 +52,12 @@ read_file("${PROJECT_ROOT}/contrib/static/package.sh" static_package)
 read_file("${PROJECT_ROOT}/contrib/static/BUNDLED-NOTICES" static_bundled_notices)
 read_file("${PROJECT_ROOT}/contrib/static/debian/copyright-bundled" static_debian_copyright_bundled)
 read_file("${PROJECT_ROOT}/contrib/static/i2pd.spec" static_rpm_spec)
+read_file("${PROJECT_ROOT}/contrib/homebrew/Formula/openi2pd.rb" homebrew_formula)
+read_file("${PROJECT_ROOT}/contrib/homebrew/README.md" homebrew_readme)
+read_file("${PROJECT_ROOT}/contrib/selinux/README.md" selinux_readme)
+read_file("${PROJECT_ROOT}/contrib/selinux/openi2pd.te" selinux_te)
+read_file("${PROJECT_ROOT}/contrib/selinux/openi2pd.if" selinux_if)
+read_file("${PROJECT_ROOT}/contrib/selinux/openi2pd.fc" selinux_fc)
 read_file("${PROJECT_ROOT}/contrib/static/debian/control" static_debian_control)
 read_file("${PROJECT_ROOT}/contrib/static/debian/source/format" static_source_format)
 read_file("${PROJECT_ROOT}/contrib/openbsd/port/Makefile" openbsd_port_make)
@@ -140,7 +146,10 @@ foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
   assert_contains("${spec}" "_cmake_generator Ninja" "RPM must pin the Ninja generator")
 endforeach()
 foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
-  assert_contains("${spec}" "LICENSE.i2pd-tools" "RPM specs must install the tools licence")
+  assert_contains("${spec}" "tools/LICENSE" "RPM specs must package the tools licence source")
+  assert_contains("${spec}" "%{_licensedir}/%{name}-tools/LICENSE"
+    "RPM tools subpackage must own its installed licence")
+  assert_contains("${spec}" "%license" "RPM tools licence must use %license")
   assert_absent("${spec}" "CC-BY-SA-4.0" "RPM metadata must not retain the replaced CC license")
   assert_contains("${spec}" "%{_datadir}/applications/openi2pd.desktop"
     "RPM %files must own the desktop entry")
@@ -148,9 +157,15 @@ foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
     "RPM %files must own the scalable icon")
   assert_absent("${spec}" "%doc LICENSE NOTICE README.md tools/LICENSE"
     "RPM %doc must not collide on the tools LICENSE")
+  assert_absent("${spec}" "%{_sharedstatedir}/i2pd"
+    "RPM specs must not package /var state directories")
+  assert_absent("${spec}" "%{_localstatedir}/log/i2pd"
+    "RPM specs must not package /var log directories")
 endforeach()
-assert_contains("${rpm_git}" "%{_datadir}/i2pd/certificates" "i2pd-git certificate link must target i2pd")
-assert_absent("${rpm_git}" "%{_datadir}/%{name}/certificates" "i2pd-git must not create a dangling link")
+assert_contains("${rpm_git}" "%{_datadir}/i2pd/certificates"
+  "i2pd-git must package read-only certificates under /usr/share/i2pd")
+assert_absent("${rpm_git}" "%{_datadir}/%{name}/certificates"
+  "i2pd-git must not create a dangling certificate link")
 
 assert_contains("${static_package}" "debian/i2pd.tmpfiles" "static package must copy tmpfiles")
 assert_contains("${static_bundled_notices}" "OpenSSL - Apache-2.0"
@@ -197,6 +212,23 @@ assert_contains("${generated_static_copyright}"
   "the generated static copyright must retain the bundled license field")
 assert_contains("${static_rpm_spec}" "usr/share/licenses/i2pd/BUNDLED-NOTICES"
   "static RPM must ship the bundled notices")
+assert_contains("${static_rpm_spec}" "%systemd_post i2pd.service"
+  "static RPM must use the systemd post macro")
+assert_contains("${static_rpm_spec}" "%systemd_preun i2pd.service"
+  "static RPM must use the systemd preun macro")
+assert_contains("${static_rpm_spec}" "%systemd_postun_with_restart i2pd.service"
+  "static RPM must use the systemd restart macro")
+assert_absent("${static_rpm_spec}" "systemctl " "static RPM must not call systemctl directly")
+assert_contains("${static_rpm_spec}" "%{_sysusersdir}/openi2pd.conf"
+  "static RPM must ship sysusers policy")
+assert_contains("${static_rpm_spec}" "%{_tmpfilesdir}/openi2pd.conf"
+  "static RPM must ship tmpfiles policy")
+assert_absent("${static_rpm_spec}" "%dir %attr(0700,i2pd,i2pd)"
+  "static RPM must not own /var directories")
+assert_absent("${static_rpm_spec}" "useradd " "static RPM must not run useradd")
+assert_absent("${static_rpm_spec}" "groupadd " "static RPM must not run groupadd")
+assert_contains("${static_rpm_spec}" "%license /usr/share/licenses/i2pd/BUNDLED-NOTICES"
+  "static RPM must mark BUNDLED-NOTICES as a license")
 assert_absent("${static_package}" "contrib/debian/i2pd.tmpfile" "static package must not use removed path")
 assert_contains("${static_package}" "i2pd (%s)" "static package must use a native version")
 assert_absent("${static_package}" "i2pd (%s-1)" "static native package must not add a Debian revision")
@@ -706,8 +738,24 @@ assert_contains("${rpm}" "Version:       ${_version}"
   "RPM spec version must match libi2pd/version.h")
 assert_contains("${rpm_git}" "Version:       ${_version}"
   "Development RPM version must match the product")
-assert_contains("${rpm}" "archive/refs/tags/v%{version}.tar.gz"
-  "Stable RPM sources must use a version tag")
+assert_contains("${rpm}" "https://github.com/daviduhden/openi2pd/releases/download/v%{version}/openi2pd-%{version}-source.tar.gz"
+  "Stable RPM sources must use the published release source archive")
+assert_contains("${rpm}" "Source1:       source.sha256"
+  "Stable RPM sources must verify the release source digest")
+read_file("${PROJECT_ROOT}/contrib/rpm/source.sha256" rpm_source_checksum)
+string(STRIP "${rpm_source_checksum}" rpm_source_checksum_stripped)
+string(REGEX MATCH "^[0-9a-f]+  openi2pd-${_version}-source\\.tar\\.gz$"
+  _rpm_source_match "${rpm_source_checksum_stripped}")
+if(_rpm_source_match STREQUAL "")
+  message(FATAL_ERROR
+    "contrib/rpm/source.sha256 must contain one SHA-256 and the openi2pd-${_version}-source.tar.gz filename")
+endif()
+string(REGEX REPLACE "  .*$" "" _rpm_source_digest "${rpm_source_checksum_stripped}")
+string(LENGTH "${_rpm_source_digest}" _rpm_source_digest_length)
+if(NOT _rpm_source_digest_length EQUAL 64)
+  message(FATAL_ERROR
+    "contrib/rpm/source.sha256 digest must be exactly 64 lowercase hex digits")
+endif()
 assert_contains("${openbsd_port_make}" "GH_TAGNAME = v${_version}"
   "OpenBSD port tag must match libi2pd/version.h")
 string(FIND "${debian_changelog}" "i2pd (${_version}-" _first_release)
@@ -755,7 +803,121 @@ foreach(check IN ITEMS "git get-tar-commit-id" "cmp 1.tar.gz 2.tar.gz" "sha256su
     "tests/daemon-recovery.pl" "refs/heads/main" "contents: read")
   assert_contains("${preparation}" "${check}" "Candidate preparation contract")
 endforeach()
+
+# Homebrew formula and Cargo-free Linux tap contract.
+assert_contains("${homebrew_formula}" "class Openi2pd < Formula"
+  "Homebrew formula class")
+assert_contains("${homebrew_formula}" "desc \""
+  "Homebrew formula description")
+assert_contains("${homebrew_formula}" "homepage \"https://github.com/daviduhden/openi2pd\""
+  "Homebrew formula homepage")
+assert_contains("${homebrew_formula}"
+  "url \"https://github.com/daviduhden/openi2pd/releases/download/v${_version}/openi2pd-${_version}-source.tar.gz\""
+  "Homebrew formula release source URL")
+assert_contains("${homebrew_formula}" "sha256 \"${_rpm_source_digest}\""
+  "Homebrew formula source checksum must match contrib/rpm/source.sha256")
+assert_contains("${homebrew_formula}" "license \"BSD-3-Clause\""
+  "Homebrew formula license")
+assert_contains("${homebrew_formula}" "depends_on :linux"
+  "Homebrew formula must declare Linux-only support")
+assert_contains("${homebrew_formula}" "depends_on \"cmake\" => :build"
+  "Homebrew formula must declare CMake build dependency")
+assert_contains("${homebrew_formula}" "depends_on \"ninja\" => :build"
+  "Homebrew formula must declare Ninja build dependency")
+assert_contains("${homebrew_formula}" "depends_on \"boost\""
+  "Homebrew formula must declare Boost")
+assert_contains("${homebrew_formula}" "depends_on \"openssl@4\""
+  "Homebrew formula must declare OpenSSL")
+assert_contains("${homebrew_formula}" "depends_on \"miniupnpc\""
+  "Homebrew formula must declare MiniUPnPc")
+assert_contains("${homebrew_formula}" "depends_on \"ncurses\""
+  "Homebrew formula must declare ncurses")
+assert_contains("${homebrew_formula}" "depends_on \"zlib\""
+  "Homebrew formula must declare zlib")
+assert_contains("${homebrew_formula}" "depends_on \"perl\""
+  "Homebrew formula must declare Perl for i2pdctl")
+assert_absent("${homebrew_formula}" "uses_from_macos"
+  "Linux-only Homebrew formula must not use uses_from_macos")
+assert_contains("${homebrew_formula}" "livecheck do"
+  "Homebrew formula must configure livecheck")
+assert_contains("${homebrew_formula}" "deny_network_access!"
+  "Homebrew formula must deny network access during build")
+assert_contains("${homebrew_formula}" "post_install_steps do"
+  "Homebrew formula must use declarative post-install steps")
+assert_absent("${homebrew_formula}" "def post_install"
+  "Homebrew formula audits reject new def post_install")
+assert_contains("${homebrew_formula}" "service do"
+  "Homebrew formula must provide brew services integration")
+assert_contains("${homebrew_formula}" "stop_timeout 660"
+  "Homebrew service must preserve the 660 second stop budget")
+assert_contains("${homebrew_formula}" "test do"
+  "Homebrew formula must provide a test block")
+assert_contains("${homebrew_formula}" "conflicts_with \"i2pd\""
+  "Homebrew formula must conflict with upstream i2pd")
+assert_absent("${homebrew_formula}" "python" "Homebrew formula must not require Python")
+assert_contains("${homebrew_readme}" "brew tap daviduhden/openi2pd"
+  "Homebrew README must document the tap command")
+assert_contains("${homebrew_readme}" "brew install daviduhden/openi2pd/openi2pd"
+  "Homebrew README must document the installation command")
+
+# SELinux policy source and packaging contract.
+assert_contains("${selinux_te}" "policy_module(openi2pd"
+  "SELinux policy module declaration")
+foreach(_domain IN ITEMS openi2pd_t openi2pd_supervisor_t openi2pd_log_t
+    openi2pd_router_storage_t openi2pd_data_storage_t
+    openi2pd_torrent_storage_t openi2pd_network_t openi2pd_signer_t
+    openi2pd_reseed_verifier_t openi2pd_tui_t)
+  assert_contains("${selinux_te}" "type ${_domain};"
+    "SELinux policy domain ${_domain}")
+endforeach()
+foreach(_port_type IN ITEMS openi2pd_http_port_t openi2pd_socks_port_t
+    openi2pd_sam_port_t openi2pd_bob_port_t openi2pd_i2cp_port_t
+    openi2pd_i2pcontrol_port_t openi2pd_sam_udp_port_t openi2pd_port_t)
+  assert_contains("${selinux_te}" "${_port_type}"
+    "SELinux policy port type ${_port_type}")
+endforeach()
+foreach(_boolean IN ITEMS openi2pd_bind_unreserved_ports
+    openi2pd_bind_privileged_ports openi2pd_use_syslog openi2pd_use_upnp
+    openi2pd_core_state_writes)
+  assert_contains("${selinux_te}" "${_boolean}"
+    "SELinux policy boolean ${_boolean}")
+endforeach()
+assert_absent("${selinux_te}" "permissive " "SELinux policy must not declare permissive domains")
+assert_absent("${selinux_te}" "dontaudit " "SELinux policy must not hide denials")
+assert_absent("${selinux_te}" "unconfined_domain"
+  "SELinux policy must not make a domain unconfined")
+assert_contains("${selinux_fc}" "/usr/bin/i2pd -- gen_context(system_u:object_r:openi2pd_exec_t,s0)"
+  "SELinux file context for the router executable")
+assert_contains("${selinux_fc}" "/usr/bin/i2pd-tui -- gen_context(system_u:object_r:openi2pd_tui_exec_t,s0)"
+  "SELinux file context for the TUI executable")
+assert_contains("${selinux_fc}" "/etc/i2pd(/.*)?"
+  "SELinux file context for configuration")
+assert_contains("${selinux_fc}" "openi2pd_var_lib_t"
+  "SELinux file context for state")
+assert_contains("${selinux_fc}" "openi2pd_var_run_t"
+  "SELinux file context for runtime")
+assert_contains("${selinux_fc}" "openi2pd_log_file_t"
+  "SELinux file context for logs")
+assert_contains("${selinux_te}" "type openi2pd_log_file_t;"
+  "SELinux log file type must be distinct from the log worker domain")
+assert_contains("${selinux_if}" "interface("
+  "SELinux policy must export interfaces")
+assert_contains("${selinux_readme}" "semanage fcontext"
+  "SELinux README must document persistent custom directory labels")
+assert_contains("${selinux_readme}" "restorecon"
+  "SELinux README must document restorecon")
+assert_contains("${selinux_readme}" "semanage port"
+  "SELinux README must document custom port labels")
+assert_absent("${selinux_readme}" "chcon "
+  "SELinux README must not recommend chcon")
+assert_contains("${selinux_readme}" "Enforcing"
+  "SELinux README must document enforcing mode")
+assert_contains("${selinux_readme}" "ausearch -m AVC"
+  "SELinux README must document AVC diagnostics")
+assert_contains("${selinux_readme}" "privilege separation"
+  "SELinux README must state privilege-separation limits")
 unset(_version)
+unset(_rpm_source_digest)
 
 # The OpenBSD PLIST ships the certificate tree file by file. A new
 # certificate must not silently break pkg_create with an unlisted file.

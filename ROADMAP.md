@@ -2988,3 +2988,20 @@ tag `v4.1.0` and its 24-asset stable GitHub Release were published on
 The tag, artifacts and evidence are recorded in the
 [4.1.0 readiness register](docs/release/4.1.0-readiness.md); retained
 limitations are unchanged.
+
+## Fedora, Atomic, SELinux and Homebrew packaging (2026-12-23)
+
+Ship maintained Fedora 44/45/Rawhide and Atomic RPMs, a native SELinux targeted
+policy and an official Linux-only Homebrew tap without changing the 4.1.0
+product version, package/binary/service identifiers, persisted paths or
+release history. Exit criteria: static packaging and policy contracts pass;
+the manual Fedora RPM/Mock/SELinux compile jobs, the Fedora Cloud and bootc
+VM jobs, the Linux Homebrew formula workflow and the packaging metadata
+workflow pass on the published revision. Keep enforcing-mode AVC, service
+lifecycle, upgrade preservation, rpm-ostree/bootc rollback, Homebrew audit/
+test/bottle and policy compilation evidence pending until those runs pass; do
+not claim a validated policy, package or global privilege separation from
+static review. The Fedora container build validates RPM/payload/SELinux
+compilation only, the Cloud VM validates traditional service/SELinux/upgrade
+behavior, the Atomic VM is limited to the derived bootc guest checks and
+Homebrew remains Linux-only with no macOS support.

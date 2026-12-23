@@ -119,6 +119,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-workflows.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-shell-policy.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/provision-client-auth.pl"
+      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update-packaging-metadata.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/client-auth.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp-comment-integrity.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/i2pdctl.t"
@@ -128,6 +129,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${PROJECT_ROOT}/tests/i18n-catalog-fixtures.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-drivers.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop-helpers.t"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/update-packaging-metadata.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/record-build-command.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/vector-status-stub.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/signal-child.pl"
@@ -248,6 +250,12 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(perl-i2pdctl PROPERTIES
       WORKING_DIRECTORY "${PROJECT_ROOT}"
       LABELS "perl;integration"
+      TIMEOUT 120)
+    add_test(NAME perl-update-packaging-metadata
+      COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/update-packaging-metadata.t")
+    set_tests_properties(perl-update-packaging-metadata PROPERTIES
+      WORKING_DIRECTORY "${PROJECT_ROOT}"
+      LABELS "perl;packaging;static"
       TIMEOUT 120)
   endif()
 

@@ -1,0 +1,578 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: SELinux targeted policy module.
+#
+# Confines the router core, its Linux privilege-separation workers and
+# the interactive TUI. The core retains legacy network and state-write
+# authority; worker domains separate network from storage and logging.
+#
+
+policy_module(openi2pd, 1.0.0)
+
+########################################
+# Tunable policy
+#
+
+gen_tunable(openi2pd_bind_unreserved_ports, true)
+gen_tunable(openi2pd_bind_privileged_ports, false)
+gen_tunable(openi2pd_use_syslog, false)
+gen_tunable(openi2pd_use_upnp, false)
+gen_tunable(openi2pd_core_state_writes, true)
+
+########################################
+# Domain declarations
+#
+
+type openi2pd_t;
+type openi2pd_exec_t;
+
+type openi2pd_supervisor_t;
+type openi2pd_log_t;
+type openi2pd_router_storage_t;
+type openi2pd_data_storage_t;
+type openi2pd_torrent_storage_t;
+type openi2pd_network_t;
+type openi2pd_signer_t;
+type openi2pd_reseed_verifier_t;
+
+type openi2pd_tui_t;
+type openi2pd_tui_exec_t;
+
+attribute openi2pd_worker_domain;
+
+########################################
+# File and socket type declarations
+#
+
+type openi2pd_conf_t;
+files_config_file(openi2pd_conf_t)
+
+type openi2pd_cert_t;
+miscfiles_cert_type(openi2pd_cert_t)
+
+type openi2pd_var_lib_t;
+files_type(openi2pd_var_lib_t)
+
+type openi2pd_var_run_t;
+files_pid_file(openi2pd_var_run_t)
+
+type openi2pd_log_file_t;
+logging_log_file(openi2pd_log_file_t)
+
+type openi2pd_tui_sock_t;
+files_type(openi2pd_tui_sock_t)
+
+type openi2pd_torrent_t;
+files_type(openi2pd_torrent_t)
+
+########################################
+# Port type declarations
+#
+
+type openi2pd_http_port_t;
+corenet_port(openi2pd_http_port_t)
+
+type openi2pd_socks_port_t;
+corenet_port(openi2pd_socks_port_t)
+
+type openi2pd_sam_port_t;
+corenet_port(openi2pd_sam_port_t)
+
+type openi2pd_sam_udp_port_t;
+corenet_port(openi2pd_sam_udp_port_t)
+
+type openi2pd_bob_port_t;
+corenet_port(openi2pd_bob_port_t)
+
+type openi2pd_i2cp_port_t;
+corenet_port(openi2pd_i2cp_port_t)
+
+type openi2pd_i2pcontrol_port_t;
+corenet_port(openi2pd_i2pcontrol_port_t)
+
+type openi2pd_port_t;
+corenet_port(openi2pd_port_t)
+
+portcon tcp 4444 gen_context(system_u:object_r:openi2pd_http_port_t,s0)
+portcon tcp 4447 gen_context(system_u:object_r:openi2pd_socks_port_t,s0)
+portcon tcp 7656 gen_context(system_u:object_r:openi2pd_sam_port_t,s0)
+portcon udp 7655 gen_context(system_u:object_r:openi2pd_sam_udp_port_t,s0)
+portcon tcp 2827 gen_context(system_u:object_r:openi2pd_bob_port_t,s0)
+portcon tcp 7654 gen_context(system_u:object_r:openi2pd_i2cp_port_t,s0)
+portcon tcp 7650 gen_context(system_u:object_r:openi2pd_i2pcontrol_port_t,s0)
+
+########################################
+# Core and interactive TUI domain setup
+#
+
+init_daemon_domain(openi2pd_t, openi2pd_exec_t)
+init_nnp_daemon_domain(openi2pd_t)
+init_use_fds(openi2pd_t)
+role system_r types openi2pd_t;
+
+application_domain(openi2pd_tui_t, openi2pd_tui_exec_t)
+role unconfined_r types openi2pd_tui_t;
+domtrans_pattern(unconfined_t, openi2pd_tui_exec_t, openi2pd_tui_t)
+allow unconfined_t openi2pd_tui_t:process2 { nnp_transition nosuid_transition };
+
+########################################
+# Worker domain setup
+#
+
+domain_type(openi2pd_supervisor_t)
+domain_entry_file(openi2pd_supervisor_t, openi2pd_exec_t)
+role system_r types openi2pd_supervisor_t;
+typeattribute openi2pd_supervisor_t openi2pd_worker_domain;
+
+domain_type(openi2pd_log_t)
+domain_entry_file(openi2pd_log_t, openi2pd_exec_t)
+role system_r types openi2pd_log_t;
+typeattribute openi2pd_log_t openi2pd_worker_domain;
+
+domain_type(openi2pd_router_storage_t)
+domain_entry_file(openi2pd_router_storage_t, openi2pd_exec_t)
+role system_r types openi2pd_router_storage_t;
+typeattribute openi2pd_router_storage_t openi2pd_worker_domain;
+
+domain_type(openi2pd_data_storage_t)
+domain_entry_file(openi2pd_data_storage_t, openi2pd_exec_t)
+role system_r types openi2pd_data_storage_t;
+typeattribute openi2pd_data_storage_t openi2pd_worker_domain;
+
+domain_type(openi2pd_torrent_storage_t)
+domain_entry_file(openi2pd_torrent_storage_t, openi2pd_exec_t)
+role system_r types openi2pd_torrent_storage_t;
+typeattribute openi2pd_torrent_storage_t openi2pd_worker_domain;
+
+domain_type(openi2pd_network_t)
+domain_entry_file(openi2pd_network_t, openi2pd_exec_t)
+role system_r types openi2pd_network_t;
+typeattribute openi2pd_network_t openi2pd_worker_domain;
+
+domain_type(openi2pd_signer_t)
+domain_entry_file(openi2pd_signer_t, openi2pd_exec_t)
+role system_r types openi2pd_signer_t;
+typeattribute openi2pd_signer_t openi2pd_worker_domain;
+
+domain_type(openi2pd_reseed_verifier_t)
+domain_entry_file(openi2pd_reseed_verifier_t, openi2pd_exec_t)
+role system_r types openi2pd_reseed_verifier_t;
+typeattribute openi2pd_reseed_verifier_t openi2pd_worker_domain;
+
+########################################
+# Core configuration, certificates and DNS configuration
+#
+
+openi2pd_read_conf(openi2pd_t)
+openi2pd_read_certs(openi2pd_t)
+miscfiles_read_generic_certs(openi2pd_t)
+miscfiles_map_generic_certs(openi2pd_t)
+miscfiles_read_localization(openi2pd_t)
+sysnet_read_config(openi2pd_t)
+
+########################################
+# Core process and runtime directory
+#
+
+allow openi2pd_t self:process {
+	fork getcap getsched setcap setexec setrlimit setsched
+	sigchld sigkill signal signull sigstop
+};
+gen_require(`
+	type proc_t;
+')
+allow openi2pd_t proc_t:dir search_dir_perms;
+allow openi2pd_t proc_t:lnk_file read_lnk_file_perms;
+allow openi2pd_t proc_t:file { getattr open read write };
+
+files_search_pids(openi2pd_t)
+manage_dirs_pattern(openi2pd_t, openi2pd_var_run_t, openi2pd_var_run_t)
+manage_files_pattern(openi2pd_t, openi2pd_var_run_t, openi2pd_var_run_t)
+manage_sock_files_pattern(openi2pd_t, openi2pd_var_run_t, openi2pd_var_run_t)
+
+########################################
+# Core persistent state, legacy writes and TUI socket
+#
+
+files_search_var_lib(openi2pd_t)
+list_dirs_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
+read_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
+allow openi2pd_t openi2pd_torrent_t:dir { getattr search open };
+
+filetrans_pattern(
+	openi2pd_t, openi2pd_var_lib_t, openi2pd_tui_sock_t,
+	sock_file, "i2pd-tui.sock"
+)
+allow openi2pd_t openi2pd_tui_sock_t:sock_file manage_sock_file_perms;
+
+tunable_policy(`openi2pd_core_state_writes', `
+	manage_dirs_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
+	manage_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
+	manage_dirs_pattern(openi2pd_t, openi2pd_torrent_t, openi2pd_torrent_t)
+	manage_files_pattern(openi2pd_t, openi2pd_torrent_t, openi2pd_torrent_t)
+	logging_search_logs(openi2pd_t)
+	allow openi2pd_t openi2pd_log_file_t:dir {
+		getattr search open read lock ioctl write add_name
+	};
+	allow openi2pd_t openi2pd_log_file_t:file {
+		getattr open create read write append lock ioctl setattr
+	};
+')
+
+########################################
+# Core local IPC, worker channels and networking
+#
+
+allow openi2pd_t self:unix_stream_socket create_stream_socket_perms;
+allow openi2pd_t self:unix_stream_socket { send_msg recv_msg };
+allow openi2pd_t self:tcp_socket create_stream_socket_perms;
+allow openi2pd_t self:udp_socket create_socket_perms;
+allow openi2pd_t self:netlink_route_socket r_netlink_socket_perms;
+
+corenet_tcp_sendrecv_generic_if(openi2pd_t)
+corenet_udp_sendrecv_generic_if(openi2pd_t)
+corenet_tcp_sendrecv_generic_node(openi2pd_t)
+corenet_udp_sendrecv_generic_node(openi2pd_t)
+corenet_tcp_bind_generic_node(openi2pd_t)
+corenet_udp_bind_generic_node(openi2pd_t)
+corenet_tcp_connect_all_unreserved_ports(openi2pd_t)
+corenet_tcp_connect_http_port(openi2pd_t)
+corenet_tcp_connect_dns_port(openi2pd_t)
+corenet_tcp_sendrecv_dns_port(openi2pd_t)
+corenet_udp_sendrecv_dns_port(openi2pd_t)
+corenet_udp_sendrecv_ntp_port(openi2pd_t)
+
+gen_require(`
+	attribute unreserved_port_type;
+')
+allow openi2pd_t unreserved_port_type:tcp_socket { send_msg recv_msg };
+allow openi2pd_t unreserved_port_type:udp_socket { send_msg recv_msg };
+
+allow openi2pd_t openi2pd_http_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t openi2pd_socks_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t openi2pd_sam_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t openi2pd_sam_udp_port_t:udp_socket {
+	name_bind send_msg recv_msg
+};
+allow openi2pd_t openi2pd_bob_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t openi2pd_i2cp_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t openi2pd_i2pcontrol_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t openi2pd_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t openi2pd_port_t:udp_socket {
+	name_bind send_msg recv_msg
+};
+
+tunable_policy(`openi2pd_bind_unreserved_ports', `
+	corenet_tcp_bind_all_unreserved_ports(openi2pd_t)
+	corenet_udp_bind_all_unreserved_ports(openi2pd_t)
+')
+
+tunable_policy(`openi2pd_bind_privileged_ports', `
+	corenet_tcp_bind_all_reserved_ports(openi2pd_t)
+	corenet_udp_bind_all_reserved_ports(openi2pd_t)
+')
+
+tunable_policy(`openi2pd_use_syslog', `
+	logging_send_syslog_msg(openi2pd_t)
+	allow openi2pd_t self:unix_dgram_socket create_socket_perms;
+	allow openi2pd_t self:unix_dgram_socket { send_msg sendto };
+')
+
+tunable_policy(`openi2pd_use_upnp', `
+	corenet_udp_sendrecv_ssdp_port(openi2pd_t)
+	corenet_sendrecv_ssdp_client_packets(openi2pd_t)
+')
+
+dev_rw_null(openi2pd_t)
+
+########################################
+# Core and supervisor domain transitions to workers
+#
+
+allow openi2pd_t openi2pd_exec_t:file mmap_exec_file_perms;
+
+allow openi2pd_t openi2pd_supervisor_t:process transition;
+allow openi2pd_t openi2pd_supervisor_t:process2 {
+	nnp_transition nosuid_transition
+};
+allow openi2pd_t openi2pd_log_t:process transition;
+allow openi2pd_t openi2pd_log_t:process2 {
+	nnp_transition nosuid_transition
+};
+allow openi2pd_t openi2pd_router_storage_t:process transition;
+allow openi2pd_t openi2pd_router_storage_t:process2 {
+	nnp_transition nosuid_transition
+};
+allow openi2pd_t openi2pd_data_storage_t:process transition;
+allow openi2pd_t openi2pd_data_storage_t:process2 {
+	nnp_transition nosuid_transition
+};
+allow openi2pd_t openi2pd_torrent_storage_t:process transition;
+allow openi2pd_t openi2pd_torrent_storage_t:process2 {
+	nnp_transition nosuid_transition
+};
+allow openi2pd_t openi2pd_network_t:process transition;
+allow openi2pd_t openi2pd_network_t:process2 {
+	nnp_transition nosuid_transition
+};
+allow openi2pd_t openi2pd_signer_t:process transition;
+allow openi2pd_t openi2pd_signer_t:process2 {
+	nnp_transition nosuid_transition
+};
+allow openi2pd_t openi2pd_reseed_verifier_t:process transition;
+allow openi2pd_t openi2pd_reseed_verifier_t:process2 {
+	nnp_transition nosuid_transition
+};
+
+allow openi2pd_supervisor_t openi2pd_exec_t:file mmap_exec_file_perms;
+allow openi2pd_supervisor_t openi2pd_log_t:process transition;
+allow openi2pd_supervisor_t openi2pd_log_t:process2 {
+	nnp_transition nosuid_transition
+};
+
+########################################
+# Shared worker IPC, descriptors, signalling and devices
+#
+
+allow openi2pd_t openi2pd_worker_domain:fd use;
+allow openi2pd_worker_domain openi2pd_t:fd use;
+
+allow openi2pd_t openi2pd_worker_domain:unix_stream_socket {
+	ioctl read write getattr lock append getopt setopt shutdown
+	send_msg recv_msg
+};
+allow openi2pd_worker_domain openi2pd_t:unix_stream_socket {
+	ioctl read write getattr lock append getopt setopt shutdown
+	send_msg recv_msg
+};
+
+allow openi2pd_t openi2pd_worker_domain:process {
+	sigchld sigkill signull signal sigstop
+};
+allow openi2pd_worker_domain openi2pd_t:process sigchld;
+
+dev_rw_null(openi2pd_worker_domain)
+
+########################################
+# Supervisor: only child lifecycle, log launch and its IPC
+#
+
+allow openi2pd_supervisor_t self:process {
+	fork getcap getsched setcap setexec setsched
+	sigchld sigkill signal signull sigstop
+};
+gen_require(`
+	type proc_t;
+')
+allow openi2pd_supervisor_t proc_t:dir search_dir_perms;
+allow openi2pd_supervisor_t proc_t:lnk_file read_lnk_file_perms;
+allow openi2pd_supervisor_t proc_t:file { getattr open read write };
+allow openi2pd_supervisor_t self:unix_stream_socket {
+	create ioctl read write getattr lock append getopt setopt shutdown
+	send_msg recv_msg
+};
+
+allow openi2pd_supervisor_t openi2pd_log_t:process {
+	sigchld sigkill signull signal sigstop
+};
+allow openi2pd_supervisor_t openi2pd_log_t:fd use;
+allow openi2pd_log_t openi2pd_supervisor_t:fd use;
+allow openi2pd_supervisor_t openi2pd_log_t:unix_stream_socket {
+	ioctl read write getattr lock append getopt setopt shutdown
+	send_msg recv_msg
+};
+allow openi2pd_log_t openi2pd_supervisor_t:unix_stream_socket {
+	ioctl read write getattr lock append getopt setopt shutdown
+	send_msg recv_msg
+};
+allow openi2pd_log_t openi2pd_supervisor_t:process sigchld;
+
+########################################
+# Log worker: configured log file or optional syslog, no network
+#
+
+allow openi2pd_log_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+logging_search_logs(openi2pd_log_t)
+allow openi2pd_log_t openi2pd_log_file_t:dir {
+	getattr search open read lock ioctl write add_name
+};
+allow openi2pd_log_t openi2pd_log_file_t:file {
+	getattr open create setattr read write append lock ioctl
+};
+miscfiles_read_localization(openi2pd_log_t);
+
+tunable_policy(`openi2pd_use_syslog', `
+	logging_send_syslog_msg(openi2pd_log_t)
+	allow openi2pd_log_t self:unix_dgram_socket create_socket_perms;
+	allow openi2pd_log_t self:unix_dgram_socket { send_msg sendto };
+')
+
+########################################
+# Router storage worker: delegated state files, no network
+#
+
+allow openi2pd_router_storage_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+files_search_var_lib(openi2pd_router_storage_t)
+manage_dirs_pattern(
+	openi2pd_router_storage_t, openi2pd_var_lib_t, openi2pd_var_lib_t
+)
+manage_files_pattern(
+	openi2pd_router_storage_t, openi2pd_var_lib_t, openi2pd_var_lib_t
+)
+manage_dirs_pattern(
+	openi2pd_router_storage_t, openi2pd_torrent_t, openi2pd_torrent_t
+)
+manage_files_pattern(
+	openi2pd_router_storage_t, openi2pd_torrent_t, openi2pd_torrent_t
+)
+kernel_search_proc(openi2pd_router_storage_t)
+kernel_read_proc_symlinks(openi2pd_router_storage_t)
+
+########################################
+# Data storage worker: delegated artifacts and keys, no network
+#
+
+allow openi2pd_data_storage_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+files_search_var_lib(openi2pd_data_storage_t)
+manage_dirs_pattern(
+	openi2pd_data_storage_t, openi2pd_var_lib_t, openi2pd_var_lib_t
+)
+manage_files_pattern(
+	openi2pd_data_storage_t, openi2pd_var_lib_t, openi2pd_var_lib_t
+)
+manage_dirs_pattern(
+	openi2pd_data_storage_t, openi2pd_torrent_t, openi2pd_torrent_t
+)
+manage_files_pattern(
+	openi2pd_data_storage_t, openi2pd_torrent_t, openi2pd_torrent_t
+)
+kernel_search_proc(openi2pd_data_storage_t)
+kernel_read_proc_symlinks(openi2pd_data_storage_t)
+
+########################################
+# Torrent storage worker: delegated payload and state roots, no network
+#
+
+allow openi2pd_torrent_storage_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+files_search_var_lib(openi2pd_torrent_storage_t)
+manage_dirs_pattern(
+	openi2pd_torrent_storage_t, openi2pd_var_lib_t, openi2pd_var_lib_t
+)
+manage_files_pattern(
+	openi2pd_torrent_storage_t, openi2pd_var_lib_t, openi2pd_var_lib_t
+)
+manage_dirs_pattern(
+	openi2pd_torrent_storage_t, openi2pd_torrent_t, openi2pd_torrent_t
+)
+manage_files_pattern(
+	openi2pd_torrent_storage_t, openi2pd_torrent_t, openi2pd_torrent_t
+)
+kernel_search_proc(openi2pd_torrent_storage_t)
+kernel_read_proc_symlinks(openi2pd_torrent_storage_t)
+
+########################################
+# Network worker: sockets only, no persistent file writes
+#
+
+allow openi2pd_network_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+allow openi2pd_network_t self:tcp_socket create_stream_socket_perms;
+allow openi2pd_network_t self:udp_socket create_socket_perms;
+allow openi2pd_network_t self:unix_stream_socket {
+	create ioctl read write getattr lock append getopt setopt shutdown
+	send_msg recv_msg
+};
+
+corenet_tcp_sendrecv_generic_if(openi2pd_network_t)
+corenet_udp_sendrecv_generic_if(openi2pd_network_t)
+corenet_tcp_sendrecv_generic_node(openi2pd_network_t)
+corenet_udp_sendrecv_generic_node(openi2pd_network_t)
+corenet_tcp_bind_generic_node(openi2pd_network_t)
+corenet_udp_bind_generic_node(openi2pd_network_t)
+corenet_tcp_connect_all_unreserved_ports(openi2pd_network_t)
+
+gen_require(`
+	attribute unreserved_port_type;
+')
+allow openi2pd_network_t unreserved_port_type:tcp_socket {
+	send_msg recv_msg
+};
+allow openi2pd_network_t unreserved_port_type:udp_socket {
+	send_msg recv_msg
+};
+
+allow openi2pd_network_t openi2pd_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_network_t openi2pd_port_t:udp_socket {
+	name_bind send_msg recv_msg
+};
+
+tunable_policy(`openi2pd_bind_unreserved_ports', `
+	corenet_tcp_bind_all_unreserved_ports(openi2pd_network_t)
+	corenet_udp_bind_all_unreserved_ports(openi2pd_network_t)
+')
+
+tunable_policy(`openi2pd_bind_privileged_ports', `
+	corenet_tcp_bind_all_reserved_ports(openi2pd_network_t)
+	corenet_udp_bind_all_reserved_ports(openi2pd_network_t)
+')
+
+########################################
+# Signer and reseed verifier: IPC and inherited material only
+#
+
+allow openi2pd_signer_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+miscfiles_read_generic_certs(openi2pd_signer_t)
+miscfiles_map_generic_certs(openi2pd_signer_t)
+allow openi2pd_signer_t openi2pd_var_lib_t:file
+	read_inherited_file_perms;
+
+allow openi2pd_reseed_verifier_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+miscfiles_read_generic_certs(openi2pd_reseed_verifier_t)
+miscfiles_map_generic_certs(openi2pd_reseed_verifier_t)
+
+########################################
+# TUI client: terminal, read-only config and local socket only
+#
+
+allow openi2pd_tui_t self:process {
+	getcap getsched setsched sigchld signal signull sigstop
+};
+allow openi2pd_tui_t self:unix_stream_socket {
+	create ioctl read write getattr lock append getopt setopt shutdown
+	send_msg recv_msg sendto recvfrom connect
+};
+userdom_use_user_terminals(openi2pd_tui_t)
+term_use_controlling_term(openi2pd_tui_t)
+miscfiles_read_localization(openi2pd_tui_t)
+openi2pd_read_conf(openi2pd_tui_t)
+openi2pd_connect_tui(openi2pd_tui_t)

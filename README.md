@@ -31,11 +31,15 @@ canonical palette in [assets/branding/colors.md](assets/branding/colors.md).
 
 The supported platforms are **Windows, Linux, OpenBSD and Android**. macOS,
 FreeBSD and Solaris are outside the CMake support matrix; use upstream i2pd
-there. The Android UI ships complete English, Spanish, Russian and Simplified
-Chinese (`zh-CN`) catalogs; the native TUI, proxy messages and daemon UI use
-`en`/`es`/`ru`/`zh-Hans` catalogs with English fallback, and `zh-TW`/`zh-Hant`
-fall back to English. See the [language policy](docs/i18n.md). Documentation
-remains in English. OpenSSL and
+there. Linux packaging documentation covers Debian/Ubuntu, the Fedora
+44/45/Rawhide RPM set, Fedora Atomic/bootc deployments, the SELinux policy
+and the Linux-only Homebrew/Linuxbrew tap; those additions are
+Implemented / static and await manual CI validation, with no Fedora package
+repository or Homebrew bottles published yet. The Android UI ships complete
+English, Spanish, Russian and Simplified Chinese (`zh-CN`) catalogs; the
+native TUI, proxy messages and daemon UI use `en`/`es`/`ru`/`zh-Hans` catalogs
+with English fallback, and `zh-TW`/`zh-Hant` fall back to English. See the
+[language policy](docs/i18n.md). Documentation remains in English. OpenSSL and
 LibreSSL are supported. The HTTP administrative console has been removed.
 
 The executable remains `i2pd`, and existing native configuration files,
@@ -79,6 +83,30 @@ an external i2pd checkout. Development requires OpenJDK 25+, Java 25
 source/target, Gradle 9.9.4, AGP 9.4.1, SDK 37 and NDK r30 LTS+. See
 [android/README.md](android/README.md)
 and [docs/android-java25.md](docs/android-java25.md).
+
+## Packaging
+
+Linux packaging guides live under [docs/packaging](docs/packaging/FEDORA.md);
+Fedora specs are under `contrib/rpm` and the SELinux policy is under
+`contrib/selinux`:
+
+- [Fedora RPM packages](docs/packaging/FEDORA.md) for Fedora 44, Fedora 45
+  and Rawhide, including the split `i2pd`, `i2pd-tui`, `i2pd-tools`,
+  `i2pd-selinux` and `i2pd-doc` subpackages.
+- [Fedora Atomic and bootc](docs/packaging/FEDORA-ATOMIC.md) for Silverblue,
+  Kinoite, Sway/Budgie Atomic, CoreOS, Universal Blue, Secureblue, `rpm-ostree`
+  and `bootc` deployments.
+- [SELinux policy](docs/packaging/SELINUX.md) for the `openi2pd` policy
+  domains, paths, ports and booleans.
+- [Homebrew on Linux](docs/packaging/HOMEBREW.md) for the Linux-only
+  `daviduhden/homebrew-openi2pd` tap and `brew services` usage on Linuxbrew;
+  macOS Apple Silicon/Intel remains unsupported by openi2pd.
+
+These packaging, SELinux and Homebrew additions are implemented statically
+and await manual CI validation. No Fedora package repository, published RPM
+assets or Homebrew bottles exist yet. The existing version remains 4.1.0;
+see the [4.1.0 readiness register](docs/release/4.1.0-readiness.md) for the
+validated release evidence.
 
 ## Run
 

@@ -17,8 +17,15 @@ runs only in manually dispatched GitHub Actions.
   fork, and no `vX.Y.Z` tag or release already exists for this version.
 - Confirm `libi2pd/version.h` is the single product version source and that
   derivative metadata matches: CMake, Android, Windows resources/installer,
-  man pages, `i2pdctl`, Debian, RPM, OpenBSD port, changelog/release notes
-  and security policy.
+  man pages, `i2pdctl`, Debian, RPM (including `contrib/rpm/source.sha256`),
+  OpenBSD port, changelog/release notes and security policy. Run
+  `perl tools/scripts/update-packaging-metadata.pl --check` and update the
+  canonical and tap Homebrew formula plus `source.sha256` from the verified
+  published source asset with `--write`/`--tap-formula` only after
+  publication; update the tap formula in
+  <https://github.com/daviduhden/homebrew-openi2pd>. Keep package/technical
+  names `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`;
+  never invent checksums or move historical records.
 - Confirm the I2P protocol version, network ID, IPC version, persisted
   formats, ABI/SOVERSION and dependency versions were not changed merely
   for the product bump.
@@ -58,7 +65,12 @@ failed jobs. The required lanes are:
 - `Validation` with `perl_style=true` (source-docs, skills-static, Perl
   quality, ASan+UBSan, UBSan, TSan and fuzz smoke).
 - `Packaging and service validation` (services, Debian packages,
-  lintian/autopkgtest, conffile/remove/purge, static musl and container).
+  lintian/autopkgtest, conffile/remove/purge, static musl and container),
+  `Fedora RPM and Atomic validation` (SRPM/RPM/rpmlint/Mock, SELinux
+  policy compile, Fedora Cloud systemd/SELinux/upgrade VM and bootc/
+  rpm-ostree VM), `Homebrew formula validation` (Linux source build,
+  audit, test, linkage and optional bottle artifacts) and `Packaging
+  metadata validation and update` (workspace check only).
 - `Release preparation` (reproducible source archive and recovery soak
   with `long_soak=true`).
 - `Security` on the intended range and `Instrumented OpenSSL TSan

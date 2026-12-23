@@ -3,143 +3,186 @@
 #
 # openi2pd: i2pd git.spec.
 #
-# RPM spec for a rolling i2pd-git snapshot built from the main branch
-# and versioned by the current Git hash.
+# Fedora RPM spec for a rolling i2pd-git snapshot built from the main
+# branch and versioned by the reviewed full Git hash. The subpackage
+# layout matches the stable i2pd spec.
 #
 
 # Pass the reviewed full main SHA to both spectool and rpmbuild.
 %{!?git_hash:%{error:Define git_hash with the full source commit}}
 
+%global _cmake_generator Ninja
+%global _vpath_srcdir build
+%global selinuxtype targeted
+%global modulename openi2pd
+
 Name:          i2pd-git
 Version:       4.1.0
 Release:       git%{git_hash}%{?dist}
-%global _cmake_generator Ninja
-
-Summary:       C++ daemon for accessing the I2P network
+Summary:       C++ daemon for accessing the I2P network (git snapshot)
 Conflicts:     i2pd
 
 License:       BSD-3-Clause
 URL:           https://github.com/daviduhden/openi2pd
 Source0:       https://github.com/daviduhden/openi2pd/archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz
 
-Provides: group(i2pd) = %{version}-%{release}
-Provides:  user(i2pd) = %{version}-%{release}
-
+BuildRequires: gcc-c++ >= 13
 BuildRequires: cmake >= 3.24
 BuildRequires: ninja-build
-
-BuildRequires: chrpath
-BuildRequires: gcc-c++
-BuildRequires: zlib-devel
-BuildRequires: boost-devel
-BuildRequires: openssl-devel
-BuildRequires: miniupnpc-devel
-BuildRequires: systemd-rpm-macros
-BuildRequires: ncurses-devel
-
-# Fedora packages Boost.JSON/URL separately. The default torrent client
-# requires both at build time (see build/CMakeLists.txt); the
-# requirement is unconditional so a newer Fedora release cannot silently
-# lose it.
+BuildRequires: zlib-devel >= 1.2.11
+BuildRequires: boost-devel >= 1.81
+# Fedora packages the compiled Boost.JSON/URL libraries separately.
 %if 0%{?fedora}
 BuildRequires: boost-json
 BuildRequires: boost-url
 %endif
+BuildRequires: openssl-devel >= 3.0.2
+BuildRequires: miniupnpc-devel >= 2.2.6
+BuildRequires: ncurses-devel
+BuildRequires: systemd-rpm-macros
+BuildRequires: perl-generators
+BuildRequires: perl-interpreter
+BuildRequires: git-core >= 2.28
+BuildRequires: checkpolicy
+BuildRequires: selinux-policy-devel
+BuildRequires: make
+BuildRequires: gawk
+BuildRequires: m4
+BuildRequires: bzip2
 
-Requires:      logrotate
-Requires:      systemd
-Requires:      perl
-Requires(pre): %{_sbindir}/useradd %{_sbindir}/groupadd
+Requires: systemd
+Requires: logrotate
+Recommends: ca-certificates
+Suggests: %{name}-tui
+# Pull the policy module only on hosts that already ship the SELinux
+# policy store; containers and non-SELinux systems stay policy-free.
+Requires: (%{name}-selinux if selinux-policy-%{selinuxtype})
 
 
 %description
-C++ implementation of I2P.
+C++ implementation of I2P built as a rolling snapshot from the main
+branch.
+
+This package contains the router daemon, default configuration and
+read-only certificates, the systemd unit with sysusers/tmpfiles policy,
+the logrotate fragment, the router manual page, README and changelog.
+
+
+%package tui
+Summary:       ncurses TUI for the openi2pd router
+Requires: %{name} = %{version}-%{release}
+
+%description tui
+Terminal user interface for monitoring and controlling the openi2pd
+router over its local IPC channel. This package contains the TUI binary,
+manual page, desktop entry and hicolor icons; it does not install a
+service or a second router.
+
+
+%package tools
+Summary:       Auxiliary tools and i2pdctl for openi2pd
+Requires: perl
+Recommends: openssl
+
+%description tools
+Native auxiliary tools for working with I2P keys, destinations,
+RouterInfo files, families and base64 data, plus the Perl i2pdctl
+I2PControl client. The tools do not depend on the router package; the
+Perl client can use IO::Socket::SSL or the openssl command for its
+HTTPS fallback.
+
+
+%package selinux
+Summary:       SELinux policy for openi2pd
+BuildArch:     noarch
+Requires: %{name} = %{version}-%{release}
+Requires: selinux-policy-%{selinuxtype}
+Requires(pre): policycoreutils
+Requires(post): policycoreutils
+Requires(posttrans): policycoreutils
+Requires(postun): policycoreutils
+%{?selinux_requires}
+
+%description selinux
+SELinux targeted policy module for the openi2pd router. The module is
+installed and reloaded by the distribution SELinux policy macros and is
+only required automatically when selinux-policy-%{selinuxtype} is
+present.
+
+
+%package doc
+Summary:       Documentation and branding for openi2pd
+BuildArch:     noarch
+
+%description doc
+Filtered project documentation and branding assets installed by CMake.
+This package does not depend on the router daemon.
 
 
 %prep
-%setup -q -n openi2pd-%{git_hash}
+%autosetup -n openi2pd-%{git_hash}
 
 
 %build
-cd build
 %cmake \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_INSTALL_PREFIX=%{_prefix} \
+  -DCMAKE_INSTALL_SYSCONFDIR=%{_sysconfdir} \
+  -DCMAKE_INSTALL_LOCALSTATEDIR=%{_localstatedir} \
+  -DCMAKE_INSTALL_DOCDIR=%{_docdir}/%{name} \
   -DWITH_LIBRARY=OFF \
+  -DWITH_STATIC=OFF \
   -DWITH_UPNP=ON \
-  -DWITH_HARDENING=ON \
+  -DWITH_TORRENTS=ON \
   -DI2PD_BUILD_TUI=ON \
   -DI2PD_BUILD_TOOLS=ON \
-  -DBUILD_SHARED_LIBS:BOOL=OFF \
-  .
-cmake --build %{_vpath_builddir} --parallel
+  -DI2PD_INSTALL_DOCS=ON \
+  -DI2PD_INSTALL_CONFIG=ON \
+  -DI2PD_SERVICE_MANAGER=systemd \
+  -DBUILD_TESTING=ON \
+  -DI2PD_REQUIRE_PERL=ON
+%cmake_build
+make -C contrib/selinux -f /usr/share/selinux/devel/Makefile \
+  NAME=%{selinuxtype} %{modulename}.pp
 
 
 %install
-pushd build/%{_vpath_builddir}
-chrpath -d i2pd
-%{__install} -D -m 755 i2pd %{buildroot}%{_bindir}/i2pd
-%{__install} -D -m 755 i2pd-tui %{buildroot}%{_bindir}/i2pd-tui
-%{__install} -D -m 755 tools/autoconf_i2pd %{buildroot}%{_bindir}/autoconf_i2pd
-%{__install} -D -m 755 tools/b33address %{buildroot}%{_bindir}/b33address
-%{__install} -D -m 755 tools/b33offlinekeys %{buildroot}%{_bindir}/b33offlinekeys
-%{__install} -D -m 755 tools/famtool %{buildroot}%{_bindir}/famtool
-%{__install} -D -m 755 tools/i2pbase64 %{buildroot}%{_bindir}/i2pbase64
-%{__install} -D -m 755 tools/keygen %{buildroot}%{_bindir}/keygen
-%{__install} -D -m 755 tools/keyinfo %{buildroot}%{_bindir}/keyinfo
-%{__install} -D -m 755 tools/offlinekeys %{buildroot}%{_bindir}/offlinekeys
-%{__install} -D -m 755 tools/regaddr %{buildroot}%{_bindir}/regaddr
-%{__install} -D -m 755 tools/regaddr_3ld %{buildroot}%{_bindir}/regaddr_3ld
-%{__install} -D -m 755 tools/regaddralias %{buildroot}%{_bindir}/regaddralias
-%{__install} -D -m 755 tools/routerinfo %{buildroot}%{_bindir}/routerinfo
-%{__install} -D -m 755 tools/vain %{buildroot}%{_bindir}/vain
-%{__install} -D -m 755 tools/verifyhost %{buildroot}%{_bindir}/verifyhost
-%{__install} -D -m 755 tools/x25519 %{buildroot}%{_bindir}/x25519
-%{__install} -D -m 755 %{_builddir}/openi2pd-%{git_hash}/tools/scripts/i2pdctl %{buildroot}%{_bindir}/i2pdctl
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/tools/LICENSE %{buildroot}%{_docdir}/i2pd/LICENSE.i2pd-tools
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/tools/README.md %{buildroot}%{_docdir}/i2pd/README.i2pd-tools
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/openi2pd.desktop %{buildroot}%{_datadir}/applications/openi2pd.desktop
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/assets/branding/symbol.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/artwork/openi2pd-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/openi2pd.png
-%{__install} -d -m 755 %{buildroot}%{_datadir}/i2pd
-%{__install} -d -m 700 %{buildroot}%{_sharedstatedir}/i2pd
-%{__install} -d -m 700 %{buildroot}%{_localstatedir}/log/i2pd
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/i2pd.conf %{buildroot}%{_sysconfdir}/i2pd/i2pd.conf
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/subscriptions.txt %{buildroot}%{_sysconfdir}/i2pd/subscriptions.txt
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/tunnels.conf %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/i2pd.logrotate %{buildroot}%{_sysconfdir}/logrotate.d/i2pd
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/i2pd.service %{buildroot}%{_unitdir}/i2pd.service
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pd.1 %{buildroot}%{_mandir}/man1/i2pd.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pd-tui.1 %{buildroot}%{_mandir}/man1/i2pd-tui.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pdctl.1 %{buildroot}%{_mandir}/man1/i2pdctl.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/openi2pd-tools.1 %{buildroot}%{_mandir}/man1/openi2pd-tools.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/autoconf_i2pd.1 %{buildroot}%{_mandir}/man1/autoconf_i2pd.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/b33address.1 %{buildroot}%{_mandir}/man1/b33address.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/b33offlinekeys.1 %{buildroot}%{_mandir}/man1/b33offlinekeys.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/famtool.1 %{buildroot}%{_mandir}/man1/famtool.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pbase64.1 %{buildroot}%{_mandir}/man1/i2pbase64.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/keygen.1 %{buildroot}%{_mandir}/man1/keygen.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/keyinfo.1 %{buildroot}%{_mandir}/man1/keyinfo.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/offlinekeys.1 %{buildroot}%{_mandir}/man1/offlinekeys.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/regaddr.1 %{buildroot}%{_mandir}/man1/regaddr.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/regaddr_3ld.1 %{buildroot}%{_mandir}/man1/regaddr_3ld.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/regaddralias.1 %{buildroot}%{_mandir}/man1/regaddralias.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/routerinfo.1 %{buildroot}%{_mandir}/man1/routerinfo.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/vain.1 %{buildroot}%{_mandir}/man1/vain.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/verifyhost.1 %{buildroot}%{_mandir}/man1/verifyhost.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/x25519.1 %{buildroot}%{_mandir}/man1/x25519.1
-%{__cp} -r %{_builddir}/openi2pd-%{git_hash}/contrib/certificates/ %{buildroot}%{_datadir}/i2pd/certificates
-%{__cp} -r %{_builddir}/openi2pd-%{git_hash}/contrib/tunnels.d/ %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf.d
-ln -s %{_datadir}/i2pd/certificates %{buildroot}%{_sharedstatedir}/i2pd/certificates
+%cmake_install
+
+# Keep licences in /usr/share/licenses instead of duplicating CMake's
+# docdir copies; the tools attribution moves to the tools subpackage.
+rm -f %{buildroot}%{_docdir}/%{name}/LICENSE \
+      %{buildroot}%{_docdir}/%{name}/NOTICE \
+      %{buildroot}%{_docdir}/%{name}/LICENSE.i2pd-tools
+install -d %{buildroot}%{_licensedir}/%{name}
+install -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
+install -m 0644 NOTICE %{buildroot}%{_licensedir}/%{name}/NOTICE
+install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}-tui/LICENSE
+install -D -m 0644 tools/LICENSE %{buildroot}%{_licensedir}/%{name}-tools/LICENSE
+install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}-selinux/LICENSE
+install -D -m 0644 docs/LICENSE %{buildroot}%{_licensedir}/%{name}-doc/LICENSE
+install -D -m 0644 docs/packaging/SELINUX.md %{buildroot}%{_docdir}/%{name}/SELINUX.md
+install -D -m 0644 tools/README.md %{buildroot}%{_docdir}/%{name}/README.i2pd-tools
+install -D -m 0644 contrib/i2pd.logrotate %{buildroot}%{_sysconfdir}/logrotate.d/i2pd
+
+# Fedora's Perl packaging expects the system interpreter path in scripts.
+sed -i '1s|^#!/usr/bin/env perl$|#!/usr/bin/perl|' \
+  %{buildroot}%{_bindir}/i2pdctl
+
+install -D -m 0644 contrib/selinux/%{modulename}.if \
+  %{buildroot}%{_datadir}/selinux/devel/include/distributed/%{modulename}.if
+bzip2 -9 contrib/selinux/%{modulename}.pp
+install -D -m 0644 contrib/selinux/%{modulename}.pp.bz2 \
+  %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 
 
-%pre
-getent group i2pd >/dev/null || %{_sbindir}/groupadd -r i2pd
-getent passwd i2pd >/dev/null || \
-  %{_sbindir}/useradd -r -g i2pd -s %{_sbindir}/nologin \
-                      -d %{_sharedstatedir}/i2pd -c 'I2P Service' i2pd
+%check
+%ctest --output-on-failure --timeout 300 -L unit
 
 
 %post
 %systemd_post i2pd.service
+%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
 
 
 %preun
@@ -150,10 +193,61 @@ getent passwd i2pd >/dev/null || \
 %systemd_postun_with_restart i2pd.service
 
 
+%pre selinux
+%selinux_relabel_pre -s %{selinuxtype}
+
+
+%post selinux
+%selinux_modules_install -s %{selinuxtype} %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+
+
+%posttrans selinux
+%selinux_relabel_post -s %{selinuxtype}
+
+
+%postun selinux
+if [ $1 -eq 0 ]; then
+    %selinux_modules_uninstall -s %{selinuxtype} %{modulename}
+fi
+
+
 %files
+%dir %{_licensedir}/%{name}
+%license %{_licensedir}/%{name}/LICENSE
+%license %{_licensedir}/%{name}/NOTICE
 %{_bindir}/i2pd
+%dir %{_sysconfdir}/i2pd
+%config(noreplace) %{_sysconfdir}/i2pd/i2pd.conf
+%config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf
+%config(noreplace) %{_sysconfdir}/i2pd/subscriptions.txt
+%dir %{_sysconfdir}/i2pd/tunnels.conf.d
+%config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf.d/*.conf
+%{_sysconfdir}/i2pd/tunnels.conf.d/README
+%config(noreplace) %{_sysconfdir}/logrotate.d/i2pd
+%{_unitdir}/i2pd.service
+%{_sysusersdir}/openi2pd.conf
+%{_tmpfilesdir}/openi2pd.conf
+%{_mandir}/man1/i2pd.1*
+%dir %{_datadir}/i2pd
+%dir %{_datadir}/i2pd/certificates
+%{_datadir}/i2pd/certificates/family
+%{_datadir}/i2pd/certificates/reseed
+%dir %{_docdir}/%{name}
+%{_docdir}/%{name}/README.md
+%{_docdir}/%{name}/changelog
+
+
+%files tui
 %{_bindir}/i2pd-tui
-%{_bindir}/i2pdctl
+%{_mandir}/man1/i2pd-tui.1*
+%{_datadir}/applications/openi2pd.desktop
+%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
+%{_datadir}/icons/hicolor/256x256/apps/openi2pd.png
+%dir %{_licensedir}/%{name}-tui
+%license %{_licensedir}/%{name}-tui/LICENSE
+
+
+%files tools
 %{_bindir}/autoconf_i2pd
 %{_bindir}/b33address
 %{_bindir}/b33offlinekeys
@@ -169,20 +263,7 @@ getent passwd i2pd >/dev/null || \
 %{_bindir}/vain
 %{_bindir}/verifyhost
 %{_bindir}/x25519
-%doc LICENSE NOTICE README.md ChangeLog docs assets/branding contrib/i2pd.conf contrib/subscriptions.txt contrib/tunnels.conf contrib/tunnels.d
-%{_docdir}/i2pd/LICENSE.i2pd-tools
-%{_docdir}/i2pd/README.i2pd-tools
-%config(noreplace) %{_sysconfdir}/i2pd/*.conf
-%config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf.d/*.conf
-%config %{_sysconfdir}/i2pd/subscriptions.txt
-%doc %{_sysconfdir}/i2pd/tunnels.conf.d/README
-%{_sysconfdir}/logrotate.d/i2pd
-%{_unitdir}/i2pd.service
-%{_mandir}/man1/i2pd.1*
-%{_mandir}/man1/i2pd-tui.1*
-%{_datadir}/applications/openi2pd.desktop
-%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
-%{_datadir}/icons/hicolor/256x256/apps/openi2pd.png
+%{_bindir}/i2pdctl
 %{_mandir}/man1/i2pdctl.1*
 %{_mandir}/man1/openi2pd-tools.1*
 %{_mandir}/man1/autoconf_i2pd.1*
@@ -200,14 +281,33 @@ getent passwd i2pd >/dev/null || \
 %{_mandir}/man1/vain.1*
 %{_mandir}/man1/verifyhost.1*
 %{_mandir}/man1/x25519.1*
-%dir %attr(0700,i2pd,i2pd) %{_sharedstatedir}/i2pd
-%dir %attr(0700,i2pd,i2pd) %{_localstatedir}/log/i2pd
-%{_datadir}/i2pd/certificates
-%{_sharedstatedir}/i2pd/certificates
+%{_docdir}/%{name}/README.i2pd-tools
+%dir %{_licensedir}/%{name}-tools
+%license %{_licensedir}/%{name}-tools/LICENSE
+
+
+%files selinux
+%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+%{_datadir}/selinux/devel/include/distributed/%{modulename}.if
+%ghost %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
+%{_docdir}/%{name}/SELINUX.md
+%dir %{_licensedir}/%{name}-selinux
+%license %{_licensedir}/%{name}-selinux/LICENSE
+
+
+%files doc
+%dir %{_docdir}/%{name}/assets
+%{_docdir}/%{name}/docs
+%{_docdir}/%{name}/assets/branding
+%dir %{_licensedir}/%{name}-doc
+%license %{_licensedir}/%{name}-doc/LICENSE
 
 
 %changelog
-* Tue Dec 22 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.1.0-1
+* Wed Dec 23 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.1.0-1
+- Modernize Fedora git RPM packaging for Fedora 44/45/Rawhide and Atomic:
+  matching TUI/tools/SELinux/doc subpackages, sysusers/tmpfiles policy,
+  no packaged /var directories and per-package documentation paths.
 - Hardening and stability release with IPC, build and Android improvements.
 - Upgrade-compatible with existing configuration, data and service paths.
 

@@ -81,6 +81,11 @@ nav:
       - I2P tunnels: user-guide/tunnels.md
       - Family: user-guide/family.md
       - FAQ: user-guide/FAQ.md
+  - Packaging:
+      - Fedora RPM: packaging/FEDORA.md
+      - Fedora Atomic and bootc: packaging/FEDORA-ATOMIC.md
+      - SELinux policy: packaging/SELINUX.md
+      - Homebrew on Linux: packaging/HOMEBREW.md
   - How-To / Tutorials:
       - Anonymous websites: tutorials/http.md
       - Anonymous IRC: tutorials/irc.md

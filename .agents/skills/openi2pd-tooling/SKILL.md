@@ -553,6 +553,15 @@ a false positive. This checker does not resolve C++ symbol tables.
 - `perl-install-layout` covers both component ownership cases: `Tools` owns
   the licence only when documentation is disabled; otherwise install
   `Documentation` into the same private prefix before asserting it.
+- `tools/scripts/update-packaging-metadata.pl` is the maintained core-Perl
+  packaging metadata synchronizer and `tools/tests/update-packaging-metadata.t`
+  its fixture suite. It checks by default and updates atomically only with
+  explicit `--write`, `--version` and a verified `--source-sha256`; it never
+  downloads assets, fabricates checksums, runs Git or rewrites historical
+  release records. Keep its inventory entries in `tools/CMakeLists.txt`,
+  `tools/tests/perl-portability.t`, `docs/development/perl-migration.md` and
+  the manual Perl-quality workflow synchronized; it is also used to update
+  the Linux-only Homebrew formula/tap copy on release publication.
 
 ## Tracking
 

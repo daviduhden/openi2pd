@@ -277,8 +277,9 @@ command line. Verify the resulting signer against the approved identity.
 Review runtime-licenses/PACKAGES in each architecture before distribution.
 
 For the rolling RPM spec supply the same full reviewed main SHA as the
-git_hash macro to both spectool and rpmbuild. The stable RPM and OpenBSD
-port require the future immutable version tag.
+git_hash macro to both spectool and rpmbuild. The stable RPM uses the
+published immutable `v4.1.0` source asset; the OpenBSD port template requires
+the matching immutable version tag when packaged.
 
 Open **openi2pd Manual** from the Start menu or open
 `openi2pd.chm` from an extracted ZIP on a local drive. Windows HTML Help
@@ -393,11 +394,29 @@ service/sandbox files and validation notes are in
   (`i2pd`) from the interactive client (`i2pd-tui`). Debian keeps
   `I2PD_SERVICE_MANAGER=none` and installs the systemd unit and SysV
   compatibility script through debhelper, avoiding duplicate service files.
-- RPM specs build with `cmake --build` instead of invoking `make` or `ninja`
-  directly. They declare the separate Boost.JSON/URL packages for Fedora
-  releases through 43. RHEL 9 needs a separate `gcc-toolset-13` environment
-  and `-DWITH_TORRENTS=OFF`; the current specs do not claim that toolchain
-  path is validated.
+- Fedora RPM packaging under [`contrib/rpm`](../contrib/rpm) targets Fedora 44,
+  Fedora 45 and Rawhide. The specs use `%autosetup` and the CMake/Ninja
+  `%cmake`/`%cmake_build`/`%cmake_install` flow, build with RelWithDebInfo and
+  debuginfo/debugsource, run unit-labeled `%check` tests, and split into
+  `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`. They
+  require Fedora's separate `boost-json` and `boost-url` packages under an
+  unconditional Fedora guard, not a fixed Fedora release cap. The package set
+  avoids package-owned `/var` payloads and symlinks, uses declarative
+  sysusers/tmpfiles and does not start the service at install time; the same
+  package is designed to work for Fedora Atomic/bootc after those declarative
+  fixes. See
+  [Fedora RPM packages](packaging/FEDORA.md) and
+  [Fedora Atomic and bootc](packaging/FEDORA-ATOMIC.md) for install context.
+  RHEL 9 needs a separate `gcc-toolset-13` environment and
+  `-DWITH_TORRENTS=OFF`; the current specs do not claim that toolchain path is
+  validated.
+- The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds v4.1.0
+  from the release source asset with CMake/Ninja, Homebrew Boost (including
+  JSON/URL), OpenSSL, MiniUPnPc, ncurses, zlib and Perl, and keeps
+  configuration/state under the Homebrew prefix rather than the Cellar. It is
+  not a macOS package; see [Homebrew on Linux](packaging/HOMEBREW.md). The tap
+  formula and manual bottle workflow are statically implemented and pending
+  manual CI.
 - The Windows helper builds with CMake/Ninja; the Windows XP path was removed.
 - Build/test/package CI workflows use Ninja explicitly and remain
   **manual-only** (`workflow_dispatch`, with `workflow_call` only in dedicated
@@ -418,8 +437,9 @@ dependency paths in `FindMiniUPnPc.cmake`, hard-coded MSYS2/Inno paths or
 MSVC-only compatibility paths, and verifies the canonical C++23/component
 options, the `i2pd_privsep` component, the required POSIX Make targets and
 dependency floors (OpenSSL 3.0.2, LibreSSL 4.0, MiniUPnPc 2.2.6/API 17), and
-the RPM specs' `cmake --build` path, Fedora Boost guard and absence of direct
-make/ninja macros. It also scans first-party C++ sources for unbounded
+the RPM specs' CMake/Ninja macro path, unconditional Fedora Boost guard and
+absence of direct make/ninja macros. It also scans first-party C++ sources
+for unbounded
 `sprintf`/`strcat`/`strcpy`/`strncpy`-family calls and requires the bounded
 `BOOST_ASIO_HAS_SNPRINTF=1` selection. It is registered as
 `build-system-static` and is part of the manual CI suite.

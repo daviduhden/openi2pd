@@ -89,12 +89,15 @@ without ML-KEM:
   `__cpp_lib_chrono` fallback are retained only for the OpenBSD base libc++
   gaps; modern libc++/libstdc++/MSVC use the standard facilities.
 
-The RPM specs declare the separate Boost.JSON/URL packages for Fedora
-releases through 43. RHEL 9 is not supported by its default GCC 11/Boost 1.75
-toolchain: it needs a separate `gcc-toolset-13` environment, and the torrent
-client must be disabled with `-DWITH_TORRENTS=OFF` because Boost.URL is not
-available. The specs do not claim RHEL support until that toolset path is
-validated.
+The RPM specs require Fedora's separately packaged `boost-json` and
+`boost-url` libraries through an unconditional Fedora guard
+(`%if 0%{?fedora}`). Fedora 44, Fedora 45, Rawhide and later Fedora releases
+therefore keep those BuildRequires instead of silently losing them at a fixed
+release boundary. The maintained Fedora recipe targets Fedora 44, 45 and
+Rawhide. RHEL 9 is not supported by its default GCC 11/Boost 1.75 toolchain:
+it needs a separate `gcc-toolset-13` environment, and the torrent client must
+be disabled with `-DWITH_TORRENTS=OFF` because Boost.URL is not available.
+The specs do not claim RHEL support until that toolset path is validated.
 
 String formatting uses `snprintf`/`vsnprintf`, `inet_ntop` and
 `if_indextoname`, which are guaranteed by the declared compiler and platform
@@ -112,6 +115,40 @@ normal toolchain/prefix search path; MiniUPnPc no longer injects distribution-
 specific `/usr`, `/usr/local`, `/opt/local` or source-relative paths. The
 compile-free `build-system-static` test rejects download rules and hard-coded
 installation paths in the maintained build files.
+
+## Packaging dependencies
+
+These lists describe the dependency declarations used by the maintained Linux
+packaging recipes; they are implemented statically and await manual CI
+validation. See [Fedora RPM packages](packaging/FEDORA.md) and
+[Homebrew on Linux](packaging/HOMEBREW.md) for installation details.
+
+- **Fedora RPM (`contrib/rpm`):** BuildRequires include `gcc-c++ >= 13`,
+  `cmake >= 3.24`, `ninja-build`, `zlib-devel >= 1.2.11`,
+  `boost-devel >= 1.81`, the separate Fedora `boost-json` and `boost-url`
+  packages under the unconditional Fedora guard, `openssl-devel >= 3.0.2`,
+  `miniupnpc-devel >= 2.2.6`, `ncurses-devel`, `systemd-rpm-macros`,
+  `perl-generators`, `perl-interpreter`, `git-core >= 2.28`, `checkpolicy`,
+  `selinux-policy-devel`, `make`, `gawk`, `m4` and `bzip2`. The runtime
+  package set declares `systemd` and `logrotate`; `i2pd-tools` requires
+  `perl` and recommends `openssl` for the `i2pdctl` TLS fallback;
+  `i2pd-selinux` requires `i2pd`, `selinux-policy-targeted` and
+  `policycoreutils` for its policy scriptlets. The main package recommends
+  `ca-certificates` and suggests `i2pd-tui`. The package split installs no
+  separate libraries/devel package (internal archives only) and declares the
+  account and directories through sysusers/tmpfiles rather than imperative
+  account tools. The `i2pd-selinux` subpackage supplies the optional SELinux
+  policy module; a rich dependency pulls it only when
+  `selinux-policy-targeted` is present, so containers and non-SELinux hosts
+  do not pull it.
+- **Linux Homebrew/Linuxbrew (`daviduhden/homebrew-openi2pd`):** The
+  Linux-only formula (`depends_on :linux`) uses `cmake`, `ninja`, `boost`
+  including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`, `zlib` and
+  the runtime `perl` needed by `i2pdctl`. It builds with CMake/Ninja from the
+  v4.1.0 release source asset and adds no Java, Python or GNU Make dependency.
+  No Homebrew bottles are published or validated yet; macOS Apple Silicon and
+  Intel remain unsupported by the upstream CMake entry point and should use
+  the Homebrew core upstream `i2pd` formula instead.
 
 ## OpenBSD notes
 

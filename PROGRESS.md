@@ -10403,3 +10403,66 @@ and release were not moved, and no version branch was created. Exact runs,
 digests, scope notes and retained limitations are in
 `docs/release/4.1.0-readiness.md`; README, index, security policies,
 install guide and release skill now mark 4.1.0 current stable.
+
+## Fedora, Atomic, SELinux and Homebrew packaging continuation (2026-12-23, static)
+
+The packaging continuation adds the maintained Fedora RPM specifications
+(`contrib/rpm/i2pd.spec`, `i2pd-git.spec`, `source.sha256`, `README.md` and
+the static RPM skeleton) with `%cmake`/Ninja, source checksum verification,
+sysusers/tmpfiles policy, systemd scriptlets, and the package split `i2pd`,
+`i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`. It preserves the
+technical identities `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`,
+`i2pd-doc`, `i2pd.service`, `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`,
+`/var/log/i2pd` and `/usr/share/i2pd`; no libs/devel, snark, `/var` payload
+or `/etc/openi2pd` paths were added. Fedora Atomic compatibility is
+declarative (no `/var` payload, sysusers/tmpfiles, no service start on
+install).
+
+The native SELinux policy module is `contrib/selinux/openi2pd.{te,if,fc}`
+with `openi2pd_t`, the eight worker domains, `openi2pd_tui_t`, per-service
+port types, the five booleans, and the distinct `openi2pd_log_file_t` log
+type. Worker role transitions are selected in `privsep/Worker.cpp` through
+`/proc/self/attr/exec` only from an `openi2pd_*` type, prepared before fork
+and failing closed when `ApplySELinuxExecContext` fails in a confined
+process. Network and storage/log/TUI domains keep separated capabilities;
+the core still retains legacy network and state-write authority gated by
+`openi2pd_core_state_writes`, so this is not global privilege separation.
+`docs/packaging/SELINUX.md` and `contrib/selinux/README.md` document
+enforcing verification, `semanage fcontext`/`restorecon`, `semanage port`,
+booleans, TUI socket permissions and AVC diagnosis.
+
+The Linux-only Homebrew formula lives at
+`contrib/homebrew/Formula/openi2pd.rb` with documentation in
+`docs/packaging/HOMEBREW.md`, and the public tap
+<https://github.com/daviduhden/homebrew-openi2pd> mirrors it in
+`Formula/openi2pd.rb` with its own README, update script and manual
+workflows. The formula uses release source assets and the pinned SHA-256,
+Homebrew prefixes outside the Cellar, declarative `post_install_steps`
+(non-recursive runtime directory permissions), `brew services` with the
+660-second stop budget, `conflicts_with "i2pd"`, `test do` and
+`deny_network_access!`; macOS is explicitly unsupported. No bottles are
+published by the preparation.
+
+Manual packaging workflows are `rpm-distribution.yml`,
+`homebrew-formula.yml` and `packaging-metadata.yml`, with helpers under
+`contrib/ci/`. They are manual-only, SHA-pinned, least-privilege and
+artifact-only. Pre-release RPM CI creates a deterministic `git archive` from
+the checked-out commit and a temporary matching `source.sha256` without
+changing the tracked published v4.1.0 checksum; the metadata workflow only
+checks or prepares a workspace patch. Related documentation lives in
+`docs/packaging/FEDORA.md`, `FEDORA-ATOMIC.md`, `SELINUX.md` and
+`HOMEBREW.md`; service hardening (`ProtectKernelLogs`, `MemoryDenyWriteExecute`,
+`RestrictAddressFamilies`) is aligned in `contrib/i2pd.service` and its
+contracts.
+
+All of this slice is **Implemented / static**, **Pending CI compilation** and
+**Pending CI tests**. No local compiler, package build, SELinux module
+compilation, Mock/VM/Homebrew run, workflow dispatch or new router release
+was performed. Manual workflows were not dispatched at the time of this
+entry; the Fedora container/SELinux/Mock, Fedora Cloud service/upgrade/AVC,
+bootc Atomic, Homebrew Linux source/audit/test and metadata lanes remain
+pending. Static compile-free checks run in the manual validation/packaging
+jobs (`check-selinux-policy.cmake`, `check-packaging.cmake`,
+`check-services.cmake`, `check-build-system.cmake`, workflow/shell/doc
+policy checks); their local execution is recorded in the task report, not as
+dynamic validation.

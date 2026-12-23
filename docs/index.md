@@ -49,12 +49,22 @@ Platforms
 
 Linux, OpenBSD, Windows and Android are supported. macOS, FreeBSD and Solaris
 are outside the CMake support matrix; use upstream i2pd there. The router
-binary is still named `i2pd` for compatibility.
+binary is still named `i2pd` for compatibility. Linux packaging documentation
+also covers the Fedora 44/45/Rawhide RPM set, Fedora Atomic/bootc
+installations, the SELinux policy and the Linux-only Homebrew/Linuxbrew tap;
+these packaging additions are implemented statically and await manual CI
+validation, and no Fedora package repository, published RPM assets or
+Homebrew bottles exist yet.
 
 Fork guides
 -----------
 
 * [Install openi2pd](user-guide/install.md) and [run it](user-guide/run.md)
+* Packaging: [Fedora RPM](packaging/FEDORA.md),
+  [Fedora Atomic and bootc](packaging/FEDORA-ATOMIC.md),
+  [SELinux policy](packaging/SELINUX.md) and
+  [Homebrew on Linux](packaging/HOMEBREW.md) (Implemented / static; pending
+  manual CI)
 * [Release notes](../RELEASE.md), [changelog](../CHANGELOG.md),
   [4.1.0 readiness](release/4.1.0-readiness.md) and
   [4.0.0 readiness](release/4.0.0-readiness.md)

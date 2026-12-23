@@ -44,6 +44,7 @@ jobs:
         run: |
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-services.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-build-system.cmake
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake
           sh -n contrib/sysvinit/i2pd
           sh -n contrib/openrc/i2pd.openrc
@@ -62,6 +63,9 @@ jobs:
         run: |
           shellcheck \
             build/windows-runtime.sh \
+            contrib/ci/fedora-rpm-build.sh \
+            contrib/ci/fedora-vm-test.sh \
+            contrib/ci/fedora-atomic-vm-test.sh \
             contrib/docker/entrypoint.sh \
             contrib/static/package.sh \
             contrib/upstream/sync.sh \
