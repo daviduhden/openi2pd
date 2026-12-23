@@ -24,6 +24,7 @@
 #include <array>
 #include <deque>
 #include <list>
+#include <tuple>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -526,7 +527,7 @@ namespace garlic
 		std::list<PendingReplyTagsets> m_PendingReplyTagsets;
 		std::atomic_bool m_SendTagsetExhausted { false };
 		std::unique_ptr<i2p::data::IdentHash> m_Destination; // must be set for NS if outgoing and NSR if incoming
-		std::list<std::pair<uint16_t, int>> m_AckRequests; // incoming (tagsetid, index)
+		std::list<std::tuple<uint16_t, int, uint64_t>> m_AckRequests; // incoming (tagsetid, index, timestamp in milliseconds since epoch)
 		// Java caps how often a forward/reverse key is re-announced while the
 		// peer has not acknowledged it (MAX_SEND_REVERSE_KEY). That cap could
 		// not be verified against the pinned reference in this environment,

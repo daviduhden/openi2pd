@@ -2244,7 +2244,7 @@ namespace client
 				}
 				ls2 = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (ls2, *signing, GetAuthType (), m_AuthKeys);
 			}
-			if (!ls2->GetBuffer ())
+			if (!ls2->GetBuffer () || !ls2->GetBufferLen ())
 			{
 				LogPrint (eLogError, "Destinations: Couldn't serialize local LeaseSet2");
 				return;

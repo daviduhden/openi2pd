@@ -780,7 +780,7 @@ namespace garlic
 						LogPrint (eLogWarning, "Garlic: Ack request index is not encodable");
 					}
 					else if (m_AckRequests.size () < ECIESX25519_MAX_PENDING_ACKS)
-						m_AckRequests.push_back ({ static_cast<uint16_t> (tagsetID), index });
+						m_AckRequests.emplace_back (static_cast<uint16_t> (tagsetID), index, i2p::util::GetMillisecondsSinceEpoch ());
 					else
 						LogPrint (eLogWarning, "Garlic: Too many pending ack requests, dropping one");
 				}
@@ -2111,9 +2111,10 @@ namespace garlic
 				auto it = m_AckRequests.begin ();
 				for (size_t i = 0; i < numAcks; i++)
 				{
-					htobe16buf (payload + offset, it->first);
+					const auto & request = *it;
+					htobe16buf (payload + offset, static_cast<uint16_t> (std::get<0> (request)));
 					offset += 2;
-					htobe16buf (payload + offset, static_cast<uint16_t> (it->second));
+					htobe16buf (payload + offset, static_cast<uint16_t> (std::get<1> (request)));
 					offset += 2;
 					++it;
 				}
@@ -2306,6 +2307,12 @@ namespace garlic
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 		CleanupUnconfirmedLeaseSet (ts);
 		ExpirePendingReplyTagsets (ts);
+		// Drop pending ACK requests that outlived the request interval; a stale
+		// request must not keep the session active or grow the pending list
+		// indefinitely while a peer never sends its ACK block.
+		if (!m_AckRequests.empty ())
+			std::erase_if (m_AckRequests, [ts, ackRequestInterval = m_AckRequestInterval] (const auto & request)
+				{ return ts * 1000ULL > std::get<2> (request) + ackRequestInterval; });
 		if (!m_Destination && ts > m_LastActivityTimestamp + ECIESX25519_SESSION_CREATE_TIMEOUT)
 			return true; // m_LastActivityTimestamp is NS receive time
 		if (m_State != eSessionStateEstablished && m_SessionCreatedTimestamp
