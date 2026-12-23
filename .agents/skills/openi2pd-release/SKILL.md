@@ -126,6 +126,10 @@ test, dispatch workflows, or modify tracked files.
 - Keep historical diagnostics and old release entries intact. Update the
   current readiness, changelog, compatibility and security statements only
   with evidence tied to the candidate SHA.
+- Keep `RELEASE.md` and the GitHub release body unwrapped: one paragraph or
+  list item per source line, with blank lines between blocks and code
+  fences/tables preserved, so GitHub does not insert hard line breaks into
+  rendered prose. Update the published release body from the same file.
 
 ## Known issues and decisions
 
