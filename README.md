@@ -12,13 +12,11 @@ Documents project documentation.
 
 ![openi2pd logo](assets/branding/logo-horizontal.svg)
 
-**openi2pd 4.0.0 is the current stable release**, the first stable release
-under this name. **openi2pd 4.1.0 is the next hardening and stability
-candidate in preparation**; the repository product version is 4.1.0, but no
-4.1.0 tag, release or assets exist until candidate validation and publication
-complete. Read the [4.1.0 release notes](RELEASE.md), [change
+**openi2pd 4.1.0 is the current stable release**, a hardening and stability
+release on the 4.0.0 baseline; openi2pd 4.0.0 was the first stable release
+under this name. Read the [release notes](RELEASE.md), [change
 summary](CHANGELOG.md), [4.1.0 readiness
-register](docs/release/4.1.0-readiness.md) and [4.0.0 readiness
+register](docs/release/4.1.0-readiness.md) and historical [4.0.0 readiness
 record](docs/release/4.0.0-readiness.md) before deploying a build.
 Development stays on `main`; stable versions use immutable `vX.Y.Z` tags on
 validated main commits, with no version branches.
@@ -122,11 +120,9 @@ CI is manual-only. The workflows cover Linux (GCC and Clang), Windows
 LibreSSL), Android, packaging/distribution, release preparation, security and
 optional sanitizer/fuzz jobs. The Android job runs Java 25 unit tests, Lint,
 the native arm64/x86_64 JNI links and an APK build; API 29 emulator UI and
-signing jobs are explicit manual options. Candidate validation status is
-tracked in the [4.1.0 readiness register](docs/release/4.1.0-readiness.md)
-(currently Pending — not dispatched), alongside the historical
-[4.0.0 readiness register](docs/release/4.0.0-readiness.md), the
-[December CI ledger](docs/ci/parity-december.md) and the GitHub Actions run
-history; no current-tree dynamic validation is claimed until the matching
-runs pass. Start a run through **Actions > Run workflow**
-(`workflow_dispatch`).
+signing jobs are explicit manual options. The published 4.1.0 validation
+matrix is recorded in the [4.1.0 readiness register](docs/release/4.1.0-readiness.md),
+alongside the historical [4.0.0 readiness register](docs/release/4.0.0-readiness.md),
+the [December CI ledger](docs/ci/parity-december.md) and the GitHub Actions
+run history. New changes require fresh manual validation; start a run through
+**Actions > Run workflow** (`workflow_dispatch`).

@@ -14,9 +14,8 @@ applications. It preserves the I2P wire protocol (0.9.70), network ID 2,
 IPC protocol version 6, configuration keys, data paths, service names and
 existing persisted and wire formats from 4.0.0. Production builds continue to
 ship as `i2pd` and `i2pd-tui`. The [4.1.0 readiness register](docs/release/4.1.0-readiness.md)
-tracks the validation matrix, exact tagged commit, manual CI runs, artifacts
-and checksums for this release; those entries remain Pending until the tagged
-candidate passes validation and publication. The historical
+records the validation matrix, exact tagged commit, manual CI runs, verified
+artifacts and checksums for this release. The historical
 [4.0.0 readiness register](docs/release/4.0.0-readiness.md) remains the record
 for the 4.0.0 release.
 
@@ -40,8 +39,8 @@ for the 4.0.0 release.
 
 This is a hardening and stability release. It introduces no new I2P protocol
 features, configuration keys, administration surfaces, default services or
-persisted formats. The expected release checksum set adds `SHA512SUMS` beside
-`SHA256SUMS`; release assembly generates both aggregate manifests from the
+persisted formats. The release checksum set adds `SHA512SUMS` beside
+`SHA256SUMS`; release assembly generated both aggregate manifests from the
 exact validated downloaded artifacts, while build workflows emit only
 per-bundle `SHA256SUMS` records. That changes release verification metadata
 only, not the router.
@@ -109,11 +108,11 @@ only, not the router.
   `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Historical 2.13.0 and 2.14.0
   audits and fixture provenance remain recorded in
   [docs/INTEROPERABILITY.md](docs/INTEROPERABILITY.md).
-- Post-4.0.0 protocol changes are Implemented / static and Pending CI tests.
-  Manual differential checks cover scoped cases only; this release does not
-  claim full live Java-to-native transport or application interoperability.
-  Hybrid handshake differential evidence does not replace live peer sessions
-  or application framing tests.
+- Post-4.0.0 protocol changes are validated by the manual CI matrix recorded
+  in the readiness register. Manual differential checks cover scoped cases
+  only; this release does not claim full live Java-to-native transport or
+  application interoperability. Hybrid handshake differential evidence does
+  not replace live peer sessions or application framing tests.
 - Retained parity gaps include non-floodfill DatabaseLookup/go-away replies,
   LeaseSet receipt/client-subDB separation, reverse blind-data cache and
   client MetaLeaseSet resolution, secret-blinded b33/I2CP support, RSA
@@ -284,10 +283,10 @@ and [configuration](docs/user-guide/configuration.md).
 
 ## Downloads
 
-At publication, release assets are attached to the GitHub Releases page and
-listed with their verified digests and provenance in the
-[4.1.0 readiness register](docs/release/4.1.0-readiness.md). The planned
-release includes:
+Release assets are attached to the GitHub Releases page and listed with
+their verified digests and provenance in the
+[4.1.0 readiness register](docs/release/4.1.0-readiness.md). The release
+includes:
 
 - `openi2pd-4.1.0-source.tar.gz`, `openi2pd-4.1.0-source.BUILDINFO`
 - `openi2pd-4.1.0-linux-x86_64-components.tar.gz`,
@@ -311,11 +310,11 @@ release includes:
 
 ## Checksums
 
-No individual checksums are embedded in these release notes. At publication,
-release assembly generates the aggregate `SHA256SUMS` and `SHA512SUMS`
-manifests from the exact validated downloaded artifacts; build workflows
-emit per-bundle `SHA256SUMS` records only. Download the published release
-files into a clean directory and verify both manifests from there:
+No individual checksums are embedded in these release notes. Release
+assembly generated the aggregate `SHA256SUMS` and `SHA512SUMS` manifests from
+the exact validated downloaded artifacts; build workflows emit per-bundle
+`SHA256SUMS` records only. Download the release files into a clean directory
+and verify both manifests from there:
 
 ```sh
 sha256sum -c SHA256SUMS

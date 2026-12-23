@@ -13,12 +13,10 @@ Documents project documentation.
 ![openi2pd logo](img/logo.png)
 
 openi2pd is an independent fork of the i2pd C++ router implementation.
-The current stable release is openi2pd 4.0.0. The next release, openi2pd
-4.1.0, is a hardening and stability candidate in preparation; no 4.1.0 tag,
-release or assets exist until candidate validation and publication complete.
-See the [release notes](../RELEASE.md), [changelog](../CHANGELOG.md),
-[4.1.0 readiness register](release/4.1.0-readiness.md) and historical
-[4.0.0 readiness register](release/4.0.0-readiness.md).
+The current stable release is openi2pd 4.1.0, a hardening and stability
+release on the 4.0.0 baseline. See the [release notes](../RELEASE.md),
+[changelog](../CHANGELOG.md), [4.1.0 readiness register](release/4.1.0-readiness.md)
+and historical [4.0.0 readiness register](release/4.0.0-readiness.md).
 
 The name `openi2pd` and its geometric node/tunnel mark are the project's
 product and visual identity. See the [visual identity overview](branding/README.md),

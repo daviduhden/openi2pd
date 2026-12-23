@@ -9,9 +9,10 @@ Configures project configuration and integration.
 # for this file format description,
 # see https://github.com/olivierlacan/keep-a-changelog
 
-## [4.1.0] - 2026-12-22
-Hardening and stability release candidate on the 4.0.0 baseline; no wire or
-persisted format changes. Pending candidate validation and publication; see
+## [4.1.0] - 2026-12-23
+Hardening and stability release on the 4.0.0 baseline; no wire or persisted
+format changes. Validated by the complete manual CI matrix and published from
+tag v4.1.0 on commit ebc9f39c1506e5052de67c0719190cdfd6dcc0fa; see
 CHANGELOG.md and RELEASE.md, and the 4.1.0 readiness register at
 docs/release/4.1.0-readiness.md.
 

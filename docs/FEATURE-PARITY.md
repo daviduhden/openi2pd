@@ -13,14 +13,15 @@ Documents project documentation.
 ## 4.1.0 stabilization
 
 No parity status advances on a version bump. openi2pd 4.1.0 is a hardening
-and stability release on the 4.0.0 baseline; post-4.0.0 changes are
-Implemented / static and Pending CI compilation and Pending CI tests. Retain
-all open parity rows, gaps and acceptance criteria from the 4.0.0 baseline;
-static hardening does not close a feature gap or establish live Java
-interoperability. The pinned comparison target remains Java 2.14.1 at
+and stability release on the 4.0.0 baseline, validated by CI on
+`ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`; the manual matrix passed all
+native suites, scoped Java interoperability lanes and platform builds.
+Retain all open parity rows, gaps and acceptance criteria from the 4.0.0
+baseline; static hardening does not close a feature gap or establish live
+Java interoperability. The pinned comparison target remains Java 2.14.1 at
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, with historical 2.13.0/2.14.0
 provenance retained. The [4.1.0 readiness register](release/4.1.0-readiness.md)
-tracks candidate validation; the historical
+records the published validation and retained limits; the historical
 [4.0.0 readiness register](release/4.0.0-readiness.md) remains the record
 for the previous release.
 

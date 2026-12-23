@@ -52,7 +52,7 @@ remain forbidden; use manually dispatched GitHub Actions only.
 - [`../../../RELEASE.md`](../../../RELEASE.md) — release notes and the
   maintainer publication checklist.
 - [`../../../docs/release/4.1.0-readiness.md`](../../../docs/release/4.1.0-readiness.md)
-  — current release candidate evidence register and coverage limits.
+  — published 4.1.0 evidence register, artifacts and coverage limits.
 - [`../../../docs/release/4.0.0-readiness.md`](../../../docs/release/4.0.0-readiness.md)
   — historical published evidence register, blockers and diagnostics.
 - [`../../../docs/ci.md`](../../../docs/ci.md) — manual workflow matrix,
@@ -129,24 +129,32 @@ test, dispatch workflows, or modify tracked files.
 
 ## Known issues and decisions
 
-- openi2pd 4.0.0 is published at
+- openi2pd 4.1.0 is published at
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0> with 24
+  assets; immutable signed annotated tag `v4.1.0` (tag object
+  `a477466f95ee11db67db3d26ebfbd8bfc53562a1`) points to validated `main`
+  commit `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` (published
+  2026-12-23). The complete manual matrix passed on that commit: Linux
+  `51190970289`, OpenSSL 3.x `51190974980`, OpenSSL 4.x `51190980762`,
+  OpenBSD `51190985222`, Windows `51190990029`, Android `51190994599`
+  (including protected production signer), Validation `51190964832`,
+  Packaging `51190999793`, Release preparation `51191005202`, Security
+  `51191011450`, Instrumented OpenSSL TSan `51191016554` and Agent
+  Knowledge `51191021513`. `libi2pd/version.h` defines 4.1.0; I2P 0.9.70,
+  network ID 2, IPC version 6 and persisted/wire formats are unchanged.
+  Android keeps `dev.uhden.i2pd` and namespace `dev.uhden.i2pd.router`
+  with versionName 4.1.0, arm64-v8a signed versionCode 4010003, x86_64
+  4010004 and universal 4010005 (verified but not published), and
+  certificate `7d601c2b...`. The signed APK SHA-256 is
+  `54bbc76b3bd6640d6b32eb6485052f8a2eb33c4938cef2b47a22a7566393bfce`.
+- openi2pd 4.0.0 is historical at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0> with 23
   assets; immutable signed tag `v4.0.0` points to
   `993377e84384c33cde1e343edfdc34dce2fcc51b`. Post-tag workflow-only
   fixes on `main` corrected the Android signer without moving that tag.
-  Future corrections require a new immutable version tag. 4.0.0 remains the
-  current stable and security-supported release in README, `docs/index.md`,
-  both security policies and install guidance until 4.1.0 is validated,
-  tagged and published; change those together in the post-publication commit.
-- openi2pd 4.1.0 is the current release candidate on `main` (static until
-  the full manual matrix passes on its exact commit). `libi2pd/version.h`
-  defines 4.1.0; keep I2P 0.9.70, network ID 2, IPC version 6 and
-  persisted/wire formats unchanged. Android keeps `dev.uhden.i2pd` and
-  namespace `dev.uhden.i2pd.router` with versionName 4.1.0 and base
-  versionCode 4010000 plus per-ABI offsets (arm64-v8a signed 4010003,
-  x86_64 4010004, universal 4010005), all above the 4.0.0 codes while
-  retaining certificate `7d601c2b...`. Update this bullet with the tag,
-  commit, run IDs, asset count and release URL only after publication.
+  Future corrections require a new immutable version tag. README,
+  `docs/index.md`, both security policies and install guidance now name
+  4.1.0 as current stable and 4.0.0 as historical/no longer updated.
 - The manual `Release preparation` workflow reproduces the source archive
   and runs a bounded recovery soak; it does not publish or create a tag.
 - Android production signing is opt-in through the protected

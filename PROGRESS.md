@@ -10363,3 +10363,43 @@ test) with focused regressions. Details are in
 Implemented / static, Pending CI compilation and Pending CI tests until a
 fresh full matrix passes on the committed candidate SHA. No local build,
 test, sanitizer, package or workflow was run.
+
+## 2026-12-23 openi2pd 4.1.0 validation and publication
+
+The complete manual matrix passed on `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`:
+Agent Knowledge Validation `51191021513`, Linux `51190970289` (floor,
+reduced, components/consumer and both Java interop lanes), Linux OpenSSL 3.x
+`51190974980`, Linux OpenSSL 4.x `51190980762`, OpenBSD `51190985222`,
+Windows `51190990029`, Android `51190994599` (arm64/x86_64 build/tests,
+Lint, JNI/Javadoc, API 29 UI and approved protected production signing),
+Validation `51190964832` (docs, skills, Perl quality, ASan+UBSan, UBSan,
+TSan and fuzz smoke), Packaging `51190999793` (services, Debian, static
+musl and container), Release preparation `51191005202` (reproducible source
+and 1,800-second recovery soak), Security `51191011450` (dependency review
+and SPDX SBOM), Instrumented OpenSSL TSan `51191016554`, and CodeQL default
+setup `51190957119`. The first candidate `601cbcb31` exposed the wrong Asio
+timer-expiry sentinel in the PeerTest regression and GNU `\b` in the Android
+denylist checker on OpenBSD; both were corrected in `ebc9f39c1`, and the
+entire matrix was rerun on the final commit. TSan/ASan/UBSan on the
+corrected code found no remaining race or sanitizer report.
+
+Annotated signed tag `v4.1.0` (tag object
+`a477466f95ee11db67db3d26ebfbd8bfc53562a1`) tags that exact commit. The
+latest stable GitHub Release was published on 2026-12-23 at
+<https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0> with 24 assets:
+source, Linux components, Debian and static musl packages, OpenBSD amd64,
+Windows x86_64, signed Android arm64-v8a APK and metadata, SPDX SBOM,
+licenses, aggregate `SHA256SUMS` and `SHA512SUMS`. Every asset was
+downloaded from the successful runs, verified against bundle checksums and
+BUILDINFO/provenance, and re-downloaded from the published release; the
+source archive commit ID matches the tag commit, both aggregate manifests
+verify, and all 24 remote digests match local files. The Android APK keeps
+the existing production certificate (SHA-256
+`7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`),
+package `dev.uhden.i2pd`, versionName `4.1.0`, versionCode `4010003`, ABI
+`arm64-v8a`, and v2/v3 signature verification; the universal `4010005` APK
+was build-verified but not published. The historical `v4.0.0` tag, commit
+and release were not moved, and no version branch was created. Exact runs,
+digests, scope notes and retained limitations are in
+`docs/release/4.1.0-readiness.md`; README, index, security policies,
+install guide and release skill now mark 4.1.0 current stable.

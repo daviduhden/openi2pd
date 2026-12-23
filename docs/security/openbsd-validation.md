@@ -10,12 +10,13 @@ Documents project documentation.
 
 # OpenBSD dynamic validation checklist
 
-**Status: static review only.** None of the commands below were executed while
-preparing this checklist, and no OpenBSD runtime claim in the other security
-documents should be read as validated because this file exists. The 4.1.0
-candidate changes remain Implemented / static with OpenBSD compilation, CTest
-and runtime validation pending the manual default-branch workflow; earlier
-published runs are historical evidence, not candidate validation. Record the
+**Status: checklist with validated 4.1.0 CI evidence.** The manual OpenBSD
+8.0 workflow passed on the published 4.1.0 release commit
+`ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` (run `51190985222`): Clang and
+LibreSSL build, full CTest, unprivileged credential checks, privileged drop
+check, POSIX Make front end and staged install/port checks succeeded. The
+commands below remain a reusable operator checklist, not a claim that every
+optional runtime scenario or hardware environment was executed; record the
 OpenBSD release, package revision, probe output and logs with every run.
 
 The checklist targets the packaged service (`net/i2pd`) using
@@ -351,7 +352,7 @@ done
   `unveil` calls with `kdump`); note that the daemon forks.
 - Every negative test with its expected and actual result.
 
-## 9. Historical build/CI notes and current candidate status
+## 9. Historical build/CI notes and published 4.1.0 status
 
 The published `main@800c8627` OpenBSD workflow run `39160543186` is historical
 evidence, not candidate validation. It stopped in `privsep/Worker.cpp` because
@@ -360,8 +361,10 @@ added the OpenBSD `<stdlib.h>` declaration and renamed the private payload
 codec methods to `WriteU8`/`WriteU16`/`WriteU32`/`WriteU64BE`/`WriteString`
 and `ReadU8`/... to avoid OpenBSD/LibreSSL macro/type collisions; the wire
 format was unchanged. The manual OpenBSD workflow builds the complete target
-graph and runs the full CTest suite. No OpenBSD compile or runtime result is
-claimed for the current 4.1.0 candidate.
+graph and runs the full CTest suite. The 4.1.0 release was compiled and
+tested on OpenBSD 8.0 in run `51190985222` (commit
+`ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`); earlier pre-release runs remain
+historical evidence.
 
 That earlier continuation also introduced `privsep/OpenBSDSandbox.{h,cpp}`,
 `privsep/OpenBSDImsg.{h,cpp}`, `tests/test-privsep-openbsd-policy.cpp` and
@@ -370,9 +373,9 @@ OpenBSD. OpenBSD 7.7–7.9 expose `imsg_get()`, while 8.0 replaced it with
 `imsgbuf_get()`; the configure probe sets `I2PD_HAVE_IMSGBUF_GET` and the
 adapter selects the available name. Those files have not been compiled
 locally under the static-only policy; the manual OpenBSD job is the required
-first dynamic check for them and for the current candidate edits. If the
-selected libutil ABI differs from the adapter assumptions, correct it from the
-CI error rather than weakening the version/type checks.
+dynamic check for them and for later edits. If the selected libutil ABI
+differs from the adapter assumptions, correct it from the CI error rather
+than weakening the version/type checks.
 
 ## 10. Not covered by this checklist
 

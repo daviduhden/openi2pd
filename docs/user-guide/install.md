@@ -16,40 +16,25 @@ configuration file and data paths retain the `i2pd` name for compatibility;
 distribution packages named `i2pd` may still point at the upstream PurpleI2P
 project and are not automatically an update path for this fork.
 
-## Installing the stable release (4.0.0)
+## Installing the stable release (4.1.0)
 
-The current stable release is openi2pd 4.0.0. Read the
-[historical 4.0.0 readiness register](../release/4.0.0-readiness.md) and
-[changelog](../../CHANGELOG.md) first. Select the correct platform and
+The current stable release is openi2pd 4.1.0, a hardening and stability
+release on the 4.0.0 baseline. Read the
+[4.1.0 readiness register](../release/4.1.0-readiness.md),
+[release notes](../../RELEASE.md) and [changelog](../../CHANGELOG.md) first.
+The historical [4.0.0 readiness register](../release/4.0.0-readiness.md)
+records the previous stable release. Select the correct platform and
 architecture from the
-[release assets](https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0),
+[release assets](https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0),
 verify the published signature against the expected identity when a signature
-is provided and run `sha256sum -c SHA256SUMS` in the extracted bundle
-directory. Compare each bundle's BUILDINFO with the validated main commit.
+is provided and run `sha256sum -c SHA256SUMS` and
+`sha512sum -c SHA512SUMS` in the extracted bundle directory. Compare each
+bundle's BUILDINFO with the tagged commit.
 Never install an unsigned Android build over an existing app or replace the
 production signing certificate.
 
-## 4.1.0 candidate in preparation
-
-The repository product version is 4.1.0, a hardening and stability candidate
-on the 4.0.0 baseline. Candidate validation is tracked in the
-[4.1.0 readiness register](../release/4.1.0-readiness.md); no `v4.1.0` tag,
-release or artifact exists until the exact candidate passes manual validation
-and is published. The [4.1.0 release notes](../../RELEASE.md) and
-[change summary](../../CHANGELOG.md) describe the planned release.
-
-When the release is published, select the matching platform and architecture
-from the [openi2pd releases page](https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0),
-compare each bundle's BUILDINFO with the tagged commit, and verify the
-aggregate checksum manifests generated during release assembly from the exact
-validated downloaded artifacts: `sha256sum -c SHA256SUMS` and
-`sha512sum -c SHA512SUMS`. Build workflows emit per-bundle `SHA256SUMS`
-records only; the aggregate manifests accompany the assembled release assets.
-Never install an unsigned Android build over an existing app or replace the
-production signing certificate.
-
-The planned 4.1.0 upgrade from 4.0.0 preserves the existing configuration,
-router and destination keys, netDb data, tunnel definitions and I2PSnark
+Upgrading from 4.0.0 preserves the existing configuration, router and
+destination keys, netDb data, tunnel definitions and I2PSnark
 metadata/settings/resume data; no format migration is required. The
 zero-length `i2pd.lock` file remains in use. Android 4.1.0 keeps
 applicationId `dev.uhden.i2pd` and the production signing certificate; the
@@ -57,8 +42,7 @@ arm64-v8a production APK uses versionName `4.1.0` and versionCode `4010003`
 (up from `4000003` in 4.0.0), with Java/AIDL/JNI namespace
 `dev.uhden.i2pd.router`. Existing app data and Intent vocabulary remain
 compatible; Android upgrades still require the same signing identity and an
-increasing version code. Version 4.0.0 remains the current stable release
-until 4.1.0 is published.
+increasing version code.
 
 ### Upgrade and recovery
 

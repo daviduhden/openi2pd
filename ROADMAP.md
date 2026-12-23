@@ -2981,7 +2981,10 @@ logging/restart/reserve-promotion gaps, installed-package OpenSSL/LibreSSL
 enforcement, Windows manual inventory, static Debian DEP-5 and Android
 universal-code checks, and documents/tests RouterInfo COW lock ordering,
 atomic ratchet key snapshots, failed PeerTest/HolePunch retry suppression and
-Linux stream-worker descriptor-metadata permission. Those corrections and the
-pre-candidate fixture triage remain Implemented / static; the fresh complete
-manual matrix on one committed SHA is still required before tagging and
-publication.
+Linux stream-worker descriptor-metadata permission. The complete manual
+matrix passed on `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`; annotated signed
+tag `v4.1.0` and its 24-asset stable GitHub Release were published on
+2026-12-23 at <https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0>.
+The tag, artifacts and evidence are recorded in the
+[4.1.0 readiness register](docs/release/4.1.0-readiness.md); retained
+limitations are unchanged.

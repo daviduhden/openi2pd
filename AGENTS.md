@@ -3833,3 +3833,25 @@ The pre-candidate audit and the first executed Linux/Windows test batches on
   exact runs, fixes and remaining pending validation in
   `docs/ci/TEST-FAILURES.md`; do not treat old-revision results as candidate
   evidence.
+
+## openi2pd 4.1.0 publication (2026-12-23, validated by CI)
+
+openi2pd 4.1.0 was published as the latest stable GitHub Release from the
+immutable signed annotated tag `v4.1.0` (tag object
+`a477466f95ee11db67db3d26ebfbd8bfc53562a1`), pointing to validated `main`
+commit `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`. Release URL:
+<https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0>. The release
+has 24 assets, including verified aggregate `SHA256SUMS` and `SHA512SUMS`,
+and its signed Android arm64-v8a APK (`versionCode=4010003`,
+certificate `7d601c2b...`) was produced by the protected signer in run
+`51190994599`; the universal APK code `4010005` was build-verified but not
+published. The complete manual matrix on the tagged commit passed:
+Linux `51190970289`, OpenSSL 3.x `51190974980`, OpenSSL 4.x `51190980762`,
+OpenBSD `51190985222`, Windows `51190990029`, Android `51190994599`,
+Validation `51190964832`, Packaging `51190999793`, Release preparation
+`51191005202`, Security `51191011450`, Instrumented OpenSSL TSan
+`51191016554`, Agent Knowledge `51191021513` (and CodeQL default setup
+`51190957119`). Exact scopes, digests, retained limits and post-publication
+provenance are in `docs/release/4.1.0-readiness.md`; `v4.0.0` and its
+assets remain historical and must not be moved. Future fixes require a new
+immutable `vX.Y.Z` tag on validated `main`.

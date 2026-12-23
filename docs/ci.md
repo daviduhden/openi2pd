@@ -41,11 +41,11 @@ commit. Source, staged installation, regular Debian, static Debian and
 unsigned APK artifacts have distinct scopes. The workflow-specific
 evidence uploads retain their diagnostic names. Check every archive
 against its SHA256SUMS and BUILDINFO independently. A successful sibling
-job can still produce artifacts in a failed run. Only the
-[4.1.0 release gate](release/4.1.0-readiness.md) evaluates the whole matrix
-for the current candidate; the historical
+job can still produce artifacts in a failed run. The
+[4.1.0 release gate](release/4.1.0-readiness.md) records the complete
+published matrix on the tagged commit; the historical
 [4.0.0 readiness register](release/4.0.0-readiness.md) records the previous
-published validation. There is no publication step.
+published validation. The workflows themselves have no publication step.
 
 Every entry workflow is **manual-only** (`workflow_dispatch`), including
 `.github/workflows/agent-maintenance.yml`, which runs compile-free agent/skill
@@ -340,11 +340,10 @@ uncommitted tree. Logs were downloaded for the completed jobs.
 
 - Repeat the complete manual matrix, including Android API 29 emulator
   tests and signed-release artifact verification where authorized, for
-  each future stable candidate. The current 4.1.0 candidate matrix is
-  tracked in the [4.1.0 readiness register](release/4.1.0-readiness.md);
-  the historical 4.0.0 candidate matrix and signed APK recovery are
-  recorded in the
-  [4.0.0 readiness register](release/4.0.0-readiness.md).
+  each future stable candidate. The published 4.1.0 matrix is recorded in
+  the [4.1.0 readiness register](release/4.1.0-readiness.md); the
+  historical 4.0.0 candidate matrix and signed APK recovery are recorded in
+  the [4.0.0 readiness register](release/4.0.0-readiness.md).
 - Keep unresolved platform/product limitations in the
   [4.1.0 readiness register](release/4.1.0-readiness.md), historical
   [4.0.0 readiness register](release/4.0.0-readiness.md) and feature

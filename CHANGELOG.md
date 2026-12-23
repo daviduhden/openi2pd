@@ -7,7 +7,7 @@ openi2pd: Changelog.
 
 # Changelog
 
-## 4.1.0 — 2026-12-22
+## 4.1.0 — 2026-12-23
 
 A hardening and stability release on the 4.0.0 baseline. Product version
 4.1.0 keeps I2P protocol 0.9.70, network ID 2, IPC protocol v6 and existing
@@ -15,11 +15,10 @@ wire and persisted formats; configuration keys and data paths remain
 compatible. The pinned Java comparison target remains I2P Java 2.14.1
 (`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`), with historical 2.13.0 and
 2.14.0 provenance retained. See the [release notes](RELEASE.md) and the
-[4.1.0 readiness register](docs/release/4.1.0-readiness.md). This entry
-describes the 4.1.0 candidate; no tag or release asset exists until
-candidate validation and publication complete. All post-4.0.0 changes below
-are Implemented / static; Pending CI compilation and Pending CI tests until
-the manual matrix passes on the candidate commit.
+[4.1.0 readiness register](docs/release/4.1.0-readiness.md). The release
+was validated by the complete manual CI matrix and published from immutable
+tag `v4.1.0` on commit `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`; the
+register records the exact runs, artifacts, digests and retained limits.
 
 ### Transports, protocols and cryptography
 
@@ -90,12 +89,13 @@ the manual matrix passes on the candidate commit.
 
 ### Validation status
 
-- Implemented / static; Pending CI compilation; Pending CI tests for all
-  post-4.0.0 changes. The 4.0.0 manual validation recorded in the
-  [4.0.0 readiness register](docs/release/4.0.0-readiness.md) applies only
-  to the 4.0.0 tag and is not evidence for 4.1.0. Record exact manual run
-  results, artifacts and checksums in the 4.1.0 readiness register after
-  candidate validation.
+- Validated by CI on commit `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`
+  with the complete manual matrix listed in the
+  [4.1.0 readiness register](docs/release/4.1.0-readiness.md), including
+  strict compiler lanes, platform tests, Android signing/UI, sanitizers,
+  fuzzing, packaging, recovery soak, security/SBOM and agent checks. The
+  historical 4.0.0 manual validation applies only to the 4.0.0 tag and is
+  not evidence for 4.1.0.
 
 ## 4.0.0 — 2026-12-21
 

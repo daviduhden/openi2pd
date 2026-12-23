@@ -2738,5 +2738,7 @@ scheduling. Candidate Linux interop/components, Packaging services/container/
 static musl, Windows compiled manual and Security/Agent Knowledge passed
 before this correction; the remaining lanes await fresh validation.
 
-All corrections are Implemented / static; fresh manual CI on the next
-candidate commit remains Pending.
+All corrections were validated by the complete manual matrix on
+`ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`; see the published
+[4.1.0 readiness register](../release/4.1.0-readiness.md) for exact runs and
+retained limitations.

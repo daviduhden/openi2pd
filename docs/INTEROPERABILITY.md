@@ -12,14 +12,16 @@ Documents project documentation.
 
 ## 4.1.0 compatibility gates
 
-Status: **Implemented / static; Pending CI compilation; Pending CI tests.**
+Status: **Validated by CI on `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`.**
 openi2pd 4.1.0 is a hardening and stability release on the published 4.0.0
 baseline. It keeps I2P protocol 0.9.70 on network ID 2 and IPC protocol 6;
 no wire message or persisted format changes are introduced. The pinned Java
 comparison target remains I2P Java 2.14.1 at peeled commit
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, with historical 2.13.0 and
-2.14.0 audit/fixture provenance retained below. Scoped differential and CI
-evidence remains pending; no live Java-to-native interoperability is claimed.
+2.14.0 audit/fixture provenance retained below. The manual Linux matrix
+passed both Java interoperability lanes and all native test suites; only
+scoped differential cases were exercised, and no full live Java-to-native
+interoperability is claimed.
 
 | Boundary | Post-4.0.0 static changes | Required evidence |
 |---|---|---|
@@ -30,10 +32,11 @@ evidence remains pending; no live Java-to-native interoperability is claimed.
 | SAM, I2CP, Streaming, Datagram and BOB | Bounded framing/session lifecycle, independent I2CP directional burst limits, authenticated Datagram3 promotion, blinding-info validation, command ownership and shutdown paths corrected. | Cover overload, port isolation, replacement, cancellation, restart and real client flows; no live differential result is implied. |
 | Proxies, services and IPC | HTTP/SOCKS parsing/limits, tunnel filter/target handling, proxy handoff teardown, typed IPC refusals/cancellation/stale replies and worker credential/channel checks hardened; scoped roles, not global separation. | Exercise malformed framing, blocked targets, credential redaction, stale/canceled replies, denied capabilities and worker-loss/restart cases. |
 
-The [4.1.0 readiness register](release/4.1.0-readiness.md) tracks candidate
-validation and the distinction between static comparison, historical tests
-and pending dynamic evidence. The [4.0.0 readiness register](release/4.0.0-readiness.md)
-remains the historical record for the previous release.
+The [4.1.0 readiness register](release/4.1.0-readiness.md) records the
+published validation matrix and the distinction between static comparison,
+historical tests and retained dynamic limits. The
+[4.0.0 readiness register](release/4.0.0-readiness.md) remains the
+historical record for the previous release.
 
 ### Historical 4.0.0 compatibility gates
 
