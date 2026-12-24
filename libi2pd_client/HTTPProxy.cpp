@@ -1581,6 +1581,7 @@ namespace proxy
 		 * Close both sockets without calling Done (safe in the destructor).
 		 */
 		void CloseSockets () noexcept;
+		void CancelTimers () noexcept;
 		void AsyncSockRead ();
 		static bool ExtractAddressHelper (i2p::http::URL & url, std::string & jump, bool & confirm);
 		static bool VerifyAddressHelper (std::string_view jump);
@@ -1716,9 +1717,7 @@ namespace proxy
 				if (boost::iequals (field.first, "Authorization") || boost::iequals (field.first, "Proxy-Authorization")
 					|| boost::iequals (field.first, "Cookie"))
 					CleanseString (field.second);
-			m_HeaderTimer.cancel ();
-			m_UpstreamTimer.cancel ();
-			m_AuthTimer.cancel ();
+			CancelTimers ();
 			CloseSockets ();
 		}
 		void Handle ()
@@ -1792,11 +1791,36 @@ namespace proxy
 		}
 	}
 
+	void HTTPReqHandler::CancelTimers () noexcept
+	{
+		// Fence an already queued upstream deadline before cancellation.
+		++m_UpstreamGeneration;
+		try
+		{
+			m_HeaderTimer.cancel ();
+		}
+		catch (const boost::system::system_error &)
+		{
+		}
+		try
+		{
+			m_UpstreamTimer.cancel ();
+		}
+		catch (const boost::system::system_error &)
+		{
+		}
+		try
+		{
+			m_AuthTimer.cancel ();
+		}
+		catch (const boost::system::system_error &)
+		{
+		}
+	}
+
 	void HTTPReqHandler::Terminate ()
 	{
-		m_HeaderTimer.cancel ();
-		m_UpstreamTimer.cancel ();
-		m_AuthTimer.cancel ();
+		CancelTimers ();
 		// Idempotent: Kill() may already have been called by another
 		// callback, in which case the owner's reference was already released
 		// (or the owner is clearing its handler set). Sockets are always
@@ -2239,7 +2263,13 @@ namespace proxy
 				const auto early = ClassifyRequestTarget (method, target, { });
 				if (early.error == ProxyTargetError::UnsupportedScheme)
 				{
-					m_HeaderTimer.cancel ();
+					try
+					{
+						m_HeaderTimer.cancel ();
+					}
+					catch (const boost::system::system_error &)
+					{
+					}
 					LogPrint (eLogWarning, "HTTPProxy: Rejected a request with an unsupported scheme");
 					CleanseString (m_recv_buf);
 					GenericProxyError (tr ("Unsupported request"),
@@ -2255,7 +2285,13 @@ namespace proxy
 		if (!m_req_len) return false; /* need more data */
 		// Header complete (or rejected): the handshake deadline no longer
 		// applies.
-		m_HeaderTimer.cancel ();
+		try
+		{
+			m_HeaderTimer.cancel ();
+		}
+		catch (const boost::system::system_error &)
+		{
+		}
 
 		if (m_req_len < 0)
 		{
@@ -2716,7 +2752,13 @@ namespace proxy
 	void HTTPReqHandler::CancelUpstreamDeadline ()
 	{
 		++m_UpstreamGeneration;
-		m_UpstreamTimer.cancel ();
+		try
+		{
+			m_UpstreamTimer.cancel ();
+		}
+		catch (const boost::system::system_error &)
+		{
+		}
 	}
 
 	void HTTPReqHandler::HandleUpstreamDeadline ()
@@ -2837,8 +2879,24 @@ namespace proxy
 		auto connection = CreateSocketsPipe (owner, m_proxysock, m_sock);
 		m_sock = nullptr;
 		m_proxysock = nullptr;
-		owner->AddHandler (connection);
-		connection->Start ();
+		if (!owner->AddHandler (connection, GetAdmissionGeneration ()))
+		{
+			// The owner closed admission before this handover; close the
+			// detached sockets and retire this handler.
+			connection->Terminate ();
+			Terminate ();
+			return;
+		}
+		try
+		{
+			connection->Start ();
+		}
+		catch (...)
+		{
+			connection->Terminate ();
+			Terminate ();
+			return;
+		}
 		Terminate ();
 	}
 
@@ -3045,7 +3103,7 @@ namespace proxy
 		{
 		}
 
-		~HTTPProxyClientConnection () { m_ResponseTimer.cancel (); }
+		~HTTPProxyClientConnection () { CancelResponseTimer (); }
 
 		/* Arm the response-header deadline, then start the connection. */
 		void StartResponse (const uint8_t * msg, size_t len, std::shared_ptr<i2p::client::HTTPGzipStats> compression)
@@ -3073,7 +3131,7 @@ namespace proxy
 				const auto & output = m_ResponseHeader.Output ();
 				if (m_ResponseHeader.HasI2PCoding ()) return DecodeResponse (output);
 				m_Published = true;
-				m_ResponseTimer.cancel ();
+				CancelResponseTimer ();
 				I2PTunnelConnection::Write (reinterpret_cast<const uint8_t *> (output.data ()), output.size ());
 				break;
 			}
@@ -3088,6 +3146,17 @@ namespace proxy
 		}
 
 	private:
+		void CancelResponseTimer () noexcept
+		{
+			try
+			{
+				m_ResponseTimer.cancel ();
+			}
+			catch (const boost::system::system_error &)
+			{
+			}
+		}
+
 		void WriteToStream (const uint8_t * buf, size_t len) override
 		{
 			if (m_Compression) return Terminate ();
@@ -3114,7 +3183,7 @@ namespace proxy
 							[self] (const boost::system::error_code &, size_t)
 							{
 								self->m_Published = true;
-								self->m_ResponseTimer.cancel ();
+								self->CancelResponseTimer ();
 								self->Terminate ();
 							});
 					}
@@ -3213,6 +3282,13 @@ namespace proxy
 				std::lock_guard lock (m_Gate);
 				if (m_Retired) return;
 				m_Retired = true;
+				try
+				{
+					m_Deadline.cancel ();
+				}
+				catch (const boost::system::system_error &)
+				{
+				}
 				boost::system::error_code ignored;
 				m_Socket->close (ignored);
 				m_Stream->AsyncClose ();
@@ -3328,6 +3404,13 @@ namespace proxy
 			}
 			auto next = std::make_shared<HTTPReqHandler> (owner, m_Socket, m_Sequence);
 			m_Retired = true;
+			try
+			{
+				m_Deadline.cancel ();
+			}
+			catch (const boost::system::system_error &)
+			{
+			}
 			m_Stream->AsyncClose ();
 			const bool accepted = owner->ReplaceHandler (shared_from_this (), next);
 			lock.unlock ();

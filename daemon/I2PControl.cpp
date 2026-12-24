@@ -294,29 +294,36 @@ namespace client
 
 	void I2PControlService::Start ()
 	{
-		bool expected = false;
-		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel)) return;
+		if (m_IsRunning.load (std::memory_order_acquire)) return;
 		// A Stop() issued by a control handler defers the join to the owner, so
 		// a restart must reclaim that thread object before replacing it:
 		// destroying a joinable std::thread terminates the process. Joining the
 		// calling thread itself is impossible, so that re-entrant restart is
-		// refused instead of deadlocking.
+		// refused instead of deadlocking. Keep m_IsRunning false while the old
+		// worker exits and its queued cancellation handlers are drained.
 		if (m_Thread)
 		{
 			if (!m_Thread->joinable ())
 				m_Thread = nullptr;
 			else if (m_Service.get_executor ().running_in_this_thread ())
 			{
-				m_IsRunning.store (false, std::memory_order_release);
 				LogPrint (eLogError, "I2PControl: Refusing to restart from the control thread");
 				return;
 			}
 			else
 			{
+				m_Service.stop ();
 				m_Thread->join ();
 				m_Thread = nullptr;
+				m_Service.restart ();
+				while (m_Service.poll () > 0)
+				{
+				}
+				m_Service.stop ();
 			}
 		}
+		bool expected = false;
+		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel)) return;
 		// Stop() leaves the io_context stopped; a restart must restart it
 		// before registering the accept operation.
 		m_Service.restart ();
@@ -333,16 +340,14 @@ namespace client
 		// object be destroyed while the detached thread still reads m_IsRunning
 		// and executes handlers that capture this.
 		const bool onServiceThread = m_Service.get_executor ().running_in_this_thread ();
-		bool expected = true;
-		if (m_IsRunning.compare_exchange_strong (expected, false, std::memory_order_acq_rel))
+		const bool wasRunning = m_IsRunning.exchange (false, std::memory_order_acq_rel);
+		if (onServiceThread)
 		{
-			std::vector<std::function<void ()>> closeConnections;
-			std::vector<std::shared_ptr<boost::asio::steady_timer>> deadlines;
-			// Stop the io_context first: Asio shared objects must not be closed
-			// while a handler is running on them. The queued cancellation
-			// handlers are drained after the sockets are closed, and both steps
-			// complete before the join below.
+			if (!wasRunning) return;
 			m_Service.stop ();
+			// The current handler is still on the stack. Stop accepting and
+			// retire open sockets on this thread; the queued cancellation
+			// handlers are drained by the owner's next Stop() or Start().
 			if (m_Acceptor) m_Acceptor->cancel ();
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
 			if (m_LocalAcceptor)
@@ -356,6 +361,8 @@ namespace client
 #endif
 			}
 #endif
+			std::vector<std::function<void ()>> closeConnections;
+			std::vector<std::shared_ptr<boost::asio::steady_timer>> deadlines;
 			{
 				std::lock_guard lock (m_Connections->mutex);
 				for (const auto & [id, close] : m_Connections->close)
@@ -372,27 +379,62 @@ namespace client
 			for (const auto & deadline : deadlines) deadline->cancel ();
 			for (const auto & close : closeConnections) close ();
 			m_ShutdownTimer.cancel ();
-			// Do not re-enter run() from a handler that is still on the stack.
-			// In that path cancellation handlers remain queued on the stopped
-			// context until it is restarted and run, or the context is
-			// destroyed.
-			if (!onServiceThread)
+			return;
+		}
+
+		// External callers must stop the context and join the worker before
+		// closing Asio objects, restarting the context or running handlers on
+		// this thread. Asio forbids restart()/run() while another run() is in
+		// flight, and a close racing a handler can invalidate shared state.
+		const bool hadThread = m_Thread != nullptr;
+		m_Service.stop ();
+		if (m_Thread)
+		{
+			if (m_Thread->joinable ()) m_Thread->join ();
+			m_Thread.reset ();
+		}
+		if (!wasRunning && !hadThread) return;
+
+		if (m_Acceptor) m_Acceptor->cancel ();
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+		if (m_LocalAcceptor)
+		{
+			auto path = m_LocalAcceptor->local_endpoint ().path ();
+			m_LocalAcceptor->cancel ();
+#if !defined(_WIN32)
+			RemoveLocalControlSocket (path);
+#else
+			std::remove (path.c_str ());
+#endif
+		}
+#endif
+		std::vector<std::function<void ()>> closeConnections;
+		std::vector<std::shared_ptr<boost::asio::steady_timer>> deadlines;
+		{
+			std::lock_guard lock (m_Connections->mutex);
+			for (const auto & [id, close] : m_Connections->close)
 			{
-				m_Service.restart ();
-				m_Service.run ();
-				m_Service.stop ();
+				(void)id;
+				closeConnections.push_back (close);
+			}
+			for (const auto & [id, deadline] : m_Connections->deadlines)
+			{
+				(void)id;
+				if (auto timer = deadline.lock ()) deadlines.push_back (timer);
 			}
 		}
-		// The join is not part of the one-shot block: every non-control-thread
-		// caller completes it, including the Stop() that follows a control
-		// handler's own Stop(). Run() observes m_IsRunning == false and leaves
-		// after the current handler returns, so this wait is bounded by one
-		// handler invocation.
-		if (m_Thread && !onServiceThread)
+		for (const auto & deadline : deadlines) deadline->cancel ();
+		for (const auto & close : closeConnections) close ();
+		m_ShutdownTimer.cancel ();
+
+		// With the old worker joined, drain already-queued cancellation
+		// handlers on this thread. No accept is rearmed because m_IsRunning is
+		// false. The context remains stopped for a later Start() to restart.
+		m_Service.restart ();
+		while (m_Service.poll () > 0)
 		{
-			m_Thread->join ();
-			m_Thread = nullptr;
 		}
+		m_Service.stop ();
 	}
 
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS) && !defined(_WIN32)

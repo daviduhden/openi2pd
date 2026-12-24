@@ -124,6 +124,10 @@ struct Fixture
 		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 		destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false, &params);
+		// This fixture intentionally has no runner. Mark the executor
+		// unavailable so teardown uses the direct no-callback path instead
+		// of waiting for a queued handler that nothing would drain.
+		service.stop ();
 	}
 
 	~Fixture ()
@@ -326,6 +330,7 @@ int main ()
 		if (!localDestination) localDestination = localFixture.destination->CreateStreamingDestination (0);
 		assert (localDestination);
 		auto owner = std::make_shared<i2p::client::I2PService> (localFixture.destination);
+		owner->Start ();
 		const boost::asio::ip::tcp::endpoint target (boost::asio::ip::address_v4::loopback (), 8084);
 		auto makeStream = [&] ()
 		{
@@ -338,19 +343,19 @@ int main ()
 		const std::string bad = "GET / HTTP/1.1\r\n";
 
 		auto badConnection = std::make_shared<RecordingIRCConnection> (owner, makeStream (), target, options);
-		owner->AddHandler (badConnection);
+		assert (owner->AddHandler (badConnection));
 		badConnection->Write (reinterpret_cast<const uint8_t *> (bad.data ()), bad.size ());
 		assert (badConnection->sentToStream.find (":ircserver.i2p 499 you :Bad registration.\r\n")
 			!= badConnection->sentToStream.npos);
 
 		auto timeoutConnection = std::make_shared<RecordingIRCConnection> (owner, makeStream (), target, options);
-		owner->AddHandler (timeoutConnection);
+		assert (owner->AddHandler (timeoutConnection));
 		timeoutConnection->ExpireRegistrationForTesting ();
 		assert (timeoutConnection->sentToStream.find (":ircserver.i2p 499 you :Timeout registering.\r\n")
 			!= timeoutConnection->sentToStream.npos);
 
 		auto eofConnection = std::make_shared<RecordingIRCConnection> (owner, makeStream (), target, options);
-		owner->AddHandler (eofConnection);
+		assert (owner->AddHandler (eofConnection));
 		eofConnection->EndConnectionForTesting ();
 		assert (eofConnection->sentToStream.find (":ircserver.i2p 499 you :EOF while registering.\r\n")
 			!= eofConnection->sentToStream.npos);
@@ -485,6 +490,7 @@ int main ()
 	// local_endpoint()) or USER rewriting, and before an upstream connect.
 	{
 		auto owner = std::make_shared<i2p::client::I2PService> (fixture.destination);
+		owner->Start ();
 		auto stream = std::make_shared<i2p::stream::Stream> (fixture.service, defaultDestination);
 		assert (!stream->GetRemoteIdentity ());
 		const boost::asio::ip::tcp::endpoint target (boost::asio::ip::address_v4::loopback (), 8083);
@@ -492,7 +498,7 @@ int main ()
 		for (const auto & password : { std::string { }, std::string { "fixture-only" } })
 		{
 			auto connection = std::make_shared<InspectableIRCConnection> (owner, stream, target, password);
-			owner->AddHandler (connection);
+			assert (owner->AddHandler (connection));
 			connection->GetSocket ()->open (boost::asio::ip::tcp::v4 ());
 			connection->Write (user, sizeof (user) - 1);
 			assert (!connection->GetSocket ()->is_open ());
@@ -503,7 +509,7 @@ int main ()
 		assert (!irc->CreateI2PConnection (stream, target));
 #ifdef __linux__
 		auto connection = std::make_shared<InspectableTunnelConnection> (owner, stream, target);
-		owner->AddHandler (connection);
+		assert (owner->AddHandler (connection));
 		connection->Connect (true);
 		assert (!connection->GetSocket ()->is_open ());
 		assert (owner->GetNumHandlers () == 0);
@@ -531,10 +537,10 @@ int main ()
 	auto first = std::make_shared<CountingHandler> (tunnel);
 	auto second = std::make_shared<CountingHandler> (tunnel);
 	auto prior = std::make_shared<CountingHandler> (tunnel);
-	tunnel->AddHandler (prior);
+	assert (tunnel->AddHandler (prior));
 	assert (tunnel->ReplaceHandler (prior, first));
 	assert (!tunnel->ReplaceHandler (prior, second));
-	tunnel->AddHandler (second);
+	assert (tunnel->AddHandler (second));
 	assert (tunnel->GetNumHandlers () == 2);
 	assert (tunnel->IsInUse ());
 
@@ -544,6 +550,9 @@ int main ()
 	assert (tunnel->GetNumHandlers () == 0);
 	assert (!tunnel->IsRunning ());
 	assert (!defaultDestination->IsAcceptorSet ());
+	auto refused = std::make_shared<CountingHandler> (tunnel);
+	assert (!tunnel->AddHandler (refused));
+	assert (refused->terminations == 0 && tunnel->GetNumHandlers () == 0);
 
 	// Stop() is forced, so a second call is idempotent and harmless.
 	tunnel->Stop ();
@@ -562,7 +571,7 @@ int main ()
 	// Non-forced stop keeps the live connections of a tunnel in use, but
 	// stops accepting so no new stream is offered to them.
 	auto kept = std::make_shared<CountingHandler> (tunnel);
-	tunnel->AddHandler (kept);
+	assert (tunnel->AddHandler (kept));
 	tunnel->Stop (false);
 	assert (kept->terminations == 0);
 	assert (tunnel->GetNumHandlers () == 1);

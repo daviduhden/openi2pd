@@ -485,6 +485,7 @@ namespace proxy
 		void SentSocksResponse (const boost::system::error_code & ecode);
 		void ArmHandshakeDeadline ();
 		void HandleHandshakeDeadline (const boost::system::error_code & ecode);
+		void CancelHandshakeTimer () noexcept;
 		void HandleStreamRequestComplete (std::shared_ptr<i2p::stream::Stream> stream);
 		void ForwardSOCKS ();
 		void AdvanceExit (SocksExitHandshake::Step step);
@@ -625,6 +626,17 @@ namespace proxy
 		Terminate ();
 	}
 
+	void SOCKSHandler::CancelHandshakeTimer () noexcept
+	{
+		try
+		{
+			m_HandshakeTimer.cancel ();
+		}
+		catch (const boost::system::system_error &)
+		{
+		}
+	}
+
 	void SOCKSHandler::AsyncSockRead ()
 	{
 		LogPrint (eLogDebug, "SOCKS: Async sock read");
@@ -644,7 +656,7 @@ namespace proxy
 	{
 		std::lock_guard lock (m_HandshakeMutex);
 		boost::system::error_code ignored;
-		m_HandshakeTimer.cancel ();
+		CancelHandshakeTimer ();
 		// Any decoded credential is dropped before the socket state changes.
 		WipeCredentialFields ();
 		if (!m_DeferredAuthInput.empty ())
@@ -800,6 +812,7 @@ namespace proxy
 		boost::asio::post (owner->GetService (),
 			[self] ()
 			{
+				std::lock_guard lock (self->m_HandshakeMutex);
 				if (self->m_sock && self->m_UDPActive) self->SocksRequestSuccess ();
 			});
 	}
@@ -1507,7 +1520,7 @@ namespace proxy
 			if (m_state == READY)
 			{
 				if (m_ExitMode != SocksExitMode::Socks5 && m_ExitMode != SocksExitMode::Connect)
-					m_HandshakeTimer.cancel ();
+					CancelHandshakeTimer ();
 				const auto listener = GetServer ();
 				if (!listener) return Terminate ();
 				if (!m_FilterIRC && listener->HasResolvedAddresses ())
@@ -1556,7 +1569,7 @@ namespace proxy
 				if (m_cmd == CMD_UDP)
 				{
 					LogPrint (eLogInfo, "SOCKS: New UDP associate connection");
-					m_HandshakeTimer.cancel ();
+					CancelHandshakeTimer ();
 					StartUDPAssociation ();
 					return;
 				}
@@ -1576,6 +1589,7 @@ namespace proxy
 					boost::asio::post (owner->GetService (),
 						[self = shared_from_this (), host = std::string (addr)] (void)
 						{
+							std::lock_guard lock (self->m_HandshakeMutex);
 							auto server = self->GetServer ();
 							if (!server || !self->m_sock) return;
 							address ad;
@@ -1592,7 +1606,7 @@ namespace proxy
 				// suffix must not underflow into npos and be treated as I2P.
 				if (i2p::client::IsI2PHost (addr))
 				{
-					m_HandshakeTimer.cancel ();
+					CancelHandshakeTimer ();
 					// yes it does
 					switch (m_cmd)
 					{
@@ -1641,7 +1655,7 @@ namespace proxy
 		std::lock_guard lock (m_HandshakeMutex);
 		if (!m_sock) return;
 		if (m_ExitStarted && std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ()) return Terminate ();
-		m_HandshakeTimer.cancel ();
+		CancelHandshakeTimer ();
 		if (!ecode)
 		{
 			if (m_cmd == CMD_CONNECT)
@@ -1800,6 +1814,7 @@ namespace proxy
 			m_upstreamLocalSock->async_connect (m_UpstreamProxyAddress,
 				[s] (const boost::system::error_code & ecode)
 				{
+					std::lock_guard lock (s->m_HandshakeMutex);
 					if (ecode)
 					{
 						LogPrint (eLogWarning, "SOCKS: Could not connect to local upstream proxy: ", ecode.message ());
@@ -1823,6 +1838,7 @@ namespace proxy
 
 	template <typename Socket> void SOCKSHandler::SocksUpstreamSuccess (std::shared_ptr<Socket> & upstreamSock)
 	{
+		std::unique_lock<std::recursive_mutex> lock (m_HandshakeMutex);
 		if (!m_sock || !upstreamSock || !m_sock->is_open () || !upstreamSock->is_open ())
 		{
 			// A late upstream handshake callback may race terminal cleanup,
@@ -1855,13 +1871,32 @@ namespace proxy
 		auto forwarder = CreateSocketsPipe (owner, m_sock, upstreamSock);
 		upstreamSock = nullptr;
 		m_sock = nullptr;
-		owner->AddHandler (forwarder);
-		forwarder->Start ();
+		const bool admitted = owner->AddHandler (forwarder, GetAdmissionGeneration ());
+		lock.unlock ();
+		if (!admitted)
+		{
+			// Admission closed before this handover; close the detached
+			// sockets and retire this handler.
+			forwarder->Terminate ();
+			Terminate ();
+			return;
+		}
+		try
+		{
+			forwarder->Start ();
+		}
+		catch (...)
+		{
+			forwarder->Terminate ();
+			Terminate ();
+			return;
+		}
 		Terminate ();
 	}
 
 	template <typename Socket> void SOCKSHandler::SendUpstreamRequest (std::shared_ptr<Socket> & upstreamSock)
 	{
+		std::lock_guard lock (m_HandshakeMutex);
 		LogPrint (eLogInfo, "SOCKS: Negotiating with upstream proxy");
 		EnterState (UPSTREAM_HANDSHAKE);
 		if (upstreamSock)
@@ -1869,6 +1904,7 @@ namespace proxy
 			auto s = shared_from_this ();
 			auto onHandshake = [s, &upstreamSock] (const boost::system::error_code & ec)
 			{
+				std::lock_guard lock (s->m_HandshakeMutex);
 				if (!ec)
 					s->SocksUpstreamSuccess (upstreamSock);
 				else
@@ -1905,6 +1941,7 @@ namespace proxy
 	void SOCKSHandler::HandleUpstreamConnected (
 		const boost::system::error_code & ecode, const boost::asio::ip::tcp::endpoint &)
 	{
+		std::lock_guard lock (m_HandshakeMutex);
 		if (!m_sock) return;
 		if (ecode)
 		{
@@ -1919,6 +1956,7 @@ namespace proxy
 	void SOCKSHandler::HandleUpstreamResolved (
 		const boost::system::error_code & ecode, boost::asio::ip::tcp::resolver::results_type endpoints)
 	{
+		std::lock_guard lock (m_HandshakeMutex);
 		// Resolver completion can arrive after Terminate() cleared the
 		// client socket; never create a replacement upstream socket for a
 		// retired handler.

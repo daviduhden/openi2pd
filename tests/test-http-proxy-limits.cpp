@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
+#include <future>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -573,12 +575,13 @@ void TestBridgeStartupFailure ()
 	// A proxy can lose startup after publishing its bridge. Teardown
 	// through the concrete type must retire only that registration.
 	auto owner = std::make_shared<i2p::client::I2PService> ();
+	owner->Start ();
 	auto socket = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
 	auto bridge = std::make_shared<i2p::client::I2PTunnelConnection> (
 		owner, socket, std::shared_ptr<i2p::stream::Stream> {});
 	auto other = std::make_shared<NullStreamHandler> (owner);
-	owner->AddHandler (other);
-	owner->AddHandler (bridge);
+	assert (owner->AddHandler (other));
+	assert (owner->AddHandler (bridge));
 	assert (owner->GetNumHandlers () == 2);
 	bridge->Terminate ();
 	assert (owner->GetNumHandlers () == 1);
@@ -586,6 +589,7 @@ void TestBridgeStartupFailure ()
 	assert (owner->GetNumHandlers () == 1);
 	owner->RemoveHandler (other);
 	assert (owner->GetNumHandlers () == 0);
+	owner->Stop ();
 }
 
 void TestNullStreamHandlerAccounting ()
@@ -594,10 +598,11 @@ void TestNullStreamHandlerAccounting ()
 	// and no listener) so CreateStream() can return through its normal
 	// callback.
 	auto owner = std::make_shared<i2p::client::I2PService> ();
+	owner->Start ();
 	auto handler = std::make_shared<NullStreamHandler> (owner);
 	std::weak_ptr<NullStreamHandler> weak = handler;
 
-	owner->AddHandler (handler);
+	assert (owner->AddHandler (handler));
 	handler->Handle ();
 	assert (handler->CloseCount () == 1);
 
@@ -608,7 +613,144 @@ void TestNullStreamHandlerAccounting ()
 	handler.reset ();
 	assert (weak.expired ()); // the owner's set no longer accounts for it
 
+	owner->Stop ();
 	owner->ClearHandlers (); // safe and idempotent with an empty set
+}
+
+class AdmissionHandler final : public i2p::client::I2PServiceHandler
+{
+public:
+	explicit AdmissionHandler (std::shared_ptr<i2p::client::I2PService> owner)
+		: I2PServiceHandler (std::move (owner))
+	{
+	}
+
+	uint64_t AdmissionGeneration () const { return GetAdmissionGeneration (); }
+
+	void Terminate () override
+	{
+		++terminations;
+		auto owner = GetOwner ();
+		terminatedOnOwnerExecutor = owner && owner->GetService ().get_executor ().running_in_this_thread ();
+		I2PServiceHandler::Terminate ();
+	}
+
+	unsigned int terminations = 0;
+	bool terminatedOnOwnerExecutor = false;
+};
+
+void TestHandlerAdmissionBarrier ()
+{
+	auto owner = std::make_shared<i2p::client::I2PService> ();
+	// A never-started service refuses new handlers.
+	auto beforeStart = std::make_shared<AdmissionHandler> (owner);
+	assert (!owner->AddHandler (beforeStart));
+	assert (!owner->AddHandler (beforeStart, owner->GetHandlerGeneration ()));
+	assert (owner->GetNumHandlers () == 0);
+
+	owner->Start ();
+	auto prior = std::make_shared<AdmissionHandler> (owner);
+	assert (owner->AddHandler (prior));
+	const uint64_t generation = prior->AdmissionGeneration ();
+	assert (generation != 0 && generation == owner->GetHandlerGeneration ());
+	auto duplicate = std::make_shared<AdmissionHandler> (owner);
+	assert (owner->AddHandler (duplicate));
+
+	// Stop closes admission before ClearHandlers snapshots the detached
+	// handlers; teardown runs on the destination executor.
+	owner->Stop ();
+	assert (!owner->IsRunning ());
+	auto afterStop = std::make_shared<AdmissionHandler> (owner);
+	assert (!owner->AddHandler (afterStop));
+	assert (owner->GetNumHandlers () == 2);
+	owner->ClearHandlers ();
+	assert (prior->terminations == 1 && duplicate->terminations == 1);
+	assert (prior->terminatedOnOwnerExecutor && duplicate->terminatedOnOwnerExecutor);
+	assert (afterStop->terminations == 0 && owner->GetNumHandlers () == 0);
+
+	// A callback from the previous run stays refused while stopped and
+	// after restart because the lifecycle generation advanced.
+	auto refused = std::make_shared<AdmissionHandler> (owner);
+	assert (!owner->AddHandler (refused, generation));
+	assert (refused->terminations == 0 && owner->GetNumHandlers () == 0);
+	owner->Start ();
+	auto stale = std::make_shared<AdmissionHandler> (owner);
+	assert (!owner->AddHandler (stale, generation));
+	assert (!owner->ReplaceHandler (prior, stale));
+	assert (owner->GetNumHandlers () == 0);
+
+	auto fresh = std::make_shared<AdmissionHandler> (owner);
+	assert (owner->AddHandler (fresh));
+	assert (fresh->AdmissionGeneration () != generation);
+	assert (owner->GetNumHandlers () == 1);
+	auto successor = std::make_shared<AdmissionHandler> (owner);
+	assert (owner->ReplaceHandler (fresh, successor));
+	assert (successor->AdmissionGeneration () == owner->GetHandlerGeneration ());
+	assert (owner->GetNumHandlers () == 1);
+	owner->Stop ();
+	owner->ClearHandlers ();
+	assert (successor->terminations == 1 && owner->GetNumHandlers () == 0);
+}
+
+void TestHandoverRefusalClosesPipe ()
+{
+	auto owner = std::make_shared<i2p::client::I2PService> ();
+	owner->Start ();
+	const uint64_t generation = owner->GetHandlerGeneration ();
+	owner->Stop ();
+
+	auto upstream = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
+	auto downstream = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
+	upstream->open (boost::asio::ip::tcp::v4 ());
+	downstream->open (boost::asio::ip::tcp::v4 ());
+	auto pipe = i2p::client::CreateSocketsPipe (owner, upstream, downstream);
+	assert (!owner->AddHandler (pipe, generation));
+	pipe->Terminate ();
+	assert (!upstream->is_open () && !downstream->is_open ());
+	assert (owner->GetNumHandlers () == 0);
+
+	// A stale handover after restart is refused and the caller closes its
+	// candidate instead of leaking live endpoints.
+	owner->Start ();
+	auto restartedUpstream = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
+	auto restartedDownstream = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
+	restartedUpstream->open (boost::asio::ip::tcp::v4 ());
+	restartedDownstream->open (boost::asio::ip::tcp::v4 ());
+	auto stalePipe = i2p::client::CreateSocketsPipe (owner, restartedUpstream, restartedDownstream);
+	assert (!owner->AddHandler (stalePipe, generation));
+	stalePipe->Terminate ();
+	assert (!restartedUpstream->is_open () && !restartedDownstream->is_open ());
+	assert (owner->GetNumHandlers () == 0);
+	owner->Stop ();
+}
+
+void TestClearHandlersOnOwnerExecutor ()
+{
+	auto owner = std::make_shared<i2p::client::I2PService> ();
+	owner->Start ();
+	auto handler = std::make_shared<AdmissionHandler> (owner);
+	assert (owner->AddHandler (handler));
+	std::promise<void> done;
+	auto future = done.get_future ();
+	boost::asio::post (owner->GetService (),
+		[owner, handler, &done] ()
+		{
+			// ClearHandlers from the owning executor must run inline
+			// instead of posting and waiting on the same thread.
+			owner->Stop ();
+			owner->ClearHandlers ();
+			try
+			{
+				done.set_value ();
+			}
+			catch (const std::future_error &)
+			{
+			}
+		});
+	future.wait ();
+	assert (handler->terminations == 1);
+	assert (handler->terminatedOnOwnerExecutor);
+	assert (owner->GetNumHandlers () == 0);
 }
 }
 
@@ -669,5 +811,8 @@ int main ()
 	TestOutproxyGroups ();
 	TestNullStreamHandlerAccounting ();
 	TestBridgeStartupFailure ();
+	TestHandlerAdmissionBarrier ();
+	TestHandoverRefusalClosesPipe ();
+	TestClearHandlersOnOwnerExecutor ();
 	return 0;
 }

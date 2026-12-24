@@ -253,6 +253,7 @@ namespace client
 	{
 		if (!m_Stopped.exchange (false, std::memory_order_acq_rel)) return;
 		m_Acceptor.listen ();
+		I2PService::Start ();
 		Accept ();
 	}
 
@@ -270,6 +271,7 @@ namespace client
 		m_Acceptor.close (ec);
 		for (const auto & receiver : receivers)
 			if (receiver && receiver->socket) receiver->socket->close (ec);
+		I2PService::Stop ();
 		ClearHandlers ();
 	}
 
@@ -413,18 +415,22 @@ namespace client
 		std::shared_ptr<AddressReceiver> receiver, std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
 	{
 		std::shared_ptr<I2PTunnelConnection> connection;
+		std::shared_ptr<I2PTunnelConnection> rejected;
 		{
 			std::lock_guard lock (m_AdmissionMutex);
 			if (!m_Stopped.load (std::memory_order_acquire))
 			{
 				LogPrint (eLogDebug, "BOB: New inbound connection");
-				connection = std::make_shared<I2PTunnelConnection> (shared_from_this (), receiver->socket, leaseSet);
-				AddHandler (connection);
+				auto candidate = std::make_shared<I2PTunnelConnection> (shared_from_this (), receiver->socket, leaseSet);
+				if (AddHandler (candidate)) connection = std::move (candidate);
+				else rejected = std::move (candidate);
 			}
 			m_Receivers.erase (receiver);
 		}
 		if (connection)
 			connection->I2PConnect (receiver->data, receiver->dataLen);
+		else if (rejected)
+			rejected->Terminate ();
 		else
 		{
 			boost::system::error_code ec;
@@ -457,6 +463,7 @@ namespace client
 	void BOBI2POutboundTunnel::Start ()
 	{
 		if (!m_Stopped.exchange (false, std::memory_order_acq_rel)) return;
+		I2PService::Start ();
 		Accept ();
 	}
 
@@ -468,6 +475,7 @@ namespace client
 		}
 		auto localDestination = GetLocalDestination ();
 		if (localDestination) localDestination->StopAcceptingStreams ();
+		I2PService::Stop ();
 		ClearHandlers ();
 	}
 
@@ -495,17 +503,21 @@ namespace client
 	void BOBI2POutboundTunnel::HandleAccept (std::shared_ptr<i2p::stream::Stream> stream)
 	{
 		std::shared_ptr<BOBI2PTunnelIncomingConnection> conn;
+		std::shared_ptr<BOBI2PTunnelIncomingConnection> rejected;
 		{
 			std::lock_guard lock (m_AdmissionMutex);
 			if (!m_Stopped.load (std::memory_order_acquire) && stream)
 			{
-				conn = std::make_shared<BOBI2PTunnelIncomingConnection> (
+				auto candidate = std::make_shared<BOBI2PTunnelIncomingConnection> (
 					shared_from_this (), stream, m_Endpoint, m_IsQuiet);
-				AddHandler (conn);
+				if (AddHandler (candidate)) conn = std::move (candidate);
+				else rejected = std::move (candidate);
 			}
 		}
 		if (conn)
 			conn->Connect ();
+		else if (rejected)
+			rejected->Terminate ();
 		else if (stream)
 			stream->AsyncClose ();
 	}

@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <mutex>
 #include <unordered_set>
 #include <memory>
@@ -73,40 +74,43 @@ namespace client
 		size_t SessionLimit () const { return m_SessionLimit; }
 
 		/// Charge new sessions under the publication lock. Existing
-		/// handler handoffs keep their original admission.
-		bool AdmitSession (const std::shared_ptr<I2PServiceHandler> & conn)
-		{
-			std::lock_guard lock (m_HandlersMutex);
-			return conn && IsRunning () && (!m_SessionLimit || m_Handlers.size () < m_SessionLimit)
-				&& m_Handlers.insert (conn).second;
-		}
-
-		inline void AddHandler (std::shared_ptr<I2PServiceHandler> conn)
-		{
-			std::unique_lock<std::mutex> l (m_HandlersMutex);
-			m_Handlers.insert (conn);
-		}
+		/// handler handoffs keep their original admission. The admitted
+		/// handler records the current lifecycle generation.
+		bool AdmitSession (const std::shared_ptr<I2PServiceHandler> & conn);
+		/// Admit a newly created handler in the current running
+		/// generation. Returns false without taking ownership when the
+		/// service is not running or the handler is already registered;
+		/// the caller must terminate the unadmitted candidate.
+		bool AddHandler (std::shared_ptr<I2PServiceHandler> conn);
+		/// Admit a successor handed over by a handler registered in
+		/// @a generation. A callback from an older run (before Stop or
+		/// restart) is refused even when the service is running again.
+		/// The caller retains the candidate and must terminate it on
+		/// refusal.
+		bool AddHandler (std::shared_ptr<I2PServiceHandler> conn, uint64_t generation);
+		/// Current handler admission generation. It changes on Stop(),
+		/// ClearHandlers() and destruction; zero is never admitted.
+		uint64_t GetHandlerGeneration () const;
 		/// Transfer a live registration under the same barrier as
 		/// ClearHandlers. The caller retains both owners and closes
 		/// the successor on failure. A restart cannot revive an
-		/// already detached handoff.
-		bool ReplaceHandler (std::shared_ptr<I2PServiceHandler> prior, std::shared_ptr<I2PServiceHandler> next)
-		{
-			std::lock_guard lock (m_HandlersMutex);
-			if (!next || !m_Running.load () || !m_Handlers.contains (prior)) return false;
-			if (!m_Handlers.insert (next).second) return false;
-			m_Handlers.erase (prior);
-			return true;
-		}
+		/// already detached handoff; the prior handler must belong to
+		/// the current generation.
+		bool ReplaceHandler (std::shared_ptr<I2PServiceHandler> prior, std::shared_ptr<I2PServiceHandler> next);
 		inline void RemoveHandler (std::shared_ptr<I2PServiceHandler> conn)
 		{
 			std::unique_lock<std::mutex> l (m_HandlersMutex);
 			m_Handlers.erase (conn);
 		}
-		/// Detach a snapshot under the registry lock, then terminate its
-		/// handlers outside that lock because termination can re-enter
-		/// RemoveHandler(). Retire earlier readiness requests and stream
-		/// publication authority without reopening a stopped service.
+		/// Close handler admission for the current generation, detach a
+		/// snapshot under the registry lock, then terminate its handlers
+		/// outside that lock because termination can re-enter
+		/// RemoveHandler(). Destination-service handlers are serialized
+		/// on the destination's owning executor when it can still run;
+		/// an executor-thread caller and a stopped/unavailable service
+		/// terminate directly. Retire earlier readiness requests and
+		/// stream publication authority without reopening a stopped
+		/// service.
 		void ClearHandlers ();
 		size_t GetNumHandlers () const
 		{
@@ -262,6 +266,7 @@ namespace client
 		std::shared_ptr<ClientDestination> m_LocalDestination;
 		std::unordered_set<std::shared_ptr<I2PServiceHandler>> m_Handlers;
 		size_t m_SessionLimit = 0;
+		uint64_t m_HandlerGeneration = 1;
 		mutable std::mutex m_HandlersMutex;
 		mutable std::mutex m_ReadinessMutex;
 		std::shared_ptr<ReadyGeneration> m_ReadyGeneration;
@@ -302,6 +307,13 @@ namespace client
 		virtual void Terminate () { Kill (); };
 
 	protected:
+		// Generation captured when the owner admitted this handler.
+		// Handover callbacks pass it to AddHandler() so a late callback
+		// from an earlier run cannot publish into a restarted service.
+		inline uint64_t GetAdmissionGeneration () const noexcept
+		{
+			return m_AdmissionGeneration.load (std::memory_order_acquire);
+		}
 		// Call when terminating or handing over to avoid race conditions
 		inline bool Kill () { return m_Dead.test_and_set (); }
 		// Call when done to clean up (make sure Kill is called first)
@@ -316,8 +328,15 @@ namespace client
 		inline std::shared_ptr<I2PService> GetOwner () const { return m_Service.lock (); }
 
 	private:
+		friend class I2PService;
+		void SetAdmissionGeneration (uint64_t generation) noexcept
+		{
+			m_AdmissionGeneration.store (generation, std::memory_order_release);
+		}
+
 		std::weak_ptr<I2PService> m_Service;
 		std::atomic_flag m_Dead; //To avoid cleaning up multiple times
+		std::atomic<uint64_t> m_AdmissionGeneration { 0 };
 	};
 
 	const size_t SOCKETS_PIPE_BUFFER_SIZE = 8192 * 8;

@@ -17,6 +17,8 @@
 #include "I2PService.h"
 #include "HTTPGzip.h"
 #include <algorithm>
+#include <chrono>
+#include <future>
 #include <limits>
 #include <boost/asio/error.hpp>
 #include <boost/system/system_error.hpp>
@@ -48,7 +50,11 @@ namespace client
 
 	I2PService::~I2PService ()
 	{
-		m_Running.store (false);
+		{
+			std::lock_guard lock (m_HandlersMutex);
+			m_Running.store (false, std::memory_order_release);
+			if (++m_HandlerGeneration == 0) m_HandlerGeneration = 1;
+		}
 		RetireIdleCheckTimer ();
 		ResetReadyGeneration (false);
 		ClearHandlers ();
@@ -63,10 +69,62 @@ namespace client
 		return true;
 	}
 
+	bool I2PService::AdmitSession (const std::shared_ptr<I2PServiceHandler> & conn)
+	{
+		std::lock_guard lock (m_HandlersMutex);
+		if (!conn || !m_Running.load (std::memory_order_acquire)
+			|| (m_SessionLimit && m_Handlers.size () >= m_SessionLimit))
+			return false;
+		if (!m_Handlers.insert (conn).second) return false;
+		conn->SetAdmissionGeneration (m_HandlerGeneration);
+		return true;
+	}
+
+	bool I2PService::AddHandler (std::shared_ptr<I2PServiceHandler> conn)
+	{
+		std::lock_guard lock (m_HandlersMutex);
+		if (!conn || !m_Running.load (std::memory_order_acquire)) return false;
+		if (!m_Handlers.insert (conn).second) return false;
+		conn->SetAdmissionGeneration (m_HandlerGeneration);
+		return true;
+	}
+
+	bool I2PService::AddHandler (std::shared_ptr<I2PServiceHandler> conn, uint64_t generation)
+	{
+		std::lock_guard lock (m_HandlersMutex);
+		if (!conn || !m_Running.load (std::memory_order_acquire) || !generation
+			|| generation != m_HandlerGeneration)
+			return false;
+		if (!m_Handlers.insert (conn).second) return false;
+		conn->SetAdmissionGeneration (m_HandlerGeneration);
+		return true;
+	}
+
+	uint64_t I2PService::GetHandlerGeneration () const
+	{
+		std::lock_guard lock (m_HandlersMutex);
+		return m_HandlerGeneration;
+	}
+
+	bool I2PService::ReplaceHandler (std::shared_ptr<I2PServiceHandler> prior, std::shared_ptr<I2PServiceHandler> next)
+	{
+		std::lock_guard lock (m_HandlersMutex);
+		if (!prior || !next || !m_Running.load (std::memory_order_acquire) || !m_Handlers.contains (prior)
+			|| prior->GetAdmissionGeneration () != m_HandlerGeneration)
+			return false;
+		if (!m_Handlers.insert (next).second) return false;
+		m_Handlers.erase (prior);
+		next->SetAdmissionGeneration (m_HandlerGeneration);
+		return true;
+	}
+
 	void I2PService::Start ()
 	{
 		ResetReadyGeneration (true);
-		m_Running.store (true);
+		{
+			std::lock_guard lock (m_HandlersMutex);
+			m_Running.store (true, std::memory_order_release);
+		}
 		if (m_CloseIdleTime || m_ReduceIdleTime)
 		{
 			if (m_LocalDestination && (m_IdleHandover || m_LocalDestination->GetRefCounter () == 1))
@@ -85,7 +143,11 @@ namespace client
 	void I2PService::Stop ()
 	{
 		ResetReadyGeneration (false);
-		m_Running.store (false);
+		{
+			std::lock_guard lock (m_HandlersMutex);
+			m_Running.store (false, std::memory_order_release);
+			if (++m_HandlerGeneration == 0) m_HandlerGeneration = 1;
+		}
 		RetireIdleCheckTimer ();
 	}
 
@@ -94,17 +156,88 @@ namespace client
 		// Clearing handlers also retires in-flight stream completions. Keep
 		// an open service usable, but never reopen a stopped generation.
 		ResetReadyGeneration (true, true);
-		// Snapshot and detach under the lock, then terminate outside it: a
-		// handler's Terminate() re-enters RemoveHandler through Done() and
-		// may close sockets whose completion handlers run on another thread.
+		// Snapshot and detach under the lock after closing this generation.
+		// A callback from an earlier run can no longer publish into the
+		// cleared registry. Terminate outside the lock because termination
+		// re-enters RemoveHandler through Done().
 		std::vector<std::shared_ptr<I2PServiceHandler>> handlers;
+		std::shared_ptr<ClientDestination> destination;
 		{
 			std::unique_lock<std::mutex> l (m_HandlersMutex);
+			if (++m_HandlerGeneration == 0) m_HandlerGeneration = 1;
 			handlers.assign (m_Handlers.begin (), m_Handlers.end ());
 			m_Handlers.clear ();
+			destination = m_LocalDestination;
 		}
-		for (auto & handler : handlers)
-			if (handler) handler->Terminate ();
+		if (handlers.empty ()) return;
+		auto terminateBatch = [] (const std::vector<std::shared_ptr<I2PServiceHandler>> & batch)
+		{
+			for (auto & handler : batch)
+				if (handler) handler->Terminate ();
+		};
+		if (!destination)
+		{
+			terminateBatch (handlers);
+			return;
+		}
+		auto & service = destination->GetService ();
+		// The owning executor serializes handler teardown with callbacks.
+		// An executor-thread caller must terminate inline, and a stopped or
+		// non-running owned service has no callback that can race with direct
+		// teardown.
+		if (service.stopped () || service.get_executor ().running_in_this_thread ()
+			|| !destination->IsExecutorRunning ())
+		{
+			terminateBatch (handlers);
+			return;
+		}
+		auto batch = std::make_shared<std::vector<std::shared_ptr<I2PServiceHandler>>> (std::move (handlers));
+		auto done = std::make_shared<std::promise<void>> ();
+		auto future = done->get_future ();
+		auto finish = [done] () noexcept
+		{
+			try
+			{
+				done->set_value ();
+			}
+			catch (const std::future_error &)
+			{
+			}
+		};
+		try
+		{
+			boost::asio::post (service,
+				[batch, finish] ()
+				{
+					try
+					{
+						for (auto & handler : *batch)
+							if (handler) handler->Terminate ();
+					}
+					catch (...)
+					{
+						finish ();
+						throw;
+					}
+					finish ();
+				});
+		}
+		catch (...)
+		{
+			// A rejected post did not enqueue ownership of the batch.
+			terminateBatch (*batch);
+			return;
+		}
+		if (future.wait_for (std::chrono::seconds (STOP_ON_SERVICE_TIMEOUT))
+			!= std::future_status::ready)
+		{
+			// An externally managed executor that never runs cannot complete
+			// the posted teardown. The detached handlers remain owned by the
+			// queued closure until that executor runs or is destroyed; do not
+			// race direct termination from this thread.
+			LogPrint (eLogError, "I2PService: Handler teardown did not run on destination service within ",
+				STOP_ON_SERVICE_TIMEOUT, " seconds");
+		}
 	}
 
 	void I2PService::SetConnectTimeout (uint64_t timeout)
