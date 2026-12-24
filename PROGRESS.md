@@ -10676,7 +10676,13 @@ corrections, all now Implemented / static pending fresh CI:
   package-ownership checks, shell syntax and upgrade/remove lifecycles);
   four slower rows reached the upgrade rebuild and hit the 2-hour
   container timeout, so the container budget is now 3.5 hours with a
-  5-hour job timeout pending a fresh run.
+  5-hour job timeout pending a fresh run. Fedora `9d41ebab5` passed Fedora
+  44/45 RPM builds, 211/211 tests, rpmlint and payload checks; rawhide
+  rpmlint 2.10 reported the unused technical-spelling filter as an error
+  and Mock hit its 100-minute timeout under load. Summaries/descriptions
+  now avoid technical spellings, the rpmlintrc keeps only the runtime
+  logrotate filter, and Mock has a 3.5-hour container/5-hour job budget
+  pending fresh validation.
 
 Local static checks passed: `git diff --check`, Perl syntax for changed
 scripts/tests, `check-workflows.pl`, `check-packaging.cmake`,

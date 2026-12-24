@@ -75,12 +75,13 @@ C++ implementation of I2P built as a rolling snapshot from the main
 branch.
 
 This package contains the router daemon, default configuration and
-read-only certificates, the systemd unit with sysusers/tmpfiles policy,
-the logrotate fragment, the router manual page, README and changelog.
+read-only certificates, the service unit with account and runtime
+directory policy, the log rotation fragment, the router manual page,
+README and change log.
 
 
 %package tui
-Summary:       ncurses TUI for the openi2pd router
+Summary:       Terminal TUI for the openi2pd router
 Requires: %{name}%{?_isa} = %{version}-%{release}
 Requires: hicolor-icon-theme
 Conflicts: i2pd-tui
@@ -103,8 +104,8 @@ Conflicts: i2pd-tools
 Native auxiliary tools for working with I2P keys, destinations,
 RouterInfo files, families and base64 data, plus the Perl i2pdctl
 I2PControl client. The tools do not depend on the router package; the
-Perl client can use IO::Socket::SSL or the openssl command for its
-HTTPS fallback.
+Perl client can use IO::Socket::SSL or an external TLS command-line
+client for its HTTPS fallback.
 
 
 %package selinux

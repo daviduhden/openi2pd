@@ -561,16 +561,19 @@ of manager startup and of the existing start-limit settings.
   `execlineb` scripts out of `sh -n`.
 - Fedora rpmlint flags the unowned runtime `/var/log/i2pd` logrotate
   target, deprecated `%{_sourcedir}` in `%prep`, and technical words in
-  descriptions as errors. Derive the source directory from `%{SOURCE0}`
-  (`cd "$(dirname "%{SOURCE0}")"`), pass the documented
-  `contrib/rpm/i2pd.rpmlintrc` via `--rpmlintrc`, and do not feed a large
+  summaries/descriptions; rpmlint 2.8 marks those spellings as errors while
+  rawhide 2.10 downgrades them to warnings and reports any now-unused filter
+  as `E: unused-rpmlintrc-filter`. Derive the source directory from
+  `%{SOURCE0}` (`cd "$(dirname "%{SOURCE0}")"`), keep `i2pd.rpmlintrc` for
+  only the intentional runtime logrotate path, avoid technical spellings in
+  summaries/descriptions instead of filtering them, and do not feed a large
   text variable as a grep filename operand (use a here-string). Give the
-  concurrent Fedora 44/45/Rawhide RPM container jobs a larger timeout than
-  the earlier 75 minutes; Fedora LTO builds approached that bound under
-  contention while Mock succeeded. Arch/Artix rows also build the base
-  package and a dotted-pkgrel upgrade package (two full LTO compiles);
-  the container budget must exceed two hours or otherwise valid upgrade
-  builds hit exit 124 near the end, while sibling rows complete.
+  concurrent Fedora 44/45/Rawhide RPM and Mock jobs generous timeouts
+  (3.5-hour container/5-hour job); Fedora LTO and Mock builds exceeded 75/100
+  minutes under contention while sibling runs succeeded. Arch/Artix rows also
+  build the base package and a dotted-pkgrel upgrade package (two full LTO
+  compiles); the container budget must exceed two hours or otherwise valid
+  upgrade builds hit exit 124 near the end, while sibling rows complete.
 
 ## Do not
 

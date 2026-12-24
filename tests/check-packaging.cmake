@@ -81,6 +81,7 @@ read_file("${PROJECT_ROOT}/debian/i2pd.lintian-overrides" debian_i2pd_lintian)
 read_file("${PROJECT_ROOT}/debian/i2pd-tui.lintian-overrides" debian_tui_lintian)
 read_file("${PROJECT_ROOT}/.github/workflows/packaging.yml" packaging_workflow)
 read_file("${PROJECT_ROOT}/.github/workflows/arch-artix.yml" arch_workflow)
+read_file("${PROJECT_ROOT}/.github/workflows/rpm-distribution.yml" rpm_workflow)
 read_file("${PROJECT_ROOT}/contrib/ci/arch-build-test.sh" arch_build_script)
 read_file("${PROJECT_ROOT}/debian/rules" debian_rules)
 read_file("${PROJECT_ROOT}/contrib/ci/debian-derivative-test.sh"
@@ -577,6 +578,10 @@ assert_contains("${arch_workflow}" "timeout --kill-after=30s 12600s docker run"
   "Arch/Artix container timeout must allow base plus upgrade LTO rebuilds")
 assert_contains("${arch_workflow}" "timeout-minutes: 300"
   "Arch/Artix job timeout must exceed the container budget")
+assert_contains("${rpm_workflow}" "timeout --kill-after=30s 12600s docker run"
+  "Fedora Mock container timeout must allow concurrent LTO rebuilds")
+assert_contains("${rpm_workflow}" "timeout-minutes: 300"
+  "Fedora Mock job timeout must exceed the container budget")
 
 assert_contains("${debian_tests_control}" "systemd"
   "autopkgtest must install the unit validator")
@@ -953,8 +958,12 @@ assert_contains("${fedora_rpm_build}" "<<<\"$spec_text\""
   "Fedora RPM validation must feed the spec text to grep via stdin")
 assert_contains("${rpm_rpmlintrc}" "logrotate-log-dir-not-packaged"
   "RPM rpmlint filters must document the runtime log directory exception")
-assert_contains("${rpm_rpmlintrc}" "spelling-error"
-  "RPM rpmlint filters must document technical package names")
+assert_absent("${rpm_rpmlintrc}" "spelling-error"
+  "RPM descriptions must avoid technical spellings instead of an unused filter")
+assert_contains("${rpm}" "Summary:       Terminal TUI for the openi2pd router"
+  "RPM TUI summary must avoid a technical spelling error")
+assert_contains("${rpm_git}" "Summary:       Terminal TUI for the openi2pd router"
+  "Git RPM TUI summary must avoid a technical spelling error")
 read_file("${PROJECT_ROOT}/contrib/rpm/source.sha256" rpm_source_checksum)
 string(STRIP "${rpm_source_checksum}" rpm_source_checksum_stripped)
 string(REGEX MATCH "^[0-9a-f]+  openi2pd-${_version}-source\\.tar\\.gz$"

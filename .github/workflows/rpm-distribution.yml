@@ -280,7 +280,7 @@ jobs:
   mock-build:
     name: Fedora mock rebuild
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       FEDORA_RELEASE: "45"
       FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
@@ -367,7 +367,7 @@ jobs:
           }
           trap cleanup_mock EXIT
           set +e
-          timeout --kill-after=30s 6000s docker run --name "$container" --rm \
+          timeout --kill-after=30s 12600s docker run --name "$container" --rm \
             --privileged --cap-add SYS_ADMIN \
             -v "$PWD:/work" -w /work \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
@@ -387,7 +387,7 @@ jobs:
           set -e
           if [ "$rc" -ne 0 ]; then
             if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
-              echo "mock rebuild timed out after 6000s (status $rc); see evidence/mock-build.log and mock-out/build.log/root.log" >&2
+              echo "mock rebuild timed out after 12600s (status $rc); see evidence/mock-build.log and mock-out/build.log/root.log" >&2
             else
               echo "mock rebuild failed with status $rc; see evidence/mock-build.log and mock-out/build.log/root.log" >&2
             fi

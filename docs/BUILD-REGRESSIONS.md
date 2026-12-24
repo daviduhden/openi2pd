@@ -224,7 +224,14 @@ were corrected statically and then re-run:
   concurrent LTO builds. Static follow-up derives the checksum directory
   from `%{SOURCE0}`, adds `contrib/rpm/i2pd.rpmlintrc` passed with
   `--rpmlintrc`, fixes the grep here-string, and raises the RPM job and
-  container timeouts. A fresh Fedora run is pending.
+  container timeouts. Follow-up run `9d41ebab5`/`51552599404` passed the
+  complete Fedora 44 and 45 RPM/rpmlint/payload checks with 211/211 tests;
+  rawhide rpmlint 2.10 downgraded technical spellings to warnings and
+  reported the now-unused spelling filter as `E: unused-rpmlintrc-filter`,
+  while Mock hit the 6000 s container timeout during concurrent LTO. The
+  specs now avoid those technical spellings in summaries/descriptions,
+  `i2pd.rpmlintrc` keeps only the runtime logrotate filter, and Mock uses
+  the same 12600 s/300 min budget. A fresh Fedora run is pending.
 - `8fa304004`/`51521985153` passed AppArmor and both Debian package
   reproducibility comparisons after excluding `.buildinfo`/`.changes`
   wall-clock metadata; all actual package and source artifacts matched.

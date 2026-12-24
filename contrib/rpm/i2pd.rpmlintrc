@@ -8,5 +8,3 @@
 # payload. The logrotate fragment only targets /var/log/i2pd/*.log when
 # the operator opts into file logging.
 addFilter(r"E: logrotate-log-dir-not-packaged ")
-# These are technical package and protocol names, not spelling errors.
-addFilter(r"E: spelling-error .*'(systemd|sysusers|tmpfiles|logrotate|changelog|ncurses|openssl)'")

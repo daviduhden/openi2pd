@@ -109,9 +109,11 @@ opt-in (`OPENSSL_CONF` or `update-crypto-policies --set LEGACY`); the package
 does not override the system crypto policy. The stable `%prep` verifies
 the archive from the directory of `%{SOURCE0}` (avoiding the deprecated
 `%{_sourcedir}` macro), and `contrib/rpm/i2pd.rpmlintrc` documents the
-intentional non-owned `/var/log/i2pd` logrotate target and technical-name
-spelling exceptions passed via `--rpmlintrc`; the manual RPM job allows
-enough wall-clock time for concurrent Fedora 44/45/Rawhide builds. A direct
+intentional non-owned `/var/log/i2pd` logrotate target passed via
+`--rpmlintrc`. Package summaries and descriptions avoid technical terms that
+older rpmlint dictionaries flag, because newer rpmlint treats unused
+spelling filters as errors. Both the RPM and Mock jobs allow enough
+wall-clock time for concurrent LTO builds. A direct
 `rpmbuild` needs the spec's versioned BuildRequires, including GCC 13+,
 CMake 3.24+, Ninja, Boost 1.81+ with Fedora's separate
 `boost-json`/`boost-url`, OpenSSL 3.0.2+, MiniUPnPc 2.2.6+, ncurses,
@@ -120,7 +122,8 @@ them in the target chroot.
 
 Place the verified `openi2pd-4.1.0-source.tar.gz` tarball and `source.sha256`
 beside each other in the source directory used by Mock or `rpmbuild`; `%prep`
-runs `sha256sum -c source.sha256` before `%autosetup`. Build with Mock against
+runs `sha256sum -c source.sha256` from the directory of `%{SOURCE0}` before
+`%autosetup`. Build with Mock against
 the target release:
 
 ```sh

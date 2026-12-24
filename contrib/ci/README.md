@@ -27,7 +27,8 @@ locally. Local work is static review plus compile-free checks.
   selected for slow TCG. `pinned_images` pins the reviewed Fedora
   container and bootc base/builder digests. Hosted runners commonly lack
   KVM, so do not treat a skipped VM job or the capability report as VM
-  validation. The Mock job captures container and build logs on failure
+  validation. The Mock job uses a 3.5-hour container budget (5-hour job)
+  and captures container and build logs on failure
   or timeout and reports an explicit no-RPMs diagnostic.
 - `.github/workflows/debian-derivatives.yml` validates the common
   Debian source package on official `debian:stable`, `debian:testing`,

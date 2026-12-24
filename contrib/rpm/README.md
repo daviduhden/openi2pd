@@ -18,9 +18,11 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
   `Source1`. `%prep` runs `sha256sum -c` in the directory of `%{SOURCE0}`
   before `%autosetup`, so the tarball must be in `SOURCES` beside the
   checksum without relying on the deprecated `%{_sourcedir}` macro.
-- `i2pd.rpmlintrc` filters only the documented technical-name spelling
-  reports and the intentional runtime `/var/log/i2pd` logrotate path;
-  `contrib/ci/fedora-rpm-build.sh` passes it with `--rpmlintrc`.
+- `i2pd.rpmlintrc` filters only the intentional runtime `/var/log/i2pd`
+  logrotate path; `contrib/ci/fedora-rpm-build.sh` passes it with
+  `--rpmlintrc`. Package summaries and descriptions avoid technical terms
+  that older rpmlint dictionaries flag, because newer rpmlint treats an
+  unused filter as an error.
 - `contrib/static/i2pd.spec` packages the prebuilt static musl binary
   produced by `contrib/static/build-musl.sh` and invoked through
   `contrib/static/package.sh rpm`.

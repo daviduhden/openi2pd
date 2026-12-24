@@ -2830,7 +2830,15 @@ use-of-RPM_SOURCE_DIR`, `E: logrotate-log-dir-not-packaged`, and
 The follow-up uses `cd "$(dirname "%{SOURCE0}")"` for checksum verification,
 passes a documented `contrib/rpm/i2pd.rpmlintrc` with `--rpmlintrc`, feeds
 `$spec_text` via a here-string, and raises the RPM job/container timeout to
-210/180 minutes.
+210/180 minutes. Run `51552599404` on `9d41ebab5` then passed Fedora 44
+and 45 completely (211/211 tests, rpmlint 0 errors, payload/checksum
+checks). Fedora rawhide (rpmlint 2.10) downgraded the technical spelling
+terms to warnings and reported the now-unused spelling filter as an
+`unused-rpmlintrc-filter` error; the Mock rebuild reached the 6000 s
+container timeout under concurrent LTO load (exit 137). Summaries and
+descriptions now avoid the technical terms instead of filtering them,
+`i2pd.rpmlintrc` retains only the runtime logrotate filter, and Mock uses a
+12600 s container/300-minute job budget.
 
 Arch/Artix run `51536425682` on `7f7592909` succeeded for six of ten
 rows (`artix-s6`, `artix-git-s6`, `artix-dinit`, `artix-git-dinit`,
