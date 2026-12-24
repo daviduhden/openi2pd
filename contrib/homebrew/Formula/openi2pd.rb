@@ -194,9 +194,9 @@ class Openi2pd < Formula
 
     (testpath/"plain.txt").write "openi2pd homebrew test\n"
     (testpath/"plain.b64").write shell_output(
-      "#{bin}/i2pbase64 #{testpath}/plain.txt",
+      "#{bin}/i2pbase64 #{testpath}/plain.txt"
     )
     assert_equal "openi2pd homebrew test\n",
-                 shell_output("#{bin}/i2pbase64 -d #{testpath}/plain.b64"),
+                 shell_output("#{bin}/i2pbase64 -d #{testpath}/plain.b64")
   end
 end
