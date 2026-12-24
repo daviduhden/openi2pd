@@ -1011,8 +1011,8 @@ assert_contains("${homebrew_formula}" "depends_on \"miniupnpc\""
   "Homebrew formula must declare MiniUPnPc")
 assert_contains("${homebrew_formula}" "depends_on \"ncurses\""
   "Homebrew formula must declare ncurses")
-assert_contains("${homebrew_formula}" "depends_on \"zlib\""
-  "Homebrew formula must declare zlib")
+assert_contains("${homebrew_formula}" "depends_on \"zlib-ng-compat\""
+  "Homebrew formula must declare zlib-ng-compat")
 assert_contains("${homebrew_formula}" "depends_on \"perl\""
   "Homebrew formula must declare Perl for i2pdctl")
 assert_absent("${homebrew_formula}" "uses_from_macos"

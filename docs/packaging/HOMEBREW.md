@@ -79,7 +79,7 @@ the upstream project, not this tap. The fork's formula is Linux-only with
 
 The Linux Homebrew formula uses Homebrew-provided build and runtime
 dependencies: `cmake`, `ninja`, `boost` (including the compiled JSON and URL
-libraries), `openssl@4`, `miniupnpc`, `ncurses`, `zlib` and `perl` for
+libraries), `openssl@4`, `miniupnpc`, `ncurses`, `zlib-ng-compat` and `perl` for
 `i2pdctl`. The build is a normal CMake/Ninja source build; GNU Make, Java and
 Python are not required.
 

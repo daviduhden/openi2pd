@@ -521,7 +521,7 @@ class Openi2pd < Formula
   depends_on "ncurses"
   depends_on "openssl\@4"
   depends_on "perl"
-  depends_on "zlib"
+  depends_on "zlib-ng-compat"
 
   conflicts_with "i2pd"
   deny_network_access!

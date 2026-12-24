@@ -521,7 +521,9 @@ of manager startup and of the existing start-limit settings.
   before style/audit/install in manual formula validation. Homebrew's
   `service do` block evaluates in `Homebrew::Service`, which delegates only
   `opt_prefix`/`opt_bin`/`etc`/`var` and not `opt_share`; use
-  `opt_prefix/share/i2pd/certificates` there.
+  `opt_prefix/share/i2pd/certificates` there. Linux Homebrew core now provides
+  zlib through `zlib-ng-compat` (Boost also depends on it); declaring plain
+  `zlib` makes `brew linkage --test` report an indirect-dependency mismatch.
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,

@@ -27,7 +27,7 @@ class Openi2pd < Formula
   depends_on "ncurses"
   depends_on "openssl@4"
   depends_on "perl"
-  depends_on "zlib"
+  depends_on "zlib-ng-compat"
 
   conflicts_with "i2pd",
                 because: "both install the same i2pd binary and configuration paths"
@@ -39,7 +39,7 @@ class Openi2pd < Formula
     miniupnpc = dep("miniupnpc")
     ncurses = dep("ncurses")
     openssl = dep("openssl")
-    zlib = dep("zlib")
+    zlib = dep("zlib-ng-compat")
     prefixes = [boost, miniupnpc, ncurses, openssl, zlib].map(&:opt_prefix)
     miniupnpc_library = miniupnpc.opt_lib/shared_library("libminiupnpc")
 
