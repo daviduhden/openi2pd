@@ -23,7 +23,10 @@
 #include <vector>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <future>
+#include <mutex>
+#include <type_traits>
 #include <cstring>
 #include "Base.h"
 #include "Crypto.h"
@@ -385,16 +388,23 @@ namespace client
 
 	LeaseSetDestination::~LeaseSetDestination ()
 	{
+		m_IsStopped.store (true, std::memory_order_release);
 		if (!m_LeaseSetSecret.empty ()) OPENSSL_cleanse (m_LeaseSetSecret.data (), m_LeaseSetSecret.size ());
-		if (m_Pool) i2p::tunnel::tunnels.DeleteTunnelPool (m_Pool);
 		// The request map belongs to the service executor. Stop() may be
 		// called off-thread, so final completion stays here after weak-owner
 		// callbacks can no longer access the object.
-		for (auto & it : m_LeaseSetRequests) it.second->Complete (nullptr);
+		for (auto & it : m_LeaseSetRequests)
+		{
+			it.second->requestTimeoutTimer.cancel ();
+			it.second->Complete (nullptr);
+		}
+		m_LeaseSetRequests.clear ();
+		if (m_Pool) i2p::tunnel::tunnels.DeleteTunnelPool (m_Pool);
 	}
 
 	void LeaseSetDestination::Start ()
 	{
+		m_IsStopped.store (false, std::memory_order_release);
 		if (m_Nickname.empty ())
 			m_Nickname = i2p::data::GetIdentHashAbbreviation (GetIdentHash ()); // set default nickname
 		LoadTags ();
@@ -413,8 +423,21 @@ namespace client
 
 	void LeaseSetDestination::Stop ()
 	{
+		m_IsStopped.store (true, std::memory_order_release);
 		m_IncomingMsgsQueue.Stop ();
 		m_CleanupTimer.cancel ();
+		// Complete every pending lookup on its owner thread (or inline when
+		// the service is already stopped). Retire the map first so a
+		// reentrant RequestDestination cannot see or resurrect an old entry.
+		std::vector<std::shared_ptr<LeaseSetRequest>> pending;
+		pending.reserve (m_LeaseSetRequests.size ());
+		for (auto & it : m_LeaseSetRequests)
+		{
+			it.second->requestTimeoutTimer.cancel ();
+			pending.push_back (it.second);
+		}
+		m_LeaseSetRequests.clear ();
+		for (auto & request : pending) request->Complete (nullptr);
 		StopPublishing ();
 		if (m_Pool)
 		{
@@ -1240,14 +1263,28 @@ namespace client
 		const i2p::data::IdentHash & dest, LookupCompletion completion,
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret)
 	{
-		const bool ready = m_Pool && IsReady ();
+		const bool ready = !m_IsStopped.load (std::memory_order_acquire) && m_Pool && IsReady ();
+		auto fail = [completion = std::move (completion)] () mutable
+		{
+			if (completion.onNoTunnels)
+				completion.onNoTunnels ();
+			else if (completion.complete)
+				completion.complete (nullptr);
+		};
+		if (m_Service.stopped ())
+		{
+			// A stopped executor never runs the posted completion. Deliver it
+			// directly instead of leaving the caller waiting forever.
+			fail ();
+			return false;
+		}
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
 		boost::asio::post (m_Service,
 			[weak, dest, ready, completion = std::move (completion), blinded = std::move (blinded),
 				secret = std::move (secret)] () mutable
 			{
 				auto self = weak.lock ();
-				if (self && ready && self->IsReady ())
+				if (self && !self->m_IsStopped.load (std::memory_order_acquire) && ready && self->IsReady ())
 					self->RequestLeaseSet (dest, std::move (completion.complete), std::move (blinded), std::move (secret),
 						std::move (completion.onMeta), std::move (completion.onNoTunnels));
 				else if (completion.onNoTunnels)
@@ -1262,9 +1299,15 @@ namespace client
 		std::shared_ptr<const i2p::data::BlindedPublicKey> dest, RequestComplete requestComplete,
 		const uint8_t * secret, size_t secretLen)
 	{
-		if (!dest || !m_Pool || !IsReady ())
+		if (!dest || m_IsStopped.load (std::memory_order_acquire) || !m_Pool || !IsReady ())
 		{
-			if (requestComplete) boost::asio::post (m_Service, [requestComplete] (void) { requestComplete (nullptr); });
+			if (requestComplete)
+			{
+				if (m_Service.stopped ())
+					requestComplete (nullptr);
+				else
+					boost::asio::post (m_Service, [requestComplete] (void) { requestComplete (nullptr); });
+			}
 			return false;
 		}
 		// The client-auth material is a 32-byte DH private key or PSK. Any
@@ -1278,8 +1321,18 @@ namespace client
 		if (leaseSet)
 		{
 			if (requestComplete)
-				boost::asio::post (m_Service, [requestComplete, leaseSet] (void) { requestComplete (leaseSet); });
+			{
+				if (m_Service.stopped ())
+					requestComplete (leaseSet);
+				else
+					boost::asio::post (m_Service, [requestComplete, leaseSet] (void) { requestComplete (leaseSet); });
+			}
 			return true;
+		}
+		if (m_Service.stopped ())
+		{
+			if (requestComplete) requestComplete (nullptr);
+			return false;
 		}
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
 		boost::asio::post (m_Service,
@@ -1287,7 +1340,14 @@ namespace client
 				authSecret = std::move (authSecret)] () mutable
 			{
 				if (auto self = weak.lock ())
-					self->RequestLeaseSet (storeHash, requestComplete, std::move (dest), std::move (authSecret));
+				{
+					if (self->m_IsStopped.load (std::memory_order_acquire))
+					{
+						if (requestComplete) requestComplete (nullptr);
+					}
+					else
+						self->RequestLeaseSet (storeHash, requestComplete, std::move (dest), std::move (authSecret));
+				}
 				else if (requestComplete)
 					requestComplete (nullptr);
 			});
@@ -1322,6 +1382,14 @@ namespace client
 		std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey, std::vector<uint8_t> authSecret,
 		std::function<void (const i2p::data::IdentHash &)> onMeta, std::function<void ()> onNoTunnels)
 	{
+		if (m_IsStopped.load (std::memory_order_acquire))
+		{
+			if (requestComplete)
+				requestComplete (nullptr);
+			else if (onNoTunnels)
+				onNoTunnels ();
+			return;
+		}
 		std::unordered_set<i2p::data::IdentHash> excluded;
 		const auto storeTargetKind = requestedBlindedKey
 			? i2p::data::StoreTargetKind::EncryptedLeaseSet2
@@ -1982,11 +2050,26 @@ namespace client
 			LogPrint (eLogError, "Destination: Request callback is not specified in CreateStream");
 			return;
 		}
+		if (GetService ().stopped ())
+		{
+			streamRequestComplete (nullptr);
+			return;
+		}
 		auto leaseSet = FindLeaseSet (dest);
 		if (leaseSet)
 		{
-			auto stream = (!leaseSet->IsIncompatibleCrypto ()) ? CreateStream (leaseSet, port) : nullptr;
-			boost::asio::post (GetService (), [streamRequestComplete, stream] () { streamRequestComplete (stream); });
+			// Creating the outgoing stream belongs on the destination
+			// executor, not on a subscription or proxy caller thread.
+			std::weak_ptr<ClientDestination> weak = GetSharedFromThis ();
+			boost::asio::post (GetService (),
+				[weak, streamRequestComplete, leaseSet, port] ()
+				{
+					auto s = weak.lock ();
+					if (s && leaseSet && !leaseSet->IsIncompatibleCrypto ())
+						streamRequestComplete (s->CreateStream (leaseSet, port));
+					else
+						streamRequestComplete (nullptr);
+				});
 		}
 		else
 		{
@@ -2023,6 +2106,47 @@ namespace client
 			});
 	}
 
+	namespace
+	{
+		// Heap-owned completion state for the legacy synchronous stream API.
+		// The wait is sliced so a stopped executor or a bounded deadline can
+		// never leave the caller blocked forever, while a late completion
+		// still owns its result and never touches a stack frame.
+		class StreamRequestWait
+		{
+		public:
+			StreamRequestWait (boost::asio::io_context & service, std::chrono::steady_clock::time_point deadline)
+				: m_Service (service)
+				, m_Deadline (deadline)
+			{
+			}
+			void notify_all () { m_Changed.notify_all (); }
+			void abort ()
+			{
+				m_Aborted.store (true, std::memory_order_release);
+				m_Changed.notify_all ();
+			}
+			template <typename Lock, typename Predicate>
+			void wait (Lock & l, Predicate done)
+			{
+				while (!done ())
+				{
+					if (m_Aborted.load (std::memory_order_acquire) || m_Service.stopped ()
+						|| std::chrono::steady_clock::now () >= m_Deadline)
+						return;
+					m_Changed.wait_until (l, std::min (m_Deadline,
+						std::chrono::steady_clock::now () + std::chrono::milliseconds (100)), done);
+				}
+			}
+
+		private:
+			boost::asio::io_context & m_Service;
+			std::chrono::steady_clock::time_point m_Deadline;
+			std::condition_variable m_Changed;
+			std::atomic<bool> m_Aborted { false };
+		};
+	}
+
 	template <typename Dest>
 	std::shared_ptr<i2p::stream::Stream> ClientDestination::CreateStreamSync (const Dest & dest, uint16_t port)
 	{
@@ -2033,28 +2157,46 @@ namespace client
 			LogPrint (eLogError, "Destination: Synchronous stream creation requires an external caller");
 			return nullptr;
 		}
-		bool done = false;
-		std::shared_ptr<i2p::stream::Stream> stream;
-		std::condition_variable streamRequestComplete;
-		std::mutex streamRequestCompleteMutex;
-		CreateStream (
-			[&done, &streamRequestComplete, &streamRequestCompleteMutex, &stream] (
-				std::shared_ptr<i2p::stream::Stream> s)
+		struct State
+		{
+			State (boost::asio::io_context & service, std::chrono::steady_clock::time_point deadline)
+				: waiter (service, deadline)
 			{
-				{
-					std::lock_guard<std::mutex> l (streamRequestCompleteMutex);
-					stream = std::move (s);
-					done = true;
-					// Keep notification inside the lock: returning destroys
-					// the caller's condition variable immediately afterward.
-					streamRequestComplete.notify_all ();
-				}
+			}
+			std::mutex mutex;
+			StreamRequestWait waiter;
+			bool done = false;
+			std::shared_ptr<i2p::stream::Stream> stream;
+		};
+		auto state = std::make_shared<State> (
+			GetService (), std::chrono::steady_clock::now () + std::chrono::milliseconds (MAX_LEASESET_REQUEST_TIMEOUT + 1000));
+		CreateStream (
+			[state] (std::shared_ptr<i2p::stream::Stream> s)
+			{
+				std::lock_guard<std::mutex> l (state->mutex);
+				state->stream = std::move (s);
+				state->done = true;
+				// Keep notification inside the lock while the completion owns
+				// the heap state.
+				state->waiter.notify_all ();
 			},
 			dest, port);
 		// Publish both the result and completion under one mutex. Volatile
 		// does not synchronize a caller with the destination's executor.
-		std::unique_lock<std::mutex> l (streamRequestCompleteMutex);
+		auto & streamRequestComplete = state->waiter;
+		std::unique_lock<std::mutex> l (state->mutex);
+		auto & done = state->done;
 		streamRequestComplete.wait (l, [&done] { return done; });
+		const bool completed = done;
+		auto stream = completed ? state->stream : nullptr;
+		l.unlock ();
+		if (!completed)
+		{
+			if constexpr (std::is_same_v<std::decay_t<Dest>, i2p::data::IdentHash>)
+				CancelDestinationRequest (dest, false);
+			else
+				CancelDestinationRequestWithEncryptedLeaseSet (dest, false);
+		}
 		return stream;
 	}
 

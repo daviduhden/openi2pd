@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 #include "AddressBook.h"
@@ -68,11 +69,14 @@ struct AddressBookCadenceTestAccess
 	}
 	static void SetThrowingDownload (AddressBook & book)
 	{
-		std::promise<void> failed;
-		failed.set_exception (std::make_exception_ptr (std::runtime_error ("secret-worker-detail")));
-		book.m_Downloading = failed.get_future ();
+		book.m_ThrowSubscriptionDownloadForTesting.store (true, std::memory_order_release);
 	}
-	static bool HasDownloading (const AddressBook & book) { return book.m_Downloading.valid (); }
+	static bool HasDownloading (const AddressBook & book) { return book.HasActiveSubscriptionDownload (); }
+	static bool StartDownload (AddressBook & book, const std::string & url)
+	{
+		auto subscription = std::make_shared<AddressBookSubscription> (book, url);
+		return book.StartSubscriptionDownload (subscription);
+	}
 	static void HandleSubscriptionTimer (AddressBook & book)
 	{
 		book.HandleSubscriptionsUpdateTimer (boost::system::error_code {});
@@ -528,11 +532,21 @@ void TestDownloadExceptionRearmsRetry (const fs::path & root)
 	assert (!before.empty ());
 	const uint64_t sequence = before.back ().sequence;
 	const auto armedAt = std::chrono::steady_clock::now ();
-	AddressBookCadenceTestAccess::HandleSubscriptionTimer (book);
+	assert (AddressBookCadenceTestAccess::StartDownload (book, url));
+	const auto expectedRetry = std::chrono::seconds (CONTINIOUS_SUBSCRIPTION_RETRY_TIMEOUT * 60);
+	const auto deadline = armedAt + std::chrono::seconds (5);
+	while (std::chrono::steady_clock::now () < deadline)
+	{
+		service.poll ();
+		if (!AddressBookCadenceTestAccess::HasDownloading (book)
+			&& AddressBookCadenceTestAccess::Retries (book) == 1
+			&& AddressBookCadenceTestAccess::TimerExpiry (book) - armedAt >= expectedRetry)
+			break;
+		std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	}
 	assert (!AddressBookCadenceTestAccess::HasDownloading (book));
 	assert (AddressBookCadenceTestAccess::Retries (book) == 1);
 	const auto delay = AddressBookCadenceTestAccess::TimerExpiry (book) - armedAt;
-	const auto expectedRetry = std::chrono::seconds (CONTINIOUS_SUBSCRIPTION_RETRY_TIMEOUT * 60);
 	assert (delay >= expectedRetry && delay < expectedRetry + std::chrono::seconds (5));
 	bool logged = false;
 	for (const auto & record : logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
@@ -547,6 +561,61 @@ void TestDownloadExceptionRearmsRetry (const fs::path & root)
 	// Drain chained cancellation handlers while the book is alive.
 	i2p::test::DrainReadyHandlers (service);
 	AddressBookCadenceTestAccess::SetSharedDestination (nullptr);
+}
+
+void TestStoppedSubscriptionStopBounded (const fs::path & root)
+{
+	using namespace i2p::client;
+	const auto dir = root / "stopped-subscription";
+	fs::create_directories (dir);
+	auto keys = MakeKeys ();
+	const auto url = MakeSubscriptionURL (keys);
+	InitializeSubscriptionConfig (dir, "addressbook.updateintervalhours = 12\n", { url });
+	i2p::fs::DetectDataDir (dir.string (), false);
+
+	// A service that never runs leaves the stream-creation callback queued.
+	// Stop must cancel and join the subscription worker without waiting for
+	// the destination executor or the worker's stream lookup deadline.
+	{
+		boost::asio::io_context service;
+		AddressBook book (std::make_unique<TestStorage> ());
+		auto destinationKeys = MakeKeys ();
+		auto destination = std::make_shared<ClientDestination> (service, destinationKeys, false);
+		AddressBookCadenceTestAccess::SetSharedDestination (destination);
+		book.Start ();
+		assert (AddressBookCadenceTestAccess::StartDownload (book, url));
+		assert (AddressBookCadenceTestAccess::HasDownloading (book));
+		const auto started = std::chrono::steady_clock::now ();
+		book.Stop ();
+		const auto elapsed = std::chrono::steady_clock::now () - started;
+		assert (elapsed < std::chrono::seconds (3));
+		assert (!AddressBookCadenceTestAccess::HasDownloading (book));
+		service.stop ();
+		destination->Stop ();
+		i2p::test::DrainReadyHandlers (service);
+		AddressBookCadenceTestAccess::SetSharedDestination (nullptr);
+	}
+
+	// A stopped destination completes stream creation with a null result
+	// instead of dropping the posted callback, and Stop remains bounded.
+	{
+		boost::asio::io_context service;
+		service.stop ();
+		AddressBook book (std::make_unique<TestStorage> ());
+		auto destinationKeys = MakeKeys ();
+		auto destination = std::make_shared<ClientDestination> (service, destinationKeys, false);
+		AddressBookCadenceTestAccess::SetSharedDestination (destination);
+		book.Start ();
+		assert (AddressBookCadenceTestAccess::StartDownload (book, url));
+		const auto started = std::chrono::steady_clock::now ();
+		book.Stop ();
+		const auto elapsed = std::chrono::steady_clock::now () - started;
+		assert (elapsed < std::chrono::seconds (3));
+		assert (!AddressBookCadenceTestAccess::HasDownloading (book));
+		destination->Stop ();
+		i2p::test::DrainReadyHandlers (service);
+		AddressBookCadenceTestAccess::SetSharedDestination (nullptr);
+	}
 }
 } // namespace
 
@@ -563,6 +632,7 @@ int main ()
 	TestSchedulingCacheAndFailedPersistence (root);
 	TestFirstDownloadDueAndForced (root);
 	TestDownloadExceptionRearmsRetry (root);
+	TestStoppedSubscriptionStopBounded (root);
 
 	std::error_code ignored;
 	fs::remove_all (root, ignored);

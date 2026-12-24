@@ -56,5 +56,29 @@ int main ()
 
 	work.reset ();
 	executor.join ();
+
+	// A stopped executor never runs a posted lease callback. Synchronous
+	// stream creation must return a bounded nullptr and a callback request
+	// must complete with nullptr instead of waiting forever.
+	{
+		boost::asio::io_context stoppedService;
+		stoppedService.stop ();
+		auto stoppedKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto stopped = std::make_shared<i2p::client::ClientDestination> (stoppedService, stoppedKeys, false);
+		int completions = 0;
+		const bool posted = stopped->RequestDestination (remote,
+			[&] (std::shared_ptr<i2p::data::LeaseSet> leaseSet)
+			{
+				assert (!leaseSet);
+				++completions;
+			});
+		assert (!posted);
+		assert (completions == 1);
+		auto ordinary = stopped->CreateStream (remote);
+		assert (!ordinary);
+		auto encrypted = stopped->CreateStream (blinded);
+		assert (!encrypted);
+	}
 	return 0;
 }

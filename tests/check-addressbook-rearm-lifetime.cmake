@@ -107,3 +107,42 @@ if(cache_wait MATCHES "\\[this[,\\]]" OR
   message(FATAL_ERROR
     "Cache wait must retain its gate and rearm without recursive locking")
 endif()
+
+# Subscription jobs keep one bounded worker contract and receiver callbacks
+# capture only shared admission/state, never a raw AddressBook or resolver.
+string(FIND "${source}" "std::async" async_use)
+if(NOT async_use EQUAL -1)
+  message(FATAL_ERROR "Subscription downloading must not use std::async")
+endif()
+string(FIND "${source}" "m_Downloading" old_download)
+if(NOT old_download EQUAL -1)
+  message(FATAL_ERROR "Subscription download state must stay inside the bounded worker")
+endif()
+if(header MATCHES "m_Downloading")
+  message(FATAL_ERROR "Subscription download state must stay inside the bounded worker")
+endif()
+foreach(required IN ITEMS
+    "m_LookupAdmission->owner = nullptr"
+    "g_ActiveAddressBookLookupAdmission"
+    "WaitForFinished"
+    "worker->thread.detach ()"
+    "detail::AddressResolverState")
+  string(FIND "${source}${header}" "${required}" found)
+  if(found EQUAL -1)
+    message(FATAL_ERROR "Missing address-book lifecycle contract: ${required}")
+  endif()
+endforeach()
+foreach(forbidden IN ITEMS
+    "std::bind (&AddressBook::HandleLookupResponse, this"
+    "std::bind (&AddressResolver::HandleRequest, this")
+  string(FIND "${source}" "${forbidden}" raw_owner)
+  if(NOT raw_owner EQUAL -1)
+    message(FATAL_ERROR "Address-book receiver captures raw owner: ${forbidden}")
+  endif()
+endforeach()
+if(source MATCHES "m_LocalAddressesMutex" OR header MATCHES "m_LocalAddressesMutex")
+  message(FATAL_ERROR "Resolver keeps owner fields instead of shared callback state")
+endif()
+if(header MATCHES "m_LocalDestination")
+  message(FATAL_ERROR "Resolver keeps owner fields instead of shared callback state")
+endif()

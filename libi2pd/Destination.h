@@ -394,7 +394,8 @@ namespace client
 		/// to start a lookup.
 		std::shared_ptr<i2p::data::LeaseSet> FindLeaseSet (const i2p::data::IdentHash & ident);
 		/// Post a LeaseSet lookup to the destination executor. A supplied
-		/// completion receives null on failure.
+		/// completion receives null on failure. A stopped service invokes the
+		/// completion directly instead of dropping the posted request.
 		/// @return True if the lookup was posted. If the pool is unavailable
 		/// or not ready, return false and post a null completion instead.
 		bool RequestDestination (const i2p::data::IdentHash & dest, RequestComplete requestComplete = nullptr);
@@ -507,6 +508,9 @@ namespace client
 		std::shared_ptr<const i2p::data::LocalLeaseSet> m_LeaseSet;
 		uint32_t m_SignedUntil = 0; // same mutex as the signed record
 		std::atomic<bool> m_IsPublic;
+		// Set on the owner thread during Stop() so late posts complete
+		// immediately instead of waiting on a stopped executor.
+		std::atomic<bool> m_IsStopped { false };
 		// Producers only snapshot these identities. The publication
 		// lock serializes timer changes, handoff and Stop. Never hold
 		// it while calling a lookup that can complete synchronously.
@@ -586,6 +590,10 @@ namespace client
 		void Start () override;
 		void Stop () override;
 		void StopInternal (); // called by Stop() on the executor or when the service is stopped
+		/// Whether this destination owns a worker expected to run its
+		/// executor. Externally driven destinations return true; callers
+		/// that tear down synchronously must stop their io_context first.
+		virtual bool IsExecutorRunning () const { return true; }
 
 		/// Pin one generation across sizing, framing and signing.
 		std::shared_ptr<const i2p::data::PrivateKeys> GetPrivateKeysSnapshot () const { return m_Keys.Load (); }
@@ -659,8 +667,8 @@ namespace client
 		void CreateStream (StreamRequestComplete streamRequestComplete,
 			std::shared_ptr<const i2p::data::BlindedPublicKey> dest, uint16_t port = 0);
 		/// Wait for stream creation; the destination executor must run.
-		/// Returns nullptr on failure or if called from that executor.
-		/// Executor handlers must use the callback overload instead.
+		/// Returns nullptr on failure, timeout or if called from that
+		/// executor. Executor handlers must use the callback overload instead.
 		std::shared_ptr<i2p::stream::Stream> CreateStream (const i2p::data::IdentHash & dest, uint16_t port = 0);
 		/// Synchronous blinded lookup with the same executor restriction.
 		/// Returns nullptr rather than blocking its completion executor.
@@ -780,6 +788,7 @@ namespace client
 
 		void Start ();
 		void Stop ();
+		bool IsExecutorRunning () const override { return RunnableService::IsRunning (); }
 	};
 
 }

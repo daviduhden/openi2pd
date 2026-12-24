@@ -52,6 +52,7 @@
 #include <vector>
 #include <iostream>
 #include <mutex>
+#include <condition_variable>
 #include <future>
 #include <memory>
 #include <optional>
@@ -276,6 +277,8 @@ namespace client
 			std::map<uint32_t, Request> m_Requests;
 		};
 
+		struct AddressResolverState;
+
 		// Bounded negative cache for a name that neither the book nor the
 		// resolver could satisfy recently. Without it every lookup of an
 		// unknown name repeats FindAddress and sends another resolver query.
@@ -405,7 +408,9 @@ namespace client
 	};
 
 	class AddressBookSubscription;
+	class AddressBookSubscriptionJob;
 	class AddressResolver;
+	struct SubscriptionDownloadWorker;
 	class AddressBook
 	{
 	public:
@@ -713,6 +718,20 @@ namespace client
 
 		void StartLookups ();
 		void StopLookups ();
+		// The datagram receiver captures only the shared admission gate and
+		// revokes its owner before Stop() releases storage. A receiver
+		// callback cannot keep a raw book pointer alive across teardown.
+		struct LookupAdmission
+		{
+			std::mutex mutex;
+			std::condition_variable drained;
+			AddressBook * owner = nullptr;
+			size_t active = 0;
+		};
+		bool StartSubscriptionDownload (const std::shared_ptr<AddressBookSubscription> & subscription);
+		void StopSubscriptionDownload ();
+		bool HasActiveSubscriptionDownload () const;
+		void ReapFinishedSubscriptionDownload ();
 		void HandleLookupResponse (
 			const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
 
@@ -761,6 +780,7 @@ namespace client
 		std::mutex m_ExportMutex;
 		friend struct HostsReviewTestAccess;
 		friend struct AddressBookCadenceTestAccess;
+		friend class AddressBookSubscriptionJob;
 		std::map<std::string, HostsPlan, std::less<>> m_HostsPlans;
 		void ExpirePlansLocked ();
 		bool AdmitPlanLocked (std::string_view owner);
@@ -781,14 +801,22 @@ namespace client
 		std::map<std::string, std::string, std::less<>> m_AddressSources;
 		detail::NegativeAddressCache m_NegativeCache;
 		std::map<i2p::data::IdentHash, std::shared_ptr<AddressResolver>> m_Resolvers; // local destination->resolver
+		const std::shared_ptr<LookupAdmission> m_LookupAdmission;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_LookupReceiver;
 		detail::AddressLookupRequests m_Lookups;
 		std::unique_ptr<AddressBookStorage> m_Storage;
 		// Subscription completion and administrative reads use different
 		// threads. This flag does not grant access to the storage object.
 		std::atomic<bool> m_IsLoaded;
-		std::future<void> m_Downloading;
+		// Subscription worker ownership is confined to the timer executor
+		// and Stop. The mutex protects only the handoff; callbacks use the
+		// job's own barrier and never this book lock.
+		mutable std::mutex m_DownloadMutex;
+		std::unique_ptr<SubscriptionDownloadWorker> m_DownloadWorker;
 		std::atomic<int> m_NumRetries;
+		// Deterministic exception-injection seam for the worker's redacted
+		// retry regression.
+		std::atomic<bool> m_ThrowSubscriptionDownloadForTesting { false };
 		struct SubscriptionFetchRecord
 		{
 			uint64_t fetchedAt = 0;
@@ -818,15 +846,10 @@ namespace client
 	{
 	public:
 		AddressBookSubscription (AddressBook & book, std::string_view link);
-		void CheckUpdates ();
 		std::string_view GetLink () const { return m_Link; }
 
 	private:
-		// Failed, NotModified (HTTP 304) or Updated; the book keeps the
-		// normal cadence for the last two.
-		AddressBookDownloadResult MakeRequest ();
-
-	private:
+		friend class AddressBookSubscriptionJob;
 		AddressBook & m_Book;
 		std::string m_Link, m_Etag, m_LastModified;
 		i2p::data::IdentHash m_Ident;
@@ -841,18 +864,15 @@ namespace client
 		void AddAddress (const std::string & name, const i2p::data::IdentHash & ident);
 
 	private:
-		void HandleRequest (
+		static void HandleRequest (const std::shared_ptr<detail::AddressResolverState> & state,
 			const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
 
 	private:
-		std::shared_ptr<ClientDestination> m_LocalDestination;
+		// The receiver callback captures only this shared state, never the
+		// resolver. Destruction can therefore reset the registration without
+		// being a callback lifetime barrier.
+		std::shared_ptr<detail::AddressResolverState> m_State;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_RequestReceiver;
-		// The receiver is registered by the constructor and then runs on the
-		// destination's service thread, while AddAddress() is called by the
-		// address-book owner (startup and reload). The map is therefore read
-		// and written from two threads and must be guarded.
-		std::mutex m_LocalAddressesMutex;
-		std::map<std::string, i2p::data::IdentHash> m_LocalAddresses;
 	};
 }
 }

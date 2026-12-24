@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -177,6 +178,19 @@ struct LeaseSetLookupTestAccess
 		destination.StopPublishing ();
 	}
 
+	static void AdmitWithCompletion (LeaseSetDestination & destination, const data::IdentHash & key,
+		std::function<void (std::shared_ptr<data::LeaseSet>)> complete)
+	{
+		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService ());
+		request->requestComplete.push_back ({ std::move (complete), { }, { } });
+		assert (destination.m_LeaseSetRequests.emplace (key, request).second);
+	}
+
+	static bool HasPendingRequest (const LeaseSetDestination & destination, const data::IdentHash & key)
+	{
+		return destination.m_LeaseSetRequests.contains (key);
+	}
+
 	static void Admit (
 		LeaseSetDestination & destination, const data::IdentHash & key, int & direct, int & meta, int & legacy)
 	{
@@ -320,5 +334,35 @@ int main ()
 	destination->Store (newer, nullptr);
 	auto successor = destination->FindLeaseSet (remote);
 	assert (successor && successor != cached && !successor->IsExpired ());
+
+	// A stopped destination invokes a posted RequestDestination completion
+	// directly instead of dropping it, and Stop completes every pending
+	// lookup with nullptr on the owner thread.
+	{
+		boost::asio::io_context stoppedService;
+		stoppedService.stop ();
+		auto stoppedKeys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto stopped = std::make_shared<DestinationFixture> (stoppedService, stoppedKeys, false);
+		int requestCompletions = 0;
+		const bool posted = stopped->RequestDestination (remote,
+			[&] (std::shared_ptr<LeaseSet> leaseSet)
+			{
+				assert (!leaseSet);
+				++requestCompletions;
+			});
+		assert (!posted);
+		assert (requestCompletions == 1);
+		int stoppedCompletions = 0;
+		LeaseSetLookupTestAccess::AdmitWithCompletion (*stopped, remote,
+			[&] (std::shared_ptr<LeaseSet> leaseSet)
+			{
+				assert (!leaseSet);
+				++stoppedCompletions;
+			});
+		stopped->StopInternal ();
+		assert (stoppedCompletions == 1);
+		assert (!LeaseSetLookupTestAccess::HasPendingRequest (*stopped, remote));
+	}
 	return 0;
 }

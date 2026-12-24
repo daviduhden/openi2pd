@@ -63,7 +63,12 @@
 #include <chrono>
 #include <charconv>
 #include <cerrno>
+#include <condition_variable>
+#include <stdexcept>
+#include <stop_token>
 #include <system_error>
+#include <thread>
+#include <utility>
 #include <openssl/sha.h>
 #include <future>
 #include <utility>
@@ -2371,8 +2376,527 @@ namespace client
 		return false;
 	}
 
+
+	namespace
+	{
+		thread_local const void * g_ActiveAddressBookLookupAdmission = nullptr;
+
+		// Subscription jobs run one worker thread and drive the streaming
+		// socket through callbacks executed by the destination executor.
+		// Every blocking wait inside the worker is bounded and wakes on the
+		// job's stop token, so Stop can cancel and join without waiting for
+		// a silent peer or a stopped executor.
+		constexpr auto SUBSCRIPTION_STREAM_WAIT_TIMEOUT
+			= std::chrono::milliseconds (MAX_LEASESET_REQUEST_TIMEOUT + 2000);
+		constexpr auto SUBSCRIPTION_EXCHANGE_TIMEOUT = std::chrono::seconds (SUBSCRIPTION_REQUEST_TIMEOUT + 10);
+		constexpr auto SUBSCRIPTION_WORKER_STOP_TIMEOUT = std::chrono::seconds (5);
+	} // namespace
+
+	namespace detail
+	{
+		struct AddressResolverState
+		{
+			std::weak_ptr<ClientDestination> destination;
+			std::mutex mutex;
+			std::map<std::string, i2p::data::IdentHash> addresses;
+		};
+	} // namespace detail
+
+	class AddressBookSubscriptionJob : public std::enable_shared_from_this<AddressBookSubscriptionJob>
+	{
+	public:
+		struct Exchange
+		{
+			bool complete = false;
+			bool writeFailed = false;
+			boost::system::error_code writeError;
+			size_t writeBytes = 0;
+			boost::system::error_code readError;
+			size_t readBytes = 0;
+			std::shared_ptr<boost::beast::http::response<boost::beast::http::string_body>> response;
+		};
+
+		AddressBookSubscriptionJob (AddressBook & owner, std::shared_ptr<AddressBookSubscription> source)
+			: book (&owner)
+			, subscription (std::move (source))
+		{
+			if (this->subscription)
+			{
+				link = this->subscription->m_Link;
+				etag = this->subscription->m_Etag;
+				lastModified = this->subscription->m_LastModified;
+				identity = this->subscription->m_Ident;
+				hasIdentity = !identity.IsZero ();
+			}
+		}
+
+		static void CloseStream (std::shared_ptr<i2p::stream::Stream> stream)
+		{
+			if (!stream) return;
+			stream->AsyncClose ();
+			auto & streamService = stream->GetService ();
+			boost::asio::post (streamService, [release = std::move (stream)] () {});
+		}
+
+		void Run ()
+		{
+			i2p::util::SetThreadName ("Addressbook");
+			const std::stop_token token = stopSource.get_token ();
+			bool injectFailure = false;
+			std::string linkCopy;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				injectFailure = book->m_ThrowSubscriptionDownloadForTesting.exchange (false, std::memory_order_acq_rel);
+				linkCopy = link;
+			}
+			if (injectFailure) throw std::runtime_error ("subscription worker test exception");
+
+			LogPrint (eLogInfo, "Addressbook: Downloading hosts database");
+			// The generic URL splitter expects a path component before a
+			// query; insert the root path so a host-only query URL keeps its
+			// host and query separate.
+			if (const auto schemeEnd = linkCopy.find ("://"); schemeEnd != std::string::npos)
+			{
+				const auto authorityEnd = linkCopy.find_first_of ("/?#", schemeEnd + 3);
+				if (authorityEnd != std::string::npos && linkCopy[authorityEnd] == '?')
+					linkCopy.insert (authorityEnd, "/");
+			}
+			i2p::http::URL url;
+			if (!url.parse (linkCopy))
+			{
+				LogPrint (eLogError, "Addressbook: Invalid subscription URL");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+
+			std::shared_ptr<const Address> addr;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				addr = book->GetAddress (url.host);
+			}
+			if (!addr || !addr->IsIdentHash ())
+			{
+				LogPrint (eLogError, "Addressbook: Can't resolve ", url.host);
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			const std::string destHost = url.host;
+			const uint16_t destPort = url.port ? static_cast<uint16_t> (url.port) : 80;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				identity = addr->identHash;
+				hasIdentity = true;
+			}
+
+			auto local = i2p::client::context.GetSharedLocalDestination ();
+			if (!local)
+			{
+				LogPrint (eLogWarning, "Addressbook: No local destination for subscription");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				destination = local;
+				streamReady = false;
+				createdStream.reset ();
+			}
+
+			auto job = shared_from_this ();
+			local->CreateStream (
+				[job] (std::shared_ptr<i2p::stream::Stream> s)
+				{
+					std::shared_ptr<i2p::stream::Stream> rejected;
+					{
+						std::lock_guard<std::mutex> guard (job->mutex);
+						if (job->stopRequested || job->completed || job->finished || !job->book)
+							rejected = std::move (s);
+						else
+						{
+							job->createdStream = std::move (s);
+							job->streamReady = true;
+						}
+					}
+					if (rejected) CloseStream (std::move (rejected));
+					job->changed.notify_all ();
+				},
+				addr->identHash, destPort);
+
+			std::shared_ptr<i2p::stream::Stream> stream;
+			{
+				std::unique_lock<std::mutex> guard (mutex);
+				const auto deadline = std::chrono::steady_clock::now () + SUBSCRIPTION_STREAM_WAIT_TIMEOUT;
+				changed.wait_until (guard, deadline,
+					[&] { return stopRequested || token.stop_requested () || !book || streamReady; });
+				if (stopRequested || token.stop_requested () || !book)
+				{
+					// A cancellation may have raced with our CreateStream post;
+					// cancel the lookup it queued before leaving the worker.
+					guard.unlock ();
+					local->CancelDestinationRequest (addr->identHash, false);
+					return;
+				}
+				streamReady = false;
+				stream = std::move (createdStream);
+				if (stream) this->stream = stream;
+			}
+			if (!stream)
+			{
+				LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", destHost, " not found");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+
+			std::string etagValue, lastModifiedValue;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				if (etag.empty () && lastModified.empty ())
+				{
+					book->GetEtag (identity, etag, lastModified);
+					LogPrint (eLogDebug, "Addressbook: Loaded cached subscription metadata for ", destHost);
+				}
+				etagValue = etag;
+				lastModifiedValue = lastModified;
+			}
+
+			auto req = std::make_shared<boost::beast::http::request<boost::beast::http::string_body>> (
+				boost::beast::http::verb::get, url.to_string (true), 11); // HTTP 1.1
+			std::string hostHeader = destHost;
+			if (url.port && url.port != 80) hostHeader += ":" + std::to_string (url.port);
+			req->set (boost::beast::http::field::host, hostHeader);
+			req->set (boost::beast::http::field::user_agent, "Wget/1.11.4");
+			req->set (boost::beast::http::field::accept_encoding, "gzip");
+			req->set ("X-Accept-Encoding", "x-i2p-gzip;q=1.0, identity;q=0.5, deflate;q=0, gzip;q=0, *;q=0");
+			if (!etagValue.empty ()) req->set (boost::beast::http::field::if_none_match, etagValue);
+			if (!lastModifiedValue.empty ())
+				req->set (boost::beast::http::field::if_modified_since, lastModifiedValue);
+			req->keep_alive (false); // Connection: close
+
+			auto httpStream = std::make_shared<i2p::client::BoostAsyncStream> (stream, SUBSCRIPTION_REQUEST_TIMEOUT);
+			auto exchange = std::make_shared<Exchange> ();
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				this->exchange = exchange;
+			}
+			auto & service = local->GetService ();
+			if (service.stopped ())
+			{
+				LogPrint (eLogWarning, "Addressbook: HTTP request to ", destHost, " was not sent");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			auto postExchange = [job, httpStream, req, exchange] () mutable
+			{
+				{
+					std::lock_guard<std::mutex> guard (job->mutex);
+					if (job->stopRequested || job->completed || job->finished || !job->book) return;
+				}
+				boost::beast::http::async_write (*httpStream, *req,
+					[job, httpStream, req, exchange] (const boost::system::error_code & ec, size_t bytes)
+					{
+						(void)req;
+						if (ec || !bytes)
+						{
+							{
+								std::lock_guard<std::mutex> guard (job->mutex);
+								if (job->exchange == exchange && !exchange->complete)
+								{
+									exchange->writeFailed = true;
+									exchange->writeError = ec;
+									exchange->writeBytes = bytes;
+									exchange->complete = true;
+								}
+							}
+							job->changed.notify_all ();
+							return;
+						}
+						auto buffer = std::make_shared<boost::beast::flat_buffer> (MAX_SUBSCRIPTION_BODY + 128 * 1024);
+						auto parser = std::make_shared<boost::beast::http::response_parser<boost::beast::http::string_body>> ();
+						parser->body_limit (MAX_SUBSCRIPTION_BODY);
+						parser->header_limit (64 * 1024);
+						boost::beast::http::async_read (*httpStream, *buffer, *parser,
+							[job, httpStream, buffer, parser, exchange] (
+								const boost::system::error_code & readEcode, size_t readBytes)
+							{
+								(void)httpStream;
+								(void)buffer;
+								{
+									std::lock_guard<std::mutex> guard (job->mutex);
+									if (job->exchange == exchange && !exchange->complete)
+									{
+										if (!readEcode && readBytes)
+										{
+											try
+											{
+												exchange->response = std::make_shared<
+													boost::beast::http::response<boost::beast::http::string_body>> (
+													parser->release ());
+											}
+											catch (...)
+											{
+												exchange->readError = boost::asio::error::make_error_code (
+													boost::asio::error::eof);
+											}
+										}
+										else
+											exchange->readError = readEcode ? readEcode
+																		 : boost::asio::error::make_error_code (
+																			   boost::asio::error::eof);
+										exchange->readBytes = readBytes;
+										exchange->complete = true;
+									}
+								}
+								job->changed.notify_all ();
+							});
+					});
+			};
+			boost::asio::post (service, std::move (postExchange));
+
+			std::shared_ptr<boost::beast::http::response<boost::beast::http::string_body>> response;
+			boost::system::error_code writeError, readError;
+			bool writeFailed = false;
+			size_t writeBytes = 0, readBytes = 0;
+			{
+				std::unique_lock<std::mutex> guard (mutex);
+				const auto deadline = std::chrono::steady_clock::now () + SUBSCRIPTION_EXCHANGE_TIMEOUT;
+				changed.wait_until (guard, deadline,
+					[&] { return stopRequested || token.stop_requested () || !book
+						|| (exchange && exchange->complete); });
+				if (stopRequested || token.stop_requested () || !book) return;
+				if (!exchange || !exchange->complete)
+				{
+					guard.unlock ();
+					LogPrint (eLogWarning, "Addressbook: HTTP response from ", destHost, " was not received");
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+				writeFailed = exchange->writeFailed;
+				writeError = exchange->writeError;
+				writeBytes = exchange->writeBytes;
+				readError = exchange->readError;
+				readBytes = exchange->readBytes;
+				response = exchange->response;
+			}
+			if (writeFailed)
+			{
+				if (writeError || writeBytes)
+					LogPrint (eLogWarning, "Addressbook: Send HTTP request exception: ", writeError.message ());
+				else
+					LogPrint (eLogWarning, "Addressbook: HTTP request to ", destHost, " was not sent");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			if (readError || !readBytes || !response)
+			{
+				if (readError)
+					LogPrint (eLogWarning, "Addressbook: Receive HTTP response exception: ", readError.message ());
+				else
+					LogPrint (eLogWarning, "Addressbook: HTTP response from ", destHost, " was not received");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			const auto & res = *response;
+			if (res.result () != boost::beast::http::status::ok)
+			{
+				if (res.result_int () == 304)
+				{
+					LogPrint (eLogInfo, "Addressbook: No updates from ", destHost, ", code 304");
+					CompleteDownload (AddressBookDownloadResult::NotModified, {}, {});
+					return;
+				}
+				LogPrint (eLogWarning, "Addressbook: Response code ", res.result_int (), " from ", destHost);
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			const std::string newEtag (res[boost::beast::http::field::etag]);
+			const std::string newLastModified (res[boost::beast::http::field::last_modified]);
+			LogPrint (eLogInfo, "Addressbook: Got update from ", destHost);
+			bool parsed = false;
+			if (boost::iequals (res[boost::beast::http::field::content_encoding], "gzip")
+				|| boost::iequals (res[boost::beast::http::field::content_encoding], "x-i2p-gzip"))
+			{
+				std::vector<uint8_t> unzipped (MAX_SUBSCRIPTION_BODY);
+				i2p::data::GzipInflator inflator;
+				size_t unzippedLen = 0;
+				if (!inflator.InflateChecked ((const uint8_t *)res.body ().data (), res.body ().size (), unzipped.data (),
+						unzipped.size (), unzippedLen))
+				{
+					LogPrint (eLogError, "Addressbook: Can't gunzip http response");
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				parsed = book->LoadHostsFromStream (
+					std::stringstream (std::string (reinterpret_cast<const char *> (unzipped.data ()), unzippedLen)),
+					true, destHost);
+			}
+			else
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (stopRequested || token.stop_requested () || !book) return;
+				parsed = book->LoadHostsFromStream (std::stringstream (res.body ()), true, destHost);
+			}
+			if (!parsed)
+			{
+				LogPrint (eLogWarning, "Addressbook: Malformed or truncated hosts database from ", destHost);
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			CompleteDownload (AddressBookDownloadResult::Updated, newEtag, newLastModified);
+		}
+
+		void CompleteDownload (AddressBookDownloadResult result, const std::string & newEtag,
+			const std::string & newLastModified)
+		{
+			std::shared_ptr<i2p::stream::Stream> leftover, extra;
+			AddressBook * owner = nullptr;
+			i2p::data::IdentHash nameIdentity;
+			std::string resultEtag, resultLastModified;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				if (completed || stopRequested || !book) return;
+				completed = true;
+				if (result == AddressBookDownloadResult::Updated)
+				{
+					if (!newEtag.empty ()) etag = newEtag;
+					if (!newLastModified.empty ()) lastModified = newLastModified;
+					if (subscription)
+					{
+						subscription->m_Etag = etag;
+						subscription->m_LastModified = lastModified;
+						if (hasIdentity) subscription->m_Ident = identity;
+					}
+				}
+				owner = book;
+				book = nullptr;
+				nameIdentity = identity;
+				resultEtag = etag;
+				resultLastModified = lastModified;
+				subscription.reset ();
+				destination.reset ();
+				leftover = std::move (stream);
+				extra = std::move (createdStream);
+				if (extra && leftover == extra) extra.reset ();
+				exchange.reset ();
+			}
+			// AddressBook callbacks acquire subscription/rearm locks; never
+			// invoke them while holding the job mutex (Stop takes them in the
+			// opposite order through StartSubscriptionDownload/ReloadToken).
+			if (owner) owner->DownloadComplete (result, nameIdentity, resultEtag, resultLastModified);
+			if (leftover) CloseStream (std::move (leftover));
+			if (extra) CloseStream (std::move (extra));
+		}
+
+		void ReportWorkerException ()
+		{
+			bool active = false;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				active = !completed && !stopRequested && book != nullptr;
+			}
+			if (active) LogPrint (eLogWarning, "Addressbook: Subscription download failed");
+			CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+		}
+
+		void Cancel ()
+		{
+			stopSource.request_stop ();
+			std::shared_ptr<i2p::stream::Stream> leftover, extra;
+			std::shared_ptr<ClientDestination> local;
+			i2p::data::IdentHash key;
+			bool keyValid = false;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				stopRequested = true;
+				book = nullptr;
+				subscription.reset ();
+				local = std::move (destination);
+				key = identity;
+				keyValid = hasIdentity;
+				leftover = std::move (stream);
+				extra = std::move (createdStream);
+				if (extra && leftover == extra) extra.reset ();
+				exchange.reset ();
+			}
+			changed.notify_all ();
+			if (leftover) CloseStream (std::move (leftover));
+			if (extra) CloseStream (std::move (extra));
+			if (local && keyValid) local->CancelDestinationRequest (key, false);
+		}
+
+		void MarkFinished ()
+		{
+			std::shared_ptr<i2p::stream::Stream> leftover, extra;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
+				finished = true;
+				book = nullptr;
+				subscription.reset ();
+				destination.reset ();
+				leftover = std::move (stream);
+				extra = std::move (createdStream);
+				if (extra && leftover == extra) extra.reset ();
+				exchange.reset ();
+				changed.notify_all ();
+				finishedChanged.notify_all ();
+			}
+			if (leftover) CloseStream (std::move (leftover));
+			if (extra) CloseStream (std::move (extra));
+		}
+
+		bool IsFinished () const
+		{
+			std::lock_guard<std::mutex> guard (mutex);
+			return finished;
+		}
+
+		bool WaitForFinished (std::chrono::steady_clock::duration timeout)
+		{
+			std::unique_lock<std::mutex> guard (mutex);
+			return finishedChanged.wait_for (guard, timeout, [&] { return finished; });
+		}
+
+	private:
+		mutable std::mutex mutex;
+		std::condition_variable changed;
+		std::condition_variable finishedChanged;
+		std::stop_source stopSource;
+		AddressBook * book = nullptr;
+		std::shared_ptr<AddressBookSubscription> subscription;
+		std::shared_ptr<ClientDestination> destination;
+		i2p::data::IdentHash identity;
+		bool hasIdentity = false;
+		std::string link;
+		std::string etag, lastModified;
+		std::shared_ptr<i2p::stream::Stream> stream;
+		std::shared_ptr<i2p::stream::Stream> createdStream;
+		std::shared_ptr<Exchange> exchange;
+		bool streamReady = false;
+		bool stopRequested = false;
+		bool completed = false;
+		bool finished = false;
+	};
+
+	struct SubscriptionDownloadWorker
+	{
+		std::shared_ptr<AddressBookSubscriptionJob> job;
+		std::thread thread;
+		~SubscriptionDownloadWorker ()
+		{
+			if (thread.joinable ()) thread.detach ();
+		}
+	};
+
 	AddressBook::AddressBook (std::unique_ptr<AddressBookStorage> storage)
-		: m_Storage (std::move (storage))
+		: m_LookupAdmission (std::make_shared<LookupAdmission> ())
+		, m_Storage (std::move (storage))
 		, m_IsLoaded (false)
 		, m_NumRetries (0)
 		, m_DefaultSubscription (nullptr)
@@ -2469,40 +2993,10 @@ namespace client
 		}
 		StopLookups ();
 		StopSubscriptions ();
+		StopSubscriptionDownload ();
 		{
 			std::lock_guard<std::mutex> fetch (m_SubscriptionFetchMutex);
 			m_SubscriptionFetchTimes.clear ();
-		}
-		if (m_Downloading.valid ())
-		{
-			bool ready = m_Downloading.wait_for (std::chrono::seconds (0)) == std::future_status::ready;
-			if (!ready)
-			{
-				LogPrint (eLogInfo, "Addressbook: Subscriptions are downloading, abort");
-				for (int i = 0; i < 30 && !ready; i++)
-					ready = m_Downloading.wait_for (std::chrono::seconds (1)) == std::future_status::ready;
-			}
-			if (ready)
-				LogPrint (eLogInfo, "Addressbook: Subscriptions download complete");
-			else
-			{
-				// The worker owns the book and its storage until this bounded
-				// request finishes; resetting storage underneath it would race.
-				LogPrint (eLogWarning, "Addressbook: Waiting for subscription download to finish");
-				m_Downloading.wait ();
-			}
-			try
-			{
-				m_Downloading.get ();
-			}
-			catch (const std::exception &)
-			{
-				LogPrint (eLogWarning, "Addressbook: Subscription download failed during stop");
-			}
-			catch (...)
-			{
-				LogPrint (eLogWarning, "Addressbook: Subscription download failed during stop");
-			}
 		}
 		{
 			std::lock_guard lock (m_AddressBookMutex);
@@ -4637,6 +5131,102 @@ namespace client
 		if (m_SubscriptionsUpdateTimer) m_SubscriptionsUpdateTimer->cancel ();
 	}
 
+	bool AddressBook::HasActiveSubscriptionDownload () const
+	{
+		std::lock_guard<std::mutex> guard (m_DownloadMutex);
+		return m_DownloadWorker && m_DownloadWorker->job && !m_DownloadWorker->job->IsFinished ();
+	}
+
+	void AddressBook::ReapFinishedSubscriptionDownload ()
+	{
+		std::unique_ptr<SubscriptionDownloadWorker> finished;
+		{
+			std::lock_guard<std::mutex> guard (m_DownloadMutex);
+			if (m_DownloadWorker && m_DownloadWorker->job && m_DownloadWorker->job->IsFinished ())
+				finished = std::move (m_DownloadWorker);
+		}
+		if (finished && finished->thread.joinable ()) finished->thread.join ();
+	}
+
+	bool AddressBook::StartSubscriptionDownload (const std::shared_ptr<AddressBookSubscription> & subscription)
+	{
+		if (!subscription) return false;
+		auto job = std::make_shared<AddressBookSubscriptionJob> (*this, subscription);
+		std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+		if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return false;
+		std::lock_guard<std::mutex> download (m_DownloadMutex);
+		if (m_DownloadWorker)
+		{
+			if (!m_DownloadWorker->job || !m_DownloadWorker->job->IsFinished ()) return false;
+			m_DownloadWorker.reset ();
+		}
+		auto worker = std::make_unique<SubscriptionDownloadWorker> ();
+		worker->job = job;
+		try
+		{
+			worker->thread = std::thread (
+				[job] ()
+				{
+					try
+					{
+						job->Run ();
+					}
+					catch (...)
+					{
+						// Never propagate an exception out of the worker
+						// thread; report without echoing any exception text.
+						try
+						{
+							job->ReportWorkerException ();
+						}
+						catch (...)
+						{
+						}
+					}
+					try
+					{
+						job->MarkFinished ();
+					}
+					catch (...)
+					{
+					}
+				});
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogWarning, "Addressbook: Could not start subscription worker");
+			return false;
+		}
+		m_DownloadWorker = std::move (worker);
+		return true;
+	}
+
+	void AddressBook::StopSubscriptionDownload ()
+	{
+		std::unique_ptr<SubscriptionDownloadWorker> worker;
+		{
+			std::lock_guard<std::mutex> guard (m_DownloadMutex);
+			worker = std::move (m_DownloadWorker);
+		}
+		if (!worker) return;
+		auto job = worker->job;
+		if (job && !job->IsFinished ()) LogPrint (eLogInfo, "Addressbook: Cancelling subscription download");
+		if (job) job->Cancel ();
+		if (worker->thread.joinable ())
+		{
+			if (job && job->WaitForFinished (SUBSCRIPTION_WORKER_STOP_TIMEOUT))
+				worker->thread.join ();
+			else
+			{
+				// Cancel revoked every book/destination reference before the
+				// bounded wait; the remaining worker owns only its canceled
+				// job state and must not hold up shutdown.
+				LogPrint (eLogWarning, "Addressbook: Subscription download did not finish during stop");
+				worker->thread.detach ();
+			}
+		}
+	}
+
 	void AddressBook::ResetTimers ()
 	{
 		// both timers run on the shared local destination's service, so they
@@ -4689,43 +5279,8 @@ namespace client
 			LogPrint (eLogWarning, "Addressbook: Missing local destination, skip subscription update");
 			return;
 		}
-		bool isDownloading = m_Downloading.valid ();
-		if (isDownloading
-			&& m_Downloading.wait_for (std::chrono::seconds (0)) == std::future_status::ready) // still active?
-		{
-			bool failed = false;
-			try
-			{
-				m_Downloading.get ();
-			}
-			catch (const std::exception &)
-			{
-				failed = true;
-			}
-			catch (...)
-			{
-				failed = true;
-			}
-			m_Downloading = std::future<void> ();
-			if (failed)
-			{
-				// Never log the worker exception text: it may echo an
-				// operator-selected URL or path. Reset the future and arm the
-				// retry ladder explicitly so a throwing worker cannot stall
-				// subscriptions or spin immediately.
-				LogPrint (eLogWarning, "Addressbook: Subscription download failed");
-				const int retries = m_NumRetries.fetch_add (1) + 1;
-				const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
-				const uint64_t configured = intervalSeconds ? intervalSeconds
-														   : static_cast<uint64_t> (
-															   CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
-				const auto retry = SubscriptionRetryDelaySeconds (retries, configured);
-				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
-				ArmSubscriptionsUpdateTimerLocked (std::chrono::seconds (retry), &dest->GetService ());
-				return;
-			}
-			isDownloading = false;
-		}
+		ReapFinishedSubscriptionDownload ();
+		bool isDownloading = HasActiveSubscriptionDownload ();
 		// Copy the source list so a concurrent administration reload cannot
 		// invalidate the chosen object; the entry keeps it alive while the
 		// download runs.
@@ -4768,12 +5323,18 @@ namespace client
 			}
 			if (chosen)
 			{
-				m_Downloading = std::async (
-					std::launch::async, std::bind (&AddressBookSubscription::CheckUpdates, chosen));
+				if (!StartSubscriptionDownload (chosen))
+				{
+					// A stopped book or a worker-launch failure must not spin
+					// or leave the selected source unfetched without a retry.
+					std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+					if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return;
+					ArmSubscriptionsUpdateTimerLocked (nextDelay, &dest->GetService ());
+					return;
+				}
 				// Keep a bounded watchdog pending while the worker runs. A
-				// normal DownloadComplete() replaces it; if the worker throws
-				// before posting, the handler wakes, consumes the exception and
-				// explicitly re-arms the retry timer.
+				// normal DownloadComplete() replaces it; worker exceptions
+				// are caught and reported with a redacted retry completion.
 				const int retries = m_NumRetries.load () + 1;
 				const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
 				const uint64_t configured = intervalSeconds ? intervalSeconds
@@ -4798,21 +5359,61 @@ namespace client
 	void AddressBook::StartLookups ()
 	{
 		m_LookupReceiver.Reset ();
+		{
+			std::lock_guard<std::mutex> lock (m_LookupAdmission->mutex);
+			m_LookupAdmission->owner = this;
+		}
 		auto dest = i2p::client::context.GetSharedLocalDestination ();
 		if (dest)
 		{
 			auto datagram = dest->GetDatagramDestination ();
 			if (!datagram) datagram = dest->CreateDatagramDestination ();
+			auto admission = m_LookupAdmission;
 			m_LookupReceiver = datagram->SetReceiver (
-				std::bind (&AddressBook::HandleLookupResponse, this, std::placeholders::_1, std::placeholders::_2,
-					std::placeholders::_3, std::placeholders::_4, std::placeholders::_5),
+				[admission] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+					const uint8_t * buf, size_t len, const i2p::util::Mapping *)
+				{
+					AddressBook * book = nullptr;
+					{
+						std::unique_lock<std::mutex> lock (admission->mutex);
+						if (!admission->owner) return;
+						++admission->active;
+						book = admission->owner;
+					}
+					const void * previous = std::exchange (
+						g_ActiveAddressBookLookupAdmission, static_cast<const void *> (admission.get ()));
+					auto release = i2p::modern::ScopeExit ([admission, previous] ()
+						{
+							g_ActiveAddressBookLookupAdmission = previous;
+							{
+								std::lock_guard<std::mutex> lock (admission->mutex);
+								if (admission->active) --admission->active;
+							}
+							admission->drained.notify_all ();
+						});
+					book->HandleLookupResponse (from, fromPort, toPort, buf, len);
+				},
 				ADDRESS_RESPONSE_DATAGRAM_PORT);
 		}
 	}
 
 	void AddressBook::StopLookups ()
 	{
-		m_LookupReceiver.Reset ();
+		// Reset deactivates the receiver even when it returns false inside a
+		// receiver callback; the admission gate below supplies the actual
+		// lifetime barrier for callbacks already admitted to the book.
+		(void) m_LookupReceiver.Reset ();
+		const bool fromOwnLookup = g_ActiveAddressBookLookupAdmission == m_LookupAdmission.get ();
+		{
+			std::unique_lock<std::mutex> lock (m_LookupAdmission->mutex);
+			m_LookupAdmission->owner = nullptr;
+			// The receiver callback admits itself under this gate and keeps
+			// the owner alive until it releases. Waiting here is a destruction
+			// barrier; it is skipped only for a reentrant call from the same
+			// book callback where waiting would deadlock on itself.
+			if (!fromOwnLookup)
+				m_LookupAdmission->drained.wait (lock, [&] { return m_LookupAdmission->active == 0; });
+		}
 		m_Lookups.Clear ();
 	}
 
@@ -4928,195 +5529,40 @@ namespace client
 	{
 	}
 
-	void AddressBookSubscription::CheckUpdates ()
-	{
-		i2p::util::SetThreadName ("Addressbook");
-
-		auto result = MakeRequest ();
-		m_Book.DownloadComplete (result, m_Ident, m_Etag, m_LastModified);
-	}
-
-	AddressBookDownloadResult AddressBookSubscription::MakeRequest ()
-	{
-		i2p::http::URL url;
-		// must be run in separate thread
-		LogPrint (eLogInfo, "Addressbook: Downloading hosts database");
-		// The generic URL splitter expects a path component before a query;
-		// insert the root path so a host-only query URL keeps its host and
-		// query separate.
-		std::string link = m_Link;
-		if (const auto schemeEnd = link.find ("://"); schemeEnd != std::string::npos)
-		{
-			const auto authorityEnd = link.find_first_of ("/?#", schemeEnd + 3);
-			if (authorityEnd != std::string::npos && link[authorityEnd] == '?')
-				link.insert (authorityEnd, "/");
-		}
-		if (!url.parse (link))
-		{
-			LogPrint (eLogError, "Addressbook: Invalid subscription URL");
-			return AddressBookDownloadResult::Failed;
-		}
-		auto addr = m_Book.GetAddress (url.host);
-		if (!addr || !addr->IsIdentHash ())
-		{
-			LogPrint (eLogError, "Addressbook: Can't resolve ", url.host);
-			return AddressBookDownloadResult::Failed;
-		}
-		else
-			m_Ident = addr->identHash;
-		// save url parts for later use
-		std::string dest_host = url.host;
-		int dest_port = url.port ? url.port : 80;
-		auto local = i2p::client::context.GetSharedLocalDestination ();
-		if (!local)
-		{
-			LogPrint (eLogWarning, "Addressbook: No local destination for subscription");
-			return AddressBookDownloadResult::Failed;
-		}
-		// try to create stream to addressbook site
-		auto stream = local->CreateStream (m_Ident, static_cast<uint16_t> (dest_port));
-		if (!stream)
-		{
-			LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", url.host, " not found");
-			return AddressBookDownloadResult::Failed;
-		}
-		i2p::modern::ScopeExit d (
-			[local, stream] () mutable
-			{
-				// destroy stream in destination's thread on exit
-				boost::asio::post (local->GetService (), [s = std::move (stream)] () { });
-			});
-		if (m_Etag.empty () && m_LastModified.empty ())
-		{
-			// Metadata is stored under the destination identity resolved
-			// from url.host. AddressBook lookup case-folds the host, so a
-			// mixed-case subscription URL reads and writes the same record.
-			m_Book.GetEtag (m_Ident, m_Etag, m_LastModified);
-			LogPrint (eLogDebug, "Addressbook: Loaded cached subscription metadata for ", url.host);
-		}
-		// create http request & send it
-		boost::beast::http::request<boost::beast::http::string_body> req (
-			boost::beast::http::verb::get, url.to_string (true), 11); // HTTP 1.1
-		std::string hostHeader = dest_host;
-		if (url.port && url.port != 80) hostHeader += ":" + std::to_string (url.port);
-		req.set (boost::beast::http::field::host, hostHeader);
-		req.set (boost::beast::http::field::user_agent, "Wget/1.11.4");
-		req.set (boost::beast::http::field::accept_encoding, "gzip");
-		req.set ("X-Accept-Encoding", "x-i2p-gzip;q=1.0, identity;q=0.5, deflate;q=0, gzip;q=0, *;q=0");
-		if (!m_Etag.empty ()) req.set (boost::beast::http::field::if_none_match, m_Etag); // If-None-Match
-		if (!m_LastModified.empty ())
-			req.set (boost::beast::http::field::if_modified_since, m_LastModified); // If-Modified-Since
-		req.keep_alive (false); // Connection: close
-
-		i2p::client::BoostAsyncStream httpStream (stream, SUBSCRIPTION_REQUEST_TIMEOUT);
-		std::future<size_t> sending = boost::beast::http::async_write (httpStream, req, boost::asio::use_future);
-		try
-		{
-			size_t bytes_transferred = sending.get ();
-			if (!bytes_transferred)
-			{
-				LogPrint (eLogWarning, "Addressbook: HTTP request to ", dest_host, " was not sent");
-				return AddressBookDownloadResult::Failed;
-			}
-		}
-		catch (std::exception & ex)
-		{
-			LogPrint (eLogWarning, "Addressbook: Send HTTP request exception: ", ex.what ());
-			return AddressBookDownloadResult::Failed;
-		}
-		boost::beast::flat_buffer receiveBuffer { MAX_SUBSCRIPTION_BODY + 128 * 1024 };
-		boost::beast::http::response_parser<boost::beast::http::string_body> parser;
-		parser.body_limit (MAX_SUBSCRIPTION_BODY);
-		parser.header_limit (64 * 1024);
-		std::future<size_t> receiving
-			= boost::beast::http::async_read (httpStream, receiveBuffer, parser, boost::asio::use_future);
-		try
-		{
-			size_t bytes_transferred = receiving.get ();
-			if (!bytes_transferred)
-			{
-				LogPrint (eLogWarning, "Addressbook: HTTP response from ", dest_host, " was not received");
-				return AddressBookDownloadResult::Failed;
-			}
-		}
-		catch (std::exception & ex)
-		{
-			LogPrint (eLogWarning, "Addressbook: Receive HTTP response exception: ", ex.what ());
-			return AddressBookDownloadResult::Failed;
-		}
-		const auto res = parser.release ();
-		stream->AsyncClose ();
-		// check result
-		if (res.result () != boost::beast::http::status::ok)
-		{
-			if (res.result_int () == 304)
-			{
-				// Not Modified: the cached book is current. This is not a failure,
-				// so the ETag/Last-Modified stay as they are and the caller keeps
-				// the normal refresh cadence.
-				LogPrint (eLogInfo, "Addressbook: No updates from ", dest_host, ", code 304");
-				return AddressBookDownloadResult::NotModified;
-			}
-			LogPrint (eLogWarning, "Addressbook: Response code ", res.result_int (), " from ", dest_host);
-			return AddressBookDownloadResult::Failed;
-		}
-		const auto eTag = res[boost::beast::http::field::etag];
-		const auto lastModified = res[boost::beast::http::field::last_modified];
-		// Parse response before updating the remembered validators: a
-		// malformed or truncated body must not be followed by a 304 that
-		// hides the failed content until the profile is restarted.
-		LogPrint (eLogInfo, "Addressbook: Got update from ", dest_host);
-		bool parsed = false;
-		if (boost::iequals (res[boost::beast::http::field::content_encoding], "gzip")
-			|| boost::iequals (res[boost::beast::http::field::content_encoding], "x-i2p-gzip"))
-		{
-			std::vector<uint8_t> unzipped (MAX_SUBSCRIPTION_BODY);
-			i2p::data::GzipInflator inflator;
-			size_t unzippedLen = 0;
-			if (!inflator.InflateChecked ((const uint8_t *)res.body ().data (), res.body ().size (), unzipped.data (),
-					unzipped.size (), unzippedLen))
-			{
-				LogPrint (eLogError, "Addressbook: Can't gunzip http response");
-				return AddressBookDownloadResult::Failed;
-			}
-			parsed = m_Book.LoadHostsFromStream (
-				std::stringstream (std::string (reinterpret_cast<const char *> (unzipped.data ()), unzippedLen)), true,
-				dest_host);
-		}
-		else
-			parsed = m_Book.LoadHostsFromStream (std::stringstream (res.body ()), true, dest_host);
-		if (!parsed)
-		{
-			LogPrint (eLogWarning, "Addressbook: Malformed or truncated hosts database from ", dest_host);
-			return AddressBookDownloadResult::Failed;
-		}
-		if (!eTag.empty ()) m_Etag = std::string (eTag);
-		if (!lastModified.empty ()) m_LastModified = std::string (lastModified);
-		return AddressBookDownloadResult::Updated;
-	}
-
 	AddressResolver::AddressResolver (std::shared_ptr<ClientDestination> destination)
-		: m_LocalDestination (destination)
 	{
-		if (m_LocalDestination)
+		m_State = std::make_shared<detail::AddressResolverState> ();
+		m_State->destination = destination;
+		if (destination)
 		{
-			auto datagram = m_LocalDestination->GetDatagramDestination ();
-			if (!datagram) datagram = m_LocalDestination->CreateDatagramDestination ();
+			auto datagram = destination->GetDatagramDestination ();
+			if (!datagram) datagram = destination->CreateDatagramDestination ();
+			auto state = m_State;
 			m_RequestReceiver = datagram->SetReceiver (
-				std::bind (&AddressResolver::HandleRequest, this, std::placeholders::_1, std::placeholders::_2,
-					std::placeholders::_3, std::placeholders::_4, std::placeholders::_5),
+				[state] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+					const uint8_t * buf, size_t len, const i2p::util::Mapping *)
+				{
+					AddressResolver::HandleRequest (state, from, fromPort, toPort, buf, len);
+				},
 				ADDRESS_RESOLVER_DATAGRAM_PORT);
 		}
 	}
 
 	AddressResolver::~AddressResolver ()
 	{
-		m_RequestReceiver.Reset ();
+		// The callback retains only shared state, never this resolver. Reset()
+		// returning false means it ran inside a receiver callback; that only
+		// deactivates the slot, and the in-flight invocation keeps the state
+		// alive after this destructor returns.
+		(void) m_RequestReceiver.Reset ();
 	}
 
-	void AddressResolver::HandleRequest (
+	void AddressResolver::HandleRequest (const std::shared_ptr<detail::AddressResolverState> & state,
 		const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
 	{
+		if (!state) return;
+		auto local = state->destination.lock ();
+		if (!local) return;
 		if (len < 9 || len < buf[8] + 9U)
 		{
 			LogPrint (eLogError, "Addressbook: Address request is too short ", len);
@@ -5141,9 +5587,9 @@ namespace client
 			// AddAddress() runs on the address-book owner while this callback
 			// runs on the destination service: the lookup must be guarded and
 			// the answer copied out before the datagram is sent.
-			std::lock_guard<std::mutex> lock (m_LocalAddressesMutex);
-			auto it = m_LocalAddresses.find (NormalizeHostName (std::string_view (address, l)));
-			if (it != m_LocalAddresses.end ())
+			std::lock_guard<std::mutex> lock (state->mutex);
+			auto it = state->addresses.find (NormalizeHostName (std::string_view (address, l)));
+			if (it != state->addresses.end ())
 			{
 				ident = it->second;
 				found = true;
@@ -5154,14 +5600,15 @@ namespace client
 		else
 			memset (response + 8, 0, 32); // not found
 		memset (response + 40, 0, 4); // set expiration time to zero
-		m_LocalDestination->GetDatagramDestination ()->SendDatagramTo (
-			response, 44, from.GetIdentHash (), toPort, fromPort);
+		if (auto datagram = local->GetDatagramDestination ())
+			datagram->SendDatagramTo (response, 44, from.GetIdentHash (), toPort, fromPort);
 	}
 
 	void AddressResolver::AddAddress (const std::string & name, const i2p::data::IdentHash & ident)
 	{
-		std::lock_guard<std::mutex> lock (m_LocalAddressesMutex);
-		m_LocalAddresses[NormalizeHostName (name)] = ident;
+		if (!m_State) return;
+		std::lock_guard<std::mutex> lock (m_State->mutex);
+		m_State->addresses[NormalizeHostName (name)] = ident;
 	}
 
 }
