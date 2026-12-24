@@ -663,7 +663,7 @@ my $write_artix_init_src =
 
 like(read_file($write_arch_pkg), qr/^pkgver=1[.]2[.]4$/m,
     'Arch PKGBUILD pkgver updated');
-like(read_file($write_arch_pkg), qr/^\Q$NEW_SHA\E/m,
+like(read_file($write_arch_pkg), qr/^sha256sums=\('\Q$NEW_SHA\E'\)$/m,
     'Arch PKGBUILD sha256sums updated');
 like(read_file($write_arch_pkg),
     qr{source=\("https://github\.com/daviduhden/openi2pd/releases/download/v\$pkgver/openi2pd-\$pkgver-source\.tar\.gz"\)}x,
@@ -671,7 +671,7 @@ like(read_file($write_arch_pkg),
 like(read_file($write_arch_src), qr/^\tpkgver = 1[.]2[.]4$/m,
     'Arch .SRCINFO pkgver updated');
 like(read_file($write_arch_src),
-    qr{^\tsource = https://github\.com/daviduhden/openi2pd/releases/download/v1[.]2[.]4/openi2pd-1[.]2[.]4-source[.]tar[.]gz$}mx,
+    qr{^\tsource = https://github\.com/daviduhden/openi2pd/releases/download/v1[.]2[.]4/openi2pd-1[.]2[.]4-source[.]tar[.]gz$}m,
     'Arch .SRCINFO source updated');
 like(read_file($write_arch_src), qr/^\tsha256sums = \Q$NEW_SHA\E$/m,
     'Arch .SRCINFO checksum updated');

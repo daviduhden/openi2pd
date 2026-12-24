@@ -507,7 +507,9 @@ of manager startup and of the existing start-limit settings.
   only the exact TUI AppArmor profile. The packaging inventory checker permits
   only the exact Fedora `policycoreutils-python-utils` dependency token as a
   package name, and `prepare-source-archive.sh` avoids a gzip pipe broken by
-  early reader exit.
+  early reader exit. Arch update tests must match the full `sha256sums=('...')`
+  assignment and keep literal spaces in `.SRCINFO` assertions out of `/x`
+  patterns.
 - Official Ubuntu container images ship `/etc/dpkg/dpkg.cfg.d/excludes`, which
   suppresses `/usr/share/doc` and `/usr/share/man` extraction while dpkg still
   records the files as owned. Remove that disposable-container exclusion list
