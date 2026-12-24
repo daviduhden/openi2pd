@@ -77,7 +77,7 @@ if dpkg-query -L i2pd | grep -qE '/usr/share/applications/openi2pd\.desktop|/ico
 	fail "i2pd contains TUI desktop assets"
 fi
 tui_etc=$(dpkg-query -L i2pd-tui | grep '^/etc/' |
-	grep -vxE '/etc/|/etc/apparmor\.d/|/etc/apparmor\.d/usr\.bin\.i2pd-tui' || true)
+	grep -vxE '/etc|/etc/apparmor\.d|/etc/apparmor\.d/usr\.bin\.i2pd-tui' || true)
 if [ -n "$tui_etc" ]; then
 	fail "i2pd-tui contains daemon configuration or unexpected /etc files"
 fi

@@ -362,7 +362,7 @@ jobs:
           grep -qx /etc/apparmor.d/usr.bin.i2pd-tui /tmp/i2pd-tui-files
           unexpected_tui=$(
             grep -E '^/etc/|/systemd/|/init\.d/' /tmp/i2pd-tui-files |
-              grep -vxE '/etc/|/etc/apparmor\.d/|/etc/apparmor\.d/usr\.bin\.i2pd-tui' || true
+              grep -vxE '/etc|/etc/apparmor\.d|/etc/apparmor\.d/usr\.bin\.i2pd-tui' || true
           )
           if [ -n "$unexpected_tui" ]; then
             echo "i2pd-tui owns unexpected configuration/service files:" >&2

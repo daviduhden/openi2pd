@@ -544,9 +544,9 @@ assert_contains("${packaging_workflow}" "check-packaging-inventory.pl"
 assert_contains("${packaging_workflow}" "update-packaging-metadata.pl --check"
   "packaging workflow must run the metadata checker")
 assert_contains("${packaging_workflow}"
-  "grep -vxE '/etc/|/etc/apparmor\\.d/|/etc/apparmor\\.d/usr\\.bin\\.i2pd-tui'"
+  "grep -vxE '/etc|/etc/apparmor\\.d|/etc/apparmor\\.d/usr\\.bin\\.i2pd-tui'"
   "packaging workflow must allow only the exact TUI AppArmor path in /etc")
-assert_contains("${debian_tests_smoke}" "grep -vxE '/etc/|/etc/apparmor\\.d/|/etc/apparmor\\.d/usr\\.bin\\.i2pd-tui'"
+assert_contains("${debian_tests_smoke}" "grep -vxE '/etc|/etc/apparmor\\.d|/etc/apparmor\\.d/usr\\.bin\\.i2pd-tui'"
   "Debian smoke test must ignore /etc directories and allow only the TUI profile")
 
 assert_contains("${debian_tests_control}" "systemd"
