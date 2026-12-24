@@ -53,6 +53,14 @@
 
 using namespace i2p::privsep;
 
+namespace i2p::privsep
+{
+// Declaration-only test seams implemented with the production command-
+// line parser in privsep/WindowsIpc.cpp.
+i2p::expected<DWORD, std::string> ParseWindowsWorkerProcessIdArgument (std::string_view text);
+i2p::expected<DWORD, std::string> ParseWindowsWorkerSessionArgument (std::string_view text);
+}
+
 namespace
 {
 /*
@@ -443,11 +451,17 @@ void TestBindRequiresExplicitIdentity ()
 	auto server = WindowsServer::Create (name);
 	assert (server.has_value ());
 	const std::wstring nonce = TestNonceHexA ();
-	// A zero PID or session is a programming error, never "any peer".
+	// A zero PID is a programming error, never "any peer".
 	assert (
 		!server->AcceptBound (100, 0, CurrentSessionId (), WindowsWorkerRole::Storage, nonce, nullptr).has_value ());
-	assert (
-		!server->AcceptBound (100, GetCurrentProcessId (), 0, WindowsWorkerRole::Storage, nonce, nullptr).has_value ());
+	// Session zero is the valid service session: it passes identity
+	// validation and reaches the listener wait instead of being rejected
+	// as an omitted value. A zero-ms budget returns the timeout error.
+	auto zeroSession = server->AcceptBound (
+		0, GetCurrentProcessId (), 0, WindowsWorkerRole::Storage, nonce, nullptr);
+	assert (!zeroSession.has_value ());
+	assert (zeroSession.error ().find ("requires the spawn PID") == std::string::npos);
+	assert (zeroSession.error ().find ("accept timeout") != std::string::npos);
 	// A malformed nonce is refused before the listener is touched.
 	assert (!server
 			->AcceptBound (
@@ -457,6 +471,26 @@ void TestBindRequiresExplicitIdentity ()
 			->AcceptBound (100, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage,
 				std::wstring (WINDOWS_WORKER_NONCE_SIZE * 2, '0'), nullptr)
 			.has_value ());
+}
+
+void TestSessionZeroArgumentParsing ()
+{
+	// Session zero is accepted exactly as a numeric value; omitted,
+	// empty, malformed and overflowing values are refused. The parent
+	// PID remains strictly nonzero.
+	auto zero = ParseWindowsWorkerSessionArgument ("0");
+	assert (zero.has_value () && *zero == 0);
+	auto service = ParseWindowsWorkerSessionArgument ("3");
+	assert (service.has_value () && *service == 3);
+	assert (!ParseWindowsWorkerSessionArgument ("").has_value ());
+	assert (!ParseWindowsWorkerSessionArgument ("abc").has_value ());
+	assert (!ParseWindowsWorkerSessionArgument ("-1").has_value ());
+	assert (!ParseWindowsWorkerSessionArgument ("4294967296").has_value ());
+	auto process = ParseWindowsWorkerProcessIdArgument ("42");
+	assert (process.has_value () && *process == 42);
+	assert (!ParseWindowsWorkerProcessIdArgument ("0").has_value ());
+	assert (!ParseWindowsWorkerProcessIdArgument ("").has_value ());
+	assert (!ParseWindowsWorkerProcessIdArgument ("+42").has_value ());
 }
 
 void TestAcceptBoundHappyPath ()
@@ -1353,6 +1387,7 @@ int main ()
 	TestPrivatePipeNameAndSquatting ();
 	TestDaclWithExtraSid ();
 	TestBindRequiresExplicitIdentity ();
+	TestSessionZeroArgumentParsing ();
 	TestAcceptBoundHappyPath ();
 	TestHelloRejectionsAndRearm ();
 	TestMalformedHelloRearmsListener ();

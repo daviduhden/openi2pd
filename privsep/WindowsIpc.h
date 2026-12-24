@@ -434,21 +434,16 @@ public:
 	/*
 	 * Accept only the expected spawned worker.
 	 *
-	 * Both the PID and the session are mandatory (a zero value is a
-	 * programming
-	 * error, never "disabled"). The client identity is read from the pipe
-	 * impersonation token, so the connection must come from the same user,
-	 * the
-	 * expected PID/session and, when @a container is given, the exact
-	 * AppContainer SID; an AppContainer peer is refused when no container
-	 * is
-	 * expected, and a non-AppContainer peer is refused when one is. The
-	 * first
-	 * frame must then be a WorkerHello carrying the expected role and
-	 * nonce;
-	 * it is consumed before the channel is returned. Rejected connections
-	 * are
-	 * closed, re-armed with a short backoff and bounded to 16 per call.
+	 * The expected PID must be nonzero; session zero is the valid Windows
+	 * service session and is matched exactly. The client identity is read
+	 * from the pipe impersonation token, so the connection must come from
+	 * the same user, the expected PID/session and, when @a container is
+	 * given, the exact AppContainer SID; an AppContainer peer is refused
+	 * when no container is expected, and a non-AppContainer peer is refused
+	 * when one is. The first frame must then be a WorkerHello carrying the
+	 * expected role and nonce; it is consumed before the channel is
+	 * returned. Rejected connections are closed, re-armed with a short
+	 * backoff and bounded to 16 per call.
 	 */
 	i2p::expected<class WindowsChannel, std::string> AcceptBound (DWORD timeoutMs, DWORD expectedProcessId,
 		DWORD expectedSessionId, WindowsWorkerRole role, const std::wstring & nonceHex,
@@ -634,6 +629,11 @@ i2p::expected<std::wstring, std::string> MakeRandomPipeName ();
  */
 int RunWindowsWorker (std::string_view role, std::string_view pipeName, std::string_view parentPid,
 	std::string_view parentSession, std::string_view nonceHex);
+
+/// Parse a mandatory nonzero worker parent PID argument.
+i2p::expected<DWORD, std::string> ParseWindowsWorkerProcessIdArgument (std::string_view text);
+/// Parse a mandatory worker session argument; zero is valid Session 0.
+i2p::expected<DWORD, std::string> ParseWindowsWorkerSessionArgument (std::string_view text);
 }
 
 #endif // _WIN32

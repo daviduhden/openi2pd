@@ -694,6 +694,27 @@ void TestDestructorStop ()
 	}
 }
 
+/* Session zero is the valid service session, not an omitted value. */
+void TestSpawnAcceptsSessionZero ()
+{
+	const auto executable = SelfExecutable ();
+	assert (!executable.empty ());
+	const std::wstring pipeName = L"\\\\.\\pipe\\openi2pd-session0-" + std::to_wstring (GetCurrentProcessId ()) + L"-"
+		+ std::to_wstring (GetTickCount64 ());
+	const auto policy = GetWindowsWorkerPolicy (WindowsWorkerRole::Supervisor);
+	auto spawned = SpawnWindowsWorker (
+		executable, WindowsWorkerRole::Supervisor, pipeName, GetCurrentProcessId (), 0, { }, nullptr, policy);
+	// Session zero is a valid spawn identity; only a zero parent PID is
+	// refused. The child is terminated immediately because this seam does
+	// not run a supervisor accept loop.
+	assert (spawned.has_value ());
+	assert (spawned->processId != 0);
+	assert (spawned->TerminateAndWait (2000));
+	auto refused = SpawnWindowsWorker (
+		executable, WindowsWorkerRole::Supervisor, pipeName, 0, 0, { }, nullptr, policy);
+	assert (!refused.has_value ());
+}
+
 /*
  * A spawn that cannot succeed must terminate every intermediate object:
  * the listener, the stop event and the Job Object. One warm-up call
@@ -1118,6 +1139,7 @@ int main (int argc, char ** argv)
 	TestStartStopRace ();
 	TestDestructorStop ();
 	TestFailedSpawnLeavesNoHandles ();
+	TestSpawnAcceptsSessionZero ();
 	TestServiceDrainContract ();
 	TestFixtureOutcomeClassification ();
 

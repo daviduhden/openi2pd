@@ -61,10 +61,17 @@ namespace
 		return elapsed > 0 ? static_cast<uint64_t> (elapsed) : 0;
 	}
 
-	DWORD CurrentProcessSessionId ()
+	// Session zero is both the service session and a valid pipe-binding
+	// value. Keep the lookup failure separate from that value so a failed
+	// query can never be mistaken for a legitimate session-zero peer.
+	i2p::expected<DWORD, std::string> CurrentProcessSessionId ()
 	{
 		DWORD session = 0;
-		if (!ProcessIdToSessionId (GetCurrentProcessId (), &session)) return 0;
+		if (!ProcessIdToSessionId (GetCurrentProcessId (), &session))
+		{
+			const DWORD error = GetLastError ();
+			return i2p::unexpected ("ProcessIdToSessionId: " + Win32ErrorText (error));
+		}
 		return session;
 	}
 }
@@ -152,6 +159,9 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 	PublishWindowsWorkerTransition (
 		m_Status, m_Name, SupervisorWorkerState::Starting, generation, m_Policy.Restarts ());
 
+	const auto session = CurrentProcessSessionId ();
+	if (!session) return FailTerminal (WindowsWorkerFailureKind::Spawn, generation, session.error ());
+	const DWORD currentProcessId = GetCurrentProcessId ();
 	std::wstring pipeName = m_Config.pipeName;
 	if (pipeName.empty ())
 	{
@@ -173,8 +183,8 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 
 	auto policy = GetWindowsWorkerPolicy (m_Config.role);
 	policy.persistentWriteRoot = m_Config.persistentWriteRoot;
-	auto spawned = SpawnWindowsWorker (m_Config.executable, m_Config.role, pipeName, GetCurrentProcessId (),
-		CurrentProcessSessionId (), *nonce, container, policy);
+	auto spawned = SpawnWindowsWorker (
+		m_Config.executable, m_Config.role, pipeName, currentProcessId, *session, *nonce, container, policy);
 	if (!spawned)
 	{
 		// A nested-job topology is the usual cause of a rejected assignment,
@@ -203,8 +213,8 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 	// The spawn helper is authoritative for the value the child actually
 	// received; fall back to the requested value when it reports none.
 	const std::wstring acceptedNonce = m_Worker->nonceHex.empty () ? *nonce : m_Worker->nonceHex;
-	auto accepted = m_Server->AcceptBound (m_Config.acceptTimeoutMs, m_Worker->processId, CurrentProcessSessionId (),
-		m_Config.role, acceptedNonce, container);
+	auto accepted = m_Server->AcceptBound (
+		m_Config.acceptTimeoutMs, m_Worker->processId, *session, m_Config.role, acceptedNonce, container);
 	if (!accepted)
 	{
 		// Sample liveness before FailTerminal terminates the job. Only the

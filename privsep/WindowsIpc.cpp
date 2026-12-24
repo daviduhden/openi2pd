@@ -1312,11 +1312,12 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBound (DWORD tim
 	const WindowsAppContainer * container)
 {
 	if (m_Pipe == INVALID_HANDLE_VALUE) return i2p::unexpected ("worker pipe is closed");
-	// Both identifiers are mandatory: a zero value would silently accept
-	// any
-	// same-user process that guessed the pipe name.
-	if (expectedProcessId == 0 || expectedSessionId == 0)
-		return i2p::unexpected ("worker accept requires the spawn PID and session");
+	// The PID is mandatory: zero would silently accept any same-user
+	// process that guessed the pipe name. Session zero is the valid
+	// service session and is matched exactly rather than treated as
+	// unset.
+	if (expectedProcessId == 0)
+		return i2p::unexpected ("worker accept requires the spawn PID");
 	if (!IsKnownRole (role)) return i2p::unexpected ("worker accept requires a known worker role");
 	const auto nonceText = NarrowAscii (nonceHex);
 	if (!nonceText) return i2p::unexpected ("worker accept nonce is not ASCII hex");
@@ -1471,14 +1472,14 @@ i2p::expected<WindowsChannel, std::string> WindowsChannel::Connect (const std::w
 	return ConnectBound (pipeName, 0, 0, timeoutMs);
 }
 
-// A zero PID or session disables that half of the binding, which is the
-// test
-// seam used by Connect()/Accept(); RunWindowsWorker always passes both.
-// The
-// retry loop keeps the same absolute deadline across WaitNamedPipe and
-// CreateFile, so a busy or not-yet-created pipe cannot extend the
-// caller's
-// budget, and any other error is terminal instead of retried.
+// Connect() passes zero PID and session to leave the server identity
+// unbound for local tests and tools. Every worker passes a nonzero
+// parent PID and an explicit session; session zero is the valid service
+// session and is compared exactly, never used as "disabled", whenever a
+// PID or session is supplied. The retry loop keeps the same absolute
+// deadline across WaitNamedPipe and CreateFile, so a busy or not-yet-
+// created pipe cannot extend the caller's budget, and any other error
+// is terminal instead of retried.
 i2p::expected<WindowsChannel, std::string> WindowsChannel::ConnectBound (
 	const std::wstring & pipeName, DWORD expectedServerProcessId, DWORD expectedSessionId, DWORD timeoutMs)
 {
@@ -1534,7 +1535,7 @@ i2p::expected<WindowsChannel, std::string> WindowsChannel::ConnectBound (
 			return i2p::unexpected ("GetNamedPipeServerSessionId: " + Win32ErrorText (error));
 		}
 		if ((expectedServerProcessId != 0 && serverProcessId != expectedServerProcessId)
-			|| (expectedSessionId != 0 && serverSessionId != expectedSessionId))
+			|| serverSessionId != expectedSessionId)
 		{
 			channel.Close ();
 			return i2p::unexpected ("worker pipe server PID/session does not match the expected supervisor");
@@ -1753,12 +1754,15 @@ i2p::expected<WindowsPeer, std::string> WindowsChannel::Peer () const
 {
 	if (!IsOpen ()) return i2p::unexpected ("worker pipe is closed");
 	DWORD processId = 0;
-	DWORD sessionId = 0;
 	const BOOL processOk = m_ServerSide ? GetNamedPipeClientProcessId (m_Pipe, &processId)
 										: GetNamedPipeServerProcessId (m_Pipe, &processId);
+	if (!processOk) return i2p::unexpected ("GetNamedPipePeerProcessId: " + Win32ErrorText (GetLastError ()));
+	DWORD sessionId = 0;
 	const BOOL sessionOk = m_ServerSide ? GetNamedPipeClientSessionId (m_Pipe, &sessionId)
 										: GetNamedPipeServerSessionId (m_Pipe, &sessionId);
-	if (!processOk) return i2p::unexpected ("GetNamedPipePeerProcessId: " + Win32ErrorText (GetLastError ()));
+	// Session zero is a valid peer session (services). A failed query
+	// must reject the peer instead of defaulting to that value.
+	if (!sessionOk) return i2p::unexpected ("GetNamedPipePeerSessionId: " + Win32ErrorText (GetLastError ()));
 	HANDLE process = OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, processId);
 	if (!process) return i2p::unexpected ("OpenProcess(peer): " + Win32ErrorText (GetLastError ()));
 	ScopedHandle processGuard (process);
@@ -1769,7 +1773,7 @@ i2p::expected<WindowsPeer, std::string> WindowsChannel::Peer () const
 
 	WindowsPeer peer;
 	peer.processId = processId;
-	peer.sessionId = sessionOk ? sessionId : 0;
+	peer.sessionId = sessionId;
 	if (!TokenUserSid (token, peer.userSid))
 		return i2p::unexpected ("GetTokenInformation(peer user): " + Win32ErrorText (GetLastError ()));
 	DWORD flag = 0;
@@ -2031,8 +2035,9 @@ namespace
 			if (!IsLocalPipeName (pipeName)) return i2p::unexpected ("worker pipe name is not local");
 			if (!IsSafeCommandLineToken (pipeName))
 				return i2p::unexpected ("worker pipe name must not contain quotes or whitespace");
-			if (parentProcessId == 0 || parentSessionId == 0)
-				return i2p::unexpected ("worker spawn requires the supervisor PID and session");
+			// The parent PID must be nonzero; session zero is the valid
+			// service session and is recorded explicitly on the command line.
+			if (parentProcessId == 0) return i2p::unexpected ("worker spawn requires the supervisor PID");
 		}
 		else if (role != WindowsWorkerRole::Supervisor || !pipeName.empty () || parentProcessId || parentSessionId
 			|| !nonceHex.empty () || container)
@@ -2522,7 +2527,7 @@ namespace
 		return true;
 	}
 
-	i2p::expected<DWORD, std::string> ParseDword (std::string_view text)
+	i2p::expected<DWORD, std::string> ParseUnsignedDword (std::string_view text)
 	{
 		if (text.empty () || text.size () > 10) return i2p::unexpected ("invalid numeric worker argument");
 		DWORD value = 0;
@@ -2534,9 +2539,25 @@ namespace
 				return i2p::unexpected ("numeric worker argument is out of range");
 			value = value * 10 + digit;
 		}
-		if (value == 0) return i2p::unexpected ("numeric worker argument must not be zero");
 		return value;
 	}
+}
+
+// Parser seams for the worker command-line identity. They stay separate
+// from the anonymous helpers so the Windows-only tests can witness that
+// service session zero is accepted while an omitted or malformed value
+// and a zero parent PID are refused.
+i2p::expected<DWORD, std::string> ParseWindowsWorkerProcessIdArgument (std::string_view text)
+{
+	auto value = ParseUnsignedDword (text);
+	if (!value) return value;
+	if (*value == 0) return i2p::unexpected ("numeric worker argument must not be zero");
+	return value;
+}
+
+i2p::expected<DWORD, std::string> ParseWindowsWorkerSessionArgument (std::string_view text)
+{
+	return ParseUnsignedDword (text);
 }
 
 int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, std::string_view parentPid,
@@ -2557,8 +2578,8 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 		WorkerFault ("privsep worker: unknown role");
 		return 1;
 	}
-	const auto pid = ParseDword (parentPid);
-	const auto session = ParseDword (parentSession);
+	const auto pid = ParseWindowsWorkerProcessIdArgument (parentPid);
+	const auto session = ParseWindowsWorkerSessionArgument (parentSession);
 	const auto name = WidenAscii (pipeName);
 	if (!pid || !session || !name || !IsLocalPipeName (*name))
 	{
