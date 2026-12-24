@@ -14,15 +14,16 @@
 
 #include <cassert>
 #include <array>
-#include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <initializer_list>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,36 +47,85 @@
 
 namespace
 {
-std::atomic<bool> g_BlockAdminExecutor { false };
-std::atomic<bool> g_AdminExecutorStarted { false };
-std::atomic<bool> g_ReleaseAdminExecutor { false };
-std::atomic<unsigned> g_AdminExecutorCount { 0 };
-std::atomic<unsigned> g_OrderCount { 0 };
+std::mutex g_AdminMutex;
+std::condition_variable g_AdminChanged;
+bool g_BlockAdminExecutor = false;
+bool g_AdminExecutorStarted = false;
+bool g_ReleaseAdminExecutor = false;
+unsigned g_AdminExecutorCount = 0;
+std::mutex g_OrderMutex;
+std::condition_variable g_OrderChanged;
+unsigned g_OrderCount = 0;
 std::array<int, 16> g_OrderValues { };
-std::atomic<bool> g_BlockOrderOne { false };
-std::atomic<bool> g_BlockOrderTwo { false };
-std::atomic<bool> g_OrderStartedOne { false };
-std::atomic<bool> g_OrderStartedTwo { false };
-std::atomic<bool> g_ReleaseOrderOne { false };
-std::atomic<bool> g_ReleaseOrderTwo { false };
+bool g_BlockOrderOne = false;
+bool g_BlockOrderTwo = false;
+bool g_OrderStartedOne = false;
+bool g_OrderStartedTwo = false;
+bool g_ReleaseOrderOne = false;
+bool g_ReleaseOrderTwo = false;
+
+template <typename Predicate>
+bool WaitForAdminChange (std::chrono::milliseconds timeout, Predicate predicate)
+{
+	std::unique_lock<std::mutex> lock (g_AdminMutex);
+	return g_AdminChanged.wait_for (lock, timeout, [&] { return predicate (); });
+}
+
+template <typename Predicate>
+bool WaitForOrderChange (std::chrono::milliseconds timeout, Predicate predicate)
+{
+	std::unique_lock<std::mutex> lock (g_OrderMutex);
+	return g_OrderChanged.wait_for (lock, timeout, [&] { return predicate (); });
+}
+
+void ResetAdminExecutorState (bool block, bool release)
+{
+	{
+		std::lock_guard<std::mutex> lock (g_AdminMutex);
+		g_BlockAdminExecutor = block;
+		g_ReleaseAdminExecutor = release;
+		g_AdminExecutorStarted = false;
+		g_AdminExecutorCount = 0;
+	}
+	g_AdminChanged.notify_all ();
+}
+
+void SetAdminExecutorReleased (bool release)
+{
+	{
+		std::lock_guard<std::mutex> lock (g_AdminMutex);
+		g_ReleaseAdminExecutor = release;
+	}
+	g_AdminChanged.notify_all ();
+}
+
+void SetAdminExecutorBlocked (bool block)
+{
+	{
+		std::lock_guard<std::mutex> lock (g_AdminMutex);
+		g_BlockAdminExecutor = block;
+	}
+	g_AdminChanged.notify_all ();
+}
 
 void OrderingAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::AdminCommandResult & result)
 {
-	const auto index = g_OrderCount.fetch_add (1, std::memory_order_relaxed);
-	if (index < g_OrderValues.size ()) g_OrderValues[index] = command.value;
-	if (command.value == 1)
 	{
-		g_OrderStartedOne.store (true, std::memory_order_relaxed);
-		while (g_BlockOrderOne.load (std::memory_order_relaxed)
-			&& !g_ReleaseOrderOne.load (std::memory_order_relaxed))
-			std::this_thread::sleep_for (std::chrono::milliseconds (1));
-	}
-	if (command.value == 2)
-	{
-		g_OrderStartedTwo.store (true, std::memory_order_relaxed);
-		while (g_BlockOrderTwo.load (std::memory_order_relaxed)
-			&& !g_ReleaseOrderTwo.load (std::memory_order_relaxed))
-			std::this_thread::sleep_for (std::chrono::milliseconds (1));
+		std::unique_lock<std::mutex> lock (g_OrderMutex);
+		const auto index = g_OrderCount++;
+		if (index < g_OrderValues.size ()) g_OrderValues[index] = command.value;
+		if (command.value == 1)
+		{
+			g_OrderStartedOne = true;
+			g_OrderChanged.notify_all ();
+			g_OrderChanged.wait (lock, [&] { return !g_BlockOrderOne || g_ReleaseOrderOne; });
+		}
+		if (command.value == 2)
+		{
+			g_OrderStartedTwo = true;
+			g_OrderChanged.notify_all ();
+			g_OrderChanged.wait (lock, [&] { return !g_BlockOrderTwo || g_ReleaseOrderTwo; });
+		}
 	}
 	result = i2p::tui::AdminCommandResult { };
 	result.code = i2p::tui::AdminResultCode::Ok;
@@ -84,11 +134,12 @@ void OrderingAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::Ad
 
 void FakeAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::AdminCommandResult & result)
 {
-	g_AdminExecutorStarted.store (true, std::memory_order_relaxed);
-	while (g_BlockAdminExecutor.load (std::memory_order_relaxed)
-		&& !g_ReleaseAdminExecutor.load (std::memory_order_relaxed))
-		std::this_thread::sleep_for (std::chrono::milliseconds (1));
-
+	{
+		std::unique_lock<std::mutex> lock (g_AdminMutex);
+		g_AdminExecutorStarted = true;
+		g_AdminChanged.notify_all ();
+		g_AdminChanged.wait (lock, [&] { return !g_BlockAdminExecutor || g_ReleaseAdminExecutor; });
+	}
 	result = i2p::tui::AdminCommandResult { };
 	result.code = i2p::tui::AdminResultCode::Ok;
 	if (command.kind == i2p::tui::AdminCommandKind::LeaseAccess && command.enabled)
@@ -101,7 +152,11 @@ void FakeAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::AdminC
 	result.enabled = command.enabled;
 	std::snprintf (result.message, sizeof (result.message), "fake admin command executed");
 	result.messageLength = std::strlen (result.message);
-	g_AdminExecutorCount.fetch_add (1, std::memory_order_relaxed);
+	{
+		std::lock_guard<std::mutex> lock (g_AdminMutex);
+		++g_AdminExecutorCount;
+	}
+	g_AdminChanged.notify_all ();
 }
 
 bool SendAll (int fd, std::string_view data)
@@ -468,7 +523,7 @@ void TestAbortedClient (const std::string & path)
 
 void TestAdminQueueBounds ()
 {
-	g_AdminExecutorCount.store (0, std::memory_order_relaxed);
+	ResetAdminExecutorState (true, false);
 	// Running the queue without a daemon proves its fixed capacity and
 	// bounded wait: a blocked executor occupies one slot, the remaining
 	// slots accept commands that time out as Accepted, and the next submit
@@ -477,17 +532,13 @@ void TestAdminQueueBounds ()
 	assert (i2p::tui::GetAdminQueueStatus ().running);
 	assert (i2p::tui::GetAdminQueueStatus ().capacity == i2p::tui::ADMIN_COMMAND_QUEUE_CAPACITY);
 	assert (!i2p::tui::GetAdminQueueStatus ().busy);
-	g_BlockAdminExecutor.store (true, std::memory_order_relaxed);
-	g_ReleaseAdminExecutor.store (false, std::memory_order_relaxed);
-	g_AdminExecutorStarted.store (false, std::memory_order_relaxed);
 
 	i2p::tui::AdminCommand first { i2p::tui::AdminCommandKind::Reseed, 0, false };
 	auto firstResult = i2p::tui::SubmitAdminCommand (first, std::chrono::milliseconds (1500));
 	assert (firstResult.code == i2p::tui::AdminResultCode::Accepted);
 
-	for (int i = 0; i < 1000 && !g_AdminExecutorStarted.load (std::memory_order_relaxed); ++i)
-		std::this_thread::sleep_for (std::chrono::milliseconds (1));
-	assert (g_AdminExecutorStarted.load (std::memory_order_relaxed));
+	assert (WaitForAdminChange (std::chrono::milliseconds (1000),
+		[] { return g_AdminExecutorStarted; }));
 	const auto busyStatus = i2p::tui::GetAdminQueueStatus ();
 	assert (busyStatus.running && busyStatus.busy && busyStatus.pending >= 1);
 
@@ -501,17 +552,15 @@ void TestAdminQueueBounds ()
 	assert (full.code == i2p::tui::AdminResultCode::QueueFull);
 	assert (std::string_view (full.message).find ("full") != std::string_view::npos);
 
-	g_ReleaseAdminExecutor.store (true, std::memory_order_relaxed);
+	SetAdminExecutorReleased (true);
 	// A timed-out IPC waiter must not discard the command itself. The
-	// single
-	// executor has to run every accepted slot exactly once before
+	// single executor has to run every accepted slot exactly once before
 	// shutdown.
-	for (int i = 0;
-		i < 2000 && g_AdminExecutorCount.load (std::memory_order_relaxed) < i2p::tui::ADMIN_COMMAND_QUEUE_CAPACITY; ++i)
-		std::this_thread::sleep_for (std::chrono::milliseconds (1));
-	assert (g_AdminExecutorCount.load (std::memory_order_relaxed) == i2p::tui::ADMIN_COMMAND_QUEUE_CAPACITY);
+	assert (WaitForAdminChange (std::chrono::milliseconds (2000),
+		[] { return g_AdminExecutorCount >= i2p::tui::ADMIN_COMMAND_QUEUE_CAPACITY; }));
 	i2p::tui::StopAdminCommandQueue ();
-	g_BlockAdminExecutor.store (false, std::memory_order_relaxed);
+	assert (g_AdminExecutorCount == i2p::tui::ADMIN_COMMAND_QUEUE_CAPACITY);
+	SetAdminExecutorBlocked (false);
 
 	// Stopping makes further submissions fail closed instead of hanging.
 	auto stopped = i2p::tui::SubmitAdminCommand (first, std::chrono::milliseconds (20));
@@ -523,14 +572,18 @@ void TestAdminQueueFifo ()
 {
 	// Slot reuse must not let a newer command jump ahead of a queued one:
 	// the queue selects by submission order, not by array index.
-	g_OrderCount.store (0, std::memory_order_relaxed);
-	g_OrderValues.fill (0);
-	g_BlockOrderOne.store (true, std::memory_order_relaxed);
-	g_BlockOrderTwo.store (true, std::memory_order_relaxed);
-	g_OrderStartedOne.store (false, std::memory_order_relaxed);
-	g_OrderStartedTwo.store (false, std::memory_order_relaxed);
-	g_ReleaseOrderOne.store (false, std::memory_order_relaxed);
-	g_ReleaseOrderTwo.store (false, std::memory_order_relaxed);
+	{
+		std::lock_guard<std::mutex> lock (g_OrderMutex);
+		g_OrderCount = 0;
+		g_OrderValues.fill (0);
+		g_BlockOrderOne = true;
+		g_BlockOrderTwo = true;
+		g_OrderStartedOne = false;
+		g_OrderStartedTwo = false;
+		g_ReleaseOrderOne = false;
+		g_ReleaseOrderTwo = false;
+	}
+	g_OrderChanged.notify_all ();
 	assert (i2p::tui::StartAdminCommandQueue (&OrderingAdminExecutor));
 
 	const auto submit = [&] (int value)
@@ -539,23 +592,29 @@ void TestAdminQueueFifo ()
 		return i2p::tui::SubmitAdminCommand (command, std::chrono::milliseconds (20));
 	};
 	assert (submit (1).code == i2p::tui::AdminResultCode::Accepted);
-	for (int i = 0; i < 2000 && !g_OrderStartedOne.load (std::memory_order_relaxed); ++i)
-		std::this_thread::sleep_for (std::chrono::milliseconds (1));
-	assert (g_OrderStartedOne.load (std::memory_order_relaxed));
+	assert (WaitForOrderChange (std::chrono::milliseconds (2000),
+		[] { return g_OrderStartedOne; }));
 	assert (submit (2).code == i2p::tui::AdminResultCode::Accepted);
 	assert (submit (3).code == i2p::tui::AdminResultCode::Accepted);
 
-	g_ReleaseOrderOne.store (true, std::memory_order_relaxed);
-	for (int i = 0; i < 2000 && !g_OrderStartedTwo.load (std::memory_order_relaxed); ++i)
-		std::this_thread::sleep_for (std::chrono::milliseconds (1));
-	assert (g_OrderStartedTwo.load (std::memory_order_relaxed));
+	{
+		std::lock_guard<std::mutex> lock (g_OrderMutex);
+		g_ReleaseOrderOne = true;
+	}
+	g_OrderChanged.notify_all ();
+	assert (WaitForOrderChange (std::chrono::milliseconds (2000),
+		[] { return g_OrderStartedTwo; }));
 	// Command 1 freed slot 0 while 2 runs and 3 is still queued. Command 4
 	// reuses slot 0 but must run after 3.
 	assert (submit (4).code == i2p::tui::AdminResultCode::Accepted);
-	g_ReleaseOrderTwo.store (true, std::memory_order_relaxed);
-	for (int i = 0; i < 2000 && g_OrderCount.load (std::memory_order_relaxed) < 4; ++i)
-		std::this_thread::sleep_for (std::chrono::milliseconds (1));
-	assert (g_OrderCount.load (std::memory_order_relaxed) == 4);
+	{
+		std::lock_guard<std::mutex> lock (g_OrderMutex);
+		g_ReleaseOrderTwo = true;
+	}
+	g_OrderChanged.notify_all ();
+	assert (WaitForOrderChange (std::chrono::milliseconds (2000),
+		[] { return g_OrderCount >= 4; }));
+	assert (g_OrderCount == 4);
 	i2p::tui::StopAdminCommandQueue ();
 	assert (g_OrderValues[0] == 1 && g_OrderValues[1] == 2 && g_OrderValues[2] == 3
 		&& g_OrderValues[3] == 4);
@@ -582,19 +641,15 @@ void TestAdminQueueStopReleasesWaiter ()
 	// stopping, not by its own timeout: the daemon stops the queue during
 	// shutdown and the local-IPC thread must not linger behind a command that
 	// was already retired.
-	g_AdminExecutorCount.store (0, std::memory_order_relaxed);
-	g_AdminExecutorStarted.store (false, std::memory_order_relaxed);
-	g_ReleaseAdminExecutor.store (false, std::memory_order_relaxed);
-	g_BlockAdminExecutor.store (true, std::memory_order_relaxed);
+	ResetAdminExecutorState (true, false);
 	assert (i2p::tui::StartAdminCommandQueue (&FakeAdminExecutor));
 
 	// Occupy the single executor so the next command has to stay queued.
 	i2p::tui::AdminCommand blockingCommand { i2p::tui::AdminCommandKind::Reseed, 0, false };
 	auto blockingResult = i2p::tui::SubmitAdminCommand (blockingCommand, std::chrono::milliseconds (100));
 	assert (blockingResult.code == i2p::tui::AdminResultCode::Accepted);
-	for (int i = 0; i < 2000 && !g_AdminExecutorStarted.load (std::memory_order_relaxed); ++i)
-		std::this_thread::sleep_for (std::chrono::milliseconds (1));
-	assert (g_AdminExecutorStarted.load (std::memory_order_relaxed));
+	assert (WaitForAdminChange (std::chrono::milliseconds (2000),
+		[] { return g_AdminExecutorStarted; }));
 
 	i2p::tui::AdminResultCode waiterCode = i2p::tui::AdminResultCode::Ok;
 	std::chrono::steady_clock::duration waited { };
@@ -626,16 +681,16 @@ void TestAdminQueueStopReleasesWaiter ()
 	// bound keeps a "wait for the timeout" regression obvious.
 	assert (waited < std::chrono::seconds (10));
 
-	g_ReleaseAdminExecutor.store (true, std::memory_order_relaxed);
+	SetAdminExecutorReleased (true);
 	stopper.join ();
-	g_BlockAdminExecutor.store (false, std::memory_order_relaxed);
-	assert (g_AdminExecutorCount.load (std::memory_order_relaxed) == 1);
+	SetAdminExecutorBlocked (false);
+	assert (g_AdminExecutorCount == 1);
 	assert (i2p::tui::StartAdminCommandQueue (&FakeAdminExecutor));
 	const i2p::tui::AdminCommand fresh { i2p::tui::AdminCommandKind::Share, 75, false };
 	const auto result = i2p::tui::SubmitAdminCommand (fresh, std::chrono::seconds (5));
 	i2p::tui::StopAdminCommandQueue ();
 	assert (result.code == i2p::tui::AdminResultCode::Ok && result.value == fresh.value);
-	assert (g_AdminExecutorCount.load (std::memory_order_relaxed) == 2);
+	assert (g_AdminExecutorCount == 2);
 }
 
 void TestBoundedStop (const std::string & directory)

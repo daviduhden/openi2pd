@@ -85,8 +85,10 @@ std::vector<uint8_t> DigestInfoOf (size_t keyLen, const std::vector<uint8_t> & d
 		prefix = SHA512_PREFIX;
 		prefixLen = sizeof (SHA512_PREFIX);
 	}
-	std::vector<uint8_t> tail (prefix, prefix + prefixLen);
-	tail.insert (tail.end (), digest.begin (), digest.end ());
+	std::vector<uint8_t> tail (prefixLen + digest.size ());
+	memcpy (tail.data (), prefix, prefixLen);
+	if (!digest.empty ())
+		memcpy (tail.data () + prefixLen, digest.data (), digest.size ());
 	return tail;
 }
 

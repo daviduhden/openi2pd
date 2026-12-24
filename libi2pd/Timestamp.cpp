@@ -43,11 +43,6 @@ namespace util
 		return ms > 0 ? static_cast<uint64_t> (ms) : 0;
 	}
 
-	static uint64_t GetLocalSecondsSinceEpoch ()
-	{
-		return GetLocalMillisecondsSinceEpoch () / 1000;
-	}
-
 	// Terminal lock. Never call a logger, provider or service here.
 	static std::mutex g_ClockMutex;
 	static ProtocolClock g_Clock;
