@@ -273,6 +273,9 @@ sub shell_policy_fixtures {
     ( $code, $out ) = run_checker( $shell_checker, '--root', $tmp );
     is( $code, 1, 'nested mappings cannot impersonate direct package inputs' );
 
+    # Replace the deliberately invalid YAML from the previous negative case
+    # so this fixture isolates PKGBUILD/shell-fragment scanning.
+    write_file( $yaml, "steps:\n  - run: echo ok\n" );
     my $pkgbuild = File::Spec->catfile( $tmp, 'contrib', 'arch', 'openi2pd',
         'PKGBUILD' );
     write_file( $pkgbuild,
@@ -1670,7 +1673,7 @@ sub packaging_workflow_fixtures {
     write_file( $packaging, $reject_dinit );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'workflow checker rejects treating dinit as an uninstalled sample' );
-    like( $out, qr/service-install-matrix must reject only upstart/x,
+    like( $out, qr{\Qservice-install-matrix must reject only upstart\E}x,
         'dinit sample diagnostic is explicit' );
     write_file( $packaging, $packaging_source );
 
@@ -1774,7 +1777,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $unpinned );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'workflow checker requires full-SHA action pins' );
-    like( $out, qr/action reference must be pinned to a full 40-hex commit SHA/x,
+    like( $out, qr{\Qaction reference must be pinned to a full 40-hex commit SHA\E}x,
         'action pin diagnostic names the unpinned reference' );
     write_file( $arch, $arch_source );
 
@@ -1784,7 +1787,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $no_credentials );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'workflow checker requires checkout credentials to be unset' );
-    like( $out, qr/actions\/checkout must set persist-credentials: false/x,
+    like( $out, qr{\Qactions/checkout must set persist-credentials: false\E}x,
         'checkout credential diagnostic is explicit' );
     write_file( $arch, $arch_source );
 
@@ -1795,7 +1798,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $published );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'workflow checker forbids automatic publication commands' );
-    like( $out, qr/automatic package\/repository publication is forbidden/x,
+    like( $out, qr{\Qautomatic package/repository publication is forbidden\E}x,
         'publication diagnostic is explicit' );
     write_file( $arch, $arch_source );
 
@@ -1806,7 +1809,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $interpolated );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'workflow checker forbids direct input interpolation in run' );
-    like( $out, qr/run command must not interpolate inputs directly/x,
+    like( $out, qr{\Qrun command must not interpolate inputs directly\E}x,
         'input interpolation diagnostic is explicit' );
     write_file( $arch, $arch_source );
 
@@ -1816,7 +1819,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $continued );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'workflow checker still forbids continue-on-error' );
-    like( $out, qr/continue-on-error is forbidden/x,
+    like( $out, qr{\Qcontinue-on-error is forbidden\E}x,
         'continue-on-error diagnostic is explicit' );
     write_file( $arch, $arch_source );
 
