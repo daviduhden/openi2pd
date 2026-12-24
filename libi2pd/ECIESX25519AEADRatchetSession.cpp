@@ -242,8 +242,8 @@ namespace garlic
 
 	SymmetricKeyTagSet::SymmetricKeyTagSet (GarlicDestination * destination, const uint8_t * key)
 		: ReceiveRatchetTagSet (nullptr)
-		, m_Destination (destination)
 	{
+		m_OwnerAuthority.Attach (destination);
 		memcpy (m_Key, key, 32);
 		Expire ();
 	}
@@ -280,7 +280,8 @@ namespace garlic
 			LogPrint (eLogWarning, "Garlic: Symmetric key tagset block is too long ", size);
 			return false;
 		}
-		if (m_Destination) m_Destination->HandleECIESx25519GarlicClove (buf + offset, size, nullptr);
+		if (auto owner = m_OwnerAuthority.GetOwner ())
+			owner->HandleECIESx25519GarlicClove (buf + offset, size, nullptr);
 		return true;
 	}
 
@@ -492,7 +493,8 @@ namespace garlic
 
 	bool ECIESX25519AEADRatchetSession::HandleNewIncomingSession (const uint8_t * buf, size_t len)
 	{
-		if (!GetOwner ()) return false;
+		auto owner = GetOwner ();
+		if (!owner) return false;
 		// we are Bob
 		// KDF1
 
@@ -501,7 +503,7 @@ namespace garlic
 			LogPrint (eLogError, "Garlic: Can't decode elligator");
 			return false;
 		}
-		if (GetOwner ()->IsDuplicateNewSessionKey (m_Aepk))
+		if (owner->IsDuplicateNewSessionKey (m_Aepk))
 		{
 			LogPrint (eLogWarning, "Garlic: Duplicate ECIES-X25519 new session ephemeral key");
 			return false;
@@ -529,7 +531,7 @@ namespace garlic
 				continue;
 #endif
 			}
-			if (!GetOwner ()->SupportsEncryptionType (cryptoType) || !GetOwner ()->GetEncryptionPublicKey (cryptoType))
+			if (!owner->SupportsEncryptionType (cryptoType) || !owner->GetEncryptionPublicKey (cryptoType))
 				continue;
 			hasCandidates = true;
 			if (HandleNewIncomingSessionCandidate (cryptoType, buf, len)) return true;
@@ -665,6 +667,7 @@ namespace garlic
 		const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset, int index, RatchetPayloadMode mode)
 	{
 		if (len < 3) return;
+		auto owner = GetOwner ();
 		size_t offset = 0;
 		bool gotDateTime = false, gotPadding = false, gotTermination = false;
 		int nextKeyBlocks = 0, forwardKeys = 0, reverseKeys = 0;
@@ -708,7 +711,7 @@ namespace garlic
 					LogPrint (eLogError, "Garlic: Too many cloves in one payload");
 					return;
 				}
-				if (GetOwner ()) GetOwner ()->HandleECIESx25519GarlicClove (buf + offset, size, this);
+				if (owner) owner->HandleECIESx25519GarlicClove (buf + offset, size, this);
 				break;
 			case eECIESx25519BlkNextKey:
 				LogPrint (eLogDebug, "Garlic: Next key");
@@ -812,8 +815,8 @@ namespace garlic
 					break;
 				}
 				gotTermination = true;
-				if (GetOwner ())
-					GetOwner ()->RemoveECIESx25519Session (
+				if (owner)
+					owner->RemoveECIESx25519Session (
 						RatchetSessionKey (m_RemoteStaticKeyType, m_RemoteStaticKey), this);
 				if (receiveTagset) receiveTagset->Expire ();
 				break;
@@ -847,7 +850,7 @@ namespace garlic
 			}
 			offset += size;
 		}
-		if (IsResponseRequired () && GetOwner ()) GetOwner ()->ScheduleSessionResponseTimer (shared_from_this ());
+		if (IsResponseRequired () && owner) owner->ScheduleSessionResponseTimer (shared_from_this ());
 	}
 
 	void ECIESX25519AEADRatchetSession::HandleNextKey (
@@ -1029,8 +1032,9 @@ namespace garlic
 			m_NextReceiveRatchet->newKey = generate;
 			const int tagsetID = m_NextReceiveRatchet->GetReceiveTagSetID ();
 			newTagset->SetTagSetID (tagsetID);
+			auto owner = GetOwner ();
 			GenerateMoreReceiveTags (newTagset,
-				GetOwner () ? GetOwner ()->GetEffectiveNumRatchetInboundTags () : ECIESX25519_DEFAULT_INBOUND_TAGS);
+				owner ? owner->GetEffectiveNumRatchetInboundTags () : ECIESX25519_DEFAULT_INBOUND_TAGS);
 			receiveTagset->Expire ();
 
 			LogPrint (eLogDebug, "Garlic: Next receive tagset ", tagsetID, " created");
@@ -1641,7 +1645,7 @@ namespace garlic
 		uint8_t nonce[12];
 		auto index = m_SendTagset->GetNextIndex ();
 		CreateNonce (index, nonce); // tag's index
-		uint64_t tag = m_SendTagset->GetNextSessionTag (GetOwner ()->GetHKDFContext ());
+		uint64_t tag = m_SendTagset->GetNextSessionTag (owner->GetHKDFContext ());
 		if (!tag)
 		{
 			// The 16-bit index space is used up. Do not remove the session:
@@ -1821,7 +1825,12 @@ namespace garlic
 			ret.push_back (WrapSingleMessage (msgs[0]));
 			if (msgs.size () > 1)
 			{
-				if (!GetOwner ()) return ret;
+				// Check ownership before building the batch; each
+				// WrapPayload acquires its own lease for its scope.
+				{
+					auto owner = GetOwner ();
+					if (!owner) return ret;
+				}
 				auto payloadBuffer = std::make_unique<uint8_t[]> (I2NP_MAX_MESSAGE_SIZE);
 				uint8_t * payload = payloadBuffer.get ();
 				size_t len = 0;
@@ -1981,8 +1990,12 @@ namespace garlic
 		}
 		// Only the optional DatabaseStore clove is suppressed.
 		// Keep the update pending and all NS/NSR fields intact.
-		auto leaseSet
-			= (bundleLeaseSet && leaseSetStatus == eLeaseSetUpdated) ? GetOwner ()->GetLeaseSet () : nullptr;
+		std::shared_ptr<const i2p::data::LocalLeaseSet> leaseSet;
+		if (bundleLeaseSet && leaseSetStatus == eLeaseSetUpdated)
+		{
+			auto owner = GetOwner ();
+			if (owner) leaseSet = owner->GetLeaseSet ();
+		}
 		if (leaseSet)
 		{
 			payloadLen += leaseSet->GetBufferLen () + DATABASE_STORE_HEADER_SIZE + 13;
@@ -2330,11 +2343,12 @@ namespace garlic
 	void ECIESX25519AEADRatchetSession::GenerateMoreReceiveTags (
 		std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int numTags)
 	{
-		if (GetOwner ())
+		auto owner = GetOwner ();
+		if (owner)
 		{
 			for (int i = 0; i < numTags; i++)
 			{
-				auto tag = GetOwner ()->AddECIESx25519SessionNextTag (receiveTagset);
+				auto tag = owner->AddECIESx25519SessionNextTag (receiveTagset);
 				if (!tag)
 				{
 					LogPrint (eLogError, "Garlic: Can't create new ECIES-X25519-AEAD-Ratchet tag for receive tagset");
@@ -2391,7 +2405,8 @@ namespace garlic
 	bool RouterIncomingRatchetSession::HandleNextMessage (const uint8_t * buf, size_t len)
 	{
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-		if (!GetOwner ()) return false;
+		auto owner = GetOwner ();
+		if (!owner) return false;
 		// 32-byte ephemeral key, payload with a mandatory DateTime block and
 		// the 16-byte MAC (Java ECIESAEADEngine.MIN_NS_N_SIZE = 55).
 		if (len < 32 + 7 + 16)
@@ -2407,7 +2422,7 @@ namespace garlic
 		uint8_t sharedSecret[32];
 		i2p::modern::ScopeExit cleanseSharedSecret (
 			[&sharedSecret] () { OPENSSL_cleanse (sharedSecret, sizeof (sharedSecret)); });
-		if (!GetOwner ()->Decrypt (buf, sharedSecret, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+		if (!owner->Decrypt (buf, sharedSecret, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
 			|| IsZeroBuf (sharedSecret, 32)) // x25519(bsk, aepk)
 		{
 			LogPrint (eLogWarning, "Garlic: Incorrect N ephemeral public key");

@@ -237,10 +237,47 @@ namespace garlic
 	};
 
 	class GarlicDestination;
-	/// Common outbound garlic session state shared by ElGamal and ratchet
-	/// paths. The owner pointer is non-owning; atomic publication does not
-	/// extend the destination's lifetime, so teardown must be coordinated
-	/// with users.
+	class GarlicOwnerToken;
+
+	/// Lifetime-pinned destination reference returned by
+	/// GarlicRoutingSession::GetOwner(). The lease keeps a shared
+	/// destination alive for its full-expression scope; for non-shared
+	/// owners it pins an active-use count that CleanUp() drains before
+	/// returning. It is move-only and must not outlive the token's
+	/// retirement barrier when used by a raw owner.
+	class GarlicOwnerLease
+	{
+	public:
+		GarlicOwnerLease () noexcept = default;
+		~GarlicOwnerLease ();
+		GarlicOwnerLease (const GarlicOwnerLease &) = delete;
+		GarlicOwnerLease & operator= (const GarlicOwnerLease &) = delete;
+		GarlicOwnerLease (GarlicOwnerLease && other) noexcept;
+		GarlicOwnerLease & operator= (GarlicOwnerLease && other) noexcept;
+
+		explicit operator bool () const noexcept { return m_Owner != nullptr; }
+		GarlicDestination * get () const noexcept { return m_Owner; }
+		GarlicDestination * operator-> () const noexcept { return m_Owner; }
+		bool operator== (const GarlicDestination * other) const noexcept { return m_Owner == other; }
+		bool operator!= (const GarlicDestination * other) const noexcept { return m_Owner != other; }
+
+	private:
+		friend class GarlicRoutingSession;
+		friend class GarlicDestination;
+		explicit GarlicOwnerLease (std::shared_ptr<GarlicOwnerToken> token);
+		void Reset () noexcept;
+
+		std::shared_ptr<GarlicOwnerToken> m_Token;
+		std::shared_ptr<GarlicDestination> m_SharedOwner;
+		GarlicDestination * m_Owner = nullptr;
+	};
+
+	/// Common outbound garlic session state shared by ElGamal and
+	/// ratchet paths. The owner lease pins the destination without
+	/// creating a strong owner/session cycle; a detached session
+	/// returns an empty lease. CleanUp() retires the current token
+	/// before destroying session state and installs a fresh token
+	/// for a later restart.
 	class GarlicRoutingSession
 	{
 	protected:
@@ -331,11 +368,12 @@ namespace garlic
 		uint64_t LastSendTime () const { return m_LastSendTime.load (std::memory_order_relaxed); }
 		void SetLastSendTime (uint64_t lastSendTime) { m_LastSendTime.store (lastSendTime, std::memory_order_relaxed); }
 
-		/// Borrow the current owner, or null after detachment. A successful
-		/// load is not a lifetime barrier against concurrent destination
-		/// teardown.
-		GarlicDestination * GetOwner () const { return m_Owner.load (std::memory_order_acquire); }
-		void SetOwner (GarlicDestination * owner) { m_Owner.store (owner, std::memory_order_release); }
+		/// Pin the current owner, or return an empty lease after
+		/// detachment. The lease protects the destination for the
+		/// scope of the call; callers must load it once instead of
+		/// checking and invoking separate GetOwner() temporary leases.
+		GarlicOwnerLease GetOwner () const;
+		void SetOwner (GarlicDestination * owner);
 
 	protected:
 		LeaseSetUpdateStatus GetLeaseSetUpdateStatus () const
@@ -378,7 +416,8 @@ namespace garlic
 		std::shared_ptr<I2NPMessage> CreateEncryptedDeliveryStatusMsg (uint32_t msgID);
 
 	private:
-		std::atomic<GarlicDestination *> m_Owner { nullptr };
+		mutable std::mutex m_OwnerMutex;
+		std::shared_ptr<GarlicOwnerToken> m_OwnerToken;
 
 		LeaseSetUpdateStatus m_LeaseSetUpdateStatus = eLeaseSetDoNotSend;
 		uint32_t m_LeaseSetUpdateMsgID = 0;
@@ -599,6 +638,12 @@ namespace garlic
 
 	private:
 		friend struct RatchetTagPublicationTestAccess;
+		friend class GarlicRoutingSession;
+		/// Shared lifetime authority for sessions created by this
+		/// owner. A shared LeaseSetDestination binds its weak self so a
+		/// lease keeps the object alive; other owners use the
+		/// active-use barrier drained by CleanUp() and the destructor.
+		std::shared_ptr<GarlicOwnerToken> GetOwnerToken () const;
 		uint64_t AddECIESx25519SessionNextTagImpl (ReceiveRatchetTagSetPtr tagset, void (*checkpoint) ());
 		bool SupportsRatchets () const { return GetRatchetsHighestCryptoType () > 0; }
 		// Called with m_TagsMutex held. Expired entries are removed first; if
@@ -618,6 +663,8 @@ namespace garlic
 
 	private:
 		std::atomic<bool> m_IsIdling;
+		mutable std::mutex m_OwnerTokenMutex;
+		std::shared_ptr<GarlicOwnerToken> m_OwnerToken;
 		// outgoing sessions
 		int m_NumTags;
 		mutable std::mutex m_SessionsMutex;

@@ -23,6 +23,7 @@
 #include "I2PEndian.h"
 #include "Modern.h"
 #include <algorithm>
+#include <condition_variable>
 #include <limits>
 #include <map>
 #include <new>
@@ -41,6 +42,7 @@
 #include "PersistentStorage.h"
 #include <filesystem>
 #include "ECIESX25519AEADRatchetSession.h"
+#include "Destination.h"
 #include "Garlic.h"
 
 namespace i2p
@@ -87,24 +89,190 @@ namespace garlic
 		return ctx;
 	}
 
+	/// Owner lifetime authority shared by a destination and its
+	/// sessions. Shared-owned destinations bind a weak self so a
+	/// lease keeps the object alive; non-shared owners use the
+	/// active-use count drained by Retire() before teardown.
+	/// CleanUp() installs a fresh token for a restarted owner.
+	class GarlicOwnerToken
+	{
+	public:
+		explicit GarlicOwnerToken (GarlicDestination * owner)
+			: m_RawOwner (owner)
+		{
+		}
+
+		void BindSharedOwner (const std::shared_ptr<GarlicDestination> & owner)
+		{
+			if (!owner) return;
+			std::lock_guard<std::mutex> lock (m_Mutex);
+			if (m_Retired || m_HasSharedOwner || m_ActiveRaw) return;
+			if (m_RawOwner && m_RawOwner != owner.get ()) return;
+			m_SharedOwner = owner;
+			m_HasSharedOwner = true;
+			m_RawOwner = nullptr;
+		}
+
+		bool Acquire (GarlicDestination *& owner, std::shared_ptr<GarlicDestination> & sharedOwner)
+		{
+			std::lock_guard<std::mutex> lock (m_Mutex);
+			owner = nullptr;
+			sharedOwner.reset ();
+			if (m_Retired) return false;
+			if (m_HasSharedOwner)
+			{
+				auto shared = m_SharedOwner.lock ();
+				if (!shared)
+				{
+					m_Retired = true;
+					return false;
+				}
+				owner = shared.get ();
+				sharedOwner = std::move (shared);
+				return true;
+			}
+			if (!m_RawOwner) return false;
+			++m_ActiveRaw;
+			owner = m_RawOwner;
+			return true;
+		}
+
+		void ReleaseRaw () noexcept
+		{
+			std::lock_guard<std::mutex> lock (m_Mutex);
+			if (m_ActiveRaw) --m_ActiveRaw;
+			if (!m_ActiveRaw) m_Drained.notify_all ();
+		}
+
+		void Retire ()
+		{
+			std::unique_lock<std::mutex> lock (m_Mutex);
+			m_Retired = true;
+			m_RawOwner = nullptr;
+			m_SharedOwner.reset ();
+			m_Drained.wait (lock, [this] { return m_ActiveRaw == 0; });
+		}
+
+	private:
+		std::mutex m_Mutex;
+		std::condition_variable m_Drained;
+		GarlicDestination * m_RawOwner = nullptr;
+		std::weak_ptr<GarlicDestination> m_SharedOwner;
+		bool m_HasSharedOwner = false;
+		bool m_Retired = false;
+		size_t m_ActiveRaw = 0;
+	};
+
+	GarlicOwnerLease::GarlicOwnerLease (std::shared_ptr<GarlicOwnerToken> token)
+		: m_Token (std::move (token))
+	{
+		if (!m_Token) return;
+		if (m_Token->Acquire (m_Owner, m_SharedOwner))
+		{
+			if (m_SharedOwner) m_Token.reset ();
+		}
+		else
+			m_Token.reset ();
+	}
+
+	GarlicOwnerLease::GarlicOwnerLease (GarlicOwnerLease && other) noexcept
+		: m_Token (std::move (other.m_Token))
+		, m_SharedOwner (std::move (other.m_SharedOwner))
+		, m_Owner (std::exchange (other.m_Owner, nullptr))
+	{
+	}
+
+	GarlicOwnerLease & GarlicOwnerLease::operator= (GarlicOwnerLease && other) noexcept
+	{
+		if (this != &other)
+		{
+			Reset ();
+			m_Token = std::move (other.m_Token);
+			m_SharedOwner = std::move (other.m_SharedOwner);
+			m_Owner = std::exchange (other.m_Owner, nullptr);
+		}
+		return *this;
+	}
+
+	GarlicOwnerLease::~GarlicOwnerLease ()
+	{
+		Reset ();
+	}
+
+	void GarlicOwnerLease::Reset () noexcept
+	{
+		m_Owner = nullptr;
+		if (m_SharedOwner)
+		{
+			m_SharedOwner.reset ();
+			m_Token.reset ();
+			return;
+		}
+		if (m_Token)
+		{
+			m_Token->ReleaseRaw ();
+			m_Token.reset ();
+		}
+	}
+
+	std::shared_ptr<GarlicOwnerToken> GarlicDestination::GetOwnerToken () const
+	{
+		std::shared_ptr<GarlicDestination> sharedOwner;
+		auto * leaseSetDestination
+			= dynamic_cast<i2p::client::LeaseSetDestination *> (const_cast<GarlicDestination *> (this));
+		if (leaseSetDestination)
+		{
+			try
+			{
+				std::shared_ptr<i2p::client::LeaseSetDestination> shared = leaseSetDestination->shared_from_this ();
+				sharedOwner = std::static_pointer_cast<GarlicDestination> (std::move (shared));
+			}
+			catch (const std::bad_weak_ptr &)
+			{
+				// Non-shared test/embedding destination: use the active-use
+				// token barrier instead.
+			}
+		}
+		std::lock_guard<std::mutex> lock (m_OwnerTokenMutex);
+		if (m_OwnerToken && sharedOwner) m_OwnerToken->BindSharedOwner (sharedOwner);
+		return m_OwnerToken;
+	}
+
 	GarlicRoutingSession::GarlicRoutingSession (GarlicDestination * owner, bool attachLeaseSet)
-		: m_Owner (owner)
-		, m_LeaseSetUpdateStatus (attachLeaseSet ? eLeaseSetUpdated : eLeaseSetDoNotSend)
+		: m_LeaseSetUpdateStatus (attachLeaseSet ? eLeaseSetUpdated : eLeaseSetDoNotSend)
 		, m_LeaseSetUpdateMsgID (0)
 		, m_IsWithJava (false)
 		, m_NumSentPackets (0)
 		, m_LastSendTime (0)
 	{
+		if (owner) SetOwner (owner);
 	}
 
 	GarlicRoutingSession::GarlicRoutingSession ()
-		: m_Owner (nullptr)
-		, m_LeaseSetUpdateStatus (eLeaseSetDoNotSend)
+		: m_LeaseSetUpdateStatus (eLeaseSetDoNotSend)
 		, m_LeaseSetUpdateMsgID (0)
 	{
 	}
 
 	GarlicRoutingSession::~GarlicRoutingSession () { }
+
+	GarlicOwnerLease GarlicRoutingSession::GetOwner () const
+	{
+		std::shared_ptr<GarlicOwnerToken> token;
+		{
+			std::lock_guard<std::mutex> lock (m_OwnerMutex);
+			token = m_OwnerToken;
+		}
+		return GarlicOwnerLease (std::move (token));
+	}
+
+	void GarlicRoutingSession::SetOwner (GarlicDestination * owner)
+	{
+		std::shared_ptr<GarlicOwnerToken> token;
+		if (owner) token = owner->GetOwnerToken ();
+		std::lock_guard<std::mutex> lock (m_OwnerMutex);
+		m_OwnerToken = std::move (token);
+	}
 
 	std::shared_ptr<GarlicRoutingPath> GarlicRoutingSession::GetSharedRoutingPath ()
 	{
@@ -154,13 +322,15 @@ namespace garlic
 			}
 		}
 		// Drop the delivery-status ownership outside the session lock.
-		if (updateMsgID && GetOwner ()) GetOwner ()->RemoveDeliveryStatusSession (updateMsgID);
+		auto owner = GetOwner ();
+		if (updateMsgID && owner) owner->RemoveDeliveryStatusSession (updateMsgID);
 	}
 
 	std::shared_ptr<I2NPMessage> GarlicRoutingSession::CreateEncryptedDeliveryStatusMsg (uint32_t msgID)
 	{
 		auto msg = CreateDeliveryStatusMsg (msgID);
-		if (GetOwner ())
+		auto owner = GetOwner ();
+		if (owner)
 		{
 			//encrypt
 			uint8_t key[32], tag[32];
@@ -171,7 +341,7 @@ namespace garlic
 				LogPrint (eLogError, "Garlic: Can't generate DeliveryStatus session key");
 				return nullptr;
 			}
-			GetOwner ()->SubmitSessionKey (key, tag);
+			owner->SubmitSessionKey (key, tag);
 			ElGamalAESSession garlic (key, tag);
 			OPENSSL_cleanse (key, sizeof (key));
 			OPENSSL_cleanse (tag, sizeof (tag));
@@ -345,7 +515,8 @@ namespace garlic
 		std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options)
 	{
 		size_t blockSize = 0;
-		const int count = GetOwner () && options.NeedsTags (m_NumTags, m_SessionTags.size ())
+		auto owner = GetOwner ();
+		const int count = owner && options.NeedsTags (m_NumTags, m_SessionTags.size ())
 			? options.TagCount (m_NumTags) : 0;
 		const size_t headerSize = 2 + 4 + 32 + 1; // tag count, payload size, hash, flag
 		const size_t tagsSize = static_cast<size_t> (count) * 32;
@@ -424,7 +595,8 @@ namespace garlic
 		*numCloves = 0;
 		size++;
 
-		if (GetOwner ())
+		auto owner = GetOwner ();
+		if (owner)
 		{
 			// resubmit non-confirmed LeaseSet
 			if (GetLeaseSetUpdateStatus () == eLeaseSetSubmitted
@@ -450,7 +622,7 @@ namespace garlic
 						newTags->msgID = msgID;
 						m_UnconfirmedTagsMsgs.emplace (msgID, std::move (newTags));
 					}
-					GetOwner ()->DeliveryStatusSent (shared_from_this (), msgID);
+					owner->DeliveryStatusSent (shared_from_this (), msgID);
 				}
 				else
 					LogPrint (eLogWarning, "Garlic: DeliveryStatus clove was not created");
@@ -458,14 +630,14 @@ namespace garlic
 			// attach LeaseSet
 			if (attach)
 			{
-				auto leaseSet = GetOwner ()->GetLeaseSet ();
+				auto leaseSet = owner->GetLeaseSet ();
 				auto leaseSetMsg = leaseSet ? CreateDatabaseStoreMsg (leaseSet) : nullptr;
 				auto cloveSize
 					= leaseSetMsg ? CreateGarlicClove (payload + size, optionalCapacity, leaseSetMsg, false) : 0;
 				if (cloveSize > 0)
 				{
 					if (GetLeaseSetUpdateMsgID ())
-						GetOwner ()->RemoveDeliveryStatusSession (GetLeaseSetUpdateMsgID ()); // remove previous
+						owner->RemoveDeliveryStatusSession (GetLeaseSetUpdateMsgID ()); // remove previous
 					SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
 					SetLeaseSetUpdateMsgID (msgID);
 					SetLeaseSetSubmissionTime (ts);
@@ -553,9 +725,10 @@ namespace garlic
 	size_t ElGamalAESSession::CreateDeliveryStatusClove (uint8_t * buf, size_t capacity, uint32_t msgID)
 	{
 		size_t size = 0;
-		if (GetOwner ())
+		auto owner = GetOwner ();
+		if (owner)
 		{
-			auto pool = GetOwner ()->GetTunnelPool ();
+			auto pool = owner->GetTunnelPool ();
 			auto inboundTunnel = pool ? pool->GetNextInboundTunnel () : nullptr;
 			if (inboundTunnel)
 			{
@@ -688,7 +861,7 @@ namespace garlic
 		{
 			if (ts >= it->second->tagsCreationTime + OUTGOING_TAGS_CONFIRMATION_TIMEOUT)
 			{
-				if (GetOwner ()) GetOwner ()->RemoveDeliveryStatusSession (it->first);
+				if (auto owner = GetOwner ()) owner->RemoveDeliveryStatusSession (it->first);
 				it = m_UnconfirmedTagsMsgs.erase (it);
 				ret = true;
 			}
@@ -705,6 +878,7 @@ namespace garlic
 		m_LastIncomingSessionTimestamp (0)
 		, m_NumRatchetInboundTags (0) // 0 means standard
 	{
+		m_OwnerToken = std::make_shared<GarlicOwnerToken> (this);
 	}
 
 	std::mt19937 & GarlicDestination::GetRng ()
@@ -716,10 +890,29 @@ namespace garlic
 		return rng;
 	}
 
-	GarlicDestination::~GarlicDestination () = default;
+	GarlicDestination::~GarlicDestination ()
+	{
+		std::shared_ptr<GarlicOwnerToken> token;
+		{
+			std::lock_guard<std::mutex> lock (m_OwnerTokenMutex);
+			token.swap (m_OwnerToken);
+		}
+		if (token) token->Retire ();
+	}
 
 	void GarlicDestination::CleanUp ()
 	{
+		// Retire the current session authority before destroying
+		// session state. Existing lease holders either keep a
+		// shared-owned destination alive or are drained before this
+		// method returns; a fresh token lets a later restart attach
+		// new sessions.
+		std::shared_ptr<GarlicOwnerToken> retiredToken;
+		{
+			std::lock_guard<std::mutex> lock (m_OwnerTokenMutex);
+			retiredToken = std::move (m_OwnerToken);
+			m_OwnerToken = std::make_shared<GarlicOwnerToken> (this);
+		}
 		// Detach and destroy every session outside the locks. The ElGamal map
 		// used to be iterated and cleared without any lock while another
 		// thread could insert into it, and every map was destroyed under its
@@ -756,6 +949,7 @@ namespace garlic
 			it.second->Terminate ();
 			it.second->SetOwner (nullptr);
 		}
+		if (retiredToken) retiredToken->Retire ();
 		// The local maps and the tag maps are destroyed here, outside every
 		// lock, because a tagset destructor can call back into its session.
 	}
@@ -1436,7 +1630,8 @@ namespace garlic
 			std::unique_lock<std::mutex> l (m_DeliveryStatusSessionsMutex);
 			for (auto it = m_DeliveryStatusSessions.begin (); it != m_DeliveryStatusSessions.end ();)
 			{
-				if (it->second->GetOwner () != this)
+				auto owner = it->second->GetOwner ();
+				if (!owner || owner.get () != this)
 					it = m_DeliveryStatusSessions.erase (it);
 				else
 					++it;

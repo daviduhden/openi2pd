@@ -219,7 +219,12 @@ namespace client
 				socket.close (ignored);
 			}
 			// Reset may wait for a receiver trying to acquire gate.
-			receiver.Reset ();
+			if (!receiver.Reset ())
+			{
+				// A reentrant receiver callback only deactivated its slot;
+				// the callback owns the Run pin while it executes, so
+				// destruction is deferred until it returns.
+			}
 			if (remote && subscribed)
 			{
 				try
@@ -947,13 +952,36 @@ namespace client
 			m_LocalDest->Start ();
 
 			auto dgram = m_LocalDest->CreateDatagramDestination (m_Gzip);
-			m_DatagramReceiver.Reset ();
-			m_RawReceiver.Reset ();
+			const bool datagramDrained = !m_DatagramReceiver || m_DatagramReceiver.Reset ();
+			const bool rawDrained = !m_RawReceiver || m_RawReceiver.Reset ();
+			if (!datagramDrained || !rawDrained)
+			{
+				// Reentrant Start from a receiver callback is outside the
+				// lifecycle contract; deactivation and the old admission's
+				// stop flag still fence the previous generation.
+			}
+			auto weakOwner = weak_from_this ();
+			auto weakAdmission = std::weak_ptr<UDPPeriodicAdmission> (m_PeriodicAdmission);
 			const auto claimed = dgram->ClaimTunnelReceivers (
-				std::bind (&I2PUDPServerTunnel::HandleRecvFromI2P, this, std::placeholders::_1, std::placeholders::_2,
-					std::placeholders::_3, std::placeholders::_4, std::placeholders::_5, std::placeholders::_6),
-				std::bind (&I2PUDPServerTunnel::HandleRecvFromI2PRaw, this, std::placeholders::_1,
-					std::placeholders::_2, std::placeholders::_3, std::placeholders::_4, std::placeholders::_5), m_inPort);
+				[weakOwner, weakAdmission] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+					const uint8_t * buf, size_t len, const i2p::util::Mapping * options)
+				{
+					auto owner = weakOwner.lock ();
+					if (!owner) return;
+					auto admission = weakAdmission.lock ();
+					if (!admission || admission->stopRequested.load (std::memory_order_acquire)) return;
+					owner->HandleRecvFromI2P (from, fromPort, toPort, buf, len, options);
+				},
+				[weakOwner, weakAdmission] (uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
+					size_t len)
+				{
+					auto owner = weakOwner.lock ();
+					if (!owner) return;
+					auto admission = weakAdmission.lock ();
+					if (!admission || admission->stopRequested.load (std::memory_order_acquire)) return;
+					owner->HandleRecvFromI2PRaw (protocol, fromPort, toPort, buf, len);
+				},
+				m_inPort);
 			m_DatagramReceiver = claimed.first;
 			m_RawReceiver = claimed.second;
 			if (checkpoint) checkpoint ();
@@ -1052,8 +1080,15 @@ namespace client
 		// receiver of the live tunnel: they share the datagram destination
 		if (!m_IsStarted) return;
 		RetirePeriodicTimers ();
-		m_DatagramReceiver.Reset ();
-		m_RawReceiver.Reset ();
+		const bool datagramDrained = m_DatagramReceiver.Reset ();
+		const bool rawDrained = m_RawReceiver.Reset ();
+		if (!datagramDrained || !rawDrained)
+		{
+			// Called from a receiver callback: both slots are off; each
+			// callback pins its owner through weak_from_this() before
+			// touching tunnel state. The owner destructor waits for that
+			// pin instead of treating Reset() as a drain.
+		}
 		{
 			std::lock_guard<std::mutex> lock (m_SessionsMutex);
 			for (const auto & entry : m_Sessions) entry.second->Stop ();
@@ -1167,13 +1202,37 @@ namespace client
 
 			auto dgram = m_LocalDest->CreateDatagramDestination (m_Gzip, m_DatagramVersion);
 			m_Destination = dgram;
-			m_DatagramReceiver.Reset ();
-			m_RawReceiver.Reset ();
+			const bool datagramDrained = !m_DatagramReceiver || m_DatagramReceiver.Reset ();
+			const bool rawDrained = !m_RawReceiver || m_RawReceiver.Reset ();
+			if (!datagramDrained || !rawDrained)
+			{
+				// Reentrant Start from a receiver callback is outside the
+				// lifecycle contract; deactivation and the old admission's
+				// stop flag still fence the previous generation.
+			}
+			auto weakOwner = std::weak_ptr<I2PUDPClientTunnel> (
+				std::static_pointer_cast<I2PUDPClientTunnel> (shared_from_this ()));
+			auto weakAdmission = std::weak_ptr<UDPPeriodicAdmission> (m_PeriodicAdmission);
 			const auto claimed = dgram->ClaimTunnelReceivers (
-				std::bind (&I2PUDPClientTunnel::HandleRecvFromI2P, this, std::placeholders::_1, std::placeholders::_2,
-					std::placeholders::_3, std::placeholders::_4, std::placeholders::_5, std::placeholders::_6),
-				std::bind (&I2PUDPClientTunnel::HandleRecvFromI2PRaw, this, std::placeholders::_1,
-					std::placeholders::_2, std::placeholders::_3, std::placeholders::_4, std::placeholders::_5), 0);
+				[weakOwner, weakAdmission] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+					const uint8_t * buf, size_t len, const i2p::util::Mapping * options)
+				{
+					auto owner = weakOwner.lock ();
+					if (!owner) return;
+					auto admission = weakAdmission.lock ();
+					if (!admission || admission->stopRequested.load (std::memory_order_acquire)) return;
+					owner->HandleRecvFromI2P (from, fromPort, toPort, buf, len, options);
+				},
+				[weakOwner, weakAdmission] (uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
+					size_t len)
+				{
+					auto owner = weakOwner.lock ();
+					if (!owner) return;
+					auto admission = weakAdmission.lock ();
+					if (!admission || admission->stopRequested.load (std::memory_order_acquire)) return;
+					owner->HandleRecvFromI2PRaw (protocol, fromPort, toPort, buf, len);
+				},
+				0);
 			m_DatagramReceiver = claimed.first;
 			m_RawReceiver = claimed.second;
 
@@ -1218,8 +1277,16 @@ namespace client
 		m_LocalReceive.reset ();
 		UDPConnection::Stop ();
 
-		m_DatagramReceiver.Reset ();
-		m_RawReceiver.Reset ();
+		const bool datagramDrained = m_DatagramReceiver.Reset ();
+		const bool rawDrained = m_RawReceiver.Reset ();
+		if (!datagramDrained || !rawDrained)
+		{
+			// Called from a receiver callback: both slots are off and
+			// each callback pins its shared owner through
+			// shared_from_this() before touching tunnel state. The owner
+			// destructor waits for that pin instead of treating Reset()
+			// as a drain.
+		}
 		{
 			std::lock_guard lock (m_ResolveMutex);
 			m_cancel_resolve.store (true);

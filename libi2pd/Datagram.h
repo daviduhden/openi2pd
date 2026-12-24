@@ -99,8 +99,29 @@ namespace datagram
 						slot.m_Drained.notify_all ();
 					}
 				} invocation (*this);
+				// Release the snapshot before dropping the in-flight
+				// count so DeactivateAndWait() is a complete barrier,
+				// including the destructor of a capture that reenters
+				// registration. The release guard is declared after
+				// invocation and therefore runs first on both return
+				// and exception unwind.
+				struct SnapshotRelease
+				{
+					Callback & callback;
+					~SnapshotRelease () { callback = Callback { }; }
+				} snapshotRelease { callback };
+				(void)snapshotRelease;
 				callback (std::forward<Args> (args)...);
 				return true;
+			}
+
+			// Stop future dispatch without waiting. Replaced/removed slots
+			// use this so registration never blocks on a callback that may
+			// wait for its owner; the active Invoke keeps the slot alive.
+			void Deactivate ()
+			{
+				std::lock_guard<std::mutex> lock (m_Mutex);
+				m_Active = false;
 			}
 
 			// Returns false when called from any receiver callback. In that
@@ -422,7 +443,10 @@ namespace datagram
 	public:
 		/// Weak handle to a registered callback; destruction alone does not
 		/// reset it. Call Reset() from outside receiver callbacks when a
-		/// drain barrier is needed.
+		/// drain barrier is needed. Replacing or destroying the destination
+		/// retires the exact slot outside registry locks; a replacement
+		/// deactivates it without waiting, while destination destruction
+		/// drains in-flight dispatches outside callbacks.
 		class ReceiverRegistration
 		{
 		public:

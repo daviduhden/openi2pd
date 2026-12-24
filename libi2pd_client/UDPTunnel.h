@@ -396,10 +396,12 @@ namespace client
 	/// Each conversation is keyed by its `(from port, to port)` pair and
 	/// owns a local UDP socket, so two destinations using the same port
 	/// pair cannot share state. One receiver token is registered for
-	/// repliable datagrams and one for raw datagrams, and both are reset
-	/// in Stop(). A raw datagram that matches no conversation is counted
-	/// and dropped instead of creating a socket for an unauthenticated
-	/// source.
+	/// repliable datagrams and one for raw datagrams, and both are
+	/// reset in Stop(). Callbacks capture only a weak owner and a
+	/// revocable admission generation, so reset inside a receiver
+	/// callback cannot leave a callback targeting a dead tunnel. A raw
+	/// datagram that matches no conversation is counted and dropped
+	/// instead of creating a socket for an unauthenticated source.
 	///
 	/// A reload builds a second tunnel object and discards it when the
 	/// section is unchanged, so an object that never started must not
@@ -494,8 +496,10 @@ namespace client
 	/// Every local peer is keyed by its source port and keeps the endpoint
 	/// it sent from, so replies go back to that socket; the map is guarded
 	/// by m_SessionsMutex and the sender of a datagram is never trusted to
-	/// name a different destination. The destination name is resolved on a
-	/// dedicated thread that Stop() joins, because name resolution may
+	/// name a different destination. Receiver callbacks hold only weak
+	/// owner and admission references; Stop() deactivates both
+	/// tokens before clearing sessions. The destination name resolves
+	/// on a dedicated thread that Stop() joins, because resolution may
 	/// block; the thread observes m_cancel_resolve and must exit before
 	/// the socket and receivers are gone.
 	///

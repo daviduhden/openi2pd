@@ -41,6 +41,35 @@ namespace datagram
 			return (static_cast<uint32_t> (protocol) << 16) | port;
 		}
 
+		// Retire replaced/removed slots outside registry locks. A
+		// replacement deactivates without blocking so it cannot form a
+		// callback/owner lock cycle; the in-flight dispatch already owns
+		// a shared slot reference, so dropping the local vector cannot
+		// release the callback target under the running invocation.
+		template <typename SlotPtr> void DeactivateReplacedSlots (std::vector<SlotPtr> & slots)
+		{
+			for (auto & slot : slots)
+				if (slot) slot->Deactivate ();
+			slots.clear ();
+		}
+
+		// Destruction needs a stronger barrier than replacement: existing
+		// slots are joined outside every lock, except when destruction runs
+		// from inside a receiver callback where waiting would cycle.
+		template <typename SlotPtr> void DrainDestroyedSlots (std::vector<SlotPtr> & slots)
+		{
+			for (auto & slot : slots)
+			{
+				if (!slot) continue;
+				if (!slot->DeactivateAndWait ())
+				{
+					// Callback context: future dispatch stays blocked and
+					// the active Invoke owns the slot until it returns.
+				}
+			}
+			slots.clear ();
+		}
+
 		// Datagram2 offline section: expires(4) || transient key type(2) ||
 		// transient public key || long-term signature (PrivateKeys::
 		// CreateOfflineKeys). A shorter section cannot be parsed by the
@@ -158,6 +187,34 @@ namespace datagram
 
 	DatagramDestination::~DatagramDestination ()
 	{
+		// Deactivate and drain receivers before session teardown so an
+		// in-flight callback cannot race the maps being destroyed.
+		// Collect slots under their registry locks and release/join
+		// them outside every lock, as ResetRegistration() does.
+		std::vector<ReceiverSlotPtr> identitySlots;
+		std::vector<HashReceiverSlotPtr> hashSlots;
+		std::vector<RawReceiverSlotPtr> rawSlots;
+		{
+			std::lock_guard<std::mutex> lock (m_ReceiversMutex);
+			if (m_DefaultReceiver) identitySlots.push_back (std::move (m_DefaultReceiver));
+			for (auto & item : m_ReceiversByProtocolPorts) identitySlots.push_back (std::move (item.second));
+			m_ReceiversByProtocolPorts.clear ();
+		}
+		{
+			std::lock_guard<std::mutex> lock (m_HashReceiversMutex);
+			if (m_DefaultHashReceiver) hashSlots.push_back (std::move (m_DefaultHashReceiver));
+			for (auto & item : m_HashReceiversByProtocolPorts) hashSlots.push_back (std::move (item.second));
+			m_HashReceiversByProtocolPorts.clear ();
+		}
+		{
+			std::lock_guard<std::mutex> lock (m_RawReceiversMutex);
+			if (m_DefaultRawReceiver) rawSlots.push_back (std::move (m_DefaultRawReceiver));
+			for (auto & item : m_RawReceiversByProtocolPorts) rawSlots.push_back (std::move (item.second));
+			m_RawReceiversByProtocolPorts.clear ();
+		}
+		DrainDestroyedSlots (identitySlots);
+		DrainDestroyedSlots (hashSlots);
+		DrainDestroyedSlots (rawSlots);
 		// A session can outlive this destination while a SAM socket or an
 		// outstanding LeaseSet callback still holds it. Stop each one before
 		// the map is released so its bounded send queue does not keep the
@@ -771,6 +828,7 @@ namespace datagram
 				m_DefaultReceiver = slot;
 			}
 		}
+		DeactivateReplacedSlots (retired);
 		return ReceiverRegistration (std::move (owner), slot, port, ReceiverRegistration::Kind::Identity, protocol);
 	}
 
@@ -796,6 +854,7 @@ namespace datagram
 				m_DefaultHashReceiver = slot;
 			}
 		}
+		DeactivateReplacedSlots (retired);
 		return ReceiverRegistration (std::move (owner), slot, port, ReceiverRegistration::Kind::Hash, protocol);
 	}
 
@@ -838,6 +897,7 @@ namespace datagram
 				m_DefaultRawReceiver = slot;
 			}
 		}
+		DeactivateReplacedSlots (retired);
 		return ReceiverRegistration (std::move (owner), slot, port, ReceiverRegistration::Kind::Raw, protocol);
 	}
 

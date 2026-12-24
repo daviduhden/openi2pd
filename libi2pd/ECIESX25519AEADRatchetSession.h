@@ -234,6 +234,11 @@ namespace garlic
 		std::atomic<uint64_t> m_ExpirationTimestamp { 0 };
 	};
 
+	/// One-time symmetric-key tag set registered on a destination.
+	/// Its owner authority uses the destination's session lifetime
+	/// token; each delivery acquires a lease only for the received
+	/// clove, so cleanup can retire the token without waiting for a
+	/// parked tag set.
 	class SymmetricKeyTagSet : public ReceiveRatchetTagSet
 	{
 	public:
@@ -245,7 +250,22 @@ namespace garlic
 		bool IsSessionTerminated () const override { return false; }
 
 	private:
-		GarlicDestination * m_Destination;
+		// Bridges this tag set to the destination's owner-lifetime token
+		// through the public session owner contract. It holds only the
+		// token, never an active lease, so cleanup can retire the
+		// destination without waiting for a parked tag set.
+		class OwnerAuthority final : public GarlicRoutingSession
+		{
+		public:
+			OwnerAuthority () = default;
+			void Attach (GarlicDestination * destination) { SetOwner (destination); }
+			std::shared_ptr<I2NPMessage> WrapSingleMessage (
+				std::shared_ptr<const I2NPMessage>, GarlicDeliveryOptions) override
+			{
+				return nullptr;
+			}
+		};
+		OwnerAuthority m_OwnerAuthority;
 		uint8_t m_Key[32];
 	};
 
@@ -570,7 +590,9 @@ namespace garlic
 		mutable std::mutex m_PendingReplyTagsetsMutex;
 		std::list<PendingReplyTagsets> m_PendingReplyTagsets;
 		std::atomic_bool m_SendTagsetExhausted { false };
-		std::unique_ptr<i2p::data::IdentHash> m_Destination; // must be set for NS if outgoing and NSR if incoming
+		// Destination identity hash for NS/NSR cloves (not the garlic
+		// owner; owner lifetime is held only through GetOwner leases).
+		std::unique_ptr<i2p::data::IdentHash> m_Destination;
 		// incoming obligations (tagsetid, index, monotonic milliseconds).
 		// Bounded by ECIESX25519_MAX_PENDING_ACKS and expired with the
 		// dedicated inbound obligation timeout, never the outbound interval.

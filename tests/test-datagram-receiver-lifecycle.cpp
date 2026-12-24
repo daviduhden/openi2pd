@@ -316,6 +316,54 @@ void TestReentrantCallbackDestructionOutsideRegistryLock ()
 	portReplacement.Reset ();
 	wildcardReplacement.Reset ();
 }
+
+void TestWeakOwnerLifetimeAcrossSelfReset ()
+{
+	auto destination = MakeDatagramDestination ();
+	struct Owner
+	{
+		bool entered = false;
+		bool stopped = false;
+	};
+	auto owner = std::make_shared<Owner> ();
+	std::weak_ptr<Owner> weak = owner;
+	std::mutex mutex;
+	std::condition_variable changed;
+	bool entered = false, release = false;
+	i2p::datagram::DatagramDestination::ReceiverRegistration registration;
+	registration = destination->SetRawReceiver (
+		[&] (uint8_t, uint16_t, uint16_t, const uint8_t *, size_t)
+		{
+			auto self = weak.lock ();
+			assert (self);
+			std::unique_lock<std::mutex> lock (mutex);
+			entered = true;
+			changed.notify_all ();
+			changed.wait (lock, [&] { return release; });
+			// Reset from inside a receiver callback only deactivates and
+			// returns false; the callback's own pin keeps the owner alive
+			// until this invocation returns.
+			assert (!registration.Reset ());
+			self->stopped = true;
+		},
+		90);
+	std::thread dispatch ([&] { DispatchRaw (destination, 90); });
+	{
+		std::unique_lock<std::mutex> lock (mutex);
+		changed.wait (lock, [&] { return entered; });
+	}
+	owner.reset ();
+	assert (!weak.expired ());
+	{
+		std::lock_guard<std::mutex> lock (mutex);
+		release = true;
+	}
+	changed.notify_all ();
+	dispatch.join ();
+	assert (weak.expired ());
+	DispatchRaw (destination, 90);
+	assert (!registration);
+}
 }
 
 int main ()
@@ -327,5 +375,6 @@ int main ()
 	TestCrossSlotSelfResetDoesNotDeadlock ();
 	TestEachDispatchUsesCallbackSnapshot ();
 	TestReentrantCallbackDestructionOutsideRegistryLock ();
+	TestWeakOwnerLifetimeAcrossSelfReset ();
 	return 0;
 }

@@ -16,16 +16,22 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <thread>
 #include <vector>
 
+#include "Crypto.h"
+#include "Destination.h"
+#include "ECIESX25519AEADRatchetSession.h"
 #include "Garlic.h"
 #include "I2NPProtocol.h"
+#include "I2PEndian.h"
 #include "Tag.h"
 #include "Timestamp.h"
+#include "TunnelPool.h"
 
 namespace
 {
@@ -197,6 +203,147 @@ void TestSecondWrapFailsClosed ()
 	assert (session.WrapSingleMessage (msg) != nullptr);
 	assert (session.WrapSingleMessage (msg) == nullptr);
 }
+
+class OwnerLifetimeDestination final : public garlic::GarlicDestination
+{
+public:
+	std::atomic<int> deliveredCloves { 0 };
+
+	bool Decrypt (const uint8_t *, uint8_t *, i2p::data::CryptoKeyType) const override { return false; }
+	std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return nullptr; }
+	std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSet () override { return nullptr; }
+	std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const override { return nullptr; }
+
+protected:
+	void HandleI2NPMessage (const uint8_t *, size_t) override { }
+	bool HandleCloveI2NPMessage (i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t,
+		garlic::ECIESX25519AEADRatchetSession *) override
+	{
+		deliveredCloves.fetch_add (1, std::memory_order_relaxed);
+		return false;
+	}
+};
+
+std::vector<uint8_t> BuildSymmetricKeyMessage (
+	const uint8_t * key, uint32_t msgID, uint64_t expirationSeconds)
+{
+	uint8_t clove[10];
+	clove[0] = 0; // local delivery
+	clove[1] = static_cast<uint8_t> (eI2NPData);
+	htobe32buf (clove + 2, msgID);
+	htobe32buf (clove + 6, static_cast<uint32_t> (expirationSeconds));
+	std::array<uint8_t, 3 + sizeof (clove)> plaintext;
+	plaintext[0] = eECIESx25519BlkGalicClove;
+	htobe16buf (plaintext.data () + 1, static_cast<uint16_t> (sizeof (clove)));
+	memcpy (plaintext.data () + 3, clove, sizeof (clove));
+	std::vector<uint8_t> msg (8 + plaintext.size () + 16);
+	for (size_t i = 0; i < 8; i++) msg[i] = static_cast<uint8_t> (0xA0 + i);
+	uint8_t nonce[12] = { };
+	const bool encrypted = i2p::crypto::AEADChaCha20Poly1305 (
+		plaintext.data (), plaintext.size (), msg.data (), 8, key, nonce,
+		msg.data () + 8, plaintext.size () + 16, true);
+	assert (encrypted);
+	return msg;
+}
+
+void TestSymmetricKeyTagSetOwnerRetirement ()
+{
+	OwnerLifetimeDestination destination;
+	uint8_t key[32];
+	for (size_t i = 0; i < sizeof (key); i++) key[i] = static_cast<uint8_t> (0x30 + i);
+	const uint32_t expiration
+		= static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 60);
+	auto tagset = std::make_shared<garlic::SymmetricKeyTagSet> (&destination, key);
+
+	auto liveMessage = BuildSymmetricKeyMessage (key, 0x11111111, expiration);
+	assert (tagset->HandleNextMessage (liveMessage.data (), liveMessage.size (), 0));
+	assert (destination.deliveredCloves.load (std::memory_order_relaxed) == 1);
+
+	// CleanUp retires the owner token. A parked tag set must not touch
+	// the destination after retirement, while a tag set created after
+	// cleanup still delivers.
+	destination.CleanUp ();
+	auto retiredMessage = BuildSymmetricKeyMessage (key, 0x22222222, expiration);
+	assert (tagset->HandleNextMessage (retiredMessage.data (), retiredMessage.size (), 0));
+	assert (destination.deliveredCloves.load (std::memory_order_relaxed) == 1);
+
+	auto replacement = std::make_shared<garlic::SymmetricKeyTagSet> (&destination, key);
+	auto restartedMessage = BuildSymmetricKeyMessage (key, 0x33333333, expiration);
+	assert (replacement->HandleNextMessage (restartedMessage.data (), restartedMessage.size (), 0));
+	assert (destination.deliveredCloves.load (std::memory_order_relaxed) == 2);
+}
+
+void TestECIESOwnerRetirementFailsClosed ()
+{
+	OwnerLifetimeDestination destination;
+	auto session = std::make_shared<garlic::ECIESX25519AEADRatchetSession> (&destination, true);
+	auto lease = session->GetOwner ();
+	assert (lease && lease.get () == &destination);
+	lease = garlic::GarlicOwnerLease { };
+	destination.CleanUp ();
+	assert (!session->GetOwner ());
+	const uint8_t payload[8] = { 0 };
+	auto msg = CreateI2NPMessage (eI2NPData, payload, sizeof (payload), 0x44444444);
+	assert (msg);
+	assert (session->WrapSingleMessage (msg) == nullptr);
+}
+
+void TestOwnerLifetimeAcrossCleanup ()
+{
+	OwnerLifetimeDestination destination;
+	auto session = std::make_shared<garlic::ElGamalAESSession> (&destination, nullptr, 1, false);
+	{
+		auto owner = session->GetOwner ();
+		assert (owner && owner.get () == &destination);
+		assert (owner->GetNumTags () == 32);
+	}
+	assert (!session->IsTerminated ());
+	auto lease = session->GetOwner ();
+	assert (lease && lease.get () == &destination);
+
+	std::atomic<bool> cleanupDone { false };
+	std::thread cleanup (
+		[&]
+		{
+			destination.CleanUp ();
+			cleanupDone.store (true, std::memory_order_release);
+		});
+	// Wait until CleanUp() has retired the session's token. The held
+	// lease keeps the non-shared owner active, so cleanup must stay
+	// blocked until release.
+	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (session->GetOwner () && std::chrono::steady_clock::now () < deadline) std::this_thread::yield ();
+	assert (!session->GetOwner ());
+	assert (!cleanupDone.load (std::memory_order_acquire));
+	assert (lease && lease.get () == &destination && lease->GetNumTags () == 32);
+	lease = garlic::GarlicOwnerLease { };
+	cleanup.join ();
+	assert (cleanupDone.load (std::memory_order_acquire));
+	assert (session->IsTerminated ());
+
+	// CleanUp installs a fresh token so a restarted destination can
+	// create working sessions again.
+	auto replacement = std::make_shared<garlic::ElGamalAESSession> (&destination, nullptr, 1, false);
+	auto replacementOwner = replacement->GetOwner ();
+	assert (replacementOwner && replacementOwner.get () == &destination);
+}
+
+void TestSharedOwnerLeasePinsDestination ()
+{
+	static boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto session = std::make_shared<garlic::ElGamalAESSession> (destination.get (), nullptr, 1, false);
+	auto lease = session->GetOwner ();
+	assert (lease && lease.get () == destination.get ());
+	std::weak_ptr<i2p::client::ClientDestination> weak = destination;
+	destination.reset ();
+	assert (!weak.expired ());
+	lease = garlic::GarlicOwnerLease { };
+	assert (weak.expired ());
+	assert (!session->GetOwner ());
+}
 } // namespace
 
 int main ()
@@ -208,5 +355,9 @@ int main ()
 	TestThreadLocalHKDFContext ();
 	TestElGamalWrapIsSerialized ();
 	TestSecondWrapFailsClosed ();
+	TestOwnerLifetimeAcrossCleanup ();
+	TestSharedOwnerLeasePinsDestination ();
+	TestSymmetricKeyTagSetOwnerRetirement ();
+	TestECIESOwnerRetirementFailsClosed ();
 	return 0;
 }
