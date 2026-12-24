@@ -650,6 +650,10 @@ void TestHostLookupParser (const i2p::data::IdentityEx & identity)
 		assert (request.hasHash && !request.hasHost && request.hash.data ()[0] == 0 && request.hash.data ()[31] == 31);
 		for (size_t length = 0; length < buf.size (); ++length)
 			assert (ParseI2CPHostLookupMessage (buf.data (), length, request) == I2CPHostLookupParse::Malformed);
+		auto trailing = buf;
+		trailing.push_back (0);
+		assert (ParseI2CPHostLookupMessage (trailing.data (), trailing.size (), request)
+			== I2CPHostLookupParse::Malformed);
 	}
 	{
 		std::vector<uint8_t> buf;
@@ -657,21 +661,32 @@ void TestHostLookupParser (const i2p::data::IdentityEx & identity)
 		for (int i = 0; i < 32; ++i) buf.push_back ((uint8_t)(i + 1));
 		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Ok);
 		assert (request.requestOptions && request.hasHash && !request.hasHost);
+		auto trailing = buf;
+		trailing.push_back (0);
+		assert (ParseI2CPHostLookupMessage (trailing.data (), trailing.size (), request)
+			== I2CPHostLookupParse::Malformed);
 	}
 	{
 		const std::string host = "example.i2p";
-		std::vector<uint8_t> buf;
-		appendHeader (buf, 3);
-		buf.push_back ((uint8_t)host.size ());
-		buf.insert (buf.end (), host.begin (), host.end ());
-		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Ok);
-		assert (request.requestOptions && request.hasHost && !request.hasHash);
-		assert (request.host == host);
-		for (size_t length = 11; length < buf.size (); ++length)
-			assert (ParseI2CPHostLookupMessage (buf.data (), length, request) == I2CPHostLookupParse::Malformed);
-		auto empty = buf;
-		empty[11] = 0;
-		assert (ParseI2CPHostLookupMessage (empty.data (), 12, request) == I2CPHostLookupParse::Malformed);
+		for (uint8_t type : { (uint8_t)1, (uint8_t)3 })
+		{
+			std::vector<uint8_t> buf;
+			appendHeader (buf, type);
+			buf.push_back ((uint8_t)host.size ());
+			buf.insert (buf.end (), host.begin (), host.end ());
+			assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Ok);
+			assert (request.requestOptions == (type == 3) && request.hasHost && !request.hasHash);
+			assert (request.host == host);
+			for (size_t length = 11; length < buf.size (); ++length)
+				assert (ParseI2CPHostLookupMessage (buf.data (), length, request) == I2CPHostLookupParse::Malformed);
+			auto trailing = buf;
+			trailing.push_back (0);
+			assert (ParseI2CPHostLookupMessage (trailing.data (), trailing.size (), request)
+				== I2CPHostLookupParse::Malformed);
+			auto empty = buf;
+			empty[11] = 0;
+			assert (ParseI2CPHostLookupMessage (empty.data (), 12, request) == I2CPHostLookupParse::Malformed);
+		}
 	}
 	{
 		std::vector<uint8_t> identityBuf (identity.GetFullLen ());
@@ -683,12 +698,19 @@ void TestHostLookupParser (const i2p::data::IdentityEx & identity)
 		assert (request.requestOptions && request.hasHash && request.identityLen == identityBuf.size ());
 		assert (request.hash == identity.GetIdentHash ());
 		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size () - 1, request) == I2CPHostLookupParse::Malformed);
+		auto trailing = buf;
+		trailing.push_back (0);
+		assert (ParseI2CPHostLookupMessage (trailing.data (), trailing.size (), request)
+			== I2CPHostLookupParse::Malformed);
 	}
 	{
 		std::vector<uint8_t> buf;
 		appendHeader (buf, 5);
 		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Unsupported);
 		assert (request.sessionID == 0x1234 && request.requestID == 0xdeadbeef && !request.requestOptions);
+		// Unsupported types keep their result regardless of trailing bytes.
+		buf.push_back (0);
+		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Unsupported);
 	}
 }
 

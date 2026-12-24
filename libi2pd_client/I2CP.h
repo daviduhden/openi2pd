@@ -265,7 +265,7 @@ namespace client
 		const uint8_t * identity = nullptr;
 		size_t identityLen = 0;
 	};
-	/// Pure HOST LOOKUP type 0..4 parse and length validation.
+	/// Pure HOST LOOKUP type 0..4 parse and exact-length validation.
 	I2CPHostLookupParse ParseI2CPHostLookupMessage (
 		const uint8_t * buf, size_t len, I2CPHostLookupRequest & request);
 
@@ -457,6 +457,19 @@ namespace client
 		// install-time check for them instead of rejecting a valid set.
 		bool IsAdvertisedEncryptionKey (i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen,
 			const i2p::data::LeaseSet2 & ls, bool & verifiable) const;
+		// Construct one validated encryption key without mutating the
+		// destination. Returns null for unsupported types, bad lengths,
+		// zero material or a decryptor/provider failure. ECIES/ML-KEM types
+		// require provider support; legacy ElGamal/P-256 require a nonzero
+		// scalar and a usable decryptor.
+		std::shared_ptr<i2p::crypto::LocalEncryptionKey> PrepareEncryptionPrivateKey (
+			i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen) const;
+		// Install a complete set of prepared keys under one map lock. Every
+		// entry is replaced atomically after validation; on failure the
+		// previous key map is left unchanged. Keys must be non-null, valid
+		// prepared objects with distinct types.
+		bool InstallEncryptionPrivateKeys (
+			const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> & keys);
 		// Called from I2CPSession. Nonzero expiration is the validated
 		// lease-set expiry in milliseconds; zero keeps the requested lease
 		// time. Updates are marshalled to the destination service when it

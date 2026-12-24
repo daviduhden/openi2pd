@@ -89,6 +89,95 @@ namespace client
 			}
 		}
 
+		// Build a legacy (ElGamal/P-256) decryption key without installing
+		// it. The wire scalar may be shorter than the legacy 256-byte file
+		// slot, so the remainder is explicitly zeroed.
+		std::shared_ptr<i2p::crypto::LocalEncryptionKey> PrepareLegacyEncryptionKey (
+			i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen)
+		{
+			if (!key) return nullptr;
+			auto encryptionKey = std::make_shared<i2p::crypto::LocalEncryptionKey> (keyType);
+			const size_t expected = keyLen ? keyLen : encryptionKey->priv.size ();
+			if (!expected || expected > encryptionKey->priv.size ())
+			{
+				LogPrint (eLogError, "I2CP: invalid private key length ", expected, " for type ", (int)keyType);
+				return nullptr;
+			}
+			bool allZero = true;
+			for (size_t i = 0; i < expected; ++i)
+				if (key[i])
+				{
+					allZero = false;
+					break;
+				}
+			if (allZero)
+			{
+				LogPrint (eLogError, "I2CP: empty private key for type ", (int)keyType);
+				return nullptr;
+			}
+			memset (encryptionKey->priv.data (), 0, encryptionKey->priv.size ());
+			memcpy (encryptionKey->priv.data (), key, expected);
+			encryptionKey->CreateDecryptor ();
+			if (!encryptionKey->decryptor)
+			{
+				OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
+				LogPrint (eLogError, "I2CP: unsupported encryption key type ", (int)keyType);
+				return nullptr;
+			}
+			return encryptionKey;
+		}
+
+		// Build an ECIES/ML-KEM ratchet decryption key without installing
+		// it. Provider-unavailable hybrid types fail closed before copying
+		// any private material.
+		std::shared_ptr<i2p::crypto::LocalEncryptionKey> PrepareECIESEncryptionKey (
+			i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen)
+		{
+			if (!key) return nullptr;
+			if (!i2p::data::IsSelectableLS2EncryptionKeyType (keyType))
+			{
+				LogPrint (eLogError, "I2CP: encryption key type ", (int)keyType, " is unavailable in this provider");
+				return nullptr;
+			}
+			const size_t expected = keyLen ? keyLen : 32;
+			if (expected != 32)
+			{
+				LogPrint (eLogError, "I2CP: invalid X25519 private key length ", expected);
+				return nullptr;
+			}
+			bool allZero = true;
+			for (size_t i = 0; i < expected; ++i)
+				if (key[i])
+				{
+					allZero = false;
+					break;
+				}
+			if (allZero)
+			{
+				LogPrint (eLogError, "I2CP: empty X25519 private key for type ", (int)keyType);
+				return nullptr;
+			}
+			auto encryptionKey = std::make_shared<i2p::crypto::LocalEncryptionKey> (keyType);
+			if (encryptionKey->priv.size () != 32)
+			{
+				LogPrint (eLogError, "I2CP: unsupported ratchet encryption key type ", (int)keyType);
+				return nullptr;
+			}
+			memcpy (encryptionKey->priv.data (), key, 32);
+			// create decryptor manually
+			auto decryptor = std::make_shared<i2p::crypto::ECIESX25519AEADRatchetDecryptor> (key, true);
+			if (i2p::data::Tag<32> (decryptor->GetPubicKey ()).IsZero ())
+			{
+				OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
+				LogPrint (eLogError, "I2CP: invalid X25519 public key for type ", (int)keyType);
+				return nullptr;
+			}
+			encryptionKey->decryptor = decryptor;
+			// assign public key from decryptor
+			memcpy (encryptionKey->pub.data (), decryptor->GetPubicKey (), encryptionKey->pub.size ());
+			return encryptionKey;
+		}
+
 		using BlindingInfoKey = I2CPBlindingStore::Key;
 		I2CPBlindingStore g_PublicBlindingStore;
 
@@ -390,7 +479,7 @@ namespace client
 		{
 		case 0: // hash
 		case 2: // hash + LS2 options
-			if (len - 11 < 32) return I2CPHostLookupParse::Malformed;
+			if (len != 11 + 32) return I2CPHostLookupParse::Malformed;
 			request.hash = i2p::data::IdentHash (buf + 11);
 			request.hasHash = true;
 			return I2CPHostLookupParse::Ok;
@@ -398,10 +487,11 @@ namespace client
 		case 3: // address + LS2 options
 		{
 			// DataHelper.readString() uses a 1-byte length; reject
-			// truncation and an empty name instead of clamping.
+			// truncation, trailing bytes and an empty name instead of
+			// clamping.
 			if (len < 12) return I2CPHostLookupParse::Malformed;
 			const uint8_t nameLen = buf[11];
-			if (!nameLen || 12 + static_cast<size_t> (nameLen) > len)
+			if (!nameLen || len != 12 + static_cast<size_t> (nameLen))
 				return I2CPHostLookupParse::Malformed;
 			request.hasHost = true;
 			request.host = std::string_view (reinterpret_cast<const char *> (buf + 12), nameLen);
@@ -411,7 +501,8 @@ namespace client
 		{
 			i2p::data::IdentityEx identity;
 			const size_t identityLen = identity.FromBuffer (buf + 11, len - 11);
-			if (!identityLen || identityLen > len - 11)
+			if (!identityLen || identityLen != len - 11 || !identity.IsValid ()
+				|| identity.GetFullLen () != identityLen)
 				return I2CPHostLookupParse::Malformed;
 			request.hash = identity.GetIdentHash ();
 			request.hasHash = true;
@@ -717,105 +808,67 @@ namespace client
 
 	void I2CPDestination::SetEncryptionPrivateKey (i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen)
 	{
-		if (!key) return;
-		auto encryptionKey = std::make_shared<i2p::crypto::LocalEncryptionKey> (keyType);
-		const size_t expected = keyLen ? keyLen : encryptionKey->priv.size ();
-		if (!expected || expected > encryptionKey->priv.size ())
-		{
-			LogPrint (eLogError, "I2CP: invalid private key length ", expected, " for type ", (int)keyType);
-			return;
-		}
-		bool allZero = true;
-		for (size_t i = 0; i < expected; ++i)
-			if (key[i])
-			{
-				allZero = false;
-				break;
-			}
-		if (allZero)
-		{
-			LogPrint (eLogError, "I2CP: empty private key for type ", (int)keyType);
-			return;
-		}
+		auto encryptionKey = PrepareLegacyEncryptionKey (keyType, key, keyLen);
+		if (!encryptionKey) return;
 		{
 			std::lock_guard lock (m_EncryptionKeysMutex);
 			auto it = m_EncryptionKeys.find (keyType);
 			if (it != m_EncryptionKeys.end () && it->second && it->second->priv.size () == encryptionKey->priv.size ()
-				&& !memcmp (it->second->priv.data (), key, expected)) // same key
-				return;
+				&& !memcmp (it->second->priv.data (), encryptionKey->priv.data (), encryptionKey->priv.size ()))
+				return; // same key
 		}
-		// Legacy type-1 storage is 256 bytes while the I2CP scalar is 32
-		// bytes. Zero the remainder so no stale key material is read by a
-		// decryptor.
-		memset (encryptionKey->priv.data (), 0, encryptionKey->priv.size ());
-		memcpy (encryptionKey->priv.data (), key, expected);
-		encryptionKey->CreateDecryptor (); // from private key
-		if (!encryptionKey->decryptor)
-		{
+		const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> single { encryptionKey };
+		if (!InstallEncryptionPrivateKeys (single))
 			OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
-			LogPrint (eLogError, "I2CP: unsupported encryption key type ", (int)keyType);
-			return;
-		}
-		std::lock_guard lock (m_EncryptionKeysMutex);
-		m_EncryptionKeys.insert_or_assign (keyType, encryptionKey);
 	}
 
 	void I2CPDestination::SetECIESx25519EncryptionPrivateKey (
 		i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen)
 	{
-		if (!key) return;
-		// Reject reserved EC types and hybrid parameter sets that the active
-		// provider cannot decapsulate instead of publishing a dead LeaseSet.
-		if (!i2p::data::IsSelectableLS2EncryptionKeyType (keyType))
-		{
-			LogPrint (eLogError, "I2CP: encryption key type ", (int)keyType, " is unavailable in this provider");
-			return;
-		}
-		const size_t expected = keyLen ? keyLen : 32;
-		if (expected != 32)
-		{
-			LogPrint (eLogError, "I2CP: invalid X25519 private key length ", expected);
-			return;
-		}
-		bool allZero = true;
-		for (size_t i = 0; i < expected; ++i)
-			if (key[i])
-			{
-				allZero = false;
-				break;
-			}
-		if (allZero)
-		{
-			LogPrint (eLogError, "I2CP: empty X25519 private key for type ", (int)keyType);
-			return;
-		}
+		auto encryptionKey = PrepareECIESEncryptionKey (keyType, key, keyLen);
+		if (!encryptionKey) return;
 		{
 			std::lock_guard lock (m_EncryptionKeysMutex);
 			auto it = m_EncryptionKeys.find (keyType);
-			if (it != m_EncryptionKeys.end () && it->second && it->second->priv.size () == 32
-				&& !memcmp (it->second->priv.data (), key, 32)) // same key
-				return;
+			if (it != m_EncryptionKeys.end () && it->second && it->second->priv.size () == encryptionKey->priv.size ()
+				&& !memcmp (it->second->priv.data (), encryptionKey->priv.data (), encryptionKey->priv.size ()))
+				return; // same key
 		}
-		auto encryptionKey = std::make_shared<i2p::crypto::LocalEncryptionKey> (keyType);
-		if (encryptionKey->priv.size () != 32)
-		{
-			LogPrint (eLogError, "I2CP: unsupported ratchet encryption key type ", (int)keyType);
-			return;
-		}
-		memcpy (encryptionKey->priv.data (), key, 32);
-		// create decryptor manually
-		auto decryptor = std::make_shared<i2p::crypto::ECIESX25519AEADRatchetDecryptor> (key, true);
-		if (i2p::data::Tag<32> (decryptor->GetPubicKey ()).IsZero ())
-		{
+		const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> single { encryptionKey };
+		if (!InstallEncryptionPrivateKeys (single))
 			OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
-			LogPrint (eLogError, "I2CP: invalid X25519 public key for type ", (int)keyType);
-			return;
+	}
+
+	std::shared_ptr<i2p::crypto::LocalEncryptionKey> I2CPDestination::PrepareEncryptionPrivateKey (
+		i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen) const
+	{
+		if (keyType >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+			return PrepareECIESEncryptionKey (keyType, key, keyLen);
+		return PrepareLegacyEncryptionKey (keyType, key, keyLen);
+	}
+
+	bool I2CPDestination::InstallEncryptionPrivateKeys (
+		const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> & keys)
+	{
+		if (keys.empty ()) return true;
+		std::set<i2p::data::CryptoKeyType> types;
+		for (const auto & key : keys)
+		{
+			if (!key || !key->decryptor || key->priv.empty () || key->pub.empty ()
+				|| key->priv.size () != i2p::crypto::GetCryptoPrivateKeyLen (key->keyType)
+				|| !types.insert (key->keyType).second)
+				return false;
 		}
-		encryptionKey->decryptor = decryptor;
-		// assign public key from decryptor
-		memcpy (encryptionKey->pub.data (), decryptor->GetPubicKey (), encryptionKey->pub.size ());
-		std::lock_guard lock (m_EncryptionKeysMutex);
-		m_EncryptionKeys.insert_or_assign (keyType, encryptionKey);
+		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>> retired;
+		{
+			std::lock_guard lock (m_EncryptionKeysMutex);
+			auto replacement = m_EncryptionKeys;
+			for (const auto & key : keys)
+				replacement.insert_or_assign (key->keyType, key);
+			retired.swap (m_EncryptionKeys);
+			m_EncryptionKeys.swap (replacement);
+		}
+		return true;
 	}
 
 	bool I2CPDestination::Decrypt (
@@ -2613,9 +2666,13 @@ namespace client
 		// ElGamal public keys cannot be re-derived from the private scalar
 		// with the current providers, so the advertised-key comparison above
 		// is the available proof that both halves belong together.
-		destination->SetEncryptionPrivateKey (i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, encryptionKey, encryptionKeyLen);
-		if (!destination->SupportsEncryptionType (i2p::data::CRYPTO_KEY_TYPE_ELGAMAL))
+		auto preparedKey = destination->PrepareEncryptionPrivateKey (
+			i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, encryptionKey, encryptionKeyLen);
+		const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> preparedSet { preparedKey };
+		if (!preparedKey || !destination->InstallEncryptionPrivateKeys (preparedSet))
 		{
+			if (preparedKey && !preparedKey->priv.empty ())
+				OPENSSL_cleanse (preparedKey->priv.data (), preparedKey->priv.size ());
 			LogPrint (eLogError, "I2CP: Failed to install the LeaseSet encryption key");
 			return;
 		}
@@ -2768,10 +2825,33 @@ namespace client
 					return;
 				}
 			}
-			// Every staged private key must derive the public key the LeaseSet
-			// advertises for that type; otherwise the session would publish a
-			// set whose traffic nobody (including this destination) can decrypt.
-			for (const auto & key : stagedKeys)
+		}
+		// Validate and construct every key before mutating destination state.
+		// The advertised-key comparison and provider/decryptor checks are part
+		// of this preflight, so a rejected set leaves the previous key map and
+		// published LeaseSet unchanged.
+		std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> preparedKeys;
+		bool installed = false;
+		auto wipePreparedKeys = i2p::modern::ScopeExit (
+			[&preparedKeys, &installed]
+			{
+				if (installed) return;
+				for (auto & key : preparedKeys)
+					if (key && !key->priv.empty ())
+						OPENSSL_cleanse (key->priv.data (), key->priv.size ());
+			});
+		preparedKeys.reserve (stagedKeys.size ());
+		for (const auto & key : stagedKeys)
+		{
+			auto prepared = destination->PrepareEncryptionPrivateKey (
+				key.first, key.second.data (), key.second.size ());
+			if (!prepared)
+			{
+				LogPrint (eLogError, "I2CP: failed to install LeaseSet2 encryption key type ", (int)key.first);
+				return;
+			}
+			preparedKeys.push_back (std::move (prepared));
+			if (standardLeaseSet)
 			{
 				bool verifiable = false;
 				if (!destination->IsAdvertisedEncryptionKey (
@@ -2786,20 +2866,12 @@ namespace client
 						" public key cannot be re-derived; install-time check only");
 			}
 		}
-		for (const auto & key : stagedKeys)
+		if (!destination->InstallEncryptionPrivateKeys (preparedKeys))
 		{
-			if (key.first >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
-				destination->SetECIESx25519EncryptionPrivateKey (key.first, key.second.data (), key.second.size ());
-			else
-				destination->SetEncryptionPrivateKey (key.first, key.second.data (), key.second.size ());
-			if (!destination->SupportsEncryptionType (key.first))
-			{
-				// A partially installed key set would publish a LeaseSet that no
-				// peer can use for this type.
-				LogPrint (eLogError, "I2CP: failed to install LeaseSet2 encryption key type ", (int)key.first);
-				return;
-			}
+			LogPrint (eLogError, "I2CP: failed to install LeaseSet2 encryption keys");
+			return;
 		}
+		installed = true;
 
 		destination->LeaseSet2Created (storeType, ls.GetBuffer (), ls.GetBufferLen (), ls.GetExpirationTime ());
 	}
@@ -3009,8 +3081,8 @@ namespace client
 			// request into a blinded lookup even when BlindingInfo exists.
 			auto resolvedIdentity = std::make_shared<i2p::data::IdentityEx> (
 				request.identity, request.identityLen);
-			if (!resolvedIdentity->IsValid () || resolvedIdentity->GetFullLen () != request.identityLen
-				|| !resolvedIdentity->GetSigningPublicKeyBuffer ())
+			if (!request.identity || !request.identityLen || !resolvedIdentity->IsValid ()
+				|| resolvedIdentity->GetFullLen () != request.identityLen)
 			{
 				LogPrint (eLogError, "I2CP: HostLookup destination is malformed");
 				SendHostReplyMessage (requestID, sessionID, nullptr);
@@ -3106,14 +3178,14 @@ namespace client
 			const bool requiresSecret = blinded->RequiresSecret () || (haveInfo && blindingInfo.hasSecret);
 			const bool hasUsableSecret = blinded->HasSecret ()
 				&& !(haveInfo && blindingInfo.hasSecret && blindingInfo.secret.empty ());
+			const uint8_t authType = haveInfo ? static_cast<uint8_t> (blindingInfo.authType)
+											  : static_cast<uint8_t> (eI2CPBlindingAuthNone);
 			const uint8_t result = GetI2CPHostReplyResultForBlinding (
-				haveInfo ? blindingInfo.authType : static_cast<uint8_t> (eI2CPBlindingAuthNone), requiresAuth,
-				secret.size () == 32, requiresSecret, hasUsableSecret);
+				authType, requiresAuth, secret.size () == 32, requiresSecret, hasUsableSecret);
 			if (result != eI2CPHostReplySuccess)
 			{
 				// Never log the key or the secret, only the scheme/result.
-				LogPrint (eLogWarning, "I2CP: Blinded LeaseSet needs client auth type ",
-					static_cast<int> (haveInfo ? blindingInfo.authType : eI2CPBlindingAuthNone),
+				LogPrint (eLogWarning, "I2CP: Blinded LeaseSet needs client auth type ", static_cast<int> (authType),
 					", result ", static_cast<int> (result));
 				SendHostReplyMessage (requestID, sessionID, nullptr, request.requestOptions, result);
 				return;
@@ -3269,9 +3341,9 @@ namespace client
 
 	void I2CPSession::DestLookupMessageHandler (const uint8_t * buf, size_t len)
 	{
-		if (len < 32)
+		if (len != 32)
 		{
-			LogPrint (eLogError, "I2CP: DestLookupMessage is too short ", len);
+			LogPrint (eLogError, "I2CP: DestLookupMessage has invalid length ", len);
 			return;
 		}
 		auto destination = PinDestination ();

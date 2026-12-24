@@ -82,6 +82,20 @@ struct LeaseSetLookupTestAccess
 		ready.complete (nullptr);
 	}
 
+	static std::vector<uint8_t> PrivateKeyOf (I2CPDestination & destination, data::CryptoKeyType keyType)
+	{
+		std::lock_guard lock (destination.m_EncryptionKeysMutex);
+		auto it = destination.m_EncryptionKeys.find (keyType);
+		if (it == destination.m_EncryptionKeys.end () || !it->second) return { };
+		return it->second->priv;
+	}
+
+	static std::shared_ptr<const data::LocalLeaseSet> PublishedLeaseSet (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetMutex);
+		return destination.m_LeaseSet;
+	}
+
 	static void Deliver (I2CPDestination & destination, const data::PrivateKeys & keys)
 	{
 		using namespace i2p::data;
@@ -200,6 +214,85 @@ public:
 	using RunnableI2CPDestination::RunnableI2CPDestination;
 	void QueueLeaseSetCreation () { CreateNewLeaseSet ({ }); }
 };
+
+struct LeaseSet2CreateFixture
+{
+	std::vector<std::pair<i2p::data::CryptoKeyType, std::vector<uint8_t>>> sections;
+	std::vector<std::pair<i2p::data::CryptoKeyType, std::vector<uint8_t>>> privateKeys;
+};
+
+std::vector<uint8_t> BuildLeaseSet2CreateMessage (uint16_t sessionID, const i2p::data::PrivateKeys & keys,
+	const LeaseSet2CreateFixture & fixture, uint32_t published, uint16_t expires = 300)
+{
+	using namespace i2p::data;
+	auto append16 = [&] (std::vector<uint8_t> & buf, uint16_t value)
+	{
+		buf.push_back ((uint8_t)(value >> 8));
+		buf.push_back ((uint8_t)value);
+	};
+	auto append32 = [&] (std::vector<uint8_t> & buf, uint32_t value)
+	{
+		buf.push_back ((uint8_t)(value >> 24));
+		buf.push_back ((uint8_t)(value >> 16));
+		buf.push_back ((uint8_t)(value >> 8));
+		buf.push_back ((uint8_t)value);
+	};
+	auto identity = keys.GetPublic ();
+	assert (identity && identity->IsValid ());
+	std::vector<uint8_t> body { NETDB_STORE_TYPE_STANDARD_LEASESET2 };
+	const size_t identityLen = identity->GetFullLen ();
+	const size_t identityOffset = body.size ();
+	body.resize (identityOffset + identityLen);
+	assert (identity->ToBuffer (body.data () + identityOffset, identityLen) == identityLen);
+	append32 (body, published);
+	append16 (body, expires);
+	append16 (body, 0); // flags
+	append16 (body, 0); // empty properties
+	assert (fixture.sections.size () <= 255);
+	body.push_back ((uint8_t)fixture.sections.size ());
+	for (const auto & section : fixture.sections)
+	{
+		append16 (body, section.first);
+		append16 (body, static_cast<uint16_t> (section.second.size ()));
+		body.insert (body.end (), section.second.begin (), section.second.end ());
+	}
+	body.push_back (1); // one lease
+	body.resize (body.size () + 32, 0x33); // gateway
+	append32 (body, 0x2000); // tunnel ID
+	append32 (body, published + expires); // end date
+	std::vector<uint8_t> signature (keys.GetSignatureLen ());
+	assert (!signature.empty ());
+	assert (keys.Sign (body.data (), static_cast<int> (body.size ()), signature.data ()));
+	body.insert (body.end (), signature.begin (), signature.end ());
+
+	std::vector<uint8_t> message;
+	append16 (message, sessionID);
+	message.push_back (body[0]); // store type
+	message.insert (message.end (), body.begin () + 1, body.end ());
+	assert (fixture.privateKeys.size () <= 255);
+	message.push_back ((uint8_t)fixture.privateKeys.size ());
+	for (const auto & key : fixture.privateKeys)
+	{
+		append16 (message, key.first);
+		append16 (message, static_cast<uint16_t> (key.second.size ()));
+		message.insert (message.end (), key.second.begin (), key.second.end ());
+	}
+	return message;
+}
+
+std::pair<std::vector<uint8_t>, std::vector<uint8_t>> MakeX25519Pair ()
+{
+	std::vector<uint8_t> priv (32), pub (32);
+	assert (i2p::crypto::CreateECIESX25519AEADRatchetRandomKeys (priv.data (), pub.data ()));
+	return { std::move (priv), std::move (pub) };
+}
+
+std::vector<uint8_t> MakeNonZeroKey (size_t len, uint8_t seed)
+{
+	std::vector<uint8_t> key (len);
+	for (size_t i = 0; i < len; ++i) key[i] = static_cast<uint8_t> (seed + i);
+	return key;
+}
 
 void AssertClosed (boost::asio::ip::tcp::socket & socket)
 {
@@ -354,19 +447,54 @@ void TestHostLookupProtocolAndLogPrivacy ()
 
 	// Type 4 returns the client-supplied destination directly (with empty
 	// LS2 options when no local LeaseSet exists), matching LookupDestJob.
+	// Signing keys whose public buffer exceeds the fixed 128-byte field are
+	// valid destinations here and must not require GetSigningPublicKeyBuffer.
 	{
-		std::vector<uint8_t> identity (keys.GetPublic ()->GetFullLen ());
-		assert (keys.GetPublic ()->ToBuffer (identity.data (), identity.size ()) == identity.size ());
-		auto body = makeHostLookup (id, 0x05060708, 4);
-		body.insert (body.end (), identity.begin (), identity.end ());
-		SendFrame (socket, I2CP_HOST_LOOKUP_MESSAGE, body.data (), body.size ());
-		auto reply = ReadFrame (socket, I2CP_HOST_REPLY_MESSAGE);
-		assert (reply.size () == 7 + identity.size () + 2);
-		assert (reply[6] == eI2CPHostReplySuccess);
-		assert (bufbe16toh (reply.data ()) == id && bufbe32toh (reply.data () + 2) == 0x05060708);
-		i2p::data::IdentityEx parsed (reply.data () + 7, identity.size ());
-		assert (parsed.IsValid () && parsed.GetIdentHash () == keys.GetPublic ()->GetIdentHash ());
-		assert (reply[reply.size () - 2] == 0 && reply[reply.size () - 1] == 0);
+		uint32_t requestID = 0x05060708;
+		for (auto signingType : { SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, SIGNING_KEY_TYPE_RSA_SHA256_2048,
+				 SIGNING_KEY_TYPE_ECDSA_SHA512_P521 })
+		{
+			auto targetKeys = signingType == SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
+				? keys
+				: PrivateKeys::CreateRandomKeys (signingType, CRYPTO_KEY_TYPE_ELGAMAL, true);
+			assert (targetKeys.GetPublic () && targetKeys.GetPublic ()->GetSigningKeyType () == signingType);
+			if (targetKeys.GetPublic ()->GetSigningPublicKeyLen () > 128)
+				assert (targetKeys.GetPublic ()->GetSigningPublicKeyBuffer () == nullptr);
+			std::vector<uint8_t> identity (targetKeys.GetPublic ()->GetFullLen ());
+			assert (targetKeys.GetPublic ()->ToBuffer (identity.data (), identity.size ()) == identity.size ());
+			auto body = makeHostLookup (id, requestID, 4);
+			body.insert (body.end (), identity.begin (), identity.end ());
+			SendFrame (socket, I2CP_HOST_LOOKUP_MESSAGE, body.data (), body.size ());
+			auto reply = ReadFrame (socket, I2CP_HOST_REPLY_MESSAGE);
+			assert (reply.size () == 7 + identity.size () + 2);
+			assert (reply[6] == eI2CPHostReplySuccess);
+			assert (bufbe16toh (reply.data ()) == id && bufbe32toh (reply.data () + 2) == requestID);
+			i2p::data::IdentityEx parsed (reply.data () + 7, identity.size ());
+			assert (parsed.IsValid () && parsed.GetIdentHash () == targetKeys.GetPublic ()->GetIdentHash ());
+			assert (parsed.GetSigningKeyType () == signingType);
+			assert (reply[reply.size () - 2] == 0 && reply[reply.size () - 1] == 0);
+
+			// A truncated destination is rejected without closing the
+			// connection and returns the generic failure layout.
+			auto truncated = body;
+			truncated.pop_back ();
+			SendFrame (socket, I2CP_HOST_LOOKUP_MESSAGE, truncated.data (), truncated.size ());
+			reply = ReadFrame (socket, I2CP_HOST_REPLY_MESSAGE);
+			assert (reply.size () == 7 && reply[6] == eI2CPHostReplyFailure);
+			assert (bufbe16toh (reply.data ()) == id && bufbe32toh (reply.data () + 2) == requestID);
+			++requestID;
+		}
+	}
+
+	// DestLookup requires exactly 32 bytes. A longer body must not reply
+	// or consume a destination lookup; the following GetDate barrier proves
+	// no DestReply frame was queued.
+	{
+		std::vector<uint8_t> oversized (33, 0x5A);
+		SendFrame (socket, I2CP_DEST_LOOKUP_MESSAGE, oversized.data (), oversized.size ());
+		SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+		const auto date = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+		assert (date.size () == 8);
 	}
 
 	// Hostnames in BlindingInfo diagnostics are untrusted operands and
@@ -400,6 +528,123 @@ void TestHostLookupProtocolAndLogPrivacy ()
 			return outcome && authOutcome;
 		},
 		std::chrono::seconds (3)));
+	server.Stop ();
+}
+
+void TestCreateLeaseSet2KeyInstall ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto id = CreateSession (socket, keys, true);
+	auto session = server.FindSessionByID (id);
+	assert (session);
+	auto destination = LeaseSetLookupTestAccess::Pin (*session);
+	assert (destination);
+	const auto published = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	auto send = [&] (const LeaseSet2CreateFixture & fixture)
+	{
+		auto payload = BuildLeaseSet2CreateMessage (id, keys, fixture, published);
+		SendFrame (socket, I2CP_CREATE_LEASESET2_MESSAGE, payload.data (), payload.size ());
+		// Frames are handled in order on the single service thread; this
+		// barrier proves the key-install handler completed before inspection.
+		SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+		auto date = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+		assert (date.size () == 8);
+	};
+
+	// Baseline single legacy ElGamal publication.
+	const auto elgamalA = MakeNonZeroKey (256, 0x11);
+	{
+		LeaseSet2CreateFixture fixture;
+		fixture.sections = { { CRYPTO_KEY_TYPE_ELGAMAL, std::vector<uint8_t> (256, 0x21) } };
+		fixture.privateKeys = { { CRYPTO_KEY_TYPE_ELGAMAL, elgamalA } };
+		send (fixture);
+	}
+	assert (destination->SupportsEncryptionType (CRYPTO_KEY_TYPE_ELGAMAL));
+	assert (LeaseSetLookupTestAccess::PrivateKeyOf (*destination, CRYPTO_KEY_TYPE_ELGAMAL) == elgamalA);
+	auto lease1 = LeaseSetLookupTestAccess::PublishedLeaseSet (*destination);
+	assert (lease1);
+
+	// [valid ECIES-X25519, all-zero ElGamal] is rejected atomically; the
+	// prior key map and published LeaseSet remain unchanged and no partial
+	// ECIES key is installed.
+	auto x25519 = MakeX25519Pair ();
+	{
+		LeaseSet2CreateFixture fixture;
+		fixture.sections = { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, x25519.second },
+			{ CRYPTO_KEY_TYPE_ELGAMAL, std::vector<uint8_t> (256, 0x44) } };
+		fixture.privateKeys = { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, x25519.first },
+			{ CRYPTO_KEY_TYPE_ELGAMAL, std::vector<uint8_t> (256, 0) } };
+		send (fixture);
+	}
+	assert (!destination->SupportsEncryptionType (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD));
+	assert (LeaseSetLookupTestAccess::PrivateKeyOf (*destination, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD).empty ());
+	assert (LeaseSetLookupTestAccess::PrivateKeyOf (*destination, CRYPTO_KEY_TYPE_ELGAMAL) == elgamalA);
+	assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination) == lease1);
+
+	// A pre-existing valid ElGamal key must not mask an invalid all-zero
+	// replacement as success or publish a new LeaseSet.
+	{
+		LeaseSet2CreateFixture fixture;
+		fixture.sections = { { CRYPTO_KEY_TYPE_ELGAMAL, std::vector<uint8_t> (256, 0x55) } };
+		fixture.privateKeys = { { CRYPTO_KEY_TYPE_ELGAMAL, std::vector<uint8_t> (256, 0) } };
+		send (fixture);
+	}
+	assert (destination->SupportsEncryptionType (CRYPTO_KEY_TYPE_ELGAMAL));
+	assert (LeaseSetLookupTestAccess::PrivateKeyOf (*destination, CRYPTO_KEY_TYPE_ELGAMAL) == elgamalA);
+	assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination) == lease1);
+
+	// An unavailable ML-KEM type is rejected without mutating state. On
+	// providers where ML-KEM is available, the reserved EC type still has
+	// no install path and is rejected before any map change.
+	const auto mlkem = CRYPTO_KEY_TYPE_ECIES_MLKEM512_X25519_AEAD;
+	if (!IsSelectableLS2EncryptionKeyType (mlkem))
+	{
+		auto mlkemPair = MakeX25519Pair ();
+		LeaseSet2CreateFixture fixture;
+		fixture.sections = { { mlkem, mlkemPair.second } };
+		fixture.privateKeys = { { mlkem, mlkemPair.first } };
+		send (fixture);
+		assert (!destination->SupportsEncryptionType (mlkem));
+		assert (LeaseSetLookupTestAccess::PrivateKeyOf (*destination, mlkem).empty ());
+		assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination) == lease1);
+	}
+	const auto reserved = MakeNonZeroKey (32, 0x77);
+	assert (!IsSelectableLS2EncryptionKeyType (static_cast<CryptoKeyType> (2)));
+	assert (!destination->PrepareEncryptionPrivateKey (
+		static_cast<CryptoKeyType> (2), reserved.data (), reserved.size ()));
+	destination->SetECIESx25519EncryptionPrivateKey (
+		static_cast<CryptoKeyType> (2), reserved.data (), reserved.size ());
+	assert (!destination->SupportsEncryptionType (static_cast<CryptoKeyType> (2)));
+	assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination) == lease1);
+
+	// Positive multi-key install replaces ElGamal and adds X25519.
+	const auto elgamalB = MakeNonZeroKey (256, 0x61);
+	auto x25519B = MakeX25519Pair ();
+	{
+		LeaseSet2CreateFixture fixture;
+		fixture.sections = { { CRYPTO_KEY_TYPE_ELGAMAL, std::vector<uint8_t> (256, 0x71) },
+			{ CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, x25519B.second } };
+		fixture.privateKeys = { { CRYPTO_KEY_TYPE_ELGAMAL, elgamalB },
+			{ CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, x25519B.first } };
+		send (fixture);
+	}
+	assert (destination->SupportsEncryptionType (CRYPTO_KEY_TYPE_ELGAMAL));
+	assert (destination->SupportsEncryptionType (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD));
+	assert (LeaseSetLookupTestAccess::PrivateKeyOf (*destination, CRYPTO_KEY_TYPE_ELGAMAL) == elgamalB);
+	assert (LeaseSetLookupTestAccess::PrivateKeyOf (*destination, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD) == x25519B.first);
+	const auto publicKey = destination->GetEncryptionPublicKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	assert (publicKey && !memcmp (publicKey, x25519B.second.data (), x25519B.second.size ()));
+	auto lease2 = LeaseSetLookupTestAccess::PublishedLeaseSet (*destination);
+	assert (lease2 && lease2 != lease1);
 	server.Stop ();
 }
 
@@ -1094,6 +1339,7 @@ int main ()
 
 	server.Stop ();
 	TestHostLookupProtocolAndLogPrivacy ();
+	TestCreateLeaseSet2KeyInstall ();
 	TestGetDateConditional ();
 	TestServerLifecycle ();
 	TestAuth (true);
