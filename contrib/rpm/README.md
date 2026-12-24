@@ -44,16 +44,18 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
 ## Build inputs and macros
 
 The specs require Fedora 44/45/Rawhide with RPM 4.19+ native sysusers
-handling, `systemd-rpm-macros`, `systemd-devel` (the provider of the
-`pkgconfig(systemd)` build dependency required by
-`%{?selinux_requires}`), `cmake >= 3.24`, `ninja-build`,
+handling, `systemd-rpm-macros`, `pkgconfig(systemd)` (provided by the
+Fedora `systemd` package and required by `%{?selinux_requires}`), and
+`systemd-devel` for development headers, `cmake >= 3.24`, `ninja-build`,
 `gcc-c++ >= 13`, `zlib-devel >= 1.2.11`, `boost-devel >= 1.81`, the
 Fedora `boost-json` and `boost-url` packages, `openssl-devel >= 3.0.2`,
 `miniupnpc-devel >= 2.2.6`, `ncurses-devel`, `desktop-file-utils`,
 Perl tooling, Git, `policycoreutils`, and the SELinux policy development
 packages (`checkpolicy`, `selinux-policy-devel`). Keep
-`%{?selinux_requires}`; the explicit `systemd-devel` package satisfies
-its build dependency instead of failing the buildroot check.
+`%{?selinux_requires}` and the explicit `pkgconfig(systemd)`
+BuildRequires; Fedora 44+ ships `systemd.pc` in the `systemd` package,
+not in `systemd-devel`, so systemd-devel alone does not satisfy the
+buildroot check.
 
 - `%global _vpath_srcdir build` selects the repository's `build/` CMake
   entry point without overriding Fedora's `%cmake` source/build flags.
@@ -188,7 +190,7 @@ claim.
 ## Static validation status
 
 The historical manual Fedora run `51415543068` failed on the loadable
-SELinux port label syntax, the missing `systemd-devel` build dependency
+SELinux port label syntax, the missing `pkgconfig(systemd)` build dependency
 for `%{?selinux_requires}`, and the absence of KVM on the hosted runner.
 Those findings are corrected statically in the policy, specs, build
 helper and VM diagnostics; fresh manual Fedora, SELinux compilation,

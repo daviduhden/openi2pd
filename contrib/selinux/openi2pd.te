@@ -14,7 +14,7 @@ policy_module(openi2pd, 1.0.0)
 # their own require blocks.
 gen_require(`
 	type jboss_management_port_t, kerberos_port_t;
-	type proc_t, unconfined_t;
+	type devlog_t, proc_t, unconfined_t;
 	attribute unreserved_port_type;
 	role unconfined_r;
 ')
@@ -352,8 +352,12 @@ tunable_policy(`openi2pd_bind_privileged_ports', `
 ')
 
 tunable_policy(`openi2pd_use_syslog', `
-	logging_send_syslog_msg(openi2pd_t)
+	allow openi2pd_t devlog_t:lnk_file read_lnk_file_perms;
+	allow openi2pd_t devlog_t:sock_file write_sock_file_perms;
+	logging_dgram_send(openi2pd_t)
+	logging_stream_connect_syslog(openi2pd_t)
 	allow openi2pd_t self:unix_dgram_socket create_socket_perms;
+	allow openi2pd_t self:unix_stream_socket create_socket_perms;
 	allow openi2pd_t self:unix_dgram_socket { send_msg sendto };
 ')
 
@@ -485,8 +489,12 @@ allow openi2pd_log_t openi2pd_log_file_t:file {
 miscfiles_read_localization(openi2pd_log_t)
 
 tunable_policy(`openi2pd_use_syslog', `
-	logging_send_syslog_msg(openi2pd_log_t)
+	allow openi2pd_log_t devlog_t:lnk_file read_lnk_file_perms;
+	allow openi2pd_log_t devlog_t:sock_file write_sock_file_perms;
+	logging_dgram_send(openi2pd_log_t)
+	logging_stream_connect_syslog(openi2pd_log_t)
 	allow openi2pd_log_t self:unix_dgram_socket create_socket_perms;
+	allow openi2pd_log_t self:unix_stream_socket create_socket_perms;
 	allow openi2pd_log_t self:unix_dgram_socket { send_msg sendto };
 ')
 

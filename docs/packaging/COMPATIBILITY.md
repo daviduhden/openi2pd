@@ -83,9 +83,10 @@ manual run `51415543068` reported a missing RPM `pkgconfig(systemd)`
 build dependency, a SELinux `portcon` module compile error, a Mock rebuild
 timeout/exit 137, and missing KVM for the Fedora Atomic VM validation lane;
 the Fedora Cloud VM was not independently validated because the build lanes
-failed first. Those findings are statically addressed in the tree (the RPM
-BuildRequires, policy source, Mock timeout/log capture and bootc image digests
-are updated) but no fresh manual run has validated the correction. The
+failed first. Those findings are statically addressed in the tree (explicit
+`pkgconfig(systemd)`/`systemd-devel` BuildRequires, tunable-safe direct
+syslog rules in the policy source, Mock timeout/log capture and bootc image
+digests are updated) but no fresh manual run has validated the correction. The
 published v4.1.0 source asset predates the SELinux packaging files; the
 stable spec now fails clearly on that archive, and pre-release CI supplies a
 deterministic current-commit archive instead of inventing a new digest. The

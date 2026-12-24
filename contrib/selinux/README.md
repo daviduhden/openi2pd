@@ -357,8 +357,10 @@ log-worker and TUI rules are **Implemented / static**, **Pending CI
 compilation** and **Pending CI tests**. Historical manual run
 `51415543068` failed when the loadable module carried a top-level port
 label statement and when the RPM build required `pkgconfig(systemd)`
-without `systemd-devel`; those defects are corrected statically with the
-scriptlet port labels and the explicit build dependency. The later
+without an explicit provider; those defects are corrected statically with
+the scriptlet port labels, explicit `BuildRequires: pkgconfig(systemd)` and
+tunable-safe direct syslog socket allows (the policy compiler rejects
+`typeattribute` inside `tunable_policy`). The later
 static corrections for core NSS lookups (`auth_use_nsswitch`), TUI `/run`
 traversal (`files_search_pids`), the `openi2pd_pid_t` data-directory
 pidfile type, the narrowed log-worker permissions, the tri-state

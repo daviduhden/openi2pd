@@ -526,6 +526,14 @@ of manager startup and of the existing start-limit settings.
   `zlib` makes `brew linkage --test` report an indirect-dependency mismatch.
   Packaged trust anchors are nested under `certificates/reseed` and
   `certificates/family`; validate them recursively, not with `maxdepth 1`.
+- Fedora 44/45/Rawhide provides `pkgconfig(systemd)` from the `systemd`
+  package, not `systemd-devel`; keep both BuildRequires for
+  `%{?selinux_requires}` and headers. The SELinux policy compiler rejects
+  `typeattribute` (and therefore `logging_send_syslog_msg`) inside
+  `tunable_policy`; use explicit AF_UNIX syslog socket allows or
+  non-attribute interfaces inside the tunable. A pending older Fedora
+  workflow occupies the workflow concurrency group, so final validation
+  waits for that run even when it is hung on Mock.
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,

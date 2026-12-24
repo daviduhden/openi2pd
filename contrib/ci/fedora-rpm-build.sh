@@ -198,7 +198,7 @@ fi
 dnf -y --setopt=install_weak_deps=False install \
   rpm-build rpmdevtools redhat-rpm-config rpmlint cmake ninja-build \
   gcc-c++ zlib-devel boost-devel boost-json boost-url openssl-devel \
-  miniupnpc-devel ncurses-devel systemd-rpm-macros systemd-devel \
+  miniupnpc-devel ncurses-devel systemd-rpm-macros systemd systemd-devel \
   perl-generators perl-interpreter git-core git gzip tar checkpolicy \
   selinux-policy selinux-policy-devel policycoreutils make gawk m4 \
   desktop-file-utils cpio bzip2
@@ -467,7 +467,9 @@ assert_fixed_text "spec must use %systemd_preun" \
   '%systemd_preun i2pd.service' "$spec_text"
 assert_fixed_text "spec must use %systemd_postun_with_restart" \
   '%systemd_postun_with_restart i2pd.service' "$spec_text"
-assert_fixed_text "spec must require systemd-devel for %{?selinux_requires}" \
+assert_fixed_text "spec must require pkgconfig(systemd) for %{?selinux_requires}" \
+  'BuildRequires: pkgconfig(systemd)' "$spec_text"
+assert_fixed_text "spec must require systemd-devel for systemd headers" \
   'BuildRequires: systemd-devel' "$spec_text"
 assert_fixed_text "spec must keep %{?selinux_requires}" \
   '%{?selinux_requires}' "$spec_text"

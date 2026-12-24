@@ -278,7 +278,8 @@ unvalidated until dedicated multi-deployment VM tests pass.
   compile jobs, the Mock rebuild timed out, and the Atomic VM lane lacked
   `/dev/kvm` on the hosted runner; the Cloud VM was not reached after the
   build failures. Static corrections for the RPM `pkgconfig(systemd)`
-  dependency, SELinux `portcon` compile error, Mock timeout/log capture,
+  dependency (provided by the Fedora `systemd` package) and tunable-safe
+  SELinux syslog rules, SELinux `portcon` compile error, Mock timeout/log capture,
   policy scriptlet requirements and pinned bootc image digests await a
   fresh manual CI run and are not validated.
 - `rpm-ostree` and bootc policy installation relies on the package's SELinux

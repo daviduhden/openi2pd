@@ -359,8 +359,11 @@ not complete successfully. Recorded failures were the missing RPM
 compile error, the Mock rebuild timeout/exit 137, and the Fedora Atomic
 validation lane lacking `/dev/kvm` on the hosted runner; the Fedora Cloud VM
 was not independently validated because the earlier build lanes failed.
-Static corrections now add `systemd-devel` (provider of `pkgconfig(systemd)`
-for `%{?selinux_requires}`) and policycoreutils/desktop-file tooling, remove
+Static corrections now add explicit `pkgconfig(systemd)` (provided by the
+Fedora `systemd` package for `%{?selinux_requires}`) and `systemd-devel`
+headers plus policycoreutils/desktop-file tooling, replace tunable
+`logging_send_syslog_msg` attribute assignment with direct AF_UNIX syslog
+rules, remove
 `portcon` statements from the loadable module and apply/remove the default
 port labels idempotently from the `i2pd-selinux` scriptlet using `semanage
 port` when SELinux is enabled, preserve the `%selinux_modules_install`

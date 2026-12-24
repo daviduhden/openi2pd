@@ -221,8 +221,10 @@ require_contains("${te_norm}"
   "openi2pd.te network unreserved bind")
 require_contains("${te_norm}" "tunable_policy(\`openi2pd_use_syslog',"
   "openi2pd.te syslog boolean")
-require_contains("${te_norm}" "logging_send_syslog_msg(openi2pd_log_t)"
+require_contains("${te_norm}" "logging_dgram_send(openi2pd_log_t)"
   "openi2pd.te log syslog")
+require_absent("${te_norm}" "logging_send_syslog_msg"
+  "openi2pd.te syslog tunable must not assign a typeattribute")
 require_contains("${te_norm}" "tunable_policy(\`openi2pd_use_upnp',"
   "openi2pd.te upnp boolean")
 require_contains("${te_norm}" "corenet_udp_sendrecv_ssdp_port(openi2pd_t)"
@@ -571,7 +573,7 @@ require_absent("${te_norm}"
   "openi2pd.te log directory listing/read")
 require_contains("${te_norm}" "miscfiles_read_localization(openi2pd_log_t)"
   "openi2pd.te log localtime")
-require_contains("${te_norm}" "logging_send_syslog_msg(openi2pd_log_t)"
+require_contains("${te_norm}" "logging_dgram_send(openi2pd_log_t)"
   "openi2pd.te log syslog")
 require_absent("${te_norm}" "openi2pd_log_t openi2pd_var_lib_t"
   "openi2pd.te log state")
@@ -615,14 +617,17 @@ endforeach()
 require_absent("${fc}" "/var/lib/i2pd/certificates" "openi2pd.fc symlink label")
 
 # RPM SELinux subpackage and Atomic-safe integration: no /var ghost
-# payload, systemd-devel satisfies pkgconfig(systemd) from
-# %{?selinux_requires}, default port labels use an idempotent semanage
-# scriptlet guarded for absent tools or disabled SELinux.
+# payload, the systemd package provides pkgconfig(systemd) for
+# %{?selinux_requires} and systemd-devel supplies headers, default port
+# labels use an idempotent semanage scriptlet guarded for absent tools
+# or disabled SELinux.
 foreach(spec_text IN ITEMS "${rpm_spec}" "${rpm_git_spec}")
   require_contains("${spec_text}" "%{?selinux_requires}"
     "RPM spec SELinux requires macro")
-  require_contains("${spec_text}" "BuildRequires: systemd-devel"
+  require_contains("${spec_text}" "BuildRequires: pkgconfig(systemd)"
     "RPM spec pkgconfig(systemd) provider")
+  require_contains("${spec_text}" "BuildRequires: systemd-devel"
+    "RPM spec systemd development headers")
   require_contains("${spec_text}" "BuildRequires: policycoreutils"
     "RPM spec SELinux policy build tools")
   require_contains("${spec_text}" "BuildRequires: desktop-file-utils"
@@ -677,7 +682,9 @@ foreach(spec_text IN ITEMS "${rpm_spec}" "${rpm_git_spec}")
 endforeach()
 
 require_contains("${rpm_build}" "systemd-devel"
-  "Fedora build helper pkgconfig(systemd) provider")
+  "Fedora build helper systemd development headers")
+require_contains("${rpm_build}" "systemd-rpm-macros systemd systemd-devel"
+  "Fedora build helper installs systemd pkgconfig provider and headers")
 require_contains("${rpm_build}" [=[/var | /var/*)]=]
   "Fedora build helper rejects all /var payload paths")
 require_absent("${rpm_build}" "createrepo_c"

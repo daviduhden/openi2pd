@@ -133,18 +133,34 @@ were corrected statically and then re-run:
   24.04/26.04/26.10 rows, including smoke and reinstall checks.
 - Homebrew Linux formula validation `51496086533` refused the untrusted
   local tap, `51500664853` failed `Homebrew::Service` because it does
-  not delegate `opt_share`, and `51503138223` passed style, audit,
-  source install and `brew test` but `brew linkage --test` reported the
-  undeclared indirect `zlib-ng-compat` dependency. The formula trusts
+  not delegate `opt_share`, `51503138223` passed style, audit, source
+  install and `brew test` but `brew linkage --test` reported the
+  undeclared indirect `zlib-ng-compat` dependency, and `51507610301`
+  checked only `maxdepth 1` for `.crt` files although trust anchors live
+  in `certificates/reseed` and `certificates/family`. The formula trusts
   the validation tap, passes the certificate path via
-  `opt_prefix/share/i2pd/certificates`, and declares
-  `zlib-ng-compat`. Final Homebrew validation is pending on the current
-  revision.
+  `opt_prefix/share/i2pd/certificates`, declares `zlib-ng-compat`, and
+  the workflow checks trust anchors recursively;
+  `check-packaging-inventory.pl` and its fixture now require the same
+  Linux Homebrew zlib provider. Final Homebrew validation is pending on
+  the current revision.
+- Floor `system OpenSSL 3.0` jobs on `cec2197fc` (`159173035034`,
+  `159173035039`) passed all runtime tests but failed
+  `tools-inventory-static` under Ubuntu CMake 3.28 because a standalone
+  `cmake -P` script has no `cmake_minimum_required()` policy floor and
+  parsed `IN_LIST` as arguments. `tests/check-tools-inventory.cmake` now
+  sets CMP0057 NEW explicitly; the clean-group worker rerun passed all
+  eight cases once CTest selection was reached (`cec2197fc` Validation
+  `51503115252` all sanitizer jobs succeeded).
+- Linux OpenSSL 3.x `51507566625` on `60c572f71` passed its runtime
+  suite and clean-group rerun but failed `perl-packaging-inventory`
+  after the formula moved to `zlib-ng-compat`; the inventory checker was
+  corrected in `2f03deae6`. Final native, Android, OpenBSD, Windows,
+  sanitizer and packaging matrices on the current `main` revision are
+  pending; the historical runs above do not validate unpublished
+  changes.
 - Manual Security run `51500687170` failed dependency-review with Bad
   Request when given full 40-character SHAs; the earlier successful run
-  used short 9-character SHAs, and a short-SHA dispatch succeeded on
-  `cec2197fc` (`51503161409`). Final Security dispatch continues to use
-  short SHAs.
-- Final native, Android, OpenBSD, Windows, sanitizer and packaging
-  matrices on the current `main` revision are pending; the historical
-  runs above do not validate unpublished changes.
+  used short 9-character SHAs, and short-SHA dispatches succeeded on
+  `cec2197fc` (`51503161409`) and `60c572f71` (`51507630509`). Final
+  Security dispatch continues to use short SHAs.
