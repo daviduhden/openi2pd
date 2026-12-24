@@ -2656,5 +2656,24 @@ namespace data
 		if (!updated) return false;
 		return InstallAddresses (std::move (addresses));
 	}
+
+	bool LocalRouterInfo::ClearSSU2Introducers (bool v4)
+	{
+		if (!(v4 ? IsSSU2V4 () : IsSSU2V6 ())) return false;
+		auto addresses = CloneAddresses ();
+		if (!addresses) return false;
+		auto addr = (*addresses)[v4 ? eSSU2V4Idx : eSSU2V6Idx];
+		if (!addr || !addr->ssu) return false;
+		bool cleared = false;
+		{
+			std::lock_guard<std::mutex> lock (addr->ssu->mutex);
+			cleared = !addr->ssu->introducers.empty ();
+			addr->ssu->introducers.clear ();
+		}
+		// InstallAddresses() recomputes reachability, which takes each
+		// address's SSUExt mutex. Publish only after releasing the lock.
+		if (!cleared) return false;
+		return InstallAddresses (std::move (addresses));
+	}
 }
 }

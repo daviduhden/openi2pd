@@ -550,6 +550,10 @@ namespace data
 		bool IsDestination () const { return false; };
 
 	protected:
+		// RouterContext is the sole local-descriptor mutator. It must
+		// clone and install address snapshots under its descriptor lock
+		// and must never mutate a published snapshot in place.
+		friend class i2p::RouterContext;
 		RouterInfo ();
 		uint8_t * GetBufferPointer (size_t offset = 0)
 		{
@@ -576,6 +580,8 @@ namespace data
 		CompatibleTransports GetReachableTransports () const { return m_ReachableTransports.load (); };
 		void SetReachableTransports (CompatibleTransports transports) { m_ReachableTransports.store (transports); };
 		void SetCongestion (Congestion c) { m_Congestion.store (c); };
+		// Copy-on-write helpers. The caller must serialize local
+		// descriptor mutations and must not modify a published snapshot.
 		AddressesPtr CloneAddresses () const;
 		bool InstallAddresses (AddressesPtr addresses);
 
@@ -664,6 +670,10 @@ namespace data
 		bool AddSSU2Introducer (const Introducer & introducer, bool v4);
 		bool RemoveSSU2Introducer (const IdentHash & h, bool v4);
 		bool UpdateSSU2Introducer (const IdentHash & h, bool v4, uint32_t iTag, uint32_t iExp);
+		/// Clear introducers for one SSU2 family and publish a fresh
+		/// snapshot when one was present. The caller must serialize the
+		/// local descriptor.
+		bool ClearSSU2Introducers (bool v4);
 
 	private:
 		friend class i2p::RouterContext;

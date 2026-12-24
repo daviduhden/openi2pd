@@ -346,6 +346,9 @@ private:
 	// Caller must hold m_RouterInfoMutex. Returns true if an address
 	// changed.
 	bool PublishNTCP2AddressLocked (int port, bool publish, bool v4, bool v6, bool ygg, int version);
+	// Caller must hold m_RouterInfoMutex and pass an unpublished clone.
+	bool PublishNTCP2AddressSnapshotLocked (i2p::data::RouterInfo::Addresses & addresses, int port, bool publish,
+		bool v4, bool v6, bool ygg, int version);
 	void UpdateCaps (uint8_t caps);
 	void NewNTCP2Keys ();
 	void NewSSU2Keys ();
@@ -355,6 +358,8 @@ private:
 	bool Load ();
 	void SaveKeys ();
 	uint16_t SelectRandomPort () const;
+	// Address helpers below modify an unpublished clone while the
+	// descriptor lock is held.
 	void PublishNTCP2Address (
 		std::shared_ptr<i2p::data::RouterInfo::Address> address, int port, bool publish, int version) const;
 	void UpdateSSU2AddressCapsIntroducer (
@@ -447,9 +452,12 @@ private:
 	std::atomic<bool> m_VerifyPending { false };
 	bool m_VerifiedStartup = false;
 	std::atomic<bool> m_IsHiddenMode; // not publish
-	// Guards m_RouterInfo, its m_Properties map and every Address
-	// reachable through it, including the signed-buffer rebuild. Helpers
-	// suffixed "Locked" require it to be held by the caller.
+	// Serializes local RouterInfo mutations, its m_Properties map and the
+	// signed-buffer rebuild. Published Address snapshots are immutable:
+	// mutators holding this lock clone the snapshot, change the clone and
+	// call InstallAddresses() once. Transport/netDb readers may retain
+	// GetAddresses() without this lock. Helpers suffixed "Locked" require
+	// it to be held by the caller.
 	mutable std::mutex m_RouterInfoMutex;
 	mutable std::mutex m_SavedFamilyMutex;
 	std::string m_SavedFamily;

@@ -882,7 +882,7 @@ void RouterContext::UpdateReachabilityCapsLocked ()
 void RouterContext::UpdatePort (int port)
 {
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return;
 	bool updated = false;
 	for (auto & address : *addresses)
@@ -893,7 +893,11 @@ void RouterContext::UpdatePort (int port)
 			updated = true;
 		}
 	}
-	if (updated) UpdateRouterInfoLocked ();
+	if (updated)
+	{
+		m_RouterInfo.InstallAddresses (std::move (addresses));
+		UpdateRouterInfoLocked ();
+	}
 }
 
 void RouterContext::PublishNTCP2Address (
@@ -910,14 +914,24 @@ void RouterContext::PublishNTCP2Address (
 bool RouterContext::PublishNTCP2AddressLocked (int port, bool publish, bool v4, bool v6, bool ygg, int version)
 {
 	if (!m_NTCP2Keys) return false;
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return false;
+	const bool updated
+		= PublishNTCP2AddressSnapshotLocked (*addresses, port, publish, v4, v6, ygg, version);
+	if (updated) m_RouterInfo.InstallAddresses (std::move (addresses));
+	return updated;
+}
+
+bool RouterContext::PublishNTCP2AddressSnapshotLocked (i2p::data::RouterInfo::Addresses & addresses, int port,
+	bool publish, bool v4, bool v6, bool ygg, int version)
+{
+	if (!m_NTCP2Keys) return false;
 	const bool publishV4 = publish && !m_ForcedFirewalled4.load (std::memory_order_relaxed);
 	const bool publishV6 = publish && !m_ForcedFirewalled6.load (std::memory_order_relaxed);
 	bool updated = false;
 	if (v4)
 	{
-		auto addr = (*addresses)[i2p::data::RouterInfo::eNTCP2V4Idx];
+		auto addr = addresses[i2p::data::RouterInfo::eNTCP2V4Idx];
 		if (addr && (addr->port != port || addr->published != publishV4 || addr->v != version))
 		{
 			PublishNTCP2Address (addr, port, publishV4, version);
@@ -926,7 +940,7 @@ bool RouterContext::PublishNTCP2AddressLocked (int port, bool publish, bool v4, 
 	}
 	if (v6)
 	{
-		auto addr = (*addresses)[i2p::data::RouterInfo::eNTCP2V6Idx];
+		auto addr = addresses[i2p::data::RouterInfo::eNTCP2V6Idx];
 		if (addr && (addr->port != port || addr->published != publishV6 || addr->v != version))
 		{
 			PublishNTCP2Address (addr, port, publishV6, version);
@@ -935,7 +949,7 @@ bool RouterContext::PublishNTCP2AddressLocked (int port, bool publish, bool v4, 
 	}
 	if (ygg)
 	{
-		auto addr = (*addresses)[i2p::data::RouterInfo::eNTCP2V6MeshIdx];
+		auto addr = addresses[i2p::data::RouterInfo::eNTCP2V6MeshIdx];
 		if (addr && (addr->port != port || addr->published != publish))
 		{
 			PublishNTCP2Address (addr, port, publish, 2);
@@ -956,23 +970,28 @@ void RouterContext::UpdateNTCP2Keys ()
 {
 	if (!m_NTCP2Keys) return;
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return;
+	bool updated = false;
 	for (auto & it : *addresses)
 	{
 		if (it && it->IsNTCP2 ())
 		{
+			if (std::memcmp (it->s.data (), m_NTCP2Keys->staticPublicKey, 32) != 0
+				|| std::memcmp (it->i.data (), m_NTCP2Keys->iv, 16) != 0)
+				updated = true;
 			it->s = m_NTCP2Keys->staticPublicKey;
-			memcpy (it->i, m_NTCP2Keys->iv, 16);
+			std::memcpy (it->i, m_NTCP2Keys->iv, 16);
 		}
 	}
+	if (updated) m_RouterInfo.InstallAddresses (std::move (addresses));
 }
 
 void RouterContext::PublishSSU2Address (int port, bool publish, bool v4, bool v6, int version)
 {
 	if (!m_SSU2Keys) return;
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return;
 	int newPort = 0;
 	if (!port)
@@ -1030,6 +1049,7 @@ void RouterContext::PublishSSU2Address (int port, bool publish, bool v4, bool v6
 	}
 	if (updated)
 	{
+		m_RouterInfo.InstallAddresses (std::move (addresses));
 		// Keep supported/reachable transports in sync with the per-address
 		// state changed above (SetReachable()/SetUnreachable() do the same).
 		m_RouterInfo.UpdateSupportedTransports ();
@@ -1067,22 +1087,27 @@ void RouterContext::UpdateSSU2Keys ()
 {
 	if (!m_SSU2Keys) return;
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return;
+	bool updated = false;
 	for (auto & it : *addresses)
 	{
 		if (it && it->IsSSU2 ())
 		{
+			if (std::memcmp (it->s.data (), m_SSU2Keys->staticPublicKey, 32) != 0
+				|| std::memcmp (it->i.data (), m_SSU2Keys->intro, 32) != 0)
+				updated = true;
 			it->s = m_SSU2Keys->staticPublicKey;
 			it->i = m_SSU2Keys->intro;
 		}
 	}
+	if (updated) m_RouterInfo.InstallAddresses (std::move (addresses));
 }
 
 void RouterContext::UpdateAddress (const boost::asio::ip::address & host)
 {
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return;
 	bool updated = false;
 	if (host.is_v4 ())
@@ -1167,6 +1192,7 @@ void RouterContext::UpdateAddress (const boost::asio::ip::address & host)
 		}
 	}
 
+	if (updated) m_RouterInfo.InstallAddresses (std::move (addresses));
 	auto ts = i2p::util::GetSecondsSinceEpoch ();
 	if (updated || ts > m_LastUpdateTime.load (std::memory_order_relaxed) + ROUTER_INFO_UPDATE_INTERVAL)
 		UpdateRouterInfoLocked ();
@@ -1195,17 +1221,7 @@ void RouterContext::UpdateSSU2Introducer (const i2p::data::IdentHash & h, bool v
 void RouterContext::ClearSSU2Introducers (bool v4)
 {
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addr = m_RouterInfo.GetSSU2Address (v4);
-	if (addr && addr->ssu)
-	{
-		bool cleared = false;
-		{
-			std::lock_guard<std::mutex> lock (addr->ssu->mutex);
-			cleared = !addr->ssu->introducers.empty ();
-			addr->ssu->introducers.clear ();
-		}
-		if (cleared) UpdateRouterInfoLocked ();
-	}
+	if (m_RouterInfo.ClearSSU2Introducers (v4)) UpdateRouterInfoLocked ();
 }
 
 void RouterContext::SetFloodfill (bool floodfill)
@@ -1229,15 +1245,22 @@ void RouterContext::SetFloodfill (bool floodfill)
 
 void RouterContext::SetFloodfillPropertiesLocked (bool floodfill)
 {
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
+	bool addressesUpdated = false;
+	auto setIntroducer = [&] (const std::shared_ptr<i2p::data::RouterInfo::Address> & addr, bool enabled)
+	{
+		if (!addr) return;
+		if (addr->IsIntroducer () != enabled) addressesUpdated = true;
+		UpdateSSU2AddressCapsIntroducer (addr, enabled);
+	};
 	if (floodfill)
 	{
 		m_RouterInfo.UpdateFloodfillProperty (true);
 		if (addresses)
 		{
 			// disable introducer for all floodfill's SSU2 addresses
-			UpdateSSU2AddressCapsIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V4Idx], false);
-			UpdateSSU2AddressCapsIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V6Idx], false);
+			setIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V4Idx], false);
+			setIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V6Idx], false);
 		}
 	}
 	else
@@ -1250,11 +1273,12 @@ void RouterContext::SetFloodfillPropertiesLocked (bool floodfill)
 		{
 			// enable introducers for published non-floodfill's SSU2 addresses
 			auto addr = (*addresses)[i2p::data::RouterInfo::eSSU2V4Idx];
-			if (addr && addr->published) UpdateSSU2AddressCapsIntroducer (addr, true);
+			if (addr && addr->published) setIntroducer (addr, true);
 			addr = (*addresses)[i2p::data::RouterInfo::eSSU2V6Idx];
-			if (addr && addr->published) UpdateSSU2AddressCapsIntroducer (addr, true);
+			if (addr && addr->published) setIntroducer (addr, true);
 		}
 	}
+	if (addresses && addressesUpdated) m_RouterInfo.InstallAddresses (std::move (addresses));
 }
 
 std::string RouterContext::GetFamily () const
@@ -1479,8 +1503,9 @@ void RouterContext::SetUnreachable (bool v4, bool v6)
 {
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 	uint16_t port = 0;
+	bool addressesUpdated = false;
 	// delete previous introducers
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (addresses)
 	{
 		for (auto & addr : *addresses)
@@ -1493,21 +1518,24 @@ void RouterContext::SetUnreachable (bool v4, bool v6)
 					addr->ssu->introducers.clear ();
 				}
 				port = static_cast<uint16_t> (addr->port);
+				addressesUpdated = true;
 			}
-	}
-	// unpublish NTCP2 addreeses
-	bool ntcp2;
-	i2p::config::GetOption ("ntcp2.enabled", ntcp2);
-	if (ntcp2)
-	{
-		int ntcp2version = 2;
+		// unpublish NTCP2 addresses
+		bool ntcp2;
+		i2p::config::GetOption ("ntcp2.enabled", ntcp2);
+		if (ntcp2)
+		{
+			int ntcp2version = 2;
 #if OPENSSL_PQ
-		i2p::config::GetOption ("ntcp2.version", ntcp2version);
+			i2p::config::GetOption ("ntcp2.version", ntcp2version);
 #ifdef LIBRESSL_VERSION_NUMBER
-		if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
+			if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
 #endif
 #endif
-		PublishNTCP2AddressLocked (port, false, v4, v6, false, ntcp2version);
+			addressesUpdated |= PublishNTCP2AddressSnapshotLocked (
+				*addresses, port, false, v4, v6, false, ntcp2version);
+		}
+		if (addressesUpdated) m_RouterInfo.InstallAddresses (std::move (addresses));
 	}
 	// update
 	m_RouterInfo.UpdateSupportedTransports ();
@@ -1528,12 +1556,13 @@ void RouterContext::SetReachable (bool v4, bool v6)
 	if (m_IsFloodfill.load (std::memory_order_relaxed)) caps |= i2p::data::RouterInfo::eFloodfill;
 	UpdateCapsLocked (caps);
 	uint16_t port = 0;
+	bool addressesUpdated = false;
 	// delete previous introducers
-	bool isSSU2Published;
-	i2p::config::GetOption ("ssu2.published", isSSU2Published);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (addresses)
 	{
+		bool isSSU2Published;
+		i2p::config::GetOption ("ssu2.published", isSSU2Published);
 		for (auto & addr : *addresses)
 			if (addr && addr->ssu && isSSU2Published
 				&& ((allowV4 && addr->IsV4 ()) || (allowV6 && addr->IsV6 ())))
@@ -1545,29 +1574,32 @@ void RouterContext::SetReachable (bool v4, bool v6)
 					addr->ssu->introducers.clear ();
 				}
 				if (addr->port) port = static_cast<uint16_t> (addr->port);
+				addressesUpdated = true;
 			}
-	}
-	// publish NTCP2
-	bool ntcp2;
-	i2p::config::GetOption ("ntcp2.enabled", ntcp2);
-	if (ntcp2)
-	{
-		bool published;
-		i2p::config::GetOption ("ntcp2.published", published);
-		if (published)
+		// publish NTCP2
+		bool ntcp2;
+		i2p::config::GetOption ("ntcp2.enabled", ntcp2);
+		if (ntcp2)
 		{
-			uint16_t ntcp2Port;
-			i2p::config::GetOption ("ntcp2.port", ntcp2Port);
-			if (!ntcp2Port) ntcp2Port = port;
-			int ntcp2version = 2;
+			bool published;
+			i2p::config::GetOption ("ntcp2.published", published);
+			if (published)
+			{
+				uint16_t ntcp2Port;
+				i2p::config::GetOption ("ntcp2.port", ntcp2Port);
+				if (!ntcp2Port) ntcp2Port = port;
+				int ntcp2version = 2;
 #if OPENSSL_PQ
-			i2p::config::GetOption ("ntcp2.version", ntcp2version);
+				i2p::config::GetOption ("ntcp2.version", ntcp2version);
 #ifdef LIBRESSL_VERSION_NUMBER
-			if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
+				if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
 #endif
 #endif
-			PublishNTCP2AddressLocked (ntcp2Port, true, allowV4, allowV6, false, ntcp2version);
+				addressesUpdated |= PublishNTCP2AddressSnapshotLocked (
+					*addresses, ntcp2Port, true, allowV4, allowV6, false, ntcp2version);
+			}
 		}
+		if (addressesUpdated) m_RouterInfo.InstallAddresses (std::move (addresses));
 	}
 	// update
 	m_RouterInfo.UpdateSupportedTransports ();
@@ -1825,7 +1857,7 @@ void RouterContext::SetMTU (int mtu, bool v4)
 {
 	if (mtu < 1280 || mtu > 1500) return;
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return;
 	bool updated = false;
 	for (auto & addr : *addresses)
@@ -1842,13 +1874,17 @@ void RouterContext::SetMTU (int mtu, bool v4)
 	// offer ML-KEM-768. Persist it now: Start() sets the MTU after the
 	// last RouterInfo rebuild, so without this the first published RI
 	// would still advertise the old (or absent) MTU.
-	if (updated) UpdateRouterInfoLocked ();
+	if (updated)
+	{
+		m_RouterInfo.InstallAddresses (std::move (addresses));
+		UpdateRouterInfoLocked ();
+	}
 }
 
 void RouterContext::UpdateNTCP2V6Address (const boost::asio::ip::address & host)
 {
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	auto addresses = m_RouterInfo.GetAddresses ();
+	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return;
 	std::shared_ptr<i2p::data::RouterInfo::Address> addr;
 	if (i2p::util::net::IsYggdrasilAddress (host)) // yggdrasil
@@ -1858,6 +1894,7 @@ void RouterContext::UpdateNTCP2V6Address (const boost::asio::ip::address & host)
 	if (addr && addr->IsPublishedNTCP2 () && addr->host != host)
 	{
 		addr->host = host;
+		m_RouterInfo.InstallAddresses (std::move (addresses));
 		UpdateRouterInfoLocked ();
 	}
 }

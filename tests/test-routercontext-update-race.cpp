@@ -5,8 +5,10 @@
  * openi2pd: test routercontext update race.
  *
  * Overlaps SetFamily/UpdateTimestamp with property reads and RouterInfo
- * snapshots to exercise RouterContext locking under TSan. A separate
- * signed fixture controls persistence failure and lifecycle drains.
+ * snapshots to exercise RouterContext locking under TSan. Retained
+ * address snapshots and concurrent address mutators are checked for
+ * copy-on-write publication. A separate signed fixture controls
+ * persistence failure and lifecycle drains.
  *
  */
 
@@ -14,14 +16,19 @@
 #include <array>
 #include <algorithm>
 #include "Timestamp.h"
+#include <barrier>
 #include <cassert>
 #include <chrono>
+#include <cstring>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
+#include "Config.h"
 #include "PersistentStorage.h"
 #include "version.h"
 #include <cstdint>
@@ -350,6 +357,440 @@ struct RouterPersistenceTestAccess
 		}
 		data::InstallRouterPersistenceWriter ({});
 	}
+
+	using Fingerprint = std::array<uint64_t, static_cast<size_t> (data::RouterInfo::eNumTransports)>;
+
+	static Fingerprint HashAddresses (const data::RouterInfo::Addresses & addresses)
+	{
+		Fingerprint result {};
+		for (size_t i = 0; i < result.size (); ++i)
+		{
+			uint64_t hash = 1469598103934665603ULL;
+			auto mix = [&hash] (uint64_t value)
+			{
+				hash ^= value;
+				hash *= 1099511628211ULL;
+			};
+			const auto & address = addresses[i];
+			if (!address)
+			{
+				mix (0x9e3779b97f4a7c15ULL);
+				result[i] = hash;
+				continue;
+			}
+			mix (static_cast<uint64_t> (address->transportStyle));
+			mix (address->host.is_v4 () ? 4u : address->host.is_v6 () ? 6u : 0u);
+			mix (address->host.is_unspecified () ? 1u : 0u);
+			if (address->host.is_v4 ())
+				mix (address->host.to_v4 ().to_uint ());
+			else if (address->host.is_v6 ())
+			{
+				const auto bytes = address->host.to_v6 ().to_bytes ();
+				for (size_t b = 0; b < bytes.size (); ++b) mix (bytes[b]);
+			}
+			for (size_t b = 0; b < 32; ++b) mix (address->s.data ()[b]);
+			for (size_t b = 0; b < 32; ++b) mix (address->i.data ()[b]);
+			mix (static_cast<uint64_t> (address->v));
+			mix (static_cast<uint64_t> (address->pqVersions));
+			mix (static_cast<uint64_t> (address->port));
+			mix (address->date);
+			mix (static_cast<uint64_t> (address->caps));
+			mix (address->published ? 1u : 0u);
+			if (address->ssu)
+			{
+				mix (static_cast<uint64_t> (address->ssu->mtu));
+				const auto introducers = address->ssu->GetIntroducers ();
+				mix (static_cast<uint64_t> (introducers.size ()));
+				for (const auto & introducer : introducers)
+				{
+					mix (static_cast<uint64_t> (introducer.iTag));
+					mix (static_cast<uint64_t> (introducer.iExp));
+					for (size_t b = 0; b < 32; ++b) mix (introducer.iH.data ()[b]);
+				}
+			}
+			else
+				mix (0xfeedfaceULL);
+			result[i] = hash;
+		}
+		return result;
+	}
+
+	static void PrepareRouter (RouterContext & router)
+	{
+		router.m_Keys = data::PrivateKeys::CreateRandomKeys (
+			data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		assert (router.m_Keys.GetPublic ());
+		assert (router.GetNTCP2StaticPublicKey () == nullptr);
+		(void) router.GetNTCP2StaticKeys ();
+		(void) router.GetSSU2StaticKeys ();
+		auto & info = router.m_RouterInfo;
+		info.SetRouterIdentity (router.m_Keys.GetPublic ());
+		info.SetProperty ("netId", std::to_string (router.GetNetID ()));
+		info.SetProperty ("router.version", I2P_VERSION);
+		info.UpdateCaps (data::RouterInfo::eReachable);
+		const uint8_t ntcp2Static[32] = { 0x11 };
+		const uint8_t ntcp2Iv[16] = { 0x22 };
+		const uint8_t ssu2Static[32] = { 0x33 };
+		const uint8_t ssu2Intro[32] = { 0x44 };
+		info.AddNTCP2Address (ntcp2Static, ntcp2Iv, boost::asio::ip::make_address ("8.8.4.4"), 12345);
+		info.AddNTCP2Address (ntcp2Static, ntcp2Iv, boost::asio::ip::make_address ("2606:4700:4700::1111"), 12345);
+		info.AddSSU2Address (ssu2Static, ssu2Intro, boost::asio::ip::make_address ("8.8.4.4"), 12345);
+		info.AddSSU2Address (ssu2Static, ssu2Intro, boost::asio::ip::make_address ("2606:4700:4700::1111"), 12345);
+		data::RouterInfo::Introducer introducer;
+		introducer.iTag = 7;
+		introducer.iExp = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 3600);
+		introducer.iH.Fill (0x55);
+		assert (info.AddSSU2Introducer (introducer, true));
+		introducer.iTag = 8;
+		introducer.iH.Fill (0x66);
+		assert (info.AddSSU2Introducer (introducer, false));
+		std::lock_guard lock (router.m_RouterInfoMutex);
+		assert (router.UpdateRouterInfoLocked ());
+	}
+
+	static void UpdateTransportKeys (RouterContext & router)
+	{
+		router.UpdateNTCP2Keys ();
+		router.UpdateSSU2Keys ();
+	}
+
+	static void CheckAddressSnapshotIsolation ()
+	{
+		i2p::config::Init ();
+		data::InstallRouterPersistenceWriter (
+			[] (data::RouterPersistentFile, std::span<const uint8_t>) { return true; });
+		{
+			RouterContext router;
+			PrepareRouter (router);
+			auto & info = router.GetRouterInfo ();
+			const auto initialV4 = boost::asio::ip::make_address ("8.8.4.4");
+			const auto updatedV4 = boost::asio::ip::make_address ("9.9.9.9");
+			const auto initialV6 = boost::asio::ip::make_address ("2606:4700:4700::1111");
+			const auto updatedV6 = boost::asio::ip::make_address ("2001:4860:4860::8888");
+			const auto laterV6 = boost::asio::ip::make_address ("2001:4860:4860::8844");
+			const auto original = info.GetAddresses ();
+			assert (original);
+			const auto originalHash = HashAddresses (*original);
+			const auto verifyRetained = [&] (const data::RouterInfo::AddressesPtr & snapshot,
+				const Fingerprint & snapshotHash)
+			{
+				assert (HashAddresses (*original) == originalHash);
+				assert (snapshot && HashAddresses (*snapshot) == snapshotHash);
+			};
+
+			{
+				auto previous = info.GetAddresses ();
+				assert (previous);
+				const auto previousHash = HashAddresses (*previous);
+				router.UpdatePort (23456);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				for (const auto & address : *current) if (address) assert (address->port == 23456);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->port == 12345);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.UpdateAddress (updatedV4);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				assert ((*current)[data::RouterInfo::eNTCP2V4Idx]->host == updatedV4);
+				assert ((*current)[data::RouterInfo::eSSU2V4Idx]->host == updatedV4);
+				assert ((*current)[data::RouterInfo::eNTCP2V6Idx]->host == initialV6);
+				assert ((*current)[data::RouterInfo::eSSU2V6Idx]->host == initialV6);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->host == initialV4);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.UpdateAddress (updatedV6);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				assert ((*current)[data::RouterInfo::eNTCP2V6Idx]->host == updatedV6);
+				assert ((*current)[data::RouterInfo::eSSU2V6Idx]->host == updatedV6);
+				assert ((*current)[data::RouterInfo::eNTCP2V4Idx]->host == updatedV4);
+				assert ((*previous)[data::RouterInfo::eSSU2V6Idx]->host == initialV6);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.SetMTU (1400, true);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				assert ((*current)[data::RouterInfo::eSSU2V4Idx]->ssu->mtu == 1400);
+				assert ((*current)[data::RouterInfo::eSSU2V6Idx]->ssu->mtu == 0);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->ssu->mtu == 0);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.SetMTU (1380, false);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				assert ((*current)[data::RouterInfo::eSSU2V4Idx]->ssu->mtu == 1400);
+				assert ((*current)[data::RouterInfo::eSSU2V6Idx]->ssu->mtu == 1380);
+				assert ((*previous)[data::RouterInfo::eSSU2V6Idx]->ssu->mtu == 0);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				const auto * const ntcpPublic = router.GetNTCP2StaticPublicKey ();
+				const auto * const ntcpIv = router.GetNTCP2IV ();
+				const auto * const ssuPublic = router.GetSSU2StaticPublicKey ();
+				const auto * const ssuIntro = router.GetSSU2IntroKey ();
+				assert (ntcpPublic && ntcpIv && ssuPublic && ssuIntro);
+				UpdateTransportKeys (router);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ntcp4 = (*current)[data::RouterInfo::eNTCP2V4Idx];
+				const auto ntcp6 = (*current)[data::RouterInfo::eNTCP2V6Idx];
+				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ntcp4 && ntcp6 && ssu4 && ssu6);
+				assert (std::memcmp (ntcp4->s.data (), ntcpPublic, 32) == 0);
+				assert (std::memcmp (ntcp6->s.data (), ntcpPublic, 32) == 0);
+				assert (std::memcmp (ntcp4->i.data (), ntcpIv, 16) == 0);
+				assert (std::memcmp (ntcp6->i.data (), ntcpIv, 16) == 0);
+				assert (std::memcmp (ssu4->s.data (), ssuPublic, 32) == 0);
+				assert (std::memcmp (ssu6->s.data (), ssuPublic, 32) == 0);
+				assert (std::memcmp (ssu4->i.data (), ssuIntro, 32) == 0);
+				assert (std::memcmp (ssu6->i.data (), ssuIntro, 32) == 0);
+				assert ((*previous)[data::RouterInfo::eNTCP2V4Idx]->s.data ()[0] == 0x11);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->s.data ()[0] == 0x33);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.SetUnreachable (true, false);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ssu4 && ssu4->ssu && ssu6 && ssu6->ssu);
+				assert (!ssu4->published && !ssu4->IsIntroducer ());
+				assert (ssu4->ssu->GetNumIntroducers () == 0);
+				assert (ssu6->published && ssu6->IsIntroducer ());
+				assert (ssu6->ssu->GetNumIntroducers () == 1);
+				const auto ntcp4 = (*current)[data::RouterInfo::eNTCP2V4Idx];
+				const auto ntcp6 = (*current)[data::RouterInfo::eNTCP2V6Idx];
+				assert (ntcp4 && !ntcp4->published);
+				assert (ntcp6 && ntcp6->published);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->published);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 1);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.ClearSSU2Introducers (false);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ssu6 && ssu6->ssu && ssu6->ssu->GetNumIntroducers () == 0);
+				assert (ssu6->published && ssu6->IsIntroducer ());
+				assert ((*previous)[data::RouterInfo::eSSU2V6Idx]->ssu->GetNumIntroducers () == 1);
+			}
+			{
+				data::RouterInfo::Introducer introducer;
+				introducer.iTag = 9;
+				introducer.iExp = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 3600);
+				introducer.iH.Fill (0x77);
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				assert (router.AddSSU2Introducer (introducer, true));
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
+				assert (ssu4 && ssu4->ssu && ssu4->ssu->GetNumIntroducers () == 1);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 0);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.SetReachable (true, false);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ssu4 && ssu4->ssu);
+				assert (ssu4->published && ssu4->IsIntroducer ());
+				assert (ssu4->ssu->GetNumIntroducers () == 0);
+				assert (ssu6 && ssu6->published && ssu6->ssu && ssu6->ssu->GetNumIntroducers () == 0);
+				const auto ntcp4 = (*current)[data::RouterInfo::eNTCP2V4Idx];
+				assert (ntcp4 && ntcp4->published);
+				assert (!(*previous)[data::RouterInfo::eSSU2V4Idx]->published);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 1);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.PublishSSU2Address (25678, true, true, false, 2);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ssu4 && ssu4->port == 25678 && ssu4->published && ssu4->IsPeerTesting ()
+					&& ssu4->IsIntroducer ());
+				assert (ssu6 && ssu6->port == 23456);
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->port == 23456);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.PublishNTCP2Address (25679, true, true, false, false, 2);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ntcp4 = (*current)[data::RouterInfo::eNTCP2V4Idx];
+				assert (ntcp4 && ntcp4->port == 25679 && ntcp4->published && ntcp4->v == 2);
+				assert (std::memcmp (ntcp4->i.data (), router.GetNTCP2IV (), 16) == 0);
+				assert ((*previous)[data::RouterInfo::eNTCP2V4Idx]->port == 23456);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.UpdateNTCP2V6Address (laterV6);
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ntcp6 = (*current)[data::RouterInfo::eNTCP2V6Idx];
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ntcp6 && ntcp6->host == laterV6);
+				assert (ssu6 && ssu6->host == updatedV6);
+				assert ((*previous)[data::RouterInfo::eNTCP2V6Idx]->host == updatedV6);
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.SetFloodfill (true);
+				assert (router.IsFloodfill ());
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ssu4 && ssu4->published && !ssu4->IsIntroducer ());
+				assert (ssu6 && ssu6->published && !ssu6->IsIntroducer ());
+				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->IsIntroducer ());
+				assert ((*previous)[data::RouterInfo::eSSU2V6Idx]->IsIntroducer ());
+			}
+			{
+				auto previous = info.GetAddresses ();
+				const auto previousHash = HashAddresses (*previous);
+				router.SetFloodfill (false);
+				assert (!router.IsFloodfill ());
+				verifyRetained (previous, previousHash);
+				auto current = info.GetAddresses ();
+				assert (current && current != previous);
+				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
+				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
+				assert (ssu4 && ssu4->published && ssu4->IsIntroducer ());
+				assert (ssu6 && ssu6->published && ssu6->IsIntroducer ());
+				assert (!(*previous)[data::RouterInfo::eSSU2V4Idx]->IsIntroducer ());
+				assert (!(*previous)[data::RouterInfo::eSSU2V6Idx]->IsIntroducer ());
+			}
+			assert (router.DrainPersistence ());
+		}
+		data::InstallRouterPersistenceWriter ({});
+	}
+
+	static void CheckAddressSnapshotConcurrency ()
+	{
+		i2p::config::Init ();
+		data::InstallRouterPersistenceWriter (
+			[] (data::RouterPersistentFile, std::span<const uint8_t>) { return true; });
+		{
+			RouterContext router;
+			PrepareRouter (router);
+			auto & info = router.GetRouterInfo ();
+			constexpr int NUM_READERS = 2;
+			constexpr int NUM_ITERATIONS = 7 * 8;
+			std::barrier phase (NUM_READERS + 1);
+			std::atomic<bool> failed { false };
+			std::atomic<bool> mutationDone { false };
+			const auto reader = [&] ()
+			{
+				for (int i = 0; i < NUM_ITERATIONS; ++i)
+				{
+					auto snapshot = info.GetAddresses ();
+					if (!snapshot) failed.store (true, std::memory_order_relaxed);
+					Fingerprint before {};
+					if (snapshot) before = HashAddresses (*snapshot);
+					phase.arrive_and_wait ();
+					while (!mutationDone.load (std::memory_order_acquire))
+					{
+						if (snapshot && HashAddresses (*snapshot) != before)
+							failed.store (true, std::memory_order_relaxed);
+						std::this_thread::yield ();
+					}
+					if (snapshot && HashAddresses (*snapshot) != before)
+						failed.store (true, std::memory_order_relaxed);
+					phase.arrive_and_wait ();
+				}
+			};
+			std::vector<std::thread> readers;
+			readers.reserve (NUM_READERS);
+			for (int i = 0; i < NUM_READERS; ++i) readers.emplace_back (reader);
+			for (int i = 0; i < NUM_ITERATIONS; ++i)
+			{
+				mutationDone.store (false, std::memory_order_release);
+				phase.arrive_and_wait ();
+				const int cycle = i / 7;
+				try
+				{
+					switch (i % 7)
+					{
+					case 0:
+						router.UpdateAddress (boost::asio::ip::make_address (
+							(cycle % 2 == 0) ? "9.9.9.9" : "8.8.4.4"));
+						break;
+					case 1:
+						router.UpdateAddress (boost::asio::ip::make_address (
+							(cycle % 2 == 0) ? "2001:4860:4860::8888" : "2606:4700:4700::1111"));
+						break;
+					case 2:
+						router.SetMTU ((cycle % 2 == 0) ? 1400 : 1420, true);
+						break;
+					case 3:
+						UpdateTransportKeys (router);
+						break;
+					case 4:
+						if (cycle % 2 == 0)
+							router.SetUnreachable (true, false);
+						else
+							router.SetReachable (true, false);
+						break;
+					case 5:
+						router.SetFloodfill (cycle % 2 == 0);
+						break;
+					default:
+						router.UpdatePort ((cycle % 2 == 0) ? 23456 : 23457);
+						break;
+					}
+				}
+				catch (...)
+				{
+					failed.store (true, std::memory_order_relaxed);
+				}
+				mutationDone.store (true, std::memory_order_release);
+				phase.arrive_and_wait ();
+			}
+			for (auto & thread : readers) thread.join ();
+			assert (!failed.load (std::memory_order_relaxed));
+			assert (router.DrainPersistence ());
+		}
+		data::InstallRouterPersistenceWriter ({});
+	}
 };
 }
 
@@ -405,6 +846,10 @@ int main ()
 	mutator.join ();
 	reader.join ();
 	snapshotter.join ();
+	if (failed.load (std::memory_order_relaxed))
+		return 1;
 
-	return failed.load (std::memory_order_relaxed) ? 1 : 0;
+	i2p::RouterPersistenceTestAccess::CheckAddressSnapshotIsolation ();
+	i2p::RouterPersistenceTestAccess::CheckAddressSnapshotConcurrency ();
+	return 0;
 }
