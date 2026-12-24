@@ -445,9 +445,9 @@ sub security_workflow_fixtures {
     write_file( $security, $security_source );
 
     my ($step) = $security_source =~
-      /^[ ]{6}- name: Resolve review revision inputs to full commit SHAs\n(.*?)(?=^[ ]{6}- name:|^[ ]{6}uses:|\z)/msx;
+      /^[ ]{6}- name: Resolve review revision inputs to full commit SHAs\n(.*?)(?=^[ ]{6}- name:|^[ ]{6}uses:|\z)/ms;
     my ($script_text) = defined($step)
-      ? ( $step =~ /^[ ]{8}run: \|\n(.*)\z/msx )
+      ? ( $step =~ /^[ ]{8}run: \|\n(.*)\z/ms )
       : ();
     ok( defined $script_text,
         'security workflow contains an extractable reference resolver' );
@@ -2153,7 +2153,7 @@ sub packaging_workflow_fixtures {
     }
 
     my $inline_write = $arch_source;
-    ok( $inline_write =~ s/^permissions:\n  contents: read$/permissions: { contents: write }/mx,
+    ok( $inline_write =~ s/^permissions:\n  contents: read$/permissions: { contents: write }/m,
         'workflow fixture adds an inline write permissions mapping' );
     write_file( $arch, $inline_write );
     ( $code, $out ) = run_checker($checker);
@@ -2229,7 +2229,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $arch_source );
 
     my $cancelling = $arch_source;
-    ok( $cancelling =~ s/^  cancel-in-progress: false$/  cancel-in-progress: true/mx,
+    ok( $cancelling =~ s/^  cancel-in-progress: false$/  cancel-in-progress: true/m,
         'workflow fixture enables cancelling concurrency' );
     write_file( $arch, $cancelling );
     ( $code, $out ) = run_checker($checker);
@@ -2239,7 +2239,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $arch_source );
 
     my $missing_timeout = $arch_source;
-    ok( $missing_timeout =~ s/^    timeout-minutes: 300\n//mx,
+    ok( $missing_timeout =~ s/^    timeout-minutes: 300\n//m,
         'workflow fixture removes a job timeout' );
     write_file( $arch, $missing_timeout );
     ( $code, $out ) = run_checker($checker);
@@ -2252,7 +2252,7 @@ sub packaging_workflow_fixtures {
         'brew-toolchain', 'action.yml' );
     my $action_shell_source = read_fixture_file($action_shell);
     my $without_shell = $action_shell_source;
-    ok( $without_shell =~ s/^      shell: bash\n//mx,
+    ok( $without_shell =~ s/^      shell: bash\n//m,
         'action fixture removes an explicit shell declaration' );
     write_file( $action_shell, $without_shell );
     ( $code, $out ) = run_checker($checker);
