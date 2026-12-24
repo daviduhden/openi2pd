@@ -2742,3 +2742,54 @@ All corrections were validated by the complete manual matrix on
 `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`; see the published
 [4.1.0 readiness register](../release/4.1.0-readiness.md) for exact runs and
 retained limitations.
+
+## TF-DEC24 on e2bb96a45 and fee503791
+
+Linux reduced `51496041346`, OpenSSL 3.x `51496045245` (Clang
+`159153022189`) and Windows MSYS2 `159156394272` on `e2bb96a45`
+executed the newly added fixtures for the first time. The failures
+were test-fixture expectations plus two narrow product corrections,
+all implemented statically before fresh validation on a successor:
+
+- `test-streaming-limitaction`: negative `DecodeHTTPRejectionResponse`
+  calls clear `decoded`; keep the valid custom response separately.
+  A later fee run (`51500617185`) exposed a second test bug: a custom
+  `HTTP/1.1 200 OK` body is valid operator custom content (matching
+  Java), so use a non-HTTP shape for the rejection assertion.
+- `test-netdb-router-admission`: `valid` and `old` shared one key pair;
+  give `old` a distinct identity. The unfiltered closest list is keyed
+  by the daily routing hash, so assert membership of all three
+  identities rather than exact target-hash order (`fee503791` run
+  `51500617185`).
+- `test-addressbook-subscription-cadence`: the retry ladder step is
+  `CONTINIOUS_SUBSCRIPTION_RETRY_TIMEOUT` (5 minutes), not 30–120 s.
+- `test-blinding-secret`: the reference helper double-swapped big-endian
+  signature types; serialize the unswapped type big-endian. The later
+  `TestI2CPAuthSecretSeparation` also requires `WipeSecrets()` to clear
+  the containers after cleansing; implement that in `I2CP.cpp`.
+- `test-i2cp-session-lifecycle`: non-strict auth permits unauthenticated
+  DestLookup and GetBandwidthLimits (assert replies); failed
+  authenticated CREATE leaves the pending principal and closes without a
+  status reply. Strict mode closes every denied frame.
+- `test-sam-stream-lifecycle`: `STREAM FORWARD` must keep a passive
+  control read armed after the OK reply so client EOF releases the
+  forward acceptor and session count (`SAM.cpp` product fix).
+- `test-tunnelpool-reuse-policy`: use a public local router address
+  (`4.2.2.1`) instead of reserved `10.0.0.1` now rejected on reparse.
+- `test-i2pcontrol-parity`: property-tree paths split dotted JSON keys;
+  add literal child accessors and direct-child fixture insertion.
+- Worker/storage spawn tests (`test-privsep-worker-identity`,
+  `test-torrent-storage-*`, `test-router-storage`,
+  `test-datastorage-*`, `test-torrents-dht-persistence`): the unconfigured
+  worker identity now rejects foreign supplementary groups. Keep the
+  production check, add `capability-skip.h` skips, and add Linux CI
+  clean-group reruns via `sudo setpriv --reuid=... --regid=...
+  --clear-groups --no-new-privs` that reject any `Skipped` result.
+- `perl-update-packaging-metadata`: fix the Arch fixture assertions to
+  match the quoted `sha256sums=('...')` assignment and keep literal
+  `.SRCINFO` spaces out of `/x` patterns.
+
+These were observed on earlier SHAs and superseded by commits
+`fee503791`, `9ac84205`, `e98c17cc`, `cec2197fc` and `82eb0f5aa`;
+final fresh manual results on the current SHA are pending in
+`PROGRESS.md`.

@@ -115,3 +115,36 @@ makepkg/pacman or workflow dispatch was performed.
 | PKG-033, static review | Common packaging needed cross-distribution docs, preserved `i2pd` identifiers, no `/etc/openi2pd` migration, AppArmor router/TUI profiles, Arch/Artix pacman recipes without mandatory systemd, dinit variant, reproducibility limits and a compatibility matrix. | Add the documentation/matrix, Arch/Artix recipes and update metadata updater; validate with `check-doc-links.pl`/`check-doc-nav.pl`, package metadata `--check`, `check-packaging.cmake`, `check-services.cmake`, `check-selinux-policy.cmake` and clean-chroot/VM package/init/service/update lanes. |
 | PKG-034, static review | Docker runtime created the account/data directory without dedicated group/private mode; static Debian `package.sh` used unconditional `date -R`; OpenBSD PLIST needed root-owned read-only `subscriptions.txt` with `_i2pd` `0700` state authority; sysusers/tmpfiles basenames should match `i2pd.conf`; static packages may omit AppArmor/SELinux policy. | Apply container group/0700/root-owned-config/umask-077/`chdir` changes, `SOURCE_DATE_EPOCH`-aware changelog date (default remains wall clock when unset), OpenBSD PLIST sample ownership, `i2pd.conf` naming alignment and a pending decision for static-package security policy; test package/container import, OpenBSD `pkg_add`/rc.d and no AppArmor/SELinux parity claim. |
 | PKG-027/PKG-028/PKG-029 reconciliation | `PKG-027` duplicate `update-rc.d` was traced to the static package's explicit call plus `dh_installinit` and removed, while the `i2pd-tools` split decision and AppArmor/port validation remain open. `PKG-028` static postinst quoting/phase fixes are present; Alpine image digest/repository snapshot pinning remains open. `PKG-029` tmpfiles mode re-application still conflicts with postinst upgrade mode preservation; the Debian package avoids the upgrade-time helper reset by installing tmpfiles directly, while boot-time `systemd-tmpfiles` still reapplies `0700`. Arch/Artix package hooks may reset administrator log-dir mode on reinstall/upgrade, so the Arch helper separates pre/post state checks instead of claiming unconditional preservation. | Keep the rows partially open/pending as appropriate; require Debian lifecycle/static-package tests, reproducible pinned static images, and an explicit decision/test for directory mode policy before closing. |
+
+## December 24 package and Homebrew run follow-up
+
+Earlier-SHA manual runs exposed packaging-specific failure causes that
+were corrected statically and then re-run:
+
+- Debian derivative containers `51496073652` passed Debian and Devuan
+  rows, but Ubuntu 24.04/26.04 failed `debian/tests/smoke` because the
+  official Ubuntu image's `/etc/dpkg/dpkg.cfg.d/excludes` suppresses
+  `/usr/share/doc` extraction while dpkg still records ownership, and
+  Ubuntu 26.10 lintian reported zstd `.deb` members as malformed.
+  `contrib/ci/debian-derivative-test.sh` removes the disposable
+  container's exclusion list before package installation, and
+  `debian/rules` passes `-Zxz` to `dh_builddeb`. Fee commit
+  `51500651879` then passed all Debian directions and Ubuntu
+  24.04/26.04/26.10 rows, including smoke and reinstall checks.
+- Homebrew Linux formula validation `51496086533` refused the untrusted
+  local tap, `51500664853` failed `Homebrew::Service` because it does
+  not delegate `opt_share`, and `51503138223` passed style, audit,
+  source install and `brew test` but `brew linkage --test` reported the
+  undeclared indirect `zlib-ng-compat` dependency. The formula trusts
+  the validation tap, passes the certificate path via
+  `opt_prefix/share/i2pd/certificates`, and declares
+  `zlib-ng-compat`. Final Homebrew validation is pending on the current
+  revision.
+- Manual Security run `51500687170` failed dependency-review with Bad
+  Request when given full 40-character SHAs; the earlier successful run
+  used short 9-character SHAs, and a short-SHA dispatch succeeded on
+  `cec2197fc` (`51503161409`). Final Security dispatch continues to use
+  short SHAs.
+- Final native, Android, OpenBSD, Windows, sanitizer and packaging
+  matrices on the current `main` revision are pending; the historical
+  runs above do not validate unpublished changes.

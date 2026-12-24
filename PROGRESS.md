@@ -10607,3 +10607,42 @@ VM/bootc, device or live peer run was executed; all implementation changes
 remain Pending CI compilation and Pending CI tests until fresh manual workflows
 pass on the published revision. The 2026-12-23/24 historical CI failures remain
 evidence for earlier SHAs only.
+
+## December 24 manual CI follow-up (static)
+
+The first manual runs on `e2bb96a45` and `fee503791` reached the new
+runtime suites and exposed test-fixture mismatches plus two product
+corrections, all now Implemented / static pending fresh CI:
+
+- SAM `STREAM FORWARD` keeps a passive control read after its OK reply so
+  client EOF/error releases the armed forward acceptor and session count
+  (`test-sam-stream-lifecycle`).
+- `I2CPBlindingInfo::WipeSecrets()` clears both secret containers after
+  cleansing, matching the copied/moved temporary-record regression.
+- Fixtures corrected for streaming custom-rejection shapes, netDb daily
+  routing-key ordering, distribution retry cadence, big-endian blinding
+  reference types, non-strict I2CP auth allowed/failed CREATE behavior,
+  property-tree literal dotted keys, public local tunnel router addresses
+  and worker-spawn supplementary-group capability skips.
+- Linux host-runner worker/storage tests now re-run under
+  `sudo setpriv --reuid="$(id -u)" --regid="$(id -g)"
+  --clear-groups --no-new-privs` in reduced, OpenSSL-branch and
+  sanitizer lanes and reject a `Skipped` result; production credential
+  checks are unchanged.
+- Packaging fixes: Ubuntu derivative containers remove the official
+  image's dpkg doc/man path-exclude list; `debian/rules` forces xz
+  `.deb` members for Ubuntu 26.10 lintian; Homebrew validation trusts
+  the local tap, uses `opt_prefix/share/i2pd/certificates` in
+  `Homebrew::Service`, and declares `zlib-ng-compat` so linkage checks
+  pass. The fee Debian-derivative run `51500651879` passed all Debian,
+  Devuan and Ubuntu 24.04/26.04/26.10 rows; the final full manual matrix
+  on the current revision remains pending.
+- The Arch metadata-update fixture assertions now match the quoted
+  `sha256sums` assignment and literal `.SRCINFO` spaces.
+
+Local static checks passed: `git diff --check`, Perl syntax for changed
+scripts/tests, `check-workflows.pl`, `check-packaging.cmake`,
+`check-build-system.cmake`, `check-control-security.cmake`,
+`check-agent-skills.cmake`, documentation link/nav checks and the agent
+knowledge worktree validator (one human-review warning). No local
+compiler, CTest, sanitizer, package or container run was performed.
