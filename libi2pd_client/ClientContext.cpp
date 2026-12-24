@@ -1789,6 +1789,9 @@ namespace client
 		if (outboundRandomKey.length () > 0) options.Insert (I2CP_PARAM_OUTBOUND_RANDOM_KEY, outboundRandomKey);
 	}
 
+	template void ClientContext::ReadI2CPOptions<std::pair<const std::string, boost::property_tree::ptree>> (
+		const std::pair<const std::string, boost::property_tree::ptree> &, bool, i2p::util::Mapping &) const;
+
 	void ClientContext::ReadI2CPOptionsFromConfig (const std::string & prefix, i2p::util::Mapping & options) const
 	{
 		std::string value;

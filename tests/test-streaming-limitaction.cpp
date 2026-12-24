@@ -239,6 +239,7 @@ void TestHTTPResponse (Fixture & fixture)
 
 	assert (!destination.GetNumStreams ());
 }
+} // namespace
 
 int main ()
 {

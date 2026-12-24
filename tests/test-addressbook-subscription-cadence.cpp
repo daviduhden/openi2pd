@@ -72,6 +72,10 @@ struct AddressBookCadenceTestAccess
 		book.m_Downloading = failed.get_future ();
 	}
 	static bool HasDownloading (const AddressBook & book) { return book.m_Downloading.valid (); }
+	static void HandleSubscriptionTimer (AddressBook & book)
+	{
+		book.HandleSubscriptionsUpdateTimer (boost::system::error_code {});
+	}
 	static std::chrono::steady_clock::time_point TimerExpiry (const AddressBook & book)
 	{
 		assert (book.m_SubscriptionsUpdateTimer);
@@ -523,7 +527,7 @@ void TestDownloadExceptionRearmsRetry (const fs::path & root)
 	assert (!before.empty ());
 	const uint64_t sequence = before.back ().sequence;
 	const auto armedAt = std::chrono::steady_clock::now ();
-	book.HandleSubscriptionsUpdateTimer (boost::system::error_code {});
+	AddressBookCadenceTestAccess::HandleSubscriptionTimer (book);
 	assert (!AddressBookCadenceTestAccess::HasDownloading (book));
 	assert (AddressBookCadenceTestAccess::Retries (book) == 1);
 	const auto delay = AddressBookCadenceTestAccess::TimerExpiry (book) - armedAt;
