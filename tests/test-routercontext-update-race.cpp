@@ -454,9 +454,18 @@ struct RouterPersistenceTestAccess
 		router.UpdateSSU2Keys ();
 	}
 
-	static void CheckAddressSnapshotIsolation ()
+	static void InitDefaultConfig ()
 	{
 		i2p::config::Init ();
+		char program[] = "test-routercontext-update-race";
+		char * argv[] = { program, nullptr };
+		i2p::config::ParseCmdline (1, argv);
+		i2p::config::Finalize ();
+	}
+
+	static void CheckAddressSnapshotIsolation ()
+	{
+		InitDefaultConfig ();
 		data::InstallRouterPersistenceWriter (
 			[] (data::RouterPersistentFile, std::span<const uint8_t>) { return true; });
 		{
@@ -706,7 +715,7 @@ struct RouterPersistenceTestAccess
 
 	static void CheckAddressSnapshotConcurrency ()
 	{
-		i2p::config::Init ();
+		InitDefaultConfig ();
 		data::InstallRouterPersistenceWriter (
 			[] (data::RouterPersistentFile, std::span<const uint8_t>) { return true; });
 		{

@@ -681,6 +681,11 @@ the direct file as a fallback.
   rolls back the child/channel/generation, and Linux daemonization rejects
   init-time storage workers. Never reintroduce duplicate worker violation
   counters or treat stale errno as a successful path operation.
+- After the receiving endpoint closes on the ninth protocol violation, the
+  peer sees EOF/peer-close, which `Channel::Receive()` must report as an
+  error rather than an empty timeout. Prove that no refusal bytes were queued
+  with `recv(..., MSG_PEEK)` (EOF) instead of `Receive(0)`; mirror the
+  existing Linux IPC helper on portable POSIX tests.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, process tests

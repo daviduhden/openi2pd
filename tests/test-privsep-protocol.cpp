@@ -14,6 +14,7 @@
  */
 
 #include <cassert>
+#include <cerrno>
 #include <cstdint>
 #include <fcntl.h>
 #include <initializer_list>
@@ -111,8 +112,13 @@ void CheckUnifiedProtocolViolationBudget ()
 		assert (!terminal.has_value ());
 		assert (!receiver.IsOpen ());
 		assert (receiver.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS + 1);
-		auto noRefusal = sender.Receive (0);
-		assert (noRefusal.has_value () && !noRefusal->has_value ());
+		// Closing the endpoint makes the peer observe EOF, not a timeout.
+		// Peek without consuming to prove no ninth refusal frame was queued.
+		char byte = 0;
+		ssize_t peeked;
+		do peeked = ::recv (sender.Fd (), &byte, 1, MSG_PEEK);
+		while (peeked < 0 && errno == EINTR);
+		assert (peeked == 0);
 		sender.Close ();
 	}
 

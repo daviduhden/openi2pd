@@ -1264,18 +1264,15 @@ namespace client
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret)
 	{
 		const bool ready = !m_IsStopped.load (std::memory_order_acquire) && m_Pool && IsReady ();
-		auto fail = [completion = std::move (completion)] () mutable
+		if (m_Service.stopped ())
 		{
+			// A stopped executor never runs the posted completion. Deliver it
+			// directly instead of leaving the caller waiting forever, without
+			// moving completion before the live post below.
 			if (completion.onNoTunnels)
 				completion.onNoTunnels ();
 			else if (completion.complete)
 				completion.complete (nullptr);
-		};
-		if (m_Service.stopped ())
-		{
-			// A stopped executor never runs the posted completion. Deliver it
-			// directly instead of leaving the caller waiting forever.
-			fail ();
 			return false;
 		}
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();

@@ -1245,6 +1245,14 @@ so asynchronous lookups complete even when registration is refused.
   IPC uses one channel-owned violation budget and treats `ECHILD` as lost
   wait authority unless pidfd confirms exit. Keep BEP 47 padding,
   metainfo/C1 validation, and SSU2/NTCP2 timeout regressions in manual CI.
+- Never move an async completion into a helper lambda before the live
+  post path; `RequestDestinationForSend` must deliver stopped-service
+  completions directly and move completion only into the posted handler.
+  A moved-from lambda silently drops send/lookup status and can strand
+  callers for the full deadline. Unit fixtures that construct
+  `RouterContext` must run `Init` + `ParseCmdline` + `Finalize` so parsed
+  config defaults (`ntcp2.enabled`, published flags) are present; `Init`
+  alone leaves option lookups false.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers,

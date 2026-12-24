@@ -457,8 +457,12 @@ int main ()
 		assert (policy.Check (BasicPost, now + 2) == I2PServerTunnelRequestDecision::eTooManyRequests);
 		// GET requests never consume the POST budget.
 		assert (policy.Check (BasicGet, now + 3) == I2PServerTunnelRequestDecision::eAllow);
-		// The next window resets the counter.
+		// The default total hold blocks through the window boundary; the
+		// next window resets the counter only after the hold expires.
 		assert (policy.Check (BasicPost, now + i2p::client::I2P_SERVER_TUNNEL_POST_WINDOW)
+			== I2PServerTunnelRequestDecision::eTooManyRequests);
+		assert (policy.Check (BasicPost,
+			now + 2 + i2p::client::I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN)
 			== I2PServerTunnelRequestDecision::eAllow);
 
 		policy.SetPostLimit (0); // disabled

@@ -80,6 +80,10 @@ public final class MixedRouterExchange {
         props.setProperty("router.hideFloodfillParticipant", "false");
         props.setProperty("router.reseedDisable", "true");
         props.setProperty("router.rejectStartupTime", "0");
+        // The native tunnel pool defaults to high-bandwidth peer selection.
+        // Advertise the Java test router as high bandwidth so the sole peer
+        // remains selectable in an isolated two-router network.
+        props.setProperty("router.forceBandwidthClass", "X");
         props.setProperty("i2np.allowLocal", "true");
         props.setProperty("i2np.ntcp.hostname", "127.0.0.1");
         props.setProperty("i2np.udp.host", "127.0.0.1");
@@ -122,6 +126,13 @@ public final class MixedRouterExchange {
         require(info.verifySignature(), "RouterInfo signature");
         require(info.getIdentity() != null && info.getIdentity().calculateHash() != null, "RouterInfo identity");
         return info;
+    }
+
+    private static boolean hasTransport(RouterInfo info, String style, int port) {
+        for (var address : info.getAddresses())
+            if (style.equals(address.getTransportStyle()) && address.getPort() == port)
+                return true;
+        return false;
     }
 
     private static boolean portOpen(int port) {
@@ -169,8 +180,9 @@ public final class MixedRouterExchange {
                 } catch (Exception malformed) {
                     // RouterInfo may be mid-rebuild; retry until the deadline.
                 }
-                if (parsed != null && parsed.getAddresses() != null
-                        && !parsed.getAddresses().isEmpty()) {
+                if (parsed != null && parsed.getNetworkId() == NETWORK_ID
+                        && parsed.getAddresses() != null && hasTransport(parsed, "NTCP2", ntcpPort)
+                        && hasTransport(parsed, "SSU2", udpPort)) {
                     Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
                     System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64());
                     System.out.flush();
@@ -211,6 +223,7 @@ public final class MixedRouterExchange {
         props.setProperty(I2PClient.PROP_FAST_RECEIVE, "true");
         props.setProperty(I2PClient.PROP_RELIABILITY, I2PClient.PROP_RELIABILITY_BEST_EFFORT);
         props.setProperty("i2cp.leaseSetType", "3");
+        props.setProperty("i2p.streaming.profile", "2");
         props.setProperty("i2cp.leaseSetEncType", "4");
         props.setProperty("inbound.length", "1");
         props.setProperty("outbound.length", "1");
