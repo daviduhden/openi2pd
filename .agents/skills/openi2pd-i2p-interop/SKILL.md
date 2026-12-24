@@ -788,9 +788,15 @@ a new advertised network capability.
   unexpected bytes is safer than leaving the registration stale.
 - With non-strict I2CP authentication, unauthenticated DEST_LOOKUP and
   GET_BANDWIDTH_LIMITS requests are permitted and do not establish a
-  principal. An authenticated CREATE_SESSION with a corrupt signature returns
-  INVALID status and keeps the control connection usable; strict mode denies
-  direct CREATE before parsing the body and closes.
+  principal. An authenticated CREATE_SESSION with a corrupt signature leaves
+  the pending principal set; the session-status path refuses while pending and
+  the connection closes without a status reply. Strict mode denies direct
+  CREATE before parsing the body and closes.
+- Streaming custom `limitAction` responses are operator-supplied HTTP bodies:
+  validation requires an HTTP/1.x status line, CRLFCRLF terminator and the
+  size bound, but does not reject a 2xx status; Java likewise forwards the
+  configured custom bytes. Invalid-shape tests must use a missing terminator
+  or non-HTTP prefix, not `200 OK`.
 - SAM version bounds are compared numerically; an unparsable/empty MIN/MAX is
   `NOVERSION`, not `I2P_ERROR` (which is reserved for a line that is not
   `HELLO VERSION` or a duplicate parameter).

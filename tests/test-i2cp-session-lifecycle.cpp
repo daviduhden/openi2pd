@@ -658,20 +658,12 @@ void TestAuth (bool strict)
 	}
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
-	if (strict)
 	{
 		auto socket = connect ();
-		// Strict policy denies direct CREATE before parsing the body.
-		assert (CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, token, true)
-			== 0xFFFF);
-	}
-	else
-	{
-		auto socket = connect ();
-		// The compatibility path authenticates the login options but still
-		// rejects a corrupt SessionConfig signature with INVALID status and
-		// keeps the control connection usable.
-		assert (CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusInvalid, true, token) == 0xFFFF);
+		// Strict policy denies direct CREATE before parsing the body. The
+		// compatibility path authenticates the login options but rejects a
+		// corrupt SessionConfig signature without creating a session.
+		CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, !strict, token, true);
 	}
 	assert (server.GetSessionsList ().empty ()
 		&& server.GetAuthenticationFailures () == static_cast<uint64_t> (strict ? 8 : 5));

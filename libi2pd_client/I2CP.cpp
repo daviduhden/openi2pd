@@ -134,8 +134,16 @@ namespace client
 
 	void I2CPBlindingInfo::WipeSecrets () noexcept
 	{
-		if (!authPrivateKey.empty ()) OPENSSL_cleanse (authPrivateKey.data (), authPrivateKey.size ());
-		if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+		if (!authPrivateKey.empty ())
+		{
+			OPENSSL_cleanse (authPrivateKey.data (), authPrivateKey.size ());
+			authPrivateKey.clear ();
+		}
+		if (!secret.empty ())
+		{
+			OPENSSL_cleanse (secret.data (), secret.size ());
+			secret.clear ();
+		}
 	}
 
 	I2CPBlindingInfo::~I2CPBlindingInfo ()

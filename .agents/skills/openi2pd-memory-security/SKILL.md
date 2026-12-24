@@ -1012,6 +1012,9 @@ so asynchronous lookups complete even when registration is refused.
   deadlines, and no blocking `available()`/`read()` on the service thread. An
   idle established control connection is not closed (Java disables the socket
   timeout after HELLO).
+- `I2CPBlindingInfo::WipeSecrets()` cleanses and clears both the auth key and
+  blinding-secret containers; copied/moved records wipe their temporaries so a
+  cleared record has empty secret fields, not merely zero-filled lengths.
 - Separate the SAM TCP payload ceiling from the UDP packet bound
   and the full inflated frame. Subtract the actual offline section,
   transient signature and encoded options before signing. Check both

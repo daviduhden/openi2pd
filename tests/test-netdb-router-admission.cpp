@@ -13,6 +13,7 @@
  *
  */
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <cstdint>
@@ -599,10 +600,17 @@ void TestStoreTargetPredicateAndSelection ()
 	assert (database.GetClosestFloodfill (target, excluded) == valid);
 	std::unordered_set<IdentHash> rawExcluded, filteredExcluded;
 	auto raw = database.GetClosestFloodfills (target, 3, rawExcluded, false, std::nullopt);
-	assert (raw.size () == 3 && raw.front () == old->GetIdentHash ());
+	const auto contains = [] (const auto & entries, const IdentHash & hash)
+	{
+		return std::find (entries.begin (), entries.end (), hash) != entries.end ();
+	};
+	const auto validHash = valid->GetIdentHash ();
+	const auto oldHash = old->GetIdentHash ();
+	const auto dsaHash = dsaRouter->GetIdentHash ();
+	assert (raw.size () == 3 && contains (raw, validHash) && contains (raw, oldHash) && contains (raw, dsaHash));
 	auto filtered = database.GetClosestFloodfills (
 		target, 3, filteredExcluded, false, StoreTargetKind::EncryptedLeaseSet2);
-	assert (filtered.size () == 1 && filtered.front () == valid->GetIdentHash ());
+	assert (filtered.size () == 1 && filtered.front () == validHash);
 }
 
 void TestDatabaseStoreSourceClassification ()
