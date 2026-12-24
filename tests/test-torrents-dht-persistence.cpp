@@ -19,6 +19,7 @@
 #include <unistd.h>
 #endif
 #include "privsep-test-executable.h"
+#include "capability-skip.h"
 
 int main (int argc, char ** argv)
 {
@@ -77,6 +78,8 @@ int main (int argc, char ** argv)
 	assert (writes == 2 && saved == validSnapshot);
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return 77;
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
 	auto root = std::filesystem::temp_directory_path () / ("openi2pd-dht-persistence-" + std::to_string (::getpid ()));

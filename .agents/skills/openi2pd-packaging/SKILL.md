@@ -508,6 +508,15 @@ of manager startup and of the existing start-limit settings.
   only the exact Fedora `policycoreutils-python-utils` dependency token as a
   package name, and `prepare-source-archive.sh` avoids a gzip pipe broken by
   early reader exit.
+- Official Ubuntu container images ship `/etc/dpkg/dpkg.cfg.d/excludes`, which
+  suppresses `/usr/share/doc` and `/usr/share/man` extraction while dpkg still
+  records the files as owned. Remove that disposable-container exclusion list
+  before installing packages so installed-payload verification sees the real
+  payload. Newer Ubuntu `dpkg-deb` defaults to zstd members, which older
+  lintian versions (Ubuntu 26.10) report as `malformed-deb-archive`; keep
+  `override_dh_builddeb` passing `-Zxz` to `dh_builddeb`. Homebrew's new
+  third-party-tap trust requirement needs `brew trust daviduhden/openi2pd`
+  before style/audit/install in manual formula validation.
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,

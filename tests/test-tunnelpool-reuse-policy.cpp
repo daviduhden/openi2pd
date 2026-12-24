@@ -45,7 +45,7 @@ struct RouterPublicationTestAccess
 		local.SetRouterIdentity (keys.GetPublic ());
 		const uint8_t key[32] { 0x11 };
 		const uint8_t iv[16] { 0x22 };
-		const auto host = boost::asio::ip::make_address ("10.0.0.1");
+		const auto host = boost::asio::ip::make_address ("4.2.2.1");
 		local.AddNTCP2Address (key, iv, host, 12345);
 		local.AddSSU2Address (key, key, host, 12345);
 		local.SetProperty ("netId", std::to_string (context.GetNetID ()));

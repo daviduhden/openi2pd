@@ -54,6 +54,21 @@ bool DocumentContains (const std::string & document, std::string_view expected)
 	return document.find (expected) != std::string::npos;
 }
 
+const boost::property_tree::ptree * FindLiteralChild (
+	const boost::property_tree::ptree & tree, std::string_view key)
+{
+	for (const auto & child : tree)
+		if (child.first == key) return &child.second;
+	return nullptr;
+}
+
+void PutLiteral (boost::property_tree::ptree & tree, std::string_view key, std::string_view value)
+{
+	boost::property_tree::ptree leaf;
+	leaf.data () = std::string (value);
+	tree.push_back (boost::property_tree::ptree::value_type (std::string (key), leaf));
+}
+
 using i2p::client::AppendRouterInfoNetDbStat;
 using i2p::client::CanRequestControlRestart;
 using i2p::client::ControlNetworkSettingEffect;
@@ -152,9 +167,14 @@ int main ()
 		const std::string document = "{" + fields.str () + "}";
 		boost::property_tree::ptree parsed;
 		Check (Parses (document, &parsed), "NetDb fields produce valid JSON");
-		Check (parsed.get<int> ("i2p.router.netdb.fastpeers") == 7, "fastpeers numeric value");
-		Check (parsed.get<int> ("i2p.router.netdb.highcapacitypeers") == 11, "highcapacitypeers numeric value");
-		Check (parsed.get<std::string> ("i2p.router.netdb.isreseeding") == "true", "isreseeding boolean value");
+		const auto * fastPeers = FindLiteralChild (parsed, "i2p.router.netdb.fastpeers");
+		const auto * highCapacityPeers = FindLiteralChild (parsed, "i2p.router.netdb.highcapacitypeers");
+		const auto * isReseeding = FindLiteralChild (parsed, "i2p.router.netdb.isreseeding");
+		Check (fastPeers && fastPeers->get_value<int> () == 7, "fastpeers numeric value");
+		Check (highCapacityPeers && highCapacityPeers->get_value<int> () == 11,
+			"highcapacitypeers numeric value");
+		Check (isReseeding && isReseeding->get_value<std::string> () == "true",
+			"isreseeding boolean value");
 		Check (DocumentContains (document, "\"i2p.router.netdb.isreseeding\":true"),
 			"isreseeding is an unquoted JSON boolean");
 		Check (DocumentContains (document, "\"i2p.router.netdb.fastpeers\":7"),
@@ -233,37 +253,37 @@ int main ()
 		current.upnp = false;
 
 		boost::property_tree::ptree invalid;
-		invalid.put ("i2p.router.net.bw.in", "512");
-		invalid.put ("i2p.router.net.bw.share", "101");
+		PutLiteral (invalid, "i2p.router.net.bw.in", "512");
+		PutLiteral (invalid, "i2p.router.net.bw.share", "101");
 		NetworkSettingPlan plan;
 		Check (StageNetworkSettingWrites (invalid, current, plan) == NetworkSettingValidation::ShareOutOfRange,
 			"Invalid later share rejects combo");
 		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Invalid combo stages no partial change");
 
 		boost::property_tree::ptree invalidPort;
-		invalidPort.put ("i2p.router.net.bw.out", "512");
-		invalidPort.put ("i2p.router.net.ntcp.port", "70000");
+		PutLiteral (invalidPort, "i2p.router.net.bw.out", "512");
+		PutLiteral (invalidPort, "i2p.router.net.ntcp.port", "70000");
 		Check (StageNetworkSettingWrites (invalidPort, current, plan) == NetworkSettingValidation::InvalidPort,
 			"Invalid later port rejects combo");
 		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Invalid port combo stages no change");
 
 		boost::property_tree::ptree restart;
-		restart.put ("i2p.router.net.bw.in", "256");
-		restart.put ("i2p.router.net.upnp", "true");
+		PutLiteral (restart, "i2p.router.net.bw.in", "256");
+		PutLiteral (restart, "i2p.router.net.upnp", "true");
 		Check (StageNetworkSettingWrites (restart, current, plan) == NetworkSettingValidation::RestartRequired,
 			"Restart-required change rejects combo");
 		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Restart refusal stages no change");
 
 		boost::property_tree::ptree unchanged;
-		unchanged.put ("i2p.router.net.ntcp.port", "1234");
-		unchanged.put ("i2p.router.net.upnp", "false");
+		PutLiteral (unchanged, "i2p.router.net.ntcp.port", "1234");
+		PutLiteral (unchanged, "i2p.router.net.upnp", "false");
 		Check (StageNetworkSettingWrites (unchanged, current, plan) == NetworkSettingValidation::Ok,
 			"Unchanged restart settings validate");
 		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Unchanged restart settings stage no writes");
 
 		boost::property_tree::ptree valid;
-		valid.put ("i2p.router.net.bw.in", "512");
-		valid.put ("i2p.router.net.bw.share", "40");
+		PutLiteral (valid, "i2p.router.net.bw.in", "512");
+		PutLiteral (valid, "i2p.router.net.bw.share", "40");
 		Check (StageNetworkSettingWrites (valid, current, plan) == NetworkSettingValidation::Ok,
 			"Valid runtime combo stages");
 		Check (plan.hasBandwidthLimit && plan.bandwidthLimit == 512, "Bandwidth staged value");
@@ -311,7 +331,8 @@ int main ()
 		const std::string queryDoc = "{" + query.str () + "}";
 		boost::property_tree::ptree parsed;
 		Check (Parses (queryDoc, &parsed), "Query response valid JSON");
-		Check (parsed.get<std::string> ("i2p.router.net.bw.share") == "100", "Query returns string value");
+		const auto * share = FindLiteralChild (parsed, "i2p.router.net.bw.share");
+		Check (share && share->get_value<std::string> () == "100", "Query returns string value");
 		Check (parsed.get<std::string> ("SettingsSaved") == "false", "Query SettingsSaved false");
 		Check (parsed.get<std::string> ("RestartNeeded") == "false", "Query RestartNeeded false");
 		Check (DocumentContains (queryDoc, "\"SettingsSaved\":false"), "SettingsSaved is JSON boolean");
@@ -325,7 +346,7 @@ int main ()
 		Check (Parses (writeDoc, &parsed), "Write response valid JSON");
 		Check (parsed.get<std::string> ("SettingsSaved") == "true", "Status true encodes as boolean");
 		Check (parsed.get<std::string> ("RestartNeeded") == "false", "Write RestartNeeded false");
-		Check (!parsed.get_child_optional ("i2p.router.net.bw.share"), "Write does not echo setting");
+		Check (!FindLiteralChild (parsed, "i2p.router.net.bw.share"), "Write does not echo setting");
 
 		NetworkSettingState runtimeOnly;
 		std::ostringstream runtimeOut;

@@ -27,6 +27,8 @@ int main (int argc, char ** argv)
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return i2p::test::SkipCapability ("storage workers refuse a root runner");
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem) return i2p::test::SkipCapability ("kernel lacks required filesystem isolation");
 	if (!support.seccompFilter) return i2p::test::SkipCapability ("kernel lacks required seccomp filtering");

@@ -64,8 +64,13 @@ The prepared manual `debian-derivatives.yml` matrix builds Ubuntu 24.04,
 26.04 and 26.10 containers from a deterministic archive, enables the
 Ubuntu `universe` component, runs package/lintian/install/remove/purge
 checks and requests autopkgtest; an optional `run_ubuntu_upgrade_lifecycle`
-dispatch exercises the bumped Debian revision upgrade on Ubuntu 24.04. No
-Ubuntu run result exists for this revision.
+dispatch exercises the bumped Debian revision upgrade on Ubuntu 24.04.
+Official Ubuntu images suppress `/usr/share/doc` and `/usr/share/man`
+extraction through `/etc/dpkg/dpkg.cfg.d/excludes`; the disposable
+validation container removes that list before installation so smoke checks
+inspect the real payload. `debian/rules` also forces xz `.deb` members
+(`dh_builddeb -- -Zxz`) because Ubuntu 26.10's lintian still rejects the
+newer dpkg-deb zstd default. No Ubuntu run result exists for this revision.
 
 ## AppArmor and systemd defaults
 

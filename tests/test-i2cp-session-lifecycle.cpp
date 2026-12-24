@@ -617,6 +617,21 @@ void TestAuth (bool strict)
 		I2CP_GET_BANDWIDTH_LIMITS_MESSAGE, I2CP_BLINDING_INFO_MESSAGE })
 	{
 		auto socket = connect ();
+		if (!strict && type == I2CP_DEST_LOOKUP_MESSAGE)
+		{
+			std::array<uint8_t, 32> hash {};
+			SendFrame (socket, type, hash.data (), hash.size ());
+			auto reply = ReadFrame (socket, I2CP_DEST_REPLY_MESSAGE);
+			assert (reply.size () == hash.size ());
+			continue;
+		}
+		if (!strict && type == I2CP_GET_BANDWIDTH_LIMITS_MESSAGE)
+		{
+			SendFrame (socket, type, nullptr, 0);
+			auto reply = ReadFrame (socket, I2CP_BANDWIDTH_LIMITS_MESSAGE);
+			assert (reply.size () == 64);
+			continue;
+		}
 		SendFrame (socket, type, nullptr, 0);
 		AssertClosed (socket);
 	}
@@ -643,13 +658,23 @@ void TestAuth (bool strict)
 	}
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	if (strict)
 	{
 		auto socket = connect ();
-		// Strict policy denies direct CREATE. The compatibility
-		// path still requires the correct SessionConfig signature.
-		CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, !strict, token, true);
+		// Strict policy denies direct CREATE before parsing the body.
+		assert (CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, token, true)
+			== 0xFFFF);
 	}
-	assert (server.GetSessionsList ().empty () && server.GetAuthenticationFailures () >= 7);
+	else
+	{
+		auto socket = connect ();
+		// The compatibility path authenticates the login options but still
+		// rejects a corrupt SessionConfig signature with INVALID status and
+		// keeps the control connection usable.
+		assert (CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusInvalid, true, token) == 0xFFFF);
+	}
+	assert (server.GetSessionsList ().empty ()
+		&& server.GetAuthenticationFailures () == static_cast<uint64_t> (strict ? 8 : 5));
 	auto socket = connect ();
 	if (strict)
 	{

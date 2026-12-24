@@ -1149,6 +1149,10 @@ namespace client
 			const boost::system::error_code & ecode, std::size_t bytes_transferred, bool close);
 		void Receive ();
 		void HandleReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
+		// Forwarders do not parse commands, but they must observe control
+		// connection EOF so the armed acceptor and session count are released.
+		void ReceiveForwardMonitor ();
+		void HandleForwardMonitor (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 
 		void I2PReceive ();
 		// Event entry points. These may be invoked from a destination/stream

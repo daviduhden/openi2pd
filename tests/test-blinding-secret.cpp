@@ -84,8 +84,8 @@ std::array<uint8_t, 32> ReferenceBlindedKey (
 	const uint8_t * publicKey = identity.GetSigningPublicKeyBuffer ();
 	const size_t publicKeyLen = identity.GetSigningPublicKeyLen ();
 	assert (publicKey && publicKeyLen == 32);
-	const uint16_t stA = htobe16 ((uint16_t)identity.GetSigningKeyType ());
-	const uint16_t stA1 = htobe16 ((uint16_t)SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+	const uint16_t stA = (uint16_t)identity.GetSigningKeyType ();
+	const uint16_t stA1 = (uint16_t)SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
 	std::vector<uint8_t> input;
 	static constexpr char label[] = "I2PGenerateAlpha";
 	input.insert (input.end (), label, label + sizeof (label) - 1);

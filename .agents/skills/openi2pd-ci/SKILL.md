@@ -314,6 +314,14 @@ POSIX-only skip has no Windows counterpart. For Android, check both
 Lint reports and count unit and emulator XML results separately.
 Record each rerun at its own SHA when a pending dispatch is superseded.
 
+Hosted Linux runners carry supplementary groups, so real worker-spawn
+tests are capability-skipped in the ordinary CTest pass. Re-run the eight
+worker/storage cases after `sudo setpriv --reuid="$(id -u)"
+--regid="$(id -g)" --clear-groups --no-new-privs`, preserving the runner
+identity and binary ownership; reject a `Skipped` result and preserve the
+separate JUnit/log artifact. Do not weaken the production credential
+precondition or treat a skipped worker case as handshake evidence.
+
 The manual validation workflow runs check-control-security.cmake in
 skills-static as well as native CTest. Inspect its first failing include.
 A stale source check can mask later contracts even when native tests

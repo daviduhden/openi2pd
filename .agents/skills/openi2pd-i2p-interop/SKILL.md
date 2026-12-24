@@ -782,7 +782,15 @@ a new advertised network capability.
   calls `setSoTimeout(0)` after HELLO. Only HELLO (60 s) and a partially
   received command line are bounded. `STREAM ACCEPT` and `STREAM FORWARD` are
   mutually exclusive per port (`ALREADY_ACCEPTING`); a queued ACCEPT must be
-  re-armed after the armed one is torn down.
+  re-armed after the armed one is torn down. A forwarder does not parse
+  commands after its OK reply, but it must keep a passive control read armed
+  to observe peer EOF/error and release the forward acceptor; discarding
+  unexpected bytes is safer than leaving the registration stale.
+- With non-strict I2CP authentication, unauthenticated DEST_LOOKUP and
+  GET_BANDWIDTH_LIMITS requests are permitted and do not establish a
+  principal. An authenticated CREATE_SESSION with a corrupt signature returns
+  INVALID status and keeps the control connection usable; strict mode denies
+  direct CREATE before parsing the body and closes.
 - SAM version bounds are compared numerically; an unparsable/empty MIN/MAX is
   `NOVERSION`, not `I2P_ERROR` (which is reserved for a line that is not
   `HELLO VERSION` or a duplicate parameter).

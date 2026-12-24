@@ -65,6 +65,7 @@ bool ReadBack (const std::filesystem::path & path, std::vector<uint8_t> & bytes)
 }
 
 #include "privsep-test-executable.h"
+#include "capability-skip.h"
 
 int main (int argc, char ** argv)
 {
@@ -73,6 +74,8 @@ int main (int argc, char ** argv)
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return 77;
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
 	const auto root

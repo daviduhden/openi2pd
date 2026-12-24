@@ -25,6 +25,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "privsep-test-executable.h"
+#include "capability-skip.h"
 #ifdef __OpenBSD__
 #include <cstdlib>
 #include "private-input-worker-fixture.h"
@@ -133,6 +134,8 @@ int main (int argc, char ** argv)
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
 #if defined(__OpenBSD__)
 	if (::geteuid () == 0) return 77;
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	ExerciseVerifier ();
 	char folder[] = "/tmp/openi2pd-private-XXXXXX";
 	assert (::mkdtemp (folder));
@@ -145,6 +148,8 @@ int main (int argc, char ** argv)
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return 77;
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
 	ExerciseVerifier ();

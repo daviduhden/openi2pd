@@ -655,6 +655,11 @@ the direct file as a fallback.
   thread-local state. SELinux `/proc/self/attr/current` open errors fail
   closed whenever the policy filesystem is present; confined spawn never
   falls back to the parent domain.
+- The unconfigured worker identity also rejects foreign supplementary
+  groups. Tests that spawn real workers must use `tests/capability-skip.h`
+  to return the CTest skip code on such a runner, while Linux CI re-runs those
+  cases under the same runner uid with `setpriv --clear-groups`; never drop
+  the credential check to make a host-runner test pass.
 - SELinux capability rules are core-only least privilege: `openi2pd_t` gets
   `setuid`/`setgid`/`setpcap` for root-core credential drop and
   `net_bind_service` only inside `openi2pd_bind_unreserved_ports`. Broad

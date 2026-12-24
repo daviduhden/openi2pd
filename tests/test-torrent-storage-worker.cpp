@@ -48,6 +48,8 @@ int main (int argc, char ** argv)
 	assert (!SafeStoragePath (std::string ("a\0b", 3)));
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return i2p::test::SkipCapability ("storage workers refuse a root runner");
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	auto root = std::filesystem::temp_directory_path () / ("openi2pd-storage-worker-" + std::to_string (::getpid ()));
 	std::filesystem::create_directory (root);
 	struct Cleanup

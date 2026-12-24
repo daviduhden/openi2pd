@@ -429,6 +429,8 @@ int main (int argc, char ** argv)
 	if (argc == 4 && std::string_view (argv[1]) == "--privsep-worker")
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
 	if (::geteuid () == 0) return i2p::test::SkipCapability ("worker identity requires a non-root runner");
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 
 	// The spawn helpers only use a frozen, validated absolute path.
 	const std::string self = SelfExecutable (argc > 0 ? argv[0] : nullptr);

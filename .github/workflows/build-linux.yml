@@ -157,6 +157,43 @@ jobs:
           cmake --build build-no-torrents --parallel 2 -- -k 0 2>&1 | tee no-torrents-build.log
           ctest --test-dir build-no-torrents -j 2 --output-on-failure \
             --no-tests=error --output-junit "$PWD/no-torrents-ctest.xml"
+      - name: Run unprivileged worker and storage cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cases=(test-privsep-worker-identity test-privsep-credentials
+            test-torrent-storage-worker test-torrent-storage-lifecycle
+            test-router-storage test-datastorage-worker test-datastorage-client
+            test-torrents-dht-persistence)
+          present=()
+          for name in "${cases[@]}"; do
+            if ctest --test-dir build-no-torrents -N -R "^${name}$" \
+              --no-tests=error >/dev/null 2>&1; then
+              present+=("$name")
+            fi
+          done
+          ((${#present[@]} > 0))
+          pattern=$(IFS='|'; printf '%s' "${present[*]}")
+          ctest_bin=$(command -v ctest)
+          # Keep the runner identity and binary ownership, but remove
+          # supplementary groups so the production worker credential
+          # precondition is satisfied for the real spawn tests.
+          drop=(sudo setpriv --reuid="$(id -u)" --regid="$(id -g)" \
+            --clear-groups --no-new-privs)
+          log="$PWD/no-torrents-unprivileged.log"
+          report="$PWD/no-torrents-unprivileged.xml"
+          "${drop[@]}" env PATH="$PATH" HOME="$HOME" \
+            TMPDIR="${TMPDIR:-/tmp}" \
+            OPENSSL_ROOT_DIR="${OPENSSL_ROOT_DIR:-}" \
+            LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
+            OPENSSL_MODULES="${OPENSSL_MODULES:-}" \
+            "$ctest_bin" --test-dir build-no-torrents -j 1 --output-on-failure \
+            -R "^($pattern)$" --no-tests=error --output-junit "$report" \
+            2>&1 | tee "$log"
+          if grep -Fq 'Skipped' "$log"; then
+            echo "unprivileged worker/storage cases skipped; clean-group execution failed" >&2
+            exit 1
+          fi
       - name: Upload reduced-build evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -166,6 +203,8 @@ jobs:
             no-torrents-configure.log
             no-torrents-build.log
             no-torrents-ctest.xml
+            no-torrents-unprivileged.log
+            no-torrents-unprivileged.xml
             build-no-torrents/Testing
           if-no-files-found: warn
           retention-days: 7

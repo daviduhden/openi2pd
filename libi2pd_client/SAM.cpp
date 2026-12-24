@@ -680,6 +680,13 @@ namespace client
 			Receive ();
 			return;
 		}
+		if (m_SocketType == SAMSocketType::eSAMSocketTypeForward)
+		{
+			// A forwarder stays idle for commands, but closing its control
+			// connection must release the armed acceptor and session count.
+			ReceiveForwardMonitor ();
+			return;
+		}
 		ProcessBufferedCommands ();
 	}
 
@@ -2593,6 +2600,36 @@ namespace client
 				std::bind (
 					&SAMSocket::HandleMessage, shared_from_this (), std::placeholders::_1, std::placeholders::_2));
 		}
+	}
+
+	void SAMSocket::ReceiveForwardMonitor ()
+	{
+		if (m_SocketType != SAMSocketType::eSAMSocketTypeForward || m_Owner.m_Stopping.load ()) return;
+		if (m_IsReading) return;
+		m_IsReading = true;
+		m_Wire.ReadSome (m_Socket, boost::asio::buffer (m_Buffer, 1),
+			std::bind (&SAMSocket::HandleForwardMonitor, shared_from_this (), std::placeholders::_1,
+				std::placeholders::_2));
+	}
+
+	void SAMSocket::HandleForwardMonitor (const boost::system::error_code & ecode, std::size_t bytes_transferred)
+	{
+		m_IsReading = false;
+		if (m_SocketType != SAMSocketType::eSAMSocketTypeForward || m_Owner.m_Stopping.load ()) return;
+		if (ecode)
+		{
+			if (ecode != boost::asio::error::operation_aborted)
+				Terminate ("SAM: forward control connection closed");
+			return;
+		}
+		if (!bytes_transferred)
+		{
+			Terminate ("SAM: connection closed");
+			return;
+		}
+		// Forwarder control sockets carry no commands. Discard unexpected
+		// bytes and keep waiting for EOF so peer closure still cleans up.
+		ReceiveForwardMonitor ();
 	}
 
 	void SAMSocket::HandleReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred)

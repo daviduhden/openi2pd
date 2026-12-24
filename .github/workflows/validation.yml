@@ -291,6 +291,47 @@ jobs:
           fi
           ctest --test-dir build-sanitizers -j 1 --output-on-failure \
             --no-tests=error --output-junit "$PWD/ctest-sanitizers-${SANITIZER_NAME}.xml"
+      - name: Run unprivileged worker and storage cases
+        env:
+          ASAN_OPTIONS: ${{ matrix.asan_options }}
+          UBSAN_OPTIONS: ${{ matrix.ubsan_options }}
+          TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
+          SANITIZER_NAME: ${{ matrix.name }}
+        run: |
+          set -euo pipefail
+          cases=(test-privsep-worker-identity test-privsep-credentials
+            test-torrent-storage-worker test-torrent-storage-lifecycle
+            test-router-storage test-datastorage-worker test-datastorage-client
+            test-torrents-dht-persistence)
+          present=()
+          for name in "${cases[@]}"; do
+            if ctest --test-dir build-sanitizers -N -R "^${name}$" \
+              --no-tests=error >/dev/null 2>&1; then
+              present+=("$name")
+            fi
+          done
+          ((${#present[@]} > 0))
+          pattern=$(IFS='|'; printf '%s' "${present[*]}")
+          ctest_bin=$(command -v ctest)
+          drop=(sudo setpriv --reuid="$(id -u)" --regid="$(id -g)" \
+            --clear-groups --no-new-privs)
+          log="$PWD/ctest-sanitizers-${SANITIZER_NAME}-unprivileged.log"
+          report="$PWD/ctest-sanitizers-${SANITIZER_NAME}-unprivileged.xml"
+          "${drop[@]}" env PATH="$PATH" HOME="$HOME" \
+            TMPDIR="${TMPDIR:-/tmp}" \
+            LD_LIBRARY_PATH="${LD_LIBRARY_PATH:-}" \
+            OPENSSL_MODULES="${OPENSSL_MODULES:-}" \
+            ASAN_OPTIONS="${ASAN_OPTIONS:-}" \
+            UBSAN_OPTIONS="${UBSAN_OPTIONS:-}" \
+            TSAN_OPTIONS="${TSAN_OPTIONS:-}" \
+            ASAN_SYMBOLIZER_PATH="${ASAN_SYMBOLIZER_PATH:-}" \
+            "$ctest_bin" --test-dir build-sanitizers -j 1 --output-on-failure \
+            -R "^($pattern)$" --no-tests=error --output-junit "$report" \
+            2>&1 | tee "$log"
+          if grep -Fq 'Skipped' "$log"; then
+            echo "unprivileged worker/storage cases skipped; clean-group execution failed" >&2
+            exit 1
+          fi
       - name: Record sanitizer reproduction identities
         if: always()
         run: |
@@ -355,6 +396,8 @@ jobs:
             build-sanitizers/tests/test-privsep-protocol
             sanitizer-evidence
             ctest-sanitizers-*.xml
+            ctest-sanitizers-*-unprivileged.log
+            ctest-sanitizers-*-unprivileged.xml
           if-no-files-found: warn
           retention-days: 7
 

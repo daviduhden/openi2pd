@@ -176,6 +176,7 @@ void TestHTTPResponse (Fixture & fixture)
 		assert (DecodeHTTPRejectionResponse (
 			"HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n", decoded, error));
 		assert (decoded == "HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+		const auto expectedDecoded = decoded;
 		assert (!DecodeHTTPRejectionResponse ("", decoded, error));
 		assert (!DecodeHTTPRejectionResponse ("NOT HTTP\\r\\n\\r\\n", decoded, error));
 		assert (!DecodeHTTPRejectionResponse ("HTTP/1.1 200 OK\\r\\n", decoded, error));
@@ -187,10 +188,10 @@ void TestHTTPResponse (Fixture & fixture)
 			decoded, error));
 		HTTPRejectionConfig config;
 		config.kind = HTTPRejectionConfig::Kind::eCustom;
-		config.custom = decoded;
+		config.custom = expectedDecoded;
 		auto customDestination = std::make_shared<StreamingDestination> (fixture.owner, 7002);
 		auto custom = customDestination->BuildHTTPRejectionForTesting (second, 80, allow, config);
-		assert (custom && ResponseText (custom) == decoded);
+		assert (custom && ResponseText (custom) == expectedDecoded);
 		config.custom = "HTTP/1.1 200 OK\r\n\r\n";
 		auto rejected = customDestination->BuildHTTPRejectionForTesting (second, 80, allow, config);
 		assert (!rejected);

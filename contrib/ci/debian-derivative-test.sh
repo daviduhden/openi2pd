@@ -30,6 +30,13 @@ if [ "$(id -u)" -ne 0 ]; then
   fail "must run as root inside the disposable derivative container"
 fi
 
+# Official Ubuntu container images install a dpkg path-exclude list that
+# suppresses /usr/share/doc and /usr/share/man while dpkg still records
+# those paths as owned by the package. This disposable validation container
+# must verify the real payload, so remove the exclusion list before any
+# package is installed.
+rm -f /etc/dpkg/dpkg.cfg.d/excludes
+
 mode="${MODE:-full}"
 case "$mode" in
   full | upgrade-lifecycle | repro-build) ;;

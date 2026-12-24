@@ -79,6 +79,8 @@ read_file("${PROJECT_ROOT}/debian/i2pd.lintian-overrides" debian_i2pd_lintian)
 read_file("${PROJECT_ROOT}/debian/i2pd-tui.lintian-overrides" debian_tui_lintian)
 read_file("${PROJECT_ROOT}/.github/workflows/packaging.yml" packaging_workflow)
 read_file("${PROJECT_ROOT}/debian/rules" debian_rules)
+read_file("${PROJECT_ROOT}/contrib/ci/debian-derivative-test.sh"
+  debian_derivative_script)
 read_file("${PROJECT_ROOT}/debian/copyright" debian_copyright)
 read_file("${PROJECT_ROOT}/debian/i2pd.preinst" debian_preinst)
 read_file("${PROJECT_ROOT}/debian/postinst" debian_postinst)
@@ -548,6 +550,11 @@ assert_contains("${packaging_workflow}"
   "packaging workflow must allow only the exact TUI AppArmor path in /etc")
 assert_contains("${debian_tests_smoke}" "grep -vxE '/etc|/etc/apparmor\\.d|/etc/apparmor\\.d/usr\\.bin\\.i2pd-tui'"
   "Debian smoke test must ignore /etc directories and allow only the TUI profile")
+assert_contains("${debian_rules}" "dh_builddeb -- -Zxz"
+  "debian/rules must build xz .deb members for older lintian versions")
+assert_contains("${debian_derivative_script}"
+  "rm -f /etc/dpkg/dpkg.cfg.d/excludes"
+  "derivative container validation must disable Ubuntu dpkg doc/man exclusions")
 
 assert_contains("${debian_tests_control}" "systemd"
   "autopkgtest must install the unit validator")

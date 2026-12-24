@@ -27,6 +27,8 @@ int main (int argc, char ** argv)
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
 #if defined(__OpenBSD__)
 	if (::geteuid () == 0) return i2p::test::SkipCapability ("storage workers refuse a root runner");
+	if (!i2p::test::CurrentIdentityAllowsWorkerSpawn ())
+		return i2p::test::SkipCapability ("worker spawn requires no foreign supplementary groups");
 	char temporary[] = "/tmp/openi2pd-storage-openbsd-XXXXXX";
 	const char * directory = ::mkdtemp (temporary);
 	assert (directory);

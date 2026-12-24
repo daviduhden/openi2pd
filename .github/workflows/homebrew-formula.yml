@@ -77,6 +77,12 @@ jobs:
           git -C "$tap_dir" remote add origin \
             https://github.com/daviduhden/homebrew-openi2pd
           echo "HOMEBREW_TAP_DIR=$tap_dir" >> "$GITHUB_ENV"
+          # Homebrew requires explicit trust before loading a formula from
+          # a third-party tap. Mark only this validation tap trusted; the
+          # formula still comes from the checked-out tree above.
+          if brew help trust >/dev/null 2>&1; then
+            brew trust daviduhden/openi2pd
+          fi
       - name: Validate packaging metadata
         shell: bash
         run: |

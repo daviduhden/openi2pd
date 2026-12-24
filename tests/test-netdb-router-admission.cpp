@@ -565,12 +565,13 @@ void TestStoreTargetPredicateAndSelection ()
 		return router;
 	};
 	auto ed = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto edOld = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	auto dsa = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_DSA_SHA1, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	auto elg = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL);
 	auto p256 = PrivateKeys::CreateRandomKeys (
 		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_P256_SHA256_AES256CBC);
 	auto valid = make (ed, "2.14.0");
-	auto old = make (ed, "0.9.61");
+	auto old = make (edOld, "0.9.61");
 	auto dsaRouter = make (dsa, "2.14.0");
 	auto elgRouter = make (elg, "2.14.0");
 	auto p256Router = make (p256, "2.14.0");

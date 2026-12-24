@@ -330,9 +330,12 @@ deterministic archive, run lintian/install/reinstall/remove/purge checks,
 parse both AppArmor profiles without loading them, and (optionally) build a
 bumped revision for Debian or Ubuntu upgrade lifecycle or run host
 `piuparts`. The workflow also enables the Ubuntu `universe` component before
-builds, installs `systemd` for unit verification where available without
-starting services, and runs the smoke test after reinstall/upgrade. It never
-starts the router service or publishes packages, and no run result is
+builds, removes the official Ubuntu image's dpkg documentation/man
+path-exclude list in the disposable container, installs `systemd` for unit
+verification where available without starting services, and runs the smoke
+test after reinstall/upgrade. `debian/rules` keeps xz `.deb` members so
+Ubuntu 26.10 lintian does not reject the newer dpkg-deb zstd default. It
+never starts the router service or publishes packages, and no run result is
 available for the current revision.
 
 All of these checks are **Pending CI compilation** and **Pending CI tests**

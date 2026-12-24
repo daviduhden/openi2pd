@@ -531,7 +531,8 @@ void TestDownloadExceptionRearmsRetry (const fs::path & root)
 	assert (!AddressBookCadenceTestAccess::HasDownloading (book));
 	assert (AddressBookCadenceTestAccess::Retries (book) == 1);
 	const auto delay = AddressBookCadenceTestAccess::TimerExpiry (book) - armedAt;
-	assert (delay > std::chrono::seconds (30) && delay < std::chrono::seconds (120));
+	const auto expectedRetry = std::chrono::seconds (CONTINIOUS_SUBSCRIPTION_RETRY_TIMEOUT * 60);
+	assert (delay >= expectedRetry && delay < expectedRetry + std::chrono::seconds (5));
 	bool logged = false;
 	for (const auto & record : logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
 	{

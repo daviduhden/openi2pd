@@ -143,6 +143,12 @@ override_dh_installtmpfiles:
 override_dh_dwz:
 	dh_dwz --no-dwz-multifile
 
+# Use xz members explicitly. Newer dpkg-deb defaults to zstd, which some
+# distribution lintian versions (notably Ubuntu 26.10) still classify as
+# malformed .deb archives even though the format itself is valid.
+override_dh_builddeb:
+	dh_builddeb -- -Zxz
+
 # Any file installed by CMake but claimed by no manifest is a packaging
 # error (an unshipped binary, stray doc tree or new unit), so fail the
 # build rather than silently dropping it.
