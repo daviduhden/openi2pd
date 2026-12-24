@@ -11,9 +11,19 @@ checkers, status vocabulary and preserved system identifiers.
 # Packaging overview
 
 This section documents the maintained distribution packaging recipes for
-openi2pd. The packaging is **Implemented / static** and awaits manual CI
-compilation, package builds, installation, service and VM validation. The
-published stable release remains **4.1.0**; its validated artifacts and
+openi2pd. The packaging is **Implemented / static**; manual run
+`51612639313` on `79cf34a95` passed the Arch/Artix package and pacman
+lifecycle rows, `51612645099` passed Fedora 44/45/Rawhide RPM `%check`/
+rpmlint/Mock and SELinux policy compile, `51612707008` passed
+Debian/Devuan/Ubuntu derivative container build/install/remove/purge and
+Debian upgrade lifecycle checks, `51614061005` passed Homebrew x86_64 and
+arm64 source validation, and `51612724948` passed AppArmor parsing and
+Debian two-build package-byte reproducibility. Local VM/runtime service
+start, AppArmor/SELinux enforcing, opt-in Cloud/Atomic VM, clean-chroot,
+Ubuntu upgrade/piuparts and package publication remain **Pending CI** or
+**Blocked** as recorded per page and in the
+[compatibility matrix](COMPATIBILITY.md). The published stable release
+remains **4.1.0**; its validated artifacts and
 [4.1.0 readiness register](../release/4.1.0-readiness.md) are historical
 release evidence. The packaging additions in this tree do not create a new
 router release, tag or repository channel.
@@ -71,19 +81,19 @@ installing.
 
 | Distribution or artifact | Source paths | Documentation | Prepared validation |
 |---|---|---|---|
-| Debian (common `debian/`) | `debian/` | [Debian packages](DEBIAN.md) | `packaging.yml` Debian job: `dpkg-buildpackage`, lintian, autopkgtest, manifest/conffile/remove-purge checks |
-| Devuan | `debian/` with SysVinit service | [Devuan packages](DEVUAN.md) | Pending Devuan VM/service validation; no Devuan repository |
-| Ubuntu | `debian/` | [Ubuntu packages](UBUNTU.md) | Same common Debian package; `.ddeb` debug-symbol collection in `packaging.yml`; no PPA |
-| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `contrib/apparmor/docker-i2pd` | [AppArmor profiles](APPARMOR.md) | `apparmor_parser -Q -T` and smoke checks in `packaging.yml`; `apparmor-validation.sh` anchored/static contracts in `apparmor-reproducibility.yml`; enforcing-kernel test pending |
-| Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | [Arch Linux packages](ARCH.md) | `makepkg`, namcap and clean-chroot/VM tests pending; no AUR or official repo publication |
-| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-git/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | [Artix Linux packages](ARTIX.md) | Pending Artix package/init validation; no repository publication |
-| Pacman packaging contract | PKGBUILD and `.SRCINFO` files under `contrib/arch/` and `contrib/artix/` | [Pacman package contract](PACMAN.md) | `update-packaging-metadata.pl --check` and package checks; no publication |
-| Fedora 44/45/Rawhide | `contrib/rpm/i2pd.spec`, `contrib/rpm/i2pd-git.spec`, `contrib/rpm/source.sha256`, `contrib/ci/fedora-*.sh` | [Fedora RPM packages](FEDORA.md) | `rpm-distribution.yml`: Fedora containers, Mock, SELinux compile, Cloud VM; historical runs failed and await fresh CI; stable v4.1.0 archive lacks new SELinux files and fails clearly, while pre-release CI uses a deterministic checkout archive |
+| Debian (common `debian/`) | `debian/` | [Debian packages](DEBIAN.md) | `packaging.yml` Debian job and `debian-derivatives.yml` passed build/install/reinstall/smoke/remove-purge/autopkgtest and Debian upgrade lifecycle on `79cf34a95`; service start/enforcing pending |
+| Devuan | `debian/` with SysVinit service | [Devuan packages](DEVUAN.md) | Devuan stable/testing/unstable container build/install/autopkgtest/remove-purge passed; booted SysV service start pending; no Devuan repository |
+| Ubuntu | `debian/` | [Ubuntu packages](UBUNTU.md) | Ubuntu 24.04/26.04/26.10 containers, universe and `.ddeb` checks passed; opt-in upgrade lifecycle pending; no PPA |
+| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `contrib/apparmor/docker-i2pd` | [AppArmor profiles](APPARMOR.md) | `apparmor_parser -Q -T` and static contracts passed; enforcing-kernel test pending |
+| Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | [Arch Linux packages](ARCH.md) | `makepkg`, namcap, `.SRCINFO`, pacman install/reinstall/upgrade/remove and static init assets passed; clean-chroot/VM service start pending; no AUR/repo publication |
+| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-git/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | [Artix Linux packages](ARTIX.md) | Package/pacman/init-asset checks passed for all stable/git OpenRC/runit/s6/dinit rows; booted service start pending; no repository publication |
+| Pacman packaging contract | PKGBUILD and `.SRCINFO` files under `contrib/arch/` and `contrib/artix/` | [Pacman package contract](PACMAN.md) | `update-packaging-metadata.pl --check` and package lifecycle checks passed; no publication |
+| Fedora 44/45/Rawhide | `contrib/rpm/i2pd.spec`, `contrib/rpm/i2pd-git.spec`, `contrib/rpm/i2pd.rpmlintrc`, `contrib/rpm/source.sha256`, `contrib/ci/fedora-*.sh` | [Fedora RPM packages](FEDORA.md) | Fedora 44/45/Rawhide RPM builds, 211-test `%check`, rpmlint, Mock and SELinux policy compile passed; opt-in Cloud/Atomic VM install/service/enforcing pending; stable v4.1.0 archive lacks new SELinux files and fails clearly, while pre-release CI uses a deterministic checkout archive |
 | Fedora Atomic and bootc | Same RPM set, `contrib/ci/fedora-atomic-vm-test.sh` | [Fedora Atomic and bootc](FEDORA-ATOMIC.md) | Bootc/rpm-ostree VM validation pending; bootc lane requires KVM unless the opt-in `atomic_tcg` input is selected, with pinned bootc digests |
 | SELinux policy | `contrib/selinux/openi2pd.te`, `.if`, `.fc`, `README.md` | [SELinux policy](SELINUX.md) | Compile job and static contract; enforcing VM validation pending |
-| Homebrew on Linux | `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`; external tap | [Homebrew on Linux](HOMEBREW.md) | `homebrew-formula.yml`: `--tap-formula` metadata check, canonical i2pd paths, style, audit, source install, test, linkage; bottle artifacts never published |
-| Init-system definitions | `contrib/{systemd,openrc,runit,s6,s6-rc,dinit,sysvinit,shepherd,upstart}/`, `contrib/i2pd.service` | [Init systems](INIT-SYSTEMS.md) and [Service management](../service-management.md) | Service contracts, `service-install-matrix` staging; no manager start in that job |
-| Static musl packages and container | `contrib/static/build-musl.sh`, `contrib/static/package.sh`, `contrib/static/debian/`, `contrib/static/i2pd.spec`, `contrib/docker/` | [Reproducibility](REPRODUCIBILITY.md), [Install guide](../user-guide/install.md) | `packaging.yml` static-musl and container jobs; package execution/VM pending |
+| Homebrew on Linux | `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`; external tap | [Homebrew on Linux](HOMEBREW.md) | Style, strict audit, source install, formula test, linkage, services info and path layout passed on x86_64 and arm64; bottles never published; service execution pending |
+| Init-system definitions | `contrib/{systemd,openrc,runit,s6,s6-rc,dinit,sysvinit,shepherd,upstart}/`, `contrib/i2pd.service` | [Init systems](INIT-SYSTEMS.md) and [Service management](../service-management.md) | Service contracts and `service-install-matrix` staging passed; no manager start in that job |
+| Static musl packages and container | `contrib/static/build-musl.sh`, `contrib/static/package.sh`, `contrib/static/debian/`, `contrib/static/i2pd.spec`, `contrib/docker/` | [Reproducibility](REPRODUCIBILITY.md), [Install guide](../user-guide/install.md) | `packaging.yml` static-musl and container build jobs passed; package execution/runtime and two-build reproducibility pending |
 | OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | [OpenBSD validation](../security/openbsd-validation.md), [Install guide](../user-guide/install.md) | Port template and service contracts static; `pkg_create`/`pkg_add` pending |
 | Compatibility overview | All of the above | [Compatibility matrix](COMPATIBILITY.md) | Per-platform status vocabulary and evidence gaps |
 

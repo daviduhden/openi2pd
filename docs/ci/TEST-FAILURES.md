@@ -2860,4 +2860,11 @@ Arch systemd rows failed `test-i2ptunnel-stop`, `test-i2p-service-readiness`
 and `test-torrents-security`: Boost.Asio 1.92 did not run a handler posted
 by an earlier handler in a single `poll()`, leaving `AsyncClose`'s
 `Close`→`Terminate` chain incomplete. Fixtures now drain ready handlers in a
-bounded loop with `tests/io-context-drain.h`; a fresh run is pending.
+bounded loop with `tests/io-context-drain.h`; the final run on
+`79cf34a95` then passed all ten Arch/Artix rows (`51612639313`), Fedora
+44/45/Rawhide RPM/Mock/SELinux compile (`51612645099`), and the rest of the
+default matrix. An isolated arm64 Homebrew failure (`51612713299`) exited
+132 during `i2pd --version` with no functional test reached; the clean
+rerun `51614061005` passed both x86_64 and arm64. Optional VM/UI/signing/
+piuparts/clean-chroot/Perl lanes and service/enforcing checks remain
+unexecuted.

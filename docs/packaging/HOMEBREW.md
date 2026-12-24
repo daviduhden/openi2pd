@@ -16,13 +16,15 @@ The Homebrew tap for openi2pd is
 the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
 The tap formula, bottle workflow and packaging documentation are
-**Implemented / static**, **Pending CI compilation** and **Pending CI
-tests**. No prebuilt bottles are published or validated yet; no successful
-Homebrew formula or bottle run has been performed for these changes.
-Historical manual run `51415543679` reported seven formula style offenses;
-those corrections were applied statically and await a fresh manual run.
-The source build remains the supported path until a manual bottle lane
-passes. See the [packaging overview](README.md),
+**Implemented / static**; the source-build validation lanes passed on both
+Linux x86_64 and arm64 in manual run `51614061005` on `79cf34a95` (style,
+strict online audit, source install, `brew test`, linkage, `brew services
+info` and layout checks). No prebuilt bottles are published; bottle builds
+remain optional evidence. An earlier arm64 run (`51612713299`) failed with
+a transient `i2pd --version` SIGILL during verification and passed on the
+clean rerun; the failure was before any service or functional test. The
+source build remains the supported path. See the
+[packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and
 [init systems](INIT-SYSTEMS.md).
@@ -294,10 +296,10 @@ you no longer need the router identity. Do not delete the router keys or
 
 ## Validation status
 
-The tap formula, source-build dependency list, prefix paths, service notes
-and Linux bottle workflow are implemented statically. No `brew tap`,
-`brew install`, `brew services`, bottle build, Linux x86_64/arm64 run or
-macOS test has been performed for this change. No bottles are published.
-Manual CI workflows are prepared; until they pass, treat Homebrew support as
-pending validation. The published 4.1.0 release artifacts and validation
-remain recorded in the [4.1.0 readiness register](../release/4.1.0-readiness.md).
+Run `51614061005` on `79cf34a95` validated the tap formula metadata,
+`brew style`, strict online audit, source build/install and formula test on
+Linux x86_64 and arm64. The workflow does not install/publish bottles and
+does not start the service; `brew services` runtime behavior, enforcing
+policy and upgrade rollback remain unvalidated. macOS remains unsupported.
+The published 4.1.0 release artifacts and validation remain recorded in the
+[4.1.0 readiness register](../release/4.1.0-readiness.md).

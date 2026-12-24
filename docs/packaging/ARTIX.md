@@ -181,21 +181,21 @@ so the two LTO compiles finish under contention, and package installation
 retries transient mirror/download failures with bounded backoff. The git
 recipe render substitutes the archived top directory
 and a static product `pkgver()` without changing its checked-in VCS pin. It
-never starts an init system or service and never publishes packages; no
-result exists for this revision. The
-`perl-packaging-inventory` and `update-packaging-metadata.pl --check`
-contracts validate Artix metadata, versioned `depends`/`provides` and
-`.SRCINFO` pairing, and the packaging service-contract job shell-checks
-every `PKGBUILD`.
+never starts an init system or service and never publishes packages.
+Manual run `51612639313` on `79cf34a95` passed all Artix OpenRC, runit, s6
+and dinit stable/git rows: `makepkg`, namcap, `.SRCINFO` comparison,
+install/reinstall, dotted-pkgrel upgrade, remove/purge, account/directory
+checks and static init assets. The `perl-packaging-inventory` and
+`update-packaging-metadata.pl --check` contracts validate Artix metadata,
+versioned `depends`/`provides` and `.SRCINFO` pairing, and the packaging
+service-contract job shell-checks every `PKGBUILD`.
 
-No Artix package build, clean-chroot test, pacman lifecycle test,
-OpenRC/runit/s6/dinit service start, account/directory test or package
-update test has passed for this revision. The `esysusers`/`etmpfiles`
-dependency names are verified in the official Artix repository metadata; if
-a future image lacks them the container helper records
-`esysusers_etmpfiles=unavailable-on-this-distribution` rather than
-inventing an alternative package. No Artix repository or AUR submission
-exists. Rollback/update behavior across init packages and the `openi2pd`
-versus `i2pd` package-name conflicts remain **Pending CI** in the
-[compatibility matrix](COMPATIBILITY.md). The static recipes are not
-evidence of Artix support.
+Actual `rc-service`, `sv`, s6/s6-rc and dinit service start/stop/restart,
+booted-host account/directory management and rollback behavior across init
+packages remain **Pending CI** in the [compatibility matrix](COMPATIBILITY.md).
+The `esysusers`/`etmpfiles` dependency names are verified in the official
+Artix repository metadata; if a future image lacks them the container
+helper records `esysusers_etmpfiles=unavailable-on-this-distribution`
+rather than inventing an alternative package. No Artix repository or AUR
+submission exists; package-name conflict/provide metadata was exercised by
+the passed pacman lifecycle tests, while booted rollback remains pending.

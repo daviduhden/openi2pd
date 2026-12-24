@@ -14,9 +14,12 @@ This matrix records the status of the maintained distribution packaging.
 A recipe existing in the tree does **not** make a distribution supported:
 only a manual CI run on the exact published revision can change a cell to
 `Build validated`, `Install validated`, `Service validated` or
-`Full compatibility verified`. The current multi-distribution packaging is
-**Implemented / static**; all validation cells are **Pending CI**,
-**Pending research** or **Blocked** as noted below.
+`Full compatibility verified`. The current multi-distribution packaging is **Implemented / static** and
+its default manual packaging lanes passed on `79cf34a95` (2026-12-24) as
+recorded per row; unselected opt-in/VM, service-start and enforcing-security
+cells remain **Pending CI**, **Pending research** or **Blocked** as noted
+below. A separate docs-only tracking commit may follow the validated code
+revision; each cell names the evidence run.
 
 ## Status vocabulary
 
@@ -50,27 +53,27 @@ support more architectures without this matrix claiming them.
 
 | Distribución | Versión | Arquitectura | Formato | Init | Seguridad | Build | Instalación | Ejecución | Actualización |
 |---|---|---|---|---|---|---|---|---|---|
-| Fedora | 44 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Fedora | 45 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Fedora | Rawhide | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Fedora | 44 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated | Pending CI | Pending CI | Pending CI |
+| Fedora | 45 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated | Pending CI | Pending CI | Pending CI |
+| Fedora | Rawhide | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Compile validated; enforcing Pending CI) | Build validated | Pending CI | Pending CI | Pending CI |
 | Fedora Atomic Silverblue/Kinoite/Sway/Budgie | current release | x86_64 | RPM layered/bootc (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Blocked (bootc VM needs KVM; layered rollback unvalidated) |
 | Fedora CoreOS/Universal Blue/Secureblue-style images | current release | x86_64 | RPM/bootc image (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Blocked (bootc/rpm-ostree rollback unvalidated; KVM unavailable in hosted run) |
-| Debian | 13 Trixie (stable) | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Debian | 13 Trixie (stable) | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Install validated (upgrade lifecycle) |
 | Debian | 12 Bookworm (oldstable) | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Blocked (default GCC 12 and Boost 1.74/no JSON/URL below floors) | Pending research | Pending research | Pending research |
-| Debian | testing/unstable | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI (debhelper 14.5 compat review) | Pending CI | Pending CI | Pending CI |
-| Devuan | Excalibur 6 (stable) | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Debian | testing/unstable | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
+| Devuan | Excalibur 6 (stable) | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
 | Devuan | Daedalus 5 (oldstable/LTS) | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Blocked (g++-12 and Boost 1.74/no boost-json/url below floors) | Pending research (backports needed) | Pending research | Pending research |
-| Devuan | Freia/Ceres | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Ubuntu | 24.04 Noble LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI (dedicated workflow row with verified digest) | Pending CI | Pending CI | Pending CI |
-| Ubuntu | 26.10 Stonking | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI (debhelper 14.5 behavior) | Pending CI | Pending CI | Pending CI |
-| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
-| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
-| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
-| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
-| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Static musl / container | 4.1.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Devuan | Freia/Ceres | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
+| Ubuntu | 24.04 Noble LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI (opt-in lifecycle skipped) |
+| Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
+| Ubuntu | 26.10 Stonking | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
+| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
+| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
+| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
+| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
+| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
+| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated | Install validated | Pending CI | Pending CI |
+| Static musl / container | 4.1.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
 | OpenBSD | 8.0 (port template) | amd64 | pkg/PLIST template (Implemented) | rc.d (Implemented) | pledge/unveil (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
 
 ## Distribution notes and evidence gaps
@@ -88,8 +91,11 @@ failed first. Those findings are statically addressed in the tree (explicit
 syslog rules in the policy source, Mock timeout/log capture and bootc image
 digests are updated, and `%check` uses a test-only OpenSSL configuration
 allowing SHA-1 signatures for legacy DSA-SHA1 fixtures under Fedora's default
-crypto policy) but no fresh manual run has validated the correction. The
-published v4.1.0 source asset predates the SELinux packaging files; the
+crypto policy). Manual run `51612645099` on `79cf34a95` subsequently passed
+Fedora 44/45/Rawhide RPM builds, all 211 `%check` tests, rpmlint, Mock and
+SELinux policy compilation; the opt-in Cloud/Atomic VM jobs were skipped, so
+VM installation, service execution and SELinux enforcing remain pending.
+The published v4.1.0 source asset predates the SELinux packaging files; the
 stable spec now fails clearly on that archive, and pre-release CI supplies a
 deterministic current-commit archive instead of inventing a new digest. The
 Fedora SELinux enforcing VM, service lifecycle and upgrade checks remain
@@ -126,15 +132,20 @@ needs a permission limitation fix/test. The prepared manual
 Devuan stable/testing/unstable (now requesting autopkgtest) and Ubuntu
 24.04/26.04/26.10 container package build/install/reinstall/remove/purge
 checks (with optional Debian/Ubuntu upgrade lifecycle and host piuparts); it
-does not start the router service and has no passed run for this revision.
-Static Debian and RPM packages may omit AppArmor/SELinux policy; adding
-security policy to static packages is a pending design decision, not
-security parity.
+never starts the router service. Manual run `51612707008` on `79cf34a95`
+passed Debian stable/testing/unstable, Devuan stable/testing/unstable and
+Ubuntu 24.04/26.04/26.10 container build/install/reinstall/smoke/remove/purge
+and autopkgtest checks plus the Debian stable upgrade lifecycle; Ubuntu
+upgrade lifecycle and host piuparts were optional and skipped. Service
+start and AppArmor enforcing remain **Pending CI**. Static Debian and RPM
+packages may omit AppArmor/SELinux policy; adding security policy to static
+packages is a pending design decision, not security parity.
 
 `debian/tests/smoke` and the manual `packaging.yml` Debian job provide
-lintian/autopkgtest/conffile/remove-purge checks, but the current revision
-has no passed run. Both AppArmor profiles are installed and conditionally
-loaded when the helper exists; static-package policy inclusion remains a
+lintian/autopkgtest/conffile/remove-purge checks; run `51612650351` on
+`79cf34a95` passed the Debian package job. Both AppArmor profiles are
+installed and conditionally loaded when the helper exists; enforcing
+validation remains pending and static-package policy inclusion remains a
 separate design decision. Ubuntu's archive may contain an upstream `i2pd`
 package with the same name and paths; it is not an update path and conflicts
 must be resolved before installing local packages. No Debian/Devuan/Ubuntu
@@ -161,21 +172,28 @@ snapshot is not guaranteed against another. The prepared manual
 containers, plus the Arch/Artix `openi2pd-git` recipe coverage, from a
 deterministic archive and checks namcap/pacman
 install/reinstall/upgrade/remove plus static init files; it never starts an
-init system or service and has no passed run. Official container images set
-pacman `NoExtract` rules for `/usr/share/doc`, `/usr/share/man` and
-`/usr/share/info`, so validation checks those package-owned paths through
-pacman file lists and checks other payload on disk. No AUR, official Arch
-repository or Artix repository publication exists. `makepkg`, namcap,
-clean-chroot/VM install, service start and update checks remain **Pending
-CI**. See [Arch Linux packages](ARCH.md), [Artix Linux packages](ARTIX.md)
-and [Pacman package contract](PACMAN.md).
+init system or service. Manual run `51612639313` on `79cf34a95` passed all
+ten Arch/Artix stable/git rows, including makepkg, namcap, `.SRCINFO`,
+install/reinstall, dotted-pkgrel upgrade, remove and static init checks.
+Official container images set pacman `NoExtract` rules for
+`/usr/share/doc`, `/usr/share/man` and `/usr/share/info`, so validation
+checks those package-owned paths through pacman file lists and checks other
+payload on disk. No AUR, official Arch repository or Artix repository
+publication exists. The opt-in clean-chroot/VM boot, actual service
+start/stop and booted rollback checks remain **Pending CI**. See
+[Arch Linux packages](ARCH.md), [Artix Linux packages](ARTIX.md) and
+[Pacman package contract](PACMAN.md).
 
 ### Homebrew on Linux, static packages and containers
 
 Homebrew is Linux-only; macOS remains unsupported until upstream CMake
 supports it. Historical manual run `51415543679` reported seven formula
-style offenses that were corrected statically; a fresh manual run is
-pending. The workflow validates the tap copy with `--tap-formula` and
+style offenses that were corrected. Manual run `51614061005` on `79cf34a95`
+passed style, strict online audit, source build/install, formula test,
+linkage, services info and layout checks on both x86_64 and arm64; an
+earlier arm64 run hit a transient `i2pd --version` SIGILL and passed on the
+rerun. No bottles are published and the service is not started. The
+workflow validates the tap copy with `--tap-formula` and
 requires canonical `etc/i2pd`, `share/i2pd` and `var/lib/i2pd` paths;
 noncanonical `openi2pd` path spellings are rejected. `brew services` is a
 user unit without dedicated `i2pd` account, sysusers/tmpfiles or
@@ -184,12 +202,14 @@ SELinux/AppArmor policy, and its stop path does not guarantee the packaged
 See [Homebrew on Linux](HOMEBREW.md).
 
 The static musl Debian/RPM packages and the Alpine-based container image
-are implemented statically. The container image now creates an `i2pd`
-group/account and a private `0700 /home/i2pd/data` volume, keeps the baked
-image configuration root-owned and read-only, uses `umask 077` in the
-entrypoint, changes to the data directory before `exec`, and relies on
-the operator to keep the data volume; no container runtime validation is
-claimed. Static packages may not include AppArmor/SELinux policy (pending
+are implemented statically. Manual run `51612650351` on `79cf34a95` built
+and packaged the static musl artifacts and container image successfully.
+The container image creates an `i2pd` group/account and a private `0700
+/home/i2pd/data` volume, keeps the baked image configuration root-owned and
+read-only, uses `umask 077` in the entrypoint and relies on the operator to
+keep the data volume; container/package runtime execution and binary
+reproducibility remain unvalidated. Static packages may not include
+AppArmor/SELinux policy (pending
 decision), and the static build's Alpine/package pinning gaps are
 documented in [Reproducibility](REPRODUCIBILITY.md). See
 [Installing openi2pd](../user-guide/install.md) for local commands.

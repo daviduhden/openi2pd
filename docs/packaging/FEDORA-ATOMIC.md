@@ -16,13 +16,14 @@ Fedora systems. That includes Silverblue, Kinoite, Sway Atomic, Budgie Atomic,
 Fedora CoreOS, Universal Blue and Secureblue-style images, using `rpm-ostree`
 or `bootc` image builds.
 
-This is **Implemented / static**, **Pending CI compilation** and **Pending
-CI tests** packaging that awaits manual CI and real VM validation. Historical
-manual run `51415543068` failed in the Fedora build/SELinux paths, the Mock
-rebuild timed out, and the Atomic VM lane lacked `/dev/kvm` on the hosted
-runner; the Cloud VM was not reached after the earlier build failures.
-Static corrections await a fresh manual run. No Fedora Atomic or bootc image
-has been booted and verified for these changes, and the current single-boot
+The base Fedora RPM set, `%check`, rpmlint, Mock rebuild and SELinux policy
+compilation passed in manual run `51612645099` on `79cf34a95`; the opt-in
+Cloud VM and bootc/Atomic VM lanes were skipped, so Atomic/bootc runtime and
+update behavior remain **Pending CI**/**Blocked**. Historical run
+`51415543068` failed in the Fedora build/SELinux paths, the Mock rebuild
+timed out, and the Atomic VM lane lacked `/dev/kvm` on the hosted runner.
+No Fedora Atomic or bootc image has been booted and verified for these
+changes, and the current single-boot
 bootc helper does not validate rpm-ostree layering/override/rollback or bootc
 upgrade/rollback. The manual workflow pins the Fedora bootc and builder
 image digests when `pinned_images` is selected, and offers an explicit
@@ -277,11 +278,10 @@ unvalidated until dedicated multi-deployment VM tests pass.
   boot test. Historical run `51415543068` failed in the Fedora RPM/SELinux
   compile jobs, the Mock rebuild timed out, and the Atomic VM lane lacked
   `/dev/kvm` on the hosted runner; the Cloud VM was not reached after the
-  build failures. Static corrections for the RPM `pkgconfig(systemd)`
-  dependency (provided by the Fedora `systemd` package) and tunable-safe
-  SELinux syslog rules, SELinux `portcon` compile error, Mock timeout/log capture,
-  policy scriptlet requirements and pinned bootc image digests await a
-  fresh manual CI run and are not validated.
+  build failures. The base Fedora RPM, Mock and SELinux compile corrections
+  passed in run `51612645099` on `79cf34a95`; a booted Atomic/bootc VM,
+  rpm-ostree/bootc transaction and enforcing policy test remain unexecuted
+  because the opt-in VM jobs were skipped.
 - `rpm-ostree` and bootc policy installation relies on the package's SELinux
   policy subpackage, its Fedora SELinux macro scriptlets and the image
   transaction's policy rebuild. Those policy scriptlets must be supported by

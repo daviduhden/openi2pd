@@ -196,12 +196,12 @@ render uses the archived product version as `_source_dir` and a static
 opt-in `arch-clean-chroot` job requires a privileged container and Arch
 `devtools`; container outputs are chowned to the runner before finalization.
 The workflow never starts an init system or service and never publishes
-packages; no result exists for this revision.
-The `packaging.yml` service-contract job also shell-checks every `PKGBUILD`
-(`bash -n`) and runs the metadata/inventory checks, while `validation.yml`
-runs `packaging-inventory.t`. No `makepkg`, namcap, clean-chroot, pacman
-install/upgrade/removal, systemd start/stop, sysusers/tmpfiles or `.pacnew`
-merge test has passed for this revision. No AUR or official Arch repository
-submission exists. All build/install/service/update cells remain **Pending
-CI** in the [compatibility matrix](COMPATIBILITY.md). A successful source
-inspection or `.SRCINFO` generation does not validate the package.
+packages. Manual run `51612639313` on `79cf34a95` passed both Arch rows and
+all Artix rows: `makepkg`, namcap, generated/checked-in `.SRCINFO`,
+install/reinstall, dotted-pkgrel upgrade, remove/purge, account/directory
+checks and static init assets. The opt-in `arch-clean-chroot` job was not
+selected and remains pending. No init-manager service start/stop, sysusers
+manager runtime, `.pacnew` interactive merge or booted-host runtime test
+has run; no AUR or official Arch repository submission exists. See the
+[compatibility matrix](COMPATIBILITY.md) for scope and remaining
+**Pending CI** service/runtime cells.

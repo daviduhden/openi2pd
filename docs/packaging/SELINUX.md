@@ -17,12 +17,15 @@ and `openi2pd.fc` built for the Fedora `targeted` policy). The policy confines
 the router core, its optional privilege-separation workers and the interactive
 `i2pd-tui` client during Fedora enforcing-mode operation.
 
-The policy, package integration and documentation are
-**Implemented / static**, **Pending CI compilation** and **Pending CI
-tests**. They await a fresh manual CI compile and Fedora enforcing-mode VM
-validation. Do not infer an AVC-free or fully validated policy from this
-page. Historical run `51415543068` reported a `portcon` module compile
-error in the policy; the correction is pending fresh manual CI. The
+The policy, package integration and documentation compiled successfully
+in manual run `51612645099` on `79cf34a95` (SELinux policy compilation job
+success, alongside Fedora 44/45/Rawhide RPMs and Mock). Fedora
+enforcing-mode VM validation was skipped because the opt-in VM lane was not
+selected; `semodule` load, AVC-free operation, service lifecycle and
+custom-port/path tests remain **Pending CI**. Do not infer an AVC-free or
+fully enforced policy from compilation success. Historical run
+`51415543068` reported a `portcon` module compile error; that compile
+defect is resolved by the passing compilation. The
 published 4.1.0 release predates these packaging additions; the stable RPM
 `%prep` now fails clearly when its source archive lacks the SELinux files,
 and pre-release CI supplies a deterministic current-commit archive without
@@ -308,18 +311,16 @@ unconfined as a workaround.
 
 ## Validation status and limitations
 
-The policy files, packaging subpackage, labels, port types, booleans and
-transition hooks are implemented statically. Historical manual run
-`51415543068` failed while compiling the module at the `portcon` rules;
-the scriptlet port-label correction and RPM dependency changes are applied
-statically and await fresh manual CI. The `openi2pd_core_state_writes`
-lock/TUI-socket authority is likewise corrected statically but pending
-enforcing validation. No Fedora
+Manual run `51612645099` on `79cf34a95` compiled the policy module
+successfully in the Fedora compile job (`51415543068` was the earlier
+`portcon` failure); the Fedora 44/45/Rawhide RPM/rpmlint/Mock jobs also
+passed. The `openi2pd_core_state_writes` lock/TUI-socket authority remains
+statically corrected but awaits enforcing validation. No Fedora
 enforcing-mode VM test, `semodule` load check, AVC audit,
 custom-port/custom-path test, worker role transition test, TUI socket test,
-logrotate test or Atomic policy-update test has been run for this change.
-Manual CI packaging workflows and a VM validation procedure remain prepared
-but unexecuted; the VM lanes also reported missing KVM on the hosted runner.
+logrotate test or Atomic policy-update test has been run for this change;
+the opt-in Cloud VM and bootc/Atomic VM lanes were skipped and the hosted
+runner lacks KVM.
 
 The policy confines only the domains described above and preserves the
 current architecture where the core still owns most network and persistent

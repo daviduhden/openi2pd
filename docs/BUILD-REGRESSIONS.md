@@ -254,3 +254,37 @@ were corrected statically and then re-run:
   TSan/Debian, Packaging and Agent runs, and `8fa304004` passed the
   correctness/reproducibility lanes; final Fedora/Arch/Mock evidence
   remains pending.
+
+## Final December 24 validation on 79cf34a95
+
+The complete default manual matrix on commit `79cf34a95` passed after the
+Fedora/Arch-Artix/Asio-drain corrections. Exact run evidence:
+
+| Workflow | Run | Scope / outcome |
+|---|---|---|
+| Linux | `51612661346` | Reduced no-BitTorrent build, component install/consumer package, Java interoperability with OpenSSL 3.x and 4.x; optional system OpenSSL 3.0 lane not selected |
+| Linux OpenSSL 3.x | `51612666995` | gcc and clang full build/tests success |
+| Linux OpenSSL 4.x | `51612672699` | gcc and clang full build/tests success |
+| OpenBSD | `51612678445` | OpenBSD 8.0 build and tests success |
+| Windows | `51612683882` | MSVC, MSYS2 Clang64 and compiled-manual jobs success |
+| Android | `51612689906` | arm64/x86_64 build and unit tests success; opt-in API 29 UI and APK signing skipped |
+| Validation | `51612695801` | Source API docs, Agent/skills static contracts, ASan/UBSan, UBSan, TSan and bounded fuzz smoke success; optional Perl quality skipped |
+| TSan diagnostic | `51612701332` | Instrumented OpenSSL TSan success |
+| Packaging | `51612650351` | Service contracts, service-install matrix including dinit, static musl, container image and Debian packages success |
+| Debian derivatives | `51612707008` | Debian stable/testing/unstable, Devuan stable/testing/unstable, Ubuntu 24.04/26.04/26.10 and Debian stable upgrade lifecycle success; opt-in Ubuntu upgrade lifecycle and piuparts skipped |
+| Arch and Artix | `51612639313` | All ten stable/git Arch and Artix OpenRC/runit/s6/dinit rows success through makepkg/namcap/.SRCINFO/pacman install/reinstall/upgrade/remove and static init checks; opt-in clean-chroot skipped |
+| Fedora RPM/Atomic | `51612645099` | Fedora 44, 45 and Rawhide RPM builds, 211/211 `%check`, rpmlint, Mock rebuild and SELinux policy compile success; opt-in Cloud VM and bootc/Atomic VM skipped |
+| Homebrew | `51614061005` | x86_64 and arm64 style/audit/source-install/test/linkage/services-info/layout success; earlier `51612713299` arm64 run had a transient `i2pd --version` SIGILL exit 132 before functional tests and passed on rerun |
+| AppArmor/reproducibility | `51612724948` | AppArmor parse/static contract success; Debian two-build package comparison success with identical actual package/source artifacts |
+| Packaging metadata | `51612719187` | Packaging metadata check success |
+| Security | `51612745096` | Dependency review and SPDX SBOM export success |
+| Agent Knowledge | `51612656071` | Agent and skills synchronization checks success |
+| CodeQL | `51612638714` | CodeQL default setup success |
+
+Skipped opt-in lanes (Android UI/signing, Linux system OpenSSL 3.0, Perl
+quality, Debian piuparts/Ubuntu upgrade, Arch clean-chroot, Fedora Cloud/
+bootc VM) and unexecuted runtime checks (package service starts,
+Fedora VM installation, AppArmor/SELinux enforcing, bottle publication,
+non-Debian binary reproducibility) remain outside this validation. The
+tracking/documentation commit that follows is documentation-only relative to
+the validated code revision.

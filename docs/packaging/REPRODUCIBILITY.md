@@ -20,13 +20,13 @@ Reproducibility has two distinct meanings and claims must not be merged:
    produce identical executable or package bytes (or a documented,
    reviewed set of differences only).
 
-The project currently has evidence for deterministic source archives and
-pinned source checksums, but **does not claim reproducible binary packages
-for the multi-distribution packaging continuation**. No two-build
-`diffoscope` comparison, package-byte identity run or toolchain-normalized
-binary build has passed manual CI for this revision. All packaging remains
-**Implemented / static**, **Pending CI compilation** and **Pending CI tests**
-until the relevant manual workflow passes.
+The project has evidence for deterministic source archives, pinned source
+checksums and, for Debian stable packages, a passing two-build package-byte
+comparison with `diffoscope` in manual run `51612724948` on `79cf34a95`
+(every actual binary/source package artifact identical; only excluded
+`.buildinfo`/`.changes` wall-clock metadata differed). RPM, static musl,
+container, Arch/Artix and Homebrew binary reproducibility remain **Pending
+CI**, and no general binary-reproducibility claim is made.
 
 ## Source archives and checksums
 
@@ -110,9 +110,13 @@ difference or any diffoscope tool failure/timeout even when SHA digests
 match, and uploads evidence only without publishing. `.buildinfo` and
 `.changes` are excluded because `dpkg-genbuildinfo` embeds the wall-clock
 `Build-Date` (and `.changes` embeds the buildinfo checksum); the actual
-packages were byte-identical in the `2f03deae6` run. No run result exists
-for the current revision, so package-byte reproducibility remains
-**Pending CI** rather than a claim. The static
+packages were byte-identical in the `2f03deae6` run. Manual run
+`51612724948` on `79cf34a95` passed the Debian comparison: every `.deb`,
+`.ddeb`, `.dsc`, `.orig.tar.*` and `.debian.tar.*` artifact was
+byte-identical between the two clean builds, with diffoscope status 0;
+only excluded `.buildinfo`/`.changes` metadata differed. This validates
+Debian package-byte reproducibility for that run only; RPM, static musl,
+container and other formats still lack two-build evidence. The static
 Debian package under `contrib/static/debian/` is separate and has
 additional toolchain/network gaps below.
 
@@ -126,8 +130,9 @@ binutils, dependency versions, `SOURCE_DATE_EPOCH` (or equivalent
 Artix are rolling distributions, so a recipe validated on one day's
 repositories is not byte-reproducible against another day's snapshot.
 Neither Arch nor Artix has a clean-chroot two-build comparison or
-`diffoscope` report in this repository; do not claim reproducible or even
-build-validated packages.
+`diffoscope` report in this repository; package build/install lifecycle
+validation passed in run `51612639313` on `79cf34a95`, but byte
+reproducibility is not claimed.
 
 ### Homebrew on Linux
 
@@ -170,11 +175,11 @@ The static build path has known pinning limitations:
 
 ## What is required before claiming binary reproducibility
 
-The prepared `apparmor-reproducibility.yml` Debian comparison covers two
-builds and `diffoscope` for Debian stable once it is run; the remaining
-formats/infrastructure still require equivalent evidence. A future
-reproducibility claim must record all of the following in manual CI
-evidence on the exact published revision:
+The `apparmor-reproducibility.yml` Debian comparison run `51612724948` on
+`79cf34a95` passed two clean builds and diffoscope for the binary/source
+package artifacts; the remaining formats/infrastructure still require
+equivalent evidence. Any future reproducibility claim must record all of
+the following in manual CI evidence on the exact published revision:
 
 1. **Pinned inputs**: base image digests, distribution repository snapshots
    or explicit package version manifests, compiler/binutils versions,
@@ -199,7 +204,9 @@ evidence on the exact published revision:
 6. **An explicit status update** in the compatibility matrix and release
    readiness records tied to the exact CI run ID and revision.
 
-Until those steps pass, all binary/package reproducibility remains
-**Pending CI** and the project claims only deterministic source archive
-generation and pinned published source checksums. No local verification
-was performed for this revision.
+Debian stable package-byte reproducibility is validated by run
+`51612724948` on `79cf34a95` for the artifact classes listed above; all
+other binary/package reproducibility remains **Pending CI** and the project
+claims only deterministic source archive generation, pinned published
+source checksums and that scoped Debian package result. No local
+verification was performed for this revision.

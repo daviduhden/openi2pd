@@ -15,12 +15,14 @@ there is no `devuan/` overlay. The package installs `i2pd` and `i2pd-tui`
 with the same binaries, configuration, state paths and preserved `i2pd`
 identifiers described in [Debian packages](DEBIAN.md).
 
-This documentation is **Implemented / static**. No Devuan package build,
-SysVinit service run, AppArmor enforcing test, OpenRC/runit integration
-test or upgrade/remove/purge validation has been performed. The package is
-not published in any Devuan repository, and no Devuan-specific apt channel
-is configured. The validated 4.1.0 release artifacts remain historical
-evidence; the product version remains 4.1.0.
+This documentation is **Implemented / static**. Manual run `51612707008`
+on `79cf34a95` passed the Devuan stable/testing/unstable container
+build/install/reinstall/smoke/remove/purge and autopkgtest lanes. SysVinit
+service start/stop, AppArmor enforcing and OpenRC/runit runtime integration
+were not started and remain **Pending CI**. The package is not published in
+any Devuan repository, and no Devuan-specific apt channel is configured.
+The validated 4.1.0 release artifacts remain historical evidence; the
+product version remains 4.1.0.
 
 ## Devuan releases and package baseline
 
@@ -112,16 +114,16 @@ validation, so use the root service action in the meantime.
 `Depends: @, i2pd-tui, perl, openssl, apparmor-utils,
 desktop-file-utils, systemd | sysvinit-core`, so the control can resolve on
 Devuan and other non-systemd systems while
-`debian/tests/smoke` skips `systemd-analyze` when it is unavailable. No
-Devuan autopkgtest run exists yet. The Debian manual `packaging.yml` job
-runs on Ubuntu and exercises systemd, not Devuan's SysVinit PID 1. The
-manual `debian-derivatives.yml` workflow is prepared with Devuan
-stable/testing/unstable containers, enables `RUN_AUTOPKGTEST=1` and tests
-install/reinstall/remove/purge and SysV script syntax without starting the
-router; a run fails explicitly if the Devuan image cannot provide
-`autopkgtest`. It has not passed for this revision. Devuan compatibility
-remains **Pending CI tests** in the
-[compatibility matrix](COMPATIBILITY.md).
+`debian/tests/smoke` skips `systemd-analyze` when it is unavailable. The
+Debian manual `packaging.yml` job runs on Ubuntu and exercises systemd, not
+Devuan's SysVinit PID 1. The manual `debian-derivatives.yml` workflow uses
+Devuan stable/testing/unstable containers, enables `RUN_AUTOPKGTEST=1` and
+tests install/reinstall/remove/purge and SysV script syntax without
+starting the router; it fails explicitly if the Devuan image cannot provide
+`autopkgtest`. Run `51612707008` on `79cf34a95` passed the Devuan
+stable/testing/unstable derivative containers as well as Debian and Ubuntu
+rows; service start and AppArmor enforcing remain **Pending CI tests** in
+the [compatibility matrix](COMPATIBILITY.md).
 
 ## Optional OpenRC and runit
 
@@ -167,15 +169,13 @@ AppArmor enforcing run is available as evidence.
 
 - Devuan repository publication does not exist; install only locally built
   or independently verified packages.
-- SysVinit start/stop/reload, `update-rc.d` enable/disable, upgrade
-  preservation and remove/purge behavior are **Pending CI tests** on a
-  Devuan image.
-- Excalibur's compulsory merged `/usr` and absence of systemd packages
-  require validation of the maintainer scripts and package dependencies in
-  a clean Devuan chroot or VM.
-- Devuan SysV/OpenRC/runit package and service validation is prepared via
-  `debian-derivatives.yml`/manual definitions but has not run; `pkexec`/
-  non-root SysV tmpfs `/run/i2pd` behavior likewise remains pending.
+- Devuan package install/reinstall/smoke/remove/purge and script syntax
+  passed in run `51612707008` on `79cf34a95`; SysVinit start/stop/reload
+  and `update-rc.d` enable/disable and `pkexec`/non-root SysV tmpfs
+  `/run/i2pd` behavior remain **Pending CI tests** on a booted Devuan host.
+- Excalibur's compulsory merged `/usr` and absence of systemd packages were
+  exercised by the Devuan stable container recipe; a full VM boot/service
+  test remains pending.
 - OpenRC/runit on Devuan are supported only as manually installed
   definitions; no Devuan-specific package fields select them automatically.
 - Daedalus's default GCC 12 and Boost 1.74 without compiled

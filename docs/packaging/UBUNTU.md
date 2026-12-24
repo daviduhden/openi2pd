@@ -15,11 +15,14 @@ there is no `ubuntu/` overlay. The package names, split, binary names,
 configuration and state paths are the same as in
 [Debian packages](DEBIAN.md): `i2pd` plus the separate `i2pd-tui` package.
 
-The packaging is **Implemented / static** and **Pending CI compilation**
-and **Pending CI tests** for the current revision. No Ubuntu package,
-PPA, Launchpad project or apt repository is configured or published. The
-published openi2pd 4.1.0 artifacts remain the historical validated release
-set; the product version remains 4.1.0.
+The packaging is **Implemented / static**; manual run `51612707008` on
+`79cf34a95` passed the Ubuntu 24.04, 26.04 and 26.10 container
+build/install/reinstall/smoke/remove/purge lanes, including universe
+enablement and `.ddeb`/xz package checks. The opt-in Ubuntu upgrade
+lifecycle was skipped, and service start/AppArmor enforcing remain
+**Pending CI**. No Ubuntu package, PPA, Launchpad project or apt repository
+is configured or published. The published openi2pd 4.1.0 artifacts remain
+the historical validated release set; the product version remains 4.1.0.
 
 ## Ubuntu releases and toolchain notes
 
@@ -42,9 +45,10 @@ research records that Ubuntu keeps `debhelper`, CMake, `libssl-dev`,
 `libboost-url-dev`, `ninja-build`, `dh-apparmor` and `clang` (when selected
 instead of GCC) are in `universe`. Builds therefore need the standard
 Ubuntu `universe` component enabled; no PPA, external apt source, vendored
-dependency or pinned version is added. Actual package availability and
-builds remain **pending manual CI**; verify with `apt-cache policy` and a
-clean build in the target container.
+dependency or pinned version is added. Package availability and builds
+passed in the Ubuntu 24.04, 26.04 and 26.10 containers in run
+`51612707008` on `79cf34a95`; re-verify with `apt-cache policy` in a clean
+target container when repository snapshots change.
 
 The package keeps `debhelper-compat (= 13)`; Ubuntu 26.10 and Debian
 testing/unstable ship debhelper 14.5, while Debian 13 and Ubuntu 24.04 ship
@@ -145,9 +149,9 @@ not upload packages, add a personal archive or instruct users to run
 `add-apt-repository` for an unmaintained channel. Local installation must
 verify checksums and package provenance.
 
-Ubuntu build, lintian, autopkgtest, `.ddeb` retention, AppArmor enforcing
-and service lifecycle validation remain **Pending CI** for the current
-revision. The manual packaging job records Ubuntu 24.04 results only for
-the revision it actually ran; the published 4.1.0 packaging validation does
-not cover this new source packaging. See the
+Ubuntu 24.04/26.04/26.10 build/install/reinstall/remove/purge and
+package-payload checks passed in run `51612707008` on `79cf34a95`;
+autopkgtest, `.ddeb` retention and the Ubuntu packaging job passed there
+and in `51612650351`. Ubuntu upgrade lifecycle (opt-in), AppArmor
+enforcing and service start remain **Pending CI**. See the
 [compatibility matrix](COMPATIBILITY.md) for the per-release status.

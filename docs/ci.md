@@ -606,3 +606,19 @@ The Linux OpenSSL 3.x and 4.x matrices and the OpenBSD build run the Android
 configuration check and Perl maintenance fixtures immediately after checkout.
 Failures at this step concern the source tree on the Ubuntu host. No compiler
 or VM result is available yet. Both contracts still run under CTest.
+
+### December 24 final validation on 79cf34a95
+
+The default manual matrix on `79cf34a95` passed on 2026-12-24: Linux
+`51612661346`, Linux OpenSSL 3.x `51612666995`, Linux OpenSSL 4.x
+`51612672699`, OpenBSD `51612678445`, Windows `51612683882`, Android
+`51612689906`, Validation `51612695801`, TSan `51612701332`, Packaging
+`51612650351`, Debian derivatives `51612707008`, Arch/Artix `51612639313`
+(all ten rows), Fedora RPM/Mock/SELinux compile `51612645099`, Homebrew
+`51614061005` (x86_64/arm64; the earlier arm64 transient SIGILL run
+`51612713299` passed on rerun), AppArmor/reproducibility `51612724948`,
+Packaging metadata `51612719187`, Security `51612745096`, Agent Knowledge
+`51612656071` and CodeQL `51612638714`. Opt-in VM/bootc/UI/signing,
+clean-chroot, piuparts, Ubuntu upgrade, Perl-quality and enforcing-security
+lanes either were not selected or remain pending; see
+[BUILD-REGRESSIONS.md](BUILD-REGRESSIONS.md) for the exact scope.

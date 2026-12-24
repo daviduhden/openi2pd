@@ -16,9 +16,14 @@ separate distribution overlay directory. The package builds with
 debhelper, CMake and Ninja and produces the `i2pd` daemon package and the
 separate `i2pd-tui` client package.
 
-This packaging is **Implemented / static** and awaits manual CI
-compilation, build, installation, lintian, autopkgtest and VM validation.
-No Debian repository, apt archive or Launchpad/PPA channel is configured or
+This packaging is **Implemented / static**; manual runs `51612650351`
+(Debian packages) and `51612707008` (Debian/Devuan/Ubuntu derivative
+containers and Debian stable upgrade lifecycle) on `79cf34a95` passed
+package build, lintian/autopkgtest checks where executed, install,
+reinstall, smoke, remove/purge and the Debian upgrade lifecycle. Service
+start, AppArmor/SELinux enforcing, Ubuntu upgrade lifecycle and host
+piuparts lanes were skipped or not selected and remain **Pending CI**. No
+Debian repository, apt archive or Launchpad/PPA channel is configured or
 published by this repository. The published openi2pd 4.1.0 release assets
 remain the validated historical release set; see the
 [4.1.0 readiness register](../release/4.1.0-readiness.md). The existing
@@ -335,13 +340,13 @@ path-exclude list in the disposable container, installs `systemd` for unit
 verification where available without starting services, and runs the smoke
 test after reinstall/upgrade. `debian/rules` keeps xz `.deb` members so
 Ubuntu 26.10 lintian does not reject the newer dpkg-deb zstd default. It
-never starts the router service or publishes packages, and no run result is
-available for the current revision.
-
-All of these checks are **Pending CI compilation** and **Pending CI tests**
-for the current revision. No local `dpkg-buildpackage`, lintian, autopkgtest,
-dpkg install, AppArmor enforcing or service start was performed for this
-packaging continuation; static inspection is not package validation.
+never starts the router service or publishes packages. Manual run
+`51612707008` on `79cf34a95` passed the Debian/Devuan/Ubuntu derivative
+containers and Debian stable upgrade lifecycle; `debian-derivatives.yml`
+ran Debian stable/testing/unstable, Devuan stable/testing/unstable and
+Ubuntu 24.04/26.04/26.10 build/install/reinstall/smoke/remove/purge checks.
+The opt-in Ubuntu upgrade lifecycle and Debian piuparts jobs were skipped,
+and no service start or AppArmor enforcing test ran.
 
 ## Known limitations and open items
 
@@ -360,7 +365,7 @@ packaging continuation; static inspection is not package validation.
   helper exists, but enforcing-kernel validation remains pending. Static
   Debian/RPM bundles may omit AppArmor/SELinux policy; adding policy to
   static packages is a pending decision, not security parity.
-- Devuan-specific dependency adjustments are now covered by the
-  `systemd | sysvinit-core` test alternative and guarded helper calls, but
-  Devuan container/host evidence remains pending the manual
-  `debian-derivatives.yml` run.
+- Devuan-specific dependency adjustments are covered by the
+  `systemd | sysvinit-core` test alternative and guarded helper calls;
+  Devuan container install/autopkgtest/smoke/remove-purge evidence passed
+  in run `51612707008`, while booted SysV service start remains pending.

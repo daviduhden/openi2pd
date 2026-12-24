@@ -286,10 +286,20 @@ workflow, build or test.
   Record these as historical evidence in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md`,
   require fresh runs on the published revision after static corrections, and
   never invent outcomes for in-progress/unavailable runs or treat a successful
-  sibling/metadata job as package validation. New Debian-derivative
-  (Ubuntu 26.04/Devuan autopkgtest), Arch/Artix git, AppArmor/root-owned
-  output and workflow contract lanes remain Implemented / static until a
-  manual dispatch passes.
+  sibling/metadata job as package validation. The complete default manual
+  matrix on `79cf34a95` (2026-12-24) then passed: Linux/OpenSSL 3/4,
+  OpenBSD, Windows, Android, Validation, TSan, Packaging, Debian
+  derivatives (Ubuntu 26.04/26.10 and Devuan autopkgtest included),
+  Arch/Artix all ten rows, Fedora 44/45/Rawhide plus Mock and SELinux
+  compile, Homebrew x86_64/arm64, AppArmor/reproducibility, metadata,
+  Security, Agent Knowledge and CodeQL. Opt-in VM/bootc/UI/signing/piuparts/
+  clean-chroot/Perl lanes, service starts, enforcing security and package
+  publication remain pending or blocked; record exact run IDs
+  (`51612639313`, `51612645099`, `51612707008`, `51614061005`,
+  `51612724948`, native `51612661346`/`51612666995`/`51612672699`/
+  `51612678445`/`51612683882`/`51612689906`/`51612695801`,
+  `51612701332`, `51612650351`, `51612719187`, `51612745096`,
+  `51612656071`, CodeQL `51612638714`) rather than generalizing.
 
 - Ninja jobs can gather independent compiler failures with -- -k 0.
   Preserve pipeline failure propagation and gate CTest on a successful

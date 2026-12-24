@@ -16,12 +16,15 @@ maintained recipes live under [`contrib/arch/`](../../contrib/arch) and
 [`contrib/artix/`](../../contrib/artix); distribution-specific instructions
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
-The recipes, metadata and updater integration are **Implemented / static**
-and await `makepkg`, namcap, clean-chroot/VM and pacman lifecycle
-validation. No AUR submission, official Arch Linux repository or Artix
-repository is published by this repository. Do not upload packages or
-treat a local build as validation evidence. The product version remains
-4.1.0; the published 4.1.0 release assets remain historical evidence.
+The recipes, metadata and updater integration are **Implemented / static**.
+Manual run `51612639313` on `79cf34a95` passed `makepkg`, namcap,
+`.SRCINFO` comparison, pacman install/reinstall/dotted-pkgrel-upgrade/remove
+and static init-file validation for all Arch and Artix stable/git rows; the
+opt-in clean-chroot/VM and booted init-service starts remain pending. No AUR
+submission, official Arch Linux repository or Artix repository is published
+by this repository. Do not upload packages or treat a local build as
+validation evidence. The product version remains 4.1.0; the published 4.1.0
+release assets remain historical evidence.
 
 ## Release and update contract
 
@@ -203,9 +206,11 @@ starts an init system or service. Because official Arch/Artix container
 images set `NoExtract` for `/usr/share/doc`, `/usr/share/man` and
 `/usr/share/info`, the helper checks those package-owned paths through
 pacman file lists and verifies other installed payload on disk. No run
-result exists for this revision. Builds produce
-package archives and per-package checksums that must be recorded with the
-exact recipe revision, `makepkg`/tool versions and source archive SHA-256
-in manual CI evidence. No build, install, service or update validation
-exists for the current recipes; see [ARCH.md](ARCH.md),
-[ARTIX.md](ARTIX.md) and [COMPATIBILITY.md](COMPATIBILITY.md).
+result exists for this revision. Manual run `51612639313` on `79cf34a95`
+passed all Arch and Artix stable/git recipe rows through makepkg, namcap,
+`.SRCINFO` comparison, pacman install/reinstall/upgrade/remove and static
+init-file validation; package archives, metadata and checksums were
+uploaded as run evidence. The opt-in clean-chroot job and booted init
+service/start tests were not executed and remain pending. See
+[ARCH.md](ARCH.md), [ARTIX.md](ARTIX.md) and
+[COMPATIBILITY.md](COMPATIBILITY.md).

@@ -10700,3 +10700,31 @@ scripts/tests, `check-workflows.pl`, `check-packaging.cmake`,
 `check-tools-inventory.cmake`, documentation link/nav checks and the
 agent knowledge worktree validator (one human-review warning). No local
 compiler, CTest, sanitizer, package or container run was performed.
+
+## Final multi-distribution validation on 79cf34a95 (2026-12-24, validated by CI)
+
+The complete default manual matrix on code commit `79cf34a95` passed:
+Linux `51612661346`, Linux OpenSSL 3.x `51612666995`, Linux OpenSSL 4.x
+`51612672699`, OpenBSD `51612678445`, Windows `51612683882`, Android
+`51612689906`, Validation (ASan/UBSan, UBSan, TSan, fuzz smoke, docs and
+static contracts) `51612695801`, TSan diagnostic `51612701332`, Packaging
+`51612650351`, Debian derivatives `51612707008`, Arch/Artix
+`51612639313`, Fedora RPM/Mock/SELinux compile `51612645099`, Homebrew
+`51614061005` (x86_64 and arm64; a first arm64 run `51612713299` hit a
+transient `i2pd --version` SIGILL and passed on rerun), AppArmor/reproducibility
+`51612724948`, Packaging metadata `51612719187`, Security `51612745096`,
+Agent Knowledge `51612656071` and CodeQL `51612638714`.
+
+Validated scope includes all Arch/Artix stable/git package rows through
+pacman install/reinstall/dotted-pkgrel-upgrade/remove and static init assets,
+Fedora 44/45/Rawhide RPM builds with 211/211 tests/rpmlint plus Mock rebuild
+and SELinux policy compilation, Debian/Devuan/Ubuntu container build/install/
+autopkgtest/remove-purge and Debian stable upgrade lifecycle, Homebrew
+x86_64/arm64 source validation, AppArmor parsing, and Debian two-build
+package-byte reproducibility (actual packages/source artifacts identical;
+`.buildinfo`/`.changes` wall-clock metadata excluded). Opt-in VM/bootc/UI/
+signing/piuparts/clean-chroot/Perl lanes, booted service starts,
+AppArmor/SELinux enforcing, published packages/bottles and non-Debian binary
+reproducibility remain pending or blocked as tracked by `PKG-032` and the
+compatibility matrix. The final tracking/documentation commit is
+documentation-only relative to `79cf34a95`.

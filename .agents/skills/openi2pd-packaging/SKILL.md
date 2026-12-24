@@ -453,9 +453,16 @@ of manager startup and of the existing start-limit settings.
   `pkgconfig(systemd)`/SELinux `portcon`/Mock timeout exit 137/Atomic VM
   missing KVM, `51415564251` service-contract SELinux checker CMake regex,
   `51415562961` Agent Skills Perl inventory) are recorded in `docs/ci.md`
-  and `docs/BUILD-REGRESSIONS.md`. Apply the static corrections, but do not
-  count an old run or a sibling success as validation of current packaging;
-  a fresh manual run on the published revision is required.
+  and `docs/BUILD-REGRESSIONS.md`. The default manual transport on
+  `79cf34a95` (2026-12-24) subsequently passed: Arch/Artix all ten rows
+  `51612639313`, Fedora 44/45/Rawhide plus Mock/SELinux compile
+  `51612645099`, Packaging `51612650351`, Debian derivatives including
+  Devuan/Ubuntu `51612707008`, Homebrew x86_64/arm64 `51614061005`,
+  AppArmor/reproducibility `51612724948`, metadata `51612719187` and
+  Agent Knowledge `51612656071`. Opt-in VM/bootc/UI/piuparts/clean-chroot
+  lanes, booted service starts, enforcing security, package publication
+  and non-Debian binary reproducibility remain pending; do not count an
+  older run or a sibling success as validation beyond its exact scope.
 - The stable v4.1.0 release source archive predates `contrib/selinux` and
   `docs/packaging/SELINUX.md`. Keep the published checksum unchanged and do
   not silently drop `i2pd-selinux`: the spec `%prep` fails clearly on that

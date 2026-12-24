@@ -4181,11 +4181,47 @@ Load-bearing boundaries from this continuation:
   authoritative before success.
 - I2PSnark UDP tracker connect is single-flight with bounded pending
   announce queue, tracker peers/HTTP web seeds/comment discovery/DHT
-  single announce/SUGGEST/tier -1 are aligned statically. Debian/Devuan/
-  Ubuntu, AppArmor, Arch/Artix, Fedora/Mock/SELinux and Homebrew static
-  remediation and checker hardening remain pending fresh manual CI.
+  single announce/SUGGEST/tier -1 are aligned statically. The initial
+  Debian/Devuan/Ubuntu, AppArmor, Arch/Artix, Fedora/Mock/SELinux and
+  Homebrew static remediation and checker hardening passed the default
+  manual packaging matrix on `79cf34a95`; opt-in VM, clean-chroot,
+  service-start, enforcing-security and publication lanes remain pending.
 - Static checkers under `tools/tests` and `tests/check-*.cmake` must be
   syntax-checked before dispatch. Perl `/x` literals, CMake regex groups,
   `dpkg-query` directory entries and package-name tokens are recurring
   false-positive/defect sources; keep the exact contracts in the owning
   skills.
+
+## Multi-distribution packaging validation (2026-12-24, validated by CI)
+
+Manual runs on code commit `79cf34a95` passed the complete default matrix
+after the packaging, Fedora, Arch/Artix and Asio-drain corrections. Recorded
+evidence: Linux `51612661346` (reduced no-BitTorrent build, component
+install/consumer package, Java interop with OpenSSL 3.x/4.x; optional
+system-OpenSSL 3.0 lane not selected), Linux OpenSSL 3.x `51612666995` and
+4.x `51612672699` (gcc/clang), OpenBSD `51612678445`, Windows `51612683882`
+(MSVC/MSYS2/manual), Android `51612689906` (arm64/x86_64 build/unit; UI and
+signing lanes not selected), Validation `51612695801` (source docs, agent
+contracts, ASan/UBSan, UBSan, TSan, bounded fuzz; Perl quality not selected),
+TSan diagnostic `51612701332`, Packaging `51612650351` (service contracts,
+install matrix, static musl, container image, Debian package), Debian
+derivatives `51612707008` (Debian stable/testing/unstable, Devuan
+stable/testing/unstable, Ubuntu 24.04/26.04/26.10 plus Debian stable upgrade
+lifecycle; opt-in Ubuntu upgrade and piuparts not selected), Arch/Artix
+`51612639313` (all ten stable/git rows through makepkg/namcap/.SRCINFO/
+pacman lifecycle and static init assets; clean-chroot not selected), Fedora
+`51612645099` (44/45/Rawhide RPM builds, 211/211 `%check`, rpmlint, Mock and
+SELinux policy compile; opt-in Cloud/Atomic VM jobs not selected), Homebrew
+`51614061005` (x86_64/arm64 source validation; an earlier arm64 run
+`51612713299` hit a transient `i2pd --version` SIGILL and passed on rerun),
+AppArmor/reproducibility `51612724948` (static/parse checks and Debian
+two-build package-byte comparison), Packaging metadata `51612719187`,
+Security `51612745096`, Agent Knowledge `51612656071`, and CodeQL
+`51612638714`.
+
+Skipped optional lanes, service starts, Fedora VM/Atomic/bootc installation,
+AppArmor/SELinux enforcing, clean-chroot/piuparts, Ubuntu upgrade rollback,
+bottle publication and non-Debian binary reproducibility remain pending or
+blocked; do not generalize this run beyond its recorded scope. The later
+tracking/documentation commit is documentation-only relative to the
+validated code revision.

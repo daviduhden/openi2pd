@@ -18,12 +18,13 @@ directly. The stable spec is
 [`i2pd.spec`](../../contrib/rpm/i2pd.spec); the rolling snapshot spec is
 [`i2pd-git.spec`](../../contrib/rpm/i2pd-git.spec).
 
-The packaging is **Implemented / static**, **Pending CI compilation** and
-**Pending CI tests**. It awaits a fresh manual CI validation after the
-historical failures recorded below. No Fedora repository, COPR project or
-release RPM assets are published yet. The commands below describe how to
-build and use local RPMs; they are not a claim that a package build,
-installation, systemd start or SELinux enforcing run has passed. See the
+Manual run `51612645099` on `79cf34a95` validated the Fedora 44, 45 and
+Rawhide RPM builds, complete 211-test `%check`, rpmlint, payload/checksum
+inspection, the Fedora Mock rebuild and SELinux policy compilation. The
+opt-in Cloud VM and bootc/Atomic VM validation jobs were skipped, so RPM
+installation into a persistent Fedora VM, systemd service lifecycle,
+upgrade behavior and SELinux enforcing-mode operation remain **Pending CI**;
+no Fedora repository, COPR project or release RPM assets are published. See the
 [packaging overview](README.md), [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md),
 [init systems](INIT-SYSTEMS.md) and [SELinux policy](SELINUX.md).
@@ -365,10 +366,12 @@ active; the source build requires both compiled libraries.
 
 The spec files, subpackage split, declarative account/directory handling,
 test check, SELinux policy and documentation are implemented statically.
-No local `rpmbuild`, Mock, `dnf`, systemd or SELinux enforcing run has been
-performed for these changes. Manual CI workflows are prepared for the
-packaging checks; until a fresh run passes, treat every Fedora package
-claim as pending validation.
+Manual CI run `51612645099` on `79cf34a95` passed the Fedora 44/45/Rawhide
+RPM builds, 211/211 tests in each `%check`, rpmlint, Mock rebuild and
+SELinux policy compile; the Cloud VM and bootc/Atomic VM jobs were skipped
+by default. No local `rpmbuild`, Mock, `dnf`, systemd service start or
+SELinux enforcing run has been performed; VM installation, service
+lifecycle, upgrade and enforcing-mode behavior remain pending.
 
 Historical manual run `51415543068` (Fedora RPM and Atomic validation) did
 not complete successfully. Recorded failures were the missing RPM

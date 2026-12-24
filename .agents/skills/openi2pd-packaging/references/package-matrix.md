@@ -99,33 +99,52 @@ compatibility symlinks/dual-read and tests.
 
 - Debian/Devuan/Ubuntu: `dpkg-buildpackage`, lintian, autopkgtest, `dpkg -L`,
   conffile and upgrade/remove/purge, Devuan SysV/Excalibur and Ubuntu
-  universe/`.ddeb` checks. The common DEP-8 control resolves the
-  `systemd | sysvinit-core` alternative and static sysusers/tmpfiles are
-  installed directly; no PPA/repository.
+  universe/`.ddeb` checks. Runs `51612650351` and `51612707008` on
+  `79cf34a95` passed the default Debian/Devuan/Ubuntu container lanes,
+  autopkgtest and Debian stable upgrade lifecycle; booted service starts,
+  AppArmor enforcing, Ubuntu upgrade lifecycle and host piuparts remain
+  pending. The common DEP-8 control resolves the `systemd | sysvinit-core`
+  alternative and static sysusers/tmpfiles are installed directly; no
+  PPA/repository.
 - Arch/Artix: `makepkg`, namcap, clean chroot/VM, pacman install/upgrade/
   removal, `.pacnew`/`.pacsave`, per-init service start/stop; no AUR/repo.
+  Run `51612639313` on `79cf34a95` passed all ten stable/git rows through
+  makepkg/namcap/`.SRCINFO`/pacman lifecycle and static init checks; opt-in
+  clean-chroot and booted init starts remain pending.
 - Fedora: manual `rpmbuild`/`rpmlint`/Mock lanes, payload/config/scriptlet
   assertions, dnf install/upgrade/remove in a Fedora VM, SELinux enforcing
   and `ausearch` AVC checks, and a real bootc/rpm-ostree multi-deployment
   VM; container-only builds do not validate SELinux enforcing/immutable host.
+  Run `51612645099` on `79cf34a95` passed Fedora 44/45/Rawhide RPM builds,
+  211-test `%check`, rpmlint, Mock and SELinux policy compile; opt-in VM/
+  bootc and enforcing checks remain pending.
 - SELinux policy compile via Fedora devel Makefile; `semodule -l`,
   label/port/boolean inspection, custom `semanage fcontext`/`restorecon` and
   `semanage port`, lock/TUI-socket write check with
   `openi2pd_core_state_writes=false`; no permissive/`dontaudit` workarounds.
+  Compilation passed in `51612645099`; enforcing validation still pending.
 - AppArmor: `apparmor_parser -Q -T` syntax (router, TUI and container),
   anchored/brace/comment-stripped static contracts plus enforcing kernel
   load, service/worker/TUI path exercise and audit checks; no
-  complain/unconfined/permissive/dontaudit.
+  complain/unconfined/permissive/dontaudit. Parsing/static checks passed in
+  `51612724948`/`51612650351`; enforcing remains pending.
 - Homebrew on Linux: manual `brew style`, `brew audit --strict --online`,
   `brew install --build-from-source`, `brew test`, `brew linkage --test`,
   `brew services info`, and optional bottle artifacts; macOS unsupported.
+  Run `51614061005` on `79cf34a95` passed x86_64 and arm64 source
+  validation; service execution and bottles remain unvalidated.
 - systemd: `systemd-analyze verify`; start/stop/restart/status/reload.
 - OpenRC/runit/s6/s6-rc/Shepherd/SysV/dinit: start/stop/restart/status/
   reload in manual CI/VM; exact stop budgets and signal/shutdown ordering.
+  Service-install matrix (`51612650351`) and Arch/Artix static init checks
+  (`51612639313`) passed; live manager starts remain pending.
 - OpenBSD: rc.d lifecycle, pidfile, sandbox paths, TUI/log worker, and the
-  external `port/` merge template (`PLIST`, `@rcscript`, `@sample`).
+  external `port/` merge template (`PLIST`, `@rcscript`, `@sample`). Native
+  build/tests passed in `51612678445`; port `pkg_add`/rc.d remains pending.
 - Reproducibility: source `git archive`+`gzip -n` comparison and checksum;
-  binary/package two-build `diffoscope` evidence not yet available.
+  Debian binary/source two-build `diffoscope` comparison passed in
+  `51612724948` on `79cf34a95`; RPM/static musl/container/Arch formats still
+  lack two-build evidence.
 - No TUI unit/init script; no duplicate daemon; no service auto-start on
   install; helpers may enable it without creating a second action.
 - Keep license/copyright/NEWS/changelog provenance; static packages may
