@@ -198,10 +198,10 @@ fi
 dnf -y --setopt=install_weak_deps=False install \
   rpm-build rpmdevtools redhat-rpm-config rpmlint cmake ninja-build \
   gcc-c++ zlib-devel boost-devel boost-json boost-url openssl-devel \
-  miniupnpc-devel ncurses-devel systemd-rpm-macros perl-generators \
-  perl-interpreter git-core checkpolicy selinux-policy-devel \
-  policycoreutils make gawk m4 desktop-file-utils createrepo_c chrpath \
-  cpio bzip2
+  miniupnpc-devel ncurses-devel systemd-rpm-macros systemd-devel \
+  perl-generators perl-interpreter git-core git gzip tar checkpolicy \
+  selinux-policy selinux-policy-devel policycoreutils make gawk m4 \
+  desktop-file-utils cpio bzip2
 
 topdir="$repo_root/rpm-build-topdir"
 if [ -e "$topdir" ]; then
@@ -382,13 +382,13 @@ grep -Fxq '/etc/i2pd/i2pd.conf' "$output_dir/config-files.txt" ||
 
 all_paths="$(
   for rpm in "${bin_rpms[@]}"; do
-    rpm -qpl "$rpm"
+    rpm -qp --qf '[%{FILENAMES}\n]' "$rpm"
   done
 )"
 while IFS= read -r path; do
   case "$path" in
-    /var/lib/i2pd | /var/lib/i2pd/* | /var/log/i2pd | /var/log/i2pd/*)
-      fail "package payload must not own runtime state path: $path"
+    /var | /var/*)
+      fail "package payload must not own any /var path: $path"
       ;;
   esac
 done <<<"$all_paths"
@@ -463,6 +463,13 @@ assert_fixed_text "spec must use %systemd_preun" \
   '%systemd_preun i2pd.service' "$spec_text"
 assert_fixed_text "spec must use %systemd_postun_with_restart" \
   '%systemd_postun_with_restart i2pd.service' "$spec_text"
+assert_fixed_text "spec must require systemd-devel for %{?selinux_requires}" \
+  'BuildRequires: systemd-devel' "$spec_text"
+assert_fixed_text "spec must keep %{?selinux_requires}" \
+  '%{?selinux_requires}' "$spec_text"
+if grep -Eq '^%ghost([[:space:]]|$)' "$spec_text"; then
+  fail "spec must not declare %ghost payload entries"
+fi
 scripts_text="$(rpm -qp --scripts "$main_rpm")"
 assert_text "i2pd scriptlets lack postinstall" 'postinstall' "$scripts_text"
 assert_text "i2pd scriptlets lack preuninstall" 'preuninstall' "$scripts_text"
@@ -471,6 +478,11 @@ assert_text "i2pd scriptlets must expand systemd macros" 'systemd' "$scripts_tex
 if grep -Fq -- 'systemctl disable --now' <<<"$scripts_text"; then
   fail "i2pd scriptlets contain raw systemctl disable --now"
 fi
+selinux_scripts="$(rpm -qp --scripts "$selinux_rpm")"
+assert_fixed_text "i2pd-selinux scriptlets must label default ports" \
+  'openi2pd_http_port_t' "$selinux_scripts"
+assert_fixed_text "i2pd-selinux scriptlets must use semanage port" \
+  'semanage port' "$selinux_scripts"
 
 srpm_listing="$(rpm -qpl "$srpm")"
 assert_text "SRPM must include the spec" '\.spec$' "$srpm_listing"

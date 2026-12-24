@@ -7,75 +7,123 @@ openi2pd package and service matrix.
 # Package and service matrix
 
 Use with `SKILL.md`. This is a static inventory; package/service execution is
-manual GitHub Actions CI only.
+manual GitHub Actions CI only. All multi-distribution packaging is
+Implemented / static, Pending CI compilation and Pending CI tests; the
+published 4.1.0 artifacts are historical validated evidence.
 
 ## Package surfaces
 
 | Surface | Files | Notes |
 |---|---|---|
-| Debian source package | `debian/` | debhelper 13; `i2pd` + `i2pd-tui` |
-| Static Debian bundle | `contrib/static/debian/` | separate manifests; do not merge blindly |
-| RPM | `contrib/rpm/i2pd.spec`, `i2pd-git.spec`, `source.sha256`, `README.md` | Fedora 44/45/Rawhide + Atomic; subpackages `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc`; `%cmake`/Ninja; sysusers/tmpfiles; SELinux policy; no `/var` payload |
-| SELinux | `contrib/selinux/openi2pd.{te,if,fc}`, `README.md` | targeted policy; core/worker/TUI domains; per-service port types and five booleans; worker `/proc/self/attr/exec` transitions; custom labels/ports via `semanage` |
-| Homebrew | `contrib/homebrew/Formula/openi2pd.rb`, `README.md` | Linux-only tap `daviduhden/homebrew-openi2pd`; release source SHA-256; `brew services`; no macOS/bottles yet |
-| Static build | `contrib/static/package.sh`, `contrib/static/build-musl.sh`, `contrib/static/i2pd.spec` | no runtime downloads; sysusers/tmpfiles and standard systemd macros |
-| Docker | `contrib/docker/` | non-root/runtime policy; no HTTP console |
-| OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | rc.d, login class, config, port/PLIST merge template |
-| Man pages | `man/i2pd.1`, `i2pdctl.1`, `i2pd-tui.1` | installed by manifests |
+| Debian/Devuan/Ubuntu source package | `debian/` | common package; debhelper-compat 13; `3.0 (quilt)` non-native; `i2pd` + `i2pd-tui`; `I2PD_SERVICE_MANAGER=none`; dpkg-buildflags/parallel; SysV fallback for Devuan; Ubuntu `.ddeb` debug symbols |
+| Static Debian bundle | `contrib/static/debian/`, `contrib/static/package.sh` | separate manifests; `3.0 (native)`; bundled notices/copyright; `SOURCE_DATE_EPOCH`-aware changelog date; may omit AppArmor/SELinux (pending decision) |
+| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `docker-i2pd` | router/TUI profiles and container sample; `dh_apparmor` router load; optional `apparmor`; worker re-exec stays same profile (`mixr`) |
+| Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | `PKGBUILD`/`.SRCINFO`/README; CMake/Ninja; systemd/sysusers/tmpfiles; split payload; `openi2pd` names conflict/provide upstream `i2pd`; no AUR/repo publication |
+| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | no mandatory systemd/libsystemd; OpenRC/runit/s6/dinit variants; Artix conventions `/etc/init.d`+`/etc/conf.d`, `/etc/runit/sv`, `/etc/s6/sv`, `/etc/dinit.d`; no repo publication |
+| Pacman contract | all `contrib/arch`/`contrib/artix` `PKGBUILD`/`.SRCINFO` | `tools/scripts/update-packaging-metadata.pl` validates/updates version, source URL/checksum, `.SRCINFO`; `pkgrel` policy; `backup=()`/`.pacnew`/`.pacsave`; no publication |
+| RPM | `contrib/rpm/i2pd.spec`, `i2pd-git.spec`, `source.sha256`, `README.md` | Fedora 44/45/Rawhide + Atomic; subpackages `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc`; `%cmake`/Ninja; sysusers/tmpfiles as `i2pd.conf`; SELinux policy; no `/var` payload/ghost or `/usr/etc`; pending spec fixes |
+| SELinux | `contrib/selinux/openi2pd.{te,if,fc}`, `README.md` | targeted policy; core/worker/TUI domains; per-service port types and five booleans; worker `/proc/self/attr/exec` transitions; `openi2pd_core_state_writes=false` lock/TUI-socket correction pending; custom labels/ports via `semanage` |
+| Homebrew | `contrib/homebrew/Formula/openi2pd.rb`, `README.md` | Linux-only tap `daviduhden/homebrew-openi2pd`; release source SHA-256; `brew services`; `deny_network_access!`; no macOS/bottles yet; seven style fixes pending CI |
+| Static build | `contrib/static/package.sh`, `contrib/static/build-musl.sh`, `contrib/static/i2pd.spec` | no runtime downloads; sysusers/tmpfiles and standard systemd macros; Alpine/package pinning and reproducibility gaps open |
+| Docker | `contrib/docker/` | non-root `i2pd` group/account, `0700` `/home/i2pd/data`, root-owned read-only config, `umask 077`/`chdir` entrypoint; no TUI/HTTP console; runtime validation pending |
+| OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | rc.d, login class, config, port/PLIST template; `share/examples/var/i2pd/subscriptions.txt` root-owned read-only; `/var/i2pd` `0700` `_i2pd` state authority; pending `pkg_create`/`pkg_add` |
+| Man pages | `man/i2pd.1`, `i2pdctl.1`, `i2pd-tui.1`, `openi2pd-tools.1` | installed by manifests/components |
 | Desktop/metadata | `contrib/openi2pd.desktop`, `Win32/Resource.*` | identity only |
 
 ## Service managers
 
 | Manager | Files | Install selection |
 |---|---|---|
-| systemd | `contrib/i2pd.service`, `contrib/sysusers.d/i2pd.conf`, `contrib/tmpfiles.d/i2pd.conf`, `debian/i2pd.tmpfiles` | `systemd`; Debian installs its own tmpfiles |
-| OpenRC | `contrib/openrc/i2pd.openrc`, `contrib/openrc/conf.d/i2pd` | `openrc` |
-| runit | `contrib/runit/i2pd/` | `runit` |
-| s6 | `contrib/s6/i2pd/` | `s6` |
+| systemd | `contrib/i2pd.service`, `contrib/sysusers.d/i2pd.conf`, `contrib/tmpfiles.d/i2pd.conf`, `debian/i2pd.tmpfiles` | `systemd`; Debian installs its own tmpfiles; installed basenames are `i2pd.conf` |
+| OpenRC | `contrib/openrc/i2pd.openrc`, `contrib/openrc/conf.d/i2pd` | `openrc`; Devuan/Artix paths `/etc/init.d`+`/etc/conf.d` |
+| runit | `contrib/runit/i2pd/` | `runit`; Devuan `update-service --add /etc/sv/i2pd` (`/etc/service`/`/etc/runit/runsvdir/default`); Artix `/etc/runit/sv` |
+| s6 | `contrib/s6/i2pd/` | `s6`; Artix `/etc/s6/sv` |
 | s6-rc | `contrib/s6-rc/source/i2pd/` | `s6-rc` |
 | GNU Shepherd | `contrib/shepherd/i2pd.scm` | `shepherd` |
-| SysVinit | `contrib/sysvinit/i2pd` | `sysvinit` |
-| Upstart/dinit | `contrib/upstart/`, `contrib/dinit/` | documentation/legacy; no competing install |
-| OpenBSD | `contrib/openbsd/i2pd.rc` | native package |
+| SysVinit | `contrib/sysvinit/i2pd` | `sysvinit`; Debian/Devuan `/etc/init.d/i2pd` + `/etc/default/i2pd` |
+| Upstart/dinit | `contrib/upstart/`, `contrib/dinit/` | Upstart remains uninstalled sample; Artix `openi2pd-dinit` package supplies dinit; CMake manager matrix currently rejects dinit/Upstart unless changed with tests |
 
-Exactly one manager per package. `none` installs no service. The TUI is never
-a service. No definition may start a second router instance.
+Exactly one manager/init variant per package. `none` installs no service. The
+TUI is never a service. No definition may start a second router instance or
+auto-start on package installation.
+
+## Documentation and checker map
+
+- `docs/packaging/README.md` — index, status legend, source map, preserved
+  identifiers and checkers.
+- `docs/packaging/DEBIAN.md`, `DEVUAN.md`, `UBUNTU.md` — common `debian/`,
+  Devuan SysV/non-systemd caveats, Ubuntu LTS/toolchain/`.ddeb`/repository
+  limits.
+- `docs/packaging/APPARMOR.md` — router/TUI path model, worker re-exec
+  limitation, local includes, container sample and enforcing limits.
+- `docs/packaging/ARCH.md`, `ARTIX.md`, `PACMAN.md` — Arch/Artix recipes,
+  init variants and PKGBUILD/.SRCINFO/pacman contract.
+- `docs/packaging/FEDORA.md`, `FEDORA-ATOMIC.md`, `SELINUX.md`,
+  `HOMEBREW.md` — Fedora/Atomic/SELinux/Homebrew details and historical
+  failures.
+- `docs/packaging/REPRODUCIBILITY.md` — source vs binary reproducibility,
+  pinning and required `diffoscope` evidence.
+- `docs/packaging/COMPATIBILITY.md` — required status matrix and evidence
+  gaps.
+- `docs/packaging/INIT-SYSTEMS.md` — cross-linked init-system reference
+  (owned by the init/service documentation workstream).
+- Checkers: `tests/check-packaging.cmake`, `check-services.cmake`,
+  `check-selinux-policy.cmake`, `check-build-system.cmake`,
+  `check-legal-metadata.cmake`, `update-packaging-metadata.pl --check`,
+  `check-doc-links.pl`, `check-doc-nav.pl`.
 
 ## Paths and identity
 
 Preserve:
 
-- binary: `i2pd`, `i2pd-tui`, `i2pd-tools` names;
-- config: `/etc/i2pd/i2pd.conf`, `/etc/i2pd/tunnels.conf`;
+- binaries: `i2pd`, `i2pd-tui`, native tools and `i2pdctl`;
+- config: `/etc/i2pd/i2pd.conf`, `tunnels.conf`; `/etc/default/i2pd` for
+  SysV; Homebrew prefix `etc/i2pd`;
 - data: `/var/lib/i2pd` on Linux, `/var/i2pd` on OpenBSD;
-- runtime/pid/log paths documented by the service manager;
-- unprivileged `i2pd` user/group where packaging creates one.
+- runtime/pid/log: `/run/i2pd`, `/var/log/i2pd` (Homebrew prefix `var`);
+- certificates/shared data: `/usr/share/i2pd`;
+- unprivileged `i2pd` user/group and service names `i2pd.service`/`i2pd`;
+- journal filter `SyslogIdentifier=open-i2pd`.
 
-A path change requires migration, compatibility symlinks/dual-read and tests.
+`/etc/i2pd/subscriptions.txt` is a packaged sample; the live path is under
+the data directory (`DataDirPath`/`addressbook.subscriptions`). Never
+introduce `/etc/openi2pd`, `/var/lib/openi2pd` or `/var/log/openi2pd`
+without a separate migration. A path change requires migration,
+compatibility symlinks/dual-read and tests.
 
 ## Validation
 
-- Debian: `dpkg-buildpackage`, `lintian`, `autopkgtest`, `dpkg -L`, conffile
-  and upgrade/remove/purge checks.
+- Debian/Devuan/Ubuntu: `dpkg-buildpackage`, lintian, autopkgtest, `dpkg -L`,
+  conffile and upgrade/remove/purge, Devuan SysV/Excalibur and Ubuntu
+  universe/`.ddeb` checks. Devuan's common `systemd` test dependency needs
+  adaptation; no PPA/repository.
+- Arch/Artix: `makepkg`, namcap, clean chroot/VM, pacman install/upgrade/
+  removal, `.pacnew`/`.pacsave`, per-init service start/stop; no AUR/repo.
 - Fedora: manual `rpmbuild`/`rpmlint`/Mock lanes, payload/config/scriptlet
   assertions, dnf install/upgrade/remove in a Fedora VM, SELinux enforcing
-  and `ausearch` AVC checks, and a real bootc/rpm-ostree VM. Container-only
-  builds do not validate SELinux enforcing or immutable host semantics.
-- SELinux policy compile via the Fedora devel Makefile; `semodule -l`,
+  and `ausearch` AVC checks, and a real bootc/rpm-ostree multi-deployment
+  VM; container-only builds do not validate SELinux enforcing/immutable host.
+- SELinux policy compile via Fedora devel Makefile; `semodule -l`,
   label/port/boolean inspection, custom `semanage fcontext`/`restorecon` and
-  `semanage port` checks; no permissive/`dontaudit` workarounds.
+  `semanage port`, lock/TUI-socket write check with
+  `openi2pd_core_state_writes=false`; no permissive/`dontaudit` workarounds.
+- AppArmor: `apparmor_parser -Q` syntax plus enforcing kernel load, service/
+  worker/TUI path exercise and audit checks; no complain/unconfined.
 - Homebrew on Linux: manual `brew style`, `brew audit --strict --online`,
   `brew install --build-from-source`, `brew test`, `brew linkage --test`,
-  `brew services info`, and optional bottle artifacts; macOS remains
-  unsupported until upstream adds a validated port.
+  `brew services info`, and optional bottle artifacts; macOS unsupported.
 - systemd: `systemd-analyze verify`; start/stop/restart/status/reload.
-- OpenRC/runit/s6/s6-rc/Shepherd/SysV: start/stop/restart/status/reload in
-  manual GitHub Actions CI; signal/shutdown ordering.
+- OpenRC/runit/s6/s6-rc/Shepherd/SysV/dinit: start/stop/restart/status/
+  reload in manual CI/VM; exact stop budgets and signal/shutdown ordering.
 - OpenBSD: rc.d lifecycle, pidfile, sandbox paths, TUI/log worker, and the
   external `port/` merge template (`PLIST`, `@rcscript`, `@sample`).
+- Reproducibility: source `git archive`+`gzip -n` comparison and checksum;
+  binary/package two-build `diffoscope` evidence not yet available.
 - No TUI unit/init script; no duplicate daemon; no service auto-start on
   install; helpers may enable it without creating a second action.
-- Keep license/copyright/NEWS/changelog provenance.
+- Keep license/copyright/NEWS/changelog provenance; static packages may
+  omit AppArmor/SELinux policy pending decision.
 
 All dynamic checks are pending unless the packaging/manual CI run actually
-passes.
+passes; historical run outcomes are recorded in `docs/ci.md` and
+`docs/BUILD-REGRESSIONS.md` and never validate local changes.

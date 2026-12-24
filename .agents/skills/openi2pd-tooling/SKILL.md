@@ -31,9 +31,11 @@ include auxiliary modules under `scripts/lib/` without requiring a shebang.
 - `tools/CMakeLists.txt`, `tools/*.cpp`, `tools/common/`,
   `tools/firewall.hpp`, `tools/routerinfo.cpp`.
 - `tools/scripts/` (`i2pdctl`, `validate-branding.pl`,
-  `check-doc-links.pl`, `check-doc-nav.pl`) and `tools/tests/`. Tooling owns
-  these scripts;
-  documentation consumes the link/branding results and owns docs content.
+  `check-doc-links.pl`, `check-doc-nav.pl`,
+  `update-packaging-metadata.pl`) and `tools/tests/` (including
+  `update-packaging-metadata.t` and `maintenance-checkers.t`). Tooling owns
+  these scripts; documentation consumes the link/branding results and owns
+  docs content, while packaging owns the metadata values and layout.
 - `tests/test-routerinfo-firewall.cpp`, tool inventory/smoke/regression CMake
   checks and `tools/README.md`.
 - Relevant docs under `docs/tools/`, especially the changed tool and
@@ -121,6 +123,15 @@ a TUI client.
   Never let it execute repository code.
 
 ## Known issues and decisions
+- `update-packaging-metadata.pl` now validates/updates Arch/Artix
+  `PKGBUILD`/paired `.SRCINFO` alongside RPM, Homebrew, OpenBSD, man pages
+  and `i2pdctl`. Keep `SOURCE_DATE_EPOCH` and Debian changelog date handling
+  deterministic, validate every target before atomic writes, and never let
+  it publish, commit or invent a checksum. `update-packaging-metadata.t`
+  and `maintenance-checkers.t` are compile-free regressions; run them only
+  in manual CI. `check-doc-links.pl`/`check-doc-nav.pl` must keep every
+  `docs/packaging/` page navigable (including `README.md` and
+  `INIT-SYSTEMS.md` once present) and reject missing anchors/HTML.
 - Check JUnit operands per invocation, including ctest.exe. Require a
   nonempty path. Inspect both the image loop and the upload list when
   adding sanitizer diagnostics.

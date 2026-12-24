@@ -6,15 +6,19 @@
 #
 # Debhelper rules for the CMake/Ninja build. CMake installs runtime,
 # tools, documentation and man pages into debian/tmp; debhelper assigns
-# them to i2pd and i2pd-tui, loads the AppArmor profile and integrates
-# systemd, SysV, sysusers, tmpfiles and logrotate.
+# them to i2pd and i2pd-tui, loads the AppArmor profiles when the helper
+# is available, and integrates systemd, SysV, sysusers, tmpfiles and
+# logrotate. The static sysusers, tmpfiles, unit and AppArmor payloads
+# are installed either way so a build without an optional helper still
+# ships a complete, working package on Debian, Ubuntu and Devuan.
 #
 
 # CMake is the only supported build system. This file is executed by
 # debhelper, not by the project's POSIX make front-end. The direct CMake
 # invocation bypasses dh_auto_configure, so pass the dpkg-buildflags
 # values explicitly (including PIE/FORTIFY/RELRO/NOW) and enable the
-# project's own hardening diagnostics.
+# project's own hardening diagnostics. Reproducible build flags stay
+# explicit so older dpkg defaults cannot change them.
 #
 # Build inputs: the packaging reads only the checked-out source tree and
 # the Build-Depends that the build environment provides; it downloads
@@ -22,8 +26,17 @@
 # DEB_HOST_ARCH selects the target architecture. The rules run
 # unprivileged (Rules-Requires-Root: no) and write only below
 # build-debian/ and debian/tmp/.
-export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all reproducible=+timeless,+fixfilepath,+fixdebugpath
 export DEB_CXXFLAGS_MAINT_APPEND = -Wall -pedantic
+
+# debhelper and dpkg-buildpackage normally provide SOURCE_DATE_EPOCH.
+# Keep an explicit caller value and otherwise derive the standard value
+# from the latest changelog entry for standalone debian/rules runs. Do
+# not export an empty value: some dpkg-deb versions reject it.
+SOURCE_DATE_EPOCH ?= $(shell dpkg-parsechangelog -S Timestamp 2>/dev/null)
+ifneq ($(strip $(SOURCE_DATE_EPOCH)),)
+export SOURCE_DATE_EPOCH
+endif
 
 %:
 	dh $@
@@ -68,26 +81,64 @@ override_dh_auto_install:
 	# directly into the build host's installed service or state paths.
 	sh debian/build-driver.sh install "$(CURDIR)"
 
-# dh_apparmor installs the local include and reloads the profile. The
-# profile itself is in i2pd.install; running the helper after dh_install
-# keeps the profile and the maintscript snippets in the same package.
+# Install the two AppArmor profiles for their owning packages. The helper
+# emits the local include creation and reload snippets; when it is not
+# installed the profile files from the manifests are still shipped and
+# no AppArmor action is attempted. Keep the calls package-scoped so each
+# binary package only reloads its own profile.
 override_dh_install:
 	dh_install
-	dh_apparmor --profile-name=usr.bin.i2pd -pi2pd
+	if command -v dh_apparmor >/dev/null 2>&1; then \
+		dh_apparmor --profile-name=usr.bin.i2pd -pi2pd; \
+	fi
+	if command -v dh_apparmor >/dev/null 2>&1; then \
+		dh_apparmor --profile-name=usr.bin.i2pd-tui -pi2pd-tui; \
+	fi
 
-# Keep the SysV script for non-systemd systems. dh_installinit owns the
-# single enable/start/stop action through invoke-rc.d, which reaches the
-# native unit on a systemd host and the SysV script elsewhere.
+# The sysusers policy is installed without generated systemd-sysusers
+# maintainer scripts and without adding a systemd dependency to Depends:
+# debian/postinst creates the service account portably with adduser.
+# dh-sequence-installsysusers enables this helper in compat 13; compat 14
+# includes it in the default sequence. --no-scripts still installs the
+# policy file but skips the generated systemd-sysusers call and the
+# systemd alternative dependency. If the helper is unavailable, install
+# the static policy directly; never emit a maintainer-script failure.
+override_dh_installsysusers:
+	if command -v dh_installsysusers >/dev/null 2>&1; then \
+		dh_installsysusers --no-scripts; \
+	elif [ -d debian/i2pd ]; then \
+		install -D -m 0644 debian/i2pd.sysusers \
+			debian/i2pd/usr/lib/sysusers.d/i2pd.conf; \
+	fi
+
+# Keep the SysV script for non-systemd systems (including Devuan).
+# dh_installinit owns the single enable/start/stop action through
+# invoke-rc.d, which reaches the native unit on a systemd host and the
+# SysV script elsewhere; --skip-systemd-native is added by compat 13.
 # dh_installsystemd installs and enables the unit but must not add a
-# second start/stop action.
+# second start/stop action. Guard the systemd helper so a reduced
+# debhelper still installs the unit file directly.
 override_dh_installinit:
 	dh_installinit
 
 override_dh_installsystemd:
-	dh_installsystemd --no-start
+	if command -v dh_installsystemd >/dev/null 2>&1; then \
+		dh_installsystemd --no-start; \
+	elif [ -d debian/i2pd ]; then \
+		install -D -m 0644 debian/i2pd.service \
+			debian/i2pd/usr/lib/systemd/system/i2pd.service; \
+	fi
 
+# Ship the tmpfiles policy directly and do not invoke dh_installtmpfiles:
+# that helper always emits a postinst snippet running systemd-tmpfiles
+# --create, and the `d` entries would re-apply 0700 on every package
+# upgrade, defeating the administrator-mode preservation contract. The
+# static policy is still consumed by systemd-tmpfiles at boot, where the
+# same documented drop-in requirement applies. This also avoids a hard
+# dependency on any systemd tool on Devuan and other non-systemd hosts.
 override_dh_installtmpfiles:
-	dh_installtmpfiles
+	install -D -m 0644 debian/i2pd.tmpfiles \
+		debian/i2pd/usr/lib/tmpfiles.d/i2pd.conf
 
 # Keep per-image DWARF optimization. The multifile mode emits GNU
 # alternate forms that the debugedit used later by dh_strip rejects.

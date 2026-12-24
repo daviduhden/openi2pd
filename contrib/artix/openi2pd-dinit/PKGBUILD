@@ -1,0 +1,44 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: PKGBUILD (Artix Linux dinit service).
+#
+# Installs only the dinit service description from the upstream
+# release archive under Artix's /etc/dinit.d layout. The service is not
+# enabled or started at install time and requires dinit 0.19 or newer.
+#
+# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+
+pkgname=openi2pd-dinit
+pkgver=4.1.0
+pkgrel=1
+pkgdesc='dinit service scripts for openi2pd'
+arch=('any')
+url='https://github.com/daviduhden/openi2pd'
+license=('BSD-3-Clause')
+depends=('openi2pd' 'dinit>=0.19')
+provides=('init-openi2pd' 'init-i2pd')
+conflicts=('init-openi2pd' 'init-i2pd' 'i2pd-dinit')
+source=(
+  "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
+)
+sha256sums=('c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3')
+
+prepare() {
+  local path
+  for path in contrib/dinit/i2pd LICENSE; do
+    if [[ ! -f "${srcdir}/openi2pd-${pkgver}/${path}" ]]; then
+      printf 'openi2pd-dinit: missing expected source path: %s\n' "${path}" >&2
+      return 1
+    fi
+  done
+}
+
+package() {
+  local src="${srcdir}/openi2pd-${pkgver}"
+
+  install -Dm644 "${src}/contrib/dinit/i2pd" \
+    "${pkgdir}/etc/dinit.d/i2pd"
+  install -Dm644 "${src}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

@@ -1,0 +1,220 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: Arch Linux and Artix Linux packaging validation.
+#
+# Manual evidence workflow for the checked-in PKGBUILD recipes on official
+# Arch Linux and Artix Linux container images (systemd, OpenRC, runit, s6
+# and dinit variants). Each job builds the split packages from a
+# deterministic archive of the checked-out commit, runs namcap, inspects
+# package metadata, performs pacman install/reinstall/upgrade/remove checks
+# and validates init-service files statically. It never starts an init
+# system or service and never publishes packages to a repository or AUR.
+# The optional clean-chroot job requires a privileged container and Arch
+# devtools; it is default-off.
+
+---
+name: Arch and Artix packaging validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      pinned_images:
+        description: Use reviewed container image digests instead of mutable tags
+        type: boolean
+        default: false
+      run_clean_chroot:
+        description: Run the privileged Arch devtools clean-chroot build job
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  arch-artix:
+    name: Arch/Artix packages (${{ matrix.id }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: arch
+            name: Arch Linux
+            image: archlinux:base-devel
+            pinned: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
+            init: systemd
+            recipes: contrib/arch/openi2pd
+          - id: artix-openrc
+            name: Artix Linux OpenRC
+            image: artixlinux/artixlinux:base-openrc
+            pinned: artixlinux/artixlinux:base-openrc@sha256:213da9703d6253c2e96ac28e0d214322c4d59800e0e2891dd288d1cc758bdf43
+            init: openrc
+            recipes: contrib/artix/openi2pd contrib/artix/openi2pd-openrc
+          - id: artix-runit
+            name: Artix Linux runit
+            image: artixlinux/artixlinux:base-runit
+            pinned: artixlinux/artixlinux:base-runit@sha256:c952f099c33e42b43745870658ac11a418348bc75e441ffb2675ee179798ab3f
+            init: runit
+            recipes: contrib/artix/openi2pd contrib/artix/openi2pd-runit
+          - id: artix-s6
+            name: Artix Linux s6
+            image: artixlinux/artixlinux:base-s6
+            pinned: artixlinux/artixlinux:base-s6@sha256:2e3de2f985aece5f30722ca4add18256d6450ff2c19b7cdd3a2b2850c42f15ed
+            init: s6
+            recipes: contrib/artix/openi2pd contrib/artix/openi2pd-s6
+          - id: artix-dinit
+            name: Artix Linux dinit
+            image: artixlinux/artixlinux:base-dinit
+            pinned: artixlinux/artixlinux:base-dinit@sha256:855438b81845f4d2117a20f40b083c113d8357f7650936d621ecad0fedd60de3
+            init: dinit
+            recipes: contrib/artix/openi2pd contrib/artix/openi2pd-dinit
+    env:
+      DISTRO_ID: ${{ matrix.id }}
+      DISTRO_NAME: ${{ matrix.name }}
+      INIT_SYSTEM: ${{ matrix.init }}
+      RECIPE_DIRS: ${{ matrix.recipes }}
+      ARCH_IMAGE: ${{ inputs.pinned_images && matrix.pinned || matrix.image }}
+      OUTPUT_DIR: arch-out/${{ matrix.id }}
+      VALIDATE_UPGRADE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: bash contrib/ci/prepare-source-archive.sh dist
+      - name: Build and validate packages in Arch/Artix container
+        id: container
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "arch-out/${DISTRO_ID}" evidence
+          timeout --kill-after=30s 600s docker pull "$ARCH_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$ARCH_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
+          timeout --kill-after=30s 7200s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e DISTRO_ID -e DISTRO_NAME -e INIT_SYSTEM -e RECIPE_DIRS \
+            -e ARCH_IMAGE="$ARCH_IMAGE" \
+            -e SOURCE_ARCHIVE -e SOURCE_SHA256_FILE \
+            -e SOURCE_REVISION -e SOURCE_DATE_EPOCH -e I2PD_VERSION \
+            -e OUTPUT_DIR -e VALIDATE_UPGRADE \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            "$ARCH_IMAGE" bash contrib/ci/arch-build-test.sh \
+            2>&1 | tee "evidence/${DISTRO_ID}.log"
+      - name: Finalize Arch/Artix package evidence
+        if: always()
+        shell: bash
+        env:
+          CONTAINER_OUTCOME: ${{ steps.container.outcome }}
+        run: |
+          set -euo pipefail
+          out="arch-out/${DISTRO_ID}"
+          mkdir -p "$out"
+          if [ -f "evidence/${DISTRO_ID}.log" ]; then
+            cp -- "evidence/${DISTRO_ID}.log" "$out/container.log"
+          fi
+          if [ -f "evidence/${DISTRO_ID}-image.txt" ]; then
+            cp -- "evidence/${DISTRO_ID}-image.txt" "$out/container-image.txt"
+          fi
+          if [ -z "$(find "$out" -type f -print -quit)" ]; then
+            printf 'container_outcome=%s\n' "$CONTAINER_OUTCOME" \
+              > "$out/container-status.txt"
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            "$out" "arch-$DISTRO_ID" "$INIT_SYSTEM" "$ARCH_IMAGE"
+      - name: Upload Arch/Artix package evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pkg-${{ matrix.id }}
+          path: |
+            arch-out/${{ matrix.id }}
+            evidence/${{ matrix.id }}.log
+            evidence/${{ matrix.id }}-image.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  arch-clean-chroot:
+    name: Arch Linux clean-chroot build
+    if: ${{ inputs.run_clean_chroot }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DISTRO_ID: arch-clean-chroot
+      DISTRO_NAME: Arch Linux clean chroot
+      INIT_SYSTEM: systemd
+      RECIPE_DIRS: contrib/arch/openi2pd
+      ARCH_IMAGE: ${{ inputs.pinned_images && 'archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36' || 'archlinux:base-devel' }}
+      OUTPUT_DIR: arch-out/arch-clean-chroot
+      BUILD_MODE: clean-chroot
+      VALIDATE_UPGRADE: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: bash contrib/ci/prepare-source-archive.sh dist
+      - name: Build package in privileged Arch clean chroot
+        id: container
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "arch-out/${DISTRO_ID}" evidence
+          timeout --kill-after=30s 600s docker pull "$ARCH_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$ARCH_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
+          timeout --kill-after=30s 7200s docker run --rm \
+            --privileged --cap-add SYS_ADMIN \
+            -v "$PWD:/work" -w /work \
+            -e DISTRO_ID -e DISTRO_NAME -e INIT_SYSTEM -e RECIPE_DIRS \
+            -e ARCH_IMAGE="$ARCH_IMAGE" \
+            -e SOURCE_ARCHIVE -e SOURCE_SHA256_FILE \
+            -e SOURCE_REVISION -e SOURCE_DATE_EPOCH -e I2PD_VERSION \
+            -e OUTPUT_DIR -e BUILD_MODE -e VALIDATE_UPGRADE \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            "$ARCH_IMAGE" bash contrib/ci/arch-build-test.sh \
+            2>&1 | tee "evidence/${DISTRO_ID}.log"
+      - name: Finalize Arch clean-chroot evidence
+        if: always()
+        shell: bash
+        env:
+          CONTAINER_OUTCOME: ${{ steps.container.outcome }}
+        run: |
+          set -euo pipefail
+          out="arch-out/${DISTRO_ID}"
+          mkdir -p "$out"
+          if [ -f "evidence/${DISTRO_ID}.log" ]; then
+            cp -- "evidence/${DISTRO_ID}.log" "$out/container.log"
+          fi
+          if [ -f "evidence/${DISTRO_ID}-image.txt" ]; then
+            cp -- "evidence/${DISTRO_ID}-image.txt" "$out/container-image.txt"
+          fi
+          if [ -z "$(find "$out" -type f -print -quit)" ]; then
+            printf 'container_outcome=%s\n' "$CONTAINER_OUTCOME" \
+              > "$out/container-status.txt"
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            "$out" "arch-clean-chroot" "$INIT_SYSTEM" "$ARCH_IMAGE"
+      - name: Upload Arch clean-chroot package evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: pkg-arch-clean-chroot
+          path: |
+            arch-out/arch-clean-chroot
+            evidence/arch-clean-chroot.log
+            evidence/arch-clean-chroot-image.txt
+          if-no-files-found: warn
+          retention-days: 7

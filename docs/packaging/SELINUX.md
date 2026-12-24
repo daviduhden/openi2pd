@@ -18,10 +18,15 @@ the router core, its optional privilege-separation workers and the interactive
 `i2pd-tui` client during Fedora enforcing-mode operation.
 
 The policy, package integration and documentation are
-**Implemented / static** and await manual CI and Fedora enforcing-mode VM
+**Implemented / static**, **Pending CI compilation** and **Pending CI
+tests**. They await a fresh manual CI compile and Fedora enforcing-mode VM
 validation. Do not infer an AVC-free or fully validated policy from this
-page. The published 4.1.0 release predates these packaging additions; see the
-[4.1.0 readiness register](../release/4.1.0-readiness.md).
+page. Historical run `51415543068` reported a `portcon` module compile
+error in the policy; the correction is pending fresh manual CI. The
+published 4.1.0 release predates these packaging additions; see the
+[4.1.0 readiness register](../release/4.1.0-readiness.md). See also the
+[packaging overview](README.md), [compatibility matrix](COMPATIBILITY.md)
+and [reproducibility notes](REPRODUCIBILITY.md).
 
 ## Policy architecture
 
@@ -103,13 +108,19 @@ persistently with `semanage port` and update the host firewall as well.
 | `openi2pd_bind_privileged_ports` | `off` (false) | Allows binding TCP/UDP ports below 1024. Enabling it is not sufficient by itself for the systemd unit: also grant `CAP_NET_BIND_SERVICE` or choose unprivileged ports. |
 | `openi2pd_use_syslog` | `off` (false) | Allows the isolated log worker's `AF_UNIX` connection to the syslog socket when `log = syslog` is configured. File logging does not need this boolean and external network access remains denied. |
 | `openi2pd_use_upnp` | `off` (false) | Allows the UPnP client path (SSDP/IGD discovery and port mapping) when `WITH_UPNP=ON` and UPnP is enabled. Leave off when UPnP is not used. |
-| `openi2pd_core_state_writes` | `on` (true) | Allows the legacy `openi2pd_t` core process to write persistent router state under `/var/lib/i2pd` and the legacy core file log sink under `/var/log/i2pd`. This reflects the current core ownership of most state and legacy logging writes; disable it only after every write is delegated to storage/log/signer workers. |
+| `openi2pd_core_state_writes` | `on` (true) | Allows the legacy `openi2pd_t` core process to write persistent router state under `/var/lib/i2pd` and the legacy core file log sink under `/var/log/i2pd`. This reflects the current core ownership of most state and legacy logging writes; disable it only after every write is delegated to storage/log/signer workers and after the policy grants the mandatory lock/pid/TUI socket writes separately. |
 
 This default is intentionally conservative in capability terms: the core
 still combines network access with persistent state writes, so this policy is
 not a claim of complete global privilege separation. The separate worker
 domains narrow the optional roles that are already wired, but the core's
-network and persistence authority remains. See the
+network and persistence authority remains. Setting
+`openi2pd_core_state_writes=false` previously also removed mandatory lock and
+TUI socket write permissions under `/var/lib/i2pd`, which conflicts with the
+daemon's required state lock and local socket creation; that policy fix is
+tracked as pending static correction and enforcing-mode validation, so do
+not use the boolean as a write-denial claim until a fresh enforcing run
+passes. See the
 [privilege separation architecture](../security/privilege-separation.md) and
 [process capabilities](../security/process-capabilities.md) for the boundary
 and its open items.
@@ -288,11 +299,17 @@ unconfined as a workaround.
 ## Validation status and limitations
 
 The policy files, packaging subpackage, labels, port types, booleans and
-transition hooks are implemented statically. No Fedora enforcing-mode VM
-test, `semodule` load check, AVC audit, custom-port/custom-path test, worker
-role transition test, TUI socket test, logrotate test or Atomic policy-update
-test has been run for this change. Manual CI packaging workflows and a VM
-validation procedure remain prepared but unexecuted.
+transition hooks are implemented statically. Historical manual run
+`51415543068` failed while compiling the module at the `portcon` rules;
+that compile error is under static correction and awaits fresh manual CI.
+The RPM subpackage scriptlet requirements (including `Requires(post)` for
+policycoreutils/SELinux tooling) and the `openi2pd_core_state_writes`
+lock/TUI-socket write fix are also pending validation. No Fedora
+enforcing-mode VM test, `semodule` load check, AVC audit,
+custom-port/custom-path test, worker role transition test, TUI socket test,
+logrotate test or Atomic policy-update test has been run for this change.
+Manual CI packaging workflows and a VM validation procedure remain prepared
+but unexecuted; the VM lanes also reported missing KVM on the hosted runner.
 
 The policy confines only the domains described above and preserves the
 current architecture where the core still owns most network and persistent

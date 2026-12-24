@@ -1,3 +1,7 @@
+# systemd provides systemd-analyze on systemd hosts; sysvinit-core keeps
+# the dependency set resolvable on Devuan and other non-systemd systems.
+# The smoke test skips systemd-analyze when it is not installed and never
+# requires a running service manager.
 Tests: smoke
-Depends: @, i2pd-tui, perl, openssl, systemd
+Depends: @, i2pd-tui, perl, openssl, systemd | sysvinit-core
 Restrictions: allow-stderr

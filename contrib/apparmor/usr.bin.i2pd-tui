@@ -1,0 +1,60 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: usr.bin.i2pd-tui.
+#
+# AppArmor profile for the packaged ncurses TUI client. It permits
+# terminal I/O, read-only configuration under /etc/i2pd and the default
+# pathname TUI socket, and nothing else in the router state directory.
+# It adds no TCP/UDP network rules and does not allow key or state file
+# access.
+#
+# Debian and Ubuntu install it as /etc/apparmor.d/usr.bin.i2pd-tui and,
+# when dh_apparmor is available, use that helper to create the local
+# include and reload the profile. The profile attaches by executable
+# path, so it confines an interactive TUI started by hand or by the
+# launcher.
+#
+# The TUI is a separate binary from i2pd and therefore has its own
+# profile; it communicates only with the router over the local socket.
+# A custom socket path or terminal configuration belongs in the local
+# include. See README.md in this directory.
+#
+
+#include <tunables/global>
+
+profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
+  #include <abstractions/base>
+
+  # Configuration is read-only. The TUI reads [tui] socket/language and
+  # datadir values from i2pd.conf only. A config file stored inside the
+  # data directory is deliberately not covered: pass
+  # --conf=/etc/i2pd/i2pd.conf or add a narrow local rule.
+  /etc/i2pd/ r,
+  /etc/i2pd/** r,
+
+  # Pathname UNIX sockets are mediated through file rules. Only the
+  # default TUI socket paths are listed; do not grant the rest of
+  # /var/lib/i2pd, which contains router keys and state.
+  /var/lib/i2pd/i2pd-tui.sock rw,
+  /{var/,}run/i2pd/i2pd-tui.sock rw,
+
+  # Terminal I/O for ncurses. No inet/inet6 network rules are present.
+  /dev/tty rw,
+  /dev/tty[0-9]* rw,
+  /dev/pts/[0-9]* rw,
+
+  # Terminfo entries are read by ncurses; base does not cover them.
+  /etc/terminfo/ r,
+  /etc/terminfo/** r,
+  /lib/terminfo/ r,
+  /lib/terminfo/** r,
+  /usr/lib/terminfo/ r,
+  /usr/lib/terminfo/** r,
+  /usr/share/terminfo/ r,
+  /usr/share/terminfo/** r,
+
+  # Site additions (custom socket or terminal path) belong in the local
+  # include; keep them narrower than the rules above.
+  #include if exists <local/usr.bin.i2pd-tui>
+}

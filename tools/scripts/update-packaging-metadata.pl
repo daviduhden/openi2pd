@@ -46,6 +46,14 @@ my $I2PDCTL               = 'tools/scripts/i2pdctl';
 my $DEBIAN_CHANGELOG      = 'debian/changelog';
 my $ANDROID_BUILD_GRADLE  = 'android/app/build.gradle';
 my @MAN_PAGES             = qw(i2pd i2pd-tui i2pdctl openi2pd-tools);
+my @PKGBUILD_ROOTS        = qw(contrib/arch contrib/artix);
+my $PKGREL_PATTERN        = qr/\A[1-9][0-9]*(?:\.[1-9][0-9]*)?\z/;
+my $STABLE_SOURCE_NAME_RE =
+  qr/\Aopeni2pd-[0-9]+\.[0-9]+\.[0-9]+-source\.tar\.gz\z/;
+my $GIT_SOURCE_RE =
+  qr{\A(?:[^: \t]+::)?git\+https://github\.com/daviduhden/openi2pd(?:\.git)?(?:#[A-Za-z0-9._=/-]+)?\z};
+my @WEEKDAY_NAMES = qw(Sun Mon Tue Wed Thu Fri Sat);
+my @MONTH_NAMES   = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
 
 my $root;
 
@@ -66,7 +74,10 @@ options:
   --tree ROOT               Repository root (default: this checkout)
   --tap-formula PATH        Also check or update a Homebrew tap formula
   --changelog-date DATE     RPM changelog date as "Day Mon DD YYYY"
-                            (default for --write: current local time)
+                            (default: SOURCE_DATE_EPOCH in UTC when set,
+                            else the top debian/changelog UTC date, else
+                            Thu Jan 01 1970; the weekday and calendar day
+                            are validated)
   --help                    Show this help on stdout and exit 0
 
 Updated by --write:
@@ -75,13 +86,16 @@ Updated by --write:
   contrib/rpm/source.sha256
   contrib/homebrew/Formula/openi2pd.rb (and --tap-formula, if supplied)
   contrib/openbsd/port/Makefile
+  contrib/arch/**/PKGBUILD and paired .SRCINFO
+  contrib/artix/**/PKGBUILD and paired .SRCINFO
   man/i2pd.1, man/i2pd-tui.1, man/i2pdctl.1, man/openi2pd-tools.1
   tools/scripts/i2pdctl
 
 Checked but never rewritten:
   contrib/static/i2pd.spec, debian/changelog and Android versionName/
   versionCode when android/app/build.gradle exists. Historical release
-  notes, readiness registers and release assets are never modified.
+  notes, readiness registers, Debian changelog entries and release assets
+  are never modified.
 
 Exit status: 0 success; 1 metadata mismatch or file failure; 2 invalid usage.
 USAGE
@@ -167,6 +181,1455 @@ sub count_matches {
         ++$count;
     }
     return $count;
+}
+
+sub leap_year {
+    my ($year) = @_;
+    return (($year % 4 == 0 && $year % 100 != 0) || $year % 400 == 0)
+      ? 1 : 0;
+}
+
+sub days_in_month {
+    my ($year, $month) = @_;
+    my @days = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31);
+    return 29 if $month == 2 && leap_year($year);
+    return $days[$month] // 0;
+}
+
+sub days_from_civil {
+    my ($year, $month, $day) = @_;
+    $year -= 1 if $month <= 2;
+    my $era = int($year / 400);
+    $era -= 1 if $year < 0 && $year % 400 != 0;
+    my $yoe = $year - $era * 400;
+    my $mp  = ($month + 9) % 12;
+    my $doy = int((153 * $mp + 2) / 5) + $day - 1;
+    my $doe =
+      $yoe * 365 + int($yoe / 4) - int($yoe / 100) + $doy;
+    return $era * 146097 + $doe - 719468;
+}
+
+sub civil_from_days {
+    my ($days) = @_;
+    my $z = $days + 719468;
+    my $era = int($z / 146097);
+    $era -= 1 if $z < 0 && $z % 146097 != 0;
+    my $doe = $z - $era * 146097;
+    my $yoe = int(
+        ($doe - int($doe / 1460) + int($doe / 36524)
+          - int($doe / 146096)) / 365
+    );
+    my $year = $yoe + $era * 400;
+    my $doy =
+      $doe - (365 * $yoe + int($yoe / 4) - int($yoe / 100));
+    my $mp = int((5 * $doy + 2) / 153);
+    my $day = $doy - int((153 * $mp + 2) / 5) + 1;
+    my $month = $mp + ($mp < 10 ? 3 : -9);
+    $year += 1 if $month <= 2;
+    return ($year, $month, $day);
+}
+
+sub weekday_index {
+    my ($year, $month, $day) = @_;
+    my $days = days_from_civil($year, $month, $day);
+    my $index = ($days + 4) % 7;
+    $index += 7 if $index < 0;
+    return $index;
+}
+
+sub month_index {
+    my ($name) = @_;
+    for my $index (0 .. $#MONTH_NAMES) {
+        return $index if $MONTH_NAMES[$index] eq $name;
+    }
+    return -1;
+}
+
+sub validate_calendar_parts {
+    my ($weekday, $month, $day, $year) = @_;
+    my $month_index = month_index($month);
+    return (0, 'month name is not recognized')
+      if $month_index < 0;
+    return (0, 'year is out of range')
+      if $year < 1 || $year > 9999;
+    return (0, 'month is out of range')
+      if $month_index < 0 || $month_index > 11;
+    my $limit = days_in_month($year, $month_index + 1);
+    return (0, 'day is out of range for the month')
+      if $day < 1 || $day > $limit;
+    my $expected = $WEEKDAY_NAMES[ weekday_index($year, $month_index + 1, $day) ];
+    return (0, "weekday $weekday does not match $expected")
+      if $weekday ne $expected;
+    return (1, undef);
+}
+
+sub validate_changelog_date {
+    my ($date) = @_;
+    return (undef, 'date is missing') unless defined $date;
+    if ($date !~ /\A
+            (Mon|Tue|Wed|Thu|Fri|Sat|Sun)
+            [ ]
+            (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)
+            [ ]
+            (0[1-9]|[12][0-9]|3[01])
+            [ ]
+            ([0-9]{4})
+        \z/x)
+    {
+        return (undef, 'expected "Day Mon DD YYYY"');
+    }
+    my ($weekday, $month, $day, $year) = ($1, $2, $3, $4);
+    my ($ok, $error) =
+      validate_calendar_parts($weekday, $month, $day, $year + 0);
+    return (undef, $error) unless $ok;
+    return ("$weekday $month $day $year", undef);
+}
+
+sub date_from_epoch_utc {
+    my ($epoch) = @_;
+    return (undef, 'SOURCE_DATE_EPOCH must be a non-negative integer')
+      if !defined $epoch || $epoch !~ /\A[0-9]+\z/x;
+    return (undef, 'SOURCE_DATE_EPOCH is out of range')
+      if length($epoch) > 12;
+    my $seconds = $epoch + 0;
+    return (undef, 'SOURCE_DATE_EPOCH is out of range')
+      if $seconds > 253402300799;
+    my $days = int($seconds / 86400);
+    my ($year, $month, $day) = civil_from_days($days);
+    return (undef, 'SOURCE_DATE_EPOCH is out of range')
+      if $year < 1970 || $year > 9999;
+    my $weekday = $WEEKDAY_NAMES[ weekday_index($year, $month, $day) ];
+    my $month_name = $MONTH_NAMES[ $month - 1 ];
+    return (
+        sprintf('%s %s %02d %04d', $weekday, $month_name, $day, $year),
+        undef
+    );
+}
+
+sub parse_debian_changelog_top_date {
+    my ($text) = @_;
+    return undef unless defined $text;
+    return undef unless $text =~ /\A[^\n]*\n.*?^ -- [^\n]*  ([^\n]+)$/msx;
+    my $date = $1;
+    if ($date !~ /\A
+            (Mon|Tue|Wed|Thu|Fri|Sat|Sun),
+            [ ] ([0-9]{1,2})
+            [ ] (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)
+            [ ] ([0-9]{4})
+        /x)
+    {
+        return undef;
+    }
+    my ($weekday, $day, $month, $year) = ($1, $2, $3, $4);
+    my ($ok, $error) = validate_calendar_parts(
+        $weekday, $month, $day + 0, $year + 0
+    );
+    return undef unless $ok;
+    return sprintf('%s %s %02d %04d', $weekday, $month, $day, $year);
+}
+
+sub parse_rpm_top_date {
+    my ($text) = @_;
+    return undef unless defined $text;
+    return undef unless $text =~ /^\*[ \t]+([^\n]+)$/m;
+    my $line = $1;
+    if ($line =~ /\A
+            ((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)
+             [ ] (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)
+             [ ] (?:0[1-9]|[12][0-9]|3[01])
+             [ ] [0-9]{4})
+            [ ]/x)
+    {
+        my ($normalized, $error) = validate_changelog_date($1);
+        return $normalized if defined $normalized;
+    }
+    return undef;
+}
+
+sub resolve_repository_date {
+    my ($relative, $fallback) = @_;
+    my ($text, $error) = read_raw(tree_path($relative));
+    return $fallback if defined $error || !defined $text;
+    my $value =
+        $relative eq $DEBIAN_CHANGELOG
+      ? parse_debian_changelog_top_date($text)
+      : parse_rpm_top_date($text);
+    return defined $value ? $value : $fallback;
+}
+
+sub collect_pkgbuild_paths {
+    my ($directory, $relative, $output) = @_;
+    return unless -d $directory && !-l $directory;
+    opendir my $handle, $directory or return;
+    my @entries = sort grep { $_ ne '.' && $_ ne '..' } readdir $handle;
+    closedir $handle;
+    for my $entry (@entries) {
+        my $path = File::Spec->catfile($directory, $entry);
+        my $child_relative =
+          length $relative ? "$relative/$entry" : $entry;
+        next if -l $path;
+        if (-d $path) {
+            collect_pkgbuild_paths($path, $child_relative, $output);
+        }
+        elsif (-f $path && $entry =~ /\APKGBUILD(?:[.-][A-Za-z0-9._-]+)?\z/x)
+        {
+            push @{$output}, $child_relative;
+        }
+    }
+    return;
+}
+
+sub discover_pkgbuilds {
+    my @found;
+    for my $relative_root (@PKGBUILD_ROOTS) {
+        my $path = tree_path($relative_root);
+        next unless -d $path && !-l $path;
+        collect_pkgbuild_paths($path, $relative_root, \@found);
+    }
+    return sort @found;
+}
+
+sub srcinfo_candidates_for {
+    my ($relative) = @_;
+    my ($directory, $base) =
+      $relative =~ m{\A(.*)/([^/]+)\z} ? ($1, $2) : ('', $relative);
+    my @names;
+    if ($base eq 'PKGBUILD') {
+        @names = ('.SRCINFO');
+    }
+    else {
+        my $suffix = $base;
+        $suffix =~ s/\APKGBUILD[.-]//x;
+        @names = (".SRCINFO.$suffix", ".SRCINFO-$suffix", '.SRCINFO');
+    }
+    return map { length $directory ? "$directory/$_" : $_ } @names;
+}
+
+sub shell_strip_comment {
+    my ($line) = @_;
+    my $quote   = '';
+    my $length  = length $line;
+    for (my $index = 0; $index < $length; ++$index) {
+        my $char = substr($line, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\') {
+                ++$index;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+            }
+            next;
+        }
+        if ($char eq '\\') {
+            ++$index;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            next;
+        }
+        if ($char eq '#'
+            && ($index == 0 || substr($line, $index - 1, 1) =~ /\s/x))
+        {
+            return substr($line, 0, $index);
+        }
+    }
+    return $line;
+}
+
+sub shell_brace_delta {
+    my ($line) = @_;
+    my $clean  = shell_strip_comment($line);
+    my $quote  = '';
+    my $delta  = 0;
+    my $length = length $clean;
+    for (my $index = 0; $index < $length; ++$index) {
+        my $char = substr($clean, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\') {
+                ++$index;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+            }
+            next;
+        }
+        if ($char eq '\\') {
+            ++$index;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            next;
+        }
+        ++$delta if $char eq '{';
+        --$delta if $char eq '}';
+    }
+    return $delta;
+}
+
+sub token_quote_character {
+    my ($raw) = @_;
+    return ''
+      unless defined $raw && $raw =~ /\A(['"])(.*)\1\z/sx;
+    my ($quote, $body) = ($1, $2);
+    return ''
+      if $body =~ /(?<!\\)\Q$quote\E/x;
+    return $quote;
+}
+
+sub parse_shell_word_at {
+    my ($string, $position) = @_;
+    my $length = length $string;
+    my $start  = $position;
+    while ($start < $length
+        && substr($string, $start, 1) =~ /[ \t\r\n]/x)
+    {
+        ++$start;
+    }
+    my $index = $start;
+    my $value = '';
+    my $quote = '';
+    my $raw_start = $start;
+    my $started = 0;
+    while ($index < $length) {
+        my $char = substr($string, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\' && $index + 1 < $length) {
+                my $next = substr($string, $index + 1, 1);
+                $value .= $next if $next ne "\n";
+                $index += 2;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+                ++$index;
+                next;
+            }
+            $value .= $char;
+            ++$index;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            $started = 1;
+            ++$index;
+            next;
+        }
+        if ($char eq '\\' && $index + 1 < $length) {
+            my $next = substr($string, $index + 1, 1);
+            $value .= $next if $next ne "\n";
+            $index += 2;
+            $started = 1;
+            next;
+        }
+        if ($char =~ /[ \t\r\n]/x) {
+            last;
+        }
+        if ($char eq '#' && !$started) {
+            last;
+        }
+        $value .= $char;
+        $started = 1;
+        ++$index;
+    }
+    my $raw = substr($string, $raw_start, $index - $raw_start);
+    return {
+        value     => $value,
+        raw       => $raw,
+        raw_start => $raw_start,
+        raw_end   => $index,
+        quote     => token_quote_character($raw),
+        started   => $started,
+    };
+}
+
+sub parse_shell_array_inner {
+    my ($inner, $base_offset) = @_;
+    my @elements;
+    my $length = length $inner;
+    my $index  = 0;
+    while ($index < $length) {
+        while ($index < $length
+            && substr($inner, $index, 1) =~ /[ \t\r\n]/x)
+        {
+            ++$index;
+        }
+        last if $index >= $length;
+        if (substr($inner, $index, 1) eq '#') {
+            my $newline = index($inner, "\n", $index);
+            $index = $newline < 0 ? $length : $newline + 1;
+            next;
+        }
+        my $start = $index;
+        my $value = '';
+        my $quote = '';
+        my $started = 0;
+        while ($index < $length) {
+            my $char = substr($inner, $index, 1);
+            if (length $quote) {
+                if ($quote eq '"' && $char eq '\\'
+                    && $index + 1 < $length)
+                {
+                    my $next = substr($inner, $index + 1, 1);
+                    $value .= $next if $next ne "\n";
+                    $index += 2;
+                    next;
+                }
+                if ($char eq $quote) {
+                    $quote = '';
+                    ++$index;
+                    next;
+                }
+                $value .= $char;
+                ++$index;
+                next;
+            }
+            if ($char eq "'" || $char eq '"') {
+                $quote = $char;
+                $started = 1;
+                ++$index;
+                next;
+            }
+            if ($char eq '\\' && $index + 1 < $length) {
+                my $next = substr($inner, $index + 1, 1);
+                $value .= $next if $next ne "\n";
+                $index += 2;
+                $started = 1;
+                next;
+            }
+            if ($char =~ /[ \t\r\n]/x) {
+                last;
+            }
+            if ($char eq '#' && !$started) {
+                last;
+            }
+            $value .= $char;
+            $started = 1;
+            ++$index;
+        }
+        my $raw = substr($inner, $start, $index - $start);
+        push @elements,
+          {
+            value     => $value,
+            raw       => $raw,
+            raw_start => $base_offset + $start,
+            raw_end   => $base_offset + $index,
+            quote     => token_quote_character($raw),
+          };
+    }
+    return \@elements;
+}
+
+sub find_array_close {
+    my ($text, $open_index) = @_;
+    my $length = length $text;
+    my $depth  = 0;
+    my $quote  = '';
+    my $index  = $open_index;
+    while ($index < $length) {
+        my $char = substr($text, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\' && $index + 1 < $length) {
+                $index += 2;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+            }
+            ++$index;
+            next;
+        }
+        if ($char eq '\\' && $index + 1 < $length) {
+            $index += 2;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            ++$index;
+            next;
+        }
+        if ($char eq '#' && ($index == $open_index
+                || substr($text, $index - 1, 1) =~ /\s/x))
+        {
+            my $newline = index($text, "\n", $index);
+            $index = $newline < 0 ? $length : $newline + 1;
+            next;
+        }
+        if ($char eq '(') {
+            ++$depth;
+        }
+        elsif ($char eq ')') {
+            --$depth;
+            return $index if $depth == 0;
+        }
+        ++$index;
+    }
+    return undef;
+}
+
+sub scan_pkgbuild {
+    my ($text) = @_;
+    my @line_starts;
+    my @line_texts;
+    my $length = length $text;
+    my $position = 0;
+    while ($position < $length) {
+        my $newline = index($text, "\n", $position);
+        my $end = $newline < 0 ? $length : $newline;
+        push @line_texts, substr($text, $position, $end - $position);
+        push @line_starts, $position;
+        $position = $newline < 0 ? $length : $newline + 1;
+    }
+    if (!@line_texts) {
+        push @line_texts, '';
+        push @line_starts, 0;
+    }
+
+    my @assignments;
+    my @functions;
+    my @errors;
+    my $line_count = scalar @line_texts;
+    my $line_index = 0;
+    while ($line_index < $line_count) {
+        my $line = $line_texts[$line_index];
+        my $line_start = $line_starts[$line_index];
+        my $clean = shell_strip_comment($line);
+        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+                \s*\(\s*\)\s*\{/x)
+        {
+            my $name = $1;
+            my $depth = shell_brace_delta($line);
+            my $body_start = $line_index;
+            my $next_line = $line_index + 1;
+            if ($depth <= 0) {
+                $next_line = $line_index + 1;
+            }
+            while ($depth > 0 && $next_line < $line_count) {
+                $depth += shell_brace_delta($line_texts[$next_line]);
+                ++$next_line;
+            }
+            push @functions, {
+                name => $name,
+                line => $body_start + 1,
+            };
+            $line_index = $next_line;
+            next;
+        }
+        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+                \s*\(\s*\)\s*\z/x)
+        {
+            my $name = $1;
+            my $next_line = $line_index + 1;
+            while ($next_line < $line_count
+                && $line_texts[$next_line] =~ /\A\s*\z/x)
+            {
+                ++$next_line;
+            }
+            if ($next_line < $line_count
+                && shell_strip_comment($line_texts[$next_line])
+                =~ /\A\s*\{/x)
+            {
+                my $depth = shell_brace_delta($line_texts[$next_line]);
+                my $cursor = $next_line + 1;
+                while ($depth > 0 && $cursor < $line_count) {
+                    $depth += shell_brace_delta($line_texts[$cursor]);
+                    ++$cursor;
+                }
+                push @functions, {
+                    name => $name,
+                    line => $line_index + 1,
+                };
+                $line_index = $cursor;
+                next;
+            }
+        }
+        if ($clean =~ /\A\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)\z/sx) {
+            my ($name, $rest) = ($1, $2);
+            my $equals = index($line, '=');
+            my $after_equals = $line_start + $equals + 1;
+            my $tail = substr($text, $after_equals);
+            if ($tail =~ /\A[ \t]*(?:\r?\n[ \t]*)?\(/x) {
+                my $open = index($text, '(', $after_equals);
+                my $close = find_array_close($text, $open);
+                if (!defined $close) {
+                    push @errors,
+                      "line " . ($line_index + 1)
+                      . ": unterminated array assignment to $name";
+                    $line_index = $line_count;
+                    next;
+                }
+                my $inner_start = $open + 1;
+                my $inner = substr($text, $inner_start, $close - $inner_start);
+                my $elements =
+                  parse_shell_array_inner($inner, $inner_start);
+                push @assignments,
+                  {
+                    name     => $name,
+                    kind     => 'array',
+                    line     => $line_index + 1,
+                    start    => $line_start,
+                    end      => $close + 1,
+                    elements => $elements,
+                  };
+                my $consumed = substr($text, $line_start, $close + 1 - $line_start);
+                my $newlines = () = $consumed =~ /\n/g;
+                $line_index = $line_index + $newlines + 1;
+                next;
+            }
+            my $word =
+              parse_shell_word_at($text, $after_equals);
+            my $end = $word->{raw_end};
+            my $consumed = substr($text, $line_start, $end - $line_start);
+            my $newlines = () = $consumed =~ /\n/g;
+            push @assignments,
+              {
+                name       => $name,
+                kind       => 'scalar',
+                line       => $line_index + 1,
+                start      => $line_start,
+                end        => $end,
+                raw_start  => $word->{raw_start},
+                raw_end    => $word->{raw_end},
+                raw        => $word->{raw},
+                value      => $word->{value},
+                quote      => $word->{quote},
+                started    => $word->{started},
+              };
+            $line_index = $line_index + $newlines + 1;
+            next;
+        }
+        ++$line_index;
+    }
+    return {
+        text        => $text,
+        assignments => \@assignments,
+        functions   => \@functions,
+        errors      => \@errors,
+    };
+}
+
+sub assignments_named {
+    my ($scan, $name) = @_;
+    return grep { $_->{name} eq $name } @{ $scan->{assignments} };
+}
+
+sub scalar_assignment_value {
+    my ($scan, $name) = @_;
+    my @matches = assignments_named($scan, $name);
+    return (undef, "missing or duplicate $name") if @matches != 1;
+    my $entry = $matches[0];
+    return (undef, "$name is not a scalar assignment")
+      if $entry->{kind} ne 'scalar';
+    return ($entry->{value}, undef);
+}
+
+sub array_assignment_values {
+    my ($scan, $name) = @_;
+    my @matches = assignments_named($scan, $name);
+    return (undef, "missing or duplicate $name") if @matches != 1;
+    my $entry = $matches[0];
+    return (undef, "$name is not an array assignment")
+      if $entry->{kind} ne 'array';
+    return (
+        [ map { $_->{value} } @{ $entry->{elements} } ],
+        undef,
+        $entry,
+    );
+}
+
+sub expand_pkgbuild_value {
+    my ($value, $variables) = @_;
+    return '' unless defined $value;
+    for (1 .. 8) {
+        my $changed = 0;
+        $value =~ s{
+            \$\{([A-Za-z_][A-Za-z0-9_]*)\}
+        }{
+            exists $variables->{$1}
+              ? do { $changed = 1; $variables->{$1} }
+              : "\${$1}"
+        }gex;
+        $value =~ s{
+            \$([A-Za-z_][A-Za-z0-9_]*)
+        }{
+            exists $variables->{$1}
+              ? do { $changed = 1; $variables->{$1} }
+              : "\$$1"
+        }gex;
+        last unless $changed;
+    }
+    return $value;
+}
+
+sub split_source_specification {
+    my ($entry) = @_;
+    my ($name, $url);
+    if ($entry =~ /\A([^:]+)::(.+)\z/sx) {
+        ($name, $url) = ($1, $2);
+    }
+    else {
+        $url = $entry;
+        $name = $url;
+        $name =~ s{[?#].*\z}{}x;
+        $name =~ s{\A.*/}{}x;
+    }
+    return ($name, $url);
+}
+
+sub is_vcs_source {
+    my ($url) = @_;
+    return defined $url && $url =~ /\A(?:git|hg|svn|bzr)\+/x ? 1 : 0;
+}
+
+sub is_release_source {
+    my ($name, $url) = @_;
+    return 0 unless defined $url;
+    return 1 if $url =~ m{
+        \Ahttps://github\.com/daviduhden/openi2pd/releases/download/
+        v[0-9]+\.[0-9]+\.[0-9]+/openi2pd-[0-9]+\.[0-9]+\.[0-9]+-source\.tar\.gz\z
+    }x;
+    return 1 if defined $name && $name =~ $STABLE_SOURCE_NAME_RE;
+    return 0;
+}
+
+sub expected_release_url {
+    my ($version) = @_;
+    return "https://github.com/daviduhden/openi2pd/releases/download/"
+      . "v$version/openi2pd-$version-source.tar.gz";
+}
+
+sub inspect_pkgbuild {
+    my ($label, $text, $version, $checksum) = @_;
+    my $scan = scan_pkgbuild($text);
+    my @errors = @{ $scan->{errors} };
+    my @mismatches;
+    my ($pkgver, $pkgver_error) = scalar_assignment_value($scan, 'pkgver');
+    if (defined $pkgver_error) {
+        push @errors, "$label: $pkgver_error";
+    }
+    elsif ($pkgver !~ $VERSION_PATTERN) {
+        push @errors, "$label: pkgver '$pkgver' is not X.Y.Z";
+    }
+    elsif ($pkgver ne $version) {
+        push @mismatches,
+          "$label: pkgver is $pkgver, expected $version";
+    }
+    my ($pkgrel, $pkgrel_error) =
+      scalar_assignment_value($scan, 'pkgrel');
+    if (defined $pkgrel_error) {
+        push @errors, "$label: $pkgrel_error";
+    }
+    elsif ($pkgrel !~ $PKGREL_PATTERN) {
+        push @errors,
+          "$label: pkgrel '$pkgrel' must be a positive integer or integer.integer";
+    }
+
+    my @pkgname_matches = assignments_named($scan, 'pkgname');
+    my @package_names;
+    if (@pkgname_matches != 1) {
+        push @errors, "$label: missing or duplicate pkgname";
+    }
+    else {
+        my $entry = $pkgname_matches[0];
+        if ($entry->{kind} eq 'array') {
+            @package_names = map { $_->{value} } @{ $entry->{elements} };
+        }
+        else {
+            @package_names = ($entry->{value});
+        }
+        push @errors, "$label: pkgname is empty" unless @package_names;
+        push @errors, "$label: pkgname contains an empty value"
+          if grep { !length } @package_names;
+    }
+    my ($pkgbase) = scalar_assignment_value($scan, 'pkgbase');
+    $pkgbase = $package_names[0] if !defined $pkgbase && @package_names;
+    my $lower_identity = lc join(' ', $label, @package_names, ($pkgbase // ''));
+    my $init_like =
+      $lower_identity =~ m{
+          (?<![A-Za-z])(?:init|openrc|runit|s6|dinit|service)(?![A-Za-z])
+      }x ? 1 : 0;
+    my $git_like =
+      $lower_identity =~ /(?:^|[\/\s-])git(?:$|[\/\s-])/x ? 1 : 0;
+
+    my ($source_values, $source_error, $source_entry) =
+      array_assignment_values($scan, 'source');
+    push @errors, "$label: $source_error" if defined $source_error;
+    my ($checksum_values, $checksum_error, $checksum_entry) =
+      array_assignment_values($scan, 'sha256sums');
+    push @errors, "$label: $checksum_error" if defined $checksum_error;
+
+    my %variables = (
+        pkgver  => $pkgver // $version,
+        pkgrel  => $pkgrel // '',
+        pkgbase => $pkgbase // '',
+        pkgname => $package_names[0] // '',
+    );
+    my @expanded_sources;
+    if (defined $source_values) {
+        @expanded_sources =
+          map { expand_pkgbuild_value($_, \%variables) } @{$source_values};
+    }
+    if (defined $source_values && defined $checksum_values) {
+        push @errors,
+          "$label: source and sha256sums must have the same number of entries"
+          if @{$source_values} != @{$checksum_values};
+    }
+
+    my @source_records;
+    my $release_index;
+    my @vcs_indices;
+    if (defined $source_values && defined $checksum_values) {
+        my $expected_url = expected_release_url($version);
+        my $expected_name = "openi2pd-$version-source.tar.gz";
+        for my $index (0 .. $#expanded_sources) {
+            my $entry = $expanded_sources[$index];
+            my ($name, $url) = split_source_specification($entry);
+            my $checksum_value = $checksum_values->[$index];
+            my $record = {
+                index        => $index,
+                raw_value    => $source_values->[$index],
+                expanded     => $entry,
+                name         => $name,
+                url          => $url,
+                checksum     => $checksum_value,
+                vcs          => is_vcs_source($url),
+                release_like => is_release_source($name, $url),
+            };
+            push @source_records, $record;
+            if ($record->{vcs}) {
+                push @vcs_indices, $index;
+            }
+            if ($record->{release_like}) {
+                if (defined $release_index) {
+                    push @errors,
+                      "$label: source declares more than one release archive";
+                }
+                else {
+                    $release_index = $index;
+                }
+            }
+        }
+        $git_like = 1 if @vcs_indices && !defined $release_index;
+    }
+
+    if ($git_like) {
+        if (!defined $source_values) {
+            push @errors, "$label: git recipe is missing source array";
+        }
+        elsif (!@vcs_indices) {
+            push @errors,
+              "$label: git recipe must declare a git+ VCS source";
+        }
+        for my $index (0 .. $#source_records) {
+            my $record = $source_records[$index];
+            if ($record->{vcs}) {
+                if (!defined $record->{url} || $record->{expanded} !~ $GIT_SOURCE_RE) {
+                    push @mismatches,
+                      "$label: VCS source is "
+                      . $record->{expanded}
+                      . ", expected "
+                      . 'git+https://github.com/daviduhden/openi2pd.git';
+                }
+                if (!defined $record->{checksum}
+                    || uc($record->{checksum}) ne 'SKIP')
+                {
+                    push @mismatches,
+                      "$label: VCS source sha256sums entry is "
+                      . (defined $record->{checksum} ? $record->{checksum} : '(missing)')
+                      . ", expected SKIP";
+                }
+            }
+            elsif ($record->{release_like}) {
+                push @errors,
+                  "$label: git recipe must not use a release source archive";
+            }
+            else {
+                if (defined $record->{checksum}
+                    && $record->{checksum} !~ /\ASKIP\z/x
+                    && $record->{checksum} !~ $SHA256_PATTERN)
+                {
+                    push @errors,
+                      "$label: invalid sha256sums entry $record->{checksum}";
+                }
+            }
+        }
+    }
+    elsif ($init_like && !defined $release_index) {
+        if (defined $source_values) {
+            for my $record (@source_records) {
+                next if $record->{vcs};
+                my $checksum_value = $record->{checksum};
+                if (!defined $checksum_value
+                    || ($checksum_value !~ /\ASKIP\z/x
+                        && $checksum_value !~ $SHA256_PATTERN))
+                {
+                    push @errors,
+                      "$label: invalid sha256sums entry for "
+                      . $record->{name};
+                }
+            }
+        }
+    }
+    else {
+        my $expected_url = expected_release_url($version);
+        my $expected_name = "openi2pd-$version-source.tar.gz";
+        if (!defined $release_index) {
+            push @mismatches,
+              "$label: missing release source $expected_name";
+        }
+        else {
+            my $record = $source_records[$release_index];
+            if ($record->{url} ne $expected_url) {
+                push @mismatches,
+                  "$label: source URL is $record->{url}, expected $expected_url";
+            }
+            if ($record->{name} ne $expected_name) {
+                push @mismatches,
+                  "$label: source name is $record->{name}, expected $expected_name";
+            }
+            my $checksum_value = $record->{checksum};
+            if (!defined $checksum_value
+                || $checksum_value =~ /\ASKIP\z/ix)
+            {
+                push @mismatches,
+                  "$label: stable release sha256sums must not be SKIP";
+            }
+            elsif (lc($checksum_value) ne $checksum) {
+                push @mismatches,
+                  "$label: stable release sha256 is $checksum_value, expected $checksum";
+            }
+        }
+        for my $record (@source_records) {
+            next if $record->{index} == ($release_index // -1);
+            if ($record->{vcs}) {
+                push @errors,
+                  "$label: stable recipe must not use a VCS source";
+            }
+            elsif ($record->{release_like}) {
+                next;
+            }
+            elsif (defined $record->{url}
+                && $record->{url} =~ m{\A(?:https?|ftp)://}x)
+            {
+                push @errors,
+                  "$label: stable recipe has unexpected remote source "
+                  . $record->{url};
+            }
+            elsif (defined $record->{checksum}
+                && $record->{checksum} !~ /\ASKIP\z/x
+                && $record->{checksum} !~ $SHA256_PATTERN)
+            {
+                push @errors,
+                  "$label: invalid sha256sums entry $record->{checksum}";
+            }
+        }
+    }
+
+    my @function_names = map { $_->{name} } @{ $scan->{functions} };
+    push @errors, "$label: missing package() function"
+      unless grep { /\Apackage(?:_|$)/x } @function_names;
+
+    my @license_matches = assignments_named($scan, 'license');
+    if (@license_matches != 1) {
+        push @errors, "$label: missing or duplicate license assignment";
+    }
+    else {
+        my $entry = $license_matches[0];
+        my @licenses =
+          $entry->{kind} eq 'array'
+          ? map { $_->{value} } @{ $entry->{elements} }
+          : ($entry->{value});
+        push @errors,
+          "$label: license must include BSD-3-Clause"
+          unless grep { $_ eq 'BSD-3-Clause' } @licenses;
+    }
+
+    return {
+        label          => $label,
+        scan           => $scan,
+        errors         => \@errors,
+        mismatches     => \@mismatches,
+        pkgver         => $pkgver,
+        pkgrel         => $pkgrel,
+        package_names  => \@package_names,
+        pkgbase        => $pkgbase,
+        init_like      => $init_like,
+        git_like       => $git_like,
+        source_values  => $expanded_sources,
+        source_entry   => $source_entry,
+        checksum_values => $checksum_values,
+        checksum_entry => $checksum_entry,
+        source_records => \@source_records,
+        release_index  => $release_index,
+        vcs_indices    => \@vcs_indices,
+    };
+}
+
+sub rewrite_release_versions {
+    my ($raw, $version) = @_;
+    $raw =~ s{
+        releases/download/v[0-9]+\.[0-9]+\.[0-9]+/
+        openi2pd-[0-9]+\.[0-9]+\.[0-9]+-source\.tar\.gz
+    }{releases/download/v$version/openi2pd-$version-source.tar.gz}gx;
+    $raw =~ s{
+        openi2pd-[0-9]+\.[0-9]+\.[0-9]+-source\.tar\.gz
+    }{openi2pd-$version-source.tar.gz}gx;
+    return $raw;
+}
+
+sub quoted_token {
+    my ($value, $quote) = @_;
+    return "'" . $value . "'" if defined $quote && $quote eq "'";
+    return '"' . $value . '"' if defined $quote && $quote eq '"';
+    return $value;
+}
+
+sub apply_text_edits {
+    my ($text, $edits) = @_;
+    my @ordered =
+      sort { $b->{start} <=> $a->{start} } @{$edits};
+    for my $edit (@ordered) {
+        substr(
+            $text, $edit->{start},
+            $edit->{end} - $edit->{start}, $edit->{replacement}
+        );
+    }
+    return $text;
+}
+
+sub transform_pkgbuild {
+    my ($label, $text, $version, $checksum) = @_;
+    my $analysis = inspect_pkgbuild($label, $text, $version, $checksum);
+    my @errors = @{ $analysis->{errors} };
+    my @mismatches = @{ $analysis->{mismatches} };
+    return ($text, \@errors, \@mismatches) if @errors;
+
+    my @edits;
+    my $scan = $analysis->{scan};
+    my ($pkgver_entries) = grep { $_->{name} eq 'pkgver' }
+      @{ $scan->{assignments} };
+    if ($analysis->{pkgver} ne $version && defined $pkgver_entries) {
+        push @edits,
+          {
+            start       => $pkgver_entries->{raw_start},
+            end         => $pkgver_entries->{raw_end},
+            replacement => quoted_token($version, $pkgver_entries->{quote}),
+          };
+    }
+
+    my $source_entry = $analysis->{source_entry};
+    my $checksum_entry = $analysis->{checksum_entry};
+    if (defined $source_entry) {
+        my $elements = $source_entry->{elements};
+        for my $record (@{ $analysis->{source_records} }) {
+            my $index = $record->{index};
+            my $element = $elements->[$index];
+            if ($record->{release_like}
+                && $record->{raw_value}
+                =~ /openi2pd-[0-9]+\.[0-9]+\.[0-9]+-source\.tar\.gz/x)
+            {
+                my $replacement =
+                  rewrite_release_versions($record->{raw_value}, $version);
+                if ($replacement ne $record->{raw_value}) {
+                    push @edits,
+                      {
+                        start       => $element->{raw_start},
+                        end         => $element->{raw_end},
+                        replacement => quoted_token(
+                            $replacement, $element->{quote}
+                        ),
+                      };
+                }
+            }
+        }
+    }
+    if (defined $checksum_entry) {
+        my $elements = $checksum_entry->{elements};
+        for my $record (@{ $analysis->{source_records} }) {
+            my $index = $record->{index};
+            my $element = $elements->[$index];
+            my $replacement;
+            if ($record->{vcs}) {
+                $replacement = 'SKIP';
+            }
+            elsif ($record->{release_like}) {
+                $replacement = $checksum;
+            }
+            else {
+                next;
+            }
+            if (!defined $element->{value}
+                || uc($element->{value}) ne uc($replacement))
+            {
+                push @edits,
+                  {
+                    start       => $element->{raw_start},
+                    end         => $element->{raw_end},
+                    replacement => quoted_token(
+                        $replacement, $element->{quote}
+                    ),
+                  };
+            }
+        }
+    }
+    my $updated = apply_text_edits($text, \@edits);
+    return ($updated, \@errors, \@mismatches);
+}
+
+sub parse_srcinfo_records {
+    my ($text) = @_;
+    my @records;
+    my $position = 0;
+    my $length = length $text;
+    while ($position < $length) {
+        my $newline = index($text, "\n", $position);
+        my $end = $newline < 0 ? $length : $newline;
+        my $line = substr($text, $position, $end - $position);
+        my $eol = $newline < 0 ? '' : "\n";
+        my $line_no = scalar(@records) + 1;
+        my $start = $position;
+        $position = $newline < 0 ? $length : $newline + 1;
+        my ($key, $prefix, $value, $suffix);
+        if ($line =~ /\A(\s*)([A-Za-z0-9_]+)\s*=\s*(.*?)(\s*)\z/x) {
+            ($prefix, $key, $value, $suffix) = ("$1$2", $2, $3, $4);
+        }
+        push @records,
+          {
+            line    => $line,
+            eol     => $eol,
+            line_no => $line_no,
+            start   => $start,
+            end     => $end,
+            key     => $key,
+            value   => $value,
+          };
+    }
+    return \@records;
+}
+
+sub expand_srcinfo_text {
+    my ($records) = @_;
+    my @lines = map { $_->{line} } @{$records};
+    return join "\n", @lines;
+}
+
+sub transform_srcinfo {
+    my ($label, $text, $version, $checksum, $analysis) = @_;
+    my @errors;
+    my @mismatches;
+    my $records = parse_srcinfo_records($text);
+    my $scan = $analysis->{scan};
+    my ($pkgver_value, $pkgver_error) =
+      scalar_assignment_value($analysis->{scan}, 'pkgver');
+    my ($pkgrel_value, $pkgrel_error) =
+      scalar_assignment_value($analysis->{scan}, 'pkgrel');
+    my %variables = (
+        pkgver  => $pkgver_value // $version,
+        pkgrel  => $pkgrel_value // '',
+        pkgbase => $analysis->{pkgbase} // '',
+        pkgname => $analysis->{package_names}->[0] // '',
+    );
+    my @expected_sources = @{ $analysis->{source_values} };
+    my @expected_checksums = @{ $analysis->{checksum_values} // [] };
+
+    my $block = 'base';
+    my @blocks = ({ name => 'base', records => [] });
+    my $current = $blocks[0];
+    my $pkgname_index = 0;
+    my @expected_pkgnames = @{ $analysis->{package_names} };
+    my @seen_pkgnames;
+    my $pkgbase_value;
+    my @pkgver_lines;
+    my @pkgrel_lines;
+    my %block_sources;
+    my %block_checksums;
+    for my $record (@{$records}) {
+        next unless defined $record->{key};
+        my $key = $record->{key};
+        my $value = $record->{value};
+        if ($key eq 'pkgname') {
+            push @seen_pkgnames, $value;
+            push @blocks, { name => "pkgname:$value", records => [] };
+            $current = $blocks[-1];
+            $block = $current->{name};
+            next;
+        }
+        push @{$current->{records}}, $record;
+        if ($key eq 'pkgbase' && $block eq 'base') {
+            $pkgbase_value = $value;
+        }
+        elsif ($key eq 'pkgver') {
+            push @pkgver_lines, $record;
+            if ($value ne $version) {
+                push @mismatches,
+                  "$label:$record->{line_no}: pkgver is $value, expected $version";
+            }
+        }
+        elsif ($key eq 'pkgrel') {
+            push @pkgrel_lines, $record;
+            if ($value !~ $PKGREL_PATTERN) {
+                push @errors,
+                  "$label:$record->{line_no}: invalid pkgrel '$value'";
+            }
+            elsif (defined $pkgrel_value && $value ne $pkgrel_value) {
+                push @mismatches,
+                  "$label:$record->{line_no}: pkgrel is $value, expected $pkgrel_value";
+            }
+        }
+        elsif ($key eq 'source') {
+            push @{ $block_sources{$block} }, $record;
+        }
+        elsif ($key eq 'sha256sums') {
+            push @{ $block_checksums{$block} }, $record;
+        }
+    }
+    if (!@pkgver_lines) {
+        push @errors, "$label: missing pkgver field";
+    }
+    if (!@pkgrel_lines) {
+        push @errors, "$label: missing pkgrel field";
+    }
+    if (!defined $pkgbase_value) {
+        push @errors, "$label: missing pkgbase field";
+    }
+    elsif (defined $analysis->{pkgbase}
+        && $pkgbase_value ne $analysis->{pkgbase}
+        && !grep { $_ eq $pkgbase_value } @expected_pkgnames)
+    {
+        push @mismatches,
+          "$label: pkgbase is $pkgbase_value, expected $analysis->{pkgbase}";
+    }
+    if (@seen_pkgnames) {
+        my @expected_sorted = sort @expected_pkgnames;
+        my @seen_sorted = sort @seen_pkgnames;
+        if (join("\0", @expected_sorted) ne join("\0", @seen_sorted)) {
+            push @mismatches,
+              "$label: pkgname list is "
+              . join(', ', @seen_pkgnames)
+              . ", expected "
+              . join(', ', @expected_pkgnames);
+        }
+    }
+    else {
+        push @errors, "$label: missing pkgname field";
+    }
+
+    for my $section (@blocks) {
+        my $name = $section->{name};
+        my $sources = $block_sources{$name} // [];
+        my $checksums = $block_checksums{$name} // [];
+        if (@{$sources} != @{$checksums}) {
+            push @errors,
+              "$label: source and sha256sums line counts differ in $name";
+            next;
+        }
+        next if $name ne 'base' && !@{$sources} && !@{$checksums};
+        if ($name eq 'base') {
+            if (@{$sources} != @expected_sources) {
+                push @mismatches,
+                  "$label: source list has "
+                  . scalar(@{$sources})
+                  . " entries, expected "
+                  . scalar(@expected_sources);
+            }
+            elsif (@expected_sources) {
+                for my $index (0 .. $#expected_sources) {
+                    my $actual = $sources->[$index]->{value};
+                    my $expected = $expected_sources[$index];
+                    if ($actual ne $expected) {
+                        push @mismatches,
+                          "$label:$sources->[$index]->{line_no}: source is $actual, expected $expected";
+                    }
+                }
+            }
+            if (@{$checksums} != @expected_checksums) {
+                push @mismatches,
+                  "$label: sha256sums list has "
+                  . scalar(@{$checksums})
+                  . " entries, expected "
+                  . scalar(@expected_checksums);
+            }
+            elsif (@expected_checksums) {
+                for my $index (0 .. $#expected_checksums) {
+                    my $actual = $checksums->[$index]->{value};
+                    my $expected = $expected_checksums[$index];
+                    my $record =
+                      @{ $analysis->{source_records} }[$index] // {};
+                    if ($record->{vcs}) {
+                        if (uc($actual) ne 'SKIP') {
+                            push @mismatches,
+                              "$label:$checksums->[$index]->{line_no}: VCS sha256sums is $actual, expected SKIP";
+                        }
+                    }
+                    elsif ($record->{release_like}) {
+                        if (lc($actual) ne lc($expected)) {
+                            push @mismatches,
+                              "$label:$checksums->[$index]->{line_no}: sha256sums is $actual, expected $expected";
+                        }
+                    }
+                }
+            }
+        }
+        else {
+            for my $index (0 .. $#{$sources}) {
+                my $record = @{ $analysis->{source_records} }[$index];
+                next unless defined $record;
+                my $actual = $sources->[$index]->{value};
+                my $expected = $expected_sources[$index];
+                if ($actual ne $expected) {
+                    push @mismatches,
+                      "$label:$sources->[$index]->{line_no}: source is $actual, expected $expected";
+                }
+                my $checksum_actual = $checksums->[$index]->{value};
+                if ($record->{vcs}) {
+                    if (uc($checksum_actual) ne 'SKIP') {
+                        push @mismatches,
+                          "$label:$checksums->[$index]->{line_no}: VCS sha256sums is $checksum_actual, expected SKIP";
+                    }
+                }
+                elsif ($record->{release_like}
+                    && lc($checksum_actual) ne lc($expected_checksums[$index] // ''))
+                {
+                    push @mismatches,
+                      "$label:$checksums->[$index]->{line_no}: sha256sums is $checksum_actual, expected "
+                      . ($expected_checksums[$index] // '');
+                }
+            }
+        }
+    }
+
+    return ($text, \@errors, \@mismatches) if @errors;
+
+    my @updated_lines;
+    for my $record (@{$records}) {
+        my $line = $record->{line};
+        if (defined $record->{key}) {
+            my $key = $record->{key};
+            if ($key eq 'pkgver') {
+                $line =~ s/^(\s*pkgver\s*=\s*).*?(\s*)$/${1}${version}${2}/x;
+            }
+            elsif ($key eq 'source') {
+                my $new_value =
+                  rewrite_release_versions($record->{value}, $version);
+                if ($new_value ne $record->{value}) {
+                    $line =~ s/^(\s*source\s*=\s*).*?(\s*)$/${1}${new_value}${2}/x;
+                }
+            }
+        }
+        push @updated_lines, $line . $record->{eol};
+    }
+    my $updated = join '', @updated_lines;
+
+    # Re-parse the updated text to map source/checksum ordering, then
+    # rewrite checksum lines in place.
+    my $new_records = parse_srcinfo_records($updated);
+    my %new_block_sources;
+    my %new_block_checksums;
+    my $new_block = 'base';
+    my @new_lines = map { $_->{line} . $_->{eol} } @{$new_records};
+    my @new_sections = ('base');
+    my @new_section_records = ([0 .. $#{$new_records}]);
+    my @groups;
+    my $current_records = [];
+    my $current_name = 'base';
+    for my $record (@{$new_records}) {
+        if (defined $record->{key} && $record->{key} eq 'pkgname') {
+            push @groups, { name => $current_name, records => $current_records };
+            $current_name = 'pkgname:' . $record->{value};
+            $current_records = [];
+            next;
+        }
+        push @{$current_records}, $record;
+    }
+    push @groups, { name => $current_name, records => $current_records };
+    for my $group (@groups) {
+        my $sources =
+          [ grep { defined $_->{key} && $_->{key} eq 'source' } @{ $group->{records} } ];
+        my $checksums =
+          [ grep { defined $_->{key} && $_->{key} eq 'sha256sums' } @{ $group->{records} } ];
+        next unless @{$sources} || @{$checksums};
+        next unless @{$sources} == @{$checksums};
+        for my $index (0 .. $#{$sources}) {
+            my $record = @{ $analysis->{source_records} }[$index];
+            next unless defined $record;
+            my $new_value;
+            if ($record->{vcs}) {
+                $new_value = 'SKIP';
+            }
+            elsif ($record->{release_like}) {
+                $new_value = $checksum;
+            }
+            else {
+                next;
+            }
+            my $checksum_line = $checksums->[$index];
+            my $old = $checksum_line->{value};
+            next if ($record->{vcs} && uc($old) eq uc($new_value))
+              || (!$record->{vcs} && lc($old) eq lc($new_value));
+            my $line = $checksum_line->{line};
+            $line =~ s/^(\s*sha256sums\s*=\s*).*?(\s*)$/${1}${new_value}${2}/x;
+            $new_lines[$checksum_line->{line_no} - 1] =
+              $line . $checksum_line->{eol};
+        }
+    }
+    $updated = join '', @new_lines;
+    return ($updated, \@errors, \@mismatches);
+}
+
+sub check_debian_changelog {
+    my ($label, $text, $version) = @_;
+    my @mismatches;
+    my ($first_line) = $text =~ /\A([^\n]*)/;
+    if (!defined $first_line
+        || $first_line !~ /\Ai2pd \(\Q$version\E-([1-9][0-9]*)\) (\S+); urgency=(\S+)\z/)
+    {
+        my $shown = defined $first_line ? $first_line : '(missing)';
+        push @mismatches,
+          "$label: first entry is '$shown', expected i2pd ($version-1) unstable; urgency=...";
+    }
+    else {
+        my ($revision, $distribution, $urgency) = ($1, $2, $3);
+        my %valid_urgency =
+          map { $_ => 1 } qw(low medium high emergency critical);
+        push @mismatches,
+          "$label: first entry urgency '$urgency' is not a Debian urgency"
+          unless $valid_urgency{lc $urgency};
+        push @mismatches,
+          "$label: first entry distribution '$distribution' is UNRELEASED"
+          if $distribution =~ /UNRELEASED/x;
+    }
+    if ($text =~ /^ -- (.+?)\s{2,}(.+)$/mx) {
+        my $date = $2;
+        if ($date !~ /\A
+                (Mon|Tue|Wed|Thu|Fri|Sat|Sun),
+                [ ] ([0-9]{1,2})
+                [ ] (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)
+                [ ] ([0-9]{4})
+                [ ] [0-9]{2}:[0-9]{2}:[0-9]{2}
+                [ ] [+-][0-9]{4}
+            \z/x)
+        {
+            push @mismatches, "$label: invalid first changelog date '$date'";
+        }
+        else {
+            my ($weekday, $day, $month, $year) = ($1, $2, $3, $4);
+            my ($ok, $error) = validate_calendar_parts(
+                $weekday, $month, $day + 0, $year + 0
+            );
+            push @mismatches,
+              "$label: first changelog date is invalid: $error"
+              unless $ok;
+        }
+    }
+    my $entries = () = $text =~ /^i2pd \(/mgx;
+    my $trailers = () = $text =~ /^ -- /mgx;
+    push @mismatches,
+      "$label: parsing found $entries entries but $trailers signature lines"
+      if $entries != $trailers || !$entries;
+    return \@mismatches;
 }
 
 sub parse_product_version {
@@ -449,20 +1912,6 @@ sub check_static_spec {
     return \@mismatches;
 }
 
-sub check_debian_changelog {
-    my ($label, $text, $version) = @_;
-    my @mismatches;
-    my ($first_line) = $text =~ /\A([^\n]*)/;
-    if (!defined $first_line
-        || $first_line !~ /\Ai2pd \(\Q$version\E-/)
-    {
-        my $shown = defined $first_line ? $first_line : '(missing)';
-        push @mismatches,
-          "$label: first entry is '$shown', expected i2pd ($version-1)";
-    }
-    return \@mismatches;
-}
-
 sub check_android_versions {
     my ($label, $text, $version) = @_;
     my @mismatches;
@@ -553,8 +2002,10 @@ if (defined $checksum_arg) {
     }
     $checksum_arg = lc $checksum_arg;
 }
-if (defined $date_arg && $date_arg !~ $DATE_PATTERN) {
-    usage_error('--changelog-date must use "Day Mon DD YYYY"');
+if (defined $date_arg) {
+    my ($normalized, $date_error) = validate_changelog_date($date_arg);
+    usage_error("--changelog-date: $date_error") unless defined $normalized;
+    $date_arg = $normalized;
 }
 if ($mode eq 'write') {
     usage_error('--write requires --version') unless defined $version_arg;
@@ -571,11 +2022,18 @@ $root = $resolved_root;
 
 my $date = $date_arg;
 if (!defined $date) {
-    my @weekday = qw(Sun Mon Tue Wed Thu Fri Sat);
-    my @month   = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
-    my @now     = localtime time;
-    $date = sprintf '%s %s %02d %04d',
-      $weekday[$now[6]], $month[$now[4]], $now[3], $now[5] + 1900;
+    if (defined $ENV{SOURCE_DATE_EPOCH} && length $ENV{SOURCE_DATE_EPOCH}) {
+        my ($epoch_date, $epoch_error) =
+          date_from_epoch_utc($ENV{SOURCE_DATE_EPOCH});
+        usage_error("SOURCE_DATE_EPOCH: $epoch_error")
+          unless defined $epoch_date;
+        $date = $epoch_date;
+    }
+    else {
+        $date = resolve_repository_date($DEBIAN_CHANGELOG, undef);
+        $date = resolve_repository_date($RPM_STABLE, 'Thu Jan 01 1970')
+          unless defined $date;
+    }
 }
 
 my @diagnostics;
@@ -780,6 +2238,185 @@ for my $relative (@editable_files) {
     }
 }
 
+my @pkgbuild_files = discover_pkgbuilds();
+my %package_role_count = (
+    arch_total  => 0,
+    arch_stable => 0,
+    artix_total => 0,
+    artix_base  => 0,
+    artix_init  => 0,
+);
+for my $relative (@pkgbuild_files) {
+    my $root_name =
+      $relative =~ m{\Acontrib/(arch|artix)/} ? $1 : '';
+    $package_role_count{"${root_name}_total"}++;
+    my ($pkgbuild_text, $pkgbuild_error) =
+      read_raw(tree_path($relative));
+    if (defined $pkgbuild_error) {
+        push @diagnostics, "$relative: $pkgbuild_error";
+        next;
+    }
+    my $pair_label;
+    my $srcinfo_relative;
+    for my $candidate (srcinfo_candidates_for($relative)) {
+        if (-e tree_path($candidate)) {
+            $srcinfo_relative = $candidate;
+            last;
+        }
+    }
+    if (!defined $srcinfo_relative) {
+        my @candidates = srcinfo_candidates_for($relative);
+        $srcinfo_relative = $candidates[0];
+        push @diagnostics,
+          "$relative: missing paired $candidates[0]";
+    }
+
+    if ($mode eq 'write') {
+        my ($updated_pkgbuild, $pkg_errors, $pkg_mismatches) =
+          transform_pkgbuild(
+              $relative, $pkgbuild_text,
+              $target_version, $target_checksum // ''
+          );
+        push @diagnostics, @{$pkg_errors};
+        if (!@{$pkg_errors} && defined $target_checksum) {
+            my $verification = inspect_pkgbuild(
+                $relative, $updated_pkgbuild,
+                $target_version, $target_checksum
+            );
+            push @diagnostics, @{ $verification->{errors} },
+              @{ $verification->{mismatches} };
+        }
+        my $analysis = inspect_pkgbuild(
+            $relative, $updated_pkgbuild,
+            $target_version, $target_checksum // ''
+        );
+        my $init_like = $analysis->{init_like};
+        my $git_like  = $analysis->{git_like};
+        if ($root_name eq 'arch') {
+            $package_role_count{arch_stable}++
+              if !$init_like && !$git_like;
+        }
+        elsif ($root_name eq 'artix') {
+            if ($init_like) {
+                $package_role_count{artix_init}++;
+            }
+            elsif (!$git_like) {
+                $package_role_count{artix_base}++;
+            }
+        }
+        queue_write(
+            \@pending,
+            \%queued_path,
+            {
+                label  => $relative,
+                path   => tree_path($relative),
+                old    => $pkgbuild_text,
+                new    => $updated_pkgbuild,
+                exists => 1,
+            }
+        );
+
+        next unless -e tree_path($srcinfo_relative);
+        my ($srcinfo_text, $srcinfo_error) =
+          read_raw(tree_path($srcinfo_relative));
+        if (defined $srcinfo_error) {
+            push @diagnostics, "$srcinfo_relative: $srcinfo_error";
+            next;
+        }
+        if (defined $target_checksum) {
+            my ($updated_srcinfo, $src_errors, $src_mismatches) =
+              transform_srcinfo(
+                  $srcinfo_relative, $srcinfo_text,
+                  $target_version, $target_checksum, $analysis
+              );
+            push @diagnostics, @{$src_errors};
+            if (!@{$src_errors}) {
+                my ($replay_text, $replay_errors, $replay_mismatches) =
+                  transform_srcinfo(
+                      $srcinfo_relative, $updated_srcinfo,
+                      $target_version, $target_checksum, $analysis
+                  );
+                push @diagnostics, @{$replay_errors}, @{$replay_mismatches};
+            }
+            queue_write(
+                \@pending,
+                \%queued_path,
+                {
+                    label  => $srcinfo_relative,
+                    path   => tree_path($srcinfo_relative),
+                    old    => $srcinfo_text,
+                    new    => $updated_srcinfo,
+                    exists => 1,
+                }
+            );
+        }
+        else {
+            push @diagnostics,
+              "$srcinfo_relative: cannot determine expected source checksum";
+        }
+    }
+    else {
+        if (!defined $target_checksum) {
+            push @diagnostics,
+              "$relative: cannot determine expected source checksum";
+            next;
+        }
+        my ($updated_pkgbuild, $pkg_errors, $pkg_mismatches) =
+          transform_pkgbuild(
+              $relative, $pkgbuild_text,
+              $target_version, $target_checksum
+          );
+        push @diagnostics, @{$pkg_errors}, @{$pkg_mismatches};
+        my $analysis = inspect_pkgbuild(
+            $relative, $pkgbuild_text,
+            $target_version, $target_checksum
+        );
+        my $init_like = $analysis->{init_like};
+        my $git_like  = $analysis->{git_like};
+        if ($root_name eq 'arch') {
+            $package_role_count{arch_stable}++
+              if !$init_like && !$git_like;
+        }
+        elsif ($root_name eq 'artix') {
+            if ($init_like) {
+                $package_role_count{artix_init}++;
+            }
+            elsif (!$git_like) {
+                $package_role_count{artix_base}++;
+            }
+        }
+        next if !-e tree_path($srcinfo_relative);
+        my ($srcinfo_text, $srcinfo_error) =
+          read_raw(tree_path($srcinfo_relative));
+        if (defined $srcinfo_error) {
+            push @diagnostics, "$srcinfo_relative: $srcinfo_error";
+            next;
+        }
+        my ($updated_srcinfo, $src_errors, $src_mismatches) =
+          transform_srcinfo(
+              $srcinfo_relative, $srcinfo_text,
+              $target_version, $target_checksum, $analysis
+          );
+        push @diagnostics, @{$src_errors}, @{$src_mismatches};
+    }
+}
+
+push @diagnostics,
+  'contrib/arch: missing maintained Arch PKGBUILD and .SRCINFO files'
+  unless $package_role_count{arch_total};
+push @diagnostics,
+  'contrib/arch: missing a stable (non-VCS) Arch PKGBUILD'
+  unless $package_role_count{arch_stable};
+push @diagnostics,
+  'contrib/artix: missing maintained Artix PKGBUILD and .SRCINFO files'
+  unless $package_role_count{artix_total};
+push @diagnostics,
+  'contrib/artix: missing an Artix base PKGBUILD'
+  unless $package_role_count{artix_base};
+push @diagnostics,
+  'contrib/artix: missing an Artix init/service PKGBUILD'
+  unless $package_role_count{artix_init};
+
 if (defined $tap_arg) {
     my $tap_path = File::Spec->rel2abs($tap_arg);
     my $formula_path = tree_path($FORMULA);
@@ -905,6 +2542,27 @@ print "  note: debian/changelog, Android version surfaces and "
   . "historical release documents are not rewritten\n";
 exit 0;
 
+=head1 ARCH AND ARTIX RECIPES
+
+Arch recipes are discovered recursively under F<contrib/arch> and Artix
+recipes under F<contrib/artix> as F<PKGBUILD> (or F<PKGBUILD->suffix) files.
+Each recipe must have a generated F<.SRCINFO> sidecar in the same directory.
+The maintained inventory must include an Arch stable recipe plus an Artix
+base recipe and an Artix init/service recipe. Local-only init recipes may use
+local source entries or empty source arrays, but every recipe's F<pkgver>
+must equal the product version and every F<pkgrel> must be a positive Arch
+revision.
+
+Stable release sources must be named
+C<openi2pd-X.Y.Z-source.tar.gz>, use the GitHub release URL for the matching
+F<vX.Y.Z> tag and carry the digest from F<contrib/rpm/source.sha256> (or the
+supplied C<--source-sha256>); C<SKIP> is rejected for a stable release
+archive. Git recipes must use a declared C<git+https://github.com/daviduhden/openi2pd>
+VCS source with C<SKIP> and must not invent a hexadecimal checksum. The
+generated F<.SRCINFO> F<pkgver>, F<pkgrel>, F<source> and F<sha256sums>
+entries are checked against the recipe and updated with it. No C<makepkg>
+invocation is performed.
+
 =head1 NAME
 
 update-packaging-metadata.pl - check or synchronize openi2pd packaging metadata
@@ -922,9 +2580,13 @@ The default C<--check> mode reads the tree without modifying it. It parses
 F<libi2pd/version.h> with the same strict product-triple contract as
 F<build/cmake_modules/Version.cmake>, then checks the RPM specs and checksum
 manifest, Homebrew formula, optional tap formula, OpenBSD port tag, four
-canonical manual pages, F<i2pdctl> version, static RPM template, Debian
-changelog first entry and Android version fields when F<android/app/build.gradle>
-exists.
+canonical manual pages, F<i2pdctl> version, Arch and Artix PKGBUILD files with
+their paired F<.SRCINFO> metadata, static RPM template, Debian changelog first
+entry and Android version fields when F<android/app/build.gradle> exists.
+Arch stable recipes must use the published release archive name, URL and
+SHA-256 from F<contrib/rpm/source.sha256>; VCS recipes must use a declared
+F<git+> source with C<SKIP> and no invented checksum. Package F<pkgver> and
+F<pkgrel> values and the statically comparable F<.SRCINFO> fields must agree.
 
 C<--write> requires both C<--version> and C<--source-sha256>. It computes every
 new file body in memory, validates required patterns before touching the
@@ -935,13 +2597,19 @@ product patch and I2P wire-version lines are left untouched.
 
 RPM changelog entries are prepended only when the first entry does not already
 record the target release. Existing changelog entries remain byte-for-byte
-intact. The checksum must be supplied by the caller from the published source
+intact. Unless C<--changelog-date> is supplied, the entry date is derived
+without the shell or local time: a non-empty C<SOURCE_DATE_EPOCH> is
+converted to UTC, otherwise the top F<debian/changelog> UTC date is used, and
+finally C<Thu Jan 01 1970> is the deterministic fallback. Supplied dates and
+dates read from the source must have a valid calendar day and matching
+weekday. The checksum must be supplied by the caller from the published source
 asset; the script never downloads or invents one.
 
-The script deliberately does not rewrite F<debian/changelog>,
-F<android/app/build.gradle>, F<CHANGELOG.md>, F<RELEASE.md>, historical
-release-readiness registers or release assets. Check mode reports Debian and
-Android mismatches; write mode prints a reminder to update them separately.
+The script deliberately does not rewrite F<debian/changelog> entries
+(historical entries remain untouched), F<android/app/build.gradle>,
+F<CHANGELOG.md>, F<RELEASE.md>, historical release-readiness registers or
+release assets. Check mode reports Debian and Android mismatches; write mode
+prints a reminder to update them separately.
 
 =head1 OUTPUT AND EXIT STATUS
 
@@ -953,8 +2621,9 @@ command-line usage or a malformed option value.
 =head1 DEPENDENCIES
 
 Core Perl 5.16 modules only: Cwd, File::Basename, File::Spec, File::Temp,
-FindBin and Getopt::Long. No CPAN downloads, shell invocation, network access,
-compiler or package manager is used.
+FindBin and Getopt::Long. Calendar validation and UTC conversion are pure Perl
+arithmetic; no GNU C<date>, shell invocation, network access, compiler or
+package manager is used.
 
 =head1 PORTABILITY
 

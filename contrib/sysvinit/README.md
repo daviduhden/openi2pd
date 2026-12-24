@@ -104,6 +104,13 @@ started a second time. `stop` uses `--oknodo`, so stopping an already stopped
 service succeeds; after the stop attempt the script re-checks the process and
 returns failure if the router survived `SIGKILL`.
 
+`start`, `stop`, `restart`, `force-reload` and `reload` require root. `/run`
+is volatile and `/run/i2pd` is created by the root start path on every boot;
+a non-root `i2pd` start after reboot cannot create that directory or switch to
+the service account, so the script rejects it instead of failing halfway.
+`status` only reads the identity-checked pidfile and therefore needs read and
+search permission on the runtime directory (normally root or `i2pd`).
+
 `reload` sends `SIGHUP` and only reloads tunnels. `force-reload` performs a
 full stop/start because `i2pd.conf` is read only at startup. `status` returns
 0 (running), 1 (dead with a stale pidfile) or 3 (not running).
@@ -136,6 +143,15 @@ SysV boot.
 `I2PD_NOFILE` sets the open-file limit before the daemon starts; 8192 is the
 default and is ignored with a warning if it is not numeric or cannot be raised.
 
+## Distribution layouts
+
+The script uses `/etc/init.d/i2pd` and `/etc/default/i2pd`. Debian, Devuan
+and Ubuntu's common Debian package installs this script; Devuan normally uses
+SysVinit as PID 1, while the systemd unit is inert there. On Devuan, OpenRC
+can also run an LSB script through its compatibility layer, but install and
+enable only one service definition. Do not copy this script while a native
+OpenRC, runit, s6 or dinit definition for `i2pd` is enabled.
+
 ## Do not run systemd and SysV together
 
 Install and enable exactly one supervisor. On a systemd host, use
@@ -160,8 +176,10 @@ and `/run/i2pd`. The local TUI/torrent IPC socket is created in the data
 directory with mode 0600; it must remain on a local filesystem shared with the
 client. Do not point `I2PD_DATADIR` at a world-writable location.
 
-The log worker is the only component currently isolated by the privilege
-separation work. Do not describe this init integration, or the router as a
-whole, as fully privilege-separated or as ready for untrusted multi-user hosts
-on that basis. No new capabilities are granted; binding a privileged port
-requires an explicit capability and is not configured here.
+The optional log, storage, direct-network, signer and reseed-verifier roles
+use separate processes where implemented; core networking, crypto signing and
+most persistence remain in the router core. Do not describe this init
+integration, or the router as a whole, as fully privilege-separated or as
+ready for untrusted multi-user hosts on that basis. No new capabilities are
+granted; binding a privileged port requires an explicit capability and is not
+configured here.

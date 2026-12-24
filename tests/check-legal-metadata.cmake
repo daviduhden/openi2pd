@@ -136,7 +136,7 @@ assert_present("${static_docs}" "src/NOTICE" "static package notice")
 assert_present("${static_docs}" "src/LICENSE" "static package licence")
 assert_present("${static_spec}" "contrib/static/BUNDLED-NOTICES"
   "static RPM must install the bundled third-party notice inventory")
-assert_present("${static_spec}" "%license /usr/share/licenses/i2pd/BUNDLED-NOTICES"
+assert_present("${static_spec}" "%license %{_licensedir}/i2pd/BUNDLED-NOTICES"
   "static RPM bundled notices must be marked as license")
 assert_present("${rpm_git_spec_license}" "tools/LICENSE" "RPM tools licence source")
 assert_present("${rpm_git_spec_license}" "%{_licensedir}/%{name}-tools/LICENSE"

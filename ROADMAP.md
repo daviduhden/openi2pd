@@ -3005,3 +3005,26 @@ static review. The Fedora container build validates RPM/payload/SELinux
 compilation only, the Cloud VM validates traditional service/SELinux/upgrade
 behavior, the Atomic VM is limited to the derived bootc guest checks and
 Homebrew remains Linux-only with no macOS support.
+
+## Multi-distribution packaging, AppArmor, reproducibility and compatibility (2026-12-23)
+
+Extend packaging beyond Fedora/Homebrew with a common Debian source package
+for Debian/Devuan/Ubuntu, AppArmor router/TUI/container profiles, Arch and
+Artix Pacman recipes (OpenRC/runit/s6/dinit), a PKGBUILD/.SRCINFO metadata
+contract, reproducibility documentation and a per-distribution compatibility
+matrix, while keeping product version 4.1.0, preserved `i2pd`/`i2pd-tui`
+identifiers and paths, no `/etc/openi2pd` migration and no package
+repository/AUR/COPR/PPA/bottle publication. Exit criteria: compile-free
+packaging, service, SELinux, metadata and documentation navigation contracts
+pass; fresh manual CI validates Debian 13/testing/Ubuntu 24.04 builds and
+lifecycle, Fedora 44/45/Rawhide RPM/Mock/SELinux compile, Fedora Cloud and
+bootc/rpm-ostree deployments on KVM-capable runners, Homebrew Linux
+x86_64/arm64 style/audit/source-install/test/linkage, and dedicated
+Devuan Excalibur SysV, Ubuntu release/`.ddeb`, Arch/Artix clean-chroot/pacman
+init-service, AppArmor-enforcing, OpenBSD `pkg_add` and container runtime
+lanes. Keep Devuan Daedalus/Debian 12 (default g++-12/Boost 1.74) blocked by
+the C++23/Boost floors, `openi2pd_core_state_writes=false` lock/TUI-socket
+policy correction, `PKG-029` tmpfiles-vs-upgrade mode decision and
+binary-package reproducibility (pinned inputs, prefix maps, two-build
+`diffoscope`) pending until evidence exists; static review and historical
+runs never count as validation.

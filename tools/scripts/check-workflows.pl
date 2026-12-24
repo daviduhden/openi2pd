@@ -50,6 +50,11 @@ use FindBin qw($Bin);
         push @errors, execution_errors( $file, \@lines );
         push @errors, secrets_inherit_errors( $file, $text );
         push @errors, workflow_perl_errors( $file, $text );
+        push @errors, action_pin_errors( $file, $text );
+        push @errors, checkout_credential_errors( $file, $text );
+        push @errors, permission_errors( $file, $text );
+        push @errors, publish_command_errors( $file, $text );
+        push @errors, run_input_interpolation_errors( $file, $text );
         push @errors, openbsd_copyback_errors($text)
           if $file eq 'build-openbsd.yml';
         push @errors, undeclared_input_errors( $file, $text, \@lines );
@@ -63,6 +68,9 @@ use FindBin qw($Bin);
         push @errors, linux_build_action_errors( $path, $text )
           if $path =~ m{[\\/]linux-openssl-build[\\/]action[.]ya?ml\z}x;
         push @errors, action_command_errors( $path, $text );
+        push @errors, action_pin_errors( $path, $text );
+        push @errors, publish_command_errors( $path, $text );
+        push @errors, run_input_interpolation_errors( $path, $text );
     }
     push @errors, openssl_branch_errors( $dir, \%texts, \@files );
     push @errors, crypto_tsan_errors( $root, $actions_dir, \%texts );
@@ -102,6 +110,10 @@ use FindBin qw($Bin);
         q!if (-not $debugger.WaitForExit((Remaining-ProbeMilliseconds))) {!,
 q!if (-not $process.WaitForExit(5000)) { throw 'startup probe cleanup deadline' }!
       ) if exists $texts{'build-windows.yml'};
+    push @errors, required_workflow_errors( $dir, \%texts, \%blocks_for );
+    push @errors, packaging_contract_errors( \%texts, \%blocks_for );
+    push @errors, packaging_workflow_contract_errors( \%texts );
+    push @errors, rpm_contract_errors( \%texts, \%blocks_for );
 
     if (@errors) {
         print STDERR "$_\n" for @errors;
@@ -1613,6 +1625,370 @@ q{Select-String -Path @($log, $consoleLog, $consoleError) -Pattern '^startup pro
     push @violations, 'build-windows.yml: startup probe lacks retained artifact'
       unless $windows =~ /^\s*build-msvc\/startup-probe\s*$/mx;
     push @violations, windows_exception_command_errors( $probe, 1 );
+    return @violations;
+}
+
+sub action_pin_errors {
+    my ( $path, $text ) = @_;
+    my @violations;
+    for my $line ( split /\n/x, $text ) {
+        next if $line =~ /^\s*[#]/x;
+        next unless $line =~ /^\s*(?:-\s+)?uses:\s*(\S+)/x;
+        my $uses = $1;
+        next if $uses =~ m{\A\./}x;
+        if ( $uses !~ m{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\@[0-9a-f]{40}\z}x ) {
+            push @violations,
+              "$path: action reference must be pinned to a full 40-hex commit SHA: $uses";
+        }
+    }
+    return @violations;
+}
+
+sub checkout_credential_errors {
+    my ( $path, $text ) = @_;
+    my @lines = split /\n/x, $text;
+    my @violations;
+    for my $index ( 0 .. $#lines ) {
+        my $line = $lines[$index];
+        next if $line =~ /^\s*[#]/x;
+        next
+          unless $line =~
+          /^\s*(?:-\s+)?uses:\s*actions\/checkout\@[0-9a-f]{40}\b/x;
+        my $found = 0;
+        for my $next ( $index + 1 .. $#lines ) {
+            last if $lines[$next] =~ /^\s*-\s/x;
+            if ( $lines[$next] =~
+                /^\s*persist-credentials:\s*['"]?false['"]?\s*$/x )
+            {
+                $found = 1;
+                last;
+            }
+        }
+        push @violations,
+          "$path: actions/checkout must set persist-credentials: false"
+          unless $found;
+    }
+    return @violations;
+}
+
+sub permission_errors {
+    my ( $path, $text ) = @_;
+    my @violations;
+    ( my $active = $text ) =~ s/^[ \t]*[#].*$//mgx;
+    push @violations,
+      "$path: write GitHub Actions permissions are forbidden"
+      if $active =~ /\bpermissions\s*:\s*write-all\b/x
+      || $active =~ /^\s*[A-Za-z0-9_-]+\s*:\s*write\s*$/mx;
+    if ( $path =~ m{[\\/]workflows[\\/]}x
+        && $active !~ /^permissions:\n[ ]{2}contents:[ ]read\b/mx )
+    {
+        push @violations,
+          "$path: workflow must declare top-level contents: read permission";
+    }
+    return @violations;
+}
+
+sub publish_command_errors {
+    my ( $path, $text ) = @_;
+    my @violations;
+    for my $line ( split /\n/x, $text ) {
+        next if $line =~ /^\s*[#]/x;
+        ( my $active = $line ) =~ s/\s+#.*$//x;
+        if ( $active =~
+/\b(?:git\s+push|gh\s+release|docker\s+push|podman\s+push|twine\s+upload|aptly\s+[^\n]*\bpublish\b|osc\s+(?:commit|submit)|(?:npm|yarn|pnpm)\s+publish|gem\s+publish|cargo\s+publish|mvn\s+deploy|skopeo\s+copy|dput)\b/x
+          )
+        {
+            push @violations,
+              "$path: automatic package/repository publication is forbidden";
+        }
+    }
+    return @violations;
+}
+
+sub run_input_interpolation_errors {
+    my ( $path, $text ) = @_;
+    my @lines = split /\n/x, $text;
+    my @violations;
+    my ( $in_run, $run_indent ) = ( 0, 0 );
+    for my $line (@lines) {
+        if ( !$in_run ) {
+            if ( $line =~ /^(\s*)(?:-\s+)?run:\s*\|\s*$/x ) {
+                $in_run     = 1;
+                $run_indent = length $1;
+                next;
+            }
+            if ( $line !~ /^\s*[#]/x
+                && $line =~ /^\s*(?:-\s+)?run:\s*(.+)$/x )
+            {
+                if ( $1 =~ /\$\{\{\s*inputs\./x ) {
+                    push @violations,
+                      "$path: run command must not interpolate inputs directly";
+                }
+            }
+            next;
+        }
+        next if $line =~ /^\s*$/x;
+        my ($padding) = $line =~ /^(\s*)/x;
+        if ( length($padding) <= $run_indent ) {
+            $in_run = 0;
+        }
+        if ( $in_run && $line !~ /^\s*[#]/x
+            && $line =~ /\$\{\{\s*inputs\./x )
+        {
+            push @violations,
+              "$path: run command must not interpolate inputs directly";
+        }
+    }
+    return @violations;
+}
+
+sub required_workflow_errors {
+    my ( $dir, $texts, $blocks_for ) = @_;
+    my @violations;
+    my %required = (
+        'debian-derivatives.yml' => [qw(debian-derivatives debian-upgrade-lifecycle piuparts)],
+        'arch-artix.yml'         => [qw(arch-artix arch-clean-chroot)],
+        'apparmor-reproducibility.yml' =>
+          [qw(apparmor debian-reproducibility)],
+        'rpm-distribution.yml' => [qw(vm-capability rpm-build selinux-policy
+          mock-build fedora-vm-validation fedora-atomic-vm)],
+        'packaging.yml' => [qw(service-contracts service-install-matrix
+          static-musl container-image debian)],
+    );
+    for my $file ( sort keys %required ) {
+        if ( !exists $texts->{$file} ) {
+            push @violations, "$file: missing required workflow";
+            next;
+        }
+        for my $job ( @{ $required{$file} } ) {
+            if ( !exists $blocks_for->{$file}{$job} ) {
+                push @violations, "$file: missing required job '$job'";
+            }
+        }
+    }
+    return @violations;
+}
+
+sub packaging_contract_errors {
+    my ( $texts, $blocks_for ) = @_;
+    my @violations;
+    my $contracts = $blocks_for->{'packaging.yml'}{'service-contracts'}
+      // q{};
+    for my $required (
+        'perl tools/scripts/check-workflows.pl',
+        'perl tools/scripts/check-shell-policy.pl',
+        'apparmor_parser -Q -T',
+        'contrib/apparmor/usr.bin.i2pd',
+        'contrib/apparmor/usr.bin.i2pd-tui',
+        'contrib/apparmor/docker-i2pd',
+        'bash -n',
+        'contrib/arch/*/PKGBUILD',
+        'contrib/artix/*/PKGBUILD',
+      )
+    {
+        push @violations,
+          "packaging.yml: service-contracts missing checker/shell validation: $required"
+          if index( $contracts, $required ) < 0;
+    }
+    for my $helper (
+        qw(contrib/ci/prepare-source-archive.sh
+        contrib/ci/finalize-artifacts.sh
+        contrib/ci/debian-derivative-test.sh
+        contrib/ci/arch-build-test.sh
+        contrib/ci/apparmor-validation.sh
+        contrib/ci/reproducibility-compare.sh)
+      )
+    {
+        push @violations,
+          "packaging.yml: service-contracts shellcheck list missing helper: $helper"
+          if index( $contracts, $helper ) < 0;
+    }
+    my $matrix = $blocks_for->{'packaging.yml'}{'service-install-matrix'}
+      // q{};
+    for my $required (
+        'for manager in systemd openrc runit s6 s6-rc shepherd sysvinit dinit; do',
+        'dinit)',
+        'test -f "$prefix/etc/dinit.d/i2pd"',
+        'test -f "$prefix/lib/sysusers.d/i2pd.conf"',
+        'test -f "$prefix/lib/tmpfiles.d/i2pd.conf"',
+        'for manager in upstart; do',
+      )
+    {
+        push @violations,
+          "packaging.yml: service-install-matrix missing manager contract: $required"
+          if index( $matrix, $required ) < 0;
+    }
+    push @violations,
+      "packaging.yml: service-install-matrix must reject only upstart"
+      if $matrix =~ /for[ ]manager[ ]in[ ]dinit[ ]upstart/x;
+    return @violations;
+}
+
+sub boolean_input_default_false_errors {
+    my ( $file, $text, $name ) = @_;
+    my @violations;
+    my ($body) = $text =~ /^[ ]{6}\Q$name\E:[ \t]*\n((?:[ ]{8}[^\n]*\n)+)/mx;
+    if ( !defined $body
+        || $body !~ /^[ ]{8}type:\s*boolean\s*$/mx
+        || $body !~ /^[ ]{8}default:\s*false\s*$/mx )
+    {
+        push @violations,
+          "$file: input '$name' must be boolean with default false";
+    }
+    return @violations;
+}
+
+sub rpm_contract_errors {
+    my ( $texts, $blocks_for ) = @_;
+    my @violations;
+    my $rpm = $texts->{'rpm-distribution.yml'} // q{};
+    return @violations unless length $rpm;
+    for my $name (qw(run_vm run_atomic_vm)) {
+        push @violations,
+          boolean_input_default_false_errors( 'rpm-distribution.yml',
+            $rpm, $name );
+    }
+    my $capability = $blocks_for->{'rpm-distribution.yml'}{'vm-capability'}
+      // q{};
+    for my $required (
+        'kvm_present', 'cloud_vm_mode', 'atomic_vm_ready',
+        'validation=capability-report-only', 'fedora-vm-capability'
+      )
+    {
+        push @violations,
+          "rpm-distribution.yml: vm-capability missing runner capability evidence: $required"
+          if index( $capability, $required ) < 0;
+    }
+    my $cloud = $blocks_for->{'rpm-distribution.yml'}{'fedora-vm-validation'}
+      // q{};
+    if ( $cloud !~ /if:\s*\$\{\{\s*inputs\.run_vm\s*\}\}/x
+        || index( $cloud, 'vm-evidence/fedora-45/vm-capability.txt' ) < 0
+        || index( $cloud, 'contrib/ci/fedora-vm-test.sh' ) < 0 )
+    {
+        push @violations,
+          "rpm-distribution.yml: Fedora Cloud VM job must be opt-in with capability evidence";
+    }
+    my $atomic = $blocks_for->{'rpm-distribution.yml'}{'fedora-atomic-vm'}
+      // q{};
+    if ( $atomic !~ /if:\s*\$\{\{\s*inputs\.run_atomic_vm\s*\}\}/x
+        || index( $atomic, 'atomic-vm-evidence/fedora-45/vm-capability.txt' ) < 0
+        || index( $atomic, 'Require KVM access' ) < 0
+        || index( $atomic, 'contrib/ci/fedora-atomic-vm-test.sh' ) < 0 )
+    {
+        push @violations,
+          "rpm-distribution.yml: Fedora Atomic VM job must be opt-in and require KVM";
+    }
+    my $rpm_build = $blocks_for->{'rpm-distribution.yml'}{'rpm-build'} // q{};
+    for my $required (
+        'git archive --format=tar --prefix="$prefix/" HEAD',
+        'gzip -n',
+        'cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"',
+        'dist/source.sha256',
+        'dist/BUILDINFO',
+        'SOURCE_DATE_EPOCH',
+        'SOURCE_REVISION',
+        'SOURCE_SHA256_FILE',
+        'SOURCE_ORIGIN=checked-out-commit-archive',
+        'contrib/ci/fedora-rpm-build.sh',
+      )
+    {
+        push @violations,
+          "rpm-distribution.yml: rpm-build missing source/date propagation: $required"
+          if index( $rpm_build, $required ) < 0;
+    }
+    my $selinux = $blocks_for->{'rpm-distribution.yml'}{'selinux-policy'}
+      // q{};
+    if ( index( $selinux, 'tests/check-selinux-policy.cmake' ) < 0
+        || index( $selinux, 'make -C contrib/selinux' ) < 0
+        || index( $selinux, 'openi2pd.pp' ) < 0 )
+    {
+        push @violations,
+          "rpm-distribution.yml: SELinux job must compile the policy and run the static contract";
+    }
+    push @violations,
+      "rpm-distribution.yml: rpm-build matrix must cover 44, 45 and rawhide"
+      if $rpm_build !~ /release:\s*\[44,\s*45,\s*rawhide\]/x;
+
+    return @violations;
+}
+
+sub packaging_workflow_contract_errors {
+    my ($texts) = @_;
+    my @violations;
+    my %required = (
+        'debian-derivatives.yml' => [
+            qw(contrib/ci/prepare-source-archive.sh
+            contrib/ci/debian-derivative-test.sh
+            contrib/ci/finalize-artifacts.sh)
+        ],
+        'arch-artix.yml' => [
+            qw(contrib/ci/prepare-source-archive.sh
+            contrib/ci/arch-build-test.sh
+            contrib/ci/finalize-artifacts.sh)
+        ],
+        'apparmor-reproducibility.yml' => [
+            qw(contrib/ci/prepare-source-archive.sh
+            contrib/ci/apparmor-validation.sh
+            contrib/ci/debian-derivative-test.sh
+            contrib/ci/reproducibility-compare.sh)
+        ],
+    );
+    my %tokens = (
+        'debian-derivatives.yml' => [
+            'debian:stable', 'debian:testing', 'debian:unstable',
+            'devuan/devuan:stable', 'devuan/devuan:testing',
+            'devuan/devuan:unstable', 'ubuntu:24.04', 'ubuntu:26.10',
+            'SOURCE_DATE_EPOCH', 'SOURCE_REVISION', 'SOURCE_ARCHIVE',
+            'SOURCE_SHA256_FILE', 'I2PD_VERSION', 'GITHUB_SHA',
+            'MODE: upgrade-lifecycle', 'inputs.run_upgrade_lifecycle',
+            'piuparts', 'debootstrap', '--distribution',
+            '--no-upgrade-test', 'inputs.run_piuparts',
+            'inputs.piuparts_distribution', 'name: deb-${{ matrix.id }}',
+            'name: deb-debian-upgrade-lifecycle'
+        ],
+        'arch-artix.yml' => [
+            'archlinux:base-devel',
+            'artixlinux/artixlinux:base-openrc',
+            'artixlinux/artixlinux:base-runit',
+            'artixlinux/artixlinux:base-s6',
+            'artixlinux/artixlinux:base-dinit',
+            'contrib/arch/openi2pd', 'contrib/artix/openi2pd',
+            'contrib/artix/openi2pd-openrc', 'contrib/artix/openi2pd-runit',
+            'contrib/artix/openi2pd-s6', 'contrib/artix/openi2pd-dinit',
+            'INIT_SYSTEM', 'RECIPE_DIRS', 'VALIDATE_UPGRADE',
+            'BUILD_MODE: clean-chroot', '--privileged',
+            'inputs.run_clean_chroot', 'SOURCE_DATE_EPOCH',
+            'SOURCE_REVISION', 'SOURCE_ARCHIVE', 'SOURCE_SHA256_FILE',
+            'I2PD_VERSION', 'GITHUB_SHA', 'name: pkg-${{ matrix.id }}',
+            'name: pkg-arch-clean-chroot'
+        ],
+        'apparmor-reproducibility.yml' => [
+            'apparmor-out', 'repro-a/out', 'repro-b/out', 'repro-out',
+            'diffoscope', 'MODE=repro-build', 'SOURCE_DATE_EPOCH',
+            'SOURCE_REVISION', 'SOURCE_ARCHIVE', 'SOURCE_SHA256_FILE',
+            'I2PD_VERSION', 'GITHUB_SHA',
+            'name: apparmor-profiles-report',
+            'name: reproducibility-debian',
+            'name: reproducibility-source-archive'
+        ],
+    );
+    for my $file ( sort keys %tokens ) {
+        my $text = $texts->{$file} // q{};
+        for my $token ( @{ $required{$file} // [] }, @{ $tokens{$file} } ) {
+            if ( index( $text, $token ) < 0 ) {
+                push @violations,
+                  "$file: packaging workflow contract missing '$token'";
+            }
+        }
+        my @digests = $text =~ /\@sha256:[0-9a-f]{64}/gx;
+        my $minimum = $file eq 'debian-derivatives.yml' ? 4
+          : $file eq 'arch-artix.yml' ? 5
+          : 2;
+        if ( scalar(@digests) < $minimum ) {
+            push @violations,
+              "$file: reviewed container image digest inventory is incomplete";
+        }
+    }
     return @violations;
 }
 

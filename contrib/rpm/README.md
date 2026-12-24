@@ -44,11 +44,16 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
 ## Build inputs and macros
 
 The specs require Fedora 44/45/Rawhide with RPM 4.19+ native sysusers
-handling, `systemd-rpm-macros`, `cmake >= 3.24`, `ninja-build`,
+handling, `systemd-rpm-macros`, `systemd-devel` (the provider of the
+`pkgconfig(systemd)` build dependency required by
+`%{?selinux_requires}`), `cmake >= 3.24`, `ninja-build`,
 `gcc-c++ >= 13`, `zlib-devel >= 1.2.11`, `boost-devel >= 1.81`, the
 Fedora `boost-json` and `boost-url` packages, `openssl-devel >= 3.0.2`,
-`miniupnpc-devel >= 2.2.6`, `ncurses-devel`, Perl tooling, Git, and the
-SELinux policy development packages.
+`miniupnpc-devel >= 2.2.6`, `ncurses-devel`, `desktop-file-utils`,
+Perl tooling, Git, `policycoreutils`, and the SELinux policy development
+packages (`checkpolicy`, `selinux-policy-devel`). Keep
+`%{?selinux_requires}`; the explicit `systemd-devel` package satisfies
+its build dependency instead of failing the buildroot check.
 
 - `%global _vpath_srcdir build` selects the repository's `build/` CMake
   entry point without overriding Fedora's `%cmake` source/build flags.
@@ -59,53 +64,96 @@ SELinux policy development packages.
   not pass `WITH_HARDENING=ON`, avoiding `_FORTIFY_SOURCE` redefinition.
 - SELinux policy builds from `contrib/selinux/openi2pd.te`, `.if` and
   `.fc` with `%{selinuxtype}` `targeted` and `%{modulename}` `openi2pd`.
-  The manual documentation source is `docs/packaging/SELINUX.md`.
+  The manual documentation source is `docs/packaging/SELINUX.md`. The
+  loadable module carries port types only; default port labels are
+  applied by the `i2pd-selinux` scriptlet with idempotent `semanage port`
+  calls guarded by `selinuxenabled`, command availability and the
+  targeted policy store. Missing tools, disabled SELinux and image
+  builds skip or warn instead of aborting installation. No `%ghost`
+  `/var` path is packaged.
+- `i2pd-git.spec` is a local maintainer snapshot recipe keyed by the
+  reviewed full `git_hash`; its `Version`/`Release` scheme and source
+  URL are coordinated with `tools/scripts/update-packaging-metadata.pl`
+  and are not a Fedora-submission versioning claim. Aligning it with
+  Fedora snapshot caret-version guidance requires updating the metadata
+  checker and release tests together.
 
 ## Subpackages
 
 - `i2pd` (main): `/usr/bin/i2pd`, `/etc/i2pd` conffiles (including
-  `subscriptions.txt`, `tunnels.conf.d/*.conf` and the README),
-  `/etc/logrotate.d/i2pd`, read-only `/usr/share/i2pd/certificates`, the
-  systemd unit, sysusers/tmpfiles policy, `i2pd.1`, README, changelog
-  and the router licenses under `%{_licensedir}/i2pd/`. `/var/lib/i2pd`,
-  `/run/i2pd` and `/var/log/i2pd` are created by the unit's
-  StateDirectory/RuntimeDirectory/LogsDirectory and tmpfiles, not by RPM
-  payload.
+  `subscriptions.txt`, `tunnels.conf.d/*.conf` and the
+  `%config(noreplace)` README), `/etc/logrotate.d/i2pd`, read-only
+  `/usr/share/i2pd/certificates`, the systemd unit, declarative
+  `/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf`
+  policy, `i2pd.1`, README, changelog and the router licenses under
+  `%{_licensedir}/i2pd/`. `/var/lib/i2pd`, `/run/i2pd` and
+  `/var/log/i2pd` are created by the unit's
+  StateDirectory/RuntimeDirectory/LogsDirectory and
+  `%tmpfiles_create i2pd.conf`, not by RPM payload or ghost entries. The
+  spec requires `systemd` for its macros and scriptlets. Note that
+  `/etc/i2pd/subscriptions.txt` is a packaged sample; the live
+  subscription store is under the data directory.
 - `i2pd-tui`: `/usr/bin/i2pd-tui`, `i2pd-tui.1`, desktop entry, scalable
-  SVG and 256 PNG icons, and its own license copy. It requires the main
-  package at the same version/release and ships no service.
+  SVG and 256 PNG icons, and its own license copy. It requires
+  `%{name}%{?_isa}` at the same version/release plus `hicolor-icon-theme`,
+  conflicts with `i2pd-git-tui`, and ships no service.
 - `i2pd-tools`: the fifteen native tools plus `i2pdctl`, their manual
-  pages, `README.i2pd-tools`, and the upstream tools license. It is
-  independent of the daemon package, requires `perl`, recommends
-  `openssl` for the `i2pdctl` TLS fallback, and rewrites `i2pdctl`'s
-  shebang to `/usr/bin/perl` on the staged buildroot file so Fedora's
-  Perl dependency generator runs.
+  pages, `README.i2pd-tools`, the upstream tools license plus the
+  project `LICENSE.openi2pd` and `NOTICE` copies. It is independent of
+  the daemon package, requires `perl-interpreter`, recommends `openssl`
+  and `perl(IO::Socket::SSL)` for the `i2pdctl` TLS fallback, conflicts
+  with `i2pd-git-tools`, co-owns `%{_docdir}/%{name}`, and rewrites
+  `i2pdctl`'s shebang to `/usr/bin/perl` on the staged buildroot file so
+  Fedora's Perl dependency generator runs.
 - `i2pd-selinux`: noarch policy module; requires the matching main
-  package and `selinux-policy-targeted`, and the main package pulls it
-  only through the rich dependency when `selinux-policy-targeted` is
-  installed. Scriptlets relabel and install/uninstall the module.
+  package and `selinux-policy-targeted`, with `Requires(post)` for the
+  policy base and tooling, conflicts with `i2pd-git-selinux`, and the
+  main package pulls it only through the rich dependency when
+  `selinux-policy-targeted` is installed. Scriptlets relabel, install or
+  uninstall the module, and apply/remove guarded default port labels.
 - `i2pd-doc`: noarch filtered `docs/` tree and `assets/branding/` from
-  CMake, including `docs/LICENSE`, with its own license copy. It does
-  not depend on the daemon. README and changelog remain in the main
-  package.
+  CMake, including `docs/LICENSE`, with its own license copy and
+  co-owned `%{_docdir}/%{name}` directory. It conflicts with
+  `i2pd-git-doc` and does not depend on the daemon. README and
+  changelog remain in the main package.
 
 There are intentionally no `libs` or `devel` packages: the build uses
 `-DWITH_LIBRARY=OFF` and only internal static archives exist. There is
 also no separate `snark` package because I2PSnark is integrated into the
 router daemon. The git spec mirrors the subpackage split as
 `i2pd-git-tui`, `i2pd-git-tools`, `i2pd-git-selinux` and `i2pd-git-doc`,
-with its own `%{_docdir}/%{name}` and license directories.
+with its own `%{_docdir}/%{name}` and license directories and reciprocal
+`Conflicts` against the stable subpackages. `%check` runs the offline
+`unit` CTest label with `--no-tests=error` and validates the installed
+desktop entry with `desktop-file-validate`.
 
 ## Fedora Atomic
 
-The packages never own `/var` directories. On Fedora Atomic
-(rpm-ostree) or bootc images, install or layer the RPMs, and let the
-systemd unit's StateDirectory/RuntimeDirectory/LogsDirectory and the
-shipped tmpfiles policy create the private runtime paths at boot or first
-start. The rich dependency on `i2pd-selinux` avoids pulling SELinux
-policy into containers where `selinux-policy-targeted` is absent. The
-service path, configuration path, data path and service name remain the
-upstream-compatible `i2pd` names.
+The packages never own `/var` directories or ghost entries. On Fedora
+Atomic (rpm-ostree) or bootc images, install or layer the RPMs, and let
+the systemd unit's StateDirectory/RuntimeDirectory/LogsDirectory and the
+shipped `/usr/lib/tmpfiles.d/i2pd.conf` policy create the private runtime
+paths at boot or first start. The rich dependency on `i2pd-selinux`
+avoids pulling SELinux policy into containers where
+`selinux-policy-targeted` is absent. Policy scriptlets are
+transaction-safe: the port-label helper skips when SELinux or the
+policy store is unavailable and never fails the image build; add default
+or custom labels with `semanage port` in the image/deployment when
+disabling `openi2pd_bind_unreserved_ports`. The bootc validation helper
+cleans package-manager and runtime residue before
+`bootc container lint --fatal-warnings`, uses `/usr/libexec` and
+`/usr/lib/systemd/system` instead of `/usr/local` or `/etc/systemd`, and
+verifies the package payload, default-disabled service, SELinux labels
+and `rpm -V` state. The service path, configuration path, data path and
+service name remain the upstream-compatible `i2pd` names.
+
+The VM helpers record `host-diagnostics.txt`. The traditional Cloud VM
+falls back to slow TCG when `/dev/kvm` is absent; the bootc/Atomic VM
+requires KVM by default and fails with environment diagnostics unless
+the caller explicitly sets `ATOMIC_VM_ALLOW_TCG=1` for a slow TCG run.
+Disable the optional VM jobs through the manual workflow input on
+non-KVM hosted runners; never infer VM validation from the container
+build jobs.
 
 The manual RPM/Atomic workflow builds a deterministic `git archive` source
 archive from the checked-out main revision while the product version remains
@@ -119,10 +167,27 @@ re-points the published v4.1.0 asset. The tracked `source.sha256` and
 `contrib/static/i2pd.spec` consumes a prebuilt static binary as
 `Source0: i2pd-%{_target_cpu}` from `contrib/static/package.sh`, accepts
 the `ver`/`rel` definitions and the `%{srcdir}` source tree path, and
-ships the daemon, configuration, certificates, man page, sysusers/
-tmpfiles policy, standard systemd scriptlets, licenses and bundled
-notices (`contrib/static/BUNDLED-NOTICES`). It keeps only
-`debug_package %{nil}` for the prebuilt executable and does not disable
-the remaining RPM install checks. The static branch remains a
-maintainer path outside the default manual packaging job; no local
-build, install or validation is implied by these notes.
+ships the daemon, configuration, certificates, man page, declarative
+`i2pd.conf` sysusers/tmpfiles policy, standard systemd scriptlets,
+`%config(noreplace)` tunnel README, licenses and bundled notices
+(`contrib/static/BUNDLED-NOTICES`). It keeps only `debug_package %{nil}`
+for the prebuilt executable and does not disable the remaining RPM
+install checks. The static branch remains a maintainer path outside the
+default manual packaging job; no local build, install or validation is
+implied by these notes, and it is not a Fedora submission-compliance
+claim.
+
+## Static validation status
+
+The historical manual Fedora run `51415543068` failed on the loadable
+SELinux port label syntax, the missing `systemd-devel` build dependency
+for `%{?selinux_requires}`, and the absence of KVM on the hosted runner.
+Those findings are corrected statically in the policy, specs, build
+helper and VM diagnostics; fresh manual Fedora, SELinux compilation,
+packaging and bootc VM runs remain pending. The published 4.1.0 source
+archive predates the new SELinux policy and packaging files; official
+stable RPM builds must use a release asset that contains them, while
+pre-release CI continues to supply the deterministic checkout archive
+without changing the tracked checksum. Do not claim package,
+enforcing-mode, VM or Atomic validation until a new dispatch on the
+exact revision passes.

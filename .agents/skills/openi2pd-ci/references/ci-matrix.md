@@ -20,10 +20,10 @@ Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
 | `crypto-tsan.yml` | crypto-tsan | shared tsan-openssl composite builds pinned crypto/providers with Clang TSan; focused registry test, linked paths and images retained; full sanitizer TSan row reuses the composite |
 | `build-openbsd.yml` | OpenBSD | LibreSSL build, full CTest, platform tests |
 | `build-windows.yml` | windows-manual, build (MSYS2/Clang64), build-msvc | compiled CHM; full Windows graph/CTest; TUI/API/install |
-| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts including SELinux policy; Service staging; static Debian package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge |
-| `rpm-distribution.yml` | rpm-build, selinux-policy, mock-build, fedora-vm-validation, fedora-atomic-vm | Fedora 44/45/Rawhide SRPM/RPM/rpmlint, SELinux policy compile, Mock, real Fedora SELinux/service/upgrade VM and bootc/rpm-ostree VM; pre-release commit archive, manual-only |
-| `homebrew-formula.yml` | formula-linux | Linux x86_64/arm64 formula style/audit/source install/test/linkage/service metadata and optional bottle artifacts; never publishes |
-| `packaging-metadata.yml` | metadata | package version/spec/source checksum/formula/OpenBSD/man/i2pdctl metadata check or workspace patch artifact; never commits or pushes |
+| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts including SELinux policy and maintenance shell checks; Service staging; static Debian package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge; no Devuan/Ubuntu/Arch/Artix or AppArmor-enforcing VM lane yet |
+| `rpm-distribution.yml` | rpm-build, selinux-policy, mock-build, fedora-vm-validation, fedora-atomic-vm | Fedora 44/45/Rawhide SRPM/RPM/rpmlint, SELinux policy compile, Mock, Fedora Cloud VM and bootc/rpm-ostree VM; historical `51415543068` failed on `pkgconfig(systemd)`, `portcon`, missing KVM; static corrections pending fresh CI; pre-release commit archive, manual-only |
+| `homebrew-formula.yml` | formula-linux | Linux x86_64/arm64 style/audit/source install/test/linkage/service metadata and optional evidence bottles; historical `51415543679` failed seven style offenses fixed statically; never publishes |
+| `packaging-metadata.yml` | metadata | package version/spec/source checksum/formula/OpenBSD/Arch/Artix PKGBUILD/.SRCINFO/man/`i2pdctl` check or workspace patch artifact; historical `51415543404` succeeded; never commits or pushes |
 | `release-preparation.yml` | source, recovery | manual pre-publication archive/evidence and loopback recovery soak |
 | `agent-maintenance.yml` | instruction-sync | compile-free validator, skills, workflow and portability contracts |
 | `security.yml` | dependency-review (manual range), sbom | explicit `base_ref`/`head_ref` dependency review; high-severity threshold; no license policy; asynchronous SPDX SBOM export with SHA-256 and artifact retention; no automatic pull-request trigger |
@@ -82,7 +82,20 @@ service unit, RPM integration and README; it does not compile or load policy.
   service and does not replace the packaged systemd unit, sysusers/tmpfiles
   or SELinux policy.
 - `Packaging metadata validation and update` never writes Git history; it
-  validates or prepares a workspace patch for release publication.
+  validates or prepares a workspace patch for release publication, including
+  Arch/Artix `PKGBUILD`/`.SRCINFO` metadata.
+- The multi-distribution packaging docs and `check-doc-nav.pl`/
+  `check-doc-links.pl` are compile-free contracts; no manual lane currently
+  validates Devuan SysV/Excalibur, Ubuntu universe/`.ddeb`, Arch/Artix
+  `makepkg`/namcap/clean-chroot/pacman, dinit service startup or
+  AppArmor-enforcing behavior. Do not mark them validated based on a recipe
+  or static check.
+- Historical packaging runs `51415543068` (Fedora `pkgconfig(systemd)`,
+  SELinux `portcon`, missing KVM), `51415543679` (seven Homebrew style
+  offenses), `51415564251` (service-contract SELinux checker CMake regex and
+  Agent Skills perl-portcritic inventory) and `51415543404` (metadata
+  success) are recorded in `docs/ci.md` and `docs/BUILD-REGRESSIONS.md`; they
+  predate the static corrections and do not validate the current tree.
 
 Platform-only tests register only on their host:
 `test-privsep-openbsd-*`, `test-torrent-storage-openbsd`,

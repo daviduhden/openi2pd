@@ -28,6 +28,8 @@ so failed comparisons cannot print either operand.
 | `tools/scripts/check-doc-links.pl` | Documentation link, anchor and target checks | Perl core modules; repository-contained paths only |
 | `tools/scripts/check-doc-nav.pl` | MkDocs navigation/theme/unlisted-page checks | Perl core modules; reads docs config and tree |
 | `tools/scripts/check-shell-policy.pl` | Inline interpreter-source scan of Shell/Make/configuration and executable documentation fences | Core modules; source-only, not a full host-language parser |
+| `tools/scripts/update-packaging-metadata.pl` | Validates/synchronizes packaging version/checksum/spec/formula/PKGBUILD/.SRCINFO/man/i2pdctl metadata (never publishes) | Core Perl, atomic writes, validates all targets before replacing |
+| `tools/tests/update-packaging-metadata.t` | Packaging metadata updater regression including Arch/Artix PKGBUILD/.SRCINFO | Test::More/core modules; private temporary trees |
 | `tests/interop/hex-to-binary.pl`, `tests/interop/sam-stream-send.pl` | Named corpus conversion and bounded loopback HELLO diagnostics | Core modules; fixture inputs, explicit output limits |
 | `tools/tests/make-drivers.t`, `tools/tests/interop-helpers.t` | Driver argv and standalone helper regressions | Private recording fixtures; CI execution only |
 | `tools/tests/fixtures/*.pl`, `tests/agent_knowledge_validator/fixtures/*.pl` | Checked-in executable doubles copied into private test directories | Paths remain data; no generated interpreter source |
@@ -46,9 +48,9 @@ outside an explicitly assigned temporary output path.
 - `perl-i2pdctl-syntax`, `perl-syntax-<tool>`, `perl-i2pdctl`,
   `perl-portability`, `perl-validate-branding`, `perl-install-layout`,
   `perl-maintenance-checkers`, `perl-doc-links`, `docs-nav-static`,
-  `android-locale-policy`, `android-jni-symbols-static`,
-  `perl-agent-knowledge-contract`, `shell-policy-static`,
-  `perl-make-drivers`, `perl-interop-helpers`.
+  `perl-update-packaging-metadata`, `android-locale-policy`,
+  `android-jni-symbols-static`, `perl-agent-knowledge-contract`,
+  `shell-policy-static`, `perl-make-drivers`, `perl-interop-helpers`.
 - Optional `perl-critic` only when `-DI2PD_PERL_CRITIC=ON` and the analyzer is
   already installed; absence is not a successful style run.
 - `tools-inventory`, `tools-smoke`, `tools-regressions` and

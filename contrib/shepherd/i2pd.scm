@@ -29,6 +29,11 @@
     #:user "i2pd"
     #:group "i2pd"
     #:directory "/var/lib/i2pd"
+    ;; Apply the same private creation mask as the packaged systemd,
+    ;; OpenRC, runit, s6 and SysV definitions. The daemon also creates
+    ;; secret files 0600, but a permissive host umask must not affect
+    ;; other state it creates below the data directory.
+    #:file-creation-mask #o077
     ;; LC_ALL=C fixes the process locale. The router pins LC_NUMERIC itself, and
     ;; the UI catalog comes from --lang or the `lang` option; when both are unset
     ;; the catalog falls back to this environment value, which means English.
@@ -44,14 +49,16 @@
    ;; the daemon still stops its own IPC workers during the ordered stop.
    ;; Socket/storage workers receive the group signal too, so this manager is
    ;; not the best choice when a strict main-process-only drain is required.
-   ;; The pidfile is under the data directory because Shepherd has no pre-start
-   ;; tmpfiles hook.
+   ;; Shepherd has no root pre-start tmpfiles hook, so the pidfile uses the
+   ;; data directory instead of /run/i2pd (same exception as the uninstalled
+   ;; Upstart sample). The package must pre-create /var/lib/i2pd.
    #:stop (make-kill-destructor SIGINT #:grace-period 660)
    #:respawn? #t
    ;; Restart a crashed router after a five-second delay instead of immediately.
-   ;; The delay is fixed, so a permanently failing configuration retries at that
-   ;; pace and repeats the failure in the log pending operator intervention.
+   ;; Bound retries like the other managers: five respawns in 300 s disable the
+   ;; service until an operator runs `herd enable i2pd` again.
    #:respawn-delay 5
+   #:respawn-limit '(5 . 300)
    ;; No dependency is declared. The native keyword is #:requirement;
    ;; #:requires from older examples is not accepted by current Shepherd.
    ;; Native Shepherd does not provide a portable "networking" service, and

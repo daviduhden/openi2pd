@@ -82,10 +82,21 @@ nav:
       - Family: user-guide/family.md
       - FAQ: user-guide/FAQ.md
   - Packaging:
+      - Overview: packaging/README.md
+      - Debian: packaging/DEBIAN.md
+      - Devuan: packaging/DEVUAN.md
+      - Ubuntu: packaging/UBUNTU.md
+      - AppArmor: packaging/APPARMOR.md
+      - Arch Linux: packaging/ARCH.md
+      - Artix Linux: packaging/ARTIX.md
+      - Pacman package contract: packaging/PACMAN.md
       - Fedora RPM: packaging/FEDORA.md
       - Fedora Atomic and bootc: packaging/FEDORA-ATOMIC.md
       - SELinux policy: packaging/SELINUX.md
       - Homebrew on Linux: packaging/HOMEBREW.md
+      - Reproducibility: packaging/REPRODUCIBILITY.md
+      - Compatibility matrix: packaging/COMPATIBILITY.md
+      - Init systems: packaging/INIT-SYSTEMS.md
   - How-To / Tutorials:
       - Anonymous websites: tutorials/http.md
       - Anonymous IRC: tutorials/irc.md

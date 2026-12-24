@@ -41,8 +41,13 @@ remain forbidden; use manually dispatched GitHub Actions only.
 - `.github/workflows/release-preparation.yml`, the platform build and
   packaging workflows, `.github/actions/stage-candidate/` and the
   publication/signing inputs in `docs/android-release-signing.md`.
-- `debian/changelog`, `contrib/rpm/*.spec`, the OpenBSD port template and
-  the static/container manifests.
+- `debian/changelog`, `contrib/rpm/*.spec`, `contrib/arch/**/PKGBUILD` and
+  `.SRCINFO`, `contrib/artix/**/PKGBUILD` and `.SRCINFO`, the OpenBSD port
+  template and the static/container manifests.
+- `docs/packaging/README.md`, `COMPATIBILITY.md`, `REPRODUCIBILITY.md`,
+  `DEBIAN.md`/`DEVUAN.md`/`UBUNTU.md`, `ARCH.md`/`ARTIX.md`/`PACMAN.md`,
+  `FEDORA*.md`, `SELINUX.md`, `APPARMOR.md`, `HOMEBREW.md` and
+  `INIT-SYSTEMS.md`; check status vocabulary and pending CI evidence.
 - `git status --short --branch`, remotes, configured Git identity,
   `git tag --list`, `gh auth status`, `gh workflow list`, recent runs and
   `gh release list`.
@@ -199,13 +204,22 @@ test, dispatch workflows, or modify tracked files.
   `tools/scripts/update-packaging-metadata.pl` (check by default; `--write`
   only after the release source asset SHA-256 is published and verified).
   Update the Fedora specs/source checksum, `contrib/homebrew/Formula/openi2pd.rb`
-  and the tap copy, OpenBSD tag, man pages and `i2pdctl` together; never
-  invent checksums or update historical readiness/release records. Manual
-  pre-release RPM CI builds a deterministic archive from the current commit
-  without altering the tracked release checksum. SELinux enforcing and
-  rpm-ostree/bootc must be validated in real booted VMs, not inferred from
-  container builds. The Homebrew tap is Linux-only until upstream supports
-  macOS; no macOS bottle is claimed.
+  and the tap copy, OpenBSD tag, Arch/Artix `PKGBUILD`/paired `.SRCINFO`,
+  man pages and `i2pdctl` together; never invent checksums or update
+  historical readiness/release records. `pkgrel` increments on packaging-only
+  changes and resets on a new `pkgver`; do not add epochs casually. Archive
+  and Artix packages use `openi2pd` names with conflicts/provides against
+  upstream `i2pd`; no AUR, Arch/Artix repository, Fedora/COPR, Debian/PPA or
+  bottle publication is part of release preparation. Manual pre-release RPM
+  CI builds a deterministic archive from the current commit without altering
+  the tracked release checksum. SELinux enforcing, AppArmor enforcing, Devuan
+  SysV, Artix init variants and rpm-ostree/bootc multi-deployment behavior
+  must be validated in real booted VMs/containers, not inferred from
+  container builds, static metadata or historical runs. The Homebrew tap is
+  Linux-only until upstream supports macOS; no macOS bottle is claimed.
+  Source-archive reproducibility (`git archive` + `gzip -n`) does not imply
+  reproducible binary packages; require pinned inputs, prefix maps and a
+  two-build `diffoscope` report before claiming that.
 
 ## Do not
 

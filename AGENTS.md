@@ -3856,51 +3856,191 @@ provenance are in `docs/release/4.1.0-readiness.md`; `v4.0.0` and its
 assets remain historical and must not be moved. Future fixes require a new
 immutable `vX.Y.Z` tag on validated `main`.
 
-## Fedora, Atomic, SELinux and Homebrew packaging (2026-12-23, static)
+## Multi-distribution packaging policy (2026-12-23, static)
 
-The distribution surface now includes modern Fedora RPM recipes, a native
-SELinux policy and an official Homebrew tap; none of these additions is a
-new router release. Keep product version 4.1.0 in `libi2pd/version.h`, the
+The distribution surface now includes the common Debian source package for
+Debian/Devuan/Ubuntu, AppArmor router/TUI/container profiles, Arch Linux
+and Artix Linux (OpenRC/runit/s6/dinit) Pacman recipes, modern Fedora
+44/45/Rawhide RPMs, Fedora Atomic/bootc guidance, a native SELinux policy
+and an official Linux-only Homebrew tap, plus reproducibility and
+compatibility documentation. None of these additions is a new router
+release. Keep product version 4.1.0 in `libi2pd/version.h`, the
 immutable `v4.1.0` tag/release and historical release records unchanged
-until a separately authored and validated release is approved.
+until a separately authored and validated release is approved. The
+published 4.1.0 artifacts remain historical validated evidence; all new
+packaging is **Implemented / static**, **Pending CI compilation** and
+**Pending CI tests** until a fresh manual run on the exact published
+revision passes.
+
+### Preserved identifiers and paths
+
+Packaging preserves `i2pd`, `i2pd-tui`, the native tools and `i2pdctl`,
+package/service identities, the `i2pd` account and `/etc/i2pd`,
+`/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd`, `/usr/share/i2pd`,
+`i2pd.service` and `SyslogIdentifier=open-i2pd` (with `/var/i2pd` on
+OpenBSD and prefix `etc`/`var` paths on Homebrew). Do not introduce
+`/etc/openi2pd`, `/var/lib/openi2pd` or `/var/log/openi2pd` or rename
+persisted paths/units in a packaging change; that requires a separate
+migration design with upgrade/rollback tests. `/etc/i2pd/subscriptions.txt`
+is a packaged sample; the live daemon subscription path is under the data
+directory (`DataDirPath`/`addressbook.subscriptions`), so docs must not
+claim the `/etc` sample is live configuration. No package may claim
+ownership of `/var` state directories on Fedora/static RPM, and no
+`/usr/etc` defaults may be authored by hand for Atomic/bootc.
+
+### Debian, Devuan and Ubuntu
+
+- `debian/` is the common Debian source package for Debian, Devuan and
+  Ubuntu: debhelper-compat 13, `3.0 (quilt)` non-native source format, the
+  explicit `Build-Depends` floors (CMake 3.24, Ninja, GCC 13/Clang 17,
+  Boost.JSON/URL 1.81, OpenSSL 3.0.2, MiniUPnPc 2.2.6), `dpkg-buildflags`
+  hardening, `DEB_BUILD_OPTIONS=parallel=N` handling, `RelWithDebInfo`
+  debug-symbol split and `I2PD_SERVICE_MANAGER=none`. The package split is
+  `i2pd` plus separate `i2pd-tui` with `Breaks`/`Replaces: i2pd (<<
+  2.61.0-3)`; splitting `i2pd-tools` on Debian remains an open decision
+  (`PKG-027`). `debhelper-compat (= 13)` stays until a debhelper 14 check
+  (which adds `dh_installsysusers` to the default sequence) passes.
+- `debian/i2pd.install` claims `debian/tmp` payload only; never list source
+  `docs/` or `assets/branding` because `dh_install` prefers the source tree
+  over `debian/tmp`. `dh_missing --fail-missing`, `dh_installsystemd
+  --no-start`, a single `dh_installinit` action via `invoke-rc.d`,
+  `dh_apparmor --profile-name=usr.bin.i2pd -pi2pd`, `dh_dwz
+  --no-dwz-multifile` and tmpfiles/sysusers installation are required.
+- Maintainer scripts: `preinst` only on `install|upgrade` moves a real
+  `/var/lib/i2pd/certificates` directory to `.dpkg-old`; `postinst` on
+  `configure|reconfigure` idempotently creates the `i2pd` account and
+  missing `0700` directories/log files, repairs only root-owned empty
+  paths, never resets administrator modes/ownership, never starts the
+  service directly and never deletes state; `postrm` removes state only in
+  the `purge)` branch. Keep the regular and `contrib/static/debian/`
+  maintainer scripts separate; `dh_installinit` owns init cleanup, so do
+  not add a second manual `update-rc.d` purge call.
+- Devuan compatibility relies on SysVinit and `/etc/default/i2pd`; systemd
+  units/snippets are inert, and Devuan lacks the `systemd` binary package.
+  The common DEP-8 `systemd` test dependency and `dh_installsysusers`
+  `systemd | systemd-standalone-sysusers` relation need non-systemd
+  adaptation/guard and validation. Devuan runit uses `update-service --add
+  /etc/sv/i2pd`/`/etc/service`/`/etc/runit/runsvdir/default` (not
+  `/var/service`); no native runit package is shipped. Devuan Excalibur 6
+  (Debian 13 base, mandatory merged `/usr`) is the supported static target;
+  Daedalus 5 (Debian 12 base: g++-12, Boost 1.74 without compiled
+  `libboost-json-dev`/`libboost-url-dev`) is blocked by the C++23/Boost
+  floors. The non-root SysV `/run/i2pd` tmpfs limitation is pending a fix
+  and test.
+- Ubuntu uses the same `debian/` source. Static metadata reviewed: 24.04
+  Noble LTS (g++ 13.2/debhelper 13.14.1/CMake 3.28.3/Boost 1.83), 26.04
+  Resolute LTS (g++ 15.2/debhelper 13.31/CMake 4.2.3/Boost 1.90) and 26.10
+  Stonking (g++ 15.2/debhelper 14.5/CMake 4.3.4); verify `main`/`universe`
+  availability of `libboost-json-dev`/`libboost-url-dev` and other
+  dependencies in a clean target container rather than assuming it.
+  Ubuntu's `.ddeb` debug-symbol names and Debian `-dbgsym_*.deb` names must
+  both be retained; Ubuntu archive `i2pd` is upstream and conflicts with
+  these paths. No PPA, Launchpad project or apt repository is published.
+- Debian 13 Trixie provides debhelper 13.24.2/default GCC 14.2/Boost 1.83/
+  CMake 3.31.6 and satisfies the floors; Debian 12 Bookworm default GCC 12
+  does not meet the C++23 floor and requires an unverified newer toolchain
+  path; testing/unstable provide debhelper 14.5 and require compat review.
+
+### AppArmor profiles
+
+- Maintain `contrib/apparmor/usr.bin.i2pd` (router) and
+  `contrib/apparmor/usr.bin.i2pd-tui` (TUI; package integration/loading
+  pending validation) plus the `docker-i2pd` container sample. The Debian
+  package loads the router profile through `dh_apparmor`; `apparmor` is
+  optional (`Suggests`), and the file is inert when AppArmor is absent.
+- The profile model keeps `/etc/i2pd` and `/usr/share/i2pd` read-only,
+  `/var/lib/i2pd` `rwk`, `/var/log/i2pd` writable for opt-in file logs,
+  `/{var/,}run/i2pd/` runtime/sockets, `mixr` for worker re-exec and
+  `flags=(attach_disconnected)`. Worker re-exec uses the same executable
+  path, so AppArmor cannot select distinct per-worker profiles without
+  daemon hats; do not claim per-worker AppArmor separation or replace `mixr`
+  with `mr`.
+- Local site rules belong in `/etc/apparmor.d/local/usr.bin.i2pd` (and the
+  TUI equivalent), never in the packaged profile. Never switch to complain
+  mode, unconfined rules, disable AppArmor or use a broad workaround to
+  silence a denial. `apparmor_parser -Q` is syntax-only; enforcing validation
+  requires loading on an AppArmor kernel and exercising service/worker/TUI
+  paths. No enforcing-kernel validation has passed.
+
+### Arch Linux and Artix Linux (Pacman)
+
+- `contrib/arch/openi2pd/` (stable, published v4.1.0 source asset and real
+  SHA-256) and `contrib/arch/openi2pd-git/` (reviewed pinned commit) each
+  contain a `PKGBUILD`, paired `.SRCINFO` and README; they use CMake/Ninja,
+  split daemon/TUI/tools/documentation payload, `backup=()` for `/etc/i2pd`
+  configuration and systemd/sysusers/tmpfiles integration. `openi2pd-git`
+  conflicts with the stable set. No AUR or official Arch repository
+  publication exists.
+- `contrib/artix/openi2pd/` plus the `openi2pd-openrc`, `openi2pd-runit`,
+  `openi2pd-s6` and `openi2pd-dinit` packages provide Artix variants
+  without requiring systemd/libsystemd as PID 1. Artix archive conventions
+  use `i2pd` and `i2pd-{openrc,runit,s6,dinit}` with `init-i2pd`
+  provide/conflict markers; openi2pd uses `openi2pd` names with explicit
+  conflicts/provides against upstream `i2pd` and between init variants.
+  Preserve init paths (`/etc/init.d`+`/etc/conf.d`, `/etc/runit/sv`,
+  `/etc/s6/sv`, `/etc/dinit.d`) and service commands (`rc-update`/
+  `rc-service`, `sv`, s6/s6-rc, `dinitctl`). Packages must create the
+  account/private directories on non-systemd Artix when the init/install
+  script is responsible and must not auto-start the service.
+- `PKGBUILD`/`.SRCINFO` metadata is a contract with
+  `tools/scripts/update-packaging-metadata.pl`: real source version/URL/
+  checksum, `pkgrel` increments for packaging-only fixes and resets on a
+  new `pkgver`, no arbitrary epoch changes, synchronized split fields and
+  regenerated `.SRCINFO`. `backup=()` drives pacman `.pacnew`/`.pacsave`
+  behavior; never delete administrator configuration/state automatically.
+  `makepkg`, namcap, clean-chroot/VM install, init-service and update tests
+  remain pending; no AUR, Arch or Artix repository publication is allowed
+  without separate authorization.
+
+### Fedora, SELinux, Homebrew and metadata
 
 - `contrib/rpm/i2pd.spec` (stable) and `i2pd-git.spec` keep package/binary/
   service identities `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and
-  `i2pd-doc`, and preserve `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`,
-  `/var/log/i2pd`, `/usr/share/i2pd` and `i2pd.service`. Do not introduce
-  `/etc/openi2pd` or rename persisted paths in a packaging change; that
-  requires a separate migration.
-- Both specs use `%global _vpath_srcdir build` with Fedora `%cmake`,
-  `%cmake_build`, `%cmake_install`, `%ctest`, `%autosetup`, `%license`,
-  `%config(noreplace)` and the systemd scriptlet macros. Do not pass
-  `WITH_HARDENING=ON` to duplicate Fedora hardening or disable debuginfo/
-  debugsource or post-install scriptlet processing. The stable spec pins
-  the published release source archive through `contrib/rpm/source.sha256`;
-  manual pre-release RPM CI builds a deterministic `git archive` source
-  archive from the current commit and supplies its matching temporary
-  SHA-256 manifest without modifying the tracked release checksum.
+  `i2pd-doc`. Both specs use `%global _vpath_srcdir build` with Fedora
+  `%cmake`, `%cmake_build`, `%cmake_install`, `%ctest`, `%autosetup`,
+  `%license`, `%config(noreplace)` and the systemd scriptlet macros. Do not
+  pass `WITH_HARDENING=ON` to duplicate Fedora hardening or disable
+  debuginfo/debugsource or post-install scriptlet processing. The stable spec
+  pins the published release source archive through
+  `contrib/rpm/source.sha256`; manual pre-release RPM CI builds a
+  deterministic `git archive` source archive from the current commit and a
+  temporary matching SHA-256 manifest without modifying the tracked release
+  checksum. Pending static spec fixes include `%tmpfiles_create i2pd.conf`,
+  `%{?systemd_requires}`, `desktop-file-validate`, `perl-interpreter`,
+  `%{?_isa}`/`hicolor-icon-theme`, docdir ownership/conflicts,
+  `Requires(post)` SELinux tooling, `%config` README, `--no-tests=error` and
+  the `i2pd-git` snapshot versioning caveat. The prebuilt static RPM is not
+  a Fedora policy-compliance claim and remains untested; bundled notices/
+  SPDX provenance are pending review.
 - RPM payloads are declarative and immutable-system safe: no `/var`
-  directory/symlink payload, no `%pre` `useradd`/`groupadd`, sysusers and
-  tmpfiles snippets installed under `/usr/lib`, and no service start on
-  install. TUI, tools, SELinux policy and filtered documentation are
-  independent subpackages; there is no libs/devel or snark package because
-  libraries are internal static archives and the torrent engine is built
-  into the daemon. The static musl RPM follows the same macro/sysusers/
-  tmpfiles/license rules while packaging its prebuilt binary.
-- The SELinux module lives in `contrib/selinux/openi2pd.{te,if,fc}` and is
+  directory/symlink/ghost payload, no `%pre` `useradd`/`groupadd`, sysusers
+  and tmpfiles snippets installed as `/usr/lib/.../i2pd.conf`, and no
+  service start on install. TUI, tools, SELinux policy and filtered
+  documentation are independent subpackages; no libs/devel or snark
+  package exists. Fedora Atomic/bootc guidance must not author `/usr/etc`
+  or write `/usr`; `/etc` uses the ostree/bootc three-way merge with the
+  `etc.transient` caveat, `/var` persists, bootc images clean package
+  residue before `bootc container lint --fatal-warnings`, and package
+  installation leaves the unit disabled unless an image explicitly enables
+  it. Single-boot VM helpers do not validate rpm-ostree layering/override/
+  rollback or bootc upgrade/rollback.
+- SELinux policy lives in `contrib/selinux/openi2pd.{te,if,fc}` and is
   packaged by `i2pd-selinux`. It defines `openi2pd_t`, distinct worker
   domains (`openi2pd_supervisor_t`, `openi2pd_log_t`,
   `openi2pd_router_storage_t`, `openi2pd_data_storage_t`,
   `openi2pd_torrent_storage_t`, `openi2pd_network_t`, `openi2pd_signer_t`,
-  `openi2pd_reseed_verifier_t`) and `openi2pd_tui_t`. The log file type is
-  `openi2pd_log_file_t`, distinct from the `openi2pd_log_t` worker domain.
-  Network roles have no persistent-write grant; storage roles have no
-  external-network grant;
-  the TUI may only connect to the TUI socket and use the terminal. Never
-  add unconfined/permissive domains, broad filesystem/network grants,
+  `openi2pd_reseed_verifier_t`) and `openi2pd_tui_t`. `openi2pd_log_file_t`
+  is the log file type, distinct from the log worker domain. Network roles
+  have no persistent-write grant; storage roles have no external-network
+  grant; the TUI only connects to the TUI socket and terminal. Never add
+  unconfined/permissive domains, broad filesystem/network grants,
   `dontaudit` rules or unreviewed `audit2allow` output. The core still
-  retains legacy network and state-write authority, so do not claim global
-  privilege separation.
+  retains legacy network/state-write authority, so do not claim global
+  privilege separation. `openi2pd_core_state_writes=false` previously also
+  removed mandatory lock/TUI socket writes; that policy correction is
+  pending enforcing validation and must not be used as a write-denial
+  claim. Historical run `51415543068` failed on `portcon` module compile and
+  RPM `pkgconfig(systemd)`; static corrections await fresh CI.
 - `privsep/Worker.cpp` selects the per-role exec context through
   `/proc/self/attr/exec` only when the current SELinux type starts with
   `openi2pd_`; it must fail closed in a confined process and remain a no-op
@@ -3917,19 +4057,72 @@ until a separately authored and validated release is approved.
   source assets and verified SHA-256 checksums, Homebrew prefixes, persistent
   `etc`/`var` paths outside the Cellar, declarative `post_install_steps`
   (never a new `def post_install`), `service do` with the 660 s stop budget,
-  `test do`, `livecheck`, and `conflicts_with "i2pd"`. Do not add Java or
-  Python, publish unvalidated bottles or overwrite existing configuration.
+  `test do`, `livecheck`, `deny_network_access!` and `conflicts_with
+  "i2pd"`. Do not add Java or Python, publish unvalidated bottles or
+  overwrite existing configuration. Historical run `51415543679` reported
+  seven formula style offenses fixed statically; await fresh CI.
 - `tools/scripts/update-packaging-metadata.pl` is the maintained core-Perl
   metadata synchronizer for version, RPM specs, source checksum, formula,
-  tap copy, OpenBSD tag, man pages and `i2pdctl`; its manual workflow only
-  validates/prepares artifacts or writes the workspace and never commits or
-  pushes. New packaging workflows are manual-only (`workflow_dispatch`),
-  SHA-pinned, least-privilege and artifact-only. Plain containers validate
-  rpmbuild/rpmlint/mock/payload rules only; SELinux enforcing, systemd
-  service starts, upgrade preservation and rpm-ostree/bootc behavior require
-  a real booted VM, whose evidence remains pending until manually executed.
-- The documentation lives in `docs/packaging/FEDORA.md`,
-  `FEDORA-ATOMIC.md`, `SELINUX.md` and `HOMEBREW.md`; keep build/test/
-  installation commands, paths, booleans, ports, package split, tap URL and
-  known limitations synchronized with the implementation and the packaging/
-  CI skills.
+  tap copy, OpenBSD tag, Arch/Artix `PKGBUILD`/.SRCINFO, man pages and
+  `i2pdctl`; its manual workflow only validates/prepares artifacts or writes
+  the workspace and never commits or pushes. New packaging workflows are
+  manual-only (`workflow_dispatch`), SHA-pinned, least-privilege and
+  artifact-only. Plain containers validate rpmbuild/rpmlint/mock/payload
+  rules only; SELinux enforcing, systemd service starts, upgrade
+  preservation and rpm-ostree/bootc behavior require a real booted VM,
+  whose evidence remains pending until manually executed. Static packages
+  and containers may omit AppArmor/SELinux policy; adding policy to them is
+  a pending design decision, not security parity.
+
+### Reproducibility, compatibility and required documentation
+
+- Source archive reproducibility (deterministic `git archive` + `gzip -n`
+  and matching source checksum) is distinct from binary/package
+  reproducibility. Do not claim reproducible binaries: Fedora RPM pins
+  `SOURCE_DATE_EPOCH`/build-host/clamped mtimes but lacks two-build
+  comparison; Debian/Ubuntu lacks prefix-map/toolchain normalization and
+  diffoscope evidence; Arch/Artix lacks snapshot/makepkg.conf pinning;
+  Homebrew offline builds are not byte-reproducible bottles; static
+  `build-musl.sh`/container images use mutable Alpine/package repositories
+  (optional image digest pins are not enough), and `contrib/static/package.sh`
+  only honors `SOURCE_DATE_EPOCH` when supplied. Required evidence is pinned
+  inputs, normalized prefix maps/epoch, two independent builds and a
+  `diffoscope` report uploaded in manual CI.
+- `docs/packaging/COMPATIBILITY.md` is the required per-distribution matrix
+  (`Distribución | Versión | Arquitectura | Formato | Init | Seguridad |
+  Build | Instalación | Ejecución | Actualización`) using explicit statuses
+  (`Pending research`, `Design complete`, `Implemented`, `Reviewed
+  statically`, `Pending CI`, `Build validated`, `Install validated`,
+  `Service validated`, `Full compatibility verified`, `Blocked`). A recipe
+  existing does not mean supported; only recorded manual CI evidence may
+  advance validation status, and validated 4.1.0 artifacts are historical
+  evidence separate from new static packaging.
+- Required packaging docs are `docs/packaging/README.md`, `DEBIAN.md`,
+  `DEVUAN.md`, `UBUNTU.md`, `APPARMOR.md`, `ARCH.md`, `ARTIX.md`,
+  `PACMAN.md`, `FEDORA.md`, `FEDORA-ATOMIC.md`, `SELINUX.md`,
+  `HOMEBREW.md`, `REPRODUCIBILITY.md`, `COMPATIBILITY.md` and the
+  cross-linked `INIT-SYSTEMS.md` (owned by the init/service documentation
+  workstream). Keep build/test/installation commands, paths, booleans,
+  ports, package split, tap URL, known limitations and current pending/CI
+  status synchronized with implementation and the packaging/CI skills.
+- Required compile-free checkers include `tests/check-packaging.cmake`,
+  `tests/check-services.cmake`, `tests/check-selinux-policy.cmake`,
+  `tests/check-build-system.cmake`, `tests/check-legal-metadata.cmake`,
+  `tools/scripts/update-packaging-metadata.pl --check`,
+  `tools/scripts/check-doc-links.pl` and `tools/scripts/check-doc-nav.pl`.
+  Keep `docs/mkdocs.yml` navigation entries for all packaging pages.
+- Historical manual runs `51415543404` (metadata success),
+  `51415543679` (Homebrew seven style offenses), `51415543068` (Fedora
+  pkgconfig/systemd, SELinux portcon, missing KVM) and `51415564251`
+  (service-contract SELinux checker CMake regex and Agent Skills
+  perl-portcritic inventory) are recorded in `docs/ci.md` and
+  `docs/BUILD-REGRESSIONS.md`. They do not validate the current tree; do not
+  invent outcomes for in-progress or unavailable runs and never publish
+  packages, bottles, images or repository metadata from a workflow.
+- The Docker runtime creates a dedicated `i2pd` group/account, a private
+  `0700 /home/i2pd/data` volume, root-owned read-only baked configuration
+  and an `umask 077`/`DATA_DIR` entrypoint; OpenBSD keeps
+  `share/examples/var/i2pd/subscriptions.txt` root-owned read-only with the
+  `_i2pd` `0700` state directory supplying atomic-replace authority. Do not
+  claim container runtime, OpenBSD `pkg_add` or service validation without
+  manual CI evidence.

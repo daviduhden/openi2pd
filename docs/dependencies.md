@@ -17,9 +17,9 @@ matrix.
 | Dependency | Minimum | Why this minimum | Used by |
 |---|---|---|---|
 | C++ compiler | GCC 13, Clang 17, MSVC 19.35 (VS 2022 17.5) | C++23 language/library baseline (`std::jthread`, `std::span`, concepts, `std::atomic_ref`, `std::filesystem`, `std::endian`/`std::byteswap`); the portable `i2p::expected` shim remains only for the OpenBSD base libc++ gap | Everything |
-| CMake | 3.24 | Modern target/usage requirements, `install(EXPORT)`, `CMakePackageConfigHelpers` and `CMAKE_TRY_COMPILE_TARGET_TYPE`; available on all supported platforms. The optional Ninja presets use schema 5 and therefore require CMake 3.25 when `cmake --preset` is used; direct configuration keeps the 3.24 floor. | Build |
+| CMake | 3.24 | Modern target/usage requirements, `install(EXPORT)`, `CMakePackageConfigHelpers` and `CMAKE_TRY_COMPILE_TARGET_TYPE`; available on all supported platforms. GNUInstallDirs provides the install directories and already defines `CMAKE_INSTALL_RUNSTATEDIR` on the 3.24 floor (since 3.9); CMake installs nothing under `/run`. The optional Ninja presets use schema 5 and therefore require CMake 3.25 when `cmake --preset` is used; direct configuration keeps the 3.24 floor. | Build |
 | Ninja | 1.10 | Generator for the POSIX make front-end; CMake's `Unix Makefiles` generator emits GNU make syntax | Build front-end |
-| Boost | 1.74 for program_options; 1.81 with torrents | `Boost::program_options` supplies the core compiled dependency; Asio/Beast/property_tree/algorithm are header-only. Torrent RPC additionally links the compiled `Boost::json` and `Boost::url` libraries. `Boost.Container` is linked when the host ships it because a static Boost.JSON needs its out-of-line `pmr` symbols; when the producer links it, the installed package config requires the same component instead of leaving it optional. Shared builds normally resolve it transitively, while a static configure fails clearly when it is absent. The joint torrent dependency floor is 1.81; including their public headers alone does not supply implementations. | `libi2pd`, `libi2pd_client` |
+| Boost | 1.74 for program_options; 1.81 with torrents | `Boost::program_options` supplies the core compiled dependency; Asio/Beast/property_tree/algorithm are header-only. Torrent RPC additionally links the compiled `Boost::json` and `Boost::url` libraries. `Boost.Container` is linked when the host ships it because a static Boost.JSON needs its out-of-line `pmr` symbols; when the producer links it, the installed package config requires the same component instead of leaving it optional. Shared builds normally resolve it transitively, while a static configure fails clearly when it is absent. The joint torrent dependency floor is 1.81; including their public headers alone does not supply implementations. On CMake 3.24 with module-mode FindBoost and no BoostConfig package, the bundled header table predates Boost.URL and can emit a non-fatal `No header defined for url` warning; installations that ship BoostConfig use config mode first and silent discovery. | `libi2pd`, `libi2pd_client` |
 | OpenSSL | 3.0.2 minimum; feature-probed 4.x | EVP/provider/KDF/param-building APIs used by the supported code paths. OpenSSL 4.0 removed fixed TLS version methods, opaque ASN.1 strings, engine/custom-method APIs and several deprecated entry points; the tree uses `TLS_method()`/Asio role contexts, ASN.1 accessors and provider fetches. CMake reads the selected headers directly, runs compile-only feature probes and one linked modern-API probe, and caches a backend/probe stamp so a reused build directory cannot mix OpenSSL and LibreSSL answers. Ed25519ph/type 8 uses plain Ed25519; ML-KEM remains a runtime-gated 3.5+ feature. | `libi2pd`, `libi2pd_client`, daemon, tools |
 | LibreSSL | 4.0 (OpenBSD 7.7+) | SHA-1/SipHash/Ed25519 APIs used by the code; the pre-4.0 in-place ChaCha20-Poly1305 workaround is gone. CMake reads `LIBRESSL_VERSION_TEXT` from the selected `opensslv.h` rather than treating the frozen compatibility version as an OpenSSL release. Feature probes select legacy EC/RSA accessors only where the provider API is absent; both `SSL_set1_dnsname` and `SSL_set1_host` are probed and a backend with neither fails configure. PQ code remains capability-gated. | OpenBSD builds |
 | zlib | 1.2.11 | `inflateInit2`, raw-deflate SU3 ZIP handling; enforced by CMake | `libi2pd`, tests |
@@ -114,13 +114,93 @@ the project itself has no hidden fetch step. CMake discovery relies on the
 normal toolchain/prefix search path; MiniUPnPc no longer injects distribution-
 specific `/usr`, `/usr/local`, `/opt/local` or source-relative paths. The
 compile-free `build-system-static` test rejects download rules and hard-coded
-installation paths in the maintained build files.
+installation paths in the maintained build files, and missing enabled
+dependencies fail at configure time with a named package and, for optional
+features, the matching `-DWITH_UPNP=OFF`, `-DWITH_TORRENTS=OFF` or
+`-DI2PD_TUI_REQUIRED=OFF` hint.
+
+## Linux distribution package layouts
+
+The CMake discovery paths cover the standard package layouts used by Fedora,
+Debian, Devuan, Ubuntu and Arch/Artix. The package lists below are dependency
+guidance, not claims that a distribution package recipe in this tree has been
+built or validated; see [Build system](build-system.md) for the install
+components and options.
+
+- **Debian, Devuan and Ubuntu:** `build-essential`, `cmake >= 3.24`,
+  `ninja-build`, `libboost-program-options-dev >= 1.74`,
+  `libboost-json-dev >= 1.81`, `libboost-url-dev >= 1.81`,
+  `libssl-dev >= 3.0.2`, `zlib1g-dev >= 1.2.11`, `libminiupnpc-dev >= 2.2.6`,
+  `libncurses-dev` (wide-character `ncursesw`) and `perl`. AppArmor packaging
+  additionally uses `apparmor`/`dh-apparmor`; the maintained `debian/` package
+  builds with `-DI2PD_SERVICE_MANAGER=none` and installs the profile through
+  debhelper rather than `I2PD_INSTALL_APPARMOR`. Devuan packages may select
+  `openrc`, `runit` or `dinit` with `-DI2PD_SERVICE_MANAGER=...` and the
+  matching `I2PD_SERVICE_DIR`; the runit default `${SYSCONFDIR}/sv` resolves to
+  `/etc/sv` when `SYSCONFDIR=/etc`.
+- **Arch and Artix:** `base-devel`, `cmake`, `ninja`, `boost` with
+  `boost-libs` (providing program_options, JSON, URL and Container), `openssl`,
+  `zlib`, `miniupnpc`, `ncurses` (ncursesw) and `perl`. Arch uses the systemd
+  service definition by default. Artix packages can choose `openrc`, `runit`,
+  `s6`, `s6-rc` or `dinit`; pass `I2PD_SERVICE_DIR` for layouts such as
+  `/etc/runit/sv` or `/etc/s6/sv`, stage `lib/sysusers.d/i2pd.conf` and
+  `lib/tmpfiles.d/i2pd.conf` either directly from `contrib/` as the in-tree
+  Artix recipes do or with `-DI2PD_INSTALL_SYSUSERS=ON` and/or
+  `-DI2PD_INSTALL_TMPFILES=ON` without selecting systemd, and set
+  `-DI2PD_S6RC_BASE_DEPENDENCY=OFF` when the s6-rc `base` bundle comes from the
+  init package. `-DI2PD_INSTALL_APPARMOR=ON` installs the daemon and TUI
+  profiles in the `Security` component. The in-tree `contrib/arch/` and
+  `contrib/artix/` recipes and these CMake packaging contracts remain
+  Implemented / static, Pending CI compilation/tests and awaiting
+  `makepkg`/namcap/clean-chroot validation.
+- **Fedora and derived systems:** see the RPM requirements and package split
+  below. SELinux policy continues to be built and installed by the RPM
+  subpackage, not by CMake.
+
+The dinit definition (`contrib/dinit/i2pd`, minimum dinit 0.17) installs as
+`${CMAKE_INSTALL_SYSCONFDIR}/dinit.d/i2pd` when
+`-DI2PD_SERVICE_MANAGER=dinit` is selected. Upstart remains an uninstalled
+sample. The AppArmor option defaults to OFF and installs the maintained daemon
+profile `contrib/apparmor/usr.bin.i2pd` and, when `i2pd-tui` is built, the TUI
+profile `contrib/apparmor/usr.bin.i2pd-tui` under
+`${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d` in the `Security` component; the
+container `docker-i2pd` sample stays operator-copied. Sysusers/tmpfiles
+standalone options also default to OFF so Debian's
+`dh_installsysusers`/`dh_installtmpfiles` payload is not duplicated.
+
+## Reproducibility and install paths
+
+The top-level CMake graph contains no `string(TIMESTAMP)`/`file(TIMESTAMP)`
+calls and does not force `CMAKE_PREFIX_PATH` or `CMAKE_FIND_ROOT_PATH`; callers
+choose dependency mappings through the normal `CMAKE_PREFIX_PATH`,
+`BOOST_ROOT`, `OPENSSL_ROOT_DIR`, `ZLIB_ROOT` or `MINIUPNPC_*` variables.
+`SOURCE_DATE_EPOCH` is left to the compiler, linker and archiver toolchain;
+CMake itself generates no timestamped source or install files. Windows CHM
+topics are ordered deterministically, but HTML Help Workshop metadata is outside
+that guarantee.
+
+All default install destinations are relative and honor `DESTDIR`/`--prefix`,
+with GNUInstallDirs variables used for bindir, libdir, includedir, sysconfdir,
+datadir, mandir and docdir. GNUInstallDirs already provides
+`CMAKE_INSTALL_RUNSTATEDIR` on the supported CMake 3.24 floor (since CMake
+3.9), so packagers can pass `-DCMAKE_INSTALL_RUNSTATEDIR=/run` without a
+project-specific fallback. No CMake install rule writes below `/run`: service
+managers and maintainer scripts own `/run/i2pd`. Service definitions and the
+AppArmor profile contain fixed distribution paths, so a custom prefix needs
+matching service paths or `I2PD_SERVICE_DIR`. Configuring the full project is
+required even for the `Service` component; init-only packages should stage
+`contrib/` definitions directly.
 
 ## Packaging dependencies
 
 These lists describe the dependency declarations used by the maintained Linux
 packaging recipes; they are implemented statically and await manual CI
-validation. See [Fedora RPM packages](packaging/FEDORA.md) and
+validation. The new Debian/Devuan/Ubuntu, Arch/Artix, AppArmor and dinit CMake
+contracts above are also Implemented / static, Pending CI compilation and
+Pending CI tests. The published openi2pd 4.1.0 release and its manual CI
+evidence cover that immutable `v4.1.0` commit only, not these later changes.
+See [Fedora RPM packages](packaging/FEDORA.md), [Fedora Atomic and
+bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
 [Homebrew on Linux](packaging/HOMEBREW.md) for installation details.
 
 - **Fedora RPM (`contrib/rpm`):** BuildRequires include `gcc-c++ >= 13`,
@@ -137,10 +217,13 @@ validation. See [Fedora RPM packages](packaging/FEDORA.md) and
   `ca-certificates` and suggests `i2pd-tui`. The package split installs no
   separate libraries/devel package (internal archives only) and declares the
   account and directories through sysusers/tmpfiles rather than imperative
-  account tools. The `i2pd-selinux` subpackage supplies the optional SELinux
-  policy module; a rich dependency pulls it only when
+  account tools; the CMake-installed snippets use the `i2pd.conf` basename to
+  match `%{name}.conf`. The `i2pd-selinux` subpackage supplies the optional
+  SELinux policy module; a rich dependency pulls it only when
   `selinux-policy-targeted` is present, so containers and non-SELinux hosts
-  do not pull it.
+  do not pull it. SELinux policy remains RPM-owned; CMake does not build or
+  install it, and `I2PD_INSTALL_APPARMOR` is an independent Linux AppArmor
+  opt-in.
 - **Linux Homebrew/Linuxbrew (`daviduhden/homebrew-openi2pd`):** The
   Linux-only formula (`depends_on :linux`) uses `cmake`, `ninja`, `boost`
   including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`, `zlib` and
@@ -149,6 +232,11 @@ validation. See [Fedora RPM packages](packaging/FEDORA.md) and
   No Homebrew bottles are published or validated yet; macOS Apple Silicon and
   Intel remain unsupported by the upstream CMake entry point and should use
   the Homebrew core upstream `i2pd` formula instead.
+- **Debian, Devuan, Ubuntu and Arch/Artix:** the maintained `debian/` package
+  and the distribution package layouts are described above; their dependency
+  lists, AppArmor/dinit/init-system options and reproducible CMake contract
+  remain Implemented / static pending manual CI. No package started from this
+  worktree has been built or installed locally.
 
 ## OpenBSD notes
 

@@ -120,9 +120,11 @@ find_dependency(ZLIB 1.2.11)
 include("${CMAKE_CURRENT_LIST_DIR}/i2pd-targets.cmake")
 
 # The install components are Runtime, Tui, Libraries, Development,
-# Tools, Documentation and Service. Only Libraries+Development provide a
-# CMake package; report the other names as unsupported instead of
-# pretending that a partially installed tree can satisfy them.
+# Tools, Documentation and Service, plus the optional Security component
+# when I2PD_INSTALL_APPARMOR installs the Linux profile. Only
+# Libraries+Development provide a CMake package; report the other names
+# as unsupported instead of pretending that a partially installed tree
+# can satisfy them.
 set(i2pd_Libraries_FOUND TRUE)
 set(i2pd_Development_FOUND TRUE)
 

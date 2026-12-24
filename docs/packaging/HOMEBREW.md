@@ -16,10 +16,16 @@ The Homebrew tap for openi2pd is
 the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
 The tap formula, bottle workflow and packaging documentation are
-**Implemented / static** and await manual CI validation. No prebuilt bottles
-are published or validated yet; no Homebrew formula or bottle run has been
-performed for these changes. The source build remains the supported path
-until a manual bottle lane passes.
+**Implemented / static**, **Pending CI compilation** and **Pending CI
+tests**. No prebuilt bottles are published or validated yet; no successful
+Homebrew formula or bottle run has been performed for these changes.
+Historical manual run `51415543679` reported seven formula style offenses;
+those corrections were applied statically and await a fresh manual run.
+The source build remains the supported path until a manual bottle lane
+passes. See the [packaging overview](README.md),
+[compatibility matrix](COMPATIBILITY.md),
+[reproducibility notes](REPRODUCIBILITY.md) and
+[init systems](INIT-SYSTEMS.md).
 
 ## Install and upgrade
 
@@ -143,7 +149,11 @@ The TUI is an interactive client, not a service.
 
 Configure the router through `$(brew --prefix)/etc/i2pd/i2pd.conf` and the
 other files under `etc/i2pd`; `--conf`, `--datadir` and related options should
-point at the prefix paths when invoking the daemon manually. The formula's
+point at the prefix paths when invoking the daemon manually. The packaged
+`etc/i2pd/subscriptions.txt` is a sample; the daemon's live subscription
+path is under the data directory (`DataDirPath`/`addressbook.subscriptions`),
+so point the configuration at the sample explicitly if you want to use it.
+The formula's
 `brew services` definition captures the service's stdout and stderr in
 `$(brew --prefix)/var/log/i2pd/i2pd.log`; the packaged sample configuration
 still uses the normal stdout logging by default. If you switch to

@@ -16,21 +16,20 @@
 @comment @sample below creates nothing.
 share/examples/var/i2pd/README
 @comment @mode/@owner/@group apply to every following entry until they are
-@comment reset. This block creates the private state directory; the block after
-@comment it additionally makes the subscription sample writable by the daemon.
+@comment reset. This block creates the private state directory; the sample
+@comment file stays root-owned and read-only in the package tree, because the
+@comment daemon atomically replaces it through the 0700 state-directory
+@comment authority rather than writing the installed example itself.
 @mode 0700
 @owner _i2pd
 @group _i2pd
 @sample ${LOCALSTATEDIR}/i2pd/
-@mode 0640
-@owner _i2pd
-@group _i2pd
-share/examples/var/i2pd/subscriptions.txt
-@sample ${LOCALSTATEDIR}/i2pd/subscriptions.txt
 @mode
 @owner
 @group
-@comment The reset above matters: the configuration and login-class samples are
+share/examples/var/i2pd/subscriptions.txt
+@sample ${LOCALSTATEDIR}/i2pd/subscriptions.txt
+@comment The reset above also keeps the configuration and login-class samples
 @comment installed root-owned, so the daemon can read but never rewrite /etc.
 @comment The man pages come from the CMake Runtime/Tui components and the
 @comment desktop/icon files from the Tui component; the certificate tree below

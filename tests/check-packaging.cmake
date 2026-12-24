@@ -168,13 +168,15 @@ assert_absent("${rpm_git}" "%{_datadir}/%{name}/certificates"
   "i2pd-git must not create a dangling certificate link")
 
 assert_contains("${static_package}" "debian/i2pd.tmpfiles" "static package must copy tmpfiles")
+assert_contains("${static_package}" "debian/i2pd.preinst" "static package must copy the certificate migration")
+assert_contains("${static_package}" "SOURCE_DATE_EPOCH" "static package must honor SOURCE_DATE_EPOCH")
 assert_contains("${static_bundled_notices}" "OpenSSL - Apache-2.0"
   "static bundled notices must list OpenSSL")
-assert_contains("${static_bundled_notices}" "Boost (program_options, json, url) - BSL-1.0"
+assert_contains("${static_bundled_notices}" "Boost (program_options, json, url, container) - BSL-1.0"
   "static bundled notices must list Boost")
 foreach(component IN ITEMS
     "OpenSSL - Apache-2.0"
-    "Boost (program_options, json, url) - BSL-1.0"
+    "Boost (program_options, json, url, container) - BSL-1.0"
     "zlib - Zlib"
     "miniupnpc - BSD-3-Clause"
     "musl - MIT"
@@ -210,7 +212,7 @@ assert_contains("${generated_static_copyright}"
 assert_contains("${generated_static_copyright}"
   "License: BSD-3-Clause and bundled-third-party"
   "the generated static copyright must retain the bundled license field")
-assert_contains("${static_rpm_spec}" "usr/share/licenses/i2pd/BUNDLED-NOTICES"
+assert_contains("${static_rpm_spec}" "%{_licensedir}/i2pd/BUNDLED-NOTICES"
   "static RPM must ship the bundled notices")
 assert_contains("${static_rpm_spec}" "%systemd_post i2pd.service"
   "static RPM must use the systemd post macro")
@@ -219,15 +221,15 @@ assert_contains("${static_rpm_spec}" "%systemd_preun i2pd.service"
 assert_contains("${static_rpm_spec}" "%systemd_postun_with_restart i2pd.service"
   "static RPM must use the systemd restart macro")
 assert_absent("${static_rpm_spec}" "systemctl " "static RPM must not call systemctl directly")
-assert_contains("${static_rpm_spec}" "%{_sysusersdir}/openi2pd.conf"
+assert_contains("${static_rpm_spec}" "%{_sysusersdir}/i2pd.conf"
   "static RPM must ship sysusers policy")
-assert_contains("${static_rpm_spec}" "%{_tmpfilesdir}/openi2pd.conf"
+assert_contains("${static_rpm_spec}" "%{_tmpfilesdir}/i2pd.conf"
   "static RPM must ship tmpfiles policy")
 assert_absent("${static_rpm_spec}" "%dir %attr(0700,i2pd,i2pd)"
   "static RPM must not own /var directories")
 assert_absent("${static_rpm_spec}" "useradd " "static RPM must not run useradd")
 assert_absent("${static_rpm_spec}" "groupadd " "static RPM must not run groupadd")
-assert_contains("${static_rpm_spec}" "%license /usr/share/licenses/i2pd/BUNDLED-NOTICES"
+assert_contains("${static_rpm_spec}" "%license %{_licensedir}/i2pd/BUNDLED-NOTICES"
   "static RPM must mark BUNDLED-NOTICES as a license")
 assert_absent("${static_package}" "contrib/debian/i2pd.tmpfile" "static package must not use removed path")
 assert_contains("${static_package}" "i2pd (%s)" "static package must use a native version")
@@ -535,6 +537,18 @@ endforeach()
 assert_contains("${static_debian_postinst}"
   "unknown argument '$1'\" >&2\n\texit 1"
   "static postinst must reject an unknown phase with a non-zero status")
+assert_contains("${static_debian_postinst}" "--shell /usr/sbin/nologin"
+  "static postinst must create a non-login service account")
+assert_contains("${static_debian_postinst}" "certificates.dpkg-old*"
+  "static postinst must ignore retained certificate backups when repairing state")
+assert_contains("${static_debian_postrm}" "#DEBHELPER#"
+  "static postrm must run debhelper cleanup")
+string(FIND "${static_debian_postrm}" "#DEBHELPER#" static_postrm_marker)
+string(FIND "${static_debian_postrm}" [=[if [ "$1" = "purge" ]=] static_postrm_purge)
+if(static_postrm_marker GREATER static_postrm_purge)
+  message(FATAL_ERROR
+    "static postrm must run debhelper cleanup before purge path deletion")
+endif()
 assert_absent("${static_debian_postinst}" "\${I2PDUSER}"
   "static postinst must not use an unquoted brace expansion")
 assert_absent("${static_debian_postinst}" "\${I2PDHOME}"
@@ -601,6 +615,20 @@ assert_absent("${static_debian_links}" "var/lib/i2pd/i2pd.conf"
   "static package must not recreate the removed configuration link")
 assert_contains("${docker_entrypoint}" "[ -e \"$DATA_DIR/certificates\" ]"
   "container entrypoint must not fail on a persisted certificate link")
+assert_contains("${docker_entrypoint}" "umask 077"
+  "container entrypoint must keep persisted state private")
+assert_contains("${docker_entrypoint}" "cd \"$DATA_DIR\" || exit 1"
+  "container entrypoint must enter the data directory before exec")
+assert_contains("${docker}" "install -d -m 0700 -o i2pd -g i2pd /home/i2pd/data"
+  "container image must create a private i2pd state directory")
+assert_contains("${docker}" "addgroup -S i2pd"
+  "container image must create the dedicated i2pd group")
+assert_contains("${docker}" "WORKDIR /home/i2pd/data"
+  "container image must set the persistent data working directory")
+assert_absent("${docker}" "chown -R i2pd:nobody"
+  "container image must not use the shared nobody group")
+assert_absent("${docker}" "COPY --chown=i2pd:nobody"
+  "container configuration must be root-owned and read-only")
 assert_contains("${docker}" "usr/share/licenses/i2pd/NOTICE"
   "container image must ship NOTICE")
 assert_contains("${docker}" "org.opencontainers.image.licenses=\"BSD-3-Clause\""
@@ -629,6 +657,9 @@ assert_contains("${openbsd_plist}" "share/examples/var/i2pd/subscriptions.txt"
   "OpenBSD PLIST must package the subscriptions sample")
 assert_contains("${openbsd_plist}" "@sample \${LOCALSTATEDIR}/i2pd/subscriptions.txt"
   "OpenBSD PLIST must sample subscriptions.txt")
+assert_absent("${openbsd_plist}"
+  "@mode 0640\n@owner _i2pd\n@group _i2pd\nshare/examples/var/i2pd/subscriptions.txt"
+  "OpenBSD example subscriptions file must stay root-owned and read-only")
 
 # Derived @sample contract: pkg_add resolves every "@sample <absolute
 # path>" against share/examples/<absolute path>, so each target must have

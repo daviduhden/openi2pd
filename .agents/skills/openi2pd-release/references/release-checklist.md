@@ -17,15 +17,22 @@ runs only in manually dispatched GitHub Actions.
   fork, and no `vX.Y.Z` tag or release already exists for this version.
 - Confirm `libi2pd/version.h` is the single product version source and that
   derivative metadata matches: CMake, Android, Windows resources/installer,
-  man pages, `i2pdctl`, Debian, RPM (including `contrib/rpm/source.sha256`),
-  OpenBSD port, changelog/release notes and security policy. Run
+  man pages, `i2pdctl`, Debian (`debian/changelog`), RPM (including
+  `contrib/rpm/source.sha256`), Arch/Artix `PKGBUILD`/`.SRCINFO`, OpenBSD
+  port, changelog/release notes and security policy. Run
   `perl tools/scripts/update-packaging-metadata.pl --check` and update the
   canonical and tap Homebrew formula plus `source.sha256` from the verified
   published source asset with `--write`/`--tap-formula` only after
   publication; update the tap formula in
   <https://github.com/daviduhden/homebrew-openi2pd>. Keep package/technical
-  names `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`;
-  never invent checksums or move historical records.
+  names `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`
+  (RPM) and `openi2pd` names with conflicts/provides on Arch/Artix; preserve
+  `/etc/i2pd`/`/var/lib/i2pd`/`/run/i2pd`/`/var/log/i2pd`/`/usr/share/i2pd`
+  and never introduce `/etc/openi2pd` without a migration. Never invent
+  checksums or move historical records. Review
+  `docs/packaging/COMPATIBILITY.md` status vocabulary and
+  `docs/packaging/REPRODUCIBILITY.md` limits; mark all new packaging
+  Implemented / static and Pending CI until fresh manual runs pass.
 - Confirm the I2P protocol version, network ID, IPC version, persisted
   formats, ABI/SOVERSION and dependency versions were not changed merely
   for the product bump.
@@ -70,7 +77,14 @@ failed jobs. The required lanes are:
   policy compile, Fedora Cloud systemd/SELinux/upgrade VM and bootc/
   rpm-ostree VM), `Homebrew formula validation` (Linux source build,
   audit, test, linkage and optional bottle artifacts) and `Packaging
-  metadata validation and update` (workspace check only).
+  metadata validation and update` (workspace check only, including
+  Arch/Artix PKGBUILD/.SRCINFO). Arch/Artix `makepkg`/clean-chroot/pacman,
+  Devuan SysV/Excalibur, Ubuntu universe/`.ddeb`, AppArmor enforcing and
+  Artix init variants have no passing manual lane yet and remain Pending
+  CI; do not publish packages, bottles, images or repositories.
+  Historical runs `51415543068`/`51415543679`/`51415564251` failed and
+  `51415543404` validated only metadata; never reuse those outcomes as
+  tag evidence.
 - `Release preparation` (reproducible source archive and recovery soak
   with `long_soak=true`).
 - `Security` on the intended range and `Instrumented OpenSSL TSan

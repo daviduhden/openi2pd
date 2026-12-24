@@ -1,0 +1,172 @@
+# Source package notes for openi2pd
+
+This file documents the Debian source package layout and the
+compatibility decisions shared by Debian, Ubuntu and Devuan. It is a
+source-package document, not a claim that every listed distribution or
+release has been package-built or runtime-validated.
+
+## Supported distribution baselines
+
+The packaging keeps package and binary names `i2pd` and `i2pd-tui`, the
+service `i2pd.service`, the SysV script `/etc/init.d/i2pd`, and the
+paths `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and
+`/usr/share/i2pd`. It uses source format `3.0 (quilt)`, debhelper
+compatibility 13 and `Rules-Requires-Root: no`.
+
+The C++23, Boost.JSON/URL and OpenSSL floors in `debian/control` match
+the project build requirements. The verified package baselines are:
+
+| Distribution release | Compiler default | debhelper | CMake | Boost (default) | OpenSSL | ncurses | AppArmor | systemd |
+|---|---|---|---|---|---|---|---|---|
+| Debian 13 trixie (stable) | GCC 14.2 | 13.24.2 | 3.31.6 | 1.83 | 3.5.x | 6.5 | 4.1.0 | 257.x |
+| Debian testing/unstable | newer | 14.5 | newer | newer | newer | newer | 5.x | newer |
+| Ubuntu 24.04 LTS noble | GCC 13.2 | 13.14.1 | 3.28.3 | 1.83 | 3.0.13 | 6.4 | 4.0.1 | 255.x |
+| Ubuntu 26.04 LTS resolute | GCC 15.2 | 13.31 | 4.2.3 | 1.90 | 3.5.5 | 6.6 | 5.0.2 | 259.x |
+| Devuan 6 excalibur (stable) | GCC 14.2 | 13.24.2 | 3.31.6 | 1.83 | 3.5.9 | 6.5 | 4.1.0 | not shipped |
+| Devuan 5 daedalus (oldstable) | GCC 12.2 | 13.11.4 | 3.25 | 1.74 (no JSON/URL) | 3.0.20 | 6.4 | 3.0.8 | not shipped |
+
+Older releases below those floors are not supported by this source
+package:
+
+- Debian 12 bookworm and Devuan 5 daedalus default to GCC 12 and Boost
+  1.74 without `libboost-json-dev`/`libboost-url-dev`. A user-supplied
+  newer compiler and Boost backport would be an unsupported build
+  combination; do not describe it as validated.
+- Ubuntu 22.04 jammy defaults to GCC 11, debhelper 13.6 and Boost 1.74
+  without the JSON/URL packages; it is outside the maintained matrix.
+- Debian testing/unstable and Devuan freia/ceres move forward
+  independently; the Build-Depends floors, not a pinned debhelper minor
+  version, are the compatibility contract.
+
+Ubuntu 26.10 (stonking, current interim release) is newer still
+(static metadata lists debhelper 14.5, GCC 15.2 and CMake 4.3.4); its
+package availability and compat-13 behavior still need checking in a
+clean container.
+
+These versions were checked against public distribution package
+indexes; no package build, lintian run/autopkgtest or install test for
+the current packaging exists yet.
+
+## Ubuntu component differences
+
+Ubuntu keeps `debhelper`, CMake, `libssl-dev`, `libncurses-dev`,
+`zlib1g-dev`, `libminiupnpc-dev` and `libboost-program-options-dev` in
+`main`, but the following Build-Depends are in `universe`:
+
+- `libboost-json-dev` and `libboost-url-dev`;
+- `ninja-build`;
+- `dh-apparmor`;
+- `clang` when selected instead of the default GCC package.
+
+Builds on Ubuntu therefore need the standard Ubuntu `universe`
+component enabled through the user's normal archive configuration. The
+packaging does not add a PPA, an external apt source, a vendored
+dependency or an unverified version pin. Debian and Devuan provide the
+same Build-Depends from their main components. The Debian and Ubuntu
+archives may also contain an upstream `i2pd` binary package with the
+same package name, paths and service identity; this fork keeps the
+same binary package name because the project identity is `i2pd`, so the
+higher `4.1.0-1` version replaces it as a normal dpkg upgrade instead
+of being installable side by side. Back up `/etc/i2pd` and
+`/var/lib/i2pd` and stop the existing router before replacing a
+distribution package. No separate fork package name or `Conflicts` on
+`i2pd` itself is declared, because a package cannot conflict with
+itself.
+`dh-sequence-installsysusers` is not a separate package: debhelper 13.9+
+provides it, and the
+supported Debian 13, Ubuntu 24.04+ and Devuan 6 baselines all satisfy
+that version. The sequence activates `dh_installsysusers` under compat
+13, where it is not in the default sequence; `debian/rules` overrides
+it with `--no-scripts` (and a direct-install fallback when the helper is
+missing) so it never emits a `systemd-sysusers` dependency or script.
+
+## Devuan and non-systemd behavior
+
+The package contains both the native systemd unit and the SysVinit
+script (through the existing `debian/i2pd.service`,
+`debian/i2pd.init` and `debian/i2pd.default` links). The script is
+installed and enabled by `dh_installinit`; on a systemd host
+`dh_installsystemd --no-start` only installs and enables the unit
+without adding a second start/stop action. On Devuan, `invoke-rc.d`
+reaches `/etc/init.d/i2pd`, which starts the foreground daemon in the
+background as the `i2pd` account.
+
+The systemd-specific debhelper steps are guarded in `debian/rules`:
+
+- `dh_installsystemd` runs with `--no-start` when available; otherwise
+  the unit file is installed directly.
+- The static tmpfiles policy is installed directly instead of through
+  `dh_installtmpfiles`. That helper always emits a postinst snippet that
+  runs `systemd-tmpfiles --create`, whose `d` entries would reset
+  administrator directory modes on every package upgrade. The policy
+  file is still shipped for `systemd-tmpfiles` at boot, and skipping the
+  helper also avoids any hard systemd-tool dependency on non-systemd
+  hosts.
+- `dh_installsysusers --no-scripts` installs the sysusers policy when
+  the compat-13 sequence or compat-14 default calls it; otherwise
+  `debian/rules` copies it directly. `--no-scripts` deliberately omits
+  the generated `systemd-sysusers` postinst call and the `systemd |
+  systemd-standalone-sysusers | systemd-sysusers` dependency.
+  `debian/postinst` owns account creation portably with `getent`,
+  `addgroup`, `adduser` and `install`, so no systemd runtime package is
+  required.
+- `dh_apparmor` runs for `i2pd` and `i2pd-tui` only when the helper is
+  installed. Both profile files are in their package install manifests
+  and are shipped even when the helper is absent.
+
+`debian/postinst` creates missing `/var/lib/i2pd`, `/var/log/i2pd` and
+`/run/i2pd` with mode 0700 and ownership `i2pd:i2pd` while preserving
+existing administrator ownership and modes. `/run` is volatile, so the
+SysV script creates `/run/i2pd` on every start; the systemd unit uses
+`RuntimeDirectory=i2pd`. Purge alone removes state, configuration and
+`/etc/default/i2pd`; ordinary remove and upgrade preserve them. No
+maintainer script calls `systemctl`, `journalctl` or a libsystemd API.
+The generated systemd enable/restart snippets are no-ops when
+`/run/systemd/system` is absent, so a non-systemd configuration does not
+run a failed start action.
+
+The static tmpfiles entries use `d` lines and therefore re-apply mode
+and ownership whenever `systemd-tmpfiles` runs at boot. The package
+does not call `dh_installtmpfiles`, so a package upgrade does not run
+that reset itself and the maintainer scripts' administrator-mode
+preservation contract holds for package operations. An administrator
+who intentionally changes those modes across boots still needs a local
+tmpfiles.d drop-in; this file and `debian/i2pd.tmpfiles` document that
+behavior rather than broadening `debian/postinst` into a recursive
+chmod. On non-systemd hosts the init script creates missing runtime
+directories with `install -d` without changing existing paths.
+
+## AppArmor packaging
+
+`i2pd` ships `contrib/apparmor/usr.bin.i2pd` and `i2pd-tui` ships
+`contrib/apparmor/usr.bin.i2pd-tui`; both are installed under
+`/etc/apparmor.d`. `dh_apparmor` is invoked package-scoped for each
+profile when the tool exists, creating the local include and reload
+maintainer-script snippets. When the tool is absent the profile files
+remain installed and no reload is attempted. The profiles are optional
+runtime policy: the binary packages only `Suggests: apparmor` and do not
+require a running AppArmor service. See
+`contrib/apparmor/README.md` for the rules, local includes, role
+separation limits and pending enforcing-mode validation.
+
+## Build flags and reproducibility
+
+`debian/build-driver.sh` obtains C, preprocessor, C++ and linker flags
+from `dpkg-buildflags`, rejects an invalid `DEB_BUILD_OPTIONS=parallel=`
+value and uses Ninja in `build-debian/`. `debian/rules` keeps
+`DEB_BUILD_MAINT_OPTIONS` hardening enabled plus the default
+reproducible `timeless`, `fixfilepath` and `fixdebugpath` flags.
+`SOURCE_DATE_EPOCH` is preserved when `dpkg-buildpackage` or debhelper
+exports it and otherwise derived from `dpkg-parsechangelog -S
+Timestamp` for standalone rules invocation; an invalid value is
+rejected. No build step downloads sources or writes outside
+`build-debian/` and `debian/tmp/`.
+
+## Not yet validated
+
+The packaging changes in this tree are static edits only. No compiler,
+CMake configure/build, debhelper run, lintian, autopkgtest, package
+install/remove/purge, AppArmor parser/enforcing run, Devuan boot or
+Ubuntu package build was performed in this workspace. Manual packaging
+CI and real host checks remain required before claiming support for any
+distribution release.

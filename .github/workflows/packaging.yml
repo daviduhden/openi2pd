@@ -39,19 +39,32 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
-            --no-install-recommends shellcheck ksh
+            --no-install-recommends shellcheck ksh apparmor apparmor-utils
       - name: Validate service contracts and shell syntax
         run: |
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-services.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-build-system.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake
+          perl tools/scripts/check-workflows.pl
+          perl tools/scripts/check-shell-policy.pl
           sh -n contrib/sysvinit/i2pd
           sh -n contrib/openrc/i2pd.openrc
           sh -n contrib/runit/i2pd/run
           sh -n contrib/runit/i2pd/finish
           sh -n contrib/runit/i2pd/log/run
           ksh -n contrib/openbsd/i2pd.rc
+          for profile in \
+            contrib/apparmor/usr.bin.i2pd \
+            contrib/apparmor/usr.bin.i2pd-tui \
+            contrib/apparmor/docker-i2pd; do
+            apparmor_parser -Q -T "$profile"
+          done
+          for pkgbuild in contrib/arch/*/PKGBUILD contrib/artix/*/PKGBUILD; do
+            if [ -f "$pkgbuild" ]; then
+              bash -n "$pkgbuild"
+            fi
+          done
           shellcheck -s sh \
             contrib/openrc/i2pd.openrc \
             contrib/sysvinit/i2pd \
@@ -63,9 +76,15 @@ jobs:
         run: |
           shellcheck \
             build/windows-runtime.sh \
+            contrib/ci/apparmor-validation.sh \
+            contrib/ci/arch-build-test.sh \
+            contrib/ci/debian-derivative-test.sh \
             contrib/ci/fedora-rpm-build.sh \
             contrib/ci/fedora-vm-test.sh \
             contrib/ci/fedora-atomic-vm-test.sh \
+            contrib/ci/finalize-artifacts.sh \
+            contrib/ci/prepare-source-archive.sh \
+            contrib/ci/reproducibility-compare.sh \
             contrib/docker/entrypoint.sh \
             contrib/static/package.sh \
             contrib/upstream/sync.sh \
@@ -114,7 +133,7 @@ jobs:
       - name: Install each selected manager into a staging prefix
         run: |
           set -euo pipefail
-          for manager in systemd openrc runit s6 s6-rc shepherd sysvinit; do
+          for manager in systemd openrc runit s6 s6-rc shepherd sysvinit dinit; do
             build="build-service-$manager"
             prefix="$RUNNER_TEMP/service-$manager"
             cmake -S build -B "$build" -G Ninja \
@@ -127,8 +146,8 @@ jobs:
             case "$manager" in
               systemd)
                 test -f "$prefix/lib/systemd/system/i2pd.service"
-                test -f "$prefix/lib/sysusers.d/openi2pd.conf"
-                test -f "$prefix/lib/tmpfiles.d/openi2pd.conf"
+                test -f "$prefix/lib/sysusers.d/i2pd.conf"
+                test -f "$prefix/lib/tmpfiles.d/i2pd.conf"
                 ;;
               openrc)
                 test -x "$prefix/etc/init.d/i2pd"
@@ -163,6 +182,11 @@ jobs:
               sysvinit)
                 test -x "$prefix/etc/init.d/i2pd"
                 ;;
+              dinit)
+                test -f "$prefix/etc/dinit.d/i2pd"
+                grep -q '^type = process$' "$prefix/etc/dinit.d/i2pd"
+                grep -q '^stop-timeout = 660$' "$prefix/etc/dinit.d/i2pd"
+                ;;
             esac
             # A manager that is not selectable must be rejected rather
             # than silently installing nothing.
@@ -174,7 +198,7 @@ jobs:
       - name: Reject uninstalled sample managers
         run: |
           set -euo pipefail
-          for manager in dinit upstart; do
+          for manager in upstart; do
             if cmake -S build -B "build-service-$manager" -G Ninja \
               -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
               -DWITH_BINARY=ON -DWITH_LIBRARY=OFF \

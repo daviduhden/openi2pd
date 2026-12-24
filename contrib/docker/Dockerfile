@@ -49,12 +49,13 @@ FROM alpine:3.25.0
 LABEL org.opencontainers.image.title="openi2pd"
 LABEL org.opencontainers.image.source="https://github.com/daviduhden/openi2pd"
 LABEL org.opencontainers.image.licenses="BSD-3-Clause"
-# The account is unprivileged and owns the data directory; the group is the
-# image's nobody group, which only needs traverse/read on the volume.
+# The account is unprivileged and owns one private 0700 data directory for
+# keys, configuration, netDb and torrent state. The image configuration is
+# root-owned and read-only so the daemon cannot rewrite seeded defaults.
 RUN apk add --no-cache boost-program_options boost-json boost-url boost-container openssl miniupnpc zlib libstdc++ \
-    && adduser -S -h /home/i2pd i2pd \
-    && mkdir -p /home/i2pd/data \
-    && chown -R i2pd:nobody /home/i2pd
+    && addgroup -S i2pd \
+    && adduser -S -D -h /home/i2pd -G i2pd i2pd \
+    && install -d -m 0700 -o i2pd -g i2pd /home/i2pd/data
 ENV I2PD_HOME="/home/i2pd"
 ENV DATA_DIR="/home/i2pd/data"
 ENV DEFAULT_ARGS="--datadir=/home/i2pd/data"
@@ -62,11 +63,12 @@ COPY --from=builder /src/build-output/i2pd /usr/local/bin/i2pd
 # Baked-in certificates make reseed verification work without a network fetch of
 # the trust anchors; the entrypoint links this directory into the volume.
 COPY --from=builder /src/contrib/certificates /i2pd_certificates
-COPY --chown=i2pd:nobody contrib/docker/i2pd-docker.conf /home/i2pd/data/i2pd.conf
+COPY contrib/docker/i2pd-docker.conf /home/i2pd/data/i2pd.conf
 COPY --from=builder /src/LICENSE /usr/share/licenses/i2pd/LICENSE
 COPY --from=builder /src/NOTICE /usr/share/licenses/i2pd/NOTICE
 COPY --chmod=755 contrib/docker/entrypoint.sh /entrypoint.sh
 VOLUME /home/i2pd/data
 EXPOSE 4444 4447 7656 2827 7654 7650
+WORKDIR /home/i2pd/data
 USER i2pd
 ENTRYPOINT ["/entrypoint.sh"]

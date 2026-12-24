@@ -17,11 +17,16 @@
 
 COMMAND=/usr/local/bin/i2pd
 # The runtime user needs write access to DATA_DIR; see the header for
-# the ENV contract. Only the first argument selects the help fast path.
+# the ENV contract. Keep files created in the persisted volume private.
+umask 077
+# The daemon runs in the foreground and only chdirs when it self-daemonizes,
+# so enter the data directory before exec for relative configuration paths.
+# Only the first argument selects the help fast path.
 
 if [ "$1" = "--help" ]; then
 	set -- "$COMMAND" --help
 else
+	cd "$DATA_DIR" || exit 1
 	# The data directory is a persisted volume; do not fail or duplicate
 	# link when the container is restarted with the same volume.
 	[ -e "$DATA_DIR/certificates" ] || [ -L "$DATA_DIR/certificates" ] ||

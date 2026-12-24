@@ -272,6 +272,39 @@ sub shell_policy_fixtures {
     );
     ( $code, $out ) = run_checker( $shell_checker, '--root', $tmp );
     is( $code, 1, 'nested mappings cannot impersonate direct package inputs' );
+
+    my $pkgbuild = File::Spec->catfile( $tmp, 'contrib', 'arch', 'openi2pd',
+        'PKGBUILD' );
+    write_file( $pkgbuild,
+        "pkgname=openi2pd\npkgver=4.1.0\nbuild() {\n  cmake -S . -B build\n}\n"
+    );
+    my $pkg_install = File::Spec->catfile( $tmp, 'contrib', 'ci', 'fragment.install' );
+    write_file( $pkg_install, "#!/bin/bash\npost_install() {\n  true\n}\n" );
+    ( $code, $out ) = run_checker( $shell_checker, '--root', $tmp );
+    is( $code, 0, 'PKGBUILD and shell fragments without interpreter source pass' );
+    write_file( $pkgbuild,
+        "pkgname=openi2pd\nbuild() {\n  python3 -c 'print(1)'\n}\n" );
+    ( $code, $out ) = run_checker( $shell_checker, '--root', $tmp );
+    is( $code, 1, 'PKGBUILD is discovered and checked as a shell source' );
+    like( $out, qr/contrib[\\/]arch[\\/]openi2pd[\\/]PKGBUILD:3:/x,
+        'PKGBUILD diagnostic preserves relative path and line number' );
+    write_file( $pkgbuild,
+        "pkgname=openi2pd\nbuild() {\n  perl -e 'secret-pkgbuild-marker'\n}\n" );
+    ( $code, $out ) = run_checker( $shell_checker, '--root', $tmp );
+    is( $code, 1, 'PKGBUILD inline Perl source is rejected' );
+    unlike( $out, qr/secret-pkgbuild-marker/x,
+        'PKGBUILD diagnostic omits source operands' );
+    write_file( $pkgbuild, "pkgname=openi2pd\n" );
+    write_file( $pkg_install,
+        "#!/bin/bash\npost_install() {\n  python3 -c 'secret-install-marker'\n}\n"
+    );
+    ( $code, $out ) = run_checker( $shell_checker, '--root', $tmp );
+    is( $code, 1, 'shell .install fragments follow interpreter policy' );
+    like( $out, qr/fragment[.]install:3:/x,
+        '.install fragment diagnostic identifies its source location' );
+    unlike( $out, qr/secret-install-marker/x,
+        '.install fragment diagnostic omits source operands' );
+    unlink $pkgbuild, $pkg_install;
     return;
 }
 shell_policy_fixtures();
@@ -319,6 +352,7 @@ sub workflow_crash_fixtures {
     linux_build_action_fixtures( $tmp, $checker );
     agent_maintenance_workflow_fixtures( $tmp, $checker );
     reusable_workflow_fixtures( $tmp, $checker );
+    packaging_workflow_fixtures( $tmp, $checker );
     return;
 }
 
@@ -1565,6 +1599,217 @@ sub agent_maintenance_workflow_fixtures {
         'runtime rejection identifies the interpreter policy'
     );
     write_file( $maintenance, $maintenance_source );
+    return;
+}
+
+sub packaging_workflow_fixtures {
+    my ( $tmp, $checker ) = @_;
+    my ( $code, $out );
+    my $workflows = File::Spec->catdir( $tmp, '.github', 'workflows' );
+    my $packaging = File::Spec->catfile( $workflows, 'packaging.yml' );
+    my $rpm = File::Spec->catfile( $workflows, 'rpm-distribution.yml' );
+    my $debian = File::Spec->catfile( $workflows, 'debian-derivatives.yml' );
+    my $arch = File::Spec->catfile( $workflows, 'arch-artix.yml' );
+    my $repro =
+      File::Spec->catfile( $workflows, 'apparmor-reproducibility.yml' );
+    my $packaging_source = read_fixture_file($packaging);
+    my $rpm_source       = read_fixture_file($rpm);
+    my $debian_source    = read_fixture_file($debian);
+    my $arch_source      = read_fixture_file($arch);
+    my $repro_source     = read_fixture_file($repro);
+
+    for my $mutation (
+        [
+            $packaging, $packaging_source,
+            'perl tools/scripts/check-workflows.pl',
+            'echo missing-workflow-checker',
+            'service-contracts missing checker/shell validation'
+        ],
+        [
+            $packaging, $packaging_source,
+            'apparmor_parser -Q -T',
+            'true',
+            'service-contracts missing checker/shell validation'
+        ],
+        [
+            $packaging, $packaging_source,
+            'contrib/ci/reproducibility-compare.sh',
+            'contrib/ci/missing-helper.sh',
+            'shellcheck list missing helper'
+        ],
+        [
+            $packaging, $packaging_source,
+            'for manager in systemd openrc runit s6 s6-rc shepherd sysvinit dinit; do',
+            'for manager in systemd openrc runit s6 s6-rc shepherd sysvinit; do',
+            'service-install-matrix missing manager contract'
+        ],
+      )
+    {
+        my ( $path, $source, $before, $after, $diagnostic ) = @{$mutation};
+        my $candidate = $source;
+        ok( $candidate =~ s/\Q$before\E/$after/gx,
+            'packaging fixture changes a real workflow contract' );
+        write_file( $path, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker rejects packaging contract drift' );
+        like( $out, qr/\Q$diagnostic\E/x,
+            'packaging diagnostic identifies the changed contract' );
+        write_file( $path, $source );
+    }
+
+    my $reject_dinit = $packaging_source;
+    ok( $reject_dinit =~ s/\Qfor manager in upstart; do\E/for manager in dinit upstart; do/x,
+        'packaging fixture restores dinit to the rejected sample list' );
+    write_file( $packaging, $reject_dinit );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker rejects treating dinit as an uninstalled sample' );
+    like( $out, qr/service-install-matrix must reject only upstart/x,
+        'dinit sample diagnostic is explicit' );
+    write_file( $packaging, $packaging_source );
+
+    for my $entry (
+        [ 'run_vm',      "input 'run_vm' must be boolean with default false" ],
+        [
+            'run_atomic_vm',
+            "input 'run_atomic_vm' must be boolean with default false"
+        ]
+      )
+    {
+        my ( $name, $diagnostic ) = @{$entry};
+        my $candidate = $rpm_source;
+        my $pattern =
+          qr/(^[ ]{6}\Q$name\E:\n(?:[ ]{8}[^\n]*\n)*?[ ]{8}default:[ ])false/mx;
+        ok( $candidate =~ s/$pattern/${1}true/x,
+            "rpm fixture changes $name default" );
+        write_file( $rpm, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker requires opt-in VM defaults' );
+        like( $out, qr/\Q$diagnostic\E/x,
+            'VM opt-in diagnostic identifies the unsafe default' );
+        write_file( $rpm, $rpm_source );
+    }
+    for my $mutation (
+        [
+            'if: ${{ inputs.run_atomic_vm }}',
+            'if: ${{ inputs.run_vm }}',
+            'Fedora Atomic VM job must be opt-in and require KVM'
+        ],
+        [
+            'validation=capability-report-only',
+            'validation=skipped',
+            'vm-capability missing runner capability evidence'
+        ],
+        [
+            'gzip -n',
+            'gzip',
+            'rpm-build missing source/date propagation'
+        ]
+      )
+    {
+        my ( $before, $after, $diagnostic ) = @{$mutation};
+        my $candidate = $rpm_source;
+        ok( $candidate =~ s/\Q$before\E/$after/gx,
+            'rpm fixture changes a real VM/source contract' );
+        write_file( $rpm, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker rejects unsafe or nondeterministic RPM job' );
+        like( $out, qr/\Q$diagnostic\E/x,
+            'RPM diagnostic identifies the changed contract' );
+        write_file( $rpm, $rpm_source );
+    }
+
+    for my $mutation (
+        [
+            $debian, $debian_source,
+            'MODE: upgrade-lifecycle',
+            'MODE: full',
+            "debian-derivatives.yml: packaging workflow contract missing 'MODE: upgrade-lifecycle'"
+        ],
+        [
+            $arch, $arch_source,
+            'artixlinux/artixlinux:base-dinit',
+            'artixlinux/artixlinux:base-missing',
+            "arch-artix.yml: packaging workflow contract missing 'artixlinux/artixlinux:base-dinit'"
+        ],
+        [
+            $repro, $repro_source,
+            'MODE=repro-build',
+            'MODE=full',
+            "apparmor-reproducibility.yml: packaging workflow contract missing 'MODE=repro-build'"
+        ],
+        [
+            $repro, $repro_source,
+            'diffoscope',
+            'true',
+            "apparmor-reproducibility.yml: packaging workflow contract missing 'diffoscope'"
+        ]
+      )
+    {
+        my ( $path, $source, $before, $after, $diagnostic ) = @{$mutation};
+        my $candidate = $source;
+        ok( $candidate =~ s/\Q$before\E/$after/gx,
+            'new workflow fixture changes a real packaging contract' );
+        write_file( $path, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker rejects new packaging workflow drift' );
+        like( $out, qr/\Q$diagnostic\E/x,
+            'new workflow diagnostic identifies the missing contract' );
+        write_file( $path, $source );
+    }
+
+    my $unpinned = $arch_source;
+    ok( $unpinned =~ s/actions\/checkout\@[0-9a-f]{40}/actions\/checkout\@v7/x,
+        'workflow fixture unpins the checkout action' );
+    write_file( $arch, $unpinned );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires full-SHA action pins' );
+    like( $out, qr/action reference must be pinned to a full 40-hex commit SHA/x,
+        'action pin diagnostic names the unpinned reference' );
+    write_file( $arch, $arch_source );
+
+    my $no_credentials = $arch_source;
+    ok( $no_credentials =~ s/^[ ]+persist-credentials:[ ]false\n//mx,
+        'workflow fixture removes checkout credential suppression' );
+    write_file( $arch, $no_credentials );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires checkout credentials to be unset' );
+    like( $out, qr/actions\/checkout must set persist-credentials: false/x,
+        'checkout credential diagnostic is explicit' );
+    write_file( $arch, $arch_source );
+
+    my $upload_marker = "\n      - name: Upload Arch/Artix package evidence\n";
+    my $published = $arch_source;
+    ok( $published =~ s/\Q$upload_marker\E/          git push origin HEAD$upload_marker/x,
+        'workflow fixture inserts a publication command' );
+    write_file( $arch, $published );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker forbids automatic publication commands' );
+    like( $out, qr/automatic package\/repository publication is forbidden/x,
+        'publication diagnostic is explicit' );
+    write_file( $arch, $arch_source );
+
+    my $interpolated = $arch_source;
+    my $set_e = "\n          set -euo pipefail\n";
+    ok( $interpolated =~ s/\Q$set_e\E/$set_e          echo "\${{ inputs.pinned_images }}"\n/x,
+        'workflow fixture interpolates an input directly into a run block' );
+    write_file( $arch, $interpolated );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker forbids direct input interpolation in run' );
+    like( $out, qr/run command must not interpolate inputs directly/x,
+        'input interpolation diagnostic is explicit' );
+    write_file( $arch, $arch_source );
+
+    my $continued = $arch_source;
+    ok( $continued =~ s/\Q$upload_marker\E/$upload_marker        continue-on-error: true\n/x,
+        'workflow fixture adds a continue-on-error flag' );
+    write_file( $arch, $continued );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker still forbids continue-on-error' );
+    like( $out, qr/continue-on-error is forbidden/x,
+        'continue-on-error diagnostic is explicit' );
+    write_file( $arch, $arch_source );
+
+    trigger_fixtures( $checker, $debian, $debian_source );
     return;
 }
 

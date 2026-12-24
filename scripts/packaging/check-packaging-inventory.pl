@@ -1,0 +1,2944 @@
+#!/usr/bin/env perl
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: check packaging inventory.
+#
+# Compile-free, read-only structural validation of the maintained
+# Debian, Devuan, Ubuntu, RPM, Homebrew, OpenBSD, AppArmor, Arch and
+# Artix packaging metadata. The checker never builds, installs, writes,
+# downloads or invokes a package manager; missing files are reported as
+# diagnostics and return exit status 1 rather than aborting.
+#
+
+use 5.016;
+use strict;
+use warnings;
+
+use Cwd           qw(abs_path);
+use File::Basename qw(basename dirname);
+use File::Spec;
+use FindBin      qw($Bin);
+use Getopt::Long qw(GetOptionsFromArray);
+
+my $VERSION_PATTERN =
+  qr/\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z/;
+my $SHA256_PATTERN = qr/\A[0-9a-fA-F]{64}\z/;
+my $PKGREL_PATTERN = qr/\A[1-9][0-9]*(?:\.[1-9][0-9]*)?\z/;
+my $PRODUCT_VERSION_HEADER = 'libi2pd/version.h';
+my $RPM_STABLE = 'contrib/rpm/i2pd.spec';
+my $RPM_GIT = 'contrib/rpm/i2pd-git.spec';
+my $RPM_STATIC = 'contrib/static/i2pd.spec';
+my $RPM_SOURCE_SHA = 'contrib/rpm/source.sha256';
+my $FORMULA = 'contrib/homebrew/Formula/openi2pd.rb';
+my $OPENBSD_MAKEFILE = 'contrib/openbsd/port/Makefile';
+my $OPENBSD_PLIST = 'contrib/openbsd/port/PLIST';
+my $OPENBSD_INSTALLER = 'contrib/openbsd/port/install-examples.sh';
+my $I2PDCTL = 'tools/scripts/i2pdctl';
+my $DEBIAN_CHANGELOG = 'debian/changelog';
+my $DEBIAN_CONTROL = 'debian/control';
+my $DEBIAN_RULES = 'debian/rules';
+my $DEBIAN_DRIVER = 'debian/build-driver.sh';
+my $ANDROID_BUILD_GRADLE = 'android/app/build.gradle';
+my @MAN_PAGES = qw(i2pd i2pd-tui i2pdctl openi2pd-tools);
+my @NATIVE_TOOLS = qw(
+  autoconf_i2pd b33address b33offlinekeys famtool i2pbase64 keygen keyinfo
+  offlinekeys regaddr regaddr_3ld regaddralias routerinfo vain verifyhost
+  x25519
+);
+my @REQUIRED_PACKAGING_DOCS = qw(
+  README.md DEBIAN.md DEVUAN.md UBUNTU.md APPARMOR.md ARCH.md ARTIX.md
+  PACMAN.md FEDORA.md FEDORA-ATOMIC.md SELINUX.md HOMEBREW.md
+  REPRODUCIBILITY.md COMPATIBILITY.md INIT-SYSTEMS.md
+);
+my @REQUIRED_PACKAGING_FILES = qw(
+  LICENSE NOTICE tools/LICENSE docs/LICENSE
+  debian/control debian/changelog debian/rules debian/build-driver.sh
+  debian/i2pd.install debian/i2pd-tui.install debian/copyright
+  debian/tests/control debian/tests/smoke debian/i2pd.sysusers
+  contrib/rpm/i2pd.spec contrib/rpm/i2pd-git.spec contrib/rpm/source.sha256
+  contrib/static/i2pd.spec contrib/homebrew/Formula/openi2pd.rb
+  contrib/openbsd/port/Makefile contrib/openbsd/port/PLIST
+  contrib/openbsd/port/install-examples.sh
+  contrib/apparmor/usr.bin.i2pd
+  contrib/apparmor/usr.bin.i2pd-tui
+  contrib/apparmor/docker-i2pd docs/mkdocs.yml
+);
+my @WEEKDAY_NAMES = qw(Sun Mon Tue Wed Thu Fri Sat);
+my @MONTH_NAMES   = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
+
+my $root;
+my @diagnostics;
+my %seen_file_error;
+
+sub usage_text {
+    return <<'USAGE';
+usage: check-packaging-inventory.pl [--root ROOT] [--help]
+
+Read-only, compile-free validation of the maintained openi2pd packaging
+inventory. Missing files, malformed fields, mismatched versions, stale
+.SRCINFO metadata, unsafe AppArmor rules and broken packaging documentation
+links are reported with exit status 1. The checker writes nothing.
+
+options:
+  --root ROOT   Repository root (default: this checkout)
+  --help        Show this help on stdout and exit 0
+
+Exit status: 0 consistent; 1 packaging defect or missing input; 2 invalid usage.
+USAGE
+}
+
+sub usage_error {
+    my ($message) = @_;
+    print STDERR "check-packaging-inventory: $message\n";
+    exit 2;
+}
+
+sub add_error {
+    my ($relative, $message) = @_;
+    push @diagnostics, "$relative: $message";
+    return;
+}
+
+sub tree_path {
+    my ($relative) = @_;
+    return File::Spec->catfile($root, split m{/}x, $relative);
+}
+
+sub read_required {
+    my ($relative) = @_;
+    my $path = tree_path($relative);
+    if (!-e $path) {
+        add_error($relative, 'missing file') unless $seen_file_error{$relative}++;
+        return undef;
+    }
+    if (!-f $path) {
+        add_error($relative, 'not a regular file')
+          unless $seen_file_error{$relative}++;
+        return undef;
+    }
+    open my $handle, '<:raw', $path
+      or do {
+          add_error($relative, "cannot read: $!") unless $seen_file_error{$relative}++;
+          return undef;
+      };
+    local $/ = undef;
+    my $text = <$handle>;
+    close $handle
+      or do {
+          add_error($relative, "cannot close: $!");
+          return undef;
+      };
+    return defined $text ? $text : '';
+}
+
+sub path_exists {
+    my ($relative) = @_;
+    return -e tree_path($relative) ? 1 : 0;
+}
+
+sub entry_exists {
+    my ($relative, $kind) = @_;
+    my $path = tree_path($relative);
+    my $ok = $kind eq 'dir' ? -d $path : -f $path;
+    add_error($relative, "missing $kind") unless $ok;
+    return $ok;
+}
+
+sub strip_hash_comment {
+    my ($line) = @_;
+    my $quote  = '';
+    my $length = length $line;
+    for (my $index = 0; $index < $length; ++$index) {
+        my $char = substr($line, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\') {
+                ++$index;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+            }
+            next;
+        }
+        if ($char eq '\\') {
+            ++$index;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            next;
+        }
+        if ($char eq '#'
+            && ($index == 0 || substr($line, $index - 1, 1) =~ /\s/x))
+        {
+            return substr($line, 0, $index);
+        }
+    }
+    return $line;
+}
+
+sub strip_comment_lines {
+    my ($text) = @_;
+    return join "\n",
+      grep { /\S/x && !/\A\s*\#/x }
+      map { strip_hash_comment($_) }
+      split /\n/, $text, -1;
+}
+
+sub leap_year {
+    my ($year) = @_;
+    return (($year % 4 == 0 && $year % 100 != 0) || $year % 400 == 0)
+      ? 1 : 0;
+}
+
+sub days_in_month {
+    my ($year, $month) = @_;
+    my @days = (0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31);
+    return 29 if $month == 2 && leap_year($year);
+    return $days[$month] // 0;
+}
+
+sub days_from_civil {
+    my ($year, $month, $day) = @_;
+    $year -= 1 if $month <= 2;
+    my $era = int($year / 400);
+    $era -= 1 if $year < 0 && $year % 400 != 0;
+    my $yoe = $year - $era * 400;
+    my $mp  = ($month + 9) % 12;
+    my $doy = int((153 * $mp + 2) / 5) + $day - 1;
+    my $doe = $yoe * 365 + int($yoe / 4) - int($yoe / 100) + $doy;
+    return $era * 146097 + $doe - 719468;
+}
+
+sub weekday_index {
+    my ($year, $month, $day) = @_;
+    my $days = days_from_civil($year, $month, $day);
+    my $index = ($days + 4) % 7;
+    $index += 7 if $index < 0;
+    return $index;
+}
+
+sub month_index {
+    my ($name) = @_;
+    for my $index (0 .. $#MONTH_NAMES) {
+        return $index if $MONTH_NAMES[$index] eq $name;
+    }
+    return -1;
+}
+
+sub validate_calendar_parts {
+    my ($weekday, $month, $day, $year) = @_;
+    my $mi = month_index($month);
+    return (0, 'unrecognized month name') if $mi < 0;
+    return (0, 'year is out of range') if $year < 1 || $year > 9999;
+    my $limit = days_in_month($year, $mi + 1);
+    return (0, 'day is out of range for the month')
+      if $day < 1 || $day > $limit;
+    my $expected =
+      $WEEKDAY_NAMES[ weekday_index($year, $mi + 1, $day) ];
+    return (0, "weekday $weekday does not match $expected")
+      if $weekday ne $expected;
+    return (1, undef);
+}
+
+sub parse_version_header {
+    my ($relative, $text) = @_;
+    my @lines = map { s/\r\z//x; $_ } split /\n/, $text, -1;
+    my %value;
+    for my $field (qw(MAJOR MINOR MICRO)) {
+        my @rows =
+          grep { /\A\#define I2PD_VERSION_\Q$field\E /x } @lines;
+        if (@rows != 1) {
+            add_error($relative,
+                "missing or duplicate product $field declaration");
+            return undef;
+        }
+        if ($rows[0] !~ /\A\#define I2PD_VERSION_\Q$field\E (0|[1-9][0-9]*)\z/x)
+        {
+            add_error($relative, "invalid product $field declaration");
+            return undef;
+        }
+        $value{$field} = $1;
+    }
+    return "$value{MAJOR}.$value{MINOR}.$value{MICRO}";
+}
+
+sub check_no_python_or_inline {
+    my ($relative, $text, $kind) = @_;
+    $kind //= 'source';
+    return unless defined $text;
+    my @lines = split /\n/, $text, -1;
+    for my $line_index (0 .. $#lines) {
+        my $line = $lines[$line_index];
+        my $code = $line;
+        if ($kind eq 'shell' || $kind eq 'recipe' || $kind eq 'ruby'
+            || $kind eq 'makefile')
+        {
+            $code = strip_hash_comment($line);
+        }
+        next unless $code =~ /\S/x;
+        if ($code =~ /\b(?:python|pypy)[0-9.]*\b/x
+            || $code =~ /\bpip[0-9.]*\b/x
+            || $code =~ /\bpy\s+-3\b/x)
+        {
+            add_error($relative,
+                'line ' . ($line_index + 1)
+                  . ': Python invocation is forbidden in maintained packaging');
+        }
+        if ($code =~ /\bperl\b[^\n;|&]*?(?:\s|^)-[A-Za-z]*[eE][A-Za-z]*\b/x
+            || $code =~ /\b(?:python|pypy)[0-9.]*\s+-c\b/x
+            || $code =~ /\b(?:ruby|node)\b[^\n;|&]*?\s-(?:e|E)\b/x
+            || $code =~ /<<-?\s*['"]?(?:PERL|PYTHON|RUBY|NODE)\b/x)
+        {
+            add_error($relative,
+                'line ' . ($line_index + 1)
+                  . ': inline interpreter source is forbidden');
+        }
+    }
+    return;
+}
+
+sub list_files_recursive {
+    my ($relative_dir, $pattern, $output) = @_;
+    my $directory = tree_path($relative_dir);
+    return unless -d $directory && !-l $directory;
+    opendir my $handle, $directory or return;
+    my @entries = sort grep { $_ ne '.' && $_ ne '..' } readdir $handle;
+    closedir $handle;
+    for my $entry (@entries) {
+        my $path = File::Spec->catfile($directory, $entry);
+        my $relative = "$relative_dir/$entry";
+        next if -l $path;
+        if (-d $path) {
+            list_files_recursive($relative, $pattern, $output);
+        }
+        elsif (-f $path && (!$pattern || $entry =~ $pattern)) {
+            push @{$output}, $relative;
+        }
+    }
+    return;
+}
+
+sub check_python_files_in_tree {
+    my ($relative_dir) = @_;
+    my @files;
+    list_files_recursive($relative_dir, qr/\.(?:py|pyw|pyi|pyx|pxd)\z/ix,
+        \@files);
+    add_error($_, 'maintained Python source is forbidden') for @files;
+    my @all;
+    list_files_recursive($relative_dir, undef, \@all);
+    for my $relative (@all) {
+        my $path = tree_path($relative);
+        open my $handle, '<:raw', $path or next;
+        read($handle, my $prefix, 512);
+        close $handle;
+        next unless defined $prefix;
+        if ($prefix =~ /^\s*\#!.*\b(?:python|pypy)[0-9.]*\b/imx) {
+            add_error($relative, 'Python shebang is forbidden');
+        }
+    }
+    return;
+}
+
+sub parse_debian_control {
+    my ($relative, $text) = @_;
+    my @stanzas;
+    my $current;
+    my $field;
+    my $line_no = 0;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = $raw_line;
+        $line =~ s/\r\z//x;
+        if ($line =~ /\A\s*\#/x) {
+            next;
+        }
+        if ($line =~ /\A\s*\z/x) {
+            push @stanzas, $current if defined $current;
+            $current = undef;
+            $field = undef;
+            next;
+        }
+        if ($line =~ /\A([A-Za-z0-9][A-Za-z0-9-]*):\s*(.*)\z/x) {
+            my ($name, $value) = ($1, $2);
+            $current //= { fields => {}, order => [], line => $line_no };
+            if (exists $current->{fields}{$name}) {
+                add_error($relative,
+                    "line $line_no: duplicate field $name in stanza");
+            }
+            else {
+                push @{ $current->{order} }, $name;
+            }
+            $current->{fields}{$name} = $value;
+            $current->{lines}{$name} = $line_no;
+            $field = $name;
+            next;
+        }
+        if ($line =~ /\A[ \t]+(\S.*)\z/x && defined $field) {
+            my $value = $1;
+            $current->{fields}{$field} .= ' ' . $value;
+            next;
+        }
+        add_error($relative, "line $line_no: malformed control line");
+    }
+    push @stanzas, $current if defined $current;
+    return \@stanzas;
+}
+
+sub stanza_by_field {
+    my ($stanzas, $field, $value) = @_;
+    for my $stanza (@{$stanzas}) {
+        if (defined $value) {
+            return $stanza
+              if defined $stanza->{fields}{$field}
+              && $stanza->{fields}{$field} eq $value;
+        }
+        else {
+            return $stanza if exists $stanza->{fields}{$field};
+        }
+    }
+    return undef;
+}
+
+sub debian_dep_alternatives {
+    my ($value) = @_;
+    return () unless defined $value;
+    my @groups;
+    for my $term (split /,/, $value) {
+        $term =~ s/\A\s+|\s+\z//gx;
+        next unless length $term;
+        my @alternatives;
+        for my $alt (split /\|/, $term) {
+            $alt =~ s/\A\s+|\s+\z//gx;
+            my ($name, $constraint) =
+              $alt =~ /\A([A-Za-z0-9][A-Za-z0-9+._-]*)(?:\s*\(([^)]*)\))?\z/x
+              ? ($1, $2)
+              : ($alt, undef);
+            push @alternatives,
+              { name => $name, constraint => $constraint };
+        }
+        push @groups, \@alternatives if @alternatives;
+    }
+    return @groups;
+}
+
+sub numeric_version_ge {
+    my ($actual, $required) = @_;
+    my @a = $actual =~ /([0-9]+)/gx;
+    my @b = $required =~ /([0-9]+)/gx;
+    my $max = @a > @b ? scalar @a : scalar @b;
+    for my $index (0 .. $max - 1) {
+        my $left = $a[$index] // 0;
+        my $right = $b[$index] // 0;
+        return 1 if $left > $right;
+        return 0 if $left < $right;
+    }
+    return 1;
+}
+
+sub dependency_satisfies {
+    my ($field_value, $name, $op, $minimum) = @_;
+    for my $group (debian_dep_alternatives($field_value)) {
+        for my $alternative (@{$group}) {
+            next unless $alternative->{name} eq $name;
+            if (!defined $op) {
+                return 1;
+            }
+            my $constraint = $alternative->{constraint};
+            next unless defined $constraint;
+            if ($constraint =~ /\A\s*(>=|<=|=|>>|<<)\s*(\S+)\s*\z/x) {
+                my ($actual_op, $value) = ($1, $2);
+                next unless $actual_op eq $op;
+                if ($op eq '=') {
+                    return 1 if $value eq $minimum;
+                }
+                elsif ($op eq '>=') {
+                    return 1 if numeric_version_ge($value, $minimum);
+                }
+                elsif ($op eq '<<') {
+                    return 1 if $actual_op eq '<<' && $value eq $minimum;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+sub any_alternative_dependency {
+    my ($field_value, $candidates) = @_;
+    for my $candidate (@{$candidates}) {
+        return 1
+          if dependency_satisfies(
+              $field_value, @{$candidate}
+          );
+    }
+    return 0;
+}
+
+sub validate_debian_control {
+    my ($relative, $text) = @_;
+    my $stanzas = parse_debian_control($relative, $text);
+    my $source = stanza_by_field($stanzas, 'Source');
+    if (!defined $source) {
+        add_error($relative, 'missing Source stanza');
+        return undef;
+    }
+    add_error($relative, 'Source must be i2pd')
+      unless ($source->{fields}{Source} // '') eq 'i2pd';
+    for my $field (qw(Maintainer Build-Depends Standards-Version
+        Rules-Requires-Root Testsuite Homepage))
+    {
+        add_error($relative, "Source stanza missing $field")
+          unless defined $source->{fields}{$field};
+    }
+    my $build = $source->{fields}{'Build-Depends'} // '';
+    my @required_build = (
+        [ 'debhelper-compat', '=', '13' ],
+        [ 'dh-apparmor', undef, undef ],
+        [ 'dh-sequence-installsysusers', undef, undef ],
+        [ 'cmake', '>=', '3.24' ],
+        [ 'ninja-build', undef, undef ],
+        [ 'libboost-program-options-dev', '>=', '1.74' ],
+        [ 'libboost-json-dev', '>=', '1.81' ],
+        [ 'libboost-url-dev', '>=', '1.81' ],
+        [ 'libminiupnpc-dev', '>=', '2.2.6' ],
+        [ 'libssl-dev', '>=', '3.0.2' ],
+        [ 'libncurses-dev', undef, undef ],
+        [ 'zlib1g-dev', undef, undef ],
+    );
+    for my $requirement (@required_build) {
+        add_error($relative,
+            "Build-Depends missing $requirement->[0]"
+              . (defined $requirement->[1]
+                  ? " ($requirement->[1] $requirement->[2])"
+                  : ''))
+          unless dependency_satisfies($build, @{$requirement});
+    }
+    add_error($relative,
+        'Build-Depends must include g++ (>= 13) or clang (>= 17)')
+      unless any_alternative_dependency($build, [
+          [ 'g++', '>=', '13' ],
+          [ 'clang', '>=', '17' ],
+      ]);
+    my $standards = $source->{fields}{'Standards-Version'} // '';
+    add_error($relative, 'Standards-Version must be X.Y.Z')
+      unless $standards =~ /\A[0-9]+\.[0-9]+\.[0-9]+\z/x;
+    add_error($relative, 'Rules-Requires-Root must be no')
+      unless ($source->{fields}{'Rules-Requires-Root'} // '') eq 'no';
+    add_error($relative, 'Testsuite must include autopkgtest')
+      unless ($source->{fields}{Testsuite} // '') =~ /\bautopkgtest\b/x;
+
+    my $daemon = stanza_by_field($stanzas, 'Package', 'i2pd');
+    my $tui    = stanza_by_field($stanzas, 'Package', 'i2pd-tui');
+    if (!defined $daemon) {
+        add_error($relative, 'missing Package: i2pd stanza');
+    }
+    if (!defined $tui) {
+        add_error($relative, 'missing Package: i2pd-tui stanza');
+    }
+    if (defined $daemon) {
+        my $pre = $daemon->{fields}{'Pre-Depends'} // '';
+        add_error($relative,
+            'i2pd Pre-Depends must include init-system-helpers (>= 1.54~)')
+          unless dependency_satisfies(
+              $pre, 'init-system-helpers', '>=', '1.54~'
+          );
+        add_error($relative,
+            'i2pd Pre-Depends must not include adduser')
+          if dependency_satisfies($pre, 'adduser', undef, undef);
+        my $depends = $daemon->{fields}{Depends} // '';
+        add_error($relative, 'i2pd Depends missing ${perl:Depends}')
+          unless index($depends, '${perl:Depends}') >= 0;
+        add_error($relative, 'i2pd Depends missing adduser')
+          unless dependency_satisfies($depends, 'adduser', undef, undef);
+        add_error($relative, 'i2pd Suggests missing apparmor')
+          unless dependency_satisfies(
+              $daemon->{fields}{Suggests} // '',
+              'apparmor', undef, undef
+          );
+        add_error($relative, 'i2pd stanza missing Description')
+          unless defined $daemon->{fields}{Description};
+        add_error($relative, 'i2pd Architecture must be any')
+          unless ($daemon->{fields}{Architecture} // '') eq 'any';
+    }
+    if (defined $tui) {
+        my $depends = $tui->{fields}{Depends} // '';
+        add_error($relative,
+            'i2pd-tui Depends must require i2pd (= ${binary:Version})')
+          unless dependency_satisfies(
+              $depends, 'i2pd', '=', '${binary:Version}'
+          );
+        add_error($relative,
+            'i2pd-tui Breaks must declare i2pd (<< 2.61.0-3)')
+          unless dependency_satisfies(
+              $tui->{fields}{Breaks} // '', 'i2pd', '<<', '2.61.0-3'
+          );
+        add_error($relative,
+            'i2pd-tui Replaces must declare i2pd (<< 2.61.0-3)')
+          unless dependency_satisfies(
+              $tui->{fields}{Replaces} // '', 'i2pd', '<<', '2.61.0-3'
+          );
+    }
+    for my $stanza (@{$stanzas}) {
+        next unless defined $stanza->{fields}{Package};
+        my $package = $stanza->{fields}{Package};
+        add_error($relative, "unexpected binary package $package")
+          unless $package eq 'i2pd' || $package eq 'i2pd-tui';
+    }
+    return $stanzas;
+}
+
+sub validate_debian_changelog {
+    my ($relative, $text, $version) = @_;
+    my @entries;
+    my $current;
+    my $line_no = 0;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = $raw_line;
+        $line =~ s/\r\z//x;
+        if ($line =~ /\A(\S+) \(([^()]+)\) ([^;]+); urgency=(\S+)\s*\z/x) {
+            if (defined $current && !defined $current->{date}) {
+                add_error($relative,
+                    "entry starting at line $current->{line} has no signature line");
+            }
+            $current = {
+                package      => $1,
+                version      => $2,
+                distribution => $3,
+                urgency      => $4,
+                line         => $line_no,
+            };
+            push @entries, $current;
+            next;
+        }
+        if (defined $current
+            && $line =~ /\A -- (.+?)\s{2,}(.+)\z/x
+            && !defined $current->{date})
+        {
+            $current->{maintainer} = $1;
+            $current->{date} = $2;
+            next;
+        }
+    }
+    if (!@entries) {
+        add_error($relative, 'no changelog entries found');
+        return;
+    }
+    for my $entry (@entries) {
+        add_error($relative,
+            "entry at line $entry->{line} has no signature line")
+          unless defined $entry->{date};
+        if ($entry->{date}) {
+            my $date = $entry->{date};
+            my (
+                $weekday, $day, $month, $year
+            ) = $date =~ /\A(Mon|Tue|Wed|Thu|Fri|Sat|Sun),
+                    [ ] ([0-9]{1,2})
+                    [ ] (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)
+                    [ ] ([0-9]{4})
+                    [ ] [0-9]{2}:[0-9]{2}:[0-9]{2}
+                    [ ] [+-][0-9]{4}\z/x;
+            if (!defined $weekday) {
+                add_error($relative,
+                    "entry at line $entry->{line} has invalid RFC date '$date'");
+            }
+            elsif ($entry->{line} == $entries[0]{line}) {
+                my ($ok, $error) = validate_calendar_parts(
+                    $weekday, $month, $day + 0, $year + 0
+                );
+                add_error($relative,
+                    "top entry date is invalid: $error")
+                  unless $ok;
+            }
+        }
+        add_error($relative,
+            "entry at line $entry->{line} has urgency UNRELEASED")
+          if $entry->{distribution} =~ /UNRELEASED/x;
+    }
+    my $first = $entries[0];
+    add_error($relative,
+        "first entry package is $first->{package}, expected i2pd")
+      unless $first->{package} eq 'i2pd';
+    add_error($relative,
+        "first entry version $first->{version} does not match $version")
+      unless $first->{version} =~ /\A\Q$version\E-[1-9][0-9]*\z/x;
+    my %urgency = map { $_ => 1 } qw(low medium high emergency critical);
+    add_error($relative,
+        "first entry urgency '$first->{urgency}' is not recognized")
+      unless $urgency{lc $first->{urgency}};
+    return \@entries;
+}
+
+sub parse_install_manifest {
+    my ($relative, $text) = @_;
+    my @entries;
+    my $line_no = 0;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = strip_hash_comment($raw_line);
+        $line =~ s/\A\s+|\s+\z//gx;
+        next unless length $line;
+        my @tokens = split /\s+/, $line;
+        my $source = $tokens[0];
+        my $destination = defined $tokens[1] ? $tokens[1] : '';
+        push @entries,
+          {
+            line        => $line_no,
+            source      => $source,
+            destination => $destination,
+            tokens      => \@tokens,
+          };
+    }
+    return \@entries;
+}
+
+sub manifest_has_source {
+    my ($entries, $source, $destination) = @_;
+    for my $entry (@{$entries}) {
+        next unless $entry->{source} eq $source;
+        return 1 if !defined $destination
+          || $entry->{destination} eq $destination;
+    }
+    return 0;
+}
+
+sub parse_make_rules {
+    my ($relative, $text) = @_;
+    my %targets;
+    my $target;
+    my $line_no = 0;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = $raw_line;
+        $line =~ s/\r\z//x;
+        if ($line =~ /\A\s*\#/x) {
+            next;
+        }
+        if ($line =~ /\A([^\s\#][^:]*):(?:\s*(.*))?\z/x
+            && $line !~ /\Aexport\s/x)
+        {
+            my ($names, $rest) = ($1, $2 // '');
+            $names =~ s/\s+\z//x;
+            $target = $names;
+            push @{ $targets{$target} }, $rest if length $rest;
+            next;
+        }
+        if ($line =~ /\A\t(.*)\z/x && defined $target) {
+            push @{ $targets{$target} }, $1;
+            next;
+        }
+        if ($line =~ /\A(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*[:+]?=/x) {
+            next;
+        }
+        if ($line =~ /\A\s*\z/x) {
+            next;
+        }
+    }
+    return \%targets;
+}
+
+sub validate_debian {
+    my ($version) = @_;
+    my $control = read_required($DEBIAN_CONTROL);
+    validate_debian_control($DEBIAN_CONTROL, $control)
+      if defined $control;
+    check_no_python_or_inline($DEBIAN_CONTROL, $control, 'control')
+      if defined $control;
+
+    my $changelog = read_required($DEBIAN_CHANGELOG);
+    validate_debian_changelog($DEBIAN_CHANGELOG, $changelog, $version)
+      if defined $changelog;
+
+    my $daemon_install = read_required('debian/i2pd.install');
+    my $tui_install = read_required('debian/i2pd-tui.install');
+    my $daemon_entries;
+    my $tui_entries;
+    if (defined $daemon_install) {
+        $daemon_entries =
+          parse_install_manifest('debian/i2pd.install', $daemon_install);
+        for my $required (
+            qw(
+              usr/share/doc/i2pd/changelog
+              usr/share/doc/i2pd/LICENSE
+              usr/share/doc/i2pd/README.md
+              usr/share/doc/i2pd/NOTICE
+              usr/share/doc/i2pd/LICENSE.i2pd-tools
+              usr/share/doc/i2pd/docs
+              usr/share/doc/i2pd/assets
+              usr/share/man/man1/i2pd.1
+              usr/share/man/man1/i2pdctl.1
+              usr/share/man/man1/openi2pd-tools.1
+            ),
+            map { "usr/share/man/man1/$_.1" } @NATIVE_TOOLS
+          )
+        {
+            add_error('debian/i2pd.install',
+                "missing required payload entry $required")
+              unless manifest_has_source($daemon_entries, $required);
+        }
+        for my $entry (@{$daemon_entries}) {
+            if ($entry->{source} eq 'docs'
+                || $entry->{source} eq 'assets/branding')
+            {
+                add_error('debian/i2pd.install',
+                    "line $entry->{line}: unfiltered source tree $entry->{source} must not be installed");
+            }
+            if ($entry->{source} =~ /CC-BY-SA-4[.]0/x) {
+                add_error('debian/i2pd.install',
+                    "line $entry->{line}: standalone CC notice is forbidden");
+            }
+            if ($entry->{source} eq 'openi2pd.desktop'
+                || $entry->{source} =~ m{\A.?/?usr/share/applications/openi2pd[.]desktop\z}x)
+            {
+                add_error('debian/i2pd.install',
+                    "line $entry->{line}: daemon package must not own the TUI desktop entry");
+            }
+            if ($entry->{source} =~ /i2pd-tui[.]1\z/x) {
+                add_error('debian/i2pd.install',
+                    "line $entry->{line}: daemon package must not own the TUI man page");
+            }
+        }
+        add_error('debian/i2pd.install',
+            'missing AppArmor profile payload contrib/apparmor/usr.bin.i2pd -> etc/apparmor.d')
+          unless manifest_has_source(
+              $daemon_entries,
+              'contrib/apparmor/usr.bin.i2pd',
+              'etc/apparmor.d'
+          );
+    }
+    if (defined $tui_install) {
+        $tui_entries =
+          parse_install_manifest('debian/i2pd-tui.install', $tui_install);
+        for my $required (
+            qw(
+              usr/bin/i2pd-tui
+              usr/share/man/man1/i2pd-tui.1
+              usr/share/applications/openi2pd.desktop
+              usr/share/icons/hicolor/scalable/apps/openi2pd.svg
+              usr/share/icons/hicolor/256x256/apps/openi2pd.png
+            )
+          )
+        {
+            add_error('debian/i2pd-tui.install',
+                "missing required payload entry $required")
+              unless manifest_has_source($tui_entries, $required);
+        }
+    }
+
+    my $rules = read_required($DEBIAN_RULES);
+    if (defined $rules) {
+        check_no_python_or_inline($DEBIAN_RULES, $rules, 'makefile');
+        my $targets = parse_make_rules($DEBIAN_RULES, $rules);
+        my %commands;
+        for my $target (keys %{$targets}) {
+            $commands{$target} = join "\n", @{ $targets->{$target} };
+        }
+        my @required_commands = (
+            [ 'override_dh_auto_configure',
+              qr/\bsh\s+debian\/build-driver[.]sh\s+configure\b/x ],
+            [ 'override_dh_auto_build',
+              qr/\bsh\s+debian\/build-driver[.]sh\s+build\b/x ],
+            [ 'override_dh_auto_clean',
+              qr/\bsh\s+debian\/build-driver[.]sh\s+clean\b/x ],
+            [ 'override_dh_auto_install',
+              qr/\bsh\s+debian\/build-driver[.]sh\s+install\b/x ],
+            [ 'override_dh_install',
+              qr/\bdh_install\b/x ],
+            [ 'override_dh_install',
+              qr/\bdh_apparmor\s+--profile-name=usr[.]bin[.]i2pd\s+-pi2pd\b/x ],
+            [ 'override_dh_installinit', qr/\bdh_installinit\b/x ],
+            [ 'override_dh_installsystemd',
+              qr/\bdh_installsystemd\s+--no-start\b/x ],
+            [ 'override_dh_installtmpfiles',
+              qr/\bdh_installtmpfiles\b/x ],
+            [ 'override_dh_dwz', qr/\bdh_dwz\s+--no-dwz-multifile\b/x ],
+            [ 'override_dh_missing',
+              qr/\bdh_missing\s+--fail-missing\b/x ],
+        );
+        for my $required (@required_commands) {
+            my ($target, $pattern) = @{$required};
+            add_error($DEBIAN_RULES, "missing target $target")
+              unless exists $targets->{$target};
+            add_error($DEBIAN_RULES,
+                "target $target does not run the required command")
+              unless defined $commands{$target}
+              && $commands{$target} =~ $pattern;
+        }
+        add_error($DEBIAN_RULES,
+            'rules must not invoke Python or dh_python3')
+          if $rules =~ /\b(?:dh_python3|python[0-9.]*)\b/x;
+    }
+    add_error($DEBIAN_RULES,
+        'debian/rules must not call dh_apparmor on the TUI profile')
+      if defined $rules
+      && $rules =~ /dh_apparmor\s+--profile-name=usr[.]bin[.]i2pd-tui\b/x
+      && $rules !~ /usr[.]bin[.]i2pd-tui\s+-pi2pd-tui\b/x;
+
+    my $driver = read_required($DEBIAN_DRIVER);
+    if (defined $driver) {
+        check_no_python_or_inline($DEBIAN_DRIVER, $driver, 'shell');
+        for my $required (
+            qw(
+              -DI2PD_INSTALL_DOCS=ON
+              -DI2PD_INSTALL_CONFIG=ON
+              -DI2PD_OPENSSL_EXPECT=OpenSSL
+              -DI2PD_SERVICE_MANAGER=none
+            ),
+            'dpkg-buildflags --get CFLAGS',
+            'dpkg-buildflags --get CPPFLAGS',
+            'dpkg-buildflags --get CXXFLAGS',
+            'dpkg-buildflags --get LDFLAGS',
+            'DEB_BUILD_OPTIONS',
+            'parallel=*)',
+            'multiple parallel counts in DEB_BUILD_OPTIONS'
+          )
+        {
+            add_error($DEBIAN_DRIVER, "missing required setting $required")
+              unless index($driver, $required) >= 0;
+        }
+        add_error($DEBIAN_DRIVER,
+            'build driver must not download sources')
+          if $driver =~ /\b(?:curl|wget)\b/x;
+    }
+
+    my $smoke = read_required('debian/tests/smoke');
+    if (defined $smoke) {
+        check_no_python_or_inline('debian/tests/smoke', $smoke, 'shell');
+        my @required_patterns = (
+            [ qr/require_file\s+\/etc\/apparmor\.d\/usr\.bin\.i2pd\b/x,
+              'installed AppArmor profile check' ],
+            [ qr/apparmor_parser\s+-Q\s+-T\s+\/etc\/apparmor\.d\/usr\.bin\.i2pd\b/x,
+              'AppArmor profile syntax check' ],
+            [ qr/desktop-file-validate\b/x, 'desktop entry validation' ],
+            [ qr/require_document\s+\/usr\/share\/doc\/i2pd\/README\.md\b/x,
+              'README documentation check' ],
+            [ qr/\/usr\/share\/doc\/i2pd\/changelog\.gz\b/x,
+              'compressed upstream changelog check' ],
+        );
+        for my $item (@required_patterns) {
+            add_error('debian/tests/smoke', "missing $item->[1]")
+              unless $smoke =~ $item->[0];
+        }
+        add_error('debian/tests/smoke',
+            'must exercise the Lintian/tools licence payload')
+          unless $smoke =~ /LICENSE[.]i2pd-tools/x;
+    }
+    my $tests_control = read_required('debian/tests/control');
+    if (defined $tests_control) {
+        add_error('debian/tests/control',
+            'autopkgtest must declare the systemd validator')
+          unless $tests_control =~ /^\s*Depends:.*\bsystemd\b/mx;
+    }
+
+    my $copyright = read_required('debian/copyright');
+    if (defined $copyright) {
+        my $stanzas = parse_debian_control('debian/copyright', $copyright);
+        my $has_bsd = 0;
+        my $has_files = 0;
+        for my $stanza (@{$stanzas}) {
+            $has_files = 1 if defined $stanza->{fields}{Files};
+            $has_bsd = 1
+              if defined $stanza->{fields}{License}
+              && $stanza->{fields}{License} =~ /\bBSD-3-Clause\b/x;
+        }
+        add_error('debian/copyright', 'missing DEP-5 Files stanzas')
+          unless $has_files;
+        add_error('debian/copyright', 'missing BSD-3-Clause License field')
+          unless $has_bsd;
+        add_error('debian/copyright',
+            'must not retain the removed CC-BY-SA-4.0 notice')
+          if $copyright =~ /CC-BY-SA-4[.]0/x;
+    }
+
+    my $format = read_required('debian/source/format');
+    if (defined $format) {
+        add_error('debian/source/format',
+            'source format must be 3.0 (quilt)')
+          unless $format =~ /\A\s*3[.]0\s*\(quilt\)\s*\z/x;
+    }
+    return;
+}
+
+sub parse_spec_fields {
+    my ($relative, $text) = @_;
+    my %fields;
+    my %counts;
+    my $line_no = 0;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = $raw_line;
+        $line =~ s/\r\z//x;
+        next if $line =~ /\A\s*\#/x;
+        if ($line =~ /\A([A-Za-z][A-Za-z0-9-]*):[ \t]*(.*?)[ \t]*\z/x) {
+            my ($name, $value) = ($1, $2);
+            next unless $name =~ /\A(?:Name|Version|Release|License|Source0|Source1)\z/x;
+            $counts{$name}++;
+            $fields{$name} = $value;
+            $fields{"${name}_line"} = $line_no;
+        }
+    }
+    for my $name (keys %counts) {
+        add_error($relative, "duplicate $name field") if $counts{$name} > 1;
+    }
+    return \%fields;
+}
+
+sub parse_rpm_sections {
+    my ($relative, $text) = @_;
+    my %sections;
+    my $current;
+    my $line_no = 0;
+    my @section_headers =
+      qw(prep build install check files changelog description package
+         pre post preun postun posttrans pretrans preuntrans postuntrans
+         generate_buildrequires);
+    my $header_re = join '|', map { quotemeta } @section_headers;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = $raw_line;
+        $line =~ s/\r\z//x;
+        if ($line =~ /\A%($header_re)(?:\s+(.*?))?\s*\z/x) {
+            my ($kind, $argument) = ($1, $2 // '');
+            $argument =~ s/\s+\z//x;
+            my $name =
+              length $argument ? "$kind $argument" : $kind;
+            $current = $name;
+            push @{ $sections{$current} }, '' unless exists $sections{$current};
+            next;
+        }
+        if (defined $current) {
+            push @{ $sections{$current} }, $line;
+        }
+    }
+    return \%sections;
+}
+
+sub validate_rpm_spec {
+    my ($relative, $text, $version, $is_git, $is_static) = @_;
+    check_no_python_or_inline($relative, $text, 'recipe');
+    my $fields = parse_spec_fields($relative, $text);
+    my $sections = parse_rpm_sections($relative, $text);
+    my $name = $fields->{Name} // '';
+    my $license = $fields->{License} // '';
+    add_error($relative, 'License must be BSD-3-Clause')
+      unless $license eq 'BSD-3-Clause';
+    add_error($relative, 'spec must not retain CC-BY-SA-4.0')
+      if $text =~ /CC-BY-SA-4[.]0/x;
+
+    if ($is_static) {
+        add_error($relative, 'static Version must remain %{ver}')
+          unless ($fields->{Version} // '') eq '%{ver}';
+        add_error($relative, 'static Release must remain %{rel}')
+          unless ($fields->{Release} // '') eq '%{rel}';
+        add_error($relative,
+            'static Source0 must be i2pd-%{_target_cpu}')
+          unless ($fields->{Source0} // '') eq 'i2pd-%{_target_cpu}';
+    }
+    else {
+        add_error($relative, 'Version must match version.h')
+          unless ($fields->{Version} // '') eq $version;
+        if ($is_git) {
+            add_error($relative, 'Name must be i2pd-git')
+              unless $name eq 'i2pd-git';
+            add_error($relative,
+                'git Release must be git%{git_hash}%{?dist}')
+              unless ($fields->{Release} // '')
+              =~ /\Agit%\{git_hash\}%\{\?dist\}\z/x;
+            add_error($relative,
+                'git Source0 must be the archive/%{git_hash} source')
+              unless ($fields->{Source0} // '')
+              =~ m{\Ahttps://github[.]com/daviduhden/openi2pd/archive/%\{git_hash\}/openi2pd-%\{git_hash\}[.]tar[.]gz\z}x;
+            add_error($relative,
+                'git recipe must not declare Source1/source.sha256 checksum')
+              if exists $fields->{Source1}
+              || $text =~ /%\{SOURCE1\}/x
+              || $text =~ /\bsource[.]sha256\b/x;
+            add_error($relative,
+                'git recipe must reject an undefined git_hash')
+              unless $text =~ /%\{!\?git_hash:%\{error:/x;
+        }
+        else {
+            add_error($relative, 'Name must be i2pd')
+              unless $name eq 'i2pd';
+            add_error($relative,
+                'stable Release must be 1%{?dist}')
+              unless ($fields->{Release} // '') =~ /\A1%\{\?dist\}\z/x;
+            add_error($relative,
+                'stable Source0 must be the published release archive URL')
+              unless ($fields->{Source0} // '')
+              =~ m{\Ahttps://github[.]com/daviduhden/openi2pd/releases/download/v%\{version\}/openi2pd-%\{version\}-source[.]tar[.]gz\z}x;
+            add_error($relative,
+                'stable Source1 must be source.sha256')
+              unless ($fields->{Source1} // '') eq 'source.sha256';
+            my $prep = join "\n", @{ $sections->{prep} // [] };
+            add_error($relative,
+                'stable %prep must verify source.sha256 with sha256sum -c')
+              unless $prep =~ /sha256sum\s+-c\s+"%\{SOURCE1\}"/x;
+        }
+    }
+
+    for my $pkg_line (keys %{$sections}) {
+        next unless $pkg_line =~ /\Apackage\s+(\S+)\z/x;
+        my $pkg = $1;
+        add_error($relative,
+            "forbidden libs/devel/snark subpackage $pkg")
+          if $pkg =~ /\A(?:libs|devel|snark)\z/x;
+    }
+    if (!$is_static) {
+        for my $pkg (qw(tui tools selinux doc)) {
+            for my $kind (qw(package description files)) {
+                my $key = "$kind $pkg";
+                add_error($relative,
+                    "missing %$kind $pkg section")
+                  unless exists $sections->{$key};
+            }
+        }
+        add_error($relative, 'missing main %files section')
+          unless exists $sections->{files};
+    }
+
+    for my $section_name (keys %{$sections}) {
+        next unless $section_name =~ /\A(files|post|preun|postun|pre|preun|pretrans|posttrans|postuntrans|preuntrans)(?:\s|$)/x;
+        my $kind = $1;
+        my $body = join "\n", @{ $sections->{$section_name} };
+        if ($kind eq 'files') {
+            for my $line (split /\n/, $body) {
+                next if $line =~ /\A\s*\#/x || $line !~ /\S/x;
+                next if $line =~ /\A\s*%ghost\b/x;
+                add_error($relative,
+                    "%files$section_name owns /var payload: $line")
+                  if $line =~ /%\{_sharedstatedir\}/x
+                  || $line =~ /%\{_localstatedir\}/x
+                  || $line =~ m{(?:\A|\s)/var/(?:lib|log|run|i2pd)\b}x
+                  || $line =~ /%dir\s+%attr\(0700,i2pd,i2pd\)/x;
+            }
+        }
+        else {
+            add_error($relative,
+                "%$kind scriptlet must not create users or groups")
+              if $body =~ /\b(?:useradd|groupadd)\b/x;
+            add_error($relative,
+                "%$kind scriptlet must not call systemctl directly")
+              if $body =~ /\bsystemctl\s+/x;
+        }
+    }
+    my $all_scriptlets = join "\n",
+      map { join "\n", @{ $sections->{$_} } }
+      grep {
+          /\A(?:post|preun|postun)(?:\s|$)/x
+      } keys %{$sections};
+    add_error($relative,
+        'systemd scriptlets must use %systemd_post/preun/postun macros')
+      unless $all_scriptlets =~ /%systemd_post\s+i2pd[.]service/x
+      && $all_scriptlets =~ /%systemd_preun\s+i2pd[.]service/x
+      && $all_scriptlets =~ /%systemd_postun_with_restart\s+i2pd[.]service/x;
+    add_error($relative,
+        'package must create tmpfiles through the systemd macro')
+      unless $all_scriptlets =~ /%tmpfiles_create\s+%\{_tmpfilesdir\}\/openi2pd[.]conf/x;
+    add_error($relative, 'spec must not call systemctl directly')
+      if $text =~ /^\s*systemctl\s+/mx;
+
+    my $files_all = join "\n",
+      map { join "\n", @{ $sections->{$_} } }
+      grep { /\A(?:files|post|preun|postun)\b/x } keys %{$sections};
+    add_error($relative, 'missing %license markings')
+      unless $text =~ /%license\s+/x;
+    add_error($relative, 'license/notice install missing')
+      unless $text =~ /\bLICENSE\b/x && $text =~ /\bNOTICE\b/x;
+    if ($is_static) {
+        add_error($relative,
+            'static spec must package BUNDLED-NOTICES as a license')
+          unless $text =~ /%license\s+\/usr\/share\/licenses\/i2pd\/BUNDLED-NOTICES/x;
+        add_error($relative,
+            'static spec must ship sysusers policy')
+          unless $text =~ /%\{_sysusersdir\}\/openi2pd[.]conf/x;
+        add_error($relative,
+            'static spec must ship tmpfiles policy')
+          unless $text =~ /%\{_tmpfilesdir\}\/openi2pd[.]conf/x;
+    }
+    else {
+        add_error($relative,
+            'RPM must package tools LICENSE under licensedir')
+          unless $text =~ /tools\/LICENSE/x
+          && $text =~ /%\{_licensedir\}\/%\{name\}-tools\/LICENSE/x;
+        add_error($relative,
+            'RPM must package desktop entry and scalable icon in TUI %files')
+          unless $text =~ /%\{_datadir\}\/applications\/openi2pd[.]desktop/x
+          && $text =~ /%\{_datadir\}\/icons\/hicolor\/scalable\/apps\/openi2pd[.]svg/x;
+        add_error($relative,
+            'RPM %doc must not collide on tools/LICENSE')
+          if $text =~ /%doc\s+LICENSE\s+NOTICE\s+README[.]md\s+tools\/LICENSE/x;
+    }
+    return $fields;
+}
+
+sub validate_rpm {
+    my ($version) = @_;
+    my $stable = read_required($RPM_STABLE);
+    validate_rpm_spec($RPM_STABLE, $stable, $version, 0, 0)
+      if defined $stable;
+    my $git = read_required($RPM_GIT);
+    validate_rpm_spec($RPM_GIT, $git, $version, 1, 0)
+      if defined $git;
+    my $static = read_required($RPM_STATIC);
+    validate_rpm_spec($RPM_STATIC, $static, $version, 0, 1)
+      if defined $static;
+
+    my $checksum_text = read_required($RPM_SOURCE_SHA);
+    my $digest;
+    if (defined $checksum_text) {
+        if ($checksum_text
+            =~ /\A([0-9a-f]{64})  openi2pd-([0-9]+\.[0-9]+\.[0-9]+)-source[.]tar[.]gz\n?\z/x)
+        {
+            my ($sha, $checksum_version) = ($1, $2);
+            $digest = $sha;
+            add_error($RPM_SOURCE_SHA,
+                "source version $checksum_version does not match $version")
+              unless $checksum_version eq $version;
+        }
+        else {
+            add_error($RPM_SOURCE_SHA,
+                'must contain one lowercase SHA-256 and openi2pd-X.Y.Z-source.tar.gz');
+        }
+    }
+    return $digest;
+}
+
+sub validate_homebrew {
+    my ($version, $digest) = @_;
+    my $formula = read_required($FORMULA);
+    return unless defined $formula;
+    check_no_python_or_inline($FORMULA, $formula, 'ruby');
+    add_error($FORMULA, 'missing class Openi2pd < Formula')
+      unless $formula =~ /^\s*class\s+Openi2pd\s*<\s*Formula\s*$/mx;
+    my $url_count = () = $formula =~ /^\s*url\s+"([^"]+)"\s*$/mg;
+    my @urls = $formula =~ /^\s*url\s+"([^"]+)"\s*$/mg;
+    add_error($FORMULA, 'missing or duplicate url assignment')
+      unless $url_count == 1;
+    my $expected_url =
+        'https://github.com/daviduhden/openi2pd/releases/download/'
+      . "v$version/openi2pd-$version-source.tar.gz";
+    if ($url_count == 1) {
+        add_error($FORMULA,
+            "url is $urls[0], expected $expected_url")
+          unless $urls[0] eq $expected_url;
+    }
+    my @sha = $formula =~ /^\s*sha256\s+"([0-9a-fA-F]{64})"\s*$/mg;
+    add_error($FORMULA, 'missing or duplicate sha256 assignment')
+      unless @sha == 1;
+    if (@sha == 1 && defined $digest) {
+        add_error($FORMULA,
+            "sha256 $sha[0] differs from $RPM_SOURCE_SHA $digest")
+          unless lc($sha[0]) eq $digest;
+    }
+    my @formula_version = $formula =~ /^\s*version\s+"([^"]+)"\s*$/mg;
+    add_error($FORMULA, 'duplicate version assignment')
+      if @formula_version > 1;
+    if (@formula_version == 1) {
+        add_error($FORMULA,
+            "version is $formula_version[0], expected $version")
+          unless $formula_version[0] eq $version;
+    }
+    add_error($FORMULA, 'license must be BSD-3-Clause')
+      unless $formula =~ /^\s*license\s+"BSD-3-Clause"\s*$/mx;
+    for my $required (qw(cmake ninja boost miniupnpc ncurses openssl@4 perl zlib))
+    {
+        add_error($FORMULA, "missing depends_on \"$required\"")
+          unless $formula =~ /^\s*depends_on\s+"\Q$required\E"(?:\s*=>\s*:build)?\s*$/mx;
+    }
+    add_error($FORMULA, 'must declare depends_on :linux')
+      unless $formula =~ /^\s*depends_on\s+:linux\s*$/mx;
+    add_error($FORMULA, 'must not use uses_from_macos')
+      if $formula =~ /^\s*uses_from_macos\b/mx;
+    add_error($FORMULA, 'must declare livecheck')
+      unless $formula =~ /^\s*livecheck\s+do\s*$/mx;
+    add_error($FORMULA, 'must deny network access')
+      unless $formula =~ /^\s*deny_network_access!\s*$/mx;
+    add_error($FORMULA, 'must use declarative post_install_steps')
+      unless $formula =~ /^\s*post_install_steps\s+do\s*$/mx;
+    add_error($FORMULA, 'must not define def post_install')
+      if $formula =~ /^\s*def\s+post_install\b/mx;
+    add_error($FORMULA, 'must provide brew services integration')
+      unless $formula =~ /^\s*service\s+do\s*$/mx;
+    add_error($FORMULA, 'service stop_timeout must be 660')
+      unless $formula =~ /^\s*stop_timeout\s+660\s*$/mx;
+    add_error($FORMULA, 'must provide test block')
+      unless $formula =~ /^\s*test\s+do\s*$/mx;
+    add_error($FORMULA, 'must conflict with upstream i2pd')
+      unless $formula =~ /^\s*conflicts_with\s+"i2pd"/mx;
+    add_error($FORMULA,
+        'formula must install LICENSE, NOTICE, docs/LICENSE and tools/LICENSE')
+      unless $formula =~ /doc[.]install\s+"LICENSE"\s*,\s*"NOTICE"/x
+      && $formula =~ /"tools\/LICENSE"/x
+      && $formula =~ /"docs\/LICENSE"/x;
+    return;
+}
+
+sub parse_bsd_makefile {
+    my ($relative, $text) = @_;
+    my @logical;
+    my $buffer = '';
+    my $line_no = 0;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = $raw_line;
+        $line =~ s/\r\z//x;
+        my $continued = $line =~ s/\\\s*\z//x;
+        $buffer .= $line;
+        if ($continued) {
+            $buffer .= ' ';
+        }
+        else {
+            push @logical, { line => $line_no, text => $buffer };
+            $buffer = '';
+        }
+    }
+    push @logical, { line => $line_no, text => $buffer }
+      if length $buffer;
+    my %simple;
+    my %append;
+    my $current_target;
+    my %target_commands;
+    for my $record (@logical) {
+        my $line = $record->{text};
+        if ($line =~ /\A([A-Za-z_][A-Za-z0-9_]*)\s*\+=\s*(.*)\z/x) {
+            push @{ $append{$1} }, $2;
+            next;
+        }
+        if ($line =~ /\A([A-Za-z_][A-Za-z0-9_]*)\s*[?:]?=\s*(.*)\z/x) {
+            $simple{$1} = $2;
+            next;
+        }
+        if ($line =~ /\A([^\s\#][^:]*):(?:\s*(.*))?\z/x) {
+            $current_target = $1;
+            push @{ $target_commands{$current_target} }, $2
+              if defined $2 && $2 =~ /\S/x;
+            next;
+        }
+        if ($line =~ /\A\t(.*)\z/x && defined $current_target) {
+            push @{ $target_commands{$current_target} }, $1;
+            next;
+        }
+    }
+    return {
+        simple         => \%simple,
+        append         => \%append,
+        target_commands => \%target_commands,
+    };
+}
+
+sub validate_openbsd {
+    my ($version) = @_;
+    my $makefile = read_required($OPENBSD_MAKEFILE);
+    if (defined $makefile) {
+        check_no_python_or_inline($OPENBSD_MAKEFILE, $makefile, 'makefile');
+        my $parsed = parse_bsd_makefile($OPENBSD_MAKEFILE, $makefile);
+        my $simple = $parsed->{simple};
+        for my $assignment (
+            [ 'GH_ACCOUNT', 'daviduhden' ],
+            [ 'GH_PROJECT', 'openi2pd' ],
+            [ 'GH_TAGNAME', "v$version" ],
+            [ 'CONFIGURE_STYLE', 'cmake' ],
+            [ 'NO_TEST', 'Yes' ],
+            [ 'SEPARATE_BUILD', 'Yes' ],
+            [ 'WRKSRC', '${WRKDIST}/build' ],
+            [ 'WRKBUILD', '${WRKDIST}/obj' ],
+        )
+        {
+            add_error($OPENBSD_MAKEFILE,
+                "assignment $assignment->[0] must be $assignment->[1]")
+              unless defined $simple->{ $assignment->[0] }
+              && $simple->{ $assignment->[0] } eq $assignment->[1];
+        }
+        add_error($OPENBSD_MAKEFILE,
+            'DISTNAME must derive from GH_TAGNAME')
+          unless ($simple->{DISTNAME} // '')
+          =~ /\Aopeni2pd-\$\{GH_TAGNAME:S\/\^v\/\/\}\z/x;
+        add_error($OPENBSD_MAKEFILE,
+            'PKGNAME must derive from GH_TAGNAME')
+          unless ($simple->{PKGNAME} // '')
+          =~ /\Ai2pd-\$\{GH_TAGNAME:S\/\^v\/\/\}\z/x;
+        my $configure_args = join "\n",
+          ($simple->{CONFIGURE_ARGS} // ''),
+          @{ $parsed->{append}{CONFIGURE_ARGS} // [] };
+        for my $flag (
+            qw(
+              I2PD_BUILD_TUI=ON
+              I2PD_BUILD_TOOLS=OFF
+              I2PD_TUI_REQUIRED=ON
+              WITH_LIBRARY=OFF
+              WITH_HARDENING=ON
+              BUILD_TESTING=OFF
+              I2PD_INSTALL_DOCS=OFF
+              I2PD_INSTALL_CONFIG=OFF
+              I2PD_SERVICE_MANAGER=none
+              I2PD_OPENSSL_EXPECT=LibreSSL
+            )
+          )
+        {
+            add_error($OPENBSD_MAKEFILE,
+                "CONFIGURE_ARGS missing -D$flag")
+              unless $configure_args =~ /-D\Q$flag\E(?:\s|\\|\z)/x;
+        }
+        my $wantlib = join ' ',
+          ($simple->{WANTLIB} // ''),
+          @{ $parsed->{append}{WANTLIB} // [] };
+        for my $library (
+            qw(
+              boost_container-mt boost_json-mt boost_program_options-mt
+              boost_url-mt crypto m miniupnpc ncursesw ssl util z
+            )
+          )
+        {
+            add_error($OPENBSD_MAKEFILE,
+                "WANTLIB missing $library")
+              unless $wantlib =~ /(?<![A-Za-z0-9_-])\Q$library\E(?![A-Za-z0-9_-])/x;
+        }
+        for my $removed (qw(boost_atomic-mt boost_filesystem-mt)) {
+            add_error($OPENBSD_MAKEFILE,
+                "WANTLIB must not list removed $removed")
+              if $wantlib =~ /(?<![A-Za-z0-9_-])\Q$removed\E(?![A-Za-z0-9_-])/x;
+        }
+        my $install_commands =
+          join "\n", @{ $parsed->{target_commands}{'post-install'} // [] };
+        for my $phase (qw(dirs data script)) {
+            add_error($OPENBSD_MAKEFILE,
+                "post-install must invoke install-examples.sh $phase through \${.CURDIR}")
+              unless $install_commands
+              =~ /sh\s+"\$\{\.CURDIR\}\/install-examples\.sh"\s+\Q$phase\E\b/x;
+        }
+        add_error($OPENBSD_MAKEFILE,
+            'post-install must not reference the older WRKDIST helper path')
+          if $makefile
+          =~ /\$\{WRKDIST\}\/contrib\/openbsd\/port\/install-examples[.]sh/x;
+    }
+
+    my $plist = read_required($OPENBSD_PLIST);
+    my $installer = read_required($OPENBSD_INSTALLER);
+    my $plist_lines;
+    if (defined $plist) {
+        $plist_lines = [ split /\n/, $plist, -1 ];
+        my $has_group =
+          grep { /\A\@newgroup\s+_i2pd:838\s*\z/x } @{$plist_lines};
+        my $has_user = grep {
+            /\A\@newuser\s+_i2pd:838:838:i2pd:0:0:i2pd account:\/var\/i2pd:\/sbin\/nologin\s*\z/x
+        } @{$plist_lines};
+        add_error($OPENBSD_PLIST, 'missing @newgroup _i2pd:838')
+          unless $has_group;
+        add_error($OPENBSD_PLIST,
+            'missing @newuser with i2pd login class')
+          unless $has_user;
+        add_error($OPENBSD_PLIST, 'missing @rcscript registration')
+          unless grep { /\A\@rcscript\s+\$\{RCDIR\}\/i2pd\s*\z/x } @{$plist_lines};
+        add_error($OPENBSD_PLIST, 'missing @mode 0700')
+          unless grep { /\A\@mode\s+0700\s*\z/x } @{$plist_lines};
+        for my $required (
+            qw(
+              share/doc/i2pd/LICENSE
+              share/doc/i2pd/NOTICE
+              share/doc/i2pd/LICENSE.i2pd-tools
+              share/applications/openi2pd.desktop
+              share/icons/hicolor/scalable/apps/openi2pd.svg
+              share/icons/hicolor/256x256/apps/openi2pd.png
+              man/man1/i2pd.1
+              man/man1/i2pd-tui.1
+              share/examples/var/i2pd/README
+              share/examples/var/i2pd/subscriptions.txt
+              share/examples/etc/i2pd/i2pd.conf
+              share/examples/etc/login.conf.d/i2pd
+            )
+          )
+        {
+            add_error($OPENBSD_PLIST,
+                "missing required payload entry $required")
+              unless grep { /\A\Q$required\E\s*\z/x } @{$plist_lines};
+        }
+        add_error($OPENBSD_PLIST,
+            'certificates must not be @sample state entries')
+          if grep {
+              /\A\@sample\s+\$\{LOCALSTATEDIR\}\/i2pd\/certificates\//x
+          } @{$plist_lines};
+        my $sample_count = 0;
+        for my $line (@{$plist_lines}) {
+            next unless $line =~ /\A\@sample\s+(.+?)\s*\z/x;
+            ++$sample_count;
+            my $target = $1;
+            my $directory_sample = ($target =~ m{/\z}x) ? 1 : 0;
+            $target =~ s/\$\{LOCALSTATEDIR\}/var/gx;
+            $target =~ s/\$\{SYSCONFDIR\}/etc/gx;
+            $target =~ s/\$\{TRUEPREFIX\}/local/gx;
+            $target =~ s{/+\z}{}gx;
+            my $mirror = "share/examples/$target";
+            my $mirror_found = grep {
+                $directory_sample
+                ? /\A\Q$mirror\E(?:\/|\s*\z)/x
+                : /\A\Q$mirror\E\s*\z/x
+            } @{$plist_lines};
+            add_error($OPENBSD_PLIST,
+                "missing @sample mirror $mirror")
+              unless $mirror_found;
+            if (defined $installer) {
+                add_error($OPENBSD_INSTALLER,
+                    "missing mirror installation $mirror")
+                  unless index($installer, $mirror) >= 0;
+            }
+        }
+        add_error($OPENBSD_PLIST, 'expected at least five @sample entries')
+          if $sample_count < 5;
+        add_error($OPENBSD_PLIST,
+            'must not sample a package-owned certificate directory')
+          if $plist =~ /^\@sample\s+\$\{LOCALSTATEDIR\}\/i2pd\/certificates\//mx;
+    }
+    if (defined $installer) {
+        check_no_python_or_inline($OPENBSD_INSTALLER, $installer, 'shell');
+        for my $required (
+            qw(
+              share/examples/etc/i2pd
+              share/examples/var/i2pd
+              share/examples/var/i2pd/subscriptions.txt
+              share/doc/i2pd/NOTICE
+              share/doc/i2pd/LICENSE
+              share/doc/i2pd/LICENSE.i2pd-tools
+            )
+          )
+        {
+            add_error($OPENBSD_INSTALLER,
+                "missing required installation path $required")
+              unless index($installer, $required) >= 0;
+        }
+    }
+    for my $sample_file (
+        qw(
+          contrib/openbsd/i2pd.conf contrib/tunnels.conf
+          contrib/tunnels.d/README contrib/openbsd/i2pd.login
+          contrib/openbsd/port/pkg/var-i2pd.README
+          LICENSE NOTICE tools/LICENSE
+        )
+      )
+    {
+        entry_exists($sample_file, 'file');
+    }
+    my $descr = read_required('contrib/openbsd/port/pkg/DESCR');
+    if (defined $descr) {
+        add_error('contrib/openbsd/port/pkg/DESCR',
+            'pkg/DESCR must describe the C++ implementation')
+          unless $descr =~ /C\+\+\s+implementation/x;
+        add_error('contrib/openbsd/port/pkg/DESCR',
+            'pkg/DESCR must not claim native tools the port omits')
+          if $descr =~ /\bnative tools\b/x;
+    }
+    return;
+}
+
+sub validate_apparmor_profiles {
+    my @profiles;
+    list_files_recursive('contrib/apparmor', undef, \@profiles);
+    @profiles = sort @profiles;
+    if (!@profiles) {
+        add_error('contrib/apparmor', 'missing AppArmor profile files');
+    }
+    for my $required (
+        'contrib/apparmor/usr.bin.i2pd',
+        'contrib/apparmor/usr.bin.i2pd-tui',
+        'contrib/apparmor/docker-i2pd'
+      )
+    {
+        add_error($required, 'missing required AppArmor profile')
+          unless path_exists($required);
+    }
+    for my $relative (@profiles) {
+        next if basename($relative) =~ /\.(?:md|txt)\z/ix;
+        my $text = read_required($relative);
+        next unless defined $text;
+        my @lines = split /\n/, $text, -1;
+        my $basename = basename($relative);
+        my $has_tunables = 0;
+        my $has_local_include = 0;
+        my $profile_declarations = 0;
+        my $brace_depth = 0;
+        my %profile_names;
+        for my $line_index (0 .. $#lines) {
+            my $line = $lines[$line_index];
+            my $line_no = $line_index + 1;
+            if ($line =~ /\A\s*\#include\s+<tunables\/global>/x) {
+                ++$has_tunables;
+                next;
+            }
+            if ($line =~ /\A\s*\#include\s+if\s+exists\s+<local\/([^>]+)>\s*\z/x) {
+                $has_local_include = 1 if $1 eq $basename;
+                next;
+            }
+            if ($line =~ /\A\s*\#include\s+<local\/([^>]+)>\s*\z/x) {
+                add_error($relative,
+                    "line $line_no: local include must use 'if exists'");
+                next;
+            }
+            next if $line =~ /\A\s*\#/x || $line !~ /\S/x;
+            if ($line =~ /\bcomplain\b/ix) {
+                add_error($relative,
+                    "line $line_no: complain mode is forbidden");
+            }
+            if ($line =~ /\bunconfined\b/ix) {
+                add_error($relative,
+                    "line $line_no: unconfined profile/rule is forbidden");
+            }
+            if ($line =~ /\A\s*(?:profile\s+)?([A-Za-z0-9_.-]+)
+                    (?:\s+\S+)?\s+flags=\(([^)]*)\)\s*\{\s*\z/x)
+            {
+                my ($name, $flags) = ($1, $2);
+                ++$profile_declarations;
+                $profile_names{$name} = 1;
+                add_error($relative,
+                    "profile $name must include attach_disconnected")
+                  unless $flags =~ /\battach_disconnected\b/x;
+                ++$brace_depth;
+                next;
+            }
+            if ($line =~ /\A\s*profile\s+([A-Za-z0-9_.-]+)/x) {
+                my $name = $1;
+                ++$profile_declarations;
+                $profile_names{$name} = 1;
+                add_error($relative,
+                    "profile $name must declare flags=(...attach_disconnected...)")
+                  unless $line =~ /flags=\([^)]*\battach_disconnected\b/x;
+                next;
+            }
+            my $scope = $line;
+            $scope =~ s/\A\s*(?:owner\s+|deny\s+|allow\s+)?//x;
+            if ($scope =~ m{\A(?:/\*+\z|/\*+\s|/\s|/\s*[rwklmxa,])}x
+                || $scope =~ /\A\*+\s/x)
+            {
+                add_error($relative,
+                    "line $line_no: global filesystem rule is forbidden");
+            }
+            if ($line =~ /\A\s*capability\s*,\s*\z/x
+                || $line =~ /\A\s*(?:allow\s+)?all\s*,/x)
+            {
+                add_error($relative,
+                    "line $line_no: global capability rule is forbidden");
+            }
+            $brace_depth++ if $line =~ /\{\s*\z/x;
+            $brace_depth-- if $line =~ /\A\s*\}/x;
+        }
+        add_error($relative, 'missing #include <tunables/global>')
+          unless $has_tunables;
+        add_error($relative, "missing #include if exists <local/$basename>")
+          unless $has_local_include;
+        add_error($relative,
+            'missing profile declaration with flags=(attach_disconnected)')
+          unless $profile_declarations;
+        if ($relative eq 'contrib/apparmor/usr.bin.i2pd') {
+            for my $required_regex (
+                [ qr/^\s*\/var\/lib\/i2pd\/\*\*\s+rwk\s*,\s*$/mx,
+                  '/var/lib/i2pd/** rwk' ],
+                [ qr/^\s*\/var\/log\/i2pd\/\*\*\s+rw\s*,\s*$/mx,
+                  '/var/log/i2pd/** rw' ],
+                [ qr/^\s*\/\{var\/,\}run\/i2pd\/\*\.sock\s+rw\s*,\s*$/mx,
+                  '/{var/,}run/i2pd/*.sock rw' ],
+                [ qr/^\s*\/\{usr\/,\}bin\/i2pd\s+mixr\s*,\s*$/mx,
+                  '/{usr/,}bin/i2pd mixr' ],
+                [ qr/^\s*\/etc\/i2pd\/\*\*\s+r\s*,\s*$/mx,
+                  '/etc/i2pd/** r' ],
+                [ qr/^\s*\@\{system_share_dirs\}\/i2pd\/\*\*\s+r\s*,\s*$/mx,
+                  '@{system_share_dirs}/i2pd/** r' ],
+              )
+            {
+                add_error($relative,
+                    "router profile missing required rule $required_regex->[1]")
+                  unless $text =~ $required_regex->[0];
+            }
+            add_error($relative,
+                'router profile must not use mr instead of mixr for i2pd')
+              if $text =~ /^\s*\/\{usr\/,\}bin\/i2pd\s+mr\s*,\s*$/mx;
+        }
+    }
+    return;
+}
+
+sub shell_strip_comment_local {
+    my ($line) = @_;
+    return strip_hash_comment($line);
+}
+
+sub shell_brace_delta {
+    my ($line) = @_;
+    my $clean  = strip_hash_comment($line);
+    my $quote  = '';
+    my $delta  = 0;
+    my $length = length $clean;
+    for (my $index = 0; $index < $length; ++$index) {
+        my $char = substr($clean, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\') {
+                ++$index;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+            }
+            next;
+        }
+        if ($char eq '\\') {
+            ++$index;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            next;
+        }
+        ++$delta if $char eq '{';
+        --$delta if $char eq '}';
+    }
+    return $delta;
+}
+
+sub token_quote_character {
+    my ($raw) = @_;
+    return ''
+      unless defined $raw && $raw =~ /\A(['"])(.*)\1\z/sx;
+    my ($quote, $body) = ($1, $2);
+    return ''
+      if $body =~ /(?<!\\)\Q$quote\E/x;
+    return $quote;
+}
+
+sub parse_shell_word_at {
+    my ($string, $position) = @_;
+    my $length = length $string;
+    my $start  = $position;
+    while ($start < $length
+        && substr($string, $start, 1) =~ /[ \t\r\n]/x)
+    {
+        ++$start;
+    }
+    my $index = $start;
+    my $value = '';
+    my $quote = '';
+    my $started = 0;
+    while ($index < $length) {
+        my $char = substr($string, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\' && $index + 1 < $length) {
+                my $next = substr($string, $index + 1, 1);
+                $value .= $next if $next ne "\n";
+                $index += 2;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+                ++$index;
+                next;
+            }
+            $value .= $char;
+            ++$index;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            $started = 1;
+            ++$index;
+            next;
+        }
+        if ($char eq '\\' && $index + 1 < $length) {
+            my $next = substr($string, $index + 1, 1);
+            $value .= $next if $next ne "\n";
+            $index += 2;
+            $started = 1;
+            next;
+        }
+        if ($char =~ /[ \t\r\n]/x) {
+            last;
+        }
+        if ($char eq '#' && !$started) {
+            last;
+        }
+        $value .= $char;
+        $started = 1;
+        ++$index;
+    }
+    my $raw = substr($string, $start, $index - $start);
+    return {
+        value   => $value,
+        raw     => $raw,
+        raw_start => $start,
+        raw_end => $index,
+        quote   => token_quote_character($raw),
+        started => $started,
+    };
+}
+
+sub parse_shell_array_inner {
+    my ($inner, $base_offset) = @_;
+    my @elements;
+    my $length = length $inner;
+    my $index  = 0;
+    while ($index < $length) {
+        while ($index < $length
+            && substr($inner, $index, 1) =~ /[ \t\r\n]/x)
+        {
+            ++$index;
+        }
+        last if $index >= $length;
+        if (substr($inner, $index, 1) eq '#') {
+            my $newline = index($inner, "\n", $index);
+            $index = $newline < 0 ? $length : $newline + 1;
+            next;
+        }
+        my $start = $index;
+        my $value = '';
+        my $quote = '';
+        my $started = 0;
+        while ($index < $length) {
+            my $char = substr($inner, $index, 1);
+            if (length $quote) {
+                if ($quote eq '"' && $char eq '\\'
+                    && $index + 1 < $length)
+                {
+                    my $next = substr($inner, $index + 1, 1);
+                    $value .= $next if $next ne "\n";
+                    $index += 2;
+                    next;
+                }
+                if ($char eq $quote) {
+                    $quote = '';
+                    ++$index;
+                    next;
+                }
+                $value .= $char;
+                ++$index;
+                next;
+            }
+            if ($char eq "'" || $char eq '"') {
+                $quote = $char;
+                $started = 1;
+                ++$index;
+                next;
+            }
+            if ($char eq '\\' && $index + 1 < $length) {
+                my $next = substr($inner, $index + 1, 1);
+                $value .= $next if $next ne "\n";
+                $index += 2;
+                $started = 1;
+                next;
+            }
+            if ($char =~ /[ \t\r\n]/x) {
+                last;
+            }
+            if ($char eq '#' && !$started) {
+                last;
+            }
+            $value .= $char;
+            $started = 1;
+            ++$index;
+        }
+        my $raw = substr($inner, $start, $index - $start);
+        push @elements,
+          {
+              value     => $value,
+              raw       => $raw,
+              raw_start => $base_offset + $start,
+              raw_end   => $base_offset + $index,
+              quote     => token_quote_character($raw),
+          };
+    }
+    return \@elements;
+}
+
+sub find_array_close {
+    my ($text, $open_index) = @_;
+    my $length = length $text;
+    my $depth  = 0;
+    my $quote  = '';
+    my $index  = $open_index;
+    while ($index < $length) {
+        my $char = substr($text, $index, 1);
+        if (length $quote) {
+            if ($quote eq '"' && $char eq '\\' && $index + 1 < $length) {
+                $index += 2;
+                next;
+            }
+            if ($char eq $quote) {
+                $quote = '';
+            }
+            ++$index;
+            next;
+        }
+        if ($char eq '\\' && $index + 1 < $length) {
+            $index += 2;
+            next;
+        }
+        if ($char eq "'" || $char eq '"') {
+            $quote = $char;
+            ++$index;
+            next;
+        }
+        if ($char eq '#' && ($index == $open_index
+                || substr($text, $index - 1, 1) =~ /\s/x))
+        {
+            my $newline = index($text, "\n", $index);
+            $index = $newline < 0 ? $length : $newline + 1;
+            next;
+        }
+        if ($char eq '(') {
+            ++$depth;
+        }
+        elsif ($char eq ')') {
+            --$depth;
+            return $index if $depth == 0;
+        }
+        ++$index;
+    }
+    return undef;
+}
+
+sub scan_pkgbuild {
+    my ($relative, $text) = @_;
+    my @line_starts;
+    my @line_texts;
+    my $length = length $text;
+    my $position = 0;
+    while ($position < $length) {
+        my $newline = index($text, "\n", $position);
+        my $end = $newline < 0 ? $length : $newline;
+        push @line_texts, substr($text, $position, $end - $position);
+        push @line_starts, $position;
+        $position = $newline < 0 ? $length : $newline + 1;
+    }
+    if (!@line_texts) {
+        push @line_texts, '';
+        push @line_starts, 0;
+    }
+    my @assignments;
+    my %functions;
+    my $line_count = scalar @line_texts;
+    my $line_index = 0;
+    while ($line_index < $line_count) {
+        my $line = $line_texts[$line_index];
+        my $line_start = $line_starts[$line_index];
+        my $clean = strip_hash_comment($line);
+        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+                \s*\(\s*\)\s*\{/x)
+        {
+            my $name = $1;
+            my $depth = shell_brace_delta($line);
+            my $body = $line;
+            my $next_line = $line_index + 1;
+            while ($depth > 0 && $next_line < $line_count) {
+                $depth += shell_brace_delta($line_texts[$next_line]);
+                $body .= "\n" . $line_texts[$next_line];
+                ++$next_line;
+            }
+            $functions{$name} = $body;
+            $line_index = $next_line;
+            next;
+        }
+        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+                \s*\(\s*\)\s*\z/x)
+        {
+            my $name = $1;
+            my $next_line = $line_index + 1;
+            while ($next_line < $line_count
+                && $line_texts[$next_line] =~ /\A\s*\z/x)
+            {
+                ++$next_line;
+            }
+            if ($next_line < $line_count
+                && strip_hash_comment($line_texts[$next_line])
+                =~ /\A\s*\{/x)
+            {
+                my $depth = shell_brace_delta($line_texts[$next_line]);
+                my $body = $line . "\n" . $line_texts[$next_line];
+                my $cursor = $next_line + 1;
+                while ($depth > 0 && $cursor < $line_count) {
+                    $depth += shell_brace_delta($line_texts[$cursor]);
+                    $body .= "\n" . $line_texts[$cursor];
+                    ++$cursor;
+                }
+                $functions{$name} = $body;
+                $line_index = $cursor;
+                next;
+            }
+        }
+        if ($clean =~ /\A\s*([A-Za-z_][A-Za-z0-9_]*)=(.*)\z/sx) {
+            my $name = $1;
+            my $equals = index($line, '=');
+            my $after_equals = $line_start + $equals + 1;
+            my $tail = substr($text, $after_equals);
+            if ($tail =~ /\A[ \t]*(?:\r?\n[ \t]*)?\(/x) {
+                my $open = index($text, '(', $after_equals);
+                my $close = find_array_close($text, $open);
+                if (!defined $close) {
+                    add_error($relative,
+                        'line ' . ($line_index + 1)
+                          . ": unterminated array assignment to $name");
+                    $line_index = $line_count;
+                    next;
+                }
+                my $inner_start = $open + 1;
+                my $inner = substr($text, $inner_start, $close - $inner_start);
+                my $elements =
+                  parse_shell_array_inner($inner, $inner_start);
+                push @assignments,
+                  {
+                      name     => $name,
+                      kind     => 'array',
+                      line     => $line_index + 1,
+                      elements => $elements,
+                  };
+                my $consumed =
+                  substr($text, $line_start, $close + 1 - $line_start);
+                my $newlines = () = $consumed =~ /\n/g;
+                $line_index = $line_index + $newlines + 1;
+                next;
+            }
+            my $word = parse_shell_word_at($text, $after_equals);
+            my $consumed =
+              substr($text, $line_start, $word->{raw_end} - $line_start);
+            my $newlines = () = $consumed =~ /\n/g;
+            push @assignments,
+              {
+                  name  => $name,
+                  kind  => 'scalar',
+                  line  => $line_index + 1,
+                  value => $word->{value},
+                  raw   => $word->{raw},
+                  quote => $word->{quote},
+              };
+            $line_index = $line_index + $newlines + 1;
+            next;
+        }
+        ++$line_index;
+    }
+    return {
+        assignments => \@assignments,
+        functions   => \%functions,
+    };
+}
+
+sub pkgbuild_scalar {
+    my ($relative, $scan, $name, $required) = @_;
+    my @matches = grep { $_->{name} eq $name } @{ $scan->{assignments} };
+    if (@matches > 1) {
+        add_error($relative, "duplicate $name assignment");
+        return undef;
+    }
+    if (@matches == 0) {
+        add_error($relative, "missing $name assignment") if $required;
+        return undef;
+    }
+    add_error($relative, "$name must be a scalar assignment")
+      unless $matches[0]->{kind} eq 'scalar';
+    return $matches[0]->{value};
+}
+
+sub pkgbuild_array {
+    my ($relative, $scan, $name, $required) = @_;
+    my @matches = grep { $_->{name} eq $name } @{ $scan->{assignments} };
+    if (@matches > 1) {
+        add_error($relative, "duplicate $name assignment");
+        return undef;
+    }
+    if (@matches == 0) {
+        add_error($relative, "missing $name assignment") if $required;
+        return undef;
+    }
+    my $entry = $matches[0];
+    if ($entry->{kind} eq 'array') {
+        return [ map { $_->{value} } @{ $entry->{elements} } ];
+    }
+    add_error($relative, "$name must be an array assignment");
+    return undef;
+}
+
+sub expand_shell_value {
+    my ($value, $variables) = @_;
+    return '' unless defined $value;
+    for (1 .. 8) {
+        my $changed = 0;
+        $value =~ s{
+            \$\{([A-Za-z_][A-Za-z0-9_]*)\}
+        }{
+            exists $variables->{$1}
+              ? do { $changed = 1; $variables->{$1} }
+              : "\${$1}"
+        }gex;
+        $value =~ s{
+            \$([A-Za-z_][A-Za-z0-9_]*)
+        }{
+            exists $variables->{$1}
+              ? do { $changed = 1; $variables->{$1} }
+              : "\$$1"
+        }gex;
+        last unless $changed;
+    }
+    return $value;
+}
+
+sub split_source_specification {
+    my ($entry) = @_;
+    my ($name, $url);
+    if ($entry =~ /\A([^:]+)::(.+)\z/sx) {
+        ($name, $url) = ($1, $2);
+    }
+    else {
+        $name = $entry;
+        $name =~ s{[?#].*\z}{}x;
+        $name =~ s{\A.*/}{}x;
+        $url = $entry;
+    }
+    return ($name, $url);
+}
+
+sub is_vcs_source {
+    my ($url) = @_;
+    return defined $url && $url =~ /\A(?:git|hg|svn|bzr)\+/x ? 1 : 0;
+}
+
+sub is_release_source {
+    my ($name, $url) = @_;
+    return 0 unless defined $url;
+    return 1
+      if $url =~ m{
+          \Ahttps://github[.]com/daviduhden/openi2pd/releases/download/
+          v[0-9]+\.[0-9]+\.[0-9]+/openi2pd-[0-9]+\.[0-9]+\.[0-9]+-source[.]tar[.]gz\z
+      }x;
+    return 1
+      if defined $name && $name =~ /\Aopeni2pd-[0-9]+\.[0-9]+\.[0-9]+-source[.]tar[.]gz\z/x;
+    return 0;
+}
+
+sub validate_pkgbuild_file {
+    my ($relative, $text, $version, $digest, $root_name) = @_;
+    check_no_python_or_inline($relative, $text, 'recipe');
+    my $scan = scan_pkgbuild($relative, $text);
+    my $pkgver = pkgbuild_scalar($relative, $scan, 'pkgver', 1);
+    if (defined $pkgver && $pkgver !~ $VERSION_PATTERN) {
+        add_error($relative, "pkgver '$pkgver' is not X.Y.Z");
+    }
+    elsif (defined $pkgver && $pkgver ne $version) {
+        add_error($relative,
+            "pkgver is $pkgver, expected $version");
+    }
+    my $pkgrel = pkgbuild_scalar($relative, $scan, 'pkgrel', 1);
+    if (defined $pkgrel && $pkgrel !~ $PKGREL_PATTERN) {
+        add_error($relative,
+            "pkgrel '$pkgrel' must be a positive integer or integer.integer");
+    }
+    my @pkgname_matches =
+      grep { $_->{name} eq 'pkgname' } @{ $scan->{assignments} };
+    my @package_names;
+    if (@pkgname_matches > 1) {
+        add_error($relative, 'duplicate pkgname assignment');
+    }
+    elsif (@pkgname_matches == 0) {
+        add_error($relative, 'missing pkgname assignment');
+    }
+    else {
+        my $entry = $pkgname_matches[0];
+        if ($entry->{kind} eq 'array') {
+            @package_names = map { $_->{value} } @{ $entry->{elements} };
+        }
+        else {
+            @package_names = ($entry->{value});
+        }
+        add_error($relative, 'pkgname is empty') unless @package_names;
+        add_error($relative, 'pkgname contains an empty value')
+          if grep { !length } @package_names;
+    }
+    my $pkgbase =
+      pkgbuild_scalar($relative, $scan, 'pkgbase', 0);
+    $pkgbase = $package_names[0] if !defined $pkgbase && @package_names;
+    my $identity = lc join(' ', $relative, @package_names, ($pkgbase // ''));
+    my $init_like =
+      $identity =~ m{
+          (?<![A-Za-z])(?:init|openrc|runit|s6|dinit|service)(?![A-Za-z])
+      }x ? 1 : 0;
+    my $git_like =
+      $identity =~ /(?:^|[\/\s.-])git(?:$|[\/\s.-])/x ? 1 : 0;
+
+    my $source_values = pkgbuild_array($relative, $scan, 'source', 1) // [];
+    my $checksum_values =
+      pkgbuild_array($relative, $scan, 'sha256sums', 1) // [];
+    add_error($relative,
+        'source and sha256sums must have the same number of entries')
+      if @{$source_values} != @{$checksum_values};
+    my %variables = (
+        pkgver  => $pkgver // $version,
+        pkgrel  => $pkgrel // '',
+        pkgbase => $pkgbase // '',
+        pkgname => $package_names[0] // '',
+    );
+    my @expanded =
+      map { expand_shell_value($_, \%variables) } @{$source_values};
+    my @records;
+    my $release_index;
+    my @vcs_indices;
+    my $expected_url =
+        'https://github.com/daviduhden/openi2pd/releases/download/'
+      . "v$version/openi2pd-$version-source.tar.gz";
+    my $expected_name = "openi2pd-$version-source.tar.gz";
+    for my $index (0 .. $#expanded) {
+        my $entry = $expanded[$index];
+        my ($name, $url) = split_source_specification($entry);
+        my $record = {
+            index        => $index,
+            name         => $name,
+            url          => $url,
+            expanded     => $entry,
+            checksum     => $checksum_values->[$index],
+            vcs          => is_vcs_source($url),
+            release_like => is_release_source($name, $url),
+        };
+        push @records, $record;
+        push @vcs_indices, $index if $record->{vcs};
+        if ($record->{release_like}) {
+            if (defined $release_index) {
+                add_error($relative,
+                    'source declares more than one release archive');
+            }
+            else {
+                $release_index = $index;
+            }
+        }
+    }
+    $git_like = 1 if @vcs_indices && !defined $release_index;
+    if ($git_like) {
+        add_error($relative, 'git recipe is missing a git+ VCS source')
+          unless @vcs_indices;
+        for my $record (@records) {
+            if ($record->{vcs}) {
+                add_error($relative,
+                    'VCS source must use the declared openi2pd git+ URL')
+                  unless $record->{expanded}
+                  =~ m{\A(?:[^: \t]+::)?git\+https://github[.]com/daviduhden/openi2pd(?:[.]git)?(?:\#[A-Za-z0-9._=/-]+)?\z}x;
+                add_error($relative,
+                    'VCS source checksum must be SKIP')
+                  unless defined $record->{checksum}
+                  && uc($record->{checksum}) eq 'SKIP';
+            }
+            elsif ($record->{release_like}) {
+                add_error($relative,
+                    'git recipe must not use a release source archive');
+            }
+            elsif (defined $record->{checksum}
+                && $record->{checksum} !~ /\ASKIP\z/x
+                && $record->{checksum} !~ $SHA256_PATTERN)
+            {
+                add_error($relative,
+                    "invalid sha256sums entry $record->{checksum}");
+            }
+        }
+    }
+    elsif ($init_like && !defined $release_index) {
+        for my $record (@records) {
+            next if $record->{vcs};
+            my $checksum = $record->{checksum};
+            add_error($relative,
+                'invalid sha256sums entry for ' . $record->{name})
+              if !defined $checksum
+              || ($checksum !~ /\ASKIP\z/x
+                  && $checksum !~ $SHA256_PATTERN);
+        }
+    }
+    else {
+        if (!defined $release_index) {
+            add_error($relative,
+                "missing release source $expected_name");
+        }
+        else {
+            my $record = $records[$release_index];
+            add_error($relative,
+                "source URL is $record->{url}, expected $expected_url")
+              unless $record->{url} eq $expected_url;
+            add_error($relative,
+                "source name is $record->{name}, expected $expected_name")
+              unless $record->{name} eq $expected_name;
+            my $checksum = $record->{checksum};
+            add_error($relative,
+                'stable release sha256sums must not be SKIP')
+              if !defined $checksum || $checksum =~ /\ASKIP\z/ix;
+            add_error($relative,
+                "stable release sha256 is "
+                  . (defined $checksum ? $checksum : '(missing)')
+                  . ", expected $digest")
+              if defined $checksum
+              && $checksum !~ /\ASKIP\z/ix
+              && (!defined $digest || lc($checksum) ne $digest);
+        }
+        for my $record (@records) {
+            next if defined $release_index
+              && $record->{index} == $release_index;
+            add_error($relative,
+                'stable recipe must not use a VCS source')
+              if $record->{vcs};
+            add_error($relative,
+                'stable recipe has unexpected remote source '
+                  . $record->{url})
+              if defined $record->{url}
+              && $record->{url} =~ m{\A(?:https?|ftp)://}x;
+            add_error($relative,
+                'invalid sha256sums entry ' . $record->{checksum})
+              if defined $record->{checksum}
+              && $record->{checksum} !~ /\ASKIP\z/x
+              && $record->{checksum} !~ $SHA256_PATTERN;
+        }
+    }
+
+    my @license_values =
+      pkgbuild_array($relative, $scan, 'license', 1);
+    if (defined $license_values) {
+        add_error($relative,
+            'license must include BSD-3-Clause')
+          unless grep { $_ eq 'BSD-3-Clause' } @{$license_values};
+    }
+    my @package_functions =
+      grep { /\Apackage(?:_|$)/x } keys %{ $scan->{functions} };
+    add_error($relative, 'missing package() function')
+      unless @package_functions;
+    my $package_body = join "\n",
+      map { $scan->{functions}{$_} } @package_functions;
+    if (!$init_like) {
+        for my $license_file (qw(LICENSE NOTICE tools/LICENSE docs/LICENSE)) {
+            add_error($relative,
+                "package() must install $license_file")
+              unless $package_body =~ /\Q$license_file\E/x
+              || $text =~ /\Q$license_file\E/x;
+        }
+        add_error($relative,
+            'package() must install licenses under /usr/share/licenses')
+          unless $package_body
+          =~ /\/usr\/share\/licenses(?:\/\$\{?pkgname\}?)?/x;
+    }
+    else {
+        add_error($relative,
+            'init recipe package() must not install a systemd service or router binary')
+          if $relative =~ /-openrc|-runit|-s6|-dinit|x
+            && $package_body =~ /contrib\/i2pd[.]service/x;
+    }
+
+    my $relative_directory = dirname($relative);
+    my $pkgbuild_basename = basename($relative);
+    my $srcinfo_relative;
+    if ($pkgbuild_basename eq 'PKGBUILD') {
+        $srcinfo_relative = "$relative_directory/.SRCINFO";
+    }
+    else {
+        my $suffix = $pkgbuild_basename;
+        $suffix =~ s/\APKGBUILD[.-]//x;
+        my @candidates = (
+            "$relative_directory/.SRCINFO",
+            "$relative_directory/.SRCINFO.$suffix",
+            "$relative_directory/.SRCINFO-$suffix",
+        );
+        for my $candidate (@candidates) {
+            next unless path_exists($candidate);
+            $srcinfo_relative = $candidate;
+            last;
+        }
+        $srcinfo_relative = $candidates[1] unless defined $srcinfo_relative;
+    }
+    my $srcinfo_text = read_required($srcinfo_relative);
+    validate_srcinfo(
+        $srcinfo_relative, $srcinfo_text, $version,
+        $digest, $pkgrel, $pkgbase, \@package_names,
+        \@expanded, $checksum_values, \@records
+    ) if defined $srcinfo_text;
+
+    return {
+        relative      => $relative,
+        root_name     => $root_name,
+        init_like     => $init_like,
+        git_like      => $git_like,
+        package_names => \@package_names,
+        pkgbase       => $pkgbase,
+    };
+}
+
+sub validate_srcinfo {
+    my (
+        $relative, $text, $version, $digest, $pkgrel, $pkgbase,
+        $package_names, $expected_sources, $expected_checksums,
+        $source_records
+    ) = @_;
+    my @records;
+    my $line_no = 0;
+    for my $raw_line (split /\n/, $text, -1) {
+        ++$line_no;
+        my $line = $raw_line;
+        $line =~ s/\r\z//x;
+        if ($line =~ /\A\s*\#/x) {
+            next;
+        }
+        if ($line =~ /\A\s*\z/x) {
+            push @records, { line_no => $line_no, blank => 1 };
+            next;
+        }
+        if ($line =~ /\A\s*([A-Za-z0-9_]+)\s*=\s*(.*?)\s*\z/x) {
+            push @records,
+              { line_no => $line_no, key => $1, value => $2 };
+            next;
+        }
+        add_error($relative,
+            "line $line_no: malformed .SRCINFO line");
+    }
+    my @sections = ({ name => 'base', fields => {}, sources => [], sums => [] });
+    my $current = $sections[0];
+    my @seen_pkgname;
+    my @all_pkgver;
+    my @all_pkgrel;
+    for my $record (@records) {
+        next if $record->{blank};
+        my ($key, $value) = ($record->{key}, $record->{value});
+        if ($key eq 'pkgname') {
+            push @seen_pkgname, $value;
+            push @sections,
+              { name => "pkgname:$value", fields => {}, sources => [], sums => [] };
+            $current = $sections[-1];
+            next;
+        }
+        if ($key eq 'pkgbase' && $current == $sections[0]) {
+            if (exists $current->{fields}{$key}) {
+                add_error($relative,
+                    "line $record->{line_no}: duplicate pkgbase field");
+            }
+            $current->{fields}{$key} = $value;
+            next;
+        }
+        if ($key eq 'pkgver') {
+            push @all_pkgver, $value;
+            if ($value !~ $VERSION_PATTERN) {
+                add_error($relative,
+                    "line $record->{line_no}: invalid pkgver '$value'");
+            }
+            elsif ($value ne $version) {
+                add_error($relative,
+                    "line $record->{line_no}: pkgver is $value, expected $version");
+            }
+            next;
+        }
+        if ($key eq 'pkgrel') {
+            push @all_pkgrel, $value;
+            if ($value !~ $PKGREL_PATTERN) {
+                add_error($relative,
+                    "line $record->{line_no}: invalid pkgrel '$value'");
+            }
+            elsif (defined $pkgrel && $value ne $pkgrel) {
+                add_error($relative,
+                    "line $record->{line_no}: pkgrel is $value, expected $pkgrel");
+            }
+            next;
+        }
+        if ($key eq 'source') {
+            push @{ $current->{sources} }, $record;
+            next;
+        }
+        if ($key eq 'sha256sums') {
+            push @{ $current->{sums} }, $record;
+            next;
+        }
+    }
+    add_error($relative, 'missing pkgver field') unless @all_pkgver;
+    add_error($relative, 'missing pkgrel field') unless @all_pkgrel;
+    my $base = $sections[0];
+    if (!exists $base->{fields}{pkgbase}) {
+        add_error($relative, 'missing pkgbase field');
+    }
+    else {
+        add_error($relative,
+            "pkgbase is $base->{fields}{pkgbase}, expected "
+              . ($pkgbase // ''))
+          if defined $pkgbase && $base->{fields}{pkgbase} ne $pkgbase
+          && !grep { $_ eq $base->{fields}{pkgbase} } @{$package_names};
+    }
+    if (!@seen_pkgname) {
+        add_error($relative, 'missing pkgname field');
+    }
+    elsif (join("\0", sort @seen_pkgname)
+        ne join("\0", sort @{$package_names}))
+    {
+        add_error($relative,
+            'pkgname list is ' . join(', ', @seen_pkgname)
+              . ', expected ' . join(', ', @{$package_names}));
+    }
+    for my $section (@sections) {
+        my $name = $section->{name};
+        my @sources = @{ $section->{sources} };
+        my @sums = @{ $section->{sums} };
+        next if $name ne 'base' && !@sources && !@sums;
+        if (@sources != @sums) {
+            add_error($relative,
+                "source and sha256sums line counts differ in $name");
+            next;
+        }
+        if ($name eq 'base') {
+            if (@sources != @{$expected_sources}) {
+                add_error($relative,
+                    'source list has ' . scalar(@sources)
+                      . ' entries, expected ' . scalar(@{$expected_sources}));
+            }
+            else {
+                for my $index (0 .. $#sources) {
+                    add_error($relative,
+                        "line $sources[$index]->{line_no}: source is "
+                          . "$sources[$index]->{value}, expected "
+                          . $expected_sources->[$index])
+                      unless $sources[$index]->{value}
+                      eq $expected_sources->[$index];
+                }
+            }
+            if (@sums != @{$expected_checksums}) {
+                add_error($relative,
+                    'sha256sums list has ' . scalar(@sums)
+                      . ' entries, expected '
+                      . scalar(@{$expected_checksums}));
+            }
+            else {
+                for my $index (0 .. $#sums) {
+                    my $record = $source_records->[$index] // {};
+                    my $actual = $sums[$index]->{value};
+                    my $expected = $expected_checksums->[$index];
+                    if ($record->{vcs}) {
+                        add_error($relative,
+                            "line $sums[$index]->{line_no}: VCS sha256sums is $actual, expected SKIP")
+                          unless uc($actual) eq 'SKIP';
+                    }
+                    elsif ($record->{release_like}) {
+                        add_error($relative,
+                            "line $sums[$index]->{line_no}: sha256sums is $actual, expected "
+                              . ($digest // $expected))
+                          unless defined $digest
+                          && lc($actual) eq $digest;
+                    }
+                }
+            }
+        }
+        else {
+            if (@sources) {
+                for my $index (0 .. $#sources) {
+                    my $record = $source_records->[$index];
+                    next unless defined $record;
+                    add_error($relative,
+                        "line $sources[$index]->{line_no}: source is "
+                          . "$sources[$index]->{value}, expected "
+                          . $expected_sources->[$index])
+                      unless $sources[$index]->{value}
+                      eq $expected_sources->[$index];
+                }
+            }
+        }
+    }
+    return;
+}
+
+sub validate_arch_artix {
+    my ($version, $digest) = @_;
+    my @pkgbuilds;
+    for my $root_name (qw(arch artix)) {
+        my @found;
+        list_files_recursive("contrib/$root_name",
+            qr/\APKGBUILD(?:[.-][A-Za-z0-9._-]+)?\z/x, \@found);
+        push @pkgbuilds,
+          map {
+              { relative => $_, root_name => $root_name }
+          } @found;
+        if (!@found) {
+            add_error("contrib/$root_name",
+                'missing PKGBUILD and .SRCINFO packaging inventory');
+        }
+    }
+    if (!defined $digest) {
+        for my $entry (@pkgbuilds) {
+            add_error($entry->{relative},
+                'cannot determine expected source checksum from contrib/rpm/source.sha256');
+        }
+        return;
+    }
+    my @inventory;
+    for my $entry (sort { $a->{relative} cmp $b->{relative} } @pkgbuilds) {
+        my $relative = $entry->{relative};
+        my $text = read_required($relative);
+        next unless defined $text;
+        push @inventory,
+          validate_pkgbuild_file(
+              $relative, $text, $version, $digest, $entry->{root_name}
+          );
+    }
+    my $has_arch_stable =
+      grep {
+          $_->{root_name} eq 'arch'
+            && !$_->{git_like} && !$_->{init_like}
+      } @inventory;
+    my $has_artix_base =
+      grep {
+          $_->{root_name} eq 'artix'
+            && !$_->{init_like} && !$_->{git_like}
+      } @inventory;
+    my $has_artix_init =
+      grep {
+          $_->{root_name} eq 'artix' && $_->{init_like}
+      } @inventory;
+    add_error('contrib/arch',
+        'missing stable (non-VCS) Arch PKGBUILD')
+      unless $has_arch_stable;
+    add_error('contrib/artix',
+        'missing Artix base PKGBUILD')
+      unless $has_artix_base;
+    add_error('contrib/artix',
+        'missing Artix init/service PKGBUILD')
+      unless $has_artix_init;
+    my @srcinfo_files;
+    list_files_recursive('contrib/arch', qr/\A\.SRCINFO(?:[.-].+)?\z/x,
+        \@srcinfo_files);
+    list_files_recursive('contrib/artix', qr/\A\.SRCINFO(?:[.-].+)?\z/x,
+        \@srcinfo_files);
+    for my $srcinfo (sort @srcinfo_files) {
+        my $directory = dirname($srcinfo);
+        my @paired;
+        list_files_recursive($directory,
+            qr/\APKGBUILD(?:[.-][A-Za-z0-9._-]+)?\z/x, \@paired);
+        my $base = basename($srcinfo);
+        my $matched = 0;
+        my $suffix = '';
+        if ($base =~ /\A\.SRCINFO(?:[.-](.+))?\z/x) {
+            $suffix = defined $1 ? $1 : '';
+        }
+        for my $pkgbuild (@paired) {
+            my $name = basename($pkgbuild);
+            $matched = 1 if $name eq 'PKGBUILD' && length($suffix) == 0;
+            $matched = 1 if $name =~ /\APKGBUILD[.-]\Q$suffix\E\z/x
+              && length($suffix);
+        }
+        add_error($srcinfo, 'orphan .SRCINFO without a paired PKGBUILD')
+          unless $matched;
+    }
+    return;
+}
+
+sub parse_markdown_links {
+    my ($text) = @_;
+    my @links;
+    while ($text =~ /\[[^\]]*\]\(([^)]+)\)/gx) {
+        my $target = $1;
+        $target =~ s/\A<|\>\z//gx;
+        $target =~ s/\s+"[^"]*"\z//x;
+        push @links, $target;
+    }
+    return @links;
+}
+
+sub normalize_relative_path {
+    my ($base_relative, $target) = @_;
+    my @segments = grep { length && $_ ne '.' } split m{/}x, $base_relative;
+    for my $segment (split m{/}x, $target) {
+        next if $segment eq '' || $segment eq '.';
+        if ($segment eq '..') {
+            pop @segments if @segments;
+        }
+        else {
+            push @segments, $segment;
+        }
+    }
+    return join '/', @segments;
+}
+
+sub validate_docs {
+    my @packaging_docs;
+    list_files_recursive('docs/packaging', qr/\.md\z/x, \@packaging_docs);
+    if (!@packaging_docs) {
+        add_error('docs/packaging', 'missing packaging documentation files');
+    }
+    for my $required (@REQUIRED_PACKAGING_DOCS) {
+        my $relative = "docs/packaging/$required";
+        add_error($relative, 'missing required packaging documentation file')
+          unless path_exists($relative);
+    }
+    my $mkdocs = read_required('docs/mkdocs.yml');
+    my %nav_targets;
+    if (defined $mkdocs) {
+        my $in_nav = 0;
+        my $line_no = 0;
+        for my $raw_line (split /\n/, $mkdocs, -1) {
+            ++$line_no;
+            my $line = $raw_line;
+            $line =~ s/\r\z//x;
+            if ($line =~ /\Anav:\s*\z/x) {
+                $in_nav = 1;
+                next;
+            }
+            if ($in_nav && $line =~ /\A[A-Za-z0-9_]/x) {
+                $in_nav = 0;
+            }
+            next unless $in_nav;
+            if ($line =~ /\A\s*-\s*[^:]+:\s*(\S+)\s*\z/x) {
+                my $target = $1;
+                $nav_targets{$target} = 1;
+                if ($target =~ /\.md\z/x) {
+                    add_error('docs/mkdocs.yml',
+                        "line $line_no: navigation target docs/$target is missing")
+                      unless path_exists("docs/$target");
+                }
+            }
+        }
+        for my $doc (@packaging_docs) {
+            (my $nav_name = $doc) =~ s{\Adocs/}{}x;
+            add_error($doc,
+                'packaging document is not listed in docs/mkdocs.yml nav')
+              unless $nav_targets{$nav_name};
+        }
+    }
+    for my $doc (@packaging_docs) {
+        my $text = read_required($doc);
+        next unless defined $text;
+        my $doc_directory = dirname($doc);
+        for my $link (parse_markdown_links($text)) {
+            next if $link =~ /\A(?:https?:|mailto:|#|\/)/ix;
+            my $clean = $link;
+            $clean =~ s/[#?].*\z//x;
+            next unless length $clean;
+            my $resolved = normalize_relative_path($doc_directory, $clean);
+            add_error($doc, "relative link target $link is missing")
+              unless path_exists($resolved);
+        }
+    }
+    return;
+}
+
+sub validate_man_and_cli {
+    my ($version) = @_;
+    for my $page (@MAN_PAGES) {
+        my $relative = "man/$page.1";
+        my $text = read_required($relative);
+        next unless defined $text;
+        my @versions = $text =~ /^\.Os[ \t]+openi2pd[ \t]+(\S+)[ \t]*$/mgx;
+        add_error($relative, 'missing or duplicate .Os openi2pd version')
+          unless @versions == 1;
+        if (@versions == 1) {
+            add_error($relative,
+                ".Os version $versions[0] does not match $version")
+              unless $versions[0] eq $version;
+        }
+    }
+    for my $tool (@NATIVE_TOOLS) {
+        my $relative = "man/$tool.1";
+        my $text = read_required($relative);
+        next unless defined $text;
+        add_error($relative,
+            'man alias must reference man1/openi2pd-tools.1')
+          unless $text =~ /^\.so\s+man1\/openi2pd-tools[.]1\s*$/mx;
+    }
+    my $ctl_text = read_required($I2PDCTL);
+    if (defined $ctl_text) {
+        my @versions = $ctl_text =~ /^my \$VERSION = '([^']+)';[ \t]*$/mgx;
+        add_error($I2PDCTL, 'missing or duplicate my $VERSION')
+          unless @versions == 1;
+        if (@versions == 1) {
+            add_error($I2PDCTL,
+                "VERSION $versions[0] does not match $version")
+              unless $versions[0] eq $version;
+        }
+    }
+    return;
+}
+
+sub validate_android {
+    my ($version) = @_;
+    return unless path_exists($ANDROID_BUILD_GRADLE);
+    my $text = read_required($ANDROID_BUILD_GRADLE);
+    return unless defined $text;
+    my @names = $text =~ /^\s*versionName\s+"([^"]+)"\s*$/mgx;
+    add_error($ANDROID_BUILD_GRADLE,
+        'missing or duplicate versionName')
+      unless @names == 1;
+    if (@names == 1) {
+        add_error($ANDROID_BUILD_GRADLE,
+            "versionName $names[0] does not match $version")
+          unless $names[0] eq $version;
+    }
+    my ($major, $minor, $micro) = split /\./, $version, 3;
+    my $base = $major * 1_000_000 + $minor * 10_000 + $micro * 100;
+    my @codes = $text =~ /^\s*versionCode\s+([0-9]+)\s*$/mgx;
+    my @bases = $text =~ /^\s*def\s+i2pdBaseVersionCode\s*=\s*([0-9]+)\s*$/mgx;
+    add_error($ANDROID_BUILD_GRADLE,
+        'missing or duplicate versionCode')
+      unless @codes == 1;
+    add_error($ANDROID_BUILD_GRADLE,
+        'missing or duplicate i2pdBaseVersionCode')
+      unless @bases == 1;
+    if (@codes == 1 && $codes[0] ne "$base") {
+        add_error($ANDROID_BUILD_GRADLE,
+            "versionCode $codes[0] does not match $base");
+    }
+    if (@bases == 1 && $bases[0] ne "$base") {
+        add_error($ANDROID_BUILD_GRADLE,
+            "i2pdBaseVersionCode $bases[0] does not match $base");
+    }
+    add_error($ANDROID_BUILD_GRADLE,
+        'missing expected ABI version-code offsets')
+      unless $text
+      =~ /def i2pdAbiCodes = \['armeabi-v7a': 1, 'x86': 2, 'arm64-v8a': 3, 'x86_64': 4\]/x;
+    add_error($ANDROID_BUILD_GRADLE,
+        'universal APK output must be enabled')
+      unless $text =~ /^\s*universalApk = true\s*$/mx;
+    return;
+}
+
+sub validate_required_files {
+    for my $relative (@REQUIRED_PACKAGING_FILES) {
+        if (!path_exists($relative)) {
+            add_error($relative, 'missing required packaging input');
+        }
+    }
+    for my $directory (qw(debian contrib scripts/packaging)) {
+        next unless -d tree_path($directory);
+        check_python_files_in_tree($directory);
+    }
+    return;
+}
+
+sub check_script_texts {
+    my %seen;
+    for my $relative (
+        $DEBIAN_CONTROL, $DEBIAN_RULES,
+        $DEBIAN_DRIVER, 'debian/i2pd.install', 'debian/i2pd-tui.install',
+        'debian/tests/smoke', 'debian/tests/control',
+        $RPM_STABLE, $RPM_GIT, $RPM_STATIC, $FORMULA,
+        $OPENBSD_MAKEFILE, $OPENBSD_INSTALLER,
+        'contrib/openbsd/port/PLIST'
+      )
+    {
+        next if $seen{$relative}++;
+        my $text = read_required($relative);
+        next unless defined $text;
+        my $kind =
+            $relative =~ /\.sh\z/x ? 'shell'
+          : $relative =~ /\.rb\z/x ? 'ruby'
+          : $relative =~ /(?:Makefile|rules)\z/x ? 'makefile'
+          : $relative =~ /\.spec\z/x ? 'recipe'
+          : 'source';
+        check_no_python_or_inline($relative, $text, $kind);
+    }
+    return;
+}
+
+sub validate_license_notice_paths {
+    for my $relative (qw(LICENSE NOTICE tools/LICENSE docs/LICENSE)) {
+        my $text = read_required($relative);
+        next unless defined $text;
+        add_error($relative, 'license/notice file is empty')
+          unless length $text;
+    }
+    my $notice = read_required('NOTICE');
+    if (defined $notice) {
+        add_error('NOTICE', 'missing BSD-3-Clause license scope')
+          unless $notice =~ /BSD-3-Clause/x;
+    }
+    return;
+}
+
+my $default_root = abs_path(
+    File::Spec->catdir($Bin, File::Spec->updir, File::Spec->updir)
+);
+my ($root_arg, $help_flag);
+Getopt::Long::Configure(qw(no_auto_abbrev no_ignore_case));
+my $options_ok = GetOptionsFromArray(
+    \@ARGV,
+    'root=s' => \$root_arg,
+    'help'   => \$help_flag,
+);
+if (!$options_ok || @ARGV) {
+    usage_error('invalid arguments; use --help');
+}
+if ($help_flag) {
+    print usage_text();
+    exit 0;
+}
+my $requested_root = defined $root_arg ? $root_arg : $default_root;
+my $resolved = abs_path($requested_root);
+if (!defined $resolved || !-d $resolved || !-r $resolved) {
+    usage_error('--root must name a readable directory');
+}
+$root = $resolved;
+
+validate_required_files();
+my $version_header = read_required($PRODUCT_VERSION_HEADER);
+my $version;
+if (defined $version_header) {
+    $version = parse_version_header($PRODUCT_VERSION_HEADER, $version_header);
+}
+if (!defined $version) {
+    my $message = 'cannot determine product version';
+    print STDERR "check-packaging-inventory: $_\n" for @diagnostics;
+    print STDERR "check-packaging-inventory: $message\n";
+    exit 1;
+}
+
+validate_license_notice_paths();
+check_script_texts();
+my $source_digest = validate_rpm($version);
+validate_debian($version);
+validate_homebrew($version, $source_digest);
+validate_openbsd($version);
+validate_apparmor_profiles();
+validate_arch_artix($version, $source_digest);
+validate_docs();
+validate_man_and_cli($version);
+validate_android($version);
+
+if (@diagnostics) {
+    print STDERR "check-packaging-inventory: $_\n" for @diagnostics;
+    print STDERR 'check-packaging-inventory: found '
+      . scalar(@diagnostics) . " packaging problem(s)\n";
+    exit 1;
+}
+print "check-packaging-inventory: packaging inventory is consistent for "
+  . "$version\n";
+exit 0;
+
+=head1 NAME
+
+check-packaging-inventory.pl - read-only structural packaging inventory checker
+
+=head1 SYNOPSIS
+
+    perl scripts/packaging/check-packaging-inventory.pl [--root ROOT]
+    perl scripts/packaging/check-packaging-inventory.pl --help
+
+=head1 DESCRIPTION
+
+Validates the maintained packaging inventory without compiling, building or
+installing anything. The checker parses Debian control, changelog, install and
+rules metadata; RPM spec fields, subpackages, scriptlets and file lists;
+Homebrew formula assignments; OpenBSD port assignments, PLIST samples and
+install mirrors; AppArmor profile headers, local includes and rule policy;
+Arch and Artix PKGBUILD and .SRCINFO metadata; version parity with
+F<libi2pd/version.h>; documentation inventory, navigation and relative links;
+and license/notice installation paths. It also rejects Python sources or
+invocations and inline interpreter source in maintained packaging files.
+
+Missing files are reported as diagnostics with exit status 1 so partially
+assembled trees fail with clear paths rather than an execution error. The
+checker is read-only, uses core Perl 5.16 modules only, performs no network or
+shell invocation, and writes nothing to the tree or filesystem.
+
+=head1 OUTPUT AND EXIT STATUS
+
+The success summary goes to STDOUT. Diagnostics go to STDERR with the
+C<check-packaging-inventory:> prefix. Exit status 0 means the inventory is
+consistent; 1 means one or more packaging defects or missing files; 2 means
+invalid command-line usage or an unreadable root directory.
+
+=head1 DEPENDENCIES
+
+Core Perl 5.16 modules: Cwd, File::Basename, File::Spec, FindBin and
+Getopt::Long. No CPAN module, compiler, package manager, network access or
+shell command is used.
+
+=head1 PORTABILITY
+
+Paths are assembled with File::Spec and diagnostics use repository-relative
+C</> paths. Lexical file handles are used throughout. The checker is designed
+for the OpenBSD base interpreter and Linux distribution Perl.
+
+=cut

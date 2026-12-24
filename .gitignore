@@ -303,3 +303,17 @@ i2cp-clients/
 sam.auth
 i2cp.auth
 *.token
+
+# Local pacman/makepkg build output under maintained PKGBUILD recipes
+contrib/arch/**/src/
+contrib/arch/**/pkg/
+contrib/arch/**/*.pkg.tar.zst
+contrib/arch/**/*.pkg.tar.zst.sig
+contrib/arch/**/*.pkg.tar.xz
+contrib/arch/**/*.pkg.tar.xz.sig
+contrib/artix/**/src/
+contrib/artix/**/pkg/
+contrib/artix/**/*.pkg.tar.zst
+contrib/artix/**/*.pkg.tar.zst.sig
+contrib/artix/**/*.pkg.tar.xz
+contrib/artix/**/*.pkg.tar.xz.sig

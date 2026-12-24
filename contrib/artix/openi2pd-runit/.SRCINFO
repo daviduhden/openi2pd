@@ -1,0 +1,18 @@
+pkgbase = openi2pd-runit
+	pkgdesc = runit service scripts for openi2pd
+	pkgver = 4.1.0
+	pkgrel = 1
+	url = https://github.com/daviduhden/openi2pd
+	arch = any
+	license = BSD-3-Clause
+	depends = openi2pd
+	depends = runit
+	provides = init-openi2pd
+	provides = init-i2pd
+	conflicts = init-openi2pd
+	conflicts = init-i2pd
+	conflicts = i2pd-runit
+	source = https://github.com/daviduhden/openi2pd/releases/download/v4.1.0/openi2pd-4.1.0-source.tar.gz
+	sha256sums = c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3
+
+pkgname = openi2pd-runit

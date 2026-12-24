@@ -4,16 +4,24 @@
 #
 # openi2pd: finish.
 #
-# runsv invokes this with the router exit code and termination status. If the
-# service is still wanted, the pause slows retries for persistent startup
-# failures. Never remove the daemon-owned pidfile here; its lifetime belongs
-# to the router, not the finish script.
+# runsv invokes this with the router exit code and termination status. A
+# non-zero exit or signal pauses before the next start so a persistent
+# startup failure does not become a hot retry loop. A clean stop returns
+# immediately, so `sv down`/`sv stop` is not delayed by the backoff. Never
+# remove the daemon-owned pidfile here; its lifetime belongs to the router.
 #
 
 set -eu
 umask 077
 
-printf 'i2pd: run exited (code=%s status=%s); restarting in 5s\n' \
-	"${1:-unknown}" "${2:-unknown}" >&2
-/bin/sleep 5
+case "${1:-1}:${2:-0}" in
+0:0)
+	printf '%s\n' 'i2pd: run exited cleanly' >&2
+	;;
+*)
+	printf 'i2pd: run exited (code=%s status=%s); restarting in 5s\n' \
+		"${1:-unknown}" "${2:-unknown}" >&2
+	/bin/sleep 5
+	;;
+esac
 exit 0

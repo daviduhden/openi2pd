@@ -1,0 +1,75 @@
+pkgbase = openi2pd-git
+	pkgdesc = C++ I2P router with native TUI, BitTorrent client and tools (git)
+	pkgver = 4.1.0
+	pkgrel = 1
+	url = https://github.com/daviduhden/openi2pd
+	arch = x86_64
+	license = BSD-3-Clause
+	makedepends = boost
+	makedepends = boost-libs
+	makedepends = cmake
+	makedepends = git
+	makedepends = miniupnpc
+	makedepends = ncurses
+	makedepends = ninja
+	makedepends = openssl
+	makedepends = perl
+	makedepends = zlib
+	source = openi2pd::git+https://github.com/daviduhden/openi2pd.git#commit=d4e77ef149a9a054a97313cdc12b5c68350080bc
+	sha256sums = SKIP
+
+pkgname = openi2pd-git
+	pkgdesc = C++ I2P router daemon with integrated BitTorrent client (git)
+	depends = boost-libs
+	depends = esysusers
+	depends = etmpfiles
+	depends = glibc
+	depends = libgcc
+	depends = libstdc++
+	depends = miniupnpc
+	depends = openssl
+	depends = zlib
+	optdepends = ca-certificates: TLS trust store for HTTPS reseed and outproxy connections
+	optdepends = logrotate: rotate /var/log/i2pd/i2pd.log when file logging is configured
+	provides = openi2pd=4.1.0
+	provides = i2pd
+	provides = i2p-router
+	conflicts = openi2pd
+	conflicts = i2pd
+	conflicts = i2pd-git
+	backup = etc/i2pd/i2pd.conf
+	backup = etc/i2pd/subscriptions.txt
+	backup = etc/i2pd/tunnels.conf
+	backup = etc/i2pd/tunnels.conf.d/README
+	backup = etc/i2pd/tunnels.conf.d/IRC-Ilita.conf
+	backup = etc/i2pd/tunnels.conf.d/IRC-Irc2P.conf
+	backup = etc/logrotate.d/i2pd
+
+pkgname = openi2pd-git-tui
+	pkgdesc = ncurses TUI client for the openi2pd-git router
+	depends = openi2pd-git=4.1.0-1
+	depends = glibc
+	depends = libgcc
+	depends = libstdc++
+	depends = ncurses
+	provides = openi2pd-tui=4.1.0
+	conflicts = openi2pd-tui
+
+pkgname = openi2pd-git-tools
+	pkgdesc = Auxiliary key, RouterInfo and i2pdctl tools for openi2pd-git
+	depends = boost-libs
+	depends = glibc
+	depends = libgcc
+	depends = libstdc++
+	depends = openssl
+	depends = perl
+	depends = zlib
+	optdepends = perl-io-socket-ssl: native TLS in i2pdctl (openssl s_client is used otherwise)
+	provides = openi2pd-tools=4.1.0
+	conflicts = openi2pd-tools
+
+pkgname = openi2pd-git-doc
+	pkgdesc = Documentation and branding assets for openi2pd-git
+	arch = any
+	provides = openi2pd-doc=4.1.0
+	conflicts = openi2pd-doc

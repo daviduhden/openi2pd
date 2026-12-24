@@ -9,6 +9,11 @@
 # the foreground and writes its log to stdout for the companion svlogd
 # service; runsv owns restart and stop handling.
 #
+# Distribution layouts vary: Void uses /etc/sv and /var/service, Devuan uses
+# /etc/sv with update-service, and Artix uses /etc/runit/sv with the active
+# runsvdir under /run/runit/service or /etc/runit/runsvdir/default. Select
+# -DI2PD_SERVICE_DIR for the local layout; the script paths are absolute.
+#
 # Stop contract: stock runsv has no down-signal or timeout-kill file, so
 # `sv down`/`sv restart` send SIGTERM, which is the prompt ordered stop and
 # does not wait for the 600 s transit-tunnel drain. For the drain, send SIGINT
@@ -23,14 +28,25 @@ umask 077
 
 # Report a missing account or configuration before attempting privilege drop.
 # If the service remains wanted, runsv may retry after the finish script's
-# five-second backoff; these checks do not disable supervision. The config
-# readability check uses the supervisor's credentials, not the dropped user.
+# backoff; these checks do not disable supervision. Readability must be
+# tested as i2pd, not as the root script runner: the packaged configuration
+# and tunnel directory are readable by the service account, not world.
 if ! id -u i2pd >/dev/null 2>&1; then
 	printf '%s\n' "i2pd: service account 'i2pd' does not exist" >&2
 	exit 1
 fi
-if [ ! -r /etc/i2pd/i2pd.conf ]; then
-	printf '%s\n' "i2pd: /etc/i2pd/i2pd.conf is not readable" >&2
+if ! /usr/bin/chpst -u i2pd:i2pd /usr/bin/test -r /etc/i2pd/i2pd.conf; then
+	printf '%s\n' "i2pd: /etc/i2pd/i2pd.conf is not readable by i2pd" >&2
+	exit 1
+fi
+if ! /usr/bin/chpst -u i2pd:i2pd /usr/bin/test -r /etc/i2pd/tunnels.conf; then
+	printf '%s\n' "i2pd: /etc/i2pd/tunnels.conf is not readable by i2pd" >&2
+	exit 1
+fi
+if ! /usr/bin/chpst -u i2pd:i2pd /usr/bin/test -d /etc/i2pd/tunnels.conf.d ||
+	! /usr/bin/chpst -u i2pd:i2pd /usr/bin/test -r /etc/i2pd/tunnels.conf.d ||
+	! /usr/bin/chpst -u i2pd:i2pd /usr/bin/test -x /etc/i2pd/tunnels.conf.d; then
+	printf '%s\n' "i2pd: /etc/i2pd/tunnels.conf.d is not accessible by i2pd" >&2
 	exit 1
 fi
 
@@ -38,6 +54,11 @@ fi
 # The service administrator must keep both paths dedicated to this daemon.
 /usr/bin/install -d -m 0700 -o i2pd -g i2pd /run/i2pd
 /usr/bin/install -d -m 0700 -o i2pd -g i2pd /var/lib/i2pd
+
+# A foreground start does not chdir() on its own. Set the packaged data
+# directory so relative address book, reseed and logfile options resolve
+# below /var/lib/i2pd, matching the other service definitions.
+cd /var/lib/i2pd || exit 1
 
 exec 2>&1
 # -o raises RLIMIT_NOFILE to the same 8192 used by the other definitions; the

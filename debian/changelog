@@ -24,10 +24,9 @@ i2pd (2.61.0-5) unstable; urgency=medium
     Runtime/Tools components: ship ChangeLog, LICENSE, README, the filtered
     docs tree, branding assets and the i2pd/i2pdctl man pages; stop copying
     the unfiltered source docs tree.
-  * Install the tools licence as LICENSE.i2pd-tools and the CC-BY-SA notice
-    from CMake so Debian, RPM, static and container images ship the same
-    attribution. Man pages are no longer gated on the optional documentation
-    tree.
+  * Install the tools licence as LICENSE.i2pd-tools from CMake so Debian,
+    RPM, static and container images ship the same attribution. Man pages
+    are no longer gated on the optional documentation tree.
   * Add i2pd-tui Breaks/Replaces for the binary moved out of i2pd, install the
     systemd sysusers policy and load the AppArmor profile through dh_apparmor.
     Update the profile for worker re-exec, TUI/I2PControl sockets and logs.
@@ -48,8 +47,8 @@ i2pd (2.61.0-4) unstable; urgency=medium
   * Keep TUI assets in i2pd-tui: the desktop launcher now opens i2pd-tui and
     never starts a second unmanaged router. Package the daemon and TUI
     install components separately.
-  * Install the i2pd-tools licence notice and the CC-BY-SA documentation
-    notice; correct the DEP-5 file/licence split and lintian override name.
+  * Install the i2pd-tools licence notice; correct the DEP-5 file/licence
+    split and lintian override name.
   * Preserve administrator ownership and modes for existing state/log
     directories on upgrade. Create only missing paths; purge remains the only
     data-removal path.

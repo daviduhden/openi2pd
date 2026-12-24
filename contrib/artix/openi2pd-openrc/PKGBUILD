@@ -1,0 +1,58 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: PKGBUILD (Artix Linux OpenRC service).
+#
+# Installs only the OpenRC runscript and conf.d defaults from the
+# upstream release archive. The runscript is adapted to Artix's
+# /usr/bin/openrc-run interpreter path; the service is not enabled or
+# started at install time.
+#
+# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+
+pkgname=openi2pd-openrc
+pkgver=4.1.0
+pkgrel=1
+pkgdesc='OpenRC init script for openi2pd'
+arch=('any')
+url='https://github.com/daviduhden/openi2pd'
+license=('BSD-3-Clause')
+depends=('openi2pd' 'openrc')
+provides=('init-openi2pd' 'init-i2pd')
+conflicts=('init-openi2pd' 'init-i2pd' 'i2pd-openrc')
+backup=('etc/conf.d/i2pd')
+source=(
+  "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
+)
+sha256sums=('c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3')
+
+prepare() {
+  local path
+  for path in \
+      contrib/openrc/i2pd.openrc \
+      contrib/openrc/conf.d/i2pd \
+      LICENSE; do
+    if [[ ! -f "${srcdir}/openi2pd-${pkgver}/${path}" ]]; then
+      printf 'openi2pd-openrc: missing expected source path: %s\n' "${path}" >&2
+      return 1
+    fi
+  done
+}
+
+package() {
+  local src="${srcdir}/openi2pd-${pkgver}"
+
+  install -Dm755 "${src}/contrib/openrc/i2pd.openrc" \
+    "${pkgdir}/etc/init.d/i2pd"
+  sed -i '1s|^#!/sbin/openrc-run$|#!/usr/bin/openrc-run|' \
+    "${pkgdir}/etc/init.d/i2pd"
+  if [[ "$(head -n 1 "${pkgdir}/etc/init.d/i2pd")" \
+      != '#!/usr/bin/openrc-run' ]]; then
+    printf 'openi2pd-openrc: unexpected OpenRC interpreter line\n' >&2
+    return 1
+  fi
+  install -Dm644 "${src}/contrib/openrc/conf.d/i2pd" \
+    "${pkgdir}/etc/conf.d/i2pd"
+  install -Dm644 "${src}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

@@ -69,4 +69,8 @@ profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
   deny /home/i2pd/data/certificates/** w,
   # Append-only sink: the router never needs to read back its own log.
   deny /home/i2pd/data/i2pd.log r,
+
+  # Site additions for another mounted volume or socket path belong in
+  # the local include; keep them narrower than the rules above.
+  #include if exists <local/docker-i2pd>
 }

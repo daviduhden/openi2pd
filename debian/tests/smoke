@@ -5,13 +5,15 @@
 # openi2pd: smoke.
 #
 # Bounded, non-destructive autopkgtest for the installed packages. It
-# checks the package split, conffiles, service/init/tmpfiles wiring,
-# user and directories, installed payload and shell/Perl syntax. It
-# runs the installed binaries only for --version probes, runs perl -c
-# and optional local validators (systemd-analyze, apparmor_parser,
-# desktop-file-validate) when installed, and otherwise uses read-only
-# dpkg-query/grep/stat probes. It never starts the router, contacts the
-# network or modifies installed state.
+# checks the package split, conffiles, service/init/tmpfiles/sysusers
+# wiring, user and directories, installed payload and shell/Perl
+# syntax. It runs the installed binaries only for --version probes, runs
+# perl -c and optional local validators (systemd-analyze,
+# apparmor_parser, desktop-file-validate) when installed, and otherwise
+# uses read-only dpkg-query/grep/stat probes. It never starts the router,
+# contacts the network or modifies installed state. The checks do not
+# require systemd or a running AppArmor service, so they also run on
+# Devuan and other non-systemd installations.
 #
 # Invocation: run by autopkgtest after the built packages are installed,
 # with the dpkg database and both packages available. Each check prints
@@ -74,8 +76,13 @@ fi
 if dpkg-query -L i2pd | grep -qE '/usr/share/applications/openi2pd\.desktop|/icons/hicolor/'; then
 	fail "i2pd contains TUI desktop assets"
 fi
-if dpkg-query -L i2pd-tui | grep -qE '^/etc/|/systemd/|/init\.d/'; then
-	fail "i2pd-tui contains daemon configuration or service files"
+tui_etc=$(dpkg-query -L i2pd-tui | grep '^/etc/' |
+	grep -vx '/etc/apparmor.d/usr.bin.i2pd-tui' || true)
+if [ -n "$tui_etc" ]; then
+	fail "i2pd-tui contains daemon configuration or unexpected /etc files"
+fi
+if dpkg-query -L i2pd-tui | grep -qE '/systemd/|/init\.d/'; then
+	fail "i2pd-tui contains daemon service files"
 fi
 if grep -q '^Exec=i2pd$' /usr/share/applications/openi2pd.desktop; then
 	fail "desktop entry starts an unmanaged router"
@@ -91,6 +98,11 @@ dpkg-query -W -f='${Depends}' i2pd-tui | grep -F "i2pd (= " >/dev/null ||
 	fail "i2pd-tui does not require the exact i2pd version"
 dpkg-query -W -f='${Depends}' i2pd | grep -F "adduser" >/dev/null ||
 	fail "i2pd does not depend on adduser"
+i2pd_depends=$(dpkg-query -W -f='${Depends}' i2pd)
+if printf '%s\n' "$i2pd_depends" | tr ',' '\n' |
+	grep -Eq '^[[:space:]]*(systemd|libsystemd[0-9]*)([[:space:]]|$)'; then
+	fail "i2pd depends on systemd or libsystemd"
+fi
 
 # Configuration is installed as conffiles, so upgrades preserve local
 # edits.
@@ -134,8 +146,22 @@ for candidate in /usr/lib/tmpfiles.d/i2pd.conf \
 done
 [ -n "$tmpfiles" ] || fail "missing i2pd tmpfiles policy"
 
+sysusers=
+for candidate in /usr/lib/sysusers.d/i2pd.conf \
+	/lib/sysusers.d/i2pd.conf; do
+	if [ -f "$candidate" ]; then
+		sysusers=$candidate
+		break
+	fi
+done
+[ -n "$sysusers" ] || fail "missing i2pd sysusers policy"
+grep -q '^u i2pd ' "$sysusers" ||
+	fail "$sysusers lacks the service account"
+
 [ -x /etc/init.d/i2pd ] || fail "/etc/init.d/i2pd is not executable"
 sh -n /etc/init.d/i2pd || fail "/etc/init.d/i2pd has invalid shell syntax"
+grep -q 'prepare_dirs' /etc/init.d/i2pd ||
+	fail "/etc/init.d/i2pd does not recreate runtime directories"
 grep -qE '^d /var/lib/i2pd 0700 i2pd i2pd ' "$tmpfiles" ||
 	fail "$tmpfiles lacks the persistent state directory"
 grep -qE '^d /var/log/i2pd 0700 i2pd i2pd ' "$tmpfiles" ||
@@ -196,21 +222,26 @@ for runit_run in /etc/sv/i2pd/run /etc/s6/sv/i2pd/run; do
 	fi
 done
 
-# User, group and writable state/log paths created by the maintainer
-# script.
+# User, group and writable state/log/runtime paths created by the
+# maintainer script and SysV init script. /run/i2pd is created on package
+# configure and again on every non-systemd start.
 getent passwd i2pd >/dev/null || fail "missing i2pd user"
 getent group i2pd >/dev/null || fail "missing i2pd group"
 [ -d /var/lib/i2pd ] || fail "missing /var/lib/i2pd"
 [ -d /var/log/i2pd ] || fail "missing /var/log/i2pd"
+[ -d /run/i2pd ] || fail "missing /run/i2pd"
 dpkg-query -L i2pd | grep -qx '/var/lib/i2pd/certificates' ||
 	fail "missing certificate directory link"
 [ "$(stat -c '%U' /var/lib/i2pd)" = i2pd ] || fail "/var/lib/i2pd owner"
 [ "$(stat -c '%a' /var/lib/i2pd)" = 700 ] || fail "/var/lib/i2pd mode"
 [ "$(stat -c '%U' /var/log/i2pd)" = i2pd ] || fail "/var/log/i2pd owner"
 [ "$(stat -c '%a' /var/log/i2pd)" = 700 ] || fail "/var/log/i2pd mode"
+[ "$(stat -c '%U' /run/i2pd)" = i2pd ] || fail "/run/i2pd owner"
+[ "$(stat -c '%a' /run/i2pd)" = 700 ] || fail "/run/i2pd mode"
 
 # Auxiliary payload shipped by the daemon package.
 require_file /etc/apparmor.d/usr.bin.i2pd
+require_file /etc/apparmor.d/usr.bin.i2pd-tui
 require_file /etc/logrotate.d/i2pd
 require_file /usr/share/doc/i2pd/LICENSE.i2pd-tools
 require_file /usr/share/doc/i2pd/changelog.gz
@@ -226,9 +257,26 @@ grep -q '^profile i2pd .*flags=(attach_disconnected)' /etc/apparmor.d/usr.bin.i2
 	fail "AppArmor profile header is missing"
 grep -q 'mixr' /etc/apparmor.d/usr.bin.i2pd ||
 	fail "AppArmor profile does not allow the privsep worker exec"
+grep -q 'include if exists <local/usr.bin.i2pd>' \
+	/etc/apparmor.d/usr.bin.i2pd ||
+	fail "AppArmor profile lacks the local include"
+grep -q '^profile i2pd-tui .*flags=(attach_disconnected)' \
+	/etc/apparmor.d/usr.bin.i2pd-tui ||
+	fail "TUI AppArmor profile header is missing"
+grep -q 'include if exists <local/usr.bin.i2pd-tui>' \
+	/etc/apparmor.d/usr.bin.i2pd-tui ||
+	fail "TUI AppArmor profile lacks the local include"
+if grep -Fq '/var/lib/i2pd/**' /etc/apparmor.d/usr.bin.i2pd-tui ||
+	grep -Fq 'abstractions/nameservice' /etc/apparmor.d/usr.bin.i2pd-tui ||
+	grep -Eq 'network[[:space:]]+(inet|inet6)' \
+		/etc/apparmor.d/usr.bin.i2pd-tui; then
+	fail "TUI AppArmor profile grants router state or network access"
+fi
 if command -v apparmor_parser >/dev/null 2>&1; then
 	apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd >/dev/null 2>&1 ||
 		fail "apparmor_parser rejected the profile"
+	apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd-tui >/dev/null 2>&1 ||
+		fail "apparmor_parser rejected the TUI profile"
 fi
 if command -v desktop-file-validate >/dev/null 2>&1; then
 	desktop-file-validate /usr/share/applications/openi2pd.desktop ||

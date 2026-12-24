@@ -38,7 +38,8 @@ duplicate ad-hoc parsers.
 | `tools/scripts/i2pdctl` | I2PControl JSON-RPC client (HTTPS-only, loopback default; no TUI path) | core Perl + documented runtime modules |
 | `tools/scripts/validate-branding.pl` | asset/palette checks | core modules; reads only |
 | `tools/scripts/check-doc-links.pl` | docs link/reference check | core modules; reads only |
-| `tools/scripts/check-doc-nav.pl` | MkDocs navigation/theme/unlisted-page check | core modules; reads only |
+| `tools/scripts/check-doc-nav.pl` | MkDocs navigation/theme/unlisted-page check (including `docs/packaging/` pages) | core modules; reads only |
+| `tools/scripts/update-packaging-metadata.pl` | Version/source-checksum/RPM/Homebrew/OpenBSD/Arch/Artix PKGBUILD/.SRCINFO/man/i2pdctl metadata check or atomic workspace update | core modules; validates before write; no publication |
 | `android/tools/check-android-locales.pl` | en/es/ru/zh-CN resource parity policy | core modules; reads only |
 
 No CPAN install, Python fallback, network fetch or hidden download. CMake

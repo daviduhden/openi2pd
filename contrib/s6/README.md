@@ -35,15 +35,27 @@ service name.
 
 The run script runs `/usr/bin/install` to create `/run/i2pd` and
 `/var/lib/i2pd` with mode 0700 and ownership `i2pd:i2pd` on every start. It
-applies `s6-softlimit -o 8192`, then uses `s6-setuidgid` and execs the router in
+changes to `/var/lib/i2pd` so relative address book, reseed and logfile
+options resolve in the data directory, applies `umask 0077` and
+`s6-softlimit -o 8192`, then uses `s6-setuidgid` and execs the router in
 the foreground with `--service`, explicit configuration, data, certificate and
 PID paths, and `--log=syslog`. There is no shell wrapper and no `--daemon`; the
 PID file is written for administrative tools, not for supervision.
 
-## Install with plain s6
+## Distribution layouts and install
 
-This example keeps the service directory under `/var/s6` and links it into an
-existing scan directory. Adapt both paths to the local supervision layout.
+The CMake default destination is `${CMAKE_INSTALL_SYSCONFDIR}/s6/service`
+(usually `/etc/s6/service/i2pd`); choose a different directory with
+`-DI2PD_SERVICE_DIR`. Artix packages keep s6 services in `/etc/s6/sv` as
+s6-rc source definitions and compile a database with the s6-base tooling;
+on Artix select the s6-rc definition with
+`-DI2PD_SERVICE_MANAGER=s6-rc -DI2PD_SERVICE_DIR=/etc/s6/sv` instead of the
+plain s6 directory. Do not point `s6-svscan` at the source directory or mix
+the plain and s6-rc layouts under the same service name.
+
+This plain-s6 example keeps the service directory under `/var/s6` and links it
+into an existing scan directory. Adapt both paths to the local supervision
+layout.
 
 ```sh
 install -d -m 0755 /var/s6/i2pd
@@ -89,11 +101,15 @@ shutdown margin. s6 escalates to `SIGKILL` only after the window; use
 a persistent account or configuration failure becomes a slow retry instead of
 a hot respawn. It never touches the daemon-owned PID file: the next instance
 reopens and locks it. s6-supervise signals only the run script's process; the
-router stops its own IPC workers during the ordered stop.
+router stops its own IPC workers during the ordered stop. The service runs
+with `--foreground` and the explicit `/var/lib/i2pd` working directory; it
+does not rely on the supervision tree's startup directory.
 
 ## Scope
 
 The service does not provide the TUI: `i2pd-tui` is an optional client and the
 daemon does not depend on it. It also does not enable or claim full privilege
-separation. Only the isolated log worker exists; enabling `[privsep] log` is a
-separate configuration decision.
+separation. The optional log, storage, direct-network, signer and
+reseed-verifier roles are separate processes where implemented; core
+networking, crypto signing and most persistence remain in the core, and
+`[privsep] log` stays a separate configuration decision.

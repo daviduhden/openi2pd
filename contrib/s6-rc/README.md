@@ -52,12 +52,17 @@ runtime-directory unit is needed.
 
 ## Dependencies
 
-`dependencies.d/base` is an empty marker that makes i2pd depend on the local
-`base` bundle. `base` is the conventional name for the early system bundle; the
-database must actually define it or `s6-rc-compile` will reject the dependency.
-No network or syslog service is hard-coded: native s6-rc has no standard names
-for them. Add those names to `dependencies.d/` only when the local database
-provides them. Without a syslog dependency i2pd may start before the logger and
+`dependencies.d/base` is an optional empty marker that makes i2pd depend on
+the local `base` bundle when the database defines one. `base` is a
+conventional early-system bundle, not a portable s6-rc requirement: Artix
+and other installations may not define it, and `s6-rc-compile` rejects an
+unresolved dependency. CMake installs the marker by default; set
+`-DI2PD_S6RC_BASE_DEPENDENCY=OFF` when the target database has no `base`
+bundle, and recompile. You can also remove
+`<source>/i2pd/dependencies.d/base` from a directly copied tree. No network
+or syslog service is hard-coded: native s6-rc has no standard names for
+them. Add `dependencies.d/<name>` only when the local database provides that
+service; without a syslog dependency i2pd may start before the logger and
 lose the first messages, but it keeps running.
 
 ## Install and compile
@@ -71,6 +76,36 @@ db=/etc/s6-rc/compiled/$(date +%Y%m%d%H%M%S)
 s6-rc-compile "$db" /etc/s6-rc/source
 ln -sfn "$db" /etc/s6-rc/compiled/current
 ```
+
+Set `-DI2PD_S6RC_BASE_DEPENDENCY=OFF` when using CMake to stage the
+definition for a database without a `base` bundle, for example an Artix
+source tree under `/etc/s6/sv`.
+
+### Artix s6
+
+Artix keeps s6-rc source definitions in `/etc/s6/sv` and user/admin
+definitions in `/etc/s6/adminsv`, and its `s6-base` tooling compiles and
+installs the live database under `/etc/s6`. Stage this definition with:
+
+```sh
+cmake -S build -B build-output -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_INSTALL_PREFIX=/usr \
+  -DCMAKE_INSTALL_SYSCONFDIR=/etc \
+  -DI2PD_SERVICE_MANAGER=s6-rc \
+  -DI2PD_SERVICE_DIR=/etc/s6/sv \
+  -DI2PD_S6RC_BASE_DEPENDENCY=OFF
+cmake --build build-output --parallel
+sudo cmake --install build-output --component Service
+```
+
+That installs `/etc/s6/sv/i2pd/` with the remaining files. Compile the
+database with the installed `s6-base` helper or the local source directories
+(for example `s6-rc-compile` with `/etc/s6/adminsv` and `/etc/s6/sv`), then
+enable `i2pd` in the `default` bundle with the local s6 tooling and start it
+with `s6-rc -u change i2pd`. The exact `s6-base` helper and enable commands
+depend on the installed Artix release; no Artix service-manager run is
+claimed here.
 
 `s6-rc-compile` takes the output directory first and one or more source
 directories after it. `current` is a symlink to the database that
@@ -117,10 +152,12 @@ s6-svstat /run/service/i2pd
 ```
 
 The run script creates `/run/i2pd` and `/var/lib/i2pd` with mode 0700 and
-ownership `i2pd:i2pd`, applies `s6-softlimit -o 8192`, drops privileges with
-`s6-setuidgid`, and execs `/usr/bin/i2pd` in the foreground with `--service`,
-explicit configuration, data, certificate and PID paths, and `--log=syslog`.
-It has no shell wrapper and never passes `--daemon`. The daemon writes
+ownership `i2pd:i2pd`, changes to `/var/lib/i2pd` so relative address book,
+reseed and logfile options resolve in the data directory, applies `umask
+0077` and `s6-softlimit -o 8192`, drops privileges with `s6-setuidgid`, and
+execs `/usr/bin/i2pd` in the foreground with `--service`, explicit
+configuration, data, certificate and PID paths, and `--log=syslog`. It has no
+shell wrapper and never passes `--daemon`. The daemon writes
 `/run/i2pd/i2pd.pid`, but s6 supervision uses the process it started, not the
 PID file.
 
@@ -147,6 +184,7 @@ stops its own IPC workers during the ordered stop.
 ## Scope
 
 The TUI is not a service. `i2pd-tui` is an optional client over the local
-socket and the router does not depend on it. Only the isolated log worker
-exists behind `[privsep]`; this service does not claim full privilege
-separation.
+socket and the router does not depend on it. The optional log, storage,
+direct-network, signer and reseed-verifier roles are separate processes where
+implemented; core networking, crypto signing and most persistence remain in
+the core, and this service does not claim full privilege separation.

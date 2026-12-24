@@ -10,6 +10,15 @@
 
 policy_module(openi2pd, 1.0.0)
 
+# External symbols referenced directly below. Interface macros carry
+# their own require blocks.
+gen_require(`
+	type jboss_management_port_t, kerberos_port_t;
+	type proc_t, unconfined_t;
+	attribute unreserved_port_type;
+	role unconfined_r;
+')
+
 ########################################
 # Tunable policy
 #
@@ -54,6 +63,9 @@ miscfiles_cert_type(openi2pd_cert_t)
 type openi2pd_var_lib_t;
 files_type(openi2pd_var_lib_t)
 
+type openi2pd_lock_t;
+files_type(openi2pd_lock_t)
+
 type openi2pd_var_run_t;
 files_pid_file(openi2pd_var_run_t)
 
@@ -94,13 +106,10 @@ corenet_port(openi2pd_i2pcontrol_port_t)
 type openi2pd_port_t;
 corenet_port(openi2pd_port_t)
 
-portcon tcp 4444 gen_context(system_u:object_r:openi2pd_http_port_t,s0)
-portcon tcp 4447 gen_context(system_u:object_r:openi2pd_socks_port_t,s0)
-portcon tcp 7656 gen_context(system_u:object_r:openi2pd_sam_port_t,s0)
-portcon udp 7655 gen_context(system_u:object_r:openi2pd_sam_udp_port_t,s0)
-portcon tcp 2827 gen_context(system_u:object_r:openi2pd_bob_port_t,s0)
-portcon tcp 7654 gen_context(system_u:object_r:openi2pd_i2cp_port_t,s0)
-portcon tcp 7650 gen_context(system_u:object_r:openi2pd_i2pcontrol_port_t,s0)
+# Loadable policy modules cannot carry port label statements. The
+# i2pd-selinux package scriptlet applies the default service labels
+# with semanage port when SELinux and the policy store are active;
+# custom ports use the documented semanage port commands.
 
 ########################################
 # Core and interactive TUI domain setup
@@ -179,9 +188,6 @@ allow openi2pd_t self:process {
 	fork getcap getsched setcap setexec setrlimit setsched
 	sigchld sigkill signal signull sigstop
 };
-gen_require(`
-	type proc_t;
-')
 allow openi2pd_t proc_t:dir search_dir_perms;
 allow openi2pd_t proc_t:lnk_file read_lnk_file_perms;
 allow openi2pd_t proc_t:file { getattr open read write };
@@ -200,8 +206,24 @@ list_dirs_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
 read_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
 allow openi2pd_t openi2pd_torrent_t:dir { getattr search open };
 
+# The core always creates and locks /var/lib/i2pd/i2pd.lock and
+# creates or removes its TUI socket. Keep this narrow authority separate
+# from the legacy persistent-state write tunable so disabling
+# openi2pd_core_state_writes does not stop the router from starting.
+allow openi2pd_t openi2pd_var_lib_t:dir { add_name write remove_name };
+allow openi2pd_t openi2pd_var_run_t:dir { add_name write remove_name };
+filetrans_pattern(
+	openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t,
+	file, "i2pd.lock"
+)
+create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)
+rw_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)
 filetrans_pattern(
 	openi2pd_t, openi2pd_var_lib_t, openi2pd_tui_sock_t,
+	sock_file, "i2pd-tui.sock"
+)
+filetrans_pattern(
+	openi2pd_t, openi2pd_var_run_t, openi2pd_tui_sock_t,
 	sock_file, "i2pd-tui.sock"
 )
 allow openi2pd_t openi2pd_tui_sock_t:sock_file manage_sock_file_perms;
@@ -243,9 +265,6 @@ corenet_tcp_sendrecv_dns_port(openi2pd_t)
 corenet_udp_sendrecv_dns_port(openi2pd_t)
 corenet_udp_sendrecv_ntp_port(openi2pd_t)
 
-gen_require(`
-	attribute unreserved_port_type;
-')
 allow openi2pd_t unreserved_port_type:tcp_socket { send_msg recv_msg };
 allow openi2pd_t unreserved_port_type:udp_socket { send_msg recv_msg };
 
@@ -275,6 +294,16 @@ allow openi2pd_t openi2pd_port_t:tcp_socket {
 };
 allow openi2pd_t openi2pd_port_t:udp_socket {
 	name_bind send_msg recv_msg
+};
+
+# Fedora base policy assigns 4444/tcp to kerberos_port_t and 4447/tcp to
+# jboss_management_port_t. The package scriptlet leaves pre-existing
+# base labels intact, so allow those default proxy ports explicitly.
+allow openi2pd_t kerberos_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
+};
+allow openi2pd_t jboss_management_port_t:tcp_socket {
+	name_bind name_connect send_msg recv_msg
 };
 
 tunable_policy(`openi2pd_bind_unreserved_ports', `
@@ -376,9 +405,6 @@ allow openi2pd_supervisor_t self:process {
 	fork getcap getsched setcap setexec setsched
 	sigchld sigkill signal signull sigstop
 };
-gen_require(`
-	type proc_t;
-')
 allow openi2pd_supervisor_t proc_t:dir search_dir_perms;
 allow openi2pd_supervisor_t proc_t:lnk_file read_lnk_file_perms;
 allow openi2pd_supervisor_t proc_t:file { getattr open read write };
@@ -416,7 +442,7 @@ allow openi2pd_log_t openi2pd_log_file_t:dir {
 allow openi2pd_log_t openi2pd_log_file_t:file {
 	getattr open create setattr read write append lock ioctl
 };
-miscfiles_read_localization(openi2pd_log_t);
+miscfiles_read_localization(openi2pd_log_t)
 
 tunable_policy(`openi2pd_use_syslog', `
 	logging_send_syslog_msg(openi2pd_log_t)
@@ -515,9 +541,6 @@ corenet_tcp_bind_generic_node(openi2pd_network_t)
 corenet_udp_bind_generic_node(openi2pd_network_t)
 corenet_tcp_connect_all_unreserved_ports(openi2pd_network_t)
 
-gen_require(`
-	attribute unreserved_port_type;
-')
 allow openi2pd_network_t unreserved_port_type:tcp_socket {
 	send_msg recv_msg
 };

@@ -40,11 +40,12 @@ respawn_max=5
 # Match the packaged systemd StartLimitIntervalSec=300/StartLimitBurst=5
 # so a crash loop is treated the same way on both managers.
 respawn_period=300
-# Keep the stop signal and its retry budget in one knob.
-# supervise-daemon's --retry grammar is SIGNAL/TIMEOUT (the man page
-# uses SIGTERM/5), so the SIG-prefixed form is the canonical one;
-# INT/660 is accepted as well. SIGINT selects the daemon's ten-minute
-# transit-tunnel drain, SIGTERM the prompt ordered shutdown.
+# Keep the stop signal and its retry budget in one knob. Accept the
+# OpenRC `stopsig` spelling from conf.d, derive the canonical
+# SIGNAL/TIMEOUT retry value, then unset stopsig. supervise_start warns
+# and ignores stopsig whenever retry is also set, so only retry is kept.
+# SIGINT selects the daemon's ten-minute transit-tunnel drain, SIGTERM
+# the prompt ordered shutdown.
 : "${stopsig:=SIGTERM}"
 case "${stopsig}" in
 	SIGINT|INT) : "${retry:=SIGINT/660}" ;;
@@ -52,6 +53,7 @@ case "${stopsig}" in
 	SIGHUP|HUP) : "${retry:=SIGHUP/30}" ;;
 	*) : "${retry:=${stopsig}/30}" ;;
 esac
+unset stopsig
 # Keep the creation mask private for everything the service creates. The
 # directory modes are additionally set explicitly by start_pre.
 umask=0077
@@ -149,10 +151,10 @@ reload() {
 	ebegin "Reloading ${name}"
 	# Address the supervised service through OpenRC, not a pidfile read.
 	# A successful signal request is not a tunnel-reload acknowledgement.
-	# --signal must stay before the service name: supervise-daemon is a
-	# musl binary, and musl's argument parser does not permute options
-	# after operands.
-	supervise-daemon --signal HUP "${RC_SVCNAME}"
+	# The service name comes first and options follow it: supervise-daemon
+	# uses getopt in a musl build that does not permute options after
+	# operands.
+	supervise-daemon "${RC_SVCNAME}" --signal HUP
 	eend $?
 }
 
@@ -161,6 +163,6 @@ reopenlogs() {
 	# SIGUSR1 makes the daemon reopen its log file after external rotation.
 	# Rotation policy must retain the configured directory's private mode;
 	# this signal path does not recreate or repair permissions itself.
-	supervise-daemon --signal USR1 "${RC_SVCNAME}"
+	supervise-daemon "${RC_SVCNAME}" --signal USR1
 	eend $?
 }

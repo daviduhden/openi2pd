@@ -32,11 +32,20 @@ rerun, cancel or mutate remote state without explicit authorization.
 - `.github/workflows/build-linux.yml`, `build-android.yml`,
   `validation.yml`, `build-linux-openssl3.yml`, `build-linux-openssl4.yml`,
   `build-openbsd.yml`, `build-windows.yml`, `packaging.yml`,
-  `release-preparation.yml`, `agent-maintenance.yml`, `crypto-tsan.yml` and
-  `security.yml`; the local
+  `rpm-distribution.yml`, `homebrew-formula.yml`,
+  `packaging-metadata.yml`, `release-preparation.yml`,
+  `agent-maintenance.yml`, `crypto-tsan.yml` and `security.yml`; the local
   composite actions under `.github/actions/`; `.github/dependabot.yml`,
   `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml` and
   `docs/security/github-security.md`.
+- Packaging docs/checkers: `docs/packaging/README.md`,
+  `COMPATIBILITY.md`, `REPRODUCIBILITY.md` and distribution pages;
+  `tests/check-{packaging,services,selinux-policy,legal-metadata,build-system}.cmake`
+  and `tools/scripts/update-packaging-metadata.pl`/`update-packaging-metadata.t`.
+  Packaging changes remain Implemented / static and Pending CI until the
+  relevant manual run passes; do not infer package/service/VM/AppArmor/
+  SELinux validation from a static contract or from the historical 4.1.0
+  release evidence.
 - `tests/CMakeLists.txt` as a read-only input for registration/labels;
   `openi2pd-build` owns CMake-side edits. Also inspect `tests/fuzz/`,
   `tests/check-*.cmake`, `.agents/skills/README.md`, `tools/*test*.cmake`,
@@ -263,6 +272,18 @@ workflow, build or test.
   policy is a coverage limitation rather than proof of full sandboxing.
 
 ## Known issues and decisions
+- Packaging continuation historical runs: `51415543404` metadata check
+  succeeded; `51415543679` Homebrew failed with seven formula style offenses
+  fixed statically; `51415543068` Fedora failed missing `pkgconfig(systemd)`,
+  SELinux `portcon` compile and VM lanes lacking `/dev/kvm`;
+  `51415564251` hit the service-contracts SELinux checker CMake regex error
+  and Agent Skills perl-portcritic inventory failure. Record these as
+  historical evidence in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md`, require
+  fresh runs on the published revision after static corrections, and never
+  invent outcomes for in-progress/unavailable runs or treat a successful
+  sibling/metadata job as package validation. Arch/Artix recipes and new
+  packaging docs have no dynamic validation lane yet.
+
 - Ninja jobs can gather independent compiler failures with -- -k 0.
   Preserve pipeline failure propagation and gate CTest on a successful
   build. Never forward generator-specific options to MSBuild.

@@ -71,7 +71,7 @@ by `openi2pd-tui`.
 | `openi2pd-tui` | ncursesw/Win32 console and typed local administration | `tui/`, TUI IPC |
 | `openi2pd-android` | Java 25, Material Views, JNI, service and SAF | `android/` |
 | `openi2pd-build` | CMake, POSIX Make, dependencies and test registration | Build graph |
-| `openi2pd-packaging` | Debian/RPM/static, init systems and install layout | `debian/`, `contrib/`, `man/` |
+| `openi2pd-packaging` | Debian/Devuan/Ubuntu, Arch/Artix/Pacman, Fedora/Atomic, SELinux/AppArmor, Homebrew, static, reproducibility and compatibility/install layout | `debian/`, `contrib/`, `docs/packaging/`, `man/` |
 | `openi2pd-tooling` | i2pd-tools, firewall generator and Perl utilities | `tools/`, Android/Perl helpers, interop checks |
 | `openi2pd-upstream` | Selective upstream/i2pd-docs/i2pd-tools sync | Provenance and sync docs |
 | `openi2pd-ci` | Manual workflows, CTest labels, sanitizers and `gh` triage | `.github/workflows/` |

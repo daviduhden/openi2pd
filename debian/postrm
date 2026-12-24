@@ -13,9 +13,10 @@
 # so purge never deletes a live data directory. dpkg itself removes the
 # registered conffiles during purge; the rm -rf lines also cover non-conffile
 # leftovers such as tunnel fragments and daemon-created keys.
-# The i2pd account is not deleted here: the account and tmpfiles policy belong
-# to the sysusers/tmpfiles snippets, and a local account with the same name must
-# survive a package purge. Nothing in this script runs on remove or upgrade.
+# The i2pd account is not deleted here: it is created idempotently by postinst
+# and may be shared by local configuration, so a local account with the same
+# name must survive a package purge. Nothing in this script runs on remove or
+# upgrade.
 #
 
 set -e

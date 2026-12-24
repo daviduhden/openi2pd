@@ -1,0 +1,1212 @@
+#!/usr/bin/env perl
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: packaging inventory checker regressions.
+#
+# Test::More fixtures for scripts/packaging/check-packaging-inventory.pl.
+# Every fixture lives in a private File::Temp tree; the checker is invoked
+# with the current Perl interpreter and no compiler, package manager,
+# network or repository mutation is performed.
+#
+
+use 5.016;
+use strict;
+use warnings;
+
+use Errno        qw(EINTR);
+use File::Basename qw(basename dirname);
+use File::Path   qw(make_path);
+use File::Spec;
+use File::Temp   qw(tempdir tempfile);
+use FindBin      qw($Bin);
+use IPC::Open3   qw(open3);
+use Test::More;
+
+my $script = File::Spec->rel2abs(
+    File::Spec->catfile(
+        $Bin, File::Spec->updir, File::Spec->updir,
+        'scripts', 'packaging', 'check-packaging-inventory.pl'
+    )
+);
+my $temporary = tempdir(CLEANUP => 1);
+my $SAMPLE_VERSION = '1.2.3';
+my $SAMPLE_SHA     = '0123456789abcdef' x 4;
+my $NEW_SHA        = 'fedcba9876543210' x 4;
+
+sub write_file {
+    my ($root, $relative, $contents) = @_;
+    my $path = File::Spec->catfile($root, split m{/}x, $relative);
+    make_path(dirname($path));
+    open my $handle, '>:raw', $path or die "open $path: $!\n";
+    print {$handle} $contents or die "write $path: $!\n";
+    close $handle or die "close $path: $!\n";
+    return;
+}
+
+sub read_file {
+    my ($path) = @_;
+    open my $handle, '<:raw', $path or die "open $path: $!\n";
+    local $/ = undef;
+    my $contents = <$handle>;
+    close $handle or die "close $path: $!\n";
+    return defined $contents ? $contents : '';
+}
+
+sub invoke {
+    my (@arguments) = @_;
+    my ($out_handle, $out_path) =
+      tempfile('inventory-out-XXXXXX', DIR => $temporary);
+    my ($err_handle, $err_path) =
+      tempfile('inventory-err-XXXXXX', DIR => $temporary);
+    my $pid = open3(
+        my $input,
+        '>&' . fileno($out_handle),
+        '>&' . fileno($err_handle),
+        $^X, $script, @arguments
+    );
+    close $input or die "close child stdin: $!\n";
+    my $waited;
+    do { $waited = waitpid $pid, 0 } while $waited == -1 && $! == EINTR;
+    die "waitpid: $!\n" unless $waited == $pid;
+    my $status = $?;
+    seek $out_handle, 0, 0 or die "rewind stdout: $!\n";
+    seek $err_handle, 0, 0 or die "rewind stderr: $!\n";
+    local $/ = undef;
+    my $out = <$out_handle> // '';
+    my $err = <$err_handle> // '';
+    close $out_handle;
+    close $err_handle;
+    my $signal = $status & 127;
+    my $code =
+        $status < 0 ? 255
+      : $signal     ? 128 + $signal
+      :               $status >> 8;
+    return ($code, $out, $err);
+}
+
+sub make_rpm_spec {
+    my ($name, $version, $git) = @_;
+    my $source = $git
+      ? 'https://github.com/daviduhden/openi2pd/archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz'
+      : 'https://github.com/daviduhden/openi2pd/releases/download/v%{version}/openi2pd-%{version}-source.tar.gz';
+    my $release = $git ? 'git%{git_hash}%{?dist}' : '1%{?dist}';
+    my $extra = $git
+      ? "%{!?git_hash:%{error:Define git_hash with the full source commit}}\n%prep\n%autosetup -n openi2pd-%{git_hash}\n"
+      : "Source1: source.sha256\n\n%prep\n(cd \"%{_sourcedir}\" && sha256sum -c \"%{SOURCE1}\")\n";
+    return <<"SPEC";
+Name: $name
+Version: $version
+Release: $release
+Summary: Fixture package
+License: BSD-3-Clause
+Source0: $source
+$extra
+%description
+Fixture daemon.
+
+%package tui
+Summary: TUI
+%description tui
+Fixture TUI.
+
+%package tools
+Summary: Tools
+%description tools
+Fixture tools.
+
+%package selinux
+Summary: SELinux
+%description selinux
+Fixture SELinux.
+
+%package doc
+Summary: Docs
+%description doc
+Fixture docs.
+
+%install
+install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
+install -D -m 0644 NOTICE %{buildroot}%{_licensedir}/%{name}/NOTICE
+install -D -m 0644 tools/LICENSE %{buildroot}%{_licensedir}/%{name}-tools/LICENSE
+
+%post
+%systemd_post i2pd.service
+%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
+
+%preun
+%systemd_preun i2pd.service
+
+%postun
+%systemd_postun_with_restart i2pd.service
+
+%files
+%license %{_licensedir}/%{name}/LICENSE
+%license %{_licensedir}/%{name}/NOTICE
+
+%files tui
+%{_datadir}/applications/openi2pd.desktop
+%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
+
+%files tools
+%{_licensedir}/%{name}-tools/LICENSE
+
+%files selinux
+%{_licensedir}/%{name}-selinux/LICENSE
+
+%files doc
+%{_licensedir}/%{name}-doc/LICENSE
+SPEC
+}
+
+sub make_pkgbuild_stable {
+    my ($pkgname, $version, $checksum) = @_;
+    return <<"PKGBUILD";
+pkgname=$pkgname
+pkgver=$version
+pkgrel=1
+pkgdesc="openi2pd fixture"
+arch=('x86_64')
+url="https://github.com/daviduhden/openi2pd"
+license=('BSD-3-Clause')
+depends=('openssl')
+source=("https://github.com/daviduhden/openi2pd/releases/download/v\$pkgver/openi2pd-\$pkgver-source.tar.gz")
+sha256sums=('$checksum')
+backup=('etc/i2pd/i2pd.conf')
+
+package() {
+  install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
+  install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
+  install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
+  install -Dm0644 docs/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.docs"
+}
+PKGBUILD
+}
+
+sub make_srcinfo_stable {
+    my ($pkgname, $version, $checksum) = @_;
+    return <<"SRCINFO";
+pkgbase = $pkgname
+\tpkgdesc = openi2pd fixture
+\tpkgver = $version
+\tpkgrel = 1
+\turl = https://github.com/daviduhden/openi2pd
+\tarch = x86_64
+\tlicense = BSD-3-Clause
+\tsource = https://github.com/daviduhden/openi2pd/releases/download/v$version/openi2pd-$version-source.tar.gz
+\tsha256sums = $checksum
+pkgname = $pkgname
+SRCINFO
+}
+
+sub make_pkgbuild_git {
+    my ($pkgname, $version) = @_;
+    return <<"PKGBUILD";
+pkgname=$pkgname
+pkgver=$version
+pkgrel=1
+pkgdesc="openi2pd git fixture"
+arch=('x86_64')
+url="https://github.com/daviduhden/openi2pd"
+license=('BSD-3-Clause')
+depends=('git')
+source=("git+https://github.com/daviduhden/openi2pd.git#branch=main")
+sha256sums=('SKIP')
+backup=('etc/i2pd/i2pd.conf')
+
+package() {
+  install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
+  install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
+  install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
+  install -Dm0644 docs/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.docs"
+}
+PKGBUILD
+}
+
+sub make_srcinfo_git {
+    my ($pkgname, $version) = @_;
+    return <<"SRCINFO";
+pkgbase = $pkgname
+\tpkgdesc = openi2pd git fixture
+\tpkgver = $version
+\tpkgrel = 1
+\turl = https://github.com/daviduhden/openi2pd
+\tarch = x86_64
+\tlicense = BSD-3-Clause
+\tsource = git+https://github.com/daviduhden/openi2pd.git#branch=main
+\tsha256sums = SKIP
+pkgname = $pkgname
+SRCINFO
+}
+
+sub make_pkgbuild_init {
+    my ($pkgname, $version) = @_;
+    return <<"PKGBUILD";
+pkgname=$pkgname
+pkgver=$version
+pkgrel=1
+pkgdesc="openi2pd init fixture"
+arch=('any')
+url="https://github.com/daviduhden/openi2pd"
+license=('BSD-3-Clause')
+depends=('openi2pd')
+source=('i2pd.openrc')
+sha256sums=('SKIP')
+
+package() {
+  install -Dm0644 i2pd.openrc "\$pkgdir/etc/init.d/i2pd"
+}
+PKGBUILD
+}
+
+sub make_srcinfo_init {
+    my ($pkgname, $version) = @_;
+    return <<"SRCINFO";
+pkgbase = $pkgname
+\tpkgdesc = openi2pd init fixture
+\tpkgver = $version
+\tpkgrel = 1
+\turl = https://github.com/daviduhden/openi2pd
+\tarch = any
+\tlicense = BSD-3-Clause
+\tsource = i2pd.openrc
+\tsha256sums = SKIP
+pkgname = $pkgname
+SRCINFO
+}
+
+sub make_fixture {
+    my $tree = tempdir(DIR => $temporary);
+    my ($major, $minor, $micro) = split /\./, $SAMPLE_VERSION, 3;
+    write_file($tree, 'libi2pd/version.h', <<"HEADER");
+#ifndef _VERSION_H_
+#define _VERSION_H_
+#define I2PD_VERSION_MAJOR $major
+#define I2PD_VERSION_MINOR $minor
+#define I2PD_VERSION_MICRO $micro
+#define I2PD_VERSION_PATCH 0
+#define I2P_VERSION_MAJOR 0
+#define I2P_VERSION_MINOR 9
+#define I2P_VERSION_MICRO 70
+#endif
+HEADER
+    write_file($tree, 'LICENSE', "BSD-3-Clause fixture license\n");
+    write_file($tree, 'NOTICE', "BSD-3-Clause fixture notice\n");
+    write_file($tree, 'tools/LICENSE', "BSD-3-Clause tools license\n");
+    write_file($tree, 'docs/LICENSE', "BSD-3-Clause docs license\n");
+
+    write_file($tree, 'debian/control', <<"CONTROL");
+Source: i2pd
+Section: net
+Priority: optional
+Maintainer: Fixture <fixture\@example.invalid>
+Build-Depends: debhelper-compat (= 13),
+               dh-apparmor,
+               dh-sequence-installsysusers,
+               cmake (>= 3.24),
+               ninja-build,
+               g++ (>= 13) | clang (>= 17),
+               libboost-program-options-dev (>= 1.74),
+               libboost-json-dev (>= 1.81),
+               libboost-url-dev (>= 1.81),
+               libminiupnpc-dev (>= 2.2.6),
+               libssl-dev (>= 3.0.2),
+               libncurses-dev,
+               zlib1g-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
+Testsuite: autopkgtest
+Homepage: https://github.com/daviduhden/openi2pd
+
+Package: i2pd
+Architecture: any
+Pre-Depends: \${misc:Pre-Depends}, init-system-helpers (>= 1.54~)
+Depends: \${shlibs:Depends}, \${misc:Depends}, \${perl:Depends}, adduser
+Suggests: apparmor, i2pd-tui
+Description: C++ I2P router
+ Fixture description.
+
+Package: i2pd-tui
+Architecture: any
+Depends: \${shlibs:Depends}, \${misc:Depends}, i2pd (= \${binary:Version})
+Breaks: i2pd (<< 2.61.0-3)
+Replaces: i2pd (<< 2.61.0-3)
+Description: TUI for i2pd
+ Fixture description.
+CONTROL
+    write_file($tree, 'debian/changelog', <<"CHANGELOG");
+i2pd ($SAMPLE_VERSION-1) unstable; urgency=medium
+
+  * Fixture release.
+
+ -- Fixture <fixture\@example.invalid>  Fri, 10 Jan 2025 00:00:00 +0000
+
+i2pd (1.2.2-1) unstable; urgency=medium
+
+  * Historical fixture.
+
+ -- Fixture <fixture\@example.invalid>  Thu, 09 Jan 2025 00:00:00 +0000
+CHANGELOG
+    write_file($tree, 'debian/rules', <<'RULES');
+#!/usr/bin/make -f
+%:
+	dh $@
+
+override_dh_auto_configure:
+	sh debian/build-driver.sh configure
+
+override_dh_auto_build:
+	sh debian/build-driver.sh build
+
+override_dh_auto_clean:
+	sh debian/build-driver.sh clean
+
+override_dh_auto_install:
+	sh debian/build-driver.sh install "$(CURDIR)"
+
+override_dh_install:
+	dh_install
+	dh_apparmor --profile-name=usr.bin.i2pd -pi2pd
+
+override_dh_installinit:
+	dh_installinit
+
+override_dh_installsystemd:
+	dh_installsystemd --no-start
+
+override_dh_installtmpfiles:
+	dh_installtmpfiles
+
+override_dh_dwz:
+	dh_dwz --no-dwz-multifile
+
+override_dh_missing:
+	dh_missing --fail-missing
+RULES
+    write_file($tree, 'debian/build-driver.sh', <<'DRIVER');
+#!/bin/sh
+set -eu
+c_flags=$(dpkg-buildflags --get CFLAGS)
+cpp_flags=$(dpkg-buildflags --get CPPFLAGS)
+cxx_flags=$(dpkg-buildflags --get CXXFLAGS)
+link_flags=$(dpkg-buildflags --get LDFLAGS)
+cmake -S build -B build-debian -G Ninja \
+  -DI2PD_INSTALL_DOCS=ON \
+  -DI2PD_INSTALL_CONFIG=ON \
+  -DI2PD_OPENSSL_EXPECT=OpenSSL \
+  -DI2PD_SERVICE_MANAGER=none
+# DEB_BUILD_OPTIONS parallel=N
+printf '%s\n' 'multiple parallel counts in DEB_BUILD_OPTIONS'
+case "${DEB_BUILD_OPTIONS-}" in
+parallel=*)
+	;;
+esac
+DRIVER
+    my @tools = qw(
+      autoconf_i2pd b33address b33offlinekeys famtool i2pbase64 keygen
+      keyinfo offlinekeys regaddr regaddr_3ld regaddralias routerinfo vain
+      verifyhost x25519
+    );
+    my $daemon_install = <<'INSTALL';
+usr/bin/i2pd
+usr/share/doc/i2pd/changelog
+usr/share/doc/i2pd/LICENSE
+usr/share/doc/i2pd/README.md
+usr/share/doc/i2pd/NOTICE
+usr/share/doc/i2pd/LICENSE.i2pd-tools
+usr/share/doc/i2pd/docs
+usr/share/doc/i2pd/assets
+usr/share/man/man1/i2pd.1
+usr/share/man/man1/i2pdctl.1
+usr/share/man/man1/openi2pd-tools.1
+INSTALL
+    $daemon_install .=
+      join("\n", map { "usr/share/man/man1/$_.1" } @tools) . "\n";
+    $daemon_install .=
+      "contrib/apparmor/usr.bin.i2pd etc/apparmor.d\n";
+    write_file($tree, 'debian/i2pd.install', $daemon_install);
+    write_file($tree, 'debian/i2pd-tui.install', <<'TUIINSTALL');
+usr/bin/i2pd-tui
+usr/share/man/man1/i2pd-tui.1
+usr/share/applications/openi2pd.desktop
+usr/share/icons/hicolor/scalable/apps/openi2pd.svg
+usr/share/icons/hicolor/256x256/apps/openi2pd.png
+TUIINSTALL
+    write_file($tree, 'debian/copyright', <<'COPYRIGHT');
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: openi2pd
+
+Files: *
+Copyright: 2026 Fixture
+License: BSD-3-Clause
+COPYRIGHT
+    write_file($tree, 'debian/tests/control', <<'TESTCONTROL');
+Tests: smoke
+Depends: systemd
+Restrictions: allow-stderr
+TESTCONTROL
+    write_file($tree, 'debian/tests/smoke', <<'SMOKE');
+#!/bin/sh
+set -eu
+require_file /etc/apparmor.d/usr.bin.i2pd
+require_document /usr/share/doc/i2pd/README.md
+check_changelog /usr/share/doc/i2pd/changelog.gz
+# verify LICENSE.i2pd-tools payload
+desktop-file-validate /usr/share/applications/openi2pd.desktop
+apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd
+SMOKE
+    write_file($tree, 'debian/i2pd.sysusers', "u i2pd - \"i2pd\"\n");
+    write_file($tree, 'debian/source/format', "3.0 (quilt)\n");
+
+    write_file($tree, 'contrib/rpm/i2pd.spec',
+        make_rpm_spec('i2pd', $SAMPLE_VERSION, 0));
+    write_file($tree, 'contrib/rpm/i2pd-git.spec',
+        make_rpm_spec('i2pd-git', $SAMPLE_VERSION, 1));
+    write_file($tree, 'contrib/rpm/source.sha256',
+        "$SAMPLE_SHA  openi2pd-$SAMPLE_VERSION-source.tar.gz\n");
+    write_file($tree, 'contrib/static/i2pd.spec', <<'STATIC');
+Name: i2pd
+Version: %{ver}
+Release: %{rel}
+License: BSD-3-Clause
+Source0: i2pd-%{_target_cpu}
+
+%description
+Static fixture.
+
+%install
+install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/i2pd/LICENSE
+install -D -m 0644 NOTICE %{buildroot}%{_licensedir}/i2pd/NOTICE
+
+%post
+%systemd_post i2pd.service
+%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
+
+%preun
+%systemd_preun i2pd.service
+
+%postun
+%systemd_postun_with_restart i2pd.service
+
+%files
+%license /usr/share/licenses/i2pd/BUNDLED-NOTICES
+%license %{_licensedir}/i2pd/LICENSE
+%license %{_licensedir}/i2pd/NOTICE
+%{_sysusersdir}/openi2pd.conf
+%{_tmpfilesdir}/openi2pd.conf
+STATIC
+    write_file($tree, 'contrib/homebrew/Formula/openi2pd.rb', <<"FORMULA");
+class Openi2pd < Formula
+  desc "Fixture"
+  homepage "https://github.com/daviduhden/openi2pd"
+  url "https://github.com/daviduhden/openi2pd/releases/download/v$SAMPLE_VERSION/openi2pd-$SAMPLE_VERSION-source.tar.gz"
+  sha256 "$SAMPLE_SHA"
+  version "$SAMPLE_VERSION"
+  license "BSD-3-Clause"
+
+  livecheck do
+    url :stable
+  end
+
+  depends_on "cmake" => :build
+  depends_on "ninja" => :build
+  depends_on "boost"
+  depends_on :linux
+  depends_on "miniupnpc"
+  depends_on "ncurses"
+  depends_on "openssl\@4"
+  depends_on "perl"
+  depends_on "zlib"
+
+  conflicts_with "i2pd"
+  deny_network_access!
+
+  def install
+    doc.install "LICENSE", "NOTICE"
+    doc.install "docs/LICENSE" => "LICENSE.docs"
+    doc.install "tools/LICENSE" => "LICENSE.i2pd-tools"
+  end
+
+  post_install_steps do
+  end
+
+  service do
+    run [opt_bin/"i2pd"]
+    stop_timeout 660
+  end
+
+  test do
+    system bin/"i2pd", "--version"
+  end
+end
+FORMULA
+
+    write_file($tree, 'contrib/openbsd/port/Makefile', <<"PORT");
+GH_ACCOUNT = daviduhden
+GH_PROJECT = openi2pd
+GH_TAGNAME = v$SAMPLE_VERSION
+DISTNAME = openi2pd-\${GH_TAGNAME:S/^v//}
+PKGNAME = i2pd-\${GH_TAGNAME:S/^v//}
+WANTLIB += boost_container-mt boost_json-mt boost_program_options-mt boost_url-mt
+WANTLIB += c crypto m miniupnpc ncursesw ssl util z
+CONFIGURE_STYLE = cmake
+CONFIGURE_ARGS = -DI2PD_BUILD_TUI=ON \\
+  -DI2PD_BUILD_TOOLS=OFF \\
+  -DI2PD_TUI_REQUIRED=ON \\
+  -DWITH_LIBRARY=OFF \\
+  -DWITH_HARDENING=ON \\
+  -DBUILD_TESTING=OFF \\
+  -DI2PD_INSTALL_DOCS=OFF \\
+  -DI2PD_INSTALL_CONFIG=OFF \\
+  -DI2PD_SERVICE_MANAGER=none \\
+  -DI2PD_OPENSSL_EXPECT=LibreSSL
+NO_TEST = Yes
+SEPARATE_BUILD = Yes
+WRKSRC = \${WRKDIST}/build
+WRKBUILD = \${WRKDIST}/obj
+
+post-install:
+\tsh "\${.CURDIR}/install-examples.sh" dirs "\${WRKDIST}" "\${PREFIX}" "\${WRKINST}" "\${.CURDIR}" \${INSTALL_DATA_DIR}
+\tsh "\${.CURDIR}/install-examples.sh" data "\${WRKDIST}" "\${PREFIX}" "\${WRKINST}" "\${.CURDIR}" \${INSTALL_DATA}
+\tsh "\${.CURDIR}/install-examples.sh" script "\${WRKDIST}" "\${PREFIX}" "\${WRKINST}" "\${.CURDIR}" \${INSTALL_SCRIPT}
+PORT
+    write_file($tree, 'contrib/openbsd/port/PLIST', <<'PLIST');
+@newgroup _i2pd:838
+@newuser _i2pd:838:838:i2pd:0:0:i2pd account:/var/i2pd:/sbin/nologin
+@rcscript ${RCDIR}/i2pd
+@mode 0700
+share/examples/var/i2pd/README
+@sample ${LOCALSTATEDIR}/i2pd/
+share/examples/var/i2pd/subscriptions.txt
+@sample ${LOCALSTATEDIR}/i2pd/subscriptions.txt
+share/examples/etc/i2pd/i2pd.conf
+@sample ${SYSCONFDIR}/i2pd/i2pd.conf
+share/examples/etc/i2pd/tunnels.conf
+@sample ${SYSCONFDIR}/i2pd/tunnels.conf
+share/examples/etc/i2pd/tunnels.conf.d/README
+@sample ${SYSCONFDIR}/i2pd/tunnels.conf.d/README
+share/examples/etc/login.conf.d/i2pd
+@sample ${SYSCONFDIR}/login.conf.d/i2pd
+share/doc/i2pd/LICENSE
+share/doc/i2pd/NOTICE
+share/doc/i2pd/LICENSE.i2pd-tools
+share/applications/openi2pd.desktop
+share/icons/hicolor/256x256/apps/openi2pd.png
+share/icons/hicolor/scalable/apps/openi2pd.svg
+man/man1/i2pd.1
+man/man1/i2pd-tui.1
+PLIST
+    write_file($tree, 'contrib/openbsd/port/install-examples.sh', <<'INSTALLER');
+#!/bin/sh
+set -eu
+phase=$1
+prefix=$2
+source_root=$3
+case "$phase" in
+dirs)
+	"$@" "$prefix/share/examples/etc/i2pd"
+	"$@" "$prefix/share/examples/etc/i2pd/i2pd.conf"
+	"$@" "$prefix/share/examples/etc/i2pd/tunnels.conf"
+	"$@" "$prefix/share/examples/etc/i2pd/tunnels.conf.d/README"
+	"$@" "$prefix/share/examples/etc/login.conf.d/i2pd"
+	"$@" "$prefix/share/examples/var/i2pd"
+	"$@" "$prefix/share/examples/var/i2pd/README"
+	"$@" "$prefix/share/examples/var/i2pd/subscriptions.txt"
+	"$@" "$prefix/share/doc/i2pd"
+	;;
+data)
+	"$@" "$source_root/LICENSE" "$prefix/share/doc/i2pd/LICENSE"
+	"$@" "$source_root/NOTICE" "$prefix/share/doc/i2pd/NOTICE"
+	"$@" "$source_root/tools/LICENSE" "$prefix/share/doc/i2pd/LICENSE.i2pd-tools"
+	;;
+script)
+	;;
+esac
+INSTALLER
+    write_file($tree, 'contrib/openbsd/port/pkg/DESCR',
+        "C++ implementation fixture\n");
+    write_file($tree, 'contrib/openbsd/port/pkg/var-i2pd.README',
+        "state marker\n");
+    for my $sample (qw(
+        contrib/openbsd/i2pd.conf contrib/tunnels.conf
+        contrib/tunnels.d/README contrib/openbsd/i2pd.login
+    ))
+    {
+        write_file($tree, $sample, "fixture sample\n");
+    }
+
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', <<'APPARMOR');
+#include <tunables/global>
+
+profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected) {
+  #include <abstractions/base>
+  /etc/i2pd/** r,
+  /var/lib/i2pd/** rwk,
+  /var/log/i2pd/** rw,
+  /{var/,}run/i2pd/*.sock rw,
+  /{usr/,}bin/i2pd mixr,
+  @{system_share_dirs}/i2pd/** r,
+  #include if exists <local/usr.bin.i2pd>
+}
+APPARMOR
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd-tui', <<'APPARMOR');
+#include <tunables/global>
+
+profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
+  #include <abstractions/base>
+  /etc/i2pd/** r,
+  /{var/,}run/i2pd/*.sock rw,
+  #include if exists <local/usr.bin.i2pd-tui>
+}
+APPARMOR
+    write_file($tree, 'contrib/apparmor/docker-i2pd', <<'APPARMOR');
+#include <tunables/global>
+
+profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  /home/i2pd/data/** rw,
+  #include if exists <local/docker-i2pd>
+}
+APPARMOR
+
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD',
+        make_pkgbuild_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO',
+        make_srcinfo_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+    write_file($tree, 'contrib/arch/openi2pd-git/PKGBUILD',
+        make_pkgbuild_git('openi2pd-git', $SAMPLE_VERSION));
+    write_file($tree, 'contrib/arch/openi2pd-git/.SRCINFO',
+        make_srcinfo_git('openi2pd-git', $SAMPLE_VERSION));
+    write_file($tree, 'contrib/artix/openi2pd/PKGBUILD',
+        make_pkgbuild_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+    write_file($tree, 'contrib/artix/openi2pd/.SRCINFO',
+        make_srcinfo_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+    write_file($tree, 'contrib/artix/openi2pd-openrc/PKGBUILD',
+        make_pkgbuild_init('openi2pd-openrc', $SAMPLE_VERSION));
+    write_file($tree, 'contrib/artix/openi2pd-openrc/.SRCINFO',
+        make_srcinfo_init('openi2pd-openrc', $SAMPLE_VERSION));
+
+    for my $page (qw(i2pd i2pd-tui i2pdctl openi2pd-tools)) {
+        (my $upper = uc $page) =~ s/[^A-Z0-9]/_/gx;
+        write_file($tree, "man/$page.1", <<"MAN");
+.\\" fixture
+.Dd January 10, 2025
+.Dt $upper 1
+.Os openi2pd $SAMPLE_VERSION
+.Sh NAME
+.Nm $page
+MAN
+    }
+    for my $tool (@tools) {
+        write_file($tree, "man/$tool.1",
+            ".so man1/openi2pd-tools.1\n");
+    }
+    write_file($tree, 'tools/scripts/i2pdctl', <<"CTL");
+#!/usr/bin/env perl
+use strict;
+use warnings;
+my \$VERSION = '$SAMPLE_VERSION';
+CTL
+
+    my @docs = qw(
+      README.md DEBIAN.md DEVUAN.md UBUNTU.md APPARMOR.md ARCH.md ARTIX.md
+      PACMAN.md FEDORA.md FEDORA-ATOMIC.md SELINUX.md HOMEBREW.md
+      REPRODUCIBILITY.md COMPATIBILITY.md INIT-SYSTEMS.md
+    );
+    write_file($tree, 'docs/index.md', "# Fixture documentation\n");
+    my @nav = (
+        "site_name: fixture",
+        "nav:",
+        "  - Home: index.md",
+        "  - Packaging:",
+    );
+    for my $doc (@docs) {
+        push @nav, "      - $doc: packaging/$doc";
+        my $body =
+            $doc eq 'README.md'
+          ? "# $doc\n\nSee [Fedora](FEDORA.md).\n"
+          : "# $doc\n\nSee [overview](README.md).\n";
+        write_file($tree, "docs/packaging/$doc", $body);
+    }
+    write_file($tree, 'docs/mkdocs.yml', join("\n", @nav) . "\n");
+    return $tree;
+}
+
+sub snapshot_tree {
+    my ($root) = @_;
+    my @entries;
+    my $walk;
+    $walk = sub {
+        my ($directory, $relative) = @_;
+        opendir my $handle, $directory or die "opendir $directory: $!\n";
+        my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $handle;
+        closedir $handle;
+        for my $name (@names) {
+            my $path = File::Spec->catfile($directory, $name);
+            my $key = length $relative ? "$relative/$name" : $name;
+            if (-d $path && !-l $path) {
+                push @entries, "D $key";
+                $walk->($path, $key);
+            }
+            elsif (-f $path) {
+                my $contents = read_file($path);
+                push @entries,
+                  "F $key " . length($contents) . ' '
+                  . unpack('H*', $contents);
+            }
+        }
+    };
+    $walk->($root, '');
+    return join "\n", @entries;
+}
+
+my ($code, $out, $err);
+
+($code, $out, $err) = invoke('--help');
+is($code, 0, '--help exits 0');
+like($out, qr/check-packaging-inventory[.]pl/,
+    '--help prints usage to stdout');
+is($err, '', '--help writes no stderr');
+
+($code, $out, $err) = invoke('--definitely-unknown');
+is($code, 2, 'unknown option exits 2');
+is($out, '', 'unknown option writes no stdout');
+like($err, qr/invalid arguments/, 'unknown option reports usage');
+
+($code, $out, $err) = invoke('--root', "$temporary/missing-root");
+is($code, 2, 'missing root exits 2');
+like($err, qr/--root/, 'missing root diagnostic names option');
+
+my $baseline = make_fixture();
+my $before = snapshot_tree($baseline);
+($code, $out, $err) = invoke('--root', $baseline);
+is($code, 0, 'baseline fixture passes');
+is($err, '', 'baseline fixture emits no diagnostics');
+like($out, qr/packaging inventory is consistent for 1[.]2[.]3/,
+    'baseline summary names product version');
+is(snapshot_tree($baseline), $before,
+    'checker leaves the complete fixture tree byte-for-byte unchanged');
+
+my $missing_fixture = make_fixture();
+unlink "$missing_fixture/debian/control"
+  or die "remove control fixture: $!\n";
+($code, $out, $err) = invoke('--root', $missing_fixture);
+is($code, 1, 'missing required file exits 1');
+like($err, qr/debian\/control: missing/,
+    'missing required file diagnostic names the path');
+
+sub mutated_check {
+    my ($mutate) = @_;
+    my $tree = make_fixture();
+    my $before_mutation = snapshot_tree($tree);
+    $mutate->($tree);
+    my $after_mutation = snapshot_tree($tree);
+    isnt($after_mutation, $before_mutation,
+        'fixture mutation changed the witnessed tree');
+    my ($exit_code, $stdout, $stderr) = invoke('--root', $tree);
+    is(snapshot_tree($tree), $after_mutation,
+        'checker leaves a mutated tree unchanged');
+    return ($exit_code, $stdout, $stderr);
+}
+
+# Version parity and strict header parsing.
+my ($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/openbsd/port/Makefile");
+    $text =~ s/^GH_TAGNAME = v1[.]2[.]3$/GH_TAGNAME = v9.9.9/m;
+    write_file($tree, 'contrib/openbsd/port/Makefile', $text);
+});
+is($exit_code, 1, 'OpenBSD tag mismatch exits 1');
+like($stderr, qr/contrib\/openbsd\/port\/Makefile.*GH_TAGNAME/,
+    'OpenBSD tag mismatch names the Makefile assignment');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/libi2pd/version.h");
+    $text .= "#define I2PD_VERSION_MAJOR 1\n";
+    write_file($tree, 'libi2pd/version.h', $text);
+});
+is($exit_code, 1, 'duplicate product version declaration exits 1');
+like($stderr, qr/libi2pd\/version[.]h.*duplicate product MAJOR/,
+    'duplicate header declaration diagnostic names the field');
+
+# Debian control, changelog, install and rules structure.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/control");
+    $text =~ s/^               dh-apparmor,\n//m;
+    write_file($tree, 'debian/control', $text);
+});
+is($exit_code, 1, 'missing Build-Depends field exits 1');
+like($stderr, qr/debian\/control: Build-Depends missing dh-apparmor/,
+    'control parser diagnoses missing AppArmor build dependency');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/control");
+    $text =~ s/Pre-Depends: \$\{misc:Pre-Depends\}, init-system-helpers \(>= 1\.54~\)/Pre-Depends: \${misc:Pre-Depends}, adduser/m;
+    write_file($tree, 'debian/control', $text);
+});
+is($exit_code, 1, 'forbidden Pre-Depends adduser exits 1');
+like($stderr, qr/Pre-Depends must not include adduser/,
+    'control parser diagnoses adduser in Pre-Depends');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/changelog");
+    $text =~ s/\Ai2pd \(1[.]2[.]3-1\)/i2pd (9.9.9-1)/m;
+    write_file($tree, 'debian/changelog', $text);
+});
+is($exit_code, 1, 'Debian changelog version mismatch exits 1');
+like($stderr, qr/debian\/changelog: first entry version 9[.]9[.]9-1/,
+    'changelog parser names the mismatched first entry');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/changelog");
+    $text =~ s/Fri, 10 Jan 2025/Tue, 10 Jan 2025/m;
+    write_file($tree, 'debian/changelog', $text);
+});
+is($exit_code, 1, 'invalid top changelog weekday exits 1');
+like($stderr, qr/top entry date is invalid: weekday/,
+    'changelog parser validates actual calendar weekday');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/i2pd.install");
+    $text .= "docs usr/share/doc/i2pd\n";
+    write_file($tree, 'debian/i2pd.install', $text);
+});
+is($exit_code, 1, 'unfiltered source docs install entry exits 1');
+like($stderr, qr/unfiltered source tree docs must not be installed/,
+    'install manifest parser rejects the source docs tree');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/rules");
+    $text =~ s/^\tdh_apparmor --profile-name=usr\.bin\.i2pd -pi2pd\n//m;
+    write_file($tree, 'debian/rules', $text);
+});
+is($exit_code, 1, 'missing dh_apparmor rule exits 1');
+like($stderr, qr/debian\/rules: target override_dh_install does not run/,
+    'rules parser diagnoses the missing AppArmor command');
+
+# AppArmor profile restrictions.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+    $text =~ s/flags=\(attach_disconnected\)/flags=(complain,attach_disconnected)/m;
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
+});
+is($exit_code, 1, 'AppArmor complain mode exits 1');
+like($stderr, qr/contrib\/apparmor\/usr[.]bin[.]i2pd:.*complain mode is forbidden/,
+    'AppArmor parser diagnoses complain mode');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+    $text =~ s/  \/etc\/i2pd\/\*\* r,\n/  \/etc\/i2pd\/** r,\n  \/** rw,\n/m;
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
+});
+is($exit_code, 1, 'AppArmor global filesystem rule exits 1');
+like($stderr, qr/global filesystem rule is forbidden/,
+    'AppArmor parser diagnoses a global filesystem rule');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+    $text =~ s/^\s*#include if exists <local\/usr[.]bin[.]i2pd>\n//m;
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
+});
+is($exit_code, 1, 'AppArmor missing local include exits 1');
+like($stderr, qr/missing #include if exists <local\/usr[.]bin[.]i2pd>/,
+    'AppArmor parser requires the local include');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+    $text =~ s/\{usr\/,\}bin\/i2pd mixr,/{usr\/,\}bin\/i2pd mr,/m;
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
+});
+is($exit_code, 1, 'AppArmor mr instead of mixr exits 1');
+like($stderr, qr/must not use mr instead of mixr/,
+    'AppArmor parser rejects mr for worker re-exec');
+
+# RPM spec structure and immutable-system payload policy.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+    $text =~ s/^Version: 1[.]2[.]3$/Version: 9.9.9/m;
+    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
+});
+is($exit_code, 1, 'RPM version mismatch exits 1');
+like($stderr, qr/contrib\/rpm\/i2pd[.]spec: Version must match version[.]h/,
+    'RPM parser diagnoses version mismatch');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+    $text =~ s/^%files\n/%files\n%dir %{_sharedstatedir}\/i2pd\n/m;
+    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
+});
+is($exit_code, 1, 'RPM /var payload exits 1');
+like($stderr, qr/owns \/var payload/,
+    'RPM parser diagnoses a packaged /var payload');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+    $text =~ s/^%post\n/%pre\nuseradd -r i2pd\n\n%post\n/m;
+    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
+});
+is($exit_code, 1, 'RPM useradd scriptlet exits 1');
+like($stderr, qr/scriptlet must not create users or groups/,
+    'RPM parser diagnoses user creation in a scriptlet');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/rpm/i2pd-git.spec");
+    $text =~ s/^Source0: .*$/Source0: source.tar.gz\nSource1: source.sha256/m;
+    write_file($tree, 'contrib/rpm/i2pd-git.spec', $text);
+});
+is($exit_code, 1, 'git RPM invented checksum exits 1');
+like($stderr, qr/git recipe must not declare Source1\/source[.]sha256 checksum/,
+    'git RPM parser rejects Source1 checksum metadata');
+
+# Homebrew and OpenBSD structural checks.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/homebrew/Formula/openi2pd.rb");
+    $text =~ s/\Q$SAMPLE_SHA\E/$NEW_SHA/x;
+    write_file($tree, 'contrib/homebrew/Formula/openi2pd.rb', $text);
+});
+is($exit_code, 1, 'Homebrew checksum mismatch exits 1');
+like($stderr, qr/contrib\/homebrew\/Formula\/openi2pd[.]rb: sha256/,
+    'formula parser diagnoses checksum mismatch');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/homebrew/Formula/openi2pd.rb");
+    $text =~ s/^  depends_on :linux\n//m;
+    write_file($tree, 'contrib/homebrew/Formula/openi2pd.rb', $text);
+});
+is($exit_code, 1, 'Homebrew missing Linux-only dependency exits 1');
+like($stderr, qr/must declare depends_on :linux/,
+    'formula parser requires :linux');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/openbsd/port/Makefile");
+    $text =~ s/boost_json-mt //m;
+    write_file($tree, 'contrib/openbsd/port/Makefile', $text);
+});
+is($exit_code, 1, 'OpenBSD WANTLIB missing library exits 1');
+like($stderr, qr/WANTLIB missing boost_json-mt/,
+    'OpenBSD Makefile parser diagnoses WANTLIB');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/openbsd/port/PLIST");
+    $text =~ s/^share\/examples\/etc\/i2pd\/i2pd\.conf\n//m;
+    write_file($tree, 'contrib/openbsd/port/PLIST', $text);
+});
+is($exit_code, 1, 'OpenBSD missing sample mirror exits 1');
+like($stderr, qr/missing required payload entry share\/examples\/etc\/i2pd\/i2pd[.]conf/,
+    'OpenBSD PLIST parser diagnoses missing sample mirror');
+
+# Arch and Artix PKGBUILD/.SRCINFO metadata.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+    $text =~ s/^pkgver=1[.]2[.]3$/pkgver=9.9.9/m;
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
+});
+is($exit_code, 1, 'Arch pkgver mismatch exits 1');
+like($stderr, qr/contrib\/arch\/openi2pd\/PKGBUILD: pkgver is 9[.]9[.]9, expected 1[.]2[.]3/,
+    'PKGBUILD parser diagnoses pkgver mismatch');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+    $text =~ s/^pkgrel=1$/pkgrel=0/m;
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
+});
+is($exit_code, 1, 'Arch pkgrel format error exits 1');
+like($stderr, qr/contrib\/arch\/openi2pd\/PKGBUILD: pkgrel '0' must be a positive integer/,
+    'PKGBUILD parser diagnoses pkgrel format');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+    $text =~ s/^sha256sums=\('\Q$SAMPLE_SHA\E'\)$/sha256sums=('SKIP')/m;
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
+});
+is($exit_code, 1, 'Arch stable SKIP checksum exits 1');
+like($stderr, qr/stable release sha256sums must not be SKIP/,
+    'PKGBUILD parser rejects SKIP for stable releases');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+    $text =~ s{https://github[.]com/daviduhden/openi2pd/releases/download/v\$pkgver/openi2pd-\$pkgver-source[.]tar[.]gz}{https://example.invalid/openi2pd-\$pkgver-source.tar.gz};
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
+});
+is($exit_code, 1, 'Arch stable source URL mismatch exits 1');
+like($stderr, qr/source URL is .*expected https:\/\/github[.]com\/daviduhden/,
+    'PKGBUILD parser diagnoses the source URL');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd-git/PKGBUILD");
+    $text =~ s/^sha256sums=\('SKIP'\)$/sha256sums=('$NEW_SHA')/m;
+    write_file($tree, 'contrib/arch/openi2pd-git/PKGBUILD', $text);
+});
+is($exit_code, 1, 'Arch git invented checksum exits 1');
+like($stderr, qr/VCS source checksum must be SKIP/,
+    'PKGBUILD parser rejects invented VCS checksum');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+    $text =~ s/^\tpkgver = 1[.]2[.]3$/\tpkgver = 9.9.9/m;
+    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
+});
+is($exit_code, 1, 'stale .SRCINFO pkgver exits 1');
+like($stderr, qr/\.SRCINFO:3: pkgver is 9[.]9[.]9, expected 1[.]2[.]3/,
+    '.SRCINFO parser diagnoses stale pkgver');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+    $text =~ s/^\tsource = .*$/\tsource = https:\/\/github.com\/daviduhden\/openi2pd\/releases\/download\/v9.9.9\/openi2pd-9.9.9-source.tar.gz/m;
+    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
+});
+is($exit_code, 1, 'stale .SRCINFO source exits 1');
+like($stderr, qr/\.SRCINFO:8: source is .*expected/,
+    '.SRCINFO parser diagnoses stale source');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+    $text =~ s/^\tsha256sums = \Q$SAMPLE_SHA\E$/\tsha256sums = $NEW_SHA/m;
+    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
+});
+is($exit_code, 1, 'stale .SRCINFO checksum exits 1');
+like($stderr, qr/\.SRCINFO:9: sha256sums is \Q$NEW_SHA\E/,
+    '.SRCINFO parser diagnoses stale checksum');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+    $text .= "pkgver=1.2.3\n";
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
+});
+is($exit_code, 1, 'duplicate PKGBUILD field exits 1');
+like($stderr, qr/duplicate pkgver assignment/,
+    'PKGBUILD parser diagnoses duplicate assignment');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/artix/openi2pd-openrc/.SRCINFO");
+    $text =~ s/^\tpkgver = 1[.]2[.]3$/\tpkgver = 9.9.9/m;
+    write_file($tree, 'contrib/artix/openi2pd-openrc/.SRCINFO', $text);
+});
+is($exit_code, 1, 'Artix init stale .SRCINFO exits 1');
+like($stderr, qr/contrib\/artix\/openi2pd-openrc\/[.]SRCINFO:3: pkgver/,
+    'Artix .SRCINFO diagnostic names path, line and field');
+
+# Documentation inventory, navigation and relative links.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    unlink "$tree/docs/packaging/DEBIAN.md" or die "remove doc: $!\n";
+});
+is($exit_code, 1, 'missing required packaging doc exits 1');
+like($stderr, qr/docs\/packaging\/DEBIAN[.]md: missing required packaging documentation file/,
+    'documentation checker diagnoses missing required page');
+like($stderr, qr/docs\/mkdocs[.]yml:.*docs\/packaging\/DEBIAN[.]md is missing/,
+    'navigation checker diagnoses missing nav target');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/docs/mkdocs.yml");
+    $text =~ s/^      - FEDORA[.]md: packaging\/FEDORA[.]md\n//m;
+    write_file($tree, 'docs/mkdocs.yml', $text);
+});
+is($exit_code, 1, 'unlisted packaging doc exits 1');
+like($stderr, qr/docs\/packaging\/FEDORA[.]md: packaging document is not listed/,
+    'navigation checker diagnoses an unlisted packaging page');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    write_file($tree, 'docs/packaging/ARCH.md',
+        "# ARCH.md\n\nSee [missing](NOT-THERE.md).\n");
+});
+is($exit_code, 1, 'broken packaging doc link exits 1');
+like($stderr, qr/docs\/packaging\/ARCH[.]md: relative link target NOT-THERE[.]md is missing/,
+    'documentation checker diagnoses a broken relative link');
+
+# License/notice paths and Python/inline interpreter prohibitions.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/i2pd.install");
+    $text =~ s/^usr\/share\/doc\/i2pd\/NOTICE\n//m;
+    write_file($tree, 'debian/i2pd.install', $text);
+});
+is($exit_code, 1, 'missing Debian NOTICE install entry exits 1');
+like($stderr, qr/missing required payload entry usr\/share\/doc\/i2pd\/NOTICE/,
+    'license/notice manifest validation names NOTICE');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    write_file($tree, 'debian/helper.py', "print('fixture')\n");
+});
+is($exit_code, 1, 'Python source in packaging tree exits 1');
+like($stderr, qr/debian\/helper[.]py: maintained Python source is forbidden/,
+    'Python file scan diagnostics name the source');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/rules");
+    $text .= "\noverride_dh_auto_test:\n\tperl -e 'print 1'\n";
+    write_file($tree, 'debian/rules', $text);
+});
+is($exit_code, 1, 'inline interpreter source exits 1');
+like($stderr, qr/debian\/rules: line .*inline interpreter source is forbidden/,
+    'inline interpreter scanner names path and line');
+
+done_testing();
+
+=head1 NAME
+
+packaging-inventory.t - Test::More regressions for the packaging inventory checker
+
+=head1 SYNOPSIS
+
+    prove -v tools/tests/packaging-inventory.t
+
+=head1 DESCRIPTION
+
+Builds private temporary repository fixtures for
+F<scripts/packaging/check-packaging-inventory.pl> and covers structured
+Debian, RPM, Homebrew, OpenBSD, AppArmor, Arch/Artix, documentation,
+version-parity, license-path and Python/inline-interpreter contracts.
+Every negative case is a witnessed mutation of a passing fixture, and every
+run asserts that the checker leaves the fixture tree unchanged.
+
+=head1 OUTPUT AND EXIT STATUS
+
+TAP output on STDOUT. Exits non-zero when an assertion fails. No network,
+compiler, package manager, repository mutation or real package build is
+performed.
+
+=head1 DEPENDENCIES
+
+Core Perl 5.16 modules: Errno, File::Basename, File::Path, File::Spec,
+File::Temp, FindBin, IPC::Open3 and Test::More.
+
+=head1 PORTABILITY
+
+Fixtures are private temporary directories and paths are assembled with
+File::Spec. The checker itself writes nothing.
+
+=cut

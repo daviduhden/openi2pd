@@ -20,11 +20,16 @@ validation.
 ## Scope and limitations
 
 The core domain `openi2pd_t` still owns network access and most router
-state persistence. The policy narrows the optional worker roles and the TUI, but it does
-not establish complete global privilege separation. The core write authority is gated by
-`openi2pd_core_state_writes` (default on) only as an explicit record of
-that legacy gap. Do not claim the target capability split is complete
-until every state write is delegated to storage or signer workers.
+state persistence. The policy narrows the optional worker roles and the
+TUI, but it does not establish complete global privilege separation. The
+legacy core state-write authority is gated by `openi2pd_core_state_writes`
+(default on) as an explicit record of that gap. The core still needs
+narrow, always-on authority to create and lock `/var/lib/i2pd/i2pd.lock`
+(`openi2pd_lock_t`) and to create or remove its TUI socket; that authority
+is not part of the tunable so disabling `openi2pd_core_state_writes` does
+not prevent the router from starting. Do not claim the target capability
+split is complete until every state write is delegated to storage or
+signer workers.
 
 Worker domains correspond to the roles in `privsep/Worker.cpp`. SELinux
 cannot select a domain from command-line arguments, so the spawner reads
@@ -113,11 +118,17 @@ sudo setsebool -P openi2pd_use_syslog on
 The policy labels `/usr/bin/i2pd` as `openi2pd_exec_t`,
 `/usr/bin/i2pd-tui` as `openi2pd_tui_exec_t`, `/etc/i2pd` as
 `openi2pd_conf_t`, `/usr/share/i2pd` as `openi2pd_cert_t`,
-`/var/lib/i2pd` as `openi2pd_var_lib_t`, `/run/i2pd` as
+`/var/lib/i2pd` as `openi2pd_var_lib_t`,
+`/var/lib/i2pd/i2pd.lock` as `openi2pd_lock_t`, `/run/i2pd` as
 `openi2pd_var_run_t`, `/var/log/i2pd` as `openi2pd_log_file_t` and
-the local TUI socket as `openi2pd_tui_sock_t`. The policy deliberately
-does not label `/var/lib/i2pd/certificates` through an old compatibility
-symlink.
+both default local TUI socket locations
+(`/var/lib/i2pd/i2pd-tui.sock` and `/run/i2pd/i2pd-tui.sock`) as
+`openi2pd_tui_sock_t`. The policy deliberately does not label
+`/var/lib/i2pd/certificates` through an old compatibility symlink.
+Existing custom data directories that already contain an `i2pd.lock`
+file labeled `openi2pd_var_lib_t` should be relabeled with
+`semanage fcontext -a -t openi2pd_lock_t` and `restorecon` before
+disabling `openi2pd_core_state_writes`.
 
 For a custom data directory, add a persistent rule and restore the
 label. Never use `chcon`; it does not survive a relabel or policy update.
@@ -139,15 +150,38 @@ restarting the service.
 
 ## Ports
 
-The policy labels the default local service ports `4444/tcp`
-(`openi2pd_http_port_t`), `4447/tcp` (`openi2pd_socks_port_t`),
-`7656/tcp` (`openi2pd_sam_port_t`), `7655/udp`
-(`openi2pd_sam_udp_port_t`), `2827/tcp` (`openi2pd_bob_port_t`),
-`7654/tcp` (`openi2pd_i2cp_port_t`) and `7650/tcp`
-(`openi2pd_i2pcontrol_port_t`). The type `openi2pd_port_t` is for fixed
-configured router transport ports; the default random NTCP2/SSU2 port
-is covered by `openi2pd_bind_unreserved_ports`, not by a broad port
-range label.
+A loadable policy module cannot contain base-policy port label
+statements, so the `.te` file defines the port types only. The RPM
+`i2pd-selinux` scriptlet installs the default labels idempotently with
+`semanage port -a` for `4444/tcp` (`openi2pd_http_port_t`), `4447/tcp`
+(`openi2pd_socks_port_t`), `7656/tcp` (`openi2pd_sam_port_t`),
+`7655/udp` (`openi2pd_sam_udp_port_t`), `2827/tcp`
+(`openi2pd_bob_port_t`), `7654/tcp` (`openi2pd_i2cp_port_t`) and
+`7650/tcp` (`openi2pd_i2pcontrol_port_t`). The scriptlet runs only when
+`selinuxenabled` reports an enabled SELinux kernel and the matching
+targeted store is available; it skips existing labels owned by another
+type and warns without aborting installation if labeling fails. During
+unsupported or disabled-SELinux container/image builds the labels may be
+skipped; the default `openi2pd_bind_unreserved_ports=on` boolean still
+permits the unreserved default ports. On Atomic and bootc images add the
+labels in the image transaction with `semanage port` when disabling that
+boolean. Uninstalling the policy removes only default labels that are
+still assigned to the openi2pd port types. Remove custom port labels that
+use openi2pd types before uninstalling the policy package so no local
+port entry references a removed type.
+
+Stock Fedora base policy already labels `4444/tcp` as
+`kerberos_port_t` and `4447/tcp` as `jboss_management_port_t`. The
+scriptlet leaves those pre-existing labels intact instead of overriding
+another service's assignment, and the module explicitly allows the core
+to use those base port types for the default HTTP and SOCKS proxy ports.
+To use the dedicated `openi2pd_http_port_t` or `openi2pd_socks_port_t`
+types instead, an administrator can relabel or move those services as
+part of a reviewed host change.
+
+The type `openi2pd_port_t` is for fixed configured router transport
+ports; the default random NTCP2/SSU2 port is covered by
+`openi2pd_bind_unreserved_ports`, not by a broad port range label.
 
 For a custom service port, add or modify a persistent label, then
 update the configuration and firewall:
@@ -167,12 +201,14 @@ the packaged unit otherwise runs with an empty capability set.
 ## TUI socket and logs
 
 The default TUI socket is `/var/lib/i2pd/i2pd-tui.sock` with mode
-`0600` and peer credential checks in the daemon. Run the TUI as the
-same account as the daemon, for example
+`0600` and peer credential checks in the daemon. The policy also labels
+`/run/i2pd/i2pd-tui.sock` as `openi2pd_tui_sock_t`; a custom socket path
+must be labeled with `semanage fcontext -a -t openi2pd_tui_sock_t` and
+`restorecon`. Run the TUI as the same account as the daemon, for example
 `sudo -u i2pd i2pd-tui --service`. If you need the shared configuration
-file, pass `--conf /etc/i2pd/i2pd.conf`. The TUI can traverse
-`/var/lib/i2pd` only to reach the labeled socket; it cannot read keys,
-netDb state or other data files.
+file, pass `--conf /etc/i2pd/i2pd.conf`. The TUI connects only through
+the labeled socket and cannot read keys, netDb state or other data
+files.
 
 The packaged unit logs to the journal by default. For an isolated file
 log, override `ExecStart` to remove `--log=stdout`, set `log = file` and
@@ -212,18 +248,44 @@ evidence and fix the policy or configuration instead.
 
 On Fedora Atomic and bootc systems (including `rpm-ostree` deployments
 and image builds), the SELinux module is part of the image or layered
-deployment and is compiled and loaded through the deployment transaction. A policy update takes effect after rebooting
-into the new deployment; use `restorecon` for changed labels and
-`touch /.autorelabel` plus reboot only when a full relabel is required.
-Do not edit `/usr` or copy policy files into `/etc/selinux` by hand.
+deployment and is compiled and loaded through the deployment transaction.
+A policy update takes effect after rebooting into the new deployment;
+use `restorecon` for changed labels and `touch /.autorelabel` plus reboot
+only when a full relabel is required. The port-label scriptlet is
+idempotent and guarded for disabled SELinux and absent policy stores; on
+image-based systems add any needed default or custom labels with
+`semanage port` in the image or deployment. Do not edit `/usr` or copy
+policy files into `/etc/selinux` by hand.
+
+## Static residuals
+
+The core and supervisor domains keep generic `proc_t:file` read/write
+access because the role hook reads `/proc/self/attr/current` and writes
+`/proc/self/attr/exec`; the shipped targeted policy macros do not expose
+a narrower distinct `/proc/*/attr` type to a loadable module. This is a
+documented residual to narrow if the base policy gains a suitable type.
+The router, data and torrent storage workers share the
+`openi2pd_var_lib_t` and `openi2pd_torrent_t` file types, so the domain
+boundary separates their capabilities and networks but does not split
+individual key and state files between storage workers; per-file type
+separation would require additional labeled artifact classes. The core
+also retains legacy network and state-write authority; this policy does
+not claim global privilege separation.
 
 ## Validation status
 
 The policy files, transitions, labels, ports and booleans are reviewed
-statically. No `semodule` load, enforcing-mode VM run, AVC-free check,
-custom-port/custom-path test, worker-role transition test, TUI socket
-test, logrotate test or Atomic policy-update test has been executed for
-this change. Plain container tests can check file contents and RPM
-payload rules only; they cannot establish enforcing-mode behavior.
-Host firewall, systemd hardening, application IPC authentication and
-correct SELinux labels remain complementary requirements.
+statically. Historical manual run `51415543068` failed when the
+loadable module carried a top-level port label statement and when the
+RPM build required `pkgconfig(systemd)` without `systemd-devel`; those
+defects are corrected statically with the scriptlet port labels and the
+explicit build dependency. No fresh `semodule` load, enforcing-mode VM
+run, AVC-free check, custom-port/custom-path test, worker-role
+transition test, TUI socket test, lock-file test, logrotate test or
+Atomic policy-update test has passed for this change. The VM helpers
+report host KVM diagnostics; the Atomic helper requires KVM by default
+and accepts `ATOMIC_VM_ALLOW_TCG=1` only as a slow explicit fallback.
+Plain container tests can check file contents and RPM payload rules
+only; they cannot establish enforcing-mode behavior. Host firewall,
+systemd hardening, application IPC authentication and correct SELinux
+labels remain complementary requirements.

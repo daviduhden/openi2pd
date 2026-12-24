@@ -40,6 +40,14 @@ Comment: Bundled I2P reseed and family trust anchors (public certificates, not
  executable code). They are redistributed verbatim by the issuing projects;
  see the certificate contents and docs/security for provenance.
 
+Files: contrib/apparmor/*
+Copyright: 2013-2026 The PurpleI2P Project
+           2026 David Uhden Collado
+License: BSD-3-Clause
+Comment: Distribution AppArmor profiles and their documentation. The
+ docker-i2pd file is an operator sample and is not installed by CMake or any
+ package.
+
 Files: android/gradle/wrapper/*
 Copyright: 2015 the original Gradle wrapper authors
 License: Apache-2.0

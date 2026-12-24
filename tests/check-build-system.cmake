@@ -161,6 +161,10 @@ foreach(_module_cmake IN LISTS _i2pd_module_cmake_files)
     "Helper CMake module clones a repository")
   assert_absent("${_module_cmake_text}" "file(GLOB"
     "Helper CMake module uses a source glob")
+  assert_absent("${_module_cmake_text}" "string(TIMESTAMP"
+    "Helper CMake module embeds a build timestamp")
+  assert_absent("${_module_cmake_text}" "file(TIMESTAMP"
+    "Helper CMake module reads a build timestamp")
 endforeach()
 
 # Platform-independent dependency discovery: no injected prefixes.
@@ -171,6 +175,18 @@ foreach(path_needle IN ITEMS "/usr/include" "/usr/local/include" "/opt/local/inc
   assert_absent("${tests_cmake_text}" "${path_needle}" "Tests CMake hardcodes an installation path")
   assert_absent("${android_cmake_text}" "${path_needle}" "Android CMake hardcodes an installation path")
 endforeach()
+# Reproducibility and caller-controlled search paths: the project must not
+# embed the current clock or force dependency prefixes into a build.
+foreach(_reproducible_text IN ITEMS "${top_cmake_text}" "${miniupnpc_text}")
+  assert_absent("${_reproducible_text}" "string(TIMESTAMP"
+    "CMake embeds a build timestamp")
+  assert_absent("${_reproducible_text}" "file(TIMESTAMP"
+    "CMake reads a build timestamp")
+endforeach()
+assert_absent("${top_cmake_text}" "set(CMAKE_PREFIX_PATH"
+  "top-level CMake must not force dependency prefixes")
+assert_absent("${top_cmake_text}" "set(CMAKE_FIND_ROOT_PATH"
+  "top-level CMake must not force dependency search roots")
 
 # Dependency floors and removed compatibility branches are part of the
 # maintained contract. These are compile-free source checks.
@@ -186,6 +202,8 @@ foreach(required IN ITEMS "OpenSSL 3.0.2" "LibreSSL 4.0" "cmake_minimum_required
     "i2pd_apply_dialect(i2pd_privsep PRIVATE)" "i2pd_apply_dialect(libi2pd PUBLIC)"
     "Expected.h lives in libi2pd" "MiniUPnPc 2.2.6" "I2PD_ATOMIC_LIBRARIES"
     "WITH_STATIC cannot be combined" "I2PD_REQUIRE_PERL"
+    "I2PD_PERL_CRITIC requires BUILD_TESTING=ON"
+    "configure with -DWITH_UPNP=OFF"
     "OPENSSL_SSL_LIBRARY};\${OPENSSL_CRYPTO_LIBRARY")
   string(FIND "${top_cmake_text}" "${required}" position)
   if(position EQUAL -1)
@@ -205,6 +223,19 @@ assert_present("${presets_text}" "\"generator\": \"Ninja\"" "CMake presets must 
 assert_present("${presets_text}" "\"version\": 5" "CMake presets must use the CMake 3.25 schema")
 assert_present("${presets_text}" "\"minor\": 25" "Preset schema 5 requires CMake 3.25 (installPresets)")
 assert_present("${presets_text}" "\"installPresets\"" "CMake presets must expose the install path")
+assert_present("${top_cmake_text}" "include(GNUInstallDirs)"
+  "install destinations must use GNUInstallDirs")
+assert_absent("${top_cmake_text}" "CMAKE_INSTALL_RUNSTATEDIR"
+  "CMake must not reference or install into the service-managed runtime directory")
+# Every default install destination is relative to the configured prefix
+# (DESTDIR-compatible); absolute host paths belong only to explicit
+# service-directory overrides supplied by the caller.
+foreach(_absolute_destination IN ITEMS
+    "DESTINATION /usr" "DESTINATION /etc" "DESTINATION /var"
+    "DESTINATION \"/usr" "DESTINATION \"/etc" "DESTINATION \"/var")
+  assert_absent("${top_cmake_text}" "${_absolute_destination}"
+    "CMake install destinations must be relative to CMAKE_INSTALL_PREFIX")
+endforeach()
 assert_present("${top_cmake_text}" "COMPONENT Development" "development installs need a component")
 assert_present("${top_cmake_text}"
   "ARCHIVE DESTINATION \${CMAKE_INSTALL_LIBDIR} COMPONENT Libraries"
@@ -213,6 +244,10 @@ assert_present("${top_cmake_text}"
   "LIBRARY DESTINATION \${CMAKE_INSTALL_LIBDIR} COMPONENT Libraries"
   "shared library artifacts must be assigned to the Libraries component")
 assert_present("${top_cmake_text}" "COMPONENT Tui" "the TUI needs a separate install component")
+assert_present("${top_cmake_text}" "COMPONENT Runtime" "the router needs a Runtime component")
+assert_present("${top_cmake_text}" "COMPONENT Tools" "the tools need a Tools component")
+assert_present("${top_cmake_text}" "COMPONENT Documentation"
+  "documentation needs a Documentation component")
 assert_present("${top_cmake_text}" "COMPONENT Service" "service files need a separate install component")
 assert_present("${top_cmake_text}" "configure_package_config_file"
   "the package config must use configure_package_config_file")
@@ -225,6 +260,52 @@ assert_present("${top_cmake_text}" "COMPATIBILITY ExactVersion"
 assert_present("${top_cmake_text}" "lib/systemd/system" "systemd units need an architecture-independent path")
 assert_absent("${top_cmake_text}" "CMAKE_INSTALL_LIBDIR}/systemd/system"
   "systemd unit destination must not use multiarch LIBDIR")
+# Security/AppArmor is an explicit, Linux-only opt-in with its own
+# install component. The maintained daemon and TUI profiles are installed;
+# the container sample remains an operator-copied file.
+assert_present("${top_cmake_text}"
+  "option(I2PD_INSTALL_APPARMOR \"Install the AppArmor daemon profile\"        OFF)"
+  "AppArmor profile installation must default to OFF")
+assert_present("${top_cmake_text}" "I2PD_INSTALL_APPARMOR is only supported on Linux"
+  "AppArmor installation must reject non-Linux targets")
+assert_present("${top_cmake_text}" "contrib/apparmor/usr.bin.i2pd"
+  "CMake must install the maintained AppArmor daemon profile")
+assert_present("${top_cmake_text}" "contrib/apparmor/usr.bin.i2pd-tui"
+  "CMake must install the AppArmor TUI profile when the TUI target exists")
+assert_present("${top_cmake_text}"
+  "DESTINATION \${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d"
+  "AppArmor profiles must install under the system configuration directory")
+assert_present("${top_cmake_text}" "COMPONENT Security"
+  "AppArmor profiles need a separate Security install component")
+assert_absent("${top_cmake_text}" "contrib/apparmor/docker-i2pd"
+  "the container AppArmor sample must stay an operator-copied file")
+# Declarative sysusers/tmpfiles policy can be staged independently of the
+# systemd unit; defaults remain OFF to avoid duplicating Debian's copies.
+assert_present("${top_cmake_text}"
+  "option(I2PD_INSTALL_SYSUSERS \"Install sysusers.d policy without a systemd service definition\" OFF)"
+  "sysusers.d policy needs an explicit opt-in for non-systemd managers")
+assert_present("${top_cmake_text}"
+  "option(I2PD_INSTALL_TMPFILES \"Install tmpfiles.d policy without a systemd service definition\" OFF)"
+  "tmpfiles.d policy needs an explicit opt-in for non-systemd managers")
+assert_present("${top_cmake_text}"
+  "if(I2PD_SERVICE_MANAGER STREQUAL \"systemd\" OR I2PD_INSTALL_SYSUSERS)"
+  "sysusers.d policy must be installed for systemd or explicit opt-in")
+assert_present("${top_cmake_text}"
+  "if(I2PD_SERVICE_MANAGER STREQUAL \"systemd\" OR I2PD_INSTALL_TMPFILES)"
+  "tmpfiles.d policy must be installed for systemd or explicit opt-in")
+assert_present("${top_cmake_text}" "DESTINATION \"lib/sysusers.d\""
+  "sysusers.d policy must use the non-multiarch lib/sysusers.d path")
+assert_present("${top_cmake_text}" "DESTINATION \"lib/tmpfiles.d\""
+  "tmpfiles.d policy must use the non-multiarch lib/tmpfiles.d path")
+assert_present("${top_cmake_text}" "RENAME i2pd.conf"
+  "sysusers/tmpfiles policy must be installed as i2pd.conf")
+assert_absent("${top_cmake_text}" "openi2pd.conf"
+  "CMake must not install the policy under the old openi2pd.conf name")
+assert_present("${top_cmake_text}"
+  "I2PD_INSTALL_SYSUSERS/I2PD_INSTALL_TMPFILES are only supported on "
+  "sysusers/tmpfiles installation must reject non-Linux targets")
+assert_present("${top_cmake_text}" "option(I2PD_S6RC_BASE_DEPENDENCY"
+  "the s6-rc base dependency must be selectable for distributions without it")
 assert_present("${top_cmake_text}" "COMPONENTS program_options json url"
   "torrent builds require the compiled Boost.JSON/URL components")
 assert_present("${top_cmake_text}" "OPTIONAL_COMPONENTS container"
@@ -401,6 +482,10 @@ foreach(required IN ITEMS
     "I2PD_BUILD_JNI"
     "I2PD_INSTALL_DOCS"
     "I2PD_INSTALL_CONFIG"
+    "I2PD_INSTALL_APPARMOR"
+    "I2PD_INSTALL_SYSUSERS"
+    "I2PD_INSTALL_TMPFILES"
+    "I2PD_S6RC_BASE_DEPENDENCY"
     "I2PD_PERL_CRITIC"
     "BUILD_TESTING"
     "i2pd_privsep"
@@ -423,21 +508,22 @@ string(FIND "${top_cmake_text}" "set(I2PD_SERVICE_MANAGER \"none\" CACHE STRING"
 if(service_default EQUAL -1)
   message(FATAL_ERROR "I2PD_SERVICE_MANAGER must default to none")
 endif()
-foreach(manager IN ITEMS none systemd openrc runit s6 s6-rc shepherd sysvinit)
+foreach(manager IN ITEMS none systemd openrc runit s6 s6-rc shepherd sysvinit dinit)
   string(FIND "${top_cmake_text}" "\"${manager}\"" manager_position)
   if(manager_position EQUAL -1)
     message(FATAL_ERROR "I2PD_SERVICE_MANAGER is missing supported value '${manager}'")
   endif()
 endforeach()
-# dinit and Upstart are sample definitions, not selectable install
-# components.
-foreach(sample IN ITEMS dinit upstart)
-  string(FIND "${top_cmake_text}" "\"${sample}\"" sample_position)
-  if(NOT sample_position EQUAL -1)
-    message(FATAL_ERROR
-      "I2PD_SERVICE_MANAGER must not offer the uninstalled ${sample} sample")
-  endif()
-endforeach()
+# dinit is a selectable manager installed as a plain /etc/dinit.d/i2pd
+# description. Upstart remains an unselected sample definition.
+assert_present("${top_cmake_text}"
+  "set(_i2pd_service_dir \"\${CMAKE_INSTALL_SYSCONFDIR}/dinit.d\")"
+  "dinit services must default to \${CMAKE_INSTALL_SYSCONFDIR}/dinit.d")
+assert_present("${top_cmake_text}"
+  "elseif(I2PD_SERVICE_MANAGER STREQUAL \"dinit\")"
+  "dinit needs an install branch")
+assert_absent("${top_cmake_text}" "upstart"
+  "I2PD_SERVICE_MANAGER must not offer the uninstalled Upstart sample")
 foreach(service_source IN ITEMS
     "contrib/i2pd.service"
     "contrib/sysvinit/i2pd"
@@ -460,6 +546,7 @@ foreach(service_source IN ITEMS
     "contrib/s6-rc/source/i2pd/timeout-finish"
     "contrib/s6-rc/source/i2pd/dependencies.d/base"
     "contrib/shepherd/i2pd.scm"
+    "contrib/dinit/i2pd"
     "contrib/sysusers.d/i2pd.conf"
     "contrib/tmpfiles.d/i2pd.conf")
   string(REGEX MATCHALL "${service_source}" service_matches "${top_cmake_text}")
@@ -587,6 +674,27 @@ string(FIND "${top_cmake_text}"
 if(config_guard EQUAL -1)
   message(FATAL_ERROR "CMake must reject a service manager without I2PD_INSTALL_CONFIG")
 endif()
+# The packaged service definitions start the router binary, so selecting
+# a manager without building it is rejected as well.
+assert_present("${top_cmake_text}"
+  "I2PD_SERVICE_MANAGER=\${I2PD_SERVICE_MANAGER} requires WITH_BINARY=ON; "
+  "CMake must reject a service manager without WITH_BINARY")
+# The new packaging/component options are documented with the same names
+# as the cache entries.
+read_required("${PROJECT_ROOT}/docs/build-system.md" build_system_doc_text)
+foreach(_documented IN ITEMS
+    "I2PD_INSTALL_APPARMOR" "Security" "I2PD_INSTALL_SYSUSERS"
+    "I2PD_INSTALL_TMPFILES" "I2PD_S6RC_BASE_DEPENDENCY" "dinit"
+    "CMAKE_INSTALL_RUNSTATEDIR")
+  assert_present("${build_system_doc_text}" "${_documented}"
+    "docs/build-system.md must document the build-system option/component")
+endforeach()
+read_required("${PROJECT_ROOT}/docs/dependencies.md" dependencies_doc_text)
+foreach(_documented IN ITEMS
+    "Devuan" "Ubuntu" "Artix" "Arch" "AppArmor" "dinit" "SOURCE_DATE_EPOCH")
+  assert_present("${dependencies_doc_text}" "${_documented}"
+    "docs/dependencies.md must document the packaging/dependency contract")
+endforeach()
 
 string(FIND "${root_make}" "CMAKE_GENERATOR = Ninja" generator_position)
 if(generator_position EQUAL -1)
@@ -949,9 +1057,9 @@ foreach(_rpm_text IN ITEMS "${rpm_text}" "${rpm_git_text}")
     "RPM spec lacks the Boost.JSON build dependency")
   assert_present("${_rpm_text}" "boost-url"
     "RPM spec lacks the Boost.URL build dependency")
-  assert_present("${_rpm_text}" "%{_sysusersdir}/openi2pd.conf"
+  assert_present("${_rpm_text}" "%{_sysusersdir}/i2pd.conf"
     "RPM spec lacks declarative sysusers policy")
-  assert_present("${_rpm_text}" "%{_tmpfilesdir}/openi2pd.conf"
+  assert_present("${_rpm_text}" "%{_tmpfilesdir}/i2pd.conf"
     "RPM spec lacks declarative tmpfiles policy")
   assert_present("${_rpm_text}" "%systemd_post i2pd.service"
     "RPM spec lacks the systemd post macro")

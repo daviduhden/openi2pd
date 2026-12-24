@@ -11,17 +11,18 @@
 
 set -e
 
+#DEBHELPER#
+
 if [ "$1" = "purge" ]; then
 	# Removal preserves state; purge intentionally deletes configuration,
 	# logs and router data, including any identity keys in the data
-	# directory.
+	# directory. The debhelper snippet runs first so unit/init cleanup
+	# finishes before the directories disappear.
 	rm -f /etc/default/i2pd
 	rm -rf /etc/i2pd
 	rm -rf /var/lib/i2pd
 	rm -rf /var/log/i2pd
 	rm -rf /run/i2pd
 fi
-
-#DEBHELPER#
 
 exit 0

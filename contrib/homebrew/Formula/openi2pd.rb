@@ -19,10 +19,10 @@ class Openi2pd < Formula
     strategy :github_latest
   end
 
-  depends_on :linux
   depends_on "cmake" => :build
   depends_on "ninja" => :build
   depends_on "boost"
+  depends_on :linux
   depends_on "miniupnpc"
   depends_on "ncurses"
   depends_on "openssl@4"
@@ -41,6 +41,7 @@ class Openi2pd < Formula
     openssl = dep("openssl")
     zlib = dep("zlib")
     prefixes = [boost, miniupnpc, ncurses, openssl, zlib].map(&:opt_prefix)
+    miniupnpc_library = miniupnpc.opt_lib/shared_library("libminiupnpc")
 
     args = [
       "-DCMAKE_BUILD_TYPE=Release",
@@ -49,7 +50,7 @@ class Openi2pd < Formula
       "-DOPENSSL_ROOT_DIR=#{openssl.opt_prefix}",
       "-DZLIB_ROOT=#{zlib.opt_prefix}",
       "-DMINIUPNPC_INCLUDE_DIR=#{miniupnpc.opt_include}",
-      "-DMINIUPNPC_LIBRARY=#{miniupnpc.opt_lib/shared_library("libminiupnpc")}",
+      "-DMINIUPNPC_LIBRARY=#{miniupnpc_library}",
       "-DWITH_BINARY=ON",
       "-DWITH_LIBRARY=OFF",
       "-DWITH_UPNP=ON",
@@ -85,7 +86,7 @@ class Openi2pd < Formula
     libexec.install bin/"i2pdctl"
     (bin/"i2pdctl").write_env_script(
       libexec/"i2pdctl",
-      PATH: "#{openssl.opt_bin}:" + '${PATH}'
+      PATH: "#{openssl.opt_bin}:${PATH}",
     )
   end
 
@@ -193,9 +194,9 @@ class Openi2pd < Formula
 
     (testpath/"plain.txt").write "openi2pd homebrew test\n"
     (testpath/"plain.b64").write shell_output(
-      "#{bin}/i2pbase64 #{testpath}/plain.txt"
+      "#{bin}/i2pbase64 #{testpath}/plain.txt",
     )
     assert_equal "openi2pd homebrew test\n",
-                 shell_output("#{bin}/i2pbase64 -d #{testpath}/plain.b64")
+                 shell_output("#{bin}/i2pbase64 -d #{testpath}/plain.b64"),
   end
 end

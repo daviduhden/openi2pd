@@ -1,0 +1,500 @@
+#!/usr/bin/env bash
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: Debian/Devuan/Ubuntu container package validation.
+#
+# Runs inside an official Debian-derivative container as root. It verifies
+# the supplied deterministic source archive and checksum manifest, installs
+# the distribution's official Debian build and audit tools, builds the source
+# and binary packages from a clean extraction, inspects metadata, lints the
+# changes file, installs the packages, verifies installed files, init script
+# syntax and AppArmor parsing, exercises reinstall/remove/purge and writes
+# build evidence. MODE=upgrade-lifecycle additionally builds and installs a
+# bumped-revision upgrade; MODE=repro-build only emits package artifacts for
+# reproducibility comparison. It never starts the router service, loads
+# AppArmor into the kernel, or publishes packages.
+
+set -euo pipefail
+
+export LC_ALL=C
+export TZ=UTC
+export DEBIAN_FRONTEND=noninteractive
+
+fail() {
+  printf 'debian-derivative-test: %s\n' "$*" >&2
+  exit 1
+}
+
+if [ "$(id -u)" -ne 0 ]; then
+  fail "must run as root inside the disposable derivative container"
+fi
+
+mode="${MODE:-full}"
+case "$mode" in
+  full | upgrade-lifecycle | repro-build) ;;
+  *) fail "MODE must be full, upgrade-lifecycle or repro-build" ;;
+esac
+
+orig_pwd="$PWD"
+distro_id="${DISTRO_ID:-debian-local}"
+derivative_image="${DEBIAN_IMAGE:-unavailable}"
+run_autopkgtest="${RUN_AUTOPKGTEST:-0}"
+case "$run_autopkgtest" in
+  0 | 1) ;;
+  *) fail "RUN_AUTOPKGTEST must be 0 or 1" ;;
+esac
+
+[ -n "${SOURCE_ARCHIVE:-}" ] || fail "SOURCE_ARCHIVE is required"
+[ -n "${SOURCE_SHA256_FILE:-}" ] || fail "SOURCE_SHA256_FILE is required"
+[ -n "${SOURCE_DATE_EPOCH:-}" ] || fail "SOURCE_DATE_EPOCH is required"
+case "$SOURCE_DATE_EPOCH" in
+  *[!0-9]*) fail "SOURCE_DATE_EPOCH must be an integer" ;;
+esac
+[ -n "${I2PD_VERSION:-}" ] || fail "I2PD_VERSION is required"
+
+resolve_path() {
+  local value=$1
+  case "$value" in
+    /*) printf '%s\n' "$value" ;;
+    *) printf '%s\n' "$orig_pwd/$value" ;;
+  esac
+}
+
+archive="$(resolve_path "$SOURCE_ARCHIVE")"
+manifest="$(resolve_path "$SOURCE_SHA256_FILE")"
+[ -f "$archive" ] || fail "source archive not found: $archive"
+[ -f "$manifest" ] || fail "source checksum manifest not found: $manifest"
+archive="$(cd "$(dirname "$archive")" && pwd)/$(basename "$archive")"
+manifest="$(cd "$(dirname "$manifest")" && pwd)/$(basename "$manifest")"
+
+output_dir="$(resolve_path "${OUTPUT_DIR:-deb-out/$distro_id}")"
+mkdir -p "$output_dir"
+output_dir="$(cd "$output_dir" && pwd)"
+
+archive_name="$(basename "$archive")"
+expected_sha="$(
+  awk -v name="$archive_name" '
+    /^[[:space:]]*#/ || NF == 0 { next }
+    {
+      hash = $1
+      fname = $2
+      sub(/^\*/, "", fname)
+      if (NF >= 2 && fname == name && hash ~ /^[0-9a-fA-F]{64}$/) {
+        found = 1
+        print tolower(hash)
+        exit
+      }
+      if (NF == 1 && hash ~ /^[0-9a-fA-F]{64}$/) {
+        sole = tolower(hash)
+      }
+    }
+    END {
+      if (!found && sole != "") print sole
+    }
+  ' "$manifest"
+)" || fail "cannot read source checksum manifest"
+[ -n "$expected_sha" ] ||
+  fail "source archive $archive_name is not listed in $manifest"
+actual_sha="$(sha256sum "$archive" | awk '{print $1}')"
+[ "$actual_sha" = "$expected_sha" ] ||
+  fail "source archive SHA-256 mismatch: expected $expected_sha got $actual_sha"
+gzip -t "$archive" || fail "source archive is not a valid gzip stream"
+
+if [ "$mode" = repro-build ]; then
+  umask 022
+  work_dir="$orig_pwd/build-work"
+  rm -rf -- "$work_dir"
+  mkdir -p "$work_dir"
+  export DEB_BUILD_OPTIONS="${DEB_BUILD_OPTIONS:-parallel=1}"
+else
+  work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openi2pd-deb.XXXXXX")"
+fi
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  rm -rf -- "$work_dir"
+  exit "$rc"
+}
+trap cleanup EXIT
+
+if [ ! -e /usr/sbin/policy-rc.d ]; then
+  printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
+  chmod 0755 /usr/sbin/policy-rc.d
+fi
+
+printf 'debian-derivative-test: %s archive=%s sha256=%s mode=%s\n' \
+  "$distro_id" "$archive_name" "$actual_sha" "$mode"
+
+apt-get -o Acquire::Retries=3 update -qq
+apt-get install -y --no-install-recommends \
+  build-essential ca-certificates dpkg-dev debhelper devscripts equivs \
+  fakeroot lintian apparmor apparmor-utils desktop-file-utils \
+  openssl perl shellcheck
+
+for package_name in autopkgtest sbuild pbuilder piuparts; do
+  if ! dpkg-query -W -f='${Status}' "$package_name" 2>/dev/null |
+    grep -q 'install ok installed'; then
+    if ! apt-get install -y --no-install-recommends "$package_name" \
+      >"$output_dir/apt-optional-$package_name.log" 2>&1; then
+      printf '%s=unavailable\n' "$package_name" \
+        >>"$output_dir/tools-unavailable.txt"
+    fi
+  fi
+done
+if [ "$run_autopkgtest" = 1 ] && ! command -v autopkgtest >/dev/null 2>&1; then
+  fail "RUN_AUTOPKGTEST=1 requires the autopkgtest command"
+fi
+
+{
+  for tool in dpkg-buildpackage debuild sbuild pbuilder lintian autopkgtest \
+    piuparts; do
+    if command -v "$tool" >/dev/null 2>&1; then
+      printf '%s=%s\n' "$tool" "$("$tool" --version 2>&1 | head -n 1 || true)"
+    else
+      printf '%s=unavailable\n' "$tool"
+    fi
+  done
+  printf 'os_release=%s\n' "$(
+    awk -F= '$1 == "PRETTY_NAME" { gsub(/"/, "", $2); print $2; exit }' \
+      /etc/os-release 2>/dev/null || printf unknown
+  )"
+  printf 'kernel=%s\n' "$(uname -srm)"
+} >"$output_dir/tools.txt"
+
+prepare_tree() {
+  local label=$1 parent=$2
+  local extract="$work_dir/extract-$label"
+  mkdir -p "$extract"
+  tar -xzf "$archive" -C "$extract"
+  local top="$extract/openi2pd-$I2PD_VERSION"
+  [ -d "$top" ] || fail "archive lacks top directory openi2pd-$I2PD_VERSION"
+  [ -d "$top/debian" ] || fail "source tree lacks debian/ packaging"
+  [ -f "$top/debian/changelog" ] || fail "source tree lacks debian/changelog"
+
+  local product_version
+  product_version="$(
+    awk '
+      /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major = $3 }
+      /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor = $3 }
+      /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro = $3 }
+      END { print major "." minor "." micro }
+    ' "$top/libi2pd/version.h"
+  )"
+  [ "$product_version" = "$I2PD_VERSION" ] ||
+    fail "version.h product version $product_version does not match $I2PD_VERSION"
+
+  TREE_SOURCE="$(dpkg-parsechangelog -l "$top/debian/changelog" -S Source)"
+  TREE_VERSION="$(dpkg-parsechangelog -l "$top/debian/changelog" -S Version)"
+  case "$TREE_VERSION" in
+    *-*) TREE_UPSTREAM="${TREE_VERSION%-*}" ;;
+    *) fail "Debian version must include a revision: $TREE_VERSION" ;;
+  esac
+  [ -n "$TREE_SOURCE" ] || fail "cannot determine Debian source name"
+  [ -n "$TREE_UPSTREAM" ] || fail "cannot determine Debian upstream version"
+
+  mkdir -p "$parent"
+  TREE="$parent/${TREE_SOURCE}-${TREE_UPSTREAM}"
+  mv -- "$top" "$TREE"
+  tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" \
+    --owner=0 --group=0 --numeric-owner \
+    --exclude="${TREE_SOURCE}-${TREE_UPSTREAM}/debian" \
+    -cf - -C "$parent" "${TREE_SOURCE}-${TREE_UPSTREAM}" |
+    gzip -n >"$parent/${TREE_SOURCE}_${TREE_UPSTREAM}.orig.tar.gz"
+}
+
+install_build_deps() {
+  local tree=$1
+  if ! (
+    cd "$tree"
+    mk-build-deps --install --remove \
+      --tool 'apt-get -y --no-install-recommends' debian/control
+  ) >"$output_dir/build-deps.log" 2>&1; then
+    cat "$output_dir/build-deps.log" >&2
+    fail "cannot install Debian build dependencies"
+  fi
+}
+
+build_source_and_binary() {
+  local tree=$1 log=$2
+  if ! (
+    cd "$tree"
+    dpkg-buildpackage -us -uc -sa
+  ) 2>&1 | tee "$log"; then
+    fail "dpkg-buildpackage failed; see $(basename "$log")"
+  fi
+}
+
+collect_artifacts() {
+  local from=$1 to=$2
+  mkdir -p "$to"
+  mapfile -d '' -t artifacts < <(
+    find "$from" -maxdepth 1 -type f \( \
+      -name '*.deb' -o -name '*.ddeb' -o -name '*.dsc' \
+      -o -name '*.changes' -o -name '*.buildinfo' \
+      -o -name '*.orig.tar.*' -o -name '*.debian.tar.*' \
+      \) -print0 | LC_ALL=C sort -z
+  )
+  ((${#artifacts[@]} > 0)) ||
+    fail "no Debian source or binary artifacts found under $from"
+  local file
+  for file in "${artifacts[@]}"; do
+    cp -- "$file" "$to/"
+  done
+}
+
+write_metadata() {
+  local parent=$1 tree=$2
+  {
+    printf 'distro_id=%s\n' "$distro_id"
+    printf 'image=%s\n' "$derivative_image"
+    printf 'mode=%s\n' "$mode"
+    printf 'source_name=%s\n' "$TREE_SOURCE"
+    printf 'source_version=%s\n' "$TREE_VERSION"
+    printf 'debian_version=%s\n' \
+      "$(dpkg-parsechangelog -l "$tree/debian/changelog" -S Version)"
+    printf 'source_archive=%s\n' "$archive_name"
+    printf 'source_archive_sha256=%s\n' "$actual_sha"
+    printf 'source_revision=%s\n' "${SOURCE_REVISION:-unavailable}"
+    printf 'source_date_epoch=%s\n' "$SOURCE_DATE_EPOCH"
+    printf 'product_version=%s\n' "$I2PD_VERSION"
+  } >"$output_dir/metadata.txt"
+  {
+    mapfile -d '' -t changes_files < <(
+      find "$parent" -maxdepth 1 -type f -name '*.changes' -print0 |
+        LC_ALL=C sort -z
+    )
+    ((${#changes_files[@]} > 0)) ||
+      fail "no .changes file produced for metadata inspection"
+    for changes in "${changes_files[@]}"; do
+      printf '== %s ==\n' "$(basename "$changes")"
+      sed -n '1,120p' "$changes"
+    done
+  } >>"$output_dir/metadata.txt"
+  {
+    mapfile -d '' -t debs < <(
+      find "$parent" -maxdepth 1 -type f -name '*.deb' -print0 |
+        LC_ALL=C sort -z
+    )
+    ((${#debs[@]} > 0)) || fail "no binary .deb files produced"
+    for deb in "${debs[@]}"; do
+      printf '== %s ==\n' "$(basename "$deb")"
+      dpkg-deb --field "$deb"
+      printf -- '-- contents --\n'
+      dpkg-deb --contents "$deb"
+    done
+  } >"$output_dir/package-files.txt"
+}
+
+run_lintian() {
+  local parent=$1 log=$2 build_log=$3
+  local changes
+  changes="$(find "$parent" -maxdepth 1 -type f -name '*.changes' -print -quit)"
+  [ -n "$changes" ] || fail "no .changes file for lintian"
+  if ! lintian --profile debian --fail-on error "$changes" 2>&1 | tee "$log"; then
+    fail "lintian reported an error; see $(basename "$log")"
+  fi
+  if grep -Eq 'debugedit: .*Unknown DWARF DW_FORM_0x1f2[01]' "$build_log" \
+    2>/dev/null; then
+    fail "debugedit rejected DWZ alternate references"
+  fi
+}
+
+install_packages() {
+  local parent=$1
+  mapfile -d '' -t local_debs < <(
+    find "$parent" -maxdepth 1 -type f -name '*.deb' \
+      ! -name '*dbgsym*' -print0 | LC_ALL=C sort -z
+  )
+  ((${#local_debs[@]} > 0)) || fail "no installable .deb files found"
+  apt-get install -y --no-install-recommends "${local_debs[@]}"
+}
+
+validate_installed() {
+  local tree=$1
+  local log=$2
+  local run_autopkgtest_now=${3:-1}
+  local run_smoke_now=${4:-1}
+  command -v apparmor_parser >/dev/null 2>&1 ||
+    fail "apparmor_parser is required for profile parsing"
+  apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd \
+    >"$output_dir/apparmor-parse.log" 2>&1 ||
+    fail "apparmor_parser rejected the installed daemon profile"
+  if [ -f /etc/apparmor.d/usr.bin.i2pd-tui ]; then
+    apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd-tui \
+      >"$output_dir/apparmor-parse-tui.log" 2>&1 ||
+      fail "apparmor_parser rejected the installed TUI profile"
+  fi
+  desktop-file-validate /usr/share/applications/openi2pd.desktop \
+    >"$output_dir/desktop-file-validate.log" 2>&1 ||
+    fail "desktop-file-validate rejected the TUI launcher"
+  sh -n /etc/init.d/i2pd || fail "/etc/init.d/i2pd has invalid shell syntax"
+  sh -n /var/lib/dpkg/info/i2pd.postinst ||
+    fail "i2pd postinst has invalid shell syntax"
+  sh -n /var/lib/dpkg/info/i2pd.postrm ||
+    fail "i2pd postrm has invalid shell syntax"
+  [ "$(stat -c '%U:%G %a' /etc/i2pd/i2pd.conf)" = "root:root 644" ] ||
+    fail "/etc/i2pd/i2pd.conf has unexpected ownership or mode"
+  [ "$(stat -c '%U:%G %a' /var/lib/i2pd)" = "i2pd:i2pd 700" ] ||
+    fail "/var/lib/i2pd has unexpected ownership or mode"
+  [ "$(stat -c '%U:%G %a' /run/i2pd)" = "i2pd:i2pd 700" ] ||
+    fail "/run/i2pd has unexpected ownership or mode"
+  if command -v systemd-analyze >/dev/null 2>&1; then
+    local unit
+    for candidate in /usr/lib/systemd/system/i2pd.service \
+      /lib/systemd/system/i2pd.service; do
+      if [ -f "$candidate" ]; then
+        unit=$candidate
+        break
+      fi
+    done
+    [ -n "${unit:-}" ] || fail "missing i2pd systemd unit"
+    systemd-analyze verify --man=no "$unit" \
+      >"$output_dir/systemd-analyze.log" 2>&1 ||
+      fail "systemd-analyze rejected $unit"
+  fi
+  {
+    printf '== installed i2pd ==\n'
+    dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' i2pd
+    dpkg-query -L i2pd
+    printf '== installed i2pd-tui ==\n'
+    dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' i2pd-tui
+    dpkg-query -L i2pd-tui
+  } >"$output_dir/$log"
+  if [ "$run_smoke_now" = 1 ]; then
+    if ! sh "$tree/debian/tests/smoke" \
+      >"$output_dir/smoke-$log" 2>&1; then
+      cat "$output_dir/smoke-$log" >&2
+      fail "installed package smoke test failed"
+    fi
+  fi
+  if [ "$run_autopkgtest" = 1 ] && [ "$run_autopkgtest_now" = 1 ]; then
+    local changes
+    changes="$(
+      find "$tree/.." -maxdepth 1 -type f -name '*.changes' -print -quit
+    )"
+    [ -n "$changes" ] || fail "no .changes file for autopkgtest"
+    if ! autopkgtest --timeout=600 "$changes" -- null \
+      2>&1 | tee "$output_dir/autopkgtest.log"; then
+      fail "autopkgtest failed"
+    fi
+  fi
+}
+
+mark_admin_state() {
+  printf '\n# openi2pd ci conffile marker\n' >>/etc/i2pd/i2pd.conf
+  install -d -o i2pd -g i2pd -m 0700 /var/lib/i2pd/netDb
+  install -o i2pd -g i2pd -m 0600 /dev/null \
+    /var/lib/i2pd/netDb/.ci-preserve
+  chmod 0750 /var/log/i2pd
+}
+
+check_admin_state() {
+  grep -Fq '# openi2pd ci conffile marker' /etc/i2pd/i2pd.conf ||
+    fail "package operation lost the administrator conffile marker"
+  [ -f /var/lib/i2pd/netDb/.ci-preserve ] ||
+    fail "package operation removed persistent router state"
+  [ "$(stat -c '%U:%G %a' /var/lib/i2pd/netDb/.ci-preserve)" = \
+    "i2pd:i2pd 600" ] || fail "state file ownership or mode changed"
+  [ "$(stat -c '%a' /var/log/i2pd)" = "750" ] ||
+    fail "package operation reset the administrator log directory mode"
+}
+
+remove_and_verify() {
+  apt-get remove -y i2pd i2pd-tui
+  [ -f /etc/i2pd/i2pd.conf ] ||
+    fail "remove deleted /etc/i2pd/i2pd.conf"
+  [ -f /var/lib/i2pd/netDb/.ci-preserve ] ||
+    fail "remove deleted persistent state under /var/lib/i2pd"
+  apt-get purge -y i2pd i2pd-tui
+  [ ! -e /etc/i2pd ] || fail "purge retained /etc/i2pd"
+  [ ! -e /var/lib/i2pd ] || fail "purge retained /var/lib/i2pd"
+  [ ! -e /var/log/i2pd ] || fail "purge retained /var/log/i2pd"
+  [ ! -e /run/i2pd ] || fail "purge retained /run/i2pd"
+  [ ! -e /etc/default/i2pd ] || fail "purge retained /etc/default/i2pd"
+  audit_output="$(dpkg --audit 2>&1)"
+  [ -z "$audit_output" ] ||
+    fail "dpkg audit reported problems after purge: $audit_output"
+}
+
+if [ "$mode" = full ]; then
+  prepare_tree base "$work_dir/src"
+  install_build_deps "$TREE"
+  build_source_and_binary "$TREE" "$output_dir/build.log"
+  run_lintian "$work_dir/src" "$output_dir/lintian.log" "$output_dir/build.log"
+  write_metadata "$work_dir/src" "$TREE"
+  collect_artifacts "$work_dir/src" "$output_dir/base"
+  install_packages "$work_dir/src"
+  validate_installed "$TREE" "installed-files.txt" 1
+  mark_admin_state
+  mapfile -d '' -t reinstall_debs < <(
+    find "$work_dir/src" -maxdepth 1 -type f -name '*.deb' \
+      ! -name '*dbgsym*' -print0 | LC_ALL=C sort -z
+  )
+  dpkg --force-confold -i "${reinstall_debs[@]}"
+  check_admin_state
+  validate_installed "$TREE" "reinstalled-files.txt" 0 0
+  remove_and_verify
+  if [ -f "$output_dir/build.log" ]; then
+    cp -- "$output_dir/build.log" "$output_dir/base/"
+  fi
+  if [ -f "$output_dir/lintian.log" ]; then
+    cp -- "$output_dir/lintian.log" "$output_dir/base/"
+  fi
+elif [ "$mode" = upgrade-lifecycle ]; then
+  prepare_tree base "$work_dir/src-base"
+  install_build_deps "$TREE"
+  build_source_and_binary "$TREE" "$output_dir/build.log"
+  run_lintian "$work_dir/src-base" "$output_dir/lintian.log" "$output_dir/build.log"
+  write_metadata "$work_dir/src-base" "$TREE"
+  collect_artifacts "$work_dir/src-base" "$output_dir/base"
+  install_packages "$work_dir/src-base"
+  validate_installed "$TREE" "base-installed-files.txt" 1
+  mark_admin_state
+
+  prepare_tree upgrade "$work_dir/src-upgrade"
+  old_version="$TREE_VERSION"
+  new_version="${old_version}+ci1"
+  changelog="$TREE/debian/changelog"
+  awk -v old="$old_version" -v new="$new_version" '
+    NR == 1 {
+      open = index($0, "(")
+      close = index($0, ")")
+      if (open == 0 || close <= open ||
+          substr($0, open + 1, close - open - 1) != old) exit 2
+      $0 = substr($0, 1, open) new substr($0, close)
+    }
+    { print }
+  ' "$changelog" >"$changelog.tmp" ||
+    fail "cannot bump the Debian test changelog version"
+  mv -- "$changelog.tmp" "$changelog"
+  build_source_and_binary "$TREE" "$output_dir/upgrade-build.log"
+  run_lintian "$work_dir/src-upgrade" "$output_dir/upgrade-lintian.log" \
+    "$output_dir/upgrade-build.log"
+  collect_artifacts "$work_dir/src-upgrade" "$output_dir/upgrade"
+  mapfile -d '' -t upgrade_debs < <(
+    find "$work_dir/src-upgrade" -maxdepth 1 -type f -name '*.deb' \
+      ! -name '*dbgsym*' -print0 | LC_ALL=C sort -z
+  )
+  dpkg --force-confold -i "${upgrade_debs[@]}"
+  installed_version="$(dpkg-query -W -f='${Version}' i2pd)"
+  [ "$installed_version" = "$new_version" ] ||
+    fail "upgrade installed version $installed_version, expected $new_version"
+  check_admin_state
+  validate_installed "$TREE" "upgraded-files.txt" 0 0
+  remove_and_verify
+  if [ -f "$output_dir/build.log" ]; then
+    cp -- "$output_dir/build.log" "$output_dir/base/"
+  fi
+  if [ -f "$output_dir/lintian.log" ]; then
+    cp -- "$output_dir/lintian.log" "$output_dir/base/"
+  fi
+elif [ "$mode" = repro-build ]; then
+  prepare_tree base "$work_dir/src"
+  install_build_deps "$TREE"
+  build_source_and_binary "$TREE" "$output_dir/build.log"
+  write_metadata "$work_dir/src" "$TREE"
+  collect_artifacts "$work_dir/src" "$output_dir"
+fi
+
+printf 'debian-derivative-test: complete (%s, mode=%s)\n' "$distro_id" "$mode"

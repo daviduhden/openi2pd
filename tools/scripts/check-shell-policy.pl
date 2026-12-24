@@ -52,8 +52,11 @@ my %command_prefix = map { $_ => 1 } (
 sub discover_sources {
     my @paths;
     my $source_extensions = join '|', qw(sh bash ksh zsh fish cmd bat ps1
-      yaml yml cmake mk mak gradle conf cfg ini toml properties json spec md);
+      yaml yml cmake mk mak gradle conf cfg ini toml properties json spec md
+      install);
     my $special_names  = join '|', qw(Makefile rules Doxyfile);
+    my $package_script =
+      qr{ (?:PKGBUILD|APKBUILD)(?:[.-][A-Za-z0-9._-]+)? }x;
     my $container_file = qr{ (?:Dockerfile|Containerfile)[^/]* }x;
     my $discovered     = eval {
         local $SIG{__WARN__} = sub { die "source discovery failed\n"; };
@@ -78,6 +81,7 @@ sub discover_sources {
                            $name =~ / \.(?: $source_extensions )\z /ix
                         || $name =~ / \A(?: $special_names | CMakeLists\.txt
                             | \.perlcriticrc | $container_file )\z /x
+                        || $name =~ / \A $package_script \z /x
                       )
                     {
                         push @paths, $path;
@@ -517,7 +521,8 @@ DIR defaults to the repository root above the script.
 =head1 DESCRIPTION
 
 Walks host sources, shell/configuration files, container files, CI
-workflows and fenced command blocks in Markdown, skipping symlinks,
+workflows, Pacman C<PKGBUILD>/C<APKBUILD> recipes, shell C<.install>
+fragments and fenced command blocks in Markdown, skipping symlinks,
 generated directories, source-code extensions and files larger than
 16 MiB. It performs a conservative command-shape scan for Perl or Python
 invocations that read program source from standard input, pass inline

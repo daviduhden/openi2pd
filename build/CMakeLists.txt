@@ -101,6 +101,10 @@ option(I2PD_BUILD_TOOLS     "Build i2pd auxiliary tools"                   ON)
 option(I2PD_INSTALL_DOCS   "Install documentation and branding assets"    ON)
 option(I2PD_BUILD_WINDOWS_MANUAL "Build and install Microsoft HTML Help" OFF)
 option(I2PD_INSTALL_CONFIG "Install the sample router configuration"      ON)
+option(I2PD_INSTALL_APPARMOR "Install the AppArmor daemon profile"        OFF)
+option(I2PD_INSTALL_SYSUSERS "Install sysusers.d policy without a systemd service definition" OFF)
+option(I2PD_INSTALL_TMPFILES "Install tmpfiles.d policy without a systemd service definition" OFF)
+option(I2PD_S6RC_BASE_DEPENDENCY "Install the s6-rc dependencies.d/base entry" ON)
 option(I2PD_PERL_CRITIC    "Run optional Perl::Critic checks in CTest"    OFF)
 option(I2PD_REQUIRE_PERL    "Fail configuration when the Perl test helper is missing" OFF)
 option(I2PD_BUILD_JNI       "Build the Android JNI library"                  OFF)
@@ -124,6 +128,11 @@ if(WITH_FUZZERS AND NOT WITH_TORRENTS)
   message(FATAL_ERROR
     "WITH_FUZZERS requires WITH_TORRENTS=ON; torrent fuzz targets compile "
     "out to no-op stubs when the BitTorrent client is disabled.")
+endif()
+# Perl::Critic is registered only by the test/tool graph; accepting the
+# option without BUILD_TESTING would silently skip the requested check.
+if(I2PD_PERL_CRITIC AND NOT BUILD_TESTING)
+  message(FATAL_ERROR "I2PD_PERL_CRITIC requires BUILD_TESTING=ON")
 endif()
 # A static executable and a sanitizer runtime cannot be combined
 # portably: the sanitizer needs its own shared runtime and `-static`
@@ -149,6 +158,9 @@ if(NOT DEFINED CMAKE_INSTALL_DOCDIR
   # reconfigures read the selected cache value consistently.
   unset(CMAKE_INSTALL_DOCDIR)
 endif()
+# The runtime state directory stays service-managed: CMake installs no
+# files under /run. GNUInstallDirs provides the directory variables on
+# the supported CMake 3.24 floor.
 
 include(CTest)
 
@@ -158,9 +170,9 @@ include(CTest)
 # on Windows and Android, where the daemon is started by the OS service
 # manager or the JNI host.
 set(I2PD_SERVICE_MANAGER "none" CACHE STRING
-  "Init-system service files to install (none, systemd, openrc, runit, s6, s6-rc, shepherd, sysvinit)")
+  "Init-system service files to install (none, systemd, openrc, runit, s6, s6-rc, shepherd, sysvinit, dinit)")
 set_property(CACHE I2PD_SERVICE_MANAGER PROPERTY STRINGS
-  none systemd openrc runit s6 s6-rc shepherd sysvinit)
+  none systemd openrc runit s6 s6-rc shepherd sysvinit dinit)
 
 set(I2PD_SERVICE_DIR "" CACHE PATH
   "Override the selected service-manager installation directory (empty uses the manager default)")
@@ -168,7 +180,7 @@ set(I2PD_SERVICE_CONFDIR "" CACHE PATH
   "OpenRC conf.d installation directory (empty uses ${CMAKE_INSTALL_SYSCONFDIR}/conf.d)")
 
 set(_i2pd_service_managers
-  none systemd openrc runit s6 s6-rc shepherd sysvinit)
+  none systemd openrc runit s6 s6-rc shepherd sysvinit dinit)
 if(NOT I2PD_SERVICE_MANAGER IN_LIST _i2pd_service_managers)
   message(FATAL_ERROR
     "Invalid I2PD_SERVICE_MANAGER='${I2PD_SERVICE_MANAGER}'. "
@@ -195,6 +207,20 @@ if(NOT I2PD_SERVICE_MANAGER STREQUAL "none" AND NOT I2PD_INSTALL_CONFIG)
     "I2PD_SERVICE_MANAGER=${I2PD_SERVICE_MANAGER} requires "
     "I2PD_INSTALL_CONFIG=ON; the packaged service reads /etc/i2pd/i2pd.conf.")
 endif()
+# The maintained AppArmor profile targets Linux paths and the sysusers/
+# tmpfiles snippets are systemd/Linux policy. Other platforms use their
+# native account and service facilities and must not install them.
+if(I2PD_INSTALL_APPARMOR AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR
+    "I2PD_INSTALL_APPARMOR is only supported on Linux; AppArmor is a "
+    "Linux LSM and the maintained profile targets Linux paths.")
+endif()
+if((I2PD_INSTALL_SYSUSERS OR I2PD_INSTALL_TMPFILES)
+    AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  message(FATAL_ERROR
+    "I2PD_INSTALL_SYSUSERS/I2PD_INSTALL_TMPFILES are only supported on "
+    "Linux; other platforms manage accounts and runtime directories natively.")
+endif()
 
 # The destination is relative by default, so DESTINATION is interpreted
 # against CMAKE_INSTALL_PREFIX. An absolute user override is passed
@@ -216,6 +242,8 @@ elseif(I2PD_SERVICE_MANAGER STREQUAL "s6-rc")
   set(_i2pd_service_dir "${CMAKE_INSTALL_SYSCONFDIR}/s6-rc/source")
 elseif(I2PD_SERVICE_MANAGER STREQUAL "shepherd")
   set(_i2pd_service_dir "${CMAKE_INSTALL_SYSCONFDIR}/shepherd")
+elseif(I2PD_SERVICE_MANAGER STREQUAL "dinit")
+  set(_i2pd_service_dir "${CMAKE_INSTALL_SYSCONFDIR}/dinit.d")
 else()
   set(_i2pd_service_dir "")
 endif()
@@ -655,7 +683,12 @@ unset(_i2pd_required)
 find_package(ZLIB 1.2.11 REQUIRED)
 
 if(WITH_UPNP)
-  find_package(MiniUPnPc 2.2.6 REQUIRED)
+  find_package(MiniUPnPc 2.2.6 QUIET)
+  if(NOT MiniUPnPc_FOUND)
+    message(FATAL_ERROR
+      "MiniUPnPc 2.2.6 (API 17) is required when WITH_UPNP=ON; install the "
+      "MiniUPnPc development package or configure with -DWITH_UPNP=OFF")
+  endif()
 endif()
 
 if(WITH_STATIC)
@@ -1392,14 +1425,6 @@ if(I2PD_SERVICE_MANAGER STREQUAL "systemd")
     DESTINATION "${_i2pd_service_dir}"
     RENAME i2pd.service
     COMPONENT Service)
-  install(FILES "${PROJECT_ROOT}/contrib/sysusers.d/i2pd.conf"
-    DESTINATION "lib/sysusers.d"
-    RENAME openi2pd.conf
-    COMPONENT Service)
-  install(FILES "${PROJECT_ROOT}/contrib/tmpfiles.d/i2pd.conf"
-    DESTINATION "lib/tmpfiles.d"
-    RENAME openi2pd.conf
-    COMPONENT Service)
 elseif(I2PD_SERVICE_MANAGER STREQUAL "sysvinit")
   install(PROGRAMS "${PROJECT_ROOT}/contrib/sysvinit/i2pd"
     DESTINATION "${_i2pd_service_dir}"
@@ -1445,13 +1470,52 @@ elseif(I2PD_SERVICE_MANAGER STREQUAL "s6-rc")
     "${PROJECT_ROOT}/contrib/s6-rc/source/i2pd/timeout-finish"
     DESTINATION "${_i2pd_service_dir}/i2pd"
     COMPONENT Service)
-  install(FILES "${PROJECT_ROOT}/contrib/s6-rc/source/i2pd/dependencies.d/base"
-    DESTINATION "${_i2pd_service_dir}/i2pd/dependencies.d"
-    COMPONENT Service)
+  if(I2PD_S6RC_BASE_DEPENDENCY)
+    install(FILES "${PROJECT_ROOT}/contrib/s6-rc/source/i2pd/dependencies.d/base"
+      DESTINATION "${_i2pd_service_dir}/i2pd/dependencies.d"
+      COMPONENT Service)
+  endif()
 elseif(I2PD_SERVICE_MANAGER STREQUAL "shepherd")
   install(FILES "${PROJECT_ROOT}/contrib/shepherd/i2pd.scm"
     DESTINATION "${_i2pd_service_dir}"
     COMPONENT Service)
+elseif(I2PD_SERVICE_MANAGER STREQUAL "dinit")
+  # dinit names services by the description's basename in dinit.d; the
+  # canonical contrib file is already named i2pd and needs no suffix.
+  install(FILES "${PROJECT_ROOT}/contrib/dinit/i2pd"
+    DESTINATION "${_i2pd_service_dir}"
+    RENAME i2pd
+    COMPONENT Service)
+endif()
+# sysusers/tmpfiles policy is installed by the systemd service branch by
+# default, but non-systemd distributions (for example Artix) can request
+# the same declarative policy without installing a systemd unit. Keep the
+# standalone options OFF by default so Debian's debhelper-owned copy is
+# not duplicated.
+if(I2PD_SERVICE_MANAGER STREQUAL "systemd" OR I2PD_INSTALL_SYSUSERS)
+  install(FILES "${PROJECT_ROOT}/contrib/sysusers.d/i2pd.conf"
+    DESTINATION "lib/sysusers.d"
+    RENAME i2pd.conf
+    COMPONENT Service)
+endif()
+if(I2PD_SERVICE_MANAGER STREQUAL "systemd" OR I2PD_INSTALL_TMPFILES)
+  install(FILES "${PROJECT_ROOT}/contrib/tmpfiles.d/i2pd.conf"
+    DESTINATION "lib/tmpfiles.d"
+    RENAME i2pd.conf
+    COMPONENT Service)
+endif()
+# Install the maintained daemon profile and, when the TUI target exists,
+# its separate client profile. docker-i2pd remains an operator-copied
+# container sample with /usr/local paths; it is not installed by CMake.
+if(I2PD_INSTALL_APPARMOR)
+  install(FILES "${PROJECT_ROOT}/contrib/apparmor/usr.bin.i2pd"
+    DESTINATION "${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d"
+    COMPONENT Security)
+  if(TARGET i2pd-tui)
+    install(FILES "${PROJECT_ROOT}/contrib/apparmor/usr.bin.i2pd-tui"
+      DESTINATION "${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d"
+      COMPONENT Security)
+  endif()
 endif()
 
 if(TARGET i2pd-tui)
@@ -1478,6 +1542,7 @@ message(STATUS "Torrents           : ${WITH_TORRENTS}")
 message(STATUS "Tools              : ${I2PD_BUILD_TOOLS}")
 message(STATUS "Perl::Critic       : ${I2PD_PERL_CRITIC}")
 message(STATUS "Documentation      : ${I2PD_INSTALL_DOCS}")
+message(STATUS "AppArmor profile   : ${I2PD_INSTALL_APPARMOR}")
 message(STATUS "Android JNI        : ${I2PD_BUILD_JNI}")
 message(STATUS "Service manager    : ${I2PD_SERVICE_MANAGER}")
 if(NOT I2PD_SERVICE_MANAGER STREQUAL "none")

@@ -1,6 +1,6 @@
 ---
 name: openi2pd-packaging
-description: Use when changing openi2pd Debian or RPM packaging, static bundles, service-manager definitions, install layout, man pages, tmpfiles or desktop integration.
+description: Use when changing openi2pd Debian/Devuan/Ubuntu, Arch/Artix Pacman, Fedora/Atomic, SELinux/AppArmor, Homebrew, static packaging, reproducibility or compatibility docs, checkers and init/install layout.
 ---
 
 ## Maintenance & Continuous Learning
@@ -16,9 +16,11 @@ and license details.
 ## Activate when
 
 Use this skill for `debian/`, `contrib/static/`, `contrib/rpm/`,
-`contrib/docker/`, init/service definitions (`systemd`, `OpenRC`, `runit`,
-`s6`, `s6-rc`, GNU Shepherd, SysVinit, Upstart, dinit), AppArmor, logrotate,
-desktop metadata, man-page installation or package smoke tests.
+`contrib/arch/`, `contrib/artix/`, `contrib/homebrew/`, `contrib/docker/`,
+AppArmor/SELinux policy packaging, init/service definitions (`systemd`,
+`OpenRC`, `runit`, `s6`, `s6-rc`, GNU Shepherd, SysVinit, Upstart, dinit),
+logrotate, desktop metadata, man-page installation, reproducibility or
+compatibility matrix updates and package smoke tests.
 
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. Preserve binary names,
 configuration/data paths and persisted formats unless a separate approved
@@ -27,15 +29,21 @@ migration exists.
 ## Inspect first
 
 - `debian/` and the separate `contrib/static/debian/` source; do not assume
-  they share manifests.
+  they share manifests. The common `debian/` tree serves Debian, Devuan and
+  Ubuntu; check its compat level, maintainer scripts, `source/format` and
+  `build-driver.sh`.
 - `debian/rules`, `debian/control`, install/man/tmpfiles/lintian/autopkgtest
   files, `debian/NEWS`, `debian/changelog`.
 - `contrib/rpm/` (`i2pd.spec`, `i2pd-git.spec`, `source.sha256`, `README.md`)
   and `contrib/static/i2pd.spec`; check the Fedora 44/45/Rawhide and Atomic
   contract before changing package split, scriptlets or paths.
+- `contrib/arch/` and `contrib/artix/` (`PKGBUILD`, paired `.SRCINFO`,
+  READMEs, split/init variants) plus `tools/scripts/update-packaging-metadata.pl`
+  for the Pacman version/checksum/backup contract.
 - `contrib/selinux/` (`openi2pd.te`, `.if`, `.fc`, `README.md`) and
   `tests/check-selinux-policy.cmake`; the compact policy package is
-  `i2pd-selinux`, not `openi2pd-selinux`.
+  `i2pd-selinux`, not `openi2pd-selinux`. Check `openi2pd_core_state_writes`
+  against mandatory lock/TUI-socket writes when editing policy.
 - `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`,
   `tools/scripts/update-packaging-metadata.pl` and the external tap
   <https://github.com/daviduhden/homebrew-openi2pd>; keep the formula,
@@ -43,15 +51,22 @@ migration exists.
 - `contrib/i2pd.service`, `contrib/sysusers.d/`, `contrib/tmpfiles.d/`,
   `contrib/systemd/README.md` and
   `contrib/{openrc,runit,s6,s6-rc,shepherd,sysvinit,upstart,dinit}/`,
-  `contrib/openbsd/` (including `port/`), `contrib/apparmor/`,
-  `contrib/i2pd.logrotate`, `contrib/openi2pd.desktop`, `man/`.
-- `docs/packaging/FEDORA.md`, `FEDORA-ATOMIC.md`, `SELINUX.md` and
-  `HOMEBREW.md`; every new packaging claim needs matching build/test
-  instructions and explicit pending validation status.
-- `build/CMakeLists.txt` install components and `I2PD_SERVICE_MANAGER`.
+  `contrib/openbsd/` (including `port/`), `contrib/apparmor/` (router, TUI
+  and container profiles), `contrib/i2pd.logrotate`,
+  `contrib/openi2pd.desktop`, `man/`.
+- `docs/packaging/README.md`, `DEBIAN.md`, `DEVUAN.md`, `UBUNTU.md`,
+  `APPARMOR.md`, `ARCH.md`, `ARTIX.md`, `PACMAN.md`, `FEDORA.md`,
+  `FEDORA-ATOMIC.md`, `SELINUX.md`, `HOMEBREW.md`, `REPRODUCIBILITY.md`,
+  `COMPATIBILITY.md` and `INIT-SYSTEMS.md`; every new packaging claim needs
+  matching build/test instructions and explicit pending validation status.
+  Preserve `i2pd` identifiers/paths and never introduce `/etc/openi2pd`
+  without a separate migration.
+- `build/CMakeLists.txt` install components, sysusers/tmpfiles basenames
+  (`i2pd.conf`) and `I2PD_SERVICE_MANAGER`.
 - [`../../../docs/service-management.md`](../../../docs/service-management.md),
-  [`../../../docs/user-guide/install.md`](../../../docs/user-guide/install.md) and
-  [`../../../docs/build-system.md`](../../../docs/build-system.md).
+  [`../../../docs/user-guide/install.md`](../../../docs/user-guide/install.md),
+  [`../../../docs/build-system.md`](../../../docs/build-system.md) and
+  [`../../../docs/ci.md`](../../../docs/ci.md).
 
 ## Reference sources
 
@@ -62,6 +77,12 @@ migration exists.
 - [`../../../debian/tests/smoke`](../../../debian/tests/smoke) and
   [`../../../debian/tests/control`](../../../debian/tests/control) — Debian
   package smoke expectations.
+- [`../../../docs/packaging/COMPATIBILITY.md`](../../../docs/packaging/COMPATIBILITY.md)
+  — required distribution/status matrix and evidence gaps.
+- [`../../../docs/packaging/REPRODUCIBILITY.md`](../../../docs/packaging/REPRODUCIBILITY.md)
+  — source versus binary reproducibility and pinning gaps.
+- [`../../../docs/packaging/INIT-SYSTEMS.md`](../../../docs/packaging/INIT-SYSTEMS.md)
+  — init-system definitions and stop/start semantics.
 - [`references/package-matrix.md`](references/package-matrix.md) — package,
   service and validation map.
 
@@ -108,11 +129,43 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 - OpenRC/runit/s6/Shepherd/SysV definitions must honor foreground mode, user,
   paths and reload/stop semantics consistently.
 - Debian packages split `i2pd` and `i2pd-tui`; use debhelper compat 13, explicit
-  manifests, `--no-start`, and preserve non-systemd SysV support.
+  manifests, `--no-start`, and preserve non-systemd SysV support. `debian/`
+  serves Debian, Devuan and Ubuntu: Devuan uses SysVinit/`/etc/default/i2pd`,
+  lacks the `systemd` package and needs an adapted DEP-8 `systemd` dependency
+  plus a `dh_installsysusers` non-systemd relation decision; its runit paths
+  are `update-service --add /etc/sv/i2pd`/`/etc/service`/`/etc/runit/runsvdir/default`,
+  not `/var/service`. Keep Ubuntu `.ddeb` and Debian `-dbgsym_*.deb`
+  collectors and verify `main`/`universe` dependency availability per LTS.
+- AppArmor has separate router (`usr.bin.i2pd`) and TUI (`usr.bin.i2pd-tui`)
+  profiles; site rules go in `/etc/apparmor.d/local/...`, never complain/
+  unconfined/disable. Worker re-exec stays in the router profile (`mixr`),
+  not separate per-worker AppArmor hats. `apparmor` is optional for packages
+  and `apparmor_parser -Q` is syntax-only.
+- Arch/Artix use `PKGBUILD` + regenerated `.SRCINFO` with real versions,
+  source URLs/checksums, `pkgrel` increments (new `pkgver` resets to `1`),
+  no casual epoch, `backup=()` for `/etc/i2pd`, and CMake/Ninja. Artix
+  packages include OpenRC, runit, s6 and dinit variants without mandatory
+  systemd/libsystemd; `openi2pd` names conflict/provide upstream `i2pd` and
+  each other's init variants. Packages must not auto-start services and
+  must create accounts/directories where the init/install script owns them.
+- Do not claim reproducible binary packages from source-archive
+  reproducibility. Fedora sets `SOURCE_DATE_EPOCH`/build-host/clamped mtimes
+  but lacks two-build evidence; Debian/Ubuntu lacks prefix maps/diffoscope;
+  Arch/Artix lacks snapshot pinning; static `build-musl.sh`/container images
+  use mutable repositories and `contrib/static/package.sh` only honors
+  `SOURCE_DATE_EPOCH` when supplied. Pin inputs, normalize metadata and run
+  two independent builds with a `diffoscope` report in CI before claiming
+  it. Static packages/containers may omit AppArmor/SELinux policy (pending
+  decision, not security parity).
 - Keep autopkgtest bounded and non-destructive; it must not rely on a public
   I2P network or leave a running daemon.
 - Keep license/copyright/provenance files intact. Do not relicense third-party
-  files.
+  files. `/etc/i2pd/subscriptions.txt` is a packaged sample, not the live
+  subscription path (`DataDirPath`/`addressbook.subscriptions`); no
+  `/etc/openi2pd` migration is introduced. Fedora Atomic/bootc guidance must
+  not author `/usr/etc`, must explain the `/etc` three-way merge and
+  `etc.transient`, and must clean package residue before `bootc container
+  lint --fatal-warnings`.
 - Do not add a TUI service, a duplicate router instance, a second automatic
   start action on install or a hidden download. Debian starts the service once
   through `dh_installinit`; `dh_installsystemd --no-start` only removes the
@@ -378,6 +431,40 @@ of manager startup and of the existing start-limit settings.
   survive an upgrade. Do not describe modes as preserved until this is
   reconciled and tested.
 
+- Historical packaging runs (`51415543404` metadata success,
+  `51415543679` Homebrew seven style offenses, `51415543068` Fedora
+  `pkgconfig(systemd)`/SELinux `portcon`/missing KVM, `51415564251`
+  service-contract SELinux checker CMake regex + Agent Skills perl-portcritic
+  inventory) are recorded in `docs/ci.md` and `docs/BUILD-REGRESSIONS.md`.
+  Apply the static corrections, but do not count an old run or a sibling
+  success as validation of current packaging; a fresh manual run on the
+  published revision is required.
+- Devuan Daedalus 5 (Debian 12 base) has g++-12 and Boost 1.74 without
+  compiled `libboost-json-dev`/`libboost-url-dev`, below the C++23/Boost
+  floors; Excalibur 6 (Debian 13 base, mandatory merged `/usr`) lists
+  debhelper 13.24.2, `dh-sequence-installsysusers`, `init-system-helpers`
+  1.68, `systemd-standalone-sysusers` 257, `opensysusers` 0.7.3,
+  `dh-apparmor` 4.1, OpenRC 0.56 and runit 2.2.0. Devuan has no `systemd`
+  binary package; keep the common DEP-8 `systemd` dependency and
+  `dh_installsysusers` snippet relation on the pending-fix list, and note
+  the non-root SysV tmpfs `/run/i2pd` limitation.
+- `contrib/sysusers.d/i2pd.conf` and `contrib/tmpfiles.d/i2pd.conf` install
+  as `i2pd.conf`; align Fedora/RPM `%tmpfiles_create`, file lists and docs
+  to that basename and remove `/var` SELinux ghost entries. Fedora specs
+  still have pending static fixes (`%{?systemd_requires}`, desktop-file
+  validation, `perl-interpreter`, `%{?_isa}`/`hicolor-icon-theme`, docdir
+  conflicts, `Requires(post)` SELinux tooling, `%config` README,
+  `--no-tests=error`, `i2pd-git` version caveat); the prebuilt static RPM is
+  not Fedora policy compliant and its bundled SPDX/notices are pending.
+- SELinux `openi2pd_core_state_writes=false` previously removed mandatory
+  lock/TUI-socket writes; preserve those writes in any policy correction
+  and require enforcing validation before claiming write denial.
+- Container runtime creates a dedicated `i2pd` group/account, private `0700`
+  `/home/i2pd/data`, root-owned read-only image config and `umask 077`
+  entrypoint chdir; OpenBSD PLIST keeps `subscriptions.txt` root-owned
+  read-only with `_i2pd` `0700` state authority. Neither has runtime
+  validation; no container warning or OpenBSD `pkg_add` success is implied.
+
 
 - The Debian remove/purge regression must seed `netDb/.ci-remove-preservation`
   and verify it before and after `remove`; a root-level unowned marker in the
@@ -410,7 +497,15 @@ of manager startup and of the existing start-limit settings.
 - Prepare/retain the packaging workflow: Debian binary packages, lintian,
   autopkgtest (`apparmor_parser -Q`, `desktop-file-validate`, docs/man and
   split assertions), RPM/static checks and each service-manager smoke where
-  runnable.
+  runnable. Keep Devuan SysV/Excalibur, Ubuntu `.ddeb`/universe availability,
+  Arch/Artix `makepkg`/namcap/clean-chroot/pacman, AppArmor enforcing and
+  SELinux enforcing VM lanes pending until a manual run passes; no AUR,
+  COPR, PPA, Arch/Artix/Fedora repository or bottle publication is allowed
+  without explicit authorization. Run `update-packaging-metadata.pl --check`,
+  `check-doc-links.pl`, `check-doc-nav.pl` and the packaging checkers in the
+  manual static jobs, and record exact historical run failures/fixes in
+  `docs/ci.md`/`docs/BUILD-REGRESSIONS.md` without inventing in-progress
+  outcomes.
 - Check `systemd-analyze verify`, start/stop/restart/status/reload, pidfile,
   tmpfiles, user/group and no-duplicate-daemon behavior.
 - Verify package contents with `dpkg -L`/manifest inspection and that

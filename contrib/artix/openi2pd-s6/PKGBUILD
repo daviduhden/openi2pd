@@ -1,0 +1,60 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: PKGBUILD (Artix Linux s6 service).
+#
+# Installs the s6-rc source definition from the upstream release
+# archive under Artix's /etc/s6/sv layout. It is a source definition
+# for s6-rc, not a live supervision directory, and is not enabled or
+# started at install time.
+#
+# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+
+pkgname=openi2pd-s6
+pkgver=4.1.0
+pkgrel=1
+pkgdesc='s6-rc service scripts for openi2pd'
+arch=('any')
+url='https://github.com/daviduhden/openi2pd'
+license=('BSD-3-Clause')
+depends=('openi2pd' 'execline' 's6' 's6-rc')
+provides=('init-openi2pd' 'init-i2pd')
+conflicts=('init-openi2pd' 'init-i2pd' 'i2pd-s6')
+source=(
+  "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
+)
+sha256sums=('c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3')
+
+prepare() {
+  local path
+  for path in \
+      contrib/s6-rc/source/i2pd/run \
+      contrib/s6-rc/source/i2pd/finish \
+      contrib/s6-rc/source/i2pd/type \
+      contrib/s6-rc/source/i2pd/down-signal \
+      contrib/s6-rc/source/i2pd/timeout-kill \
+      contrib/s6-rc/source/i2pd/timeout-finish \
+      LICENSE; do
+    if [[ ! -f "${srcdir}/openi2pd-${pkgver}/${path}" ]]; then
+      printf 'openi2pd-s6: missing expected source path: %s\n' "${path}" >&2
+      return 1
+    fi
+  done
+}
+
+package() {
+  local src="${srcdir}/openi2pd-${pkgver}"
+  local dst="${pkgdir}/etc/s6/sv/i2pd"
+
+  install -Dm755 "${src}/contrib/s6-rc/source/i2pd/run" "${dst}/run"
+  install -Dm755 "${src}/contrib/s6-rc/source/i2pd/finish" "${dst}/finish"
+  install -Dm644 "${src}/contrib/s6-rc/source/i2pd/type" "${dst}/type"
+  install -Dm644 "${src}/contrib/s6-rc/source/i2pd/down-signal" \
+    "${dst}/down-signal"
+  install -Dm644 "${src}/contrib/s6-rc/source/i2pd/timeout-kill" \
+    "${dst}/timeout-kill"
+  install -Dm644 "${src}/contrib/s6-rc/source/i2pd/timeout-finish" \
+    "${dst}/timeout-finish"
+  install -Dm644 "${src}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

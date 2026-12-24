@@ -1,0 +1,200 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: PKGBUILD (Arch Linux stable).
+#
+# Native pacman/makepkg recipe for the latest vX.Y.Z release. The
+# router, TUI, tools and documentation are separate packages; the
+# library install surface is disabled and I2PSnark is integrated into
+# the daemon.
+#
+# Maintainer: openi2pd maintainers <daviduhden@users.noreply.github.com>
+
+pkgbase=openi2pd
+pkgname=('openi2pd' 'openi2pd-tui' 'openi2pd-tools' 'openi2pd-doc')
+pkgver=4.1.0
+pkgrel=1
+pkgdesc='C++ I2P router with native TUI, BitTorrent client and tools'
+arch=('x86_64')
+url='https://github.com/daviduhden/openi2pd'
+license=('BSD-3-Clause')
+makedepends=(
+  'boost'
+  'boost-libs'
+  'cmake'
+  'git'
+  'miniupnpc'
+  'ncurses'
+  'ninja'
+  'openssl'
+  'perl'
+  'zlib'
+)
+source=(
+  "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
+)
+sha256sums=('c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3')
+
+_source_dir="openi2pd-${pkgver}"
+
+prepare() {
+  local path
+
+  case "${CARCH}" in
+    x86_64) ;;
+    *)
+      printf 'openi2pd: unsupported CARCH: %s\n' "${CARCH}" >&2
+      return 1
+      ;;
+  esac
+
+  cd "${srcdir}/${_source_dir}"
+  for path in \
+      build/CMakeLists.txt \
+      LICENSE NOTICE README.md ChangeLog \
+      docs/LICENSE assets/branding/symbol.svg \
+      contrib/artwork/openi2pd-256.png contrib/openi2pd.desktop \
+      tools/LICENSE tools/README.md \
+      contrib/i2pd.service \
+      contrib/sysusers.d/i2pd.conf contrib/tmpfiles.d/i2pd.conf \
+      contrib/i2pd.logrotate; do
+    if [[ ! -f "${path}" ]]; then
+      printf 'openi2pd: missing expected source path: %s\n' "${path}" >&2
+      return 1
+    fi
+  done
+}
+
+build() {
+  local cmake_options=(
+    -S "${srcdir}/${_source_dir}/build"
+    -B "${srcdir}/cmake-build"
+    -G Ninja
+    -Wno-author
+    -DCMAKE_BUILD_TYPE=None
+    -DCMAKE_INSTALL_PREFIX=/usr
+    -DCMAKE_INSTALL_LIBDIR=lib
+    -DCMAKE_INSTALL_SYSCONFDIR=/etc
+    -DCMAKE_INSTALL_LOCALSTATEDIR=/var
+    -DCMAKE_INSTALL_DOCDIR=/usr/share/doc/i2pd
+    "-DCMAKE_C_FLAGS=${CPPFLAGS} ${CFLAGS}"
+    "-DCMAKE_CXX_FLAGS=${CPPFLAGS} ${CXXFLAGS}"
+    "-DCMAKE_EXE_LINKER_FLAGS=${LDFLAGS}"
+    "-DCMAKE_SHARED_LINKER_FLAGS=${LDFLAGS}"
+    "-DCMAKE_MODULE_LINKER_FLAGS=${LDFLAGS}"
+    -DWITH_BINARY=ON
+    -DWITH_LIBRARY=OFF
+    -DWITH_STATIC=OFF
+    -DWITH_UPNP=ON
+    -DWITH_TORRENTS=ON
+    -DI2PD_BUILD_TUI=ON
+    -DI2PD_BUILD_TOOLS=ON
+    -DI2PD_INSTALL_DOCS=ON
+    -DI2PD_INSTALL_CONFIG=ON
+    -DI2PD_SERVICE_MANAGER=systemd
+    -DBUILD_TESTING=ON
+    -DI2PD_REQUIRE_PERL=ON
+  )
+  cmake "${cmake_options[@]}"
+  cmake --build "${srcdir}/cmake-build" --parallel
+}
+
+check() {
+  ctest --test-dir "${srcdir}/cmake-build" \
+    --output-on-failure --parallel "$(nproc)" \
+    --timeout 300 --no-tests=error -L unit
+}
+
+package_openi2pd() {
+  pkgdesc='C++ I2P router daemon with integrated BitTorrent client'
+  depends=(
+    'boost-libs'
+    'glibc'
+    'libgcc'
+    'libstdc++'
+    'miniupnpc'
+    'openssl'
+    'zlib'
+  )
+  optdepends=(
+    'ca-certificates: TLS trust store for HTTPS reseed and outproxy connections'
+    'logrotate: rotate /var/log/i2pd/i2pd.log when file logging is configured'
+  )
+  provides=('i2pd' 'i2p-router')
+  conflicts=('i2pd' 'i2pd-git')
+  backup=(
+    'etc/i2pd/i2pd.conf'
+    'etc/i2pd/subscriptions.txt'
+    'etc/i2pd/tunnels.conf'
+    'etc/i2pd/tunnels.conf.d/README'
+    'etc/i2pd/tunnels.conf.d/IRC-Ilita.conf'
+    'etc/i2pd/tunnels.conf.d/IRC-Irc2P.conf'
+    'etc/logrotate.d/i2pd'
+  )
+
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/cmake-build" --component Runtime
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/cmake-build" --component Service
+  # The v4.1.0 archive installs these snippets as openi2pd.conf; keep the
+  # current i2pd.conf policy name for stable upgrades and future sources.
+  if [[ -f "${pkgdir}/usr/lib/sysusers.d/openi2pd.conf" ]]; then
+    mv "${pkgdir}/usr/lib/sysusers.d/openi2pd.conf" \
+      "${pkgdir}/usr/lib/sysusers.d/i2pd.conf"
+  fi
+  if [[ -f "${pkgdir}/usr/lib/tmpfiles.d/openi2pd.conf" ]]; then
+    mv "${pkgdir}/usr/lib/tmpfiles.d/openi2pd.conf" \
+      "${pkgdir}/usr/lib/tmpfiles.d/i2pd.conf"
+  fi
+  install -Dm644 "${srcdir}/${_source_dir}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/${_source_dir}/NOTICE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE"
+  install -Dm644 "${srcdir}/${_source_dir}/contrib/i2pd.logrotate" \
+    "${pkgdir}/etc/logrotate.d/i2pd"
+}
+
+package_openi2pd-tui() {
+  pkgdesc='ncurses TUI client for the openi2pd router'
+  depends=(
+    "openi2pd=${pkgver}-${pkgrel}"
+    'glibc'
+    'libgcc'
+    'libstdc++'
+    'ncurses'
+  )
+
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/cmake-build" --component Tui
+  install -Dm644 "${srcdir}/${_source_dir}/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
+
+package_openi2pd-tools() {
+  pkgdesc='Auxiliary key, RouterInfo and i2pdctl tools for openi2pd'
+  depends=(
+    'boost-libs'
+    'glibc'
+    'libgcc'
+    'libstdc++'
+    'openssl'
+    'perl'
+    'zlib'
+  )
+  optdepends=('perl-io-socket-ssl: native TLS in i2pdctl (openssl s_client is used otherwise)')
+
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/cmake-build" --component Tools
+  install -Dm644 "${srcdir}/${_source_dir}/tools/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/${_source_dir}/tools/README.md" \
+    "${pkgdir}/usr/share/doc/${pkgname}/README.md"
+}
+
+package_openi2pd-doc() {
+  pkgdesc='Documentation and branding assets for openi2pd'
+  arch=('any')
+
+  DESTDIR="${pkgdir}" cmake --install "${srcdir}/cmake-build" --component Documentation
+  local docdir="${pkgdir}/usr/share/doc/i2pd"
+  rm -f "${docdir}/LICENSE" "${docdir}/NOTICE" \
+    "${docdir}/LICENSE.i2pd-tools"
+  install -Dm644 "${srcdir}/${_source_dir}/docs/LICENSE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

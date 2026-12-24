@@ -22,9 +22,13 @@ on:
         type: boolean
         default: false
       run_vm:
-        description: Run the Fedora Cloud and bootc VM validation jobs
+        description: Opt in to Fedora Cloud VM validation (TCG fallback when KVM is absent)
         type: boolean
-        default: true
+        default: false
+      run_atomic_vm:
+        description: Opt in to Fedora bootc Atomic VM validation (requires readable/writable /dev/kvm)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +38,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  vm-capability:
+    name: Fedora VM runner capability report
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      RUN_CLOUD_VM: ${{ inputs.run_vm }}
+      RUN_ATOMIC_VM: ${{ inputs.run_atomic_vm }}
+    steps:
+      - name: Report runner virtualization capability
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vm-capability
+          kvm_present=false
+          kvm_readable=false
+          kvm_writable=false
+          if [ -e /dev/kvm ]; then kvm_present=true; fi
+          if [ -r /dev/kvm ]; then kvm_readable=true; fi
+          if [ -w /dev/kvm ]; then kvm_writable=true; fi
+          cloud_mode=tcg-fallback
+          if [ "$kvm_present" = true ] && [ "$kvm_readable" = true ] && [ "$kvm_writable" = true ]; then
+            cloud_mode=kvm
+          fi
+          atomic_ready=no
+          if [ "$kvm_present" = true ] && [ "$kvm_readable" = true ] && [ "$kvm_writable" = true ]; then
+            atomic_ready=yes
+          fi
+          {
+            printf 'runner=%s\n' "${RUNNER_NAME:-unknown}"
+            printf 'kernel=%s\n' "$(uname -srm)"
+            printf 'kvm_present=%s\n' "$kvm_present"
+            printf 'kvm_readable=%s\n' "$kvm_readable"
+            printf 'kvm_writable=%s\n' "$kvm_writable"
+            printf 'run_cloud_vm=%s\n' "$RUN_CLOUD_VM"
+            printf 'run_atomic_vm=%s\n' "$RUN_ATOMIC_VM"
+            printf 'cloud_vm_mode=%s\n' "$cloud_mode"
+            printf 'atomic_vm_ready=%s\n' "$atomic_ready"
+            printf 'validation=capability-report-only\n'
+          } > vm-capability/kvm-capability.txt
+          cat vm-capability/kvm-capability.txt
+      - name: Upload VM capability report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: fedora-vm-capability
+          path: vm-capability
+          if-no-files-found: warn
+          retention-days: 7
+
   rpm-build:
     name: Fedora RPM build (${{ matrix.release }})
     runs-on: ubuntu-latest
@@ -370,7 +423,7 @@ jobs:
     name: Fedora Cloud VM validation
     if: ${{ inputs.run_vm }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       FEDORA_RELEASE: "45"
       FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
@@ -378,6 +431,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Report Fedora Cloud VM runner capability
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p vm-evidence/fedora-45
+          kvm_mode=tcg-fallback
+          if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            kvm_mode=kvm
+          fi
+          {
+            printf 'runner=%s\n' "${RUNNER_NAME:-unknown}"
+            printf 'kernel=%s\n' "$(uname -srm)"
+            printf 'kvm_present=%s\n' "$([ -e /dev/kvm ] && printf yes || printf no)"
+            printf 'cloud_vm_mode=%s\n' "$kvm_mode"
+            printf 'validation=vm-job-opted-in\n'
+          } > vm-evidence/fedora-45/vm-capability.txt
+          cat vm-evidence/fedora-45/vm-capability.txt
       - name: Install VM validation tools
         shell: bash
         run: |
@@ -496,7 +566,7 @@ jobs:
 
   fedora-atomic-vm:
     name: Fedora bootc Atomic VM validation
-    if: ${{ inputs.run_vm }}
+    if: ${{ inputs.run_atomic_vm }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
@@ -508,6 +578,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Report Fedora Atomic VM runner capability
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p atomic-vm-evidence/fedora-45
+          kvm_ready=no
+          if [ -e /dev/kvm ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            kvm_ready=yes
+          fi
+          {
+            printf 'runner=%s\n' "${RUNNER_NAME:-unknown}"
+            printf 'kernel=%s\n' "$(uname -srm)"
+            printf 'kvm_present=%s\n' "$([ -e /dev/kvm ] && printf yes || printf no)"
+            printf 'atomic_vm_ready=%s\n' "$kvm_ready"
+            printf 'validation=vm-job-opted-in\n'
+          } > atomic-vm-evidence/fedora-45/vm-capability.txt
+          cat atomic-vm-evidence/fedora-45/vm-capability.txt
       - name: Require KVM access
         shell: bash
         run: |

@@ -105,6 +105,133 @@ end
 FORMULA
 }
 
+sub make_pkgbuild_stable {
+    my ($pkgname, $version, $checksum, $marker) = @_;
+    $marker //= 'stable';
+    return <<"PKGBUILD";
+# $marker PKGBUILD
+pkgname=$pkgname
+pkgver=$version
+pkgrel=1
+pkgdesc="openi2pd fixture"
+arch=('x86_64')
+url="https://github.com/daviduhden/openi2pd"
+license=('BSD-3-Clause')
+depends=('openssl')
+source=("https://github.com/daviduhden/openi2pd/releases/download/v\$pkgver/openi2pd-\$pkgver-source.tar.gz")
+sha256sums=('$checksum')
+backup=('etc/i2pd/i2pd.conf')
+
+build() {
+  cmake -S build -B build -G Ninja
+  cmake --build build
+}
+
+package() {
+  DESTDIR="\$pkgdir" cmake --install build
+  install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
+  install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
+  install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
+  install -Dm0644 docs/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.docs"
+}
+PKGBUILD
+}
+
+sub make_srcinfo_stable {
+    my ($pkgname, $version, $checksum) = @_;
+    return <<"SRCINFO";
+pkgbase = $pkgname
+\tpkgdesc = openi2pd fixture
+\tpkgver = $version
+\tpkgrel = 1
+\turl = https://github.com/daviduhden/openi2pd
+\tarch = x86_64
+\tlicense = BSD-3-Clause
+\tsource = https://github.com/daviduhden/openi2pd/releases/download/v$version/openi2pd-$version-source.tar.gz
+\tsha256sums = $checksum
+pkgname = $pkgname
+SRCINFO
+}
+
+sub make_pkgbuild_git {
+    my ($pkgname, $version) = @_;
+    return <<"PKGBUILD";
+# git PKGBUILD
+pkgname=$pkgname
+pkgver=$version
+pkgrel=1
+pkgdesc="openi2pd git fixture"
+arch=('x86_64')
+url="https://github.com/daviduhden/openi2pd"
+license=('BSD-3-Clause')
+depends=('git')
+source=("git+https://github.com/daviduhden/openi2pd.git#branch=main")
+sha256sums=('SKIP')
+backup=('etc/i2pd/i2pd.conf')
+
+package() {
+  DESTDIR="\$pkgdir" cmake --install build
+  install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
+  install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
+  install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
+  install -Dm0644 docs/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.docs"
+}
+PKGBUILD
+}
+
+sub make_srcinfo_git {
+    my ($pkgname, $version) = @_;
+    return <<"SRCINFO";
+pkgbase = $pkgname
+\tpkgdesc = openi2pd git fixture
+\tpkgver = $version
+\tpkgrel = 1
+\turl = https://github.com/daviduhden/openi2pd
+\tarch = x86_64
+\tlicense = BSD-3-Clause
+\tsource = git+https://github.com/daviduhden/openi2pd.git#branch=main
+\tsha256sums = SKIP
+pkgname = $pkgname
+SRCINFO
+}
+
+sub make_pkgbuild_init {
+    my ($pkgname, $version) = @_;
+    return <<"PKGBUILD";
+# init PKGBUILD
+pkgname=$pkgname
+pkgver=$version
+pkgrel=1
+pkgdesc="openi2pd init fixture"
+arch=('any')
+url="https://github.com/daviduhden/openi2pd"
+license=('BSD-3-Clause')
+depends=('openi2pd')
+source=('i2pd.openrc')
+sha256sums=('SKIP')
+
+package() {
+  install -Dm0644 i2pd.openrc "\$pkgdir/etc/init.d/i2pd"
+}
+PKGBUILD
+}
+
+sub make_srcinfo_init {
+    my ($pkgname, $version) = @_;
+    return <<"SRCINFO";
+pkgbase = $pkgname
+\tpkgdesc = openi2pd init fixture
+\tpkgver = $version
+\tpkgrel = 1
+\turl = https://github.com/daviduhden/openi2pd
+\tarch = any
+\tlicense = BSD-3-Clause
+\tsource = i2pd.openrc
+\tsha256sums = SKIP
+pkgname = $pkgname
+SRCINFO
+}
+
 sub make_fixture {
     my ($version, $checksum) = @_;
     my $tree = tempdir(DIR => $temporary);
@@ -215,6 +342,23 @@ android {
 def i2pdBaseVersionCode = $android_base
 GRADLE
 
+    write_file("$tree/contrib/arch/openi2pd/PKGBUILD",
+        make_pkgbuild_stable('openi2pd', $version, $checksum, 'arch stable'));
+    write_file("$tree/contrib/arch/openi2pd/.SRCINFO",
+        make_srcinfo_stable('openi2pd', $version, $checksum));
+    write_file("$tree/contrib/arch/openi2pd-git/PKGBUILD",
+        make_pkgbuild_git('openi2pd-git', $version));
+    write_file("$tree/contrib/arch/openi2pd-git/.SRCINFO",
+        make_srcinfo_git('openi2pd-git', $version));
+    write_file("$tree/contrib/artix/openi2pd/PKGBUILD",
+        make_pkgbuild_stable('openi2pd', $version, $checksum, 'artix base'));
+    write_file("$tree/contrib/artix/openi2pd/.SRCINFO",
+        make_srcinfo_stable('openi2pd', $version, $checksum));
+    write_file("$tree/contrib/artix/openi2pd-openrc/PKGBUILD",
+        make_pkgbuild_init('openi2pd-openrc', $version));
+    write_file("$tree/contrib/artix/openi2pd-openrc/.SRCINFO",
+        make_srcinfo_init('openi2pd-openrc', $version));
+
     write_file("$tree/contrib/static/i2pd.spec", <<'STATIC');
 Name: i2pd
 Version:        %{ver}
@@ -238,7 +382,7 @@ my ($code, $out, $err);
 # Help and argument contracts.
 ($code, $out, $err) = invoke('--help');
 is($code, 0, '--help exits 0');
-like($out, qr/update-packaging-metadata[.]pl/x, '--help prints usage to stdout');
+like($out, qr/update-packaging-metadata[.]pl/, '--help prints usage to stdout');
 is($err, '', '--help writes no stderr');
 
 ($code, $out, $err) = invoke('--definitely-unknown');
@@ -249,12 +393,12 @@ like($err, qr/invalid arguments/, 'unknown option reports stderr usage');
 ($code, $out, $err) =
   invoke('--check', '--tree', $temporary, '--version', '1.2');
 is($code, 2, 'malformed --version exits 2');
-like($err, qr/--version/x, 'malformed version diagnostic names option');
+like($err, qr/--version/, 'malformed version diagnostic names option');
 
 ($code, $out, $err) =
   invoke('--check', '--tree', $temporary, '--source-sha256', 'not-hex');
 is($code, 2, 'malformed checksum exits 2');
-like($err, qr/--source-sha256/x, 'malformed checksum diagnostic names option');
+like($err, qr/--source-sha256/, 'malformed checksum diagnostic names option');
 
 my $first = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
 my $first_formula = "$first->{tree}/contrib/homebrew/Formula/openi2pd.rb";
@@ -273,7 +417,7 @@ is($code, 2, 'missing tree exits 2');
 ($code, $out, $err) =
   invoke('--check', '--tree', $first->{tree});
 is($code, 0, 'consistency check succeeds on matching fixture');
-like($out, qr/consistent/x, 'check prints consistency summary');
+like($out, qr/consistent/, 'check prints consistency summary');
 is($err, '', 'successful check writes no diagnostics');
 
 my $snapshot_formula = read_file($first_formula);
@@ -301,7 +445,7 @@ is(read_file($first->{tap}), $snapshot_tap,
     '--version', '9.9.9'
 );
 is($code, 1, 'version mismatch exits 1');
-like($err, qr/libi2pd\/version[.]h/x,
+like($err, qr/libi2pd\/version[.]h/,
     'version mismatch diagnostic names version header');
 is(read_file($first_header), $snapshot_header,
     'mismatched check leaves version header unchanged');
@@ -311,9 +455,9 @@ is(read_file($first_header), $snapshot_header,
     '--source-sha256', $NEW_SHA
 );
 is($code, 1, 'checksum mismatch exits 1');
-like($err, qr/contrib\/homebrew\/Formula\/openi2pd[.]rb/x,
+like($err, qr/contrib\/homebrew\/Formula\/openi2pd[.]rb/,
     'checksum mismatch diagnostic names formula');
-like($err, qr/contrib\/rpm\/source[.]sha256/x,
+like($err, qr/contrib\/rpm\/source[.]sha256/,
     'checksum mismatch diagnostic names checksum file');
 is(read_file($first_formula), $snapshot_formula,
     'checksum mismatch check leaves formula unchanged');
@@ -328,7 +472,7 @@ write_file($formula_mismatch_path, $changed_formula);
     '--check', '--tree', $formula_mismatch->{tree}
 );
 is($code, 1, 'formula checksum mismatch exits 1');
-like($err, qr/contrib\/homebrew\/Formula\/openi2pd[.]rb/x,
+like($err, qr/contrib\/homebrew\/Formula\/openi2pd[.]rb/,
     'formula mismatch names formula');
 like($err, qr/sha256 is/, 'formula mismatch explains checksum value');
 is(read_file($formula_mismatch_path), $changed_formula,
@@ -343,7 +487,7 @@ write_file($tap_mismatch_path, $changed_tap);
     '--tap-formula', $tap_mismatch_path
 );
 is($code, 1, 'tap formula mismatch exits 1');
-like($err, qr/openi2pd[.]rb/x, 'tap mismatch names formula path');
+like($err, qr/openi2pd[.]rb/, 'tap mismatch names formula path');
 is(read_file($tap_mismatch_path), $changed_tap,
     'tap mismatch check leaves tap formula unchanged');
 
@@ -356,7 +500,7 @@ write_file($strict_header_path, $strict_text);
     '--check', '--tree', $strict_header->{tree}
 );
 is($code, 1, 'leading-zero version header exits 1');
-like($err, qr/libi2pd\/version[.]h/x,
+like($err, qr/libi2pd\/version[.]h/,
     'strict header failure names version header');
 
 my $duplicate_header = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
@@ -384,8 +528,8 @@ write_file($android_path, $android_text);
     '--check', '--tree', $metadata_mismatch->{tree}
 );
 is($code, 1, 'check reports Debian and Android version mismatches');
-like($err, qr/debian\/changelog/x, 'Debian mismatch is diagnosed');
-like($err, qr/android\/app\/build[.]gradle/x,
+like($err, qr/debian\/changelog/, 'Debian mismatch is diagnosed');
+like($err, qr/android\/app\/build[.]gradle/,
     'Android mismatch is diagnosed');
 
 # Write path: create a missing source.sha256 and update the tap copy.
@@ -436,7 +580,7 @@ like($new_header, qr/^#define I2PD_VERSION_PATCH 7$/m,
     'product patch line untouched');
 like($new_header, qr/^#define I2P_VERSION_MICRO 70$/m,
     'I2P wire version untouched');
-unlike($new_header, qr/1[.]2[.]3/x, 'old product version removed from header');
+unlike($new_header, qr/1[.]2[.]3/, 'old product version removed from header');
 
 my $new_rpm = read_file($write_rpm);
 like($new_rpm, qr/^Version:[ \t]+1[.]2[.]4$/m, 'RPM version updated');
@@ -491,6 +635,61 @@ for my $page (qw(i2pd i2pd-tui i2pdctl openi2pd-tools)) {
 
 like(read_file($write_ctl), qr/^my \$VERSION = '1[.]2[.]4';$/m,
     'i2pdctl version updated');
+
+my $write_arch_pkg =
+  "$write_tree/contrib/arch/openi2pd/PKGBUILD";
+my $write_arch_src =
+  "$write_tree/contrib/arch/openi2pd/.SRCINFO";
+my $write_arch_git_pkg =
+  "$write_tree/contrib/arch/openi2pd-git/PKGBUILD";
+my $write_arch_git_src =
+  "$write_tree/contrib/arch/openi2pd-git/.SRCINFO";
+my $write_artix_base_pkg =
+  "$write_tree/contrib/artix/openi2pd/PKGBUILD";
+my $write_artix_base_src =
+  "$write_tree/contrib/artix/openi2pd/.SRCINFO";
+my $write_artix_init_pkg =
+  "$write_tree/contrib/artix/openi2pd-openrc/PKGBUILD";
+my $write_artix_init_src =
+  "$write_tree/contrib/artix/openi2pd-openrc/.SRCINFO";
+
+like(read_file($write_arch_pkg), qr/^pkgver=1[.]2[.]4$/m,
+    'Arch PKGBUILD pkgver updated');
+like(read_file($write_arch_pkg), qr/^\Q$NEW_SHA\E/m,
+    'Arch PKGBUILD sha256sums updated');
+like(read_file($write_arch_pkg),
+    qr{source=\("https://github\.com/daviduhden/openi2pd/releases/download/v\$pkgver/openi2pd-\$pkgver-source\.tar\.gz"\)}x,
+    'Arch PKGBUILD release source template preserved');
+like(read_file($write_arch_src), qr/^\tpkgver = 1[.]2[.]4$/m,
+    'Arch .SRCINFO pkgver updated');
+like(read_file($write_arch_src),
+    qr{^\tsource = https://github\.com/daviduhden/openi2pd/releases/download/v1[.]2[.]4/openi2pd-1[.]2[.]4-source[.]tar[.]gz$}mx,
+    'Arch .SRCINFO source updated');
+like(read_file($write_arch_src), qr/^\tsha256sums = \Q$NEW_SHA\E$/m,
+    'Arch .SRCINFO checksum updated');
+like(read_file($write_arch_git_pkg), qr/^pkgver=1[.]2[.]4$/m,
+    'Arch git PKGBUILD pkgver updated');
+like(read_file($write_arch_git_pkg),
+    qr{source=\("git\+https://github\.com/daviduhden/openi2pd\.git#branch=main"\)}x,
+    'Arch git PKGBUILD keeps declared VCS source');
+like(read_file($write_arch_git_pkg), qr/^sha256sums=\('SKIP'\)$/m,
+    'Arch git PKGBUILD keeps SKIP checksum');
+like(read_file($write_arch_git_src), qr/^\tsource = git\+https:/m,
+    'Arch git .SRCINFO keeps VCS source');
+like(read_file($write_arch_git_src), qr/^\tsha256sums = SKIP$/m,
+    'Arch git .SRCINFO keeps SKIP');
+like(read_file($write_artix_base_pkg), qr/^pkgver=1[.]2[.]4$/m,
+    'Artix base PKGBUILD pkgver updated');
+like(read_file($write_artix_base_src),
+    qr/^\tsha256sums = \Q$NEW_SHA\E$/m,
+    'Artix base .SRCINFO checksum updated');
+like(read_file($write_artix_init_pkg), qr/^pkgver=1[.]2[.]4$/m,
+    'Artix init PKGBUILD pkgver updated');
+like(read_file($write_artix_init_src), qr/^\tpkgver = 1[.]2[.]4$/m,
+    'Artix init .SRCINFO pkgver updated');
+like(read_file($write_artix_init_src), qr/^\tsource = i2pd[.]openrc$/m,
+    'Artix init .SRCINFO local source preserved');
+
 is(read_file($static_path), $static_before, 'static spec unchanged');
 is(read_file("$write_tree/debian/changelog"), $debian_before,
     'Debian changelog unchanged by write');
@@ -505,7 +704,8 @@ is(read_file("$write_tree/contrib/static/unrelated.txt"),
     "unrelated-static-marker\n", 'unrelated file untouched');
 
 SKIP: {
-    skip 'mode preservation requires POSIX', 1 if $^O eq 'MSWin32';
+    skip 'mode preservation requires POSIX', 1
+      if $^O eq 'MSWin32' || $^O eq 'msys' || $^O eq 'cygwin';
     my @info = stat $write_formula;
     is($info[2] & 0777, 0640, 'write preserves existing file permissions');
 }
@@ -513,6 +713,10 @@ SKIP: {
 my @updated_files = (
     $write_header, $write_rpm, $write_git_rpm, $write_source_sha,
     $write_formula, $write_tap, $write_openbsd,
+    $write_arch_pkg, $write_arch_src,
+    $write_arch_git_pkg, $write_arch_git_src,
+    $write_artix_base_pkg, $write_artix_base_src,
+    $write_artix_init_pkg, $write_artix_init_src,
     (map { "$write_tree/man/$_.1" } qw(i2pd i2pd-tui i2pdctl openi2pd-tools)),
     $write_ctl,
 );
@@ -562,7 +766,7 @@ is($code, 0, 'formula without explicit version passes check');
 );
 is($code, 0, 'formula without version line writes cleanly');
 my $written_no_version = read_file($no_version_formula);
-like($written_no_version, qr/v1[.]2[.]4\/openi2pd-1[.]2[.]4-source/x,
+like($written_no_version, qr/v1[.]2[.]4\/openi2pd-1[.]2[.]4-source/,
     'formula without version line updates URL');
 unlike($written_no_version, qr/^  version "/m,
     'write does not add a version line');
@@ -589,6 +793,30 @@ is($code, 2, 'invalid version is rejected with usage status');
     '--changelog-date', 'tomorrow'
 );
 is($code, 2, 'invalid changelog date is rejected');
+($code, $out, $err) = invoke(
+    '--write', '--tree', $reject->{tree},
+    '--version', $NEW_VERSION, '--source-sha256', $NEW_SHA,
+    '--changelog-date', 'Thu Jan 10 2025'
+);
+is($code, 2, 'wrong weekday in changelog date is rejected');
+like($err, qr/--changelog-date/,
+    'weekday diagnostic names changelog date option');
+($code, $out, $err) = invoke(
+    '--write', '--tree', $reject->{tree},
+    '--version', $NEW_VERSION, '--source-sha256', $NEW_SHA,
+    '--changelog-date', 'Fri Feb 30 2025'
+);
+is($code, 2, 'invalid calendar day in changelog date is rejected');
+{
+    local $ENV{SOURCE_DATE_EPOCH} = 'not-a-number';
+    ($code, $out, $err) = invoke(
+        '--write', '--tree', $reject->{tree},
+        '--version', $NEW_VERSION, '--source-sha256', $NEW_SHA
+    );
+    is($code, 2, 'invalid SOURCE_DATE_EPOCH is rejected');
+    like($err, qr/SOURCE_DATE_EPOCH/,
+        'invalid SOURCE_DATE_EPOCH diagnostic names the variable');
+}
 is(read_file($reject_header), $reject_header_before,
     'rejected writes leave version header unchanged');
 is(read_file($reject_formula), $reject_formula_before,
@@ -610,11 +838,206 @@ write_file($validate_formula, $broken_formula);
     '--changelog-date', $DATE
 );
 is($code, 1, 'write rejects structurally invalid formula');
-like($err, qr/sha256/x, 'structural diagnostic names missing formula field');
+like($err, qr/sha256/, 'structural diagnostic names missing formula field');
 is(read_file($validate_header), $validate_header_before,
     'failed validation does not write earlier files');
 is(read_file($validate_formula), $broken_formula,
     'failed validation leaves invalid formula unchanged');
+
+# Deterministic date policy: SOURCE_DATE_EPOCH overrides local time.
+{
+    local $ENV{SOURCE_DATE_EPOCH} = '1736467200';
+    my $epoch_fixture = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+    ($code, $out, $err) = invoke(
+        '--write', '--tree', $epoch_fixture->{tree},
+        '--version', $NEW_VERSION, '--source-sha256', $NEW_SHA
+    );
+    is($code, 0, 'write with SOURCE_DATE_EPOCH succeeds');
+    is($err, '', 'SOURCE_DATE_EPOCH write emits no stderr');
+    like(
+        read_file("$epoch_fixture->{tree}/contrib/rpm/i2pd.spec"),
+        qr/^\* Fri Jan 10 2025 openi2pd maintainers .* - 1[.]2[.]4-1$/m,
+        'SOURCE_DATE_EPOCH selects the UTC changelog date'
+    );
+}
+{
+    local $ENV{SOURCE_DATE_EPOCH};
+    delete $ENV{SOURCE_DATE_EPOCH};
+    my $source_date_fixture = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+    ($code, $out, $err) = invoke(
+        '--write', '--tree', $source_date_fixture->{tree},
+        '--version', $NEW_VERSION, '--source-sha256', $NEW_SHA
+    );
+    is($code, 0, 'write without explicit date succeeds deterministically');
+    like(
+        read_file("$source_date_fixture->{tree}/contrib/rpm/i2pd.spec"),
+        qr/^\* Wed Jan 08 2025 openi2pd maintainers .* - 1[.]2[.]4-1$/m,
+        'default date derives from the top Debian changelog UTC date'
+    );
+}
+
+# Arch and Artix PKGBUILD/.SRCINFO checks.
+my $arch_pkgver = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $arch_pkgver_pkg =
+  "$arch_pkgver->{tree}/contrib/arch/openi2pd/PKGBUILD";
+my $arch_pkgver_text = read_file($arch_pkgver_pkg);
+$arch_pkgver_text =~ s/^pkgver=1[.]2[.]3$/pkgver=9.9.9/m;
+write_file($arch_pkgver_pkg, $arch_pkgver_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $arch_pkgver->{tree});
+is($code, 1, 'Arch PKGBUILD pkgver mismatch exits 1');
+like($err, qr/contrib\/arch\/openi2pd\/PKGBUILD.*pkgver/,
+    'Arch pkgver mismatch names the PKGBUILD');
+like($err, qr/expected 1[.]2[.]3/, 'Arch pkgver diagnostic names target');
+
+my $arch_pkgrel = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $arch_pkgrel_pkg =
+  "$arch_pkgrel->{tree}/contrib/arch/openi2pd/PKGBUILD";
+my $arch_pkgrel_text = read_file($arch_pkgrel_pkg);
+$arch_pkgrel_text =~ s/^pkgrel=1$/pkgrel=0/m;
+write_file($arch_pkgrel_pkg, $arch_pkgrel_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $arch_pkgrel->{tree});
+is($code, 1, 'Arch PKGBUILD pkgrel format error exits 1');
+like($err, qr/contrib\/arch\/openi2pd\/PKGBUILD.*pkgrel/,
+    'Arch pkgrel diagnostic names the PKGBUILD');
+
+my $arch_skip = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $arch_skip_pkg =
+  "$arch_skip->{tree}/contrib/arch/openi2pd/PKGBUILD";
+my $arch_skip_text = read_file($arch_skip_pkg);
+$arch_skip_text =~ s/^sha256sums=\('\Q$SAMPLE_SHA\E'\)$/sha256sums=('SKIP')/m;
+write_file($arch_skip_pkg, $arch_skip_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $arch_skip->{tree});
+is($code, 1, 'stable Arch PKGBUILD rejects SKIP checksum');
+like($err, qr/stable release sha256sums must not be SKIP/,
+    'stable SKIP diagnostic explains the forbidden checksum');
+
+my $arch_digest = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $arch_digest_pkg =
+  "$arch_digest->{tree}/contrib/arch/openi2pd/PKGBUILD";
+my $arch_digest_text = read_file($arch_digest_pkg);
+$arch_digest_text =~ s/\Q$SAMPLE_SHA\E/$NEW_SHA/x;
+write_file($arch_digest_pkg, $arch_digest_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $arch_digest->{tree});
+is($code, 1, 'stable Arch PKGBUILD checksum mismatch exits 1');
+like($err, qr/contrib\/arch\/openi2pd\/PKGBUILD.*stable release sha256/,
+    'stable digest diagnostic names the PKGBUILD and field');
+
+for my $case (
+    [
+        'pkgver',
+        sub {
+            my ($text) = @_;
+            $text =~ s/^\tpkgver = 1[.]2[.]3$/\tpkgver = 9.9.9/m;
+            return ($text, qr/\.SRCINFO.*pkgver is 9[.]9[.]9/);
+        },
+    ],
+    [
+        'pkgrel',
+        sub {
+            my ($text) = @_;
+            $text =~ s/^\tpkgrel = 1$/\tpkgrel = 2/m;
+            return ($text, qr/\.SRCINFO.*pkgrel is 2/);
+        },
+    ],
+    [
+        'source',
+        sub {
+            my ($text) = @_;
+            $text =~ s{v1[.]2[.]3/openi2pd-1[.]2[.]3-source}{v9.9.9/openi2pd-9.9.9-source};
+            return ($text, qr/\.SRCINFO.*source is/);
+        },
+    ],
+    [
+        'sha256sums',
+        sub {
+            my ($text) = @_;
+            $text =~ s/\Q$SAMPLE_SHA\E/$NEW_SHA/x;
+            return ($text, qr/\.SRCINFO.*sha256sums is/);
+        },
+    ],
+)
+{
+    my ($field, $mutate) = @{$case};
+    my $fixture = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+    my $srcinfo_path =
+      "$fixture->{tree}/contrib/arch/openi2pd/.SRCINFO";
+    my ($changed, $pattern) = $mutate->(read_file($srcinfo_path));
+    write_file($srcinfo_path, $changed);
+    ($code, $out, $err) = invoke('--check', '--tree', $fixture->{tree});
+    is($code, 1, "stale Arch .SRCINFO $field exits 1");
+    like($err, $pattern, "stale Arch .SRCINFO $field diagnostic");
+}
+
+my $arch_git_bad = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $arch_git_bad_pkg =
+  "$arch_git_bad->{tree}/contrib/arch/openi2pd-git/PKGBUILD";
+my $arch_git_bad_text = read_file($arch_git_bad_pkg);
+$arch_git_bad_text =~ s/sha256sums=\('SKIP'\)/sha256sums=\('$NEW_SHA'\)/x;
+write_file($arch_git_bad_pkg, $arch_git_bad_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $arch_git_bad->{tree});
+is($code, 1, 'git PKGBUILD rejects an invented checksum');
+like($err, qr/VCS source sha256sums.*SKIP|expected SKIP/,
+    'git invented checksum diagnostic names SKIP');
+
+my $arch_git_source = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $arch_git_source_pkg =
+  "$arch_git_source->{tree}/contrib/arch/openi2pd-git/PKGBUILD";
+my $arch_git_source_text = read_file($arch_git_source_pkg);
+$arch_git_source_text =~
+  s{git\+https://github[.]com/daviduhden/openi2pd[.]git#branch=main}
+   {https://github.com/daviduhden/openi2pd/releases/download/v$SAMPLE_VERSION/openi2pd-$SAMPLE_VERSION-source.tar.gz}x;
+write_file($arch_git_source_pkg, $arch_git_source_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $arch_git_source->{tree});
+is($code, 1, 'git PKGBUILD rejects a release archive instead of VCS source');
+like($err, qr/git recipe must declare a git\+ VCS source/,
+    'git release-source diagnostic requires declared VCS source');
+
+my $arch_duplicate = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $arch_duplicate_pkg =
+  "$arch_duplicate->{tree}/contrib/arch/openi2pd/PKGBUILD";
+my $arch_duplicate_text = read_file($arch_duplicate_pkg);
+$arch_duplicate_text .= "pkgver=$SAMPLE_VERSION\n";
+write_file($arch_duplicate_pkg, $arch_duplicate_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $arch_duplicate->{tree});
+is($code, 1, 'duplicate PKGBUILD pkgver exits 1');
+like($err, qr/duplicate pkgver/,
+    'duplicate pkgver diagnostic names the field');
+
+my $artix_stale = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $artix_stale_src =
+  "$artix_stale->{tree}/contrib/artix/openi2pd-openrc/.SRCINFO";
+my $artix_stale_text = read_file($artix_stale_src);
+$artix_stale_text =~ s/^\tpkgver = 1[.]2[.]3$/\tpkgver = 9.9.9/m;
+write_file($artix_stale_src, $artix_stale_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $artix_stale->{tree});
+is($code, 1, 'stale Artix init .SRCINFO exits 1');
+like($err, qr/contrib\/artix\/openi2pd-openrc\/[.]SRCINFO.*pkgver/,
+    'Artix init .SRCINFO diagnostic names the path and field');
+
+my $missing_srcinfo = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $missing_srcinfo_header =
+  "$missing_srcinfo->{tree}/libi2pd/version.h";
+my $missing_srcinfo_before = read_file($missing_srcinfo_header);
+unlink "$missing_srcinfo->{tree}/contrib/arch/openi2pd/.SRCINFO"
+  or die "remove .SRCINFO fixture: $!\n";
+($code, $out, $err) = invoke(
+    '--write', '--tree', $missing_srcinfo->{tree},
+    '--version', $NEW_VERSION, '--source-sha256', $NEW_SHA,
+    '--changelog-date', $DATE
+);
+is($code, 1, 'write rejects a missing paired .SRCINFO');
+like($err, qr/missing paired.*\.SRCINFO/,
+    'missing .SRCINFO diagnostic names the expected sidecar');
+is(read_file($missing_srcinfo_header), $missing_srcinfo_before,
+    'missing .SRCINFO validation failure does not write the header');
 
 done_testing();
 

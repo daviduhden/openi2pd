@@ -18,11 +18,15 @@ directly. The stable spec is
 [`i2pd.spec`](../../contrib/rpm/i2pd.spec); the rolling snapshot spec is
 [`i2pd-git.spec`](../../contrib/rpm/i2pd-git.spec).
 
-The packaging is **Implemented / static** and awaits manual CI validation.
-No Fedora repository, COPR project or release RPM assets are published yet.
-The commands below describe how to build and use local RPMs; they are not a
-claim that a package build, installation, systemd start or SELinux enforcing
-run has passed.
+The packaging is **Implemented / static**, **Pending CI compilation** and
+**Pending CI tests**. It awaits a fresh manual CI validation after the
+historical failures recorded below. No Fedora repository, COPR project or
+release RPM assets are published yet. The commands below describe how to
+build and use local RPMs; they are not a claim that a package build,
+installation, systemd start or SELinux enforcing run has passed. See the
+[packaging overview](README.md), [compatibility matrix](COMPATIBILITY.md),
+[reproducibility notes](REPRODUCIBILITY.md),
+[init systems](INIT-SYSTEMS.md) and [SELinux policy](SELINUX.md).
 
 ## Package set
 
@@ -171,15 +175,18 @@ sudo dnf remove i2pd i2pd-tui i2pd-tools i2pd-selinux i2pd-doc
 ```
 
 The installation does not start the service automatically. The account and
-directories are declarative: `/usr/lib/sysusers.d/openi2pd.conf` creates the
+directories are declarative: `/usr/lib/sysusers.d/i2pd.conf` creates the
 `i2pd` system account (using Fedora's native sysusers handling) and
-`/usr/lib/tmpfiles.d/openi2pd.conf` creates `/var/lib/i2pd`, `/run/i2pd` and
+`/usr/lib/tmpfiles.d/i2pd.conf` creates `/var/lib/i2pd`, `/run/i2pd` and
 `/var/log/i2pd` with mode `0700` and owner `i2pd:i2pd`; the scripts do not run
-an imperative `useradd` or `groupadd`. The package payload deliberately
-contains no files or symlinks under `/var`. State, keys, netDb, torrent data
-and logs therefore remain outside package ownership and survive upgrades and
-rollback; remove them manually after backing them up if a full purge is
-intended.
+an imperative `useradd` or `groupadd`. CMake installs these basenames as
+`i2pd.conf`; the RPM spec/file lists and `%tmpfiles_create` basename must
+match that name (tracked as a pending spec alignment until the next manual
+CI run). The package payload deliberately contains no files or symlinks
+under `/var`, including no `/var` SELinux ghost entry. State, keys, netDb,
+torrent data and logs therefore remain outside package ownership and survive
+upgrades and rollback; remove them manually after backing them up if a full
+purge is intended.
 
 Configuration files are marked with `%config(noreplace)` where appropriate,
 so local edits in `/etc/i2pd` survive package upgrades; RPM may leave a
@@ -285,7 +292,7 @@ The runtime directories must be owned by `i2pd:i2pd` with mode `0700`:
 
 ```sh
 ls -ldZ /var/lib/i2pd /run/i2pd /var/log/i2pd
-sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/openi2pd.conf
+sudo systemd-tmpfiles --create /usr/lib/tmpfiles.d/i2pd.conf
 ```
 
 The service runs with an empty capability bounding set and `UMask=0077`.
@@ -333,6 +340,41 @@ The spec files, subpackage split, declarative account/directory handling,
 test check, SELinux policy and documentation are implemented statically.
 No local `rpmbuild`, Mock, `dnf`, systemd or SELinux enforcing run has been
 performed for these changes. Manual CI workflows are prepared for the
-packaging checks; until they pass, treat every Fedora package claim as
-pending validation. The published 4.1.0 binaries remain the validated
-release artifacts recorded in the [4.1.0 readiness register](../release/4.1.0-readiness.md).
+packaging checks; until a fresh run passes, treat every Fedora package
+claim as pending validation.
+
+Historical manual run `51415543068` (Fedora RPM and Atomic validation) did
+not complete successfully. Recorded failures were the missing RPM
+`pkgconfig(systemd)` build dependency, the SELinux policy `portcon` module
+compile error and the Fedora VM/Atomic validation lanes lacking `/dev/kvm`
+on the hosted runner. Static corrections now add `systemd-devel` (provider of
+`pkgconfig(systemd)` for `%{?selinux_requires}`) and policycoreutils/
+desktop-file tooling, remove `portcon` statements from the loadable module
+and apply/remove the default port labels idempotently from the
+`i2pd-selinux` scriptlet using `semanage port` when SELinux is enabled, and
+make the VM jobs explicit opt-in with a runner capability report and TCG
+fallback where supported. These corrections are not validated until a
+fresh manual run passes on the corrected revision. Runs `51415543679`
+(Homebrew) and `51415564251` (service contracts) are tracked in
+[CI policy](../ci.md) separately. Do not claim Fedora package build, install,
+SELinux enforcing, service or upgrade validation.
+
+The spec files also received static alignment for `%tmpfiles_create
+i2pd.conf`, `%{sysusersdir}/i2pd.conf`/`i2pd.conf` tmpfiles file lists,
+explicit systemd scriptlet `Requires`, `desktop-file-validate` in `%check`,
+`perl-interpreter`, `%{?_isa}`/`hicolor-icon-theme`, subpackage conflicts and
+co-owned docdirs, tools `LICENSE.openi2pd`/`NOTICE`, `Requires(post)` for
+SELinux policy tooling, `%config(noreplace)` for the tunnel README,
+`--no-tests=error`, and no `/var` ghost payload. The stable and git specs'
+`Version`/`Release` scheme and the `i2pd-git` snapshot versioning caveat
+remain a local convention coordinated with the metadata updater, not a
+Fedora submission versioning claim. The prebuilt static RPM
+(`contrib/static/i2pd.spec`) is not a Fedora policy-compliance claim: it is
+untested, its bundled-component notices now include Boost.Container and its
+license field aggregates bundled licenses, and static packages may omit
+SELinux/AppArmor policy (pending decision rather than security parity). No
+`/usr/local` or `/usr/etc` paths belong in the package; configuration lives
+under `/etc/i2pd` and state under `/var`.
+
+The published 4.1.0 binaries remain the validated release artifacts
+recorded in the [4.1.0 readiness register](../release/4.1.0-readiness.md).

@@ -40,17 +40,25 @@ BuildRequires: openssl-devel >= 3.0.2
 BuildRequires: miniupnpc-devel >= 2.2.6
 BuildRequires: ncurses-devel
 BuildRequires: systemd-rpm-macros
+BuildRequires: systemd-devel
+BuildRequires: desktop-file-utils
 BuildRequires: perl-generators
 BuildRequires: perl-interpreter
 BuildRequires: git-core >= 2.28
+BuildRequires: git
 BuildRequires: checkpolicy
+BuildRequires: selinux-policy
 BuildRequires: selinux-policy-devel
+BuildRequires: policycoreutils
 BuildRequires: make
 BuildRequires: gawk
 BuildRequires: m4
 BuildRequires: bzip2
 
 Requires: systemd
+Requires(post): systemd
+Requires(preun): systemd
+Requires(postun): systemd
 Requires: logrotate
 Recommends: ca-certificates
 Suggests: %{name}-tui
@@ -70,7 +78,9 @@ the logrotate fragment, the router manual page, README and changelog.
 
 %package tui
 Summary:       ncurses TUI for the openi2pd router
-Requires: %{name} = %{version}-%{release}
+Requires: %{name}%{?_isa} = %{version}-%{release}
+Requires: hicolor-icon-theme
+Conflicts: i2pd-tui
 
 %description tui
 Terminal user interface for monitoring and controlling the openi2pd
@@ -81,8 +91,10 @@ service or a second router.
 
 %package tools
 Summary:       Auxiliary tools and i2pdctl for openi2pd
-Requires: perl
+Requires: perl-interpreter
 Recommends: openssl
+Recommends: perl(IO::Socket::SSL)
+Conflicts: i2pd-tools
 
 %description tools
 Native auxiliary tools for working with I2P keys, destinations,
@@ -97,10 +109,14 @@ Summary:       SELinux policy for openi2pd
 BuildArch:     noarch
 Requires: %{name} = %{version}-%{release}
 Requires: selinux-policy-%{selinuxtype}
+Requires(post): selinux-policy-%{selinuxtype}
 Requires(pre): policycoreutils
 Requires(post): policycoreutils
+Requires(post): policycoreutils-python-utils
+Requires(post): libselinux-utils
 Requires(posttrans): policycoreutils
 Requires(postun): policycoreutils
+Conflicts: i2pd-selinux
 %{?selinux_requires}
 
 %description selinux
@@ -113,6 +129,7 @@ present.
 %package doc
 Summary:       Documentation and branding for openi2pd
 BuildArch:     noarch
+Conflicts: i2pd-doc
 
 %description doc
 Filtered project documentation and branding assets installed by CMake.
@@ -159,6 +176,8 @@ install -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}/LICENSE
 install -m 0644 NOTICE %{buildroot}%{_licensedir}/%{name}/NOTICE
 install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}-tui/LICENSE
 install -D -m 0644 tools/LICENSE %{buildroot}%{_licensedir}/%{name}-tools/LICENSE
+install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}-tools/LICENSE.openi2pd
+install -D -m 0644 NOTICE %{buildroot}%{_licensedir}/%{name}-tools/NOTICE
 install -D -m 0644 LICENSE %{buildroot}%{_licensedir}/%{name}-selinux/LICENSE
 install -D -m 0644 docs/LICENSE %{buildroot}%{_licensedir}/%{name}-doc/LICENSE
 install -D -m 0644 docs/packaging/SELINUX.md %{buildroot}%{_docdir}/%{name}/SELINUX.md
@@ -177,12 +196,13 @@ install -D -m 0644 contrib/selinux/%{modulename}.pp.bz2 \
 
 
 %check
-%ctest --output-on-failure --timeout 300 -L unit
+%ctest --output-on-failure --no-tests=error --timeout 300 -L unit
+desktop-file-validate %{buildroot}%{_datadir}/applications/openi2pd.desktop
 
 
 %post
 %systemd_post i2pd.service
-%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
+%tmpfiles_create i2pd.conf
 
 
 %preun
@@ -199,6 +219,57 @@ install -D -m 0644 contrib/selinux/%{modulename}.pp.bz2 \
 
 %post selinux
 %selinux_modules_install -s %{selinuxtype} %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+openi2pd_port_type() {
+    LC_ALL=C semanage port -l 2>/dev/null | awk -v proto="$1" -v port="$2" '
+        $2 == proto {
+            for (i = 3; i <= NF; i++) {
+                token = $i
+                gsub(/,/, "", token)
+                if (index(token, "-") > 0) {
+                    split(token, bounds, "-")
+                    if (port + 0 >= bounds[1] + 0 && port + 0 <= bounds[2] + 0) { print $1; exit }
+                } else if (token + 0 == port + 0) { print $1; exit }
+            }
+        }'
+}
+openi2pd_label_port() {
+    _openi2pd_proto=$1
+    _openi2pd_port=$2
+    _openi2pd_type=$3
+    _openi2pd_current=$(openi2pd_port_type "$_openi2pd_proto" "$_openi2pd_port")
+    if [ "$_openi2pd_current" = "$_openi2pd_type" ]; then
+        return 0
+    fi
+    if [ -n "$_openi2pd_current" ] &&
+        [ "$_openi2pd_current" != "unreserved_port_t" ] &&
+        [ "$_openi2pd_current" != "reserved_port_t" ]; then
+        echo "openi2pd-selinux: not relabeling ${_openi2pd_proto}/${_openi2pd_port}; already ${_openi2pd_current}" >&2
+        return 0
+    fi
+    if ! semanage port -a -t "$_openi2pd_type" -p "$_openi2pd_proto" "$_openi2pd_port" >/dev/null 2>&1; then
+        _openi2pd_current=$(openi2pd_port_type "$_openi2pd_proto" "$_openi2pd_port")
+        if [ "$_openi2pd_current" != "$_openi2pd_type" ]; then
+            echo "openi2pd-selinux: warning: cannot label ${_openi2pd_proto}/${_openi2pd_port} as ${_openi2pd_type}" >&2
+        fi
+    fi
+}
+if selinuxenabled 2>/dev/null; then
+    if [ -e /etc/selinux/config ]; then
+        . /etc/selinux/config
+    fi
+    if [ "${SELINUXTYPE:-}" = "%{selinuxtype}" ] &&
+        command -v semanage >/dev/null 2>&1 &&
+        command -v awk >/dev/null 2>&1 &&
+        semanage port -l >/dev/null 2>&1; then
+        openi2pd_label_port tcp 4444 openi2pd_http_port_t
+        openi2pd_label_port tcp 4447 openi2pd_socks_port_t
+        openi2pd_label_port tcp 7656 openi2pd_sam_port_t
+        openi2pd_label_port udp 7655 openi2pd_sam_udp_port_t
+        openi2pd_label_port tcp 2827 openi2pd_bob_port_t
+        openi2pd_label_port tcp 7654 openi2pd_i2cp_port_t
+        openi2pd_label_port tcp 7650 openi2pd_i2pcontrol_port_t
+    fi
+fi
 
 
 %posttrans selinux
@@ -206,7 +277,49 @@ install -D -m 0644 contrib/selinux/%{modulename}.pp.bz2 \
 
 
 %postun selinux
+openi2pd_port_type() {
+    LC_ALL=C semanage port -l 2>/dev/null | awk -v proto="$1" -v port="$2" '
+        $2 == proto {
+            for (i = 3; i <= NF; i++) {
+                token = $i
+                gsub(/,/, "", token)
+                if (index(token, "-") > 0) {
+                    split(token, bounds, "-")
+                    if (port + 0 >= bounds[1] + 0 && port + 0 <= bounds[2] + 0) { print $1; exit }
+                } else if (token + 0 == port + 0) { print $1; exit }
+            }
+        }'
+}
+openi2pd_unlabel_port() {
+    _openi2pd_proto=$1
+    _openi2pd_port=$2
+    _openi2pd_type=$3
+    _openi2pd_current=$(openi2pd_port_type "$_openi2pd_proto" "$_openi2pd_port")
+    if [ "$_openi2pd_current" = "$_openi2pd_type" ]; then
+        if ! semanage port -d -t "$_openi2pd_type" -p "$_openi2pd_proto" "$_openi2pd_port" >/dev/null 2>&1; then
+            _openi2pd_current=$(openi2pd_port_type "$_openi2pd_proto" "$_openi2pd_port")
+            if [ "$_openi2pd_current" = "$_openi2pd_type" ]; then
+                echo "openi2pd-selinux: warning: cannot remove label for ${_openi2pd_proto}/${_openi2pd_port}" >&2
+            fi
+        fi
+    fi
+}
 if [ $1 -eq 0 ]; then
+    if [ -e /etc/selinux/config ]; then
+        . /etc/selinux/config
+    fi
+    if [ "${SELINUXTYPE:-}" = "%{selinuxtype}" ] &&
+        command -v semanage >/dev/null 2>&1 &&
+        command -v awk >/dev/null 2>&1 &&
+        semanage port -l >/dev/null 2>&1; then
+        openi2pd_unlabel_port tcp 4444 openi2pd_http_port_t
+        openi2pd_unlabel_port tcp 4447 openi2pd_socks_port_t
+        openi2pd_unlabel_port tcp 7656 openi2pd_sam_port_t
+        openi2pd_unlabel_port udp 7655 openi2pd_sam_udp_port_t
+        openi2pd_unlabel_port tcp 2827 openi2pd_bob_port_t
+        openi2pd_unlabel_port tcp 7654 openi2pd_i2cp_port_t
+        openi2pd_unlabel_port tcp 7650 openi2pd_i2pcontrol_port_t
+    fi
     %selinux_modules_uninstall -s %{selinuxtype} %{modulename}
 fi
 
@@ -222,11 +335,11 @@ fi
 %config(noreplace) %{_sysconfdir}/i2pd/subscriptions.txt
 %dir %{_sysconfdir}/i2pd/tunnels.conf.d
 %config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf.d/*.conf
-%{_sysconfdir}/i2pd/tunnels.conf.d/README
+%config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf.d/README
 %config(noreplace) %{_sysconfdir}/logrotate.d/i2pd
 %{_unitdir}/i2pd.service
-%{_sysusersdir}/openi2pd.conf
-%{_tmpfilesdir}/openi2pd.conf
+%{_sysusersdir}/i2pd.conf
+%{_tmpfilesdir}/i2pd.conf
 %{_mandir}/man1/i2pd.1*
 %dir %{_datadir}/i2pd
 %dir %{_datadir}/i2pd/certificates
@@ -281,21 +394,24 @@ fi
 %{_mandir}/man1/vain.1*
 %{_mandir}/man1/verifyhost.1*
 %{_mandir}/man1/x25519.1*
+%dir %{_docdir}/%{name}
 %{_docdir}/%{name}/README.i2pd-tools
 %dir %{_licensedir}/%{name}-tools
 %license %{_licensedir}/%{name}-tools/LICENSE
+%license %{_licensedir}/%{name}-tools/LICENSE.openi2pd
+%license %{_licensedir}/%{name}-tools/NOTICE
 
 
 %files selinux
 %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 %{_datadir}/selinux/devel/include/distributed/%{modulename}.if
-%ghost %{_sharedstatedir}/selinux/%{selinuxtype}/active/modules/200/%{modulename}
 %{_docdir}/%{name}/SELINUX.md
 %dir %{_licensedir}/%{name}-selinux
 %license %{_licensedir}/%{name}-selinux/LICENSE
 
 
 %files doc
+%dir %{_docdir}/%{name}
 %dir %{_docdir}/%{name}/assets
 %{_docdir}/%{name}/docs
 %{_docdir}/%{name}/assets/branding

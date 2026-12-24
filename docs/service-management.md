@@ -12,20 +12,28 @@ the runtime paths, signals and logging used by the router service.
 # Service management
 
 This page describes the native service definitions that the CMake `Service`
-component can install and the Debian package integration. The supported Linux
-managers are systemd, GNU Shepherd, OpenRC, runit, s6/s6-rc and SysVinit; a
-package selects one manager. Legacy Upstart and dinit samples are retained in
-`contrib/` in foreground form but are not installed by `I2PD_SERVICE_MANAGER`. The router is the only managed service: **there is
-no TUI service**. `i2pd-tui` is an interactive client that connects to the
-running router over its local IPC socket. It does not start, stop or supervise
-the daemon and must not be placed in a service unit.
+component can install and the Debian-family package integration. The supported Linux
+managers are systemd, GNU Shepherd, OpenRC, runit, s6/s6-rc, SysVinit and
+dinit; a package selects one manager. Legacy Upstart remains an unselected
+sample in `contrib/upstart` and is not installed by `I2PD_SERVICE_MANAGER`.
+The router is the only managed service: **there is no TUI service**.
+`i2pd-tui` is an interactive client that connects to the running router over
+its local IPC socket. It does not start, stop or supervise the daemon and
+must not be placed in a service unit.
 
 The commands below describe the installed files and manager behaviour. Runtime
 service-manager start/stop checks and `systemd-analyze` remain **pending manual
-CI**. The published 4.0.0 final-candidate Packaging and service validation run
-recorded Debian `lintian`/`autopkgtest`, package lifecycle and service static
-checks in [4.0.0 readiness](release/4.0.0-readiness.md); later local changes
-remain unvalidated. See [Validation status](#validation-status).
+CI**. The published 4.1.0 Packaging and service validation run recorded
+Debian `lintian`/`autopkgtest`, package lifecycle, service-install matrix and
+static service-contract results in
+[4.1.0 readiness](release/4.1.0-readiness.md); those results are historical
+evidence for the tagged 4.1.0 commit. Later packaging and service changes,
+including native dinit selection, Artix/Devuan layouts, Fedora/SELinux/Homebrew
+packaging and the reviewed init-script corrections, are **Implemented /
+static**, **Pending CI compilation** and **Pending CI tests**. Distribution
+selection and validation status are summarized in
+[Init systems](packaging/INIT-SYSTEMS.md). See
+[Validation status](#validation-status).
 
 ## Runtime model
 
@@ -42,10 +50,13 @@ and the router status instead of treating the unit state as a network-ready
 signal.
 
 For a foreground definition, do not add `--daemon` to `ExecStart`, the runit
-`run` script, the s6 `run` script, the Shepherd command or the OpenRC command.
-The native definitions pass `--foreground`, which overrides a local
-`daemon = true` configuration; without it, the manager could lose a process
-that detaches itself.
+`run` script, the s6/s6-rc `run` script, the dinit `command`, the Shepherd
+command or the OpenRC command. The native definitions pass `--foreground`,
+which overrides a local `daemon = true` configuration; without it, the manager
+could lose a process that detaches itself. Each foreground definition also
+sets an explicit working directory under the data directory so relative
+address-book, reseed and logfile paths do not depend on the supervisor's
+startup directory.
 
 systemd, runit, s6 and the foreground OpenRC/Shepherd modes keep the process
 attached. SysVinit cannot supervise a foreground child in the same way; its
@@ -126,8 +137,8 @@ outcome before retiring the request.
 | SysVinit | background helper + pidfile | `SIGINT` | 660 s then `SIGKILL` | `file`, `syslog` or stdout | none |
 | GNU Shepherd | `make-forkexec-constructor` | `SIGINT` to the process group | 660 s | syslog | none |
 | OpenBSD rc.d | `rc.subr` background | `SIGINT` (`rc_stop_signal=INT`) | 660 s (`daemon_timeout`) | syslog | none |
-| dinit (sample) | `type = process` | `SIGINT` | 660 s | captured file | none |
-| Upstart (sample) | foreground respawn | `SIGINT` | 660 s | syslog + console log | none |
+| dinit | `type = process`, `signal-process-only` | `SIGINT` | 660 s (`stop-timeout`) | captured file | none |
+| Upstart (unselected sample) | foreground respawn | `SIGINT` | 660 s | syslog + console log | none |
 
 There is no readiness protocol and no `sd_notify`, `s6` notification or
 equivalent in any definition. A successful `start` means the manager executed
@@ -146,16 +157,16 @@ consistent with the daemon command line.
 | Data | `/var/lib/i2pd` | Keys, netDb, profiles and torrents. |
 | Runtime | `/run/i2pd` | Runtime directory; use `/run`, not `/var/run`. |
 | Configuration | `/etc/i2pd` | `i2pd.conf`, `tunnels.conf`, `tunnels.conf.d`. |
-| PID file | `/run/i2pd/i2pd.pid` in packaged Linux services | The daemon default is `<datadir>/i2pd.pid`; every packaged service passes `--pidfile` explicitly. |
-| Logs | journald (systemd); secure file or syslog elsewhere | `journalctl` on systemd. |
+| PID file | `/run/i2pd/i2pd.pid` in packaged Linux services | The daemon default is `<datadir>/i2pd.pid`; every packaged service passes `--pidfile` explicitly. GNU Shepherd and the unselected Upstart sample use `/var/lib/i2pd/i2pd.pid` because they have no root pre-start directory hook; the package must pre-create `/var/lib/i2pd`. |
+| Logs | journald (systemd); secure file, syslog or private svlogd/dinit capture elsewhere | `journalctl` on systemd; file/svlogd paths use mode `0600` in a `0700` directory. |
 | TUI socket | `i2pd-tui.sock` below the configured data directory, or an explicitly configured path | Mode 0600; not a service. |
 
 A user process uses `~/.i2pd` and `~/.i2pd/i2pd.pid` instead. OpenBSD services
 keep the existing `/var/i2pd` layout and are described separately in
 [OpenBSD configuration](../contrib/openbsd/README.md). Override paths through
 the manager's own configuration: a systemd drop-in, OpenRC's
-`/etc/conf.d/i2pd` or `/etc/default/i2pd`, the runit/s6 `run` script, the
-Shepherd service definition, or the SysV `/etc/default/i2pd` file.
+`/etc/conf.d/i2pd`, the SysV `/etc/default/i2pd` file, the runit/s6 `run`
+script, the dinit description, or the Shepherd service definition.
 
 If you move the data, runtime, configuration or socket paths, update the
 service definition and the daemon's arguments together. A write path that is
@@ -420,11 +431,17 @@ The native OpenRC runscript uses `supervise-daemon` and keeps the router in the
 foreground; its command must not pass `--daemon`. It sets `respawn_delay=5`,
 `respawn_max=5` and `respawn_period=300`, matching the systemd start limit.
 The retry grammar is `SIGNAL/TIMEOUT` (`SIGINT/660`, `SIGTERM/30`) as used by
-`supervise-daemon --retry`. `rc_ulimit="-n 8192"` sets the descriptor budget. `start_pre` checks every `checkpath` and aborts on a missing
-account, wrong mode or unwritable path. Some other OpenRC recipes use
-`command_background=true` or `start-stop-daemon --background`; in that case the
-OpenRC helper backgrounds the process and records its pidfile. Prefer the
-supervised foreground form where available.
+`supervise-daemon --retry`. The runscript accepts `stopsig` from
+`/etc/conf.d/i2pd`, derives `retry` and unsets `stopsig`: when both are set,
+OpenRC's `supervise_start` warns and ignores `stopsig`. `reload` and
+`reopenlogs` call `supervise-daemon "${RC_SVCNAME}" --signal HUP|USR1` with
+the service name before the option, matching the musl getopt parser.
+`rc_ulimit="-n 8192"` sets the descriptor budget. `start_pre` checks every
+`checkpath` and aborts on a missing account, wrong mode or unwritable path.
+Some other OpenRC recipes use `command_background=true` or
+`start-stop-daemon --background`; in that case the OpenRC helper backgrounds
+the process and records its pidfile. Prefer the supervised foreground form
+where available.
 
 The native runscript reads `/etc/conf.d/i2pd`; the SysV script reads
 `/etc/default/i2pd`. Inspect `/etc/init.d/i2pd` and the corresponding defaults
@@ -435,14 +452,20 @@ foreground output is not lost.
 
 OpenRC's default stop signal is `SIGTERM`, so `rc-service i2pd stop` is prompt.
 Set `stopsig="SIGINT"` in `/etc/conf.d/i2pd` for a graceful transit-tunnel
-drain; the runscript derives its retry budget from the selected stop signal.
+drain; the runscript converts it to `retry="SIGINT/660"` and unsets
+`stopsig` before `supervise_start` sees it. A `retry` value set directly in
+`/etc/conf.d/i2pd` is used unchanged.
 
 ## runit
 
 runit has no separate enable command: a service is enabled by a symlink in the
-active service directory. On Void Linux the directory is normally
-`/var/service`; generic installations use a `runsvdir` directory such as
-`/etc/runit/runsvdir/default`.
+active service directory. Void Linux uses `/var/service`; Devuan uses `/etc/sv`
+with `update-service --add /etc/sv/i2pd` (or `/etc/service`) and
+`/etc/runit/runsvdir/default`; Artix uses `/etc/runit/sv` with the active
+`runsvdir` under `/run/runit/service` or `/etc/runit/runsvdir/default`.
+Generic installations use a `runsvdir` directory such as
+`/etc/runit/runsvdir/default`; select `/etc/runit/sv` with
+`-DI2PD_SERVICE_DIR=/etc/runit/sv` for Artix.
 
 ```sh
 sudo sv up i2pd
@@ -450,8 +473,12 @@ sudo sv down i2pd
 sudo sv restart i2pd
 sudo sv status i2pd
 sudo sv reload i2pd
+# Void
 sudo ln -s /etc/sv/i2pd /var/service/i2pd
-sudo rm /var/service/i2pd
+# Devuan
+sudo update-service --add /etc/sv/i2pd
+# Artix or another runsvdir layout
+sudo ln -s /etc/runit/sv/i2pd /run/runit/service/i2pd
 ```
 
 `sv reload` sends `SIGHUP` (tunnel configuration reload). `sv down` sends
@@ -466,11 +493,18 @@ would still not gain a configurable 600 s window. For the transit-tunnel
 drain under runit, send `SIGINT` to the main PID and then stop the service
 once it has exited.
 
-The `run` script must execute the daemon in the foreground without `--daemon`.
-The contributed service tree includes a companion `log/run` that runs `svlogd`
-as `i2pd` under `/var/log/i2pd`, a `log/config` rotation policy (1 MiB, ten
-files) and a `finish` script that pauses five seconds before runsv restarts a
-failed router. Check the logger with `sv status i2pd/log`. `sv 1 i2pd` sends
+The `run` script must execute the daemon in the foreground without `--daemon`
+and changes to `/var/lib/i2pd` for the data-directory working directory. It
+verifies that `i2pd` can read `i2pd.conf`, `tunnels.conf` and the
+`tunnels.conf.d` directory using `chpst`, so root-only readable configuration
+fails the precheck. The contributed service tree includes a companion `log/run`
+that runs `svlogd` as `i2pd` under `/var/log/i2pd`; `svlogd` reads its
+rotation policy from the runtime file `/var/log/i2pd/config`, so `log/run`
+copies the shipped `log/config` there with mode `0600` on every start; that
+policy rotates at 1 MiB and keeps ten old files. `finish` pauses five seconds
+after a non-zero exit or signal before runsv retries; a clean exit returns
+immediately so `sv down`/`sv stop` is not delayed, and a persistent failure
+still backs off. Check the logger with `sv status i2pd/log`. `sv 1 i2pd` sends
 `SIGUSR1`, which only reopens a file log; this service uses `--log=stdout`, so
 it is a no-op here. `sv down` sends `SIGTERM` and is prompt; `sv interrupt
 i2pd` sends `SIGINT` for the graceful tunnel drain, but runsv restarts an
@@ -520,11 +554,67 @@ s6-rc source database and rebuilding it with `s6-rc-compile` and
 `s6-rc-update`; disabling means removing it from that bundle and applying the
 same update. Use the source database and live directory selected by the
 distribution (for example `/etc/s6-rc` and `/run/s6-rc`); do not edit a
-compiled database in place. The `run` script must stay in the foreground. The
+compiled database in place. The `run` script must stay in the foreground and
+changes to `/var/lib/i2pd` for the data-directory working directory. The
 contributed s6 and s6-rc run scripts use `--log=syslog` and require a syslog
 daemon at `/dev/log`; they do not install an `s6-log` service. s6-rc does not
 print a readiness warning for a longrun without `notification-fd`; there is no
 readiness protocol. Use `s6-log` only if you adapt the run script accordingly.
+
+The s6-rc source ships an optional `dependencies.d/base` marker. `base` is a
+conventional early-system bundle, not a portable requirement: set
+`-DI2PD_S6RC_BASE_DEPENDENCY=OFF` when the target s6-rc database has no `base`
+bundle (for example an Artix installation), or remove the marker from a
+directly copied source tree. Artix keeps s6-rc sources in `/etc/s6/sv` and
+uses the `s6-base` tooling to compile its database; install the s6-rc
+definition with `-DI2PD_SERVICE_MANAGER=s6-rc -DI2PD_SERVICE_DIR=/etc/s6/sv`
+and `-DI2PD_S6RC_BASE_DEPENDENCY=OFF` rather than using the plain s6
+directory. See [Init systems](packaging/INIT-SYSTEMS.md) for the distribution
+layout summary.
+
+## dinit
+
+dinit installs `/etc/dinit.d/i2pd` from `contrib/dinit/i2pd` when
+`I2PD_SERVICE_MANAGER=dinit`. It needs dinit 0.19 or newer for
+`restart = on-failure`; earlier versions parse that value as disabled. The
+service is `type = process`, runs as `i2pd` with `/var/lib/i2pd` as its
+working directory, passes `--foreground --service` and writes its captured
+stdout/stderr to `/var/log/i2pd/i2pd.log` (`logfile-permissions = 0600`).
+There is no readiness protocol.
+
+```sh
+sudo dinitctl enable i2pd
+sudo dinitctl start i2pd
+dinitctl status i2pd
+sudo dinitctl restart i2pd
+sudo dinitctl stop i2pd
+sudo dinitctl disable i2pd
+sudo dinitctl signal HUP i2pd
+```
+
+`dinitctl signal HUP i2pd` sends `SIGHUP` for tunnel reload; `i2pd.conf` is
+only read at startup, so use restart for configuration changes. The
+description sets `term-signal = INT` and `stop-timeout = 660`, so a normal
+stop requests the ordered shutdown and transit-tunnel drain before dinit
+escalates to `SIGKILL`. `options: signal-process-only` keeps the stop signal
+and escalation on the main router process rather than its process group; if
+the main process hangs past the timeout, dinit kills only that process and a
+local cgroup/cleanup policy must reap any leftover workers.
+
+The package or administrator must create the `i2pd` account and
+`/var/lib/i2pd`, `/run/i2pd` and `/var/log/i2pd` with mode `0700` owned by
+`i2pd:i2pd` before the first start; dinit does not create directories, and
+the daemon running as `i2pd` cannot create `/run/i2pd` or `/var/log/i2pd`.
+dinit has no per-service umask setting, so package policy must pre-create the
+private directories; the router creates key/state files with private
+permissions and the captured log file explicitly sets `0600`. The Artix
+ordering lines `depends-on = local.target`, `after = network.target` and
+`before = login.target` are dependency/ordering hints, not readiness checks;
+adjust them on a system without those targets. dinit does not rotate the log
+file; add `logrotate`/`newsyslog` handling retaining the `0700`/`0600` policy.
+The unselected Upstart sample remains in `contrib/upstart` only. See
+[contrib/dinit/README.md](../contrib/dinit/README.md) for commands and the
+dinit-specific limitations.
 
 ## SysVinit
 
@@ -549,7 +639,13 @@ or 3 (not running); it can still report a stale process after an unclean
 termination if the PID was recycled. The native script validates the executable
 behind the PID where `/proc` is available, verifies a stop actually completed,
 and serialises `DAEMON_OPTS` splitting without pathname expansion. Its `stop`
-sends `SIGINT` and allows the documented graceful drain.
+sends `SIGINT` and allows the documented graceful drain. `start`, `stop`,
+`restart`, `force-reload` and `reload` require root: `/run` is volatile and
+`/run/i2pd` is created by the root start path on every boot, so a non-root
+`i2pd` start after reboot cannot create the private runtime directory. The
+script rejects non-root control instead of failing halfway; `status` only
+reads the identity-checked pidfile and needs read/search permission on its
+directory.
 
 SysVinit does not supervise a foreground process. The native SysV script starts
 it with `start-stop-daemon --background` (or a narrow `su` fallback) as the
@@ -559,8 +655,11 @@ owns backgrounding. That makes `start` return before the router has initialised
 and prevents the same process supervision as `Type=exec`; neither model proves
 router readiness. Redirect stdout/stderr in the script or use syslog; there is
 no journald integration. The installed SysV script is the authority for its
-exact paths and flags. On a systemd host, do not enable both the init script and
-the unit; see [Debian and Ubuntu](#debian-and-ubuntu).
+exact paths and flags. On Devuan the common Debian source package uses this
+SysV script as its normal service path (the systemd unit is inert); OpenRC can
+run an LSB script through compatibility, but enable only one definition. On a
+systemd host, do not enable both the init script and the unit; see
+[Debian and Ubuntu](#debian-and-ubuntu).
 
 ## OpenBSD path
 
@@ -589,12 +688,14 @@ pledge/unveil and runtime evidence that is still pending.
 
 ## Debian and Ubuntu
 
-The Debian packaging builds with debhelper, CMake and Ninja. debhelper installs
-the binary, configuration and service files, registers the `/etc` files as
-conffiles and runs the maintainer scripts. The packaging sets
-`I2PD_SERVICE_MANAGER=none` and installs the systemd unit and SysV compatibility
-script explicitly, avoiding a duplicate service file. Installation registers
-and starts the service once through `dh_installinit`/`invoke-rc.d`;
+The common Debian source package is used by Debian, Devuan and Ubuntu and
+builds with debhelper, CMake and Ninja. debhelper installs the binary,
+configuration and service files, registers the `/etc` files as conffiles and
+runs the maintainer scripts. The packaging sets `I2PD_SERVICE_MANAGER=none` and
+installs the systemd unit and SysV compatibility script explicitly, avoiding a
+duplicate service file. On Devuan the unit is inert and the SysV script is the
+normal service path; the same package is not a systemd requirement. Installation
+registers and starts the service once through `dh_installinit`/`invoke-rc.d`;
 `dh_installsystemd --no-start` only prevents a second start/stop action. A
 package upgrade may restart the router through the standard debhelper/RPM
 policy, so the 660-second stop window applies to upgrades as well as to an
@@ -691,9 +792,11 @@ service host or JNI wrapper instead.
 
 | Variable | Purpose |
 |---|---|
-| `I2PD_SERVICE_MANAGER` | `none`, `systemd`, `openrc`, `runit`, `s6`, `s6-rc`, `shepherd` or `sysvinit`. `none` installs no service definition. |
+| `I2PD_SERVICE_MANAGER` | `none`, `systemd`, `openrc`, `runit`, `s6`, `s6-rc`, `shepherd`, `sysvinit` or `dinit`. `none` installs no service definition. Upstart remains an uninstalled sample. |
 | `I2PD_SERVICE_DIR` | Destination directory for the unit, init script or service directory. Manager-specific conventional locations are used when it is not set. |
 | `I2PD_SERVICE_CONFDIR` | OpenRC `/etc/conf.d` installation directory (default `${CMAKE_INSTALL_SYSCONFDIR}/conf.d`). It is not the router configuration directory. |
+| `I2PD_INSTALL_SYSUSERS` / `I2PD_INSTALL_TMPFILES` | Install `contrib/sysusers.d/i2pd.conf` / `contrib/tmpfiles.d/i2pd.conf` under `lib/` without selecting the systemd unit (default `OFF`); used by non-systemd packages such as Artix. |
+| `I2PD_S6RC_BASE_DEPENDENCY` | Install the optional s6-rc `dependencies.d/base` marker (default `ON`); set `OFF` when the s6-rc database has no `base` bundle. |
 
 Default destinations follow `GNUInstallDirs`. `CMAKE_INSTALL_SYSCONFDIR` is
 prefix-relative (normally `etc`); `CMAKE_INSTALL_FULL_SYSCONFDIR` resolves to
@@ -702,18 +805,21 @@ prefix-relative (normally `etc`); `CMAKE_INSTALL_FULL_SYSCONFDIR` resolves to
 
 | Manager | Default destination |
 |---|---|
-| `systemd` | `${CMAKE_INSTALL_PREFIX}/lib/systemd/system/i2pd.service` plus `lib/sysusers.d/openi2pd.conf` and `lib/tmpfiles.d/openi2pd.conf` (architecture-independent) |
+| `systemd` | `${CMAKE_INSTALL_PREFIX}/lib/systemd/system/i2pd.service` plus `lib/sysusers.d/i2pd.conf` and `lib/tmpfiles.d/i2pd.conf` (architecture-independent) |
 | `openrc` | `${CMAKE_INSTALL_SYSCONFDIR}/init.d/i2pd` plus `${CMAKE_INSTALL_SYSCONFDIR}/conf.d/i2pd` |
 | `runit` | `${CMAKE_INSTALL_SYSCONFDIR}/sv/i2pd/` (`run`, `finish`, `log/run` and `log/config`) |
 | `s6` | `${CMAKE_INSTALL_SYSCONFDIR}/s6/service/i2pd/` (`run`, `finish`, `down-signal`, `timeout-kill`, `timeout-finish`) |
-| `s6-rc` | the s6-rc source tree under `${CMAKE_INSTALL_SYSCONFDIR}/s6-rc/source/i2pd/` plus `run`, `finish`, `type`, `down-signal`, `timeout-kill`, `timeout-finish` and `dependencies.d/base` |
+| `s6-rc` | the s6-rc source tree under `${CMAKE_INSTALL_SYSCONFDIR}/s6-rc/source/i2pd/` plus `run`, `finish`, `type`, `down-signal`, `timeout-kill`, `timeout-finish` and the optional `dependencies.d/base` marker |
 | `shepherd` | `${CMAKE_INSTALL_SYSCONFDIR}/shepherd/i2pd.scm` |
 | `sysvinit` | `${CMAKE_INSTALL_SYSCONFDIR}/init.d/i2pd` |
+| `dinit` | `${CMAKE_INSTALL_SYSCONFDIR}/dinit.d/i2pd` |
 
 `CMAKE_INSTALL_LIBDIR` may include a multiarch tuple on Debian-derived
 systems; use `I2PD_SERVICE_DIR` explicitly when the package layout requires a
-fixed directory. Confirm the actual files from the install manifest rather than
-assuming these defaults.
+fixed directory (for example `/etc/runit/sv` on Artix or `/etc/s6/sv` for its
+s6-rc source tree). Confirm the actual files from the install manifest rather
+than assuming these defaults. See [Init systems](packaging/INIT-SYSTEMS.md) for
+the per-distribution selection matrix and pending validation status.
 
 Example for a systemd package staging tree:
 
@@ -746,23 +852,35 @@ make, and service selection does not add a runtime build dependency.
 
 ## Validation status
 
-This page is static-only and no daemon, service manager or package is run
-locally. The 4.0.0 final-candidate Packaging and service validation run
-recorded Debian `lintian`/`autopkgtest`, package lifecycle, service-install
-matrix and static-contract results in
-[4.0.0 readiness](release/4.0.0-readiness.md). The following remain open for
-later changes or live manager execution:
+This page and the service definitions are static-only; no daemon, service
+manager or package is run locally. The validated 4.1.0 baseline on commit
+`ebc9f39c1` (run `51190999793`) recorded service static contracts, the
+service-install matrix, Debian package lifecycle, static musl and container
+results in [4.1.0 readiness](release/4.1.0-readiness.md); those records do not
+validate later changes. Native dinit selection, the optional s6-rc base
+dependency, the OpenRC/runit/SysV corrections, Artix/Devuan layout guidance,
+and Fedora/SELinux/Homebrew packaging are **Implemented / static**, **Pending
+CI compilation** and **Pending CI tests** until a fresh manual run on the
+current revision passes. The following remain open for later changes or live
+manager execution:
 
 - `systemd-analyze verify` and `systemctl start/stop/status/reload/enable`
   for `i2pd.service`, including the `RestrictAddressFamilies`,
   `ProtectKernelLogs` and `MemoryDenyWriteExecute` restrictions;
 - start/stop/status/reload checks for OpenRC, runit, s6/s6-rc, GNU Shepherd,
-  dinit, Upstart and the SysV init script, including the five-second `finish`
-  backoff and the `timeout-finish` limit;
+  dinit 0.19+, the unselected Upstart sample and the SysV init script,
+  including runit's conditional `finish` backoff, the runtime
+  `/var/log/i2pd/config` copy, OpenRC's `stopsig`/`retry` handling and the
+  s6 five-second `finish` backoff/`timeout-finish` limit;
 - `rcctl stop`/`rcctl start` on OpenBSD with `rc_stop_signal=INT` and the
   660-second `daemon_timeout`, plus the port's `@sample`/notice layout;
 - rerun Debian `lintian`, `autopkgtest`, package install/upgrade/remove/purge
-  and `dpkg -L`/conffile checks for each new revision;
+  and `dpkg -L`/conffile checks for each new revision, and Devuan
+  SysVinit/runit/OpenRC service and package validation;
+- Artix per-init package install/enable/start/stop/configuration checks for
+  OpenRC, runit, s6/s6-rc and dinit, including account/directory creation,
+  `/etc/runit/sv` and `/etc/s6/sv` layouts, `dinitctl enable`, dinit's
+  no-umask limitation and no automatic service start;
 - verification that no TUI service is installed and that the client remains
   an interactive local-IPC consumer;
 - runtime confirmation that foreground execution, local sockets, persistence
@@ -777,6 +895,7 @@ global separation remain pending.
 
 ## See also
 
+- [init systems and distribution selection](packaging/INIT-SYSTEMS.md)
 - [build system](build-system.md)
 - [TUI WINDOWS](TUI-WINDOWS.md)
 - [openbsd validation](security/openbsd-validation.md)

@@ -4,8 +4,8 @@
 # openi2pd: i2pd-tui.install.
 #
 # The TUI is intentionally a separate binary package. It contains the ncurses
-# client, its manpage, desktop launcher and icons; configuration, tools and
-# service files remain in i2pd.
+# client, its manpage, desktop launcher and icons and its optional AppArmor
+# profile; configuration, tools and service files remain in i2pd.
 #
 
 usr/bin/i2pd-tui
@@ -13,3 +13,7 @@ usr/share/man/man1/i2pd-tui.1
 usr/share/applications/openi2pd.desktop
 usr/share/icons/hicolor/scalable/apps/openi2pd.svg
 usr/share/icons/hicolor/256x256/apps/openi2pd.png
+
+# Distribution-specific AppArmor profile for the TUI, loaded conditionally
+# by dh_apparmor. The profile is shipped even when the helper is absent.
+contrib/apparmor/usr.bin.i2pd-tui etc/apparmor.d

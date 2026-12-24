@@ -49,5 +49,6 @@ I2PD_OPTS=""
 
 # OpenRC stops the service with SIGTERM so that stop is prompt. To request the
 # daemon's ten-minute graceful tunnel drain, set stopsig to SIGINT; the
-# runscript derives retry from it. Use SIGTERM when prompt shutdown is desired.
+# runscript converts it to retry=SIGINT/660 and removes stopsig so OpenRC does
+# not warn about both variables. Use SIGTERM when prompt shutdown is desired.
 #stopsig="SIGINT"

@@ -6,6 +6,20 @@
 # Debian source and binary package metadata for the router and its separate
 # ncurses TUI, built with CMake/Ninja and C++23.
 #
+# Supported build baselines are Debian 13 (trixie) and newer, Ubuntu 24.04
+# LTS and newer, and Devuan 6 (excalibur) and newer. Those releases provide
+# the C++23 compiler floor, CMake 3.24, Boost.JSON/URL 1.81, OpenSSL 3.0.2
+# and debhelper 13; older releases such as Debian 12/bookworm, Devuan 5
+# daedalus and Ubuntu 22.04 have older default toolchains and Boost without
+# JSON/URL. Ubuntu needs the universe component for libboost-json-dev,
+# libboost-url-dev, ninja-build and dh-apparmor. dh-sequence-installsysusers
+# is provided by debhelper 13.9+ (present in Debian 13, Ubuntu 24.04+ and
+# Devuan 6) and enables the compat-13 sysusers helper; debian/rules overrides
+# it with --no-scripts so the package never depends on systemd-sysusers and
+# still works if the helper is unavailable. No external repository is
+# configured by this package. See debian/README.source for the compatibility
+# matrix and the conditional systemd/AppArmor helper behavior.
+#
 
 Source: i2pd
 Section: net
@@ -24,7 +38,7 @@ Build-Depends: debhelper-compat (= 13),
                libssl-dev (>= 3.0.2),
                libncurses-dev,
                zlib1g-dev
-Standards-Version: 4.7.0
+Standards-Version: 4.7.4
 Rules-Requires-Root: no
 Testsuite: autopkgtest
 Homepage: https://github.com/daviduhden/openi2pd
@@ -44,16 +58,21 @@ Description: C++ I2P router (openi2pd)
  encrypted, participants don't reveal their real IP addresses.
  .
  This package contains the router, i2pdctl, the native tools, configuration
- files, certificates, documentation, the AppArmor profile and the service
- integration for systemd and SysVinit.
+ files, certificates, documentation, the optional AppArmor profile and the
+ service integration for systemd and SysVinit. The maintainer scripts create
+ the service account and private state/log/runtime directories with adduser
+ and install, so the package also works on Devuan and other non-systemd
+ systems.
 
 Package: i2pd-tui
 Architecture: any
 Depends: ${shlibs:Depends}, ${misc:Depends}, i2pd (= ${binary:Version})
 Breaks: i2pd (<< 2.61.0-3)
 Replaces: i2pd (<< 2.61.0-3)
+Suggests: apparmor
 Description: ncurses TUI for the openi2pd router
  Local terminal user interface for monitoring and controlling the openi2pd
  router over its local IPC channel. This package contains the i2pd-tui
- binary, its manual page, the desktop entry and the hicolor icons. It does
- not contain a service definition or a second router.
+ binary, its manual page, the desktop entry, the hicolor icons and the
+ optional AppArmor profile. It does not contain a service definition or a
+ second router.

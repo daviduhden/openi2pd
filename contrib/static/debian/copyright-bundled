@@ -6,7 +6,7 @@ Copyright: 2013-2026 The PurpleI2P Project
 License: BSD-3-Clause and bundled-third-party
 Comment: The binary statically links the following third-party components.
  OpenSSL - Apache-2.0
- Boost (program_options, json, url) - BSL-1.0
+ Boost (program_options, json, url, container) - BSL-1.0
  zlib - Zlib
  miniupnpc - BSD-3-Clause
  musl - MIT
@@ -19,7 +19,7 @@ License: bundled-third-party
  components and take precedence over the project's BSD-3-Clause terms.
  .
  OpenSSL - Apache-2.0
- Boost (program_options, json, url) - BSL-1.0
+ Boost (program_options, json, url, container) - BSL-1.0
  zlib - Zlib
  miniupnpc - BSD-3-Clause
  musl - MIT

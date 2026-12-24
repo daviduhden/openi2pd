@@ -22,6 +22,12 @@ set(POLICY_FC "${SELINUX_DIR}/openi2pd.fc")
 set(POLICY_README "${SELINUX_DIR}/README.md")
 set(WORKER_CPP "${PROJECT_ROOT}/privsep/Worker.cpp")
 set(CHECK_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
+set(RPM_SPEC "${PROJECT_ROOT}/contrib/rpm/i2pd.spec")
+set(RPM_GIT_SPEC "${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec")
+set(RPM_BUILD_HELPER "${PROJECT_ROOT}/contrib/ci/fedora-rpm-build.sh")
+set(FEDORA_VM_HELPER "${PROJECT_ROOT}/contrib/ci/fedora-vm-test.sh")
+set(FEDORA_ATOMIC_HELPER
+  "${PROJECT_ROOT}/contrib/ci/fedora-atomic-vm-test.sh")
 
 function(require_file path)
   if(NOT EXISTS "${path}")
@@ -44,17 +50,28 @@ function(require_absent content needle label)
 endfunction()
 
 function(require_count content needle minimum label)
-  string(REGEX MATCHALL "${needle}" matches "${content}")
-  list(LENGTH matches count)
+  # Literal counting, not a regular expression: the needle can contain
+  # regex metacharacters such as "(*roleId". string(FIND) has no start
+  # offset, so count via a replace-length difference.
+  string(LENGTH "${needle}" needle_length)
+  if(needle_length EQUAL 0)
+    message(FATAL_ERROR "${label}: empty literal needle")
+  endif()
+  string(LENGTH "${content}" content_length)
+  string(REPLACE "${needle}" "" stripped "${content}")
+  string(LENGTH "${stripped}" stripped_length)
+  math(EXPR count "(${content_length} - ${stripped_length}) / ${needle_length}")
   if(count LESS minimum)
     message(FATAL_ERROR
-      "${label}: expected at least ${minimum} occurrence(s) of '${needle}', found ${count}")
+      "${label}: expected at least ${minimum} literal occurrence(s) of '${needle}', found ${count}")
   endif()
 endfunction()
 
 foreach(path IN ITEMS
     "${POLICY_TE}" "${POLICY_IF}" "${POLICY_FC}"
-    "${POLICY_README}" "${WORKER_CPP}" "${CHECK_SCRIPT}")
+    "${POLICY_README}" "${WORKER_CPP}" "${CHECK_SCRIPT}"
+    "${RPM_SPEC}" "${RPM_GIT_SPEC}" "${RPM_BUILD_HELPER}"
+    "${FEDORA_VM_HELPER}" "${FEDORA_ATOMIC_HELPER}")
   require_file("${path}")
   file(READ "${path}" license_text)
   require_contains("${license_text}"
@@ -68,6 +85,11 @@ file(READ "${POLICY_FC}" fc)
 file(READ "${POLICY_README}" readme)
 file(READ "${WORKER_CPP}" worker)
 file(READ "${CHECK_SCRIPT}" self_text)
+file(READ "${RPM_SPEC}" rpm_spec)
+file(READ "${RPM_GIT_SPEC}" rpm_git_spec)
+file(READ "${RPM_BUILD_HELPER}" rpm_build)
+file(READ "${FEDORA_VM_HELPER}" fedora_vm)
+file(READ "${FEDORA_ATOMIC_HELPER}" fedora_atomic)
 
 string(REPLACE "\n" " " te_norm "${te}")
 string(REPLACE "\t" " " te_norm "${te_norm}")
@@ -126,6 +148,8 @@ foreach(contract IN ITEMS
     "miscfiles_cert_type(openi2pd_cert_t)"
     "type openi2pd_var_lib_t;"
     "files_type(openi2pd_var_lib_t)"
+    "type openi2pd_lock_t;"
+    "files_type(openi2pd_lock_t)"
     "type openi2pd_var_run_t;"
     "files_pid_file(openi2pd_var_run_t)"
     "type openi2pd_log_file_t;"
@@ -159,16 +183,10 @@ foreach(port_contract IN ITEMS
   require_contains("${te}" "${port_contract}" "openi2pd.te port type")
 endforeach()
 
-foreach(portcon IN ITEMS
-    "portcon tcp 4444 gen_context(system_u:object_r:openi2pd_http_port_t,s0)"
-    "portcon tcp 4447 gen_context(system_u:object_r:openi2pd_socks_port_t,s0)"
-    "portcon tcp 7656 gen_context(system_u:object_r:openi2pd_sam_port_t,s0)"
-    "portcon udp 7655 gen_context(system_u:object_r:openi2pd_sam_udp_port_t,s0)"
-    "portcon tcp 2827 gen_context(system_u:object_r:openi2pd_bob_port_t,s0)"
-    "portcon tcp 7654 gen_context(system_u:object_r:openi2pd_i2cp_port_t,s0)"
-    "portcon tcp 7650 gen_context(system_u:object_r:openi2pd_i2pcontrol_port_t,s0)")
-  require_contains("${te}" "${portcon}" "openi2pd.te portcon")
-endforeach()
+# Loadable policy modules reject base-policy port label statements.
+# Default labels use the RPM scriptlet below; port types stay.
+require_absent("${te}" "portcon"
+  "openi2pd.te loadable-module port label statement")
 
 # Booleans and defaults.
 foreach(boolean IN ITEMS
@@ -231,6 +249,43 @@ require_contains("${te_norm}"
 require_contains("${te_norm}"
   "allow openi2pd_t openi2pd_tui_sock_t:sock_file manage_sock_file_perms"
   "openi2pd.te TUI socket owner")
+require_contains("${te_norm}"
+  "allow openi2pd_t openi2pd_var_lib_t:dir { add_name write remove_name }"
+  "openi2pd.te mandatory core data-directory entries")
+require_contains("${te_norm}"
+  "allow openi2pd_t openi2pd_var_run_t:dir { add_name write remove_name }"
+  "openi2pd.te mandatory runtime-directory entries")
+require_contains("${te_norm}"
+  "filetrans_pattern( openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t, file, \"i2pd.lock\" )"
+  "openi2pd.te lock file transition")
+require_contains("${te_norm}"
+  "create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)"
+  "openi2pd.te lock file creation")
+require_contains("${te_norm}"
+  "rw_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)"
+  "openi2pd.te lock file read/write")
+require_contains("${te_norm}"
+  "filetrans_pattern( openi2pd_t, openi2pd_var_run_t, openi2pd_tui_sock_t, sock_file, \"i2pd-tui.sock\" )"
+  "openi2pd.te runtime TUI socket transition")
+
+string(FIND "${te}"
+  "allow openi2pd_t openi2pd_var_lib_t:dir { add_name write remove_name };"
+  mandatory_dir_position)
+string(FIND "${te}"
+  "create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)"
+  mandatory_lock_position)
+string(FIND "${te}" [=[tunable_policy(`openi2pd_core_state_writes',]=]
+  core_state_tunable_position)
+if(mandatory_dir_position EQUAL -1 OR mandatory_lock_position EQUAL -1 OR
+    core_state_tunable_position EQUAL -1)
+  message(FATAL_ERROR
+    "openi2pd.te mandatory lock/TUI-socket authority anchors are missing")
+endif()
+if(mandatory_dir_position GREATER_EQUAL core_state_tunable_position OR
+    mandatory_lock_position GREATER_EQUAL core_state_tunable_position)
+  message(FATAL_ERROR
+    "openi2pd.te mandatory lock/TUI-socket authority must stay outside openi2pd_core_state_writes")
+endif()
 
 require_absent("${te_norm}" "openi2pd_tui_t self:tcp_socket" "openi2pd.te TUI network")
 require_absent("${te_norm}" "openi2pd_tui_t self:udp_socket" "openi2pd.te TUI network")
@@ -310,6 +365,12 @@ require_contains("${te_norm}" "allow openi2pd_t openi2pd_sam_udp_port_t:udp_sock
   "openi2pd.te core SAM UDP port")
 require_contains("${te_norm}" "allow openi2pd_t openi2pd_port_t:tcp_socket"
   "openi2pd.te core transport port")
+require_contains("${te_norm}"
+  "allow openi2pd_t kerberos_port_t:tcp_socket { name_bind name_connect send_msg recv_msg }"
+  "openi2pd.te default HTTP proxy base port")
+require_contains("${te_norm}"
+  "allow openi2pd_t jboss_management_port_t:tcp_socket { name_bind name_connect send_msg recv_msg }"
+  "openi2pd.te default SOCKS proxy base port")
 
 # No capabilities are granted by default; only the privileged-port
 # boolean may introduce net_bind_service through the corenet helpers.
@@ -442,13 +503,109 @@ foreach(fc_contract IN ITEMS
     "/usr/bin/i2pd-tui -- gen_context(system_u:object_r:openi2pd_tui_exec_t,s0)"
     "/etc/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_conf_t,s0)"
     "/usr/share/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_cert_t,s0)"
+    "/var/lib/i2pd/i2pd.lock -- gen_context(system_u:object_r:openi2pd_lock_t,s0)"
     "/var/lib/i2pd/i2pd-tui.sock -s gen_context(system_u:object_r:openi2pd_tui_sock_t,s0)"
     "/var/lib/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_var_lib_t,s0)"
+    "/run/i2pd/i2pd-tui.sock -s gen_context(system_u:object_r:openi2pd_tui_sock_t,s0)"
     "/run/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_var_run_t,s0)"
     "/var/log/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_log_file_t,s0)")
   require_contains("${fc}" "${fc_contract}" "openi2pd.fc")
 endforeach()
 require_absent("${fc}" "/var/lib/i2pd/certificates" "openi2pd.fc symlink label")
+
+# RPM SELinux subpackage and Atomic-safe integration: no /var ghost
+# payload, systemd-devel satisfies pkgconfig(systemd) from
+# %{?selinux_requires}, default port labels use an idempotent semanage
+# scriptlet guarded for absent tools or disabled SELinux.
+foreach(spec_text IN ITEMS "${rpm_spec}" "${rpm_git_spec}")
+  require_contains("${spec_text}" "%{?selinux_requires}"
+    "RPM spec SELinux requires macro")
+  require_contains("${spec_text}" "BuildRequires: systemd-devel"
+    "RPM spec pkgconfig(systemd) provider")
+  require_contains("${spec_text}" "BuildRequires: policycoreutils"
+    "RPM spec SELinux policy build tools")
+  require_contains("${spec_text}" "BuildRequires: desktop-file-utils"
+    "RPM spec desktop validation tool")
+  require_contains("${spec_text}" "%{_sysusersdir}/i2pd.conf"
+    "RPM spec sysusers filename")
+  require_contains("${spec_text}" "%{_tmpfilesdir}/i2pd.conf"
+    "RPM spec tmpfiles filename")
+  require_contains("${spec_text}" "%tmpfiles_create i2pd.conf"
+    "RPM spec tmpfiles scriptlet")
+  require_contains("${spec_text}" "Requires(post): systemd"
+    "RPM spec systemd scriptlet dependency")
+  require_contains("${spec_text}" "Requires(preun): systemd"
+    "RPM spec systemd scriptlet dependency")
+  require_contains("${spec_text}" "Requires(postun): systemd"
+    "RPM spec systemd scriptlet dependency")
+  require_contains("${spec_text}"
+    "%ctest --output-on-failure --no-tests=error --timeout 300 -L unit"
+    "RPM spec CTest invocation")
+  require_contains("${spec_text}"
+    "desktop-file-validate %{buildroot}%{_datadir}/applications/openi2pd.desktop"
+    "RPM spec desktop validation")
+  require_contains("${spec_text}" "Requires: perl-interpreter"
+    "RPM tools Perl interpreter dependency")
+  require_contains("${spec_text}" "Requires: hicolor-icon-theme"
+    "RPM TUI icon dependency")
+  require_contains("${spec_text}" "Requires(post): selinux-policy-%{selinuxtype}"
+    "RPM SELinux scriptlet policy dependency")
+  require_contains("${spec_text}" "%config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf.d/README"
+    "RPM tunnel README config marker")
+  require_absent("${spec_text}" "%ghost"
+    "RPM spec must not own ghost payload paths")
+  require_absent("${spec_text}" "%{_sharedstatedir}/selinux"
+    "RPM spec must not own the SELinux store path")
+  require_contains("${spec_text}" "selinuxenabled 2>/dev/null"
+    "RPM SELinux port scriptlet guard")
+  require_contains("${spec_text}" "command -v semanage"
+    "RPM SELinux port scriptlet semanage guard")
+  foreach(port_entry IN ITEMS
+      "tcp 4444 openi2pd_http_port_t"
+      "tcp 4447 openi2pd_socks_port_t"
+      "tcp 7656 openi2pd_sam_port_t"
+      "udp 7655 openi2pd_sam_udp_port_t"
+      "tcp 2827 openi2pd_bob_port_t"
+      "tcp 7654 openi2pd_i2cp_port_t"
+      "tcp 7650 openi2pd_i2pcontrol_port_t")
+    require_contains("${spec_text}" "openi2pd_label_port ${port_entry}"
+      "RPM SELinux default port label")
+    require_contains("${spec_text}" "openi2pd_unlabel_port ${port_entry}"
+      "RPM SELinux default port removal")
+  endforeach()
+endforeach()
+
+require_contains("${rpm_build}" "systemd-devel"
+  "Fedora build helper pkgconfig(systemd) provider")
+require_contains("${rpm_build}" [=[/var | /var/*)]=]
+  "Fedora build helper rejects all /var payload paths")
+require_absent("${rpm_build}" "createrepo_c"
+  "Fedora build helper unused package")
+require_absent("${rpm_build}" "chrpath"
+  "Fedora build helper unused package")
+require_contains("${rpm_build}" "openi2pd_http_port_t"
+  "Fedora build helper SELinux scriptlet check")
+require_contains("${fedora_vm}" "host-diagnostics.txt"
+  "Fedora VM helper host diagnostics")
+require_contains("${fedora_vm}" "openi2pd_lock_t"
+  "Fedora VM helper lock label validation")
+require_contains("${fedora_vm}" "openi2pd_http_port_t"
+  "Fedora VM helper port label validation")
+require_contains("${fedora_atomic}"
+  "/usr/libexec/openi2pd/openi2pd-bootc-validate.sh"
+  "Atomic VM helper lint-safe validation path")
+require_absent("${fedora_atomic}" "/usr/local/sbin/openi2pd"
+  "Atomic VM helper must not install under /usr/local")
+require_contains("${fedora_atomic}" "/run/dnf"
+  "Atomic VM helper build residue cleanup")
+require_contains("${fedora_atomic}" "/var/log/dnf5.log*"
+  "Atomic VM helper build residue cleanup")
+require_contains("${fedora_atomic}" "service-disabled"
+  "Atomic VM helper default service state check")
+require_contains("${fedora_atomic}" "rpm-verify"
+  "Atomic VM helper RPM verification check")
+require_contains("${fedora_atomic}" "host-diagnostics.txt"
+  "Atomic VM helper host diagnostics")
 
 # Policy interfaces.
 foreach(interface_contract IN ITEMS
@@ -465,6 +622,10 @@ endforeach()
 require_absent("${ifile}" "openi2pd_var_lib_t:file" "openi2pd.if TUI key access")
 require_contains("${ifile}" [=[domtrans_pattern($1, openi2pd_tui_exec_t, openi2pd_tui_t)]=]
   "openi2pd.if TUI transition")
+require_contains("${ifile}" [=[allow $1 openi2pd_var_run_t:dir search_dir_perms;]=]
+  "openi2pd.if runtime TUI socket traversal")
+require_count("${ifile}" "stream_connect_pattern(" 2
+  "openi2pd.if TUI socket locations")
 
 # Worker.cpp transition hook.
 require_contains("${worker}" "#if defined(__linux__)" "Worker.cpp Linux guard")
@@ -531,7 +692,15 @@ foreach(doc_contract IN ITEMS
     "container"
     "/usr/share/selinux/devel/Makefile"
     "openi2pd_tui_sock_t"
-    "openi2pd_torrent_t")
+    "openi2pd_torrent_t"
+    "openi2pd_lock_t"
+    "openi2pd_var_run_t"
+    "semanage port -a"
+    "loadable policy module"
+    "ATOMIC_VM_ALLOW_TCG"
+    "proc_t"
+    "kerberos_port_t"
+    "jboss_management_port_t")
   require_contains("${readme}" "${doc_contract}" "README.md")
 endforeach()
 require_absent("${readme}" "setenforce 0" "README.md permissive advice")

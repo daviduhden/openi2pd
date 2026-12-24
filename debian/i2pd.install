@@ -70,5 +70,6 @@ usr/share/man/man1/vain.1
 usr/share/man/man1/verifyhost.1
 usr/share/man/man1/x25519.1
 
-# Distribution-specific AppArmor profile, loaded by dh_apparmor.
+# Distribution-specific AppArmor profile, shipped even when the optional
+# dh_apparmor helper is unavailable; debian/rules loads it when present.
 contrib/apparmor/usr.bin.i2pd etc/apparmor.d

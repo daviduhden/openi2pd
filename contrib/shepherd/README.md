@@ -17,9 +17,10 @@ PID supervision and no readiness protocol.
 ## Requirements
 
 - GNU Shepherd 0.10.5 or newer with the `(shepherd service)` module. The
-  `#:grace-period` keyword and `#:requirement` slot are used by this file;
-  verify both on 0.10.5 before merging into an older host. `register-services`
-  is called with a list, which is the documented older form; keep it when the
+  `#:grace-period`, `#:file-creation-mask`, `#:respawn-limit` and
+  `#:requirement` keywords are used by this file; verify all of them on
+  the host before merging into an older release. `register-services` is
+  called with a list, which is the documented older form; keep it when the
   host requires it.
 - Shepherd running as root, so `#:user` and `#:group` can drop privileges.
   Shepherd refuses the change if it is unprivileged.
@@ -84,7 +85,17 @@ up to the configured 660-second grace period before escalating to `SIGKILL`.
 `make-kill-destructor` signals the **process group**, so the IPC workers also
 receive `SIGINT`; the router still performs its ordered stop, but a strict
 main-process-only worker drain is better served by systemd (`KillMode=mixed`),
-OpenRC, runit or s6. `herd restart` performs a full stop and start.
+OpenRC, runit, s6, s6-rc or dinit. `herd restart` performs a full stop and
+start.
+
+A crashed router is respawned after five seconds; five respawns within 300
+seconds disable the service, and `herd enable i2pd` must re-enable it before
+another start. The start constructor applies `#:file-creation-mask #o077`
+so newly created state is private under a host umask, and the process runs
+with `/var/lib/i2pd` as its directory. The pidfile is
+`/var/lib/i2pd/i2pd.pid` rather than `/run/i2pd/i2pd.pid` because Shepherd
+has no root pre-start directory hook; the package must create
+`/var/lib/i2pd` with mode `0700` owned by `i2pd:i2pd`.
 
 Shepherd has no built-in reload action for this service. To reload tunnel
 configuration without a restart, send `SIGHUP` to the main PID shown by
@@ -122,7 +133,7 @@ provide a real prerequisite, add its actual provision name, for example
 `#:requirement '(network)`, after verifying it is registered.
 
 The TUI is not a service. `i2pd-tui` is an optional client over the local
-socket; the router does not depend on it. The isolated log worker and the
-opt-in torrent/router storage workers use separate processes; networking,
-crypto and the router core are not separated. This definition makes no claim
-of full privilege separation.
+socket; the router does not depend on it. The optional log, storage,
+direct-network, signer and reseed-verifier roles use separate processes where
+implemented; core networking, crypto signing and most persistence remain in
+the router core. This definition makes no claim of full privilege separation.

@@ -85,7 +85,11 @@ Options:
 | `I2PD_BUILD_WINDOWS_MANUAL` | OFF | Generate Windows HTML Help and include it in the `Documentation` install component |
 | `I2PD_INSTALL_DOCS` | ON | Install the documentation tree and branding assets |
 | `I2PD_INSTALL_CONFIG` | ON | Install the sample `i2pd.conf`, `subscriptions.txt` and `tunnels.conf`; set OFF when the packager ships its own examples |
-| `I2PD_PERL_CRITIC` | OFF | Require `perlcritic` and register the `perl-critic` CTest target; configuration fails when it is unavailable |
+| `I2PD_INSTALL_APPARMOR` | OFF | Install the maintained Linux AppArmor profiles `contrib/apparmor/usr.bin.i2pd` and, when `i2pd-tui` is built, `contrib/apparmor/usr.bin.i2pd-tui` to `${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d` in the `Security` component; rejected outside Linux. The `docker-i2pd` container sample remains operator-copied |
+| `I2PD_INSTALL_SYSUSERS` | OFF | Install `contrib/sysusers.d/i2pd.conf` as `lib/sysusers.d/i2pd.conf` in the `Service` component without requiring the systemd service definition; Linux-only and off by default so Debian's debhelper-owned copy is not duplicated |
+| `I2PD_INSTALL_TMPFILES` | OFF | Install `contrib/tmpfiles.d/i2pd.conf` as `lib/tmpfiles.d/i2pd.conf` in the `Service` component without requiring the systemd service definition; Linux-only and off by default for the same Debian reason |
+| `I2PD_S6RC_BASE_DEPENDENCY` | ON | Install the s6-rc `dependencies.d/base` entry; set OFF when a distribution/package (for example an Artix overlay) does not provide a `base` bundle |
+| `I2PD_PERL_CRITIC` | OFF | Require `BUILD_TESTING=ON`, `perlcritic` and register the `perl-critic` CTest target; configuration fails when a prerequisite is unavailable |
 | `I2PD_REQUIRE_PERL` | OFF | Fail configuration instead of silently omitting the Perl-based static checks |
 | `WITH_UPNP` | ON | Require MiniUPnPc 2.2.6/API 17 and define `USE_UPNP`; API 18 signature used when available; also used by the Android JNI target |
 | `WITH_TORRENTS` | ON | Include the BitTorrent client and require Boost.JSON/URL; pass `-DWITH_TORRENTS=OFF` to omit it on Linux, OpenBSD or Windows |
@@ -212,18 +216,21 @@ Staging can select one CMake install component at a time:
 | `Tui` | `i2pd-tui`, its `i2pd-tui.1` manual page, desktop launcher and icons; no service definition |
 | `Libraries` | `libi2pd`, `libi2pdclient`, `libi2pdlang` and the internal privilege-separation archive |
 | `Development` | Public headers, the exported `privsep/` headers, `i2pd-targets.cmake`, `i2pdConfig.cmake` and the version file |
-| `Tools` | Native auxiliary tools, `i2pdctl`, its manual, the shared native-tool reference and command aliases, and the renamed `LICENSE.i2pd-tools` |
+| `Tools` | Native auxiliary tools, `i2pdctl`, its manual, the shared native-tool reference and command aliases, and the renamed `LICENSE.i2pd-tools` when `I2PD_INSTALL_DOCS=OFF` (otherwise `Documentation` owns the shared licence path) |
 | `Documentation` | Source `ChangeLog` installed as `changelog`, `LICENSE`, `NOTICE`, `README.md`, `LICENSE.i2pd-tools`, the filtered documentation tree and the branding assets |
-| `Service` | The selected native service definition; requires `WITH_BINARY=ON` and `I2PD_INSTALL_CONFIG=ON` |
+| `Service` | The selected native service definition plus sysusers/tmpfiles policy (automatic for `systemd`, or explicit `I2PD_INSTALL_SYSUSERS`/`I2PD_INSTALL_TMPFILES`); requires `WITH_BINARY=ON` and `I2PD_INSTALL_CONFIG=ON` |
+| `Security` | The Linux AppArmor daemon profile `usr.bin.i2pd` and, when the TUI target is built, the client profile `usr.bin.i2pd-tui`, when `I2PD_INSTALL_APPARMOR=ON`; rejected outside Linux. It does not install the container-only `docker-i2pd` sample |
 
 Man pages are tied to the binary component rather than to
 `I2PD_INSTALL_DOCS`, so a static or OpenBSD package that disables the optional
 documentation tree still installs `i2pd.1`/`i2pd-tui.1`/`i2pdctl.1` on Unix.
 Windows packages ship the compiled manual described below. The tools
-licence is installed as `LICENSE.i2pd-tools` by both the `Tools` and
-`Documentation` components so a component-selective install keeps the
-attribution. Project documentation uses BSD-3-Clause, including files with a
-file-specific SPDX declaration; no standalone CC notice file is installed.
+licence is installed as `LICENSE.i2pd-tools` by the `Documentation` component
+when documentation is enabled, or by the `Tools` component when
+`I2PD_INSTALL_DOCS=OFF`, so a component-selective install keeps the
+attribution without two install rules racing for one destination. Project
+documentation uses BSD-3-Clause, including files with a file-specific SPDX
+declaration; no standalone CC notice file is installed.
 
 ### Windows HTML Help
 
@@ -321,9 +328,32 @@ on Windows and Android, which use their own service host or JNI wrapper.
 
 | Variable | Values | Purpose |
 |---|---|---|
-| `I2PD_SERVICE_MANAGER` | `none`, `systemd`, `openrc`, `runit`, `s6`, `s6-rc`, `shepherd`, `sysvinit` | Select the service definition to install. `none` installs nothing. |
+| `I2PD_SERVICE_MANAGER` | `none`, `systemd`, `openrc`, `runit`, `s6`, `s6-rc`, `shepherd`, `sysvinit`, `dinit` | Select the service definition to install. `none` installs nothing. Upstart remains a sample in `contrib/upstart` and is deliberately not selectable. |
 | `I2PD_SERVICE_DIR` | path | Destination directory for the unit, init script or service directory. Manager-specific conventional locations are used when unset. |
 | `I2PD_SERVICE_CONFDIR` | path | OpenRC `/etc/conf.d` installation directory (default `${CMAKE_INSTALL_SYSCONFDIR}/conf.d`); it is not the router configuration directory. |
+| `I2PD_INSTALL_APPARMOR` | `OFF`/`ON` | Install `contrib/apparmor/usr.bin.i2pd` and, when `i2pd-tui` is built, `contrib/apparmor/usr.bin.i2pd-tui` to `${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d` in the `Security` component; Linux only. |
+| `I2PD_INSTALL_SYSUSERS` | `OFF`/`ON` | Install `contrib/sysusers.d/i2pd.conf` as `lib/sysusers.d/i2pd.conf` in the `Service` component without selecting the systemd service definition; Linux only. |
+| `I2PD_INSTALL_TMPFILES` | `OFF`/`ON` | Install `contrib/tmpfiles.d/i2pd.conf` as `lib/tmpfiles.d/i2pd.conf` in the `Service` component without selecting the systemd service definition; Linux only. |
+| `I2PD_S6RC_BASE_DEPENDENCY` | `ON`/`OFF` | Include the s6-rc `dependencies.d/base` entry; leave OFF when the package/overlay does not provide a `base` bundle. |
+
+The `systemd` branch installs `contrib/sysusers.d/i2pd.conf` and
+`contrib/tmpfiles.d/i2pd.conf` automatically as `lib/sysusers.d/i2pd.conf`
+and `lib/tmpfiles.d/i2pd.conf` (matching the `i2pd` package name and the
+Debian/Fedora policy filenames). Non-systemd distributions that still want
+the declarative account and directory policy can set
+`I2PD_INSTALL_SYSUSERS=ON`/`I2PD_INSTALL_TMPFILES=ON`; both default to `OFF`,
+are rejected outside Linux, and remain in the `Service` component. Debian
+keeps `I2PD_SERVICE_MANAGER=none` and lets debhelper own its sysusers/tmpfiles
+copies, so it leaves both options off. `dinit` installs the canonical
+`contrib/dinit/i2pd` description unchanged as
+`${CMAKE_INSTALL_SYSCONFDIR}/dinit.d/i2pd` (no `.service` suffix, matching
+dinit's basename-based service names); its documented minimum is dinit 0.17.
+The s6-rc `dependencies.d/base` file is installed unless
+`I2PD_S6RC_BASE_DEPENDENCY=OFF` is supplied. Linux service definitions and
+the AppArmor profile use fixed distribution paths (`/usr/bin/i2pd`,
+`/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`); with a custom prefix or
+`CMAKE_INSTALL_SYSCONFDIR`, configure `I2PD_SERVICE_DIR` and the unit paths
+consistently, or stage definitions directly with `DESTDIR`/package metadata.
 
 ```sh
 cmake -S build -B build-output -G Ninja \
@@ -347,6 +377,18 @@ manifest or `cmake --install ... --component Service --verbose` rather than
 assuming a distribution's directory. The daemon defaults to foreground, the
 systemd unit is `Type=exec` without `sd_notify`, and the TUI is never a
 service. See [Service management](service-management.md).
+
+Default service directories are portable baselines rather than claims about
+every distribution. For example Arch/Artix runit packages commonly use
+`/etc/runit/sv` and s6 packages `/etc/s6/sv`; pass
+`-DI2PD_SERVICE_DIR=/etc/runit/sv` or `-DI2PD_SERVICE_DIR=/etc/s6/sv` for those
+layouts while keeping the generic defaults for other distributions. The SysV
+definition is a compatibility script and does not install `/etc/default/i2pd`;
+a package that needs defaults must provide them. Configuration still performs
+the full dependency discovery (compiler, Boost, OpenSSL/LibreSSL, zlib, optional
+MiniUPnPc and ncursesw) even when only the `Service` component will be staged.
+Init-only packages should install the checked-in `contrib/` files directly
+instead of configuring the full native build.
 
 ### Windows TUI source selection
 
@@ -394,6 +436,28 @@ service/sandbox files and validation notes are in
   (`i2pd`) from the interactive client (`i2pd-tui`). Debian keeps
   `I2PD_SERVICE_MANAGER=none` and installs the systemd unit and SysV
   compatibility script through debhelper, avoiding duplicate service files.
+  The Debian package leaves `I2PD_INSTALL_APPARMOR`,
+  `I2PD_INSTALL_SYSUSERS` and `I2PD_INSTALL_TMPFILES` at their default `OFF`:
+  `debian/rules` owns the profile through `dh_apparmor` and the policy
+  snippets through debhelper, and CMake installing second copies would make
+  `dh_missing` complain. Devuan and Ubuntu use the same CMake/Ninja Debian-format flow;
+  Devuan packages can select `openrc`, `runit` or `dinit` with the matching
+  `I2PD_SERVICE_MANAGER` and `I2PD_SERVICE_DIR` values. The Devuan runit
+  default `${CMAKE_INSTALL_SYSCONFDIR}/sv` is already `/etc/sv` when
+  `SYSCONFDIR=/etc`; Artix runit uses `/etc/runit/sv`.
+- Arch/Artix package layouts use the same CMake entry point and packages
+  `boost`/`boost-libs`, `openssl`, `zlib`, `miniupnpc`, `ncurses` and `perl`
+  (see [Dependencies](dependencies.md)). Artix packages can select
+  `openrc`, `runit`, `s6`, `s6-rc` or `dinit`; use `I2PD_SERVICE_DIR` for
+  `/etc/runit/sv`, `/etc/s6/sv` or another local service directory, set
+  `I2PD_INSTALL_SYSUSERS=ON`/`I2PD_INSTALL_TMPFILES=ON` to ship the
+  declarative policy without systemd, and set
+  `I2PD_S6RC_BASE_DEPENDENCY=OFF` when the s6-rc `base` bundle is supplied by
+  the init package rather than the router package. AppArmor is optional there
+  through `I2PD_INSTALL_APPARMOR=ON` (`Security` component) or direct source
+  installation. The in-tree `contrib/arch/` and `contrib/artix/` package
+  recipes are maintained statically alongside this CMake contract and await
+  `makepkg`/namcap/clean-chroot validation in manual CI.
 - Fedora RPM packaging under [`contrib/rpm`](../contrib/rpm) targets Fedora 44,
   Fedora 45 and Rawhide. The specs use `%autosetup` and the CMake/Ninja
   `%cmake`/`%cmake_build`/`%cmake_install` flow, build with RelWithDebInfo and
@@ -410,6 +474,15 @@ service/sandbox files and validation notes are in
   RHEL 9 needs a separate `gcc-toolset-13` environment and
   `-DWITH_TORRENTS=OFF`; the current specs do not claim that toolchain path is
   validated.
+- AppArmor profiles for the daemon and the TUI are maintained under
+  `contrib/apparmor/`. `I2PD_INSTALL_APPARMOR=ON` installs them in the
+  `Security` component under `${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d`; the
+  daemon profile is always included, the TUI profile only when the TUI target
+  is built, and the container-only `docker-i2pd` sample is never installed by
+  CMake. Debian/Ubuntu packages own their copies through debhelper so they
+  leave the option OFF, while Arch/Artix packages may enable it or install the
+  source profiles directly. Loading and enforcing the profiles remain pending
+  manual CI and real-host validation.
 - The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds v4.1.0
   from the release source asset with CMake/Ninja, Homebrew Boost (including
   JSON/URL), OpenSSL, MiniUPnPc, ncurses, zlib and Perl, and keeps
@@ -427,6 +500,31 @@ service/sandbox files and validation notes are in
   retains the distribution toolchain so the produced package is validated
   against its declared build environment.
 
+## Reproducibility and install paths
+
+The CMake graph is reproducible-friendly: it does not call
+`string(TIMESTAMP)`/`file(TIMESTAMP)` or embed the configure clock, and the
+top-level file does not force `CMAKE_PREFIX_PATH` or `CMAKE_FIND_ROOT_PATH`.
+Dependency prefixes stay caller-controlled (`CMAKE_PREFIX_PATH`, `BOOST_ROOT`,
+`OPENSSL_ROOT_DIR`, `ZLIB_ROOT`, `MINIUPNPC_*`, toolchain sysroots), so
+container, distro and Homebrew builds can map dependencies explicitly. The
+value of `SOURCE_DATE_EPOCH` is left to the compiler/linker/archiver and
+release tooling; CMake generates no timestamped source or install files.
+The Windows HTML Help generator fixes topic ordering, but HTML Help Workshop
+can still add metadata to the CHM, so byte-identical CHMs are not claimed.
+
+All default install destinations are relative to `CMAKE_INSTALL_PREFIX` and
+honor `DESTDIR`: GNUInstallDirs supplies `BINDIR`, `LIBDIR`, `INCLUDEDIR`,
+`SYSCONFDIR`, `DATADIR`, `MANDIR` and `DOCDIR`, while the package documentation
+directory is pinned to `${CMAKE_INSTALL_DATAROOTDIR}/doc/i2pd` unless the
+caller overrides `CMAKE_INSTALL_DOCDIR`. GNUInstallDirs already provides
+`CMAKE_INSTALL_RUNSTATEDIR` on the CMake 3.24 floor (it has existed since
+CMake 3.9), so a packager override such as Debian's
+`-DCMAKE_INSTALL_RUNSTATEDIR=/run` is accepted without a project-specific
+fallback. CMake installs no files under `/run`: service managers and maintainer
+scripts own `/run/i2pd`, and SysV/systemd service definitions are installed only
+by the selected `Service` branch or by debhelper.
+
 ## Static build-system validation
 
 `tests/check-build-system.cmake` is a compile-free CTest check. It rejects
@@ -438,14 +536,25 @@ MSVC-only compatibility paths, and verifies the canonical C++23/component
 options, the `i2pd_privsep` component, the required POSIX Make targets and
 dependency floors (OpenSSL 3.0.2, LibreSSL 4.0, MiniUPnPc 2.2.6/API 17), and
 the RPM specs' CMake/Ninja macro path, unconditional Fedora Boost guard and
-absence of direct make/ninja macros. It also scans first-party C++ sources
-for unbounded
+absence of direct make/ninja macros. It also checks the `Security`/AppArmor
+opt-in and destination, the `dinit` service value and default
+`${CMAKE_INSTALL_SYSCONFDIR}/dinit.d` directory, the sample-only Upstart rule,
+the standalone sysusers/tmpfiles options, the s6-rc base-dependency option,
+the relative install destinations, the absence of a CMake install destination
+under `CMAKE_INSTALL_RUNSTATEDIR`, the absence of CMake build timestamps and
+forced dependency prefixes, and the synchronized documentation markers. It
+scans first-party C++ sources for
+unbounded
 `sprintf`/`strcat`/`strcpy`/`strncpy`-family calls and requires the bounded
 `BOOST_ASIO_HAS_SNPRINTF=1` selection. It is registered as
 `build-system-static` and is part of the manual CI suite.
 `tests/check-services.cmake` separately checks the foreground/service-manager
 contract, forbidden readiness claims, ownership and log-directory wiring, and
-is registered as `services-static`.
+is registered as `services-static`. Both checks are compile-free; the new
+dinit/AppArmor/Artix packaging options remain Implemented / static and
+Pending CI compilation and Pending CI tests. The published openi2pd 4.1.0
+release and its manual CI runs validate that immutable `v4.1.0` commit only,
+not these later local changes.
 
 ## Validation status
 

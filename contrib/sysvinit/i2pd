@@ -7,7 +7,8 @@
 # LSB SysV init script that runs the foreground i2pd daemon in the
 # background with packaged configuration, a private runtime/data
 # directory and optional file, syslog or stdout logging. Settings are
-# overridden in /etc/default/i2pd.
+# overridden in /etc/default/i2pd. start, stop, restart, force-reload and
+# reload require root; /run/i2pd is created on every root start.
 #
 
 ### BEGIN INIT INFO
@@ -164,19 +165,11 @@ is_running() {
 }
 
 install_owned_dir() {
-	if is_root; then
-		install -d -m 0700 -o "$I2PD_USER" -g "$I2PD_GROUP" "$1"
-	else
-		install -d -m 0700 "$1"
-	fi
+	install -d -m 0700 -o "$I2PD_USER" -g "$I2PD_GROUP" "$1"
 }
 
 install_owned_file() {
-	if is_root; then
-		install -m 0600 -o "$I2PD_USER" -g "$I2PD_GROUP" /dev/null "$1"
-	else
-		install -m 0600 /dev/null "$1"
-	fi
+	install -m 0600 -o "$I2PD_USER" -g "$I2PD_GROUP" /dev/null "$1"
 }
 
 prepare_dirs() {
@@ -245,8 +238,15 @@ wait_for_stop() {
 }
 
 do_start() {
-	# Return 0 when started or already running, 1 on failure and 4 when the
-	# caller lacks the privilege to switch to the configured service user.
+	# Return 0 when started or already running, 1 on failure. Starting
+	# must run as root: /run/i2pd lives on volatile /run and is created by
+	# this service script with mode 0700; a non-root start after reboot
+	# cannot create it or switch to the service account reliably.
+	if ! is_root; then
+		log_failure_msg "Only root can start $NAME"
+		return 1
+	fi
+
 	if [ "$I2PD_ENABLED" != "yes" ]; then
 		log_warning_msg "$NAME is disabled in $DEFAULT_FILE"
 		return 0
@@ -265,11 +265,6 @@ do_start() {
 	if is_running; then
 		log_warning_msg "$NAME is already running"
 		return 0
-	fi
-
-	if ! is_root && [ "$(id -un)" != "$I2PD_USER" ]; then
-		log_failure_msg "Only root or $I2PD_USER can start $NAME"
-		return 4
 	fi
 
 	if ! prepare_dirs; then
@@ -328,11 +323,7 @@ do_start() {
 			--chdir "$I2PD_DATADIR" \
 			--exec "$DAEMON" -- "$@" || return 1
 	else
-		if is_root; then
-			launch_fallback "$@" || return 1
-		else
-			(cd "$I2PD_DATADIR" && exec "$DAEMON" "$@") >/dev/null 2>&1 &
-		fi
+		launch_fallback "$@" || return 1
 	fi
 
 	if ! wait_for_start; then
@@ -343,7 +334,13 @@ do_start() {
 }
 
 do_stop() {
-	# Return 0 when stopped or already stopped, 1 on failure.
+	# Return 0 when stopped or already stopped, 1 on failure. Stopping
+	# must run as root so the identity check and signal path do not depend
+	# on non-root access to the private pidfile directory.
+	if ! is_root; then
+		log_failure_msg "Only root can stop $NAME"
+		return 1
+	fi
 	if [ "$HAVE_START_STOP_DAEMON" -eq 1 ]; then
 		start-stop-daemon --stop --quiet --oknodo \
 			--retry=INT/660/KILL/5 \
@@ -381,7 +378,12 @@ do_stop() {
 
 do_reload() {
 	# SIGHUP reloads tunnel configuration only; i2pd.conf changes require a
-	# restart (force-reload).
+	# restart (force-reload). The pidfile lives in the private runtime
+	# directory, so service reload requires root like start/stop.
+	if ! is_root; then
+		log_failure_msg "Only root can reload $NAME"
+		return 1
+	fi
 	if [ "$HAVE_START_STOP_DAEMON" -eq 1 ]; then
 		start-stop-daemon --stop --quiet --signal HUP \
 			--pidfile "$I2PD_PIDFILE" --exec "$DAEMON" || {

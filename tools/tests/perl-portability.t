@@ -133,6 +133,7 @@ my @scripts = (
     'tools/scripts/check-shell-policy.pl',
     'tools/scripts/provision-client-auth.pl',
     'tools/scripts/update-packaging-metadata.pl',
+    'scripts/packaging/check-packaging-inventory.pl',
     'tools/tests/client-auth.t',
     'tools/tests/cpp-comment-integrity.t',
     'tools/tests/i2pdctl.t',
@@ -149,6 +150,7 @@ my @scripts = (
     'tools/tests/make-drivers.t',
     'tools/tests/interop-helpers.t',
     'tools/tests/update-packaging-metadata.t',
+    'tools/tests/packaging-inventory.t',
     'tools/tests/fixtures/record-build-command.pl',
     'tools/tests/fixtures/vector-status-stub.pl',
     'tools/tests/fixtures/signal-child.pl',
@@ -179,6 +181,7 @@ push @discovered,
   map  { repo_relative($_) }
   grep { -f $_ } (
     glob( File::Spec->catfile( $root, 'scripts', '*.pl' ) ),
+    glob( File::Spec->catfile( $root, 'scripts', 'packaging', '*.pl' ) ),
     glob(
         File::Spec->catfile(
             $root, 'tests', 'agent_knowledge_validator', '*.t'
@@ -318,7 +321,7 @@ sub check_maintained_script {
 
     if (
         $^O ne 'MSWin32'
-        && (   $relative =~ m{ \A(?:tools/scripts|android/tools|i18n)/ }x
+        && (   $relative =~ m{ \A(?:tools/scripts|android/tools|i18n|scripts/packaging)/ }x
             || $relative eq 'scripts/validate-agent-knowledge.pl'
             || $relative eq 'tests/interop/check-vectors.pl' )
       )
@@ -510,8 +513,9 @@ shebang exists outside the generated and dependency trees;
 =item *
 
 the maintained script inventory equals the scripts discovered under
-F<tools/scripts/>, F<tools/tests/>, F<tests/interop/>, F<android/tools/> and
-F<i18n/>, F<scripts/>, top-level F<tests/*.t>, F<tests/*.pl> and
+F<tools/scripts/>, F<tools/tests/>, F<tests/interop/>, F<android/tools/>,
+F<i18n/>, F<scripts/>, F<scripts/packaging/>, top-level F<tests/*.t>,
+F<tests/*.pl> and
 F<tests/agent_knowledge_validator/>. Validator
 modules under F<scripts/lib/> are discovered recursively and checked for
 core dependencies and safe source patterns without a program shebang.

@@ -180,6 +180,10 @@ sub _serve_connection {
     }
 
     my $json = JSON::PP->new->utf8->canonical->encode($response);
+    # JSON::PP may leave the UTF-8 flag set on some Perl builds when
+    # encoding a non-ASCII value; syswrite() requires octets so normalize
+    # before measuring Content-Length or writing the response.
+    utf8::encode($json) if utf8::is_utf8($json);
     my $http =
         "HTTP/1.1 200 OK\r\n"
       . "Content-Type: application/json\r\n"

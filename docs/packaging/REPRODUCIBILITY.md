@@ -1,0 +1,195 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: packaging/REPRODUCIBILITY.
+
+Documents source-archive determinism versus binary reproducibility,
+current pinning gaps and required CI evidence.
+-->
+
+# Reproducibility and reproducible builds
+
+Reproducibility has two distinct meanings and claims must not be merged:
+
+1. **Source archive and checksum reproducibility** — the source tarball
+   can be regenerated bit-for-bit from a recorded Git commit and its
+   SHA-256 is identical.
+2. **Binary/package reproducibility** — two independent builds of the same
+   source with the same toolchain, environment and normalized metadata
+   produce identical executable or package bytes (or a documented,
+   reviewed set of differences only).
+
+The project currently has evidence for deterministic source archives and
+pinned source checksums, but **does not claim reproducible binary packages
+for the multi-distribution packaging continuation**. No two-build
+`diffoscope` comparison, package-byte identity run or toolchain-normalized
+binary build has passed manual CI for this revision. All packaging remains
+**Implemented / static**, **Pending CI compilation** and **Pending CI tests**
+until the relevant manual workflow passes.
+
+## Source archives and checksums
+
+The shared helper `contrib/ci/prepare-source-archive.sh` used by the new
+Debian-derivative, Arch/Artix, AppArmor/reproducibility and Fedora manual
+workflows builds two independent archives with
+
+```sh
+git archive --format=tar --prefix="openi2pd-<version>/" HEAD | gzip -n
+```
+
+compares them byte-for-byte (`cmp 1.tar.gz 2.tar.gz`), runs `gzip -t`,
+verifies `git get-tar-commit-id` returns the checked-out commit and writes
+the archive, `source.sha256` and `source-reproducibility.txt` (commit,
+archive digest, `SOURCE_DATE_EPOCH`, prefix and identical-copies marker) as
+short-retention evidence; it never publishes or changes
+`contrib/rpm/source.sha256`. `gzip -n` suppresses the timestamp/name in the
+gzip header, and `git archive` derives entry contents and ordering from the
+Git tree. The separate `release-preparation.yml` source job also builds two
+archives, verifies selected extracted files (`LICENSE`, `NOTICE`,
+`tools/LICENSE`, `docs/LICENSE`, `libi2pd/version.h`) against the worktree
+and writes `BUILDINFO`/`SHA256SUMS`.
+
+The manual `rpm-distribution.yml` Fedora jobs and the static workflow also
+use a two-copy `git archive ... | gzip -n` comparison for pre-release
+validation archives. They compute `dist/source.sha256` from the generated
+archive and record `SOURCE_REVISION`, `SOURCE_ARCHIVE` and
+`SOURCE_DATE_EPOCH` (the commit timestamp) in `BUILDINFO`/environment. These
+validation archives are separate from the tracked
+`contrib/rpm/source.sha256`, which pins the published v4.1.0 release asset;
+never update the tracked checksum to match a generated tree archive.
+
+The published 4.1.0 source archive and its recorded checksum in the
+[4.1.0 readiness register](../release/4.1.0-readiness.md) are historical
+release evidence. They do not establish byte-identical binaries for new
+packaging or for a different compiler/toolchain.
+
+## Per-format reproducibility considerations
+
+### RPM (Fedora)
+
+The Fedora build helper (`contrib/ci/fedora-rpm-build.sh`) sets
+`SOURCE_DATE_EPOCH`, `--define "_buildhost openi2pd-ci"`,
+`--define "use_source_date_epoch_as_buildtime 1"` and
+`--define "clamp_mtime_to_source_date_epoch 1"`, and requests
+`debuginfo`/`debugsource` subpackages. These reduce timestamp and build-host
+variation, but binary RPM reproducibility still depends on the exact Fedora
+release, compiler, linker, OpenSSL/Boost/zlib/miniupnpc versions, RPM
+version, filesystem ordering and debuginfo tooling. The workflow records
+image identities (optional digest pins for `fedora:44`/`45`/`rawhide` and
+the actual pulled image ID/repo digests) and package versions in logs, not
+in a normalized manifest that proves equality across runs. Fedora 44, 45
+and Rawhide use different toolchains and must each be evaluated separately.
+No two-build RPM comparison has passed; do not claim reproducible Fedora
+packages.
+
+### Debian, Devuan and Ubuntu
+
+`debian/rules` uses `dpkg-buildflags`, `RelWithDebInfo`,
+`DEB_BUILD_MAINT_OPTIONS = hardening=+all
+reproducible=+timeless,+fixfilepath,+fixdebugpath`, a preserved or
+changelog-derived `SOURCE_DATE_EPOCH`, `dh_strip`, `dh_dwz
+--no-dwz-multifile` and debhelper output. These flags normalize timestamps,
+build paths and debug paths, but reproducibility still depends on the exact
+debhelper/dpkg/dwz/toolchain/package versions and generated maintainer-script
+content. Debian 13, testing and Ubuntu releases differ in those versions,
+and the `.ddeb` (Ubuntu) versus `-dbgsym_*.deb` (Debian) naming is a
+packaging difference, not a guarantee.
+
+A manual `apparmor-reproducibility.yml` workflow is prepared with a
+`debian-reproducibility` job that builds Debian packages twice from
+identical input paths in separate containers (`MODE=repro-build`), then runs
+`contrib/ci/reproducibility-compare.sh` to compare artifact lists, SHA-256
+digests and per-artifact `diffoscope` reports; it uploads evidence only and
+never publishes. No run result exists for this revision, so package-byte
+reproducibility remains **Pending CI** rather than a claim. The static
+Debian package under `contrib/static/debian/` is separate and has
+additional toolchain/network gaps below.
+
+### Arch Linux and Artix Linux
+
+`makepkg` records `pkgver`/`pkgrel`, `BUILDINFO` (installed package
+versions, build environment, options) and package metadata. Package
+reproducibility requires matching the `makepkg.conf` build flags, compiler,
+binutils, dependency versions, `SOURCE_DATE_EPOCH` (or equivalent
+`makepkg` reproducible timestamp handling) and filesystem order. Arch and
+Artix are rolling distributions, so a recipe validated on one day's
+repositories is not byte-reproducible against another day's snapshot.
+Neither Arch nor Artix has a clean-chroot two-build comparison or
+`diffoscope` report in this repository; do not claim reproducible or even
+build-validated packages.
+
+### Homebrew on Linux
+
+The formula declares `deny_network_access!`, uses CMake/Ninja and Homebrew
+dependency prefixes, and does not download source dependencies during the
+build. That supports an **offline source build** once Homebrew's own
+bottles/dependencies are installed, but it is not binary reproducibility:
+Homebrew prefixes (`/home/linuxbrew/.linuxbrew` or custom), Cellar version
+paths, linker rpaths, bottle relocations, compiler selection and CMake
+build paths influence the binary. No `brew bottle` two-run byte comparison
+or diffoscope result exists; bottles are optional evidence artifacts only
+and are never published.
+
+### Static musl, container and OpenBSD
+
+The static build path has known pinning limitations:
+
+- `contrib/static/build-musl.sh` runs `apk add --no-cache` against the
+  Alpine repository configured in the image. It pins neither individual
+  package versions nor an Alpine repository snapshot, so dependency
+  versions and therefore the linked static binary can change between runs.
+- The `packaging.yml` static-musl job defaults to `alpine:3.24.4` and
+  `debian:trixie` tags; the optional `pinned_static_images` dispatch input
+  switches to reviewed digests, but the default tag is mutable. Even with
+  pinned images, `apt-get update`/`dnf install` inside `contrib/static/package.sh`
+  installs mutable distribution package versions.
+- `contrib/static/package.sh` now honors `SOURCE_DATE_EPOCH` for the
+  generated Debian changelog date when it is set (and fails on a non-integer
+  value), replacing the previous unconditional `date -R`. When
+  `SOURCE_DATE_EPOCH` is unset, the changelog date still uses the current
+  wall clock; the manual workflow does not export it to the static package
+  step by default. The script also creates a temporary `mktemp` workspace,
+  and package payload/debug metadata are not normalized across builds.
+- The container image uses `alpine:3.25.0` tags with `apk add --no-cache`;
+  there is no digest pin, repository snapshot or two-build image digest
+  comparison. The static and container jobs build local artifacts only;
+  no package/image reproducibility claim follows from a successful build.
+- OpenBSD builds via the port template use the host ports tree and system
+  toolchain; no reproducible port build or package comparison exists.
+
+## What is required before claiming binary reproducibility
+
+The prepared `apparmor-reproducibility.yml` Debian comparison covers two
+builds and `diffoscope` for Debian stable once it is run; the remaining
+formats/infrastructure still require equivalent evidence. A future
+reproducibility claim must record all of the following in manual CI
+evidence on the exact published revision:
+
+1. **Pinned inputs**: base image digests, distribution repository snapshots
+   or explicit package version manifests, compiler/binutils versions,
+   CMake/Ninja/debhelper/RPM/makepkg versions, library versions and the
+   source archive SHA-256.
+2. **Normalized build environment**: fixed build path and prefix maps
+   (`-ffile-prefix-map`, `-fdebug-prefix-map`, `-fmacro-prefix-map` where
+   supported), `SOURCE_DATE_EPOCH` set consistently for packages, debug
+   info and archives, sorted deterministic archive/file ordering, fixed
+   locale/timezone (`LC_ALL=C`, `TZ=UTC`) and documented debuginfo split
+   policy.
+3. **Two independent builds** of the same source and inputs, ideally on
+   separate runners/containers, with identical package payloads (or an
+   explicit allowlist of non-semantic differences).
+4. **Mechanical comparison** using `diffoscope` or an equivalent recursive
+   comparator over binaries, packages, debug symbols and archives, with
+   the report uploaded as short-retention evidence. Source checksum
+   equality alone is not binary evidence.
+5. **Per-format scope limits**: document differences for `.ddeb`/`.deb`,
+   RPM debuginfo/debugsource, static musl and container layers, and avoid
+   generalizing one format's evidence to another.
+6. **An explicit status update** in the compatibility matrix and release
+   readiness records tied to the exact CI run ID and revision.
+
+Until those steps pass, all binary/package reproducibility remains
+**Pending CI** and the project claims only deterministic source archive
+generation and pinned published source checksums. No local verification
+was performed for this revision.

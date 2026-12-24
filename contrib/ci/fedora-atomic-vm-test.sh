@@ -6,12 +6,12 @@
 #
 # Builds a derived bootc image from a Fedora bootc base image, installs
 # the locally built base RPMs, runs bootc container lint, builds a qcow2
-# disk with bootc-image-builder, boots it with KVM and a serial console,
-# and asserts the validation oneshot's PASS/check markers. The validation
-# checks immutable /usr, SELinux enforcing/labels, sysusers/tmpfiles
-# directories, systemd unit verification, i2pd start/stop without AVCs
-# and /etc plus /var/lib/i2pd writable state. It never publishes images
-# and never logs credentials.
+# disk with bootc-image-builder, boots it with KVM (or opt-in TCG)
+# and a serial console, and asserts the validation oneshot's PASS/check
+# markers. The validation checks immutable /usr, SELinux
+# enforcing/labels, sysusers/tmpfiles directories, systemd unit
+# verification, i2pd start/stop without AVCs and /etc plus /var/lib/i2pd
+# writable state. It never publishes images and never logs credentials.
 
 set -euo pipefail
 
@@ -23,6 +23,36 @@ fail() {
   exit 1
 }
 
+write_host_diagnostics() {
+  {
+    printf 'host=%s\n' "$(uname -a 2>/dev/null || true)"
+    printf 'uid=%s user=%s\n' "$(id -u 2>/dev/null || true)" \
+      "$(id -un 2>/dev/null || true)"
+    printf 'fedora_release=%s\n' "${fedora_release:-unknown}"
+    if [ -e /dev/kvm ]; then
+      printf 'kvm_device=present\n'
+      ls -l /dev/kvm 2>&1 || true
+    else
+      printf 'kvm_device=missing\n'
+    fi
+    printf 'kvm_readable=%s\n' "$([ -r /dev/kvm ] && echo yes || echo no)"
+    printf 'kvm_writable=%s\n' "$([ -w /dev/kvm ] && echo yes || echo no)"
+    printf 'cpu_virt=%s\n' \
+      "$(grep -E -m1 '(^flags|^Features).*(vmx|svm)' /proc/cpuinfo 2>/dev/null || echo unavailable)"
+    printf 'memory=%s\n' "$(free -m 2>/dev/null | sed -n '2p' || echo unavailable)"
+    printf 'disk=%s\n' "$(df -h / "${RUNNER_TEMP:-/tmp}" 2>/dev/null || echo unavailable)"
+    for tool in qemu-system-x86_64 podman sudo; do
+      if command -v "$tool" >/dev/null 2>&1; then
+        printf '%s=%s\n' "$tool" "$(command -v "$tool")"
+      else
+        printf '%s=missing\n' "$tool"
+      fi
+    done
+    qemu-system-x86_64 --version 2>&1 | head -n 1 || true
+    podman --version 2>&1 || true
+  } >"${evidence_dir:-/tmp}/host-diagnostics.txt" 2>&1 || true
+}
+
 rpm_dir="${RPM_DIR:-}"
 [ -n "$rpm_dir" ] || fail "RPM_DIR is required"
 [ -d "$rpm_dir/RPMS" ] || fail "missing RPM directory: $rpm_dir/RPMS"
@@ -32,6 +62,7 @@ fedora_release="${FEDORA_RELEASE:-45}"
 evidence_dir="${EVIDENCE_DIR:-$PWD/atomic-vm-evidence/fedora-$fedora_release}"
 mkdir -p "$evidence_dir"
 evidence_dir="$(cd "$evidence_dir" && pwd)"
+write_host_diagnostics
 
 base_image="${BOOTC_BASE_IMAGE:-quay.io/fedora/fedora-bootc:$fedora_release}"
 builder_image="${BOOTC_BUILDER_IMAGE:-quay.io/centos-bootc/bootc-image-builder:latest}"
@@ -41,14 +72,27 @@ for image_value in "$base_image" "$builder_image"; do
   fi
 done
 
-[ -e /dev/kvm ] ||
-  fail "/dev/kvm is required for the bootc VM validation"
-[ -r /dev/kvm ] && [ -w /dev/kvm ] ||
-  fail "/dev/kvm is not readable and writable by $(id -un)"
+allow_tcg="${ATOMIC_VM_ALLOW_TCG:-0}"
+case "$allow_tcg" in
+  0 | 1) ;;
+  *) fail "ATOMIC_VM_ALLOW_TCG must be 0 or 1" ;;
+esac
+accel="kvm"
+cpu="host"
+if [ ! -e /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
+  if [ "$allow_tcg" -eq 1 ]; then
+    accel="tcg"
+    cpu="max"
+    printf 'fedora-atomic-vm-test: /dev/kvm unavailable; using slow TCG (ATOMIC_VM_ALLOW_TCG=1)\n' >&2
+  else
+    write_host_diagnostics
+    fail "/dev/kvm is required for the bootc VM validation; see $evidence_dir/host-diagnostics.txt (set ATOMIC_VM_ALLOW_TCG=1 for slow TCG or disable run_vm)"
+  fi
+fi
 
 for command_name in qemu-system-x86_64 timeout grep find sort sed tr awk; do
   command -v "$command_name" >/dev/null 2>&1 ||
-    fail "missing required host command: $command_name"
+    fail "missing required host command: $command_name (see $evidence_dir/host-diagnostics.txt)"
 done
 
 if [ "$(id -u)" -eq 0 ]; then
@@ -108,8 +152,8 @@ After=local-fs.target systemd-sysusers.service systemd-tmpfiles-setup.service
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/openi2pd-bootc-validate.sh
-TimeoutStartSec=300
+ExecStart=/usr/libexec/openi2pd/openi2pd-bootc-validate.sh
+TimeoutStartSec=900
 StandardOutput=journal+console
 StandardError=journal+console
 
@@ -153,6 +197,12 @@ for pkg in i2pd i2pd-tui i2pd-tools i2pd-selinux i2pd-doc; do
     fail "missing installed package: $pkg"
 done
 check_ok packages
+
+if ! rpm -V i2pd i2pd-selinux >/tmp/openi2pd-rpm-verify.txt 2>&1; then
+  cat /tmp/openi2pd-rpm-verify.txt >&2
+  fail "rpm -V reported modified i2pd or i2pd-selinux files"
+fi
+check_ok rpm-verify
 
 runtime_checked=0
 if command -v bootc >/dev/null 2>&1; then
@@ -200,6 +250,26 @@ if ! grep -Eq ':[A-Za-z0-9_]*i2pd[A-Za-z0-9_]*_t:' <<<"$context"; then
 fi
 check_ok selinux-label
 
+check_label() {
+  local path=$1
+  local expected=$2
+  local context
+  context="$(ls -Zd "$path" 2>/dev/null || true)"
+  printf '%s: %s\n' "$path" "$context"
+  if ! grep -Fq ":$expected:" <<<"$context"; then
+    fail "unexpected SELinux context for $path: $context (expected $expected)"
+  fi
+}
+check_label /usr/bin/i2pd openi2pd_exec_t
+check_label /usr/bin/i2pd-tui openi2pd_tui_exec_t
+check_label /etc/i2pd openi2pd_conf_t
+check_label /etc/i2pd/i2pd.conf openi2pd_conf_t
+check_label /usr/share/i2pd openi2pd_cert_t
+check_label /usr/share/i2pd/certificates openi2pd_cert_t
+check_label /var/lib/i2pd openi2pd_var_lib_t
+check_label /var/log/i2pd openi2pd_log_file_t
+check_ok selinux-labels
+
 getent passwd i2pd >/tmp/openi2pd-passwd-i2pd.txt ||
   fail "i2pd user is missing"
 getent group i2pd >/dev/null ||
@@ -240,6 +310,14 @@ systemd-analyze verify /usr/lib/systemd/system/i2pd.service \
   cat /tmp/openi2pd-systemd-verify.log >&2
   fail "systemd-analyze verify failed"
 }
+enabled_state="$(systemctl is-enabled i2pd.service 2>/dev/null || true)"
+printf 'i2pd enabled before explicit start: %s\n' "$enabled_state"
+[ "$enabled_state" = "disabled" ] ||
+  fail "i2pd.service must be disabled by default, state=$enabled_state"
+if systemctl is-active --quiet i2pd.service; then
+  fail "i2pd.service must be inactive before explicit start"
+fi
+check_ok service-disabled
 if command -v ausearch >/dev/null 2>&1; then
   if ! systemctl is-active --quiet auditd; then
     systemctl start auditd >/tmp/openi2pd-auditd-start.log 2>&1 || true
@@ -260,6 +338,9 @@ systemctl is-active --quiet i2pd.service ||
   fail "/run/i2pd mode is not 0700"
 [ "$(stat -c '%U' /run/i2pd)" = "i2pd" ] ||
   fail "/run/i2pd owner is not i2pd"
+check_label /run/i2pd openi2pd_var_run_t
+check_label /var/lib/i2pd/i2pd.lock openi2pd_lock_t
+check_label /var/lib/i2pd/i2pd-tui.sock openi2pd_tui_sock_t
 check_ok i2pd-service-active
 
 if command -v ausearch >/dev/null 2>&1; then
@@ -276,7 +357,7 @@ else
 fi
 check_ok no-i2pd-avc
 
-if ! timeout 30s systemctl stop i2pd.service \
+if ! timeout --kill-after=10s 720s systemctl stop i2pd.service \
   >/tmp/openi2pd-stop.log 2>&1; then
   cat /tmp/openi2pd-stop.log >&2
   fail "systemctl stop i2pd.service failed"
@@ -299,12 +380,14 @@ chmod 0755 "$context/validate.sh"
   printf 'FROM %s\n' "$base_image"
   cat <<'CONTAINERFILE'
 COPY rpms/ /tmp/openi2pd-rpms/
-RUN dnf install -y --setopt=install_weak_deps=False /tmp/openi2pd-rpms/*.rpm audit policycoreutils libselinux-utils && dnf clean all && rm -rf /tmp/openi2pd-rpms /var/cache/dnf
-COPY validate.sh /usr/local/sbin/openi2pd-bootc-validate.sh
-COPY openi2pd-bootc-validate.service /etc/systemd/system/openi2pd-bootc-validate.service
-RUN chmod 0755 /usr/local/sbin/openi2pd-bootc-validate.sh \
- && mkdir -p /etc/systemd/system/multi-user.target.wants \
- && ln -sf /etc/systemd/system/openi2pd-bootc-validate.service /etc/systemd/system/multi-user.target.wants/openi2pd-bootc-validate.service \
+COPY validate.sh /usr/libexec/openi2pd/openi2pd-bootc-validate.sh
+COPY openi2pd-bootc-validate.service /usr/lib/systemd/system/openi2pd-bootc-validate.service
+RUN dnf install -y --setopt=install_weak_deps=False /tmp/openi2pd-rpms/*.rpm audit policycoreutils libselinux-utils \
+ && dnf clean all \
+ && rm -rf /tmp/openi2pd-rpms /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/log/dnf5.log* /run/dnf /run/selinux-policy /run/i2pd /var/lib/i2pd /var/log/i2pd \
+ && chmod 0755 /usr/libexec/openi2pd/openi2pd-bootc-validate.sh \
+ && mkdir -p /usr/lib/systemd/system/multi-user.target.wants \
+ && ln -sf /usr/lib/systemd/system/openi2pd-bootc-validate.service /usr/lib/systemd/system/multi-user.target.wants/openi2pd-bootc-validate.service \
  && bootc container lint --fatal-warnings
 CONTAINERFILE
 } >"$context/Containerfile"
@@ -358,12 +441,18 @@ ls -lh "$work_dir/image-out/qcow2/disk.qcow2" \
   >"$evidence_dir/disk-image.txt" 2>&1 || true
 
 serial_log="$evidence_dir/serial.log"
+vm_timeout="${VM_TIMEOUT_SECONDS:-1800}"
+if [ "$accel" = "tcg" ] && [ -z "${VM_TIMEOUT_SECONDS:-}" ]; then
+  vm_timeout=3600
+fi
+printf 'acceleration=%s\ncpu=%s\ntimeout_seconds=%s\n' \
+  "$accel" "$cpu" "$vm_timeout" >"$evidence_dir/qemu-config.txt"
 qemu_status=0
-timeout --kill-after=15s "${VM_TIMEOUT_SECONDS:-1200}s" \
+timeout --kill-after=15s "${vm_timeout}s" \
   qemu-system-x86_64 \
   -name "openi2pd-bootc-$fedora_release" \
-  -machine q35,accel=kvm \
-  -cpu host \
+  -machine "q35,accel=$accel" \
+  -cpu "$cpu" \
   -smp 2 \
   -m "${VM_MEMORY_MB:-4096}" \
   -drive "file=$disk,if=virtio,format=qcow2" \
@@ -385,10 +474,10 @@ fi
 grep -Fq 'OPENI2PD_BOOTC_VALIDATION_PASS' \
   "$evidence_dir/serial-normalized.log" ||
   fail "bootc validation PASS marker is missing"
-for marker in packages image-runtime readonly-usr selinux-enforcing \
-  selinux-module selinux-label sysusers tmpfiles config-dir \
-  etc-var-writable i2pd-service-active no-i2pd-avc \
-  i2pd-service-stopped etc-var-state; do
+for marker in packages rpm-verify image-runtime readonly-usr \
+  selinux-enforcing selinux-module selinux-label selinux-labels sysusers \
+  tmpfiles config-dir etc-var-writable service-disabled \
+  i2pd-service-active no-i2pd-avc i2pd-service-stopped etc-var-state; do
   if ! grep -Fq "OPENI2PD_BOOTC_CHECK_OK $marker" \
     "$evidence_dir/serial-normalized.log"; then
     fail "bootc validation check marker is missing: $marker"

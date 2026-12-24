@@ -1,0 +1,230 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: packaging/COMPATIBILITY.
+
+Tracks per-distribution packaging, security, build, install, runtime
+and update compatibility with explicit static/pending statuses.
+-->
+
+# Packaging compatibility matrix
+
+This matrix records the status of the maintained distribution packaging.
+A recipe existing in the tree does **not** make a distribution supported:
+only a manual CI run on the exact published revision can change a cell to
+`Build validated`, `Install validated`, `Service validated` or
+`Full compatibility verified`. The current multi-distribution packaging is
+**Implemented / static**; all validation cells are **Pending CI**,
+**Pending research** or **Blocked** as noted below.
+
+## Status vocabulary
+
+| Status | Meaning |
+|---|---|
+| `Pending research` | Distribution release behavior, dependency availability or policy has not been verified; no claim is made. |
+| `Design complete` | Package layout, paths, service and security integration have been designed and documented, but no recipe/evidence exists yet for that exact item. |
+| `Implemented` | Recipe, manifest, profile or documentation exists in this tree. |
+| `Reviewed statically` | Source or documentation has been reviewed statically without compiling, packaging or running it. |
+| `Pending CI` | The relevant manual workflow has not yet passed on the current revision for this item. |
+| `Build validated` | A manual CI run built the package/artifact from the named revision and distribution. |
+| `Install validated` | A manual CI run installed the package/artifact in the named environment. |
+| `Service validated` | A manual CI run started, stopped and verified the service with the selected init/security configuration. |
+| `Full compatibility verified` | Build, install, service and update behavior all passed in the named distribution environment and the evidence is recorded. |
+| `Blocked` | A required environment or prerequisite is unavailable or known incompatible (for example, a default compiler below the C++23 floor or missing KVM), so the item cannot currently be validated. |
+
+The published **openi2pd 4.1.0** release artifacts were validated by CI on
+the tagged revision and are historical release evidence in the
+[4.1.0 readiness register](../release/4.1.0-readiness.md). They are not
+validation of the new distribution recipes below and do not create a new
+version or release. The historical validated rows are recorded in the
+release register; no row in this matrix is `Full compatibility verified`
+for the new packaging.
+
+## Required matrix
+
+`Formato`, `Init` and `Seguridad` name the intended mechanism followed by
+its status in parentheses; the validation columns use the vocabulary above.
+Architectures listed are those claimed for the recipe; a distribution may
+support more architectures without this matrix claiming them.
+
+| Distribución | Versión | Arquitectura | Formato | Init | Seguridad | Build | Instalación | Ejecución | Actualización |
+|---|---|---|---|---|---|---|---|---|---|
+| Fedora | 44 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Fedora | 45 | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Fedora | Rawhide | x86_64 | RPM (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Fedora Atomic Silverblue/Kinoite/Sway/Budgie | current release | x86_64 | RPM layered/bootc (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Blocked (bootc VM needs KVM; layered rollback unvalidated) |
+| Fedora CoreOS/Universal Blue/Secureblue-style images | current release | x86_64 | RPM/bootc image (Implemented) | systemd (Implemented) | SELinux targeted (Reviewed statically) | Pending CI | Pending CI | Pending CI | Blocked (bootc/rpm-ostree rollback unvalidated; KVM unavailable in hosted run) |
+| Debian | 13 Trixie (stable) | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Debian | 12 Bookworm (oldstable) | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Blocked (default GCC 12 and Boost 1.74/no JSON/URL below floors) | Pending research | Pending research | Pending research |
+| Debian | testing/unstable | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI (debhelper 14.5 compat review) | Pending CI | Pending CI | Pending CI |
+| Devuan | Excalibur 6 (stable) | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Devuan | Daedalus 5 (oldstable/LTS) | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Blocked (g++-12 and Boost 1.74/no boost-json/url below floors) | Pending research (backports needed) | Pending research | Pending research |
+| Devuan | Freia/Ceres | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Ubuntu | 24.04 Noble LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending research (no dedicated workflow row yet) | Pending research | Pending research | Pending research |
+| Ubuntu | 26.10 Stonking | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI (debhelper 14.5 behavior) | Pending CI | Pending CI | Pending CI |
+| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
+| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
+| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
+| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
+| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Static musl / container | 4.1.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Pending CI | Pending CI | Pending CI | Pending CI |
+| OpenBSD | 8.0 (port template) | amd64 | pkg/PLIST template (Implemented) | rc.d (Implemented) | pledge/unveil (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+
+## Distribution notes and evidence gaps
+
+### Fedora and Atomic/bootc
+
+`contrib/rpm/` contains the stable and rolling specs with the
+`i2pd`/`i2pd-tui`/`i2pd-tools`/`i2pd-selinux`/`i2pd-doc` split. Historical
+manual run `51415543068` reported a missing RPM `pkgconfig(systemd)`
+build dependency, a SELinux `portcon` module compile error and missing KVM
+for the Fedora VM/Atomic validation lanes. Those findings are statically
+addressed in the tree (the RPM BuildRequires and policy source are under
+review/update) but no fresh manual run has validated the correction. The
+Fedora Samba/SELinux enforcing VM, service lifecycle and upgrade checks
+remain **Pending CI**; bootc/rpm-ostree rollback is **Blocked** on the
+hosted runner without KVM and its single-boot helper does not validate
+rpm-ostree layering/rollback. See [Fedora RPM packages](FEDORA.md) and
+[Fedora Atomic and bootc](FEDORA-ATOMIC.md). No Fedora repository or COPR
+is published.
+
+### Debian, Devuan and Ubuntu
+
+All three use `debian/` and the `i2pd`/`i2pd-tui` split. The common
+package targets Debian 13 Trixie, Debian testing/unstable, Devuan Excalibur
+6, Ubuntu 24.04/26.04/26.10 and later compatible suites where the
+C++23/CMake/Boost floors are met. Bookworm and Daedalus default GCC 12
+(and Daedalus Boost 1.74 without compiled `libboost-json-dev`/`libboost-url-dev`)
+do not meet the project's floors; a newer toolchain/Boost path is
+unvalidated (`Blocked` for the default build). Static metadata for Devuan
+Excalibur 6 lists debhelper 13.24.2, `init-system-helpers` 1.68, `adduser`
+3.152, `systemd-standalone-sysusers` 257, `opensysusers` 0.7.3,
+`dh-apparmor` 4.1, OpenRC 0.56 and runit 2.2.0. Devuan has no `systemd`
+binary package; the common DEP-8 control now uses `systemd | sysvinit-core`,
+`debian/rules` calls `dh_installsysusers --no-scripts` with a direct-install
+fallback (no generated systemd dependency), and skips `dh_installtmpfiles`.
+Devuan runit enablement uses `update-service --add /etc/sv/i2pd` or the
+active `/etc/service`/`/etc/runit/runsvdir/default` link, not `/var/service`;
+the Debian package does not ship a native runit service, and OpenRC works
+via the SysV/LSB compatibility path. Non-root SysV start on tmpfs `/run/i2pd`
+needs a permission limitation fix/test. The prepared manual
+`debian-derivatives.yml` workflow covers Debian stable/testing/unstable,
+Devuan stable/testing/unstable and Ubuntu 24.04/26.10 container package
+build/install/reinstall/remove/purge checks (with optional upgrade lifecycle
+and host piuparts); it does not start the router service and has no passed
+run for this revision. Static Debian and RPM packages may omit
+AppArmor/SELinux policy; adding security policy to static packages is a
+pending design decision, not security parity.
+
+`debian/tests/smoke` and the manual `packaging.yml` Debian job provide
+lintian/autopkgtest/conffile/remove-purge checks, but the current revision
+has no passed run. The common package's AppArmor profile is for the router;
+the TUI profile and static-package policy inclusion need review and
+validation. Ubuntu's archive may contain an upstream `i2pd` package with
+the same name and paths; it is not an update path and conflicts must be
+resolved before installing local packages. No Debian/Devuan/Ubuntu
+repository or PPA is published. See [Debian packages](DEBIAN.md),
+[Devuan packages](DEVUAN.md), [Ubuntu packages](UBUNTU.md) and
+[AppArmor profiles](APPARMOR.md).
+
+### Arch Linux and Artix Linux
+
+The recipes use `openi2pd` package names with `provides`/`conflicts` for
+the upstream `i2pd` package so pacman does not install both over the same
+`/usr/bin/i2pd` and `/etc/i2pd` paths. Artix provides OpenRC, runit, s6 and
+dinit variants and does not require systemd/libsystemd as PID 1; its base
+package ships `sysusers.d`/`tmpfiles.d` as `/usr/lib/sysusers.d/openi2pd.conf`
+and `/usr/lib/tmpfiles.d/openi2pd.conf` and depends on `esysusers` and
+`etmpfiles`. Artix conventions use `/etc/init.d` plus `/etc/conf.d`,
+`/etc/runit/sv`, `/etc/s6/sv` and `/etc/dinit.d`; the Artix packages must
+not silently enable a service during install. The `contrib/dinit` descriptor
+requires dinit 0.19 while the Artix `openi2pd-dinit` PKGBUILD currently
+declares `dinit>=0.17`; that dependency mismatch is pending reconciliation.
+Arch and Artix are rolling distributions; a package built against one
+repository snapshot is not guaranteed against another. The prepared manual
+`arch-artix.yml` workflow builds Arch and Artix OpenRC/runit/s6/dinit
+containers from a deterministic archive and checks namcap/pacman
+install/reinstall/upgrade/remove plus static init files; it never starts an
+init system or service and has no passed run. No AUR, official Arch
+repository or Artix repository publication exists. `makepkg`, namcap,
+clean-chroot/VM install, service start and update checks remain **Pending
+CI**. See [Arch Linux packages](ARCH.md), [Artix Linux packages](ARTIX.md)
+and [Pacman package contract](PACMAN.md).
+
+### Homebrew on Linux, static packages and containers
+
+Homebrew is Linux-only; macOS remains unsupported until upstream CMake
+supports it. Historical manual run `51415543679` reported seven formula
+style offenses that were corrected statically; a fresh manual run is
+pending. `brew services` is a user unit without dedicated `i2pd` account,
+sysusers/tmpfiles or SELinux/AppArmor policy, and its stop path does not
+guarantee the packaged `SIGKILL`/drain semantics. No bottles are published.
+See [Homebrew on Linux](HOMEBREW.md).
+
+The static musl Debian/RPM packages and the Alpine-based container image
+are implemented statically. The container image now creates an `i2pd`
+group/account and a private `0700 /home/i2pd/data` volume, keeps the baked
+image configuration root-owned and read-only, uses `umask 077` in the
+entrypoint, changes to the data directory before `exec`, and relies on
+the operator to keep the data volume; no container runtime validation is
+claimed. Static packages may not include AppArmor/SELinux policy (pending
+decision), and the static build's Alpine/package pinning gaps are
+documented in [Reproducibility](REPRODUCIBILITY.md). See
+[Installing openi2pd](../user-guide/install.md) for local commands.
+
+### OpenBSD
+
+The OpenBSD port template under `contrib/openbsd/port/` is maintained
+statically. The PLIST now keeps `share/examples/var/i2pd/subscriptions.txt`
+root-owned and read-only, while the `_i2pd`-owned state directory is mode
+`0700` and supplies write/atomic-replace authority for live runtime data.
+The upstream `net/i2pd` port is a different package; no openi2pd port or
+package archive is published. `pkg_create`, `pkg_add`, rc.d and pledge/unveil
+validation remain **Pending CI**. See
+[OpenBSD validation](../security/openbsd-validation.md) and the
+[OpenBSD port template](../../contrib/openbsd/port/).
+
+## Preserved identifiers and transition notes
+
+- Package/binary/service names remain `i2pd`, `i2pd-tui` and
+  `i2pd.service`; the `i2pd` account/group and paths `/etc/i2pd`,
+  `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and `/usr/share/i2pd`
+  stay unchanged across distributions. OpenBSD uses `/var/i2pd`, and
+  Homebrew uses prefix `etc`/`var` paths.
+- There is **no `/etc/openi2pd` migration**. A distribution package that
+  uses an `openi2pd` package name still installs the preserved technical
+  identifiers and must declare conflicts/provides against upstream `i2pd`.
+- The package split transition is deliberate: Debian/Devuan/Ubuntu split
+  `i2pd` and `i2pd-tui` with `Breaks`/`Replaces` for the old binary path;
+  Fedora splits `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`
+  from `i2pd`; Arch/Artix split the TUI, tools and documentation as
+  declared by their `PKGBUILD`; Homebrew installs all binaries in one
+  formula. On Debian, splitting `i2pd-tools` remains an open decision
+  (`PKG-027`).
+- `/etc/i2pd/subscriptions.txt` is a packaged sample and conffile; the
+  daemon's live subscription path is under the data directory
+  (`DataDirPath` / `addressbook.subscriptions`). Do not describe the
+  `/etc` sample as live daemon subscription configuration without pointing
+  the configuration at it explicitly.
+- `SELinux openi2pd_core_state_writes=false` previously conflicted with
+  mandatory lock/TUI socket writes; the policy now grants the `i2pd.lock`
+  and TUI-socket writes separately from the legacy state-write tunable.
+  This static correction and the move of default port labels to the
+  `i2pd-selinux` scriptlet (`semanage port`) still require a fresh policy
+  compile and enforcing VM run in [SELinux policy](SELINUX.md) before any
+  write-denial or AVC-free claim.
+
+## Update policy
+
+A packaging change must preserve existing configuration and state across
+upgrade, except that `/var` package payload is prohibited on Fedora and
+state directories remain unowned. `conffiles` (Debian/Devuan/Ubuntu),
+`%config(noreplace)` (RPM) and `backup=()` plus `.pacnew`/`.pacsave`
+(pacman) preserve operator edits; review package updates before replacing
+defaults. Removing a package must not delete router keys/state; only an
+explicit purge (Debian `postrm purge`) or manual operator removal deletes
+data. No distribution repository channel exists, so upgrades are explicit
+local operations using verified packages.

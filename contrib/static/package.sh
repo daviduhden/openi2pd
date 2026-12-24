@@ -48,13 +48,24 @@ if [ "$FORMAT" = deb ]; then
 	cat "$SRC/debian/copyright" "$PKG/debian/copyright-bundled" >"$PKG/debian/copyright"
 	rm "$PKG/debian/copyright-bundled"
 	cp "$SRC/contrib/i2pd.service" "$PKG/debian/i2pd.service"
+	cp "$SRC/debian/i2pd.preinst" "$PKG/debian/i2pd.preinst"
 	cp "$SRC/debian/i2pd.tmpfiles" "$PKG/debian/i2pd.tmpfiles"
 	cp "$SRC/contrib/i2pd.logrotate" "$PKG/debian/i2pd.logrotate"
 	cp "$SRC/debian/i2pd.init" "$PKG/debian/i2pd.init"
 	cp "$SRC/debian/i2pd.default" "$PKG/debian/i2pd.default"
 	ln -s "$SRC" "$PKG/src"
+	changelog_date=$(LC_ALL=C date -R)
+	if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+		case "$SOURCE_DATE_EPOCH" in
+		*[!0-9]*)
+			echo "SOURCE_DATE_EPOCH must be an integer" >&2
+			exit 1
+			;;
+		esac
+		changelog_date=$(LC_ALL=C date -u -d "@$SOURCE_DATE_EPOCH" -R)
+	fi
 	printf 'i2pd (%s) stable; urgency=medium\n\n  * Static build.\n\n -- %s  %s\n' \
-		"$VERSION" "$(sed -n 's/^Maintainer: //p' "$PKG/debian/control")" "$(date -R)" >"$PKG/debian/changelog"
+		"$VERSION" "$(sed -n 's/^Maintainer: //p' "$PKG/debian/control")" "$changelog_date" >"$PKG/debian/changelog"
 	while IFS= read -r a; do
 		[ -n "$a" ] || continue
 		alpine=${a%%:*}

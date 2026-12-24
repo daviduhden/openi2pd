@@ -1,0 +1,209 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: AppArmor parsing and Debian package reproducibility comparison.
+#
+# Manual evidence workflow. The apparmor job parses all maintained profiles
+# with apparmor_parser in memory-only mode inside Ubuntu and explicitly
+# records that kernel enforcement is not tested in a container. The
+# debian-reproducibility job prepares a deterministic source archive, builds
+# the Debian source/binary packages twice from identical input paths in
+# separate containers, and compares package artifacts with SHA-256 and
+# diffoscope. It uploads evidence only and never publishes a package,
+# repository or image.
+
+---
+name: AppArmor and reproducibility validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      pinned_images:
+        description: Use reviewed container image digests instead of mutable tags
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apparmor:
+    name: AppArmor profile parse and static contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UBUNTU_IMAGE: ${{ inputs.pinned_images && 'ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09' || 'ubuntu:24.04' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: bash contrib/ci/prepare-source-archive.sh dist
+      - name: Parse AppArmor profiles in Ubuntu container
+        id: apparmor
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p apparmor-out evidence
+          timeout --kill-after=30s 600s docker pull "$UBUNTU_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$UBUNTU_IMAGE" > evidence/apparmor-image.txt
+          timeout --kill-after=30s 1200s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            "$UBUNTU_IMAGE" bash contrib/ci/apparmor-validation.sh \
+            apparmor-out 2>&1 | tee evidence/apparmor-validation.log
+      - name: Finalize AppArmor evidence
+        if: always()
+        shell: bash
+        env:
+          APPARMOR_OUTCOME: ${{ steps.apparmor.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p apparmor-out
+          if [ -f evidence/apparmor-validation.log ]; then
+            cp -- evidence/apparmor-validation.log apparmor-out/
+          fi
+          if [ -f evidence/apparmor-image.txt ]; then
+            cp -- evidence/apparmor-image.txt apparmor-out/
+          fi
+          if [ -z "$(find apparmor-out -type f -print -quit)" ]; then
+            printf 'apparmor_outcome=%s\n' "$APPARMOR_OUTCOME" \
+              > apparmor-out/status.txt
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            apparmor-out apparmor profiles "$UBUNTU_IMAGE"
+      - name: Upload AppArmor evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: apparmor-profiles-report
+          path: |
+            apparmor-out
+            evidence/apparmor-validation.log
+            evidence/apparmor-image.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  debian-reproducibility:
+    name: Debian package reproducibility comparison
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DISTRO_ID: debian-reproducibility
+      DEBIAN_IMAGE: ${{ inputs.pinned_images && 'debian:stable@sha256:ff3b1776d1a6a29b419a61ce259cbdfbaf39bf72f4341127efe214cf96d16dbf' || 'debian:stable' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: bash contrib/ci/prepare-source-archive.sh dist
+      - name: Prepare identical build inputs for both containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive_name=$(find dist -maxdepth 1 -type f \
+            -name 'openi2pd-*-source.tar.gz' -printf '%f\n' -quit)
+          test -n "$archive_name"
+          mkdir -p repro-a/input repro-b/input repro-out evidence
+          cp -- "dist/$archive_name" repro-a/input/
+          cp -- dist/source.sha256 repro-a/input/
+          cp -- "dist/$archive_name" repro-b/input/
+          cp -- dist/source.sha256 repro-b/input/
+          printf '%s\n' "$archive_name" > evidence/source-archive-name.txt
+      - name: Build Debian packages twice in clean containers
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive_name=$(cat evidence/source-archive-name.txt)
+          timeout --kill-after=30s 600s docker pull "$DEBIAN_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$DEBIAN_IMAGE" > evidence/debian-repro-image.txt
+          for copy in a b; do
+            timeout --kill-after=30s 5400s docker run --rm \
+              -v "$PWD/repro-$copy:/work" \
+              -v "$PWD/contrib/ci:/ci:ro" \
+              -w /work \
+              -e DISTRO_ID \
+              -e DEBIAN_IMAGE="$DEBIAN_IMAGE" \
+              -e MODE=repro-build \
+              -e SOURCE_ARCHIVE="/work/input/$archive_name" \
+              -e SOURCE_SHA256_FILE=/work/input/source.sha256 \
+              -e SOURCE_REVISION -e SOURCE_DATE_EPOCH -e I2PD_VERSION \
+              -e OUTPUT_DIR=out \
+              -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+              -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+              "$DEBIAN_IMAGE" bash /ci/debian-derivative-test.sh \
+              2>&1 | tee "evidence/repro-$copy.log"
+          done
+      - name: Install diffoscope and compare package artifacts
+        id: compare
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends diffoscope
+          bash contrib/ci/reproducibility-compare.sh \
+            repro-a/out repro-b/out repro-out
+      - name: Finalize reproducibility evidence
+        if: always()
+        shell: bash
+        env:
+          COMPARE_OUTCOME: ${{ steps.compare.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p repro-out
+          if [ -f evidence/repro-a.log ]; then
+            cp -- evidence/repro-a.log repro-out/
+          fi
+          if [ -f evidence/repro-b.log ]; then
+            cp -- evidence/repro-b.log repro-out/
+          fi
+          if [ -f evidence/debian-repro-image.txt ]; then
+            cp -- evidence/debian-repro-image.txt repro-out/
+          fi
+          if [ -f dist/source-reproducibility.txt ]; then
+            cp -- dist/source-reproducibility.txt repro-out/
+          fi
+          if [ -z "$(find repro-out -type f -print -quit)" ]; then
+            printf 'compare_outcome=%s\n' "$COMPARE_OUTCOME" \
+              > repro-out/status.txt
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            repro-out reproducibility debian-stable "$DEBIAN_IMAGE"
+      - name: Upload reproducibility evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: reproducibility-debian
+          path: |
+            repro-out
+            repro-a/out
+            repro-b/out
+            evidence/repro-a.log
+            evidence/repro-b.log
+            evidence/debian-repro-image.txt
+            dist/source-reproducibility.txt
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Upload reproducible source archive evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: reproducibility-source-archive
+          path: |
+            dist/openi2pd-*-source.tar.gz
+            dist/source.sha256
+            dist/source-reproducibility.txt
+          if-no-files-found: warn
+          retention-days: 7

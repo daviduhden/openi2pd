@@ -5,11 +5,15 @@
 # openi2pd: Debian build command driver.
 #
 # Debhelper invokes ACTION from the source root. dpkg-buildflags observes
-# the maintainer hardening variables exported by debian/rules. Each flag
-# string is one CMake definition; no eval or secondary word splitting is
-# permitted. DEB_BUILD_OPTIONS selects at most one parallel count.
-# Installation receives the absolute source root as its second argument.
-# This helper downloads nothing and performs only the requested phase.
+# the maintainer hardening and reproducibility variables exported by
+# debian/rules. Each flag string is one CMake definition; no eval or
+# secondary word splitting is permitted. DEB_BUILD_OPTIONS selects at
+# most one parallel count. An explicit SOURCE_DATE_EPOCH is preserved for
+# CMake and the compilers; when it is absent, derive it from the latest
+# changelog entry when dpkg-parsechangelog is available instead of using
+# wall-clock time. Installation receives the absolute source root as its
+# second argument. This helper downloads nothing and performs only the
+# requested phase.
 
 set -eu
 set -f
@@ -17,6 +21,23 @@ set -f
 if [ "$#" -lt 1 ]; then
 	printf '%s\n' 'usage: build-driver.sh configure|build|clean|install [SOURCE_ROOT]' >&2
 	exit 2
+fi
+
+if [ -z "${SOURCE_DATE_EPOCH:-}" ] && command -v dpkg-parsechangelog >/dev/null 2>&1; then
+	source_date_epoch=$(dpkg-parsechangelog -S Timestamp 2>/dev/null || true)
+	if [ -n "$source_date_epoch" ]; then
+		SOURCE_DATE_EPOCH=$source_date_epoch
+		export SOURCE_DATE_EPOCH
+	fi
+fi
+if [ -n "${SOURCE_DATE_EPOCH:-}" ]; then
+	case "$SOURCE_DATE_EPOCH" in
+	*[!0-9]*)
+		printf '%s\n' 'invalid SOURCE_DATE_EPOCH (expected decimal seconds)' >&2
+		exit 2
+		;;
+	esac
+	export SOURCE_DATE_EPOCH
 fi
 
 case "$1" in

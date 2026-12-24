@@ -113,8 +113,15 @@ set(s6rc_down_signal "${PROJECT_ROOT}/contrib/s6-rc/source/i2pd/down-signal")
 set(s6rc_timeout_kill "${PROJECT_ROOT}/contrib/s6-rc/source/i2pd/timeout-kill")
 set(s6rc_timeout_finish "${PROJECT_ROOT}/contrib/s6-rc/source/i2pd/timeout-finish")
 set(shepherd_script "${PROJECT_ROOT}/contrib/shepherd/i2pd.scm")
+set(shepherd_readme "${PROJECT_ROOT}/contrib/shepherd/README.md")
 set(upstart_job "${PROJECT_ROOT}/contrib/upstart/i2pd.upstart")
 set(dinit_service "${PROJECT_ROOT}/contrib/dinit/i2pd")
+set(dinit_readme "${PROJECT_ROOT}/contrib/dinit/README.md")
+set(openrc_readme "${PROJECT_ROOT}/contrib/openrc/README.md")
+set(runit_readme "${PROJECT_ROOT}/contrib/runit/README.md")
+set(s6_readme "${PROJECT_ROOT}/contrib/s6/README.md")
+set(s6rc_readme "${PROJECT_ROOT}/contrib/s6-rc/README.md")
+set(sysvinit_readme "${PROJECT_ROOT}/contrib/sysvinit/README.md")
 set(openbsd_rc "${PROJECT_ROOT}/contrib/openbsd/i2pd.rc")
 set(openbsd_login "${PROJECT_ROOT}/contrib/openbsd/i2pd.login")
 set(openbsd_conf "${PROJECT_ROOT}/contrib/openbsd/i2pd.conf")
@@ -123,6 +130,8 @@ set(openbsd_port_install "${PROJECT_ROOT}/contrib/openbsd/port/install-examples.
 set(openbsd_plist "${PROJECT_ROOT}/contrib/openbsd/port/PLIST")
 set(openbsd_descr "${PROJECT_ROOT}/contrib/openbsd/port/pkg/DESCR")
 set(service_doc "${PROJECT_ROOT}/docs/service-management.md")
+set(init_systems_doc "${PROJECT_ROOT}/docs/packaging/INIT-SYSTEMS.md")
+set(top_cmake "${PROJECT_ROOT}/build/CMakeLists.txt")
 set(systemd_readme "${PROJECT_ROOT}/contrib/systemd/README.md")
 
 read_required("${systemd_unit}" systemd_text)
@@ -144,8 +153,15 @@ read_required("${s6rc_type}" s6rc_type_text)
 read_required("${s6rc_run}" s6rc_run_text)
 read_required("${s6rc_finish}" s6rc_finish_text)
 read_required("${shepherd_script}" shepherd_text)
+read_required("${shepherd_readme}" shepherd_readme_text)
 read_required("${upstart_job}" upstart_text)
 read_required("${dinit_service}" dinit_text)
+read_required("${dinit_readme}" dinit_readme_text)
+read_required("${openrc_readme}" openrc_readme_text)
+read_required("${runit_readme}" runit_readme_text)
+read_required("${s6_readme}" s6_readme_text)
+read_required("${s6rc_readme}" s6rc_readme_text)
+read_required("${sysvinit_readme}" sysvinit_readme_text)
 read_required("${openbsd_rc}" openbsd_rc_text)
 read_required("${openbsd_login}" openbsd_login_text)
 read_required("${openbsd_conf}" openbsd_conf_text)
@@ -154,6 +170,8 @@ read_required("${openbsd_port_install}" openbsd_port_install_text)
 read_required("${openbsd_plist}" openbsd_plist_text)
 read_required("${openbsd_descr}" openbsd_descr_text)
 read_required("${service_doc}" service_doc_text)
+read_required("${init_systems_doc}" init_systems_doc_text)
+read_required("${top_cmake}" top_cmake_text)
 read_required("${systemd_readme}" systemd_readme_text)
 
 # No service file may request the removed self-daemonising mode, claim
@@ -313,6 +331,8 @@ endif()
 # SysV: LSB metadata, start-stop-daemon privilege dropping, an
 # identity-checked pidfile, a verified stop and a real force-reload. The
 # script must expose the full action set expected by policy tooling.
+# Service control requires root because /run/i2pd is created on each root
+# start; non-root start/stop/reload calls are refused.
 foreach(required IN ITEMS
     "### BEGIN INIT INFO"
     "### END INIT INFO"
@@ -339,9 +359,14 @@ foreach(required IN ITEMS
     "status)"
     "--foreground"
     "--service"
-    "--pidfile=\"$I2PD_PIDFILE\"")
+    "--pidfile=\"$I2PD_PIDFILE\""
+    "Only root can start $NAME"
+    "Only root can stop $NAME"
+    "Only root can reload $NAME")
   require_text("${sysvinit_text}" "${required}" "sysvinit script")
 endforeach()
+forbid_text("${sysvinit_text}" "Only root or \$I2PD_USER can start"
+  "sysvinit script must reject non-root control explicitly")
 foreach(action IN ITEMS "start)" "stop)" "restart)" "status)" "reload)")
   require_text("${sysvinit_text}" "${action}" "sysvinit script")
 endforeach()
@@ -355,6 +380,9 @@ forbid_text("${sysvinit_text}" [=[_daemon_real=$(readlink -f "$DAEMON" 2>/dev/nu
 require_text("${sysvinit_text}" "0) log_action_msg" "sysvinit script")
 require_text("${sysvinit_text}" "1) log_failure_msg" "sysvinit script")
 require_text("${sysvinit_text}" "3) log_action_msg" "sysvinit script")
+foreach(required IN ITEMS "require root" "Devuan" "SysVinit")
+  require_text("${sysvinit_readme_text}" "${required}" "sysvinit README")
+endforeach()
 if(NOT sysvinit_text STREQUAL debian_sysvinit_text)
   message(FATAL_ERROR "debian/i2pd.init differs from contrib/sysvinit/i2pd")
 endif()
@@ -372,6 +400,7 @@ foreach(required IN ITEMS
     "rc_ulimit:=-n 8192"
     "retry:=SIGINT/660"
     "stopsig:=SIGTERM"
+    "unset stopsig"
     "umask=0077"
     "required_files=\"\${I2PD_CONF} \${I2PD_TUNCONF}\""
     "required_dirs=\"\${I2PD_TUNNELSDIR}\""
@@ -382,11 +411,22 @@ foreach(required IN ITEMS
     "need localmount"
     "use net"
     "use logger"
-    "supervise-daemon --signal HUP"
-    "supervise-daemon --signal USR1"
+    "supervise-daemon \"\${RC_SVCNAME}\" --signal HUP"
+    "supervise-daemon \"\${RC_SVCNAME}\" --signal USR1"
     "--foreground"
     "--service")
   require_text("${openrc_text}" "${required}" "OpenRC script")
+endforeach()
+foreach(forbidden IN ITEMS
+    "supervise-daemon --signal HUP"
+    "supervise-daemon --signal USR1")
+  forbid_text("${openrc_text}" "${forbidden}" "OpenRC script option order")
+endforeach()
+# OpenRC's supervise_start warns when retry and stopsig are both set, so
+# the runscript must remove stopsig after deriving retry.
+require_text("${openrc_text}" "unset stopsig" "OpenRC stopsig handling")
+foreach(required IN ITEMS "stopsig" "retry" "unsets" "Artix" "Devuan")
+  require_text("${openrc_readme_text}" "${required}" "OpenRC README")
 endforeach()
 # The log directory and file carry the same 0700/0600 policy as the
 # systemd LogsDirectoryMode=, the tmpfiles entry, the Debian maintainer
@@ -417,7 +457,12 @@ foreach(required IN ITEMS
     "set -eu"
     "umask 077"
     "id -u i2pd"
-    "/etc/i2pd/i2pd.conf"
+    "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -r /etc/i2pd/i2pd.conf"
+    "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -r /etc/i2pd/tunnels.conf"
+    "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -d /etc/i2pd/tunnels.conf.d"
+    "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -r /etc/i2pd/tunnels.conf.d"
+    "/usr/bin/chpst -u i2pd:i2pd /usr/bin/test -x /etc/i2pd/tunnels.conf.d"
+    "cd /var/lib/i2pd"
     "/usr/bin/install -d -m 0700"
     "exec 2>&1"
     "/usr/bin/chpst -o 8192 -u i2pd:i2pd"
@@ -428,9 +473,12 @@ foreach(required IN ITEMS
   require_text("${runit_run_text}" "${required}" "runit run")
 endforeach()
 require_text("${runit_finish_text}" "/bin/sleep 5" "runit finish")
+require_text("${runit_finish_text}" "0:0)" "runit finish clean-exit branch")
 forbid_text("${runit_finish_text}" "rm " "runit finish")
 require_text("${runit_log_text}" "svlogd -tt" "runit log/run")
 require_text("${runit_log_text}" "chpst" "runit log/run")
+require_text("${runit_log_text}" "/var/log/i2pd/config" "runit log/run policy path")
+require_text("${runit_log_text}" "install -m 0600 -o i2pd -g i2pd" "runit log/run policy install")
 # The logger runs with the same 0700/0600 policy as every other manager,
 # so `current` and rotated files are never group- or world-readable.
 require_text("${runit_log_text}" "umask 077" "runit log/run")
@@ -447,6 +495,11 @@ require_text("${runit_log_config_text}" "n10" "runit log config")
 if(EXISTS "${PROJECT_ROOT}/contrib/runit/i2pd/down-signal")
   message(FATAL_ERROR "runit run has no down-signal support; do not ship one")
 endif()
+foreach(required IN ITEMS
+    "/var/log/i2pd/config" "/etc/runit/sv" "/etc/sv" "update-service"
+    "/run/runit/service" "clean exit")
+  require_text("${runit_readme_text}" "${required}" "runit README")
+endforeach()
 
 # s6: execline run script with a descriptor limit, s6-setuidgid and the
 # same stop/restart limits as the other managers. A finish script
@@ -454,6 +507,7 @@ endif()
 foreach(required IN ITEMS
     "execlineb"
     "foreground { /usr/bin/install -d -m 0700"
+    "cd /var/lib/i2pd"
     "umask 0077"
     "s6-softlimit -o 8192"
     "s6-setuidgid i2pd"
@@ -471,10 +525,13 @@ if(EXISTS "${PROJECT_ROOT}/contrib/s6/i2pd/notification-fd")
   message(FATAL_ERROR "s6 service must not claim a readiness notification")
 endif()
 
-# s6-rc: one longrun, one declared dependency marker, identical stop and
-# argv semantics, and the same backoff.
+# s6-rc: one longrun, an optional local base dependency marker, identical stop
+# and argv semantics, and the same backoff. The base marker is installed only
+# with I2PD_S6RC_BASE_DEPENDENCY=ON because s6-rc databases such as Artix's
+# need not define a 'base' bundle.
 require_exact_value("${s6rc_type}" "longrun" "s6-rc type")
 require_text("${s6rc_run_text}" "--foreground" "s6-rc run")
+require_text("${s6rc_run_text}" "cd /var/lib/i2pd" "s6-rc run")
 require_text("${s6rc_run_text}" "s6-softlimit -o 8192" "s6-rc run")
 require_text("${s6rc_finish_text}" "/bin/sleep 5" "s6-rc finish")
 require_exact_value("${s6rc_down_signal}" "INT" "s6-rc down-signal")
@@ -487,15 +544,26 @@ file(GLOB s6rc_dependency_files "${s6rc_deps}/*")
 list(LENGTH s6rc_dependency_files s6rc_dependency_count)
 if(NOT s6rc_dependency_count EQUAL 1)
   message(FATAL_ERROR
-    "s6-rc must declare exactly the 'base' dependency, found ${s6rc_dependency_count}")
+    "s6-rc source must ship only the optional 'base' marker, found ${s6rc_dependency_count}")
 endif()
 if(NOT EXISTS "${s6rc_deps}/base")
-  message(FATAL_ERROR "s6-rc dependency must be the conventional 'base' bundle")
+  message(FATAL_ERROR "s6-rc optional dependency marker must be named 'base'")
 endif()
 file(SIZE "${s6rc_deps}/base" s6rc_base_size)
 if(NOT s6rc_base_size EQUAL 0)
   message(FATAL_ERROR "s6-rc dependency marker 'base' must be empty")
 endif()
+require_text("${top_cmake_text}" "option(I2PD_S6RC_BASE_DEPENDENCY"
+  "top-level CMake s6-rc base option")
+require_text("${top_cmake_text}" "if(I2PD_S6RC_BASE_DEPENDENCY)"
+  "top-level CMake s6-rc base option gate")
+foreach(required IN ITEMS
+    "I2PD_S6RC_BASE_DEPENDENCY=OFF" "/etc/s6/sv" "/var/lib/i2pd" "base")
+  require_text("${s6rc_readme_text}" "${required}" "s6-rc README")
+endforeach()
+foreach(required IN ITEMS "/etc/s6/sv" "I2PD_SERVICE_DIR" "/var/lib/i2pd")
+  require_text("${s6_readme_text}" "${required}" "s6 README")
+endforeach()
 daemon_argv("${s6_run_text}" s6_argv)
 daemon_argv("${s6rc_run_text}" s6rc_argv)
 if(NOT s6_argv STREQUAL s6rc_argv)
@@ -505,8 +573,10 @@ endif()
 
 # Upstart: foreground main process, restricted credentials, explicit
 # console capture, private umask and a SIGINT stop with the same bounded
-# escalation.
+# escalation. It remains an uninstalled sample, not a selectable manager.
 foreach(required IN ITEMS
+    "Sample only"
+    "I2PD_SERVICE_MANAGER does not offer Upstart"
     "description \"openi2pd router\""
     "start on runlevel [2345]"
     "stop on runlevel [016]"
@@ -526,12 +596,15 @@ foreach(required IN ITEMS
     "--log=syslog")
   require_text("${upstart_text}" "${required}" "upstart job")
 endforeach()
+forbid_text("${top_cmake_text}" "upstart"
+  "top-level CMake must not offer the uninstalled Upstart sample")
 
-# dinit: foreground process supervision, a restricted account, a private
-# log file and the same SIGINT/660-second stop policy. It remains an
-# unselected sample, so a missing /var/log/i2pd is a documented
-# precondition.
+# dinit: selectable foreground process supervision, a restricted account,
+# a private captured log file, main-process-only signals and the same
+# SIGINT/660-second stop policy. The CMake install path is
+# ${CMAKE_INSTALL_SYSCONFDIR}/dinit.d/i2pd (normally /etc/dinit.d/i2pd).
 foreach(required IN ITEMS
+    "Minimum dinit: 0.19"
     "type = process"
     "run-as = i2pd"
     "working-dir = /var/lib/i2pd"
@@ -547,12 +620,31 @@ foreach(required IN ITEMS
     "restart-limit-interval = 300"
     "term-signal = INT"
     "stop-timeout = 660"
+    "options: signal-process-only"
     "rlimit-nofile = 8192"
-    "after = ntpd"
+    "depends-on = local.target"
+    "after = network.target"
+    "before = login.target"
     "--foreground"
-    "--service")
+    "--service"
+    "--pidfile=/run/i2pd/i2pd.pid"
+    "--log=stdout")
   require_text("${dinit_text}" "${required}" "dinit service")
 endforeach()
+foreach(forbidden IN ITEMS "Sample only" "after = ntpd")
+  forbid_text("${dinit_text}" "${forbidden}" "dinit service")
+endforeach()
+foreach(required IN ITEMS
+    "/etc/dinit.d/i2pd" "dinitctl enable" "dinitctl start" "dinitctl signal HUP"
+    "dinit 0.19" "signal-process-only" "no per-service umask"
+    "/var/lib/i2pd" "/run/i2pd" "/var/log/i2pd" "local.target"
+    "dinitctl stop" "no readiness protocol" "full privilege separation")
+  require_text("${dinit_readme_text}" "${required}" "dinit README")
+endforeach()
+require_text("${top_cmake_text}" "\${CMAKE_INSTALL_SYSCONFDIR}/dinit.d"
+  "top-level CMake dinit default directory")
+require_text("${top_cmake_text}" "I2PD_SERVICE_MANAGER STREQUAL \"dinit\""
+  "top-level CMake dinit selection")
 
 # OpenBSD: rc.subr foreground/background semantics, the login class,
 # packaged paths and a stop signal that reaches the daemon's drain. The
@@ -623,6 +715,7 @@ foreach(required IN ITEMS
     "(service"
     "'(i2pd)"
     "make-forkexec-constructor"
+    "#:file-creation-mask #o077"
     "make-kill-destructor SIGINT"
     "#:grace-period 660"
     "#:user \"i2pd\""
@@ -634,6 +727,7 @@ foreach(required IN ITEMS
     "LC_ALL=C"
     "#:respawn? #t"
     "#:respawn-delay 5"
+    "#:respawn-limit '(5 . 300)"
     "#:requirement '()"
     "#:documentation"
     "register-services"
@@ -647,11 +741,18 @@ endforeach()
 foreach(forbidden IN ITEMS "while " "until " "sleep ")
   forbid_text("${shepherd_text}" "${forbidden}" "shepherd script")
 endforeach()
+foreach(required IN ITEMS
+    "#:file-creation-mask #o077" "#:respawn-limit" "five respawns within 300"
+    "/var/lib/i2pd/i2pd.pid" "0.10.5")
+  require_text("${shepherd_readme_text}" "${required}" "shepherd README")
+endforeach()
 
-# Cross-manager parity: every Linux definition that can own /run uses
-# the same pidfile and the foreground flag, and no definition claims
-# readiness.
-foreach(manager IN ITEMS systemd sysvinit openrc runit s6 s6-rc)
+# Cross-manager parity: every Linux definition uses the foreground flag
+# and the /run/i2pd pidfile. GNU Shepherd and the unselected Upstart
+# sample have no root pre-start directory hook, so they use the explicit
+# /var/lib/i2pd/i2pd.pid exception. No definition claims readiness.
+foreach(manager IN ITEMS
+    systemd sysvinit openrc runit s6 s6-rc dinit shepherd upstart)
   if(manager STREQUAL "systemd")
     set(manager_text "${systemd_text}")
   elseif(manager STREQUAL "sysvinit")
@@ -662,12 +763,27 @@ foreach(manager IN ITEMS systemd sysvinit openrc runit s6 s6-rc)
     set(manager_text "${runit_run_text}")
   elseif(manager STREQUAL "s6")
     set(manager_text "${s6_run_text}")
-  else()
+  elseif(manager STREQUAL "s6-rc")
     set(manager_text "${s6rc_run_text}")
+  elseif(manager STREQUAL "dinit")
+    set(manager_text "${dinit_text}")
+  elseif(manager STREQUAL "shepherd")
+    set(manager_text "${shepherd_text}")
+  else()
+    set(manager_text "${upstart_text}")
   endif()
-  require_any("${manager_text}" "${manager} pidfile"
-    "/run/i2pd/i2pd.pid" "I2PD_RUNDIR:=/run/i2pd")
+  if(manager STREQUAL "shepherd" OR manager STREQUAL "upstart")
+    require_text("${manager_text}" "--pidfile=/var/lib/i2pd/i2pd.pid"
+      "${manager} data-directory pidfile exception")
+  else()
+    require_any("${manager_text}" "${manager} pidfile"
+      "/run/i2pd/i2pd.pid" "I2PD_RUNDIR:=/run/i2pd")
+  endif()
   require_text("${manager_text}" "--foreground" "${manager} foreground")
+  require_text("${manager_text}" "/etc/i2pd/i2pd.conf"
+    "${manager} configuration path")
+  require_text("${manager_text}" "/usr/share/i2pd/certificates"
+    "${manager} certificate path")
 endforeach()
 
 # Every daemon option that a service definition passes must exist in the
@@ -815,7 +931,8 @@ endforeach()
 
 # Documentation: the manager matrix, the exit-code contract and the
 # per-manager caveats are part of the service contract, not optional
-# prose.
+# prose. Init-system layout/validation details live in INIT-SYSTEMS.md
+# and must stay linked from service-management.md.
 foreach(required IN ITEMS
     "systemd" "GNU Shepherd" "OpenRC" "runit" "s6 and s6-rc" "SysVinit"
     "OpenBSD" "dinit" "Upstart"
@@ -827,8 +944,33 @@ foreach(required IN ITEMS
     "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK"
     "PrivateDevices" "SystemCallFilter" "ReadWritePaths"
     "privsep.user" "i2pd-selinux" "docs/packaging/SELINUX.md"
-    "contrib/systemd/README.md")
+    "contrib/systemd/README.md"
+    "packaging/INIT-SYSTEMS.md" "4.1.0 readiness" "dinitctl"
+    "I2PD_SERVICE_MANAGER" "I2PD_INSTALL_SYSUSERS"
+    "I2PD_S6RC_BASE_DEPENDENCY" "unset" "stopsig" "update-service"
+    "Pending CI compilation" "Pending CI tests" "Implemented / static")
   require_text("${service_doc_text}" "${required}" "service-management documentation")
+endforeach()
+foreach(forbidden IN ITEMS "dinit samples" "Legacy Upstart and dinit"
+    "dinit (sample)" "4.0.0 final-candidate Packaging")
+  forbid_text("${service_doc_text}" "${forbidden}" "service-management documentation")
+endforeach()
+
+foreach(required IN ITEMS
+    "service-management.md" "Implemented / static" "Pending CI compilation"
+    "Pending CI tests" "Debian" "Devuan" "Ubuntu" "Fedora" "Arch Linux"
+    "Artix Linux" "Homebrew" "OpenBSD" "dinit" "Upstart"
+    "/etc/dinit.d/i2pd" "/etc/runit/sv" "/etc/s6/sv" "/etc/sv/i2pd"
+    "update-service" "I2PD_SERVICE_DIR" "I2PD_SERVICE_MANAGER"
+    "I2PD_S6RC_BASE_DEPENDENCY=OFF" "I2PD_INSTALL_SYSUSERS"
+    "I2PD_INSTALL_TMPFILES" "dinit 0.19" "signal-process-only"
+    "rc_stop_signal=INT" "660" "no readiness protocol"
+    "OpenBSD validation" "pending" "4.1.0 readiness")
+  require_text("${init_systems_doc_text}" "${required}" "init systems documentation")
+endforeach()
+foreach(forbidden IN ITEMS "dinit samples are retained" "dinit (sample)"
+    "validated by CI" "live validation passed")
+  forbid_text("${init_systems_doc_text}" "${forbidden}" "init systems documentation")
 endforeach()
 
 message(STATUS "services-static: OK")

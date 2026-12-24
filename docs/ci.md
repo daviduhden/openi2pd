@@ -227,7 +227,9 @@ the component-install lane checks every tool binary, `i2pdctl` and
   `ctest` invocation without `--no-tests=error` and `--output-junit`. It runs
   in `skills-static` and as a CTest target.
 - The manual `Packaging and service validation` workflow runs the service and
-  packaging static contracts, OpenRC/runit shell checks, `ksh -n` for the
+  packaging static contracts (`check-services.cmake`,
+  `check-build-system.cmake`, `check-selinux-policy.cmake` and
+  `check-packaging.cmake`), OpenRC/runit shell checks, `ksh -n` for the
   OpenBSD rc.d template and `shellcheck` (no service manager is installed or
   started). A separate `service-install-matrix` job configures each selectable
   manager, installs only the `Service` component into a staging prefix, checks
@@ -235,17 +237,27 @@ the component-install lane checks every tool binary, `i2pdctl` and
   `dependencies.d/base`), asserts no `notification-fd`, and rejects the
   dinit/Upstart samples. It never starts the router or the manager. The
   Debian lane installs `apparmor`, `apparmor-utils` and `desktop-file-utils`,
-  validates the profile with `apparmor_parser -Q`, checks the desktop entry,
-  the docs/branding/man-page payload, the sysusers/tmpfiles modes and the
-  `Breaks`/`Replaces` split, then builds both
-  Debian binary packages, runs lintian, verifies the installed unit and
-  manifests, preserves a conffile across reinstall, runs `autopkgtest`, and
-  checks remove/purge data preservation. The same workflow now builds a
-  fully static musl router, packages it as a Debian artifact and builds the
-  multi-stage container image. The service-contracts job also runs the
-  compile-free SELinux policy contract. The OpenBSD port remains a separate
-  pending target; a source-only service contract never claims package
-  validation.
+  validates the router profile with `apparmor_parser -Q`, checks the desktop
+  entry, the docs/branding/man-page payload, the sysusers/tmpfiles modes and
+  the `Breaks`/`Replaces` split, then builds both Debian binary packages, runs
+  lintian, verifies the installed unit and manifests, preserves a conffile
+  across reinstall, runs `autopkgtest`, and checks remove/purge data
+  preservation. The same workflow builds a fully static musl router, packages
+  it as a Debian artifact and builds the multi-stage container image. The
+  service-contracts job also runs the compile-free SELinux policy contract and
+  maintenance shell checks. The OpenBSD port, Devuan/Ubuntu-specific VM runs,
+  Arch/Artix clean-chroot/pacman validation and enforcing AppArmor/SELinux
+  service runs remain separate pending targets; a source-only service contract
+  never claims package validation.
+- The packaging documentation and metadata continuation adds the
+  `docs/packaging/` matrix (overview, Debian/Devuan/Ubuntu, AppArmor, Arch,
+  Artix, Pacman, Fedora, Atomic/bootc, SELinux, Homebrew, reproducibility,
+  compatibility and init-system index) plus compile-free
+  `check-doc-links.pl`/`check-doc-nav.pl` metadata checks. No new package
+  repository, PPA, AUR entry, RPM/DEB/Pacman artifact or Homebrew bottle is
+  published by any workflow. Arch/Artix recipes are validated only through
+  prepared static/metadata contracts until a disposable `makepkg`/clean-chroot
+  lane exists; no such dynamic validation passed for this revision.
 - `Fedora RPM and Atomic validation` is a manual-only workflow with
   `rpm-build` (Fedora 44, 45 and Rawhide), `selinux-policy` (policy compile
   with `selinux-policy-devel` and static contract), `mock-build`,
@@ -265,8 +277,12 @@ the component-install lane checks every tool binary, `i2pdctl` and
   `daviduhden/homebrew-openi2pd`.
 - `Packaging metadata validation and update` is a manual workspace-only
   workflow for `tools/scripts/update-packaging-metadata.pl`; it validates
-  current metadata and, with explicit inputs, can atomically update the
-  workspace and upload a patch without committing or pushing.
+  current metadata (including the Arch/Artix `PKGBUILD`/`.SRCINFO` contract
+  added by the multi-distribution continuation) and, with explicit inputs,
+  can atomically update the workspace and upload a patch without committing
+  or pushing. Historical run `51415543404` succeeded for the metadata check;
+  that result applies only to the revision it ran and does not validate the
+  local packaging changes.
 - The Windows workflow has three manual jobs: `windows-manual` builds the
   compiled offline CHM, MSYS2/Clang64 builds the complete target graph and
   runs all registered Windows tests, and the native MSVC job remains
@@ -360,6 +376,28 @@ uncommitted tree. Logs were downloaded for the completed jobs.
 | OpenBSD | `39688913964` | `284544a5` | failure: same `Transports.cpp:693` parse error |
 | Fuzzing | `39688921868` | `284544a5` | failure: same `Transports.cpp:693` parse error before fuzz execution |
 | Packaging and service validation | `39688929467` | `284544a5` | Debian package build failed at `Transports.cpp:693`; service contracts success |
+
+## 2026-12-23 packaging continuation runs (historical evidence)
+
+The following manual runs were inspected read-only for the multi-distribution
+packaging continuation. They were executed against published revisions, not
+against the local uncommitted packaging changes, and none validates the
+current tree:
+
+| Run | Workflow / job family | Observed outcome |
+|---|---|---|
+| `51415543404` | Packaging metadata validation and update | Success for the metadata check; evidence is limited to that run's revision and does not establish package builds or the new Arch/Artix recipes. |
+| `51415543679` | Homebrew formula validation | Failed style checks with seven formula offenses; the formula was corrected statically and awaits a fresh manual Linux x86_64/arm64 run. |
+| `51415543068` | Fedora RPM and Atomic validation | Failed builds/lanes: missing RPM `pkgconfig(systemd)` build dependency, SELinux policy `portcon` module compile error, and Fedora VM/bootc validation requiring `/dev/kvm` that the hosted runner did not provide. Static corrections are pending fresh CI. |
+| `51415564251` | Packaging/service static lane and Agent Skills inventory | Service-contracts SELinux checker hit a CMake regex error and the Agent Skills Perl::Critic inventory failed; checker/inventory corrections were prepared statically and await fresh manual runs. |
+
+Other dispatched runs that were still in progress, cancelled or unavailable at
+the time of this note have no inferred outcome; do not treat missing results
+as success. No local compile, package build, service start, VM run,
+AppArmor/SELinux enforcing test, lintian/autopkgtest or workflow dispatch was
+performed for this documentation continuation. All packaging items remain
+**Implemented / static**, **Pending CI compilation** and **Pending CI tests**
+until a fresh run on the exact published revision passes.
 
 ## Pending
 

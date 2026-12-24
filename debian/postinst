@@ -6,7 +6,8 @@
 #
 # Idempotently create the i2pd system user/group and the persistent state,
 # log and runtime directories. Service start/stop is left to the debhelper
-# systemd and SysV snippets.
+# systemd and SysV snippets, so the script does not require systemd or any
+# init-system helper of its own.
 #
 # Maintainer phases: configure/reconfigure run after unpack or reconfigure and
 # do the work below; abort-upgrade, abort-remove, abort-deconfigure and
@@ -20,8 +21,10 @@
 # exist before debhelper starts the service, because the daemon creates its
 # pidfile, netDb and TUI socket there on first start. Nothing here removes
 # state; debian/postrm owns purge. /var/lib/i2pd is also the state directory the
-# sysusers home field records, and the tmpfiles policy also creates the
-# paths on a systemd host after the package is configured.
+# sysusers home field records, and the static tmpfiles policy also creates the
+# paths on a systemd host. On Devuan and other non-systemd hosts the SysV
+# init script recreates /run/i2pd on every start because /run is volatile;
+# this script creates it on package configure and upgrade as well.
 #
 
 set -e

@@ -1,0 +1,290 @@
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: Debian, Devuan and Ubuntu packaging validation.
+#
+# Manual evidence workflow for the common Debian source package on official
+# Debian stable/testing/unstable, Devuan stable/testing/unstable and Ubuntu
+# LTS/current container images. Each job builds the source and binary
+# packages from a deterministic archive of the checked-out commit, inspects
+# metadata, runs lintian, installs/reinstalls/removes/purges in the disposable
+# container and parses AppArmor profiles without loading them. The opt-in
+# upgrade job builds a bumped Debian revision; the opt-in piuparts job runs
+# on the host with a clean chroot. No repository, PPA or package is published.
+
+---
+name: Debian derivatives packaging validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      pinned_images:
+        description: Use reviewed container image digests instead of mutable tags
+        type: boolean
+        default: false
+      run_upgrade_lifecycle:
+        description: Build and validate a bumped Debian revision upgrade lifecycle
+        type: boolean
+        default: true
+      run_piuparts:
+        description: Run host piuparts install/remove/purge against the Debian stable packages
+        type: boolean
+        default: false
+      piuparts_distribution:
+        description: Debian codename matching the debian-stable container image
+        type: string
+        default: trixie
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  debian-derivatives:
+    name: Debian derivative (${{ matrix.id }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: debian-stable
+            image: debian:stable
+            pinned: debian:stable@sha256:ff3b1776d1a6a29b419a61ce259cbdfbaf39bf72f4341127efe214cf96d16dbf
+            autopkgtest: "1"
+          - id: debian-testing
+            image: debian:testing
+            pinned: debian:testing@sha256:c1ebfea5b7ecaedc38644a60fbd64dea967dd829933a869ca200d1368c81fa74
+            autopkgtest: "1"
+          - id: debian-unstable
+            image: debian:unstable
+            pinned: debian:unstable@sha256:b6b3b9515e9797b85ec02b3025ff043caeabc2480a985e6817687decc51ab76d
+            autopkgtest: "1"
+          - id: devuan-stable
+            image: devuan/devuan:stable
+            pinned: devuan/devuan:stable@sha256:e128d5b09b4b06f10d55c6a9301342b21e75b226617ce25da29b6c02aa6c9fa1
+            autopkgtest: "0"
+          - id: devuan-testing
+            image: devuan/devuan:testing
+            pinned: devuan/devuan:testing@sha256:134c8b993b073c2433ec970d40dde4c46f7def6fbb95674fc0fb9aceb772dc23
+            autopkgtest: "0"
+          - id: devuan-unstable
+            image: devuan/devuan:unstable
+            pinned: devuan/devuan:unstable@sha256:513739739702f657e6c7540a7861386d06849041c3b411dff88d1b88f952ef2a
+            autopkgtest: "0"
+          - id: ubuntu-24.04
+            image: ubuntu:24.04
+            pinned: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+            autopkgtest: "1"
+          - id: ubuntu-26.10
+            image: ubuntu:26.10
+            pinned: ubuntu:26.10@sha256:29ac5e68db830ab61b7d77c1ffdb78c73f0631de88a5d77bf4399868f64f38dd
+            autopkgtest: "1"
+    env:
+      DISTRO_ID: ${{ matrix.id }}
+      DEBIAN_IMAGE: ${{ inputs.pinned_images && matrix.pinned || matrix.image }}
+      RUN_AUTOPKGTEST: ${{ matrix.autopkgtest }}
+      MODE: full
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: bash contrib/ci/prepare-source-archive.sh dist
+      - name: Validate package inside Debian derivative container
+        id: container
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "deb-out/${DISTRO_ID}" evidence
+          timeout --kill-after=30s 600s docker pull "$DEBIAN_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$DEBIAN_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
+          timeout --kill-after=30s 7200s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e DISTRO_ID \
+            -e DEBIAN_IMAGE="$DEBIAN_IMAGE" \
+            -e SOURCE_ARCHIVE -e SOURCE_SHA256_FILE \
+            -e SOURCE_REVISION -e SOURCE_DATE_EPOCH -e I2PD_VERSION \
+            -e RUN_AUTOPKGTEST -e MODE \
+            -e OUTPUT_DIR="deb-out/${DISTRO_ID}" \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            "$DEBIAN_IMAGE" bash contrib/ci/debian-derivative-test.sh \
+            2>&1 | tee "evidence/${DISTRO_ID}.log"
+      - name: Finalize Debian derivative evidence
+        if: always()
+        shell: bash
+        env:
+          CONTAINER_OUTCOME: ${{ steps.container.outcome }}
+        run: |
+          set -euo pipefail
+          out="deb-out/${DISTRO_ID}"
+          mkdir -p "$out"
+          if [ -f "evidence/${DISTRO_ID}.log" ]; then
+            cp -- "evidence/${DISTRO_ID}.log" "$out/container.log"
+          fi
+          if [ -f "evidence/${DISTRO_ID}-image.txt" ]; then
+            cp -- "evidence/${DISTRO_ID}-image.txt" "$out/container-image.txt"
+          fi
+          if [ ! -n "$(find "$out" -type f -print -quit)" ]; then
+            printf 'container_outcome=%s\n' "$CONTAINER_OUTCOME" \
+              > "$out/container-status.txt"
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            "$out" "debian-$DISTRO_ID" "$DISTRO_ID" "$DEBIAN_IMAGE"
+      - name: Upload Debian derivative evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: deb-${{ matrix.id }}
+          path: |
+            deb-out/${{ matrix.id }}
+            evidence/${{ matrix.id }}.log
+            evidence/${{ matrix.id }}-image.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  debian-upgrade-lifecycle:
+    name: Debian upgrade lifecycle (Debian stable)
+    if: ${{ inputs.run_upgrade_lifecycle }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DISTRO_ID: debian-upgrade-lifecycle
+      DEBIAN_IMAGE: ${{ inputs.pinned_images && 'debian:stable@sha256:ff3b1776d1a6a29b419a61ce259cbdfbaf39bf72f4341127efe214cf96d16dbf' || 'debian:stable' }}
+      RUN_AUTOPKGTEST: "0"
+      MODE: upgrade-lifecycle
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: bash contrib/ci/prepare-source-archive.sh dist
+      - name: Validate package upgrade lifecycle in Debian stable
+        id: container
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "deb-out/${DISTRO_ID}" evidence
+          timeout --kill-after=30s 600s docker pull "$DEBIAN_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$DEBIAN_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
+          timeout --kill-after=30s 9000s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e DISTRO_ID \
+            -e DEBIAN_IMAGE="$DEBIAN_IMAGE" \
+            -e SOURCE_ARCHIVE -e SOURCE_SHA256_FILE \
+            -e SOURCE_REVISION -e SOURCE_DATE_EPOCH -e I2PD_VERSION \
+            -e RUN_AUTOPKGTEST -e MODE \
+            -e OUTPUT_DIR="deb-out/${DISTRO_ID}" \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            "$DEBIAN_IMAGE" bash contrib/ci/debian-derivative-test.sh \
+            2>&1 | tee "evidence/${DISTRO_ID}.log"
+      - name: Finalize Debian upgrade lifecycle evidence
+        if: always()
+        shell: bash
+        env:
+          CONTAINER_OUTCOME: ${{ steps.container.outcome }}
+        run: |
+          set -euo pipefail
+          out="deb-out/${DISTRO_ID}"
+          mkdir -p "$out"
+          if [ -f "evidence/${DISTRO_ID}.log" ]; then
+            cp -- "evidence/${DISTRO_ID}.log" "$out/container.log"
+          fi
+          if [ -f "evidence/${DISTRO_ID}-image.txt" ]; then
+            cp -- "evidence/${DISTRO_ID}-image.txt" "$out/container-image.txt"
+          fi
+          if [ ! -n "$(find "$out" -type f -print -quit)" ]; then
+            printf 'container_outcome=%s\n' "$CONTAINER_OUTCOME" \
+              > "$out/container-status.txt"
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            "$out" "debian-upgrade" "$DISTRO_ID" "$DEBIAN_IMAGE"
+      - name: Upload Debian upgrade lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: deb-debian-upgrade-lifecycle
+          path: |
+            deb-out/debian-upgrade-lifecycle
+            evidence/debian-upgrade-lifecycle.log
+            evidence/debian-upgrade-lifecycle-image.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  piuparts:
+    name: Debian piuparts install/remove/purge
+    if: ${{ inputs.run_piuparts }}
+    needs: debian-derivatives
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      PIUPARTS_DISTRIBUTION: ${{ inputs.piuparts_distribution }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download Debian stable package evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: deb-debian-stable
+          path: piuparts-input
+      - name: Install official piuparts and debootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            --no-install-recommends piuparts debootstrap
+      - name: Run piuparts install, remove and purge checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p piuparts-out
+          mapfile -d '' -t debs < <(
+            find piuparts-input -type f -name '*.deb' \
+              ! -name '*dbgsym*' -print0 | LC_ALL=C sort -z
+          )
+          ((${#debs[@]} > 0)) || {
+            echo 'No Debian package files found in downloaded evidence' >&2
+            exit 1
+          }
+          timeout --kill-after=30s 3600s sudo env \
+            DEBIAN_FRONTEND=noninteractive piuparts \
+            --distribution "$PIUPARTS_DISTRIBUTION" \
+            --no-upgrade-test \
+            --log-file "$PWD/piuparts-out/piuparts.log" \
+            "${debs[@]}" 2>&1 | tee piuparts-out/piuparts-console.log
+      - name: Finalize piuparts evidence
+        if: always()
+        shell: bash
+        env:
+          PIUPARTS_DISTRIBUTION: ${{ inputs.piuparts_distribution }}
+        run: |
+          set -euo pipefail
+          mkdir -p piuparts-out
+          if [ ! -n "$(find piuparts-out -type f -print -quit)" ]; then
+            printf 'piuparts_status=no-artifacts-collected\n' \
+              > piuparts-out/piuparts-status.txt
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            piuparts-out debian "piuparts-$PIUPARTS_DISTRIBUTION" \
+            "host ubuntu-latest piuparts"
+      - name: Upload piuparts evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: deb-piuparts-${{ inputs.piuparts_distribution }}
+          path: piuparts-out
+          if-no-files-found: warn
+          retention-days: 7

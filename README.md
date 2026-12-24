@@ -31,11 +31,16 @@ canonical palette in [assets/branding/colors.md](assets/branding/colors.md).
 
 The supported platforms are **Windows, Linux, OpenBSD and Android**. macOS,
 FreeBSD and Solaris are outside the CMake support matrix; use upstream i2pd
-there. Linux packaging documentation covers Debian/Ubuntu, the Fedora
-44/45/Rawhide RPM set, Fedora Atomic/bootc deployments, the SELinux policy
-and the Linux-only Homebrew/Linuxbrew tap; those additions are
-Implemented / static and await manual CI validation, with no Fedora package
-repository or Homebrew bottles published yet. The Android UI ships complete
+there. Linux packaging documentation covers Debian/Devuan/Ubuntu, AppArmor
+profiles, Arch/Artix (OpenRC/runit/s6/dinit), Fedora 44/45/Rawhide RPMs,
+Fedora Atomic/bootc, the SELinux policy, the Linux-only Homebrew/Linuxbrew
+tap, reproducibility and a compatibility matrix in
+[docs/packaging](docs/packaging/README.md). These additions are **Implemented
+/ static**, **Pending CI compilation** and **Pending CI tests**, with no
+Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR repository, PPA, AUR package,
+published RPM/DEB/Pacman assets or Homebrew bottles available yet. The
+product version remains 4.1.0, and the published 4.1.0 artifacts remain the
+historical validated release set. The Android UI ships complete
 English, Spanish, Russian and Simplified Chinese (`zh-CN`) catalogs; the
 native TUI, proxy messages and daemon UI use `en`/`es`/`ru`/`zh-Hans` catalogs
 with English fallback, and `zh-TW`/`zh-Hant` fall back to English. See the
@@ -86,26 +91,45 @@ and [docs/android-java25.md](docs/android-java25.md).
 
 ## Packaging
 
-Linux packaging guides live under [docs/packaging](docs/packaging/FEDORA.md);
-Fedora specs are under `contrib/rpm` and the SELinux policy is under
-`contrib/selinux`:
+Linux packaging guides live under
+[docs/packaging](docs/packaging/README.md), indexed by the
+[packaging overview](docs/packaging/README.md), with preserved technical
+identifiers `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd.service`, `/etc/i2pd`,
+`/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and `/usr/share/i2pd` (the
+alternative `/etc/openi2pd` path is not introduced). The recipes are
+Implemented / static and await manual CI compilation and tests:
 
-- [Fedora RPM packages](docs/packaging/FEDORA.md) for Fedora 44, Fedora 45
-  and Rawhide, including the split `i2pd`, `i2pd-tui`, `i2pd-tools`,
-  `i2pd-selinux` and `i2pd-doc` subpackages.
-- [Fedora Atomic and bootc](docs/packaging/FEDORA-ATOMIC.md) for Silverblue,
-  Kinoite, Sway/Budgie Atomic, CoreOS, Universal Blue, Secureblue, `rpm-ostree`
-  and `bootc` deployments.
+- [Debian packages](docs/packaging/DEBIAN.md),
+  [Devuan packages](docs/packaging/DEVUAN.md) and
+  [Ubuntu packages](docs/packaging/UBUNTU.md) share `debian/`
+  (`i2pd` plus separate `i2pd-tui`; no hosted repository or PPA).
+- [AppArmor profiles](docs/packaging/APPARMOR.md) for the router, TUI and
+  container sample.
+- [Arch Linux packages](docs/packaging/ARCH.md),
+  [Artix Linux packages](docs/packaging/ARTIX.md) and the
+  [Pacman package contract](docs/packaging/PACMAN.md) for OpenRC/runit/s6/
+  dinit; no AUR or official repository publication.
+- [Fedora RPM packages](docs/packaging/FEDORA.md) for Fedora 44/45/Rawhide,
+  including the split `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and
+  `i2pd-doc` subpackages, and
+  [Fedora Atomic and bootc](docs/packaging/FEDORA-ATOMIC.md) for
+  Silverblue/Kinoite/Sway/Budgie Atomic/CoreOS/Universal Blue/Secureblue
+  deployments.
 - [SELinux policy](docs/packaging/SELINUX.md) for the `openi2pd` policy
   domains, paths, ports and booleans.
 - [Homebrew on Linux](docs/packaging/HOMEBREW.md) for the Linux-only
-  `daviduhden/homebrew-openi2pd` tap and `brew services` usage on Linuxbrew;
-  macOS Apple Silicon/Intel remains unsupported by openi2pd.
+  `daviduhden/homebrew-openi2pd` tap and `brew services` usage; macOS Apple
+  Silicon/Intel remains unsupported by openi2pd.
+- [Reproducibility notes](docs/packaging/REPRODUCIBILITY.md),
+  [compatibility matrix](docs/packaging/COMPATIBILITY.md) and
+  [init systems](docs/packaging/INIT-SYSTEMS.md).
 
-These packaging, SELinux and Homebrew additions are implemented statically
-and await manual CI validation. No Fedora package repository, published RPM
-assets or Homebrew bottles exist yet. The existing version remains 4.1.0;
-see the [4.1.0 readiness register](docs/release/4.1.0-readiness.md) for the
+These packaging additions are implemented statically and await manual CI
+validation. Historical manual runs exposed Fedora/SELinux, Homebrew style and
+service-contract failures whose corrections await fresh CI. No distribution
+repository, PPA, AUR package, published RPM/DEB/Pacman asset or Homebrew
+bottle exists yet. The existing version remains 4.1.0; see the
+[4.1.0 readiness register](docs/release/4.1.0-readiness.md) for the
 validated release evidence.
 
 ## Run

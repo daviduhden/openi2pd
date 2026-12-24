@@ -120,6 +120,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-shell-policy.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/provision-client-auth.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update-packaging-metadata.pl"
+      "${PROJECT_ROOT}/scripts/packaging/check-packaging-inventory.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/client-auth.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp-comment-integrity.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/i2pdctl.t"
@@ -130,6 +131,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-drivers.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop-helpers.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/update-packaging-metadata.t"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/packaging-inventory.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/record-build-command.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/vector-status-stub.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/signal-child.pl"
@@ -257,6 +259,12 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       WORKING_DIRECTORY "${PROJECT_ROOT}"
       LABELS "perl;packaging;static"
       TIMEOUT 120)
+    add_test(NAME perl-packaging-inventory
+      COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/packaging-inventory.t")
+    set_tests_properties(perl-packaging-inventory PROPERTIES
+      WORKING_DIRECTORY "${PROJECT_ROOT}"
+      LABELS "perl;packaging;static"
+      TIMEOUT 120)
   endif()
 
   # Perl::Critic is deliberately opt-in: it is not part of the OpenBSD base
@@ -287,6 +295,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-workflows.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-shell-policy.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/provision-client-auth.pl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/update-packaging-metadata.pl"
+        "${PROJECT_ROOT}/scripts/packaging/check-packaging-inventory.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/client-auth.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp-comment-integrity.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/i2pdctl.t"
@@ -296,6 +306,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${PROJECT_ROOT}/tests/i18n-catalog-fixtures.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-drivers.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop-helpers.t"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/update-packaging-metadata.t"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/packaging-inventory.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/record-build-command.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/vector-status-stub.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/signal-child.pl"

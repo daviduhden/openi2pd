@@ -1,0 +1,184 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: packaging/ARTIX.
+
+Documents Artix Linux packaging and init-specific OpenRC, runit, s6
+and dinit variants without a mandatory systemd dependency.
+-->
+
+# Artix Linux packages
+
+Artix Linux recipes live under [`contrib/artix/`](../../contrib/artix).
+The maintained set provides the base package under
+[`contrib/artix/openi2pd/`](../../contrib/artix/openi2pd) (with a rolling
+[`contrib/artix/openi2pd-git/`](../../contrib/artix/openi2pd-git) variant)
+and separate init-variant packages under `contrib/artix/openi2pd-openrc/`,
+`contrib/artix/openi2pd-runit/`, `contrib/artix/openi2pd-s6/` and
+`contrib/artix/openi2pd-dinit/`, each with `PKGBUILD`, `.SRCINFO` and
+README. Artix does not require systemd or `libsystemd` as PID 1; each base
+package builds with `I2PD_SERVICE_MANAGER=none` and installs no service,
+and the selected init package installs only its own init files from the
+same release archive. The base package ships
+`/usr/lib/sysusers.d/openi2pd.conf` and
+`/usr/lib/tmpfiles.d/openi2pd.conf` and depends on Artix `esysusers` and
+`etmpfiles`; their pacman hooks create the `i2pd` account and private
+directories without systemd.
+
+The recipes are **Implemented / static** and await `makepkg`/namcap,
+clean-chroot or Artix VM package build, pacman install/upgrade/removal,
+init-service start/stop and account/directory validation. No Artix
+repository, AUR package or binary archive is published by this
+repository. The product version remains 4.1.0; published 4.1.0 artifacts
+remain historical release evidence.
+
+## Names, conflicts and Artix conventions
+
+The openi2pd packaging uses `openi2pd` package names with `provides` and
+`conflicts` fields against the upstream naming. The current Artix archive
+convention uses a base package named `i2pd` with init packages
+`i2pd-{openrc,runit,s6,dinit}` and `init-i2pd` provide/conflict markers.
+The openi2pd recipes keep the `openi2pd` names and declare conflicts and
+provides so pacman cannot install openi2pd and upstream `i2pd` (or two init
+variants) over the same `/usr/bin/i2pd`, `/etc/i2pd` and service paths.
+The exact `provides=()`/`conflicts=()` values, including any
+`init-i2pd` compatibility marker, are defined in each checked-in
+`PKGBUILD`; do not assume a package is interchangeable with the upstream
+Artix package beyond those declared fields.
+
+Preserved installed identifiers remain:
+
+- binaries `i2pd`, `i2pd-tui`, native tools and `i2pdctl`;
+- configuration `/etc/i2pd`, state `/var/lib/i2pd`, runtime `/run/i2pd`,
+  logs `/var/log/i2pd`, certificates/shared data `/usr/share/i2pd`;
+- account/group `i2pd` and service name `i2pd`;
+- the `/etc/openi2pd` alternative is not introduced.
+
+The package set follows the shared payload split: daemon/configuration/
+certificates/man page/licenses, `i2pd-tui` client/desktop assets with no
+service, auxiliary tools/`i2pdctl` with man pages, filtered documentation/
+branding, plus one init-variant package. The TUI is never a service. The
+base package must not install or enable a service itself; the selected
+init variant owns the service definition for its init system.
+
+## Init-specific integration
+
+Artix uses a different service layout for each init system. The variant
+packages must install the correct files and must not depend on systemd or
+`libsystemd` unless the selected init's own packages require compatible
+libraries.
+
+| Init | Files and commands | Enable/start/stop |
+|---|---|---|
+| OpenRC | `/etc/init.d/i2pd` and `/etc/conf.d/i2pd` (from `contrib/openrc/` conventions) | `rc-update add i2pd default`; `rc-service i2pd start`, `status`, `restart`, `stop` |
+| runit | `/etc/runit/sv/i2pd/` service directory with `run`, `finish`, `log/` | Link into the active `runsvdir` service directory (commonly `/run/runit/service` or `/etc/runit/runsvdir/default`); `sv start i2pd`, `sv status i2pd`, `sv stop i2pd` |
+| s6 | `/etc/s6/sv/i2pd/` s6-rc source definition from `contrib/s6-rc/source/i2pd` (not a live supervision directory) | Build/install the s6-rc database with Artix `s6-base` tooling; `s6-svc`/`s6-svstat` or `s6-rc` service actions |
+| dinit | `/etc/dinit.d/i2pd` service description based on `contrib/dinit/i2pd` (dinit 0.19+ for `restart = on-failure`) | `dinitctl enable i2pd`; `dinitctl start i2pd`, `dinitctl status i2pd`, `dinitctl stop i2pd` |
+
+The exact Artix paths, service enable commands and package file ownership
+must be verified against the installed packages in a clean Artix VM; they
+are documented here from the maintained `contrib/` definitions and
+distribution conventions, not from a successful run. The OpenRC package
+uses `/usr/bin/openrc-run` as its interpreter and installs
+`/etc/conf.d/i2pd` as a backup file. The runit package installs
+`/etc/runit/sv/i2pd/` without creating an active service link. Every init
+variant preserves the foreground-mode contract (`daemon` disabled,
+`--foreground`/`--service`), the `i2pd` account, the stop signals and the
+600-second transit drain plus 60-second shutdown margin documented in
+[Init systems](INIT-SYSTEMS.md) and
+[Service management](../service-management.md). OpenRC defaults to a
+prompt `SIGTERM` stop and can opt into `SIGINT` with `retry=SIGINT/660`;
+runit has no `down-signal`/timeout file and uses `SIGTERM` (send `SIGINT`
+manually for the drain); s6/s6-rc use `down-signal` `INT` and
+`timeout-kill` `660000`; dinit uses `term-signal = INT` and
+`stop-timeout = 660`.
+
+**Static metadata discrepancy to reconcile:** `contrib/dinit/i2pd` and its
+README require dinit 0.19 because `restart = on-failure` was added there,
+while `contrib/artix/openi2pd-dinit/PKGBUILD` currently declares
+`dinit>=0.17` (and its README repeats that floor). The package dependency
+must be aligned to the descriptor's minimum before validation/publication.
+The `openi2pd-s6` package installs the s6-rc source definition under
+`/etc/s6/sv/i2pd`; no live supervision directory is created and no service
+starts automatically.
+
+## Accounts, directories and configuration
+
+On Artix without systemd, the base package declares `/usr/lib/sysusers.d/openi2pd.conf`
+and `/usr/lib/tmpfiles.d/openi2pd.conf` and depends on Artix `esysusers`
+and `etmpfiles`; those hooks create the `i2pd` account and the private
+`/var/lib/i2pd`, `/run/i2pd` and `/var/log/i2pd` directories (`0700`,
+`i2pd:i2pd`) without systemd. The init runscripts also create the paths
+they own as documented in the contrib definitions. Verify the account,
+group and directory ownership/modes in the target VM before starting the
+service; do not assume systemd `StateDirectory`/`sysusers`/`tmpfiles`.
+State and logs remain outside package ownership; running `pacman -R` must
+not delete router keys or state. `/var/lib/i2pd` and `/run/i2pd` are not
+package payload in the base split.
+
+Configuration is installed under `/etc/i2pd` with `backup=()` entries so
+pacman handles `.pacnew`/`.pacsave` as described in
+[Pacman package contract](PACMAN.md). `/etc/i2pd/subscriptions.txt` is a
+packaged sample; the daemon's live subscription path comes from the data
+directory configuration (`addressbook.subscriptions`). The package does
+not enable or start the router automatically; the operator enables the
+chosen init explicitly after reviewing configuration and account
+ownership. Do not install two init variants at once; declare conflicts
+between them and remove the old variant before switching init systems.
+
+## Build and local validation commands
+
+Build and check packages only in a disposable Artix environment during
+authorized manual CI, never in an implementation workspace:
+
+```sh
+sudo pacman -S --needed base-devel namcap devtools
+cd contrib/artix/openi2pd
+makepkg --syncdeps --cleanbuild
+makepkg --printsrcinfo > .SRCINFO
+namcap PKGBUILD
+namcap ./*.pkg.tar.zst
+```
+
+Build each init variant with its own `PKGBUILD`/`.SRCINFO` and validate in
+a clean Artix chroot/VM for the matching init (`artix-chroot` or the
+`devtools`/`makechrootpkg` workflow configured for the Artix repository).
+Install local archives with `sudo pacman -U`, inspect with `pacman -Ql`/
+`pacman -Qkk`, then start the service through the selected init only. Do
+not enable or start a different init's service. A representative validation
+sequence for each init is:
+
+```sh
+sudo pacman -U ./openi2pd-4.1.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-openrc-4.1.0-1-any.pkg.tar.zst
+sudo rc-update add i2pd default
+sudo rc-service i2pd start
+sudo rc-service i2pd status
+sudo rc-service i2pd stop
+```
+
+Replace `openi2pd-openrc` and the commands with the runit, s6 or dinit
+variant for that test. Exact package filenames come from
+`makepkg --packagelist`.
+
+## Validation status and limits
+
+The manual `arch-artix.yml` workflow is prepared with Artix
+OpenRC/runit/s6/dinit container jobs: it renders the checked-in `PKGBUILD`
+sets against a deterministic source archive, builds them with `makepkg`,
+runs namcap, inspects metadata, exercises pacman install/reinstall/upgrade/
+remove and checks init-service files statically for each init. It never
+starts an init system or service and never publishes packages; no result
+exists for this revision. The `perl-packaging-inventory` contract also
+validates the Artix metadata and `.SRCINFO` pairing, and the packaging
+service-contract job shell-checks every `PKGBUILD`.
+
+No Artix package build, clean-chroot test, pacman lifecycle test,
+OpenRC/runit/s6/dinit service start, account/directory test or package
+update test has passed for this revision. The dinit dependency
+discrepancy noted above remains open. No Artix repository or AUR
+submission exists. Rollback/update behavior across init packages and the
+`openi2pd` versus `i2pd` package-name conflicts remain **Pending CI** in
+the [compatibility matrix](COMPATIBILITY.md). The static recipes are not
+evidence of Artix support.

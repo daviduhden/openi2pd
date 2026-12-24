@@ -9,6 +9,58 @@ openi2pd: Changelog.
 
 ## Unreleased
 
+### Multi-distribution packaging, AppArmor, reproducibility and compatibility (Implemented / static; Pending CI compilation; Pending CI tests)
+
+- Added the packaging documentation index (`docs/packaging/README.md`),
+  Debian/Devuan/Ubuntu pages for the common `debian/` source package,
+  AppArmor router/TUI/container profile documentation, Arch/Artix
+  packaging and the Pacman `PKGBUILD`/`.SRCINFO` contract, reproducibility
+  limits and the per-distribution compatibility matrix. The packaging
+  navigation and install guides now cover the full matrix with explicit
+  status vocabulary; no new router release was created and the product
+  version remains 4.1.0.
+- Documented the preserved technical identifiers and paths (`i2pd`,
+  `i2pd-tui`, `i2pd-tools`, `i2pd.service`, `/etc/i2pd`, `/var/lib/i2pd`,
+  `/run/i2pd`, `/var/log/i2pd`, `/usr/share/i2pd`) and confirmed that no
+  `/etc/openi2pd` migration is introduced. `/etc/i2pd/subscriptions.txt`
+  is documented as a packaged sample, not the live daemon subscription
+  path.
+- Added Arch Linux recipes under `contrib/arch/` (stable `openi2pd` and
+  rolling `openi2pd-git`) and Artix recipes under `contrib/artix/` for
+  OpenRC, runit, s6 and dinit without requiring systemd/libsystemd; the
+  packages use `openi2pd` names with conflicts/provides for upstream
+  `i2pd`. No AUR, official Arch repository, Artix repository or package
+  publication exists.
+- Updated `tools/scripts/update-packaging-metadata.pl` to validate and
+  synchronize Arch/Artix `PKGBUILD`/`.SRCINFO` metadata alongside RPM,
+  Homebrew, OpenBSD, man pages and `i2pdctl`, including
+  `SOURCE_DATE_EPOCH`/Debian changelog date handling. PKGBUILD/pkgrel
+  rules, `.pacnew`/`.pacsave` behavior and package-split expectations are
+  documented in `docs/packaging/PACMAN.md`.
+- Updated Fedora, Fedora Atomic, SELinux and Homebrew guidance for the
+  historical manual run findings (`51415543068` Fedora `pkgconfig(systemd)`,
+  SELinux `portcon` compile and missing KVM; `51415543679` seven Homebrew
+  style offenses; `51415564251` service-contract SELinux checker CMake
+  regex and Agent Skills perl-portcritic inventory). Static corrections
+  await fresh manual CI. Fedora Atomic guidance now forbids `/usr/etc`
+  authoring, explains `/etc` three-way merge and `etc.transient`, cleans
+  bootc build residue before `bootc container lint --fatal-warnings`, and
+  qualifies rollback as unvalidated by the single-boot helper. SELinux
+  `openi2pd_core_state_writes=false` lock/TUI-socket write contradiction is
+  documented as pending correction/validation.
+- Documented the Docker runtime's dedicated `i2pd` group/account, private
+  `0700` data volume, root-owned read-only image configuration and
+  `umask 077` entrypoint; OpenBSD's root-owned read-only
+  `subscriptions.txt` sample and `_i2pd` `0700` state directory; and that
+  static packages may omit AppArmor/SELinux policy as a pending decision.
+- Expanded AGENTS packaging policy, the packaging/release/tooling/CI skills
+  and references, TODO/ROADMAP/PROGRESS rows and the CI/regression
+  inventories for the multi-distribution continuation. All changes are
+  implemented by static analysis only; no local compile, package build,
+  service start, VM, AppArmor/SELinux enforcing, lintian/autopkgtest,
+  makepkg/pacman or workflow dispatch validation was performed. The
+  historical 4.1.0 release and its validated artifacts remain unchanged.
+
 ### Packaging, SELinux and Homebrew (Implemented / static; pending manual CI)
 
 - Added Fedora 44/45/Rawhide RPM packaging guidance and updated the `contrib/rpm`

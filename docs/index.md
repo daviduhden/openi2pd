@@ -50,21 +50,33 @@ Platforms
 Linux, OpenBSD, Windows and Android are supported. macOS, FreeBSD and Solaris
 are outside the CMake support matrix; use upstream i2pd there. The router
 binary is still named `i2pd` for compatibility. Linux packaging documentation
-also covers the Fedora 44/45/Rawhide RPM set, Fedora Atomic/bootc
-installations, the SELinux policy and the Linux-only Homebrew/Linuxbrew tap;
-these packaging additions are implemented statically and await manual CI
-validation, and no Fedora package repository, published RPM assets or
-Homebrew bottles exist yet.
+covers the common Debian package for Debian/Devuan/Ubuntu, AppArmor profiles,
+Arch Linux and Artix Linux (OpenRC/runit/s6/dinit), Fedora 44/45/Rawhide RPMs,
+Fedora Atomic/bootc, the SELinux policy, the Linux-only Homebrew/Linuxbrew
+tap, reproducibility and a per-distribution compatibility matrix. These
+packaging additions are **Implemented / static**, **Pending CI compilation**
+and **Pending CI tests**; no Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR
+repository, published RPM/DEB/Pacman assets or Homebrew bottles exist yet.
+The product version remains 4.1.0, and the published 4.1.0 artifacts are the
+historical validated release set.
 
 Fork guides
 -----------
 
 * [Install openi2pd](user-guide/install.md) and [run it](user-guide/run.md)
-* Packaging: [Fedora RPM](packaging/FEDORA.md),
+* Packaging: [overview](packaging/README.md),
+  [Debian](packaging/DEBIAN.md), [Devuan](packaging/DEVUAN.md),
+  [Ubuntu](packaging/UBUNTU.md), [AppArmor](packaging/APPARMOR.md),
+  [Arch Linux](packaging/ARCH.md), [Artix Linux](packaging/ARTIX.md),
+  [Pacman contract](packaging/PACMAN.md),
+  [Fedora RPM](packaging/FEDORA.md),
   [Fedora Atomic and bootc](packaging/FEDORA-ATOMIC.md),
-  [SELinux policy](packaging/SELINUX.md) and
-  [Homebrew on Linux](packaging/HOMEBREW.md) (Implemented / static; pending
-  manual CI)
+  [SELinux policy](packaging/SELINUX.md),
+  [Homebrew on Linux](packaging/HOMEBREW.md),
+  [reproducibility](packaging/REPRODUCIBILITY.md),
+  [compatibility matrix](packaging/COMPATIBILITY.md) and
+  [init systems](packaging/INIT-SYSTEMS.md) (Implemented / static; pending
+  manual CI; published 4.1.0 artifacts remain historical evidence)
 * [Release notes](../RELEASE.md), [changelog](../CHANGELOG.md),
   [4.1.0 readiness](release/4.1.0-readiness.md) and
   [4.0.0 readiness](release/4.0.0-readiness.md)

@@ -62,8 +62,10 @@ native
 that the router has built tunnels or completed reseeding; there is no readiness
 notification.
 
-`rc-update` enablement is enough for normal operation. The runscript also adds
-two OpenRC commands:
+`rc-update` enablement is enough for normal operation. The runscript also
+adds two OpenRC commands. `supervise-daemon` receives the service name before
+the `--signal` option (`supervise-daemon "${RC_SVCNAME}" --signal HUP`) because
+the musl getopt build does not permute options after operands:
 
 ```sh
 rc-service i2pd reload        # SIGHUP: reload tunnel configuration
@@ -74,9 +76,21 @@ The default stop signal is `SIGTERM`, which performs the ordered shutdown
 without the ten-minute transit-tunnel grace period; OpenRC allows 30 seconds
 for the stop body before escalating. To make `rc-service i2pd stop` request the
 graceful `SIGINT` path instead, set `stopsig="SIGINT"` in
-`/etc/conf.d/i2pd`; the runscript derives `retry="SIGINT/660"` (the
-`supervise-daemon --retry` signal/timeout form) and the daemon then has up to
-ten minutes to drain before OpenRC escalates.
+`/etc/conf.d/i2pd`; the runscript converts it to `retry="SIGINT/660"` (the
+`supervise-daemon --retry` signal/timeout form) and unsets `stopsig` so OpenRC
+does not warn that both variables are set. The daemon then has up to ten
+minutes to drain before OpenRC escalates. A `retry` already set in
+`/etc/conf.d/i2pd` is used as-is.
+
+## Distribution layouts
+
+The runscript and defaults file use the standard `/etc/init.d/i2pd` and
+`/etc/conf.d/i2pd` paths, which match Artix OpenRC packages as well as
+generic OpenRC installations; CMake's `-DI2PD_SERVICE_MANAGER=openrc` installs
+both. On Devuan, OpenRC can run the LSB SysV script through its compatibility
+layer, but install and enable only one of the two definitions. Confirm the
+active paths and manager on the host before enabling the service; no OpenRC
+service is validated by the static contracts.
 
 The runscript defaults `rc_ulimit="-n 8192"`, applying the same descriptor
 budget as the other managers before the process starts; `/etc/conf.d/i2pd` may
@@ -123,10 +137,10 @@ If an external rotator moves the file instead of using `copytruncate`, run
 
 `/etc/conf.d/i2pd` is root-controlled; extra options are visible in the process
 list and must not contain secrets. The router process runs as `i2pd:i2pd` and
-the log, data and runtime directories are not shared with other accounts. Only
-the optional log worker is isolated by the project's privilege-separation
-support; no network or storage workers exist yet, so the service provides only
-that single-worker isolation.
+the log, data and runtime directories are not shared with other accounts. The
+optional log, storage, direct-network, signer and reseed-verifier roles are
+separate processes where implemented; core networking, crypto signing and most
+persistence remain in the core, so this service provides no full isolation.
 
 The TUI (`i2pd-tui`) is an on-demand client for the local read-only IPC socket.
 It is not a service and must not be added to a runlevel.

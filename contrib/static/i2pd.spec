@@ -16,13 +16,14 @@ Name:           i2pd
 Version:        %{ver}
 Release:        %{rel}
 Summary:        I2P router written in C++ (static build)
-License:        BSD-3-Clause
+License:        BSD-3-Clause AND Apache-2.0 AND BSL-1.0 AND Zlib AND MIT AND GPL-3.0-or-later WITH GCC-exception-3.1
 URL:            https://github.com/daviduhden/openi2pd
 Source0:        i2pd-%{_target_cpu}
 
 BuildRequires: systemd-rpm-macros
 
 Requires: systemd
+%{?systemd_requires}
 Requires: logrotate
 
 %description
@@ -49,9 +50,9 @@ install -D -m 0644 "$S/contrib/i2pd.logrotate" \
 install -D -m 0644 "$S/contrib/i2pd.service" \
   %{buildroot}%{_unitdir}/i2pd.service
 install -D -m 0644 "$S/contrib/sysusers.d/i2pd.conf" \
-  %{buildroot}%{_sysusersdir}/openi2pd.conf
+  %{buildroot}%{_sysusersdir}/i2pd.conf
 install -D -m 0644 "$S/contrib/tmpfiles.d/i2pd.conf" \
-  %{buildroot}%{_tmpfilesdir}/openi2pd.conf
+  %{buildroot}%{_tmpfilesdir}/i2pd.conf
 install -D -m 0644 "$S/man/i2pd.1" \
   %{buildroot}%{_mandir}/man1/i2pd.1
 install -D -m 0644 "$S/LICENSE" %{buildroot}%{_licensedir}/i2pd/LICENSE
@@ -65,7 +66,7 @@ cp -r "$S/contrib/certificates" \
 
 %post
 %systemd_post i2pd.service
-%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
+%tmpfiles_create i2pd.conf
 
 %preun
 %systemd_preun i2pd.service
@@ -77,7 +78,7 @@ cp -r "$S/contrib/certificates" \
 %dir %{_licensedir}/i2pd
 %license %{_licensedir}/i2pd/LICENSE
 %license %{_licensedir}/i2pd/NOTICE
-%license /usr/share/licenses/i2pd/BUNDLED-NOTICES
+%license %{_licensedir}/i2pd/BUNDLED-NOTICES
 %dir %{_docdir}/i2pd
 %{_docdir}/i2pd/ChangeLog
 %{_docdir}/i2pd/README.md
@@ -87,13 +88,18 @@ cp -r "$S/contrib/certificates" \
 %config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf
 %config(noreplace) %{_sysconfdir}/i2pd/subscriptions.txt
 %dir %{_sysconfdir}/i2pd/tunnels.conf.d
-%{_sysconfdir}/i2pd/tunnels.conf.d/README
+%config(noreplace) %{_sysconfdir}/i2pd/tunnels.conf.d/README
 %config(noreplace) %{_sysconfdir}/logrotate.d/i2pd
 %{_unitdir}/i2pd.service
-%{_sysusersdir}/openi2pd.conf
-%{_tmpfilesdir}/openi2pd.conf
+%{_sysusersdir}/i2pd.conf
+%{_tmpfilesdir}/i2pd.conf
 %{_mandir}/man1/i2pd.1*
 %dir %{_datadir}/i2pd
 %dir %{_datadir}/i2pd/certificates
 %{_datadir}/i2pd/certificates/family
 %{_datadir}/i2pd/certificates/reseed
+
+%changelog
+* Wed Dec 23 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - %{ver}-%{rel}
+- Maintain prebuilt static musl RPM packaging for local/distribution use;
+  it is not a source-build Fedora submission.

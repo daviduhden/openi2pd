@@ -16,19 +16,41 @@ configuration file and data paths retain the `i2pd` name for compatibility;
 distribution packages named `i2pd` may still point at the upstream PurpleI2P
 project and are not automatically an update path for this fork.
 
-Fedora RPM, Fedora Atomic/bootc, SELinux policy and Linux Homebrew packaging
-are documented in [Fedora RPM packages](../packaging/FEDORA.md),
-[Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md),
-[SELinux policy](../packaging/SELINUX.md) and
-[Homebrew on Linux](../packaging/HOMEBREW.md). Those packaging additions are
-implemented statically and await manual CI validation; no Fedora package
-repository, published RPM assets or Homebrew bottles exist yet. The validated
-4.1.0 release artifacts and evidence remain those in the
-[4.1.0 readiness register](../release/4.1.0-readiness.md). All packaging keeps
-the established `i2pd` binary, service, user/group and path identifiers
-(`/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd`,
-`/usr/share/i2pd`); alternative `/etc/openi2pd`-style paths are intentionally
-not introduced because persisted path renames require a separate migration.
+The maintained distribution packaging is indexed in the
+[packaging overview](../packaging/README.md) and tracked per environment in
+the [compatibility matrix](../packaging/COMPATIBILITY.md):
+
+- [Debian packages](../packaging/DEBIAN.md),
+  [Devuan packages](../packaging/DEVUAN.md) and
+  [Ubuntu packages](../packaging/UBUNTU.md) share the `debian/` source
+  package (`i2pd` and separate `i2pd-tui`);
+- [AppArmor profiles](../packaging/APPARMOR.md) for the router and TUI;
+- [Arch Linux packages](../packaging/ARCH.md),
+  [Artix Linux packages](../packaging/ARTIX.md) and the
+  [Pacman package contract](../packaging/PACMAN.md);
+- [Fedora RPM packages](../packaging/FEDORA.md),
+  [Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md) and the
+  [SELinux policy](../packaging/SELINUX.md);
+- [Homebrew on Linux](../packaging/HOMEBREW.md);
+- [Reproducibility and reproducible builds](../packaging/REPRODUCIBILITY.md)
+  and [init systems](../packaging/INIT-SYSTEMS.md).
+
+These packaging additions are **Implemented / static**, **Pending CI
+compilation** and **Pending CI tests**. Historical manual runs exposed
+failures in Fedora/SELinux, Homebrew style and service-contract checkers;
+corrections await fresh CI. No Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR
+package repository, PPA, AUR package, published RPM/DEB/Pacman assets or
+Homebrew bottles exist yet. The published 4.1.0 release artifacts and
+evidence remain those in the
+[4.1.0 readiness register](../release/4.1.0-readiness.md), and the product
+version remains 4.1.0; these packaging additions do not create a new release.
+All packaging keeps the established `i2pd` binary, service, user/group and
+path identifiers (`/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`,
+`/var/log/i2pd`, `/usr/share/i2pd`); alternative `/etc/openi2pd`-style paths
+are intentionally not introduced because persisted path renames require a
+separate migration. The `/etc/i2pd/subscriptions.txt` file is a packaged
+sample; the daemon's live subscription path comes from the data directory
+configuration (`addressbook.subscriptions`).
 
 ## Installing the stable release (4.1.0)
 
@@ -79,10 +101,12 @@ router identity. Verify provider support before upgrading.
    torrent metadata, settings, resume data and address book files.
    Record Android provider access separately. Copying a URI grants no access.
 3. Upgrade the matching daemon, libraries, tools and TUI together.
-   On Debian retain local conffiles and install the matching `i2pd-tui`
-   package. On Fedora preserve `%config(noreplace)` files under `/etc/i2pd`
-   and upgrade the matching `i2pd`, `i2pd-tui`, `i2pd-tools`,
-   `i2pd-selinux` and `i2pd-doc` subpackages together. On Windows check
+   On Debian/Devuan/Ubuntu retain local conffiles and install the matching
+   `i2pd-tui` package. On Arch/Artix use the matching `openi2pd` split
+   packages, merge `.pacnew` files and keep `.pacsave` backups. On Fedora
+   preserve `%config(noreplace)` files under `/etc/i2pd` and upgrade the
+   matching `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and
+   `i2pd-doc` subpackages together. On Windows check
    runtime DLLs and offline help. Android upgrades require the same package
    `dev.uhden.i2pd`, the same production signing identity and an increasing
    version code; 4.1.0 arm64 uses versionCode `4010003` over 4.0.0's
@@ -98,11 +122,17 @@ router identity. Verify provider support before upgrading.
 
 | Platform | Supported installation path |
 |---|---|
-| Linux | Build from source; native service definitions; maintained Debian/Ubuntu (`debian/`), Fedora RPM (`contrib/rpm/`), Fedora Atomic/bootc and Linux Homebrew/Linuxbrew packages; SELinux policy |
+| Linux | Build from source; native service definitions; maintained Debian/Devuan/Ubuntu (`debian/`), Arch/Artix (`contrib/arch/`, `contrib/artix/`), Fedora RPM (`contrib/rpm/`), Fedora Atomic/bootc and Linux Homebrew/Linuxbrew packages; AppArmor and SELinux policy |
 | OpenBSD | Build from source or use the local `contrib/openbsd/` service recipe |
 | Windows | Build with CMake/MSVC or MSYS2/Clang64, or use a fork release artifact |
 | Android | Build the integrated app under `android/` with OpenJDK 25 |
 | Docker | Build the local image from `contrib/docker/Dockerfile` |
+
+All newly added distribution recipes are **Implemented / static** and
+await manual CI compilation, install, service and VM validation; only the
+published 4.1.0 release artifacts are historically validated. See the
+[compatibility matrix](../packaging/COMPATIBILITY.md) for per-platform
+status and open gaps.
 
 macOS, FreeBSD and Solaris are **not supported** by the CMake entry point,
 which rejects them before configuring targets. Use upstream i2pd for those
@@ -165,28 +195,32 @@ package has a different application ID and is not an update path for this fork.
 ## Linux
 
 Build from source using the [Unix guide](../devs/building/unix.md), or use the
-maintained Debian/Ubuntu, Fedora RPM, Fedora Atomic/bootc or Linux Homebrew
-packaging recipes. The Fedora, SELinux and Homebrew additions are documented
-under [Fedora RPM packages](../packaging/FEDORA.md),
-[Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md),
-[SELinux policy](../packaging/SELINUX.md) and
-[Homebrew on Linux](../packaging/HOMEBREW.md) below and are pending manual CI
-validation. Native service definitions are available for systemd, GNU
-Shepherd, OpenRC, runit, s6/s6-rc and SysVinit, and are selected at install
-time with the CMake `Service` component. See
-[Service management](../service-management.md) for enabling, start/stop,
-status, reload, logging and hardening notes. The TUI is an interactive client,
-not a service.
+maintained Debian/Devuan/Ubuntu, Arch/Artix, Fedora RPM, Fedora Atomic/bootc or
+Linux Homebrew packaging recipes. All packaging additions are **Implemented /
+static** and await manual CI validation; the published 4.1.0 artifacts remain
+the historical validated release set. See the
+[packaging overview](../packaging/README.md) and
+[compatibility matrix](../packaging/COMPATIBILITY.md) for status. Native
+service definitions are available for systemd, GNU Shepherd, OpenRC, runit,
+s6/s6-rc, SysVinit and an Artix dinit variant, selected at install time with
+the CMake `Service` component for the selected manager (dinit is supplied by
+the Artix package definition rather than CMake's installed-manager matrix).
+See [Service management](../service-management.md) and
+[Init systems](../packaging/INIT-SYSTEMS.md) for enabling, start/stop, status,
+reload, logging and hardening notes. The TUI is an interactive client, not a
+service.
 
-### Debian and Ubuntu
+### Debian, Devuan and Ubuntu
 
-The maintained `debian/` package set provides `i2pd` (router, configuration,
-service definitions, man pages and native tools) and `i2pd-tui` (interactive
-ncurses client plus its desktop launcher/icons). It builds with debhelper,
-CMake and Ninja:
+The maintained `debian/` package set is shared by Debian, Devuan and Ubuntu
+and provides `i2pd` (router, configuration, service definitions, man pages and
+native tools) and `i2pd-tui` (interactive ncurses client plus its desktop
+launcher/icons). No repository, PPA or archive is published; build local
+packages with debhelper, CMake and Ninja and install the resulting files:
 
 ```sh
-sudo apt install i2pd i2pd-tui
+dpkg-buildpackage -us -uc -b
+sudo apt install ./i2pd_4.1.0-1_amd64.deb ./i2pd-tui_4.1.0-1_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 systemctl status i2pd
@@ -196,22 +230,71 @@ service i2pd status
 The TUI socket is mode 0600 and peer-checked against the daemon account, so run
 `i2pd-tui --service` as the `i2pd` service account (for example with
 `sudo -u i2pd i2pd-tui --service`) or configure a socket with matching
-ownership. The package installs both a systemd unit and a SysV init script. On a systemd
-host the `service` command reaches the same unit; on a SysV-only host it runs
-the init script. Do not enable both independently. Configuration files such as
+ownership. The package installs both a systemd unit and a SysV init script. On
+a systemd host the `service` command reaches the same unit; on a SysV-only host
+(Devuan) it runs the init script. Do not enable both independently. On Devuan
+enable through SysVinit (`sudo update-rc.d i2pd defaults`, `sudo service i2pd
+start`); OpenRC/runit definitions are optional manual installations. See
+[Debian packages](../packaging/DEBIAN.md), [Devuan
+packages](../packaging/DEVUAN.md) and [Ubuntu
+packages](../packaging/UBUNTU.md). Configuration files such as
 `/etc/i2pd/i2pd.conf`, `/etc/i2pd/tunnels.conf` and `/etc/default/i2pd` are
 conffiles, so local edits survive upgrades. `apt remove` keeps data and
-conffiles; `apt purge` deletes the configuration, keys and logs. See
-[Debian and Ubuntu service management](../service-management.md#debian-and-ubuntu)
-for package, conffile, purge, TUI-socket and coexistence details.
+conffiles; `apt purge` deletes the configuration, keys and logs. The packaged
+`/etc/i2pd/subscriptions.txt` is a sample, not the daemon's live subscription
+path unless configured explicitly. See [Debian and Ubuntu service
+management](../service-management.md#debian-and-ubuntu) for package, conffile,
+purge, TUI-socket and coexistence details.
 
-Distribution packages named `i2pd` (Arch, Gentoo, Debian/Ubuntu, Void and
-others) generally track the upstream PurpleI2P source, not this fork. They may
-lack the C++23 changes, local TUI, native torrent console and fork-specific
-security work. Use them only if you intentionally want upstream i2pd. The old
-third-party Debian repository, Ubuntu PPA, Fedora COPR and Flathub application
-are likewise not maintained as openi2pd release channels; the maintained
-`contrib/rpm/` recipe is separate from the unmaintained Fedora COPR channel.
+Distribution packages named `i2pd` in Debian/Ubuntu/Arch/Artix/Gentoo/Void
+and other archives generally track upstream PurpleI2P, not this fork. They
+may lack the C++23 changes, local TUI, native torrent console and
+fork-specific security work, and must not be installed over openi2pd packages
+that own the same paths. The old third-party Debian repository, Ubuntu PPA,
+Fedora COPR and Flathub application are not maintained as openi2pd release
+channels; the maintained `debian/` and `contrib/rpm/` recipes are separate
+from those unmaintained channels.
+
+### AppArmor on Debian, Devuan and Ubuntu
+
+The Debian package installs the router profile through `dh_apparmor`
+(`apparmor` is optional/Suggests). The maintained
+[`contrib/apparmor/usr.bin.i2pd-tui`](../../contrib/apparmor/usr.bin.i2pd-tui)
+profile covers the TUI; its package loading is pending manual CI. The router
+profile allows worker re-exec (`mixr`) in the same profile without separate
+per-worker AppArmor hats; see
+[AppArmor profiles](../packaging/APPARMOR.md) for paths, local includes,
+enforcing verification and why complain/unconfined workarounds are not
+allowed. Add site-specific paths to
+`/etc/apparmor.d/local/usr.bin.i2pd`. No enforcing-kernel test exists yet.
+
+### Arch Linux and Artix Linux
+
+Arch and Artix recipes live under `contrib/arch/` and `contrib/artix/` and
+use `PKGBUILD`/`.SRCINFO` with `openi2pd` package names that provide/conflict
+with upstream `i2pd`. Build and install local packages only (no AUR or
+distribution repository publication exists):
+
+```sh
+cd contrib/arch/openi2pd
+makepkg --syncdeps --cleanbuild
+sudo pacman -U ./openi2pd-4.1.0-1-x86_64.pkg.tar.zst
+```
+
+Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO` after editing
+`PKGBUILD`. On Arch, systemd/sysusers/tmpfiles integration creates the account
+and private directories; enable explicitly with `sudo systemctl enable --now
+i2pd`. On Artix install the matching `openi2pd-openrc`, `openi2pd-runit`,
+`openi2pd-s6` or `openi2pd-dinit` variant instead of assuming systemd, create
+the account/directories if the variant/install script does not, and use the
+selected init's commands (`rc-update add i2pd default` / `rc-service i2pd
+start`, `sv up i2pd`, s6/s6-rc actions, or `dinitctl enable i2pd` / `dinitctl
+start i2pd`). Verify exact package names in the checked-in `PKGBUILD`. Merge
+`.pacnew` files after upgrades and keep `.pacsave` backups; `/etc/i2pd` is
+listed in `backup=()`. See [Arch Linux packages](../packaging/ARCH.md),
+[Artix Linux packages](../packaging/ARTIX.md) and [Pacman package
+contract](../packaging/PACMAN.md). No clean-chroot, pacman install or init
+service run exists yet.
 
 ### Fedora RPM
 
@@ -219,25 +302,32 @@ The maintained [`contrib/rpm/`](../../contrib/rpm) recipes target Fedora 44,
 Fedora 45 and Rawhide and provide the `i2pd`, `i2pd-tui`, `i2pd-tools`,
 `i2pd-selinux` and `i2pd-doc` subpackages. They build with CMake/Ninja, keep
 configuration under `/etc/i2pd` with `%config(noreplace)`, use declarative
-`sysusers.d`/`tmpfiles.d` account and directory creation, avoid package-owned
-`/var` payload or service start on install, and run unit-labeled tests in
-`%check`. No Fedora package repository or published RPM assets are currently
-available; build local RPMs with `rpmbuild` or Mock as described in
-[Fedora RPM packages](../packaging/FEDORA.md). Installation does not enable
-the `i2pd.service` unit; enable it explicitly after verifying configuration
-and SELinux status.
+`sysusers.d`/`tmpfiles.d` account and directory creation
+(`/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf`), avoid
+package-owned `/var` payload or service start on install, and run
+unit-labeled tests in `%check`. No Fedora package repository or published RPM
+assets are currently available; build local RPMs with `rpmbuild` or Mock as
+described in [Fedora RPM packages](../packaging/FEDORA.md). Historical manual
+run `51415543068` failed on the RPM `pkgconfig(systemd)` dependency, SELinux
+`portcon` compile and missing KVM in VM lanes; static corrections await fresh
+CI, so treat build/install/service/SELinux behavior as **Pending CI**.
+Installation does not enable the `i2pd.service` unit; enable it explicitly
+after verifying configuration and SELinux status.
 
 ### Fedora Atomic and bootc
 
 The same package split is designed for Fedora Atomic variants (Silverblue,
 Kinoite, Sway Atomic, Budgie Atomic, CoreOS, Universal Blue and Secureblue)
-and bootc images. No runtime writes under `/usr` are needed: install RPMs
-with `rpm-ostree` or bake them into a bootc Containerfile, then reboot into
-the new deployment. `/etc/i2pd` configuration is preserved and `/var/lib/i2pd`
-state persists across deployments and rollbacks. See
-[Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md) for `rpm-ostree` and
-`bootc` commands, SELinux relabeling and rollback limits. Real VM validation
-is still pending.
+and bootc images. No runtime writes under `/usr` (and no hand-authored
+`/usr/etc` defaults) are permitted: install RPMs with `rpm-ostree` or bake
+them into a bootc Containerfile, then reboot into the new deployment.
+`/etc/i2pd` follows the ostree/bootc three-way merge and may be transient in
+`etc.transient` deployments; `/var/lib/i2pd` state persists across
+deployments. Rollback and multi-deployment behavior remain unvalidated by
+the current single-boot helper; the hosted VM lane also lacked KVM in the
+historical run. See [Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md)
+for `rpm-ostree` and `bootc` commands, SELinux relabeling and rollback
+limits. Real VM validation is still **Pending CI**.
 
 ### SELinux policy
 
@@ -265,26 +355,41 @@ Homebrew dependencies, keeps configuration under the prefix `etc/i2pd` and
 state/logs under prefix `var`, and manages the router as a logged-in user
 service through `brew services`. macOS Apple Silicon/Intel is not supported by
 openi2pd and no macOS bottles are built; use the upstream core `i2pd` formula
-on macOS instead. No openi2pd Homebrew bottles are published or validated yet,
-and the formula conflicts with the core `i2pd` formula. See
-[Homebrew on Linux](../packaging/HOMEBREW.md) for paths, services semantics,
-bottle status and troubleshooting.
+on macOS instead. No openi2pd Homebrew bottles are published or validated yet;
+historical manual run `51415543679` reported seven formula style offenses
+that were fixed statically and await fresh CI. The formula conflicts with the
+core `i2pd` formula. See [Homebrew on Linux](../packaging/HOMEBREW.md) for
+paths, services semantics, bottle status and troubleshooting.
 
 ## OpenBSD
 
 Build from source with the [Unix guide](../devs/building/unix.md), or use the
 local service files and sandbox notes in `contrib/openbsd/`. The upstream
-`net/i2pd` port is separate from this fork. See the
+`net/i2pd` port is separate from this fork, and the openi2pd port template
+under `contrib/openbsd/port/` is not published or validated. The PLIST
+packages `share/examples/var/i2pd/subscriptions.txt` as a root-owned
+read-only sample; the `_i2pd`-owned `/var/i2pd` directory is mode `0700` and
+supplies write/atomic-replace authority for live runtime files. See the
 [OpenBSD validation checklist](../security/openbsd-validation.md) for the
 pledge/unveil, TUI socket, pidfile and SIGHUP/SIGUSR1 evidence that must be
 collected on a real OpenBSD host.
 
 ## Docker
 
-Build a local image from `contrib/docker/Dockerfile`; no prebuilt upstream image
-is required. The container configuration disables the TUI socket because there
-is no terminal. The HTTP administrative console has been removed; use the
-native `i2pd-tui` client over its local IPC channel for status and administration.
+Build a local image from `contrib/docker/Dockerfile`; no prebuilt upstream
+image is required. The runtime image creates a dedicated `i2pd` group and
+unprivileged `i2pd` account, owns a private `0700 /home/i2pd/data` volume and
+keeps the baked image configuration root-owned and read-only. The entrypoint
+sets `umask 077`, changes to `DATA_DIR`, links the read-only certificate tree
+into the persisted volume, prepends `DEFAULT_ARGS` and `exec`s the router as
+PID 1; keys, netDb and torrent state persist only while the volume is kept.
+The container configuration disables the TUI socket because there is no
+terminal, and `docker stop` sends `SIGTERM` (the prompt stop) with Docker's
+default timeout; request the 600-second transit drain with `docker kill
+--signal=INT` and a stop timeout of at least 660 seconds. The HTTP
+administrative console has been removed; use the native `i2pd-tui` client
+over its local IPC channel for status and administration. Container build and
+runtime behavior are **Pending CI**; no runtime validation is claimed.
 
 ## Verifying an installation
 

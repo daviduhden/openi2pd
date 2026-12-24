@@ -51,7 +51,8 @@ if(MiniUPnPc_FOUND)
   if(NOT _miniupnpc_api_version OR _miniupnpc_api_version LESS 17)
     message(FATAL_ERROR
       "MiniUPnPc 2.2.6 or newer (API 17) is required; found ${MiniUPnPc_VERSION} "
-      "(API ${_miniupnpc_api_version})")
+      "(API ${_miniupnpc_api_version}). Install a supported MiniUPnPc "
+      "development package or configure with -DWITH_UPNP=OFF")
   endif()
   if(NOT TARGET MiniUPnPc::MiniUPnPc)
     add_library(MiniUPnPc::MiniUPnPc UNKNOWN IMPORTED)

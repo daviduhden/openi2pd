@@ -10466,3 +10466,85 @@ jobs (`check-selinux-policy.cmake`, `check-packaging.cmake`,
 `check-services.cmake`, `check-build-system.cmake`, workflow/shell/doc
 policy checks); their local execution is recorded in the task report, not as
 dynamic validation.
+
+## Multi-distribution packaging continuation (2026-12-23, static)
+
+The packaging documentation and recipe continuation adds the
+`docs/packaging/` index (`README.md`) and dedicated pages for Debian,
+Devuan, Ubuntu, AppArmor, Arch Linux, Artix Linux, Pacman, reproducibility
+and the compatibility matrix, while preserving and cross-linking the
+existing Fedora, Fedora Atomic, SELinux and Homebrew pages and the
+`INIT-SYSTEMS.md` reference owned by the init/service workstream. The
+compatibility matrix uses the exact status vocabulary (`Pending research`,
+`Design complete`, `Implemented`, `Reviewed statically`, `Pending CI`,
+`Build validated`, `Install validated`, `Service validated`, `Full
+compatibility verified`, `Blocked`); no new packaging row claims
+`Full compatibility verified`, and the published 4.1.0 artifacts remain
+historical validated evidence. Product version remains 4.1.0 and no new
+release/tag/repository was created.
+
+Documented preserved identifiers (`i2pd`, `i2pd-tui`, `i2pd-tools`,
+`i2pdctl`, `i2pd.service`, `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`,
+`/var/log/i2pd`, `/usr/share/i2pd`) and explicitly refused an
+`/etc/openi2pd` migration; `/etc/i2pd/subscriptions.txt` is recorded as a
+packaged sample with the live path under `DataDirPath`/
+`addressbook.subscriptions`. Debian/Devuan/Ubuntu guidance describes the
+common `debian/` tree (`debhelper-compat (= 13)`, `3.0 (quilt)`, package
+split, `I2PD_SERVICE_MANAGER=none`, `dpkg-buildflags`, parallel handling,
+conffiles, certificate migration, sysusers/tmpfiles/AppArmor, lintian/
+autopkgtest and no hosted repository). Static distribution metadata notes
+were added for Debian 13 Trixie/12 Bookworm/testing-unstable, Ubuntu
+24.04/26.04/26.10, Devuan Excalibur 6/Daedalus 5/Freia/Ceres, including
+the Devuan absence of the `systemd` package, adapted DEP-8/`dh_installsysusers`
+relations, runit `update-service --add /etc/sv/i2pd` paths and non-root
+SysV `/run/i2pd` limitation; Daedalus and Bookworm remain blocked by
+default g++-12/Boost 1.74 floors. No Devuan non-systemd host run exists.
+
+Arch (`contrib/arch/openi2pd/`, `openi2pd-git/`) and Artix
+(`contrib/artix/openi2pd/`, init variants for OpenRC/runit/s6/dinit)
+recipes use `PKGBUILD`/generated `.SRCINFO`, CMake/Ninja, preserved paths,
+conflicts/provides against upstream `i2pd`, and no auto-start or
+repository/AUR publication. `tools/scripts/update-packaging-metadata.pl`
+was extended to validate/synchronize Arch/Artix package metadata alongside
+RPM, Homebrew, OpenBSD, man pages and `i2pdctl`; the Pacman contract covers
+real checksums, `pkgrel`/epoch policy, split fields, `backup=()` and
+`.pacnew`/`.pacsave` behavior. AppArmor docs cover the router and TUI
+profiles, path model, `mixr` worker re-exec limitation (no separate
+per-worker AppArmor profiles), local includes, syntax-only limits and
+prohibition of complain/unconfined/disable workarounds. Reproducibility docs
+separate deterministic `git archive`+`gzip -n` source evidence from
+unproven binary/package reproducibility and list pinning/prefix-map/
+`diffoscope` gaps. Fedora/Atomic/SELinux/Homebrew pages were updated for
+the historical manual failures: Fedora `pkgconfig(systemd)`, SELinux
+`portcon` compile and KVM absence (`51415543068`), Homebrew seven style
+offenses (`51415543679`), service-contracts SELinux checker CMake regex and
+Agent Skills perl-portcritic inventory (`51415564251`), metadata success
+(`51415543404`); static corrections await fresh CI, and no in-progress run
+outcome was invented. Atomic/bootc guidance now forbids `/usr/etc`
+authoring, explains `/etc` three-way merge/`etc.transient`, cleans package
+residue before `bootc container lint --fatal-warnings` and qualifies
+rpm-ostree/bootc rollback as unvalidated by the single-boot helper.
+SELinux `openi2pd_core_state_writes=false` lock/TUI-socket contradiction is
+documented as pending correction/validation.
+
+Container runtime changes create a dedicated `i2pd` group/account, private
+`0700 /home/i2pd/data`, root-owned read-only image configuration and
+`umask 077`/`DATA_DIR` entrypoint behavior; OpenBSD PLIST keeps
+`share/examples/var/i2pd/subscriptions.txt` root-owned read-only with the
+`_i2pd` `0700` state directory supplying atomic-replace authority;
+`contrib/static/package.sh` honors `SOURCE_DATE_EPOCH` when supplied for
+its Debian changelog date. Static packages may omit AppArmor/SELinux policy
+(pending decision, not security parity). `PKG-027` duplicate `update-rc.d`
+is resolved statically (split decision/AppArmor/port lanes remain open),
+`PKG-028` static postinst phase/quoting corrections are present while
+Alpine/repository pinning remains open, and `PKG-029` tmpfiles mode versus
+upgrade preservation remains open. AGENTS, packaging/release/tooling/CI
+skills and references, `TODO.md`, `ROADMAP.md`, `docs/ci.md` and
+`docs/BUILD-REGRESSIONS.md` were updated with `PKG-030`..`PKG-033`.
+
+Status: **Implemented / static**, **Pending CI compilation** and
+**Pending CI tests**. No local compiler, package build, `makepkg`,
+lintian/autopkgtest, service start, container run, VM boot, AppArmor/SELinux
+enforcing run, project checker execution or workflow dispatch was performed
+for this continuation. Fresh manual CI is required before claiming package,
+security or compatibility validation.

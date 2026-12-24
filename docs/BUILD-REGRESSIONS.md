@@ -92,3 +92,25 @@ The earlier BUILD-041 qualification fix compiled; it did not validate the
 downstream suites. No sanitizer runtime trace, crash or OOM was produced by
 the compile stops. MSVC completion, strict-warning permutations and future
 Android signing coverage remain open.
+
+## December 23, 2026 multi-distribution packaging continuation (static)
+
+This continuation adds `docs/packaging/` (Debian/Devuan/Ubuntu, AppArmor,
+Arch, Artix, Pacman, Fedora, Atomic/bootc, SELinux, Homebrew,
+reproducibility, compatibility and init-system index), Arch/Artix
+`PKGBUILD`/`.SRCINFO` recipes and metadata-updater support, and updates
+preserved-path, container and OpenBSD packaging behavior. The following
+regressions/risks were identified from read-only manual run evidence and
+static review; all corrections remain **Implemented / static**, **Pending CI
+compilation** and **Pending CI tests**. No local compiler, package build,
+service manager, VM, AppArmor/SELinux enforcing, lintian/autopkgtest,
+makepkg/pacman or workflow dispatch was performed.
+
+| ID and evidence | Cause and affected files | Correction and required regression |
+|---|---|---|
+| PKG-030, historical CI `51415543068` | Fedora RPM build stopped on a missing `pkgconfig(systemd)` BuildRequires; SELinux module compilation failed on `portcon` syntax; Fedora Cloud/bootc VM lanes lacked `/dev/kvm` on the hosted runner. | Align the Fedora specs' BuildRequires/scriptlets and policy source, mark VM validation blocked without KVM, and require fresh Fedora 44/45/Rawhide container, Mock, SELinux compile, Cloud VM and bootc/rpm-ostree runs. Do not claim Fedora policy compliance for the prebuilt static RPM; static bundled notices/SPDX provenance remain pending. |
+| PKG-031, historical CI `51415543679` | Homebrew formula validation failed with seven formula style offenses; bottles were not published. | Apply the formula style corrections statically, keep the workflow Linux x86_64/arm64 and artifact-only, and require a fresh `brew style`/audit/source-install/test/linkage run; no bottle or macOS claim. |
+| PKG-032, historical CI `51415564251` | Service-contracts SELinux checker hit a CMake regex error and Agent Skills Perl::Critic inventory failed. | Correct the source checker/inventory statically and require fresh `service-contracts`/`skills-static` runs; do not treat the historical metadata success `51415543404` as validation of these lanes. |
+| PKG-033, static review | Common packaging needed cross-distribution docs, preserved `i2pd` identifiers, no `/etc/openi2pd` migration, AppArmor router/TUI profiles, Arch/Artix pacman recipes without mandatory systemd, dinit variant, reproducibility limits and a compatibility matrix. | Add the documentation/matrix, Arch/Artix recipes and update metadata updater; validate with `check-doc-links.pl`/`check-doc-nav.pl`, package metadata `--check`, `check-packaging.cmake`, `check-services.cmake`, `check-selinux-policy.cmake` and clean-chroot/VM package/init/service/update lanes. |
+| PKG-034, static review | Docker runtime created the account/data directory without dedicated group/private mode; static Debian `package.sh` used unconditional `date -R`; OpenBSD PLIST needed root-owned read-only `subscriptions.txt` with `_i2pd` `0700` state authority; sysusers/tmpfiles basenames should match `i2pd.conf`; static packages may omit AppArmor/SELinux policy. | Apply container group/0700/root-owned-config/umask-077/`chdir` changes, `SOURCE_DATE_EPOCH`-aware changelog date (default remains wall clock when unset), OpenBSD PLIST sample ownership, `i2pd.conf` naming alignment and a pending decision for static-package security policy; test package/container import, OpenBSD `pkg_add`/rc.d and no AppArmor/SELinux parity claim. |
+| PKG-027/PKG-028/PKG-029 reconciliation | `PKG-027` duplicate `update-rc.d` was traced to the static package's explicit call plus `dh_installinit` and removed, while the `i2pd-tools` split decision and AppArmor/port validation remain open. `PKG-028` static postinst quoting/phase fixes are present; Alpine image digest/repository snapshot pinning remains open. `PKG-029` tmpfiles mode re-application still conflicts with postinst upgrade mode preservation. | Keep the rows partially open/pending as appropriate; require Debian lifecycle/static-package tests, reproducible pinned static images, and an explicit decision/test for directory mode policy before closing. |

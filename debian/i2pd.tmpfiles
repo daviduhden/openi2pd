@@ -13,13 +13,18 @@
 # state directory holds the router identity keys and the mode-0600 TUI
 # socket, and the log directory must not be readable by other local
 # accounts. A `d` line also re-applies mode and ownership to an existing
-# directory on every run, so an administrator who deliberately widens
-# the log directory needs a local drop-in; debian/postinst only
-# preserves custom modes during package upgrade.
+# directory on every systemd-tmpfiles run (at boot). An administrator who
+# deliberately widens the log directory needs a local tmpfiles.d drop-in;
+# debian/postinst and the package maintainer scripts preserve custom
+# modes during package operations. debian/rules installs this file
+# directly and does not invoke dh_installtmpfiles, whose generated
+# postinst snippet would otherwise re-apply 0700 during upgrades.
 #
 # These entries matter on a systemd host. A non-systemd host never runs
-# systemd-tmpfiles, and the maintainer script creates the same three
-# paths.
+# systemd-tmpfiles; debian/postinst creates the same three paths with
+# install when missing, and the SysV init script recreates /run/i2pd on
+# every start. The static policy file is shipped on every host so
+# switching init systems does not need a reinstall.
 
 d /var/lib/i2pd 0700 i2pd i2pd -
 d /var/log/i2pd 0700 i2pd i2pd -

@@ -37,7 +37,7 @@ configure | reconfigure)
 		groupadd -f "$I2PDUSER" || true
 	else
 		adduser --system --quiet --group --no-create-home \
-			--home "$I2PDHOME" "$I2PDUSER"
+			--home "$I2PDHOME" --shell /usr/sbin/nologin "$I2PDUSER"
 	fi
 
 	# Preserve an administrator's ownership/mode on upgrade; create only
@@ -61,7 +61,8 @@ configure | reconfigure)
 		install -d -m 0700 -o "$I2PDUSER" -g "$I2PDUSER" "$I2PDHOME"
 	elif [ ! -L "$I2PDHOME" ] && [ "$(stat -c %u "$I2PDHOME")" = 0 ] &&
 		[ -z "$(find "$I2PDHOME" -mindepth 1 -maxdepth 1 \
-			! -name certificates -print -quit 2>/dev/null)" ]; then
+			! -name certificates ! -name 'certificates.dpkg-old*' \
+			-print -quit 2>/dev/null)" ]; then
 		chown "$I2PDUSER:$I2PDUSER" "$I2PDHOME"
 		chmod 0700 "$I2PDHOME"
 	fi
