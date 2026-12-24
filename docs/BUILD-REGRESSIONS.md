@@ -218,7 +218,14 @@ were corrected statically and then re-run:
   the upgrade rebuild at 3.5 hours. The upgrade package now skips the
   repeated test build (`--nocheck` plus rendered `BUILD_TESTING=OFF`,
   keeping the installed payload identical) and the container/job budget is
-  4.5/5 hours; a fresh Arch/Artix run is pending.
+  4.5/5 hours. Follow-up run `e6262ba96`/`51595417244` exposed three
+  fixture/environment issues: init-only PKGBUILDs lack `BUILD_TESTING=ON`
+  (condition the replacement on its presence), several Artix rows hit
+  transient mirror download failures (bounded `pacman_install` retries),
+  and Arch Boost.Asio 1.92 did not complete chained `AsyncClose`→`Close`→
+  `Terminate` posts in one `poll()` (all tests now drain ready handlers in
+  a bounded loop via `tests/io-context-drain.h`). A fresh Arch/Artix run is
+  pending.
 - Fedora `7f7592909`/`51536441751`: the Mock rebuild succeeded (211/211
   tests passed and all RPMs built), and Fedora 44 build/check passed
   211/211 before the helper failed on rpmlint errors

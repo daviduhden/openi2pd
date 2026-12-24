@@ -37,6 +37,7 @@
 #include "I2PTunnel.h"
 #include "Identity.h"
 #include "PersistentStorage.h"
+#include "io-context-drain.h"
 
 namespace
 {
@@ -65,8 +66,7 @@ struct Fixture
 		destination->Stop ();
 		std::weak_ptr<i2p::client::ClientDestination> released = destination;
 		destination.reset ();
-		service.restart ();
-		service.poll ();
+		i2p::test::DrainReadyHandlers (service);
 		assert (released.expired ());
 	}
 };

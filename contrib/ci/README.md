@@ -130,8 +130,9 @@ Helper commands:
   upgrade rebuild. Each row builds/tests the base package and then a
   dotted-pkgrel upgrade package with `--nocheck` and `BUILD_TESTING=OFF`
   (same installed payload, two LTO compiles), so the workflow allows a
-  4.5-hour container and 5-hour job budget. Container output is chowned to
-  the runner when `HOST_UID`/`HOST_GID` are set.
+  4.5-hour container and 5-hour job budget; package installation retries
+  transient mirror/download failures with bounded backoff. Container output
+  is chowned to the runner when `HOST_UID`/`HOST_GID` are set.
 - `contrib/ci/apparmor-validation.sh OUTPUT_DIR [PROJECT_ROOT]` installs
   `apparmor` only if needed, runs `apparmor_parser -Q -T` in
   memory-only mode for the maintained profiles, checks anchored `mixr`,

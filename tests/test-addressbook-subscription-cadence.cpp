@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "AddressBook.h"
+#include "io-context-drain.h"
 #include "ClientContext.h"
 #include "Config.h"
 #include "FS.h"
@@ -543,8 +544,8 @@ void TestDownloadExceptionRearmsRetry (const fs::path & root)
 	book.Stop ();
 	service.stop ();
 	destination->Stop (); // breaks the DatagramDestination owner cycle
-	service.restart ();
-	service.poll (); // drain cancellation handlers while the book is alive
+	// Drain chained cancellation handlers while the book is alive.
+	i2p::test::DrainReadyHandlers (service);
 	AddressBookCadenceTestAccess::SetSharedDestination (nullptr);
 }
 } // namespace

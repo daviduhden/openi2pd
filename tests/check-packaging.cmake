@@ -580,6 +580,8 @@ assert_contains("${arch_build_script}" "--nocheck"
   "Arch/Artix upgrade package build must skip the repeated CTest run")
 assert_contains("${arch_build_script}" "-DBUILD_TESTING=OFF"
   "Arch/Artix upgrade package build must skip the repeated test build")
+assert_contains("${arch_build_script}" "pacman_install -Syu"
+  "Arch/Artix package installation must retry transient mirror failures")
 assert_contains("${arch_workflow}" "timeout-minutes: 300"
   "Arch/Artix job timeout must exceed the container budget")
 assert_contains("${rpm_workflow}" "timeout --kill-after=30s 12600s docker run"

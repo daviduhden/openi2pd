@@ -177,8 +177,9 @@ while checking other installed payload on disk. Each row builds and tests
 the base package, then builds a dotted-pkgrel upgrade package with
 `--nocheck` and `BUILD_TESTING=OFF` (same installed payload, only pacman
 upgrade behavior retested). The container budget is 4.5 hours (5-hour job)
-so the two LTO compiles finish under contention. The git recipe render
-substitutes the archived top directory
+so the two LTO compiles finish under contention, and package installation
+retries transient mirror/download failures with bounded backoff. The git
+recipe render substitutes the archived top directory
 and a static product `pkgver()` without changing its checked-in VCS pin. It
 never starts an init system or service and never publishes packages; no
 result exists for this revision. The

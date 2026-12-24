@@ -10686,7 +10686,12 @@ corrections, all now Implemented / static pending fresh CI:
   and Mock hit its 100-minute timeout under load. Summaries/descriptions
   now avoid technical spellings, the rpmlintrc keeps only the runtime
   logrotate filter, and Mock has a 3.5-hour container/5-hour job budget
-  pending fresh validation.
+  pending fresh validation. Arch/Artix `e6262ba96` exposed init-only
+  recipes without `BUILD_TESTING=ON`, transient mirror download failures,
+  and Boost.Asio 1.92 single-`poll()` assumptions in three test fixtures
+  (`AsyncClose` chains); the helper now conditions the upgrade test toggle,
+  retries package downloads, and tests drain ready handlers in a bounded
+  loop. Fresh Arch/Artix validation remains pending.
 
 Local static checks passed: `git diff --check`, Perl syntax for changed
 scripts/tests, `check-workflows.pl`, `check-packaging.cmake`,

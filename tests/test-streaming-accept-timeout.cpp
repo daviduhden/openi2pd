@@ -19,6 +19,7 @@
 
 #include "Destination.h"
 #include "Streaming.h"
+#include "io-context-drain.h"
 
 namespace
 {
@@ -81,7 +82,7 @@ int main ()
 
 	// The refused stream is not lost: the stale registration re-offers it
 	// on the service thread, where it waits for the next acceptor.
-	f.service.poll ();
+	i2p::test::DrainReadyHandlers (f.service);
 	assert (destination.GetNumPendingIncomingForTesting () == 1);
 	assert (destination.GetNumStreams () == 0);
 

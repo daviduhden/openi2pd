@@ -188,7 +188,9 @@ package with `--nocheck` and `BUILD_TESTING=OFF` (the installed payload is
 identical; only reproducibility of pacman upgrade behavior is tested). The
 container budget is 4.5 hours (5-hour job) so the two LTO compiles finish
 even with ten concurrent rows; shorter budgets truncate otherwise valid
-upgrade builds. For the `openi2pd-git` recipe the temporary
+upgrade builds. Package installation retries transient mirror/download
+failures with bounded backoff before failing. For the `openi2pd-git`
+recipe the temporary
 render uses the archived product version as `_source_dir` and a static
 `pkgver()` hook, leaving the checked-in VCS source and commit pin intact. An
 opt-in `arch-clean-chroot` job requires a privileged container and Arch

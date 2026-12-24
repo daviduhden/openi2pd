@@ -33,6 +33,7 @@
 #include <boost/json.hpp>
 
 #include "Base.h"
+#include "io-context-drain.h"
 #include "Torrents.h"
 #include "TorrentsControl.h"
 #include "TorrentsDHT.h"
@@ -1217,15 +1218,13 @@ void TestInboundAcceptAuthority ()
 	auto stop = [&]
 	{
 		boost::asio::post (service, [tunnel] { tunnel->Stop (); });
-		service.restart ();
-		service.poll ();
+		i2p::test::DrainReadyHandlers (service);
 	};
 	auto assertRejected = [&] (const auto & acceptor)
 	{
 		auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
 		acceptor (stream);
-		service.restart ();
-		service.poll ();
+		i2p::test::DrainReadyHandlers (service);
 		assert (stream->GetStatus () == i2p::stream::eStreamStatusTerminated);
 	};
 
@@ -1275,8 +1274,7 @@ void TestPeerDialAuthority ()
 	{
 		auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
 		complete (stream);
-		if (service.stopped ()) service.restart ();
-		service.poll ();
+		i2p::test::DrainReadyHandlers (service);
 		assert (stream->GetStatus () == i2p::stream::eStreamStatusTerminated);
 	};
 	{
@@ -1320,8 +1318,7 @@ void TestPeerDialAuthority ()
 	assert (!Access::Dial (*tunnel, torrent));
 	Access::Revoke (*tunnel);
 	boost::asio::post (service, [tunnel] { tunnel->Stop (); });
-	if (service.stopped ()) service.restart ();
-	service.poll ();
+	i2p::test::DrainReadyHandlers (service);
 	std::weak_ptr<TorrentsTunnel> released = tunnel;
 	tunnel.reset ();
 	assert (released.expired ());

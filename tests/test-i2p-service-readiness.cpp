@@ -23,6 +23,7 @@
 #include "I2PService.h"
 #include "Log.h"
 #include "Streaming.h"
+#include "io-context-drain.h"
 
 namespace i2p::client
 {
@@ -149,8 +150,7 @@ struct Fixture
 	}
 	void Drain ()
 	{
-		executor.restart ();
-		executor.poll ();
+		i2p::test::DrainReadyHandlers (executor);
 	}
 	void Dispatch ()
 	{

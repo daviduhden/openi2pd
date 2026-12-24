@@ -23,6 +23,19 @@ fail() {
   exit 1
 }
 
+pacman_install() {
+  local attempt
+  for attempt in 1 2 3 4; do
+    if pacman "$@"; then
+      return 0
+    fi
+    if ((attempt < 4)); then
+      sleep "$((attempt * 10))"
+    fi
+  done
+  fail "pacman $* failed after 4 attempts"
+}
+
 if [ "$(id -u)" -ne 0 ]; then
   fail "must run as root inside the disposable Arch/Artix container"
 fi
@@ -123,12 +136,12 @@ trap cleanup EXIT
 printf 'arch-build-test: %s (%s, init=%s) archive=%s sha256=%s\n' \
   "$distro_id" "$distro_name" "$init_system" "$archive_name" "$actual_sha"
 
-pacman -Syu --noconfirm --needed \
+pacman_install -Syu --noconfirm --needed \
   base-devel cmake ninja git perl boost boost-libs openssl zlib miniupnpc \
   ncurses namcap shadow
 
 if pacman -Si devtools >/dev/null 2>&1; then
-  pacman -S --noconfirm --needed devtools
+  pacman_install -S --noconfirm --needed devtools
 elif [ "$build_mode" = clean-chroot ]; then
   fail "clean-chroot mode requires the Arch devtools package"
 else
@@ -143,17 +156,17 @@ if [ "$build_mode" = clean-chroot ]; then
   fi
 fi
 case "$init_system" in
-  systemd) pacman -S --noconfirm --needed systemd ;;
-  openrc) pacman -S --noconfirm --needed openrc ;;
-  runit) pacman -S --noconfirm --needed runit ;;
+  systemd) pacman_install -S --noconfirm --needed systemd ;;
+  openrc) pacman_install -S --noconfirm --needed openrc ;;
+  runit) pacman_install -S --noconfirm --needed runit ;;
   s6)
-    pacman -S --noconfirm --needed s6 execline s6-rc
+    pacman_install -S --noconfirm --needed s6 execline s6-rc
     ;;
-  dinit) pacman -S --noconfirm --needed dinit ;;
+  dinit) pacman_install -S --noconfirm --needed dinit ;;
 esac
 if pacman -Si esysusers >/dev/null 2>&1 &&
   pacman -Si etmpfiles >/dev/null 2>&1; then
-  pacman -S --noconfirm --needed esysusers etmpfiles
+  pacman_install -S --noconfirm --needed esysusers etmpfiles
 else
   printf 'esysusers_etmpfiles=unavailable-on-this-distribution\n' \
     >>"$output_dir/tools-unavailable.txt"
@@ -322,7 +335,8 @@ build_recipe() {
   local build_dir="$parent/$label"
   local pkgdest="$build_dir/pkgs"
   render_recipe "$recipe_rel" "$build_dir" "$pkgrel_override"
-  if [ -n "$pkgrel_override" ]; then
+  if [ -n "$pkgrel_override" ] &&
+    grep -Fq -- '-DBUILD_TESTING=ON' "$build_dir/PKGBUILD"; then
     # The dotted-pkgrel upgrade package installs the same payload as the
     # already tested base row; skip compiling the test executables and the
     # repeated CTest run to avoid a second full test build.

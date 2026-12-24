@@ -576,7 +576,13 @@ of manager startup and of the existing start-limit settings.
   `BUILD_TESTING=OFF`) reduces the second LTO compile while preserving the
   installed payload. The container budget is 4.5 hours (5-hour job) because
   Arch systemd rows were slower than Artix rows and otherwise hit exit 124
-  near the end of the upgrade build while sibling rows completed.
+  near the end of the upgrade build while sibling rows completed. Apply
+  `BUILD_TESTING=OFF` only to recipes that actually contain
+  `-DBUILD_TESTING=ON` (init-only PKGBUILDs have no build step), retry
+  transient Arch/Artix mirror failures in bounded `pacman_install` loops,
+  and drain chained `io_context` posts in tests with a bounded poll loop
+  (`tests/io-context-drain.h`) because Arch Boost.Asio 1.92 does not finish
+  `AsyncClose`→`Close`→`Terminate` in one `poll()` call.
 
 ## Do not
 

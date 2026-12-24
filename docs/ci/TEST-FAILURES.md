@@ -2852,4 +2852,12 @@ all eight Artix rows but the two Arch systemd rows (`arch`, `arch-git`)
 still hit exit 124 during the upgrade rebuild. Upgrade builds now pass
 `--nocheck` and render `BUILD_TESTING=OFF` (installed payload unchanged,
 repeated test build skipped), and the container/job budget is 16200 s/300
-minutes pending a fresh run.
+minutes. Run `51595417244` on `e6262ba96` then failed for three independent
+reasons: init-only PKGBUILDs lack `-DBUILD_TESTING=ON` (the replacement now
+applies only when present), several Artix rows hit transient mirror
+download failures (bounded `pacman_install` retries are added), and both
+Arch systemd rows failed `test-i2ptunnel-stop`, `test-i2p-service-readiness`
+and `test-torrents-security`: Boost.Asio 1.92 did not run a handler posted
+by an earlier handler in a single `poll()`, leaving `AsyncClose`'s
+`Close`→`Terminate` chain incomplete. Fixtures now drain ready handlers in a
+bounded loop with `tests/io-context-drain.h`; a fresh run is pending.

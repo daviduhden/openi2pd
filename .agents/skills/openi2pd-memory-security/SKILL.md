@@ -1155,11 +1155,15 @@ so asynchronous lookups complete even when registration is refused.
   parser/decoder returned `string_view` into a temporary input (blocklist and
   torrent DHT). Keep backing strings alive for the full lifetime of returned
   views and search all tests for stored parser results from temporary strings.
-- Boost.Asio `io_context::poll()` drains ready handlers and can leave the
-  context stopped once no work remains. Before posting a later test operation,
-  restart only when `stopped()` is true; avoid fixed poll-count loops as a
-  substitute for executor lifecycle management. Audit every sequential
-  poll-driven fixture when one exposes a missed callback (`TF-049`).
+- Boost.Asio `io_context::poll()` runs ready handlers and can leave the
+  context stopped once no work remains, but one call is not guaranteed to
+  run a handler posted by an earlier ready handler on every supported Boost
+  version (Arch Boost.Asio 1.92 exposed `Stream::AsyncClose` posting `Close`
+  which posts `Terminate`: a single `poll()` left the stream `New`). Drain
+  ready handlers in a bounded loop (restart only when `stopped()`) via
+  `tests/io-context-drain.h`, and audit every sequential poll-driven fixture
+  when one exposes a missed callback (`TF-049`). Avoid fixed poll-count
+  loops as a substitute for executor lifecycle management.
 - A successful poll does not complete a half-closed stream's queued write.
   Test completion state must remain owned until cancellation/destruction,
   just as production callback state does. Exercise the deferred teardown
