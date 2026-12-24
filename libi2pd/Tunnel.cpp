@@ -858,17 +858,28 @@ namespace tunnel
 		try
 		{
 			m_TransitTunnels.Start ();
-			std::lock_guard admissionLock (m_QueueAdmissionMutex);
-			m_IsRunning.store (true, std::memory_order_relaxed);
-			try
 			{
-				m_Thread = std::make_unique<std::thread> (std::bind (&Tunnels::Run, this));
+				std::lock_guard admissionLock (m_QueueAdmissionMutex);
+				{
+					std::lock_guard stateLock (m_WorkerStateMutex);
+					m_WorkerReady = false;
+				}
+				m_IsRunning.store (true, std::memory_order_relaxed);
+				try
+				{
+					m_Thread = std::make_unique<std::thread> (std::bind (&Tunnels::Run, this));
+				}
+				catch (...)
+				{
+					m_IsRunning.store (false, std::memory_order_relaxed);
+					throw;
+				}
 			}
-			catch (...)
-			{
-				m_IsRunning.store (false, std::memory_order_relaxed);
-				throw;
-			}
+			// Publish readiness from the worker before returning. The worker
+			// cannot be stopped concurrently because Start/Stop serialize on
+			// m_LifecycleMutex.
+			std::unique_lock stateLock (m_WorkerStateMutex);
+			m_WorkerStateChanged.wait (stateLock, [this] { return m_WorkerReady; });
 		}
 		catch (...)
 		{
@@ -892,6 +903,10 @@ namespace tunnel
 		{
 			if (m_Thread->joinable ()) m_Thread->join ();
 			m_Thread.reset ();
+		}
+		{
+			std::lock_guard stateLock (m_WorkerStateMutex);
+			m_WorkerReady = false;
 		}
 		// Any messages left after the worker exits belong to the stopped
 		// instance and must not be dispatched after a later Start().
@@ -944,7 +959,15 @@ namespace tunnel
 		// on the wire. A drain keeps pulling until MAX_TUNNEL_MSGS_BATCH_SIZE
 		// to avoid re-entering Wait() per message.
 		i2p::util::SetThreadName ("Tunnels");
-		std::this_thread::sleep_for (std::chrono::seconds (1)); // wait for other parts are ready
+		// Queue dispatch only depends on this manager's own state. Managed
+		// work below is gated explicitly by transports.IsOnline() and the
+		// NetDb bootstrap check, so no startup sleep is needed. Publish
+		// readiness once the loop can observe WakeForStop immediately.
+		{
+			std::lock_guard stateLock (m_WorkerStateMutex);
+			m_WorkerReady = true;
+		}
+		m_WorkerStateChanged.notify_all ();
 
 		uint64_t lastTs = 0, lastPoolsTs = 0, lastMemoryPoolTs = 0;
 		auto nextWake = std::chrono::steady_clock::now () + std::chrono::seconds (1);

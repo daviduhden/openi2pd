@@ -26,6 +26,7 @@
 #include <string>
 #include <thread>
 #include <mutex>
+#include <condition_variable>
 #include <memory>
 #include <random>
 #include <functional>
@@ -422,10 +423,12 @@ namespace tunnel
 		Tunnels ();
 		~Tunnels ();
 		// Stop() tears down the worker, the transit worker and all runtime
-		// tunnel maps. Start()/Stop() cycles are supported for an orderly
-		// restart with no in-flight traffic; wire messages queued for the old
-		// instance are dropped and must be retransmitted by peers. Producers
-		// must be quiesced across restart; posts carry no instance
+		// tunnel maps. Start() publishes worker readiness and returns only
+		// after the worker enters its loop, so callers can stop immediately
+		// without a startup delay. Start()/Stop() cycles are supported for an
+		// orderly restart with no in-flight traffic; wire messages queued for
+		// the old instance are dropped and must be retransmitted by peers.
+		// Producers must be quiesced across restart; posts carry no instance
 		// generation.
 		void Start ();
 		void Stop ();
@@ -570,6 +573,9 @@ namespace tunnel
 		// admission sections, so producers reject promptly while Stop joins.
 		std::mutex m_LifecycleMutex;
 		std::mutex m_QueueAdmissionMutex;
+		std::mutex m_WorkerStateMutex;
+		std::condition_variable m_WorkerStateChanged;
+		bool m_WorkerReady = false;
 		std::unique_ptr<std::thread> m_Thread;
 		i2p::util::MemoryPoolMt<I2NPMessageBuffer<I2NP_TUNNEL_ENPOINT_MESSAGE_SIZE>>
 			m_I2NPTunnelEndpointMessagesMemoryPool;
