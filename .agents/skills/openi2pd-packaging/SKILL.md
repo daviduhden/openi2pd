@@ -570,10 +570,13 @@ of manager startup and of the existing start-limit settings.
   text variable as a grep filename operand (use a here-string). Give the
   concurrent Fedora 44/45/Rawhide RPM and Mock jobs generous timeouts
   (3.5-hour container/5-hour job); Fedora LTO and Mock builds exceeded 75/100
-  minutes under contention while sibling runs succeeded. Arch/Artix rows also
-  build the base package and a dotted-pkgrel upgrade package (two full LTO
-  compiles); the container budget must exceed two hours or otherwise valid
-  upgrade builds hit exit 124 near the end, while sibling rows complete.
+  minutes under contention while sibling runs succeeded. Arch/Artix rows
+  build and test the base package, then a dotted-pkgrel upgrade package;
+  skipping the repeated test build (`--nocheck` plus a rendered
+  `BUILD_TESTING=OFF`) reduces the second LTO compile while preserving the
+  installed payload. The container budget is 4.5 hours (5-hour job) because
+  Arch systemd rows were slower than Artix rows and otherwise hit exit 124
+  near the end of the upgrade build while sibling rows completed.
 
 ## Do not
 

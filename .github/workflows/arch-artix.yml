@@ -129,7 +129,7 @@ jobs:
           docker image inspect --format \
             'image={{.Id}} repo_digests={{json .RepoDigests}}' \
             "$ARCH_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
-          timeout --kill-after=30s 12600s docker run --rm \
+          timeout --kill-after=30s 16200s docker run --rm \
             -v "$PWD:/work" -w /work \
             -e DISTRO_ID -e DISTRO_NAME -e INIT_SYSTEM -e RECIPE_DIRS \
             -e ARCH_IMAGE="$ARCH_IMAGE" \
@@ -205,7 +205,7 @@ jobs:
           docker image inspect --format \
             'image={{.Id}} repo_digests={{json .RepoDigests}}' \
             "$ARCH_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
-          timeout --kill-after=30s 12600s docker run --rm \
+          timeout --kill-after=30s 16200s docker run --rm \
             --privileged --cap-add SYS_ADMIN \
             -v "$PWD:/work" -w /work \
             -e DISTRO_ID -e DISTRO_NAME -e INIT_SYSTEM -e RECIPE_DIRS \

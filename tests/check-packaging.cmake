@@ -574,8 +574,12 @@ assert_contains("${arch_build_script}" "NoExtract"
   "Arch/Artix validation must document the container NoExtract constraint")
 assert_absent("${arch_build_script}" "(?:"
   "Arch/Artix shell-shebang detection must use portable POSIX ERE")
-assert_contains("${arch_workflow}" "timeout --kill-after=30s 12600s docker run"
+assert_contains("${arch_workflow}" "timeout --kill-after=30s 16200s docker run"
   "Arch/Artix container timeout must allow base plus upgrade LTO rebuilds")
+assert_contains("${arch_build_script}" "--nocheck"
+  "Arch/Artix upgrade package build must skip the repeated CTest run")
+assert_contains("${arch_build_script}" "-DBUILD_TESTING=OFF"
+  "Arch/Artix upgrade package build must skip the repeated test build")
 assert_contains("${arch_workflow}" "timeout-minutes: 300"
   "Arch/Artix job timeout must exceed the container budget")
 assert_contains("${rpm_workflow}" "timeout --kill-after=30s 12600s docker run"

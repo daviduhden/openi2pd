@@ -2846,5 +2846,10 @@ rows (`artix-s6`, `artix-git-s6`, `artix-dinit`, `artix-git-dinit`,
 ownership checks and portable shell-shebang detection. The remaining four
 rows (`arch`, `arch-git`, `artix-openrc`, `artix-runit`) hit exit 124 at
 the 2-hour container boundary while rebuilding the dotted-pkgrel upgrade
-package (a second full LTO compile). The workflow now allows 12600 s per
-container and 300 minutes per job; a fresh full Arch/Artix run is pending.
+package (a second full LTO compile). The workflow raised the budget to
+12600 s and 300 minutes; run `51560936081` on `68ec17f44` then completed
+all eight Artix rows but the two Arch systemd rows (`arch`, `arch-git`)
+still hit exit 124 during the upgrade rebuild. Upgrade builds now pass
+`--nocheck` and render `BUILD_TESTING=OFF` (installed payload unchanged,
+repeated test build skipped), and the container/job budget is 16200 s/300
+minutes pending a fresh run.

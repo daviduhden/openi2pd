@@ -322,16 +322,29 @@ build_recipe() {
   local build_dir="$parent/$label"
   local pkgdest="$build_dir/pkgs"
   render_recipe "$recipe_rel" "$build_dir" "$pkgrel_override"
+  if [ -n "$pkgrel_override" ]; then
+    # The dotted-pkgrel upgrade package installs the same payload as the
+    # already tested base row; skip compiling the test executables and the
+    # repeated CTest run to avoid a second full test build.
+    sed -i 's/-DBUILD_TESTING=ON/-DBUILD_TESTING=OFF/' "$build_dir/PKGBUILD"
+    grep -Fq -- '-DBUILD_TESTING=OFF' "$build_dir/PKGBUILD" ||
+      fail "upgrade PKGBUILD lacks BUILD_TESTING=OFF for $recipe_rel"
+    bash -n "$build_dir/PKGBUILD" ||
+      fail "rendered upgrade PKGBUILD has invalid bash syntax for $recipe_rel"
+  fi
   mkdir -p "$pkgdest"
   chown -R builder:builder "$build_dir"
   # Artix init packages depend on the split openi2pd package built in this
   # same run but not yet installed in pacman; verify names/versions via
   # .SRCINFO/pacman metadata and install the complete set together later.
   local makepkg_args=(--noconfirm --force --nodeps)
+  local chroot_makepkg_args=(--noconfirm --nodeps)
   local suffix=base
   if [ -z "$pkgrel_override" ]; then
     makepkg_args+=(--cleanbuild)
   else
+    makepkg_args+=(--nocheck)
+    chroot_makepkg_args+=(--nocheck)
     suffix=upgrade
   fi
   local build_log="$output_dir/build-$label-$suffix.log"
@@ -341,7 +354,7 @@ build_recipe() {
       SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         PACKAGER='openi2pd CI <ci@users.noreply.github.com>' \
         PKGDEST="$pkgdest" \
-        makechrootpkg -c -r "$chroot_parent" -- --noconfirm --nodeps
+        makechrootpkg -c -r "$chroot_parent" -- "${chroot_makepkg_args[@]}"
     ) 2>&1 | tee "$build_log"; then
       fail "makechrootpkg failed for recipe $recipe_rel"
     fi

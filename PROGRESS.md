@@ -10675,8 +10675,12 @@ corrections, all now Implemented / static pending fresh CI:
   `51536425682` completed six rows successfully (including docs/man
   package-ownership checks, shell syntax and upgrade/remove lifecycles);
   four slower rows reached the upgrade rebuild and hit the 2-hour
-  container timeout, so the container budget is now 3.5 hours with a
-  5-hour job timeout pending a fresh run. Fedora `9d41ebab5` passed Fedora
+  container timeout, so the container budget was raised to 3.5 hours.
+  Follow-up `68ec17f44` completed all eight Artix rows; the two Arch
+  systemd rows still timed out during the second upgrade compile, so the
+  upgrade package now uses `--nocheck` with `BUILD_TESTING=OFF` (same
+  payload) and the budget is 4.5 hours/5 hours pending a fresh run.
+  Fedora `9d41ebab5` passed Fedora
   44/45 RPM builds, 211/211 tests, rpmlint and payload checks; rawhide
   rpmlint 2.10 reported the unused technical-spelling filter as an error
   and Mock hit its 100-minute timeout under load. Summaries/descriptions

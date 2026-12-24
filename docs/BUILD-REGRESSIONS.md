@@ -212,9 +212,13 @@ were corrected statically and then re-run:
   `artix-git-runit`, `artix-git-openrc`); the remaining four rows
   (`arch`, `arch-git`, `artix-openrc`, `artix-runit`) reached the second
   (dotted-pkgrel upgrade) full rebuild and hit the 2-hour container
-  timeout with exit 124. The workflow now allows 3.5 hours per container
-  (5-hour job) for the base-plus-upgrade LTO builds; a fresh full
-  Arch/Artix run is pending.
+  timeout with exit 124. A follow-up run `68ec17f44`/`51560936081` with a
+  3.5-hour budget completed all eight Artix rows successfully, while the
+  two Arch Linux systemd rows (`arch`, `arch-git`) hit exit 124 during
+  the upgrade rebuild at 3.5 hours. The upgrade package now skips the
+  repeated test build (`--nocheck` plus rendered `BUILD_TESTING=OFF`,
+  keeping the installed payload identical) and the container/job budget is
+  4.5/5 hours; a fresh Arch/Artix run is pending.
 - Fedora `7f7592909`/`51536441751`: the Mock rebuild succeeded (211/211
   tests passed and all RPMs built), and Fedora 44 build/check passed
   211/211 before the helper failed on rpmlint errors
