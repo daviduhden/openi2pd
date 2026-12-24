@@ -124,7 +124,7 @@ template <typename TeardownHandler>
 void async_teardown (boost::beast::role_type, i2p::client::BoostAsyncStream & stream, TeardownHandler && handler)
 {
 	auto s = stream.GetStream ();
-	if (s) s->Close ();
+	if (s) s->AsyncClose ();
 	handler (boost::system::error_code ()); // TODO: check stream's status
 }
 }

@@ -46,6 +46,7 @@
 #include "Garlic.h"
 #include "Tunnel.h"
 #include "util.h" // MemoryPool
+#include "AtomicSharedPtr.h"
 #include "StreamingThrottle.h"
 #include "ECIESX25519AEADRatchetSession.h"
 
@@ -302,13 +303,13 @@ namespace stream
 
 		void Add (std::shared_ptr<SendBuffer> && buf);
 		size_t Get (uint8_t * buf, size_t len);
-		size_t GetSize () const { return m_Size; };
+		size_t GetSize () const { return m_Size.load (std::memory_order_relaxed); };
 		bool IsEmpty () const { return m_Buffers.empty (); };
 		void CleanUp ();
 
 	private:
 		std::list<std::shared_ptr<SendBuffer>> m_Buffers;
-		size_t m_Size;
+		std::atomic<size_t> m_Size;
 	};
 
 	enum StreamStatus
@@ -440,14 +441,18 @@ namespace stream
 	///
 	/// Every state-machine entry point (`HandleNextPacket`, `SendBuffer`,
 	/// `ProcessAck`, `Close`, `Terminate`, the timers) runs on the owning
-	/// destination's io_context, so the members are not mutex-guarded;
-	/// only the `Async*` helpers may be called from another thread, and
-	/// they post onto that context. `Receive()` blocks the calling thread
-	/// until such a posted read completes, so it must never run on the
-	/// service thread itself; its completion state is heap-owned because the
-	/// posted read may outlive the wait. `Packet` objects come from and
-	/// return to the destination's pool, and `m_LocalDestinationOwner` keeps
-	/// the destination alive for handlers that outlive its map entry.
+	/// destination's io_context. Read-only status, port, send-buffer-size,
+	/// packet-counter and remote-identity accessors publish atomic or
+	/// synchronized snapshots, so SAM/service-thread polls may call them
+	/// from another thread. `ReadSome`, `Close` and `Cancel` still require
+	/// the owning executor; other threads use `AsyncReadSome` and
+	/// `AsyncClose`, and the `Async*` helpers post onto that context.
+	/// `Receive()` blocks the calling thread until such a posted read
+	/// completes, so it must never run on the service thread itself; its
+	/// completion state is heap-owned because the posted read may outlive
+	/// the wait. `Packet` objects come from and return to the destination's
+	/// pool, and `m_LocalDestinationOwner` keeps the destination alive for
+	/// handlers that outlive its map entry.
 	class Stream : public std::enable_shared_from_this<Stream>
 	{
 	public:
@@ -459,20 +464,20 @@ namespace stream
 		uint32_t GetSendStreamID () const { return m_SendStreamID; };
 		uint32_t GetRecvStreamID () const { return m_RecvStreamID; };
 		std::shared_ptr<const i2p::data::LeaseSet> GetRemoteLeaseSet () const { return m_RemoteLeaseSet; };
-		std::shared_ptr<const i2p::data::IdentityEx> GetRemoteIdentity () const { return m_RemoteIdentity; };
+		std::shared_ptr<const i2p::data::IdentityEx> GetRemoteIdentity () const { return m_RemoteIdentity.Load (); };
 		/// Payload limit on the destination executor.
 		size_t GetPayloadLimit () const { return m_MTU; }
-		bool IsOpen () const { return m_Status == eStreamStatusOpen; };
-		bool IsEstablished () const { return m_SendStreamID; };
+		bool IsOpen () const { return GetStatus () == eStreamStatusOpen; };
+		bool IsEstablished () const { return m_Established.load (std::memory_order_acquire); };
 		bool IsIncoming () const { return m_IsIncoming; };
-		StreamStatus GetStatus () const { return m_Status; };
+		StreamStatus GetStatus () const { return m_Status.load (std::memory_order_acquire); };
 		// SAM 3.2 stream notifications: remote (peer) port and local port.
-		uint16_t GetRemotePort () const { return m_Port; };
-		uint16_t GetLocalPort () const { return m_LocalPort; };
+		uint16_t GetRemotePort () const { return m_Port.load (std::memory_order_relaxed); };
+		uint16_t GetLocalPort () const { return m_LocalPort.load (std::memory_order_relaxed); };
 		void SetPorts (uint16_t remotePort, uint16_t localPort)
 		{
-			m_Port = remotePort;
-			m_LocalPort = localPort;
+			m_Port.store (remotePort, std::memory_order_relaxed);
+			m_LocalPort.store (localPort, std::memory_order_relaxed);
 		};
 		StreamingDestination & GetLocalDestination () { return m_LocalDestination; };
 		boost::asio::io_context & GetService () { return m_Service; };
@@ -491,7 +496,16 @@ namespace stream
 
 		template <typename Buffer, typename ReceiveHandler>
 		void AsyncReceive (const Buffer & buffer, ReceiveHandler && handler, int timeout = 0, size_t minSize = 0);
+		using ReadSomeHandler = SendHandler;
+		/// Drain buffered payload. Must run on the owning destination executor;
+		/// other threads use AsyncReadSome.
 		size_t ReadSome (uint8_t * buf, size_t len) { return ConcatenatePackets (buf, len); };
+		/// Drain buffered payload on the owning executor and invoke `handler`
+		/// there with the transferred byte count. The posted task holds only a
+		/// weak stream reference and reports operation_aborted if the stream is
+		/// gone. `buf` must stay valid until the handler runs; retain its owner
+		/// in the handler when it is caller-owned.
+		void AsyncReadSome (uint8_t * buf, size_t len, ReadSomeHandler && handler);
 		/// Blocking read for callers outside the destination service.
 		///
 		/// `timeout` bounds the wait in seconds. The read itself is posted
@@ -512,8 +526,8 @@ namespace stream
 		void Close ();
 		void Cancel () { m_ReceiveTimer.cancel (); };
 
-		size_t GetNumSentBytes () const { return m_NumSentBytes; };
-		size_t GetNumReceivedBytes () const { return m_NumReceivedBytes; };
+		size_t GetNumSentBytes () const { return m_NumSentBytes.load (std::memory_order_relaxed); };
+		size_t GetNumReceivedBytes () const { return m_NumReceivedBytes.load (std::memory_order_relaxed); };
 		size_t GetSendQueueSize () const { return m_SentPackets.size (); };
 		size_t GetReceiveQueueSize () const { return m_ReceiveQueue.size (); };
 		size_t GetSendBufferSize () const { return m_SendBuffer.GetSize (); };
@@ -540,15 +554,20 @@ namespace stream
 
 		// Deterministic test seams: force the wire state of a stream so the
 		// post-CLOSE/RESET behaviour can be checked without a live peer.
-		void SetStatusForTesting (StreamStatus status) { m_Status = status; }
+		void SetStatusForTesting (StreamStatus status) { m_Status.store (status); }
 		void SetStreamIDsForTesting (uint32_t sendStreamID, uint32_t recvStreamID)
 		{
-			m_SendStreamID = sendStreamID;
+			SetSendStreamID (sendStreamID);
 			m_RecvStreamID = recvStreamID;
 		}
 
 	private:
 		void CleanUp ();
+		void SetSendStreamID (uint32_t sendStreamID)
+		{
+			m_SendStreamID = sendStreamID;
+			m_Established.store (sendStreamID != 0, std::memory_order_release);
+		}
 
 		void SendBuffer ();
 		void SendQuickAck ();
@@ -616,12 +635,13 @@ namespace stream
 	private:
 		boost::asio::io_context & m_Service;
 		uint32_t m_SendStreamID, m_RecvStreamID, m_SequenceNumber;
+		std::atomic<bool> m_Established { false };
 		uint32_t m_DropWindowDelaySequenceNumber;
 		uint32_t m_TunnelsChangeSequenceNumber;
 		int32_t m_LastReceivedSequenceNumber;
 		int32_t m_PreviousReceivedSequenceNumber;
 		int32_t m_LastConfirmedReceivedSequenceNumber; // for limit inbound speed
-		StreamStatus m_Status;
+		std::atomic<StreamStatus> m_Status;
 		bool m_IsIncoming, m_IsAckSendScheduled, m_IsNAcked, m_IsFirstACK, m_IsResendNeeded, m_IsFirstRttSample,
 			m_IsSendTime, m_IsWinDropped, m_IsChoking2, m_IsChoking3, m_IsClientChoked, m_IsClientChoked2,
 			m_IsTimeOutResend, m_IsImmediateAckRequested, m_IsRemoteLeaseChangeInProgress, m_IsBufferEmpty,
@@ -633,7 +653,7 @@ namespace stream
 		std::shared_ptr<StreamingDestination> m_LocalDestinationOwner;
 		StreamingDestination & m_LocalDestination;
 		// own reference: the stream may outlive the destination's map entry
-		std::shared_ptr<const i2p::data::IdentityEx> m_RemoteIdentity;
+		i2p::util::AtomicSharedPtr<const i2p::data::IdentityEx> m_RemoteIdentity;
 		std::shared_ptr<const i2p::crypto::Verifier> m_TransientVerifier; // in case of offline key
 		std::shared_ptr<const i2p::data::LeaseSet> m_RemoteLeaseSet;
 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> m_RoutingSession;
@@ -646,8 +666,8 @@ namespace stream
 		std::list<Packet *> m_SentPackets;
 		std::list<Packet *> m_NACKedPackets;
 		boost::asio::steady_timer m_ReceiveTimer, m_SendTimer, m_ResendTimer, m_AckSendTimer;
-		size_t m_NumSentBytes, m_NumReceivedBytes;
-		uint16_t m_Port, m_LocalPort;
+		std::atomic<size_t> m_NumSentBytes, m_NumReceivedBytes;
+		std::atomic<uint16_t> m_Port, m_LocalPort;
 
 		SendBufferQueue m_SendBuffer;
 		bool m_PathLoss = false;
@@ -1095,7 +1115,7 @@ namespace stream
 			[s, buffer, handler = std::move (handler), timeout, minSize] (void) mutable
 			{
 				if (!s->m_ReceiveQueue.empty ()
-					|| (s->m_Status != eStreamStatusNew && s->m_Status != eStreamStatusOpen))
+					|| (s->m_Status.load () != eStreamStatusNew && s->m_Status.load () != eStreamStatusOpen))
 					s->HandleReceiveTimer (boost::asio::error::make_error_code (boost::asio::error::operation_aborted),
 						buffer, handler, 0);
 				else
@@ -1129,7 +1149,7 @@ namespace stream
 				// (eof) and a RESET is connection_reset, exactly like a socket,
 				// while operation_aborted means the read itself was cancelled.
 				boost::system::error_code retCode;
-				switch (m_Status)
+				switch (m_Status.load ())
 				{
 				case eStreamStatusClosed:
 				case eStreamStatusTerminated:
@@ -1152,7 +1172,7 @@ namespace stream
 			if (remainingTimeout <= 0)
 			{
 				m_SizeToReceive = 0;
-				if (m_Status != eStreamStatusTerminated)
+				if (m_Status.load () != eStreamStatusTerminated)
 					handler (boost::asio::error::make_error_code (boost::asio::error::timed_out), 0);
 			}
 			else

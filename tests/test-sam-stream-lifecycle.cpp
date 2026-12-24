@@ -5,15 +5,19 @@
  * openi2pd: test sam stream lifecycle.
  *
  * Exercises SAM session state: bounded synchronized accept-queue
- * transfer, FIFO and concurrent producers and, over loopback UDP only,
- * serialized datagram sends with handler-owned buffers.
+ * transfer, FIFO and concurrent producers, over loopback UDP only,
+ * serialized datagram sends with handler-owned buffers, and a
+ * singleThread=false destination whose Stream executor mutates state
+ * while the SAM executor polls, closes and drains it.
  *
  */
 
+#include <algorithm>
 #include <atomic>
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <functional>
 #include <future>
 #include <iostream>
@@ -36,6 +40,26 @@
 #include "Config.h"
 #include "Crypto.h"
 #include "Modern.h"
+
+namespace i2p::stream
+{
+struct StreamReceiveTestAccess
+{
+	static void Restore (Stream & stream, const uint8_t * data, size_t len)
+	{
+		stream.PushBackReceived (data, len);
+	}
+	static void SetIdentity (Stream & stream, std::shared_ptr<const i2p::data::IdentityEx> identity)
+	{
+		stream.m_RemoteIdentity = std::move (identity);
+	}
+	static void QueueSend (Stream & stream, size_t len)
+	{
+		stream.m_SendBuffer.Add (std::make_shared<SendBuffer> (len));
+	}
+	static void ClearSend (Stream & stream) { stream.m_SendBuffer.CleanUp (); }
+};
+}
 
 namespace i2p::client
 {
@@ -88,6 +112,14 @@ struct SAMDatagramTestAccess
 	{
 		socket.HandleI2PAcceptOnService (std::move (stream));
 	}
+
+	static void AttachStream (SAMSocket & socket, std::shared_ptr<i2p::stream::Stream> stream)
+	{
+		socket.m_SocketType = SAMSocketType::eSAMSocketTypeStream;
+		socket.m_Stream = std::move (stream);
+	}
+
+	static void CallI2PReceive (SAMSocket & socket) { socket.I2PReceive (); }
 
 	static void ForwardDirect (SAMSocket & socket, std::string_view params)
 	{
@@ -171,17 +203,23 @@ struct SamTestClient
 };
 
 template <typename F>
-void RunOnSAMService (SAMBridge & bridge, F && fn)
+void RunOnService (boost::asio::io_context & service, F && fn)
 {
 	auto done = std::make_shared<std::promise<void>> ();
 	auto future = done->get_future ();
-	boost::asio::post (bridge.GetService (),
+	boost::asio::post (service,
 		[done, fn = std::forward<F> (fn)] () mutable
 		{
 			fn ();
 			done->set_value ();
 		});
 	assert (future.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+}
+
+template <typename F>
+void RunOnSAMService (SAMBridge & bridge, F && fn)
+{
+	RunOnService (bridge.GetService (), std::forward<F> (fn));
 }
 
 std::string Verifier (const std::string & prefix, const std::string & token)
@@ -1054,6 +1092,273 @@ void TestSAMForwardOptions ()
 	bridge.Stop ();
 }
 
+// singleThread=false gives the destination its own RunnableClientDestination
+// executor. SAM polls status/send-buffer/identity/ports while that executor
+// mutates them, then closes and drains the stream through the posted APIs.
+void TestSAMMultiThreadStream ()
+{
+	using namespace boost::asio;
+	using namespace i2p::stream;
+	using Access = SAMDatagramTestAccess;
+	SAMBridge bridge ("127.0.0.1", 0, 0, false);
+	bridge.Start ();
+
+	const auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto otherKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	std::shared_ptr<SAMSession> session;
+	RunOnSAMService (bridge,
+		[&bridge, &session, &keys] ()
+		{
+			i2p::util::Mapping params;
+			auto created = bridge.CreateSession ("sam-mt-stream", SAMSessionType::eSAMSessionTypeStream, keys.ToBase64 (),
+				params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (created);
+			session = *created;
+		});
+	assert (session);
+	auto dest = session->GetLocalDestination ();
+	assert (dest && dynamic_cast<i2p::client::RunnableClientDestination *> (dest.get ()) != nullptr);
+	auto & destService = dest->GetService ();
+	assert (&destService != &bridge.GetService ());
+
+	std::shared_ptr<StreamingDestination> streaming;
+	std::shared_ptr<Stream> stream;
+	RunOnService (destService,
+		[&] ()
+		{
+			streaming = dest->CreateStreamingDestination (0);
+			assert (streaming);
+			streaming->Start ();
+			stream = streaming->CreateStreamForTesting ();
+			assert (stream);
+			stream->SetPorts (1111, 2222);
+			stream->SetStreamIDsForTesting (0x11223344, 0x55667788);
+			stream->SetStatusForTesting (eStreamStatusOpen);
+			StreamReceiveTestAccess::SetIdentity (*stream, keys.GetPublic ());
+		});
+
+	// SAM-handler polling and destination-executor mutation overlap. The
+	// accessors must return snapshots without racing or dereferencing dead
+	// storage.
+	const auto localIdentity = keys.GetPublic ();
+	const auto peerIdentity = otherKeys.GetPublic ();
+	std::atomic<bool> stopPolling { false };
+	std::promise<void> pollStarted, pollDone, mutationDone;
+	boost::asio::post (bridge.GetService (),
+		[&] ()
+		{
+			pollStarted.set_value ();
+			while (!stopPolling.load (std::memory_order_relaxed))
+			{
+				const bool established = stream->IsEstablished ();
+				const auto status = stream->GetStatus ();
+				const auto buffered = stream->GetSendBufferSize ();
+				auto identity = stream->GetRemoteIdentity ();
+				const auto remotePort = stream->GetRemotePort ();
+				const auto localPort = stream->GetLocalPort ();
+				(void)established;
+				(void)status;
+				(void)buffered;
+				(void)remotePort;
+				(void)localPort;
+				if (identity) (void)identity->GetIdentHash ();
+			}
+			pollDone.set_value ();
+		});
+	auto pollStartedFuture = pollStarted.get_future ();
+	assert (pollStartedFuture.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+	boost::asio::post (destService,
+		[&] ()
+		{
+			for (unsigned i = 0; i < 2000; ++i)
+			{
+				stream->SetStatusForTesting ((i & 1) ? eStreamStatusOpen : eStreamStatusClosed);
+				stream->SetPorts (static_cast<uint16_t> (i), static_cast<uint16_t> (i + 1));
+				stream->SetStreamIDsForTesting ((i & 1) ? 0x11223344u : 0u, 0x55667788u);
+				StreamReceiveTestAccess::SetIdentity (*stream, (i & 1) ? localIdentity : peerIdentity);
+				if (i & 1)
+					StreamReceiveTestAccess::QueueSend (*stream, 64);
+				else
+					StreamReceiveTestAccess::ClearSend (*stream);
+			}
+			StreamReceiveTestAccess::ClearSend (*stream);
+			stream->SetStatusForTesting (eStreamStatusOpen);
+			stream->SetPorts (1111, 2222);
+			stream->SetStreamIDsForTesting (0x11223344, 0x55667788);
+			StreamReceiveTestAccess::SetIdentity (*stream, localIdentity);
+			mutationDone.set_value ();
+		});
+	auto mutationFuture = mutationDone.get_future ();
+	assert (mutationFuture.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+	stopPolling.store (true);
+	auto pollDoneFuture = pollDone.get_future ();
+	assert (pollDoneFuture.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+
+	// Closed stream with buffered bytes: the drain must run on the stream
+	// executor and return the bytes through the SAM service write queue.
+	const std::array<uint8_t, 8> payload { 'S', 'A', 'M', 'D', 'R', 'A', 'I', 'N' };
+	RunOnService (destService,
+		[&] ()
+		{
+			stream->SetStatusForTesting (eStreamStatusClosed);
+			StreamReceiveTestAccess::Restore (*stream, payload.data (), payload.size ());
+			assert (stream->GetReceiveQueueSize () == 1);
+		});
+	io_context peerIo;
+	ip::tcp::acceptor peerAcceptor (peerIo, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+	const auto peerEndpoint = peerAcceptor.local_endpoint ();
+	std::shared_ptr<SAMSocket> socket;
+	RunOnSAMService (bridge,
+		[&] ()
+		{
+			socket = std::make_shared<SAMSocket> (bridge);
+			boost::system::error_code ec;
+			socket->GetSocket ().open (ip::tcp::v4 (), ec);
+			assert (!ec);
+			socket->GetSocket ().connect (peerEndpoint, ec);
+			assert (!ec);
+			bridge.AddSocket (socket);
+			Access::AttachStream (*socket, stream);
+			Access::CallI2PReceive (*socket);
+		});
+	ip::tcp::socket peer (peerIo);
+	boost::system::error_code acceptError;
+	peerAcceptor.accept (peer, acceptError);
+	assert (!acceptError);
+	peer.non_blocking (true);
+	std::vector<uint8_t> received;
+	auto readDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (received.size () < payload.size () && std::chrono::steady_clock::now () < readDeadline)
+	{
+		std::array<uint8_t, 64> buffer {};
+		boost::system::error_code ec;
+		const auto n = peer.read_some (boost::asio::buffer (buffer), ec);
+		if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again)
+		{
+			std::this_thread::sleep_for (std::chrono::milliseconds (5));
+			continue;
+		}
+		if (ec == boost::asio::error::eof || ec == boost::asio::error::connection_reset) break;
+		assert (!ec);
+		received.insert (received.end (), buffer.data (), buffer.data () + n);
+	}
+	assert (received.size () == payload.size ());
+	assert (std::equal (payload.begin (), payload.end (), received.begin ()));
+	bool drained = false;
+	RunOnService (destService, [&] () { drained = stream->GetReceiveQueueSize () == 0; });
+	assert (drained);
+	bool terminated = false;
+	auto terminateDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (!terminated && std::chrono::steady_clock::now () < terminateDeadline)
+	{
+		RunOnSAMService (bridge, [&] () { terminated = socket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated; });
+		if (!terminated) std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	}
+	assert (terminated);
+	socket.reset ();
+
+	// A late drain completion after socket termination must not write or
+	// retain the socket. Block the destination executor so the termination
+	// wins deterministically before the posted drain runs.
+	ip::tcp::acceptor lateAcceptor (peerIo, ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+	const auto lateEndpoint = lateAcceptor.local_endpoint ();
+	std::shared_ptr<Stream> lateStream;
+	RunOnService (destService,
+		[&] ()
+		{
+			lateStream = streaming->CreateStreamForTesting ();
+			assert (lateStream);
+			lateStream->SetPorts (3333, 4444);
+			lateStream->SetStreamIDsForTesting (0x66778899, 0xAABBCCDD);
+			lateStream->SetStatusForTesting (eStreamStatusClosed);
+			const uint8_t lateByte = 0x5A;
+			StreamReceiveTestAccess::Restore (*lateStream, &lateByte, 1);
+			assert (lateStream->GetReceiveQueueSize () == 1);
+		});
+	std::shared_ptr<SAMSocket> lateSocket;
+	RunOnSAMService (bridge,
+		[&] ()
+		{
+			lateSocket = std::make_shared<SAMSocket> (bridge);
+			boost::system::error_code ec;
+			lateSocket->GetSocket ().open (ip::tcp::v4 (), ec);
+			assert (!ec);
+			lateSocket->GetSocket ().connect (lateEndpoint, ec);
+			assert (!ec);
+			bridge.AddSocket (lateSocket);
+			Access::AttachStream (*lateSocket, lateStream);
+		});
+	ip::tcp::socket latePeer (peerIo);
+	boost::system::error_code lateAcceptError;
+	lateAcceptor.accept (latePeer, lateAcceptError);
+	assert (!lateAcceptError);
+	latePeer.non_blocking (true);
+	std::weak_ptr<SAMSocket> weakLateSocket = lateSocket;
+	auto gatePromise = std::make_shared<std::promise<void>> ();
+	auto gateFuture = std::make_shared<std::future<void>> (gatePromise->get_future ());
+	auto blockerStarted = std::make_shared<std::promise<void>> ();
+	auto blockerFuture = blockerStarted->get_future ();
+	boost::asio::post (destService,
+		[gateFuture, blockerStarted] ()
+		{
+			blockerStarted->set_value ();
+			gateFuture->wait ();
+		});
+	assert (blockerFuture.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+	RunOnSAMService (bridge,
+		[&] ()
+		{
+			Access::CallI2PReceive (*lateSocket);
+			lateSocket->Terminate ("late drain fence");
+		});
+	lateSocket.reset ();
+	// The pending drain task holds only a weak socket reference, so
+	// terminating the socket releases it before the executor resumes.
+	assert (weakLateSocket.expired ());
+	gatePromise->set_value ();
+	bool lateDrained = false;
+	auto fenceDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (!lateDrained && std::chrono::steady_clock::now () < fenceDeadline)
+	{
+		RunOnService (destService, [&] () { lateDrained = lateStream->GetReceiveQueueSize () == 0; });
+		if (!lateDrained) std::this_thread::yield ();
+	}
+	assert (lateDrained);
+	bool lateClosed = false;
+	std::vector<uint8_t> lateBytes;
+	auto lateDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (!lateClosed && std::chrono::steady_clock::now () < lateDeadline)
+	{
+		std::array<uint8_t, 32> buffer {};
+		boost::system::error_code ec;
+		const auto n = latePeer.read_some (boost::asio::buffer (buffer), ec);
+		if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again)
+		{
+			std::this_thread::sleep_for (std::chrono::milliseconds (5));
+			continue;
+		}
+		if (ec == boost::asio::error::eof || ec == boost::asio::error::connection_reset)
+		{
+			lateClosed = true;
+			break;
+		}
+		assert (!ec);
+		lateBytes.insert (lateBytes.end (), buffer.data (), buffer.data () + n);
+	}
+	assert (lateClosed && lateBytes.empty ());
+
+	RunOnSAMService (bridge,
+		[&bridge, &session] ()
+		{
+			bridge.CloseSession ("sam-mt-stream");
+			auto local = session ? session->GetLocalDestination () : nullptr;
+			if (local && local->GetRefCounter () == 0) context.DeleteLocalDestination (local);
+		});
+	bridge.Stop ();
+}
+
 // Hold the executor idle so neither admission limit depends on
 // loopback speed. Stop must revoke even the unconsumed first wake.
 void TestDatagramAdmission ()
@@ -1125,6 +1430,7 @@ int main ()
 	TestSAMAcceptOwnership ();
 	TestSAMForwardRejectsBusySocket ();
 	TestSAMForwardOptions ();
+	TestSAMMultiThreadStream ();
 	TestDatagramAdmission ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer

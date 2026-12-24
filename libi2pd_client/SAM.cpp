@@ -231,7 +231,6 @@ namespace client
 		m_Timer.cancel ();
 		if (m_ForwardResolver)
 		{
-			boost::system::error_code ignored;
 			m_ForwardResolver->cancel ();
 			m_ForwardResolver.reset ();
 		}
@@ -1852,7 +1851,6 @@ namespace client
 					return;
 				if (s->m_ForwardResolver)
 				{
-					boost::system::error_code ignored;
 					s->m_ForwardResolver->cancel ();
 					s->m_ForwardResolver.reset ();
 				}
@@ -2666,24 +2664,59 @@ namespace client
 				|| m_Stream->GetStatus () == i2p::stream::eStreamStatusOpen) // regular
 			{
 				m_IsI2PReceiving = true;
+				auto weak = weak_from_this ();
+				std::weak_ptr<i2p::stream::Stream> expected = m_Stream;
 				m_Stream->AsyncReceive (boost::asio::buffer (m_StreamBuffer, SAM_STREAM_BUFFER_SIZE),
-					std::bind (&SAMSocket::HandleI2PReceive, shared_from_this (), std::placeholders::_1,
-						std::placeholders::_2),
+					[weak, expected] (const boost::system::error_code & ecode, std::size_t bytes_transferred)
+					{
+						auto socket = weak.lock ();
+						if (!socket || socket->m_Owner.IsStopping ()) return;
+						boost::asio::post (socket->m_Owner.GetService (),
+							[socket, expected, ecode, bytes_transferred] ()
+							{
+								if (socket->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated
+									|| socket->m_Owner.IsStopping ()) return;
+								auto current = expected.lock ();
+								if (!current || socket->m_Stream != current) return;
+								socket->HandleI2PReceiveOnService (ecode, bytes_transferred);
+							});
+					},
 					SAM_SOCKET_CONNECTION_MAX_IDLE);
 			}
 			else // closed by peer
 			{
 				auto buff = std::make_shared<uint8_t[]> (SAM_STREAM_BUFFER_SIZE);
-				// get remaining data
-				auto len = m_Stream->ReadSome (buff.get (), SAM_STREAM_BUFFER_SIZE);
-				if (len > 0) // still some data
-				{
-					auto s = shared_from_this ();
-					QueueI2PWrite (std::move (buff), len,
-						[s] (const boost::system::error_code &) { s->Terminate ("no more data"); });
-				}
-				else // no more data
-					Terminate ("no more data");
+				auto weak = weak_from_this ();
+				std::weak_ptr<i2p::stream::Stream> expected = m_Stream;
+				// ReadSome owns the receive queue: drain it on the stream's
+				// executor and return to the SAM service to finish the socket.
+				m_Stream->AsyncReadSome (buff.get (), SAM_STREAM_BUFFER_SIZE,
+					[weak, expected, buff] (const boost::system::error_code & ecode, std::size_t len) mutable
+					{
+						auto socket = weak.lock ();
+						if (!socket || socket->m_Owner.IsStopping ()) return;
+						boost::asio::post (socket->m_Owner.GetService (),
+							[socket, expected, buff = std::move (buff), ecode, len] () mutable
+							{
+								if (socket->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated
+									|| socket->m_Owner.IsStopping ()) return;
+								auto current = expected.lock ();
+								if (!current || socket->m_Stream != current) return;
+								if (ecode)
+								{
+									socket->Terminate ("no more data");
+									return;
+								}
+								if (len > 0) // still some data
+								{
+									auto s = socket;
+									socket->QueueI2PWrite (std::move (buff), len,
+										[s] (const boost::system::error_code &) { s->Terminate ("no more data"); });
+								}
+								else // no more data
+									socket->Terminate ("no more data");
+							});
+					});
 			}
 		}
 	}
@@ -2879,7 +2912,7 @@ namespace client
 		if (stream && (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated || !m_Socket.is_open ()))
 		{
 			LogPrint (eLogWarning, "SAM: Incoming stream arrived for a closed acceptor");
-			stream->Close ();
+			stream->AsyncClose ();
 			if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
 				Terminate ("SAM: acceptor socket closed");
 			return;
@@ -2897,7 +2930,7 @@ namespace client
 		if (!session || !SAMStreamDirectionAllowsReceive (session->Direction))
 		{
 			LogPrint (eLogWarning, "SAM: Incoming stream refused for non-receiving session");
-			stream->Close ();
+			stream->AsyncClose ();
 			// Leave m_IsAccepting set so Terminate re-arms the next queued
 			// ACCEPT for this port.
 			Terminate ("SAM: incoming stream refused");
@@ -2919,7 +2952,7 @@ namespace client
 			if (!remoteIdentity)
 			{
 				LogPrint (eLogError, "SAM: Incoming stream has no remote identity");
-				stream->Close ();
+				stream->AsyncClose ();
 				Terminate ("SAM: incoming stream missing identity");
 				return;
 			}
@@ -2969,7 +3002,7 @@ namespace client
 			m_SocketType == SAMSocketType::eSAMSocketTypeTerminated)
 		{
 			LogPrint (eLogWarning, "SAM: Incoming forward refused for non-receiving session");
-			stream->Close ();
+			stream->AsyncClose ();
 			return;
 		}
 		LogPrint (eLogDebug, "SAM: Incoming forward I2P connection for session ", m_ID);
@@ -3025,7 +3058,7 @@ namespace client
 					if (!remoteIdentity)
 					{
 						LogPrint (eLogError, "SAM: Forwarded stream has no remote identity");
-						stream->Close ();
+						stream->AsyncClose ();
 						newSocket->Terminate ("SAM: forwarded stream missing identity");
 						return;
 					}
