@@ -10984,9 +10984,12 @@ passed), matching the OpenBSD/sanitizer failure on earlier revisions.
   peer unreachable. The harness now waits on Java's
   `commSystem().isRunning()`/`clientManager().isAlive()` and published
   RouterInfo addresses, forces `i2np.udp.status=ok` for the isolated loopback
-  router, starts both routers before waiting 100 s from Java readiness, and
-  uses a 360 s client / 480 s wrapper deadline for native's probabilistic
-  unproven-profile retries.
+  router, starts Java first, waits 100 s from Java readiness, and then starts
+  native and the client so native's automatic one-hop bootstrap tunnels are
+  not declined; the 360 s client / 480 s wrapper deadline covers native's
+  probabilistic unproven-profile retries. The earlier `b9ef3a3a6` mixed jobs
+  `159765177932`/`159765177941` confirmed bootstrap declines when native
+  started together with Java.
 - `test-torrents-security` `TestInboundAcceptAuthority`: the fixture never set
   the base `I2PService` running gate, so `AddHandler` rejected live handlers;
   the accessor now calls qualified `I2PService::Start()` without launching

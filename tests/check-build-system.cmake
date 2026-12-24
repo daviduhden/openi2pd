@@ -1458,6 +1458,9 @@ assert_absent("${mixed_exchange}" "portOpen("
   "Mixed-router readiness must not probe Java NTCP2 with connect/close")
 assert_present("${mixed_exchange}" "i2p.streaming.profile"
   "Mixed-router I2CP session options must select interactive peer policy")
+read_required("${PROJECT_ROOT}/tests/interop/mixed-router-exchange.sh" mixed_script)
+assert_present("${mixed_script}" "sleep $((100 - elapsed))"
+  "Mixed-router script must wait out Java's startup tunnel throttle before native")
 read_required("${PROJECT_ROOT}/libi2pd/Destination.h" destination_header)
 assert_present("${destination_header}" "void Start () override;"
   "RunnableClientDestination::Start must carry override")

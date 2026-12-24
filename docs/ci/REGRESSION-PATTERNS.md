@@ -1323,10 +1323,12 @@ survived the Gradle/vcpkg Dependabot synchronization.
   set `i2np.udp.status=ok` so the router does not withdraw reachable
   addresses without a third peer for SSU2 peer testing.
 - `RouterThrottleImpl` clamps `rejectStartupTime` to 90 s. Wait out that
-  window before starting any native one-hop client session; with a single
-  peer the native shared three-hop pool cannot form a path, so it does not
-  consume the peer's tunnel-decline budget during the wait. The client
-  deadline must tolerate native's probabilistic unproven-profile retries.
+  window before starting native itself: `ManageInboundTunnels` and
+  `ManageOutboundTunnels` create one-hop router bootstrap tunnels as soon
+  as a peer is known, not only when the I2CP client starts. A declined
+  bootstrap tunnel sets `IsDeclinedRecently` for 5.5 minutes. Start Java
+  first, wait 100 s, then start native and the client; give the client
+  360 s for native's probabilistic unproven-profile retries.
 - `I2PService::AddHandler()` requires the base service's running gate.
   Fixtures that call `CreateInboundAcceptor()` directly must invoke the
   qualified base `I2PService::Start()`; setting only `m_Stopping` and the

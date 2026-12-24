@@ -163,16 +163,20 @@ java_pid=
 "$java" -cp "$classpath" MixedRouterExchange seed "$native_root/router.info" "$java_root" \
 	>"$work/seed-native.log" 2>&1
 
-# Restart both routers with each other's signed RouterInfo in netDb. Start
-# Java first so its listeners exist before native starts, then let both
-# processes settle. Java RouterThrottleImpl clamps rejectStartupTime to a
-# 90 s minimum and declines inbound tunnel builds until then. The native
-# router may create only the one-hop client pool after the I2CP client
-# starts; the shared three-hop pool cannot form a path with one peer, so
-# waiting before starting the client avoids a declined first build while
-# preserving the connected transport.
+# Restart both routers with each other's signed RouterInfo in netDb. Java
+# RouterThrottleImpl clamps rejectStartupTime to a 90 s minimum and declines
+# inbound tunnel builds until then. Native creates one-hop router bootstrap
+# tunnels (inbound/outbound) as soon as it learns a peer, plus the client
+# one-hop pool, so start native only after Java's startup window has elapsed;
+# otherwise the only peer is marked declined for 5.5 minutes. Java readiness
+# no longer probes NTCP2 with connect/close, so loopback is not blocked.
 start_java_server run
 java_started_at=$(date +%s)
+elapsed=$(( $(date +%s) - java_started_at ))
+if [ "$elapsed" -lt 100 ]; then
+	printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
+	sleep $((100 - elapsed))
+fi
 start_native run
 kill -0 "$native_pid" 2>/dev/null || {
 	printf '%s\n' 'native router exited during run startup' >&2
@@ -182,11 +186,6 @@ kill -0 "$java_pid" 2>/dev/null || {
 	printf '%s\n' 'Java router exited during run startup' >&2
 	exit 1
 }
-elapsed=$(( $(date +%s) - java_started_at ))
-if [ "$elapsed" -lt 100 ]; then
-	printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
-	sleep $((100 - elapsed))
-fi
 if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	-cp "$classpath" MixedRouterExchange client \
 	"$reference/installer/resources" "$client_root" 28655 28654 >"$work/client.log" 2>&1; then

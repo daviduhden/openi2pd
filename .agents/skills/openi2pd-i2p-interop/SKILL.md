@@ -976,17 +976,17 @@ a new advertised network capability.
   peers before the handshake. Set `i2np.udp.status=ok` so an isolated
   loopback Java router does not demote itself to firewalled without a third
   router for SSU2 peer testing, and keep `router.forceBandwidthClass=X` plus
-  the interactive streaming profile so the sole peer is selectable. Start
-  Java and native together after Java's readiness marker; Java
+  the interactive streaming profile so the sole peer is selectable. Java
   `RouterThrottleImpl` clamps `rejectStartupTime` to a 90 s minimum and
-  declines inbound tunnel builds until then. Wait out that window (100 s
-  from readiness) before starting the I2CP client: the native shared
-  three-hop pool cannot form a path with one peer, so the waiting period
-  produces no declined build for the only peer. Allow the client 360 s and
-  the script 480 s because native's probabilistic `IsBad()` unproven-peer
-  check may retry selection before the first tunnel response. On failure
-  print native startup/error lines and the Java router log files, not just
-  the last tail lines.
+  declines inbound tunnel builds until then. Native creates one-hop router
+  bootstrap tunnels automatically from `ManageInboundTunnels` /
+  `ManageOutboundTunnels` as soon as it knows a peer, not only after the
+  I2CP client connects; therefore start Java first, wait 100 s, then start
+  native (and the client), so the bootstrap and client builds are accepted
+  instead of marking the sole peer declined for 5.5 minutes. Allow the
+  client 360 s and the script 480 s for native's probabilistic `IsBad()`
+  unproven-profile retries. On failure print native startup/error lines and
+  the Java router log files, not just the last tail lines.
 - Cross-check the rest of the December 24 alignment when touching these
   surfaces: SOCKS5 RESOLVE BND.PORT=1, I2PControl knownpeers/self and Java
   NETWORK_STATUS ordinals, HostLookup timeout (15 s default minus 500 ms

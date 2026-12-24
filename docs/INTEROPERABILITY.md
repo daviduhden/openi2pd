@@ -1707,10 +1707,11 @@ compilation and Pending CI tests; no run on the current worktree exists.
   fixed loopback NTCP2/SSU2/I2CP ports with reseed/proxies/SAM/BOB/TUI/
   I2PControl disabled, creates both identities, seeds each signed
   `router.info` into the other's canonical `netDb/rX/routerInfo-*.dat`
-  shard, restarts both routers, waits 100 s from Java's readiness marker
-  so Java's 90 s startup tunnel throttle cannot decline the first build,
-  and verifies exact bidirectional I2CP datagram payloads through Java
-  I2CP client sessions (360-second client deadline, 480-second wrapper).
+  shard, starts Java, waits 100 s from Java's readiness marker, then starts
+  native and the I2CP client so Java's 90 s startup tunnel throttle cannot
+  decline native's automatic one-hop bootstrap or client builds, and
+  verifies exact bidirectional I2CP datagram payloads through Java I2CP
+  client sessions (360-second client deadline, 480-second wrapper).
   Java readiness uses its own `commSystem().isRunning()` and
   `clientManager().isAlive()` state; TCP connect/close probes of the
   NTCP2 port are forbidden because Java blocks that IP for 43 minutes.
