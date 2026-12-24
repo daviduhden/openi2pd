@@ -1175,7 +1175,8 @@ namespace torrents
 				|| (cp >= 0xD800 && cp <= 0xDFFF))
 				return false;
 			if (cp < 0x20 && cp != '\t' && cp != '\n') return false;
-			if (cp == 0x7F) return false;
+			// Unicode category Cc: DEL and C1 (U+0080..U+009F).
+			if (cp == 0x7F || (cp >= 0x80 && cp <= 0x9F)) return false;
 		}
 		return true;
 	}
@@ -1490,6 +1491,10 @@ namespace torrents
 				m_FullFilePath);
 			return false;
 		}
+		// BEP 47 padding has no payload artifact: never open or create a
+		// path, document or isolated worker handle. The in-memory piece
+		// digest still authenticates the complete piece.
+		if (m_Padding) return true;
 		OpenLocked (true);
 		if (m_PayloadStorage ? !m_StorageHandle : m_File < 0) return false;
 		if (!len) return true;
@@ -1527,6 +1532,12 @@ namespace torrents
 				m_FullFilePath);
 			return false;
 		}
+		// Padding reads synthesize zero bytes without touching storage.
+		if (m_Padding)
+		{
+			if (len) std::fill_n (buf, len, uint8_t { 0 });
+			return true;
+		}
 		OpenLocked (false);
 		if (m_PayloadStorage ? !m_StorageHandle : m_File < 0) return false;
 		if (!len) return true;
@@ -1560,6 +1571,8 @@ namespace torrents
 	void TorrentFile::Complete ()
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
+		// A padding entry is layout-only and never becomes a payload file.
+		if (m_Padding) return;
 		m_IsPart = false;
 		CloseLocked ();
 	}
@@ -1572,6 +1585,8 @@ namespace torrents
 
 	void TorrentFile::OpenLocked (bool create)
 	{
+		// BEP 47 padding has no filesystem, document or worker path.
+		if (m_Padding) return;
 		// A final-name file is opened read-only for seeding. A later
 		// invalidation can force a re-download, which needs a writable
 		// descriptor; close and reopen instead of writing through the
@@ -1685,6 +1700,8 @@ namespace torrents
 	bool TorrentFile::ProbePayload ()
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
+		// Synthetic padding always supplies its declared zero bytes.
+		if (m_Padding) return true;
 		if (!m_PayloadStorage || m_StorageRootDir.empty ()) return m_File >= 0;
 		auto relative = m_FullFilePath.lexically_relative (m_StorageRootDir);
 		if (relative.empty () || !IsSafeRelativePath (relative)) return false;
@@ -1912,6 +1929,33 @@ namespace torrents
 		return m_IsVerified;
 	}
 
+	bool Piece::CompletePadding ()
+	{
+		std::lock_guard<std::mutex> l (m_Mutex);
+		if (!m_Blocks || m_IsSaving || m_IsVerificationPending) return false;
+		std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> digest (EVP_MD_CTX_new (), EVP_MD_CTX_free);
+		if (!digest || EVP_DigestInit_ex (digest.get (), EVP_sha1 (), nullptr) != 1) return false;
+		std::array<uint8_t, REQUEST_BLOCK_SIZE> zeros { };
+		for (size_t hashed = 0; hashed < m_Size;)
+		{
+			const auto chunk = std::min (zeros.size (), m_Size - hashed);
+			if (EVP_DigestUpdate (digest.get (), zeros.data (), chunk) != 1) return false;
+			hashed += chunk;
+		}
+		uint8_t hash[SHA_DIGEST_LENGTH] { };
+		unsigned int length = 0;
+		if (EVP_DigestFinal_ex (digest.get (), hash, &length) != 1 || length != sizeof (hash)) return false;
+		if (memcmp (hash, m_Hash, sizeof (hash))) return false;
+		++m_BlockEpoch;
+		DeleteDataBufferLocked ();
+		m_Blocks.reset ();
+		m_IsRequested = false;
+		m_IsSaving = false;
+		m_IsVerificationPending = false;
+		m_IsVerified = true;
+		return true;
+	}
+
 	bool Piece::IsVerified () const
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
@@ -1982,13 +2026,16 @@ namespace torrents
 		std::array<uint8_t, REQUEST_BLOCK_SIZE> buffer;
 		for (const auto & fragment : fragments)
 		{
+			const bool padding = fragment.file->IsPadding ();
 			for (size_t read = 0; read < fragment.fragmentSize;)
 			{
 				const size_t chunk = std::min (buffer.size (), fragment.fragmentSize - read);
-				if (stopping.load (std::memory_order_acquire) || GetBlockEpoch () != epoch
-					|| !fragment.file->Load (fragment.fileOffset + read, buffer.data (), chunk)
-					|| EVP_DigestUpdate (digest.get (), buffer.data (), chunk) != 1)
+				if (stopping.load (std::memory_order_acquire) || GetBlockEpoch () != epoch) return false;
+				if (padding)
+					std::fill_n (buffer.data (), chunk, uint8_t { 0 });
+				else if (!fragment.file->Load (fragment.fileOffset + read, buffer.data (), chunk))
 					return false;
+				if (EVP_DigestUpdate (digest.get (), buffer.data (), chunk) != 1) return false;
 				read += chunk;
 			}
 		}
@@ -2176,17 +2223,24 @@ namespace torrents
 					EVP_MD_CTX_new (), EVP_MD_CTX_free);
 				if (!digest || EVP_DigestInit_ex (digest.get (), EVP_sha1 (), nullptr) != 1) return false;
 				for (const auto & fragment : fragments)
+				{
+					const bool padding = fragment.file->IsPadding ();
 					for (size_t read = 0; read < fragment.fragmentSize;)
 					{
 						const auto count = std::min (buffer.size (), fragment.fragmentSize - read);
-						if (GetBlockEpoch () != epoch || !scratch->Transfer (fragment.fragmentOffset + read,
-								std::span<uint8_t> (buffer).first (count), false)
-							|| EVP_DigestUpdate (digest.get (), buffer.data (), count) != 1)
+						if (GetBlockEpoch () != epoch) return false;
+						if (padding)
+							std::fill_n (buffer.data (), count, uint8_t { 0 });
+						else if (!scratch->Transfer (fragment.fragmentOffset + read,
+									 std::span<uint8_t> (buffer).first (count), false))
 							return false;
-						if (copy && !fragment.file->Save (fragment.fileOffset + read, buffer.data (), count))
+						if (EVP_DigestUpdate (digest.get (), buffer.data (), count) != 1) return false;
+						if (copy && !padding
+							&& !fragment.file->Save (fragment.fileOffset + read, buffer.data (), count))
 							return false;
 						read += count;
 					}
+				}
 				std::array<uint8_t, SHA_DIGEST_LENGTH> hash;
 				unsigned int length = 0;
 				if (EVP_DigestFinal_ex (digest.get (), hash.data (), &length) != 1 || length != hash.size ())
@@ -2208,8 +2262,21 @@ namespace torrents
 		if (!CoversPayload (fragments)) return false;
 		for (const auto & fragment : fragments)
 		{
-			if (GetBlockEpoch () != epoch || !fragment.file->Save (fragment.fileOffset,
-					bytes.get () + fragment.fragmentOffset, fragment.fragmentSize))
+			if (GetBlockEpoch () != epoch) return false;
+			if (fragment.file->IsPadding ())
+			{
+				// Padding bytes are synthetic zeros; never touch a path and
+				// never accept nonzero bytes as pads.
+				const auto * begin = bytes.get () + fragment.fragmentOffset;
+				if (!std::all_of (begin, begin + fragment.fragmentSize, [] (uint8_t value) { return value == 0; }))
+				{
+					if (hashMismatch) *hashMismatch = true;
+					return false;
+				}
+				continue;
+			}
+			if (!fragment.file->Save (fragment.fileOffset, bytes.get () + fragment.fragmentOffset,
+					fragment.fragmentSize))
 				return false;
 		}
 		std::lock_guard lock (m_Mutex);
@@ -2266,6 +2333,12 @@ namespace torrents
 		auto scratch = std::make_unique<uint8_t[]> (m_Size);
 		for (const auto & fragment : fragments)
 		{
+			if (fragment.file->IsPadding ())
+			{
+				if (cancelled.load (std::memory_order_acquire) || GetBlockEpoch () != epoch) return false;
+				std::fill_n (scratch.get () + fragment.fragmentOffset, fragment.fragmentSize, uint8_t { 0 });
+				continue;
+			}
 			if (cancelled.load (std::memory_order_acquire) || GetBlockEpoch () != epoch
 				|| !fragment.file->Load (
 					fragment.fileOffset, scratch.get () + fragment.fragmentOffset, fragment.fragmentSize))
@@ -2669,6 +2742,15 @@ namespace torrents
 	Torrent::Torrent (std::string_view buf, Purpose purpose)
 		: Torrent (purpose)
 	{
+		// One ceiling covers peer metadata, control/startup import, RPC and
+		// delegated persistence. Reject before parsing or session admission.
+		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE)
+		{
+			m_InfoHash.fill (0);
+			m_Error = eTorrentErrorMalformedMetaInfo;
+			m_IsStopped = true;
+			return;
+		}
 		const bool previousPrivate = m_IsPrivate;
 		auto len = ParseDictionary (buf,
 			[this] (std::string_view key, std::string_view buf) -> size_t
@@ -2882,6 +2964,11 @@ namespace torrents
 
 	size_t Torrent::ParseInfo (std::string_view buf)
 	{
+		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE)
+		{
+			m_Error = eTorrentErrorMalformedMetaInfo;
+			return 0;
+		}
 		int version = 0; // unknown
 		std::string_view piecesValue;
 		bool hasPieces = false, hasFiles = false, hasLength = false;
@@ -3058,6 +3145,30 @@ namespace torrents
 			}
 			m_FilePriorities.assign (m_Files.size (), 1);
 			RebuildPiecePriorities ();
+			// A piece covered only by BEP 47 padding files hashes zeros.
+			// Complete it locally without peer blocks only when the
+			// metainfo digest matches those bytes; never open padding
+			// paths or mark a synthetic file as a payload file.
+			size_t file = 0, position = 0;
+			for (auto & piece : m_Pieces)
+			{
+				const size_t pieceEnd = position + piece.GetSize ();
+				size_t cursor = position;
+				bool allPadding = true;
+				while (cursor < pieceEnd)
+				{
+					while (file < m_FileEnds.size () && m_FileEnds[file] <= cursor) ++file;
+					if (file >= m_FileEnds.size ())
+					{
+						allPadding = false;
+						break;
+					}
+					if (!m_Files[file]->IsPadding ()) allPadding = false;
+					cursor = std::min (pieceEnd, m_FileEnds[file]);
+				}
+				if (allPadding) (void)piece.CompletePadding ();
+				position = pieceEnd;
+			}
 		}
 		// save info
 		m_Info.resize (len);
@@ -4030,6 +4141,8 @@ namespace torrents
 	bool Torrent::IsFileComplete (size_t index) const
 	{
 		if (index >= m_FileEnds.size () || !m_PieceLength) return false;
+		// Synthetic BEP 47 padding files are never reported complete.
+		if (index < m_Files.size () && m_Files[index]->IsPadding ()) return false;
 		const size_t start = index ? m_FileEnds[index - 1] : 0;
 		const size_t end = m_FileEnds[index];
 		if (start == end) return true;
@@ -4043,6 +4156,8 @@ namespace torrents
 	bool Torrent::InvalidateFilePieces (size_t index)
 	{
 		if (index >= m_FileEnds.size () || !m_PieceLength) return false;
+		// Padding owns no payload bytes to invalidate.
+		if (index < m_Files.size () && m_Files[index]->IsPadding ()) return false;
 		const size_t start = index ? m_FileEnds[index - 1] : 0;
 		const size_t end = m_FileEnds[index];
 		if (start == end) return false;
@@ -4080,7 +4195,7 @@ namespace torrents
 		size_t index = 0;
 		for (const auto & file : m_Files)
 		{
-			if (index < m_FilePriorities.size () && m_FilePriorities[index]) file->Complete ();
+			if (index < m_FilePriorities.size () && m_FilePriorities[index] && !file->IsPadding ()) file->Complete ();
 			++index;
 		}
 		m_IsComplete.store (true, std::memory_order_release);
@@ -4130,7 +4245,10 @@ namespace torrents
 			{
 				while (file < m_FileEnds.size () && m_FileEnds[file] <= position) ++file;
 				if (file == m_FileEnds.size ()) return marked;
-				if (file >= presentFiles.size () || !presentFiles[file]) backedByExistingFiles = false;
+				// Padding zeros exist without a document or payload path.
+				if (!(file < m_Files.size () && m_Files[file]->IsPadding ())
+					&& (file >= presentFiles.size () || !presentFiles[file]))
+					backedByExistingFiles = false;
 				position = std::min (end, m_FileEnds[file]);
 			}
 			if (!backedByExistingFiles || piece.IsSaving ()) continue;
@@ -4298,7 +4416,8 @@ namespace torrents
 		{
 			const auto length = file->GetFileLength ();
 			const auto priority = m_FilePriorities[index++];
-			if (length && priority)
+			// BEP 47 padding is synthesized locally and never selects a piece.
+			if (length && priority && !file->IsPadding ())
 			{
 				const auto first = offset / m_PieceLength;
 				const auto last = (offset + length - 1) / m_PieceLength;
@@ -4324,11 +4443,12 @@ namespace torrents
 		for (const auto & file : m_Files)
 		{
 			const auto end = offset + file->GetFileLength ();
+			const bool padding = file->IsPadding ();
 			size_t bytes = 0;
 			while (offset < end && m_PieceLength)
 			{
 				const auto count = std::min (end - offset, m_PieceLength - offset % m_PieceLength);
-				if (GetPiecePriority (offset / m_PieceLength)) bytes += count;
+				if (!padding && GetPiecePriority (offset / m_PieceLength)) bytes += count;
 				offset += count;
 			}
 			needed.push_back (bytes);
@@ -4341,7 +4461,8 @@ namespace torrents
 		size_t bytes = 0, index = 0;
 		for (const auto & file : m_Files)
 		{
-			if (index < m_FilePriorities.size () && m_FilePriorities[index]) bytes += file->GetFileLength ();
+			if (index < m_FilePriorities.size () && m_FilePriorities[index] && !file->IsPadding ())
+				bytes += file->GetFileLength ();
 			++index;
 		}
 		return bytes;
@@ -4354,7 +4475,7 @@ namespace torrents
 		for (const auto & file : m_Files)
 		{
 			const auto end = offset + file->GetFileLength ();
-			if (index < m_FilePriorities.size () && m_FilePriorities[index])
+			if (index < m_FilePriorities.size () && m_FilePriorities[index] && !file->IsPadding ())
 			{
 				auto position = offset;
 				while (position < end)
@@ -4613,7 +4734,8 @@ namespace torrents
 	{
 		for (auto & it : m_Pieces)
 			if (!it.IsComplete ()) it.Complete ();
-		for (auto it : m_Files) it->Complete ();
+		for (auto it : m_Files)
+			if (!it->IsPadding ()) it->Complete ();
 		// Publish completion after the per-piece state is visible.
 		m_IsComplete.store (true, std::memory_order_release);
 	}
@@ -4713,6 +4835,8 @@ namespace torrents
 
 	std::vector<PieceFileFragment> Torrent::GetPieceFileFragments (int index) const
 	{
+		// Padding fragments remain part of the contiguous piece layout;
+		// TorrentFile and Piece treat them as synthetic zero bytes.
 		if (index < 0 || static_cast<size_t> (index) >= m_Pieces.size ()) return { };
 		const size_t begin = static_cast<size_t> (index) * m_PieceLength;
 		const size_t size = m_Pieces[index].GetSize ();
@@ -4751,7 +4875,8 @@ namespace torrents
 				while (file < m_FileEnds.size () && m_FileEnds[file] <= position) ++file;
 				if (file == m_FileEnds.size ()) return completed;
 				const size_t next = std::min (end, m_FileEnds[file]);
-				if (counted) completed[file] += next - position;
+				if (counted && file < m_Files.size () && !m_Files[file]->IsPadding ())
+					completed[file] += next - position;
 				position = next;
 			}
 		}

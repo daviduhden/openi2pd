@@ -476,13 +476,15 @@ namespace client
 		for (const auto & torrentsTunnel : torrentsTunnelsToStop)
 		{
 			LogPrint (eLogInfo, "Clients: Stopping torrents tunnel");
+			// Stop() waits on the per-run teardown completion handshake (or
+			// completes synchronously when its service is already stopped),
+			// so no fixed post-stop delay is needed before destinations go.
 			torrentsTunnel->Stop ();
 		}
-		if (!torrentsTunnelsToStop.empty ())
+		for (const auto & torrentsTunnel : torrentsTunnelsToStop)
 		{
-			// let torrent tunnels finish
-			LogPrint (eLogInfo, "Clients: Waiting for ", STOP_DESTINATIONS_TIMEOUT, "seconds");
-			std::this_thread::sleep_for (std::chrono::seconds (STOP_DESTINATIONS_TIMEOUT));
+			if (!torrentsTunnel->IsStopComplete ())
+				LogPrint (eLogError, "Clients: Torrents tunnel teardown remains unjoined on its service thread");
 		}
 #endif
 

@@ -209,6 +209,159 @@ int main ()
 	}
 	// Probe, failed upgrade and destruction each release once.
 	assert (backend->closes == beforeClose + 3 && backend->handles.empty ());
+
+	// BEP 47 padding never touches a worker capability or creates a path.
+	auto padBackend = std::make_shared<MemoryStorage> ();
+	auto padRoot = std::filesystem::path ("payload-padding-root");
+	auto pad = std::make_shared<TorrentFile> (padRoot / "padding.bin", 16384, true);
+	pad->SetPayloadStorage (padBackend, padRoot);
+	assert (pad->IsPadding () && !pad->IsPart ());
+	pad->SetIsPart (true);
+	assert (!pad->IsPart ());
+	pad->Open (true);
+	pad->Open (false);
+	assert (!pad->IsOpen ());
+	assert (pad->ProbePayload ());
+	assert (pad->Save (0, piece.data (), 16384));
+	std::array<uint8_t, 16384> paddingBytes;
+	paddingBytes.fill (0x5a);
+	assert (pad->Load (0, paddingBytes.data (), paddingBytes.size ()));
+	assert (std::all_of (paddingBytes.begin (), paddingBytes.end (), [] (uint8_t value) { return value == 0; }));
+	assert (pad->Save (0, nullptr, 0));
+	assert (pad->Load (0, nullptr, 0));
+	assert (!pad->Save (16384, piece.data (), 1));
+	assert (!pad->Load (16384, paddingBytes.data (), 1));
+	assert (!pad->Save (0, nullptr, 1));
+	assert (!pad->Load (0, nullptr, 1));
+	assert (!pad->Load (SIZE_MAX, paddingBytes.data (), 1));
+	assert (!pad->Save (SIZE_MAX, piece.data (), 1));
+	std::string padError;
+	assert (pad->RemovePayload (padError));
+	pad->Complete ();
+	assert (!pad->IsPart ());
+	assert (padBackend->opens == 0 && padBackend->calls == 0 && padBackend->files.empty ()
+		&& padBackend->handles.empty ());
+
+	// Piece validation/write/read treat padding ranges as synthetic zeros.
+	auto mixedStorage = std::make_shared<MemoryStorage> ();
+	auto real = std::make_shared<TorrentFile> (root / "mixed-real.bin", 8192);
+	auto padMixed = std::make_shared<TorrentFile> (root / "mixed-pad.bin", 8192, true);
+	real->SetPayloadStorage (mixedStorage, root);
+	real->SetIsPart (false);
+	padMixed->SetPayloadStorage (mixedStorage, root);
+	const std::string mixedData = std::string (8192, 'm') + std::string (8192, '\0');
+	assert (real->Save (0, mixedData.data (), 8192));
+	std::array<uint8_t, SHA_DIGEST_LENGTH> mixedHash { };
+	assert (SHA1 (reinterpret_cast<const uint8_t *> (mixedData.data ()), mixedData.size (), mixedHash.data ()));
+	const std::vector<PieceFileFragment> mixedLayout {
+		{ real, 0, 0, 8192 },
+		{ padMixed, 0, 8192, 8192 },
+	};
+	const std::atomic<bool> paddingStopping { false };
+	Piece mixedVerify (mixedData.size (), mixedHash.data ());
+	mixedVerify.MarkPendingVerification ();
+	const auto mixedEpoch = mixedVerify.GetBlockEpoch ();
+	assert (mixedVerify.VerifyPendingPayload (mixedLayout, mixedEpoch, paddingStopping));
+	assert (mixedVerify.FinishLocalVerification (mixedEpoch, true));
+	assert (mixedVerify.IsComplete () && mixedVerify.IsVerified ());
+	assert (mixedStorage->opens == 1 && mixedStorage->calls == 2);
+	// Read path: real bytes plus zeros without touching padding storage.
+	Piece mixedRead (mixedData.size (), mixedHash.data ());
+	mixedRead.Complete ();
+	std::vector<uint8_t> mixedOut;
+	const auto mixedReadEpoch = mixedRead.GetBlockEpoch ();
+	assert (mixedRead.ReadVerifiedBlock (mixedLayout, 0, mixedData.size (), mixedReadEpoch, paddingStopping, mixedOut));
+	assert (mixedOut == std::vector<uint8_t> (mixedData.begin (), mixedData.end ()));
+	assert (mixedStorage->files.contains ("mixed-real.bin") && !mixedStorage->files.contains ("mixed-pad.bin"));
+	// Write path: the real file is written and padding is skipped.
+	Piece mixedWrite (mixedData.size (), mixedHash.data ());
+	mixedWrite.MarkCorrupt ();
+	auto mixedLease = mixedWrite.AcquireBlockRequest ();
+	assert (mixedLease && mixedLease->offset == 0 && mixedLease->length == mixedData.size ());
+	assert (mixedWrite.BlockReceived (
+		reinterpret_cast<const uint8_t *> (mixedData.data ()), mixedData.size (), 0));
+	assert (mixedWrite.VerifyHash ());
+	mixedWrite.SetIsSaving (true);
+	assert (mixedWrite.WriteVerifiedPayload (mixedLayout, mixedWrite.GetBlockEpoch ()));
+	assert (mixedWrite.IsVerified () && !mixedStorage->files.contains ("mixed-pad.bin"));
+	// Nonzero padding bytes are rejected rather than persisted.
+	Piece badPadding (mixedData.size (), mixedHash.data ());
+	badPadding.MarkCorrupt ();
+	auto badLease = badPadding.AcquireBlockRequest ();
+	assert (badLease);
+	std::string corruptPad = mixedData;
+	corruptPad[8192] = '\x01';
+	assert (badPadding.BlockReceived (reinterpret_cast<const uint8_t *> (corruptPad.data ()), corruptPad.size (), 0));
+	// A hash over the changed buffer does not match; build the malformed
+	// shape with a matching digest to reach the write-side padding check.
+	std::array<uint8_t, SHA_DIGEST_LENGTH> corruptHash { };
+	assert (SHA1 (reinterpret_cast<const uint8_t *> (corruptPad.data ()), corruptPad.size (), corruptHash.data ()));
+	Piece malformedPadding (corruptPad.size (), corruptHash.data ());
+	malformedPadding.MarkCorrupt ();
+	auto malformedLease = malformedPadding.AcquireBlockRequest ();
+	assert (malformedLease);
+	assert (malformedPadding.BlockReceived (
+		reinterpret_cast<const uint8_t *> (corruptPad.data ()), corruptPad.size (), 0));
+	assert (malformedPadding.VerifyHash ());
+	malformedPadding.SetIsSaving (true);
+	bool hashMismatch = false;
+	assert (!malformedPadding.WriteVerifiedPayload (mixedLayout, malformedPadding.GetBlockEpoch (), &hashMismatch));
+	assert (hashMismatch && !mixedStorage->files.contains ("mixed-pad.bin"));
+
+	// Whole-padding piece completes only against the SHA-1 of zeros.
+	auto wholePad = std::make_shared<TorrentFile> (root / "whole-pad.bin", 16384, true);
+	const std::string zeroPad (16384, '\0');
+	std::array<uint8_t, SHA_DIGEST_LENGTH> zeroHash { };
+	assert (SHA1 (reinterpret_cast<const uint8_t *> (zeroPad.data ()), zeroPad.size (), zeroHash.data ()));
+	const std::vector<PieceFileFragment> wholeLayout { { wholePad, 0, 0, 16384 } };
+	Piece whole (16384, zeroHash.data ());
+	assert (whole.CompletePadding () && whole.IsComplete () && whole.IsVerified ());
+	std::array<uint8_t, SHA_DIGEST_LENGTH> wrongZeroHash { };
+	wrongZeroHash.fill (0x7f);
+	Piece wrongWhole (16384, wrongZeroHash.data ());
+	assert (!wrongWhole.CompletePadding () && !wrongWhole.IsComplete () && !wrongWhole.IsVerified ());
+	Piece wholeRead (16384, zeroHash.data ());
+	wholeRead.Complete ();
+	mixedOut.clear ();
+	assert (wholeRead.ReadVerifiedBlock (wholeLayout, 0, 16384, wholeRead.GetBlockEpoch (), paddingStopping, mixedOut));
+	assert (std::all_of (mixedOut.begin (), mixedOut.end (), [] (uint8_t value) { return value == 0; }));
+	Piece wholeWrite (16384, zeroHash.data ());
+	wholeWrite.MarkCorrupt ();
+	auto wholeLease = wholeWrite.AcquireBlockRequest ();
+	assert (wholeLease && wholeLease->length == 16384);
+	assert (wholeWrite.BlockReceived (
+		reinterpret_cast<const uint8_t *> (zeroPad.data ()), zeroPad.size (), 0));
+	assert (wholeWrite.VerifyHash ());
+	wholeWrite.SetIsSaving (true);
+	assert (wholeWrite.WriteVerifiedPayload (wholeLayout, wholeWrite.GetBlockEpoch ()));
+
+	// Tail padding shorter than a piece range.
+	auto tailReal = std::make_shared<TorrentFile> (root / "tail-real.bin", 8192);
+	auto tailPad = std::make_shared<TorrentFile> (root / "tail-pad.bin", 4096, true);
+	tailReal->SetPayloadStorage (mixedStorage, root);
+	tailReal->SetIsPart (false);
+	tailPad->SetPayloadStorage (mixedStorage, root);
+	const std::string tailData = std::string (8192, 't') + std::string (4096, '\0');
+	std::array<uint8_t, SHA_DIGEST_LENGTH> tailHash { };
+	assert (SHA1 (reinterpret_cast<const uint8_t *> (tailData.data ()), tailData.size (), tailHash.data ()));
+	assert (tailReal->Save (0, tailData.data (), 8192));
+	const std::vector<PieceFileFragment> tailLayout {
+		{ tailReal, 0, 0, 8192 },
+		{ tailPad, 0, 8192, 4096 },
+	};
+	Piece tailVerify (tailData.size (), tailHash.data ());
+	tailVerify.MarkPendingVerification ();
+	assert (tailVerify.VerifyPendingPayload (tailLayout, tailVerify.GetBlockEpoch (), paddingStopping));
+	assert (tailVerify.FinishLocalVerification (tailVerify.GetBlockEpoch (), true));
+	Piece tailRead (tailData.size (), tailHash.data ());
+	tailRead.Complete ();
+	mixedOut.clear ();
+	assert (tailRead.ReadVerifiedBlock (
+		tailLayout, 8192, 4096, tailRead.GetBlockEpoch (), paddingStopping, mixedOut));
+	assert (mixedOut == std::vector<uint8_t> (4096, 0));
+	assert (mixedStorage->files.contains ("mixed-real.bin") && mixedStorage->files.contains ("tail-real.bin")
+		&& !mixedStorage->files.contains ("mixed-pad.bin") && !mixedStorage->files.contains ("tail-pad.bin")
+		&& !mixedStorage->files.contains ("whole-pad.bin"));
 }
 
 #else

@@ -177,6 +177,122 @@ namespace torrents
 		}
 	}
 
+	class RawDatagramAdmission final : public std::enable_shared_from_this<RawDatagramAdmission>
+	{
+	public:
+		static constexpr size_t MaxFrames = MAX_PENDING_RAW_DATAGRAMS;
+		static constexpr size_t MaxBytes = MAX_PENDING_RAW_DATAGRAM_BYTES;
+		static_assert (MaxFrames <= 0xFFFF);
+		static_assert (MaxBytes <= (std::numeric_limits<uint64_t>::max () >> 16));
+
+		class Reservation
+		{
+		public:
+			Reservation () = default;
+			Reservation (const Reservation &) = delete;
+			Reservation & operator= (const Reservation &) = delete;
+			Reservation (Reservation && other) noexcept
+				: m_Owner (std::move (other.m_Owner))
+				, m_Bytes (std::exchange (other.m_Bytes, 0))
+			{
+			}
+			Reservation & operator= (Reservation && other) noexcept
+			{
+				if (this == &other) return *this;
+				Release ();
+				m_Owner = std::move (other.m_Owner);
+				m_Bytes = std::exchange (other.m_Bytes, 0);
+				return *this;
+			}
+			~Reservation () { Release (); }
+			explicit operator bool () const noexcept { return m_Owner && m_Bytes; }
+			void Release () noexcept
+			{
+				if (m_Owner && m_Bytes) m_Owner->Release (m_Bytes);
+				m_Bytes = 0;
+				m_Owner.reset ();
+			}
+
+		private:
+			friend class RawDatagramAdmission;
+			Reservation (std::shared_ptr<RawDatagramAdmission> owner, size_t bytes)
+				: m_Owner (std::move (owner))
+				, m_Bytes (bytes)
+			{
+			}
+			std::shared_ptr<RawDatagramAdmission> m_Owner;
+			size_t m_Bytes = 0;
+		};
+
+		Reservation TryReserve (size_t bytes)
+		{
+			if (!bytes || bytes > MaxBytes)
+			{
+				m_Dropped.fetch_add (1, std::memory_order_relaxed);
+				return { };
+			}
+			const auto self = shared_from_this ();
+			uint64_t state = m_State.load (std::memory_order_relaxed);
+			for (;;)
+			{
+				const size_t frames = static_cast<size_t> (state & 0xFFFF);
+				const size_t pendingBytes = static_cast<size_t> (state >> 16);
+				if (frames >= MaxFrames || pendingBytes > MaxBytes - bytes)
+				{
+					m_Dropped.fetch_add (1, std::memory_order_relaxed);
+					return { };
+				}
+				const uint64_t next
+					= (static_cast<uint64_t> (pendingBytes + bytes) << 16) | static_cast<uint64_t> (frames + 1);
+				if (m_State.compare_exchange_weak (
+						state, next, std::memory_order_acq_rel, std::memory_order_relaxed))
+				{
+					m_Accepted.fetch_add (1, std::memory_order_relaxed);
+					return Reservation (self, bytes);
+				}
+			}
+		}
+
+		void RecordFailure () noexcept { m_Failed.fetch_add (1, std::memory_order_relaxed); }
+		void RecordDispatched () noexcept { m_Dispatched.fetch_add (1, std::memory_order_relaxed); }
+
+		TorrentRawDatagramStats Snapshot () const
+		{
+			const auto state = m_State.load (std::memory_order_relaxed);
+			TorrentRawDatagramStats stats;
+			stats.pendingFrames = static_cast<size_t> (state & 0xFFFF);
+			stats.pendingBytes = static_cast<size_t> (state >> 16);
+			stats.accepted = m_Accepted.load (std::memory_order_relaxed);
+			stats.dropped = m_Dropped.load (std::memory_order_relaxed);
+			stats.failed = m_Failed.load (std::memory_order_relaxed);
+			stats.dispatched = m_Dispatched.load (std::memory_order_relaxed);
+			return stats;
+		}
+
+	private:
+		void Release (size_t bytes) noexcept
+		{
+			uint64_t state = m_State.load (std::memory_order_relaxed);
+			for (;;)
+			{
+				const size_t frames = static_cast<size_t> (state & 0xFFFF);
+				const size_t pendingBytes = static_cast<size_t> (state >> 16);
+				if (!frames || pendingBytes < bytes) return;
+				const uint64_t next
+					= (static_cast<uint64_t> (pendingBytes - bytes) << 16) | static_cast<uint64_t> (frames - 1);
+				if (m_State.compare_exchange_weak (
+						state, next, std::memory_order_acq_rel, std::memory_order_relaxed))
+					return;
+			}
+		}
+
+		std::atomic<uint64_t> m_State { 0 };
+		std::atomic<uint64_t> m_Accepted { 0 };
+		std::atomic<uint64_t> m_Dropped { 0 };
+		std::atomic<uint64_t> m_Failed { 0 };
+		std::atomic<uint64_t> m_Dispatched { 0 };
+	};
+
 	std::string PercentEncodeQueryValue (std::string_view value)
 	{
 		return PercentEncode (value);
@@ -200,6 +316,7 @@ namespace torrents
 		, m_DownloadBudget (limits.downloadKiB)
 		, m_UploadBudget (limits.uploadKiB)
 	{
+		m_RawDatagramAdmission = std::make_shared<RawDatagramAdmission> ();
 		m_IdleCapable = dedicatedTransient && !dht;
 		m_UseIsolatedStorage = isolatedStorage;
 		if (!trackers.empty ())
@@ -252,6 +369,7 @@ namespace torrents
 	TorrentsTunnel::~TorrentsTunnel ()
 	{
 		RevokeInboundAccepts ();
+		m_RawDatagramReceiver.Reset ();
 		// Normally Stop() has already run on the service thread. The
 		// destructor cannot call shared_from_this() to marshal another
 		// teardown, but it must still join the disk worker: a joinable
@@ -271,6 +389,10 @@ namespace torrents
 		{
 			std::lock_guard<std::mutex> publication (m_InboundAcceptMutex);
 			m_InboundAcceptStopped = false;
+		}
+		{
+			std::lock_guard<std::mutex> stopLock (m_StopCompletionMutex);
+			m_StopCompletion = std::make_shared<StopCompletion> ();
 		}
 		m_Stopping.store (false, std::memory_order_release);
 		StartPeerDials ();
@@ -343,13 +465,7 @@ namespace torrents
 		auto localDestination = GetLocalDestination ();
 		if (!localDestination) return;
 		auto dgramDest = localDestination->CreateDatagramDestination (true, i2p::datagram::eDatagramV1); // V1 for DHT
-		if (dgramDest)
-		{
-			m_RawDatagramReceiver.Reset ();
-			m_RawDatagramReceiver = dgramDest->SetRawReceiver (std::bind (&TorrentsTunnel::HandleRecvFromI2PRaw,
-				std::static_pointer_cast<TorrentsTunnel> (shared_from_this ()), std::placeholders::_1,
-				std::placeholders::_2, std::placeholders::_3, std::placeholders::_4, std::placeholders::_5));
-		}
+		if (dgramDest) RegisterRawDatagramReceiver (dgramDest);
 		if (m_DHT) m_DHT->Start ();
 
 		Accept ();
@@ -368,11 +484,91 @@ namespace torrents
 			});
 	}
 
+	bool TorrentsTunnel::ClaimStopCompletion (std::shared_ptr<StopCompletion> & completion)
+	{
+		std::lock_guard<std::mutex> stopLock (m_StopCompletionMutex);
+		if (!m_StopCompletion) m_StopCompletion = std::make_shared<StopCompletion> ();
+		{
+			std::lock_guard<std::mutex> completionLock (m_StopCompletion->mutex);
+			if (m_StopCompletion->completed || m_StopCompletion->failed)
+				m_StopCompletion = std::make_shared<StopCompletion> ();
+		}
+		completion = m_StopCompletion;
+		std::lock_guard<std::mutex> completionLock (completion->mutex);
+		if (completion->requested) return false;
+		completion->requested = true;
+		return true;
+	}
+
+	TorrentsTunnel::StopWaitResult TorrentsTunnel::WaitForStopCompletion (
+		const std::shared_ptr<StopCompletion> & completion, std::chrono::milliseconds timeout)
+	{
+		if (!completion) return StopWaitResult::Failed;
+		std::unique_lock<std::mutex> lock (completion->mutex);
+		if (!completion->requested) return StopWaitResult::Completed;
+		if (!completion->changed.wait_for (lock, timeout, [&] { return completion->completed; }))
+			return StopWaitResult::Pending;
+		return completion->failed ? StopWaitResult::Failed : StopWaitResult::Completed;
+	}
+
+	void TorrentsTunnel::CompleteStop (const std::shared_ptr<StopCompletion> & completion, bool success)
+	{
+		if (!completion) return;
+		{
+			std::lock_guard<std::mutex> lock (completion->mutex);
+			if (completion->completed) return;
+			completion->completed = true;
+			completion->failed = !success;
+		}
+		completion->changed.notify_all ();
+	}
+
+	bool TorrentsTunnel::IsStopComplete () const
+	{
+		std::shared_ptr<StopCompletion> completion;
+		{
+			std::lock_guard<std::mutex> stopLock (m_StopCompletionMutex);
+			completion = m_StopCompletion;
+		}
+		if (!completion) return false;
+		std::lock_guard<std::mutex> completionLock (completion->mutex);
+		if (!completion->requested) return m_Stopping.load (std::memory_order_acquire);
+		return completion->completed && !completion->failed;
+	}
+
 	void TorrentsTunnel::Stop ()
 	{
 		// Revoke admission now, even when service teardown remains queued.
 		RevokeInboundAccepts ();
-		if (m_Stopping.load (std::memory_order_acquire)) return;
+		if (m_Stopping.load (std::memory_order_acquire))
+		{
+			// Teardown was already requested or this run never started.
+			// Wait for the shared completion handshake so a concurrent Stop()
+			// cannot return while StopOnService is still unwinding.
+			std::shared_ptr<StopCompletion> completion;
+			{
+				std::lock_guard<std::mutex> stopLock (m_StopCompletionMutex);
+				completion = m_StopCompletion;
+			}
+			const auto result = WaitForStopCompletion (completion, TORRENTS_STOP_TIMEOUT);
+			if (result == StopWaitResult::Pending)
+				LogPrint (eLogWarning, "TorrentsTunnel: Teardown is still queued on the service thread after ",
+					TORRENTS_STOP_TIMEOUT.count (), " ms");
+			else if (result == StopWaitResult::Failed)
+				LogPrint (eLogError, "TorrentsTunnel: Teardown did not complete successfully");
+			return;
+		}
+		std::shared_ptr<StopCompletion> completion;
+		if (!ClaimStopCompletion (completion))
+		{
+			const auto result = WaitForStopCompletion (completion, TORRENTS_STOP_TIMEOUT);
+			if (result == StopWaitResult::Pending)
+				LogPrint (eLogWarning, "TorrentsTunnel: Teardown is still queued on the service thread after ",
+					TORRENTS_STOP_TIMEOUT.count (), " ms");
+			else if (result == StopWaitResult::Failed)
+				LogPrint (eLogError, "TorrentsTunnel: Teardown did not complete successfully");
+			return;
+		}
 		auto localDestination = GetLocalDestination ();
 		if (!localDestination)
 		{
@@ -394,13 +590,52 @@ namespace torrents
 			if (m_StorageWorker) m_StorageWorker->Stop ();
 			i2p::client::I2PService::ClearHandlers ();
 			i2p::client::I2PService::Stop ();
+			CompleteStop (completion, true);
 			return;
 		}
 
 		auto & service = localDestination->GetService ();
 		if (service.get_executor ().running_in_this_thread ())
 		{
-			StopOnService ();
+			bool ok = true;
+			try
+			{
+				StopOnService ();
+			}
+			catch (const std::exception & ex)
+			{
+				ok = false;
+				LogPrint (eLogError, "TorrentsTunnel: Teardown failed: ", ex.what ());
+			}
+			catch (...)
+			{
+				ok = false;
+				LogPrint (eLogError, "TorrentsTunnel: Teardown failed");
+			}
+			CompleteStop (completion, ok);
+			return;
+		}
+		if (service.stopped ())
+		{
+			// A stopped io_context cannot run a posted closure. There is no
+			// service-domain owner left to race with, so finish teardown on
+			// this thread and satisfy the same completion handshake.
+			bool ok = true;
+			try
+			{
+				StopOnService ();
+			}
+			catch (const std::exception & ex)
+			{
+				ok = false;
+				LogPrint (eLogError, "TorrentsTunnel: Teardown failed: ", ex.what ());
+			}
+			catch (...)
+			{
+				ok = false;
+				LogPrint (eLogError, "TorrentsTunnel: Teardown failed");
+			}
+			CompleteStop (completion, ok);
 			return;
 		}
 
@@ -416,24 +651,40 @@ namespace torrents
 			// or torrent state from the caller; the destructor still joins the
 			// owned disk worker and the base destructor clears handlers.
 			LogPrint (eLogWarning, "TorrentsTunnel: Stop() without a shared owner; cannot marshal teardown");
+			CompleteStop (completion, false);
 			return;
 		}
 
-		auto promise = std::make_shared<std::promise<void>> ();
-		auto future = promise->get_future ();
+		const auto generation = m_TransferGeneration.load ();
 		try
 		{
 			boost::asio::post (service,
-				[self, promise] ()
+				[self, completion, generation] ()
 				{
-					self->StopOnService ();
+					bool ok = true;
 					try
 					{
-						promise->set_value ();
+						if (generation != self->m_TransferGeneration.load ())
+						{
+							// A later Start() installed a fresh run; the old
+							// closure must not tear down the successor.
+							LogPrint (eLogWarning, "TorrentsTunnel: Skipping stale teardown for a replaced run");
+							ok = false;
+						}
+						else
+							self->StopOnService ();
 					}
-					catch (const std::exception &)
+					catch (const std::exception & ex)
 					{
+						ok = false;
+						LogPrint (eLogError, "TorrentsTunnel: Teardown failed: ", ex.what ());
 					}
+					catch (...)
+					{
+						ok = false;
+						LogPrint (eLogError, "TorrentsTunnel: Teardown failed");
+					}
+					self->CompleteStop (completion, ok);
 				});
 		}
 		catch (const std::exception &)
@@ -441,12 +692,16 @@ namespace torrents
 			// The service rejected the task (already destroyed or stopping).
 			// Do not fall back to mutating service state from this thread.
 			LogPrint (eLogWarning, "TorrentsTunnel: Couldn't queue teardown; leaving it to the service owner");
+			CompleteStop (completion, false);
 			return;
 		}
 
-		if (future.wait_for (TORRENTS_STOP_TIMEOUT) != std::future_status::ready)
+		const auto result = WaitForStopCompletion (completion, TORRENTS_STOP_TIMEOUT);
+		if (result == StopWaitResult::Pending)
 			LogPrint (eLogWarning, "TorrentsTunnel: Teardown is still queued on the service thread after ",
 				TORRENTS_STOP_TIMEOUT.count (), " ms");
+		else if (result == StopWaitResult::Failed)
+			LogPrint (eLogError, "TorrentsTunnel: Teardown did not complete successfully");
 	}
 
 	void TorrentsTunnel::StopOnService ()
@@ -792,16 +1047,12 @@ namespace torrents
 								if (self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
 								try
 								{
-									const auto policy = startup && startup->empty ()
-										? std::optional { TorrentStartupPolicy { } }
-										: TorrentStartupPolicy::Decode (startup.value_or (""));
-									self->m_StartupPolicy = policy.value_or (TorrentStartupPolicy { true, 0 });
-									self->m_StartupError = !policy;
-									self->RestoreLimits (limits);
 									self->m_ApplyingRecovery = true;
-									// Any failure after startup admission must still
-									// release the service-thread gate. Otherwise every
-									// control command and discovery path stays busy.
+									// From this point every failure must release
+									// the service-thread gate, including policy
+									// decoding and limit restoration. Otherwise
+									// every control command and discovery path
+									// stays busy forever.
 									auto recoveryGuard = i2p::modern::ScopeExit (
 										[&]
 										{
@@ -810,6 +1061,12 @@ namespace torrents
 											self->m_StartupRecoveryPending.store (
 												false, std::memory_order_release);
 										});
+									const auto policy = startup && startup->empty ()
+										? std::optional { TorrentStartupPolicy { } }
+										: TorrentStartupPolicy::Decode (startup.value_or (""));
+									self->m_StartupPolicy = policy.value_or (TorrentStartupPolicy { true, 0 });
+									self->m_StartupError = !policy;
+									self->RestoreLimits (limits);
 									std::vector<TorrentMagnetState> records;
 									for (const auto & [name, bytes] : magnets)
 									{
@@ -854,7 +1111,13 @@ namespace torrents
 								}
 								catch (const std::exception & ex)
 								{
+									self->m_StartupError = true;
 									LogPrint (eLogError, "TorrentsTunnel: Can't insert initial torrent: ", ex.what ());
+								}
+								catch (...)
+								{
+									self->m_StartupError = true;
+									LogPrint (eLogError, "TorrentsTunnel: Can't insert initial torrent: unknown error");
 								}
 							});
 					}
@@ -870,6 +1133,8 @@ namespace torrents
 								[self, generation] ()
 								{
 									if (self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
+									self->m_ApplyingRecovery = false;
+									self->m_MagnetRecoveryPause.clear ();
 									self->m_StartupError = true;
 									self->m_StartupRecoveryPending.store (false, std::memory_order_release);
 								});
@@ -883,6 +1148,8 @@ namespace torrents
 		catch (const std::exception & ex)
 		{
 			LogPrint (eLogError, "TorrentsTunnel: Can't queue initial torrent scan: ", ex.what ());
+			m_ApplyingRecovery = false;
+			m_MagnetRecoveryPause.clear ();
 			m_StartupError = true;
 			m_StartupRecoveryPending.store (false, std::memory_order_release);
 		}
@@ -1208,6 +1475,20 @@ namespace torrents
 		for (auto it : torrent->GetFiles ())
 		{
 			const size_t currentFile = fileIndex++;
+			if (it->IsPadding ())
+			{
+				// BEP 47 padding belongs to the piece layout only. It gets
+				// no payload storage/provider capability, no filesystem probe
+				// and no .part sibling or promotion. Keep only a lexical
+				// full path for read-only display lists.
+				if (torrent->IsSingleFile ())
+					it->SetFullPath (torrent->GetFullPath ());
+				else
+					(void)it->UpdateFullPath (torrent->GetFullPath ());
+				it->SetIsPart (false);
+				presentFiles[currentFile] = true;
+				continue;
+			}
 			if (payload)
 				it->SetPayloadStorage (payload, m_TorrentsDir);
 			else if (m_StorageWorker)
@@ -1227,14 +1508,6 @@ namespace torrents
 			{
 				LogPrint (eLogError, "TorrentsTunnel: Refusing to create file outside ", m_TorrentsDir);
 				torrent->SetError (eTorrentErrorFilesystem);
-				continue;
-			}
-			if (it->IsPadding ())
-			{
-				// BEP 47 padding belongs to the piece layout only. It has
-				// no payload path, document, .part sibling or promotion.
-				it->SetIsPart (false);
-				presentFiles[currentFile] = true;
 				continue;
 			}
 			// Documents have no POSIX payload path and require no .part rename.
@@ -3977,7 +4250,8 @@ namespace torrents
 					// Release payload/part/SAF handles before the resume write;
 					// paused torrents must not keep files open until the
 					// inactivity sweep (or forever on Windows).
-					for (const auto & file : torrent->GetFiles ()) file->Close ();
+					for (const auto & file : torrent->GetFiles ())
+						if (!file->IsPadding ()) file->Close ();
 					torrent->SaveTorrentResumeFile ();
 				});
 		// Never disclose a held swarm during shutdown or removal.
@@ -4270,7 +4544,12 @@ namespace torrents
 			}
 			self->WakePool ();
 			auto connection = std::make_shared<PeerConnection> (self, stream);
-			self->AddHandler (connection);
+			if (!self->AddHandler (connection))
+			{
+				admission.unlock ();
+				connection->Terminate ();
+				return;
+			}
 			connection->ReceiveHandshake ();
 		};
 	}
@@ -5021,7 +5300,14 @@ namespace torrents
 			{
 				torrent->MarkPeerCandidateConnected (peer);
 				auto connection = std::make_shared<PeerConnection> (self, stream, torrent, origin);
-				self->AddHandler (connection);
+				if (!self->AddHandler (connection))
+				{
+					admission.unlock ();
+					connection->Terminate ();
+					if (!torrent->IsStopped () && !torrent->IsRemoved ())
+						torrent->MarkPeerCandidateFailed (peer, i2p::util::GetMonotonicSeconds ());
+					return;
+				}
 				connection->Connect ();
 			}
 			else
@@ -5259,6 +5545,7 @@ namespace torrents
 
 	void TorrentsTunnel::RestoreLimits (const std::optional<std::string> & record)
 	{
+		if (m_RegistryCheckpointForTesting) m_RegistryCheckpointForTesting (RegistryCheckpoint::StartupRestoreLimits);
 		auto saved = TransferLimits::Decode (record.value_or (""));
 		auto effective = saved.value_or (m_ConfiguredLimits);
 		const bool clamped = effective.Constrain (m_ConfiguredLimits);
@@ -5739,25 +6026,74 @@ namespace torrents
 			});
 	}
 
+	void TorrentsTunnel::RegisterRawDatagramReceiver (
+		const std::shared_ptr<i2p::datagram::DatagramDestination> & destination)
+	{
+		m_RawDatagramReceiver.Reset ();
+		if (!destination) return;
+		const std::weak_ptr<TorrentsTunnel> owner = weak_from_this ();
+		if (owner.expired ()) return;
+		const auto generation = m_TransferGeneration.load (std::memory_order_acquire);
+		m_RawDatagramReceiver = destination->SetRawReceiver (
+			[owner, generation] (
+				uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
+			{
+				auto self = owner.lock ();
+				if (!self || self->m_Stopping.load (std::memory_order_acquire)
+					|| generation != self->m_TransferGeneration.load (std::memory_order_acquire))
+					return;
+				self->HandleRecvFromI2PRaw (protocol, fromPort, toPort, buf, len);
+			});
+	}
+
+	TorrentRawDatagramStats TorrentsTunnel::GetRawDatagramStats () const
+	{
+		return m_RawDatagramAdmission ? m_RawDatagramAdmission->Snapshot () : TorrentRawDatagramStats { };
+	}
+
 	void TorrentsTunnel::HandleRecvFromI2PRaw (
 		uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
 	{
 		// This callback runs on the inbound datagram/garlic thread. DHT
 		// routing, query and tracker state are service-thread owned, so copy
 		// the bounded frame and marshal it instead of parsing or replying
-		// here.
-		constexpr size_t MAX_RAW_DATAGRAM_SIZE = 32768;
-		if (!buf || !len || len > MAX_RAW_DATAGRAM_SIZE) return;
-		std::vector<uint8_t> copy (buf, buf + len);
-		std::weak_ptr<i2p::client::I2PService> weakSelf = weak_from_this ();
-		boost::asio::post (GetService (),
-			[weakSelf, generation = m_TransferGeneration.load (), protocol, fromPort, toPort,
-				payload = std::move (copy)] () mutable
-			{
-				auto self = std::static_pointer_cast<TorrentsTunnel> (weakSelf.lock ());
-				if (!self || self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
-				self->HandleRecvFromI2PRawOnService (protocol, fromPort, toPort, payload.data (), payload.size ());
-			});
+		// here. Admission runs before the copy and limits both pending frames
+		// and pending bytes; saturation drops without posting.
+		if (!buf || !len || len > MAX_TORRENT_RAW_DATAGRAM_SIZE) return;
+		auto admission = m_RawDatagramAdmission;
+		if (!admission) return;
+		try
+		{
+			auto reservation = admission->TryReserve (len);
+			if (!reservation) return;
+			std::vector<uint8_t> copy (buf, buf + len);
+			std::weak_ptr<i2p::client::I2PService> weakSelf = weak_from_this ();
+			boost::asio::post (GetService (),
+				[weakSelf, generation = m_TransferGeneration.load (), protocol, fromPort, toPort,
+					payload = std::move (copy), reservation = std::move (reservation), admission] () mutable
+				{
+					auto release = i2p::modern::ScopeExit ([&] { reservation.Release (); });
+					auto self = std::static_pointer_cast<TorrentsTunnel> (weakSelf.lock ());
+					if (!self || self->m_Stopping.load (std::memory_order_acquire)
+						|| generation != self->m_TransferGeneration.load (std::memory_order_acquire))
+						return;
+					try
+					{
+						self->HandleRecvFromI2PRawOnService (
+							protocol, fromPort, toPort, payload.data (), payload.size ());
+						admission->RecordDispatched ();
+					}
+					catch (...)
+					{
+						admission->RecordFailure ();
+						throw;
+					}
+				});
+		}
+		catch (...)
+		{
+			admission->RecordFailure ();
+		}
 	}
 
 	void TorrentsTunnel::HandleRecvFromI2PRawOnService (

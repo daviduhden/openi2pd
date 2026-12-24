@@ -39,6 +39,25 @@ struct TorrentPeerIDTestAccess
 	}
 };
 
+struct AdmissionCountingStorage final : TorrentPayloadStorage
+{
+	size_t opens = 0, removes = 0;
+	bool UsesFinalNames () const override { return true; }
+	uint64_t Open (const std::filesystem::path &, uint64_t, bool, std::string &) override
+	{
+		++opens;
+		return 0;
+	}
+	bool Read (uint64_t, uint64_t, std::span<uint8_t>, std::string &) override { return false; }
+	bool Write (uint64_t, uint64_t, std::span<const uint8_t>, std::string &) override { return false; }
+	bool Close (uint64_t, std::string &) override { return true; }
+	bool Remove (const std::filesystem::path &, uint64_t, std::string &) override
+	{
+		++removes;
+		return false;
+	}
+};
+
 struct TorrentAdmissionTestAccess
 {
 	using TokenPoint = DHTTokenStore::AdmissionCheckpoint;
@@ -1780,6 +1799,110 @@ struct TorrentAdmissionTestAccess
 				assert (store.m_Order.empty () && store.m_Tokens.empty () && store.m_ByNode.empty ());
 			}
 	}
+
+	static void StartupRecoveryFailure ()
+	{
+		boost::asio::io_context service;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		auto tunnel = std::make_shared<TorrentsTunnel> (
+			"startup-recovery-failure", destination, "/unused-authority", "", false);
+		tunnel->m_StartupRecoveryPending.store (true, std::memory_order_release);
+		target = static_cast<unsigned> (RegistryPoint::StartupRestoreLimits);
+		observed = 0;
+		callsBeforeFailure = 0;
+		tunnel->m_RegistryCheckpointForTesting = &RegistryFault;
+		tunnel->LoadInitialTorrents ();
+		for (unsigned pass = 0; pass < 8; ++pass)
+		{
+			tunnel->GetDiskIOService ().restart ();
+			tunnel->GetDiskIOService ().poll ();
+			service.restart ();
+			service.poll ();
+		}
+		tunnel->m_RegistryCheckpointForTesting = nullptr;
+		assert (observed == 1);
+		assert (tunnel->m_StartupError);
+		assert (!tunnel->m_StartupRecoveryPending.load (std::memory_order_acquire));
+		assert (!tunnel->m_ApplyingRecovery);
+		assert (tunnel->m_MagnetRecoveryPause.empty ());
+	}
+
+	static void PaddingFiles ()
+	{
+		const auto file = [] (std::string_view path, size_t length, bool padding)
+		{
+			std::string fields ("d");
+			if (padding) fields += "4:attr1:p";
+			fields += "6:lengthi" + std::to_string (length) + "e";
+			fields += "4:pathl" + CreateByteString (path) + "e";
+			fields += "e";
+			return fields;
+		};
+		const auto makeTorrent = [&] (std::string_view name, const std::vector<std::string> & files, size_t pieces)
+		{
+			std::string list ("l");
+			for (const auto & entry : files) list += entry;
+			list += "e";
+			const std::string hashes (pieces * SHA_DIGEST_LENGTH, 'A');
+			const auto info = "d5:files" + list + "4:name" + CreateByteString (name)
+				+ "12:piece lengthi16384e6:pieces" + std::to_string (hashes.size ()) + ":" + hashes + "e";
+			return "d4:info" + info + "e";
+		};
+		boost::asio::io_context service;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		auto storage = std::make_shared<AdmissionCountingStorage> ();
+		SetTorrentPayloadStorageFactory (
+			[storage] (const std::string &, const std::string &) -> std::shared_ptr<TorrentPayloadStorage>
+			{ return storage; });
+		TorrentsTunnel tunnel ("padding-init", destination, "/unused-authority", "", false);
+
+		const auto onlyPaddingContent = makeTorrent ("padding-only", { file ("padding.bin", 16384, true) }, 1);
+		auto onlyPadding = std::make_shared<Torrent> (onlyPaddingContent);
+		assert (onlyPadding->IsValid () && onlyPadding->GetNumPieces () == 1);
+		assert (onlyPadding->GetFiles ().size () == 1 && onlyPadding->GetFiles ().front ()->IsPadding ());
+		onlyPadding->SetFullPath ("/unused-authority/padding-only");
+		tunnel.InitTorrentFiles (onlyPadding);
+		auto padding = onlyPadding->GetFiles ().front ();
+		assert (padding->IsPadding ());
+		assert (!padding->HasPayloadStorage ());
+		assert (padding->GetFullFilePath () == std::filesystem::path ("/unused-authority/padding-only/padding.bin"));
+		assert (storage->opens == 0 && storage->removes == 0);
+		assert (onlyPadding->GetError () == eTorrentErrorNoError);
+		const auto fragments = onlyPadding->GetPieceFileFragments (0);
+		assert (fragments.size () == 1 && fragments.front ().file == padding
+			&& fragments.front ().fileOffset == 0 && fragments.front ().fragmentOffset == 0
+			&& fragments.front ().fragmentSize == 16384);
+
+		const auto mixedContent = makeTorrent ("padding-mixed",
+			{ file ("real.bin", 16384, false), file ("padding.bin", 16384, true) }, 2);
+		auto mixed = std::make_shared<Torrent> (mixedContent);
+		assert (mixed->IsValid () && mixed->GetFiles ().size () == 2);
+		mixed->SetFullPath ("/unused-authority/padding-mixed");
+		tunnel.InitTorrentFiles (mixed);
+		assert (storage->opens == 1); // Only real.bin is probed, never padding.bin.
+		for (const auto & entry : mixed->GetFiles ())
+		{
+			if (entry->IsPadding ()) assert (!entry->HasPayloadStorage ());
+			else assert (entry->HasPayloadStorage ());
+		}
+		tunnel.m_Torrents.emplace (mixed->GetInfoHash (), mixed);
+		tunnel.m_TorrentsByID.emplace (1, mixed);
+		tunnel.m_AdminState[mixed->GetInfoHash ()].loaded = true;
+		const auto snapshot = tunnel.BuildControlSnapshot ({ PageSection::Files, 1, 0, 16 });
+		assert (snapshot && snapshot->torrents.size () == 1);
+		const auto & files = snapshot->torrents.front ().files;
+		assert (files.size () == 2);
+		assert (files[0].name == "padding-mixed/real.bin" && files[0].length == 16384);
+		assert (files[1].name == "padding-mixed/padding.bin" && files[1].length == 16384);
+		tunnel.m_TorrentsByID.clear ();
+		tunnel.m_Torrents.clear ();
+		tunnel.m_AdminState.clear ();
+		SetTorrentPayloadStorageFactory ({ });
+	}
 };
 }
 
@@ -1788,4 +1911,6 @@ int main ()
 	i2p::torrents::TorrentAdmissionTestAccess::Trackers ();
 	i2p::torrents::TorrentAdmissionTestAccess::PrivateHashes ();
 	i2p::torrents::TorrentAdmissionTestAccess::Tokens ();
+	i2p::torrents::TorrentAdmissionTestAccess::StartupRecoveryFailure ();
+	i2p::torrents::TorrentAdmissionTestAccess::PaddingFiles ();
 }

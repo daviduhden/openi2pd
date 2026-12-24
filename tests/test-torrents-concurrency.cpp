@@ -21,7 +21,9 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
@@ -29,6 +31,7 @@
 #include <openssl/sha.h>
 
 #include "Torrents.h"
+#include "TorrentsTunnel.h"
 
 #ifndef NO_TORRENTS
 
@@ -144,12 +147,52 @@ void TestTorrentBitfieldConsistency ()
 	writer.join ();
 	reader.join ();
 }
+
+// Stop() must publish one completion handshake per run: it waits for the
+// service-thread teardown when the executor is live and completes
+// synchronously when the destination service is already stopped.
+void TestTorrentTunnelStopCompletion ()
+{
+	const auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	{
+		boost::asio::io_context service;
+		auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		auto tunnel = std::make_shared<TorrentsTunnel> ("stop-completion", destination, "/unused-torrents", "", false);
+		assert (!tunnel->IsStopComplete ());
+		auto work = boost::asio::make_work_guard (service);
+		std::thread runner ([&] { service.run (); });
+		const auto started = std::chrono::steady_clock::now ();
+		tunnel->Stop ();
+		assert (tunnel->IsStopComplete ());
+		assert (std::chrono::steady_clock::now () - started < std::chrono::seconds (1));
+		tunnel->Stop (); // idempotent: the completed handshake is reused
+		assert (tunnel->IsStopComplete ());
+		work.reset ();
+		service.stop ();
+		runner.join ();
+		tunnel.reset ();
+		destination.reset ();
+	}
+	{
+		boost::asio::io_context service;
+		service.stop ();
+		auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		auto tunnel = std::make_shared<TorrentsTunnel> ("stop-stopped-service", destination, "/unused-torrents", "", false);
+		assert (!tunnel->IsStopComplete ());
+		const auto started = std::chrono::steady_clock::now ();
+		tunnel->Stop ();
+		assert (tunnel->IsStopComplete ());
+		assert (std::chrono::steady_clock::now () - started < std::chrono::seconds (1));
+	}
+}
 }
 
 int main ()
 {
 	TestPiecePublication ();
 	TestTorrentBitfieldConsistency ();
+	TestTorrentTunnelStopCompletion ();
 	return 0;
 }
 

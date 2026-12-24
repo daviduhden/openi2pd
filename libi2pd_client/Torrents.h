@@ -54,9 +54,9 @@ namespace i2p
 namespace torrents
 {
 	/// Validate bounded UTF-8 metainfo display/edit text. Tab and LF are
-	/// allowed; other C0 controls, DEL and malformed encodings are refused.
-	/// Imported byte strings remain unchanged; presentation code can omit
-	/// values that do not satisfy this contract.
+	/// allowed; other C0 controls, DEL, C1 controls (U+0080..U+009F) and
+	/// malformed encodings are refused. Imported byte strings remain
+	/// unchanged; presentation code can omit invalid values.
 	bool IsValidTorrentMetaText (std::string_view text, size_t maxBytes);
 
 	/// Bencode readers parse one value from the front of @a buf and return
@@ -299,7 +299,9 @@ namespace torrents
 	constexpr std::string_view EXTENSION_NAME_UT_METADATA { "ut_metadata" };
 	constexpr uint8_t EXTENSION_MSGID_UT_METADATA = 1;
 	/// BEP 9 transfers only info bytes, bounded independently of peer count.
-	constexpr size_t MAX_PEER_METADATA_SIZE = 8 * 1024 * 1024;
+	/// This alias shares the canonical metainfo ceiling with control,
+	/// RPC, startup and isolated metadata persistence.
+	constexpr size_t MAX_PEER_METADATA_SIZE = MAX_TORRENT_METADATA_SIZE;
 
 	/// Service-thread BEP 9 assembly shared by all peers of one magnet.
 	/// Numeric owners identify connection lifetimes without borrowing peers.
@@ -508,7 +510,7 @@ namespace torrents
 			, m_MetainfoPath (fullFilePath)
 			, m_Padding (padding)
 			, m_FileLength (fileLength)
-			, m_IsPart (true)
+			, m_IsPart (!padding)
 			, m_File (-1)
 			, m_LastAccessTime (0) { };
 		~TorrentFile ()
@@ -584,6 +586,8 @@ namespace torrents
 		bool RemovePayload (std::string & error)
 		{
 			std::lock_guard<std::mutex> lock (m_Mutex);
+			// BEP 47 padding is synthetic; it owns no payload artifact.
+			if (m_Padding) return true;
 			if (!m_PayloadStorage || !m_PayloadStorage->UsesFinalNames ())
 			{
 				error = "document storage unavailable";
@@ -600,14 +604,22 @@ namespace torrents
 		}
 		size_t GetFileLength () const { return m_FileLength; }
 		const std::filesystem::path & GetMetainfoPath () const { return m_MetainfoPath; }
-		/// BEP 47 attr=p permits local zeros in the HTTP block plan.
-		/// This flag alone never proves that a piece is valid.
+		/// BEP 47 attr=p covers synthetic zero payload only. Padding files
+		/// never open, create, read or write a path, document or worker
+		/// capability; this flag alone never proves that a piece is valid.
 		bool IsPadding () const { return m_Padding; }
+		/// True while payload still uses the .part staging name. Padding
+		/// files are always final/non-part and Complete() is a no-op.
+		bool IsPart () const
+		{
+			std::lock_guard<std::mutex> lock (m_Mutex);
+			return m_IsPart;
+		}
 		uint64_t GetLastAccessTime () const { return m_LastAccessTime.load (std::memory_order_relaxed); }
 		void SetIsPart (bool isPart)
 		{
 			std::lock_guard<std::mutex> lock (m_Mutex);
-			m_IsPart = isPart;
+			if (!m_Padding) m_IsPart = isPart;
 		}
 		// Returns false and clears the path when it is not a safe relative
 		// path; callers must not use the file afterwards.
@@ -791,6 +803,10 @@ namespace torrents
 		/// retire earlier request and storage epochs. The new claim
 		/// remains unverified until its own digest check succeeds.
 		void Complete (bool pendingVerification = false);
+		/// Complete and verify a piece whose whole range is BEP 47
+		/// padding when the metainfo hash matches SHA-1 of zeros. Never
+		/// opens files or grants payload authority on a mismatch.
+		bool CompletePadding ();
 		/// Hash the buffer against the metainfo digest under the piece lock.
 		/// @return true only when the bytes match. A piece whose buffer was
 		/// evicted has nothing to hash, so it reports false and clears the
@@ -1483,12 +1499,15 @@ namespace torrents
 		const std::filesystem::path & GetFullPath () const { return m_FullPath; }
 		void SetFullPath (const std::filesystem::path & fullPath) { m_FullPath = fullPath; }
 		/// Borrow the immutable file order after metadata admission.
+		/// Includes BEP 47 padding entries; user-facing file arrays omit
+		/// them while core priority vectors keep metainfo indexing.
 		/// File handles retain their own synchronization and ownership.
 		const std::vector<std::shared_ptr<TorrentFile>> & GetFiles () const { return m_Files; }
 		size_t GetLength () const { return m_Length; }
 		size_t GetPieceLength () const { return m_PieceLength; }
 		// Service-thread policy only; metadata, payload and resume bitfields
-		// retain all files. Shared boundary pieces use the maximum priority.
+		// retain all files including padding entries. Shared boundary pieces
+		// use the maximum priority.
 		int GetFilePriority (size_t index) const;
 		/// Set one file priority: 0 = skipped, 1 = normal, 2 = high. The
 		/// change rebuilds piece priorities, clears completion if a newly

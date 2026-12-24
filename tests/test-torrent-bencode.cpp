@@ -12,6 +12,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -37,6 +38,9 @@ static_assert (MAX_TORRENT_LENGTH == (uint64_t { 4 } << 40), "limit must stay at
 static_assert (static_cast<uint64_t> (MAX_PIECE_LENGTH) * MAX_NUM_TORRENT_PIECES == MAX_TORRENT_LENGTH,
 	"total limit must match Java I2PSnark");
 static_assert (MAX_TORRENT_LENGTH > std::numeric_limits<uint32_t>::max (), "limit must exceed 32-bit size_t");
+static_assert (MAX_TORRENT_METADATA_SIZE == 8 * 1024 * 1024, "metainfo ceiling is 8 MiB");
+static_assert (MAX_PEER_METADATA_SIZE == MAX_TORRENT_METADATA_SIZE, "peer metadata shares the metainfo ceiling");
+static_assert (MAX_CONTROL_FILE_BYTES == MAX_TORRENT_METADATA_SIZE, "control/startup shares the metainfo ceiling");
 
 static std::string Bytes (std::string_view value)
 {
@@ -537,6 +541,146 @@ static void TestReadTorrentFileBounded ()
 #endif
 }
 
+static void TestMetainfoText ()
+{
+	// Shared metainfo text contract: valid UTF-8 and tab/LF are accepted,
+	// while C0 controls, DEL and Unicode C1 (U+0080..U+009F) are refused.
+	assert (IsValidTorrentMetaText ("plain", 16));
+	assert (IsValidTorrentMetaText ("tab\tline\nnext", 64));
+	assert (IsValidTorrentMetaText ("caf\xc3\xa9 \xe4\xb8\xad\xe6\x96\x87", 64));
+	assert (IsValidTorrentMetaText (std::string ("\xc2\xa0", 2), 2)); // NBSP is not Cc
+	for (unsigned cp = 0; cp < 0x20; ++cp)
+	{
+		if (cp == '\t' || cp == '\n') continue;
+		assert (!IsValidTorrentMetaText (std::string (1, static_cast<char> (cp)), 8));
+	}
+	assert (!IsValidTorrentMetaText (std::string (1, '\x7f'), 8));
+	for (const char * c1 : { "\xc2\x80", "\xc2\x85", "\xc2\x9b", "\xc2\x9f" })
+		assert (!IsValidTorrentMetaText (std::string (c1, 2), 8));
+	for (const char * invalid : { "\x80", "\xc0\x80", "\xc2", "\xed\xa0\x80", "\xf4\x90\x80\x80" })
+		assert (!IsValidTorrentMetaText (std::string_view (invalid, std::strlen (invalid)), 8));
+	assert (!IsValidTorrentMetaText ("longer than four", 4));
+	assert (IsValidTorrentMetaText ("exact", 5) && !IsValidTorrentMetaText ("exactx", 5));
+
+	// Editing accepts the same language, preserves bytes and refuses Cc.
+	Torrent torrent (MakeTorrentFile (SingleFileInfo (16384, 16384, 1)));
+	const std::string text = "caf\xc3\xa9\tline\nnext";
+	assert (torrent.SetMetaComment (text) && torrent.GetMetaComment () == text);
+	assert (torrent.SetCreatedBy (text) && torrent.GetCreatedBy () == text);
+	assert (!torrent.SetMetaComment (std::string ("bad", 3) + std::string ("\xc2\x85", 2)));
+	assert (!torrent.SetCreatedBy (std::string ("bad", 3) + std::string ("\xc2\x9b", 2)));
+	assert (!torrent.SetMetaComment (std::string (1, '\x7f')));
+	assert (torrent.GetMetaComment () == text && torrent.GetCreatedBy () == text);
+}
+
+static std::string SizedTorrent (size_t target)
+{
+	auto base = MakeTorrentFile (SingleFileInfo (16384, 16384, 1));
+	std::string prefix = base.substr (0, base.size () - 1) + "1:x";
+	size_t payload = target > prefix.size () + 32 ? target - prefix.size () - 32 : 0;
+	for (unsigned i = 0; i < 16; ++i)
+	{
+		const auto digits = std::to_string (payload).size ();
+		const size_t needed = target - prefix.size () - digits - 2;
+		if (needed == payload) break;
+		payload = needed;
+	}
+	std::string result = prefix + std::to_string (payload) + ":" + std::string (payload, 'z') + "e";
+	assert (result.size () == target);
+	return result;
+}
+
+static void TestMetainfoSizeBoundary ()
+{
+	const auto exact = SizedTorrent (MAX_TORRENT_METADATA_SIZE);
+	Torrent accepted (exact);
+	assert (accepted.GetError () == eTorrentErrorNoError);
+	assert (accepted.IsValid () && accepted.GetLength () == 16384);
+	const auto preview = Torrent::PreviewMetainfo (exact);
+	assert (preview && preview->length == 16384);
+	const auto oversized = SizedTorrent (MAX_TORRENT_METADATA_SIZE + 1);
+	Torrent rejected (oversized);
+	assert (rejected.GetError () == eTorrentErrorMalformedMetaInfo && !rejected.IsValid ());
+	assert (!Torrent::PreviewMetainfo (oversized));
+}
+
+static std::string HashToString (std::string_view data)
+{
+	Torrent::InfoHash hash;
+	assert (SHA1 (reinterpret_cast<const uint8_t *> (data.data ()), data.size (), hash.data ()));
+	return std::string (reinterpret_cast<const char *> (hash.data ()), hash.size ());
+}
+
+static std::string PaddingFileEntry (std::string_view name, size_t length, bool padding)
+{
+	std::string result ("d");
+	if (padding) result += Bytes ("attr") + Bytes ("p");
+	result += Bytes ("length") + Int (static_cast<int64_t> (length));
+	result += Bytes ("path") + List ({ Bytes (name) });
+	result += "e";
+	return result;
+}
+
+static std::string PaddingLayoutTorrent (bool validWholeHash = true)
+{
+	const std::string zero8 (8192, '\0'), zero4 (4096, '\0');
+	const std::string zeros16 (MIN_PIECE_LENGTH, '\0');
+	const std::string piece0 = std::string (8192, 'a') + zero8;
+	const std::string piece1 = zeros16;
+	const std::string piece2 = std::string (8192, 'c') + zero4;
+	const std::string hashes = HashToString (piece0)
+		+ (validWholeHash ? HashToString (piece1) : std::string (SHA_DIGEST_LENGTH, 'A')) + HashToString (piece2);
+	auto files = List ({ PaddingFileEntry ("real1.bin", 8192, false), PaddingFileEntry ("pad-mixed.bin", 8192, true),
+		PaddingFileEntry ("pad-whole.bin", 16384, true), PaddingFileEntry ("real2.bin", 8192, false),
+		PaddingFileEntry ("pad-tail.bin", 4096, true) });
+	auto info = Dict ({ { "files", files }, { "name", Bytes ("root") }, { "piece length", Int (MIN_PIECE_LENGTH) },
+		{ "pieces", Bytes (hashes) } });
+	return MakeTorrentFile (info);
+}
+
+static void TestPaddingMetadata ()
+{
+	Torrent torrent (PaddingLayoutTorrent ());
+	assert (torrent.GetError () == eTorrentErrorNoError && torrent.IsValid ());
+	assert (torrent.GetNumPieces () == 3 && torrent.GetLength () == 45056);
+	const auto & files = torrent.GetFiles ();
+	assert (files.size () == 5);
+	assert (!files[0]->IsPadding () && files[1]->IsPadding () && files[2]->IsPadding () && !files[3]->IsPadding ()
+		&& files[4]->IsPadding ());
+	// Mixed piece, whole-padding piece and tail-padding piece.
+	assert (!torrent.GetPiece (0).IsComplete () && !torrent.GetPiece (0).IsVerified ());
+	assert (torrent.GetPiece (1).IsComplete () && torrent.GetPiece (1).IsVerified ());
+	assert (!torrent.GetPiece (1).HasMissingBlock ());
+	const auto noBlock = torrent.GetPiece (1).GetNextBlockToRequest ();
+	assert (!noBlock.first && !noBlock.second);
+	assert (!torrent.GetPiece (2).IsComplete () && !torrent.GetPiece (2).IsVerified ());
+	const auto mixed = torrent.GetPieceFileFragments (0);
+	assert (mixed.size () == 2 && mixed[0].file == files[0] && mixed[1].file == files[1]);
+	assert (mixed[0].fragmentOffset == 0 && mixed[0].fragmentSize == 8192 && mixed[1].fragmentOffset == 8192
+		&& mixed[1].fragmentSize == 8192 && mixed[1].fileOffset == 0);
+	const auto whole = torrent.GetPieceFileFragments (1);
+	assert (whole.size () == 1 && whole[0].file == files[2] && whole[0].fragmentOffset == 0
+		&& whole[0].fragmentSize == 16384);
+	const auto tail = torrent.GetPieceFileFragments (2);
+	assert (tail.size () == 2 && tail[0].file == files[3] && tail[1].file == files[4]);
+	assert (tail[1].fragmentOffset == 8192 && tail[1].fragmentSize == 4096);
+	// Padding files are never reported as complete payload files, and
+	// capacity/progress accounting excludes their synthetic bytes.
+	assert (!torrent.IsFileComplete (1) && !torrent.IsFileComplete (2) && !torrent.IsFileComplete (4));
+	assert (torrent.GetFilesCompleted () == std::vector<size_t> (5, 0));
+	assert (torrent.SelectedStorageBytes () == std::vector<size_t> ({ 8192, 0, 0, 8192, 0 }));
+	assert (torrent.GetSelectedWantedBytes () == 16384 && torrent.GetSelectedVerifiedBytes () == 0);
+
+	// A mismatching whole-padding digest must not complete or verify.
+	Torrent mismatched (PaddingLayoutTorrent (false));
+	assert (mismatched.GetError () == eTorrentErrorNoError);
+	assert (!mismatched.GetPiece (1).IsComplete () && !mismatched.GetPiece (1).IsVerified ());
+
+	// Filename or length never creates padding authority without attr=p.
+	Torrent named (MakeTorrentFile (MultiFileInfo ({ { 16384, { "padding.bin" } } }, 16384, 1)));
+	assert (named.GetFiles ().size () == 1 && !named.GetFiles ()[0]->IsPadding ());
+}
+
 int main ()
 {
 	TestDictionaryValuesRequired ();
@@ -551,6 +695,9 @@ int main ()
 	TestRequiredName ();
 	TestUnsupportedVersionMetadata ();
 	TestReadTorrentFileBounded ();
+	TestMetainfoText ();
+	TestMetainfoSizeBoundary ();
+	TestPaddingMetadata ();
 	return 0;
 }
 

@@ -54,6 +54,13 @@ int main ()
 	assert (!ParseTorrentMagnet (topic + "&dn=%"));
 	assert (!ParseTorrentMagnet (topic + "&dn=%0Ainjection"));
 	assert (!ParseTorrentMagnet (topic + "&dn=%00"));
+	// C1 controls, DEL and malformed UTF-8 must not enter the display name.
+	assert (!ParseTorrentMagnet (topic + "&dn=%C2%85"));
+	assert (!ParseTorrentMagnet (topic + "&dn=%C2%9B"));
+	assert (!ParseTorrentMagnet (topic + "&dn=%7F"));
+	assert (!ParseTorrentMagnet (topic + "&dn=%C0%AF"));
+	assert (!ParseTorrentMagnet (topic + "&tr=http%3A%2F%2Fa.i2p%2F%C2%9B"));
+	assert (ParseTorrentMagnet (topic + "&dn=Se%C3%B1al"));
 	assert (!ParseTorrentMagnet (topic + "#fragment"));
 	assert (!ParseTorrentMagnet ("magnet:?xt=urn:btmh:1220abcd"));
 	assert (!ParseTorrentMagnet ("magnet:?xt=urn:btih:" + std::string (32, '8')));

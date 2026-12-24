@@ -118,11 +118,23 @@ void TestMagnetState ()
 	reject (record (std::string (40, 'A'), "name", "le"));
 	reject (record (std::string (39, 'a'), "name", "le"));
 	reject (record (hash, "name", "le", "i2e"));
-	reject (record (hash, "bad\nname", "le"));
+	reject (record (hash, "bad\x01name", "le"));
+	reject (record (hash, "bad\x7fname", "le"));
+	reject (record (hash, "bad" + std::string ("\xc2\x85", 2) + "name", "le"));
+	reject (record (hash, "bad" + std::string ("\xc2\x9b", 2) + "name", "le"));
 	reject (record (hash, "name", CreateList ({ CreateByteString ("http://clearnet.example/a") })));
 	reject (record (hash, "name", CreateList ({ CreateByteString ("http://user:private-marker@tracker.i2p/a") })));
+	reject (record (hash, "name", CreateList ({ CreateByteString ("http://tracker.i2p/a\xc2\x9b") })));
 	reject (record (hash, "name",
 		CreateList ({ CreateByteString ("http://tracker.i2p/a"), CreateByteString ("http://tracker.i2p/a") })));
+	// Valid UTF-8, tab and newline share the metainfo text contract.
+	TorrentMagnetState textName = original;
+	textName.name = "caf\xc3\xa9\tline\nnext";
+	const auto textEncoded = EncodeTorrentMagnetState (textName, error);
+	assert (!textEncoded.empty () && error.empty ());
+	TorrentMagnetState textRestored;
+	assert (DecodeTorrentMagnetState (textEncoded, textRestored, error));
+	assert (textRestored.name == textName.name && textRestored.trackers == textName.trackers);
 	TorrentMagnetState invalid = original;
 	invalid.name = std::string (2049, 'x');
 	assert (EncodeTorrentMagnetState (invalid, error).empty ());

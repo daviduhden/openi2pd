@@ -154,9 +154,13 @@ namespace torrents
 				if (!parseHash (hash)) return std::nullopt;
 			}
 			else if (*key == "dn")
+			{
+				if (!IsValidTorrentMetaText (*value, MAX_CONTROL_ARGUMENT)) return std::nullopt;
 				result.name = std::move (*value);
+			}
 			else if (*key == "tr")
 			{
+				if (!IsValidTorrentMetaText (*value, MAX_CONTROL_ARGUMENT)) return std::nullopt;
 				i2p::http::URL url (*value);
 				if (value->find_first_of (" \t\r\n") == std::string::npos
 					&& (url.schema == "http" || url.schema == "udp") && IsI2PTrackerHost (url.host) && url.user.empty ()

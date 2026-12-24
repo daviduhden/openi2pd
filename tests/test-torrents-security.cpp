@@ -452,6 +452,39 @@ std::string MakePaddingTorrent (std::string_view name)
 				{ "pieces", Bytes (hashes) } }) } });
 }
 
+std::string HashToBytes (std::string_view value)
+{
+	Torrent::InfoHash hash;
+	assert (SHA1 (reinterpret_cast<const uint8_t *> (value.data ()), value.size (), hash.data ()));
+	return std::string (reinterpret_cast<const char *> (hash.data ()), hash.size ());
+}
+
+std::string MakePaddingPieceTorrent ()
+{
+	auto file = [] (std::string_view path, size_t length, bool padding)
+	{
+		std::string fields ("d");
+		if (padding) fields += Bytes ("attr") + Bytes ("p");
+		fields += Bytes ("length") + "i" + std::to_string (length) + "e";
+		fields += Bytes ("path") + StringList ({ path });
+		fields += "e";
+		return fields;
+	};
+	const std::string zero8 (8192, '\0'), zero4 (4096, '\0');
+	const std::string zeros16 (MIN_PIECE_LENGTH, '\0');
+	const std::string piece0 = std::string (8192, 'a') + zero8;
+	const std::string piece1 = zeros16;
+	const std::string piece2 = std::string (8192, 'c') + zero4;
+	const std::string hashes = HashToBytes (piece0) + HashToBytes (piece1) + HashToBytes (piece2);
+	const auto files = "l" + file ("real1.bin", 8192, false) + file ("pad-mixed.bin", 8192, true)
+		+ file ("pad-whole.bin", 16384, true) + file ("real2.bin", 8192, false)
+		+ file ("pad-tail.bin", 4096, true) + "e";
+	return Dict ({ { "announce", Bytes ("http://tracker.i2p/announce") },
+		{ "info",
+			Dict ({ { "files", files }, { "name", Bytes ("padding-contract") }, { "piece length", "i16384e" },
+				{ "pieces", Bytes (hashes) } }) } });
+}
+
 std::filesystem::path MakeTempDir ()
 {
 	auto base = std::filesystem::temp_directory_path ();
@@ -923,6 +956,120 @@ void TestTorrentFileIO ()
 		assert (!missingPiece.IsComplete ());
 		assert (!missingPiece.HasBlock (0));
 	}
+}
+
+void TestPaddingPayloadContract ()
+{
+	TempDir dir;
+	dir.path = MakeTempDir ();
+	const auto metadata = MakePaddingPieceTorrent ();
+	const std::string zero8 (8192, '\0'), zero4 (4096, '\0');
+	const std::string dataA (8192, 'a'), dataC (8192, 'c');
+	const std::string piece0 = dataA + zero8;
+	const std::string piece2 = dataC + zero4;
+	Torrent torrent (metadata);
+	assert (torrent.GetError () == eTorrentErrorNoError && torrent.IsValid ());
+	const auto & files = torrent.GetFiles ();
+	assert (files.size () == 5);
+	assert (!files[0]->IsPadding () && files[1]->IsPadding () && files[2]->IsPadding () && !files[3]->IsPadding ()
+		&& files[4]->IsPadding ());
+	assert (torrent.GetPiece (1).IsComplete () && torrent.GetPiece (1).IsVerified ());
+	assert (!torrent.IsFileComplete (1) && !torrent.IsFileComplete (2) && !torrent.IsFileComplete (4));
+	assert (torrent.GetFilesCompleted () == std::vector<size_t> (5, 0));
+	const std::vector<std::string> paddingNames { "pad-mixed.bin", "pad-whole.bin", "pad-tail.bin" };
+	const auto paddingAbsent = [&]
+	{
+		for (const auto & name : paddingNames)
+		{
+			assert (!std::filesystem::exists (dir.path / name));
+			assert (!std::filesystem::exists (dir.path / (name + ".part")));
+		}
+	};
+	for (const auto & file : files) assert (file->UpdateFullPath (dir.path));
+	assert (files[0]->IsPart () && !files[1]->IsPart () && !files[2]->IsPart () && files[3]->IsPart ()
+		&& !files[4]->IsPart ());
+	// Direct padding operations never create a path or a .part sibling.
+	for (const size_t index : { 1u, 2u, 4u })
+	{
+		auto & pad = *files[index];
+		pad.Open (true);
+		assert (!pad.IsOpen ());
+		assert (pad.ProbePayload ());
+		std::vector<uint8_t> padWrite (static_cast<size_t> (pad.GetFileLength ()), 0x33);
+		assert (pad.Save (0, padWrite.data (), padWrite.size ()));
+		std::vector<uint8_t> padRead (padWrite.size (), 0x44);
+		assert (pad.Load (0, padRead.data (), padRead.size ()));
+		assert (std::all_of (padRead.begin (), padRead.end (), [] (uint8_t value) { return value == 0; }));
+		assert (!pad.Save (pad.GetFileLength (), padWrite.data (), 1));
+		assert (!pad.Load (pad.GetFileLength (), padRead.data (), 1));
+		std::string error;
+		assert (pad.RemovePayload (error));
+		pad.Complete ();
+		assert (!pad.IsPart ());
+	}
+	paddingAbsent ();
+	// Real files use their .part staging paths; padding stays synthetic.
+	assert (files[0]->Save (0, dataA.data (), dataA.size ()));
+	assert (files[3]->Save (0, dataC.data (), dataC.size ()));
+	assert (std::filesystem::exists (dir.path / "real1.bin.part")
+		&& std::filesystem::exists (dir.path / "real2.bin.part"));
+	paddingAbsent ();
+	// Padding is backed even when its present flag is false; whole and
+	// mixed pieces verify from real bytes plus synthetic zeros.
+	assert (torrent.RequestLocalVerificationForExistingFiles ({ true, false, false, true, false }) == 3);
+	const std::atomic<bool> stopping { false };
+	for (int index = 0; index < 3; ++index)
+	{
+		auto & piece = torrent.GetPiece (index);
+		assert (piece.IsVerificationPending ());
+		bool mismatch = false;
+		assert (piece.VerifyPendingPayload (
+			torrent.GetPieceFileFragments (index), piece.GetBlockEpoch (), stopping, &mismatch));
+		assert (!mismatch && piece.FinishLocalVerification (piece.GetBlockEpoch (), true));
+		assert (piece.IsVerified ());
+	}
+	paddingAbsent ();
+	assert (torrent.GetFilesCompleted () == std::vector<size_t> ({ 8192, 0, 0, 8192, 0 }));
+	assert (torrent.GetSelectedWantedBytes () == 16384 && torrent.GetSelectedVerifiedBytes () == 16384);
+	assert (torrent.IsFileComplete (0) && !torrent.IsFileComplete (1) && !torrent.IsFileComplete (2)
+		&& torrent.IsFileComplete (3) && !torrent.IsFileComplete (4));
+	// A padding entry never selects a piece even when its own priority stays 1.
+	assert (torrent.SetFilePriorities ({ 0, 1, 0, 0, 1 }));
+	assert (torrent.GetSelectedWantedBytes () == 0 && torrent.GetSelectedVerifiedBytes () == 0);
+	assert (torrent.GetPiecePriority (0) == 0 && torrent.GetPiecePriority (1) == 0 && torrent.GetPiecePriority (2) == 0);
+	assert (torrent.IsSelectedComplete () && torrent.SetFilePriorities ({ 1, 1, 1, 1, 1 }));
+	// Write path: mixed piece saves only the real fragment.
+	auto & mixedWrite = torrent.GetPiece (0);
+	mixedWrite.MarkCorrupt ();
+	auto lease = mixedWrite.AcquireBlockRequest ();
+	assert (lease && lease->offset == 0 && lease->length == piece0.size ());
+	assert (mixedWrite.BlockReceived (reinterpret_cast<const uint8_t *> (piece0.data ()), piece0.size (), 0));
+	assert (mixedWrite.VerifyHash ());
+	mixedWrite.SetIsSaving (true);
+	assert (mixedWrite.WriteVerifiedPayload (torrent.GetPieceFileFragments (0), mixedWrite.GetBlockEpoch ()));
+	assert (mixedWrite.IsVerified ());
+	paddingAbsent ();
+	// Read path: tail padding reads as zero bytes without opening it.
+	auto & tailRead = torrent.GetPiece (2);
+	tailRead.Complete ();
+	std::vector<uint8_t> tail;
+	assert (tailRead.ReadVerifiedBlock (
+		torrent.GetPieceFileFragments (2), 8192, 4096, tailRead.GetBlockEpoch (), stopping, tail));
+	assert (tail == std::vector<uint8_t> (4096, 0));
+	paddingAbsent ();
+	// Restart derivation and explicit recheck of the whole-padding piece.
+	Torrent restarted (metadata);
+	assert (restarted.GetPiece (1).IsComplete () && restarted.GetPiece (1).IsVerified ());
+	auto & wholeRecheck = restarted.GetPiece (1);
+	wholeRecheck.MarkPendingVerification ();
+	assert (wholeRecheck.VerifyPendingPayload (
+		restarted.GetPieceFileFragments (1), wholeRecheck.GetBlockEpoch (), stopping));
+	assert (wholeRecheck.FinishLocalVerification (wholeRecheck.GetBlockEpoch (), true));
+	assert (wholeRecheck.IsVerified ());
+	// Completion APIs never turn padding into completed payload files.
+	torrent.SetSelectedComplete ();
+	assert (!torrent.IsFileComplete (1) && !torrent.IsFileComplete (2) && !torrent.IsFileComplete (4));
+	paddingAbsent ();
 }
 
 // Path components from metainfo must never escape the torrent
@@ -1917,8 +2064,12 @@ void TestRPCDuplicatePaddingAndErrors ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
 	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
 	auto tunnel = std::make_shared<TorrentsTunnel> ("rpc-dup-pad", destination, dir.path.string (), "", false);
+	const std::string oversized (MAX_TORRENT_METADATA_SIZE + 1, 'x');
+	assert (!tunnel->AddTorrent (oversized).first);
 	auto [paddedTorrent, paddedId] = tunnel->AddTorrent (MakePaddingTorrent ("padded-rpc"));
 	assert (paddedTorrent && paddedId > 0);
+	assert (paddedTorrent->GetFiles ().size () == 3 && paddedTorrent->GetFiles ()[1]->IsPadding ());
+	assert (paddedTorrent->GetFilePriorities () == std::vector<uint8_t> ({ 1, 1, 1 }));
 	auto work = boost::asio::make_work_guard (service);
 	auto & diskService = tunnel->GetDiskIOService ();
 	auto diskWork = boost::asio::make_work_guard (diskService);
@@ -1941,6 +2092,8 @@ void TestRPCDuplicatePaddingAndErrors ()
 		boost::asio::post (tunnel->GetDiskIOService (), [promise] { promise->set_value (); });
 		assert (future.wait_for (std::chrono::seconds (2)) == std::future_status::ready);
 	}
+	assert (!std::filesystem::exists (dir.path / "padded-rpc" / "padding.bin"));
+	assert (!std::filesystem::exists (dir.path / "padded-rpc" / "padding.bin.part"));
 	TorrentsRPCServer server ("127.0.0.1", 0);
 	server.AddTunnel ("", tunnel);
 	server.Start ();
@@ -1979,16 +2132,28 @@ void TestRPCDuplicatePaddingAndErrors ()
 	}
 
 	const auto paddedFiles = call ("{\"method\":\"torrent-get\",\"arguments\":{\"ids\":[" + std::to_string (paddedId)
-		+ "],\"fields\":[\"files\"]}}");
+		+ "],\"fields\":[\"files\",\"fileStats\",\"wanted\",\"priorities\"]}}");
 	assert (resultText (paddedFiles) == "success");
 	const auto & torrents = paddedFiles.as_object ().at ("arguments").as_object ().at ("torrents").as_array ();
 	assert (torrents.size () == 1);
-	const auto & files = torrents.front ().as_object ().at ("files").as_array ();
+	const auto & entry = torrents.front ().as_object ();
+	const auto & files = entry.at ("files").as_array ();
 	assert (files.size () == 2);
 	for (const auto & file : files)
 	{
 		const auto & name = file.as_object ().at ("name").as_string ();
 		assert (std::string_view (name.data (), name.size ()).find ("padding") == std::string_view::npos);
+	}
+	const auto & stats = entry.at ("fileStats").as_array ();
+	const auto & wanted = entry.at ("wanted").as_array ();
+	const auto & priorities = entry.at ("priorities").as_array ();
+	assert (stats.size () == 2 && wanted.size () == 2 && priorities.size () == 2);
+	for (size_t i = 0; i < 2; ++i)
+	{
+		assert (wanted[i].as_int64 () == 1);
+		assert (priorities[i].as_int64 () == 1);
+		assert (stats[i].as_object ().at ("wanted").as_bool ());
+		assert (stats[i].as_object ().at ("priority").as_int64 () == 0);
 	}
 
 	// A missing arguments object is equivalent to an empty one; method
@@ -2256,6 +2421,7 @@ int main ()
 	TestDHTPeerBounds ();
 	TestExclusivePayloadNames ();
 	TestTorrentFileIO ();
+	TestPaddingPayloadContract ();
 	TestUnsafeTorrentPaths ();
 	TestStrictBencodedStringList ();
 	TestReservedDeviceNames ();

@@ -7,6 +7,7 @@
  * mistaken for later requests. Unsupported platforms fail closed.
  */
 #include "TorrentStorageWorker.h"
+#include "TorrentsControl.h"
 #include <algorithm>
 #include <chrono>
 #include <exception>
@@ -681,7 +682,7 @@ bool TorrentStorageWorker::ReadRegistered (
 	const auto handle = reader.ReadU32 ();
 	const auto size = reader.ReadU64BE ();
 	if (scan != Scan::None && handle && !*handle && size && !*size && reader.Done ()) return true;
-	if (scan == Scan::Close || !handle || !*handle || !size || *size > 8 * 1024 * 1024 || !reader.Done ())
+	if (scan == Scan::Close || !handle || !*handle || !size || *size > MAX_TORRENT_METADATA_SIZE || !reader.Done ())
 	{
 		m_Impl->ready = false;
 		m_Impl->process.Stop (100);
@@ -751,7 +752,7 @@ bool TorrentStorageWorker::ReplaceMetadata (
 	const Impl::ExceptionRetirement retireOnException { *m_Impl };
 	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (30);
 	auto path = relative.generic_string ();
-	if (!m_Impl->ready || !SafeStoragePath (path) || bytes.size () > 8 * 1024 * 1024)
+	if (!m_Impl->ready || !SafeStoragePath (path) || bytes.size () > MAX_TORRENT_METADATA_SIZE)
 	{
 		error = "invalid metadata replacement";
 		return false;

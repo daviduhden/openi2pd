@@ -100,11 +100,12 @@ namespace torrents
 
 	namespace
 	{
-		// A maximum-size v1 metainfo is MAX_NUM_TORRENT_PIECES *
-		// SHA_DIGEST_LENGTH bytes of piece hashes plus a small amount of
-		// metadata, base64 encoded.
+		// The HTTP body cap covers base64 expansion and request fields;
+		// decoded metainfo shares the single MAX_TORRENT_METADATA_SIZE
+		// ceiling with control/startup import, peer metadata and isolated
+		// persistence.
 		constexpr size_t MAX_RPC_BODY_SIZE = 32 * 1024 * 1024; // 32 MiB
-		constexpr size_t MAX_RPC_METADATA_SIZE = 24 * 1024 * 1024; // 24 MiB
+		constexpr size_t MAX_RPC_METADATA_SIZE = MAX_TORRENT_METADATA_SIZE;
 		constexpr size_t MAX_RPC_MAGNET_LENGTH = 2048;
 		constexpr size_t MAX_RPC_TRACKERS_PER_REQUEST = 32;
 		constexpr size_t MAX_RPC_FIELDS_PER_REQUEST = 64;
@@ -451,7 +452,7 @@ namespace torrents
 			std::string torrentFileContent (decodedSize, '\0');
 			auto [written, consumed] = boost::beast::detail::base64::decode (
 				torrentFileContent.data (), b64torrent.data (), b64torrent.size ());
-			if (!written || consumed != b64torrent.size ())
+			if (!written || consumed != b64torrent.size () || written > MAX_RPC_METADATA_SIZE)
 				return ErrorResponse (GetTag (jsonRequest), "invalid or corrupt torrent file");
 			torrentFileContent.resize (written);
 			std::tie (torrent, id) = m_Tunnel->AddTorrent (torrentFileContent, nullptr, &duplicate);
@@ -700,22 +701,20 @@ namespace torrents
 				[] (std::shared_ptr<Torrent> torrent)
 				{
 					boost::json::array wanted;
-					size_t numFiles = torrent->GetFiles ().size ();
-					if (!numFiles) numFiles = 1;
-					wanted.resize (numFiles);
-					for (size_t i = 0; i < torrent->GetFiles ().size (); ++i)
-						wanted[i] = torrent->GetFilePriority (i) > 0 ? 1 : 0;
+					const auto & files = torrent->GetFiles ();
+					for (size_t i = 0; i < files.size (); ++i)
+						if (!files[i]->IsPadding ()) wanted.push_back (torrent->GetFilePriority (i) > 0 ? 1 : 0);
+					if (files.empty ()) wanted.resize (1);
 					return wanted;
 				} },
 			{ "priorities",
 				[] (std::shared_ptr<Torrent> torrent)
 				{
 					boost::json::array priorities;
-					size_t numFiles = torrent->GetFiles ().size ();
-					if (!numFiles) numFiles = 1;
-					priorities.resize (numFiles);
-					for (size_t i = 0; i < torrent->GetFiles ().size (); ++i)
-						priorities[i] = torrent->GetFilePriority (i);
+					const auto & files = torrent->GetFiles ();
+					for (size_t i = 0; i < files.size (); ++i)
+						if (!files[i]->IsPadding ()) priorities.push_back (torrent->GetFilePriority (i));
+					if (files.empty ()) priorities.resize (1);
 					return priorities;
 				} },
 			{ "error", [] (std::shared_ptr<Torrent> torrent)
@@ -949,10 +948,12 @@ namespace torrents
 
 	boost::json::array JSONRPCHandler::GetFileStats (std::shared_ptr<Torrent> torrent)
 	{
-		// Transmission fileStats aligns one-to-one with the visible files
-		// in "files": BEP 47 padding entries are omitted there and here.
-		// Priority is reported in Transmission's -1/0/1 scale and wanted
-		// is derived from the engine's skip/normal/high selection.
+		// Transmission fileStats, wanted and priorities align one-to-one
+		// with the visible files in "files": BEP 47 padding entries are
+		// omitted from all user-facing file arrays while core indexing
+		// retains every metainfo file. Priority is reported in
+		// Transmission's -1/0/1 scale and wanted is derived from the
+		// engine's skip/normal/high selection.
 		boost::json::array files;
 		auto filesCompleted = torrent->GetFilesCompleted ();
 		const auto & torrentFiles = torrent->GetFiles ();
@@ -1120,6 +1121,7 @@ namespace torrents
 				const auto & announceString = it.as_string ();
 				std::string_view announce (announceString.data (), announceString.size ());
 				if (announce.empty () || announce.size () > MAX_TRACKER_ANNOUNCE_LENGTH
+					|| !IsValidTorrentMetaText (announce, MAX_TRACKER_ANNOUNCE_LENGTH)
 					|| std::any_of (
 						announce.begin (), announce.end (), [] (unsigned char c) { return c <= 32 || c == 127; }))
 					return ErrorResponse (GetTag (jsonRequest), "Invalid tracker");

@@ -105,8 +105,9 @@ namespace
 std::string EncodeTorrentMagnetState (const TorrentMagnetState & state, std::string & error)
 {
 	error.clear ();
+	// The shared metainfo text contract rejects all C0/DEL/C1 controls;
+	// tab and LF remain valid display text.
 	if (state.name.empty () || !IsValidTorrentMetaText (state.name, MAX_CONTROL_ARGUMENT)
-		|| std::any_of (state.name.begin (), state.name.end (), [] (unsigned char c) { return c < 32 || c == 127; })
 		|| state.trackers.size () > MAX_CONTROL_TRACKERS)
 	{
 		error = "invalid magnet display name or tracker count";
@@ -118,6 +119,7 @@ std::string EncodeTorrentMagnetState (const TorrentMagnetState & state, std::str
 	{
 		i2p::http::URL url (hint);
 		if (hint.empty () || hint.size () > MAX_CONTROL_ARGUMENT
+			|| !IsValidTorrentMetaText (hint, MAX_CONTROL_ARGUMENT)
 			|| std::any_of (hint.begin (), hint.end (), [] (unsigned char c) { return c <= 32 || c == 127; })
 			|| (url.schema != "http" && url.schema != "udp") || !IsI2PTrackerHost (url.host) || !url.user.empty ()
 			|| !url.pass.empty () || url.ipv6 || !unique.insert (url.to_string ()).second)

@@ -139,7 +139,10 @@ namespace torrents
 
 		bool Includes (size_t index) const { return index >= offset && index - offset < count; }
 	};
-	inline constexpr size_t MAX_CONTROL_FILE_BYTES = 32 * 1024 * 1024;
+	/// Single metainfo ceiling shared by peer metadata, control/startup
+	/// file import, RPC torrent-add and delegated metadata persistence.
+	inline constexpr size_t MAX_TORRENT_METADATA_SIZE = 8 * 1024 * 1024;
+	inline constexpr size_t MAX_CONTROL_FILE_BYTES = MAX_TORRENT_METADATA_SIZE;
 	inline constexpr size_t MAX_CONTROL_ARGUMENT = 2048;
 	// One TORRENT-DETAIL response emits at most this many comment records.
 	// It must stay equal to

@@ -29,6 +29,7 @@
 #include <utility>
 #include <unordered_set>
 #include <mutex>
+#include <condition_variable>
 #include <future>
 #include <chrono>
 #include <atomic>
@@ -102,6 +103,23 @@ namespace torrents
 	// every torrent of this tunnel. A hostile or silent tracker must never
 	// accumulate parallel requests from the retry ladder.
 	constexpr size_t MAX_INFLIGHT_TRACKER_REQUESTS = 16;
+	// Raw torrent datagrams arrive on the inbound datagram thread without
+	// an authenticated sender. Admission caps the copied frames pending on
+	// the tunnel service so a flood cannot grow the service queue before the
+	// service-thread DHT limiter runs.
+	constexpr size_t MAX_TORRENT_RAW_DATAGRAM_SIZE = 32768;
+	constexpr size_t MAX_PENDING_RAW_DATAGRAMS = 64;
+	constexpr size_t MAX_PENDING_RAW_DATAGRAM_BYTES = 1024 * 1024;
+	struct TorrentRawDatagramStats
+	{
+		size_t pendingFrames = 0;
+		size_t pendingBytes = 0;
+		uint64_t accepted = 0;
+		uint64_t dropped = 0;
+		uint64_t failed = 0;
+		uint64_t dispatched = 0;
+	};
+	class RawDatagramAdmission;
 	constexpr uint16_t DATAGRAM_TRACKER_DEFAULT_PORT = 6969; // BEP 15
 	constexpr int DATAGRAM_TRACKER_TRANSACTION_TIMEOUT = 10000; // in milliseconds
 	constexpr int DATAGRAM_TRACKER_CONNECTION_EXPIRATION = 60000; // in milliseconds
@@ -395,11 +413,20 @@ namespace torrents
 		/// @pre Serialize lifecycle calls; a restart follows completed
 		///      service teardown, not merely a timed-out Stop() return.
 		void Start () override;
-		// Revokes inbound admission before queuing service teardown. When it
-		// times out the posted closure owns a reference and completes the
-		// teardown on the service thread; Stop() never mutates DHT, timers,
-		// accepted streams or torrent state from the caller's thread.
+		// Revokes inbound admission before queuing service teardown. Stop()
+		// waits on an explicit per-run completion handshake for up to
+		// TORRENTS_STOP_TIMEOUT, including when another caller already
+		// requested teardown. The posted closure owns a shared reference and
+		// completes the teardown on the service thread; Stop() never mutates
+		// DHT, timers, accepted streams or torrent state from the caller's
+		// thread. When the service is already stopped, teardown completes
+		// synchronously because no service-domain owner can run. A false
+		// IsStopComplete() result means the teardown is unjoined (pending,
+		// failed, or refused by the service) and a restart must not follow.
 		void Stop () override;
+		/// True only when the current run is not running and has either no
+		/// requested teardown or a successfully completed teardown handshake.
+		bool IsStopComplete () const;
 		auto & GetDiskIOService () { return m_DiskIOService.GetService (); };
 
 		/// Obtain a bounded snapshot on the tunnel's Asio service thread.
@@ -507,6 +534,9 @@ namespace torrents
 		// mutates DHT/tracker state.
 		void HandleRecvFromI2PRawOnService (
 			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
+		/// Safe raw datagram admission counters. They expose counts only,
+		/// never frame bytes, endpoints or transaction identifiers.
+		TorrentRawDatagramStats GetRawDatagramStats () const;
 		void SendDHTPingQuery (const i2p::data::IdentHash & toIdent, uint16_t toPort);
 		std::pair<uint16_t, uint16_t> GetDHTPorts () const
 		{
@@ -521,6 +551,27 @@ namespace torrents
 		friend class PeerConnection;
 		void ScheduleTransfers (bool limited);
 		void RunTransfers ();
+		// One completion handshake belongs to one stop request of one run.
+		// The service-thread closure and any concurrent Stop() caller share
+		// this owner; a later Start() installs a fresh handshake.
+		struct StopCompletion
+		{
+			std::mutex mutex;
+			std::condition_variable changed;
+			bool requested = false;
+			bool completed = false;
+			bool failed = false;
+		};
+		enum class StopWaitResult
+		{
+			Completed,
+			Failed,
+			Pending
+		};
+		bool ClaimStopCompletion (std::shared_ptr<StopCompletion> & completion);
+		StopWaitResult WaitForStopCompletion (
+			const std::shared_ptr<StopCompletion> & completion, std::chrono::milliseconds timeout);
+		void CompleteStop (const std::shared_ptr<StopCompletion> & completion, bool success);
 		void StopOnService ();
 		std::optional<TorrentsSnapshot> BuildControlSnapshot (ControlPage page);
 		// Service-only. Retain the order of IDs, never the filter,
@@ -636,10 +687,16 @@ namespace torrents
 		/// so only intact data is marked present. Filesystem failures publish
 		/// the atomic eTorrentErrorFilesystem from this thread; the caller
 		/// must check GetError() before announcing.
-		/// @warning It still mutates some Torrent-level state from
-		///          the disk service; per-file operations are serialized, but
-		///          the remaining split into a disk phase plus service-thread
-		///          commit is tracked (CONC-005).
+		/// @warning It still runs on the disk service and mutates per-file
+		///          path, part and payload-capability fields plus Torrent
+		///          resume and scratch state. Per-file TorrentFile mutexes
+		///          serialize individual accesses, but a service-thread
+		///          snapshot can observe mixed per-file progress and the
+		///          resume/scratch assignments have no separate service-owned
+		///          commit. The follow-up is a disk observation plan returned
+		///          to the service thread, which then commits storage, path,
+		///          part, resume and scratch state as one live-instance-checked
+		///          update (CONC-005).
 		void InitTorrentFiles (std::shared_ptr<Torrent> torrent);
 		void QueueCapacityCheck (const std::shared_ptr<Torrent> & torrent);
 		void ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent);
@@ -777,6 +834,10 @@ namespace torrents
 		void ScheduleLocalVerification (const std::shared_ptr<Torrent> & torrent);
 		void VerifyNextLocalPiece (const std::shared_ptr<Torrent> & torrent);
 
+		/// Install the raw datagram receiver with weak owner lifetime. The
+		/// destination owns the callback slot; it must never retain the
+		/// tunnel strongly.
+		void RegisterRawDatagramReceiver (const std::shared_ptr<i2p::datagram::DatagramDestination> & destination);
 		void HandleRecvFromI2PRaw (
 			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
 		void ConnectToDatagramTracker (size_t trackerID, std::string_view dest, uint16_t port,
@@ -820,7 +881,8 @@ namespace torrents
 			TrackerTimer,
 			TrackerWait,
 			TrackerParameters,
-			TrackerDispatch
+			TrackerDispatch,
+			StartupRestoreLimits
 		};
 		void (*m_RegistryCheckpointForTesting) (RegistryCheckpoint) = nullptr;
 		friend struct TorrentAdmissionTestAccess;
@@ -892,6 +954,7 @@ namespace torrents
 		std::shared_ptr<PieceScratch> m_PieceScratch;
 		std::shared_ptr<TorrentStorageWorker> m_DHTStorageWorker;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_RawDatagramReceiver;
+		std::shared_ptr<RawDatagramAdmission> m_RawDatagramAdmission;
 		struct DatagramTrackerRequest
 		{
 			size_t trackerID;
@@ -930,6 +993,8 @@ namespace torrents
 		std::unique_ptr<TorrentsDHT> m_DHT;
 		std::atomic<bool> m_Stopping { false };
 		std::atomic<bool> m_StartupRecoveryPending { false };
+		mutable std::mutex m_StopCompletionMutex;
+		std::shared_ptr<StopCompletion> m_StopCompletion = std::make_shared<StopCompletion> ();
 		enum class SessionFile { Startup, Limits };
 		static std::filesystem::path SessionPath (SessionFile file);
 		std::optional<std::string> ReadSessionFile (SessionFile file);
