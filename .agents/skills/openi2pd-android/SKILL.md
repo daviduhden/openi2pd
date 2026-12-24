@@ -62,9 +62,12 @@ for the source/class-file/runtime distinction.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent before editing, split across
-independent areas when useful. If subagents are unavailable, report that
-limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful. For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. Activity/Fragment/ViewModel/service ownership and lifecycle;
 2. JNI calls, worker threads, lifetimes and error paths;
@@ -1002,7 +1005,7 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 - Do not add main-thread JNI, unbounded snapshots, raw native pointers, raw
   file paths, URI-to-path conversion or recursive SAF deletion.
 - Do not weaken the SAF/AIDL authority checks or Binder recovery fencing.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -1066,9 +1069,7 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 
 Use `ANDROID`/H, `PARITY-006`, `PRIVSEP-012` and SAF/state IDs. Record the
 toolchain, minSdk, Java/native/JNI changes, tests and exact Gradle/device lane.
-Update the Android design/Java 25 documents when behavior changes. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned; subagents report proposed rows to the coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+Update the Android design/Java 25 documents when behavior changes. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

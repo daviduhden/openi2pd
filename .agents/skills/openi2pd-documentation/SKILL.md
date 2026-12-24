@@ -24,6 +24,10 @@ owns coherence, attribution and tracking format.
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. It remains the source of
 permanent policy; do not copy it wholesale into docs or skills.
 
+For coordinated multi-step or parallel work, follow the
+[sequential prompt execution and subagent coordination policy](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) skill.
+
 ## Inspect first
 
 - The changed document and every inbound/outbound link in the relevant section.
@@ -59,9 +63,12 @@ permanent policy; do not copy it wholesale into docs or skills.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent before editing, split across
-independent areas when useful. If subagents are unavailable, report that
-limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful. For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. authoritative code/docs for every factual claim;
 2. inbound links, anchors and duplicated instructions;
@@ -336,7 +343,7 @@ available.
   with `workflow_call` only in dedicated reusable workflows called manually); the
   compile-free agent-maintenance gate is also manual-only.
   See `openi2pd-ci` for workflow policy.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -365,10 +372,7 @@ available.
 ## Tracking
 
 Use `DOCS`/G, `BRAND`/`LEGAL`/J/K or the owning area. Record the document,
-claim/source, links, license/branding impact and pending checks. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned. The coordinator integrates tracking changes; subagents
-report proposed rows instead of concurrent edits.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+claim/source, links, license/branding impact and pending checks. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

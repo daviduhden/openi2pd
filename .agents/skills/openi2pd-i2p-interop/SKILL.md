@@ -56,9 +56,14 @@ relabel old findings, fixtures or runs as 2.14.1 evidence.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent for the C++ path and one for
-the matching Java reference and existing fixtures. If subagents are unavailable,
-report that limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful: one for the C++ path and one for the matching Java reference and
+existing fixtures.
+For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. the Java source path, tag/commit and relevant method;
 2. the C++ parser/serializer, error behavior and callers;
@@ -919,7 +924,7 @@ a new advertised network capability.
 - Do not change I2P wire/persisted formats without a specification reference
   and migration/compatibility test.
 - Do not claim “fully compatible” from a fixture pass or a source comparison.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -936,10 +941,7 @@ a new advertised network capability.
 
 Use the `NET`/A or client area, plus `PARITY-*` rows where applicable. Record
 Java reference, C++ files, difference verdict, fix, fixtures and pending
-dynamic validation. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned. Subagents report
-proposed tracking rows to the coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+dynamic validation. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

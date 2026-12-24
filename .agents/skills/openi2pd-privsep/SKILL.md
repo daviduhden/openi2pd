@@ -60,9 +60,13 @@ separated.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent for the supervisor/worker
-lifecycle and one for the protocol and callers. If subagents are unavailable,
-report that limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful: one for the supervisor/worker lifecycle and one for the protocol and
+callers. For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. who creates, authorizes, descriptors and reaps each child;
 2. every message type, direction, request-id rule and bound;
@@ -677,7 +681,7 @@ the direct file as a fallback.
   sandboxing or an unauthenticated restart path.
 - Do not claim network/storage/crypto separation until those workers and
   negative tests exist.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -695,9 +699,7 @@ the direct file as a fallback.
 Use `PRIVSEP`/M and the relevant platform IDs. Record the capability before and
 after, protocol version, failure behavior, tests prepared and the exact
 platform/CI lane still required. Update
-`docs/security/privilege-separation.md` when the matrix changes. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned; subagents report proposed rows to the coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+`docs/security/privilege-separation.md` when the matrix changes. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

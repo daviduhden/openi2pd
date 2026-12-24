@@ -59,9 +59,12 @@ translations.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent before editing, split across
-independent areas when useful. If subagents are unavailable, report that
-limitation; do not substitute local execution. Ask for the exact visible
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful. For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for the exact visible
 strings, their call sites, placeholders, plural needs, layout width, and whether
 the text crosses a protocol/IPC boundary.
 
@@ -321,10 +324,7 @@ affirmative keys in localized confirmation prompts.
 - Do not add `Locale.setDefault`, process-wide configuration updates or a
   second locale override path.
 - Do not use byte counts for TUI columns or split a UTF-8 sequence.
-- Git, worktree, commit, tag and push rules are owned by
-  [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those
-  operations, and only the coordinator may do so with explicit user
-  authorization. Preserve LICENSE/NOTICE/provenance and technical
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical
   identifiers/paths unless an approved migration exists. Inspect
   `git status`/`git diff` before editing.
 
@@ -353,9 +353,7 @@ affirmative keys in localized confirmation prompts.
 
 Use `I18N-*`/`ANDROID-*` rows and the exact status vocabulary in `TODO.md`.
 Record the source catalog, translated catalogs, checker result and pending
-manual lanes. Propose a dated `PROGRESS.md` entry and any tracking changes to
-the coordinator; append only when explicitly assigned. Record the exact
-AGENTS.md `Tracking states` value and state which validations were not run.
+manual lanes. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

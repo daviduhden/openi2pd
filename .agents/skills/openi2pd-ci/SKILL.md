@@ -27,6 +27,10 @@ Read-only `gh` inspection of historical runs, jobs, logs and artifacts is part
 of mandatory triage, including successful-job warnings; never dispatch,
 rerun, cancel or mutate remote state without explicit authorization.
 
+For coordinated multi-step or parallel work, follow the
+[sequential prompt execution and subagent coordination policy](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) skill.
+
 ## Inspect first
 
 - `.github/workflows/build-linux.yml`, `build-android.yml`,
@@ -71,9 +75,12 @@ rerun, cancel or mutate remote state without explicit authorization.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent before editing, split across
-independent areas when useful. If subagents are unavailable, report that
-limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful. For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. every workflow trigger, permission, action pin and checkout credential;
 2. the configure/build/test commands and platform/toolchain assumptions;
@@ -947,7 +954,7 @@ and termination stack still do not identify the failing initializer.
   explicit manual inputs instead of automatic pull-request triggers.
 - Do not hide a failure by deleting a test, weakening an assertion or
   suppressing warnings.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -983,10 +990,7 @@ and `tools/tests/maintenance-checkers.t` cover this cross-job seam.
 
 Use `CI`/J and `GOV-*`. Record workflow/job, revision, run id, result, first
 failure and correction. Keep historical runs clearly separated from current
-changes. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned; subagents report proposed rows to
-the coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+changes. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

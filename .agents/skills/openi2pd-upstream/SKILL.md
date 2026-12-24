@@ -50,9 +50,13 @@ upstream synchronization is selective.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent for upstream and one for the
-local implementation. If subagents are unavailable, report that limitation; do
-not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful: one for upstream and one for the local implementation.
+For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. exact upstream commit/date/files and the behavior change;
 2. whether the local tree already implements or rejects it;
@@ -182,7 +186,7 @@ upstream tag.
   hidden downloads.
 - Do not adopt upstream release/version metadata that conflicts with openi2pd
   identity.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -198,10 +202,7 @@ upstream tag.
 
 Use `UPSTREAM-*` in `TODO.md` and the upstream sync document. Record the exact
 commit range, disposition per commit, local files, tests and omitted changes.
-Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned; subagents report proposed rows to the
-coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

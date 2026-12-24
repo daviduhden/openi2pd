@@ -49,9 +49,13 @@ is never an acceptable workaround.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent before editing for the primitive
-and another for trust decisions/callers. If subagents are unavailable, report
-that limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful: one for the primitive and another for trust decisions/callers.
+For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. key/certificate parsing and length assumptions;
 2. every verify/decrypt success path and its fallback behavior;
@@ -554,7 +558,7 @@ cannot establish successful export of its private scalar.
 - Do not add a new cryptographic dependency or runtime download without an
   approved task, license review and CI build lane.
 - Do not copy Java/GPL implementation text; implement from the specification.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -581,10 +585,7 @@ cannot establish successful export of its private scalar.
 
 Use `CRY`/C or the owning transport/client area. Record the primitive, trust
 decision, test vectors, provider matrix and residual risk. Keep `PARITY-*` and
-`NET-*` rows consistent. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned; subagents propose
-tracking changes to the coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+`NET-*` rows consistent. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

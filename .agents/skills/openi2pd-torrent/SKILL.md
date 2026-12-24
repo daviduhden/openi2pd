@@ -65,9 +65,12 @@ clearnet fallback paths.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent before editing, split across
-independent areas when useful. If subagents are unavailable, report that
-limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful. For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. engine/control ownership, service-thread snapshots and command queueing;
 2. parsing, path containment, piece verification and persistence;
@@ -1021,7 +1024,7 @@ A typed null completion and an allocation exception are separate paths.
 - Do not claim complete I2PSnark or OS-level privilege separation.
 - Do not change Java-compatible wire formats without a specification and
   compatibility test.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -1060,10 +1063,7 @@ A typed null completion and an allocation exception are separate paths.
 Use `TORRENT`/N, `SNARK-*` and `PARITY-*`. Record engine vs storage vs SAF
 scope, protocol/compatibility impact, tests, and the exact native/Android CI
 lane. Update `docs/torrent/snark-compatibility.md` or the relevant design doc
-when coverage changes. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned; subagents report
-proposed rows to the coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+when coverage changes. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

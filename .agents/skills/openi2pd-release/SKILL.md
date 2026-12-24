@@ -27,6 +27,10 @@ Subagents may inspect or prepare changes but report them without creating
 any Git object or remote operation. Local compilation, packaging and tests
 remain forbidden; use manually dispatched GitHub Actions only.
 
+For coordinated multi-step or parallel work, follow the
+[sequential prompt execution and subagent coordination policy](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) skill.
+
 ## Inspect first
 
 - `libi2pd/version.h`, `build/cmake_modules/Version.cmake`,
@@ -67,13 +71,19 @@ remain forbidden; use manually dispatched GitHub Actions only.
 
 ## Reconnaissance
 
-Launch independent read-only reconnaissance subagents before editing or
-publishing. At minimum cover version/metadata consistency, historical
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing or publishing when subagents are available, split across independent
+areas when useful. At minimum cover version/metadata consistency, historical
 compilation warnings and failures, test/runtime stability, provider and
 platform coverage, interoperability, IPC/security, torrent/storage,
 Android/SAF, packaging and documentation. Ask each for exact commits,
 run IDs, job names, file paths and evidence; do not let them compile,
 test, dispatch workflows, or modify tracked files.
+
+For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks.
 
 ## Parallel implementation
 
@@ -245,10 +255,7 @@ annotated signed tag and generate release assets from that exact commit.
 Record candidate commits, run IDs/results, release decisions and remaining
 blockers in `PROGRESS.md`, `TODO.md`, `ROADMAP.md`, `docs/ci/` and
 `docs/release/4.1.0-readiness.md` and historical
-`docs/release/4.0.0-readiness.md`. Subagents report proposed tracking
-changes to the coordinator; they do not edit those files or perform Git
-operations. Record the exact AGENTS.md `Tracking states` value and state
-which validations were not run; never collapse those states into "pending".
+`docs/release/4.0.0-readiness.md`. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 

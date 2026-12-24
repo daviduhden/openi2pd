@@ -51,9 +51,13 @@ control to make a test or build pass.
 
 ## Reconnaissance
 
-Launch at least one read-only `explore` subagent for the target surface and a
-second for tests and callers. If subagents are unavailable, report that
-limitation; do not substitute local execution. Ask for:
+For non-trivial work, launch at least one read-only `explore` subagent before
+editing when subagents are available, split across independent areas when
+useful: one for the target surface and a second for tests and callers.
+For unavailable-subagent or concurrency-limit handling, follow
+[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
+skill without abandoning pending tasks. Ask for:
 
 1. Every path from untrusted bytes, a remote peer, a local IPC peer or a
    provider document to allocation, indexing, arithmetic and persistence.
@@ -1235,7 +1239,7 @@ so asynchronous lookups complete even when registration is refused.
   to obtain a green result.
 - Do not ship a new wire or persisted format without a specification,
   migration and compatibility test.
-- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
+- Follow the coordinator-only Git, worktree, commit, push and release rules owned by [AGENTS.md](../../../AGENTS.md#hard-rules). Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -1253,9 +1257,7 @@ so asynchronous lookups complete even when registration is refused.
 
 Use the security area (`SEC`/C) and the existing `MEM-*`, `NET-*`, `CRY-*`,
 `PRIVSEP-*` or subsystem IDs. Record the exact finding, affected files,
-regression, sanitizer/fuzz lane and residual risk. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned. Subagents report proposed tracking rows to the coordinator.
-
-Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+regression, sanitizer/fuzz lane and residual risk. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 
 ## References
 
