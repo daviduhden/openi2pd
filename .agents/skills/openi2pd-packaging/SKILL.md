@@ -518,7 +518,10 @@ of manager startup and of the existing start-limit settings.
   lintian versions (Ubuntu 26.10) report as `malformed-deb-archive`; keep
   `override_dh_builddeb` passing `-Zxz` to `dh_builddeb`. Homebrew's new
   third-party-tap trust requirement needs `brew trust daviduhden/openi2pd`
-  before style/audit/install in manual formula validation.
+  before style/audit/install in manual formula validation. Homebrew's
+  `service do` block evaluates in `Homebrew::Service`, which delegates only
+  `opt_prefix`/`opt_bin`/`etc`/`var` and not `opt_share`; use
+  `opt_prefix/share/i2pd/certificates` there.
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,

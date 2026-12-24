@@ -65,7 +65,7 @@ checks.
   `I2PD_BUILD_TOOLS=ON` (including `keygen`, `keyinfo`, `i2pbase64`,
   `famtool`, `routerinfo` and `verifyhost`).
 - Manual pages under Homebrew's `share/man/man1`.
-- Certificates under `opt_share/i2pd/certificates`.
+- Certificates under `opt_prefix/share/i2pd/certificates`.
 - Selected documentation and notices under Homebrew's `doc` directory,
   including `LICENSE`, `NOTICE`, `LICENSE.docs`, `LICENSE.i2pd-tools` and
   `README.i2pd-tools`.
@@ -104,7 +104,7 @@ configuration, tunnel, certificate, data and pid paths:
 i2pd --conf=.../etc/i2pd/i2pd.conf \
      --tunconf=.../etc/i2pd/tunnels.conf \
      --tunnelsdir=.../etc/i2pd/tunnels.conf.d \
-     --certsdir=.../opt/share/i2pd/certificates \
+     --certsdir=.../opt/openi2pd/share/i2pd/certificates \
      --datadir=.../var/lib/i2pd \
      --pidfile=.../var/run/i2pd/i2pd.pid \
      --service --foreground

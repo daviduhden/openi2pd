@@ -93,10 +93,10 @@ Cellar:
 | `$(brew --prefix)/var/run/i2pd` | Router PID file (mode `0700` directory) |
 | `$(brew --prefix)/var/log/i2pd/i2pd.log` | Service stdout/stderr log captured by `brew services` |
 | `$(brew --prefix)/bin` | Linked `i2pd`, `i2pd-tui`, auxiliary tools and wrapped `i2pdctl` |
-| `opt_share/i2pd/certificates` | Read-only packaged certificates; the formula passes this canonical i2pd path explicitly |
+| `opt_prefix/share/i2pd/certificates` | Read-only packaged certificates; the formula passes this canonical i2pd path explicitly |
 
 Read-only certificates are taken from the formula's
-`opt_share/i2pd/certificates` location, and the service passes the prefix
+`opt_prefix/share/i2pd/certificates` location, and the service passes the prefix
 configuration, tunnel, data, PID and certificate paths explicitly. The
 formula copies the packaged sample configuration into `etc/i2pd` in its
 `post_install_steps` block only when the corresponding file is absent. Upgrades and

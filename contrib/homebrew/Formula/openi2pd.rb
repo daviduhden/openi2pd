@@ -146,7 +146,7 @@ class Openi2pd < Formula
       Default configuration is copied to #{etc}/i2pd only when a file is
       absent. Persistent data, logs and the pid file remain under
       #{var}/lib/i2pd, #{var}/log/i2pd and #{var}/run/i2pd. Certificates are
-      read from #{opt_share}/i2pd/certificates.
+      read from #{opt_prefix}/share/i2pd/certificates.
 
       Enabling privsep.log requires log = file or log = syslog; the default
       stdout logging used by this service cannot use the isolated log worker.
@@ -164,7 +164,7 @@ class Openi2pd < Formula
       "--conf=#{etc}/i2pd/i2pd.conf",
       "--tunconf=#{etc}/i2pd/tunnels.conf",
       "--tunnelsdir=#{etc}/i2pd/tunnels.conf.d",
-      "--certsdir=#{opt_share}/i2pd/certificates",
+      "--certsdir=#{opt_prefix}/share/i2pd/certificates",
       "--datadir=#{var}/lib/i2pd",
       "--pidfile=#{var}/run/i2pd/i2pd.pid",
       "--service",
