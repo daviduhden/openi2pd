@@ -312,7 +312,9 @@ configuration under `/etc/i2pd` with `%config(noreplace)`, use declarative
 `sysusers.d`/`tmpfiles.d` account and directory creation
 (`/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf`), avoid
 package-owned `/var` payload or service start on install, and run
-unit-labeled tests in `%check`. No Fedora package repository or published RPM
+unit-labeled tests in `%check` with a temporary OpenSSL configuration
+allowing SHA-1 signatures for the legacy DSA-SHA1 fixtures. No Fedora
+package repository or published RPM
 assets are currently available; build local RPMs with `rpmbuild` or Mock as
 described in [Fedora RPM packages](../packaging/FEDORA.md). Historical manual
 run `51415543068` failed on the RPM `pkgconfig(systemd)` dependency, SELinux

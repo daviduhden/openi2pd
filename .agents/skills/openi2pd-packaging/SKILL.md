@@ -544,6 +544,21 @@ of manager startup and of the existing start-limit settings.
   embeds the buildinfo checksum) even when every `.deb`, `.ddeb`, `.dsc`
   and source tarball is byte-identical. The reproducibility comparator
   excludes those metadata files and compares actual package artifacts.
+- Fedora's default crypto policy sets `rh-allow-sha1-signatures = no`.
+  Legacy DSA-SHA1 interoperability fixtures in `%check` fail unless the
+  provider allows SHA-1 signing; the RPM specs export a temporary
+  `OPENSSL_CONF` that includes `/etc/ssl/openssl.cnf` and overrides
+  `[evp_properties] rh-allow-sha1-signatures = yes` for CTest only. Keep
+  the `%ctest` line itself unchanged for static contracts and do not change
+  the package's runtime crypto policy; document the runtime opt-in.
+- Official Arch and Artix container images set pacman `NoExtract` rules for
+  `/usr/share/doc`, `/usr/share/man` and `/usr/share/info`. Package
+  validation must verify those paths through `pacman -Ql`/`pacman -Qlp`
+  ownership while still checking extracted binaries, configuration,
+  certificates, sysusers/tmpfiles and service assets on disk. Use portable
+  POSIX ERE for shell-shebang detection (GNU grep rejects `(?:...)` and
+  warns `? at start of expression`, silently skipping `sh -n`); keep s6
+  `execlineb` scripts out of `sh -n`.
 
 ## Do not
 

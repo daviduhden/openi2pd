@@ -2793,3 +2793,29 @@ These were observed on earlier SHAs and superseded by commits
 `fee503791`, `9ac84205`, `e98c17cc`, `cec2197fc` and `82eb0f5aa`;
 final fresh manual results on the current SHA are pending in
 `PROGRESS.md`.
+
+## TF-DEC24-PKG: distribution-policy and container extraction failures
+
+Fedora RPM run `51523736281` on `451da84c2` built and installed on
+44/45/Rawhide, then failed CTest in exactly three tests that sign with
+legacy `SIGNING_KEY_TYPE_DSA_SHA1`:
+`test-routerinfo-java213-parsing`, `test-netdb-router-admission` and
+`test-ssu2-control-plane`. Each reported `DSA signing failed` because
+Fedora's default OpenSSL crypto policy sets `rh-allow-sha1-signatures = no`;
+the fixtures are correct and the failure is a test-environment restriction.
+Both RPM specs now write a temporary OpenSSL config that includes
+`/etc/ssl/openssl.cnf` and sets `[evp_properties] rh-allow-sha1-signatures =
+yes`, exported only for `%check`.
+
+Arch/Artix run `51521989431` (and `2f03deae6`/`51510793568`) failed
+`arch-build-test: missing filtered documentation license` after successful
+`makepkg`, namcap, `.SRCINFO` comparison and `pacman -U` installation. Packed
+files and `pacman -Qlp` metadata contain `/usr/share/doc/i2pd/docs/LICENSE`
+and the man pages, but official Arch/Artix container images configure pacman
+`NoExtract` for `/usr/share/doc`, `/usr/share/man` and `/usr/share/info`.
+The helper now checks those package-owned paths through pacman file lists
+while retaining filesystem checks for extracted binaries, config, certs,
+sysusers/tmpfiles and service files. Its shell-shebang detector also used a
+non-portable GNU ERE `(?:...)` that emitted `grep: warning: ? at start of
+expression` and skipped `sh -n`; it now uses a POSIX ERE and continues to
+exclude s6 `execlineb` scripts.

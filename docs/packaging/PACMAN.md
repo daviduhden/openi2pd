@@ -199,7 +199,11 @@ The manual `arch-artix.yml` workflow is prepared to build the stable and
 `openi2pd-git` recipes with `makepkg`, lint with namcap and exercise pacman
 install/reinstall/upgrade/remove in Arch and Artix containers from a
 deterministic source archive; it validates init files statically and never
-starts an init system or service. No run result exists for this revision. Builds produce
+starts an init system or service. Because official Arch/Artix container
+images set `NoExtract` for `/usr/share/doc`, `/usr/share/man` and
+`/usr/share/info`, the helper checks those package-owned paths through
+pacman file lists and verifies other installed payload on disk. No run
+result exists for this revision. Builds produce
 package archives and per-package checksums that must be recorded with the
 exact recipe revision, `makepkg`/tool versions and source archive SHA-256
 in manual CI evidence. No build, install, service or update validation

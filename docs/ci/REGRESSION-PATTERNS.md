@@ -1185,3 +1185,13 @@ first-wins for the one pending slot; stale/replayed IDs consume the
 same violation budget in every worker. Authorized flat DHT leaves
 must use the same authority predicate for open, replace and remove.
 Capture descriptor presence before closing/resetting a received `fd`.
+
+Distribution container checks must distinguish package ownership from
+filesystem extraction: official Arch/Artix images set pacman `NoExtract` for
+`/usr/share/doc`, `/usr/share/man` and `/usr/share/info`, so verify those
+paths through `pacman -Ql`/`pacman -Qlp` while still checking extracted
+payload on disk. Fedora's default OpenSSL crypto policy sets
+`rh-allow-sha1-signatures = no`; legacy DSA-SHA1 interoperability fixtures
+need a `%check`-scoped temporary `OPENSSL_CONF` including
+`/etc/ssl/openssl.cnf` and overriding `[evp_properties]` with
+`rh-allow-sha1-signatures = yes`, not a package/system policy change.

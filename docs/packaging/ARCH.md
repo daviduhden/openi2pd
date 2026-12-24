@@ -179,7 +179,11 @@ each split package, builds with `makepkg` into the explicit PKGDEST, compares
 generated `makepkg --printsrcinfo` with checked-in `.SRCINFO`, runs namcap,
 inspects package metadata, rejects `/var` and `/run/i2pd` payloads, performs
 pacman install/reinstall/dotted-pkgrel-upgrade/remove checks and validates
-init-service files statically. For the `openi2pd-git` recipe the temporary
+init-service files statically. Official Arch/Artix container images set
+pacman `NoExtract` rules for `/usr/share/doc`, `/usr/share/man` and
+`/usr/share/info`, so the helper verifies those package-owned paths through
+pacman's file lists while checking other installed payload on disk. For the
+`openi2pd-git` recipe the temporary
 render uses the archived product version as `_source_dir` and a static
 `pkgver()` hook, leaving the checked-in VCS source and commit pin intact. An
 opt-in `arch-clean-chroot` job requires a privileged container and Arch

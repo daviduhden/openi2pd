@@ -61,7 +61,11 @@ buildroot check.
   entry point without overriding Fedora's `%cmake` source/build flags.
 - `%cmake`, `%cmake_build`, `%cmake_install` and `%ctest` own the
   configure/build/install/test flow. `%check` runs only the offline
-  `unit` CTest label with a 300 s timeout.
+  `unit` CTest label with a 300 s timeout, `--no-tests=error` and a
+  temporary OpenSSL configuration that includes `/etc/ssl/openssl.cnf`
+  and sets `rh-allow-sha1-signatures = yes` for the legacy DSA-SHA1
+  interoperability fixtures. The override is scoped to `%check` and does
+  not alter the system crypto policy.
 - Hardening comes from Fedora's `%cmake`/`%set_build_flags`; the specs do
   not pass `WITH_HARDENING=ON`, avoiding `_FORTIFY_SOURCE` redefinition.
 - SELinux policy builds from `contrib/selinux/openi2pd.te`, `.if` and

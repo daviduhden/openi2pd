@@ -10639,10 +10639,38 @@ corrections, all now Implemented / static pending fresh CI:
   on the current revision remains pending.
 - The Arch metadata-update fixture assertions now match the quoted
   `sha256sums` assignment and literal `.SRCINFO` spaces.
+- Additional packaging follow-up from `2f03deae6`/`b988e1160` runs:
+  Fedora 44/45/Rawhide requires explicit `BuildRequires:
+  pkgconfig(systemd)` because Fedora 44+ ships `systemd.pc` in the
+  `systemd` package; `logging_send_syslog_msg` cannot be used inside a
+  `tunable_policy` because the compiler rejects its `typeattribute`, so
+  the policy uses explicit gated AF_UNIX syslog socket allows. RPM spec
+  comments must not contain macro syntax (`%{?selinux_requires}` expanded
+  into an unknown tag). Artix init recipes build with `makepkg --nodeps`
+  because the sibling split `openi2pd` package is installed only after
+  all recipes build. Debian `reproducibility-compare.sh` excludes
+  `.buildinfo`/`.changes` wall-clock metadata after the two clean builds
+  proved every `.deb`/`.ddeb`/`.dsc`/source tarball byte-identical.
+- `check-tools-inventory.cmake` sets CMP0057 NEW for standalone CMake
+  3.28 floor runs, and `check-packaging-inventory.pl` requires
+  `zlib-ng-compat` to match the Homebrew formula.
+- Fedora RPM `%check` failed three legacy DSA-SHA1 fixtures under Fedora's
+  default `rh-allow-sha1-signatures = no` crypto policy; both specs now
+  export a temporary `OPENSSL_CONF` including `/etc/ssl/openssl.cnf` and
+  setting `rh-allow-sha1-signatures = yes` only for CTest. Arch/Artix
+  container validation failed because official images `NoExtract`
+  `/usr/share/doc` and `/usr/share/man`; the helper now checks those
+  package-owned paths through pacman file lists and fixes its portable
+  shell-shebang check. Static contracts and docs record both constraints.
+- AppArmor/reproducibility run `51521985153` passed on `8fa304004`,
+  confirming both Debian builds produce byte-identical binary and source
+  package artifacts after excluding wall-clock `.buildinfo`/`.changes`
+  metadata. Fresh Fedora/Arch/Artix validation remains pending.
 
 Local static checks passed: `git diff --check`, Perl syntax for changed
 scripts/tests, `check-workflows.pl`, `check-packaging.cmake`,
 `check-build-system.cmake`, `check-control-security.cmake`,
-`check-agent-skills.cmake`, documentation link/nav checks and the agent
-knowledge worktree validator (one human-review warning). No local
+`check-agent-skills.cmake`, `check-selinux-policy.cmake`,
+`check-tools-inventory.cmake`, documentation link/nav checks and the
+agent knowledge worktree validator (one human-review warning). No local
 compiler, CTest, sanitizer, package or container run was performed.

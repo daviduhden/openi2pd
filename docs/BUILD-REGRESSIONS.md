@@ -162,5 +162,59 @@ were corrected statically and then re-run:
 - Manual Security run `51500687170` failed dependency-review with Bad
   Request when given full 40-character SHAs; the earlier successful run
   used short 9-character SHAs, and short-SHA dispatches succeeded on
-  `cec2197fc` (`51503161409`) and `60c572f71` (`51507630509`). Final
-  Security dispatch continues to use short SHAs.
+  `cec2197fc` (`51503161409`), `60c572f71` (`51507630509`) and
+  `2f03deae6` (`51510822258`). Final Security dispatch continues to use
+  short SHAs.
+- Fedora `51503147300` (on `cec2197fc`) exposed three packaging failures:
+  Fedora 44/45/Rawhide RPM builds failed `BuildRequires` for
+  `pkgconfig(systemd)` despite `systemd-devel` because Fedora 44+ ships
+  `systemd.pc` in `systemd`; SELinux policy compilation rejected
+  `typeattribute` from `logging_send_syslog_msg` inside `tunable_policy`;
+  and the Mock rebuild spent 76 minutes compiling before hitting the same
+  SELinux error. `b988e1160` adds explicit `BuildRequires:
+  pkgconfig(systemd)` to both specs and helper, replaces the tunable
+  syslog interface with explicit gated AF_UNIX allows, and updates
+  SELinux contracts/docs. A fresh Fedora run is pending; it is slow
+  because Mock rebuilds the full source tree.
+- Artix `2f03deae6`/`51510793568` failed `openi2pd-dinit` and the other
+  init recipes with unresolved `openi2pd` runtime dependency because the
+  split base package is built in the same container run but not yet in
+  the pacman database. `cdd970f92` passes `makepkg --nodeps` while
+  keeping explicit build-package installation, `.SRCINFO` comparison,
+  namcap and combined `pacman -U` validation; a fresh Arch/Artix run is
+  pending.
+- Reproducibility `2f03deae6`/`51510797868` (and `2f03` AppArmor job
+  `159198888848`) proved every `.deb`, `.ddeb`, `.dsc` and source
+  tarball byte-identical; only `.buildinfo` differed in wall-clock
+  `Build-Date` and `.changes` in the embedded buildinfo checksum.
+  `reproducibility-compare.sh` now excludes those metadata files and
+  compares actual binary/source package artifacts; a fresh AppArmor/
+  reproducibility run is pending.
+- `451da84c2`/`51523736281` Fedora RPM builds compiled and installed on
+  44/45/Rawhide but failed `%check` in exactly three legacy DSA-SHA1
+  fixtures (`test-routerinfo-java213-parsing`,
+  `test-netdb-router-admission`, `test-ssu2-control-plane`, all logging
+  `DSA signing failed`). Fedora's OpenSSL crypto policy sets
+  `rh-allow-sha1-signatures = no`; both specs now create a temporary
+  `OPENSSL_CONF` including `/etc/ssl/openssl.cnf` with
+  `rh-allow-sha1-signatures = yes` scoped to `%check`. The Mock rebuild
+  still needs a fresh run.
+- Arch/Artix `2f03deae6`/`51510793568` and `8fa304004`/`51521989431`
+  failed at `missing filtered documentation license` after a successful
+  package build/install. Official Arch/Artix container images apply
+  pacman `NoExtract` to `/usr/share/doc`, `/usr/share/man` and
+  `/usr/share/info`; the helper now verifies those package-owned paths
+  through pacman's file lists while checking other installed payload on
+  disk, and fixes its portable ERE shell-shebang check that previously
+  skipped `sh -n`. A fresh Arch/Artix run is pending.
+- `8fa304004`/`51521985153` passed AppArmor and both Debian package
+  reproducibility comparisons after excluding `.buildinfo`/`.changes`
+  wall-clock metadata; all actual package and source artifacts matched.
+- `2f03deae6` passed the complete native Linux/OpenSSL 3.x/OpenSSL 4.x
+  (except packaging-inventory later fixed), OpenBSD, Windows, Android,
+  Validation, Packaging (except inventory), Debian derivatives,
+  Homebrew, Security, TSan, Agent Knowledge and Packaging metadata
+  runs; `b988e1160` passed the remaining native/Windows/OpenBSD/
+  TSan/Debian, Packaging and Agent runs, and `8fa304004` passed the
+  correctness/reproducibility lanes; final Fedora/Arch/Mock evidence
+  remains pending.

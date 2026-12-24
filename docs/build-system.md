@@ -464,8 +464,10 @@ service/sandbox files and validation notes are in
 - Fedora RPM packaging under [`contrib/rpm`](../contrib/rpm) targets Fedora 44,
   Fedora 45 and Rawhide. The specs use `%autosetup` and the CMake/Ninja
   `%cmake`/`%cmake_build`/`%cmake_install` flow, build with RelWithDebInfo and
-  debuginfo/debugsource, run unit-labeled `%check` tests, and split into
-  `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`. They
+  debuginfo/debugsource, run unit-labeled `%check` tests (with a test-only
+  OpenSSL config allowing SHA-1 signatures for legacy DSA fixtures on
+  Fedora), and split into `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`
+  and `i2pd-doc`. They
   require Fedora's separate `boost-json` and `boost-url` packages under an
   unconditional Fedora guard, not a fixed Fedora release cap. The package set
   avoids package-owned `/var` payloads and symlinks, uses declarative

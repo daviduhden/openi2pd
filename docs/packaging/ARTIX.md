@@ -170,7 +170,11 @@ rows: it renders the checked-in `PKGBUILD` sets against a deterministic
 source archive, builds them with `makepkg`, runs namcap, inspects metadata,
 compares generated/checked-in `.SRCINFO`, exercises pacman
 install/reinstall/upgrade/remove and checks init-service files statically
-for each init. The git recipe render substitutes the archived top directory
+for each init. Official Artix/Arch container images set pacman `NoExtract`
+rules for `/usr/share/doc`, `/usr/share/man` and `/usr/share/info`, so the
+helper validates those package-owned paths through pacman's file lists
+while checking other installed payload on disk. The git recipe render
+substitutes the archived top directory
 and a static product `pkgver()` without changing its checked-in VCS pin. It
 never starts an init system or service and never publishes packages; no
 result exists for this revision. The

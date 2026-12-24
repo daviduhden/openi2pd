@@ -214,6 +214,16 @@ chmod 0644 \
 
 
 %check
+# Fedora's default crypto policy disables SHA-1 signatures; the legacy
+# DSA-SHA1 interoperability fixtures need that provider capability.
+test_openssl_conf="$(mktemp)"
+trap 'rm -f -- "$test_openssl_conf"' EXIT
+printf '%s\n' \
+  '.include = /etc/ssl/openssl.cnf' \
+  '' \
+  '[evp_properties]' \
+  'rh-allow-sha1-signatures = yes' >"$test_openssl_conf"
+export OPENSSL_CONF="$test_openssl_conf"
 %ctest --output-on-failure --no-tests=error --timeout 300 -L unit
 desktop-file-validate %{buildroot}%{_datadir}/applications/openi2pd.desktop
 

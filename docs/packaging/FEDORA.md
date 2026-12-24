@@ -96,10 +96,19 @@ authoritative procedure for placing the source, selecting Fedora 44/45/Rawhide
 and passing the rolling hash. Both specs use `%autosetup`, the CMake/Ninja
 `%cmake`/`%cmake_build`/`%cmake_install` flow, `RelWithDebInfo` builds with
 debuginfo/debugsource extraction, and a `%check` step that runs the offline
-CTest `unit` label with a 300-second timeout
-(`%ctest --output-on-failure --timeout 300 -L unit`) after building the test
-targets. A direct `rpmbuild` needs the spec's versioned BuildRequires,
-including GCC 13+, CMake 3.24+, Ninja, Boost 1.81+ with Fedora's separate
+CTest `unit` label with a 300-second timeout and `--no-tests=error`
+(`%ctest --output-on-failure --no-tests=error --timeout 300 -L unit`) after
+building the test targets. Fedora's default crypto policy sets
+`rh-allow-sha1-signatures = no`, while the legacy DSA-SHA1 interoperability
+fixtures require provider SHA-1 signing; the specs create a temporary OpenSSL
+configuration that includes `/etc/ssl/openssl.cnf` and sets
+`[evp_properties] rh-allow-sha1-signatures = yes`, exported as
+`OPENSSL_CONF` only for `%check` and removed on exit. Runtime use of legacy
+DSA-SHA1 identities under the default policy requires an equivalent operator
+opt-in (`OPENSSL_CONF` or `update-crypto-policies --set LEGACY`); the package
+does not override the system crypto policy. A direct `rpmbuild` needs the
+spec's versioned BuildRequires, including GCC 13+, CMake 3.24+, Ninja,
+Boost 1.81+ with Fedora's separate
 `boost-json`/`boost-url`, OpenSSL 3.0.2+, MiniUPnPc 2.2.6+, ncurses,
 systemd-rpm-macros and the SELinux policy development tools; Mock installs
 them in the target chroot.

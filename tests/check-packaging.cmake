@@ -78,6 +78,7 @@ read_file("${PROJECT_ROOT}/debian/i2pd-tui.install" debian_tui_install)
 read_file("${PROJECT_ROOT}/debian/i2pd.lintian-overrides" debian_i2pd_lintian)
 read_file("${PROJECT_ROOT}/debian/i2pd-tui.lintian-overrides" debian_tui_lintian)
 read_file("${PROJECT_ROOT}/.github/workflows/packaging.yml" packaging_workflow)
+read_file("${PROJECT_ROOT}/contrib/ci/arch-build-test.sh" arch_build_script)
 read_file("${PROJECT_ROOT}/debian/rules" debian_rules)
 read_file("${PROJECT_ROOT}/contrib/ci/debian-derivative-test.sh"
   debian_derivative_script)
@@ -555,6 +556,20 @@ assert_contains("${debian_rules}" "dh_builddeb -- -Zxz"
 assert_contains("${debian_derivative_script}"
   "rm -f /etc/dpkg/dpkg.cfg.d/excludes"
   "derivative container validation must disable Ubuntu dpkg doc/man exclusions")
+foreach(spec_text IN ITEMS "${rpm}" "${rpm_git}")
+  assert_contains("${spec_text}" ".include = /etc/ssl/openssl.cnf"
+    "Fedora %check OpenSSL config must include the system configuration")
+  assert_contains("${spec_text}" "rh-allow-sha1-signatures = yes"
+    "Fedora %check must allow legacy SHA1 DSA interoperability fixtures")
+  assert_contains("${spec_text}" "export OPENSSL_CONF="
+    "Fedora %check must scope the OpenSSL override to CTest")
+endforeach()
+assert_contains("${arch_build_script}" "package_owns_path"
+  "Arch/Artix validation must check NoExtract paths through package ownership")
+assert_contains("${arch_build_script}" "NoExtract"
+  "Arch/Artix validation must document the container NoExtract constraint")
+assert_absent("${arch_build_script}" "(?:"
+  "Arch/Artix shell-shebang detection must use portable POSIX ERE")
 
 assert_contains("${debian_tests_control}" "systemd"
   "autopkgtest must install the unit validator")

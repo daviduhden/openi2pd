@@ -86,7 +86,9 @@ the Fedora Cloud VM was not independently validated because the build lanes
 failed first. Those findings are statically addressed in the tree (explicit
 `pkgconfig(systemd)`/`systemd-devel` BuildRequires, tunable-safe direct
 syslog rules in the policy source, Mock timeout/log capture and bootc image
-digests are updated) but no fresh manual run has validated the correction. The
+digests are updated, and `%check` uses a test-only OpenSSL configuration
+allowing SHA-1 signatures for legacy DSA-SHA1 fixtures under Fedora's default
+crypto policy) but no fresh manual run has validated the correction. The
 published v4.1.0 source asset predates the SELinux packaging files; the
 stable spec now fails clearly on that archive, and pre-release CI supplies a
 deterministic current-commit archive instead of inventing a new digest. The
@@ -159,7 +161,10 @@ snapshot is not guaranteed against another. The prepared manual
 containers, plus the Arch/Artix `openi2pd-git` recipe coverage, from a
 deterministic archive and checks namcap/pacman
 install/reinstall/upgrade/remove plus static init files; it never starts an
-init system or service and has no passed run. No AUR, official Arch
+init system or service and has no passed run. Official container images set
+pacman `NoExtract` rules for `/usr/share/doc`, `/usr/share/man` and
+`/usr/share/info`, so validation checks those package-owned paths through
+pacman file lists and checks other payload on disk. No AUR, official Arch
 repository or Artix repository publication exists. `makepkg`, namcap,
 clean-chroot/VM install, service start and update checks remain **Pending
 CI**. See [Arch Linux packages](ARCH.md), [Artix Linux packages](ARTIX.md)

@@ -117,7 +117,14 @@ Helper commands:
   so the local archive needs no `.git` checkout; the checked-in VCS recipe
   and commit pin stay unchanged. Artix packages are checked for no systemd
   unit/libsystemd dependency; the helper notes whether Artix
-  `esysusers`/`etmpfiles` are available. `BUILD_MODE=clean-chroot` requires
+  `esysusers`/`etmpfiles` are available. Official Arch/Artix images apply
+  pacman `NoExtract` rules to `/usr/share/doc`, `/usr/share/man` and
+  `/usr/share/info`; the helper therefore validates those package-owned
+  paths against pacman's file lists while checking binaries, configuration,
+  certificates, sysusers/tmpfiles and service assets on disk. Shell init
+  scripts with `sh`/`bash`/`dash`/`ksh` shebangs are syntax-checked with
+  `sh -n`; s6 `execlineb` scripts are validated by their static checks.
+  `BUILD_MODE=clean-chroot` requires
   `devtools` and a privileged container; `VALIDATE_UPGRADE=0` skips the
   upgrade rebuild. Container output is chowned to the runner when
   `HOST_UID`/`HOST_GID` are set.

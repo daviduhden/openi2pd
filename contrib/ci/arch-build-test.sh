@@ -439,17 +439,30 @@ inspect_packages() {
       pacman -Qlp "$package_file"
     } >>"$output_dir/$label-metadata.txt"
     if pacman -Qlp "$package_file" |
-      awk '{print $2}' | grep -Eq '^/(var(/|$)|run/i2pd(/|$))'; then
+      awk '
+        {
+          path = $2
+          if (path ~ /^\/var(\/|$)/ || path ~ /^\/run\/i2pd(\/|$)/) found = 1
+        }
+        END { exit !found }
+      '; then
       fail "$(basename "$package_file") owns a /var or /run runtime path"
     fi
     if [ "$init_system" != systemd ]; then
       if pacman -Qlp "$package_file" |
-        grep -Eq '/usr/lib/systemd/system/'; then
+        awk 'index($2, "/usr/lib/systemd/system/") == 1 { found = 1 }
+          END { exit !found }'; then
         fail "$(basename "$package_file") installs a systemd unit on non-systemd Artix"
       fi
       if pacman -Qip "$package_file" |
-        awk -F: '$1 ~ /^Depends On[[:space:]]*$/ { print $2 }' |
-        grep -Eq '(^|[[:space:],])(systemd|libsystemd[0-9]*)([[:space:],]|$)'; then
+        awk -F: '
+          $1 ~ /^Depends On[[:space:]]*$/ {
+            count = split($2, deps, /[[:space:],]+/)
+            for (i = 1; i <= count; i++)
+              if (deps[i] == "systemd" || deps[i] ~ /^libsystemd[0-9]*$/) found = 1
+          }
+          END { exit !found }
+        '; then
         fail "$(basename "$package_file") depends on systemd/libsystemd on Artix"
       fi
     fi
@@ -468,11 +481,29 @@ install_package_set() {
 }
 
 check_sh_script() {
-  local path=$1
+  local path=$1 shebang
   [ -f "$path" ] || fail "missing init script: $path"
-  if head -n 1 "$path" | grep -Eq '^#!.*\b(?:sh|bash|dash|ksh)\b'; then
+  shebang="$(head -n 1 "$path")"
+  if [[ "$shebang" =~ ^#![[:space:]]*(/usr/bin/|/bin/)(env[[:space:]]+)?(sh|bash|dash|ksh)([[:space:]]|$) ]]; then
     sh -n "$path" || fail "invalid shell syntax in $path"
   fi
+}
+
+# Official Arch and Artix container images apply pacman NoExtract rules to
+# /usr/share/doc, /usr/share/man and /usr/share/info. Such files remain in
+# the package (and local package database) but are intentionally absent on
+# disk, so validate those paths through package ownership instead.
+package_owns_path() {
+  local package_list=$1 path=$2 package_name
+  local -a package_names=()
+  read -r -a package_names <<<"$package_list"
+  for package_name in "${package_names[@]}"; do
+    if pacman -Ql "$package_name" |
+      awk -v path="$path" '$2 == path { found = 1 } END { exit !found }'; then
+      return 0
+    fi
+  done
+  return 1
 }
 
 validate_init_assets() {
@@ -622,11 +653,15 @@ validate_installed() {
     fail "missing /usr/lib/tmpfiles.d/i2pd.conf"
   [ -d /usr/share/i2pd/certificates ] ||
     fail "missing /usr/share/i2pd/certificates"
-  [ -f /usr/share/doc/i2pd/docs/LICENSE ] ||
+  if [ ! -f /usr/share/doc/i2pd/docs/LICENSE ] &&
+    ! package_owns_path "$package_list" /usr/share/doc/i2pd/docs/LICENSE; then
     fail "missing filtered documentation license"
+  fi
   for manpage in i2pd.1 i2pd-tui.1 i2pdctl.1 openi2pd-tools.1; do
     if [ ! -e "/usr/share/man/man1/$manpage" ] &&
-      [ ! -e "/usr/share/man/man1/$manpage.gz" ]; then
+      [ ! -e "/usr/share/man/man1/$manpage.gz" ] &&
+      ! package_owns_path "$package_list" "/usr/share/man/man1/$manpage" &&
+      ! package_owns_path "$package_list" "/usr/share/man/man1/$manpage.gz"; then
       fail "missing installed man page: $manpage"
     fi
   done
