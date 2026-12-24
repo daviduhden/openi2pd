@@ -1021,7 +1021,7 @@ Defines native Android application resources.
     <string name="setup_battery_checking">正在检查电池优化…</string>
     <string name="setup_battery_unavailable">此设备无法使用电池优化设置。</string>
     <string name="setup_ready_title">准备开始</string>
-    <string name="setup_ready_body">使用仪表板启动路由器并查看状态。语言、网络、代理、隧道和存储可稍后在设置中更改。</string>
+    <string name="setup_ready_body">使用仪表板启动路由器并查看状态。语言、网络和代理可稍后在设置中更改；隧道在隧道屏幕中管理，种子存储可在 I2PSnark 中管理。</string>
     <string name="setup_skip">跳过设置</string>
     <string name="setup_back">返回</string>
     <string name="setup_next">下一步</string>

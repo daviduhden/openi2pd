@@ -36,6 +36,7 @@ import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.widget.TextViewCompat;
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.Lifecycle;
 
 import com.google.android.material.button.MaterialButton;
 
@@ -80,7 +81,9 @@ public final class SetupFragment extends Fragment {
     private final OnBackPressedCallback backCallback = new OnBackPressedCallback(true) {
         @Override
         public void handleOnBackPressed() {
-            if (!isAdded() || viewDestroyed || handleBack())
+            if (!isAdded() || viewDestroyed || saving)
+                return;
+            if (handleBack())
                 return;
             setEnabled(false);
             if (getActivity() != null)
@@ -94,7 +97,9 @@ public final class SetupFragment extends Fragment {
      * @return whether the event was consumed by an earlier wizard step
      */
     boolean handleBack() {
-        if (!isAdded() || viewDestroyed || saving || step <= 0)
+        if (saving)
+            return true;
+        if (!isAdded() || viewDestroyed || step <= 0)
             return false;
         step--;
         render();
@@ -105,6 +110,7 @@ public final class SetupFragment extends Fragment {
     private int generation;
     private boolean autoStart;
     private boolean saving;
+    private boolean pendingCompletion;
     private boolean viewDestroyed;
 
     private View root;
@@ -140,6 +146,7 @@ public final class SetupFragment extends Fragment {
         stepLabel = label(context, R.string.setup_step, R.style.TextAppearance_OpenI2Pd_Label,
                 false);
         stepLabel.setId(R.id.setup_step_label);
+        stepLabel.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(stepLabel);
 
         pages = new LinearLayout[PAGE_COUNT];
@@ -239,8 +246,14 @@ public final class SetupFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (!viewDestroyed && isAdded())
-            render();
+        if (viewDestroyed || !isAdded())
+            return;
+        if (pendingCompletion && !saving) {
+            pendingCompletion = false;
+            completeSetup();
+            return;
+        }
+        render();
     }
 
     @Override
@@ -253,6 +266,8 @@ public final class SetupFragment extends Fragment {
     @Override
     public void onDestroyView() {
         viewDestroyed = true;
+        saving = false;
+        pendingCompletion = false;
         generation++;
         mainHandler.removeCallbacksAndMessages(null);
         root = null;
@@ -422,13 +437,21 @@ public final class SetupFragment extends Fragment {
                 if (viewDestroyed || !isAdded() || expected != generation)
                     return;
                 saving = false;
-                render();
                 if (!saved) {
+                    pendingCompletion = false;
+                    render();
                     Toast.makeText(requireContext(), R.string.setup_save_failed,
                                  Toast.LENGTH_LONG)
                             .show();
                     return;
                 }
+                if (!getLifecycle().getCurrentState().isAtLeast(Lifecycle.State.STARTED)
+                        || getParentFragmentManager().isStateSaved()) {
+                    pendingCompletion = true;
+                    render();
+                    return;
+                }
+                render();
                 completeSetup();
             });
         });

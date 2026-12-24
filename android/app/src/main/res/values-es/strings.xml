@@ -1029,7 +1029,7 @@ Defines native Android application resources.
     <string name="setup_battery_checking">Comprobando optimización de batería…</string>
     <string name="setup_battery_unavailable">Los ajustes de optimización de batería no están disponibles en este dispositivo.</string>
     <string name="setup_ready_title">Listo para empezar</string>
-    <string name="setup_ready_body">Usa el panel para iniciar el router y observar su estado. El idioma, la red, los proxies, los túneles y el almacenamiento se pueden cambiar más tarde en Ajustes.</string>
+    <string name="setup_ready_body">Usa el panel para iniciar el router y observar su estado. El idioma, la red y los proxies se pueden cambiar más tarde en Ajustes; los túneles se gestionan desde la pantalla de túneles y el almacenamiento de torrents desde I2PSnark.</string>
     <string name="setup_skip">Omitir configuración</string>
     <string name="setup_back">Atrás</string>
     <string name="setup_next">Siguiente</string>

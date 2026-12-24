@@ -38,6 +38,22 @@ public final class TorrentSafGrantLeasesTest {
     }
 
     @Test
+    public void transientLeaseNeverTakesOrReleasesPersistedGrant() {
+        var leases = new TorrentSafGrantLeases();
+        var provider = new Provider();
+        var transientToken = leases.acquireTransient(URI, 1,
+                () -> true,
+                released -> fail("transient lease must not release a persisted grant"));
+        assertNotNull(transientToken);
+        assertTrue(provider.takes.isEmpty());
+        assertTrue(provider.releases.isEmpty());
+        assertTrue(leases.retire(transientToken));
+        leases.drain();
+        assertTrue(provider.takes.isEmpty());
+        assertTrue(provider.releases.isEmpty());
+    }
+
+    @Test
     public void ownerFinishingCannotRevokeLaterBorrower() {
         var leases = new TorrentSafGrantLeases();
         var provider = new Provider();

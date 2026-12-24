@@ -1033,7 +1033,7 @@ Defines native Android application resources.
     <string name="setup_battery_checking">Проверка оптимизации батареи…</string>
     <string name="setup_battery_unavailable">Настройки оптимизации батареи недоступны на этом устройстве.</string>
     <string name="setup_ready_title">Готово к запуску</string>
-    <string name="setup_ready_body">Откройте панель, чтобы запустить маршрутизатор и следить за состоянием. Язык, сеть, прокси, туннели и хранилище можно изменить позже в настройках.</string>
+    <string name="setup_ready_body">Откройте панель, чтобы запустить маршрутизатор и следить за состоянием. Язык, сеть и прокси можно изменить позже в настройках; туннелями управляют на экране туннелей, а хранилищем торрентов — в I2PSnark.</string>
     <string name="setup_skip">Пропустить настройку</string>
     <string name="setup_back">Назад</string>
     <string name="setup_next">Далее</string>

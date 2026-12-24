@@ -99,6 +99,7 @@ public final class TorrentsFragment extends Fragment {
     private String commentTargetName = "";
     private String commentTargetHash = "";
     private int commentPageOffset;
+    private boolean incomingDialogOpen;
     private boolean commentDialogOpen;
     private boolean commentDraftOpen;
     private boolean commentPending;
@@ -436,6 +437,7 @@ public final class TorrentsFragment extends Fragment {
         listRevision = 0;
         listCursor = 0;
         dialogOwners.clear();
+        incomingDialogOpen = false;
         ++generation;
         busy = false;
         rows = null;
@@ -548,7 +550,7 @@ public final class TorrentsFragment extends Fragment {
      * request completion.
      */
     void deliverIncomingTorrent() {
-        if (model == null || status == null || !isAdded() || busy
+        if (model == null || status == null || !isAdded() || busy || incomingDialogOpen
                 || currentTunnelName.isEmpty() || !dialogs.isCurrent(dialogs.token()))
             return;
         TorrentIntent.Incoming incoming = model.peekIncomingTorrent();
@@ -562,26 +564,34 @@ public final class TorrentsFragment extends Fragment {
         }
         final String document = incoming.value();
         final int selectedTunnel = tunnel;
-        dialogBuilder()
-                .setTitle(R.string.torrent_import_external_title)
-                .setMessage(R.string.torrent_import_external_message)
-                .onDismiss(() -> model.takeIncomingTorrent())
-                .setNegativeButton(R.string.action_cancel, null)
-                .setPositiveButton(R.string.torrent_import_external_confirm, (dialog, which) -> {
-                    TorrentIntent.Incoming pending = model.takeIncomingTorrent();
-                    if (pending == null || pending.magnet() || !pending.value().equals(document)
-                            || selectedTunnel != tunnel || !ready())
-                        return;
-                    if (busy) {
-                        status.setText(R.string.torrent_busy);
-                        return;
-                    }
-                    busy = true;
-                    importTunnel = selectedTunnel;
-                    status.setText(R.string.torrent_importing);
-                    model.importTorrent(selectedTunnel, android.net.Uri.parse(document));
-                })
-                .show();
+        var owner = dialogBuilder();
+        owner.setTitle(R.string.torrent_import_external_title)
+                .setMessage(getString(R.string.torrent_import_external_message)
+                        + "\n\n" + document);
+        owner.onDismiss(() -> incomingDialogOpen = false);
+        owner.setNegativeButton(R.string.action_cancel, (dialog, which) -> {
+            TorrentIntent.Incoming pending = model.peekIncomingTorrent();
+            if (pending != null && !pending.magnet() && pending.value().equals(document))
+                model.takeIncomingTorrent();
+        });
+        owner.setPositiveButton(R.string.torrent_import_external_confirm, (dialog, which) -> {
+            TorrentIntent.Incoming pending = model.peekIncomingTorrent();
+            if (pending == null || pending.magnet() || !pending.value().equals(document)
+                    || selectedTunnel != tunnel || !ready())
+                return;
+            if (busy) {
+                status.setText(R.string.torrent_busy);
+                return;
+            }
+            if (model.takeIncomingTorrent() == null)
+                return;
+            busy = true;
+            importTunnel = selectedTunnel;
+            status.setText(R.string.torrent_importing);
+            model.importTorrent(selectedTunnel, android.net.Uri.parse(document));
+        });
+        incomingDialogOpen = true;
+        owner.show();
     }
 
     /*

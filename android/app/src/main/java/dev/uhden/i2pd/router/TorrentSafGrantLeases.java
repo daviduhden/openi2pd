@@ -96,6 +96,18 @@ final class TorrentSafGrantLeases {
     }
 
     /*
+     * Register a borrower of a transient (non-persistable) grant. No
+     * framework mutation or release is performed; the bounded lease only
+     * prevents process-local retirement while a provider read is active.
+     */
+    Token acquireTransient(String uri, int requested, BooleanSupplier mapped, IntConsumer release) {
+        if (uri == null || uri.isEmpty() || uri.length() > MAX_URI_LENGTH || requested <= 0
+                || (requested & ~SUPPORTED_MODES) != 0 || mapped == null || release == null)
+            return null;
+        return acquire(uri, requested, () -> requested, modes -> { }, mapped, release);
+    }
+
+    /*
      * Request retirement from any thread without waiting on a provider.
      * Foreign and already retired tokens cannot change registry state.
      */

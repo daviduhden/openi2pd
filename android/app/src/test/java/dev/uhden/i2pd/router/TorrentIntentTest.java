@@ -10,6 +10,7 @@
 package dev.uhden.i2pd.router;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -56,6 +57,8 @@ public final class TorrentIntentTest {
                 "content://provider/example.torrent", "text/plain"));
         assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
                 "content://provider/example.torrent", null));
+        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
+                "content:///missing-authority", TorrentIntent.MIME_TORRENT));
         assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
                 "content://provider/example.torrent\nnext", TorrentIntent.MIME_TORRENT));
         assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,

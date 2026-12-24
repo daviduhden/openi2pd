@@ -621,12 +621,38 @@ final class TorrentSafStorage {
      * The registry retains only the Application context, never Service.
      */
     static TorrentSafGrantLeases.Token acquireTemporaryGrant(Context app, Uri uri, int requested) {
+        return acquireGrant(app, uri, requested, false);
+    }
+
+    /*
+     * Read-only borrower for a transient URI grant delivered with an
+     * external VIEW intent. Never calls takePersistableUriPermission;
+     * the provider still enforces the caller's actual URI grant.
+     */
+    static TorrentSafGrantLeases.Token acquireTransientGrant(Context app, Uri uri, int requested) {
+        return acquireGrant(app, uri, requested, true);
+    }
+
+    private static TorrentSafGrantLeases.Token acquireGrant(
+            Context app, Uri uri, int requested, boolean transientOnly) {
         if (app == null || uri == null)
             return null;
         Context application = app.getApplicationContext();
         var resolver = application.getContentResolver();
         TorrentSafGrantLeases.Token[] acquired = {null};
         mappingAuthority.run(() -> {
+            if (transientOnly) {
+                acquired[0] = temporaryGrants.acquireTransient(uri.toString(), requested,
+                        ()
+                                -> TorrentSafGrants.referenced(
+                                        application
+                                                .getSharedPreferences(
+                                                        "torrent-saf-grants", Context.MODE_PRIVATE)
+                                                .getAll(),
+                                        uri.toString(), null),
+                        modes -> resolver.releasePersistableUriPermission(uri, modes));
+                return acquired[0] != null;
+            }
             acquired[0] = temporaryGrants.acquire(uri.toString(), requested,
                     ()
                             -> {

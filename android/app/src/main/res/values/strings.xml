@@ -1038,7 +1038,7 @@ Defines native Android application resources.
     <string name="setup_battery_checking">Checking battery optimization…</string>
     <string name="setup_battery_unavailable">Battery optimization settings are unavailable on this device.</string>
     <string name="setup_ready_title">Ready to start</string>
-    <string name="setup_ready_body">Use the dashboard to start the router and watch its status. Language, network, proxies, tunnels and storage can be changed later in Settings.</string>
+    <string name="setup_ready_body">Use the dashboard to start the router and watch its status. Language, network and proxies can be changed later in Settings; tunnels are managed from the tunnels screen and torrent storage from I2PSnark.</string>
     <string name="setup_skip">Skip setup</string>
     <string name="setup_back">Back</string>
     <string name="setup_next">Next</string>

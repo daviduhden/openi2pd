@@ -49,7 +49,7 @@ final class TorrentIntent {
         }
         if (!MIME_TORRENT.equalsIgnoreCase(mimeType == null ? "" : mimeType.trim())
                 || data.length() > MAX_DOCUMENT
-                || !data.matches("content://[^\\p{Cc}\\p{Cf} ]+"))
+                || !data.matches("content://[^\\p{Cc}\\p{Cf} /][^\\p{Cc}\\p{Cf} ]*"))
             return null;
         return new Incoming(false, data);
     }

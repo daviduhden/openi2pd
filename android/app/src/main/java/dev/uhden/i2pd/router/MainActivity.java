@@ -88,6 +88,8 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_RUNTIME_ADMIN = "runtime_admin";
     private static final String TAG_SETUP = "setup";
     private static final String STATE_INCOMING_HANDLED = "incoming_torrent_handled";
+    private static final String STATE_INCOMING_MAGNET = "incoming_torrent_magnet";
+    private static final String STATE_INCOMING_VALUE = "incoming_torrent_value";
 
     private RouterViewModel viewModel;
     private boolean setupMode;
@@ -174,6 +176,11 @@ public class MainActivity extends AppCompatActivity {
                     savedInstanceState.getBoolean(STATE_START_AFTER_PERMISSION, false);
             incomingTorrentHandled =
                     savedInstanceState.getBoolean(STATE_INCOMING_HANDLED, false);
+            String restoredIncoming = savedInstanceState.getString(STATE_INCOMING_VALUE);
+            if (restoredIncoming != null)
+                viewModel.queueIncomingTorrent(new TorrentIntent.Incoming(
+                        savedInstanceState.getBoolean(STATE_INCOMING_MAGNET, false),
+                        restoredIncoming));
         }
 
         FragmentManager fragments = getSupportFragmentManager();
@@ -305,11 +312,12 @@ public class MainActivity extends AppCompatActivity {
     /*
      * The setup fragment has stored its chosen options and asks the host
      * to mark onboarding complete and enter the normal first-launch flow.
-     * The wizard's own permission page already offered the runtime
-     * prompts, so the router starts without immediately re-asking.
+     * Missing runtime permissions are still requested here: a user who
+     * skipped the permissions page must not bypass Android 17's local
+     * network admission check or notification permission.
      */
     void completeSetup() {
-        if (!setupMode)
+        if (!setupMode || getSupportFragmentManager().isStateSaved())
             return;
         SetupPolicy.markComplete(this);
         setupMode = false;
@@ -323,7 +331,7 @@ public class MainActivity extends AppCompatActivity {
         if (divider != null)
             divider.setVisibility(View.VISIBLE);
         showDestination(R.id.nav_home);
-        beginFirstLaunch(false);
+        beginFirstLaunch(true);
         viewModel.setUiVisible(true);
         updateServiceBanner(Boolean.TRUE.equals(viewModel.getServiceConnected().getValue()));
         invalidateOptionsMenu();
@@ -334,8 +342,8 @@ public class MainActivity extends AppCompatActivity {
     /*
      * First launch waits for the runtime permission result before
      * starting the daemon so Android 17 does not reject SSDP before the
-     * local-network prompt was resolved. Setup completion passes false
-     * because the wizard already offered those prompts.
+     * local-network prompt was resolved. Setup completion requests any
+     * missing startup permissions before releasing the deferred start.
      */
     private void beginFirstLaunch(boolean requestPermissions) {
         startAfterPermissionResult = requestPermissions && requestStartupPermissions();
@@ -366,6 +374,9 @@ public class MainActivity extends AppCompatActivity {
         TorrentIntent.Incoming incoming =
                 TorrentIntent.parse(intent.getAction(), intent.getDataString(), intent.getType());
         if (incoming == null)
+            return false;
+        if (!incoming.magnet()
+                && (intent.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0)
             return false;
         viewModel.queueIncomingTorrent(incoming);
         return true;
@@ -993,6 +1004,12 @@ public class MainActivity extends AppCompatActivity {
         outState.putInt(STATE_SELECTED_NAV, selectedItemId);
         outState.putBoolean(STATE_START_AFTER_PERMISSION, startAfterPermissionResult);
         outState.putBoolean(STATE_INCOMING_HANDLED, incomingTorrentHandled);
+        TorrentIntent.Incoming pendingIncoming =
+                viewModel == null ? null : viewModel.peekIncomingTorrent();
+        if (pendingIncoming != null) {
+            outState.putBoolean(STATE_INCOMING_MAGNET, pendingIncoming.magnet());
+            outState.putString(STATE_INCOMING_VALUE, pendingIncoming.value());
+        }
         super.onSaveInstanceState(outState);
     }
 }

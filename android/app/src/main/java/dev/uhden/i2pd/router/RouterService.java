@@ -2601,7 +2601,7 @@ public class RouterService extends Service {
                             || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch))
                         throw new java.io.IOException("Service stopped");
                     android.content.ContentResolver resolver = getContentResolver();
-                    grantLease = TorrentSafStorage.acquireTemporaryGrant(getApplicationContext(),
+                    grantLease = TorrentSafStorage.acquireTransientGrant(getApplicationContext(),
                             document, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     if (grantLease == null || revoked.getAsBoolean() || cancellation.isCanceled())
                         throw new java.io.IOException("Document grant unavailable");
