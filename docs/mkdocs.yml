@@ -39,6 +39,19 @@ nav:
       - Architecture decisions: architecture/README.md
       - Interoperability: INTEROPERABILITY.md
       - Functional parity: FEATURE-PARITY.md
+      - Functional parity program:
+          - Overview: parity/README.md
+          - Reference: parity/reference.md
+          - Inventory: parity/inventory.md
+          - Proposals: parity/proposals.md
+          - Dependencies: parity/dependencies.md
+          - Implementation: parity/implementation.md
+          - Validation: parity/validation.md
+          - Exceptions: parity/exceptions.md
+          - Platforms: parity/platforms.md
+          - Coverage: parity/coverage.md
+          - Remaining work: parity/remaining-work.md
+          - Continuation: parity/CONTINUATION.md
       - Dependencies: dependencies.md
       - C++23: cpp23-migration.md
       - Build system: build-system.md
