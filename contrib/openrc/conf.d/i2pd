@@ -47,8 +47,9 @@ I2PD_LOGFILE="/var/log/i2pd/i2pd.log"
 # visible in the process list, so never put secrets here.
 I2PD_OPTS=""
 
-# OpenRC stops the service with SIGTERM so that stop is prompt. To request the
-# daemon's ten-minute graceful tunnel drain, set stopsig to SIGINT; the
-# runscript converts it to retry=SIGINT/660 and removes stopsig so OpenRC does
-# not warn about both variables. Use SIGTERM when prompt shutdown is desired.
+# OpenRC stops the service with SIGTERM (prompt ordered shutdown) or SIGINT
+# (ten-minute graceful tunnel drain) when stopsig is set to SIGINT. The
+# runscript converts either spelling to retry=<SIGNAL>/660 and removes stopsig
+# so OpenRC does not warn about both variables; the 660 s budget matches the
+# other packaged managers. Uncomment to request the graceful drain explicitly.
 #stopsig="SIGINT"

@@ -26,6 +26,10 @@ on:
         description: Build and validate a bumped Debian revision upgrade lifecycle
         type: boolean
         default: true
+      run_ubuntu_upgrade_lifecycle:
+        description: Build and validate a bumped Ubuntu 24.04 revision upgrade lifecycle
+        type: boolean
+        default: false
       run_piuparts:
         description: Run host piuparts install/remove/purge against the Debian stable packages
         type: boolean
@@ -37,6 +41,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -66,18 +71,22 @@ jobs:
           - id: devuan-stable
             image: devuan/devuan:stable
             pinned: devuan/devuan:stable@sha256:e128d5b09b4b06f10d55c6a9301342b21e75b226617ce25da29b6c02aa6c9fa1
-            autopkgtest: "0"
+            autopkgtest: "1"
           - id: devuan-testing
             image: devuan/devuan:testing
             pinned: devuan/devuan:testing@sha256:134c8b993b073c2433ec970d40dde4c46f7def6fbb95674fc0fb9aceb772dc23
-            autopkgtest: "0"
+            autopkgtest: "1"
           - id: devuan-unstable
             image: devuan/devuan:unstable
             pinned: devuan/devuan:unstable@sha256:513739739702f657e6c7540a7861386d06849041c3b411dff88d1b88f952ef2a
-            autopkgtest: "0"
+            autopkgtest: "1"
           - id: ubuntu-24.04
             image: ubuntu:24.04
             pinned: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+            autopkgtest: "1"
+          - id: ubuntu-26.04
+            image: ubuntu:26.04
+            pinned: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
             autopkgtest: "1"
           - id: ubuntu-26.10
             image: ubuntu:26.10
@@ -115,6 +124,7 @@ jobs:
             -e OUTPUT_DIR="deb-out/${DISTRO_ID}" \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             "$DEBIAN_IMAGE" bash contrib/ci/debian-derivative-test.sh \
             2>&1 | tee "evidence/${DISTRO_ID}.log"
       - name: Finalize Debian derivative evidence
@@ -187,6 +197,7 @@ jobs:
             -e OUTPUT_DIR="deb-out/${DISTRO_ID}" \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             "$DEBIAN_IMAGE" bash contrib/ci/debian-derivative-test.sh \
             2>&1 | tee "evidence/${DISTRO_ID}.log"
       - name: Finalize Debian upgrade lifecycle evidence
@@ -219,6 +230,79 @@ jobs:
             deb-out/debian-upgrade-lifecycle
             evidence/debian-upgrade-lifecycle.log
             evidence/debian-upgrade-lifecycle-image.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  ubuntu-upgrade-lifecycle:
+    name: Ubuntu upgrade lifecycle (Ubuntu 24.04)
+    if: ${{ inputs.run_ubuntu_upgrade_lifecycle }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      DISTRO_ID: ubuntu-upgrade-lifecycle
+      DEBIAN_IMAGE: ${{ inputs.pinned_images && 'ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09' || 'ubuntu:24.04' }}
+      RUN_AUTOPKGTEST: "0"
+      MODE: upgrade-lifecycle
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare deterministic source archive from checkout
+        shell: bash
+        run: bash contrib/ci/prepare-source-archive.sh dist
+      - name: Validate package upgrade lifecycle in Ubuntu 24.04
+        id: container
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "deb-out/${DISTRO_ID}" evidence
+          timeout --kill-after=30s 600s docker pull "$DEBIAN_IMAGE"
+          docker image inspect --format \
+            'image={{.Id}} repo_digests={{json .RepoDigests}}' \
+            "$DEBIAN_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
+          timeout --kill-after=30s 9000s docker run --rm \
+            -v "$PWD:/work" -w /work \
+            -e DISTRO_ID \
+            -e DEBIAN_IMAGE="$DEBIAN_IMAGE" \
+            -e SOURCE_ARCHIVE -e SOURCE_SHA256_FILE \
+            -e SOURCE_REVISION -e SOURCE_DATE_EPOCH -e I2PD_VERSION \
+            -e RUN_AUTOPKGTEST -e MODE \
+            -e OUTPUT_DIR="deb-out/${DISTRO_ID}" \
+            -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
+            -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            "$DEBIAN_IMAGE" bash contrib/ci/debian-derivative-test.sh \
+            2>&1 | tee "evidence/${DISTRO_ID}.log"
+      - name: Finalize Ubuntu upgrade lifecycle evidence
+        if: always()
+        shell: bash
+        env:
+          CONTAINER_OUTCOME: ${{ steps.container.outcome }}
+        run: |
+          set -euo pipefail
+          out="deb-out/${DISTRO_ID}"
+          mkdir -p "$out"
+          if [ -f "evidence/${DISTRO_ID}.log" ]; then
+            cp -- "evidence/${DISTRO_ID}.log" "$out/container.log"
+          fi
+          if [ -f "evidence/${DISTRO_ID}-image.txt" ]; then
+            cp -- "evidence/${DISTRO_ID}-image.txt" "$out/container-image.txt"
+          fi
+          if [ ! -n "$(find "$out" -type f -print -quit)" ]; then
+            printf 'container_outcome=%s\n' "$CONTAINER_OUTCOME" \
+              > "$out/container-status.txt"
+          fi
+          bash contrib/ci/finalize-artifacts.sh \
+            "$out" "ubuntu-upgrade" "$DISTRO_ID" "$DEBIAN_IMAGE"
+      - name: Upload Ubuntu upgrade lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: deb-ubuntu-upgrade-lifecycle
+          path: |
+            deb-out/ubuntu-upgrade-lifecycle
+            evidence/ubuntu-upgrade-lifecycle.log
+            evidence/ubuntu-upgrade-lifecycle-image.txt
           if-no-files-found: warn
           retention-days: 7
 

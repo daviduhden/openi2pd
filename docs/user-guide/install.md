@@ -202,9 +202,9 @@ the historical validated release set. See the
 [packaging overview](../packaging/README.md) and
 [compatibility matrix](../packaging/COMPATIBILITY.md) for status. Native
 service definitions are available for systemd, GNU Shepherd, OpenRC, runit,
-s6/s6-rc, SysVinit and an Artix dinit variant, selected at install time with
-the CMake `Service` component for the selected manager (dinit is supplied by
-the Artix package definition rather than CMake's installed-manager matrix).
+s6/s6-rc, SysVinit and dinit (minimum dinit 0.19), selected at install time
+with the CMake `Service` component for the selected manager; the Artix
+`openi2pd-dinit` package also supplies the `/etc/dinit.d/i2pd` descriptor.
 See [Service management](../service-management.md) and
 [Init systems](../packaging/INIT-SYSTEMS.md) for enabling, start/stop, status,
 reload, logging and hardening notes. The TUI is an interactive client, not a
@@ -220,7 +220,7 @@ packages with debhelper, CMake and Ninja and install the resulting files:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.1.0-1_amd64.deb ./i2pd-tui_4.1.0-1_amd64.deb
+sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 systemctl status i2pd
@@ -240,7 +240,14 @@ packages](../packaging/DEVUAN.md) and [Ubuntu
 packages](../packaging/UBUNTU.md). Configuration files such as
 `/etc/i2pd/i2pd.conf`, `/etc/i2pd/tunnels.conf` and `/etc/default/i2pd` are
 conffiles, so local edits survive upgrades. `apt remove` keeps data and
-conffiles; `apt purge` deletes the configuration, keys and logs. The packaged
+conffiles; `apt purge` removes package-owned configuration files, the
+package-owned empty directories, keys and logs while preserving
+administrator-added files under `/etc/i2pd`. A pre-existing real
+`/var/lib/i2pd/certificates` directory is moved to a collision-safe
+`certificates.dpkg-old*` name before the packaged compatibility symlink is
+installed. The Debian package revision is `4.1.0-2`; local builds honor
+`DEB_BUILD_OPTIONS=parallel=N`, `noopt` and `nodoc`, and `debian/watch`
+relies on `Files-Excluded: debian` without a `+ds` suffix. The packaged
 `/etc/i2pd/subscriptions.txt` is a sample, not the daemon's live subscription
 path unless configured explicitly. See [Debian and Ubuntu service
 management](../service-management.md#debian-and-ubuntu) for package, conffile,
@@ -257,12 +264,12 @@ from those unmaintained channels.
 
 ### AppArmor on Debian, Devuan and Ubuntu
 
-The Debian package installs the router profile through `dh_apparmor`
-(`apparmor` is optional/Suggests). The maintained
+The Debian packages install the router profile with `i2pd` and the
 [`contrib/apparmor/usr.bin.i2pd-tui`](../../contrib/apparmor/usr.bin.i2pd-tui)
-profile covers the TUI; its package loading is pending manual CI. The router
-profile allows worker re-exec (`mixr`) in the same profile without separate
-per-worker AppArmor hats; see
+profile with `i2pd-tui` through `dh_apparmor` (`apparmor` is
+optional/Suggests); enforcing validation remains pending manual CI. The
+router profile allows anchored worker re-exec (`mixr`) in the same profile
+without separate per-worker AppArmor hats; see
 [AppArmor profiles](../packaging/APPARMOR.md) for paths, local includes,
 enforcing verification and why complain/unconfined workarounds are not
 allowed. Add site-specific paths to

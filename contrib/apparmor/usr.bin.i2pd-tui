@@ -9,8 +9,8 @@
 # It adds no TCP/UDP network rules and does not allow key or state file
 # access.
 #
-# Debian and Ubuntu install it as /etc/apparmor.d/usr.bin.i2pd-tui and,
-# when dh_apparmor is available, use that helper to create the local
+# Debian, Ubuntu and Devuan install it as /etc/apparmor.d/usr.bin.i2pd-tui
+# and, when dh_apparmor is available, use that helper to create the local
 # include and reload the profile. The profile attaches by executable
 # path, so it confines an interactive TUI started by hand or by the
 # launcher.
@@ -32,6 +32,14 @@ profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
   # --conf=/etc/i2pd/i2pd.conf or add a narrow local rule.
   /etc/i2pd/ r,
   /etc/i2pd/** r,
+
+  # Normal user-mode defaults: ~/.i2pd holds only the per-user i2pd.conf
+  # and local TUI socket when no packaged system paths are used. Keep
+  # these owner-scoped and path-specific; do not open arbitrary home
+  # files or directories for import/export.
+  owner @{HOME}/.i2pd/ r,
+  owner @{HOME}/.i2pd/i2pd.conf r,
+  owner @{HOME}/.i2pd/i2pd-tui.sock rw,
 
   # Pathname UNIX sockets are mediated through file rules. Only the
   # default TUI socket paths are listed; do not grant the rest of

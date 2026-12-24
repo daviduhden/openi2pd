@@ -39,7 +39,7 @@ jobs:
   arch-artix:
     name: Arch/Artix packages (${{ matrix.id }})
     runs-on: ubuntu-latest
-    timeout-minutes: 150
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -50,30 +50,60 @@ jobs:
             pinned: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
             init: systemd
             recipes: contrib/arch/openi2pd
+          - id: arch-git
+            name: Arch Linux git snapshot
+            image: archlinux:base-devel
+            pinned: archlinux:base-devel@sha256:754e5935939a70ad97ee24578ecab61bd0d04575d9d6ad0a4063bda57c825d36
+            init: systemd
+            recipes: contrib/arch/openi2pd-git
           - id: artix-openrc
             name: Artix Linux OpenRC
             image: artixlinux/artixlinux:base-openrc
             pinned: artixlinux/artixlinux:base-openrc@sha256:213da9703d6253c2e96ac28e0d214322c4d59800e0e2891dd288d1cc758bdf43
             init: openrc
             recipes: contrib/artix/openi2pd contrib/artix/openi2pd-openrc
+          - id: artix-git-openrc
+            name: Artix Linux OpenRC git snapshot
+            image: artixlinux/artixlinux:base-openrc
+            pinned: artixlinux/artixlinux:base-openrc@sha256:213da9703d6253c2e96ac28e0d214322c4d59800e0e2891dd288d1cc758bdf43
+            init: openrc
+            recipes: contrib/artix/openi2pd-git contrib/artix/openi2pd-openrc
           - id: artix-runit
             name: Artix Linux runit
             image: artixlinux/artixlinux:base-runit
             pinned: artixlinux/artixlinux:base-runit@sha256:c952f099c33e42b43745870658ac11a418348bc75e441ffb2675ee179798ab3f
             init: runit
             recipes: contrib/artix/openi2pd contrib/artix/openi2pd-runit
+          - id: artix-git-runit
+            name: Artix Linux runit git snapshot
+            image: artixlinux/artixlinux:base-runit
+            pinned: artixlinux/artixlinux:base-runit@sha256:c952f099c33e42b43745870658ac11a418348bc75e441ffb2675ee179798ab3f
+            init: runit
+            recipes: contrib/artix/openi2pd-git contrib/artix/openi2pd-runit
           - id: artix-s6
             name: Artix Linux s6
             image: artixlinux/artixlinux:base-s6
             pinned: artixlinux/artixlinux:base-s6@sha256:2e3de2f985aece5f30722ca4add18256d6450ff2c19b7cdd3a2b2850c42f15ed
             init: s6
             recipes: contrib/artix/openi2pd contrib/artix/openi2pd-s6
+          - id: artix-git-s6
+            name: Artix Linux s6 git snapshot
+            image: artixlinux/artixlinux:base-s6
+            pinned: artixlinux/artixlinux:base-s6@sha256:2e3de2f985aece5f30722ca4add18256d6450ff2c19b7cdd3a2b2850c42f15ed
+            init: s6
+            recipes: contrib/artix/openi2pd-git contrib/artix/openi2pd-s6
           - id: artix-dinit
             name: Artix Linux dinit
             image: artixlinux/artixlinux:base-dinit
             pinned: artixlinux/artixlinux:base-dinit@sha256:855438b81845f4d2117a20f40b083c113d8357f7650936d621ecad0fedd60de3
             init: dinit
             recipes: contrib/artix/openi2pd contrib/artix/openi2pd-dinit
+          - id: artix-git-dinit
+            name: Artix Linux dinit git snapshot
+            image: artixlinux/artixlinux:base-dinit
+            pinned: artixlinux/artixlinux:base-dinit@sha256:855438b81845f4d2117a20f40b083c113d8357f7650936d621ecad0fedd60de3
+            init: dinit
+            recipes: contrib/artix/openi2pd-git contrib/artix/openi2pd-dinit
     env:
       DISTRO_ID: ${{ matrix.id }}
       DISTRO_NAME: ${{ matrix.name }}
@@ -108,6 +138,7 @@ jobs:
             -e OUTPUT_DIR -e VALIDATE_UPGRADE \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             "$ARCH_IMAGE" bash contrib/ci/arch-build-test.sh \
             2>&1 | tee "evidence/${DISTRO_ID}.log"
       - name: Finalize Arch/Artix package evidence
@@ -184,6 +215,7 @@ jobs:
             -e OUTPUT_DIR -e BUILD_MODE -e VALIDATE_UPGRADE \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             "$ARCH_IMAGE" bash contrib/ci/arch-build-test.sh \
             2>&1 | tee "evidence/${DISTRO_ID}.log"
       - name: Finalize Arch clean-chroot evidence

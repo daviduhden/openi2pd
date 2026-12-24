@@ -62,7 +62,7 @@ support more architectures without this matrix claiming them.
 | Devuan | Daedalus 5 (oldstable/LTS) | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Blocked (g++-12 and Boost 1.74/no boost-json/url below floors) | Pending research (backports needed) | Pending research | Pending research |
 | Devuan | Freia/Ceres | amd64 | DEB (Implemented) | SysVinit default; OpenRC/runit optional (Implemented) | AppArmor optional (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Ubuntu | 24.04 Noble LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending research (no dedicated workflow row yet) | Pending research | Pending research | Pending research |
+| Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI (dedicated workflow row with verified digest) | Pending CI | Pending CI | Pending CI |
 | Ubuntu | 26.10 Stonking | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Implemented) | Pending CI (debhelper 14.5 behavior) | Pending CI | Pending CI | Pending CI |
 | Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Pending CI | Pending CI | Pending CI | Pending CI |
@@ -80,14 +80,19 @@ support more architectures without this matrix claiming them.
 `contrib/rpm/` contains the stable and rolling specs with the
 `i2pd`/`i2pd-tui`/`i2pd-tools`/`i2pd-selinux`/`i2pd-doc` split. Historical
 manual run `51415543068` reported a missing RPM `pkgconfig(systemd)`
-build dependency, a SELinux `portcon` module compile error and missing KVM
-for the Fedora VM/Atomic validation lanes. Those findings are statically
-addressed in the tree (the RPM BuildRequires and policy source are under
-review/update) but no fresh manual run has validated the correction. The
-Fedora Samba/SELinux enforcing VM, service lifecycle and upgrade checks
-remain **Pending CI**; bootc/rpm-ostree rollback is **Blocked** on the
-hosted runner without KVM and its single-boot helper does not validate
-rpm-ostree layering/rollback. See [Fedora RPM packages](FEDORA.md) and
+build dependency, a SELinux `portcon` module compile error, a Mock rebuild
+timeout/exit 137, and missing KVM for the Fedora Atomic VM validation lane;
+the Fedora Cloud VM was not independently validated because the build lanes
+failed first. Those findings are statically addressed in the tree (the RPM
+BuildRequires, policy source, Mock timeout/log capture and bootc image digests
+are updated) but no fresh manual run has validated the correction. The
+published v4.1.0 source asset predates the SELinux packaging files; the
+stable spec now fails clearly on that archive, and pre-release CI supplies a
+deterministic current-commit archive instead of inventing a new digest. The
+Fedora SELinux enforcing VM, service lifecycle and upgrade checks remain
+**Pending CI**; bootc/rpm-ostree rollback is **Blocked** on the hosted runner
+without KVM and its single-boot helper does not validate rpm-ostree
+layering/rollback. See [Fedora RPM packages](FEDORA.md) and
 [Fedora Atomic and bootc](FEDORA-ATOMIC.md). No Fedora repository or COPR
 is published.
 
@@ -104,28 +109,32 @@ Excalibur 6 lists debhelper 13.24.2, `init-system-helpers` 1.68, `adduser`
 3.152, `systemd-standalone-sysusers` 257, `opensysusers` 0.7.3,
 `dh-apparmor` 4.1, OpenRC 0.56 and runit 2.2.0. Devuan has no `systemd`
 binary package; the common DEP-8 control now uses `systemd | sysvinit-core`,
-`debian/rules` calls `dh_installsysusers --no-scripts` with a direct-install
-fallback (no generated systemd dependency), and skips `dh_installtmpfiles`.
-Devuan runit enablement uses `update-service --add /etc/sv/i2pd` or the
-active `/etc/service`/`/etc/runit/runsvdir/default` link, not `/var/service`;
-the Debian package does not ship a native runit service, and OpenRC works
-via the SysV/LSB compatibility path. Non-root SysV start on tmpfs `/run/i2pd`
+`debian/rules` overrides `dh_installsysusers` to install the static sysusers
+policy directly (no generated systemd dependency), installs tmpfiles
+directly instead of calling `dh_installtmpfiles`, and lets
+`dh_installsystemd` generate the standard systemd snippets. The Debian
+package revision is `4.1.0-2`. Devuan runit enablement uses
+`update-service --add /etc/sv/i2pd` or the active
+`/etc/service`/`/etc/runit/runsvdir/default` link, not `/var/service`; the
+Debian package does not ship a native runit service, and OpenRC works via
+the SysV/LSB compatibility path. Non-root SysV start on tmpfs `/run/i2pd`
 needs a permission limitation fix/test. The prepared manual
 `debian-derivatives.yml` workflow covers Debian stable/testing/unstable,
-Devuan stable/testing/unstable and Ubuntu 24.04/26.10 container package
-build/install/reinstall/remove/purge checks (with optional upgrade lifecycle
-and host piuparts); it does not start the router service and has no passed
-run for this revision. Static Debian and RPM packages may omit
-AppArmor/SELinux policy; adding security policy to static packages is a
-pending design decision, not security parity.
+Devuan stable/testing/unstable (now requesting autopkgtest) and Ubuntu
+24.04/26.04/26.10 container package build/install/reinstall/remove/purge
+checks (with optional Debian/Ubuntu upgrade lifecycle and host piuparts); it
+does not start the router service and has no passed run for this revision.
+Static Debian and RPM packages may omit AppArmor/SELinux policy; adding
+security policy to static packages is a pending design decision, not
+security parity.
 
 `debian/tests/smoke` and the manual `packaging.yml` Debian job provide
 lintian/autopkgtest/conffile/remove-purge checks, but the current revision
-has no passed run. The common package's AppArmor profile is for the router;
-the TUI profile and static-package policy inclusion need review and
-validation. Ubuntu's archive may contain an upstream `i2pd` package with
-the same name and paths; it is not an update path and conflicts must be
-resolved before installing local packages. No Debian/Devuan/Ubuntu
+has no passed run. Both AppArmor profiles are installed and conditionally
+loaded when the helper exists; static-package policy inclusion remains a
+separate design decision. Ubuntu's archive may contain an upstream `i2pd`
+package with the same name and paths; it is not an update path and conflicts
+must be resolved before installing local packages. No Debian/Devuan/Ubuntu
 repository or PPA is published. See [Debian packages](DEBIAN.md),
 [Devuan packages](DEVUAN.md), [Ubuntu packages](UBUNTU.md) and
 [AppArmor profiles](APPARMOR.md).
@@ -136,17 +145,18 @@ The recipes use `openi2pd` package names with `provides`/`conflicts` for
 the upstream `i2pd` package so pacman does not install both over the same
 `/usr/bin/i2pd` and `/etc/i2pd` paths. Artix provides OpenRC, runit, s6 and
 dinit variants and does not require systemd/libsystemd as PID 1; its base
-package ships `sysusers.d`/`tmpfiles.d` as `/usr/lib/sysusers.d/openi2pd.conf`
-and `/usr/lib/tmpfiles.d/openi2pd.conf` and depends on `esysusers` and
-`etmpfiles`. Artix conventions use `/etc/init.d` plus `/etc/conf.d`,
+package ships `sysusers.d`/`tmpfiles.d` as `/usr/lib/sysusers.d/i2pd.conf`
+and `/usr/lib/tmpfiles.d/i2pd.conf` and depends on the official Artix
+`esysusers` and `etmpfiles` packages (verified in the Artix package
+repository). Artix conventions use `/etc/init.d` plus `/etc/conf.d`,
 `/etc/runit/sv`, `/etc/s6/sv` and `/etc/dinit.d`; the Artix packages must
 not silently enable a service during install. The `contrib/dinit` descriptor
-requires dinit 0.19 while the Artix `openi2pd-dinit` PKGBUILD currently
-declares `dinit>=0.17`; that dependency mismatch is pending reconciliation.
-Arch and Artix are rolling distributions; a package built against one
-repository snapshot is not guaranteed against another. The prepared manual
+and the Artix `openi2pd-dinit` PKGBUILD both require dinit 0.19. Arch and
+Artix are rolling distributions; a package built against one repository
+snapshot is not guaranteed against another. The prepared manual
 `arch-artix.yml` workflow builds Arch and Artix OpenRC/runit/s6/dinit
-containers from a deterministic archive and checks namcap/pacman
+containers, plus the Arch/Artix `openi2pd-git` recipe coverage, from a
+deterministic archive and checks namcap/pacman
 install/reinstall/upgrade/remove plus static init files; it never starts an
 init system or service and has no passed run. No AUR, official Arch
 repository or Artix repository publication exists. `makepkg`, namcap,
@@ -159,9 +169,12 @@ and [Pacman package contract](PACMAN.md).
 Homebrew is Linux-only; macOS remains unsupported until upstream CMake
 supports it. Historical manual run `51415543679` reported seven formula
 style offenses that were corrected statically; a fresh manual run is
-pending. `brew services` is a user unit without dedicated `i2pd` account,
-sysusers/tmpfiles or SELinux/AppArmor policy, and its stop path does not
-guarantee the packaged `SIGKILL`/drain semantics. No bottles are published.
+pending. The workflow validates the tap copy with `--tap-formula` and
+requires canonical `etc/i2pd`, `share/i2pd` and `var/lib/i2pd` paths;
+noncanonical `openi2pd` path spellings are rejected. `brew services` is a
+user unit without dedicated `i2pd` account, sysusers/tmpfiles or
+SELinux/AppArmor policy, and its stop path does not guarantee the packaged
+`SIGKILL`/drain semantics. No bottles are published.
 See [Homebrew on Linux](HOMEBREW.md).
 
 The static musl Debian/RPM packages and the Alpine-based container image

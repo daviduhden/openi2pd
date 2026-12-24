@@ -50,14 +50,17 @@ archives, verifies selected extracted files (`LICENSE`, `NOTICE`,
 `tools/LICENSE`, `docs/LICENSE`, `libi2pd/version.h`) against the worktree
 and writes `BUILDINFO`/`SHA256SUMS`.
 
-The manual `rpm-distribution.yml` Fedora jobs and the static workflow also
-use a two-copy `git archive ... | gzip -n` comparison for pre-release
-validation archives. They compute `dist/source.sha256` from the generated
-archive and record `SOURCE_REVISION`, `SOURCE_ARCHIVE` and
-`SOURCE_DATE_EPOCH` (the commit timestamp) in `BUILDINFO`/environment. These
-validation archives are separate from the tracked
-`contrib/rpm/source.sha256`, which pins the published v4.1.0 release asset;
-never update the tracked checksum to match a generated tree archive.
+The manual `rpm-distribution.yml` Fedora jobs reuse
+`contrib/ci/prepare-source-archive.sh` for pre-release validation archives
+instead of duplicating the archive logic. They derive `dist/BUILDINFO` and
+the exported `SOURCE_REVISION`, `SOURCE_ARCHIVE` and `SOURCE_DATE_EPOCH`
+variables from `dist/source-reproducibility.txt`; the source archive is
+verified by decompressing to a temporary file before `git get-tar-commit-id`
+(avoiding a gzip SIGPIPE hazard under `pipefail`). These validation archives
+are separate from the tracked `contrib/rpm/source.sha256`, which pins the
+published v4.1.0 release asset; never update the tracked checksum to match a
+generated tree archive. The stable and git spec `%prep` guard fails clearly
+when an archive lacks the current SELinux packaging files.
 
 The published 4.1.0 source archive and its recorded checksum in the
 [4.1.0 readiness register](../release/4.1.0-readiness.md) are historical
@@ -100,9 +103,11 @@ A manual `apparmor-reproducibility.yml` workflow is prepared with a
 `debian-reproducibility` job that builds Debian packages twice from
 identical input paths in separate containers (`MODE=repro-build`), then runs
 `contrib/ci/reproducibility-compare.sh` to compare artifact lists, SHA-256
-digests and per-artifact `diffoscope` reports; it uploads evidence only and
-never publishes. No run result exists for this revision, so package-byte
-reproducibility remains **Pending CI** rather than a claim. The static
+digests and per-artifact `diffoscope` reports; it truncates the per-run
+`SHA256SUMS.a`/`SHA256SUMS.b` files, fails on a byte difference or any
+diffoscope tool failure/timeout even when SHA digests match, and uploads
+evidence only without publishing. No run result exists for this revision,
+so package-byte reproducibility remains **Pending CI** rather than a claim. The static
 Debian package under `contrib/static/debian/` is separate and has
 additional toolchain/network gaps below.
 

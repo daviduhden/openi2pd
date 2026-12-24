@@ -48,6 +48,10 @@ jobs:
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake
           perl tools/scripts/check-workflows.pl
           perl tools/scripts/check-shell-policy.pl
+          perl scripts/packaging/check-packaging-inventory.pl
+          perl tools/scripts/update-packaging-metadata.pl --check
+          perl tools/scripts/check-doc-links.pl
+          perl tools/scripts/check-doc-nav.pl
           sh -n contrib/sysvinit/i2pd
           sh -n contrib/openrc/i2pd.openrc
           sh -n contrib/runit/i2pd/run
@@ -71,7 +75,8 @@ jobs:
             contrib/runit/i2pd/run \
             contrib/runit/i2pd/finish \
             contrib/runit/i2pd/log/run \
-            debian/postinst debian/postrm debian/tests/smoke
+            debian/i2pd.preinst debian/postinst debian/postrm \
+            debian/tests/smoke
       - name: Check maintenance shell scripts
         run: |
           shellcheck \
@@ -354,8 +359,14 @@ jobs:
             exit 1
           fi
           grep -q '/usr/share/applications/openi2pd.desktop' /tmp/i2pd-tui-files
-          if grep -qE '^/etc/|/systemd/|/init\.d/' /tmp/i2pd-tui-files; then
-            echo "i2pd-tui owns daemon configuration/service files" >&2
+          grep -qx /etc/apparmor.d/usr.bin.i2pd-tui /tmp/i2pd-tui-files
+          unexpected_tui=$(
+            grep -E '^/etc/|/systemd/|/init\.d/' /tmp/i2pd-tui-files |
+              grep -vxE '/etc/|/etc/apparmor\.d/|/etc/apparmor\.d/usr\.bin\.i2pd-tui' || true
+          )
+          if [ -n "$unexpected_tui" ]; then
+            echo "i2pd-tui owns unexpected configuration/service files:" >&2
+            printf '%s\n' "$unexpected_tui" >&2
             exit 1
           fi
           grep -q /usr/share/doc/i2pd/LICENSE.i2pd-tools /tmp/i2pd-files

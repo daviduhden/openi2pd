@@ -129,6 +129,8 @@ build() {
 
 package() {
   DESTDIR="\$pkgdir" cmake --install build
+  depends=("\${pkgname}=\${pkgver}-\${pkgrel}")
+  provides=("\${pkgname}=\${pkgver}")
   install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
   install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
   install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
@@ -149,6 +151,8 @@ pkgbase = $pkgname
 \tlicense = BSD-3-Clause
 \tsource = https://github.com/daviduhden/openi2pd/releases/download/v$version/openi2pd-$version-source.tar.gz
 \tsha256sums = $checksum
+\tdepends = $pkgname=$version-1
+\tprovides = $pkgname=$version
 pkgname = $pkgname
 SRCINFO
 }
@@ -171,6 +175,8 @@ backup=('etc/i2pd/i2pd.conf')
 
 package() {
   DESTDIR="\$pkgdir" cmake --install build
+  depends=("\${pkgname}=\${pkgver}-\${pkgrel}")
+  provides=("\${pkgname}=\${pkgver}")
   install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
   install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
   install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
@@ -191,6 +197,8 @@ pkgbase = $pkgname
 \tlicense = BSD-3-Clause
 \tsource = git+https://github.com/daviduhden/openi2pd.git#branch=main
 \tsha256sums = SKIP
+\tdepends = $pkgname=$version-1
+\tprovides = $pkgname=$version
 pkgname = $pkgname
 SRCINFO
 }
@@ -667,6 +675,12 @@ like(read_file($write_arch_src),
     'Arch .SRCINFO source updated');
 like(read_file($write_arch_src), qr/^\tsha256sums = \Q$NEW_SHA\E$/m,
     'Arch .SRCINFO checksum updated');
+like(read_file($write_arch_src),
+    qr/^\tdepends = openi2pd=1[.]2[.]4-1$/m,
+    'Arch .SRCINFO versioned dependency updated');
+like(read_file($write_arch_src),
+    qr/^\tprovides = openi2pd=1[.]2[.]4$/m,
+    'Arch .SRCINFO versioned provides updated');
 like(read_file($write_arch_git_pkg), qr/^pkgver=1[.]2[.]4$/m,
     'Arch git PKGBUILD pkgver updated');
 like(read_file($write_arch_git_pkg),
@@ -678,6 +692,12 @@ like(read_file($write_arch_git_src), qr/^\tsource = git\+https:/m,
     'Arch git .SRCINFO keeps VCS source');
 like(read_file($write_arch_git_src), qr/^\tsha256sums = SKIP$/m,
     'Arch git .SRCINFO keeps SKIP');
+like(read_file($write_arch_git_src),
+    qr/^\tdepends = openi2pd-git=1[.]2[.]4-1$/m,
+    'Arch git .SRCINFO versioned dependency updated');
+like(read_file($write_arch_git_src),
+    qr/^\tprovides = openi2pd-git=1[.]2[.]4$/m,
+    'Arch git .SRCINFO versioned provides updated');
 like(read_file($write_artix_base_pkg), qr/^pkgver=1[.]2[.]4$/m,
     'Artix base PKGBUILD pkgver updated');
 like(read_file($write_artix_base_src),
@@ -959,6 +979,22 @@ for my $case (
             return ($text, qr/\.SRCINFO.*sha256sums is/);
         },
     ],
+    [
+        'depends',
+        sub {
+            my ($text) = @_;
+            $text =~ s/^\tdepends = openi2pd=1[.]2[.]3-1$/\tdepends = openi2pd=9.9.9-1/m;
+            return ($text, qr/\.SRCINFO.*depends is openi2pd=9[.]9[.]9-1, expected openi2pd=1[.]2[.]3-1/);
+        },
+    ],
+    [
+        'provides',
+        sub {
+            my ($text) = @_;
+            $text =~ s/^\tprovides = openi2pd=1[.]2[.]3$/\tprovides = openi2pd=9.9.9/m;
+            return ($text, qr/\.SRCINFO.*provides is openi2pd=9[.]9[.]9, expected openi2pd=1[.]2[.]3/);
+        },
+    ],
 )
 {
     my ($field, $mutate) = @{$case};
@@ -971,6 +1007,19 @@ for my $case (
     is($code, 1, "stale Arch .SRCINFO $field exits 1");
     like($err, $pattern, "stale Arch .SRCINFO $field diagnostic");
 }
+
+my $stale_git_depends = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $stale_git_src =
+  "$stale_git_depends->{tree}/contrib/arch/openi2pd-git/.SRCINFO";
+my $stale_git_text = read_file($stale_git_src);
+$stale_git_text =~
+  s/^\tdepends = openi2pd-git=1[.]2[.]3-1$/\tdepends = openi2pd-git=9.9.9-1/m;
+write_file($stale_git_src, $stale_git_text);
+($code, $out, $err) =
+  invoke('--check', '--tree', $stale_git_depends->{tree});
+is($code, 1, 'stale Arch git .SRCINFO versioned dependency exits 1');
+like($err, qr/\.SRCINFO.*depends is openi2pd-git=9[.]9[.]9-1/,
+    'stale Arch git .SRCINFO versioned dependency diagnostic');
 
 my $arch_git_bad = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
 my $arch_git_bad_pkg =

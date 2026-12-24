@@ -22,8 +22,8 @@ No Debian repository, apt archive or Launchpad/PPA channel is configured or
 published by this repository. The published openi2pd 4.1.0 release assets
 remain the validated historical release set; see the
 [4.1.0 readiness register](../release/4.1.0-readiness.md). The existing
-product version remains 4.1.0; these packaging files do not create a new
-release.
+product version remains 4.1.0 and the Debian packaging revision is
+`4.1.0-2`; these packaging files do not create a new upstream release.
 
 ## Source format and build dependencies
 
@@ -38,15 +38,16 @@ own manifests and maintainer scripts; do not merge the two trees.
 [`debian/control`](../../debian/control) declares:
 
 - `Build-Depends`: `debhelper-compat (= 13)`, `dh-apparmor`,
-  `cmake (>= 3.24)`, `ninja-build`,
+  `dh-sequence-installsysusers`, `cmake (>= 3.24)`, `ninja-build`,
   `g++ (>= 13) | clang (>= 17)`, `libboost-program-options-dev (>= 1.74)`,
   `libboost-json-dev (>= 1.81)`, `libboost-url-dev (>= 1.81)`,
   `libminiupnpc-dev (>= 2.2.6)`, `libssl-dev (>= 3.0.2)`,
-  `libncurses-dev` and `zlib1g-dev`. The obsolete
-  `dh-sequence-installsysusers` Build-Depends is not used: debhelper 13.9+
-  provides the virtual sequence, and `debian/rules` calls
-  `dh_installsysusers --no-scripts` explicitly when the helper exists (with
-  a direct install fallback).
+  `libncurses-dev` and `zlib1g-dev`. `dh-sequence-installsysusers` enables
+  the compat-13 sysusers helper; `debian/rules` overrides
+  `dh_installsysusers` and installs `debian/i2pd.sysusers` directly as
+  `/usr/lib/sysusers.d/i2pd.conf` because the helper has no `--no-scripts`
+  option. This avoids a generated `systemd-sysusers` maintainer snippet or
+  dependency while still shipping the policy.
 - `Standards-Version: 4.7.4`, `Rules-Requires-Root: no`, `Testsuite:
   autopkgtest`, `Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>=
   1.54~)` and `Depends: ${shlibs:Depends}, ${misc:Depends}, ${perl:Depends},
@@ -69,17 +70,19 @@ verify in the target build environment and manual CI before claiming a
 package build):
 
 - Debian 13 Trixie stable provides debhelper 13.24.2, default GCC 14.2,
-  Boost 1.83 and CMake 3.31.6. This satisfies the declared build floors.
+  Boost 1.83 and CMake 3.31.6. This satisfies the declared build floors. The
+  Debian package revision is `4.1.0-2`; local artifact names use that
+  revision while the upstream product version remains 4.1.0.
 - Debian 12 Bookworm oldstable provides debhelper 13.11.4 and default GCC 12;
   default GCC 12 does **not** meet the C++23 GCC 13 floor. A Bookworm build
   requires an explicit newer toolchain/backport and remains unverified;
   do not lower the language level to make it build.
 - Debian testing/unstable currently provide debhelper 14.5. The package
   keeps `debhelper-compat (= 13)`; compatibility level 14 adds
-  `dh_installsysusers` to the default sequence, while this package already
-  calls `dh-sequence-installsysusers`/`dh_installsysusers` explicitly. Do
-  not bump debhelper compat without rechecking the generated maintainer
-  scripts and service integration on both 13 and 14.
+  `dh_installsysusers` to the default sequence, while this package
+  overrides it to install the static sysusers policy directly. Do not bump
+  debhelper compat without rechecking the generated maintainer scripts and
+  service integration on both 13 and 14.
 - `libboost-json-dev`, `libboost-url-dev` and the other dependency package
   names must be resolved from the target suite; do not assume availability
   in a non-default component. Check with `apt-cache policy` inside a clean
@@ -90,7 +93,7 @@ package build):
 | Package | Payload |
 |---|---|
 | `i2pd` | `/usr/bin/i2pd`, `i2pdctl` and the fifteen native tools; `/etc/i2pd` configuration, tunnel samples and `subscriptions.txt`; `/usr/share/i2pd/certificates` with the compatibility link `/var/lib/i2pd/certificates`; the `i2pd.service` systemd unit; the SysV init script and `/etc/default/i2pd`; sysusers, tmpfiles, logrotate and AppArmor integration; `/usr/share/doc/i2pd` (LICENSE, NOTICE, LICENSE.i2pd-tools, filtered docs/branding and changelog); `i2pd(1)`, `i2pdctl(1)` and all native-tool man pages. |
-| `i2pd-tui` | `/usr/bin/i2pd-tui`, its `i2pd-tui(1)` man page, `openi2pd.desktop`, the hicolor SVG/PNG icons and the optional `/etc/apparmor.d/usr.bin.i2pd-tui` profile. It contains no service definition, init script or `/etc/i2pd` configuration. |
+| `i2pd-tui` | `/usr/bin/i2pd-tui`, its `i2pd-tui(1)` man page, `openi2pd.desktop`, the hicolor SVG/PNG icons and the `/etc/apparmor.d/usr.bin.i2pd-tui` profile. It contains no service definition, init script or `/etc/i2pd` configuration. |
 | `-dbgsym` | Debug symbols split by `dh_strip`/`dh_dwz`; Ubuntu emits `.ddeb`, Debian emits `-dbgsym_*.deb`. The manual packaging workflow retains both spellings. |
 
 The daemon package currently also contains the tools on Debian; whether to
@@ -119,7 +122,9 @@ argument-list-safe CMake invocation and downloads nothing. The driver:
   `-DI2PD_OPENSSL_EXPECT=OpenSSL` and `-DI2PD_SERVICE_MANAGER=none`;
 - passes `DEB_BUILD_OPTIONS=parallel=N` through as `--parallel N`,
   rejecting duplicate or invalid counts; empty `parallel=` lets Ninja use
-  its default;
+  its default; `noopt` keeps hardening flags and appends `-O0` with a Debug
+  build type, and `nodoc` is accepted as a no-op because the packaged
+  documentation is static source text required by the manifests;
 - installs into `debian/tmp` with `DESTDIR` and uses `RelWithDebInfo` so
   `dh_strip`/`dh_dwz` can split debug symbols into the `-dbgsym` package;
 - skips CTest in `override_dh_auto_test`; unit tests belong to CI, and
@@ -136,19 +141,21 @@ symlinks.
 `debian/rules` uses:
 
 - `override_dh_install` after `dh_install`: conditional
-  `dh_installsysusers --no-scripts -pi2pd` (or a direct install of
-  `debian/i2pd.sysusers` as `/usr/lib/sysusers.d/i2pd.conf` when the helper
-  is absent), and conditional `dh_apparmor --profile-name=usr.bin.i2pd
-  -pi2pd` plus `dh_apparmor --profile-name=usr.bin.i2pd-tui -pi2pd-tui`
-  when the helper is available. The profiles are shipped either way and
+  `dh_apparmor --profile-name=usr.bin.i2pd -pi2pd` plus
+  `dh_apparmor --profile-name=usr.bin.i2pd-tui -pi2pd-tui` when the helper
+  is available. Both profiles are shipped by their package manifests and
   the helper calls are package-scoped so each package reloads only its own
   profile;
-- `override_dh_installinit: dh_installinit` for the single
-  enable/start/stop action through `invoke-rc.d`, which reaches the native
-  unit on systemd and the SysV script elsewhere;
-- `override_dh_installsystemd`: conditional
-  `dh_installsystemd --no-start` (or direct unit installation) so install
-  does not add a second start action;
+- `override_dh_installsysusers`: direct installation of
+  `debian/i2pd.sysusers` as `/usr/lib/sysusers.d/i2pd.conf` instead of
+  invoking the helper (which has no `--no-scripts` option);
+- `override_dh_installinit: dh_installinit` for the single SysV
+  enable/start/stop action through `invoke-rc.d`, with compat-13 native
+  systemd-unit handling delegated to `dh_installsystemd`;
+- `override_dh_installsystemd`: conditional standard
+  `dh_installsystemd` (or direct unit installation when the helper is
+  unavailable) so systemd hosts receive the generated start/restart/stop
+  snippets;
 - `override_dh_installtmpfiles`: direct installation of
   `debian/i2pd.tmpfiles` as `/usr/lib/tmpfiles.d/i2pd.conf` instead of
   `dh_installtmpfiles`, whose postinst snippet would run
@@ -185,7 +192,7 @@ writes only below `build-debian/` and `debian/tmp/`. A normal install uses
 the local `.deb` files, not a repository:
 
 ```sh
-sudo apt install ./i2pd_4.1.0-1_amd64.deb ./i2pd-tui_4.1.0-1_amd64.deb
+sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 ```
@@ -201,25 +208,34 @@ compatibility symlink to `/usr/share/i2pd/certificates`.
 
 **Maintainer script phases.** `debian/preinst` runs only for `install` and
 `upgrade`: if `/var/lib/i2pd/certificates` is a real directory (not a
-symlink), it moves it to `certificates.dpkg-old` (or a timestamped
-`.dpkg-old` name if that exists) before unpack installs the symlink. An
-aborted upgrade leaves the moved directory and the administrator can move it
-back. `debian/postinst` runs on `configure`/`reconfigure`; it creates the
-`i2pd` group/user with `addgroup`/`adduser` if missing, creates missing
-`/var/lib/i2pd`, `/var/log/i2pd` and `/run/i2pd` with `0700` ownership
-`i2pd:i2pd`, and creates a missing `0600` log file. It repairs only a
-root-owned otherwise empty directory or root-owned log file, never resets
-an existing administrator mode/ownership, never starts or stops the
-service itself, and does not delete state. `debian/postrm` removes
-`/etc/i2pd`, `/var/lib/i2pd`, `/var/log/i2pd`, `/run/i2pd` and
-`/etc/default/i2pd` only on `purge`; ordinary `remove` and upgrades keep
-state and conffiles. The generated `#DEBHELPER#` snippets own service
+symlink), it moves it to `certificates.dpkg-old`, choosing a unique
+timestamped backup if that name or a dangling symlink already exists
+(`mv -T` on GNU systems prevents nesting into an existing directory) before
+unpack installs the symlink. An aborted upgrade leaves the moved directory
+and the administrator can move it back. `debian/postinst` runs on
+`configure`/`reconfigure`; it creates the `i2pd` group/user with
+`addgroup`/`adduser` if missing, creates missing `/var/lib/i2pd`,
+`/var/log/i2pd` and `/run/i2pd` with `0700` ownership `i2pd:i2pd`, and
+creates a missing `0600` log file. It repairs only a root-owned otherwise
+empty directory (ignoring the packaged certificate link and retained
+`certificates.dpkg-old*` backups) or root-owned log file, honors an
+administrator `dpkg-statoverride` for the path, never resets an existing
+administrator mode/ownership, never starts or stops the service itself, and
+does not delete state. `debian/postrm` removes only package-owned files under
+`/etc/i2pd` and removes empty directories with `rmdir`, so administrator-added
+files survive purge; it removes `/var/lib/i2pd`, `/var/log/i2pd`,
+`/run/i2pd` and `/etc/default/i2pd` only on `purge`. Ordinary `remove` and
+upgrades keep state and conffiles. The package excludes `debian/` from the
+upstream orig tarball through `debian/copyright` `Files-Excluded` and
+`debian/watch` notes (no `+ds` repacksuffix is set while the version stays
+`4.1.0`). The generated `#DEBHELPER#` snippets own service
 enable/disable/start/stop through `invoke-rc.d`; there is no duplicate
 manual `update-rc.d` call in the regular package postrm.
 
-**Accounts and directories.** On systemd hosts `dh_installsysusers` installs
-the sysusers policy and `dh_installtmpfiles` installs the tmpfiles policy
-under `/usr/lib/...`, while the postinst idempotently creates the same
+**Accounts and directories.** `debian/rules` installs the static
+`/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf` policies
+directly under `/usr/lib/...` (it does not invoke `dh_installsysusers` or
+`dh_installtmpfiles`), while the postinst idempotently creates the same
 account and directories for non-systemd hosts (Devuan and SysV-only
 systems). The systemd unit also declares `StateDirectory=i2pd`,
 `RuntimeDirectory=i2pd` and `LogsDirectory=i2pd` with mode `0700`, so
@@ -256,9 +272,9 @@ creating `/etc/apparmor.d/local/usr.bin.i2pd` and
 `/etc/apparmor.d/local/usr.bin.i2pd-tui`. `apparmor` is only `Suggests`, not
 a hard dependency; a host without AppArmor (or without the helper during a
 build) still ships both profile files without enforcement. The TUI profile
-is maintained at
+is shipped by the `i2pd-tui` package from
 [`contrib/apparmor/usr.bin.i2pd-tui`](../../contrib/apparmor/usr.bin.i2pd-tui)
-and has its own narrow terminal/socket rules. See
+and has its own narrow terminal/socket/owner-home rules. See
 [AppArmor profiles](APPARMOR.md) and
 [`contrib/apparmor/README.md`](../../contrib/apparmor/README.md) for the
 path model, worker re-exec limitation, local includes and enforcing-mode
@@ -282,12 +298,13 @@ widened modes survive boot on systemd hosts.
 ## Validation: lintian, autopkgtest and manual CI
 
 [`debian/tests/control`](../../debian/tests/control) defines the bounded
-DEP-8 test `smoke` with `Depends: @, i2pd-tui, perl, openssl, systemd |
-sysvinit-core` and `Restrictions: allow-stderr`. `debian/tests/smoke`
+DEP-8 test `smoke` with `Depends: @, i2pd-tui, perl, openssl,
+apparmor-utils, desktop-file-utils, systemd | sysvinit-core` and
+`Restrictions: allow-stderr`. `debian/tests/smoke`
 checks the package split, conffiles, service/init/tmpfiles/sysusers wiring,
 `i2pd` account and directories, installed binaries/man pages/docs,
 `perl -c i2pdctl`, and optional `systemd-analyze verify`,
-`apparmor_parser -Q` (both profiles) and `desktop-file-validate`; it never
+`apparmor_parser -Q -T` (both profiles) and `desktop-file-validate`; it never
 starts the router, contacts the network or modifies state. The
 `systemd | sysvinit-core` alternative keeps the control resolvable on
 Devuan and other non-systemd systems; see [Devuan packages](DEVUAN.md).
@@ -308,11 +325,14 @@ the installed `-dbgsym` archives separately as `.ddeb`/`.deb` evidence.
 
 A separate manual `debian-derivatives.yml` workflow is prepared to build the
 source/binary package in Debian stable/testing/unstable, Devuan
-stable/testing/unstable and Ubuntu 24.04/26.10 containers from a
+stable/testing/unstable and Ubuntu 24.04/26.04/26.10 containers from a
 deterministic archive, run lintian/install/reinstall/remove/purge checks,
 parse both AppArmor profiles without loading them, and (optionally) build a
-bumped revision for upgrade lifecycle or run host `piuparts`. The workflow
-never starts the router service or publishes packages, and no run result is
+bumped revision for Debian or Ubuntu upgrade lifecycle or run host
+`piuparts`. The workflow also enables the Ubuntu `universe` component before
+builds, installs `systemd` for unit verification where available without
+starting services, and runs the smoke test after reinstall/upgrade. It never
+starts the router service or publishes packages, and no run result is
 available for the current revision.
 
 All of these checks are **Pending CI compilation** and **Pending CI tests**

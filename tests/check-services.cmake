@@ -399,6 +399,7 @@ foreach(required IN ITEMS
     "respawn_period=300"
     "rc_ulimit:=-n 8192"
     "retry:=SIGINT/660"
+    "retry:=SIGTERM/660"
     "stopsig:=SIGTERM"
     "unset stopsig"
     "umask=0077"
@@ -425,6 +426,8 @@ endforeach()
 # OpenRC's supervise_start warns when retry and stopsig are both set, so
 # the runscript must remove stopsig after deriving retry.
 require_text("${openrc_text}" "unset stopsig" "OpenRC stopsig handling")
+forbid_text("${openrc_text}" "SIGTERM/30" "OpenRC default stop budget")
+forbid_text("${openrc_text}" "SIGINT/30" "OpenRC stop budget")
 foreach(required IN ITEMS "stopsig" "retry" "unsets" "Artix" "Devuan")
   require_text("${openrc_readme_text}" "${required}" "OpenRC README")
 endforeach()
@@ -862,6 +865,11 @@ extract_stop_budget("sysvinit script" "${sysvinit_text}"
   "retry=INT/([0-9]+)/KILL/5" sysvinit_stop_seconds)
 extract_stop_budget("OpenRC script" "${openrc_text}"
   "SIGINT/([0-9]+)" openrc_stop_seconds)
+extract_stop_budget("OpenRC default script" "${openrc_text}"
+  "SIGTERM/([0-9]+)" openrc_default_stop_seconds)
+if(NOT openrc_default_stop_seconds EQUAL 660)
+  message(FATAL_ERROR "OpenRC default stop budget must be 660 seconds")
+endif()
 extract_stop_budget("shepherd script" "${shepherd_text}"
   "grace-period ([0-9]+)" shepherd_stop_seconds)
 extract_stop_budget("openbsd rc.d" "${openbsd_rc_text}"

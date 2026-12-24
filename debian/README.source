@@ -66,7 +66,7 @@ same Build-Depends from their main components. The Debian and Ubuntu
 archives may also contain an upstream `i2pd` binary package with the
 same package name, paths and service identity; this fork keeps the
 same binary package name because the project identity is `i2pd`, so the
-higher `4.1.0-1` version replaces it as a normal dpkg upgrade instead
+higher `4.1.0-2` version replaces it as a normal dpkg upgrade instead
 of being installable side by side. Back up `/etc/i2pd` and
 `/var/lib/i2pd` and stop the existing router before replacing a
 distribution package. No separate fork package name or `Conflicts` on
@@ -76,25 +76,51 @@ itself.
 provides it, and the
 supported Debian 13, Ubuntu 24.04+ and Devuan 6 baselines all satisfy
 that version. The sequence activates `dh_installsysusers` under compat
-13, where it is not in the default sequence; `debian/rules` overrides
-it with `--no-scripts` (and a direct-install fallback when the helper is
-missing) so it never emits a `systemd-sysusers` dependency or script.
+13, where it is not in the default sequence. Supported debhelper
+releases (including 13.24.2 and 14.5) do not provide a
+`dh_installsysusers --no-scripts` option, so `debian/rules` overrides
+the helper and installs `debian/i2pd.sysusers` directly as
+`/usr/lib/sysusers.d/i2pd.conf`. That never emits a generated
+`systemd-sysusers` maintainer-script snippet or dependency.
+
+## Upstream orig tarball
+
+`debian/watch` watches the GitHub `vX.Y.Z` release tags, whose archive
+contains the repository `debian/` directory. Debian packaging must not
+be carried in the upstream orig tarball: `debian/copyright` declares
+`Files-Excluded: debian`, so `uscan`/`mk-origtargz` repacks the
+downloaded archive without `debian/` before writing
+`i2pd_<upstream>.orig.tar.*`. No `repacksuffix` is set because the
+Debian package keeps the unchanged upstream version `4.1.0` and the
+revision `4.1.0-2`; if a `+ds` suffix is ever adopted, both the
+changelog version and `debian/watch` `repacksuffix` must change
+together. The reproducible release asset
+`openi2pd-<version>-source.tar.gz` is also a `git archive` of the full
+repository (including `debian/`) and must not be uploaded as the Debian
+orig tarball without excluding `debian/`; verify with `tar -tf` that the
+orig archive has no top-level `debian/` directory before source upload.
 
 ## Devuan and non-systemd behavior
 
 The package contains both the native systemd unit and the SysVinit
 script (through the existing `debian/i2pd.service`,
-`debian/i2pd.init` and `debian/i2pd.default` links). The script is
-installed and enabled by `dh_installinit`; on a systemd host
-`dh_installsystemd --no-start` only installs and enables the unit
-without adding a second start/stop action. On Devuan, `invoke-rc.d`
-reaches `/etc/init.d/i2pd`, which starts the foreground daemon in the
-background as the `i2pd` account.
+`debian/i2pd.init` and `debian/i2pd.default` links). Under compat 13,
+`dh_installinit` skips native systemd units and manages the SysV script
+through `update-rc.d`/`invoke-rc.d`. `dh_installsystemd` installs and
+enables `i2pd.service` and generates the standard systemd
+start/restart/stop snippets; their `deb-systemd-invoke` calls are inert
+when `/run/systemd/system` is absent or `policy-rc.d` denies the action,
+and package installation does not disable or auto-unmask the unit. On
+Devuan, `invoke-rc.d` reaches `/etc/init.d/i2pd`, which starts the
+foreground daemon in the background as the `i2pd` account.
 
 The systemd-specific debhelper steps are guarded in `debian/rules`:
 
-- `dh_installsystemd` runs with `--no-start` when available; otherwise
-  the unit file is installed directly.
+- `dh_installsystemd` runs with its standard actions when available
+  (including the generated systemd start/restart snippets); otherwise
+  the unit file is installed directly. Do not pass `--no-start`, which
+  would leave a systemd host without a start/restart action because
+  compat-13 `dh_installinit` skips native systemd units.
 - The static tmpfiles policy is installed directly instead of through
   `dh_installtmpfiles`. That helper always emits a postinst snippet that
   runs `systemd-tmpfiles --create`, whose `d` entries would reset
@@ -102,28 +128,37 @@ The systemd-specific debhelper steps are guarded in `debian/rules`:
   file is still shipped for `systemd-tmpfiles` at boot, and skipping the
   helper also avoids any hard systemd-tool dependency on non-systemd
   hosts.
-- `dh_installsysusers --no-scripts` installs the sysusers policy when
-  the compat-13 sequence or compat-14 default calls it; otherwise
-  `debian/rules` copies it directly. `--no-scripts` deliberately omits
-  the generated `systemd-sysusers` postinst call and the `systemd |
-  systemd-standalone-sysusers | systemd-sysusers` dependency.
-  `debian/postinst` owns account creation portably with `getent`,
-  `addgroup`, `adduser` and `install`, so no systemd runtime package is
-  required.
+- `debian/rules` overrides `dh_installsysusers` and installs the static
+  sysusers policy directly, omitting the generated `systemd-sysusers`
+  postinst call and the `systemd | systemd-standalone-sysusers |
+  systemd-sysusers` dependency. Supported debhelper versions have no
+  `--no-scripts` option for that helper. `debian/postinst` owns account
+  creation portably with `getent`, `addgroup`, `adduser` and `install`,
+  so no systemd runtime package is required.
 - `dh_apparmor` runs for `i2pd` and `i2pd-tui` only when the helper is
   installed. Both profile files are in their package install manifests
   and are shipped even when the helper is absent.
 
 `debian/postinst` creates missing `/var/lib/i2pd`, `/var/log/i2pd` and
 `/run/i2pd` with mode 0700 and ownership `i2pd:i2pd` while preserving
-existing administrator ownership and modes. `/run` is volatile, so the
-SysV script creates `/run/i2pd` on every start; the systemd unit uses
-`RuntimeDirectory=i2pd`. Purge alone removes state, configuration and
-`/etc/default/i2pd`; ordinary remove and upgrade preserve them. No
-maintainer script calls `systemctl`, `journalctl` or a libsystemd API.
-The generated systemd enable/restart snippets are no-ops when
-`/run/systemd/system` is absent, so a non-systemd configuration does not
-run a failed start action.
+existing administrator ownership, modes and `dpkg-statoverride`
+entries. Its repair checks ignore the packaged `certificates` link and
+retained `certificates.dpkg-old*` backups when deciding whether
+`/var/lib/i2pd` is otherwise empty. `/run` is volatile, so the SysV
+script creates `/run/i2pd` on every start; the systemd unit uses
+`RuntimeDirectory=i2pd`.
+
+`debian/i2pd.preinst` moves a real pre-existing `/var/lib/i2pd/certificates`
+directory to a unique `.dpkg-old` destination (using `mv -T` when GNU
+`mv` supports it) so it never nests inside an existing directory or
+overwrites a previous backup. Purge removes the exact package-owned
+configuration files and uses `rmdir` for empty `/etc/i2pd` directories,
+so administrator-added files under `/etc/i2pd` survive while conffile
+removal semantics are preserved; `/etc/default/i2pd` is removed as a
+package conffile. Purge also removes `/var/lib/i2pd`, `/var/log/i2pd`
+and `/run/i2pd`; ordinary remove and upgrade preserve all state and
+configuration. No maintainer script calls `systemctl`, `journalctl` or a
+libsystemd API.
 
 The static tmpfiles entries use `d` lines and therefore re-apply mode
 and ownership whenever `systemd-tmpfiles` runs at boot. The package
@@ -153,7 +188,14 @@ separation limits and pending enforcing-mode validation.
 
 `debian/build-driver.sh` obtains C, preprocessor, C++ and linker flags
 from `dpkg-buildflags`, rejects an invalid `DEB_BUILD_OPTIONS=parallel=`
-value and uses Ninja in `build-debian/`. `debian/rules` keeps
+value and uses Ninja in `build-debian/`. `DEB_BUILD_OPTIONS=noopt`
+selects the CMake `Debug` build type and appends `-O0` after the
+dpkg-buildflags values, retaining every hardening flag while preventing
+`RelWithDebInfo`'s `-O2` from winning. `DEB_BUILD_OPTIONS=nodoc` is an
+explicit no-op: the package does not build documentation (the installed
+Markdown/assets are static source payload required by the install
+manifest and smoke test), and dropping them would make the package
+uninstallable/incomplete. `debian/rules` keeps
 `DEB_BUILD_MAINT_OPTIONS` hardening enabled plus the default
 reproducible `timeless`, `fixfilepath` and `fixdebugpath` flags.
 `SOURCE_DATE_EPOCH` is preserved when `dpkg-buildpackage` or debhelper
@@ -161,6 +203,14 @@ exports it and otherwise derived from `dpkg-parsechangelog -S
 Timestamp` for standalone rules invocation; an invalid value is
 rejected. No build step downloads sources or writes outside
 `build-debian/` and `debian/tmp/`.
+
+Cross-compilation is not supported by this packaging: `build-driver.sh`
+calls the host's `dpkg-buildflags` and invokes CMake without a
+toolchain file, cross-prefix, or emulator setup, and the service/user
+setup assumes the target architecture equals the build architecture.
+Use a native builder or a full foreign chroot/qemu setup instead of
+merely setting `DEB_HOST_ARCH`; do not treat a cross-configured build as
+validated with these rules.
 
 ## Not yet validated
 

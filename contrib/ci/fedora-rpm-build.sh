@@ -126,12 +126,12 @@ expected_sha="$(
       hash = $1
       fname = $2
       sub(/^\*/, "", fname)
-      if (NF >= 2 && fname == name) {
+      if (NF >= 2 && fname == name && hash ~ /^[0-9a-fA-F]{64}$/) {
         found = 1
         print tolower(hash)
         exit
       }
-      if (NF == 1) {
+      if (NF == 1 && hash ~ /^[0-9a-fA-F]{64}$/) {
         sole = tolower(hash)
       }
     }
@@ -212,6 +212,10 @@ work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openi2pd-rpm.XXXXXX")"
 cleanup() {
   local rc=$?
   trap - EXIT
+  if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] &&
+    [ -d "$output_dir" ]; then
+    chown -R "$HOST_UID:$HOST_GID" "$output_dir" 2>/dev/null || true
+  fi
   rm -rf -- "$work_dir" "$topdir" || true
   exit "$rc"
 }

@@ -132,6 +132,8 @@ jobs:
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake
       - name: Validate manual workflow contracts without compiling
         run: perl tools/scripts/check-workflows.pl
+      - name: Validate packaging inventory contracts without compiling
+        run: perl tools/tests/packaging-inventory.t
       - name: Validate Shell and Make source policy without compiling
         run: perl tools/scripts/check-shell-policy.pl
       - name: Validate agent knowledge Perl contract
@@ -171,6 +173,7 @@ jobs:
             tools/tests/perl-portability.t tools/tests/maintenance-checkers.t \
             tools/tests/make-drivers.t tools/tests/interop-helpers.t \
             tools/tests/update-packaging-metadata.t \
+            tools/tests/packaging-inventory.t \
             tests/agent_knowledge_validator/test_validator.t \
             tests/i18n-catalog-fixtures.t tests/android-javadoc-regex.t 2>&1 |
             tee perl-test-more.txt

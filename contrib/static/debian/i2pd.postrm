@@ -14,15 +14,29 @@ set -e
 #DEBHELPER#
 
 if [ "$1" = "purge" ]; then
-	# Removal preserves state; purge intentionally deletes configuration,
-	# logs and router data, including any identity keys in the data
-	# directory. The debhelper snippet runs first so unit/init cleanup
-	# finishes before the directories disappear.
+	# Removal preserves state; purge intentionally deletes package-owned
+	# configuration, logs and router data, including any identity keys in
+	# the data directory. The debhelper snippet runs first so unit/init
+	# cleanup finishes before the directories disappear. Remove only the
+	# exact package-owned config files, then empty directories, so
+	# administrator-added files under /etc/i2pd survive purge.
+	rm -f /etc/i2pd/i2pd.conf \
+		/etc/i2pd/subscriptions.txt \
+		/etc/i2pd/tunnels.conf \
+		/etc/i2pd/tunnels.conf.d/README
+	rmdir /etc/i2pd/tunnels.conf.d 2>/dev/null || true
+	rmdir /etc/i2pd 2>/dev/null || true
 	rm -f /etc/default/i2pd
-	rm -rf /etc/i2pd
 	rm -rf /var/lib/i2pd
 	rm -rf /var/log/i2pd
 	rm -rf /run/i2pd
+elif [ "$1" = "remove" ] || [ "$1" = "upgrade" ] ||
+	[ "$1" = "failed-upgrade" ] || [ "$1" = "abort-install" ] ||
+	[ "$1" = "abort-upgrade" ] || [ "$1" = "disappear" ]; then
+	:
+else
+	echo "postrm called with unknown argument '$1'" >&2
+	exit 1
 fi
 
 exit 0

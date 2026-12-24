@@ -15,14 +15,15 @@ AppArmor profiles are maintained under [`contrib/apparmor/`](../../contrib/appar
 - [`usr.bin.i2pd`](../../contrib/apparmor/usr.bin.i2pd) — the router daemon
   profile, installed as `/etc/apparmor.d/usr.bin.i2pd`.
 - [`usr.bin.i2pd-tui`](../../contrib/apparmor/usr.bin.i2pd-tui) — the
-  interactive TUI client profile, installed as
-  `/etc/apparmor.d/usr.bin.i2pd-tui` when package integration includes it.
+  interactive TUI client profile, shipped by the Debian/Devuan/Ubuntu
+  `i2pd-tui` package as `/etc/apparmor.d/usr.bin.i2pd-tui` and installed by
+  CMake when `I2PD_INSTALL_APPARMOR=ON` and the TUI is built.
 - [`docker-i2pd`](../../contrib/apparmor/docker-i2pd) — a container sample
   profile for the image built from `contrib/docker/`, not installed by
   CMake or the Debian package.
 
 The profiles are **Implemented / static** and await enabling-kernel
-validation. A syntax check with `apparmor_parser -Q` is not enforcing-mode
+validation. A syntax check with `apparmor_parser -Q -T` is not enforcing-mode
 evidence, and no AppArmor enforcing service/TUI run has been performed for
 the current revision. The product version remains 4.1.0; these files are
 packaging additions, not a new release.
@@ -36,35 +37,42 @@ profile currently permits:
 
 | Path or resource | Access | Rationale |
 |---|---|---|
+| `/`, `/var/`, `/var/lib/`, `/var/log/` | read-only directory rules | Narrow ancestor traversal needed for secure file open/log creation; no recursive or write rule. |
 | `/etc/i2pd/**` | read-only | Router and tunnel configuration; the daemon never rewrites its own policy. |
-| `/var/lib/i2pd/**` | read, write and file locking (`rwk`) | Keys, netDb, profiles, torrent state, default TUI socket and lock files; this is the packaged `StateDirectory`. |
+| `/var/lib/i2pd/` and `/var/lib/i2pd/**` | read, write and file locking (`rwk`) | Keys, netDb, profiles, torrent state, default TUI socket and lock files; this is the packaged `StateDirectory`. |
 | `/var/log/i2pd/` and `/var/log/i2pd/**` | read/write | Opt-in `log = file` sink and log directory operations; logrotate compatibility uses the directory rule. |
 | `/{var/,}run/i2pd/`, `/{var/,}run/i2pd/i2pd.pid` | read/write/lock | Runtime directory, PID file and local sockets. Both path spellings are listed because `/var/run` is often a symlink to `/run`. |
 | `/{var/,}run/i2pd/*.sock` | read/write | Local TUI/torrent IPC and I2PControl sockets when configured under the runtime directory. |
-| `/{usr/,}bin/i2pd` | `mixr` | The privilege-separation workers re-exec the same binary; `m` is required for executable mapping and `ix` inherits the profile. `mr` would deny the exec. |
+| `/{usr/,}bin/i2pd` | `mixr` | The privilege-separation workers re-exec the same binary; `m` is required for executable mapping and `ix` inherits the profile. `mr` would deny the exec; the rule must remain anchored to the executable path. |
 | `@{system_share_dirs}/i2pd/**` | read-only | Packaged reseed and family certificates. |
 | `owner @{HOME}/.i2pd/`, `owner @{HOME}/.i2pd/**` | read/write/lock | Only when started outside the service account by the owner of that tree; owner-conditional rules keep other accounts out. |
-| `<abstractions/base>`, `<abstractions/openssl>`, `<abstractions/nameservice>` | included | Standard libraries, providers and resolver configuration. |
+| `<abstractions/base>`, `<abstractions/openssl>`, `<abstractions/ssl_certs>`, `<abstractions/nameservice>` | included | Standard libraries, providers, CA trust-store views and resolver configuration. |
 
 `flags=(attach_disconnected)` keeps the profile attached when the
 executable path cannot be resolved from the process root (for example
 after a chroot or mount-namespace setup and during worker re-exec). Without
-that flag such a process could escape confinement. `deny` rules are not
-used to broaden access; custom paths belong in the local include or a
-reviewed site profile. A custom `datadir`, `pidfile`, TUI socket directory,
-log path, tunnel directory or address-book directory needs a matching
-AppArmor rule, systemd `ReadWritePaths=` and directory ownership for
-`i2pd`. Keep the TUI socket out of `/tmp` because the packaged systemd unit
-sets `PrivateTmp=yes`.
+that flag such a process could escape confinement. It is a compatibility
+flag for disconnected paths, not a reason to add broad wildcard rules;
+narrow path rules and the local include remain the confinement boundary.
+`deny` rules are not used to broaden access; custom paths belong in the
+local include or a reviewed site profile. A custom `datadir`, `pidfile`,
+TUI socket directory, log path, tunnel directory or address-book directory
+needs a matching AppArmor rule, systemd `ReadWritePaths=` and directory
+ownership for `i2pd`. Keep the TUI socket out of `/tmp` because the packaged
+systemd unit sets `PrivateTmp=yes`.
 
 The TUI profile attaches to `/{usr/,}bin/i2pd-tui` with
 `flags=(attach_disconnected)` and allows terminal I/O (`/dev/tty`,
 `/dev/tty[0-9]*`, `/dev/pts/[0-9]*`), terminfo lookups under `/etc`,
-`/lib` and `/usr/*/terminfo`, read-only `/etc/i2pd` configuration, and
-exactly the default pathname TUI sockets `/var/lib/i2pd/i2pd-tui.sock` and
+`/lib` and `/usr/*/terminfo`, read-only `/etc/i2pd` configuration,
+owner-scoped normal-user defaults `owner @{HOME}/.i2pd/i2pd.conf r` and
+`owner @{HOME}/.i2pd/i2pd-tui.sock rw`, and exactly the default system
+pathname TUI sockets `/var/lib/i2pd/i2pd-tui.sock` and
 `/{var/,}run/i2pd/i2pd-tui.sock`; it has no inet/inet6 network rules and no
-write access to router state, keys, netDb, torrents or logs. A configuration
-file stored inside `/var/lib/i2pd` is deliberately not covered: pass
+write access to router state, keys, netDb, torrents or logs. The TUI has
+no arbitrary home-directory import/export access: it only reads its
+configuration and talks to its local socket. A configuration file stored
+inside `/var/lib/i2pd` is deliberately not covered: pass
 `--conf=/etc/i2pd/i2pd.conf` or add a narrow local rule. Custom socket or
 terminal paths belong in `#include if exists
 <local/usr.bin.i2pd-tui>`. Do not replace the TUI profile with an
@@ -108,7 +116,11 @@ sudo apparmor_parser -r /etc/apparmor.d/usr.bin.i2pd
 sudo aa-status
 ```
 
-The Debian and Ubuntu packages ship both profiles under
+If a systemd drop-in grants `CAP_NET_BIND_SERVICE` for a privileged port,
+add a narrow `capability net_bind_service,` rule in the local include as
+well; do not switch the profile to complain mode or unconfined.
+
+The Debian, Devuan and Ubuntu packages ship both profiles under
 `/etc/apparmor.d` in their respective binary packages (`i2pd` and
 `i2pd-tui`). `debian/rules` calls `dh_apparmor --profile-name=usr.bin.i2pd
 -pi2pd` and `dh_apparmor --profile-name=usr.bin.i2pd-tui -pi2pd-tui` when
@@ -116,12 +128,13 @@ the helper is installed, which creates the local include directories/files
 and reloads the profiles. When the helper is absent during a build, the
 profile files are still shipped and no reload is attempted. CMake also
 installs both profiles under `${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d` when
-`I2PD_INSTALL_APPARMOR` is enabled (default for Linux packaging builds).
+`I2PD_INSTALL_APPARMOR=ON` is selected explicitly; the CMake option defaults
+to `OFF`, and the Debian/Devuan/Ubuntu manifests ship the profiles directly.
 AppArmor is optional (`Suggests: apparmor`): on a host without AppArmor or a
 running AppArmor service the profile files are present but unenforced; do
 not add a hard dependency solely for the profile. Package loading is
-syntactically checked in manual CI, but enforcing-mode validation on a
-booted host is still pending.
+syntactically checked in manual CI (`apparmor_parser -Q -T`), but
+enforcing-mode validation on a booted host is still pending.
 
 The container sample `docker-i2pd` uses the `/usr/local/bin/i2pd` and
 `/entrypoint.sh` paths and `/home/i2pd/data` storage of
@@ -135,9 +148,11 @@ docker run --security-opt "apparmor=docker-i2pd" ...
 sudo aa-status
 ```
 
-It uses `flags=(attach_disconnected,mediate_deleted)` and denies writes to
-configuration/tunnel/certificate paths in the data volume and reads of the
-append-only log. It is not installed by CMake or the Debian package.
+It uses `flags=(attach_disconnected,mediate_deleted)`, includes
+`abstractions/ssl_certs`, grants `/home/i2pd/data/ rw` plus the narrow
+ancestor directory reads, and denies writes to configuration/tunnel/
+certificate paths in the data volume and reads of the append-only log. It is
+not installed by CMake or the Debian package.
 
 ## Validation and enforcing limits
 
@@ -175,7 +190,8 @@ policy or configuration.
 The manual `apparmor-reproducibility.yml` workflow has an `apparmor` job
 that runs `contrib/ci/apparmor-validation.sh` inside Ubuntu 24.04:
 `apparmor_parser -Q -T` parses all three profiles in memory-only mode,
-checks the static path/TUI/no-network/no-permissive contracts and records
+checks the anchored `mixr` rule, brace balance, ancestor/TUI/container
+rules, no-network/no-permissive/no-complain contracts and records
 `enforcement=not-tested-in-container`. The `packaging.yml` service-contract
 job also parses the router, TUI and container profiles with
 `apparmor_parser -Q -T`, and the Debian smoke test checks both installed

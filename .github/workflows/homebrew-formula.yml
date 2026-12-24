@@ -82,6 +82,7 @@ jobs:
         run: |
           set -euo pipefail
           perl tools/scripts/update-packaging-metadata.pl --check \
+            --tap-formula "$HOMEBREW_TAP_DIR/Formula/openi2pd.rb" \
             2>&1 | tee brew-evidence/metadata-check.log
       - name: Run Homebrew style and strict online audit
         shell: bash
@@ -129,15 +130,9 @@ jobs:
             printf 'prefix=%s\n' "$prefix"
             printf 'keg=%s\n' "$keg"
           } | tee brew-evidence/brew-paths.txt
-          config_dir=""
-          for candidate in "$prefix/etc/i2pd" "$prefix/etc/openi2pd"; do
-            if [ -f "$candidate/i2pd.conf" ]; then
-              config_dir="$candidate"
-              break
-            fi
-          done
-          if [ -z "$config_dir" ]; then
-            echo "installed i2pd configuration was not found outside Cellar" >&2
+          config_dir="$prefix/etc/i2pd"
+          if [ ! -f "$config_dir/i2pd.conf" ]; then
+            echo "installed i2pd configuration was not found at $config_dir" >&2
             exit 1
           fi
           case "$config_dir" in
@@ -146,39 +141,17 @@ jobs:
               exit 1
               ;;
           esac
-          test -f "$config_dir/i2pd.conf"
           test -f "$config_dir/tunnels.conf"
-          certs_dir=""
-          for candidate in \
-            "$prefix/etc/i2pd/certificates" \
-            "$prefix/etc/openi2pd/certificates" \
-            "$prefix/share/i2pd/certificates" \
-            "$prefix/share/openi2pd/certificates" \
-            "$prefix/var/lib/i2pd/certificates"; do
-            case "$candidate" in
-              "$prefix"/Cellar/*) continue ;;
-            esac
-            if [ -d "$candidate" ] \
-              && [ -n "$(find "$candidate" -maxdepth 1 -name '*.crt' -print -quit)" ]; then
-              certs_dir="$candidate"
-              break
-            fi
-          done
-          if [ -z "$certs_dir" ]; then
-            echo "installed i2pd certificate directory was not found outside Cellar" >&2
+          certs_dir="$keg/share/i2pd/certificates"
+          if [ ! -d "$certs_dir" ] \
+            || [ -z "$(find "$certs_dir" -maxdepth 1 -name '*.crt' -print -quit)" ]; then
+            echo "installed canonical i2pd certificate directory was not found at $certs_dir" >&2
             exit 1
           fi
-          case "$certs_dir" in
-            "$prefix"/Cellar/*)
-              echo "i2pd certificates are inside Cellar: $certs_dir" >&2
-              exit 1
-              ;;
-          esac
           var_found=0
           for candidate in \
             "$prefix/var/i2pd" \
             "$prefix/var/lib/i2pd" \
-            "$prefix/var/lib/openi2pd" \
             "$prefix/var/log/i2pd"; do
             case "$candidate" in
               "$prefix"/Cellar/*) continue ;;
@@ -194,9 +167,8 @@ jobs:
             exit 1
           fi
           if [ ! -d "$prefix/var/i2pd" ] \
-            && [ ! -d "$prefix/var/lib/i2pd" ] \
-            && [ ! -d "$prefix/var/lib/openi2pd" ]; then
-            echo "installed i2pd data directory is missing" >&2
+            && [ ! -d "$prefix/var/lib/i2pd" ]; then
+            echo "installed canonical i2pd data directory is missing" >&2
             exit 1
           fi
           for unit_dir in \

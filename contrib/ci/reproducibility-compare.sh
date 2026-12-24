@@ -70,7 +70,10 @@ if ! diff -u "$report_dir/artifacts-a.txt" "$report_dir/artifacts-b.txt" \
 fi
 
 overall=identical
+diffoscope_failures=0
 : >"$report_dir/comparison.txt"
+: >"$report_dir/SHA256SUMS.a"
+: >"$report_dir/SHA256SUMS.b"
 while IFS= read -r relative; do
   [ -n "$relative" ] || continue
   file_a="$dir_a/$relative"
@@ -85,11 +88,20 @@ while IFS= read -r relative; do
   else
     diffoscope_status=$?
   fi
+  if [ "$diffoscope_status" -eq 1 ] && [ "$sha_a" = "$sha_b" ]; then
+    diffoscope_status=1
+  fi
   if [ "$sha_a" = "$sha_b" ]; then
     status=identical
   else
     status=different
     overall=different
+  fi
+  if [ "$diffoscope_status" -ne 0 ]; then
+    diffoscope_failures=$((diffoscope_failures + 1))
+    if [ "$status" = identical ]; then
+      overall=unverified
+    fi
   fi
   printf 'file=%s status=%s sha256_a=%s sha256_b=%s diffoscope_status=%s\n' \
     "$relative" "$status" "$sha_a" "$sha_b" "$diffoscope_status" \
@@ -101,9 +113,14 @@ done <"$report_dir/artifacts-a.txt"
 diffoscope_version="$(diffoscope --version 2>&1 | head -n 1 || true)"
 printf 'reproducibility=%s\n' "$overall" >>"$report_dir/comparison.txt"
 printf 'diffoscope=%s\n' "$diffoscope_version" >>"$report_dir/comparison.txt"
+printf 'diffoscope_failures=%s\n' "$diffoscope_failures" \
+  >>"$report_dir/comparison.txt"
 printf 'scope=package-artifacts-only\n' >>"$report_dir/comparison.txt"
 if [ "$overall" = different ]; then
   fail "package artifacts differ between the two builds"
+fi
+if [ "$diffoscope_failures" -ne 0 ]; then
+  fail "diffoscope failed or timed out for $diffoscope_failures package artifact pair(s)"
 fi
 
 printf 'reproducibility-compare: all package artifacts are identical\n'

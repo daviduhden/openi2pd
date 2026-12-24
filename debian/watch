@@ -4,7 +4,11 @@
 # openi2pd: watch.
 #
 # Debian uscan configuration watching GitHub release tags for openi2pd
-# tarballs.
+# tarballs. debian/copyright declares Files-Excluded: debian, so uscan
+# repacks the downloaded archive without debian/ before writing the Debian
+# orig tarball. No repacksuffix is set because the upstream version 4.1.0
+# is preserved unchanged (Debian revision 4.1.0-2); never use the raw
+# GitHub archive with debian/ inside as the Debian orig tarball.
 #
 
 version=4

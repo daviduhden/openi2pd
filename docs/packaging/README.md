@@ -57,7 +57,7 @@ visible in documentation, desktop integration and branding assets.
 | Logs | `/var/log/i2pd` |
 | Certificates and shared data | `/usr/share/i2pd` |
 | Journal filter | `SyslogIdentifier=open-i2pd` |
-| Homebrew mutable paths | `$(brew --prefix)/etc/i2pd`, `$(brew --prefix)/var/lib/i2pd`, `$(brew --prefix)/var/log/i2pd`, `$(brew --prefix)/var/run/i2pd` |
+| Homebrew mutable paths | `$(brew --prefix)/etc/i2pd`, `$(brew --prefix)/var/lib/i2pd`, `$(brew --prefix)/var/log/i2pd`, `$(brew --prefix)/var/run/i2pd`; canonical `share/i2pd/certificates` |
 
 The alternative `/etc/openi2pd`, `/var/lib/openi2pd` and `/var/log/openi2pd`
 paths are intentionally **not** introduced. Renaming persisted paths, unit
@@ -74,14 +74,14 @@ installing.
 | Debian (common `debian/`) | `debian/` | [Debian packages](DEBIAN.md) | `packaging.yml` Debian job: `dpkg-buildpackage`, lintian, autopkgtest, manifest/conffile/remove-purge checks |
 | Devuan | `debian/` with SysVinit service | [Devuan packages](DEVUAN.md) | Pending Devuan VM/service validation; no Devuan repository |
 | Ubuntu | `debian/` | [Ubuntu packages](UBUNTU.md) | Same common Debian package; `.ddeb` debug-symbol collection in `packaging.yml`; no PPA |
-| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `contrib/apparmor/docker-i2pd` | [AppArmor profiles](APPARMOR.md) | `apparmor_parser -Q` syntax check in `packaging.yml`; enforcing-kernel test pending |
+| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `contrib/apparmor/docker-i2pd` | [AppArmor profiles](APPARMOR.md) | `apparmor_parser -Q -T` and smoke checks in `packaging.yml`; `apparmor-validation.sh` anchored/static contracts in `apparmor-reproducibility.yml`; enforcing-kernel test pending |
 | Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | [Arch Linux packages](ARCH.md) | `makepkg`, namcap and clean-chroot/VM tests pending; no AUR or official repo publication |
-| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | [Artix Linux packages](ARTIX.md) | Pending Artix package/init validation; no repository publication |
+| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-git/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | [Artix Linux packages](ARTIX.md) | Pending Artix package/init validation; no repository publication |
 | Pacman packaging contract | PKGBUILD and `.SRCINFO` files under `contrib/arch/` and `contrib/artix/` | [Pacman package contract](PACMAN.md) | `update-packaging-metadata.pl --check` and package checks; no publication |
-| Fedora 44/45/Rawhide | `contrib/rpm/i2pd.spec`, `contrib/rpm/i2pd-git.spec`, `contrib/rpm/source.sha256`, `contrib/ci/fedora-*.sh` | [Fedora RPM packages](FEDORA.md) | `rpm-distribution.yml`: Fedora containers, Mock, SELinux compile, Cloud VM; historical runs failed and await fresh CI |
-| Fedora Atomic and bootc | Same RPM set, `contrib/ci/fedora-atomic-vm-test.sh` | [Fedora Atomic and bootc](FEDORA-ATOMIC.md) | Bootc/rpm-ostree VM validation pending; bootc VM lane requires KVM |
+| Fedora 44/45/Rawhide | `contrib/rpm/i2pd.spec`, `contrib/rpm/i2pd-git.spec`, `contrib/rpm/source.sha256`, `contrib/ci/fedora-*.sh` | [Fedora RPM packages](FEDORA.md) | `rpm-distribution.yml`: Fedora containers, Mock, SELinux compile, Cloud VM; historical runs failed and await fresh CI; stable v4.1.0 archive lacks new SELinux files and fails clearly, while pre-release CI uses a deterministic checkout archive |
+| Fedora Atomic and bootc | Same RPM set, `contrib/ci/fedora-atomic-vm-test.sh` | [Fedora Atomic and bootc](FEDORA-ATOMIC.md) | Bootc/rpm-ostree VM validation pending; bootc lane requires KVM unless the opt-in `atomic_tcg` input is selected, with pinned bootc digests |
 | SELinux policy | `contrib/selinux/openi2pd.te`, `.if`, `.fc`, `README.md` | [SELinux policy](SELINUX.md) | Compile job and static contract; enforcing VM validation pending |
-| Homebrew on Linux | `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`; external tap | [Homebrew on Linux](HOMEBREW.md) | `homebrew-formula.yml`: style, audit, source install, test, linkage; bottle artifacts never published |
+| Homebrew on Linux | `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`; external tap | [Homebrew on Linux](HOMEBREW.md) | `homebrew-formula.yml`: `--tap-formula` metadata check, canonical i2pd paths, style, audit, source install, test, linkage; bottle artifacts never published |
 | Init-system definitions | `contrib/{systemd,openrc,runit,s6,s6-rc,dinit,sysvinit,shepherd,upstart}/`, `contrib/i2pd.service` | [Init systems](INIT-SYSTEMS.md) and [Service management](../service-management.md) | Service contracts, `service-install-matrix` staging; no manager start in that job |
 | Static musl packages and container | `contrib/static/build-musl.sh`, `contrib/static/package.sh`, `contrib/static/debian/`, `contrib/static/i2pd.spec`, `contrib/docker/` | [Reproducibility](REPRODUCIBILITY.md), [Install guide](../user-guide/install.md) | `packaging.yml` static-musl and container jobs; package execution/VM pending |
 | OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | [OpenBSD validation](../security/openbsd-validation.md), [Install guide](../user-guide/install.md) | Port template and service contracts static; `pkg_create`/`pkg_add` pending |
@@ -121,11 +121,19 @@ installing.
 - `contrib/openbsd/` provides the native OpenBSD rc.d/login-class files and
   the external port template under `contrib/openbsd/port/`.
 - `contrib/docker/` contains the multi-stage container image.
-- `contrib/ci/` contains maintenance helpers used by the manual Fedora and
-  Homebrew validation workflows.
+- `contrib/ci/` contains maintenance helpers used by the manual Debian,
+  Arch/Artix, Fedora, Homebrew, AppArmor and reproducibility workflows.
 - `tools/scripts/update-packaging-metadata.pl` synchronizes version, source
-  checksum, RPM, Homebrew, OpenBSD, man-page and `i2pdctl` metadata. It
+  checksum, RPM, Homebrew, OpenBSD, Arch/Artix `PKGBUILD` including versioned
+  `.SRCINFO` `depends`/`provides`, man-page and `i2pdctl` metadata. It
   validates before atomic writes and never commits, tags or publishes.
+- `scripts/packaging/check-packaging-inventory.pl` performs read-only
+  structural checks of Debian, RPM, Homebrew, OpenBSD, Arch/Artix, AppArmor
+  and documentation metadata; `packaging.yml` runs it against the real tree
+  and `validation.yml` runs its `packaging-inventory.t` mutation suite.
+- `contrib/ci/` helpers have executable modes and are invoked through `bash`
+  where required; their evidence directories are chowned to the runner after
+  container execution before finalization.
 
 ## Checkers and validation workflows
 
@@ -134,6 +142,10 @@ Compile-free contracts that must stay synchronized with these files:
 - `tests/check-packaging.cmake` — packaging paths, manifests, maintainer
   script phases, AppArmor rules, OpenBSD PLIST/sample mirrors, RPM/Homebrew
   and static-package contracts.
+- `scripts/packaging/check-packaging-inventory.pl` and
+  `tools/tests/packaging-inventory.t` — structured inventory, RPM/Homebrew/
+  Arch/Artix, AppArmor and documentation-link validation with mutation tests;
+  run in `packaging.yml` and `validation.yml`.
 - `tests/check-services.cmake` — service unit/script semantics, stop budgets,
   account/path conventions, manager matrix and documentation caveats.
 - `tests/check-selinux-policy.cmake` — SELinux domains, roles, labels, ports,
@@ -141,20 +153,27 @@ Compile-free contracts that must stay synchronized with these files:
 - `tests/check-build-system.cmake`, `tests/check-legal-metadata.cmake` —
   CMake install components, service selection, licenses/NOTICE and
   distribution attribution.
-- `tools/scripts/update-packaging-metadata.pl --check` — package metadata
-  consistency.
+- `tools/scripts/update-packaging-metadata.pl --check` and
+  `tools/tests/update-packaging-metadata.t` — package metadata and versioned
+  `.SRCINFO` consistency.
+- `tools/scripts/check-workflows.pl` — manual-only trigger, permission,
+  pinned-action and packaging-workflow contracts.
 - `tools/scripts/check-doc-links.pl` and `tools/scripts/check-doc-nav.pl` —
-  documentation links, anchors and navigation.
+  documentation links, anchors and navigation; both run in `packaging.yml`.
 
 Manual-only GitHub Actions workflows validate what can safely run on hosted
 runners: `packaging.yml` (service contracts, component staging, Debian build
-and lifecycle, static musl, container), `rpm-distribution.yml` (Fedora RPM,
-Mock, SELinux compile and optional VMs), `homebrew-formula.yml` (Linux
-formula style/audit/install/test and optional evidence bottles) and
-`packaging-metadata.yml` (metadata check or workspace patch). They create
-evidence artifacts only and never publish packages, repositories, bottles or
-images. See [CI policy](../ci.md) for the current run inventory and
-historical results.
+and lifecycle, static musl, container), `debian-derivatives.yml`
+(Debian/Devuan/Ubuntu including Ubuntu 26.04, universe/autopkgtest and
+optional upgrade lanes), `rpm-distribution.yml` (Fedora RPM, Mock, SELinux
+compile and optional Cloud/bootc VMs), `arch-artix.yml` (Arch/Artix and git
+recipes with pacman lifecycle checks), `apparmor-reproducibility.yml`
+(memory-only AppArmor parse and two-build Debian comparison),
+`homebrew-formula.yml` (Linux formula style/audit/install/test and optional
+evidence bottles) and `packaging-metadata.yml` (metadata check or workspace
+patch including new files via intent-to-add). They create evidence artifacts
+only and never publish packages, repositories, bottles or images. See
+[CI policy](../ci.md) for the current run inventory and historical results.
 
 ## Related documentation
 

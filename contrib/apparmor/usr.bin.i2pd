@@ -8,8 +8,8 @@
 # while keeping the rest of the filesystem under the distribution
 # profile policy.
 #
-# Debian and Ubuntu install it as /etc/apparmor.d/usr.bin.i2pd and,
-# when dh_apparmor is available, use that helper to create the local
+# Debian, Ubuntu and Devuan install it as /etc/apparmor.d/usr.bin.i2pd
+# and, when dh_apparmor is available, use that helper to create the local
 # include and reload the profile. The profile attaches by executable
 # path, so it confines a router started by systemd, SysVinit, another
 # supervisor or by hand.
@@ -35,7 +35,15 @@
 profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected) {
   #include <abstractions/base>
   #include <abstractions/openssl>
+  #include <abstractions/ssl_certs>
   #include <abstractions/nameservice>
+
+  # Narrow read-only ancestor traversal required for secure file open and
+  # log creation. Do not widen these to recursive or write rules.
+  / r,
+  /var/ r,
+  /var/lib/ r,
+  /var/log/ r,
 
   # Configuration and tunnel definitions are read-only: the router never
   # rewrites its own policy. A custom tunconf or tunnelsdir needs its own
@@ -46,6 +54,7 @@ profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected) {
   # needed for the pidfile and torrent lock files. This is the
   # StateDirectory= the packaged unit declares; a custom datadir or
   # torrentsdir must be added here or in the local include.
+  /var/lib/i2pd/ rwk,
   /var/lib/i2pd/** rwk,
   # The default TUI socket is created in the data directory. Another
   # socket path under /run/i2pd is covered by the *.sock rule below.

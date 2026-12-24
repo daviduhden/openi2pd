@@ -54,42 +54,91 @@ done
 packaged="$project_root/contrib/apparmor/usr.bin.i2pd"
 tui="$project_root/contrib/apparmor/usr.bin.i2pd-tui"
 container="$project_root/contrib/apparmor/docker-i2pd"
+strip_profile_comments() {
+  sed -e 's/#.*$//' "$1"
+}
 for needle in \
   'profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected)' \
-  'mixr' \
+  '/ r,' \
+  '/var/ r,' \
+  '/var/lib/ r,' \
+  '/var/log/ r,' \
   '/etc/i2pd/** r,' \
+  '/var/lib/i2pd/ rwk,' \
   '/var/lib/i2pd/** rwk,' \
   '/var/lib/i2pd/i2pd-tui.sock rwk,' \
   '/var/log/i2pd/** rw,' \
-  '@include if exists <local/usr.bin.i2pd>'; do
+  '#include <abstractions/ssl_certs>' \
+  '#include if exists <local/usr.bin.i2pd>'; do
   grep -Fq -- "$needle" "$packaged" ||
     fail "packaged profile lacks contract: $needle"
 done
+if ! strip_profile_comments "$packaged" | awk '
+  {
+    line = $0
+    sub(/^[[:space:]]+/, "", line)
+    sub(/[[:space:]]+$/, "", line)
+    if (line == "/{usr/,}bin/i2pd mixr,") found = 1
+  }
+  END { exit !found }
+'; then
+  fail "packaged profile lacks anchored /{usr/,}bin/i2pd mixr rule"
+fi
 for needle in \
   'profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected)' \
+  '/etc/i2pd/ r,' \
   '/etc/i2pd/** r,' \
   '/var/lib/i2pd/i2pd-tui.sock rw,' \
+  'owner @{HOME}/.i2pd/i2pd.conf r,' \
+  'owner @{HOME}/.i2pd/i2pd-tui.sock rw,' \
   '/dev/tty rw,' \
-  '@include if exists <local/usr.bin.i2pd-tui>'; do
+  '#include if exists <local/usr.bin.i2pd-tui>'; do
   grep -Fq -- "$needle" "$tui" ||
     fail "TUI profile lacks contract: $needle"
 done
-if grep -v '^[[:space:]]*#' "$tui" |
+if strip_profile_comments "$tui" |
   grep -Eq '(^|[[:space:]])(network|inet6?)([[:space:],]|$)'; then
   fail "TUI profile must not grant network access"
 fi
 for needle in \
   'profile docker-i2pd flags=(attach_disconnected,mediate_deleted)' \
+  '/ r,' \
+  '/home/ r,' \
+  '/home/i2pd/ r,' \
+  '/home/i2pd/data/ rw,' \
+  '#include <abstractions/ssl_certs>' \
   'deny /home/i2pd/data/i2pd.conf w,' \
   '/home/i2pd/data/** rw,'; do
   grep -Fq -- "$needle" "$container" ||
     fail "container profile lacks contract: $needle"
 done
 for profile in "$packaged" "$tui" "$container"; do
-  if grep -Eq '(^|[[:space:]])(permissive|unconfined_domain|dontaudit)([[:space:];{]|$)' \
-    "$profile"; then
-    fail "profile contains a permissive, unconfined or dontaudit rule: $profile"
+  if strip_profile_comments "$profile" |
+    grep -Eq '(^|[[:space:]])(permissive|unconfined_domain|complain|unconfined|dontaudit)([[:space:];{]|$)'; then
+    fail "profile contains a permissive, complain, unconfined or dontaudit rule: $profile"
   fi
+done
+if strip_profile_comments "$tui" |
+  grep -Eq '(^|[[:space:]])(/var/lib/i2pd/\*\*|abstractions/nameservice)'; then
+  fail "TUI profile must not grant router state or nameservice access"
+fi
+if strip_profile_comments "$packaged" | awk '
+  {
+    line = $0
+    sub(/^[[:space:]]+/, "", line)
+    sub(/[[:space:]]+$/, "", line)
+    if (line == "/{usr/,}bin/i2pd mr,") bad = 1
+  }
+  END { exit !bad }
+'; then
+  fail "packaged profile must use mixr, not mr, for the worker re-exec"
+fi
+for profile in "$packaged" "$tui" "$container"; do
+  stripped="$(strip_profile_comments "$profile")"
+  opens=$(printf '%s\n' "$stripped" | tr -cd '{' | wc -c)
+  closes=$(printf '%s\n' "$stripped" | tr -cd '}' | wc -c)
+  [ "$opens" -eq "$closes" ] ||
+    fail "profile has unbalanced braces: $profile"
 done
 
 os_release=unknown

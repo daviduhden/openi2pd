@@ -58,8 +58,15 @@ jobs:
             -v "$PWD:/work" -w /work \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
-            "$UBUNTU_IMAGE" bash contrib/ci/apparmor-validation.sh \
-            apparmor-out 2>&1 | tee evidence/apparmor-validation.log
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            "$UBUNTU_IMAGE" bash -c '
+              status=0
+              bash contrib/ci/apparmor-validation.sh apparmor-out ||
+                status=$?
+              chown -R "$HOST_UID:$HOST_GID" apparmor-out 2>/dev/null ||
+                true
+              exit "$status"
+            ' 2>&1 | tee evidence/apparmor-validation.log
       - name: Finalize AppArmor evidence
         if: always()
         shell: bash
@@ -142,6 +149,7 @@ jobs:
               -e OUTPUT_DIR=out \
               -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
               -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+              -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
               "$DEBIAN_IMAGE" bash /ci/debian-derivative-test.sh \
               2>&1 | tee "evidence/repro-$copy.log"
           done

@@ -26,7 +26,7 @@ makedepends=(
   'ncurses'
   'ninja'
   'openssl'
-  'perl'
+  'perl>=5.16'
   'zlib'
 )
 source=(
@@ -181,7 +181,7 @@ package_openi2pd-git-tools() {
     'libgcc'
     'libstdc++'
     'openssl'
-    'perl'
+    'perl>=5.16'
     'zlib'
   )
   optdepends=('perl-io-socket-ssl: native TLS in i2pdctl (openssl s_client is used otherwise)')
@@ -202,9 +202,8 @@ package_openi2pd-git-doc() {
   conflicts=('openi2pd-doc')
 
   DESTDIR="${pkgdir}" cmake --install "${srcdir}/cmake-build" --component Documentation
-  local docdir="${pkgdir}/usr/share/doc/i2pd"
-  rm -f "${docdir}/LICENSE" "${docdir}/NOTICE" \
-    "${docdir}/LICENSE.i2pd-tools"
   install -Dm644 "${srcdir}/${_source_dir}/docs/LICENSE" \
     "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+  install -Dm644 "${srcdir}/${_source_dir}/NOTICE" \
+    "${pkgdir}/usr/share/licenses/${pkgname}/NOTICE"
 }

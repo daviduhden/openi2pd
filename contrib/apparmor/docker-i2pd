@@ -41,7 +41,18 @@
 profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
   #include <abstractions/base>
   #include <abstractions/openssl>
+  #include <abstractions/ssl_certs>
   #include <abstractions/nameservice>
+
+  # Narrow read-only ancestor traversal for the container paths. Keep
+  # these explicit and non-recursive.
+  / r,
+  /home/ r,
+  /home/i2pd/ r,
+  /usr/ r,
+  /usr/local/ r,
+  /usr/local/bin/ r,
+  /i2pd_certificates/ r,
 
   # The entrypoint runs under the image's shell and then execs the router, so
   # all three executables need an exec rule.
@@ -54,6 +65,7 @@ profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
   /i2pd_certificates/** r,
 
   # Keys, netDb, torrent state and the file written by `log = file`.
+  /home/i2pd/data/ rw,
   /home/i2pd/data/** rw,
 
   # The data lock precedes key loading and survives daemonization.

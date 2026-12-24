@@ -286,7 +286,8 @@ sub shell_policy_fixtures {
         "pkgname=openi2pd\nbuild() {\n  python3 -c 'print(1)'\n}\n" );
     ( $code, $out ) = run_checker( $shell_checker, '--root', $tmp );
     is( $code, 1, 'PKGBUILD is discovered and checked as a shell source' );
-    like( $out, qr/contrib[\\/]arch[\\/]openi2pd[\\/]PKGBUILD:3:/x,
+    like( $out,
+        qr{contrib(?:/|\\)arch(?:/|\\)openi2pd(?:/|\\)PKGBUILD:3:}x,
         'PKGBUILD diagnostic preserves relative path and line number' );
     write_file( $pkgbuild,
         "pkgname=openi2pd\nbuild() {\n  perl -e 'secret-pkgbuild-marker'\n}\n" );
@@ -1612,11 +1613,17 @@ sub packaging_workflow_fixtures {
     my $arch = File::Spec->catfile( $workflows, 'arch-artix.yml' );
     my $repro =
       File::Spec->catfile( $workflows, 'apparmor-reproducibility.yml' );
+    my $homebrew =
+      File::Spec->catfile( $workflows, 'homebrew-formula.yml' );
+    my $metadata =
+      File::Spec->catfile( $workflows, 'packaging-metadata.yml' );
     my $packaging_source = read_fixture_file($packaging);
     my $rpm_source       = read_fixture_file($rpm);
     my $debian_source    = read_fixture_file($debian);
     my $arch_source      = read_fixture_file($arch);
     my $repro_source     = read_fixture_file($repro);
+    my $homebrew_source  = read_fixture_file($homebrew);
+    my $metadata_source  = read_fixture_file($metadata);
 
     for my $mutation (
         [
@@ -1672,6 +1679,10 @@ sub packaging_workflow_fixtures {
         [
             'run_atomic_vm',
             "input 'run_atomic_vm' must be boolean with default false"
+        ],
+        [
+            'atomic_tcg',
+            "input 'atomic_tcg' must be boolean with default false"
         ]
       )
     {
@@ -1700,8 +1711,8 @@ sub packaging_workflow_fixtures {
             'vm-capability missing runner capability evidence'
         ],
         [
-            'gzip -n',
-            'gzip',
+            'bash contrib/ci/prepare-source-archive.sh dist',
+            'bash contrib/ci/other-archive.sh dist',
             'rpm-build missing source/date propagation'
         ]
       )
@@ -1808,6 +1819,39 @@ sub packaging_workflow_fixtures {
     like( $out, qr/continue-on-error is forbidden/x,
         'continue-on-error diagnostic is explicit' );
     write_file( $arch, $arch_source );
+
+    for my $mutation (
+        [
+            $homebrew, $homebrew_source,
+            '--tap-formula "$HOMEBREW_TAP_DIR/Formula/openi2pd.rb"',
+            '--tap-formula ""',
+            'homebrew-formula.yml: formula maintenance contract missing'
+        ],
+        [
+            $homebrew, $homebrew_source,
+            'config_dir="$prefix/etc/i2pd"',
+            'config_dir="$prefix/etc/openi2pd"',
+            'homebrew-formula.yml: formula must not accept noncanonical path'
+        ],
+        [
+            $metadata, $metadata_source,
+            'git add -N -- "${untracked[@]}"',
+            'true',
+            'packaging-metadata.yml: metadata maintenance contract missing'
+        ],
+      )
+    {
+        my ( $path, $source, $before, $after, $diagnostic ) = @{$mutation};
+        my $candidate = $source;
+        ok( $candidate =~ s/\Q$before\E/$after/gx,
+            'maintenance fixture changes a real Homebrew/metadata contract' );
+        write_file( $path, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker rejects Homebrew/metadata drift' );
+        like( $out, qr/\Q$diagnostic\E/x,
+            'Homebrew/metadata diagnostic identifies the changed contract' );
+        write_file( $path, $source );
+    }
 
     trigger_fixtures( $checker, $debian, $debian_source );
     return;

@@ -228,24 +228,28 @@ the component-install lane checks every tool binary, `i2pdctl` and
   in `skills-static` and as a CTest target.
 - The manual `Packaging and service validation` workflow runs the service and
   packaging static contracts (`check-services.cmake`,
-  `check-build-system.cmake`, `check-selinux-policy.cmake` and
-  `check-packaging.cmake`), OpenRC/runit shell checks, `ksh -n` for the
-  OpenBSD rc.d template and `shellcheck` (no service manager is installed or
-  started). A separate `service-install-matrix` job configures each selectable
-  manager, installs only the `Service` component into a staging prefix, checks
-  the documented files (including `finish`, `log/config`, `timeout-finish` and
-  `dependencies.d/base`), asserts no `notification-fd`, and rejects the
-  dinit/Upstart samples. It never starts the router or the manager. The
-  Debian lane installs `apparmor`, `apparmor-utils` and `desktop-file-utils`,
-  validates the router profile with `apparmor_parser -Q`, checks the desktop
-  entry, the docs/branding/man-page payload, the sysusers/tmpfiles modes and
-  the `Breaks`/`Replaces` split, then builds both Debian binary packages, runs
+  `check-build-system.cmake`, `check-selinux-policy.cmake`,
+  `check-packaging.cmake`, `check-workflows.pl`, `check-shell-policy.pl`,
+  `check-packaging-inventory.pl`, `update-packaging-metadata.pl --check`,
+  `check-doc-links.pl` and `check-doc-nav.pl`), OpenRC/runit shell checks,
+  `ksh -n` for the OpenBSD rc.d template and `shellcheck` (no service manager
+  is installed or started). A separate `service-install-matrix` job configures
+  each selectable manager, installs only the `Service` component into a
+  staging prefix, checks the documented files (including `finish`,
+  `log/config`, `timeout-finish` and `dependencies.d/base`), asserts no
+  `notification-fd`, and rejects the dinit/Upstart samples. It never starts
+  the router or the manager. The Debian lane installs `apparmor`,
+  `apparmor-utils` and `desktop-file-utils`, validates both the router and
+  TUI profiles with `apparmor_parser -Q -T`, checks the desktop entry, the
+  docs/branding/man-page payload, the sysusers/tmpfiles modes, the exact
+  `/etc/apparmor.d/usr.bin.i2pd-tui` TUI ownership and the
+  `Breaks`/`Replaces` split, then builds both Debian binary packages, runs
   lintian, verifies the installed unit and manifests, preserves a conffile
   across reinstall, runs `autopkgtest`, and checks remove/purge data
   preservation. The same workflow builds a fully static musl router, packages
   it as a Debian artifact and builds the multi-stage container image. The
   service-contracts job also runs the compile-free SELinux policy contract and
-  maintenance shell checks. The OpenBSD port, Devuan/Ubuntu-specific VM runs,
+  maintenance shell checks. The OpenBSD port, live Devuan/Ubuntu service runs,
   Arch/Artix clean-chroot/pacman validation and enforcing AppArmor/SELinux
   service runs remain separate pending targets; a source-only service contract
   never claims package validation.
@@ -255,34 +259,56 @@ the component-install lane checks every tool binary, `i2pdctl` and
   compatibility and init-system index) plus compile-free
   `check-doc-links.pl`/`check-doc-nav.pl` metadata checks. No new package
   repository, PPA, AUR entry, RPM/DEB/Pacman artifact or Homebrew bottle is
-  published by any workflow. Arch/Artix recipes are validated only through
-  prepared static/metadata contracts until a disposable `makepkg`/clean-chroot
-  lane exists; no such dynamic validation passed for this revision.
+  published by any workflow. Arch/Artix recipes have a prepared manual
+  `makepkg`/pacman workflow and static metadata contracts, but no dynamic
+  validation passed for this revision.
+- `Debian derivatives packaging validation` is a manual workflow covering
+  Debian stable/testing/unstable, Devuan stable/testing/unstable (now with
+  autopkgtest requested) and Ubuntu 24.04/26.04/26.10 containers, with
+  `actions: read` for the piuparts artifact download. It asserts the Ubuntu
+  `universe` component, installs `systemd` where available without starting
+  services, runs the smoke test after reinstall/upgrade, supports optional
+  Debian and Ubuntu upgrade lifecycle jobs plus host piuparts, and chowns
+  container outputs to the runner before finalization.
+- `Arch and Artix packaging validation` is a manual workflow covering Arch
+  and Artix OpenRC/runit/s6/dinit containers and the Arch/Artix
+  `openi2pd-git` recipes. The helper compares rendered PKGBUILD/
+  `makepkg --printsrcinfo` metadata with the checked-in `.SRCINFO`, validates
+  package payloads, dotted `pkgrel` upgrades, non-systemd Artix package
+  purity, init files and runner-owned output finalization.
 - `Fedora RPM and Atomic validation` is a manual-only workflow with
   `rpm-build` (Fedora 44, 45 and Rawhide), `selinux-policy` (policy compile
   with `selinux-policy-devel` and static contract), `mock-build`,
   `fedora-vm-validation` (Fedora Cloud VM: install, SELinux enforcing,
   service start/stop, sysusers/tmpfiles, AVC audit and upgrade/remove
   preservation) and `fedora-atomic-vm` (bootc/rpm-ostree immutable VM).
+  `pinned_images` selects verified Fedora and bootc image digests, the
+  Atomic lane has an explicit opt-in `atomic_tcg` fallback for runners
+  without KVM, and the Mock lane has a larger timeout with container log
+  capture and an explicit no-RPMs diagnostic. The pre-release jobs reuse
+  `prepare-source-archive.sh` and build a deterministic archive from the
+  checked-out commit without changing the tracked release source checksum;
+  the stable v4.1.0 archive lacks the SELinux packaging files and the spec
+  `%prep` fails clearly instead of silently dropping the SELinux subpackage.
   Container jobs validate build metadata and payload; SELinux enforcing,
   systemd service behavior and immutable-host semantics require the real
-  VMs and remain pending until dispatched. The pre-release jobs build a
-  deterministic archive from the checked-out commit without changing the
-  tracked release source checksum.
+  VMs and remain pending until dispatched.
 - `Homebrew formula validation` is a manual Linux x86_64/arm64 workflow
-  checking formula style, strict online audit, source install, test,
-  linkage, service metadata, installed layout, metadata parity and optional
-  source bottle artifacts (never published). The canonical formula is
-  `contrib/homebrew/Formula/openi2pd.rb`; the public tap is
+  checking the tap formula with `--tap-formula`, canonical `i2pd` paths
+  (rejecting noncanonical `openi2pd` paths), formula style, strict online
+  audit, source install, test, linkage, service metadata, installed layout
+  and optional source bottle artifacts (never published). The canonical
+  formula is `contrib/homebrew/Formula/openi2pd.rb`; the public tap is
   `daviduhden/homebrew-openi2pd`.
 - `Packaging metadata validation and update` is a manual workspace-only
   workflow for `tools/scripts/update-packaging-metadata.pl`; it validates
-  current metadata (including the Arch/Artix `PKGBUILD`/`.SRCINFO` contract
-  added by the multi-distribution continuation) and, with explicit inputs,
-  can atomically update the workspace and upload a patch without committing
-  or pushing. Historical run `51415543404` succeeded for the metadata check;
-  that result applies only to the revision it ran and does not validate the
-  local packaging changes.
+  current metadata including versioned `.SRCINFO` `depends`/`provides`, and
+  with explicit inputs updates owned surfaces atomically, validates
+  `--changelog-date` round-trip, requires Debian/Android version
+  preconditions, and uploads a patch including newly created files via
+  intent-to-add without committing or pushing. Historical run `51415543404`
+  succeeded for the metadata check; that result applies only to the revision
+  it ran and does not validate the local packaging changes.
 - The Windows workflow has three manual jobs: `windows-manual` builds the
   compiled offline CHM, MSYS2/Clang64 builds the complete target graph and
   runs all registered Windows tests, and the native MSVC job remains
@@ -388,8 +414,9 @@ current tree:
 |---|---|---|
 | `51415543404` | Packaging metadata validation and update | Success for the metadata check; evidence is limited to that run's revision and does not establish package builds or the new Arch/Artix recipes. |
 | `51415543679` | Homebrew formula validation | Failed style checks with seven formula offenses; the formula was corrected statically and awaits a fresh manual Linux x86_64/arm64 run. |
-| `51415543068` | Fedora RPM and Atomic validation | Failed builds/lanes: missing RPM `pkgconfig(systemd)` build dependency, SELinux policy `portcon` module compile error, and Fedora VM/bootc validation requiring `/dev/kvm` that the hosted runner did not provide. Static corrections are pending fresh CI. |
-| `51415564251` | Packaging/service static lane and Agent Skills inventory | Service-contracts SELinux checker hit a CMake regex error and the Agent Skills Perl::Critic inventory failed; checker/inventory corrections were prepared statically and await fresh manual runs. |
+| `51415543068` | Fedora RPM and Atomic validation | Failed builds/lanes: missing RPM `pkgconfig(systemd)` build dependency, SELinux policy `portcon` module compile error, Mock rebuild timeout/exit 137, and the Fedora Atomic VM lane requiring `/dev/kvm` unavailable on the hosted runner; the Cloud VM was not independently validated after the earlier build failures. Static corrections are pending fresh CI. |
+| `51415564251` | Packaging/service static lane | Service-contracts SELinux checker hit a CMake regex error; checker corrections were prepared statically and await fresh manual runs. |
+| `51415562961` | Agent Skills Perl inventory | Agent Skills Perl::Critic inventory failed; inventory corrections were prepared statically and await fresh manual runs. |
 
 Other dispatched runs that were still in progress, cancelled or unavailable at
 the time of this note have no inferred outcome; do not treat missing results

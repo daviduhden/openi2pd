@@ -26,7 +26,11 @@ on:
         type: boolean
         default: false
       run_atomic_vm:
-        description: Opt in to Fedora bootc Atomic VM validation (requires readable/writable /dev/kvm)
+        description: Opt in to Fedora bootc Atomic VM validation (requires readable/writable /dev/kvm unless atomic_tcg is enabled)
+        type: boolean
+        default: false
+      atomic_tcg:
+        description: Opt in to slow TCG for the Fedora bootc Atomic VM when /dev/kvm is unavailable
         type: boolean
         default: false
 
@@ -45,6 +49,7 @@ jobs:
     env:
       RUN_CLOUD_VM: ${{ inputs.run_vm }}
       RUN_ATOMIC_VM: ${{ inputs.run_atomic_vm }}
+      RUN_ATOMIC_TCG: ${{ inputs.atomic_tcg }}
     steps:
       - name: Report runner virtualization capability
         shell: bash
@@ -73,6 +78,7 @@ jobs:
             printf 'kvm_writable=%s\n' "$kvm_writable"
             printf 'run_cloud_vm=%s\n' "$RUN_CLOUD_VM"
             printf 'run_atomic_vm=%s\n' "$RUN_ATOMIC_VM"
+            printf 'run_atomic_tcg=%s\n' "$RUN_ATOMIC_TCG"
             printf 'cloud_vm_mode=%s\n' "$cloud_mode"
             printf 'atomic_vm_ready=%s\n' "$atomic_ready"
             printf 'validation=capability-report-only\n'
@@ -124,46 +130,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          version=$(awk '
-            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
-            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
-            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
-            END {
-              if (major=="" || minor=="" || micro=="") exit 1
-              print major "." minor "." micro
-            }
-          ' libi2pd/version.h)
-          prefix="openi2pd-$version"
-          mkdir -p dist
-          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
-          trap 'rm -rf "$tmp"' EXIT
-          for copy in 1 2; do
-            git archive --format=tar --prefix="$prefix/" HEAD \
-              | gzip -n > "$tmp/$copy.tar.gz"
-          done
-          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
-          archive="dist/$prefix-source.tar.gz"
-          mv "$tmp/1.tar.gz" "$archive"
-          gzip -t "$archive"
-          sha=$(sha256sum "$archive" | awk '{print $1}')
-          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
-          revision=$(git rev-parse HEAD)
-          epoch=$(git show -s --format=%ct HEAD)
-          {
-            printf 'I2PD_VERSION=%s\n' "$version"
-            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
-            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
-            printf 'SOURCE_REVISION=%s\n' "$revision"
-            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
-          } >> "$GITHUB_ENV"
+          bash contrib/ci/prepare-source-archive.sh dist
+          source_revision=$(
+            awk -F= '$1 == "source_revision" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_archive=$(
+            awk -F= '$1 == "source_archive" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_sha=$(
+            awk -F= '$1 == "source_archive_sha256" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          test -n "$source_revision"
+          test -n "$source_archive"
+          test -n "$source_sha"
           {
             printf 'source_origin=checked-out-commit-archive\n'
-            printf 'source_revision=%s\n' "$revision"
-            printf 'source_archive=%s\n' "$(basename "$archive")"
-            printf 'source_archive_sha256=%s\n' "$sha"
+            printf 'source_revision=%s\n' "$source_revision"
+            printf 'source_archive=%s\n' "$source_archive"
+            printf 'source_archive_sha256=%s\n' "$source_sha"
           } > dist/BUILDINFO
-          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+          printf 'prepared %s sha256=%s commit=%s\n' \
+            "dist/$source_archive" "$source_sha" "$source_revision"
       - name: Build and validate Fedora RPMs
         shell: bash
         run: |
@@ -179,6 +169,7 @@ jobs:
             -e SOURCE_ORIGIN=checked-out-commit-archive \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -e OUTPUT_DIR="rpm-out/fedora-${FEDORA_RELEASE}" \
             "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
             2>&1 | tee "evidence/fedora-rpm-build-${FEDORA_RELEASE}.log"
@@ -241,7 +232,9 @@ jobs:
           set -euo pipefail
           mkdir -p selinux-out
           timeout --kill-after=30s 1200s docker run --rm \
-            -v "$PWD:/work" -w /work "$SELINUX_IMAGE" \
+            -v "$PWD:/work" -w /work \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            "$SELINUX_IMAGE" \
             bash -euxo pipefail -c '
               dnf -y --setopt=install_weak_deps=False install \
                 selinux-policy-devel checkpolicy make m4 gawk bzip2
@@ -251,6 +244,8 @@ jobs:
               test -s contrib/selinux/openi2pd.pp
               bzip2 -9 -c contrib/selinux/openi2pd.pp \
                 > selinux-out/openi2pd.pp.bz2
+              chown -R "$HOST_UID:$HOST_GID" \
+                selinux-out contrib/selinux/openi2pd.pp
             ' 2>&1 | tee selinux-out/build.log
       - name: Verify SELinux policy and static contract
         shell: bash
@@ -285,7 +280,7 @@ jobs:
   mock-build:
     name: Fedora mock rebuild
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 180
     env:
       FEDORA_RELEASE: "45"
       FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
@@ -307,40 +302,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          version=$(awk '
-            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
-            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
-            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
-            END {
-              if (major=="" || minor=="" || micro=="") exit 1
-              print major "." minor "." micro
-            }
-          ' libi2pd/version.h)
-          prefix="openi2pd-$version"
-          mkdir -p dist
-          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
-          trap 'rm -rf "$tmp"' EXIT
-          for copy in 1 2; do
-            git archive --format=tar --prefix="$prefix/" HEAD \
-              | gzip -n > "$tmp/$copy.tar.gz"
-          done
-          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
-          archive="dist/$prefix-source.tar.gz"
-          mv "$tmp/1.tar.gz" "$archive"
-          gzip -t "$archive"
-          sha=$(sha256sum "$archive" | awk '{print $1}')
-          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
-          revision=$(git rev-parse HEAD)
-          epoch=$(git show -s --format=%ct HEAD)
+          bash contrib/ci/prepare-source-archive.sh dist
+          source_revision=$(
+            awk -F= '$1 == "source_revision" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_archive=$(
+            awk -F= '$1 == "source_archive" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_sha=$(
+            awk -F= '$1 == "source_archive_sha256" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          test -n "$source_revision"
+          test -n "$source_archive"
+          test -n "$source_sha"
           {
-            printf 'I2PD_VERSION=%s\n' "$version"
-            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
-            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
-            printf 'SOURCE_REVISION=%s\n' "$revision"
-            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
-          } >> "$GITHUB_ENV"
-          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+            printf 'source_origin=checked-out-commit-archive\n'
+            printf 'source_revision=%s\n' "$source_revision"
+            printf 'source_archive=%s\n' "$source_archive"
+            printf 'source_archive_sha256=%s\n' "$source_sha"
+          } > dist/BUILDINFO
+          printf 'prepared %s sha256=%s commit=%s\n' \
+            "dist/$source_archive" "$source_sha" "$source_revision"
       - name: Build source RPM for mock
         shell: bash
         run: |
@@ -357,6 +342,7 @@ jobs:
             -e SOURCE_ORIGIN=checked-out-commit-archive \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -e OUTPUT_DIR=rpm-out/mock-srpm \
             "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
             2>&1 | tee evidence/mock-srpm.log
@@ -364,18 +350,49 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          timeout --kill-after=30s 3600s docker run --rm \
+          container=openi2pd-mock-ci
+          cleanup_mock() {
+            local rc=$?
+            trap - EXIT
+            if docker inspect "$container" >/dev/null 2>&1; then
+              docker logs "$container" > evidence/mock-container.log 2>&1 ||
+                true
+              docker rm -f "$container" >/dev/null 2>&1 || true
+            fi
+            if [ -d mock-out ]; then
+              docker run --rm -v "$PWD/mock-out:/out" "$FEDORA_IMAGE" \
+                chown -R "$(id -u):$(id -g)" /out >/dev/null 2>&1 || true
+            fi
+            exit "$rc"
+          }
+          trap cleanup_mock EXIT
+          set +e
+          timeout --kill-after=30s 6000s docker run --name "$container" --rm \
             --privileged --cap-add SYS_ADMIN \
-            -v "$PWD:/work" -w /work "$FEDORA_IMAGE" \
+            -v "$PWD:/work" -w /work \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            "$FEDORA_IMAGE" \
             bash -euxo pipefail -c '
               dnf -y --setopt=install_weak_deps=False install \
                 mock mock-core-configs rpm-build
               srpm=$(find /work/rpm-out/mock-srpm/SRPMS \
                 -type f -name "*.src.rpm" -print -quit)
               test -n "$srpm"
-              mock --root fedora-45-x86_64 \
+              mock --verbose --root fedora-45-x86_64 \
                 --resultdir /work/mock-out --rebuild "$srpm"
+              chown -R "$HOST_UID:$HOST_GID" /work/mock-out 2>/dev/null ||
+                true
             ' 2>&1 | tee evidence/mock-build.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+              echo "mock rebuild timed out after 6000s (status $rc); see evidence/mock-build.log and mock-out/build.log/root.log" >&2
+            else
+              echo "mock rebuild failed with status $rc; see evidence/mock-build.log and mock-out/build.log/root.log" >&2
+            fi
+            exit "$rc"
+          fi
       - name: Stage mock evidence
         if: always()
         shell: bash
@@ -383,29 +400,32 @@ jobs:
           set -euo pipefail
           mkdir -p mock-out
           mock_rpm_found="$(find mock-out -type f -name '*.rpm' -print -quit)"
-          if [ -n "$mock_rpm_found" ]; then
-            (
-              cd mock-out
-              mapfile -d '' -t rpms < <(
-                find . -type f -name '*.rpm' -printf '%P\0' | sort -z
-              )
-              {
-                printf 'revision=%s\n' "$GITHUB_SHA"
-                printf 'repository=%s\n' "$GITHUB_REPOSITORY"
-                printf 'run_id=%s\n' "$GITHUB_RUN_ID"
-                printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
-                printf 'fedora_image=%s\n' "${FEDORA_IMAGE:-unavailable}"
-                if [ -n "${SOURCE_ARCHIVE:-}" ] && [ -f "../$SOURCE_ARCHIVE" ]; then
-                  printf 'source_archive_sha256=%s\n' \
-                    "$(sha256sum "../$SOURCE_ARCHIVE" | awk '{print $1}')"
-                else
-                  printf 'source_archive_sha256=unavailable\n'
-                fi
-              } > BUILDINFO
-              sha256sum "${rpms[@]}" BUILDINFO > SHA256SUMS
-              sha256sum -c SHA256SUMS
-            )
+          if [ -z "$mock_rpm_found" ]; then
+            echo "mock rebuild produced no RPMs; see mock-out/build.log and mock-out/root.log" >&2
+            printf 'mock_result=no-rpms-produced\n' > mock-out/no-rpms-produced.txt
+            exit 1
           fi
+          (
+            cd mock-out
+            mapfile -d '' -t rpms < <(
+              find . -type f -name '*.rpm' -printf '%P\0' | sort -z
+            )
+            {
+              printf 'revision=%s\n' "$GITHUB_SHA"
+              printf 'repository=%s\n' "$GITHUB_REPOSITORY"
+              printf 'run_id=%s\n' "$GITHUB_RUN_ID"
+              printf 'run_attempt=%s\n' "$GITHUB_RUN_ATTEMPT"
+              printf 'fedora_image=%s\n' "${FEDORA_IMAGE:-unavailable}"
+              if [ -n "${SOURCE_ARCHIVE:-}" ] && [ -f "../$SOURCE_ARCHIVE" ]; then
+                printf 'source_archive_sha256=%s\n' \
+                  "$(sha256sum "../$SOURCE_ARCHIVE" | awk '{print $1}')"
+              else
+                printf 'source_archive_sha256=unavailable\n'
+              fi
+            } > BUILDINFO
+            sha256sum "${rpms[@]}" BUILDINFO > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
           printf 'revision=%s\n' "$GITHUB_SHA" > evidence/provenance.txt
       - name: Upload Fedora mock evidence
         if: always()
@@ -471,40 +491,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          version=$(awk '
-            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
-            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
-            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
-            END {
-              if (major=="" || minor=="" || micro=="") exit 1
-              print major "." minor "." micro
-            }
-          ' libi2pd/version.h)
-          prefix="openi2pd-$version"
-          mkdir -p dist
-          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
-          trap 'rm -rf "$tmp"' EXIT
-          for copy in 1 2; do
-            git archive --format=tar --prefix="$prefix/" HEAD \
-              | gzip -n > "$tmp/$copy.tar.gz"
-          done
-          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
-          archive="dist/$prefix-source.tar.gz"
-          mv "$tmp/1.tar.gz" "$archive"
-          gzip -t "$archive"
-          sha=$(sha256sum "$archive" | awk '{print $1}')
-          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
-          revision=$(git rev-parse HEAD)
-          epoch=$(git show -s --format=%ct HEAD)
+          bash contrib/ci/prepare-source-archive.sh dist
+          source_revision=$(
+            awk -F= '$1 == "source_revision" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_archive=$(
+            awk -F= '$1 == "source_archive" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_sha=$(
+            awk -F= '$1 == "source_archive_sha256" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          test -n "$source_revision"
+          test -n "$source_archive"
+          test -n "$source_sha"
           {
-            printf 'I2PD_VERSION=%s\n' "$version"
-            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
-            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
-            printf 'SOURCE_REVISION=%s\n' "$revision"
-            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
-          } >> "$GITHUB_ENV"
-          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+            printf 'source_origin=checked-out-commit-archive\n'
+            printf 'source_revision=%s\n' "$source_revision"
+            printf 'source_archive=%s\n' "$source_archive"
+            printf 'source_archive_sha256=%s\n' "$source_sha"
+          } > dist/BUILDINFO
+          printf 'prepared %s sha256=%s commit=%s\n' \
+            "dist/$source_archive" "$source_sha" "$source_revision"
       - name: Build base and upgrade RPMs in Fedora
         shell: bash
         run: |
@@ -521,6 +531,7 @@ jobs:
             -e SOURCE_ORIGIN=checked-out-commit-archive \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -e OUTPUT_DIR="rpm-out/fedora-${FEDORA_RELEASE}" \
             "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
             2>&1 | tee evidence/fedora-vm-rpm-build.log
@@ -529,7 +540,6 @@ jobs:
         env:
           RPM_DIR: ${{ github.workspace }}/rpm-out/fedora-45
           EVIDENCE_DIR: ${{ github.workspace }}/vm-evidence/fedora-45
-          VM_BOOT_TIMEOUT_SECONDS: "1200"
         run: |
           set -euo pipefail
           timeout --kill-after=30s 6600s bash contrib/ci/fedora-vm-test.sh \
@@ -568,12 +578,13 @@ jobs:
     name: Fedora bootc Atomic VM validation
     if: ${{ inputs.run_atomic_vm }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       FEDORA_RELEASE: "45"
       FEDORA_45_IMAGE: ${{ inputs.pinned_images && 'fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c' || 'fedora:45' }}
-      BOOTC_BASE_IMAGE: quay.io/fedora/fedora-bootc:45
-      BOOTC_BUILDER_IMAGE: quay.io/centos-bootc/bootc-image-builder:latest
+      BOOTC_BASE_IMAGE: ${{ inputs.pinned_images && 'quay.io/fedora/fedora-bootc:45@sha256:2f7f370afc8062516078752ca0892ce07ae38c9b356705d57a56f63d76dff8f9' || 'quay.io/fedora/fedora-bootc:45' }}
+      BOOTC_BUILDER_IMAGE: ${{ inputs.pinned_images && 'quay.io/centos-bootc/bootc-image-builder:latest@sha256:705513cdf429c3c02828b213a40ae37990499dcd95870ba70a64c505b2a43e5d' || 'quay.io/centos-bootc/bootc-image-builder:latest' }}
+      ATOMIC_VM_ALLOW_TCG: ${{ inputs.atomic_tcg && '1' || '0' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -596,15 +607,16 @@ jobs:
           } > atomic-vm-evidence/fedora-45/vm-capability.txt
           cat atomic-vm-evidence/fedora-45/vm-capability.txt
       - name: Require KVM access
+        if: ${{ !inputs.atomic_tcg }}
         shell: bash
         run: |
           set -euo pipefail
           if [ ! -e /dev/kvm ]; then
-            echo "fedora-atomic-vm requires /dev/kvm; runner has no KVM device" >&2
+            echo "fedora-atomic-vm requires /dev/kvm (or set atomic_tcg=true for slow TCG); runner has no KVM device" >&2
             exit 1
           fi
           if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
-            echo "fedora-atomic-vm requires readable and writable /dev/kvm" >&2
+            echo "fedora-atomic-vm requires readable and writable /dev/kvm (or set atomic_tcg=true for slow TCG)" >&2
             exit 1
           fi
       - name: Install bootc VM validation tools
@@ -630,40 +642,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          version=$(awk '
-            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
-            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
-            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
-            END {
-              if (major=="" || minor=="" || micro=="") exit 1
-              print major "." minor "." micro
-            }
-          ' libi2pd/version.h)
-          prefix="openi2pd-$version"
-          mkdir -p dist
-          tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/openi2pd-source.XXXXXX")
-          trap 'rm -rf "$tmp"' EXIT
-          for copy in 1 2; do
-            git archive --format=tar --prefix="$prefix/" HEAD \
-              | gzip -n > "$tmp/$copy.tar.gz"
-          done
-          cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"
-          archive="dist/$prefix-source.tar.gz"
-          mv "$tmp/1.tar.gz" "$archive"
-          gzip -t "$archive"
-          sha=$(sha256sum "$archive" | awk '{print $1}')
-          printf '%s  %s\n' "$sha" "$(basename "$archive")" > dist/source.sha256
-          revision=$(git rev-parse HEAD)
-          epoch=$(git show -s --format=%ct HEAD)
+          bash contrib/ci/prepare-source-archive.sh dist
+          source_revision=$(
+            awk -F= '$1 == "source_revision" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_archive=$(
+            awk -F= '$1 == "source_archive" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          source_sha=$(
+            awk -F= '$1 == "source_archive_sha256" { print $2; exit }' \
+              dist/source-reproducibility.txt
+          )
+          test -n "$source_revision"
+          test -n "$source_archive"
+          test -n "$source_sha"
           {
-            printf 'I2PD_VERSION=%s\n' "$version"
-            printf 'SOURCE_ARCHIVE=%s\n' "$archive"
-            printf 'SOURCE_SHA256_FILE=dist/source.sha256\n'
-            printf 'SOURCE_REVISION=%s\n' "$revision"
-            printf 'SOURCE_DATE_EPOCH=%s\n' "$epoch"
-          } >> "$GITHUB_ENV"
-          printf 'prepared %s sha256=%s commit=%s\n' "$archive" "$sha" "$revision"
+            printf 'source_origin=checked-out-commit-archive\n'
+            printf 'source_revision=%s\n' "$source_revision"
+            printf 'source_archive=%s\n' "$source_archive"
+            printf 'source_archive_sha256=%s\n' "$source_sha"
+          } > dist/BUILDINFO
+          printf 'prepared %s sha256=%s commit=%s\n' \
+            "dist/$source_archive" "$source_sha" "$source_revision"
       - name: Build RPMs for bootc image in Fedora
         shell: bash
         run: |
@@ -679,6 +681,7 @@ jobs:
             -e SOURCE_ORIGIN=checked-out-commit-archive \
             -e GITHUB_SHA -e GITHUB_REPOSITORY -e GITHUB_RUN_ID \
             -e GITHUB_RUN_ATTEMPT -e GITHUB_WORKFLOW \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
             -e OUTPUT_DIR="rpm-out/fedora-${FEDORA_RELEASE}" \
             "$FEDORA_IMAGE" bash contrib/ci/fedora-rpm-build.sh \
             2>&1 | tee evidence/fedora-atomic-rpm-build.log
@@ -687,7 +690,7 @@ jobs:
         env:
           RPM_DIR: ${{ github.workspace }}/rpm-out/fedora-45
           EVIDENCE_DIR: ${{ github.workspace }}/atomic-vm-evidence/fedora-45
-          VM_TIMEOUT_SECONDS: "1200"
+          VM_TIMEOUT_SECONDS: ${{ inputs.atomic_tcg && '3600' || '1200' }}
         run: |
           set -euo pipefail
           timeout --kill-after=30s 10200s bash contrib/ci/fedora-atomic-vm-test.sh \

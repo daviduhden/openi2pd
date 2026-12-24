@@ -172,17 +172,23 @@ conflict.
 ## Validation status and limits
 
 The manual `arch-artix.yml` workflow is prepared with an `arch-artix`
-matrix for official Arch Linux and Artix OpenRC/runit/s6/dinit containers:
-it prepares a deterministic source archive, renders the checked-in
-`PKGBUILD` against that archive for each split package, builds with
-`makepkg`, runs namcap, inspects package metadata, performs pacman
-install/reinstall/upgrade/remove checks and validates init-service files
-statically. An opt-in `arch-clean-chroot` job requires a privileged
-container and Arch `devtools`. The workflow never starts an init system or
-service and never publishes packages; no result exists for this revision.
-The `packaging.yml` service-contract job also shell-checks every
-`PKGBUILD` (`bash -n`) and the `perl-packaging-inventory` test validates
-metadata consistency. No `makepkg`, namcap, clean-chroot, pacman
+matrix for official Arch Linux and Artix OpenRC/runit/s6/dinit containers
+plus `openi2pd-git` stable/git recipe rows: it prepares a deterministic
+source archive, renders the checked-in `PKGBUILD` against that archive for
+each split package, builds with `makepkg` into the explicit PKGDEST, compares
+generated `makepkg --printsrcinfo` with checked-in `.SRCINFO`, runs namcap,
+inspects package metadata, rejects `/var` and `/run/i2pd` payloads, performs
+pacman install/reinstall/dotted-pkgrel-upgrade/remove checks and validates
+init-service files statically. For the `openi2pd-git` recipe the temporary
+render uses the archived product version as `_source_dir` and a static
+`pkgver()` hook, leaving the checked-in VCS source and commit pin intact. An
+opt-in `arch-clean-chroot` job requires a privileged container and Arch
+`devtools`; container outputs are chowned to the runner before finalization.
+The workflow never starts an init system or service and never publishes
+packages; no result exists for this revision.
+The `packaging.yml` service-contract job also shell-checks every `PKGBUILD`
+(`bash -n`) and runs the metadata/inventory checks, while `validation.yml`
+runs `packaging-inventory.t`. No `makepkg`, namcap, clean-chroot, pacman
 install/upgrade/removal, systemd start/stop, sysusers/tmpfiles or `.pacnew`
 merge test has passed for this revision. No AUR or official Arch repository
 submission exists. All build/install/service/update cells remain **Pending

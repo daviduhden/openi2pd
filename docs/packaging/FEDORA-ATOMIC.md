@@ -18,13 +18,16 @@ or `bootc` image builds.
 
 This is **Implemented / static**, **Pending CI compilation** and **Pending
 CI tests** packaging that awaits manual CI and real VM validation. Historical
-manual run `51415543068` failed in the Fedora build/SELinux paths and the VM
-lanes lacked `/dev/kvm` on the hosted runner; static corrections await a
-fresh manual run. No Fedora Atomic or bootc image has been booted and
-verified for these changes, and the current single-boot bootc helper does
-not validate rpm-ostree layering/override/rollback or bootc upgrade/
-rollback. The commands below are operating guidance, not a validation
-claim. See the [packaging overview](README.md),
+manual run `51415543068` failed in the Fedora build/SELinux paths, the Mock
+rebuild timed out, and the Atomic VM lane lacked `/dev/kvm` on the hosted
+runner; the Cloud VM was not reached after the earlier build failures.
+Static corrections await a fresh manual run. No Fedora Atomic or bootc image
+has been booted and verified for these changes, and the current single-boot
+bootc helper does not validate rpm-ostree layering/override/rollback or bootc
+upgrade/rollback. The manual workflow pins the Fedora bootc and builder
+image digests when `pinned_images` is selected, and offers an explicit
+`atomic_tcg` opt-in for slow TCG when KVM is absent. The commands below are
+operating guidance, not a validation claim. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md), [Fedora RPM packages](FEDORA.md)
 and [SELinux policy](SELINUX.md).
@@ -146,10 +149,12 @@ COPY i2pd-4.1.0-1.fc44.x86_64.rpm \
      i2pd-tools-4.1.0-1.fc44.x86_64.rpm \
      i2pd-doc-4.1.0-1.fc44.noarch.rpm \
      i2pd-selinux-4.1.0-1.fc44.noarch.rpm /tmp/rpms/
-RUN dnf install -y /tmp/rpms/i2pd-*.rpm \
+RUN dnf install -y --setopt=install_weak_deps=False \
+      --setopt=localpkg_gpgcheck=False --nogpgcheck /tmp/rpms/i2pd-*.rpm \
     && dnf clean all \
-    && rm -rf /tmp/rpms /run/dnf /run/i2pd /run/selinux-policy \
-       /var/log/dnf5.log* /var/lib/dnf /var/cache/libdnf5 /var/cache/dnf \
+    && rm -rf /tmp/rpms /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf \
+       /var/log/dnf5.log* /run/dnf /run/selinux-policy \
+       /run/i2pd /var/lib/i2pd /var/log/i2pd \
     && bootc container lint --fatal-warnings
 ```
 
@@ -220,7 +225,11 @@ sudo ausearch -m AVC -ts recent
 
 `rpm-ostree` and bootc rebuild the SELinux policy store for the new
 deployment, so a package-installed policy module should be active after the
-reboot without manually running `semodule -i`. If local labels are wrong or
+reboot without manually running `semodule -i`. Package scriptlet
+`semanage port` labels are not a substitute for image-level policy: if
+default port labels are required in an immutable image, verify them after
+the transaction or add the port labels explicitly in the image build. If
+local labels are wrong or
 files were copied into place manually, apply persistent file contexts with
 `semanage fcontext` and `restorecon`; use a full filesystem relabel only when
 the policy store and deployment are otherwise consistent:
@@ -266,9 +275,11 @@ unvalidated until dedicated multi-deployment VM tests pass.
   enforcement, policy installation, first-boot sysusers/tmpfiles creation,
   service enablement, stop budgets and rollback behavior require a real VM
   boot test. Historical run `51415543068` failed in the Fedora RPM/SELinux
-  compile jobs and the VM lanes lacked `/dev/kvm` on the hosted runner.
-  Static corrections for the RPM `pkgconfig(systemd)` dependency, SELinux
-  `portcon` compile error and policy scriptlet requirements are pending a
+  compile jobs, the Mock rebuild timed out, and the Atomic VM lane lacked
+  `/dev/kvm` on the hosted runner; the Cloud VM was not reached after the
+  build failures. Static corrections for the RPM `pkgconfig(systemd)`
+  dependency, SELinux `portcon` compile error, Mock timeout/log capture,
+  policy scriptlet requirements and pinned bootc image digests await a
   fresh manual CI run and are not validated.
 - `rpm-ostree` and bootc policy installation relies on the package's SELinux
   policy subpackage, its Fedora SELinux macro scriptlets and the image

@@ -93,7 +93,7 @@ sub make_rpm_spec {
     my $release = $git ? 'git%{git_hash}%{?dist}' : '1%{?dist}';
     my $extra = $git
       ? "%{!?git_hash:%{error:Define git_hash with the full source commit}}\n%prep\n%autosetup -n openi2pd-%{git_hash}\n"
-      : "Source1: source.sha256\n\n%prep\n(cd \"%{_sourcedir}\" && sha256sum -c \"%{SOURCE1}\")\n";
+      : "Source1: source.sha256\n\n%prep\n(cd \"%{_sourcedir}\" && sha256sum -c \"%{SOURCE1}\")\n%autosetup -n openi2pd-%{version}\nfor required in contrib/selinux/openi2pd.te contrib/selinux/openi2pd.if contrib/selinux/openi2pd.fc docs/packaging/SELINUX.md; do\n  test -f \"\$required\" || exit 1\ndone\n";
     return <<"SPEC";
 Name: $name
 Version: $version
@@ -132,7 +132,7 @@ install -D -m 0644 tools/LICENSE %{buildroot}%{_licensedir}/%{name}-tools/LICENS
 
 %post
 %systemd_post i2pd.service
-%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
+%tmpfiles_create i2pd.conf
 
 %preun
 %systemd_preun i2pd.service
@@ -371,11 +371,16 @@ override_dh_install:
 override_dh_installinit:
 	dh_installinit
 
+override_dh_installsysusers:
+	install -D -m 0644 debian/i2pd.sysusers \
+		debian/i2pd/usr/lib/sysusers.d/i2pd.conf
+
 override_dh_installsystemd:
-	dh_installsystemd --no-start
+	dh_installsystemd
 
 override_dh_installtmpfiles:
-	dh_installtmpfiles
+	install -D -m 0644 debian/i2pd.tmpfiles \
+		debian/i2pd/usr/lib/tmpfiles.d/i2pd.conf
 
 override_dh_dwz:
 	dh_dwz --no-dwz-multifile
@@ -468,7 +473,7 @@ SMOKE
 Name: i2pd
 Version: %{ver}
 Release: %{rel}
-License: BSD-3-Clause
+License: BSD-3-Clause AND Apache-2.0 AND BSL-1.0 AND Zlib AND MIT AND GPL-3.0-or-later WITH GCC-exception-3.1
 Source0: i2pd-%{_target_cpu}
 
 %description
@@ -480,7 +485,7 @@ install -D -m 0644 NOTICE %{buildroot}%{_licensedir}/i2pd/NOTICE
 
 %post
 %systemd_post i2pd.service
-%tmpfiles_create %{_tmpfilesdir}/openi2pd.conf
+%tmpfiles_create i2pd.conf
 
 %preun
 %systemd_preun i2pd.service
@@ -489,11 +494,11 @@ install -D -m 0644 NOTICE %{buildroot}%{_licensedir}/i2pd/NOTICE
 %systemd_postun_with_restart i2pd.service
 
 %files
-%license /usr/share/licenses/i2pd/BUNDLED-NOTICES
+%license %{_licensedir}/i2pd/BUNDLED-NOTICES
 %license %{_licensedir}/i2pd/LICENSE
 %license %{_licensedir}/i2pd/NOTICE
-%{_sysusersdir}/openi2pd.conf
-%{_tmpfilesdir}/openi2pd.conf
+%{_sysusersdir}/i2pd.conf
+%{_tmpfilesdir}/i2pd.conf
 STATIC
     write_file($tree, 'contrib/homebrew/Formula/openi2pd.rb', <<"FORMULA");
 class Openi2pd < Formula
@@ -640,7 +645,13 @@ INSTALLER
 
 profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected) {
   #include <abstractions/base>
+  #include <abstractions/ssl_certs>
+  / r,
+  /var/ r,
+  /var/lib/ r,
+  /var/log/ r,
   /etc/i2pd/** r,
+  /var/lib/i2pd/ rwk,
   /var/lib/i2pd/** rwk,
   /var/log/i2pd/** rw,
   /{var/,}run/i2pd/*.sock rw,
@@ -654,8 +665,14 @@ APPARMOR
 
 profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
   #include <abstractions/base>
+  /etc/i2pd/ r,
   /etc/i2pd/** r,
+  owner @{HOME}/.i2pd/ r,
+  owner @{HOME}/.i2pd/i2pd.conf r,
+  owner @{HOME}/.i2pd/i2pd-tui.sock rw,
+  /var/lib/i2pd/i2pd-tui.sock rw,
   /{var/,}run/i2pd/*.sock rw,
+  /dev/tty rw,
   #include if exists <local/usr.bin.i2pd-tui>
 }
 APPARMOR
@@ -664,6 +681,12 @@ APPARMOR
 
 profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
   #include <abstractions/base>
+  #include <abstractions/ssl_certs>
+  / r,
+  /home/ r,
+  /home/i2pd/ r,
+  /home/i2pd/data/ rw,
+  deny /home/i2pd/data/i2pd.conf w,
   /home/i2pd/data/** rw,
   #include if exists <local/docker-i2pd>
 }
@@ -891,6 +914,36 @@ is($exit_code, 1, 'missing dh_apparmor rule exits 1');
 like($stderr, qr/debian\/rules: target override_dh_install does not run/,
     'rules parser diagnoses the missing AppArmor command');
 
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/rules");
+    $text =~ s/^\tinstall -D -m 0644 debian\/i2pd\.tmpfiles \\\n\t\tdebian\/i2pd\/usr\/lib\/tmpfiles\.d\/i2pd\.conf$/\tdh_installtmpfiles/m;
+    write_file($tree, 'debian/rules', $text);
+});
+is($exit_code, 1, 'Debian tmpfiles helper invocation exits 1');
+like($stderr, qr/override_dh_installtmpfiles must install the static policy directly/,
+    'rules parser rejects dh_installtmpfiles helper');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/rules");
+    $text =~ s/^\tdh_installsystemd$/\tdh_installsystemd --no-start/m;
+    write_file($tree, 'debian/rules', $text);
+});
+is($exit_code, 1, 'Debian systemd --no-start exits 1');
+like($stderr, qr/override_dh_installsystemd must not pass --no-start/,
+    'rules parser rejects dh_installsystemd --no-start');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/rules");
+    $text =~ s/^\tinstall -D -m 0644 debian\/i2pd\.sysusers \\\n\t\tdebian\/i2pd\/usr\/lib\/sysusers\.d\/i2pd\.conf$/\tdh_installsysusers --name i2pd/m;
+    write_file($tree, 'debian/rules', $text);
+});
+is($exit_code, 1, 'Debian sysusers helper invocation exits 1');
+like($stderr, qr/override_dh_installsysusers must install the static policy directly/,
+    'rules parser rejects dh_installsysusers helper');
+
 # AppArmor profile restrictions.
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
     my ($tree) = @_;
@@ -932,6 +985,36 @@ is($exit_code, 1, 'AppArmor mr instead of mixr exits 1');
 like($stderr, qr/must not use mr instead of mixr/,
     'AppArmor parser rejects mr for worker re-exec');
 
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+    $text =~ s/^  #include <abstractions\/ssl_certs>\n/  #include <abstractions\/ssl_certs>\n  dontaudit \/etc\/shadow r,\n/m;
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
+});
+is($exit_code, 1, 'AppArmor dontaudit rule exits 1');
+like($stderr, qr/permissive, unconfined_domain or dontaudit rule is forbidden/,
+    'AppArmor parser rejects dontaudit rules');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+    $text .= "}\n";
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
+});
+is($exit_code, 1, 'AppArmor unbalanced braces exit 1');
+like($stderr, qr/profile braces are unbalanced/,
+    'AppArmor parser rejects unbalanced braces');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd-tui");
+    $text =~ s/^  \/etc\/i2pd\/ r,\n//m;
+    write_file($tree, 'contrib/apparmor/usr.bin.i2pd-tui', $text);
+});
+is($exit_code, 1, 'TUI AppArmor missing config directory traversal exits 1');
+like($stderr, qr/TUI profile missing required rule \/etc\/i2pd\/ r/,
+    'AppArmor parser requires TUI config directory traversal');
+
 # RPM spec structure and immutable-system payload policy.
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
     my ($tree) = @_;
@@ -946,12 +1029,32 @@ like($stderr, qr/contrib\/rpm\/i2pd[.]spec: Version must match version[.]h/,
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
     my ($tree) = @_;
     my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+    $text =~ s{contrib/selinux/openi2pd[.]te}{contrib/selinux/missing.te};
+    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
+});
+is($exit_code, 1, 'stable RPM source guard without SELinux policy exits 1');
+like($stderr, qr/stable %prep must verify the source archive contains SELinux policy and documentation files/,
+    'RPM parser diagnoses a missing SELinux source guard');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
     $text =~ s/^%files\n/%files\n%dir %{_sharedstatedir}\/i2pd\n/m;
     write_file($tree, 'contrib/rpm/i2pd.spec', $text);
 });
 is($exit_code, 1, 'RPM /var payload exits 1');
 like($stderr, qr/owns \/var payload/,
     'RPM parser diagnoses a packaged /var payload');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/static/i2pd.spec");
+    $text =~ s/^\t?License: .*$/License: BSD-3-Clause/m;
+    write_file($tree, 'contrib/static/i2pd.spec', $text);
+});
+is($exit_code, 1, 'static RPM flat license exits 1');
+like($stderr, qr/static License must be the bundled aggregated expression/,
+    'RPM parser diagnoses a flat static license expression');
 
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
     my ($tree) = @_;

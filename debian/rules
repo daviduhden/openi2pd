@@ -22,7 +22,8 @@
 #
 # Build inputs: the packaging reads only the checked-out source tree and
 # the Build-Depends that the build environment provides; it downloads
-# nothing. Environment: DEB_BUILD_OPTIONS may carry "parallel=N";
+# nothing. Environment: DEB_BUILD_OPTIONS may carry "parallel=N", "noopt"
+# or "nodoc" (see debian/build-driver.sh);
 # DEB_HOST_ARCH selects the target architecture. The rules run
 # unprivileged (Rules-Requires-Root: no) and write only below
 # build-debian/ and debian/tmp/.
@@ -95,35 +96,32 @@ override_dh_install:
 		dh_apparmor --profile-name=usr.bin.i2pd-tui -pi2pd-tui; \
 	fi
 
-# The sysusers policy is installed without generated systemd-sysusers
-# maintainer scripts and without adding a systemd dependency to Depends:
-# debian/postinst creates the service account portably with adduser.
-# dh-sequence-installsysusers enables this helper in compat 13; compat 14
-# includes it in the default sequence. --no-scripts still installs the
-# policy file but skips the generated systemd-sysusers call and the
-# systemd alternative dependency. If the helper is unavailable, install
-# the static policy directly; never emit a maintainer-script failure.
+# The sysusers policy is installed directly without invoking
+# dh_installsysusers: debhelper 13.24.2, 14.5 and the shipped baselines
+# have no --no-scripts option on that helper (only --name), so passing
+# it aborts the build. Installing the static policy also avoids generated
+# systemd-sysusers maintainer snippets and the optional systemd-sysusers
+# dependency, while debian/postinst creates the account portably with
+# adduser. dh-sequence-installsysusers still activates this override in
+# compat 13; compat 14 includes the helper in the default sequence.
 override_dh_installsysusers:
-	if command -v dh_installsysusers >/dev/null 2>&1; then \
-		dh_installsysusers --no-scripts; \
-	elif [ -d debian/i2pd ]; then \
-		install -D -m 0644 debian/i2pd.sysusers \
-			debian/i2pd/usr/lib/sysusers.d/i2pd.conf; \
-	fi
+	install -D -m 0644 debian/i2pd.sysusers \
+		debian/i2pd/usr/lib/sysusers.d/i2pd.conf
 
 # Keep the SysV script for non-systemd systems (including Devuan).
-# dh_installinit owns the single enable/start/stop action through
-# invoke-rc.d, which reaches the native unit on a systemd host and the
-# SysV script elsewhere; --skip-systemd-native is added by compat 13.
-# dh_installsystemd installs and enables the unit but must not add a
-# second start/stop action. Guard the systemd helper so a reduced
-# debhelper still installs the unit file directly.
+# compat 13 makes dh_installinit skip native systemd units and manage the
+# SysV script through update-rc.d/invoke-rc.d. dh_installsystemd owns the
+# native unit: it installs and enables the unit and generates the
+# standard systemd start/restart/stop snippets, whose deb-systemd-invoke
+# calls are inert when systemd is not running or policy-rc.d denies the
+# action. Guard the systemd helper so a reduced debhelper still installs
+# the unit file directly.
 override_dh_installinit:
 	dh_installinit
 
 override_dh_installsystemd:
 	if command -v dh_installsystemd >/dev/null 2>&1; then \
-		dh_installsystemd --no-start; \
+		dh_installsystemd; \
 	elif [ -d debian/i2pd ]; then \
 		install -D -m 0644 debian/i2pd.service \
 			debian/i2pd/usr/lib/systemd/system/i2pd.service; \

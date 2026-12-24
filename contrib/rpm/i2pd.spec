@@ -113,6 +113,8 @@ Requires(post): policycoreutils-python-utils
 Requires(post): libselinux-utils
 Requires(posttrans): policycoreutils
 Requires(postun): policycoreutils
+Requires(postun): policycoreutils-python-utils
+Requires(postun): libselinux-utils
 Conflicts: i2pd-git-selinux
 %{?selinux_requires}
 
@@ -136,6 +138,16 @@ This package does not depend on the router daemon.
 %prep
 (cd "%{_sourcedir}" && sha256sum -c "%{SOURCE1}")
 %autosetup -n openi2pd-%{version}
+for required in \
+    contrib/selinux/openi2pd.te \
+    contrib/selinux/openi2pd.if \
+    contrib/selinux/openi2pd.fc \
+    docs/packaging/SELINUX.md; do
+  if [ ! -f "$required" ]; then
+    echo "i2pd stable source archive lacks $required; publish a new release asset containing the current SELinux packaging instead of building from the old archive" >&2
+    exit 1
+  fi
+done
 
 
 %build
@@ -187,8 +199,11 @@ sed -i '1s|^#!/usr/bin/env perl$|#!/usr/bin/perl|' \
 
 install -D -m 0644 contrib/selinux/%{modulename}.if \
   %{buildroot}%{_datadir}/selinux/devel/include/distributed/%{modulename}.if
-bzip2 -9 contrib/selinux/%{modulename}.pp
-install -D -m 0644 contrib/selinux/%{modulename}.pp.bz2 \
+install -d -m 0755 \
+  %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}
+bzip2 -9 -c contrib/selinux/%{modulename}.pp \
+  > %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+chmod 0644 \
   %{buildroot}%{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
 
 
@@ -215,7 +230,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/openi2pd.desktop
 
 
 %post selinux
-%selinux_modules_install -s %{selinuxtype} %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2
+%selinux_modules_install -s %{selinuxtype} %{_datadir}/selinux/packages/%{selinuxtype}/%{modulename}.pp.bz2 || exit $?
 openi2pd_port_type() {
     LC_ALL=C semanage port -l 2>/dev/null | awk -v proto="$1" -v port="$2" '
         $2 == proto {

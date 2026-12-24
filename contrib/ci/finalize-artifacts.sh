@@ -42,7 +42,6 @@ esac
 mkdir -p "$output_dir"
 output_dir="$(cd "$output_dir" && pwd)"
 
-mkdir -p "$output_dir"
 source_archive_sha=unavailable
 if [ -n "${SOURCE_ARCHIVE:-}" ]; then
   case "$SOURCE_ARCHIVE" in

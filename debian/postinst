@@ -35,6 +35,17 @@ LOGDIR='/var/log/i2pd'
 LOGFILE="$LOGDIR/i2pd.log"
 RUNDIR='/run/i2pd'
 
+# Respect an administrator's dpkg-statoverride entry instead of applying
+# the packaged ownership/mode repair over it. Returns 0 when an override
+# exists for the exact path.
+has_statoverride() {
+	if command -v dpkg-statoverride >/dev/null 2>&1; then
+		dpkg-statoverride --list "$1" >/dev/null 2>&1
+	else
+		return 1
+	fi
+}
+
 case "$1" in
 configure | reconfigure)
 	if ! getent group "$I2PDUSER" >/dev/null 2>&1; then
@@ -54,19 +65,24 @@ configure | reconfigure)
 	#
 	# The certificate compatibility link makes dpkg create /var/lib/i2pd as
 	# root:root 0755 before this script runs. Repair only that case (an
-	# otherwise empty directory owned by root); a directory with real router
-	# state is left untouched.
+	# otherwise empty directory owned by root, ignoring the packaged
+	# certificates link and any retained .dpkg-old certificate backups); a
+	# directory with real router state or an administrator statoverride is
+	# left untouched.
 	if [ ! -d "$I2PDHOME" ]; then
 		install -d -o "$I2PDUSER" -g "$I2PDUSER" -m 0700 "$I2PDHOME"
 	elif [ ! -L "$I2PDHOME" ] && [ "$(stat -c %u "$I2PDHOME")" = 0 ] &&
+		! has_statoverride "$I2PDHOME" &&
 		[ -z "$(find "$I2PDHOME" -mindepth 1 -maxdepth 1 \
-			! -name certificates -print -quit 2>/dev/null)" ]; then
+			! -name certificates ! -name 'certificates.dpkg-old*' \
+			-print -quit 2>/dev/null)" ]; then
 		chown "$I2PDUSER:$I2PDUSER" "$I2PDHOME"
 		chmod 0700 "$I2PDHOME"
 	fi
 	if [ ! -d "$LOGDIR" ]; then
 		install -d -o "$I2PDUSER" -g "$I2PDUSER" -m 0700 "$LOGDIR"
 	elif [ ! -L "$LOGDIR" ] && [ "$(stat -c %u "$LOGDIR")" = 0 ] &&
+		! has_statoverride "$LOGDIR" &&
 		[ -z "$(find "$LOGDIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
 		chown "$I2PDUSER:$I2PDUSER" "$LOGDIR"
 		chmod 0700 "$LOGDIR"
@@ -74,13 +90,15 @@ configure | reconfigure)
 	if [ ! -d "$RUNDIR" ]; then
 		install -d -o "$I2PDUSER" -g "$I2PDUSER" -m 0700 "$RUNDIR"
 	elif [ ! -L "$RUNDIR" ] && [ "$(stat -c %u "$RUNDIR")" = 0 ] &&
+		! has_statoverride "$RUNDIR" &&
 		[ -z "$(find "$RUNDIR" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]; then
 		chown "$I2PDUSER:$I2PDUSER" "$RUNDIR"
 		chmod 0700 "$RUNDIR"
 	fi
 	if [ ! -e "$LOGFILE" ]; then
 		install -o "$I2PDUSER" -g "$I2PDUSER" -m 0600 /dev/null "$LOGFILE"
-	elif [ ! -L "$LOGFILE" ] && [ "$(stat -c %u "$LOGFILE")" = 0 ]; then
+	elif [ ! -L "$LOGFILE" ] && [ "$(stat -c %u "$LOGFILE")" = 0 ] &&
+		! has_statoverride "$LOGFILE"; then
 		# An older unit may have created the log as root; the service writes it
 		# as i2pd, so repair only the root-owned case.
 		chown "$I2PDUSER:$I2PDUSER" "$LOGFILE"

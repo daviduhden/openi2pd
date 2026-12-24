@@ -46,12 +46,16 @@ respawn_period=300
 # and ignores stopsig whenever retry is also set, so only retry is kept.
 # SIGINT selects the daemon's ten-minute transit-tunnel drain, SIGTERM
 # the prompt ordered shutdown.
+# Every stop signal keeps the same 660-second process-cluster budget as
+# the other packaged managers: 600 s of transit draining plus a 60 s
+# shutdown margin. A shorter default would let OpenRC SIGKILL an ordered
+# stop in the middle of a state flush.
 : "${stopsig:=SIGTERM}"
 case "${stopsig}" in
 	SIGINT|INT) : "${retry:=SIGINT/660}" ;;
-	SIGTERM|TERM) : "${retry:=SIGTERM/30}" ;;
-	SIGHUP|HUP) : "${retry:=SIGHUP/30}" ;;
-	*) : "${retry:=${stopsig}/30}" ;;
+	SIGTERM|TERM) : "${retry:=SIGTERM/660}" ;;
+	SIGHUP|HUP) : "${retry:=SIGHUP/660}" ;;
+	*) : "${retry:=${stopsig}/660}" ;;
 esac
 unset stopsig
 # Keep the creation mask private for everything the service creates. The

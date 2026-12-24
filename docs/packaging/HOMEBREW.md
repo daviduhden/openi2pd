@@ -93,6 +93,7 @@ Cellar:
 | `$(brew --prefix)/var/run/i2pd` | Router PID file (mode `0700` directory) |
 | `$(brew --prefix)/var/log/i2pd/i2pd.log` | Service stdout/stderr log captured by `brew services` |
 | `$(brew --prefix)/bin` | Linked `i2pd`, `i2pd-tui`, auxiliary tools and wrapped `i2pdctl` |
+| `opt_share/i2pd/certificates` | Read-only packaged certificates; the formula passes this canonical i2pd path explicitly |
 
 Read-only certificates are taken from the formula's
 `opt_share/i2pd/certificates` location, and the service passes the prefix
@@ -202,9 +203,12 @@ installation builds from source as shown above.
 
 Formula and packaging metadata updates are maintained with
 [`tools/scripts/update-packaging-metadata.pl`](../../tools/scripts/update-packaging-metadata.pl)
-and a manual workflow. Do not edit generated metadata by hand in a way that
-bypasses the maintained script, and do not add automatic update or
-publication triggers.
+and a manual workflow. The workflow checks the installed tap copy using
+`--tap-formula "$HOMEBREW_TAP_DIR/Formula/openi2pd.rb"` and requires the
+canonical `etc/i2pd`, `share/i2pd` and `var/lib/i2pd` paths; noncanonical
+`openi2pd` path spellings are rejected. Do not edit generated metadata by
+hand in a way that bypasses the maintained script, and do not add automatic
+update or publication triggers.
 
 ## Troubleshooting
 

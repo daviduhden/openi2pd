@@ -2,6 +2,7 @@ Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: openi2pd
 Upstream-Contact: openi2pd maintainers <daviduhden@users.noreply.github.com>
 Source: https://github.com/daviduhden/openi2pd
+Files-Excluded: debian
 
 Files: *
 Copyright: 2013-2026 The PurpleI2P Project

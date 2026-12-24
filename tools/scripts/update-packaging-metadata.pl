@@ -309,7 +309,7 @@ sub date_from_epoch_utc {
 sub parse_debian_changelog_top_date {
     my ($text) = @_;
     return undef unless defined $text;
-    return undef unless $text =~ /\A[^\n]*\n.*?^ -- [^\n]*  ([^\n]+)$/msx;
+    return undef unless $text =~ /\A[^\n]*\n.*?^ -- [^\n]*?  ([^\n]+)$/ms;
     my $date = $1;
     if ($date !~ /\A
             (Mon|Tue|Wed|Thu|Fri|Sat|Sun),
@@ -671,7 +671,8 @@ sub find_array_close {
 }
 
 sub scan_pkgbuild {
-    my ($text) = @_;
+    my ($text, $allow_functions) = @_;
+    $allow_functions = 1 unless defined $allow_functions;
     my @line_starts;
     my @line_texts;
     my $length = length $text;
@@ -697,7 +698,8 @@ sub scan_pkgbuild {
         my $line = $line_texts[$line_index];
         my $line_start = $line_starts[$line_index];
         my $clean = shell_strip_comment($line);
-        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+        if ($allow_functions
+            && $clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_-]*)
                 \s*\(\s*\)\s*\{/x)
         {
             my $name = $1;
@@ -714,11 +716,14 @@ sub scan_pkgbuild {
             push @functions, {
                 name => $name,
                 line => $body_start + 1,
+                body => join "\n",
+                @line_texts[ $body_start .. $next_line - 1 ],
             };
             $line_index = $next_line;
             next;
         }
-        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+        if ($allow_functions
+            && $clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_-]*)
                 \s*\(\s*\)\s*\z/x)
         {
             my $name = $1;
@@ -741,6 +746,8 @@ sub scan_pkgbuild {
                 push @functions, {
                     name => $name,
                     line => $line_index + 1,
+                    body => join "\n",
+                    @line_texts[ $line_index .. $cursor - 1 ],
                 };
                 $line_index = $cursor;
                 next;
@@ -862,6 +869,71 @@ sub expand_pkgbuild_value {
         last unless $changed;
     }
     return $value;
+}
+
+my %VERSION_METADATA_FIELD = map { $_ => 1 } qw(
+  depends optdepends makedepends checkdepends provides conflicts replaces
+  backup license groups pkgdesc url
+);
+
+sub contains_version_variable {
+    my ($value) = @_;
+    return defined $value
+      && $value =~ /\$(?:\{(?:pkgver|pkgrel)\}|(?:pkgver|pkgrel)(?![A-Za-z0-9_]))/x
+      ? 1 : 0;
+}
+
+sub extract_version_fields {
+    my ($scan, $version, $pkgrel, $package_names, $pkgbase) = @_;
+    my %fields;
+    my $record_assignment = sub {
+        my ($block, $entry, $pkgname_for_vars) = @_;
+        my $field = $entry->{name};
+        return unless $VERSION_METADATA_FIELD{$field};
+        my @raw_values =
+            $entry->{kind} eq 'array'
+          ? map { $_->{value} } @{ $entry->{elements} }
+          : ($entry->{value});
+        return unless grep {
+            contains_version_variable($_)
+        } @raw_values;
+        my %variables = (
+            pkgver  => $version,
+            pkgrel  => $pkgrel // '',
+            pkgbase => $pkgbase // '',
+            pkgname => $pkgname_for_vars // ($package_names->[0] // ''),
+        );
+        my @expanded =
+          map { expand_pkgbuild_value($_, \%variables) } @raw_values;
+        push @{ $fields{$block}{$field} }, @expanded;
+    };
+    for my $entry (@{ $scan->{assignments} }) {
+        $record_assignment->('base', $entry, $package_names->[0]);
+    }
+    for my $function (@{ $scan->{functions} }) {
+        my $name = $function->{name} // '';
+        my $block;
+        my $pkgname_for_vars;
+        if ($name eq 'package') {
+            next unless @{$package_names};
+            $pkgname_for_vars = $package_names->[0];
+            $block = 'base';
+        }
+        elsif ($name =~ /\Apackage_(.+)\z/x) {
+            my $pkgname = $1;
+            next unless grep { $_ eq $pkgname } @{$package_names};
+            $pkgname_for_vars = $pkgname;
+            $block = "pkgname:$pkgname";
+        }
+        else {
+            next;
+        }
+        my $body_scan = scan_pkgbuild($function->{body} // '', 0);
+        for my $entry (@{ $body_scan->{assignments} }) {
+            $record_assignment->($block, $entry, $pkgname_for_vars);
+        }
+    }
+    return \%fields;
 }
 
 sub split_source_specification {
@@ -1147,6 +1219,11 @@ sub inspect_pkgbuild {
           unless grep { $_ eq 'BSD-3-Clause' } @licenses;
     }
 
+    my $version_fields =
+      extract_version_fields(
+          $scan, $version, $pkgrel, \@package_names, $pkgbase
+      );
+
     return {
         label          => $label,
         scan           => $scan,
@@ -1158,11 +1235,12 @@ sub inspect_pkgbuild {
         pkgbase        => $pkgbase,
         init_like      => $init_like,
         git_like       => $git_like,
-        source_values  => $expanded_sources,
+        source_values  => \@expanded_sources,
         source_entry   => $source_entry,
         checksum_values => $checksum_values,
         checksum_entry => $checksum_entry,
         source_records => \@source_records,
+        version_fields => $version_fields,
         release_index  => $release_index,
         vcs_indices    => \@vcs_indices,
     };
@@ -1346,6 +1424,8 @@ sub transform_srcinfo {
     my @pkgrel_lines;
     my %block_sources;
     my %block_checksums;
+    my %block_field_records;
+    my %field_replacements;
     for my $record (@{$records}) {
         next unless defined $record->{key};
         my $key = $record->{key};
@@ -1358,6 +1438,7 @@ sub transform_srcinfo {
             next;
         }
         push @{$current->{records}}, $record;
+        push @{ $block_field_records{$block}{$key} }, $record;
         if ($key eq 'pkgbase' && $block eq 'base') {
             $pkgbase_value = $value;
         }
@@ -1501,6 +1582,31 @@ sub transform_srcinfo {
         }
     }
 
+    my $version_fields = $analysis->{version_fields} // {};
+    for my $block_name (sort keys %{$version_fields}) {
+        for my $field (sort keys %{ $version_fields->{$block_name} }) {
+            my @expected = @{ $version_fields->{$block_name}{$field} };
+            my $actual_records =
+              $block_field_records{$block_name}{$field} // [];
+            if (@{$actual_records} != @expected) {
+                push @errors,
+                  "$label: $block_name field $field has "
+                  . scalar(@{$actual_records})
+                  . ' entries, expected ' . scalar(@expected);
+                next;
+            }
+            for my $index (0 .. $#expected) {
+                my $record = $actual_records->[$index];
+                my $actual = $record->{value};
+                if ($actual ne $expected[$index]) {
+                    push @mismatches,
+                      "$label:$record->{line_no}: $field is $actual, expected $expected[$index]";
+                    $field_replacements{$record->{line_no}} = $expected[$index];
+                }
+            }
+        }
+    }
+
     return ($text, \@errors, \@mismatches) if @errors;
 
     my @updated_lines;
@@ -1510,6 +1616,10 @@ sub transform_srcinfo {
             my $key = $record->{key};
             if ($key eq 'pkgver') {
                 $line =~ s/^(\s*pkgver\s*=\s*).*?(\s*)$/${1}${version}${2}/x;
+            }
+            elsif (exists $field_replacements{$record->{line_no}}) {
+                my $new_value = $field_replacements{$record->{line_no}};
+                $line =~ s/^(\s*\Q$key\E\s*=\s*).*?(\s*)$/${1}${new_value}${2}/x;
             }
             elsif ($key eq 'source') {
                 my $new_value =
@@ -1588,7 +1698,7 @@ sub check_debian_changelog {
     {
         my $shown = defined $first_line ? $first_line : '(missing)';
         push @mismatches,
-          "$label: first entry is '$shown', expected i2pd ($version-1) unstable; urgency=...";
+          "$label: first entry is '$shown', expected i2pd ($version-<revision>) unstable; urgency=...";
     }
     else {
         my ($revision, $distribution, $urgency) = ($1, $2, $3);
@@ -1601,7 +1711,7 @@ sub check_debian_changelog {
           "$label: first entry distribution '$distribution' is UNRELEASED"
           if $distribution =~ /UNRELEASED/x;
     }
-    if ($text =~ /^ -- (.+?)\s{2,}(.+)$/mx) {
+    if ($text =~ /^ -- (.+?)\s{2,}(.+)$/m) {
         my $date = $2;
         if ($date !~ /\A
                 (Mon|Tue|Wed|Thu|Fri|Sat|Sun),
@@ -1624,8 +1734,8 @@ sub check_debian_changelog {
               unless $ok;
         }
     }
-    my $entries = () = $text =~ /^i2pd \(/mgx;
-    my $trailers = () = $text =~ /^ -- /mgx;
+    my $entries = () = $text =~ /^i2pd \(/mg;
+    my $trailers = () = $text =~ /^ -- /mg;
     push @mismatches,
       "$label: parsing found $entries entries but $trailers signature lines"
       if $entries != $trailers || !$entries;

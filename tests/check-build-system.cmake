@@ -273,7 +273,7 @@ assert_present("${top_cmake_text}" "contrib/apparmor/usr.bin.i2pd"
 assert_present("${top_cmake_text}" "contrib/apparmor/usr.bin.i2pd-tui"
   "CMake must install the AppArmor TUI profile when the TUI target exists")
 assert_present("${top_cmake_text}"
-  "DESTINATION \${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d"
+  "DESTINATION \"\${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d\""
   "AppArmor profiles must install under the system configuration directory")
 assert_present("${top_cmake_text}" "COMPONENT Security"
   "AppArmor profiles need a separate Security install component")

@@ -56,7 +56,7 @@
    #:respawn? #t
    ;; Restart a crashed router after a five-second delay instead of immediately.
    ;; Bound retries like the other managers: five respawns in 300 s disable the
-   ;; service until an operator runs `herd enable i2pd` again.
+   ;; service; an operator can re-enable it with `herd enable i2pd`.
    #:respawn-delay 5
    #:respawn-limit '(5 . 300)
    ;; No dependency is declared. The native keyword is #:requirement;

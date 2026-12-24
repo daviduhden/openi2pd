@@ -18,7 +18,8 @@ the AUR or in an Arch Linux official repository.
   license copy; depends on the exact `openi2pd-git` build.
 - `openi2pd-git-tools`: native tools, `i2pdctl`, manuals, tools README and
   tools license; independent of the router package and requires `perl`.
-- `openi2pd-git-doc`: documentation and branding assets.
+- `openi2pd-git-doc`: documentation and branding assets, preserving the
+  packaged LICENSE/NOTICE files and documentation license/notice copies.
 
 The git sources contain no library/development package split and no
 separate `snark` package. The build uses `WITH_LIBRARY=OFF` and I2PSnark is

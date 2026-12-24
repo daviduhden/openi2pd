@@ -80,14 +80,21 @@ perl tools/scripts/update-packaging-metadata.pl --write \
 ```
 
 The script validates every target before atomic replacement and updates
-the paired `.SRCINFO` values consistently. Its default RPM changelog date
+the paired `.SRCINFO` values consistently, including version-derived
+`depends`/`provides` entries such as `openi2pd=4.1.0-1` and
+`openi2pd-git=4.1.0`. Its default RPM changelog date
 prefers `SOURCE_DATE_EPOCH` in UTC when set, then the top `debian/changelog`
 UTC date, and finally a fixed epoch fallback; an invalid `SOURCE_DATE_EPOCH`
 is rejected. The read-only inventory checker
 `perl scripts/packaging/check-packaging-inventory.pl` and the
 `perl-packaging-inventory` Test::More contract additionally check
 PKGBUILD/.SRCINFO consistency, version parity, split fields and docs/links
-without building or running `makepkg`. The `packaging.yml` service-contract
+without building or running `makepkg`; both `packaging.yml` and
+`validation.yml` run the relevant static checks. The manual `arch-artix.yml`
+helper also compares `makepkg --printsrcinfo` output against the checked-in
+`.SRCINFO`, checks `I2PD_VERSION` parity, rejects `/var` and `/run/i2pd`
+payloads and verifies Artix packages have no systemd unit/libsystemd
+dependency. The `packaging.yml` service-contract
 job shell-checks every PKGBUILD with `bash -n`. If a recipe adds a field
 the updater/checker does not know, update the script and the recipe
 together; do not bypass a failed `--check` by hand-editing only
@@ -188,11 +195,11 @@ maintainer authorization. Local staging does not constitute AUR
 publication, and this repository never pushes to AUR or a distribution
 repository.
 
-The manual `arch-artix.yml` workflow is prepared to build these recipes
-with `makepkg`, lint with namcap and exercise pacman install/reinstall/
-upgrade/remove in Arch and Artix containers from a deterministic source
-archive; it validates init files statically and never starts an init
-system or service. No run result exists for this revision. Builds produce
+The manual `arch-artix.yml` workflow is prepared to build the stable and
+`openi2pd-git` recipes with `makepkg`, lint with namcap and exercise pacman
+install/reinstall/upgrade/remove in Arch and Artix containers from a
+deterministic source archive; it validates init files statically and never
+starts an init system or service. No run result exists for this revision. Builds produce
 package archives and per-package checksums that must be recorded with the
 exact recipe revision, `makepkg`/tool versions and source archive SHA-256
 in manual CI evidence. No build, install, service or update validation

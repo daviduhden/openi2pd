@@ -113,6 +113,10 @@ fi
 cleanup() {
   local rc=$?
   trap - EXIT
+  if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] &&
+    [ -d "$output_dir" ]; then
+    chown -R "$HOST_UID:$HOST_GID" "$output_dir" 2>/dev/null || true
+  fi
   rm -rf -- "$work_dir"
   exit "$rc"
 }
@@ -126,24 +130,50 @@ fi
 printf 'debian-derivative-test: %s archive=%s sha256=%s mode=%s\n' \
   "$distro_id" "$archive_name" "$actual_sha" "$mode"
 
+if grep -q '^ID=ubuntu$' /etc/os-release 2>/dev/null; then
+  if ! grep -RhsqE '(^|[[:space:]])universe([[:space:]]|$)' \
+    /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null; then
+    if [ -f /etc/apt/sources.list ] &&
+      grep -Eq '^deb[[:space:]]' /etc/apt/sources.list; then
+      sed -i -E '/^deb[[:space:]]/ { / universe/! s/$/ universe/ }' \
+        /etc/apt/sources.list
+    fi
+    for source_file in /etc/apt/sources.list.d/*.sources; do
+      [ -f "$source_file" ] || continue
+      if grep -q '^Components:' "$source_file"; then
+        sed -i -E '/^Components:/ { / universe/! s/$/ universe/ }' \
+          "$source_file"
+      fi
+    done
+  fi
+  grep -RhsqE '(^|[[:space:]])universe([[:space:]]|$)' \
+    /etc/apt/sources.list /etc/apt/sources.list.d ||
+    fail "Ubuntu universe component is not enabled"
+fi
+
 apt-get -o Acquire::Retries=3 update -qq
 apt-get install -y --no-install-recommends \
   build-essential ca-certificates dpkg-dev debhelper devscripts equivs \
   fakeroot lintian apparmor apparmor-utils desktop-file-utils \
   openssl perl shellcheck
 
-for package_name in autopkgtest sbuild pbuilder piuparts; do
-  if ! dpkg-query -W -f='${Status}' "$package_name" 2>/dev/null |
-    grep -q 'install ok installed'; then
-    if ! apt-get install -y --no-install-recommends "$package_name" \
-      >"$output_dir/apt-optional-$package_name.log" 2>&1; then
-      printf '%s=unavailable\n' "$package_name" \
-        >>"$output_dir/tools-unavailable.txt"
-    fi
-  fi
-done
 if [ "$run_autopkgtest" = 1 ] && ! command -v autopkgtest >/dev/null 2>&1; then
-  fail "RUN_AUTOPKGTEST=1 requires the autopkgtest command"
+  if ! apt-get install -y --no-install-recommends autopkgtest \
+    >"$output_dir/apt-optional-autopkgtest.log" 2>&1; then
+    fail "RUN_AUTOPKGTEST=1 requires the autopkgtest package"
+  fi
+fi
+if ! command -v systemd-analyze >/dev/null 2>&1; then
+  if ! grep -q '^ID=devuan$' /etc/os-release 2>/dev/null &&
+    command -v apt-cache >/dev/null 2>&1 &&
+    apt-cache show systemd >/dev/null 2>&1; then
+    if ! apt-get install -y --no-install-recommends systemd \
+      >"$output_dir/apt-optional-systemd.log" 2>&1; then
+      printf 'systemd=unavailable\n' >>"$output_dir/tools-unavailable.txt"
+    fi
+  else
+    printf 'systemd=unavailable\n' >>"$output_dir/tools-unavailable.txt"
+  fi
 fi
 
 {
@@ -320,11 +350,9 @@ validate_installed() {
   apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd \
     >"$output_dir/apparmor-parse.log" 2>&1 ||
     fail "apparmor_parser rejected the installed daemon profile"
-  if [ -f /etc/apparmor.d/usr.bin.i2pd-tui ]; then
-    apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd-tui \
-      >"$output_dir/apparmor-parse-tui.log" 2>&1 ||
-      fail "apparmor_parser rejected the installed TUI profile"
-  fi
+  apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd-tui \
+    >"$output_dir/apparmor-parse-tui.log" 2>&1 ||
+    fail "apparmor_parser rejected the installed TUI profile"
   desktop-file-validate /usr/share/applications/openi2pd.desktop \
     >"$output_dir/desktop-file-validate.log" 2>&1 ||
     fail "desktop-file-validate rejected the TUI launcher"
@@ -406,8 +434,15 @@ remove_and_verify() {
     fail "remove deleted /etc/i2pd/i2pd.conf"
   [ -f /var/lib/i2pd/netDb/.ci-preserve ] ||
     fail "remove deleted persistent state under /var/lib/i2pd"
+  printf '# administrator file survives purge\n' \
+    >/etc/i2pd/admin-kept.conf
   apt-get purge -y i2pd i2pd-tui
-  [ ! -e /etc/i2pd ] || fail "purge retained /etc/i2pd"
+  [ ! -e /etc/i2pd/i2pd.conf ] ||
+    fail "purge retained package-owned /etc/i2pd/i2pd.conf"
+  [ -f /etc/i2pd/admin-kept.conf ] ||
+    fail "purge removed administrator file under /etc/i2pd"
+  rm -f /etc/i2pd/admin-kept.conf
+  rmdir /etc/i2pd 2>/dev/null || true
   [ ! -e /var/lib/i2pd ] || fail "purge retained /var/lib/i2pd"
   [ ! -e /var/log/i2pd ] || fail "purge retained /var/log/i2pd"
   [ ! -e /run/i2pd ] || fail "purge retained /run/i2pd"
@@ -433,7 +468,8 @@ if [ "$mode" = full ]; then
   )
   dpkg --force-confold -i "${reinstall_debs[@]}"
   check_admin_state
-  validate_installed "$TREE" "reinstalled-files.txt" 0 0
+  chmod 0700 /var/log/i2pd
+  validate_installed "$TREE" "reinstalled-files.txt" 0 1
   remove_and_verify
   if [ -f "$output_dir/build.log" ]; then
     cp -- "$output_dir/build.log" "$output_dir/base/"
@@ -458,11 +494,11 @@ elif [ "$mode" = upgrade-lifecycle ]; then
   changelog="$TREE/debian/changelog"
   awk -v old="$old_version" -v new="$new_version" '
     NR == 1 {
-      open = index($0, "(")
-      close = index($0, ")")
-      if (open == 0 || close <= open ||
-          substr($0, open + 1, close - open - 1) != old) exit 2
-      $0 = substr($0, 1, open) new substr($0, close)
+      open_pos = index($0, "(")
+      close_pos = index($0, ")")
+      if (open_pos == 0 || close_pos <= open_pos ||
+          substr($0, open_pos + 1, close_pos - open_pos - 1) != old) exit 2
+      $0 = substr($0, 1, open_pos) new substr($0, close_pos)
     }
     { print }
   ' "$changelog" >"$changelog.tmp" ||
@@ -481,7 +517,8 @@ elif [ "$mode" = upgrade-lifecycle ]; then
   [ "$installed_version" = "$new_version" ] ||
     fail "upgrade installed version $installed_version, expected $new_version"
   check_admin_state
-  validate_installed "$TREE" "upgraded-files.txt" 0 0
+  chmod 0700 /var/log/i2pd
+  validate_installed "$TREE" "upgraded-files.txt" 0 1
   remove_and_verify
   if [ -f "$output_dir/build.log" ]; then
     cp -- "$output_dir/build.log" "$output_dir/base/"

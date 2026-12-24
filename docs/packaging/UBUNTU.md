@@ -29,8 +29,8 @@ Static distribution metadata for relevant releases is:
 
 | Ubuntu release | Default g++ | debhelper | CMake | Boost | Notes |
 |---|---|---|---|---|---|
-| 24.04 Noble LTS | 13.2 | 13.14.1 | 3.28.3 | 1.83 | Meets the declared compiler/CMake/Boost.JSON/URL floors; used by the manual packaging runner. |
-| 26.04 Resolute LTS | 15.2 | 13.31 | 4.2.3 | 1.90 | Toolchain floors appear satisfied; package availability and actual build validation are pending. |
+| 24.04 Noble LTS | 13.2 | 13.14.1 | 3.28.3 | 1.83 | Meets the declared compiler/CMake/Boost.JSON/URL floors; used by the manual packaging runner and `debian-derivatives.yml`. |
+| 26.04 Resolute LTS | 15.2 | 13.31 | 4.2.3 | 1.90 | Toolchain floors appear satisfied; `debian-derivatives.yml` now has a dedicated 26.04 matrix row with a verified image digest. |
 | 26.10 Stonking | 15.2 | 14.5 | 4.3.4 | not verified | debhelper 14.5 is present; actual behavior of compat level 13 with that debhelper and package availability are pending investigation. |
 
 These versions are static research recorded in
@@ -49,20 +49,23 @@ clean build in the target container.
 The package keeps `debhelper-compat (= 13)`; Ubuntu 26.10 and Debian
 testing/unstable ship debhelper 14.5, while Debian 13 and Ubuntu 24.04 ship
 13.x. Compatibility level 14 adds `dh_installsysusers` to the default
-sequence. `debian/rules` invokes `dh_installsysusers --no-scripts`
-explicitly (with a direct-install fallback) and does not use
-`dh-sequence-installsysusers` as a Build-Depends; do not raise the
-compatibility level without verifying generated maintainer scripts on every
-target release. Ubuntu 22.04 and earlier are not claimed; their default
-toolchains (for example GCC 11 on 22.04) do not meet the declared
-GCC 13/Clang 17 C++23 and Boost.JSON/URL floors without a separate
-backport path.
+sequence. `debian/rules` overrides `dh_installsysusers` to install the
+static `debian/i2pd.sysusers` policy directly and keeps the
+`dh-sequence-installsysusers` Build-Depends; the helper has no
+`--no-scripts` option. `dh_installsystemd` uses its standard generated
+snippets, and `override_dh_installtmpfiles` still installs the static
+policy directly. Do not raise the compatibility level without verifying
+generated maintainer scripts on every target release. Ubuntu 22.04 and
+earlier are not claimed; their default toolchains (for example GCC 11 on
+22.04) do not meet the declared GCC 13/Clang 17 C++23 and Boost.JSON/URL
+floors without a separate backport path.
 
-The prepared manual `debian-derivatives.yml` matrix currently builds
-Ubuntu 24.04 and 26.10 containers from a deterministic archive and runs
-package/lintian/install/remove/purge checks; Ubuntu 26.04 is listed as a
-supported baseline in `debian/README.source` but has no separate matrix row
-in that workflow yet. No Ubuntu run result exists for this revision.
+The prepared manual `debian-derivatives.yml` matrix builds Ubuntu 24.04,
+26.04 and 26.10 containers from a deterministic archive, enables the
+Ubuntu `universe` component, runs package/lintian/install/remove/purge
+checks and requests autopkgtest; an optional `run_ubuntu_upgrade_lifecycle`
+dispatch exercises the bumped Debian revision upgrade on Ubuntu 24.04. No
+Ubuntu run result exists for this revision.
 
 ## AppArmor and systemd defaults
 
@@ -70,10 +73,10 @@ Ubuntu enables AppArmor and systemd by default, so the common package's
 `dh_apparmor` integration and systemd unit are active on a normal Ubuntu
 installation. The router AppArmor profile is installed as
 `/etc/apparmor.d/usr.bin.i2pd` with a local include
-`/etc/apparmor.d/local/usr.bin.i2pd`; the maintained
-`contrib/apparmor/usr.bin.i2pd-tui` profile is intended for the TUI client
-and its package integration must be reviewed with the common manifests.
-The systemd unit uses the same `Type=exec`, `KillMode=mixed`,
+`/etc/apparmor.d/local/usr.bin.i2pd`; the `i2pd-tui` package ships
+`contrib/apparmor/usr.bin.i2pd-tui` as
+`/etc/apparmor.d/usr.bin.i2pd-tui` and conditionally reloads it through
+`dh_apparmor`. The systemd unit uses the same `Type=exec`, `KillMode=mixed`,
 `KillSignal=SIGINT`, `TimeoutStopSec=660`, `User=i2pd`, directory and
 sandbox settings as on Debian; the SysV script remains installed as a
 fallback. See [AppArmor profiles](APPARMOR.md) and
@@ -127,7 +130,7 @@ The local build and install commands are the common Debian ones:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.1.0-1_amd64.deb ./i2pd-tui_4.1.0-1_amd64.deb
+sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
 sudo systemctl status i2pd
 sudo service i2pd status
 ```

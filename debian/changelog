@@ -1,3 +1,24 @@
+i2pd (4.1.0-2) unstable; urgency=medium
+
+  * Debian packaging corrections for the unchanged upstream 4.1.0 release:
+    - Install the sysusers policy directly instead of invoking the
+      unsupported dh_installsysusers --no-scripts option.
+    - Let dh_installsystemd generate the standard systemd start/restart/stop
+      snippets while dh_installinit retains the SysV script action.
+    - Respect administrator dpkg-statoverride entries and retained
+      certificates.dpkg-old* backups during state repairs, and make the
+      preinst certificate-directory move collision-safe.
+    - Keep administrator-added files under /etc/i2pd on purge while still
+      removing package-owned conffiles, and exclude debian/ from the Debian
+      orig tarball.
+    - Document DEB_BUILD_OPTIONS=noopt/nodoc handling and the unsupported
+      cross-compilation limit, and keep the explicit init-system-helpers
+      Pre-Depends required by generated invoke-rc.d snippets.
+  * No upstream changes, new release or new tag; the Debian revision is the
+    only version change.
+
+ -- openi2pd maintainers <daviduhden@users.noreply.github.com>  Thu, 24 Dec 2026 00:00:00 +0000
+
 i2pd (4.1.0-1) unstable; urgency=medium
 
   * Release 4.1.0 with transport, parser and lifecycle hardening plus

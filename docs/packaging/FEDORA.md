@@ -84,7 +84,14 @@ rpmdev-setuptree
 The stable spec consumes the verified 4.1.0 release source asset
 (`openi2pd-4.1.0-source.tar.gz`) and verifies its SHA-256 file
 (`source.sha256`) in `%prep`; the rolling spec requires the full reviewed
-`git_hash` value. [`contrib/rpm/README.md`](../../contrib/rpm/README.md) is the
+`git_hash` value. The published v4.1.0 source archive predates the current
+`contrib/selinux` policy and `docs/packaging/SELINUX.md`; the stable and git
+`%prep` blocks explicitly fail with a clear diagnostic when those files are
+absent, rather than silently dropping `i2pd-selinux`. Do not invent a new
+release or checksum: official stable builds require a future release asset
+that contains these files, while manual pre-release CI uses a deterministic
+current-commit archive with a temporary checksum manifest.
+[`contrib/rpm/README.md`](../../contrib/rpm/README.md) is the
 authoritative procedure for placing the source, selecting Fedora 44/45/Rawhide
 and passing the rolling hash. Both specs use `%autosetup`, the CMake/Ninja
 `%cmake`/`%cmake_build`/`%cmake_install` flow, `RelWithDebInfo` builds with
@@ -180,9 +187,8 @@ directories are declarative: `/usr/lib/sysusers.d/i2pd.conf` creates the
 `/usr/lib/tmpfiles.d/i2pd.conf` creates `/var/lib/i2pd`, `/run/i2pd` and
 `/var/log/i2pd` with mode `0700` and owner `i2pd:i2pd`; the scripts do not run
 an imperative `useradd` or `groupadd`. CMake installs these basenames as
-`i2pd.conf`; the RPM spec/file lists and `%tmpfiles_create` basename must
-match that name (tracked as a pending spec alignment until the next manual
-CI run). The package payload deliberately contains no files or symlinks
+`i2pd.conf`; the RPM spec/file lists and `%tmpfiles_create i2pd.conf` match
+that name. The package payload deliberately contains no files or symlinks
 under `/var`, including no `/var` SELinux ghost entry. State, keys, netDb,
 torrent data and logs therefore remain outside package ownership and survive
 upgrades and rollback; remove them manually after backing them up if a full
@@ -261,8 +267,12 @@ sudo semanage port -l | grep -E 'openi2pd|i2pd'
 ```
 
 `getenforce` should report `Enforcing` on a host that uses SELinux
-enforcement. The policy design, type/port tables and booleans are documented
-in [SELinux policy](SELINUX.md). Do not disable enforcement, set permissive
+enforcement. Fedora base policies may already label `4444/tcp` as
+`kerberos_port_t` or `4447/tcp` as `jboss_management_port_t`; the package
+scriptlet warns and leaves those existing non-reserved labels unchanged, so
+move i2pd's HTTP/SOCKS ports or relabel them explicitly with `semanage port`.
+The policy design, type/port tables and booleans are documented in
+[SELinux policy](SELINUX.md). Do not disable enforcement, set permissive
 domains, mark domains unconfined, add `dontaudit` rules or use `audit2allow`
 to make local AVCs disappear; correct labels, booleans, ports or paths
 instead.
@@ -346,18 +356,24 @@ claim as pending validation.
 Historical manual run `51415543068` (Fedora RPM and Atomic validation) did
 not complete successfully. Recorded failures were the missing RPM
 `pkgconfig(systemd)` build dependency, the SELinux policy `portcon` module
-compile error and the Fedora VM/Atomic validation lanes lacking `/dev/kvm`
-on the hosted runner. Static corrections now add `systemd-devel` (provider of
-`pkgconfig(systemd)` for `%{?selinux_requires}`) and policycoreutils/
-desktop-file tooling, remove `portcon` statements from the loadable module
-and apply/remove the default port labels idempotently from the
-`i2pd-selinux` scriptlet using `semanage port` when SELinux is enabled, and
-make the VM jobs explicit opt-in with a runner capability report and TCG
-fallback where supported. These corrections are not validated until a
-fresh manual run passes on the corrected revision. Runs `51415543679`
-(Homebrew) and `51415564251` (service contracts) are tracked in
-[CI policy](../ci.md) separately. Do not claim Fedora package build, install,
-SELinux enforcing, service or upgrade validation.
+compile error, the Mock rebuild timeout/exit 137, and the Fedora Atomic
+validation lane lacking `/dev/kvm` on the hosted runner; the Fedora Cloud VM
+was not independently validated because the earlier build lanes failed.
+Static corrections now add `systemd-devel` (provider of `pkgconfig(systemd)`
+for `%{?selinux_requires}`) and policycoreutils/desktop-file tooling, remove
+`portcon` statements from the loadable module and apply/remove the default
+port labels idempotently from the `i2pd-selinux` scriptlet using `semanage
+port` when SELinux is enabled, preserve the `%selinux_modules_install`
+failure status, avoid destructive source-tree `bzip2` and duplicate
+port-label definitions, and make the VM jobs explicit opt-in with a runner
+capability report, derived Cloud boot timeouts and an opt-in Atomic TCG
+fallback. The Mock job has a larger timeout and captures container/build
+logs with an explicit no-RPMs diagnostic. These corrections are not
+validated until a fresh manual run passes on the corrected revision. Runs
+`51415543679` (Homebrew) and the service-contract and Agent Skills
+inventory lanes are tracked in [CI policy](../ci.md) separately. Do
+not claim Fedora package build, install, SELinux enforcing, service or
+upgrade validation.
 
 The spec files also received static alignment for `%tmpfiles_create
 i2pd.conf`, `%{sysusersdir}/i2pd.conf`/`i2pd.conf` tmpfiles file lists,

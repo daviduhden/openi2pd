@@ -10,7 +10,8 @@ locally. Local work is static review plus compile-free checks.
 ## Workflows and helpers
 
 - `.github/workflows/packaging.yml` runs the compile-free service,
-  build-system, SELinux, packaging, workflow and shell-policy contracts,
+  build-system, SELinux, packaging, workflow, shell-policy, packaging
+  inventory, metadata, documentation-link and documentation-nav contracts,
   checks AppArmor profiles with `apparmor_parser -Q -T`, stages every
   installable `I2PD_SERVICE_MANAGER` component (including `dinit` at
   `/etc/dinit.d/i2pd`) without building the router, builds the static
@@ -20,96 +21,135 @@ locally. Local work is static review plus compile-free checks.
   matrix (`fedora:44`, `fedora:45`, `fedora:rawhide`), SELinux policy
   compilation, a privileged mock rebuild and opt-in Fedora Cloud/bootc
   VM validation. `vm-capability` always reports the runner's
-  `/dev/kvm` state and whether VM jobs were requested. `run_vm` and
-  `run_atomic_vm` default to `false`; the Atomic job still requires a
-  readable/writable `/dev/kvm` and fails clearly when selected without
-  one. Hosted runners commonly lack KVM, so do not treat a skipped VM
-  job or the capability report as VM validation.
+  `/dev/kvm` state and whether VM jobs were requested. `run_vm`,
+  `run_atomic_vm` and `atomic_tcg` default to `false`; the Atomic job
+  requires readable/writable `/dev/kvm` unless `atomic_tcg` is explicitly
+  selected for slow TCG. `pinned_images` pins the reviewed Fedora
+  container and bootc base/builder digests. Hosted runners commonly lack
+  KVM, so do not treat a skipped VM job or the capability report as VM
+  validation. The Mock job captures container and build logs on failure
+  or timeout and reports an explicit no-RPMs diagnostic.
 - `.github/workflows/debian-derivatives.yml` validates the common
   Debian source package on official `debian:stable`, `debian:testing`,
   `debian:unstable`, `devuan/devuan:stable`, `devuan/devuan:testing`,
-  `devuan/devuan:unstable`, `ubuntu:24.04` and `ubuntu:26.10`
-  containers. It builds the source and binary packages from a clean
-  source extraction, runs `lintian`, installs/reinstalls/removes/purges
-  in the disposable container and parses the installed AppArmor
-  profiles without kernel loading. `run_upgrade_lifecycle` (default
-  `true`) builds a bumped `+ci1` Debian revision on Debian stable to
-  verify conffile, state and administrator directory-mode preservation.
-  `autopkgtest` runs on Debian/Ubuntu; Devuan stays disabled until the
-  DEP-8 `systemd` test dependency/non-systemd adaptation is reviewed.
-  `run_piuparts` (default `false`) runs host `piuparts` in a clean
-  chroot against the Debian stable package artifact.
+  `devuan/devuan:unstable`, `ubuntu:24.04`, `ubuntu:26.04` and
+  `ubuntu:26.10` containers with a verified digest for each pinned image.
+  It builds the source and binary packages from a clean source extraction,
+  enables Ubuntu `universe`, runs `lintian`, installs/reinstalls/removes/purges
+  in the disposable container, installs `systemd` where available without
+  starting services, runs the smoke test after reinstall/upgrade and parses
+  the installed AppArmor profiles without kernel loading.
+  `run_upgrade_lifecycle` (default `true`) builds a bumped `+ci1` Debian
+  revision on Debian stable; `run_ubuntu_upgrade_lifecycle` (default
+  `false`) does the same on Ubuntu 24.04. `autopkgtest` runs on
+  Debian/Ubuntu and is now requested on Devuan as well; a missing Devuan
+  `autopkgtest` package fails explicitly. `run_piuparts` (default `false`)
+  runs host `piuparts` in a clean chroot against the Debian stable package
+  artifact. The workflow declares `actions: read` for artifact download.
 - `.github/workflows/arch-artix.yml` validates the checked-in
-  `contrib/arch/` and `contrib/artix/` `PKGBUILD` recipes on official
-  `archlinux:base-devel` and Artix `base-openrc`, `base-runit`, `base-s6`
-  and `base-dinit` containers. It runs `makepkg`, `namcap`, package
-  metadata inspection, pacman install/reinstall/pkgrel+1 upgrade/remove
-  checks and static init-file validation. `run_clean_chroot` (default
-  `false`) runs the privileged Arch `devtools` clean-chroot build; it
-  requires mount/namespace privileges and reports failure rather than
-  falling back to a dirty build.
+  stable and `openi2pd-git` `contrib/arch/` and `contrib/artix/`
+  `PKGBUILD` recipes on official `archlinux:base-devel` and Artix
+  `base-openrc`, `base-runit`, `base-s6` and `base-dinit` containers. It
+  runs `makepkg`, compares rendered `makepkg --printsrcinfo` with the
+  checked-in `.SRCINFO`, runs `namcap`, inspects package metadata and
+  payload policy, checks pacman install/reinstall/dotted pkgrel upgrade/
+  remove, validates static init files and asserts Artix packages carry no
+  systemd unit/libsystemd dependency. `run_clean_chroot` (default `false`)
+  runs the privileged Arch `devtools` clean-chroot build; it requires
+  mount/namespace privileges and reports failure rather than falling back
+  to a dirty build.
 - `.github/workflows/apparmor-reproducibility.yml` parses the router,
   TUI and container AppArmor profiles in memory-only mode inside Ubuntu,
-  recording `enforcement=not-tested-in-container`. It also builds the
-  Debian source/binary packages twice from identical `/work` paths and
-  compares package artifacts by SHA-256 and `diffoscope`; any byte
-  difference fails the comparison. Evidence includes the reproducible
-  source archive.
+  checking anchored `mixr`, brace balance, ancestor/TUI/container rules and
+  forbidden complain/unconfined/permissive/dontaudit rules while recording
+  `enforcement=not-tested-in-container`. It also builds the Debian
+  source/binary packages twice from identical `/work` paths and compares
+  package artifacts by SHA-256 and `diffoscope`; any byte difference or
+  diffoscope tool failure/timeout fails the comparison. Container outputs
+  are chowned to the runner before finalization. Evidence includes the
+  reproducible source archive.
 - `.github/workflows/homebrew-formula.yml` validates the Linux formula on
-  x86_64 and arm64 runners and can build source bottles as evidence
+  x86_64 and arm64 runners, validates the tap copy through `--tap-formula`,
+  requires canonical `i2pd` paths and can build source bottles as evidence
   only; bottles are never published.
 - `.github/workflows/packaging-metadata.yml` runs the metadata
-  synchronizer check and, on an explicit write dispatch, prepares a patch
-  in the workspace. It never commits or pushes.
+  synchronizer check and, on an explicit write dispatch, requires
+  Debian/Android version preconditions before updating owned metadata,
+  validates `--changelog-date` round-trip, moves evidence logs outside the
+  tracked diff, and prepares a patch including newly created packaging
+  files via `git add -N` while excluding `metadata-out`. It never commits
+  or pushes.
 
 Helper commands:
 
 - `contrib/ci/prepare-source-archive.sh [OUTPUT_DIR]` builds two
   byte-identical `git archive --format=tar --prefix="openi2pd-<version>/"`
-  streams with `gzip -n`, compares them, verifies the archive commit id,
-  writes `source.sha256` and `source-reproducibility.txt`, and exports
-  `I2PD_VERSION`, `SOURCE_ARCHIVE`, `SOURCE_SHA256_FILE`,
-  `SOURCE_REVISION` and `SOURCE_DATE_EPOCH` through `GITHUB_ENV`.
+  streams with `gzip -n`, compares them, verifies the archive commit id by
+  decompressing to the temporary work directory (avoiding a gzip-SIGPIPE
+  pipeline under pipefail), writes `source.sha256` and
+  `source-reproducibility.txt`, and exports `I2PD_VERSION`,
+  `SOURCE_ARCHIVE`, `SOURCE_SHA256_FILE`, `SOURCE_REVISION` and
+  `SOURCE_DATE_EPOCH` through `GITHUB_ENV`.
 - `contrib/ci/finalize-artifacts.sh OUTPUT_DIR PLATFORM VARIANT [IMAGE]`
   writes `BUILDINFO` and recursive `SHA256SUMS`, verifies the checksums
   and makes artifacts readable. It never uploads or publishes.
 - `contrib/ci/debian-derivative-test.sh` runs as root inside a
   Debian-derived container. `MODE=full` builds, lints, inspects,
-  installs, reinstalls, removes and purges the package and writes
-  evidence; `MODE=upgrade-lifecycle` builds and installs a bumped
+  installs, reinstalls, runs the smoke test, removes and purges the package
+  and writes evidence; `MODE=upgrade-lifecycle` builds and installs a bumped
   revision upgrade; `MODE=repro-build` only emits package artifacts for
-  comparison. It writes a temporary `/usr/sbin/policy-rc.d` returning
-  101 so package installation does not start the daemon, and never
-  claims a service or enforcing-kernel test.
+  comparison. It enables Ubuntu `universe`, installs optional `autopkgtest`
+  only when requested and `systemd` only when available (without starting
+  services), writes a temporary `/usr/sbin/policy-rc.d` returning 101 so
+  package installation does not start the daemon, chowns output to
+  `HOST_UID`/`HOST_GID` when set, and never claims a service or
+  enforcing-kernel test.
 - `contrib/ci/arch-build-test.sh` runs as root inside an Arch/Artix
   container. It renders temporary copies of the checked-in `PKGBUILD`s
   against the deterministic source archive and checksum (the tracked
-  release source URL/checksum is not modified), builds split packages
-  with `makepkg`, runs `namcap`, performs pacman lifecycle checks and
-  validates init files statically. `BUILD_MODE=clean-chroot` requires
+  release source URL/checksum is not modified), checks `I2PD_VERSION`
+  parity, builds split packages with `makepkg` into the explicit PKGDEST,
+  compares generated/checked-in `.SRCINFO`, rejects `/var` and `/run/i2pd`
+  package payloads, runs `namcap`, performs pacman lifecycle checks with
+  dotted pkgrel upgrade derivation and validates init files statically.
+  For git recipes the temporary copy points `_source_dir` at the archived
+  product version and replaces `pkgver()` with the static product version
+  so the local archive needs no `.git` checkout; the checked-in VCS recipe
+  and commit pin stay unchanged. Artix packages are checked for no systemd
+  unit/libsystemd dependency; the helper notes whether Artix
+  `esysusers`/`etmpfiles` are available. `BUILD_MODE=clean-chroot` requires
   `devtools` and a privileged container; `VALIDATE_UPGRADE=0` skips the
-  pkgrel+1 rebuild.
+  upgrade rebuild. Container output is chowned to the runner when
+  `HOST_UID`/`HOST_GID` are set.
 - `contrib/ci/apparmor-validation.sh OUTPUT_DIR [PROJECT_ROOT]` installs
   `apparmor` only if needed, runs `apparmor_parser -Q -T` in
-  memory-only mode for the maintained profiles, checks static profile
-  invariants and writes a report that explicitly records container
-  enforcement as not tested.
+  memory-only mode for the maintained profiles, checks anchored `mixr`,
+  brace balance, ancestor/TUI/container rules and rejects
+  complain/unconfined/permissive/dontaudit rules after stripping comments,
+  and writes a report that explicitly records container enforcement as not
+  tested.
 - `contrib/ci/reproducibility-compare.sh DIR_A DIR_B REPORT_DIR`
   compares matching package artifacts with SHA-256 and runs `diffoscope`
-  for each pair. It exits non-zero when package bytes differ and records
-  the result in `comparison.txt`, per-file diffoscope reports and
-  `SHA256SUMS.a`/`SHA256SUMS.b`.
+  for each pair. It truncates `SHA256SUMS.a`/`SHA256SUMS.b` per run, exits
+  non-zero when package bytes differ or diffoscope fails/times out even if a
+  SHA matches, and records the result in `comparison.txt` and per-file
+  diffoscope reports.
 - `contrib/ci/fedora-rpm-build.sh` runs in a Fedora container as root.
   It installs build packages with dnf, verifies the local source archive
   and manifest, builds the SRPM/binary RPMs (and an optional release-2
   upgrade set for the VM job), checks package split/payloads/scripts/
   checksums, runs `rpmlint` and writes `SHA256SUMS` and `BUILDINFO` into
-  the workspace output directory.
+  the workspace output directory; it chowns output to `HOST_UID`/`HOST_GID`
+  when supplied.
 - `contrib/ci/fedora-vm-test.sh` boots a Fedora Cloud qcow2 image with
-  QEMU and runs the traditional install/upgrade/remove validation.
+  QEMU and runs the traditional install/upgrade/remove validation, deriving
+  a longer default boot timeout for TCG.
 - `contrib/ci/fedora-atomic-vm-test.sh` builds a derived bootc image,
-  converts it to qcow2 with bootc-image-builder and boots it with KVM for
-  the bootc/rpm-ostree validation oneshot.
+  converts it to qcow2 with bootc-image-builder and boots it with KVM (or
+  opt-in TCG when `ATOMIC_VM_ALLOW_TCG=1`) for the bootc/rpm-ostree
+  validation oneshot; it installs unsigned local CI RPMs with
+  `--nogpgcheck`/`localpkg_gpgcheck=False`, cleans package residue and
+  records image provenance.
 
 The workflows consume `debian/`, `contrib/rpm/i2pd.spec`,
 `contrib/selinux/openi2pd.*`, `contrib/apparmor/*`,
@@ -156,13 +196,16 @@ Names are unique per workflow variant:
   and `fedora-atomic-vm-evidence`.
 - Debian derivatives: `deb-debian-stable`, `deb-debian-testing`,
   `deb-debian-unstable`, `deb-devuan-stable`, `deb-devuan-testing`,
-  `deb-devuan-unstable`, `deb-ubuntu-24.04`, `deb-ubuntu-26.10`,
-  `deb-debian-upgrade-lifecycle` and `deb-piuparts-<distribution>`.
+  `deb-devuan-unstable`, `deb-ubuntu-24.04`, `deb-ubuntu-26.04`,
+  `deb-ubuntu-26.10`, `deb-debian-upgrade-lifecycle`,
+  `deb-ubuntu-upgrade-lifecycle` and `deb-piuparts-<distribution>`.
   Each contains `base/` or `upgrade/` `.deb`/`.ddeb`/`.dsc`/`.changes`/
   `.buildinfo`/orig and Debian tar files, build/lintian/autopkgtest
   logs, metadata, `BUILDINFO` and `SHA256SUMS` as applicable.
-- Arch/Artix: `pkg-arch`, `pkg-artix-openrc`, `pkg-artix-runit`,
-  `pkg-artix-s6`, `pkg-artix-dinit` and `pkg-arch-clean-chroot`, with
+- Arch/Artix: `pkg-arch`, `pkg-arch-git`, `pkg-artix-openrc`,
+  `pkg-artix-git-openrc`, `pkg-artix-runit`, `pkg-artix-git-runit`,
+  `pkg-artix-s6`, `pkg-artix-git-s6`, `pkg-artix-dinit`,
+  `pkg-artix-git-dinit` and `pkg-arch-clean-chroot`, with
   `.pkg.tar.zst` split packages under `packages/base` and
   `packages/upgrade`, `.SRCINFO` files, metadata/namcap/init evidence and
   `BUILDINFO`/`SHA256SUMS`.
@@ -181,12 +224,15 @@ downloads a checksum file and verifies SHA-256 before boot. A mirror can
 be supplied with `FEDORA_CLOUD_BASE_URL`; no checksum check may be
 skipped. The bootc base image defaults to
 `quay.io/fedora/fedora-bootc:45`, and the builder defaults to
-`quay.io/centos-bootc/bootc-image-builder:latest`; the builder tag is
-not digest-pinned, so record the inspected image identity from the
-artifact and review a pin before treating a run as release evidence.
+`quay.io/centos-bootc/bootc-image-builder:latest`. With `pinned_images`
+selected, the workflow pins both to verified manifest-list digests
+(`fedora-bootc:45@sha256:2f7f370afc8062516078752ca0892ce07ae38c9b356705d57a56f63d76dff8f9`
+and `bootc-image-builder:latest@sha256:705513cdf429c3c02828b213a40ae37990499dcd95870ba70a64c505b2a43e5d`);
+still record the inspected image identity from the artifact.
 
 Debian derivatives use official `debian:stable/testing/unstable`,
-`devuan/devuan:stable/testing/unstable`, `ubuntu:24.04` and `ubuntu:26.10`.
+`devuan/devuan:stable/testing/unstable`, `ubuntu:24.04`, `ubuntu:26.04` and
+`ubuntu:26.10`.
 Arch uses `archlinux:base-devel`; Artix uses the official
 `artixlinux/artixlinux:base-{openrc,runit,s6,dinit}` images. The
 AppArmor job uses `ubuntu:24.04`; reproducibility uses `debian:stable`.
@@ -268,10 +314,13 @@ No workflow or package build in this tree has been executed for the
 current local changes; every lane is **Implemented / static**,
 **Pending CI compilation** and/or **Pending CI tests**. Historical
 manual runs `51415543068` (Fedora `pkgconfig(systemd)`, SELinux
-`portcon`, missing KVM), `51415564251` (service-contract checker and
-Agent Skills inventory) and `51415543679` (Homebrew style) are recorded
+`portcon`, Mock timeout/exit 137, Atomic VM missing KVM),
+`51415564251` (service-contract checker), `51415562961` (Agent Skills
+inventory) and `51415543679` (Homebrew style) are recorded
 in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md` and do not validate the
-current revision. Dispatch the manual packaging workflows only after
+current revision. Helper scripts are maintained with executable mode and
+workflows invoke them through `bash` where a shell is required. Dispatch
+the manual packaging workflows only after
 the tree is published and review every run, artifact checksum and
 capability report; do not invent outcomes for in-progress, skipped or
 unavailable jobs. The `docs/packaging/` pages are owned by the

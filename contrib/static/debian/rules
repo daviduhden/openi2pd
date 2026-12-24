@@ -35,8 +35,13 @@ override_dh_auto_build override_dh_auto_test override_dh_auto_clean override_dh_
 override_dh_auto_install:
 	sh debian/install-payload.sh "$(DEB_HOST_ARCH)" "$(PKG)"
 
+# Keep the standard systemd helper actions: compat 13 dh_installinit
+# skips native systemd units and manages the SysV script through
+# invoke-rc.d, while dh_installsystemd installs and enables i2pd.service
+# and emits the standard start/restart/stop snippets. Those snippets are
+# inert on non-systemd hosts or when policy-rc.d denies the action.
 override_dh_installsystemd:
-	dh_installsystemd --no-start
+	dh_installsystemd
 
 # The binary is already stripped and statically linked: there is no separate
 # debug info to extract and no shared library dependency list to compute, so
@@ -48,6 +53,6 @@ override_dh_strip override_dh_dwz override_dh_shlibdeps override_dh_makeshlibs:
 override_dh_builddeb:
 	dh_builddeb -- -Zxz
 
-# dh_installinit owns the single enable/start/stop action through invoke-rc.d,
-# which reaches i2pd.service on a systemd host and /etc/init.d/i2pd otherwise.
-# dh_installsystemd remains at its default --no-start to avoid a second action.
+# Service integration is split as in the regular package: compat 13
+# dh_installinit manages /etc/init.d/i2pd, and dh_installsystemd manages
+# the native i2pd.service unit.

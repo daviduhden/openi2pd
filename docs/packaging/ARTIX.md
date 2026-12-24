@@ -21,9 +21,10 @@ README. Artix does not require systemd or `libsystemd` as PID 1; each base
 package builds with `I2PD_SERVICE_MANAGER=none` and installs no service,
 and the selected init package installs only its own init files from the
 same release archive. The base package ships
-`/usr/lib/sysusers.d/openi2pd.conf` and
-`/usr/lib/tmpfiles.d/openi2pd.conf` and depends on Artix `esysusers` and
-`etmpfiles`; their pacman hooks create the `i2pd` account and private
+`/usr/lib/sysusers.d/i2pd.conf` and
+`/usr/lib/tmpfiles.d/i2pd.conf` and depends on the official Artix
+`esysusers` and `etmpfiles` packages (verified in the Artix package
+repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
 The recipes are **Implemented / static** and await `makepkg`/namcap,
@@ -94,20 +95,19 @@ manually for the drain); s6/s6-rc use `down-signal` `INT` and
 `timeout-kill` `660000`; dinit uses `term-signal = INT` and
 `stop-timeout = 660`.
 
-**Static metadata discrepancy to reconcile:** `contrib/dinit/i2pd` and its
-README require dinit 0.19 because `restart = on-failure` was added there,
-while `contrib/artix/openi2pd-dinit/PKGBUILD` currently declares
-`dinit>=0.17` (and its README repeats that floor). The package dependency
-must be aligned to the descriptor's minimum before validation/publication.
-The `openi2pd-s6` package installs the s6-rc source definition under
+`contrib/dinit/i2pd`, its README and the
+`contrib/artix/openi2pd-dinit/PKGBUILD` all require dinit 0.19 because
+`restart = on-failure` was added there. The `openi2pd-s6` package installs
+the s6-rc source definition under
 `/etc/s6/sv/i2pd`; no live supervision directory is created and no service
 starts automatically.
 
 ## Accounts, directories and configuration
 
-On Artix without systemd, the base package declares `/usr/lib/sysusers.d/openi2pd.conf`
-and `/usr/lib/tmpfiles.d/openi2pd.conf` and depends on Artix `esysusers`
-and `etmpfiles`; those hooks create the `i2pd` account and the private
+On Artix without systemd, the base package declares
+`/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf` and
+depends on Artix `esysusers` and `etmpfiles`; those hooks create the `i2pd`
+account and the private
 `/var/lib/i2pd`, `/run/i2pd` and `/var/log/i2pd` directories (`0700`,
 `i2pd:i2pd`) without systemd. The init runscripts also create the paths
 they own as documented in the contrib definitions. Verify the account,
@@ -165,20 +165,28 @@ variant for that test. Exact package filenames come from
 ## Validation status and limits
 
 The manual `arch-artix.yml` workflow is prepared with Artix
-OpenRC/runit/s6/dinit container jobs: it renders the checked-in `PKGBUILD`
-sets against a deterministic source archive, builds them with `makepkg`,
-runs namcap, inspects metadata, exercises pacman install/reinstall/upgrade/
-remove and checks init-service files statically for each init. It never
-starts an init system or service and never publishes packages; no result
-exists for this revision. The `perl-packaging-inventory` contract also
-validates the Artix metadata and `.SRCINFO` pairing, and the packaging
-service-contract job shell-checks every `PKGBUILD`.
+OpenRC/runit/s6/dinit container jobs plus the `openi2pd-git` git-snapshot
+rows: it renders the checked-in `PKGBUILD` sets against a deterministic
+source archive, builds them with `makepkg`, runs namcap, inspects metadata,
+compares generated/checked-in `.SRCINFO`, exercises pacman
+install/reinstall/upgrade/remove and checks init-service files statically
+for each init. The git recipe render substitutes the archived top directory
+and a static product `pkgver()` without changing its checked-in VCS pin. It
+never starts an init system or service and never publishes packages; no
+result exists for this revision. The
+`perl-packaging-inventory` and `update-packaging-metadata.pl --check`
+contracts validate Artix metadata, versioned `depends`/`provides` and
+`.SRCINFO` pairing, and the packaging service-contract job shell-checks
+every `PKGBUILD`.
 
 No Artix package build, clean-chroot test, pacman lifecycle test,
 OpenRC/runit/s6/dinit service start, account/directory test or package
-update test has passed for this revision. The dinit dependency
-discrepancy noted above remains open. No Artix repository or AUR
-submission exists. Rollback/update behavior across init packages and the
-`openi2pd` versus `i2pd` package-name conflicts remain **Pending CI** in
-the [compatibility matrix](COMPATIBILITY.md). The static recipes are not
+update test has passed for this revision. The `esysusers`/`etmpfiles`
+dependency names are verified in the official Artix repository metadata; if
+a future image lacks them the container helper records
+`esysusers_etmpfiles=unavailable-on-this-distribution` rather than
+inventing an alternative package. No Artix repository or AUR submission
+exists. Rollback/update behavior across init packages and the `openi2pd`
+versus `i2pd` package-name conflicts remain **Pending CI** in the
+[compatibility matrix](COMPATIBILITY.md). The static recipes are not
 evidence of Artix support.

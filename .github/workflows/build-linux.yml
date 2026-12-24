@@ -197,8 +197,8 @@ jobs:
             cmake --install build-install --prefix "$prefix" --component "$component"
           done
           test -f "$prefix/lib/systemd/system/i2pd.service"
-          test -f "$prefix/lib/sysusers.d/openi2pd.conf"
-          test -f "$prefix/lib/tmpfiles.d/openi2pd.conf"
+          test -f "$prefix/lib/sysusers.d/i2pd.conf"
+          test -f "$prefix/lib/tmpfiles.d/i2pd.conf"
           test -f "$prefix/include/privsep/Protocol.h"
           # Exercise DESTDIR independently of the configured prefix.
           dest="$RUNNER_TEMP/openi2pd-dest"

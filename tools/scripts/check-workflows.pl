@@ -113,6 +113,8 @@ q!if (-not $process.WaitForExit(5000)) { throw 'startup probe cleanup deadline' 
     push @errors, required_workflow_errors( $dir, \%texts, \%blocks_for );
     push @errors, packaging_contract_errors( \%texts, \%blocks_for );
     push @errors, packaging_workflow_contract_errors( \%texts );
+    push @errors, homebrew_formula_contract_errors( \%texts );
+    push @errors, packaging_metadata_contract_errors( \%texts );
     push @errors, rpm_contract_errors( \%texts, \%blocks_for );
 
     if (@errors) {
@@ -239,6 +241,7 @@ sub workflow_perl_errors {
         if ( $file eq 'validation.yml' ) {
             push @commands,
               'perl tests/i18n-catalog-fixtures.t',
+              'perl tools/tests/packaging-inventory.t',
               'cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-log-privacy.cmake',
               'cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake';
         }
@@ -1754,6 +1757,8 @@ sub required_workflow_errors {
           mock-build fedora-vm-validation fedora-atomic-vm)],
         'packaging.yml' => [qw(service-contracts service-install-matrix
           static-musl container-image debian)],
+        'homebrew-formula.yml' => [qw(formula-linux)],
+        'packaging-metadata.yml' => [qw(metadata)],
     );
     for my $file ( sort keys %required ) {
         if ( !exists $texts->{$file} ) {
@@ -1776,6 +1781,10 @@ sub packaging_contract_errors {
       // q{};
     for my $required (
         'perl tools/scripts/check-workflows.pl',
+        'perl scripts/packaging/check-packaging-inventory.pl',
+        'perl tools/scripts/update-packaging-metadata.pl --check',
+        'perl tools/scripts/check-doc-links.pl',
+        'perl tools/scripts/check-doc-nav.pl',
         'perl tools/scripts/check-shell-policy.pl',
         'apparmor_parser -Q -T',
         'contrib/apparmor/usr.bin.i2pd',
@@ -1843,7 +1852,7 @@ sub rpm_contract_errors {
     my @violations;
     my $rpm = $texts->{'rpm-distribution.yml'} // q{};
     return @violations unless length $rpm;
-    for my $name (qw(run_vm run_atomic_vm)) {
+    for my $name (qw(run_vm run_atomic_vm atomic_tcg)) {
         push @violations,
           boolean_input_default_false_errors( 'rpm-distribution.yml',
             $rpm, $name );
@@ -1873,17 +1882,19 @@ sub rpm_contract_errors {
     if ( $atomic !~ /if:\s*\$\{\{\s*inputs\.run_atomic_vm\s*\}\}/x
         || index( $atomic, 'atomic-vm-evidence/fedora-45/vm-capability.txt' ) < 0
         || index( $atomic, 'Require KVM access' ) < 0
-        || index( $atomic, 'contrib/ci/fedora-atomic-vm-test.sh' ) < 0 )
+        || index( $atomic, 'contrib/ci/fedora-atomic-vm-test.sh' ) < 0
+        || index( $atomic, 'inputs.atomic_tcg' ) < 0
+        || index( $atomic, 'quay.io/fedora/fedora-bootc:45@sha256:' ) < 0
+        || index( $atomic,
+            'quay.io/centos-bootc/bootc-image-builder:latest@sha256:' ) < 0 )
     {
         push @violations,
-          "rpm-distribution.yml: Fedora Atomic VM job must be opt-in and require KVM";
+          "rpm-distribution.yml: Fedora Atomic VM job must be opt-in and require KVM unless atomic_tcg is enabled; bootc images must be pinned";
     }
     my $rpm_build = $blocks_for->{'rpm-distribution.yml'}{'rpm-build'} // q{};
     for my $required (
-        'git archive --format=tar --prefix="$prefix/" HEAD',
-        'gzip -n',
-        'cmp "$tmp/1.tar.gz" "$tmp/2.tar.gz"',
-        'dist/source.sha256',
+        'contrib/ci/prepare-source-archive.sh dist',
+        'dist/source-reproducibility.txt',
         'dist/BUILDINFO',
         'SOURCE_DATE_EPOCH',
         'SOURCE_REVISION',
@@ -1912,6 +1923,75 @@ sub rpm_contract_errors {
     return @violations;
 }
 
+sub homebrew_formula_contract_errors {
+    my ($texts) = @_;
+    my @violations;
+    my $homebrew = $texts->{'homebrew-formula.yml'} // q{};
+    return @violations unless length $homebrew;
+    for my $required (
+        'perl tools/scripts/update-packaging-metadata.pl --check',
+        '--tap-formula "$HOMEBREW_TAP_DIR/Formula/openi2pd.rb"',
+        'brew style daviduhden/openi2pd/openi2pd',
+        'brew audit --strict --online daviduhden/openi2pd/openi2pd',
+        'brew install --build-from-source daviduhden/openi2pd/openi2pd',
+        'brew test openi2pd',
+        'brew linkage --test openi2pd',
+        'brew services info openi2pd',
+        'inputs.build_bottles',
+        'name: Upload Homebrew source bottles (never published)',
+        'config_dir="$prefix/etc/i2pd"',
+        'certs_dir="$keg/share/i2pd/certificates"',
+      )
+    {
+        push @violations,
+          "homebrew-formula.yml: formula maintenance contract missing '$required'"
+          if index( $homebrew, $required ) < 0;
+    }
+    for my $forbidden (
+        'etc/openi2pd', 'var/lib/openi2pd', 'share/openi2pd',
+        'var/log/openi2pd')
+    {
+        push @violations,
+          "homebrew-formula.yml: formula must not accept noncanonical path '$forbidden'"
+          if index( $homebrew, $forbidden ) >= 0;
+    }
+    return @violations;
+}
+
+sub packaging_metadata_contract_errors {
+    my ($texts) = @_;
+    my @violations;
+    my $metadata = $texts->{'packaging-metadata.yml'} // q{};
+    return @violations unless length $metadata;
+    for my $required (
+        'perl tools/scripts/update-packaging-metadata.pl --check',
+        'perl tools/scripts/update-packaging-metadata.pl "${args[@]}"',
+        '--write',
+        '--changelog-date',
+        'if: ${{ !inputs.write }}',
+        'TARGET_VERSION must match debian/changelog',
+        'android/app/build.gradle',
+        'did not round-trip',
+        'git add -N -- "${untracked[@]}"',
+        "':(exclude)metadata-out'",
+        'git diff --binary > metadata-out/packaging-metadata.patch',
+        'cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake',
+        'inputs.version',
+        'inputs.source_sha256',
+        'inputs.changelog_date',
+        'name: packaging-metadata-output',
+      )
+    {
+        push @violations,
+          "packaging-metadata.yml: metadata maintenance contract missing '$required'"
+          if index( $metadata, $required ) < 0;
+    }
+    push @violations,
+      "packaging-metadata.yml: metadata export must not commit or push"
+      if $metadata =~ /^\s*(?:git\s+commit|git\s+push)\b/mx;
+    return @violations;
+}
+
 sub packaging_workflow_contract_errors {
     my ($texts) = @_;
     my @violations;
@@ -1929,7 +2009,7 @@ sub packaging_workflow_contract_errors {
         'apparmor-reproducibility.yml' => [
             qw(contrib/ci/prepare-source-archive.sh
             contrib/ci/apparmor-validation.sh
-            contrib/ci/debian-derivative-test.sh
+            /ci/debian-derivative-test.sh
             contrib/ci/reproducibility-compare.sh)
         ],
     );
@@ -1937,7 +2017,9 @@ sub packaging_workflow_contract_errors {
         'debian-derivatives.yml' => [
             'debian:stable', 'debian:testing', 'debian:unstable',
             'devuan/devuan:stable', 'devuan/devuan:testing',
-            'devuan/devuan:unstable', 'ubuntu:24.04', 'ubuntu:26.10',
+            'devuan/devuan:unstable', 'ubuntu:24.04', 'ubuntu:26.04',
+            'ubuntu:26.10', 'actions: read', 'run_ubuntu_upgrade_lifecycle',
+            'ubuntu-upgrade-lifecycle', 'autopkgtest: "1"',
             'SOURCE_DATE_EPOCH', 'SOURCE_REVISION', 'SOURCE_ARCHIVE',
             'SOURCE_SHA256_FILE', 'I2PD_VERSION', 'GITHUB_SHA',
             'MODE: upgrade-lifecycle', 'inputs.run_upgrade_lifecycle',
@@ -1952,9 +2034,11 @@ sub packaging_workflow_contract_errors {
             'artixlinux/artixlinux:base-runit',
             'artixlinux/artixlinux:base-s6',
             'artixlinux/artixlinux:base-dinit',
-            'contrib/arch/openi2pd', 'contrib/artix/openi2pd',
+            'contrib/arch/openi2pd', 'contrib/arch/openi2pd-git',
+            'contrib/artix/openi2pd', 'contrib/artix/openi2pd-git',
             'contrib/artix/openi2pd-openrc', 'contrib/artix/openi2pd-runit',
             'contrib/artix/openi2pd-s6', 'contrib/artix/openi2pd-dinit',
+            'HOST_UID', 'HOST_GID',
             'INIT_SYSTEM', 'RECIPE_DIRS', 'VALIDATE_UPGRADE',
             'BUILD_MODE: clean-chroot', '--privileged',
             'inputs.run_clean_chroot', 'SOURCE_DATE_EPOCH',
@@ -1967,6 +2051,7 @@ sub packaging_workflow_contract_errors {
             'diffoscope', 'MODE=repro-build', 'SOURCE_DATE_EPOCH',
             'SOURCE_REVISION', 'SOURCE_ARCHIVE', 'SOURCE_SHA256_FILE',
             'I2PD_VERSION', 'GITHUB_SHA',
+            'HOST_UID', 'HOST_GID',
             'name: apparmor-profiles-report',
             'name: reproducibility-debian',
             'name: reproducibility-source-archive'
@@ -1981,7 +2066,7 @@ sub packaging_workflow_contract_errors {
             }
         }
         my @digests = $text =~ /\@sha256:[0-9a-f]{64}/gx;
-        my $minimum = $file eq 'debian-derivatives.yml' ? 4
+        my $minimum = $file eq 'debian-derivatives.yml' ? 8
           : $file eq 'arch-artix.yml' ? 5
           : 2;
         if ( scalar(@digests) < $minimum ) {

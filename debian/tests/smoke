@@ -77,7 +77,7 @@ if dpkg-query -L i2pd | grep -qE '/usr/share/applications/openi2pd\.desktop|/ico
 	fail "i2pd contains TUI desktop assets"
 fi
 tui_etc=$(dpkg-query -L i2pd-tui | grep '^/etc/' |
-	grep -vx '/etc/apparmor.d/usr.bin.i2pd-tui' || true)
+	grep -vxE '/etc/|/etc/apparmor\.d/|/etc/apparmor\.d/usr\.bin\.i2pd-tui' || true)
 if [ -n "$tui_etc" ]; then
 	fail "i2pd-tui contains daemon configuration or unexpected /etc files"
 fi
@@ -255,8 +255,31 @@ grep -q '^Format: https://www.debian.org/doc/packaging-manuals/copyright-format/
 	/usr/share/doc/i2pd/copyright || fail "copyright is not DEP-5 formatted"
 grep -q '^profile i2pd .*flags=(attach_disconnected)' /etc/apparmor.d/usr.bin.i2pd ||
 	fail "AppArmor profile header is missing"
-grep -q 'mixr' /etc/apparmor.d/usr.bin.i2pd ||
-	fail "AppArmor profile does not allow the privsep worker exec"
+awk '
+	/^[[:space:]]*#/ { next }
+	{
+		line = $0
+		sub(/^[[:space:]]+/, "", line)
+		sub(/[[:space:]]+$/, "", line)
+		if (line == "/{usr/,}bin/i2pd mixr,") found = 1
+		if (line == "/{usr/,}bin/i2pd mr,") bad = 1
+	}
+	END { exit !(found && !bad) }
+' /etc/apparmor.d/usr.bin.i2pd ||
+	fail "AppArmor profile must anchor /{usr/,}bin/i2pd mixr without mr"
+for rule in '/ r,' '/var/ r,' '/var/lib/ r,' '/var/log/ r,' \
+	'/var/lib/i2pd/ rwk,' '/var/lib/i2pd/** rwk,' \
+	'/var/log/i2pd/** rw,' '#include <abstractions/ssl_certs>'; do
+	grep -Fq "$rule" /etc/apparmor.d/usr.bin.i2pd ||
+		fail "AppArmor profile lacks required rule: $rule"
+done
+for profile_file in /etc/apparmor.d/usr.bin.i2pd \
+	/etc/apparmor.d/usr.bin.i2pd-tui; do
+	if grep -v '^[[:space:]]*#' "$profile_file" |
+		grep -Eq '(^|[[:space:]])(permissive|unconfined_domain|complain|unconfined|dontaudit)([[:space:];{]|$)'; then
+		fail "AppArmor profile contains a forbidden rule: $profile_file"
+	fi
+done
 grep -q 'include if exists <local/usr.bin.i2pd>' \
 	/etc/apparmor.d/usr.bin.i2pd ||
 	fail "AppArmor profile lacks the local include"
@@ -266,6 +289,12 @@ grep -q '^profile i2pd-tui .*flags=(attach_disconnected)' \
 grep -q 'include if exists <local/usr.bin.i2pd-tui>' \
 	/etc/apparmor.d/usr.bin.i2pd-tui ||
 	fail "TUI AppArmor profile lacks the local include"
+for rule in 'owner @{HOME}/.i2pd/i2pd.conf r,' \
+	'owner @{HOME}/.i2pd/i2pd-tui.sock rw,' \
+	'/var/lib/i2pd/i2pd-tui.sock rw,' '/dev/tty rw,'; do
+	grep -Fq "$rule" /etc/apparmor.d/usr.bin.i2pd-tui ||
+		fail "TUI AppArmor profile lacks required rule: $rule"
+done
 if grep -Fq '/var/lib/i2pd/**' /etc/apparmor.d/usr.bin.i2pd-tui ||
 	grep -Fq 'abstractions/nameservice' /etc/apparmor.d/usr.bin.i2pd-tui ||
 	grep -Eq 'network[[:space:]]+(inet|inet6)' \

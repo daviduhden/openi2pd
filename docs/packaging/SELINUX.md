@@ -23,7 +23,10 @@ tests**. They await a fresh manual CI compile and Fedora enforcing-mode VM
 validation. Do not infer an AVC-free or fully validated policy from this
 page. Historical run `51415543068` reported a `portcon` module compile
 error in the policy; the correction is pending fresh manual CI. The
-published 4.1.0 release predates these packaging additions; see the
+published 4.1.0 release predates these packaging additions; the stable RPM
+`%prep` now fails clearly when its source archive lacks the SELinux files,
+and pre-release CI supplies a deterministic current-commit archive without
+inventing a new release or checksum. See the
 [4.1.0 readiness register](../release/4.1.0-readiness.md). See also the
 [packaging overview](README.md), [compatibility matrix](COMPATIBILITY.md)
 and [reproducibility notes](REPRODUCIBILITY.md).
@@ -96,6 +99,13 @@ domains.
 
 The proxy, SAM, BOB and I2CP services are optional or disabled in the sample
 configuration; their port labels do not require those services to be enabled.
+On a Fedora base policy, `4444/tcp` may already be labeled
+`kerberos_port_t` and `4447/tcp` `jboss_management_port_t`; the scriptlet
+refuses to overwrite an existing non-reserved label and warns instead. Keep
+those services on their original ports or move i2pd's HTTP/SOCKS ports and
+label the chosen ports explicitly with `semanage port`. In immutable bootc
+images, package scriptlet port labels also need verification or image-level
+labeling; the scriptlet is not a substitute for a persistent image policy.
 The router transport port is chosen randomly in the `9111-30776` range unless
 a fixed `port` is configured. If a fixed transport port is used, label it
 persistently with `semanage port` and update the host firewall as well.
@@ -108,7 +118,7 @@ persistently with `semanage port` and update the host firewall as well.
 | `openi2pd_bind_privileged_ports` | `off` (false) | Allows binding TCP/UDP ports below 1024. Enabling it is not sufficient by itself for the systemd unit: also grant `CAP_NET_BIND_SERVICE` or choose unprivileged ports. |
 | `openi2pd_use_syslog` | `off` (false) | Allows the isolated log worker's `AF_UNIX` connection to the syslog socket when `log = syslog` is configured. File logging does not need this boolean and external network access remains denied. |
 | `openi2pd_use_upnp` | `off` (false) | Allows the UPnP client path (SSDP/IGD discovery and port mapping) when `WITH_UPNP=ON` and UPnP is enabled. Leave off when UPnP is not used. |
-| `openi2pd_core_state_writes` | `on` (true) | Allows the legacy `openi2pd_t` core process to write persistent router state under `/var/lib/i2pd` and the legacy core file log sink under `/var/log/i2pd`. This reflects the current core ownership of most state and legacy logging writes; disable it only after every write is delegated to storage/log/signer workers and after the policy grants the mandatory lock/pid/TUI socket writes separately. |
+| `openi2pd_core_state_writes` | `on` (true) | Allows the legacy `openi2pd_t` core process to write persistent router state under `/var/lib/i2pd` and the legacy core file log sink under `/var/log/i2pd`. This reflects the current core ownership of most state and legacy logging writes; disable it only after every write is delegated to storage/log/signer workers. The mandatory lock, default pidfile and TUI socket authorities remain always-on outside this tunable. |
 
 This default is intentionally conservative in capability terms: the core
 still combines network access with persistent state writes, so this policy is
@@ -117,10 +127,10 @@ domains narrow the optional roles that are already wired, but the core's
 network and persistence authority remains. Setting
 `openi2pd_core_state_writes=false` previously also removed mandatory lock and
 TUI socket write permissions under `/var/lib/i2pd`, which conflicts with the
-daemon's required state lock and local socket creation; that policy fix is
-tracked as pending static correction and enforcing-mode validation, so do
-not use the boolean as a write-denial claim until a fresh enforcing run
-passes. See the
+daemon's required state lock and local socket creation. The static policy now
+keeps the lock, default pidfile and TUI socket authority outside the tunable;
+enforcing-mode validation is still pending, so do not use the boolean as a
+validated write-denial claim until a fresh enforcing run passes. See the
 [privilege separation architecture](../security/privilege-separation.md) and
 [process capabilities](../security/process-capabilities.md) for the boundary
 and its open items.
@@ -301,10 +311,10 @@ unconfined as a workaround.
 The policy files, packaging subpackage, labels, port types, booleans and
 transition hooks are implemented statically. Historical manual run
 `51415543068` failed while compiling the module at the `portcon` rules;
-that compile error is under static correction and awaits fresh manual CI.
-The RPM subpackage scriptlet requirements (including `Requires(post)` for
-policycoreutils/SELinux tooling) and the `openi2pd_core_state_writes`
-lock/TUI-socket write fix are also pending validation. No Fedora
+the scriptlet port-label correction and RPM dependency changes are applied
+statically and await fresh manual CI. The `openi2pd_core_state_writes`
+lock/TUI-socket authority is likewise corrected statically but pending
+enforcing validation. No Fedora
 enforcing-mode VM test, `semodule` load check, AVC audit,
 custom-port/custom-path test, worker role transition test, TUI socket test,
 logrotate test or Atomic policy-update test has been run for this change.

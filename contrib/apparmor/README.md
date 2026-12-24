@@ -13,8 +13,8 @@ workers.
 
 This directory contains the maintained AppArmor profiles for the router
 and the interactive TUI client, plus a container sample. The profiles
-are shipped and loaded by the Debian/Ubuntu packaging when the AppArmor
-debhelper tooling is available; the Docker sample is operator-managed
+are shipped and loaded by the Debian/Devuan/Ubuntu packaging when the
+AppArmor debhelper tooling is available; the Docker sample is operator-managed
 and is not installed by CMake or any package.
 
 The files are:
@@ -30,44 +30,53 @@ The files are:
 `profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected)` confines the
 daemon before it switches to the service account and keeps the profile
 attached across the optional worker re-exec and disconnected paths. It
-uses the distribution `base`, `openssl` and `nameservice` abstractions
-and adds narrow path rules for:
+uses the distribution `base`, `openssl`, `ssl_certs` and `nameservice`
+abstractions and adds narrow path rules for:
 
+- read-only ancestor traversal of `/`, `/var/`, `/var/lib/` and
+  `/var/log/` required for secure file open and log creation;
 - read-only configuration and tunnel definitions under `/etc/i2pd`;
 - read-only packaged certificates under `/usr/share/i2pd` (the
   `/var/lib/i2pd/certificates` compatibility link is covered by the
   data rule);
-- router keys, netDb, peer profiles, torrent payload/resume state,
-  `/var/lib/i2pd/i2pd.lock` and the default `i2pd-tui.sock` under
-  `/var/lib/i2pd`;
+- the `/var/lib/i2pd/` directory and router keys, netDb, peer profiles,
+  torrent payload/resume state, `/var/lib/i2pd/i2pd.lock` and the default
+  `i2pd-tui.sock` under `/var/lib/i2pd/**`;
 - append/write access to the opt-in `/var/log/i2pd` file and directory;
 - `/run/i2pd` runtime state, including `i2pd.pid` and configured
   `*.sock` endpoints, with the `/var/run` spelling for compatibility;
+- an anchored `/{usr/,}bin/i2pd mixr` rule (never `mr`) for worker
+  re-exec;
 - an owner-conditional `~/.i2pd` tree for a manual foreground run;
 - site-specific rules from `#include if exists <local/usr.bin.i2pd>`.
 
 The packaged service runs as the unprivileged `i2pd` account, so DAC
 and the service manager hardening remain active alongside AppArmor. The
 profile itself grants both network access and persistent state writes:
-it confines the daemon by path, not by capability role.
+it confines the daemon by path, not by capability role. If a custom drop-in
+grants `CAP_NET_BIND_SERVICE` to bind a privileged port, add a narrow
+`capability net_bind_service,` rule in `/etc/apparmor.d/local/usr.bin.i2pd`
+instead of switching the profile to complain mode or unconfined.
 
 ## TUI profile
 
 `profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected)` is a
 separate profile for the separate TUI binary. It allows terminal I/O
 (`/dev/tty`, tty and pty devices), terminfo lookups, read-only access to
-`/etc/i2pd`, and exactly the default TUI socket paths
-`/var/lib/i2pd/i2pd-tui.sock` and `/run/i2pd/i2pd-tui.sock` (with the
-`/var/run` spelling). Pathname UNIX sockets are mediated through file
-rules.
+`/etc/i2pd`, owner-scoped normal-user defaults
+`@{HOME}/.i2pd/i2pd.conf r` and `@{HOME}/.i2pd/i2pd-tui.sock rw`, and
+exactly the default system TUI socket paths `/var/lib/i2pd/i2pd-tui.sock`
+and `/run/i2pd/i2pd-tui.sock` (with the `/var/run` spelling). Pathname
+UNIX sockets are mediated through file rules.
 
 The TUI profile has no inet or inet6 network rules, no write access to
-the state directory, and no access to router keys, netDb, torrent
-files, logs or other state under `/var/lib/i2pd`. A configuration file
-stored inside `/var/lib/i2pd` is deliberately not covered; pass
-`--conf=/etc/i2pd/i2pd.conf` (or add a narrow local rule) when a
-custom configuration path is required. Custom socket paths belong in
-`#include if exists <local/usr.bin.i2pd-tui>`.
+the state directory, no arbitrary home-directory import/export access,
+and no access to router keys, netDb, torrent files, logs or other state
+under `/var/lib/i2pd`. It reads only its configuration and talks to its
+local socket. A configuration file stored inside `/var/lib/i2pd` is
+deliberately not covered; pass `--conf=/etc/i2pd/i2pd.conf` (or add a
+narrow local rule) when a custom configuration path is required. Custom
+socket paths belong in `#include if exists <local/usr.bin.i2pd-tui>`.
 
 ## Installing and customizing
 
@@ -92,7 +101,10 @@ sudo apparmor_parser -r -W /etc/apparmor.d/usr.bin.i2pd-tui
 Do not copy the container sample onto a normal host: it targets the
 image paths `/usr/local/bin/i2pd`, `/entrypoint.sh` and
 `/home/i2pd/data` and is selected per container with the Docker
-AppArmor option.
+AppArmor option. The sample includes `ssl_certs`, narrow ancestor reads
+(`/`, `/home/`, `/home/i2pd/`, `/usr/`, `/usr/local/`, `/usr/local/bin/`
+and `/i2pd_certificates/`) and the `/home/i2pd/data/ rw` directory rule in
+addition to the recursive data rule and the retained deny rules.
 
 Local changes belong in the local include files, not in the packaged
 profiles, so package upgrades cannot overwrite them. Keep every added
@@ -136,8 +148,11 @@ each re-exec stay in the single `i2pd` profile. Consequently:
 The profiles are maintained statically. Debian packaging uses
 `apparmor_parser -Q -T` for a parser-only check when the tool is
 available, and the packaging smoke test checks the profile headers,
-local includes and the TUI confinement invariants without requiring a
-running AppArmor service. A parser acceptance check proves syntax and
+anchored `mixr` rule, ancestor/TUI rules, local includes and the TUI
+confinement invariants without requiring a running AppArmor service.
+The `apparmor-validation.sh`/`check-packaging.cmake`/inventory contracts
+reject complain/unconfined/permissive/dontaudit rules and unbalanced
+braces without requiring an enforcing kernel. A parser acceptance check proves syntax and
 abstraction resolution on that host; it does not prove enforcing-mode
 behavior, absence of AVC denials during tunnel and torrent activity, or
 compatibility with every AppArmor 4.x/5.x kernel feature set.

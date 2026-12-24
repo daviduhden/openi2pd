@@ -64,6 +64,8 @@ read_file("${PROJECT_ROOT}/contrib/openbsd/port/Makefile" openbsd_port_make)
 read_file("${PROJECT_ROOT}/contrib/openbsd/port/PLIST" openbsd_plist)
 read_file("${PROJECT_ROOT}/contrib/openbsd/port/pkg/DESCR" openbsd_descr)
 read_file("${PROJECT_ROOT}/contrib/apparmor/usr.bin.i2pd" apparmor_profile)
+read_file("${PROJECT_ROOT}/contrib/apparmor/usr.bin.i2pd-tui" apparmor_tui_profile)
+read_file("${PROJECT_ROOT}/contrib/apparmor/docker-i2pd" apparmor_container_profile)
 read_file("${PROJECT_ROOT}/contrib/docker/entrypoint.sh" docker_entrypoint)
 read_file("${PROJECT_ROOT}/contrib/static/debian/i2pd.docs" static_debian_docs)
 read_file("${PROJECT_ROOT}/contrib/static/debian/i2pd.manpages" static_debian_manpages)
@@ -150,6 +152,20 @@ foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
   assert_contains("${spec}" "%{_licensedir}/%{name}-tools/LICENSE"
     "RPM tools subpackage must own its installed licence")
   assert_contains("${spec}" "%license" "RPM tools licence must use %license")
+  assert_contains("${spec}" "Requires(postun): policycoreutils-python-utils"
+    "RPM SELinux postun must require semanage tooling")
+  assert_contains("${spec}" "Requires(postun): libselinux-utils"
+    "RPM SELinux postun must require libselinux tooling")
+  assert_contains("${spec}" "%selinux_modules_install"
+    "RPM SELinux scriptlet must install the policy module")
+  assert_contains("${spec}" "|| exit \$?"
+    "RPM SELinux scriptlet must preserve module-install failure status")
+  assert_contains("${spec}" "bzip2 -9 -c contrib/selinux/%{modulename}.pp"
+    "RPM SELinux build must compress policy without modifying sources")
+  assert_absent("${spec}" "bzip2 -9 contrib/selinux/"
+    "RPM SELinux build must not destructively bzip2 source tree")
+  assert_contains("${spec}" "contrib/selinux/%{modulename}.if"
+    "RPM SELinux build must install policy interface")
   assert_absent("${spec}" "CC-BY-SA-4.0" "RPM metadata must not retain the replaced CC license")
   assert_contains("${spec}" "%{_datadir}/applications/openi2pd.desktop"
     "RPM %files must own the desktop entry")
@@ -166,6 +182,14 @@ assert_contains("${rpm_git}" "%{_datadir}/i2pd/certificates"
   "i2pd-git must package read-only certificates under /usr/share/i2pd")
 assert_absent("${rpm_git}" "%{_datadir}/%{name}/certificates"
   "i2pd-git must not create a dangling certificate link")
+assert_contains("${rpm}" "contrib/selinux/openi2pd.te"
+  "stable RPM %prep must require SELinux policy in the source archive")
+assert_contains("${rpm}" "docs/packaging/SELINUX.md"
+  "stable RPM %prep must require SELinux documentation in the source archive")
+foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
+  assert_contains("${spec}" "contrib/selinux/openi2pd.te"
+    "RPM %prep must verify the source archive contains SELinux policy")
+endforeach()
 
 assert_contains("${static_package}" "debian/i2pd.tmpfiles" "static package must copy tmpfiles")
 assert_contains("${static_package}" "debian/i2pd.preinst" "static package must copy the certificate migration")
@@ -417,6 +441,7 @@ foreach(required IN ITEMS
   assert_contains("${debian_driver}" "${required}" "Debian build driver")
 endforeach()
 foreach(required IN ITEMS "dh_apparmor --profile-name=usr.bin.i2pd -pi2pd"
+    "dh_apparmor --profile-name=usr.bin.i2pd-tui -pi2pd-tui"
     "dh_missing --fail-missing")
   assert_contains("${debian_rules}" "${required}" "Debhelper authority")
 endforeach()
@@ -445,6 +470,9 @@ foreach(required IN ITEMS
     "abort-upgrade | abort-remove | abort-deconfigure | triggered)"
     "-mindepth 1 -maxdepth 1"
     "! -name certificates"
+    "! -name 'certificates.dpkg-old*'"
+    "dpkg-statoverride --list"
+    "has_statoverride"
     "-m 0700"
     "-m 0600")
   assert_contains("${debian_postinst}" "${required}"
@@ -464,6 +492,10 @@ assert_contains("${debian_postrm}" "rm -rf /var/lib/i2pd"
   "postrm must remove the private state directory on purge")
 assert_contains("${debian_postrm}" "rm -f /etc/default/i2pd"
   "postrm must remove the SysV defaults file on purge")
+assert_contains("${debian_postrm}" "rmdir /etc/i2pd"
+  "postrm must remove only empty /etc/i2pd directories on purge")
+assert_absent("${debian_postrm}" "rm -rf /etc/i2pd"
+  "postrm must preserve administrator files under /etc/i2pd on purge")
 assert_absent("${debian_postrm}" "chmod"
   "postrm must not modify permissions of surviving paths")
 string(REGEX MATCHALL "rm -rf /var/lib/i2pd" postrm_state_removals "${debian_postrm}")
@@ -479,16 +511,50 @@ assert_absent("${debian_preinst}" "purge)"
   "preinst must never run the certificate migration during purge")
 assert_absent("${debian_preinst}" "chmod"
   "preinst must rename the legacy certificate directory, never chmod it")
+assert_contains("${debian_preinst}" "certificates.dpkg-old"
+  "preinst must preserve existing certificate backup directories")
+assert_contains("${debian_preinst}" ".dpkg-old.\$stamp"
+  "preinst must choose a unique certificate backup name on collision")
 foreach(required IN ITEMS
-    "dh_installtmpfiles"
-    "dh_installsystemd --no-start"
+    "install -D -m 0644 debian/i2pd.sysusers"
+    "debian/i2pd/usr/lib/sysusers.d/i2pd.conf"
+    "install -D -m 0644 debian/i2pd.tmpfiles"
+    "debian/i2pd/usr/lib/tmpfiles.d/i2pd.conf"
+    "dh_installsystemd"
     "dh_installinit")
   assert_contains("${debian_rules}" "${required}"
     "debian/rules must keep the service, tmpfiles and sysusers integration")
 endforeach()
+assert_absent("${debian_rules}" "\tdh_installsysusers\n"
+  "debian/rules must install sysusers directly instead of invoking dh_installsysusers")
+assert_absent("${debian_rules}" "\tdh_installtmpfiles\n"
+  "debian/rules must install tmpfiles directly instead of invoking dh_installtmpfiles")
+assert_absent("${debian_rules}" "dh_installsystemd --no-start"
+  "debian/rules must let dh_installsystemd generate standard service snippets")
+assert_contains("${debian_driver}" "noopt"
+  "Debian build driver must honor DEB_BUILD_OPTIONS=noopt")
+assert_contains("${debian_driver}" "nodoc"
+  "Debian build driver must document DEB_BUILD_OPTIONS=nodoc")
+assert_contains("${debian_copyright}" "Files-Excluded: debian"
+  "Debian copyright must exclude debian/ from the upstream orig tarball")
+assert_contains("${debian_watch}" "Files-Excluded"
+  "Debian watch notes must document the Files-Excluded repack")
+assert_contains("${packaging_workflow}" "check-packaging-inventory.pl"
+  "packaging workflow must run the packaging inventory checker")
+assert_contains("${packaging_workflow}" "update-packaging-metadata.pl --check"
+  "packaging workflow must run the metadata checker")
+assert_contains("${packaging_workflow}"
+  "grep -vxE '/etc/|/etc/apparmor\\.d/|/etc/apparmor\\.d/usr\\.bin\\.i2pd-tui'"
+  "packaging workflow must allow only the exact TUI AppArmor path in /etc")
+assert_contains("${debian_tests_smoke}" "grep -vxE '/etc/|/etc/apparmor\\.d/|/etc/apparmor\\.d/usr\\.bin\\.i2pd-tui'"
+  "Debian smoke test must ignore /etc directories and allow only the TUI profile")
 
 assert_contains("${debian_tests_control}" "systemd"
   "autopkgtest must install the unit validator")
+assert_contains("${debian_tests_control}" "apparmor-utils"
+  "autopkgtest must install the AppArmor profile validator")
+assert_contains("${debian_tests_control}" "desktop-file-utils"
+  "autopkgtest must install the desktop entry validator")
 foreach(required IN ITEMS
     "LICENSE.i2pd-tools"
     "docs/i18n.md"
@@ -541,6 +607,10 @@ assert_contains("${static_debian_postinst}" "--shell /usr/sbin/nologin"
   "static postinst must create a non-login service account")
 assert_contains("${static_debian_postinst}" "certificates.dpkg-old*"
   "static postinst must ignore retained certificate backups when repairing state")
+assert_contains("${static_debian_postinst}" "dpkg-statoverride --list"
+  "static postinst must honor administrator statoverride entries")
+assert_contains("${static_debian_postinst}" "has_statoverride"
+  "static postinst must guard repair operations with statoverride checks")
 assert_contains("${static_debian_postrm}" "#DEBHELPER#"
   "static postrm must run debhelper cleanup")
 string(FIND "${static_debian_postrm}" "#DEBHELPER#" static_postrm_marker)
@@ -596,15 +666,86 @@ if(EXISTS "${PROJECT_ROOT}/docs/CC-BY-SA-4.0")
   message(FATAL_ERROR "standalone CC-BY-SA notice file must be absent from the repository")
 endif()
 
-# AppArmor profile: worker re-exec, sockets and log directory.
+# AppArmor profiles: anchored worker re-exec, sockets, log/runtime
+# directories, narrow ancestors and TUI/container rules.
 foreach(required IN ITEMS
     "flags=(attach_disconnected)"
-    "mixr"
-    "/var/lib/i2pd/** rwk"
-    "/var/log/i2pd/** rw"
-    "/{var/,}run/i2pd/*.sock rw"
+    "/{usr/,}bin/i2pd mixr,"
+    "/ r,"
+    "/var/ r,"
+    "/var/lib/ r,"
+    "/var/log/ r,"
+    "/var/lib/i2pd/ rwk,"
+    "/var/lib/i2pd/** rwk,"
+    "/var/log/i2pd/** rw,"
+    "/{var/,}run/i2pd/*.sock rw,"
+    "#include <abstractions/ssl_certs>"
     "include if exists <local/usr.bin.i2pd>")
   assert_contains("${apparmor_profile}" "${required}" "AppArmor profile")
+endforeach()
+assert_absent("${apparmor_profile}" "/{usr/,}bin/i2pd mr,"
+  "AppArmor router profile must use mixr, not mr")
+foreach(profile_text IN ITEMS "${apparmor_profile}" "${apparmor_tui_profile}"
+    "${apparmor_container_profile}")
+  foreach(forbidden IN ITEMS "complain" "unconfined" "permissive" "dontaudit")
+    assert_absent("${profile_text}" "${forbidden}"
+      "AppArmor profile must not use ${forbidden}")
+  endforeach()
+endforeach()
+foreach(required IN ITEMS
+    "profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected)"
+    "/etc/i2pd/ r,"
+    "/etc/i2pd/** r,"
+    "owner @{HOME}/.i2pd/i2pd.conf r,"
+    "owner @{HOME}/.i2pd/i2pd-tui.sock rw,"
+    "/var/lib/i2pd/i2pd-tui.sock rw,"
+    "/dev/tty rw,"
+    "#include if exists <local/usr.bin.i2pd-tui>")
+  assert_contains("${apparmor_tui_profile}" "${required}" "TUI AppArmor profile")
+endforeach()
+assert_absent("${apparmor_tui_profile}" "/var/lib/i2pd/**"
+  "TUI AppArmor profile must not grant router state access")
+assert_absent("${apparmor_tui_profile}" "abstractions/nameservice"
+  "TUI AppArmor profile must not include nameservice/network abstractions")
+foreach(required IN ITEMS
+    "profile docker-i2pd flags=(attach_disconnected,mediate_deleted)"
+    "/ r,"
+    "/home/ r,"
+    "/home/i2pd/ r,"
+    "/home/i2pd/data/ rw,"
+    "#include <abstractions/ssl_certs>"
+    "deny /home/i2pd/data/i2pd.conf w,"
+    "/home/i2pd/data/** rw,")
+  assert_contains("${apparmor_container_profile}" "${required}"
+    "container AppArmor profile")
+endforeach()
+foreach(profile_text IN ITEMS "${apparmor_profile}" "${apparmor_tui_profile}"
+    "${apparmor_container_profile}")
+  string(REGEX MATCHALL "\\{" profile_opens "${profile_text}")
+  string(REGEX MATCHALL "\\}" profile_closes "${profile_text}")
+  list(LENGTH profile_opens profile_open_count)
+  list(LENGTH profile_closes profile_close_count)
+  if(NOT profile_open_count EQUAL profile_close_count)
+    message(FATAL_ERROR
+      "AppArmor profile braces are unbalanced: "
+      "${profile_open_count} open, ${profile_close_count} close")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "contrib/apparmor/usr.bin.i2pd-tui etc/apparmor.d")
+  assert_contains("${debian_tui_install}" "${required}"
+    "TUI package must own its AppArmor profile")
+endforeach()
+foreach(required IN ITEMS
+    "apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd"
+    "apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd-tui"
+    "/etc/apparmor.d/usr.bin.i2pd-tui"
+    "owner @{HOME}/.i2pd/i2pd.conf r"
+    "owner @{HOME}/.i2pd/i2pd-tui.sock rw"
+    "#include <abstractions/ssl_certs>"
+    "/var/lib/i2pd/ rwk")
+  assert_contains("${debian_tests_smoke}" "${required}"
+    "Debian smoke test AppArmor contract")
 endforeach()
 
 # Static package and container attribution.

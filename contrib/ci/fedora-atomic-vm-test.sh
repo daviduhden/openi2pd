@@ -86,7 +86,7 @@ if [ ! -e /dev/kvm ] || [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
     printf 'fedora-atomic-vm-test: /dev/kvm unavailable; using slow TCG (ATOMIC_VM_ALLOW_TCG=1)\n' >&2
   else
     write_host_diagnostics
-    fail "/dev/kvm is required for the bootc VM validation; see $evidence_dir/host-diagnostics.txt (set ATOMIC_VM_ALLOW_TCG=1 for slow TCG or disable run_vm)"
+    fail "/dev/kvm is required for the bootc VM validation; see $evidence_dir/host-diagnostics.txt (set ATOMIC_VM_ALLOW_TCG=1 for slow TCG or disable run_atomic_vm)"
   fi
 fi
 
@@ -382,7 +382,7 @@ chmod 0755 "$context/validate.sh"
 COPY rpms/ /tmp/openi2pd-rpms/
 COPY validate.sh /usr/libexec/openi2pd/openi2pd-bootc-validate.sh
 COPY openi2pd-bootc-validate.service /usr/lib/systemd/system/openi2pd-bootc-validate.service
-RUN dnf install -y --setopt=install_weak_deps=False /tmp/openi2pd-rpms/*.rpm audit policycoreutils libselinux-utils \
+RUN dnf install -y --setopt=install_weak_deps=False --setopt=localpkg_gpgcheck=False --nogpgcheck /tmp/openi2pd-rpms/*.rpm audit policycoreutils libselinux-utils \
  && dnf clean all \
  && rm -rf /tmp/openi2pd-rpms /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf /var/log/dnf5.log* /run/dnf /run/selinux-policy /run/i2pd /var/lib/i2pd /var/log/i2pd \
  && chmod 0755 /usr/libexec/openi2pd/openi2pd-bootc-validate.sh \

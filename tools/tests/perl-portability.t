@@ -443,6 +443,12 @@ my @consumers = (
     '.github/workflows/build-windows.yml',
     '.github/workflows/build-openbsd.yml',
     '.github/workflows/packaging.yml',
+    '.github/workflows/homebrew-formula.yml',
+    '.github/workflows/packaging-metadata.yml',
+    '.github/workflows/rpm-distribution.yml',
+    '.github/workflows/debian-derivatives.yml',
+    '.github/workflows/arch-artix.yml',
+    '.github/workflows/apparmor-reproducibility.yml',
     '.github/workflows/agent-maintenance.yml',
     '.github/workflows/security.yml',
     '.github/workflows/release-preparation.yml',
@@ -471,6 +477,9 @@ my @consumers = (
 # in a pattern is still rejected.
 my %comment_only_consumer = map { $_ => 1 } qw(.gitignore .dockerignore);
 my $python_command     = qr/ \bpython[0-9.]*\b|\bpip[0-9.]*\b|\bpy\s+-3\b /ix;
+# policycoreutils-python-utils is the Fedora package that supplies semanage;
+# it is a dependency token, never an interpreter invocation.
+my $python_package_name = qr/ \bpolicycoreutils-python-utils\b /ix;
 my $python_environment = qr/ \bPYTHON(?:PATH|HOME)\b /ix;
 my $python_environment_tool = qr/ \b(?:virtualenv|venv|tox|poetry)\b /ix;
 for my $relative (@consumers) {
@@ -481,8 +490,10 @@ for my $relative (@consumers) {
     if ( $comment_only_consumer{$relative} ) {
         $text = join "\n", grep { !/ ^\s*\# /x } split / \n /x, $text;
     }
+    my $effective = $text;
+    $effective =~ s/$python_package_name//gx;
     unlike(
-        $text,
+        $effective,
         qr/ $python_command | $python_environment | $python_environment_tool /x,
         "$relative has no Python invocation"
     );

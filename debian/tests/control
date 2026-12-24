@@ -1,7 +1,9 @@
 # systemd provides systemd-analyze on systemd hosts; sysvinit-core keeps
 # the dependency set resolvable on Devuan and other non-systemd systems.
-# The smoke test skips systemd-analyze when it is not installed and never
-# requires a running service manager.
+# apparmor-utils and desktop-file-utils provide the optional profile and
+# desktop validators used by the smoke test when they are available; the
+# test still never requires a running service manager or AppArmor service.
 Tests: smoke
-Depends: @, i2pd-tui, perl, openssl, systemd | sysvinit-core
+Depends: @, i2pd-tui, perl, openssl, apparmor-utils, desktop-file-utils,
+ systemd | sysvinit-core
 Restrictions: allow-stderr

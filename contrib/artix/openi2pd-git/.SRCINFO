@@ -13,7 +13,7 @@ pkgbase = openi2pd-git
 	makedepends = ncurses
 	makedepends = ninja
 	makedepends = openssl
-	makedepends = perl
+	makedepends = perl>=5.16
 	makedepends = zlib
 	source = openi2pd::git+https://github.com/daviduhden/openi2pd.git#commit=d4e77ef149a9a054a97313cdc12b5c68350080bc
 	sha256sums = SKIP
@@ -62,7 +62,7 @@ pkgname = openi2pd-git-tools
 	depends = libgcc
 	depends = libstdc++
 	depends = openssl
-	depends = perl
+	depends = perl>=5.16
 	depends = zlib
 	optdepends = perl-io-socket-ssl: native TLS in i2pdctl (openssl s_client is used otherwise)
 	provides = openi2pd-tools=4.1.0

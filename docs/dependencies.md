@@ -157,7 +157,8 @@ components and options.
   below. SELinux policy continues to be built and installed by the RPM
   subpackage, not by CMake.
 
-The dinit definition (`contrib/dinit/i2pd`, minimum dinit 0.17) installs as
+The dinit definition (`contrib/dinit/i2pd`, minimum dinit 0.19 because
+`restart = on-failure` requires it) installs as
 `${CMAKE_INSTALL_SYSCONFDIR}/dinit.d/i2pd` when
 `-DI2PD_SERVICE_MANAGER=dinit` is selected. Upstart remains an uninstalled
 sample. The AppArmor option defaults to OFF and installs the maintained daemon

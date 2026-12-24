@@ -48,6 +48,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check current packaging metadata
+        if: ${{ !inputs.write }}
         shell: bash
         run: |
           set -euo pipefail
@@ -85,8 +86,41 @@ jobs:
               echo "changelog_date must use YYYY-MM-DD form" >&2
               exit 1
             fi
+            roundtrip=$(LC_ALL=C date -u -d "$CHANGELOG_DATE" '+%Y-%m-%d') ||
+              {
+                echo "changelog_date is not a valid calendar date" >&2
+                exit 1
+              }
+            if [ "$roundtrip" != "$CHANGELOG_DATE" ]; then
+              echo "changelog_date did not round-trip: $CHANGELOG_DATE -> $roundtrip" >&2
+              exit 1
+            fi
             rpm_date=$(LC_ALL=C date -u -d "$CHANGELOG_DATE" '+%a %b %d %Y')
             args+=(--changelog-date "$rpm_date")
+          fi
+          debian_upstream=$(
+            sed -n '1{s/^i2pd (\(.*\)-[1-9][0-9]*) .*/\1/p;q}' \
+              debian/changelog
+          )
+          if [ "$debian_upstream" != "$TARGET_VERSION" ]; then
+            echo "TARGET_VERSION must match debian/changelog ($debian_upstream); the updater does not rewrite Debian changelog entries" >&2
+            exit 1
+          fi
+          if [ -f android/app/build.gradle ]; then
+            IFS=. read -r major minor micro <<<"$TARGET_VERSION"
+            android_base=$((10#$major * 1000000 + 10#$minor * 10000 + 10#$micro * 100))
+            if ! grep -Eq \
+              "^[[:space:]]*versionName[[:space:]]+\"${TARGET_VERSION}\"[[:space:]]*$" \
+              android/app/build.gradle ||
+              ! grep -Eq \
+              "^[[:space:]]*versionCode[[:space:]]+${android_base}[[:space:]]*$" \
+              android/app/build.gradle ||
+              ! grep -Eq \
+              "^[[:space:]]*def i2pdBaseVersionCode[[:space:]]*=[[:space:]]*${android_base}[[:space:]]*$" \
+              android/app/build.gradle; then
+              echo "TARGET_VERSION and its Android versionCode must match android/app/build.gradle; the updater does not rewrite Android version fields" >&2
+              exit 1
+            fi
           fi
           perl tools/scripts/update-packaging-metadata.pl "${args[@]}"
       - name: Recheck metadata and compile-free packaging contracts
@@ -103,6 +137,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p metadata-out
+          if [ -f metadata-check.log ]; then
+            mv -- metadata-check.log metadata-out/
+          fi
+          if [ -f packaging-static.log ]; then
+            mv -- packaging-static.log metadata-out/
+          fi
+          mapfile -d '' -t untracked < <(
+            git ls-files -z --others --exclude-standard -- . \
+              ':(exclude)metadata-out'
+          )
+          if ((${#untracked[@]} > 0)); then
+            git add -N -- "${untracked[@]}"
+          fi
           git diff --check
           git diff --binary > metadata-out/packaging-metadata.patch
           if [ -s metadata-out/packaging-metadata.patch ]; then
@@ -110,12 +157,6 @@ jobs:
           else
             printf 'No packaging metadata changes\n' \
               > metadata-out/metadata-stat.txt
-          fi
-          if [ -f metadata-check.log ]; then
-            cp -- metadata-check.log metadata-out/
-          fi
-          if [ -f packaging-static.log ]; then
-            cp -- packaging-static.log metadata-out/
           fi
       - name: Upload packaging metadata evidence
         if: always()

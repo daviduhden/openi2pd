@@ -12,11 +12,13 @@
 # and debhelper 13; older releases such as Debian 12/bookworm, Devuan 5
 # daedalus and Ubuntu 22.04 have older default toolchains and Boost without
 # JSON/URL. Ubuntu needs the universe component for libboost-json-dev,
-# libboost-url-dev, ninja-build and dh-apparmor. dh-sequence-installsysusers
+# libboost-url-dev, ninja-build and dh_apparmor. dh-sequence-installsysusers
 # is provided by debhelper 13.9+ (present in Debian 13, Ubuntu 24.04+ and
 # Devuan 6) and enables the compat-13 sysusers helper; debian/rules overrides
-# it with --no-scripts so the package never depends on systemd-sysusers and
-# still works if the helper is unavailable. No external repository is
+# it with a direct install of the static sysusers policy (dh_installsysusers
+# has no --no-scripts option), so the package never depends on
+# systemd-sysusers or generated sysusers snippets and still works if the
+# helper is unavailable. No external repository is
 # configured by this package. See debian/README.source for the compatibility
 # matrix and the conditional systemd/AppArmor helper behavior.
 #

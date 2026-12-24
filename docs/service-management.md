@@ -131,7 +131,7 @@ outcome before retiring the request.
 | Manager | Supervision | Default stop signal | Stop budget | Log sink | Readiness |
 |---|---|---|---|---|---|
 | systemd | `Type=exec`, cgroup | `SIGINT`, main process only (`KillMode=mixed`) | 660 s | journal | none |
-| OpenRC | `supervise-daemon` | `SIGTERM` (prompt); `stopsig=SIGINT` for the drain | 30 s default, 660 s with `SIGINT` | `file`, `syslog` or captured stdout | none |
+| OpenRC | `supervise-daemon` | `SIGTERM` (prompt) or `stopsig=SIGINT` for the drain | 660 s for `SIGTERM` and `SIGINT` | `file`, `syslog` or captured stdout | none |
 | runit | `runsv` | `SIGTERM` (prompt ordered stop) | no per-service timeout | `svlogd` | none |
 | s6 / s6-rc | `s6-supervise` | `SIGINT` (`down-signal`) | 660000 ms (`timeout-kill`) | syslog | none |
 | SysVinit | background helper + pidfile | `SIGINT` | 660 s then `SIGKILL` | `file`, `syslog` or stdout | none |
@@ -430,7 +430,7 @@ otherwise restart the service. `rc-update add` enables the service at boot,
 The native OpenRC runscript uses `supervise-daemon` and keeps the router in the
 foreground; its command must not pass `--daemon`. It sets `respawn_delay=5`,
 `respawn_max=5` and `respawn_period=300`, matching the systemd start limit.
-The retry grammar is `SIGNAL/TIMEOUT` (`SIGINT/660`, `SIGTERM/30`) as used by
+The retry grammar is `SIGNAL/TIMEOUT` (`SIGINT/660`, `SIGTERM/660`) as used by
 `supervise-daemon --retry`. The runscript accepts `stopsig` from
 `/etc/conf.d/i2pd`, derives `retry` and unsets `stopsig`: when both are set,
 OpenRC's `supervise_start` warns and ignores `stopsig`. `reload` and
@@ -696,7 +696,9 @@ installs the systemd unit and SysV compatibility script explicitly, avoiding a
 duplicate service file. On Devuan the unit is inert and the SysV script is the
 normal service path; the same package is not a systemd requirement. Installation
 registers and starts the service once through `dh_installinit`/`invoke-rc.d`;
-`dh_installsystemd --no-start` only prevents a second start/stop action. A
+`dh_installsystemd` generates the standard systemd start/restart/stop snippets
+whose `deb-systemd-invoke` actions are inert without systemd or when
+`policy-rc.d` denies them. A
 package upgrade may restart the router through the standard debhelper/RPM
 policy, so the 660-second stop window applies to upgrades as well as to an
 explicit `systemctl restart`. The `i2pd` package
@@ -764,13 +766,15 @@ to journald.
 
 Removing the package is not the same as purging it. `apt remove` stops the
 service and removes program files but does not remove the data directory or
-run the purge branch. `apt purge` removes `/etc/i2pd`, `/etc/default/i2pd`,
-`/var/lib/i2pd`, `/var/log/i2pd` and `/run/i2pd`. Back up router keys and
-tunnel configuration before purging:
+run the purge branch. `apt purge` removes package-owned conffiles under
+`/etc/i2pd`, `/etc/default/i2pd`, `/var/lib/i2pd`, `/var/log/i2pd` and
+`/run/i2pd`, then removes empty `/etc/i2pd` directories; locally added files
+under `/etc/i2pd` are preserved. Back up router keys and tunnel configuration
+before purging:
 
 ```sh
 sudo apt remove i2pd          # keeps conffiles and router data
-sudo apt purge i2pd i2pd-tui  # removes conffiles and router data
+sudo apt purge i2pd i2pd-tui  # removes package conffiles and router data
 sudo dpkg --purge i2pd        # equivalent for a locally installed .deb
 ```
 

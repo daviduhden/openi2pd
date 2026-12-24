@@ -8,7 +8,12 @@
 # the maintainer hardening and reproducibility variables exported by
 # debian/rules. Each flag string is one CMake definition; no eval or
 # secondary word splitting is permitted. DEB_BUILD_OPTIONS selects at
-# most one parallel count. An explicit SOURCE_DATE_EPOCH is preserved for
+# most one parallel count, maps noopt to the Debug build type and appends
+# -O0 after all dpkg-buildflags values (preserving hardening flags) so
+# RelWithDebInfo's -O2 is not applied, and accepts nodoc as a no-op
+# because the packaged documentation is static source text required by
+# the package manifests.
+# An explicit SOURCE_DATE_EPOCH is preserved for
 # CMake and the compilers; when it is absent, derive it from the latest
 # changelog entry when dpkg-parsechangelog is available instead of using
 # wall-clock time. Installation receives the absolute source root as its
@@ -46,8 +51,26 @@ configure)
 	cpp_flags=$(dpkg-buildflags --get CPPFLAGS)
 	cxx_flags=$(dpkg-buildflags --get CXXFLAGS)
 	link_flags=$(dpkg-buildflags --get LDFLAGS)
+	build_type=RelWithDebInfo
+	for option in ${DEB_BUILD_OPTIONS-}; do
+		case "$option" in
+		noopt)
+			# Keep every dpkg-buildflags value (including hardening)
+			# and append -O0 after them; Debug adds only -g, so no
+			# later -O2 from RelWithDebInfo can override it.
+			build_type=Debug
+			c_flags="$c_flags -O0"
+			cxx_flags="$cxx_flags -O0"
+			;;
+		nodoc)
+			# Documentation is static source text and is required
+			# by debian/i2pd.install; there is no doc build step to
+			# skip.
+			;;
+		esac
+	done
 	cmake -S build -B build-debian -G Ninja \
-		-DCMAKE_BUILD_TYPE=RelWithDebInfo \
+		"-DCMAKE_BUILD_TYPE=$build_type" \
 		-DCMAKE_INSTALL_PREFIX=/usr \
 		-DCMAKE_INSTALL_SYSCONFDIR=/etc \
 		-DCMAKE_INSTALL_LOCALSTATEDIR=/var \

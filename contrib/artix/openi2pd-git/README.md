@@ -13,7 +13,8 @@ and conflict with its names:
   with `sysusers.d`/`tmpfiles.d` policy applied by Artix `esysusers` and
   `etmpfiles`.
 - `openi2pd-git-tui`, `openi2pd-git-tools` and `openi2pd-git-doc` provide
-  the corresponding stable subpackage names and conflict with them.
+  the corresponding stable subpackage names and conflict with them; the doc
+  package preserves LICENSE/NOTICE and documentation license/notice copies.
 - `openi2pd-git` provides `openi2pd`, so the `openi2pd-openrc`,
   `openi2pd-runit`, `openi2pd-s6` and `openi2pd-dinit` service packages can
   be used with the git base; check upstream service-file changes when

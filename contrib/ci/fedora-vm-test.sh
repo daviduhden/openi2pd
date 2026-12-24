@@ -599,7 +599,13 @@ qemu-system-x86_64 \
   >"$evidence_dir/qemu-stderr.log" 2>&1 &
 qemu_pid=$!
 
-boot_timeout="${VM_BOOT_TIMEOUT_SECONDS:-1200}"
+if [ -n "${VM_BOOT_TIMEOUT_SECONDS:-}" ]; then
+  boot_timeout="$VM_BOOT_TIMEOUT_SECONDS"
+elif [ "$accel" = tcg ]; then
+  boot_timeout=2400
+else
+  boot_timeout=1200
+fi
 boot_deadline=$((SECONDS + boot_timeout))
 booted=0
 while [ "$SECONDS" -lt "$boot_deadline" ]; do

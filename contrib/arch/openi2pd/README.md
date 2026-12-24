@@ -20,7 +20,8 @@ published in the AUR or in an Arch Linux official repository.
   pages, tools README and upstream tools license. It is independent of the
   daemon package and depends on `perl`.
 - `openi2pd-doc`: the filtered documentation tree, branding assets,
-  README/changelog and documentation license copy.
+  README/changelog, preserved LICENSE/NOTICE files and documentation
+  license/notice copies.
 
 There are no `libs`, `devel` or `snark` packages: the build uses
 `WITH_LIBRARY=OFF` and I2PSnark is integrated into the daemon.

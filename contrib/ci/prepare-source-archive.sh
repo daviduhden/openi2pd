@@ -73,8 +73,7 @@ archive="$output_dir/$prefix-source.tar.gz"
 mv -- "$work_dir/1.tar.gz" "$archive"
 sha="$(sha256sum "$archive" | awk '{print $1}')"
 case "$sha" in
-  [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
-  *) fail "unexpected sha256sum output for source archive" ;;
+  '' | *[!0-9a-f]*) fail "unexpected sha256sum output for source archive" ;;
 esac
 if [ "${#sha}" -ne 64 ]; then
   fail "unexpected sha256sum length for source archive"
@@ -82,7 +81,8 @@ fi
 printf '%s  %s\n' "$sha" "$(basename "$archive")" \
   >"$output_dir/source.sha256"
 
-tar_commit="$(gzip -dc "$archive" | git get-tar-commit-id)"
+gzip -dc "$archive" >"$work_dir/commit-check.tar"
+tar_commit="$(git get-tar-commit-id <"$work_dir/commit-check.tar")"
 [ "$tar_commit" = "$revision" ] ||
   fail "archive commit id $tar_commit does not match HEAD $revision"
 

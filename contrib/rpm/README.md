@@ -158,9 +158,17 @@ build jobs.
 The manual RPM/Atomic workflow builds a deterministic `git archive` source
 archive from the checked-out main revision while the product version remains
 4.1.0, writes a temporary matching checksum manifest, and never downloads or
-re-points the published v4.1.0 asset. The tracked `source.sha256` and
-`Source0` URL remain the official release authority; see
-`docs/packaging/FEDORA.md` and `contrib/ci/README.md`.
+re-points the published v4.1.0 asset. The stable and git spec `%prep` blocks
+explicitly fail with a clear diagnostic if the source archive lacks
+`contrib/selinux/openi2pd.{te,if,fc}` or `docs/packaging/SELINUX.md`; the
+published v4.1.0 asset predates them, so official stable builds require a
+future release archive containing these files. Do not silently drop the
+SELinux subpackage or invent a replacement checksum. The tracked
+`source.sha256` and `Source0` URL remain the official release authority; see
+`docs/packaging/FEDORA.md` and `contrib/ci/README.md`. The Mock job uses a
+larger timeout and captures container/mock build logs and an explicit
+no-RPMs diagnostic on failure; its tracked `source.sha256` is not modified
+either.
 
 ## Static RPM
 

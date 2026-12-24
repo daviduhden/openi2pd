@@ -39,11 +39,13 @@ Devuan repositories exclude the `systemd` binary package (some libraries
 such as `libsystemd0` may remain), and systemd is not PID 1, so the systemd
 unit shipped by the common package is inert and the SysVinit integration is
 the supported service path. Static guards in `debian/rules` avoid the
-non-systemd dependency problem: `dh_installsysusers --no-scripts` (or a
-direct copy of `debian/i2pd.sysusers`) omits the generated
-`systemd-sysusers` script and its `systemd | systemd-standalone-sysusers`
-dependency; `dh_installtmpfiles` is not called (the static policy is
-copied directly); and `dh_installsystemd` is guarded. `debian/postinst`
+non-systemd dependency problem: it overrides `dh_installsysusers` to install
+`debian/i2pd.sysusers` directly (the helper has no `--no-scripts` option),
+omitting the generated `systemd-sysusers` script and its `systemd |
+systemd-standalone-sysusers` dependency; `dh_installtmpfiles` is not called
+(the static policy is copied directly); and `dh_installsystemd` is guarded
+and uses its standard snippets, whose `deb-systemd-invoke` actions are
+inert without systemd or when `policy-rc.d` denies them. `debian/postinst`
 creates the account with `getent`/`addgroup`/`adduser`. The
 Debian compatibility matrix and non-systemd decisions are summarized in
 [`debian/README.source`](../../debian/README.source) and await an actual
@@ -60,14 +62,19 @@ The common package installs the same files as on Debian:
 - `/etc/init.d/i2pd` (the canonical `contrib/sysvinit/i2pd` script) and
   `/usr/lib/systemd/system/i2pd.service` (inert without systemd);
 - sysusers/tmpfiles snippets (inert without systemd) and the AppArmor
-  profile under `/etc/apparmor.d/usr.bin.i2pd` when AppArmor is available;
-- `i2pd-tui` as a separate binary package with no service or `/etc` files.
+  router profile under `/etc/apparmor.d/usr.bin.i2pd` when AppArmor is
+  available;
+- `i2pd-tui` as a separate binary package with its own
+  `/etc/apparmor.d/usr.bin.i2pd-tui` profile and no service files.
 
 `debian/postinst` is the authoritative account and directory setup on
 Devuan because `systemd-sysusers` and `systemd-tmpfiles` do not run. It
 creates the `i2pd` group/user with `addgroup`/`adduser` when missing and
 creates `/var/lib/i2pd`, `/var/log/i2pd` and `/run/i2pd` with mode `0700`
-and owner `i2pd:i2pd`; `debian/postrm` removes state only on `purge`. The
+and owner `i2pd:i2pd`, respecting administrator `dpkg-statoverride` entries
+and existing modes. `debian/postrm` removes state only on `purge` and keeps
+administrator-added files under `/etc/i2pd` while removing package-owned
+conffiles. The
 `systemd` package is not normally installed on Devuan; make sure the local
 installation does not pull it in. The package's `Pre-Depends` uses
 `init-system-helpers`, which supports SysV tooling.
@@ -76,7 +83,7 @@ Build and install locally with the same commands as Debian:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.1.0-1_amd64.deb ./i2pd-tui_4.1.0-1_amd64.deb
+sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
 ```
 
 On Devuan, verify the service through SysVinit rather than systemd:
@@ -102,15 +109,18 @@ validation, so use the root service action in the meantime.
 ## Autopkgtest and dependency behavior
 
 [`debian/tests/control`](../../debian/tests/control) now declares
-`Depends: @, i2pd-tui, perl, openssl, systemd | sysvinit-core`, so the
-control can resolve on Devuan and other non-systemd systems while
+`Depends: @, i2pd-tui, perl, openssl, apparmor-utils,
+desktop-file-utils, systemd | sysvinit-core`, so the control can resolve on
+Devuan and other non-systemd systems while
 `debian/tests/smoke` skips `systemd-analyze` when it is unavailable. No
 Devuan autopkgtest run exists yet. The Debian manual `packaging.yml` job
 runs on Ubuntu and exercises systemd, not Devuan's SysVinit PID 1. The
 manual `debian-derivatives.yml` workflow is prepared with Devuan
-stable/testing/unstable containers and tests install/reinstall/remove/purge
-and SysV script syntax without starting the router; it has not passed for
-this revision. Devuan compatibility remains **Pending CI tests** in the
+stable/testing/unstable containers, enables `RUN_AUTOPKGTEST=1` and tests
+install/reinstall/remove/purge and SysV script syntax without starting the
+router; a run fails explicitly if the Devuan image cannot provide
+`autopkgtest`. It has not passed for this revision. Devuan compatibility
+remains **Pending CI tests** in the
 [compatibility matrix](COMPATIBILITY.md).
 
 ## Optional OpenRC and runit
@@ -144,10 +154,11 @@ the per-manager READMEs under `contrib/openrc/`, `contrib/runit/` and
 ## AppArmor on Devuan
 
 AppArmor is optional (`Suggests: apparmor`) and may be enabled on Devuan
-kernels with the distribution AppArmor stack. The common package installs
-the router profile through `dh_apparmor`; if AppArmor is absent, the file is
-present but unenforced. Do not switch to complain mode, mark the domain
-unconfined or disable enforcement as a workaround. The worker re-exec uses
+kernels with the distribution AppArmor stack. The common packages install
+the router and TUI profiles through `dh_apparmor`; if AppArmor is absent,
+the files are present but unenforced. Do not switch to complain mode, mark
+the domain unconfined or disable enforcement as a workaround. The worker
+re-exec uses
 the same executable path and therefore remains in one profile without
 separate worker hats; see [AppArmor profiles](APPARMOR.md). No Devuan
 AppArmor enforcing run is available as evidence.

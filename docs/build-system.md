@@ -347,7 +347,9 @@ keeps `I2PD_SERVICE_MANAGER=none` and lets debhelper own its sysusers/tmpfiles
 copies, so it leaves both options off. `dinit` installs the canonical
 `contrib/dinit/i2pd` description unchanged as
 `${CMAKE_INSTALL_SYSCONFDIR}/dinit.d/i2pd` (no `.service` suffix, matching
-dinit's basename-based service names); its documented minimum is dinit 0.17.
+dinit's basename-based service names); its documented minimum is dinit 0.19
+(`restart = on-failure` is supported from 0.19; 0.17 and 0.18 silently treat
+it as disabled).
 The s6-rc `dependencies.d/base` file is installed unless
 `I2PD_S6RC_BASE_DEPENDENCY=OFF` is supplied. Linux service definitions and
 the AppArmor profile use fixed distribution paths (`/usr/bin/i2pd`,
@@ -438,9 +440,10 @@ service/sandbox files and validation notes are in
   compatibility script through debhelper, avoiding duplicate service files.
   The Debian package leaves `I2PD_INSTALL_APPARMOR`,
   `I2PD_INSTALL_SYSUSERS` and `I2PD_INSTALL_TMPFILES` at their default `OFF`:
-  `debian/rules` owns the profile through `dh_apparmor` and the policy
-  snippets through debhelper, and CMake installing second copies would make
-  `dh_missing` complain. Devuan and Ubuntu use the same CMake/Ninja Debian-format flow;
+  `debian/rules` owns the profile through `dh_apparmor` and installs the
+  sysusers/tmpfiles policies directly, and CMake installing second copies
+  would make `dh_missing` complain. The Debian revision is `4.1.0-2`.
+  Devuan and Ubuntu use the same CMake/Ninja Debian-format flow;
   Devuan packages can select `openrc`, `runit` or `dinit` with the matching
   `I2PD_SERVICE_MANAGER` and `I2PD_SERVICE_DIR` values. The Devuan runit
   default `${CMAKE_INSTALL_SYSCONFDIR}/sv` is already `/etc/sv` when
@@ -479,10 +482,11 @@ service/sandbox files and validation notes are in
   `Security` component under `${CMAKE_INSTALL_SYSCONFDIR}/apparmor.d`; the
   daemon profile is always included, the TUI profile only when the TUI target
   is built, and the container-only `docker-i2pd` sample is never installed by
-  CMake. Debian/Ubuntu packages own their copies through debhelper so they
-  leave the option OFF, while Arch/Artix packages may enable it or install the
-  source profiles directly. Loading and enforcing the profiles remain pending
-  manual CI and real-host validation.
+  CMake. Debian/Devuan/Ubuntu packages own their router/TUI copies through
+  their manifests and `dh_apparmor`, so they leave the option OFF, while
+  Arch/Artix packages may enable it or install the source profiles directly.
+  Loading and enforcing the profiles remain pending manual CI and real-host
+  validation.
 - The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds v4.1.0
   from the release source asset with CMake/Ninja, Homebrew Boost (including
   JSON/URL), OpenSSL, MiniUPnPc, ncurses, zlib and Perl, and keeps

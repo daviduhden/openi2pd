@@ -107,9 +107,14 @@ gzip -t "$archive" || fail "source archive is not a valid gzip stream"
 
 umask 022
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/openi2pd-arch.XXXXXX")"
+chmod 0755 "$work_dir"
 cleanup() {
   local rc=$?
   trap - EXIT
+  if [ -n "${HOST_UID:-}" ] && [ -n "${HOST_GID:-}" ] &&
+    [ -d "$output_dir" ]; then
+    chown -R "$HOST_UID:$HOST_GID" "$output_dir" 2>/dev/null || true
+  fi
   rm -rf -- "$work_dir"
   exit "$rc"
 }
@@ -146,8 +151,12 @@ case "$init_system" in
     ;;
   dinit) pacman -S --noconfirm --needed dinit ;;
 esac
-if pacman -Si esysusers >/dev/null 2>&1; then
+if pacman -Si esysusers >/dev/null 2>&1 &&
+  pacman -Si etmpfiles >/dev/null 2>&1; then
   pacman -S --noconfirm --needed esysusers etmpfiles
+else
+  printf 'esysusers_etmpfiles=unavailable-on-this-distribution\n' \
+    >>"$output_dir/tools-unavailable.txt"
 fi
 
 if ! id -u builder >/dev/null 2>&1; then
@@ -185,20 +194,53 @@ render_recipe() {
       cp -- "$entry" "$dest/"
     fi
   done
-  local base_pkgrel
+  local source_pkgver base_pkgrel
+  source_pkgver="$(
+    awk -F= '/^pkgver=/ { value = $2; gsub(/["'\''[:space:]]/, "", value); print value; exit }' \
+      "$source_pkgbuild"
+  )"
+  [ "$source_pkgver" = "$I2PD_VERSION" ] ||
+    fail "PKGBUILD pkgver $source_pkgver does not match I2PD_VERSION $I2PD_VERSION for $recipe_rel"
   base_pkgrel="$(
-    awk -F= '/^pkgrel=/ { value = $2; gsub(/[^0-9]/, "", value); print value; exit }' \
+    awk -F= '/^pkgrel=/ { value = $2; gsub(/["'\''[:space:]]/, "", value); print value; exit }' \
       "$source_pkgbuild"
   )"
   case "$base_pkgrel" in
-    '' | *[!0-9]*) fail "invalid pkgrel in $recipe_rel/PKGBUILD" ;;
+    '' | 0 | 0.* | *[!0-9.]* | *. | *..*)
+      fail "invalid pkgrel '$base_pkgrel' in $recipe_rel/PKGBUILD"
+      ;;
   esac
   if [ -z "$pkgrel_override" ]; then
     pkgrel_override="$base_pkgrel"
   fi
+  # The temporary copy uses the deterministic archive in place of the
+  # checked-in source. Git recipes keep pkgver= as a static product
+  # version and derive it from .git metadata in pkgver(); disable that
+  # hook and point _source_dir at the archive's versioned top directory.
+  # The checked-in PKGBUILD and its VCS source/pin remain untouched.
+  local git_recipe=0
+  if grep -Eq "^_source_dir=['\"]openi2pd['\"]$" "$source_pkgbuild"; then
+    git_recipe=1
+  fi
   awk -v archive="$archive_name" -v sha="$actual_sha" \
-    -v pkgrel="$pkgrel_override" '
-    BEGIN { in_source = 0; in_sha = 0 }
+    -v pkgrel="$pkgrel_override" -v pkgver="$source_pkgver" \
+    -v git_recipe="$git_recipe" '
+    BEGIN { in_source = 0; in_sha = 0; in_pkgver = 0 }
+    /^pkgver\(\)[[:space:]]*\{/ {
+      print "pkgver() {"
+      print "\tprintf \047%s\\n\047 \"" pkgver "\""
+      print "}"
+      in_pkgver = 1
+      next
+    }
+    in_pkgver {
+      if ($0 ~ /^}/) in_pkgver = 0
+      next
+    }
+    git_recipe == 1 && /^_source_dir=/ {
+      print "_source_dir=\"openi2pd-" pkgver "\""
+      next
+    }
     /^source=\(/ {
       print "source=(\"" archive "\")"
       if ($0 !~ /\)/) in_source = 1
@@ -209,7 +251,7 @@ render_recipe() {
       next
     }
     /^sha256sums=\(/ {
-      print "sha256sums=(\x27" sha "\x27)"
+      print "sha256sums=(\047" sha "\047)"
       if ($0 !~ /\)/) in_sha = 1
       next
     }
@@ -234,11 +276,54 @@ render_recipe() {
   chown -R builder:builder "$dest"
 }
 
+normalize_srcinfo() {
+  awk -F= '
+    /^[[:space:]]*source[[:space:]]*=/ {
+      print "\tsource = <local-archive>"
+      next
+    }
+    /^[[:space:]]*sha256sums[[:space:]]*=/ {
+      print "\tsha256sums = <local-checksum>"
+      next
+    }
+    /^[[:space:]]*pkgrel[[:space:]]*=/ {
+      print "\tpkgrel = <ci>"
+      next
+    }
+    /^[[:space:]]*(depends|provides)[[:space:]]*=.*openi2pd/ {
+      line = $0
+      if (sub(/=[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+([.][0-9]+)*)?[[:space:]]*$/, "=<ci-version>", line)) {
+        print line
+        next
+      }
+    }
+    { print }
+  ' "$1"
+}
+
+compare_checked_srcinfo() {
+  local recipe_rel=$1 label=$2 generated=$3
+  local checked_in="$repo_root/$recipe_rel/.SRCINFO"
+  [ -f "$checked_in" ] ||
+    fail "missing checked-in .SRCINFO for recipe $recipe_rel"
+  local expected="$output_dir/srcinfo/$label.checked.SRCINFO"
+  local actual="$output_dir/srcinfo/$label.generated.SRCINFO"
+  normalize_srcinfo "$checked_in" >"$expected"
+  normalize_srcinfo "$generated" >"$actual"
+  if ! diff -u "$expected" "$actual" \
+    >"$output_dir/srcinfo/$label.srcinfo.diff"; then
+    fail "generated .SRCINFO differs from checked-in metadata for $recipe_rel"
+  fi
+}
+
 build_recipe() {
   local recipe_rel=$1 parent=$2 pkgrel_override=${3:-}
   local label=${recipe_rel//\//_}
   local build_dir="$parent/$label"
+  local pkgdest="$build_dir/pkgs"
   render_recipe "$recipe_rel" "$build_dir" "$pkgrel_override"
+  mkdir -p "$pkgdest"
+  chown -R builder:builder "$build_dir"
   local makepkg_args=(--noconfirm --force)
   local suffix=base
   if [ -z "$pkgrel_override" ]; then
@@ -252,7 +337,7 @@ build_recipe() {
       cd "$build_dir"
       SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         PACKAGER='openi2pd CI <ci@users.noreply.github.com>' \
-        PKGDEST="$build_dir/pkgs" \
+        PKGDEST="$pkgdest" \
         makechrootpkg -c -r "$chroot_parent" -- --noconfirm
     ) 2>&1 | tee "$build_log"; then
       fail "makechrootpkg failed for recipe $recipe_rel"
@@ -265,7 +350,7 @@ build_recipe() {
       TZ=UTC \
       SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
       PACKAGER='openi2pd CI <ci@users.noreply.github.com>' \
-      PKGDEST="$build_dir/pkgs" \
+      PKGDEST="$pkgdest" \
       SRCDEST="$build_dir/src-cache" \
       LOGDEST="$build_dir/logs" \
       MAKEFLAGS="-j$(nproc)" \
@@ -283,15 +368,12 @@ build_recipe() {
   fi
   [ -s "$output_dir/srcinfo/$label.SRCINFO" ] ||
     fail "empty .SRCINFO for recipe $recipe_rel"
+  compare_checked_srcinfo "$recipe_rel" "$label" \
+    "$output_dir/srcinfo/$label.SRCINFO"
   mkdir -p "$output_dir/packages/$suffix"
   mapfile -d '' -t built_packages < <(
-    if [ "$build_mode" = clean-chroot ]; then
-      find "$build_dir" "$chroot_parent" -type f -name '*.pkg.tar.zst' \
-        -print0 2>/dev/null | LC_ALL=C sort -z
-    else
-      find "$build_dir/pkgs" -maxdepth 1 -type f -name '*.pkg.tar.zst' \
-        -print0 | LC_ALL=C sort -z
-    fi
+    find "$pkgdest" -maxdepth 1 -type f -name '*.pkg.tar.zst' \
+      -print0 | LC_ALL=C sort -z
   )
   ((${#built_packages[@]} > 0)) ||
     fail "makepkg produced no package for recipe $recipe_rel"
@@ -312,6 +394,30 @@ build_set() {
   done
 }
 
+package_name_from_file() {
+  local package_file=$1
+  pacman -Qip "$package_file" |
+    awk -F: '
+      $1 ~ /^Name[[:space:]]*$/ {
+        value = $2
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+        print value
+        exit
+      }
+    '
+}
+
+package_names_from_dir() {
+  local directory=$1 package_file
+  mapfile -d '' -t package_files < <(
+    find "$directory" -maxdepth 1 -type f -name '*.pkg.tar.zst' \
+      -print0 | LC_ALL=C sort -z
+  )
+  for package_file in "${package_files[@]}"; do
+    package_name_from_file "$package_file"
+  done
+}
+
 inspect_packages() {
   local directory=$1 label=$2
   mapfile -d '' -t package_files < <(
@@ -329,19 +435,22 @@ inspect_packages() {
       printf -- '-- files --\n'
       pacman -Qlp "$package_file"
     } >>"$output_dir/$label-metadata.txt"
+    if pacman -Qlp "$package_file" |
+      awk '{print $2}' | grep -Eq '^/(var(/|$)|run/i2pd(/|$))'; then
+      fail "$(basename "$package_file") owns a /var or /run runtime path"
+    fi
+    if [ "$init_system" != systemd ]; then
+      if pacman -Qlp "$package_file" |
+        grep -Eq '/usr/lib/systemd/system/'; then
+        fail "$(basename "$package_file") installs a systemd unit on non-systemd Artix"
+      fi
+      if pacman -Qip "$package_file" |
+        awk -F: '$1 ~ /^Depends On[[:space:]]*$/ { print $2 }' |
+        grep -Eq '(^|[[:space:],])(systemd|libsystemd[0-9]*)([[:space:],]|$)'; then
+        fail "$(basename "$package_file") depends on systemd/libsystemd on Artix"
+      fi
+    fi
     namcap "$package_file" 2>&1 | tee -a "$output_dir/$label-namcap.log"
-  done
-}
-
-package_names_from_dir() {
-  local directory=$1 package_file
-  mapfile -d '' -t package_files < <(
-    find "$directory" -maxdepth 1 -type f -name '*.pkg.tar.zst' \
-      -print0 | LC_ALL=C sort -z
-  )
-  for package_file in "${package_files[@]}"; do
-    pacman -Qip "$package_file" |
-      awk -F': ' '$1 == "Name" { gsub(/[[:space:]]+$/, "", $2); print $2 }'
   done
 }
 
@@ -406,6 +515,11 @@ validate_init_assets() {
           fail "OpenRC script does not use supervise-daemon"
         grep -Fq 'retry:=SIGINT/660' /etc/init.d/i2pd ||
           fail "OpenRC script lacks the 660-second stop budget"
+        grep -Fq 'checkpath -d -m 0700' /etc/init.d/i2pd ||
+          fail "OpenRC script does not create private directories"
+        grep -Fq 'supervise-daemon "${RC_SVCNAME}" --signal HUP' \
+          /etc/init.d/i2pd ||
+          fail "OpenRC script reload signal ordering changed"
         ;;
       runit)
         local runit_dir=
@@ -427,29 +541,34 @@ validate_init_assets() {
           fail "runit run script lacks --foreground"
         ;;
       s6)
-        local s6_dir=
-        for candidate in /etc/s6/service/i2pd /etc/s6/sv/i2pd \
-          /etc/s6-rc/source/i2pd; do
-          if [ -d "$candidate" ]; then
-            s6_dir=$candidate
-            break
-          fi
-        done
-        [ -n "$s6_dir" ] || fail "missing s6 service directory"
+        local s6_dir=/etc/s6/sv/i2pd
+        [ -d "$s6_dir" ] || fail "missing Artix s6-rc source directory $s6_dir"
         [ -x "$s6_dir/run" ] || fail "missing s6 run script"
         [ -x "$s6_dir/finish" ] || fail "missing s6 finish script"
+        [ -f "$s6_dir/type" ] &&
+          [ "$(tr -d '[:space:]' <"$s6_dir/type")" = longrun ] ||
+          fail "s6 type must be longrun"
+        [ -f "$s6_dir/timeout-kill" ] &&
+          [ "$(tr -d '[:space:]' <"$s6_dir/timeout-kill")" = 660000 ] ||
+          fail "s6 timeout-kill must be 660000"
+        [ -f "$s6_dir/timeout-finish" ] &&
+          [ "$(tr -d '[:space:]' <"$s6_dir/timeout-finish")" = 10000 ] ||
+          fail "s6 timeout-finish must be 10000"
+        [ -f "$s6_dir/down-signal" ] &&
+          [ "$(tr -d '[:space:]' <"$s6_dir/down-signal")" = INT ] ||
+          fail "s6 down-signal must be INT"
+        [ ! -e "$s6_dir/notification-fd" ] ||
+          fail "s6 service must not ship notification-fd"
         check_sh_script "$s6_dir/run"
         check_sh_script "$s6_dir/finish"
-        if [ -f "$s6_dir/timeout-kill" ]; then
-          [ "$(tr -d '[:space:]' <"$s6_dir/timeout-kill")" = 660000 ] ||
-            fail "s6 timeout-kill must be 660000"
-        fi
-        if [ -f "$s6_dir/down-signal" ]; then
-          [ "$(tr -d '[:space:]' <"$s6_dir/down-signal")" = INT ] ||
-            fail "s6 down-signal must be INT"
-        fi
         grep -Fq -- '--foreground' "$s6_dir/run" ||
           fail "s6 run script lacks --foreground"
+        grep -Fq 's6-softlimit -o 8192' "$s6_dir/run" ||
+          fail "s6 run script lacks the descriptor budget"
+        grep -Fq 's6-setuidgid i2pd' "$s6_dir/run" ||
+          fail "s6 run script does not drop to i2pd"
+        grep -Fq '/bin/sleep 5' "$s6_dir/finish" ||
+          fail "s6 finish script lacks the five-second backoff"
         ;;
       dinit)
         [ -f /etc/dinit.d/i2pd ] || fail "missing /etc/dinit.d/i2pd"
@@ -461,8 +580,18 @@ validate_init_assets() {
           fail "dinit service lacks stop-timeout = 660"
         grep -Fq 'term-signal = INT' /etc/dinit.d/i2pd ||
           fail "dinit service lacks term-signal = INT"
+        grep -Fq 'restart = on-failure' /etc/dinit.d/i2pd ||
+          fail "dinit service lacks restart = on-failure"
+        grep -Fq 'options: signal-process-only' /etc/dinit.d/i2pd ||
+          fail "dinit service lacks signal-process-only"
         ;;
     esac
+    if [ "$init_system" != systemd ]; then
+      [ ! -e /usr/lib/systemd/system/i2pd.service ] ||
+        fail "non-systemd installation must not include a systemd unit"
+      [ ! -e /lib/systemd/system/i2pd.service ] ||
+        fail "non-systemd installation must not include a systemd unit"
+    fi
     printf 'service_files=verified-static-only\n'
     printf 'service_start=not-tested-in-container\n'
   } >"$output_dir/$log"
@@ -470,6 +599,7 @@ validate_init_assets() {
 
 validate_installed() {
   local log=$1
+  local package_list=$2
   for binary in i2pd i2pdctl autoconf_i2pd b33address b33offlinekeys famtool \
     i2pbase64 keygen keyinfo offlinekeys regaddr regaddr_3ld regaddralias \
     routerinfo vain verifyhost x25519 i2pd-tui; do
@@ -483,6 +613,10 @@ validate_installed() {
   [ -f /etc/i2pd/tunnels.conf ] || fail "missing /etc/i2pd/tunnels.conf"
   [ -f /etc/i2pd/subscriptions.txt ] ||
     fail "missing /etc/i2pd/subscriptions.txt"
+  [ -f /usr/lib/sysusers.d/i2pd.conf ] ||
+    fail "missing /usr/lib/sysusers.d/i2pd.conf"
+  [ -f /usr/lib/tmpfiles.d/i2pd.conf ] ||
+    fail "missing /usr/lib/tmpfiles.d/i2pd.conf"
   [ -d /usr/share/i2pd/certificates ] ||
     fail "missing /usr/share/i2pd/certificates"
   [ -f /usr/share/doc/i2pd/docs/LICENSE ] ||
@@ -495,17 +629,24 @@ validate_installed() {
   done
   getent passwd i2pd >/dev/null || fail "missing i2pd account"
   getent group i2pd >/dev/null || fail "missing i2pd group"
-  for dir in /var/lib/i2pd /var/log/i2pd /run/i2pd; do
+  for dir in /var/lib/i2pd /run/i2pd; do
     [ -d "$dir" ] || fail "missing runtime/state directory: $dir"
     [ "$(stat -c '%U:%G %a' "$dir")" = "i2pd:i2pd 700" ] ||
       fail "$dir has unexpected ownership or mode"
   done
+  [ -d /var/log/i2pd ] || fail "missing runtime/state directory: /var/log/i2pd"
+  [ "$(stat -c '%U:%G' /var/log/i2pd)" = "i2pd:i2pd" ] ||
+    fail "/var/log/i2pd has unexpected ownership"
+  case "$(stat -c '%a' /var/log/i2pd)" in
+    700 | 750) ;;
+    *) fail "/var/log/i2pd has unexpected mode" ;;
+  esac
   {
     printf '== installed packages ==\n'
     pacman -Q | LC_ALL=C sort
     printf '== package files ==\n'
     local package_names=()
-    read -r -a package_names <<<"$1"
+    read -r -a package_names <<<"$package_list"
     local package_name
     for package_name in "${package_names[@]}"; do
       printf '== %s ==\n' "$package_name"
@@ -522,9 +663,12 @@ mark_admin_state() {
   install -o i2pd -g i2pd -m 0600 /dev/null \
     /var/lib/i2pd/netDb/.ci-preserve
   chmod 0750 /var/log/i2pd
+  [ "$(stat -c '%a' /var/log/i2pd)" = "750" ] ||
+    fail "cannot establish the administrator log directory mode"
 }
 
 check_admin_state() {
+  local phase=$1
   local config_file=/etc/i2pd/i2pd.conf
   if [ ! -f "$config_file" ]; then
     if [ -f /etc/i2pd/i2pd.conf.pacnew ]; then
@@ -537,8 +681,19 @@ check_admin_state() {
     fail "pacman removed persistent state"
   [ "$(stat -c '%U:%G %a' /var/lib/i2pd/netDb/.ci-preserve)" = \
     "i2pd:i2pd 600" ] || fail "state file ownership or mode changed"
-  [ "$(stat -c '%a' /var/log/i2pd)" = "750" ] ||
-    fail "pacman operation reset the administrator log directory mode"
+  case "$phase" in
+    pre)
+      [ "$(stat -c '%a' /var/log/i2pd)" = "750" ] ||
+        fail "administrator log directory mode was not established before package operation"
+      ;;
+    post)
+      case "$(stat -c '%a' /var/log/i2pd)" in
+        700 | 750) ;;
+        *) fail "package operation left an unexpected log directory mode" ;;
+      esac
+      ;;
+    *) fail "unknown admin-state phase: $phase" ;;
+  esac
 }
 
 remove_packages() {
@@ -566,23 +721,41 @@ base_names="$(package_names_from_dir "$output_dir/packages/base" | tr '\n' ' ')"
 inspect_packages "$output_dir/packages/base" base
 install_package_set "$output_dir/packages/base"
 validate_init_assets "init-assets.txt"
-validate_installed "$base_names"
+validate_installed "installed-files.txt" "$base_names"
 mark_admin_state
+check_admin_state pre
 
 install_package_set "$output_dir/packages/base"
-check_admin_state
-validate_installed "$base_names"
+check_admin_state post
+validate_installed "reinstalled-files.txt" "$base_names"
+
+derive_upgrade_pkgrel() {
+  local base_rel=$1 major minor
+  case "$base_rel" in
+    *.*)
+      major=${base_rel%%.*}
+      minor=${base_rel#*.}
+      printf '%s.%d\n' "$major" "$((minor + 1))"
+      ;;
+    *)
+      printf '%d\n' "$((base_rel + 1))"
+      ;;
+  esac
+}
 
 if [ "$validate_upgrade" = 1 ]; then
-  base_rel=1
   first_recipe=${recipe_dirs%% *}
   first_pkgbuild="$repo_root/$first_recipe/PKGBUILD"
   base_rel="$(
-    awk -F= '/^pkgrel=/ { value = $2; gsub(/[^0-9]/, "", value); print value; exit }' \
+    awk -F= '/^pkgrel=/ { value = $2; gsub(/["'\''[:space:]]/, "", value); print value; exit }' \
       "$first_pkgbuild"
   )"
-  [ -n "$base_rel" ] || fail "cannot determine recipe pkgrel for upgrade"
-  upgrade_rel=$((base_rel + 1))
+  case "$base_rel" in
+    '' | 0 | 0.* | *[!0-9.]* | *. | *..*)
+      fail "cannot determine valid recipe pkgrel for upgrade: '$base_rel'"
+      ;;
+  esac
+  upgrade_rel="$(derive_upgrade_pkgrel "$base_rel")"
   build_set "$work_dir/upgrade" "$upgrade_rel"
   upgrade_names="$(
     package_names_from_dir "$output_dir/packages/upgrade" | tr '\n' ' '
@@ -590,7 +763,7 @@ if [ "$validate_upgrade" = 1 ]; then
   [ -n "$upgrade_names" ] || fail "cannot determine upgrade package names"
   inspect_packages "$output_dir/packages/upgrade" upgrade
   install_package_set "$output_dir/packages/upgrade"
-  check_admin_state
+  check_admin_state post
   upgrade_name_array=()
   read -r -a upgrade_name_array <<<"$upgrade_names"
   for package_name in "${upgrade_name_array[@]}"; do
@@ -601,7 +774,7 @@ if [ "$validate_upgrade" = 1 ]; then
     esac
   done
   validate_init_assets "upgrade-init-assets.txt"
-  validate_installed "$upgrade_names"
+  validate_installed "upgraded-files.txt" "$upgrade_names"
 fi
 
 remove_packages "$base_names"

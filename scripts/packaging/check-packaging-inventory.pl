@@ -248,13 +248,13 @@ sub parse_version_header {
     my %value;
     for my $field (qw(MAJOR MINOR MICRO)) {
         my @rows =
-          grep { /\A\#define I2PD_VERSION_\Q$field\E /x } @lines;
+          grep { /\A\#define\s+I2PD_VERSION_\Q$field\E\s+/x } @lines;
         if (@rows != 1) {
             add_error($relative,
                 "missing or duplicate product $field declaration");
             return undef;
         }
-        if ($rows[0] !~ /\A\#define I2PD_VERSION_\Q$field\E (0|[1-9][0-9]*)\z/x)
+        if ($rows[0] !~ /\A\#define\s+I2PD_VERSION_\Q$field\E\s+(0|[1-9][0-9]*)\z/x)
         {
             add_error($relative, "invalid product $field declaration");
             return undef;
@@ -278,6 +278,7 @@ sub check_no_python_or_inline {
             $code = strip_hash_comment($line);
         }
         next unless $code =~ /\S/x;
+        $code =~ s/\bpolicycoreutils-python-utils\b//gx;
         if ($code =~ /\b(?:python|pypy)[0-9.]*\b/x
             || $code =~ /\bpip[0-9.]*\b/x
             || $code =~ /\bpy\s+-3\b/x)
@@ -598,7 +599,7 @@ sub validate_debian_changelog {
         ++$line_no;
         my $line = $raw_line;
         $line =~ s/\r\z//x;
-        if ($line =~ /\A(\S+) \(([^()]+)\) ([^;]+); urgency=(\S+)\s*\z/x) {
+        if ($line =~ /\A(\S+)[ ]\(([^()]+)\)[ ]([^;]+);[ ]urgency=(\S+)\s*\z/x) {
             if (defined $current && !defined $current->{date}) {
                 add_error($relative,
                     "entry starting at line $current->{line} has no signature line");
@@ -614,7 +615,7 @@ sub validate_debian_changelog {
             next;
         }
         if (defined $current
-            && $line =~ /\A -- (.+?)\s{2,}(.+)\z/x
+            && $line =~ /\A[ ]--[ ](.+?)\s{2,}(.+)\z/x
             && !defined $current->{date})
         {
             $current->{maintainer} = $1;
@@ -849,10 +850,12 @@ sub validate_debian {
             [ 'override_dh_install',
               qr/\bdh_apparmor\s+--profile-name=usr[.]bin[.]i2pd\s+-pi2pd\b/x ],
             [ 'override_dh_installinit', qr/\bdh_installinit\b/x ],
+            [ 'override_dh_installsysusers',
+              qr/\binstall\s+-D\s+-m\s+0644\s+debian\/i2pd[.]sysusers\s+\\\s*debian\/i2pd\/usr\/lib\/sysusers[.]d\/i2pd[.]conf\b/x ],
             [ 'override_dh_installsystemd',
-              qr/\bdh_installsystemd\s+--no-start\b/x ],
+              qr/\bdh_installsystemd\b/x ],
             [ 'override_dh_installtmpfiles',
-              qr/\bdh_installtmpfiles\b/x ],
+              qr/\binstall\s+-D\s+-m\s+0644\s+debian\/i2pd[.]tmpfiles\s+\\\s*debian\/i2pd\/usr\/lib\/tmpfiles[.]d\/i2pd[.]conf\b/x ],
             [ 'override_dh_dwz', qr/\bdh_dwz\s+--no-dwz-multifile\b/x ],
             [ 'override_dh_missing',
               qr/\bdh_missing\s+--fail-missing\b/x ],
@@ -866,6 +869,21 @@ sub validate_debian {
               unless defined $commands{$target}
               && $commands{$target} =~ $pattern;
         }
+        add_error($DEBIAN_RULES,
+            'override_dh_installtmpfiles must install the static policy directly, not call dh_installtmpfiles')
+          if defined $commands{override_dh_installtmpfiles}
+          && $commands{override_dh_installtmpfiles}
+          =~ /\bdh_installtmpfiles\b/x;
+        add_error($DEBIAN_RULES,
+            'override_dh_installsysusers must install the static policy directly, not call dh_installsysusers')
+          if defined $commands{override_dh_installsysusers}
+          && $commands{override_dh_installsysusers}
+          =~ /\bdh_installsysusers\b/x;
+        add_error($DEBIAN_RULES,
+            'override_dh_installsystemd must not pass --no-start')
+          if defined $commands{override_dh_installsystemd}
+          && $commands{override_dh_installsystemd}
+          =~ /\bdh_installsystemd\b[^\n]*--no-start\b/x;
         add_error($DEBIAN_RULES,
             'rules must not invoke Python or dh_python3')
           if $rules =~ /\b(?:dh_python3|python[0-9.]*)\b/x;
@@ -929,7 +947,7 @@ sub validate_debian {
     if (defined $tests_control) {
         add_error('debian/tests/control',
             'autopkgtest must declare the systemd validator')
-          unless $tests_control =~ /^\s*Depends:.*\bsystemd\b/mx;
+          unless $tests_control =~ /^\s*Depends:.*(?:\n[ \t]+.*)*\bsystemd\b/mx;
     }
 
     my $copyright = read_required('debian/copyright');
@@ -1022,8 +1040,18 @@ sub validate_rpm_spec {
     my $sections = parse_rpm_sections($relative, $text);
     my $name = $fields->{Name} // '';
     my $license = $fields->{License} // '';
-    add_error($relative, 'License must be BSD-3-Clause')
-      unless $license eq 'BSD-3-Clause';
+    if ($is_static) {
+        add_error($relative,
+            'static License must be the bundled aggregated expression including BSD-3-Clause, Apache-2.0 and BSL-1.0')
+          unless $license =~ /\bBSD-3-Clause\b/x
+          && $license =~ /\bApache-2[.]0\b/x
+          && $license =~ /\bBSL-1[.]0\b/x
+          && $license =~ /\bAND\b/x;
+    }
+    else {
+        add_error($relative, 'License must be BSD-3-Clause')
+          unless $license eq 'BSD-3-Clause';
+    }
     add_error($relative, 'spec must not retain CC-BY-SA-4.0')
       if $text =~ /CC-BY-SA-4[.]0/x;
 
@@ -1076,6 +1104,10 @@ sub validate_rpm_spec {
             add_error($relative,
                 'stable %prep must verify source.sha256 with sha256sum -c')
               unless $prep =~ /sha256sum\s+-c\s+"%\{SOURCE1\}"/x;
+            add_error($relative,
+                'stable %prep must verify the source archive contains SELinux policy and documentation files')
+              unless $prep =~ /contrib\/selinux\/openi2pd[.]te/x
+              && $prep =~ /docs\/packaging\/SELINUX[.]md/x;
         }
     }
 
@@ -1136,9 +1168,42 @@ sub validate_rpm_spec {
       && $all_scriptlets =~ /%systemd_postun_with_restart\s+i2pd[.]service/x;
     add_error($relative,
         'package must create tmpfiles through the systemd macro')
-      unless $all_scriptlets =~ /%tmpfiles_create\s+%\{_tmpfilesdir\}\/openi2pd[.]conf/x;
+      unless $all_scriptlets =~ /%tmpfiles_create\s+i2pd[.]conf\b/x;
+    add_error($relative,
+        'package must not invoke the removed %{_tmpfilesdir}/openi2pd.conf name')
+      if $text =~ /%\{_tmpfilesdir\}\/openi2pd[.]conf\b/x
+      || $text =~ /%\{_sysusersdir\}\/openi2pd[.]conf\b/x;
     add_error($relative, 'spec must not call systemctl directly')
       if $text =~ /^\s*systemctl\s+/mx;
+    if (!$is_static && $text =~ /%post selinux\b/x) {
+        for my $runtime_requirement (
+            'Requires(postun): policycoreutils-python-utils',
+            'Requires(postun): libselinux-utils',
+        )
+        {
+            add_error($relative,
+                "SELinux subpackage missing $runtime_requirement")
+              unless $text =~ /\A\Q$runtime_requirement\E\s*$/mx;
+        }
+        add_error($relative,
+            'SELinux %post must preserve %selinux_modules_install failure status before port labeling')
+          unless $text =~ /%selinux_modules_install\s+.*?\|\|\s+exit\s+\$\?/x;
+        my $modules_install_index =
+          index($text, '%selinux_modules_install');
+        my $first_port_label_index =
+          index($text, 'openi2pd_label_port tcp 4444');
+        add_error($relative,
+            'SELinux %post must run %selinux_modules_install before port labeling')
+          if $modules_install_index < 0
+          || $first_port_label_index < 0
+          || $modules_install_index > $first_port_label_index;
+        add_error($relative,
+            'SELinux install must compress the policy with bzip2 -c into buildroot')
+          unless $text =~ /bzip2\s+-9\s+-c\s+contrib\/selinux\/%\{modulename\}[.]pp/x;
+        add_error($relative,
+            'SELinux install must not destructively bzip2 the source tree')
+          if $text =~ /^\s*bzip2\s+-9\s+contrib\/selinux\//mx;
+    }
 
     my $files_all = join "\n",
       map { join "\n", @{ $sections->{$_} } }
@@ -1150,13 +1215,14 @@ sub validate_rpm_spec {
     if ($is_static) {
         add_error($relative,
             'static spec must package BUNDLED-NOTICES as a license')
-          unless $text =~ /%license\s+\/usr\/share\/licenses\/i2pd\/BUNDLED-NOTICES/x;
+          unless $text =~ /%license\s+%\{_licensedir\}\/i2pd\/BUNDLED-NOTICES\b/x
+          || $text =~ /%license\s+\/usr\/share\/licenses\/i2pd\/BUNDLED-NOTICES\b/x;
         add_error($relative,
-            'static spec must ship sysusers policy')
-          unless $text =~ /%\{_sysusersdir\}\/openi2pd[.]conf/x;
+            'static spec must ship sysusers policy as i2pd.conf')
+          unless $text =~ /%\{_sysusersdir\}\/i2pd[.]conf\b/x;
         add_error($relative,
-            'static spec must ship tmpfiles policy')
-          unless $text =~ /%\{_tmpfilesdir\}\/openi2pd[.]conf/x;
+            'static spec must ship tmpfiles policy as i2pd.conf')
+          unless $text =~ /%\{_tmpfilesdir\}\/i2pd[.]conf\b/x;
     }
     else {
         add_error($relative,
@@ -1174,6 +1240,16 @@ sub validate_rpm_spec {
     return $fields;
 }
 
+sub extract_between {
+    my ($text, $start, $end) = @_;
+    my $start_index = index($text, $start);
+    return undef if $start_index < 0;
+    my $end_index =
+      index($text, $end, $start_index + length($start));
+    return undef if $end_index < 0;
+    return substr($text, $start_index, $end_index - $start_index);
+}
+
 sub validate_rpm {
     my ($version) = @_;
     my $stable = read_required($RPM_STABLE);
@@ -1182,6 +1258,23 @@ sub validate_rpm {
     my $git = read_required($RPM_GIT);
     validate_rpm_spec($RPM_GIT, $git, $version, 1, 0)
       if defined $git;
+    if (defined $stable && defined $git) {
+        for my $section (
+            [ '%post selinux', '%posttrans selinux' ],
+            [ '%postun selinux', '%files' ],
+        )
+        {
+            my $stable_section =
+              extract_between($stable, $section->[0], $section->[1]);
+            my $git_section =
+              extract_between($git, $section->[0], $section->[1]);
+            if (defined $stable_section && defined $git_section) {
+                add_error($RPM_GIT,
+                    "$section->[0] port-labeling scriptlet differs from $RPM_STABLE")
+                  unless $stable_section eq $git_section;
+            }
+        }
+    }
     my $static = read_required($RPM_STATIC);
     validate_rpm_spec($RPM_STATIC, $static, $version, 0, 1)
       if defined $static;
@@ -1190,7 +1283,7 @@ sub validate_rpm {
     my $digest;
     if (defined $checksum_text) {
         if ($checksum_text
-            =~ /\A([0-9a-f]{64})  openi2pd-([0-9]+\.[0-9]+\.[0-9]+)-source[.]tar[.]gz\n?\z/x)
+            =~ /\A([0-9a-f]{64})[ ]{2}openi2pd-([0-9]+\.[0-9]+\.[0-9]+)-source[.]tar[.]gz\n?\z/x)
         {
             my ($sha, $checksum_version) = ($1, $2);
             $digest = $sha;
@@ -1423,7 +1516,7 @@ sub validate_openbsd {
         my $has_group =
           grep { /\A\@newgroup\s+_i2pd:838\s*\z/x } @{$plist_lines};
         my $has_user = grep {
-            /\A\@newuser\s+_i2pd:838:838:i2pd:0:0:i2pd account:\/var\/i2pd:\/sbin\/nologin\s*\z/x
+            /\A\@newuser\s+_i2pd:838:838:i2pd:0:0:i2pd[ ]account:\/var\/i2pd:\/sbin\/nologin\s*\z/x
         } @{$plist_lines};
         add_error($OPENBSD_PLIST, 'missing @newgroup _i2pd:838')
           unless $has_group;
@@ -1477,7 +1570,7 @@ sub validate_openbsd {
                 : /\A\Q$mirror\E\s*\z/x
             } @{$plist_lines};
             add_error($OPENBSD_PLIST,
-                "missing @sample mirror $mirror")
+                "missing \@sample mirror $mirror")
               unless $mirror_found;
             if (defined $installer) {
                 add_error($OPENBSD_INSTALLER,
@@ -1584,6 +1677,10 @@ sub validate_apparmor_profiles {
                 add_error($relative,
                     "line $line_no: unconfined profile/rule is forbidden");
             }
+            if ($line =~ /\b(?:permissive|unconfined_domain|dontaudit)\b/ix) {
+                add_error($relative,
+                    "line $line_no: permissive, unconfined_domain or dontaudit rule is forbidden");
+            }
             if ($line =~ /\A\s*(?:profile\s+)?([A-Za-z0-9_.-]+)
                     (?:\s+\S+)?\s+flags=\(([^)]*)\)\s*\{\s*\z/x)
             {
@@ -1607,11 +1704,12 @@ sub validate_apparmor_profiles {
             }
             my $scope = $line;
             $scope =~ s/\A\s*(?:owner\s+|deny\s+|allow\s+)?//x;
-            if ($scope =~ m{\A(?:/\*+\z|/\*+\s|/\s|/\s*[rwklmxa,])}x
-                || $scope =~ /\A\*+\s/x)
+            if ($scope =~ m{\A/(?:\*|\s|,)}x || $scope =~ /\A\*+\s/x)
             {
-                add_error($relative,
-                    "line $line_no: global filesystem rule is forbidden");
+                unless ($scope =~ m{\A/\s+r,\s*\z}x) {
+                    add_error($relative,
+                        "line $line_no: global filesystem rule is forbidden");
+                }
             }
             if ($line =~ /\A\s*capability\s*,\s*\z/x
                 || $line =~ /\A\s*(?:allow\s+)?all\s*,/x)
@@ -1629,8 +1727,20 @@ sub validate_apparmor_profiles {
         add_error($relative,
             'missing profile declaration with flags=(attach_disconnected)')
           unless $profile_declarations;
+        add_error($relative, 'profile braces are unbalanced')
+          if $brace_depth != 0;
         if ($relative eq 'contrib/apparmor/usr.bin.i2pd') {
             for my $required_regex (
+                [ qr/^\s*\/\s+r\s*,\s*$/mx,
+                  '/ r' ],
+                [ qr/^\s*\/var\/\s+r\s*,\s*$/mx,
+                  '/var/ r' ],
+                [ qr/^\s*\/var\/lib\/\s+r\s*,\s*$/mx,
+                  '/var/lib/ r' ],
+                [ qr/^\s*\/var\/log\/\s+r\s*,\s*$/mx,
+                  '/var/log/ r' ],
+                [ qr/^\s*\/var\/lib\/i2pd\/\s+rwk\s*,\s*$/mx,
+                  '/var/lib/i2pd/ rwk' ],
                 [ qr/^\s*\/var\/lib\/i2pd\/\*\*\s+rwk\s*,\s*$/mx,
                   '/var/lib/i2pd/** rwk' ],
                 [ qr/^\s*\/var\/log\/i2pd\/\*\*\s+rw\s*,\s*$/mx,
@@ -1643,6 +1753,8 @@ sub validate_apparmor_profiles {
                   '/etc/i2pd/** r' ],
                 [ qr/^\s*\@\{system_share_dirs\}\/i2pd\/\*\*\s+r\s*,\s*$/mx,
                   '@{system_share_dirs}/i2pd/** r' ],
+                [ qr/^\s*\#include\s+<abstractions\/ssl_certs>\s*$/mx,
+                  '#include <abstractions/ssl_certs>' ],
               )
             {
                 add_error($relative,
@@ -1652,6 +1764,52 @@ sub validate_apparmor_profiles {
             add_error($relative,
                 'router profile must not use mr instead of mixr for i2pd')
               if $text =~ /^\s*\/\{usr\/,\}bin\/i2pd\s+mr\s*,\s*$/mx;
+        }
+        elsif ($relative eq 'contrib/apparmor/usr.bin.i2pd-tui') {
+            for my $required_regex (
+                [ qr/^\s*\/etc\/i2pd\/\s+r\s*,\s*$/mx,
+                  '/etc/i2pd/ r' ],
+                [ qr/^\s*\/etc\/i2pd\/\*\*\s+r\s*,\s*$/mx,
+                  '/etc/i2pd/** r' ],
+                [ qr/^\s*\/var\/lib\/i2pd\/i2pd-tui\.sock\s+rw\s*,\s*$/mx,
+                  '/var/lib/i2pd/i2pd-tui.sock rw' ],
+                [ qr/^\s*owner\s+\@\{HOME\}\/\.i2pd\/i2pd\.conf\s+r\s*,\s*$/mx,
+                  'owner @{HOME}/.i2pd/i2pd.conf r' ],
+                [ qr/^\s*owner\s+\@\{HOME\}\/\.i2pd\/i2pd-tui\.sock\s+rw\s*,\s*$/mx,
+                  'owner @{HOME}/.i2pd/i2pd-tui.sock rw' ],
+                [ qr/^\s*\/dev\/tty\s+rw\s*,\s*$/mx,
+                  '/dev/tty rw' ],
+              )
+            {
+                add_error($relative,
+                    "TUI profile missing required rule $required_regex->[1]")
+                  unless $text =~ $required_regex->[0];
+            }
+            add_error($relative,
+                'TUI profile must not grant router state or nameservice access')
+              if $text =~ /^\s*\/var\/lib\/i2pd\/\*\*\s/mx
+              || $text =~ /abstractions\/nameservice/x;
+        }
+        elsif ($relative eq 'contrib/apparmor/docker-i2pd') {
+            for my $required_regex (
+                [ qr/^\s*\/\s+r\s*,\s*$/mx,
+                  '/ r' ],
+                [ qr/^\s*\/home\/\s+r\s*,\s*$/mx,
+                  '/home/ r' ],
+                [ qr/^\s*\/home\/i2pd\/\s+r\s*,\s*$/mx,
+                  '/home/i2pd/ r' ],
+                [ qr/^\s*\/home\/i2pd\/data\/\s+rw\s*,\s*$/mx,
+                  '/home/i2pd/data/ rw' ],
+                [ qr/^\s*\#include\s+<abstractions\/ssl_certs>\s*$/mx,
+                  '#include <abstractions/ssl_certs>' ],
+                [ qr/^\s*deny\s+\/home\/i2pd\/data\/i2pd\.conf\s+w\s*,\s*$/mx,
+                  'deny /home/i2pd/data/i2pd.conf w' ],
+              )
+            {
+                add_error($relative,
+                    "container profile missing required rule $required_regex->[1]")
+                  unless $text =~ $required_regex->[0];
+            }
         }
     }
     return;
@@ -1918,7 +2076,7 @@ sub scan_pkgbuild {
         my $line = $line_texts[$line_index];
         my $line_start = $line_starts[$line_index];
         my $clean = strip_hash_comment($line);
-        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_-]*)
                 \s*\(\s*\)\s*\{/x)
         {
             my $name = $1;
@@ -1934,7 +2092,7 @@ sub scan_pkgbuild {
             $line_index = $next_line;
             next;
         }
-        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)
+        if ($clean =~ /\A\s*(?:function\s+)?([A-Za-z_][A-Za-z0-9_-]*)
                 \s*\(\s*\)\s*\z/x)
         {
             my $name = $1;
@@ -2286,7 +2444,7 @@ sub validate_pkgbuild_file {
         }
     }
 
-    my @license_values =
+    my $license_values =
       pkgbuild_array($relative, $scan, 'license', 1);
     if (defined $license_values) {
         add_error($relative,
@@ -2314,7 +2472,7 @@ sub validate_pkgbuild_file {
     else {
         add_error($relative,
             'init recipe package() must not install a systemd service or router binary')
-          if $relative =~ /-openrc|-runit|-s6|-dinit|x
+          if $relative =~ /-openrc|-runit|-s6|-dinit/x
             && $package_body =~ /contrib\/i2pd[.]service/x;
     }
 
@@ -2693,7 +2851,7 @@ sub validate_docs {
         next unless defined $text;
         my $doc_directory = dirname($doc);
         for my $link (parse_markdown_links($text)) {
-            next if $link =~ /\A(?:https?:|mailto:|#|\/)/ix;
+            next if $link =~ m{\A(?:https?:|mailto:|\#|/)}ix;
             my $clean = $link;
             $clean =~ s/[#?].*\z//x;
             next unless length $clean;
@@ -2730,7 +2888,7 @@ sub validate_man_and_cli {
     }
     my $ctl_text = read_required($I2PDCTL);
     if (defined $ctl_text) {
-        my @versions = $ctl_text =~ /^my \$VERSION = '([^']+)';[ \t]*$/mgx;
+        my @versions = $ctl_text =~ /^my[ ]\$VERSION[ ]=[ ]'([^']+)';[ \t]*$/mg;
         add_error($I2PDCTL, 'missing or duplicate my $VERSION')
           unless @versions == 1;
         if (@versions == 1) {
@@ -2777,10 +2935,10 @@ sub validate_android {
     add_error($ANDROID_BUILD_GRADLE,
         'missing expected ABI version-code offsets')
       unless $text
-      =~ /def i2pdAbiCodes = \['armeabi-v7a': 1, 'x86': 2, 'arm64-v8a': 3, 'x86_64': 4\]/x;
+      =~ /def[ ]i2pdAbiCodes[ ]=[ ]\['armeabi-v7a':[ ]1,[ ]'x86':[ ]2,[ ]'arm64-v8a':[ ]3,[ ]'x86_64':[ ]4\]/x;
     add_error($ANDROID_BUILD_GRADLE,
         'universal APK output must be enabled')
-      unless $text =~ /^\s*universalApk = true\s*$/mx;
+      unless $text =~ /^\s*universalApk\s*=\s*true\s*$/mx;
     return;
 }
 
