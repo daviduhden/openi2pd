@@ -93,7 +93,7 @@ sub make_rpm_spec {
     my $release = $git ? 'git%{git_hash}%{?dist}' : '1%{?dist}';
     my $extra = $git
       ? "%{!?git_hash:%{error:Define git_hash with the full source commit}}\n%prep\n%autosetup -n openi2pd-%{git_hash}\n"
-      : "Source1: source.sha256\n\n%prep\n(cd \"%{_sourcedir}\" && sha256sum -c \"%{SOURCE1}\")\n%autosetup -n openi2pd-%{version}\nfor required in contrib/selinux/openi2pd.te contrib/selinux/openi2pd.if contrib/selinux/openi2pd.fc docs/packaging/SELINUX.md; do\n  test -f \"\$required\" || exit 1\ndone\n";
+      : "Source1: source.sha256\n\n%prep\n(cd \"\$(dirname \"%{SOURCE0}\")\" && sha256sum -c \"%{SOURCE1}\")\n%autosetup -n openi2pd-%{version}\nfor required in contrib/selinux/openi2pd.te contrib/selinux/openi2pd.if contrib/selinux/openi2pd.fc docs/packaging/SELINUX.md; do\n  test -f \"\$required\" || exit 1\ndone\n";
     return <<"SPEC";
 Name: $name
 Version: $version

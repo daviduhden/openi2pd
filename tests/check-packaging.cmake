@@ -48,6 +48,8 @@ read_file("${PROJECT_ROOT}/build/CMakeLists.txt" top_cmake)
 read_file("${PROJECT_ROOT}/build/cmake/i2pdConfig.cmake" package_config)
 read_file("${PROJECT_ROOT}/contrib/rpm/i2pd.spec" rpm)
 read_file("${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec" rpm_git)
+read_file("${PROJECT_ROOT}/contrib/rpm/i2pd.rpmlintrc" rpm_rpmlintrc)
+read_file("${PROJECT_ROOT}/contrib/ci/fedora-rpm-build.sh" fedora_rpm_build)
 read_file("${PROJECT_ROOT}/contrib/static/package.sh" static_package)
 read_file("${PROJECT_ROOT}/contrib/static/BUNDLED-NOTICES" static_bundled_notices)
 read_file("${PROJECT_ROOT}/contrib/static/debian/copyright-bundled" static_debian_copyright_bundled)
@@ -936,6 +938,18 @@ assert_contains("${rpm}" "https://github.com/daviduhden/openi2pd/releases/downlo
   "Stable RPM sources must use the published release source archive")
 assert_contains("${rpm}" "Source1:       source.sha256"
   "Stable RPM sources must verify the release source digest")
+assert_absent("${rpm}" "%{_sourcedir}"
+  "Stable RPM %prep must derive the source directory from Source0, not _sourcedir")
+assert_contains("${rpm}" "sha256sum -c \"%{SOURCE1}\""
+  "Stable RPM %prep must verify source.sha256")
+assert_contains("${fedora_rpm_build}" "--rpmlintrc"
+  "Fedora RPM validation must pass the maintained rpmlint filters")
+assert_contains("${fedora_rpm_build}" "<<<\"$spec_text\""
+  "Fedora RPM validation must feed the spec text to grep via stdin")
+assert_contains("${rpm_rpmlintrc}" "logrotate-log-dir-not-packaged"
+  "RPM rpmlint filters must document the runtime log directory exception")
+assert_contains("${rpm_rpmlintrc}" "spelling-error"
+  "RPM rpmlint filters must document technical package names")
 read_file("${PROJECT_ROOT}/contrib/rpm/source.sha256" rpm_source_checksum)
 string(STRIP "${rpm_source_checksum}" rpm_source_checksum_stripped)
 string(REGEX MATCH "^[0-9a-f]+  openi2pd-${_version}-source\\.tar\\.gz$"

@@ -15,8 +15,12 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
   `archive/<git_hash>/openi2pd-<git_hash>.tar.gz` source URL and has no
   release checksum file.
 - `source.sha256` pins the stable Source0 tarball and is installed as
-  `Source1`. `%prep` runs `sha256sum -c` from `%{_sourcedir}` before
-  `%autosetup`, so the tarball must be in `SOURCES` beside the checksum.
+  `Source1`. `%prep` runs `sha256sum -c` in the directory of `%{SOURCE0}`
+  before `%autosetup`, so the tarball must be in `SOURCES` beside the
+  checksum without relying on the deprecated `%{_sourcedir}` macro.
+- `i2pd.rpmlintrc` filters only the documented technical-name spelling
+  reports and the intentional runtime `/var/log/i2pd` logrotate path;
+  `contrib/ci/fedora-rpm-build.sh` passes it with `--rpmlintrc`.
 - `contrib/static/i2pd.spec` packages the prebuilt static musl binary
   produced by `contrib/static/build-musl.sh` and invoked through
   `contrib/static/package.sh rpm`.

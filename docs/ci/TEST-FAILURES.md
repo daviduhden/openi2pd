@@ -2819,3 +2819,15 @@ sysusers/tmpfiles and service files. Its shell-shebang detector also used a
 non-portable GNU ERE `(?:...)` that emitted `grep: warning: ? at start of
 expression` and skipped `sh -n`; it now uses a POSIX ERE and continues to
 exclude s6 `execlineb` scripts.
+
+Follow-up run `51536441751` on `7f7592909` confirmed the `%check` fix:
+Fedora 44 passed all 211 unit tests and Mock rebuilt every RPM with 211/211
+tests. Direct Fedora 44 then failed `rpmlint` (`E:
+use-of-RPM_SOURCE_DIR`, `E: logrotate-log-dir-not-packaged`, and
+`spelling-error` on technical terms); `fedora-rpm-build.sh` also passed
+`$spec_text` as a grep filename instead of stdin, dumping the spec. Fedora
+45/Rawhide hit the 75-minute `docker run` timeout while compiling with LTO.
+The follow-up uses `cd "$(dirname "%{SOURCE0}")"` for checksum verification,
+passes a documented `contrib/rpm/i2pd.rpmlintrc` with `--rpmlintrc`, feeds
+`$spec_text` via a here-string, and raises the RPM job/container timeout to
+210/180 minutes.

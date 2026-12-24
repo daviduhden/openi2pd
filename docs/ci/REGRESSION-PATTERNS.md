@@ -1195,3 +1195,9 @@ payload on disk. Fedora's default OpenSSL crypto policy sets
 need a `%check`-scoped temporary `OPENSSL_CONF` including
 `/etc/ssl/openssl.cnf` and overriding `[evp_properties]` with
 `rh-allow-sha1-signatures = yes`, not a package/system policy change.
+For Fedora RPM checks, derive source checksum paths from `%{SOURCE0}`
+rather than deprecated `%{_sourcedir}`, pass documented rpmlint filters with
+`--rpmlintrc` instead of weakening checks, feed large text through grep
+here-strings rather than filename operands, and budget for concurrent LTO
+builds rather than treating a near-limit container timeout as a product
+failure.

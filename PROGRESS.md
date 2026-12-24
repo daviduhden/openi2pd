@@ -10665,7 +10665,14 @@ corrections, all now Implemented / static pending fresh CI:
 - AppArmor/reproducibility run `51521985153` passed on `8fa304004`,
   confirming both Debian builds produce byte-identical binary and source
   package artifacts after excluding wall-clock `.buildinfo`/`.changes`
-  metadata. Fresh Fedora/Arch/Artix validation remains pending.
+  metadata. The full manual matrix on `7f7592909` passed every non-package
+  lane; Fedora's Mock rebuild also passed its full 211-test `%check`, while
+  direct Fedora 44 failed rpmlint checks (`use-of-RPM_SOURCE_DIR`,
+  logrotate target, technical spelling terms) and 45/Rawhide exceeded the
+  75-minute container timeout. Static follow-up adds `i2pd.rpmlintrc`,
+  Source0-relative source verification, a grep here-string fix and larger
+  RPM timeouts; fresh Fedora validation remains pending. Arch/Artix
+  `51536425682` is still in progress.
 
 Local static checks passed: `git diff --check`, Perl syntax for changed
 scripts/tests, `check-workflows.pl`, `check-packaging.cmake`,

@@ -559,6 +559,15 @@ of manager startup and of the existing start-limit settings.
   POSIX ERE for shell-shebang detection (GNU grep rejects `(?:...)` and
   warns `? at start of expression`, silently skipping `sh -n`); keep s6
   `execlineb` scripts out of `sh -n`.
+- Fedora rpmlint flags the unowned runtime `/var/log/i2pd` logrotate
+  target, deprecated `%{_sourcedir}` in `%prep`, and technical words in
+  descriptions as errors. Derive the source directory from `%{SOURCE0}`
+  (`cd "$(dirname "%{SOURCE0}")"`), pass the documented
+  `contrib/rpm/i2pd.rpmlintrc` via `--rpmlintrc`, and do not feed a large
+  text variable as a grep filename operand (use a here-string). Give the
+  concurrent Fedora 44/45/Rawhide RPM container jobs a larger timeout than
+  the earlier 75 minutes; Fedora LTO builds approached that bound under
+  contention while Mock succeeded.
 
 ## Do not
 

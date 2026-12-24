@@ -139,7 +139,7 @@ This package does not depend on the router daemon.
 
 
 %prep
-(cd "%{_sourcedir}" && sha256sum -c "%{SOURCE1}")
+(cd "$(dirname "%{SOURCE0}")" && sha256sum -c "%{SOURCE1}")
 %autosetup -n openi2pd-%{version}
 for required in \
     contrib/selinux/openi2pd.te \

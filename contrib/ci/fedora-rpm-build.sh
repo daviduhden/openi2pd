@@ -105,6 +105,8 @@ esac
 source_manifest="$(cd "$(dirname "$source_manifest")" && pwd)/$(basename "$source_manifest")"
 spec_file="$repo_root/contrib/rpm/i2pd.spec"
 [ -f "$spec_file" ] || fail "missing $spec_file"
+rpmlintrc_file="$repo_root/contrib/rpm/i2pd.rpmlintrc"
+[ -f "$rpmlintrc_file" ] || fail "missing $rpmlintrc_file"
 
 version="$(
   awk '
@@ -473,7 +475,7 @@ assert_fixed_text "spec must require systemd-devel for systemd headers" \
   'BuildRequires: systemd-devel' "$spec_text"
 assert_fixed_text "spec must keep %{?selinux_requires}" \
   '%{?selinux_requires}' "$spec_text"
-if grep -Eq '^%ghost([[:space:]]|$)' "$spec_text"; then
+if grep -Eq '^%ghost([[:space:]]|$)' <<<"$spec_text"; then
   fail "spec must not declare %ghost payload entries"
 fi
 scripts_text="$(rpm -qp --scripts "$main_rpm")"
@@ -554,7 +556,8 @@ for rpm in "${all_rpms[@]}"; do
 done
 
 rpmlint_status=0
-rpmlint "${all_rpms[@]}" >"$output_dir/rpmlint.log" 2>&1 || rpmlint_status=$?
+rpmlint --rpmlintrc "$rpmlintrc_file" "${all_rpms[@]}" \
+  >"$output_dir/rpmlint.log" 2>&1 || rpmlint_status=$?
 cat "$output_dir/rpmlint.log"
 if grep -Eq '(^|: )[Ee]:' "$output_dir/rpmlint.log"; then
   fail "rpmlint reported errors; see rpmlint.log"

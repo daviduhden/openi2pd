@@ -106,9 +106,14 @@ configuration that includes `/etc/ssl/openssl.cnf` and sets
 `OPENSSL_CONF` only for `%check` and removed on exit. Runtime use of legacy
 DSA-SHA1 identities under the default policy requires an equivalent operator
 opt-in (`OPENSSL_CONF` or `update-crypto-policies --set LEGACY`); the package
-does not override the system crypto policy. A direct `rpmbuild` needs the
-spec's versioned BuildRequires, including GCC 13+, CMake 3.24+, Ninja,
-Boost 1.81+ with Fedora's separate
+does not override the system crypto policy. The stable `%prep` verifies
+the archive from the directory of `%{SOURCE0}` (avoiding the deprecated
+`%{_sourcedir}` macro), and `contrib/rpm/i2pd.rpmlintrc` documents the
+intentional non-owned `/var/log/i2pd` logrotate target and technical-name
+spelling exceptions passed via `--rpmlintrc`; the manual RPM job allows
+enough wall-clock time for concurrent Fedora 44/45/Rawhide builds. A direct
+`rpmbuild` needs the spec's versioned BuildRequires, including GCC 13+,
+CMake 3.24+, Ninja, Boost 1.81+ with Fedora's separate
 `boost-json`/`boost-url`, OpenSSL 3.0.2+, MiniUPnPc 2.2.6+, ncurses,
 systemd-rpm-macros and the SELinux policy development tools; Mock installs
 them in the target chroot.

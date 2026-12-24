@@ -206,7 +206,18 @@ were corrected statically and then re-run:
   `/usr/share/info`; the helper now verifies those package-owned paths
   through pacman's file lists while checking other installed payload on
   disk, and fixes its portable ERE shell-shebang check that previously
-  skipped `sh -n`. A fresh Arch/Artix run is pending.
+  skipped `sh -n`. The `7f7592909` run (`51536425682`) is the fresh
+  evidence attempt and is still in progress.
+- Fedora `7f7592909`/`51536441751`: the Mock rebuild succeeded (211/211
+  tests passed and all RPMs built), and Fedora 44 build/check passed
+  211/211 before the helper failed on rpmlint errors
+  (`use-of-RPM_SOURCE_DIR`, `logrotate-log-dir-not-packaged`, technical
+  spelling terms) and a grep misuse that treated the spec text as a
+  filename. Fedora 45/Rawhide hit the 75-minute container timeout during
+  concurrent LTO builds. Static follow-up derives the checksum directory
+  from `%{SOURCE0}`, adds `contrib/rpm/i2pd.rpmlintrc` passed with
+  `--rpmlintrc`, fixes the grep here-string, and raises the RPM job and
+  container timeouts. A fresh Fedora run is pending.
 - `8fa304004`/`51521985153` passed AppArmor and both Debian package
   reproducibility comparisons after excluding `.buildinfo`/`.changes`
   wall-clock metadata; all actual package and source artifacts matched.
