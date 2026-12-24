@@ -1461,6 +1461,10 @@ assert_present("${mixed_exchange}" "i2p.streaming.profile"
 read_required("${PROJECT_ROOT}/tests/interop/mixed-router-exchange.sh" mixed_script)
 assert_present("${mixed_script}" "sleep $((100 - elapsed))"
   "Mixed-router script must wait out Java's startup tunnel throttle before native")
+assert_present("${mixed_script}" "libjbigi-linux-none_64.so"
+  "Mixed-router script must load reference jbigi to avoid Java slow-mode congestion")
+assert_present("${mixed_script}" "java.library.path"
+  "Mixed-router script must pass the jbigi library path to the Java router")
 read_required("${PROJECT_ROOT}/libi2pd/Destination.h" destination_header)
 assert_present("${destination_header}" "void Start () override;"
   "RunnableClientDestination::Start must carry override")

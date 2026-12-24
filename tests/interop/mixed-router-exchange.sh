@@ -41,7 +41,16 @@ umask 077
 java_root=$work/java
 native_root=$work/native
 client_root=$work/client
-mkdir -p "$java_root" "$native_root" "$client_root"
+jbigi_dir=$work/jbigi
+mkdir -p "$java_root" "$native_root" "$client_root" "$jbigi_dir"
+# The reference build omits jbigi.jar. Without native jbigi,
+# SystemVersion.isSlow() is true and Java publishes the moderate-congestion
+# 'D' capability, which native rejects for client tunnels. Load the
+# reference's prebuilt x86_64 library so the Java router advertises normal
+# capabilities.
+if [ -f "$reference/installer/lib/jbigi/libjbigi-linux-none_64.so" ]; then
+	ln -s "$reference/installer/lib/jbigi/libjbigi-linux-none_64.so" "$jbigi_dir/libjbigi.so"
+fi
 printf '%s\n' \
 	'ipv4 = true' \
 	'ipv6 = false' \
@@ -122,8 +131,8 @@ start_native() {
 start_java_server() {
 	label=$1
 	rm -f "$java_root/ready" "$java_root/router.ping"
-	"$java" -Xmx512m -Djava.io.tmpdir="$work" -cp "$classpath" \
-		MixedRouterExchange server "$java_root" "$reference/installer/resources" \
+	"$java" -Xmx512m -Djava.io.tmpdir="$work" -Djava.library.path="$jbigi_dir" \
+		-cp "$classpath" MixedRouterExchange server "$java_root" "$reference/installer/resources" \
 		28611 28612 28655 >"$work/java-$label.log" 2>&1 &
 	java_pid=$!
 	i=0
@@ -187,7 +196,7 @@ kill -0 "$java_pid" 2>/dev/null || {
 	exit 1
 }
 if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
-	-cp "$classpath" MixedRouterExchange client \
+	-Djava.library.path="$jbigi_dir" -cp "$classpath" MixedRouterExchange client \
 	"$reference/installer/resources" "$client_root" 28655 28654 >"$work/client.log" 2>&1; then
 	cat "$work/client.log" >&2 || true
 	exit 1

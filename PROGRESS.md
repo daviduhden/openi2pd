@@ -10989,7 +10989,13 @@ passed), matching the OpenBSD/sanitizer failure on earlier revisions.
   not declined; the 360 s client / 480 s wrapper deadline covers native's
   probabilistic unproven-profile retries. The earlier `b9ef3a3a6` mixed jobs
   `159765177932`/`159765177941` confirmed bootstrap declines when native
-  started together with Java.
+  started together with Java. The `544506aa4` mixed jobs
+  `159773471930`/`159773471966` showed native accepting bootstrap one-hop
+  tunnels but rejecting the client pool: the ant-built Java reference omits
+  jbigi, so `SystemVersion.isSlow()` adds the moderate-congestion `D` cap,
+  which native excludes for client tunnels. The script now links the
+  reference's prebuilt `libjbigi-linux-none_64.so` via
+  `-Djava.library.path`.
 - `test-torrents-security` `TestInboundAcceptAuthority`: the fixture never set
   the base `I2PService` running gate, so `AddHandler` rejected live handlers;
   the accessor now calls qualified `I2PService::Start()` without launching

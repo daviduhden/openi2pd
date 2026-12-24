@@ -1329,6 +1329,11 @@ survived the Gradle/vcpkg Dependabot synchronization.
   bootstrap tunnel sets `IsDeclinedRecently` for 5.5 minutes. Start Java
   first, wait 100 s, then start native and the client; give the client
   360 s for native's probabilistic unproven-profile retries.
+- The ant-built Java reference has no jbigi, so `SystemVersion.isSlow()`
+  is true and RouterInfo caps include `D` (moderate congestion). Native
+  rejects `D` for client tunnel pools but allows it for automatic one-hop
+  bootstrap tunnels; load the reference's prebuilt `libjbigi` for the
+  loopback harness so the Java peer advertises normal capabilities.
 - `I2PService::AddHandler()` requires the base service's running gate.
   Fixtures that call `CreateInboundAcceptor()` directly must invoke the
   qualified base `I2PService::Start()`; setting only `m_Stopping` and the

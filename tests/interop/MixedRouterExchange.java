@@ -198,7 +198,8 @@ public final class MixedRouterExchange {
                     && hasPublishedTransport(parsed, "SSU2", udpPort)) {
                 Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
                 System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64()
-                        + " " + describeTransports(parsed));
+                        + " " + describeTransports(parsed)
+                        + " caps=" + parsed.getCapabilities());
                 System.out.flush();
                 break;
             }

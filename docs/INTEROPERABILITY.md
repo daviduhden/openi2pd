@@ -1716,7 +1716,11 @@ compilation and Pending CI tests; no run on the current worktree exists.
   `clientManager().isAlive()` state; TCP connect/close probes of the
   NTCP2 port are forbidden because Java blocks that IP for 43 minutes.
   `i2np.udp.status=ok` preserves loopback reachability without a third
-  peer. It reads no credentials, starts no web console and makes no
+  peer. The script also loads the reference's prebuilt
+  `installer/lib/jbigi/libjbigi-linux-none_64.so` via `-Djava.library.path`
+  so the ant-built Java router does not treat itself as slow and advertise
+  the moderate-congestion `D` cap that native rejects for client tunnels.
+  It reads no credentials, starts no web console and makes no
   public-network contact. `check-workflows.pl` pins the input gate.
 
 ### Wire and option alignment

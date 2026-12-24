@@ -985,7 +985,13 @@ a new advertised network capability.
   native (and the client), so the bootstrap and client builds are accepted
   instead of marking the sole peer declined for 5.5 minutes. Allow the
   client 360 s and the script 480 s for native's probabilistic `IsBad()`
-  unproven-profile retries. On failure print native startup/error lines and
+  unproven-profile retries. The ant-built reference omits `jbigi.jar`, so
+  Java's `SystemVersion.isSlow()` is true and its RouterInfo advertises
+  moderate congestion (`D`); native excludes `D` for client tunnels while
+  allowing it for router bootstrap one-hop tunnels. Symlink the reference's
+  prebuilt `libjbigi-linux-none_64.so` as `libjbigi.so` and pass
+  `-Djava.library.path` to the Java processes so Java advertises normal
+  capabilities (no `D`). On failure print native startup/error lines and
   the Java router log files, not just the last tail lines.
 - Cross-check the rest of the December 24 alignment when touching these
   surfaces: SOCKS5 RESOLVE BND.PORT=1, I2PControl knownpeers/self and Java
