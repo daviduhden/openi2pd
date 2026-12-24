@@ -11,6 +11,10 @@
 # compiles or runs a tool.
 #
 
+# Standalone -P scripts have no cmake_minimum_required() policy floor;
+# older CMake releases otherwise parse IN_LIST as an ordinary argument.
+cmake_policy(SET CMP0057 NEW)
+
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")
 endif()

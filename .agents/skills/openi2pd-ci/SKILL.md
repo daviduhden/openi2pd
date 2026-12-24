@@ -321,6 +321,10 @@ worker/storage cases after `sudo setpriv --reuid="$(id -u)"
 identity and binary ownership; reject a `Skipped` result and preserve the
 separate JUnit/log artifact. Do not weaken the production credential
 precondition or treat a skipped worker case as handshake evidence.
+Standalone `cmake -P` checkers have no `cmake_minimum_required()` policy
+floor: set policies explicitly when using newer grammar (for example
+CMP0057 for `IN_LIST`) or older distribution CMake (Ubuntu 24.04 CMake
+3.28) interprets the operator as text and fails the static contract.
 
 The manual validation workflow runs check-control-security.cmake in
 skills-static as well as native CTest. Inspect its first failing include.
