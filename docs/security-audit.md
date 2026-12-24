@@ -360,14 +360,13 @@ dynamic validation exists for any item.
 
 ### Residual findings not fixed
 
-- `SSU2Server` memory pools can be destroyed before deferred session handlers
-  release pooled objects; `SSU2Session::m_Address`/`m_RemoteEndpoint` are read
-  and written from different services; the per-session fragment budget is
-  count-only; `RouterInfo` introducer/address-slot containers are mutated in
-  place while readers copy elements; ratchet session and destination
-  AEAD/HKDF/RNG contexts are shared across threads; datagram receivers capture
-  raw `this` after being copied out of their lock; several TUI/IPC and JNI
-  teardown/contract issues remain.
+- Historical residuals (updated 2026-12-24): memory-pool lifetime, SSU2
+  endpoint snapshots, RouterInfo address-slot COW, several datagram receiver
+  lifetimes, IPC violation budget/ECHILD ownership and TUI/IPC teardown were
+  corrected statically by AUDIT-DEC24-03/05/06/17. Still open: SSU2 socket
+  sharing/receive-error path, fragment budget depth, ratchet session/destination
+  crypto-context serialization, other JNI/device teardown and global privilege
+  separation.
 - These are tracked as `SEC-025` and require TSan/ASan, shutdown stress,
   receiver-lifetime and provider-failure tests in manual CI. No compiler,
   CTest, sanitizer, fuzzer, device or network run was performed.
@@ -401,12 +400,13 @@ BitTorrent, IPC workers and Android JNI.
 
 ### Residual
 
-- Raw `this` captures in `TorrentsTunnel` timers/posts, datagram receiver
-  first-wins/teardown, `RouterInfo` address/buffer copy-on-write,
-  global profile-storage cleanup synchronization, `Piece`/`TorrentFile`
-  disk-domain ownership, SSU2 `m_Address`/`m_RemoteEndpoint` publication,
-  fragment byte budgets, IPC worker cancellation and Android service-owner
-  epochs remain open (`CONC-005`). No dynamic validation exists.
+- Historical residuals (updated 2026-12-24): raw torrent timer captures,
+  datagram receiver teardown, RouterInfo address COW, SSU2 endpoint publication
+  and several IPC lifecycle seams were closed statically in AUDIT-DEC24-03/06;
+  global profile-storage cleanup, `Piece`/`TorrentFile` disk ownership,
+  `InitTorrentFiles` commit split, fragment byte budgets, complete IPC
+  cancellation and Android device service-owner evidence remain open
+  (`CONC-005`/`AUDIT-DEC24-10`). No dynamic validation exists.
 
 The subsequent CONC-009 static correction adds per-instance RouterProfile
 locking, canonical cache publication and endpoint copies. Save/Load serialize
@@ -527,11 +527,12 @@ Java peer ran.
 - **CONC-006/CONC-007**: custom peer selectors are owner-bound and unregistered
   on Stop; explicit/trusted peer vectors are copied under a mutex.
 
-Residual: adaptive build shaping/backoff, RouterInfo copy-on-write and
-RouterProfile synchronization, live multi-process/tunnel evidence, and
-transport-authenticated previous-hop loop checks for build records. Tunnel keys,
-build records and hop Noise state remain core-only; no storage/IPC boundary was
-widened.
+Residual (updated 2026-12-24): adaptive build shaping/backoff, remaining live
+RouterInfo state and RouterProfile synchronization, live multi-process/tunnel
+evidence, and transport-authenticated previous-hop loop checks for build
+records. RouterInfo address-slot COW is closed statically by AUDIT-DEC24-03.
+Tunnel keys, build records and hop Noise state remain core-only; no storage/IPC
+boundary was widened.
 
 ## 2026-10-21 SAM/I2CP/Streaming/Datagram continuation (static)
 
@@ -748,9 +749,11 @@ failed writes clean their own staging file; crash leftovers remain pending.
   Concurrent hostile filesystem owners remain outside the process-local gate.
 
 Prepared receiver/queue/JVM regressions and manual workflow coverage are not
-compilation or runtime evidence. Raw torrent disk/timer captures, RouterInfo
-copy-on-write, SSU2 publication, IPC cancellation, full platform lifecycle and
-global process separation remain open. No local build/test/validator ran.
+compilation or runtime evidence. Historical residual note (updated 2026-12-24):
+raw torrent captures, RouterInfo address-slot COW, SSU2 endpoint publication and
+several IPC seams were closed statically in AUDIT-DEC24-03/06; torrent disk
+mutation, IPC cancellation, full platform lifecycle and global process
+separation remain open. No local build/test/validator ran.
 
 Publication review preserves the previous per-dispatch std::function snapshot
 for Datagram callbacks. The slot mutex protects copying before the in-flight

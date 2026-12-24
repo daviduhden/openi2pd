@@ -548,6 +548,15 @@ cannot establish successful export of its private scalar.
   wrap-aware seconds across the 2032/2036 rollover. RSA SigType 4/5/6 uses
   Java n||d private layout, PKCS#1 v1.5 for byte arrays and NONEwithRSA for
   prehashed callers; strict mode rejects the other encoding.
+
+- I2CP type-4 HostLookup returns valid long-signing-key identities (including
+  RSA/P-521) directly without requiring `GetSigningPublicKeyBuffer()`; exact
+  HostLookup/DestLookup lengths reject trailing bytes. `CreateLeaseSet2`
+  preflights and atomically installs every staged encryption key (including
+  nonzero legacy key and provider support) before publishing a LeaseSet2;
+  failure must leave the prior key map/publication untouched. OpenSSL 4.1 was
+  exercised by the moving 4.x lanes while 4.0.x remains a documented coverage
+  gap; CRY-237 capacity-wide secret cleansing remains open.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers, Java

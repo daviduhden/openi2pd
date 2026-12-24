@@ -218,6 +218,12 @@ skill without abandoning pending tasks. Ask for:
   policy-forbidden descriptors. Keep OpenBSD worker spawns before the
   one-way creation barrier and never assume pledge/unveil survives execve.
 
+- Before installing a pathname-based unveil for an inherited storage root,
+  call `VerifyOpenBSDStorageRootPath()` (same owned, non-group/world-writable
+  directory, no final symlink, matching dev/inode/mode); diagnostics must not
+  disclose the path. OpenBSD has no pidfd here: when `waitpid` returns ECHILD,
+  retain lost wait authority without numeric signalling or claiming a reap.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, `systemd-analyze`, rc.d,

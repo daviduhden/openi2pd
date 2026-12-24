@@ -3722,11 +3722,12 @@ updated `test-ntcp2-handshake-bounds`, `test-ssu2-holepunch-whitelist`,
 `test-ssu2-control-plane` and `test-ssu2-session-fragment-bounds`, and new
 `control-security-static` pins for the transport invariants.
 
-Residual and tracked: NTCP2 inbound admission cap, 12-byte options negotiation,
-establisher-thread socket I/O and the undeadlined length read (NET-172); SSU2
-socket sharing, memory-pool lifetime after deferred teardown, proximity checks,
-and 72 s cleanup granularity. Status: Implemented / static; Pending CI
-compilation; Pending CI tests. No compiler, CTest, sanitizer, fuzzer, Java
+Residual and tracked (historical; updated 2026-12-24 in AUDIT-DEC24-03/04):
+NTCP2 inbound admission cap, 12-byte options negotiation and full
+establisher-thread socket I/O (NET-172); SSU2 socket sharing, proximity checks
+and 72 s cleanup granularity. Historic memory-pool lifetime, endpoint snapshot
+and partial-length deadline items were later closed statically. Status:
+Implemented / static; Pending CI compilation; Pending CI tests. No compiler, CTest, sanitizer, fuzzer, Java
 peer, packet capture, workflow dispatch, commit or push occurred.
 
 ## 2026-10-26 — Cryptography modernization continuation
@@ -10666,7 +10667,8 @@ corrections, all now Implemented / static pending fresh CI:
   confirming both Debian builds produce byte-identical binary and source
   package artifacts after excluding wall-clock `.buildinfo`/`.changes`
   metadata. The full manual matrix on `7f7592909` passed every non-package
-  lane; Fedora's Mock rebuild also passed its full 211-test `%check`, while
+  lane; Fedora's Mock rebuild also passed its 211 selected `%check` tests
+  (203 passed + 8 capability skips; no clean-group rerun), while
   direct Fedora 44 failed rpmlint checks (`use-of-RPM_SOURCE_DIR`,
   logrotate target, technical spelling terms) and 45/Rawhide exceeded the
   75-minute container timeout. Static follow-up adds `i2pd.rpmlintrc`,
@@ -10681,7 +10683,7 @@ corrections, all now Implemented / static pending fresh CI:
   upgrade package now uses `--nocheck` with `BUILD_TESTING=OFF` (same
   payload) and the budget is 4.5 hours/5 hours pending a fresh run.
   Fedora `9d41ebab5` passed Fedora
-  44/45 RPM builds, 211/211 tests, rpmlint and payload checks; rawhide
+  44/45 RPM builds, 211 selected tests (203 passed + 8 capability skips), rpmlint and payload checks; rawhide
   rpmlint 2.10 reported the unused technical-spelling filter as an error
   and Mock hit its 100-minute timeout under load. Summaries/descriptions
   now avoid technical spellings, the rpmlintrc keeps only the runtime
@@ -10717,7 +10719,7 @@ Agent Knowledge `51612656071` and CodeQL `51612638714`.
 
 Validated scope includes all Arch/Artix stable/git package rows through
 pacman install/reinstall/dotted-pkgrel-upgrade/remove and static init assets,
-Fedora 44/45/Rawhide RPM builds with 211/211 tests/rpmlint plus Mock rebuild
+Fedora 44/45/Rawhide RPM builds with 211 selected tests (203 passed + 8 capability skips)/rpmlint plus Mock rebuild
 and SELinux policy compilation, Debian/Devuan/Ubuntu container build/install/
 autopkgtest/remove-purge and Debian stable upgrade lifecycle, Homebrew
 x86_64/arm64 source validation, AppArmor parsing, and Debian two-build
@@ -10761,3 +10763,66 @@ relevance warning only), `perl tools/scripts/check-workflows.pl`,
 no compiler, CTest, sanitizer, Gradle, package, workflow dispatch, local
 dynamic validation or local user-configuration change was performed. Manual
 `agent-maintenance.yml` validation remains pending on a published revision.
+
+## Comprehensive CI, warning, runtime and regression audit (2026-12-24, static)
+
+Audited all 1,644 accessible GitHub Actions runs (2026-10-17 through
+2026-12-24), historical inventories, successful-job warnings/skips and source
+patterns with ten specialist read-only subagents. Historical `79cf34a95` was
+the latest complete default matrix (Packaging/Agent Knowledge on `baefe79ca`
+followed; CodeQL `51639288238` later succeeded on `a5361a4e0`, with no manual
+workflow dispatch on that HEAD). The `79cf34a95` matrix was not warning-free
+and ran strict-warning inputs off; `CW-DEC24-01..06` record the first-party
+warnings and package diagnostics. Fedora `%check` is corrected to 211 selected
+= 203 passed + 8 capability skips (no clean-group rerun), the Security
+dependency-review failure was caused by a malformed 39-character SHA rather
+than full-SHA incompatibility, and the CodeQL `51494472215` JS/TS failure was
+a remote default-setup configuration anomaly alongside the current five
+languages including Ruby.
+
+Implemented by static analysis across disjoint workstreams:
+- Warnings/build: removed dead Timestamp helper and unused SAM locals, fixed
+  I2CP enum/uint8 log cast and GCC range-insert/GCC13 fixture warnings, linked
+  `test-tools-getopt` to `i2pd_warnings`, and narrowed Android divider Lint.
+- I2CP: accepted valid RSA/P-521/long-key HostLookup type 4 identities,
+  strict exact HostLookup/DestLookup lengths, and atomic preflight/install of
+  staged LeaseSet2 encryption keys; tests extended.
+- Lifetime/concurrency: shared-state `MemoryPool` deleters, SSU2 endpoint
+  snapshots, RouterContext COW address publication, NTCP2 partial-length
+  deadline and generation-fenced handshake ownership, SAM atomic stream state
+  and executor-affine asynchronous drain, I2PControl join-before-close/drain,
+  I2PService handler-generation admission/executor teardown, AddressBook
+  bounded subscription worker and LeaseSet stop completion, GarlicOwnerLease/
+  ECIES OwnerAuthority single-lease use, UDP datagram weak receivers and
+  receiver-slot deactivation, Tunnels readiness without 1 s sleep and
+  TorrentsTunnel StopCompletion without 8 s sleep, and CV-based TUI IPC tests.
+- IPC/privsep: one Channel-owned violation budget across framing/semantic
+  refusals, ChildWaitResult/pidfd ECHILD handling, Windows Session 0 support,
+  OpenBSD storage pathname/fd identity, explicit TorrentStorage parent status,
+  RouterSigner failed-Load rollback and daemonization rejection for init-time
+  storage workers.
+- Torrent/SAF: BEP 47 padding never receives file/SAF/storage authority and
+  verifies/complete as synthetic zeroes; C1/invalid UTF-8 text rejection in
+  metainfo/magnet; unified 8 MiB metainfo ceiling; bounded pre-post raw
+  datagram admission; exception-safe startup recovery guard; SAF export
+  prune/inspect/consume ordering, owner-bound control, fail-closed provider
+  document ID and dismissal pending-item cleanup.
+- Android: `:router` process answers setup state via SETUP control (UI never
+  reads `router_state`), owner-bound SAF control, 64-bit-only Gradle ABIs,
+  DEX/minSdk/Lint workflow gates and JVM/instrumentation regression coverage.
+- Packaging/CI/docs: Arch/Artix hicolor dependency/`!debug`/prefix maps and
+  strict namcap/package/payload self-test, Debian DEP-5/Testsuite/NEWS/
+  policy-rc.d/Boost fixes, `*.tsv` documentation installation, Homebrew scope
+  correction, Security ref resolution, hardened `check-workflows.pl` and
+  maintenance fixtures, expanded static lanes, fuzzer dual-list parsing,
+  legal header checker, historical inventories/patterns/parity updates and
+  AGENTS/skill prevention guidance.
+
+All corrections are Implemented / static; Pending CI compilation and Pending
+CI tests (no local compiler, build, CTest, sanitizer, fuzzer, Gradle, package,
+validator or workflow was run; no commit or push). Residual open items are
+tracked by AUDIT-DEC24-10: CRY-237 capacity cleansing, InitTorrentFiles
+disk/service commit split, NET-172 admission/options/socket ownership,
+OpenBSD runtime pledge feature floor, Android device/signing/provider lanes,
+real enforcing/service/package rebuilds, and external Stream-caller affinity
+review. No historical CI result is attributed to these uncommitted changes.

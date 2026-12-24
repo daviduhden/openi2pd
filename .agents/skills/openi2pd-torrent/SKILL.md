@@ -1013,6 +1013,21 @@ A typed null completion and an allocation exception are separate paths.
   announce once at lookup exhaustion; SUGGEST updates availability/bitfield
   without overriding request policy. RPC tracker tier preserves -1 and reads
   slot state under one registry lock.
+
+- 2026-12-24 audit fixes: BEP 47 padding files are synthetic geometry only
+  (never probe/open/create/promote/delete files or SAF documents; zero
+  verification and whole-padding completion; visible RPC lists omit padding).
+  Metainfo text rejects Cc controls including C1 and the single metadata
+  ceiling is 8 MiB across peer/control/RPC/startup/isolated storage. Raw
+  torrent datagrams reserve bounded frames/bytes before copy/post; the startup
+  recovery guard starts before fallible policy/limits work. SAF export tokens
+  prune before capacity, admission inspects before consuming, provider
+  document ID queries fail closed, and control ownership is bound to exact
+  `(uid,pid)`. Torrent inbound/outbound peer handlers must check
+  `AddHandler`'s boolean and terminate the candidate on refusal so it cannot
+  escape `ClearHandlers`/`Stop`. `TorrentsTunnel::InitTorrentFiles` still
+  performs discovery/mutation on the disk worker; keep it tracked pending a
+  service-commit split.
 ## Do not
 
 - Do not compile, run CTest, sanitizers, fuzzers, Gradle or dynamic project

@@ -938,6 +938,19 @@ and termination stack still do not identify the failing initializer.
 - A source-contract failure is not compiler evidence: fix script syntax and
   regexes first, rerun compile-free checks locally, then dispatch manual
   workflows. Keep cancelled or early-stopped lanes open.
+
+- 2026-12-24 audit records: successful logs can still contain first-party
+  warnings and capability skips; scan full successful job logs and report
+  Fedora `%check` as 211 selected = 203 passed + 8 capability skips (no
+  clean-group rerun), never 211/211. CodeQL default setup now has five
+  languages including `ruby`; `51494472215` was a remote JS/TS configuration
+  anomaly, not a code failure. The dependency-review failure used a malformed
+  39-character SHA, not full-SHA incompatibility; `security.yml` resolves
+  existing refs (including all-hex names) before SHA classification and passes
+  only resolved commits to the action. `check-workflows.pl` enforces block scalars,
+  `github.event.inputs`, inline write permissions, CTest `-j`, YAML markers,
+  non-cancelling concurrency, per-job timeouts, action shells and the expanded
+  static command manifest; `maintenance-checkers.t` carries negative fixtures.
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic

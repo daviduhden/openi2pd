@@ -855,8 +855,10 @@ so asynchronous lookups complete even when registration is refused.
   SSU2, and do not call `UsesIntroducer()` while already holding the SSUExt
   lock (`UpdateIntroducers(address, …)` is the locked variant). Local
   `AddNativeIntroducer`-style helpers and `RouterContext` clears must take the
-  same lock. Address-slot copy-on-write and endpoint publication remain
-  SEC-025.
+  same lock. Address-slot copy-on-write and SSU2 endpoint publication were
+  closed statically by AUDIT-DEC24-03 (clone/install snapshots and endpoint
+  mutex copies); remaining live RouterInfo state and SSU2 socket sharing
+  remain SEC-025.
 - `TorrentFile` serializes `Save`/`Load` with `OpenLocked`/`CloseLocked`;
   never call the public `Open()`/`Close()` from inside a locked disk path, and
   keep `GetFullFilePath()` by value. `InitTorrentFiles` still runs on the disk
@@ -1227,6 +1229,22 @@ so asynchronous lookups complete even when registration is refused.
   SOCKS UDP relay registrations are reset and the trusted port released once
   on teardown. NTCP2 establishment uses a total session deferred deadline,
   and SSU2 fragment expiry uses immutable first-fragment time.
+
+- 2026-12-24 preventive audit fixes: pool deleters retain shared state;
+  SSU2 endpoint snapshots use a mutex; `RouterContext` publishes COW address
+  snapshots; `TorrentsTunnel` raw datagrams reserve bounded frames/bytes
+  before copy/post, BEP 47 padding never receives storage/SAF authority, and
+  the startup recovery gate is exception-safe. `AddressBook` uses an explicit
+  subscription worker with a stop source and shared receiver admission;
+  `LeaseSetDestination::Stop` completes pending lookups; `GarlicOwnerLease`
+  and ECIES `OwnerAuthority` retain owner lifetime without double loads;
+  `I2PService` admits handlers by generation and serializes teardown on the
+  destination executor, using the destination's owned-executor liveness and a
+  bounded non-running fallback; I2PControl joins its worker before
+  close/drain/restart.
+  IPC uses one channel-owned violation budget and treats `ECHILD` as lost
+  wait authority unless pidfd confirms exit. Keep BEP 47 padding,
+  metainfo/C1 validation, and SSU2/NTCP2 timeout regressions in manual CI.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers,

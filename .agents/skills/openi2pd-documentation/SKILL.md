@@ -327,6 +327,16 @@ available.
   `security-integration-static` contract checks the linked files and docs
   navigation; remote GitHub settings remain pending administrator validation.
 
+- Historical CI inventories (`docs/ci/*.md`, `docs/BUILD-REGRESSIONS.md`,
+  `docs/testing.md`, parity TSV) must separate static corrections from
+  validated runs, scan successful jobs for warnings/skips, never turn a
+  malformed input or test fixture failure into a compiler diagnosis, and keep
+  `CW-DEC24-*`/`TF-DEC24-*` exact run evidence with pending CI status. Service
+  status tokens pinned by `check-services.cmake` are source contracts; preserve
+  them when updating validation prose. The legal metadata checker now enforces
+  short LICENSE headers from `docs/file-headers.md` and rejects duplicated
+  project copyright/SPDX boilerplate.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, `mkdocs`, Doxygen or

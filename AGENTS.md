@@ -43,10 +43,17 @@ not contradict this policy.
   defects; do not stop at an exclusively descriptive audit unless the user
   explicitly requests a read-only review. Record out-of-scope findings as
   independent proposals without silently fixing them.
-- When any defect, warning or test failure is found, search the repository
-  for semantically equivalent patterns across consumers, overloads,
-  templates, macros, scripts, configurations and platform branches, and
-  correct all justified occurrences rather than only the named file.
+- Treat every compile or link error, warning (including warnings in
+  successful jobs), crash, test failure or sanitizer/fuzzer diagnostic as a
+  root-cause investigation trigger, not only a file-local symptom. Analyze
+  historical CI evidence and search the repository for semantically
+  equivalent patterns across consumers, overloads, templates, macros,
+  scripts, configurations, platform branches and similarly designed
+  components, and correct all justified instances before declaring the
+  change complete. Never consider a correction finished merely because the
+  original diagnostic disappeared. Prepare focused regressions, update the
+  CI and problem inventories, and keep static implementation distinct from
+  manual CI validation.
 - Deep refactorings are allowed and expected when they produce a complete
   design: internal API breaks, ownership changes, moves and build-graph
   changes may temporarily break compilation because CI owns compilation.
@@ -2136,14 +2143,15 @@ cleartext.
 Garlic processing and live tag state remain core-only. The delegated
 storage role may persist opaque private tag files, as it does key files.
 Never add encryption, decryption or tag lookup operations to IPC.
-Open and tracked: NTCP2 established-session cap,
-12-byte options and establisher-thread socket ownership (NET-172), SSU2 socket
-sharing and memory-pool lifetime after deferred teardown (SEC-025), local
-RouterInfo address-slot copy-on-write, `TorrentsTunnel::InitTorrentFiles`
-disk-domain mutation, Java B1/B2/B3 payload-size normalisation and the netDb
-items above. Status: Implemented / static; Pending CI compilation; Pending CI
-tests. No compiler, test runner, sanitizer, Java peer, live tunnel, workflow
-dispatch, commit or push occurred.
+Open and tracked (historical snapshot; later memory-pool lifetime, SSU2
+endpoint snapshots, RouterInfo address-slot COW and NTCP2 partial-length/
+handshake barriers were closed statically by AUDIT-DEC24-03/04): NTCP2
+established-session cap, 12-byte options and full establisher-thread socket
+ownership (NET-172), SSU2 socket sharing (SEC-025),
+`TorrentsTunnel::InitTorrentFiles` disk-domain mutation, Java B1/B2/B3
+payload-size normalisation and the netDb items above. Status: Implemented /
+static; Pending CI compilation; Pending CI tests. No compiler, test runner,
+sanitizer, Java peer, live tunnel, workflow dispatch, commit or push occurred.
 
 ## SAM, I2CP, streaming and datagram continuity (2026-10-26, static)
 
@@ -4471,7 +4479,8 @@ stable/testing/unstable, Ubuntu 24.04/26.04/26.10 plus Debian stable upgrade
 lifecycle; opt-in Ubuntu upgrade and piuparts not selected), Arch/Artix
 `51612639313` (all ten stable/git rows through makepkg/namcap/.SRCINFO/
 pacman lifecycle and static init assets; clean-chroot not selected), Fedora
-`51612645099` (44/45/Rawhide RPM builds, 211/211 `%check`, rpmlint, Mock and
+`51612645099` (44/45/Rawhide RPM builds, 211 selected `%check` tests =
+203 passed + 8 capability skips with no clean-group rerun, rpmlint, Mock and
 SELinux policy compile; opt-in Cloud/Atomic VM jobs not selected), Homebrew
 `51614061005` (x86_64/arm64 source validation; an earlier arm64 run
 `51612713299` hit a transient `i2pd --version` SIGILL and passed on rerun),
@@ -4483,6 +4492,30 @@ Security `51612745096`, Agent Knowledge `51612656071`, and CodeQL
 Skipped optional lanes, service starts, Fedora VM/Atomic/bootc installation,
 AppArmor/SELinux enforcing, clean-chroot/piuparts, Ubuntu upgrade rollback,
 bottle publication and non-Debian binary reproducibility remain pending or
-blocked; do not generalize this run beyond its recorded scope. The later
-tracking/documentation commit is documentation-only relative to the
-validated code revision.
+blocked; do not generalize this run beyond its recorded scope. The matrix was
+not warning-free and ran strict-warning inputs off (`CW-DEC24-01..05`); later
+commits added coordination-policy/checker changes and December audit
+corrections without a fresh manual matrix, so those results validate only the
+historical code revision.
+
+## Comprehensive CI and preventive audit continuation (2026-12-24, static)
+
+All accessible GitHub Actions history (1,644 runs) and successful-job
+warnings/skips were audited with ten specialist read-only subagents. The
+permanent root policy now requires every compile/link error, successful-job
+warning, crash, test failure or sanitizer/fuzzer diagnostic to trigger
+root-cause analysis, historical evidence review and global equivalent-pattern
+search; a correction is not finished merely because its original diagnostic
+disappeared. Static corrections cover first-party warnings, I2CP HostLookup/
+atomic key installation, SSU2 pool/endpoint, RouterContext COW, NTCP2
+length/handshake lifetime, IPC violation/ECHILD/Session-0/OpenBSD-root and
+signer cleanup, SAM/Streaming/I2PService/I2PControl/AddressBook/Garlic/datagram
+lifetimes, BEP 47 padding/C1/metadata/raw datagram/recovery/SAF boundaries,
+Android setup/SAF/ABI/Lint, packaging metadata/install checks and workflow/
+checker hardening. All are Implemented / static, Pending CI compilation and
+Pending CI tests; `AUDIT-DEC24-10` retains CRY-237 capacity cleansing,
+`InitTorrentFiles` disk/service commit split, NET-172 admission/options/socket
+ownership, OpenBSD runtime pledge feature floor, device/provider/enforcing/
+package runtime evidence and Stream caller-affinity review. No local compiler,
+CTest, sanitizer, Gradle, package or workflow was run and no CI evidence is
+attributed to these unpublished local changes.

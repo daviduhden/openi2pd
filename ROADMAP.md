@@ -874,11 +874,12 @@ Garlic keys, decryption and tag state stay in the core process; no IPC verb was
 added. Java B1/B2/B3 payload-size normalisation remains deferred rather than
 approximated.
 
-Deferred with tracking: NTCP2 established-session cap, 12-byte options and
-establisher-thread socket ownership (NET-172), SSU2 socket sharing and
-memory-pool lifetime after deferred teardown (SEC-025), local RouterInfo
-address COW, `TorrentsTunnel::InitTorrentFiles` disk-domain mutation, and the
-netDb residuals above.
+Deferred with tracking (updated 2026-12-24: memory-pool lifetime, endpoint
+snapshots and RouterInfo address COW are closed by AUDIT-DEC24-03): NTCP2
+established-session cap, 12-byte options and establisher-thread socket
+ownership (NET-172), SSU2 socket sharing (SEC-025),
+`TorrentsTunnel::InitTorrentFiles` disk-domain mutation, and the netDb
+residuals above.
 
 Exit criteria: manual CI compiles the tunnel/I2NP/garlic changes and the ten new
 regressions (`test-tunnel-build-records`,
@@ -1242,10 +1243,11 @@ acceptance, single-fragment RouterInfo, a reachable PQ version fallback,
 mutex-guarded session addresses, slab-charged fragment budgets, relay
 tag/role/expiry invariants and the 1488-byte IPv6 MTU cap.
 
-Deferred with tracking: NTCP2 established-session admission, 12-byte options
-negotiation, establisher-thread socket ownership and an undeadlined length read
-(NET-172); SSU2 socket sharing, memory-pool lifetime after deferred teardown,
-peer-test proximity checks and finer cleanup timers.
+Deferred with tracking (updated 2026-12-24: partial-length deadline and
+handshake snapshots by AUDIT-DEC24-04; memory-pool lifetime/endpoint snapshots
+by AUDIT-DEC24-03): NTCP2 established-session admission, 12-byte options
+negotiation and full establisher-thread socket ownership (NET-172); SSU2 socket
+sharing, peer-test proximity checks and finer cleanup timers.
 
 Exit criteria: manual CI compiles both transports and the new
 `test-ntcp2-*`/`test-ssu2-*` regressions pass; the controlled differential
@@ -2898,7 +2900,7 @@ manual-only CI policy. Exit criteria: static contracts pass on the worktree; a
 published revision runs the manual Security/Validation lanes; remote settings
 are aligned with the documented policy. Applied follow-up: Actions SHA pinning
 is required, an active main ruleset blocks deletion and non-fast-forward
-updates, CodeQL default setup is retained with four languages, Security Policy
+updates, CodeQL default setup is retained with five languages including `ruby`, Security Policy
 and Dependabot version updates are recognized remotely, and the Security
 workflow exports an SPDX SBOM through the asynchronous API. Remaining blockers:
 manual workflow results are pending, Dependabot PRs have no automatic CI and
@@ -3053,3 +3055,27 @@ Exit criteria: the full manual CI matrix passes on the next published main commi
 `PROP-2040` HTTPS/redirect/comment subscriptions, I2PSnark durable/session gaps,
 Android device checks and real package/service/SELinux/bootc runs remain open and
 must not be reported as validated until their evidence exists.
+
+## Comprehensive CI, warning, runtime and regression audit (2026-12-24, static)
+
+Perform a retrospective and preventive audit of all 1,644 accessible manual/
+CodeQL runs, successful-job warnings, skipped tests, sanitizer/fuzzer
+diagnostics, packaging/toolchain failures and shared code patterns. Correct
+first-party warnings (`CW-DEC24-01..05`), I2CP HostLookup/key-install defects,
+SSU2 pool/endpoint and RouterContext COW races, NTCP2 partial-length and
+handshake lifetime, IPC violation/ECHILD/Session-0/OpenBSD-root/signer
+rollback and daemonization boundaries, SAM/Streaming/I2PService/I2PControl/
+AddressBook/Garlic/datagram lifecycles, BEP 47 padding/C1/metadata/raw
+datagram/recovery/SAF safety, Android setup/SAF/ABI/Lint evidence, packaging
+metadata/install checks and workflow/checker hardening. Preserve manual-only
+CI, C++23/Java 25, OpenSSL 3.x/4.x/LibreSSL, OpenBSD/Windows/Android floors
+and static-only local operation.
+
+Exit criteria: fresh manual CI must compile and pass every affected lane on
+the published revision with strict-warning runs where claimed and no hidden
+warnings/skips; `AUDIT-DEC24-10` residuals (CRY-237 capacity cleansing,
+`InitTorrentFiles` disk/service split, NET-172 admission/options/socket
+ownership, OpenBSD pledge feature floor, device/provider/enforcing/package
+runtime checks) remain explicit and must not be marked validated without
+evidence. The historical `79cf34a95` matrix remains historical evidence, not
+validation of these uncommitted local corrections.

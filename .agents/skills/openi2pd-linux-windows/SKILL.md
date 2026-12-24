@@ -482,6 +482,14 @@ worker exit; retain both without removing containment to change results.
   of the descriptor-free datagram profile and do not widen the allowlist to
   opens, path operations, new sockets or unexpected connects.
 
+- Windows Session 0 is a valid service session, not an error sentinel:
+  `CurrentProcessSessionId()` distinguishes lookup failure, `AcceptBound`/
+  spawn/parser accept explicit session 0, and peer-session lookup failure
+  fails closed. On Unix, `ECHILD` is not confirmed reap authority without a
+  pidfd exit indication; retain `HasLostWaitAuthority()` state and do not
+  signal numeric PIDs afterward. `daemon/Daemon.cpp` rejects daemonization
+  when init-time router/data-storage workers are configured.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, console/pipe

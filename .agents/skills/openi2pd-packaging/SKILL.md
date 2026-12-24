@@ -599,6 +599,18 @@ of manager startup and of the existing start-limit settings.
   (`tests/io-context-drain.h`) because Arch Boost.Asio 1.92 does not finish
   `AsyncClose`→`Close`→`Terminate` in one `poll()` call.
 
+- December 2026 audit fixes: Arch/Artix TUI split depends on
+  `hicolor-icon-theme`, recipes declare `options=('!debug')` and map build
+  prefixes to a stable `/usr/src/openi2pd`; `arch-build-test.sh` fails on
+  namcap `E:`, excessive warnings, package-set drift, or embedded temporary
+  paths and has `--self-test`. Debian metadata uses a standalone Apache-2.0
+  DEP-5 paragraph, no obsolete `Testsuite: autopkgtest`, top-changelog
+  maintainer identity matching, aligned Boost 1.81 floors, and deterministic
+  policy-rc.d/NEWS upgrade fixtures. CMake Documentation installs `*.tsv`.
+  Homebrew evidence from `51614061005` built the published v4.1.0 archive, not
+  current-tree source; Lintian/namcap/rpmlint external notices remain classified
+  separately.
+
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,

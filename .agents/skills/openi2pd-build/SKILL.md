@@ -591,6 +591,14 @@ the prepared target count from the exact published run count.
   DEP-5 `Files` stanza with `Copyright`/`License` and matching license
   paragraph.
 
+- December 2026 audit follow-up: `test-tools-getopt` links `i2pd_warnings`
+  like other first-party targets; `Documentation` install includes `*.tsv`;
+  Android Gradle accepts only `arm64-v8a`/`x86_64`; fuzzer inventory checks
+  parse build-target and run-loop lists separately; OpenSSL 4.1 is recorded
+  in moving 4.x lanes while 4.0.x remains a coverage gap. Expected negative
+  OpenSSL/LibreSSL probes (for example LibreSSL-only ML-KEM header) are not
+  compiler warnings.
+
 ## Do not
 
 - Do not configure, build, run CTest, `make`, Ninja, Gradle, sanitizers,

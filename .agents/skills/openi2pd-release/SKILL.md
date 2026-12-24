@@ -231,6 +231,13 @@ skill without abandoning pending tasks.
   reproducible binary packages; require pinned inputs, prefix maps and a
   two-build `diffoscope` report before claiming that.
 
+- The 2026-12-24 audit found first-party warnings and capability skips in the
+  successful `79cf34a95` matrix while strict warning inputs were off. Release
+  preparation must require fresh manual CI on the exact candidate SHA with
+  strict-warning lanes where claimed, treat successful-job warnings and
+  skipped tests as open evidence, and never attribute historical remote-run
+  results to unpublished worktree changes.
+
 ## Do not
 
 - Do not create any version or release branch, tag a non-validated commit,

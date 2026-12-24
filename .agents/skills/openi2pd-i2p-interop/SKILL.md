@@ -915,6 +915,14 @@ a new advertised network capability.
   reason-derived Retry-After, custom/503 replies are bounded, and port 443
   resets. IRC server options are wired through ClientContext; SSL forwarding
   fails closed with an explicit error.
+
+- The December 2026 audit pinned strict full-consumption I2CP HostLookup and
+  DestLookup parsing, type-4 long-key Destination acceptance, atomic staged
+  LeaseSet2 key installation, and a bounded NTCP2 partial-length read
+  deadline (30 s) with generation-fenced shared handshake snapshots. Do not
+  revert these to fixed-size key accessors, permissive parser tails, or
+  unsynchronized establisher pointers; live Java differential vectors remain
+  separate evidence.
 ## Do not
 
 - Do not compile, configure, build, run CTest, interop scripts, Java

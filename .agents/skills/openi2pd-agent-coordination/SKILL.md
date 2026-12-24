@@ -116,6 +116,12 @@ corresponding reference scenario row.
 - Runtime differences in queue control, subagent naming, concurrency and
   agent closure are handled with the reference adaptation notes under
   [Tool compatibility and limits](../../../AGENTS.md#tool-compatibility-and-limits).
+- When coordinating CI failures, warnings, crashes, sanitizer findings or
+  historical regressions, assign global equivalent-pattern audits in the same
+  active prompt and require root-cause evidence plus regression/inventory
+  updates per
+  [Mandatory operating policy](../../../AGENTS.md#mandatory-operating-policy);
+  never close the task merely because the original diagnostic disappeared.
 
 ## Do not
 

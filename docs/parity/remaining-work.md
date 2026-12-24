@@ -24,7 +24,8 @@ applications and administrative operations.
 
 - NTCP2 admission/options/socket ownership (PROP-002, PROP-003,
   NET-172).
-- SSU2 socket sharing, memory-pool lifetime and relay/PeerTest coverage.
+- SSU2 socket sharing and relay/PeerTest coverage; memory-pool lifetime is
+  closed statically by AUDIT-DEC24-03 (shared-state deleters).
 - netDb floodfill/go-away/pdrop and stale RouterInfo/LeaseSet gaps
   (PROP-009..012, PROP-408, PROP-1203/1204).
 - Tunnel pool diversity/cross-destination coordination and build

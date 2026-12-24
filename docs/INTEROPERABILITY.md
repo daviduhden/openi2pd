@@ -931,13 +931,14 @@ updated `test-ntcp2-handshake-bounds`, `test-ssu2-holepunch-whitelist`,
 sequences still need the controlled differential harness; the current tests
 cover pure predicates and helpers, not sockets.
 
-Residual: NTCP2 has no established-session cap, the establisher thread still
-initiates socket I/O owned by the service thread, the options block is not
-negotiated, and the 2-byte length read has no deadline. SSU2 `ProcessData`
-still establishes Alice on any authenticable data packet (deliberate), the
-incomplete-message timeout is observed at the 72 s cleanup pass, the socket is
-shared between receive and send threads, and the memory-pool lifetime across
-deferred teardown remains an open SEC-025 item. No dynamic claim is made.
+Residual (updated 2026-12-24): NTCP2 still has no established-session cap,
+full establisher-thread socket ownership and options negotiation, but the
+partial 2-byte length read now has a 30 s deadline and handshake ownership is
+generation-fenced (AUDIT-DEC24-04). SSU2 `ProcessData` still establishes Alice
+on any authenticable data packet (deliberate), incomplete-message expiry is
+observed at the 72 s cleanup pass and the socket is shared between receive and
+send threads; memory-pool lifetime and endpoint snapshots are closed
+statically by AUDIT-DEC24-03. No dynamic claim is made.
 
 The 2026-11-02 NET-172 continuation removes the synchronous buffered-body
 read: every decoded NTCP2 body now uses `Receive()`, including data already
@@ -1071,14 +1072,16 @@ an unsigned `ver` fallback still requires the signed RouterInfo maximum; garlic
 keys, decryption and tag state remain core-only and were not moved behind the
 IPC boundary.
 
-Residual and tracked: probabilistic netDb store admission/go-away, client
-MetaLeaseSet resolution, exploratory router garlic forwarding, encrypted
-replies for our own RI/EXPL lookups, NTCP2 established-session cap/12-byte
-options/establisher-thread socket ownership (NET-172), SSU2 socket sharing and
-memory-pool lifetime after deferred teardown (SEC-025), local RouterInfo
-address-slot copy-on-write, `TorrentsTunnel::InitTorrentFiles` disk-domain
-mutation, and Java's additional B1/B2/B3 payload-size normalisation (deferred
-rather than approximated). No dynamic evidence exists for any row above.
+Residual and tracked (updated 2026-12-24): probabilistic netDb store
+admission/go-away, client MetaLeaseSet resolution, exploratory router garlic
+forwarding, encrypted replies for own RI/EXPL lookups, NTCP2 established-session
+cap/12-byte options/full establisher-thread socket ownership (NET-172), SSU2
+socket sharing (SEC-025), `TorrentsTunnel::InitTorrentFiles` disk-domain
+mutation, and Java's additional B1/B2/B3 payload-size normalisation remain.
+Memory-pool lifetime, SSU2 endpoint snapshots, RouterInfo address-slot COW,
+datagram receiver lifetime and NTCP2 partial-length/handshake barriers were
+closed statically by AUDIT-DEC24-03/04/06. No dynamic evidence exists for any
+row above.
 
 ## 2026-10-26 SAM / I2CP / streaming / datagram continuation (static)
 

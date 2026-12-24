@@ -996,6 +996,16 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   `onDismiss`; unit tests import `assertFalse` explicitly. Static contracts in
   `tests/check-control-security.cmake` expect three lease acquisitions and
   three releases across import/create/export.
+
+- 2026-12-24 audit fixes: the UI process never reads `router_state`; the
+  `SETUP` control operation returns the router-process setup decision while
+  `router_presentation` stays UI-local. SAF `openControl` refuses cross-PID
+  same-UID replacement, `openExport` inspects/prunes before consuming, and a
+  failed provider document-ID query fails closed. Gradle permits only
+  `arm64-v8a`/`x86_64` (offsets 3/4, universal 5), and the wide-layout
+  divider carries the narrow `InconsistentLayout` ignore. Android CI verifies
+  DEX/minSdk 29 on universal/instrumentation APKs and fails on unexpected
+  Lint IDs; device UI/signing lanes remain separate pending evidence.
 ## Do not
 
 - Do not compile, run Gradle, unit/instrumentation tests, Lint, an emulator or

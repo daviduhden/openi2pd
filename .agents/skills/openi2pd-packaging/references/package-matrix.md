@@ -116,7 +116,7 @@ compatibility symlinks/dual-read and tests.
   and `ausearch` AVC checks, and a real bootc/rpm-ostree multi-deployment
   VM; container-only builds do not validate SELinux enforcing/immutable host.
   Run `51612645099` on `79cf34a95` passed Fedora 44/45/Rawhide RPM builds,
-  211-test `%check`, rpmlint, Mock and SELinux policy compile; opt-in VM/
+  211 selected `%check` tests (203 passed + 8 capability skips; no clean-group rerun), rpmlint, Mock and SELinux policy compile; opt-in VM/
   bootc and enforcing checks remain pending.
 - SELinux policy compile via Fedora devel Makefile; `semodule -l`,
   label/port/boolean inspection, custom `semanage fcontext`/`restorecon` and

@@ -491,6 +491,16 @@ rejected session can increase the ticket count after a status read.
   names. Bounds-check spans before subtracting a header width; read a
   fixed header through a checked `.first<N>()`.
 
+- Verified 2026-12-24 audit fixes: `MemoryPool`/`MemoryPoolMt` deleters keep
+  shared pool state alive after the pool object; SSU2 endpoint accessors return
+  copies under a dedicated mutex; `RouterContext` mutators clone/install
+  immutable `RouterInfo::Addresses` snapshots; `Stream` publishes atomic
+  observable state and uses executor-affine `AsyncReadSome`/`AsyncClose`; and
+  handler admission carries a lifecycle generation. Cast both branches of a
+  mixed enum/`std::uint8_t` conditional, avoid libstdc++ range-insert
+  `-Warray-bounds` by constructing final-sized vectors, and load a
+  `GarlicOwnerLease` or owner authority once per operation.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers or

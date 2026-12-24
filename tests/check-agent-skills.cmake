@@ -287,7 +287,10 @@ foreach(required_policy IN ITEMS
     "After a context compaction, it MUST reconstruct the active"
     "Every requirement of the active prompt has been reviewed."
     "No subsequent independent prompt has been started."
-    "`.codex`, `.opencode`, `.claude`")
+    "`.codex`, `.opencode`, `.claude`"
+    "Treat every compile or link error, warning (including warnings in"
+    "Never consider a correction finished merely because the"
+    "search the repository for semantically")
   string(FIND "${agents_text}" "${required_policy}" policy_position)
   if(policy_position EQUAL -1)
     message(FATAL_ERROR "AGENTS security policy drift: ${required_policy}")

@@ -289,12 +289,13 @@ the over-count, byte-budget and counter-release cases plus a locked
 `SSUExt` writer against `GetIntroducers()`/`HasIntroducers()` readers for the
 manual TSan job.
 
-Residual (SEC-025): SSU2 pool lifetime across deferred session teardown,
-cross-thread address/endpoint publication, `RouterInfo`
-address-slot copy-on-write, ratchet crypto-context serialization, raw datagram
-receiver captures and the SSU2 version-downgrade branch. `InitTorrentFiles`
-still discovers files on the disk worker and mutates `Torrent` state there;
-per-file handle operations are serialized but the phase split remains open.
+Residual (SEC-025, updated 2026-12-24): SSU2 pool lifetime across deferred
+session teardown, cross-thread address/endpoint publication, `RouterInfo`
+address-slot copy-on-write and raw datagram receiver captures are closed
+statically by AUDIT-DEC24-03/06. Ratchet crypto-context serialization, the SSU2
+version-downgrade branch, SSU2 socket sharing and `InitTorrentFiles` disk-worker
+mutation/service-commit split remain open; per-file handle operations are
+serialized.
 
 No compiler, CTest, sanitizer, fuzzer, workflow, commit or push was performed.
 

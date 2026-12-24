@@ -670,6 +670,17 @@ the direct file as a fallback.
   `/proc` write remains a documented residual (no distinct attr file type),
   and the disabled torrent-storage-supervisor role must not gain fork/socket
   permissions until its protocol is enabled and reviewed.
+
+- December 2026 audit fixes: `Channel::ChargeProtocolViolation()` owns the one
+  eight-fault budget shared by framing and worker semantic refusals; an
+  `ECHILD` result is `ChildWaitResult::WaitAuthorityLost` unless pidfd confirms
+  exit (never clear PID/admission or signal after lost authority). Windows
+  Session 0 is valid and matched explicitly; only the parent PID is required
+  nonzero. OpenBSD router/data storage verify the supplied pathname still
+  matches the inherited root fd before unveil. Failed `RouterSigner::Load`
+  rolls back the child/channel/generation, and Linux daemonization rejects
+  init-time storage workers. Never reintroduce duplicate worker violation
+  counters or treat stale errno as a successful path operation.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, process tests

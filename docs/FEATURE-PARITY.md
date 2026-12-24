@@ -604,14 +604,16 @@ Deliberate decisions recorded by this increment:
 - Garlic keys, decryption and tag state remain core-only. The IPC boundary was
   not widened: no garlic operation was added to `privsep/Protocol.h`.
 
-Deferred with tracking: Java's probabilistic netDb store admission, client
-MetaLeaseSet resolution, exploratory router garlic forwarding, encrypted
-replies for our own RI/EXPL lookups, NTCP2 established-session cap/12-byte
-options/establisher-thread socket ownership (`NET-172`), SSU2 socket sharing and
-memory-pool lifetime after deferred teardown (`SEC-025`), local RouterInfo
-address-slot copy-on-write, `TorrentsTunnel::InitTorrentFiles` disk-domain
-mutation, and Java's B1/B2/B3 payload-size normalisation (deferred rather than
-approximated).
+Deferred/updated 2026-12-24: Java's probabilistic netDb store admission,
+client MetaLeaseSet resolution, exploratory router garlic forwarding,
+encrypted replies for our own RI/EXPL lookups, NTCP2 established-session
+cap/12-byte options/full establisher-thread socket ownership (`NET-172`), SSU2
+socket sharing (`SEC-025`), `TorrentsTunnel::InitTorrentFiles` disk-domain
+mutation, and Java's B1/B2/B3 payload-size normalisation remain open. Memory-pool
+lifetime, SSU2 endpoint snapshots, RouterInfo address-slot COW, datagram
+receiver lifetime and NTCP2 partial-length/handshake snapshot barriers were
+closed statically by AUDIT-DEC24-03/04/06; a trailing historical paragraph
+below is superseded by that audit.
 
 Prepared regressions: `test-tunnel-build-records`,
 `test-tunnel-peer-selector-lifetime`, `test-tunnelpool-build-backoff`,

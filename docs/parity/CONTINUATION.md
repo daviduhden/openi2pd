@@ -29,13 +29,23 @@ policy and no-desktop-JVM rule.
 - Main branch before this program's parity commits: `e182b2f72`.
 - The packaging/Android/TUI/SSU2 continuation is committed separately in
   early parity-program commits on `main`; see `git log`.
+- Latest complete default manual matrix passed on `main@79cf34a95` on
+  2026-12-24 (Linux, both OpenSSL branches, OpenBSD, Windows, Android,
+  Validation, TSan diagnostic, Packaging, Debian derivatives, Arch/Artix,
+  Fedora RPM/Mock/SELinux compile, Homebrew, AppArmor/reproducibility,
+  Packaging metadata, Security, Agent Knowledge and CodeQL; see
+  `docs/BUILD-REGRESSIONS.md` for exact runs/scope). The published 4.1.0
+  tag/release remains historical validated evidence, not a new release.
+- Follow-up commits: `d58a7106c` documentation/tracking packaging status;
+  `baefe79ca` restored the pinned `Implemented / static` token and
+  Packaging `51635681118` passed; `75e774327`/`491cd7b95`/`a5361a4e0`
+  changed the 19-skill coordination inventory/checker and tracking/docs
+  (not purely documentation-only). No manual matrix is recorded on
+  `a5361a4e0`; only push-triggered CodeQL `51639288238` is successful
+  there.
 - Structured register: 135 features, 227 unique proposals in 299 batch
   rows (latest status: PARTIAL 156, IMPLEMENTED 49, DISCOVERED 22).
   Data files: `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
-- The 2026-12-23 manual CI batch failures were static packaging/test
-  issues (SELinux checker regex, Perl inventory registration,
-  Windows MSYS2 permission skip, OpenBSD i2pdctl fixture UTF-8 write)
-  and are corrected in the worktree; fresh manual CI is required.
 
 ## Active fronts
 
@@ -43,21 +53,26 @@ The December 24 static continuation integrated RSA, secret-blinded b33,
 I2PControl, address-book IDN/cadence, router/tunnel/netDb/transport,
 SOCKS/SAM/Streaming/IRC/datagram, I2PSnark tracker/peer/DHT fixes, static
 audit hardening (`PROP-2045`) and multi-distribution packaging remediation.
-All are Implemented / static, Pending CI compilation and Pending CI tests.
-No dynamic validation exists for these changes; the published 4.1.0 matrix
-is historical evidence only.
+The historical matrix on `79cf34a95` validated that earlier state; the
+uncommitted B1-B17 audit fixes (warnings, I2CP HostLookup/lease-set
+staging, SSU2/RouterContext/NTCP2/IPC/torrent/Android hardening) remain
+Implemented / static, Pending CI compilation and Pending CI tests. Do not
+claim current-worktree validation; `79cf34a95` is historical evidence.
 
 ## Next concrete tasks
 
 1. Commit the integrated worktree in coherent English commits, push `main`,
    and dispatch the affected manual Linux/OpenBSD/Windows/Android/Validation/
    Packaging/Fedora/Debian-derivatives/Arch-Artix/AppArmor/Homebrew/metadata
-   workflows; triage only fresh run evidence.
+   workflows; triage only fresh run evidence. Manual Agent Knowledge/
+   Validation lanes must also cover the 19-skill coordination checker on
+   the committed HEAD.
 2. Keep open implementation work explicit: `PROP-2034` I2CP DeliveryStatus/
    reliability, `PROP-2037` HostLookup request.timeout, `PROP-2040`
    subscription HTTPS/redirect/comments, I2PSnark durable/session/endgame
    gaps, `TorrentsTunnel::InitTorrentFiles` disk-domain mutation,
-   `NET-172`/`SEC-025` residuals and Android device/SAF checks.
+   `NET-172`/`SEC-025` residuals, warning strict-mode cleanup and Android
+   device/SAF checks.
 3. Continue Java differential fixtures and manual validation for RSA,
    secret-blinded b33, I2CPControl, streaming/IRC, SAM/SOCKS and I2PSnark;
    never equate source-contract tests with live interoperability.

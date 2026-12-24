@@ -550,6 +550,15 @@ a false positive. This checker does not resolve C++ symbol tables.
   invocations; Arch `perl` package dependencies need a versioned token such
   as `perl>=5.16` so the shell policy checker does not treat a package name as
   an inline interpreter command.
+
+- The December 2026 CI hardening keeps `check-workflows.pl` grammar-based
+  (all block-scalar forms, `github.event.inputs`, inline write permissions,
+  CTest `-j` and security ref resolution) and `maintenance-checkers.t` carries
+  negative fixtures for each rule. `arch-build-test.sh --self-test` covers
+  namcap/package-set/temporary-path failures; packaging inventory enforces
+  only 64-bit Android ABI offsets and `*.tsv` documentation installation.
+  Never suppress a checker failure with a broad regex, uneven fixture, or
+  host-relative path assumption.
 ## Do not
 
 - Do not compile, run tools, Perl/prove/shell tests, firewall commands,
