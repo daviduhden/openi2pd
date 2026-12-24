@@ -206,8 +206,15 @@ were corrected statically and then re-run:
   `/usr/share/info`; the helper now verifies those package-owned paths
   through pacman's file lists while checking other installed payload on
   disk, and fixes its portable ERE shell-shebang check that previously
-  skipped `sh -n`. The `7f7592909` run (`51536425682`) is the fresh
-  evidence attempt and is still in progress.
+  skipped `sh -n`. The `7f7592909` run (`51536425682`) validated six rows
+  through complete build/install/reinstall/upgrade/remove/init checks
+  (`artix-s6`, `artix-git-s6`, `artix-dinit`, `artix-git-dinit`,
+  `artix-git-runit`, `artix-git-openrc`); the remaining four rows
+  (`arch`, `arch-git`, `artix-openrc`, `artix-runit`) reached the second
+  (dotted-pkgrel upgrade) full rebuild and hit the 2-hour container
+  timeout with exit 124. The workflow now allows 3.5 hours per container
+  (5-hour job) for the base-plus-upgrade LTO builds; a fresh full
+  Arch/Artix run is pending.
 - Fedora `7f7592909`/`51536441751`: the Mock rebuild succeeded (211/211
   tests passed and all RPMs built), and Fedora 44 build/check passed
   211/211 before the helper failed on rpmlint errors

@@ -173,7 +173,10 @@ install/reinstall/upgrade/remove and checks init-service files statically
 for each init. Official Artix/Arch container images set pacman `NoExtract`
 rules for `/usr/share/doc`, `/usr/share/man` and `/usr/share/info`, so the
 helper validates those package-owned paths through pacman's file lists
-while checking other installed payload on disk. The git recipe render
+while checking other installed payload on disk. Each row builds the base
+package and a dotted-pkgrel upgrade package with Arch LTO defaults, so the
+container budget allows over two hours of compilation; shorter budgets
+truncate otherwise valid upgrade builds. The git recipe render
 substitutes the archived top directory
 and a static product `pkgver()` without changing its checked-in VCS pin. It
 never starts an init system or service and never publishes packages; no

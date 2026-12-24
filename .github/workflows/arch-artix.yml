@@ -39,7 +39,7 @@ jobs:
   arch-artix:
     name: Arch/Artix packages (${{ matrix.id }})
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -129,7 +129,7 @@ jobs:
           docker image inspect --format \
             'image={{.Id}} repo_digests={{json .RepoDigests}}' \
             "$ARCH_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
-          timeout --kill-after=30s 7200s docker run --rm \
+          timeout --kill-after=30s 12600s docker run --rm \
             -v "$PWD:/work" -w /work \
             -e DISTRO_ID -e DISTRO_NAME -e INIT_SYSTEM -e RECIPE_DIRS \
             -e ARCH_IMAGE="$ARCH_IMAGE" \
@@ -178,7 +178,7 @@ jobs:
     name: Arch Linux clean-chroot build
     if: ${{ inputs.run_clean_chroot }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     env:
       DISTRO_ID: arch-clean-chroot
       DISTRO_NAME: Arch Linux clean chroot
@@ -205,7 +205,7 @@ jobs:
           docker image inspect --format \
             'image={{.Id}} repo_digests={{json .RepoDigests}}' \
             "$ARCH_IMAGE" > "evidence/${DISTRO_ID}-image.txt"
-          timeout --kill-after=30s 7200s docker run --rm \
+          timeout --kill-after=30s 12600s docker run --rm \
             --privileged --cap-add SYS_ADMIN \
             -v "$PWD:/work" -w /work \
             -e DISTRO_ID -e DISTRO_NAME -e INIT_SYSTEM -e RECIPE_DIRS \

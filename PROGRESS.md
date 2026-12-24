@@ -10672,7 +10672,11 @@ corrections, all now Implemented / static pending fresh CI:
   75-minute container timeout. Static follow-up adds `i2pd.rpmlintrc`,
   Source0-relative source verification, a grep here-string fix and larger
   RPM timeouts; fresh Fedora validation remains pending. Arch/Artix
-  `51536425682` is still in progress.
+  `51536425682` completed six rows successfully (including docs/man
+  package-ownership checks, shell syntax and upgrade/remove lifecycles);
+  four slower rows reached the upgrade rebuild and hit the 2-hour
+  container timeout, so the container budget is now 3.5 hours with a
+  5-hour job timeout pending a fresh run.
 
 Local static checks passed: `git diff --check`, Perl syntax for changed
 scripts/tests, `check-workflows.pl`, `check-packaging.cmake`,

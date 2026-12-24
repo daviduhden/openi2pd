@@ -80,6 +80,7 @@ read_file("${PROJECT_ROOT}/debian/i2pd-tui.install" debian_tui_install)
 read_file("${PROJECT_ROOT}/debian/i2pd.lintian-overrides" debian_i2pd_lintian)
 read_file("${PROJECT_ROOT}/debian/i2pd-tui.lintian-overrides" debian_tui_lintian)
 read_file("${PROJECT_ROOT}/.github/workflows/packaging.yml" packaging_workflow)
+read_file("${PROJECT_ROOT}/.github/workflows/arch-artix.yml" arch_workflow)
 read_file("${PROJECT_ROOT}/contrib/ci/arch-build-test.sh" arch_build_script)
 read_file("${PROJECT_ROOT}/debian/rules" debian_rules)
 read_file("${PROJECT_ROOT}/contrib/ci/debian-derivative-test.sh"
@@ -572,6 +573,10 @@ assert_contains("${arch_build_script}" "NoExtract"
   "Arch/Artix validation must document the container NoExtract constraint")
 assert_absent("${arch_build_script}" "(?:"
   "Arch/Artix shell-shebang detection must use portable POSIX ERE")
+assert_contains("${arch_workflow}" "timeout --kill-after=30s 12600s docker run"
+  "Arch/Artix container timeout must allow base plus upgrade LTO rebuilds")
+assert_contains("${arch_workflow}" "timeout-minutes: 300"
+  "Arch/Artix job timeout must exceed the container budget")
 
 assert_contains("${debian_tests_control}" "systemd"
   "autopkgtest must install the unit validator")

@@ -2831,3 +2831,12 @@ The follow-up uses `cd "$(dirname "%{SOURCE0}")"` for checksum verification,
 passes a documented `contrib/rpm/i2pd.rpmlintrc` with `--rpmlintrc`, feeds
 `$spec_text` via a here-string, and raises the RPM job/container timeout to
 210/180 minutes.
+
+Arch/Artix run `51536425682` on `7f7592909` succeeded for six of ten
+rows (`artix-s6`, `artix-git-s6`, `artix-dinit`, `artix-git-dinit`,
+`artix-git-runit`, `artix-git-openrc`), validating the `NoExtract` package
+ownership checks and portable shell-shebang detection. The remaining four
+rows (`arch`, `arch-git`, `artix-openrc`, `artix-runit`) hit exit 124 at
+the 2-hour container boundary while rebuilding the dotted-pkgrel upgrade
+package (a second full LTO compile). The workflow now allows 12600 s per
+container and 300 minutes per job; a fresh full Arch/Artix run is pending.

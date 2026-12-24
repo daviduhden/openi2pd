@@ -567,7 +567,10 @@ of manager startup and of the existing start-limit settings.
   text variable as a grep filename operand (use a here-string). Give the
   concurrent Fedora 44/45/Rawhide RPM container jobs a larger timeout than
   the earlier 75 minutes; Fedora LTO builds approached that bound under
-  contention while Mock succeeded.
+  contention while Mock succeeded. Arch/Artix rows also build the base
+  package and a dotted-pkgrel upgrade package (two full LTO compiles);
+  the container budget must exceed two hours or otherwise valid upgrade
+  builds hit exit 124 near the end, while sibling rows complete.
 
 ## Do not
 

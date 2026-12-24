@@ -126,7 +126,9 @@ Helper commands:
   `sh -n`; s6 `execlineb` scripts are validated by their static checks.
   `BUILD_MODE=clean-chroot` requires
   `devtools` and a privileged container; `VALIDATE_UPGRADE=0` skips the
-  upgrade rebuild. Container output is chowned to the runner when
+  upgrade rebuild. Each row builds base and dotted-pkgrel upgrade packages
+  (two full LTO compiles), so the workflow allows a 3.5-hour container and
+  5-hour job budget. Container output is chowned to the runner when
   `HOST_UID`/`HOST_GID` are set.
 - `contrib/ci/apparmor-validation.sh OUTPUT_DIR [PROJECT_ROOT]` installs
   `apparmor` only if needed, runs `apparmor_parser -Q -T` in
