@@ -10728,3 +10728,36 @@ AppArmor/SELinux enforcing, published packages/bottles and non-Debian binary
 reproducibility remain pending or blocked as tracked by `PKG-032` and the
 compatibility matrix. The final tracking/documentation commit is
 documentation-only relative to `79cf34a95`.
+
+## Sequential prompt and subagent coordination policy (2026-12-24, static)
+
+Implemented the permanent strict coordination policy in `AGENTS.md`:
+single-prompt FIFO/active-prompt sequencing, prompt classification,
+mandatory parallel subagents for significant work, coordinator
+accountability, disjoint write ownership, task registry fields/states,
+mandatory recursive synchronization barrier before final responses, failure
+and blocker handling, six-phase execution, context-compaction recovery,
+background-operation completion, the 17-item completion checklist and
+Codex/OpenCode tool-neutral compatibility. Added the
+`openi2pd-agent-coordination` skill and its operational procedure reference;
+updated the discovery index and all 18 existing skills to reference the single
+policy owner and remove duplicated Git/tracking/fallback boilerplate; fixed
+obsolete pull-request gate statements in `TODO.md`/`ROADMAP.md`; updated the
+`agent-skills-static` inventory/pins, validator required phrases and testing
+documentation; added `GOV-011` and reconciled the skill-count references.
+
+Files: `AGENTS.md`, `.agents/skills/README.md`,
+`.agents/skills/openi2pd-agent-coordination/**`, existing
+`.agents/skills/openi2pd-*/SKILL.md`, `.agent-knowledge-validator.toml`,
+`tests/check-agent-skills.cmake`, `docs/testing.md`, `TODO.md`, `ROADMAP.md`,
+`PROGRESS.md`.
+
+Local compile-free checks passed: `git diff --check`,
+`tests/check-agent-skills.cmake`, `tests/check-language-modernization.cmake`,
+`perl scripts/validate-agent-knowledge.pl --scope worktree` (AK004 manual
+relevance warning only), `perl tools/scripts/check-workflows.pl`,
+`perl tools/scripts/check-doc-links.pl`,
+`perl tools/scripts/check-doc-nav.pl`. No functional project code changed;
+no compiler, CTest, sanitizer, Gradle, package, workflow dispatch, local
+dynamic validation or local user-configuration change was performed. Manual
+`agent-maintenance.yml` validation remains pending on a published revision.

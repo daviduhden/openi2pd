@@ -331,10 +331,15 @@ validate the APK/D8 step.
 
 Permanent policy: no agent compiles, configures a build or executes tests
 locally. Build/test/package workflows and dynamic validation are CI-only
-through manual `workflow_dispatch`; the compile-free agent-maintenance gate is
-the sole pull-request workflow. Every repository change synchronizes relevant
-agent/skill knowledge and passes the structural maintenance gate. The results below are historical evidence from
-earlier revisions, not validation of current uncommitted changes.
+through manual `workflow_dispatch`; all workflows, including the compile-free
+agent-maintenance gate, are manual-only with no pull-request trigger. Every
+repository change synchronizes relevant agent/skill knowledge and passes the
+structural maintenance gate. The coordinator and subagents also follow the
+strict single-prompt sequencing, parallel-subagent, file-ownership and
+mandatory synchronization policy in `AGENTS.md` and the
+`openi2pd-agent-coordination` skill. The results below are historical
+evidence from earlier revisions, not validation of current uncommitted
+changes.
 
 - Historical Linux/GCC 16: CMake configure and build passed on 2026-10-18 with
   GCC 16.2.0/OpenSSL 4.0.3 (196 targets, including `i2pd` and `i2pd-tui`).
@@ -602,23 +607,25 @@ compatibility claim from static inspection alone.
 2. Compile and run the OpenBSD role-policy and imsg tests, including the
    storage/no-external-network and network/no-persistent-write negative cases.
 3. Run manual GitHub workflows on all platforms.
-4. Keep build/test/package workflows manual-only; the compile-free
-   agent-maintenance gate is the only pull-request exception.
+4. Keep build/test/package workflows and the compile-free agent-maintenance
+   gate manual-only; there is no pull-request workflow exception.
 
 Exit criteria: OpenBSD build/runtime evidence and manual CI results recorded.
 
 ### 12. Reusable Agent Skills
 
 1. Keep `.agents/skills/README.md` as the compact discovery index.
-2. Maintain one `SKILL.md` per subsystem with valid `name`/`description`
-   frontmatter and a `references/` checklist for file maps, invariants and CI
-   lanes.
-3. Keep `AGENTS.md` as the permanent-policy source; skills link to it rather
-   than duplicating the static-only, security and tracking rules.
+2. Maintain one `SKILL.md` per subsystem (and the
+   `openi2pd-agent-coordination` skill for active-prompt coordination) with
+   valid `name`/`description` frontmatter and a `references/` checklist for
+   file maps, invariants and CI lanes.
+3. Keep `AGENTS.md` as the permanent-policy source, including sequential
+   prompt, parallel-subagent and synchronization barriers; skills link to it
+   rather than duplicating the static-only, security and tracking rules.
 4. Update skills whenever component paths, shared interfaces, tests or workflow
    ownership change.
 5. Require coordinator review for shared interfaces and concurrent tracking
-   edits.
+   edits; preserve explicit single-writer scopes and mandatory barrier checks.
 
 Exit criteria: every skill name matches its directory, descriptions state
 activation conditions, references resolve, no skill contradicts `AGENTS.md`,
@@ -1488,12 +1495,16 @@ or dynamic interoperability is claimed before then.
 ## Agent Skills system (static)
 
 Status: implemented by static analysis. The 2026-10-26 continuation (GOV-009)
-re-synchronized all 17 skills with the tree after six read-only audits: protocol
-v5/`Pong` semantics and the log-fd sink, `WorkerHello`, NTCP2 Request/Created
-padding, SSU2 fragment caps, the 15-fuzzer/corpus/sanitizer inventory,
-CTest/workflow registration, service stop budgets, packaging payload rules,
-Android bridge/SAF facts, plural arity, torrent verb boundaries and upstream
-pin scope. Manual CI, documentation and branding validators remain pending.
+re-synchronized the then-17 skills with the tree after six read-only audits:
+protocol v5/`Pong` semantics and the log-fd sink, `WorkerHello`, NTCP2
+Request/Created padding, SSU2 fragment caps, the 15-fuzzer/corpus/sanitizer
+inventory, CTest/workflow registration, service stop budgets, packaging
+payload rules, Android bridge/SAF facts, plural arity, torrent verb boundaries
+and upstream pin scope. The inventory now has 18 subsystem skills plus the
+`openi2pd-agent-coordination` skill, which records operational procedures for
+the permanent strict active-prompt, parallel-subagent, file-ownership and
+mandatory synchronization policy in `AGENTS.md` (GOV-011). Manual CI,
+documentation and branding validators remain pending.
 
 ## Modern language utilization policy (2026-10-22, static)
 
