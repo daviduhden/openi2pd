@@ -324,7 +324,10 @@ build_recipe() {
   render_recipe "$recipe_rel" "$build_dir" "$pkgrel_override"
   mkdir -p "$pkgdest"
   chown -R builder:builder "$build_dir"
-  local makepkg_args=(--noconfirm --force)
+  # Artix init packages depend on the split openi2pd package built in this
+  # same run but not yet installed in pacman; verify names/versions via
+  # .SRCINFO/pacman metadata and install the complete set together later.
+  local makepkg_args=(--noconfirm --force --nodeps)
   local suffix=base
   if [ -z "$pkgrel_override" ]; then
     makepkg_args+=(--cleanbuild)
@@ -338,7 +341,7 @@ build_recipe() {
       SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" \
         PACKAGER='openi2pd CI <ci@users.noreply.github.com>' \
         PKGDEST="$pkgdest" \
-        makechrootpkg -c -r "$chroot_parent" -- --noconfirm
+        makechrootpkg -c -r "$chroot_parent" -- --noconfirm --nodeps
     ) 2>&1 | tee "$build_log"; then
       fail "makechrootpkg failed for recipe $recipe_rel"
     fi

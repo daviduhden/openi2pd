@@ -534,6 +534,12 @@ of manager startup and of the existing start-limit settings.
   non-attribute interfaces inside the tunable. A pending older Fedora
   workflow occupies the workflow concurrency group, so final validation
   waits for that run even when it is hung on Mock.
+- Artix init packages depend on the split `openi2pd` package built in the
+  same container run. The build helper passes `makepkg --nodeps` (and keeps
+  explicit build-package installation, `.SRCINFO` comparison, namcap and
+  combined `pacman -U` runtime checks) so an init recipe does not fail just
+  because the base package is not yet in the pacman database.
+
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,
