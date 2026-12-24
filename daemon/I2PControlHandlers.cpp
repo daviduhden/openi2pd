@@ -329,7 +329,9 @@ namespace client
 
 	void I2PControlHandlers::NetDbKnownPeersHandler (std::ostringstream & results)
 	{
-		InsertParam (results, "i2p.router.netdb.knownpeers", i2p::data::netdb.GetNumRouters ());
+		const auto known = i2p::data::netdb.GetNumRouters ();
+		InsertParam (results, "i2p.router.netdb.knownpeers",
+			static_cast<int> (I2PControlKnownPeers (known > 0 ? static_cast<size_t> (known) : 0)));
 	}
 
 	void I2PControlHandlers::NetDbActivePeersHandler (std::ostringstream & results)
@@ -370,12 +372,24 @@ namespace client
 
 	void I2PControlHandlers::NetStatusHandler (std::ostringstream & results)
 	{
-		InsertParam (results, "i2p.router.net.status", (int)i2p::context.GetStatus ());
+		const bool hidden = i2p::context.IsHidden ();
+		const auto router = i2p::context.GetRouterInfoSnapshot ();
+		const bool hasInboundTcp = router && router->HasNTCP2Address ();
+		const bool fast = router && (router->IsHighBandwidth () || router->IsExtraBandwidth ());
+		InsertParam (results, "i2p.router.net.status",
+			static_cast<int> (I2PControlNetworkStatusFor (static_cast<int> (i2p::context.GetStatus ()),
+				hidden, hasInboundTcp, i2p::context.IsFloodfill (), fast)));
 	}
 
 	void I2PControlHandlers::NetStatusV6Handler (std::ostringstream & results)
 	{
-		InsertParam (results, "i2p.router.net.status.v6", (int)i2p::context.GetStatusV6 ());
+		const bool hidden = i2p::context.IsHidden ();
+		const auto router = i2p::context.GetRouterInfoSnapshot ();
+		const bool hasInboundTcp = router && router->HasNTCP2Address ();
+		const bool fast = router && (router->IsHighBandwidth () || router->IsExtraBandwidth ());
+		InsertParam (results, "i2p.router.net.status.v6",
+			static_cast<int> (I2PControlNetworkStatusFor (static_cast<int> (i2p::context.GetStatusV6 ()),
+				hidden, hasInboundTcp, i2p::context.IsFloodfill (), fast)));
 	}
 
 	void I2PControlHandlers::NetErrorHandler (std::ostringstream & results)

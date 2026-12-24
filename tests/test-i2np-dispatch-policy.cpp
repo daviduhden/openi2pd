@@ -305,8 +305,12 @@ void TestFullHeaderChecksums ()
 		assert (!ValidateFullI2NPMessage (bytes));
 		assert (ValidateFullI2NPMessage (bytes, I2NPReadMode::ForwardOpaque));
 		// NTCP2 and SSU2 only carry the compact header.
+		const uint64_t originalExpiration = msg->GetExpiration ();
 		msg->ToNTCP2 ();
 		msg->FromNTCP2 ();
+		const uint64_t expectedExpiration
+			= ((originalExpiration + 500ULL) / 1000ULL) * 1000ULL + 500ULL;
+		assert (msg->GetExpiration () == expectedExpiration);
 		assert (msg->GetTypeID () == type && msg->GetSize () == 67);
 		assert (!msg->GetHeader ()[I2NP_HEADER_CHKS_OFFSET]);
 	}

@@ -124,6 +124,7 @@ struct PeerExtendedHandshakeTestAccess
 		return peer.m_ExtendedHandshakeReceived && !peer.m_RemoteMsgIDUtMetadata
 			&& peer.m_ExtendedMessageHandlers.empty () && peer.m_RemoteName == "disabled";
 	}
+	static size_t RemoteMetadataSize (const PeerConnection & peer) { return peer.m_RemoteMetadataSize; }
 };
 }
 
@@ -757,6 +758,22 @@ static void TestExtendedHandshakeFieldTypes ()
 		Dict ({ { "m", Dict ({ { "ut_metadata", "i0e" }, { "future_extension", "i7e" } }) },
 			{ "v", Bytes ("disabled") } }));
 	assert (PeerExtendedHandshakeTestAccess::Disabled (disabled));
+	// BEP 9 metadata_size values outside 1..MAX_PEER_METADATA_SIZE must
+	// clear any remote size instead of publishing an invalid request size.
+	for (const std::string & invalid : { "i0e", "i-1e", "i8388609e" })
+	{
+		auto torrent = MakeVerifiedTorrent ("handshake-size", false).torrent;
+		PeerConnection peer (nullptr, nullptr, torrent);
+		PeerExtendedHandshakeTestAccess::Parse (peer,
+			Dict ({ { "m", Dict ({ { "ut_metadata", "i1e" } }) }, { "metadata_size", invalid } }));
+		assert (PeerExtendedHandshakeTestAccess::RemoteMetadataSize (peer) == 0);
+	}
+	auto boundary = MakeVerifiedTorrent ("handshake-size-boundary", false).torrent;
+	PeerConnection accepted (nullptr, nullptr, boundary);
+	PeerExtendedHandshakeTestAccess::Parse (accepted,
+		Dict ({ { "m", Dict ({ { "ut_metadata", "i1e" } }) },
+			{ "metadata_size", "i8388608e" } }));
+	assert (PeerExtendedHandshakeTestAccess::RemoteMetadataSize (accepted) == MAX_PEER_METADATA_SIZE);
 }
 
 static void TestInterestTracksSelectionAndActiveRequests ()

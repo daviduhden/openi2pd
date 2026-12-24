@@ -70,6 +70,9 @@ void PutLiteral (boost::property_tree::ptree & tree, std::string_view key, std::
 }
 
 using i2p::client::AppendRouterInfoNetDbStat;
+using i2p::client::I2PControlKnownPeers;
+using i2p::client::I2PControlNetworkStatus;
+using i2p::client::I2PControlNetworkStatusFor;
 using i2p::client::CanRequestControlRestart;
 using i2p::client::ControlNetworkSettingEffect;
 using i2p::client::ControlNetworkSettingType;
@@ -184,6 +187,31 @@ int main ()
 		Check (AppendRouterInfoNetDbStat (off, I2P_CONTROL_NETDB_IS_RESEEDING, stats), "False state emitted");
 		Check (off.str () == "\"i2p.router.netdb.isreseeding\":false", "False state is JSON false");
 		Check (!AppendRouterInfoNetDbStat (off, "i2p.router.netdb.unknown", stats), "Unknown field refused");
+		Check (I2PControlKnownPeers (0) == 0, "knownpeers empty table");
+		Check (I2PControlKnownPeers (1) == 0, "knownpeers excludes only local router");
+		Check (I2PControlKnownPeers (42) == 41, "knownpeers subtracts local router");
+		Check (I2PControlNetworkStatusFor (0, false) == I2PControlNetworkStatus::Ok,
+			"native OK maps to Java OK");
+		Check (I2PControlNetworkStatusFor (1, false) == I2PControlNetworkStatus::Firewalled,
+			"native Firewalled maps to Java Firewalled ordinal");
+		Check (I2PControlNetworkStatusFor (2, false) == I2PControlNetworkStatus::Testing,
+			"native Unknown maps to Java Testing");
+		Check (I2PControlNetworkStatusFor (4, false) == I2PControlNetworkStatus::Ok,
+			"native Mesh maps to Java OK");
+		Check (I2PControlNetworkStatusFor (0, true) == I2PControlNetworkStatus::Hidden,
+			"hidden router maps to Java Hidden");
+		Check (I2PControlNetworkStatusFor (1, false, true, true, true)
+				== I2PControlNetworkStatus::WarnFirewalledWithInboundTcp,
+			"inbound TCP warning has Java priority");
+		Check (I2PControlNetworkStatusFor (1, false, false, true, true)
+				== I2PControlNetworkStatus::WarnFirewalledAndFloodfill,
+			"floodfill firewalled warning maps");
+		Check (I2PControlNetworkStatusFor (1, false, false, false, true)
+				== I2PControlNetworkStatus::WarnFirewalledAndFast,
+			"fast firewalled warning maps");
+		Check (static_cast<int> (I2PControlNetworkStatus::Firewalled) == 2
+				&& static_cast<int> (I2PControlNetworkStatus::Testing) == 1,
+			"Java ordinals stay pinned");
 	}
 
 	// --- Closed NetworkSetting model -----------------------------------

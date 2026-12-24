@@ -1351,5 +1351,10 @@ int main ()
 	TestSubsessions (false);
 	// This fixture initializes process-wide transport budgets.
 	TestBandwidthLimits ();
+	assert (GetI2CPHostLookupTimeoutMilliseconds (0) == 15000);
+	assert (GetI2CPHostLookupTimeoutMilliseconds (1000) == 1000);
+	assert (GetI2CPHostLookupTimeoutMilliseconds (1500) == 1500);
+	assert (GetI2CPHostLookupTimeoutMilliseconds (1501) == 1001);
+	assert (GetI2CPHostLookupTimeoutMilliseconds (15000) == 14500);
 	return 0;
 }

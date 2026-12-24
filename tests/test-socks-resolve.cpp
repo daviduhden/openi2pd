@@ -28,6 +28,7 @@ namespace
 {
 using i2p::proxy::SOCKS5_CONNECT_REPLY_PORT;
 using i2p::proxy::SOCKS5_REPLY_LOOPBACK_ADDRESS;
+using i2p::proxy::SOCKS5_RESOLVE_REPLY_PORT;
 using i2p::proxy::SOCKS5ConnectSuccessReply;
 using i2p::proxy::SOCKS5UdpAssociateReply;
 using i2p::proxy::SOCKS_RESOLVE_CACHE_MAX_ENTRIES;
@@ -163,6 +164,9 @@ void TestSuccessReplies ()
 	assert (connectReply[4] == 127 && connectReply[5] == 0 && connectReply[6] == 0 && connectReply[7] == 1);
 	assert (connectReply[8] == 0x00 && connectReply[9] == SOCKS5_CONNECT_REPLY_PORT);
 	assert (SOCKS5_CONNECT_REPLY_PORT == 1);
+	// Java's Tor RESOLVE reply uses the same fixed BND.PORT=1 rather than
+	// echoing the requested service port.
+	assert (SOCKS5_RESOLVE_REPLY_PORT == 1);
 
 	// UDP ASSOCIATE: the relay port is carried, the address is loopback.
 	for (const std::uint16_t port : { static_cast<std::uint16_t> (0), static_cast<std::uint16_t> (1),

@@ -3833,7 +3833,7 @@ namespace torrents
 	void TorrentsTunnel::DiscoverAddedTorrent (const std::shared_ptr<Torrent> & torrent)
 	{
 		DispatchInitialDiscovery (
-			torrent, [this, &torrent] { RequestTorrentTrackers (torrent, eTrackerAnnounceEventNone); },
+			torrent, [this, &torrent] { RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted); },
 			[this, &torrent]
 			{
 				if (m_DHT) m_DHT->GetPeersAndAnnounce (torrent);
@@ -4661,13 +4661,10 @@ namespace torrents
 		{ return !announce.empty () && url.to_string () == i2p::http::URL (announce).to_string (); };
 		if (torrent.IsPrivate ())
 		{
-			// A private swarm announces to its primary announce URL only: the
-			// "announce" key or the first entry of the first tier. Secondary
-			// tiers are never contacted, which keeps the swarm membership
-			// closed.
-			if (matches (torrent.GetAnnounce ())) return true;
-			const auto & tiers = torrent.GetTrackerTiers ();
-			return !tiers.empty () && !tiers.front ().empty () && matches (tiers.front ().front ());
+			// Java TrackerClient registers only the primary "announce" URL
+			// for a private torrent and ignores announce-list. Never contact
+			// another tier endpoint for a closed swarm.
+			return matches (torrent.GetAnnounce ());
 		}
 		for (const auto & tier : torrent.GetTrackerTiers ())
 			for (const auto & announce : tier)
@@ -4725,8 +4722,13 @@ namespace torrents
 			auto & [announce, common, connectionID, expiration, fromPort] = m_Trackers[trackerID];
 			if (connectionID && ts <= expiration)
 			{
-				SendAnnounceToDatagramTracker (
-					trackerID, connectionID, torrent, reqURL.host, datagramPort, fromPort, event);
+				if (!SendAnnounceToDatagramTracker (
+						trackerID, connectionID, torrent, reqURL.host, datagramPort, fromPort, event))
+				{
+					if (!torrent->IsStopped () && !torrent->IsRemoved () && IsTorrentTracker (trackerID, *torrent))
+						torrent->ReportTrackerFailure (trackerID, "request failed");
+					return false;
+				}
 				return true;
 			}
 			// Preserve one in-flight connect per tracker. Additional events
@@ -4744,7 +4746,11 @@ namespace torrents
 			connectionID = 0;
 			expiration = ts + DATAGRAM_TRACKER_TRANSACTION_TIMEOUT;
 			ConnectToDatagramTracker (trackerID, reqURL.host, datagramPort, torrent, event);
-			return true;
+			for (const auto & entry : m_DatagramTrackerTransactions)
+				if (entry.second.connect && entry.second.trackerID == trackerID) return true;
+			// Synchronous connect construction failure already reported the
+			// tracker failure ladder; never report a successful dispatch.
+			return false;
 		}
 		// Single-flight admission, before any announce parameter is built: a
 		// tracker that never answers must not accumulate parallel requests
@@ -4793,11 +4799,22 @@ namespace torrents
 			numWant = std::min (TRACKER_MAX_NUM_WANT, ClampToInt (PeerRoom (*torrent)));
 		params.emplace ("numwant", std::to_string (numWant));
 		if (event != eTrackerAnnounceEventNone) params.emplace ("event", TrackerAnnounceEventStr[event]);
+		// Java appends announce parameters to the tracker URL rather than
+		// replacing its query. Preserve passkeys and other pre-existing
+		// tracker parameters.
+		const bool hadQuery = reqURL.hasquery;
+		std::string existingQuery = reqURL.query;
 		reqURL.create_query (params);
+		if (hadQuery)
+		{
+			if (!existingQuery.empty ()) reqURL.query = existingQuery + "&" + reqURL.query;
+			reqURL.hasquery = true;
+		}
 
+		const uint16_t trackerPort = TrackerConnectionPort (reqURL);
 		auto req = std::make_shared<boost::beast::http::request<boost::beast::http::string_body>> (
 			boost::beast::http::verb::get, reqURL.to_string (true), 11); // HTTP 1.1
-		req->set (boost::beast::http::field::host, reqURL.host);
+		req->set (boost::beast::http::field::host, TrackerHostHeader (reqURL));
 		req->set (boost::beast::http::field::user_agent, "I2PSocketEepGet");
 		req->keep_alive (false); // Connection: close
 		std::weak_ptr<i2p::client::I2PService> weakSelf = weak_from_this ();
@@ -4841,7 +4858,7 @@ namespace torrents
 						self->TrackerRequestSent (ecode, bytes_transferred, httpStream, torrent, req, key, authority);
 					});
 			},
-			reqURL.host, reqURL.port);
+			reqURL.host, trackerPort);
 		rollback.dismiss ();
 		return true;
 	}

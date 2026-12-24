@@ -225,17 +225,21 @@ protected:
 };
 
 std::vector<uint8_t> BuildSymmetricKeyMessage (
-	const uint8_t * key, uint32_t msgID, uint64_t expirationSeconds)
+	const uint8_t * key, uint32_t msgID, uint64_t expirationSeconds, bool withDelay = false)
 {
-	uint8_t clove[10];
-	clove[0] = 0; // local delivery
-	clove[1] = static_cast<uint8_t> (eI2NPData);
-	htobe32buf (clove + 2, msgID);
-	htobe32buf (clove + 6, static_cast<uint32_t> (expirationSeconds));
-	std::array<uint8_t, 3 + sizeof (clove)> plaintext;
+	std::vector<uint8_t> clove;
+	clove.push_back (withDelay ? 0x10 : 0x00); // local delivery, optional delay
+	if (withDelay) clove.insert (clove.end (), 4, 0);
+	clove.push_back (static_cast<uint8_t> (eI2NPData));
+	std::array<uint8_t, 4> encoded {};
+	htobe32buf (encoded.data (), msgID);
+	clove.insert (clove.end (), encoded.begin (), encoded.end ());
+	htobe32buf (encoded.data (), static_cast<uint32_t> (expirationSeconds));
+	clove.insert (clove.end (), encoded.begin (), encoded.end ());
+	std::vector<uint8_t> plaintext (3 + clove.size ());
 	plaintext[0] = eECIESx25519BlkGalicClove;
-	htobe16buf (plaintext.data () + 1, static_cast<uint16_t> (sizeof (clove)));
-	memcpy (plaintext.data () + 3, clove, sizeof (clove));
+	htobe16buf (plaintext.data () + 1, static_cast<uint16_t> (clove.size ()));
+	memcpy (plaintext.data () + 3, clove.data (), clove.size ());
 	std::vector<uint8_t> msg (8 + plaintext.size () + 16);
 	for (size_t i = 0; i < 8; i++) msg[i] = static_cast<uint8_t> (0xA0 + i);
 	uint8_t nonce[12] = { };
@@ -271,6 +275,19 @@ void TestSymmetricKeyTagSetOwnerRetirement ()
 	auto restartedMessage = BuildSymmetricKeyMessage (key, 0x33333333, expiration);
 	assert (replacement->HandleNextMessage (restartedMessage.data (), restartedMessage.size (), 0));
 	assert (destination.deliveredCloves.load (std::memory_order_relaxed) == 2);
+}
+
+void TestECIESCloveDelayInstruction ()
+{
+	OwnerLifetimeDestination destination;
+	uint8_t key[32];
+	for (size_t i = 0; i < sizeof (key); i++) key[i] = static_cast<uint8_t> (0x60 + i);
+	const uint32_t expiration
+		= static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 60);
+	auto tagset = std::make_shared<garlic::SymmetricKeyTagSet> (&destination, key);
+	auto delayed = BuildSymmetricKeyMessage (key, 0x55555555, expiration, true);
+	assert (tagset->HandleNextMessage (delayed.data (), delayed.size (), 0));
+	assert (destination.deliveredCloves.load (std::memory_order_relaxed) == 1);
 }
 
 void TestECIESOwnerRetirementFailsClosed ()
@@ -358,6 +375,7 @@ int main ()
 	TestOwnerLifetimeAcrossCleanup ();
 	TestSharedOwnerLeasePinsDestination ();
 	TestSymmetricKeyTagSetOwnerRetirement ();
+	TestECIESCloveDelayInstruction ();
 	TestECIESOwnerRetirementFailsClosed ();
 	return 0;
 }

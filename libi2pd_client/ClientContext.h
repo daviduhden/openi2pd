@@ -100,6 +100,7 @@ namespace client
 	const char I2P_SERVER_TUNNEL_REJECT_INPROXY[] = "rejectInproxy";
 	const char I2P_SERVER_TUNNEL_REJECT_REFERER[] = "rejectReferer";
 	const char I2P_SERVER_TUNNEL_REJECT_USER_AGENTS[] = "rejectUserAgents";
+	const char I2P_SERVER_TUNNEL_USER_AGENT_REJECT_LIST[] = "userAgentRejectList";
 	const char I2P_SERVER_TUNNEL_POST_MAX[] = "postMax";
 	const char I2P_SERVER_TUNNEL_DELAY_OPEN[] = "delayOpen";
 	const char I2P_SERVER_TUNNEL_GZIP[] = "gzip";

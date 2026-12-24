@@ -3001,10 +3001,29 @@ namespace client
 							section.second.get<bool> (I2P_SERVER_TUNNEL_REJECT_REFERER, false));
 						const std::string rejectUserAgents
 							= section.second.get<std::string> (I2P_SERVER_TUNNEL_REJECT_USER_AGENTS, "");
-						if (!rejectUserAgents.empty ())
+						const std::string rejectUserAgentList
+							= section.second.get<std::string> (I2P_SERVER_TUNNEL_USER_AGENT_REJECT_LIST, "");
+						// Java defines rejectUserAgents as a boolean and
+						// userAgentRejectList as the pattern list. Accept
+						// the previous native list-only form when the value
+						// is neither boolean token.
+						const std::string rejectSetting = ToLowerCopy (rejectUserAgents);
+						std::string rejectPatterns;
+						bool rejectEnabled = false;
+						if (rejectSetting == "true" || rejectSetting == "false")
+						{
+							rejectEnabled = rejectSetting == "true";
+							rejectPatterns = rejectUserAgentList;
+						}
+						else if (!rejectUserAgents.empty ())
+						{
+							rejectEnabled = true;
+							rejectPatterns = rejectUserAgentList.empty () ? rejectUserAgents : rejectUserAgentList;
+						}
+						if (rejectEnabled && !rejectPatterns.empty ())
 						{
 							std::string error;
-							if (!httpTunnel->SetRejectUserAgents (rejectUserAgents, error))
+							if (!httpTunnel->SetRejectUserAgents (rejectPatterns, error))
 								LogPrint (eLogError, "Clients: invalid rejectUserAgents for server tunnel ", name, ": ",
 									error);
 						}
@@ -3013,10 +3032,16 @@ namespace client
 							if (!section.second.count (optionName)) return fallback;
 							return section.second.get<int> (optionName);
 						};
-						httpTunnel->SetPostPolicy (
-							limit ("maxTotalPosts", limit (I2P_SERVER_TUNNEL_POST_MAX, I2P_SERVER_TUNNEL_DEFAULT_POST_MAX)),
-							limit ("maxPosts", 0), limit ("postCheckTime", I2P_SERVER_TUNNEL_POST_WINDOW),
-							limit ("postBanTime", 1200), limit ("postTotalBanTime", 0));
+						const bool postConfigured = section.second.count ("maxPosts")
+							|| section.second.count ("maxTotalPosts") || section.second.count (I2P_SERVER_TUNNEL_POST_MAX);
+						if (postConfigured)
+							httpTunnel->SetPostPolicy (
+								limit ("maxTotalPosts",
+									limit (I2P_SERVER_TUNNEL_POST_MAX, I2P_SERVER_TUNNEL_DEFAULT_POST_MAX)),
+								limit ("maxPosts", 0),
+								limit ("postCheckTime", static_cast<int> (I2P_SERVER_TUNNEL_POST_WINDOW)),
+								limit ("postBanTime", static_cast<int> (I2P_SERVER_TUNNEL_DEFAULT_POST_BAN)),
+								limit ("postTotalBanTime", static_cast<int> (I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN)));
 					}
 					configure (*serverTunnel);
 					outcome = InstallTunnel (m_ServerTunnels, m_ProxyMutex,

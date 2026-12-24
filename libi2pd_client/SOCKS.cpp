@@ -1595,7 +1595,7 @@ namespace proxy
 							address ad;
 							ad.ip = server->ResolveAddress (host).to_uint ();
 							boost::asio::async_write (*self->m_sock,
-								self->GenerateSOCKS5Response (SOCKS5_OK, ADDR_IPV4, ad, self->m_port),
+								self->GenerateSOCKS5Response (SOCKS5_OK, ADDR_IPV4, ad, SOCKS5_RESOLVE_REPLY_PORT),
 								std::bind (&SOCKSHandler::SentSocksDone, self, std::placeholders::_1));
 						});
 					return;

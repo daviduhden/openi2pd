@@ -83,6 +83,9 @@ namespace proxy
 	 */
 	inline constexpr std::uint32_t SOCKS5_REPLY_LOOPBACK_ADDRESS = 0x7F000001; // 127.0.0.1
 	inline constexpr std::uint16_t SOCKS5_CONNECT_REPLY_PORT = 1;
+	// Tor RESOLVE mirrors Java SOCKS5Server's fixed BND.PORT=1, not the
+	// requested service port.
+	inline constexpr std::uint16_t SOCKS5_RESOLVE_REPLY_PORT = 1;
 
 	/* `05 00 00 01 7F 00 00 01 00 01` (CONNECT succeeded). */
 	inline std::array<std::uint8_t, 10> SOCKS5ConnectSuccessReply () noexcept

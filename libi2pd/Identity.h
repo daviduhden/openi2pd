@@ -151,9 +151,9 @@ namespace data
 		size_t GetSignatureLen () const;
 		/// Verify using this identity's signing key; false also covers an
 		/// unsupported or unavailable verifier. The signature buffer must
-		/// hold GetSignatureLen() bytes. The default keeps legacy RSA
-		/// verification compatibility (either raw digest or DigestInfo);
-		/// pass an explicit mode for a fail-closed Java call site.
+		/// hold GetSignatureLen() bytes. For RSA the default is Java's
+		/// byte-array SHA*withRSA DigestInfo mode; pass explicit RawDigest
+		/// only for the SU3/hash-operand path.
 		bool Verify (const uint8_t * buf, size_t len, const uint8_t * signature) const;
 		bool Verify (const uint8_t * buf, size_t len, const uint8_t * signature,
 			i2p::crypto::RSASignatureMode rsaMode) const;
@@ -165,7 +165,7 @@ namespace data
 		void RecalculateIdentHash (uint8_t * buff = nullptr);
 
 		static i2p::crypto::Verifier * CreateVerifier (SigningKeyType keyType,
-			i2p::crypto::RSASignatureMode rsaMode = i2p::crypto::RSASignatureMode::LegacyAny);
+			i2p::crypto::RSASignatureMode rsaMode = i2p::crypto::RSASignatureMode::DigestInfo);
 		static std::shared_ptr<i2p::crypto::CryptoKeyEncryptor> CreateEncryptor (
 			CryptoKeyType keyType, const uint8_t * key);
 

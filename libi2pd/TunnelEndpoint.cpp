@@ -97,6 +97,7 @@ namespace tunnel
 				// ID. Check the entire header before decoding any of those fields:
 				// the checksum covers the cell's contents, not their framing.
 				size_t headerSize = 2; // fragment size
+				bool extended = false;
 				if (isFollowOnFragment)
 					headerSize += 4; // message ID
 				else
@@ -107,6 +108,13 @@ namespace tunnel
 					else if (delivery == eDeliveryTypeRouter)
 						headerSize += 32;
 					if (flag & 0x08) headerSize += 4; // fragmented first message ID
+					if (flag & 0x04)
+					{
+						// Extended options carry a one-byte length and that
+						// many opaque bytes before the fragment size field.
+						extended = true;
+						headerSize += 1;
+					}
 				}
 				if (static_cast<size_t> (end - fragment) < headerSize)
 				{
@@ -114,6 +122,19 @@ namespace tunnel
 					m_CurrentMsgID = 0;
 					m_CurrentMessage.data = nullptr;
 					return;
+				}
+				if (extended)
+				{
+					const size_t baseSize = headerSize - 3;
+					const size_t extendedSize = fragment[baseSize];
+					if (static_cast<size_t> (end - fragment) < baseSize + 1 + extendedSize + 2)
+					{
+						LogPrint (eLogError, "TunnelMessage: Truncated extended fragment header, message dropped");
+						m_CurrentMsgID = 0;
+						m_CurrentMessage.data = nullptr;
+						return;
+					}
+					headerSize = baseSize + 1 + extendedSize + 2;
 				}
 				uint32_t msgID = 0;
 				int fragmentNum = 0;
@@ -160,6 +181,11 @@ namespace tunnel
 					isLastFragment = flag & 0x01;
 				}
 
+				if (extended)
+				{
+					const size_t extendedSize = *fragment;
+					fragment += 1 + extendedSize;
+				}
 				uint16_t size = bufbe16toh (fragment);
 				fragment += 2;
 

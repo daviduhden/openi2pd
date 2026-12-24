@@ -376,6 +376,20 @@ void TestInflightAuthorityAfterReuse ()
 	assert (*inflight.Find (key, inflight.Authority (key)) == 50);
 }
 
+void TestTrackerEndpointDefaults ()
+{
+	// Java TCTracker defaults HTTP announces to port 80 and UDP to 6969
+	// without rewriting the stored URL.
+	assert (TrackerConnectionPort (i2p::http::URL ("http://tracker.i2p/announce")) == 80);
+	assert (TrackerConnectionPort (i2p::http::URL ("http://tracker.i2p:8080/announce")) == 8080);
+	assert (TrackerConnectionPort (i2p::http::URL ("udp://tracker.i2p/announce")) == DATAGRAM_TRACKER_DEFAULT_PORT);
+	assert (TrackerConnectionPort (i2p::http::URL ("udp://tracker.i2p:7000/announce")) == 7000);
+	// EepGet includes the port in Host only when the URL carried one.
+	assert (TrackerHostHeader (i2p::http::URL ("http://tracker.i2p/announce")) == "tracker.i2p");
+	assert (TrackerHostHeader (i2p::http::URL ("http://tracker.i2p:8080/announce")) == "tracker.i2p:8080");
+	assert (TrackerHostHeader (i2p::http::URL ("http://tracker.i2p:80/announce")) == "tracker.i2p:80");
+}
+
 void TestPrivateInfoHashSet ()
 {
 	assert (PrivateInfoHashSet::MaxHashes == MAX_DHT_TORRENTS);
@@ -443,6 +457,7 @@ int main ()
 	TestTrackerRegistryApi ();
 	TestInflightAdmission ();
 	TestInflightAuthorityAfterReuse ();
+	TestTrackerEndpointDefaults ();
 	TestPrivateInfoHashSet ();
 	TestDHTPrivacyApi ();
 	return 0;

@@ -519,15 +519,20 @@ struct I2NPMessage
 		buildSender.reset ();
 		const uint8_t * ntcp2 = GetNTCP2Header ();
 		memcpy (GetHeader () + I2NP_HEADER_TYPEID_OFFSET, ntcp2 + I2NP_HEADER_TYPEID_OFFSET, 5); // typeid + msgid
-		SetExpiration (bufbe32toh (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET) * 1000LL);
+		// Java compact I2NP/NTCP2/SSU2 dates are rounded to the nearest
+		// second and reconstructed at the half-second offset.
+		SetExpiration (static_cast<uint64_t> (bufbe32toh (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET)) * 1000ULL + 500ULL);
 		SetSize (static_cast<uint16_t> (len - offset - I2NP_HEADER_SIZE));
 		SetChks (0);
 	}
 	void ToNTCP2 ()
 	{
 		uint8_t * ntcp2 = GetNTCP2Header ();
+		const uint64_t expiration = bufbe64toh (GetHeader () + I2NP_HEADER_EXPIRATION_OFFSET);
+		const uint64_t rounded = expiration > UINT64_MAX - 500ULL ? UINT64_MAX : expiration + 500ULL;
+		const uint64_t seconds = rounded / 1000ULL;
 		htobe32buf (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET,
-			static_cast<uint32_t> (bufbe64toh (GetHeader () + I2NP_HEADER_EXPIRATION_OFFSET) / 1000LL));
+			static_cast<uint32_t> (seconds > UINT32_MAX ? UINT32_MAX : seconds));
 		memcpy (ntcp2 + I2NP_HEADER_TYPEID_OFFSET, GetHeader () + I2NP_HEADER_TYPEID_OFFSET, 5); // typeid + msgid
 	}
 

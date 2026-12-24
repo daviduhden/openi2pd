@@ -2470,6 +2470,15 @@ namespace client
 				return;
 			}
 
+			// Never send an https source as cleartext HTTP inside the I2P
+			// stream. TLS subscription fetching is not implemented yet;
+			// fail closed until it is, while retaining URL storage.
+			if (SchemeIs (url.schema, "https"))
+			{
+				LogPrint (eLogWarning, "Addressbook: HTTPS subscription fetch is not supported; refusing plaintext downgrade");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
 			std::shared_ptr<const Address> addr;
 			{
 				std::lock_guard<std::mutex> guard (mutex);
@@ -4571,8 +4580,13 @@ namespace client
 				std::string s = contents.substr (offset, end - offset);
 				offset = end == contents.size () ? contents.size () : end + 1;
 				if (!s.empty () && s.back () == '\r') s.pop_back ();
+				// Java ConfigParser strips ';' as a full-line comment and
+				// everything from the first '#' on a line, including
+				// trailing comments after a URL.
+				if (!s.empty () && s.front () == ';') continue;
+				if (auto hash = s.find ('#'); hash != std::string::npos) s.resize (hash);
 				auto first = s.find_first_not_of (" \t");
-				if (first == std::string::npos || s[first] == '#') continue; // skip empty line or comment
+				if (first == std::string::npos) continue;
 				auto last = s.find_last_not_of (" \t");
 				if (last - first + 1 > MAX_SUBSCRIPTION_URL_LENGTH)
 				{

@@ -80,6 +80,24 @@ public:
 		WriteData (data, size);
 	}
 
+	void AddFirstFragmentExtended (
+		uint32_t msgID, TunnelDeliveryType deliveryType, const uint8_t * toHash, const uint8_t * data,
+		uint16_t size, const std::vector<uint8_t> & options)
+	{
+		// Fragmented + extended option flag on an initial fragment.
+		*m_Cursor++ = static_cast<uint8_t> (0x0C | (deliveryType << 5));
+		if (deliveryType == eDeliveryTypeRouter || deliveryType == eDeliveryTypeTunnel)
+		{
+			std::memcpy (m_Cursor, toHash, 32);
+			m_Cursor += 32;
+		}
+		WriteBe32 (msgID);
+		*m_Cursor++ = static_cast<uint8_t> (options.size ());
+		WriteData (options.data (), static_cast<uint16_t> (options.size ()));
+		WriteBe16 (size);
+		WriteData (data, size);
+	}
+
 	void AddFollowOnFragment (uint32_t msgID, uint8_t fragmentNumber, bool last, const uint8_t * data, uint16_t size)
 	{
 		// Follow-on flags encode the sequence number and final-fragment bit.
@@ -386,6 +404,33 @@ void TestCellWithoutIvSuffixIsRejected ()
 }
 }
 
+void TestInitialFragmentExtendedOptions ()
+{
+	TunnelEndpoint endpoint (false);
+	auto body = MakeI2NPBody ();
+	const auto firstSize = static_cast<uint16_t> (body.size () / 2);
+	const auto secondSize = static_cast<uint16_t> (body.size () - firstSize);
+	uint8_t toHash[32];
+	std::memset (toHash, 0x66, sizeof (toHash));
+	const std::vector<uint8_t> options { 1, 2, 3, 4, 5 };
+	{
+		TunnelDataCraft craft;
+		craft.AddFirstFragmentExtended (
+			44, eDeliveryTypeRouter, toHash, body.data (), firstSize, options);
+		assert (craft.HasRoomForTerminal ());
+		endpoint.HandleDecryptedTunnelDataMsg (craft.Finish ());
+	}
+	assert (endpoint.GetNumIncompleteMessages () == 1);
+	{
+		TunnelDataCraft craft;
+		craft.AddFollowOnFragment (44, 1, true, body.data () + firstSize, secondSize);
+		assert (craft.HasRoomForTerminal ());
+		endpoint.HandleDecryptedTunnelDataMsg (craft.Finish ());
+	}
+	assert (endpoint.GetNumIncompleteMessages () == 0);
+	assert (endpoint.GetNumOutOfSequenceFragments () == 0);
+}
+
 int main ()
 {
 	// The outbound endpoint delivers router-bound messages through the
@@ -400,5 +445,6 @@ int main ()
 	TestTruncatedFragmentHeaders ();
 	TestEndpointPoolCellIsAccepted ();
 	TestCellWithoutIvSuffixIsRejected ();
+	TestInitialFragmentExtendedOptions ();
 	return 0;
 }

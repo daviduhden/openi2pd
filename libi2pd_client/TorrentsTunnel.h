@@ -121,6 +121,21 @@ namespace torrents
 	};
 	class RawDatagramAdmission;
 	constexpr uint16_t DATAGRAM_TRACKER_DEFAULT_PORT = 6969; // BEP 15
+	inline constexpr uint16_t HTTP_TRACKER_DEFAULT_PORT = 80;
+	// Java TCTracker defaults HTTP to port 80 and UDP to BEP 15's 6969 at
+	// the connection site without rewriting the stored announce URL.
+	inline uint16_t TrackerConnectionPort (const i2p::http::URL & url)
+	{
+		if (url.port) return url.port;
+		return url.schema == "udp" ? DATAGRAM_TRACKER_DEFAULT_PORT : HTTP_TRACKER_DEFAULT_PORT;
+	}
+	// Java EepGet includes an explicit URL port in Host, not only when it
+	// differs from the default.
+	inline std::string TrackerHostHeader (const i2p::http::URL & url)
+	{
+		if (!url.port) return url.host;
+		return url.host + ":" + std::to_string (url.port);
+	}
 	constexpr int DATAGRAM_TRACKER_TRANSACTION_TIMEOUT = 10000; // in milliseconds
 	constexpr int DATAGRAM_TRACKER_CONNECTION_EXPIRATION = 60000; // in milliseconds
 	constexpr int TRACKER_REQUESTS_CHECK_TIMEOUT = 1900; // in milliseconds

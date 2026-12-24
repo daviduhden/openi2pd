@@ -418,17 +418,26 @@ public class TorrentControlTest {
     @Test
     public void magnetPreviewRequiresSelectedSourcesAndRevision() {
         String hash = "a".repeat(40);
-        String base = "magnet:?xt=urn:btih:" + hash + "&dn=A%26B";
+        // The daemon's TORRENTS snapshot already appends &xl=<total>.
+        String base = "magnet:?xt=urn:btih:" + hash + "&dn=A%26B&xl=5";
         var fields = new java.util.HashMap<>(java.util.Map.of(
                 "id", "3", "hash", hash, "magnet", base, "private", "0", "total", "5"));
         var row = TorrentRow.from(fields, "");
         assertTrue(TorrentControl.minimalMagnet(row));
+        assertTrue(TorrentControl.minimalMagnet(TorrentRow.from(
+                new java.util.HashMap<>(java.util.Map.of(
+                        "id", "3", "hash", hash, "magnet", "magnet:?xt=urn:btih:" + hash,
+                        "private", "0", "total", "5")), "")));
+        assertTrue(!TorrentControl.minimalMagnet(TorrentRow.from(
+                new java.util.HashMap<>(java.util.Map.of(
+                        "id", "3", "hash", hash, "magnet", "magnet:?xt=urn:btih:" + hash + "&xl=4",
+                        "private", "0", "total", "5")), "")));
         var slots = new java.util.LinkedHashSet<>(java.util.List.of(2, 1));
         assertEquals("TORRENT-MAGNET 0 3 77 2 1", TorrentControl.previewMagnet(0, "3", 77, slots));
         assertThrows(IllegalArgumentException.class, () -> TorrentControl.previewMagnet(0, "3", 0, slots));
         slots.add(513);
         assertThrows(IllegalArgumentException.class, () -> TorrentControl.previewMagnet(0, "3", 77, slots));
-        String uri = base + "&xl=5&tr=http%3A%2F%2Ftwo.i2p%2Fannounce&tr=udp%3A%2F%2Fone.i2p%3A6969%2F";
+        String uri = base + "&tr=http%3A%2F%2Ftwo.i2p%2Fannounce&tr=udp%3A%2F%2Fone.i2p%3A6969%2F";
         var response = java.util.Map.of("magnet.state", "ok", "magnet.id", "3", "magnet.hash", hash,
                 "magnet.revision", "77", "magnet.uri", uri);
         var endpoints = java.util.List.of("http://two.i2p/announce", "udp://one.i2p:6969/");

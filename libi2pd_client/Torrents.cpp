@@ -1478,6 +1478,15 @@ namespace torrents
 		return result;
 	}
 
+	std::optional<uint16_t> DecodeLegacyDHTPort (const uint8_t * buf, size_t len)
+	{
+		if (!buf || len != 2) return std::nullopt;
+		const uint16_t port = static_cast<uint16_t> ((static_cast<uint16_t> (buf[0]) << 8) | buf[1]);
+		// Java gotPort checks 0 < port < 65535 and port + 1 without wrapping.
+		if (!port || port == 65535) return std::nullopt;
+		return port;
+	}
+
 	//------------------------------------
 
 	bool TorrentFile::Save (size_t offset, const uint8_t * buf, size_t len)
@@ -5519,7 +5528,11 @@ namespace torrents
 			// A rate sampled while blocks moved must not be reported forever
 			// after the transfer stopped.
 			UpdateIdleRates (ts);
-			if (ts > m_LastReceiveTime + PEER_KEEP_ALIVE_TIMEOUT)
+			// Java PeerCheckerTask disconnects when max(lastSent,
+			// lastRcvd) silence exceeds MAX_SEED_INACTIVE for a seed we do
+			// not want, otherwise MAX_INACTIVE.
+			if (IsPeerInactive (ts, m_LastSendTime, m_LastReceiveTime,
+					PeerInactiveTimeout (IsRemoteSeed (), m_IsInterested)))
 			{
 				LogPrint (eLogInfo, "Torrent: Peer timeout expired");
 				Close (); // Terminate shouldn't be called from IterateHandler directly
@@ -5732,6 +5745,7 @@ namespace torrents
 				case eMessageTypeHave:
 				case eMessageTypeSuggestPiece:
 				case eMessageTypeAllowedFast: expected = 5; break;
+				case eMessageTypePort: expected = 3; break;
 				case eMessageTypeRequest:
 				case eMessageTypeCancel:
 				case eMessageTypeRejectRequest: expected = 13; break;
@@ -5769,6 +5783,7 @@ namespace torrents
 			case eMessageTypeHaveNone: HandleHaveNoneMsg (); break;
 			case eMessageTypeExtended: HandleExtendedMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			case eMessageTypeSuggestPiece: HandleSuggestPieceMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
+			case eMessageTypePort: HandlePortMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			case eMessageTypeRejectRequest: HandleRejectRequestMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			case eMessageTypeAllowedFast: HandleAllowedFastMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
 			default:
@@ -6666,6 +6681,23 @@ namespace torrents
 		// ignore for now
 	}
 
+	void PeerConnection::HandlePortMsg (const uint8_t * buf, size_t len)
+	{
+		if (!m_Torrent || !m_IsEstablished || m_Torrent->IsPrivate ()) return;
+		const auto port = DecodeLegacyDHTPort (buf, len);
+		if (!port) return;
+		// Only an established connection with an authenticated remote
+		// identity may seed a DHT ping, matching i2p_dht handling.
+		auto ident = GetRemoteIdentHash ();
+		if (!ident || ident->IsZero ()) return;
+		auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel || !tunnel->SupportsDHT ()) return;
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		if (m_LastDHTHintTime && now < m_LastDHTHintTime + PEER_DHT_HINT_INTERVAL) return;
+		m_LastDHTHintTime = now;
+		tunnel->SendDHTPingQuery (*ident, *port);
+	}
+
 	void PeerConnection::HandleExtendedMsg (const uint8_t * buf, size_t len)
 	{
 		if (len < 1) return;
@@ -6882,12 +6914,20 @@ namespace torrents
 			// metadata_size is the exact info-dict length. Emitting it without
 			// advertising ut_metadata would leak the size of an info dict this
 			// peer is never allowed to request, so both are gated together.
+			// A magnet has no metadata yet; Java uses metasize=-1 and omits
+			// the field, because zero would poison Java MagnetState.
 			std::string metadataSize;
-			if (advertiseMetadata)
+			if (advertiseMetadata && m_Torrent->IsValid () && !m_Torrent->GetInfo ().empty ())
 			{
 				metadataSize = CreateInteger (m_Torrent->GetInfo ().size ());
 				fields.emplace_back ("metadata_size", metadataSize);
 			}
+			// BEP 21 partial seed: selected files are complete but the whole
+			// swarm bitfield is not. Java emits this alongside the listening
+			// port field.
+			fields.emplace_back ("p", CreateInteger (TORRENT_PORT));
+			if (m_Torrent->IsComplete () && !m_Torrent->IsSwarmSeed ())
+				fields.emplace_back ("upload_only", CreateInteger (1));
 			str = CreateDictionary (fields);
 			payload = str;
 		}

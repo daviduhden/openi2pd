@@ -195,9 +195,13 @@ int main ()
 	const auto buffer = BuildSignedRouterInfo (identityBuffer, key);
 	const size_t signedLen = buffer.size () - RSA_BYTES;
 	// The RSA signature itself is valid, so the verifier must stay
-	// available
-	// for SU3/local use and RouterInfo rejection is a policy decision.
-	assert (identity.Verify (buffer.data (), signedLen, buffer.data () + signedLen));
+	// available for SU3/local use and RouterInfo rejection is a policy
+	// decision. Default verification is Java byte[] DigestInfo mode, so
+	// this raw RouterInfo fast-path signature requires the explicit
+	// RawDigest mode.
+	assert (!identity.Verify (buffer.data (), signedLen, buffer.data () + signedLen));
+	assert (identity.Verify (buffer.data (), signedLen, buffer.data () + signedLen,
+		i2p::crypto::RSASignatureMode::RawDigest));
 
 	{
 		RouterInfo router (buffer.data (), buffer.size ());

@@ -603,8 +603,7 @@ namespace data
 		i2p::crypto::RSASignatureMode rsaMode) const
 	{
 		if (!m_Verifier) return false;
-		if (!IsRSA () || rsaMode == i2p::crypto::RSASignatureMode::LegacyAny)
-			return m_Verifier->Verify (buf, len, signature);
+		if (!IsRSA ()) return m_Verifier->Verify (buf, len, signature);
 		std::unique_ptr<i2p::crypto::Verifier> verifier (CreateVerifier (GetSigningKeyType (), rsaMode));
 		if (!verifier || !ConfigureVerifier (*verifier)) return false;
 		return verifier->Verify (buf, len, signature);

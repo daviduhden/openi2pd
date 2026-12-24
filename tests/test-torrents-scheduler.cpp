@@ -612,6 +612,26 @@ int main ()
 	assert (PEER_REQUEST_TIMEOUT < PEER_KEEP_SEND_INTERVAL);
 	assert (PEER_REQUEST_TIMEOUT > 0);
 
+	// --- Java peer inactivity thresholds
+	// ---------------------------------------------
+	// PeerCoordinator.MAX_SEED_INACTIVE (4 min) applies only to a remote
+	// seed we are not interested in; everything else uses MAX_INACTIVE
+	// (8 min). Both directions must remain active and the boundary is strict.
+	assert (PeerInactiveTimeout (true, false) == 240);
+	assert (PeerInactiveTimeout (true, true) == 480);
+	assert (PeerInactiveTimeout (false, false) == 480);
+	assert (PeerInactiveTimeout (false, true) == 480);
+	assert (!IsPeerInactive (1000, 1000, 1000, 240));
+	assert (!IsPeerInactive (1240, 1000, 1240, 240));
+	assert (!IsPeerInactive (1240, 1240, 1000, 240));
+	assert (IsPeerInactive (1241, 1000, 1241, 240));
+	assert (IsPeerInactive (1241, 1241, 1000, 240));
+	// A zero timeout disables expiry and a clock regression never expires.
+	assert (!IsPeerInactive (100000, 1, 1, 0));
+	assert (!IsPeerInactive (1000, 2000, 2000, 240));
+	assert (!IsPeerInactive (1000, 760, 1000, 240));
+	assert (IsPeerInactive (1000, 759, 1000, 240));
+
 	// --- idle rate decay
 	// ----------------------------------------------------
 	assert (DecayPeerRate (0, 0) == 0);

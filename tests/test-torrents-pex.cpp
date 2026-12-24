@@ -196,6 +196,25 @@ void TestDHTDecoder ()
 	}
 }
 
+void TestLegacyDHTPort ()
+{
+	const uint8_t low[] = { 0x1a, 0xe1 }; // 6881
+	auto port = DecodeLegacyDHTPort (low, sizeof (low));
+	assert (port && *port == 6881);
+	const uint8_t minimum[] = { 0x00, 0x01 };
+	const uint8_t maximum[] = { 0xff, 0xfe };
+	assert (DecodeLegacyDHTPort (minimum, sizeof (minimum)) == 1);
+	assert (DecodeLegacyDHTPort (maximum, sizeof (maximum)) == 65534);
+	const uint8_t zero[] = { 0x00, 0x00 };
+	const uint8_t reserved[] = { 0xff, 0xff };
+	assert (!DecodeLegacyDHTPort (zero, sizeof (zero)));
+	assert (!DecodeLegacyDHTPort (reserved, sizeof (reserved)));
+	assert (!DecodeLegacyDHTPort (nullptr, 2));
+	assert (!DecodeLegacyDHTPort (low, 0));
+	assert (!DecodeLegacyDHTPort (low, 1));
+	assert (!DecodeLegacyDHTPort (low, 3));
+}
+
 void TestCandidatePolicy ()
 {
 	assert (PeerCandidatePolicy::Ttl (ePeerConnectionOriginPEX) == PEER_CANDIDATE_PEX_TTL);
@@ -390,6 +409,7 @@ int main ()
 {
 	TestPEXDecoder ();
 	TestDHTDecoder ();
+	TestLegacyDHTPort ();
 	TestCandidatePolicy ();
 	TestCandidateTable ();
 	return 0;

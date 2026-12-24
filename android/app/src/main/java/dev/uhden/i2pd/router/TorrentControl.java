@@ -760,7 +760,9 @@ final class TorrentControl {
                 || !row.id().equals(fields.get("magnet.id")) || !row.hash().equals(fields.get("magnet.hash"))
                 || !Long.toString(revision).equals(fields.get("magnet.revision")))
             throw new UserMessageException(R.string.torrent_detail_stale);
-        StringBuilder expected = new StringBuilder(row.magnet()).append("&xl=").append(row.total());
+        StringBuilder expected = new StringBuilder(row.magnet());
+        if (!expected.toString().contains("&xl=") && row.total() > 0)
+            expected.append("&xl=").append(row.total());
         for (String endpoint : endpoints) {
             if (!publicSource(endpoint))
                 throw new UserMessageException(R.string.torrent_invalid_response);
@@ -779,9 +781,13 @@ final class TorrentControl {
     static boolean minimalMagnet(TorrentRow row) {
         String base = "magnet:?xt=urn:btih:" + row.hash();
         String uri = row.magnet();
-        return !row.privateTorrent() && row.hash().matches("[a-f0-9]{40}") && uri.length() <= 2048
-                && (uri.equals(base) || (uri.startsWith(base + "&dn=")
-                        && uri.substring(base.length() + 4).matches("[a-zA-Z0-9._~%\\-]+")));
+        if (row.privateTorrent() || !row.hash().matches("[a-f0-9]{40}") || uri.length() > 2048
+                || !uri.startsWith(base))
+            return false;
+        String suffix = uri.substring(base.length());
+        if (!suffix.matches("(?:&dn=[a-zA-Z0-9._~%\\-]+)?(?:&xl=\\d+)?"))
+            return false;
+        return !suffix.contains("&xl=") || suffix.endsWith("&xl=" + row.total());
     }
 
     static boolean bareInfoHash(String value) {

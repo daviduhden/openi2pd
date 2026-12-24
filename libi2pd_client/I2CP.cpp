@@ -514,6 +514,14 @@ namespace client
 		}
 	}
 
+	uint64_t GetI2CPHostLookupTimeoutMilliseconds (uint32_t requestTimeout)
+	{
+		constexpr uint64_t DEFAULT_HOST_LOOKUP_TIMEOUT = 15000;
+		uint64_t timeout = requestTimeout ? requestTimeout : DEFAULT_HOST_LOOKUP_TIMEOUT;
+		if (timeout > 1500) timeout -= 500;
+		return timeout ? timeout : 1;
+	}
+
 	I2CPBlindingInfoResult ParseI2CPBlindingInfoMessage (
 		const uint8_t * buf, size_t len, I2CPBlindingInfo & info, std::string & error)
 	{
@@ -3215,10 +3223,39 @@ namespace client
 			return;
 		}
 		std::weak_ptr<I2CPSession> weak = shared_from_this ();
-		auto complete = [weak, requestID, sessionID, blinded, requestedStoreKey,
+		struct PendingLookup
+		{
+			explicit PendingLookup (boost::asio::io_context & service) : timer (service) { }
+			std::atomic<bool> done { false };
+			boost::asio::steady_timer timer;
+		};
+		auto pending = std::make_shared<PendingLookup> (m_Owner.GetService ());
+		auto cancelPending = [pending, service = m_ExecutorAuthority] ()
+		{
+			try
+			{
+				boost::asio::post (*service,
+					[pending] ()
+					{
+						try
+						{
+							pending->timer.cancel ();
+						}
+						catch (...)
+						{
+						}
+					});
+			}
+			catch (...)
+			{
+			}
+		};
+		auto complete = [weak, pending, cancelPending, requestID, sessionID, blinded, requestedStoreKey,
 							requestOptions = request.requestOptions] (
 							std::shared_ptr<i2p::data::LeaseSet> leaseSet)
 		{
+			if (pending->done.exchange (true)) return;
+			cancelPending ();
 			auto s = weak.lock ();
 			if (!s) return;
 			uint8_t result = eI2CPHostReplySuccess;
@@ -3240,10 +3277,27 @@ namespace client
 				}
 			}
 			// A null completion without a decryption result is a
-			// lookup that timed out or found no LeaseSet.
-			if (!leaseSet && result == eI2CPHostReplySuccess) result = eI2CPHostReplyLeaseSetLookupFailure;
+			// lookup that timed out or found no LeaseSet. Java selects
+			// the options-specific failure code only for option requests.
+			if (!leaseSet && result == eI2CPHostReplySuccess)
+				result = requestOptions ? eI2CPHostReplyLeaseSetLookupFailure : eI2CPHostReplyFailure;
 			s->SendHostReplyMessage (requestID, sessionID, std::move (leaseSet), requestOptions, result);
 		};
+		const auto timeoutMs = GetI2CPHostLookupTimeoutMilliseconds (request.timeout);
+		pending->timer.expires_after (
+			std::chrono::milliseconds (static_cast<std::chrono::milliseconds::rep> (timeoutMs)));
+		pending->timer.async_wait (
+			[weak, pending, requestID, sessionID, requestOptions = request.requestOptions] (
+				const boost::system::error_code & ecode)
+			{
+				if (ecode == boost::asio::error::operation_aborted) return;
+				if (pending->done.exchange (true)) return;
+				auto s = weak.lock ();
+				if (!s || s->m_Terminated.load ()) return;
+				const uint8_t result
+					= requestOptions ? eI2CPHostReplyLeaseSetLookupFailure : eI2CPHostReplyFailure;
+				s->SendHostReplyMessage (requestID, sessionID, nullptr, requestOptions, result);
+			});
 		if (blinded)
 			destination->RequestDestinationWithEncryptedLeaseSet (
 				blinded, complete, secret.empty () ? nullptr : secret.data (), secret.size ());

@@ -1322,16 +1322,19 @@ namespace garlic
 			const GarlicDeliveryType deliveryType = (GarlicDeliveryType)((flag >> 5) & 0x03);
 			// Locate the embedded I2NP message. LOCAL carries no delivery hash;
 			// DESTINATION, ROUTER and TUNNEL prefix one (TUNNEL also a 4-byte
-			// tunnel ID). Everything is relative to buf1 so the shared advance
+			// tunnel ID). The 0x10 delay instruction follows the mode-specific
+			// fields. Everything is relative to buf1 so the shared advance
 			// below can skip exactly one clove.
 			size_t messageOffset = buf - buf1;
 			if (deliveryType != eGarlicDeliveryTypeLocal) messageOffset += 32;
 			if (deliveryType == eGarlicDeliveryTypeTunnel) messageOffset += 4;
+			if (flag & 0x10) messageOffset += 4;
 			bool wellFramed = messageOffset <= len;
+			uint8_t * message = nullptr;
 			bool fresh = false;
 			if (wellFramed)
 			{
-				uint8_t * message = buf1 + messageOffset;
+				message = buf1 + messageOffset;
 				const size_t messageLength = GetI2NPMessageLength (message, len - messageOffset);
 				// The trailer (CloveID, Date, Certificate) has a fixed length, so
 				// the message plus trailer must fit in what is left.
@@ -1368,35 +1371,29 @@ namespace garlic
 				{
 				case eGarlicDeliveryTypeLocal:
 					LogPrint (eLogDebug, "Garlic: Type local");
-					if (IsDuplicateClove (bufbe32toh (buf + I2NP_HEADER_MSGID_OFFSET),
-							bufbe64toh (buf + I2NP_HEADER_EXPIRATION_OFFSET)))
+					if (IsDuplicateClove (bufbe32toh (message + I2NP_HEADER_MSGID_OFFSET),
+							bufbe64toh (message + I2NP_HEADER_EXPIRATION_OFFSET)))
 						break;
-					HandleI2NPMessage (buf, len - offset);
+					HandleI2NPMessage (message, len - messageOffset);
 					break;
 				case eGarlicDeliveryTypeDestination:
 					LogPrint (eLogDebug, "Garlic: Type destination");
-					buf += 32; // destination, checked above
-					offset = buf - buf1;
-					if (IsDuplicateClove (bufbe32toh (buf + I2NP_HEADER_MSGID_OFFSET),
-							bufbe64toh (buf + I2NP_HEADER_EXPIRATION_OFFSET)))
+					if (IsDuplicateClove (bufbe32toh (message + I2NP_HEADER_MSGID_OFFSET),
+							bufbe64toh (message + I2NP_HEADER_EXPIRATION_OFFSET)))
 						break;
-					HandleI2NPMessage (buf, len - offset);
+					HandleI2NPMessage (message, len - messageOffset);
 					break;
 				case eGarlicDeliveryTypeTunnel:
 				{
 					LogPrint (eLogDebug, "Garlic: Type tunnel");
-					// gwHash and gwTunnel sequence is reverted
+					// gwHash and gwTunnel sequence is reverted.
 					uint8_t * gwHash = buf;
-					buf += 32;
-					offset = buf - buf1;
-					const uint32_t gwTunnel = bufbe32toh (buf);
-					buf += 4;
-					offset += 4;
-					const size_t messageLength = GetI2NPMessageLength (buf, len - offset);
-					if (IsDuplicateClove (bufbe32toh (buf + I2NP_HEADER_MSGID_OFFSET),
-							bufbe64toh (buf + I2NP_HEADER_EXPIRATION_OFFSET)))
+					const uint32_t gwTunnel = bufbe32toh (buf + 32);
+					const size_t messageLength = GetI2NPMessageLength (message, len - messageOffset);
+					if (IsDuplicateClove (bufbe32toh (message + I2NP_HEADER_MSGID_OFFSET),
+							bufbe64toh (message + I2NP_HEADER_EXPIRATION_OFFSET)))
 						break;
-					auto msg = CreateI2NPMessage (buf, messageLength, from);
+					auto msg = CreateI2NPMessage (message, messageLength, from);
 					if (!msg)
 					{
 						if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Can't allocate I2NP message");
@@ -1422,17 +1419,15 @@ namespace garlic
 				case eGarlicDeliveryTypeRouter:
 				{
 					uint8_t * ident = buf; // router hash
-					buf += 32;
-					offset = buf - buf1;
 					if (!from) // received directly
 					{
 						// A repeated ROUTER clove would forward the same message
 						// again; drop it like every other delivery type.
-						if (IsDuplicateClove (bufbe32toh (buf + I2NP_HEADER_MSGID_OFFSET),
-								bufbe64toh (buf + I2NP_HEADER_EXPIRATION_OFFSET)))
+						if (IsDuplicateClove (bufbe32toh (message + I2NP_HEADER_MSGID_OFFSET),
+								bufbe64toh (message + I2NP_HEADER_EXPIRATION_OFFSET)))
 							break;
-						const size_t messageLength = GetI2NPMessageLength (buf, len - offset);
-						auto msg = CreateI2NPMessage (buf, messageLength);
+						const size_t messageLength = GetI2NPMessageLength (message, len - messageOffset);
+						auto msg = CreateI2NPMessage (message, messageLength);
 						if (!msg)
 						{
 							if (g_GarlicParseDrops.Record ())
@@ -1909,6 +1904,15 @@ namespace garlic
 		case eGarlicDeliveryTypeLocal:
 		{
 			LogPrint (eLogDebug, "Garlic: Type local");
+			if (flag & 0x10)
+			{
+				if ((size_t)(buf - buf1) + 4 > len)
+				{
+					if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Delay instruction is truncated");
+					break;
+				}
+				buf += 4; // delivery delay, unused
+			}
 			if ((size_t)(buf - buf1) + 9 > len) // typeid(1) + msgID(4) + expiration(4)
 			{
 				if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Message is too short");
@@ -1944,15 +1948,20 @@ namespace garlic
 			LogPrint (eLogDebug, "Garlic: Type tunnel");
 			// gwHash and gwTunnel sequence is reverted
 			const uint8_t * gwHash = buf;
+			if (len < 33)
+			{
+				if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Message is too short");
+				break;
+			}
 			buf += 32;
-			ptrdiff_t offset = buf - buf1;
-			if (offset + 13 > (int)len)
+			if ((size_t)(buf - buf1) + (flag & 0x10 ? 4 : 0) + 13 > len)
 			{
 				if (g_GarlicParseDrops.Record ()) LogPrint (eLogError, "Garlic: Message is too short");
 				break;
 			}
 			uint32_t gwTunnel = bufbe32toh (buf);
 			buf += 4;
+			if (flag & 0x10) buf += 4; // delivery delay, unused
 			I2NPMessageType typeID = (I2NPMessageType)(buf[0]);
 			buf++; // typeid
 			uint32_t msgID = bufbe32toh (buf);
@@ -1968,7 +1977,7 @@ namespace garlic
 				break;
 			}
 			if (IsDuplicateClove (msgID, expiration)) break;
-			offset += 13;
+			ptrdiff_t offset = buf - buf1;
 			if (GetTunnelPool ())
 			{
 				auto tunnel = GetTunnelPool ()->GetNextOutboundTunnel ();

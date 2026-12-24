@@ -239,6 +239,31 @@ struct TorrentAdmissionTestAccess
 			&& datagramHookEvent == eTrackerAnnounceEventStopped);
 		assert (tunnel.m_DatagramTrackerTransactions.empty ());
 
+		// Direct announce over a valid connection reports an immediate send
+		// failure instead of claiming a successful dispatch.
+		std::get<2> (tracker) = 0x2222ULL;
+		std::get<3> (tracker) = i2p::util::GetMonotonicMilliseconds () + 60000;
+		std::get<4> (tracker) = 6006;
+		torrent->ParseTrackerResponse (slot, "de");
+		assert (torrent->GetTrackerError (slot).empty ());
+		datagramHookCalls = 0;
+		assert (tunnel.RequestTracker (slot, torrent, eTrackerAnnounceEventNone));
+		assert (datagramHookCalls == 1);
+		tunnel.CancelAllTrackerRequests ();
+		// Without the send hook the unresolved fixture host makes
+		// SendAnnounceToDatagramTracker return false synchronously.
+		tunnel.m_DatagramAnnounceForTesting = nullptr;
+		std::get<2> (tracker) = 0x2222ULL;
+		std::get<3> (tracker) = i2p::util::GetMonotonicMilliseconds () + 60000;
+		std::get<4> (tracker) = 6006;
+		torrent->ParseTrackerResponse (slot, "de");
+		assert (torrent->GetTrackerError (slot).empty ());
+		assert (!tunnel.RequestTracker (slot, torrent, eTrackerAnnounceEventNone));
+		assert (torrent->GetTrackerError (slot) == "request failed");
+		const auto failedAt = i2p::util::GetMonotonicMilliseconds ();
+		const auto failedNext = torrent->GetNextTrackerRequestTime (slot);
+		assert (failedNext > failedAt && failedNext - failedAt <= 60 * 1000);
+
 		tunnel.m_DatagramAnnounceForTesting = nullptr;
 		tunnel.ReleaseTorrentTrackers (hash);
 		tunnel.m_Torrents.clear ();

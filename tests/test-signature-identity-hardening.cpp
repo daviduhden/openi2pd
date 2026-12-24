@@ -491,8 +491,8 @@ void TestRsaRawSignatureVerification ()
 	std::array<uint8_t, 256> signature { };
 	CreateRsaRawTestSignature (modulus, signature);
 
-	// The verifier consumes Java's raw digest signature, not SHA256withRSA
-	// over the message (which would hash twice).
+	// The legacy-compatible verifier consumes a raw digest signature, not
+	// SHA256withRSA over the message (which would hash twice).
 	RSAVerifier verifier (modulus.size (), EVP_sha256 ());
 	assert (verifier.GetPublicKeyLen () == modulus.size ());
 	assert (verifier.GetSignatureLen () == modulus.size ());
@@ -520,8 +520,13 @@ void TestRsaRawSignatureVerification ()
 	assert (identity.GetSigningPublicKeyLen () == 256);
 	assert (identity.GetSigningPrivateKeyLen () == 512); // n || d
 	assert (identity.GetSignatureLen () == 256);
-	assert (identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data ()));
-	assert (!identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), tampered.data ()));
+	// Identity default verification is Java byte[] DigestInfo mode, so the
+	// raw prehashed bytes require an explicit RawDigest selection.
+	assert (!identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data ()));
+	assert (identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data (),
+		i2p::crypto::RSASignatureMode::RawDigest));
+	assert (!identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), tampered.data (),
+		i2p::crypto::RSASignatureMode::RawDigest));
 }
 } // namespace
 

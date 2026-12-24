@@ -51,8 +51,10 @@ namespace client
 	constexpr int I2P_TUNNEL_DESTINATION_REQUEST_TIMEOUT = 10; // in seconds
 	// Server-tunnel option bounds (Java i2ptunnel defaults).
 	constexpr size_t I2P_SERVER_TUNNEL_MAX_PORT_TARGETS = 16;
-	constexpr int I2P_SERVER_TUNNEL_DEFAULT_POST_MAX = 6;
-	constexpr uint64_t I2P_SERVER_TUNNEL_POST_WINDOW = 60; // in seconds
+	constexpr int I2P_SERVER_TUNNEL_DEFAULT_POST_MAX = 0;
+	constexpr uint64_t I2P_SERVER_TUNNEL_POST_WINDOW = 300; // in seconds
+	constexpr uint64_t I2P_SERVER_TUNNEL_DEFAULT_POST_BAN = 1200;
+	constexpr uint64_t I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN = 600;
 	// for HTTP tunnels
 	constexpr std::string_view X_I2P_DEST_HASH { "X-I2P-DestHash" }; // hash in base64
 	constexpr std::string_view X_I2P_DEST_B64 { "X-I2P-DestB64" }; // full address in base64
@@ -727,7 +729,7 @@ namespace client
 		std::string m_HostOverride;
 		std::vector<std::string> m_RejectUserAgents; // lowercased substrings
 		bool m_RejectInproxy = false, m_RejectReferer = false;
-		int m_PostLimit = I2P_SERVER_TUNNEL_DEFAULT_POST_MAX;
+		int m_PostLimit = I2P_SERVER_TUNNEL_DEFAULT_POST_MAX; // 0 disables unless configured
 		struct PostOrigin
 		{
 			uint64_t blockedUntil = 0;
@@ -735,7 +737,9 @@ namespace client
 		};
 		std::map<i2p::data::IdentHash, PostOrigin> m_Origins;
 		int m_PerPeer = 0;
-		uint64_t m_Window = I2P_SERVER_TUNNEL_POST_WINDOW, m_PeerBan = 0, m_TotalBan = 0;
+		uint64_t m_Window = I2P_SERVER_TUNNEL_POST_WINDOW;
+		uint64_t m_PeerBan = I2P_SERVER_TUNNEL_DEFAULT_POST_BAN;
+		uint64_t m_TotalBan = I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN;
 		uint64_t m_PostWindowStart = 0, m_BlockedUntil = 0;
 		bool m_WindowActive = false;
 		uint32_t m_PostCount = 0, m_PostDenied = 0;

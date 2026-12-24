@@ -205,7 +205,22 @@ namespace torrents
 		return msgLen <= MAX_PEER_MSG_LEN;
 	}
 	constexpr int PEER_CONNECTION_MAX_IDLE = 3600; // in seconds
-	constexpr int PEER_KEEP_ALIVE_TIMEOUT = 120; // in seconds
+	// Java PeerCoordinator.MAX_INACTIVE/MAX_SEED_INACTIVE. Both directions
+	// must stay active; a remote seed we are not interested in expires
+	// after four minutes, every other established peer after eight.
+	constexpr uint64_t PEER_MAX_INACTIVE = 8 * 60; // in seconds
+	constexpr uint64_t PEER_MAX_SEED_INACTIVE = 4 * 60; // in seconds
+	constexpr uint64_t PeerInactiveTimeout (bool remoteSeed, bool localInterested)
+	{
+		return remoteSeed && !localInterested ? PEER_MAX_SEED_INACTIVE : PEER_MAX_INACTIVE;
+	}
+	constexpr bool IsPeerInactive (uint64_t now, uint64_t lastSent, uint64_t lastReceived, uint64_t timeout)
+	{
+		if (!timeout) return false;
+		const uint64_t sinceSent = now > lastSent ? now - lastSent : 0;
+		const uint64_t sinceReceived = now > lastReceived ? now - lastReceived : 0;
+		return sinceSent > timeout || sinceReceived > timeout;
+	}
 	constexpr int PEER_KEEP_SEND_INTERVAL = 95; // in seconds
 	constexpr size_t MIN_NUM_REQUESTS = 8;
 	constexpr size_t MAX_NUM_REQUESTS = 24;
@@ -389,6 +404,11 @@ namespace torrents
 	};
 	DHTHintResult DecodeDHTHint (std::string_view dictionary);
 
+	// Legacy BEP 5 PORT (message type 9) carries exactly one big-endian
+	// uint16. Zero and 65535 cannot name a usable port+1 pair and are ignored
+	// like Java's gotPort check.
+	std::optional<uint16_t> DecodeLegacyDHTPort (const uint8_t * buf, size_t len);
+
 	enum MessageType
 	{
 		eMessageTypeChoke = 0,
@@ -400,6 +420,8 @@ namespace torrents
 		eMessageTypeRequest = 6,
 		eMessageTypePiece = 7,
 		eMessageTypeCancel = 8,
+		// Legacy BEP 5 DHT port advertisement.
+		eMessageTypePort = 9,
 		// BEP6
 		eMessageTypeSuggestPiece = 13,
 		eMessageTypeHaveAll = 14,
@@ -2199,6 +2221,7 @@ namespace torrents
 		void HandleChokeMsg ();
 		void HandleSuggestPieceMsg (const uint8_t * buf, size_t len);
 		void HandleAllowedFastMsg (const uint8_t * buf, size_t len);
+		void HandlePortMsg (const uint8_t * buf, size_t len);
 		void HandleExtendedMsg (const uint8_t * buf, size_t len);
 		void SendExtendedMsg (uint8_t extendedMsgID = 0, std::string_view payload = "", std::string_view data = "");
 		void AddExtendedMsgHandler (std::string_view extensionName, int64_t msgID);

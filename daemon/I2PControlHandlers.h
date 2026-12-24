@@ -621,6 +621,57 @@ namespace client
 		return false;
 	}
 
+	/// Java I2PControl RouterInfoHandler.NETWORK_STATUS ordinals. The
+	/// native RouterStatus enum has different numeric values, so the
+	/// JSON handler must translate instead of exporting its own ordinal.
+	enum class I2PControlNetworkStatus : int
+	{
+		Ok = 0,
+		Testing = 1,
+		Firewalled = 2,
+		Hidden = 3,
+		WarnFirewalledAndFast = 4,
+		WarnFirewalledAndFloodfill = 5,
+		WarnFirewalledWithInboundTcp = 6,
+		WarnFirewalledWithUdpDisabled = 7,
+		ErrorI2cp = 8,
+		ErrorClockSkew = 9,
+		ErrorPrivateTcpAddress = 10,
+		ErrorSymmetricNat = 11,
+		ErrorUdpPortInUse = 12,
+		ErrorNoActivePeers = 13,
+		ErrorUdpDisabledAndTcpUnset = 14
+	};
+
+	/// Map a native RouterStatus ordinal (0 OK, 1 Firewalled, 2 Unknown,
+	/// 3 Proxy, 4 Mesh, 5 Stan) onto Java's NETWORK_STATUS ordinals.
+	/// Java's firewalled warning variants follow the published address,
+	/// floodfill role and fast/extra bandwidth capability.
+	inline I2PControlNetworkStatus I2PControlNetworkStatusFor (int nativeStatus, bool hidden,
+		bool hasInboundTcp = false, bool floodfill = false, bool fast = false)
+	{
+		if (hidden) return I2PControlNetworkStatus::Hidden;
+		switch (nativeStatus)
+		{
+		case 0: // eRouterStatusOK
+			return I2PControlNetworkStatus::Ok;
+		case 1: // eRouterStatusFirewalled
+			if (hasInboundTcp) return I2PControlNetworkStatus::WarnFirewalledWithInboundTcp;
+			if (floodfill) return I2PControlNetworkStatus::WarnFirewalledAndFloodfill;
+			if (fast) return I2PControlNetworkStatus::WarnFirewalledAndFast;
+			return I2PControlNetworkStatus::Firewalled;
+		case 2: // eRouterStatusUnknown
+			return I2PControlNetworkStatus::Testing;
+		case 3: // eRouterStatusProxy
+		case 5: // eRouterStatusStan
+			return I2PControlNetworkStatus::Firewalled;
+		case 4: // eRouterStatusMesh
+			return I2PControlNetworkStatus::Ok;
+		default:
+			return I2PControlNetworkStatus::Testing;
+		}
+	}
+
 	/// A queued share command is accepted even though its result was
 	/// dropped.
 	inline bool IsControlShareApplyAccepted (i2p::tui::AdminResultCode code)
@@ -826,6 +877,12 @@ namespace client
 		int highCapacityPeers = 0;
 		bool isReseeding = false;
 	};
+
+	/// Java RouterInfoHandler excludes the local router from knownpeers.
+	inline size_t I2PControlKnownPeers (size_t knownRouters)
+	{
+		return knownRouters ? knownRouters - 1 : 0;
+	}
 
 	/// Emit one Java RouterInfo NetDb field with its JSON scalar type.
 	inline bool AppendRouterInfoNetDbStat (

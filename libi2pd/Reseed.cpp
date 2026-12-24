@@ -1613,7 +1613,13 @@ namespace data
 		m_Trust.attempted = true;
 		m_Revocations.clear ();
 		SigningKeys loaded;
-		const auto root = std::filesystem::path (i2p::fs::GetCertsDir ()) / "reseed";
+		const auto root = std::filesystem::path (i2p::fs::GetCertsDir ());
+		// Java reads signer certificates from certificates/reseed and
+		// revocation lists from certificates/revocations. Keep legacy CRLs
+		// in certificates/reseed accepted as well; no legacy or new file
+		// becomes trusted outside the manifest snapshot.
+		const auto certRoot = root / "reseed";
+		const auto revocationRoot = root / "revocations";
 		// Compare complete manifests before publishing. Retain only
 		// parsed objects and digests, never a directory of raw PEM.
 		using Manifest = std::map<std::filesystem::path, std::array<unsigned char, 32>>;
@@ -1622,43 +1628,60 @@ namespace data
 		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (20);
 		const auto collect = [&] (Manifest & manifest, bool parse)
 		{
-			std::error_code ec;
-			std::filesystem::directory_iterator dir (root, ec), end;
 			size_t count = 0;
-			for (; !ec && dir != end; dir.increment (ec))
+			const auto scan = [&] (const std::filesystem::path & directory, const char * prefix, bool allowCrt,
+								   bool allowCrl, bool required)
 			{
-				if (token.stop_requested () || ++count > 512 || std::chrono::steady_clock::now () >= deadline)
-					return false;
-				const auto & path = dir->path ();
-				const auto ext = path.extension ();
-				if (ext != ".crt" && ext != ".crl") continue;
-				std::string pem;
-				if (!ReadReseedLeaf (path, pem, 256 * 1024, deadline, token)) return false;
-				auto [entry, inserted] = manifest.try_emplace (path.filename ());
-				unsigned int length = 0;
-				if (!inserted || EVP_Digest (pem.data (), pem.size (), entry->second.data (),
-					&length, EVP_sha256 (), nullptr) != 1 || length != entry->second.size ()) return false;
-				if (!parse) continue;
-				if (ext == ".crt")
+				std::error_code ec;
+				if (!required)
 				{
-					++m_Trust.rejected;
-					LoadCertificate (pem, loaded);
-					continue;
+					const bool exists = std::filesystem::exists (directory, ec);
+					if (ec) return false;
+					if (!exists) return true;
+					if (!std::filesystem::is_directory (directory, ec) || ec) return false;
 				}
-				// Operator-provisioned CRLs can only remove trust. The
-				// validity window and issuer/serial match are enforced
-				// here, but CRL signatures are not verified; malformed,
-				// unreadable or out-of-window CRLs fail closed below.
-				std::unique_ptr<BIO, decltype (&BIO_free)> bio (
-					BIO_new_mem_buf (pem.data (), static_cast<int> (pem.size ())), BIO_free);
-				if (!bio) return false;
-				std::shared_ptr<X509_CRL> list (
-					PEM_read_bio_X509_CRL (bio.get (), nullptr, nullptr, nullptr), X509_CRL_free);
-				if (!list || !i2p::crypto::X509TimeWindow (X509_CRL_get0_lastUpdate (list.get ()),
-						X509_CRL_get0_nextUpdate (list.get ()))) return false;
-				lists.push_back (std::move (list));
-			}
-			return !ec && !token.stop_requested () && std::chrono::steady_clock::now () < deadline;
+				std::filesystem::directory_iterator dir (directory, ec), end;
+				for (; !ec && dir != end; dir.increment (ec))
+				{
+					if (token.stop_requested () || ++count > 512 || std::chrono::steady_clock::now () >= deadline)
+						return false;
+					const auto & path = dir->path ();
+					const auto ext = path.extension ();
+					if ((ext != ".crt" || !allowCrt) && (ext != ".crl" || !allowCrl)) continue;
+					std::string pem;
+					if (!ReadReseedLeaf (path, pem, 256 * 1024, deadline, token)) return false;
+					auto [entry, inserted]
+						= manifest.try_emplace (std::filesystem::path (prefix) / path.filename ());
+					unsigned int length = 0;
+					if (!inserted
+						|| EVP_Digest (pem.data (), pem.size (), entry->second.data (), &length, EVP_sha256 (),
+							nullptr)
+							!= 1
+						|| length != entry->second.size ()) return false;
+					if (!parse) continue;
+					if (ext == ".crt")
+					{
+						++m_Trust.rejected;
+						LoadCertificate (pem, loaded);
+						continue;
+					}
+					// Operator-provisioned CRLs can only remove trust. The
+					// validity window and issuer/serial match are enforced
+					// here, but CRL signatures are not verified; malformed,
+					// unreadable or out-of-window CRLs fail closed below.
+					std::unique_ptr<BIO, decltype (&BIO_free)> bio (
+						BIO_new_mem_buf (pem.data (), static_cast<int> (pem.size ())), BIO_free);
+					if (!bio) return false;
+					std::shared_ptr<X509_CRL> list (
+						PEM_read_bio_X509_CRL (bio.get (), nullptr, nullptr, nullptr), X509_CRL_free);
+					if (!list || !i2p::crypto::X509TimeWindow (X509_CRL_get0_lastUpdate (list.get ()),
+							X509_CRL_get0_nextUpdate (list.get ()))) return false;
+					lists.push_back (std::move (list));
+				}
+				return !ec && !token.stop_requested () && std::chrono::steady_clock::now () < deadline;
+			};
+			return scan (certRoot, "reseed", true, true, true)
+				&& scan (revocationRoot, "revocations", false, true, false);
 		};
 		if (!collect (first, true) || !collect (second, false) || first != second) return 0;
 		m_Revocations.swap (lists);

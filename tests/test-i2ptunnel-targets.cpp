@@ -437,6 +437,17 @@ int main ()
 	// --- bounded POST/PUT window
 	// ------------------------------------------
 	{
+		// Java 2.14.1 installs no POST throttler unless maxPosts or
+		// maxTotalPosts is configured.
+		I2PServerTunnelHTTPPolicy defaults;
+		assert (defaults.GetPostLimit () == 0);
+		assert (i2p::client::I2P_SERVER_TUNNEL_POST_WINDOW == 300);
+		assert (i2p::client::I2P_SERVER_TUNNEL_DEFAULT_POST_BAN == 1200);
+		assert (i2p::client::I2P_SERVER_TUNNEL_DEFAULT_POST_TOTAL_BAN == 600);
+		for (uint64_t i = 0; i < 20; ++i)
+			assert (defaults.Check (BasicPost, 100 + i) == I2PServerTunnelRequestDecision::eAllow);
+	}
+	{
 		I2PServerTunnelHTTPPolicy policy;
 		policy.SetPostLimit (2);
 		assert (policy.GetPostLimit () == 2);

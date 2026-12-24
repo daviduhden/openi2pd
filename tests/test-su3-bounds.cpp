@@ -472,12 +472,13 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 		assert (X509_REVOKED_set_revocationDate (otherEntry, X509_getm_notBefore (cert.get ())) == 1);
 		assert (X509_CRL_add0_revoked (wrong.get (), otherEntry) == 1);
 		assert (X509_CRL_sign (wrong.get (), key.get (), md) > 0);
-		const auto path = (root / "reseed" / "other-issuer.crl").string ();
+		std::filesystem::create_directories (root / "revocations");
+		const auto path = (root / "revocations" / "other-issuer.crl").string ();
 		std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.c_str (), "w"), BIO_free);
 		assert (file && PEM_write_bio_X509_CRL (file.get (), wrong.get ()) == 1);
 	}
 	assert (reader.LoadCertificates () == 1);
-	assert (std::filesystem::remove (root / "reseed" / "other-issuer.crl"));
+	assert (std::filesystem::remove (root / "revocations" / "other-issuer.crl"));
 	std::unique_ptr<X509_CRL, decltype (&X509_CRL_free)> list (X509_CRL_new (), X509_CRL_free);
 	assert (list && X509_CRL_set_issuer_name (list.get (), name.get ()) == 1);
 	assert (X509_CRL_set1_lastUpdate (list.get (), X509_getm_notBefore (cert.get ())) == 1);
@@ -488,7 +489,7 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	assert (X509_CRL_add0_revoked (list.get (), entry) == 1);
 	assert (X509_CRL_sign (list.get (), key.get (), md) > 0);
 	{
-		const auto path = (root / "reseed" / "deny.crl").string ();
+		const auto path = (root / "revocations" / "deny.crl").string ();
 		std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.c_str (), "w"), BIO_free);
 		assert (file && PEM_write_bio_X509_CRL (file.get (), list.get ()) == 1);
 	}
@@ -497,7 +498,7 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	assert (denied.complete && denied.revoked == 1 && denied.loaded == 0);
 	assert (denied.rejected == 1 && denied.entries.empty ());
 	assert (reader.ReadSU3File (valid.c_str ()).error == "signature");
-	assert (std::filesystem::remove (root / "reseed" / "deny.crl"));
+	assert (std::filesystem::remove (root / "revocations" / "deny.crl"));
 }
 }
 
