@@ -568,15 +568,26 @@ public final class TorrentsFragment extends Fragment {
         owner.setTitle(R.string.torrent_import_external_title)
                 .setMessage(getString(R.string.torrent_import_external_message)
                         + "\n\n" + document);
-        owner.onDismiss(() -> incomingDialogOpen = false);
+        owner.onDismiss(() -> {
+            incomingDialogOpen = false;
+            // Back/outside cancellation clears the matching pending
+            // document, just like the explicit cancel button. View
+            // retirement (rotation) revokes the token before dismissing
+            // and keeps the pending intent for the successor view.
+            if (!dialogs.isCurrent(owner.viewToken) || model == null)
+                return;
+            TorrentIntent.Incoming pending = model.peekIncomingTorrent();
+            if (pending != null && pending.matchesDocument(document))
+                model.takeIncomingTorrent();
+        });
         owner.setNegativeButton(R.string.action_cancel, (dialog, which) -> {
             TorrentIntent.Incoming pending = model.peekIncomingTorrent();
-            if (pending != null && !pending.magnet() && pending.value().equals(document))
+            if (pending != null && pending.matchesDocument(document))
                 model.takeIncomingTorrent();
         });
         owner.setPositiveButton(R.string.torrent_import_external_confirm, (dialog, which) -> {
             TorrentIntent.Incoming pending = model.peekIncomingTorrent();
-            if (pending == null || pending.magnet() || !pending.value().equals(document)
+            if (pending == null || !pending.matchesDocument(document)
                     || selectedTunnel != tunnel || !ready())
                 return;
             if (busy) {
@@ -591,7 +602,9 @@ public final class TorrentsFragment extends Fragment {
             model.importTorrent(selectedTunnel, android.net.Uri.parse(document));
         });
         incomingDialogOpen = true;
-        owner.show();
+        var dialog = owner.show();
+        if (!dialog.isShowing())
+            incomingDialogOpen = false;
     }
 
     /*

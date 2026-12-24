@@ -363,6 +363,15 @@ final class RouterControlClient {
         send(RouterControlOp.REFRESH, ignored -> {}, "");
     }
 
+    /*
+     * Ask the router process whether it already owns a persisted run
+     * record. The fallback "1" fails toward the dashboard so a missing
+     * session cannot interrupt an upgrade with the setup wizard.
+     */
+    void readSetupState(Consumer<String> result) {
+        send(RouterControlOp.SETUP, result, "1");
+    }
+
     void clearLogs() {
         send(RouterControlOp.CLEAR_LOGS, ignored -> {}, "");
     }

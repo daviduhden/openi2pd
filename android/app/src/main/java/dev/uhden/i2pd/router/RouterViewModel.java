@@ -138,6 +138,14 @@ public class RouterViewModel extends AndroidViewModel {
         repository.refresh();
     }
 
+    /*
+     * Ask the router process whether an existing run record should keep
+     * the dashboard flow instead of first-run setup.
+     */
+    public void readSetupState(java.util.function.Consumer<String> callback) {
+        repository.readSetupState(callback);
+    }
+
     public void torrentCommand(String request, java.util.function.Consumer<String> callback) {
         repository.torrentCommand(request, callback);
     }

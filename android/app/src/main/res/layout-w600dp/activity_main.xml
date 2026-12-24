@@ -109,7 +109,8 @@ Defines native Android application resources.
             android:layout_width="1dp"
             android:layout_height="match_parent"
             android:layout_toEndOf="@id/nav_rail"
-            android:background="?attr/colorOutlineVariant" />
+            android:background="?attr/colorOutlineVariant"
+            tools:ignore="InconsistentLayout" />
 
         <androidx.fragment.app.FragmentContainerView
             android:id="@+id/fragment_container"

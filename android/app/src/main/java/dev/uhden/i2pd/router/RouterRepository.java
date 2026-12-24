@@ -49,6 +49,7 @@ public final class RouterRepository implements RouterService.Listener {
 
     private volatile RouterControlClient service;
     private RouterControlClient opening;
+    private java.util.function.Consumer<String> pendingSetup;
     private boolean retryPending;
     private int retries;
     private volatile List<LogEntry> allLogs = Collections.emptyList();
@@ -97,6 +98,9 @@ public final class RouterRepository implements RouterService.Listener {
                 service = client;
                 // A crash loop must exhaust the same bounded budget.
                 mainHandler.postDelayed(stable, 30_000L);
+                var setup = pendingSetup;
+                pendingSetup = null;
+                if (setup != null) client.readSetupState(setup);
                 if (uiVisible && !listening) {
                     client.registerListener(RouterRepository.this);
                     listening = true;
@@ -153,11 +157,18 @@ public final class RouterRepository implements RouterService.Listener {
         serviceConnected.setValue(false);
     }
 
+    private void completePendingSetup(String fallback) {
+        var pending = pendingSetup;
+        pendingSetup = null;
+        if (pending != null) pending.accept(fallback);
+    }
+
     private void bindingFailed() {
         if (closed || retryPending) return;
         retryPending = true;
         releaseBinding();
         detachClient();
+        completePendingSetup("1");
         if (closed || retries >= 4) {
             retryPending = false;
             return;
@@ -229,6 +240,34 @@ public final class RouterRepository implements RouterService.Listener {
                 else ensureBound();
             });
         }
+    }
+
+    /*
+     * Ask the router service whether it owns a persisted run record.
+     * The answer is produced in the :router process; the UI never
+     * opens router_state itself. Queue the query across an in-flight
+     * bind and complete with the dashboard-safe "1" when the binding
+     * fails or this repository closes.
+     */
+    public void readSetupState(java.util.function.Consumer<String> callback) {
+        if (callback == null) {
+            return;
+        }
+        runOnMain(() -> {
+            if (closed) {
+                callback.accept("1");
+                return;
+            }
+            RouterControlClient local = service;
+            if (local != null) {
+                local.readSetupState(callback);
+                return;
+            }
+            pendingSetup = callback;
+            if (!bound && !binding && !retryPending) {
+                ensureBound();
+            }
+        });
     }
 
     /**
@@ -646,6 +685,7 @@ public final class RouterRepository implements RouterService.Listener {
             closed = true;
             releaseBinding();
             detachClient();
+            completePendingSetup("1");
         });
     }
 

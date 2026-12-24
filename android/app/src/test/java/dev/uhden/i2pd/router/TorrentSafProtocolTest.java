@@ -79,12 +79,53 @@ public class TorrentSafProtocolTest {
     public void exportTokenIsBoundToTheRegisteringProcess() {
         TorrentSafStorageService.ExportGrants grants = new TorrentSafStorageService.ExportGrants();
         assertTrue(grants.prepare(11, OWNER, URI, 4096, "doc:1", 0));
-        // A sibling process of the same UID cannot spend the
+        // A sibling process of the same UID cannot inspect or spend the
         // capability, and the refusal does not burn the owner's token.
+        assertNull(grants.inspect(11, SIBLING, 0));
+        assertNull(grants.inspect(11, FOREIGN_UID, 0));
         assertNull(grants.consume(11, SIBLING, 0));
         assertNull(grants.consume(11, FOREIGN_UID, 0));
         assertEquals(1, grants.size());
         assertNotNull(grants.consume(11, OWNER, 0));
+    }
+
+    @Test
+    public void exportAdmissionChecksCanInspectWithoutConsuming() {
+        TorrentSafStorageService.ExportGrants grants = new TorrentSafStorageService.ExportGrants();
+        assertTrue(grants.prepare(21, OWNER, URI, 4096, "doc:1", 0));
+        // A refused admission (for example full handle capacity or a
+        // changed grant) leaves the token live for a later attempt.
+        assertNotNull(grants.inspect(21, OWNER, 0));
+        assertNotNull(grants.inspect(21, OWNER, 0));
+        assertEquals(1, grants.size());
+        // Once admitted, consume is single-use and rejects replay.
+        assertNotNull(grants.consume(21, OWNER, 0));
+        assertNull(grants.inspect(21, OWNER, 0));
+        assertNull(grants.consume(21, OWNER, 0));
+        assertEquals(0, grants.size());
+    }
+
+    @Test
+    public void expiredExportTokensArePrunedBeforeCapacityAdmission() {
+        TorrentSafStorageService.ExportGrants grants = new TorrentSafStorageService.ExportGrants();
+        for (int i = 1; i <= TorrentSafStorageService.MAX_EXPORTS; ++i)
+            assertTrue("token " + i, grants.prepare(i, OWNER, URI, 1024, "doc:1", 0));
+        assertFalse(grants.prepare(99, OWNER, URI, 1024, "doc:1", 0));
+        long ttl = TorrentSafStorageService.EXPORT_TTL_MS;
+        // Production prepareExportGrant must rely on the atomic prune
+        // in ExportGrants.prepare instead of a stale outer size check.
+        assertEquals(99,
+                TorrentSafStorageService.prepareExportGrant(
+                        grants, 99, OWNER, URI, 1024, "doc:1", ttl));
+        assertEquals(1, grants.size());
+        assertNotNull(grants.consume(99, OWNER, ttl));
+        // Invalid operands still fail closed without allocating.
+        assertEquals(0,
+                TorrentSafStorageService.prepareExportGrant(
+                        grants, 100, OWNER, URI, 0, "doc:1", ttl));
+        assertEquals(0,
+                TorrentSafStorageService.prepareExportGrant(
+                        grants, 101, OWNER, URI, 1024, "", ttl));
     }
 
     @Test
@@ -183,6 +224,19 @@ public class TorrentSafProtocolTest {
         assertTrue(admission.registered(1, "first"));
         assertFalse(admission.registered(1, "second"));
         assertFalse(admission.registered(2, "first"));
+    }
+
+    @Test
+    public void controlReplacementIsBoundToTheActiveProcess() {
+        assertTrue(TorrentSafStorageService.mayReplaceControl(null, OWNER));
+        // Same-process reauthentication may replace the active endpoint.
+        assertTrue(TorrentSafStorageService.mayReplaceControl(
+                OWNER, new TorrentSafStorageService.Caller(APP_UID, 4242)));
+        // A sibling PID of the same UID cannot displace the active
+        // control and therefore cannot retire the broker.
+        assertFalse(TorrentSafStorageService.mayReplaceControl(OWNER, SIBLING));
+        assertFalse(TorrentSafStorageService.mayReplaceControl(OWNER, FOREIGN_UID));
+        assertFalse(TorrentSafStorageService.mayReplaceControl(OWNER, null));
     }
 
     @Test

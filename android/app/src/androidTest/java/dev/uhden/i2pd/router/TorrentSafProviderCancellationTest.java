@@ -40,6 +40,35 @@ public final class TorrentSafProviderCancellationTest {
     // descriptor behavior. Persistable-grant acquisition and broker
     // death/rebind remain separate end-to-end CI cases.
     @Test
+    public void providerIdentityQueryFailureRefusesInsteadOfUsingUriId() throws Exception {
+        TorrentSafFixtureProvider provider = provider();
+        android.net.Uri document = DocumentsContract.buildDocumentUri(
+                TorrentSafFixtureProvider.AUTHORITY, TorrentSafFixtureProvider.PART_ONE);
+        for (int mode : new int[] {
+                     TorrentSafFixtureProvider.QUERY_THROWS,
+                     TorrentSafFixtureProvider.QUERY_NULL}) {
+            provider.configure(mode, "open");
+            // The descriptor path still succeeds in this fault mode.
+            try (ParcelFileDescriptor fd = provider.openDocument(
+                         TorrentSafFixtureProvider.PART_ONE, "r", new CancellationSignal())) {
+                assertNotNull(fd);
+            }
+            String observed = TorrentSafStorageService.observedDocumentId(document,
+                    new CancellationSignal(),
+                    (uri, columns, signal) -> provider.queryDocument(
+                            DocumentsContract.getDocumentId(uri), columns));
+            assertNull("Provider identity query " + mode + " must fail closed", observed);
+        }
+        // Positive control: a healthy provider query still reports the
+        // exact identity.
+        provider.configure(TorrentSafFixtureProvider.NORMAL, "open");
+        assertEquals(TorrentSafFixtureProvider.PART_ONE,
+                TorrentSafStorageService.observedDocumentId(document, new CancellationSignal(),
+                        (uri, columns, signal) -> provider.queryDocument(
+                                DocumentsContract.getDocumentId(uri), columns)));
+    }
+
+    @Test
     public void cooperativeProviderObservesCancellation() throws Exception {
         TorrentSafFixtureProvider provider = provider();
         provider.configure(TorrentSafFixtureProvider.COOPERATIVE, "open");

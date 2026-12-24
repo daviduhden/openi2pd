@@ -10,14 +10,17 @@ Documents project documentation.
 
 # Java 25 on Android (openi2pd)
 
-Status: toolchain verification and static audit, updated for the 4.0.0 line.
-This document covers the Android build toolchain and Java 25 language/class-file
-compatibility only. The published 4.0.0 final-candidate Android lanes recorded
-arm64-v8a/x86_64 builds, JVM unit tests, Lint, Javadoc/JNI and the opt-in API 29
-emulator UI in [4.0.0 readiness](release/4.0.0-readiness.md); those results do
-not validate post-tag changes or physical-device behavior. The Java 21 API
-denylist and the metric `android:labelFor` association are static checks whose
-manual workflow coverage follows the Android job.
+Status: toolchain verification and static audit, updated for the current 4.1.0
+code line. This document covers the Android build toolchain and Java 25
+language/class-file compatibility only. The latest completed default Android
+run `51612689906` on `79cf34a95` passed arm64-v8a/x86_64 builds, 294 JVM tests,
+Lint, Javadoc/JNI and DEX checks; API 29 UI and signing were skipped there,
+with their latest executed evidence in run `51190994599` on `ebc9f39c1`.
+Historical 4.0.0 evidence remains in [4.0.0 readiness](release/4.0.0-readiness.md).
+These results do not validate unpublished December 2026 changes or
+physical-device behavior. The Java 21 API denylist and the metric
+`android:labelFor` association are static checks whose manual workflow
+coverage follows the Android job.
 
 The Android app is Java source compiled by JDK 25 into class-file version 69,
 then converted by D8/R8 into DEX for Android's ART runtime. No OpenJDK is
@@ -64,8 +67,9 @@ recorded in `docs/android-modernization.md` and the manual Android CI lane.
   so `WARN` includes errors. Native tokens are classified with `Locale.ROOT`;
   the supported set remains `none/critical/error/warn/info/debug`.
 - `RouterCommandTest` and `LogFilterTest` are plain JVM tests because the
-  command decoder does not import Android classes. They are prepared but not
-  wired to a workflow/device run.
+  command decoder does not import Android classes. They are included in the
+  37-suite/294-test JVM run `51612689906` on `79cf34a95`; API 29 device/UI
+  behavior remains a separate opt-in lane.
 
 ## Toolchain matrix
 
@@ -532,10 +536,11 @@ Service and Quick Settings resource lookups use
 from the existing pinned AndroidX core. This avoids relying on an Activity's
 context on API 29-32. Notification publication observes locale identity as
 well as router state, and refreshes channel names without replacing user
-importance settings. JVM and instrumentation regressions are prepared for
-resource fallback, plural templates and supplementary characters. These
-changes are Implemented / static; API 29/device refresh, Lint, AAPT2, D8/R8
-and Java compilation remain pending manual CI on the changed revision.
+importance settings. JVM and instrumentation regressions cover resource
+fallback, plural templates and supplementary characters; the historical
+`79cf34a95` Android run `51612689906` passed the 294-test JVM suite, Lint and
+D8/Lint checks, while December 2026 edits and API 29/device refresh remain
+pending fresh manual CI.
 
 ## Emulator dependency triplet and API floor
 
@@ -545,8 +550,9 @@ and their installed prefixes use `x64`. Both in-tree overlay triplets include
 the pinned upstream file before setting API 29 and release dependency mode.
 This ordering matters because the upstream x64 triplet selects API 28 and
 would override an outer cache hint. The workflow guard and negative fixtures
-pin this distinction. Native linking, JVM/UI execution and dependency rebuilds
-remain pending manual CI on this correction.
+pin this distinction. Historical `79cf34a95` runs validated native/JVM/Lint
+build paths; December 2026 changes and API 29 device rebuilds remain pending
+fresh manual CI.
 
 ### Activity confirmation ownership continuation
 
@@ -557,5 +563,6 @@ Consumption is one-shot, precedes the action, and rechecks current command
 admission; reentrant framework cleanup cannot register or reopen authority.
 Permission and autostart state remain independent. The helper uses ordinary
 Java library facilities available at minSdk 29; no unavailable JDK 25 runtime
-API or Kotlin dependency is introduced. Thirteen JVM and three harmless
-Activity/device controls are prepared; execution remains pending manual CI.
+API or Kotlin dependency is introduced. Historical `79cf34a95` JVM/Lint runs
+passed; the December 2026 tree changes and API 29/device controls remain
+pending fresh manual CI.

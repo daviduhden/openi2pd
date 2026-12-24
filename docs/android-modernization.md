@@ -15,10 +15,13 @@ Source baseline: PurpleI2P/i2pd-android commit
 `android/`. No Android code is fetched at build time and no submodule is used.
 
 Status: **source-level implementation complete for the current scope.** The
-published 4.0.0 final-candidate Android lanes recorded arm64-v8a/x86_64 builds,
-JVM unit tests, Lint, Javadoc/JNI and the API 29 emulator UI in
-[4.0.0 readiness](release/4.0.0-readiness.md). Physical-device/provider checks
-and post-tag local changes remain pending manual CI and device validation.
+latest completed default Android run `51612689906` on `79cf34a95` passed
+arm64-v8a/x86_64 debug and unsigned-release builds, 294 JVM tests in 37 suites,
+Lint, Javadoc/JNI and DEX/JNI verification; API 29 UI and signing were
+optional/skipped there. The last executed API 29 UI and production-signing
+evidence remains the 4.1.0 run `51190994599` on `ebc9f39c1`. Physical-device/
+provider checks and the December 2026 worktree fixes remain pending manual CI
+and device validation.
 
 ## Toolchain
 
@@ -278,11 +281,24 @@ RouterService (started + bound, non-exported, :router process)
 
 ## Validation performed
 
-The published 4.0.0 final candidate (`993377e8`) passed the manual Android
-lanes recorded in [4.0.0 readiness](release/4.0.0-readiness.md): arm64-v8a and
-x86_64 debug/unsigned-release builds, JVM unit tests, debug/release Lint,
-Javadoc/JNI parity and the opt-in API 29 emulator UI. Those results do not
-validate post-tag changes or every physical-device behavior below.
+The latest completed default Android run `51612689906` on
+`79cf34a95` passed the arm64-v8a/x86_64 debug and unsigned-release builds,
+37 JVM suites/294 tests, debug/release Lint, Javadoc/JNI parity and DEX/JNI
+checks; 56 native declarations agree. API 29 UI and production signing were
+skipped in that dispatch; their latest executed evidence is release run
+`51190994599` on `ebc9f39c1`. The published 4.0.0 final candidate
+(`993377e8`) historical lanes are recorded in
+[4.0.0 readiness](release/4.0.0-readiness.md). None of these runs validates
+the December 2026 worktree fixes or every physical-device behavior below.
+
+- December 2026 static corrections: `SetupPolicy` no longer reads
+  `router_state` in the UI process (`SETUP` control query returns the
+  router-process decision); SAF `openControl` refuses cross-PID same-UID
+  replacement, exports inspect/prune before consuming, and provider document
+  ID query failure fails closed; Gradle allows only arm64-v8a/x86_64; the
+  wide-layout divider is narrowly annotated for `InconsistentLayout`; and
+  manual CI verifies minSdk 29/DEX on unsigned/universal/instrumentation APKs
+  and fails on unexpected Lint IDs. These remain Pending CI/device evidence.
 
 - An earlier revision of the Java sources compiled with
   `:i2pd:compileDebugJavaWithJavac` using JDK 25, source/target 25,
@@ -342,7 +358,8 @@ physical-device coverage:
   Connections navigation, lifecycle controls during `startFailed`/`stopping`,
   840dp tablet content width, graceful progress, dashed chart series and
   light/dark toolbar tint. `MainActivityNavigationTest` now opens Logs and
-  asserts `logs_empty_text`; it is prepared, not executed.
+  asserts `logs_empty_text`; historical API 29 UI run `51190994599` passed on
+  `ebc9f39c1`, while December 2026 changes remain pending a current device run.
 - Confirm Java 25/D8/R8 behavior for the final APK and any AGP/Kotlin toolchain
   migration beyond AGP 10.
 - Verify UI and router death independently, remote callback revocation,
@@ -387,7 +404,7 @@ configured checks. Each revision needs its own workflow and device evidence.
 | Axis | Values | Current coverage |
 |---|---|---|
 | Build type | debug, release (unsigned), AAB | the manual job builds debug and unsigned release APKs and Lint for both; AAB remains deferred because ABI splits and bundle packaging need an explicit policy |
-| ABI | arm64-v8a, armeabi-v7a, x86_64, x86, universal | the main job requires separate arm64-v8a and x86_64 debug and unsigned release APKs. Universal APKs cannot satisfy those checks. The 32-bit ABIs remain outside CI coverage |
+| ABI | arm64-v8a, x86_64, universal | Gradle accepts only the two 64-bit ABIs with offsets 3/4 and universal 5; 32-bit ABIs fail closed because the native/vcpkg mapping is absent. The main job verifies arm64-v8a and x86_64 debug/unsigned-release splits plus universal and instrumentation APK DEX/minSdk checks |
 | API device | 29, 33, 36/37 | the opt-in `android_ui` dispatch input adds an API 29 x86_64 emulator lane running `connectedDebugAndroidTest`; the 4.0.0 candidate recorded a passing API 29 UI run |
 | Java/D8/R8 | JDK 25 compiler, class-file 69, AGP-selected D8/R8, release R8 | the manual job asserts class-file 69, probes the AGP-selected D8/R8 at `--min-api 29`, and checks DEX 039 without surviving record/type-switch bootstraps; release minification remains disabled |
 | NDK/CMake | r30 `30.0.16248370`, CMake 4.1.2, C++23 JNI | separate dependency triplets and JNI links for each 64-bit ABI |
@@ -432,8 +449,10 @@ an accessibility pane title.
 Still open: per-tunnel inventory and live accept-transit control, SAF source
 seeding/import-after-create, queue/bandwidth policy, notification live counters,
 ViewModel-owned traffic history, process-wide daemon ownership, rotated
-restart/apply banners, and the device/API instrumentation lane. `UiContractTest`
-and the pure JVM filter/format/command tests are prepared but not executed.
+restart/apply banners, and current device/API instrumentation evidence.
+`UiContractTest` and the pure JVM filter/format/command tests are part of the
+historical `51612689906` 294-test JVM run on `79cf34a95`; the December 2026
+worktree changes remain pending fresh CI/device execution.
 
 
 ## Native GUI Material 3 continuation (2026-10-26, static)
@@ -490,8 +509,10 @@ Still open: per-tunnel inventory and live accept-transit control, a config
 search/editor beyond the validated preference subset, a two-pane tablet detail
 layout for logs/torrents, queue/bandwidth policy, notification live counters,
 ViewModel-owned traffic history and a process-wide daemon owner. The API 29
-emulator lane is prepared but has never executed; instrumentation, TalkBack and
-visual results remain manual evidence.
+emulator lane executed successfully on the 4.1.0 release candidate
+(`51190994599`), but it was skipped by the latest default `79cf34a95` run and
+has not yet executed for the December 2026 worktree changes; instrumentation,
+TalkBack and visual results remain manual evidence.
 
 
 ## Internationalization completion (2026-10-26, static)

@@ -33,6 +33,15 @@ final class TorrentIntent {
         Incoming {
             value = value == null ? "" : value;
         }
+
+        /*
+         * True only for the same non-magnet document payload. Dialog
+         * dismissal and cancellation use this to retire the matching
+         * pending item without clearing a newer intent.
+         */
+        boolean matchesDocument(String document) {
+            return !magnet && value.equals(document);
+        }
     }
 
     /*

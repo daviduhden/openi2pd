@@ -86,6 +86,12 @@ public final class TorrentSafFixtureProvider extends DocumentsProvider {
      * grant.
      */
     static final int REVOKE_AFTER_OPEN = 9;
+    /*
+     * Document identity queries fail, while openDocument and descriptor
+     * IO still succeed.
+     */
+    static final int QUERY_THROWS = 10;
+    static final int QUERY_NULL = 11;
 
     static final String AUTHORITY = "dev.uhden.i2pd.router.test.saf";
     static final String ROOT = "root";
@@ -207,6 +213,10 @@ public final class TorrentSafFixtureProvider extends DocumentsProvider {
 
     @Override
     public Cursor queryDocument(String id, String[] projection) throws FileNotFoundException {
+        if (mode == QUERY_NULL)
+            return null;
+        if (mode == QUERY_THROWS)
+            throw new IllegalStateException("Fixture query failure");
         Entry entry = served(id);
         MatrixCursor cursor = documents();
         add(cursor, entry);

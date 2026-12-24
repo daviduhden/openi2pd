@@ -47,6 +47,21 @@ public final class TorrentIntentTest {
     }
 
     @Test
+    public void documentDismissalMatchesOnlyTheSameNonMagnetPayload() {
+        String uri = "content://provider/torrents/example.torrent";
+        TorrentIntent.Incoming document =
+                TorrentIntent.parse(TorrentIntent.ACTION_VIEW, uri, TorrentIntent.MIME_TORRENT);
+        assertNotNull(document);
+        assertTrue(document.matchesDocument(uri));
+        assertFalse(document.matchesDocument(uri + ".other"));
+        assertFalse(document.matchesDocument(null));
+        TorrentIntent.Incoming magnet =
+                TorrentIntent.parse(TorrentIntent.ACTION_VIEW, MAGNET, null);
+        assertNotNull(magnet);
+        assertFalse(magnet.matchesDocument(MAGNET));
+    }
+
+    @Test
     public void rejectsOtherActionsSchemesTypesAndMalformedInputs() {
         assertNull(TorrentIntent.parse(null, MAGNET, null));
         assertNull(TorrentIntent.parse("android.intent.action.SEND", MAGNET, null));

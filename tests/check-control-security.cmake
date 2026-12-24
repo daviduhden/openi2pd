@@ -2304,6 +2304,86 @@ if(transient_acquire_contract EQUAL -1)
   message(FATAL_ERROR "SAF transient grant import acquisition is missing")
 endif()
 
+# Handler admission generations, executor-serialized teardown and the
+# Android router-process/SAF ownership boundaries are compile-free
+# contracts for concurrent lifecycle fixes.
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2PService.cpp" service_source)
+foreach(required IN ITEMS
+    "m_HandlerGeneration"
+    "bool AddHandler (std::shared_ptr<I2PServiceHandler> conn, uint64_t generation);"
+    "GetAdmissionGeneration")
+  string(FIND "${service_header}" "${required}" service_generation_contract)
+  if(service_generation_contract EQUAL -1)
+    message(FATAL_ERROR "I2PService handler generation contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "conn->SetAdmissionGeneration (m_HandlerGeneration);"
+    "service.stopped () || service.get_executor ().running_in_this_thread ()"
+    "!destination->IsExecutorRunning ()"
+    "boost::asio::post (service,"
+    "future.wait_for (std::chrono::seconds (STOP_ON_SERVICE_TIMEOUT))")
+  string(FIND "${service_source}" "${required}" service_teardown_contract)
+  if(service_teardown_contract EQUAL -1)
+    message(FATAL_ERROR "I2PService handler teardown contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "AddHandler (connection, GetAdmissionGeneration ())"
+    "AddHandler (forwarder, GetAdmissionGeneration ())")
+  string(FIND "${http_proxy}\n${socks}" "${required}" handover_generation_contract)
+  if(handover_generation_contract EQUAL -1)
+    message(FATAL_ERROR "HTTP/SOCKS handover must pass the admission generation: ${required}")
+  endif()
+endforeach()
+
+file(READ "${PROJECT_ROOT}/libi2pd/RouterContext.cpp" router_context_source)
+file(READ "${PROJECT_ROOT}/libi2pd/RouterInfo.cpp" router_info_source)
+foreach(required IN ITEMS
+    "CloneAddresses ()"
+    "InstallAddresses (std::move (addresses));"
+    "PublishNTCP2AddressSnapshotLocked"
+    "ClearSSU2Introducers")
+  string(FIND "${router_context_source}" "${required}" router_cow_contract)
+  if(router_cow_contract EQUAL -1)
+    message(FATAL_ERROR "RouterContext copy-on-write contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "m_Service.stop ();"
+    "m_Thread->join ();"
+    "while (m_Service.poll () > 0)")
+  string(FIND "${control}" "${required}" control_stop_contract)
+  if(control_stop_contract EQUAL -1)
+    message(FATAL_ERROR "I2PControl stop ordering contract missing: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterControlEndpoint.java"
+  android_control_endpoint)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/SetupPolicy.java"
+  android_setup_policy)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/MainActivity.java"
+  android_main_activity)
+foreach(required IN ITEMS
+    "case SETUP -> service.readSetupState(result);"
+    "mayReplaceControl(activeOwner, owner)"
+    "prepareExportGrant(exports, token, owner, text, length, documentId,"
+    "observedDocumentId(uri, signal,")
+  string(FIND "${android_control_endpoint}\n${android_saf_broker}"
+    "${required}" android_new_contract)
+  if(android_new_contract EQUAL -1)
+    message(FATAL_ERROR "Android control/SAF lifecycle contract missing: ${required}")
+  endif()
+endforeach()
+if(android_setup_policy MATCHES "\"router_state\""
+    OR android_main_activity MATCHES "\"router_state\"")
+  message(FATAL_ERROR "UI process must not read or write authoritative router_state")
+endif()
+string(FIND "${android_setup_policy}" "existingRunState" android_setup_contract)
+if(android_setup_contract EQUAL -1)
+  message(FATAL_ERROR "SetupPolicy must accept the router-process setup decision")
+endif()
+
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")
 

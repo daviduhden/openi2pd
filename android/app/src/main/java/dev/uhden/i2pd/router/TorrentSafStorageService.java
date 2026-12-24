@@ -200,14 +200,26 @@ public class TorrentSafStorageService extends Service {
         }
 
         /*
+         * Looks up one live token without consuming it. Returns null
+         * for an unknown, expired or foreign token; a foreign
+         * presentation does not burn the owner's capability.
+         */
+        Grant inspect(long token, Caller caller, long now) {
+            prune(now);
+            Grant grant = grants.get(token);
+            if (grant == null || caller == null || !grant.owner().equals(caller))
+                return null;
+            return grant;
+        }
+
+        /*
          * Consumes one token. Returns null for an unknown, expired or
          * foreign token; a foreign presentation does not burn the
          * owner's capability.
          */
         Grant consume(long token, Caller caller, long now) {
-            prune(now);
-            Grant grant = grants.get(token);
-            if (grant == null || caller == null || !grant.owner().equals(caller))
+            Grant grant = inspect(token, caller, now);
+            if (grant == null)
                 return null;
             grants.remove(token);
             return grant;
@@ -368,6 +380,16 @@ public class TorrentSafStorageService extends Service {
     }
 
     /*
+     * A control endpoint belongs to the exact (uid, pid) process that
+     * opened it. Same-process reauthentication may replace it; another
+     * process of the same application UID cannot displace or retire an
+     * active owner. A null active owner admits the first opener.
+     */
+    static boolean mayReplaceControl(Caller activeOwner, Caller caller) {
+        return caller != null && (activeOwner == null || sameOwner(activeOwner, caller));
+    }
+
+    /*
      * One-shot latch plus process death; death fences every old writer.
      */
     private void retireProcess() {
@@ -491,6 +513,21 @@ public class TorrentSafStorageService extends Service {
         if (uid != android.os.Process.myUid())
             throw new SecurityException("Foreign storage caller");
         return new Caller(uid, Binder.getCallingPid());
+    }
+
+    /*
+     * Framework-free admission portion of prepareExport. Bounds and
+     * caller/URI/document validation happen before the provider query,
+     * while capacity is decided only by ExportGrants.prepare after it
+     * prunes expired tokens atomically. A stale token count therefore
+     * cannot wedge a new export.
+     */
+    static long prepareExportGrant(ExportGrants exports, long token, Caller owner, String text,
+            long length, String documentId, long now) {
+        if (exports == null || text == null || text.length() > MAX_TEXT || length <= 0
+                || length > MAX_EXPORT || documentId == null || documentId.isEmpty())
+            return 0;
+        return exports.prepare(token, owner, text, length, documentId, now) ? token : 0;
     }
 
     // Unique among roots, handles and live export tokens. Called under
@@ -761,7 +798,7 @@ public class TorrentSafStorageService extends Service {
                     if (!armWatchdog(current))
                         return 0;
                     if (text == null || text.length() > MAX_TEXT || length <= 0
-                            || length > MAX_EXPORT || exports.size() >= MAX_EXPORTS)
+                            || length > MAX_EXPORT)
                         return 0;
                     Uri uri = Uri.parse(text);
                     if (!"content".equals(uri.getScheme()) || !documentGrant(uri, true))
@@ -774,10 +811,8 @@ public class TorrentSafStorageService extends Service {
                     // The grant binds caller, URI, declared length and
                     // the document identity observed now; it authorizes
                     // one truncating open and nothing else.
-                    return exports.prepare(token, owner, text, length, documentId,
-                                   SystemClock.elapsedRealtime())
-                            ? token
-                            : 0;
+                    return prepareExportGrant(exports, token, owner, text, length, documentId,
+                            SystemClock.elapsedRealtime());
                 }
             } catch (Exception failure) {
                 return 0;
@@ -796,17 +831,23 @@ public class TorrentSafStorageService extends Service {
                 synchronized (ioLock) {
                     if (!armWatchdog(current))
                         return 0;
-                    ExportGrants.Grant grant =
-                            exports.consume(token, owner, SystemClock.elapsedRealtime());
-                    // Unknown, expired, already used or another
-                    // caller's token: nothing is opened and nothing is
-                    // truncated.
+                    // Refused admission (handle capacity, unknown or
+                    // foreign token, grant loss or changed document)
+                    // leaves the one-shot token live. Only a token
+                    // whose admission checks passed is consumed, before
+                    // the descriptor open, so a failed open cannot
+                    // truncate twice.
+                    long now = SystemClock.elapsedRealtime();
+                    ExportGrants.Grant grant = exports.inspect(token, owner, now);
                     if (grant == null || files.size() >= MAX_HANDLES)
                         return 0;
                     Uri uri = Uri.parse(grant.uri());
                     if (!documentGrant(uri, true)
                             || !TorrentSafPolicy.documentIdentityMatches(
                                     grant.documentId(), currentDocumentId(uri, current.signal)))
+                        return 0;
+                    grant = exports.consume(token, owner, SystemClock.elapsedRealtime());
+                    if (grant == null)
                         return 0;
                     ParcelFileDescriptor fd = null;
                     try {
@@ -1266,6 +1307,9 @@ public class TorrentSafStorageService extends Service {
             synchronized (operationLock) {
                 if (owner.pid() <= 0 || identity.retired() || generation != identity.generation())
                     return null;
+                Caller activeOwner = activeControl == null ? null : activeControl.owner;
+                if (!mayReplaceControl(activeOwner, owner))
+                    return null;
                 activeControl = new Control(owner);
                 return activeControl;
             }
@@ -1427,19 +1471,32 @@ public class TorrentSafStorageService extends Service {
         }
     }
 
+    @FunctionalInterface
+    interface DocumentIdQuery {
+        Cursor query(Uri uri, String[] columns, CancellationSignal signal) throws Exception;
+    }
+
+    /*
+     * Provider-observed document identity. A failed or null query is
+     * refused instead of falling back to the URI-derived ID, so a
+     * provider that cannot report the current identity never
+     * authorizes prepare, open, delete or IO.
+     */
+    static String observedDocumentId(Uri uri, CancellationSignal signal, DocumentIdQuery query) {
+        try (Cursor cursor = query.query(uri,
+                     new String[] {DocumentsContract.Document.COLUMN_DOCUMENT_ID}, signal)) {
+            if (cursor == null || !cursor.moveToFirst())
+                return null;
+            return cursor.getString(0);
+        } catch (Exception failure) {
+            return null;
+        }
+    }
+
     private String currentDocumentId(Uri uri, CancellationSignal signal) {
-        try (Cursor cursor = getContentResolver().query(uri,
-                     new String[] {DocumentsContract.Document.COLUMN_DOCUMENT_ID}, null, null, null,
-                     signal)) {
-            if (cursor != null && cursor.moveToFirst())
-                return cursor.getString(0);
-        } catch (Exception ignored) {
-        }
-        try {
-            return DocumentsContract.getDocumentId(uri);
-        } catch (Exception ignored) {
-            return "";
-        }
+        return observedDocumentId(uri, signal,
+                (target, columns, cancel)
+                        -> getContentResolver().query(target, columns, null, null, null, cancel));
     }
 
     /*

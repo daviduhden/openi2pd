@@ -70,6 +70,7 @@ import java.util.function.BooleanSupplier;
 public class MainActivity extends AppCompatActivity {
     private static final String STATE_SELECTED_NAV = "selected_nav";
     private static final String STATE_START_AFTER_PERMISSION = "start_after_permission";
+    private static final String STATE_SETUP_PENDING = "setup_pending";
     private static final String PREF_PENDING_AUTOSTART = "pending_autostart";
     private static final int REQUEST_STARTUP_PERMISSIONS = 3;
     private static final String PERMISSION_ACCESS_LOCAL_NETWORK =
@@ -93,6 +94,7 @@ public class MainActivity extends AppCompatActivity {
 
     private RouterViewModel viewModel;
     private boolean setupMode;
+    private boolean setupDecisionPending;
     private boolean incomingTorrentHandled;
     private MaterialToolbar toolbar;
     private NavigationBarView navigationView;
@@ -186,11 +188,22 @@ public class MainActivity extends AppCompatActivity {
         FragmentManager fragments = getSupportFragmentManager();
         boolean restoreSetup =
                 savedInstanceState != null && fragments.findFragmentByTag(TAG_SETUP) != null;
-        if (restoreSetup || (savedInstanceState == null && SetupPolicy.needsSetup(this))) {
-            enterSetupMode(!restoreSetup);
+        boolean restorePending = savedInstanceState != null
+                && savedInstanceState.getBoolean(STATE_SETUP_PENDING, false);
+        if (restoreSetup) {
+            enterSetupMode(false);
         } else if (savedInstanceState == null) {
             showDestination(R.id.nav_home);
-            beginFirstLaunch(true);
+            requestSetupDecision();
+        } else if (restorePending) {
+            selectedItemId = savedInstanceState.getInt(STATE_SELECTED_NAV, R.id.nav_home);
+            if (fragments.findFragmentById(R.id.fragment_container) == null) {
+                showDestination(selectedItemId);
+            } else {
+                syncNavigationSelection(selectedItemId);
+                updateNavigationState();
+            }
+            requestSetupDecision();
         } else {
             selectedItemId = savedInstanceState.getInt(STATE_SELECTED_NAV, R.id.nav_home);
             if (fragments.findFragmentById(R.id.fragment_container) == null) {
@@ -275,8 +288,34 @@ public class MainActivity extends AppCompatActivity {
                 getOnBackPressedDispatcher().onBackPressed();
             }
         });
-        if (!setupMode && viewModel.peekIncomingTorrent() != null)
+        if (!setupMode && !setupDecisionPending && viewModel.peekIncomingTorrent() != null)
             openTransfers();
+    }
+
+    /*
+     * Resolve first-run setup asynchronously from the router process.
+     * Only RouterService reads router_state; this Activity contributes
+     * its local router_presentation setup version when the authoritative
+     * answer arrives. A failed bind answers with the dashboard-safe
+     * fallback, so an upgrade is never interrupted by the wizard.
+     */
+    private void requestSetupDecision() {
+        if (setupMode || setupDecisionPending || viewModel == null)
+            return;
+        setupDecisionPending = true;
+        viewModel.readSetupState(result -> {
+            if (isFinishing() || isDestroyed() || !setupDecisionPending)
+                return;
+            setupDecisionPending = false;
+            boolean existingRun = SetupPolicy.existingRunState(result);
+            if (SetupPolicy.needsSetup(this, existingRun)) {
+                enterSetupMode(true);
+            } else {
+                beginFirstLaunch(true);
+                if (viewModel.peekIncomingTorrent() != null)
+                    openTransfers();
+            }
+        });
     }
 
     /*
@@ -286,6 +325,8 @@ public class MainActivity extends AppCompatActivity {
      */
     private void enterSetupMode(boolean addFragment) {
         setupMode = true;
+        if (viewModel != null)
+            viewModel.setUiVisible(false);
         if (navigationView != null)
             navigationView.setVisibility(View.GONE);
         View divider = findViewById(R.id.nav_rail_divider);
@@ -301,10 +342,12 @@ public class MainActivity extends AppCompatActivity {
         if (actionBar != null)
             actionBar.setDisplayHomeAsUpEnabled(false);
         if (addFragment && !getSupportFragmentManager().isStateSaved()) {
-            getSupportFragmentManager()
-                    .beginTransaction()
-                    .add(R.id.fragment_container, new SetupFragment(), TAG_SETUP)
-                    .commitNow();
+            FragmentTransaction transaction = getSupportFragmentManager().beginTransaction();
+            Fragment existing =
+                    getSupportFragmentManager().findFragmentById(R.id.fragment_container);
+            if (existing != null)
+                transaction.remove(existing);
+            transaction.add(R.id.fragment_container, new SetupFragment(), TAG_SETUP).commitNow();
         }
         invalidateOptionsMenu();
     }
@@ -387,7 +430,7 @@ public class MainActivity extends AppCompatActivity {
         super.onNewIntent(intent);
         setIntent(intent);
         incomingTorrentHandled = true;
-        if (acceptIncomingTorrent(intent) && !setupMode)
+        if (acceptIncomingTorrent(intent) && !setupMode && !setupDecisionPending)
             openTransfers();
     }
 
@@ -988,6 +1031,7 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        setupDecisionPending = false;
         confirmations.stop();
         super.onDestroy();
     }
@@ -1003,6 +1047,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         outState.putInt(STATE_SELECTED_NAV, selectedItemId);
         outState.putBoolean(STATE_START_AFTER_PERMISSION, startAfterPermissionResult);
+        outState.putBoolean(STATE_SETUP_PENDING, setupDecisionPending);
         outState.putBoolean(STATE_INCOMING_HANDLED, incomingTorrentHandled);
         TorrentIntent.Incoming pendingIncoming =
                 viewModel == null ? null : viewModel.peekIncomingTorrent();

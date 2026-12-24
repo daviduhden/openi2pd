@@ -929,6 +929,20 @@ public class RouterService extends Service {
     }
 
     /*
+     * Answer the UI's first-run setup query from the router process.
+     * Only this process owns router_state; the UI keeps its own
+     * router_presentation marker. The reply is "1" when any run record
+     * exists so an upgrade or stopped router keeps the dashboard flow,
+     * and "0" only for a genuinely fresh install.
+     */
+    public void readSetupState(java.util.function.Consumer<String> callback) {
+        if (callback == null) {
+            return;
+        }
+        runOnMain(() -> callback.accept(hasPersistedRunState(this) ? "1" : "0"));
+    }
+
+    /*
      * Request a start and persist the running intent before the worker
      * is asked. Main-thread safe; the wrapper rejects a start while one
      * is already running, so repeated taps cannot create a second

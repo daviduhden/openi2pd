@@ -26,7 +26,7 @@ enum RouterControlOp {
     UNBLOCK(24, 1), REMOVE(25, 1), ADD(26, 2, 1), SUBSCRIPTIONS(27, 0),
     SUBSCRIBE(28, 1, 1), TORRENT(30, 1), CREATE(31, 1, 3),
     CANCEL_CREATE(32, 0), EXPORT(33, 2), IMPORT(34, 1), TREE(35, 3),
-    DETACH(36, 2), STORAGE(37, 2), INBOX(38, 2);
+    DETACH(36, 2), STORAGE(37, 2), INBOX(38, 2), SETUP(40, 0);
 
     /* Wire protocol version and observer reply kinds. */
     static final int VERSION = 1;
