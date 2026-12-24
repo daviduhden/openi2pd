@@ -18,9 +18,12 @@ against them.
 
 Java is **not** a build or runtime dependency of openi2pd. Nothing here is
 compiled into the router or downloaded at runtime. The checked-in fixture
-validator is registered as the static CTest test `interop-static`; the pinned
-Java checkout and the differential runner remain opt-in because they require
-an external, read-only reference tree. No differential test has been executed.
+validator is registered as the static CTest test `interop-static`; the
+pure-parser binary `interop-vector-peer` is registered as `interop-vectors`
+and, with a separate historical fixture checkout, `interop-reference-vectors`.
+The pinned Java checkout and the mixed-router exchange remain opt-in because
+they require an external, read-only reference tree. No differential test has
+been executed for the current revision in this local static pass.
 
 All validation and build/run commands below are manual CI runbooks. The
 repository's static-only local policy prohibits executing these validators,
@@ -123,32 +126,36 @@ The user supplies a C++ test binary; the script never builds or downloads it:
 ```sh
 tests/interop/check-vectors.pl \
   --reference /var/tmp/i2p-java-2.13.0 \
-  --binary /path/to/test-interop-vectors
+  --binary /path/to/interop-vector-peer
 ```
 
 Contract: the binary is invoked once per case as
 
 ```sh
-test-interop-vectors --case CASE_ID /absolute/path/to/input
+interop-vector-peer --case CASE_ID /absolute/path/to/input
 ```
 
 It must exit 0 and print one JSON object to stdout. It must not touch the
 network, the system clock, or the Java tree. The runner compares JSON
 semantically and reports `PASS`, `FAIL`, `KNOWN-GAP` or `UNEXPECTED-PASS`.
 
-No differential binary is registered in `tests/CMakeLists.txt`. The intended
-future target is `test-interop-vectors` from `tests/test-interop-vectors.cpp`.
-It is left unregistered because I2CP/SAM parsing is currently embedded in
-client classes and needs a small pure-parser adapter before a self-contained
-test can be added safely. I2NP-only cases can already be implemented with
-`i2p::GetI2NPMessageLength()` and the `I2NPMessage` accessors.
+The pure-parser harness is `tests/interop/vector-peer.cpp`, built as
+`interop-vector-peer` and registered in CTest as both `interop-vectors` and
+`interop-reference-vectors` (the latter when the historical fixture checkout is
+configured). The manual Linux interop job builds it and requires the exact
+verdict set through `tests/interop/check-ctest-verdicts.pl`. The
+`i2np-dblookup-ratchet-pubkey` case remains a documented known gap until the
+proposal-154 derived-key KDF is implemented.
 
 The static fixtures run in CTest as `interop-static` and in the manual Linux
 CI job. The `interop` CI job clones the current 2.14.1 target and historical
 2.13.0 corpus source into separate temporary read-only directories, runs
 `check-reference.sh` for the target and checks corpus provenance against 2.13.0.
-Neither path publishes, downloads into the repository, or contacts a live I2P
-peer.
+The optional `java_mixed_interop` job input runs
+`tests/interop/mixed-router-exchange.sh` and `MixedRouterExchange.java` against
+a real Java 2.14.1 router and a native router on private netid 42 with
+bidirectional I2CP payload delivery. Neither path publishes, downloads into the
+repository, or contacts a live public I2P peer.
 
 ## Signed destination exchange
 
@@ -259,8 +266,9 @@ ctest --test-dir build-output --output-on-failure \
 ```
 
 Negative/malformed categories are listed in `FIXTURES.md` §1–§9. The checked-in
-`vectors/malformed/` cases are exercised only through the future
-`test-interop-vectors` binary.
+vector cases are exercised through `interop-vector-peer` (CTest
+`interop-vectors`); the Java router mixed-network lane remains opt-in through
+the manual `build-linux.yml` `java_mixed_interop` input.
 
 ### 3. Fuzzing — NOT EXECUTED
 
@@ -290,15 +298,18 @@ bytes.
 ### 4. Isolated SAM / I2CP loopback — NOT EXECUTED
 
 Start one openi2pd router with its public network features disabled. Binding to
-loopback and setting a private netid prevents accidental public traffic:
+loopback and setting a private netid prevents accidental public traffic. The
+`bool_switch` options `ipv4`, `ipv6`, `nat`, `reservedrange`, `tunneldiversity`
+and `floodfill` do not accept `=value` on the command line; set them in a
+private `i2pd.conf` under the disposable data directory (as
+`mixed-router-exchange.sh` does).
 
 ```sh
 mkdir -p /var/tmp/i2pd-interop
 build-output/i2pd \
   --datadir=/var/tmp/i2pd-interop \
   --netid=42 \
-  --ipv6=0 \
-  --reseed.urls= \
+  --reseed.disable=true \
   --httpproxy.enabled=0 \
   --socksproxy.enabled=0 \
   --bob.enabled=0 \
@@ -353,8 +364,7 @@ build-output/i2pd \
   --netid=42 \
   --host=127.0.0.3 --port=17601 \
   --address4=127.0.0.3 \
-  --ipv6=0 \
-  --reseed.urls= \
+  --reseed.disable=true \
   --sam.enabled=0 --i2cp.enabled=0 \
   --httpproxy.enabled=0 --socksproxy.enabled=0 --bob.enabled=0 \
   --tui.enabled=0
@@ -443,8 +453,9 @@ still need Java-generated vectors and dynamic runs. Their fixtures are listed as
 1. Build openi2pd with `-DBUILD_TESTING=ON` and run the existing unit/malformed
    targets (not executed here).
 2. Build the optional Clang fuzz targets and run them with a time limit.
-3. Write or supply `test-interop-vectors` implementing the contract in
-   `vectors/README.md`; then run `check-vectors.pl --binary ...`.
+3. Build `interop-vector-peer` and run `check-vectors.pl --binary ...`; for
+   the mixed Java/native router exchange, build the Java reference and invoke
+   the manual `java_mixed_interop` job or `mixed-router-exchange.sh`.
 4. Build the Java reference outside the checkout with its own tooling.
 5. Capture the **Capture** fixtures in `FIXTURES.md` with throw-away keys.
 6. Execute the loopback matrix and record results; update

@@ -136,10 +136,12 @@ network, the clock, or the Java tree. Errors are reported by printing
 `{"ok": false}` (or by a non-zero exit for a harness bug). The runner compares
 JSON semantically (canonical key order and number spelling).
 
-Suggested location for the future harness source is `tests/test-interop-vectors.cpp`
-with target `test-interop-vectors`; it is intentionally not added or
-registered here because it needs a small pure-parser adapter for I2CP/SAM that
-does not exist yet.
+The checked-in harness is `tests/interop/vector-peer.cpp`, built as
+`interop-vector-peer` and registered as CTest `interop-vectors`. It links
+the production I2NP, I2CP and SAM parsers and prints normalized JSON for
+each checked-in case. Passing `--binary` to `check-vectors.pl` or running
+the CTest target compares parser output with the source-derived
+expectations; the expectations are not a captured Java process output.
 
 ## Determinism limits
 

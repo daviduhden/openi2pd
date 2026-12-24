@@ -24,6 +24,10 @@ on:
         description: Verify GCC 13 and Clang 17 with Ubuntu 24.04 system OpenSSL 3.0
         type: boolean
         default: false
+      java_mixed_interop:
+        description: Run isolated Java 2.14.1 and native mixed-router I2CP payload exchange
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -376,16 +380,21 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DI2PD_INTEROP_REFERENCE="$RUNNER_TEMP/i2p-java" \
+            -DI2PD_INTEROP_FIXTURE_REFERENCE="$RUNNER_TEMP/i2p-java-fixtures" \
             -DI2PD_INTEROP_HYBRID=ON -DI2PD_INTEROP_IDENTITY=ON -DI2PD_INTEROP_SU3=ON \
             -DI2PD_OPENSSL_EXPECT=OpenSSL -DI2PD_OPENSSL_EXPECT_MAJOR="$INTEROP_MAJOR"
-          cmake --build build-interop --target hybrid-peer identity-peer su3-peer --parallel 2
+          cmake --build build-interop --target hybrid-peer identity-peer su3-peer interop-vector-peer --parallel 2
           ulimit -c 0
           umask 077
           profile=$(mktemp -d "$RUNNER_TEMP/interop.XXXXXXXX")
           trap 'rm -rf -- "$profile"' EXIT
           export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$profile"
-          ctest --test-dir build-interop -j 1 -V -R '^interop-(reference|hybrid|identity|su3-P(256|384|521))$' \
+          ctest --test-dir build-interop -j 1 -V -R '^interop-(reference|reference-vectors|vectors|hybrid|identity|su3-P(256|384|521))$' \
             --no-tests=error --output-junit "$PWD/interop-ctest.xml"
+          perl tests/interop/check-ctest-verdicts.pl interop-ctest.xml \
+            interop-reference interop-reference-vectors interop-vectors \
+            interop-hybrid interop-identity \
+            interop-su3-P256 interop-su3-P384 interop-su3-P521
       - name: Upload interop verdicts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -394,3 +403,72 @@ jobs:
           path: interop-ctest.xml
           if-no-files-found: warn
           retention-days: 7
+
+  mixed-interop:
+    name: Mixed Java/native router exchange (OpenSSL ${{ matrix.major }}.x)
+    if: ${{ inputs.java_mixed_interop }}
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Java router build and runtime tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ant gettext perl git ca-certificates
+      - name: Clone current I2P Java comparison reference
+        run: |
+          git -c init.defaultBranch=main init --quiet "$RUNNER_TEMP/i2p-java"
+          git -C "$RUNNER_TEMP/i2p-java" remote add origin https://github.com/i2p/i2p.i2p.git
+          git -C "$RUNNER_TEMP/i2p-java" fetch --depth 1 origin \
+            refs/tags/i2p-2.14.1:refs/tags/i2p-2.14.1
+          git -C "$RUNNER_TEMP/i2p-java" checkout --detach refs/tags/i2p-2.14.1
+          chmod -R a-w "$RUNNER_TEMP/i2p-java"
+      - name: Validate current comparison reference
+        env:
+          I2P_JAVA_REFERENCE: ${{ runner.temp }}/i2p-java
+        run: |
+          tests/interop/check-reference.sh
+      - name: Install native OpenSSL toolchain
+        uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax
+        with:
+          openssl: openssl@${{ matrix.major }}
+      - name: Build Java 2.14.1 router and native router
+        env:
+          INTEROP_MAJOR: ${{ matrix.major }}
+        run: |
+          set -euo pipefail
+          "$OPENSSL_ROOT_DIR/bin/openssl" version
+          java -version
+          javac -version
+          ant -version
+          reference="$RUNNER_TEMP/i2p-java"
+          build="$RUNNER_TEMP/i2p-java-build"
+          classes="$RUNNER_TEMP/mixed-classes"
+          rm -rf "$build" "$classes"
+          cp -a "$reference" "$build"
+          chmod -R u+w "$build"
+          (cd "$build" && ant -q buildCore buildrouter)
+          mkdir -p "$classes"
+          javac -proc:none -encoding UTF-8 \
+            -cp "$build/build/i2p.jar:$build/build/router.jar" \
+            -d "$classes" tests/interop/MixedRouterExchange.java
+          cmake -S build -B build-mixed -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DI2PD_OPENSSL_EXPECT=OpenSSL -DI2PD_OPENSSL_EXPECT_MAJOR="$INTEROP_MAJOR"
+          cmake --build build-mixed --target i2pd --parallel 2
+      - name: Run isolated mixed router I2CP payload exchange
+        env:
+          INTEROP_MAJOR: ${{ matrix.major }}
+        run: |
+          set -euo pipefail
+          classpath="$RUNNER_TEMP/mixed-classes:$RUNNER_TEMP/i2p-java-build/build/i2p.jar:$RUNNER_TEMP/i2p-java-build/build/router.jar"
+          chmod +x tests/interop/mixed-router-exchange.sh
+          timeout --kill-after=30s 900s tests/interop/mixed-router-exchange.sh \
+            "$PWD/build-mixed/i2pd" "$RUNNER_TEMP/i2p-java" "$classpath" java

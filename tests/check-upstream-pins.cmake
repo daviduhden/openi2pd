@@ -95,4 +95,13 @@ foreach(source IN ITEMS interop_doc parity_doc)
 endforeach()
 require_pin(fixtures "current compatibility target is I2P Java `${java_tag}`, commit\n`${java_commit}`")
 
-message(STATUS "upstream-pins-static: docs ${docs_commit}, tools ${tools_commit}, Java ${java_tag} ${java_commit}")
+# Java 2.14.1 publishes I2P API/netdb version 0.9.71. Keep the source
+# constant and the parity reference agreement compile-free pinned.
+read_required("${PROJECT_ROOT}/libi2pd/version.h" version_header)
+read_required("${PROJECT_ROOT}/docs/parity/reference.md" parity_reference)
+require_pin(version_header "#define I2P_VERSION_MAJOR 0\n")
+require_pin(version_header "#define I2P_VERSION_MINOR 9\n")
+require_pin(version_header "#define I2P_VERSION_MICRO 71\n")
+require_pin(parity_reference "| Published I2P API/netdb version | `0.9.71`")
+
+message(STATUS "upstream-pins-static: docs ${docs_commit}, tools ${tools_commit}, Java ${java_tag} ${java_commit}, I2P 0.9.71")

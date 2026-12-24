@@ -91,7 +91,7 @@ update remain pending manual CI.
 |---|---|---|---|
 | `i2np-*` header/body vectors | Checked in | `I2NPMessageImpl.java:49-55,260-278`; `spec/i2np` | Header: type(1) + id(4, BE) + expiration(8, BE ms) + size(2, BE) + SHA-256 prefix(1). |
 | `i2np-header-size-overrun` | Checked in | `I2NPMessageImpl.java:137` | Declared size larger than the supplied buffer. |
-| `i2np-header-bad-checksum` | Checked in | `I2NPMessageImpl.java:156` | Java rejects; openi2pd currently does not verify this byte on receive (marked `known_gap`). |
+| `i2np-header-bad-checksum` | Checked in | `I2NPMessageImpl.java:156`; `FastI2NPMessageImpl.java:77` | Java 2.14.1 `DatabaseLookup` extends the fast reader, which saves but does not verify the checksum; the ordinary reader and opaque conversion reject it. The valid-corpus case records the accepted typed parse with `checksum_valid:false`; native `test-i2np-dispatch-policy` covers both paths. |
 | `i2np-short-message-*` (short header, 4096 cap) | Capture | `I2NPProtocol.h` short header; `I2NPProtocol.cpp` | Needed for tunnel/NTCP2/SSU2 short messages. |
 | `i2np-max-size-*` (62708/4096/16384) | Capture | `I2NPProtocol.h` `I2NP_MAX_*` | Boundary acceptance/rejection. |
 

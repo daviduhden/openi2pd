@@ -278,9 +278,18 @@ sub check_i2np_fixture {
             push @errors, "declared size $size != payload " . length($payload)
               if $size != length($payload);
             my $want = hex substr( sha256_hex($payload), 0, 2 );
-            push @errors,
-              sprintf( 'checksum %02x != SHA-256 prefix %02x', $chk, $want )
-              if $chk != $want;
+            my $ev = $c->{expect}{value};
+            my $expect_bad_checksum
+              = ref($ev) eq 'HASH' && exists $ev->{checksum_valid} && !$ev->{checksum_valid};
+            if ($expect_bad_checksum) {
+                push @errors, sprintf( 'expected checksum mismatch but header matches %02x', $want )
+                  if $chk == $want;
+            }
+            else {
+                push @errors,
+                  sprintf( 'checksum %02x != SHA-256 prefix %02x', $chk, $want )
+                  if $chk != $want;
+            }
         }
         my $ev = $c->{expect}{value};
         if ( $expectation eq 'accept' && ref($ev) eq 'HASH' ) {
@@ -380,11 +389,34 @@ sub collect_harness_output {
 
 sub run_binary {
     my ( $bin, $c, $input ) = @_;
-    open my $ph, '-|', $bin, '--case', $c->{id}, $input
+    my $pid = open my $ph, '-|', $bin, '--case', $c->{id}, $input
       or return ( undef, "cannot execute $bin: $!" );
-    my ( $out, $too_large ) = collect_harness_output($ph);
-    my $closed      = close $ph;
-    my $wait_status = $?;
+    my ( $out, $too_large, $closed, $wait_status );
+    my $collect = sub {
+        ( $out, $too_large ) = collect_harness_output($ph);
+        # Stop a writer blocked on a full pipe before waiting for close, so
+        # the output cap is reported instead of the alarm timeout.
+        kill 'KILL', $pid if $too_large;
+        $closed      = close $ph;
+        $wait_status = $?;
+    };
+    my $timed_out = 0;
+    eval {
+        local $SIG{ALRM} = sub { die "vector harness timeout\n"; };
+        alarm 30;
+        $collect->();
+        alarm 0;
+        1;
+    } or do {
+        alarm 0;
+        $timed_out = 1;
+    };
+    if ($timed_out) {
+        kill 'KILL', $pid;
+        close $ph;
+        waitpid $pid, 0;
+        return ( undef, 'harness exceeded the 30 second deadline' );
+    }
     return ( undef, 'harness output is too large' ) if $too_large;
     return ( undef, 'cannot reap harness process' ) if $wait_status < 0;
     my $signal = $wait_status & 127;

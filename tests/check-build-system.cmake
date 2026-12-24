@@ -1352,7 +1352,7 @@ foreach(helper IN ITEMS routerinfo-fixture)
   assert_present("${tools_cmake_text}" "i2pd_enable_test_assertions(${helper})"
     "Assertion helper must cover tools test fixture ${helper}")
 endforeach()
-foreach(helper IN ITEMS hybrid-peer identity-peer su3-peer)
+foreach(helper IN ITEMS hybrid-peer identity-peer su3-peer interop-vector-peer)
   assert_present("${tests_cmake_text}" "i2pd_enable_test_assertions(${helper})"
     "Assertion helper must cover interop peer ${helper}")
 endforeach()

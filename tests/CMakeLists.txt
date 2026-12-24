@@ -870,6 +870,24 @@ if(UNIX)
   endif()
 endif()
 
+# Pure parser differential harness for the checked-in Java-derived
+# vectors. It links production parsers and needs no Java runtime.
+add_executable(interop-vector-peer interop/vector-peer.cpp)
+target_compile_features(interop-vector-peer PRIVATE cxx_std_23)
+target_link_libraries(interop-vector-peer PRIVATE libi2pd libi2pdclient libi2pdlang i2pd_warnings)
+i2pd_enable_test_assertions(interop-vector-peer)
+i2pd_enable_sanitizers(interop-vector-peer)
+if(PERL_EXECUTABLE)
+  add_test(NAME interop-vectors
+    COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/interop/check-vectors.pl"
+      --binary "$<TARGET_FILE:interop-vector-peer>")
+  set_tests_properties(interop-vectors PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_ROOT}"
+    LABELS "ci;interop;vectors"
+    TIMEOUT 120
+    FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}")
+endif()
+
 # Current comparison target and historical fixture provenance are
 # separate read-only external checkouts. Do not apply old source-line
 # citations to a newer release merely by changing its reference pin.
@@ -970,11 +988,13 @@ if(I2PD_INTEROP_FIXTURE_REFERENCE)
   if(PERL_EXECUTABLE)
     add_test(NAME interop-reference-vectors
       COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/interop/check-vectors.pl"
-        --reference "${I2PD_INTEROP_FIXTURE_REFERENCE}" --require-reference)
+        --reference "${I2PD_INTEROP_FIXTURE_REFERENCE}" --require-reference
+        --binary "$<TARGET_FILE:interop-vector-peer>")
     set_tests_properties(interop-reference-vectors PROPERTIES
       WORKING_DIRECTORY "${PROJECT_ROOT}"
-      LABELS "ci;interop;reference"
-      TIMEOUT 120)
+      LABELS "ci;interop;reference;vectors"
+      TIMEOUT 120
+      FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}")
   endif()
 endif()
 

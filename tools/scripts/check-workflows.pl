@@ -1048,7 +1048,8 @@ sub opt_in_errors {
     # accidental `if:` removal is otherwise invisible until the job starts.
     my %input_gate = (
         'build-linux.yml' =>
-          { 'system-openssl-floor' => 'linux_floor_toolchains' },
+          { 'system-openssl-floor' => 'linux_floor_toolchains',
+            'mixed-interop' => 'java_mixed_interop' },
         'build-android.yml' =>
           { 'android-ui' => 'android_ui', 'android-sign' => 'sign_release' },
         'validation.yml' => { 'perl-quality' => 'perl_style' },

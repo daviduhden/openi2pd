@@ -1,0 +1,163 @@
+#!/bin/sh
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: isolated mixed Java/native router exchange.
+#
+# Usage: mixed-router-exchange.sh I2PD REFERENCE_ROOT JAVACP [JAVA]
+#
+# Starts one Java 2.14.1 router and one native router on private netid
+# 42, seeds each other's signed RouterInfo, then exchanges real I2CP
+# application payloads in both directions through the two routers.
+# Everything runs on loopback; reseed, proxies, SAM, BOB, TUI and
+# I2PControl are disabled. The script is for manual CI only.
+set -eu
+
+[ "$#" -ge 3 ] && [ "$#" -le 4 ] || {
+	printf '%s\n' 'usage: mixed-router-exchange.sh I2PD REFERENCE_ROOT JAVACP [JAVA]' >&2
+	exit 2
+}
+i2pd=$1
+reference=$2
+classpath=$3
+java=${4:-java}
+
+[ -x "$i2pd" ] || {
+	printf 'native router is not executable: %s\n' "$i2pd" >&2
+	exit 2
+}
+[ -f "$reference/installer/resources/hosts.txt" ] || {
+	printf 'reference resources missing: %s/installer/resources\n' "$reference" >&2
+	exit 2
+}
+[ -n "$classpath" ] || {
+	printf 'Java classpath is empty\n' >&2
+	exit 2
+}
+
+base=${RUNNER_TEMP:-${TMPDIR:-/tmp}}
+work=$(mktemp -d "$base/openi2pd-mixed.XXXXXXXX") || exit 1
+umask 077
+java_root=$work/java
+native_root=$work/native
+client_root=$work/client
+mkdir -p "$java_root" "$native_root" "$client_root"
+printf '%s\n' \
+	'ipv4 = true' \
+	'ipv6 = false' \
+	'nat = false' \
+	'reservedrange = false' \
+	'tunneldiversity = false' \
+	'floodfill = true' \
+	'reseed.disable = true' >"$native_root/i2pd.conf"
+native_pid=
+java_pid=
+
+stop_process() {
+	pid=$1
+	[ -n "$pid" ] || return 0
+	if kill -0 "$pid" 2>/dev/null; then
+		kill -TERM "$pid" 2>/dev/null || true
+		i=0
+		while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 200 ]; do
+			sleep 0.1
+			i=$((i + 1))
+		done
+		if kill -0 "$pid" 2>/dev/null; then
+			kill -KILL "$pid" 2>/dev/null || true
+		fi
+	fi
+	wait "$pid" 2>/dev/null || true
+}
+
+on_exit() {
+	status=$?
+	trap - EXIT INT TERM
+	stop_process "$native_pid"
+	stop_process "$java_pid"
+	if [ "$status" -ne 0 ]; then
+		for log in "$work"/native-*.log "$work"/java-*.log "$work"/client.log; do
+			[ -f "$log" ] || continue
+			printf '%s\n' "--- $log (tail) ---"
+			tail -n 80 "$log" || true
+		done
+	fi
+	rm -rf "$work"
+	exit "$status"
+}
+trap on_exit EXIT INT TERM
+
+start_native() {
+	label=$1
+	"$i2pd" \
+		--datadir="$native_root" --conf="$native_root/i2pd.conf" \
+		--netid=42 \
+		--host=127.0.0.1 --address4=127.0.0.1 \
+		--port=28601 --ntcp2.port=28601 --ssu2.port=28602 \
+		--httpproxy.enabled=0 --socksproxy.enabled=0 \
+		--sam.enabled=0 --bob.enabled=0 --tui.enabled=0 --i2pcontrol.enabled=0 \
+		--i2cp.enabled=1 --i2cp.address=127.0.0.1 --i2cp.port=28654 \
+		--loglevel=info >"$work/native-$label.log" 2>&1 &
+	native_pid=$!
+}
+
+start_java_server() {
+	label=$1
+	rm -f "$java_root/ready" "$java_root/router.ping"
+	"$java" -Xmx512m -Djava.io.tmpdir="$work" -cp "$classpath" \
+		MixedRouterExchange server "$java_root" "$reference/installer/resources" \
+		28611 28612 28655 >"$work/java-$label.log" 2>&1 &
+	java_pid=$!
+	i=0
+	while [ ! -s "$java_root/ready" ] && [ "$i" -lt 120 ]; do
+		kill -0 "$java_pid" 2>/dev/null || return 1
+		sleep 1
+		i=$((i + 1))
+	done
+	[ -s "$java_root/ready" ]
+}
+
+# Prepare both router identities without peers.
+start_native prepare
+i=0
+while { [ ! -s "$native_root/router.info" ] || [ ! -s "$native_root/router.keys" ]; } && [ "$i" -lt 90 ]; do
+	kill -0 "$native_pid" 2>/dev/null || {
+		printf '%s\n' 'native router exited during prepare' >&2
+		exit 1
+	}
+	sleep 1
+	i=$((i + 1))
+done
+[ -s "$native_root/router.info" ] && [ -s "$native_root/router.keys" ] || {
+	printf '%s\n' 'native router.info/keys not created' >&2
+	exit 1
+}
+sleep 2
+stop_process "$native_pid"
+native_pid=
+start_java_server prepare
+sleep 2
+stop_process "$java_pid"
+java_pid=
+
+"$java" -cp "$classpath" MixedRouterExchange seed "$java_root/router.info" "$native_root" \
+	>"$work/seed-java.log" 2>&1
+"$java" -cp "$classpath" MixedRouterExchange seed "$native_root/router.info" "$java_root" \
+	>"$work/seed-native.log" 2>&1
+
+# Restart with the peer's signed RouterInfo in netDb and exchange
+# application payloads through both I2CP listeners.
+start_native run
+start_java_server run
+if ! timeout --kill-after=10s 240s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
+	-cp "$classpath" MixedRouterExchange client \
+	"$reference/installer/resources" "$client_root" 28655 28654 >"$work/client.log" 2>&1; then
+	cat "$work/client.log" >&2 || true
+	exit 1
+fi
+cat "$work/client.log"
+stop_process "$native_pid"
+native_pid=
+stop_process "$java_pid"
+java_pid=
+printf '%s\n' 'MIXED_NETWORK_OK'
