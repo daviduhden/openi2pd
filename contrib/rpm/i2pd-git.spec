@@ -40,8 +40,8 @@ BuildRequires: openssl-devel >= 3.0.2
 BuildRequires: miniupnpc-devel >= 2.2.6
 BuildRequires: ncurses-devel
 BuildRequires: systemd-rpm-macros
-# Fedora 44+ provides pkgconfig(systemd) from the systemd package,
-# not systemd-devel; %{?selinux_requires} requires systemd.pc.
+# Fedora 44+ provides systemd.pc from the systemd package, not from
+# systemd-devel; the SELinux requires macro needs the pkgconfig capability.
 BuildRequires: pkgconfig(systemd)
 BuildRequires: systemd-devel
 BuildRequires: desktop-file-utils
