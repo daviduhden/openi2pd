@@ -1197,6 +1197,25 @@ so asynchronous lookups complete even when registration is refused.
   Confirm each item against TODO and current source before describing it as
   unresolved.
 
+- Cleanup timers must cover their cleanup work in try/catch and always rearm
+  with a fixed non-secret diagnostic; an allocation or tag-compaction failure
+  must not stop future cleanup. Ratchet ACK obligations and timestamps commit
+  only after complete wrapping, inbound ACK obligations use the dedicated
+  monotonic 600-second bound, and tag cleanup uses the documented
+  state -> tags -> tagset-leaf lock order with exception-safe shrinking.
+- Parser and control hardening: invalid NTP offsets return `std::optional`
+  (never a valid zero correction), receive/transmit ordering is
+  rollover-aware, Destination auth-key options reject malformed/gapped sets,
+  and I2PControl stages all NetworkSetting operands before applying and
+  resends restart only after authoritative policy admission. Worker
+  credentials reject uid 0 and gid 0 and return value snapshots; SELinux
+  capability grants are core-only least privilege and unreadable confined
+  contexts fail closed.
+- Async client ownership: SAM STREAM FORWARD hostname resolution uses a
+  generation/weak owner, deadline timer and cancellation in Terminate();
+  SOCKS UDP relay registrations are reset and the trusted port released once
+  on teardown. NTCP2 establishment uses a total session deferred deadline,
+  and SSU2 fragment expiry uses immutable first-fragment time.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers,

@@ -20,10 +20,13 @@ Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
 | `crypto-tsan.yml` | crypto-tsan | shared tsan-openssl composite builds pinned crypto/providers with Clang TSan; focused registry test, linked paths and images retained; full sanitizer TSan row reuses the composite |
 | `build-openbsd.yml` | OpenBSD | LibreSSL build, full CTest, platform tests |
 | `build-windows.yml` | windows-manual, build (MSYS2/Clang64), build-msvc | compiled CHM; full Windows graph/CTest; TUI/API/install |
-| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts including SELinux policy and maintenance shell checks; Service staging; static Debian package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge; no Devuan/Ubuntu/Arch/Artix or AppArmor-enforcing VM lane yet |
-| `rpm-distribution.yml` | rpm-build, selinux-policy, mock-build, fedora-vm-validation, fedora-atomic-vm | Fedora 44/45/Rawhide SRPM/RPM/rpmlint, SELinux policy compile, Mock, Fedora Cloud VM and bootc/rpm-ostree VM; historical `51415543068` failed on `pkgconfig(systemd)`, `portcon`, missing KVM; static corrections pending fresh CI; pre-release commit archive, manual-only |
-| `homebrew-formula.yml` | formula-linux | Linux x86_64/arm64 style/audit/source install/test/linkage/service metadata and optional evidence bottles; historical `51415543679` failed seven style offenses fixed statically; never publishes |
-| `packaging-metadata.yml` | metadata | package version/spec/source checksum/formula/OpenBSD/Arch/Artix PKGBUILD/.SRCINFO/man/`i2pdctl` check or workspace patch artifact; historical `51415543404` succeeded; never commits or pushes |
+| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts including SELinux policy, packaging inventory, metadata, doc-link/nav, workflow/shell checks and maintenance shell checks; Service staging including dinit; static Debian package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge; TUI AppArmor exact-path manifest check; no enforcing VM lane |
+| `debian-derivatives.yml` | debian-derivatives, debian-upgrade-lifecycle, ubuntu-upgrade-lifecycle (opt-in), piuparts (opt-in) | Debian stable/testing/unstable, Devuan stable/testing/unstable (autopkgtest requested), Ubuntu 24.04/26.04/26.10; universe assertion, optional systemd unit validation, smoke after reinstall/upgrade, lintian/install/remove/purge, AppArmor parse, `actions: read` for artifact download; historical no passed run for current revision; manual-only |
+| `arch-artix.yml` | arch-artix, arch-clean-chroot | Arch/Artix stable and `openi2pd-git` recipes; makepkg/namcap, generated vs checked-in `.SRCINFO`, dotted pkgrel upgrade, pacman lifecycle, no `/var` payload, Artix no systemd/libsystemd; optional privileged clean-chroot; no passed run; manual-only |
+| `rpm-distribution.yml` | vm-capability, rpm-build, selinux-policy, mock-build, fedora-vm-validation, fedora-atomic-vm | Fedora 44/45/Rawhide SRPM/RPM/rpmlint, SELinux policy compile, Mock (larger timeout, container log capture, explicit no-RPMs failure), Fedora Cloud VM and bootc/rpm-ostree VM; `pinned_images` pins Fedora+bootc digests, explicit `atomic_tcg`; historical `51415543068` failed on `pkgconfig(systemd)`, `portcon`, Mock timeout/exit 137, Atomic missing KVM; pre-release commit archive reuses helper; stable v4.1.0 archive fails clearly on missing SELinux files; manual-only |
+| `homebrew-formula.yml` | formula-linux | Linux x86_64/arm64 tap-copy `--tap-formula` metadata check, canonical i2pd path enforcement, style/audit/source install/test/linkage/service metadata and optional evidence bottles; historical `51415543679` failed seven style offenses fixed statically; never publishes |
+| `packaging-metadata.yml` | metadata | package version/spec/source checksum/formula/OpenBSD/Arch/Artix PKGBUILD/.SRCINFO (including versioned depends/provides)/man/i2pdctl check or workspace patch artifact via intent-to-add; Debian/Android preconditions and date round-trip; historical `51415543404` succeeded; never commits or pushes |
+| `apparmor-reproducibility.yml` | apparmor, debian-reproducibility | memory-only `apparmor_parser -Q -T` + anchored/brace/comment-stripped static contracts; two-build Debian SHA-256/diffoscope comparison failing on tool failure/timeout; runner-owned outputs; evidence only; manual-only |
 | `release-preparation.yml` | source, recovery | manual pre-publication archive/evidence and loopback recovery soak |
 | `agent-maintenance.yml` | instruction-sync | compile-free validator, skills, workflow and portability contracts |
 | `security.yml` | dependency-review (manual range), sbom | explicit `base_ref`/`head_ref` dependency review; high-severity threshold; no license policy; asynchronous SPDX SBOM export with SHA-256 and artifact retention; no automatic pull-request trigger |
@@ -75,27 +78,34 @@ service unit, RPM integration and README; it does not compile or load policy.
   enforcing, systemd service start/stop, upgrade preservation and
   rpm-ostree/bootc immutable-host behavior require the real VM jobs; a plain
   container is not evidence for those. The validation source archive is a
-  deterministic `git archive` of the checked-out commit, while the tracked
-  `contrib/rpm/source.sha256` continues to pin the published release asset.
+  deterministic archive prepared by `prepare-source-archive.sh` from the
+  checked-out commit, while the tracked `contrib/rpm/source.sha256` continues
+  to pin the published release asset. The published v4.1.0 asset predates
+  the SELinux packaging files and fails the spec `%prep` guard clearly.
 - `Homebrew formula validation` is Linux-only because upstream CMake rejects
   macOS; no macOS bottles or support are claimed. `brew services` is a user
   service and does not replace the packaged systemd unit, sysusers/tmpfiles
-  or SELinux policy.
+  or SELinux policy. The metadata check validates the tap copy and canonical
+  `etc/i2pd`/`share/i2pd`/`var/lib/i2pd` paths only.
 - `Packaging metadata validation and update` never writes Git history; it
   validates or prepares a workspace patch for release publication, including
-  Arch/Artix `PKGBUILD`/`.SRCINFO` metadata.
+  Arch/Artix `PKGBUILD`/`.SRCINFO` versioned metadata and newly created files
+  through `git add -N`. Explicit Debian/Android version preconditions and
+  date round-trip fail clearly because those unmanaged surfaces are not
+  rewritten.
 - The multi-distribution packaging docs and `check-doc-nav.pl`/
-  `check-doc-links.pl` are compile-free contracts; no manual lane currently
-  validates Devuan SysV/Excalibur, Ubuntu universe/`.ddeb`, Arch/Artix
+  `check-doc-links.pl` are compile-free contracts; no manual lane has passed
+  for Devuan SysV/Excalibur, Ubuntu `.ddeb`/upgrade lifecycle, Arch/Artix
   `makepkg`/namcap/clean-chroot/pacman, dinit service startup or
-  AppArmor-enforcing behavior. Do not mark them validated based on a recipe
-  or static check.
+  AppArmor-enforcing behavior on the current revision. Do not mark them
+  validated based on a recipe, workflow definition or static check.
 - Historical packaging runs `51415543068` (Fedora `pkgconfig(systemd)`,
-  SELinux `portcon`, missing KVM), `51415543679` (seven Homebrew style
-  offenses), `51415564251` (service-contract SELinux checker CMake regex and
-  Agent Skills perl-portcritic inventory) and `51415543404` (metadata
-  success) are recorded in `docs/ci.md` and `docs/BUILD-REGRESSIONS.md`; they
-  predate the static corrections and do not validate the current tree.
+  SELinux `portcon`, Mock timeout/exit 137, Atomic missing KVM),
+  `51415543679` (seven Homebrew style offenses), `51415564251` (service-contract
+  SELinux checker CMake regex), `51415562961` (Agent Skills Perl inventory)
+  and `51415543404` (metadata success) are recorded in `docs/ci.md` and
+  `docs/BUILD-REGRESSIONS.md`; they predate the static corrections and do not
+  validate the current tree.
 
 Platform-only tests register only on their host:
 `test-privsep-openbsd-*`, `test-torrent-storage-openbsd`,

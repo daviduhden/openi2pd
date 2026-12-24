@@ -4126,3 +4126,66 @@ ownership of `/var` state directories on Fedora/static RPM, and no
   `_i2pd` `0700` state directory supplying atomic-replace authority. Do not
   claim container runtime, OpenBSD `pkg_add` or service validation without
   manual CI evidence.
+
+
+## Client, packaging and static-audit parity continuation (2026-12-24, static)
+
+The latest static continuation implements `PROP-2003`, `PROP-2004`,
+`PROP-2017`, `PROP-2020`, `PROP-2021`, `PROP-2022`, `PROP-2027`,
+`PROP-2029..PROP-2033`, `PROP-2035`, `PROP-2036`, `PROP-2038`,
+`PROP-2039`, `PROP-2041..PROP-2044` and the `PROP-2045` audit batch.
+All are Implemented / static, Pending CI compilation and Pending CI tests
+unless a specific lane below says otherwise; historical 4.1.0 validation
+does not validate these changes.
+
+Load-bearing boundaries from this continuation:
+
+- Store/lookup targeting uses the shared `IsUsableStoreTarget` predicate;
+  DLM search-reply neighbor selection remains unfiltered. Adaptive
+  admission classifies sources explicitly: tokenless direct and
+  tunnel-origin stores are unsolicited publications; matched lookup
+  replies, updates and reseed bypass. Base SSU2 `HandleAddress` no longer
+  contains unreachable PeerTest RouterContext mutation; the effective
+  path is `SSU2PeerTestSession`.
+- I2CP plain hash HostLookup never auto-blinds. BlindingInfo is stored in
+  the router-wide registry and consumed by explicit b33 names, while the
+  blinding secret remains separate from the 32-byte auth key. Non-strict
+  initial I2CP auth permits DestLookup/GetBandwidthLimits; SAM SEND uses
+  0/0/raw-18 per-command defaults rather than CREATE defaults; Streamr
+  bursts 1+5 requests at 2 s then 10 s. Direct datagrams accept the 61 KiB
+  wire ceiling while SAM limits remain 31744/32768. SAM STREAM FORWARD
+  SSL=true fails closed with an explicit error and hostnames resolve
+  asynchronously under a generation/weak deadline. SOCKS5 UDP ASSOCIATE
+  parses RFC 1928 headers, relays per-datagram I2P-only targets and owns
+  its reply map/registration cleanup.
+- Streaming counts active New/Open inbound and outbound streams at
+  `>= max`; `limitAction=http` emits the Java 429 full response with
+  reason-derived Retry-After, custom/503 replies are bounded, port 443
+  resets and per-peer over-limit replies drop after three. IRC server
+  registration is persistent bounded CRLF framing with 30 s/line limits,
+  async 499 errors and ClientContext-wired `ircserver.*` options; IRC
+  client tags/PASS/AUTHENTICATE/CAP/USER/PONG/PART/QUIT filtering keeps
+  DCC blocked. Address-book IDN canonicalizes xn-- labels and subscription
+  scheduling caches fetch timestamps, backs off failed persistence and
+  re-arms after future exceptions. HTTPS/redirect/comment parity in
+  `PROP-2040` and I2CP `request.timeout` in `PROP-2037` remain open.
+- Ratchet ACK obligations/timestamps commit only after complete wrapping;
+  inbound ACK obligations use the dedicated monotonic 600-second bound;
+  tag cleanup uses state -> tags -> tagset leaf locking with safe shrink
+  and cleanup timers catch exceptions and always rearm. NTP invalid
+  offsets fail closed via optional and wrap-aware ordering. Worker
+  credentials reject uid 0 and gid 0 and return value snapshots; SELinux
+  core capabilities are least privilege and unreadable confined contexts
+  fail closed. I2PControl settings stage/validate before apply, share
+  dispatch is nonblocking and runtime-only, and restart admission is
+  authoritative before success.
+- I2PSnark UDP tracker connect is single-flight with bounded pending
+  announce queue, tracker peers/HTTP web seeds/comment discovery/DHT
+  single announce/SUGGEST/tier -1 are aligned statically. Debian/Devuan/
+  Ubuntu, AppArmor, Arch/Artix, Fedora/Mock/SELinux and Homebrew static
+  remediation and checker hardening remain pending fresh manual CI.
+- Static checkers under `tools/tests` and `tests/check-*.cmake` must be
+  syntax-checked before dispatch. Perl `/x` literals, CMake regex groups,
+  `dpkg-query` directory entries and package-name tokens are recurring
+  false-positive/defect sources; keep the exact contracts in the owning
+  skills.

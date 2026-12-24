@@ -10548,3 +10548,62 @@ lintian/autopkgtest, service start, container run, VM boot, AppArmor/SELinux
 enforcing run, project checker execution or workflow dispatch was performed
 for this continuation. Fresh manual CI is required before claiming package,
 security or compatibility validation.
+
+
+## December 24 parity, audit and packaging continuation (static)
+
+This continuation builds on the published 4.1.0 baseline (`ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`) without creating a new release or tag. The unchanged product triple remains 4.1.0 and the wire version remains I2P 0.9.70/netId 2. Implemented / static changes include:
+
+- RSA SigType 4/5/6 key generation/signing/identity bring-up (`PROP-2003`,
+  `test-rsa-identity`) with Java `n||d` layout and PKCS#1 v1.5/NONEwithRSA
+  separation. Secret-blinded b33 support (`PROP-2004`, `test-blinding-secret`,
+  AddressBook/SAM/I2CP global BlindingInfo wiring, tools `--secret-file`) and
+  command-line rejection of secret operands.
+- I2PControl parity (`PROP-2017`, `test-i2pcontrol-parity`): Restart/
+  RestartGraceful with authoritative policy admission, NetDb fields, typed
+  transactional NetworkSetting, live atomic share query, nonblocking share
+  enqueue and runtime-only persistence semantics.
+- Address-book IDN/Punycode (`PROP-2020`, `test-addressbook-idn`) and
+  subscription cadence (`PROP-2021`, `test-addressbook-subscription-cadence`)
+  with cached scheduling, persistence-failure backoff, forced/bootstrap due
+  selection and future exception rearm.
+- Client-service parity: SOCKS5 UDP ASSOCIATE (`PROP-2035`), SAM STREAM FORWARD
+  SSL/hostname fail-closed async resolution (`PROP-2036`), Streaming active cap
+  and limitAction 429/custom/503/port443/drop (`PROP-2038`, `PROP-2043`), IRC
+  server registration/cloak/WEBIRC and client tags/filter with DCC blocked
+  (`PROP-2022`, `PROP-2039`, `PROP-2042`), direct datagram 61 KiB ceiling
+  (`PROP-2041`), I2CP initial auth allowlist/SAM SEND defaults/Streamr burst
+  (`PROP-2044`). Existing tests were extended; `test-sam-control-framing` and
+  `test-clientcontext-registry` cover secret/auth and option wiring.
+- Router/netDb/transport parity: shared store-target filtering, explicit
+  adaptive-admission source classification, full tunnel path admission, NTCP2
+  total handshake deadline, immutable SSU2 reassembly expiry and base/test
+  session PeerTest path cleanup (`PROP-2029..2033`, `test-netdb-router-admission`,
+  `test-tunnelpool-reuse-policy`, `test-ntcp2-handshake-bounds`,
+  `test-ssu2-fragment-ordering`). `Destination.cpp` passes lease-set kinds.
+- Static audit hardening (`PROP-2045`): NTP invalid-offset/rollover handling,
+  Destination auth-key set validation, ratchet transactional ACK/timestamps and
+  monotonic 600 s inbound ACK timeout with tagset leaf locking, cleanup timer
+  exception rearm, worker gid 0/value credential snapshots, SELinux least
+  privilege capabilities and fail-closed context errors. I2PSnark tracker/peer/
+  web-seed/comment/DHT/SUGGEST/tier fixes are implemented statically.
+- Packaging/CI remediation: Debian/Ubuntu/Devuan helper/manifest corrections,
+  AppArmor narrow profiles/checkers, Arch/Artix metadata/checker fixes, Fedora/
+  Mock/SELinux static corrections and Homebrew/checker updates. The packaging
+  checker scripts were syntax-checked and compile-free packaging/service/
+  SELinux/metadata/workflow/shell checks pass locally after fixes to regexes,
+  CMake string escaping, package dependency tokens, dpkg directory filtering
+  and metadata array handling.
+- Android: TorrentsFragment dialog `onDismiss` ownership, JUnit import, SAF
+  transient VIEW grant leases, URI authority validation, setup lifecycle and
+  pending-intent state fixes.
+
+Local static verification performed: `git diff --check`, Perl syntax checks
+(`perl -c`) for changed scripts, `cmake -P` compile-free checks for build
+system, services, packaging, SELinux and control-security, packaging inventory
+and metadata consistency, workflow/shell policy checks. No compiler, CMake
+configure/build, CTest, sanitizer, fuzzer, Gradle, package, SELinux compile,
+VM/bootc, device or live peer run was executed; all implementation changes
+remain Pending CI compilation and Pending CI tests until fresh manual workflows
+pass on the published revision. The 2026-12-23/24 historical CI failures remain
+evidence for earlier SHAs only.

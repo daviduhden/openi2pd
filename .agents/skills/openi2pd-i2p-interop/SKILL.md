@@ -874,6 +874,28 @@ a new advertised network capability.
   regression; short Options blocks preserve the caller padding
   snapshot and absent Options use local defaults.
 
+- Store/lookup targeting is shared capability policy: `IsUsableStoreTarget`
+  filters floodfill/store/lookup targets by Java version/non-DSA/crypto/kind
+  gates, while DLM search-reply neighbor selection stays unfiltered. Adaptive
+  admission uses explicit `RouterInfoStoreSource` classes; tokenless direct
+  and tunnel-origin stores are unsolicited publications, not lookup replies.
+- Base `SSU2Session::HandleAddress` retains validation and
+  `SessionCreated` receipt only; the effective PeerTest observation path is
+  `SSU2PeerTestSession::HandleAddress`/`ApplyOurEndpoint`. PeerTest msg 4
+  family rescheduling uses the already computed null-safe `v4` value.
+
+- I2CP/SAM/client parity contracts are pinned by tests: plain hash HostLookup
+  never auto-blinds (BlindingInfo is shared globally but only explicit b33
+  names use it), non-strict initial auth allows DestLookup/GetBandwidthLimits,
+  SAM SEND defaults are 0/0/raw-18 instead of CREATE defaults, and Streamr
+  sends an immediate subscription followed by 2 s retries for five more
+  requests. SOCKS5 UDP ASSOCIATE parses RFC 1928 headers and relays per
+  datagram; direct datagrams accept the 61 KiB wire ceiling while SAM limits
+  stay 31744/32768. Streaming counts active New/Open streams across inbound
+  and outbound at `>= max`; `limitAction=http` emits the Java 429 response and
+  reason-derived Retry-After, custom/503 replies are bounded, and port 443
+  resets. IRC server options are wired through ClientContext; SSL forwarding
+  fails closed with an explicit error.
 ## Do not
 
 - Do not compile, configure, build, run CTest, interop scripts, Java

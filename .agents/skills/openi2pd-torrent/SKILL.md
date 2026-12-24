@@ -1001,6 +1001,15 @@ A typed null completion and an allocation exception are separate paths.
   keeps capacity so moving the new row cannot throw and counters update
   only after publication; keep the protected-row regression.
 
+- UDP tracker connect is single-flight per tracker with a bounded pending
+  announce queue; only a valid connect response dispatches queued announces
+  and timeout/errors enter the failure ladder. Tracker peers accept compact,
+  hash-list and Java dictionary forms; web seeds accept exact HTTP 200 range
+  responses and fail over only for permanent statuses; comment discovery has
+  its own bounded state and gating. DHT values responses collect tokens and
+  announce once at lookup exhaustion; SUGGEST updates availability/bitfield
+  without overriding request policy. RPC tracker tier preserves -1 and reads
+  slot state under one registry lock.
 ## Do not
 
 - Do not compile, run CTest, sanitizers, fuzzers, Gradle or dynamic project

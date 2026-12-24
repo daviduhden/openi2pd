@@ -39,7 +39,9 @@ duplicate ad-hoc parsers.
 | `tools/scripts/validate-branding.pl` | asset/palette checks | core modules; reads only |
 | `tools/scripts/check-doc-links.pl` | docs link/reference check | core modules; reads only |
 | `tools/scripts/check-doc-nav.pl` | MkDocs navigation/theme/unlisted-page check (including `docs/packaging/` pages) | core modules; reads only |
-| `tools/scripts/update-packaging-metadata.pl` | Version/source-checksum/RPM/Homebrew/OpenBSD/Arch/Artix PKGBUILD/.SRCINFO/man/i2pdctl metadata check or atomic workspace update | core modules; validates before write; no publication |
+| `tools/scripts/check-workflows.pl` | Manual-only trigger, permission/SHA-pin, packaging/Homebrew/metadata contract and CTest evidence guard | core modules; reads workflows/actions only |
+| `tools/scripts/update-packaging-metadata.pl` | Version/source-checksum/RPM/Homebrew/OpenBSD/Arch/Artix PKGBUILD/versioned `.SRCINFO`/man/i2pdctl metadata check or atomic workspace update | core modules; validates before write; no publication |
+| `scripts/packaging/check-packaging-inventory.pl` | Packaging inventory/RPM/Homebrew/Pacman/AppArmor/docs structural checker | core modules; read-only with `--root` fixtures |
 | `android/tools/check-android-locales.pl` | en/es/ru/zh-CN resource parity policy | core modules; reads only |
 
 No CPAN install, Python fallback, network fetch or hidden download. CMake

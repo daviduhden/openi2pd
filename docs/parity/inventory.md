@@ -15,30 +15,29 @@ state, linked legacy IDs and notes.
 
 ## Current snapshot
 
-The initial 2.14.1 audit records 107 feature rows across these categories:
+The register currently records 135 feature rows across these categories:
 
 | Category | Rows |
 |---|---:|
-| app | 44 |
-| core | 26 |
-| router | 20 |
-| config | 8 |
+| app | 63 |
+| core | 27 |
+| router | 25 |
+| config | 11 |
 | distribution | 6 |
 | platform | 3 |
 
-Status distribution at the start of this program:
+Latest status distribution (2026-12-24 static continuation):
 
 | Status | Rows |
 |---|---:|
-| PARTIAL | 59 |
+| PARTIAL | 64 |
 | ARCHITECTURE_SPECIFIC | 25 |
-| DIFFERENT | 5 |
-| EQUIVALENT | 5 |
-| IMPLEMENTED | 4 |
+| IMPLEMENTED | 21 |
+| DIFFERENT | 8 |
+| EQUIVALENT | 6 |
 | DISCOVERED | 4 |
+| MISSING | 4 |
 | NOT_EVALUATED | 2 |
-| STATICALLY_REVIEWED | 1 |
-| MISSING | 1 |
 | EXPERIMENTAL | 1 |
 
 These counts are inventory bookkeeping, not a validated equivalence

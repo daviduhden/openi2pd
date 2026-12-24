@@ -649,6 +649,18 @@ the direct file as a fallback.
   replies. All workers charge stale-ID violations before sending a
   refusal so over-budget requests are dropped consistently.
 
+- Worker credential resolution rejects both uid 0 and gid 0, accepts only a
+  primary-group-only supplementary list after clearing groups, and
+  `GetWorkerCredentials()` returns a value snapshot rather than a reference to
+  thread-local state. SELinux `/proc/self/attr/current` open errors fail
+  closed whenever the policy filesystem is present; confined spawn never
+  falls back to the parent domain.
+- SELinux capability rules are core-only least privilege: `openi2pd_t` gets
+  `setuid`/`setgid`/`setpcap` for root-core credential drop and
+  `net_bind_service` only inside `openi2pd_bind_unreserved_ports`. Broad
+  `/proc` write remains a documented residual (no distinct attr file type),
+  and the disabled torrent-storage-supervisor role must not gain fork/socket
+  permissions until its protocol is enabled and reviewed.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, process tests

@@ -92,6 +92,7 @@ nav:
       - Service management: service-management.md
       - Configuring: user-guide/configuration.md
       - I2P tunnels: user-guide/tunnels.md
+      - Browser proxy auto-configuration: user-guide/proxy-pac.md
       - Family: user-guide/family.md
       - FAQ: user-guide/FAQ.md
   - Packaging:

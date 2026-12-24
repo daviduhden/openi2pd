@@ -533,6 +533,17 @@ cannot establish successful export of its private scalar.
 - The NTCP2 AEAD nonce is little-endian with a zeroed 4-byte prefix; the
   spec and `htole64buf` agree. Do not "correct" it to big-endian prose.
 
+- Secret-blinded b33 resolution separates the blinding secret from the
+  separate 32-byte client-auth key: SAM rebinds a supplied secret only when
+  registered and fails closed when required material is absent; I2CP stores
+  BlindingInfo in the router-wide registry and HostReply distinguishes
+  secret/key/both. CLI secret files use the bounded base64 parser, wipe
+  decoded bytes and never log either representation.
+- NTP four-timestamp offset computation returns optional/fail-closed on
+  invalid or out-of-range server values, and receive/transmit ordering uses
+  wrap-aware seconds across the 2032/2036 rollover. RSA SigType 4/5/6 uses
+  Java n||d private layout, PKCS#1 v1.5 for byte arrays and NONEwithRSA for
+  prehashed callers; strict mode rejects the other encoding.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers, Java

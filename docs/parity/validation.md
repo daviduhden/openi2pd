@@ -34,3 +34,7 @@ from static inspection.
 - Failed or cancelled jobs and skipped tests must be listed with reason.
 - Never present static analysis as runtime validation or invent results
   for unexecuted workflows.
+
+## December 24 static continuation
+
+Compile-free local checks passed: `git diff --check`, changed Perl syntax checks, build-system/services/packaging/SELinux/control-security/ntcp2 static CMake contracts, workflow/shell/doc-link/doc-nav checks, packaging inventory and metadata consistency, and the shared agent-knowledge validator (AK001-AK006). These are not compilation or runtime evidence. Fresh manual CI on the next published main commit remains required for every implementation change.

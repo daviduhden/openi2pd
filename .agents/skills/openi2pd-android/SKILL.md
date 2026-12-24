@@ -985,6 +985,14 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   tests, Lint, locale fixtures and API 29 UI; upgrade and signing paths
   remain separate evidence.
 
+- External VIEW torrent documents use a transient (non-persistable) SAF grant
+  lease: `acquireTransientGrant` never calls `takePersistableUriPermission`,
+  validates URI authority and is released exactly once. Radio/dialog and
+  setup wizard callbacks capture owner/state, validate generation after
+  rotation, save pending configuration, and use `OwnedDialogBuilder` for
+  `onDismiss`; unit tests import `assertFalse` explicitly. Static contracts in
+  `tests/check-control-security.cmake` expect three lease acquisitions and
+  three releases across import/create/export.
 ## Do not
 
 - Do not compile, run Gradle, unit/instrumentation tests, Lint, an emulator or

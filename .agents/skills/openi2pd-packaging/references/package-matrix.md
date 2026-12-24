@@ -15,15 +15,15 @@ published 4.1.0 artifacts are historical validated evidence.
 
 | Surface | Files | Notes |
 |---|---|---|
-| Debian/Devuan/Ubuntu source package | `debian/` | common package; debhelper-compat 13; `3.0 (quilt)` non-native; `i2pd` + `i2pd-tui`; `I2PD_SERVICE_MANAGER=none`; dpkg-buildflags/parallel; SysV fallback for Devuan; Ubuntu `.ddeb` debug symbols |
+| Debian/Devuan/Ubuntu source package | `debian/` | common package revision `4.1.0-2`; debhelper-compat 13; `3.0 (quilt)` non-native with `Files-Excluded: debian`; `i2pd` + `i2pd-tui`; `I2PD_SERVICE_MANAGER=none`; direct static sysusers/tmpfiles install (no `dh_installsysusers --no-scripts`/`dh_installtmpfiles`); standard `dh_installsystemd` snippets; `dpkg-statoverride` guards; collision-safe preinst certificate move; nonrecursive purge preserving admin `/etc/i2pd` files; SysV fallback for Devuan; Ubuntu `.ddeb` debug symbols |
 | Static Debian bundle | `contrib/static/debian/`, `contrib/static/package.sh` | separate manifests; `3.0 (native)`; bundled notices/copyright; `SOURCE_DATE_EPOCH`-aware changelog date; may omit AppArmor/SELinux (pending decision) |
-| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `docker-i2pd` | router/TUI profiles and container sample; `dh_apparmor` router load; optional `apparmor`; worker re-exec stays same profile (`mixr`) |
-| Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | `PKGBUILD`/`.SRCINFO`/README; CMake/Ninja; systemd/sysusers/tmpfiles; split payload; `openi2pd` names conflict/provide upstream `i2pd`; no AUR/repo publication |
-| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | no mandatory systemd/libsystemd; OpenRC/runit/s6/dinit variants; Artix conventions `/etc/init.d`+`/etc/conf.d`, `/etc/runit/sv`, `/etc/s6/sv`, `/etc/dinit.d`; no repo publication |
-| Pacman contract | all `contrib/arch`/`contrib/artix` `PKGBUILD`/`.SRCINFO` | `tools/scripts/update-packaging-metadata.pl` validates/updates version, source URL/checksum, `.SRCINFO`; `pkgrel` policy; `backup=()`/`.pacnew`/`.pacsave`; no publication |
-| RPM | `contrib/rpm/i2pd.spec`, `i2pd-git.spec`, `source.sha256`, `README.md` | Fedora 44/45/Rawhide + Atomic; subpackages `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc`; `%cmake`/Ninja; sysusers/tmpfiles as `i2pd.conf`; SELinux policy; no `/var` payload/ghost or `/usr/etc`; pending spec fixes |
-| SELinux | `contrib/selinux/openi2pd.{te,if,fc}`, `README.md` | targeted policy; core/worker/TUI domains; per-service port types and five booleans; worker `/proc/self/attr/exec` transitions; `openi2pd_core_state_writes=false` lock/TUI-socket correction pending; custom labels/ports via `semanage` |
-| Homebrew | `contrib/homebrew/Formula/openi2pd.rb`, `README.md` | Linux-only tap `daviduhden/homebrew-openi2pd`; release source SHA-256; `brew services`; `deny_network_access!`; no macOS/bottles yet; seven style fixes pending CI |
+| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `docker-i2pd` | router/TUI profiles and container sample; `dh_apparmor` router/TUI loads; optional `apparmor`; anchored `mixr`, narrow ancestor dirs, `ssl_certs`, `/var/lib/i2pd/ rwk`, owner-scoped TUI `~/.i2pd` config/socket (no arbitrary home import/export), container `/home/i2pd/data/ rw` + ancestor reads, comment-stripped complain/unconfined/permissive/dontaudit rejection |
+| Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | `PKGBUILD`/`.SRCINFO`/README; CMake/Ninja; systemd/sysusers/tmpfiles; split payload; `openi2pd` names conflict/provide upstream `i2pd`; doc package preserves NOTICE/LICENSE; no AUR/repo publication |
+| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-git/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | no mandatory systemd/libsystemd; official `esysusers`/`etmpfiles` dependencies (verified in Artix repo); dinit 0.19; OpenRC/runit/s6/dinit variants; Artix conventions `/etc/init.d`+`/etc/conf.d`, `/etc/runit/sv`, `/etc/s6/sv`, `/etc/dinit.d`; no repo publication |
+| Pacman contract | all `contrib/arch`/`contrib/artix` `PKGBUILD`/`.SRCINFO` | `tools/scripts/update-packaging-metadata.pl` validates/updates version, source URL/checksum, `.SRCINFO` including versioned `depends`/`provides`; `pkgrel`/epoch policy; `backup=()`/`.pacnew`/`.pacsave`; no publication |
+| RPM | `contrib/rpm/i2pd.spec`, `i2pd-git.spec`, `source.sha256`, `README.md` | Fedora 44/45/Rawhide + Atomic; subpackages `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc`; `%cmake`/Ninja; sysusers/tmpfiles as `i2pd.conf`; SELinux policy with `Requires(postun)`, preserved module-install failure status, non-destructive `bzip2 -c`, pinned port-label equivalence; stable v4.1.0 source guard fails clearly without SELinux files; no `/var` payload/ghost or `/usr/etc`; Mock timeout/log capture |
+| SELinux | `contrib/selinux/openi2pd.{te,if,fc}`, `README.md` | targeted policy; core/worker/TUI domains; per-service port types and five booleans; worker `/proc/self/attr/exec` transitions; `openi2pd_core_state_writes=false` retains always-on lock/pidfile/TUI-socket authority statically but awaits enforcing validation; custom labels/ports via `semanage`; Fedora base `kerberos_port_t`/`jboss_management_port_t` exception and bootc label limitation documented |
+| Homebrew | `contrib/homebrew/Formula/openi2pd.rb`, `README.md` | Linux-only tap `daviduhden/homebrew-openi2pd`; release source SHA-256; canonical `etc/i2pd`/`share/i2pd`/`var/lib/i2pd` paths only; `--tap-formula` metadata check; `brew services`; `deny_network_access!`; no macOS/bottles yet; seven historical style offenses corrected statically, validation pending CI |
 | Static build | `contrib/static/package.sh`, `contrib/static/build-musl.sh`, `contrib/static/i2pd.spec` | no runtime downloads; sysusers/tmpfiles and standard systemd macros; Alpine/package pinning and reproducibility gaps open |
 | Docker | `contrib/docker/` | non-root `i2pd` group/account, `0700` `/home/i2pd/data`, root-owned read-only config, `umask 077`/`chdir` entrypoint; no TUI/HTTP console; runtime validation pending |
 | OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | rc.d, login class, config, port/PLIST template; `share/examples/var/i2pd/subscriptions.txt` root-owned read-only; `/var/i2pd` `0700` `_i2pd` state authority; pending `pkg_create`/`pkg_add` |
@@ -41,7 +41,7 @@ published 4.1.0 artifacts are historical validated evidence.
 | s6-rc | `contrib/s6-rc/source/i2pd/` | `s6-rc` |
 | GNU Shepherd | `contrib/shepherd/i2pd.scm` | `shepherd` |
 | SysVinit | `contrib/sysvinit/i2pd` | `sysvinit`; Debian/Devuan `/etc/init.d/i2pd` + `/etc/default/i2pd` |
-| Upstart/dinit | `contrib/upstart/`, `contrib/dinit/` | Upstart remains uninstalled sample; Artix `openi2pd-dinit` package supplies dinit; CMake manager matrix currently rejects dinit/Upstart unless changed with tests |
+| Upstart/dinit | `contrib/upstart/`, `contrib/dinit/` | Upstart remains an uninstalled sample; CMake installs `dinit` (minimum 0.19) via `I2PD_SERVICE_MANAGER=dinit`; Artix `openi2pd-dinit` supplies the separate package descriptor |
 
 Exactly one manager/init variant per package. `none` installs no service. The
 TUI is never a service. No definition may start a second router instance or
@@ -70,7 +70,11 @@ auto-start on package installation.
 - Checkers: `tests/check-packaging.cmake`, `check-services.cmake`,
   `check-selinux-policy.cmake`, `check-build-system.cmake`,
   `check-legal-metadata.cmake`, `update-packaging-metadata.pl --check`,
-  `check-doc-links.pl`, `check-doc-nav.pl`.
+  `scripts/packaging/check-packaging-inventory.pl`,
+  `tools/tests/packaging-inventory.t`, `update-packaging-metadata.t`,
+  `tools/scripts/check-workflows.pl`, `check-doc-links.pl`,
+  `check-doc-nav.pl`; `packaging.yml`, `validation.yml` and the manual
+  packaging workflows invoke them without compiling.
 
 ## Paths and identity
 
@@ -95,8 +99,9 @@ compatibility symlinks/dual-read and tests.
 
 - Debian/Devuan/Ubuntu: `dpkg-buildpackage`, lintian, autopkgtest, `dpkg -L`,
   conffile and upgrade/remove/purge, Devuan SysV/Excalibur and Ubuntu
-  universe/`.ddeb` checks. Devuan's common `systemd` test dependency needs
-  adaptation; no PPA/repository.
+  universe/`.ddeb` checks. The common DEP-8 control resolves the
+  `systemd | sysvinit-core` alternative and static sysusers/tmpfiles are
+  installed directly; no PPA/repository.
 - Arch/Artix: `makepkg`, namcap, clean chroot/VM, pacman install/upgrade/
   removal, `.pacnew`/`.pacsave`, per-init service start/stop; no AUR/repo.
 - Fedora: manual `rpmbuild`/`rpmlint`/Mock lanes, payload/config/scriptlet
@@ -107,8 +112,10 @@ compatibility symlinks/dual-read and tests.
   label/port/boolean inspection, custom `semanage fcontext`/`restorecon` and
   `semanage port`, lock/TUI-socket write check with
   `openi2pd_core_state_writes=false`; no permissive/`dontaudit` workarounds.
-- AppArmor: `apparmor_parser -Q` syntax plus enforcing kernel load, service/
-  worker/TUI path exercise and audit checks; no complain/unconfined.
+- AppArmor: `apparmor_parser -Q -T` syntax (router, TUI and container),
+  anchored/brace/comment-stripped static contracts plus enforcing kernel
+  load, service/worker/TUI path exercise and audit checks; no
+  complain/unconfined/permissive/dontaudit.
 - Homebrew on Linux: manual `brew style`, `brew audit --strict --online`,
   `brew install --build-from-source`, `brew test`, `brew linkage --test`,
   `brew services info`, and optional bottle artifacts; macOS unsupported.

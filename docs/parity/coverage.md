@@ -12,18 +12,18 @@ or file counts. The current register contains:
 
 | Dimension | Value |
 |---|---:|
-| Feature rows (`FEAT-####`) | 107 |
-| Category: app | 44 |
-| Category: core | 26 |
-| Category: router | 20 |
-| Category: config | 8 |
+| Feature rows (`FEAT-####`) | 135 |
+| Category: app | 63 |
+| Category: core | 27 |
+| Category: router | 25 |
+| Category: config | 11 |
 | Category: distribution | 6 |
 | Category: platform | 3 |
-| Unique proposal IDs | 198 |
-| Proposal batch rows | 248 |
-| Latest status PARTIAL | 155 |
-| Latest status IMPLEMENTED | 27 |
-| Latest status DISCOVERED | 16 |
+| Unique proposal IDs | 227 |
+| Proposal batch rows | 299 |
+| Latest status PARTIAL | 156 |
+| Latest status IMPLEMENTED | 49 |
+| Latest status DISCOVERED | 22 |
 
 ## Status definitions for equivalence
 

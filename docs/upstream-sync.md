@@ -856,3 +856,30 @@ the 213-commit table record the state at review time.
   198.19.255.255 and the adjacent 198.20.0.0 control.
 
 Implemented / static. Pending CI compilation and Pending CI tests.
+
+## December 24 continuation through 3919a967
+
+The upstream `openssl` tip observed on 2026-12-24 is
+`3919a967b8242556067ba30414aa8cb35d7a6873`, containing 18 commits after
+`fbae70efb8257a52140f6435b2520b9257696d35`. The range is reviewed
+commit by commit for applicability; merge commits are classified as
+merge-only and never cherry-picked.
+
+| Upstream commit | Local disposition |
+|---|---|
+| `0fa7b22bc9556e4beaa31c2841412c3a2345fd97` | Equivalent: openi2pd SSU2 block whitelist already rejects I2NP/fragment blocks in PeerTest/HolePunch states; regression test-ssu2-preauth extended. |
+| `28fe5777df5ed771eaee743b31e0310ea2f878aa` | Equivalent: expired ratchet ACK requests already removed on cleanup; regression test-eciesx25519-ratchet-session extended. |
+| `d0700fe25e199d2e337cfc04bd87512298e1fb17` | Equivalent: `CreateLeaseSet2MessageHandler` already checks each private-key length against `GetI2CPPrivateKeyLen` before staging or installing keys. |
+| `c545402b6aa0b4b289308b5956b2f72948c09ee3` | Equivalent: session identifiers are selected from CSPRNG and rejected when `0xFFFF` or already assigned; atomic insertion retains the non-sentinel rule. |
+| `7a6a0a7d08a4ceb67b3b801f620b6823b856c5ba` | Equivalent: forced-firewall state is preserved when clearing PeerTest NAT errors and status; regression coverage retained. |
+| `00e95197dcae2f820bb77955749c277d6644b98c` | Adopted: NetDb persist interval ceiling raised to 7200 seconds (two hours) and configuration documentation updated. |
+| `14051a72410893090f5bcddbde070b3fa4c26de0` | Equivalent (fork stricter): signing failures propagate and unpublished/failed LeaseSets are not published; `SignVerified` and ratchet ACK fixes harden the same path. |
+| `07999a586b5d7f0ec425f6275b5f5dc8749fff30` | Adopted under the tag-map mutex: shrink an oversized ECIES tag map after expired/terminated tag removal. |
+| `66958b7fe2f2c7b974cdc37fc1e280c7a44f55ef` | Equivalent: openi2pd `Log::Start` re-arms its start/running state under the lifecycle mutex; it has no separate stopped flag to leave stale. |
+| `640f92a71793ca73ce5b6ff74411268e59f2baa6` | Deferred: openi2pd already bounds up to eight pending reply splits with first-tag promotion and a three-minute pending timeout. Porting the upstream single-pending weak-reference pair would conflict with that stronger bounded design; keep the existing split state machine and revisit only if a wire-observed failure demonstrates the narrower upstream behavior is needed. |
+| `8c84fee3a28882b833d65a8489d0c236ee27ea87` | Equivalent: `I2CPSession::Stop`/`Terminate` already post termination to the owner service thread when called from a destination or timer thread, avoiding self-join. |
+| Merge commits `4ec5f544`, `1b697b8e`, `884e9dec`, `39f82803`, `164471a6`, `4eca961c`, `3919a967` | Merge-only; no additional source hunks beyond the classified commits above. |
+
+Status: Implemented / static for the adopted persist ceiling and tag-map
+rehash; Pending CI compilation and Pending CI tests. No dynamic upstream
+comparison or new release is claimed.

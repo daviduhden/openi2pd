@@ -123,15 +123,24 @@ a TUI client.
   Never let it execute repository code.
 
 ## Known issues and decisions
-- `update-packaging-metadata.pl` now validates/updates Arch/Artix
+- `update-packaging-metadata.pl` validates/updates Arch/Artix
   `PKGBUILD`/paired `.SRCINFO` alongside RPM, Homebrew, OpenBSD, man pages
-  and `i2pdctl`. Keep `SOURCE_DATE_EPOCH` and Debian changelog date handling
-  deterministic, validate every target before atomic writes, and never let
-  it publish, commit or invent a checksum. `update-packaging-metadata.t`
-  and `maintenance-checkers.t` are compile-free regressions; run them only
-  in manual CI. `check-doc-links.pl`/`check-doc-nav.pl` must keep every
-  `docs/packaging/` page navigable (including `README.md` and
-  `INIT-SYSTEMS.md` once present) and reject missing anchors/HTML.
+  and `i2pdctl`, including version-derived `.SRCINFO` `depends`/`provides`
+  values and `pkgrel`/epoch policy; `source_values` must be returned as an
+  array reference (`\@expanded_sources`) and all updater-owned surfaces are
+  checked before atomic writes. Keep `SOURCE_DATE_EPOCH` and Debian changelog
+  date handling deterministic, and never let it publish, commit or invent a
+  checksum. `update-packaging-metadata.t`,
+  `scripts/packaging/check-packaging-inventory.pl`/`packaging-inventory.t`,
+  `maintenance-checkers.t` and `perl-portability.t` are compile-free
+  regressions; run them only in manual CI (validation/perl-quality and
+  packaging static lanes). `check-workflows.pl` must keep all packaging
+  workflows manual-only, SHA-pinned, permission-scoped and contract-checked
+  (including Homebrew `--tap-formula`/canonical paths and packaging metadata
+  write preconditions/patch intent-to-add). `check-doc-links.pl`/
+  `check-doc-nav.pl` must keep every `docs/packaging/` page navigable
+  (including `README.md` and `INIT-SYSTEMS.md`) and reject missing
+  anchors/HTML; `packaging.yml` runs both.
 - Check JUnit operands per invocation, including ctest.exe. Require a
   nonempty path. Inspect both the image loop and the upload list when
   adding sanitizer diagnostics.
@@ -525,6 +534,19 @@ a false positive. This checker does not resolve C++ symbol tables.
   backslash. Static Debian scripts follow the main package's phase policy,
   including a `triggered)` branch and non-zero unknown phase.
 
+- `tools/common/secret.hpp` owns bounded `--secret-file` loading for
+  `b33address`, `b33offlinekeys` and `keyinfo -b`: the file holds the base64
+  `i2cp.leaseSetSecret` value, is decoded by the router parser, and all
+  representations are wiped and never logged. `--secret-file` without `-b`
+  is a usage error and an invalid secret exits without output.
+- Perl static checkers are syntax-checked before dispatch. Under `/x`,
+  literal spaces in regexes are ignored (use `[ ]` or `\s+`), `#` starts a
+  comment, `@` interpolates even in double-quoted diagnostics, and CMake
+  regexes lack non-capturing groups. Allow only exact dependency tokens such
+  as Fedora `policycoreutils-python-utils` when scanning for interpreter
+  invocations; Arch `perl` package dependencies need a versioned token such
+  as `perl>=5.16` so the shell policy checker does not treat a package name as
+  an inline interpreter command.
 ## Do not
 
 - Do not compile, run tools, Perl/prove/shell tests, firewall commands,

@@ -32,6 +32,7 @@ rerun, cancel or mutate remote state without explicit authorization.
 - `.github/workflows/build-linux.yml`, `build-android.yml`,
   `validation.yml`, `build-linux-openssl3.yml`, `build-linux-openssl4.yml`,
   `build-openbsd.yml`, `build-windows.yml`, `packaging.yml`,
+  `debian-derivatives.yml`, `arch-artix.yml`, `apparmor-reproducibility.yml`,
   `rpm-distribution.yml`, `homebrew-formula.yml`,
   `packaging-metadata.yml`, `release-preparation.yml`,
   `agent-maintenance.yml`, `crypto-tsan.yml` and `security.yml`; the local
@@ -40,8 +41,12 @@ rerun, cancel or mutate remote state without explicit authorization.
   `docs/security/github-security.md`.
 - Packaging docs/checkers: `docs/packaging/README.md`,
   `COMPATIBILITY.md`, `REPRODUCIBILITY.md` and distribution pages;
-  `tests/check-{packaging,services,selinux-policy,legal-metadata,build-system}.cmake`
-  and `tools/scripts/update-packaging-metadata.pl`/`update-packaging-metadata.t`.
+  `tests/check-{packaging,services,selinux-policy,legal-metadata,build-system}.cmake`,
+  `scripts/packaging/check-packaging-inventory.pl`/`tools/tests/packaging-inventory.t`,
+  `tools/scripts/check-workflows.pl`,
+  `tools/scripts/update-packaging-metadata.pl`/`update-packaging-metadata.t`,
+  `check-doc-links.pl`/`check-doc-nav.pl` and `tools/tests/perl-portability.t`
+  workflow command coverage.
   Packaging changes remain Implemented / static and Pending CI until the
   relevant manual run passes; do not infer package/service/VM/AppArmor/
   SELinux validation from a static contract or from the historical 4.1.0
@@ -275,14 +280,16 @@ workflow, build or test.
 - Packaging continuation historical runs: `51415543404` metadata check
   succeeded; `51415543679` Homebrew failed with seven formula style offenses
   fixed statically; `51415543068` Fedora failed missing `pkgconfig(systemd)`,
-  SELinux `portcon` compile and VM lanes lacking `/dev/kvm`;
-  `51415564251` hit the service-contracts SELinux checker CMake regex error
-  and Agent Skills perl-portcritic inventory failure. Record these as
-  historical evidence in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md`, require
-  fresh runs on the published revision after static corrections, and never
-  invent outcomes for in-progress/unavailable runs or treat a successful
-  sibling/metadata job as package validation. Arch/Artix recipes and new
-  packaging docs have no dynamic validation lane yet.
+  SELinux `portcon` compile, Mock timeout/exit 137 and Atomic VM missing
+  `/dev/kvm`; `51415564251` hit the service-contracts SELinux checker CMake
+  regex error; `51415562961` failed the Agent Skills perlcritic inventory.
+  Record these as historical evidence in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md`,
+  require fresh runs on the published revision after static corrections, and
+  never invent outcomes for in-progress/unavailable runs or treat a successful
+  sibling/metadata job as package validation. New Debian-derivative
+  (Ubuntu 26.04/Devuan autopkgtest), Arch/Artix git, AppArmor/root-owned
+  output and workflow contract lanes remain Implemented / static until a
+  manual dispatch passes.
 
 - Ninja jobs can gather independent compiler failures with -- -k 0.
   Preserve pipeline failure propagation and gate CTest on a successful
@@ -892,6 +899,16 @@ and termination stack still do not identify the failing initializer.
   close and charge stale/replay violation budgets before refusing in
   every storage worker.
 
+- When a checker parses workflow shell lists, distinguish host paths from
+  container-invoked paths (for example `/ci/debian-derivative-test.sh` in
+  apparmor-reproducibility). `tests/check-build-system.cmake` string escapes
+  need literal quotes around `DESTINATION "${CMAKE_INSTALL_SYSCONFDIR}/..."`
+  needles, and Linux component smoke tests must assert the current
+  `i2pd.conf` sysusers/tmpfiles names. Skill/tooling contracts must allow the
+  exact Fedora package token without admitting interpreter invocations.
+- A source-contract failure is not compiler evidence: fix script syntax and
+  regexes first, rerun compile-free checks locally, then dispatch manual
+  workflows. Keep cancelled or early-stopped lanes open.
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic

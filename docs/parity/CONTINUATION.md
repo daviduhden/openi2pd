@@ -29,9 +29,9 @@ policy and no-desktop-JVM rule.
 - Main branch before this program's parity commits: `e182b2f72`.
 - The packaging/Android/TUI/SSU2 continuation is committed separately in
   early parity-program commits on `main`; see `git log`.
-- Structured register: 107 features, 198 unique proposals in 248 batch
-  rows. Existing TSV files are `docs/parity/data/features.tsv` and
-  `docs/parity/data/proposals.tsv`.
+- Structured register: 135 features, 227 unique proposals in 299 batch
+  rows (latest status: PARTIAL 156, IMPLEMENTED 49, DISCOVERED 22).
+  Data files: `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
 - The 2026-12-23 manual CI batch failures were static packaging/test
   issues (SELinux checker regex, Perl inventory registration,
   Windows MSYS2 permission skip, OpenBSD i2pdctl fixture UTF-8 write)
@@ -39,21 +39,29 @@ policy and no-desktop-JVM rule.
 
 ## Active fronts
 
-Subagents were launched for: full Java app/console inventory, router/
-netDb/transports, client protocols/I2PTunnel, I2PSnark and apps, admin
-TUI/Android/CLI, crypto/PQ, plus prior packaging research. Findings are
-integrated into new proposal rows and commits as they return.
+The December 24 static continuation integrated RSA, secret-blinded b33,
+I2PControl, address-book IDN/cadence, router/tunnel/netDb/transport,
+SOCKS/SAM/Streaming/IRC/datagram, I2PSnark tracker/peer/DHT fixes, static
+audit hardening (`PROP-2045`) and multi-distribution packaging remediation.
+All are Implemented / static, Pending CI compilation and Pending CI tests.
+No dynamic validation exists for these changes; the published 4.1.0 matrix
+is historical evidence only.
 
 ## Next concrete tasks
 
-1. Commit the parity register and push the coherent packaging/parity
-   baseline, then dispatch manual workflows and triage failures.
-2. Turn subagent findings into `FEAT-####` / `PROP-####` rows and pick
-   implementable P0/P1 fixes with disjoint file ownership.
-3. Implement high-impact gaps with focused regression tests, update
-   affected docs/skills/TSV, and run independent review agents before
-   committing and dispatching affected CI lanes.
-4. Review newer upstream `openssl` commits (after `fbae70ef`) and record
+1. Commit the integrated worktree in coherent English commits, push `main`,
+   and dispatch the affected manual Linux/OpenBSD/Windows/Android/Validation/
+   Packaging/Fedora/Debian-derivatives/Arch-Artix/AppArmor/Homebrew/metadata
+   workflows; triage only fresh run evidence.
+2. Keep open implementation work explicit: `PROP-2034` I2CP DeliveryStatus/
+   reliability, `PROP-2037` HostLookup request.timeout, `PROP-2040`
+   subscription HTTPS/redirect/comments, I2PSnark durable/session/endgame
+   gaps, `TorrentsTunnel::InitTorrentFiles` disk-domain mutation,
+   `NET-172`/`SEC-025` residuals and Android device/SAF checks.
+3. Continue Java differential fixtures and manual validation for RSA,
+   secret-blinded b33, I2CPControl, streaming/IRC, SAM/SOCKS and I2PSnark;
+   never equate source-contract tests with live interoperability.
+4. Review newer upstream `openssl` commits after `3919a967` and record
    per-commit dispositions in `docs/upstream-sync.md`.
 
 ## Constraints

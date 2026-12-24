@@ -3028,3 +3028,17 @@ policy correction, `PKG-029` tmpfiles-vs-upgrade mode decision and
 binary-package reproducibility (pinned inputs, prefix maps, two-build
 `diffoscope`) pending until evidence exists; static review and historical
 runs never count as validation.
+
+
+## December 24 static parity and packaging remediation (2026-12-24)
+
+Continue native parity and distribution hardening without changing the published
+4.1.0 release: RSA and secret-blinded b33 support, I2PControl parity, address-book
+IDN and subscription scheduling, store/tunnel/transport bounds, SOCKS/SAM/
+Streaming/IRC/client defaults, I2PSnark protocol fixes, static audit hardening
+and multi-distribution packaging checker remediation are implemented statically.
+Exit criteria: the full manual CI matrix passes on the next published main commit;
+`PROP-2034` delivery-status/reliability, `PROP-2037` HostLookup timeout,
+`PROP-2040` HTTPS/redirect/comment subscriptions, I2PSnark durable/session gaps,
+Android device checks and real package/service/SELinux/bootc runs remain open and
+must not be reported as validated until their evidence exists.
