@@ -56,6 +56,7 @@ if(NOT IS_DIRECTORY "${skills_root}")
 endif()
 
 set(expected_skills
+  openi2pd-agent-coordination
   openi2pd-android
   openi2pd-build
   openi2pd-ci
@@ -272,7 +273,21 @@ foreach(required_policy IN ITEMS
     "Update affected comments whenever implementation or interfaces change"
     "Do not retain comments that contradict the code"
     "Every repository modification MUST include an agent/skills synchronization step."
-    "Every repository change must include a meaningful, reusable update")
+    "Every repository change must include a meaningful, reusable update"
+    "ONE PROMPT AT A TIME."
+    "MULTIPLE SUBAGENTS PER PROMPT."
+    "MANDATORY SYNCHRONIZATION BEFORE COMPLETION."
+    "NO ORPHANED SUBAGENTS."
+    "NO PREMATURE FINAL RESPONSES."
+    "NO EXECUTION OF SUBSEQUENT INDEPENDENT PROMPTS UNTIL THE CURRENT PROMPT HAS FULLY TERMINATED."
+    "## Sequential prompt execution and subagent coordination"
+    "States MUST be equivalent to `PENDING`, `RUNNING`, `WAITING`,"
+    "1. Query the state of every created subagent."
+    "10. Close subagents that are no longer needed"
+    "After a context compaction, it MUST reconstruct the active"
+    "Every requirement of the active prompt has been reviewed."
+    "No subsequent independent prompt has been started."
+    "`.codex`, `.opencode`, `.claude`")
   string(FIND "${agents_text}" "${required_policy}" policy_position)
   if(policy_position EQUAL -1)
     message(FATAL_ERROR "AGENTS security policy drift: ${required_policy}")
@@ -307,6 +322,50 @@ foreach(required_skill_rule IN ITEMS
   string(FIND "${linux_windows_skill}" "${required_skill_rule}" rule_position)
   if(rule_position EQUAL -1)
     message(FATAL_ERROR "Linux/Windows skill policy drift: ${required_skill_rule}")
+  endif()
+endforeach()
+
+file(READ "${skills_root}/openi2pd-agent-coordination/SKILL.md" coordination_skill)
+foreach(required_skill_rule IN ITEMS
+    "coordination-procedures.md"
+    "Sequential prompt execution and subagent coordination"
+    "synchronization barrier"
+    "context compaction"
+    "FAILED"
+    "BLOCKED"
+    "CANCELLED"
+    "INTEGRATED"
+    "VERIFIED")
+  string(FIND "${coordination_skill}" "${required_skill_rule}" rule_position)
+  if(rule_position EQUAL -1)
+    message(FATAL_ERROR "agent-coordination skill policy drift: ${required_skill_rule}")
+  endif()
+endforeach()
+
+file(READ
+  "${skills_root}/openi2pd-agent-coordination/references/coordination-procedures.md"
+  coordination_reference)
+foreach(required_reference_rule IN ITEMS
+    "1. Query the state of every created subagent."
+    "10. Close subagents that are no longer needed"
+    "17 items in"
+    "Main finishes before subagents"
+    "One subagent much slower"
+    "Subagent failure during implementation"
+    "Subagent creates descendants"
+    "Concurrency limit reached"
+    "Context compaction"
+    "Queued independent prompt"
+    "User clarification mid-execution"
+    "Two subagents need same file"
+    "Independent review finds regression"
+    "Timeout before subagent"
+    "User cancels current task")
+  string(FIND "${coordination_reference}" "${required_reference_rule}"
+    reference_position)
+  if(reference_position EQUAL -1)
+    message(FATAL_ERROR
+      "agent-coordination reference policy drift: ${required_reference_rule}")
   endif()
 endforeach()
 

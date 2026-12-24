@@ -18,6 +18,10 @@ Continuous Learning` section that applies this policy after task changes.
 
 ## Selection
 
+For significant multi-step, parallel or delegated work, also load
+`openi2pd-agent-coordination` for the operational procedures and scenario
+checklist that implement the active-prompt policy in `AGENTS.md`.
+
 Load the smallest set that covers the change:
 
 1. Start with the subsystem skill (`openi2pd-torrent`, `openi2pd-tui`,
@@ -60,6 +64,7 @@ by `openi2pd-tui`.
 
 | Skill | Use for | Primary scope |
 |---|---|---|
+| `openi2pd-agent-coordination` | Single-prompt sequencing, parallel subagents, file ownership, task registry, synchronization barriers and context recovery | Agent execution and coordination procedures |
 | `openi2pd-cpp23` | C++23 refactors, OOP, Modern.h, RAII, spans, expected, owned lifetimes | `libi2pd/`, `libi2pd_client/` |
 | `openi2pd-memory-security` | Parser bounds, concurrency, lifetime and security audits | Protocol/crypto/client parsers |
 | `openi2pd-i2p-interop` | Java 2.14.1 comparison target; historical 2.14.0/2.13.0 evidence | Transports, netDb, client protocols |
@@ -84,10 +89,14 @@ by `openi2pd-tui`.
 - Read `AGENTS.md` `## Mandatory operating policy`, the selected `SKILL.md`
   and only the referenced material needed for the task. Consult `TODO.md`,
   `ROADMAP.md`, `PROGRESS.md` and applicable instructions before editing.
-- Launch at least one read-only reconnaissance subagent before modifying
-  code when subagents are available; distribute broad work across
-  specialized subagents with disjoint files and let the coordinator review
-  and integrate every result. Do not let two agents edit the same file.
+- Follow the strict active-prompt coordination and mandatory synchronization
+  policy in `AGENTS.md`: process one independent user prompt at a time,
+  use specialized subagents from the start for non-trivial work, keep
+  explicit disjoint write scopes, and do not finalize while delegated or
+  internal work is active. If subagents are unavailable, report the
+  limitation and continue authorized static work directly without
+  abandoning pending tasks. Load `openi2pd-agent-coordination` for the
+  operational procedure.
 - Implement real fixes and prepared regressions instead of stopping at a
   descriptive audit unless the task is explicitly read-only. Search the
   repository for equivalent patterns whenever a defect or warning is found.

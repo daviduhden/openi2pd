@@ -147,11 +147,15 @@ running router and `nc`.
 
 The compile-free `agent-skills-static` check reads `.agents/skills/README.md`,
 every `SKILL.md` and `references/*.md`. It verifies the exact directory
-inventory against the README, single-line frontmatter/name/description bounds,
-required sections including `Known issues and decisions`, `Do not`, `AGENTS.md`
-references, reference links, orphan references and LICENSE headers. It does
-not execute a skill, build a target or call an external validator; manual CI
-execution remains pending.
+inventory (including `openi2pd-agent-coordination`) against the README,
+single-line frontmatter/name/description bounds, required sections including
+`Known issues and decisions`, `Do not`, `AGENTS.md` references, reference
+links, orphan references and LICENSE headers, and pins the fundamental
+active-prompt, parallel-subagent, synchronization-barrier and completion
+policy statements in `AGENTS.md`, plus all 12 scenario labels and the
+barrier/checklist records in the coordination reference. It does not execute
+a skill, build a target or call an external validator; manual CI execution
+remains pending.
 
 The compile-free `control-security-static` contract pins BOB secret redaction,
 weak callback ownership, receiver/admission shutdown seams, I2PControl
@@ -740,7 +744,7 @@ current uncommitted tree.
 | Unit tests and `tools-smoke` | Historical: 48/48 on 2026-10-18; no current run |
 | ASan/UBSan/TSan | Separate manual CI jobs are prepared; the published 4.0.0 candidate passed the validation lanes, but current worktree changes require a fresh run |
 | Build-system static check | `build-system-static` prepared, including dependency-floor, removed-compatibility and test/fuzzer inventory assertions; static check passes, no build execution |
-| Agent Skills static check | `agent-skills-static` passed locally as a compile-free source check for exact inventory, README, frontmatter/name, required sections including `Known issues and decisions`, `AGENTS.md`, reference links and LICENSE headers; CI execution pending |
+| Agent Skills static check | `agent-skills-static` passed locally as a compile-free source check for the 19-skill exact inventory, README, frontmatter/name, required sections including `Known issues and decisions`, `AGENTS.md` coordination-policy fundamentals, all 12 coordination scenarios, barrier/checklist records, reference links and LICENSE headers; CI execution pending |
 | Translation check | `i18n-static` validates native catalog registration, TUI selection/boundaries and Android locale metadata without compiling; CI execution pending |
 | Language modernization check | `language-modernization-static` validates the AGENTS.md modernization and Continuous Agent & Skills Maintenance policy, C++23/Java 25 levels, availability matrix, Strategy/`jthread`/registry seams and typed Java models without compiling; CI execution pending |
 | CTest registration and labels | Static inventory prepared; Linux-only and OpenBSD-only tests are registered on their host, with i2p/security/memory/ipc/tui/torrent/tools/perl/interop/platform/android groups; CTest execution pending CI |
