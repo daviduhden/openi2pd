@@ -129,8 +129,10 @@ Helper commands:
   and writes a report that explicitly records container enforcement as not
   tested.
 - `contrib/ci/reproducibility-compare.sh DIR_A DIR_B REPORT_DIR`
-  compares matching package artifacts with SHA-256 and runs `diffoscope`
-  for each pair. It truncates `SHA256SUMS.a`/`SHA256SUMS.b` per run, exits
+  compares matching binary and source package artifacts (`.deb`, `.ddeb`,
+  `.dsc`, source tarballs) with SHA-256 and runs `diffoscope` for each pair;
+  `.buildinfo`/`.changes` are excluded because `Build-Date` is wall-clock
+  metadata. It truncates `SHA256SUMS.a`/`SHA256SUMS.b` per run, exits
   non-zero when package bytes differ or diffoscope fails/times out even if a
   SHA matches, and records the result in `comparison.txt` and per-file
   diffoscope reports.

@@ -102,12 +102,17 @@ packaging difference, not a guarantee.
 A manual `apparmor-reproducibility.yml` workflow is prepared with a
 `debian-reproducibility` job that builds Debian packages twice from
 identical input paths in separate containers (`MODE=repro-build`), then runs
-`contrib/ci/reproducibility-compare.sh` to compare artifact lists, SHA-256
-digests and per-artifact `diffoscope` reports; it truncates the per-run
-`SHA256SUMS.a`/`SHA256SUMS.b` files, fails on a byte difference or any
-diffoscope tool failure/timeout even when SHA digests match, and uploads
-evidence only without publishing. No run result exists for this revision,
-so package-byte reproducibility remains **Pending CI** rather than a claim. The static
+`contrib/ci/reproducibility-compare.sh` to compare reproducible binary and
+source package artifacts (`.deb`, `.ddeb`, `.dsc`, `.orig.tar.*`,
+`.debian.tar.*`) by SHA-256 and per-artifact `diffoscope` reports; it
+truncates the per-run `SHA256SUMS.a`/`SHA256SUMS.b` files, fails on a byte
+difference or any diffoscope tool failure/timeout even when SHA digests
+match, and uploads evidence only without publishing. `.buildinfo` and
+`.changes` are excluded because `dpkg-genbuildinfo` embeds the wall-clock
+`Build-Date` (and `.changes` embeds the buildinfo checksum); the actual
+packages were byte-identical in the `2f03deae6` run. No run result exists
+for the current revision, so package-byte reproducibility remains
+**Pending CI** rather than a claim. The static
 Debian package under `contrib/static/debian/` is separate and has
 additional toolchain/network gaps below.
 

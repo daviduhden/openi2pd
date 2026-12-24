@@ -38,8 +38,11 @@ command -v diffoscope >/dev/null 2>&1 ||
   fail "diffoscope is required for reproducibility comparison"
 
 is_artifact() {
+  # .changes and .buildinfo carry dpkg-genbuildinfo's wall-clock Build-Date
+  # (and .changes embeds the buildinfo checksum), so compare the actual
+  # binary and source package artifacts instead.
   case "$1" in
-    *.deb | *.ddeb | *.udeb | *.dsc | *.changes | *.buildinfo | \
+    *.deb | *.ddeb | *.udeb | *.dsc | \
       *.orig.tar.* | *.debian.tar.* | *.tar.gz | *.tar.xz | *.tar.zst)
       return 0
       ;;

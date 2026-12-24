@@ -539,6 +539,11 @@ of manager startup and of the existing start-limit settings.
   explicit build-package installation, `.SRCINFO` comparison, namcap and
   combined `pacman -U` runtime checks) so an init recipe does not fail just
   because the base package is not yet in the pacman database.
+- Debian `dpkg-genbuildinfo` records the actual wall-clock `Build-Date`, so
+  two clean builds cannot produce identical `.buildinfo` (and `.changes`
+  embeds the buildinfo checksum) even when every `.deb`, `.ddeb`, `.dsc`
+  and source tarball is byte-identical. The reproducibility comparator
+  excludes those metadata files and compares actual package artifacts.
 
 ## Do not
 
