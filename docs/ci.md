@@ -83,8 +83,11 @@ for unrelated jobs:
 
 - `build-linux.yml` runs the component install/consumer check, an opt-in
   Ubuntu GCC 13/Clang 17 distribution-floor lane with eight unprivileged worker
-  cases, a reduced `WITH_TORRENTS=OFF` build/test job, and the pinned Java
-  interop-reference validation.
+  cases, a reduced `WITH_TORRENTS=OFF` build/test job, the pinned Java
+  interop-reference/vector/identity job, and an opt-in
+  `java_mixed_interop` job (OpenSSL 3.x/4.x matrix) that stages isolated Java
+  2.14.1 and native routers on private network ID 42 for bidirectional I2CP
+  payload exchange. `check-workflows.pl` requires both opt-in job gates.
 - `build-android.yml` runs the arm64-v8a and x86_64 build/unit/Lint/APK lanes
   and, opt-in through `android_ui`, the API 29 emulator UI/accessibility lane;
   `android-sign` is enabled only by the explicit release-signing input.
@@ -196,13 +199,28 @@ the component-install lane checks every tool binary, `i2pdctl` and
 - The `interop` job checks the current comparison target `i2p-2.14.1` with
   `check-reference.sh`. A separate read-only `i2p-2.13.0` checkout validates
   the historical vectors' source-line provenance using `check-vectors.pl`.
-  Both checkouts are temporary and external to the source tree. Neither
-  reference verification nor historical fixture checks establish 2.14.1
-  interoperability. The job never contacts a live I2P peer or publishes.
-  The opt-in CMake target `hybrid-peer` compiles the Java endpoint
-  outside the checkout. CTest `interop-hybrid` uses anonymous pipes
+  Both checkouts are temporary and external to the source tree. The job also
+  builds `interop-vector-peer` (production I2NP/I2CP/SAM parsers), runs
+  `interop-vectors` and `interop-reference-vectors`, exercises
+  `identity-peer` in both directions against Java-generated Ed25519, P-256,
+  P-384, P-521 and RSA-2048 destinations, and passes the JUnit XML through
+  `tests/interop/check-ctest-verdicts.pl` to require exactly the named
+  successful testcases. Neither reference verification nor historical fixture
+  checks establish 2.14.1 interoperability. The job never contacts a live I2P
+  peer or publishes. The opt-in CMake target `hybrid-peer` compiles the Java
+  endpoint outside the checkout. CTest `interop-hybrid` uses anonymous pipes
   for 22 exchanges and uploads only the verdict XML. This target
   requires ML-KEM on the selected Linux OpenSSL provider.
+- The opt-in `mixed-interop` job (input `java_mixed_interop`, default false)
+  clones the pinned Java 2.14.1 tag, builds its router, compiles
+  `MixedRouterExchange.java`, builds the native `i2pd`, and runs
+  `mixed-router-exchange.sh` with a 300-second outer timeout. The script uses
+  loopback only, private network ID 42, loopback NTCP2/SSU2/I2CP ports,
+  disabled proxy/SAM/BOB/TUI/I2PControl, seeds each router's signed
+  `router.info` into the other's canonical netDb shard, and verifies exact
+  bidirectional I2CP datagram payloads. It reads no credentials, starts no web
+  console and makes no public-network contact. No result exists for the
+  current worktree until that manual job is dispatched.
 - The sanitizer matrix builds ASan+UBSan, UBSan-only and TSan configurations
   separately and runs the full CTest suite serially with 300 s per-test
   budgets. Sanitizer failures are not suppressed.

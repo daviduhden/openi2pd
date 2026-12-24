@@ -1963,10 +1963,15 @@ rate resets. `b31431ba` and `5bcf6101` were already equivalent (the DSA path is
 stricter here). GNU `Makefile.linux` and the removed Debian quilt patch stay
 omitted, and no web console or legacy build file returns.
 
-`Signer::Sign` is still `void`; all-zero signature publication on a provider
-without DSA remains a planned fallible-interface change, not a fix. Status:
-Implemented / static; Pending CI compilation; Pending CI tests. No compiler,
-test runner, workflow dispatch, commit or push occurred for this window.
+At that review `Signer::Sign` was still `void`; all-zero signature
+publication on a provider without DSA remained a planned fallible-interface
+change, not a fix. Superseded (source review 2026-12-24): `Signer::Sign`
+now returns `bool`, `Signer::SignVerified` verifies before publishing, and
+LocalLeaseSet2/
+LocalEncryptedLeaseSet2 self-verify; `CRY-236` is Implemented / static.
+Status: Implemented / static; Pending CI compilation; Pending CI tests. No
+compiler, test runner, workflow dispatch, commit or push occurred for this
+window.
 
 ## Feature-parity audit continuation (2026-10-25, static)
 
@@ -2047,13 +2052,14 @@ initialisers are fallible. An SSU2 Retry authenticated only by the public intro
 key may not change version unless the signed RouterInfo advertises that exact
 maximum, and NTCP2 never randomly downgrades a PQ peer.
 
-Open and tracked: type-5/7 NSR vectors (CRY-206..214), fallible `Signer::Sign`
-and LS2 self-verification (CRY-236), capacity-wide secret cleansing (CRY-237),
-adaptive ratchet/ElGamal ordering and the 200 ms multi-NS gate (CRY-238),
-variable-time provider-free Ed25519 signing, and LibreSSL/restricted-provider
-lanes. Status: Implemented / static; Pending CI compilation; Pending CI tests.
-No compiler, test runner, sanitizer, provider matrix, Java peer, workflow
-dispatch, commit or push occurred.
+Open and tracked: type-5/7 NSR vectors (CRY-206..214), capacity-wide secret
+cleansing (CRY-237), adaptive ratchet/ElGamal ordering and the 200 ms multi-NS
+gate (CRY-238), variable-time provider-free Ed25519 signing, and
+LibreSSL/restricted-provider lanes. (Superseded source review 2026-12-24:
+fallible `Signer::Sign` and LS2 self-verification are implemented
+statically, closing CRY-236.) Status: Implemented / static; Pending CI
+compilation; Pending CI tests. No compiler, test runner, sanitizer, provider
+matrix, Java peer, workflow dispatch, commit or push occurred.
 
 ## netDb and LeaseSet continuation (2026-10-26, static)
 
@@ -2081,13 +2087,18 @@ signed outer published time is strictly newer. Reply-key 0x12 remains
 fail-closed: Java has no sender/KDF and answers cleartext; do not invent a KDF
 or a cleartext fallback.
 
-Open and tracked: client Meta resolution (I2P-016), exploratory garlic
-forwarding, encrypted RI/EXPL replies, probabilistic store admission/go-away,
-per-use stale-RI expiry, throttle eviction, `m_AcceptUpdates` ordering,
-asynchronous reseed, local RI address COW (SEC-025) and netDb pool lifetime.
-Status: Implemented / static; Pending CI compilation; Pending CI tests. No
-compiler, test runner, sanitizer, Java peer, live floodfill, workflow dispatch,
-commit or push occurred.
+Open and tracked: exploratory garlic forwarding, encrypted RI/EXPL replies,
+probabilistic store admission/go-away, per-use stale-RI expiry, throttle
+eviction, `m_AcceptUpdates` ordering, asynchronous reseed, local RI address
+COW (SEC-025) and netDb pool lifetime. (Corrected 2026-12-24: client
+MetaLeaseSet resolution I2P-016 is not a Java 2.14.1 gap and is Dropped;
+Java client send paths reject MetaLeaseSet with
+STATUS_SEND_FAILURE_META_LEASESET and do not follow Meta entries, while
+native I2CP reports the MetaLeaseSet status. Reverse blind-data cache
+remains `PROP-2005`.) Status:
+Implemented / static; Pending CI compilation; Pending CI tests. No compiler,
+test runner, sanitizer, Java peer, live floodfill, workflow dispatch, commit
+or push occurred.
 
 ## Tunnel, I2NP and garlic continuity (2026-10-26, static)
 
@@ -2269,13 +2280,15 @@ console. New TUI strings should be added to all four catalogs; English fallback
 is a temporary state tracked as `I18N-004`.
 
 Open and tracked: HTTP keep-alive/pipelining, IRC `ircclient`/DCC, UDP/torrent
-tunnels in the start/stop registry, Streaming `limitAction` `http`/custom,
-synchronous bootstrap reseed, UPnP status in the UIs, Windows local-socket peer
-credentials, feed retraction depending on the sidecar, and all dynamic
-evidence. Status: Implemented / static; Pending CI compilation; Pending CI
-tests. No compiler, test runner, sanitizer, fuzzer, Gradle/device, live proxy/
-tunnel/reseed/IGD/NTP/BOB/Java peer, workflow dispatch, commit or push
-occurred.
+tunnels in the start/stop registry, synchronous bootstrap reseed, UPnP status
+in the UIs, Windows local-socket peer credentials, feed retraction depending
+on the sidecar, and all dynamic evidence. (Later continuations implemented
+Streaming `limitAction` `http`/custom and `http503` under `PROP-2043`, and
+address-book HTTPS fail-closed plus comment parsing under `PROP-2051`; TLS
+fetching/redirects remain open.) Status: Implemented / static; Pending CI
+compilation; Pending CI tests. No compiler, test runner, sanitizer, fuzzer,
+Gradle/device, live proxy/tunnel/reseed/IGD/NTP/BOB/Java peer, workflow
+dispatch, commit or push occurred.
 
 ## Privilege-separation continuation (2026-10-26, static)
 
@@ -3953,13 +3966,15 @@ implemented-static inventory, prepared tests and deferred candidates are
 in `docs/FEATURE-PARITY.md` and `PROGRESS.md`. Address-book signed
 Proposal 112 entries now verify canonical preimages and stage actions in
 the explicit local review queue; origin matching alone is never
-authenticity. The product version centralizes in `libi2pd/version.h`; the
-I2P wire version remains 0.9.70 and the network ID remains 2. Release
-tags, artifact provenance, checksum and publication rules live in
-`openi2pd-release`; each stable release exists only as an immutable tag
-on the validated main commit. Static implementation is not dynamic
-validation: record exact manual CI runs and keep unresolved platform,
-interoperability and isolation limits explicit in the readiness register.
+authenticity. The product version centralizes in `libi2pd/version.h`; at
+this historical audit the I2P wire version was 0.9.70 (the later December
+24 parity continuation advances it to 0.9.71 to match Java 2.14.1's
+published API version) and the network ID remains 2. Release tags,
+artifact provenance, checksum and publication rules live in
+`openi2pd-release`; each stable release exists only as an immutable tag on
+the validated main commit. Static implementation is not dynamic validation:
+record exact manual CI runs and keep unresolved platform, interoperability
+and isolation limits explicit in the readiness register.
 
 ## Manual CI regression follow-up (2026-12-22, static)
 
@@ -4043,10 +4058,12 @@ notice inventory (`contrib/static/BUNDLED-NOTICES`).
 ## openi2pd 4.1.0 release candidate (2026-12-22, static)
 
 openi2pd 4.1.0 is the next stable candidate after the published 4.0.0
-release. The product triple in `libi2pd/version.h` is 4.1.0; the I2P wire
-version remains 0.9.70, network ID remains 2, IPC remains protocol 6, and
-configuration, persisted formats, ABI and service identities stay
-compatible. Android keeps applicationId `dev.uhden.i2pd` and namespace
+release. The product triple in `libi2pd/version.h` is 4.1.0; at the
+historical candidate the I2P wire version was 0.9.70 (the later December 24
+parity continuation advances the worktree to 0.9.71 to match Java 2.14.1's
+published API version without moving any release tag), network ID remains 2,
+IPC remains protocol 6, and configuration, persisted formats, ABI and
+service identities stay compatible. Android keeps applicationId `dev.uhden.i2pd` and namespace
 `dev.uhden.i2pd.router`, with versionName 4.1.0 and base versionCode
 4010000 plus ABI offsets: arm64-v8a signed 4010003, x86_64 4010004 and
 universal 4010005, all above the 4.0.0 codes while retaining the existing
@@ -4436,8 +4453,10 @@ Load-bearing boundaries from this continuation:
   client tags/PASS/AUTHENTICATE/CAP/USER/PONG/PART/QUIT filtering keeps
   DCC blocked. Address-book IDN canonicalizes xn-- labels and subscription
   scheduling caches fetch timestamps, backs off failed persistence and
-  re-arms after future exceptions. HTTPS/redirect/comment parity in
-  `PROP-2040` and I2CP `request.timeout` in `PROP-2037` remain open.
+  re-arms after future exceptions. Later December 24 fixes add leading-`;`/
+  trailing-`#` subscription comments and HTTPS fail-closed without downgrade
+  (`PROP-2051`), plus I2CP HostLookup `request.timeout` completion (`PROP-2052`);
+  address-book TLS fetching and bounded redirects remain open (`PROP-2040`).
 - Ratchet ACK obligations/timestamps commit only after complete wrapping;
   inbound ACK obligations use the dedicated monotonic 600-second bound;
   tag cleanup uses state -> tags -> tagset leaf locking with safe shrink
@@ -4519,3 +4538,89 @@ ownership, OpenBSD runtime pledge feature floor, device/provider/enforcing/
 package runtime evidence and Stream caller-affinity review. No local compiler,
 CTest, sanitizer, Gradle, package or workflow was run and no CI evidence is
 attributed to these unpublished local changes.
+
+## Interoperability harness and parity alignment (2026-12-24, static)
+
+The current worktree advances `libi2pd/version.h` I2P wire/API version to
+`0.9.71`, matching Java 2.14.1 `CoreVersion.PUBLISHED_VERSION` on network ID
+2; product version 4.1.0 and historical release artifacts remain `0.9.70`.
+All changes in this continuation are Implemented / static, Pending CI
+compilation and Pending CI tests; no current-worktree compiler, CTest,
+sanitizer, Gradle, Java peer, mixed-router, package or workflow run exists.
+
+Load-bearing rules:
+
+- Manual opt-in gates: `build-linux.yml` `mixed-interop` is gated by
+  `java_mixed_interop` (default false) and `check-workflows.pl` pins the
+  gate. The job uses loopback only on private network ID 42, disabled
+  reseed/proxies/SAM/BOB/TUI/I2PControl, seeded signed RouterInfo files in
+  canonical netDb shards, and exact bidirectional I2CP datagram payloads; it
+  reads no credentials, starts no web console and makes no public-network
+  contact. Never describe it as executed without the manual run.
+- Interop verdicts are exact: `tests/interop/check-ctest-verdicts.pl` fails
+  on missing, duplicate, unexpected, non-`run`, disabled or
+  failure/error/skipped JUnit cases. `interop-vector-peer` links production
+  I2NP/I2CP/SAM parsers and runs through `check-vectors.pl --binary` with a
+  30-second per-case alarm; accepted I2NP cases can declare
+  `checksum_valid:false` (Java fast-reader DatabaseLookup behavior). The
+  `i2np-header-bad-checksum` fixture is an accepted typed parse in
+  `vectors/valid/`, not a malformed rejection; keep `docs/file-headers.md`
+  path/reason synchronized. A passing local static check is not Java
+  interoperability.
+- Strict RSA verification is the default: `IdentityEx`/`PrivateKeys`
+  verify RSA in Java byte-array `SHA*withRSA` DigestInfo mode; pass explicit
+  `RSASignatureMode::RawDigest` only for SU3/hash-operand paths and raw
+  RouterInfo fixture controls. `RSAVerifier`'s `LegacyAny` constructor
+  default is compatibility-only, not the identity publication default.
+- Bidirectional identity exchange signs serialized destination bytes with
+  Java private keys for Ed25519, P-256, P-384, P-521 and RSA-2048; native
+  verification requires canonical identity re-serialization, exact signature
+  extent, valid signature and rejects altered signature/destination bytes.
+- Reseed trust uses Java's directory split: `.crt` certificates under
+  `certificates/reseed`, `.crl` revocations under `certificates/revocations`;
+  legacy `.crl` under `certificates/reseed` remains accepted, `.crt` under
+  `certificates/revocations` is ignored. Both complete manifests are hashed
+  and compared before publication; CRL signatures remain operator-provisioned
+  trust, not independently authenticated.
+- I2PControl `knownpeers` subtracts the local router (0 stays 0) and
+  `i2p.router.net.status[.v6]` maps native RouterStatus plus
+  hidden/inbound-TCP/floodfill/fast states to Java `NETWORK_STATUS` ordinals
+  0..14 (firewalled warning priority inbound TCP > floodfill > fast).
+- Address-book subscriptions treat leading `;` as a full-line comment and
+  truncate at `#` anywhere; `https` sources are retained but fail closed
+  without plaintext downgrade. TLS fetching and bounded I2P-only redirects
+  remain open.
+- I2CP HostLookup uses a 15 s default minus 500 ms when above 1.5 s, cancels
+  its timer on completion, reports option-specific `LeaseSetLookupFailure`
+  only for option requests, and suppresses stale completion.
+- Garlic clove `0x10` skips a four-byte delay instruction after mode-specific
+  fields in encrypt/decrypt; tunnel-endpoint initial fragments honor `0x04`
+  extended options (one-byte length, opaque bytes before fragment size) and
+  drop truncated headers. Compact I2NP/NTCP2/SSU2 dates round nearest-second
+  half-up and reconstruct as `seconds * 1000 + 500`.
+- Torrent rules: HTTP tracker default connection port 80 and explicit URL
+  port in `Host` without rewriting stored URLs; UDP dispatch failure returns
+  false and enters the failure ladder; peer inactivity is 240 s only for an
+  unwanted remote seed, else 480 s, using both send and receive activity;
+  legacy BEP 5 PORT type 9 accepts only 1..65534 on established authenticated
+  non-private DHT-capable peers with the shared hint throttle. Extension
+  handshake omits `metadata_size` without valid info, rejects remote
+  `metadata_size` outside 1..8 MiB, emits `p` and `upload_only=1` for partial
+  seeds; private announce is primary-only, tracker query parameters merge, and
+  initial discovery sends `event=started`. Android minimal magnets allow only
+  optional `dn` and matching `xl`.
+- Stale tracking corrected by source: `Signer::Sign` is `bool` with
+  `Signer::SignVerified` and LocalLeaseSet2/encrypted LeaseSet self-verify
+  (`CRY-236` Implemented / static); client MetaLeaseSet resolution `I2P-016`
+  is Dropped as not a Java 2.14.1 gap (Java client send paths reject
+  MetaLeaseSet with STATUS_SEND_FAILURE_META_LEASESET and do not follow Meta
+  entries; native I2CP reports `MetaLeaseSet` status); `FEAT-0001` wire
+  version is 0.9.71.
+- Open residuals: I2PControl hashed password persistence (`PROP-2018`);
+  address-book TLS/redirect implementation (`PROP-2040`); HTTP server-tunnel
+  pipelining second-request policy; Streaming per-destination access/
+  `limitAction` options; torrent tracker deadlines, UDP transaction
+  retransmission/backoff and Java's 1,638,400-byte BEP 9 peer ceiling versus
+  the native unified 8 MiB ceiling; Android UI `TORRENT-CREATE-V1`/cancel
+  commands; global network/router/verifier privilege separation; and Android
+  device/UI, SELinux/AppArmor enforcing and package runtime evidence.

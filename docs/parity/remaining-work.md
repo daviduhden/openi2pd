@@ -52,7 +52,17 @@ applications and administrative operations.
   Java distribution (PROP-2010).
 - Address-book blockfile compatibility and update/plugin policy
   (PROP-2011/2012).
-- Client MetaLeaseSet resolution and negative cache (PROP-2005..2007).
+- Reverse blind-data cache and client destination negative cache
+  (PROP-2005, PROP-2007); MetaLeaseSet parsing/serving and I2CP status
+  reporting exist and `I2P-016` client resolution is dropped as not a
+  Java 2.14.1 gap.
+- Current residual batch: I2PControl hashed password persistence
+  (`PROP-2018`), address-book TLS/redirect implementation (`PROP-2040`),
+  HTTP server-tunnel pipelining second-request policy, Streaming
+  per-destination access/`limitAction` options, torrent tracker deadlines,
+  UDP transaction retransmission/backoff and BEP 9 peer ceiling, Android UI
+  torrent creation V1/cancel commands, and global/device/enforcing/package
+  runtime evidence.
 
 ## P3/P4 user experience, platforms and distribution
 

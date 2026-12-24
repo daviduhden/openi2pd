@@ -67,7 +67,7 @@ Option                                 | Description
 conf                                   | Config file (default: ~/.i2pd/i2pd.conf or /var/lib/i2pd/i2pd.conf). This parameter will be silently ignored if the specified config file does not exist.
 tunconf                                | Tunnels config file (default: ~/.i2pd/tunnels.conf or /var/lib/i2pd/tunnels.conf)
 tunnelsdir                             | Path to extra tunnels' configs folder. All *.conf files inside are automatically loaded (recommended for modular setups) default: or /var/lib/i2pd/tunnels.d or ~/.i2pd/tunnels.d
-certsdir                               | Path to certificates used for verifying .su3, families (default: )
+certsdir                               | Path to certificates used for verifying .su3, families (default: ). Reseed signer certificates live under `certificates/reseed`; revocation lists live under `certificates/revocations` (legacy CRLs under `certificates/reseed` are still accepted).
 pidfile                                | Where to write pidfile (default: `<datadir>/i2pd.pid`, not used in Windows; packaged services pass `/run/i2pd/i2pd.pid`)
 log                                    | Logs destination: stdout, file, syslog (stdout if not set or invalid) (if daemon, stdout/unspecified are replaced by file in some cases)
 logfile                                | Path to logfile (default - autodetect)
@@ -400,6 +400,10 @@ i2pcontrol.password                    | I2P control authentication password. (d
 i2pcontrol.cert                        | I2P control HTTPS certificate file name. (default: i2pcontrol.crt.pem)
 i2pcontrol.key                         | I2P control HTTPS certificate key file name. (default: i2pcontrol.key.pem)
 
+Password changes through I2PControl are runtime-only and are not written
+back to a hashed credential artifact; update the configuration file to
+persist a new password. Hashed password persistence remains open.
+
 ### UPNP
 
 Option                                 | Description
@@ -428,6 +432,14 @@ i2p.noReseed                           | Alias for `reseed.disable`. (default: f
 reseed.proxy                           | Url for https/socks reseed proxy
 reseed.floodfill                       | Ignored. Always empty. Path to router info of floodfill to reseed from.
 reseed.followredirect                  | Follow redirects when reseeding from URLs (default: false)
+
+Reseed trust files follow Java's directory split: signer certificates are
+loaded from `certificates/reseed/*.crt`, and operator revocation lists from
+`certificates/revocations/*.crl`. A legacy `.crl` file placed under
+`certificates/reseed` is still accepted for compatibility, but `.crt` files
+under `certificates/revocations` are ignored. Both directories are compared
+as complete manifests before a new trust snapshot is published; malformed,
+unreadable or out-of-window trust files fail closed.
 
 ### Operator blocklist
 
@@ -490,7 +502,15 @@ Option                                 | Description
 addressbook.enabled                    | Enable or disable AddressBook. (default: true)
 addressbook.defaulturl                 | AddressBook subscription URL. Only used to initialize the AddressBook.
 addressbook.subscriptions              | AddressBook subscriptions URLs, separated by comma. Note that defaulturl is not added to subscriptions URLs
+addressbook.updateintervalhours        | Automatic subscription refresh interval in hours, 1–168 (default: 12).
 addressbook.hostsfile                  | File to dump AddressesBook in hosts.txt format
+
+`subscriptions.txt` follows Java's subscription parser: a line whose first
+character is `;` is a full-line comment and `#` starts a comment anywhere on
+the line, including after a URL. HTTPS subscription fetching is not
+implemented; an `https` source is retained in configuration but fails closed
+rather than being fetched as cleartext HTTP. TLS verification and bounded
+redirects remain open.
 
 ### Limits
 

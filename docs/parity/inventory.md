@@ -15,26 +15,26 @@ state, linked legacy IDs and notes.
 
 ## Current snapshot
 
-The register currently records 135 feature rows across these categories:
+The register currently records 138 feature rows across these categories:
 
 | Category | Rows |
 |---|---:|
 | app | 63 |
-| core | 27 |
-| router | 25 |
+| core | 29 |
+| router | 26 |
 | config | 11 |
 | distribution | 6 |
 | platform | 3 |
 
-Latest status distribution (2026-12-24 static continuation):
+Latest status distribution (2026-12-24 parity continuation):
 
 | Status | Rows |
 |---|---:|
-| PARTIAL | 64 |
+| PARTIAL | 63 |
 | ARCHITECTURE_SPECIFIC | 25 |
-| IMPLEMENTED | 21 |
-| DIFFERENT | 8 |
+| IMPLEMENTED | 26 |
 | EQUIVALENT | 6 |
+| DIFFERENT | 7 |
 | DISCOVERED | 4 |
 | MISSING | 4 |
 | NOT_EVALUATED | 2 |

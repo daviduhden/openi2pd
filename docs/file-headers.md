@@ -108,8 +108,8 @@ for third-party licenses. The supplied logo-original.png is unchanged.
 | `tests/interop/vectors/malformed/i2np-dblookup-missing-peer-count.hex` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `tests/interop/vectors/malformed/i2np-dbsr-missing-from.case.json` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `tests/interop/vectors/malformed/i2np-dbsr-missing-from.hex` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
-| `tests/interop/vectors/malformed/i2np-header-bad-checksum.case.json` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
-| `tests/interop/vectors/malformed/i2np-header-bad-checksum.hex` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
+| `tests/interop/vectors/valid/i2np-header-bad-checksum.case.json` | JSON vector manifest; comment headers are not part of its format. |
+| `tests/interop/vectors/valid/i2np-header-bad-checksum.hex` | Hex protocol fixture with its own leading `#` provenance lines; exact payload records follow. |
 | `tests/interop/vectors/malformed/i2np-header-size-overrun.case.json` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `tests/interop/vectors/malformed/i2np-header-size-overrun.hex` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `tests/interop/vectors/valid/i2cp-blindinginfo-hash.case.json` | Certificate or structured/exact-byte data; comment headers are not part of its format. |

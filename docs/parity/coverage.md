@@ -12,18 +12,18 @@ or file counts. The current register contains:
 
 | Dimension | Value |
 |---|---:|
-| Feature rows (`FEAT-####`) | 135 |
+| Feature rows (`FEAT-####`) | 138 |
 | Category: app | 63 |
-| Category: core | 27 |
-| Category: router | 25 |
+| Category: core | 29 |
+| Category: router | 26 |
 | Category: config | 11 |
 | Category: distribution | 6 |
 | Category: platform | 3 |
-| Unique proposal IDs | 227 |
-| Proposal batch rows | 299 |
+| Unique proposal IDs | 239 |
+| Proposal batch rows | 315 |
 | Latest status PARTIAL | 156 |
-| Latest status IMPLEMENTED | 49 |
-| Latest status DISCOVERED | 22 |
+| Latest status IMPLEMENTED | 63 |
+| Latest status DISCOVERED | 20 |
 
 ## Status definitions for equivalence
 
@@ -44,7 +44,7 @@ Do not count:
 ## Interim counters
 
 The inventory intentionally does not publish a single "percent
-equivalent" number while 155 proposals remain partial and the first
+equivalent" number while 156 proposals remain partial and the first
 current-revision CI matrix after this program's changes is pending. The
 per-category table can be regenerated from `data/features.tsv` and
 updated only with verifiable evidence.

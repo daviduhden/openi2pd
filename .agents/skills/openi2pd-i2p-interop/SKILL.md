@@ -923,6 +923,44 @@ a new advertised network capability.
   revert these to fixed-size key accessors, permissive parser tails, or
   unsynchronized establisher pointers; live Java differential vectors remain
   separate evidence.
+
+- Manual opt-in gates are policy: `build-linux.yml` `mixed-interop` is
+  gated by `java_mixed_interop` (default false), and `check-workflows.pl`
+  pins it. The job runs only on loopback/private netid 42 with seeded
+  RouterInfo files and disabled reseed/proxies/SAM/BOB/TUI/I2PControl; it
+  reads no credentials and starts no web console. Never call it executed
+  without the manual run.
+- Boost `bool_switch` options (`ipv4`, `ipv6`, `nat`, `reservedrange`,
+  `tunneldiversity`, `floodfill`) reject `=value` on the command line; put
+  them in a private `i2pd.conf`. Remove a stale `router.ping` before
+  restarting the Java harness, share one absolute client exchange deadline,
+  and verify native compilation constants use `DATABASE_LOOKUP_*` (not an
+  `I2NP_` prefix).
+- Interop verdict checks are exact: `tests/interop/check-ctest-verdicts.pl`
+  rejects missing/duplicate/unexpected/disabled cases and any
+  failure/error/skipped body, requiring the eight named reference/vector/
+  hybrid/identity/SU3 cases. `interop-vector-peer` runs production I2NP/
+  I2CP/SAM parsers through `check-vectors.pl --binary` (30 s per-case alarm);
+  accepted I2NP cases may require `checksum_valid:false`. The
+  `i2np-header-bad-checksum` fixture belongs to `vectors/valid` and is an
+  accepted typed parse; keep `docs/file-headers.md` synchronized.
+- Identity exchange is bidirectional: Java signs serialized destination
+  bytes for Ed25519, P-256, P-384, P-521 and RSA-2048, and native verifies
+  canonical identity re-serialization, exact signature extent, and rejects
+  altered signature/destination bytes. `IdentityEx`/`PrivateKeys` RSA
+  verification defaults to DigestInfo; pass explicit `RawDigest` only for
+  SU3/hash-operand paths and raw RouterInfo fixture controls.
+- Reseed trust uses certs in `certificates/reseed` and revocations in
+  `certificates/revocations`; legacy `.crl` under `reseed` remains accepted
+  and `.crt` under `revocations` is ignored. Complete manifests are hashed
+  and compared before publication; CRL signatures remain operator trust.
+- Cross-check the rest of the December 24 alignment when touching these
+  surfaces: SOCKS5 RESOLVE BND.PORT=1, I2PControl knownpeers/self and Java
+  NETWORK_STATUS ordinals, HostLookup timeout (15 s default minus 500 ms
+  above 1.5 s), garlic clove 0x10 delay and tunnel 0x04 extended options,
+  compact I2NP date rounding/half-second reconstruction, server-tunnel
+  UA/POST defaults, and Torrent rules recorded in `openi2pd-torrent`.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, interop scripts, Java

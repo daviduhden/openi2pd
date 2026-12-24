@@ -38,3 +38,27 @@ from static inspection.
 ## December 24 static continuation
 
 Compile-free local checks passed: `git diff --check`, changed Perl syntax checks, build-system/services/packaging/SELinux/control-security/ntcp2 static CMake contracts, workflow/shell/doc-link/doc-nav checks, packaging inventory and metadata consistency, and the shared agent-knowledge validator (AK001-AK006). These are not compilation or runtime evidence. Fresh manual CI on the next published main commit remains required for every implementation change.
+
+## December 24 interoperability harness preparation (static)
+
+Prepared but unexecuted for the current worktree:
+
+- CTest `interop-vectors` (`interop-vector-peer`, production I2NP/I2CP/SAM
+  parsers) and `interop-reference-vectors` with `--binary`, plus the
+  `i2np-header-bad-checksum` accepted `checksum_valid:false` case.
+- Manual Linux `interop` job additions for `interop-vector-peer`, exact
+  `tests/interop/check-ctest-verdicts.pl` JUnit names, and bidirectional
+  `IdentityExchange.java`/`identity-peer --verify` across Ed25519, P-256,
+  P-384, P-521 and RSA-2048 with strict DigestInfo defaults.
+- Opt-in `java_mixed_interop` / `mixed-interop` job (OpenSSL 3.x/4.x) using
+  isolated Java 2.14.1 and native routers on private network ID 42 loopback,
+  seeded signed RouterInfo files and exact bidirectional I2CP payloads.
+- Focused updated fixtures for RSA default/RawDigest, SOCKS5 RESOLVE port,
+  server-tunnel options/defaults, I2PControl knownpeers/status,
+  HostLookup timeout, garlic delay/tunnel options, reseed trust split,
+  compact I2NP date, and I2PSnark tracker/peer/BEP9/magnet behavior.
+
+These are Prepared / not executed. No compiler, CTest, Gradle, Java peer,
+mixed-router exchange, package or workflow ran locally; all remain Pending
+CI compilation and Pending CI tests. Open residuals stay listed in
+`remaining-work.md`, `TODO.md` and the parity register.

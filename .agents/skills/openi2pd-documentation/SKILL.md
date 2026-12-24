@@ -337,6 +337,24 @@ available.
   short LICENSE headers from `docs/file-headers.md` and rejects duplicated
   project copyright/SPDX boilerplate.
 
+- When reconciling parity tracking, verify stale claims against current
+  source before copying them forward. `Signer::Sign` is now `bool` with
+  `SignVerified` and LeaseSet2/encrypted LeaseSet self-verification (CRY-236);
+  `I2P-016` client MetaLeaseSet resolution is Dropped as not a Java 2.14.1
+  gap (Java client send paths reject MetaLeaseSet with
+  `STATUS_SEND_FAILURE_META_LEASESET` without following entries); wire
+  version is `0.9.71` alongside Java `PUBLISHED_VERSION` while
+  product/release metadata stays 4.1.0 and historical artifacts stay 0.9.70.
+  Keep historical entries dated and append a source-correction note rather
+  than silently rewriting chronology.
+- Moving a fixture directory requires matching `docs/file-headers.md` and
+  test-doc updates: `i2np-header-bad-checksum` lives under
+  `tests/interop/vectors/valid/` as an accepted typed parse with
+  `checksum_valid:false`, not under `malformed/`. Update the TSV register
+  and derived Markdown counts together (`inventory.md`, `proposals.md`,
+  `coverage.md`, `CONTINUATION.md`) after every row append. Never present
+  source-contract or harness preparation as manual CI validation.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, `mkdocs`, Doxygen or

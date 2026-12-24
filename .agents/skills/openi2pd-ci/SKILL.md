@@ -951,6 +951,27 @@ and termination stack still do not identify the failing initializer.
   `github.event.inputs`, inline write permissions, CTest `-j`, YAML markers,
   non-cancelling concurrency, per-job timeouts, action shells and the expanded
   static command manifest; `maintenance-checkers.t` carries negative fixtures.
+
+- Opt-in gates are source contracts: `build-linux.yml` `system-openssl-floor`
+  requires `linux_floor_toolchains`, `mixed-interop` requires
+  `java_mixed_interop` (default false); `build-android.yml` `android-ui`/
+  `android-sign` require `android_ui`/`sign_release`; `validation.yml`
+  `perl-quality` requires `perl_style`. `check-workflows.pl` pins these
+  gates; never remove an `if:` or enable an opt-in lane by default.
+- The Linux `interop` job builds `interop-vector-peer`, runs the pinned
+  reference/vector/identity/Hybrid/SU3 CTest set, and runs
+  `tests/interop/check-ctest-verdicts.pl` to require exactly the named
+  testcases with `status=run` and no failure/error/skipped/disabled element.
+  The opt-in `mixed-interop` job compiles pinned Java 2.14.1 and native
+  `i2pd`, then invokes `mixed-router-exchange.sh` under a 300 s timeout on
+  private netid 42 loopback with exact bidirectional I2CP payloads; it has no
+  credential or public-network access. A skipped opt-in job is not evidence
+  of the lane passing.
+- `interop-reference-vectors` now passes `--binary interop-vector-peer`, so
+  fixture provenance checks and production-parser expectations compile in
+  the same manual job. Keep `FAIL_REGULAR_EXPRESSION` on interop tests and
+  do not add Java to the default build/runtime graph.
+
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic

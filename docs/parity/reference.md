@@ -16,13 +16,19 @@ openi2pd: Functional parity reference.
 | Peeled commit | `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
 | Commit date | 2026-11-04T11:20:56-05:00 |
 | Release publication | 2026-11-06T00:19:24Z (GitHub release API) |
+| Published I2P API/netdb version | `0.9.71` (`CoreVersion.PUBLISHED_VERSION`) |
+| Current native worktree wire version | `0.9.71` (`libi2pd/version.h`; network ID 2, product 4.1.0 and release tag unchanged) |
 | Primary source | `https://i2pgit.org/I2P_Developers/i2p.i2p.git` / `https://github.com/i2p/i2p.i2p` |
 | Local read-only clone | `/tmp/opencode/i2p-java-2.14.1` |
 
 The local clone is shallow at the tag commit and is used for source
 inspection only. It is not built, modified or added to the repository.
 The Android application is referenced externally by Java and is not part
-of this source tree; see `FEAT-0317`.
+of this source tree; see `FEAT-0317`. The historical published 4.1.0
+release used I2P wire version `0.9.70`; the current parity worktree
+advances `I2P_VERSION` to `0.9.71` to match Java 2.14.1's published
+netdb/API version. This is an uncommitted static change with no new
+release or tag, and the network ID remains 2.
 
 ## Historical references
 
@@ -34,11 +40,10 @@ they are not the current comparison target.
 ## Upstream i2pd reference
 
 The fork also reviews `PurpleI2P/i2pd` branch `openssl`. The latest
-documented reviewed tip is `fbae70efb8257a52140f6435b2520b9257696d35`
-(see [upstream-sync.md](../upstream-sync.md)). On 2026-12-24 the remote
-tip was `3919a967b8242556067ba30414aa8cb35d7a6873`; those newer commits
-still need per-commit classification and must not be presented as
-reviewed.
+documented reviewed tip is `af5ec421baad000ac53c080e4f651529c3c81f05`
+(see [upstream-sync.md](../upstream-sync.md)); the `3919a967` and
+`af5ec421` continuations are classified there without merging or
+cherry-picking them.
 
 ## Comparison rules
 

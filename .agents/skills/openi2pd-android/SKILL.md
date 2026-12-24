@@ -1006,6 +1006,13 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   divider carries the narrow `InconsistentLayout` ignore. Android CI verifies
   DEX/minSdk 29 on universal/instrumentation APKs and fails on unexpected
   Lint IDs; device UI/signing lanes remain separate pending evidence.
+- Minimal magnet sharing accepts only the daemon's public magnet shape:
+  lower-case 40-hex v1 hash, optional `dn` matching safe characters, and
+  optional `xl` that must match the row total; no tracker hints, and preview
+  checking must not append a second `xl` when the snapshot already has it.
+  The Android creation UI still sends legacy `TORRENT-CREATE`; typed
+  `TORRENT-CREATE-V1` options/cancel commands remain an open gap.
+
 ## Do not
 
 - Do not compile, run Gradle, unit/instrumentation tests, Lint, an emulator or

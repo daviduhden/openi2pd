@@ -159,8 +159,12 @@ skill without abandoning pending tasks.
   (including protected production signer), Validation `51190964832`,
   Packaging `51190999793`, Release preparation `51191005202`, Security
   `51191011450`, Instrumented OpenSSL TSan `51191016554` and Agent
-  Knowledge `51191021513`. `libi2pd/version.h` defines 4.1.0; I2P 0.9.70,
-  network ID 2, IPC version 6 and persisted/wire formats are unchanged.
+  Knowledge `51191021513`. At the published 4.1.0 tag, `libi2pd/version.h`
+  defined 4.1.0 and I2P 0.9.70 with network ID 2, IPC version 6 and
+  unchanged persisted/wire formats. The current post-release parity
+  worktree advances only `I2P_VERSION` to 0.9.71 to match Java 2.14.1's
+  published netdb/API version; the immutable release tag and assets remain
+  historical and are not rewritten.
   Android keeps `dev.uhden.i2pd` and namespace `dev.uhden.i2pd.router`
   with versionName 4.1.0, arm64-v8a signed versionCode 4010003, x86_64
   4010004 and universal 4010005 (verified but not published), and

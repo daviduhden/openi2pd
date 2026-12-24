@@ -841,12 +841,15 @@ MetaLeaseSet canonical-form rejection and strict-newer encrypted-LeaseSet
 replies. Reply-key 0x12 stays fail-closed because Java 2.14.0 has no sender/KDF
 and the spec derived form is TBD.
 
-Deferred with tracking: client-side MetaLeaseSet resolution (I2P-016),
+Deferred with tracking: reverse blind-data cache (`PROP-2005`),
 exploratory-pool router garlic forwarding, encrypted replies for our own
 RI/EXPL lookups, probabilistic store pdrop/go-away RI, per-use stale-RI
 expiry, throttle-map LRU eviction, `m_AcceptUpdates` ordering, asynchronous
 reseed, local RouterInfo address COW (SEC-025) and netDb pool destruction
-order.
+order. Client-side MetaLeaseSet resolution (`I2P-016`) is not a Java 2.14.1
+gap and is dropped: Java client send paths reject MetaLeaseSet with
+`STATUS_SEND_FAILURE_META_LEASESET` and do not follow Meta entries, while
+native I2CP reports the `MetaLeaseSet` status.
 
 Exit criteria: manual CI compiles the netDb/LeaseSet changes and the new
 `test-leaseset-encrypted-freshness`, `test-netdb-clove-origin`,
@@ -1117,10 +1120,11 @@ and moves the first hash-named runtime artifacts out of the core.
   across a send.
 
 Deferred with tracking: the network worker (listener/connect handoff then full
-transport), the crypto signing worker (fallible `Signer::Sign` first), the
-direct startup/read paths, garlic tags/address book/torrent/bootstrap keys, a
-core write-denying Landlock profile, OpenBSD post-pledge respawn, Windows
-`--privsep-worker` and `WSADuplicateSocketW`, and broker subtree registration.
+transport), the crypto signing worker (fallible `Signer::Sign`/`SignVerified`
+now exists; remote signer remains), the direct startup/read paths, garlic
+tags/address book/torrent/bootstrap keys, a core write-denying Landlock
+profile, OpenBSD post-pledge respawn, Windows `--privsep-worker` and
+`WSADuplicateSocketW`, and broker subtree registration.
 
 Exit criteria: manual CI compiles the privsep changes and the new regressions
 (`test-privsep-worker-identity`, `test-datastorage-{protocol,worker,client}`,
@@ -1217,11 +1221,12 @@ strict `leaseSetEncType` and inert unknown LS2 keys, a real LibreSSL ML-KEM
 round trip, fallible hybrid Noise initialisers, and PQ downgrade resistance in
 SSU2/NTCP2.
 
-Deferred with tracking: Java type-5/7 NSR vectors (CRY-206..214), fallible
-`Signer::Sign` and LeaseSet2 self-verification (CRY-236), capacity-wide secret
-cleansing (CRY-237), adaptive ratchet/ElGamal ordering and multi-NS admission
-(CRY-238), variable-time provider-free Ed25519 signing (documented), and
-LibreSSL/restricted-provider lanes.
+Deferred with tracking: Java type-5/7 NSR vectors (CRY-206..214),
+capacity-wide secret cleansing (CRY-237), adaptive ratchet/ElGamal ordering
+and multi-NS admission (CRY-238), variable-time provider-free Ed25519 signing
+(documented), and LibreSSL/restricted-provider lanes. `Signer::Sign` is now
+`bool` with `SignVerified` and LocalLeaseSet2/encrypted LeaseSet self-verify,
+so CRY-236 is source-corrected as Implemented / static.
 
 Exit criteria: manual CI compiles the crypto changes and the extended
 `test-eciesx25519-*`, `test-crypto-*`, `test-eddsa`, `test-blinding-*`,
@@ -1317,9 +1322,10 @@ tree change.
 
 Exit criteria: manual CI compiles the torrent paths and `test-torrents-*`,
 `test-torrent-bencode` and `fuzz-torrents-parsers` pass; a live peer must
-exercise cancel, completion and tracker defaults. `Signer::Sign` remains a
-`void` interface, so all-zero signature publication is still planned rather
-than fixed. No commit, push or workflow dispatch happened for this window.
+exercise cancel, completion and tracker defaults. (Superseded: `Signer::Sign`
+is now `bool` with `SignVerified` and CRY-236 is Implemented / static; the
+original historical note described this earlier window.) No commit, push or
+workflow dispatch happened for this window.
 
 ## Intensive native torrent continuation (2026-10-19)
 
@@ -3051,10 +3057,16 @@ IDN and subscription scheduling, store/tunnel/transport bounds, SOCKS/SAM/
 Streaming/IRC/client defaults, I2PSnark protocol fixes, static audit hardening
 and multi-distribution packaging checker remediation are implemented statically.
 Exit criteria: the full manual CI matrix passes on the next published main commit;
-`PROP-2034` delivery-status/reliability, `PROP-2037` HostLookup timeout,
-`PROP-2040` HTTPS/redirect/comment subscriptions, I2PSnark durable/session gaps,
-Android device checks and real package/service/SELinux/bootc runs remain open and
-must not be reported as validated until their evidence exists.
+`PROP-2034` delivery-status/reliability, `PROP-2018` I2PControl hashed password
+persistence, `PROP-2040` address-book TLS/redirect implementation, HTTP
+server-tunnel pipelining second-request policy, Streaming per-destination
+access/limitAction options, I2PSnark durable/session/endgame gaps and tracker
+deadlines/UDP transaction retransmission-backoff/BEP9 ceiling, Android UI
+torrent creation V1 commands, device checks and real
+package/service/SELinux/bootc runs remain open and must not be reported as
+validated until their evidence exists. HostLookup request timeout is now
+implemented statically (`PROP-2052`), and address-book HTTPS fail-closed plus
+comment parsing are partial progress on `PROP-2040`.
 
 ## Comprehensive CI, warning, runtime and regression audit (2026-12-24, static)
 
@@ -3079,3 +3091,35 @@ ownership, OpenBSD pledge feature floor, device/provider/enforcing/package
 runtime checks) remain explicit and must not be marked validated without
 evidence. The historical `79cf34a95` matrix remains historical evidence, not
 validation of these uncommitted local corrections.
+
+## December 24 interoperability harness and parity alignment (static)
+
+Align the current worktree with Java 2.14.1's published I2P API/netdb version
+`0.9.71` (network ID 2, product 4.1.0 and historical release artifacts
+unchanged) and add isolated differential evidence infrastructure without
+claiming it executed. Exit criteria: `interop-vector-peer` and
+`interop-reference-vectors` compile and pass, `identity-peer` verifies
+Java-generated Ed25519/P-256/P-384/P-521/RSA-2048 destinations in both
+directions with strict DigestInfo defaults and explicit RawDigest hash paths,
+the pinned Java interop job passes with exact `check-ctest-verdicts.pl` JUnit
+cases, and the opt-in `java_mixed_interop` job completes its private netid-42
+loopback bidirectional I2CP exchange. Also align SOCKS5 RESOLVE BND.PORT=1,
+server-tunnel UA/POST defaults, I2PControl knownpeers/NETWORK_STATUS ordinals,
+address-book HTTPS fail-closed/comments, I2CP HostLookup timeout, garlic clove
+delay/tunnel extended options, reseed certificates/revocations split, compact
+I2NP dates, and I2PSnark handshake/tracker/peer/BEP9 bounded rules
+(`PROP-2046`..`PROP-2057`).
+
+Keep explicit open residuals: I2PControl hashed password persistence;
+address-book TLS/redirect implementation; HTTP server-tunnel pipelining
+second-request policy; Streaming per-destination access/limitAction options;
+torrent tracker deadlines, UDP transaction retransmission/backoff and Java's
+1,638,400-byte BEP9 peer ceiling vs native unified 8 MiB; Android UI
+`TORRENT-CREATE-V1`/cancel commands; global privilege separation and Android
+device/UI, SELinux/AppArmor enforcing and package runtime evidence. Correct
+stale tracking: CRY-236 is Implemented / static (`Signer::Sign` bool,
+`SignVerified`, LeaseSet2 self-verification), I2P-016 is dropped as not a Java
+gap (client send paths reject MetaLeaseSet without following entries), and
+FEAT-0001 wire version is 0.9.71. All current-tree changes remain
+Implemented / static, Pending CI compilation and Pending CI tests; the
+historical `79cf34a95` matrix is not current evidence.

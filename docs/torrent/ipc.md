@@ -460,7 +460,11 @@ completed until implemented and validated on each platform.
 
 List and detail snapshots and the optional JSON RPC expose a minimal
 magnet link only after public v1 metainfo is available. The link carries
-the info hash and optional display name. It excludes all tracker hints.
+the lower-case v1 info hash, optional percent-encoded display name and,
+when the length is known and nonzero, `&xl=<total>`. It excludes all
+tracker hints. The Android share path accepts only this exact shape
+(optional `dn`, optional matching `xl`), plus the selected preview
+trackers appended in request order.
 
 For a separate preview, pass `TORRENT-MAGNET` the current
 `detail.trackerRevision` and 1 to 16 distinct one-based slots with

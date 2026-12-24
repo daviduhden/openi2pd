@@ -430,7 +430,7 @@ account for merge commits separately. The table retains eight earlier
 | `9c3a742dc0ae8e5aa4c104683f604185fa3639cb` | 2026-10-18T14:46:15Z | Allow connections from the Debian 12 i2pd package | Applied: the general peer floor is 0.9.57; `NETDB_MIN_HIGHBANDWIDTH_VERSION` remains 0.9.62. The policy is test-pinned; its rationale is recorded in this sync record. |
 | `942d6907d2b2cfa73dceaf117457329d251f4191` | 2026-10-18T14:49:01Z | Display the torrents table after the first added torrent | Not applicable: upstream changes `contrib/torrents/web/main.js`; this fork deliberately removed the browser console. The native TUI already keeps the table visible and refreshes after commands. |
 | `e3856a38fa0fe310726a39faa9df16f035c1bf69` | 2026-10-18T15:01:02Z | Use `stringstream::view` in the server response and IRC paths | Applied the response/IRC lifetime conversions; the incomplete-header compaction is covered by the `475f40f8` row. The 2026-10-21 local follow-up extracts the production HTTP header parser and prepares `test-i2ptunnel-http` plus fuzz coverage; socket/IRC validation remains pending. |
-| `ec19bfb55d9fb8f4c9f35f3637c8b3c1ca33152c` | 2026-10-18T21:49:36Z | Upstream 3.0.0 release metadata | Not imported as-is. At that review the fork remained 2.61.0/0.9.70 and owns its Debian/RPM/changelog history; changing the advertised version was a separate release-identity decision. The product version is now 4.1.0 while the I2P protocol version remains 0.9.70. |
+| `ec19bfb55d9fb8f4c9f35f3637c8b3c1ca33152c` | 2026-10-18T21:49:36Z | Upstream 3.0.0 release metadata | Not imported as-is. At that review the fork remained 2.61.0/0.9.70 and owns its Debian/RPM/changelog history; changing the advertised version was a separate release-identity decision. Published openi2pd 4.1.0 kept I2P 0.9.70; the current parity worktree advances `I2P_VERSION` to 0.9.71 to match Java 2.14.1's published netdb/API version without creating a release or tag. |
 | `452da43bbee0bbf0cb14489bdacce7a08c1936e9` | 2026-10-19T01:21:14Z | Reject RelayRequest from a non-established SSU2 session | Already present and stronger: `HandleRelayRequest` requires `IsEstablished`, plus the fork's state whitelist and bounded validation. |
 | `54068be9ca73bfb677617edc330b01eb8f983f37` | 2026-10-19T01:38:25Z | Reject RelayIntro, RelayResponse and PeerTest from a non-established session | Already present and stronger. RelayResponse deliberately permits the `Introduced` hole-punch state; PeerTest additionally requires a remote identity. |
 | `472ef88b0eb3fbc3eba5fe8e0b9336a9b8df4499` | 2026-10-19T01:56:37Z | Reject PathChallenge from a non-established session | Adapted: explicit dispatch guard and state helper. `SendPathResponse()` keeps its independent established/address guard. |
@@ -738,9 +738,11 @@ suppression, `IsStopped()`/`IsRemoved()` checks, pending-write withholding,
 worker-mediated storage authority, bounded queues and the no-fallback rule for
 isolated/SAF payload storage. The web console, browser RPC assets, GNU make and
 the Debian quilt series remain absent. `b31431ba` confirms that a provider
-without DSA can return a null signature; openi2pd already fails closed there,
-but `Signer::Sign` remains `void` and all-zero publication is still a tracked
-future interface change rather than a validated fix.
+without DSA can return a null signature; openi2pd already fails closed there.
+(Superseded by later source state: `Signer::Sign` now returns `bool` with
+`Signer::SignVerified`, `PrivateKeys`/`OfflinePrivateKeys` propagate failure,
+and LeaseSet2/encrypted LeaseSet self-verify; CRY-236 is Implemented /
+static.)
 
 The old "post-high-water verification (2026-10-21)" section below is retained
 as history. Its tip claim is superseded by this continuation.
@@ -883,3 +885,19 @@ merge-only and never cherry-picked.
 Status: Implemented / static for the adopted persist ceiling and tag-map
 rehash; Pending CI compilation and Pending CI tests. No dynamic upstream
 comparison or new release is claimed.
+
+## Continuation `3919a967..af5ec421` (2026-12-24, static)
+
+The read-only GitHub comparison for `PurpleI2P/i2pd:openssl` resolved
+the tip to `af5ec421baad000ac53c080e4f651529c3c81f05`; two commits
+follow the previously reviewed `3919a967b8242556067ba30414aa8cb35d7a6873`.
+Neither commit changes I2P wire or persisted formats, and no merge,
+cherry-pick or workflow was performed.
+
+| Upstream commit | Local disposition |
+|---|---|
+| `821ddf7799bc984fef8a3075971e3b700e0a9eac` | Equivalent / already stronger locally; no port. `libi2pd_client/Torrents.cpp` `ProcessUploadRequests` rejects a stale upload epoch, unavailable capacity, canceled duplicate and disk-load failure under `m_IsFast`. A `SendRequestedBlock` false result on a cache miss falls through to the bounded disk load, so upstream's unconditional reject-on-false would skip the fork's storage path. |
+| `af5ec421baad000ac53c080e4f651529c3c81f05` | No port; local design is stronger. `GarlicDestination::AddECIESx25519SessionNextTagImpl` serializes prepare/commit and bounded eviction under `m_TagsMutex`; `GenerateMoreReceiveTags` keeps per-tag collision and capacity handling. Reserving `m_ECIESx25519Tags` outside that lock would regress the transactional contract. A future single-lock batch helper must preserve checkpoint/prepare/commit and `test-ratchet-tag-publication`; none is required for functional parity. |
+
+Status: Implemented / static dispositions only; no source import or
+dynamic upstream comparison is claimed.

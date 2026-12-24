@@ -17,7 +17,7 @@ review before integration.
 
 | Cluster | Prerequisites | Enabled work |
 |---|---|---|
-| I2CP delivery and multiplexing | PROP-101 | deferred delivery, multiplexed sessions, auth/TLS listeners, client Meta resolution |
+| I2CP delivery and multiplexing | PROP-101 | deferred delivery, multiplexed sessions, auth/TLS listeners, reverse blind-data cache (`PROP-2005`; client Meta resolution is not a Java gap) |
 | SAM authentication and subsessions | PROP-103 | TLS listeners, protocol-aware RAW/datagram dispatch and receiver limits |
 | Addressing and naming | PROP-110, PROP-111 | signed subscription updates, multi-destination names, b33/blinding naming |
 | Tunnel capacity | PROP-006, PROP-007 | cross-destination build coordination, pool policy and peer diversity |

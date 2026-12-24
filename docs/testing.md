@@ -108,7 +108,7 @@ current platform and registers it with CTest. The suite labels are:
   inventory drift), `i2pdctl`, branding, documentation-link and install-layout
   checks; optional `perl-critic` when `-DI2PD_PERL_CRITIC=ON` and the analyzer
   is installed;
-- `interop`: static checked-in Java interoperability vectors;
+- `interop`: static checked-in Java interoperability vectors and production-parser vector harnesses (`interop-vectors`, `interop-reference-vectors`);
 - `platform`: Linux/OpenBSD sandbox, Windows pipe and platform transport tests;
 - `android`: compile-free Java 25 configuration and four-locale resource/catalog
   policy checks; Gradle/APK/Lint/device execution stays in the Android job;
@@ -144,12 +144,22 @@ and imsg tests only on OpenBSD. The source files retain portable stubs, but
 they are not built or reported as platform tests on the wrong host.
 
 The static `interop-static` target validates all checked-in fixtures without
-Java. `-DI2PD_INTEROP_REFERENCE=/path/to/i2p-java-2.14.1` additionally
-registers `interop-reference` for the current comparison target. Separately,
-`-DI2PD_INTEROP_FIXTURE_REFERENCE=/path/to/i2p-java-2.13.0` registers
-`interop-reference-vectors` for historical fixture provenance. Neither check
-executes Java or proves compatibility. The live SAM shell probe remains manual because it needs a
-running router and `nc`.
+Java. `interop-vector-peer` links the production I2NP, I2CP and SAM parsers
+and is registered as CTest `interop-vectors` when Perl is available; it prints
+normalized JSON for `check-vectors.pl --binary` without opening a socket,
+starting a router or reading the clock. `-DI2PD_INTEROP_REFERENCE=/path/to/i2p-java-2.14.1`
+additionally registers `interop-reference` for the current comparison target.
+Separately, `-DI2PD_INTEROP_FIXTURE_REFERENCE=/path/to/i2p-java-2.13.0`
+registers `interop-reference-vectors` for historical fixture provenance and
+also drives `interop-vector-peer`. None of these CTest targets executes Java or
+proves compatibility. The manual Linux `interop` job additionally runs
+`identity-peer` in both directions against `IdentityExchange.java`
+(Ed25519, P-256, P-384, P-521 and RSA-2048 signatures), verifies exact JUnit
+verdicts with `check-ctest-verdicts.pl`, and offers an opt-in
+`java_mixed_interop` job that starts isolated Java 2.14.1 and native routers
+on private network ID 42 for bidirectional I2CP payload exchange. That
+mixed-router job has not been executed for this worktree. The live SAM shell
+probe remains manual because it needs a running router and `nc`.
 
 The compile-free `agent-skills-static` check reads `.agents/skills/README.md`,
 every `SKILL.md` and `references/*.md`. It verifies the exact directory
@@ -193,13 +203,14 @@ Both use precompiled Homebrew bottles for GCC, LLVM, CMake, Ninja, Boost,
 OpenSSL, zlib, MiniUPnPc and ncurses, so a dispatch does not compile the
 toolchain or OpenSSL. The remaining manual lanes are split by concern:
 `build-linux.yml` runs the component-install/consumer, opt-in distribution-floor,
-`WITH_TORRENTS=OFF` reduced-build and interop jobs, `build-android.yml` runs the arm64-v8a and x86_64
+`WITH_TORRENTS=OFF` reduced-build, interop and opt-in `java_mixed_interop`
+jobs, `build-android.yml` runs the arm64-v8a and x86_64
 APK/unit/Lint/Javadoc/JNI lanes and the opt-in API 29 emulator lane, and
 `validation.yml` runs C++ Doxygen, the compile-free agent checks, opt-in Perl
 quality, the sanitizer matrix and the bounded fuzzing smoke. Android Javadoc
 runs with the Android lane because it needs the Android toolchain.
 - Android: Java 25 guard, en/es/ru/zh-CN resource/locale static check, JVM unit tests, debug/release Lint, class-file-69 and DEX-039 lowering assertions, native arm64-v8a and x86_64 JNI links with hardening, and standalone debug and unsigned release APK assertions. ABI/API/device matrices remain documented; the historical Android lane passed on `79cf34a95` (`51612689906`), while the opt-in API 29 emulator UI and signing lanes were skipped and later worktree changes require a fresh dispatch.
-- Interop: pinned Java tag/commit/read-only check plus fixture provenance.
+- Interop: pinned Java tag/commit/read-only check, production-parser vector harness (`interop-vectors`), bidirectional Java/native destination exchange with strict RSA DigestInfo verification, and exact CTest/JUnit verdict checks. The separate opt-in `java_mixed_interop` input runs isolated Java 2.14.1 and native routers on private network ID 42 for bidirectional I2CP payload exchange; it is not part of the default dispatch.
 - Sanitizers: separate ASan+UBSan and TSan builds with the full CTest suite,
   using the current Homebrew Clang, Boost, OpenSSL, zlib and MiniUPnPc.
 
@@ -763,7 +774,7 @@ the uncommitted B1-B17 worktree fixes remain static/pending except as noted.
 | Windows build/runtime | Validated by CI on `79cf34a95`: Windows `51612683882` passed MSVC, MSYS2 Clang64 and compiled-manual jobs; historical baseline `39160540886` failed `tools-smoke`/named-pipe DACL. Later worktree changes remain pending manual CI |
 | Android build | Validated by CI on `79cf34a95`: Android `51612689906` passed arm64/x86_64 build, JVM tests and Lint; opt-in API 29 UI and signing were skipped. Later worktree changes remain pending manual CI |
 | Manual dispatch audit 2026-10-19 | Historical published `main@800c8627` only: Linux/Android `39189489953` failed (`U64`, Android `UnixDaemon`), OpenBSD `39189495752` failed (`getexecname`), Windows `39189492769` MSYS2 failed. Not attributed to local changes |
-| Java interoperability | Current comparison target `i2p-2.14.1` is checked by `interop-reference` in the manual Linux workflow; historical `i2p-2.13.0` static reference harness reviewed 26 cases (24 static/vector OK, 2 documented known gaps). No live Java peer or differential run |
+| Java interoperability | Current comparison target `i2p-2.14.1` is checked by `interop-reference` in the manual Linux workflow; historical `i2p-2.13.0` fixture provenance remains separate. `interop-vector-peer` production-parser vectors, bidirectional Java-signed destination verification, and the opt-in `java_mixed_interop` loopback router exchange are prepared statically only. No live Java peer or differential run has executed for this worktree |
 | TUI live session (Unix) | Passed on Linux historically: socket 0600, STATE/PEERS/TUNNELS/NETDB/LOGS/PING, malformed requests, TUI connect/quit and socket cleanup |
 | Windows TUI/pipe/DACL | Historical compiled/manual lanes passed on `79cf34a95`; cross-user/service-account runtime checks pending |
 
@@ -801,11 +812,14 @@ the uncommitted B1-B17 worktree fixes remain static/pending except as noted.
   rejects unclassified upstream files and HTML sources, and reports
   `Coverage OK`. The helper is read-only; it was executed against the pinned
   commit and reported coverage OK.
-- **Not validated:** the uncommitted B1-B17 worktree tree has no CTest/sanitizer/fuzz/OpenBSD/Windows/Android run; the latest complete default manual matrix on `79cf34a95` is historical evidence only. Historical Linux results above predate the current static-only policy. Live Java interoperability, Android instrumentation/SAF device runs, multi-UID rejection and the full multiprocess privilege-separation invariants remain pending. Non-selected optional lanes (Android UI/signing, system OpenSSL 3.0 floor, Perl quality, Debian piuparts/Ubuntu upgrade, Arch clean-chroot, Fedora Cloud/bootc VM) and unexecuted service/enforcing checks remain outside that matrix.
+- **Not validated:** the uncommitted B1-B17 and December 24 parity/harness worktree has no CTest/sanitizer/fuzz/OpenBSD/Windows/Android run; the latest complete default manual matrix on `79cf34a95` is historical evidence only. Historical Linux results above predate the current static-only policy. Live Java interoperability (including the opt-in mixed-router exchange), Android instrumentation/SAF device runs, multi-UID rejection and the full multiprocess privilege-separation invariants remain pending. Non-selected optional lanes (Android UI/signing, system OpenSSL 3.0 floor, Perl quality, Debian piuparts/Ubuntu upgrade, Arch clean-chroot, Fedora Cloud/bootc VM) and unexecuted service/enforcing checks remain outside that matrix.
 - **Java reference:** the current comparison target is stable tag `i2p-2.14.1`,
-  with historical `i2p-2.13.0` fixture provenance retained. The static
-  reference/fixture harness reviewed 26 cases (24 static OK, 2 documented known gaps).
-  No Java router was executed and no interoperability is claimed.
+  with historical `i2p-2.13.0` fixture provenance retained. I2P wire version
+  `0.9.71` now matches Java 2.14.1's published netdb/API version in the
+  current worktree. The production-parser vector harness, bidirectional
+  Java/native destination exchange and opt-in mixed-router workflow are
+  prepared but unexecuted. No Java router was executed and no interoperability
+  is claimed.
 
 A successful historical matrix does not upgrade the current worktree's pending
 rows to validated. Audit regressions were added to existing CTest and Android

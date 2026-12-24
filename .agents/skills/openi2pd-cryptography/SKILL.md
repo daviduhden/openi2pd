@@ -557,6 +557,21 @@ cannot establish successful export of its private scalar.
   failure must leave the prior key map/publication untouched. OpenSSL 4.1 was
   exercised by the moving 4.x lanes while 4.0.x remains a documented coverage
   gap; CRY-237 capacity-wide secret cleansing remains open.
+
+- RSA verification default is strict: `IdentityEx`/`PrivateKeys` use Java
+  byte-array `SHA*withRSA` DigestInfo; pass `RawDigest` explicitly only for
+  SU3/hash-operand paths and raw RouterInfo fixture controls. `RSAVerifier`'s
+  `LegacyAny` constructor default is compatibility-only. `Signer::Sign`
+  returns `bool`, `Signer::SignVerified` verifies before publishing, and
+  LocalLeaseSet2/LocalEncryptedLeaseSet2 self-verify (CRY-236 Implemented /
+  static, not an open void-interface gap).
+- Reseed trust directories follow Java: `.crt` anchors in
+  `certificates/reseed`, `.crl` revocations in `certificates/revocations`;
+  legacy `.crl` under `reseed` remains accepted, while `.crt` under
+  `revocations` is ignored. Both complete manifests are SHA-256 digested and
+  compared before publishing parsed state; trust files remain operator-
+  provisioned and CRL signatures are deliberately not independently verified.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers, Java

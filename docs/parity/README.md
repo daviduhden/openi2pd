@@ -22,9 +22,22 @@ continuation notes.
   never vendored, built or linked into openi2pd.
 - Product version: openi2pd 4.1.0 remains the current published release.
   This program does not create a release or tag.
-- Upstream i2pd comparison: the previously reviewed `openssl` tip was
-  `fbae70efb8257a52140f6435b2520b9257696d35`; newer commits require a
-  separate disposition in [upstream-sync.md](../upstream-sync.md).
+- Current parity worktree: `libi2pd/version.h` advertises I2P wire/API
+  version `0.9.71` (matching Java 2.14.1 `PUBLISHED_VERSION`) on network
+  ID 2. The historical 4.1.0 release used `0.9.70`; all post-release
+  changes remain Implemented / static, Pending CI compilation and Pending
+  CI tests until a fresh manual matrix passes.
+- Upstream i2pd comparison: the latest reviewed `openssl` tip is
+  `af5ec421baad000ac53c080e4f651529c3c81f05`; the two commits after
+  `3919a967b8242556067ba30414aa8cb35d7a6873` have per-commit dispositions
+  in [upstream-sync.md](../upstream-sync.md).
+- Interoperability harnesses: `interop-vector-peer` (CTest
+  `interop-vectors`) runs production I2NP/I2CP/SAM parsers over the
+  checked-in vectors without Java; `interop-identity` verifies Java- and
+  native-signed destinations in both directions; the opt-in
+  `java_mixed_interop` manual job runs isolated Java 2.14.1 and native
+  routers exchanging I2CP payloads on private network ID 42. None of
+  these has been executed for this worktree.
 
 ## Register layout
 

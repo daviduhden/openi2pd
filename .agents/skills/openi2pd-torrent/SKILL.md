@@ -1028,6 +1028,31 @@ A typed null completion and an allocation exception are separate paths.
   escape `ClearHandlers`/`Stop`. `TorrentsTunnel::InitTorrentFiles` still
   performs discovery/mutation on the disk worker; keep it tracked pending a
   service-commit split.
+
+- Java 2.14.1 bounded tracker/peer rules (PROP-2056/2057): HTTP tracker
+  connections default to port 80 and include an explicit URL port in
+  `Host` without rewriting the stored announce URL (UDP default 6969);
+  UDP connect/announce dispatch failure returns false and enters the
+  failure ladder. Peer inactivity is 240 s (`MAX_SEED_INACTIVE`) only for
+  an unwanted remote seed, otherwise 480 s (`MAX_INACTIVE`), using both
+  send and receive activity with strict expiry. Legacy BEP 5 PORT type 9
+  requires exactly two bytes with port 1..65534, an established
+  authenticated non-private peer with DHT support, and the shared DHT hint
+  throttle before sending a ping query.
+- Extension handshake rules: advise `ut_metadata` for magnet acquisition,
+  but emit `metadata_size` only when valid non-empty info exists (omit it
+  for magnet mode; zero poisons Java `MagnetState`). Reject/clear incoming
+  `metadata_size` outside 1..8 MiB. Emit `p` (6881) and `upload_only=1`
+  only when `IsComplete() && !IsSwarmSeed()`. Private announce contacts
+  only primary `announce` (ignores `announce-list`), announce parameters
+  append to existing query strings, initial discovery sends
+  `event=started`, and Android minimal magnets allow only optional `dn`
+  and matching `xl`.
+- Keep explicit residuals: tracker deadlines, UDP transaction
+  retransmission/backoff, Java's 1,638,400-byte BEP 9 peer ceiling versus
+  the native unified 8 MiB ceiling, and Android UI `TORRENT-CREATE-V1`/
+  cancel commands (Android currently sends legacy `TORRENT-CREATE` only).
+
 ## Do not
 
 - Do not compile, run CTest, sanitizers, fuzzers, Gradle or dynamic project

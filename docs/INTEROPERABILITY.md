@@ -38,6 +38,14 @@ historical tests and retained dynamic limits. The
 [4.0.0 readiness register](release/4.0.0-readiness.md) remains the
 historical record for the previous release.
 
+The statements above describe the historical published 4.1.0 release.
+The current uncommitted parity worktree advances `libi2pd/version.h`
+`I2P_VERSION` from `0.9.70` to `0.9.71` to match Java 2.14.1's published
+netdb/API version, keeps network ID 2 and IPC protocol 6, and adds the
+harnesses and wire-parity follow-up recorded in
+[December 24 interoperability harness and parity alignment](#december-24-interoperability-harness-and-parity-alignment-static).
+None of the current-worktree changes has been validated by manual CI.
+
 ### Historical 4.0.0 compatibility gates
 
 | Boundary | Working tree | Required evidence |
@@ -985,14 +993,15 @@ now true for the blinded scalar and nonces as well. The CRY-223 PQ fallback is
 now reachable and authorised.
 
 Residual and tracked: no Java-generated type-5/7 NSR vectors (CRY-206..214
-remain open); `Signer::Sign` is still `void`, so a provider failure can publish
-an all-zero signature and a LocalLeaseSet2 is not self-verified (CRY-236);
-secret containers still cleanse only `size()` rather than `capacity()`
-(CRY-237); the ratchet/ElGamal adaptive ordering and the 200 ms per-destination
-New Session gate were not changed (CRY-238); the provider-free Ed25519 signer
-is variable-time on secret scalars and its nonce derivation is
+remain open); secret containers still cleanse only `size()` rather than
+`capacity()` (CRY-237); the ratchet/ElGamal adaptive ordering and the 200 ms
+per-destination New Session gate were not changed (CRY-238); the provider-free
+Ed25519 signer is variable-time on secret scalars and its nonce derivation is
 implementation-defined (documented, not rewritten); LibreSSL ML-KEM APIs and a
-real PQ provider matrix are unverified.
+real PQ provider matrix are unverified. (Superseded source review 2026-12-24:
+`Signer::Sign` returns `bool`, `SignVerified` verifies before publishing, and
+LocalLeaseSet2/LocalEncryptedLeaseSet2 self-verify; CRY-236 is Implemented /
+static.)
 
 Prepared regressions: extended `test-eciesx25519-ratchet-session` (both
 NSR-loss orders, delayed NSR, NSR block matrix, router-N length, tagset
@@ -1136,10 +1145,10 @@ or workflow ran.
 | PARITY-019 | HTTP proxy content | Generated error/helper pages interpolated the client `Host` unescaped (reflected HTML/JS), and the 502 page echoed the configured outproxy URL (including `user:pass@`). | Every page value goes through a checked `EscapeHTML`; only a fixed non-secret reason is emitted, and the configured URL/credentials never reach a page or log. |
 | PARITY-019 | HTTP proxy protocol | Non-http(s) schemes (`ftp:`, `mailto:`) were rewritten into a plaintext HTTP GET; proxied responses passed hop-by-hop and proxy-only headers through; relative-form requests lost the port default. | `http`/CONNECT-`https` only (403 otherwise, before resolution); a new client-response mode strips `Proxy-*`, `Connection`, `Keep-Alive`, `TE`, `Trailer` and disclosure headers; relative-form defaults to 80/443; CONNECT IPv6 literals parse. |
 | PARITY-019 | Proxy auth/limits | Basic only, no failure delay, no upstream resolve/connect/response deadlines. | Opt-in RFC 7616 Digest (MD5/SHA-256, bounded nonce cache, `nc` replay, stale) with constant-time compare and a configurable failure delay; cancellable resolve/connect/response-header deadlines (504 on expiry); Basic remains the default. |
-| DG-114 | SOCKS | RESOLVE used an unbounded, unguarded cache with unused timestamps and `std::hash` fake addresses; UDP ASSOCIATE replied with a wildcard and CONNECT with an own-b32/truncated-id trick. | Bounded (256) 10-minute cache under a mutex, keyed SipHash into 255/8; replies are the Java loopback/`127.0.0.1:1` forms. |
+| DG-114 | SOCKS | RESOLVE used an unbounded, unguarded cache with unused timestamps and `std::hash` fake addresses; UDP ASSOCIATE replied with a wildcard and CONNECT with an own-b32/truncated-id trick. | Bounded (256) 10-minute cache under a mutex, keyed SipHash into 255/8; replies are the Java loopback/`127.0.0.1:1` forms. RESOLVE uses fixed `BND.PORT=1` (`SOCKS5_RESOLVE_REPLY_PORT`) rather than echoing the requested port (`PROP-2048`). |
 | PARITY-019 | Tunnel teardown | `I2PTunnel.h` declared a `Terminate()` that hid the non-virtual base; `ClearHandlers` poisoned `m_Dead`, so stopped server tunnels never closed live streams/sockets (leak until a 1 h idle timeout) and could not restart. | Teardown is virtual, handlers are snapshotted under the mutex and terminated outside it; `Stop(bool forced)` distinguishes forced/in-use; `Start()` restarts. |
 | PARITY-017 | Server-tunnel filters | `filterDefinition` was absent and the `accesslist` check ran after accept, so a denied peer still cost a full inbound tunnel and SYNACK. | Bounded parser (`default`, `explicit`, `file`, `record`, first-match-wins, mtime-cached 1 MiB file, 4096 counters) and a `StreamingDestination` admission predicate that rejects before the stream exists, with `limitAction=drop|reset`. |
-| PARITY-019 | Server-tunnel options | No `targetForPort.<port>` (HTTPS on 443 was forwarded as plaintext HTTP), `spoofedHost`, `rejectInproxy`/`rejectReferer`/`rejectUserAgents`, POST throttling, `enable`/`startOnLoad` or per-tunnel control. | All are parsed and enforced (443/22 reset without a mapping, 403/429 bodies, bounded POST window); stable names plus `GetTunnelServices`/`StartTunnel`/`StopTunnel`, and only port 0 may own the default acceptor. |
+| PARITY-019 | Server-tunnel options | No `targetForPort.<port>` (HTTPS on 443 was forwarded as plaintext HTTP), `spoofedHost`, `rejectInproxy`/`rejectReferer`/`rejectUserAgents`, POST throttling, `enable`/`startOnLoad` or per-tunnel control. | All are parsed and enforced (443/22 reset without a mapping, 403/429 bodies, bounded POST window); stable names plus `GetTunnelServices`/`StartTunnel`/`StopTunnel`, and only port 0 may own the default acceptor. Follow-up aligns Java's boolean `rejectUserAgents` plus `userAgentRejectList` (legacy list accepted, `none` rejects missing UA) and disabled-by-default POST quotas with 300/1200/600 s defaults (`PROP-2049`); pipelined second-request policy remains open. |
 | RS-107 | Reseed lifecycle | A stale-but-signature-valid bundle could call `ResetRemoteRouterInfos()` and erase every cached peer; the synchronous reseed blocked the admin thread/Android worker for minutes and TLS read/write had no deadline; proxy credentials were logged. | The reset path is gone (stale entries are skipped and counted); reseed is an owned, stop-token-cancellable job with per-phase/per-host deadlines, `RequestReseed()`/`ReseedState`, `reseed.disable`/`i2p.noReseed`, redacted proxy logs and strict `netid` query handling. |
 | AB-106 | Address book | Index/identity/etag/`deleted.txt` writes were non-atomic and could follow a symlink; add always replaced; feed `#!action=delete` was ignored; destination/host bounds were looser than Java; 304 escalated retries; every miss re-looked-up. | All artifacts use the atomic no-follow writer; `AddAddressChecked` distinguishes `Exists`; feed deletion is restricted to the recorded source origin via a bounded sidecar; Java-compatible length/label rules; 304 keeps the ETag/cadence; bounded negative cache. This does not authenticate feed commands. |
 | AB-107 | Address-book feed signatures | Proposal 112 and Java 2.14 require canonical `sig` verification for signed actions and `oldsig` where an existing destination authorizes a change. Native parsing now verifies trimmed/lower-case `name=dest` canonical preimages with sorted properties and `sig`/`oldsig`, and stages actions in the explicit local review queue instead of auto-applying them. | Implemented / static; Pending CI compilation; Pending CI tests. Preserve the feed-origin restriction and review gate; add signed Proposal 112/Java corpus vectors. Do not describe source ownership as authenticity. |
@@ -1288,17 +1297,25 @@ or evidence of live Java peer parity.
 
 ## Local SU3 trust policy (PROP-701)
 
-The operator controls the reseed trust directory. Use one PEM certificate
-per regular .crt file and one optional PEM deny list per .crl file.
-The directory must remain trusted and stable during loading. At most 512
-entries and 256 KiB per trust file are admitted. A signer matches the
-complete subject common name. Conflicting certificates exclude that name.
-A local CRL denies by issuer and serial. As with the local anchors, its
-authority comes from installation by the operator. There is no remote
-fetch, chain discovery or independent authentication of CRL signatures.
-Absent lists add no denials. An unreadable, premature or expired list
-blocks the snapshot. Reload after replacing lists. Existing certificate
-validity policy is unchanged. No IPC caller can supply a trust file.
+The operator controls the reseed trust directory. Following Java's
+directory split (`PROP-2054`), signer certificates are regular `.crt`
+files under `certificates/reseed` and operator revocation lists are
+regular `.crl` files under `certificates/revocations`; a legacy `.crl`
+file under `certificates/reseed` is still accepted, while `.crt` files
+under `certificates/revocations` are ignored. Both directories together
+are bounded to at most 512 entries, 256 KiB per trust file and a
+20-second scan deadline. Complete manifests (path-prefixed filenames and
+SHA-256 of raw PEM bytes) are collected twice and must match before any
+parsed trust state is published; no file outside that snapshot becomes
+trusted. The directory must remain trusted and stable during loading.
+A signer matches the complete subject common name. Conflicting
+certificates exclude that name. A local CRL denies by issuer and serial.
+As with the local anchors, its authority comes from installation by the
+operator. There is no remote fetch, chain discovery or independent
+authentication of CRL signatures. Absent revocation directories/lists
+add no denials. An unreadable, premature or expired list blocks the
+snapshot. Reload after replacing lists. Existing certificate validity
+policy is unchanged. No IPC caller can supply a trust file.
 
 ### Loader inventory (PROP-413)
 
@@ -1618,3 +1635,183 @@ Static residuals and required evidence:
   corpus, live Java client exchange, or dynamic CI run has executed for
   this work. Do not claim secret-blinded interoperability from offline
   tests alone; the Java vectors and manual CI matrix remain pending.
+
+Update (2026-12-24 static): the earlier static residuals in this section
+were closed by the later `PROP-2004`/`PROP-2037` continuations. I2CP
+BlindingInfo now publishes to the router-wide store, SAM binds the
+separate secret with `WithSecret`, plain hash lookups no longer
+auto-blind, and HostLookup is bounded by `request.timeout` with stale
+completion suppression. The Java differential vectors and live client
+evidence remain pending; see the final continuation section below.
+
+## December 24 interoperability harness and parity alignment (static)
+
+Reference: Java `i2p-2.14.1` publishes I2P API/netdb version `0.9.71`.
+`libi2pd/version.h` now advertises `0.9.71` on network ID 2 (product
+4.1.0 unchanged; historical 4.1.0 release artifacts remain `0.9.70`).
+All changes in this section are Implemented / static, Pending CI
+compilation and Pending CI tests; no run on the current worktree exists.
+
+### Harnesses and manual workflow gating
+
+- `interop-vector-peer` (`tests/interop/vector-peer.cpp`) links the
+  production I2NP, I2CP and SAM parsers and serves CTest `interop-vectors`
+  and `interop-reference-vectors` through `check-vectors.pl --binary`.
+  It requires exact declared I2NP sizes and typed header validation,
+  parses DatabaseLookup/DatabaseSearchReply (including fail-closed reply
+  key 0x12), HostLookup/BlindingInfo and SAM HELLO negotiation, prints
+  normalized JSON, and opens no socket or clock. `check-vectors.pl`
+  enforces a 30-second per-case alarm and output/timeout bounds; an
+  accepted I2NP case may expect `checksum_valid:false`. Typed validation
+  follows Java's reader split: the tunnel-build ordinary-reader range
+  verifies the checksum prefix, while DatabaseLookup/fast-reader types
+  retain the byte without verifying it and opaque conversion verifies it
+  later. The checked-in `i2np-header-bad-checksum` fixture now lives under
+  `vectors/valid/` and records the accepted typed parse with
+  `checksum_valid:false`; native `test-i2np-dispatch-policy` covers both
+  paths.
+- `IdentityExchange.java` now drives a bidirectional exchange. For
+  Ed25519, P-256, P-384, P-521 and RSA-2048 it creates a destination,
+  signs the serialized destination wire with the private key tail, and
+  sends length-prefixed `wire || signature` frames to
+  `identity-peer --verify`. Native verification requires canonical
+  identity re-serialization, exact declared signature extent, a valid
+  signature and rejects altered signature and destination bytes; it then
+  emits Ed25519 and P-521 public frames for Java to verify. The Java
+  profile directory is created 0700 and removed after the run.
+- `IdentityEx`/`PrivateKeys` RSA verification defaults to Java's
+  byte-array `SHA*withRSA` DigestInfo mode; `RawDigest` is passed
+  explicitly for SU3/hash-operand paths. `RSAVerifier` construction
+  retains `LegacyAny` only for direct compatibility callers. The
+  RouterInfo RSA rejection fixture now asserts default DigestInfo
+  rejection and explicit `RawDigest` acceptance of its raw fixture.
+- The Linux `interop` job builds `interop-vector-peer`, runs
+  `interop-reference`, `interop-reference-vectors`, `interop-vectors`,
+  `interop-hybrid`, `interop-identity` and the three SU3 curves, then
+  runs `tests/interop/check-ctest-verdicts.pl` over the JUnit XML. That
+  guard requires exactly the named testcases, rejects duplicates,
+  unexpected/missing cases, `status != run`, disabled cases and any
+  `failure`/`error`/`skipped` element.
+- `build-linux.yml` adds an opt-in `java_mixed_interop` input and
+  `mixed-interop` job matrix (OpenSSL 3.x/4.x). It fetches the pinned
+  `i2p-2.14.1` tag, validates the reference, builds the Java router with
+  `ant buildCore buildrouter`, compiles `MixedRouterExchange.java`, builds
+  native `i2pd` (`BUILD_TESTING=OFF`) and runs
+  `mixed-router-exchange.sh` with a 300-second outer timeout. The script
+  uses loopback only and private network ID 42, starts native i2pd on
+  fixed loopback NTCP2/SSU2/I2CP ports with reseed/proxies/SAM/BOB/TUI/
+  I2PControl disabled, creates both identities, seeds each signed
+  `router.info` into the other's canonical `netDb/rX/routerInfo-*.dat`
+  shard, restarts both routers, and verifies exact bidirectional I2CP
+  datagram payloads through Java I2CP client sessions. It reads no
+  credentials, starts no web console and makes no public-network contact.
+  `check-workflows.pl` pins the input gate. The job has not been run.
+
+### Wire and option alignment
+
+- **SOCKS5 RESOLVE (`PROP-2048`):** the success reply uses fixed
+  `BND.PORT=1` (`SOCKS5_RESOLVE_REPLY_PORT`), matching Java's Tor
+  RESOLVE reply rather than echoing the requested service port.
+- **HTTP server tunnel (`PROP-2049`):** `rejectUserAgents` is parsed as
+  Java's boolean and enables `userAgentRejectList`; the previous native
+  list-only spelling is still accepted when the value is neither
+  `true` nor `false`, and `none` rejects a missing User-Agent. POST/PUT
+  throttling is installed only when `maxPosts`, `maxTotalPosts` or the
+  legacy `postMax` alias is configured; defaults are 0 (disabled),
+  300-second window, 1200-second peer hold and 600-second total hold.
+  The first request header is checked; subsequent HTTP/1.1 keep-alive or
+  pipelined requests are not re-evaluated (open policy gap).
+- **I2PControl (`PROP-2050`):** `i2p.router.netdb.knownpeers` excludes
+  the local router from the known count (0 remains 0). Router network
+  status maps native OK/Firewalled/Unknown/Proxy/Mesh/Stan statuses and
+  hidden, inbound-NTCP2, floodfill and fast/extra bandwidth capability to
+  Java's `NETWORK_STATUS` ordinals 0..14 (Priority: Hidden; then inbound
+  TCP, floodfill, fast firewalled warnings; unknown/other defaults to
+  Testing), for both IPv4 and IPv6 fields. Hashed password persistence
+  remains open (`PROP-2018`).
+- **Address book (`PROP-2051`/`PROP-2040`):** subscription source lines
+  treat a leading `;` as a full-line comment and truncate at the first
+  `#` anywhere, including trailing comments after a URL. An `https`
+  subscription source is retained but fails closed with a refusal instead
+  of downgrading to cleartext HTTP; TLS subscription fetching and bounded
+  I2P-only redirects remain open.
+- **I2CP HostLookup (`PROP-2052`):** completion timeout defaults to
+  15 seconds (0 request timeout) and subtracts 500 ms when above 1.5
+  seconds, matching Java `LookupDestJob` so the reply precedes the
+  client deadline. A single atomic pending state cancels the timer on
+  completion and suppresses late/duplicate completions; option requests
+  report `LeaseSetLookupFailure` on null/timeout while non-option
+  requests report generic `Failure`.
+- **Garlic clove delay and tunnel endpoint options (`PROP-2053`):**
+  flag bit `0x10` on ECIES/ElGamal cloves carries a four-byte delivery
+  delay instruction after the mode-specific fields; both decrypt and
+  encrypt paths skip/account for it and reject a truncated delay.
+  Tunnel-endpoint first fragments with flag bit `0x04` carry a one-byte
+  extended-option length plus opaque bytes before the fragment-size
+  field; truncated option headers drop the message and reset endpoint
+  state, and follow-on fragments continue to use their sequence/last
+  flags.
+- **Reseed trust layout (`PROP-2054`):** signer certificates come from
+  `certificates/reseed` and revocation lists from
+  `certificates/revocations` (absent revocation directory allowed).
+  Legacy `.crl` files under `certificates/reseed` remain accepted;
+  `.crt` files under `certificates/revocations` are ignored. The two
+  scans share the 512-entry/20-second budget, hash path-prefixed raw PEM
+  into two manifests that must match before publication, and fail closed
+  on unreadable, malformed or out-of-window files. CRL signatures remain
+  operator-provisioned trust, not independently verified.
+- **I2NP compact date (`PROP-2055`):** converting to the NTCP2/SSU2
+  compact 4-byte seconds field rounds milliseconds to the nearest second
+  half-up (`(expiration + 500) / 1000`, clamped to `UINT32_MAX`); the
+  inverse reconstructs `seconds * 1000 + 500` milliseconds. This matches
+  Java compact-date rounding and the half-second offset.
+- **I2PSnark (`PROP-2056`, `PROP-2057`):** extension handshake emits
+  `metadata_size` only when `ut_metadata` is advertised and valid
+  non-empty info exists (magnet mode omits it instead of emitting 0),
+  adds `p` (listening port 6881) and `upload_only=1` when selected files
+  are complete but the swarm bitfield is not; incoming `metadata_size`
+  of 0, negative or above 8 MiB is rejected and clears any remote size.
+  Private torrents allow only the primary `announce` URL and ignore
+  `announce-list`; tracker announce parameters append to a pre-existing
+  query string rather than replacing it; initial discovery sends
+  `event=started`. HTTP tracker connections default to port 80 and
+  include an explicit URL port in `Host` without rewriting the stored
+  URL; UDP connect and announce dispatch failure returns false and
+  enters the failure ladder. Peer inactivity uses Java
+  `MAX_SEED_INACTIVE` 240 s only for an unwanted remote seed and
+  `MAX_INACTIVE` 480 s otherwise, requiring both send and receive
+  activity with strict expiry. Legacy BEP 5 PORT message type 9 carries
+  exactly two big-endian bytes in 1..65534 and is accepted only on an
+  established authenticated non-private peer with DHT support, sharing
+  the DHT hint throttle. Android minimal-magnet validation requires the
+  lower-case v1 hash plus optional `dn` and optional matching `xl`, and
+  preview checking does not duplicate an existing `xl`. Open residuals:
+  tracker deadlines, UDP transaction retransmission/backoff, and Java's
+  1,638,400-byte BEP 9 peer ceiling versus the native unified 8 MiB
+  ceiling.
+
+### Stale tracking corrections
+
+- `Signer::Sign` returns `bool`, `Signer::SignVerified` verifies before
+  publishing, and `LocalLeaseSet2`/`LocalEncryptedLeaseSet2` self-verify
+  (`CRY-236` is Implemented / static, not an open void-interface gap).
+- Client-side MetaLeaseSet resolution (`I2P-016`) is not a Java 2.14.1
+  parity bug: Java client send paths reject MetaLeaseSet with
+  `STATUS_SEND_FAILURE_META_LEASESET` and do not follow Meta entries;
+  native I2CP already reports `MetaLeaseSet`. The reverse blind-data cache
+  remains a separate open candidate (`PROP-2005`).
+- `FEAT-0001` now records wire `0.9.71` matching Java 2.14.1
+  `PUBLISHED_VERSION`; product version remains 4.1.0.
+
+### Explicit residual gaps and pending evidence
+
+Open: I2PControl hashed password persistence (`PROP-2018`); address-book
+TLS/redirect implementation (`PROP-2040`); HTTP server-tunnel pipelining
+second-request policy; Streaming per-destination access/`limitAction`
+options; torrent tracker deadlines, UDP transaction retransmission/backoff
+and Java's 1,638,400-byte BEP 9 peer ceiling versus the native unified
+8 MiB ceiling; Android UI `TORRENT-CREATE-V1` and cancellation commands;
+global network/router/verifier privilege separation; and Android
+device/UI, SELinux/AppArmor enforcing and package runtime evidence. No
+current-worktree build, CTest, sanitizer, Gradle, Java peer,
+mixed-router exchange, package or workflow result exists.

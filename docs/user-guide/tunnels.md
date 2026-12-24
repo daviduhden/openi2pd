@@ -359,13 +359,14 @@ spoofedHost.<port>  | `Host:` header override for that local port (falls back to
 defaultacceptor     | Allow this tunnel to take the destination-wide (port 0) acceptor. Off by default; a port-specific tunnel must not receive traffic for other ports.
 rejectInproxy       | Reject requests carrying `X-Forwarded-For`/`Via` with 403. (default: false)
 rejectReferer       | Reject requests that carry a `Referer`. (default: false)
-rejectUserAgents    | Comma-separated, case-insensitive user-agent substrings rejected with 403.
-postMax             | Maximum POST/PUT requests per throttle window before 429. (default: 6; 0 disables)
-maxTotalPosts       | Overrides postMax for the entire tunnel. Zero disables the aggregate quota.
+rejectUserAgents    | Boolean enabling user-agent filtering (default: false). The previous native list-only value is still accepted when it is neither `true` nor `false`.
+userAgentRejectList | Comma-separated, case-insensitive user-agent substrings rejected with 403 when `rejectUserAgents=true`; the special `none` token also rejects a missing User-Agent.
+postMax             | Legacy aggregate alias for `maxTotalPosts`; zero disables the quota.
+maxTotalPosts       | Aggregate POST/PUT requests per window (default 0, disabled). Throttling is enabled only when `maxTotalPosts` (or legacy `postMax`) or `maxPosts` is configured.
 maxPosts            | Requests per authenticated I2P destination per window (default 0, disabled). Missing identities and new origins beyond the 4096-entry cap receive 429 when enabled.
-postCheckTime       | Window length in seconds, 1–86400 (default 60).
+postCheckTime       | Window length in seconds, 1–86400 (default 300).
 postBanTime         | Peer hold after exceeding maxPosts in seconds, 0–86400 (default 1200).
-postTotalBanTime    | Tunnel hold after exceeding the aggregate limit in seconds, 0–86400 (default 0). A zero hold still enforces the window.
+postTotalBanTime    | Tunnel hold after exceeding the aggregate limit in seconds, 0–86400 (default 600). A zero hold still enforces the window.
 gzip                | Turns internal compression off if set to false. (default: false)
 connecttimeout      | Sets the connection timeout for client-side tunnels. (default: 0, in seconds)
 matchtunnels        | Enables matched-tunnel destination behavior (for sharing/aligning tunnels with the same destination). (default: false)
@@ -373,6 +374,12 @@ destination         | The I2P destination /hostname.
 datagramversion     | UDPClient tunnels only! Sets the I2P datagram protocol version (1-3). (default: 3)
 
 So, given the example above, if you connected to 127.0.0.1:6668 on localhost, i2pd would tunnel that connection to irc.ilita.i2p.
+
+HTTP server-tunnel request filtering (`rejectUserAgents`, `rejectInproxy`,
+`rejectReferer`) and POST throttling apply to the first request header on a
+connection. Subsequent HTTP/1.1 keep-alive or pipelined requests are
+forwarded without re-evaluating that policy; this second-request policy
+gap remains open and is tracked in the parity register.
 
 For the Java interval subset, prefix the definition with `java-v1:`.
 For example, `filterDefinition=java-v1:15/5 default` denies the 15th
