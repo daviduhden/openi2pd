@@ -141,6 +141,7 @@ my @scripts = (
     'tools/tests/perl-portability.t',
     'tests/daemon-recovery.pl',
     'tests/interop/check-vectors.pl',
+    'tests/interop/check-ctest-verdicts.pl',
     'android/tools/compact-vector-paths.pl',
     'android/tools/check-android-locales.pl',
     'android/tools/check-android-javadoc.pl',
@@ -323,7 +324,8 @@ sub check_maintained_script {
         $^O ne 'MSWin32'
         && (   $relative =~ m{ \A(?:tools/scripts|android/tools|i18n|scripts/packaging)/ }x
             || $relative eq 'scripts/validate-agent-knowledge.pl'
-            || $relative eq 'tests/interop/check-vectors.pl' )
+            || $relative eq 'tests/interop/check-vectors.pl'
+            || $relative eq 'tests/interop/check-ctest-verdicts.pl' )
       )
     {
         ok( -x $path, "$relative is executable" );

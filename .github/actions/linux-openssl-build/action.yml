@@ -222,6 +222,7 @@ runs:
         perl -c tools/scripts/check-doc-nav.pl
         perl -c tools/scripts/check-doxygen-params.pl
         perl -c tests/interop/check-vectors.pl
+        perl -c tests/interop/check-ctest-verdicts.pl
         perl -c android/tools/check-android-locales.pl
         perl -c android/tools/check-android-jni-symbols.pl
         perl -c i18n/check-i18n-catalogs.pl

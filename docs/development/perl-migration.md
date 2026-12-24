@@ -58,6 +58,7 @@ invocation returns to a maintained build consumer.
 | `tools/tests/update-packaging-metadata.t` | packaging metadata update/check fixtures, versioned `.SRCINFO` and atomic-write regressions | `perl-update-packaging-metadata`, validation prove list, portability |
 | `tools/tests/packaging-inventory.t` | negative fixtures for packaging inventory/RPM/Homebrew/AppArmor/docs checks | `perl-packaging-inventory`, `validation.yml` skills-static, portability |
 | `tests/interop/check-vectors.pl` | static interoperability fixtures | syntax, `interop-static` |
+| `tests/interop/check-ctest-verdicts.pl` | exact successful JUnit interop verdict guard | syntax, manual Linux interop job, portability |
 | `android/tools/check-android-locales.pl` | compile-free four-locale parity guard | syntax, `android-locale-policy` |
 | `android/tools/check-android-javadoc.pl` | compile-free doclint comment guard (unregistered tags, raw placeholders, `@param` names) | syntax, `android-javadoc-static`, negative fixture |
 | `android/tools/check-android-jni-symbols.pl` | Java/header/C++ JNI parity guard | syntax, `android-jni-symbols-static`, negative fixture |
