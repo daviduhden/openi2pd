@@ -156,6 +156,10 @@ struct NTCP2EstablishTestAccess
 	{
 		session.HandleEstablishDeadline (error, generation);
 	}
+	static void SetEstablished (NTCP2Session & session, bool established)
+	{
+		session.m_IsEstablished = established;
+	}
 };
 }
 
@@ -234,10 +238,10 @@ void TestEstablishDeadlineLifetime ()
 	NTCP2EstablishTestAccess::Complete (*session, boost::asio::error::operation_aborted, current);
 	assert (!session->IsTerminated ());
 	// An established session is never closed by a late deadline callback.
-	session->m_IsEstablished = true;
+	NTCP2EstablishTestAccess::SetEstablished (*session, true);
 	NTCP2EstablishTestAccess::Complete (*session, { }, current);
 	assert (!session->IsTerminated ());
-	session->m_IsEstablished = false;
+	NTCP2EstablishTestAccess::SetEstablished (*session, false);
 	// Close queued its cancellation without a running executor. It must
 	// skip the successor armed above when the executor finally runs.
 	server.GetService ().poll ();

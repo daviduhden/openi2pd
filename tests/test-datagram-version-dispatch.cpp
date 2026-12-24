@@ -204,20 +204,20 @@ void TestInflatedLimit ()
 		assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
 		assert (fixture.sent.back ().content.size () > size_t (33 * 1024));
 		assert (fixture.sent.back ().content.size () <= DATAGRAM_MAX_WIRE_SIZE);
-		assert (fixture.sent.back ().i2npLength <= I2NP_MAX_MESSAGE_SIZE);
+		assert (fixture.sent.back ().i2npLength <= i2p::I2NP_MAX_MESSAGE_SIZE);
 		fixture.sent.clear ();
 		for (auto size : { *limit - 1, *limit, *limit + 1 })
 			fixture.destination->SendDatagram (fixture.session, bytes.data (), size, 1, 2, map, version);
 		assert (fixture.sent.size () == 2);
 		assert (fixture.sent[0].content.size () == DATAGRAM_MAX_WIRE_SIZE - 1);
 		assert (fixture.sent[1].content.size () == DATAGRAM_MAX_WIRE_SIZE);
-		assert (fixture.sent[1].i2npLength <= I2NP_MAX_MESSAGE_SIZE);
+		assert (fixture.sent[1].i2npLength <= i2p::I2NP_MAX_MESSAGE_SIZE);
 	}
 	fixture.sent.clear ();
 	for (auto size : { DATAGRAM_MAX_WIRE_SIZE - 1, DATAGRAM_MAX_WIRE_SIZE, DATAGRAM_MAX_WIRE_SIZE + 1 })
 		fixture.destination->SendRawDatagram (fixture.session, bytes.data (), size, 1, 2, DATAGRAM_RAW_PROTOCOL);
 	assert (fixture.sent.size () == 2 && fixture.sent.back ().content.size () == DATAGRAM_MAX_WIRE_SIZE);
-	assert (fixture.sent.back ().i2npLength <= I2NP_MAX_MESSAGE_SIZE);
+	assert (fixture.sent.back ().i2npLength <= i2p::I2NP_MAX_MESSAGE_SIZE);
 	fixture.session->SetSendObserverForTesting (nullptr);
 }
 
