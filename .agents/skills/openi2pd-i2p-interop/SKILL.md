@@ -968,11 +968,14 @@ a new advertised network capability.
 - Mixed Java/native router exchange: wait until Java publishes a RouterInfo
   containing its network ID and both NTCP2/SSU2 addresses on the expected
   ports (and its NTCP2 port is open) before seeding; start Java before native
-  so early failures cannot mark the only peer unreachable. Java defaults to
-  low-bandwidth caps that native's high-bandwidth pool rejects, so set the
-  test router's bandwidth class/caps and session streaming profile instead of
-  assuming fallback selection. On failure print native startup/error lines
-  and the Java router log files, not just the last tail lines.
+  so early failures cannot mark the only peer unreachable. Disable the Java
+  installer-resource blocklist (`router.blocklist.enable=false`): its bogon
+  list blocks 127.0.0.0/8 and makes Java reject loopback SSU2/NTCP2 peers
+  before the handshake. Java defaults to low-bandwidth caps that native's
+  high-bandwidth pool rejects, so set the test router's bandwidth class/caps
+  and session streaming profile instead of assuming fallback selection. On
+  failure print native startup/error lines and the Java router log files, not
+  just the last tail lines.
 - Cross-check the rest of the December 24 alignment when touching these
   surfaces: SOCKS5 RESOLVE BND.PORT=1, I2PControl knownpeers/self and Java
   NETWORK_STATUS ordinals, HostLookup timeout (15 s default minus 500 ms

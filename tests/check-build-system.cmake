@@ -1443,6 +1443,13 @@ assert_present("${identity_exchange}" "generateSigningKeys(type)"
   "Identity exchange must sign with a generated CRT-compatible keypair")
 assert_absent("${identity_exchange}" "keyBytes.length - signingPrivateLen"
   "Identity exchange must not reconstruct an RSA plain key from a key stream")
+read_required("${PROJECT_ROOT}/tests/interop/MixedRouterExchange.java" mixed_exchange)
+assert_present("${mixed_exchange}" "router.blocklist.enable"
+  "Loopback Java interop router must disable the bogon blocklist")
+assert_present("${mixed_exchange}" "router.forceBandwidthClass"
+  "Loopback Java interop router must advertise a high-bandwidth class")
+assert_present("${mixed_exchange}" "i2p.streaming.profile"
+  "Mixed-router I2CP session options must select interactive peer policy")
 read_required("${PROJECT_ROOT}/libi2pd/Destination.h" destination_header)
 assert_present("${destination_header}" "void Start () override;"
   "RunnableClientDestination::Start must carry override")

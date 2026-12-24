@@ -79,6 +79,9 @@ public final class MixedRouterExchange {
         props.setProperty("router.floodfillParticipant", "true");
         props.setProperty("router.hideFloodfillParticipant", "false");
         props.setProperty("router.reseedDisable", "true");
+        // The reference installer resource blocklist includes the bogon
+        // 127.0.0.0/8 range; disable it for this isolated loopback test.
+        props.setProperty("router.blocklist.enable", "false");
         props.setProperty("router.rejectStartupTime", "0");
         // The native tunnel pool defaults to high-bandwidth peer selection.
         // Advertise the Java test router as high bandwidth so the sole peer
