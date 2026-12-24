@@ -1448,6 +1448,14 @@ assert_present("${mixed_exchange}" "router.blocklist.enable"
   "Loopback Java interop router must disable the bogon blocklist")
 assert_present("${mixed_exchange}" "router.forceBandwidthClass"
   "Loopback Java interop router must advertise a high-bandwidth class")
+assert_present("${mixed_exchange}" "i2np.udp.status"
+  "Loopback Java interop router must preserve reachable status without a peer test")
+assert_present("${mixed_exchange}" "commSystem().isRunning()"
+  "Mixed-router readiness must use the Java router service state")
+assert_present("${mixed_exchange}" "clientManager().isAlive()"
+  "Mixed-router readiness must wait for the Java client manager")
+assert_absent("${mixed_exchange}" "portOpen("
+  "Mixed-router readiness must not probe Java NTCP2 with connect/close")
 assert_present("${mixed_exchange}" "i2p.streaming.profile"
   "Mixed-router I2CP session options must select interactive peer policy")
 read_required("${PROJECT_ROOT}/libi2pd/Destination.h" destination_header)

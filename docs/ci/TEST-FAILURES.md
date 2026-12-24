@@ -3040,3 +3040,14 @@ were validated by the `79cf34a95` matrix.
 All items are Implemented / static, Pending CI compilation and Pending CI
 tests on the final revision. No local compiler, CTest, Java or network run
 was executed.
+
+## Mixed-router tunnel startup and fixture admission failures (2026-12-25, static)
+
+| ID | Run/job | Failure | Root cause and correction |
+|---|---|---|---|
+| TF-1003 | `51676817051`/`159743913080`, `159743913675` | After disabling Java's blocklist and establishing transports, native logged `Tunnel ... has been declined` then no compatible peer; `159752980648`, `159752980757` on `d26dbde3e` still reported `NetDb: RouterInfo updated` but no peer. | Java `RouterThrottleImpl` rejects inbound builds for 90 s after startup; the harness slept 100 s before native, but Java's `portOpen(ntcpPort)` readiness probe had caused `EventPumper` to record a 43-minute blocked loopback IP from the connect/close EOF. Native's outbound NTCP2 was reset and `Transports::ConnectToPeer` marked the only peer unreachable; the earlier `IsDeclinedRecently` path also blocked retries. Readiness now uses `commSystem().isRunning()` and `clientManager().isAlive()` plus parsed published addresses, no TCP probe; both routers start after readiness, `i2np.udp.status=ok` preserves reachability, and the client waits 100 s after readiness so no 3-hop shared-pool build is attempted during Java's startup throttle. Client/script deadlines raised to 360 s/480 s for native's probabilistic unproven-peer retries. |
+| TF-1004 | `51676038883`/`159740198850` OpenBSD job (also `51674871133` sanitizers) | `test-torrents-security.cpp:1395` `Handlers(*tunnel) == 1` failed after `current(live)`. | The accept-generation fixture cleared `m_InboundAcceptStopped`/`m_Stopping` but never established `I2PService::m_Running`, so `I2PService::AddHandler()` rejected the live handler. Call the qualified base `I2PService::Start()` in the test accessor without invoking `TorrentsTunnel::Start()` disk workers. |
+
+All items are Implemented / static, Pending CI compilation and Pending CI
+tests on the current worktree. No local compiler, CTest, Java or network
+run was executed.

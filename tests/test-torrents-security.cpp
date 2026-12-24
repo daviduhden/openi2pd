@@ -166,6 +166,13 @@ struct TorrentInboundAcceptTestAccess
 		assert (history.rejected == 1 && !Handlers (*tunnel));
 	}
 
+	static void StartService (TorrentsTunnel & tunnel)
+	{
+		// Establish the base service's running admission gate without
+		// launching the tunnel's disk workers or startup recovery.
+		using Base = i2p::client::I2PService;
+		static_cast<Base &> (tunnel).Base::Start ();
+	}
 	static auto Begin (TorrentsTunnel & tunnel)
 	{
 		// Exercise accept generations without starting disk workers.
@@ -174,6 +181,7 @@ struct TorrentInboundAcceptTestAccess
 			tunnel.m_InboundAcceptStopped = false;
 		}
 		tunnel.m_Stopping.store (false);
+		StartService (tunnel);
 		return tunnel.CreateInboundAcceptor ();
 	}
 	static void BeginDials (TorrentsTunnel & tunnel)

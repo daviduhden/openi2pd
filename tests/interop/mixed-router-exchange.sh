@@ -163,17 +163,31 @@ java_pid=
 "$java" -cp "$classpath" MixedRouterExchange seed "$native_root/router.info" "$java_root" \
 	>"$work/seed-native.log" 2>&1
 
-# Restart with the peer's signed RouterInfo in netDb and exchange
-# application payloads through both I2CP listeners. Start Java first so
-# its transports are listening before the native router can try to reach it.
-# Java RouterThrottleImpl clamps rejectStartupTime to 90 s and declines
-# inbound tunnel builds until then; wait out that window before starting
-# native so no declined build marks the only peer bad.
+# Restart both routers with each other's signed RouterInfo in netDb. Start
+# Java first so its listeners exist before native starts, then let both
+# processes settle. Java RouterThrottleImpl clamps rejectStartupTime to a
+# 90 s minimum and declines inbound tunnel builds until then. The native
+# router may create only the one-hop client pool after the I2CP client
+# starts; the shared three-hop pool cannot form a path with one peer, so
+# waiting before starting the client avoids a declined first build while
+# preserving the connected transport.
 start_java_server run
-printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
-sleep 100
+java_started_at=$(date +%s)
 start_native run
-if ! timeout --kill-after=10s 240s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
+kill -0 "$native_pid" 2>/dev/null || {
+	printf '%s\n' 'native router exited during run startup' >&2
+	exit 1
+}
+kill -0 "$java_pid" 2>/dev/null || {
+	printf '%s\n' 'Java router exited during run startup' >&2
+	exit 1
+}
+elapsed=$(( $(date +%s) - java_started_at ))
+if [ "$elapsed" -lt 100 ]; then
+	printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
+	sleep $((100 - elapsed))
+fi
+if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	-cp "$classpath" MixedRouterExchange client \
 	"$reference/installer/resources" "$client_root" 28655 28654 >"$work/client.log" 2>&1; then
 	cat "$work/client.log" >&2 || true

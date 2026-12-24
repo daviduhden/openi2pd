@@ -1702,15 +1702,21 @@ compilation and Pending CI tests; no run on the current worktree exists.
   `i2p-2.14.1` tag, validates the reference, builds the Java router with
   `ant buildCore buildrouter`, compiles `MixedRouterExchange.java`, builds
   native `i2pd` (`BUILD_TESTING=OFF`) and runs
-  `mixed-router-exchange.sh` with a 300-second outer timeout. The script
+  `mixed-router-exchange.sh` with a 900-second outer wrapper. The script
   uses loopback only and private network ID 42, starts native i2pd on
   fixed loopback NTCP2/SSU2/I2CP ports with reseed/proxies/SAM/BOB/TUI/
   I2PControl disabled, creates both identities, seeds each signed
   `router.info` into the other's canonical `netDb/rX/routerInfo-*.dat`
-  shard, restarts both routers, and verifies exact bidirectional I2CP
-  datagram payloads through Java I2CP client sessions. It reads no
-  credentials, starts no web console and makes no public-network contact.
-  `check-workflows.pl` pins the input gate. The job has not been run.
+  shard, restarts both routers, waits 100 s from Java's readiness marker
+  so Java's 90 s startup tunnel throttle cannot decline the first build,
+  and verifies exact bidirectional I2CP datagram payloads through Java
+  I2CP client sessions (360-second client deadline, 480-second wrapper).
+  Java readiness uses its own `commSystem().isRunning()` and
+  `clientManager().isAlive()` state; TCP connect/close probes of the
+  NTCP2 port are forbidden because Java blocks that IP for 43 minutes.
+  `i2np.udp.status=ok` preserves loopback reachability without a third
+  peer. It reads no credentials, starts no web console and makes no
+  public-network contact. `check-workflows.pl` pins the input gate.
 
 ### Wire and option alignment
 

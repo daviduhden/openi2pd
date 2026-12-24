@@ -1313,3 +1313,21 @@ survived the Gradle/vcpkg Dependabot synchronization.
   `const uint8_t*`, range loops over `const char*` literals use pointer
   variables, and GCC 16 vector size warnings are avoided by constructing the
   final vector size directly.
+
+## Loopback Java interop readiness and service admission (2026-12-25)
+
+- Java NTCP `EventPumper` treats an inbound TCP connect/close as a failed
+  probe and blocks the source IP for 43 minutes. Never check NTCP2
+  readiness by opening and closing a socket; use Java's own service state
+  and parsed published RouterInfo instead. For an isolated loopback test
+  set `i2np.udp.status=ok` so the router does not withdraw reachable
+  addresses without a third peer for SSU2 peer testing.
+- `RouterThrottleImpl` clamps `rejectStartupTime` to 90 s. Wait out that
+  window before starting any native one-hop client session; with a single
+  peer the native shared three-hop pool cannot form a path, so it does not
+  consume the peer's tunnel-decline budget during the wait. The client
+  deadline must tolerate native's probabilistic unproven-profile retries.
+- `I2PService::AddHandler()` requires the base service's running gate.
+  Fixtures that call `CreateInboundAcceptor()` directly must invoke the
+  qualified base `I2PService::Start()`; setting only `m_Stopping` and the
+  inbound-accept flag leaves handler publication refused.

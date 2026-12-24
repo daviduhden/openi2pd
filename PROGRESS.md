@@ -10968,3 +10968,32 @@ manual validation on the final revision.
   peer and pinned the harness static checks.
 - Final manual matrix status: pending on `0ab2d8347`; historical `v4.1.0`
   validation remains historical and is not attributed to these commits.
+
+## Manual CI triage continuation (2026-12-25, static)
+
+Runs on `d26dbde3e` produced concrete results before the next correction:
+Linux `51680036386` interop/install/reduced-build jobs passed and only the
+two mixed-router jobs failed; Packaging `51680066286`, Agent Knowledge
+`51680070346` and Android `51680057431` passed. Validation UBSan job
+`159754155563` failed only `test-torrents-security:1395` (all other 305 tests
+passed), matching the OpenBSD/sanitizer failure on earlier revisions.
+
+- Mixed-router `159752980648`/`159752980757`: Java `portOpen(ntcpPort)`
+  readiness probing triggered `EventPumper`'s 43-minute blocked-IP counter on
+  loopback, resetting native's outbound NTCP2; native then marked the only
+  peer unreachable. The harness now waits on Java's
+  `commSystem().isRunning()`/`clientManager().isAlive()` and published
+  RouterInfo addresses, forces `i2np.udp.status=ok` for the isolated loopback
+  router, starts both routers before waiting 100 s from Java readiness, and
+  uses a 360 s client / 480 s wrapper deadline for native's probabilistic
+  unproven-profile retries.
+- `test-torrents-security` `TestInboundAcceptAuthority`: the fixture never set
+  the base `I2PService` running gate, so `AddHandler` rejected live handlers;
+  the accessor now calls qualified `I2PService::Start()` without launching
+  `TorrentsTunnel` disk workers.
+- `TEST-041`/`TEST-042`, `TF-1003`/`TF-1004`, the interop/torrent skills,
+  `docs/INTEROPERABILITY.md`, `docs/ci/TEST-FAILURES.md`,
+  `docs/ci/REGRESSION-PATTERNS.md` and `tests/check-build-system.cmake` record
+  the reusable contracts. All changes are Implemented / static; Pending CI
+  compilation and Pending CI tests. No local compiler/CTest/Java/network run
+  was performed.

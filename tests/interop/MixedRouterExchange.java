@@ -23,8 +23,6 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -83,6 +81,10 @@ public final class MixedRouterExchange {
         // 127.0.0.0/8 range; disable it for this isolated loopback test.
         props.setProperty("router.blocklist.enable", "false");
         props.setProperty("router.rejectStartupTime", "0");
+        // Isolated loopback has no third router for a SSU2 peer test. Keep
+        // the Java router reachable instead of letting it demote itself to
+        // firewalled and withdraw its published transport addresses.
+        props.setProperty("i2np.udp.status", "ok");
         // The native tunnel pool defaults to high-bandwidth peer selection.
         // Advertise the Java test router as high bandwidth so the sole peer
         // remains selectable in an isolated two-router network.
@@ -131,20 +133,22 @@ public final class MixedRouterExchange {
         return info;
     }
 
-    private static boolean hasTransport(RouterInfo info, String style, int port) {
+    private static boolean hasPublishedTransport(RouterInfo info, String style, int port) {
         for (var address : info.getAddresses())
-            if (style.equals(address.getTransportStyle()) && address.getPort() == port)
+            if (style.equals(address.getTransportStyle()) && address.getPort() == port
+                    && address.getIP() != null && address.getHost() != null)
                 return true;
         return false;
     }
 
-    private static boolean portOpen(int port) {
-        try (var socket = new Socket()) {
-            socket.connect(new InetSocketAddress("127.0.0.1", port), 300);
-            return true;
-        } catch (IOException ignored) {
-            return false;
+    private static String describeTransports(RouterInfo info) {
+        var text = new StringBuilder();
+        for (var address : info.getAddresses()) {
+            if (text.length() > 0) text.append(',');
+            text.append(address.getTransportStyle()).append(':')
+                .append(address.getHost()).append(':').append(address.getPort());
         }
+        return text.toString();
     }
 
     private static void runServer(String[] args) throws Exception {
@@ -170,27 +174,33 @@ public final class MixedRouterExchange {
         var infoPath = root.resolve("router.info");
         var keysPath = root.resolve("router.keys.dat");
         var ready = root.resolve("ready");
+        // Do not probe the NTCP2 listener with a TCP connect/close: Java's
+        // EventPumper counts the resulting EOF as a blocked inbound IP for
+        // 43 minutes. Wait for the router's own service state instead.
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
         while (System.nanoTime() < deadline) {
-            if (Files.isRegularFile(infoPath) && Files.isRegularFile(keysPath)
-                    && Files.size(infoPath) > 0 && Files.size(keysPath) > 0
-                    && portOpen(ntcpPort) && portOpen(i2cpPort)) {
-                // Wait until the transport addresses are present in the
-                // RouterInfo that the other router will seed and load.
-                RouterInfo parsed = null;
-                try {
-                    parsed = readRouterInfo(infoPath);
-                } catch (Exception malformed) {
-                    // RouterInfo may be mid-rebuild; retry until the deadline.
+            RouterInfo parsed = null;
+            try {
+                if (Files.isRegularFile(infoPath) && Files.size(infoPath) > 0) {
+                    RouterInfo memory = router.getRouterInfo();
+                    parsed = memory != null ? memory : readRouterInfo(infoPath);
                 }
-                if (parsed != null && parsed.getNetworkId() == NETWORK_ID
-                        && parsed.getAddresses() != null && hasTransport(parsed, "NTCP2", ntcpPort)
-                        && hasTransport(parsed, "SSU2", udpPort)) {
-                    Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
-                    System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64());
-                    System.out.flush();
-                    break;
-                }
+            } catch (Exception malformed) {
+                // RouterInfo may be mid-rebuild; retry until the deadline.
+            }
+            boolean servicesStarted = router.getContext().commSystem().isRunning()
+                    && router.getContext().clientManager().isAlive();
+            if (servicesStarted && parsed != null && Files.isRegularFile(keysPath)
+                    && Files.size(keysPath) > 0
+                    && parsed.getNetworkId() == NETWORK_ID
+                    && parsed.getAddresses() != null
+                    && hasPublishedTransport(parsed, "NTCP2", ntcpPort)
+                    && hasPublishedTransport(parsed, "SSU2", udpPort)) {
+                Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
+                System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64()
+                        + " " + describeTransports(parsed));
+                System.out.flush();
+                break;
             }
             Thread.sleep(500);
         }
@@ -364,7 +374,7 @@ public final class MixedRouterExchange {
         System.setProperty("i2p.dir.app", root.toString());
         System.setProperty("i2p.dir.log", root.toString());
         System.setProperty("I2P_DISABLE_OUTPUT_OVERRIDE", "true");
-        long overallDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(180);
+        long overallDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(360);
         Connected javaSession = null;
         Connected nativeSession = null;
         try {

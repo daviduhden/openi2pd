@@ -512,6 +512,11 @@ A typed null completion and an allocation exception are separate paths.
   waiting for service-thread m_Stopping alone leaves a registration gap.
   Exercise copied callbacks after stop/restart and owner release, plus
   concurrent revocation, in test-torrents-security without live listeners.
+  Its accept-generation fixture must still establish the base
+  `I2PService::Start()` admission state (qualified to avoid launching the
+  tunnel disk workers): clearing only `m_InboundAcceptStopped` and
+  `m_Stopping` leaves `I2PService::AddHandler()` refusing every live
+  handler, so `CountPeerHandlers()` remains zero.
 
 - Datagram tracker swarm counts arrive as uint32_t. Preserve that entire
   range through the int64_t HandleDatagramTrackerResponse boundary before
