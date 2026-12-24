@@ -15,14 +15,17 @@ there is no `ubuntu/` overlay. The package names, split, binary names,
 configuration and state paths are the same as in
 [Debian packages](DEBIAN.md): `i2pd` plus the separate `i2pd-tui` package.
 
-The packaging is **Implemented / static**; manual run `51612707008` on
-`79cf34a95` passed the Ubuntu 24.04, 26.04 and 26.10 container
-build/install/reinstall/smoke/remove/purge lanes, including universe
-enablement and `.ddeb`/xz package checks. The opt-in Ubuntu upgrade
-lifecycle was skipped, and service start/AppArmor enforcing remain
-**Pending CI**. No Ubuntu package, PPA, Launchpad project or apt repository
-is configured or published. The published openi2pd 4.1.0 artifacts remain
-the historical validated release set; the product version remains 4.1.0.
+The packaging is **Implemented / static**; historical manual run
+`51612707008` on `79cf34a95` passed the Ubuntu 24.04, 26.04 and 26.10
+container build/install/reinstall/smoke/remove/purge lanes for the earlier
+metadata revision, including universe enablement and `.ddeb`/xz package
+checks. The current Debian metadata and derivative-fixture corrections
+remain **Pending CI compilation** and **Pending CI tests** until a fresh
+manual dispatch passes. The opt-in Ubuntu upgrade lifecycle was skipped, and
+service start/AppArmor enforcing remain **Pending CI**. No Ubuntu package,
+PPA, Launchpad project or apt repository is configured or published. The
+published openi2pd 4.1.0 artifacts remain the historical validated release
+set; the product version remains 4.1.0.
 
 ## Ubuntu releases and toolchain notes
 
@@ -34,7 +37,7 @@ Static distribution metadata for relevant releases is:
 |---|---|---|---|---|---|
 | 24.04 Noble LTS | 13.2 | 13.14.1 | 3.28.3 | 1.83 | Meets the declared compiler/CMake/Boost.JSON/URL floors; used by the manual packaging runner and `debian-derivatives.yml`. |
 | 26.04 Resolute LTS | 15.2 | 13.31 | 4.2.3 | 1.90 | Toolchain floors appear satisfied; `debian-derivatives.yml` now has a dedicated 26.04 matrix row with a verified image digest. |
-| 26.10 Stonking | 15.2 | 14.5 | 4.3.4 | not verified | debhelper 14.5 is present; actual behavior of compat level 13 with that debhelper and package availability are pending investigation. |
+| 26.10 Stonking | 15.2 | 14.5 | 4.3.4 | not recorded | debhelper 14.5 is present; container package build/install checks passed in run `51612707008` on `79cf34a95`, while exact Boost version and compat-13 behavior should be re-verified on a fresh image. |
 
 These versions are static research recorded in
 [`debian/README.source`](../../debian/README.source) and must be confirmed in
@@ -74,7 +77,13 @@ extraction through `/etc/dpkg/dpkg.cfg.d/excludes`; the disposable
 validation container removes that list before installation so smoke checks
 inspect the real payload. `debian/rules` also forces xz `.deb` members
 (`dh_builddeb -- -Zxz`) because Ubuntu 26.10's lintian still rejects the
-newer dpkg-deb zstd default. No Ubuntu run result exists for this revision.
+newer dpkg-deb zstd default. The derivative helper also replaces any
+image-provided `/usr/sbin/policy-rc.d` with an executable script returning
+101 and asserts that status before package operations so `invoke-rc.d`
+cannot fall back to implicit service actions. The historical `79cf34a95`
+run validates the earlier metadata; current metadata and fixture corrections
+await fresh manual CI and remain **Pending CI compilation** and **Pending CI
+tests**.
 
 ## AppArmor and systemd defaults
 
@@ -149,9 +158,11 @@ not upload packages, add a personal archive or instruct users to run
 `add-apt-repository` for an unmaintained channel. Local installation must
 verify checksums and package provenance.
 
-Ubuntu 24.04/26.04/26.10 build/install/reinstall/remove/purge and
-package-payload checks passed in run `51612707008` on `79cf34a95`;
+Historical Ubuntu 24.04/26.04/26.10 build/install/reinstall/remove/purge
+and package-payload checks passed in run `51612707008` on `79cf34a95`;
 autopkgtest, `.ddeb` retention and the Ubuntu packaging job passed there
-and in `51612650351`. Ubuntu upgrade lifecycle (opt-in), AppArmor
-enforcing and service start remain **Pending CI**. See the
+and in `51612650351` for that revision. Those results do not validate the
+current metadata/fixture corrections, which remain **Pending CI
+compilation** and **Pending CI tests**. Ubuntu upgrade lifecycle (opt-in),
+AppArmor enforcing and service start remain **Pending CI**. See the
 [compatibility matrix](COMPATIBILITY.md) for the per-release status.

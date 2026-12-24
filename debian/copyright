@@ -147,3 +147,7 @@ License: other
  issuing projects and contain no executable code. This package does not claim
  a copyright interest in the certificate material; see each certificate and
  the corresponding upstream project for provenance and terms.
+
+License: Apache-2.0
+ On Debian systems, the complete text of the Apache License 2.0 can be
+ found in /usr/share/common-licenses/Apache-2.0.

@@ -31,6 +31,7 @@ makedepends=(
   'perl>=5.16'
   'zlib'
 )
+options=('!debug')
 source=(
   "https://github.com/daviduhden/openi2pd/releases/download/v${pkgver}/openi2pd-${pkgver}-source.tar.gz"
 )
@@ -66,6 +67,9 @@ prepare() {
 }
 
 build() {
+  # Keep the source/build path out of binaries and debug/macro output.
+  CFLAGS="${CFLAGS} -ffile-prefix-map=${srcdir}=/usr/src/openi2pd -fdebug-prefix-map=${srcdir}=/usr/src/openi2pd -fmacro-prefix-map=${srcdir}=/usr/src/openi2pd"
+  CXXFLAGS="${CXXFLAGS} -ffile-prefix-map=${srcdir}=/usr/src/openi2pd -fdebug-prefix-map=${srcdir}=/usr/src/openi2pd -fmacro-prefix-map=${srcdir}=/usr/src/openi2pd"
   local cmake_options=(
     -S "${srcdir}/${_source_dir}/build"
     -B "${srcdir}/cmake-build"
@@ -152,6 +156,7 @@ package_openi2pd-tui() {
   depends=(
     "openi2pd=${pkgver}-${pkgrel}"
     'glibc'
+    'hicolor-icon-theme'
     'libgcc'
     'libstdc++'
     'ncurses'

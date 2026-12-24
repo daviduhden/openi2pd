@@ -130,16 +130,23 @@ binutils, dependency versions, `SOURCE_DATE_EPOCH` (or equivalent
 Artix are rolling distributions, so a recipe validated on one day's
 repositories is not byte-reproducible against another day's snapshot.
 Neither Arch nor Artix has a clean-chroot two-build comparison or
-`diffoscope` report in this repository; package build/install lifecycle
-validation passed in run `51612639313` on `79cf34a95`, but byte
-reproducibility is not claimed.
+`diffoscope` report in this repository; historical package build/install
+lifecycle validation passed in run `51612639313` on `79cf34a95`, but byte
+reproducibility is not claimed. The current recipes add stable
+`-ffile-prefix-map`/`-fdebug-prefix-map`/`-fmacro-prefix-map` flags and
+reject payloads containing the temporary build path; those corrections
+require fresh manual CI and do not by themselves establish reproducible
+Arch/Artix packages.
 
 ### Homebrew on Linux
 
 The formula declares `deny_network_access!`, uses CMake/Ninja and Homebrew
-dependency prefixes, and does not download source dependencies during the
-build. That supports an **offline source build** once Homebrew's own
-bottles/dependencies are installed, but it is not binary reproducibility:
+dependency prefixes (`zlib-ng-compat` for the zlib compatibility API), and
+does not download source dependencies during the build. The validation
+workflow builds the formula's published v4.1.0 release source archive, not
+the current-tree source revision. That supports an **offline source build**
+once Homebrew's own bottles/dependencies are installed, but it is not binary
+reproducibility:
 Homebrew prefixes (`/home/linuxbrew/.linuxbrew` or custom), Cellar version
 paths, linker rpaths, bottle relocations, compiler selection and CMake
 build paths influence the binary. No `brew bottle` two-run byte comparison

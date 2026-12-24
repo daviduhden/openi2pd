@@ -22,12 +22,21 @@ Each directory contains a `PKGBUILD`, its generated `.SRCINFO` and a
 maintainer `README.md`. The recipes use CMake and Ninja, install the
 systemd unit, sysusers/tmpfiles snippets, configuration and notices under
 the preserved `i2pd` identifiers, and use `backup=()` for configuration
-files. The recipes are **Implemented / static** and await `makepkg`,
-namcap, clean-chroot/VM and pacman install/upgrade validation. No AUR
-submission, official Arch Linux repository package or binary repository is
-published by this repository. The product version remains 4.1.0; the
-published 4.1.0 release assets and readiness register remain historical
-evidence.
+files. The recipes are **Implemented / static**. Historical manual run
+`51612639313` on `79cf34a95` passed the earlier recipe revision through
+`makepkg`, `.SRCINFO` comparison, pacman install/reinstall/upgrade/remove
+and static checks, but that helper only logged namcap output (without
+failing on `E:` diagnostics) and did not assert the exact split package set.
+The current recipes add `hicolor-icon-theme` to the TUI package, set
+`options=('!debug')` to suppress the implicit debug package, map temporary
+build paths with stable prefix-map flags, and make the validation helper
+fail on namcap errors, package-set mismatches and embedded build paths.
+Fresh manual CI on this revision remains **Pending CI compilation** and
+**Pending CI tests**; clean-chroot/VM and booted service validation also
+remain pending. No AUR submission, official Arch Linux repository package
+or binary repository is published by this repository. The product version
+remains 4.1.0; the published 4.1.0 release assets and readiness register
+remain historical evidence.
 
 The checked-in stable `PKGBUILD` declares
 `pkgbase=openi2pd` with `pkgname=('openi2pd' 'openi2pd-tui'
@@ -42,7 +51,13 @@ with each other) so pacman does not install both openi2pd and upstream
 The build uses `I2PD_SERVICE_MANAGER=systemd`, enables CTest `unit` checks
 in `check()`, installs no `/var` state payload, and does not enable or
 start the daemon on installation. The `openi2pd-git` package set must not
-be installed beside the stable `openi2pd` set.
+be installed beside the stable `openi2pd` set. Both recipes use
+`options=('!debug')` so makepkg emits exactly the four documented split
+packages (daemon, TUI, tools and documentation) and no implicit `-debug`
+archive. `CFLAGS` and `CXXFLAGS` include `-ffile-prefix-map`,
+`-fdebug-prefix-map` and `-fmacro-prefix-map` mappings from `${srcdir}` to
+the stable `/usr/src/openi2pd` prefix; the validation helper rejects any
+extracted package payload that still embeds the temporary build path.
 
 ## Source and version contract
 
@@ -177,9 +192,17 @@ plus `openi2pd-git` stable/git recipe rows: it prepares a deterministic
 source archive, renders the checked-in `PKGBUILD` against that archive for
 each split package, builds with `makepkg` into the explicit PKGDEST, compares
 generated `makepkg --printsrcinfo` with checked-in `.SRCINFO`, runs namcap,
-inspects package metadata, rejects `/var` and `/run/i2pd` payloads, performs
+inspects package metadata, rejects `/var` and `/run/i2pd` payloads, verifies
+that the built package names exactly match the `.SRCINFO` pkgname list (so a
+missing package or implicit `-debug` archive fails), extracts each package
+and rejects embedded temporary srcdir paths, performs
 pacman install/reinstall/dotted-pkgrel-upgrade/remove checks and validates
-init-service files statically. Official Arch/Artix container images set
+init-service files statically. Namcap `E:` diagnostics fail the row;
+per-package `W:` warnings are counted against `NAMCAP_MAX_WARNINGS` (default
+0), and `contrib/ci/arch-build-test.sh --self-test` exercises the diagnostic,
+package-set and payload predicates without building packages. The helper
+also records a summary count for namcap diagnostics instead of hiding them
+in a log. Official Arch/Artix container images set
 pacman `NoExtract` rules for `/usr/share/doc`, `/usr/share/man` and
 `/usr/share/info`, so the helper verifies those package-owned paths through
 pacman's file lists while checking other installed payload on disk. Each row
@@ -196,12 +219,15 @@ render uses the archived product version as `_source_dir` and a static
 opt-in `arch-clean-chroot` job requires a privileged container and Arch
 `devtools`; container outputs are chowned to the runner before finalization.
 The workflow never starts an init system or service and never publishes
-packages. Manual run `51612639313` on `79cf34a95` passed both Arch rows and
-all Artix rows: `makepkg`, namcap, generated/checked-in `.SRCINFO`,
-install/reinstall, dotted-pkgrel upgrade, remove/purge, account/directory
-checks and static init assets. The opt-in `arch-clean-chroot` job was not
-selected and remains pending. No init-manager service start/stop, sysusers
-manager runtime, `.pacnew` interactive merge or booted-host runtime test
-has run; no AUR or official Arch repository submission exists. See the
+packages. Historical manual run `51612639313` on `79cf34a95` passed both
+Arch rows and all Artix rows through `makepkg`, generated/checked-in
+`.SRCINFO`, install/reinstall, dotted-pkgrel upgrade, remove/purge,
+account/directory checks and static init assets; its namcap step only
+logged output without enforcing `E:` diagnostics or the package set, so it
+does not validate the strict helper or the corrected recipes on the current
+revision. Fresh manual CI is required. The opt-in `arch-clean-chroot` job
+was not selected and remains pending. No init-manager service start/stop,
+sysusers manager runtime, `.pacnew` interactive merge or booted-host runtime
+test has run; no AUR or official Arch repository submission exists. See the
 [compatibility matrix](COMPATIBILITY.md) for scope and remaining
 **Pending CI** service/runtime cells.

@@ -16,16 +16,21 @@ separate distribution overlay directory. The package builds with
 debhelper, CMake and Ninja and produces the `i2pd` daemon package and the
 separate `i2pd-tui` client package.
 
-This packaging is **Implemented / static**; manual runs `51612650351`
-(Debian packages) and `51612707008` (Debian/Devuan/Ubuntu derivative
-containers and Debian stable upgrade lifecycle) on `79cf34a95` passed
-package build, lintian/autopkgtest checks where executed, install,
-reinstall, smoke, remove/purge and the Debian upgrade lifecycle. Service
-start, AppArmor/SELinux enforcing, Ubuntu upgrade lifecycle and host
-piuparts lanes were skipped or not selected and remain **Pending CI**. No
-Debian repository, apt archive or Launchpad/PPA channel is configured or
-published by this repository. The published openi2pd 4.1.0 release assets
-remain the validated historical release set; see the
+This packaging is **Implemented / static**; historical manual runs
+`51612650351` (Debian packages) and `51612707008` (Debian/Devuan/Ubuntu
+derivative containers and Debian stable upgrade lifecycle) on `79cf34a95`
+passed package build, lintian/autopkgtest checks where executed, install,
+reinstall, smoke, remove/purge and the Debian upgrade lifecycle for the
+earlier metadata revision. The current metadata corrections (stand-alone
+Apache-2.0 paragraph, obsolete `Testsuite` field removal, Maintainer/changelog
+identity alignment, Boost 1.81 program_options floor, NEWS upgrade fixture
+and policy-rc.d assertion) remain **Pending CI compilation** and **Pending
+CI tests** until a fresh manual dispatch passes. Service start,
+AppArmor/SELinux enforcing, Ubuntu upgrade lifecycle and host piuparts lanes
+were skipped or not selected and remain **Pending CI**. No Debian repository,
+apt archive or Launchpad/PPA channel is configured or published by this
+repository. The published openi2pd 4.1.0 release assets remain the validated
+historical release set; see the
 [4.1.0 readiness register](../release/4.1.0-readiness.md). The existing
 product version remains 4.1.0 and the Debian packaging revision is
 `4.1.0-2`; these packaging files do not create a new upstream release.
@@ -44,19 +49,23 @@ own manifests and maintainer scripts; do not merge the two trees.
 
 - `Build-Depends`: `debhelper-compat (= 13)`, `dh-apparmor`,
   `dh-sequence-installsysusers`, `cmake (>= 3.24)`, `ninja-build`,
-  `g++ (>= 13) | clang (>= 17)`, `libboost-program-options-dev (>= 1.74)`,
+  `g++ (>= 13) | clang (>= 17)`, `libboost-program-options-dev (>= 1.81)`,
   `libboost-json-dev (>= 1.81)`, `libboost-url-dev (>= 1.81)`,
   `libminiupnpc-dev (>= 2.2.6)`, `libssl-dev (>= 3.0.2)`,
-  `libncurses-dev` and `zlib1g-dev`. `dh-sequence-installsysusers` enables
+  `libncurses-dev` and `zlib1g-dev`. The program_options floor matches the
+  Boost 1.81 code path used by this package's default torrent-enabled build.
+  `dh-sequence-installsysusers` enables
   the compat-13 sysusers helper; `debian/rules` overrides
   `dh_installsysusers` and installs `debian/i2pd.sysusers` directly as
   `/usr/lib/sysusers.d/i2pd.conf` because the helper has no `--no-scripts`
   option. This avoids a generated `systemd-sysusers` maintainer snippet or
   dependency while still shipping the policy.
-- `Standards-Version: 4.7.4`, `Rules-Requires-Root: no`, `Testsuite:
-  autopkgtest`, `Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>=
-  1.54~)` and `Depends: ${shlibs:Depends}, ${misc:Depends}, ${perl:Depends},
-  adduser` on `i2pd`.
+- `Standards-Version: 4.7.4`, `Rules-Requires-Root: no`, `Pre-Depends:
+  ${misc:Pre-Depends}, init-system-helpers (>= 1.54~)` and `Depends:
+  ${shlibs:Depends}, ${misc:Depends}, ${perl:Depends}, adduser` on `i2pd`.
+  The obsolete `Testsuite: autopkgtest` field is not used; DEP-8 metadata
+  lives in `debian/tests/control` (`Tests: smoke`), which the static
+  inventory checker validates instead.
 - `i2pd-tui` depends on the exact `i2pd (= ${binary:Version})`, suggests
   `apparmor`, and declares `Breaks: i2pd (<< 2.61.0-3)` and `Replaces: i2pd
   (<< 2.61.0-3)` for the historical move of `/usr/bin/i2pd-tui` and its
@@ -71,8 +80,9 @@ and build flags) are maintained in
 with `debian/control` and `debian/rules`.
 
 Compatibility guidance from current distribution metadata (static research;
-verify in the target build environment and manual CI before claiming a
-package build):
+historical runs on `79cf34a95` are recorded above, and a fresh target
+environment/manual CI run is required before claiming validation of current
+metadata corrections):
 
 - Debian 13 Trixie stable provides debhelper 13.24.2, default GCC 14.2,
   Boost 1.83 and CMake 3.31.6. This satisfies the declared build floors. The
@@ -318,6 +328,15 @@ Devuan and other non-systemd systems; see [Devuan packages](DEVUAN.md).
 [`debian/i2pd-tui.lintian-overrides`](../../debian/i2pd-tui.lintian-overrides)
 contain package-scoped `possible-gpl-code-linked-with-openssl` overrides for
 the historical GPL-2+ Debian changelog/background, not for the router code.
+Two deliberate Lintian diagnostics are classified as accepted without adding
+overrides:
+`custom-compression-in-debian-rules` is expected because
+`debian/rules` forces `dh_builddeb -- -Zxz` so older Ubuntu 26.10 Lintian
+does not report the newer zstd member default as `malformed-deb-archive`;
+`newer-standards-version` is expected on archive Lintian versions whose
+newest known policy version precedes `Standards-Version: 4.7.4`. Lintian
+still runs with `--fail-on error`, and these warnings remain visible in the
+log rather than being hidden by a suppression file.
 [`debian/watch`](../../debian/watch) watches GitHub `vX.Y.Z` tags. The
 manual `packaging.yml` Debian job runs `dpkg-buildpackage -us -uc -b`,
 checks the DWARF transcript, runs `lintian --profile debian --fail-on error`,
@@ -339,14 +358,22 @@ builds, removes the official Ubuntu image's dpkg documentation/man
 path-exclude list in the disposable container, installs `systemd` for unit
 verification where available without starting services, and runs the smoke
 test after reinstall/upgrade. `debian/rules` keeps xz `.deb` members so
-Ubuntu 26.10 lintian does not reject the newer dpkg-deb zstd default. It
-never starts the router service or publishes packages. Manual run
+Ubuntu 26.10 lintian does not reject the newer dpkg-deb zstd default. The
+derivative helper replaces any image-provided `/usr/sbin/policy-rc.d` with
+an executable script returning 101 and asserts that status before package
+operations, so `invoke-rc.d` cannot fall back to implicit service actions.
+The upgrade fixture bumps both the top changelog entry and a matching
+`debian/NEWS` version, avoiding a Lintian unknown-version warning. It never
+starts the router service or publishes packages. Historical manual run
 `51612707008` on `79cf34a95` passed the Debian/Devuan/Ubuntu derivative
-containers and Debian stable upgrade lifecycle; `debian-derivatives.yml`
-ran Debian stable/testing/unstable, Devuan stable/testing/unstable and
-Ubuntu 24.04/26.04/26.10 build/install/reinstall/smoke/remove/purge checks.
-The opt-in Ubuntu upgrade lifecycle and Debian piuparts jobs were skipped,
-and no service start or AppArmor enforcing test ran.
+containers and Debian stable upgrade lifecycle on the earlier metadata
+revision; `debian-derivatives.yml` ran Debian stable/testing/unstable, Devuan
+stable/testing/unstable and Ubuntu 24.04/26.04/26.10
+build/install/reinstall/smoke/remove/purge checks. The current metadata and
+fixture corrections require a fresh manual dispatch and remain **Pending CI
+compilation** and **Pending CI tests**. The opt-in Ubuntu upgrade lifecycle
+and Debian piuparts jobs were skipped, and no service start or AppArmor
+enforcing test ran.
 
 ## Known limitations and open items
 
@@ -367,5 +394,7 @@ and no service start or AppArmor enforcing test ran.
   static packages is a pending decision, not security parity.
 - Devuan-specific dependency adjustments are covered by the
   `systemd | sysvinit-core` test alternative and guarded helper calls;
-  Devuan container install/autopkgtest/smoke/remove-purge evidence passed
-  in run `51612707008`, while booted SysV service start remains pending.
+  historical Devuan container install/autopkgtest/smoke/remove-purge
+  evidence passed in run `51612707008` on `79cf34a95`, while current
+  metadata/fixture corrections await fresh CI and booted SysV service start
+  remains pending.

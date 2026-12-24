@@ -26,6 +26,15 @@ fail() {
   exit 1
 }
 
+assert_policy_rc_d() {
+  [ -x /usr/sbin/policy-rc.d ] ||
+    fail "/usr/sbin/policy-rc.d is missing or not executable"
+  local status=0
+  /usr/sbin/policy-rc.d >/dev/null 2>&1 || status=$?
+  [ "$status" -eq 101 ] ||
+    fail "/usr/sbin/policy-rc.d returned $status instead of 101"
+}
+
 if [ "$(id -u)" -ne 0 ]; then
   fail "must run as root inside the disposable derivative container"
 fi
@@ -129,10 +138,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ ! -e /usr/sbin/policy-rc.d ]; then
-  printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
-  chmod 0755 /usr/sbin/policy-rc.d
-fi
+# Always replace any image-provided policy-rc.d so package operations
+# cannot fall back to invoke-rc.d service actions, then assert the
+# contract before any package operation.
+policy_rc_tmp="$(mktemp /usr/sbin/.policy-rc.d.XXXXXX)"
+printf '#!/bin/sh\nexit 101\n' >"$policy_rc_tmp"
+chmod 0755 "$policy_rc_tmp"
+rm -f /usr/sbin/policy-rc.d
+mv -f -- "$policy_rc_tmp" /usr/sbin/policy-rc.d
+assert_policy_rc_d
 
 printf 'debian-derivative-test: %s archive=%s sha256=%s mode=%s\n' \
   "$distro_id" "$archive_name" "$actual_sha" "$mode"
@@ -511,6 +525,23 @@ elif [ "$mode" = upgrade-lifecycle ]; then
   ' "$changelog" >"$changelog.tmp" ||
     fail "cannot bump the Debian test changelog version"
   mv -- "$changelog.tmp" "$changelog"
+  news="$TREE/debian/NEWS"
+  if [ -f "$news" ]; then
+    awk -v old="$old_version" -v new="$new_version" '
+      NR == 1 {
+        open_pos = index($0, "(")
+        close_pos = index($0, ")")
+        if (open_pos == 0 || close_pos <= open_pos ||
+            substr($0, open_pos + 1, close_pos - open_pos - 1) != old) exit 2
+        $0 = substr($0, 1, open_pos) new substr($0, close_pos)
+      }
+      { print }
+    ' "$news" >"$news.tmp" ||
+      fail "cannot bump the Debian test NEWS version"
+    mv -- "$news.tmp" "$news"
+    grep -Fq "i2pd ($new_version)" "$news" ||
+      fail "Debian test NEWS does not match the bumped version"
+  fi
   build_source_and_binary "$TREE" "$output_dir/upgrade-build.log"
   run_lintian "$work_dir/src-upgrade" "$output_dir/upgrade-lintian.log" \
     "$output_dir/upgrade-build.log"

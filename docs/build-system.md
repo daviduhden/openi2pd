@@ -217,7 +217,7 @@ Staging can select one CMake install component at a time:
 | `Libraries` | `libi2pd`, `libi2pdclient`, `libi2pdlang` and the internal privilege-separation archive |
 | `Development` | Public headers, the exported `privsep/` headers, `i2pd-targets.cmake`, `i2pdConfig.cmake` and the version file |
 | `Tools` | Native auxiliary tools, `i2pdctl`, its manual, the shared native-tool reference and command aliases, and the renamed `LICENSE.i2pd-tools` when `I2PD_INSTALL_DOCS=OFF` (otherwise `Documentation` owns the shared licence path) |
-| `Documentation` | Source `ChangeLog` installed as `changelog`, `LICENSE`, `NOTICE`, `README.md`, `LICENSE.i2pd-tools`, the filtered documentation tree and the branding assets |
+| `Documentation` | Source `ChangeLog` installed as `changelog`, `LICENSE`, `NOTICE`, `README.md`, `LICENSE.i2pd-tools`, the filtered documentation tree (Markdown, images, CSS/SVG and parity TSV data) and the branding assets |
 | `Service` | The selected native service definition plus sysusers/tmpfiles policy (automatic for `systemd`, or explicit `I2PD_INSTALL_SYSUSERS`/`I2PD_INSTALL_TMPFILES`); requires `WITH_BINARY=ON` and `I2PD_INSTALL_CONFIG=ON` |
 | `Security` | The Linux AppArmor daemon profile `usr.bin.i2pd` and, when the TUI target is built, the client profile `usr.bin.i2pd-tui`, when `I2PD_INSTALL_APPARMOR=ON`; rejected outside Linux. It does not install the container-only `docker-i2pd` sample |
 
@@ -450,7 +450,9 @@ service/sandbox files and validation notes are in
   `SYSCONFDIR=/etc`; Artix runit uses `/etc/runit/sv`.
 - Arch/Artix package layouts use the same CMake entry point and packages
   `boost`/`boost-libs`, `openssl`, `zlib`, `miniupnpc`, `ncurses` and `perl`
-  (see [Dependencies](dependencies.md)). Artix packages can select
+  (see [Dependencies](dependencies.md)). Arch requires the TUI icon theme
+  (`hicolor-icon-theme`), and the split recipes set `options=('!debug')`,
+  stable prefix-map flags and strict helper checks. Artix packages can select
   `openrc`, `runit`, `s6`, `s6-rc` or `dinit`; use `I2PD_SERVICE_DIR` for
   `/etc/runit/sv`, `/etc/s6/sv` or another local service directory, set
   `I2PD_INSTALL_SYSUSERS=ON`/`I2PD_INSTALL_TMPFILES=ON` to ship the
@@ -458,9 +460,11 @@ service/sandbox files and validation notes are in
   `I2PD_S6RC_BASE_DEPENDENCY=OFF` when the s6-rc `base` bundle is supplied by
   the init package rather than the router package. AppArmor is optional there
   through `I2PD_INSTALL_APPARMOR=ON` (`Security` component) or direct source
-  installation. The in-tree `contrib/arch/` and `contrib/artix/` package
-  recipes are maintained statically alongside this CMake contract and await
-  `makepkg`/namcap/clean-chroot validation in manual CI.
+  installation. The default manual Arch/Artix matrix passed on `79cf34a95`;
+  the current recipe/helper corrections (including namcap error enforcement,
+  package-set matching, `!debug`, prefix maps and payload build-path scans)
+  and clean-chroot validation remain **Implemented / static**, **Pending CI
+  compilation** and **Pending CI tests** until fresh manual CI.
 - Fedora RPM packaging under [`contrib/rpm`](../contrib/rpm) targets Fedora 44,
   Fedora 45 and Rawhide. The specs use `%autosetup` and the CMake/Ninja
   `%cmake`/`%cmake_build`/`%cmake_install` flow, build with RelWithDebInfo and
@@ -491,11 +495,14 @@ service/sandbox files and validation notes are in
   validation.
 - The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds v4.1.0
   from the release source asset with CMake/Ninja, Homebrew Boost (including
-  JSON/URL), OpenSSL, MiniUPnPc, ncurses, zlib and Perl, and keeps
+  JSON/URL), OpenSSL, MiniUPnPc, ncurses, `zlib-ng-compat` and Perl, and keeps
   configuration/state under the Homebrew prefix rather than the Cellar. It is
-  not a macOS package; see [Homebrew on Linux](packaging/HOMEBREW.md). The tap
-  formula and manual bottle workflow are statically implemented and pending
-  manual CI.
+  not a macOS package; see [Homebrew on Linux](packaging/HOMEBREW.md). Manual
+  run `51614061005` on `79cf34a95` validated the formula metadata, style,
+  strict audit, source install and test by building the formula's published
+  v4.1.0 release source archive, not the current-tree source revision.
+  Current-tree source builds and optional bottle workflow remain **Pending CI
+  compilation** and **Pending CI tests**.
 - The Windows helper builds with CMake/Ninja; the Windows XP path was removed.
 - Build/test/package CI workflows use Ninja explicitly and remain
   **manual-only** (`workflow_dispatch`, with `workflow_call` only in dedicated
@@ -560,7 +567,11 @@ is registered as `services-static`. Both checks are compile-free; the new
 dinit/AppArmor/Artix packaging options remain Implemented / static and
 Pending CI compilation and Pending CI tests. The published openi2pd 4.1.0
 release and its manual CI runs validate that immutable `v4.1.0` commit only,
-not these later local changes.
+not these later local changes. The default manual packaging matrix on
+`79cf34a95` passed historically, but current follow-up packaging corrections
+(Arch/Artix strict recipe/helper changes, Debian metadata/fixture fixes, docs
+TSV install filter and Homebrew current-tree source) remain **Pending CI
+compilation** and **Pending CI tests** until a fresh dispatch passes.
 
 ## Validation status
 
@@ -569,9 +580,11 @@ build, install, CMake generate, CTest or `bmake -n` run is performed by agents.
 The checks above are prepared for manual GitHub Actions execution. Historical
 Linux results from earlier revisions do not validate the current worktree; no
 Windows, OpenBSD or Android configure/build was executed in this environment.
-Service definition installation, `systemd-analyze verify`, manager start/stop
-smoke tests, Debian `lintian`, `autopkgtest` and package purge checks are also
-pending manual CI. See `testing.md`, `AGENTS.md` and
+Manual packaging run `51612650351` on `79cf34a95` passed historical service
+contracts and Debian package checks; local VM service starts,
+`systemd-analyze verify`, manager start/stop smoke tests, AppArmor/SELinux
+enforcing, clean-chroot and Homebrew current-tree source checks remain
+pending manual CI for the current revision. See `testing.md`, `AGENTS.md` and
 [Service management](service-management.md#validation-status).
 
 ## Static integration audit

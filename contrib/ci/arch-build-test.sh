@@ -12,6 +12,13 @@
 # and verifies init-service file syntax or static contracts. It never starts
 # an init system or service, never enables a unit and never publishes a
 # package.
+#
+# NAMCAP_MAX_WARNINGS is a per-package warning budget (default 0) for
+# namcap W: diagnostics; raise it only after classifying every warning.
+# Any namcap E: diagnostic fails. Package sets must match the recipe's
+# pkgname list (no implicit -debug package), and built payloads must not
+# retain the temporary build srcdir. --self-test exercises the helper
+# predicates without root, build tools or repository mutation.
 
 set -euo pipefail
 
@@ -35,6 +42,108 @@ pacman_install() {
   done
   fail "pacman $* failed after 4 attempts"
 }
+
+check_namcap_output() {
+  local package_file=$1 log_file=$2 warning_budget=$3
+  local errors=0 warnings=0 line
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in
+      "E: "* | *" E: "*)
+        errors=$((errors + 1))
+        printf 'arch-build-test: namcap error: %s\n' "$line" >&2
+        ;;
+      "W: "* | *" W: "*)
+        warnings=$((warnings + 1))
+        ;;
+    esac
+  done <"$log_file"
+  printf 'namcap: package=%s errors=%d warnings=%d warning_budget=%d\n' \
+    "$(basename "$package_file")" "$errors" "$warnings" "$warning_budget"
+  if [ "$errors" -ne 0 ]; then
+    printf 'arch-build-test: namcap reported %d error(s) for %s\n' \
+      "$errors" "$(basename "$package_file")" >&2
+    return 1
+  fi
+  if [ "$errors" -eq 0 ] && [ "$warnings" -gt "$warning_budget" ]; then
+    printf 'arch-build-test: namcap reported %d warning(s) for %s (budget %d)\n' \
+      "$warnings" "$(basename "$package_file")" "$warning_budget" >&2
+    return 1
+  fi
+  return 0
+}
+
+package_name_sets_match() {
+  [ "$1" = "$2" ]
+}
+
+payload_dir_contains_build_path() {
+  local directory=$1 build_dir=$2
+  local hits
+  hits="$(
+    grep -a -r -F -l \
+      --exclude='.BUILDINFO' --exclude='.PKGINFO' \
+      --exclude='.MTREE' --exclude='.INSTALL' \
+      -e "$build_dir" \
+      -e "/src/openi2pd-${I2PD_VERSION:-version}" \
+      "$directory" 2>/dev/null || true
+  )"
+  if [ -n "$hits" ]; then
+    printf '%s\n' "$hits"
+    return 1
+  fi
+  return 0
+}
+
+self_test() {
+  local directory
+  directory="$(mktemp -d "${TMPDIR:-/tmp}/openi2pd-arch-selftest.XXXXXX")"
+  printf 'fixture E: missing dependency\n' >"$directory/namcap-error.log"
+  if check_namcap_output fixture "$directory/namcap-error.log" 0 \
+    >/dev/null 2>&1; then
+    fail "self-test accepted a namcap error diagnostic"
+  fi
+  printf 'fixture W: warning\n' >"$directory/namcap-warning.log"
+  if check_namcap_output fixture "$directory/namcap-warning.log" 0 \
+    >/dev/null 2>&1; then
+    fail "self-test accepted a namcap warning beyond the zero budget"
+  fi
+  check_namcap_output fixture "$directory/namcap-warning.log" 1 \
+    >/dev/null 2>&1 ||
+    fail "self-test rejected a namcap warning within an explicit budget"
+  : >"$directory/namcap-clean.log"
+  check_namcap_output fixture "$directory/namcap-clean.log" 0 \
+    >/dev/null 2>&1 ||
+    fail "self-test rejected clean namcap output"
+  package_name_sets_match \
+    'openi2pd openi2pd-doc openi2pd-tools openi2pd-tui ' \
+    'openi2pd openi2pd-doc openi2pd-tools openi2pd-tui ' ||
+    fail "self-test rejected matching package-name sets"
+  if package_name_sets_match \
+    'openi2pd openi2pd-doc openi2pd-tools openi2pd-tui ' \
+    'openi2pd openi2pd-debug openi2pd-doc openi2pd-tools openi2pd-tui '; then
+    fail "self-test accepted an extra debug package"
+  fi
+  mkdir -p "$directory/payload-clean" "$directory/payload-dirty"
+  printf 'clean payload\n' >"$directory/payload-clean/file.txt"
+  printf 'builddir = %s/src\n' "$directory" \
+    >"$directory/payload-clean/.BUILDINFO"
+  payload_dir_contains_build_path \
+    "$directory/payload-clean" "$directory/src" >/dev/null ||
+    fail "self-test flagged package metadata or a clean payload"
+  printf '%s\n' "$directory/src/openi2pd-1.2.3/libi2pd/Foo.cpp" \
+    >"$directory/payload-dirty/file.txt"
+  if payload_dir_contains_build_path \
+    "$directory/payload-dirty" "$directory/src" >/dev/null 2>&1; then
+    fail "self-test missed an embedded build srcdir path"
+  fi
+  rm -rf -- "$directory"
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  self_test
+  printf 'arch-build-test: self-test passed\n'
+  exit 0
+fi
 
 if [ "$(id -u)" -ne 0 ]; then
   fail "must run as root inside the disposable Arch/Artix container"
@@ -69,6 +178,10 @@ case "$SOURCE_DATE_EPOCH" in
   *[!0-9]*) fail "SOURCE_DATE_EPOCH must be an integer" ;;
 esac
 [ -n "${I2PD_VERSION:-}" ] || fail "I2PD_VERSION is required"
+namcap_max_warnings="${NAMCAP_MAX_WARNINGS:-0}"
+case "$namcap_max_warnings" in
+  '' | *[!0-9]*) fail "NAMCAP_MAX_WARNINGS must be a non-negative integer" ;;
+esac
 
 resolve_path() {
   local value=$1
@@ -407,8 +520,37 @@ build_recipe() {
   )
   ((${#built_packages[@]} > 0)) ||
     fail "makepkg produced no package for recipe $recipe_rel"
-  local package_file
+  local expected_package_names actual_package_names
+  expected_package_names="$(
+    awk '/^pkgname = / { sub(/^pkgname = /, ""); print }' \
+      "$output_dir/srcinfo/$label.SRCINFO" | LC_ALL=C sort | tr '\n' ' '
+  )"
+  actual_package_names="$(
+    package_names_from_dir "$pkgdest" | LC_ALL=C sort | tr '\n' ' '
+  )"
+  package_name_sets_match \
+    "$expected_package_names" "$actual_package_names" ||
+    fail "built package set for $recipe_rel is '$actual_package_names', expected '$expected_package_names'"
+  local package_file extract_dir
   for package_file in "${built_packages[@]}"; do
+    extract_dir="$work_dir/payload-$label-$(basename "$package_file")"
+    rm -rf -- "$extract_dir"
+    mkdir -p "$extract_dir"
+    if command -v bsdtar >/dev/null 2>&1; then
+      bsdtar -xf "$package_file" -C "$extract_dir" ||
+        fail "cannot extract $(basename "$package_file")"
+    elif command -v zstd >/dev/null 2>&1; then
+      zstd -dc -- "$package_file" | tar -xf - -C "$extract_dir" ||
+        fail "cannot extract $(basename "$package_file")"
+    else
+      fail "cannot extract package payload: bsdtar and zstd are unavailable"
+    fi
+    if ! payload_dir_contains_build_path "$extract_dir" "$build_dir" \
+      >"$work_dir/payload-hits.txt"; then
+      rm -rf -- "$extract_dir"
+      fail "$(basename "$package_file") embeds the build srcdir: $(head -n 1 "$work_dir/payload-hits.txt")"
+    fi
+    rm -rf -- "$extract_dir"
     cp -- "$package_file" "$output_dir/packages/$suffix/"
   done
   printf '%s\n' "$recipe_rel"
@@ -493,7 +635,17 @@ inspect_packages() {
         fail "$(basename "$package_file") depends on systemd/libsystemd on Artix"
       fi
     fi
-    namcap "$package_file" 2>&1 | tee -a "$output_dir/$label-namcap.log"
+    local namcap_log="$work_dir/namcap-current.log"
+    local namcap_status=0
+    : >"$namcap_log"
+    namcap "$package_file" >"$namcap_log" 2>&1 || namcap_status=$?
+    cat "$namcap_log" >>"$output_dir/$label-namcap.log"
+    cat "$namcap_log"
+    [ "$namcap_status" -eq 0 ] ||
+      fail "namcap failed for $(basename "$package_file") with status $namcap_status"
+    check_namcap_output "$package_file" "$namcap_log" \
+      "$namcap_max_warnings" ||
+      fail "namcap diagnostic check failed for $(basename "$package_file")"
   done
 }
 

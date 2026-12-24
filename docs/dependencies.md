@@ -19,8 +19,8 @@ matrix.
 | C++ compiler | GCC 13, Clang 17, MSVC 19.35 (VS 2022 17.5) | C++23 language/library baseline (`std::jthread`, `std::span`, concepts, `std::atomic_ref`, `std::filesystem`, `std::endian`/`std::byteswap`); the portable `i2p::expected` shim remains only for the OpenBSD base libc++ gap | Everything |
 | CMake | 3.24 | Modern target/usage requirements, `install(EXPORT)`, `CMakePackageConfigHelpers` and `CMAKE_TRY_COMPILE_TARGET_TYPE`; available on all supported platforms. GNUInstallDirs provides the install directories and already defines `CMAKE_INSTALL_RUNSTATEDIR` on the 3.24 floor (since 3.9); CMake installs nothing under `/run`. The optional Ninja presets use schema 5 and therefore require CMake 3.25 when `cmake --preset` is used; direct configuration keeps the 3.24 floor. | Build |
 | Ninja | 1.10 | Generator for the POSIX make front-end; CMake's `Unix Makefiles` generator emits GNU make syntax | Build front-end |
-| Boost | 1.74 for program_options; 1.81 with torrents | `Boost::program_options` supplies the core compiled dependency; Asio/Beast/property_tree/algorithm are header-only. Torrent RPC additionally links the compiled `Boost::json` and `Boost::url` libraries. `Boost.Container` is linked when the host ships it because a static Boost.JSON needs its out-of-line `pmr` symbols; when the producer links it, the installed package config requires the same component instead of leaving it optional. Shared builds normally resolve it transitively, while a static configure fails clearly when it is absent. The joint torrent dependency floor is 1.81; including their public headers alone does not supply implementations. On CMake 3.24 with module-mode FindBoost and no BoostConfig package, the bundled header table predates Boost.URL and can emit a non-fatal `No header defined for url` warning; installations that ship BoostConfig use config mode first and silent discovery. | `libi2pd`, `libi2pd_client` |
-| OpenSSL | 3.0.2 minimum; feature-probed 4.x | EVP/provider/KDF/param-building APIs used by the supported code paths. OpenSSL 4.0 removed fixed TLS version methods, opaque ASN.1 strings, engine/custom-method APIs and several deprecated entry points; the tree uses `TLS_method()`/Asio role contexts, ASN.1 accessors and provider fetches. CMake reads the selected headers directly, runs compile-only feature probes and one linked modern-API probe, and caches a backend/probe stamp so a reused build directory cannot mix OpenSSL and LibreSSL answers. Ed25519ph/type 8 uses plain Ed25519; ML-KEM remains a runtime-gated 3.5+ feature. | `libi2pd`, `libi2pd_client`, daemon, tools |
+| Boost | 1.74 for program_options; 1.81 with torrents | `Boost::program_options` supplies the core compiled dependency; Asio/Beast/property_tree/algorithm are header-only. Torrent RPC additionally links the compiled `Boost::json` and `Boost::url` libraries. `Boost.Container` is linked when the host ships it because a static Boost.JSON needs its out-of-line `pmr` symbols; when the producer links it, the installed package config requires the same component instead of leaving it optional. Shared builds normally resolve it transitively, while a static configure fails clearly when it is absent. The joint torrent dependency floor is 1.81; including their public headers alone does not supply implementations. The maintained Debian package enables torrents and declares all Boost build dependencies at the 1.81 floor. On CMake 3.24 with module-mode FindBoost and no BoostConfig package, the bundled header table predates Boost.URL and can emit a non-fatal `No header defined for url` warning; installations that ship BoostConfig use config mode first and silent discovery. | `libi2pd`, `libi2pd_client` |
+| OpenSSL | 3.0.2 minimum; feature-probed OpenSSL 4.x (4.1.0 exercised; no dedicated 4.0.x lane) | EVP/provider/KDF/param-building APIs used by the supported code paths. OpenSSL 4.0 removed fixed TLS version methods, opaque ASN.1 strings, engine/custom-method APIs and several deprecated entry points; the tree uses `TLS_method()`/Asio role contexts, ASN.1 accessors and provider fetches. OpenSSL 4.1.0 runs through the same feature-probed path and recorded Linux/provider lanes; there is no separate 4.1-only compatibility branch. CMake reads the selected headers directly, runs compile-only feature probes and one linked modern-API probe, and caches a backend/probe stamp so a reused build directory cannot mix OpenSSL and LibreSSL answers. Ed25519ph/type 8 uses plain Ed25519; ML-KEM remains a runtime-gated 3.5+ feature. | `libi2pd`, `libi2pd_client`, daemon, tools |
 | LibreSSL | 4.0 (OpenBSD 7.7+) | SHA-1/SipHash/Ed25519 APIs used by the code; the pre-4.0 in-place ChaCha20-Poly1305 workaround is gone. CMake reads `LIBRESSL_VERSION_TEXT` from the selected `opensslv.h` rather than treating the frozen compatibility version as an OpenSSL release. Feature probes select legacy EC/RSA accessors only where the provider API is absent; both `SSL_set1_dnsname` and `SSL_set1_host` are probed and a backend with neither fails configure. PQ code remains capability-gated. | OpenBSD builds |
 | zlib | 1.2.11 | `inflateInit2`, raw-deflate SU3 ZIP handling; enforced by CMake | `libi2pd`, tests |
 | ncursesw | 6.0 | TUI; required when `I2PD_BUILD_TUI=ON` (default) and `I2PD_TUI_REQUIRED=ON`, otherwise optional. Configuration requires the wide-character `wadd_wch` entry point; the client measures cells with locale `mbrtowc`/`wcwidth`. | `i2pd-tui` only |
@@ -128,7 +128,7 @@ built or validated; see [Build system](build-system.md) for the install
 components and options.
 
 - **Debian, Devuan and Ubuntu:** `build-essential`, `cmake >= 3.24`,
-  `ninja-build`, `libboost-program-options-dev >= 1.74`,
+  `ninja-build`, `libboost-program-options-dev >= 1.81`,
   `libboost-json-dev >= 1.81`, `libboost-url-dev >= 1.81`,
   `libssl-dev >= 3.0.2`, `zlib1g-dev >= 1.2.11`, `libminiupnpc-dev >= 2.2.6`,
   `libncurses-dev` (wide-character `ncursesw`) and `perl`. AppArmor packaging
@@ -149,10 +149,13 @@ components and options.
   `-DI2PD_INSTALL_TMPFILES=ON` without selecting systemd, and set
   `-DI2PD_S6RC_BASE_DEPENDENCY=OFF` when the s6-rc `base` bundle comes from the
   init package. `-DI2PD_INSTALL_APPARMOR=ON` installs the daemon and TUI
-  profiles in the `Security` component. The in-tree `contrib/arch/` and
-  `contrib/artix/` recipes and these CMake packaging contracts remain
-  Implemented / static, Pending CI compilation/tests and awaiting
-  `makepkg`/namcap/clean-chroot validation.
+  profiles in the `Security` component. The default manual Arch/Artix
+  matrix passed on `79cf34a95`; the current recipes add
+  `hicolor-icon-theme`, `options=('!debug')`, stable prefix-map flags and
+  strict namcap/package-set/payload checks, so they and these CMake
+  packaging contracts remain Implemented / static, Pending CI compilation
+  and Pending CI tests until fresh manual CI; clean-chroot validation
+  remains pending.
 - **Fedora and derived systems:** see the RPM requirements and package split
   below. SELinux policy continues to be built and installed by the RPM
   subpackage, not by CMake.
@@ -195,12 +198,18 @@ required even for the `Service` component; init-only packages should stage
 ## Packaging dependencies
 
 These lists describe the dependency declarations used by the maintained Linux
-packaging recipes; they are implemented statically and await manual CI
-validation. The new Debian/Devuan/Ubuntu, Arch/Artix, AppArmor and dinit CMake
-contracts above are also Implemented / static, Pending CI compilation and
-Pending CI tests. The published openi2pd 4.1.0 release and its manual CI
-evidence cover that immutable `v4.1.0` commit only, not these later changes.
-See [Fedora RPM packages](packaging/FEDORA.md), [Fedora Atomic and
+packaging recipes. The default manual packaging matrix on `79cf34a95`
+(2026-12-24) passed the Arch/Artix, Fedora, Debian/Devuan/Ubuntu and
+Homebrew lanes as recorded in the [packaging overview](packaging/README.md);
+the current follow-up packaging corrections (including Arch/Artix strict
+helper/metadata changes, Debian metadata/fixture corrections and the docs
+TSV install filter) remain Implemented / static, Pending CI compilation and
+Pending CI tests until a fresh manual run passes. The new
+Debian/Devuan/Ubuntu, Arch/Artix, AppArmor and dinit CMake contracts above
+are also Implemented / static, Pending CI compilation and Pending CI tests.
+The published openi2pd 4.1.0 release and its manual CI evidence cover that
+immutable `v4.1.0` commit only, not these later changes. See [Fedora RPM
+packages](packaging/FEDORA.md), [Fedora Atomic and
 bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
 [Homebrew on Linux](packaging/HOMEBREW.md) for installation details.
 
@@ -227,17 +236,21 @@ bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
   opt-in.
 - **Linux Homebrew/Linuxbrew (`daviduhden/homebrew-openi2pd`):** The
   Linux-only formula (`depends_on :linux`) uses `cmake`, `ninja`, `boost`
-  including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`, `zlib` and
-  the runtime `perl` needed by `i2pdctl`. It builds with CMake/Ninja from the
-  v4.1.0 release source asset and adds no Java, Python or GNU Make dependency.
-  No Homebrew bottles are published or validated yet; macOS Apple Silicon and
-  Intel remain unsupported by the upstream CMake entry point and should use
-  the Homebrew core upstream `i2pd` formula instead.
+  including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`,
+  `zlib-ng-compat` (Homebrew Linux's zlib compatibility package, also linked
+  by Boost; plain `zlib` causes a linkage mismatch) and the runtime `perl`
+  needed by `i2pdctl`. It builds with CMake/Ninja from the published v4.1.0
+  release source asset and adds no Java, Python or GNU Make dependency. The
+  manual workflow validation on `79cf34a95` built that published archive, not
+  the current-tree source revision; current-tree source validation remains
+  Pending CI. No Homebrew bottles are published or validated yet; macOS Apple
+  Silicon and Intel remain unsupported by the upstream CMake entry point and
+  should use the Homebrew core upstream `i2pd` formula instead.
 - **Debian, Devuan, Ubuntu and Arch/Artix:** the maintained `debian/` package
   and the distribution package layouts are described above; their dependency
   lists, AppArmor/dinit/init-system options and reproducible CMake contract
-  remain Implemented / static pending manual CI. No package started from this
-  worktree has been built or installed locally.
+  remain Implemented / static pending manual CI for the current corrections.
+  No package started from this worktree has been built or installed locally.
 
 ## OpenBSD notes
 
@@ -252,8 +265,13 @@ bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
   port should invoke CMake with Ninja or the POSIX make front-end. The default
   TUI adds `devel/ncurses`/`ncursesw` to the port dependencies.
 
-The published 6d0127b7 manual runs exercise OpenSSL 3.5.9 and 4.1.0 in
-Linux compiler lanes, OpenSSL 3.6.5 on Windows, and LibreSSL 4.4.0 on OpenBSD.
-These exact versions are evidence, not a claim that every intermediate
-release was tested. The moving OpenSSL 4.x lane does not provide a dedicated
-4.0.x regression lane; retain that coverage gap when changing provider APIs.
+The earlier `6d0127b7` manual runs recorded OpenSSL 3.5.9 and 4.1.0 in
+Linux compiler lanes, OpenSSL 3.6.5 on Windows, and LibreSSL 4.4.0 on
+OpenBSD; the published 4.1.0 release lanes (`51190974980`/`51190980762`)
+ran the selected Homebrew `openssl@3`/`openssl@4` bottles on that release
+commit. These exact versions are evidence, not a claim that every
+intermediate release was tested; OpenSSL 4.1.0 is covered through the
+feature-probed OpenSSL 4.x path rather than a separate compatibility branch.
+The moving OpenSSL 4.x lane does not provide a dedicated 4.0.x regression
+lane, so explicit OpenSSL 4.0.x coverage remains pending; retain that gap
+when changing provider APIs.

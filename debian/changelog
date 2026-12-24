@@ -17,7 +17,7 @@ i2pd (4.1.0-2) unstable; urgency=medium
   * No upstream changes, new release or new tag; the Debian revision is the
     only version change.
 
- -- openi2pd maintainers <daviduhden@users.noreply.github.com>  Thu, 24 Dec 2026 00:00:00 +0000
+ -- David Uhden Collado <david@uhden.dev>  Thu, 24 Dec 2026 00:00:00 +0000
 
 i2pd (4.1.0-1) unstable; urgency=medium
 

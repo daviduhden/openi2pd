@@ -11,19 +11,27 @@ checkers, status vocabulary and preserved system identifiers.
 # Packaging overview
 
 This section documents the maintained distribution packaging recipes for
-openi2pd. The packaging is **Implemented / static**; manual run
-`51612639313` on `79cf34a95` passed the Arch/Artix package and pacman
-lifecycle rows, `51612645099` passed Fedora 44/45/Rawhide RPM `%check`/
-rpmlint/Mock and SELinux policy compile, `51612707008` passed
-Debian/Devuan/Ubuntu derivative container build/install/remove/purge and
-Debian upgrade lifecycle checks, `51614061005` passed Homebrew x86_64 and
-arm64 source validation, and `51612724948` passed AppArmor parsing and
-Debian two-build package-byte reproducibility. Local VM/runtime service
+openi2pd. The default manual packaging matrix on `79cf34a95` passed on
+2026-12-24: Arch/Artix `51612639313` (all ten stable/git rows),
+Fedora 44/45/Rawhide RPM/Mock/SELinux compile `51612645099`, Packaging
+`51612650351`, Debian derivatives and Debian stable upgrade lifecycle
+`51612707008`, Homebrew `51614061005` (x86_64/arm64; formula built from
+the published v4.1.0 source archive, not current-tree source), AppArmor parsing and
+Debian package-byte reproducibility `51612724948`, and metadata
+`51612719187`. Those runs are historical evidence for `79cf34a95`, not
+validation of later edits. The Arch/Artix helper in that historical run
+logged namcap output without failing on `E:` diagnostics and did not enforce
+the exact split package set; the current recipes add `hicolor-icon-theme`,
+disable the implicit debug split, map build paths and make the helper fail on
+namcap errors, package-set mismatches and embedded build paths. Debian
+metadata corrections, the docs TSV install filter and these packaging edits
+are **Implemented / static**, **Pending CI compilation** and **Pending CI
+tests** until a fresh manual dispatch passes. Local VM/runtime service
 start, AppArmor/SELinux enforcing, opt-in Cloud/Atomic VM, clean-chroot,
-Ubuntu upgrade/piuparts and package publication remain **Pending CI** or
-**Blocked** as recorded per page and in the
-[compatibility matrix](COMPATIBILITY.md). The published stable release
-remains **4.1.0**; its validated artifacts and
+Ubuntu upgrade/piuparts, Homebrew current-tree source builds and package or
+bottle publication remain **Pending CI** or **Blocked** as recorded per page
+and in the [compatibility matrix](COMPATIBILITY.md). The published stable
+release remains **4.1.0**; its validated artifacts and
 [4.1.0 readiness register](../release/4.1.0-readiness.md) are historical
 release evidence. The packaging additions in this tree do not create a new
 router release, tag or repository channel.
@@ -81,17 +89,17 @@ installing.
 
 | Distribution or artifact | Source paths | Documentation | Prepared validation |
 |---|---|---|---|
-| Debian (common `debian/`) | `debian/` | [Debian packages](DEBIAN.md) | `packaging.yml` Debian job and `debian-derivatives.yml` passed build/install/reinstall/smoke/remove-purge/autopkgtest and Debian upgrade lifecycle on `79cf34a95`; service start/enforcing pending |
-| Devuan | `debian/` with SysVinit service | [Devuan packages](DEVUAN.md) | Devuan stable/testing/unstable container build/install/autopkgtest/remove-purge passed; booted SysV service start pending; no Devuan repository |
-| Ubuntu | `debian/` | [Ubuntu packages](UBUNTU.md) | Ubuntu 24.04/26.04/26.10 containers, universe and `.ddeb` checks passed; opt-in upgrade lifecycle pending; no PPA |
-| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `contrib/apparmor/docker-i2pd` | [AppArmor profiles](APPARMOR.md) | `apparmor_parser -Q -T` and static contracts passed; enforcing-kernel test pending |
-| Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | [Arch Linux packages](ARCH.md) | `makepkg`, namcap, `.SRCINFO`, pacman install/reinstall/upgrade/remove and static init assets passed; clean-chroot/VM service start pending; no AUR/repo publication |
-| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-git/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | [Artix Linux packages](ARTIX.md) | Package/pacman/init-asset checks passed for all stable/git OpenRC/runit/s6/dinit rows; booted service start pending; no repository publication |
+| Debian (common `debian/`) | `debian/` | [Debian packages](DEBIAN.md) | `packaging.yml` Debian job and `debian-derivatives.yml` passed build/install/reinstall/smoke/remove-purge/autopkgtest and Debian upgrade lifecycle on `79cf34a95` (historical metadata revision); current control/copyright/changelog/Boost-floor/NEWS/policy-rc.d fixture corrections await fresh CI; service start/enforcing pending |
+| Devuan | `debian/` with SysVinit service | [Devuan packages](DEVUAN.md) | Devuan stable/testing/unstable container build/install/autopkgtest/remove-purge passed on `79cf34a95`; current fixture asserts policy-rc.d and awaits fresh CI; booted SysV service start pending; no Devuan repository |
+| Ubuntu | `debian/` | [Ubuntu packages](UBUNTU.md) | Ubuntu 24.04/26.04/26.10 containers, universe and `.ddeb` checks passed on `79cf34a95`; current Debian metadata corrections await fresh CI; opt-in upgrade lifecycle pending; no PPA |
+| AppArmor | `contrib/apparmor/usr.bin.i2pd`, `contrib/apparmor/usr.bin.i2pd-tui`, `contrib/apparmor/docker-i2pd` | [AppArmor profiles](APPARMOR.md) | `apparmor_parser -Q -T` and static contracts passed on `79cf34a95`; enforcing-kernel test pending |
+| Arch Linux | `contrib/arch/openi2pd/`, `contrib/arch/openi2pd-git/` | [Arch Linux packages](ARCH.md) | Historical `79cf34a95` run passed `makepkg`, `.SRCINFO`, pacman install/reinstall/upgrade/remove and static init assets, but its helper logged namcap output without failing on `E:` diagnostics and did not enforce the split package set; current recipes fix hicolor-icon-theme, disable the implicit debug split, map build paths and await fresh strict CI; clean-chroot/VM service start pending; no AUR/repo publication |
+| Artix Linux | `contrib/artix/openi2pd/`, `contrib/artix/openi2pd-git/`, `contrib/artix/openi2pd-{openrc,runit,s6,dinit}/` | [Artix Linux packages](ARTIX.md) | Historical `79cf34a95` run passed package/pacman/init-asset checks for all stable/git OpenRC/runit/s6/dinit rows with the same namcap/package-set helper limitations; current recipes and helper await fresh strict CI; booted service start pending; no repository publication |
 | Pacman packaging contract | PKGBUILD and `.SRCINFO` files under `contrib/arch/` and `contrib/artix/` | [Pacman package contract](PACMAN.md) | `update-packaging-metadata.pl --check` and package lifecycle checks passed; no publication |
-| Fedora 44/45/Rawhide | `contrib/rpm/i2pd.spec`, `contrib/rpm/i2pd-git.spec`, `contrib/rpm/i2pd.rpmlintrc`, `contrib/rpm/source.sha256`, `contrib/ci/fedora-*.sh` | [Fedora RPM packages](FEDORA.md) | Fedora 44/45/Rawhide RPM builds, 211-test `%check`, rpmlint, Mock and SELinux policy compile passed; opt-in Cloud/Atomic VM install/service/enforcing pending; stable v4.1.0 archive lacks new SELinux files and fails clearly, while pre-release CI uses a deterministic checkout archive |
+| Fedora 44/45/Rawhide | `contrib/rpm/i2pd.spec`, `contrib/rpm/i2pd-git.spec`, `contrib/rpm/i2pd.rpmlintrc`, `contrib/rpm/source.sha256`, `contrib/ci/fedora-*.sh` | [Fedora RPM packages](FEDORA.md) | Fedora 44/45/Rawhide RPM builds, 211 selected `%check` tests (203 passed + 8 capability skips; no clean-group rerun), rpmlint, Mock and SELinux policy compile passed; opt-in Cloud/Atomic VM install/service/enforcing pending; stable v4.1.0 archive lacks new SELinux files and fails clearly, while pre-release CI uses a deterministic checkout archive |
 | Fedora Atomic and bootc | Same RPM set, `contrib/ci/fedora-atomic-vm-test.sh` | [Fedora Atomic and bootc](FEDORA-ATOMIC.md) | Bootc/rpm-ostree VM validation pending; bootc lane requires KVM unless the opt-in `atomic_tcg` input is selected, with pinned bootc digests |
 | SELinux policy | `contrib/selinux/openi2pd.te`, `.if`, `.fc`, `README.md` | [SELinux policy](SELINUX.md) | Compile job and static contract; enforcing VM validation pending |
-| Homebrew on Linux | `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`; external tap | [Homebrew on Linux](HOMEBREW.md) | Style, strict audit, source install, formula test, linkage, services info and path layout passed on x86_64 and arm64; bottles never published; service execution pending |
+| Homebrew on Linux | `contrib/homebrew/Formula/openi2pd.rb`, `contrib/homebrew/README.md`; external tap | [Homebrew on Linux](HOMEBREW.md) | Style, strict audit, source install, formula test, linkage, services info and path layout passed on x86_64 and arm64 on `79cf34a95` using the formula's published v4.1.0 source archive, not current-tree source; bottles never published; current-tree source and service execution pending |
 | Init-system definitions | `contrib/{systemd,openrc,runit,s6,s6-rc,dinit,sysvinit,shepherd,upstart}/`, `contrib/i2pd.service` | [Init systems](INIT-SYSTEMS.md) and [Service management](../service-management.md) | Service contracts and `service-install-matrix` staging passed; no manager start in that job |
 | Static musl packages and container | `contrib/static/build-musl.sh`, `contrib/static/package.sh`, `contrib/static/debian/`, `contrib/static/i2pd.spec`, `contrib/docker/` | [Reproducibility](REPRODUCIBILITY.md), [Install guide](../user-guide/install.md) | `packaging.yml` static-musl and container build jobs passed; package execution/runtime and two-build reproducibility pending |
 | OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | [OpenBSD validation](../security/openbsd-validation.md), [Install guide](../user-guide/install.md) | Port template and service contracts static; `pkg_create`/`pkg_add` pending |
@@ -150,8 +158,8 @@ installing.
 Compile-free contracts that must stay synchronized with these files:
 
 - `tests/check-packaging.cmake` — packaging paths, manifests, maintainer
-  script phases, AppArmor rules, OpenBSD PLIST/sample mirrors, RPM/Homebrew
-  and static-package contracts.
+  script phases, AppArmor rules, OpenBSD PLIST/sample mirrors, RPM/Homebrew,
+  Arch/Artix metadata/helper and documentation-TSV install contracts.
 - `scripts/packaging/check-packaging-inventory.pl` and
   `tools/tests/packaging-inventory.t` — structured inventory, RPM/Homebrew/
   Arch/Artix, AppArmor and documentation-link validation with mutation tests;

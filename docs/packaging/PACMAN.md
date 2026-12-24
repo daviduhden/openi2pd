@@ -17,14 +17,22 @@ maintained recipes live under [`contrib/arch/`](../../contrib/arch) and
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
 The recipes, metadata and updater integration are **Implemented / static**.
-Manual run `51612639313` on `79cf34a95` passed `makepkg`, namcap,
-`.SRCINFO` comparison, pacman install/reinstall/dotted-pkgrel-upgrade/remove
-and static init-file validation for all Arch and Artix stable/git rows; the
-opt-in clean-chroot/VM and booted init-service starts remain pending. No AUR
-submission, official Arch Linux repository or Artix repository is published
-by this repository. Do not upload packages or treat a local build as
-validation evidence. The product version remains 4.1.0; the published 4.1.0
-release assets remain historical evidence.
+Historical manual run `51612639313` on `79cf34a95` passed the earlier
+recipe revision through `makepkg`, `.SRCINFO` comparison, pacman
+install/reinstall/dotted-pkgrel-upgrade/remove and static init-file
+validation for all Arch and Artix stable/git rows, but its helper only
+logged namcap output without failing on `E:` diagnostics and did not check
+the exact split package set. The current recipes and helper add
+`hicolor-icon-theme` to the TUI package, set `options=('!debug')`, use
+stable prefix-map flags for the temporary build path, fail on namcap
+errors, enforce the package set and reject payloads embedding the build
+path; fresh manual CI on this revision remains **Pending CI compilation**
+and **Pending CI tests**. The opt-in clean-chroot/VM and booted
+init-service starts remain pending. No AUR submission, official Arch Linux
+repository or Artix repository is published by this repository. Do not
+upload packages or treat a local build as validation evidence. The product
+version remains 4.1.0; the published 4.1.0 release assets remain historical
+evidence.
 
 ## Release and update contract
 
@@ -59,9 +67,13 @@ versions and source URLs must match the corresponding release metadata:
   is a persistent compatibility decision and must be documented with the
   migration, not used to hide a stale package version.
 - `pkgdesc`, `arch`, `license`, `url`, `depends`, `optdepends`,
-  `makedepends`, `provides`, `conflicts`, `backup`, split-package fields
-  and install script behavior remain synchronized with the package set
-  described in the distribution pages.
+  `makedepends`, `provides`, `conflicts`, `backup`, `options`,
+  split-package fields and install script behavior remain synchronized with
+  the package set described in the distribution pages. The split recipes
+  set `options=('!debug')`; the TUI package depends on
+  `hicolor-icon-theme`; and `CFLAGS`/`CXXFLAGS` map `${srcdir}` with
+  `-ffile-prefix-map`, `-fdebug-prefix-map` and `-fmacro-prefix-map` to a
+  stable prefix so package payloads do not retain the build path.
 
 `tools/scripts/update-packaging-metadata.pl` is the maintained
 synchronizer and checker for versions, source URLs/checksums, RPM,
@@ -96,8 +108,12 @@ without building or running `makepkg`; both `packaging.yml` and
 `validation.yml` run the relevant static checks. The manual `arch-artix.yml`
 helper also compares `makepkg --printsrcinfo` output against the checked-in
 `.SRCINFO`, checks `I2PD_VERSION` parity, rejects `/var` and `/run/i2pd`
-payloads and verifies Artix packages have no systemd unit/libsystemd
-dependency. The `packaging.yml` service-contract
+payloads, verifies Artix packages have no systemd unit/libsystemd
+dependency, fails on namcap `E:` diagnostics and counts `W:` warnings
+against `NAMCAP_MAX_WARNINGS` (default 0), verifies the built package-name
+set equals the `.SRCINFO` pkgname list, and extracts payloads to reject
+embedded temporary build paths. `contrib/ci/arch-build-test.sh --self-test`
+exercises those helper predicates. The `packaging.yml` service-contract
 job shell-checks every PKGBUILD with `bash -n`. If a recipe adds a field
 the updater/checker does not know, update the script and the recipe
 together; do not bypass a failed `--check` by hand-editing only
@@ -121,6 +137,10 @@ split components follow the project payload:
 - auxiliary native tools and `i2pdctl` with their man pages, independent
   of the daemon;
 - filtered documentation/branding, independent of the daemon.
+
+The base recipes set `options=('!debug')` so makepkg emits exactly those
+four packages and no implicit `-debug` archive; the TUI package depends on
+`hicolor-icon-theme` for its installed icons.
 
 Preserved system identifiers remain `i2pd`, `i2pd-tui`, `i2pd.service`,
 `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and
@@ -205,12 +225,14 @@ deterministic source archive; it validates init files statically and never
 starts an init system or service. Because official Arch/Artix container
 images set `NoExtract` for `/usr/share/doc`, `/usr/share/man` and
 `/usr/share/info`, the helper checks those package-owned paths through
-pacman file lists and verifies other installed payload on disk. No run
-result exists for this revision. Manual run `51612639313` on `79cf34a95`
-passed all Arch and Artix stable/git recipe rows through makepkg, namcap,
-`.SRCINFO` comparison, pacman install/reinstall/upgrade/remove and static
-init-file validation; package archives, metadata and checksums were
-uploaded as run evidence. The opt-in clean-chroot job and booted init
-service/start tests were not executed and remain pending. See
+pacman file lists and verifies other installed payload on disk. The
+historical run `51612639313` on `79cf34a95` passed all Arch and Artix
+stable/git recipe rows through makepkg, `.SRCINFO` comparison, pacman
+install/reinstall/upgrade/remove and static init-file validation, but its
+namcap step did not fail on `E:` diagnostics or enforce the package set.
+The current strict helper and corrected recipes have no fresh run result
+yet and remain **Pending CI compilation** and **Pending CI tests**. The
+opt-in clean-chroot job and booted init service/start tests were not
+executed and remain pending. See
 [ARCH.md](ARCH.md), [ARTIX.md](ARTIX.md) and
 [COMPATIBILITY.md](COMPATIBILITY.md).

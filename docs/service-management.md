@@ -22,15 +22,19 @@ its local IPC socket. It does not start, stop or supervise the daemon and
 must not be placed in a service unit.
 
 The commands below describe the installed files and manager behaviour. Runtime
-service-manager start/stop checks and `systemd-analyze` remain **pending manual
-CI**. The published 4.1.0 Packaging and service validation run recorded
+service-manager start/stop checks on a booted host and `systemd-analyze`
+remain **pending manual CI**. Historical manual run `51612650351` on
+`79cf34a95` passed the service-contract and `service-install-matrix` jobs
+(and the published 4.1.0 Packaging and service validation run recorded
 Debian `lintian`/`autopkgtest`, package lifecycle, service-install matrix and
 static service-contract results in
-[4.1.0 readiness](release/4.1.0-readiness.md); those results are historical
-evidence for the tagged 4.1.0 commit. Later packaging and service changes,
-including native dinit selection, Artix/Devuan layouts, Fedora/SELinux/Homebrew
-packaging and the reviewed init-script corrections, are **Implemented /
-static**, **Pending CI compilation** and **Pending CI tests**. Distribution
+[4.1.0 readiness](release/4.1.0-readiness.md)); those results are historical
+evidence for those commits. Current packaging and service corrections,
+including strict Arch/Artix metadata/helper checks, Debian metadata/fixture
+fixes, the docs TSV install filter, native dinit selection, Artix/Devuan
+layouts, Fedora/SELinux/Homebrew packaging and the reviewed init-script
+corrections, remain **Implemented / static**, **Pending CI compilation** and
+**Pending CI tests** until a fresh manual dispatch passes. Distribution
 selection and validation status are summarized in
 [Init systems](packaging/INIT-SYSTEMS.md). See
 [Validation status](#validation-status).
@@ -860,10 +864,14 @@ This page and the service definitions are static-only; no daemon, service
 manager or package is run locally. The validated 4.1.0 baseline on commit
 `ebc9f39c1` (run `51190999793`) recorded service static contracts, the
 service-install matrix, Debian package lifecycle, static musl and container
-results in [4.1.0 readiness](release/4.1.0-readiness.md); those records do not
-validate later changes. Native dinit selection, the optional s6-rc base
-dependency, the OpenRC/runit/SysV corrections, Artix/Devuan layout guidance,
-and Fedora/SELinux/Homebrew packaging are **Implemented / static**, **Pending
+results in [4.1.0 readiness](release/4.1.0-readiness.md); historical run
+`51612650351` on `79cf34a95` also passed the service static contracts and
+`service-install-matrix`. Those records do not validate later edits. Current
+packaging and service corrections, including native dinit selection, the
+optional s6-rc base dependency, the OpenRC/runit/SysV corrections,
+Artix/Devuan layout guidance, strict Arch/Artix recipe/helper changes,
+Debian metadata/fixture fixes, the docs TSV install filter and
+Fedora/SELinux/Homebrew packaging, are **Implemented / static**, **Pending
 CI compilation** and **Pending CI tests** until a fresh manual run on the
 current revision passes. The following remain open for later changes or live
 manager execution:
@@ -879,8 +887,10 @@ manager execution:
 - `rcctl stop`/`rcctl start` on OpenBSD with `rc_stop_signal=INT` and the
   660-second `daemon_timeout`, plus the port's `@sample`/notice layout;
 - rerun Debian `lintian`, `autopkgtest`, package install/upgrade/remove/purge
-  and `dpkg -L`/conffile checks for each new revision, and Devuan
-  SysVinit/runit/OpenRC service and package validation;
+  and `dpkg -L`/conffile checks for each new revision (historical
+  `79cf34a95` default runs passed; current metadata/fixture corrections are
+  still pending), and Devuan SysVinit/runit/OpenRC service and package
+  validation;
 - Artix per-init package install/enable/start/stop/configuration checks for
   OpenRC, runit, s6/s6-rc and dinit, including account/directory creation,
   `/etc/runit/sv` and `/etc/s6/sv` layouts, `dinitctl enable`, dinit's

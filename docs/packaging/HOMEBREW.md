@@ -16,15 +16,18 @@ The Homebrew tap for openi2pd is
 the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
 The tap formula, bottle workflow and packaging documentation are
-**Implemented / static**; the source-build validation lanes passed on both
-Linux x86_64 and arm64 in manual run `51614061005` on `79cf34a95` (style,
-strict online audit, source install, `brew test`, linkage, `brew services
-info` and layout checks). No prebuilt bottles are published; bottle builds
-remain optional evidence. An earlier arm64 run (`51612713299`) failed with
-a transient `i2pd --version` SIGILL during verification and passed on the
-clean rerun; the failure was before any service or functional test. The
-source build remains the supported path. See the
-[packaging overview](README.md),
+**Implemented / static**. Historical manual run `51614061005` on
+`79cf34a95` validated the formula metadata, style, strict online audit,
+source build/install, `brew test`, linkage, `brew services info` and layout
+checks on Linux x86_64 and arm64. That workflow builds the formula's
+published v4.1.0 release source archive, not the current-tree source
+revision; current-tree source validation remains **Pending CI compilation**
+and **Pending CI tests** after formula or packaging changes. No prebuilt
+bottles are published; bottle builds remain optional evidence. An earlier
+arm64 run (`51612713299`) failed with a transient `i2pd --version` SIGILL
+during verification and passed on the clean rerun; the failure was before
+any service or functional test. The source build remains the supported
+path. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and
 [init systems](INIT-SYSTEMS.md).
@@ -81,8 +84,11 @@ the upstream project, not this tap. The fork's formula is Linux-only with
 
 The Linux Homebrew formula uses Homebrew-provided build and runtime
 dependencies: `cmake`, `ninja`, `boost` (including the compiled JSON and URL
-libraries), `openssl@4`, `miniupnpc`, `ncurses`, `zlib-ng-compat` and `perl` for
-`i2pdctl`. The build is a normal CMake/Ninja source build; GNU Make, Java and
+libraries), `openssl@4`, `miniupnpc`, `ncurses`, `zlib-ng-compat` and `perl`
+for `i2pdctl`. Homebrew Linux provides the zlib compatibility interface
+through `zlib-ng-compat` (Boost also links it), so declaring plain `zlib`
+causes a linkage mismatch; the formula passes the `zlib-ng-compat` prefix to
+CMake. The build is a normal CMake/Ninja source build; GNU Make, Java and
 Python are not required.
 
 Mutable paths stay under the Homebrew prefix rather than inside the versioned
@@ -200,8 +206,9 @@ verified backup and the [upgrade checklist](../user-guide/install.md).
 A manual-only GitHub Actions workflow is prepared to build Linux x86_64 and
 arm64 bottles for the tap. There are no automatic `push`, `pull_request` or
 `schedule` triggers, no automatic tap pushes, and no published or validated
-bottles yet. Until that manual workflow passes and bottles are published,
-installation builds from source as shown above.
+bottles yet. The historical `79cf34a95` validation did not build bottles;
+bottle builds remain optional evidence. Until a manual bottle run passes and
+bottles are published, installation builds from source as shown above.
 
 Formula and packaging metadata updates are maintained with
 [`tools/scripts/update-packaging-metadata.pl`](../../tools/scripts/update-packaging-metadata.pl)
@@ -296,10 +303,12 @@ you no longer need the router identity. Do not delete the router keys or
 
 ## Validation status
 
-Run `51614061005` on `79cf34a95` validated the tap formula metadata,
-`brew style`, strict online audit, source build/install and formula test on
-Linux x86_64 and arm64. The workflow does not install/publish bottles and
-does not start the service; `brew services` runtime behavior, enforcing
-policy and upgrade rollback remain unvalidated. macOS remains unsupported.
-The published 4.1.0 release artifacts and validation remain recorded in the
-[4.1.0 readiness register](../release/4.1.0-readiness.md).
+Historical run `51614061005` on `79cf34a95` validated the tap formula
+metadata, `brew style`, strict online audit, source build/install and
+formula test on Linux x86_64 and arm64 using the formula's published
+v4.1.0 source archive. It did not validate current-tree source, install or
+publish bottles, or start the service; `brew services` runtime behavior,
+enforcing policy and upgrade rollback remain unvalidated. Current formula or
+packaging changes would require a fresh manual run. macOS remains
+unsupported. The published 4.1.0 release artifacts and validation remain
+recorded in the [4.1.0 readiness register](../release/4.1.0-readiness.md).

@@ -327,9 +327,16 @@ assert_present("${android_gradle_text}" [=[gradleProperty("i2pd.abis").getOrElse
   "local Android builds must default to the arm64 dependency prefix")
 foreach(abi_selector IN ITEMS abiFilters include)
   assert_present("${android_gradle_text}"
-    "${abi_selector}(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))"
-    "native and packaged Android ABI selections must match")
+    "${abi_selector}(*['arm64-v8a', 'x86_64'].intersect(i2pdAbis))"
+    "native and packaged Android ABI selections must match the 64-bit allowlist")
 endforeach()
+assert_present("${android_gradle_text}"
+  "def i2pdAbiCodes = ['arm64-v8a': 3, 'x86_64': 4]"
+  "Android ABI version codes must remain limited to the 64-bit splits")
+assert_absent("${android_gradle_text}" "armeabi-v7a"
+  "32-bit ARM Android ABI must not return to the native selection")
+assert_absent("${android_gradle_text}" "'x86':"
+  "32-bit x86 Android ABI must not return to the version-code table")
 assert_present("${top_cmake_text}" "WITH_FUZZERS requires WITH_TORRENTS=ON"
   "fuzzer configuration must reject torrent-disabled no-op stub targets")
 foreach(required IN ITEMS
@@ -792,10 +799,99 @@ foreach(_marker IN ITEMS "duplicate @param documentation for Load"
 endforeach()
 
 # The fuzzer inventory is also explicit: adding a source without wiring
-# it to the manual Validation fuzz-smoke job must fail the static check.
+# it to both the manual Validation build target list and run loop must
+# fail the static check. Each name must appear exactly once in each
+# command, and every registered fuzzer needs its checked-in corpus.
+function(fuzz_inventory_errors workflow_text registered_ids out_var)
+  set(_errors "")
+  string(ASCII 10 _newline)
+  string(ASCII 13 _carriage_return)
+  string(ASCII 92 _backslash)
+  string(REPLACE "${_carriage_return}${_newline}" "${_newline}"
+    _normalized "${workflow_text}")
+  string(REPLACE "${_backslash}${_newline}" " " _joined "${_normalized}")
+  set(_not_newline "[^${_newline}]")
+  set(_build_list "")
+  string(REGEX MATCH "cmake[ \t]+--build[ \t]+build-fuzz${_not_newline}*"
+    _build_command "${_joined}")
+  if(_build_command STREQUAL "")
+    list(APPEND _errors "validation.yml has no build-fuzz command")
+  else()
+    string(FIND "${_build_command}" "--target" _target_position)
+    if(_target_position EQUAL -1)
+      list(APPEND _errors "validation.yml build-fuzz command lacks --target")
+    else()
+      string(SUBSTRING "${_build_command}" ${_target_position} -1 _target_tail)
+      string(REGEX REPLACE "^--target[ \t]+" "" _target_tail "${_target_tail}")
+      string(REGEX MATCHALL "[A-Za-z0-9_.-]+" _build_list "${_target_tail}")
+    endif()
+  endif()
+  set(_run_list "")
+  string(REGEX MATCH "for[ \t]+fuzzer[ \t]+in[ \t]+([^${_newline}]*)"
+    _run_loop "${_joined}")
+  if(_run_loop STREQUAL "")
+    list(APPEND _errors "validation.yml has no fuzzer run loop")
+  else()
+    set(_run_words "${CMAKE_MATCH_1}")
+    string(REGEX REPLACE "[ \t]*do[ \t]*$" "" _run_words "${_run_words}")
+    string(REGEX MATCHALL "[A-Za-z0-9_.-]+" _run_list "${_run_words}")
+  endif()
+  foreach(_fuzzer IN LISTS registered_ids)
+    set(_build_count 0)
+    foreach(_entry IN LISTS _build_list)
+      if(_entry STREQUAL _fuzzer)
+        math(EXPR _build_count "${_build_count} + 1")
+      endif()
+    endforeach()
+    if(NOT _build_count EQUAL 1)
+      list(APPEND _errors
+        "validation.yml build --target list must name ${_fuzzer} exactly once (found ${_build_count})")
+    endif()
+    set(_run_count 0)
+    foreach(_entry IN LISTS _run_list)
+      if(_entry STREQUAL _fuzzer)
+        math(EXPR _run_count "${_run_count} + 1")
+      endif()
+    endforeach()
+    if(NOT _run_count EQUAL 1)
+      list(APPEND _errors
+        "validation.yml fuzzer run loop must name ${_fuzzer} exactly once (found ${_run_count})")
+    endif()
+  endforeach()
+  foreach(_entry IN LISTS _build_list)
+    list(FIND registered_ids "${_entry}" _registered_index)
+    if(_registered_index EQUAL -1)
+      list(APPEND _errors
+        "validation.yml build --target list names unregistered fuzzer ${_entry}")
+    endif()
+  endforeach()
+  foreach(_entry IN LISTS _run_list)
+    list(FIND registered_ids "${_entry}" _registered_index)
+    if(_registered_index EQUAL -1)
+      list(APPEND _errors
+        "validation.yml fuzzer run loop names unregistered fuzzer ${_entry}")
+    endif()
+  endforeach()
+  set(${out_var} "${_errors}" PARENT_SCOPE)
+endfunction()
+
+function(assert_fuzz_inventory_errors label workflow_text registered_ids expected)
+  fuzz_inventory_errors("${workflow_text}" "${registered_ids}" _errors)
+  if(_errors STREQUAL "")
+    message(FATAL_ERROR "fuzz inventory fixture '${label}' unexpectedly passed")
+  endif()
+  string(FIND "${_errors}" "${expected}" _position)
+  if(_position EQUAL -1)
+    message(FATAL_ERROR
+      "fuzz inventory fixture '${label}' did not report '${expected}': ${_errors}")
+  endif()
+endfunction()
+
 file(GLOB _i2pd_fuzz_sources RELATIVE "${PROJECT_ROOT}/tests/fuzz" "${PROJECT_ROOT}/tests/fuzz/*.cpp")
+set(_fuzz_registered_ids "")
 foreach(_source IN LISTS _i2pd_fuzz_sources)
   string(REGEX REPLACE "\\.cpp$" "" _fuzzer_name "${_source}")
+  list(APPEND _fuzz_registered_ids "${_fuzzer_name}")
   string(FIND "${tests_cmake_text}" "\n  ${_fuzzer_name}\n" _fuzzer_line)
   string(FIND "${tests_cmake_text}" " ${_fuzzer_name} " _fuzzer_inline)
   string(FIND "${tests_cmake_text}" " ${_fuzzer_name}\n" _fuzzer_eol)
@@ -803,17 +899,97 @@ foreach(_source IN LISTS _i2pd_fuzz_sources)
   if(_fuzzer_line EQUAL -1 AND _fuzzer_inline EQUAL -1 AND _fuzzer_eol EQUAL -1 AND _fuzzer_paren EQUAL -1)
     message(FATAL_ERROR "tests/CMakeLists.txt does not register ${_fuzzer_name}")
   endif()
-  string(REGEX MATCHALL "${_fuzzer_name}" _fuzz_workflow_matches "${fuzz_workflow_text}")
-  list(LENGTH _fuzz_workflow_matches _fuzz_workflow_count)
-  if(_fuzz_workflow_count LESS 2)
-    message(FATAL_ERROR
-      ".github/workflows/validation.yml must list ${_fuzzer_name} in both the build and run loops")
+  if(NOT IS_DIRECTORY "${PROJECT_ROOT}/tests/fuzz/corpus/${_fuzzer_name}")
+    message(FATAL_ERROR "fuzzer has no checked-in corpus directory: ${_fuzzer_name}")
   endif()
   string(FIND "${testing_doc_text}" "${_fuzzer_name}" _fuzz_doc_position)
   if(_fuzz_doc_position EQUAL -1)
     message(FATAL_ERROR "docs/testing.md does not document ${_fuzzer_name}")
   endif()
 endforeach()
+string(ASCII 10 _fuzz_newline)
+string(ASCII 92 _fuzz_backslash)
+fuzz_inventory_errors("${fuzz_workflow_text}" "${_fuzz_registered_ids}" _fuzz_workflow_errors)
+if(NOT _fuzz_workflow_errors STREQUAL "")
+  string(REPLACE ";" "${_fuzz_newline}" _fuzz_error_text "${_fuzz_workflow_errors}")
+  message(FATAL_ERROR "${_fuzz_error_text}")
+endif()
+string(REPLACE ";" " " _fuzz_joined_names "${_fuzz_registered_ids}")
+string(CONCAT _fuzz_fixture_workflow
+  "steps:${_fuzz_newline}"
+  "  - run: |${_fuzz_newline}"
+  "      cmake --build build-fuzz --parallel 2 --target ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names}${_fuzz_newline}"
+  "      for fuzzer in ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names}${_fuzz_newline}"
+  "      do${_fuzz_newline}")
+fuzz_inventory_errors("${_fuzz_fixture_workflow}" "${_fuzz_registered_ids}" _fixture_errors)
+if(NOT _fixture_errors STREQUAL "")
+  message(FATAL_ERROR "fuzz inventory fixture baseline failed: ${_fixture_errors}")
+endif()
+list(GET _fuzz_registered_ids 0 _fuzz_first)
+set(_fuzz_missing_names "")
+foreach(_name IN LISTS _fuzz_registered_ids)
+  if(NOT _name STREQUAL _fuzz_first)
+    list(APPEND _fuzz_missing_names "${_name}")
+  endif()
+endforeach()
+string(REPLACE ";" " " _fuzz_missing_names "${_fuzz_missing_names}")
+string(CONCAT _fuzz_missing_build
+  "steps:${_fuzz_newline}"
+  "  - run: |${_fuzz_newline}"
+  "      cmake --build build-fuzz --parallel 2 --target ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_missing_names}${_fuzz_newline}"
+  "      for fuzzer in ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names}${_fuzz_newline}"
+  "      do${_fuzz_newline}")
+assert_fuzz_inventory_errors("missing build" "${_fuzz_missing_build}"
+  "${_fuzz_registered_ids}"
+  "build --target list must name ${_fuzz_first} exactly once (found 0)")
+string(CONCAT _fuzz_duplicate_build
+  "steps:${_fuzz_newline}"
+  "  - run: |${_fuzz_newline}"
+  "      cmake --build build-fuzz --parallel 2 --target ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names} ${_fuzz_first}${_fuzz_newline}"
+  "      for fuzzer in ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names}${_fuzz_newline}"
+  "      do${_fuzz_newline}")
+assert_fuzz_inventory_errors("duplicate build" "${_fuzz_duplicate_build}"
+  "${_fuzz_registered_ids}"
+  "build --target list must name ${_fuzz_first} exactly once (found 2)")
+string(CONCAT _fuzz_missing_run
+  "steps:${_fuzz_newline}"
+  "  - run: |${_fuzz_newline}"
+  "      cmake --build build-fuzz --parallel 2 --target ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names}${_fuzz_newline}"
+  "      for fuzzer in ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_missing_names}${_fuzz_newline}"
+  "      do${_fuzz_newline}")
+assert_fuzz_inventory_errors("missing run" "${_fuzz_missing_run}"
+  "${_fuzz_registered_ids}"
+  "fuzzer run loop must name ${_fuzz_first} exactly once (found 0)")
+string(CONCAT _fuzz_duplicate_run
+  "steps:${_fuzz_newline}"
+  "  - run: |${_fuzz_newline}"
+  "      cmake --build build-fuzz --parallel 2 --target ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names}${_fuzz_newline}"
+  "      for fuzzer in ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names} ${_fuzz_first}${_fuzz_newline}"
+  "      do${_fuzz_newline}")
+assert_fuzz_inventory_errors("duplicate run" "${_fuzz_duplicate_run}"
+  "${_fuzz_registered_ids}"
+  "fuzzer run loop must name ${_fuzz_first} exactly once (found 2)")
+string(CONCAT _fuzz_unknown_target
+  "steps:${_fuzz_newline}"
+  "  - run: |${_fuzz_newline}"
+  "      cmake --build build-fuzz --parallel 2 --target ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names} fuzz-unregistered-probe${_fuzz_newline}"
+  "      for fuzzer in ${_fuzz_backslash}${_fuzz_newline}"
+  "        ${_fuzz_joined_names}${_fuzz_newline}"
+  "      do${_fuzz_newline}")
+assert_fuzz_inventory_errors("unknown target" "${_fuzz_unknown_target}"
+  "${_fuzz_registered_ids}"
+  "build --target list names unregistered fuzzer fuzz-unregistered-probe")
 
 # Reproducible corpus contract: each registered fuzzer has at least one
 # checked-in seed, no orphan corpus directory exists, every seed is

@@ -39,13 +39,16 @@ package:
   version, are the compatibility contract.
 
 Ubuntu 26.10 (stonking, current interim release) is newer still
-(static metadata lists debhelper 14.5, GCC 15.2 and CMake 4.3.4); its
-package availability and compat-13 behavior still need checking in a
-clean container.
+(static metadata lists debhelper 14.5, GCC 15.2 and CMake 4.3.4); the
+validated `79cf34a95` matrix included its container build, while a fresh
+clean-container rerun is still required for later packaging edits.
 
-These versions were checked against public distribution package
-indexes; no package build, lintian run/autopkgtest or install test for
-the current packaging exists yet.
+These versions were checked against public distribution package indexes.
+Manual run `51612707008` on `79cf34a95` passed the Debian 13 and
+Devuan/Ubuntu derivative container builds and upgrade lifecycle; fresh
+manual CI remains required for the December 2026 packaging corrections.
+No package build, lintian run/autopkgtest or install test has been run
+locally.
 
 ## Ubuntu component differences
 
@@ -214,9 +217,12 @@ validated with these rules.
 
 ## Not yet validated
 
-The packaging changes in this tree are static edits only. No compiler,
-CMake configure/build, debhelper run, lintian, autopkgtest, package
+The latest complete default manual packaging/derivative matrix
+(`51612650351`, `51612707008`, and related `79cf34a95` runs) validated
+the historical default packaging flow; the December 2026 audit edits in
+this tree are static changes pending fresh manual CI. No compiler, CMake
+configure/build, debhelper run, lintian, autopkgtest, package
 install/remove/purge, AppArmor parser/enforcing run, Devuan boot or
-Ubuntu package build was performed in this workspace. Manual packaging
-CI and real host checks remain required before claiming support for any
-distribution release.
+Ubuntu package build was performed in this workspace. Real host checks
+and enforcing-mode validation remain required before claiming support for
+any distribution release.

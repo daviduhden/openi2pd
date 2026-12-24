@@ -488,11 +488,14 @@ sub validate_debian_control {
     add_error($relative, 'Source must be i2pd')
       unless ($source->{fields}{Source} // '') eq 'i2pd';
     for my $field (qw(Maintainer Build-Depends Standards-Version
-        Rules-Requires-Root Testsuite Homepage))
+        Rules-Requires-Root Homepage))
     {
         add_error($relative, "Source stanza missing $field")
           unless defined $source->{fields}{$field};
     }
+    add_error($relative,
+        'Testsuite field is obsolete; declare autopkgtest in debian/tests/control')
+      if defined $source->{fields}{Testsuite};
     my $build = $source->{fields}{'Build-Depends'} // '';
     my @required_build = (
         [ 'debhelper-compat', '=', '13' ],
@@ -500,7 +503,7 @@ sub validate_debian_control {
         [ 'dh-sequence-installsysusers', undef, undef ],
         [ 'cmake', '>=', '3.24' ],
         [ 'ninja-build', undef, undef ],
-        [ 'libboost-program-options-dev', '>=', '1.74' ],
+        [ 'libboost-program-options-dev', '>=', '1.81' ],
         [ 'libboost-json-dev', '>=', '1.81' ],
         [ 'libboost-url-dev', '>=', '1.81' ],
         [ 'libminiupnpc-dev', '>=', '2.2.6' ],
@@ -527,8 +530,6 @@ sub validate_debian_control {
       unless $standards =~ /\A[0-9]+\.[0-9]+\.[0-9]+\z/x;
     add_error($relative, 'Rules-Requires-Root must be no')
       unless ($source->{fields}{'Rules-Requires-Root'} // '') eq 'no';
-    add_error($relative, 'Testsuite must include autopkgtest')
-      unless ($source->{fields}{Testsuite} // '') =~ /\bautopkgtest\b/x;
 
     my $daemon = stanza_by_field($stanzas, 'Package', 'i2pd');
     my $tui    = stanza_by_field($stanzas, 'Package', 'i2pd-tui');
@@ -591,7 +592,7 @@ sub validate_debian_control {
 }
 
 sub validate_debian_changelog {
-    my ($relative, $text, $version) = @_;
+    my ($relative, $text, $version, $maintainer) = @_;
     my @entries;
     my $current;
     my $line_no = 0;
@@ -669,6 +670,12 @@ sub validate_debian_changelog {
     add_error($relative,
         "first entry urgency '$first->{urgency}' is not recognized")
       unless $urgency{lc $first->{urgency}};
+    if (defined $maintainer && defined $first->{maintainer}
+        && $first->{maintainer} ne $maintainer)
+    {
+        add_error($relative,
+            "first entry maintainer is '$first->{maintainer}', expected Maintainer '$maintainer'");
+    }
     return \@entries;
 }
 
@@ -743,14 +750,21 @@ sub parse_make_rules {
 sub validate_debian {
     my ($version) = @_;
     my $control = read_required($DEBIAN_CONTROL);
-    validate_debian_control($DEBIAN_CONTROL, $control)
-      if defined $control;
-    check_no_python_or_inline($DEBIAN_CONTROL, $control, 'control')
-      if defined $control;
+    my $control_stanzas;
+    if (defined $control) {
+        $control_stanzas = validate_debian_control($DEBIAN_CONTROL, $control);
+        check_no_python_or_inline($DEBIAN_CONTROL, $control, 'control');
+    }
+    my $maintainer;
+    if (defined $control_stanzas) {
+        my $source = stanza_by_field($control_stanzas, 'Source');
+        $maintainer = $source->{fields}{Maintainer} if defined $source;
+    }
 
     my $changelog = read_required($DEBIAN_CHANGELOG);
-    validate_debian_changelog($DEBIAN_CHANGELOG, $changelog, $version)
-      if defined $changelog;
+    validate_debian_changelog(
+        $DEBIAN_CHANGELOG, $changelog, $version, $maintainer
+    ) if defined $changelog;
 
     my $daemon_install = read_required('debian/i2pd.install');
     my $tui_install = read_required('debian/i2pd-tui.install');
@@ -945,9 +959,35 @@ sub validate_debian {
     }
     my $tests_control = read_required('debian/tests/control');
     if (defined $tests_control) {
-        add_error('debian/tests/control',
-            'autopkgtest must declare the systemd validator')
-          unless $tests_control =~ /^\s*Depends:.*(?:\n[ \t]+.*)*\bsystemd\b/mx;
+        my $tests_stanzas =
+          parse_debian_control('debian/tests/control', $tests_control);
+        my ($smoke) = grep {
+            defined $_->{fields}{Tests}
+              && $_->{fields}{Tests} =~ /\bsmoke\b/x
+        } @{$tests_stanzas};
+        if (!defined $smoke) {
+            add_error('debian/tests/control',
+                'missing DEP-8 Tests: smoke stanza');
+        }
+        else {
+            my $depends = $smoke->{fields}{Depends} // '';
+            add_error('debian/tests/control',
+                'smoke Depends must include @')
+              unless $depends =~ /(?:^|,)\s*\x40\s*(?:,|\z)/x;
+            for my $dependency (
+                qw(i2pd-tui perl openssl apparmor-utils desktop-file-utils systemd)
+            )
+            {
+                add_error('debian/tests/control',
+                    "smoke Depends missing $dependency")
+                  unless dependency_satisfies(
+                      $depends, $dependency, undef, undef
+                  );
+            }
+            add_error('debian/tests/control',
+                'smoke Restrictions must include allow-stderr')
+              unless ($smoke->{fields}{Restrictions} // '') =~ /\ballow-stderr\b/x;
+        }
     }
 
     my $copyright = read_required('debian/copyright');
@@ -955,16 +995,33 @@ sub validate_debian {
         my $stanzas = parse_debian_control('debian/copyright', $copyright);
         my $has_bsd = 0;
         my $has_files = 0;
+        my $has_apache_wrapper = 0;
+        my $has_apache_license_paragraph = 0;
         for my $stanza (@{$stanzas}) {
-            $has_files = 1 if defined $stanza->{fields}{Files};
-            $has_bsd = 1
-              if defined $stanza->{fields}{License}
-              && $stanza->{fields}{License} =~ /\bBSD-3-Clause\b/x;
+            my $files = $stanza->{fields}{Files};
+            my $license = $stanza->{fields}{License} // '';
+            $has_files = 1 if defined $files;
+            $has_bsd = 1 if $license =~ /\bBSD-3-Clause\b/x;
+            if (defined $files
+                && $files =~ m{\A\s*android/gradle/wrapper/\*\s*\z}x
+                && $license =~ /\bApache-2[.]0\b/x)
+            {
+                $has_apache_wrapper = 1;
+            }
+            if (!defined $files && $license =~ /\AApache-2[.]0\b/x) {
+                $has_apache_license_paragraph = 1;
+            }
         }
         add_error('debian/copyright', 'missing DEP-5 Files stanzas')
           unless $has_files;
         add_error('debian/copyright', 'missing BSD-3-Clause License field')
           unless $has_bsd;
+        add_error('debian/copyright',
+            'missing Apache-2.0 Files stanza for android/gradle/wrapper/*')
+          unless $has_apache_wrapper;
+        add_error('debian/copyright',
+            'missing stand-alone License: Apache-2.0 paragraph')
+          unless $has_apache_license_paragraph;
         add_error('debian/copyright',
             'must not retain the removed CC-BY-SA-4.0 notice')
           if $copyright =~ /CC-BY-SA-4[.]0/x;
@@ -2451,6 +2508,36 @@ sub validate_pkgbuild_file {
             'license must include BSD-3-Clause')
           unless grep { $_ eq 'BSD-3-Clause' } @{$license_values};
     }
+    if (!$init_like) {
+        my $options_values =
+          pkgbuild_array($relative, $scan, 'options', 0);
+        add_error($relative,
+            'options must disable the implicit debug package (!debug)')
+          unless defined $options_values
+          && grep { $_ eq '!debug' } @{$options_values};
+        for my $tui_package (
+            grep { /(?:^|-)tui\z/x } @package_names
+        )
+        {
+            my $function_name = "package_$tui_package";
+            my $function = $scan->{functions}{$function_name};
+            if (!defined $function) {
+                add_error($relative,
+                    "missing $function_name() function for TUI package $tui_package");
+                next;
+            }
+            my $body_text = $function;
+            $body_text =~ s/\A[^\n]*\n//x;
+            $body_text =~ s/\n}\s*\z/\n/x;
+            my $body_scan = scan_pkgbuild($relative, $body_text);
+            my $depends_values =
+              pkgbuild_array($relative, $body_scan, 'depends', 0);
+            add_error($relative,
+                "$tui_package depends must include hicolor-icon-theme")
+              unless defined $depends_values
+              && grep { $_ eq 'hicolor-icon-theme' } @{$depends_values};
+        }
+    }
     my @package_functions =
       grep { /\Apackage(?:_|$)/x } keys %{ $scan->{functions} };
     add_error($relative, 'missing package() function')
@@ -2541,7 +2628,10 @@ sub validate_srcinfo {
         add_error($relative,
             "line $line_no: malformed .SRCINFO line");
     }
-    my @sections = ({ name => 'base', fields => {}, sources => [], sums => [] });
+    my @sections = ({
+        name => 'base', fields => {}, sources => [], sums => [],
+        depends => [], options => []
+    });
     my $current = $sections[0];
     my @seen_pkgname;
     my @all_pkgver;
@@ -2551,9 +2641,19 @@ sub validate_srcinfo {
         my ($key, $value) = ($record->{key}, $record->{value});
         if ($key eq 'pkgname') {
             push @seen_pkgname, $value;
-            push @sections,
-              { name => "pkgname:$value", fields => {}, sources => [], sums => [] };
+            push @sections, {
+                name => "pkgname:$value", fields => {}, sources => [],
+                sums => [], depends => [], options => []
+            };
             $current = $sections[-1];
+            next;
+        }
+        if ($key eq 'depends') {
+            push @{ $current->{depends} }, $value;
+            next;
+        }
+        if ($key eq 'options') {
+            push @{ $current->{options} }, $value;
             next;
         }
         if ($key eq 'pkgbase' && $current == $sections[0]) {
@@ -2619,6 +2719,33 @@ sub validate_srcinfo {
         add_error($relative,
             'pkgname list is ' . join(', ', @seen_pkgname)
               . ', expected ' . join(', ', @{$package_names}));
+    }
+    my $srcinfo_identity =
+      lc join(' ', @{$package_names}, ($pkgbase // ''));
+    my $srcinfo_init_like =
+      $srcinfo_identity
+      =~ m{(?<![A-Za-z])(?:init|openrc|runit|s6|dinit|service)(?![A-Za-z])}x
+      ? 1 : 0;
+    if (!$srcinfo_init_like) {
+        my $base_options = $sections[0]{options} // [];
+        add_error($relative,
+            'missing .SRCINFO options = !debug for the non-debug split')
+          unless grep { $_ eq '!debug' } @{$base_options};
+    }
+    for my $tui_package (
+        grep { /(?:^|-)tui\z/x } @{$package_names}
+    ) {
+        my ($section) =
+          grep { $_->{name} eq "pkgname:$tui_package" } @sections;
+        if (!defined $section) {
+            add_error($relative,
+                "missing .SRCINFO section for TUI package $tui_package");
+            next;
+        }
+        my $section_depends = $section->{depends} // [];
+        add_error($relative,
+            "$tui_package .SRCINFO depends must include hicolor-icon-theme")
+          unless grep { $_ eq 'hicolor-icon-theme' } @{$section_depends};
     }
     for my $section (@sections) {
         my $name = $section->{name};
@@ -2935,7 +3062,11 @@ sub validate_android {
     add_error($ANDROID_BUILD_GRADLE,
         'missing expected ABI version-code offsets')
       unless $text
-      =~ /def[ ]i2pdAbiCodes[ ]=[ ]\['armeabi-v7a':[ ]1,[ ]'x86':[ ]2,[ ]'arm64-v8a':[ ]3,[ ]'x86_64':[ ]4\]/x;
+      =~ /def[ ]i2pdAbiCodes[ ]=[ ]\['arm64-v8a':[ ]3,[ ]'x86_64':[ ]4\]/x;
+    if ($text =~ /['"](?:armeabi-v7a|x86)['"]/x) {
+        add_error($ANDROID_BUILD_GRADLE,
+            'unsupported 32-bit Android ABI selector remains');
+    }
     add_error($ANDROID_BUILD_GRADLE,
         'universal APK output must be enabled')
       unless $text =~ /^\s*universalApk\s*=\s*true\s*$/mx;

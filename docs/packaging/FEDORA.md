@@ -19,7 +19,8 @@ directly. The stable spec is
 [`i2pd-git.spec`](../../contrib/rpm/i2pd-git.spec).
 
 Manual run `51612645099` on `79cf34a95` validated the Fedora 44, 45 and
-Rawhide RPM builds, complete 211-test `%check`, rpmlint, payload/checksum
+Rawhide RPM builds, 211 selected `%check` tests (203 passed + 8 capability
+skips; no clean-group rerun), rpmlint, payload/checksum
 inspection, the Fedora Mock rebuild and SELinux policy compilation. The
 opt-in Cloud VM and bootc/Atomic VM validation jobs were skipped, so RPM
 installation into a persistent Fedora VM, systemd service lifecycle,
@@ -365,9 +366,9 @@ active; the source build requires both compiled libraries.
 ## Validation status
 
 The spec files, subpackage split, declarative account/directory handling,
-test check, SELinux policy and documentation are implemented statically.
-Manual CI run `51612645099` on `79cf34a95` passed the Fedora 44/45/Rawhide
-RPM builds, 211/211 tests in each `%check`, rpmlint, Mock rebuild and
+test check, SELinux policy and documentation are maintained statically.
+Historical manual CI run `51612645099` on `79cf34a95` passed the Fedora 44/45/Rawhide
+RPM builds, 211 selected tests in each `%check` (203 passed + 8 capability skips; no clean-group rerun), rpmlint, Mock rebuild and
 SELinux policy compile; the Cloud VM and bootc/Atomic VM jobs were skipped
 by default. No local `rpmbuild`, Mock, `dnf`, systemd service start or
 SELinux enforcing run has been performed; VM installation, service

@@ -1366,7 +1366,7 @@ if(I2PD_INSTALL_DOCS)
   install(DIRECTORY "${PROJECT_ROOT}/docs/"
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
     COMPONENT Documentation
-    FILES_MATCHING PATTERN "*.md" PATTERN "*.png" PATTERN "*.ico" PATTERN "*.css" PATTERN "*.svg")
+    FILES_MATCHING PATTERN "*.md" PATTERN "*.png" PATTERN "*.ico" PATTERN "*.css" PATTERN "*.svg" PATTERN "*.tsv")
   install(DIRECTORY "${PROJECT_ROOT}/assets/branding/"
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/assets/branding
     COMPONENT Documentation)

@@ -162,7 +162,7 @@ SPEC
 sub make_pkgbuild_stable {
     my ($pkgname, $version, $checksum) = @_;
     return <<"PKGBUILD";
-pkgname=$pkgname
+pkgname=('${pkgname}' '${pkgname}-tui')
 pkgver=$version
 pkgrel=1
 pkgdesc="openi2pd fixture"
@@ -170,15 +170,21 @@ arch=('x86_64')
 url="https://github.com/daviduhden/openi2pd"
 license=('BSD-3-Clause')
 depends=('openssl')
+options=('!debug')
 source=("https://github.com/daviduhden/openi2pd/releases/download/v\$pkgver/openi2pd-\$pkgver-source.tar.gz")
 sha256sums=('$checksum')
 backup=('etc/i2pd/i2pd.conf')
 
-package() {
+package_${pkgname}() {
   install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
   install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
   install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
   install -Dm0644 docs/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.docs"
+}
+
+package_${pkgname}-tui() {
+  depends=('hicolor-icon-theme')
+  install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
 }
 PKGBUILD
 }
@@ -193,16 +199,19 @@ pkgbase = $pkgname
 \turl = https://github.com/daviduhden/openi2pd
 \tarch = x86_64
 \tlicense = BSD-3-Clause
+\toptions = !debug
 \tsource = https://github.com/daviduhden/openi2pd/releases/download/v$version/openi2pd-$version-source.tar.gz
 \tsha256sums = $checksum
 pkgname = $pkgname
+pkgname = ${pkgname}-tui
+\tdepends = hicolor-icon-theme
 SRCINFO
 }
 
 sub make_pkgbuild_git {
     my ($pkgname, $version) = @_;
     return <<"PKGBUILD";
-pkgname=$pkgname
+pkgname=('${pkgname}' '${pkgname}-tui')
 pkgver=$version
 pkgrel=1
 pkgdesc="openi2pd git fixture"
@@ -210,15 +219,21 @@ arch=('x86_64')
 url="https://github.com/daviduhden/openi2pd"
 license=('BSD-3-Clause')
 depends=('git')
+options=('!debug')
 source=("git+https://github.com/daviduhden/openi2pd.git#branch=main")
 sha256sums=('SKIP')
 backup=('etc/i2pd/i2pd.conf')
 
-package() {
+package_${pkgname}() {
   install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
   install -Dm0644 NOTICE "\$pkgdir/usr/share/licenses/\$pkgname/NOTICE"
   install -Dm0644 tools/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.i2pd-tools"
   install -Dm0644 docs/LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE.docs"
+}
+
+package_${pkgname}-tui() {
+  depends=('hicolor-icon-theme')
+  install -Dm0644 LICENSE "\$pkgdir/usr/share/licenses/\$pkgname/LICENSE"
 }
 PKGBUILD
 }
@@ -233,9 +248,12 @@ pkgbase = $pkgname
 \turl = https://github.com/daviduhden/openi2pd
 \tarch = x86_64
 \tlicense = BSD-3-Clause
+\toptions = !debug
 \tsource = git+https://github.com/daviduhden/openi2pd.git#branch=main
 \tsha256sums = SKIP
 pkgname = $pkgname
+pkgname = ${pkgname}-tui
+\tdepends = hicolor-icon-theme
 SRCINFO
 }
 
@@ -306,7 +324,7 @@ Build-Depends: debhelper-compat (= 13),
                cmake (>= 3.24),
                ninja-build,
                g++ (>= 13) | clang (>= 17),
-               libboost-program-options-dev (>= 1.74),
+               libboost-program-options-dev (>= 1.81),
                libboost-json-dev (>= 1.81),
                libboost-url-dev (>= 1.81),
                libminiupnpc-dev (>= 2.2.6),
@@ -315,7 +333,6 @@ Build-Depends: debhelper-compat (= 13),
                zlib1g-dev
 Standards-Version: 4.7.0
 Rules-Requires-Root: no
-Testsuite: autopkgtest
 Homepage: https://github.com/daviduhden/openi2pd
 
 Package: i2pd
@@ -444,10 +461,19 @@ Upstream-Name: openi2pd
 Files: *
 Copyright: 2026 Fixture
 License: BSD-3-Clause
+
+Files: android/gradle/wrapper/*
+Copyright: 2015 the original Gradle wrapper authors
+License: Apache-2.0
+
+License: Apache-2.0
+ On Debian systems, the complete text of the Apache License 2.0 can be
+ found in /usr/share/common-licenses/Apache-2.0.
 COPYRIGHT
     write_file($tree, 'debian/tests/control', <<'TESTCONTROL');
 Tests: smoke
-Depends: systemd
+Depends: @, i2pd-tui, perl, openssl, apparmor-utils, desktop-file-utils,
+ systemd | sysvinit-core
 Restrictions: allow-stderr
 TESTCONTROL
     write_file($tree, 'debian/tests/smoke', <<'SMOKE');
@@ -1185,7 +1211,7 @@ like($stderr, qr/\.SRCINFO: line 3: pkgver is 9[.]9[.]9, expected 1[.]2[.]3/,
     write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
 });
 is($exit_code, 1, 'stale .SRCINFO source exits 1');
-like($stderr, qr/\.SRCINFO: line 8: source is .*expected/,
+like($stderr, qr/\.SRCINFO: line 9: source is .*expected/,
     '.SRCINFO parser diagnoses stale source');
 
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
@@ -1195,7 +1221,7 @@ like($stderr, qr/\.SRCINFO: line 8: source is .*expected/,
     write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
 });
 is($exit_code, 1, 'stale .SRCINFO checksum exits 1');
-like($stderr, qr/\.SRCINFO: line 9: sha256sums is \Q$NEW_SHA\E/,
+like($stderr, qr/\.SRCINFO: line 10: sha256sums is \Q$NEW_SHA\E/,
     '.SRCINFO parser diagnoses stale checksum');
 
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
@@ -1276,6 +1302,98 @@ like($stderr, qr/debian\/helper[.]py: maintained Python source is forbidden/,
 is($exit_code, 1, 'inline interpreter source exits 1');
 like($stderr, qr/debian\/rules: line .*inline interpreter source is forbidden/,
     'inline interpreter scanner names path and line');
+
+# Debian metadata, Arch debug split and TUI icon dependency contracts.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/control");
+    $text =~ s/libboost-program-options-dev \(>= 1[.]81\)/libboost-program-options-dev (>= 1.74)/m;
+    write_file($tree, 'debian/control', $text);
+});
+is($exit_code, 1, 'stale Boost program_options floor exits 1');
+like($stderr,
+    qr/Build-Depends missing libboost-program-options-dev \(>= 1[.]81\)/,
+    'control parser diagnoses the Boost 1.81 package floor');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/control");
+    $text =~ s/^Rules-Requires-Root: no$/Rules-Requires-Root: no\nTestsuite: autopkgtest/m;
+    write_file($tree, 'debian/control', $text);
+});
+is($exit_code, 1, 'obsolete Testsuite control field exits 1');
+like($stderr, qr/Testsuite field is obsolete/,
+    'control parser rejects the obsolete Testsuite field');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/tests/control");
+    $text =~ s/^Tests: smoke$/Tests: other/m;
+    write_file($tree, 'debian/tests/control', $text);
+});
+is($exit_code, 1, 'missing DEP-8 smoke test exits 1');
+like($stderr, qr/missing DEP-8 Tests: smoke stanza/,
+    'tests/control parser requires the smoke stanza');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/changelog");
+    $text =~ s/^ -- Fixture <fixture\x40example[.]invalid>  Fri, 10 Jan 2025/ -- openi2pd maintainers <daviduhden\@users.noreply.github.com>  Fri, 10 Jan 2025/m;
+    write_file($tree, 'debian/changelog', $text);
+});
+is($exit_code, 1, 'top changelog maintainer mismatch exits 1');
+like($stderr, qr/first entry maintainer is/,
+    'changelog parser compares the top trailer with Maintainer');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/debian/copyright");
+    $text =~ s/License: Apache-2[.]0\n On Debian systems/License: MIT\n On Debian systems/m;
+    write_file($tree, 'debian/copyright', $text);
+});
+is($exit_code, 1, 'missing Apache-2.0 license paragraph exits 1');
+like($stderr, qr/missing stand-alone License: Apache-2[.]0 paragraph/,
+    'copyright parser requires the Apache-2.0 stand-alone paragraph');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+    $text =~ s/^options=\('!debug'\)\n//m;
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
+});
+is($exit_code, 1, 'missing PKGBUILD !debug option exits 1');
+like($stderr, qr/options must disable the implicit debug package/,
+    'PKGBUILD parser requires the non-debug split');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+    $text =~ s/^  depends=\('hicolor-icon-theme'\)$/  depends=('glibc')/m;
+    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
+});
+is($exit_code, 1, 'missing TUI hicolor dependency exits 1');
+like($stderr, qr/openi2pd-tui depends must include hicolor-icon-theme/,
+    'PKGBUILD parser requires the TUI icon theme dependency');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+    $text =~ s/^\toptions = !debug$/\toptions = strip/m;
+    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
+});
+is($exit_code, 1, 'missing .SRCINFO !debug option exits 1');
+like($stderr, qr/missing [.]SRCINFO options = !debug/,
+    '.SRCINFO parser requires the non-debug split');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+    $text =~ s/^\tdepends = hicolor-icon-theme$/\tdepends = glibc/m;
+    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
+});
+is($exit_code, 1, 'missing .SRCINFO TUI hicolor dependency exits 1');
+like($stderr, qr/openi2pd-tui [.]SRCINFO depends must include hicolor-icon-theme/,
+    '.SRCINFO parser requires the TUI icon theme dependency');
 
 done_testing();
 

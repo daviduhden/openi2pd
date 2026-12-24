@@ -27,12 +27,21 @@ same release archive. The base package ships
 repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
-The recipes are **Implemented / static** and await `makepkg`/namcap,
-clean-chroot or Artix VM package build, pacman install/upgrade/removal,
-init-service start/stop and account/directory validation. No Artix
-repository, AUR package or binary archive is published by this
-repository. The product version remains 4.1.0; published 4.1.0 artifacts
-remain historical release evidence.
+The recipes are **Implemented / static**. Historical manual run
+`51612639313` on `79cf34a95` passed the earlier stable/git Artix rows
+through `makepkg`, `.SRCINFO` comparison, pacman install/reinstall/upgrade/
+remove and static init checks, but that helper only logged namcap output
+without failing on `E:` diagnostics or checking the exact split package set.
+The current recipes add `hicolor-icon-theme` to the TUI package, set
+`options=('!debug')` so makepkg emits only the four documented split
+packages, map temporary build paths with stable prefix-map flags, and use
+the stricter helper that fails on namcap errors, package-set mismatches and
+embedded build paths. Fresh manual CI on this revision remains **Pending CI
+compilation** and **Pending CI tests**; clean-chroot or Artix VM package
+build, booted init-service start/stop and account/directory runtime
+validation remain pending. No Artix repository, AUR package or binary
+archive is published by this repository. The product version remains 4.1.0;
+published 4.1.0 artifacts remain historical release evidence.
 
 ## Names, conflicts and Artix conventions
 
@@ -59,9 +68,14 @@ Preserved installed identifiers remain:
 The package set follows the shared payload split: daemon/configuration/
 certificates/man page/licenses, `i2pd-tui` client/desktop assets with no
 service, auxiliary tools/`i2pdctl` with man pages, filtered documentation/
-branding, plus one init-variant package. The TUI is never a service. The
-base package must not install or enable a service itself; the selected
-init variant owns the service definition for its init system.
+branding, plus one init-variant package. The base recipes set
+`options=('!debug')` so no implicit `-debug` package is emitted, and map
+`${srcdir}` to `/usr/src/openi2pd` in `CFLAGS` and `CXXFLAGS` with
+`-ffile-prefix-map`, `-fdebug-prefix-map` and `-fmacro-prefix-map`; the
+validation helper rejects payloads that still embed the temporary build
+path. The TUI is never a service. The base package must not install or
+enable a service itself; the selected init variant owns the service
+definition for its init system.
 
 ## Init-specific integration
 
@@ -168,9 +182,14 @@ The manual `arch-artix.yml` workflow is prepared with Artix
 OpenRC/runit/s6/dinit container jobs plus the `openi2pd-git` git-snapshot
 rows: it renders the checked-in `PKGBUILD` sets against a deterministic
 source archive, builds them with `makepkg`, runs namcap, inspects metadata,
-compares generated/checked-in `.SRCINFO`, exercises pacman
-install/reinstall/upgrade/remove and checks init-service files statically
-for each init. Official Artix/Arch container images set pacman `NoExtract`
+compares generated/checked-in `.SRCINFO`, verifies the built package names
+against the `.SRCINFO` pkgname list (rejecting missing or extra packages
+such as an implicit `-debug` archive), extracts payloads to reject embedded
+build paths, exercises pacman install/reinstall/upgrade/remove and checks
+init-service files statically for each init. Namcap `E:` diagnostics fail
+the row; per-package `W:` warnings are counted against
+`NAMCAP_MAX_WARNINGS` (default 0), and `contrib/ci/arch-build-test.sh
+--self-test` exercises the helper predicates. Official Artix/Arch container images set pacman `NoExtract`
 rules for `/usr/share/doc`, `/usr/share/man` and `/usr/share/info`, so the
 helper validates those package-owned paths through pacman's file lists
 while checking other installed payload on disk. Each row builds and tests
@@ -182,13 +201,18 @@ retries transient mirror/download failures with bounded backoff. The git
 recipe render substitutes the archived top directory
 and a static product `pkgver()` without changing its checked-in VCS pin. It
 never starts an init system or service and never publishes packages.
-Manual run `51612639313` on `79cf34a95` passed all Artix OpenRC, runit, s6
-and dinit stable/git rows: `makepkg`, namcap, `.SRCINFO` comparison,
-install/reinstall, dotted-pkgrel upgrade, remove/purge, account/directory
-checks and static init assets. The `perl-packaging-inventory` and
+Historical manual run `51612639313` on `79cf34a95` passed all Artix OpenRC,
+runit, s6 and dinit stable/git rows through `makepkg`,
+`.SRCINFO` comparison, install/reinstall, dotted-pkgrel upgrade,
+remove/purge, account/directory checks and static init assets; its namcap
+step only logged output without enforcing `E:` diagnostics or the package
+set, so it does not validate the stricter helper or corrected recipes on
+this revision. Fresh manual CI remains **Pending CI compilation** and
+**Pending CI tests**. The `perl-packaging-inventory` and
 `update-packaging-metadata.pl --check` contracts validate Artix metadata,
-versioned `depends`/`provides` and `.SRCINFO` pairing, and the packaging
-service-contract job shell-checks every `PKGBUILD`.
+versioned `depends`/`provides`, TUI `hicolor-icon-theme` and `.SRCINFO`
+pairing, and the packaging service-contract job shell-checks every
+`PKGBUILD`.
 
 Actual `rc-service`, `sv`, s6/s6-rc and dinit service start/stop/restart,
 booted-host account/directory management and rollback behavior across init

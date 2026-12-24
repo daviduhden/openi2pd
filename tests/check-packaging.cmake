@@ -86,6 +86,7 @@ read_file("${PROJECT_ROOT}/contrib/ci/arch-build-test.sh" arch_build_script)
 read_file("${PROJECT_ROOT}/debian/rules" debian_rules)
 read_file("${PROJECT_ROOT}/contrib/ci/debian-derivative-test.sh"
   debian_derivative_script)
+read_file("${PROJECT_ROOT}/docs/parity/README.md" parity_readme)
 read_file("${PROJECT_ROOT}/debian/copyright" debian_copyright)
 read_file("${PROJECT_ROOT}/debian/i2pd.preinst" debian_preinst)
 read_file("${PROJECT_ROOT}/debian/postinst" debian_postinst)
@@ -278,6 +279,19 @@ assert_contains("${debian_control}" "Pre-Depends: \${misc:Pre-Depends}, init-sys
 assert_absent("${debian_control}" "Pre-Depends: \${misc:Pre-Depends}, adduser"
   "main package must not put adduser in Pre-Depends")
 assert_contains("${debian_control}" "\${perl:Depends}" "main package must use dh_perl substitution")
+assert_contains("${debian_control}" "libboost-program-options-dev (>= 1.81)"
+  "Debian package build requires the Boost 1.81 source floor")
+assert_absent("${debian_control}" "Testsuite: autopkgtest"
+  "obsolete Testsuite field must be declared through debian/tests/control")
+assert_contains("${debian_tests_control}" "Tests: smoke"
+  "DEP-8 control must declare the smoke test")
+assert_contains("${debian_tests_control}" "Depends: @, i2pd-tui"
+  "DEP-8 control must depend on the package and TUI")
+assert_contains("${debian_tests_control}" "Restrictions: allow-stderr"
+  "DEP-8 control must retain allow-stderr")
+assert_contains("${debian_changelog}"
+  "-- David Uhden Collado <david@uhden.dev>  Thu, 24 Dec 2026"
+  "top Debian changelog entry must match the Maintainer identity")
 assert_contains("${debian_i2pd_install}" "LICENSE.i2pd-tools"
   "daemon package must claim the tools licence notice")
 assert_absent("${debian_i2pd_install}" "CC-BY-SA-4.0"
@@ -572,8 +586,52 @@ assert_contains("${arch_build_script}" "package_owns_path"
   "Arch/Artix validation must check NoExtract paths through package ownership")
 assert_contains("${arch_build_script}" "NoExtract"
   "Arch/Artix validation must document the container NoExtract constraint")
+assert_contains("${arch_build_script}" "check_namcap_output"
+  "Arch/Artix validation must classify namcap diagnostics")
+assert_contains("${arch_build_script}" "NAMCAP_MAX_WARNINGS"
+  "Arch/Artix validation must document the namcap warning budget")
+assert_contains("${arch_build_script}" "namcap reported %d error(s)"
+  "Arch/Artix validation must fail on namcap error diagnostics")
+assert_contains("${arch_build_script}" "package_name_sets_match"
+  "Arch/Artix validation must compare the built package set with the split")
+assert_contains("${arch_build_script}" "payload_dir_contains_build_path"
+  "Arch/Artix validation must scan package payload for build paths")
+assert_contains("${arch_build_script}" "--self-test"
+  "Arch/Artix validation must provide a negative self-test mode")
+assert_contains("${arch_build_script}" "bsdtar -xf"
+  "Arch/Artix validation must extract package payload for path checks")
+assert_contains("${debian_derivative_script}" "assert_policy_rc_d"
+  "derivative validation must assert policy-rc.d before package operations")
+assert_contains("${debian_derivative_script}"
+  [=[returned $status instead of 101]=]
+  "derivative validation must require policy-rc.d to return 101")
+assert_contains("${debian_derivative_script}" "cannot bump the Debian test NEWS version"
+  "derivative upgrade fixture must keep NEWS aligned with the bumped changelog")
 assert_absent("${arch_build_script}" "(?:"
   "Arch/Artix shell-shebang detection must use portable POSIX ERE")
+foreach(recipe IN ITEMS
+    "contrib/arch/openi2pd"
+    "contrib/arch/openi2pd-git"
+    "contrib/artix/openi2pd"
+    "contrib/artix/openi2pd-git")
+  read_file("${PROJECT_ROOT}/${recipe}/PKGBUILD" recipe_pkgbuild)
+  read_file("${PROJECT_ROOT}/${recipe}/.SRCINFO" recipe_srcinfo)
+  assert_contains("${recipe_pkgbuild}" "options=('!debug')"
+    "${recipe} must disable the implicit debug package")
+  assert_contains("${recipe_pkgbuild}" "hicolor-icon-theme"
+    "${recipe} TUI package must depend on hicolor-icon-theme")
+  foreach(prefix_flag IN ITEMS
+      [=[-ffile-prefix-map=${srcdir}=/usr/src/openi2pd]=]
+      [=[-fdebug-prefix-map=${srcdir}=/usr/src/openi2pd]=]
+      [=[-fmacro-prefix-map=${srcdir}=/usr/src/openi2pd]=])
+    assert_contains("${recipe_pkgbuild}" "${prefix_flag}"
+      "${recipe} must map the temporary build path")
+  endforeach()
+  assert_contains("${recipe_srcinfo}" "options = !debug"
+    "${recipe} .SRCINFO must record the non-debug split")
+  assert_contains("${recipe_srcinfo}" "depends = hicolor-icon-theme"
+    "${recipe} .SRCINFO TUI package must record hicolor-icon-theme")
+endforeach()
 assert_contains("${arch_workflow}" "timeout --kill-after=30s 16200s docker run"
   "Arch/Artix container timeout must allow base plus upgrade LTO rebuilds")
 assert_contains("${arch_build_script}" "--nocheck"
@@ -695,6 +753,8 @@ assert_contains("${debian_copyright}" "Files: contrib/certificates/*"
   "copyright must describe the bundled trust anchors")
 assert_contains("${debian_copyright}" "Files: android/gradle/wrapper/*"
   "copyright must describe the binary Gradle wrapper")
+assert_contains("${debian_copyright}" "\n\nLicense: Apache-2.0\n"
+  "copyright must define the stand-alone Apache-2.0 license paragraph")
 assert_contains("${debian_copyright}" "License: GPL-2"
   "copyright must distinguish the GPL-2 text from GPL-2+ code")
 assert_absent("${debian_copyright}" "Files: debian/changelog debian/NEWS"
@@ -922,8 +982,12 @@ math(EXPR android_base "${major} * 1000000 + ${minor} * 10000 + ${micro} * 100")
 assert_contains("${android_product}" "versionCode ${android_base}" "Android version code")
 assert_contains("${android_product}" "def i2pdBaseVersionCode = ${android_base}" "Android split base")
 assert_contains("${android_product}"
-  "def i2pdAbiCodes = ['armeabi-v7a': 1, 'x86': 2, 'arm64-v8a': 3, 'x86_64': 4]"
+  "def i2pdAbiCodes = ['arm64-v8a': 3, 'x86_64': 4]"
   "Android ABI version-code offsets")
+assert_absent("${android_product}" "'armeabi-v7a'"
+  "Unsupported 32-bit Android ABIs must remain rejected")
+assert_absent("${android_product}" "'x86':"
+  "Unsupported 32-bit Android x86 ABI must remain rejected")
 assert_contains("${android_product}" "universalApk = true"
   "Android release splits must build the universal APK")
 assert_contains("${android_product}"
@@ -1146,6 +1210,27 @@ assert_contains("${selinux_readme}" "privilege separation"
   "SELinux README must state privilege-separation limits")
 unset(_version)
 unset(_rpm_source_digest)
+
+# Documentation install filtering must include the parity TSV data linked
+# from the installed Markdown pages instead of creating an empty directory.
+assert_contains("${top_cmake}" "PATTERN \"*.tsv\""
+  "documentation install must include referenced TSV data")
+foreach(parity_tsv IN ITEMS features proposals tests regressions)
+  if(NOT EXISTS "${PROJECT_ROOT}/docs/parity/data/${parity_tsv}.tsv")
+    message(FATAL_ERROR
+      "missing parity TSV referenced by documentation: docs/parity/data/${parity_tsv}.tsv")
+  endif()
+  assert_contains("${parity_readme}" "data/${parity_tsv}.tsv"
+    "parity documentation must reference data/${parity_tsv}.tsv")
+endforeach()
+file(GLOB parity_data RELATIVE "${PROJECT_ROOT}/docs/parity/data"
+  "${PROJECT_ROOT}/docs/parity/data/*")
+foreach(parity_entry IN LISTS parity_data)
+  if(NOT parity_entry MATCHES "[.]tsv$")
+    message(FATAL_ERROR
+      "documentation install must cover parity data file: docs/parity/data/${parity_entry}")
+  endif()
+endforeach()
 
 # The OpenBSD PLIST ships the certificate tree file by file. A new
 # certificate must not silently break pkg_create with an unlisted file.

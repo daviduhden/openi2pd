@@ -22,7 +22,10 @@ plugins {
 // empty selection before Gradle can interpret it as every ABI.
 def i2pdAbis = providers.gradleProperty("i2pd.abis").getOrElse("arm64-v8a")
         .split(",", -1).collect { it.trim() }
-def i2pdAbiCodes = ['armeabi-v7a': 1, 'x86': 2, 'arm64-v8a': 3, 'x86_64': 4]
+// The native graph and vcpkg dependency prefixes exist only for the
+// two 64-bit ABIs. Keep the historical offset values so split and
+// universal version codes remain stable across upgrades.
+def i2pdAbiCodes = ['arm64-v8a': 3, 'x86_64': 4]
 if (!i2pdAbiCodes.keySet().containsAll(i2pdAbis) || i2pdAbis.toSet().size() != i2pdAbis.size()) {
     throw new GradleException('Invalid or duplicate Android ABI selection')
 }
@@ -90,7 +93,7 @@ android {
         ndk {
             // Lint inspects the literal ABI vocabulary of each call.
             // Keep the native build and split selections identical.
-            abiFilters(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))
+            abiFilters(*['arm64-v8a', 'x86_64'].intersect(i2pdAbis))
         }
 
         externalNativeBuild {
@@ -110,7 +113,7 @@ android {
         abi {
             enable = true
             reset()
-            include(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))
+            include(*['arm64-v8a', 'x86_64'].intersect(i2pdAbis))
             universalApk = true
         }
     }

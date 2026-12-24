@@ -19,10 +19,15 @@ matrix here. The definition layouts are **Implemented / static**; initial
 validation was **Pending CI compilation** and **Pending CI tests**. Manual
 run `51612650351` on `79cf34a95` passed the service-contract and
 `service-install-matrix` jobs for all selectable managers, and
-`51612639313` passed Arch/Artix package installation and static init-asset
-checks. Actual init-manager start/stop/restart and VM service validation
-remain **Pending CI** (pending). The published 4.1.0 artifacts and its
-manual validation matrix remain historical evidence in the
+`51612639313` passed historical Arch/Artix package installation and static
+init-asset checks (its helper did not enforce namcap errors or the split
+package set). Current packaging corrections require a fresh manual dispatch
+and remain **Implemented / static**, **Pending CI compilation** and
+**Pending CI tests**. Actual init-manager start/stop/restart and VM service
+validation remain **Pending CI** (pending). The Homebrew validation lane
+built the formula's published v4.1.0 source archive, not current-tree
+source. The published 4.1.0 artifacts and its manual validation matrix
+remain historical evidence in the
 [4.1.0 readiness register](../release/4.1.0-readiness.md).
 
 ## Selection model
@@ -64,7 +69,7 @@ never a service.
 | Ubuntu | systemd default | Same common Debian package and systemd/SysV paths | 24.04, 26.04 and 26.10 passed container build/install/remove/purge in `51612707008`; no PPA or Ubuntu-specific service change; live service start/upgrade lifecycle remain pending. |
 | Fedora 44/45/Rawhide | systemd | `I2PD_SERVICE_MANAGER=systemd`; `i2pd.service`, `/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf` in the `i2pd` package | Declarative account/directory policy, no `/var` payload, no automatic enable/start on install; SELinux policy is the separate `i2pd-selinux` package. Run `51612645099` passed RPM builds, Mock and SELinux policy compile; VM install/service/enforcing remain pending; see [Fedora RPM packages](FEDORA.md). |
 | Fedora Atomic / bootc | systemd | Same RPM set baked into the image or layered with `rpm-ostree` | Unit stays inactive unless the image/administrator enables it; `/etc/i2pd` is mutable configuration and `/var/lib/i2pd` persists. Bootc/rpm-ostree VM validation remains pending; see [Fedora Atomic and bootc](FEDORA-ATOMIC.md). |
-| Arch Linux | systemd | Native Arch package installs the systemd unit and declarative snippets; CMake `-DI2PD_SERVICE_MANAGER=systemd` | Package must not auto-enable/start the service. Run `51612639313` passed makepkg/namcap/pacman install/reinstall/upgrade/remove and static unit checks; live systemd start and clean-chroot remain pending; see [Arch Linux packages](ARCH.md). |
+| Arch Linux | systemd | Native Arch package installs the systemd unit and declarative snippets; CMake `-DI2PD_SERVICE_MANAGER=systemd` | Package must not auto-enable/start the service. Historical run `51612639313` on `79cf34a95` passed makepkg/pacman install/reinstall/upgrade/remove and static unit checks; its namcap step only logged output, and current strict recipe/helper changes await fresh CI; live systemd start and clean-chroot remain pending; see [Arch Linux packages](ARCH.md). |
 | Artix Linux (OpenRC) | OpenRC | CMake `-DI2PD_SERVICE_MANAGER=openrc` installs `/etc/init.d/i2pd` and `/etc/conf.d/i2pd`; the in-tree Artix base recipe uses `none` and `openi2pd-openrc` installs the adapted files | OpenRC stops with `SIGTERM` by default and accepts `stopsig="SIGINT"` for the graceful drain; both map to a 660 s `retry` budget and the script unsets `stopsig`. Package creates the account/directories or uses a compatible policy; no automatic start. |
 | Artix Linux (runit) | runit | CMake `-DI2PD_SERVICE_MANAGER=runit -DI2PD_SERVICE_DIR=/etc/runit/sv` installs `/etc/runit/sv/i2pd/`; `openi2pd-runit` installs the same tree | Link into the active runsvdir (`/run/runit/service/i2pd` or `/etc/runit/runsvdir/default/i2pd`). The service has no `down-signal`/timeout; `SIGINT` manual drain is documented in [Service management](../service-management.md#runit). |
 | Artix Linux (s6/s6-rc) | s6-rc source tree under `/etc/s6/sv` | CMake `-DI2PD_SERVICE_MANAGER=s6-rc -DI2PD_SERVICE_DIR=/etc/s6/sv -DI2PD_S6RC_BASE_DEPENDENCY=OFF` installs `/etc/s6/sv/i2pd/`; `openi2pd-s6` installs that source tree | Use Artix `s6-base` tooling or `s6-rc-compile` with local source directories; do not point `s6-svscan` at the source tree. Plain `s6` is the generic `/etc/s6/service/i2pd` layout, not the Artix source directory. |
@@ -102,8 +107,10 @@ including dinit and rejected the unselected Upstart sample. Run
 static init-asset checks for OpenRC, runit, s6/s6-rc and dinit; run
 `51612707008` passed Debian/Devuan/Ubuntu container package lifecycle and
 Debian stable upgrade lifecycle; run `51612645099` passed Fedora RPM/Mock/
-SELinux policy compile and `51614061005` passed Homebrew source validation.
-Pending manual evidence includes:
+SELinux policy compile and `51614061005` passed Homebrew validation of the
+formula's published v4.1.0 source archive (not current-tree source). Current
+packaging and helper corrections still await fresh manual CI. Pending manual
+evidence includes:
 
 - live `systemctl`, `rc-service`, `sv`, `s6-svc`/`s6-rc`, `dinitctl`, `herd`,
   `service`/`update-rc.d` and `rcctl` start/stop/reload checks including the

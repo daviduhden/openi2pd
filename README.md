@@ -35,13 +35,16 @@ there. Linux packaging documentation covers Debian/Devuan/Ubuntu, AppArmor
 profiles, Arch/Artix (OpenRC/runit/s6/dinit), Fedora 44/45/Rawhide RPMs,
 Fedora Atomic/bootc, the SELinux policy, the Linux-only Homebrew/Linuxbrew
 tap, reproducibility and a compatibility matrix in
-[docs/packaging](docs/packaging/README.md). These additions are **Implemented
-/ static**, **Pending CI compilation** and **Pending CI tests**, with no
-Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR repository, PPA, AUR package,
-published RPM/DEB/Pacman assets or Homebrew bottles available yet. The
-product version remains 4.1.0, and the published 4.1.0 artifacts remain the
-historical validated release set. The Android UI ships complete
-English, Spanish, Russian and Simplified Chinese (`zh-CN`) catalogs; the
+[docs/packaging](docs/packaging/README.md). The default manual packaging
+matrix on `79cf34a95` passed historically (including the recorded Debian
+derivative, Fedora, Arch/Artix, Homebrew and reproducibility runs); current
+follow-up corrections in this tree remain **Implemented / static**,
+**Pending CI compilation** and **Pending CI tests** until a fresh manual
+dispatch passes. No Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR repository,
+PPA, AUR package, published RPM/DEB/Pacman assets or Homebrew bottles is
+available yet. The product version remains 4.1.0, and the published 4.1.0
+artifacts remain the historical validated release set. The Android UI ships
+complete English, Spanish, Russian and Simplified Chinese (`zh-CN`) catalogs; the
 native TUI, proxy messages and daemon UI use `en`/`es`/`ru`/`zh-Hans` catalogs
 with English fallback, and `zh-TW`/`zh-Hant` fall back to English. See the
 [language policy](docs/i18n.md). Documentation remains in English. OpenSSL and
@@ -97,7 +100,8 @@ Linux packaging guides live under
 identifiers `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd.service`, `/etc/i2pd`,
 `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and `/usr/share/i2pd` (the
 alternative `/etc/openi2pd` path is not introduced). The recipes are
-Implemented / static and await manual CI compilation and tests:
+maintained statically; the default `79cf34a95` runs are historical evidence
+and current corrections await fresh manual CI compilation and tests:
 
 - [Debian packages](docs/packaging/DEBIAN.md),
   [Devuan packages](docs/packaging/DEVUAN.md) and
@@ -124,13 +128,17 @@ Implemented / static and await manual CI compilation and tests:
   [compatibility matrix](docs/packaging/COMPATIBILITY.md) and
   [init systems](docs/packaging/INIT-SYSTEMS.md).
 
-These packaging additions are implemented statically and await manual CI
-validation. Historical manual runs exposed Fedora/SELinux, Homebrew style and
-service-contract failures whose corrections await fresh CI. No distribution
-repository, PPA, AUR package, published RPM/DEB/Pacman asset or Homebrew
-bottle exists yet. The existing version remains 4.1.0; see the
-[4.1.0 readiness register](docs/release/4.1.0-readiness.md) for the
-validated release evidence.
+These packaging additions are maintained statically. Manual runs on
+`79cf34a95` passed the default packaging matrix, but follow-up corrections
+(strict Arch/Artix namcap/package-set/prefix-map/!debug changes, Debian
+metadata/fixture fixes, docs TSV install filter and Homebrew current-tree
+source coverage) have not yet been revalidated and remain **Pending CI
+compilation** and **Pending CI tests**. Local VM service starts,
+AppArmor/SELinux enforcing, clean-chroot, Fedora Atomic/bootc VM and opted-in
+lanes, and Homebrew bottles remain pending or blocked as detailed in the
+packaging pages. The published 4.1.0 artifacts, not the current tree,
+remain the historical validated release evidence; see the
+[4.1.0 readiness register](docs/release/4.1.0-readiness.md).
 
 ## Run
 

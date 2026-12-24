@@ -14,9 +14,15 @@ This matrix records the status of the maintained distribution packaging.
 A recipe existing in the tree does **not** make a distribution supported:
 only a manual CI run on the exact published revision can change a cell to
 `Build validated`, `Install validated`, `Service validated` or
-`Full compatibility verified`. The current multi-distribution packaging is **Implemented / static** and
-its default manual packaging lanes passed on `79cf34a95` (2026-12-24) as
-recorded per row; unselected opt-in/VM, service-start and enforcing-security
+`Full compatibility verified`. The default manual packaging lanes passed on
+`79cf34a95` (2026-12-24) as recorded per row and below; those results are
+historical evidence for that commit revision. Follow-up packaging
+corrections in the current tree (Arch/Artix hicolor-icon-theme, non-debug
+split and prefix-map changes with strict namcap/package-set/payload checks;
+Debian metadata, NEWS and policy-rc.d fixture corrections; docs TSV install
+filter and Homebrew documentation wording) remain **Implemented / static**,
+**Pending CI compilation** and **Pending CI tests** until a fresh manual
+dispatch passes. Unselected opt-in/VM, service-start and enforcing-security
 cells remain **Pending CI**, **Pending research** or **Blocked** as noted
 below. A separate docs-only tracking commit may follow the validated code
 revision; each cell names the evidence run.
@@ -67,12 +73,12 @@ support more architectures without this matrix claiming them.
 | Ubuntu | 24.04 Noble LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI (opt-in lifecycle skipped) |
 | Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
 | Ubuntu | 26.10 Stonking | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
-| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
-| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
-| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
-| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
-| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated | Install validated | Pending CI | Install validated (pacman upgrade) |
-| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated | Install validated | Pending CI | Pending CI |
+| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
+| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
+| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
+| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
+| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
+| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated (published v4.1.0 source via formula; 79cf34a95) | Install validated (published v4.1.0 source via formula; 79cf34a95) | Pending CI | Pending CI |
 | Static musl / container | 4.1.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
 | OpenBSD | 8.0 (port template) | amd64 | pkg/PLIST template (Implemented) | rc.d (Implemented) | pledge/unveil (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
 
@@ -135,15 +141,20 @@ checks (with optional Debian/Ubuntu upgrade lifecycle and host piuparts); it
 never starts the router service. Manual run `51612707008` on `79cf34a95`
 passed Debian stable/testing/unstable, Devuan stable/testing/unstable and
 Ubuntu 24.04/26.04/26.10 container build/install/reinstall/smoke/remove/purge
-and autopkgtest checks plus the Debian stable upgrade lifecycle; Ubuntu
-upgrade lifecycle and host piuparts were optional and skipped. Service
-start and AppArmor enforcing remain **Pending CI**. Static Debian and RPM
-packages may omit AppArmor/SELinux policy; adding security policy to static
-packages is a pending design decision, not security parity.
+and autopkgtest checks plus the Debian stable upgrade lifecycle for that
+historical metadata revision; Ubuntu upgrade lifecycle and host piuparts
+were optional and skipped. Current Debian control/copyright/changelog/
+Boost-floor/NEWS/policy-rc.d fixture corrections await a fresh manual run.
+Service start and AppArmor enforcing remain **Pending CI**. Static Debian
+and RPM packages may omit AppArmor/SELinux policy; adding security policy to
+static packages is a pending design decision, not security parity.
 
 `debian/tests/smoke` and the manual `packaging.yml` Debian job provide
 lintian/autopkgtest/conffile/remove-purge checks; run `51612650351` on
-`79cf34a95` passed the Debian package job. Both AppArmor profiles are
+`79cf34a95` passed the Debian package job. Deliberate accepted Lintian
+diagnostics (`custom-compression-in-debian-rules` and
+`newer-standards-version`) are classified in [Debian packages](DEBIAN.md)
+without suppression. Both AppArmor profiles are
 installed and conditionally loaded when the helper exists; enforcing
 validation remains pending and static-package policy inclusion remains a
 separate design decision. Ubuntu's archive may contain an upstream `i2pd`
@@ -170,12 +181,15 @@ Artix are rolling distributions; a package built against one repository
 snapshot is not guaranteed against another. The prepared manual
 `arch-artix.yml` workflow builds Arch and Artix OpenRC/runit/s6/dinit
 containers, plus the Arch/Artix `openi2pd-git` recipe coverage, from a
-deterministic archive and checks namcap/pacman
+deterministic archive, logs namcap diagnostics and exercises pacman
 install/reinstall/upgrade/remove plus static init files; it never starts an
-init system or service. Manual run `51612639313` on `79cf34a95` passed all
-ten Arch/Artix stable/git rows, including makepkg, namcap, `.SRCINFO`,
-install/reinstall, dotted-pkgrel upgrade, remove and static init checks.
-Official container images set pacman `NoExtract` rules for
+init system or service. Historical manual run `51612639313` on `79cf34a95` passed all
+ten Arch/Artix stable/git rows, including makepkg, `.SRCINFO`,
+install/reinstall, dotted-pkgrel upgrade, remove and static init checks;
+its namcap step only logged output without enforcing `E:` diagnostics or
+the exact package set. The current recipes add hicolor-icon-theme, disable
+the implicit debug split, map build paths and require fresh strict helper
+validation. Official container images set pacman `NoExtract` rules for
 `/usr/share/doc`, `/usr/share/man` and `/usr/share/info`, so validation
 checks those package-owned paths through pacman file lists and checks other
 payload on disk. No AUR, official Arch repository or Artix repository
@@ -190,12 +204,14 @@ Homebrew is Linux-only; macOS remains unsupported until upstream CMake
 supports it. Historical manual run `51415543679` reported seven formula
 style offenses that were corrected. Manual run `51614061005` on `79cf34a95`
 passed style, strict online audit, source build/install, formula test,
-linkage, services info and layout checks on both x86_64 and arm64; an
-earlier arm64 run hit a transient `i2pd --version` SIGILL and passed on the
-rerun. No bottles are published and the service is not started. The
-workflow validates the tap copy with `--tap-formula` and
-requires canonical `etc/i2pd`, `share/i2pd` and `var/lib/i2pd` paths;
-noncanonical `openi2pd` path spellings are rejected. `brew services` is a
+linkage, services info and layout checks on both x86_64 and arm64 by
+building the formula's published v4.1.0 release source archive, not the
+current-tree source revision; an earlier arm64 run hit a transient `i2pd
+--version` SIGILL and passed on the rerun. Current-tree source validation
+and formula changes remain **Pending CI**. No bottles are published and the
+service is not started. The workflow validates the tap copy with
+`--tap-formula` and requires canonical `etc/i2pd`, `share/i2pd` and
+`var/lib/i2pd` paths; noncanonical `openi2pd` path spellings are rejected. `brew services` is a
 user unit without dedicated `i2pd` account, sysusers/tmpfiles or
 SELinux/AppArmor policy, and its stop path does not guarantee the packaged
 `SIGKILL`/drain semantics. No bottles are published.

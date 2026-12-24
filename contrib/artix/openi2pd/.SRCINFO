@@ -15,6 +15,7 @@ pkgbase = openi2pd
 	makedepends = openssl
 	makedepends = perl>=5.16
 	makedepends = zlib
+	options = !debug
 	source = https://github.com/daviduhden/openi2pd/releases/download/v4.1.0/openi2pd-4.1.0-source.tar.gz
 	sha256sums = c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3
 
@@ -47,6 +48,7 @@ pkgname = openi2pd-tui
 	pkgdesc = ncurses TUI client for the openi2pd router
 	depends = openi2pd=4.1.0-1
 	depends = glibc
+	depends = hicolor-icon-theme
 	depends = libgcc
 	depends = libstdc++
 	depends = ncurses
