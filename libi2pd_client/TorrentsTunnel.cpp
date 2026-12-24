@@ -5789,7 +5789,7 @@ namespace torrents
 		const uint64_t generation = trackerID < m_TrackerSlots.size () ? m_TrackerSlots[trackerID].generation : 0;
 		const bool isConnect = connect || !torrent;
 		if (!m_DatagramTrackerTransactions.emplace (id, DatagramTrackerRequest { trackerID, fromPort, torrent,
-				i2p::util::GetMonotonicMilliseconds (), isConnect, event, generation }).second)
+				i2p::util::GetMonotonicMilliseconds (), isConnect, event, generation, { } }).second)
 			return false;
 		rollback.dismiss ();
 		return true;

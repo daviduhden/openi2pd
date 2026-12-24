@@ -184,6 +184,21 @@ namespace client
 			return starts ("DCC ") || starts ("XDCC ");
 		}
 
+		// Host header values must be one bounded token without CR, LF,
+		// tabs, controls or interior spaces. Leading/trailing spaces are
+		// trimmed like Java's config handling; line breaks are rejected
+		// rather than silently stripped.
+		bool NormalizeHostHeaderValue (std::string_view input, std::string & output)
+		{
+			while (!input.empty () && (input.front () == ' ' || input.front () == '\t')) input.remove_prefix (1);
+			while (!input.empty () && (input.back () == ' ' || input.back () == '\t')) input.remove_suffix (1);
+			if (input.size () > FilterDefinition::MAX_TARGET_LENGTH) return false;
+			for (const unsigned char ch : input)
+				if (ch <= 0x20 || ch == 0x7f) return false;
+			output.assign (input);
+			return true;
+		}
+
 		// CTCP is restricted to ACTION; DCC/XDCC and other CTCP are
 		// always dropped because no local DCC helper is enabled.
 		bool FilterIrcChat (std::string_view line, const IRCLineParts & parts, std::string & output)
@@ -1625,7 +1640,8 @@ namespace client
 			m_RegistrationTimer->async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
 				{
 					if (ec) return;
-					if (auto self = weak.lock ()) self->HandleRegistrationTimeout ();
+					if (auto self = std::static_pointer_cast<I2PTunnelConnectionIRC> (weak.lock ()))
+						self->HandleRegistrationTimeout ();
 				});
 		}
 		catch (...)

@@ -517,7 +517,7 @@ validate_init_assets() {
           fail "OpenRC script lacks the 660-second stop budget"
         grep -Fq 'checkpath -d -m 0700' /etc/init.d/i2pd ||
           fail "OpenRC script does not create private directories"
-        grep -Fq 'supervise-daemon "${RC_SVCNAME}" --signal HUP' \
+        grep -Fq -- "supervise-daemon \"\${RC_SVCNAME}\" --signal HUP" \
           /etc/init.d/i2pd ||
           fail "OpenRC script reload signal ordering changed"
         ;;

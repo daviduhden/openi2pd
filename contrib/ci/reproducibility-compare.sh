@@ -40,8 +40,7 @@ command -v diffoscope >/dev/null 2>&1 ||
 is_artifact() {
   case "$1" in
     *.deb | *.ddeb | *.udeb | *.dsc | *.changes | *.buildinfo | \
-      *.orig.tar.* | *.debian.tar.* | *.tar.gz | *.tar.xz | *.tar.zst | \
-      *.pkg.tar.zst)
+      *.orig.tar.* | *.debian.tar.* | *.tar.gz | *.tar.xz | *.tar.zst)
       return 0
       ;;
   esac
@@ -111,11 +110,12 @@ while IFS= read -r relative; do
 done <"$report_dir/artifacts-a.txt"
 
 diffoscope_version="$(diffoscope --version 2>&1 | head -n 1 || true)"
-printf 'reproducibility=%s\n' "$overall" >>"$report_dir/comparison.txt"
-printf 'diffoscope=%s\n' "$diffoscope_version" >>"$report_dir/comparison.txt"
-printf 'diffoscope_failures=%s\n' "$diffoscope_failures" \
-  >>"$report_dir/comparison.txt"
-printf 'scope=package-artifacts-only\n' >>"$report_dir/comparison.txt"
+{
+  printf 'reproducibility=%s\n' "$overall"
+  printf 'diffoscope=%s\n' "$diffoscope_version"
+  printf 'diffoscope_failures=%s\n' "$diffoscope_failures"
+  printf 'scope=package-artifacts-only\n'
+} >>"$report_dir/comparison.txt"
 if [ "$overall" = different ]; then
   fail "package artifacts differ between the two builds"
 fi
