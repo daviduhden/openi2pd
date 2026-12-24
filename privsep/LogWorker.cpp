@@ -744,7 +744,6 @@ int RunLogWorker (int fd)
 	// adding one would change the wire format for every existing worker.
 	uint64_t sinkBytes = 0;
 	bool sinkCapped = false;
-	unsigned violations = 0;
 	while (true)
 	{
 		auto received = channel.ReceiveWithFd (1000);
@@ -776,7 +775,7 @@ int RunLogWorker (int fd)
 		if (!AllowsOperation (EndpointRole::Log, message.type))
 		{
 			closeMessageFd ();
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
+			if (!channel.ChargeProtocolViolation ()) return 1;
 			if (!channel.Send ({ MessageType::Error, message.requestId,
 								   EncodeError (message.type, ErrorCode::NotAuthorized,
 									   "operation is not allowed on the log endpoint") },
@@ -795,7 +794,7 @@ int RunLogWorker (int fd)
 				// A second configure is a bounded refusal, not a teardown:
 				// the original sink stays valid for the peer that owns it.
 				closeMessageFd ();
-				if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
+				if (!channel.ChargeProtocolViolation ()) return 1;
 				if (!channel.Send ({ MessageType::Error, message.requestId,
 									   EncodeError (message.type, ErrorCode::BadField, "duplicate log configuration") },
 						500))

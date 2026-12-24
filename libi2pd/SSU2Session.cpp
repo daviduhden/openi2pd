@@ -204,8 +204,8 @@ namespace transport
 		if (in_RemoteRouter && m_Address)
 		{
 			// outgoing
-			m_RemoteEndpoint
-				= boost::asio::ip::udp::endpoint (m_Address->host, static_cast<uint16_t> (m_Address->port));
+			SetRemoteEndpoint (
+				boost::asio::ip::udp::endpoint (m_Address->host, static_cast<uint16_t> (m_Address->port)));
 			m_RemoteTransports = in_RemoteRouter->GetCompatibleTransports (false);
 			m_RemoteVersion = in_RemoteRouter->GetVersion ();
 			if (in_RemoteRouter->IsSSU2PeerTesting (true)) m_RemotePeerTestTransports |= i2p::data::RouterInfo::eSSU2V4;
@@ -289,7 +289,7 @@ namespace transport
 			{
 				auto self = weak.lock ();
 				if (!self || !self->IsEstablished () || self->GetRemoteIdentity () != peer
-					|| self->m_RemoteEndpoint != endpoint) return;
+					|| self->GetRemoteEndpoint () != endpoint) return;
 				const auto bytes = input.Payload ().subspan (prefix);
 				std::vector<uint8_t> result (bytes.begin (), bytes.end ());
 				result.insert (result.end (), signature.begin (), signature.end ());
@@ -2845,6 +2845,12 @@ namespace transport
 	bool SSU2Session::SendData (
 		const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted)
 	{
+		return SendDataTo (GetRemoteEndpoint (), buf, len, flags, packetNum, retry, granted);
+	}
+
+	bool SSU2Session::SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len,
+		uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted)
+	{
 		// Once the cache owns the next nonce even a queued retry
 		// must never seal data using the old session.
 		const auto state = GetState ();
@@ -2893,9 +2899,8 @@ namespace transport
 		if (!firstMask || !secondMask) return false;
 		header.ll[0] ^= firstMask;
 		header.ll[1] ^= secondMask;
-		const bool sent = granted
-			? m_Server.SendGranted (header.buf, 16, payload, len + 16, m_RemoteEndpoint)
-			: m_Server.Send (header.buf, 16, payload, len + 16, m_RemoteEndpoint);
+		const bool sent = granted ? m_Server.SendGranted (header.buf, 16, payload, len + 16, to)
+								  : m_Server.Send (header.buf, 16, payload, len + 16, to);
 		if (packetNum) *packetNum = sealedNumber;
 		// Treat local UDP loss like network loss for reliable data.
 		// Never reuse a packet number after sealing the payload.
@@ -4963,7 +4968,7 @@ namespace transport
 									// msg 5 already received and we know remote endpoint
 									if (session->GetMsgNumReceived () == 5)
 									{
-										const auto & charlieEndpoint = session->GetRemoteEndpoint ();
+										const auto charlieEndpoint = session->GetRemoteEndpoint ();
 										if (!AllowSSU2PeerTestTarget (IsValidPeerTestEndpoint (charlieEndpoint),
 												m_Server.IsSupported (charlieEndpoint.address ()),
 												i2p::data::IsOperatorBlockedAddress (charlieEndpoint.address ())))
@@ -5806,12 +5811,9 @@ namespace transport
 		// padding block
 		if (payloadSize < m_MaxPayloadSize)
 			payloadSize += CreatePaddingBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
-		// send to new endpoint
-		auto existing = m_RemoteEndpoint;
-		m_RemoteEndpoint = state.endpoint; // send path challenge to new endpoint
-		bool sent = SendData (payload, payloadSize);
-		m_RemoteEndpoint = existing; // restore endpoint back until path response received
-		return sent;
+		// Send to the candidate endpoint without publishing it as the
+		// session endpoint before the PathResponse proves reachability.
+		return SendDataTo (state.endpoint, payload, payloadSize);
 	}
 
 	void SSU2Session::RetransmitPathChallenge (uint64_t now)
@@ -5829,13 +5831,13 @@ namespace transport
 		if (!m_PathChallenge) return;
 		if (migrated)
 		{
-			m_RemoteEndpoint = m_PathChallenge->endpoint;
-			transports.PeerMigrated (shared_from_this (), m_RemoteEndpoint.address ());
+			const auto endpoint = m_PathChallenge->endpoint;
+			SetRemoteEndpoint (endpoint);
+			transports.PeerMigrated (shared_from_this (), endpoint.address ());
 			// Start at the floor while retaining the new path
 			// ceiling. ACKs for the old path cannot raise it.
 			AdjustMaxPayloadSize ();
-			m_PathMtu.Reset (
-				m_MaxPayloadSize, m_RemoteEndpoint.address ().is_v6 (), GetVersion (), m_SendPacketNum, true);
+			m_PathMtu.Reset (m_MaxPayloadSize, endpoint.address ().is_v6 (), GetVersion (), m_SendPacketNum, true);
 			m_MaxPayloadSize = m_PathMtu.Current ();
 			m_Congestion = SSU2ByteWindow {};
 			m_WindowSize = SSU2_MIN_WINDOW_SIZE;
@@ -5946,7 +5948,7 @@ namespace transport
 
 	i2p::data::RouterInfo::SupportedTransports SSU2Session::GetTransportType () const
 	{
-		return m_RemoteEndpoint.address ().is_v4 () ? i2p::data::RouterInfo::eSSU2V4 : i2p::data::RouterInfo::eSSU2V6;
+		return GetRemoteAddress ().is_v4 () ? i2p::data::RouterInfo::eSSU2V4 : i2p::data::RouterInfo::eSSU2V6;
 	}
 
 	bool SSU2Session::SetVersion (uint8_t version)

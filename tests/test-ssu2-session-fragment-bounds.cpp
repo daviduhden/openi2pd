@@ -13,11 +13,15 @@
 #include <cassert>
 #include <cstdint>
 #include <atomic>
+#include <latch>
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <type_traits>
+#include <utility>
 
 #include "I2NPProtocol.h"
+#include "SSU2.h"
 #include "SSU2Session.h"
 
 namespace
@@ -186,6 +190,47 @@ int main ()
 	writer.join ();
 	stop.store (true, std::memory_order_relaxed);
 	reader.join ();
+
+	// Remote endpoint snapshots and updates must share one lock. The
+	// manual TSan job is the intended race detector for this path too.
+	using Session = i2p::transport::SSU2Session;
+	static_assert (std::is_same_v<decltype (std::declval<const Session &> ().GetRemoteEndpoint ()),
+		boost::asio::ip::udp::endpoint>);
+	i2p::transport::SSU2Server server;
+	auto session = std::make_shared<Session> (server);
+	const boost::asio::ip::udp::endpoint v4 (boost::asio::ip::make_address ("192.0.2.1"), 12345);
+	const boost::asio::ip::udp::endpoint v6 (boost::asio::ip::make_address ("2001:db8::1"), 23456);
+	// Publish a valid endpoint before the reader can observe the default
+	// unspecified session state.
+	session->SetRemoteEndpoint (v4);
+	std::latch endpointStart (2);
+	std::atomic<bool> endpointStop { false };
+	std::thread endpointReader (
+		[&]
+		{
+			endpointStart.count_down ();
+			endpointStart.wait ();
+			do
+			{
+				const auto endpoint = session->GetRemoteEndpoint ();
+				assert (endpoint == v4 || endpoint == v6);
+				const auto address = session->GetRemoteAddress ();
+				assert (!address.is_unspecified ());
+				const auto transport = session->GetTransportType ();
+				assert (transport == i2p::data::RouterInfo::eSSU2V4
+					|| transport == i2p::data::RouterInfo::eSSU2V6);
+			} while (!endpointStop.load (std::memory_order_relaxed));
+		});
+	std::thread endpointWriter (
+		[&]
+		{
+			endpointStart.count_down ();
+			endpointStart.wait ();
+			for (int i = 1; i <= 20000; ++i) session->SetRemoteEndpoint ((i % 7) ? v4 : v6);
+		});
+	endpointWriter.join ();
+	endpointStop.store (true, std::memory_order_relaxed);
+	endpointReader.join ();
 
 	return 0;
 }

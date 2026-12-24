@@ -128,7 +128,7 @@ namespace transport
 		// intro key. Only an authenticated payload is parsed, and a payload
 		// carrying an unknown or invalid block fails the whole test instead
 		// of partially applying it. we are Alice or Charlie, msgs 5,6,7
-		const auto & sender = GetRemoteEndpoint ();
+		const auto sender = GetRemoteEndpoint ();
 		if (!IsValidPeerTestEndpoint (sender))
 		{
 			LogPrint (eLogWarning, "SSU2: PeerTest from invalid source");
@@ -572,7 +572,7 @@ namespace transport
 		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return false;
 		auto addr = GetAddress ();
 		if (!addr) return false;
-		auto & ep = GetRemoteEndpoint ();
+		const auto ep = GetRemoteEndpoint ();
 		LogPrint (eLogDebug, "SSU2: Sending HolePunch to ", ep);
 		Header header;
 		uint8_t h[32], payload[SSU2_MAX_PACKET_SIZE];

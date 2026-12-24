@@ -535,10 +535,9 @@ int RunStreamWorker (Channel & channel, const Message & first)
 	for (size_t i = 0; i < config->count; ++i)
 		if (!worker.Bind (config->entries[i].address)) return 1;
 	if (!SealStreamWorker () || !worker.Reply (0)) return 1;
-	unsigned violations = 0;
 	auto reject = [&] (const Message & message, ErrorCode code, std::string_view detail) -> bool
 	{
-		if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+		if (!channel.ChargeProtocolViolation ()) return false;
 		return channel.Send ({ MessageType::Error, message.requestId, EncodeError (message.type, code, detail) }, 1000)
 			.has_value ();
 	};

@@ -267,10 +267,9 @@ int RunNetworkWorker (int fd)
 	auto peer = channel.PeerUid ();
 	if (!peer || !IsAllowedParentUid (*peer) || !::geteuid ()) return 1;
 	if (!ApplyLinuxSandbox (GetLinuxSandboxProfile (WorkerClass::Network))) return 1;
-	unsigned violations = 0;
 	auto reject = [&] (const Message & message, ErrorCode code, std::string_view detail) -> bool
 	{
-		if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+		if (!channel.ChargeProtocolViolation ()) return false;
 		return channel.Send ({ MessageType::Error, message.requestId, EncodeError (message.type, code, detail) }, 1000)
 			.has_value ();
 	};

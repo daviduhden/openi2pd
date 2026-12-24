@@ -1255,9 +1255,10 @@ namespace transport
 		const auto id = session.GetConnID ();
 		const auto owner = m_Sessions.find (id);
 		const auto address = session.GetAddress ();
+		const auto endpoint = session.GetRemoteEndpoint ();
 		if (owner == m_Sessions.end () || owner->second.get () != &session ||
 			session.GetState () != eSSU2SessionStateClosing || session.m_SendPacketNum == UINT32_MAX ||
-			!address || !session.m_RemoteEndpoint.port () || session.m_RemoteEndpoint.address ().is_unspecified ())
+			!address || !endpoint.port () || endpoint.address ().is_unspecified ())
 			return;
 		const auto peer = owner->second->GetRemoteIdentity ();
 		if (!peer || m_Closing.contains (id)) return;
@@ -1267,7 +1268,7 @@ namespace transport
 			return;
 		}
 		auto & entry = m_Closing.try_emplace (id).first->second;
-		entry.endpoint = session.m_RemoteEndpoint;
+		entry.endpoint = endpoint;
 		entry.peer = peer->GetIdentHash ();
 		entry.destination = session.m_DestConnID;
 		entry.created = entry.lastReply = now;

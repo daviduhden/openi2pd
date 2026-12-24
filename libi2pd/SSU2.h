@@ -426,8 +426,9 @@ namespace transport
 		friend struct SSU2ReceiveTestAccess;
 
 	private:
-		// The receive service may drain handlers that use pool-backed data.
-		// Declare pools first so they outlive the service during destruction.
+		// Pooled owners retain shared free-list state, so deferred releases
+		// remain valid after server destruction. Declare pools before the
+		// services whose callbacks use them during shutdown.
 		i2p::util::MemoryPoolMt<Packet> m_PacketsPool;
 		i2p::util::MemoryPool<SSU2SentPacket> m_SentPacketsPool;
 		i2p::util::MemoryPool<SSU2IncompleteMessage> m_IncompleteMessagesPool;

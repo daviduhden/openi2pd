@@ -20,6 +20,7 @@
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -591,6 +592,42 @@ void TestPreopenedDescriptorValidation ()
 	unlink (name);
 }
 
+void TestStorageRootPathIdentity ()
+{
+	char pattern[] = "/tmp/openi2pd-root-identity-XXXXXX";
+	char * created = mkdtemp (pattern);
+	assert (created);
+	const std::string directory (created);
+	const std::string link = directory + "-link";
+	const std::string moved = directory + "-moved";
+	const int fd = open (directory.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	assert (fd >= 0);
+	assert (VerifyOpenBSDStorageRootPath (fd, directory).has_value ());
+	// The path must be a concrete absolute path below the root, not a
+	// relative spelling, the filesystem root or a trailing-slash alias.
+	assert (!VerifyOpenBSDStorageRootPath (fd, "/").has_value ());
+	assert (!VerifyOpenBSDStorageRootPath (fd, "relative").has_value ());
+	assert (!VerifyOpenBSDStorageRootPath (fd, directory + "/").has_value ());
+	// A permission downgrade on the same inode is still refused.
+	assert (chmod (directory.c_str (), 0777) == 0);
+	assert (!VerifyOpenBSDStorageRootPath (fd, directory).has_value ());
+	assert (chmod (directory.c_str (), 0700) == 0);
+	assert (VerifyOpenBSDStorageRootPath (fd, directory).has_value ());
+	// A final symlink cannot substitute for the verified directory.
+	assert (symlink (directory.c_str (), link.c_str ()) == 0);
+	assert (!VerifyOpenBSDStorageRootPath (fd, link).has_value ());
+	assert (unlink (link.c_str ()) == 0);
+	// Replacing the pathname with a different directory breaks identity.
+	assert (rename (directory.c_str (), moved.c_str ()) == 0);
+	assert (mkdir (directory.c_str (), 0700) == 0);
+	assert (!VerifyOpenBSDStorageRootPath (fd, directory).has_value ());
+	assert (rmdir (directory.c_str ()) == 0);
+	assert (rename (moved.c_str (), directory.c_str ()) == 0);
+	assert (VerifyOpenBSDStorageRootPath (fd, directory).has_value ());
+	close (fd);
+	assert (rmdir (directory.c_str ()) == 0);
+}
+
 void TestStorageCannotUseExternalNetwork ()
 {
 	ExpectPledgeViolation (OpenBSDWorkerRole::Storage,
@@ -683,6 +720,7 @@ int main (int argc, char * argv[])
 	TestPledgeWindows ();
 	TestPledgeFileParser ();
 	TestPreopenedDescriptorValidation ();
+	TestStorageRootPathIdentity ();
 	TestPreopenedSocketValidation ();
 	TestStorageCannotUseExternalNetwork ();
 	TestStorageCannotFork ();

@@ -15,6 +15,7 @@
 #include <cassert>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -41,7 +42,7 @@ static void CheckPressureCache ()
 	};
 	struct Cache : MemoryPool<Cell>
 	{
-		size_t Count () const { return m_Size; }
+		size_t Count () const { return this->CachedSize (); }
 	};
 	Cache cache;
 	auto & state = RouterMemoryPressure ();
@@ -66,6 +67,55 @@ static void CheckPressureCache ()
 	try { shared.ReleaseMt (shared.AcquireMt (true)); }
 	catch (const std::runtime_error &) { threw = true; }
 	assert (threw && shared.AcquireSharedMt ()->marker == 17);
+}
+
+static void CheckPoolOutlivesPoolOwner ()
+{
+	using namespace i2p::util;
+	struct Tracked
+	{
+		int * destroyed;
+		uint64_t marker = 23;
+		explicit Tracked (int * count = nullptr, bool fail = false)
+			: destroyed (count)
+		{
+			if (fail) throw std::runtime_error ("pool fault");
+		}
+		~Tracked ()
+		{
+			if (destroyed) ++*destroyed;
+		}
+	};
+	int destroyed = 0;
+	std::shared_ptr<Tracked> shared;
+	auto unique = [&] ()
+	{
+		MemoryPool<Tracked> pool;
+		shared = pool.AcquireShared (&destroyed);
+		auto owned = pool.AcquireUnique (&destroyed);
+		assert (shared && owned && shared->marker == 23 && owned->marker == 23);
+		// A cached free slot is cleaned by pool destruction; deferred
+		// owners still release into the shared state afterwards.
+		auto extra = pool.Acquire ();
+		pool.Release (extra);
+		return owned;
+	} ();
+	assert (destroyed == 0 && shared && unique);
+	shared.reset ();
+	assert (destroyed == 1);
+	unique.reset ();
+	assert (destroyed == 2);
+
+	std::shared_ptr<Tracked> sharedMt;
+	{
+		MemoryPoolMt<Tracked> pool;
+		sharedMt = pool.AcquireSharedMt (&destroyed);
+		pool.ReleaseMt (pool.AcquireMt ());
+	}
+	assert (sharedMt && sharedMt->marker == 23 && destroyed == 2);
+	std::thread release ([owner = std::move (sharedMt)] () mutable { owner.reset (); });
+	release.join ();
+	assert (destroyed == 3);
 }
 
 static void CheckMemoryPressure ()
@@ -158,6 +208,7 @@ int main ()
 	CheckRestart ();
 	CheckMemoryPressure ();
 	CheckPressureCache ();
+	CheckPoolOutlivesPoolOwner ();
 	using Probe = i2p::util::ProgressProbe;
 	Probe observed;
 	std::vector<std::function<void ()>> pending;

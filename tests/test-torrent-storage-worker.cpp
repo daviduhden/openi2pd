@@ -22,8 +22,13 @@
 #include <string>
 #if defined(__linux__) && !defined(__ANDROID__)
 #include "../privsep/LinuxSandbox.h"
+#include "../privsep/Protocol.h"
+#include "../privsep/Worker.h"
+#include <chrono>
 #include <fcntl.h>
 #include <cerrno>
+#include <optional>
+#include <string_view>
 #include <sys/syscall.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
@@ -32,6 +37,169 @@
 #endif
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
+
+#if defined(__linux__) && !defined(__ANDROID__)
+namespace
+{
+struct RawTorrentStorageWorker
+{
+	i2p::privsep::ChildProcess process;
+	uint32_t next = 0;
+
+	std::optional<bool> Request (i2p::privsep::StorageOperation operation, std::string_view fields)
+	{
+		using namespace i2p::privsep;
+		PayloadWriter request;
+		request.WriteU8 (static_cast<uint8_t> (operation));
+		request.WriteRaw (fields);
+		const auto id = ++next;
+		if (!process.ChannelFd ().Send ({ MessageType::TorrentStorageRequest, id, request.Data () }, 5000))
+			return std::nullopt;
+		auto reply = process.ChannelFd ().Receive (5000);
+		if (!reply || !*reply) return std::nullopt;
+		const auto & message = **reply;
+		if (message.requestId != id) return std::nullopt;
+		if (message.type == MessageType::Error) return false;
+		if (message.type != MessageType::TorrentStorageReply || message.payload.empty ()) return std::nullopt;
+		return message.payload.front () == '\0';
+	}
+};
+
+/*
+ * A raw worker channel is required here because the public client rejects
+ * lexically invalid paths before sending. The worker is the security
+ * boundary and must reject them even after a prior ENOENT left errno
+ * stale in its process.
+ */
+void TestInvalidPathsAfterMissing ()
+{
+	using namespace i2p::privsep;
+	const auto rawRoot
+		= std::filesystem::temp_directory_path () / ("openi2pd-storage-raw-" + std::to_string (::getpid ()));
+	std::filesystem::create_directory (rawRoot);
+	struct RawCleanup
+	{
+		std::filesystem::path path;
+		~RawCleanup ()
+		{
+			std::error_code ec;
+			std::filesystem::remove_all (path, ec);
+		}
+	} cleanup { rawRoot };
+	const auto absolute = std::filesystem::canonical (rawRoot);
+	const int rootFd = ::open (absolute.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	assert (rootFd >= 0);
+	struct stat rootStatus { };
+	assert (::fstat (rootFd, &rootStatus) == 0);
+	auto child = SpawnWorker ("torrent-storage", { });
+	assert (child);
+	RawTorrentStorageWorker raw;
+	raw.process = std::move (*child);
+	PayloadWriter setup;
+	assert (setup.WritePath (absolute.string ()));
+	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_dev));
+	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_ino));
+	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	assert (raw.process.ChannelFd ().SendWithFdUntil (
+		{ MessageType::ConfigureTorrentStorage, ++raw.next, setup.Data () }, rootFd, deadline));
+	::close (rootFd);
+	auto configured = raw.process.ChannelFd ().ReceiveWithFdUntil (deadline);
+	assert (configured && *configured && (**configured).fd < 0);
+	assert ((**configured).message.type == MessageType::TorrentStorageReply);
+	assert ((**configured).message.payload == std::string (1, '\0'));
+
+	const auto encodePath = [] (PayloadWriter & writer, std::string_view path)
+	{
+		assert (writer.WritePath (path));
+	};
+	const auto removeRequest = [&] (std::string_view path, uint64_t length)
+	{
+		PayloadWriter fields;
+		encodePath (fields, path);
+		fields.WriteU64BE (length);
+		return raw.Request (StorageOperation::Remove, fields.Data ());
+	};
+	const auto removeDirectoryRequest = [&] (std::string_view path)
+	{
+		PayloadWriter fields;
+		encodePath (fields, path);
+		return raw.Request (StorageOperation::RemoveDirectory, fields.Data ());
+	};
+	const auto removeMetadataRequest = [&] (std::string_view path)
+	{
+		PayloadWriter fields;
+		encodePath (fields, path);
+		return raw.Request (StorageOperation::MetadataRemove, fields.Data ());
+	};
+	const auto promoteRequest = [&] (std::string_view source, std::string_view target, uint64_t length,
+									  bool recoverOnly)
+	{
+		PayloadWriter fields;
+		encodePath (fields, source);
+		encodePath (fields, target);
+		fields.WriteU64BE (length);
+		return raw.Request (
+			recoverOnly ? StorageOperation::RecoverPromotion : StorageOperation::Promote, fields.Data ());
+	};
+
+	const std::array<uint8_t, 4> payload { 1, 2, 3, 4 };
+	std::filesystem::create_directory (rawRoot / "complete");
+	{
+		std::ofstream output (rawRoot / "complete" / "payload", std::ios::binary | std::ios::trunc);
+		assert (output);
+		output.write (reinterpret_cast<const char *> (payload.data ()), payload.size ());
+		output.close ();
+		assert (output);
+	}
+
+	// Missing parent is an idempotent removal and leaves ENOENT as the
+	// worker's current errno; the following lexically invalid path must
+	// still be refused.
+	auto result = removeRequest ("missing-dir/payload.bin", payload.size ());
+	assert (result && *result);
+	result = removeRequest ("../outside", payload.size ());
+	assert (result && !*result);
+	result = removeRequest ("complete/missing.bin", payload.size ());
+	assert (result && *result);
+
+	result = removeDirectoryRequest ("missing-dir/sub");
+	assert (result && *result);
+	result = removeDirectoryRequest ("../outside");
+	assert (result && !*result);
+	result = removeDirectoryRequest ("complete/missing-dir");
+	assert (result && *result);
+
+	const std::string stateName = ".openi2pd-state/" + std::string (40, 'a') + ".magnet";
+	result = removeMetadataRequest (stateName);
+	assert (result && *result);
+	const auto statePath = rawRoot / ".openi2pd-state";
+	assert (::mkdir (statePath.c_str (), 0700) == 0);
+	result = removeMetadataRequest (stateName);
+	assert (result && *result);
+	assert (::chmod (statePath.c_str (), 0777) == 0);
+	result = removeMetadataRequest (stateName);
+	assert (result && !*result);
+	assert (::chmod (statePath.c_str (), 0700) == 0);
+
+	// A missing promotion source is idempotent only when the completed
+	// target is already valid; a lexically invalid recover or normal path
+	// is always refused even after that ENOENT.
+	result = promoteRequest ("missing-dir/source.part", "complete/payload", payload.size (), false);
+	assert (result && *result);
+	result = promoteRequest ("../outside", "complete/payload", payload.size (), false);
+	assert (result && !*result);
+	result = promoteRequest ("complete/source.part", "../outside", payload.size (), false);
+	assert (result && !*result);
+	result = promoteRequest ("missing-dir/source.part", "complete/payload", payload.size (), true);
+	assert (result && !*result);
+	result = promoteRequest ("../outside", "complete/payload", payload.size (), true);
+	assert (result && !*result);
+
+	raw.process.ChannelFd ().Close ();
+	raw.process.Stop (1000);
+}
+}
+#endif
 
 int main (int argc, char ** argv)
 {
@@ -232,6 +400,7 @@ int main (int argc, char ** argv)
 	worker.Stop ();
 	assert (!worker.AvailableBytes ());
 	assert (!worker.Read (handle, 0, received, error));
+	TestInvalidPathsAfterMissing ();
 	auto pid = ::fork ();
 	assert (pid >= 0);
 	if (!pid)

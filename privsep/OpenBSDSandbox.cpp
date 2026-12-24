@@ -419,6 +419,29 @@ i2p::expected<int, std::string> OpenPreopenedDirectory (std::string_view path)
 	return fd;
 }
 
+i2p::expected<void, std::string> VerifyOpenBSDStorageRootPath (int directoryFd, std::string_view path)
+{
+	if (directoryFd < 0) return i2p::unexpected ("invalid storage root descriptor");
+	if (path.empty () || path.front () != '/' || path.back () == '/' || path.find ('\0') != std::string_view::npos
+		|| path.find_first_not_of ('/') == std::string_view::npos)
+		return i2p::unexpected ("invalid storage root path");
+	struct stat inherited { };
+	if (::fstat (directoryFd, &inherited) != 0 || !S_ISDIR (inherited.st_mode)
+		|| inherited.st_uid != ::geteuid () || (inherited.st_mode & 0022))
+		return i2p::unexpected ("unusable storage root descriptor");
+	const std::string copy (path);
+	const int namedFd = ::open (copy.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+	if (namedFd < 0) return i2p::unexpected ("storage root path cannot be opened safely");
+	struct stat named { };
+	const int status = ::fstat (namedFd, &named);
+	::close (namedFd);
+	if (status != 0 || !S_ISDIR (named.st_mode) || named.st_uid != ::geteuid () || (named.st_mode & 0022)
+		|| named.st_dev != inherited.st_dev || named.st_ino != inherited.st_ino
+		|| named.st_uid != inherited.st_uid || (named.st_mode & 07777) != (inherited.st_mode & 07777))
+		return i2p::unexpected ("storage root path does not match the inherited directory");
+	return { };
+}
+
 // Validation is performed on the descriptor, not on the path it was
 // addressed with, so a rename or replacement between sendfd and this
 // call cannot redirect the authority. CLOEXEC is required as well: an

@@ -1183,8 +1183,19 @@ namespace transport
 		virtual ~SSU2Session ();
 
 		bool SetVersion (uint8_t version);
-		void SetRemoteEndpoint (const boost::asio::ip::udp::endpoint & ep) { m_RemoteEndpoint = ep; };
-		const boost::asio::ip::udp::endpoint & GetRemoteEndpoint () const { return m_RemoteEndpoint; };
+		/// Update the remote endpoint under its state lock. Writers run on
+		/// the SSU2 service thread or before publication.
+		void SetRemoteEndpoint (const boost::asio::ip::udp::endpoint & ep)
+		{
+			std::lock_guard<std::mutex> l (m_RemoteEndpointMutex);
+			m_RemoteEndpoint = ep;
+		};
+		/// Return a snapshot copy safe for cross-thread readers.
+		boost::asio::ip::udp::endpoint GetRemoteEndpoint () const
+		{
+			std::lock_guard<std::mutex> l (m_RemoteEndpointMutex);
+			return m_RemoteEndpoint;
+		};
 		void AdjustMaxPayloadSize (size_t maxMtu = SSU2_MAX_PACKET_SIZE);
 		i2p::data::RouterInfo::CompatibleTransports GetRemoteTransports () const { return m_RemoteTransports; };
 		i2p::data::RouterInfo::CompatibleTransports GetRemotePeerTestTransports () const
@@ -1242,7 +1253,11 @@ namespace transport
 		bool IsEstablished () const override { return m_State == eSSU2SessionStateEstablished; };
 		bool IsTerminated () const { return m_Terminated.load (std::memory_order_acquire); }
 		i2p::data::RouterInfo::SupportedTransports GetTransportType () const override;
-		boost::asio::ip::address GetRemoteAddress () const override { return m_RemoteEndpoint.address (); };
+		boost::asio::ip::address GetRemoteAddress () const override
+		{
+			std::lock_guard<std::mutex> l (m_RemoteEndpointMutex);
+			return m_RemoteEndpoint.address ();
+		};
 		uint64_t GetConnID () const { return m_SourceConnID; };
 		SSU2SessionState GetState () const { return m_State; };
 		void SetState (SSU2SessionState state) { m_State = state; };
@@ -1326,6 +1341,10 @@ namespace transport
 		// error sentinel.
 		bool SendData (const uint8_t * buf, size_t len, uint8_t flags = 0, uint32_t * packetNum = nullptr,
 			const SSU2SentPacket * retry = nullptr, bool granted = false);
+		// Send to an explicit endpoint without publishing a migration.
+		bool SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len,
+			uint8_t flags = 0, uint32_t * packetNum = nullptr, const SSU2SentPacket * retry = nullptr,
+			bool granted = false);
 		struct WaitingPacket
 		{
 			std::shared_ptr<SSU2SentPacket> packet;
@@ -1414,6 +1433,9 @@ namespace transport
 #endif
 		std::shared_ptr<const i2p::data::RouterInfo::Address> m_Address;
 		mutable std::mutex m_AddressMutex; // guards m_Address for GetAddress()/SetAddress()
+		// Writers run on the SSU2 service thread (or before publication);
+		// the accessors synchronize cross-thread readers with those writes.
+		mutable std::mutex m_RemoteEndpointMutex;
 		boost::asio::ip::udp::endpoint m_RemoteEndpoint;
 		i2p::data::RouterInfo::CompatibleTransports m_RemoteTransports, m_RemotePeerTestTransports;
 		int m_RemoteVersion;

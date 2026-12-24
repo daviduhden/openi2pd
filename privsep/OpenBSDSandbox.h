@@ -299,6 +299,16 @@ i2p::expected<std::vector<std::string>, std::string> ParseOpenBSDPledgeFile (
 i2p::expected<int, std::string> OpenPreopenedDirectory (std::string_view path);
 
 /*
+ * Verify that @a path still resolves, without following a final
+ * symlink, to the same owned, non-group/world-writable directory as
+ * @a directoryFd. Storage workers call this before installing an unveil
+ * rule for a pre-opened root so a replaced pathname cannot widen the
+ * policy. Errors are fixed bounded diagnostics and never contain the
+ * path or other sensitive operands.
+ */
+i2p::expected<void, std::string> VerifyOpenBSDStorageRootPath (int directoryFd, std::string_view path);
+
+/*
  * Validate a descriptor received through SCM_RIGHTS before it is used.
  * It must be close-on-exec and either a regular file or a directory.
  */

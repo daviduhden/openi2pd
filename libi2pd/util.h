@@ -43,55 +43,6 @@ namespace util
 
 	template <class T> class MemoryPool
 	{
-	public:
-		MemoryPool ()
-			: m_Head (nullptr)
-			, m_Size (0)
-		{
-		}
-		~MemoryPool () { CleanUp (); }
-		MemoryPool (const MemoryPool &) = delete;
-		MemoryPool & operator= (const MemoryPool &) = delete;
-
-		void CleanUp () { CleanUp (Detach ()); }
-
-		template <typename... TArgs> T * Acquire (TArgs &&... args)
-		{
-			return Construct (Pop (), std::forward<TArgs> (args)...);
-		}
-
-		void Release (T * t)
-		{
-			if (!t) return;
-			t->~T ();
-			CleanUp (Recycle (t));
-		}
-
-		/*
-		 * Typed pool deleter. Replaces the former type-erased deleter:
-		 * the object still borrows the pool, which must outlive it.
-		 */
-		struct Deleter
-		{
-			MemoryPool * pool;
-			void operator() (T * value) const noexcept { pool->Release (value); }
-		};
-
-		template <typename... TArgs> std::unique_ptr<T, Deleter> AcquireUnique (TArgs &&... args)
-		{
-			return std::unique_ptr<T, Deleter> (Acquire (std::forward<TArgs> (args)...), Deleter { this });
-		}
-
-		/// Acquire with shared ownership.
-		/// @warning The result keeps the object alive but holds only
-		///          a borrow of the pool: the last owner must be released
-		///          before the pool is destroyed, otherwise the deleter
-		///          touches freed pool state.
-		template <typename... TArgs> std::shared_ptr<T> AcquireShared (TArgs &&... args)
-		{
-			return std::shared_ptr<T> (Acquire (std::forward<TArgs> (args)...), Deleter { this });
-		}
-
 	protected:
 		static T * Next (T * slot) noexcept
 		{
@@ -118,35 +69,66 @@ namespace util
 			}
 		}
 
-		T * Pop () noexcept
+	private:
+		/*
+		 * Shared free-list state. Returned owners retain a shared_ptr to
+		 * this state, so their deleters remain valid after the pool object
+		 * itself is destroyed. The mutex also protects cleanup during
+		 * concurrent deferred destruction.
+		 */
+		struct State
 		{
-			if (!m_Head) return nullptr;
-			--m_Size;
-			return std::exchange (m_Head, Next (m_Head));
+			~State () noexcept { MemoryPool<T>::CleanUp (m_Head); }
+			State () = default;
+			State (const State &) = delete;
+			State & operator= (const State &) = delete;
+			T * m_Head = nullptr;
+			size_t m_Size = 0;
+			mutable std::mutex m_Mutex;
+		};
+
+	protected:
+		static T * PopLocked (State & state) noexcept
+		{
+			if (!state.m_Head) return nullptr;
+			--state.m_Size;
+			return std::exchange (state.m_Head, Next (state.m_Head));
 		}
 
-		T * Detach () noexcept
+		static T * DetachLocked (State & state) noexcept
 		{
-			m_Size = 0;
-			return std::exchange (m_Head, nullptr);
+			state.m_Size = 0;
+			return std::exchange (state.m_Head, nullptr);
 		}
 
 		// Detach the entire free chain on pressure escalation.
 		// A full steady-state cache discards only the new slot.
-		T * Recycle (T * slot) noexcept
+		static T * RecycleLocked (State & state, T * slot) noexcept
 		{
 			static_assert (sizeof (T) >= sizeof (T *));
 			const auto limit = RouterMemoryPressure ().Retention (MAX_CACHED);
-			if (m_Size < limit)
+			if (state.m_Size < limit)
 			{
-				std::memcpy (static_cast<void *> (slot), &m_Head, sizeof (m_Head));
-				m_Head = slot;
-				++m_Size;
+				std::memcpy (static_cast<void *> (slot), &state.m_Head, sizeof (state.m_Head));
+				state.m_Head = slot;
+				++state.m_Size;
 				return nullptr;
 			}
-			T * retired = m_Size > limit ? Detach () : nullptr;
+			T * retired = state.m_Size > limit ? DetachLocked (state) : nullptr;
 			std::memcpy (static_cast<void *> (slot), &retired, sizeof (retired));
 			return slot;
+		}
+
+		static void ReleaseState (State & state, T * t) noexcept
+		{
+			if (!t) return;
+			t->~T ();
+			T * retired;
+			{
+				std::lock_guard<std::mutex> l (state.m_Mutex);
+				retired = RecycleLocked (state, t);
+			}
+			CleanUp (retired);
 		}
 
 		template <typename... Args> static T * Construct (T * slot, Args &&... args)
@@ -161,13 +143,98 @@ namespace util
 		}
 
 		static constexpr size_t MAX_CACHED = 256;
-		T * m_Head;
-		size_t m_Size;
+
+		std::shared_ptr<State> m_State;
+
+	public:
+		MemoryPool ()
+			: m_State (std::make_shared<State> ())
+		{
+		}
+		~MemoryPool () { CleanUp (); }
+		MemoryPool (const MemoryPool &) = delete;
+		MemoryPool & operator= (const MemoryPool &) = delete;
+
+		void CleanUp () { CleanUp (Detach ()); }
+
+		template <typename... TArgs> T * Acquire (TArgs &&... args)
+		{
+			return Construct (Pop (), std::forward<TArgs> (args)...);
+		}
+
+		void Release (T * t) { ReleaseState (*m_State, t); }
+
+		/*
+		 * Typed pool deleter. The shared state keeps the free list and
+		 * its lock alive after the pool object is destroyed.
+		 */
+		struct Deleter
+		{
+			explicit Deleter (std::shared_ptr<State> state) noexcept
+				: state (std::move (state))
+			{
+			}
+			Deleter (const Deleter &) = default;
+			Deleter (Deleter &&) noexcept = default;
+			Deleter & operator= (const Deleter &) = default;
+			Deleter & operator= (Deleter &&) noexcept = default;
+			void operator() (T * value) const noexcept
+			{
+				if (!value) return;
+				if (state)
+					MemoryPool<T>::ReleaseState (*state, value);
+				else
+					value->~T ();
+			}
+
+		private:
+			std::shared_ptr<State> state;
+		};
+
+		template <typename... TArgs> std::unique_ptr<T, Deleter> AcquireUnique (TArgs &&... args)
+		{
+			return std::unique_ptr<T, Deleter> (
+				Acquire (std::forward<TArgs> (args)...), Deleter (m_State));
+		}
+
+		/// Acquire with shared ownership. The returned object retains the
+		/// shared pool state, so it may outlive this pool object safely.
+		template <typename... TArgs> std::shared_ptr<T> AcquireShared (TArgs &&... args)
+		{
+			return std::shared_ptr<T> (Acquire (std::forward<TArgs> (args)...), Deleter (m_State));
+		}
+
+	protected:
+		T * Pop () noexcept
+		{
+			std::lock_guard<std::mutex> l (m_State->m_Mutex);
+			return PopLocked (*m_State);
+		}
+
+		T * Detach () noexcept
+		{
+			std::lock_guard<std::mutex> l (m_State->m_Mutex);
+			return DetachLocked (*m_State);
+		}
+
+		T * Recycle (T * slot) noexcept
+		{
+			std::lock_guard<std::mutex> l (m_State->m_Mutex);
+			return RecycleLocked (*m_State, slot);
+		}
+
+		size_t CachedSize () const noexcept
+		{
+			std::lock_guard<std::mutex> l (m_State->m_Mutex);
+			return m_State->m_Size;
+		}
 	};
 
 	template <class T> class MemoryPoolMt : private MemoryPool<T>
 	{
 	public:
+		using Deleter = typename MemoryPool<T>::Deleter;
+
 		MemoryPoolMt () { }
 		/// Acquire from the shared pool. The locked section only pops a
 		/// cached object; construction of a new object happens outside the
@@ -175,25 +242,10 @@ namespace util
 		/// throwing constructor does not leave the pool locked.
 		template <typename... TArgs> T * AcquireMt (TArgs &&... args)
 		{
-			T * slot;
-			{
-				std::lock_guard<std::mutex> l (m_Mutex);
-				slot = this->Pop ();
-			}
-			return this->Construct (slot, std::forward<TArgs> (args)...);
+			return this->Acquire (std::forward<TArgs> (args)...);
 		}
 
-		void ReleaseMt (T * t)
-		{
-			if (!t) return;
-			t->~T ();
-			T * retired;
-			{
-				std::lock_guard<std::mutex> l (m_Mutex);
-				retired = this->Recycle (t);
-			}
-			this->CleanUp (retired);
-		}
+		void ReleaseMt (T * t) { this->Release (t); }
 
 		void ReleaseMt (T ** arr, size_t num)
 		{
@@ -220,32 +272,12 @@ namespace util
 			}
 		}
 
-		/*
-		 * Thread-safe typed pool deleter; the pool must outlive the object.
-		 */
-		struct Deleter
-		{
-			MemoryPoolMt * pool;
-			void operator() (T * value) const noexcept { pool->ReleaseMt (value); }
-		};
-
 		template <typename... TArgs> std::shared_ptr<T> AcquireSharedMt (TArgs &&... args)
 		{
-			return std::shared_ptr<T> (AcquireMt (std::forward<TArgs> (args)...), Deleter { this });
+			return this->AcquireShared (std::forward<TArgs> (args)...);
 		}
 
-		void CleanUpMt ()
-		{
-			T * head;
-			{
-				std::lock_guard<std::mutex> l (m_Mutex);
-				head = this->Detach ();
-			}
-			if (head) this->CleanUp (head);
-		}
-
-	private:
-		std::mutex m_Mutex;
+		void CleanUpMt () { this->CleanUp (); }
 	};
 
 	class RunnableService

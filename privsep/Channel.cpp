@@ -430,6 +430,20 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 	}
 }
 
+bool Channel::ChargeProtocolViolation ()
+{
+	// Saturate at the terminal value instead of wrapping around: a
+	// caller that mistakes a closed channel for a usable one must still
+	// observe failure, not a fresh budget.
+	if (m_ProtocolViolations <= MAX_PROTOCOL_VIOLATIONS) ++m_ProtocolViolations;
+	if (m_ProtocolViolations > MAX_PROTOCOL_VIOLATIONS)
+	{
+		Close ();
+		return false;
+	}
+	return true;
+}
+
 bool Channel::RejectFrame (
 	const Message & frame, ErrorCode code, std::string_view detail, std::chrono::steady_clock::time_point deadline)
 {
@@ -437,11 +451,7 @@ bool Channel::RejectFrame (
 	// unbounded error loop by filling the socket in both directions.
 	// Exhausting the budget is terminal: close the channel so no later
 	// valid frame can be accepted from the violating peer.
-	if (++m_ProtocolViolations > MAX_PROTOCOL_VIOLATIONS)
-	{
-		Close ();
-		return false;
-	}
+	if (!ChargeProtocolViolation ()) return false;
 	std::string_view bounded = detail.substr (0, MAX_ERROR_DETAIL);
 	return SendWithFdUntil (
 		{ MessageType::Error, frame.requestId, EncodeError (frame.type, code, bounded) }, -1, false, deadline)

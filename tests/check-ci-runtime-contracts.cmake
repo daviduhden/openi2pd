@@ -128,7 +128,13 @@ foreach(producer NetDb.cpp Transports.cpp Tunnel.cpp RouterContext.cpp)
   require_runtime_source("libi2pd/${producer}" "PrepareProfilesRuntime ();")
 endforeach()
 require_runtime_source("libi2pd/NetDb.hpp"
-  "[pool] (RouterProfile * profile) noexcept { pool->ReleaseMt (profile); }")
+  "return m_RouterProfilesPool->AcquireSharedMt ();")
+require_runtime_source("libi2pd/util.h"
+  "std::shared_ptr<State> m_State;")
+require_runtime_source("libi2pd/util.h"
+  "MemoryPool<T>::ReleaseState (*state, value);")
+require_runtime_source("tests/test-daemon-init-rollback.cpp"
+  "CheckPoolOutlivesPoolOwner ();")
 require_runtime_source("tests/CMakeLists.txt" "test-profile-static-lifetime")
 file(READ "${PROJECT_ROOT}/libi2pd/Transports.cpp" transport_redaction)
 if(transport_redaction MATCHES "LogPrint[^;]*(ntcp2proxy|ssu2proxy)")
@@ -344,6 +350,23 @@ require_runtime_order("privsep/Channel.cpp"
   "Channel::ReceiveWithFd (int timeoutMs)" "Channel::Credentials () const"
   "SCM_CREDENTIALS do not match the expected peer"
   "auto message = Decode (record);" "RejectFrame (offending,")
+
+# Framing refusals and worker semantic refusals share one channel-owned
+# violation budget; no serving loop may keep a private duplicate counter.
+require_runtime_source("privsep/Channel.h" "bool ChargeProtocolViolation ();")
+require_runtime_source("privsep/Channel.cpp" "bool Channel::ChargeProtocolViolation ()")
+require_runtime_source("tests/test-privsep-protocol.cpp" "CheckUnifiedProtocolViolationBudget ();")
+foreach(worker_source IN ITEMS
+    privsep/RouterStorage.cpp privsep/TorrentStorage.cpp
+    privsep/DataStorage.cpp privsep/LogWorker.cpp
+    privsep/Supervisor.cpp privsep/Network.cpp privsep/Stream.cpp)
+  require_runtime_source("${worker_source}" "ChargeProtocolViolation ()")
+  file(READ "${PROJECT_ROOT}/${worker_source}" worker_violation_source)
+  string(FIND "${worker_violation_source}" "MAX_PROTOCOL_VIOLATIONS" worker_violation_found)
+  if(NOT worker_violation_found EQUAL -1)
+    message(FATAL_ERROR "Serving loop keeps a private violation budget: ${worker_source}")
+  endif()
+endforeach()
 require_runtime_source("privsep/Channel.cpp"
   "return infinite ? capped : std::min (deadline, capped);")
 require_runtime_source("privsep/Channel.cpp"
@@ -1227,6 +1250,37 @@ if(proxy_parser_source MATCHES "LogPrint[^;]*,[ \t\r\n]*address[ \t\r\n]*[,)]")
   message(FATAL_ERROR "Rejected proxy operands must remain outside diagnostics")
 endif()
 
+# waitpid ECHILD is loss of wait authority, not exit proof. Only a real
+# waitpid(pid) reap or a pidfd terminal event confirms exit.
+require_runtime_source("privsep/Worker.h" "enum class ChildWaitResult")
+require_runtime_source("privsep/Worker.h" "WaitForChildExitResult (")
+require_runtime_source("privsep/Worker.h" "if (result < 0 && errno == ECHILD)")
+require_runtime_source("privsep/Worker.h" "if (lostWaitAuthority)")
+require_runtime_source("privsep/Worker.h" "if (result == pid) return ChildWaitResult::Reaped;")
+require_runtime_source("privsep/Worker.h" "return ChildWaitResult::WaitAuthorityLost;")
+require_runtime_source("privsep/Worker.cpp" "waitAuthorityLost = true;")
+require_runtime_source("privsep/Worker.cpp"
+  "if (detail::PidFdReportsExit (pidFd)) return true;")
+require_runtime_source("privsep/Worker.cpp"
+  "if (observation == ChildWaitResult::WaitAuthorityLost) m_WaitAuthorityLost = true;")
+require_runtime_source("privsep/Worker.cpp" "if (m_WaitAuthorityLost) return;")
+foreach(wait_authority_source IN ITEMS
+    privsep/Worker.h privsep/Worker.cpp privsep/Supervisor.cpp)
+  file(READ "${PROJECT_ROOT}/${wait_authority_source}" wait_authority_text)
+  string(FIND "${wait_authority_text}"
+    "result == pid || (result < 0 && errno == ECHILD)" wait_authority_legacy)
+  if(NOT wait_authority_legacy EQUAL -1)
+    message(FATAL_ERROR "ECHILD is treated as confirmed exit: ${wait_authority_source}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/privsep/Supervisor.cpp" supervisor_wait_source)
+string(FIND "${supervisor_wait_source}" "reaped < 0 && errno == ECHILD" supervisor_wait_legacy)
+if(NOT supervisor_wait_legacy EQUAL -1)
+  message(FATAL_ERROR "Supervisor treats waitpid ECHILD as confirmed exit")
+endif()
+require_runtime_source("tests/test-privsep-log.cpp" "TestLostWaitAuthority ();")
+require_runtime_source("tests/test-privsep-log.cpp" "ChildWaitResult::WaitAuthorityLost")
+
 # Child retirement capacity exists before fork and survives owner removal.
 require_runtime_order("privsep/Worker.cpp"
   "ChildProcess::~ChildProcess ()" "ChildProcess::ChildProcess (ChildProcess && other)"
@@ -1318,6 +1372,14 @@ require_runtime_order("libi2pd/SSU2.cpp"
   "socket.async_receive_from (buffer, endpoint, std::move (handler));")
 require_runtime_source("tests/test-ssu2-receive-lifecycle.cpp"
   "TestPendingReadWithoutExecutorRestart ();")
+require_runtime_source("tests/test-ssu2-receive-lifecycle.cpp"
+  "TestPoolBackedObjectOutlivesServer ();")
+require_runtime_source("libi2pd/SSU2Session.h"
+  "boost::asio::ip::udp::endpoint GetRemoteEndpoint () const")
+require_runtime_source("libi2pd/SSU2Session.cpp"
+  "return SendDataTo (state.endpoint, payload, payloadSize);")
+require_runtime_source("tests/test-ssu2-session-fragment-bounds.cpp"
+  "session->SetRemoteEndpoint ((i % 7) ? v4 : v6);")
 require_runtime_source("tests/CMakeLists.txt" "test-ssu2-receive-lifecycle")
 
 # Receiving a packet does not retire ownership before fallible batching.

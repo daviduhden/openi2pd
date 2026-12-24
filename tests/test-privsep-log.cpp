@@ -397,6 +397,45 @@ void TestBoundedChildStop ()
 		assert (errno == ESRCH);
 	}
 }
+
+void TestLostWaitAuthority ()
+{
+	// ECHILD on a positive PID is loss of wait authority, not exit proof.
+	// Reap a real child out from under the helper so the remaining PID is
+	// no longer a waitable child.
+	{
+		pid_t pid = fork ();
+		assert (pid >= 0);
+		if (pid == 0) _exit (0);
+		int status = 0;
+		assert (::waitpid (pid, &status, 0) == pid);
+		const auto now = std::chrono::steady_clock::now ();
+		assert (WaitForChildExitResult (pid, -1, now) == ChildWaitResult::WaitAuthorityLost);
+		assert (!WaitForChildExitUntil (pid, -1, now));
+		// Nonpositive owners stay the legitimate already-reaped sentinel.
+		assert (WaitForChildExitResult (-1, -1, now) == ChildWaitResult::Reaped);
+		assert (WaitForChildExitResult (0, -1, now) == ChildWaitResult::Reaped);
+	}
+
+	// A live pidfd proves the numeric PID was not reaped: waitpid ECHILD
+	// plus a running process (this test process, not our child) must not
+	// be interpreted as confirmed exit even before the deadline.
+#if defined(__linux__) && defined(SYS_pidfd_open)
+	{
+		const int ownPidFd = static_cast<int> (syscall (SYS_pidfd_open, ::getpid (), 0));
+		if (ownPidFd >= 0)
+		{
+			const auto started = std::chrono::steady_clock::now ();
+			const auto result
+				= WaitForChildExitResult (::getpid (), ownPidFd, started + std::chrono::milliseconds (50));
+			assert (result == ChildWaitResult::WaitAuthorityLost);
+			assert (std::chrono::steady_clock::now () - started < std::chrono::seconds (2));
+			assert (kill (::getpid (), 0) == 0);
+			close (ownPidFd);
+		}
+	}
+#endif
+}
 }
 
 int main ()
@@ -1040,6 +1079,7 @@ int main ()
 	TestLogRedaction ();
 	TestLogSinkBudget ();
 	TestBoundedChildStop ();
+	TestLostWaitAuthority ();
 
 	rmdir (dir);
 	return 0;

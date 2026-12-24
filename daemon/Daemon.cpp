@@ -1774,6 +1774,19 @@ namespace util
 
 		bool routerStorage = false;
 		i2p::config::GetOption ("privsep.routerstorage", routerStorage);
+#if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		// UnixDaemon::start() forks for daemon mode only after init(). A
+		// storage worker started here would become a child of the parent
+		// that exits, so the daemon child would lose wait/reap ownership
+		// (and ECHILD would look like a reaped child). Require foreground
+		// mode instead of orphaning a worker or exposing configuration in
+		// the diagnostic.
+		if (isDaemon && (routerStorage || privsepArtifacts))
+		{
+			LogPrint (eLogCritical, "Daemon: Privilege-separated storage workers require foreground mode");
+			return false;
+		}
+#endif
 #ifdef _WIN32
 		if (routerStorage)
 			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });

@@ -370,9 +370,10 @@ and 2 for an unavailable requested worker.
   fault with a typed `Error` correlated by request id, closing any descriptor,
   instead of dropping the connection. A record is only attributable when its
   magic, version and declared length are consistent, so a corrupt header can
-  never choose a request id. The tolerated faults are bounded
-  (`MAX_PROTOCOL_VIOLATIONS = 8`); exceeding the budget is terminal.
-  Credential and ancillary-data failures stay fatal in both modes.
+  never choose a request id. One channel-owned budget
+  (`MAX_PROTOCOL_VIOLATIONS = 8`) is shared by framing/descriptor refusals and
+  worker semantic refusals; exceeding it is terminal. Credential and
+  ancillary-data failures stay fatal in both modes.
 
 Timeouts are absolute deadlines in both directions. A receive timeout returns
 an empty result and leaves the channel open on every backend; only a broken
@@ -443,10 +444,11 @@ channel.
   polling a closed socket forever.
 - The router drops log records if the worker channel closes; it never falls
   back to opening the log file in the core process.
-- A serving endpoint answers an attributable frame/descriptor fault with a
-  typed `Error` and continues; after `MAX_PROTOCOL_VIOLATIONS` (8) tolerated
-  faults, or on any credential/ancillary failure, the worker exits with
-  failure.
+- A serving endpoint answers an attributable frame/descriptor fault or a
+  semantic refusal with a typed `Error` and continues; after
+  `MAX_PROTOCOL_VIOLATIONS` (8) total channel-owned tolerated faults across
+  both categories, or on any credential/ancillary failure, the worker exits
+  with failure.
 - The supervisor process restarts a dead log worker with 250 ms exponential
   backoff capped at 30 s, eight consecutive attempts and a 60 s stable-period
   reset. The previous child is reaped before a replacement is spawned, so

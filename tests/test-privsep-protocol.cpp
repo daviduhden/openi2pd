@@ -55,6 +55,102 @@ void ExpectDecodeError (const std::string & frame, ErrorCode expected)
 	assert (!decoded.has_value ());
 	assert (decoded.error ().code == expected);
 }
+
+void SendAttributableMalformed (Channel & sender, uint32_t requestId)
+{
+	// Ping accepts no payload, but the known header is complete, so the
+	// frame is attributable and recoverable rather than fatal.
+	std::string raw = Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, static_cast<uint16_t> (MessageType::Ping), requestId, 1);
+	raw += 'x';
+	assert (::send (sender.Fd (), raw.data (), raw.size (), 0) == static_cast<ssize_t> (raw.size ()));
+}
+
+/*
+ * ReceiveWithFd()'s attributable framing refusals and worker semantic
+ * refusals share one channel-owned violation budget. Each category has a
+ * control proving it still exhausts at MAX_PROTOCOL_VIOLATIONS alone, and
+ * the mixed case terminates on the ninth fault while preserving a valid
+ * frame and correlated refusal request ids.
+ */
+void CheckUnifiedProtocolViolationBudget ()
+{
+	// Category control: explicit semantic charges alone saturate and close.
+	{
+		auto pair = Channel::CreatePair ();
+		assert (pair.has_value ());
+		for (unsigned attempt = 0; attempt < Channel::MAX_PROTOCOL_VIOLATIONS; ++attempt)
+			assert (pair->second.ChargeProtocolViolation ());
+		assert (pair->second.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS);
+		assert (pair->second.IsOpen ());
+		assert (!pair->second.ChargeProtocolViolation ());
+		assert (!pair->second.IsOpen ());
+		assert (pair->second.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS + 1);
+	}
+
+	// Category control: framing refusals alone still allow eight and close
+	// the ninth with no further Error reply.
+	{
+		auto pair = Channel::CreatePair ();
+		assert (pair.has_value ());
+		auto & sender = pair->first;
+		auto & receiver = pair->second;
+		receiver.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+		for (unsigned attempt = 0; attempt < Channel::MAX_PROTOCOL_VIOLATIONS; ++attempt)
+		{
+			SendAttributableMalformed (sender, 2200 + attempt);
+			auto idle = receiver.ReceiveWithFd (0);
+			assert (idle.has_value () && !idle->has_value ());
+			auto refusal = sender.Receive (1000);
+			assert (refusal.has_value () && refusal->has_value ());
+			assert ((*refusal)->type == MessageType::Error);
+			assert ((*refusal)->requestId == 2200 + attempt);
+			assert (receiver.ProtocolViolations () == attempt + 1);
+		}
+		SendAttributableMalformed (sender, 2300);
+		auto terminal = receiver.ReceiveWithFd (0);
+		assert (!terminal.has_value ());
+		assert (!receiver.IsOpen ());
+		assert (receiver.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS + 1);
+		auto noRefusal = sender.Receive (0);
+		assert (noRefusal.has_value () && !noRefusal->has_value ());
+		sender.Close ();
+	}
+
+	// Mixed categories: four attributable malformed channel refusals plus
+	// four semantic refusals are tolerated; the fifth semantic refusal is
+	// the ninth fault and closes the endpoint. A valid frame in between
+	// proves request ids and the record stream stayed synchronized.
+	{
+		auto pair = Channel::CreatePair ();
+		assert (pair.has_value ());
+		auto & sender = pair->first;
+		auto & receiver = pair->second;
+		receiver.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+		for (unsigned attempt = 0; attempt < 4; ++attempt)
+		{
+			SendAttributableMalformed (sender, 2400 + attempt);
+			auto idle = receiver.ReceiveWithFd (0);
+			assert (idle.has_value () && !idle->has_value ());
+			auto refusal = sender.Receive (1000);
+			assert (refusal.has_value () && refusal->has_value ());
+			assert ((*refusal)->type == MessageType::Error);
+			assert ((*refusal)->requestId == 2400 + attempt);
+			assert (receiver.ProtocolViolations () == attempt + 1);
+		}
+		assert (sender.Send (Message { MessageType::Ping, 2500, { } }).has_value ());
+		auto valid = receiver.ReceiveWithFd (1000);
+		assert (valid.has_value () && valid->has_value ());
+		assert ((*valid)->message.type == MessageType::Ping);
+		assert ((*valid)->message.requestId == 2500);
+		for (unsigned attempt = 0; attempt < 4; ++attempt)
+			assert (receiver.ChargeProtocolViolation ());
+		assert (receiver.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS);
+		assert (receiver.IsOpen ());
+		assert (!receiver.ChargeProtocolViolation ());
+		assert (!receiver.IsOpen ());
+		assert (receiver.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS + 1);
+	}
+}
 }
 
 static void CheckNetworkBatches ()
@@ -507,6 +603,7 @@ int main ()
 	auto uid = pair->first.PeerUid ();
 	assert (uid.has_value ());
 	assert (*uid == geteuid ());
+	CheckUnifiedProtocolViolationBudget ();
 
 	// A frame whose type has no registry row cannot be answered: the typed
 	// Error names the offending type, and DecodeError rejects an unknown

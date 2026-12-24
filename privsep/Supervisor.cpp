@@ -73,7 +73,6 @@ namespace
 {
 	bool ReadLogConfig (Channel & channel, bool & rotate, bool & useSyslog, std::string & path, std::string & tag)
 	{
-		unsigned violations = 0;
 		while (true)
 		{
 			auto received = channel.ReceiveWithFd (1000);
@@ -91,7 +90,7 @@ namespace
 			// descriptor: only the log worker owns that capability.
 			if (!AllowsOperation (EndpointRole::Supervisor, message.type))
 			{
-				if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+				if (!channel.ChargeProtocolViolation ())
 				{
 					std::cerr << "privsep supervisor: control protocol violations exhausted" << std::endl;
 					return false;
@@ -563,7 +562,7 @@ int RunTorrentStorageSupervisor (int fd)
 	if (!brokerPolicy) return 1;
 	if (!ApplyOpenBSDPolicy (*brokerPolicy)) return 1;
 	if (!control.Send ({ MessageType::TorrentStorageSupervisorReply, 1, { } }, 5000)) return 1;
-	uint32_t lastRequest = 1, violations = 0;
+	uint32_t lastRequest = 1;
 	std::vector<pid_t> detachedWorkers;
 	// Forwarded workers are owned by the core after handoff, so the broker
 	// cannot observe their liveness. Bound churn with a replenished
@@ -586,7 +585,10 @@ int RunTorrentStorageSupervisor (int fd)
 		{
 			int childStatus = 0;
 			const pid_t reaped = ::waitpid (*it, &childStatus, WNOHANG);
-			if (reaped == *it || (reaped < 0 && errno == ECHILD))
+			// ECHILD only proves wait authority was lost, not that the
+			// process exited; retain the entry rather than recycling a
+			// possibly reused PID. No pidfd exists here to confirm exit.
+			if (reaped == *it)
 				it = detachedWorkers.erase (it);
 			else
 				++it;
@@ -604,7 +606,7 @@ int RunTorrentStorageSupervisor (int fd)
 		RootOwner unexpectedRequestFd { request.fd };
 		auto rejectRequest = [&] (std::string_view detail)
 		{
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+			if (!control.ChargeProtocolViolation ()) return false;
 			return sendError (request.message.requestId, request.message.type, ErrorCode::BadField, detail)
 				.has_value ();
 		};
@@ -641,7 +643,7 @@ int RunTorrentStorageSupervisor (int fd)
 		{
 			// Dropping a replay/duplicate avoids executing it and avoids
 			// confusing a live client with a second reply for the same ID.
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
+			if (!control.ChargeProtocolViolation ()) return 1;
 			continue;
 		}
 		const uint32_t id = request.message.requestId;
@@ -927,7 +929,6 @@ int RunSupervisor (int fd)
 	uint64_t publishedDropped = 0;
 
 	bool protocolFailed = false;
-	unsigned violations = 0;
 	while (true)
 	{
 		// Retired owners keep their reserved PID/pidfd until a later
@@ -1015,8 +1016,8 @@ int RunSupervisor (int fd)
 		{
 			// Bounded typed refusal: a wrong-direction frame must not be able
 			// to kill the supervisor, and a peer that keeps sending one is
-			// dropped once the budget is exhausted.
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+			// dropped once the channel-wide budget is exhausted.
+			if (!control.ChargeProtocolViolation ())
 			{
 				protocolFailed = true;
 				break;

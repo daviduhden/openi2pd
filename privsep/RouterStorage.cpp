@@ -466,6 +466,12 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 		::close (root.value);
 		root.value = replacement;
 	}
+#if defined(__OpenBSD__)
+	// The pathname used for unveil must still name the inherited root
+	// capability; a replaced pathname fails closed before the policy is
+	// installed. The helper error never includes the path.
+	if (!VerifyOpenBSDStorageRootPath (root.value, *path)) return 1;
+#endif
 	::close (0);
 	::close (1);
 	::close (2);
@@ -486,7 +492,6 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 	if (!channel.Send ({ MessageType::RouterStorageReply, config.message.requestId, std::string (1, '\0') }, 5000))
 		return 1;
 	StorageRequestSequence sequence (config.message.requestId);
-	unsigned loopViolations = 0;
 	while (true)
 	{
 		auto incoming = channel.ReceiveWithFd (30000);
@@ -499,13 +504,13 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 			return 1;
 		}
 		const auto & request = frame.message;
-		unsigned & violations = loopViolations;
 		auto reject = [&] (ErrorCode code, std::string_view detail)
 		{
 			// A known type this endpoint may not receive, or a malformed
 			// request, is answered once and then bounded: the channel stays
 			// usable for a legitimate retry but a flooding peer is dropped.
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+			// The refusal shares the channel's framing-violation budget.
+			if (!channel.ChargeProtocolViolation ()) return false;
 			return channel
 				.Send ({ MessageType::Error, request.requestId, EncodeError (request.type, code, detail) }, 5000)
 				.has_value ();
@@ -547,7 +552,7 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 		if (admission != StorageRequestSequence::Result::Admitted)
 		{
 			if (admission == StorageRequestSequence::Result::Stale
-				&& ++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+				&& !channel.ChargeProtocolViolation ())
 				return 1;
 			if (!channel.Send ({ MessageType::RouterStorageReply, request.requestId, std::string (1, '\1') }, 5000))
 				return 1;

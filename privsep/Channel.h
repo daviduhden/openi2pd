@@ -77,8 +77,10 @@ struct PeerExpectation
  * the per-type descriptor policy (kind and requiredness) on both sends
  * and receives, answers an attributable frame fault with a typed
  * `Error` correlated by request id instead of dropping the connection,
- * and accounts every tolerated violation against
- * `MAX_PROTOCOL_VIOLATIONS`. Credential and ancillary-data failures
+ * and accounts every tolerated violation against the single
+ * channel-owned `MAX_PROTOCOL_VIOLATIONS` budget. Framing refusals and
+ * worker-level semantic refusals share that budget through
+ * `ChargeProtocolViolation()`. Credential and ancillary-data failures
  * stay fatal in both modes.
  *
  * "Attributable" means magic, version, declared length and message type
@@ -214,16 +216,26 @@ public:
 	void SetEnforcementPolicy (EnforcementPolicy policy) { m_EnforcementPolicy = policy; }
 	EnforcementPolicy GetEnforcementPolicy () const { return m_EnforcementPolicy; }
 	/*
-	 * Frames answered with a typed error and discarded since
-	 * construction. */
+	 * Tolerated protocol faults charged since construction, including
+	 * attributable framing refusals and worker semantic refusals. */
 	unsigned ProtocolViolations () const { return m_ProtocolViolations; }
 	/*
-	 * A peer that keeps sending frames its own role may not receive (or a
-	 * descriptor on a type that forbids one) is disconnected once this
-	 * bound is exceeded. It is deliberately small: every tolerated frame
-	 * is work a hostile same-UID peer can force.
+	 * A peer that keeps sending frames its own role may not receive, a
+	 * descriptor on a type that forbids one, or a semantically refused
+	 * request is disconnected once this bound is exceeded. It is
+	 * deliberately small: every tolerated frame is work a hostile
+	 * same-UID peer can force.
 	 */
 	static constexpr unsigned MAX_PROTOCOL_VIOLATIONS = 8;
+	/*
+	 * Charge one tolerated fault against the channel-wide budget and
+	 * return true while the fault may still be refused. When the budget
+	 * is exceeded the channel is closed and false is returned; callers
+	 * must then stop serving and must not send a typed Error. Semantic
+	 * refusal loops must call this before writing their refusal so they
+	 * share the budget with ReceiveWithFd()'s attributable refusals.
+	 */
+	bool ChargeProtocolViolation ();
 
 private:
 	i2p::expected<std::optional<ReceivedMessage>, std::string> ReceiveWithFdUntil (

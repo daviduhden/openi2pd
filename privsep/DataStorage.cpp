@@ -900,6 +900,12 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		Fd directory { OpenChildDirectory (root.value, name) };
 		if (directory.value < 0) return 1;
 	}
+#if defined(__OpenBSD__)
+	// The pathname used for unveil must still name the inherited root
+	// capability; a replaced pathname fails closed before the policy is
+	// installed. The helper error never includes the path.
+	if (!VerifyOpenBSDStorageRootPath (root.value, rootPath)) return 1;
+#endif
 	::close (0);
 	::close (1);
 	::close (2);
@@ -922,7 +928,6 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 #endif
 	if (!SendStatus (channel, config.message.requestId, DataStorageStatus::Ok, 0, generation)) return 1;
 	StorageRequestSequence sequence (config.message.requestId);
-	unsigned violations = 0;
 	std::optional<PendingArtifact> pending;
 	std::optional<PrivateSnapshot> snapshot;
 	while (true)
@@ -941,9 +946,9 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		const auto & request = frame.message;
 		if (!AllowsOperation (EndpointRole::DataStorage, request.type))
 		{
-			// Charge the bounded refusal budget before writing so an
+			// Charge the channel-wide refusal budget before writing so an
 			// over-budget peer cannot force one more error reply.
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
+			if (!channel.ChargeProtocolViolation ()) return 1;
 			if (!channel.Send ({ MessageType::Error, request.requestId,
 								   EncodeError (request.type, ErrorCode::NotAuthorized,
 									   "operation is not allowed on the data storage endpoint") },
@@ -965,8 +970,9 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		auto reject = [&] (ErrorCode code, std::string_view detail)
 		{
 			// A bounded number of malformed requests is tolerated as a typed
-			// refusal; charge first so the over-budget frame is not answered.
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+			// refusal; charge the channel-wide budget first so the over-budget
+			// frame is not answered.
+			if (!channel.ChargeProtocolViolation ()) return false;
 			return channel
 				.Send ({ MessageType::Error, request.requestId, EncodeError (request.type, code, detail) },
 					REQUEST_TIMEOUT_MS)
@@ -1049,7 +1055,8 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		if (admission != StorageRequestSequence::Result::Admitted)
 		{
 			if (admission == StorageRequestSequence::Result::Cancelled) pending.reset ();
-			if (admission == StorageRequestSequence::Result::Stale && ++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+			if (admission == StorageRequestSequence::Result::Stale
+				&& !channel.ChargeProtocolViolation ())
 				return 1;
 			if (!SendStatus (channel, request.requestId, DataStorageStatus::Busy, decoded->kind, generation)) return 1;
 			continue;

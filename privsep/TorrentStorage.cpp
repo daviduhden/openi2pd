@@ -77,14 +77,27 @@ namespace
 		uint64_t length;
 		bool writable;
 	};
+	enum class ParentLookup : uint8_t
+	{
+		Opened,
+		NotFound,
+		Failed
+	};
 	// Walks only existing owned directories. The returned descriptor pins
 	// the parent even if its pathname changes; final operations never
-	// follow links.
-	int OpenParent (int root, std::string_view path, std::string & leaf)
+	// follow links. The status distinguishes an absent path component
+	// from a lexically invalid or unsafe path so callers never infer
+	// idempotence from a stale errno value.
+	ParentLookup OpenParent (int root, std::string_view path, std::string & leaf, int & parentFd)
 	{
-		if (!SafeStoragePath (path)) return -1;
+		parentFd = -1;
+		if (!SafeStoragePath (path))
+		{
+			errno = EINVAL;
+			return ParentLookup::Failed;
+		}
 		Fd parent { ::dup (root) };
-		if (parent.fd < 0) return -1;
+		if (parent.fd < 0) return ParentLookup::Failed;
 		size_t start = 0;
 		while (true)
 		{
@@ -94,14 +107,20 @@ namespace
 			if (slash == std::string_view::npos)
 			{
 				leaf = std::move (part);
-				int result = parent.fd;
+				parentFd = parent.fd;
 				parent.fd = -1;
-				return result;
+				return ParentLookup::Opened;
 			}
 			Fd child { ::openat (parent.fd, part.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
+			if (child.fd < 0)
+				return errno == ENOENT ? ParentLookup::NotFound : ParentLookup::Failed;
 			struct stat status { };
-			if (child.fd < 0 || ::fstat (child.fd, &status) || status.st_uid != ::geteuid () || (status.st_mode & 0022))
-				return -1;
+			if (::fstat (child.fd, &status)) return ParentLookup::Failed;
+			if (status.st_uid != ::geteuid () || (status.st_mode & 0022))
+			{
+				errno = EACCES;
+				return ParentLookup::Failed;
+			}
 			::close (parent.fd);
 			parent.fd = child.fd;
 			child.fd = -1;
@@ -128,20 +147,23 @@ namespace
 		if (recoverOnly && (!source.ends_with (".part") || source.substr (0, source.size () - 5) != target))
 			return false;
 		std::string from, to;
-		Fd sourceParent { OpenParent (root, source, from) };
-		int sourceError = errno;
-		Fd targetParent { OpenParent (root, target, to) };
-		if (targetParent.fd < 0) return false;
-		if (sourceParent.fd < 0)
+		int sourceParentFd = -1, targetParentFd = -1;
+		const auto sourceLookup = OpenParent (root, source, from, sourceParentFd);
+		Fd sourceParent { sourceParentFd };
+		const auto targetLookup = OpenParent (root, target, to, targetParentFd);
+		Fd targetParent { targetParentFd };
+		if (targetLookup != ParentLookup::Opened) return false;
+		if (sourceLookup != ParentLookup::Opened)
 		{
-			if (recoverOnly || sourceError != ENOENT) return false;
+			if (sourceLookup != ParentLookup::NotFound || recoverOnly) return false;
 			struct stat completed { };
 			return ::fstatat (targetParent.fd, to.c_str (), &completed, AT_SYMLINK_NOFOLLOW) == 0
 				&& ValidPayload (completed, length) && completed.st_nlink == 1;
 		}
 		Fd file { ::openat (sourceParent.fd, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) };
+		const int openError = file.fd < 0 ? errno : 0;
 		struct stat original { }, current { }, destination { };
-		if (!recoverOnly && file.fd < 0 && errno == ENOENT)
+		if (!recoverOnly && file.fd < 0 && openError == ENOENT)
 			return ::fstatat (targetParent.fd, to.c_str (), &destination, AT_SYMLINK_NOFOLLOW) == 0
 				&& ValidPayload (destination, length) && destination.st_nlink == 1;
 		if (file.fd < 0 || ::fstat (file.fd, &original) || !ValidPayload (original, length) || original.st_nlink < 1
@@ -167,10 +189,16 @@ namespace
 	{
 		if (ReservedState (path)) return false;
 		std::string leaf;
-		Fd parent { OpenParent (root, path, leaf) };
-		if (parent.fd < 0) return errno == ENOENT;
+		int parentFd = -1;
+		const auto lookup = OpenParent (root, path, leaf, parentFd);
+		Fd parent { parentFd };
+		if (lookup != ParentLookup::Opened) return lookup == ParentLookup::NotFound;
 		struct stat status { };
-		if (::fstatat (parent.fd, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT;
+		if (::fstatat (parent.fd, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW))
+		{
+			const int error = errno;
+			return error == ENOENT;
+		}
 		if (status.st_uid != ::geteuid ()) return false;
 		if (directory ? !S_ISDIR (status.st_mode) : (!ValidPayload (status, length) || status.st_nlink != 1))
 			return false;
@@ -236,8 +264,10 @@ namespace
 			if ((!SafeMetadata (path) && !authorizedDHT) || size > MetadataPathLimit (path)) return false;
 			if (path.starts_with (".openi2pd-state/"))
 				if (::mkdirat (root, ".openi2pd-state", 0700) && errno != EEXIST) return false;
-			parent = OpenParent (root, path, target);
-			if (parent < 0 || !SafeTarget ())
+			int parentFd = -1;
+			const auto lookup = OpenParent (root, path, target, parentFd);
+			parent = parentFd;
+			if (lookup != ParentLookup::Opened || !SafeTarget ())
 			{
 				Clear ();
 				return false;
@@ -295,10 +325,16 @@ namespace
 	{
 		if (!SafeMetadata (path) && !authorizedDHT) return false;
 		std::string leaf;
-		Fd parent { OpenParent (root, path, leaf) };
-		if (parent.fd < 0) return errno == ENOENT;
+		int parentFd = -1;
+		const auto lookup = OpenParent (root, path, leaf, parentFd);
+		Fd parent { parentFd };
+		if (lookup != ParentLookup::Opened) return lookup == ParentLookup::NotFound;
 		struct stat status { };
-		if (::fstatat (parent.fd, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW)) return errno == ENOENT;
+		if (::fstatat (parent.fd, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW))
+		{
+			const int error = errno;
+			return error == ENOENT;
+		}
 		if (!S_ISREG (status.st_mode) || status.st_uid != ::geteuid () || status.st_nlink != 1 || status.st_size < 0
 			|| static_cast<uint64_t> (status.st_size) > MetadataLimit)
 			return false;
@@ -422,12 +458,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		// The pathname passed to unveil must still resolve to the capability
 		// we inherited. Any replacement before this identity check
 		// fails closed before the worker exposes a path-based policy.
-		Fd named { ::open (std::string (*rootPath).c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
-		struct stat namedStatus { };
-		if (named.fd < 0 || ::fstat (named.fd, &namedStatus) || namedStatus.st_dev != delegated.st_dev
-			|| namedStatus.st_ino != delegated.st_ino || namedStatus.st_uid != delegated.st_uid
-			|| (namedStatus.st_mode & 0022))
-			return 1;
+		if (!VerifyOpenBSDStorageRootPath (root.fd, *rootPath)) return 1;
 		::close (root.fd);
 		root.fd = checked.fd;
 		checked.fd = -1;
@@ -490,7 +521,6 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 			for (auto & [id, file] : files) ::close (file.fd);
 		}
 	} cleanup { files };
-	unsigned loopViolations = 0;
 	while (true)
 	{
 		auto received = channel.ReceiveWithFd (30000);
@@ -503,10 +533,9 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 			return 1;
 		}
 		const auto & request = frame.message;
-		unsigned & violations = loopViolations;
 		auto reject = [&] (ErrorCode code, std::string_view detail)
 		{
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+			if (!channel.ChargeProtocolViolation ()) return false;
 			return channel
 				.Send ({ MessageType::Error, request.requestId, EncodeError (request.type, code, detail) }, 5000)
 				.has_value ();
@@ -560,7 +589,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		// request.
 		if (admission == StorageRequestSequence::Result::Stale)
 		{
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
+			if (!channel.ChargeProtocolViolation ()) return 1;
 			if (!channel.Send ({ MessageType::Error, request.requestId,
 								   EncodeError (MessageType::TorrentStorageRequest, ErrorCode::BadField,
 									   "stale or replayed request id") },
@@ -674,8 +703,10 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 				&& files.size () < TorrentStorageHandles && next != std::numeric_limits<uint32_t>::max ())
 			{
 				std::string leaf;
-				Fd parent { OpenParent (root.fd, *path, leaf) };
-				Fd opened { parent.fd >= 0
+				int parentFd = -1;
+				const auto lookup = OpenParent (root.fd, *path, leaf, parentFd);
+				Fd parent { parentFd };
+				Fd opened { lookup == ParentLookup::Opened
 						? ::openat (parent.fd, leaf.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
 						: -1 };
 				struct stat status { };

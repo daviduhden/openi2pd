@@ -767,8 +767,7 @@ namespace data
 		};
 		RouterInfo::AddressesPtr NewRouterInfoAddresses ()
 		{
-			return RouterInfo::AddressesPtr (m_RouterInfoAddressVectorsPool.AcquireMt (),
-				i2p::util::MemoryPoolMt<RouterInfo::Addresses>::Deleter { &m_RouterInfoAddressVectorsPool });
+			return m_RouterInfoAddressVectorsPool.AcquireSharedMt ();
 		};
 		std::shared_ptr<Lease> NewLease (const Lease & lease) { return m_LeasesPool.AcquireSharedMt (lease); };
 		std::shared_ptr<IdentityEx> NewIdentity (const uint8_t * buf, size_t len)
@@ -779,9 +778,7 @@ namespace data
 		/// Cached or external profile owners may outlive this NetDb.
 		std::shared_ptr<RouterProfile> NewRouterProfile ()
 		{
-			const auto pool = m_RouterProfilesPool;
-			return std::shared_ptr<RouterProfile> (
-				pool->AcquireMt (), [pool] (RouterProfile * profile) noexcept { pool->ReleaseMt (profile); });
+			return m_RouterProfilesPool->AcquireSharedMt ();
 		}
 
 	private:

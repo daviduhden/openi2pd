@@ -890,13 +890,25 @@ namespace
 size_t DrainRetiredChildren () noexcept
 {
 	return RetiredChildren ().Drain (
-		[] (worker_pid_t pid, int) noexcept
+		[] (worker_pid_t pid, int pidFd, bool & waitAuthorityLost) noexcept
 		{
+			if (waitAuthorityLost) return detail::PidFdReportsExit (pidFd);
 			int status = 0;
 			// One WNOHANG attempt per tick, including EINTR. No PID is
 			// signalled after ownership moves into the retirement registry.
 			const auto result = ::waitpid (pid, &status, WNOHANG);
-			return result == pid || (result < 0 && errno == ECHILD);
+			if (result == pid) return true;
+			// ECHILD says only that wait authority was lost. Require a
+			// pidfd terminal event to confirm exit; otherwise keep the
+			// retired slot and stop probing the numeric PID because it may
+			// be reused.
+			if (result < 0 && errno == ECHILD)
+			{
+				if (detail::PidFdReportsExit (pidFd)) return true;
+				waitAuthorityLost = true;
+				return false;
+			}
+			return false;
 		},
 		[] (int fd) noexcept { ::close (fd); });
 }
@@ -939,13 +951,17 @@ void ChildProcess::RetireUnreaped () noexcept
 {
 	if (m_Pid > 0)
 	{
-		RetiredChildren ().Retire (m_Admission, m_Pid, m_PidFd);
+		RetiredChildren ().Retire (m_Admission, m_Pid, m_PidFd, m_WaitAuthorityLost);
 		m_Pid = -1;
 		m_PidFd = -1;
+		m_WaitAuthorityLost = false;
 		m_Admission = MAX_OWNED_CHILDREN;
 	}
 	else
+	{
 		ReleaseAdmission ();
+		m_WaitAuthorityLost = false;
+	}
 }
 
 ChildProcess::~ChildProcess ()
@@ -958,6 +974,7 @@ ChildProcess::ChildProcess (ChildProcess && other) noexcept
 	: m_Admission (std::exchange (other.m_Admission, MAX_OWNED_CHILDREN))
 	, m_Pid (other.m_Pid)
 	, m_PidFd (other.m_PidFd)
+	, m_WaitAuthorityLost (std::exchange (other.m_WaitAuthorityLost, false))
 	, m_Channel (std::move (other.m_Channel))
 {
 	other.m_Pid = -1;
@@ -973,6 +990,7 @@ ChildProcess & ChildProcess::operator= (ChildProcess && other) noexcept
 		m_Admission = std::exchange (other.m_Admission, MAX_OWNED_CHILDREN);
 		m_Pid = other.m_Pid;
 		m_PidFd = other.m_PidFd;
+		m_WaitAuthorityLost = std::exchange (other.m_WaitAuthorityLost, false);
 		m_Channel = std::move (other.m_Channel);
 		other.m_Pid = -1;
 		other.m_PidFd = -1;
@@ -1017,10 +1035,16 @@ ChildProcess ChildProcess::AdoptChannel (Channel channel) noexcept
 
 bool ChildProcess::WaitForExitUntil (std::chrono::steady_clock::time_point deadline) noexcept
 {
-	// WaitForChildExitUntil() already reaps the child. A second
+	// WaitForChildExitResult() already consumes a waitable status. A second
 	// waitpid() here could consume a newly forked child that reused the
-	// PID, so only clear the local handle.
-	if (!WaitForChildExitUntil (m_Pid, m_PidFd, deadline)) return false;
+	// PID, so only clear the local handle after a confirmed reap.
+	const auto observation = WaitForChildExitResult (m_Pid, m_PidFd, deadline, m_WaitAuthorityLost);
+	if (observation != ChildWaitResult::Reaped)
+	{
+		if (observation == ChildWaitResult::WaitAuthorityLost) m_WaitAuthorityLost = true;
+		return false;
+	}
+	m_WaitAuthorityLost = false;
 	m_Pid = -1;
 	ClosePidFd ();
 	ReleaseAdmission ();
@@ -1030,19 +1054,20 @@ bool ChildProcess::WaitForExitUntil (std::chrono::steady_clock::time_point deadl
 bool ChildProcess::ReapNoHang ()
 {
 	if (m_Pid <= 0) return true;
-	int status = 0;
-	// An interrupted nonblocking probe defers to the next owner tick.
-	const pid_t result = waitpid (m_Pid, &status, WNOHANG);
-	if (result == m_Pid || (result < 0 && errno == ECHILD))
+	// One nonblocking observation. ECHILD alone is not exit proof: only
+	// waitpid(pid) or a pidfd terminal event clears ownership. Without
+	// confirmation retain the PID and admission as lost wait authority.
+	const auto observation
+		= WaitForChildExitResult (m_Pid, m_PidFd, std::chrono::steady_clock::now (), m_WaitAuthorityLost);
+	if (observation == ChildWaitResult::Reaped)
 	{
-		// All reap paths are sequential and non-blocking: either this call
-		// or WaitForChildExitUntil() consumed the status. A second waitpid
-		// therefore observes ECHILD and can never see a recycled PID.
+		m_WaitAuthorityLost = false;
 		m_Pid = -1;
 		ClosePidFd ();
 		ReleaseAdmission ();
 		return true;
 	}
+	if (observation == ChildWaitResult::WaitAuthorityLost) m_WaitAuthorityLost = true;
 	return false;
 }
 
@@ -1109,9 +1134,11 @@ void ChildProcess::StopChild (const ChildStopBudget & budget) noexcept
 		};
 		if (!WaitForExitUntil (budget.graceful))
 		{
+			if (m_WaitAuthorityLost) return;
 			signalChild (SIGTERM);
 			if (!WaitForExitUntil (budget.terminate))
 			{
+				if (m_WaitAuthorityLost) return;
 				signalChild (SIGKILL);
 				// SIGKILL is asynchronous and cannot interrupt an
 				// uninterruptible (D state) task. Bound the reap instead of

@@ -178,38 +178,103 @@ inline void SanitizeInheritedStdio ()
 bool PinStandardDescriptors ();
 
 /*
+ * Outcome of one bounded wait/reap observation.
+ *
+ * TimedOut: the deadline expired while the process was still live.
+ * Reaped: waitpid() returned the child pid, or waitpid() reported ECHILD
+ * and a pidfd proved the process exited (the status was consumed
+ * elsewhere, so no further reap is needed).
+ * WaitAuthorityLost: waitpid() reported ECHILD and no pidfd exit
+ * confirmation was available. ECHILD only says this process has no wait
+ * authority for the PID (for example it was reparented or reaped
+ * elsewhere); it does not prove exit, and the numeric PID may already be
+ * reused. Callers must not signal it or clear retained ownership as a
+ * confirmed reap.
+ */
+enum class ChildWaitResult : uint8_t
+{
+	TimedOut = 0,
+	Reaped = 1,
+	WaitAuthorityLost = 2
+};
+
+namespace detail
+{
+	/*
+	 * Nonblocking pidfd exit probe: true only for a terminal pidfd event,
+	 * never for a live process or an invalid descriptor. */
+	inline bool PidFdReportsExit (int pidFd) noexcept
+	{
+		if (pidFd < 0) return false;
+		pollfd probe { pidFd, POLLIN, 0 };
+		int result;
+		do result = ::poll (&probe, 1, 0);
+		while (result < 0 && errno == EINTR);
+		if (result <= 0 || (probe.revents & POLLNVAL)) return false;
+		return (probe.revents & (POLLIN | POLLERR | POLLHUP)) != 0;
+	}
+}
+
+/*
  * Poll for child exit against one absolute steady-clock deadline.
  * Scheduler and kernel stalls can delay return; reaping is nonblocking.
  *
  * @param pid child process id; a non-positive value is treated as
- *        already reaped so the function returns true at once.
+ *        already reaped so the function returns Reaped at once.
  * @param pidFd an optional pidfd for @a pid, or -1 when pidfd_open is
  *        unavailable. When present it is polled for exit before falling
- *        back to WNOHANG. The caller owns and closes the descriptor.
+ *        back to WNOHANG and is the only safe way to confirm exit after
+ *        ECHILD. The caller owns and closes the descriptor.
  * @param deadline absolute steady-clock cutoff. An expired cutoff still
  *        allows one non-blocking reap attempt.
- * @return true when the child was reaped (including ECHILD), false on
- * timeout.
+ * @param waitAuthorityLost skip waitpid after a prior ECHILD and rely
+ *        only on pidfd exit confirmation.
+ * @return Reaped when the child status was consumed or a pidfd confirmed
+ *         exit, WaitAuthorityLost on ECHILD without confirmation,
+ *         TimedOut otherwise.
  * This is deliberately header-inline so the bounded-reap regression can
  * use the production logic without linking the daemon-only Worker.cpp.
  * A task in uninterruptible sleep (D state) can exceed any deadline;
- * callers must treat false as "not reaped yet" and retry later rather
- * than block.
+ * callers must treat TimedOut as "not reaped yet" and retry later rather
+ * than block. A WaitAuthorityLost caller must retain unsignalled
+ * ownership until a verified exit is available.
  */
-inline bool WaitForChildExitUntil (pid_t pid, int pidFd, std::chrono::steady_clock::time_point deadline) noexcept
+inline ChildWaitResult WaitForChildExitResult (pid_t pid, int pidFd, std::chrono::steady_clock::time_point deadline,
+	bool waitAuthorityLost = false) noexcept
 {
-	if (pid <= 0) return true;
+	if (pid <= 0) return ChildWaitResult::Reaped;
 	bool usePidFd = pidFd >= 0;
+	bool lostWaitAuthority = waitAuthorityLost;
 	while (true)
 	{
-		int status = 0;
-		pid_t result;
-		do result = ::waitpid (pid, &status, WNOHANG);
-		while (result < 0 && errno == EINTR && std::chrono::steady_clock::now () < deadline);
-		if (result == pid || (result < 0 && errno == ECHILD)) return true;
+		if (lostWaitAuthority)
+		{
+			if (!usePidFd) return ChildWaitResult::WaitAuthorityLost;
+			if (detail::PidFdReportsExit (pidFd)) return ChildWaitResult::Reaped;
+		}
+		else
+		{
+			int status = 0;
+			pid_t result;
+			do result = ::waitpid (pid, &status, WNOHANG);
+			while (result < 0 && errno == EINTR && std::chrono::steady_clock::now () < deadline);
+			if (result == pid) return ChildWaitResult::Reaped;
+			if (result < 0 && errno == ECHILD)
+			{
+				// ECHILD is loss of wait authority, not proof that the
+				// process exited. A live pidfd still bound to the process
+				// can confirm actual exit; without one neither waiting nor
+				// signalling is safe because the numeric PID may already be
+				// reused. Never call waitpid on that PID again afterwards.
+				lostWaitAuthority = true;
+				if (!usePidFd) return ChildWaitResult::WaitAuthorityLost;
+				if (detail::PidFdReportsExit (pidFd)) return ChildWaitResult::Reaped;
+			}
+		}
 
 		const auto now = std::chrono::steady_clock::now ();
-		if (now >= deadline) return false;
+		if (now >= deadline)
+			return lostWaitAuthority ? ChildWaitResult::WaitAuthorityLost : ChildWaitResult::TimedOut;
 		const auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ();
 
 		if (usePidFd)
@@ -226,15 +291,27 @@ inline bool WaitForChildExitUntil (pid_t pid, int pidFd, std::chrono::steady_clo
 				if (pfd.revents & POLLNVAL)
 					usePidFd = false; // keep the caller's descriptor, fall back below
 				else if (pfd.revents & (POLLIN | POLLERR | POLLHUP))
+				{
+					if (lostWaitAuthority) return ChildWaitResult::Reaped;
 					continue; // exit (or terminal condition): loop and reap
+				}
 			}
 			else if (polled == 0)
 				continue; // deadline reached at the loop head
 		}
+		if (lostWaitAuthority) return ChildWaitResult::WaitAuthorityLost;
 		// poll's empty set is a bounded, allocation-free pause. Recompute
 		// the absolute budget after interruption rather than sleeping again.
 		(void)::poll (nullptr, 0, static_cast<int> (std::min<int64_t> (std::max<int64_t> (remainingMs, 1), 20)));
 	}
+}
+
+/*
+ * Bounded compatibility wrapper: true only for a confirmed reap, false
+ * on timeout or lost wait authority. */
+inline bool WaitForChildExitUntil (pid_t pid, int pidFd, std::chrono::steady_clock::time_point deadline) noexcept
+{
+	return WaitForChildExitResult (pid, pidFd, deadline) == ChildWaitResult::Reaped;
 }
 
 /* Relative-time convenience wrapper; owners of phases use Until. */
@@ -276,7 +353,8 @@ namespace detail
 			(void)m_Slots[index].state.compare_exchange_strong (
 				expected, State::Free, std::memory_order_release, std::memory_order_relaxed);
 		}
-		void Retire (size_t index, worker_pid_t pid, int pidFd) noexcept
+		void Retire (size_t index, worker_pid_t pid, int pidFd,
+			bool waitAuthorityLost = false) noexcept
 		{
 			// A live child always owns its pre-fork reservation. Violating
 			// that internal invariant must not silently lose reap authority.
@@ -288,10 +366,12 @@ namespace detail
 			auto & slot = m_Slots[index];
 			slot.pid = pid;
 			slot.pidFd = pidFd;
+			slot.waitAuthorityLost = waitAuthorityLost;
 			slot.state.store (State::Retired, std::memory_order_release);
 		}
 		template <typename Probe, typename Close>
-			requires std::is_nothrow_invocable_r_v<bool, Probe &, worker_pid_t, int>
+			requires (std::is_nothrow_invocable_r_v<bool, Probe &, worker_pid_t, int>
+						 || std::is_nothrow_invocable_r_v<bool, Probe &, worker_pid_t, int, bool &>)
 			&& std::is_nothrow_invocable_v<Close &, int>
 		size_t Drain (Probe && probe, Close && close) noexcept
 		{
@@ -302,11 +382,17 @@ namespace detail
 				if (!slot.state.compare_exchange_strong (
 						expected, State::Draining, std::memory_order_acquire, std::memory_order_relaxed))
 					continue;
-				if (probe (slot.pid, slot.pidFd))
+				bool exited;
+				if constexpr (std::is_nothrow_invocable_r_v<bool, Probe &, worker_pid_t, int, bool &>)
+					exited = probe (slot.pid, slot.pidFd, slot.waitAuthorityLost);
+				else
+					exited = probe (slot.pid, slot.pidFd);
+				if (exited)
 				{
 					if (slot.pidFd >= 0) close (slot.pidFd);
 					slot.pid = -1;
 					slot.pidFd = -1;
+					slot.waitAuthorityLost = false;
 					slot.state.store (State::Free, std::memory_order_release);
 					++reaped;
 				}
@@ -330,12 +416,19 @@ namespace detail
 			std::atomic<State> state { State::Free };
 			worker_pid_t pid = -1;
 			int pidFd = -1;
+			bool waitAuthorityLost = false;
 		};
 		std::array<Slot, Capacity> m_Slots { };
 	};
 }
 
-/** Reap each retired child at most once, without waiting or signalling. */
+/*
+ * Reap each retired child at most once, without waiting or signalling.
+ * A waitpid ECHILD result is not exit proof: a pidfd terminal event may
+ * confirm exit, otherwise the slot stays retired until a verified exit
+ * is available. A child with lost wait authority is never signalled or
+ * reported as reaped.
+ */
 size_t DrainRetiredChildren () noexcept;
 #endif
 
@@ -380,7 +473,10 @@ public:
 	static ChildProcess Adopt (Admission && admission, worker_pid_t pid, Channel channel) noexcept;
 	/// Own IPC for a detached process whose reaping belongs to init.
 	static ChildProcess AdoptChannel (Channel channel) noexcept;
-	/// Wait/reap this owned child until one absolute deadline.
+	/*
+	 * Wait/reap this owned child until one absolute deadline. Returns
+	 * true only for a confirmed reap; ECHILD without pidfd confirmation
+	 * sets HasLostWaitAuthority() and retains the PID and reservation. */
 	bool WaitForExitUntil (std::chrono::steady_clock::time_point deadline) noexcept;
 #endif
 
@@ -402,6 +498,11 @@ public:
 	 * the non-blocking reap. A running or unreaped child retains its PID.
 	 * Destruction or replacement transfers that ownership into a reserved
 	 * process-local retirement slot for later nonblocking reaping.
+	 *
+	 * If waitpid reports ECHILD without a pidfd exit confirmation, wait
+	 * authority is lost: the PID and reservation stay retained, Stop()
+	 * does not signal a possibly reused numeric PID, and IsRunning()
+	 * does not report the child dead without observing exit.
 	 */
 	void Stop (int timeoutMs = 2000);
 	/*
@@ -422,6 +523,7 @@ public:
 #endif
 		ClosePidFd ();
 		m_Pid = -1;
+		m_WaitAuthorityLost = false;
 #ifndef _WIN32
 		ReleaseAdmission ();
 #endif
@@ -429,12 +531,19 @@ public:
 
 	worker_pid_t Pid () const { return m_Pid; }
 	Channel & ChannelFd () { return m_Channel; }
+	/*
+	 * True once waitpid reported ECHILD without a pidfd exit
+	 * confirmation. The PID and admission reservation remain retained
+	 * and Stop() will not signal a possibly reused numeric PID. */
+	bool HasLostWaitAuthority () const { return m_WaitAuthorityLost; }
 
 private:
 	friend i2p::expected<ChildProcess, std::string> SpawnLogWorker (std::string_view executable);
 	/*
-	 * Reap without blocking. Returns true when the child no longer
-	 * exists. */
+	 * Reap without blocking. Returns true only when the child no longer
+	 * exists (WaitForChildExitResult() == Reaped). ECHILD without a
+	 * pidfd confirmation marks lost wait authority and retains ownership
+	 * instead of reporting a reap. */
 	bool ReapNoHang ();
 #ifndef _WIN32
 	void StopWithoutNotification (int timeoutMs) noexcept;
@@ -446,6 +555,10 @@ private:
 	void ClosePidFd ();
 	worker_pid_t m_Pid = -1;
 	int m_PidFd = -1;
+	/*
+	 * Set when waitpid lost authority for m_Pid. The PID and pidfd
+	 * remain owned but must never be signalled by numeric PID. */
+	bool m_WaitAuthorityLost = false;
 	Channel m_Channel;
 };
 

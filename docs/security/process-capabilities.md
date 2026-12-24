@@ -27,8 +27,10 @@ Implemented / static; Pending CI compilation / Pending CI tests. POSIX ChildProc
 reserve one of 64 process-local slots before fork. Running and unreaped owned
 children retain the reservation; destructor/move/Disown transfer a positive
 PID/pidfd into deferred retirement without allocation or further signalling.
-The deferred scan only uses waitpid(WNOHANG), retaining metadata on no progress
-and closing the pidfd once after reap/ECHILD. New admission, lifecycle calls,
+The deferred scan only uses waitpid(WNOHANG); `-1` with `ECHILD` is not
+treated as proof of reap unless a pidfd confirms exit, and wait authority lost
+without pidfd is retained without further numeric signalling. Metadata is
+closed only after confirmed reap/exit. New admission, lifecycle calls,
 supervisor iterations and the daemon's existing one-second tick drain it.
 Channel-only detached workers remain reaped by init and use no reservation.
 No new pledge promise, process-creation capability, network or file authority

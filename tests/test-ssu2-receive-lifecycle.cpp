@@ -121,9 +121,23 @@ void TestAbandonedHandlerOutlivesOwner ()
 		assert (!handler.packet && retained->packet.get () == packet);
 	}
 	// Destruction must not dereference the now-destroyed server or pool.
-	// The default-deleter type contract excludes borrowing pool deleters;
-	// ASan/LSan must also observe this retained storage being released.
+	// The receive handler keeps the default-deleter type contract;
+	// ASan/LSan must still observe this retained storage being released.
 	assert (retained->packet);
+	retained.reset ();
+}
+
+void TestPoolBackedObjectOutlivesServer ()
+{
+	std::shared_ptr<i2p::transport::SSU2SentPacket> retained;
+	{
+		SSU2Server server;
+		retained = server.GetSentPacketsPool ().AcquireShared ();
+		assert (retained);
+	}
+	// Pooled packet state survives the server so its deleter can recycle
+	// without touching the destroyed pool member.
+	assert (retained);
 	retained.reset ();
 }
 
@@ -245,6 +259,7 @@ void TestPendingReadWithoutExecutorRestart ()
 int main ()
 {
 	TestAbandonedHandlerOutlivesOwner ();
+	TestPoolBackedObjectOutlivesServer ();
 	TestCompletedHandlerReturnsPacket ();
 	TestPendingReadWithoutExecutorRestart ();
 	TestCompletionPublicationFailures ();
