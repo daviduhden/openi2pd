@@ -6048,7 +6048,8 @@ namespace torrents
 	{
 		m_RawDatagramReceiver.Reset ();
 		if (!destination) return;
-		const std::weak_ptr<TorrentsTunnel> owner = weak_from_this ();
+		const std::weak_ptr<TorrentsTunnel> owner
+			= std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
 		if (owner.expired ()) return;
 		const auto generation = m_TransferGeneration.load (std::memory_order_acquire);
 		m_RawDatagramReceiver = destination->SetRawReceiver (

@@ -2016,7 +2016,7 @@ namespace transport
 		if (IsTerminated ()) return;
 		if (m_LengthReadOffset >= m_LengthReadBuffer.size ()) return;
 		const auto generation = m_LengthReadGeneration.load (std::memory_order_relaxed);
-		boost::asio::async_read_some (m_Socket,
+		m_Socket.async_read_some (
 			boost::asio::buffer (m_LengthReadBuffer.data () + m_LengthReadOffset,
 				m_LengthReadBuffer.size () - m_LengthReadOffset),
 			[self = shared_from_this (), generation] (

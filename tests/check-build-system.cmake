@@ -1413,4 +1413,15 @@ foreach(mutation IN ITEMS variable command no_consumer changed_member duplicate_
   endif()
 endforeach()
 
+# Compile-free guards for Asio and ownership patterns that already broke
+# target builds: free async_read_some is not an Asio function, and the
+# I2PService weak owner is not convertible to a derived weak_ptr.
+read_required("${PROJECT_ROOT}/libi2pd/NTCP2.cpp" ntcp2_source)
+assert_absent("${ntcp2_source}" "boost::asio::async_read_some"
+  "NTCP2 length read must use the stream member async_read_some")
+read_required("${PROJECT_ROOT}/libi2pd_client/TorrentsTunnel.cpp" torrents_tunnel_source)
+assert_absent("${torrents_tunnel_source}"
+  "const std::weak_ptr<TorrentsTunnel> owner = weak_from_this"
+  "TorrentsTunnel must cast its I2PService weak owner explicitly")
+
 message(STATUS "build-system-static: OK")
