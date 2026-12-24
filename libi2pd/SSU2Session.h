@@ -395,6 +395,11 @@ namespace transport
 			// HolePunch payloads are encrypted with the public introduction key
 			// and may only carry DateTime/Address/RelayResponse/Padding.
 			return IsHolePunchPayloadBlockAllowed (block);
+		case eSSU2SessionStatePeerTest:
+			// PeerTest msgs 5-7 are decrypted with the public introduction key.
+			// I2NP/fragment blocks must be rejected in this handshake state too,
+			// not only by the session's virtual block filter.
+			return IsPeerTestPayloadBlockAllowed (block);
 		default: return true;
 		}
 	}

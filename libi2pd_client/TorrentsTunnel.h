@@ -438,6 +438,15 @@ namespace torrents
 			std::lock_guard<std::mutex> lock (m_TrackerRegistryMutex);
 			return m_Trackers.size ();
 		}
+		/// Report whether a live tracker slot belongs to @a torrent and
+		/// which announce-list tier it occupies. Returns nullopt when the
+		/// slot is not this torrent's tracker, -1 for a configured/common
+		/// endpoint or a primary announce outside the tier list, and the
+		/// zero-based tier index otherwise. A private swarm reports only
+		/// its primary tracker; an unannounced/paused torrent still reports
+		/// its explicit membership.
+		/// @pre Call on the torrent service thread.
+		std::optional<int> GetTorrentTrackerTier (size_t trackerID, const Torrent & torrent) const;
 		// Resolves/creates the slot and increments its reference count;
 		// returns the tracker id or -1 if not inserted.
 		int AddTracker (std::string_view announce, bool isCommon);

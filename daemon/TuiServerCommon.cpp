@@ -395,6 +395,7 @@ namespace tui
 			payload.reserve (2048);
 			AppendField (payload, "protocol", PROTOCOL_VERSION);
 			AppendField (payload, "router.version", VERSION);
+			AppendField (payload, "router.i2p_version", I2P_VERSION);
 			// An immutable snapshot is the published reader contract for
 			// external IPC; the live RouterInfo reference is not coherent
 			// while address or property mutations run.
@@ -742,20 +743,32 @@ namespace tui
 			if (!filter) return {};
 			const auto cap = filter->capability;
 			auto routers = i2p::data::netdb.GetRouterInfosSnapshot (query.argument.empty () ? query.limit : 8193);
-			DirectoryPage (routers, query, [] (const auto & ri)
-				{ return std::pair { ri->GetIdentHash (), ri->GetTimestamp () }; },
-				[&] (const auto & ri)
-				{
-					const auto id = ri->GetIdentity ();
-					if (!id || !filter->Matches (id->GetSigningKeyType (), id->GetCryptoKeyType ())) return false;
-					return cap == "all" || (cap == "ff" && ri->IsFloodfill ())
-						|| (cap == "v4" && ri->IsV4 ()) || (cap == "v6" && ri->IsV6 ())
-						|| (cap == "reachable" && !ri->IsUnreachable ())
-						|| (cap == "family" && ri->VerifiedFamily () != 0)
-						|| (cap == "fast" && ri->IsHighBandwidth ())
-						|| (cap == "legacy" && ri->GetVersion () < i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION)
-						|| (cap == "modern" && ri->GetVersion () >= i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION);
-				}, payload);
+			if (query.argument.empty ())
+			{
+				// Legacy NETDB-ROUTERS [limit] has no filter or paging
+				// prefix. DirectoryPage() requires a filter token and would
+				// otherwise return an empty snapshot for this command.
+				if (routers.size () > query.limit) routers.resize (query.limit);
+			}
+			else
+			{
+				DirectoryPage (routers, query, [] (const auto & ri)
+					{ return std::pair { ri->GetIdentHash (), ri->GetTimestamp () }; },
+					[&] (const auto & ri)
+					{
+						const auto id = ri->GetIdentity ();
+						if (!id || !filter->Matches (id->GetSigningKeyType (), id->GetCryptoKeyType ()))
+							return false;
+						return cap == "all" || (cap == "ff" && ri->IsFloodfill ())
+							|| (cap == "v4" && ri->IsV4 ()) || (cap == "v6" && ri->IsV6 ())
+							|| (cap == "reachable" && !ri->IsUnreachable ())
+							|| (cap == "family" && ri->VerifiedFamily () != 0)
+							|| (cap == "fast" && ri->IsHighBandwidth ())
+							|| (cap == "legacy" && ri->GetVersion () < i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION)
+							|| (cap == "modern" && ri->GetVersion () >= i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION);
+					},
+					payload);
+			}
 			AppendField (payload, "netdb.routers.listed", routers.size ());
 			for (const auto & router : routers)
 			{
@@ -804,16 +817,26 @@ namespace tui
 			std::string payload;
 			auto leaseSets = i2p::data::netdb.GetLeaseSetsSnapshot (query.argument.empty () ? query.limit : 8193);
 			std::erase_if (leaseSets, [] (const auto & entry) { return !entry.second; });
-			DirectoryPage (leaseSets, query, [] (const auto & entry)
-				{ return std::pair { entry.first, entry.second->GetExpirationTime () }; },
-				[&] (const auto & entry) { return query.argument == "all"
-					|| (query.argument == "valid" && entry.second->IsValid () && !entry.second->IsExpired ())
-					|| (query.argument == "expired" && entry.second->IsExpired ())
-					|| (query.argument == "ls1" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_LEASESET)
-					|| (query.argument == "ls2" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2)
-					|| (query.argument == "encrypted" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
-					|| (query.argument == "meta" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2);
-				}, payload);
+			if (query.argument.empty ())
+			{
+				// Legacy NETDB-LEASESETS [limit] has no filter or paging
+				// prefix; keep its bounded snapshot semantics.
+				if (leaseSets.size () > query.limit) leaseSets.resize (query.limit);
+			}
+			else
+			{
+				DirectoryPage (leaseSets, query, [] (const auto & entry)
+					{ return std::pair { entry.first, entry.second->GetExpirationTime () }; },
+					[&] (const auto & entry) { return query.argument == "all"
+						|| (query.argument == "valid" && entry.second->IsValid () && !entry.second->IsExpired ())
+						|| (query.argument == "expired" && entry.second->IsExpired ())
+						|| (query.argument == "ls1" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_LEASESET)
+						|| (query.argument == "ls2" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2)
+						|| (query.argument == "encrypted" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+						|| (query.argument == "meta" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2);
+					},
+					payload);
+			}
 			AppendField (payload, "netdb.leasesets.listed", leaseSets.size ());
 			for (const auto & [ident, leaseSet] : leaseSets)
 			{

@@ -3718,7 +3718,9 @@ namespace transport
 					{
 						if (i2p::context.GetError () == eRouterErrorSymmetricNAT)
 						{
-							if (m_State == eSSU2SessionStatePeerTest) i2p::context.SetStatus (eRouterStatusOK);
+							if (m_State == eSSU2SessionStatePeerTest
+								&& !m_Server.IsForcedFirewalled (true))
+								i2p::context.SetStatus (eRouterStatusOK);
 							i2p::context.SetError (eRouterErrorNone);
 						}
 						else if (i2p::context.GetError () == eRouterErrorFullConeNAT)
@@ -3728,7 +3730,9 @@ namespace transport
 					{
 						if (i2p::context.GetErrorV6 () == eRouterErrorSymmetricNAT)
 						{
-							if (m_State == eSSU2SessionStatePeerTest) i2p::context.SetStatusV6 (eRouterStatusOK);
+							if (m_State == eSSU2SessionStatePeerTest
+								&& !m_Server.IsForcedFirewalled (false))
+								i2p::context.SetStatusV6 (eRouterStatusOK);
 							i2p::context.SetErrorV6 (eRouterErrorNone);
 						}
 						else if (i2p::context.GetErrorV6 () == eRouterErrorFullConeNAT)
@@ -5013,7 +5017,9 @@ namespace transport
 											session->Done ();
 											return;
 										}
-										if (!session->IsConnectedRecently ()) SetRouterStatus (eRouterStatusOK);
+										if (!session->IsConnectedRecently ()
+											&& !m_Server.IsForcedFirewalled (v4))
+											SetRouterStatus (eRouterStatusOK);
 										session->SetCharlieEndpoint (charlieEndpoint);
 										// send msg 6 immediately
 										session->SendPeerTest (6, buf + offset, len - offset, addr);
@@ -5046,7 +5052,8 @@ namespace transport
 											session->SendPeerTest (6, buf + offset, len - offset, addr, true);
 										}
 										SetTestingState (false);
-										if (i2p::context.GetError () == eRouterErrorFullConeNAT)
+										if (i2p::context.GetError () == eRouterErrorFullConeNAT
+											&& !m_Server.IsForcedFirewalled (v4))
 											SetRouterStatus (eRouterStatusOK);
 										else if (GetRouterStatus () != eRouterStatusFirewalled
 											&& addr->IsPeerTesting ())

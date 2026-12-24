@@ -65,6 +65,8 @@ void TestStateBlockMatrix ()
 	ExpectWhitelist (
 		eSSU2SessionStateTokenReceived, { eSSU2BlkDateTime, eSSU2BlkAddress, eSSU2BlkPadding, eSSU2BlkTermination });
 	ExpectWhitelist (eSSU2SessionStateSessionCreatedSent, { eSSU2BlkRouterInfo, eSSU2BlkOptions, eSSU2BlkPadding });
+	ExpectWhitelist (eSSU2SessionStatePeerTest,
+		{ eSSU2BlkDateTime, eSSU2BlkPeerTest, eSSU2BlkAddress, eSSU2BlkPadding });
 
 	// Established data phase keeps the complete block set.
 	for (int block = 0; block < 256; block++)

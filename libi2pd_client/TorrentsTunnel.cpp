@@ -2613,7 +2613,8 @@ namespace torrents
 				size_t trackerIndex = 0;
 				for (size_t trackerID = 0; trackerID < m_Trackers.size (); trackerID++)
 				{
-					if (!IsTorrentTracker (trackerID, *torrent)) continue;
+					const auto tier = GetTorrentTrackerTier (trackerID, *torrent);
+					if (!tier) continue;
 					if (!trackers.Includes (trackerIndex++)) continue;
 
 					TorrentTrackerInfo tracker { };
@@ -2624,19 +2625,7 @@ namespace torrents
 					tracker.slot = static_cast<uint32_t> (trackerID + 1);
 					tracker.primary = !torrent->GetAnnounce ().empty ()
 						&& i2p::http::URL (torrent->GetAnnounce ()).to_string () == address;
-					const auto normalized = [] (std::string_view value) { return i2p::http::URL (value).to_string (); };
-					int tierIndex = 0;
-					for (const auto & tier : torrent->GetTrackerTiers ())
-					{
-						for (const auto & announce : tier)
-							if (normalized (announce) == address)
-							{
-								tracker.tier = tierIndex;
-								break;
-							}
-						if (tracker.tier >= 0) break;
-						++tierIndex;
-					}
+					tracker.tier = *tier;
 					tracker.peers = torrent->GetNumPeers (trackerID);
 					tracker.seeders = torrent->GetNumSeeders (trackerID);
 					tracker.leechers = torrent->GetNumLeechers (trackerID);
@@ -4360,6 +4349,23 @@ namespace torrents
 		auto membership = m_TrackerMemberships.find (torrent.GetInfoHash ());
 		return membership != m_TrackerMemberships.end ()
 			&& std::ranges::find (membership->second, trackerID) != membership->second.end ();
+	}
+
+	std::optional<int> TorrentsTunnel::GetTorrentTrackerTier (size_t trackerID, const Torrent & torrent) const
+	{
+		if (!IsTorrentTracker (trackerID, torrent)) return std::nullopt;
+		const auto address = GetTrackerAnnounce (trackerID);
+		if (address.empty ()) return std::nullopt;
+		const auto normalized = [] (std::string_view value) { return i2p::http::URL (value).to_string (); };
+		const auto target = normalized (address);
+		int tierIndex = 0;
+		for (const auto & tier : torrent.GetTrackerTiers ())
+		{
+			for (const auto & announce : tier)
+				if (normalized (announce) == target) return tierIndex;
+			++tierIndex;
+		}
+		return -1;
 	}
 
 	bool TorrentsTunnel::RequestTracker (size_t trackerID, std::shared_ptr<Torrent> torrent, TrackerAnnounceEvent event)

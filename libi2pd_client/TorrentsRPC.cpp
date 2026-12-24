@@ -851,17 +851,18 @@ namespace torrents
 		boost::json::array trackers;
 		for (size_t i = 0; i < m_Tunnel->GetNumTrackers (); i++)
 		{
-			// A released registry slot keeps its index but reports an empty
-			// announce URL; never expose it as a tracker of this torrent.
+			// Use the engine's membership rule so a paused torrent still
+			// lists its explicit trackers and a private swarm never exposes
+			// a secondary tier. A released slot reports no membership.
+			const auto tier = m_Tunnel->GetTorrentTrackerTier (i, *torrent);
+			if (!tier) continue;
 			const auto announce = m_Tunnel->GetTrackerAnnounce (i);
-			if (torrent->GetNextTrackerRequestTime (i) && !announce.empty ())
-			{
-				boost::json::object tracker;
-				tracker["id"] = i;
-				tracker["announce"] = TorrentsTunnel::TrackerLabel (announce);
-				tracker["tier"] = 0;
-				trackers.push_back (tracker);
-			}
+			if (announce.empty ()) continue;
+			boost::json::object tracker;
+			tracker["id"] = i;
+			tracker["announce"] = TorrentsTunnel::TrackerLabel (announce);
+			tracker["tier"] = *tier > 0 ? *tier : 0;
+			trackers.push_back (tracker);
 		}
 		return trackers;
 	}
@@ -873,50 +874,51 @@ namespace torrents
 		auto tsSinceEpoch = i2p::util::GetMillisecondsSinceEpoch ();
 		for (size_t i = 0; i < m_Tunnel->GetNumTrackers (); i++)
 		{
+			const auto tier = m_Tunnel->GetTorrentTrackerTier (i, *torrent);
+			if (!tier) continue;
 			const auto announce = m_Tunnel->GetTrackerAnnounce (i);
-			if (torrent->GetNextTrackerRequestTime (i) && !announce.empty ())
+			if (announce.empty ()) continue;
+			boost::json::object tracker;
+			tracker["id"] = i;
+			tracker["announce"] = TorrentsTunnel::TrackerLabel (announce);
+			i2p::http::URL announceURL;
+			announceURL.parse (announce);
+			tracker["host"] = announceURL.host;
+			tracker["announceState"] = 1;
+			tracker["scrapeState"] = 0;
+			const auto lastAnnounce = torrent->GetLastTrackerUpdateTime (i);
+			tracker["hasAnnounced"] = lastAnnounce != 0;
+			tracker["hasScraped"] = false;
+			tracker["isBackup"] = false;
+			tracker["downloadCount"] = -1;
+			tracker["tier"] = *tier > 0 ? *tier : 0;
+			tracker["seederCount"] = torrent->GetNumSeeders (i);
+			tracker["leecherCount"] = torrent->GetNumLeechers (i);
+			tracker["lastAnnouncePeerCount"] = torrent->GetNumPeers (i);
+			auto trackerError = torrent->GetTrackerError (i);
+			if (trackerError.empty ())
 			{
-				boost::json::object tracker;
-				tracker["id"] = i;
-				tracker["announce"] = TorrentsTunnel::TrackerLabel (announce);
-				i2p::http::URL announceURL;
-				announceURL.parse (announce);
-				tracker["host"] = announceURL.host;
-				tracker["announceState"] = 1;
-				tracker["scrapeState"] = 0;
-				tracker["hasAnnounced"] = true; // TODO:
-				tracker["hasScraped"] = false;
-				tracker["isBackup"] = false;
-				tracker["downloadCount"] = -1;
-				tracker["tier"] = 0;
-				tracker["seederCount"] = torrent->GetNumSeeders (i);
-				tracker["leecherCount"] = torrent->GetNumLeechers (i);
-				tracker["lastAnnouncePeerCount"] = torrent->GetNumPeers (i);
-				auto trackerError = torrent->GetTrackerError (i);
-				if (trackerError.empty ())
-				{
-					tracker["lastAnnounceResult"] = "Success";
-					tracker["lastAnnounceSucceeded"] = true;
-				}
-				else
-				{
-					tracker["lastAnnounceResult"] = trackerError;
-					tracker["lastAnnounceSucceeded"] = false;
-				}
-				tracker["lastAnnounceTimedOut"] = false; // TODO:
-				auto nextRequestTime = torrent->GetNextTrackerRequestTime (i);
-				tracker["nextAnnounceTime"]
-					= ((nextRequestTime && nextRequestTime > ts ? nextRequestTime - ts : 0) + tsSinceEpoch) / 1000;
-				tracker["lastAnnounceTime"] = torrent->GetLastTrackerUpdateTime (i);
-				tracker["lastAnnounceStartTime"] = torrent->GetLastTrackerUpdateTime (i); // TODO:
-				tracker["lastScrapeTime"] = 0;
-				tracker["lastScrapeStartTime"] = 0;
-				tracker["nextScrapeTime"] = 0;
-				tracker["lastScrapeResult"] = "";
-				tracker["lastScrapeTimedOut"] = false;
-				tracker["lastScrapeSucceeded"] = true;
-				trackers.push_back (tracker);
+				tracker["lastAnnounceResult"] = "Success";
+				tracker["lastAnnounceSucceeded"] = true;
 			}
+			else
+			{
+				tracker["lastAnnounceResult"] = trackerError;
+				tracker["lastAnnounceSucceeded"] = false;
+			}
+			tracker["lastAnnounceTimedOut"] = false;
+			auto nextRequestTime = torrent->GetNextTrackerRequestTime (i);
+			tracker["nextAnnounceTime"]
+				= ((nextRequestTime && nextRequestTime > ts ? nextRequestTime - ts : 0) + tsSinceEpoch) / 1000;
+			tracker["lastAnnounceTime"] = lastAnnounce;
+			tracker["lastAnnounceStartTime"] = lastAnnounce; // TODO: no start timestamp is stored yet
+			tracker["lastScrapeTime"] = 0;
+			tracker["lastScrapeStartTime"] = 0;
+			tracker["nextScrapeTime"] = 0;
+			tracker["lastScrapeResult"] = "";
+			tracker["lastScrapeTimedOut"] = false;
+			tracker["lastScrapeSucceeded"] = true;
+			trackers.push_back (tracker);
 		}
 		return trackers;
 	}
@@ -947,15 +949,26 @@ namespace torrents
 
 	boost::json::array JSONRPCHandler::GetFileStats (std::shared_ptr<Torrent> torrent)
 	{
+		// Transmission fileStats aligns one-to-one with the visible files
+		// in "files": BEP 47 padding entries are omitted there and here.
+		// Priority is reported in Transmission's -1/0/1 scale and wanted
+		// is derived from the engine's skip/normal/high selection.
 		boost::json::array files;
 		auto filesCompleted = torrent->GetFilesCompleted ();
-		for (auto it : filesCompleted)
+		const auto & torrentFiles = torrent->GetFiles ();
+		size_t ind = 0;
+		for (const auto & entry : torrentFiles)
 		{
-			boost::json::object file;
-			file["bytesCompleted"] = it;
-			file["priority"] = 0;
-			file["wanted"] = true;
-			files.push_back (file);
+			if (!entry->IsPadding ())
+			{
+				boost::json::object file;
+				file["bytesCompleted"] = (ind < filesCompleted.size ()) ? filesCompleted[ind] : 0;
+				const int priority = torrent->GetFilePriority (ind);
+				file["priority"] = priority > 0 ? priority - 1 : -1;
+				file["wanted"] = priority > 0;
+				files.push_back (file);
+			}
+			ind++;
 		}
 		return files;
 	}

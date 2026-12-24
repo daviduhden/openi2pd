@@ -43,6 +43,17 @@ struct RatchetSessionKeyTestAccess
 		session.m_LastActivityTimestamp.store (timestampSeconds, std::memory_order_relaxed);
 		session.m_LastSentTimestamp.store (timestampSeconds * 1000, std::memory_order_relaxed);
 	}
+	static void AddPendingAck (
+		ECIESX25519AEADRatchetSession & session, uint16_t tagsetID, int index, uint64_t timestampMs)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		session.m_AckRequests.emplace_back (tagsetID, index, timestampMs);
+	}
+	static size_t PendingAckCount (const ECIESX25519AEADRatchetSession & session)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		return session.m_AckRequests.size ();
+	}
 };
 }
 
@@ -395,6 +406,19 @@ void InteropLoop (CryptoKeyType type, const char * label)
 	Peer bob = MakePeer (type);
 	const std::vector<uint8_t> first { 1, 2, 3, 4, 5 };
 	Establish (alice, bob, first);
+
+	// Pending ACK requests that outlive their request interval are discarded,
+	// while a fresh request remains eligible for the next ACK block.
+	{
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		i2p::garlic::RatchetSessionKeyTestAccess::MakeActive (*alice.session, now);
+		i2p::garlic::RatchetSessionKeyTestAccess::AddPendingAck (*alice.session, 1, 2, 0);
+		i2p::garlic::RatchetSessionKeyTestAccess::AddPendingAck (
+			*alice.session, 1, 3, i2p::util::GetMillisecondsSinceEpoch ());
+		assert (i2p::garlic::RatchetSessionKeyTestAccess::PendingAckCount (*alice.session) == 2);
+		assert (!alice.session->CheckExpired (now));
+		assert (i2p::garlic::RatchetSessionKeyTestAccess::PendingAckCount (*alice.session) == 1);
+	}
 
 	// Existing session in both directions.
 	bob.destination->ClearReceived ();
