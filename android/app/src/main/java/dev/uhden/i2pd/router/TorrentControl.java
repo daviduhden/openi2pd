@@ -789,12 +789,18 @@ final class TorrentControl {
                 || (value.length() == 32 && value.matches("[A-Za-z2-7]{32}")));
     }
 
+    static boolean acceptsMagnet(String magnet) {
+        if (bareInfoHash(magnet))
+            magnet = "magnet:?xt=urn:btih:" + magnet;
+        return magnet != null && magnet.startsWith("magnet:?") && magnet.length() <= 2048
+                && magnet.getBytes(StandardCharsets.UTF_8).length <= 2048
+                && magnet.chars().noneMatch(value -> value <= 32 || value >= 127);
+    }
+
     static String magnet(int tunnel, String magnet) {
         if (bareInfoHash(magnet))
             magnet = "magnet:?xt=urn:btih:" + magnet;
-        if (tunnel < 0 || magnet == null || !magnet.startsWith("magnet:?") || magnet.length() > 2048
-                || magnet.getBytes(StandardCharsets.UTF_8).length > 2048
-                || magnet.chars().anyMatch(value -> value <= 32 || value >= 127)) {
+        if (tunnel < 0 || !acceptsMagnet(magnet)) {
             throw new IllegalArgumentException("Invalid magnet link");
         }
         return "TORRENT-ADD-MAGNET " + tunnel + " " + magnet;

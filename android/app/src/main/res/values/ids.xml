@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: ids.
+
+Defines stable view identifiers for the programmatic setup wizard.
+-->
+
+<resources>
+    <item name="setup_step_label" type="id" />
+    <item name="setup_next" type="id" />
+    <item name="setup_back" type="id" />
+    <item name="setup_skip" type="id" />
+</resources>

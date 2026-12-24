@@ -86,8 +86,12 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_ADDRESS_BOOK = "address_book";
     private static final String TAG_MAIL = "mail";
     private static final String TAG_RUNTIME_ADMIN = "runtime_admin";
+    private static final String TAG_SETUP = "setup";
+    private static final String STATE_INCOMING_HANDLED = "incoming_torrent_handled";
 
     private RouterViewModel viewModel;
+    private boolean setupMode;
+    private boolean incomingTorrentHandled;
     private MaterialToolbar toolbar;
     private NavigationBarView navigationView;
     private View serviceBanner;
@@ -168,30 +172,18 @@ public class MainActivity extends AppCompatActivity {
         if (savedInstanceState != null) {
             startAfterPermissionResult =
                     savedInstanceState.getBoolean(STATE_START_AFTER_PERMISSION, false);
+            incomingTorrentHandled =
+                    savedInstanceState.getBoolean(STATE_INCOMING_HANDLED, false);
         }
 
         FragmentManager fragments = getSupportFragmentManager();
-        if (savedInstanceState == null) {
+        boolean restoreSetup =
+                savedInstanceState != null && fragments.findFragmentByTag(TAG_SETUP) != null;
+        if (restoreSetup || (savedInstanceState == null && SetupPolicy.needsSetup(this))) {
+            enterSetupMode(!restoreSetup);
+        } else if (savedInstanceState == null) {
             showDestination(R.id.nav_home);
-            // Do not start the router until the permission result is
-            // known: Android 17 would otherwise reject SSDP before the
-            // user grants local-network access, leaving UPnP disabled
-            // for the session.
-            startAfterPermissionResult = requestStartupPermissions();
-            if (startAfterPermissionResult) {
-                pendingAutostart = true;
-                getSharedPreferences("router_presentation", MODE_PRIVATE)
-                        .edit()
-                        .putBoolean(PREF_PENDING_AUTOSTART, true)
-                        .apply();
-            } else {
-                pendingAutostart = false;
-                getSharedPreferences("router_presentation", MODE_PRIVATE)
-                        .edit()
-                        .remove(PREF_PENDING_AUTOSTART)
-                        .apply();
-                viewModel.startOnFirstLaunchIfNeeded();
-            }
+            beginFirstLaunch(true);
         } else {
             selectedItemId = savedInstanceState.getInt(STATE_SELECTED_NAV, R.id.nav_home);
             if (fragments.findFragmentById(R.id.fragment_container) == null) {
@@ -200,6 +192,10 @@ public class MainActivity extends AppCompatActivity {
                 syncNavigationSelection(selectedItemId);
                 updateNavigationState();
             }
+        }
+        if (!incomingTorrentHandled) {
+            incomingTorrentHandled = true;
+            acceptIncomingTorrent(getIntent());
         }
 
         fragments.addOnBackStackChangedListener(this::updateNavigationState);
@@ -252,6 +248,13 @@ public class MainActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (setupMode) {
+                    Fragment setup = getSupportFragmentManager().findFragmentByTag(TAG_SETUP);
+                    if (setup instanceof SetupFragment wizard && wizard.handleBack())
+                        return;
+                    finish();
+                    return;
+                }
                 FragmentManager manager = getSupportFragmentManager();
                 if (manager.getBackStackEntryCount() > 0) {
                     manager.popBackStack();
@@ -265,6 +268,116 @@ public class MainActivity extends AppCompatActivity {
                 getOnBackPressedDispatcher().onBackPressed();
             }
         });
+        if (!setupMode && viewModel.peekIncomingTorrent() != null)
+            openTransfers();
+    }
+
+    /*
+     * Show the fresh-install wizard in the shared fragment container and
+     * suppress navigation until it is complete or skipped. Restored
+     * wizard fragments retain their own saved step and options.
+     */
+    private void enterSetupMode(boolean addFragment) {
+        setupMode = true;
+        if (navigationView != null)
+            navigationView.setVisibility(View.GONE);
+        View divider = findViewById(R.id.nav_rail_divider);
+        if (divider != null)
+            divider.setVisibility(View.GONE);
+        if (serviceBanner != null)
+            serviceBanner.setVisibility(View.GONE);
+        if (toolbar != null) {
+            toolbar.setTitle(R.string.setup_title);
+            toolbar.setSubtitle(null);
+        }
+        ActionBar actionBar = getSupportActionBar();
+        if (actionBar != null)
+            actionBar.setDisplayHomeAsUpEnabled(false);
+        if (addFragment && !getSupportFragmentManager().isStateSaved()) {
+            getSupportFragmentManager()
+                    .beginTransaction()
+                    .add(R.id.fragment_container, new SetupFragment(), TAG_SETUP)
+                    .commitNow();
+        }
+        invalidateOptionsMenu();
+    }
+
+    /*
+     * The setup fragment has stored its chosen options and asks the host
+     * to mark onboarding complete and enter the normal first-launch flow.
+     * The wizard's own permission page already offered the runtime
+     * prompts, so the router starts without immediately re-asking.
+     */
+    void completeSetup() {
+        if (!setupMode)
+            return;
+        SetupPolicy.markComplete(this);
+        setupMode = false;
+        Fragment setup = getSupportFragmentManager().findFragmentByTag(TAG_SETUP);
+        if (setup != null) {
+            getSupportFragmentManager().beginTransaction().remove(setup).commitNow();
+        }
+        if (navigationView != null)
+            navigationView.setVisibility(View.VISIBLE);
+        View divider = findViewById(R.id.nav_rail_divider);
+        if (divider != null)
+            divider.setVisibility(View.VISIBLE);
+        showDestination(R.id.nav_home);
+        beginFirstLaunch(false);
+        viewModel.setUiVisible(true);
+        updateServiceBanner(Boolean.TRUE.equals(viewModel.getServiceConnected().getValue()));
+        invalidateOptionsMenu();
+        if (viewModel.peekIncomingTorrent() != null)
+            openTransfers();
+    }
+
+    /*
+     * First launch waits for the runtime permission result before
+     * starting the daemon so Android 17 does not reject SSDP before the
+     * local-network prompt was resolved. Setup completion passes false
+     * because the wizard already offered those prompts.
+     */
+    private void beginFirstLaunch(boolean requestPermissions) {
+        startAfterPermissionResult = requestPermissions && requestStartupPermissions();
+        if (startAfterPermissionResult) {
+            pendingAutostart = true;
+            getSharedPreferences("router_presentation", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean(PREF_PENDING_AUTOSTART, true)
+                    .apply();
+        } else {
+            pendingAutostart = false;
+            getSharedPreferences("router_presentation", MODE_PRIVATE)
+                    .edit()
+                    .remove(PREF_PENDING_AUTOSTART)
+                    .apply();
+            viewModel.startOnFirstLaunchIfNeeded();
+        }
+    }
+
+    /*
+     * Validate one external VIEW intent into a queued torrent action.
+     * The payload stays in the ViewModel until the torrent screen has an
+     * active session and can ask the operator to confirm it.
+     */
+    private boolean acceptIncomingTorrent(Intent intent) {
+        if (intent == null || viewModel == null)
+            return false;
+        TorrentIntent.Incoming incoming =
+                TorrentIntent.parse(intent.getAction(), intent.getDataString(), intent.getType());
+        if (incoming == null)
+            return false;
+        viewModel.queueIncomingTorrent(incoming);
+        return true;
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        incomingTorrentHandled = true;
+        if (acceptIncomingTorrent(intent) && !setupMode)
+            openTransfers();
     }
 
     /*
@@ -273,6 +386,14 @@ public class MainActivity extends AppCompatActivity {
      * must be derived after rotation and after every detail push/pop.
      */
     private void updateNavigationState() {
+        if (setupMode) {
+            if (toolbar != null)
+                toolbar.setTitle(R.string.setup_title);
+            ActionBar setupBar = getSupportActionBar();
+            if (setupBar != null)
+                setupBar.setDisplayHomeAsUpEnabled(false);
+            return;
+        }
         FragmentManager fragments = getSupportFragmentManager();
         int count = fragments.getBackStackEntryCount();
         boolean detail = count > 0;
@@ -321,7 +442,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void updateToolbarSubtitle() {
-        if (toolbar == null) {
+        if (toolbar == null || setupMode) {
             return;
         }
         CharSequence subtitle = lastSnapshot == null
@@ -334,6 +455,10 @@ public class MainActivity extends AppCompatActivity {
 
     private void updateServiceBanner(boolean connected) {
         if (serviceBanner == null) {
+            return;
+        }
+        if (setupMode) {
+            serviceBanner.setVisibility(View.GONE);
             return;
         }
         boolean show = !connected && (everServiceConnected || serviceBannerTimedOut);
@@ -506,12 +631,16 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
+        if (setupMode)
+            return false;
         getMenuInflater().inflate(R.menu.main_actions, menu);
         return super.onCreateOptionsMenu(menu);
     }
 
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
+        if (setupMode)
+            return false;
         MenuItem graceful = menu.findItem(R.id.action_graceful_stop);
         MenuItem reload = menu.findItem(R.id.action_reload_tunnels);
         MenuItem reseed = menu.findItem(R.id.action_reseed);
@@ -553,6 +682,8 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean onOptionsItemSelected(@NonNull MenuItem item) {
+        if (setupMode)
+            return false;
         int id = item.getItemId();
         if (id == android.R.id.home) {
             getOnBackPressedDispatcher().onBackPressed();
@@ -613,8 +744,12 @@ public class MainActivity extends AppCompatActivity {
 
     /** Navigate without passing a service ticket to the torrent engine. */
     void openTransfers() {
-        if (!getSupportFragmentManager().isStateSaved())
-            openDetail(new TorrentsFragment(), TAG_TORRENTS, R.string.torrent_title);
+        if (getSupportFragmentManager().isStateSaved())
+            return;
+        Fragment existing = getSupportFragmentManager().findFragmentByTag(TAG_TORRENTS);
+        openDetail(new TorrentsFragment(), TAG_TORRENTS, R.string.torrent_title);
+        if (existing instanceof TorrentsFragment torrents && torrents.isAdded())
+            torrents.deliverIncomingTorrent();
     }
 
     /*
@@ -814,8 +949,8 @@ public class MainActivity extends AppCompatActivity {
         super.onStart();
         confirmations.start();
         if (viewModel != null) {
-            viewModel.setUiVisible(true);
-            if (pendingAutostart && !startAfterPermissionResult) {
+            viewModel.setUiVisible(!setupMode);
+            if (!setupMode && pendingAutostart && !startAfterPermissionResult) {
                 pendingAutostart = false;
                 getSharedPreferences("router_presentation", MODE_PRIVATE)
                         .edit()
@@ -857,6 +992,7 @@ public class MainActivity extends AppCompatActivity {
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         outState.putInt(STATE_SELECTED_NAV, selectedItemId);
         outState.putBoolean(STATE_START_AFTER_PERMISSION, startAfterPermissionResult);
+        outState.putBoolean(STATE_INCOMING_HANDLED, incomingTorrentHandled);
         super.onSaveInstanceState(outState);
     }
 }

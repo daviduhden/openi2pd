@@ -54,6 +54,23 @@ public class RouterViewModel extends AndroidViewModel {
     private InboxPicker inboxPicker;
     private HostsPicker hostsPicker;
     private CommentUi commentUi;
+    private TorrentIntent.Incoming incomingTorrent;
+
+    /* One external torrent intent retained until the session is selected. */
+    void queueIncomingTorrent(TorrentIntent.Incoming incoming) {
+        if (incoming != null)
+            incomingTorrent = incoming;
+    }
+
+    TorrentIntent.Incoming peekIncomingTorrent() {
+        return incomingTorrent;
+    }
+
+    TorrentIntent.Incoming takeIncomingTorrent() {
+        TorrentIntent.Incoming value = incomingTorrent;
+        incomingTorrent = null;
+        return value;
+    }
 
     InboxPicker inboxPicker() {
         return inboxPicker;

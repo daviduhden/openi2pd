@@ -524,6 +524,7 @@ public final class TorrentsFragment extends Fragment {
                 Map<String, String> fields = TorrentControl.fields(response);
                 status.setText("");
                 done.accept(fields);
+                deliverIncomingTorrent();
             } catch (IllegalArgumentException error) {
                 if (error instanceof TorrentControl.UserMessageException rejected
                         && rejected.messageRes() == R.string.torrent_page_stale) {
@@ -534,8 +535,53 @@ public final class TorrentsFragment extends Fragment {
                     return;
                 }
                 status.setText(getString(R.string.torrent_error, errorText(error)));
+                deliverIncomingTorrent();
             }
         });
+    }
+
+    /*
+     * Offer one external magnet or torrent document once the active
+     * session is known. The pending payload stays in the ViewModel
+     * until the operator confirms it in a view-owned dialog; a busy or
+     * not-yet-selected session leaves it queued for the next successful
+     * request completion.
+     */
+    void deliverIncomingTorrent() {
+        if (model == null || status == null || !isAdded() || busy
+                || currentTunnelName.isEmpty() || !dialogs.isCurrent(dialogs.token()))
+            return;
+        TorrentIntent.Incoming incoming = model.peekIncomingTorrent();
+        if (incoming == null || !ready())
+            return;
+        if (incoming.magnet()) {
+            incoming = model.takeIncomingTorrent();
+            if (incoming != null)
+                addMagnet(incoming.value());
+            return;
+        }
+        final String document = incoming.value();
+        final int selectedTunnel = tunnel;
+        dialogBuilder()
+                .setTitle(R.string.torrent_import_external_title)
+                .setMessage(R.string.torrent_import_external_message)
+                .onDismiss(() -> model.takeIncomingTorrent())
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.torrent_import_external_confirm, (dialog, which) -> {
+                    TorrentIntent.Incoming pending = model.takeIncomingTorrent();
+                    if (pending == null || pending.magnet() || !pending.value().equals(document)
+                            || selectedTunnel != tunnel || !ready())
+                        return;
+                    if (busy) {
+                        status.setText(R.string.torrent_busy);
+                        return;
+                    }
+                    busy = true;
+                    importTunnel = selectedTunnel;
+                    status.setText(R.string.torrent_importing);
+                    model.importTorrent(selectedTunnel, android.net.Uri.parse(document));
+                })
+                .show();
     }
 
     /*
@@ -1832,6 +1878,10 @@ public final class TorrentsFragment extends Fragment {
     }
 
     private void addMagnet() {
+        addMagnet("");
+    }
+
+    private void addMagnet(String initial) {
         var dialogOwner = dialogBuilder();
         if (!dialogOwner.ready())
             return;
@@ -1842,6 +1892,8 @@ public final class TorrentsFragment extends Fragment {
                 | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         input.setFilters(
                 new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(2048)});
+        if (initial != null && !initial.isEmpty())
+            input.setText(initial);
         layout.addView(input);
         var dialog = dialogOwner.setTitle(R.string.torrent_add_magnet)
                              .setView(layout)
