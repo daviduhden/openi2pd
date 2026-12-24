@@ -310,3 +310,13 @@ contracts) plus AGENTS/tracking/testing prose. No manual matrix is recorded
 on `a5361a4e0`; only push-triggered CodeQL default-setup run `51639288238`
 completed successfully there. Do not claim `a5361a4e0` or the uncommitted
 B1-B17 worktree fixes were validated by the `79cf34a95` matrix.
+
+## Manual CI triage continuation (2026-12-24, static)
+
+GCC-only test-source failures and warnings exposed by OpenSSL-branch runs
+(`CE-094`..`CE-099`), interop harness and mixed-router failures
+(`TF-994`..`TF-996`), and reduced-build fixture/timeout failures
+(`TF-997`..`TF-1002`) were corrected through `0ab2d8347`. Interop jobs
+`159735784358`/`159735784371` on `3968f3cd1` run `51674845295` passed after
+decoded staging and Java CRT signing fixes; mixed-router and full matrix
+evidence remain pending final manual CI. No local build or test ran.

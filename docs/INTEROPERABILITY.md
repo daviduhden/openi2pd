@@ -1820,3 +1820,18 @@ global network/router/verifier privilege separation; and Android
 device/UI, SELinux/AppArmor enforcing and package runtime evidence. No
 current-worktree build, CTest, sanitizer, Gradle, Java peer,
 mixed-router exchange, package or workflow result exists.
+
+## Manual interoperability evidence and follow-up (2026-12-24, static)
+
+Interop job runs `159735784358` (OpenSSL 4.x) and `159735784371` (OpenSSL
+3.x) on `3968f3cd1` in Linux run `51674845295` passed after decoded vector
+staging and Java CRT signing fixes. Mixed-router jobs still failed on that
+revision; diagnostics showed Java's installer-resource blocklist rejecting
+loopback `127.0.0.0/8` before NTCP2/SSU2 negotiation, plus Java's default
+low-bandwidth caps conflicting with native high-bandwidth peer selection.
+`66e59a18`/`0ab2d8347` disable the harness blocklist, require RouterInfo
+transport addresses and readiness before seeding, start Java before native,
+advertise high bandwidth and select the interactive session profile, and
+preserve Java/native failure logs. Final mixed-router and full matrix
+validation is pending on `0ab2d8347`; all earlier results remain historical
+evidence only.

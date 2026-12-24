@@ -268,8 +268,9 @@ namespace client
 	/// Pure HOST LOOKUP type 0..4 parse and exact-length validation.
 	I2CPHostLookupParse ParseI2CPHostLookupMessage (
 		const uint8_t * buf, size_t len, I2CPHostLookupRequest & request);
-	/// Java LookupDestJob deadline: 15 s default, then subtract 500 ms
-	/// when above 1.5 s so the reply precedes the client timeout.
+	/// Java LookupDestJob deadline: zero selects the 15 s default;
+	/// explicit values above 1.5 s subtract 500 ms so the reply precedes
+	/// the client timeout.
 	uint64_t GetI2CPHostLookupTimeoutMilliseconds (uint32_t requestTimeout);
 
 	/// Process-wide hint counters without session identifiers.

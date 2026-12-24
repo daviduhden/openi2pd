@@ -672,3 +672,13 @@ contracts), AGENTS/tracking and `docs/testing.md`. No manual matrix is
 recorded on `a5361a4e0`; only push-triggered CodeQL default-setup run
 `51639288238` completed successfully there. Do not attribute the
 `79cf34a95` matrix to `a5361a4e0` or to the uncommitted B1-B17 worktree.
+
+## Manual CI triage continuation (2026-12-24, static)
+
+Manual runs on `76cd4c1e9`, `1b1484553` and `3968f3cd1` exposed decoded
+vector staging, Java RSA identity signing, loopback blocklist/readiness,
+moved-from async completion and reduced-build fixture issues. Corrections
+through `0ab2d8347` are recorded in `docs/ci/COMPILATION-ERRORS.md`,
+`docs/ci/TEST-FAILURES.md` and `PROGRESS.md`; final manual matrix validation
+is pending for the current revision. Historical `v4.1.0` and
+`79cf34a95` evidence remains unchanged.

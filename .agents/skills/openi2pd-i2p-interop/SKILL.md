@@ -973,9 +973,12 @@ a new advertised network capability.
   list blocks 127.0.0.0/8 and makes Java reject loopback SSU2/NTCP2 peers
   before the handshake. Java defaults to low-bandwidth caps that native's
   high-bandwidth pool rejects, so set the test router's bandwidth class/caps
-  and session streaming profile instead of assuming fallback selection. On
-  failure print native startup/error lines and the Java router log files, not
-  just the last tail lines.
+  and session streaming profile instead of assuming fallback selection.
+  Java `RouterThrottleImpl` clamps `rejectStartupTime` to a 90 s minimum and
+  declines inbound tunnel builds until then, so wait out that window before
+  starting native; a declined build can mark the only peer bad. On failure
+  print native startup/error lines and the Java router log files, not just the
+  last tail lines.
 - Cross-check the rest of the December 24 alignment when touching these
   surfaces: SOCKS5 RESOLVE BND.PORT=1, I2PControl knownpeers/self and Java
   NETWORK_STATUS ordinals, HostLookup timeout (15 s default minus 500 ms

@@ -4624,3 +4624,44 @@ Load-bearing rules:
   the native unified 8 MiB ceiling; Android UI `TORRENT-CREATE-V1`/cancel
   commands; global network/router/verifier privilege separation; and Android
   device/UI, SELinux/AppArmor enforcing and package runtime evidence.
+
+## Manual CI triage and interoperability correction (2026-12-24, static)
+
+Manual runs on `76cd4c1e9`, `1b1484553` and `3968f3cd1` exposed concrete
+compile and test failures that static review had not seen. Corrections
+through `3968f3cd1`, `66e59a18` and `0ab2d8347` are Implemented / static,
+Pending CI compilation and Pending CI tests until the final manual matrix
+passes on the current revision:
+
+- `check-vectors.pl` stages decoded fixture bytes in a private
+  `File::Temp` file; never hand raw `.hex` manifests with comments to a
+  production parser. `IdentityExchange.java` signs Java destination wires
+  with `KeyGenerator.generateSigningKeys(type)` (CRT-backed RSA key) rather
+  than reconstructing a plain key from a key-stream tail.
+- The isolated mixed Java/native loopback router disables Java's
+  `router.blocklist.enable`: the installer resource blocklist marks
+  `127.0.0.0/8` as bogons and makes Java terminate SSU2/NTCP2 before the
+  handshake. Wait for Java's RouterInfo to carry both transport addresses
+  on the expected ports before seeding, start Java before native, and keep
+  the loopback Java peer selectable by advertising a high-bandwidth class
+  and interactive session profile.
+- `LeaseSetDestination::RequestDestinationForSend` must not move the async
+  completion into an unconditional helper lambda before the live
+  `boost::asio::post`; deliver the stopped-service failure directly and
+  move completion only into the posted handler. This fixes silent dropped
+  `NoLocalTunnels` replies and the `test-stream-creation-sync` /
+  `test-i2cp-session-lifecycle` timeouts.
+- Test fixtures now use the 600 s default POST total hold, run
+  `Init` + `ParseCmdline` + `Finalize` before constructing
+  `RouterContext` defaults, prove no refusal frame with `MSG_PEEK` EOF
+  after endpoint close, pass explicit `uint8_t*` to `TorrentFile::Save`,
+  avoid temporary strings in range loops, and construct sized vectors
+  directly without the GCC 16 array-bounds false positive. Concurrent
+  `RunnableClientDestination` overrides and the unused
+  `AddressBookSubscription::m_Book` reference were removed with callers
+  updated.
+- Evidence is recorded in `docs/ci/COMPILATION-ERRORS.md`,
+  `docs/ci/TEST-FAILURES.md`, `docs/ci/REGRESSION-PATTERNS.md` and
+  `PROGRESS.md`; historical `v4.1.0` release artifacts and validation are
+  untouched. Do not treat an earlier run as validation of the current
+  revision.

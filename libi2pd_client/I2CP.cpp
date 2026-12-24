@@ -517,9 +517,10 @@ namespace client
 	uint64_t GetI2CPHostLookupTimeoutMilliseconds (uint32_t requestTimeout)
 	{
 		constexpr uint64_t DEFAULT_HOST_LOOKUP_TIMEOUT = 15000;
-		uint64_t timeout = requestTimeout ? requestTimeout : DEFAULT_HOST_LOOKUP_TIMEOUT;
+		if (!requestTimeout) return DEFAULT_HOST_LOOKUP_TIMEOUT;
+		uint64_t timeout = requestTimeout;
 		if (timeout > 1500) timeout -= 500;
-		return timeout ? timeout : 1;
+		return timeout;
 	}
 
 	I2CPBlindingInfoResult ParseI2CPBlindingInfoMessage (

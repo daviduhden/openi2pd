@@ -166,7 +166,12 @@ java_pid=
 # Restart with the peer's signed RouterInfo in netDb and exchange
 # application payloads through both I2CP listeners. Start Java first so
 # its transports are listening before the native router can try to reach it.
+# Java RouterThrottleImpl clamps rejectStartupTime to 90 s and declines
+# inbound tunnel builds until then; wait out that window before starting
+# native so no declined build marks the only peer bad.
 start_java_server run
+printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
+sleep 100
 start_native run
 if ! timeout --kill-after=10s 240s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	-cp "$classpath" MixedRouterExchange client \

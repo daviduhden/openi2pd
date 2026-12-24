@@ -10935,3 +10935,36 @@ ceiling; Android UI `TORRENT-CREATE-V1`/cancel creation commands; global
 privilege separation and Android device/UI, SELinux/AppArmor enforcing and
 package runtime evidence. No local dynamic validation or commit/push was
 performed.
+
+## Manual CI triage and interoperability correction (2026-12-24, static)
+
+Manual runs on `76cd4c1e9`, `1b1484553` and `3968f3cd1` produced concrete
+compile and test failures; corrections through `3968f3cd1`, `66e59a18` and
+`0ab2d8347` are Implemented / static, Pending CI compilation and pending
+manual validation on the final revision.
+
+- `76cd4c1e9` Linux `51669014981` failed interop vector/identity and mixed
+  build/test jobs, and the reduced build exposed `NO_TORRENTS` compile paths.
+  `1b1484553` corrected `SigType` casing, `NO_TORRENTS` metadata visibility,
+  fixture qualifiers and interop parser constants.
+- `1b1484553` Linux `51672384296` showed vector manifests were passed as raw
+  `.hex` (ASCII/comments instead of decoded wire bytes), Java RSA identity
+  signing failed on a reconstructed plain key, mixed-router loopback was
+  blocked by Java's `127.0.0.0/8` bogon blocklist, and reduced CTest failed
+  `test-i2ptunnel-targets`, `test-stream-creation-sync`,
+  `test-routercontext-update-race`, `test-i2cp-session-lifecycle` and
+  `test-privsep-protocol`. OpenSSL 3 run `51669019946` also exposed GCC
+  test-source conversions/range-loop/array-bounds warnings plus missing
+  overrides/unused member warnings.
+- `3968f3cd1` staged decoded vector bytes, fixed Java identity signing,
+  removed the warning sources, fixed GCC test sources, added mixed-router
+  readiness/diagnostics/start order, and its interop jobs
+  `159735784358`/`159735784371` passed in run `51674845295`.
+- `66e59a18` fixed `Destination::RequestDestinationForSend` moved-from
+  completion (root cause of stream-creation-sync and I2CP
+  `NoLocalTunnels` timeouts), aligned POST/RouterContext/privsep fixtures and
+  the AddressBook constructor callers. `0ab2d8347` disabled the Java
+  loopback blocklist, added bandwidth/profile selection for the sole Java
+  peer and pinned the harness static checks.
+- Final manual matrix status: pending on `0ab2d8347`; historical `v4.1.0`
+  validation remains historical and is not attributed to these commits.

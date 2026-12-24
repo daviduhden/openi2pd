@@ -3022,3 +3022,21 @@ push-triggered CodeQL default-setup run that completed successfully;
 it is the only recorded run on that HEAD and is not a manual matrix.
 Do not claim the later worktree or `a5361a4e0` docs/checker changes
 were validated by the `79cf34a95` matrix.
+
+## Manual CI interoperability and reduced-build failures (2026-12-24, static)
+
+| ID | Run/job | Failure | Root cause and correction |
+|---|---|---|---|
+| TF-994 | `51669014981`/`51672384296` interop jobs | `interop-vectors` and `interop-reference-vectors` failed all valid I2NP/I2CP cases (12 failed, 1 known gap). | `check-vectors.pl` passed raw `.hex` fixture paths; `vector-peer` read ASCII comments/hex. Stage decoded bytes in `File::Temp` and add a maintenance-checker echo regression (`3968f3cd1`). |
+| TF-995 | `51672384296` interop jobs | `interop-identity` failed RSA-2048 with `DSAEngine.sign`/`toJavaRSAKey` "RSA keys must be at least 512 bits long". | `IdentityExchange` reconstructed a plain RSA key from the key-stream tail; generate signing keys and build the matching Destination certificate/padding (`3968f3cd1`). Interop jobs `159735784358`/`159735784371` passed on `3968f3cd1` run `51674845295`. |
+| TF-996 | `51669014981`/`51672384296` mixed jobs | Java I2CP client timed out waiting for native LeaseSet; native logged no peers/SSU2 Retry version rejection; Java log showed only startup warnings. | Java installer resource blocklist marks `127.0.0.0/8` as bogons, terminating loopback NTCP2/SSU2 before handshake; disable `router.blocklist.enable`, require transport addresses/ports in readiness, start Java before native, advertise high bandwidth and interactive profile, and print Java router logs on failure (`3968f3cd1`, `66e59a18`, `0ab2d8347`). |
+| TF-997 | `51672384296` reduced CTest #48 | `test-stream-creation-sync` timed out at 120 s. | `RequestDestinationForSend` moved `completion` into an unconditional `fail` lambda before the live post, emptying completion; deliver stopped-service failure directly and move only into the posted handler (`66e59a18`). |
+| TF-998 | `51672384296` reduced CTest #144 | `test-i2cp-session-lifecycle` timed out in `ReadFrame` after `NoLocalTunnels` status request. | Same moved-from completion dropped nonce-7 `NoLocalTunnels` status; fixed by the `Destination.cpp` correction (`66e59a18`). |
+| TF-999 | `51672384296` reduced CTest #11 | `test-i2ptunnel-targets:461` expected allow at 300 s window boundary. | Default total hold is 600 s; assert too-many at 300 s and allow after `now + 2 + 600` (`66e59a18`). |
+| TF-1000 | `51672384296` reduced CTest #72 | `test-routercontext-update-race:583` expected `ntcp4` unpublished after `SetUnreachable`. | Fixture called `config::Init()` without parsing defaults; use `Init` + `ParseCmdline` + `Finalize` in both cases (`66e59a18`). |
+| TF-1001 | `51672384296` reduced CTest #176 | `test-privsep-protocol:115` expected empty timeout after ninth endpoint violation. | Peer close reports EOF/error, not timeout; prove no refusal bytes with `recv(MSG_PEEK)` EOF (`66e59a18`). |
+| TF-1002 | `51672384296` reduced CTest #220 | `interop-vectors` failed with raw manifest parsing. | Same decoded staging defect as TF-994; `3968f3cd1` fixed both vector tests. |
+
+All items are Implemented / static, Pending CI compilation and Pending CI
+tests on the final revision. No local compiler, CTest, Java or network run
+was executed.

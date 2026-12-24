@@ -1290,3 +1290,26 @@ cancelled or push-triggered CodeQL-only runs separate from the manual
 matrix. Also verify ticket/checker source literals before changing a
 workflow diagnostic; `fd127dfa9` fixed the OpenBSD literal cases that
 survived the Gradle/vcpkg Dependabot synchronization.
+
+## Interop harness and async completion patterns (2026-12-24)
+
+- A differential runner must hand the harness decoded wire bytes, never a
+  `.hex` manifest with comments; keep an echo/negative fixture for the
+  staging contract. Java identity interoperability must sign with generated
+  CRT-backed signing keys, not a plain key reconstructed from a stream.
+- An isolated loopback Java router must disable the installer-resource
+  bogon blocklist (`127.0.0.0/8`); otherwise both NTCP2 and SSU2 terminate
+  before negotiation. Wait for RouterInfo transport addresses/network ID and
+  live TCP readiness before seeding, start Java before native, and make the
+  sole peer selectable for native's default high-bandwidth pool.
+- Never move an async completion into a helper lambda before the live post
+  path; stopped-service delivery must be an inline branch or the posted
+  handler sees a moved-from completion and callers silently stall. Cover
+  both live and stopped executors.
+- Unit fixtures that construct `RouterContext` must parse/finalize config
+  defaults; `config::Init()` alone leaves `GetOption` false. Verify peer
+  closure with `MSG_PEEK`/EOF rather than treating `Receive(0)` as timeout.
+- Test source fixes must match production types: `TorrentFile::Save` takes
+  `const uint8_t*`, range loops over `const char*` literals use pointer
+  variables, and GCC 16 vector size warnings are avoided by constructing the
+  final vector size directly.

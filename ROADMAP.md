@@ -3123,3 +3123,16 @@ gap (client send paths reject MetaLeaseSet without following entries), and
 FEAT-0001 wire version is 0.9.71. All current-tree changes remain
 Implemented / static, Pending CI compilation and Pending CI tests; the
 historical `79cf34a95` matrix is not current evidence.
+
+## December 24 manual CI triage continuation
+
+Finalize manual CI validation on the corrected interoperability and test
+fixtures: decoded vector-file staging and Java CRT key signing, loopback
+mixed-router blocklist/readiness/bandwidth fixes, `RequestDestinationForSend`
+completion handoff, POST/RouterContext/privsep fixture alignment, and GCC
+test compile/warning fixes. Exit criteria: all affected manual workflows
+compile and pass on the final revision, exact JUnit verdicts hold for the
+interop tests, and `docs/ci/*`, `PROGRESS.md`, `TODO.md`, agent knowledge and
+skills record the exact evidence. Keep historical `v4.1.0` results separate
+and retain all previously listed open residuals; no local build or test
+execution is permitted.

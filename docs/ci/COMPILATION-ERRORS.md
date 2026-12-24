@@ -3119,3 +3119,22 @@ cumulative inventories above and in `RUNTIME-ERRORS.md`; they predate
 the current architecture and do not validate any later tree. Do not
 merge them into the current matrix or claim that the old revisions
 were re-run.
+
+## Manual CI compile and warning corrections (2026-12-24, static)
+
+Runs on `76cd4c1e9` and `1b1484553` exposed GCC-only test compile failures
+and warnings after earlier source-contract stops were removed. They are
+recorded here as historical evidence; final correction validation is
+pending on `0ab2d8347`.
+
+| ID | Evidence | Cause and correction |
+|---|---|---|
+| CE-094 | `51669014981` reduced build; `76cd4c1e9` | `NO_TORRENTS` excluded the shared metadata ceiling and test qualifiers; moved `MAX_TORRENT_METADATA_SIZE` outside the guard and qualified `LeaseSetLookupTestAccess`/`eECIESx25519BlkGalicClove` (`1b1484553`). |
+| CE-095 | `51669019946` gcc job `159722224551` | `test-torrent-payload-storage.cpp:253,347` and `test-torrents-security.cpp:1012,1013` passed `std::string::data()` to `TorrentFile::Save(const uint8_t*)`; cast explicitly (`3968f3cd1`). |
+| CE-096 | `51669019946` gcc job `159722224551` | `test-torrents-verify-parity.cpp:763` bound a `const std::string&` range-loop variable to `const char*` temporaries; iterate `const char*` (`3968f3cd1`). |
+| CE-097 | `51669019946` gcc job `159722224551` | GCC 16 emitted `-Warray-bounds` for initializer-list vector construction followed by `resize` in `test-i2cp-session-lifecycle.cpp:242,245`; construct the sized vector directly (`3968f3cd1`). |
+| CE-098 | `51669014981`/`51672384296` build logs | `RunnableClientDestination::Start/Stop` lacked `override`; `AddressBookSubscription::m_Book` was an unused private reference; added overrides, removed the member/constructor parameter and updated test callers (`3968f3cd1`). |
+| CE-099 | `51669014981` mixed build | `MixedRouterExchange.java` and `IdentityExchange.java` used nonexistent `SigType.EDDSA_SHA512_Ed25519`; corrected to `EdDSA_SHA512_Ed25519` (`1b1484553`). |
+
+No compiler, configure or test was run locally for these corrections; exact
+new-run results are pending final manual CI.
