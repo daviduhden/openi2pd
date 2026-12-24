@@ -142,8 +142,9 @@ were corrected statically and then re-run:
   `opt_prefix/share/i2pd/certificates`, declares `zlib-ng-compat`, and
   the workflow checks trust anchors recursively;
   `check-packaging-inventory.pl` and its fixture now require the same
-  Linux Homebrew zlib provider. Final Homebrew validation is pending on
-  the current revision.
+  Linux Homebrew zlib provider. This earlier pending status is superseded
+  by the final `79cf34a95` matrix (`51614061005` passed x86_64/arm64;
+  `51612713299` arm64 transient SIGILL passed on rerun).
 - Floor `system OpenSSL 3.0` jobs on `cec2197fc` (`159173035034`,
   `159173035039`) passed all runtime tests but failed
   `tools-inventory-static` under Ubuntu CMake 3.28 because a standalone
@@ -155,16 +156,19 @@ were corrected statically and then re-run:
 - Linux OpenSSL 3.x `51507566625` on `60c572f71` passed its runtime
   suite and clean-group rerun but failed `perl-packaging-inventory`
   after the formula moved to `zlib-ng-compat`; the inventory checker was
-  corrected in `2f03deae6`. Final native, Android, OpenBSD, Windows,
-  sanitizer and packaging matrices on the current `main` revision are
-  pending; the historical runs above do not validate unpublished
-  changes.
+  corrected in `2f03deae6`. The final native, Android, OpenBSD, Windows,
+  sanitizer and packaging matrices on `79cf34a95` passed (see the table
+  below); historical runs remain attributed to their own revisions.
 - Manual Security run `51500687170` failed dependency-review with Bad
-  Request when given full 40-character SHAs; the earlier successful run
-  used short 9-character SHAs, and short-SHA dispatches succeeded on
-  `cec2197fc` (`51503161409`), `60c572f71` (`51507630509`) and
-  `2f03deae6` (`51510822258`). Final Security dispatch continues to use
-  short SHAs.
+  Request because its base-ref input was a malformed 39-character SHA
+  (`e2bb96a45ff46f0c0e64b72ffbb5e1ebcac51ca`, missing the `c` after the
+  9-character prefix), not because the API rejects full 40-character
+  SHAs. The actual 40-character commit is
+  `e2bb96a45cff46f0c0e64b72ffbb5e1ebcac51ca`; full-revision Security
+  review passed on `79cf34a95` (`51612745096`), while earlier short-SHA
+  dispatches (`51503161409`, `51507630509`, `51510822258`) also
+  succeeded. Validate the exact revision string before dispatch and
+  do not diagnose this as a 40-character API failure.
 - Fedora `51503147300` (on `cec2197fc`) exposed three packaging failures:
   Fedora 44/45/Rawhide RPM builds failed `BuildRequires` for
   `pkgconfig(systemd)` despite `systemd-devel` because Fedora 44+ ships
@@ -174,22 +178,23 @@ were corrected statically and then re-run:
   SELinux error. `b988e1160` adds explicit `BuildRequires:
   pkgconfig(systemd)` to both specs and helper, replaces the tunable
   syslog interface with explicit gated AF_UNIX allows, and updates
-  SELinux contracts/docs. A fresh Fedora run is pending; it is slow
-  because Mock rebuilds the full source tree.
+  SELinux contracts/docs. The earlier pending Fedora run was superseded
+  by the `79cf34a95` Fedora `51612645099` matrix pass below (RPM/Mock/
+  SELinux compile, with 211 selected = 203 passed + 8 capability skips).
 - Artix `2f03deae6`/`51510793568` failed `openi2pd-dinit` and the other
   init recipes with unresolved `openi2pd` runtime dependency because the
   split base package is built in the same container run but not yet in
   the pacman database. `cdd970f92` passes `makepkg --nodeps` while
   keeping explicit build-package installation, `.SRCINFO` comparison,
-  namcap and combined `pacman -U` validation; a fresh Arch/Artix run is
-  pending.
+  namcap and combined `pacman -U` validation; the subsequent
+  `79cf34a95` Arch/Artix run `51612639313` passed all ten rows.
 - Reproducibility `2f03deae6`/`51510797868` (and `2f03` AppArmor job
   `159198888848`) proved every `.deb`, `.ddeb`, `.dsc` and source
   tarball byte-identical; only `.buildinfo` differed in wall-clock
   `Build-Date` and `.changes` in the embedded buildinfo checksum.
   `reproducibility-compare.sh` now excludes those metadata files and
-  compares actual binary/source package artifacts; a fresh AppArmor/
-  reproducibility run is pending.
+  compares actual binary/source package artifacts; AppArmor/reproducibility
+  run `51612724948` passed on `79cf34a95`.
 - `451da84c2`/`51523736281` Fedora RPM builds compiled and installed on
   44/45/Rawhide but failed `%check` in exactly three legacy DSA-SHA1
   fixtures (`test-routerinfo-java213-parsing`,
@@ -198,7 +203,8 @@ were corrected statically and then re-run:
   `rh-allow-sha1-signatures = no`; both specs now create a temporary
   `OPENSSL_CONF` including `/etc/ssl/openssl.cnf` with
   `rh-allow-sha1-signatures = yes` scoped to `%check`. The Mock rebuild
-  still needs a fresh run.
+  and final Fedora matrix passed on `79cf34a95` (`51612645099`), with the
+  corrected 203 passed + 8 capability-skip count.
 - Arch/Artix `2f03deae6`/`51510793568` and `8fa304004`/`51521989431`
   failed at `missing filtered documentation license` after a successful
   package build/install. Official Arch/Artix container images apply
@@ -224,25 +230,27 @@ were corrected statically and then re-run:
   transient mirror download failures (bounded `pacman_install` retries),
   and Arch Boost.Asio 1.92 did not complete chained `AsyncClose`→`Close`→
   `Terminate` posts in one `poll()` (all tests now drain ready handlers in
-  a bounded loop via `tests/io-context-drain.h`). A fresh Arch/Artix run is
-  pending.
-- Fedora `7f7592909`/`51536441751`: the Mock rebuild succeeded (211/211
-  tests passed and all RPMs built), and Fedora 44 build/check passed
-  211/211 before the helper failed on rpmlint errors
-  (`use-of-RPM_SOURCE_DIR`, `logrotate-log-dir-not-packaged`, technical
-  spelling terms) and a grep misuse that treated the spec text as a
-  filename. Fedora 45/Rawhide hit the 75-minute container timeout during
-  concurrent LTO builds. Static follow-up derives the checksum directory
-  from `%{SOURCE0}`, adds `contrib/rpm/i2pd.rpmlintrc` passed with
-  `--rpmlintrc`, fixes the grep here-string, and raises the RPM job and
-  container timeouts. Follow-up run `9d41ebab5`/`51552599404` passed the
-  complete Fedora 44 and 45 RPM/rpmlint/payload checks with 211/211 tests;
-  rawhide rpmlint 2.10 downgraded technical spellings to warnings and
-  reported the now-unused spelling filter as `E: unused-rpmlintrc-filter`,
-  while Mock hit the 6000 s container timeout during concurrent LTO. The
-  specs now avoid those technical spellings in summaries/descriptions,
-  `i2pd.rpmlintrc` keeps only the runtime logrotate filter, and Mock uses
-  the same 12600 s/300 min budget. A fresh Fedora run is pending.
+  a bounded loop via `tests/io-context-drain.h`). Arch/Artix run
+  `51612639313` passed all ten rows on `79cf34a95`.
+- Fedora `7f7592909`/`51536441751`: the Mock rebuild succeeded (211
+  selected tests: 203 passed + 8 capability skips, and all RPMs built),
+  and Fedora 44 build/check selected the same split before the helper
+  failed on rpmlint errors (`use-of-RPM_SOURCE_DIR`,
+  `logrotate-log-dir-not-packaged`, technical spelling terms) and a grep
+  misuse that treated the spec text as a filename. Fedora 45/Rawhide hit
+  the 75-minute container timeout during concurrent LTO builds. Static
+  follow-up derives the checksum directory from `%{SOURCE0}`, adds
+  `contrib/rpm/i2pd.rpmlintrc` passed with `--rpmlintrc`, fixes the grep
+  here-string, and raises the RPM job and container timeouts. Follow-up
+  run `9d41ebab5`/`51552599404` passed the complete Fedora 44 and 45
+  RPM/rpmlint/payload checks with 211 selected (203 passed + 8 capability
+  skips; no clean-group rerun); rawhide rpmlint 2.10 downgraded technical
+  spellings to warnings and reported the now-unused spelling filter as
+  `E: unused-rpmlintrc-filter`, while Mock hit the 6000 s container
+  timeout during concurrent LTO. The specs now avoid those technical
+  spellings in summaries/descriptions, `i2pd.rpmlintrc` keeps only the
+  runtime logrotate filter, and Mock uses the same 12600 s/300 min budget.
+  The final Fedora `51612645099` run passed on `79cf34a95`.
 - `8fa304004`/`51521985153` passed AppArmor and both Debian package
   reproducibility comparisons after excluding `.buildinfo`/`.changes`
   wall-clock metadata; all actual package and source artifacts matched.
@@ -252,8 +260,8 @@ were corrected statically and then re-run:
   Homebrew, Security, TSan, Agent Knowledge and Packaging metadata
   runs; `b988e1160` passed the remaining native/Windows/OpenBSD/
   TSan/Debian, Packaging and Agent runs, and `8fa304004` passed the
-  correctness/reproducibility lanes; final Fedora/Arch/Mock evidence
-  remains pending.
+  correctness/reproducibility lanes; the final Fedora/Arch/Mock evidence
+  was subsequently validated on `79cf34a95` (`51612645099`/`51612639313`).
 
 ## Final December 24 validation on 79cf34a95
 
@@ -273,7 +281,7 @@ Fedora/Arch-Artix/Asio-drain corrections. Exact run evidence:
 | Packaging | `51612650351` | Service contracts, service-install matrix including dinit, static musl, container image and Debian packages success |
 | Debian derivatives | `51612707008` | Debian stable/testing/unstable, Devuan stable/testing/unstable, Ubuntu 24.04/26.04/26.10 and Debian stable upgrade lifecycle success; opt-in Ubuntu upgrade lifecycle and piuparts skipped |
 | Arch and Artix | `51612639313` | All ten stable/git Arch and Artix OpenRC/runit/s6/dinit rows success through makepkg/namcap/.SRCINFO/pacman install/reinstall/upgrade/remove and static init checks; opt-in clean-chroot skipped |
-| Fedora RPM/Atomic | `51612645099` | Fedora 44, 45 and Rawhide RPM builds, 211/211 `%check`, rpmlint, Mock rebuild and SELinux policy compile success; opt-in Cloud VM and bootc/Atomic VM skipped |
+| Fedora RPM/Atomic | `51612645099` | Fedora 44, 45 and Rawhide RPM builds, 211 selected `%check` tests (203 passed + 8 capability skips; no clean-group rerun), rpmlint, Mock rebuild and SELinux policy compile success; opt-in Cloud VM and bootc/Atomic VM skipped |
 | Homebrew | `51614061005` | x86_64 and arm64 style/audit/source-install/test/linkage/services-info/layout success; earlier `51612713299` arm64 run had a transient `i2pd --version` SIGILL exit 132 before functional tests and passed on rerun |
 | AppArmor/reproducibility | `51612724948` | AppArmor parse/static contract success; Debian two-build package comparison success with identical actual package/source artifacts |
 | Packaging metadata | `51612719187` | Packaging metadata check success |
@@ -286,5 +294,19 @@ quality, Debian piuparts/Ubuntu upgrade, Arch clean-chroot, Fedora Cloud/
 bootc VM) and unexecuted runtime checks (package service starts,
 Fedora VM installation, AppArmor/SELinux enforcing, bottle publication,
 non-Debian binary reproducibility) remain outside this validation. The
-tracking/documentation commit that follows is documentation-only relative to
-the validated code revision.
+matrix passed without the manual `warnings_as_errors` input, so it is not a
+strict-warning-free build: first-party warnings `CW-DEC24-01..05` and
+external packaging/toolchain diagnostics remain recorded in
+[COMPILATION-WARNINGS.md](ci/COMPILATION-WARNINGS.md). The follow-up
+packaging commit `d58a7106c` failed Service contracts on the pinned status
+token (`51632966667`, job `159596589372`); `baefe79ca` restored it and
+Packaging `51635681118` passed.
+
+The coordination-policy commits that follow (`75e774327`/`491cd7b95`/
+`a5361a4e0`) are not purely documentation-only relative to `79cf34a95`:
+they change `.agent-knowledge-validator.toml`, `.agents/skills/**` and
+`tests/check-agent-skills.cmake` (new 19-skill inventory and coordination
+contracts) plus AGENTS/tracking/testing prose. No manual matrix is recorded
+on `a5361a4e0`; only push-triggered CodeQL default-setup run `51639288238`
+completed successfully there. Do not claim `a5361a4e0` or the uncommitted
+B1-B17 worktree fixes were validated by the `79cf34a95` matrix.

@@ -20,6 +20,7 @@ use File::Basename qw(dirname);
 use File::Copy     qw(copy);
 use File::Find     ();
 use File::Path     qw(make_path);
+use Cwd            qw(getcwd);
 use File::Spec;
 use File::Temp  qw(tempdir);
 use FindBin     qw($Bin);
@@ -86,6 +87,41 @@ sub run_checker {
     my ( $code, $kind, $detail ) =
       decode_wait_status( $pid, $waited, $?, $wait_error );
     $text .= "run_checker: $kind ($detail)\n" if $kind ne 'exit';
+    return ( $code, $text, $kind, $detail );
+}
+
+sub executable_available {
+    my ($name) = @_;
+    for my $directory ( File::Spec->path ) {
+        next unless defined $directory && length $directory;
+        my $candidate = File::Spec->catfile( $directory, $name );
+        return 1 if -f $candidate && -x $candidate;
+    }
+    return 0;
+}
+
+sub run_command {
+    my ( $program, @arguments ) = @_;
+    my $pid = open3( my $input, my $output, undef, $program, @arguments );
+    close $input;
+    binmode $output;
+    my $text = '';
+    while ( my $chunk = <$output> ) {
+        $text .= $chunk;
+    }
+    close $output;
+    my $waited;
+    my $wait_error = 0;
+    while (1) {
+        $waited     = waitpid( $pid, 0 );
+        $wait_error = 0 + $!;
+        last if $waited == $pid;
+        next if $waited == -1 && $! == EINTR;
+        last;
+    }
+    my ( $code, $kind, $detail ) =
+      decode_wait_status( $pid, $waited, $?, $wait_error );
+    $text .= "run_command: $kind ($detail)\n" if $kind ne 'exit';
     return ( $code, $text, $kind, $detail );
 }
 
@@ -355,6 +391,7 @@ sub workflow_crash_fixtures {
     validation_workflow_fixtures( $tmp, $checker );
     linux_build_action_fixtures( $tmp, $checker );
     agent_maintenance_workflow_fixtures( $tmp, $checker );
+    security_workflow_fixtures( $tmp, $checker );
     reusable_workflow_fixtures( $tmp, $checker );
     packaging_workflow_fixtures( $tmp, $checker );
     return;
@@ -385,6 +422,188 @@ sub trigger_fixtures {
     return;
 }
 
+sub security_workflow_fixtures {
+    my ( $tmp, $checker ) = @_;
+    my $security = File::Spec->catfile( $tmp, '.github', 'workflows',
+        'security.yml' );
+    my $security_source = read_fixture_file($security);
+    my ( $code, $out );
+    my $resolved_base =
+      q{base-ref: ${{ steps.review_refs.outputs.base_sha }}};
+    my $raw_base = q{base-ref: ${{ inputs.base_ref }}};
+    my $raw = $security_source;
+    ok( $raw =~ s/\Q$resolved_base\E/$raw_base/x,
+        'security fixture restores the raw dependency-review base input' );
+    write_file( $security, $raw );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker rejects raw dependency-review base_ref' );
+    like(
+        $out,
+        qr/must[ ]not[ ]pass[ ]raw[ ]base_ref/x,
+        'raw dependency-review input diagnostic is explicit'
+    );
+    write_file( $security, $security_source );
+
+    my ($step) = $security_source =~
+      /^[ ]{6}- name: Resolve review revision inputs to full commit SHAs\n(.*?)(?=^[ ]{6}- name:|^[ ]{6}uses:|\z)/msx;
+    my ($script_text) = defined($step)
+      ? ( $step =~ /^[ ]{8}run: \|\n(.*)\z/msx )
+      : ();
+    ok( defined $script_text,
+        'security workflow contains an extractable reference resolver' );
+    if ( !defined $script_text ) {
+        return;
+    }
+    $script_text =~ s/^[ ]{10}//mgx;
+
+    my $ready = $^O ne 'MSWin32'
+      && executable_available('git')
+      && executable_available('bash');
+  SKIP: {
+        skip 'reference resolver fixture requires POSIX bash and git', 14
+          unless $ready;
+        my $fixture = tempdir( CLEANUP => 1 );
+        my $repo    = File::Spec->catdir( $fixture, 'repo' );
+        my $script  = File::Spec->catfile( $fixture, 'resolve.sh' );
+        my $output  = File::Spec->catfile( $fixture, 'github-output.txt' );
+        write_file( $script, $script_text );
+        my ( $init_code, $init_out ) =
+          run_command( 'git', 'init', '-q', $repo );
+        BAIL_OUT("git init fixture failed: $init_out\n") if $init_code != 0;
+        ( $code, $out ) =
+          run_command( 'git', '-C', $repo, 'symbolic-ref',
+            'HEAD', 'refs/heads/main' );
+        BAIL_OUT("git symbolic-ref fixture failed: $out\n") if $code != 0;
+        write_file( File::Spec->catfile( $repo, 'base.txt' ), "base\n" );
+        ( $code, $out ) =
+          run_command( 'git', '-C', $repo, 'add', 'base.txt' );
+        BAIL_OUT("git add fixture failed: $out\n") if $code != 0;
+        ( $code, $out ) = run_command( 'git', '-C', $repo,
+            '-c', 'user.name=Maintenance Fixture',
+            '-c', 'user.email=fixture@example.invalid',
+            'commit', '-q', '-m', 'base' );
+        BAIL_OUT("git commit fixture failed: $out\n") if $code != 0;
+        my ( $base_code, $base_out ) =
+          run_command( 'git', '-C', $repo, 'rev-parse', 'HEAD' );
+        BAIL_OUT("git rev-parse base failed: $base_out\n")
+          if $base_code != 0;
+        ( my $base_sha = $base_out ) =~ s/\s+\z//x;
+        write_file( File::Spec->catfile( $repo, 'head.txt' ), "head\n" );
+        ( $code, $out ) =
+          run_command( 'git', '-C', $repo, 'add', 'head.txt' );
+        BAIL_OUT("git add head fixture failed: $out\n") if $code != 0;
+        ( $code, $out ) = run_command( 'git', '-C', $repo,
+            '-c', 'user.name=Maintenance Fixture',
+            '-c', 'user.email=fixture@example.invalid',
+            'commit', '-q', '-m', 'head' );
+        BAIL_OUT("git commit head fixture failed: $out\n") if $code != 0;
+        my ( $head_code, $head_out ) =
+          run_command( 'git', '-C', $repo, 'rev-parse', 'HEAD' );
+        BAIL_OUT("git rev-parse head failed: $head_out\n")
+          if $head_code != 0;
+        ( my $head_sha = $head_out ) =~ s/\s+\z//x;
+        ( $code, $out ) = run_command( 'git', '-C', $repo, 'branch',
+            'review-head', $head_sha );
+        BAIL_OUT("git branch fixture failed: $out\n") if $code != 0;
+        ( $code, $out ) = run_command( 'git', '-C', $repo, 'branch',
+            'ambiguity-probe', $head_sha );
+        BAIL_OUT("git branch ambiguity fixture failed: $out\n")
+          if $code != 0;
+        ( $code, $out ) = run_command( 'git', '-C', $repo, 'tag',
+            'ambiguity-probe', $head_sha );
+        BAIL_OUT("git tag ambiguity fixture failed: $out\n")
+          if $code != 0;
+        ( $code, $out ) = run_command( 'git', '-C', $repo, 'branch',
+            'cafe', $head_sha );
+        BAIL_OUT("git branch all-hex fixture failed: $out\n")
+          if $code != 0;
+        my $hex_branch = '0000000000000000000000000000000000000001';
+        ( $code, $out ) = run_command( 'git', '-C', $repo, 'branch',
+            $hex_branch, $head_sha );
+        BAIL_OUT("git branch 40-hex fixture failed: $out\n")
+          if $code != 0;
+
+        my $resolve = sub {
+            my ( $base_ref, $head_ref ) = @_;
+            write_file( $output, '' );
+            my $previous = getcwd();
+            chdir $repo or die "chdir $repo: $!\n";
+            local $ENV{BASE_REF}     = $base_ref;
+            local $ENV{HEAD_REF}     = $head_ref;
+            local $ENV{GITHUB_OUTPUT} = $output;
+            my ( $result_code, $result_out ) =
+              run_command( 'bash', $script );
+            chdir $previous or die "restore cwd $previous: $!\n";
+            return ( $result_code, $result_out, read_fixture_file($output) );
+        };
+
+        my ( $result_code, $result_out, $produced ) =
+          $resolve->( $base_sha, $base_sha );
+        is( $result_code, 0, 'resolver accepts a full 40-hex commit SHA' );
+        like(
+            $produced,
+            qr/\Abase_sha=\Q$base_sha\E\nhead_sha=\Q$base_sha\E\n\z/x,
+            'resolved full SHA outputs are emitted'
+        );
+
+        ( $result_code, $result_out, $produced ) =
+          $resolve->( $base_sha, 'review-head' );
+        is( $result_code, 0, 'resolver accepts a short branch ref' );
+        like(
+            $produced,
+            qr/\Abase_sha=\Q$base_sha\E\nhead_sha=\Q$head_sha\E\n\z/x,
+            'short branch ref resolves to the full commit SHA'
+        );
+
+        ( $result_code, $result_out, $produced ) =
+          $resolve->( $base_sha, 'cafe' );
+        is( $result_code, 0, 'resolver accepts an all-hex short branch name' );
+        like(
+            $produced,
+            qr/\Abase_sha=\Q$base_sha\E\nhead_sha=\Q$head_sha\E\n\z/x,
+            'all-hex short branch resolves to the full commit SHA'
+        );
+
+        ( $result_code, $result_out, $produced ) =
+          $resolve->( $base_sha, $hex_branch );
+        is( $result_code, 0, 'resolver accepts a 40-hex branch name' );
+        like(
+            $produced,
+            qr/\Abase_sha=\Q$base_sha\E\nhead_sha=\Q$head_sha\E\n\z/x,
+            '40-hex branch resolves to the full commit SHA'
+        );
+
+        my $short_sha = substr( $base_sha, 0, 39 );
+        ( $result_code, $result_out, $produced ) =
+          $resolve->( $base_sha, $short_sha );
+        isnt( $result_code, 0, 'resolver rejects a malformed 39-character SHA' );
+        like(
+            $result_out,
+            qr/full[ ]40-character[ ]lowercase[ ]SHA/x,
+            'malformed SHA diagnostic is explicit'
+        );
+
+        ( $result_code, $result_out, $produced ) =
+          $resolve->( $base_sha, 'unknown-review-ref' );
+        isnt( $result_code, 0, 'resolver rejects an unresolved ref' );
+        like(
+            $result_out,
+            qr/does[ ]not[ ]resolve[ ]to[ ]a[ ]commit/x,
+            'unresolved ref diagnostic is explicit'
+        );
+
+        ( $result_code, $result_out, $produced ) =
+          $resolve->( $base_sha, 'ambiguity-probe' );
+        isnt( $result_code, 0, 'resolver rejects an ambiguous branch/tag ref' );
+        like(
+            $result_out,
+            qr/ambiguous[ ]git[ ]ref/x,
+            'ambiguous ref diagnostic is explicit'
+        );
+    }
+    return;
+}
+
 sub reusable_workflow_fixtures {
     my ( $tmp, $checker ) = @_;
     my ( $code, $out );
@@ -393,14 +612,20 @@ sub reusable_workflow_fixtures {
     my $reusable = File::Spec->catfile( $workflows, 'reusable-probe.yml' );
     my $caller   = File::Spec->catfile( $workflows, 'probe-caller.yml' );
     write_file( $reusable,
-            "name: Probe\non:\n  workflow_call:\n"
+            "---\nname: Probe\non:\n  workflow_call:\n"
           . "permissions:\n  contents: read\n"
+          . "concurrency:\n  group: probe-\${{ github.ref }}\n"
+          . "  cancel-in-progress: false\n"
           . "jobs:\n  probe:\n    runs-on: ubuntu-latest\n"
+          . "    timeout-minutes: 5\n"
           . "    steps:\n      - run: echo probe\n" );
     my $caller_text =
-        "name: Probe caller\non:\n  workflow_dispatch:\n"
+        "---\nname: Probe caller\non:\n  workflow_dispatch:\n"
       . "permissions:\n  contents: read\n"
+      . "concurrency:\n  group: probe-caller-\${{ github.ref }}\n"
+      . "  cancel-in-progress: false\n"
       . "jobs:\n  call:\n"
+      . "    timeout-minutes: 5\n"
       . "    uses: ./.github/workflows/reusable-probe.yml\n";
     write_file( $caller, $caller_text );
     ( $code, $out ) = run_checker($checker);
@@ -408,9 +633,12 @@ sub reusable_workflow_fixtures {
     trigger_fixtures( $checker, $caller, $caller_text );
 
     my $orphan =
-          "name: Probe caller\non:\n  workflow_dispatch:\n"
+          "---\nname: Probe caller\non:\n  workflow_dispatch:\n"
         . "permissions:\n  contents: read\n"
+        . "concurrency:\n  group: probe-caller-\${{ github.ref }}\n"
+        . "  cancel-in-progress: false\n"
         . "jobs:\n  noop:\n    runs-on: ubuntu-latest\n"
+        . "    timeout-minutes: 5\n"
         . "    # uses: ./.github/workflows/reusable-probe.yml\n"
         . "    steps:\n      - run: echo noop\n";
     write_file( $caller, $orphan );
@@ -424,7 +652,8 @@ sub reusable_workflow_fixtures {
     );
 
     my $step = $caller_text . "  test:\n"
-      . "    runs-on: ubuntu-latest\n    steps:\n      - run: ";
+      . "    runs-on: ubuntu-latest\n    timeout-minutes: 5\n"
+      . "    steps:\n      - run: ";
     write_file( $caller, $step . "ctest\n" );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'bare inline CTest is an execution' );
@@ -432,17 +661,28 @@ sub reusable_workflow_fixtures {
         'bare CTest lacks the nonempty selection guard' );
     like( $out, qr/ctest[ ]invocation[ ]lacks[ ]--output-junit/x,
         'bare CTest lacks JUnit evidence' );
+    like( $out, qr/executing[ ]ctest[ ]invocation[ ]lacks[ ]-j/x,
+        'bare CTest lacks the explicit concurrency flag' );
 
-    my $valid = q{ctest -R 'a|b' --no-tests=error --output-junit "a;b.xml"};
+    my $valid = q{ctest -j 2 -R 'a|b' --no-tests=error --output-junit "a;b.xml"};
     write_file( $caller, $step . "ctest -N && $valid\n" );
     ( $code, $out ) = run_checker($checker);
-    is( $code, 0, 'quoted separators stay inside CTest arguments' );
+    is( $code, 0, 'quoted separators and separate -N stay valid CTest arguments' );
+    write_file( $caller,
+        $step . q{ctest --no-tests=error --output-junit "out.xml"} . "\n" );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'executing CTest needs -j' );
+    like( $out, qr/executing[ ]ctest[ ]invocation[ ]lacks[ ]-j/x,
+        'missing CTest concurrency diagnostic is explicit' );
+    write_file( $caller, $step . q{ctest --parallel=2 --no-tests=error --output-junit "out.xml"} . "\n" );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 0, 'parallel long form satisfies the CTest concurrency contract' );
     for my $operand (
         q{""}, q{''}, '--verbose', '> log', q{},
         '2>/dev/null', '2>&1', '1>log', 'report>log', '"report">log'
       )
     {
-        my $command = "ctest.exe --no-tests=error --output-junit $operand";
+        my $command = "ctest.exe -j 1 --no-tests=error --output-junit $operand";
         write_file( $caller, $step . "$command\n" );
         ( $code, $out ) = run_checker($checker);
         is( $code, 1, 'JUnit needs a nonempty report path' );
@@ -597,9 +837,9 @@ q{Android AVD producer and emulator must share a verified lookup directory};
     write_file( $android, $android_source );
     my $api_floor_check = q{grep -Fxq "minSdkVersion:'29'" <<<"$badging"};
     my @api_floor_checks = $android_source =~ /\Q$api_floor_check\E/gx;
-    is( scalar @api_floor_checks, 2,
-        'signer guards both APKs at the API 29 floor' );
-    for my $mutated_check ( 1 .. 2 ) {
+    is( scalar @api_floor_checks, 8,
+        'split, universal, instrumentation, unsigned and signer APKs guard the API 29 floor' );
+    for my $mutated_check ( 7 .. 8 ) {
         my $candidate = $android_source;
         my $seen      = 0;
         $candidate =~ s/\Q$api_floor_check\E/
@@ -607,15 +847,34 @@ q{Android AVD producer and emulator must share a verified lookup directory};
           ? q{grep -Fxq "minSdkVersion:'24'" <<<"$badging"}
           : $api_floor_check
         /gex;
-        isnt( $candidate, $android_source, 'fixture lowers one API-floor match' );
+        isnt( $candidate, $android_source, 'fixture lowers one signer API-floor match' );
         write_file( $android, $candidate );
         ( $code, $out ) = run_checker($checker);
         is( $code, 1, 'workflow checker rejects API-floor drift' );
         like(
             $out,
             qr/exact[ ]APK[ ]API[ ]floor[ ]check[ ]missing/x,
-            'diagnostic identifies the API-floor check'
+            'diagnostic identifies the signer API-floor check'
         );
+    }
+    for my $entry (
+        [ 1, qr/APK[ ]verification[ ]must[ ]check[ ]API[ ]29[ ]floor/x ],
+        [ 4, qr/unsigned[ ]APK[ ]verification[ ]must[ ]check[ ]API[ ]29[ ]floor/x ]
+      )
+    {
+        my ( $mutated_check, $diagnostic ) = @{$entry};
+        my $candidate = $android_source;
+        my $seen      = 0;
+        $candidate =~ s/\Q$api_floor_check\E/
+          ++$seen == $mutated_check
+          ? q{true}
+          : $api_floor_check
+        /gex;
+        isnt( $candidate, $android_source, 'fixture removes one produced-APK API check' );
+        write_file( $android, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker rejects lost unsigned APK API-floor coverage' );
+        like( $out, $diagnostic, 'diagnostic identifies the produced-APK floor gap' );
     }
     write_file( $android, $android_source );
     my $unsafe_permissions = $android_source;
@@ -698,7 +957,20 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         [ '-DI2PD_ANDROID_X64_PREFIX=',  '-DI2PD_ANDROID_ARM64_PREFIX=' ],
         [ 'for abi in arm64-v8a x86_64;', 'for abi in arm64-v8a;' ],
         [ q{test "$architectures" = "$abi"}, 'true' ],
-        [ 'id="ChromeOsAbiSupport"', 'id="missing"' ],
+        [ 'accepted_lint_ids=()', 'accepted_lint_ids=(InconsistentLayout)' ],
+        [ 'Unexpected Android Lint warning ID(s)', 'Unexpected Android Lint warning' ],
+        [
+            q{verify_apk_zip_and_dex "$apk" "$variant $abi"},
+            'true'
+        ],
+        [
+            q{verify_apk_zip_and_dex "$apk" "universal"},
+            'true'
+        ],
+        [
+            q{verify_apk_zip_and_dex "$apk" "instrumentation"},
+            'true'
+        ],
         [
             q{-DVCPKG_OVERLAY_TRIPLETS="$GITHUB_WORKSPACE/contrib/ci/android"},
             '-DVCPKG_OVERLAY_TRIPLETS=missing'
@@ -1445,6 +1717,26 @@ s{($step_heading[ ]\Q$step\E\n(?:(?!$step_heading).)*?)\Q$operand\E}{$1 . 'missi
         );
     }
     write_file( $validation, $validation_source );
+    for my $missing (
+        'perl tools/scripts/check-doc-links.pl docs',
+        'perl tools/tests/maintenance-checkers.t',
+        q{perl android/tools/check-android-jni-symbols.pl --root "$PWD"},
+        'perl scripts/packaging/check-packaging-inventory.pl'
+      )
+    {
+        my $candidate = $validation_source;
+        ok( $candidate =~ s/\Q$missing\E/echo missing-contract/gx,
+            'validation lane mutation removes a pinned compile-free command' );
+        write_file( $validation, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker pins the compile-free static commands' );
+        like(
+            $out,
+            qr/Perl[ ]knowledge[ ]contract[ ]missing/x,
+            'missing compile-free command is diagnosed'
+        );
+    }
+    write_file( $validation, $validation_source );
     my $newline_inventory = $validation_source;
     $newline_inventory =~ s/git[ ]ls-files[ ]-z/git ls-files/gx;
     write_file( $validation, $newline_inventory );
@@ -1578,7 +1870,11 @@ sub agent_maintenance_workflow_fixtures {
     my $maintenance_source = read_fixture_file($maintenance);
     for my $missing (
         'prove -v tests/agent_knowledge_validator/test_validator.t',
-        'perl scripts/validate-agent-knowledge.pl --scope worktree'
+        'perl scripts/validate-agent-knowledge.pl --scope worktree',
+        'perl tools/scripts/check-doc-links.pl docs',
+        'perl tools/scripts/check-doxygen-params.pl',
+        'perl tools/tests/maintenance-checkers.t',
+        'cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake'
       )
     {
         my $candidate = $maintenance_source;
@@ -1855,6 +2151,118 @@ sub packaging_workflow_fixtures {
             'Homebrew/metadata diagnostic identifies the changed contract' );
         write_file( $path, $source );
     }
+
+    my $inline_write = $arch_source;
+    ok( $inline_write =~ s/^permissions:\n  contents: read$/permissions: { contents: write }/mx,
+        'workflow fixture adds an inline write permissions mapping' );
+    write_file( $arch, $inline_write );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker rejects inline write permissions' );
+    like( $out, qr/write[ ]GitHub[ ]Actions[ ]permissions[ ]are[ ]forbidden/x,
+        'inline write permission diagnostic is explicit' );
+    write_file( $arch, $arch_source );
+
+    for my $scalar ( '>', '>-', '|+', '|2', '|2-' ) {
+        my $candidate = $arch_source;
+        my $step =
+            "      - name: Folded input fixture\n"
+          . "        run: $scalar\n"
+          . q{          echo "${{ inputs.pinned_images }}"} . "\n";
+        ok( $candidate =~ s/\Q$upload_marker\E/\n$step$upload_marker/x,
+            "workflow fixture inserts block scalar $scalar input interpolation" );
+        write_file( $arch, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'block scalar forms cannot bypass input interpolation policy' );
+        like(
+            $out,
+            qr/run[ ]command[ ]must[ ]not[ ]interpolate[ ]inputs[ ]directly/x,
+            'block scalar input interpolation is diagnosed'
+        );
+    }
+    write_file( $arch, $arch_source );
+
+    my $event_input = $arch_source;
+    my $event_step =
+        "      - name: Event input fixture\n"
+      . q{        run: echo "${{ github.event.inputs.pinned_images }}"} . "\n";
+    ok( $event_input =~ s/\Q$upload_marker\E/\n$event_step$upload_marker/x,
+        'workflow fixture interpolates github.event.inputs' );
+    write_file( $arch, $event_input );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'github.event.inputs interpolation is rejected' );
+    like(
+        $out,
+        qr/run[ ]command[ ]must[ ]not[ ]interpolate[ ]inputs[ ]directly/x,
+        'event input interpolation diagnostic is explicit'
+    );
+    write_file( $arch, $arch_source );
+
+    my $continued_publish = $arch_source;
+    my $publication_step =
+        "      - name: Continued publication fixture\n"
+      . "        run: |\n"
+      . "          git \\\n"
+      . "            push origin HEAD\n";
+    ok(
+        $continued_publish =~
+          s/\Q$upload_marker\E/\n$publication_step$upload_marker/x,
+        'workflow fixture splits a publication command over a continuation'
+    );
+    write_file( $arch, $continued_publish );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'continued publication commands are rejected' );
+    like(
+        $out,
+        qr/automatic[ ]package\/repository[ ]publication[ ]is[ ]forbidden/x,
+        'continued publication diagnostic is explicit'
+    );
+    write_file( $arch, $arch_source );
+
+    my $missing_marker = $arch_source;
+    ok( $missing_marker =~ s/^---\n//mx,
+        'workflow fixture removes the YAML document marker' );
+    write_file( $arch, $missing_marker );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires the YAML document marker' );
+    like( $out, qr/workflow[ ]missing[ ]YAML[ ]document[ ]marker/x,
+        'document marker diagnostic is explicit' );
+    write_file( $arch, $arch_source );
+
+    my $cancelling = $arch_source;
+    ok( $cancelling =~ s/^  cancel-in-progress: false$/  cancel-in-progress: true/mx,
+        'workflow fixture enables cancelling concurrency' );
+    write_file( $arch, $cancelling );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires non-cancelling concurrency' );
+    like( $out, qr/workflow[ ]must[ ]declare[ ]non-cancelling[ ]concurrency/x,
+        'concurrency diagnostic is explicit' );
+    write_file( $arch, $arch_source );
+
+    my $missing_timeout = $arch_source;
+    ok( $missing_timeout =~ s/^    timeout-minutes: 300\n//mx,
+        'workflow fixture removes a job timeout' );
+    write_file( $arch, $missing_timeout );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires explicit job timeouts' );
+    like( $out, qr/job[ ]'[^']+'[ ]must[ ]declare[ ]timeout-minutes/x,
+        'job timeout diagnostic names the job' );
+    write_file( $arch, $arch_source );
+
+    my $action_shell = File::Spec->catfile( $tmp, '.github', 'actions',
+        'brew-toolchain', 'action.yml' );
+    my $action_shell_source = read_fixture_file($action_shell);
+    my $without_shell = $action_shell_source;
+    ok( $without_shell =~ s/^      shell: bash\n//mx,
+        'action fixture removes an explicit shell declaration' );
+    write_file( $action_shell, $without_shell );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'composite action run steps require an explicit shell' );
+    like(
+        $out,
+        qr/composite[ ]action[ ]run[ ]step[ ]must[ ]declare[ ]an[ ]explicit[ ]shell/x,
+        'composite action shell diagnostic is explicit'
+    );
+    write_file( $action_shell, $action_shell_source );
 
     trigger_fixtures( $checker, $debian, $debian_source );
     return;
@@ -3340,6 +3748,14 @@ F<i18n/check-i18n-catalogs.pl> must decode C++ escapes in one pass: a literal
 backslash-n key, a real-newline key and a backslash-newline key stay distinct
 entries (the previous ordered substitutions merged two of them), and a genuine
 duplicate key is still rejected.
+
+=item *
+
+F<tools/scripts/check-workflows.pl> must reject block-scalar and
+C<github.event.inputs> interpolation, inline write permissions, continued
+publication commands, missing document/concurrency/timeout/shell metadata and
+unresolved security review refs. The security resolver fixture exercises full
+SHA and short ref resolution plus malformed, unresolved and ambiguous refusal.
 
 =item *
 

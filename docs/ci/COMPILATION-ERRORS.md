@@ -3064,3 +3064,58 @@ No failure in these jobs attributed to a runtime assertion,
 sanitizer report, OOM or network condition. The Windows MSVC tests
 and late targets were not reached; keep them pending on the corrected
 revision.
+
+## December 24 integration compile/link ledger (30f36c8a/9c136ecb/d6152fb1)
+
+The integration commits between the 4.1.0 baseline and the final
+2026-12-24 matrix exposed compile and link failures that earlier
+static-only reviews could not see. All fixes below were subsequently
+compiled or tested by the complete default matrix on `79cf34a95`
+(2026-12-24), except where a different run is named.
+
+| Observed revision | Runs and jobs | Failure | Fix |
+|---|---|---|---|
+| `30f36c8aa` | Linux `51490997220` (reduced 159126531307, install 159126531554); OpenSSL 3 `51491001552` (GCC 159126546761, Clang 159126546511); OpenSSL 4 `51491006695` (Clang 159126564031, GCC 159126564563); OpenBSD `51491011342`; Windows `51491015967` (MSYS2 159127176387, MSVC 159126596164); Android `51491020868` (159126610247); Validation `51491025504` (TSan 159126626114, fuzz 159126626582, ASan 159126626595, UBSan 159126626618) | Source contracts failed 7 maintenance-checker fixtures before toolchain setup; I2PTunnel.cpp:1628 had no `HandleRegistrationTimeout` on `I2PTunnelConnection`, and lines 2772/2822/3054/3069 referenced undeclared `NormalizeHostHeaderValue`. | `9c136ecb7` fixed the maintenance fixture isolation/diagnostics. `d6152fb14` restored `NormalizeHostHeaderValue` and resolved the IRC registration timeout callback through concrete `I2PTunnelConnectionIRC`; it also initialized the queued tracker request that had warned on line 5792. |
+| `9c136ecb7` | OpenSSL 3 `51491331164`; OpenSSL 4 `51491335529`; OpenBSD `51491340019`; Android `51491348707` (159128556004); Packaging `51491357601`; Homebrew `51491375373` | Same I2PTunnel missing declarations still stopped Linux, OpenSSL, OpenBSD and Android. OpenBSD also reported the historical `TorrentsTunnel.cpp:5792` missing-field-initializers warning. | `d6152fb14` supplied the I2PTunnel definitions and tracker initializer. |
+| `d6152fb14` | Linux `51491875450` (reduced 159135194609); OpenSSL 3 `51491879931`; OpenBSD `51491888209`; Windows `51491892477`; Validation `51491901277` (UBSan 159138598016, TSan 159138598442, ASan+UBSan 159138598561) | Newly reached test targets failed: `test-ntcp2-handshake-bounds.cpp:237/240` accessed private `m_IsEstablished`; `test-datagram-version-dispatch.cpp:207/220` left `I2NP_MAX_MESSAGE_SIZE` unqualified; `test-streaming-limitaction.cpp:353` missed the namespace closing brace; `test-clientcontext-registry` link failed with undefined `ClientContext::ReadI2CPOptions<std::pair<const std::string, boost::property_tree::ptree>>` (reduced job 159135194609 and GCC jobs 159139330531/159139673892). | `01b24dbec` routed test access through `NTCP2EstablishTestAccess` and qualified `i2p::I2NP_MAX_MESSAGE_SIZE`. `e2bb96a45` closed the test namespace, added the address-book timer test-access shim, and added the explicit template instantiation definition for `ClientContext::ReadI2CPOptions` in `ClientContext.cpp`. Later `fee503791`/`9ac84205`/`e98c17cc`/`cec2197fc` fixed remaining fixture expectations; the final `79cf34a95` matrix passed. |
+| `d29c23b04` | Android `51485461727` (job 159108095047) | `TorrentsFragment.java:568` called nonexistent `.onDismiss(...)` on `MaterialAlertDialogBuilder`; UI dialog cleanup was missing. | `OwnedDialogBuilder`/dialog cleanup and the missing test import were completed in subsequent integration commits; Android passed on `79cf34a95` `51612689906`. The current worktree B10 fixes remain static/pending CI. |
+
+### Packaging service-contract token regression (d58a7106c/baefe79ca)
+
+Packaging and service validation run `51632966667` on `d58a7106c`
+failed its Service contracts job `159596589372` at
+`tests/check-services.cmake:27`: `init systems documentation: missing
+'Implemented / static'`. The tracking/documentation commit had moved a
+pinned status token out of `docs/packaging/INIT-SYSTEMS.md`; the
+contract is a source contract, not prose. `baefe79ca` restored the
+status tokens in `docs/packaging/INIT-SYSTEMS.md` and the packaging
+skill. Packaging run `51635681118` on `baefe79ca` passed all five jobs
+(Service contracts `159605670678`, service install, Debian, static
+musl, container). This validates only the documentation/token
+correction on `baefe79ca`; it does not validate the local B1-B10
+worktree changes.
+
+### Android December 24 integration failures
+
+- `51485461727` on `d29c23b04`, job `159108095047`:
+  `TorrentsFragment.java:568` `onDismiss` compiled against
+  `MaterialAlertDialogBuilder` (cannot find symbol). Later integration
+  commits added `OwnedDialogBuilder`, the missing assertion import and
+  SAF/lifecycle guards; Android passed on `79cf34a95` `51612689906`.
+  The current worktree B10 changes are Implemented / static, Pending CI
+  compilation/tests and are not validated by that earlier run.
+- `51491020868` on `30f36c8aa`, job `159126610247`, and
+  `51491348707` on `9c136ecb7`, job `159128556004`: Android native
+  builds failed on `I2PTunnel.cpp` missing member/identifiers before
+  APK stages. `d6152fb14` fixed the declarations and Android completed
+  on `79cf34a95`.
+
+### Pre-baseline October 17-20 appendix note
+
+Historical entries before the 2026-10-21 static-only baseline
+(`800c8627`/`284544a5`) include early Linux/OpenBSD/Windows/Android
+and fuzzing failures. Their exact run/job IDs remain in the
+cumulative inventories above and in `RUNTIME-ERRORS.md`; they predate
+the current architecture and do not validate any later tree. Do not
+merge them into the current matrix or claim that the old revisions
+were re-run.

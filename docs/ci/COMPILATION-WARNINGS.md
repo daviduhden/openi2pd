@@ -1743,3 +1743,115 @@ Confirmed by CI on the observed revision; corrections await manual CI.
   on the runner, MSYS2 package advisories and Android Gradle/Lint
   dependency notices are not project compiler warnings. No suppression
   flag was added.
+
+## CW-DEC24 - Current confirmed warnings on 79cf34a95
+
+The complete default manual matrix on `79cf34a95` passed on
+2026-12-24, but successful native, sanitizer, distribution and
+packaging jobs still emitted first-party warnings. The default matrix
+did not enable the manual `warnings_as_errors` strict-warning input, so
+a green run is not a warning-free build. The B1/B2/B5/B7/B10 source
+corrections listed below are Implemented / static, Pending CI
+compilation and Pending CI tests; they are not validated by this
+matrix.
+
+Evidence runs on `79cf34a95`: Linux `51612661346`; Linux OpenSSL 3.x
+`51612666995` (GCC job 159528555458, Clang 159528555847); Linux
+OpenSSL 4.x `51612672699` (GCC 159528579377, Clang 159528579805);
+OpenBSD `51612678445` (job 159528594753); Windows `51612683882`
+(MSYS2 job 159529290809, MSVC and manual jobs); Android `51612689906`
+(job 159528634406); Validation `51612695801` (ASan+UBSan
+159528653520, fuzz 159528653552, UBSan 159528653635, TSan
+159528653754); Packaging `51612650351` (service-install 159528505139,
+container 159528505688, service-contracts 159528505788, static-musl
+159528505834, Debian 159528505848); Debian derivatives `51612707008`;
+Arch/Artix `51612639313`; Fedora `51612645099`; and Homebrew
+`51614061005`.
+
+- **CW-DEC24-01 - `Timestamp.cpp:46` unused function.** GCC and Clang
+  emit `-Wunused-function` and MSVC C4505 for
+  `i2p::util::GetLocalSecondsSinceEpoch` (the function has no caller).
+  Observed in all native lanes on `79cf34a95`, including Linux GCC,
+  Clang and reduced/no-torrent builds, both OpenSSL branches, OpenBSD,
+  Android JNI builds, Windows MSYS2 and MSVC, Debian, Fedora, Arch/Artix,
+  container and static-musl builds, and again in Packaging run
+  `51635681118` on `baefe79ca` (job 159605670724 Debian and the
+  container/static-musl jobs). B1 removes the unreferenced helper;
+  Implemented / static, Pending CI compilation. No warning suppression.
+- **CW-DEC24-02 - `SAM.cpp:234/1855` unused `ignored`.** Clang emits
+  `-Wunused-variable` for the local `boost::system::error_code ignored`
+  left after timer/resolver `cancel()` no longer takes an error-code
+  argument. Observed in Clang OpenSSL 3.x/4.x jobs 159528555847 and
+  159528579805, OpenBSD 159528594753, Android 159528634406, Windows
+  MSYS2 159529290809, sanitizer/TSan 159528653754 and fuzz
+  159528653552. B7 removes both locals; Implemented / static, Pending CI
+  compilation.
+- **CW-DEC24-03 - `I2CP.cpp:3116` enum/uint8 conditional.** GCC emits
+  `-Wextra` "enumerated and non-enumerated type in conditional
+  expression" at the assignment/lookup conditional. Observed in GCC
+  OpenSSL 3.x/4.x jobs 159528555458 and 159528579377, Debian
+  159528505848, container 159528505688, static-musl 159528505834,
+  Fedora 44/45/Rawhide jobs 159529601557, 159529601254 and
+  159529602091, and the Arch/Artix jobs. B2 makes the enum/byte
+  conversion explicit; Implemented / static, Pending CI compilation.
+- **CW-DEC24-04 - `test-rsa-identity.cpp:89/158` GCC 15/16
+  `-Warray-bounds`.** GCC 15 (Ubuntu reduced job 159143091948 in run
+  `51496041346`) and GCC 16 (Homebrew OpenSSL 4 job 159149451272 in
+  run `51496049300`, OpenSSL 3 job 159153021976 in run `51496045245`,
+  and Fedora 44 job 159529601557) report `-Warray-bounds` from the inlined libstdc++
+  `stl_uninitialized.h` range insert/memcpy path for the digest
+  `std::vector` insert. B1 builds the exact-size vector and copies with
+  bounds-checked `memcpy` instead of range insert; Implemented /
+  static, Pending CI compilation and tests.
+- **CW-DEC24-05 - Android Lint `InconsistentLayout`.** Android run
+  `51612689906`, job 159528634406 reports
+  `layout-w600dp/activity_main.xml:108` `nav_rail_divider` missing from
+  the `layout` configuration (`InconsistentLayout`). B1 marks the
+  layout-only divider with `tools:ignore="InconsistentLayout"`; the
+  warning remains visible until fresh Android CI. Other Lint/DEX gates
+  passed the same run.
+- **CW-DEC24-06 - Packaging, Lintian, rpmlint, namcap and toolchain
+  diagnostics classification.** These are not project compiler
+  warnings and were not suppressed:
+  - Fedora `51612645099` rpmlint reports 7/8 warnings on 44/45/Rawhide:
+    `tmpfile-not-in-filelist` for `/var/lib/i2pd`, `/run/i2pd` and
+    `/var/log/i2pd`; `specfile-warning` for the container locale; and
+    four `i2pd-selinux` `dangerous-command-in-%*` warnings. Packaging
+    status is Pending P1/docs reconciliation, not a code-compiler
+    warning.
+  - Arch/Artix `51612639313` namcap reports empty
+    `usr/src/debug/.../cmake-build` and `usr/share/doc/i2pd/docs/parity/
+    data` directories, `$srcdir` references, uninstalled `perl`/`sh`
+    shell dependencies, optional-dependency warnings and the recorded
+    `openi2pd-tui E: Dependency hicolor-icon-theme` diagnostic. The
+    helper classifies the E line separately; no blanket namcap pass is
+    claimed.
+  - Debian/derivatives `51612650351`/`51612707008` emit Lintian
+    `custom-compression-in-debian-rules`, `missing-license-paragraph-
+    in-dep5-copyright apache-2.0`,
+    `unnecessary-testsuite-autopkgtest-field`, `no-nmu-in-changelog`,
+    `source-nmu-has-incorrect-version-number` and
+    `debian-news-entry-has-unknown-version` warnings, plus
+    `dpkg-shlibdeps: warning: diversions involved` and the DEV-8
+    `--force-yes` deprecation in Debian stable. These are packaging
+    debt tracked for P1, not compiler warnings.
+  - Runner/toolchain notices: Landlock ABI 10 required, found ABI 8
+    (network restrictions remain partial); Gradle 9.9.4
+    `Configuration.setVisible(boolean)` deprecation reached through
+    Android Gradle Plugin internals (recurring from earlier Android
+    jobs); protobuf/UnsafeUtil and AGP/Gradle dependency notices; and
+    expected CMake negative probes such as
+    `I2PD_HAVE_OPENSSL_MLKEM_H - Failed` and OpenSSL 3.0/LibreSSL
+    `I2PD_HAVE_SSL_SET1_DNSNAME - Failed`. Negative probes select
+    compile-time fallbacks and are not failed project features.
+
+Historical items remain distinct: the Windows MSVC/Clang
+`TorrentsTunnel.cpp:5792 missing-field-initializers` warning on
+`9c136ecb7` (OpenBSD run `51491340019`) was resolved by `d6152fb14`,
+which initializes the queued datagram-tracker request; later
+`79cf34a95` builds do not show it. Gradle 9.9.4
+`Configuration.setVisible(boolean)` recurrence on `79cf34a95` is an
+external toolchain notice and stays visible; no flag or detector was
+disabled. The formerly reported `GCC array-bounds` on
+`tests/test-leaseset2-java213-regression.cpp` is a historical
+`4984bc2bf` entry, not a current `79cf34a95` warning.

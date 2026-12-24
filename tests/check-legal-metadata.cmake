@@ -151,4 +151,79 @@ foreach(document IN ITEMS "docs/file-headers.md" "docs/torrent/snark-compatibili
   endif()
 endforeach()
 
+# docs/file-headers.md is the documented exception inventory for formats
+# that cannot carry a comment header. Use it to enforce the short LICENSE
+# reference across maintained first-party source and configuration files
+# and to reject duplicated project copyright/SPDX boilerplate. The
+# checked-in javac-generated JNI header keeps its upstream/fork notice
+# alongside the short project header.
+assert_present("${docs_file_headers}" "| File | Reason for external header |"
+  "docs/file-headers.md inventory table")
+string(REGEX MATCHALL "[|][ \t]*`[^`]+`[ \t]*[|]"
+  _header_exception_rows "${docs_file_headers}")
+set(_documented_header_exceptions "")
+foreach(_row IN LISTS _header_exception_rows)
+  string(REGEX REPLACE "^[|][ \t]*`([^`]+)`[ \t]*[|].*$" "\\1" _exception "${_row}")
+  list(APPEND _documented_header_exceptions "${_exception}")
+endforeach()
+list(REMOVE_DUPLICATES _documented_header_exceptions)
+list(LENGTH _documented_header_exceptions _header_exception_count)
+if(_header_exception_count LESS 10)
+  message(FATAL_ERROR "docs/file-headers.md exception table could not be parsed")
+endif()
+list(FIND _documented_header_exceptions "LICENSE" _license_exception_index)
+if(_license_exception_index EQUAL -1)
+  message(FATAL_ERROR "docs/file-headers.md must document the LICENSE exception")
+endif()
+set(_header_scan_roots
+  libi2pd libi2pd_client privsep daemon tui tools i18n tests scripts build
+  android/app/src android/tools Win32 contrib debian .github man)
+set(_header_scan_patterns
+  "*.c" "*.cc" "*.cpp" "*.h" "*.hpp" "*.java" "*.aidl" "*.pl" "*.pm"
+  "*.t" "*.sh" "*.cmake" "*.xml" "*.gradle" "*.yml" "*.yaml" "*.js"
+  "*.css" "*.html" "*.pro" "*.rc" "*.rc2" "*.iss" "*.service" "*.conf"
+  "*.mk" "*.spec" "*.1" "Makefile" "CMakeLists.txt" "PKGBUILD" "Dockerfile"
+  "*.scm" "*.openrc" "*.install" "*.rules" "*.logrotate")
+set(_header_source_files "")
+foreach(_root IN LISTS _header_scan_roots)
+  if(NOT IS_DIRECTORY "${PROJECT_ROOT}/${_root}")
+    continue()
+  endif()
+  foreach(_pattern IN LISTS _header_scan_patterns)
+    file(GLOB_RECURSE _matches LIST_DIRECTORIES false
+      RELATIVE "${PROJECT_ROOT}" "${PROJECT_ROOT}/${_root}/${_pattern}")
+    list(APPEND _header_source_files ${_matches})
+  endforeach()
+endforeach()
+list(REMOVE_DUPLICATES _header_source_files)
+list(SORT _header_source_files)
+set(_header_checked 0)
+foreach(_file IN LISTS _header_source_files)
+  list(FIND _documented_header_exceptions "${_file}" _exception_index)
+  if(NOT _exception_index EQUAL -1)
+    continue()
+  endif()
+  file(READ "${PROJECT_ROOT}/${_file}" _source_prefix LIMIT 1024)
+  string(FIND "${_source_prefix}"
+    "See the LICENSE file at the top of the project tree" _license_reference)
+  if(_license_reference EQUAL -1)
+    message(FATAL_ERROR
+      "${_file}: missing short LICENSE file header reference documented in docs/file-headers.md")
+  endif()
+  if(NOT _file STREQUAL
+      "android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h")
+    string(REGEX MATCH "SPDX-License-Identifier|Copyright \\(c\\)"
+      _duplicate_notice "${_source_prefix}")
+    if(_duplicate_notice)
+      message(FATAL_ERROR
+        "${_file}: duplicated project copyright/SPDX boilerplate; use the short LICENSE reference")
+    endif()
+  endif()
+  math(EXPR _header_checked "${_header_checked} + 1")
+endforeach()
+if(_header_checked LESS 100)
+  message(FATAL_ERROR
+    "source header scan checked too few first-party files (${_header_checked})")
+endif()
+
 message(STATUS "legal-metadata-static: licence, notice and package metadata agree")

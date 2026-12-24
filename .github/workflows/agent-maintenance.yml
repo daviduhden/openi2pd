@@ -20,7 +20,7 @@ jobs:
   instruction-sync:
     name: Agent and skills synchronization
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -42,3 +42,17 @@ jobs:
         run: perl tools/scripts/check-shell-policy.pl
       - name: Validate Perl-only source portability
         run: perl tools/tests/perl-portability.t
+      - name: Validate documentation links, navigation and branding
+        run: |
+          perl tools/scripts/check-doc-links.pl docs
+          perl tools/scripts/check-doc-nav.pl .
+          perl tools/scripts/validate-branding.pl
+          perl tools/tests/validate-branding.t
+      - name: Validate documentation and packaging contracts
+        run: |
+          perl tools/scripts/check-doxygen-params.pl
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-legal-metadata.cmake
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake
+          contrib/ci/arch-build-test.sh --self-test
+      - name: Run maintenance checker fixtures
+        run: perl tools/tests/maintenance-checkers.t

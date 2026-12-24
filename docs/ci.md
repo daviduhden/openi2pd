@@ -207,12 +207,13 @@ the component-install lane checks every tool binary, `i2pdctl` and
   separately and runs the full CTest suite serially with 300 s per-test
   budgets. Sanitizer failures are not suppressed.
 - A compile-free, independent `skills-static` job (no `needs:` relation to the
-  build matrix) runs `tests/check-agent-skills.cmake`,
-  `tests/check-language-modernization.cmake`, `tests/check-i18n.cmake`,
-  `tests/check-services.cmake` and `tests/check-build-system.cmake`, so Agent
-  Skills, language-policy, translation-catalog or service-definition drift
-  fails without a compiler or service. Its failure still fails the workflow but does not cancel
-  or block parallel build jobs.
+  build matrix) runs the Agent Skills, language-modernization, control/security,
+  i18n, tools, legal, upstream-pin, service, build-system, packaging,
+  documentation-link/navigation/branding/Doxygen, Android static
+  locale/javadoc/JNI and maintenance-checker contracts, plus
+  `arch-build-test.sh --self-test`; drift fails without a compiler or service.
+  Its failure still fails the workflow but does not cancel or block parallel
+  build jobs.
 - The `Validation` workflow's fuzzing job builds all fifteen libFuzzer targets, runs
   the one-input `ctest -L fuzz` entries, then runs a bounded per-target pass
   (dispatch input `fuzz_seconds`, default 30) from the checked-in corpus. Every executing CTest call uses `-j` where safe, `--no-tests=error`
@@ -223,9 +224,13 @@ the component-install lane checks every tool binary, `i2pdctl` and
   requires `workflow_dispatch` for entry workflows, allows `workflow_call`
   only in dedicated `reusable-*.yml` files referenced by a manual entry
   workflow, rejects `push`, `pull_request`, `schedule`, `repository_dispatch`,
-  `secrets: inherit` and any `continue-on-error`, and rejects any executing
-  `ctest` invocation without `--no-tests=error` and `--output-junit`. It runs
-  in `skills-static` and as a CTest target.
+  `secrets: inherit` and any `continue-on-error`, enforces `-j` and
+  `--no-tests=error`/`--output-junit` on executing CTest calls, detects
+  block-scalar/`github.event.inputs` interpolation and inline write
+  permissions, and checks YAML markers, non-cancelling concurrency, job
+  timeouts, action shells, security ref resolution and the required static
+  command manifest. It runs in `skills-static` and as a CTest target;
+  negative fixtures live in `tools/tests/maintenance-checkers.t`.
 - The manual `Packaging and service validation` workflow runs the service and
   packaging static contracts (`check-services.cmake`,
   `check-build-system.cmake`, `check-selinux-policy.cmake`,
@@ -250,18 +255,20 @@ the component-install lane checks every tool binary, `i2pdctl` and
   it as a Debian artifact and builds the multi-stage container image. The
   service-contracts job also runs the compile-free SELinux policy contract and
   maintenance shell checks. The OpenBSD port, live Devuan/Ubuntu service runs,
-  Arch/Artix clean-chroot/pacman validation and enforcing AppArmor/SELinux
-  service runs remain separate pending targets; a source-only service contract
-  never claims package validation.
+  Arch/Artix clean-chroot validation and enforcing AppArmor/SELinux service
+  runs remain separate pending targets; Arch/Artix pacman lifecycle
+  validation did pass on `79cf34a95` (`51612639313`), while a source-only
+  service contract never claims package validation.
 - The packaging documentation and metadata continuation adds the
   `docs/packaging/` matrix (overview, Debian/Devuan/Ubuntu, AppArmor, Arch,
   Artix, Pacman, Fedora, Atomic/bootc, SELinux, Homebrew, reproducibility,
   compatibility and init-system index) plus compile-free
   `check-doc-links.pl`/`check-doc-nav.pl` metadata checks. No new package
   repository, PPA, AUR entry, RPM/DEB/Pacman artifact or Homebrew bottle is
-  published by any workflow. Arch/Artix recipes have a prepared manual
-  `makepkg`/pacman workflow and static metadata contracts, but no dynamic
-  validation passed for this revision.
+  published by any workflow. The Arch/Artix recipes passed the manual
+  `makepkg`/pacman lifecycle on `79cf34a95` (`51612639313`), and the
+  remaining clean-chroot/optional lanes stay separate; later worktree
+  packaging edits remain static/pending.
 - `Debian derivatives packaging validation` is a manual workflow covering
   Debian stable/testing/unstable, Devuan stable/testing/unstable (now with
   autopkgtest requested) and Ubuntu 24.04/26.04/26.10 containers, with
@@ -290,9 +297,12 @@ the component-install lane checks every tool binary, `i2pdctl` and
   checked-out commit without changing the tracked release source checksum;
   the stable v4.1.0 archive lacks the SELinux packaging files and the spec
   `%prep` fails clearly instead of silently dropping the SELinux subpackage.
-  Container jobs validate build metadata and payload; SELinux enforcing,
-  systemd service behavior and immutable-host semantics require the real
-  VMs and remain pending until dispatched.
+  Container jobs validate build metadata and payload; the default Fedora
+  44/45/Rawhide RPM, Mock and SELinux compile lanes passed on `79cf34a95`
+  (`51612645099`; `%check` selected 211 tests = 203 passed + 8 capability
+  skips, with no clean-group rerun). SELinux enforcing, systemd service
+  behavior and immutable-host semantics require the real opt-in VMs and
+  remain pending until dispatched.
 - `Homebrew formula validation` is a manual Linux x86_64/arm64 workflow
   checking the tap formula with `--tap-formula`, canonical `i2pd` paths
   (rejecting noncanonical `openi2pd` paths), formula style, strict online
@@ -326,9 +336,14 @@ the component-install lane checks every tool binary, `i2pdctl` and
 
 ## Validation commands
 
+`check-workflows.pl` is the manual CI/agent-maintenance static guard. The
+extra workflow linters below are optional maintainer-local checks; no manual
+workflow installs or runs `zizmor`, `yamllint` or `actionlint`.
+
 ```sh
 perl -c tools/scripts/check-workflows.pl
 perl tools/scripts/check-workflows.pl
+# Optional local-only linters (not a CI dependency):
 zizmor --offline --persona=regular .
 zizmor --offline --persona=pedantic .
 zizmor --offline --persona=auditor .
@@ -422,9 +437,11 @@ Other dispatched runs that were still in progress, cancelled or unavailable at
 the time of this note have no inferred outcome; do not treat missing results
 as success. No local compile, package build, service start, VM run,
 AppArmor/SELinux enforcing test, lintian/autopkgtest or workflow dispatch was
-performed for this documentation continuation. All packaging items remain
-**Implemented / static**, **Pending CI compilation** and **Pending CI tests**
-until a fresh run on the exact published revision passes.
+performed for this documentation continuation. These December 23 runs are
+historical and superseded by the December 24 matrix on `79cf34a95`; later
+worktree packaging/CI fixes remain **Implemented / static**, **Pending CI
+compilation** and **Pending CI tests** until a fresh run on the exact
+published revision passes.
 
 ## Pending
 
@@ -618,7 +635,22 @@ The default manual matrix on `79cf34a95` passed on 2026-12-24: Linux
 `51614061005` (x86_64/arm64; the earlier arm64 transient SIGILL run
 `51612713299` passed on rerun), AppArmor/reproducibility `51612724948`,
 Packaging metadata `51612719187`, Security `51612745096`, Agent Knowledge
-`51612656071` and CodeQL `51612638714`. Opt-in VM/bootc/UI/signing,
-clean-chroot, piuparts, Ubuntu upgrade, Perl-quality and enforcing-security
-lanes either were not selected or remain pending; see
-[BUILD-REGRESSIONS.md](BUILD-REGRESSIONS.md) for the exact scope.
+`51612656071` and CodeQL `51612638714`. The passed default matrix did not
+enable the manual `warnings_as_errors` input and still emitted first-party
+warnings `CW-DEC24-01` through `CW-DEC24-05`; see
+[COMPILATION-WARNINGS.md](ci/COMPILATION-WARNINGS.md). Opt-in
+VM/bootc/UI/signing, clean-chroot, piuparts, Ubuntu upgrade, Perl-quality
+and enforcing-security lanes either were not selected or remain pending;
+see [BUILD-REGRESSIONS.md](BUILD-REGRESSIONS.md) for the exact scope.
+
+Packaging/service follow-up: `d58a7106c` Packaging run `51632966667`
+failed Service contracts job `159596589372` on the pinned status token in
+`docs/packaging/INIT-SYSTEMS.md`; `baefe79ca` restored it and Packaging
+`51635681118` passed. The later commits `75e774327`, `491cd7b95` and
+`a5361a4e0` are not purely documentation-only relative to `79cf34a95`:
+they change `.agent-knowledge-validator.toml`, `.agents/skills/**`
+and `tests/check-agent-skills.cmake` (19-skill inventory/coordination
+contracts), AGENTS/tracking and `docs/testing.md`. No manual matrix is
+recorded on `a5361a4e0`; only push-triggered CodeQL default-setup run
+`51639288238` completed successfully there. Do not attribute the
+`79cf34a95` matrix to `a5361a4e0` or to the uncommitted B1-B17 worktree.

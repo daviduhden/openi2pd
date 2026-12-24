@@ -3480,3 +3480,51 @@ paths. Pending CI compilation and Pending CI tests.
   distribution hardening flags may already select a different level.
   Do not weaken the level; review compiler/distro flag composition
   before changing it, and treat it as a configure warning risk only.
+
+## Early fuzzer OOM and December 24 sanitizer/assertion separation
+
+### Pre-baseline fuzzer OOM (October 19-20)
+
+Fuzzing runs `39214882728` (`f522ff62c`), `39215949068` (`e37a4325d`),
+`39217677921` (`daa08e6bd`), `39220631256` (`b5fa95529`),
+`39222160485` (`0cf32519b`) and `39415490732` (`724b73177`) failed on
+`fuzz-protocol-bounds`. The harness never started the asynchronous log
+worker, so parser diagnostics accumulated in its unbounded pre-start
+queue for every malformed input and produced an out-of-memory failure.
+The first correction `e403568d6` added `tests/fuzz-initialize.cpp` to
+disable logging before the first fuzz input; the later logging
+hardening `47ad00c58` bounded the shared queue (`LOG_QUEUE_MAX_RECORDS
+= 8192`, `LOG_QUEUE_MAX_TEXT = 8192`) and counted dropped records.
+Validation run `39422336972` on `682040261` then passed bounded fuzz
+with peak RSS 161-232 MB, confirming recovery. These runs predate the
+current 79cf34a95 baseline and are historical evidence only; do not
+attribute the old OOM to the bounded logger that fixed it later.
+
+### December 24 assertion/fixture failures in sanitizer jobs
+
+Validation run `51496065903` on `e2bb96a45` (ASan+UBSan job
+`159152113095`, UBSan `159152113025`, TSan `159152113016`) failed the
+sanitizer matrix, but the logs show assertion/fixture failures rather
+than ASan/UBSan/TSan reports: `test-streaming-limitaction`,
+`test-netdb-router-admission`, `test-addressbook-subscription-cadence`,
+`test-blinding-secret`, `test-i2cp-session-lifecycle`,
+`test-sam-stream-lifecycle`, `test-tunnelpool-reuse-policy`, and
+worker/storage spawn assertions plus a `perl-update-packaging-metadata`
+fixture failure. They are tracked as TF-DEC24 fixture/product
+corrections, not as sanitizer findings; the failing jobs stopped after
+these assertions and provide no clean sanitizer claim for that
+revision. No leak or memory-safety report was established by this run.
+
+### Current sanitizer clean baseline
+
+Validation `51612695801` on `79cf34a95` passed the ASan+UBSan job
+`159528653520`, UBSan `159528653635`, TSan `159528653754` and bounded
+fuzz `159528653552`. Each sanitizer lane reported 304 selected CTest
+tests = 297 passed + 7 capability skips, followed by a separate clean-group
+unprivileged rerun passing 8/8, with no sanitizer diagnostic; TSan also
+passed the focused instrumented OpenSSL diagnostic `51612701332` and the
+permission/script checks. This is the current historical clean baseline
+for the default matrix on `79cf34a95`; it does not validate the
+uncommitted December 2026 audit worktree fixes, whose sanitizer runs
+remain Pending CI compilation and Pending CI tests. Optional sanitizer
+modes not selected in the matrix remain unexecuted.

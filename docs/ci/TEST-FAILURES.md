@@ -2790,9 +2790,18 @@ all implemented statically before fresh validation on a successor:
   `.SRCINFO` spaces out of `/x` patterns.
 
 These were observed on earlier SHAs and superseded by commits
-`fee503791`, `9ac84205`, `e98c17cc`, `cec2197fc` and `82eb0f5aa`;
-final fresh manual results on the current SHA are pending in
-`PROGRESS.md`.
+`fee503791`, `9ac84205`, `e98c17cc`, `cec2197fc` and `82eb0f5aa`.
+The final default manual matrix on `79cf34a95` then passed on
+2026-12-24 (Linux `51612661346`, OpenSSL 3.x `51612666995`, OpenSSL
+4.x `51612672699`, OpenBSD `51612678445`, Windows `51612683882`,
+Android `51612689906`, Validation `51612695801`, Packaging
+`51612650351`, Debian derivatives `51612707008`, Arch/Artix
+`51612639313`, Fedora `51612645099`, Homebrew `51614061005`,
+AppArmor/reproducibility `51612724948`, Packaging metadata
+`51612719187`, Security `51612745096`, Agent Knowledge `51612656071`
+and TSan diagnostic `51612701332`). The old `pending` wording is
+historical; later worktree fixes remain static/pending. Optional
+VM/UI/signing/piuparts/clean-chroot/Perl lanes were not selected.
 
 ## TF-DEC24-PKG: distribution-policy and container extraction failures
 
@@ -2821,18 +2830,21 @@ expression` and skipped `sh -n`; it now uses a POSIX ERE and continues to
 exclude s6 `execlineb` scripts.
 
 Follow-up run `51536441751` on `7f7592909` confirmed the `%check` fix:
-Fedora 44 passed all 211 unit tests and Mock rebuilt every RPM with 211/211
-tests. Direct Fedora 44 then failed `rpmlint` (`E:
-use-of-RPM_SOURCE_DIR`, `E: logrotate-log-dir-not-packaged`, and
-`spelling-error` on technical terms); `fedora-rpm-build.sh` also passed
-`$spec_text` as a grep filename instead of stdin, dumping the spec. Fedora
-45/Rawhide hit the 75-minute `docker run` timeout while compiling with LTO.
-The follow-up uses `cd "$(dirname "%{SOURCE0}")"` for checksum verification,
-passes a documented `contrib/rpm/i2pd.rpmlintrc` with `--rpmlintrc`, feeds
-`$spec_text` via a here-string, and raises the RPM job/container timeout to
-210/180 minutes. Run `51552599404` on `9d41ebab5` then passed Fedora 44
-and 45 completely (211/211 tests, rpmlint 0 errors, payload/checksum
-checks). Fedora rawhide (rpmlint 2.10) downgraded the technical spelling
+Fedora 44 selected 211 unit tests, of which 203 passed and 8 reported
+capability skips (unprivileged worker/storage cases; no clean-group
+rerun was performed in the Fedora container). Mock rebuilt every RPM
+with the same selected/passed/skip split. Direct Fedora 44 then failed
+`rpmlint` (`E: use-of-RPM_SOURCE_DIR`,
+`E: logrotate-log-dir-not-packaged`, and `spelling-error` on technical
+terms); `fedora-rpm-build.sh` also passed `$spec_text` as a grep
+filename instead of stdin, dumping the spec. Fedora 45/Rawhide hit the
+75-minute `docker run` timeout while compiling with LTO. The follow-up
+uses `cd "$(dirname "%{SOURCE0}")"` for checksum verification, passes a
+documented `contrib/rpm/i2pd.rpmlintrc` with `--rpmlintrc`, feeds
+`$spec_text` via a here-string, and raises the RPM job/container timeout
+to 210/180 minutes. Run `51552599404` on `9d41ebab5` then passed Fedora
+44 and 45 completely (211 selected: 203 passed + 8 capability skips;
+rpmlint 0 errors, payload/checksum checks). Fedora rawhide (rpmlint 2.10) downgraded the technical spelling
 terms to warnings and reported the now-unused spelling filter as an
 `unused-rpmlintrc-filter` error; the Mock rebuild reached the 6000 s
 container timeout under concurrent LTO load (exit 137). Summaries and
@@ -2862,9 +2874,151 @@ by an earlier handler in a single `poll()`, leaving `AsyncClose`'s
 `Close`→`Terminate` chain incomplete. Fixtures now drain ready handlers in a
 bounded loop with `tests/io-context-drain.h`; the final run on
 `79cf34a95` then passed all ten Arch/Artix rows (`51612639313`), Fedora
-44/45/Rawhide RPM/Mock/SELinux compile (`51612645099`), and the rest of the
-default matrix. An isolated arm64 Homebrew failure (`51612713299`) exited
-132 during `i2pd --version` with no functional test reached; the clean
-rerun `51614061005` passed both x86_64 and arm64. Optional VM/UI/signing/
-piuparts/clean-chroot/Perl lanes and service/enforcing checks remain
-unexecuted.
+44/45/Rawhide RPM/Mock/SELinux compile (`51612645099`; `%check` selected
+211 tests = 203 passed + 8 capability skips, *not* 211 executed passes or
+a clean-group rerun), and the rest of the default matrix. An isolated
+arm64 Homebrew failure (`51612713299`) exited 132 during `i2pd --version`
+with no functional test reached; the clean rerun `51614061005` passed
+both x86_64 and arm64. Optional VM/UI/signing/piuparts/clean-chroot/Perl
+lanes and service/enforcing checks remain unexecuted. The final
+`79cf34a95` matrix is historical evidence; the uncommitted B1-B10 audit
+corrections remain Implemented / static, Pending CI compilation/tests.
+
+## December 24 exact-run integration ledger (30f36c8a/9c136ecb/d6152fb1)
+
+The compile/link details are in
+[COMPILATION-ERRORS.md](COMPILATION-ERRORS.md#december-24-integration-compilelink-ledger-30f36c8a9c136ecbd6152fb1).
+The test-facing outcomes that were missing from the earlier ledger:
+
+- `30f36c8aa`: Linux `51490997220` reduced/install jobs
+  `159126531307`/`159126531554`; OpenSSL 3 `51491001552` jobs
+  `159126546761`/`159126546511`; OpenSSL 4 `51491006695` jobs
+  `159126564031`/`159126564563`; OpenBSD `51491011342`; Windows
+  `51491015967` jobs `159127176387`/`159126596164`; Android
+  `51491020868` job `159126610247`; Validation `51491025504` jobs
+  `159126626114` (TSan), `159126626582` (fuzz), `159126626595`
+  (ASan+UBSan), `159126626618` (UBSan). Source maintenance contracts
+  failed 7 fixture subtests (105, 683, 716, 719, 722, 725, 728) before
+  toolchain setup; later jobs stopped at I2PTunnel and test compile
+  errors. `9c136ecb7` fixed the source fixtures; `d6152fb14`,
+  `01b24dbec` and `e2bb96a45` fixed the native/test compile and link
+  failures.
+- `9c136ecb7`: OpenSSL 3 `51491331164`, OpenSSL 4 `51491335529`,
+  OpenBSD `51491340019`, Android `51491348707` (job `159128556004`),
+  Packaging `51491357601` and Homebrew `51491375373` failed. I2PTunnel
+  declarations were still missing; `d6152fb14` supplied them. Android
+  and native suites later compiled after `d6152fb14`/`01b24dbec`/
+  `e2bb96a45` and the final `79cf34a95` matrix passed.
+- `d6152fb14`: Linux `51491875450` (reduced job `159135194609`),
+  OpenSSL 3 `51491879931`, OpenSSL 4 `51491883797`, OpenBSD
+  `51491888209`, Windows `51491892477`, Validation `51491901277`
+  (UBSan `159138598016`, TSan `159138598442`, ASan+UBSan
+  `159138598561`) failed at private `m_IsEstablished`, unqualified
+  `I2NP_MAX_MESSAGE_SIZE`, the missing test namespace brace, and the
+  `test-clientcontext-registry` undefined symbol link failure. Later
+  `e2bb96a45` and fixture commits fixed them; final `79cf34a95` passed.
+- Packaging service-contract failure: `51632966667` on `d58a7106c`,
+  job `159596589372` failed `tests/check-services.cmake:27` missing
+  `Implemented / static` in `docs/packaging/INIT-SYSTEMS.md`.
+  `baefe79ca` restored the token and Packaging `51635681118` passed all
+  five jobs. The local worktree changes are not validated by that run.
+- Android `51485461727` on `d29c23b04` job `159108095047` failed
+  `TorrentsFragment.java:568` `.onDismiss` on
+  `MaterialAlertDialogBuilder`; `51491020868` and `51491348707` failed
+  I2PTunnel. Later integration commits fixed the dialog helper/import
+  and declarations; Android passed on `79cf34a95` `51612689906`.
+- `51496065903` on `e2bb96a45` was assertion/fixture failures
+  (`test-streaming-limitaction`, `test-netdb-router-admission`,
+  `test-addressbook-subscription-cadence`, `test-blinding-secret`,
+  `test-i2cp-session-lifecycle`, `test-sam-stream-lifecycle`,
+  `test-tunnelpool-reuse-policy`, worker/storage spawn skips) rather
+  than sanitizer findings; see `RUNTIME-ERRORS.md`. Corrected by
+  `fee503791` onward and finally validated on `79cf34a95`.
+
+## December 19 Dependabot Gradle/vcpkg failures (e293e997/070cf15e/a7cc0b7f)
+
+- `e293e997` merged Dependabot Gradle 9.9.4 wrapper without updating
+  the Java 25 toolchain check. Runs `50507905858` (Linux OpenSSL 3.x),
+  `50507908559` (OpenSSL 4.x), `50507911004` (Android job
+  `Validate Android Gradle toolchain`), `50507913331` (Windows MSYS2)
+  and `50507915876` (OpenBSD) failed `android-config-static` with
+  `Android Java 25 config check failed: Gradle wrapper is not 9.8.1`.
+  Windows/OpenBSD/OpenSSL/Linux jobs also hit the pre-existing
+  `perl-maintenance-checkers` literal-diagnostic failures (tests 348,
+  351, 354: OpenBSD strict-warning diagnostic).
+- `070cf15e` synchronized the workflow `VCPKG_COMMIT` to `9eec002d...`
+  after the vcpkg Dependabot update, but its Android run `50508089565`
+  and Validation `50508391436` still hit the Gradle 9.8.1 checker;
+  Validation also failed `perl-maintenance-checkers` 42 (three
+  OpenBSD literal cases).
+- `a7cc0b7f` aligned `check-config.sh` and docs to Gradle 9.9.4;
+  `fd127dfa9` matched the OpenBSD workflow diagnostics literally.
+  `fd127dfa9` runs succeeded: Linux OpenSSL 3.x `50519440763`, OpenSSL
+  4.x `50519443668`, OpenBSD `50519437515` (276 tests, three capability
+  skips; follow-up credential checks passed), Windows `50519446191`
+  (MSYS2 265 tests with one skipped, MSVC 36 passed) and Validation
+  `50519448908` (281 tests per sanitizer, 15 fuzz). These are
+  historical validations of `fd127dfa9`, not of later worktree fixes.
+
+## December 21 magnet/JNI contract failures (2864c7aac)
+
+Linux floor run `50830529332` (GCC 13/Clang 17 system OpenSSL 3.0)
+failed two tests: `test-torrents-security`
+`TestMagnetDiscoveryWaitsForDurability` (`test-torrents-security.cpp:1371`
+`assert (torrent && id)` at that revision) and
+`control-security-static` (`tests/check-control-security.cmake:1469`
+`JNI thread attachment is duplicated outside the SAF call scope`).
+OpenSSL 3.x `50830541325` and OpenSSL 4.x `50830549310` failed on the
+same revision; Android `50830534876` succeeded. The final `79cf34a95`
+matrix later passed both suites (Linux/OpenSSL/Validation). The test
+and checker changes are historical; no validation is claimed for the
+current worktree's expanded contracts.
+
+## Packaging inventory failure (51507593219 / 51507589080)
+
+Run `51507593219` on `60c572f71` failed Packaging service contracts
+because `scripts/packaging/check-packaging-inventory.pl` reported
+`contrib/homebrew/Formula/openi2pd.rb: missing depends_on "zlib"`.
+Validation `51507589080` failed the same `perl-packaging-inventory`
+test (test 56) in all three sanitizer jobs and the Agent Skills static
+contract baseline fixture; the wrong expectation was `zlib` rather
+than the declared `zlib-ng-compat` provider. `2f03deae6` and
+`46b98813f` corrected the checker/fixture and standalone CMake policy;
+later `012847cfc` aligned fixture diagnostics. Final `79cf34a95`
+Validation `51612695801` and Packaging `51612650351` passed.
+
+## Fedora test-count correction and Security/CodeQL diagnosis
+
+Fedora `%check` evidence must be stated as **211 selected tests = 203
+passed + 8 capability skips**, with no clean-group rerun inside the
+Fedora container. Earlier wording that counted the eight skips as
+executed passes in this file and `BUILD-REGRESSIONS.md` is corrected
+here: skipped capability tests are not executed passes. The final
+Fedora run `51612645099` on `79cf34a95` has the same selected/skip
+split; optional Cloud/bootc VM lanes were not selected.
+
+Security dependency-review run `51500687170` on `fee503791` failed
+with HTTP Bad Request. The inputs in that run included the malformed
+39-character base ref
+`e2bb96a45ff46f0c0e64b72ffbb5e1ebcac51ca` (the actual commit is
+40-character `e2bb96a45cff46f0c0e64b72ffbb5e1ebcac51ca`, missing the
+`c` after the 9-character prefix); it was not a rejection of valid
+40-character SHAs. Security `51612745096` on `79cf34a95` succeeded
+with validated full revisions. Update any prose that attributed the
+Bad Request to 40-character SHA support.
+
+CodeQL run `51494472215` on `01b24dbec` failed only its
+`Analyze (javascript-typescript)` job `159137967217`: CodeQL
+reported detecting C/C++, Java/Kotlin, GitHub Actions, Go and Ruby,
+but no JavaScript/TypeScript source, so database finalization exited
+32 and the job status was configuration error; the other language
+jobs succeeded. This is a CodeQL language-selection anomaly, not a
+project compile failure. Runs cancelled by superseding pushes on
+December 24 (`51491059325`, `51491366591`, `51491383938`,
+`51491362138`, `51491371186`, `51491392433`, `51491326682`,
+`51491344589`, `51491353319` and related rows) have no pass/fail
+evidence beyond cancellation. Run `51639288238` on `a5361a4e0` is a
+push-triggered CodeQL default-setup run that completed successfully;
+it is the only recorded run on that HEAD and is not a manual matrix.
+Do not claim the later worktree or `a5361a4e0` docs/checker changes
+were validated by the `79cf34a95` matrix.

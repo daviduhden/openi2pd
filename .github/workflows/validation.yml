@@ -88,7 +88,7 @@ jobs:
     # Its name does not mean every step is a text-only parser.
     name: Agent Skills static contract
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -121,6 +121,20 @@ jobs:
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake
       - name: Validate Perl-only source portability without compiling
         run: perl tools/tests/perl-portability.t
+      - name: Validate documentation links, navigation and branding without compiling
+        run: |
+          perl tools/scripts/check-doc-links.pl docs
+          perl tools/scripts/check-doc-nav.pl .
+          perl tools/scripts/validate-branding.pl
+          perl tools/tests/validate-branding.t
+      - name: Validate source documentation and Android static contracts without compiling
+        run: |
+          perl tools/scripts/check-doxygen-params.pl
+          perl android/tools/check-android-locales.pl
+          perl android/tools/check-android-javadoc.pl --root "$PWD/android"
+          perl android/tools/check-android-jni-symbols.pl --root "$PWD"
+      - name: Validate maintenance checker negatives without compiling
+        run: perl tools/tests/maintenance-checkers.t
       - name: Validate native i18n catalog fixtures without compiling
         run: perl tests/i18n-catalog-fixtures.t
       - name: Validate upstream pins without compiling
@@ -132,8 +146,12 @@ jobs:
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake
       - name: Validate manual workflow contracts without compiling
         run: perl tools/scripts/check-workflows.pl
-      - name: Validate packaging inventory contracts without compiling
-        run: perl tools/tests/packaging-inventory.t
+      - name: Validate packaging metadata contracts without compiling
+        run: |
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake
+          perl tools/tests/packaging-inventory.t
+          perl scripts/packaging/check-packaging-inventory.pl
+          contrib/ci/arch-build-test.sh --self-test
       - name: Validate Shell and Make source policy without compiling
         run: perl tools/scripts/check-shell-policy.pl
       - name: Validate agent knowledge Perl contract

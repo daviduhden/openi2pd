@@ -1201,3 +1201,92 @@ rather than deprecated `%{_sourcedir}`, pass documented rpmlint filters with
 here-strings rather than filename operands, and budget for concurrent LTO
 builds rather than treating a near-limit container timeout as a product
 failure.
+
+## Successful runs and diagnostic inventory
+
+A successful build or test run can still hide warnings, capability skips
+and external diagnostics. Review every successful job log (native,
+sanitizer, packaging, Windows, OpenBSD, Android) for first-party warnings
+and for `Skipped` outcomes; treat a selected count as passed + failed +
+skipped, not all-passed. Record a clean-group rerun as separate evidence
+only when the workflow actually executes it and rejects skips. Treat
+expected CMake negative probes, Landlock ABI notices and toolchain
+warnings as external, but keep fixing first-party warnings rather than
+suppressing them.
+
+## Type, language and template boundaries
+
+- GCC 15/16 vector range insertion can trigger a false-looking
+  `-Warray-bounds` in libstdc++ `stl_uninitialized`; allocate exact
+  destination size and use bounded copies for the RSA fixture pattern.
+- After migrating to no-argument Asio `cancel()`, remove unused
+  `error_code` locals instead of suppressing unused-variable warnings.
+- Make enum-to-byte conditionals explicit (`I2CP.cpp:3116`) and qualify
+  project namespace constants in tests (`i2p::I2NP_MAX_MESSAGE_SIZE`).
+- Use the existing typed test-access seam or explicit template
+  instantiation definition for friend/test access rather than widening
+  visibility (`NTCP2EstablishTestAccess`,
+  `ClientContext::ReadI2CPOptions`). Cast a locked `weak_ptr` to the
+  concrete derived type for derived-only methods and null-check it.
+- Pinned documentation status tokens (`Implemented / static`, contract
+  phrases) are source contracts; editing `docs/packaging/INIT-SYSTEMS.md`
+  without the token broke Packaging run `51632966667`, fixed by
+  `baefe79ca` and validated by `51635681118`.
+
+## Torrent padding, storage and datagram admission
+
+BEP 47 padding is layout-only: it must never open or create a filesystem
+or SAF document, grant storage/selection authority, report a file
+complete, select a piece, or be sent through a worker path. Padding
+reads synthesize zero bytes and all-padding pieces hash zeros; preserve
+the contiguous piece layout while withholding HAVE/serving/promotion.
+Validate padding name/size/priority bounds before allocation.
+
+Raw torrent datagrams arrive on the network thread. `RawDatagramAdmission`
+must reserve both pending frame/byte count and final stats before
+posting to the service thread; saturation drops without posting, and
+unbounded pre-post copies are not allowed. The reservation must release
+on post failure and clear on Stop; keep pre-post admission separate from
+service-thread parsing and per-origin limits.
+
+## Copy-on-write router snapshots and pool lifetime
+
+RouterInfo mutators must clone the address snapshot, modify the clone,
+and install it; never mutate a shared snapshot in place or mutate under
+the SSU2 introducer mutex while calling `InstallAddresses` (which
+recomputes reachability and can re-enter that mutex). Treat the returned
+snapshot as owned by the caller.
+
+`MemoryPool<T>` shared owners retain a `shared_ptr<State>` containing
+the free list and mutex so deferred/deleter destruction remains valid
+after the pool object itself is destroyed. Do not retain a raw pool
+pointer in a deleter; destruction paths must not touch freed pool state
+or run item destructors under the state lock.
+
+## Windows Session 0 and explicit status
+
+Windows session ID zero is the valid service session, not an error or
+"disabled" sentinel. `AcceptBound`, `ConnectBound`, `Peer` and
+`RunWindowsWorker` must require a nonzero PID, match session zero
+exactly, and reject a failed session query instead of defaulting to
+zero. Parse worker PID/session arguments separately so session zero is
+accepted while malformed/omitted values and zero PID fail closed.
+
+In storage path lookups, never infer idempotence from a stale `errno`
+after a helper returns an error descriptor or value. Return an explicit
+`ParentLookup::{Opened,NotFound,Failed}` (or equivalent) status, capture
+`errno` immediately after the failing call, and keep source/target
+lookup outcomes separate; this is the `TorrentStorage.cpp` recovery
+contract.
+
+## Admission skip, language drift and CI evidence
+
+A skipped capability case is not a pass and does not establish the
+skipped path. A Fedora `%check` selecting 211 tests with 8 skips is 203
+passed + 8 skips without a clean-group rerun. CodeQL default setup can
+fail a language with no source files (JavaScript/TypeScript on
+`51494472215`); record that as language-configuration drift and keep
+cancelled or push-triggered CodeQL-only runs separate from the manual
+matrix. Also verify ticket/checker source literals before changing a
+workflow diagnostic; `fd127dfa9` fixed the OpenBSD literal cases that
+survived the Gradle/vcpkg Dependabot synchronization.

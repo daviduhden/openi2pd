@@ -373,6 +373,30 @@ jobs:
           expected_jni=$(mktemp)
           actual_jni=$(mktemp)
           trap 'rm -f "$native" "$dex_file" "$strings_out" "$expected_jni" "$actual_jni"' EXIT
+          verify_dex_entries() {
+            local apk=$1 label=$2 listing entry version
+            listing=$(unzip -Z1 "$apk")
+            mapfile -t dex_entries < <(grep -E '^classes([0-9]+)?\.dex$' <<<"$listing")
+            test "${#dex_entries[@]}" -ge 1
+            for entry in "${dex_entries[@]}"; do
+              unzip -p "$apk" "$entry" > "$dex_file"
+              test "$(od -An -t x1 -N4 "$dex_file" | tr -d ' \n')" = "6465780a"
+              version=$(od -An -t u1 -j4 -N3 "$dex_file" | tr -d ' \n')
+              test "$version" = "485157" \
+                || { echo "$label $entry is not DEX 039" >&2; exit 1; }
+              # D8 must remove record/type-switch bootstraps for API 29.
+              strings "$dex_file" > "$strings_out"
+              if grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException' "$strings_out"; then
+                echo "$label $entry contains a Java 25 bootstrap unavailable on ART 29" >&2
+                exit 1
+              fi
+            done
+          }
+          verify_apk_zip_and_dex() {
+            local apk=$1 label=$2
+            unzip -tq "$apk" >/dev/null
+            verify_dex_entries "$apk" "$label"
+          }
           grep -oE 'Java_dev_uhden_i2pd_router_I2PD_1JNI_[A-Za-z0-9_]+' \
             ../android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h |
             sort -u > "$expected_jni"
@@ -380,8 +404,30 @@ jobs:
           for variant in debug release; do
             report="app/build/reports/lint-results-$variant.xml"
             test -s "$report"
-            if grep -Fq 'id="ChromeOsAbiSupport"' "$report"; then
-              echo "ABI coverage warning remains in $variant" >&2
+            # No Lint warning IDs are accepted. InconsistentLayout (fixed
+            # by B1) is suppressed at its resource; any new ID fails here.
+            accepted_lint_ids=()
+            mapfile -t lint_ids < <(
+              grep -oE '<issue[^>]*>' "$report" |
+                grep -oE 'id="[^"]+"' |
+                sed -E 's/^id="([^"]+)"$/\1/' | sort -u || true
+            )
+            unexpected_lint_ids=()
+            for lint_id in "${lint_ids[@]}"; do
+              accepted=0
+              for allowed_id in "${accepted_lint_ids[@]}"; do
+                if [[ "$lint_id" == "$allowed_id" ]]; then
+                  accepted=1
+                  break
+                fi
+              done
+              if (( accepted == 0 )); then
+                unexpected_lint_ids+=("$lint_id")
+              fi
+            done
+            if (( ${#unexpected_lint_ids[@]} > 0 )); then
+              printf 'Unexpected Android Lint warning ID(s) in %s: %s\n' \
+                "$variant" "${unexpected_lint_ids[*]}" >&2
               exit 1
             fi
             suffix=$variant
@@ -391,6 +437,9 @@ jobs:
               mapfile -d '' -t files < <(find app/build -type f -name "i2pd-$abi-$suffix.apk" -print0)
               test "${#files[@]}" -eq 1
               apk="$PWD/${files[0]}"
+              badging=$("$aapt2" dump badging "$apk")
+              grep -Fxq "minSdkVersion:'29'" <<<"$badging"
+              verify_apk_zip_and_dex "$apk" "$variant $abi"
               if [[ "$abi" == arm64-v8a ]]; then
                 machine='ARM aarch64'
               else
@@ -415,27 +464,40 @@ jobs:
               grep -Fxq 'assets/i2pd.conf' <<<"$listing"
               actual_certs=$(grep -cE '^assets/certificates/.*\.crt$' <<<"$listing" || true)
               test "$actual_certs" -eq "$expected_certs"
-              mapfile -t dex_entries < <(grep -E '^classes([0-9]+)?\.dex$' <<<"$listing")
-              test "${#dex_entries[@]}" -ge 1
-              for dex_entry in "${dex_entries[@]}"; do
-                unzip -p "$apk" "$dex_entry" > "$dex_file"
-                test "$(od -An -t x1 -N4 "$dex_file" | tr -d ' \n')" = "6465780a"
-                version=$(od -An -t u1 -j4 -N3 "$dex_file" | tr -d ' \n')
-                test "$version" = "485157" \
-                  || { echo "$variant $abi $dex_entry is not DEX 039" >&2; exit 1; }
-                # D8 must remove record/type-switch bootstraps for API 29.
-                strings "$dex_file" > "$strings_out"
-                if grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException' "$strings_out"; then
-                  echo "$variant $abi $dex_entry contains a Java 25 bootstrap unavailable on ART 29" >&2
-                  exit 1
-                fi
-              done
               configurations=$("$aapt2" dump configurations "$apk")
               for locale in es ru zh-rCN; do
                 grep -Fxq "$locale" <<<"$configurations"
               done
               echo "Verified $variant standalone APK for $abi"
             done
+          done
+          mapfile -d '' -t universal_apks < <(find app/build -type f -name 'i2pd-universal-*.apk' -print0)
+          test "${#universal_apks[@]}" -ge 1
+          universal_release=0
+          for candidate in "${universal_apks[@]}"; do
+            apk="$PWD/$candidate"
+            case "$candidate" in
+              *i2pd-universal-release-unsigned.apk) universal_release=1 ;;
+            esac
+            badging=$("$aapt2" dump badging "$apk")
+            grep -Fxq "minSdkVersion:'29'" <<<"$badging"
+            verify_apk_zip_and_dex "$apk" "universal"
+            listing=$(unzip -Z1 "$apk")
+            test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = $'arm64-v8a\nx86_64'
+            grep -Fxq 'assets/i2pd.conf' <<<"$listing"
+            actual_certs=$(grep -cE '^assets/certificates/.*\.crt$' <<<"$listing" || true)
+            test "$actual_certs" -eq "$expected_certs"
+            echo "Verified universal APK $candidate"
+          done
+          test "$universal_release" -eq 1
+          mapfile -d '' -t instrumentation_apks < <(find app/build -type f -name '*androidTest*.apk' -print0)
+          test "${#instrumentation_apks[@]}" -ge 1
+          for candidate in "${instrumentation_apks[@]}"; do
+            apk="$PWD/$candidate"
+            badging=$("$aapt2" dump badging "$apk")
+            grep -Fxq "minSdkVersion:'29'" <<<"$badging"
+            verify_apk_zip_and_dex "$apk" "instrumentation"
+            echo "Verified instrumentation APK $candidate"
           done
       - name: Probe Java 25 D8/R8 dexing
         run: |
@@ -493,18 +555,21 @@ jobs:
           test "${#files[@]}" -eq 1
           badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
           grep -Fq "package: name='dev.uhden.i2pd' versionCode='4010003' versionName='4.1.0'" <<<"$badging"
+          grep -Fxq "minSdkVersion:'29'" <<<"$badging"
           mkdir android-stage
           cp "${files[0]}" android-stage/
           mapfile -d '' -t files < <(find android/app/build -type f -name 'i2pd-x86_64-release-unsigned.apk' -print0)
           test "${#files[@]}" -eq 1
           badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
           grep -Fq "package: name='dev.uhden.i2pd' versionCode='4010004' versionName='4.1.0'" <<<"$badging"
+          grep -Fxq "minSdkVersion:'29'" <<<"$badging"
           mkdir android-x64
           cp "${files[0]}" android-x64/
           mapfile -d '' -t files < <(find android/app/build -type f -name 'i2pd-universal-release-unsigned.apk' -print0)
           test "${#files[@]}" -eq 1
           badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
           grep -Fq "package: name='dev.uhden.i2pd' versionCode='4010005' versionName='4.1.0'" <<<"$badging"
+          grep -Fxq "minSdkVersion:'29'" <<<"$badging"
       - name: Record android-arm64-unsigned candidate provenance
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:

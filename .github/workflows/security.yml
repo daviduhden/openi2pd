@@ -40,29 +40,114 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - name: Validate review revision inputs
+      - name: Resolve review revision inputs to full commit SHAs
+        id: review_refs
         env:
           BASE_REF: ${{ inputs.base_ref }}
           HEAD_REF: ${{ inputs.head_ref }}
         run: |
-          for name in BASE_REF HEAD_REF; do
-            value=${!name}
+          set -euo pipefail
+          resolve_review_ref() {
+            name="$1"
+            value="$2"
             case "$value" in
               ''|-*|*[!A-Za-z0-9._/-]*)
                 echo "$name is not a bounded git ref or commit SHA" >&2
-                exit 1
+                return 1
                 ;;
             esac
             if [ "${#value}" -gt 256 ]; then
               echo "$name is longer than 256 characters" >&2
-              exit 1
+              return 1
             fi
-          done
+            # Existing branch/tag/remote names always win over SHA-looking
+            # hex strings, including all-hex names shorter or equal to 40.
+            refs=$(git for-each-ref --format='%(refname)' \
+              "refs/heads/$value" "refs/tags/$value" "refs/remotes/$value" \
+              2>/dev/null | wc -l | tr -d ' ')
+            if [ "$refs" -gt 1 ]; then
+              echo "$name is an ambiguous git ref" >&2
+              return 1
+            fi
+            exact_ref=""
+            if [ "$refs" -eq 1 ]; then
+              exact_ref=$(git for-each-ref --format='%(refname)' \
+                "refs/heads/$value" "refs/tags/$value" "refs/remotes/$value" \
+                2>/dev/null | head -n 1)
+            else
+              case "$value" in
+                *[!0-9a-fA-F]*)
+                  if ! git check-ref-format --allow-onelevel "$value" >/dev/null 2>&1; then
+                    echo "$name is not a valid git ref name" >&2
+                    return 1
+                  fi
+                  ;;
+              esac
+            fi
+            resolved=""
+            if [ -n "$exact_ref" ]; then
+              resolved=$(git rev-parse --verify --quiet "${exact_ref}^{commit}" 2>/dev/null) || resolved=""
+            else
+              case "$value" in
+                *[!0-9a-fA-F]*)
+                  resolved=$(git rev-parse --verify --quiet "${value}^{commit}" 2>/dev/null) || resolved=""
+                  ;;
+                *)
+                  # Hex strings without an existing local ref are treated as
+                  # commit SHAs only at the full 40-character lowercase form;
+                  # other all-hex values may still be remote ref names.
+                  if [ "${#value}" -eq 40 ]; then
+                    case "$value" in
+                      *[!0-9a-f]*) resolved="" ;;
+                      *) resolved=$(git rev-parse --verify --quiet "${value}^{commit}" 2>/dev/null) || resolved="" ;;
+                    esac
+                  fi
+                  ;;
+              esac
+            fi
+            if [ -z "$resolved" ]; then
+              if GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 \
+                -c http.lowSpeedTime=60 fetch --no-tags --depth=1 origin \
+                "$value" >/dev/null 2>&1; then
+                resolved=$(git rev-parse --verify --quiet "FETCH_HEAD^{commit}" 2>/dev/null) || resolved=""
+              fi
+            fi
+            if [ -z "$resolved" ]; then
+              case "$value" in
+                *[!0-9a-fA-F]*) ;;
+                *)
+                  if [ "${#value}" -ne 40 ]; then
+                    if [ "${#value}" -gt 40 ] || [ "$value" = "$(printf '%s' "$value" | tr 'A-F' 'a-f')" ]; then
+                      echo "$name looks like a commit SHA but must be a full 40-character lowercase SHA" >&2
+                    else
+                      echo "$name commit SHA must use lowercase hexadecimal" >&2
+                    fi
+                    return 1
+                  fi
+                  case "$value" in
+                    *[!0-9a-f]*)
+                      echo "$name commit SHA must use lowercase hexadecimal" >&2
+                      return 1
+                      ;;
+                  esac
+                  ;;
+              esac
+              echo "$name does not resolve to a commit: $value" >&2
+              return 1
+            fi
+            printf '%s\n' "$resolved"
+          }
+          base_sha=$(resolve_review_ref BASE_REF "$BASE_REF")
+          head_sha=$(resolve_review_ref HEAD_REF "$HEAD_REF")
+          {
+            printf 'base_sha=%s\n' "$base_sha"
+            printf 'head_sha=%s\n' "$head_sha"
+          } >> "$GITHUB_OUTPUT"
       - name: Review dependency changes between the selected revisions
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
         with:
-          base-ref: ${{ inputs.base_ref }}
-          head-ref: ${{ inputs.head_ref }}
+          base-ref: ${{ steps.review_refs.outputs.base_sha }}
+          head-ref: ${{ steps.review_refs.outputs.head_sha }}
           fail-on-severity: high
           vulnerability-check: true
           license-check: false

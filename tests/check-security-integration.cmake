@@ -118,6 +118,29 @@ assert_present("${security_workflow}" "license-check: false"
 assert_present("${security_workflow}" "fail-on-severity: high"
   "dependency review severity threshold")
 foreach(needle IN ITEMS
+    "Resolve review revision inputs to full commit SHAs"
+    "id: review_refs"
+    "git check-ref-format --allow-onelevel"
+    "git rev-parse --verify --quiet"
+    "fetch --no-tags --depth=1 origin"
+    "40-character lowercase SHA"
+    "ambiguous git ref"
+    "does not resolve to a commit"
+    "GITHUB_OUTPUT")
+  assert_present("${security_workflow}" "${needle}"
+    "security workflow must validate and resolve review refs")
+endforeach()
+assert_present("${security_workflow}"
+  [=[base-ref: ${{ steps.review_refs.outputs.base_sha }}]=]
+  "dependency review base input must use the resolved full SHA")
+assert_present("${security_workflow}"
+  [=[head-ref: ${{ steps.review_refs.outputs.head_sha }}]=]
+  "dependency review head input must use the resolved full SHA")
+assert_absent("${security_workflow}" [=[base-ref: ${{ inputs.base_ref }}]=]
+  "dependency review must not pass a raw base_ref input to the action")
+assert_absent("${security_workflow}" [=[head-ref: ${{ inputs.head_ref }}]=]
+  "dependency review must not pass a raw head_ref input to the action")
+foreach(needle IN ITEMS
     "sbom:"
     "dependency-graph/sbom/generate-report"
     "sbom_url"
@@ -157,18 +180,43 @@ foreach(page IN ITEMS
 endforeach()
 read_required("${PROJECT_ROOT}/docs/security/vulnerability-management.md"
   vulnerability_docs)
+foreach(needle IN ITEMS
+    "## Private reporting channel"
+    "GitHub Private Vulnerability Reporting is the preferred channel"
+    "https://github.com/daviduhden/openi2pd/security/advisories/new"
+    "## Triage and private repair"
+    "Do not copy a private report into a public issue"
+    "## Advisory contents and version alignment"
+    "a product version in `libi2pd/version.h` or a changelog entry is not a"
+    "## Publishing an advisory and requesting a CVE"
+    "## Sensitive-data handling"
+    "do not claim a historical tag was fixed"
+    "never write credentials into tracked files")
+  assert_present("${vulnerability_docs}" "${needle}"
+    "vulnerability management documentation contract")
+endforeach()
 read_required("${PROJECT_ROOT}/docs/security/github-security.md"
   github_security_docs)
-assert_present("${github_security_docs}" "CodeQL default setup"
-  "GitHub security documentation records CodeQL setup status")
-assert_present("${github_security_docs}" "Administrator actions"
-  "GitHub security documentation lists remote-only actions")
-assert_present("${github_security_docs}" "generate-report"
-  "GitHub security documentation records the asynchronous SBOM flow")
-assert_present("${github_security_docs}" "sha_pinning_required: true"
-  "GitHub security documentation records SHA pinning enforcement")
-assert_present("${github_security_docs}" "non_fast_forward"
-  "GitHub security documentation records the main branch ruleset")
+foreach(needle IN ITEMS
+    "CodeQL default setup"
+    "Administrator actions"
+    "generate-report"
+    "sha_pinning_required: true"
+    "non_fast_forward"
+    "`actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`"
+    "51494472215"
+    "JavaScript/TypeScript"
+    "javascript-typescript"
+    "cancelled runs"
+    "24 assets"
+    "79cf34a95"
+    "a5361a4e0afafcd8ea3b89a0c8edd15f6bb6783b"
+    "CodeQL-only")
+  assert_present("${github_security_docs}" "${needle}"
+    "GitHub security documentation contract")
+endforeach()
+assert_present("${github_security_docs}" "v${_product_version}"
+  "GitHub security documentation records the current release tag")
 
 read_required("${PROJECT_ROOT}/docs/ci.md" ci_docs)
 assert_present("${ci_docs}" "security.yml"

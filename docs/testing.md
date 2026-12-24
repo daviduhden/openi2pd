@@ -13,7 +13,13 @@ Documents project documentation.
 Permanent policy: agents do not configure, build or execute tests locally.
 All dynamic validation is performed by manually dispatched GitHub Actions
 workflows. Historical local results below are retained for traceability and do
-not validate current uncommitted changes.
+not validate later worktree changes. The latest complete default manual
+matrix on main `79cf34a95` passed on 2026-12-24 (see
+[BUILD-REGRESSIONS.md](BUILD-REGRESSIONS.md) and
+[the 4.1.0 readiness register](release/4.1.0-readiness.md)); the
+uncommitted B1-B17 audit fixes are Implemented / static, Pending CI
+compilation and Pending CI tests, and the coordination-policy commits
+(`75e774327`, `491cd7b95`, `a5361a4e0`) have no manual matrix on HEAD.
 
 Nothing in this file is claimed as executed unless it explicitly says so. The
 2026-10-18 interoperability pass ran a local Linux/GCC 16 configure, build and
@@ -192,7 +198,7 @@ APK/unit/Lint/Javadoc/JNI lanes and the opt-in API 29 emulator lane, and
 `validation.yml` runs C++ Doxygen, the compile-free agent checks, opt-in Perl
 quality, the sanitizer matrix and the bounded fuzzing smoke. Android Javadoc
 runs with the Android lane because it needs the Android toolchain.
-- Android: Java 25 guard, en/es/ru/zh-CN resource/locale static check, JVM unit tests, debug/release Lint, class-file-69 and DEX-039 lowering assertions, native arm64-v8a and x86_64 JNI links with hardening, and standalone debug and unsigned release APK assertions. ABI/API/device matrices remain documented; the published 4.0.0 final candidate and its API 29 emulator lane are recorded in the readiness register, while later changes require a fresh dispatch.
+- Android: Java 25 guard, en/es/ru/zh-CN resource/locale static check, JVM unit tests, debug/release Lint, class-file-69 and DEX-039 lowering assertions, native arm64-v8a and x86_64 JNI links with hardening, and standalone debug and unsigned release APK assertions. ABI/API/device matrices remain documented; the historical Android lane passed on `79cf34a95` (`51612689906`), while the opt-in API 29 emulator UI and signing lanes were skipped and later worktree changes require a fresh dispatch.
 - Interop: pinned Java tag/commit/read-only check plus fixture provenance.
 - Sanitizers: separate ASan+UBSan and TSan builds with the full CTest suite,
   using the current Homebrew Clang, Boost, OpenSSL, zlib and MiniUPnPc.
@@ -205,8 +211,10 @@ complete MSYS2/Clang64 target graph and CTest suite, plus a bounded
 CTest; the MSVC job remains TUI/API-focused. `.github/workflows/build-openbsd.yml` runs the complete
 OpenBSD CTest suite.
 
-None of these workflow results may be attributed to uncommitted local work.
-The current tree is still pending compilation and dynamic execution.
+None of these historical workflow results may be attributed to uncommitted
+local work. The uncommitted B1-B17 worktree changes are still pending
+compilation and dynamic execution; only `79cf34a95` has the complete default
+matrix recorded in `BUILD-REGRESSIONS.md`.
 
 The 2026-10-22 continuation prepares `test-router-profile-race` for concurrent
 profile reads/writes, canonical cache publication, postponed queue flushing
@@ -735,27 +743,29 @@ Recommended setup for the current target:
 ## Status summary
 
 Rows marked *historical* predate the static-only policy and do not validate the
-current uncommitted tree.
+current uncommitted tree. The complete default matrix on `79cf34a95`
+(2026-12-24) is the latest validated historical revision; later commits and
+the uncommitted B1-B17 worktree fixes remain static/pending except as noted.
 
 | Check | Status |
 |---|---|
 | Baseline compile (before changes) | Historical; not current evidence |
 | Modified compile (Linux/GCC 16) | Historical: passed on 2026-10-18 (196 targets) |
 | Unit tests and `tools-smoke` | Historical: 48/48 on 2026-10-18; no current run |
-| ASan/UBSan/TSan | Separate manual CI jobs are prepared; the published 4.0.0 candidate passed the validation lanes, but current worktree changes require a fresh run |
-| Build-system static check | `build-system-static` prepared, including dependency-floor, removed-compatibility and test/fuzzer inventory assertions; static check passes, no build execution |
-| Agent Skills static check | `agent-skills-static` passed locally as a compile-free source check for the 19-skill exact inventory, README, frontmatter/name, required sections including `Known issues and decisions`, `AGENTS.md` coordination-policy fundamentals, all 12 coordination scenarios, barrier/checklist records, reference links and LICENSE headers; CI execution pending |
-| Translation check | `i18n-static` validates native catalog registration, TUI selection/boundaries and Android locale metadata without compiling; CI execution pending |
-| Language modernization check | `language-modernization-static` validates the AGENTS.md modernization and Continuous Agent & Skills Maintenance policy, C++23/Java 25 levels, availability matrix, Strategy/`jthread`/registry seams and typed Java models without compiling; CI execution pending |
-| CTest registration and labels | Static inventory prepared; Linux-only and OpenBSD-only tests are registered on their host, with i2p/security/memory/ipc/tui/torrent/tools/perl/interop/platform/android groups; CTest execution pending CI |
-| Fuzzers | Fifteen targets, checked-in corpus seeds, per-target bounds/artifacts and manual smoke workflow; the published 4.0.0 candidate recorded a passing validation lane, while later local changes await CI |
-| OpenBSD build/runtime | Historical baseline `39160543186` failed at `getexecname()`; dispatch `39189495752` reproduced the old-revision failure. The published 4.0.0 candidate is recorded in the readiness register; current worktree changes remain pending manual CI |
-| Windows build/runtime | Historical baseline `39160540886` failed `tools-smoke`/named-pipe DACL; dispatch `39189492769` reproduced MSYS2 DACL and MSVC generator failures. The published 4.0.0 candidate is recorded in the readiness register; current worktree changes remain pending manual CI |
-| Android build | Historical baseline `39160538632` failed at `UnixDaemon`/`DaemonAndroid`; new dispatch `39189489953` reproduced the old failure. The published 4.0.0 final-candidate Android lanes are recorded in the readiness register; current worktree changes remain pending manual CI |
-| Manual dispatch audit 2026-10-19 | Published `main@800c8627` only: Linux/Android `39189489953` failed (`U64`, Android `UnixDaemon`), OpenBSD `39189495752` failed (`getexecname`), Windows `39189492769` MSYS2 failed. Not attributed to local changes |
+| ASan/UBSan/TSan | Validated by CI on `79cf34a95`: Validation `51612695801` passed ASan+UBSan, UBSan, TSan (304 selected = 297 passed + 7 capability skips, plus separate 8/8 unprivileged rerun) and bounded fuzz; later worktree changes require a fresh run |
+| Build-system static check | `build-system-static` passes on `79cf34a95`; static check passes, no build execution for current worktree |
+| Agent Skills static check | Historical `79cf34a95` Agent Knowledge `51612656071` and Validation `51612695801` passed the then-current checkers. The new 19-skill coordination-policy inventory and updated `tests/check-agent-skills.cmake`/`.agent-knowledge-validator.toml` on `a5361a4e0` have no recorded manual Agent Knowledge/Validation run; only CodeQL `51639288238` (push-triggered default setup) succeeded on that HEAD. Pending manual CI |
+| Translation check | `i18n-static` validates native catalog registration, TUI selection/boundaries and Android locale metadata without compiling; validated in the `79cf34a95` Validation matrix, later worktree changes pending CI |
+| Language modernization check | `language-modernization-static` validates the AGENTS.md modernization and Continuous Agent & Skills Maintenance policy, C++23/Java 25 levels, availability matrix, Strategy/`jthread`/registry seams and typed Java models without compiling; validated in the `79cf34a95` Validation matrix, later worktree changes pending CI |
+| CTest registration and labels | Static inventory validated by `79cf34a95` CTest runs; Linux-only and OpenBSD-only tests are registered on their host, with i2p/security/memory/ipc/tui/torrent/tools/perl/interop/platform/android groups; new worktree additions are static/pending CI |
+| Fuzzers | Fifteen targets, checked-in corpus seeds, per-target bounds/artifacts and manual bounded smoke workflow validated by `79cf34a95` Validation `51612695801`; later local changes await CI |
+| OpenBSD build/runtime | Validated by CI on `79cf34a95`: OpenBSD `51612678445` passed build and tests; historical baseline `39160543186` failed at `getexecname()`. Later worktree changes remain pending manual CI |
+| Windows build/runtime | Validated by CI on `79cf34a95`: Windows `51612683882` passed MSVC, MSYS2 Clang64 and compiled-manual jobs; historical baseline `39160540886` failed `tools-smoke`/named-pipe DACL. Later worktree changes remain pending manual CI |
+| Android build | Validated by CI on `79cf34a95`: Android `51612689906` passed arm64/x86_64 build, JVM tests and Lint; opt-in API 29 UI and signing were skipped. Later worktree changes remain pending manual CI |
+| Manual dispatch audit 2026-10-19 | Historical published `main@800c8627` only: Linux/Android `39189489953` failed (`U64`, Android `UnixDaemon`), OpenBSD `39189495752` failed (`getexecname`), Windows `39189492769` MSYS2 failed. Not attributed to local changes |
 | Java interoperability | Current comparison target `i2p-2.14.1` is checked by `interop-reference` in the manual Linux workflow; historical `i2p-2.13.0` static reference harness reviewed 26 cases (24 static/vector OK, 2 documented known gaps). No live Java peer or differential run |
-| TUI live session (Unix) | Passed on Linux: socket 0600, STATE/PEERS/TUNNELS/NETDB/LOGS/PING, malformed requests, TUI connect/quit and socket cleanup |
-| Windows TUI/pipe/DACL | Not run: compile, console, service-account and cross-user checks pending |
+| TUI live session (Unix) | Passed on Linux historically: socket 0600, STATE/PEERS/TUNNELS/NETDB/LOGS/PING, malformed requests, TUI connect/quit and socket cleanup |
+| Windows TUI/pipe/DACL | Historical compiled/manual lanes passed on `79cf34a95`; cross-user/service-account runtime checks pending |
 
 ## Final result of this environment
 
@@ -791,13 +801,24 @@ current uncommitted tree.
   rejects unclassified upstream files and HTML sources, and reports
   `Coverage OK`. The helper is read-only; it was executed against the pinned
   commit and reported coverage OK.
-- **Not validated:** the current uncommitted tree has no CTest/sanitizer/fuzz/OpenBSD/Windows/Android run. Historical Linux results above predate the current static-only policy. Live Java interoperability, Android instrumentation, multi-UID rejection and the full multiprocess privilege-separation invariants remain pending.
+- **Not validated:** the uncommitted B1-B17 worktree tree has no CTest/sanitizer/fuzz/OpenBSD/Windows/Android run; the latest complete default manual matrix on `79cf34a95` is historical evidence only. Historical Linux results above predate the current static-only policy. Live Java interoperability, Android instrumentation/SAF device runs, multi-UID rejection and the full multiprocess privilege-separation invariants remain pending. Non-selected optional lanes (Android UI/signing, system OpenSSL 3.0 floor, Perl quality, Debian piuparts/Ubuntu upgrade, Arch clean-chroot, Fedora Cloud/bootc VM) and unexecuted service/enforcing checks remain outside that matrix.
 - **Java reference:** the current comparison target is stable tag `i2p-2.14.1`,
   with historical `i2p-2.13.0` fixture provenance retained. The static
   reference/fixture harness reviewed 26 cases (24 static OK, 2 documented known gaps).
   No Java router was executed and no interoperability is claimed.
 
-A successful Linux build does not upgrade the pending rows to validated.
+A successful historical matrix does not upgrade the current worktree's pending
+rows to validated. Audit regressions were added to existing CTest and Android
+JVM targets (for example `test-ntcp2-handshake-bounds`,
+`test-ntcp2-session-confirmed-payload`,
+`test-datagram-version-dispatch`, `test-routercontext-update-race`,
+`test-i2cp-*`, `test-sam-stream-lifecycle`, `test-ssu2-*`,
+`test-torrents-security`/`admission`/`dht-protocol`,
+`test-router-storage`/`test-torrent-payload-storage`/
+`test-torrent-storage-worker`, `test-privsep-*`, and
+`TorrentSafProtocolTest`/`AndroidAbiPolicyTest`); no new CTest target was
+added by that audit work and the new JVM class is part of the existing
+Gradle unit-test suite. Those additions are Pending CI compilation/tests.
 
 ## Prepared client and persistence regressions (2026-10-21)
 
@@ -814,11 +835,12 @@ normalized names, capacity, expiry and shutdown clearing. It now carries
 The manual Linux workflow explicitly selects `test-i2ptunnel-http`,
 `test-addressbook-case` and `test-torrents-security` after the full suite.
 
-Formatting and fixed-buffer regressions are prepared as `test-address-format`
+Formatting and fixed-buffer regressions are `test-address-format`
 (IPv4/IPv6/scope IDs and endpoints), `test-util-copy-string` (zero capacity,
 truncation, embedded NUL), `test-i18n-format` (empty/large/percent input) and
-`test-socks-address` (zero-length and 255/256-byte domain names). They are
-registered in CTest; execution remains pending manual CI.
+`test-socks-address` (zero-length and 255/256-byte domain names). They passed
+in the historical `79cf34a95` CTest/Validation matrix; December 2026 worktree
+changes remain pending fresh manual CI.
 The parity continuation adds `test-addressbook-admin` (Java-compatible name
 validation, add/replace/remove, deleted-host block/unblock, tombstone merge-skip,
 shared-identity reference safety and empty-book persistence through a fake
@@ -1080,25 +1102,25 @@ SAF cleanup additionally has a source-order guard and needs device evidence.
 
 ## Enclosing admission regressions after 0b882952
 
-Prepared `test-streaming-destination-packets` and
-`test-ratchet-tag-publication` join common CTest, security/memory labels,
-normal120s/sanitizer300s budgets and the explicit MSVC35-target
-build/filter/parser/artifact inventory. Extended `test-torrents-admission`
-checks memberships and hash/ID rollback. Fixtures use no network, threads or
-shared temporary paths; there is no new RUN_SERIAL/resource-lock requirement.
-Android JVM discovery includes eight `TorrentSafAdmissionTest` controls;
-actual Binder/provider/device races remain pending. No new target is claimed
-in the optional PageHeap subset. All these local regressions are Prepared /
-not executed; publication and a subsequent manual CI pass are still required.
+`test-streaming-destination-packets` and `test-ratchet-tag-publication` join
+common CTest, security/memory labels, normal 120s/sanitizer 300s budgets and
+the explicit MSVC target inventory; they passed in the historical
+`79cf34a95` validation matrix. `test-torrents-admission` checks memberships
+and hash/ID rollback. Fixtures use no network, threads or shared temporary
+paths. Android JVM discovery includes eight `TorrentSafAdmissionTest`
+controls; actual Binder/provider/device races remain pending. The December
+2026 worktree additions remain pending fresh manual CI rather than claiming
+historical execution.
 
 ## Stream registration transaction regression
 
-`test-streaming-registration` is prepared in the common native suite and
-security-memory label, with the standard 120/300-second timeout and no
-fixed-path serialization requirement. It witnesses a second-index fault,
-local/peer collisions, pre-SYN identity cleanup, stale retirement after
-key reuse, successful outgoing admission and throwing external handoff.
-It is also in the prepared MSVC 36-target selection. It has not executed.
+`test-streaming-registration` is in the common native suite with the
+security/memory label, standard 120/300-second timeout and no fixed-path
+serialization requirement. It witnesses a second-index fault, local/peer
+collisions, pre-SYN identity cleanup, stale retirement after key reuse,
+successful outgoing admission and throwing external handoff; it passed in
+the historical `79cf34a95` matrix and remains subject to fresh CI for later
+worktree changes.
 
 ## Enclosing peer dispatch exception controls
 

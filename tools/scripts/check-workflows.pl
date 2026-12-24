@@ -8,7 +8,7 @@
 # agent-maintenance gate: entry workflows use workflow_dispatch and
 # dedicated reusable-*.yml workflows use workflow_call only when called
 # manually; secrets: inherit, automatic triggers, continue-on-error and
-# executing ctest invocations without --no-tests=error/--output-junit
+# executing ctest invocations without -j/--no-tests=error/--output-junit
 # fail. It never dispatches, parses YAML with a third-party module or
 # runs a workflow.
 #
@@ -55,6 +55,7 @@ use FindBin qw($Bin);
         push @errors, permission_errors( $file, $text );
         push @errors, publish_command_errors( $file, $text );
         push @errors, run_input_interpolation_errors( $file, $text );
+        push @errors, workflow_metadata_errors( $file, $text );
         push @errors, openbsd_copyback_errors($text)
           if $file eq 'build-openbsd.yml';
         push @errors, undeclared_input_errors( $file, $text, \@lines );
@@ -68,6 +69,7 @@ use FindBin qw($Bin);
         push @errors, linux_build_action_errors( $path, $text )
           if $path =~ m{[\\/]linux-openssl-build[\\/]action[.]ya?ml\z}x;
         push @errors, action_command_errors( $path, $text );
+        push @errors, action_shell_errors( $path, $text );
         push @errors, action_pin_errors( $path, $text );
         push @errors, publish_command_errors( $path, $text );
         push @errors, run_input_interpolation_errors( $path, $text );
@@ -110,6 +112,7 @@ use FindBin qw($Bin);
         q!if (-not $debugger.WaitForExit((Remaining-ProbeMilliseconds))) {!,
 q!if (-not $process.WaitForExit(5000)) { throw 'startup probe cleanup deadline' }!
       ) if exists $texts{'build-windows.yml'};
+    push @errors, security_workflow_errors( $texts{'security.yml'}, $blocks_for{'security.yml'} );
     push @errors, required_workflow_errors( $dir, \%texts, \%blocks_for );
     push @errors, packaging_contract_errors( \%texts, \%blocks_for );
     push @errors, packaging_workflow_contract_errors( \%texts );
@@ -233,17 +236,43 @@ sub workflow_perl_errors {
     if ( $file eq 'agent-maintenance.yml' || $file eq 'validation.yml' ) {
         my @commands = (
             'prove -v tests/agent_knowledge_validator/test_validator.t',
-            'perl tools/scripts/check-shell-policy.pl'
+            'perl scripts/validate-agent-knowledge.pl --scope worktree',
+            'perl tools/scripts/check-shell-policy.pl',
+            'perl tools/scripts/check-workflows.pl',
+            'perl tools/tests/perl-portability.t',
+            'perl tools/tests/maintenance-checkers.t',
+            'perl tools/scripts/check-doc-links.pl docs',
+            'perl tools/scripts/check-doc-nav.pl .',
+            'perl tools/scripts/check-doxygen-params.pl',
+            'perl tools/scripts/validate-branding.pl',
+            'perl tools/tests/validate-branding.t',
+            q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-agent-skills.cmake},
+            q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-legal-metadata.cmake},
+            q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake}
         );
-        push @commands,
-          'perl scripts/validate-agent-knowledge.pl --scope worktree',
-          'perl tools/tests/perl-portability.t';
         if ( $file eq 'validation.yml' ) {
             push @commands,
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-language-modernization.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-security.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-log-privacy.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-timer-cancellation.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -DBINARY_DIR="$RUNNER_TEMP/timer-contract" -P tests/test-timer-cancellation-contract.cmake},
+              q{cmake -DSOURCE_DIR="$PWD" -P tests/check-addressbook-rearm-lifetime.cmake},
+              'perl tools/tests/cpp-comment-integrity.t',
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-i18n.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-tools-inventory.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-security-integration.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake},
               'perl tests/i18n-catalog-fixtures.t',
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-upstream-pins.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-services.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-build-system.cmake},
+              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake},
               'perl tools/tests/packaging-inventory.t',
-              'cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-log-privacy.cmake',
-              'cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake';
+              'perl scripts/packaging/check-packaging-inventory.pl',
+              'perl android/tools/check-android-locales.pl',
+              q{perl android/tools/check-android-javadoc.pl --root "$PWD/android"},
+              q{perl android/tools/check-android-jni-symbols.pl --root "$PWD"};
         }
         for my $command (@commands) {
             push @violations, "$file: Perl knowledge contract missing: $command"
@@ -599,6 +628,29 @@ sub action_command_errors {
     return ( @violations, execution_errors( $path, \@lines ) );
 }
 
+# Composite action run steps must name their shell explicitly so they
+# cannot depend on an implicit runner default.
+sub action_shell_errors {
+    my ( $path, $text ) = @_;
+    my @violations;
+    my @lines = split /\n/x, $text;
+    for my $index ( 0 .. $#lines ) {
+        my $line = $lines[$index];
+        next if $line =~ /^\s*[#]/x;
+        next unless $line =~ /^\s*(?:-\s+)?run:/x;
+        my $shell_found = 0;
+        for my $previous ( reverse 0 .. $index - 1 ) {
+            last if $lines[$previous] =~ /^\s*-\s/x;
+            $shell_found = 1
+              if $lines[$previous] =~ /^\s+shell:\s*\S/x;
+        }
+        push @violations,
+          "$path: composite action run step must declare an explicit shell"
+          unless $shell_found;
+    }
+    return @violations;
+}
+
 sub execution_errors {
     my ( $path, $lines ) = @_;
     my @violations;
@@ -614,6 +666,13 @@ sub execution_errors {
               unless grep { $_ eq '--no-tests=error' } @{$args};
             push @violations, "$path: ctest invocation lacks --output-junit"
               unless has_junit_path($args);
+            push @violations, "$path: executing ctest invocation lacks -j"
+              unless grep {
+                $_ eq '-j'
+                  || /^-j[0-9]+$/x
+                  || $_ eq '--parallel'
+                  || /^--parallel=[0-9]+$/x
+              } @{$args};
         }
     }
     return @violations;
@@ -1240,12 +1299,32 @@ sub android_split_errors {
     for my $required (
         'for variant in debug release;', 'for abi in arm64-v8a x86_64;',
         q{-name "i2pd-$abi-$suffix.apk"}, q{test "$architectures" = "$abi"},
-        q{grep -Fq "$machine" <<<"$file_output"}, q{id="ChromeOsAbiSupport"},
+        q{grep -Fq "$machine" <<<"$file_output"},
+        'verify_apk_zip_and_dex() {', q{unzip -tq "$apk" >/dev/null},
+        q{verify_apk_zip_and_dex "$apk" "$variant $abi"},
+        'accepted_lint_ids=()',
+        q{grep -oE '<issue[^>]*>' "$report"},
+        'Unexpected Android Lint warning ID(s)',
+        q{find app/build -type f -name 'i2pd-universal-*.apk'},
+        q{verify_apk_zip_and_dex "$apk" "universal"},
+        q{find app/build -type f -name '*androidTest*.apk'},
+        q{verify_apk_zip_and_dex "$apk" "instrumentation"},
       )
     {
         push @violations, "build-android.yml: Android dependency boundary lacks $required"
           if index( $apk, $required ) < 0;
     }
+    my $api_floor_check = q{grep -Fxq "minSdkVersion:'29'" <<<"$badging"};
+    my $assemble_floors = () = $apk =~ /\Q$api_floor_check\E/g;
+    push @violations,
+      'build-android.yml: APK verification must check API 29 floor on every produced APK'
+      if $assemble_floors != 3;
+    my $unsigned = android_step_body( $main,
+        'Verify the unsigned APK product and ABI version' ) // q{};
+    my $unsigned_floors = () = $unsigned =~ /\Q$api_floor_check\E/g;
+    push @violations,
+      'build-android.yml: unsigned APK verification must check API 29 floor on every produced APK'
+      if $unsigned_floors != 3;
     return @violations;
 }
 
@@ -1681,7 +1760,10 @@ sub permission_errors {
     push @violations,
       "$path: write GitHub Actions permissions are forbidden"
       if $active =~ /\bpermissions\s*:\s*write-all\b/x
-      || $active =~ /^\s*[A-Za-z0-9_-]+\s*:\s*write\s*$/mx;
+      || $active =~ /^\s*[A-Za-z0-9_-]+\s*:\s*write\s*$/mx
+      || $active =~ /\bpermissions\s*:\s*\{[^\r\n\}]*\bwrite-all\b/x
+      || $active =~
+      /\bpermissions\s*:\s*\{[^\r\n\}]*(?:[A-Za-z0-9_-]+|['"][A-Za-z0-9_-]+['"])\s*:\s*(?:write|['"]write['"])(?=\s|,|\})/x;
     if ( $path =~ m{[\\/]workflows[\\/]}x
         && $active !~ /^permissions:\n[ ]{2}contents:[ ]read\b/mx )
     {
@@ -1691,10 +1773,68 @@ sub permission_errors {
     return @violations;
 }
 
+sub workflow_metadata_errors {
+    my ( $file, $text ) = @_;
+    my @violations;
+    push @violations, "$file: workflow missing YAML document marker ---"
+      unless $text =~ /^---[ \t]*$/mx;
+    my ($concurrency) = $text =~ /^concurrency:\n((?:[ ]{2}[^\n]*\n)*)/mx;
+    push @violations,
+      "$file: workflow must declare non-cancelling concurrency"
+      if !defined $concurrency
+      || $concurrency !~ /^[ ]{2}cancel-in-progress:[ ]+false[ \t]*$/mx;
+    my $blocks = job_blocks( [ split /\n/x, $text ] );
+    for my $job ( sort keys %{$blocks} ) {
+        my $block = $blocks->{$job};
+        push @violations,
+          "$file: job '$job' must declare timeout-minutes"
+          unless $block =~ /^[ ]{4}timeout-minutes:[ ]*[1-9][0-9]*[ \t]*$/mx;
+    }
+    return @violations;
+}
+
+sub security_workflow_errors {
+    my ( $security, $blocks ) = @_;
+    my @violations;
+    $security //= q{};
+    $blocks   //= {};
+    my $job = $blocks->{'dependency-review'} // q{};
+    push @violations, 'security.yml: missing dependency-review job'
+      unless length $job;
+    for my $required (
+        'name: Resolve review revision inputs to full commit SHAs',
+        'id: review_refs',
+        'git check-ref-format --allow-onelevel "$value"',
+        'git rev-parse --verify --quiet "${value}^{commit}"',
+        'git -c http.lowSpeedLimit=1000',
+        'fetch --no-tags --depth=1 origin',
+        'base-ref: ${{ steps.review_refs.outputs.base_sha }}',
+        'head-ref: ${{ steps.review_refs.outputs.head_sha }}',
+        'full 40-character lowercase SHA',
+        'does not resolve to a commit'
+      )
+    {
+        push @violations,
+          "security.yml: dependency review resolver missing $required"
+          if index( $job, $required ) < 0;
+    }
+    push @violations,
+      'security.yml: dependency review must not pass raw base_ref'
+      if index( $job, 'base-ref: ${{ inputs.base_ref }}' ) >= 0;
+    push @violations,
+      'security.yml: dependency review must not pass raw head_ref'
+      if index( $job, 'head-ref: ${{ inputs.head_ref }}' ) >= 0;
+    return @violations;
+}
+
 sub publish_command_errors {
     my ( $path, $text ) = @_;
     my @violations;
-    for my $line ( split /\n/x, $text ) {
+    # Join shell and PowerShell continuations before scanning so a
+    # publication command split across physical lines cannot hide.
+    ( my $joined = $text ) =~ s/\\\r?\n[ \t]*/ /gx;
+    $joined =~ s/`\r?\n[ \t]*/ /gx;
+    for my $line ( split /\n/x, $joined ) {
         next if $line =~ /^\s*[#]/x;
         ( my $active = $line ) =~ s/\s+#.*$//x;
         if ( $active =~
@@ -1712,34 +1852,40 @@ sub run_input_interpolation_errors {
     my ( $path, $text ) = @_;
     my @lines = split /\n/x, $text;
     my @violations;
+    my $interpolation =
+      qr/ \$\{\{\s*(?:inputs\.|github\.event\.inputs\.) /x;
+    my $block_header =
+      qr/^([ \t]*)(?:-[ \t]+)?run:[ \t]*[>|](?:(?:[+-][1-9]?)|(?:[1-9][+-]?))?(?:[ \t]+[^\n]*)?$/x;
     my ( $in_run, $run_indent ) = ( 0, 0 );
     for my $line (@lines) {
-        if ( !$in_run ) {
-            if ( $line =~ /^(\s*)(?:-\s+)?run:\s*\|\s*$/x ) {
-                $in_run     = 1;
-                $run_indent = length $1;
-                next;
+        if ($in_run) {
+            if ( $line !~ /^\s*$/x ) {
+                my ($padding) = $line =~ /^([ \t]*)/x;
+                if ( length($padding) <= $run_indent ) {
+                    $in_run = 0;
+                }
             }
-            if ( $line !~ /^\s*[#]/x
-                && $line =~ /^\s*(?:-\s+)?run:\s*(.+)$/x )
-            {
-                if ( $1 =~ /\$\{\{\s*inputs\./x ) {
+            if ($in_run) {
+                if ( $line !~ /^\s*[#]/x
+                    && $line =~ $interpolation )
+                {
                     push @violations,
                       "$path: run command must not interpolate inputs directly";
                 }
+                next;
             }
+        }
+        next if $line =~ /^\s*[#]/x;
+        if ( $line =~ $block_header ) {
+            $in_run     = 1;
+            $run_indent = length $1;
             next;
         }
-        next if $line =~ /^\s*$/x;
-        my ($padding) = $line =~ /^(\s*)/x;
-        if ( length($padding) <= $run_indent ) {
-            $in_run = 0;
-        }
-        if ( $in_run && $line !~ /^\s*[#]/x
-            && $line =~ /\$\{\{\s*inputs\./x )
-        {
-            push @violations,
-              "$path: run command must not interpolate inputs directly";
+        if ( $line =~ /^\s*(?:-\s+)?run:\s*(.+)$/x ) {
+            if ( $1 =~ $interpolation ) {
+                push @violations,
+                  "$path: run command must not interpolate inputs directly";
+            }
         }
     }
     return @violations;
@@ -2113,9 +2259,29 @@ failure is not a valid way to make a lane green;
 =item *
 
 every C<ctest> invocation, in a workflow or in a composite action, must pass
-C<--no-tests=error> and C<--output-junit>; C<-N> and C<--print-labels> are
-exempt because they only list tests or labels and never execute a selection.
-C<continue-on-error> is likewise refused in both.
+C<-j>, C<--no-tests=error> and C<--output-junit>; C<-jN>, C<--parallel=N> and
+the bare C<--parallel> spelling satisfy the concurrency requirement. C<-N> and
+C<--print-labels> are exempt because they only list tests or labels and never
+execute a selection. C<continue-on-error> is likewise refused in both.
+
+=item *
+
+run blocks in every supported block-scalar form (C<|>, C<|->, C<|+>, C<|2>,
+C<|2->, C<E<gt>> and C<E<gt>->) and inline commands must not interpolate
+C<inputs.*> or C<github.event.inputs.*> directly; values cross the boundary
+through typed environment variables. Inline write permission mappings such as
+C<permissions: { contents: write }> are refused, and publication commands
+split over shell or PowerShell continuations are still rejected.
+
+=item *
+
+workflow files must keep the C<---> document marker, a non-cancelling
+top-level C<concurrency> block (C<cancel-in-progress: false>) and an explicit
+C<timeout-minutes> on every job. Composite action run steps must declare an
+explicit C<shell>. The manual C<security.yml> dependency-review job must
+validate and resolve both revision inputs to full commit SHAs with
+C<git rev-parse>/bounded C<git fetch> before passing only those SHAs to the
+action.
 
 =item *
 

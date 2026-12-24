@@ -13,14 +13,16 @@ This page records the audited GitHub security configuration and the local
 integration added to the repository. Local configuration is versioned here;
 repository settings that require an administrator are listed separately and
 are not changed by repository files. Remote observations below were read on
-2026-12-19 and can change without a local commit.
+2026-12-19 and supplemented on 2026-12-24; they can change without a local
+commit.
 
 ## Repository layout and dependency coverage
 
 The project contains C++23, Java 25, AIDL, Android XML, Gradle, Perl, POSIX
 shell, CMake, Docker, and packaging/service definitions. There are no
-JavaScript, Python, Rust, Go module, Ruby, .NET, or Composer manifests. The
-only Go file is unwired legacy wrapper code with no `go.mod`.
+JavaScript, Python, Rust, Go module, .NET or Composer manifests. The only Go
+file is unwired legacy wrapper code with no `go.mod`; Ruby is limited to the
+Homebrew formula (`contrib/homebrew/Formula/openi2pd.rb`).
 
 | Surface | Files | GitHub coverage | Notes |
 | --- | --- | --- | --- |
@@ -28,6 +30,7 @@ only Go file is unwired legacy wrapper code with no `go.mod`.
 | Java 25 / Android | `android/` (`build.gradle`, Java, AIDL, XML) | Dependabot `gradle`; CodeQL `java-kotlin` | Android SDK/NDK/build-tools/CMake versions are build inputs, not Maven dependencies. |
 | vcpkg manifest | `contrib/ci/android/vcpkg.json` | Dependabot `vcpkg` (`builtin-baseline` only) | The `build-android.yml` `VCPKG_COMMIT` env pin and both checkout steps use the same commit; update the manifest baseline, env pin and lockstep review together. |
 | GitHub Actions | `.github/workflows/`, `.github/actions/` | Dependabot `github-actions`; CodeQL `actions` | All remote actions are SHA-pinned; Dependabot checks external references inside composite actions. |
+| Ruby formula | `contrib/homebrew/Formula/openi2pd.rb` | CodeQL `ruby` | Ruby analysis covers the Linux Homebrew formula; the tap mirror remains synchronized manually and by the metadata checker. |
 | Dockerfile | `contrib/docker/Dockerfile` | Dependabot `docker` | Only `FROM` tags are managed; `apk add` package versions remain manual. |
 | CMake/system libraries | `build/CMakeLists.txt`, packaging specs | Not automatically detected by Dependabot/dependency graph | Boost, OpenSSL/LibreSSL, zlib, MiniUPnPc, ncurses, Perl, Debian/RPM/OpenBSD packages remain manual inputs tracked in `docs/dependencies.md`. |
 | Perl, shell, CMake, AIDL, XML, packaging | Various | Not supported by CodeQL | Covered by existing compile-free contracts, ShellCheck, optional Perl::Critic, compiler warnings and sanitizer/fuzzer lanes. |
@@ -59,8 +62,12 @@ coverage is not claimed.
 - `.github/workflows/security.yml` is a manual-only (`workflow_dispatch`)
   dependency review workflow using `actions/dependency-review-action` with
   explicit `base_ref`/`head_ref` inputs, `license-check: false` because the
-  project has no license policy, and `fail-on-severity: high`. Its independent
-  `sbom` job exports the dependency graph SBOM through the asynchronous
+  project has no license policy, and `fail-on-severity: high`. Before the
+  action runs, `git rev-parse`/a bounded `git fetch` resolves each input to a
+  full 40-hex commit SHA and rejects malformed SHA-like values (including a
+  39-character value), ambiguous refs, and unresolved refs with explicit
+  diagnostics; only the resolved SHAs reach the action. Its independent `sbom`
+  job exports the dependency graph SBOM through the asynchronous
   `generate-report`/`fetch-report` API, validates SPDX 2.3 JSON, writes
   `SHA256SUMS`, and uploads a short-retention artifact. It does not trigger on
   pull requests because this repository requires all workflows to be
@@ -69,7 +76,7 @@ coverage is not claimed.
   and environment files. They do not exclude checked-in public certificates.
 - Actions hardening updates are described under "Actions hardening" below.
 
-## Remote security status observed on 2026-12-19
+## Remote security status observed on 2026-12-19 (supplemented 2026-12-24)
 
 | Feature | Observed state | Action |
 | --- | --- | --- |
@@ -84,7 +91,7 @@ coverage is not claimed.
 | Secret scanning validity checks | Disabled; repository API update did not change the state | No action; enable through the UI only if the plan provides it. |
 | Secret scanning alerts | No open alerts reported by read-only API query | Review any future alert individually; never dismiss without analysis. |
 | Dependabot alerts | No open alerts reported by read-only API query | Review future alerts individually. |
-| CodeQL default setup | Configured with `actions`, `c-cpp`, `go` and `java-kotlin`, default suite, weekly schedule; initial setup and push scans succeeded with 0 open alerts at observation | Retained as the single CodeQL mechanism; see CodeQL section. |
+| CodeQL default setup | Configured with `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`, default suite, weekly schedule; initial setup and push scans succeeded with 0 open alerts at observation. Run `51494472215` recorded a JavaScript/TypeScript (JS/TS, `javascript-typescript`) configuration anomaly and cancelled runs; cancelled runs are not validation evidence. | Retained as the single CodeQL mechanism; see CodeQL section. |
 | Code scanning alerts | No open alerts reported by read-only API query | Review future alerts individually. |
 | Repository security advisories | None listed | Use the procedure in [vulnerability management](vulnerability-management.md). |
 | Default workflow token permissions | `read`; no GitHub Actions PR approval | Suitable; keep read-only defaults. |
@@ -94,7 +101,7 @@ coverage is not claimed.
 | Repository rulesets | Active ruleset `Protect main from deletion and force pushes` blocks branch deletion and non-fast-forward updates on `refs/heads/main` | Keep normal pushes available for the sole maintainer. |
 | Branch protection on `main` | No classic branch protection; covered by the active repository ruleset | No additional required checks because CI is manual-only. |
 | Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, admin bypass allowed | Keep signing secrets only in this environment. |
-| Release tags/assets | `v4.0.0` published December 21, 2026 with 23 assets, signed Android APK and SPDX SBOM | No Artifact Attestation or independent SBOM signature is published; the signed tag and APK certificate are verified separately. |
+| Release tags/assets | `v4.1.0` published December 23, 2026 with 24 assets, signed Android arm64-v8a APK and aggregate `SHA256SUMS`/`SHA512SUMS`; `v4.0.0` (December 21, 2026, 23 assets, signed Android APK and SPDX SBOM) is historical evidence | No Artifact Attestation or independent SBOM signature is published; the signed tag and APK certificate are verified separately. |
 
 ## Security advisories and private reporting
 
@@ -130,15 +137,20 @@ unattended workflows.
 ## CodeQL and code scanning
 
 GitHub's CodeQL default setup is configured remotely and performs
-GitHub-managed scans of `actions`, `c-cpp`, `go` and `java-kotlin`. The
-observed configuration uses the default query suite and a weekly schedule;
+GitHub-managed scans of `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`.
+The observed configuration uses the default query suite and a weekly schedule;
 the initial setup scan and the scan of the published integration commit ran
-with 0 open alerts at observation. Default setup automatically runs on
-pushes, pull requests, and a weekly schedule, which conflicts with this
-repository's manual-only workflow policy; changing that setting requires an
-explicit maintainer decision. The recorded decision for this integration is
-to retain default setup because it provides verified compiled-language
-coverage that a manual advanced workflow would have to reproduce.
+with 0 open alerts at observation. The JavaScript/TypeScript (JS/TS,
+`javascript-typescript`) configuration anomaly recorded in run `51494472215`
+and its cancelled runs are not validation evidence; JavaScript/TypeScript is
+not a maintained project language and is not one of the documented five CodeQL
+languages. Default setup
+automatically runs on pushes, pull requests, and a weekly schedule, which
+conflicts with this repository's manual-only workflow policy; changing that
+setting requires an explicit maintainer decision. The recorded decision for
+this integration is to retain default setup because it provides verified
+compiled-language coverage that a manual advanced workflow would have to
+reproduce.
 
 Do not add `.github/workflows/codeql.yml` while default setup is active:
 GitHub documents default setup and advanced setup as mutually incompatible,
@@ -154,7 +166,8 @@ deliberately after reviewing the current CodeQL configurations:
 2. Add a manual-only advanced workflow using SHA-pinned `github/codeql-action`
    steps and explicit C/C++ and Java build commands (the CMake entry point is
    `build/CMakeLists.txt`; Android requires JDK 25, SDK 37, NDK and vcpkg).
-3. Keep `language: actions` and `go` only if valuable; the Go file is unwired.
+3. Keep `language: actions`, `go` and `ruby` only if valuable; the Go file
+   is unwired and Ruby is limited to the Homebrew formula.
 4. Do not add Python setup or Python commands to workflows: the repository's
    compile-free policy rejects Python in workflow text.
 5. Update `tools/scripts/check-workflows.pl` and the CI skill contracts before
@@ -259,8 +272,10 @@ follow-up is listed after them.
   appears to be plan-limited. No path exclusions or custom patterns were
   added.
 - **CodeQL default setup decision:** retained as the single CodeQL mechanism
-  with `actions`, `c-cpp`, `go` and `java-kotlin`; no incompatible advanced
-  workflow or SARIF upload was added.
+  with `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`; no incompatible
+  advanced workflow or SARIF upload was added. Run `51494472215` is recorded
+  for its JavaScript/TypeScript configuration anomaly and cancelled runs, not
+  as validation evidence.
 - **Dependabot labels:** Dependabot created its default `dependencies`,
   ecosystem and SemVer labels as needed. Custom label overrides remain
   unnecessary.
@@ -281,15 +296,27 @@ follow-up is listed after them.
      -f base_ref=main -f head_ref=<reviewed-branch-or-sha>
    ```
 3. **Run the normal manual validation workflows on each future published
-   revision.** The 4.0.0 candidate matrix completed on
-   `993377e84384c33cde1e343edfdc34dce2fcc51b`.
+   revision.** The default manual matrix on `79cf34a95` passed on
+   2026-12-24: Linux `51612661346`, OpenSSL 3.x `51612666995`, OpenSSL 4.x
+   `51612672699`, OpenBSD `51612678445`, Windows `51612683882`, Android
+   `51612689906`, Validation `51612695801`, Packaging `51612650351`,
+   Arch/Artix `51612639313`, Fedora `51612645099`, Homebrew `51614061005`,
+   reproducibility `51612724948`, metadata `51612719187`, Security
+   `51612745096`, Agent Knowledge `51612656071` and CodeQL `51612638714`.
+   Opt-in VM, service-start, enforcing AppArmor/SELinux, clean-chroot/piuparts,
+   Android UI/signing and Ubuntu upgrade lanes remained pending. The 4.0.0
+   candidate matrix completed on
+   `993377e84384c33cde1e343edfdc34dce2fcc51b`. Current HEAD
+   `a5361a4e0afafcd8ea3b89a0c8edd15f6bb6783b` has CodeQL-only status; later
+   documentation/tracking changes are not covered by the `79cf34a95` matrix.
 4. **Enable optional secret scanning features through the UI** only if the
    plan later offers them; do not add exclusions that hide credentials.
 5. **Custom patterns:** none configured; the provider patterns cover standard
    credentials, while a project-specific PEM/key regex would flag the
    documented synthetic family key example and test fixtures and needs a
    narrower validated design first.
-6. **Release supply chain:** the 4.0.0 release is published without Artifact
+6. **Release supply chain:** the current `v4.1.0` release (24 assets) and the
+   historical `v4.0.0` release (23 assets) are published without Artifact
    Attestations or independent SBOM signing; add those only with explicit
    authorization for a future release.
 

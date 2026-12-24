@@ -742,3 +742,68 @@ Per-function MSVC C4456 shadowing is compile-fatal under `/WX`. Rename
 inner parser locals rather than suppressing the diagnostic. Check
 `git grep` for sibling declarations in the same function when adding
 nested parser branches.
+
+## Successful jobs still require warning and skip review
+
+A green default matrix is not a warning-free build. The 79cf34a95
+matrix passed without the manual `warnings_as_errors` input while
+emitting `Timestamp.cpp:46` unused-function, `SAM.cpp:234/1855` unused
+`ignored`, `I2CP.cpp:3116` enum/uint8 conditional and
+`test-rsa-identity.cpp:89/158` GCC 15/16 array-bounds warnings. Inspect
+successful job logs, not only failed jobs; include sanitizer,
+distribution, packaging and Windows/OpenBSD/Android siblings. Treat
+the external Lintian/rpmlint/namcap, Landlock ABI, Gradle/AGP and
+expected CMake negative-probe lines as separate from project compiler
+warnings, and never hide warnings with a suppression flag.
+
+## GCC 15/16 vector range-insert array-bounds
+
+When GCC 15/16 inlines `std::vector` range insertion into libstdc++
+`stl_uninitialized.h`, it can report an out-of-bounds memcpy for a
+vector built from a prefix plus digest. Build the destination at its
+exact final size and copy each validated source region with bounded
+`memcpy` (checking nonempty inputs first), rather than relying on
+range-insert template deduction. This fixes `test-rsa-identity.cpp`
+without changing the RSA fixture intent; pair it with strict-warning
+and sanitizer lanes.
+
+## No-argument timer cancel leaves error_code locals unused
+
+After a timer/resolver migration to no-argument `cancel()`, a remaining
+`boost::system::error_code ignored` local is dead and warns under
+Clang/GCC. Remove the local at every caller; do not cast it away. This
+is the `SAM.cpp:234/1855` pattern and applies to similar Asio cleanup
+blocks.
+
+## Enum/byte conditionals and pinned source contracts
+
+Make enum-to-byte/uint8 conversions explicit in conditional
+expressions (`I2CP.cpp:3116`) rather than relying on `-Wextra`-silent
+implicit conversions. Separately, documentation status tokens such as
+`Implemented / static` are source contracts read by checker scripts:
+moving or rewording them in packaging/init-system pages breaks
+`check-services.cmake` even when the code is unchanged. Update the
+documentation and its checker fixtures together.
+
+## Test seams and template instantiations
+
+When a private member is the only observable test seam, expose it
+through the existing typed test-access struct (or explicit template
+instantiation definition in the owning translation unit, as with
+`ClientContext::ReadI2CPOptions`) instead of friending or widening the
+public API. For a `weak_ptr` callback that needs a derived method,
+cast the locked pointer to the concrete type and null-check it
+(`std::static_pointer_cast<I2PTunnelConnectionIRC>(weak.lock())`).
+Unqualified project constants in tests need full namespace
+qualification (`i2p::I2NP_MAX_MESSAGE_SIZE`).
+
+## Capability skips, clean-group reruns and CodeQL language drift
+
+Count CTest outcomes as selected = passed + failed + skipped. A Fedora
+`%check` result of 211 selected tests is 203 passed plus 8 capability
+skips, not 211 passed; do not claim a clean-group rerun unless the
+workflow actually executes one and rejects skipped results. CodeQL
+default setup can advertise a language with no source files; treat a
+JavaScript/TypeScript finalization configuration error as language
+drift, not a compile failure, and keep CodeQL-only push results
+separate from the manual validation matrix.
