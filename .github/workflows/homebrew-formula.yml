@@ -149,9 +149,10 @@ jobs:
           esac
           test -f "$config_dir/tunnels.conf"
           certs_dir="$keg/share/i2pd/certificates"
+          # Reseed and family trust anchors live in nested subdirectories.
           if [ ! -d "$certs_dir" ] \
-            || [ -z "$(find "$certs_dir" -maxdepth 1 -name '*.crt' -print -quit)" ]; then
-            echo "installed canonical i2pd certificate directory was not found at $certs_dir" >&2
+            || [ -z "$(find "$certs_dir" -type f -name '*.crt' -print -quit)" ]; then
+            echo "installed canonical i2pd certificate directory or trust anchors were not found at $certs_dir" >&2
             exit 1
           fi
           var_found=0

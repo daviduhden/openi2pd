@@ -524,6 +524,8 @@ of manager startup and of the existing start-limit settings.
   `opt_prefix/share/i2pd/certificates` there. Linux Homebrew core now provides
   zlib through `zlib-ng-compat` (Boost also depends on it); declaring plain
   `zlib` makes `brew linkage --test` report an indirect-dependency mismatch.
+  Packaged trust anchors are nested under `certificates/reseed` and
+  `certificates/family`; validate them recursively, not with `maxdepth 1`.
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,
