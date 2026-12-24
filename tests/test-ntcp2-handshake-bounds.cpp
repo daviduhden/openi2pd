@@ -160,6 +160,27 @@ struct NTCP2EstablishTestAccess
 	{
 		session.m_IsEstablished = established;
 	}
+	static std::shared_ptr<NTCP2Establisher> HandshakeEstablisher (NTCP2Session & session)
+	{
+		return session.AcquireHandshake ().establisher;
+	}
+	static std::shared_ptr<NTCP2Establisher> RestartHandshake (NTCP2Session & session)
+	{
+		return session.BeginHandshake (true).establisher;
+	}
+	static void RetireHandshake (NTCP2Session & session) { session.RetireHandshake (); }
+	static uint64_t ArmPartialLengthDeadline (NTCP2Session & session)
+	{
+		session.m_LengthReadOffset = 1;
+		const auto generation = session.m_LengthReadGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
+		session.ScheduleLengthReadDeadline ();
+		return generation;
+	}
+	static void CompletePartialLengthDeadline (
+		NTCP2Session & session, const boost::system::error_code & error, uint64_t generation)
+	{
+		session.HandleLengthReadDeadline (error, generation);
+	}
 };
 }
 
@@ -253,6 +274,48 @@ void TestEstablishDeadlineLifetime ()
 	if (server.GetService ().stopped ()) server.GetService ().restart ();
 	server.GetService ().poll ();
 }
+
+void TestHandshakeOwnership ()
+{
+	using namespace i2p::transport;
+	NTCP2Server server;
+	auto session = std::make_shared<NTCP2Session> (server);
+	auto snapshot = NTCP2EstablishTestAccess::HandshakeEstablisher (*session);
+	assert (snapshot);
+	NTCP2EstablishTestAccess::RetireHandshake (*session);
+	assert (!NTCP2EstablishTestAccess::HandshakeEstablisher (*session));
+	// In-flight work keeps its snapshot after retirement.
+	assert (snapshot);
+	auto successor = NTCP2EstablishTestAccess::RestartHandshake (*session);
+	assert (successor && successor != snapshot);
+	assert (NTCP2EstablishTestAccess::HandshakeEstablisher (*session) == successor);
+	session->Close ();
+	assert (!NTCP2EstablishTestAccess::HandshakeEstablisher (*session));
+	assert (successor); // retirement does not destroy a retained owner
+	server.GetService ().poll ();
+}
+
+void TestLengthReadDeadlineLifetime ()
+{
+	using namespace i2p::transport;
+	NTCP2Server server;
+	auto session = std::make_shared<NTCP2Session> (server);
+	const auto previous = NTCP2EstablishTestAccess::ArmPartialLengthDeadline (*session);
+	// A stale generation and an aborted wait stay inert.
+	NTCP2EstablishTestAccess::CompletePartialLengthDeadline (*session, { }, previous + 1);
+	assert (!session->IsTerminated ());
+	NTCP2EstablishTestAccess::CompletePartialLengthDeadline (
+		*session, boost::asio::error::operation_aborted, previous);
+	assert (!session->IsTerminated ());
+	// A stalled partial length closes an established session through the
+	// same reason-14 termination path as a stalled body.
+	NTCP2EstablishTestAccess::SetEstablished (*session, true);
+	NTCP2EstablishTestAccess::CompletePartialLengthDeadline (*session, { }, previous);
+	assert (!session->IsTerminated ());
+	if (server.GetService ().stopped ()) server.GetService ().restart ();
+	server.GetService ().poll ();
+	assert (session->IsTerminated ());
+}
 }
 
 int main ()
@@ -285,6 +348,8 @@ int main ()
 	TestAdmissionPrefixes ();
 	i2p::transport::NTCP2AdmissionTestAccess::Check ();
 	TestEstablishDeadlineLifetime ();
+	TestHandshakeOwnership ();
+	TestLengthReadDeadlineLifetime ();
 	// spec/ntcp2-hybrid Maximum Padding: message 1 (SessionRequest).
 	static_assert (i2p::transport::NTCP2GetMaxHandshakePadding (2, false) == 880);
 	static_assert (i2p::transport::NTCP2GetMaxHandshakePadding (3, false) == 880);

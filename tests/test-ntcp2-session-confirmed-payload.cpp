@@ -151,20 +151,27 @@ void TestBlockReader ()
 	assert (!end && end.error () == NTCP2BlockError::End);
 
 	// Truncated headers keep the offset unchanged and report no payload.
+	// Each fixture backs a short span with a full header of storage so
+	// GCC 13 cannot infer an out-of-bounds header access from the span
+	// length while the reader still sees only the truncated prefix.
 	for (size_t trailing = 1; trailing < 3; ++trailing)
 	{
-		Payload truncated (trailing, 0);
-		NTCP2BlockReader shortReader (std::span<const uint8_t> (truncated.data (), truncated.size ()));
+		std::array<uint8_t, NTCP2_BLOCK_HEADER_SIZE> truncated { };
+		NTCP2BlockReader shortReader (std::span<const uint8_t> (truncated.data (), trailing));
 		const auto result = shortReader.Next ();
 		assert (!result && result.error () == NTCP2BlockError::TruncatedHeader);
 		assert (!shortReader.Done () && shortReader.Offset () == 0);
 
 		// A complete first block leaves the same short prefix at a
 		// nonzero cursor. Preserve the last complete header.
-		Payload suffix;
-		AppendBlock (suffix, eNTCP2BlkOptions, {});
-		suffix.insert (suffix.end (), trailing, 0xff);
-		NTCP2BlockReader afterBlock { suffix };
+		std::array<uint8_t, 2 * NTCP2_BLOCK_HEADER_SIZE> suffix { };
+		suffix[0] = eNTCP2BlkOptions;
+		suffix[1] = 0;
+		suffix[2] = 0;
+		for (size_t i = 0; i < trailing; ++i)
+			suffix[NTCP2_BLOCK_HEADER_SIZE + i] = 0xff;
+		NTCP2BlockReader afterBlock (
+			std::span<const uint8_t> (suffix.data (), NTCP2_BLOCK_HEADER_SIZE + trailing));
 		assert (afterBlock.Next ());
 		const auto tail = afterBlock.Next ();
 		assert (!tail && tail.error () == NTCP2BlockError::TruncatedHeader);

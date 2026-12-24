@@ -206,10 +206,11 @@ namespace transport
 	constexpr size_t NTCP2_AEAD_FAILURE_DRAIN_MIN_SIZE = 18;
 	constexpr size_t NTCP2_AEAD_FAILURE_DRAIN_MAX_SIZE = 1041; // 18 + 1023
 	constexpr int NTCP2_AEAD_FAILURE_DRAIN_TIMEOUT = 10; // in seconds
-	// An established session that stops in the middle of a frame is closed
-	// with reason 14. The 2-byte obfuscated length read is not covered: an
-	// idle session legitimately waits there, and the 120 s idle
-	// termination handles a stalled peer that never completes it.
+	// An established session that stops in the middle of a frame body or
+	// after receiving only part of the two-byte obfuscated length is closed
+	// with reason 14. Waiting for the first length byte stays governed by
+	// idle termination: an idle session legitimately waits there, and the
+	// 120 s idle termination handles a peer that never starts a frame.
 	constexpr int NTCP2_INTRA_FRAME_READ_TIMEOUT = 30; // in seconds
 
 	// Uniform drain length for one data-phase AEAD failure, in bytes.
@@ -627,26 +628,36 @@ namespace transport
 		void CancelEstablishDeadline ();
 		void HandleEstablishDeadline (const boost::system::error_code & ecode, uint64_t generation);
 
-		void Established (bool congested = false);
+		struct HandshakeContext
+		{
+			std::shared_ptr<NTCP2Establisher> establisher;
+			uint64_t generation = 0;
+		};
+		HandshakeContext AcquireHandshake () const;
+		HandshakeContext BeginHandshake (bool create);
+		void RetireHandshake ();
+		bool IsHandshakeCurrent (const HandshakeContext & handshake) const;
+		void Established (bool congested, const HandshakeContext & handshake);
 
 		void CreateNonce (uint64_t seqn, uint8_t * nonce);
 		void CreateNextReceivedBuffer (size_t size);
-		bool KeyDerivationFunctionDataPhase ();
+		bool KeyDerivationFunctionDataPhase (const std::shared_ptr<NTCP2Establisher> & establisher);
 		// Derive Bob's data-phase keys, SipHash contexts and IVs before any
 		// SessionConfirmed validation termination is sent.
-		bool InitializeInboundDataPhase ();
+		bool InitializeInboundDataPhase (const std::shared_ptr<NTCP2Establisher> & establisher);
 		bool SetSipKeys (const uint8_t * sendSipKey, const uint8_t * receiveSipKey);
 
 		// establish
 		using HandshakeHandler = void (NTCP2Session::*) (const boost::system::error_code &, size_t);
-		void TransferHandshake (bool inbound, boost::asio::mutable_buffer buffer, HandshakeHandler handler);
-		void SendSessionRequest ();
-		void SendSessionCreated ();
-		void SendSessionConfirmed ();
+		void TransferHandshake (bool inbound, const HandshakeContext & handshake,
+			boost::asio::mutable_buffer buffer, HandshakeHandler handler);
+		void SendSessionRequest (const HandshakeContext & handshake);
+		void SendSessionCreated (const HandshakeContext & handshake);
+		void SendSessionConfirmed (const HandshakeContext & handshake);
 
 		void HandleSessionRequestSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleSessionRequestReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
-		void ProcessSessionRequest (size_t len, bool first = true);
+		void ProcessSessionRequest (size_t len, bool first, const HandshakeContext & handshake);
 		// Socket-facing handshake continuations always run on the
 		// server socket service, never on the establisher service.
 		void CompleteSessionRequestOnSocket (bool afterPadding);
@@ -658,19 +669,25 @@ namespace transport
 #endif
 		void HandleSessionCreatedSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleSessionCreatedReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
-		void ProcessSessionCreated (size_t len);
+		void ProcessSessionCreated (size_t len, const HandshakeContext & handshake);
 		void HandleSessionCreatedPaddingReceived (
 			const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleSessionConfirmedSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleSessionConfirmedReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
-		void ProcessSessionConfirmed ();
-		void RejectSessionConfirmedPayload ();
-		void EstablishSessionAfterSessionConfirmed (
+		void ProcessSessionConfirmed (const HandshakeContext & handshake);
+		void RejectSessionConfirmedPayload (const HandshakeContext & handshake);
+		void EstablishSessionAfterSessionConfirmed (const HandshakeContext & handshake,
 			std::shared_ptr<std::vector<uint8_t>> buf, size_t size, NTCP2Padding padding);
 
 		// data
 		void ReceiveLength ();
-		void HandleReceivedLength (const boost::system::error_code & ecode, std::size_t bytes_transferred);
+		void ReadLengthBytes ();
+		void HandleLengthBytesReceived (
+			const boost::system::error_code & ecode, std::size_t bytes_transferred, uint64_t generation);
+		void ScheduleLengthReadDeadline ();
+		void CancelLengthReadDeadline ();
+		void HandleLengthReadDeadline (const boost::system::error_code & ecode, uint64_t generation);
+		void ProcessReceivedLength ();
 		void Receive ();
 		template <typename Start>
 		bool WithBudget (bool inbound, size_t bytes, bool control, Start start,
@@ -710,6 +727,9 @@ namespace transport
 		// after a failure, the bounded drain deadline. Both are cancelled on
 		// close/Stop.
 		boost::asio::steady_timer m_ReadTimer;
+		// Covers only a partially received obfuscated length. Waiting for
+		// the first byte stays under idle termination.
+		boost::asio::steady_timer m_LengthTimer;
 		// Independent of data-phase deadlines; generation rejects an
 		// already-queued expiry after close/reuse of an accept session.
 		boost::asio::steady_timer m_EstablishTimer;
@@ -730,7 +750,13 @@ namespace transport
 		// input.
 		uint8_t m_FailureDrainBuffer[NTCP2_AEAD_FAILURE_DRAIN_MAX_SIZE];
 
-		std::unique_ptr<NTCP2Establisher> m_Establisher;
+		// Handshake work can move between the socket and establisher
+		// services. The mutex publishes the shared owner and generation;
+		// queued work retains its own snapshot so retirement cannot destroy
+		// an establisher that a callback is still using.
+		std::shared_ptr<NTCP2Establisher> m_Establisher;
+		mutable std::mutex m_HandshakeMutex;
+		std::atomic<uint64_t> m_HandshakeGeneration { 0 };
 		// data phase
 		uint8_t m_Kab[32], m_Kba[32], m_Sipkeysab[32], m_Sipkeysba[32];
 		const uint8_t *m_SendKey, *m_ReceiveKey;
@@ -740,6 +766,9 @@ namespace transport
 		const uint8_t *m_SendSipKey, *m_ReceiveSipKey;
 #endif
 		uint16_t m_NextReceivedLen;
+		std::array<uint8_t, 2> m_LengthReadBuffer { };
+		size_t m_LengthReadOffset = 0;
+		std::atomic<uint64_t> m_LengthReadGeneration { 0 };
 		std::unique_ptr<uint8_t[]> m_NextReceivedBuffer;
 		// staging buffer for the next outgoing frame; ownership is moved into
 		// the write completion handler before async_write

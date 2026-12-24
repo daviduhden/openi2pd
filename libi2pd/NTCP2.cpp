@@ -812,13 +812,14 @@ namespace transport
 		, m_Server (server)
 		, m_Socket (m_Server.GetService ())
 		, m_ReadTimer (m_Server.GetService ())
+		, m_LengthTimer (m_Server.GetService ())
 		, m_EstablishTimer (m_Server.GetService ())
 		, m_InBudgetTimer (m_Server.GetService ())
 		, m_OutBudgetTimer (m_Server.GetService ())
 		, m_IsEstablished (false)
 		, m_IsTerminated (false)
 		, m_IsClockSkew (false)
-		, m_Establisher (new NTCP2Establisher)
+		, m_Establisher (std::make_shared<NTCP2Establisher> ())
 		, m_SendKey (nullptr)
 		, m_ReceiveKey (nullptr)
 		,
@@ -887,7 +888,9 @@ namespace transport
 		if (!isTerminated)
 		{
 			m_IsEstablished = false;
+			RetireHandshake ();
 			CancelEstablishDeadline ();
+			CancelLengthReadDeadline ();
 			// A data-phase failure drain and the per-frame read deadline must
 			// not outlive the session; the handlers are idempotent but the timer
 			// keeps a shared reference to this session.
@@ -925,7 +928,9 @@ namespace transport
 
 	void NTCP2Session::Close ()
 	{
+		RetireHandshake ();
 		CancelEstablishDeadline ();
+		CancelLengthReadDeadline ();
 		m_FailureDrain.Reset ();
 		m_ReadTimer.cancel ();
 		m_Socket.close ();
@@ -959,9 +964,10 @@ namespace transport
 		return observations;
 	}
 
-	void NTCP2Session::Established (bool congested)
+	void NTCP2Session::Established (bool congested, const HandshakeContext & handshake)
 	{
 		if (IsTerminated ()) return;
+		if (!IsHandshakeCurrent (handshake)) return;
 		CancelEstablishDeadline ();
 		m_IsEstablished = true;
 		if (IsTerminated ())
@@ -969,8 +975,8 @@ namespace transport
 			m_IsEstablished = false;
 			return;
 		}
-		m_Version = (uint8_t)m_Establisher->m_CryptoType - 2;
-		m_Establisher.reset (nullptr);
+		m_Version = (uint8_t)handshake.establisher->m_CryptoType - 2;
+		RetireHandshake ();
 		// Choose once to avoid moving the same deadline at
 		// every sweep. Set the congestion cap before notifying
 		// Transports, which can shorten it for a publication.
@@ -1030,14 +1036,15 @@ namespace transport
 	 *          handshake message was authenticated; the derived arrays are
 	 *          cleansed in the destructor.
 	 */
-	bool NTCP2Session::KeyDerivationFunctionDataPhase ()
+	bool NTCP2Session::KeyDerivationFunctionDataPhase (const std::shared_ptr<NTCP2Establisher> & establisher)
 	{
+		if (!establisher) return false;
 		uint8_t k[64], sip[64];
 		uint8_t master[32];
 		uint8_t h[39];
-		memcpy (h, m_Establisher->GetH (), 32);
+		memcpy (h, establisher->GetH (), 32);
 		memcpy (h + 32, "siphash", 7);
-		const auto * ck = m_Establisher->GetCK ();
+		const auto * ck = establisher->GetCK ();
 		const bool derived = i2p::crypto::HKDF (ck, nullptr, 0, "", k)
 			&& i2p::crypto::HKDF (ck, nullptr, 0, "ask", master, 32)
 			&& i2p::crypto::HKDF (master, h, sizeof (h), "", master, 32)
@@ -1055,9 +1062,9 @@ namespace transport
 		return derived;
 	}
 
-	bool NTCP2Session::InitializeInboundDataPhase ()
+	bool NTCP2Session::InitializeInboundDataPhase (const std::shared_ptr<NTCP2Establisher> & establisher)
 	{
-		if (!KeyDerivationFunctionDataPhase ()) return false;
+		if (!KeyDerivationFunctionDataPhase (establisher)) return false;
 		m_SendKey = m_Kba;
 		m_ReceiveKey = m_Kab;
 		if (!SetSipKeys (m_Sipkeysba, m_Sipkeysab))
@@ -1072,22 +1079,26 @@ namespace transport
 
 	// Crypto work may finish on the establisher thread. Admit each
 	// exact transfer on the socket executor, which owns both timers.
-	// Only one handshake operation is outstanding. The session owns
-	// its establisher until the final handshake completion.
-	void NTCP2Session::TransferHandshake (bool inbound, boost::asio::mutable_buffer buffer, HandshakeHandler handler)
+	// Only one handshake operation is outstanding. The transfer retains
+	// its handshake snapshot until the async operation completes, so
+	// retirement cannot free the buffer while the socket still uses it.
+	void NTCP2Session::TransferHandshake (bool inbound, const HandshakeContext & handshake,
+		boost::asio::mutable_buffer buffer, HandshakeHandler handler)
 	{
-		boost::asio::post (m_Server.GetService (), [self = shared_from_this (), inbound, buffer, handler]
+		boost::asio::post (m_Server.GetService (), [self = shared_from_this (), inbound, handshake, buffer, handler]
 		{
-			if (self->IsTerminated () || !self->m_Establisher) return;
-			self->WithBudget (inbound, buffer.size (), true, [inbound, buffer, handler] (NTCP2Session & session)
+			if (self->IsTerminated () || !self->IsHandshakeCurrent (handshake)) return;
+			self->WithBudget (inbound, buffer.size (), true,
+				[inbound, handshake, buffer, handler] (NTCP2Session & session)
 			{
-				if (!session.m_Establisher) return;
-				auto done = [owner = session.shared_from_this (), handler]
+				if (session.IsTerminated () || !session.IsHandshakeCurrent (handshake)) return;
+				auto done = [owner = session.shared_from_this (), handshake, handler]
 					(const boost::system::error_code & ec, size_t transferred)
 				{
 					if (!ec && transferred)
 						owner->SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
-					if (!owner->IsTerminated ()) ((*owner).*handler) (ec, transferred);
+					if (!owner->IsTerminated () && owner->IsHandshakeCurrent (handshake))
+						((*owner).*handler) (ec, transferred);
 				};
 				if (inbound)
 					boost::asio::async_read (session.m_Socket, buffer, boost::asio::transfer_all (), std::move (done));
@@ -1097,9 +1108,10 @@ namespace transport
 		});
 	}
 
-	void NTCP2Session::SendSessionRequest ()
+	void NTCP2Session::SendSessionRequest (const HandshakeContext & handshake)
 	{
-		if (!m_Establisher->CreateSessionRequestMessage (m_Server.GetEstablisherRng ()))
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
+		if (!handshake.establisher->CreateSessionRequestMessage (m_Server.GetEstablisherRng ()))
 		{
 			LogPrint (eLogWarning, "NTCP2: Send SessionRequest KDF failed");
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
@@ -1107,13 +1119,16 @@ namespace transport
 		}
 		// send message
 		m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch ();
-		TransferHandshake (false, boost::asio::buffer (m_Establisher->m_Buffer, m_Establisher->m_BufferLen),
+		TransferHandshake (false, handshake,
+			boost::asio::buffer (handshake.establisher->m_Buffer, handshake.establisher->m_BufferLen),
 			&NTCP2Session::HandleSessionRequestSent);
 	}
 
 	void NTCP2Session::HandleSessionRequestSent (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		(void)bytes_transferred;
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: Couldn't send SessionRequest message: ", ecode.message ());
@@ -1125,10 +1140,10 @@ namespace transport
 			// and ML-KEM frame if post quantum
 			size_t len = 64;
 #if OPENSSL_PQ
-			if (m_Establisher->m_CryptoType > i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
-				len += i2p::crypto::GetMLKEMCipherTextLen (m_Establisher->m_CryptoType) + 16;
+			if (handshake.establisher->m_CryptoType > i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+				len += i2p::crypto::GetMLKEMCipherTextLen (handshake.establisher->m_CryptoType) + 16;
 #endif
-			TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer, len),
+			TransferHandshake (true, handshake, boost::asio::buffer (handshake.establisher->m_Buffer, len),
 				&NTCP2Session::HandleSessionCreatedReceived);
 		}
 	}
@@ -1142,6 +1157,8 @@ namespace transport
 		if (!ecode && bytes_transferred)
 			SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
 		if (IsTerminated ()) return;
+		auto handshake = AcquireHandshake ();
+		if (!IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: SessionRequest read error: ", ecode.message ());
@@ -1149,20 +1166,21 @@ namespace transport
 		}
 		else
 		{
-			boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this (), bytes_transferred] ()
+			boost::asio::post (m_Server.GetEstablisherService (),
+				[s = shared_from_this (), bytes_transferred, handshake] ()
 				{
-					if (s->IsTerminated () || !s->m_Establisher) return;
-					s->m_Establisher->CreateEphemeralKey ();
-					s->ProcessSessionRequest (bytes_transferred);
+					if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
+					handshake.establisher->CreateEphemeralKey ();
+					s->ProcessSessionRequest (bytes_transferred, true, handshake);
 				});
 		}
 	}
 
-	void NTCP2Session::ProcessSessionRequest (size_t len, bool first)
+	void NTCP2Session::ProcessSessionRequest (size_t len, bool first, const HandshakeContext & handshake)
 	{
-		if (IsTerminated () || !m_Establisher) return;
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		LogPrint (eLogDebug, "NTCP2: SessionRequest ", first ? "received " : "updated ", len);
-		if (first && m_Server.IsHandshakeReplay (m_Establisher->m_Buffer))
+		if (first && m_Server.IsHandshakeReplay (handshake.establisher->m_Buffer))
 		{
 			LogPrint (eLogWarning, "NTCP2: Replayed SessionRequest from ", m_RemoteEndpoint);
 			ReadSomethingAndTerminate ();
@@ -1170,7 +1188,7 @@ namespace transport
 		}
 		uint16_t paddingLen = 0;
 		bool clockSkew = false, netIdMismatch = false, pq = false;
-		if (m_Establisher->ProcessSessionRequestMessage (paddingLen, clockSkew, netIdMismatch, pq, first))
+		if (handshake.establisher->ProcessSessionRequestMessage (paddingLen, clockSkew, netIdMismatch, pq, first))
 		{
 			// spec/ntcp2 SessionRequest: a peer whose tsA is outside ±60 s still
 			// gets SessionCreated, so Alice learns our time, but the session
@@ -1188,18 +1206,20 @@ namespace transport
 #if OPENSSL_PQ
 			if (pq)
 			{
-				auto keyLen = i2p::crypto::GetMLKEMPublicKeyLen (m_Establisher->m_CryptoType);
-				TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer + 64, keyLen + 16),
+				auto keyLen = i2p::crypto::GetMLKEMPublicKeyLen (handshake.establisher->m_CryptoType);
+				TransferHandshake (true, handshake,
+					boost::asio::buffer (handshake.establisher->m_Buffer + 64, keyLen + 16),
 					&NTCP2Session::HandleSessionRequestMLKEMReceived);
 				return;
 			}
 #endif
 			if (paddingLen > 0)
 			{
-				if (m_Establisher->m_BufferLen + paddingLen <= m_Establisher->m_MaxMsgSize)
+				if (handshake.establisher->m_BufferLen + paddingLen <= handshake.establisher->m_MaxMsgSize)
 				{
-					TransferHandshake (true,
-						boost::asio::buffer (m_Establisher->m_Buffer + m_Establisher->m_BufferLen, paddingLen),
+					TransferHandshake (true, handshake,
+						boost::asio::buffer (
+							handshake.establisher->m_Buffer + handshake.establisher->m_BufferLen, paddingLen),
 						&NTCP2Session::HandleSessionRequestPaddingReceived);
 				}
 				else
@@ -1214,9 +1234,10 @@ namespace transport
 				// spec/ntcp2 SessionRequest: Bob must fail if any incoming data
 				// remains after validating message 1 and its padding. Socket
 				// state and the socket RNG belong to the server executor.
-				boost::asio::post (
-					m_Server.GetService (),
-					[s = shared_from_this ()] () { s->CompleteSessionRequestOnSocket (false); });
+				boost::asio::post (m_Server.GetService (), [s = shared_from_this (), handshake] ()
+					{
+						if (s->IsHandshakeCurrent (handshake)) s->CompleteSessionRequestOnSocket (false);
+					});
 			}
 		}
 		else
@@ -1238,7 +1259,8 @@ namespace transport
 	void NTCP2Session::CompleteSessionRequestOnSocket (bool afterPadding)
 	{
 		// Socket executor only.
-		if (IsTerminated () || !m_Establisher) return;
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (HasPendingIncomingData ())
 		{
 			if (afterPadding)
@@ -1248,15 +1270,17 @@ namespace transport
 			ReadSomethingAndTerminate ();
 			return;
 		}
-		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this ()] ()
+		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this (), handshake] ()
 			{
-				if (!s->IsTerminated () && s->m_Establisher) s->SendSessionCreated ();
+				if (!s->IsTerminated () && s->IsHandshakeCurrent (handshake)) s->SendSessionCreated (handshake);
 			});
 	}
 
 	void NTCP2Session::HandleSessionRequestPaddingReceived (
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: SessionRequest padding read error: ", ecode.message ());
@@ -1265,15 +1289,16 @@ namespace transport
 		else
 		{
 			boost::asio::post (m_Server.GetEstablisherService (),
-				[s = shared_from_this (), paddingLength = bytes_transferred] ()
+				[s = shared_from_this (), paddingLength = bytes_transferred, handshake] ()
 				{
-					if (s->IsTerminated () || !s->m_Establisher) return;
-					s->m_Establisher->ApplyPadding (
-						s->m_Establisher->m_Buffer + s->m_Establisher->m_BufferLen, paddingLength);
-					s->m_Establisher->m_BufferLen += paddingLength;
-					boost::asio::post (
-						s->m_Server.GetService (),
-						[s] () { s->CompleteSessionRequestOnSocket (true); });
+					if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
+					handshake.establisher->ApplyPadding (
+						handshake.establisher->m_Buffer + handshake.establisher->m_BufferLen, paddingLength);
+					handshake.establisher->m_BufferLen += paddingLength;
+					boost::asio::post (s->m_Server.GetService (), [s, handshake] ()
+						{
+							if (s->IsHandshakeCurrent (handshake)) s->CompleteSessionRequestOnSocket (true);
+						});
 				});
 		}
 	}
@@ -1282,6 +1307,8 @@ namespace transport
 	void NTCP2Session::HandleSessionRequestMLKEMReceived (
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: SessionRequest ML-KEM read error: ", ecode.message ());
@@ -1289,15 +1316,20 @@ namespace transport
 		}
 		else
 		{
-			boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this (), bytes_transferred] ()
-				{ s->ProcessSessionRequest (bytes_transferred + 64, false); });
+			boost::asio::post (m_Server.GetEstablisherService (),
+				[s = shared_from_this (), bytes_transferred, handshake] ()
+				{
+					if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
+					s->ProcessSessionRequest (bytes_transferred + 64, false, handshake);
+				});
 		}
 	}
 #endif
 
-	void NTCP2Session::SendSessionCreated ()
+	void NTCP2Session::SendSessionCreated (const HandshakeContext & handshake)
 	{
-		if (!m_Establisher->CreateSessionCreatedMessage (m_Server.GetEstablisherRng ()))
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
+		if (!handshake.establisher->CreateSessionCreatedMessage (m_Server.GetEstablisherRng ()))
 		{
 			LogPrint (eLogWarning, "NTCP2: Send SessionCreated KDF failed");
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
@@ -1305,13 +1337,16 @@ namespace transport
 		}
 		// send message
 		m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch ();
-		TransferHandshake (false, boost::asio::buffer (m_Establisher->m_Buffer, m_Establisher->m_BufferLen),
+		TransferHandshake (false, handshake,
+			boost::asio::buffer (handshake.establisher->m_Buffer, handshake.establisher->m_BufferLen),
 			&NTCP2Session::HandleSessionCreatedSent);
 	}
 
 	void NTCP2Session::HandleSessionCreatedReceived (
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: SessionCreated read error: ", ecode.message ());
@@ -1321,14 +1356,19 @@ namespace transport
 		{
 			m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch () - m_HandshakeInterval;
 			boost::asio::post (m_Server.GetEstablisherService (),
-				[s = shared_from_this (), bytes_transferred] () { s->ProcessSessionCreated (bytes_transferred); });
+				[s = shared_from_this (), bytes_transferred, handshake] ()
+				{
+					if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
+					s->ProcessSessionCreated (bytes_transferred, handshake);
+				});
 		}
 	}
 
 	void NTCP2Session::CompleteSessionCreatedOnSocket (bool afterPadding)
 	{
 		// Socket executor only.
-		if (IsTerminated () || !m_Establisher) return;
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (HasPendingIncomingData ())
 		{
 			// spec/ntcp2 SessionCreated: Alice must fail if any incoming data
@@ -1340,30 +1380,32 @@ namespace transport
 			Terminate ();
 			return;
 		}
-		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this ()] ()
+		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this (), handshake] ()
 			{
-				if (!s->IsTerminated () && s->m_Establisher) s->SendSessionConfirmed ();
+				if (!s->IsTerminated () && s->IsHandshakeCurrent (handshake)) s->SendSessionConfirmed (handshake);
 			});
 	}
 
-	void NTCP2Session::ProcessSessionCreated (size_t len)
+	void NTCP2Session::ProcessSessionCreated (size_t len, const HandshakeContext & handshake)
 	{
-		if (IsTerminated () || !m_Establisher) return;
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		LogPrint (eLogDebug, "NTCP2: SessionCreated received ", len);
-		if (m_Server.IsHandshakeReplayOutgoing (m_Establisher->m_Buffer))
+		if (m_Server.IsHandshakeReplayOutgoing (handshake.establisher->m_Buffer))
 		{
 			LogPrint (eLogWarning, "NTCP2: Replayed SessionCreated from ", m_RemoteEndpoint);
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 			return;
 		}
 		uint16_t paddingLen = 0;
-		if (m_Establisher->ProcessSessionCreatedMessage (paddingLen))
+		if (handshake.establisher->ProcessSessionCreatedMessage (paddingLen))
 		{
 			if (paddingLen > 0)
 			{
-				if (m_Establisher->m_BufferLen + paddingLen <= m_Establisher->m_MaxMsgSize)
+				if (handshake.establisher->m_BufferLen + paddingLen <= handshake.establisher->m_MaxMsgSize)
 				{
-					TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer + m_Establisher->m_BufferLen, paddingLen),
+					TransferHandshake (true, handshake,
+						boost::asio::buffer (
+							handshake.establisher->m_Buffer + handshake.establisher->m_BufferLen, paddingLen),
 						&NTCP2Session::HandleSessionCreatedPaddingReceived);
 				}
 				else
@@ -1375,9 +1417,10 @@ namespace transport
 			}
 			else
 			{
-				boost::asio::post (
-					m_Server.GetService (),
-					[s = shared_from_this ()] () { s->CompleteSessionCreatedOnSocket (false); });
+				boost::asio::post (m_Server.GetService (), [s = shared_from_this (), handshake] ()
+					{
+						if (s->IsHandshakeCurrent (handshake)) s->CompleteSessionCreatedOnSocket (false);
+					});
 			}
 		}
 		else
@@ -1391,6 +1434,8 @@ namespace transport
 	void NTCP2Session::HandleSessionCreatedPaddingReceived (
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: SessionCreated padding read error: ", ecode.message ());
@@ -1399,34 +1444,38 @@ namespace transport
 		else
 		{
 			boost::asio::post (m_Server.GetEstablisherService (),
-				[s = shared_from_this (), paddingLength = bytes_transferred] ()
+				[s = shared_from_this (), paddingLength = bytes_transferred, handshake] ()
 				{
-					if (s->IsTerminated () || !s->m_Establisher) return;
-					s->m_Establisher->ApplyPadding (
-						s->m_Establisher->m_Buffer + s->m_Establisher->m_BufferLen, paddingLength);
-					s->m_Establisher->m_BufferLen += paddingLength;
-					boost::asio::post (
-						s->m_Server.GetService (),
-						[s] () { s->CompleteSessionCreatedOnSocket (true); });
+					if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
+					handshake.establisher->ApplyPadding (
+						handshake.establisher->m_Buffer + handshake.establisher->m_BufferLen, paddingLength);
+					handshake.establisher->m_BufferLen += paddingLength;
+					boost::asio::post (s->m_Server.GetService (), [s, handshake] ()
+						{
+							if (s->IsHandshakeCurrent (handshake)) s->CompleteSessionCreatedOnSocket (true);
+						});
 				});
 		}
 	}
 
-	void NTCP2Session::SendSessionConfirmed ()
+	void NTCP2Session::SendSessionConfirmed (const HandshakeContext & handshake)
 	{
-		if (!m_Establisher->CreateSessionConfirmedMessagePart1 ())
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
+		if (!handshake.establisher->CreateSessionConfirmedMessagePart1 ())
 		{
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 			return;
 		}
-		if (!m_Establisher->CreateSessionConfirmedMessagePart2 ())
+		if (!handshake.establisher->CreateSessionConfirmedMessagePart2 ())
 		{
 			LogPrint (eLogWarning, "NTCP2: Send SessionConfirmed Part2 KDF failed");
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 			return;
 		}
 		// send message
-		TransferHandshake (false, boost::asio::buffer (m_Establisher->m_SessionConfirmedBuffer.get (), m_Establisher->m3p2Len + 48),
+		TransferHandshake (false, handshake,
+			boost::asio::buffer (
+				handshake.establisher->m_SessionConfirmedBuffer.get (), handshake.establisher->m3p2Len + 48),
 			&NTCP2Session::HandleSessionConfirmedSent);
 	}
 
@@ -1434,6 +1483,8 @@ namespace transport
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		(void)bytes_transferred;
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: Couldn't send SessionConfirmed message: ", ecode.message ());
@@ -1442,7 +1493,7 @@ namespace transport
 		else
 		{
 			ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionConfirmed sent");
-			if (!KeyDerivationFunctionDataPhase ())
+			if (!KeyDerivationFunctionDataPhase (handshake.establisher))
 			{
 				Terminate ();
 				return;
@@ -1458,7 +1509,7 @@ namespace transport
 			}
 			memcpy (m_ReceiveIV.buf, m_Sipkeysba + 16, 8);
 			memcpy (m_SendIV.buf, m_Sipkeysab + 16, 8);
-			Established ();
+			Established (false, handshake);
 			ReceiveLength ();
 
 			// TODO: remove
@@ -1470,6 +1521,8 @@ namespace transport
 	void NTCP2Session::HandleSessionCreatedSent (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		(void)bytes_transferred;
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: Couldn't send SessionCreated message: ", ecode.message ());
@@ -1478,9 +1531,11 @@ namespace transport
 		else
 		{
 			ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionCreated sent");
-			m_Establisher->m_SessionConfirmedBuffer
-				= std::make_unique_for_overwrite<uint8_t[]> (m_Establisher->m3p2Len + 48);
-			TransferHandshake (true, boost::asio::buffer (m_Establisher->m_SessionConfirmedBuffer.get (), m_Establisher->m3p2Len + 48),
+			handshake.establisher->m_SessionConfirmedBuffer
+				= std::make_unique_for_overwrite<uint8_t[]> (handshake.establisher->m3p2Len + 48);
+			TransferHandshake (true, handshake,
+				boost::asio::buffer (handshake.establisher->m_SessionConfirmedBuffer.get (),
+					handshake.establisher->m3p2Len + 48),
 				&NTCP2Session::HandleSessionConfirmedReceived);
 		}
 	}
@@ -1489,6 +1544,8 @@ namespace transport
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		(void)bytes_transferred;
+		auto handshake = AcquireHandshake ();
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "NTCP2: SessionConfirmed read error: ", ecode.message ());
@@ -1497,22 +1554,26 @@ namespace transport
 		else
 		{
 			m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch () - m_HandshakeInterval;
-			boost::asio::post (
-				m_Server.GetEstablisherService (), [s = shared_from_this ()] () { s->ProcessSessionConfirmed (); });
+			boost::asio::post (m_Server.GetEstablisherService (),
+				[s = shared_from_this (), handshake] ()
+				{
+					if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
+					s->ProcessSessionConfirmed (handshake);
+				});
 		}
 	}
 
-	void NTCP2Session::ProcessSessionConfirmed ()
+	void NTCP2Session::ProcessSessionConfirmed (const HandshakeContext & handshake)
 	{
 		// run on establisher thread
-		if (IsTerminated () || !m_Establisher) return;
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionConfirmed received");
 		// part 1
-		if (m_Establisher->ProcessSessionConfirmedMessagePart1 ())
+		if (handshake.establisher->ProcessSessionConfirmedMessagePart1 ())
 		{
 			// part 2
-			auto buf = std::make_shared<std::vector<uint8_t>> (m_Establisher->m3p2Len - 16); // -MAC
-			if (m_Establisher->ProcessSessionConfirmedMessagePart2 (buf->data ())) // TODO:handle in establisher thread
+			auto buf = std::make_shared<std::vector<uint8_t>> (handshake.establisher->m3p2Len - 16); // -MAC
+			if (handshake.establisher->ProcessSessionConfirmedMessagePart2 (buf->data ()))
 			{
 				// payload
 				// RI block must be first, then optional Options and (last) Padding.
@@ -1521,12 +1582,17 @@ namespace transport
 				if (!ValidateNTCP2SessionConfirmedPayload (
 						std::span<const uint8_t> (buf->data (), buf->size ()), size, &padding))
 				{
-					boost::asio::post (m_Server.GetService (), [s = shared_from_this ()] ()
-						{ s->RejectSessionConfirmedPayload (); });
+					boost::asio::post (m_Server.GetService (), [s = shared_from_this (), handshake] ()
+						{
+							if (s->IsHandshakeCurrent (handshake)) s->RejectSessionConfirmedPayload (handshake);
+						});
 					return;
 				}
-				boost::asio::post (m_Server.GetService (), [s = shared_from_this (), buf, size, padding] ()
-					{ s->EstablishSessionAfterSessionConfirmed (buf, size, padding); });
+				boost::asio::post (m_Server.GetService (), [s = shared_from_this (), handshake, buf, size, padding] ()
+					{
+						if (s->IsHandshakeCurrent (handshake))
+							s->EstablishSessionAfterSessionConfirmed (handshake, buf, size, padding);
+					});
 			}
 			else
 				boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
@@ -1535,14 +1601,14 @@ namespace transport
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 	}
 
-	void NTCP2Session::RejectSessionConfirmedPayload ()
+	void NTCP2Session::RejectSessionConfirmedPayload (const HandshakeContext & handshake)
 	{
 		// Socket executor only.
-		if (IsTerminated () || !m_Establisher) return;
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
 		LogPrint (eLogWarning, "NTCP2: Malformed SessionConfirmed payload from ", m_RemoteEndpoint);
 		// Java derives the data-phase keys before failInboundEstablishment,
 		// so the peer receives an authenticated reason 9 Termination.
-		if (!InitializeInboundDataPhase ())
+		if (!InitializeInboundDataPhase (handshake.establisher))
 		{
 			Terminate ();
 			return;
@@ -1550,12 +1616,12 @@ namespace transport
 		SendTerminationAndTerminate (eNTCP2AEADFramingError);
 	}
 
-	void NTCP2Session::EstablishSessionAfterSessionConfirmed (
+	void NTCP2Session::EstablishSessionAfterSessionConfirmed (const HandshakeContext & handshake,
 		std::shared_ptr<std::vector<uint8_t>> buf, size_t size, NTCP2Padding padding)
 	{
 		// run on main NTCP2 thread
-		if (IsTerminated () || !m_Establisher) return;
-		if (!InitializeInboundDataPhase ())
+		if (IsTerminated () || !IsHandshakeCurrent (handshake)) return;
+		if (!InitializeInboundDataPhase (handshake.establisher))
 		{
 			Terminate ();
 			return;
@@ -1601,7 +1667,7 @@ namespace transport
 			SendTerminationAndTerminate (eNTCP2IncorrectSParameter);
 			return;
 		}
-		if (memcmp (m_Establisher->m_RemoteStaticKey, addr->s, 32))
+		if (memcmp (handshake.establisher->m_RemoteStaticKey, addr->s, 32))
 		{
 			LogPrint (eLogError, "NTCP2: Wrong static key in SessionConfirmed");
 			if (addr->IsPublishedNTCP2 ()) i2p::transport::transports.AddBan (m_RemoteEndpoint.address ());
@@ -1697,7 +1763,7 @@ namespace transport
 		SetRemoteIdentity (ri1->GetRouterIdentity ());
 		if (m_Server.AddNTCP2Session (shared_from_this (), true))
 		{
-			Established (ri1->GetCongestion () == i2p::data::RouterInfo::eRejectAll);
+			Established (ri1->GetCongestion () == i2p::data::RouterInfo::eRejectAll, handshake);
 			ReceiveLength ();
 		}
 		else
@@ -1746,9 +1812,47 @@ namespace transport
 		return true;
 	}
 
+	NTCP2Session::HandshakeContext NTCP2Session::AcquireHandshake () const
+	{
+		std::lock_guard<std::mutex> l (m_HandshakeMutex);
+		return HandshakeContext { m_Establisher, m_HandshakeGeneration.load (std::memory_order_relaxed) };
+	}
+
+	NTCP2Session::HandshakeContext NTCP2Session::BeginHandshake (bool create)
+	{
+		std::lock_guard<std::mutex> l (m_HandshakeMutex);
+		if (create && !m_Establisher) m_Establisher = std::make_shared<NTCP2Establisher> ();
+		if (!m_Establisher) return { };
+		const auto generation = m_HandshakeGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
+		return HandshakeContext { m_Establisher, generation };
+	}
+
+	void NTCP2Session::RetireHandshake ()
+	{
+		m_HandshakeGeneration.fetch_add (1, std::memory_order_relaxed);
+		std::shared_ptr<NTCP2Establisher> retired;
+		{
+			std::lock_guard<std::mutex> l (m_HandshakeMutex);
+			retired.swap (m_Establisher);
+		}
+		// Destruction happens outside the lock.
+	}
+
+	bool NTCP2Session::IsHandshakeCurrent (const HandshakeContext & handshake) const
+	{
+		return handshake.establisher
+			&& handshake.generation == m_HandshakeGeneration.load (std::memory_order_relaxed);
+	}
+
 	void NTCP2Session::ClientLogin ()
 	{
 		if (IsTerminated ()) return;
+		auto handshake = BeginHandshake (false);
+		if (!IsHandshakeCurrent (handshake))
+		{
+			Terminate ();
+			return;
+		}
 		// Start the establishment budget after the TCP connect (or proxy
 		// handshake) completes, matching Java NTCPTransport.ESTABLISH_TIMEOUT
 		// rather than counting connect time against the handshake.
@@ -1759,31 +1863,41 @@ namespace transport
 		// establisher service so a pooled-key refill never blocks the socket
 		// service. Outbound NTCP2 always uses the version negotiated from the
 		// peer's RouterInfo; the former random downgrade diverged from Java.
-		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this ()] ()
+		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this (), handshake] ()
 			{
-				if (s->IsTerminated () || !s->m_Establisher) return;
-				s->m_Establisher->SetVersion (NTCP2SelectOutboundVersion (s->m_Establisher->GetVersion ()));
-				s->m_Establisher->CreateEphemeralKey ();
-				s->SendSessionRequest ();
+				if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
+				handshake.establisher->SetVersion (
+					NTCP2SelectOutboundVersion (handshake.establisher->GetVersion ()));
+				handshake.establisher->CreateEphemeralKey ();
+				s->SendSessionRequest (handshake);
 			});
 	}
 
 	void NTCP2Session::ServerLogin (int version)
 	{
 		if (IsTerminated ()) return;
-		if (m_Establisher) m_Establisher->SetVersion (version);
+		auto handshake = BeginHandshake (true);
+		if (!IsHandshakeCurrent (handshake))
+		{
+			Terminate ();
+			return;
+		}
+		handshake.establisher->SetVersion (version);
 		SetTerminationTimeout (NTCP2_ESTABLISH_TIMEOUT);
 		SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
 		ScheduleEstablishDeadline ();
 		const auto generation = m_EstablishGeneration.load (std::memory_order_relaxed);
-		WithBudget (true, 64, true, [generation] (NTCP2Session & session)
+		WithBudget (true, 64, true, [generation, handshake] (NTCP2Session & session)
 		{
 			if (generation != session.m_EstablishGeneration.load (std::memory_order_relaxed)) return;
-			boost::asio::async_read (session.m_Socket, boost::asio::buffer (session.m_Establisher->m_Buffer, 64),
+			if (!session.IsHandshakeCurrent (handshake)) return;
+			boost::asio::async_read (session.m_Socket, boost::asio::buffer (handshake.establisher->m_Buffer, 64),
 				boost::asio::transfer_all (),
-				[self = session.shared_from_this (), generation] (const boost::system::error_code & ecode, size_t transferred)
+				[self = session.shared_from_this (), generation, handshake] (
+					const boost::system::error_code & ecode, size_t transferred)
 				{
-					if (generation == self->m_EstablishGeneration.load (std::memory_order_relaxed))
+					if (generation == self->m_EstablishGeneration.load (std::memory_order_relaxed)
+						&& self->IsHandshakeCurrent (handshake))
 						self->HandleSessionRequestReceived (ecode, transferred);
 				});
 		});
@@ -1891,64 +2005,144 @@ namespace transport
 		const int one = 1;
 		if (GetSocket ().is_open ()) setsockopt (GetSocket ().native_handle (), IPPROTO_TCP, TCP_QUICKACK, &one, sizeof (one));
 #endif
-		boost::asio::async_read (m_Socket, boost::asio::buffer (&m_NextReceivedLen, 2), boost::asio::transfer_all (),
-			std::bind (&NTCP2Session::HandleReceivedLength, shared_from_this (), std::placeholders::_1,
-				std::placeholders::_2));
+		m_LengthReadOffset = 0;
+		m_LengthReadGeneration.fetch_add (1, std::memory_order_relaxed);
+		m_LengthTimer.cancel ();
+		ReadLengthBytes ();
 	}
 
-	void NTCP2Session::HandleReceivedLength (
-		const boost::system::error_code & ecode, std::size_t /* bytes_transferred */)
+	void NTCP2Session::ReadLengthBytes ()
 	{
 		if (IsTerminated ()) return;
+		if (m_LengthReadOffset >= m_LengthReadBuffer.size ()) return;
+		const auto generation = m_LengthReadGeneration.load (std::memory_order_relaxed);
+		boost::asio::async_read_some (m_Socket,
+			boost::asio::buffer (m_LengthReadBuffer.data () + m_LengthReadOffset,
+				m_LengthReadBuffer.size () - m_LengthReadOffset),
+			[self = shared_from_this (), generation] (
+				const boost::system::error_code & ecode, std::size_t bytes_transferred)
+			{ self->HandleLengthBytesReceived (ecode, bytes_transferred, generation); });
+	}
+
+	void NTCP2Session::HandleLengthBytesReceived (
+		const boost::system::error_code & ecode, std::size_t bytes_transferred, uint64_t generation)
+	{
+		if (IsTerminated ()) return;
+		if (generation != m_LengthReadGeneration.load (std::memory_order_relaxed)) return;
 		if (ecode)
 		{
+			CancelLengthReadDeadline ();
 			if (ecode != boost::asio::error::operation_aborted)
 				LogPrint (eLogWarning, "NTCP2: Receive length read error: ", ecode.message ());
 			Terminate ();
+			return;
+		}
+		if (bytes_transferred == 0 || bytes_transferred > m_LengthReadBuffer.size () - m_LengthReadOffset)
+		{
+			CancelLengthReadDeadline ();
+			LogPrint (eLogWarning, "NTCP2: Receive length read made no progress");
+			Terminate ();
+			return;
+		}
+		m_LengthReadOffset += bytes_transferred;
+		if (m_LengthReadOffset < m_LengthReadBuffer.size ())
+		{
+			// A valid TCP peer may split the two length bytes across
+			// segments. Arm the bound only after a partial length exists:
+			// an idle session waiting for the first byte still uses idle
+			// termination instead of a short frame timeout.
+			ScheduleLengthReadDeadline ();
+			ReadLengthBytes ();
+			return;
+		}
+		CancelLengthReadDeadline ();
+		ProcessReceivedLength ();
+	}
+
+	void NTCP2Session::ScheduleLengthReadDeadline ()
+	{
+		const auto generation = m_LengthReadGeneration.load (std::memory_order_relaxed);
+		m_LengthTimer.expires_after (std::chrono::seconds (NTCP2_INTRA_FRAME_READ_TIMEOUT));
+		m_LengthTimer.async_wait (
+			[weak = weak_from_this (), generation] (const boost::system::error_code & ecode)
+			{
+				if (auto self = weak.lock ()) self->HandleLengthReadDeadline (ecode, generation);
+			});
+	}
+
+	void NTCP2Session::CancelLengthReadDeadline ()
+	{
+		const auto generation = m_LengthReadGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
+		boost::asio::dispatch (m_Server.GetService (),
+			[weak = weak_from_this (), generation] ()
+			{
+				if (auto self = weak.lock ();
+					self && generation == self->m_LengthReadGeneration.load (std::memory_order_relaxed))
+					self->m_LengthTimer.cancel ();
+			});
+	}
+
+	void NTCP2Session::HandleLengthReadDeadline (const boost::system::error_code & ecode, uint64_t generation)
+	{
+		if (ecode == boost::asio::error::operation_aborted
+			|| generation != m_LengthReadGeneration.load (std::memory_order_relaxed))
+			return;
+		if (IsTerminated ()) return;
+		if (m_LengthReadOffset == 0 || m_LengthReadOffset >= m_LengthReadBuffer.size ()) return;
+		if (ecode) LogPrint (eLogWarning, "NTCP2: Length read deadline timer error: ", ecode.message ());
+		CancelLengthReadDeadline ();
+		if (!IsEstablished ())
+		{
+			Terminate ();
+			return;
+		}
+		LogPrint (eLogWarning, "NTCP2: Intra-frame read timeout from ", m_RemoteEndpoint);
+		SendTerminationAndTerminate (eNTCP2IntraFrameReadTimeout);
+	}
+
+	void NTCP2Session::ProcessReceivedLength ()
+	{
+		if (IsTerminated ()) return;
+#if OPENSSL_SIPHASH
+		size_t l = 8;
+		if (!m_ReceiveMDCtx || EVP_DigestSignInit (m_ReceiveMDCtx, nullptr, nullptr, nullptr, nullptr) != 1
+			|| EVP_DigestSignUpdate (m_ReceiveMDCtx, m_ReceiveIV.buf, 8) != 1
+			|| EVP_DigestSignFinal (m_ReceiveMDCtx, m_ReceiveIV.buf, &l) != 1 || l != 8)
+		{
+			LogPrint (eLogError, "NTCP2: SipHash length verification failed");
+			Terminate ();
+			return;
+		}
+#else
+		if (!m_ReceiveSipKey)
+		{
+			LogPrint (eLogError, "NTCP2: Missing SipHash receive key");
+			Terminate ();
+			return;
+		}
+		i2p::crypto::Siphash<8> (m_ReceiveIV.buf, m_ReceiveIV.buf, 8, m_ReceiveSipKey);
+#endif
+		// m_LengthReadBuffer holds the network-order length bytes.
+		m_NextReceivedLen = bufbe16toh (m_LengthReadBuffer.data ()) ^ le16toh (m_ReceiveIV.key);
+		LogPrint (eLogDebug, "NTCP2: Received length ", m_NextReceivedLen);
+		if (m_NextReceivedLen >= 16)
+		{
+			CreateNextReceivedBuffer (m_NextReceivedLen);
+			// Even buffered bodies use the asynchronous path, which owns
+			// the read deadline and cannot block this service thread.
+			m_IsReceiving = true;
+			WithBudget (true, size_t (m_NextReceivedLen) + 2, m_NextReceivedLen <= 126,
+				[] (NTCP2Session & session) { session.Receive (); });
 		}
 		else
 		{
-#if OPENSSL_SIPHASH
-			size_t l = 8;
-			if (!m_ReceiveMDCtx || EVP_DigestSignInit (m_ReceiveMDCtx, nullptr, nullptr, nullptr, nullptr) != 1
-				|| EVP_DigestSignUpdate (m_ReceiveMDCtx, m_ReceiveIV.buf, 8) != 1
-				|| EVP_DigestSignFinal (m_ReceiveMDCtx, m_ReceiveIV.buf, &l) != 1 || l != 8)
-			{
-				LogPrint (eLogError, "NTCP2: SipHash length verification failed");
-				Terminate ();
-				return;
-			}
-#else
-			if (!m_ReceiveSipKey)
-			{
-				LogPrint (eLogError, "NTCP2: Missing SipHash receive key");
-				Terminate ();
-				return;
-			}
-			i2p::crypto::Siphash<8> (m_ReceiveIV.buf, m_ReceiveIV.buf, 8, m_ReceiveSipKey);
-#endif
-			// m_NextReceivedLen comes from the network in BigEndian
-			m_NextReceivedLen = be16toh (m_NextReceivedLen) ^ le16toh (m_ReceiveIV.key);
-			LogPrint (eLogDebug, "NTCP2: Received length ", m_NextReceivedLen);
-			if (m_NextReceivedLen >= 16)
-			{
-				CreateNextReceivedBuffer (m_NextReceivedLen);
-				// Even buffered bodies use the asynchronous path, which owns
-				// the read deadline and cannot block this service thread.
-				m_IsReceiving = true;
-				WithBudget (true, size_t (m_NextReceivedLen) + 2, m_NextReceivedLen <= 126,
-					[] (NTCP2Session & session) { session.Receive (); });
-			}
-			else
-			{
-				// An obfuscated length that decodes below the AEAD tag size means
-				// the peer is not using the session keys. Treat it like a tag
-				// failure: draining first keeps this path from becoming an
-				// immediate-reset oracle (spec/ntcp2 "AEAD Error Handling").
-				LogPrint (
-					eLogError, "NTCP2: Received length ", m_NextReceivedLen, " is too short from ", m_RemoteEndpoint);
-				EnterFailureDrain ();
-			}
+			// An obfuscated length that decodes below the AEAD tag size means
+			// the peer is not using the session keys. Treat it like a tag
+			// failure: draining first keeps this path from becoming an
+			// immediate-reset oracle (spec/ntcp2 "AEAD Error Handling").
+			LogPrint (
+				eLogError, "NTCP2: Received length ", m_NextReceivedLen, " is too short from ", m_RemoteEndpoint);
+			EnterFailureDrain ();
 		}
 	}
 
@@ -1961,10 +2155,10 @@ namespace transport
 #endif
 		m_IsReceiving = true;
 		// The obfuscated length is known, so a stalled body is a peer that
-		// stopped in the middle of a frame: bound it with reason 14. The
-		// length read itself stays unbounded so an idle session is not closed
-		// early; the 120 s idle termination covers a peer that never
-		// completes it.
+		// stopped in the middle of a frame: bound it with reason 14. A
+		// partially received length has its own bound in ReceiveLength();
+		// an idle session waits for the first length byte under idle
+		// termination.
 		ScheduleFrameReadDeadline ();
 		boost::asio::async_read (m_Socket, boost::asio::buffer (m_NextReceivedBuffer.get (), m_NextReceivedLen),
 			boost::asio::transfer_all (),
@@ -2770,12 +2964,14 @@ namespace transport
 		// before touching the socket or the session buffer.
 		boost::asio::post (m_Server.GetService (), [s = shared_from_this ()] ()
 			{
-				if (s->IsTerminated () || !s->m_Establisher) return;
+				auto handshake = s->AcquireHandshake ();
+				if (s->IsTerminated () || !s->IsHandshakeCurrent (handshake)) return;
 				const size_t len = s->m_Server.GetRng () () % NTCP2_SESSION_HANDSHAKE_MAX_SIZE;
 				if (len > 0)
-					boost::asio::async_read (s->m_Socket, boost::asio::buffer (s->m_Establisher->m_Buffer, len),
+					boost::asio::async_read (s->m_Socket, boost::asio::buffer (handshake.establisher->m_Buffer, len),
 						boost::asio::transfer_all (),
-						[owner = s] (const boost::system::error_code &, size_t) { owner->Terminate (); });
+						[owner = s, handshake] (const boost::system::error_code &, size_t)
+						{ owner->Terminate (); });
 				else
 					s->Terminate ();
 			});
