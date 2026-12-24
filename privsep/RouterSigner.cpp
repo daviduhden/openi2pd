@@ -78,9 +78,41 @@ namespace
 				if (previous == UINT32_MAX) return false;
 			} while (!next.compare_exchange_weak (previous, previous + 1));
 			m_Generation = previous + 1;
+			m_Request = 0;
+			bool spawned = false;
+			// A failed Load must not leave a running worker or consume this
+			// object's generation. Roll back the channel/child and sequence
+			// state before any return or unwind so a later Load can retry
+			// with the next fresh generation.
+			auto rollback = i2p::modern::ScopeExit ([this, &spawned] () noexcept
+				{
+					m_Ready = false;
+					if (spawned)
+					{
+						m_Child.ChannelFd ().Close ();
+						try
+						{
+							m_Child.Stop ();
+						}
+						catch (...)
+						{
+							try
+							{
+								m_Child.Disown ();
+							}
+							catch (...)
+							{
+							}
+						}
+						m_Child = ChildProcess { };
+					}
+					m_Generation = 0;
+					m_Request = 0;
+				});
 			auto child = SpawnWorker ("router-signer", { });
 			if (!child) return false;
 			m_Child = std::move (*child);
+			spawned = true;
 			const int file = ::open (m_Path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 			if (file < 0) return false;
 			auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
@@ -93,7 +125,16 @@ namespace
 			payload.WriteBytes ({ hash.data (), hash.len });
 			const auto setup = m_AllowSSU2 ? MessageType::ConfigureRouterSignerSSU2 : MessageType::ConfigureRouterSigner;
 			m_Ready = Exchange (setup, payload.Data (), file, { });
-			return m_Ready;
+			if (!m_Ready)
+			{
+				// The output holder was empty on entry; leave it empty on
+				// failure so a retry with the same object is not blocked by
+				// the partially populated prefix.
+				encryptionOnly = i2p::data::PrivateKeys { };
+				return false;
+			}
+			rollback.dismiss ();
+			return true;
 		}
 
 		bool Sign (std::span<const uint8_t> body, std::span<uint8_t> signature) noexcept override

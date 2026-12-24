@@ -250,6 +250,28 @@ int main (int argc, char ** argv)
 		assert (!signer->Sign (body, signature));
 		signer->Stop ();
 		assert (!ri.CreateBuffer (encryption, signer.get ()));
+
+		// A failed Load after the worker spawned must stop that child and
+		// release the object's generation so a later Load can retry. The
+		// key file appears only after the first failed attempt.
+		const auto retryPath = (root / "retry.keys").string ();
+		auto retry = i2p::privsep::MakeRouterSigner (retryPath, true);
+		PrivateKeys retryKeys;
+		assert (!retry->Load (retryKeys));
+		assert (!retryKeys.GetPublic ());
+		assert (std::filesystem::copy_file (keyPath, retryPath));
+		std::filesystem::permissions (retryPath,
+			std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+			std::filesystem::perm_options::replace);
+		assert (retry->Load (retryKeys));
+		assert (retryKeys.GetPublic ());
+		assert (retry->SignSSU2 (*input, signature));
+		assert (encryption.GetPublic ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
+		assert (!retry->Load (retryKeys));
+		retry->Stop ();
+		assert (!retry->Load (retryKeys));
+		assert (std::filesystem::remove (retryPath));
+
 		assert (std::filesystem::remove (keyPath));
 		PrivateKeys missing;
 		auto unavailable = i2p::privsep::MakeRouterSigner (keyPath);
