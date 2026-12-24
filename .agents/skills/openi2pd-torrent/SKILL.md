@@ -1063,6 +1063,10 @@ A typed null completion and an allocation exception are separate paths.
   retransmission/backoff, Java's 1,638,400-byte BEP 9 peer ceiling versus
   the native unified 8 MiB ceiling, and Android UI `TORRENT-CREATE-V1`/
   cancel commands (Android currently sends legacy `TORRENT-CREATE` only).
+- `test-torrents-security` prints a `[test] <case>` marker to stderr before
+  every case. CTest captures it and shows it on failure, so a platform crash
+  without a stack trace still identifies the executing case; keep the marker
+  when adding cases.
 
 ## Do not
 

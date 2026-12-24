@@ -14,6 +14,7 @@
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdio>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
@@ -2401,46 +2402,57 @@ void TestResumeWriteAndRead ()
 }
 }
 
+// Keep a direct stderr progress marker before every case. CTest captures
+// it and prints it on failure, so a crash without a stack still identifies
+// the executing case on platforms such as OpenBSD.
+#define RUN_TEST(name) \
+	do \
+	{ \
+		std::fprintf (stderr, "[test] %s\n", #name); \
+		std::fflush (stderr); \
+		name (); \
+	} while (false)
+
 int main ()
 {
-	TestInboundAcceptAuthority ();
-	TestPeerDialAuthority ();
-	TestInitialDiscoveryAuthority ();
-	TestMagnetDiscoveryWaitsForDurability ();
-	TestMagnetRecovery ();
-	TestRPCAdmissionAndRestart ();
-	TestRPCMetadataFields ();
-	TestRPCNullPeerIdentity ();
-	TestNullPeerIdentityConnectionPaths ();
-	TestRPCExpiredRequestDoesNotMutate ();
-	TestTunnelTimerAuthority ();
-	TestFailedIsolatedStorageStartCleanup ();
-	TestRPCDuplicatePaddingAndErrors ();
-	TestI2PTrackerHostValidation ();
-	TestPieceBlockBounds ();
-	TestCanAcceptPieceBlock ();
-	TestPeerMessageFraming ();
-	TestPieceRequestRelease ();
-	TestPieceCorruptionAndReset ();
-	TestCorruptResumeBitfield ();
-	TestInfoIsNotCopied ();
-	TestRoutingTableOwnership ();
-	TestDHTRequestBounds ();
-	TestDHTPeerBounds ();
-	TestExclusivePayloadNames ();
-	TestTorrentFileIO ();
-	TestPaddingPayloadContract ();
-	TestUnsafeTorrentPaths ();
-	TestStrictBencodedStringList ();
-	TestReservedDeviceNames ();
-	TestPathContainment ();
+	RUN_TEST (TestInboundAcceptAuthority);
+	RUN_TEST (TestPeerDialAuthority);
+	RUN_TEST (TestInitialDiscoveryAuthority);
+	RUN_TEST (TestMagnetDiscoveryWaitsForDurability);
+	RUN_TEST (TestMagnetRecovery);
+	RUN_TEST (TestRPCAdmissionAndRestart);
+	RUN_TEST (TestRPCMetadataFields);
+	RUN_TEST (TestRPCNullPeerIdentity);
+	RUN_TEST (TestNullPeerIdentityConnectionPaths);
+	RUN_TEST (TestRPCExpiredRequestDoesNotMutate);
+	RUN_TEST (TestTunnelTimerAuthority);
+	RUN_TEST (TestFailedIsolatedStorageStartCleanup);
+	RUN_TEST (TestRPCDuplicatePaddingAndErrors);
+	RUN_TEST (TestI2PTrackerHostValidation);
+	RUN_TEST (TestPieceBlockBounds);
+	RUN_TEST (TestCanAcceptPieceBlock);
+	RUN_TEST (TestPeerMessageFraming);
+	RUN_TEST (TestPieceRequestRelease);
+	RUN_TEST (TestPieceCorruptionAndReset);
+	RUN_TEST (TestCorruptResumeBitfield);
+	RUN_TEST (TestInfoIsNotCopied);
+	RUN_TEST (TestRoutingTableOwnership);
+	RUN_TEST (TestDHTRequestBounds);
+	RUN_TEST (TestDHTPeerBounds);
+	RUN_TEST (TestExclusivePayloadNames);
+	RUN_TEST (TestTorrentFileIO);
+	RUN_TEST (TestPaddingPayloadContract);
+	RUN_TEST (TestUnsafeTorrentPaths);
+	RUN_TEST (TestStrictBencodedStringList);
+	RUN_TEST (TestReservedDeviceNames);
+	RUN_TEST (TestPathContainment);
 #ifndef _WIN32
-	TestTorrentFileSymlinkRejection ();
+	RUN_TEST (TestTorrentFileSymlinkRejection);
 #endif
-	TestResumeWriteAndRead ();
-	TestRemovedTorrentPersistence ();
-	TestRemovalQueueAndReadd ();
-	TestMetadataRemovalNoFollow ();
+	RUN_TEST (TestResumeWriteAndRead);
+	RUN_TEST (TestRemovedTorrentPersistence);
+	RUN_TEST (TestRemovalQueueAndReadd);
+	RUN_TEST (TestMetadataRemovalNoFollow);
 	return 0;
 }
 
