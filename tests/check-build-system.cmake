@@ -1423,5 +1423,14 @@ read_required("${PROJECT_ROOT}/libi2pd_client/TorrentsTunnel.cpp" torrents_tunne
 assert_absent("${torrents_tunnel_source}"
   "const std::weak_ptr<TorrentsTunnel> owner = weak_from_this"
   "TorrentsTunnel must cast its I2PService weak owner explicitly")
+read_required("${PROJECT_ROOT}/libi2pd_client/TorrentsControl.h" torrents_control_header)
+string(FIND "${torrents_control_header}" "#ifndef NO_TORRENTS" torrents_guard_position)
+string(FIND "${torrents_control_header}"
+  "inline constexpr size_t MAX_TORRENT_METADATA_SIZE" torrents_metadata_position)
+if(torrents_guard_position EQUAL -1 OR torrents_metadata_position EQUAL -1
+    OR torrents_metadata_position GREATER torrents_guard_position)
+  message(FATAL_ERROR
+    "MAX_TORRENT_METADATA_SIZE must be visible before the NO_TORRENTS guard")
+endif()
 
 message(STATUS "build-system-static: OK")

@@ -73,7 +73,7 @@ public final class IdentityExchange {
     private static void verifyJavaToNative(String binary, Path root) throws Exception {
         I2PClient client = I2PClientFactory.createClient();
         SigType[] types = {
-            SigType.EDDSA_SHA512_Ed25519, SigType.ECDSA_SHA512_P521,
+            SigType.EdDSA_SHA512_Ed25519, SigType.ECDSA_SHA512_P521,
             SigType.ECDSA_SHA256_P256, SigType.ECDSA_SHA384_P384,
             SigType.RSA_SHA256_2048
         };

@@ -303,7 +303,7 @@ public final class MixedRouterExchange {
             I2PSession session = null;
             try {
                 var keys = new ByteArrayOutputStream();
-                Destination destination = client.createDestination(keys, SigType.EDDSA_SHA512_Ed25519);
+                Destination destination = client.createDestination(keys, SigType.EdDSA_SHA512_Ed25519);
                 session = client.createSession(new ByteArrayInputStream(keys.toByteArray()), sessionOptions(port));
                 var receiver = new Receiver();
                 session.addSessionListener(receiver, I2PSession.PROTO_ANY, I2PSession.PORT_ANY);

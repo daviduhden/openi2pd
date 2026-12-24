@@ -237,7 +237,7 @@ std::vector<uint8_t> BuildSymmetricKeyMessage (
 	htobe32buf (encoded.data (), static_cast<uint32_t> (expirationSeconds));
 	clove.insert (clove.end (), encoded.begin (), encoded.end ());
 	std::vector<uint8_t> plaintext (3 + clove.size ());
-	plaintext[0] = eECIESx25519BlkGalicClove;
+	plaintext[0] = i2p::garlic::eECIESx25519BlkGalicClove;
 	htobe16buf (plaintext.data () + 1, static_cast<uint16_t> (clove.size ()));
 	memcpy (plaintext.data () + 3, clove.data (), clove.size ());
 	std::vector<uint8_t> msg (8 + plaintext.size () + 16);

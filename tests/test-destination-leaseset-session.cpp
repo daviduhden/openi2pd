@@ -354,7 +354,7 @@ int main ()
 		assert (!posted);
 		assert (requestCompletions == 1);
 		int stoppedCompletions = 0;
-		LeaseSetLookupTestAccess::AdmitWithCompletion (*stopped, remote,
+		i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*stopped, remote,
 			[&] (std::shared_ptr<LeaseSet> leaseSet)
 			{
 				assert (!leaseSet);
@@ -362,7 +362,7 @@ int main ()
 			});
 		stopped->StopInternal ();
 		assert (stoppedCompletions == 1);
-		assert (!LeaseSetLookupTestAccess::HasPendingRequest (*stopped, remote));
+		assert (!i2p::client::LeaseSetLookupTestAccess::HasPendingRequest (*stopped, remote));
 	}
 	return 0;
 }
