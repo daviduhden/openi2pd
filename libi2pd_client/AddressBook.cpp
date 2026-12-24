@@ -4621,7 +4621,7 @@ namespace client
 		m_Subscriptions.clear ();
 		m_Subscriptions.reserve (m_SubscriptionURLs.size ());
 		for (const auto & url : m_SubscriptionURLs)
-			m_Subscriptions.push_back (std::make_shared<AddressBookSubscription> (*this, url));
+			m_Subscriptions.push_back (std::make_shared<AddressBookSubscription> (url));
 	}
 
 	bool AddressBook::SaveSubscriptionsLocked (std::string & error)
@@ -4984,7 +4984,7 @@ namespace client
 		if (bootstrap)
 		{
 			if (!m_DefaultSubscription)
-				m_DefaultSubscription = std::make_shared<AddressBookSubscription> (*this, defaultSubURL);
+				m_DefaultSubscription = std::make_shared<AddressBookSubscription> (defaultSubURL);
 			return m_DefaultSubscription;
 		}
 		if (subscriptions.empty ()) return nullptr;
@@ -5537,9 +5537,8 @@ namespace client
 		}
 	}
 
-	AddressBookSubscription::AddressBookSubscription (AddressBook & book, std::string_view link)
-		: m_Book (book)
-		, m_Link (link)
+	AddressBookSubscription::AddressBookSubscription (std::string_view link)
+		: m_Link (link)
 	{
 	}
 

@@ -3632,6 +3632,69 @@ SKIP: {
     }
 }
 
+# --- check-vectors decoded fixture input ------------------------------
+SKIP: {
+    skip 'the temporary executable harness uses POSIX shebang execution', 3
+      if $^O eq 'MSWin32';
+    my $tmp     = tempdir( CLEANUP => 1 );
+    my $vectors = File::Spec->catdir( $tmp, 'vectors' );
+    my $case_id = 'i2cp-hex-decoded';
+    my $case    = File::Spec->catfile( $vectors, "$case_id.case.json" );
+    my $payload = File::Spec->catfile( $vectors, 'input.hex' );
+    my $harness = File::Spec->catfile( $tmp,     'vector-harness.pl' );
+    my $vector_checker =
+      File::Spec->catfile( $root, 'tests', 'interop', 'check-vectors.pl' );
+
+    write_file( $payload, "# decoded fixture bytes\n0000 0000 01\n" );
+    write_file(
+        $case,
+        JSON::PP->new->canonical->encode(
+            {
+                id          => $case_id,
+                kind        => 'i2cp',
+                input       => 'input.hex',
+                format      => 'hex',
+                sha256      => sha256_hex( pack 'H*', '0000000001' ),
+                expectation => 'accept',
+                expect      => {
+                    ok    => JSON::PP::true,
+                    value => { raw => '0000000001' }
+                },
+                provenance => {
+                    java => [
+                        {
+                            path     => 'Fixture.java',
+                            line     => 1,
+                            contains => 'fixture'
+                        }
+                    ],
+                    spec => ['fixture']
+                }
+            }
+          )
+          . "\n"
+    );
+    copy(
+        File::Spec->catfile(
+            $root, 'tools', 'tests', 'fixtures', 'vector-status-stub.pl'
+        ),
+        $harness
+    ) or BAIL_OUT("copy vector echo fixture: $!");
+    chmod 0700, $harness or die "chmod $harness: $!\n";
+
+    local $ENV{OPENI2PD_VECTOR_FIXTURE_ECHO} = 1;
+    my ( $code, $out, $kind ) =
+      run_checker( $vector_checker, '--vectors', $vectors, '--binary',
+        $harness );
+    is( $code, 0, 'vector checker decodes hex fixtures before invoking the harness' );
+    is( $kind, 'exit', 'decoded fixture run exits normally' );
+    like(
+        $out,
+        qr/PASS[ ]\Q$case_id\E/x,
+        'decoded fixture case passes with the exact wire bytes'
+    );
+}
+
 # --- child wait status decoding --------------------------------------
 sub child_wait_status_fixtures {
     for my $exit_code ( 0, 1, 2, 127, 255 ) {

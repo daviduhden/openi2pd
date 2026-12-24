@@ -11,16 +11,19 @@ import java.io.DataOutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.concurrent.TimeUnit;
-import net.i2p.client.I2PClient;
-import net.i2p.client.I2PClientFactory;
 import net.i2p.crypto.DSAEngine;
+import net.i2p.crypto.KeyGenerator;
 import net.i2p.crypto.SigType;
 import net.i2p.data.Destination;
+import net.i2p.data.KeyCertificate;
+import net.i2p.data.PublicKey;
 import net.i2p.data.Signature;
 import net.i2p.data.SigningPrivateKey;
+import net.i2p.data.SigningPublicKey;
 
 /** Exercise the stream and array APIs independently on signed native bytes. */
 public final class IdentityExchange {
@@ -70,8 +73,40 @@ public final class IdentityExchange {
         System.out.println(type + " stream and signature matched " + size + " bytes");
     }
 
+    private record SignedDestination(Destination destination, SigningPrivateKey privateKey) {}
+
+    private static SignedDestination createSignedDestination(SigType type) throws Exception {
+        var signingKeys = KeyGenerator.getInstance().generateSigningKeys(type);
+        var signingPublicKey = (SigningPublicKey) signingKeys[0];
+        var signingPrivateKey = (SigningPrivateKey) signingKeys[1];
+        var destination = new Destination();
+        var random = new SecureRandom();
+        byte[] seed = new byte[32];
+        random.nextBytes(seed);
+        byte[] publicKeyBytes = new byte[PublicKey.KEYSIZE_BYTES];
+        for (int i = 0; i < publicKeyBytes.length; i += seed.length) {
+            System.arraycopy(seed, 0, publicKeyBytes, i,
+                    Math.min(seed.length, publicKeyBytes.length - i));
+        }
+        destination.setPublicKey(new PublicKey(publicKeyBytes));
+        destination.setSigningPublicKey(signingPublicKey);
+        var certificate = new KeyCertificate(type);
+        int publicKeyLen = type.getPubkeyLen();
+        if (publicKeyLen < 128) {
+            byte[] padding = new byte[128 - publicKeyLen];
+            for (int i = 0; i < padding.length; i += seed.length) {
+                System.arraycopy(seed, 0, padding, i, Math.min(seed.length, padding.length - i));
+            }
+            destination.setPadding(padding);
+        } else if (publicKeyLen > 128) {
+            System.arraycopy(signingPublicKey.getData(), 128, certificate.getPayload(),
+                    KeyCertificate.HEADER_LENGTH, publicKeyLen - 128);
+        }
+        destination.setCertificate(certificate);
+        return new SignedDestination(destination, signingPrivateKey);
+    }
+
     private static void verifyJavaToNative(String binary, Path root) throws Exception {
-        I2PClient client = I2PClientFactory.createClient();
         SigType[] types = {
             SigType.EdDSA_SHA512_Ed25519, SigType.ECDSA_SHA512_P521,
             SigType.ECDSA_SHA256_P256, SigType.ECDSA_SHA384_P384,
@@ -81,19 +116,13 @@ public final class IdentityExchange {
                 .redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try (var output = new DataOutputStream(process.getOutputStream())) {
             for (var type : types) {
-                var keyStream = new ByteArrayOutputStream();
-                var destination = client.createDestination(keyStream, type);
-                byte[] keyBytes = keyStream.toByteArray();
-                int signingPrivateLen = type.getPrivkeyLen();
-                require(keyBytes.length > signingPrivateLen, "key stream " + type);
-                var privateKey = new SigningPrivateKey(type,
-                        Arrays.copyOfRange(keyBytes, keyBytes.length - signingPrivateLen, keyBytes.length));
+                var generated = createSignedDestination(type);
                 var wireStream = new ByteArrayOutputStream();
-                destination.writeBytes(wireStream);
+                generated.destination().writeBytes(wireStream);
                 byte[] wire = wireStream.toByteArray();
-                var signature = DSAEngine.getInstance().sign(wire, privateKey);
+                var signature = DSAEngine.getInstance().sign(wire, generated.privateKey());
                 require(signature != null && signature.length() == type.getSigLen()
-                        && destination.size() == wire.length, "Java sign " + type);
+                        && generated.destination().size() == wire.length, "Java sign " + type);
                 output.writeInt(wire.length + signature.length());
                 output.write(wire);
                 output.write(signature.getData());

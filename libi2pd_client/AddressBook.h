@@ -845,12 +845,11 @@ namespace client
 	class AddressBookSubscription
 	{
 	public:
-		AddressBookSubscription (AddressBook & book, std::string_view link);
+		AddressBookSubscription (std::string_view link);
 		std::string_view GetLink () const { return m_Link; }
 
 	private:
 		friend class AddressBookSubscriptionJob;
-		AddressBook & m_Book;
 		std::string m_Link, m_Etag, m_LastModified;
 		i2p::data::IdentHash m_Ident;
 		// m_Etag must be surrounded by ""

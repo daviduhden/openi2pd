@@ -128,13 +128,16 @@ Malformed cases use `{"ok": false}`.
 The optional binary is invoked once per case:
 
 ```sh
-"$BINARY" --case CASE_ID /absolute/path/to/input
+"$BINARY" --case CASE_ID /absolute/path/to/decoded-input
 ```
 
-It must exit 0 and print one JSON object to stdout. It must not read the
-network, the clock, or the Java tree. Errors are reported by printing
-`{"ok": false}` (or by a non-zero exit for a harness bug). The runner compares
-JSON semantically (canonical key order and number spelling).
+`decoded-input` is a private temporary file created by `check-vectors.pl` that
+contains the decoded fixture bytes (comment-stripped hex for `format: hex`, or
+the raw file for `format: raw`); the harness never parses the manifest or hex
+encoding itself. It must exit 0 and print one JSON object to stdout. It must
+not read the network, the clock, or the Java tree. Errors are reported by
+printing `{"ok": false}` (or by a non-zero exit for a harness bug). The runner
+compares JSON semantically (canonical key order and number spelling).
 
 The checked-in harness is `tests/interop/vector-peer.cpp`, built as
 `interop-vector-peer` and registered as CTest `interop-vectors`. It links

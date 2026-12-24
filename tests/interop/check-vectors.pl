@@ -18,6 +18,7 @@ use Digest::SHA  qw(sha256_hex);
 use JSON::PP;
 use File::Find qw(find);
 use File::Spec;
+use File::Temp ();
 use File::Basename qw(dirname);
 use Cwd            ();
 
@@ -56,7 +57,7 @@ usage: $name [options]
   --reference DIR        validate historical I2P Java 2.13.0 corpus provenance
                          (default: \$I2P_JAVA_FIXTURE_REFERENCE, if set)
   --require-reference    fail when no reference checkout is available
-  --binary PATH          run a C++ vector harness: PATH --case ID INPUT
+  --binary PATH          run a C++ vector harness: PATH --case ID DECODED_INPUT
   --vectors DIR          fixture root (default: tests/interop/vectors)
   --case ID              select one case
   --list                 list cases without reading fixtures
@@ -65,8 +66,10 @@ usage: $name [options]
 Without --binary the script only validates checked-in fixtures (hashes,
 field sizes, I2NP checksums, I2CP length framing) and provenance line
 references.  It prints "not executed" for every differential case.
-The current 2.14.1 target checkout belongs to check-reference.sh instead;
-these fixtures have not been re-derived or validated against that target.
+With --binary it writes the decoded input bytes to a private temporary
+file and passes that path as INPUT.  The current 2.14.1 target checkout
+belongs to check-reference.sh instead; these fixtures have not been
+re-derived or validated against that target.
 USAGE
     exit $code;
 }
@@ -388,7 +391,20 @@ sub collect_harness_output {
 }
 
 sub run_binary {
-    my ( $bin, $c, $input ) = @_;
+    my ( $bin, $c, $bytes ) = @_;
+    my ( $input, $temp );
+    eval {
+        $temp = File::Temp->new(
+            TEMPLATE => 'openi2pd-vector-XXXXXX',
+            SUFFIX   => '.bin',
+            UNLINK   => 1,
+        );
+        $input = File::Spec->rel2abs( $temp->filename );
+        binmode $temp;
+        print {$temp} $bytes or die "write: $!";
+        close $temp           or die "close: $!";
+        1;
+    } or return ( undef, "cannot stage decoded fixture input: $@" );
     my $pid = open my $ph, '-|', $bin, '--case', $c->{id}, $input
       or return ( undef, "cannot execute $bin: $!" );
     my ( $out, $too_large, $closed, $wait_status );
@@ -472,7 +488,7 @@ if ($list) {
 my ( $ok, $failed, $known, $unexpected_pass, $executed ) = ( 0, 0, 0, 0, 0 );
 
 sub compare_case {
-    my ( $c, $input ) = @_;
+    my ( $c, $bytes ) = @_;
     if ( !defined $binary || !length $binary ) {
         printf "STATIC-OK %-38s %s\n", $c->{id},
           ( defined $c->{known_gap} ? '[known gap]' : '' );
@@ -488,7 +504,7 @@ sub compare_case {
         return;
     }
 
-    my ( $got, $err ) = run_binary( $binary, $c, $input );
+    my ( $got, $err ) = run_binary( $binary, $c, $bytes );
     ++$executed;
     if ( defined $err ) {
         printf "FAIL %s\n  - %s\n", $c->{id}, $err;
@@ -562,7 +578,7 @@ sub validate_case {
         return;
     }
 
-    compare_case( $c, $input );
+    compare_case( $c, $bytes );
     return;
 }
 
@@ -603,8 +619,10 @@ Fail instead of skipping when no reference checkout is available.
 
 =item --binary PATH
 
-Run an external C++ harness per case as C<PATH --case ID INPUT>. The harness
-must print one JSON object on STDOUT; its output is capped at 1 MiB.
+Run an external C++ harness per case as C<PATH --case ID INPUT>, where
+INPUT is an absolute path to a private temporary file holding the decoded
+fixture bytes. The harness must print one JSON object on STDOUT; its output
+is capped at 1 MiB.
 
 =item --vectors DIR
 
@@ -652,9 +670,9 @@ C<--binary> the script states that differential cases were not executed.
 =head1 DEPENDENCIES
 
 Core Perl only (strict, warnings, Getopt::Long, Digest::SHA, JSON::PP,
-File::Find, File::Spec, File::Basename, Cwd, 5.016), plus git when a reference
-checkout is validated. The harness is an external program supplied by the
-operator.
+File::Find, File::Spec, File::Temp, File::Basename, Cwd, 5.016), plus git when
+a reference checkout is validated. The harness is an external program
+supplied by the operator.
 
 =head1 SECURITY AND PORTABILITY
 

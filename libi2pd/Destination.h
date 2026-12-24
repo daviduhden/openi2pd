@@ -786,8 +786,8 @@ namespace client
 			const i2p::data::PrivateKeys & keys, bool isPublic, const i2p::util::Mapping * params = nullptr);
 		~RunnableClientDestination ();
 
-		void Start ();
-		void Stop ();
+		void Start () override;
+		void Stop () override;
 		bool IsExecutorRunning () const override { return RunnableService::IsRunning (); }
 	};
 

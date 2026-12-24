@@ -1657,6 +1657,9 @@ compilation and Pending CI tests; no run on the current worktree exists.
 - `interop-vector-peer` (`tests/interop/vector-peer.cpp`) links the
   production I2NP, I2CP and SAM parsers and serves CTest `interop-vectors`
   and `interop-reference-vectors` through `check-vectors.pl --binary`.
+  The runner stages the decoded fixture bytes in a private `File::Temp`
+  file before invoking the harness, so hex manifests and comments never
+  reach the production parsers.
   It requires exact declared I2NP sizes and typed header validation,
   parses DatabaseLookup/DatabaseSearchReply (including fail-closed reply
   key 0x12), HostLookup/BlindingInfo and SAM HELLO negotiation, prints
@@ -1671,10 +1674,12 @@ compilation and Pending CI tests; no run on the current worktree exists.
   `checksum_valid:false`; native `test-i2np-dispatch-policy` covers both
   paths.
 - `IdentityExchange.java` now drives a bidirectional exchange. For
-  Ed25519, P-256, P-384, P-521 and RSA-2048 it creates a destination,
-  signs the serialized destination wire with the private key tail, and
-  sends length-prefixed `wire || signature` frames to
-  `identity-peer --verify`. Native verification requires canonical
+  Ed25519, P-256, P-384, P-521 and RSA-2048 it generates a signing keypair
+  with `KeyGenerator`, builds the matching `Destination` certificate and
+  padding, signs the serialized destination wire with the generated private
+  key (keeping RSA's CRT key object instead of reconstructing a plain key
+  from a key stream), and sends length-prefixed `wire || signature` frames
+  to `identity-peer --verify`. Native verification requires canonical
   identity re-serialization, exact declared signature extent, a valid
   signature and rejects altered signature and destination bytes; it then
   emits Ed25519 and P-521 public frames for Java to verify. The Java

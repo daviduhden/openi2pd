@@ -1048,6 +1048,12 @@ A typed null completion and an allocation exception are separate paths.
   append to existing query strings, initial discovery sends
   `event=started`, and Android minimal magnets allow only optional `dn`
   and matching `xl`.
+- `TorrentFile::Save`/`Load` accept `uint8_t*`: never pass
+  `std::string::data()` directly; cast explicitly after proving the length.
+  GCC 16 can emit `-Warray-bounds` for `std::vector<uint8_t> body { byte }; body.resize(...)`;
+  construct the final size directly (`std::vector<uint8_t> body(size);`)
+  instead of suppressing the warning. Keep status/error tests on the same
+  explicit byte-pointer types.
 - Keep explicit residuals: tracker deadlines, UDP transaction
   retransmission/backoff, Java's 1,638,400-byte BEP 9 peer ceiling versus
   the native unified 8 MiB ceiling, and Android UI `TORRENT-CREATE-V1`/

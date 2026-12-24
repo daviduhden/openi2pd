@@ -954,6 +954,22 @@ a new advertised network capability.
   `certificates/revocations`; legacy `.crl` under `reseed` remains accepted
   and `.crt` under `revocations` is ignored. Complete manifests are hashed
   and compared before publication; CRL signatures remain operator trust.
+- `check-vectors.pl` stages decoded fixture bytes in a private `File::Temp`
+  file before invoking the harness. Never pass a `.hex` manifest with
+  comments/whitespace directly to a production parser: it must receive only
+  decoded wire bytes. Keep the decoded-input contract and negative echo
+  fixture synchronized in `check-vectors.pl`, the interop READMEs and
+  `tools/tests/maintenance-checkers.t`.
+- `IdentityExchange.java` must sign with the `SigningPrivateKey` returned by
+  `KeyGenerator.generateSigningKeys(type)`, building the matching
+  `Destination` certificate/padding. Reconstructing a plain RSA key from the
+  tail of an I2CP key stream enters `DSAEngine`'s RSA self-verification path
+  and fails on JDK 25; keep the CRT-backed generated key instead.
+- Mixed Java/native router exchange: wait until Java publishes a RouterInfo
+  containing transport addresses and its NTCP2 port is open before seeding;
+  start Java before native so early failures cannot mark the only peer
+  unreachable. On failure print native startup/error lines and the Java
+  router log files, not just the last tail lines.
 - Cross-check the rest of the December 24 alignment when touching these
   surfaces: SOCKS5 RESOLVE BND.PORT=1, I2PControl knownpeers/self and Java
   NETWORK_STATUS ordinals, HostLookup timeout (15 s default minus 500 ms

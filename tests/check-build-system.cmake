@@ -1433,4 +1433,23 @@ if(torrents_guard_position EQUAL -1 OR torrents_metadata_position EQUAL -1
     "MAX_TORRENT_METADATA_SIZE must be visible before the NO_TORRENTS guard")
 endif()
 
+read_required("${PROJECT_ROOT}/tests/interop/check-vectors.pl" vector_runner)
+assert_present("${vector_runner}" "File::Temp->new("
+  "Vector runner must stage decoded fixture bytes in a private temporary file")
+assert_present("${vector_runner}" "run_binary( $binary, $c, $bytes )"
+  "Vector runner must pass decoded bytes to the harness")
+read_required("${PROJECT_ROOT}/tests/interop/IdentityExchange.java" identity_exchange)
+assert_present("${identity_exchange}" "generateSigningKeys(type)"
+  "Identity exchange must sign with a generated CRT-compatible keypair")
+assert_absent("${identity_exchange}" "keyBytes.length - signingPrivateLen"
+  "Identity exchange must not reconstruct an RSA plain key from a key stream")
+read_required("${PROJECT_ROOT}/libi2pd/Destination.h" destination_header)
+assert_present("${destination_header}" "void Start () override;"
+  "RunnableClientDestination::Start must carry override")
+assert_present("${destination_header}" "void Stop () override;"
+  "RunnableClientDestination::Stop must carry override")
+read_required("${PROJECT_ROOT}/libi2pd_client/AddressBook.h" addressbook_header)
+assert_absent("${addressbook_header}" "AddressBook & m_Book;"
+  "AddressBookSubscription must not retain an unused book reference")
+
 message(STATUS "build-system-static: OK")

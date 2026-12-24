@@ -74,7 +74,7 @@ struct AddressBookCadenceTestAccess
 	static bool HasDownloading (const AddressBook & book) { return book.HasActiveSubscriptionDownload (); }
 	static bool StartDownload (AddressBook & book, const std::string & url)
 	{
-		auto subscription = std::make_shared<AddressBookSubscription> (book, url);
+		auto subscription = std::make_shared<AddressBookSubscription> (url);
 		return book.StartSubscriptionDownload (subscription);
 	}
 	static void HandleSubscriptionTimer (AddressBook & book)
@@ -495,8 +495,8 @@ void TestFirstDownloadDueAndForced (const fs::path & root)
 		AddressBook book (std::move (storage));
 		book.Start ();
 		AddressBookCadenceTestAccess::ForceRefresh (book, urlB);
-		auto subA = std::make_shared<AddressBookSubscription> (book, urlA);
-		auto subB = std::make_shared<AddressBookSubscription> (book, urlB);
+		auto subA = std::make_shared<AddressBookSubscription> (urlA);
+		auto subB = std::make_shared<AddressBookSubscription> (urlB);
 		std::vector<std::shared_ptr<AddressBookSubscription>> subs { subA, subB };
 		std::chrono::seconds next (5);
 		bool waiting = true;

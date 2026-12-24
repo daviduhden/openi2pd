@@ -239,10 +239,10 @@ std::vector<uint8_t> BuildLeaseSet2CreateMessage (uint16_t sessionID, const i2p:
 	};
 	auto identity = keys.GetPublic ();
 	assert (identity && identity->IsValid ());
-	std::vector<uint8_t> body { NETDB_STORE_TYPE_STANDARD_LEASESET2 };
 	const size_t identityLen = identity->GetFullLen ();
-	const size_t identityOffset = body.size ();
-	body.resize (identityOffset + identityLen);
+	const size_t identityOffset = 1;
+	std::vector<uint8_t> body (identityOffset + identityLen);
+	body[0] = NETDB_STORE_TYPE_STANDARD_LEASESET2;
 	assert (identity->ToBuffer (body.data () + identityOffset, identityLen) == identityLen);
 	append32 (body, published);
 	append16 (body, expires);

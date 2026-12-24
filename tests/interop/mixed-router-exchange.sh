@@ -76,10 +76,28 @@ on_exit() {
 	stop_process "$native_pid"
 	stop_process "$java_pid"
 	if [ "$status" -ne 0 ]; then
-		for log in "$work"/native-*.log "$work"/java-*.log "$work"/client.log; do
+		for log in "$work"/native-*.log; do
 			[ -f "$log" ] || continue
+			printf '%s\n' "--- $log (head) ---"
+			head -n 80 "$log" || true
+			printf '%s\n' "--- $log (startup and errors) ---"
+			grep -aEi 'NetDb|RouterInfo|I2CP|SSU2|NTCP2|error|warn|invalid|reject|peer' "$log" | head -n 200 || true
 			printf '%s\n' "--- $log (tail) ---"
 			tail -n 80 "$log" || true
+		done
+		for log in "$work"/java-*.log "$work"/client.log; do
+			[ -f "$log" ] || continue
+			printf '%s\n' "--- $log (head) ---"
+			head -n 80 "$log" || true
+			printf '%s\n' "--- $log (tail) ---"
+			tail -n 120 "$log" || true
+		done
+		for log in "$java_root"/logs/*.txt; do
+			[ -f "$log" ] || continue
+			printf '%s\n' "--- $log (head) ---"
+			head -n 100 "$log" || true
+			printf '%s\n' "--- $log (startup and transport) ---"
+			grep -aEi 'transport|SSU2|NTCP2|UDP|TCP|listen|bind|network.?id|RouterInfo|I2CP|error|warn|fail|reject' "$log" | tail -n 200 || true
 		done
 	fi
 	rm -rf "$work"
@@ -146,9 +164,10 @@ java_pid=
 	>"$work/seed-native.log" 2>&1
 
 # Restart with the peer's signed RouterInfo in netDb and exchange
-# application payloads through both I2CP listeners.
-start_native run
+# application payloads through both I2CP listeners. Start Java first so
+# its transports are listening before the native router can try to reach it.
 start_java_server run
+start_native run
 if ! timeout --kill-after=10s 240s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	-cp "$classpath" MixedRouterExchange client \
 	"$reference/installer/resources" "$client_root" 28655 28654 >"$work/client.log" 2>&1; then

@@ -250,7 +250,7 @@ int main ()
 	real->SetIsPart (false);
 	padMixed->SetPayloadStorage (mixedStorage, root);
 	const std::string mixedData = std::string (8192, 'm') + std::string (8192, '\0');
-	assert (real->Save (0, mixedData.data (), 8192));
+	assert (real->Save (0, reinterpret_cast<const uint8_t *> (mixedData.data ()), 8192));
 	std::array<uint8_t, SHA_DIGEST_LENGTH> mixedHash { };
 	assert (SHA1 (reinterpret_cast<const uint8_t *> (mixedData.data ()), mixedData.size (), mixedHash.data ()));
 	const std::vector<PieceFileFragment> mixedLayout {
@@ -344,7 +344,7 @@ int main ()
 	const std::string tailData = std::string (8192, 't') + std::string (4096, '\0');
 	std::array<uint8_t, SHA_DIGEST_LENGTH> tailHash { };
 	assert (SHA1 (reinterpret_cast<const uint8_t *> (tailData.data ()), tailData.size (), tailHash.data ()));
-	assert (tailReal->Save (0, tailData.data (), 8192));
+	assert (tailReal->Save (0, reinterpret_cast<const uint8_t *> (tailData.data ()), 8192));
 	const std::vector<PieceFileFragment> tailLayout {
 		{ tailReal, 0, 0, 8192 },
 		{ tailPad, 0, 8192, 4096 },

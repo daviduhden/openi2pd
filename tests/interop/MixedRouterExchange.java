@@ -159,12 +159,23 @@ public final class MixedRouterExchange {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
         while (System.nanoTime() < deadline) {
             if (Files.isRegularFile(infoPath) && Files.isRegularFile(keysPath)
-                    && Files.size(infoPath) > 0 && Files.size(keysPath) > 0 && portOpen(i2cpPort)) {
-                var parsed = readRouterInfo(infoPath);
-                Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
-                System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64());
-                System.out.flush();
-                break;
+                    && Files.size(infoPath) > 0 && Files.size(keysPath) > 0
+                    && portOpen(ntcpPort) && portOpen(i2cpPort)) {
+                // Wait until the transport addresses are present in the
+                // RouterInfo that the other router will seed and load.
+                RouterInfo parsed = null;
+                try {
+                    parsed = readRouterInfo(infoPath);
+                } catch (Exception malformed) {
+                    // RouterInfo may be mid-rebuild; retry until the deadline.
+                }
+                if (parsed != null && parsed.getAddresses() != null
+                        && !parsed.getAddresses().isEmpty()) {
+                    Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
+                    System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64());
+                    System.out.flush();
+                    break;
+                }
             }
             Thread.sleep(500);
         }

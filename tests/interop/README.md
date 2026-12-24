@@ -132,12 +132,15 @@ tests/interop/check-vectors.pl \
 Contract: the binary is invoked once per case as
 
 ```sh
-interop-vector-peer --case CASE_ID /absolute/path/to/input
+interop-vector-peer --case CASE_ID /absolute/path/to/decoded-input
 ```
 
-It must exit 0 and print one JSON object to stdout. It must not touch the
-network, the system clock, or the Java tree. The runner compares JSON
-semantically and reports `PASS`, `FAIL`, `KNOWN-GAP` or `UNEXPECTED-PASS`.
+`decoded-input` is a private temporary file containing the fixture bytes after
+`format` decoding (`hex` comments and whitespace are stripped, then the hex is
+decoded; `raw` bytes are copied unchanged). It must exit 0 and print one JSON
+object to stdout. It must not touch the network, the system clock, or the Java
+tree. The runner compares JSON semantically and reports `PASS`, `FAIL`,
+`KNOWN-GAP` or `UNEXPECTED-PASS`.
 
 The pure-parser harness is `tests/interop/vector-peer.cpp`, built as
 `interop-vector-peer` and registered in CTest as both `interop-vectors` and

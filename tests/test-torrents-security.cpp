@@ -1009,8 +1009,8 @@ void TestPaddingPayloadContract ()
 	}
 	paddingAbsent ();
 	// Real files use their .part staging paths; padding stays synthetic.
-	assert (files[0]->Save (0, dataA.data (), dataA.size ()));
-	assert (files[3]->Save (0, dataC.data (), dataC.size ()));
+	assert (files[0]->Save (0, reinterpret_cast<const uint8_t *> (dataA.data ()), dataA.size ()));
+	assert (files[3]->Save (0, reinterpret_cast<const uint8_t *> (dataC.data ()), dataC.size ()));
 	assert (std::filesystem::exists (dir.path / "real1.bin.part")
 		&& std::filesystem::exists (dir.path / "real2.bin.part"));
 	paddingAbsent ();

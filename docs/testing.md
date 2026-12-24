@@ -145,9 +145,10 @@ they are not built or reported as platform tests on the wrong host.
 
 The static `interop-static` target validates all checked-in fixtures without
 Java. `interop-vector-peer` links the production I2NP, I2CP and SAM parsers
-and is registered as CTest `interop-vectors` when Perl is available; it prints
-normalized JSON for `check-vectors.pl --binary` without opening a socket,
-starting a router or reading the clock. `-DI2PD_INTEROP_REFERENCE=/path/to/i2p-java-2.14.1`
+and is registered as CTest `interop-vectors` when Perl is available; it reads
+the decoded temporary fixture file staged by `check-vectors.pl` and prints
+normalized JSON for `--binary` without opening a socket, starting a router or
+reading the clock. `-DI2PD_INTEROP_REFERENCE=/path/to/i2p-java-2.14.1`
 additionally registers `interop-reference` for the current comparison target.
 Separately, `-DI2PD_INTEROP_FIXTURE_REFERENCE=/path/to/i2p-java-2.13.0`
 registers `interop-reference-vectors` for historical fixture provenance and
