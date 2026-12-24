@@ -15,12 +15,14 @@ definitions installed from `contrib/`. The runtime contracts (signals, the
 660-second stop budget, exit codes, account/path defaults, manager
 supervision and readiness limits) are owned by
 [Service management](../service-management.md); do not duplicate that
-matrix here. Manual run `51612650351` on `79cf34a95` passed the
-service-contract and `service-install-matrix` jobs for all selectable
-managers, and `51612639313` passed Arch/Artix package installation and
-static init-asset checks. Actual init-manager start/stop/restart and VM
-service validation remain **Pending CI**. The published 4.1.0 artifacts and
-its manual validation matrix remain historical evidence in the
+matrix here. The definition layouts are **Implemented / static**; initial
+validation was **Pending CI compilation** and **Pending CI tests**. Manual
+run `51612650351` on `79cf34a95` passed the service-contract and
+`service-install-matrix` jobs for all selectable managers, and
+`51612639313` passed Arch/Artix package installation and static init-asset
+checks. Actual init-manager start/stop/restart and VM service validation
+remain **Pending CI** (pending). The published 4.1.0 artifacts and its
+manual validation matrix remain historical evidence in the
 [4.1.0 readiness register](../release/4.1.0-readiness.md).
 
 ## Selection model

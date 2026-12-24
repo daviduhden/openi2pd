@@ -583,8 +583,13 @@ of manager startup and of the existing start-limit settings.
   `BUILD_TESTING=OFF`) reduces the second LTO compile while preserving the
   installed payload. The container budget is 4.5 hours (5-hour job) because
   Arch systemd rows were slower than Artix rows and otherwise hit exit 124
-  near the end of the upgrade build while sibling rows completed. Apply
-  `BUILD_TESTING=OFF` only to recipes that actually contain
+  near the end of the upgrade build while sibling rows completed.
+  `tests/check-services.cmake` also pins required status phrases in
+  `docs/packaging/INIT-SYSTEMS.md` (including `Implemented / static`,
+  `Pending CI compilation`, `Pending CI tests` and lower-case `pending`);
+  update validation prose without removing those contract tokens or adding
+  the forbidden `validated by CI`/`live validation passed` phrases.
+  Apply `BUILD_TESTING=OFF` only to recipes that actually contain
   `-DBUILD_TESTING=ON` (init-only PKGBUILDs have no build step), retry
   transient Arch/Artix mirror failures in bounded `pacman_install` loops,
   and drain chained `io_context` posts in tests with a bounded poll loop
