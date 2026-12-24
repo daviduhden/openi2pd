@@ -1253,6 +1253,13 @@ so asynchronous lookups complete even when registration is refused.
   `RouterContext` must run `Init` + `ParseCmdline` + `Finalize` so parsed
   config defaults (`ntcp2.enabled`, published flags) are present; `Init`
   alone leaves option lookups false.
+- Never replace, reset or erase the last owner of an object while holding a
+  mutex stored inside that same object. Destruction runs with the mutex
+  locked; OpenBSD logs `pthread_mutex_destroy on mutex with waiters!`, and a
+  lock guard then unlocks freed memory (TF-1006
+  `TorrentsTunnel::ClaimStopCompletion`). Move the retired owner to a local
+  declared outside the lock scope so it is destroyed after unlock; pin the
+  pattern in a compile-free contract and exercise repeated lifecycle calls.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers,

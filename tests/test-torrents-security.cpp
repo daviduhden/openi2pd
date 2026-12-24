@@ -1402,6 +1402,8 @@ void TestInboundAcceptAuthority ()
 	auto live = std::make_shared<i2p::stream::Stream> (service, streaming);
 	current (live);
 	assert (TorrentInboundAcceptTestAccess::Handlers (*tunnel) == 1);
+	// This second stop replaces the previously completed stop handshake; the
+	// retired owner must be destroyed only after its mutex is unlocked.
 	stop ();
 	assert (TorrentInboundAcceptTestAccess::Handlers (*tunnel) == 0);
 	assertRejected (current);

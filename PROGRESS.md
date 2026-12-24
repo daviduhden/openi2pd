@@ -11006,3 +11006,24 @@ passed), matching the OpenBSD/sanitizer failure on earlier revisions.
   the reusable contracts. All changes are Implemented / static; Pending CI
   compilation and Pending CI tests. No local compiler/CTest/Java/network run
   was performed.
+
+## OpenBSD stop-handshake and test-progress continuation (2026-12-25, static)
+
+OpenBSD run `51683756725` job `159767364802` on `b9ef3a3a6` failed only
+`test-torrents-security` (SEGFAULT after 0.06 s; stderr
+`pthread_mutex_destroy on mutex with waiters!` after the first case's three
+malformed-handshake logs). The fixture's second Stop/restart cycle replaced
+`m_StopCompletion` while holding the old completion's own mutex, destroying
+the locked mutex before the lock guard unlocked it. `ClaimStopCompletion()`
+now moves the completed handshake into a local retired owner until after the
+lock scope. `tests/check-control-security.cmake` pins that shape, and
+`test-torrents-security` comments the regression; `eb71a1689` also added
+`[test] <case>` stderr markers so a stackless platform crash identifies its
+case.
+
+`TF-1006`, `RT-022`, `TEST-043`, `docs/ci/TEST-FAILURES.md`,
+`docs/ci/REGRESSION-PATTERNS.md`, `docs/ci/RUNTIME-ERRORS.md`, the torrent
+and memory-security skills record the reusable lifetime rule. Status:
+Implemented / static; Pending CI compilation; Pending CI tests. No local
+compiler/CTest/Java/network/workflow validation was performed for this
+correction; fresh manual runs on the corrected revision are required.

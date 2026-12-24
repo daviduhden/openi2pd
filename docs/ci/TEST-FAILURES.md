@@ -3052,3 +3052,14 @@ was executed.
 All items are Implemented / static, Pending CI compilation and Pending CI
 tests on the current worktree. No local compiler, CTest, Java or network
 run was executed.
+
+## OpenBSD stop-handshake replacement crash (2026-12-25, static)
+
+| ID | Run/job | Failure | Root cause and correction |
+|---|---|---|---|
+| TF-1006 | `51683756725`/`159767364802` OpenBSD job | `test-torrents-security` segfaulted after 0.06 s with stderr `pthread_mutex_destroy on mutex with waiters!` following the three malformed-handshake messages. | On the fixture's second Stop/restart cycle, `TorrentsTunnel::ClaimStopCompletion()` replaced a completed `m_StopCompletion` while holding that old handshake's own `std::mutex`. The assignment destroyed the locked mutex (OpenBSD reports EBUSY and leaks it); the lock guard then unlocked freed owner memory. Keep the retired `shared_ptr` alive until after the completion lock is released, then drop it before returning. `test-torrents-security` already exercises the restart path and now carries the regression comment; `tests/check-control-security.cmake` pins the retired-owner shape. |
+
+The OpenBSD evidence is on `b9ef3a3a6`; the correction is Implemented /
+static, Pending CI compilation and Pending CI tests until a fresh matrix
+passes. Per-case markers (`[test] ...`) in `test-torrents-security` make a
+stackless platform crash localizable; `eb71a1689` added them.

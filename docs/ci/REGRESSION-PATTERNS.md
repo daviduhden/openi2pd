@@ -1338,3 +1338,14 @@ survived the Gradle/vcpkg Dependabot synchronization.
   Fixtures that call `CreateInboundAcceptor()` directly must invoke the
   qualified base `I2PService::Start()`; setting only `m_Stopping` and the
   inbound-accept flag leaves handler publication refused.
+- Never assign over, reset or erase the last `shared_ptr`/member that owns an
+  object while holding a lock stored inside that same object. The assignment
+  runs the object's destructor with its mutex locked; OpenBSD reports
+  `pthread_mutex_destroy on mutex with waiters!` and the lock guard then
+  unlocks freed memory (TF-1006). Move the old owner to a separate local
+  declared outside the lock scope so destruction occurs after unlock; pin the
+  pattern in a compile-free source contract and exercise the repeated
+  lifecycle in a focused test.
+- Add per-case stderr progress markers to crash-prone multi-case tests. CTest
+  captures them and prints them on failure, letting a platform crash without a
+  stack trace identify the active case; keep them when adding cases.

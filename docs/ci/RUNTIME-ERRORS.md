@@ -3528,3 +3528,17 @@ for the default matrix on `79cf34a95`; it does not validate the
 uncommitted December 2026 audit worktree fixes, whose sanitizer runs
 remain Pending CI compilation and Pending CI tests. Optional sanitizer
 modes not selected in the matrix remain unexecuted.
+
+## RT-022: OpenBSD stop-handshake mutex destruction (`b9ef3a3a6`)
+
+OpenBSD run `51683756725` job `159767364802` failed
+`test-torrents-security` with a 0.06 s segfault and
+`pthread_mutex_destroy on mutex with waiters!` after the three
+malformed-handshake logs. `TorrentsTunnel::ClaimStopCompletion()`
+reassigned `m_StopCompletion` while holding `m_StopCompletion->mutex`,
+destroying the old handshake (including its locked mutex) before the lock
+guard unlocked it. The retired completion is now moved into a local owner
+outside the completion-lock block and released after unlock. The existing
+second Stop/restart in `TestInboundAcceptAuthority` exercises the path;
+`tests/check-control-security.cmake` pins the source shape. Status:
+Implemented / static; Pending CI compilation; Pending CI tests.

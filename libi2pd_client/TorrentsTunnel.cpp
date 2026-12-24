@@ -488,10 +488,17 @@ namespace torrents
 	{
 		std::lock_guard<std::mutex> stopLock (m_StopCompletionMutex);
 		if (!m_StopCompletion) m_StopCompletion = std::make_shared<StopCompletion> ();
+		std::shared_ptr<StopCompletion> retired;
 		{
 			std::lock_guard<std::mutex> completionLock (m_StopCompletion->mutex);
 			if (m_StopCompletion->completed || m_StopCompletion->failed)
+			{
+				// Keep the retired handshake alive until after its mutex is
+				// unlocked. Assigning over it here would destroy a locked
+				// std::mutex and leave completionLock unlocking freed memory.
+				retired = std::move (m_StopCompletion);
 				m_StopCompletion = std::make_shared<StopCompletion> ();
+			}
 		}
 		completion = m_StopCompletion;
 		std::lock_guard<std::mutex> completionLock (completion->mutex);

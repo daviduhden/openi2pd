@@ -2384,6 +2384,29 @@ if(android_setup_contract EQUAL -1)
   message(FATAL_ERROR "SetupPolicy must accept the router-process setup decision")
 endif()
 
+# Replacing a completed StopCompletion while holding its own mutex destroys
+# a locked std::mutex and leaves the unlock touching freed memory. Keep the
+# retired owner alive until after the lock scope, then destroy it unlocked.
+string(FIND "${torrents_tunnel}" "bool TorrentsTunnel::ClaimStopCompletion" claim_begin)
+string(FIND "${torrents_tunnel}" "TorrentsTunnel::WaitForStopCompletion" claim_end)
+if(claim_begin EQUAL -1 OR claim_end EQUAL -1 OR claim_end LESS claim_begin)
+  message(FATAL_ERROR "Missing TorrentsTunnel::ClaimStopCompletion contract")
+endif()
+string(SUBSTRING "${torrents_tunnel}" ${claim_begin} ${claim_end} claim_body)
+string(FIND "${claim_body}" "std::shared_ptr<StopCompletion> retired;" retired_position)
+string(FIND "${claim_body}" "retired = std::move (m_StopCompletion);" move_position)
+string(FIND "${claim_body}" "completionLock (m_StopCompletion->mutex)" lock_position)
+if(retired_position EQUAL -1 OR move_position EQUAL -1 OR lock_position EQUAL -1
+    OR retired_position GREATER lock_position OR move_position LESS lock_position)
+  message(FATAL_ERROR "ClaimStopCompletion must declare the retired owner before taking its mutex")
+endif()
+string(SUBSTRING "${claim_body}" ${move_position} -1 after_move)
+string(FIND "${after_move}" "m_StopCompletion = std::make_shared<StopCompletion> ();"
+  replacement_position)
+if(replacement_position EQUAL -1)
+  message(FATAL_ERROR "ClaimStopCompletion must replace the retired handshake after moving it out")
+endif()
+
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")
 

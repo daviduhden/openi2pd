@@ -482,7 +482,7 @@ require_runtime_order("libi2pd_client/TorrentsTunnel.cpp"
 require_runtime_source("libi2pd_client/TorrentsTunnel.h"
   "bool m_InboundAcceptStopped = true;")
 require_runtime_source("tests/test-torrents-security.cpp"
-  "TestInboundAcceptAuthority ();")
+  "RUN_TEST (TestInboundAcceptAuthority);")
 require_runtime_source("tests/test-torrents-security.cpp"
   "assert (released.expired ());")
 
@@ -633,9 +633,9 @@ require_runtime_source("libi2pd_client/TorrentsTunnel.cpp"
 require_runtime_source("libi2pd_client/TorrentsTunnel.cpp"
   "&& !torrent->IsLocalVerificationRequested ()")
 require_runtime_source("tests/test-torrents-security.cpp"
-  "TestMagnetDiscoveryWaitsForDurability ();")
+  "RUN_TEST (TestMagnetDiscoveryWaitsForDurability);")
 require_runtime_source("tests/test-torrents-security.cpp"
-  "TestInitialDiscoveryAuthority ();")
+  "RUN_TEST (TestInitialDiscoveryAuthority);")
 
 # Correlation keys can be reused while successful callbacks
 # remain queued.
@@ -710,7 +710,7 @@ require_runtime_order("libi2pd_client/TorrentsTunnel.cpp"
   "= [owner, generation, torrent, peer, origin, dial]"
   "rollback.dismiss ();" "return complete;")
 require_runtime_source("tests/test-torrents-security.cpp"
-  "TestPeerDialAuthority ();")
+  "RUN_TEST (TestPeerDialAuthority);")
 string(FIND "${tracker_callbacks}" "[this, torrent, peer, origin, dial]" raw_dial)
 if(NOT raw_dial EQUAL -1)
   message(FATAL_ERROR "Peer dial completion must retain explicit owner authority")

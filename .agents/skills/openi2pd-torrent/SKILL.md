@@ -1067,6 +1067,13 @@ A typed null completion and an allocation exception are separate paths.
   every case. CTest captures it and shows it on failure, so a platform crash
   without a stack trace still identifies the executing case; keep the marker
   when adding cases.
+- `TorrentsTunnel::ClaimStopCompletion` must move a completed
+  `m_StopCompletion` into a retired local owner outside the completion-lock
+  block before replacing it. Overwriting it while holding its own mutex
+  destroyed a locked `std::mutex` and caused an OpenBSD
+  `pthread_mutex_destroy on mutex with waiters!` crash on the second
+  Stop/restart (TF-1006). Keep the retired owner until after unlock;
+  `tests/check-control-security.cmake` pins the shape.
 
 ## Do not
 
