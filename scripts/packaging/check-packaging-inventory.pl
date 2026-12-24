@@ -1336,7 +1336,7 @@ sub validate_homebrew {
     }
     add_error($FORMULA, 'license must be BSD-3-Clause')
       unless $formula =~ /^\s*license\s+"BSD-3-Clause"\s*$/mx;
-    for my $required (qw(cmake ninja boost miniupnpc ncurses openssl@4 perl zlib))
+    for my $required (qw(cmake ninja boost miniupnpc ncurses openssl@4 perl zlib-ng-compat))
     {
         add_error($FORMULA, "missing depends_on \"$required\"")
           unless $formula =~ /^\s*depends_on\s+"\Q$required\E"(?:\s*=>\s*:build)?\s*$/mx;
