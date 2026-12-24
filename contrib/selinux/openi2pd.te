@@ -66,6 +66,9 @@ files_type(openi2pd_var_lib_t)
 type openi2pd_lock_t;
 files_type(openi2pd_lock_t)
 
+type openi2pd_pid_t;
+files_pid_file(openi2pd_pid_t)
+
 type openi2pd_var_run_t;
 files_pid_file(openi2pd_var_run_t)
 
@@ -179,6 +182,9 @@ miscfiles_read_generic_certs(openi2pd_t)
 miscfiles_map_generic_certs(openi2pd_t)
 miscfiles_read_localization(openi2pd_t)
 sysnet_read_config(openi2pd_t)
+# Worker identity names are resolved once with bounded getpwnam_r and
+# getgrnam_r lookups before any sandbox is installed.
+auth_use_nsswitch(openi2pd_t)
 
 ########################################
 # Core process and runtime directory
@@ -188,6 +194,18 @@ allow openi2pd_t self:process {
 	fork getcap getsched setcap setexec setrlimit setsched
 	sigchld sigkill signal signull sigstop
 };
+# Least-privilege capability checks for the documented root-core
+# privsep.user path: the forked child clears supplementary groups,
+# changes gid and uid, drops the capability bounding set and clears the
+# ambient set before execve. These SELinux allows do not grant kernel
+# capabilities to an unprivileged service, and no worker or TUI domain
+# receives them.
+allow openi2pd_t self:capability { setuid setgid setpcap };
+# The shipped targeted policy exposes no distinct /proc/*/attr file
+# type to loadable modules (proc_security_t is not the per-process attr
+# interface), so the role-context hook uses proc_t:file with only
+# getattr/open/read/write. This is a documented residual; do not add
+# denial-suppression rules, allow-all rules or broader proc_t write.
 allow openi2pd_t proc_t:dir search_dir_perms;
 allow openi2pd_t proc_t:lnk_file read_lnk_file_perms;
 allow openi2pd_t proc_t:file { getattr open read write };
@@ -206,10 +224,13 @@ list_dirs_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
 read_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_var_lib_t)
 allow openi2pd_t openi2pd_torrent_t:dir { getattr search open };
 
-# The core always creates and locks /var/lib/i2pd/i2pd.lock and
-# creates or removes its TUI socket. Keep this narrow authority separate
-# from the legacy persistent-state write tunable so disabling
-# openi2pd_core_state_writes does not stop the router from starting.
+# The core always creates and locks /var/lib/i2pd/i2pd.lock, creates,
+# updates and removes the default data-directory pidfile
+# /var/lib/i2pd/i2pd.pid, and creates or removes its TUI socket. Keep
+# this narrow authority separate from the legacy persistent-state write
+# tunable so disabling openi2pd_core_state_writes does not stop the
+# router from starting. The /run/i2pd/i2pd.pid path is covered by the
+# always-on openi2pd_var_run_t file rules above.
 allow openi2pd_t openi2pd_var_lib_t:dir { add_name write remove_name };
 allow openi2pd_t openi2pd_var_run_t:dir { add_name write remove_name };
 filetrans_pattern(
@@ -218,6 +239,14 @@ filetrans_pattern(
 )
 create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)
 rw_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)
+filetrans_pattern(
+	openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t,
+	file, "i2pd.pid"
+)
+create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t)
+rw_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t)
+delete_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t)
+allow openi2pd_t openi2pd_pid_t:file setattr;
 filetrans_pattern(
 	openi2pd_t, openi2pd_var_lib_t, openi2pd_tui_sock_t,
 	sock_file, "i2pd-tui.sock"
@@ -299,6 +328,8 @@ allow openi2pd_t openi2pd_port_t:udp_socket {
 # Fedora base policy assigns 4444/tcp to kerberos_port_t and 4447/tcp to
 # jboss_management_port_t. The package scriptlet leaves pre-existing
 # base labels intact, so allow those default proxy ports explicitly.
+# These are type-level allows: every port in either base type set gets
+# the same core access, which is a documented static residual.
 allow openi2pd_t kerberos_port_t:tcp_socket {
 	name_bind name_connect send_msg recv_msg
 };
@@ -306,9 +337,13 @@ allow openi2pd_t jboss_management_port_t:tcp_socket {
 	name_bind name_connect send_msg recv_msg
 };
 
+# Permit the core capability check used by the documented unreserved
+# binding path when this boolean is enabled. The network worker gets the
+# port-bind rules only, never the capability rule.
 tunable_policy(`openi2pd_bind_unreserved_ports', `
 	corenet_tcp_bind_all_unreserved_ports(openi2pd_t)
 	corenet_udp_bind_all_unreserved_ports(openi2pd_t)
+	allow openi2pd_t self:capability net_bind_service;
 ')
 
 tunable_policy(`openi2pd_bind_privileged_ports', `
@@ -405,6 +440,8 @@ allow openi2pd_supervisor_t self:process {
 	fork getcap getsched setcap setexec setsched
 	sigchld sigkill signal signull sigstop
 };
+# Same /proc attr residual as the core: only getattr/open/read/write on
+# proc_t:file are granted for the supervisor's child context hook.
 allow openi2pd_supervisor_t proc_t:dir search_dir_perms;
 allow openi2pd_supervisor_t proc_t:lnk_file read_lnk_file_perms;
 allow openi2pd_supervisor_t proc_t:file { getattr open read write };
@@ -436,11 +473,14 @@ allow openi2pd_log_t self:process {
 	getcap getsched setsched sigchld signal signull sigstop
 };
 logging_search_logs(openi2pd_log_t)
+# The log worker only opens/creates a write-only stream, checks
+# descriptor metadata and restricts its mode; it never reads log
+# content or lists the directory.
 allow openi2pd_log_t openi2pd_log_file_t:dir {
-	getattr search open read lock ioctl write add_name
+	getattr search add_name write
 };
 allow openi2pd_log_t openi2pd_log_file_t:file {
-	getattr open create setattr read write append lock ioctl
+	getattr open create setattr write append
 };
 miscfiles_read_localization(openi2pd_log_t)
 
@@ -500,6 +540,12 @@ kernel_read_proc_symlinks(openi2pd_data_storage_t)
 # Torrent storage worker: delegated payload and state roots, no network
 #
 
+# The latent torrent-storage-supervisor role maps to this domain, but
+# RunTorrentStorageSupervisor() is disabled and unsupported on every
+# current platform (it returns 1; the OpenBSD broker body is compiled
+# out). Do not grant fork or self unix_stream_socket authority here
+# until that role is enabled with a reviewed exec-free provisioning
+# protocol and a policy update.
 allow openi2pd_torrent_storage_t self:process {
 	getcap getsched setsched sigchld signal signull sigstop
 };

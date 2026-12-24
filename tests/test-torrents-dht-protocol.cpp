@@ -86,6 +86,32 @@ struct DHTLifecycleTestAccess
 		return dht.MakeTimerCallbackLocked (slot, std::move (action));
 	}
 	static std::shared_ptr<DHTServiceState> State (const TorrentsDHT & dht) { return dht.m_ServiceState; }
+	static void SetupRouting (TorrentsDHT & dht)
+	{
+		dht.m_NodeID.fill (0x5a);
+		dht.m_Port = 1234;
+		dht.m_RoutingTable = std::make_unique<RoutingTable> (dht.m_NodeID);
+	}
+	static void ValuesResponse (TorrentsDHT & dht, std::shared_ptr<RequestInfo> info,
+		const std::vector<std::string_view> & values, std::optional<GetPeersToken> token)
+	{
+		dht.HandleGetPeersResponsePeersAndAnnounce (info, values, token, i2p::data::IdentHash { }, 0);
+	}
+	static size_t CountQueries (const TorrentsDHT & dht, KRPCQuery query)
+	{
+		size_t count = 0;
+		for (const auto & entry : dht.m_Queries)
+			if (entry.second.query == query) ++count;
+		return count;
+	}
+};
+
+struct TorrentAdmissionTestAccess
+{
+	static void Register (TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent)
+	{
+		tunnel.m_Torrents.emplace (torrent->GetInfoHash (), torrent);
+	}
 };
 }
 
@@ -682,6 +708,60 @@ void TestPortSafety ()
 	assert (normal.GetNumIncomingTokens () == 0);
 }
 
+void TestGetPeersAnnounceOnce ()
+{
+	TorrentsTunnel tunnel ("dht-announce-once", nullptr, "/unused-authority", "", false);
+	auto torrent = Torrent::CreateV1 ("dht-announce", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x91) });
+	assert (torrent && torrent->HasPeerID ());
+	torrent->SetStopped (false);
+	TorrentAdmissionTestAccess::Register (tunnel, torrent);
+	TorrentsDHT dht (tunnel, 1234, std::string_view { });
+	DHTLifecycleTestAccess::SetupRouting (dht);
+
+	const auto responder = MakePeer (0x41);
+	const auto nextPeer = MakePeer (0x42);
+	auto info = std::make_shared<RequestInfo> (torrent, 1);
+	auto nextNode = std::make_shared<Node> (MakeNodeID (nextPeer, 2346, 0x02), nextPeer, 2346);
+	assert (info->AddNode (nextNode));
+	info->lastNode = std::make_shared<Node> (MakeNodeID (responder, 2345, 0x01), responder, 2345);
+	const GetPeersToken token (8, 't');
+	std::vector<std::string_view> noPeers;
+
+	// A values response only collects the token (and peers) and keeps
+	// discovering; it must not send an inline announce_peer per response.
+	DHTLifecycleTestAccess::ValuesResponse (dht, info, noPeers, token);
+	assert (info->tokens.size () == 1);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryGetPeers) == 1);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer) == 0);
+
+	// Once the lookup is exhausted, the collected tokens produce one
+	// bounded announce batch. Repeated/late completions do not replay it.
+	info->numAttempts = info->maxNumAttempts;
+	DHTLifecycleTestAccess::ValuesResponse (dht, info, noPeers, std::nullopt);
+	assert (info->announced);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer) == 1);
+	DHTLifecycleTestAccess::ValuesResponse (dht, info, noPeers, std::nullopt);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer) == 1);
+
+	// More than the shared announce budget of collected tokens still
+	// produces no more than DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE sends.
+	auto bounded = std::make_shared<RequestInfo> (torrent, 0);
+	for (uint8_t i = 0; i < DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE + 2; ++i)
+	{
+		const auto peer = MakePeer (static_cast<uint8_t> (0xa0 + i));
+		auto node = std::make_shared<Node> (
+			MakeNodeID (peer, static_cast<uint16_t> (0x3000 + i), i), peer, static_cast<uint16_t> (0x3000 + i));
+		assert (bounded->AddNodeToken (node, GetPeersToken (8, static_cast<char> ('a' + i))));
+	}
+	DHTLifecycleTestAccess::ValuesResponse (dht, bounded, noPeers, std::nullopt);
+	assert (bounded->announced);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer)
+		== 1 + DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE);
+	DHTLifecycleTestAccess::ValuesResponse (dht, bounded, noPeers, std::nullopt);
+	assert (DHTLifecycleTestAccess::CountQueries (dht, eKRPCQueryAnnouncePeer)
+		== 1 + DHT_MAX_NUM_CLOSEST_NODES_TO_ANNOUNCE);
+}
+
 void TestStateRecords ()
 {
 	const auto peer = MakePeer (0xc1);
@@ -893,6 +973,7 @@ int main ()
 	TestRawFrameLimiter ();
 	TestRoutingPerPeerCap ();
 	TestClosestNodesOrdering ();
+	TestGetPeersAnnounceOnce ();
 	TestPortSafety ();
 	TestStateRecords ();
 	TestPersistenceGeneration ();

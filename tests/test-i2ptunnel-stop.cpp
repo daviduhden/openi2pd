@@ -14,22 +14,40 @@
  *
  */
 
+#include <array>
 #include <cassert>
 #include <chrono>
+#include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <string>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 #include <boost/system/system_error.hpp>
 
 #include <boost/asio.hpp>
 
+#include "Base.h"
+#include "Crypto.h"
 #include "Destination.h"
 #include "HTTPProxy.h"
 #include "I2PService.h"
 #include "I2PTunnel.h"
 #include "Identity.h"
 #include "Streaming.h"
+
+namespace i2p::stream
+{
+struct StreamingRegistrationTestAccess
+{
+	static void SetRemoteIdentity (const std::shared_ptr<Stream> & stream,
+		std::shared_ptr<const i2p::data::IdentityEx> identity)
+	{
+		stream->m_RemoteIdentity = std::move (identity);
+	}
+};
+} // namespace i2p::stream
 
 namespace
 {
@@ -57,6 +75,27 @@ public:
 	using I2PTunnelConnection::GetSocket;
 	using I2PTunnelConnectionIRC::I2PTunnelConnectionIRC;
 	using I2PTunnelConnectionIRC::Write;
+};
+
+class RecordingIRCConnection : public i2p::client::I2PTunnelConnectionIRC
+{
+public:
+	RecordingIRCConnection (std::shared_ptr<i2p::client::I2PService> owner,
+		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target,
+		const i2p::client::IRCServerOptions & options)
+		: I2PTunnelConnectionIRC (std::move (owner), std::move (stream), target, options)
+	{
+	}
+	using I2PTunnelConnectionIRC::Write;
+	void EndConnectionForTesting () { OnConnectionEnded (); }
+
+	std::string sentToStream;
+
+protected:
+	void WriteToStream (const uint8_t * buf, size_t len) override
+	{
+		sentToStream.append (reinterpret_cast<const char *> (buf), len);
+	}
 };
 
 class InspectableTunnelConnection : public i2p::client::I2PTunnelConnection
@@ -108,16 +147,58 @@ int main ()
 		using Filter = i2p::client::IRCClientFilter;
 		const auto now = Filter::Clock::time_point {};
 		std::string output;
-		Filter client (true), server (false);
-		assert (client.Feed ("USER local 127.0.", output, now) && output.empty ());
-		assert (client.Feed ("0.1 * :real\r\nPING 123 127.0.0.1\n", output, now));
-		assert (output == "USER i2p 0 * :I2P\r\nPING :123\r\n");
-		assert (client.Feed ("PONG :123\r\nWEBIRC x y z 127.0.0.1\n", output, now));
-		assert (output == "PONG :123\r\n");
-		assert (client.Feed ("PRIVMSG n :\001DC", output, now) && output.empty ());
-		assert (client.Feed ("C SEND x 1 2\001\r\nNOTICE n :dCc send x 1 2\n", output, now) && output.empty ());
+		auto pong = std::make_shared<std::string> ();
+		Filter client (true, pong), server (false, pong);
+
+		// Fragmented USER, CRLF and hostname-only rewriting.
+		assert (client.Feed ("USER alice local", output, now) && output.empty ());
+		assert (client.Feed ("host server :Alice Smith\r\n", output, now));
+		assert (output == "USER alice hostname server :Alice Smith\r\n");
+		assert (client.Feed ("USER bob 0 * :Bob Jones\r\n", output, now));
+		assert (output == "USER bob 0 * :Bob Jones\r\n");
+		assert (client.Feed ("USER carol 127.0.0.1 * :Carol\r\n", output, now));
+		assert (output == "USER carol hostname * :Carol\r\n");
+
+		// IRCv3 tags, PASS/AUTHENTICATE/CAP and the expanded command set.
+		assert (client.Feed ("@+typing=active PRIVMSG #chan :hello\r\n"
+			"PASS fixture-pass\r\nAUTHENTICATE +\r\nCAP REQ :sasl\r\n", output, now));
+		assert (output == "@+typing=active PRIVMSG #chan :hello\r\n"
+			"PASS fixture-pass\r\nAUTHENTICATE +\r\nCAP REQ :sasl\r\n");
+		assert (server.Feed ("@time=2026-12-24T00:00:00.000Z :srv PING :abc\r\n"
+			"@msgid=1 :srv NOTICE n :hello\r\n", output, now));
+		assert (output == "@time=2026-12-24T00:00:00.000Z :srv PING :abc\r\n"
+			"@msgid=1 :srv NOTICE n :hello\r\n");
+		assert (server.Feed ("AUTHENTICATE + 5\r\nCAP * ACK :sasl\r\n", output, now));
+		assert (output == "AUTHENTICATE + 5\r\nCAP * ACK :sasl\r\n");
+
+		// Bounded tags: no space or an oversized tagset is dropped.
+		assert (client.Feed ("@onlytag\r\n", output, now) && output.empty ());
+		assert (client.Feed ("@" + std::string (257, 'a') + " PRIVMSG #c :hi\r\n", output, now)
+			&& output.empty ());
+
+		// Stateful PONG expected token rewrite.
+		assert (client.Feed ("PING 1234567890 127.0.0.1\r\n", output, now));
+		assert (output == "PING 1234567890\r\n");
+		assert (server.Feed (":irc.example PONG irc.example :127.0.0.1\r\n", output, now));
+		assert (output == "PONG 127.0.0.1 :1234567890\r\n");
+		assert (server.Feed (":irc.example PONG 127.0.0.1\r\n", output, now));
+		assert (output == ":irc.example PONG 127.0.0.1\r\n");
+
+		// PART/QUIT message hiding.
+		assert (client.Feed ("PART #chan :bye\r\nQUIT :bye\r\n", output, now));
+		assert (output == "PART #chan :leaving\r\nQUIT :leaving\r\n");
+
+		// CTCP ACTION is permitted; DCC/XDCC and other CTCP are dropped.
+		assert (client.Feed ("PRIVMSG #c :\001ACTION waves\001\r\n", output, now));
+		assert (output == "PRIVMSG #c :\001ACTION waves\001\r\n");
 		assert (server.Feed (":peer PRIVMSG n :\001DCC CHAT\001\r\n:s PING :123\n", output, now));
 		assert (output == ":s PING :123\r\n");
+		assert (client.Feed ("PRIVMSG n :\001DC", output, now) && output.empty ());
+		assert (client.Feed ("C SEND x 1 2\001\r\nNOTICE n :dCc send x 1 2\n", output, now) && output.empty ());
+		assert (client.Feed ("NOTICE n :DCC SEND x 1 2 3\r\n", output, now) && output.empty ());
+		assert (client.Feed ("PRIVMSG n :\001XDCC SEND 1\001\r\n", output, now) && output.empty ());
+		assert (server.Feed ("NOTICE n :DCC CHAT x\r\n", output, now) && output.empty ());
+
 		assert (client.Feed ("PRIVMSG n :hello\r", output, now) && output.empty ());
 		assert (client.Feed ("\n", output, now) && output == "PRIVMSG n :hello\r\n");
 		assert (server.Feed ("PING", output, now));
@@ -127,6 +208,153 @@ int main ()
 		Filter quota (true);
 		for (int i = 0; i < 240; ++i) assert (quota.Feed ("PING 1\n", output, now));
 		assert (!quota.Feed ("PING 1\n", output, now));
+	}
+
+	// IRC server registration parser: fragmented CRLF lines, bounded
+	// line/line-count limits, bad protocol rejection and timeout.
+	{
+		using Parser = i2p::client::IRCServerRegistrationParser;
+		using Result = Parser::Result;
+		using Clock = Parser::Clock;
+		const auto start = Clock::time_point {} + std::chrono::seconds (100);
+		std::string output;
+		Parser parser ("cloak.example", start);
+		assert (parser.Feed ("NICK alice\r", output, start) == Result::ePending && output.empty ());
+		assert (parser.Feed ("\nUSER alice localhost server :Alice Smith\r\n", output, start) == Result::eComplete);
+		assert (output == "NICK alice\r\nUSER alice cloak.example server :Alice Smith\r\n");
+
+		Parser trailing ("cloak.example", start);
+		assert (trailing.Feed ("USER u h s :r\r\nJOIN #c\r\n", output, start) == Result::eComplete);
+		assert (output == "USER u cloak.example s :r\r\nJOIN #c\r\n");
+
+		Parser server ("cloak.example", start);
+		assert (server.Feed ("NICK a\r\nSERVER irc.example\r\n", output, start) == Result::eComplete);
+		assert (output == "NICK a\r\nSERVER irc.example\r\n");
+
+		Parser bad ("cloak.example", start);
+		assert (bad.Feed ("GET / HTTP/1.1\r\n", output, start) == Result::eRegistrationError);
+		Parser badTorrent ("cloak.example", start);
+		assert (badTorrent.Feed ("\023BitTorrent protocol\r\n", output, start) == Result::eRegistrationError);
+
+		Parser tooLong ("cloak.example", start);
+		assert (tooLong.Feed (std::string (1024, 'a') + "\r\n", output, start) == Result::eRegistrationError);
+
+		Parser tooMany ("cloak.example", start);
+		for (int i = 0; i < 10; ++i)
+			assert (tooMany.Feed ("NICK a\r\n", output, start) == Result::ePending);
+		assert (tooMany.Feed ("NICK a\r\n", output, start) == Result::eRegistrationError);
+
+		Parser expiring ("cloak.example", start);
+		assert (!expiring.Expired (start + std::chrono::seconds (29)));
+		assert (expiring.Expired (start + std::chrono::seconds (30)));
+		assert (expiring.Feed ("NICK a\r\n", output, start + std::chrono::seconds (30)) == Result::eTimeout);
+	}
+
+	// IRC options validation and deterministic Java-compatible cloaking.
+	{
+		Fixture localFixture;
+		using Method = i2p::client::IRCServerMethod;
+		Method method = Method::eUser;
+		assert (i2p::client::ParseIRCServerMethod ("user", method) && method == Method::eUser);
+		assert (i2p::client::ParseIRCServerMethod (" WEBIRC ", method) && method == Method::eWebirc);
+		assert (!i2p::client::ParseIRCServerMethod ("other", method));
+
+		i2p::client::IRCServerOptions options;
+		std::string error;
+		assert (i2p::client::ValidateIRCServerOptions (options, error));
+		options.method = Method::eWebirc;
+		assert (!i2p::client::ValidateIRCServerOptions (options, error));
+		options.webircPassword = "fixture-pass";
+		options.webircSpoofIP = "203.0.113.9";
+		assert (i2p::client::ValidateIRCServerOptions (options, error));
+		options.fakeHostname = "%x.i2p";
+		assert (!i2p::client::ValidateIRCServerOptions (options, error));
+		options.fakeHostname = "bad host";
+		assert (!i2p::client::ValidateIRCServerOptions (options, error));
+		options.fakeHostname = "%f.b32.i2p";
+		options.webircSpoofIP = "not-an-ip";
+		assert (!i2p::client::ValidateIRCServerOptions (options, error));
+		options.webircSpoofIP = "127.0.0.1";
+		options.webircPassword = "has space";
+		assert (!i2p::client::ValidateIRCServerOptions (options, error));
+		options.webircPassword = "fixture-pass";
+		options.cloakKey = "bad\nline";
+		assert (!i2p::client::ValidateIRCServerOptions (options, error));
+
+		const auto keyA = i2p::client::DeriveIRCServerCloakKey (" passphrase ");
+		const auto keyB = i2p::client::DeriveIRCServerCloakKey ("passphrase");
+		const auto keyC = i2p::client::DeriveIRCServerCloakKey ("other");
+		assert (keyA == keyB && keyA != keyC);
+		std::array<uint8_t, 32> expectedKey {};
+		unsigned int digestLength = 0;
+		assert (EVP_Digest ("passphrase", 10, expectedKey.data (), &digestLength, EVP_sha256 (), nullptr) == 1
+			&& digestLength == expectedKey.size ());
+		assert (keyA == expectedKey);
+
+		const auto identity = localFixture.destination->GetIdentity ();
+		const auto hostF = i2p::client::FormatIRCServerCloakHost (*identity, keyA, "%f.b32.i2p");
+		assert (hostF == identity->GetIdentHash ().ToBase32 () + ".b32.i2p");
+		const auto hostC = i2p::client::FormatIRCServerCloakHost (*identity, keyA, "%c.i2p");
+		assert (hostC.size () == 52 + 4 && hostC.ends_with (".i2p"));
+		const auto otherHostC = i2p::client::FormatIRCServerCloakHost (*identity, keyC, "%c.i2p");
+		assert (hostC != otherHostC);
+		std::vector<uint8_t> cloakInput (identity->GetFullLen () + keyA.size ());
+		assert (identity->ToBuffer (cloakInput.data (), identity->GetFullLen ()) == identity->GetFullLen ());
+		std::memcpy (cloakInput.data () + identity->GetFullLen (), keyA.data (), keyA.size ());
+		std::array<uint8_t, 32> cloakDigest {};
+		assert (EVP_Digest (cloakInput.data (), cloakInput.size (), cloakDigest.data (), &digestLength,
+			EVP_sha256 (), nullptr) == 1);
+		const auto expectedC = i2p::data::ByteStreamToBase32 (cloakDigest.data (), cloakDigest.size ()) + ".i2p";
+		assert (hostC == expectedC);
+		const auto combined = i2p::client::FormatIRCServerCloakHost (*identity, keyA, "%f.%c.i2p");
+		assert (combined.size () == 52 + 1 + 52 + 4);
+		options.method = Method::eWebirc;
+		options.cloakKey = "passphrase";
+		options.fakeHostname = "%c.i2p";
+		options.webircPassword = "fixture-pass";
+		options.webircSpoofIP = "203.0.113.9";
+		const auto webirc = i2p::client::FormatIRCServerWebIrcCommand (options, hostC);
+		assert (webirc == "WEBIRC fixture-pass cgiirc " + hostC + " 203.0.113.9\r\n");
+		options.webircPassword.clear ();
+		assert (i2p::client::FormatIRCServerWebIrcCommand (options, hostC).empty ());
+	}
+
+	// Server registration failures write an IRC error reply before close.
+	{
+		Fixture localFixture;
+		auto localDestination = localFixture.destination->GetStreamingDestination (0);
+		if (!localDestination) localDestination = localFixture.destination->CreateStreamingDestination (0);
+		assert (localDestination);
+		auto owner = std::make_shared<i2p::client::I2PService> (localFixture.destination);
+		const boost::asio::ip::tcp::endpoint target (boost::asio::ip::address_v4::loopback (), 8084);
+		auto makeStream = [&] ()
+		{
+			auto stream = std::make_shared<i2p::stream::Stream> (localFixture.service, localDestination);
+			i2p::stream::StreamingRegistrationTestAccess::SetRemoteIdentity (
+				stream, localFixture.destination->GetIdentity ());
+			return stream;
+		};
+		i2p::client::IRCServerOptions options;
+		const std::string bad = "GET / HTTP/1.1\r\n";
+
+		auto badConnection = std::make_shared<RecordingIRCConnection> (owner, makeStream (), target, options);
+		owner->AddHandler (badConnection);
+		badConnection->Write (reinterpret_cast<const uint8_t *> (bad.data ()), bad.size ());
+		assert (badConnection->sentToStream.find (":ircserver.i2p 499 you :Bad registration.\r\n")
+			!= badConnection->sentToStream.npos);
+
+		auto timeoutConnection = std::make_shared<RecordingIRCConnection> (owner, makeStream (), target, options);
+		owner->AddHandler (timeoutConnection);
+		timeoutConnection->ExpireRegistrationForTesting ();
+		assert (timeoutConnection->sentToStream.find (":ircserver.i2p 499 you :Timeout registering.\r\n")
+			!= timeoutConnection->sentToStream.npos);
+
+		auto eofConnection = std::make_shared<RecordingIRCConnection> (owner, makeStream (), target, options);
+		owner->AddHandler (eofConnection);
+		eofConnection->EndConnectionForTesting ();
+		assert (eofConnection->sentToStream.find (":ircserver.i2p 499 you :EOF while registering.\r\n")
+			!= eofConnection->sentToStream.npos);
+		eofConnection->Terminate ();
 	}
 	using i2p::client::I2PServiceHandler;
 	// An unstarted pipe has no completion retaining it. Releasing its

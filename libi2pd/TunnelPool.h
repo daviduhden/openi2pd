@@ -422,6 +422,10 @@ namespace tunnel
 			i2p::data::RouterInfo::CompatibleTransports compatible);
 		bool SelectPeers (Path & path, bool isInbound);
 		bool SelectExplicitPeers (Path & path, bool isInbound);
+		/// @param peers TunnelConfig hop order (inbound reversed from
+		///               selection order); validates adjacent hops and
+		///               refreshes each identity from its stored RouterInfo.
+		/// @param inbound Direction of the path being validated.
 		bool ValidatePeers (std::vector<std::shared_ptr<const i2p::data::IdentityEx>> & peers, bool inbound) const;
 		/* True when a recreation may reuse the peers of @a tunnel. */
 		bool CanReuseTunnelPeers (const Tunnel & tunnel) const;

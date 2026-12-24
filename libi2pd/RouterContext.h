@@ -276,6 +276,9 @@ public:
 	void SetBandwidth (int limit); /* in kilobytes */
 	void SetBandwidth (char L); /* by letter */
 	void SetShareRatio (int percents); // 0 - 100
+	/// Live runtime share percentage, atomically published by
+	/// SetShareRatio().
+	int GetShareRatio () const { return m_ShareRatio.load (std::memory_order_relaxed); };
 	bool AcceptsTunnels () const { return m_AcceptsTunnels.load (std::memory_order_relaxed); };
 	void SetAcceptsTunnels (bool acceptsTunnels)
 	{

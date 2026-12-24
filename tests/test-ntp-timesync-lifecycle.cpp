@@ -92,7 +92,10 @@ struct ReplyFields
 	uint8_t stratum = 2;
 	uint32_t rootDelaySeconds = 0;
 	uint32_t rootDispersionSeconds = 0;
+	int32_t rootDelayFixed = 0;
+	int32_t rootDispersionFixed = 0;
 	uint32_t ntpSeconds = 0;
+	uint32_t ntpReceiveSeconds = 0;
 	uint64_t origin = 0;
 };
 
@@ -101,10 +104,16 @@ std::array<uint8_t, i2p::util::NTP_PACKET_SIZE> MakeReply (const ReplyFields & f
 	std::array<uint8_t, i2p::util::NTP_PACKET_SIZE> packet { };
 	packet[0] = static_cast<uint8_t> ((fields.leap << 6) | (fields.version << 3) | fields.mode);
 	packet[1] = fields.stratum;
-	PutBigEndian32 (packet, 4, fields.rootDelaySeconds << 16);
-	PutBigEndian32 (packet, 8, fields.rootDispersionSeconds << 16);
+	PutBigEndian32 (packet, 4, fields.rootDelayFixed != 0
+		? static_cast<uint32_t> (fields.rootDelayFixed)
+		: fields.rootDelaySeconds << 16);
+	PutBigEndian32 (packet, 8, fields.rootDispersionFixed != 0
+		? static_cast<uint32_t> (fields.rootDispersionFixed)
+		: fields.rootDispersionSeconds << 16);
 	PutBigEndian64 (packet, 24, fields.origin);
-	PutBigEndian64 (packet, 32, static_cast<uint64_t> (fields.ntpSeconds) << 32);
+	const uint32_t receive = fields.ntpReceiveSeconds ? fields.ntpReceiveSeconds : fields.ntpSeconds;
+	PutBigEndian64 (packet, 32, static_cast<uint64_t> (receive) << 32);
+	PutBigEndian64 (packet, 40, static_cast<uint64_t> (fields.ntpSeconds) << 32);
 	return packet;
 }
 
@@ -259,6 +268,59 @@ int main ()
 		boundary.rootDelaySeconds = NTP_MAX_ROOT_DELAY_SECONDS;
 		boundary.rootDispersionSeconds = NTP_MAX_ROOT_DISPERSION_SECONDS;
 		CheckReply (boundary, transmit, NTPReplyError::None, "boundary values are accepted");
+	}
+
+	// --- RFC 2030/Java four-timestamp offset formula
+	// ---------------------------------------------
+	{
+		auto unixMsToNtp = [] (uint64_t unixMs) -> uint64_t
+		{
+			const uint64_t unixSeconds = unixMs / 1000;
+			const uint64_t fractionMs = unixMs % 1000;
+			const uint64_t fraction = (fractionMs << 32) / 1000;
+			return ((unixSeconds + NTP_UNIX_EPOCH_DELTA) << 32) | fraction;
+		};
+		const uint64_t t1 = 1'000'000'000'000ULL + 1234;
+		const uint64_t t2 = t1 + 100; // 100 ms client -> server
+		const uint64_t t3 = t2 + 50;  // 50 ms server processing
+		const uint64_t t4 = t1 + 300; // 300 ms total RTT
+		const auto offset = ComputeNTPOffsetMilliseconds (t1, unixMsToNtp (t2), unixMsToNtp (t3), t4);
+		Check (offset.has_value () && *offset == -25,
+			"RFC 2030 offset uses receive and transmit timestamps");
+		Check (!ComputeNTPOffsetMilliseconds (t1, 0, unixMsToNtp (t3), t4).has_value (),
+			"invalid NTP offset is rejected");
+		const uint64_t zeroDelayT1 = 1'000'000'000'000ULL;
+		const auto positive = ComputeNTPOffsetMilliseconds (zeroDelayT1,
+			unixMsToNtp (zeroDelayT1 + 1000), unixMsToNtp (zeroDelayT1 + 5000),
+			zeroDelayT1 + 6000);
+		Check (positive.has_value () && *positive == 0, "symmetric four-timestamp offset is zero");
+	}
+
+	// --- signed root delay/dispersion fields
+	// ------------------------------------------
+	{
+		ReplyFields fields;
+		fields.ntpSeconds = UnixToNTP (nowUnix);
+		fields.origin = transmit;
+		ReplyFields negativeDelay = fields;
+		negativeDelay.rootDelayFixed = -(1 << 15); // -0.5 s
+		ReplyFields negativeDispersion = fields;
+		negativeDispersion.rootDispersionFixed = -(1 << 15);
+		CheckReply (negativeDelay, transmit, NTPReplyError::None, "negative bounded root delay is accepted");
+		CheckReply (negativeDispersion, transmit, NTPReplyError::None, "negative bounded root dispersion is accepted");
+		ReplyFields tooNegativeDelay = fields;
+		tooNegativeDelay.rootDelayFixed = -((1 << 16) + 1);
+		CheckReply (tooNegativeDelay, transmit, NTPReplyError::RootDelay, "too large negative root delay is rejected");
+		ReplyFields tooNegativeDispersion = fields;
+		tooNegativeDispersion.rootDispersionFixed = -((1 << 16) + 1);
+		CheckReply (tooNegativeDispersion, transmit, NTPReplyError::RootDispersion,
+			"too large negative root dispersion is rejected");
+		// Zero receive field must be rejected; construct directly to avoid fallback.
+		auto packet = MakeReply (fields);
+		PutBigEndian64 (packet, 32, 0);
+		uint32_t seconds = 0;
+		Check (ValidateNTPReply (packet, transmit, seconds) == NTPReplyError::ReceiveTime,
+			"zero receive time is rejected");
 	}
 
 	// --- agreement before a large jump

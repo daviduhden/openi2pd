@@ -162,6 +162,13 @@ namespace client
 	// from the address flags; the secret string never substitutes for the
 	// auth key.
 	uint8_t GetI2CPHostReplyResultForAuth (uint8_t authType, bool hasUsableSecret);
+	// Java LookupDestJob distinguishes missing blinding secret (result 2),
+	// missing per-client auth key (result 3) and both missing (result 4).
+	// requiresAuthKey reflects the b33 FLAG_AUTH; authType DH/PSK also
+	// requires a usable 32-byte key. hasUsableSecret refers to the
+	// i2cp.leaseSetSecret/blinding secret, not the auth key.
+	uint8_t GetI2CPHostReplyResultForBlinding (uint8_t authType, bool requiresAuthKey, bool hasUsableAuthKey,
+		bool requiresSecret, bool hasUsableSecret);
 
 	// Builds a complete HOST REPLY payload (without the I2CP header). A
 	// result other than success never carries an identity, and an identity

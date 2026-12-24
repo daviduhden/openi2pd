@@ -168,9 +168,14 @@ namespace client
 					self->subscribed = true;
 					self->datagrams->SendDatagramTo (&control, 1, *self->remote, self->localPort, self->servicePort,
 						i2p::datagram::eDatagramV1);
+					++self->subscribeRequests;
+					self->ScheduleLocked (StreamrSubscribeDelay (self->subscribeRequests));
 				}
-				else self->subscriptions.Live (Clock::now ());
-				self->ScheduleLocked (std::chrono::seconds (10));
+				else
+				{
+					self->subscriptions.Live (Clock::now ());
+					self->ScheduleLocked (std::chrono::seconds (10));
+				}
 			});
 		}
 
@@ -233,6 +238,7 @@ namespace client
 
 		std::mutex gate;
 		bool active = false, subscribed = false;
+		size_t subscribeRequests = 0;
 		boost::asio::ip::udp::socket socket;
 		boost::asio::steady_timer timer;
 		Endpoint endpoint;

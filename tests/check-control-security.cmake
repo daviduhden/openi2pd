@@ -878,7 +878,7 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 foreach(required IN ITEMS
-    "NTP_MAX_ROOT_DELAY_SECONDS"
+    "NTP_MAX_ROOT_FIXED_ABS"
     "NTPOffsetAgreement")
   string(FIND "${timestamp_source}" "${required}" position)
   if(position EQUAL -1)
@@ -2086,6 +2086,46 @@ foreach(required IN ITEMS "if (len > SSU2_MAX_PACKET_SIZE)" "SSU2: Oversized pac
   endif()
 endforeach()
 
+# Base HandleAddress only validates observations; RouterContext mutation
+# is owned by SSU2PeerTestSession's corroborated override.
+string(FIND "${ssu2_session_source}" "void SSU2Session::HandleAddress (" address_begin)
+string(FIND "${ssu2_session_source}" "void SSU2Session::HandleFirstFragment (" address_end)
+if(address_begin LESS 0 OR address_end LESS_EQUAL address_begin)
+  message(FATAL_ERROR "Missing SSU2Session::HandleAddress boundary")
+endif()
+math(EXPR address_length "${address_end} - ${address_begin}")
+string(SUBSTRING "${ssu2_session_source}" ${address_begin} ${address_length} base_address_body)
+foreach(required IN ITEMS "m_AddressReceived = true;" "ignored outside PeerTest")
+  string(FIND "${base_address_body}" "${required}" address_contract)
+  if(address_contract EQUAL -1)
+    message(FATAL_ERROR "SSU2 base Address observation contract missing: ${required}")
+  endif()
+endforeach()
+foreach(forbidden IN ITEMS "PublishSSU2Address (ep.port" "UpdateAddress (ep.address"
+    "eSSU2SessionStatePeerTest")
+  string(FIND "${base_address_body}" "${forbidden}" address_forbidden)
+  if(address_forbidden GREATER -1)
+    message(FATAL_ERROR "SSU2 base HandleAddress must not contain unreachable PeerTest mutation: ${forbidden}")
+  endif()
+endforeach()
+foreach(required IN ITEMS "void SSU2PeerTestSession::HandleAddress (" "m_OurEndpoint = ep;"
+    "void SSU2PeerTestSession::ApplyOurEndpoint (")
+  string(FIND "${ssu2_oos_source}" "${required}" peertest_address_contract)
+  if(peertest_address_contract EQUAL -1)
+    message(FATAL_ERROR "SSU2 PeerTest address observation owner missing: ${required}")
+  endif()
+endforeach()
+string(FIND "${ssu2_session_source}" "session->SetStatusChanged ();" status_changed)
+if(status_changed LESS 0)
+  message(FATAL_ERROR "Missing SSU2 PeerTest status-change branch")
+endif()
+string(SUBSTRING "${ssu2_session_source}" ${status_changed} 420 status_changed_body)
+if(NOT status_changed_body MATCHES "if \\(v4\\)"
+    OR NOT status_changed_body MATCHES "m_Server\\.RescheduleIntroducersUpdateTimer"
+    OR status_changed_body MATCHES "m_Address->IsV4")
+  message(FATAL_ERROR "SSU2 PeerTest introducer reschedule must use the null-safe family predicate")
+endif()
+
 # X25519 is mandatory for every transport; a capability row without a
 # real key-generation probe is a false claim.
 file(READ "${PROJECT_ROOT}/libi2pd/Crypto.cpp" crypto_source)
@@ -2246,13 +2286,23 @@ endif()
 
 include("${PROJECT_ROOT}/tests/check-ntp-executor-lifecycle.cmake")
 
-foreach(operation IN ITEMS acquireTemporaryGrant releaseTemporaryGrant)
-  string(REGEX MATCHALL "TorrentSafStorage[.]${operation}[(]" lease_calls "${android_router_service}")
-  list(LENGTH lease_calls lease_call_count)
-  if(NOT lease_call_count EQUAL 3)
-    message(FATAL_ERROR "SAF import/create/export must all use ${operation} leases")
-  endif()
-endforeach()
+string(REGEX MATCHALL "TorrentSafStorage[.]acquireTemporaryGrant[(]" lease_permanent_acquisitions "${android_router_service}")
+string(REGEX MATCHALL "TorrentSafStorage[.]acquireTransientGrant[(]" lease_transient_acquisitions "${android_router_service}")
+list(LENGTH lease_permanent_acquisitions lease_permanent_count)
+list(LENGTH lease_transient_acquisitions lease_transient_count)
+math(EXPR lease_acquisition_count "${lease_permanent_count} + ${lease_transient_count}")
+if(NOT lease_acquisition_count EQUAL 3)
+  message(FATAL_ERROR "SAF import/create/export must all use temporary or transient grant leases")
+endif()
+string(REGEX MATCHALL "TorrentSafStorage[.]releaseTemporaryGrant[(]" lease_releases "${android_router_service}")
+list(LENGTH lease_releases lease_release_count)
+if(NOT lease_release_count EQUAL 3)
+  message(FATAL_ERROR "SAF import/create/export must all release temporary grant leases")
+endif()
+string(FIND "${grant_source}" "acquireTransientGrant" transient_acquire_contract)
+if(transient_acquire_contract EQUAL -1)
+  message(FATAL_ERROR "SAF transient grant import acquisition is missing")
+endif()
 
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")

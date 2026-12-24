@@ -615,16 +615,17 @@ namespace transport
 		void MoveSendQueue (std::shared_ptr<NTCP2Session> other);
 
 	private:
-		friend struct NTCP2InitialReadTestAccess;
+		friend struct NTCP2EstablishTestAccess;
 		friend struct NTCP2AdmissionTestAccess;
 		friend class NTCP2Server;
 		bool ExpireIfIdle (uint64_t ts, int base);
-		// Arming belongs to the socket service. Cancellation revokes the
-		// atomic generation immediately and dispatches timer mutation there.
-		// Later handshake phases still use the periodic timeout sweep.
-		void ScheduleInitialReadDeadline ();
-		void CancelInitialReadDeadline ();
-		void HandleInitialReadDeadline (const boost::system::error_code & ecode, uint64_t generation);
+		// Arming belongs to the socket service. This is the total
+		// establishment deadline covering every handshake read and write,
+		// not a per-operation idle timer. Cancellation revokes the atomic
+		// generation immediately and dispatches timer mutation there.
+		void ScheduleEstablishDeadline ();
+		void CancelEstablishDeadline ();
+		void HandleEstablishDeadline (const boost::system::error_code & ecode, uint64_t generation);
 
 		void Established (bool congested = false);
 
@@ -711,9 +712,9 @@ namespace transport
 		boost::asio::steady_timer m_ReadTimer;
 		// Independent of data-phase deadlines; generation rejects an
 		// already-queued expiry after close/reuse of an accept session.
-		boost::asio::steady_timer m_InitialReadTimer;
+		boost::asio::steady_timer m_EstablishTimer;
 		boost::asio::steady_timer m_InBudgetTimer, m_OutBudgetTimer;
-		std::atomic<uint64_t> m_InitialReadGeneration { 0 };
+		std::atomic<uint64_t> m_EstablishGeneration { 0 };
 		boost::asio::ip::tcp::endpoint m_RemoteEndpoint;
 		std::atomic<bool> m_IsEstablished, m_IsTerminated;
 		int m_IdleJitter = 0;

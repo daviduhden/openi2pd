@@ -5,8 +5,12 @@
  * openi2pd: test streaming overlimit reset.
  *
  * Checks that a SYN refused by the concurrent-stream cap or by a full
- * pending backlog is answered with a signed RESET (never silence), and
- * that the RESET builder used for that answer produces a packet.
+ * pending backlog is answered with a signed RESET (never silence). The
+ * concurrent cap follows Java ConnectionManager: active New/Open
+ * streams count, closing/closed/reset/terminated streams release their
+ * slot, the threshold is >= max (no max+1 off-by-one), and outbound
+ * streams share the same limit. The RESET builder used for that answer
+ * produces a packet.
  *
  */
 
@@ -47,19 +51,58 @@ int main ()
 	using i2p::stream::MAX_PENDING_INCOMING_BACKLOG;
 	using i2p::stream::StreamingDestination;
 
-	// Concurrent stream cap: two registered streams exceed a cap of one.
+	// Concurrent stream cap: cap=1 with one active New/Open stream must
+	// reject the second SYN (the old condition used > and admitted max+1).
 	{
 		i2p::util::Mapping params;
 		params.Insert (i2p::client::I2CP_PARAM_STREAMING_MAX_CONCURRENT_STREAMS, "1");
 		Fixture f (params);
 		auto & destination = *f.destination;
 
-		destination.CreateStreamForTesting ();
-		destination.CreateStreamForTesting ();
-		assert (destination.GetNumStreams () == 2);
-
 		const uint32_t receiveStreamID = 0x0BADF00D;
-		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eOverLimit);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
+
+		auto first = destination.CreateStreamForTesting ();
+		assert (first && destination.GetNumStreams () == 1);
+		assert (destination.AdmitSynForTesting (receiveStreamID)
+			== StreamingDestination::SynAdmission::eOverLimit);
+
+		// Explicit max+1 regression: an extra active stream still rejects.
+		auto second = destination.CreateStreamForTesting ();
+		assert (second && destination.GetNumStreams () == 2);
+		assert (destination.AdmitSynForTesting (receiveStreamID)
+			== StreamingDestination::SynAdmission::eOverLimit);
+
+		// Closing/closed/reset/terminated streams release their slot.
+		first->SetStatusForTesting (i2p::stream::eStreamStatusClosing);
+		assert (destination.AdmitSynForTesting (receiveStreamID)
+			== StreamingDestination::SynAdmission::eOverLimit); // second remains active
+		second->SetStatusForTesting (i2p::stream::eStreamStatusClosed);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
+
+		first->SetStatusForTesting (i2p::stream::eStreamStatusOpen);
+		assert (destination.AdmitSynForTesting (receiveStreamID)
+			== StreamingDestination::SynAdmission::eOverLimit);
+		first->SetStatusForTesting (i2p::stream::eStreamStatusReset);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
+		first->SetStatusForTesting (i2p::stream::eStreamStatusTerminated);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
+
+		// Outbound streams share the Java ConnectionManager cap.
+		auto outgoing = destination.CreateOutgoingStreamForTesting ();
+		assert (outgoing);
+		assert (destination.AdmitSynForTesting (receiveStreamID)
+			== StreamingDestination::SynAdmission::eOverLimit);
+		assert (!destination.CreateOutgoingStreamForTesting ());
+		outgoing->SetStatusForTesting (i2p::stream::eStreamStatusClosing);
+		auto successor = destination.CreateOutgoingStreamForTesting ();
+		assert (successor);
+		assert (destination.AdmitSynForTesting (receiveStreamID)
+			== StreamingDestination::SynAdmission::eOverLimit);
+		successor->SetStatusForTesting (i2p::stream::eStreamStatusClosed);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
+		destination.DeleteStream (outgoing);
+		destination.DeleteStream (successor);
 
 		// The rejection is answered, not swallowed.
 		assert (destination.GetNumRejectionResetsForTesting () == 0);
@@ -76,6 +119,23 @@ int main ()
 		// Teardown releases the registered streams.
 		destination.StopForTesting ();
 		assert (destination.GetNumStreams () == 0);
+	}
+
+	// Cap=2 still enforces exactly two active streams and rejects a third.
+	{
+		i2p::util::Mapping params;
+		params.Insert (i2p::client::I2CP_PARAM_STREAMING_MAX_CONCURRENT_STREAMS, "2");
+		Fixture f (params);
+		auto & destination = *f.destination;
+		auto one = destination.CreateStreamForTesting ();
+		auto two = destination.CreateOutgoingStreamForTesting ();
+		assert (one && two);
+		assert (destination.GetNumStreams () == 2);
+		assert (destination.AdmitSynForTesting (0x01020304)
+			== StreamingDestination::SynAdmission::eOverLimit);
+		one->SetStatusForTesting (i2p::stream::eStreamStatusClosed);
+		assert (destination.AdmitSynForTesting (0x01020304) == StreamingDestination::SynAdmission::eAccept);
+		destination.StopForTesting ();
 	}
 
 	// Pending backlog: with no acceptor armed, the backlog fills and

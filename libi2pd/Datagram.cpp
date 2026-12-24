@@ -64,37 +64,67 @@ namespace datagram
 		// observable without letting a misbehaving subsession flood the log.
 		i2p::I2NPDropCounter g_UnsupportedFraming;
 		i2p::I2NPDropCounter g_InvalidOptions;
+
+		// CreateDataMessage reserves 2 bytes for the NTCP header, writes
+		// the 16-byte I2NP header and a 4-byte DataMessage length field,
+		// then wraps the datagram in a gzip member. Verify the 61 KiB
+		// direct ceiling fits the local 62708-byte I2NP message both for
+		// the stored gzip form (23 bytes overhead) and for the zlib
+		// worst-case compressed envelope (header + deflate bound).
+		constexpr size_t DATAGRAM_DATA_MESSAGE_HEADER = 2 + I2NP_HEADER_SIZE + 4;
+		constexpr size_t DATAGRAM_DEFLATE_BOUND (size_t len) noexcept
+		{
+			return len + (len >> 12) + (len >> 14) + (len >> 25) + 32;
+		}
+		static_assert (DATAGRAM_MAX_WIRE_SIZE + 23 + DATAGRAM_DATA_MESSAGE_HEADER <= I2NP_MAX_MESSAGE_SIZE,
+			"The direct datagram wire ceiling must fit the stored DataMessage envelope");
+		static_assert (DATAGRAM_DEFLATE_BOUND (DATAGRAM_MAX_WIRE_SIZE) + DATAGRAM_DATA_MESSAGE_HEADER
+				<= I2NP_MAX_MESSAGE_SIZE,
+			"The direct datagram wire ceiling must fit the compressed DataMessage envelope");
 	}
 
 	std::optional<size_t> DatagramPayloadLimit (DatagramVersion version,
 		const i2p::data::PrivateKeys & keys, size_t identityBytes, size_t optionsBytes)
 	{
+		// Every framing is checked against the complete encoded wire
+		// datagram ceiling, not just the payload length. Java checks the
+		// final buffer after writing the signature (Datagram2), after
+		// writing the payload (Datagram3) or after appending the payload
+		// to Destination+Signature (I2PDatagramMaker).
 		if (optionsBytes && optionsBytes < 2) return std::nullopt;
 		if (version == eDatagramV3)
 		{
 			if (optionsBytes > DATAGRAM3_OPTIONS_CAPACITY) return std::nullopt;
-			return MAX_DATAGRAM_SIZE - 32 - 2 - optionsBytes;
+			constexpr size_t header = 32 + 2; // fromHash + flags
+			if (header > DATAGRAM_MAX_WIRE_SIZE || optionsBytes > DATAGRAM_MAX_WIRE_SIZE - header)
+				return std::nullopt;
+			return DATAGRAM_MAX_WIRE_SIZE - header - optionsBytes;
 		}
 		if (version != eDatagramV1 && version != eDatagramV2) return std::nullopt;
 		if (version == eDatagramV1 && (keys.IsOfflineSignature () || optionsBytes)) return std::nullopt;
 		if (optionsBytes > DATAGRAM2_OPTIONS_CAPACITY) return std::nullopt;
-		if (!identityBytes || identityBytes > MAX_DATAGRAM_SIZE) return std::nullopt;
-		auto remaining = MAX_DATAGRAM_SIZE - identityBytes;
+		if (!identityBytes || identityBytes > DATAGRAM_MAX_WIRE_SIZE) return std::nullopt;
+		size_t overhead = identityBytes;
 		const auto signature = keys.GetSignatureLen ();
-		if (!signature || signature > remaining) return std::nullopt;
-		remaining -= signature;
+		if (!signature || signature > DATAGRAM_MAX_WIRE_SIZE - overhead) return std::nullopt;
+		overhead += signature;
 		if (version == eDatagramV2)
 		{
-			if (optionsBytes + 2 > remaining) return std::nullopt;
-			remaining -= optionsBytes + 2;
+			// flags are always present; options include their 2-byte
+			// Mapping length prefix, and the offline section precedes
+			// the payload in both wire and signed data.
+			if (DATAGRAM_MAX_WIRE_SIZE - overhead < 2) return std::nullopt;
+			overhead += 2;
+			if (optionsBytes > DATAGRAM_MAX_WIRE_SIZE - overhead) return std::nullopt;
+			overhead += optionsBytes;
 			if (keys.IsOfflineSignature ())
 			{
 				const auto offline = keys.GetOfflineSignature ().size ();
-				if (offline > remaining) return std::nullopt;
-				remaining -= offline;
+				if (offline > DATAGRAM_MAX_WIRE_SIZE - overhead) return std::nullopt;
+				overhead += offline;
 			}
 		}
-		return remaining;
+		return DATAGRAM_MAX_WIRE_SIZE - overhead;
 	}
 
 	uint64_t GetDatagramOptionRejections () { return g_InvalidOptions.GetCount (); }
@@ -986,37 +1016,46 @@ namespace datagram
 		// selection.
 		if (protocolType == 0xff) protocolType = 0;
 		// unzip it. A valid gzip stream may produce zero bytes; only a
-		// decompression failure is dropped. The inflator keeps zlib state per
-		// call, so concurrent delivery must not share it.
-		uint8_t uncompressed[MAX_DATAGRAM_SIZE];
+		// decompression failure or output beyond the direct wire ceiling
+		// is dropped. Use one bounded heap buffer per dispatch instead of
+		// a 61 KiB stack frame; the inflator keeps per-call zlib state and
+		// must not be shared across concurrent deliveries.
+		constexpr size_t maxCompressedSize = I2NP_MAX_MESSAGE_SIZE - DATAGRAM_DATA_MESSAGE_HEADER;
+		if (!buf || len > maxCompressedSize)
+		{
+			LogPrint (eLogWarning, "Datagram: compressed payload size ", len, " is out of bounds");
+			return;
+		}
+		std::vector<uint8_t> uncompressed (DATAGRAM_MAX_WIRE_SIZE);
 		size_t uncompressedLen = 0;
 		bool inflated;
 		{
 			std::lock_guard<std::mutex> lock (m_InflatorMutex);
-			inflated = m_Inflator.InflateChecked (buf, len, uncompressed, MAX_DATAGRAM_SIZE, uncompressedLen);
+			inflated = m_Inflator.InflateChecked (
+				buf, len, uncompressed.data (), uncompressed.size (), uncompressedLen);
 		}
-		if (inflated)
+		if (!inflated || uncompressedLen > DATAGRAM_MAX_WIRE_SIZE)
 		{
-			switch (protocolType)
-			{
-			case i2p::client::PROTOCOL_TYPE_RAW:
-				HandleRawDatagram (protocolType, fromPort, toPort, uncompressed, uncompressedLen);
-				break;
-			case i2p::client::PROTOCOL_TYPE_DATAGRAM3:
-				HandleDatagram3 (fromPort, toPort, uncompressed, uncompressedLen, from);
-				break;
-			case i2p::client::PROTOCOL_TYPE_DATAGRAM:
-				HandleDatagram (fromPort, toPort, uncompressed, uncompressedLen, from);
-				break;
-			case i2p::client::PROTOCOL_TYPE_DATAGRAM2:
-				HandleDatagram2 (fromPort, toPort, uncompressed, uncompressedLen, from);
-				break;
-			default: // SAM RAW sessions can register arbitrary I2CP protocols
-				HandleRawDatagram (protocolType, fromPort, toPort, uncompressed, uncompressedLen);
-			};
-		}
-		else
 			LogPrint (eLogWarning, "Datagram: decompression failed");
+			return;
+		}
+		switch (protocolType)
+		{
+		case i2p::client::PROTOCOL_TYPE_RAW:
+			HandleRawDatagram (protocolType, fromPort, toPort, uncompressed.data (), uncompressedLen);
+			break;
+		case i2p::client::PROTOCOL_TYPE_DATAGRAM3:
+			HandleDatagram3 (fromPort, toPort, uncompressed.data (), uncompressedLen, from);
+			break;
+		case i2p::client::PROTOCOL_TYPE_DATAGRAM:
+			HandleDatagram (fromPort, toPort, uncompressed.data (), uncompressedLen, from);
+			break;
+		case i2p::client::PROTOCOL_TYPE_DATAGRAM2:
+			HandleDatagram2 (fromPort, toPort, uncompressed.data (), uncompressedLen, from);
+			break;
+		default: // SAM RAW sessions can register arbitrary I2CP protocols
+			HandleRawDatagram (protocolType, fromPort, toPort, uncompressed.data (), uncompressedLen);
+		};
 	}
 
 	std::shared_ptr<I2NPMessage> DatagramDestination::CreateDataMessage (

@@ -505,6 +505,24 @@ int main ()
 		assert (http->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
 		http->SetLimitAction ("reset");
 		assert (!http->UsesHTTPRejection ());
+		http->SetLimitAction ("http503");
+		assert (http->UsesHTTPRejection ());
+		assert (http->GetHTTPRejectionConfig ().kind
+			== i2p::stream::HTTPRejectionConfig::Kind::e503);
+		http->SetLimitAction ("http");
+		assert (http->GetHTTPRejectionConfig ().kind
+			== i2p::stream::HTTPRejectionConfig::Kind::e429);
+		http->SetLimitAction ("HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n");
+		assert (http->UsesHTTPRejection ());
+		assert (http->GetHTTPRejectionConfig ().kind
+			== i2p::stream::HTTPRejectionConfig::Kind::eCustom);
+		assert (http->GetHTTPRejectionConfig ().custom
+			== "HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+		http->SetLimitAction ("HTTP/1.1 200 OK\r\n\r\n"); // raw controls rejected
+		assert (!http->UsesHTTPRejection ());
+		assert (http->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
+		http->SetLimitAction ("not an HTTP response");
+		assert (!http->UsesHTTPRejection ());
 		tunnel->SetLimitAction ("bogus"); // unsupported value falls back
 		assert (tunnel->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
 	}

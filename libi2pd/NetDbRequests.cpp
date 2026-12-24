@@ -248,6 +248,7 @@ namespace data
 		// Do not run client callbacks in the pool's locked deleter.
 		for (auto & entry : m_RequestedDestinations) entry.second->Fail ();
 		m_RequestedDestinations.clear ();
+		ClearRequestIndex ();
 		m_Misses.Clear ();
 		m_DiscoveredRouterHashes.clear ();
 		m_RefreshQueue.clear ();
@@ -316,6 +317,7 @@ namespace data
 				return nullptr;
 			}
 			m_RequestedDestinations.erase (it);
+			UnindexRequest (destination);
 		}
 		if (!isExploratory && m_Misses.Suppressed (destination, RouterMissHistory::Clock::now ()))
 		{
@@ -332,6 +334,7 @@ namespace data
 		auto dest = m_RequestedDestinationsPool.AcquireSharedMt (destination, isExploratory, direct);
 		auto [position, inserted] = m_RequestedDestinations.emplace (destination, dest);
 		if (!inserted) return nullptr;
+		IndexRequest (destination);
 		try
 		{
 			if (requestComplete) dest->AddRequestComplete (requestComplete);
@@ -339,6 +342,7 @@ namespace data
 		catch (...)
 		{
 			m_RequestedDestinations.erase (position);
+			UnindexRequest (destination);
 			throw;
 		}
 		dest->m_Registration = ++m_LastRegistration;
@@ -361,8 +365,33 @@ namespace data
 			auto request = self->FindRequest (ident);
 			if (!request || !request->IsActive ()) return;
 			self->m_RequestedDestinations.erase (ident);
+			self->UnindexRequest (ident);
 			request->Success (current);
 		});
+	}
+
+	bool NetDbRequests::IsPendingRouterInfoLookup (const IdentHash & ident) const
+	{
+		std::lock_guard lock (m_LookupIndexMutex);
+		return m_PendingRouterInfoLookups.contains (ident);
+	}
+
+	void NetDbRequests::IndexRequest (const IdentHash & ident)
+	{
+		std::lock_guard lock (m_LookupIndexMutex);
+		m_PendingRouterInfoLookups.insert (ident);
+	}
+
+	void NetDbRequests::UnindexRequest (const IdentHash & ident)
+	{
+		std::lock_guard lock (m_LookupIndexMutex);
+		m_PendingRouterInfoLookups.erase (ident);
+	}
+
+	void NetDbRequests::ClearRequestIndex ()
+	{
+		std::lock_guard lock (m_LookupIndexMutex);
+		m_PendingRouterInfoLookups.clear ();
 	}
 
 	std::shared_ptr<RequestedDestination> NetDbRequests::FindRequest (const IdentHash & ident) const
@@ -386,6 +415,7 @@ namespace data
 		const auto & key = request->GetDestination ();
 		if (!request->IsActive () || FindRequest (key) != request) return;
 		m_RequestedDestinations.erase (key);
+		UnindexRequest (key);
 		if (remote && !request->IsExploratory () && !request->m_HadLocalDrop
 			&& request->m_RequestedPeers.size () >= 3 && m_Accepting.load ())
 			m_Misses.Miss (key, RouterMissHistory::Clock::now ());
@@ -403,6 +433,7 @@ namespace data
 			if (!dest->IsActive ())
 			{
 				m_RequestedDestinations.erase (dest->GetDestination ());
+				UnindexRequest (dest->GetDestination ());
 				continue;
 			}
 			if (dest->IsExploratory ())
@@ -461,7 +492,7 @@ namespace data
 				for (const auto & id : dest->m_Referrals)
 					if (i2p::transport::transports.IsConnected (id)) connected.push_back (id);
 			auto nextFloodfill = netdb.SelectFloodfill (dest->GetDestination (), dest->GetExcludedPeers (),
-				false, dest->IsDirect () ? connected : dest->m_Referrals);
+				false, dest->IsDirect () ? connected : dest->m_Referrals, StoreTargetKind::RouterInfo);
 			if (nextFloodfill)
 			{
 				bool direct = dest->IsDirect ();
@@ -675,6 +706,7 @@ namespace data
 		if (isExploratory)
 		{
 			m_RequestedDestinations.erase (reply.key);
+			UnindexRequest (reply.key);
 			dest->Fail ();
 		}
 
@@ -810,7 +842,8 @@ namespace data
 				LogPrint (eLogWarning, "NetDbReq: Exploratory destination is requested already");
 				break; // still flush the preceding batch
 			}
-			auto floodfill = netdb.GetClosestFloodfill (randomHash, dest->GetExcludedPeers ());
+			auto floodfill = netdb.GetClosestFloodfill (
+				randomHash, dest->GetExcludedPeers (), false, StoreTargetKind::RouterInfo);
 			if (floodfill)
 			{
 				if (throughTunnels && !i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()))
@@ -822,6 +855,7 @@ namespace data
 					if (!lookup)
 					{
 						m_RequestedDestinations.erase (dest->GetDestination ());
+						UnindexRequest (dest->GetDestination ());
 						dest->Fail ();
 						continue;
 					}
@@ -837,6 +871,7 @@ namespace data
 			else
 			{
 				m_RequestedDestinations.erase (dest->GetDestination ());
+				UnindexRequest (dest->GetDestination ());
 				dest->Fail ();
 			}
 		}

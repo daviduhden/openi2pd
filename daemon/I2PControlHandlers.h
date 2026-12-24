@@ -16,6 +16,7 @@
 #ifndef I2P_CONTROL_HANDLERS_H__
 #define I2P_CONTROL_HANDLERS_H__
 
+#include <array>
 #include <charconv>
 #include <cstdint>
 #include <map>
@@ -26,7 +27,9 @@
 #include <system_error>
 #include <utility>
 #include <boost/property_tree/ptree.hpp>
+#include "SupervisedRestart.h"
 #include "TrafficHistory.h"
+#include "TuiServerCommon.h"
 
 namespace i2p
 {
@@ -82,6 +85,22 @@ namespace client
 
 	// The only API version this service implements, matching Java 2.14.0.
 	constexpr unsigned I2P_CONTROL_SUPPORTED_API = 1;
+
+	// Java RouterInfo NetDb extensions and bounded snapshot scan.
+	inline constexpr std::string_view I2P_CONTROL_NETDB_FAST_PEERS = "i2p.router.netdb.fastpeers";
+	inline constexpr std::string_view I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS
+		= "i2p.router.netdb.highcapacitypeers";
+	inline constexpr std::string_view I2P_CONTROL_NETDB_IS_RESEEDING = "i2p.router.netdb.isreseeding";
+	inline constexpr size_t I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT = 1024;
+
+	// RouterManager methods added for Java parity. Update methods remain
+	// deliberately absent.
+	inline constexpr std::string_view I2P_CONTROL_ROUTER_MANAGER_RESTART = "Restart";
+	inline constexpr std::string_view I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL = "RestartGraceful";
+	inline constexpr std::array<std::string_view, 5> I2P_CONTROL_ROUTER_MANAGER_METHODS {
+		"Reseed", "Shutdown", "ShutdownGraceful", I2P_CONTROL_ROUTER_MANAGER_RESTART,
+		I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL
+	};
 
 	namespace json
 	{
@@ -546,6 +565,299 @@ namespace client
 		return BandwidthLimitResult::Ok;
 	}
 
+	inline constexpr std::string_view I2P_CONTROL_SHARE_INVALID = "Invalid bandwidth share";
+	inline constexpr std::string_view I2P_CONTROL_SHARE_OUT_OF_RANGE = "Bandwidth share out of range";
+	inline constexpr std::string_view I2P_CONTROL_CONFIG_INVALID = "Invalid network setting value";
+	inline constexpr std::string_view I2P_CONTROL_CONFIG_RESTART
+		= "Network setting requires a configuration change and restart";
+	inline constexpr unsigned I2P_CONTROL_MAX_SHARE_PERCENTAGE = 100;
+
+	enum class ShareRatioResult : uint8_t
+	{
+		Ok = 0,
+		Invalid,
+		OutOfRange
+	};
+
+	/// Parse a strict unsigned share in the closed 0..100 range.
+	inline ShareRatioResult ParseShareRatio (std::string_view value, unsigned & ratio)
+	{
+		ratio = 0;
+		if (value.empty ()) return ShareRatioResult::Invalid;
+		if (value.size () > 16) return ShareRatioResult::OutOfRange;
+		unsigned parsed = 0;
+		const auto * const first = value.data ();
+		const auto * const last = first + value.size ();
+		const auto result = std::from_chars (first, last, parsed);
+		if (result.ec == std::errc::result_out_of_range) return ShareRatioResult::OutOfRange;
+		if (result.ec != std::errc () || result.ptr != last) return ShareRatioResult::Invalid;
+		if (parsed > I2P_CONTROL_MAX_SHARE_PERCENTAGE) return ShareRatioResult::OutOfRange;
+		ratio = parsed;
+		return ShareRatioResult::Ok;
+	}
+
+	/// Parse a strict TCP/UDP port in the closed 1..65535 range.
+	inline bool ParseControlPort (std::string_view value, uint16_t & port)
+	{
+		unsigned parsed = 0;
+		if (!ParseUnsignedDecimal (value, parsed) || parsed == 0 || parsed > 65535) return false;
+		port = static_cast<uint16_t> (parsed);
+		return true;
+	}
+
+	/// Parse the native boolean spelling for restart-required settings.
+	inline bool ParseControlBool (std::string_view value, bool & result)
+	{
+		if (value == "true")
+		{
+			result = true;
+			return true;
+		}
+		if (value == "false")
+		{
+			result = false;
+			return true;
+		}
+		return false;
+	}
+
+	/// A queued share command is accepted even though its result was
+	/// dropped.
+	inline bool IsControlShareApplyAccepted (i2p::tui::AdminResultCode code)
+	{
+		return code == i2p::tui::AdminResultCode::Ok || code == i2p::tui::AdminResultCode::Accepted;
+	}
+
+	/// Live values used to validate and stage NetworkSetting writes.
+	struct NetworkSettingValues
+	{
+		uint64_t bandwidthLimit = 0;
+		int shareRatio = 0;
+		uint16_t ntcpPort = 0;
+		uint16_t ssuPort = 0;
+		bool upnp = false;
+	};
+
+	/// Staged runtime writes; nothing applies until all keys validate.
+	struct NetworkSettingPlan
+	{
+		bool hasBandwidthLimit = false;
+		unsigned bandwidthLimit = 0;
+		bool hasShareRatio = false;
+		unsigned shareRatio = 0;
+	};
+
+	enum class NetworkSettingValidation : uint8_t
+	{
+		Ok = 0,
+		InvalidBandwidth,
+		BandwidthOutOfRange,
+		InvalidShare,
+		ShareOutOfRange,
+		InvalidPort,
+		InvalidBool,
+		RestartRequired
+	};
+
+	/// Validate one operand without touching live router state.
+	inline NetworkSettingValidation ValidateNetworkSettingOperand (
+		std::string_view name, std::string_view value, const NetworkSettingValues & current,
+		NetworkSettingPlan & plan)
+	{
+		if (name == "i2p.router.net.bw.in" || name == "i2p.router.net.bw.out")
+		{
+			if (value == "null") return NetworkSettingValidation::Ok;
+			unsigned limit = 0;
+			switch (ParseBandwidthLimit (value, limit))
+			{
+			case BandwidthLimitResult::Ok:
+				plan.hasBandwidthLimit = true;
+				plan.bandwidthLimit = limit;
+				return NetworkSettingValidation::Ok;
+			case BandwidthLimitResult::OutOfRange: return NetworkSettingValidation::BandwidthOutOfRange;
+			case BandwidthLimitResult::Invalid:
+			default: return NetworkSettingValidation::InvalidBandwidth;
+			}
+		}
+		if (name == "i2p.router.net.bw.share")
+		{
+			if (value == "null") return NetworkSettingValidation::Ok;
+			unsigned share = 0;
+			switch (ParseShareRatio (value, share))
+			{
+			case ShareRatioResult::Ok:
+				plan.hasShareRatio = true;
+				plan.shareRatio = share;
+				return NetworkSettingValidation::Ok;
+			case ShareRatioResult::OutOfRange: return NetworkSettingValidation::ShareOutOfRange;
+			case ShareRatioResult::Invalid:
+			default: return NetworkSettingValidation::InvalidShare;
+			}
+		}
+		if (name == "i2p.router.net.ntcp.port" || name == "i2p.router.net.ssu.port")
+		{
+			if (value == "null") return NetworkSettingValidation::Ok;
+			uint16_t port = 0;
+			if (!ParseControlPort (value, port)) return NetworkSettingValidation::InvalidPort;
+			const bool ntcp = name == "i2p.router.net.ntcp.port";
+			if (port != (ntcp ? current.ntcpPort : current.ssuPort))
+				return NetworkSettingValidation::RestartRequired;
+			return NetworkSettingValidation::Ok;
+		}
+		if (name == "i2p.router.net.upnp")
+		{
+			if (value == "null") return NetworkSettingValidation::Ok;
+			bool enabled = false;
+			if (!ParseControlBool (value, enabled)) return NetworkSettingValidation::InvalidBool;
+			if (enabled != current.upnp) return NetworkSettingValidation::RestartRequired;
+			return NetworkSettingValidation::Ok;
+		}
+		return NetworkSettingValidation::Ok;
+	}
+
+	/// Validate every request member before any live state is changed.
+	inline NetworkSettingValidation StageNetworkSettingWrites (
+		const boost::property_tree::ptree & params, const NetworkSettingValues & current,
+		NetworkSettingPlan & plan)
+	{
+		NetworkSettingPlan staged;
+		for (const auto & entry : params)
+		{
+			const auto result = ValidateNetworkSettingOperand (
+				entry.first, entry.second.data (), current, staged);
+			if (result != NetworkSettingValidation::Ok) return result;
+		}
+		plan = staged;
+		return NetworkSettingValidation::Ok;
+	}
+
+	enum class ControlNetworkSettingType : uint8_t
+	{
+		BandwidthLimit,
+		ShareRatio,
+		Port,
+		Bool
+	};
+
+	enum class ControlNetworkSettingEffect : uint8_t
+	{
+		Runtime,
+		RestartRequired
+	};
+
+	struct ControlNetworkSettingSpec
+	{
+		std::string_view name;
+		std::string_view configKey;
+		ControlNetworkSettingType type;
+		ControlNetworkSettingEffect effect;
+	};
+
+	// Closed typed settings model. Java hostname/autoip/detectedip and
+	// laptop-mode keys have no native runtime/config equivalent and stay
+	// outside this table, as does every generic configuration write.
+	inline constexpr std::array<ControlNetworkSettingSpec, 6> I2P_CONTROL_NETWORK_SETTINGS { {
+		{ "i2p.router.net.bw.in", "", ControlNetworkSettingType::BandwidthLimit,
+			ControlNetworkSettingEffect::Runtime },
+		{ "i2p.router.net.bw.out", "", ControlNetworkSettingType::BandwidthLimit,
+			ControlNetworkSettingEffect::Runtime },
+		{ "i2p.router.net.bw.share", "", ControlNetworkSettingType::ShareRatio,
+			ControlNetworkSettingEffect::Runtime },
+		{ "i2p.router.net.ntcp.port", "ntcp2.port", ControlNetworkSettingType::Port,
+			ControlNetworkSettingEffect::RestartRequired },
+		{ "i2p.router.net.ssu.port", "ssu2.port", ControlNetworkSettingType::Port,
+			ControlNetworkSettingEffect::RestartRequired },
+		{ "i2p.router.net.upnp", "upnp.enabled", ControlNetworkSettingType::Bool,
+			ControlNetworkSettingEffect::RestartRequired },
+	} };
+
+	inline const ControlNetworkSettingSpec * FindControlNetworkSettingSpec (std::string_view name)
+	{
+		for (const auto & spec : I2P_CONTROL_NETWORK_SETTINGS)
+			if (spec.name == name) return &spec;
+		return nullptr;
+	}
+
+	/// Java-compatible NetworkSetting response state and JSON members.
+	struct NetworkSettingState
+	{
+		bool first = true;
+		bool settingsSaved = false;
+		bool restartNeeded = false;
+
+		void Separate (std::ostringstream & results)
+		{
+			if (!first) results << ",";
+			first = false;
+		}
+
+		void AppendStringMember (std::ostringstream & results, std::string_view name, std::string_view value)
+		{
+			Separate (results);
+			results << json::Quote (name) << ":";
+			if (value.empty ())
+				results << "null";
+			else
+				results << json::Quote (value);
+		}
+
+		void AppendIntMember (std::ostringstream & results, std::string_view name, int value)
+		{
+			Separate (results);
+			results << json::Quote (name) << ":" << value;
+		}
+
+		void AppendBoolMember (std::ostringstream & results, std::string_view name, bool value)
+		{
+			Separate (results);
+			results << json::Quote (name) << ":" << (value ? "true" : "false");
+		}
+
+		void AppendStatus (std::ostringstream & results)
+		{
+			AppendBoolMember (results, "SettingsSaved", settingsSaved);
+			AppendBoolMember (results, "RestartNeeded", restartNeeded);
+		}
+	};
+
+	struct RouterInfoNetDbStats
+	{
+		int fastPeers = 0;
+		int highCapacityPeers = 0;
+		bool isReseeding = false;
+	};
+
+	/// Emit one Java RouterInfo NetDb field with its JSON scalar type.
+	inline bool AppendRouterInfoNetDbStat (
+		std::ostringstream & results, std::string_view field, const RouterInfoNetDbStats & stats)
+	{
+		if (field == I2P_CONTROL_NETDB_FAST_PEERS)
+		{
+			results << json::Quote (field) << ":" << stats.fastPeers;
+			return true;
+		}
+		if (field == I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS)
+		{
+			results << json::Quote (field) << ":" << stats.highCapacityPeers;
+			return true;
+		}
+		if (field == I2P_CONTROL_NETDB_IS_RESEEDING)
+		{
+			results << json::Quote (field) << ":" << (stats.isReseeding ? "true" : "false");
+			return true;
+		}
+		return false;
+	}
+
+	/// Restart requires a published generation and no active drain.
+	inline bool CanRequestControlRestart (
+		const i2p::util::SupervisedRestart & policy, bool running, bool supportsGraceful, int gracefulSeconds)
+	{
+		return running && supportsGraceful && gracefulSeconds <= 0
+			&& policy.Get () == i2p::util::SupervisedRestart::State::Ready
+			&& !policy.Generation ().empty ();
+	}
+
 	class I2PControlHandlers
 	{
 	public:
@@ -578,6 +890,9 @@ namespace client
 		void NetDbActivePeersHandler (std::ostringstream & results);
 		void NetDbFloodfillsHandler (std::ostringstream & results);
 		void NetDbLeaseSetsHandler (std::ostringstream & results);
+		void NetDbFastPeersHandler (std::ostringstream & results);
+		void NetDbHighCapacityPeersHandler (std::ostringstream & results);
+		void NetDbIsReseedingHandler (std::ostringstream & results);
 		void NetStatusHandler (std::ostringstream & results);
 		void NetStatusV6Handler (std::ostringstream & results);
 		void NetErrorHandler (std::ostringstream & results);
@@ -602,9 +917,19 @@ namespace client
 
 		// NetworkSetting
 		typedef void (I2PControlHandlers::*NetworkSettingRequestHandler) (
-			const std::string & value, std::ostringstream & results);
-		void InboundBandwidthLimit (const std::string & value, std::ostringstream & results);
-		void OutboundBandwidthLimit (const std::string & value, std::ostringstream & results);
+			const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results);
+		void InboundBandwidthLimit (
+			const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results);
+		void OutboundBandwidthLimit (
+			const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results);
+		void BandwidthShareLimit (
+			const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results);
+		void NtcpPortSetting (
+			const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results);
+		void SsuPortSetting (
+			const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results);
+		void UpnpSetting (
+			const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results);
 
 		// ClientServicesInfo
 		typedef void (I2PControlHandlers::*ClientServicesInfoRequestHandler) (std::ostringstream & results);

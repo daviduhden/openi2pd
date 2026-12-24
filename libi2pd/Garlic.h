@@ -640,6 +640,11 @@ namespace garlic
 		// threads), payload decoding, cleanup and administrative readers.
 		// Never invoke a tagset callback while holding this mutex: the
 		// callback can generate more tags and re-enter the map.
+		// Lock order: session m_StateMutex -> m_TagsMutex -> tagset leaf
+		// state (atomic cleanup metadata and RatchetTagSet key cache).
+		// Cleanup reads only atomic tagset metadata and the leaf key mutex
+		// while holding m_TagsMutex, and destroys removed tagsets after
+		// unlocking because their destructors may take a session state lock.
 		mutable std::mutex m_TagsMutex;
 		std::unordered_map<SessionTag, std::shared_ptr<AESDecryption>, std::hash<i2p::data::Tag<32>>> m_Tags;
 		std::unordered_map<uint64_t, ECIESX25519AEADRatchetIndexTagset> m_ECIESx25519Tags; // session tag -> session

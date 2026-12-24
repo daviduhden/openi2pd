@@ -24,6 +24,10 @@
 int main ()
 {
 	using namespace i2p::client;
+	static_assert (i2p::datagram::DATAGRAM_MAX_WIRE_SIZE == 61 * 1024);
+	static_assert (i2p::datagram::MAX_DATAGRAM_SIZE == i2p::datagram::DATAGRAM_MAX_WIRE_SIZE);
+	static_assert (SAM_DATAGRAM_SEND_MAX_SIZE == 31744);
+	static_assert (SAM_RAW_SEND_MAX_SIZE == 32768);
 
 	SAMDatagramHeader header;
 	std::string_view payload;

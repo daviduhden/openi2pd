@@ -133,8 +133,11 @@ namespace util
 	constexpr uint32_t NTP_UNIX_EPOCH_DELTA = 2208988800U; // 1900-01-01 .. 1970-01-01
 	constexpr uint8_t NTP_MIN_VERSION = 3;
 	constexpr uint8_t NTP_MAX_VERSION = 4;
-	constexpr uint32_t NTP_MAX_ROOT_DELAY_SECONDS = 8;
-	constexpr uint32_t NTP_MAX_ROOT_DISPERSION_SECONDS = 16;
+	// Java NtpClient rejects absolute root delay/dispersion above one
+	// second. The fields are signed 16.16 fixed-point values.
+	constexpr uint32_t NTP_MAX_ROOT_DELAY_SECONDS = 1;
+	constexpr uint32_t NTP_MAX_ROOT_DISPERSION_SECONDS = 1;
+	constexpr int32_t NTP_MAX_ROOT_FIXED_ABS = 1 << 16;
 	// An offset this small is applied from one validated reply.
 	constexpr int64_t NTP_MAX_SINGLE_PACKET_OFFSET = 1; // seconds
 	// A larger offset needs this many replies that agree within the
@@ -161,11 +164,30 @@ namespace util
 		RootDelay,
 		RootDispersion,
 		Origin,
-		TransmitTime
+		TransmitTime,
+		ReceiveTime
 	};
 
-	// Validates one reply and extracts the server time as Unix seconds.
+	/// Parsed server timestamps from an NTP reply (NTP 64-bit format).
+	struct NTPReplyTimestamps
+	{
+		uint64_t originate = 0;
+		uint64_t receive = 0;
+		uint64_t transmit = 0;
+	};
+
+	// Validates one reply and extracts the server transmit time as Unix
+	// seconds. The legacy overload discards the server receive timestamp.
 	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin, uint32_t & serverSeconds);
+	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin,
+		uint32_t & serverSeconds, NTPReplyTimestamps & timestamps);
+	// RFC 4330/2030 offset in milliseconds:
+	// ((T2 - T1) + (T3 - T4)) / 2 where T1/T4 are local Unix milliseconds
+	// at request transmission and reply reception and T2/T3 are the server
+	// receive/transmit NTP timestamps. Uses a wrap-safe era conversion
+	// relative to T4 and rejects impossible values by returning 0.
+	std::optional<int64_t> ComputeNTPOffsetMilliseconds (uint64_t clientSendUnixMs,
+		uint64_t serverReceiveNtp, uint64_t serverTransmitNtp, uint64_t clientReceiveUnixMs);
 
 	/*
 	 * Agreement threshold for clock offsets. Small offsets are returned

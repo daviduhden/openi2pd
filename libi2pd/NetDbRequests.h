@@ -176,6 +176,9 @@ namespace data
 		/// Notify a successful store. Null or mismatched results
 		/// have no authority over the current lookup attempt.
 		void RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r);
+		/// Thread-safe snapshot used by DatabaseStore source classification.
+		/// An active RouterInfo lookup makes a matching store a reply.
+		bool IsPendingRouterInfoLookup (const IdentHash & ident) const;
 		void PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg);
 		void PostRequestDestination (
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
@@ -190,6 +193,9 @@ namespace data
 		std::shared_ptr<RequestedDestination> CreateRequest (const IdentHash & destination, bool isExploratory,
 			bool direct = false, RequestedDestination::RequestComplete requestComplete = nullptr);
 		std::shared_ptr<RequestedDestination> FindRequest (const IdentHash & ident) const;
+		void IndexRequest (const IdentHash & ident);
+		void UnindexRequest (const IdentHash & ident);
+		void ClearRequestIndex ();
 		bool SendNextRequest (std::shared_ptr<RequestedDestination> dest);
 		// Add one exploratory referral if it is non-zero, not already
 		// queued and below MAX_DISCOVERED_ROUTER_HASHES.
@@ -232,6 +238,10 @@ namespace data
 		uint64_t m_DiscoveryEpoch = 0;
 		i2p::util::MemoryPoolMt<RequestedDestination> m_RequestedDestinationsPool;
 		std::unordered_map<IdentHash, std::shared_ptr<RequestedDestination>> m_RequestedDestinations;
+		// Service-thread map plus a small mutex-guarded key index for
+		// cross-thread store classification.
+		mutable std::mutex m_LookupIndexMutex;
+		std::unordered_set<IdentHash> m_PendingRouterInfoLookups;
 		RouterMissHistory m_Misses;
 		std::list<IdentHash> m_DiscoveredRouterHashes;
 		// Service-thread cursor. Keep hashes only, so replacement

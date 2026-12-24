@@ -31,6 +31,71 @@ namespace i2p
 {
 namespace stream
 {
+	bool DecodeHTTPRejectionResponse (std::string_view input, std::string & decoded, std::string & error)
+	{
+		decoded.clear ();
+		error.clear ();
+		if (input.empty () || input.size () > 2 * MAX_HTTP_REJECTION_RESPONSE_SIZE)
+		{
+			error = "response is empty or too long";
+			return false;
+		}
+		decoded.reserve (input.size ());
+		for (size_t i = 0; i < input.size (); ++i)
+		{
+			const unsigned char ch = static_cast<unsigned char> (input[i]);
+			if (ch == '\\')
+			{
+				if (++i >= input.size ())
+				{
+					decoded.clear ();
+					error = "trailing escape";
+					return false;
+				}
+				const char escape = input[i];
+				if (escape == 'r')
+					decoded.push_back ('\r');
+				else if (escape == 'n')
+					decoded.push_back ('\n');
+				else
+				{
+					decoded.clear ();
+					error = "unsupported escape";
+					return false;
+				}
+			}
+			else
+			{
+				if (ch < 0x20 || ch == 0x7f)
+				{
+					decoded.clear ();
+					error = "raw control character";
+					return false;
+				}
+				decoded.push_back (static_cast<char> (ch));
+			}
+			if (decoded.size () > MAX_HTTP_REJECTION_RESPONSE_SIZE)
+			{
+				decoded.clear ();
+				error = "response exceeds size limit";
+				return false;
+			}
+		}
+		if (!decoded.starts_with ("HTTP/1.1 ") && !decoded.starts_with ("HTTP/1.0 "))
+		{
+			decoded.clear ();
+			error = "response must start with an HTTP/1.x status line";
+			return false;
+		}
+		if (decoded.find ("\r\n\r\n") == std::string::npos)
+		{
+			decoded.clear ();
+			error = "response is missing the header terminator";
+			return false;
+		}
+		return true;
+	}
+
 	namespace
 	{
 		// Validate the fixed part of a packet before any option accessor is
@@ -2894,37 +2959,113 @@ namespace stream
 		return m_Stream;
 	}
 
-	StreamingDestination::SynAdmission StreamingDestination::DecideSynAdmission (
+	size_t StreamingDestination::CountActiveStreamsLocked () const
+	{
+		auto active = [] (const Stream & stream)
+		{
+			const auto status = stream.GetStatus ();
+			return status == eStreamStatusNew || status == eStreamStatusOpen;
+		};
+		size_t count = 0;
+		for (const auto & item : m_IncomingStreams)
+			if (item.second && active (*item.second)) ++count;
+		for (const auto & item : m_Streams)
+			if (item.second && !item.second->IsIncoming () && active (*item.second)) ++count;
+		return count;
+	}
+
+	bool StreamingDestination::WithinConcurrentStreamLimitLocked () const
+	{
+		if (!m_Owner) return true;
+		const int max = m_Owner->GetStreamingMaxConcurrentStreams ();
+		if (max <= 0) return true;
+		return CountActiveStreamsLocked () < static_cast<size_t> (max);
+	}
+
+	bool StreamingDestination::NoteThrottleRejection (
+		const i2p::data::Tag<32> & peer, uint32_t retryAfter, uint64_t now)
+	{
+		if (!m_Owner || !retryAfter) return false;
+		// Java's DROP_OVER_LIMIT consults each ConnThrottler's per-peer
+		// count. Total-only limits never trigger the per-peer drop.
+		if (m_Owner->GetStreamingMaxConnsPerMinute () <= 0 && m_Owner->GetStreamingMaxConnsPerHour () <= 0
+			&& m_Owner->GetStreamingMaxConnsPerDay () <= 0)
+			return false;
+		auto it = m_OverLimitPeers.find (peer);
+		if (it != m_OverLimitPeers.end ()
+			&& (now < it->second.start || now >= it->second.start + it->second.windowSeconds
+				|| it->second.windowSeconds != retryAfter))
+			it = m_OverLimitPeers.erase (it);
+		if (it == m_OverLimitPeers.end ())
+		{
+			if (m_OverLimitPeers.size () >= MAX_OVER_LIMIT_PEERS) return false;
+			ThrottleRejectionWindow window;
+			window.count = 1;
+			window.start = now;
+			window.windowSeconds = retryAfter;
+			m_OverLimitPeers.emplace (peer, window);
+			return false;
+		}
+		++it->second.count;
+		return it->second.count > MAX_OVER_LIMIT_REJECTION_RESPONSES;
+	}
+
+	StreamingDestination::SynAdmissionDecision StreamingDestination::DecideSynAdmissionDetail (
 		uint32_t receiveStreamID, i2p::garlic::ECIESX25519AEADRatchetSession * from)
 	{
+		SynAdmissionDecision decision;
 		// Order matters: the cheap local checks run before the connection
 		// throttle is charged, so a duplicate, an over-limit SYN or a full
 		// backlog cannot consume the per-peer admission budget that a fresh
 		// legitimate connection needs. Every rejection is answered by the
 		// caller after this decision, which keeps the throttle and the
 		// response consistent.
-		if (IsRecentlyClosed (receiveStreamID)) return SynAdmission::eRecentlyClosed;
+		if (IsRecentlyClosed (receiveStreamID))
+		{
+			decision.admission = SynAdmission::eRecentlyClosed;
+			return decision;
+		}
 		{
 			std::lock_guard<std::mutex> lock (m_StreamsMutex);
-			if (m_IncomingStreams.find (receiveStreamID) != m_IncomingStreams.end ()) return SynAdmission::eDuplicate;
+			if (m_IncomingStreams.find (receiveStreamID) != m_IncomingStreams.end ())
+			{
+				decision.admission = SynAdmission::eDuplicate;
+				return decision;
+			}
+			if (!WithinConcurrentStreamLimitLocked ())
+			{
+				decision.admission = SynAdmission::eOverLimit;
+				decision.retryAfter = STREAMING_OVERLIMIT_RETRY_AFTER;
+				return decision;
+			}
 		}
-		if (m_Owner->GetStreamingMaxConcurrentStreams () > 0
-			&& (int)GetNumStreams () > m_Owner->GetStreamingMaxConcurrentStreams ())
-			return SynAdmission::eOverLimit;
 		{
 			// Only the owning service thread appends to the backlog, so this
 			// check is exact when the caller is that thread.
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
 			if (!m_Acceptor && m_ArmedAcceptors.empty ()
 				&& m_PendingIncomingStreams.size () >= MAX_PENDING_INCOMING_BACKLOG)
-				return SynAdmission::eBacklogFull;
+			{
+				decision.admission = SynAdmission::eBacklogFull;
+				decision.retryAfter = STREAMING_BACKLOG_RETRY_AFTER;
+				return decision;
+			}
 		}
 		if (from && m_ConnectionThrottle)
 		{
 			auto ts = i2p::util::GetSecondsSinceEpoch ();
-			if (m_ConnectionThrottle->Check (from->GetRemoteStaticKey (), ts) > 0) return SynAdmission::eThrottled;
+			const int retry = m_ConnectionThrottle->Check (from->GetRemoteStaticKey (), ts);
+			if (retry > 0)
+			{
+				decision.admission = SynAdmission::eThrottled;
+				decision.retryAfter = static_cast<uint32_t> (retry);
+				decision.dropOverLimit
+					= NoteThrottleRejection (from->GetRemoteStaticKey (), decision.retryAfter, ts);
+				return decision;
+			}
 		}
-		return SynAdmission::eAccept;
+		decision.admission = SynAdmission::eAccept;
+		return decision;
 	}
 
 	bool StreamingDestination::RejectSynWithReset (Packet * packet, uint32_t receiveStreamID)
@@ -3034,14 +3175,58 @@ namespace stream
 
 	void StreamingDestination::SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, bool unavailable)
 	{
+		HTTPRejectionConfig config;
+		config.kind = unavailable ? HTTPRejectionConfig::Kind::e503 : HTTPRejectionConfig::Kind::e429;
+		SetHTTPRejectionPredicate (std::move (allow), config);
+	}
+
+	void StreamingDestination::SetHTTPRejectionPredicate (
+		HTTPRejectionPredicate allow, const HTTPRejectionConfig & config)
+	{
 		auto policy = allow ? std::make_shared<const HTTPRejectionPredicate> (std::move (allow)) : nullptr;
 		std::lock_guard lock (m_AcceptorMutex);
 		m_HTTPRejection.swap (policy);
-		m_HTTPUnavailable = unavailable;
+		m_HTTPConfig = config;
 	}
 
+	namespace
+	{
+		std::string BuildJava429Response (uint32_t retryAfter)
+		{
+			std::string response = "HTTP/1.1 429 Denied\r\n"
+				"Content-Type: text/html; charset=iso-8859-1\r\n"
+				"Cache-Control: no-cache\r\n"
+				"Connection: close\r\n";
+			if (retryAfter > 0)
+				response += "Retry-After: " + std::to_string (retryAfter) + "\r\n";
+			response += "\r\n"
+				"<html><head><title>429 Denied</title></head>"
+				"<body><h3>429 Denied</h3>"
+				"<p>Denied due to excessive requests. Please try again later."
+				"</body></html>";
+			return response;
+		}
+
+		std::string BuildLocal503Response (uint32_t retryAfter)
+		{
+			std::string response = "HTTP/1.1 503 Service Unavailable\r\n"
+				"Content-Type: text/html; charset=iso-8859-1\r\n"
+				"Cache-Control: no-cache\r\n"
+				"Connection: close\r\n";
+			if (retryAfter > 0)
+				response += "Retry-After: " + std::to_string (retryAfter) + "\r\n";
+			response += "\r\n"
+				"<html><head><title>503 Service Unavailable</title></head>"
+				"<body><h3>503 Service Unavailable</h3>"
+				"<p>This I2P service is unavailable. It may be down or undergoing maintenance. "
+				"Please try again later.</p></body></html>";
+			return response;
+		}
+	} // namespace
+
 	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejection (Stream & stream, Packet & syn,
-		uint16_t port, const HTTPRejectionPredicate & allow, bool unavailable)
+		uint16_t port, const HTTPRejectionPredicate & allow, const HTTPRejectionConfig & config,
+		uint32_t retryAfter)
 	{
 		if (!allow || port == 443 || port == 22 || !ValidatePacket (&syn) || syn.offset ||
 			!syn.IsSYN () || syn.GetSeqn () || syn.GetSendStreamID () || !syn.GetReceiveStreamID ()) return nullptr;
@@ -3056,18 +3241,31 @@ namespace stream
 			|| !allow (stream.m_RemoteIdentity->GetIdentHash (), port)) return nullptr;
 
 		if (!m_HTTPBudget.AdmitReply (stream.m_RemoteIdentity->GetIdentHash ())) return nullptr;
-		const std::string_view response = unavailable
-			? "HTTP/1.1 503 Service Unavailable\r\n"
-			"Connection: close\r\nCache-Control: no-store\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n"
-			: "HTTP/1.1 429 Too Many Requests\r\n"
-			"Connection: close\r\nCache-Control: no-store\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n";
+		std::string generated;
+		const std::string * response = &generated;
+		switch (config.kind)
+		{
+		case HTTPRejectionConfig::Kind::e429:
+			generated = BuildJava429Response (retryAfter);
+			break;
+		case HTTPRejectionConfig::Kind::e503:
+			generated = BuildLocal503Response (retryAfter);
+			break;
+		case HTTPRejectionConfig::Kind::eCustom:
+			if (config.custom.empty () || config.custom.size () > MAX_HTTP_REJECTION_RESPONSE_SIZE
+				|| (!config.custom.starts_with ("HTTP/1.1 ") && !config.custom.starts_with ("HTTP/1.0 "))
+				|| config.custom.find ("\r\n\r\n") == std::string::npos) return nullptr;
+			response = &config.custom;
+			break;
+		default: return nullptr;
+		}
 		const auto signing = m_Owner->GetPrivateKeysSnapshot ();
 		const auto & keys = *signing;
 		const auto identity = keys.GetPublic ();
 		const auto identityLen = identity->GetFullLen ();
 		const auto signatureLen = keys.GetSignatureLen ();
 		const auto & offline = keys.GetOfflineSignature ();
-		const size_t available = MAX_PACKET_SIZE - 22 - response.size ();
+		const size_t available = MAX_PACKET_SIZE - 22 - response->size ();
 		if (!stream.m_RecvStreamID || !signatureLen || identityLen > available
 			|| offline.size () > available - identityLen || signatureLen > available - identityLen - offline.size ())
 			return nullptr;
@@ -3086,40 +3284,74 @@ namespace stream
 		if (!offline.empty ()) std::memcpy (buf + 22 + identityLen, offline.data (), offline.size ());
 		auto * signature = buf + 22 + options - signatureLen;
 		std::memset (signature, 0, signatureLen);
-		std::memcpy (buf + 22 + options, response.data (), response.size ());
-		reply->len = 22 + options + response.size ();
+		std::memcpy (buf + 22 + options, response->data (), response->size ());
+		reply->len = 22 + options + response->size ();
 		if (!keys.SignVerified ({ buf, reply->len }, { signature, signatureLen })) return nullptr;
 		return reply;
 	}
 
 	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
-		const HTTPRejectionPredicate & allow, bool unavailable)
+		const HTTPRejectionPredicate & allow, bool unavailable, uint32_t retryAfter)
 	{
-		auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
-		return BuildHTTPRejection (*stream, syn, port, allow, unavailable);
+		HTTPRejectionConfig config;
+		config.kind = unavailable ? HTTPRejectionConfig::Kind::e503 : HTTPRejectionConfig::Kind::e429;
+		return BuildHTTPRejectionForTesting (syn, port, allow, config, retryAfter);
 	}
 
-	void StreamingDestination::RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason, bool overload)
+	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
+		const HTTPRejectionPredicate & allow, const HTTPRejectionConfig & config, uint32_t retryAfter)
+	{
+		auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+		return BuildHTTPRejection (*stream, syn, port, allow, config, retryAfter);
+	}
+
+	void StreamingDestination::RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason,
+		bool overload, uint32_t retryAfter, bool dropOverLimit)
 	{
 		std::unique_ptr<Packet> pending (packet);
 		LogSynRejection (reason, receiveStreamID);
+		if (dropOverLimit)
+		{
+			// Java DROP_OVER_LIMIT: once a peer is over a per-peer
+			// throttler by three attempts, stop spending signed replies.
+			DeletePacket (pending.release ());
+			return;
+		}
 		std::shared_ptr<const HTTPRejectionPredicate> policy;
-		bool unavailable;
+		HTTPRejectionConfig config;
 		{
 			std::lock_guard lock (m_AcceptorMutex);
 			policy = m_HTTPRejection;
-			unavailable = m_HTTPUnavailable;
+			config = m_HTTPConfig;
 		}
 		if (policy)
 		{
-			if (!overload || !m_HTTPBudget.Charge (HTTPRejectionBudget::Clock::now ())) return;
+			if (!overload)
+			{
+				DeletePacket (pending.release ());
+				return;
+			}
+			if (m_LastToPort == 443)
+			{
+				// Java forces the reset shape for port 443 regardless
+				// of a configured HTTP/custom limit response.
+				RememberRecentlyClosed (receiveStreamID);
+				RejectSynWithReset (pending.release (), receiveStreamID);
+				return;
+			}
+			if (!m_HTTPBudget.Charge (HTTPRejectionBudget::Clock::now ()))
+			{
+				DeletePacket (pending.release ());
+				return;
+			}
 			auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
 			stream->SetPorts (m_LastFromPort, m_LastToPort);
-			if (auto reply = BuildHTTPRejection (*stream, *packet, m_LastToPort, *policy, unavailable))
+			if (auto reply = BuildHTTPRejection (*stream, *packet, m_LastToPort, *policy, config, retryAfter))
 			{
 				RememberRecentlyClosed (receiveStreamID);
 				stream->SendPackets ({ reply.get () }, m_LastToPort);
 			}
+			DeletePacket (pending.release ());
 			stream->Terminate (false);
 			return;
 		}
@@ -3133,6 +3365,15 @@ namespace stream
 		}
 		RememberRecentlyClosed (receiveStreamID);
 		RejectSynWithReset (pending.release (), receiveStreamID);
+	}
+
+	void StreamingDestination::RejectSynForTesting (Packet & syn, uint32_t receiveStreamID,
+		uint32_t retryAfter, bool dropOverLimit)
+	{
+		auto * packet = NewPacket ();
+		*packet = syn;
+		packet->from = nullptr;
+		RejectSyn (packet, receiveStreamID, "test rejection", true, retryAfter, dropOverLimit);
 	}
 
 	// Bounded memory of streams that ended, or whose SYN was refused,
@@ -3255,7 +3496,16 @@ namespace stream
 	void StreamingDestination::HandleConnectionCleanup (const boost::system::error_code & ecode)
 	{
 		if (ecode) return;
-		if (m_ConnectionThrottle) m_ConnectionThrottle->Cleanup (i2p::util::GetSecondsSinceEpoch ());
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		if (m_ConnectionThrottle) m_ConnectionThrottle->Cleanup (now);
+		for (auto it = m_OverLimitPeers.begin (); it != m_OverLimitPeers.end ();)
+		{
+			const auto & window = it->second;
+			if (!window.windowSeconds || now < window.start || now >= window.start + window.windowSeconds)
+				it = m_OverLimitPeers.erase (it);
+			else
+				++it;
+		}
 		ScheduleConnectionCleanup ();
 	}
 
@@ -3336,6 +3586,7 @@ namespace stream
 		}
 		m_PendingIncomingTimer.cancel ();
 		m_ConnectionCleanupTimer.cancel ();
+		m_OverLimitPeers.clear ();
 		ClearRecentlyClosed ();
 		{
 			std::lock_guard<std::mutex> l (m_AcceptorMutex);
@@ -3508,7 +3759,8 @@ namespace stream
 			if (packet->IsSYN () && !packet->GetSeqn ()) // new incoming stream
 			{
 				uint32_t receiveStreamID = packet->GetReceiveStreamID ();
-				switch (DecideSynAdmission (receiveStreamID, packet->from))
+				const auto decision = DecideSynAdmissionDetail (receiveStreamID, packet->from);
+				switch (decision.admission)
 				{
 				case SynAdmission::eDuplicate:
 					// Already pending: the SYNACK or its ACK is still in flight.
@@ -3525,13 +3777,16 @@ namespace stream
 					RejectSyn (pending.release (), receiveStreamID, "recently closed", false); // consumes the packet
 					return;
 				case SynAdmission::eOverLimit:
-					RejectSyn (pending.release (), receiveStreamID, "concurrent stream limit");
+					RejectSyn (pending.release (), receiveStreamID, "concurrent stream limit", true,
+						decision.retryAfter);
 					return;
 				case SynAdmission::eBacklogFull:
-					RejectSyn (pending.release (), receiveStreamID, "pending incoming backlog full");
+					RejectSyn (pending.release (), receiveStreamID, "pending incoming backlog full", true,
+						decision.retryAfter);
 					return;
 				case SynAdmission::eThrottled:
-					RejectSyn (pending.release (), receiveStreamID, "connection throttle");
+					RejectSyn (pending.release (), receiveStreamID, "connection throttle", true,
+						decision.retryAfter, decision.dropOverLimit);
 					return;
 				case SynAdmission::eAccept: break;
 				}
@@ -3636,11 +3891,30 @@ namespace stream
 		}
 	}
 
+	bool StreamingDestination::RegisterOutgoingStream (const std::shared_ptr<Stream> & stream)
+	{
+		std::lock_guard<std::mutex> lock (m_StreamsMutex);
+		if (!WithinConcurrentStreamLimitLocked ()) return false;
+		if (!stream->GetRecvStreamID () || m_FinalExchanges.contains (stream->GetRecvStreamID ())
+			|| m_Streams.contains (stream->GetRecvStreamID ()))
+			throw RegistrationError { };
+		m_Streams.emplace (stream->GetRecvStreamID (), stream);
+		return true;
+	}
+
 	std::shared_ptr<Stream> StreamingDestination::CreateNewOutgoingStream (
 		std::shared_ptr<const i2p::data::LeaseSet> remote, int port)
 	{
 		auto s = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this (), remote, port);
-		RegisterStream (s, std::nullopt);
+		if (!RegisterOutgoingStream (s)) return nullptr;
+		return s;
+	}
+
+	std::shared_ptr<Stream> StreamingDestination::CreateOutgoingStreamForTesting ()
+	{
+		auto s = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+		s->m_IsIncoming = false;
+		if (!RegisterOutgoingStream (s)) return nullptr;
 		return s;
 	}
 

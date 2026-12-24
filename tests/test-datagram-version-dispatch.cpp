@@ -57,6 +57,7 @@ struct FramedMessage
 	uint16_t toPort = 0;
 	uint8_t protocol = 0;
 	std::vector<uint8_t> content;
+	size_t i2npLength = 0;
 	bool valid = false;
 };
 
@@ -68,6 +69,7 @@ struct FramedMessage
 FramedMessage Decode (const i2p::I2NPMessage & msg)
 {
 	FramedMessage framed;
+	framed.i2npLength = msg.GetLength ();
 	if (msg.GetTypeID () != i2p::eI2NPData) return framed;
 	const uint8_t * payload = msg.GetPayload ();
 	const size_t len = msg.GetPayloadLength ();
@@ -164,34 +166,58 @@ void TestExactOptions ()
 void TestInflatedLimit ()
 {
 	using namespace i2p::datagram;
+	assert (MAX_DATAGRAM_SIZE == DATAGRAM_MAX_WIRE_SIZE);
+	assert (DATAGRAM_MAX_WIRE_SIZE == 61 * 1024);
 	auto fixture = MakeFixture ();
 	Observe (fixture);
-	std::vector<uint8_t> bytes (MAX_DATAGRAM_SIZE + 1, 0xab);
+	std::vector<uint8_t> bytes (DATAGRAM_MAX_WIRE_SIZE + 1, 0xab);
 	const auto identity = fixture.keys.GetPublic ()->GetFullLen ();
 	auto offline = fixture.keys.CreateOfflineKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, UINT32_MAX);
 	assert (offline.IsOfflineSignature ());
 	assert (!DatagramPayloadLimit (eDatagramV1, offline, identity));
 	assert (DatagramPayloadLimit (eDatagramV2, offline, identity)
-		== MAX_DATAGRAM_SIZE - identity - 2 - offline.GetSignatureLen () - offline.GetOfflineSignature ().size ());
+		== DATAGRAM_MAX_WIRE_SIZE - identity - 2 - offline.GetSignatureLen () - offline.GetOfflineSignature ().size ());
 	assert (!DatagramPayloadLimit (eDatagramV2, fixture.keys, SIZE_MAX));
 	assert (!DatagramPayloadLimit (eDatagramV3, fixture.keys, identity, SIZE_MAX));
 	i2p::util::Mapping options { { "a", "b" } };
+	const auto signature = fixture.keys.GetSignatureLen ();
+	assert (DatagramPayloadLimit (eDatagramV1, fixture.keys, identity)
+		== DATAGRAM_MAX_WIRE_SIZE - identity - signature);
+	assert (DatagramPayloadLimit (eDatagramV2, fixture.keys, identity)
+		== DATAGRAM_MAX_WIRE_SIZE - identity - 2 - signature);
+	assert (DatagramPayloadLimit (eDatagramV2, fixture.keys, identity, 8)
+		== DATAGRAM_MAX_WIRE_SIZE - identity - 2 - 8 - signature);
+	assert (DatagramPayloadLimit (eDatagramV3, fixture.keys, identity)
+		== DATAGRAM_MAX_WIRE_SIZE - 32 - 2);
+	assert (DatagramPayloadLimit (eDatagramV3, fixture.keys, identity, 8)
+		== DATAGRAM_MAX_WIRE_SIZE - 32 - 2 - 8);
 	for (auto version : { eDatagramV1, eDatagramV2, eDatagramV3 })
 	{
 		auto map = version == eDatagramV1 ? nullptr : &options;
 		auto limit = DatagramPayloadLimit (version, fixture.keys, identity, map ? 8 : 0);
-		assert (limit && *limit > 0 && *limit < MAX_DATAGRAM_SIZE);
+		assert (limit && *limit > size_t (32 * 1024) && *limit < DATAGRAM_MAX_WIRE_SIZE);
+		// The 33-61 KiB payload range is accepted when the complete
+		// encoded frame fits the Java 61 KiB wire ceiling.
+		fixture.sent.clear ();
+		fixture.destination->SendDatagram (
+			fixture.session, bytes.data (), size_t (33 * 1024), 1, 2, map, version);
+		assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
+		assert (fixture.sent.back ().content.size () > size_t (33 * 1024));
+		assert (fixture.sent.back ().content.size () <= DATAGRAM_MAX_WIRE_SIZE);
+		assert (fixture.sent.back ().i2npLength <= I2NP_MAX_MESSAGE_SIZE);
 		fixture.sent.clear ();
 		for (auto size : { *limit - 1, *limit, *limit + 1 })
 			fixture.destination->SendDatagram (fixture.session, bytes.data (), size, 1, 2, map, version);
 		assert (fixture.sent.size () == 2);
-		assert (fixture.sent[0].content.size () == MAX_DATAGRAM_SIZE - 1);
-		assert (fixture.sent[1].content.size () == MAX_DATAGRAM_SIZE);
+		assert (fixture.sent[0].content.size () == DATAGRAM_MAX_WIRE_SIZE - 1);
+		assert (fixture.sent[1].content.size () == DATAGRAM_MAX_WIRE_SIZE);
+		assert (fixture.sent[1].i2npLength <= I2NP_MAX_MESSAGE_SIZE);
 	}
 	fixture.sent.clear ();
-	for (auto size : { MAX_DATAGRAM_SIZE - 1, MAX_DATAGRAM_SIZE, MAX_DATAGRAM_SIZE + 1 })
+	for (auto size : { DATAGRAM_MAX_WIRE_SIZE - 1, DATAGRAM_MAX_WIRE_SIZE, DATAGRAM_MAX_WIRE_SIZE + 1 })
 		fixture.destination->SendRawDatagram (fixture.session, bytes.data (), size, 1, 2, DATAGRAM_RAW_PROTOCOL);
-	assert (fixture.sent.size () == 2 && fixture.sent.back ().content.size () == MAX_DATAGRAM_SIZE);
+	assert (fixture.sent.size () == 2 && fixture.sent.back ().content.size () == DATAGRAM_MAX_WIRE_SIZE);
+	assert (fixture.sent.back ().i2npLength <= I2NP_MAX_MESSAGE_SIZE);
 	fixture.session->SetSendObserverForTesting (nullptr);
 }
 
@@ -322,6 +348,18 @@ void TestDeliveryQueue ()
 	fixture.session->Stop ();
 }
 
+void TestLargeQueueAccounting ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	std::vector<uint8_t> payload (DATAGRAM_MAX_WIRE_SIZE, 0x5a);
+	for (size_t i = 0; i < DATAGRAM_SEND_QUEUE_MAX_SIZE + 2; ++i)
+		fixture.destination->SendRawDatagramTo (payload.data (), payload.size (), fixture.remote);
+	assert (fixture.session->GetSendQueueSizeForTesting () == DATAGRAM_SEND_QUEUE_MAX_SIZE);
+	fixture.session->Stop ();
+	assert (fixture.session->GetSendQueueSizeForTesting () == 0);
+}
+
 void TestStopClearsSendQueue ()
 {
 	auto fixture = MakeFixture ();
@@ -378,6 +416,7 @@ int main ()
 	TestEmptyAndMissingPayload ();
 	TestSessionVersionSwitch ();
 	TestStopClearsSendQueue ();
+	TestLargeQueueAccounting ();
 	TestDeliveryQueue ();
 	TestVersionHelpers ();
 	return 0;

@@ -79,6 +79,7 @@ namespace data
 	const int NETDB_MIN_FLOODFILL_VERSION = MAKE_VERSION_NUMBER (0, 9, 62); // 0.9.62
 	const int NETDB_MIN_SHORT_TUNNEL_BUILD_VERSION = MAKE_VERSION_NUMBER (0, 9, 51); // 0.9.51
 	const int NETDB_MIN_PEER_TEST_VERSION = MAKE_VERSION_NUMBER (0, 9, 62); // 0.9.62
+	const int NETDB_MIN_STORE_TARGET_VERSION = MAKE_VERSION_NUMBER (0, 9, 62); // 0.9.62
 	const int NETDB_MIN_ALLOWED_VERSION = MAKE_VERSION_NUMBER (0, 9, 57); // 0.9.57 (Debian 12 compatibility)
 	const size_t NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES = 16;
 	const size_t NETDB_MAX_EXPLORATORY_SELECTION_SIZE = 500;
@@ -86,7 +87,7 @@ namespace data
 	const int NETDB_NEXT_DAY_ROUTER_INFO_THRESHOLD = 45; // in minutes
 	const int NETDB_NEXT_DAY_LEASESET_THRESHOLD = 10; // in minutes
 	const int NETDB_MIN_PERSIST_INTERVAL = 15; // 15 secs in seconds
-	const int NETDB_MAX_PERSIST_INTERVAL = 1800; // 30 minutes in seconds
+	const int NETDB_MAX_PERSIST_INTERVAL = 7200; // 2 hours in seconds
 	// Java LookupThrottler: a floodfill serves more lookups than an
 	// ordinary router. Both limits share the same 120-second
 	// per-reply-tunnel window.
@@ -137,6 +138,23 @@ namespace data
 	private:
 		uint64_t LifetimeMs (const RouterInfo & router) const;
 	};
+
+	/// Store/lookup target kind from Java StoreJob.shouldStoreTo and
+	/// FloodfillNetworkDatabaseFacade.shouldFloodTo. EncryptedLeaseSet2
+	/// also represents a RedDSA-signed LeaseSet2 target gate.
+	enum class StoreTargetKind : uint8_t
+	{
+		RouterInfo = 0,
+		LeaseSet2,
+		EncryptedLeaseSet2
+	};
+
+	/// True when a floodfill may receive this kind of DatabaseStore or
+	/// DatabaseLookup. Mirrors StoreJob.shouldStoreTo(target) followed by
+	/// the shouldStoreEncLS2To target gate for encrypted/RedDSA LS2:
+	/// version >= 0.9.62, non-DSA signing key, and a crypto key type in
+	/// LeaseSetKeys.SET_BOTH (USE_ECIES_FF is enabled in Java 2.14.1).
+	bool IsUsableStoreTarget (const RouterInfo & router, StoreTargetKind kind);
 
 	/// Drop weight out of 128 for new, verified publications only.
 	/// Occupancy is sampled before entering the store critical
@@ -439,6 +457,36 @@ namespace data
 		return true;
 	}
 
+	/// Explicit RouterInfo store provenance used by adaptive admission.
+	/// Java marks a store receivedAsPublished when it is not matched to a
+	/// pending lookup, independent of a wire reply token or delivery path.
+	enum class RouterInfoStoreSource : uint8_t
+	{
+		Ordinary = 0, // non-DatabaseStore internal callers keep old bypass
+		UnsolicitedPublication,
+		LookupReply,
+		Update,
+		Reseed
+	};
+
+	inline constexpr RouterInfoStoreSource ClassifyRouterInfoDatabaseStoreSource (
+		DatabaseStoreOrigin origin, uint32_t wireReplyToken, bool matchedLookupReply) noexcept
+	{
+		(void)origin;
+		(void)wireReplyToken;
+		return matchedLookupReply ? RouterInfoStoreSource::LookupReply
+								  : RouterInfoStoreSource::UnsolicitedPublication;
+	}
+
+	inline constexpr RouterInfoStoreSource ResolveRouterInfoStoreSource (
+		RouterInfoStoreSource source, bool hasExisting) noexcept
+	{
+		if (source == RouterInfoStoreSource::Reseed || source == RouterInfoStoreSource::Ordinary) return source;
+		if (hasExisting) return RouterInfoStoreSource::Update;
+		return source == RouterInfoStoreSource::LookupReply ? RouterInfoStoreSource::LookupReply
+														 : RouterInfoStoreSource::UnsolicitedPublication;
+	}
+
 	/*
 	 * Java PeerState.gotRI/PeerState2.gotRI admission for the
 	 * request-flood bit: only a floodfill forwards a received RouterInfo,
@@ -576,10 +624,14 @@ namespace data
 			bool v4, const std::unordered_set<IdentHash> & excluded) const;
 		std::shared_ptr<const RouterInfo> GetRandomSSU2Introducer (
 			bool v4, const std::unordered_set<IdentHash> & excluded) const;
-		std::shared_ptr<const RouterInfo> GetClosestFloodfill (
-			const IdentHash & destination, const std::unordered_set<IdentHash> & excluded, bool nextDay = false) const;
+		std::shared_ptr<const RouterInfo> GetClosestFloodfill (const IdentHash & destination,
+			const std::unordered_set<IdentHash> & excluded, bool nextDay = false,
+			StoreTargetKind kind = StoreTargetKind::RouterInfo) const;
+		/// Empty @a targetKind preserves the unfiltered DLM neighbor
+		/// list; the default filters RouterInfo store/lookup targets.
 		std::vector<IdentHash> GetClosestFloodfills (const IdentHash & destination, size_t num,
-			std::unordered_set<IdentHash> & excluded, bool closeThanUsOnly = false) const;
+			std::unordered_set<IdentHash> & excluded, bool closeThanUsOnly = false,
+			std::optional<StoreTargetKind> targetKind = StoreTargetKind::RouterInfo) const;
 		std::vector<IdentHash> GetExploratoryNonFloodfill (
 			const IdentHash & destination, size_t num, const std::unordered_set<IdentHash> & excluded);
 		std::shared_ptr<const RouterInfo> GetRandomRouterInFamily (FamilyID fam) const;
@@ -750,7 +802,8 @@ namespace data
 		void PersistRouters (std::list<std::pair<std::string, std::shared_ptr<RouterInfo::Buffer>>> && update,
 			std::list<std::string> && remove);
 		void Run ();
-		void Flood (const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay = false);
+		void Flood (const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay = false,
+			StoreTargetKind kind = StoreTargetKind::RouterInfo);
 		void ManageRouterInfos ();
 		void ManageLeaseSets ();
 		// LeaseSet cache helpers. All require m_LeaseSetsMutex; none
@@ -776,16 +829,10 @@ namespace data
 		void CheckDowntimeReseed (uint64_t steady);
 		void AssessDowntime (uint64_t steady, uint64_t wallMs, bool progress,
 			bool permitted, FloodfillHealth::Clock clock);
-		enum class RouterSource
-		{
-			Ordinary,
-			Publication,
-			Reseed
-		};
 		bool ImportReseedRouter (const uint8_t * buf, int len);
 
 		std::shared_ptr<const RouterInfo> AddRouterInfo (const IdentHash & ident, const uint8_t * buf, int len,
-			bool & updated, RouterSource source = RouterSource::Ordinary);
+			bool & updated, RouterInfoStoreSource source = RouterInfoStoreSource::Ordinary);
 
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
 		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;
@@ -793,7 +840,8 @@ namespace data
 		// Prefer a verified referral among a small set of the closest
 		// eligible peers. The borrowed hashes provide no authority.
 		std::shared_ptr<const RouterInfo> SelectFloodfill (const IdentHash & destination,
-			const std::unordered_set<IdentHash> & excluded, bool nextDay, std::span<const IdentHash> referrals) const;
+			const std::unordered_set<IdentHash> & excluded, bool nextDay, std::span<const IdentHash> referrals,
+			StoreTargetKind kind = StoreTargetKind::RouterInfo) const;
 
 		void MonitorFloodfill (uint64_t now);
 		void HandleDatabaseStoreMsg (std::shared_ptr<const I2NPMessage> msg);

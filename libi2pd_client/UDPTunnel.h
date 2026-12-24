@@ -74,6 +74,14 @@ namespace client
 		size_t m_Bytes = 0, m_Copies = 0;
 	};
 
+	/// Delay after a streamr subscribe request. The initial request is
+	/// sent immediately; the next five requests retry every two seconds
+	/// and later requests use the ten-second cadence (Java Pinger).
+	inline std::chrono::seconds StreamrSubscribeDelay (size_t sentRequests) noexcept
+	{
+		return sentRequests <= 5 ? std::chrono::seconds (2) : std::chrono::seconds (10);
+	}
+
 	/// A producer accepts UDP from one loopback source port. A
 	/// consumer sends raw, unauthenticated payloads to one fixed
 	/// loopback endpoint. Each start owns a new callback generation.

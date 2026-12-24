@@ -282,6 +282,16 @@ namespace tui
 	AdminCommandResult SubmitAdminCommand (const AdminCommand & command, std::chrono::milliseconds timeout);
 
 	/*
+	 * Enqueue one typed command without waiting for its result.
+	 *
+	 * Ok means the command was queued and will run once; the result is
+	 * discarded. QueueFull and Unavailable mean no execution was
+	 * scheduled. The command must be self-contained and cannot rely on
+	 * a result or retry after the caller returns.
+	 */
+	AdminResultCode TryEnqueueAdminCommand (const AdminCommand & command);
+
+	/*
 	 * Result of handling one request line.
 	 *
 	 * The response is already framed and length-checked by the protocol

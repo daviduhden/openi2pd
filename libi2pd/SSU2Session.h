@@ -856,9 +856,12 @@ namespace transport
 		};
 
 		std::shared_ptr<I2NPMessage> msg;
-		int nextFragmentNum;
+		int nextFragmentNum = 0;
 		int lastFragmentNum = -1; // highest fragment explicitly marked isLast
-		uint32_t lastFragmentInsertTime; // in seconds
+		// Immutable receive-start timestamp in seconds (Java
+		// InboundMessageState._receiveBegin). Only the new-entry path may
+		// set it; later fragments never extend the 10-second lifetime.
+		uint32_t firstFragmentInsertTime = 0;
 		std::shared_ptr<Fragment> outOfSequenceFragments; // #1 and more
 		// A reordered peer can otherwise queue an unbounded chain for one
 		// reassembly entry. The byte budget charges the fixed fragment slab
@@ -866,6 +869,14 @@ namespace transport
 		// capped at one maximum-size I2NP message.
 		size_t outOfSequenceBytes = 0;
 		size_t numOutOfSequenceFragments = 0;
+
+		/// Java InboundMessageState.isExpired(): now > receiveBegin + 10 s.
+		bool IsExpired (uint64_t nowSeconds) const noexcept
+		{
+			return firstFragmentInsertTime != 0
+				&& nowSeconds > static_cast<uint64_t> (firstFragmentInsertTime)
+						+ SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT;
+		}
 
 		bool AttachNextFragment (const uint8_t * fragment, size_t fragmentSize); // false on size overflow
 		bool ConcatOutOfSequenceFragments (); // true if message complete
@@ -1109,6 +1120,7 @@ namespace transport
 		friend class SSU2Server; // service-thread shutdown/expiry calls Terminate()
 		friend struct SSU2CloseTestAccess;
 		friend struct SSU2PeerTestTestAccess;
+		friend struct SSU2ReassemblyTestAccess;
 	protected:
 		/// First 16 bytes of an SSU2 long header, in wire order. `connID` is
 		/// the destination connection ID, `packetNum`/`type` follow, then

@@ -81,6 +81,40 @@ webirc {
     keys = chatserver-key.dat
     webircpassword = your_password
 
+
+### IRC server cloaking and WEBIRC methods
+
+The `irc` tunnel supports the Java-compatible registration methods and
+cloaking options. Set them in the tunnel section:
+
+```ini
+[anon-chatserver]
+type = irc
+host = 127.0.0.1
+port = 5555
+keys = chatserver-key.dat
+ircserver.method = webirc
+ircserver.cloakKey = change-me-keep-private
+ircserver.fakeHostname = %f.b32.i2p
+ircserver.webircSpoofIP = 127.0.0.1
+ircserver.webircPassword = your_password
+```
+
+| Option | Meaning |
+|---|---|
+| `ircserver.method` | `user` (default; rewrite the `USER` hostname) or `webirc` (send one `WEBIRC` command before registration). |
+| `ircserver.cloakKey` | Optional passphrase; trimmed and SHA-256 hashed into a stable cloak. Unset or empty generates a random key for the tunnel lifetime. Never logged. |
+| `ircserver.fakeHostname` | Cloak display template; `%f` expands to the destination b32 hash and `%c` to the keyed cloak. |
+| `ircserver.webircSpoofIP` | IP address placed in the `WEBIRC` command. |
+| `ircserver.webircPassword` | Secret password for `webirc`. Required when `method=webirc`; never logged. |
+| `webircpassword` | Legacy WEBIRC password. A nonempty value selects `webirc` unless `ircserver.method` is set explicitly. |
+
+The server waits for complete CRLF registration lines with bounded line count
+and a 30-second timeout, and sends an IRC 499 error before closing malformed
+or timed-out registrations. The client tunnel filter accepts IRCv3 tags,
+`PASS`/`AUTHENTICATE`/`CAP`, preserves `USER` fields and rewrites `PING`/`PONG`
+statefully; CTCP `DCC`/`XDCC` remains blocked by default.
+
 3) Securing UnrealIRCd
 
    By default if you run an openi2pd service, I2P will connect to the IRCd at localhost using IP 127.0.0.1

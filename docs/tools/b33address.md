@@ -15,16 +15,20 @@ Derive a b33 (blinded) address from a destination.
 ## Syntax
 
 ```sh
-b33address
+b33address [--secret-file <file>]
 ```
 
 Reads one base64 destination (public key) from stdin and prints the b33 address
-and today's blinded store hash.
+and today's blinded store hash. `--secret-file` reads a bounded file containing
+the base64-encoded `i2cp.leaseSetSecret` value and derives the secret-bound
+b33 address for a secret-blinded destination; without it the unsecreted
+address is derived.
 
 ## Example
 
 ```sh
 keyinfo -d service.keys | b33address
+keyinfo -d service.keys | b33address --secret-file leaseSetSecret.txt
 ```
 
 ## Output
@@ -34,8 +38,10 @@ day and requires an Ed25519 or RedDSA destination.
 
 ## Security
 
-The input is a public destination, not a private key. The tool hashes/blinds
-locally and performs no network access.
+The input is a public destination, not a private key. `--secret-file` reads
+secret material from a file, never logs it, wipes the decoded bytes, and keeps
+the file out of process arguments. The tool hashes/blinds locally and performs
+no network access.
 
 ## Compatibility
 

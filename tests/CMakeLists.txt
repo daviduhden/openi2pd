@@ -208,6 +208,8 @@ set(I2PD_TESTS
   test-addressbook-actions
   test-addressbook-cache
   test-addressbook-persistence
+  test-addressbook-idn
+  test-addressbook-subscription-cadence
   test-blocklist-parse
   test-blocklist-enforce
   test-ssu2-address-negotiation
@@ -228,7 +230,9 @@ set(I2PD_TESTS
   test-eciesx25519-ratchet-session
   test-eciesx25519-ratchet-tagsets
   test-signature-identity-hardening
+  test-rsa-identity
   test-blinding-b33-hardening
+  test-blinding-secret
   test-gost-hash-streaming
   test-leaseset-netdb-2.13-freshness
   test-leaseset2-java213-regression
@@ -268,6 +272,7 @@ set(I2PD_TESTS
   test-timestamp-offset
   test-ntp-timesync-lifecycle
   test-i2pcontrol-json
+  test-i2pcontrol-parity
   test-i2pcontrol-socket
   test-bob-command
   test-upnp-mapping
@@ -371,6 +376,9 @@ foreach(test IN LISTS I2PD_TESTS)
   if(test STREQUAL "test-signed-data-bounds")
     set_property(TEST ${test} APPEND PROPERTY LABELS "ci;memory;security")
   endif()
+  if(test STREQUAL "test-rsa-identity")
+    set_property(TEST ${test} APPEND PROPERTY LABELS "i2p;memory;security")
+  endif()
   if(test STREQUAL "test-udp-ack-lifecycle")
     set_property(TEST ${test} APPEND PROPERTY LABELS "memory;security")
   endif()
@@ -422,6 +430,8 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-addressbook-actions"
       OR test STREQUAL "test-addressbook-cache"
       OR test STREQUAL "test-addressbook-persistence"
+      OR test STREQUAL "test-addressbook-idn"
+      OR test STREQUAL "test-addressbook-subscription-cadence"
       OR test STREQUAL "test-socks-resolve"
       OR test STREQUAL "test-i2ptunnel-stop"
       OR test STREQUAL "test-i2ptunnel-filter"
@@ -432,6 +442,8 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-reseed-redaction"
       OR test STREQUAL "test-reseed-netid-url"
       OR test STREQUAL "test-i2pcontrol-json"
+      OR test STREQUAL "test-i2pcontrol-parity"
+      OR test STREQUAL "test-blinding-secret"
       OR test STREQUAL "test-i2pcontrol-socket"
       OR test STREQUAL "test-bob-command"
       OR test STREQUAL "test-upnp-mapping"

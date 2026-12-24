@@ -90,6 +90,29 @@ struct NetDbLifecycleTestAccess
 		return removed;
 	}
 };
+
+struct NetDbRequestTestAccess
+{
+	static void CheckPendingLookupIndex ()
+	{
+		auto service = std::make_shared<NetDbRequests> ();
+		service->m_Accepting.store (true);
+		IdentHash key;
+		key.Fill (0x6B);
+		assert (!service->IsPendingRouterInfoLookup (key));
+		auto request = service->CreateRequest (key, false, true);
+		assert (request && service->IsPendingRouterInfoLookup (key));
+		// Coalescing an active request keeps the pending lookup.
+		assert (!service->CreateRequest (key, false, true));
+		assert (service->IsPendingRouterInfoLookup (key));
+		service->FinishMiss (request, false);
+		assert (!service->IsPendingRouterInfoLookup (key));
+		auto replacement = service->CreateRequest (key, false, true);
+		assert (replacement && service->IsPendingRouterInfoLookup (key));
+		service->Stop ();
+		assert (!service->IsPendingRouterInfoLookup (key));
+	}
+};
 }
 
 namespace
@@ -125,7 +148,7 @@ void AppendParam (std::string & out, std::string_view key, std::string_view valu
 // A storage-only descriptor or a selectable SSU2 peer.
 std::vector<uint8_t> BuildRouterInfo (
 	const PrivateKeys & keys, uint64_t published, const char * caps, bool withAddress = false,
-	std::string_view host = "8.8.8.8")
+	std::string_view host = "8.8.8.8", std::string_view version = "2.14.0")
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, published);
@@ -149,7 +172,7 @@ std::vector<uint8_t> BuildRouterInfo (
 	std::string properties;
 	AppendParam (properties, "caps", caps);
 	AppendParam (properties, "netId", std::to_string (i2p::context.GetNetID ()));
-	AppendParam (properties, "router.version", "2.14.0");
+	AppendParam (properties, "router.version", version);
 	AppendBe16 (body, static_cast<uint16_t> (properties.size ()));
 	body.insert (body.end (), properties.begin (), properties.end ());
 
@@ -530,6 +553,85 @@ void TestSelectionDoesNotLoadProfiles ()
 	tried.insert (alternative->GetIdentHash ());
 	assert (Access::WithReferral (database, target, tried, alternative->GetIdentHash ()) == nearest);
 }
+
+void TestStoreTargetPredicateAndSelection ()
+{
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto make = [&] (const PrivateKeys & keys, std::string_view version, uint64_t published = 0)
+	{
+		auto bytes = BuildRouterInfo (keys, published ? published : now, "O", true, "8.8.8.8", version);
+		auto router = std::make_shared<RouterInfo> (bytes.data (), bytes.size ());
+		assert (!router->GetIdentHash ().IsZero ());
+		return router;
+	};
+	auto ed = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto dsa = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_DSA_SHA1, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto elg = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL);
+	auto p256 = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_P256_SHA256_AES256CBC);
+	auto valid = make (ed, "2.14.0");
+	auto old = make (ed, "0.9.61");
+	auto dsaRouter = make (dsa, "2.14.0");
+	auto elgRouter = make (elg, "2.14.0");
+	auto p256Router = make (p256, "2.14.0");
+	for (auto kind : { StoreTargetKind::RouterInfo, StoreTargetKind::LeaseSet2,
+			 StoreTargetKind::EncryptedLeaseSet2 })
+	{
+		assert (IsUsableStoreTarget (*valid, kind));
+		assert (IsUsableStoreTarget (*elgRouter, kind));
+		assert (!IsUsableStoreTarget (*old, kind));
+		assert (!IsUsableStoreTarget (*dsaRouter, kind));
+		assert (!IsUsableStoreTarget (*p256Router, kind));
+	}
+
+	// Selection filters store targets for store/lookup callers while the
+	// legacy unfiltered neighbor-list call remains available.
+	NetDb database;
+	using Access = NetDbLifecycleTestAccess;
+	for (const auto & router : { valid, old, dsaRouter })
+	{
+		router->SetFloodfill ();
+		Access::InsertFloodfill (database, router);
+	}
+	std::unordered_set<IdentHash> excluded;
+	const auto target = old->GetIdentHash ();
+	assert (database.GetClosestFloodfill (target, excluded) == valid);
+	std::unordered_set<IdentHash> rawExcluded, filteredExcluded;
+	auto raw = database.GetClosestFloodfills (target, 3, rawExcluded, false, std::nullopt);
+	assert (raw.size () == 3 && raw.front () == old->GetIdentHash ());
+	auto filtered = database.GetClosestFloodfills (
+		target, 3, filteredExcluded, false, StoreTargetKind::EncryptedLeaseSet2);
+	assert (filtered.size () == 1 && filtered.front () == valid->GetIdentHash ());
+}
+
+void TestDatabaseStoreSourceClassification ()
+{
+	using Source = RouterInfoStoreSource;
+	// Token presence and delivery path do not decide publication status:
+	// tokenless direct and tunnel-origin stores are unsolicited.
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Direct, 0, false)
+		== Source::UnsolicitedPublication);
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Direct, 0x1234, false)
+		== Source::UnsolicitedPublication);
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::DirectGarlic, 0, false)
+		== Source::UnsolicitedPublication);
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Tunnel, 0, false)
+		== Source::UnsolicitedPublication);
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Tunnel, 0x1234, false)
+		== Source::UnsolicitedPublication);
+	// A matched lookup reply bypasses pdrop even with a token or tunnel.
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Direct, 0, true) == Source::LookupReply);
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Tunnel, 0x1234, true)
+		== Source::LookupReply);
+	assert (ResolveRouterInfoStoreSource (Source::UnsolicitedPublication, false) == Source::UnsolicitedPublication);
+	assert (ResolveRouterInfoStoreSource (Source::UnsolicitedPublication, true) == Source::Update);
+	assert (ResolveRouterInfoStoreSource (Source::LookupReply, false) == Source::LookupReply);
+	assert (ResolveRouterInfoStoreSource (Source::LookupReply, true) == Source::Update);
+	assert (ResolveRouterInfoStoreSource (Source::Reseed, true) == Source::Reseed);
+	assert (ResolveRouterInfoStoreSource (Source::Ordinary, false) == Source::Ordinary);
+
+	NetDbRequestTestAccess::CheckPendingLookupIndex ();
+}
 }
 
 int main ()
@@ -540,5 +642,7 @@ int main ()
 	TestTransportFloodAdmission ();
 	TestRouterFreshness ();
 	TestSelectionDoesNotLoadProfiles ();
+	TestStoreTargetPredicateAndSelection ();
+	TestDatabaseStoreSourceClassification ();
 	return 0;
 }

@@ -2698,7 +2698,18 @@ void RouterContext::HandleCleanupTimer (const boost::system::error_code & ecode)
 {
 	if (ecode != boost::asio::error::operation_aborted)
 	{
-		CleanupExpiredTags ();
+		try
+		{
+			CleanupExpiredTags ();
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "Router: Cleanup failed; rearming timer");
+		}
+		catch (...)
+		{
+			LogPrint (eLogError, "Router: Cleanup failed; rearming timer");
+		}
 		ScheduleCleanupTimer ();
 	}
 }

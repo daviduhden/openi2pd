@@ -508,12 +508,16 @@ namespace data
 	class LocalEncryptedLeaseSet2 : public LocalLeaseSet2
 	{
 	public:
+		/// Optional secret carries i2cp.leaseSetSecret UTF-8 bytes. When
+		/// non-empty it is passed to daily alpha derivation for signing
+		/// and store-hash calculation; it is copied only into
+		/// BlindedPublicKey's wiped owner.
 		LocalEncryptedLeaseSet2 (std::shared_ptr<const LocalLeaseSet2> ls, const i2p::data::PrivateKeys & keys,
 			int authType = ENCRYPTED_LEASESET_AUTH_TYPE_NONE,
-			std::shared_ptr<std::vector<AuthPublicKey>> authKeys = nullptr);
+			std::shared_ptr<std::vector<AuthPublicKey>> authKeys = nullptr, std::string_view secret = {});
 
-		LocalEncryptedLeaseSet2 (
-			std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len); // from I2CP
+		LocalEncryptedLeaseSet2 (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len,
+			std::string_view secret = {}); // from I2CP
 
 		const IdentHash & GetStoreHash () const { return m_StoreHash; };
 		std::shared_ptr<const LocalLeaseSet> GetInnerLeaseSet () const { return m_InnerLeaseSet; };

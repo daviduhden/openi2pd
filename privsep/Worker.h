@@ -144,7 +144,7 @@ std::optional<std::vector<uint8_t>> CreateWorkerHello (WorkerRole role, uint32_t
  * Exactly WORKER_HELLO_SIZE bytes are read and one further byte is
  * peeked with a non-blocking read: a missing descriptor, an empty/short
  * record, a second or duplicated record (one extra byte, or a writer
- * that is still open), an unknown role or uid 0 all return nullopt. The
+ * that is still open), an unknown role, uid 0 or gid 0 all return nullopt. The
  * nonce is never logged, formatted or retained.
  */
 std::optional<WorkerHelloRecord> ReadWorkerHello (int fd);
@@ -474,7 +474,7 @@ i2p::expected<ChildProcess, std::string> SpawnSupervisor ();
  * caller receives the parent endpoint with a peer expectation of the
  * configured uid/gid and this child's pid. Fails closed when process
  * creation has been forbidden, when the worker identity is unresolved
- * (uid 0), when the frozen executable is not usable, or when the CSPRNG
+ * (uid 0 or gid 0), when the frozen executable is not usable, or when the CSPRNG
  * fails.
  * @param role role name accepted by WorkerRoleFromName; it must not
  * require an inherited root.

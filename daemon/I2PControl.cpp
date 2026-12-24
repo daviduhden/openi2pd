@@ -281,6 +281,10 @@ namespace client
 		m_RouterManagerHandlers["Reseed"] = &I2PControlService::ReseedHandler;
 		m_RouterManagerHandlers["Shutdown"] = &I2PControlService::ShutdownHandler;
 		m_RouterManagerHandlers["ShutdownGraceful"] = &I2PControlService::ShutdownGracefulHandler;
+		m_RouterManagerHandlers[std::string (I2P_CONTROL_ROUTER_MANAGER_RESTART)]
+			= &I2PControlService::RestartHandler;
+		m_RouterManagerHandlers[std::string (I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL)]
+			= &I2PControlService::RestartGracefulHandler;
 	}
 
 	I2PControlService::~I2PControlService ()
@@ -1042,6 +1046,30 @@ namespace client
 			{
 				if (!ecode) Daemon.running = 0;
 			});
+	}
+
+	void I2PControlService::RestartHandler (std::ostringstream & results)
+	{
+		RequestSupervisedRestart (true, I2P_CONTROL_ROUTER_MANAGER_RESTART, results);
+	}
+
+	void I2PControlService::RestartGracefulHandler (std::ostringstream & results)
+	{
+		RequestSupervisedRestart (false, I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL, results);
+	}
+
+	void I2PControlService::RequestSupervisedRestart (
+		bool immediate, std::string_view responseName, std::ostringstream & results)
+	{
+		const auto & policy = i2p::util::RestartPolicy ();
+		if (!CanRequestControlRestart (policy, Daemon.running.load (), Daemon.SupportsGracefulShutdown (),
+				Daemon.GetGracefulShutdownInterval ())
+			|| !Daemon.RequestRestart (policy.Generation (), immediate))
+			throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Restart is unavailable");
+		// RequestRestart atomically reserved the published generation and
+		// initiated the daemon-owned drain before this success response.
+		LogPrint (eLogInfo, "I2PControl: Restart requested, graceful=", !immediate);
+		InsertParam (results, std::string (responseName), "");
 	}
 
 	void I2PControlService::ReseedHandler (std::ostringstream & results)

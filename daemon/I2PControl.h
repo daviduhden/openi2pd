@@ -272,7 +272,10 @@ namespace client
 		typedef void (I2PControlService::*RouterManagerRequestHandler) (std::ostringstream & results);
 		void ShutdownHandler (std::ostringstream & results);
 		void ShutdownGracefulHandler (std::ostringstream & results);
+		void RestartHandler (std::ostringstream & results);
+		void RestartGracefulHandler (std::ostringstream & results);
 		void ReseedHandler (std::ostringstream & results);
+		void RequestSupervisedRestart (bool immediate, std::string_view responseName, std::ostringstream & results);
 
 	private:
 		std::string m_Password;

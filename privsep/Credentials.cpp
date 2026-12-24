@@ -119,9 +119,11 @@ i2p::expected<WorkerCredentials, std::string> ResolveWorkerCredentials (std::str
 		});
 	if (userError != 0) return i2p::unexpected (std::string ("cannot resolve privsep.user"));
 	if (!userFound) return i2p::unexpected (std::string ("privsep.user does not exist"));
-	// A worker must never run as the superuser: every sandbox bypass would
-	// then be a full privilege compromise.
+	// A worker must never run with superuser authority: uid 0 or gid 0
+	// would let a sandbox bypass become a full privilege compromise.
 	if (resolvedUid == 0) return i2p::unexpected (std::string ("privsep.user must not be the superuser"));
+	if (resolvedGid == 0)
+		return i2p::unexpected (std::string ("privsep.user primary group must not be the superuser group"));
 	credentials.uid = resolvedUid;
 	credentials.gid = resolvedGid;
 
@@ -145,6 +147,8 @@ i2p::expected<WorkerCredentials, std::string> ResolveWorkerCredentials (std::str
 			});
 		if (groupError != 0) return i2p::unexpected (std::string ("cannot resolve privsep.group"));
 		if (!groupFound) return i2p::unexpected (std::string ("privsep.group does not exist"));
+		if (resolvedGidExplicit == 0)
+			return i2p::unexpected (std::string ("privsep.group must not be the superuser group"));
 		credentials.gid = resolvedGidExplicit;
 	}
 	credentials.configured = true;
@@ -165,27 +169,23 @@ void SetWorkerCredentials (const WorkerCredentials & credentials)
 	g_CredentialsInitialized = true;
 }
 
-const WorkerCredentials & GetWorkerCredentials ()
+WorkerCredentials GetWorkerCredentials ()
 {
-	// The declaration returns a reference, so every thread keeps its own
-	// snapshot: a concurrent Set cannot torn-read the struct and the
-	// returned reference stays valid for the caller's expression. The
-	// value is process-wide and installed once, before the first spawn.
-	thread_local WorkerCredentials snapshot;
+	// Return a value snapshot under the lock: no caller can retain a
+	// reference into shared thread-local state that a later call would
+	// overwrite, and concurrent Set cannot produce a torn read. Returning
+	// by value stays source-compatible with callers that bind const auto &.
+	std::lock_guard lock (g_CredentialsMutex);
+	if (!g_CredentialsInitialized)
 	{
-		std::lock_guard lock (g_CredentialsMutex);
-		if (!g_CredentialsInitialized)
-		{
-			// Unconfigured default: the daemon's own effective identity. It is
-			// sampled on first use so no static initializer calls geteuid().
-			g_Credentials.configured = false;
-			g_Credentials.uid = static_cast<uint32_t> (::geteuid ());
-			g_Credentials.gid = static_cast<uint32_t> (::getegid ());
-			g_CredentialsInitialized = true;
-		}
-		snapshot = g_Credentials;
+		// Unconfigured default: the daemon's own effective identity. It is
+		// sampled on first use so no static initializer calls geteuid().
+		g_Credentials.configured = false;
+		g_Credentials.uid = static_cast<uint32_t> (::geteuid ());
+		g_Credentials.gid = static_cast<uint32_t> (::getegid ());
+		g_CredentialsInitialized = true;
 	}
-	return snapshot;
+	return g_Credentials;
 }
 
 uint32_t WorkerUid ()
@@ -202,23 +202,59 @@ bool IsAllowedParentUid (uint32_t peerUid)
 	return self != 0 && peerUid == 0;
 }
 
+namespace
+{
+	/*
+	 * systemd's User=/Group= can seed the primary group into the
+	 * supplementary set. That duplicates the primary group and grants no
+	 * additional filesystem authority, so accept an empty list or one
+	 * containing only primaryGid; reject every foreign group. Fixed-size
+	 * stack storage only: this runs in the forked child and must not
+	 * allocate. A lookup failure or an oversized list fails closed.
+	 */
+	constexpr int MAX_INSPECTED_SUPPLEMENTARY_GROUPS = 64;
+
+	bool SupplementaryGroupsMatchPrimary (gid_t primaryGid) noexcept
+	{
+		if (primaryGid == 0) return false;
+		const int count = ::getgroups (0, nullptr);
+		if (count == 0) return true;
+		if (count < 0 || count > MAX_INSPECTED_SUPPLEMENTARY_GROUPS) return false;
+		std::array<gid_t, MAX_INSPECTED_SUPPLEMENTARY_GROUPS> groups { };
+		const int listed = ::getgroups (count, groups.data ());
+		if (listed != count) return false;
+		for (int index = 0; index < count; ++index)
+			if (groups[index] != primaryGid) return false;
+		return true;
+	}
+}
+
 bool DropWorkerCredentialsInChild (const WorkerCredentials & credentials)
 {
-	if (!credentials.configured) return true;
-	// Already at the requested identity with no supplementary groups:
-	// there is nothing to drop. Both real and effective ids must match;
-	// a saved/real identity difference is not a complete drop. Skipping
-	// the calls keeps a worker that is already past its pledge (the
-	// supervisor) working, because setgroups needs superuser authority
-	// and, on OpenBSD, every one of these calls needs the id promise.
+	// Never launch a worker with superuser authority, including a root
+	// daemon with no configured identity.
+	if (credentials.uid == 0 || credentials.gid == 0) return false;
+	// An unconfigured identity keeps the daemon's effective uid/gid, but
+	// a worker must still not inherit supplementary groups beyond that
+	// primary group. Check this even when no privilege drop is needed.
+	if (!credentials.configured)
+		return SupplementaryGroupsMatchPrimary (static_cast<gid_t> (::getegid ()));
+	// Already at the requested identity with only its primary group in
+	// the supplementary set: there is nothing to drop. Both real and
+	// effective ids must match; a saved/real identity difference is not
+	// a complete drop. Skipping the calls keeps a worker that is already
+	// past its pledge (the supervisor) working, because setgroups needs
+	// superuser authority and, on OpenBSD, every one of these calls needs
+	// the id promise.
 	if (static_cast<uint32_t> (::getuid ()) == credentials.uid
 		&& static_cast<uint32_t> (::geteuid ()) == credentials.uid
 		&& static_cast<uint32_t> (::getgid ()) == credentials.gid
-		&& static_cast<uint32_t> (::getegid ()) == credentials.gid && ::getgroups (0, nullptr) == 0)
+		&& static_cast<uint32_t> (::getegid ()) == credentials.gid
+		&& SupplementaryGroupsMatchPrimary (static_cast<gid_t> (credentials.gid)))
 		return true;
 	// setgroups(2) is restricted to the superuser. A child that is already
 	// unprivileged cannot clear supplementary groups; the verification
-	// below still fails closed when any remain.
+	// below still fails closed when any foreign group remains.
 	if (::geteuid () == 0 && ::setgroups (0, nullptr) != 0) return false;
 	// gid before uid: dropping the uid first would remove the authority
 	// that the group change needs.
@@ -228,9 +264,9 @@ bool DropWorkerCredentialsInChild (const WorkerCredentials & credentials)
 	if (static_cast<uint32_t> (::geteuid ()) != credentials.uid) return false;
 	if (static_cast<uint32_t> (::getgid ()) != credentials.gid) return false;
 	if (static_cast<uint32_t> (::getegid ()) != credentials.gid) return false;
-	// getgroups(0, nullptr) returns the count, so any value other than
-	// zero (including -1 for a lookup failure) is a mismatch.
-	if (::getgroups (0, nullptr) != 0) return false;
+	// Only an empty supplementary set or the primary group itself is
+	// acceptable; a lookup failure or any foreign group is a mismatch.
+	if (!SupplementaryGroupsMatchPrimary (static_cast<gid_t> (credentials.gid))) return false;
 	return true;
 }
 
@@ -265,10 +301,9 @@ i2p::expected<WorkerCredentials, std::string> ResolveWorkerCredentials (std::str
 
 void SetWorkerCredentials (const WorkerCredentials &) { }
 
-const WorkerCredentials & GetWorkerCredentials ()
+WorkerCredentials GetWorkerCredentials ()
 {
-	static const WorkerCredentials credentials;
-	return credentials;
+	return WorkerCredentials { };
 }
 
 uint32_t WorkerUid ()

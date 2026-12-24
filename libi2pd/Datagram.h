@@ -366,11 +366,17 @@ namespace datagram
 
 	typedef std::shared_ptr<DatagramSession> DatagramSession_ptr;
 
-	// Local inbound decompression bound. Java's DataMessage limit is 61
-	// KiB, so this is a deliberate divergence (a larger Datagram3 would be
-	// dropped here); it is tracked for the coordinator instead of being
-	// changed with the protocol-version work.
-	const size_t MAX_DATAGRAM_SIZE = 32768;
+	// Java Datagram2/Datagram3 (Datagram2.java:69,138-139;
+	// Datagram3.java:56,103-104) and I2PDatagramMaker
+	// (I2PDatagramMaker.java:35,125-126) cap one complete encoded direct
+	// datagram at 61 KiB. This ceiling is deliberately independent of the
+	// SAM DATAGRAM SEND and RAW SEND limits (31744/32768 in SAM.h), which
+	// remain unchanged.
+	inline constexpr size_t DATAGRAM_MAX_WIRE_SIZE = 61 * 1024;
+	// Direct datagram/raw payload, receive-inflate and queue accounting
+	// bound. Kept as a compatibility alias: SAM receive posting and tests
+	// use this name, while SAM send limits remain the separate constants.
+	const size_t MAX_DATAGRAM_SIZE = DATAGRAM_MAX_WIRE_SIZE;
 	inline constexpr size_t DATAGRAM2_OPTIONS_CAPACITY = 512;
 	inline constexpr size_t DATAGRAM3_OPTIONS_CAPACITY = 256;
 

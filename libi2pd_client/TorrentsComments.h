@@ -61,6 +61,11 @@ inline constexpr uint64_t COMMENT_ENTRY_WINDOW = 60; // in seconds
 // unchanged revision keeps the periodic cadence.
 inline constexpr uint64_t COMMENT_REQUEST_MIN_INTERVAL = 10; // in seconds
 inline constexpr uint64_t COMMENT_REQUEST_PERIODIC_INTERVAL = 600; // in seconds
+// Complete public seeds may dial tracker/PEX/DHT candidates only to
+// discover comments. Java PeerCoordinator uses a 12-hour window and
+// stops probing after ten connected peers without ut_comment support.
+inline constexpr uint64_t COMMENT_DISCOVERY_INTERVAL = 12 * 60 * 60; // in seconds
+inline constexpr uint32_t MAX_COMMENT_UNSUPPORTED_PROBES = 10;
 
 // Fixed-window admission counter for comment entries. Pure and
 // clock-parameterised so the regression test can pin the boundaries

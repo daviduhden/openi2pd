@@ -52,6 +52,7 @@
 #include "Log.h"
 #include "Modern.h"
 #include "Base.h"
+#include "Identity.h"
 #include "I2PEndian.h"
 #include "Timestamp.h"
 #include "TorrentsTunnel.h"
@@ -3693,28 +3694,76 @@ namespace torrents
 	{
 		peers.clear ();
 		if (buf.empty ()) return 0;
+		const auto addHash = [&peers] (const i2p::data::IdentHash & ident)
+		{
+			if (peers.size () >= MAX_PEERS_PER_TRACKER_RESPONSE || ident.IsZero ()) return;
+			peers.emplace (ident);
+		};
+		const auto decodeDestination = [&addHash] (std::string_view encoded) -> bool
+		{
+			if (encoded.ends_with (".i2p"))
+			{
+				if (encoded.size () < 520) return false;
+				encoded.remove_suffix (4);
+			}
+			constexpr size_t maxDestination = i2p::data::DEFAULT_IDENTITY_SIZE + i2p::data::MAX_EXTENDED_BUFFER_SIZE;
+			constexpr size_t maxEncoded = ((maxDestination / 3) + (maxDestination % 3 ? 1 : 0)) * 4;
+			if (encoded.empty () || encoded.size () > maxEncoded) return false;
+			std::array<uint8_t, maxDestination> destination { };
+			const auto decoded = i2p::data::Base64ToByteStream (encoded, destination.data (), destination.size ());
+			if (decoded < i2p::data::DEFAULT_IDENTITY_SIZE || decoded > maxDestination) return false;
+			const auto extended = bufbe16toh (destination.data () + i2p::data::DEFAULT_IDENTITY_SIZE - 2);
+			if (extended > decoded - i2p::data::DEFAULT_IDENTITY_SIZE
+				|| i2p::data::DEFAULT_IDENTITY_SIZE + extended != decoded)
+				return false;
+			if (destination[i2p::data::DEFAULT_IDENTITY_SIZE - 3] == i2p::data::CERTIFICATE_TYPE_KEY && extended < 4)
+				return false;
+			std::array<uint8_t, i2p::data::IdentHash::len> hash { };
+			SHA256 (destination.data (), decoded, hash.data ());
+			addHash (i2p::data::IdentHash (hash.data ()));
+			return true;
+		};
 		if (buf.front () == 'l')
 		{
-			// BEP 3 list-of-dicts form: an I2P tracker encodes the 32-byte
-			// destination hash in "ip" with I2P base64. "port" is meaningless
-			// on I2P and is ignored. Each malformed entry is skipped on its
-			// own without discarding the rest of the response.
+			// BEP 3 list form. Java accepts non-compact dictionaries
+			// ("peer id" plus a full base64 I2P Destination in "ip") and
+			// legacy 32-byte byte-string hashes. Native trackers may still
+			// put a base64 32-byte hash in "ip" without "peer id". Each
+			// malformed entry is skipped without discarding the list.
+			size_t inspected = 0;
 			auto len = ParseList (buf,
-				[&peers] (std::string_view entry) -> size_t
+				[&peers, &inspected, &addHash, &decodeDestination] (std::string_view entry) -> size_t
 				{
+					if (peers.size () >= MAX_PEERS_PER_TRACKER_RESPONSE) return 0;
+					if (++inspected > MAX_PEERS_PER_TRACKER_RESPONSE * 4) return 0;
 					auto [dict, dictLen] = ExtractDictionary (entry);
-					if (!dictLen) return 0; // malformed entry: let ParseList skip it
-					auto ip = dict.find ("ip");
-					if (ip == dict.end ()) return dictLen;
-					auto [encoded, encodedLen] = ExtractByteString (ip->second);
-					if (!encodedLen) return dictLen;
-					std::array<uint8_t, i2p::data::IdentHash::len> hash { };
-					if (i2p::data::Base64ToByteStream (encoded, hash.data (), hash.size ()) != hash.size ())
+					if (dictLen)
+					{
+						auto ip = dict.find ("ip");
+						if (ip == dict.end ()) return dictLen;
+						auto [encoded, encodedLen] = ExtractByteString (ip->second);
+						if (!encodedLen) return dictLen;
+						if (auto peerId = dict.find ("peer id"); peerId != dict.end ())
+						{
+							const auto parsedId = ExtractByteString (peerId->second);
+							if (!parsedId.second) return dictLen;
+							(void)decodeDestination (encoded);
+							return dictLen;
+						}
+						// Legacy native hash-in-ip compatibility.
+						if (encoded.size () > 44) return dictLen;
+						std::array<uint8_t, i2p::data::IdentHash::len> hash { };
+						if (i2p::data::Base64ToByteStream (encoded, hash.data (), hash.size ()) == hash.size ())
+							addHash (i2p::data::IdentHash (hash.data ()));
 						return dictLen;
-					if (peers.size () >= MAX_PEERS_PER_TRACKER_RESPONSE) return dictLen;
-					i2p::data::IdentHash ident (hash.data ());
-					if (!ident.IsZero ()) peers.emplace (std::move (ident));
-					return dictLen;
+					}
+					auto [raw, rawLen] = ExtractByteString (entry);
+					if (rawLen && raw.size () == i2p::data::IdentHash::len)
+					{
+						addHash (i2p::data::IdentHash (reinterpret_cast<const uint8_t *> (raw.data ())));
+						return rawLen;
+					}
+					return 0;
 				});
 			if (!len)
 			{
@@ -5716,6 +5765,21 @@ namespace torrents
 		m_IsHandshakeSent = true;
 	}
 
+	namespace
+	{
+		bool AllowsCommentOnlySeedConnection (
+			const Torrent & torrent, uint8_t remoteCommentID, bool extendedHandshakeReceived)
+		{
+			if (!torrent.IsValid () || !torrent.IsComplete () || torrent.IsPrivate () || torrent.IsStopped ()
+				|| torrent.IsRemoved () || !torrent.GetCommentStore ().IsEnabled ()
+				|| torrent.GetCommentStore ().VisibleCount () >= MAX_COMMENT_COUNT)
+				return false;
+			// Wait for the BEP10 handshake before judging an unknown remote.
+			return remoteCommentID != 0 || !extendedHandshakeReceived;
+		}
+
+	}
+
 	void PeerConnection::HandleHaveMsg (const uint8_t * buf, size_t len)
 	{
 		if (!m_Torrent || len < 4) return;
@@ -5783,7 +5847,8 @@ namespace torrents
 			}
 		}
 		RefreshInterest ();
-		if (!m_IsInterested && IsRemoteSeed ()) // remote advertised every piece
+		if (!m_IsInterested && IsRemoteSeed ()
+			&& !AllowsCommentOnlySeedConnection (*m_Torrent, m_RemoteMsgIDComment, m_ExtendedHandshakeReceived))
 			Terminate (); // we don't need this connection
 	}
 
@@ -5809,7 +5874,9 @@ namespace torrents
 		m_RemoteBitfield.set ();
 		m_RemoteBitfieldReceived = true;
 		RefreshInterest ();
-		if (!m_IsInterested) Terminate (); // we don't need this connection
+		if (!m_IsInterested
+			&& !AllowsCommentOnlySeedConnection (*m_Torrent, m_RemoteMsgIDComment, m_ExtendedHandshakeReceived))
+			Terminate (); // we don't need this connection
 	}
 
 	void PeerConnection::SendHaveAllMsg ()
@@ -6449,10 +6516,23 @@ namespace torrents
 
 	void PeerConnection::HandleSuggestPieceMsg (const uint8_t * buf, size_t len)
 	{
-		if (len < 4) return;
-		uint32_t index = bufbe32toh (buf);
+		if (!m_Torrent || len < 4) return;
+		const uint32_t index = bufbe32toh (buf);
 		LogPrint (eLogDebug, "Torrents: suggest piece msg received ", index);
-		if (IsPieceAvailable (index)) m_SuggestedPieceIndex = index;
+		const size_t numPieces = m_Torrent->GetNumPieces ();
+		if (index >= numPieces) return;
+		if (m_RemoteBitfield.size () != numPieces)
+		{
+			m_RemoteBitfield.resize (numPieces);
+			m_RemoteBitfield.reset ();
+		}
+		// BEP 6 SUGGEST also indicates availability, like HAVE. Preserve
+		// the suggestion hint without letting it override request policy.
+		m_RemoteBitfield.set (index);
+		m_RemoteBitfieldReceived = true;
+		m_SuggestedPieceIndex = static_cast<int> (index);
+		RefreshInterest ();
+		if (m_IsInterested && m_LastRequestedPieceIndex < 0 && !m_IsChoked) RequestNextBlocks ();
 	}
 
 	void PeerConnection::HandleAllowedFastMsg (const uint8_t *, size_t)
@@ -6594,6 +6674,9 @@ namespace torrents
 			// BEP5: the advertisement checks DHT support and its own interval.
 			SendDHTPortAdvertisement ();
 			RequestComments ();
+			if (m_RemoteBitfieldReceived && !m_IsInterested && IsRemoteSeed ()
+				&& !AllowsCommentOnlySeedConnection (*m_Torrent, m_RemoteMsgIDComment, true))
+				Terminate ();
 		}
 		else
 		{
@@ -6727,7 +6810,7 @@ namespace torrents
 	void PeerConnection::RequestComments ()
 	{
 		if (!m_Torrent || !m_Torrent->IsValid () || m_Torrent->IsPrivate ()
-			|| !m_Torrent->GetCommentStore ().IsEnabled () || !m_RemoteMsgIDComment)
+			|| !m_Torrent->GetCommentStore ().IsEnabled ())
 			return;
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		const auto revision = m_Torrent->GetCommentStore ().Revision ();
@@ -6740,6 +6823,20 @@ namespace torrents
 		const bool revisionChanged = revision != m_LastCommentRequestRevision;
 		const auto minInterval = revisionChanged ? COMMENT_REQUEST_MIN_INTERVAL : COMMENT_REQUEST_PERIODIC_INTERVAL;
 		if (m_LastCommentRequest && (now < m_LastCommentRequest || now - m_LastCommentRequest < minInterval)) return;
+		if (!m_RemoteMsgIDComment)
+		{
+			// Java PeerCoordinator failsafe: a complete seed stops dialing
+			// after ten peers that do not advertise ut_comment. Throttle the
+			// same connection so keep-alive ticks do not inflate the count.
+			if (m_Torrent->IsComplete () && !m_Torrent->IsStopped () && !m_Torrent->IsRemoved ())
+			{
+				if (auto tunnel = GetTorrentsTunnel ())
+					tunnel->NoteCommentDiscoveryUnsupported (m_Torrent, now);
+				m_LastCommentRequest = now;
+				m_LastCommentRequestRevision = revision;
+			}
+			return;
+		}
 		// Ask for as many entries as the bounded local store can still take
 		// (Java's CommentSet.MAX_SIZE - size), which is at most 256; the
 		// peer's reply encoder still drops entries to fit the 16 KiB wire
@@ -6748,6 +6845,7 @@ namespace torrents
 		if (visible >= MAX_COMMENT_COUNT) return;
 		m_LastCommentRequest = now;
 		m_LastCommentRequestRevision = revision;
+		if (auto tunnel = GetTorrentsTunnel ()) tunnel->MarkCommentDiscoveryRequested (m_Torrent, now);
 		SendExtendedMsg (m_RemoteMsgIDComment, EncodeTorrentCommentRequest (MAX_COMMENT_COUNT - visible));
 	}
 
@@ -6947,8 +7045,12 @@ namespace torrents
 	void PeerConnection::HandleI2PPEXExtension (const uint8_t * buf, size_t len)
 	{
 		if (!m_Torrent || m_Torrent->IsPrivate ()) return;
-		if (m_Torrent->IsComplete ()) return;
 		const auto now = i2p::util::GetMonotonicSeconds ();
+		if (m_Torrent->IsComplete ())
+		{
+			auto tunnel = GetTorrentsTunnel ();
+			if (!tunnel || !tunnel->NeedsCommentDiscovery (m_Torrent, now)) return;
+		}
 		if (!m_PexReceiveWindow || now >= m_PexReceiveWindow + PEER_PEX_RECEIVE_WINDOW)
 		{
 			m_PexReceiveWindow = now;

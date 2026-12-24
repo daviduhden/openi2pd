@@ -104,6 +104,46 @@ namespace data
 			sizes = *found;
 			return true;
 		}
+
+		constexpr bool IsRSAKeyType (SigningKeyType type)
+		{
+			return type >= SIGNING_KEY_TYPE_RSA_SHA256_2048 && type <= SIGNING_KEY_TYPE_RSA_SHA512_4096;
+		}
+
+		bool GetRSASigningParameters (SigningKeyType type, size_t & keyLen, const EVP_MD *& hash)
+		{
+			switch (type)
+			{
+			case SIGNING_KEY_TYPE_RSA_SHA256_2048:
+				keyLen = 256;
+				hash = EVP_sha256 ();
+				return true;
+			case SIGNING_KEY_TYPE_RSA_SHA384_3072:
+				keyLen = 384;
+				hash = EVP_sha384 ();
+				return true;
+			case SIGNING_KEY_TYPE_RSA_SHA512_4096:
+				keyLen = 512;
+				hash = EVP_sha512 ();
+				return true;
+			default: return false;
+			}
+		}
+
+		// Prove that a private RSA key signs and that the supplied
+		// verifier (configured for the Java byte[] DigestInfo mode)
+		// accepts the result before installing the signer.
+		bool ValidateRSASigningKeyPair (
+			const i2p::crypto::Signer & signer, const i2p::crypto::Verifier & verifier)
+		{
+			static constexpr uint8_t probe[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'r', 's', 'a', '-',
+				'k', 'e', 'y', '-', 'p', 'a', 'i', 'r' };
+			std::array<uint8_t, 512> proof { };
+			const bool ok = signer.Sign (probe, sizeof (probe), proof.data ())
+				&& verifier.Verify (probe, sizeof (probe), proof.data ());
+			OPENSSL_cleanse (proof.data (), proof.size ());
+			return ok;
+		}
 	} // namespace
 
 	Identity & Identity::operator= (const Keys & keys)
@@ -559,6 +599,17 @@ namespace data
 		return false;
 	}
 
+	bool IdentityEx::Verify (const uint8_t * buf, size_t len, const uint8_t * signature,
+		i2p::crypto::RSASignatureMode rsaMode) const
+	{
+		if (!m_Verifier) return false;
+		if (!IsRSA () || rsaMode == i2p::crypto::RSASignatureMode::LegacyAny)
+			return m_Verifier->Verify (buf, len, signature);
+		std::unique_ptr<i2p::crypto::Verifier> verifier (CreateVerifier (GetSigningKeyType (), rsaMode));
+		if (!verifier || !ConfigureVerifier (*verifier)) return false;
+		return verifier->Verify (buf, len, signature);
+	}
+
 	SigningKeyType IdentityEx::GetSigningKeyType () const
 	{
 		if (m_StandardIdentity.certificate[0] == CERTIFICATE_TYPE_KEY && m_ExtendedLen >= 2)
@@ -579,7 +630,7 @@ namespace data
 		return CRYPTO_KEY_TYPE_ELGAMAL;
 	}
 
-	i2p::crypto::Verifier * IdentityEx::CreateVerifier (SigningKeyType keyType)
+	i2p::crypto::Verifier * IdentityEx::CreateVerifier (SigningKeyType keyType, i2p::crypto::RSASignatureMode rsaMode)
 	{
 		switch (keyType)
 		{
@@ -594,12 +645,75 @@ namespace data
 		case SIGNING_KEY_TYPE_GOSTR3410_TC26_A_512_GOSTR3411_512:
 			return new i2p::crypto::GOSTR3410_512_Verifier (i2p::crypto::eGOSTR3410TC26A512);
 		case SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519: return new i2p::crypto::RedDSA25519Verifier ();
-		case SIGNING_KEY_TYPE_RSA_SHA256_2048: return new i2p::crypto::RSAVerifier (256, EVP_sha256 ());
-		case SIGNING_KEY_TYPE_RSA_SHA384_3072: return new i2p::crypto::RSAVerifier (384, EVP_sha384 ());
-		case SIGNING_KEY_TYPE_RSA_SHA512_4096: return new i2p::crypto::RSAVerifier (512, EVP_sha512 ());
+		case SIGNING_KEY_TYPE_RSA_SHA256_2048: return new i2p::crypto::RSAVerifier (256, EVP_sha256 (), rsaMode);
+		case SIGNING_KEY_TYPE_RSA_SHA384_3072: return new i2p::crypto::RSAVerifier (384, EVP_sha384 (), rsaMode);
+		case SIGNING_KEY_TYPE_RSA_SHA512_4096: return new i2p::crypto::RSAVerifier (512, EVP_sha512 (), rsaMode);
 		default: LogPrint (eLogError, "Identity: Signing key type ", (int)keyType, " is not supported");
 		}
 		return nullptr;
+	}
+
+	bool IdentityEx::ConfigureVerifier (i2p::crypto::Verifier & verifier) const
+	{
+		auto keyLen = verifier.GetPublicKeyLen ();
+		const auto keyType = GetSigningKeyType ();
+		if (keyLen <= 128)
+		{
+			verifier.SetPublicKey (m_StandardIdentity.signingKey + 128 - keyLen);
+			return true;
+		}
+		if (IsRSAKeyType (keyType))
+		{
+			// RSA public keys are the modulus: 128 bytes in the
+			// standard identity and the remainder in the key
+			// certificate, like P-521. Handle this before the PQ
+			// branch, which uses a different layout.
+			std::vector<uint8_t> signingKey (keyLen);
+			memcpy (signingKey.data (), m_StandardIdentity.signingKey, 128);
+			size_t excessLen = keyLen - 128;
+			const uint8_t * extended = GetExtendedBuffer ();
+			if (!extended || m_ExtendedLen < 4 + excessLen)
+			{
+				LogPrint (eLogError, "Identity: Key certificate has no room for RSA signing key type ", (int)keyType);
+				return false;
+			}
+			memcpy (signingKey.data () + 128, extended + 4, excessLen);
+			verifier.SetPublicKey (signingKey.data ());
+			return true;
+		}
+#if OPENSSL_PQ
+		if (keyLen > 384)
+		{
+			// for post-quantum
+			size_t excessLen = keyLen - 384;
+			const uint8_t * extended = GetExtendedBuffer ();
+			if (!extended || m_ExtendedLen < 4 + excessLen)
+			{
+				LogPrint (eLogError, "Identity: Key certificate has no room for signing key type ", (int)keyType);
+				return false;
+			}
+			std::vector<uint8_t> signingKey (keyLen);
+			memcpy (signingKey.data (), m_StandardIdentity, 384);
+			memcpy (signingKey.data () + 384, extended + 4,
+				excessLen); // right after signing and crypto key types
+			verifier.SetPublicKey (signingKey.data ());
+			return true;
+		}
+#endif
+		// for P521
+		std::vector<uint8_t> signingKey (keyLen);
+		memcpy (signingKey.data (), m_StandardIdentity.signingKey, 128);
+		size_t excessLen = keyLen - 128;
+		const uint8_t * extended = GetExtendedBuffer ();
+		if (!extended || m_ExtendedLen < 4 + excessLen)
+		{
+			LogPrint (eLogError, "Identity: Key certificate has no room for signing key type ", (int)keyType);
+			return false;
+		}
+		memcpy (signingKey.data () + 128, extended + 4,
+			excessLen); // right after signing and crypto key types
+		verifier.SetPublicKey (signingKey.data ());
+		return true;
 	}
 
 	void IdentityEx::CreateVerifier ()
@@ -612,73 +726,8 @@ namespace data
 		if (!m_Verifier)
 		{
 			std::unique_ptr<i2p::crypto::Verifier> verifier (CreateVerifier (GetSigningKeyType ()));
-			if (verifier)
-			{
-				auto keyLen = verifier->GetPublicKeyLen ();
-				const auto keyType = GetSigningKeyType ();
-				const bool isRSA
-					= keyType >= SIGNING_KEY_TYPE_RSA_SHA256_2048 && keyType <= SIGNING_KEY_TYPE_RSA_SHA512_4096;
-				if (keyLen <= 128)
-					verifier->SetPublicKey (m_StandardIdentity.signingKey + 128 - keyLen);
-				else if (isRSA)
-				{
-					// RSA public keys are the modulus: 128 bytes in the
-					// standard identity and the remainder in the key
-					// certificate, like P-521. Handle this before the PQ
-					// branch, which uses a different layout.
-					std::vector<uint8_t> signingKey (keyLen);
-					memcpy (signingKey.data (), m_StandardIdentity.signingKey, 128);
-					size_t excessLen = keyLen - 128;
-					const uint8_t * extended = GetExtendedBuffer ();
-					if (!extended || m_ExtendedLen < 4 + excessLen)
-					{
-						LogPrint (
-							eLogError, "Identity: Key certificate has no room for RSA signing key type ", (int)keyType);
-						m_Verifier = nullptr;
-						return;
-					}
-					memcpy (signingKey.data () + 128, extended + 4, excessLen);
-					verifier->SetPublicKey (signingKey.data ());
-				}
-#if OPENSSL_PQ
-				else if (keyLen > 384)
-				{
-					// for post-quantum
-					size_t excessLen = keyLen - 384;
-					const uint8_t * extended = GetExtendedBuffer ();
-					if (!extended || m_ExtendedLen < 4 + excessLen)
-					{
-						LogPrint (eLogError, "Identity: Key certificate has no room for signing key type ",
-							(int)GetSigningKeyType ());
-						return;
-					}
-					std::vector<uint8_t> signingKey (keyLen);
-					memcpy (signingKey.data (), m_StandardIdentity, 384);
-					memcpy (signingKey.data () + 384, extended + 4,
-						excessLen); // right after signing and crypto key types
-					verifier->SetPublicKey (signingKey.data ());
-				}
-#endif
-				else
-				{
-					// for P521
-					std::vector<uint8_t> signingKey (keyLen);
-					memcpy (signingKey.data (), m_StandardIdentity.signingKey, 128);
-					size_t excessLen = keyLen - 128;
-					const uint8_t * extended = GetExtendedBuffer ();
-					if (!extended || m_ExtendedLen < 4 + excessLen)
-					{
-						LogPrint (eLogError, "Identity: Key certificate has no room for signing key type ",
-							(int)GetSigningKeyType ());
-						m_Verifier = nullptr;
-						return;
-					}
-					memcpy (signingKey.data () + 128, extended + 4,
-						excessLen); // right after signing and crypto key types
-					verifier->SetPublicKey (signingKey.data ());
-				}
-			}
-			m_Verifier = std::move (verifier);
+			if (verifier && ConfigureVerifier (*verifier))
+				m_Verifier = std::move (verifier);
 		}
 	}
 
@@ -755,11 +804,13 @@ namespace data
 		{
 			const uint8_t * key = buf + offset;
 			SigningKeyType transientSigType = bufbe16toh (key + 4);
-			std::unique_ptr<i2p::crypto::Verifier> transientVerifier (IdentityEx::CreateVerifier (transientSigType));
+			std::unique_ptr<i2p::crypto::Verifier> transientVerifier (IdentityEx::CreateVerifier (
+				transientSigType, i2p::crypto::RSASignatureMode::DigestInfo));
 			if (!transientVerifier) break;
 			size_t signedLen = OFFLINE_SIGNATURE_HEADER_LENGTH + transientVerifier->GetPublicKeyLen ();
 			size_t offlineSignatureLen = signedLen + blindedVerifier->GetSignatureLen ();
 			if (offset + offlineSignatureLen + transientVerifier->GetPrivateKeyLen () > len) break;
+			transientVerifier->SetPublicKey (key + OFFLINE_SIGNATURE_HEADER_LENGTH);
 			char keyDate[9];
 			// a key is for the day its signature expires at the end of
 			uint32_t keyExpires = bufbe32toh (key);
@@ -779,6 +830,12 @@ namespace data
 				}
 				m_Signer.reset (CreateSigner (transientSigType, key + offlineSignatureLen));
 				if (!m_Signer) return;
+				if (IsRSAKeyType (transientSigType) && !ValidateRSASigningKeyPair (*m_Signer, *transientVerifier))
+				{
+					LogPrint (eLogError, "Identity: b33 offline RSA signing key pair is invalid");
+					m_Signer.reset ();
+					return;
+				}
 				m_SignatureLen = transientVerifier->GetSignatureLen ();
 				m_OfflineSignature.assign (key, key + offlineSignatureLen);
 				m_TransientPrivateKey
@@ -924,7 +981,8 @@ namespace data
 			}
 			SigningKeyType keyType = bufbe16toh (buf + ret);
 			ret += 2; // key type
-			std::unique_ptr<i2p::crypto::Verifier> transientVerifier (IdentityEx::CreateVerifier (keyType));
+			std::unique_ptr<i2p::crypto::Verifier> transientVerifier (
+				IdentityEx::CreateVerifier (keyType, i2p::crypto::RSASignatureMode::DigestInfo));
 			if (!transientVerifier) return 0;
 			auto keyLen = transientVerifier->GetPublicKeyLen ();
 			if (ret > len || keyLen > len - ret) return 0;
@@ -932,7 +990,8 @@ namespace data
 			ret += keyLen;
 			auto offlineSignatureLen = m_Public->GetSignatureLen ();
 			if (ret > len || offlineSignatureLen > len - ret) return 0;
-			if (!m_Public->Verify (offlineInfo, keyLen + 6, buf + ret))
+			if (!m_Public->Verify (
+					offlineInfo, keyLen + 6, buf + ret, i2p::crypto::RSASignatureMode::DigestInfo))
 			{
 				LogPrint (eLogError, "Identity: Offline signature verification failed");
 				return 0;
@@ -952,12 +1011,18 @@ namespace data
 			ret += m_TransientSigningPrivateKeyLen;
 			CreateSigner (keyType);
 			if (!m_Signer) return 0;
+			if (IsRSAKeyType (keyType) && !ValidateRSASigningKeyPair (*m_Signer, *transientVerifier))
+			{
+				LogPrint (eLogError, "Identity: Offline RSA signing key pair is invalid");
+				return 0;
+			}
 		}
 		else
 		{
 			const auto keyType = m_Public->GetSigningKeyType ();
 			CreateSigner (keyType);
-			if ((keyType == SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519 || keyType == SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519ph)
+			if ((keyType == SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519 || keyType == SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519ph
+					|| IsRSAKeyType (keyType))
 				&& !m_Signer)
 				return 0;
 		}
@@ -1046,8 +1111,8 @@ namespace data
 		if (authorization.size () < OFFLINE_SIGNATURE_HEADER_LENGTH
 			|| bufbe32toh (authorization.data ()) <= i2p::util::GetSecondsSinceEpoch ())
 			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
-		std::unique_ptr<i2p::crypto::Verifier> verifier (
-			IdentityEx::CreateVerifier (bufbe16toh (authorization.data () + 4)));
+		std::unique_ptr<i2p::crypto::Verifier> verifier (IdentityEx::CreateVerifier (
+			bufbe16toh (authorization.data () + 4), i2p::crypto::RSASignatureMode::DigestInfo));
 		if (!verifier || verifier->GetPublicKeyLen () > authorization.size () - OFFLINE_SIGNATURE_HEADER_LENGTH)
 			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
 		verifier->SetPublicKey (authorization.data () + OFFLINE_SIGNATURE_HEADER_LENGTH);
@@ -1068,6 +1133,16 @@ namespace data
 			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
 		if (IsOfflineSignature ())
 			return SignTransient (*m_Signer, m_OfflineSignature, message, signature);
+		if (m_Public->IsRSA ())
+		{
+			// RSA production signatures use Java's byte[] DigestInfo mode
+			// and must not be accepted in the raw prehashed encoding.
+			std::unique_ptr<i2p::crypto::Verifier> verifier (IdentityEx::CreateVerifier (
+				m_Public->GetSigningKeyType (), i2p::crypto::RSASignatureMode::DigestInfo));
+			if (!verifier || !m_Public->ConfigureVerifier (*verifier))
+				return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
+			return m_Signer->SignVerified (message, signature, *verifier);
+		}
 		return m_Signer->SignVerified (message, signature, *m_Public->m_Verifier);
 	}
 
@@ -1094,14 +1169,13 @@ namespace data
 			|| expires <= OfflineExpiration () || m_Public->GetIdentHash () != other.m_Public->GetIdentHash ())
 			return {};
 		const auto & block = other.m_OfflineSignature;
-		const auto type = bufbe16toh (block.data () + 4);
 		const auto length = GetPrivateKeyLen ();
-		if ((type >= SIGNING_KEY_TYPE_RSA_SHA256_2048 && type <= SIGNING_KEY_TYPE_RSA_SHA512_4096)
-			|| !length || length > sizeof (m_PrivateKey) || length != other.GetPrivateKeyLen ()
+		if (!length || length > sizeof (m_PrivateKey) || length != other.GetPrivateKeyLen ()
 			|| CRYPTO_memcmp (m_PrivateKey, other.m_PrivateKey, length) != 0) return {};
 		const auto signature = m_Public->GetSignatureLen ();
 		if (!signature || signature >= block.size () || block.size () - signature <= OFFLINE_SIGNATURE_HEADER_LENGTH
-			|| !m_Public->Verify (block.data (), block.size () - signature, block.data () + block.size () - signature))
+			|| !m_Public->Verify (block.data (), block.size () - signature, block.data () + block.size () - signature,
+				i2p::crypto::RSASignatureMode::DigestInfo))
 			return {};
 		auto candidate = std::make_shared<PrivateKeys> (other);
 		candidate->m_Public = m_Public;
@@ -1158,9 +1232,22 @@ namespace data
 		}
 		else
 		{
-			// public key is not required
-			auto signer = CreateSigner (keyType, m_SigningPrivateKey.data ());
-			if (signer) m_Signer.reset (signer);
+			// public key is not required for DSA/ECDSA/GOST, but an RSA
+			// signer is only installed after proving the identity's public
+			// key matches the n||d private key.
+			std::unique_ptr<i2p::crypto::Signer> signer (CreateSigner (keyType, m_SigningPrivateKey.data ()));
+			if (signer && IsRSAKeyType (keyType) && !IsOfflineSignature ())
+			{
+				std::unique_ptr<i2p::crypto::Verifier> verifier (IdentityEx::CreateVerifier (
+					keyType, i2p::crypto::RSASignatureMode::DigestInfo));
+				if (!verifier || !m_Public->ConfigureVerifier (*verifier)
+					|| !ValidateRSASigningKeyPair (*signer, *verifier))
+				{
+					LogPrint (eLogError, "Identity: RSA signing key pair is invalid");
+					signer.reset ();
+				}
+			}
+			if (signer) m_Signer = std::move (signer);
 		}
 	}
 
@@ -1174,9 +1261,14 @@ namespace data
 		case SIGNING_KEY_TYPE_RSA_SHA256_2048:
 		case SIGNING_KEY_TYPE_RSA_SHA384_3072:
 		case SIGNING_KEY_TYPE_RSA_SHA512_4096:
-			LogPrint (eLogError, "Identity: RSA signing key type ", (int)keyType,
-				" is verification-only; no RSA signer is available");
-			break;
+		{
+			size_t keyLen = 0;
+			const EVP_MD * hash = nullptr;
+			if (!GetRSASigningParameters (keyType, keyLen, hash)) break;
+			auto signer = std::make_unique<i2p::crypto::RSASigner> (
+				keyLen, hash, priv, i2p::crypto::RSASignatureMode::DigestInfo);
+			return signer->IsValid () ? signer.release () : nullptr;
+		}
 		case SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519:
 		{
 			auto signer = std::make_unique<i2p::crypto::EDDSA25519Signer> (priv);
@@ -1312,6 +1404,8 @@ namespace data
 				isDestination ? nullptr : publicKey, signingPublicKey.data (), type, cryptoType);
 
 			keys.CreateSigner ();
+			if (IsRSAKeyType (type) && !keys.m_Signer)
+				throw std::runtime_error ("Identity: RSA signing key validation failed");
 			return keys;
 		}
 		if (cryptoType == CRYPTO_KEY_TYPE_ELGAMAL)
@@ -1359,12 +1453,12 @@ namespace data
 		case SIGNING_KEY_TYPE_RSA_SHA256_2048:
 		case SIGNING_KEY_TYPE_RSA_SHA384_3072:
 		case SIGNING_KEY_TYPE_RSA_SHA512_4096:
-			// RSA verification is implemented, but RSA signing/key generation
-			// is not. Do not label an EdDSA key as RSA: the certificate and
-			// the key would disagree.
-			LogPrint (eLogError, "Identity: RSA signature type ", (int)type,
-				" supports verification only; key generation is not available");
+		{
+			SigningKeySizes sizes { };
+			if (!GetSigningKeySizes (type, sizes)) return fail ();
+			if (i2p::crypto::CreateRSARandomKeys (sizes.publicKey, priv, pub)) return true;
 			return fail ();
+		}
 		case SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519: return i2p::crypto::CreateEDDSA25519RandomKeys (priv, pub);
 		case SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519ph: return i2p::crypto::CreateEDDSA25519RandomKeys (priv, pub);
 		case SIGNING_KEY_TYPE_GOSTR3410_CRYPTO_PRO_A_GOSTR3411_256:

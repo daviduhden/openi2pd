@@ -25,6 +25,7 @@
 #include "Blocklist.h"
 #include "Identity.h"
 #include "I2PEndian.h"
+#include "NetDb.hpp"
 #include "Profiling.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
@@ -35,6 +36,25 @@
 
 namespace i2p
 {
+struct RouterPublicationTestAccess
+{
+	static void InitializeLocal (const data::PrivateKeys & keys)
+	{
+		context.m_Keys = keys;
+		auto & local = context.GetRouterInfo ();
+		local.SetRouterIdentity (keys.GetPublic ());
+		const uint8_t key[32] { 0x11 };
+		const uint8_t iv[16] { 0x22 };
+		const auto host = boost::asio::ip::make_address ("10.0.0.1");
+		local.AddNTCP2Address (key, iv, host, 12345);
+		local.AddSSU2Address (key, key, host, 12345);
+		local.SetProperty ("netId", std::to_string (context.GetNetID ()));
+		local.SetProperty ("router.version", "2.14.0");
+		local.SetProperty ("caps", "O");
+		assert (local.CreateBuffer (keys));
+	}
+};
+
 namespace tunnel
 {
 	struct TunnelPoolTestAccess
@@ -43,8 +63,38 @@ namespace tunnel
 		{
 			return pool.CanReuseTunnelPeers (tunnel);
 		}
+		static bool SelectPeers (TunnelPool & pool, Path & path, bool inbound)
+		{
+			return pool.SelectPeers (path, inbound);
+		}
+		static bool SelectExplicitPeers (TunnelPool & pool, Path & path, bool inbound)
+		{
+			return pool.SelectExplicitPeers (path, inbound);
+		}
+		static bool ValidatePeers (const TunnelPool & pool,
+			std::vector<std::shared_ptr<const i2p::data::IdentityEx>> & peers, bool inbound)
+		{
+			return pool.ValidatePeers (peers, inbound);
+		}
 	};
 }
+}
+
+namespace i2p::data
+{
+struct NetDbLifecycleTestAccess
+{
+	static void InsertStored (NetDb & database, const std::shared_ptr<RouterInfo> & router)
+	{
+		std::lock_guard lock (database.m_RouterInfosMutex);
+		database.m_RouterInfos[router->GetIdentHash ()] = router;
+	}
+	static void ClearStored (NetDb & database)
+	{
+		std::lock_guard lock (database.m_RouterInfosMutex);
+		database.m_RouterInfos.clear ();
+	}
+};
 }
 
 namespace
@@ -83,8 +133,9 @@ void AppendParam (std::string & out, std::string_view key, std::string_view valu
 	out.push_back (';');
 }
 
-std::vector<uint8_t> BuildRouterInfo (
-	const PrivateKeys & keys, const std::string & version, const std::string & caps, bool withAddress)
+std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, const std::string & version,
+	const std::string & caps, bool withAddress, std::string_view style = "SSU2",
+	std::string_view host = "8.8.8.8")
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, i2p::util::GetMillisecondsSinceEpoch ());
@@ -93,10 +144,12 @@ std::vector<uint8_t> BuildRouterInfo (
 	{
 		body.push_back (8); // cost
 		AppendBe64 (body, 0); // date
-		AppendString (body, "SSU2");
+		AppendString (body, style);
 		std::string options;
-		AppendParam (options, "host", "8.8.8.8");
-		AppendParam (options, "i", ByteStreamToBase64 (std::vector<uint8_t> (32, 0x22).data (), 32));
+		AppendParam (options, "host", host);
+		const bool ntcp = style == "NTCP2";
+		AppendParam (options, "i",
+			ByteStreamToBase64 (std::vector<uint8_t> (ntcp ? 16 : 32, 0x22).data (), ntcp ? 16 : 32));
 		AppendParam (options, "port", "12345");
 		AppendParam (options, "s", ByteStreamToBase64 (std::vector<uint8_t> (32, 0x11).data (), 32));
 		AppendParam (options, "v", "2");
@@ -125,9 +178,10 @@ std::vector<uint8_t> BuildRouterInfo (
 }
 
 std::shared_ptr<RouterInfo> MakeRouter (const PrivateKeys & keys, const std::string & version = "2.14.0",
-	const std::string & caps = "O", bool withAddress = true)
+	const std::string & caps = "O", bool withAddress = true, std::string_view style = "SSU2",
+	std::string_view host = "8.8.8.8")
 {
-	auto buffer = BuildRouterInfo (keys, version, caps, withAddress);
+	auto buffer = BuildRouterInfo (keys, version, caps, withAddress, style, host);
 	auto router = std::make_shared<RouterInfo> (buffer.data (), buffer.size ());
 	assert (!router->GetIdentHash ().IsZero ());
 	return router;
@@ -354,6 +408,87 @@ void TestNoReuseOfFailedPath ()
 
 	i2p::tunnel::tunnels.DeleteTunnelPool (pool);
 }
+
+void TestExplicitAndReusePathAdmission ()
+{
+	auto localKeys = MakeEciesKeys ();
+	RouterPublicationTestAccess::InitializeLocal (localKeys);
+	auto ssuA = MakeRouter (MakeEciesKeys (), "2.14.0", "O", true, "SSU2", "8.8.8.8");
+	auto ntcpB = MakeRouter (MakeEciesKeys (), "2.14.0", "O", true, "NTCP2", "9.9.9.9");
+	auto ssuC = MakeRouter (MakeEciesKeys (), "2.14.0", "O", true, "SSU2", "1.1.1.1");
+	assert (ssuA->GetCompatibleTransports (true) == RouterInfo::eSSU2V4);
+	assert (ntcpB->GetCompatibleTransports (true) == RouterInfo::eNTCP2V4);
+	for (const auto & router : { ssuA, ntcpB, ssuC })
+		NetDbLifecycleTestAccess::InsertStored (netdb, router);
+
+	auto pool = std::make_shared<TunnelPool> (2, 2, 1, 1, 0, 0, false);
+	using Access = TunnelPoolTestAccess;
+
+	// Outbound explicit path order: each hop must reach the next one.
+	pool->SetExplicitPeers ({ ssuA->GetIdentHash (), ntcpB->GetIdentHash () });
+	Path path;
+	assert (!Access::SelectExplicitPeers (*pool, path, false));
+	assert (path.peers.empty ());
+	pool->SetExplicitPeers ({ ssuA->GetIdentHash (), ssuC->GetIdentHash () });
+	assert (Access::SelectExplicitPeers (*pool, path, false));
+	assert (path.peers.size () == 2 && path.peers[0]->GetIdentHash () == ssuA->GetIdentHash ()
+		&& path.peers[1]->GetIdentHash () == ssuC->GetIdentHash ());
+
+	// Inbound path selection order is local outward; CreateInboundTunnel
+	// reverses it into TunnelConfig hop order.
+	path = Path {};
+	pool->SetExplicitPeers ({ ssuA->GetIdentHash (), ntcpB->GetIdentHash () });
+	assert (!Access::SelectExplicitPeers (*pool, path, true));
+	pool->SetExplicitPeers ({ ssuA->GetIdentHash (), ssuC->GetIdentHash () });
+	assert (Access::SelectExplicitPeers (*pool, path, true));
+
+	// Reuse validation receives TunnelConfig hop order (reverse of the
+	// selection order for inbound) and checks adjacent hops.
+	std::vector<std::shared_ptr<const IdentityEx>> configValid { ssuA->GetRouterIdentity (),
+		ssuC->GetRouterIdentity () };
+	assert (Access::ValidatePeers (*pool, configValid, false));
+	std::vector<std::shared_ptr<const IdentityEx>> configMismatch { ssuA->GetRouterIdentity (),
+		ntcpB->GetRouterIdentity () };
+	assert (!Access::ValidatePeers (*pool, configMismatch, false));
+	std::vector<std::shared_ptr<const IdentityEx>> inboundValid { ssuC->GetRouterIdentity (),
+		ssuA->GetRouterIdentity () };
+	assert (Access::ValidatePeers (*pool, inboundValid, true));
+	// The old ourRouter-for-every-hop check accepted both hops against the
+	// local dual-stack RouterInfo while the actual adjacent hops disagree.
+	std::vector<std::shared_ptr<const IdentityEx>> inboundMismatch { ntcpB->GetRouterIdentity (),
+		ssuA->GetRouterIdentity () };
+	assert (!Access::ValidatePeers (*pool, inboundMismatch, true));
+	NetDbLifecycleTestAccess::ClearStored (netdb);
+}
+
+void TestRestrictedFirstHopAdmission ()
+{
+	auto localKeys = MakeEciesKeys ();
+	RouterPublicationTestAccess::InitializeLocal (localKeys);
+	auto good = MakeRouter (MakeEciesKeys (), "2.14.0", "O", true, "SSU2", "6.6.6.6");
+	auto old = MakeRouter (MakeEciesKeys (), "0.9.1", "L", true, "SSU2", "5.5.5.5");
+	NetDbLifecycleTestAccess::InsertStored (netdb, good);
+	NetDbLifecycleTestAccess::InsertStored (netdb, old);
+
+	auto pool = std::make_shared<TunnelPool> (1, 1, 1, 1, 0, 0, false);
+	using Access = TunnelPoolTestAccess;
+	Path path;
+	pool->SetTrustedRouters ({ old->GetIdentHash () });
+	assert (!Access::SelectPeers (*pool, path, false));
+	path = Path {};
+	pool->SetTrustedRouters ({ good->GetIdentHash () });
+	assert (Access::SelectPeers (*pool, path, false));
+	assert (path.peers.size () == 1 && path.peers.front ()->GetIdentHash () == good->GetIdentHash ());
+
+	// GetRestrictedPeer/GetRandomRouterInFamily output is only a
+	// candidate; the same admission predicate rejects an old router.
+	pool->SetTrustedRouters ({});
+	i2p::transport::transports.RestrictRoutesToRouters ({ old->GetIdentHash () });
+	path = Path {};
+	assert (!Access::SelectPeers (*pool, path, false));
+	i2p::transport::transports.RestrictRoutesToRouters ({});
+	NetDbLifecycleTestAccess::ClearStored (netdb);
+}
 }
 
 int main ()
@@ -364,5 +499,7 @@ int main ()
 	TestPathDiversity ();
 	TestFarEndTransports ();
 	TestNoReuseOfFailedPath ();
+	TestExplicitAndReusePathAdmission ();
+	TestRestrictedFirstHopAdmission ();
 	return 0;
 }

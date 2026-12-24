@@ -67,7 +67,8 @@ namespace client
 	{
 	public:
 		using Clock = std::chrono::steady_clock;
-		explicit IRCClientFilter (bool outbound) : m_Outbound (outbound) { }
+		explicit IRCClientFilter (bool outbound,
+			std::shared_ptr<std::string> expectedPong = nullptr);
 		~IRCClientFilter ();
 		/// Replace output with complete permitted lines. False
 		/// requires closing the connection and discarding output.
@@ -76,10 +77,90 @@ namespace client
 		bool Expired (Clock::time_point now) const;
 
 	private:
+		void FilterLine (std::string_view line, std::string & output);
+
 		bool m_Outbound;
+		std::shared_ptr<std::string> m_ExpectedPong;
 		std::string m_Line;
 		Clock::time_point m_Started {}, m_Window {};
 		size_t m_Count = 0;
+	};
+
+	/// Google-style IRC server host-mangling options. Java
+	/// I2PTunnelIRCServer options map directly onto these fields.
+	enum class IRCServerMethod
+	{
+		eUser, // Rewrite the USER hostname field.
+		eWebirc // Prefix a WEBIRC command before client data.
+	};
+
+	struct IRCServerOptions
+	{
+		IRCServerMethod method = IRCServerMethod::eUser;
+		/// Optional cloaking passphrase. Empty selects a random 32-byte
+		/// key generated once per tunnel. A nonempty value is trimmed
+		/// and SHA-256 hashed like Java. Treated as a secret.
+		std::string cloakKey;
+		std::string fakeHostname = "%f.b32.i2p";
+		/// Treated as a secret and never logged.
+		std::string webircPassword;
+		std::string webircSpoofIP = "127.0.0.1";
+		IRCServerOptions () = default;
+		IRCServerOptions (const IRCServerOptions &) = default;
+		IRCServerOptions & operator= (const IRCServerOptions & other);
+		~IRCServerOptions ();
+	};
+
+	/// Parse `ircserver.method` (`user` or `webirc`, ASCII
+	/// case-insensitive). Invalid values return false.
+	bool ParseIRCServerMethod (std::string_view text, IRCServerMethod & method);
+	/// Validate all options without echoing secret or operand values.
+	bool ValidateIRCServerOptions (const IRCServerOptions & options, std::string & error);
+	/// SHA-256 of the trimmed UTF-8 passphrase, matching Java.
+	std::array<uint8_t, 32> DeriveIRCServerCloakKey (std::string_view passphrase);
+	/// SHA-256(destination bytes || cloak key), Base32 encoded and
+	/// substituted into `%f` (destination hash) / `%c` (cloak).
+	std::string FormatIRCServerCloakHost (const i2p::data::IdentityEx & identity,
+		const std::array<uint8_t, 32> & cloakKey, std::string_view fakeHostname);
+	/// Build the one-shot WEBIRC command for method=webirc; empty on
+	/// an invalid option combination. The password is never logged.
+	std::string FormatIRCServerWebIrcCommand (
+		const IRCServerOptions & options, std::string_view cloakedHostname);
+
+	/// Bounded registration parser for an IRC server tunnel (`method=user`).
+	/// It owns a persistent line buffer across feeds, only processes
+	/// complete lines, enforces a 1024-byte line / 10-line / 30-second
+	/// absolute limit, rejects HTTP/BitTorrent/Gnutella first lines and
+	/// rewrites only the USER hostname to the configured cloak.
+	class IRCServerRegistrationParser
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		enum class Result
+		{
+			ePending,
+			eComplete,
+			eRegistrationError,
+			eTimeout
+		};
+		static constexpr size_t MAX_LINE_LENGTH = 1024;
+		static constexpr size_t MAX_LINES = 10;
+		static constexpr size_t MAX_REGISTRATION_BYTES = MAX_LINES * (MAX_LINE_LENGTH + 2);
+		static constexpr int64_t TIMEOUT_SECONDS = 30;
+		explicit IRCServerRegistrationParser (std::string cloakedHostname,
+			Clock::time_point started = Clock::now ());
+		~IRCServerRegistrationParser ();
+		Result Feed (std::string_view input, std::string & output, Clock::time_point now);
+		bool Expired (Clock::time_point now) const;
+		bool IsComplete () const { return m_Complete; }
+		void Clear ();
+
+	private:
+		std::string m_Hostname, m_Line, m_Pending;
+		Clock::time_point m_Started;
+		size_t m_Lines = 0;
+		bool m_Complete = false;
+		bool m_Failed = false;
 	};
 
 	/// Server identity for a local client tunnel. Only the public
@@ -151,6 +232,11 @@ namespace client
 
 	protected:
 		virtual void Established ();
+		/// Called before Terminate when the peer stream ends or errors.
+		virtual void OnConnectionEnded () { }
+		/// Called after a local-socket write completes (or fails).
+		virtual void OnWriteCompleted () { }
+		bool IsClosed () const { return m_Closed; }
 
 		void Receive ();
 		void StreamReceive ();
@@ -165,8 +251,15 @@ namespace client
 	private:
 		struct IRCSession
 		{
-			explicit IRCSession (boost::asio::io_context & service) : timer (service) { }
-			IRCClientFilter incoming { false }, outgoing { true };
+			explicit IRCSession (boost::asio::io_context & service)
+				: expectedPong (std::make_shared<std::string> ())
+				, incoming (false, expectedPong)
+				, outgoing (true, expectedPong)
+				, timer (service)
+			{
+			}
+			std::shared_ptr<std::string> expectedPong;
+			IRCClientFilter incoming, outgoing;
 			std::string pendingWrite;
 			boost::asio::steady_timer timer;
 			using Clock = IRCClientFilter::Clock;
@@ -251,34 +344,60 @@ namespace client
 		void SendResponse (std::string_view input);
 	};
 
-	/// IRC server-tunnel connection: it prefixes the first outbound line
-	/// with a WEBIRC command (`WEBIRC &lt;pass&gt; cgiirc
-	/// &lt;destination&gt; &lt;local address&gt;`) and replaces the
-	/// hostname field of a `USER` line with the peer destination, so the
-	/// upstream ircd attributes the session to the I2P identity instead of
-	/// the tunnel's local address.
-	/// A missing remote identity closes the connection before formatting
-	/// or writing a WEBIRC credential or a rewritten USER command.
-	/// @warning The WEBIRC password is a credential. It is
-	///          written only into that outbound line and must never reach
-	///          a log, an error page or a diagnostic string.
+	/// IRC server-tunnel connection. In `method=user` it parses a bounded
+	/// persistent registration buffer and rewrites only the USER hostname
+	/// with the keyed SHA-256 cloak; in `method=webirc` it prefixes one
+	/// WEBIRC command with the same cloaked hostname. A missing remote
+	/// identity closes before formatting or writing any credential.
+	/// @warning The WEBIRC password and cloaking key are credentials.
+	///          They are written only into the outbound IRC command or
+	///          cloak computation; they never reach a log, an error reply
+	///          or a diagnostic string, and owned buffers are cleansed.
 	class I2PTunnelConnectionIRC : public I2PTunnelConnection
 	{
 	public:
 		I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
-			const boost::asio::ip::tcp::endpoint & target, const std::string & m_WebircPass,
+			const boost::asio::ip::tcp::endpoint & target, const std::string & webircPass,
 			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr);
-		/// Cleanses the WEBIRC credential and buffered packet text.
+		I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
+			const boost::asio::ip::tcp::endpoint & target, IRCServerOptions options,
+			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr);
+		I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
+			const boost::asio::ip::tcp::endpoint & target, IRCServerOptions options,
+			const std::array<uint8_t, 32> & cloakKey,
+			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr);
+		/// Cleanses credentials, keys and buffered registration text.
 		~I2PTunnelConnectionIRC ();
+		void Terminate () override;
+		/// Deterministic test seam for the registration timeout reply.
+		void ExpireRegistrationForTesting () { HandleRegistrationTimeout (); }
 
 	protected:
+		void Established () override;
 		void Write (const uint8_t * buf, size_t len) override;
+		void OnConnectionEnded () override;
+		void OnWriteCompleted () override;
 
 	private:
+		std::string BuildCloakedHostname () const;
+		void ArmRegistrationTimer ();
+		void CancelRegistrationTimer ();
+		void HandleRegistrationTimeout ();
+		void FailRegistration (std::string_view reply);
+		void CompleteRegistration (std::string & output);
+		void ClearOutput ();
+
 		std::shared_ptr<const i2p::data::IdentityEx> m_From;
-		std::stringstream m_OutPacket, m_InPacket;
-		bool m_NeedsWebIrc;
-		std::string m_WebircPass;
+		IRCServerOptions m_Options;
+		std::array<uint8_t, 32> m_CloakKey { };
+		std::unique_ptr<IRCServerRegistrationParser> m_Registration;
+		std::unique_ptr<boost::asio::steady_timer> m_RegistrationTimer;
+		std::string m_OutPacket;
+		std::chrono::steady_clock::time_point m_RegistrationStarted {};
+		bool m_WebircSent = false;
+		bool m_RegistrationDone = false;
+		bool m_Failed = false;
+		bool m_Terminated = false;
 	};
 
 	/// Client tunnel (local TCP listener to an I2P destination).
@@ -425,6 +544,7 @@ namespace client
 		/// to overload replies. Filter denials remain separate.
 		void SetLimitAction (std::string_view limitAction);
 		bool UsesHTTPRejection () const { return m_HTTPRejection; }
+		const i2p::stream::HTTPRejectionConfig & GetHTTPRejectionConfig () const { return m_HTTPConfig; }
 		bool HasAdmissionPolicy () const { return m_AccessFilter || m_LimitActionConfigured; }
 		// Wire action used for a refused SYN (`limitAction`). Filter denials
 		// default to a silent drop; `limitAction=reset` opts into a signed
@@ -510,7 +630,7 @@ namespace client
 		TunnelAccessRejectAction m_AccessRejectAction;
 		bool m_LimitActionConfigured;
 		bool m_HTTPRejection = false;
-		bool m_HTTPUnavailable = false;
+		i2p::stream::HTTPRejectionConfig m_HTTPConfig;
 		I2PServerTunnelTargetMap m_Targets;
 		mutable std::mutex m_TargetsMutex;
 		std::map<uint16_t, boost::asio::ip::tcp::endpoint> m_ResolvedTargets;
@@ -674,6 +794,9 @@ namespace client
 		I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<ClientDestination> localDestination, const std::string & webircpass, uint16_t inport = 0,
 			bool gzip = true);
+		I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,
+			std::shared_ptr<ClientDestination> localDestination, IRCServerOptions options, uint16_t inport = 0,
+			bool gzip = true);
 		~I2PServerTunnelIRC ();
 
 	protected:
@@ -681,7 +804,8 @@ namespace client
 			std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target) override;
 
 	private:
-		std::string m_WebircPass;
+		IRCServerOptions m_Options;
+		std::array<uint8_t, 32> m_CloakKey { };
 	};
 
 	boost::asio::ip::address GetLoopbackAddressFor (const i2p::data::IdentHash & addr);

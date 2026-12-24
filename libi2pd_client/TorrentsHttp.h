@@ -147,8 +147,29 @@ namespace i2p::torrents
 		using Parser = boost::beast::http::response_parser<boost::beast::http::string_body>;
 		explicit TorrentHttpReader (boost::asio::io_context & service) : m_Timer (service) { }
 
+		/// Java WebPeer accepts both 206 and 200 for a ranged fetch.
+		/// Permanent HTTP failures ban that source for the session.
+		static bool PermanentHttpStatus (unsigned status)
+		{
+			switch (status)
+			{
+			case 301:
+			case 308:
+			case 401:
+			case 403:
+			case 404:
+			case 410:
+			case 414:
+			case 416:
+			case 451: return true;
+			default: return false;
+			}
+		}
+
 		/// Require exact HTTP framing. An EOF-delimited response has
-		/// no declared length and is never imported.
+		/// no declared length and is never imported. A ranged 200 is
+		/// accepted only with the exact requested body length and no
+		/// conflicting Content-Range.
 		static bool Valid (const Parser & parser, std::optional<TorrentHttpRange> range = { })
 		{
 			namespace http = boost::beast::http;
@@ -159,13 +180,27 @@ namespace i2p::torrents
 				|| response.count (http::field::transfer_encoding)) return false;
 			if (!range)
 				return response.result () == http::status::ok && !response.count (http::field::content_range);
-			if (!range->Valid () || response.result () != http::status::partial_content
-				|| response.body ().size () != range->length || response.count (http::field::content_range) != 1)
-				return false;
-			const auto text = response[http::field::content_range];
-			return std::string_view (text.data (), text.size ())
-				== "bytes " + range->Interval () + "/" + std::to_string (range->total);
+			if (!range->Valid () || response.body ().size () != range->length) return false;
+			const auto expected = "bytes " + range->Interval () + "/" + std::to_string (range->total);
+			const auto contentRanges = response.count (http::field::content_range);
+			const auto hasExpectedRange = [&] ()
+			{
+				if (contentRanges != 1) return false;
+				const auto text = response[http::field::content_range];
+				return std::string_view (text.data (), text.size ()) == expected;
+			};
+			if (response.result () == http::status::partial_content)
+				return contentRanges == 1 && hasExpectedRange ();
+			if (response.result () != http::status::ok) return false;
+			// A 200 response that ignored Range is valid only for the
+			// exact byte count requested; if it still advertises a
+			// Content-Range it must describe that same interval.
+			return contentRanges == 0 || (contentRanges == 1 && hasExpectedRange ());
 		}
+
+		/// True when the last failed fetch carried a permanent HTTP
+		/// status (Java WebPeer.fail). The caller may retire the source.
+		bool IsPermanentFailure () const { return m_PermanentFailure; }
 
 		using Clock = std::chrono::steady_clock;
 		static constexpr auto Timeout = std::chrono::seconds (60);
@@ -236,6 +271,10 @@ namespace i2p::torrents
 
 		void Finish (std::string body)
 		{
+			if (!body.empty ())
+				m_PermanentFailure = false;
+			else if (PermanentHttpStatus (m_StatusCode))
+				m_PermanentFailure = true;
 			auto done = std::move (m_Complete);
 			Cancel ();
 			if (done) done (std::move (body));
@@ -264,6 +303,8 @@ namespace i2p::torrents
 			m_Pending.append (bytes);
 			boost::system::error_code ec;
 			const auto used = m_Parser.put (boost::asio::buffer (m_Pending), ec);
+			if (m_Parser.is_header_done () && !m_StatusCode)
+				m_StatusCode = m_Parser.get ().result_int ();
 			if (ec && ec != boost::beast::http::error::need_more) return Finish ({ });
 			m_Pending.erase (0, used);
 			if (m_Parser.is_header_done () && (!m_Parser.content_length () || m_Parser.chunked ()))
@@ -278,6 +319,8 @@ namespace i2p::torrents
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
 		Parser m_Parser;
 		std::optional<TorrentHttpRange> m_Range;
+		unsigned m_StatusCode = 0;
+		bool m_PermanentFailure = false;
 		std::string m_Pending, m_Request;
 	};
 }

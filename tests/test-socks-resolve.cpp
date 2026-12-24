@@ -11,12 +11,16 @@
  *
  */
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
+#include <boost/asio.hpp>
 
 #include "SOCKS.h"
 
@@ -29,8 +33,18 @@ using i2p::proxy::SOCKS5UdpAssociateReply;
 using i2p::proxy::SOCKS_RESOLVE_CACHE_MAX_ENTRIES;
 using i2p::proxy::SOCKS_RESOLVE_CACHE_TTL_MS;
 using i2p::proxy::SOCKS_RESOLVE_FAKE_PREFIX;
+using i2p::proxy::SOCKS_UDP_HEADER_MAX_SIZE;
+using i2p::proxy::SOCKS_UDP_MAX_PACKET_SIZE;
+using i2p::proxy::SOCKS_UDP_MAX_REPLY_MAPPINGS;
+using i2p::proxy::SOCKS_UDP_REPLY_MAPPING_TTL_MS;
 using i2p::proxy::SocksFakeIPv4Address;
 using i2p::proxy::SocksResolveCache;
+using i2p::proxy::SocksUDPReplyMap;
+using i2p::proxy::SocksUDPRequest;
+using i2p::proxy::BuildSocksUDPReply;
+using i2p::proxy::IsSocksUDPAssociateTargetAllowed;
+using i2p::proxy::IsSocksUDPRequestTargetAllowed;
+using i2p::proxy::ParseSocksUDPRequest;
 
 constexpr std::uint64_t NOW = 1'700'000'000'000;
 
@@ -171,6 +185,223 @@ void TestSuccessReplies ()
 	for (const auto & reply : { SOCKS5ConnectSuccessReply (), SOCKS5UdpAssociateReply (1234) })
 		assert (!(reply[4] == 0 && reply[5] == 0 && reply[6] == 0 && reply[7] == 0));
 }
+
+std::vector<std::uint8_t> MakeDomainUDPHeader (std::string_view host, std::uint16_t port)
+{
+	assert (!host.empty () && host.size () <= 255);
+	std::vector<std::uint8_t> header { 0, 0, 0, 3, static_cast<std::uint8_t> (host.size ()) };
+	header.insert (header.end (), host.begin (), host.end ());
+	header.push_back (static_cast<std::uint8_t> (port >> 8));
+	header.push_back (static_cast<std::uint8_t> (port & 0xff));
+	return header;
+}
+
+i2p::data::IdentHash MakeUDPIdentity (std::uint8_t seed)
+{
+	i2p::data::IdentHash identity;
+	identity.Fill (seed);
+	return identity;
+}
+
+void AppendUDPHeaderPort (std::vector<std::uint8_t> & header, std::uint16_t port)
+{
+	header.push_back (static_cast<std::uint8_t> (port >> 8));
+	header.push_back (static_cast<std::uint8_t> (port & 0xff));
+}
+
+void TestSocksUDPRequestParser ()
+{
+	// IPv4 request with payload.
+	std::vector<std::uint8_t> ipv4 { 0, 0, 0, 1, 127, 0, 0, 1, 0, 53, 'a', 'b' };
+	SocksUDPRequest request;
+	assert (ParseSocksUDPRequest (ipv4, request));
+	assert (request.host == "127.0.0.1");
+	assert (request.port == 53);
+	assert (request.headerLength == 10);
+	assert (std::equal (request.header.begin (), request.header.begin () + request.headerLength, ipv4.begin ()));
+	assert (request.payload.size () == 2 && request.payload[0] == 'a' && request.payload[1] == 'b');
+
+	// IPv6 request with an empty payload is complete.
+	std::vector<std::uint8_t> ipv6 { 0, 0, 0, 4 };
+	ipv6.resize (4 + 16, 0);
+	ipv6.back () = 1;
+	AppendUDPHeaderPort (ipv6, 5353);
+	assert (ParseSocksUDPRequest (ipv6, request));
+	assert (request.host == "::1");
+	assert (request.port == 5353);
+	assert (request.headerLength == 22 && request.payload.empty ());
+
+	// Domain request.
+	const auto domainHeader = MakeDomainUDPHeader ("example.i2p", 443);
+	auto domain = domainHeader;
+	domain.push_back ('x');
+	assert (ParseSocksUDPRequest (domain, request));
+	assert (request.host == "example.i2p");
+	assert (request.port == 443);
+	assert (request.headerLength == domainHeader.size ());
+	assert (request.payload.size () == 1 && request.payload[0] == 'x');
+
+	// Reserved byte and fragmentation are mandatory zero.
+	for (std::size_t index : { std::size_t (0), std::size_t (1) })
+	{
+		auto malformed = ipv4;
+		malformed[index] = 1;
+		assert (!ParseSocksUDPRequest (malformed, request));
+		assert (request.host.empty () && request.payload.empty ());
+	}
+	auto fragmented = ipv4;
+	fragmented[2] = 1;
+	assert (!ParseSocksUDPRequest (fragmented, request));
+	auto unknownType = ipv4;
+	unknownType[3] = 2;
+	assert (!ParseSocksUDPRequest (unknownType, request));
+
+	// Truncated headers and bad domain lengths.
+	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0 }, request));
+	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 1, 1, 2, 3, 4, 0 }, request));
+	for (std::size_t length = 0; length < 22; ++length)
+	{
+		std::vector<std::uint8_t> truncated (ipv6.begin (), ipv6.begin () + length);
+		assert (!ParseSocksUDPRequest (truncated, request));
+	}
+	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3 }, request));
+	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3, 0 }, request));
+	assert (!ParseSocksUDPRequest (std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b' }, request));
+	assert (!ParseSocksUDPRequest (
+		std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b', 'c', 0, 80 }, request));
+	assert (!ParseSocksUDPRequest (
+		std::vector<std::uint8_t> { 0, 0, 0, 3, 4, 'a', 'b', 'c', 'd', 0 }, request));
+
+	// Embedded NUL/control/space bytes in a domain name are refused.
+	for (const char * invalid : { "bad\0host.i2p", "bad host.i2p", "bad\nhost.i2p" })
+	{
+		const std::string name (invalid, invalid[3] == '\0' ? 12 : std::char_traits<char>::length (invalid));
+		auto header = MakeDomainUDPHeader (name, 80);
+		assert (!ParseSocksUDPRequest (header, request));
+	}
+
+	// Oversized datagrams are refused before header decoding.
+	std::vector<std::uint8_t> oversized (SOCKS_UDP_MAX_PACKET_SIZE + 1, 0);
+	oversized[3] = 1;
+	oversized[8] = 0;
+	oversized[9] = 80;
+	assert (!ParseSocksUDPRequest (oversized, request));
+
+	// Only .i2p per-datagram destinations with a valid port pass.
+	assert (IsSocksUDPRequestTargetAllowed ("example.i2p", 80));
+	assert (IsSocksUDPRequestTargetAllowed ("Sub.Example.I2P", 443));
+	assert (!IsSocksUDPRequestTargetAllowed ("example.i2p", 0));
+	assert (!IsSocksUDPRequestTargetAllowed ("example.com", 80));
+	assert (!IsSocksUDPRequestTargetAllowed ("127.0.0.1", 80));
+	assert (!IsSocksUDPRequestTargetAllowed ("10.0.0.1", 80));
+	assert (!IsSocksUDPRequestTargetAllowed ("[::1]", 80));
+	assert (!IsSocksUDPRequestTargetAllowed ("bad host.i2p", 80));
+
+	// 0.0.0.0/:: ASSOCIATE targets are accepted bind hints.
+	assert (IsSocksUDPAssociateTargetAllowed ("0.0.0.0"));
+	assert (IsSocksUDPAssociateTargetAllowed ("::"));
+	assert (IsSocksUDPAssociateTargetAllowed ("127.0.0.1"));
+	assert (!IsSocksUDPAssociateTargetAllowed (""));
+	assert (!IsSocksUDPAssociateTargetAllowed (std::string (256, 'a')));
+	assert (!IsSocksUDPAssociateTargetAllowed ("bad\nhost"));
+}
+
+void TestSocksUDPReplyWrapper ()
+{
+	const auto header = MakeDomainUDPHeader ("example.i2p", 53);
+	const std::vector<std::uint8_t> payload { 1, 2, 3, 4 };
+	std::vector<std::uint8_t> output { 0xff };
+	assert (BuildSocksUDPReply (header, payload, output));
+	assert (output.size () == header.size () + payload.size ());
+	assert (std::equal (header.begin (), header.end (), output.begin ()));
+	assert (std::equal (payload.begin (), payload.end (), output.begin () + header.size ()));
+
+	// Empty payload still carries the header.
+	assert (BuildSocksUDPReply (header, std::span<const std::uint8_t> (), output));
+	assert (output.size () == header.size ());
+	assert (std::equal (header.begin (), header.end (), output.begin ()));
+
+	// Invalid headers and oversized results clear the output.
+	std::vector<std::uint8_t> bad = header;
+	bad[0] = 1;
+	assert (!BuildSocksUDPReply (bad, payload, output));
+	assert (output.empty ());
+	bad = header;
+	bad[2] = 1;
+	assert (!BuildSocksUDPReply (bad, payload, output));
+	bad = header;
+	bad.push_back (0);
+	assert (!BuildSocksUDPReply (bad, payload, output));
+	assert (!BuildSocksUDPReply (std::span<const std::uint8_t> (), payload, output));
+	std::vector<std::uint8_t> oversized (SOCKS_UDP_MAX_PACKET_SIZE, 1);
+	assert (!BuildSocksUDPReply (header, oversized, output));
+	assert (!BuildSocksUDPReply (std::vector<std::uint8_t> (SOCKS_UDP_HEADER_MAX_SIZE + 1, 0), payload, output));
+}
+
+void TestSocksUDPReplyMap ()
+{
+	SocksUDPReplyMap map;
+	const auto first = MakeUDPIdentity (0x11), second = MakeUDPIdentity (0x22);
+	const auto firstHeader = MakeDomainUDPHeader ("one.i2p", 53);
+	const auto secondHeader = MakeDomainUDPHeader ("two.i2p", 1234);
+	const boost::asio::ip::udp::endpoint client1 (boost::asio::ip::address_v4::loopback (), 40001);
+	const boost::asio::ip::udp::endpoint client2 (boost::asio::ip::address_v4::loopback (), 40002);
+	constexpr std::uint64_t NOW = 1'700'000'000'000;
+
+	// Multiple destinations (and the same port on distinct identities).
+	assert (map.Bind (first, 53, firstHeader, client1, NOW));
+	assert (map.Bind (second, 53, secondHeader, client2, NOW + 10));
+	assert (map.Bind (second, 1234, secondHeader, client2, NOW + 10));
+	assert (map.Size () == 3);
+	SocksUDPReplyMap::Entry entry;
+	assert (map.Lookup (first, 53, entry, NOW));
+	assert (entry.header == firstHeader && entry.client == client1);
+	assert (entry.updatedMs == NOW);
+	assert (map.Lookup (second, 53, entry, NOW));
+	assert (entry.header == secondHeader && entry.client == client2);
+	assert (map.Lookup (second, 1234, entry, NOW));
+	assert (!map.Lookup (second, 54, entry, NOW));
+
+	// Rebinding the same key updates the header and return endpoint.
+	const auto updatedHeader = MakeDomainUDPHeader ("three.i2p", 53);
+	assert (map.Bind (first, 53, updatedHeader, client2, NOW + 1));
+	assert (map.Size () == 3);
+	assert (map.Lookup (first, 53, entry, NOW + 1));
+	assert (entry.header == updatedHeader && entry.client == client2);
+
+	// Expiry is deterministic at the documented TTL.
+	assert (map.Lookup (first, 53, entry, NOW + 1 + SOCKS_UDP_REPLY_MAPPING_TTL_MS - 1));
+	assert (!map.Lookup (first, 53, entry, NOW + 1 + SOCKS_UDP_REPLY_MAPPING_TTL_MS));
+	assert (map.Size () == 2);
+
+	// Stop cleanup clears every mapping and leaves no stale endpoint.
+	assert (map.Remove (second, 53));
+	assert (!map.Remove (second, 53));
+	map.Clear ();
+	assert (map.Size () == 0);
+	assert (!map.Lookup (second, 1234, entry, NOW));
+
+	// Invalid header bytes are refused and do not allocate an entry.
+	assert (!map.Bind (first, 53, std::span<const std::uint8_t> (), client1, NOW));
+	assert (!map.Bind (first, 53, std::vector<std::uint8_t> { 1, 0, 0, 1, 0, 0, 0, 0, 0, 80 },
+		client1, NOW));
+	assert (map.Size () == 0);
+
+	// The map is bounded and evicts the oldest entry when full.
+	for (std::size_t i = 0; i < SOCKS_UDP_MAX_REPLY_MAPPINGS + 8; ++i)
+	{
+		const auto identity = MakeUDPIdentity (static_cast<std::uint8_t> (i));
+		const auto header = MakeDomainUDPHeader ("host" + std::to_string (i) + ".i2p", 53);
+		assert (map.Bind (identity, 53, header, client1, NOW + i));
+		assert (map.Size () <= SOCKS_UDP_MAX_REPLY_MAPPINGS);
+	}
+	assert (map.Size () == SOCKS_UDP_MAX_REPLY_MAPPINGS);
+	const auto newest = MakeUDPIdentity (static_cast<std::uint8_t> (SOCKS_UDP_MAX_REPLY_MAPPINGS + 7));
+	assert (map.Lookup (newest, 53, entry, NOW + SOCKS_UDP_MAX_REPLY_MAPPINGS + 7));
+	assert (!map.Lookup (MakeUDPIdentity (0), 53, entry, NOW));
+	map.Clear ();
+	assert (map.Size () == 0);
+}
 }
 
 int main ()
@@ -180,5 +411,8 @@ int main ()
 	TestExpiry ();
 	TestBoundAndEviction ();
 	TestSuccessReplies ();
+	TestSocksUDPRequestParser ();
+	TestSocksUDPReplyWrapper ();
+	TestSocksUDPReplyMap ();
 	return 0;
 }

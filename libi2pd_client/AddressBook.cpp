@@ -48,6 +48,7 @@
 
 #include <string.h>
 #include <inttypes.h>
+#include <cstddef>
 #include <cstring>
 #include <algorithm>
 #include <iterator>
@@ -62,6 +63,7 @@
 #include <chrono>
 #include <charconv>
 #include <cerrno>
+#include <system_error>
 #include <openssl/sha.h>
 #include <future>
 #include <utility>
@@ -83,6 +85,7 @@
 #include "ClientContext.h"
 #include "BoostStream.h"
 #include "AddressBook.h"
+#include "I2CP.h"
 
 #include <filesystem>
 namespace fs_lib = std::filesystem;
@@ -224,6 +227,350 @@ namespace client
 		// with room for the origin column.
 		constexpr size_t MAX_ADDRESS_SOURCE_FILE = 1024 * 1024;
 		constexpr size_t MAX_ADDRESS_SOURCE_ENTRIES = 20000;
+		constexpr size_t MAX_SUBSCRIPTION_FETCH_FILE = 64;
+
+		// Last-fetched state lives in a private atomic sidecar next to the
+		// per-subscription ETag records. Its leaf is a canonical base32
+		// digest of a fixed domain and the resolved subscription identity,
+		// so it reuses the existing AddressEtag artifact writer and cannot
+		// collide with another subscription's ETag file in practice.
+		std::string SubscriptionFetchArtifactName (const i2p::data::IdentHash & subscription)
+		{
+			static constexpr std::string_view domain = "openi2pd-subscription-fetched-v1:";
+			std::string input (domain);
+			input.append (subscription.ToBase32 ());
+			std::array<uint8_t, 32> digest {};
+			if (!SHA256 (
+					reinterpret_cast<const uint8_t *> (input.data ()), input.size (), digest.data ()))
+				return {};
+			return i2p::data::ByteStreamToBase32 (digest.data (), digest.size ());
+		}
+
+		bool ParseSubscriptionFetchTimestamp (std::string_view contents, uint64_t & timestamp)
+		{
+			if (contents.empty () || contents.size () > MAX_SUBSCRIPTION_FETCH_FILE) return false;
+			if (contents.back () == '\n') contents.remove_suffix (1);
+			if (contents.empty () || contents.size () > 20) return false;
+			if (contents.size () > 1 && contents.front () == '0') return false;
+			for (char ch : contents)
+				if (ch < '0' || ch > '9') return false;
+			uint64_t parsed = 0;
+			const auto result = std::from_chars (contents.data (), contents.data () + contents.size (), parsed);
+			if (result.ec != std::errc {} || result.ptr != contents.data () + contents.size () || !parsed)
+				return false;
+			timestamp = parsed;
+			return true;
+		}
+
+		constexpr uint32_t PUNYCODE_BASE = 36;
+		constexpr uint32_t PUNYCODE_TMIN = 1;
+		constexpr uint32_t PUNYCODE_TMAX = 26;
+		constexpr uint32_t PUNYCODE_SKEW = 38;
+		constexpr uint32_t PUNYCODE_DAMP = 700;
+		constexpr uint32_t PUNYCODE_INITIAL_BIAS = 72;
+		constexpr uint32_t PUNYCODE_INITIAL_N = 128;
+
+		uint32_t AdaptPunycode (uint64_t delta, uint32_t points, bool firstTime)
+		{
+			delta = firstTime ? delta / PUNYCODE_DAMP : delta / 2;
+			delta += delta / points;
+			uint32_t bias = 0;
+			while (delta > ((PUNYCODE_BASE - PUNYCODE_TMIN) * PUNYCODE_TMAX) / 2)
+			{
+				delta /= PUNYCODE_BASE - PUNYCODE_TMIN;
+				bias += PUNYCODE_BASE;
+			}
+			return bias
+				+ static_cast<uint32_t> (
+					(PUNYCODE_BASE - PUNYCODE_TMIN + 1) * delta / (delta + PUNYCODE_SKEW));
+		}
+
+		char EncodePunycodeDigit (uint32_t digit)
+		{
+			return digit < 26 ? static_cast<char> ('a' + digit) : static_cast<char> ('0' + digit - 26);
+		}
+
+		int DecodePunycodeDigit (char ch)
+		{
+			if (ch >= 'a' && ch <= 'z') return ch - 'a';
+			if (ch >= '0' && ch <= '9') return 26 + (ch - '0');
+			return -1;
+		}
+
+		bool DecodeUtf8Label (std::string_view input, std::vector<uint32_t> & points)
+		{
+			points.clear ();
+			if (input.empty () || input.size () > idn::MAX_LABEL_UNICODE_LENGTH * 4) return false;
+			for (size_t i = 0; i < input.size ();)
+			{
+				const auto lead = static_cast<unsigned char> (input[i++]);
+				uint32_t code = 0;
+				unsigned count = 0;
+				if (lead < 0x80)
+					code = lead;
+				else if (lead >= 0xc2 && lead <= 0xdf)
+				{
+					code = lead & 0x1f;
+					count = 1;
+				}
+				else if (lead >= 0xe0 && lead <= 0xef)
+				{
+					code = lead & 0x0f;
+					count = 2;
+				}
+				else if (lead >= 0xf0 && lead <= 0xf4)
+				{
+					code = lead & 0x07;
+					count = 3;
+				}
+				else
+					return false;
+				if (input.size () - i < count) return false;
+				for (unsigned j = 0; j < count; ++j)
+				{
+					const auto part = static_cast<unsigned char> (input[i++]);
+					if ((part & 0xc0) != 0x80) return false;
+					code = (code << 6) | (part & 0x3f);
+				}
+				if ((count == 2 && code < 0x800) || (count == 3 && (code < 0x10000 || code > 0x10ffff))
+					|| code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
+					return false;
+				if (code >= 'A' && code <= 'Z') code = code - 'A' + 'a';
+				points.push_back (code);
+				if (points.size () > idn::MAX_LABEL_UNICODE_LENGTH) return false;
+			}
+			return !points.empty ();
+		}
+
+		bool AppendUtf8 (uint32_t code, std::string & out)
+		{
+			if (code <= 0x7f)
+				out.push_back (static_cast<char> (code));
+			else if (code <= 0x7ff)
+			{
+				out.push_back (static_cast<char> (0xc0 | (code >> 6)));
+				out.push_back (static_cast<char> (0x80 | (code & 0x3f)));
+			}
+			else if (code <= 0xffff)
+			{
+				out.push_back (static_cast<char> (0xe0 | (code >> 12)));
+				out.push_back (static_cast<char> (0x80 | ((code >> 6) & 0x3f)));
+				out.push_back (static_cast<char> (0x80 | (code & 0x3f)));
+			}
+			else if (code <= 0x10ffff)
+			{
+				out.push_back (static_cast<char> (0xf0 | (code >> 18)));
+				out.push_back (static_cast<char> (0x80 | ((code >> 12) & 0x3f)));
+				out.push_back (static_cast<char> (0x80 | ((code >> 6) & 0x3f)));
+				out.push_back (static_cast<char> (0x80 | (code & 0x3f)));
+			}
+			else
+				return false;
+			return true;
+		}
+
+		bool IsDangerousUnicodeCodePoint (uint32_t code)
+		{
+			if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
+			if (code == 0xa0 || code == 0xad || code == 0x061c || code == 0x1680 || code == 0x180e)
+				return true;
+			if (code >= 0x2000 && code <= 0x200f) return true;
+			if (code >= 0x2028 && code <= 0x202f) return true;
+			if (code == 0x205f || (code >= 0x2060 && code <= 0x206f)) return true;
+			if (code == 0x3000 || code == 0x3002 || code == 0xfeff || code == 0xff0e || code == 0xff61)
+				return true;
+			if (code >= 0xfdd0 && code <= 0xfdef) return true;
+			if ((code & 0xffff) == 0xfffe || (code & 0xffff) == 0xffff) return true;
+			if (code >= 0xe000 && code <= 0xf8ff) return true;
+			if (code >= 0xf0000 && code <= 0xffffd) return true;
+			if (code >= 0x100000 && code <= 0x10fffd) return true;
+			return false;
+		}
+
+		bool IsRightToLeftCodePoint (uint32_t code)
+		{
+			return (code >= 0x0590 && code <= 0x08ff) || (code >= 0xfb1d && code <= 0xfdff)
+				|| (code >= 0xfe70 && code <= 0xfeff) || (code >= 0x10800 && code <= 0x10fff)
+				|| (code >= 0x1e800 && code <= 0x1efff);
+		}
+
+		bool IsLeftToRightLetter (uint32_t code)
+		{
+			return (code >= 'a' && code <= 'z') || (code >= 0x00c0 && code <= 0x02af)
+				|| (code >= 0x0370 && code <= 0x052f) || (code >= 0x10a0 && code <= 0x10ff)
+				|| (code >= 0x1e00 && code <= 0x1fff) || (code >= 0x2c00 && code <= 0x2c5f)
+				|| (code >= 0x3040 && code <= 0x30ff) || (code >= 0x3400 && code <= 0x9fff)
+				|| (code >= 0xac00 && code <= 0xd7af);
+		}
+
+		bool ValidateUnicodeLabel (const std::vector<uint32_t> & points)
+		{
+			if (points.empty () || points.size () > idn::MAX_LABEL_UNICODE_LENGTH) return false;
+			if (points.front () == '-' || points.back () == '-') return false;
+			bool hasNonAscii = false;
+			bool hasRtl = false;
+			bool hasLtr = false;
+			bool hasEuropeanDigit = false;
+			bool hasArabicDigit = false;
+			for (uint32_t code : points)
+			{
+				if (code < 0x80)
+				{
+					if (!((code >= 'a' && code <= 'z') || (code >= '0' && code <= '9') || code == '-'))
+						return false;
+				}
+				else
+				{
+					hasNonAscii = true;
+					if (IsDangerousUnicodeCodePoint (code)) return false;
+				}
+				if (IsRightToLeftCodePoint (code)) hasRtl = true;
+				if (IsLeftToRightLetter (code)) hasLtr = true;
+				if (code >= '0' && code <= '9') hasEuropeanDigit = true;
+				if ((code >= 0x0660 && code <= 0x0669) || (code >= 0x06f0 && code <= 0x06f9))
+					hasArabicDigit = true;
+			}
+			if (!hasNonAscii) return false;
+			if (hasRtl)
+			{
+				if (hasLtr) return false;
+				if (!IsRightToLeftCodePoint (points.front ())) return false;
+				const uint32_t last = points.back ();
+				if (!IsRightToLeftCodePoint (last) && !(last >= '0' && last <= '9')
+					&& !((last >= 0x0660 && last <= 0x0669) || (last >= 0x06f0 && last <= 0x06f9)))
+					return false;
+				if (hasEuropeanDigit && hasArabicDigit) return false;
+			}
+			return true;
+		}
+
+		bool EncodePunycode (const std::vector<uint32_t> & points, std::string & payload)
+		{
+			payload.clear ();
+			size_t basic = 0;
+			for (uint32_t code : points)
+				if (code < 0x80)
+				{
+					payload.push_back (static_cast<char> (code));
+					++basic;
+				}
+			if (payload.size () > idn::MAX_LABEL_ASCII_LENGTH) return false;
+			if (basic) payload.push_back ('-');
+			uint32_t n = PUNYCODE_INITIAL_N;
+			uint64_t delta = 0;
+			uint32_t bias = PUNYCODE_INITIAL_BIAS;
+			size_t handled = basic;
+			while (handled < points.size ())
+			{
+				uint32_t m = std::numeric_limits<uint32_t>::max ();
+				for (uint32_t code : points)
+					if (code >= n && code < m) m = code;
+				if (m == std::numeric_limits<uint32_t>::max ()) return false;
+				if (static_cast<uint64_t> (m - n)
+					> (std::numeric_limits<uint64_t>::max () - delta) / (handled + 1))
+					return false;
+				delta += static_cast<uint64_t> (m - n) * (handled + 1);
+				n = m;
+				for (uint32_t code : points)
+				{
+					if (code < n)
+					{
+						if (delta == std::numeric_limits<uint64_t>::max ()) return false;
+						++delta;
+					}
+					else if (code == n)
+					{
+						uint64_t q = delta;
+						for (uint32_t k = PUNYCODE_BASE;; k += PUNYCODE_BASE)
+						{
+							if (payload.size () >= idn::MAX_LABEL_ASCII_LENGTH) return false;
+							const uint32_t t = k <= bias
+								? PUNYCODE_TMIN
+								: (k >= bias + PUNYCODE_TMAX ? PUNYCODE_TMAX : k - bias);
+							if (q < t) break;
+							const uint32_t digit = t
+								+ static_cast<uint32_t> ((q - t) % (PUNYCODE_BASE - t));
+							payload.push_back (EncodePunycodeDigit (digit));
+							q = (q - t) / (PUNYCODE_BASE - t);
+						}
+						payload.push_back (EncodePunycodeDigit (static_cast<uint32_t> (q)));
+						bias = AdaptPunycode (delta, static_cast<uint32_t> (handled + 1), handled == basic);
+						delta = 0;
+						++handled;
+					}
+				}
+				if (delta == std::numeric_limits<uint64_t>::max ()) return false;
+				++delta;
+				++n;
+			}
+			return true;
+		}
+
+		bool DecodePunycode (std::string_view payload, std::vector<uint32_t> & points)
+		{
+			points.clear ();
+			if (payload.empty ()) return false;
+			const auto delimiter = payload.rfind ('-');
+			size_t pos = 0;
+			if (delimiter != std::string_view::npos)
+			{
+				for (size_t i = 0; i < delimiter; ++i)
+				{
+					const auto byte = static_cast<unsigned char> (payload[i]);
+					if (byte >= 0x80) return false;
+					points.push_back (byte);
+					if (points.size () > idn::MAX_LABEL_UNICODE_LENGTH) return false;
+				}
+				pos = delimiter + 1;
+			}
+			uint32_t n = PUNYCODE_INITIAL_N;
+			uint64_t i = 0;
+			uint32_t bias = PUNYCODE_INITIAL_BIAS;
+			while (pos < payload.size ())
+			{
+				const uint64_t oldi = i;
+				uint64_t w = 1;
+				for (uint32_t k = PUNYCODE_BASE;; k += PUNYCODE_BASE)
+				{
+					if (pos >= payload.size ()) return false;
+					const int digit = DecodePunycodeDigit (payload[pos++]);
+					if (digit < 0) return false;
+					if (static_cast<uint64_t> (digit) > (std::numeric_limits<uint64_t>::max () - i) / w)
+						return false;
+					i += static_cast<uint64_t> (digit) * w;
+					const uint32_t t = k <= bias
+						? PUNYCODE_TMIN
+						: (k >= bias + PUNYCODE_TMAX ? PUNYCODE_TMAX : k - bias);
+					if (static_cast<uint32_t> (digit) < t) break;
+					if (w > std::numeric_limits<uint64_t>::max () / (PUNYCODE_BASE - t)) return false;
+					w *= PUNYCODE_BASE - t;
+					if (k > 10000000) return false;
+				}
+				const size_t outLength = points.size () + 1;
+				bias = AdaptPunycode (i - oldi, static_cast<uint32_t> (outLength), oldi == 0);
+				if (i / outLength > 0x10ffff - n) return false;
+				n += static_cast<uint32_t> (i / outLength);
+				i %= outLength;
+				if (n < 0x80 || n > 0x10ffff || (n >= 0xd800 && n <= 0xdfff)) return false;
+				if (points.size () >= idn::MAX_LABEL_UNICODE_LENGTH) return false;
+				points.insert (points.begin () + static_cast<std::ptrdiff_t> (i), n);
+				++i;
+			}
+			return !points.empty ();
+		}
+
+		bool DecodePunycodeLabel (std::string_view ascii, std::vector<uint32_t> & points)
+		{
+			if (!ascii.starts_with ("xn--") || ascii.size () <= 4
+				|| ascii.size () > idn::MAX_LABEL_ASCII_LENGTH)
+				return false;
+			for (char ch : ascii)
+				if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-')) return false;
+			const auto payload = ascii.substr (4);
+			if (!DecodePunycode (payload, points) || !ValidateUnicodeLabel (points)) return false;
+			std::string canonical;
+			return EncodePunycode (points, canonical) && canonical == payload;
+		}
 
 		bool SchemeIs (std::string_view scheme, std::string_view expected)
 		{
@@ -249,6 +596,45 @@ namespace client
 			auto authorityEnd = url.find_first_of ("/?#", authorityStart);
 			if (authorityEnd == std::string_view::npos) authorityEnd = url.size ();
 			return std::string (url.substr (0, authorityEnd));
+		}
+
+		bool ParseSubscriptionURLHost (std::string_view link, std::string & host)
+		{
+			std::string relaxed (link);
+			if (const auto schemeEnd = relaxed.find ("://"); schemeEnd != std::string::npos)
+			{
+				const auto authorityEnd = relaxed.find_first_of ("/?#", schemeEnd + 3);
+				if (authorityEnd != std::string::npos && relaxed[authorityEnd] == '?')
+					relaxed.insert (authorityEnd, "/");
+			}
+			i2p::http::URL url;
+			if (!url.parse (relaxed) || url.host.empty ()) return false;
+			host = std::move (url.host);
+			return true;
+		}
+
+		std::optional<i2p::data::IdentHash> ResolveSubscriptionIdentity (
+			AddressBook & book, std::string_view link)
+		{
+			std::string host;
+			if (!ParseSubscriptionURLHost (link, host)) return std::nullopt;
+			auto normalized = NormalizeHostName (host);
+			if (HasSuffixIgnoreCase (normalized, ".i2p.alt")) normalized.resize (normalized.size () - 4);
+			if (normalized.ends_with (".b32.i2p"))
+			{
+				auto address = std::make_shared<Address> (normalized.substr (0, normalized.size () - 8));
+				if (address->IsIdentHash ()) return address->identHash;
+				return std::nullopt;
+			}
+			if (!normalized.ends_with (".i2p")) return std::nullopt;
+			auto address = book.FindAddress (normalized);
+			if (address && address->IsIdentHash ()) return address->identHash;
+			if (normalized.starts_with ("www."))
+			{
+				address = book.FindAddress (std::string_view (normalized).substr (4));
+				if (address && address->IsIdentHash ()) return address->identHash;
+			}
+			return std::nullopt;
 		}
 
 		bool EqualIgnoreCase (std::string_view left, std::string_view right)
@@ -540,16 +926,164 @@ namespace client
 		return normalized;
 	}
 
+	namespace idn
+	{
+		bool EncodeLabel (std::string_view utf8, std::string & ascii)
+		{
+			ascii.clear ();
+			if (utf8.empty ()) return false;
+			std::vector<uint32_t> points;
+			if (!DecodeUtf8Label (utf8, points)) return false;
+			bool nonAscii = false;
+			for (uint32_t code : points)
+			{
+				if (code >= 0x80)
+				{
+					nonAscii = true;
+					break;
+				}
+			}
+			if (!nonAscii)
+			{
+				std::string label;
+				label.reserve (points.size ());
+				for (uint32_t code : points) label.push_back (static_cast<char> (code));
+				if (!IsValidLabel (label)) return false;
+				ascii = std::move (label);
+				return true;
+			}
+			if (!ValidateUnicodeLabel (points)) return false;
+			std::string payload;
+			if (!EncodePunycode (points, payload)) return false;
+			std::string label ("xn--");
+			label.append (payload);
+			if (label.size () > MAX_LABEL_ASCII_LENGTH || !IsValidLabel (label)) return false;
+			ascii = std::move (label);
+			return true;
+		}
+
+		bool DecodeLabel (std::string_view ascii, std::string & utf8)
+		{
+			utf8.clear ();
+			if (ascii.starts_with ("xn--"))
+			{
+				std::vector<uint32_t> points;
+				if (!DecodePunycodeLabel (ascii, points)) return false;
+				for (uint32_t code : points)
+					if (!AppendUtf8 (code, utf8)) return false;
+				return !utf8.empty ();
+			}
+			if (!IsValidLabel (ascii)) return false;
+			utf8.assign (ascii);
+			return true;
+		}
+
+		bool IsValidLabel (std::string_view ascii)
+		{
+			if (ascii.empty () || ascii.size () > MAX_LABEL_ASCII_LENGTH) return false;
+			if (ascii.front () == '-' || ascii.back () == '-') return false;
+			for (char ch : ascii)
+				if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-')) return false;
+			if (ascii.starts_with ("xn--"))
+			{
+				std::vector<uint32_t> points;
+				return DecodePunycodeLabel (ascii, points);
+			}
+			return ascii.find ("--") == std::string_view::npos;
+		}
+	}
+
+	bool IDNToASCIIHostName (std::string_view name, std::string & ascii)
+	{
+		ascii.clear ();
+		if (name.empty () || name.size () > 255) return false;
+		std::string result;
+		result.reserve (name.size ());
+		size_t start = 0;
+		while (true)
+		{
+			const auto dot = name.find ('.', start);
+			const auto label = name.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+			std::string encoded;
+			if (!idn::EncodeLabel (label, encoded)) return false;
+			if (!result.empty ()) result.push_back ('.');
+			result.append (encoded);
+			if (dot == std::string_view::npos) break;
+			start = dot + 1;
+			if (start >= name.size ()) return false;
+		}
+		if (result.size () > 255) return false;
+		ascii = std::move (result);
+		return true;
+	}
+
+	std::string IDNToUnicodeHostName (std::string_view ascii)
+	{
+		std::string result;
+		result.reserve (ascii.size ());
+		size_t start = 0;
+		while (start <= ascii.size ())
+		{
+			const auto dot = ascii.find ('.', start);
+			const auto label
+				= ascii.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+			std::string decoded;
+			if (label.starts_with ("xn--") && idn::DecodeLabel (label, decoded))
+				result.append (decoded);
+			else
+				result.append (label);
+			if (dot == std::string_view::npos) break;
+			result.push_back ('.');
+			start = dot + 1;
+		}
+		return result;
+	}
+
 	bool IsValidDestinationLength (std::string_view base64)
 	{
 		return base64.size () >= MIN_DESTINATION_BASE64_LENGTH && base64.size () <= MAX_DESTINATION_BASE64_LENGTH;
 	}
+
+	uint64_t SubscriptionUpdateIntervalSeconds (int hours)
+	{
+		const int bounded = std::clamp (hours, i2p::config::ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MIN,
+			i2p::config::ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MAX);
+		return static_cast<uint64_t> (bounded) * 3600ULL;
+	}
+
+	bool IsSubscriptionUpdateDue (uint64_t lastFetched, uint64_t now, uint64_t intervalSeconds)
+	{
+		if (!lastFetched || !intervalSeconds || lastFetched > now) return true;
+		if (intervalSeconds > std::numeric_limits<uint64_t>::max () - lastFetched) return true;
+		return now >= lastFetched + intervalSeconds;
+	}
+
+	uint64_t SubscriptionUpdateDelaySeconds (uint64_t lastFetched, uint64_t now, uint64_t intervalSeconds)
+	{
+		if (IsSubscriptionUpdateDue (lastFetched, now, intervalSeconds)) return 0;
+		return lastFetched + intervalSeconds - now;
+	}
+
+	namespace
+	{
+		uint64_t SubscriptionRetryDelaySeconds (int retries, uint64_t configuredSeconds)
+		{
+			if (configuredSeconds < 1) configuredSeconds = 1;
+			const int bounded = std::max (1, retries);
+			uint64_t retrySeconds = static_cast<uint64_t> (bounded)
+				* static_cast<uint64_t> (CONTINIOUS_SUBSCRIPTION_RETRY_TIMEOUT) * 60ULL;
+			if (bounded > CONTINIOUS_SUBSCRIPTION_MAX_NUM_RETRIES || retrySeconds > configuredSeconds)
+				retrySeconds = configuredSeconds;
+			return retrySeconds ? retrySeconds : 1;
+		}
+	} // namespace
 
 	bool IsValidHostName (std::string_view name)
 	{
 		auto normalized = NormalizeHostName (name);
 		if (normalized.size () < 5 || normalized.size () > 67) return false;
 		if (!normalized.ends_with (".i2p")) return false;
+		if (normalized == "b32.i2p") return false;
 		if (normalized.ends_with (".b32.i2p") || normalized.ends_with (".b33.i2p")) return false;
 		auto core = std::string_view (normalized).substr (0, normalized.size () - 4);
 		if (core.empty ()) return false;
@@ -561,10 +1095,7 @@ namespace client
 			if (finalLabel) labelEnd = core.size ();
 			auto label = core.substr (labelStart, labelEnd - labelStart);
 			if (label.empty () || label.front () == '-' || label.back () == '-') return false;
-			// IDNA reserves the doubled hyphen (the "xn--" prefix position) and
-			// no I2P name needs one, so it is refused instead of letting a name
-			// imitate a punycode prefix.
-			if (label.find ("--") != std::string_view::npos) return false;
+			if (!idn::IsValidLabel (label)) return false;
 			// A final label of exactly the base32-hash length is the
 			// "&lt;hash&gt;.i2p" lookalike of "&lt;hash&gt;.b32.i2p": a name
 			// like that would never resolve as a destination and can only
@@ -576,8 +1107,6 @@ namespace client
 			}
 			labelStart = labelEnd + 1;
 		}
-		for (char ch : core)
-			if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-')) return false;
 		// Local service names are reserved so a subscription cannot
 		// shadow the router's own local conventions.
 		for (std::string_view reserved : { "proxy", "router", "console" })
@@ -1002,6 +1531,8 @@ namespace client
 		bool GetEtag (
 			const i2p::data::IdentHash & subscription, std::string & etag, std::string & lastModified) override;
 		void ResetEtags () override;
+		bool LoadSubscriptionFetched (const i2p::data::IdentHash & subscription, uint64_t & fetchedAt) override;
+		bool SaveSubscriptionFetched (const i2p::data::IdentHash & subscription, uint64_t fetchedAt) override;
 		bool LoadDeletedHosts (std::vector<std::string> & patterns) override;
 		bool SaveDeletedHosts (const std::vector<std::string> & patterns) override;
 		bool LoadAddressSources (std::map<std::string, std::string, std::less<>> & sources) override;
@@ -1574,6 +2105,45 @@ namespace client
 		}
 	}
 
+	bool AddressBookFilesystemStorage::SaveSubscriptionFetched (
+		const i2p::data::IdentHash & subscription, uint64_t fetchedAt)
+	{
+		if (!fetchedAt) return false;
+		const auto leaf = SubscriptionFetchArtifactName (subscription);
+		if (leaf.empty ()) return false;
+		std::string contents = std::to_string (fetchedAt);
+		contents.push_back ('\n');
+		if (!WriteBook (StorageArtifact::AddressEtag, leaf, contents))
+		{
+			LogPrint (eLogWarning, "Addressbook: Could not persist subscription fetch time");
+			return false;
+		}
+		return true;
+	}
+
+	bool AddressBookFilesystemStorage::LoadSubscriptionFetched (
+		const i2p::data::IdentHash & subscription, uint64_t & fetchedAt)
+	{
+		fetchedAt = 0;
+		const auto leaf = SubscriptionFetchArtifactName (subscription);
+		if (leaf.empty ()) return false;
+		const std::string path = etagsPath + i2p::fs::dirSep + leaf + ".txt";
+		if (!IsRegularArtifact (path)) return false;
+		std::string contents;
+		if (!ReadRegularSnapshot (path, MAX_SUBSCRIPTION_FETCH_FILE, contents))
+		{
+			LogPrint (eLogWarning, "Addressbook: Subscription fetch metadata is unavailable or malformed; ignoring it");
+			return false;
+		}
+		if (!ParseSubscriptionFetchTimestamp (contents, fetchedAt))
+		{
+			fetchedAt = 0;
+			LogPrint (eLogWarning, "Addressbook: Subscription fetch metadata is malformed; ignoring it");
+			return false;
+		}
+		return true;
+	}
+
 	bool AddressBookFilesystemStorage::LoadDeletedHosts (std::vector<std::string> & patterns)
 	{
 		patterns.clear ();
@@ -1718,7 +2288,39 @@ namespace client
 		}
 		else
 		{
-			blindedPublicKey = std::make_shared<i2p::data::BlindedPublicKey> (b32);
+			// Parse with a placeholder first so a secret-flagged b33 can be
+			// inspected for its unblinded signing key without logging the
+			// expected "secret required" error on a successful lookup. The
+			// placeholder is ignored for a non-secret b33 and replaced below
+			// before the key is exposed.
+			blindedPublicKey = std::make_shared<i2p::data::BlindedPublicKey> (
+				b32, std::string_view ("addressbook-b33-probe"));
+			if (blindedPublicKey->RequiresSecret ())
+			{
+				bool bound = false;
+				if (blindedPublicKey->IsValid ())
+				{
+					I2CPBlindingInfo info;
+					if (FindI2CPBlindingInfoBySigningKey (blindedPublicKey->GetSigType (),
+							blindedPublicKey->GetPublicKey (), blindedPublicKey->GetPublicKeyLen (), info)
+						&& info.hasSecret && !info.secret.empty ())
+					{
+						auto resolved = blindedPublicKey->WithSecret (info.secret);
+						if (resolved && resolved->IsValid () && resolved->RequiresSecret () && resolved->HasSecret ())
+						{
+							blindedPublicKey = std::move (resolved);
+							bound = true;
+						}
+					}
+				}
+				if (!bound)
+				{
+					// Fail closed without deriving an unsecreted key. Keep an
+					// invalid key object so callers cannot mistake this for a
+					// stored identity hash.
+					blindedPublicKey = std::make_shared<i2p::data::BlindedPublicKey> (b32);
+				}
+			}
 			if (blindedPublicKey->IsValid ()) addressType = eAddressBlindedPublicKey;
 		}
 	}
@@ -1757,7 +2359,10 @@ namespace client
 			if (blindedPublicKey && other.blindedPublicKey
 				&& blindedPublicKey->GetPublicKeyLen () == other.blindedPublicKey->GetPublicKeyLen ()
 				&& blindedPublicKey->GetSigType () == other.blindedPublicKey->GetSigType ()
-				&& blindedPublicKey->GetBlindedSigType () == other.blindedPublicKey->GetBlindedSigType ())
+				&& blindedPublicKey->GetBlindedSigType () == other.blindedPublicKey->GetBlindedSigType ()
+				&& blindedPublicKey->RequiresSecret () == other.blindedPublicKey->RequiresSecret ()
+				&& blindedPublicKey->HasSecret () == other.blindedPublicKey->HasSecret ()
+				&& blindedPublicKey->RequiresClientAuth () == other.blindedPublicKey->RequiresClientAuth ())
 				return !memcmp (blindedPublicKey->GetPublicKey (), other.blindedPublicKey->GetPublicKey (),
 					blindedPublicKey->GetPublicKeyLen ());
 			break;
@@ -1789,7 +2394,11 @@ namespace client
 	{
 		i2p::config::GetOption ("addressbook.enabled", m_IsEnabled);
 		m_IsLoaded.store (false);
-		m_NumRetries = 0;
+		m_NumRetries.store (0);
+		{
+			std::lock_guard<std::mutex> fetch (m_SubscriptionFetchMutex);
+			m_SubscriptionFetchTimes.clear ();
+		}
 		if (m_IsEnabled)
 		{
 			{
@@ -1811,6 +2420,9 @@ namespace client
 			LoadHosts (); /* try storage, then hosts.txt, then download */
 			if (!m_Storage) return;
 			StartSubscriptions ();
+			// Populate the in-memory fetch-time cache once, off the io_context.
+			// Timer and scheduling paths only read this cache.
+			RefreshSubscriptionFetchCache ();
 			StartLookups ();
 			{
 				std::lock_guard<std::mutex> cache (m_CacheAdmission->mutex);
@@ -1857,6 +2469,10 @@ namespace client
 		}
 		StopLookups ();
 		StopSubscriptions ();
+		{
+			std::lock_guard<std::mutex> fetch (m_SubscriptionFetchMutex);
+			m_SubscriptionFetchTimes.clear ();
+		}
 		if (m_Downloading.valid ())
 		{
 			bool ready = m_Downloading.wait_for (std::chrono::seconds (0)) == std::future_status::ready;
@@ -1909,6 +2525,7 @@ namespace client
 			// The URL list is reloaded from subscriptions.txt on the next
 			// Start(), so a stopped book holds no stale sources.
 			m_SubscriptionURLs.clear ();
+			m_ForcedRefreshURL.clear ();
 		}
 		{
 			std::lock_guard<std::mutex> l (m_AddressBookMutex);
@@ -3579,6 +4196,7 @@ namespace client
 				return false;
 			}
 			RebuildSubscriptionsLocked ();
+			m_ForcedRefreshURL = cleaned;
 		}
 		LogPrint (eLogInfo, "Addressbook: Added subscription ", SubscriptionLabel (cleaned));
 		// Never fetch or block here: the destination's io_context re-arms the
@@ -3607,6 +4225,7 @@ namespace client
 				m_SubscriptionURLs = std::move (previous);
 				return false;
 			}
+			if (m_ForcedRefreshURL == cleaned) m_ForcedRefreshURL.clear ();
 			RebuildSubscriptionsLocked ();
 		}
 		LogPrint (eLogInfo, "Addressbook: Removed subscription ", SubscriptionLabel (cleaned));
@@ -3652,6 +4271,22 @@ namespace client
 			});
 	}
 
+	bool AddressBook::ArmSubscriptionsUpdateTimerLocked (
+		std::chrono::seconds delay, boost::asio::io_context * service)
+	{
+		if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return false;
+		if (!m_SubscriptionsUpdateTimer)
+		{
+			if (!service) return false;
+			m_SubscriptionsUpdateTimer = std::make_unique<boost::asio::steady_timer> (*service);
+		}
+		m_SubscriptionsUpdateTimer->cancel (); // a pending wait resumes as operation_aborted
+		m_SubscriptionsUpdateTimer->expires_after (delay);
+		m_SubscriptionsUpdateTimer->async_wait (
+			std::bind (&AddressBook::HandleSubscriptionsUpdateTimer, this, std::placeholders::_1));
+		return true;
+	}
+
 	void AddressBook::RearmSubscriptionsTimer (std::chrono::seconds delay)
 	{
 		auto dest = i2p::client::context.GetSharedLocalDestination ();
@@ -3666,13 +4301,7 @@ namespace client
 		std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
 		if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return;
 		if (m_Subscriptions.empty () && m_IsLoaded) return;
-		if (!m_SubscriptionsUpdateTimer)
-			m_SubscriptionsUpdateTimer = std::make_unique<boost::asio::steady_timer> (dest->GetService ());
-		else
-			m_SubscriptionsUpdateTimer->cancel (); // a pending wait resumes as operation_aborted
-		m_SubscriptionsUpdateTimer->expires_after (delay);
-		m_SubscriptionsUpdateTimer->async_wait (
-			std::bind (&AddressBook::HandleSubscriptionsUpdateTimer, this, std::placeholders::_1));
+		if (!ArmSubscriptionsUpdateTimerLocked (delay, &dest->GetService ())) return;
 		LogPrint (eLogDebug, "Addressbook: Subscription update armed in ", delay.count (), " seconds");
 	}
 
@@ -3721,6 +4350,242 @@ namespace client
 			return false;
 	}
 
+	uint64_t AddressBook::GetSubscriptionUpdateIntervalSeconds () const
+	{
+		return SubscriptionUpdateIntervalSeconds (i2p::config::GetAddressBookUpdateIntervalHours ());
+	}
+
+	void AddressBook::RefreshSubscriptionFetchCache ()
+	{
+		std::vector<std::shared_ptr<AddressBookSubscription>> subscriptions;
+		{
+			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+			subscriptions = m_Subscriptions;
+		}
+		std::map<i2p::data::IdentHash, SubscriptionFetchRecord> loaded;
+		if (m_Storage)
+		{
+			for (const auto & subscription : subscriptions)
+			{
+				if (!subscription) continue;
+				const auto identity = ResolveSubscriptionIdentity (*this, subscription->GetLink ());
+				if (!identity || loaded.contains (*identity)) continue;
+				uint64_t fetchedAt = 0;
+				if (!m_Storage->LoadSubscriptionFetched (*identity, fetchedAt) || !fetchedAt) continue;
+				loaded.emplace (*identity, SubscriptionFetchRecord { fetchedAt, true });
+			}
+		}
+		std::lock_guard<std::mutex> fetch (m_SubscriptionFetchMutex);
+		for (const auto & [identity, record] : loaded)
+			if (!m_SubscriptionFetchTimes.contains (identity)) m_SubscriptionFetchTimes.emplace (identity, record);
+	}
+
+	void AddressBook::RememberSubscriptionFetch (
+		const i2p::data::IdentHash & subscription, uint64_t fetchedAt, bool persisted)
+	{
+		if (subscription.IsZero () || !fetchedAt) return;
+		std::lock_guard<std::mutex> fetch (m_SubscriptionFetchMutex);
+		m_SubscriptionFetchTimes[subscription] = SubscriptionFetchRecord { fetchedAt, persisted };
+	}
+
+	bool AddressBook::GetSubscriptionLastFetched (
+		const i2p::data::IdentHash & subscription, uint64_t & fetchedAt)
+	{
+		fetchedAt = 0;
+		if (subscription.IsZero ()) return false;
+		std::lock_guard<std::mutex> fetch (m_SubscriptionFetchMutex);
+		auto it = m_SubscriptionFetchTimes.find (subscription);
+		if (it == m_SubscriptionFetchTimes.end () || !it->second.fetchedAt) return false;
+		fetchedAt = it->second.fetchedAt;
+		return true;
+	}
+
+	bool AddressBook::SaveSubscriptionLastFetched (
+		const i2p::data::IdentHash & subscription, uint64_t fetchedAt)
+	{
+		if (!m_Storage || subscription.IsZero () || !fetchedAt) return false;
+		return m_Storage->SaveSubscriptionFetched (subscription, fetchedAt);
+	}
+
+	bool AddressBook::IsSubscriptionFetchDue (const i2p::data::IdentHash & subscription, uint64_t nowSeconds)
+	{
+		uint64_t fetchedAt = 0;
+		if (!GetSubscriptionLastFetched (subscription, fetchedAt)) return true;
+		return IsSubscriptionUpdateDue (fetchedAt, nowSeconds, GetSubscriptionUpdateIntervalSeconds ());
+	}
+
+	uint64_t AddressBook::ComputeNextSubscriptionUpdateDelaySeconds (uint64_t now, bool * dueNow)
+	{
+		if (dueNow) *dueNow = false;
+		const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
+		const uint64_t unknownDelay = intervalSeconds ? intervalSeconds : 3600ULL;
+		std::vector<std::shared_ptr<AddressBookSubscription>> subscriptions;
+		std::string forcedURL;
+		{
+			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+			subscriptions = m_Subscriptions;
+			forcedURL = m_ForcedRefreshURL;
+		}
+		if (subscriptions.empty ()) return unknownDelay;
+		if (!forcedURL.empty ())
+		{
+			for (const auto & subscription : subscriptions)
+			{
+				if (subscription && subscription->GetLink () == forcedURL)
+				{
+					if (dueNow) *dueNow = true;
+					return 0;
+				}
+			}
+		}
+		uint64_t earliest = std::numeric_limits<uint64_t>::max ();
+		for (const auto & subscription : subscriptions)
+		{
+			if (!subscription) continue;
+			const auto identity = ResolveSubscriptionIdentity (*this, subscription->GetLink ());
+			uint64_t fetchedAt = 0;
+			if (!identity || !GetSubscriptionLastFetched (*identity, fetchedAt))
+			{
+				// Unknown/unpersisted source: back off for the configured
+				// interval instead of reporting "due now" and spinning at 1 s.
+				if (unknownDelay < earliest) earliest = unknownDelay;
+				continue;
+			}
+			const uint64_t delay = SubscriptionUpdateDelaySeconds (fetchedAt, now, intervalSeconds);
+			if (!delay)
+			{
+				if (dueNow) *dueNow = true;
+				return 0;
+			}
+			if (delay < earliest) earliest = delay;
+		}
+		return earliest == std::numeric_limits<uint64_t>::max () ? unknownDelay : earliest;
+	}
+
+	std::shared_ptr<AddressBookSubscription> AddressBook::SelectSubscriptionForUpdate (
+		const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions,
+		const std::string & forcedURL, bool bootstrap, const std::string & defaultSubURL,
+		std::chrono::seconds & nextDelay, bool & waitingForDue)
+	{
+		waitingForDue = false;
+		if (!forcedURL.empty ())
+		{
+			for (const auto & subscription : subscriptions)
+				if (subscription && subscription->GetLink () == forcedURL) return subscription;
+		}
+		if (bootstrap)
+		{
+			if (!m_DefaultSubscription)
+				m_DefaultSubscription = std::make_shared<AddressBookSubscription> (*this, defaultSubURL);
+			return m_DefaultSubscription;
+		}
+		if (subscriptions.empty ()) return nullptr;
+		const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
+		const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
+		std::vector<std::shared_ptr<AddressBookSubscription>> due;
+		uint64_t earliestDelay = std::numeric_limits<uint64_t>::max ();
+		for (const auto & subscription : subscriptions)
+		{
+			if (!subscription) continue;
+			uint64_t fetchedAt = 0;
+			const auto identity = ResolveSubscriptionIdentity (*this, subscription->GetLink ());
+			const bool haveFetched = identity && GetSubscriptionLastFetched (*identity, fetchedAt);
+			const bool dueNow = !haveFetched || IsSubscriptionUpdateDue (fetchedAt, now, intervalSeconds);
+			if (dueNow)
+				due.push_back (subscription);
+			else
+			{
+				const uint64_t delay = SubscriptionUpdateDelaySeconds (fetchedAt, now, intervalSeconds);
+				if (delay && delay < earliestDelay) earliestDelay = delay;
+			}
+		}
+		if (!due.empty ())
+			return due[i2p::crypto::RandomBelow (static_cast<uint32_t> (due.size ()))];
+		waitingForDue = true;
+		const uint64_t delay = earliestDelay == std::numeric_limits<uint64_t>::max () ? intervalSeconds : earliestDelay;
+		nextDelay = std::chrono::seconds (static_cast<int64_t> (delay ? delay : 1));
+		return nullptr;
+	}
+
+	std::chrono::seconds AddressBook::ApplyDownloadResult (AddressBookDownloadResult result,
+		const i2p::data::IdentHash & subscription, const std::string & etag, const std::string & lastModified)
+	{
+		const bool succeeded = result != AddressBookDownloadResult::Failed;
+		const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
+		const uint64_t configured = intervalSeconds ? intervalSeconds
+												   : static_cast<uint64_t> (CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
+		std::chrono::seconds nextDelay (static_cast<int64_t> (configured));
+		const int attempts = m_NumRetries.fetch_add (1) + 1;
+		if (!succeeded)
+			nextDelay = std::chrono::seconds (static_cast<int64_t> (SubscriptionRetryDelaySeconds (attempts, configured)));
+		else
+		{
+			// "Not Modified" is not a failure: the source answered and the
+			// cached book is current, so the retry ladder is reset and the
+			// normal cadence continues. The stored ETag/Last-Modified are kept
+			// as they are.
+			m_NumRetries.store (0);
+			if (m_DefaultSubscription) m_DefaultSubscription = nullptr;
+			if (!m_IsLoaded) m_IsLoaded = true;
+			if (result == AddressBookDownloadResult::Updated && m_Storage)
+				m_Storage->SaveEtag (subscription, etag, lastModified);
+			const auto now = i2p::util::GetSecondsSinceEpoch ();
+			if (!subscription.IsZero ())
+			{
+				bool persisted = false;
+				if (m_Storage)
+				{
+					persisted = SaveSubscriptionLastFetched (subscription, now);
+					if (!persisted) LogPrint (eLogWarning, "Addressbook: Could not persist subscription fetch time");
+				}
+				// Keep the in-memory timestamp even when persistence fails so
+				// the scheduler does not mistake this source for "due now" and
+				// retry it every second.
+				RememberSubscriptionFetch (subscription, now, persisted);
+				// A direct completion of the forced source consumes its one-shot
+				// refresh request even when the timer handler did not start it.
+				{
+					std::string forced;
+					std::vector<std::shared_ptr<AddressBookSubscription>> subs;
+					{
+						std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+						forced = m_ForcedRefreshURL;
+						subs = m_Subscriptions;
+					}
+					if (!forced.empty ())
+					{
+						bool matches = false;
+						for (const auto & sub : subs)
+							if (sub && sub->GetLink () == forced)
+							{
+								matches = true;
+								break;
+							}
+						if (matches)
+						{
+							const auto forcedIdentity = ResolveSubscriptionIdentity (*this, forced);
+							if (forcedIdentity && *forcedIdentity == subscription)
+							{
+								std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+								if (m_ForcedRefreshURL == forced) m_ForcedRefreshURL.clear ();
+							}
+						}
+					}
+				}
+			}
+			// Run the due/forced calculation after every successful download,
+			// including the first bootstrap one that flips m_IsLoaded.
+			bool dueNow = false;
+			const uint64_t delay = ComputeNextSubscriptionUpdateDelaySeconds (now, &dueNow);
+			if (dueNow)
+				nextDelay = std::chrono::seconds (1);
+			else
+				nextDelay = std::chrono::seconds (static_cast<int64_t> (delay ? delay : 1));
+		}
+		if (nextDelay.count () < 1) nextDelay = std::chrono::seconds (1);
+		return nextDelay;
+	}
+
 	void AddressBook::DownloadComplete (bool success, const i2p::data::IdentHash & subscription,
 		const std::string & etag, const std::string & lastModified)
 	{
@@ -3731,32 +4596,12 @@ namespace client
 	void AddressBook::DownloadComplete (AddressBookDownloadResult result, const i2p::data::IdentHash & subscription,
 		const std::string & etag, const std::string & lastModified)
 	{
-		const bool succeeded = result != AddressBookDownloadResult::Failed;
-		m_NumRetries++;
-		int nextUpdateTimeout = m_NumRetries * CONTINIOUS_SUBSCRIPTION_RETRY_TIMEOUT;
-		if (m_NumRetries > CONTINIOUS_SUBSCRIPTION_MAX_NUM_RETRIES
-			|| nextUpdateTimeout > CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT)
-			nextUpdateTimeout = CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT;
-		if (succeeded)
-		{
-			// "Not Modified" is not a failure: the source answered and the
-			// cached book is current, so the retry ladder is reset and the
-			// normal cadence continues. The stored ETag/Last-Modified are kept
-			// as they are.
-			m_NumRetries = 0;
-			if (m_DefaultSubscription) m_DefaultSubscription = nullptr;
-			if (m_IsLoaded)
-				nextUpdateTimeout = CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT;
-			else
-				m_IsLoaded = true;
-			if (result == AddressBookDownloadResult::Updated && m_Storage)
-				m_Storage->SaveEtag (subscription, etag, lastModified);
-		}
+		const auto nextDelay = ApplyDownloadResult (result, subscription, etag, lastModified);
 		// A download completes on the async worker thread, so the re-arm is
 		// handed to the destination's io_context rather than touching its
 		// timer (or a reload posted from the administration thread) from
 		// here.
-		PostSubscriptionsRearm (std::chrono::minutes (nextUpdateTimeout));
+		PostSubscriptionsRearm (nextDelay);
 	}
 
 	void AddressBook::StartSubscriptions ()
@@ -3837,72 +4682,116 @@ namespace client
 
 	void AddressBook::HandleSubscriptionsUpdateTimer (const boost::system::error_code & ecode)
 	{
-		if (ecode != boost::asio::error::operation_aborted)
+		if (ecode == boost::asio::error::operation_aborted) return;
+		auto dest = i2p::client::context.GetSharedLocalDestination ();
+		if (!dest)
 		{
-			auto dest = i2p::client::context.GetSharedLocalDestination ();
-			if (!dest)
-			{
-				LogPrint (eLogWarning, "Addressbook: Missing local destination, skip subscription update");
-				return;
-			}
-			bool isDownloading = m_Downloading.valid ();
-			if (isDownloading
-				&& m_Downloading.wait_for (std::chrono::seconds (0)) == std::future_status::ready) // still active?
+			LogPrint (eLogWarning, "Addressbook: Missing local destination, skip subscription update");
+			return;
+		}
+		bool isDownloading = m_Downloading.valid ();
+		if (isDownloading
+			&& m_Downloading.wait_for (std::chrono::seconds (0)) == std::future_status::ready) // still active?
+		{
+			bool failed = false;
+			try
 			{
 				m_Downloading.get ();
-				isDownloading = false;
 			}
-			// Copy the source list so a concurrent administration reload cannot
-			// invalidate the chosen object; the entry keeps it alive while the
-			// download runs.
-			std::vector<std::shared_ptr<AddressBookSubscription>> subscriptions;
+			catch (const std::exception &)
+			{
+				failed = true;
+			}
+			catch (...)
+			{
+				failed = true;
+			}
+			m_Downloading = std::future<void> ();
+			if (failed)
+			{
+				// Never log the worker exception text: it may echo an
+				// operator-selected URL or path. Reset the future and arm the
+				// retry ladder explicitly so a throwing worker cannot stall
+				// subscriptions or spin immediately.
+				LogPrint (eLogWarning, "Addressbook: Subscription download failed");
+				const int retries = m_NumRetries.fetch_add (1) + 1;
+				const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
+				const uint64_t configured = intervalSeconds ? intervalSeconds
+														   : static_cast<uint64_t> (
+															   CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
+				const auto retry = SubscriptionRetryDelaySeconds (retries, configured);
+				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+				ArmSubscriptionsUpdateTimerLocked (std::chrono::seconds (retry), &dest->GetService ());
+				return;
+			}
+			isDownloading = false;
+		}
+		// Copy the source list so a concurrent administration reload cannot
+		// invalidate the chosen object; the entry keeps it alive while the
+		// download runs.
+		std::vector<std::shared_ptr<AddressBookSubscription>> subscriptions;
+		std::string forcedURL;
+		{
+			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+			subscriptions = m_Subscriptions;
+			forcedURL = m_ForcedRefreshURL;
+		}
+		bool canStart = !isDownloading && dest->IsReady ();
+		const bool bootstrap = !m_IsLoaded;
+		const bool forcedMatches = !forcedURL.empty ()
+			&& std::any_of (subscriptions.begin (), subscriptions.end (),
+				[&] (const auto & subscription)
+				{ return subscription && subscription->GetLink () == forcedURL; });
+		std::string defaultSubURL;
+		if (canStart && bootstrap && !forcedMatches)
+		{
+			// download it from default subscription
+			LogPrint (eLogInfo, "Addressbook: Trying to download it from default subscription.");
+			i2p::config::GetOption ("addressbook.defaulturl", defaultSubURL);
+			std::string error;
+			if (!IsValidSubscriptionURL (defaultSubURL, error))
+			{
+				LogPrint (eLogWarning, "Addressbook: Invalid default subscription: ", error);
+				canStart = false;
+			}
+		}
+		std::chrono::seconds nextDelay (INITIAL_SUBSCRIPTION_RETRY_TIMEOUT * 60);
+		bool waitingForDue = false;
+		if (canStart)
+		{
+			auto chosen = SelectSubscriptionForUpdate (
+				subscriptions, forcedURL, bootstrap, defaultSubURL, nextDelay, waitingForDue);
+			if (!forcedURL.empty () && chosen && chosen->GetLink () == forcedURL)
 			{
 				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
-				subscriptions = m_Subscriptions;
+				if (m_ForcedRefreshURL == forcedURL) m_ForcedRefreshURL.clear ();
 			}
-			bool canStart = !isDownloading && dest->IsReady ();
-			std::string defaultSubURL;
-			if (canStart && !m_IsLoaded)
+			if (chosen)
 			{
-				// download it from default subscription
-				LogPrint (eLogInfo, "Addressbook: Trying to download it from default subscription.");
-				i2p::config::GetOption ("addressbook.defaulturl", defaultSubURL);
-				std::string error;
-				if (!IsValidSubscriptionURL (defaultSubURL, error))
-				{
-					LogPrint (eLogWarning, "Addressbook: Invalid default subscription: ", error);
-					canStart = false;
-				}
-			}
-			if (canStart)
-			{
-				if (!m_IsLoaded)
-				{
-					if (!m_DefaultSubscription)
-						m_DefaultSubscription = std::make_shared<AddressBookSubscription> (*this, defaultSubURL);
-					m_Downloading = std::async (
-						std::launch::async, std::bind (&AddressBookSubscription::CheckUpdates, m_DefaultSubscription));
-				}
-				else if (!subscriptions.empty ())
-				{
-					// pick random subscription from the current snapshot
-					auto ind = i2p::crypto::RandomBelow (static_cast<uint32_t> (subscriptions.size ()));
-					m_Downloading = std::async (
-						std::launch::async, std::bind (&AddressBookSubscription::CheckUpdates, subscriptions[ind]));
-				}
-			}
-			if (!canStart)
-			{
-				// try it again later. The timer can be replaced by ResetTimers()
-				// on the administration thread, so the mutation shares the
-				// subscription lock and respects the shutdown token.
+				m_Downloading = std::async (
+					std::launch::async, std::bind (&AddressBookSubscription::CheckUpdates, chosen));
+				// Keep a bounded watchdog pending while the worker runs. A
+				// normal DownloadComplete() replaces it; if the worker throws
+				// before posting, the handler wakes, consumes the exception and
+				// explicitly re-arms the retry timer.
+				const int retries = m_NumRetries.load () + 1;
+				const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
+				const uint64_t configured = intervalSeconds ? intervalSeconds
+														   : static_cast<uint64_t> (
+															   CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
+				const auto watchdog = SubscriptionRetryDelaySeconds (retries, configured);
 				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
-				if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return;
-				if (!m_SubscriptionsUpdateTimer) return;
-				m_SubscriptionsUpdateTimer->expires_after (std::chrono::minutes (INITIAL_SUBSCRIPTION_RETRY_TIMEOUT));
-				m_SubscriptionsUpdateTimer->async_wait (
-					std::bind (&AddressBook::HandleSubscriptionsUpdateTimer, this, std::placeholders::_1));
+				ArmSubscriptionsUpdateTimerLocked (std::chrono::seconds (watchdog), &dest->GetService ());
 			}
+		}
+		if (!canStart || waitingForDue)
+		{
+			if (waitingForDue && nextDelay.count () < 1) nextDelay = std::chrono::seconds (1);
+			// try it again later. The timer can be replaced by ResetTimers()
+			// on the administration thread, so the mutation shares the
+			// subscription lock and respects the shutdown token.
+			std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
+			ArmSubscriptionsUpdateTimerLocked (nextDelay, &dest->GetService ());
 		}
 	}
 

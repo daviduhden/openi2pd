@@ -24,8 +24,10 @@
 #include <vector>
 
 #include <boost/asio.hpp>
+#include <boost/property_tree/ptree.hpp>
 
 #include "ClientContext.h"
+#include "Config.h"
 #include "HTTPProxy.h"
 #include "Destination.h"
 #include "Identity.h"
@@ -68,6 +70,129 @@ struct TunnelInventoryTestAccess
 		assert (!last.Matches (stamp));
 		last = ClientContext::ActiveSection { stamp };
 		assert (last.Matches (stamp));
+	}
+
+	static void PutLiteral (boost::property_tree::ptree & tree, const std::string & key, const std::string & value)
+	{
+		boost::property_tree::ptree child;
+		child.put_value (value);
+		tree.push_back (std::make_pair (key, child));
+	}
+
+	static void CheckLeaseSetSecretOptions ()
+	{
+		using i2p::util::Mapping;
+		const std::string encodedSecret = "Y2xpZW50LXNlY3JldC1tYXJrZXI=";
+		auto set = [] (const char * name, const std::string & value)
+		{
+			i2p::config::m_Options.insert_or_assign (
+				name, boost::program_options::variable_value (value, false));
+		};
+		const char * prefixes[] = {
+			"httpproxy.i2cp.leaseSetSecret",
+			"socksproxy.i2cp.leaseSetSecret",
+			"shareddest.i2cp.leaseSetSecret"
+		};
+		for (const auto * key : prefixes) set (key, encodedSecret);
+		ClientContext registry;
+		Mapping http, socks, shared;
+		registry.ReadI2CPOptionsFromConfig ("httpproxy.", http);
+		registry.ReadI2CPOptionsFromConfig ("socksproxy.", socks);
+		registry.ReadI2CPOptionsFromConfig ("shareddest.", shared);
+		assert (std::string (http[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
+		assert (std::string (socks[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
+		assert (std::string (shared[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
+
+		// An empty/unset option is not forwarded as a present secret.
+		set ("httpproxy.i2cp.leaseSetSecret", "");
+		Mapping emptyConfig;
+		registry.ReadI2CPOptionsFromConfig ("httpproxy.", emptyConfig);
+		assert (!emptyConfig.Contains (I2CP_PARAM_LEASESET_SECRET));
+		for (const auto * key : prefixes) i2p::config::m_Options.erase (key);
+
+		// Tunnel-section parsing forwards the same option verbatim.
+		boost::property_tree::ptree sectionTree;
+		PutLiteral (sectionTree, I2CP_PARAM_LEASESET_SECRET, encodedSecret);
+		std::pair<const std::string, boost::property_tree::ptree> section { "secret-tunnel", sectionTree };
+		Mapping tunnel;
+		registry.ReadI2CPOptions (section, true, tunnel);
+		assert (std::string (tunnel[I2CP_PARAM_LEASESET_SECRET]) == encodedSecret);
+		std::pair<const std::string, boost::property_tree::ptree> emptySection { "empty-tunnel", {} };
+		Mapping noSecret;
+		registry.ReadI2CPOptions (emptySection, true, noSecret);
+		assert (!noSecret.Contains (I2CP_PARAM_LEASESET_SECRET));
+	}
+
+	static void CheckIRCServerOptions ()
+	{
+		ClientContext registry;
+		auto reject = [&] (const boost::property_tree::ptree & section, const std::string & needle)
+		{
+			bool thrown = false;
+			try
+			{
+				(void) registry.ReadIRCServerOptions (section);
+			}
+			catch (const std::invalid_argument & error)
+			{
+				thrown = true;
+				assert (std::string (error.what ()).find (needle) != std::string::npos);
+				assert (std::string (error.what ()).find ("secret-pass") == std::string::npos);
+			}
+			assert (thrown);
+		};
+
+		boost::property_tree::ptree defaults;
+		auto options = registry.ReadIRCServerOptions (defaults);
+		assert (options.method == IRCServerMethod::eUser);
+		assert (options.webircPassword.empty () && options.cloakKey.empty ());
+		assert (options.fakeHostname == "%f.b32.i2p");
+		assert (options.webircSpoofIP == "127.0.0.1");
+
+		// Legacy webircpassword keeps its historical WEBIRC selection.
+		boost::property_tree::ptree legacy;
+		PutLiteral (legacy, I2P_SERVER_TUNNEL_WEBIRC_PASSWORD, "legacy-pass");
+		options = registry.ReadIRCServerOptions (legacy);
+		assert (options.method == IRCServerMethod::eWebirc);
+		assert (options.webircPassword == "legacy-pass");
+		assert (options.cloakKey.empty ());
+
+		// An explicit method wins over the legacy toggle.
+		PutLiteral (legacy, I2P_SERVER_TUNNEL_IRCSERVER_METHOD, "user");
+		options = registry.ReadIRCServerOptions (legacy);
+		assert (options.method == IRCServerMethod::eUser);
+
+		// New ircserver.* options are parsed and validated.
+		boost::property_tree::ptree configured;
+		PutLiteral (configured, I2P_SERVER_TUNNEL_IRCSERVER_METHOD, " WEBIRC ");
+		PutLiteral (configured, I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_PASSWORD, "secret-pass");
+		PutLiteral (configured, I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_SPOOF_IP, "203.0.113.9");
+		PutLiteral (configured, I2P_SERVER_TUNNEL_IRCSERVER_FAKE_HOSTNAME, "%c.i2p");
+		PutLiteral (configured, I2P_SERVER_TUNNEL_IRCSERVER_CLOAK_KEY, "cloak-pass");
+		options = registry.ReadIRCServerOptions (configured);
+		assert (options.method == IRCServerMethod::eWebirc);
+		assert (options.webircPassword == "secret-pass");
+		assert (options.webircSpoofIP == "203.0.113.9");
+		assert (options.fakeHostname == "%c.i2p");
+		assert (options.cloakKey == "cloak-pass");
+
+		// Invalid combinations fail closed without echoing secrets.
+		boost::property_tree::ptree badMethod;
+		PutLiteral (badMethod, I2P_SERVER_TUNNEL_IRCSERVER_METHOD, "other");
+		reject (badMethod, "Invalid IRC server method");
+		boost::property_tree::ptree missingPassword;
+		PutLiteral (missingPassword, I2P_SERVER_TUNNEL_IRCSERVER_METHOD, "webirc");
+		reject (missingPassword, "requires webircPassword");
+		boost::property_tree::ptree badPassword;
+		PutLiteral (badPassword, I2P_SERVER_TUNNEL_IRCSERVER_METHOD, "webirc");
+		PutLiteral (badPassword, I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_PASSWORD, "bad secret-pass");
+		reject (badPassword, "invalid IRC webircPassword");
+		boost::property_tree::ptree badHost;
+		PutLiteral (badHost, I2P_SERVER_TUNNEL_IRCSERVER_FAKE_HOSTNAME, "bad host");
+		reject (badHost, "invalid IRC fakeHostname");
+		boost::property_tree::ptree badSpoof;
+		PutLiteral (badSpoof, I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_SPOOF_IP, "not-an-ip");
+		reject (badSpoof, "invalid IRC webircSpoofIP address");
 	}
 
 	static void CheckPool (ClientContext & registry, const std::shared_ptr<ClientDestination> & owner)
@@ -239,6 +364,8 @@ int main ()
 {
 	i2p::client::TunnelInventoryTestAccess::CheckOffline ();
 	i2p::client::TunnelInventoryTestAccess::CheckReload ();
+	i2p::client::TunnelInventoryTestAccess::CheckLeaseSetSecretOptions ();
+	i2p::client::TunnelInventoryTestAccess::CheckIRCServerOptions ();
 	boost::asio::io_context service;
 	auto work = boost::asio::make_work_guard (service);
 	std::thread serviceThread ([&service] { service.run (); });

@@ -935,6 +935,125 @@ void TestSAMForwardRejectsBusySocket ()
 	bridge.Stop ();
 }
 
+void TestSAMForwardOptions ()
+{
+	using namespace boost::asio;
+	auto ssl = [] (const char * params)
+	{
+		return ResolveSAMStreamForwardSSL (ParseSAMParams (params).values);
+	};
+	// SSL follows the SILENT boolean grammar: bare/true are true, false
+	// and malformed values stay false (Java Boolean.parseBoolean).
+	assert (!ssl ("ID=target PORT=1"));
+	assert (!ssl ("SSL=false"));
+	assert (!ssl ("SSL=yes"));
+	assert (!ssl ("SSL=0"));
+	assert (ssl ("SSL"));
+	assert (ssl ("SSL=true"));
+	assert (ssl ("SSL=TRUE"));
+	assert (ssl ("SSL="));
+	assert (!ssl ("SSL=false SSL=true"));
+
+	// Hostname grammar accepts ordinary DNS labels and rejects malformed
+	// or oversized names before the bounded asynchronous resolver runs.
+	assert (IsValidSAMForwardHostname ("localhost"));
+	assert (IsValidSAMForwardHostname ("target.example"));
+	assert (IsValidSAMForwardHostname ("a-b.c1"));
+	assert (!IsValidSAMForwardHostname (""));
+	assert (!IsValidSAMForwardHostname ("-bad"));
+	assert (!IsValidSAMForwardHostname ("bad-"));
+	assert (!IsValidSAMForwardHostname ("a..b"));
+	assert (!IsValidSAMForwardHostname ("a."));
+	assert (!IsValidSAMForwardHostname ("bad host"));
+	assert (!IsValidSAMForwardHostname ("bad_host"));
+	assert (!IsValidSAMForwardHostname (std::string (64, 'a')));
+	assert (!IsValidSAMForwardHostname (std::string (254, 'a')));
+
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	const auto endpoint = bridge.GetEndpoint ();
+	bridge.Start ();
+	std::shared_ptr<SAMSession> target;
+	RunOnSAMService (bridge,
+		[&bridge, &target] ()
+		{
+			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			i2p::util::Mapping params;
+			auto created = bridge.CreateSession ("target", SAMSessionType::eSAMSessionTypeStream,
+				keys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (created);
+			target = *created;
+		});
+	auto forwardRequest = [&] (const std::string & parameters)
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write ("STREAM FORWARD ID=target " + parameters + "\n");
+		return client.ReadLine ();
+	};
+	auto forwarding = [&] ()
+	{
+		bool active = false;
+		RunOnSAMService (bridge, [&] () { active = target->IsForwarding (target->ListenPort); });
+		return active;
+	};
+
+	// SSL=true fails closed with I2P_ERROR and never arms an acceptor.
+	{
+		// A local plain server must not receive a connection attempt.
+		io_context localIo;
+		ip::tcp::acceptor plain (localIo);
+		plain.open (ip::tcp::v4 ());
+		plain.bind (ip::tcp::endpoint (ip::address_v4::loopback (), 0));
+		plain.listen ();
+		const auto port = plain.local_endpoint ().port ();
+		const auto reply = forwardRequest (
+			"PORT=" + std::to_string (port) + " HOST=127.0.0.1 SSL=true");
+		assert (reply == "STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"SSL forwarding is not supported\"\n");
+		assert (!forwarding ());
+		boost::system::error_code ec;
+		ip::tcp::socket pending (localIo);
+		plain.non_blocking (true);
+		plain.accept (pending, ec);
+		assert (ec == error::would_block || ec == error::try_again);
+		boost::system::error_code ignored;
+		plain.close (ignored);
+	}
+
+	// Malformed host names are refused synchronously and leave no acceptor.
+	{
+		const auto reply = forwardRequest ("PORT=1234 HOST=-bad.invalid");
+		assert (reply == "STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"Invalid hostname in HOST\"\n");
+		assert (!forwarding ());
+	}
+
+	// SSL=false is plaintext as requested and a hostname HOST resolves
+	// asynchronously before the OK reply. Closing the client cleans up the
+	// forward acceptor.
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write ("STREAM FORWARD ID=target PORT=1234 HOST=localhost SSL=false\n");
+		assert (client.ReadLine () == "STREAM STATUS RESULT=OK\n");
+		assert (forwarding ());
+	}
+	auto cleanupDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (forwarding () && std::chrono::steady_clock::now () < cleanupDeadline)
+		std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	assert (!forwarding ());
+	RunOnSAMService (bridge,
+		[&bridge, target] ()
+		{
+			bridge.CloseSession ("target");
+			auto dest = target->GetLocalDestination ();
+			if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+		});
+	bridge.Stop ();
+}
+
 // Hold the executor idle so neither admission limit depends on
 // loopback speed. Stop must revoke even the unconsumed first wake.
 void TestDatagramAdmission ()
@@ -979,8 +1098,10 @@ void TestDatagramAdmission ()
 	}
 	{
 		SAMBridge bridge ("127.0.0.1", 0, 0, true);
-		std::vector<uint8_t> block (i2p::datagram::MAX_DATAGRAM_SIZE);
-		static_assert (SAM_MAX_UDP_BYTES % i2p::datagram::MAX_DATAGRAM_SIZE == 0);
+		// SAM UDP accounting stays tied to the SAM RAW send cap, not the
+		// larger direct datagram ceiling.
+		std::vector<uint8_t> block (SAM_RAW_SEND_MAX_SIZE);
+		static_assert (SAM_MAX_UDP_BYTES % SAM_RAW_SEND_MAX_SIZE == 0);
 		for (size_t i = 0; i < SAM_MAX_UDP_BYTES; i += block.size ())
 			assert (bridge.SendTo ({ boost::asio::buffer (block) }, peer));
 		assert (!bridge.SendTo (smallBuffers, peer));
@@ -1003,6 +1124,7 @@ int main ()
 	TestSAMStreamDirection ();
 	TestSAMAcceptOwnership ();
 	TestSAMForwardRejectsBusySocket ();
+	TestSAMForwardOptions ();
 	TestDatagramAdmission ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer

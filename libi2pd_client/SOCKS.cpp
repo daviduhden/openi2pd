@@ -83,6 +83,174 @@ namespace proxy
 		throw std::invalid_argument ("Unknown SOCKS exit type");
 	}
 
+	namespace
+	{
+		bool IsValidSocksUDPHeaderBytes (std::span<const std::uint8_t> header)
+		{
+			if (header.size () < 8 || header.size () > SOCKS_UDP_HEADER_MAX_SIZE) return false;
+			if (header[0] != 0 || header[1] != 0 || header[2] != 0) return false;
+			switch (header[3])
+			{
+			case 1: return header.size () == 10;
+			case 3:
+			{
+				const std::size_t nameLength = header[4];
+				return nameLength != 0 && header.size () == 7 + nameLength;
+			}
+			case 4: return header.size () == 22;
+			default: return false;
+			}
+		}
+
+		bool IsValidSocksUDPHostChars (std::string_view host)
+		{
+			if (host.empty () || host.size () > SOCKS_MAX_HOSTNAME_SIZE) return false;
+			for (unsigned char c : host)
+				if (c <= 0x20 || c >= 0x7f) return false;
+			return true;
+		}
+	} // namespace
+
+	bool ParseSocksUDPRequest (std::span<const std::uint8_t> packet, SocksUDPRequest & request)
+	{
+		request = SocksUDPRequest ();
+		if (packet.size () > SOCKS_UDP_MAX_PACKET_SIZE) return false;
+		if (packet.size () < 4 || packet[0] != 0 || packet[1] != 0 || packet[2] != 0) return false;
+		std::size_t headerLength = 0;
+		std::string host;
+		const auto addressType = packet[3];
+		if (addressType == 1)
+		{
+			headerLength = 10;
+			if (packet.size () < headerLength) return false;
+			boost::asio::ip::address_v4::bytes_type bytes {};
+			memcpy (bytes.data (), packet.data () + 4, bytes.size ());
+			host = i2p::util::net::FormatAddress (boost::asio::ip::address_v4 (bytes));
+		}
+		else if (addressType == 4)
+		{
+			headerLength = 22;
+			if (packet.size () < headerLength) return false;
+			boost::asio::ip::address_v6::bytes_type bytes {};
+			memcpy (bytes.data (), packet.data () + 4, bytes.size ());
+			host = i2p::util::net::FormatAddress (boost::asio::ip::address_v6 (bytes));
+		}
+		else if (addressType == 3)
+		{
+			if (packet.size () < 5) return false;
+			const std::size_t nameLength = packet[4];
+			if (!nameLength) return false;
+			headerLength = 7 + nameLength;
+			if (packet.size () < headerLength) return false;
+			host.assign (reinterpret_cast<const char *> (packet.data () + 5), nameLength);
+			if (!IsValidSocksUDPHostChars (host)) return false;
+		}
+		else
+			return false;
+		const std::size_t portOffset = headerLength - 2;
+		const std::uint16_t port = static_cast<std::uint16_t> (
+			(static_cast<std::uint16_t> (packet[portOffset]) << 8) | packet[portOffset + 1]);
+		request.headerLength = headerLength;
+		memcpy (request.header.data (), packet.data (), headerLength);
+		request.host = std::move (host);
+		request.port = port;
+		request.payload = packet.subspan (headerLength);
+		return true;
+	}
+
+	bool IsSocksUDPRequestTargetAllowed (std::string_view host, std::uint16_t port)
+	{
+		if (!port || !IsValidSocksUDPHostChars (host)) return false;
+		if (!i2p::client::IsI2PHost (host)) return false;
+		return !IsBlockedClearnetTarget (host);
+	}
+
+	bool BuildSocksUDPReply (std::span<const std::uint8_t> header,
+		std::span<const std::uint8_t> payload, std::vector<std::uint8_t> & output)
+	{
+		output.clear ();
+		if (!IsValidSocksUDPHeaderBytes (header)) return false;
+		if (header.size () > SOCKS_UDP_MAX_PACKET_SIZE
+			|| payload.size () > SOCKS_UDP_MAX_PACKET_SIZE - header.size ())
+			return false;
+		output.resize (header.size () + payload.size ());
+		memcpy (output.data (), header.data (), header.size ());
+		if (!payload.empty ()) memcpy (output.data () + header.size (), payload.data (), payload.size ());
+		return true;
+	}
+
+	bool SocksUDPReplyMap::Bind (const i2p::data::IdentHash & identity, std::uint16_t port,
+		std::span<const std::uint8_t> header, const boost::asio::ip::udp::endpoint & client,
+		std::uint64_t nowMs)
+	{
+		if (!IsValidSocksUDPHeaderBytes (header)) return false;
+		std::lock_guard lock (m_Mutex);
+		PurgeExpiredLocked (nowMs);
+		const Key key (identity, port);
+		auto existing = m_Entries.find (key);
+		if (existing != m_Entries.end ())
+		{
+			existing->second.header.assign (header.begin (), header.end ());
+			existing->second.client = client;
+			existing->second.updatedMs = nowMs;
+			return true;
+		}
+		if (m_Entries.size () >= SOCKS_UDP_MAX_REPLY_MAPPINGS)
+		{
+			auto oldest = m_Entries.begin ();
+			for (auto it = m_Entries.begin (); it != m_Entries.end (); ++it)
+				if (it->second.updatedMs < oldest->second.updatedMs) oldest = it;
+			m_Entries.erase (oldest);
+		}
+		Entry entry;
+		entry.header.assign (header.begin (), header.end ());
+		entry.client = client;
+		entry.updatedMs = nowMs;
+		m_Entries.emplace (key, std::move (entry));
+		return true;
+	}
+
+	bool SocksUDPReplyMap::Lookup (const i2p::data::IdentHash & identity, std::uint16_t port,
+		Entry & entry, std::uint64_t nowMs) const
+	{
+		std::lock_guard lock (m_Mutex);
+		PurgeExpiredLocked (nowMs);
+		auto it = m_Entries.find (Key (identity, port));
+		if (it == m_Entries.end ()) return false;
+		entry = it->second;
+		return true;
+	}
+
+	bool SocksUDPReplyMap::Remove (const i2p::data::IdentHash & identity, std::uint16_t port)
+	{
+		std::lock_guard lock (m_Mutex);
+		return m_Entries.erase (Key (identity, port)) != 0;
+	}
+
+	void SocksUDPReplyMap::Clear ()
+	{
+		std::lock_guard lock (m_Mutex);
+		m_Entries.clear ();
+	}
+
+	std::size_t SocksUDPReplyMap::Size () const
+	{
+		std::lock_guard lock (m_Mutex);
+		return m_Entries.size ();
+	}
+
+	void SocksUDPReplyMap::PurgeExpiredLocked (std::uint64_t nowMs) const
+	{
+		for (auto it = m_Entries.begin (); it != m_Entries.end ();)
+		{
+			if (it->second.updatedMs <= nowMs
+				&& nowMs - it->second.updatedMs >= SOCKS_UDP_REPLY_MAPPING_TTL_MS)
+				it = m_Entries.erase (it);
+			else
+				++it;
+		}
+	}
+
 	SocksExitHandshake::Step SocksExitHandshake::Start (SocksExitMode mode, std::string_view host, uint16_t port)
 	{
 		if (m_Phase != Phase::New || !port || host.empty () || host.size () > 255
@@ -373,7 +541,27 @@ namespace proxy
 		// and Asio does not allow two overlapping async_write operations on
 		// one socket.
 		std::vector<uint8_t> m_DeferredAuthInput;
-		std::shared_ptr<i2p::client::I2PUDPClientTunnel> m_UDPTunnel; // shared, the tunnel takes references to itself
+		std::shared_ptr<boost::asio::ip::udp::socket> m_UDPSocket;
+		std::shared_ptr<i2p::datagram::DatagramDestination> m_UDPDatagrams;
+		i2p::datagram::DatagramDestination::ReceiverRegistration m_UDPDatagramReceiver;
+		i2p::datagram::DatagramDestination::ReceiverRegistration m_UDPRawReceiver;
+		SocksUDPReplyMap m_UDPReplies;
+		boost::asio::ip::udp::endpoint m_UDPReceiveEndpoint;
+		std::array<uint8_t, SOCKS_UDP_MAX_PACKET_SIZE + 1> m_UDPReceiveBuffer { };
+		uint16_t m_UDPRelayPort = 0;
+		uint64_t m_UDPGeneration = 0;
+		bool m_UDPPortHeld = false;
+		bool m_UDPActive = false;
+		void StartUDPAssociation ();
+		void StopUDPAssociation ();
+		void RecvFromUDP ();
+		void HandleUDPReceive (const boost::system::error_code & ecode, std::size_t len, uint64_t generation);
+		void HandleLocalUDPDatagram (const uint8_t * buf, std::size_t len,
+			const boost::asio::ip::udp::endpoint & sender);
+		void HandleI2PUDPReply (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+			const uint8_t * buf, std::size_t len);
+		void DeliverI2PUDPReply (const i2p::data::IdentHash & from, uint16_t fromPort, uint16_t toPort,
+			std::vector<uint8_t> payload);
 
 	public:
 		SOCKSHandler (std::shared_ptr<i2p::client::I2PService> parent,
@@ -491,15 +679,231 @@ namespace proxy
 			m_stream->AsyncClose ();
 			m_stream = nullptr;
 		}
-		if (m_UDPTunnel)
-		{
-			m_UDPTunnel->Stop ();
-			if (auto server = GetServer ()) server->ReleaseLocalUDPPort (m_UDPTunnel->GetLocalEndpoint ().port ());
-			m_UDPTunnel = nullptr;
-		}
+		StopUDPAssociation ();
 		// Destruction can reach this path after the final shared owner has
 		// gone. Only active teardown can still notify the owner registry.
 		if (auto self = weak_from_this ().lock ()) Done (std::move (self));
+	}
+
+	void SOCKSHandler::StopUDPAssociation ()
+	{
+		++m_UDPGeneration;
+		m_UDPActive = false;
+		auto datagramReceiver = std::move (m_UDPDatagramReceiver);
+		auto rawReceiver = std::move (m_UDPRawReceiver);
+		m_UDPDatagramReceiver = { };
+		m_UDPRawReceiver = { };
+		if (datagramReceiver) datagramReceiver.Reset ();
+		if (rawReceiver) rawReceiver.Reset ();
+		if (m_UDPSocket)
+		{
+			boost::system::error_code ignored;
+			m_UDPSocket->cancel (ignored);
+			m_UDPSocket->close (ignored);
+			m_UDPSocket.reset ();
+		}
+		m_UDPDatagrams.reset ();
+		m_UDPReplies.Clear ();
+		if (m_UDPPortHeld)
+		{
+			m_UDPPortHeld = false;
+			if (auto server = GetServer ()) server->ReleaseLocalUDPPort (m_UDPRelayPort);
+		}
+		m_UDPRelayPort = 0;
+		m_UDPReceiveEndpoint = { };
+	}
+
+	void SOCKSHandler::StartUDPAssociation ()
+	{
+		auto owner = GetOwner ();
+		auto server = GetServer ();
+		if (!owner || !server)
+		{
+			Terminate ();
+			return;
+		}
+		auto localDest = owner->GetLocalDestination ();
+		if (!localDest)
+		{
+			SocksRequestFailed (SOCKS5_GEN_FAIL);
+			return;
+		}
+		StopUDPAssociation ();
+		std::vector<uint16_t> failedPorts;
+		auto releaseFailedPorts = [this, &failedPorts] ()
+		{
+			if (auto srv = GetServer ())
+				for (auto port : failedPorts) srv->ReleaseLocalUDPPort (port);
+			failedPorts.clear ();
+		};
+		for (int attempt = 0; attempt < 16 && !m_UDPSocket; ++attempt)
+		{
+			auto endpoint = server->GetNextLocalUDPEndpoint ();
+			auto socket = std::make_shared<boost::asio::ip::udp::socket> (owner->GetService ());
+			boost::system::error_code ec;
+			socket->open (endpoint.protocol (), ec);
+			if (!ec) socket->bind (endpoint, ec);
+			if (!ec)
+			{
+				std::shared_ptr<i2p::datagram::DatagramDestination> datagrams;
+				try
+				{
+					datagrams = localDest->CreateDatagramDestination (false, i2p::datagram::eDatagramV1);
+					auto weak = weak_from_this ();
+					auto receiver = [weak] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+									 const uint8_t * buf, size_t len, const i2p::util::Mapping *)
+					{
+						if (auto self = weak.lock ()) self->HandleI2PUDPReply (from, fromPort, toPort, buf, len);
+					};
+					auto rawReceiver = [] (uint8_t, uint16_t, uint16_t, const uint8_t *, size_t) { };
+					auto claimed = datagrams->ClaimTunnelReceivers (receiver, rawReceiver, endpoint.port ());
+					socket->non_blocking (true, ec);
+					if (ec)
+					{
+						claimed.first.Reset ();
+						claimed.second.Reset ();
+						boost::system::error_code ignored;
+						socket->close (ignored);
+						failedPorts.push_back (endpoint.port ());
+						continue;
+					}
+					m_UDPSocket = std::move (socket);
+					m_UDPDatagrams = std::move (datagrams);
+					m_UDPDatagramReceiver = claimed.first;
+					m_UDPRawReceiver = claimed.second;
+					m_UDPRelayPort = endpoint.port ();
+					m_UDPPortHeld = true;
+					m_UDPActive = true;
+					++m_UDPGeneration;
+					break;
+				}
+				catch (const std::exception &)
+				{
+					boost::system::error_code ignored;
+					socket->close (ignored);
+					failedPorts.push_back (endpoint.port ());
+					continue;
+				}
+			}
+			boost::system::error_code ignored;
+			socket->close (ignored);
+			failedPorts.push_back (endpoint.port ());
+		}
+		releaseFailedPorts ();
+		if (!m_UDPSocket)
+		{
+			LogPrint (eLogError, "SOCKS: Unable to allocate local UDP relay endpoint");
+			SocksRequestFailed (SOCKS5_GEN_FAIL);
+			return;
+		}
+		auto self = shared_from_this ();
+		boost::asio::post (owner->GetService (),
+			[self] ()
+			{
+				if (self->m_sock && self->m_UDPActive) self->SocksRequestSuccess ();
+			});
+	}
+
+	void SOCKSHandler::RecvFromUDP ()
+	{
+		if (!m_UDPActive || !m_UDPSocket) return;
+		auto self = shared_from_this ();
+		const auto generation = m_UDPGeneration;
+		m_UDPSocket->async_receive_from (boost::asio::buffer (m_UDPReceiveBuffer), m_UDPReceiveEndpoint,
+			[self, generation] (const boost::system::error_code & ecode, std::size_t len)
+			{ self->HandleUDPReceive (ecode, len, generation); });
+	}
+
+	void SOCKSHandler::HandleUDPReceive (const boost::system::error_code & ecode, std::size_t len, uint64_t generation)
+	{
+		std::lock_guard lock (m_HandshakeMutex);
+		if (!m_UDPActive || generation != m_UDPGeneration || !m_UDPSocket) return;
+		if (ecode)
+		{
+			if (ecode == boost::asio::error::operation_aborted) return;
+			if (ecode == boost::asio::error::message_size)
+				LogPrint (eLogWarning, "SOCKS: UDP relay rejected oversized datagram");
+			else
+				LogPrint (eLogWarning, "SOCKS: UDP relay receive error: ", ecode.message ());
+			RecvFromUDP ();
+			return;
+		}
+		if (len > SOCKS_UDP_MAX_PACKET_SIZE)
+		{
+			LogPrint (eLogWarning, "SOCKS: UDP relay rejected oversized datagram");
+			RecvFromUDP ();
+			return;
+		}
+		if (len) HandleLocalUDPDatagram (m_UDPReceiveBuffer.data (), len, m_UDPReceiveEndpoint);
+		RecvFromUDP ();
+	}
+
+	void SOCKSHandler::HandleLocalUDPDatagram (
+		const uint8_t * buf, std::size_t len, const boost::asio::ip::udp::endpoint & sender)
+	{
+		SocksUDPRequest request;
+		if (!ParseSocksUDPRequest (std::span<const uint8_t> (buf, len), request))
+		{
+			LogPrint (eLogWarning, "SOCKS: Invalid UDP request header");
+			return;
+		}
+		if (!IsSocksUDPRequestTargetAllowed (request.host, request.port))
+		{
+			LogPrint (eLogWarning, "SOCKS: Rejected non-I2P or invalid UDP destination");
+			return;
+		}
+		if (request.payload.size () > i2p::datagram::MAX_DATAGRAM_SIZE || !m_UDPDatagrams)
+		{
+			LogPrint (eLogWarning, "SOCKS: UDP payload rejected");
+			return;
+		}
+		auto address = i2p::client::context.GetAddressBook ().GetTunnelAddress (request.host);
+		if (!address || !address->IsIdentHash ())
+		{
+			LogPrint (eLogWarning, "SOCKS: UDP destination not found");
+			return;
+		}
+		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+		if (!m_UDPReplies.Bind (address->identHash, request.port,
+				std::span<const uint8_t> (request.header.data (), request.headerLength), sender, now))
+			return;
+		m_UDPDatagrams->SendDatagramTo (request.payload.data (), request.payload.size (), address->identHash,
+			m_UDPRelayPort, request.port, i2p::datagram::eDatagramV1);
+	}
+
+	void SOCKSHandler::HandleI2PUDPReply (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
+		const uint8_t * buf, std::size_t len)
+	{
+		if (!len || len > i2p::datagram::MAX_DATAGRAM_SIZE) return;
+		auto owner = GetOwner ();
+		if (!owner) return;
+		std::vector<uint8_t> payload (buf, buf + len);
+		auto identity = from.GetIdentHash ();
+		boost::asio::post (owner->GetService (),
+			[weak = weak_from_this (), identity, fromPort, toPort, payload = std::move (payload)] () mutable
+			{
+				if (auto self = weak.lock ())
+					self->DeliverI2PUDPReply (identity, fromPort, toPort, std::move (payload));
+			});
+	}
+
+	void SOCKSHandler::DeliverI2PUDPReply (const i2p::data::IdentHash & identity, uint16_t fromPort,
+		uint16_t toPort, std::vector<uint8_t> payload)
+	{
+		std::lock_guard lock (m_HandshakeMutex);
+		if (!m_UDPActive || !m_UDPSocket || toPort != m_UDPRelayPort) return;
+		SocksUDPReplyMap::Entry entry;
+		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+		if (!m_UDPReplies.Lookup (identity, fromPort, entry, now)) return;
+		std::vector<uint8_t> wrapped;
+		if (!BuildSocksUDPReply (entry.header, payload, wrapped))
+		{
+			LogPrint (eLogWarning, "SOCKS: UDP reply rejected");
+			return;
+		}
+		boost::system::error_code ec;
+		m_UDPSocket->send_to (boost::asio::buffer (wrapped), entry.client, 0, ec);
+		if (ec) LogPrint (eLogInfo, "SOCKS: UDP reply send failed: ", ec.message ());
 	}
 
 	boost::asio::const_buffer SOCKSHandler::GenerateSOCKS4Response (
@@ -663,12 +1067,12 @@ namespace proxy
 			break;
 		case SOCKS5:
 			LogPrint (eLogInfo, "SOCKS: v5 connection success");
-			if (m_cmd == CMD_UDP && m_UDPTunnel)
+			if (m_cmd == CMD_UDP && m_UDPSocket && m_UDPRelayPort)
 			{
 				// RFC 1928 BND.ADDR/BND.PORT of the UDP relay: the loopback
 				// address, never a wildcard, so the client has an address it
 				// can actually send to (matches I2P Java handleUDP()).
-				const auto reply = SOCKS5UdpAssociateReply (m_UDPTunnel->GetLocalEndpoint ().port ());
+				const auto reply = SOCKS5UdpAssociateReply (m_UDPRelayPort);
 				std::copy (reply.begin (), reply.end (), m_response);
 				response = boost::asio::const_buffer (m_response, reply.size ());
 			}
@@ -769,6 +1173,19 @@ namespace proxy
 			return false;
 		}
 		const auto host = m_address.dns.GetString ();
+		if (m_cmd == CMD_UDP)
+		{
+			// RFC 1928: the UDP ASSOCIATE DST.ADDR/DST.PORT is the client's
+			// expected bind endpoint (0.0.0.0/:: when unknown), never a
+			// remote target. The relay allocates its own local endpoint and
+			// validates every per-datagram destination separately.
+			if (!IsSocksUDPAssociateTargetAllowed (host))
+			{
+				SocksRequestFailed (SOCKS5_ADDR_UNSUP);
+				return false;
+			}
+			return true;
+		}
 		if (m_cmd != CMD_RESOLVE && !i2p::client::IsI2PHost (host) && IsDeniedSocksTarget (host, m_port))
 		{
 			LogPrint (eLogWarning, "SOCKS: Denied loopback/private target");
@@ -1136,6 +1553,13 @@ namespace proxy
 				}
 
 				std::string_view addr = m_address.dns.GetString ();
+				if (m_cmd == CMD_UDP)
+				{
+					LogPrint (eLogInfo, "SOCKS: New UDP associate connection");
+					m_HandshakeTimer.cancel ();
+					StartUDPAssociation ();
+					return;
+				}
 				if (m_cmd == CMD_RESOLVE)
 				{
 					// resolve to 255.x.x.x address
@@ -1185,32 +1609,6 @@ namespace proxy
 						owner->CreateStream (std::bind (&SOCKSHandler::HandleStreamRequestComplete, shared_from_this (),
 												 std::placeholders::_1),
 							addr, m_port);
-					}
-					break;
-					case CMD_UDP:
-					{
-						// create UDP client tunnel
-						LogPrint (eLogInfo, "SOCKS: New UDP associate connection");
-						auto owner = GetOwner ();
-						if (!owner)
-						{
-							Terminate ();
-							return;
-						}
-						auto server = GetServer ();
-						if (!server)
-						{
-							Terminate ();
-							return;
-						}
-						m_UDPTunnel = std::make_shared<i2p::client::I2PUDPClientTunnel> ("", addr,
-							server->GetNextLocalUDPEndpoint (), owner->GetLocalDestination (), m_port, false,
-							i2p::datagram::eDatagramV3);
-						boost::asio::post (owner->GetService (),
-							[self = shared_from_this ()] (void)
-							{
-								if (self->m_sock) self->SocksRequestSuccess ();
-							});
 					}
 					break;
 					default:;
@@ -1266,10 +1664,15 @@ namespace proxy
 				else
 					Terminate ();
 			}
-			else if (m_cmd == CMD_UDP && m_UDPTunnel)
+			else if (m_cmd == CMD_UDP)
 			{
-				LogPrint (eLogInfo, "SOCKS: Start UDP tunnel");
-				m_UDPTunnel->Start ();
+				if (!m_UDPActive || !m_UDPSocket)
+				{
+					Terminate ();
+					return;
+				}
+				LogPrint (eLogInfo, "SOCKS: Start UDP relay association");
+				RecvFromUDP ();
 				AsyncSockRead (); // associate socket
 			}
 		}

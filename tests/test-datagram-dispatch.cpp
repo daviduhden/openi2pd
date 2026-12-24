@@ -122,6 +122,23 @@ std::vector<uint8_t> Store (const std::vector<uint8_t> & frame)
 	return out;
 }
 
+std::vector<uint8_t> Compress (const std::vector<uint8_t> & input)
+{
+	i2p::data::GzipDeflator deflator;
+	std::vector<uint8_t> output (input.size () + 4096);
+	const auto written = deflator.Deflate (input.data (), input.size (), output.data (), output.size ());
+	assert (written > 0);
+	output.resize (written);
+	return output;
+}
+
+std::vector<uint8_t> PatternedPayload (size_t size, uint8_t seed)
+{
+	std::vector<uint8_t> payload (size);
+	for (size_t i = 0; i < size; ++i) payload[i] = static_cast<uint8_t> (seed + (i & 0xff));
+	return payload;
+}
+
 void Dispatch (Fixture & fixture, uint16_t toPort, uint8_t protocol, const std::vector<uint8_t> & frame)
 {
 	auto compressed = Store (frame);
@@ -281,6 +298,115 @@ void TestNoPortPromotion ()
 	assert (hashReceiver.Reset ());
 }
 
+void TestLargeDatagramRoundTrip ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	auto sender = MakeSender ();
+	const size_t identityBytes = sender.identityBuffer.size ();
+	const size_t signatureBytes = sender.keys.GetSignatureLen ();
+	const size_t maxDatagram2Payload = DATAGRAM_MAX_WIRE_SIZE - identityBytes - 2 - signatureBytes;
+	const size_t maxDatagram3Payload = DATAGRAM_MAX_WIRE_SIZE - 32 - 2;
+	assert (maxDatagram2Payload > size_t (32 * 1024) && maxDatagram3Payload > size_t (32 * 1024));
+
+	size_t datagram2Calls = 0, datagram3Calls = 0;
+	std::vector<uint8_t> observed;
+	auto receiver2 = fixture.destination->SetReceiver (
+		[&] (const i2p::data::IdentityEx &, uint16_t, uint16_t, const uint8_t * buf, size_t len,
+			const i2p::util::Mapping *)
+		{
+			++datagram2Calls;
+			observed.assign (buf, buf + len);
+		},
+		9200, i2p::client::PROTOCOL_TYPE_DATAGRAM2);
+	auto receiver3 = fixture.destination->SetHashReceiver (
+		[&] (const i2p::data::IdentHash &, uint16_t, uint16_t, const uint8_t * buf, size_t len,
+			const i2p::util::Mapping *)
+		{
+			++datagram3Calls;
+			observed.assign (buf, buf + len);
+		},
+		9201, i2p::client::PROTOCOL_TYPE_DATAGRAM3);
+
+	for (size_t size : { size_t (33 * 1024), maxDatagram2Payload })
+	{
+		auto payload = PatternedPayload (size, 0x21);
+		auto frame = MakeDatagram2 (sender, fixture.keys.GetPublic ()->GetIdentHash (), payload);
+		assert (frame.size () <= DATAGRAM_MAX_WIRE_SIZE);
+		if (size == maxDatagram2Payload) assert (frame.size () == DATAGRAM_MAX_WIRE_SIZE);
+		const auto before = datagram2Calls;
+		auto compressed = Store (frame);
+		fixture.destination->HandleDataMessagePayload (
+			0, 9200, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_DATAGRAM2, nullptr);
+		assert (datagram2Calls == before + 1);
+		assert (observed == payload);
+	}
+
+	for (size_t size : { size_t (33 * 1024), maxDatagram3Payload })
+	{
+		auto payload = PatternedPayload (size, 0x42);
+		auto frame = MakeDatagram3 (sender.identity->GetIdentHash (), payload);
+		assert (frame.size () <= DATAGRAM_MAX_WIRE_SIZE);
+		if (size == maxDatagram3Payload) assert (frame.size () == DATAGRAM_MAX_WIRE_SIZE);
+		const auto before = datagram3Calls;
+		auto compressed = Store (frame);
+		fixture.destination->HandleDataMessagePayload (
+			0, 9201, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_DATAGRAM3, nullptr);
+		assert (datagram3Calls == before + 1);
+		assert (observed == payload);
+	}
+
+	// One byte over the exact Java wire ceiling is rejected at the bounded
+	// inflate boundary and never reaches the receiver.
+	auto oversized = PatternedPayload (maxDatagram3Payload + 1, 0x63);
+	auto oversizedFrame = MakeDatagram3 (sender.identity->GetIdentHash (), oversized);
+	assert (oversizedFrame.size () == DATAGRAM_MAX_WIRE_SIZE + 1);
+	auto compressedOversized = Store (oversizedFrame);
+	const auto oversizedCalls = datagram3Calls;
+	fixture.destination->HandleDataMessagePayload (
+		0, 9201, compressedOversized.data (), compressedOversized.size (), i2p::client::PROTOCOL_TYPE_DATAGRAM3, nullptr);
+	assert (datagram3Calls == oversizedCalls);
+	assert (receiver2.Reset ());
+	assert (receiver3.Reset ());
+}
+
+void TestInflateBoundsAndBomb ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	size_t calls = 0;
+	std::vector<uint8_t> observed;
+	auto receiver = fixture.destination->SetRawReceiver (
+		[&] (uint8_t, uint16_t, uint16_t, const uint8_t * buf, size_t len)
+		{
+			++calls;
+			observed.assign (buf, buf + len);
+		},
+		9300);
+
+	auto atLimit = PatternedPayload (DATAGRAM_MAX_WIRE_SIZE, 0x31);
+	auto compressed = Compress (atLimit);
+	fixture.destination->HandleDataMessagePayload (
+		0, 9300, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
+	assert (calls == 1 && observed == atLimit);
+
+	auto overLimit = PatternedPayload (DATAGRAM_MAX_WIRE_SIZE + 1, 0x32);
+	compressed = Compress (overLimit);
+	fixture.destination->HandleDataMessagePayload (
+		0, 9300, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
+	assert (calls == 1);
+
+	// Highly compressible data that expands far beyond the 61 KiB limit is
+	// rejected as a decompression bomb rather than growing allocation.
+	std::vector<uint8_t> bomb (size_t (1024) * 1024, 0);
+	compressed = Compress (bomb);
+	assert (compressed.size () < size_t (4096));
+	fixture.destination->HandleDataMessagePayload (
+		0, 9300, compressed.data (), compressed.size (), i2p::client::PROTOCOL_TYPE_RAW, nullptr);
+	assert (calls == 1);
+	assert (receiver.Reset ());
+}
+
 void TestRawProtocolRefusal ()
 {
 	auto fixture = MakeFixture ();
@@ -342,6 +468,8 @@ int main ()
 	TestStyleIsolation ();
 	TestCatchAllFallback ();
 	TestNoPortPromotion ();
+	TestLargeDatagramRoundTrip ();
+	TestInflateBoundsAndBomb ();
 	TestRawProtocolRefusal ();
 	TestUnspecifiedProtocolNormalization ();
 	return 0;

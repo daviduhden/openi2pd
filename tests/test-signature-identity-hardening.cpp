@@ -181,12 +181,17 @@ void TestRsaWireLengths ()
 	assert (identity.GetSignatureLen () == 256);
 	// A zero modulus is not a usable RSA key, so verification fails
 	// closed.
-	// RSA signing/key generation remains unavailable.
 	assert (!identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), buffer.data ()));
 
 	uint8_t priv[512] { };
 	uint8_t pub[256] { };
-	assert (!PrivateKeys::GenerateSigningKeyPair (SIGNING_KEY_TYPE_RSA_SHA256_2048, priv, pub));
+	assert (PrivateKeys::GenerateSigningKeyPair (SIGNING_KEY_TYPE_RSA_SHA256_2048, priv, pub));
+	i2p::crypto::RSASigner signer (256, EVP_sha256 (), priv);
+	i2p::crypto::RSAVerifier verifier (256, EVP_sha256 (), i2p::crypto::RSASignatureMode::DigestInfo);
+	verifier.SetPublicKey (pub);
+	std::array<uint8_t, 256> signature { };
+	assert (signer.Sign (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data ()));
+	assert (verifier.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data ()));
 }
 
 void TestPrivateKeysRoundTrip (i2p::data::SigningKeyType type)

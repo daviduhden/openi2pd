@@ -21,6 +21,7 @@
 #include "I2PEndian.h"
 #include "LeaseSet.h"
 #include "Crypto.h"
+#include "Modern.h"
 #include <openssl/crypto.h>
 #include <iostream>
 #include <fstream>
@@ -35,6 +36,7 @@
 #include "common/key.hpp"
 #include "common/keys.hpp"
 #include "common/crypto.hpp"
+#include "common/secret.hpp"
 
 // version || ident hash || number of keys, then per day expires ||
 // transient signature type || transient public key || signature by that
@@ -186,7 +188,7 @@ static B33OfflineKeySummary DescribeB33OfflineKeys (
 static int printHelp (const char * exe, int exitcode)
 {
 	std::ostream & out = (exitcode == 0) ? std::cout : std::cerr;
-	out << "usage: " << exe << " [-v] [-d] [-p] [-b] privatekey.dat" << std::endl;
+	out << "usage: " << exe << " [-v] [-d] [-p] [-b] [--secret-file <file>] privatekey.dat" << std::endl;
 	return exitcode;
 }
 
@@ -216,7 +218,17 @@ int main (int argc, char * argv[])
 	bool print_private = false;
 	bool print_blinded = false;
 	bool verbose = false;
-	while ((opt = getopt (argc, argv, "hvdpb")) != -1)
+	std::string secretFile;
+	const struct option longOptions[] = {
+		{ "help", no_argument, nullptr, 'h' },
+		{ "verbose", no_argument, nullptr, 'v' },
+		{ "destination", no_argument, nullptr, 'd' },
+		{ "private", no_argument, nullptr, 'p' },
+		{ "blinded", no_argument, nullptr, 'b' },
+		{ "secret-file", required_argument, nullptr, 's' },
+		{ nullptr, 0, nullptr, 0 }
+	};
+	while ((opt = getopt_long (argc, argv, "hvdpbs:", longOptions, nullptr)) != -1)
 	{
 		switch (opt)
 		{
@@ -225,6 +237,14 @@ int main (int argc, char * argv[])
 		case 'd': print_dest = true; break;
 		case 'p': print_private = true; break;
 		case 'b': print_blinded = true; break;
+		case 's':
+			if (!optarg || !*optarg)
+			{
+				std::cerr << "secret file path is empty" << std::endl;
+				return 2;
+			}
+			secretFile = optarg;
+			break;
 		default: return printHelp (argv[0], 2);
 		}
 	}
@@ -238,6 +258,11 @@ int main (int argc, char * argv[])
 	{
 		std::cerr << "unexpected extra argument" << std::endl;
 		return printHelp (argv[0], 2);
+	}
+	if (!secretFile.empty () && !print_blinded)
+	{
+		std::cerr << "secret file requires -b" << std::endl;
+		return 2;
 	}
 
 	i2p::tools::CryptoGuard cryptoGuard;
@@ -267,6 +292,21 @@ int main (int argc, char * argv[])
 		std::cerr << "failed to extract public key" << std::endl;
 		return 3;
 	}
+	std::string secret;
+	i2p::modern::ScopeExit wipeSecret ([&]
+		{
+			if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+			secret.clear ();
+		});
+	if (!secretFile.empty ())
+	{
+		auto loaded = i2p::tools::LoadLeaseSetSecretFile (secretFile, secret);
+		if (!loaded)
+		{
+			std::cerr << loaded.error () << std::endl;
+			return 3;
+		}
+	}
 
 	// Validate every section before the first stdout byte. Diagnostics go
 	// to stderr, so a failing invocation leaves stdout empty instead of
@@ -291,7 +331,7 @@ int main (int argc, char * argv[])
 			std::cerr << "Invalid signature type " << SigTypeToName (sigType) << std::endl;
 			return 3;
 		}
-		i2p::data::BlindedPublicKey blindedKey (dest);
+		i2p::data::BlindedPublicKey blindedKey (dest, false, std::string_view (secret));
 		if (!blindedKey.IsValid ())
 		{
 			// A blindable type with unusable key material: report the data

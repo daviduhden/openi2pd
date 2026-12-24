@@ -15,7 +15,7 @@ Inspect an I2P destination private key file.
 ## Syntax
 
 ```sh
-keyinfo [-v] [-d] [-p] [-b] <privatekey.dat>
+keyinfo [-v] [-d] [-p] [-b] [--secret-file <file>] <privatekey.dat>
 ```
 
 | Option | Output |
@@ -25,12 +25,14 @@ keyinfo [-v] [-d] [-p] [-b] <privatekey.dat>
 | `-p` | private destination key in base64 |
 | `-v` | human-readable identity details |
 | `-b` | b33 blinded address and offline-key batch summary |
+| `--secret-file <file>` | Secret-blinded b33 derivation (requires `-b`) |
 
 ## Example
 
 ```sh
 keyinfo -v service.keys
 keyinfo -b service.keys
+keyinfo -b --secret-file leaseSetSecret.txt service.keys
 ```
 
 ## Output and formats
@@ -42,7 +44,10 @@ listing and takes precedence over `-d`/`-p`; `-b` adds its summary to either
 form.
 
 `-b` requires a blindable signing key (ED25519-SHA512 or RED25519-SHA512) and
-is refused for any other type. The b33 offline-key batch is optional: a key
+is refused for any other type. `--secret-file` is only valid with `-b`; it
+reads a bounded file holding the base64 `i2cp.leaseSetSecret` value, never
+logs either representation, and wipes the decoded bytes. An invalid or
+unusable secret is an exit-3 error and prints no key data. The b33 offline-key batch is optional: a key
 file without one is summarized successfully and the absence is reported on
 stderr, while a structurally invalid or truncated batch is an error. A key
 file carrying the batch reports its day count and covered date range on

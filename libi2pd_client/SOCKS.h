@@ -19,13 +19,16 @@
 #include <memory>
 #include <set>
 #include <map>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 #include <cstddef>
 #include <boost/asio.hpp>
 #include <mutex>
 #include "I2PService.h"
+#include "SOCKSAddress.h"
 // ProxySecretEquals() and the shared 255-byte field bound are declared
 // by the HTTP proxy header so both local proxy authenticators use one
 // comparison and one limit instead of two copies of a security
@@ -95,6 +98,105 @@ namespace proxy
 		return { 0x05, 0x00, 0x00, 0x01, 0x7f, 0x00, 0x00, 0x01, static_cast<std::uint8_t> (port >> 8),
 			static_cast<std::uint8_t> (port & 0xff) };
 	}
+
+	/*
+	 * RFC 1928 UDP relay limits. A SOCKS UDP datagram carries a 2-byte
+	 * RSV, a 1-byte FRAG, a 1-byte ATYP, a bounded address and a 2-byte
+	 * port before the I2P payload. The ceiling keeps one request plus its
+	 * header within the local 32 KiB I2P datagram payload bound.
+	 */
+	inline constexpr std::size_t SOCKS_UDP_HEADER_MAX_SIZE = 7 + SOCKS_MAX_HOSTNAME_SIZE;
+	inline constexpr std::size_t SOCKS_UDP_MAX_PACKET_SIZE = 32768 + SOCKS_UDP_HEADER_MAX_SIZE;
+	inline constexpr std::size_t SOCKS_UDP_MAX_REPLY_MAPPINGS = 128;
+	inline constexpr std::uint64_t SOCKS_UDP_REPLY_MAPPING_TTL_MS = 5 * 60 * 1000;
+
+	/*
+	 * One decoded RFC 1928 UDP request. `header` retains the exact
+	 * request header bytes for the reply mapping, `host` is the decoded
+	 * textual destination (IPv4/IPv6 literal or domain name), and
+	 * `payload` borrows the bytes following the header.
+	 */
+	struct SocksUDPRequest
+	{
+		std::array<std::uint8_t, SOCKS_UDP_HEADER_MAX_SIZE> header { };
+		std::size_t headerLength = 0;
+		std::string host;
+		std::uint16_t port = 0;
+		std::span<const std::uint8_t> payload;
+	};
+
+	/*
+	 * Parse one UDP request datagram. RSV must be zero, fragmentation is
+	 * rejected (FRAG != 0), and ATYP must be IPv4, domain or IPv6 with
+	 * the exact header length present. Oversized packets, empty domain
+	 * names, embedded NUL/control bytes and trailing-less/truncated
+	 * headers are refused. No network lookup is performed here.
+	 */
+	bool ParseSocksUDPRequest (std::span<const std::uint8_t> packet, SocksUDPRequest & request);
+
+	/*
+	 * Per-datagram destinations are I2P-only: the relay requires a
+	 * `.i2p` host name with a nonzero port and applies the shared
+	 * clearnet/private denial predicate. IP literals and clearnet names
+	 * are never resolved or forwarded.
+	 */
+	bool IsSocksUDPRequestTargetAllowed (std::string_view host, std::uint16_t port);
+
+	/*
+	 * The UDP ASSOCIATE request target is the client's expected bind
+	 * endpoint, not a destination. The relay allocates its own local
+	 * endpoint, so 0.0.0.0/:: and other valid bind hints are accepted
+	 * without applying the per-datagram I2P destination rule.
+	 */
+	inline bool IsSocksUDPAssociateTargetAllowed (std::string_view host) noexcept
+	{
+		if (host.empty () || host.size () > SOCKS_MAX_HOSTNAME_SIZE) return false;
+		for (unsigned char c : host)
+			if (c <= 0x20 || c >= 0x7f) return false;
+		return true;
+	}
+
+	/*
+	 * Wrap a reply with a validated SOCKS UDP header. The output must
+	 * fit in SOCKS_UDP_MAX_PACKET_SIZE; an invalid header or oversized
+	 * result returns false without writing output.
+	 */
+	bool BuildSocksUDPReply (std::span<const std::uint8_t> header,
+		std::span<const std::uint8_t> payload, std::vector<std::uint8_t> & output);
+
+	/*
+	 * Bounded reply mapping for one UDP association. Entries are keyed
+	 * by destination identity and port and retain the request header
+	 * and the client UDP return endpoint. Expired entries are purged on
+	 * access, the size is capped at SOCKS_UDP_MAX_REPLY_MAPPINGS, and
+	 * the oldest entry is evicted when full. The mutex makes the map
+	 * safe from the local UDP receive and I2P receive callbacks.
+	 */
+	class SocksUDPReplyMap
+	{
+	public:
+		struct Entry
+		{
+			std::vector<std::uint8_t> header;
+			boost::asio::ip::udp::endpoint client;
+			std::uint64_t updatedMs = 0;
+		};
+
+		bool Bind (const i2p::data::IdentHash & identity, std::uint16_t port,
+			std::span<const std::uint8_t> header, const boost::asio::ip::udp::endpoint & client,
+			std::uint64_t nowMs);
+		bool Lookup (const i2p::data::IdentHash & identity, std::uint16_t port,
+			Entry & entry, std::uint64_t nowMs) const;
+		bool Remove (const i2p::data::IdentHash & identity, std::uint16_t port);
+		void Clear ();
+		std::size_t Size () const;
+
+	private:
+		using Key = std::pair<i2p::data::IdentHash, std::uint16_t>;
+		void PurgeExpiredLocked (std::uint64_t nowMs) const;
+		mutable std::mutex m_Mutex;
+		mutable std::map<Key, Entry> m_Entries;
+	};
 
 	/*
 	 * Bounds for the torsocks RESOLVE cache, matching I2P Java

@@ -247,6 +247,8 @@ namespace config
 				"Local destination's LeaseSet encryption type")
 #endif
 				("httpproxy.i2cp.leaseSetPrivKey", value<std::string> ()->default_value (""), "LeaseSet private key") (
+					"httpproxy.i2cp.leaseSetSecret", value<std::string> ()->default_value (""),
+					"Encrypted LeaseSet blinding secret (base64 UTF-8)") (
 					"httpproxy.i2p.streaming.maxOutboundSpeed", value<std::string> ()->default_value ("1730000000"),
 					"Max outbound speed of HTTP proxy stream in bytes/sec") ("httpproxy.i2p.streaming.maxInboundSpeed",
 					value<std::string> ()->default_value ("1730000000"),
@@ -304,6 +306,8 @@ namespace config
 				"Local destination's LeaseSet encryption type")
 #endif
 				("socksproxy.i2cp.leaseSetPrivKey", value<std::string> ()->default_value (""), "LeaseSet private key") (
+					"socksproxy.i2cp.leaseSetSecret", value<std::string> ()->default_value (""),
+					"Encrypted LeaseSet blinding secret (base64 UTF-8)") (
 					"socksproxy.i2p.streaming.maxOutboundSpeed", value<std::string> ()->default_value ("1730000000"),
 					"Max outbound speed of SOCKS proxy stream in bytes/sec") (
 					"socksproxy.i2p.streaming.maxInboundSpeed", value<std::string> ()->default_value ("1730000000"),
@@ -336,7 +340,9 @@ namespace config
 			("shareddest.i2cp.leaseSetEncType", value<std::string> ()->default_value ("4,0"),
 				"Shared local destination's LeaseSet encryption type")
 #endif
-				("shareddest.i2p.streaming.profile", value<std::string> ()->default_value ("2"),
+				("shareddest.i2cp.leaseSetSecret", value<std::string> ()->default_value (""),
+					"Shared local destination encrypted LeaseSet blinding secret (base64 UTF-8)") (
+					"shareddest.i2p.streaming.profile", value<std::string> ()->default_value ("2"),
 					"Shared local destination bandwidth usage profile. 1 - bulk(high), 2- interactive(low)");
 
 		options_description sam ("SAM bridge options");
@@ -459,7 +465,10 @@ namespace config
 			"AddressBook subscription URL for initial setup") ("addressbook.subscriptions",
 			value<std::string> ()->default_value ("http://reg.i2p/hosts.txt"),
 			"AddressBook subscriptions URLs, separated by comma") ("addressbook.hostsfile",
-			value<std::string> ()->default_value (""), "File to dump addresses in hosts.txt format");
+			value<std::string> ()->default_value (""),
+			"File to dump addresses in hosts.txt format") ("addressbook.updateintervalhours",
+			value<int> ()->default_value (ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT),
+			"AddressBook subscription update interval in hours (1-168, default: 12)");
 
 		options_description trust ("Trust options");
 		trust.add_options () ("trust.enabled", value<bool> ()->default_value (false), "Enable explicit trust options") (
@@ -638,6 +647,14 @@ namespace config
 				const auto found = options.find (key);
 				if (found != options.end () && !found->second.defaulted () &&
 					found->second.as<std::string> ().find ('@') != std::string::npos) return true;
+			}
+			for (const auto & entry : options)
+			{
+				if (entry.second.defaulted ()) continue;
+				const auto & key = entry.first;
+				if (key.ends_with (".leaseSetSecret") || key.ends_with (".leaseSetPrivKey")
+					|| key.ends_with (".webircPassword") || key == "webircpassword")
+					return true;
 			}
 			return false;
 		}
@@ -883,12 +900,27 @@ namespace config
 		};
 	}
 
+	bool IsValidAddressBookUpdateIntervalHours (int hours) noexcept
+	{
+		return hours >= ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MIN && hours <= ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MAX;
+	}
+
+	int GetAddressBookUpdateIntervalHours ()
+	{
+		int hours = ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT;
+		if (!GetOption ("addressbook.updateintervalhours", hours)) return ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT;
+		return IsValidAddressBookUpdateIntervalHours (hours) ? hours : ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT;
+	}
+
 	void Finalize ()
 	{
 		notify (m_Options);
 		bool verify = true;
 		if (GetOption ("reseed.verify", verify) && !verify)
 			throw std::invalid_argument ("SU3 verification is mandatory. Remove reseed.verify or set it to true.");
+		int interval = ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT;
+		if (GetOption ("addressbook.updateintervalhours", interval) && !IsValidAddressBookUpdateIntervalHours (interval))
+			throw std::invalid_argument ("addressbook.updateintervalhours must be between 1 and 168 hours.");
 	}
 
 	bool IsDefault (const char * name)

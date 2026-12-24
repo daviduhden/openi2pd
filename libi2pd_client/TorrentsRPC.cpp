@@ -861,7 +861,7 @@ namespace torrents
 			boost::json::object tracker;
 			tracker["id"] = i;
 			tracker["announce"] = TorrentsTunnel::TrackerLabel (announce);
-			tracker["tier"] = *tier > 0 ? *tier : 0;
+			tracker["tier"] = *tier;
 			trackers.push_back (tracker);
 		}
 		return trackers;
@@ -891,7 +891,7 @@ namespace torrents
 			tracker["hasScraped"] = false;
 			tracker["isBackup"] = false;
 			tracker["downloadCount"] = -1;
-			tracker["tier"] = *tier > 0 ? *tier : 0;
+			tracker["tier"] = *tier;
 			tracker["seederCount"] = torrent->GetNumSeeders (i);
 			tracker["leecherCount"] = torrent->GetNumLeechers (i);
 			tracker["lastAnnouncePeerCount"] = torrent->GetNumPeers (i);

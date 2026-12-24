@@ -16,11 +16,14 @@
 #include <cassert>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "AddressBook.h"
 #include "Base.h"
 #include "Blinding.h"
+#include "I2CP.h"
 #include "Identity.h"
+#include "Log.h"
 
 namespace
 {
@@ -159,6 +162,74 @@ int main ()
 		assert (addr->identHash == keys.GetPublic ()->GetIdentHash ());
 		assert (book.GetAddress (Upper (b32) + ".B32.I2P"));
 		assert (book.GetAddress (b32 + ".b32.i2p.alt"));
+	}
+
+	// Secret-flagged b33 names fail closed without registered material, then
+	// resolve through the global I2CP BlindingInfo store with the secret bound
+	// to the canonical address. Hash lookups never auto-blind.
+	{
+		i2p::client::ClearI2CPBlindingInfos ();
+		const auto secretKeys = MakeDestinationKeys ();
+		const auto secretIdentity = secretKeys.GetPublic ();
+		const char * date = "20260101";
+		const std::string secret = "addressbook-secret-\xC3\xB1";
+		i2p::data::BlindedPublicKey secretKey (secretIdentity, false, secret);
+		assert (secretKey.IsValid () && secretKey.RequiresSecret () && secretKey.HasSecret ());
+		const std::string secretB33 = secretKey.ToB33 ();
+		assert (!secretB33.empty () && secretB33 != MakeB33 (secretKeys));
+
+		assert (!i2p::client::Address (secretB33).IsValid ());
+		assert (book.GetAddress (secretB33 + ".b33.i2p") == nullptr);
+		assert (book.GetAddress (secretB33 + ".i2p") == nullptr);
+
+		i2p::client::I2CPBlindingInfo info;
+		info.endpointType = i2p::client::eI2CPBlindingEndpointKey;
+		info.signingKeyType = secretIdentity->GetSigningKeyType ();
+		info.signingKey.assign (secretIdentity->GetSigningPublicKeyBuffer (),
+			secretIdentity->GetSigningPublicKeyBuffer () + secretIdentity->GetSigningPublicKeyLen ());
+		info.blindType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+		info.authType = i2p::client::eI2CPBlindingAuthNone;
+		info.hasSecret = true;
+		info.secret = secret;
+		info.expiration = 0;
+		i2p::client::StoreI2CPBlindingInfo (info);
+
+		auto & logger = i2p::log::Logger ();
+		LogPrint (eLogWarning, "b33-lookup-redaction-capture-begin");
+		const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+		assert (!before.empty ());
+		const uint64_t sequence = before.back ().sequence;
+
+		auto resolved = book.GetAddress (secretB33 + ".b33.i2p");
+		assert (resolved && !resolved->IsIdentHash ());
+		assert (resolved->blindedPublicKey && resolved->blindedPublicKey->IsValid ());
+		assert (resolved->blindedPublicKey->RequiresSecret () && resolved->blindedPublicKey->HasSecret ());
+		assert (resolved->ToBase32 () == secretB33); // canonical stored label unchanged
+		assert (resolved->blindedPublicKey->GetStoreHash (date) == secretKey.GetStoreHash (date));
+		auto implicit = book.GetAddress (secretB33 + ".i2p");
+		assert (implicit && implicit->ToBase32 () == secretB33);
+		auto alt = book.GetAddress (secretB33 + ".b33.i2p.alt");
+		assert (alt && alt->ToBase32 () == secretB33);
+
+		// A plain hash lookup never consults BlindingInfo or auto-blinds.
+		const std::string b32 = secretIdentity->GetIdentHash ().ToBase32 ();
+		auto plainHash = book.GetAddress (b32 + ".b32.i2p");
+		assert (plainHash && plainHash->IsIdentHash ());
+		assert (plainHash->identHash == secretIdentity->GetIdentHash ());
+
+		// Neither placeholder nor real secret bytes reach the log.
+		for (const auto & record : logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
+		{
+			assert (record.text.find (secret) == std::string::npos);
+			assert (record.text.find ("addressbook-b33-probe") == std::string::npos);
+		}
+
+		// A FLAG_SECRET record with an empty secret still fails closed.
+		info.secret.clear ();
+		i2p::client::StoreI2CPBlindingInfo (info);
+		assert (book.GetAddress (secretB33 + ".b33.i2p") == nullptr);
+		assert (book.GetAddress (secretB33 + ".i2p") == nullptr);
+		i2p::client::ClearI2CPBlindingInfos ();
 	}
 
 	// A b33 name is decoded locally; a rejected b33 must not be remembered

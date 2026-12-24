@@ -150,6 +150,30 @@ namespace client
 		return secret.size () == 32;
 	}
 
+	bool ResolveSAMBlindedDestination (
+		std::shared_ptr<const i2p::data::BlindedPublicKey> & blinded, std::vector<uint8_t> & secret)
+	{
+		secret.clear ();
+		if (!blinded || !blinded->IsValid ()) return false;
+		I2CPBlindingInfo info;
+		if (FindI2CPBlindingInfoByBlindedKey (*blinded, info))
+		{
+			if (info.hasSecret && !info.secret.empty ())
+			{
+				auto rebound = blinded->WithSecret (info.secret);
+				if (!rebound || !rebound->IsValid () || !rebound->HasSecret ()) return false;
+				blinded = rebound;
+			}
+			else if (info.hasSecret && blinded->RequiresSecret ())
+				return false;
+			auto resolved = GetI2CPBlindingAuthSecret (info);
+			if (resolved.size () == 32) secret = std::move (resolved);
+		}
+		if (blinded->RequiresSecret () && !blinded->HasSecret ()) return false;
+		if (!blinded->RequiresClientAuth ()) return true;
+		return secret.size () == 32;
+	}
+
 	namespace
 	{
 		bool ResolveSAMCryptoType (const i2p::util::Mapping & params, i2p::data::CryptoKeyType & type)
@@ -202,8 +226,15 @@ namespace client
 		ResetAllDatagramReceivers ();
 		CancelControlDeadline ();
 		++m_ProbeGeneration;
+		++m_ForwardGeneration;
 		m_ProbeTimer.cancel ();
 		m_Timer.cancel ();
+		if (m_ForwardResolver)
+		{
+			boost::system::error_code ignored;
+			m_ForwardResolver->cancel ();
+			m_ForwardResolver.reset ();
+		}
 		ReleaseControlConnection ();
 		m_Wire.CancelWrite ();
 
@@ -1033,8 +1064,9 @@ namespace client
 			return;
 		}
 
-		// SAM 3.2 session defaults. They apply to later SEND/CONNECT
-		// commands.
+		// SAM 3.2 session defaults. They apply to later CONNECT
+		// commands and the UDP datagram server, not v1/v2-compatible
+		// control-line SEND commands.
 		uint16_t fromPort = 0, toPort = 0;
 		uint8_t protocol = i2p::datagram::DATAGRAM_RAW_PROTOCOL; // RAW default, SAMv3 spec
 		if (!ParseSAMPort (params, SAM_PARAM_FROM_PORT, fromPort))
@@ -1431,13 +1463,14 @@ namespace client
 					std::vector<uint8_t> secret;
 					auto wipeSecret = i2p::modern::ScopeExit ([&secret] ()
 						{ if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ()); });
-					if (!ResolveSAMBlindedAuthSecret (*addr->blindedPublicKey, secret))
+					std::shared_ptr<const i2p::data::BlindedPublicKey> target = addr->blindedPublicKey;
+					if (!ResolveSAMBlindedDestination (target, secret))
 					{
-						LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth");
+						LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth or secret");
 						SendStreamCantReachPeer ("LeaseSet requires client authentication");
 						return;
 					}
-					localDest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, std::move (complete),
+					localDest->RequestDestinationWithEncryptedLeaseSet (target, std::move (complete),
 						secret.empty () ? nullptr : secret.data (), secret.size ());
 				}
 			}
@@ -1701,25 +1734,13 @@ namespace client
 			SendStreamI2PError ("Specified session is not receiving");
 			return;
 		}
-		// Per-port forwarding: only the port-scoped streaming destination of
-		// the session is used, so a port-specific forwarder never accepts the
-		// traffic of another port. An ACCEPT armed on the same port wins.
-		const uint16_t listenPort = session->ListenPort;
-		auto localDest = session->GetLocalDestination ();
-		auto streamDest = localDest ? localDest->GetStreamingDestination (listenPort) : nullptr;
-		if (!streamDest && localDest && listenPort)
+		// SSL forwarding has no configured TLS client trust authority in
+		// this implementation. Fail closed before arming an acceptor and
+		// never fall back to a plaintext target connection.
+		if (ResolveSAMStreamForwardSSL (params))
 		{
-			streamDest = localDest->CreateStreamingDestination (listenPort);
-			if (streamDest) streamDest->Start ();
-		}
-		if (!streamDest)
-		{
-			SendStreamI2PError ("Streaming destination is not available");
-			return;
-		}
-		if (streamDest->IsAcceptorSet () || session->IsForwarding (listenPort))
-		{
-			SendMessageReply (SAM_STREAM_STATUS_ALREADY_ACCEPTING, false);
+			LogPrint (eLogWarning, "SAM: STREAM FORWARD SSL is not supported");
+			SendStreamI2PError ("SSL forwarding is not supported");
 			return;
 		}
 
@@ -1746,17 +1767,24 @@ namespace client
 
 		boost::asio::ip::tcp::endpoint ep;
 		auto host = params[SAM_PARAM_HOST];
-
+		bool resolveHost = false;
+		std::string hostName;
 		if (!host.empty ())
 		{
 			boost::system::error_code ec;
 			auto addr = boost::asio::ip::make_address (host, ec);
-			if (ec)
+			if (!ec)
+				ep = boost::asio::ip::tcp::endpoint (addr, port);
+			else
 			{
-				SendStreamI2PError ("Invalid IP Address in HOST");
-				return;
+				if (!IsValidSAMForwardHostname (host))
+				{
+					SendStreamI2PError ("Invalid hostname in HOST");
+					return;
+				}
+				hostName.assign (host);
+				resolveHost = true;
 			}
-			ep = boost::asio::ip::tcp::endpoint (addr, port);
 		}
 		else
 		{
@@ -1770,14 +1798,132 @@ namespace client
 			ep.port (port);
 		}
 
+		// Per-port forwarding: only the port-scoped streaming destination of
+		// the session is used, so a port-specific forwarder never accepts the
+		// traffic of another port. An ACCEPT armed on the same port wins.
+		const uint16_t listenPort = session->ListenPort;
+		auto localDest = session->GetLocalDestination ();
+		auto streamDest = localDest ? localDest->GetStreamingDestination (listenPort) : nullptr;
+		if (!streamDest && localDest && listenPort)
+		{
+			streamDest = localDest->CreateStreamingDestination (listenPort);
+			if (streamDest) streamDest->Start ();
+		}
+		if (!streamDest)
+		{
+			SendStreamI2PError ("Streaming destination is not available");
+			return;
+		}
+		if (streamDest->IsAcceptorSet () || session->IsForwarding (listenPort))
+		{
+			SendMessageReply (SAM_STREAM_STATUS_ALREADY_ACCEPTING, false);
+			return;
+		}
+
+		const bool silent = SAMIsParamTrue (params, SAM_PARAM_SILENT);
+		if (!resolveHost)
+		{
+			CompleteStreamForward (session, listenPort, std::string (id), silent, ep);
+			return;
+		}
+
+		// Hostname resolution is asynchronous and bounded; no further
+		// command may be parsed before the STREAM STATUS reply.
+		m_IsCommandPending = true;
+		const auto generation = ++m_ForwardGeneration;
+		const auto weak = weak_from_this ();
+		const std::weak_ptr<SAMSession> weakSession = session;
+		m_ForwardResolver = std::make_shared<boost::asio::ip::tcp::resolver> (m_Owner.GetService ());
+		m_Timer.expires_after (std::chrono::milliseconds (SAM_STREAM_CONNECT_TIMEOUT));
+		m_Timer.async_wait (
+			[weak, generation] (const boost::system::error_code & ec)
+			{
+				if (ec) return;
+				auto s = weak.lock ();
+				if (!s || generation != s->m_ForwardGeneration
+					|| s->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated)
+					return;
+				if (s->m_ForwardResolver)
+				{
+					boost::system::error_code ignored;
+					s->m_ForwardResolver->cancel ();
+					s->m_ForwardResolver.reset ();
+				}
+				LogPrint (eLogWarning, "SAM: STREAM FORWARD host resolution timed out");
+				s->SendStreamI2PError ("Host resolution timed out");
+			});
+		m_ForwardResolver->async_resolve (hostName, std::to_string (port),
+			[weak, weakSession, listenPort, id = std::string (id), silent, generation] (
+				const boost::system::error_code & ec, boost::asio::ip::tcp::resolver::results_type endpoints)
+			{
+				if (auto s = weak.lock ())
+					s->HandleStreamForwardResolved (
+						weakSession, listenPort, id, silent, generation, ec, std::move (endpoints));
+			});
+	}
+
+	void SAMSocket::HandleStreamForwardResolved (std::weak_ptr<SAMSession> session, uint16_t listenPort,
+		std::string id, bool silent, uint64_t generation, const boost::system::error_code & ec,
+		boost::asio::ip::tcp::resolver::results_type endpoints)
+	{
+		if (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated || m_Owner.IsStopping ()) return;
+		if (generation != m_ForwardGeneration) return;
+		m_Timer.cancel ();
+		m_ForwardResolver.reset ();
+		if (ec || endpoints.empty ())
+		{
+			LogPrint (eLogWarning, "SAM: STREAM FORWARD host resolution failed");
+			SendStreamI2PError ("Host resolution failed");
+			return;
+		}
+		auto lockedSession = session.lock ();
+		if (!lockedSession || lockedSession->closed.load ())
+		{
+			SendStreamI2PError ("Session is closed");
+			return;
+		}
+		CompleteStreamForward (lockedSession, listenPort, id, silent, endpoints.begin ()->endpoint ());
+	}
+
+	void SAMSocket::CompleteStreamForward (const std::shared_ptr<SAMSession> & session, uint16_t listenPort,
+		const std::string & id, bool silent, const boost::asio::ip::tcp::endpoint & ep)
+	{
+		if (m_SocketType != SAMSocketType::eSAMSocketTypeUnknown || m_Owner.IsStopping ())
+		{
+			SendStreamI2PError ("Forwarding failed");
+			return;
+		}
+		if (!session || session->closed.load () || m_Owner.FindSession (id, m_Principal.load ()) != session
+			|| !SAMStreamDirectionAllowsReceive (session->Direction))
+		{
+			SendStreamI2PError ("Forwarding failed");
+			return;
+		}
+		auto localDest = session->GetLocalDestination ();
+		auto streamDest = localDest ? localDest->GetStreamingDestination (listenPort) : nullptr;
+		if (!streamDest && localDest && listenPort)
+		{
+			streamDest = localDest->CreateStreamingDestination (listenPort);
+			if (streamDest) streamDest->Start ();
+		}
+		if (!streamDest)
+		{
+			SendStreamI2PError ("Streaming destination is not available");
+			return;
+		}
+		if (streamDest->IsAcceptorSet () || session->IsForwarding (listenPort))
+		{
+			SendMessageReply (SAM_STREAM_STATUS_ALREADY_ACCEPTING, false);
+			return;
+		}
+
 		m_SocketType = SAMSocketType::eSAMSocketTypeForward;
 		m_ListenPort = listenPort;
 		// A forwarder waits for incoming streams instead of commands.
 		CancelControlDeadline ();
 		SetID (id);
 		m_IsAccepting = true;
-
-		if (SAMIsParamTrue (params, SAM_PARAM_SILENT)) m_IsSilent = true;
+		if (silent) m_IsSilent = true;
 
 		session->AddForwardAcceptor (listenPort);
 		try
@@ -1788,6 +1934,7 @@ namespace client
 		catch (const std::exception &)
 		{
 			m_IsAccepting = false;
+			session->RemoveForwardAcceptor (listenPort);
 			SendStreamI2PError ("Forwarding failed");
 			return;
 		}
@@ -1844,22 +1991,26 @@ namespace client
 			LogPrint (eLogWarning, "SAM: Sent datagram size ", size, " exceeds buffered ", available);
 			return 0; // try to receive more
 		}
-		uint16_t fromPort = session->FromPort, toPort = session->ToPort;
-		uint8_t protocol = session->Protocol;
+		// Java SAMv1Handler.execDgOrRawMessage(): SEND uses
+		// I2PSession.PORT_UNSPECIFIED (0) and PROTO_DATAGRAM_RAW for
+		// omitted or malformed operands. SESSION CREATE defaults are not
+		// inherited by these v1/v2-compatible SEND commands.
+		uint16_t fromPort = 0, toPort = 0;
+		uint8_t protocol = i2p::datagram::DATAGRAM_RAW_PROTOCOL;
 		if (!ParseSAMPort (params, SAM_PARAM_FROM_PORT, fromPort))
 		{
 			LogPrint (eLogWarning, "SAM: Invalid SEND FROM_PORT, using default");
-			fromPort = session->FromPort;
+			fromPort = 0;
 		}
 		if (!ParseSAMPort (params, SAM_PARAM_TO_PORT, toPort))
 		{
 			LogPrint (eLogWarning, "SAM: Invalid SEND TO_PORT, using default");
-			toPort = session->ToPort;
+			toPort = 0;
 		}
 		if (isRaw && !ParseSAMProtocol (params, SAM_PARAM_PROTOCOL, protocol))
 		{
 			LogPrint (eLogWarning, "SAM: Invalid SEND PROTOCOL, using default");
-			protocol = session->Protocol;
+			protocol = i2p::datagram::DATAGRAM_RAW_PROTOCOL;
 		}
 		if (params[SAM_PARAM_DESTINATION].empty ())
 		{
@@ -2041,12 +2192,13 @@ namespace client
 			std::vector<uint8_t> secret;
 			auto wipeSecret = i2p::modern::ScopeExit ([&secret] ()
 				{ if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ()); });
-			if (!ResolveSAMBlindedAuthSecret (*addr->blindedPublicKey, secret))
+			std::shared_ptr<const i2p::data::BlindedPublicKey> target = addr->blindedPublicKey;
+			if (!ResolveSAMBlindedDestination (target, secret))
 			{
-				LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth");
+				LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth or secret");
 				return SendMessageReply (MakeSAMNamingReply (name, {}), false);
 			}
-			dest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, std::move (complete),
+			dest->RequestDestinationWithEncryptedLeaseSet (target, std::move (complete),
 				secret.empty () ? nullptr : secret.data (), secret.size ());
 		}
 	}
@@ -2792,14 +2944,24 @@ namespace client
 		auto weakSelf = weak_from_this ();
 		const bool silent = m_IsSilent;
 		const int version = m_Version;
+		// Retain the accepted I2P stream before connecting so a timeout or
+		// late failure closes it through the socket owner.
+		newSocket->m_Stream = stream;
 		// Add before connecting so bridge stop can terminate the pending
 		// socket and cancel the connect.
 		m_Owner.AddSocket (newSocket);
 		newSocket->m_Timer.expires_after (std::chrono::milliseconds (SAM_STREAM_CONNECT_TIMEOUT));
-		newSocket->m_Timer.async_wait ([weakNew = newSocket->weak_from_this ()] (const boost::system::error_code & ec)
+		newSocket->m_Timer.async_wait (
+			[weakNew = newSocket->weak_from_this (), weakSelf] (const boost::system::error_code & ec)
 			{
 				if (ec) return;
-				if (auto socket = weakNew.lock ()) socket->Terminate ("SAM: forward connect timeout");
+				if (auto socket = weakNew.lock ())
+				{
+					socket->Terminate ("SAM: forward connect timeout");
+					if (auto forwarder = weakSelf.lock ();
+						forwarder && forwarder->m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
+						forwarder->Terminate ("SAM: forward connect failed");
+				}
 			});
 		newSocket->GetSocket ().async_connect (ep,
 			[weakSelf, newSocket, stream, silent, version] (const boost::system::error_code & ecode)
@@ -2816,9 +2978,10 @@ namespace client
 				{
 					stream->AsyncClose ();
 					newSocket->Terminate ("SAM: forward connect failed");
+					if (forwarder && forwarder->m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
+						forwarder->Terminate ("SAM: forward connect failed");
 					return;
 				}
-				newSocket->m_Stream = stream;
 				if (!silent)
 				{
 					auto remoteIdentity = stream->GetRemoteIdentity ();
@@ -3256,14 +3419,15 @@ namespace client
 			std::vector<uint8_t> secret;
 			auto wipeSecret = i2p::modern::ScopeExit ([&secret] ()
 				{ if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ()); });
-			if (!ResolveSAMBlindedAuthSecret (*addr->blindedPublicKey, secret))
+			std::shared_ptr<const i2p::data::BlindedPublicKey> target = addr->blindedPublicKey;
+			if (!ResolveSAMBlindedDestination (target, secret))
 			{
-				LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth");
+				LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth or secret");
 				return;
 			}
 			auto data = std::make_shared<std::vector<uint8_t>> ();
 			if (len) data->assign (payload, payload + len);
-			localDest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey,
+			localDest->RequestDestinationWithEncryptedLeaseSet (target,
 				[sendTo, data] (std::shared_ptr<i2p::data::LeaseSet> ls)
 				{
 					if (ls) sendTo (data->data (), data->size (), ls->GetIdentHash ());

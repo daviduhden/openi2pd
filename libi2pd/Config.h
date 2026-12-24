@@ -37,6 +37,19 @@ namespace config
 	extern boost::program_options::variables_map m_Options;
 	inline constexpr std::uint32_t DEFAULT_TRANSPORT_BURST_KIB = 256;
 
+	/// Bounds for addressbook.updateintervalhours, in hours.
+	inline constexpr int ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MIN = 1;
+	inline constexpr int ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MAX = 168;
+	inline constexpr int ADDRESSBOOK_UPDATE_INTERVAL_HOURS_DEFAULT = 12;
+
+	/// True when the configured subscription update interval is in range.
+	bool IsValidAddressBookUpdateIntervalHours (int hours) noexcept;
+
+	/// Read the bounded address-book subscription update interval in hours.
+	/// Missing or invalid values fall back to the documented default so an
+	/// embedder that skipped parsing cannot create a busy loop.
+	int GetAddressBookUpdateIntervalHours ();
+
 	/*
 	 * @brief Initialize list of acceptable parameters
 	 *

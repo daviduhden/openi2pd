@@ -95,7 +95,7 @@ notransit                              | Router will not accept transit tunnels,
 floodfill                              | Enable the floodfill role manually (default: false). Takes precedence over floodfillauto.
 floodfillauto                          | Allow automatic public floodfill participation (default: false). Requires two hours of uptime, published IPv4 on NTCP2 and SSU2, transit enabled with at least 128 KiB/s shared, 12 connected peers and low congestion. Promotion requires fewer than 100 known floodfills, recent transit growth (15 minutes) and clock agreement within ten seconds. Clock evidence expires after 96 hours for consensus or 15 minutes for three distinct authenticated outbound SSU2 observations. A healthy router waits six hours between role changes and leaves above 200 known floodfills. Loss of eligibility can stop participation earlier. Hidden routers cannot join automatically.
 netdb.correctfloodfill                 | Opt in to sending a local non-floodfill RouterInfo to the original authenticated session after a direct RI lookup miss or accepted direct RI publication with an acknowledgement (default: false). One correction per peer per ten minutes, at most 64 total in that interval. Disabled in hidden mode.
-netdb.adaptiveadmission                | Opt in to probabilistic admission for unsolicited RouterInfo publications older than ten minutes above 75% occupancy (default: false). Keeps the hard cap. Updates, lookup replies and reseed bypass the probability check.
+netdb.adaptiveadmission                | Opt in to probabilistic admission for unsolicited RouterInfo publications older than ten minutes above 75% occupancy (default: false), including tokenless direct and tunnel-origin stores. Keeps the hard cap. Matched lookup replies, updates and reseed bypass the probability check.
 bandwidth                              | Bandwidth limit: integer (kilobytes per second), letters: L (32), O (256), P (2048), X (unlimited), or integer with unit (b, kb, mb, gb), e.g., 100mb = 1000000 kb/s
 share                                  | Max % of bandwidth limit for transit. 0-100 (default: 100)
 transport.inboundkib                   | Received NTCP2 frames and SSU2 datagrams admitted per second in KiB. Zero disables pacing (default), capped at 1048576.
@@ -232,6 +232,7 @@ httpproxy.i2p.streaming.maxWindowSize  | Max window size for streams (default: 5
 httpproxy.latency.min                  | HTTP proxy min latency for tunnels (default: 0)
 httpproxy.latency.max                  | HTTP proxy max latency for tunnels (default: 0)
 httpproxy.i2cp.leaseSetPrivKey         | LeaseSet private key (Decryption key for encrypted LeaseSet) in base64. PSK or private DH
+httpproxy.i2cp.leaseSetSecret          | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
 httpproxy.i2p.streaming.maxOutboundSpeed | Max outbound speed of HTTP proxy stream in bytes/sec (default: 1730000000)
 httpproxy.i2p.streaming.maxInboundSpeed  | Max inbound speed of HTTP proxy stream in bytes/sec (default: 1730000000)
 
@@ -266,6 +267,7 @@ socksproxy.i2p.streaming.maxWindowSize | Max window size for streams (default: 5
 socksproxy.latency.min                 | SOCKS proxy min latency for tunnels (default: 0)
 socksproxy.latency.max                 | SOCKS proxy max latency for tunnels (default: 0)
 socksproxy.i2cp.leaseSetPrivKey        | LeaseSet private key (Decryption key for encrypted LeaseSet) in base64. PSK or private DH
+socksproxy.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
 socksproxy.i2p.streaming.maxOutboundSpeed | Max outbound speed of SOCKS proxy stream in bytes/sec (default: 1730000000)
 socksproxy.i2p.streaming.maxInboundSpeed  | Max inbound speed of SOCKS proxy stream in bytes/sec (default: 1730000000)
 
@@ -527,6 +529,7 @@ shareddest.outbound.length             | Shared local destination outbound tunne
 shareddest.outbound.quantity           | Shared local destination outbound tunnels quantity. (default: 3)
 shareddest.i2cp.leaseSetType           | Shared local destination's LeaseSet type. (default: 3)
 shareddest.i2cp.leaseSetEncType        | Shared local destination's LeaseSet encryption type. (default: 0,4)
+shareddest.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
 shareddest.i2p.streaming.profile       | Shared local destination bandwidth usage profile. (default: 2)
 
 ### Time sync
@@ -544,7 +547,7 @@ Option                                 | Description
 -------------------------------------- | --------------------------------------
 persist.profiles                       | Enable peer profile persisting to disk. (default: true)
 persist.addressbook                    | Save full addresses on disk (default: true)
-persist.netdbinterval                  | NetDb persist interval in seconds, clamped to 15–1800 at startup (default: 60)
+persist.netdbinterval                  | NetDb persist interval in seconds, clamped to 15–7200 at startup (default: 60)
 
 ### Meshnets transports
 

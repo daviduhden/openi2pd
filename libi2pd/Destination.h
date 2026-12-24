@@ -230,6 +230,7 @@ namespace client
 	const int DEFAULT_LEASESET_TYPE = 3;
 	const char I2CP_PARAM_LEASESET_ENCRYPTION_TYPE[] = "i2cp.leaseSetEncType";
 	const char I2CP_PARAM_LEASESET_PRIV_KEY[] = "i2cp.leaseSetPrivKey"; // PSK decryption key, base64
+	const char I2CP_PARAM_LEASESET_SECRET[] = "i2cp.leaseSetSecret"; // base64 UTF-8 blinding secret
 	const char I2CP_PARAM_LEASESET_AUTH_TYPE[] = "i2cp.leaseSetAuthType";
 	const char I2CP_PARAM_LEASESET_CLIENT_DH[] = "i2cp.leaseSetClient.dh"; // group of i2cp.leaseSetClient.dh.nnn
 	const char I2CP_PARAM_LEASESET_CLIENT_PSK[] = "i2cp.leaseSetClient.psk"; // group of i2cp.leaseSetClient.psk.nnn
@@ -293,6 +294,14 @@ namespace client
 	};
 
 	LeaseSetEncryptionTypes ParseLeaseSetEncryptionTypes (std::string_view value);
+
+	/// Parse and validate an i2cp.leaseSetSecret value. Java decodes the
+	/// base64 option with the I2P alphabet to UTF-8 text; this rejects
+	/// malformed base64, more than MAX_BLINDING_SECRET_LENGTH bytes,
+	/// invalid UTF-8 and C0/DEL/C1 control characters. @a secret is
+	/// cleared (and wiped) on failure. The encoded or decoded operand is
+	/// never logged by this helper or its callers.
+	bool ParseLeaseSetSecretOption (std::string_view encoded, std::string & secret);
 
 	typedef std::function<void (std::shared_ptr<i2p::stream::Stream> stream)> StreamRequestComplete;
 
@@ -513,6 +522,8 @@ namespace client
 		std::string m_Nickname;
 		int m_LeaseSetType, m_AuthType;
 		std::unique_ptr<i2p::data::Tag<32>> m_LeaseSetPrivKey; // non-null if presented
+		std::string m_LeaseSetSecret; // validated secret bytes; wiped in destructor
+		bool m_LeaseSetSecretInvalid = false;
 
 	public:
 		// for administrative views
@@ -533,6 +544,12 @@ namespace client
 		}
 		bool IsEncryptedLeaseSet () const { return m_LeaseSetType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2; };
 		bool IsPerClientAuth () const { return m_AuthType > 0; };
+		/// Validated i2cp.leaseSetSecret UTF-8 bytes (owned and wiped by the
+		/// destination). Empty when not configured. Never log this value.
+		const std::string & GetLeaseSetSecret () const { return m_LeaseSetSecret; };
+		/// True when an i2cp.leaseSetSecret option was present but rejected;
+		/// encrypted LeaseSet publication or decryption must fail closed.
+		bool IsLeaseSetSecretInvalid () const { return m_LeaseSetSecretInvalid; };
 		// Administrative view: garlic messages dropped because the incoming
 		// queue was full.
 		uint64_t GetNumDroppedIncomingMsgs () const

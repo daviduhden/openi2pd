@@ -260,6 +260,9 @@ namespace torrents
 	{
 		uint32_t references = 0;
 		bool isCommon = false;
+		// Nonzero authority for one URL incarnation. Datagram tracker
+		// transactions validate it before mutating slot connection state.
+		uint64_t generation = 0;
 	};
 	using TrackerSlots = std::vector<TrackerSlotState>;
 
@@ -445,7 +448,9 @@ namespace torrents
 		/// zero-based tier index otherwise. A private swarm reports only
 		/// its primary tracker; an unannounced/paused torrent still reports
 		/// its explicit membership.
-		/// @pre Call on the torrent service thread.
+		/// @pre Service-thread only: membership is service-owned state.
+		///      The slot table and announce URL are read under one
+		///      registry lock.
 		std::optional<int> GetTorrentTrackerTier (size_t trackerID, const Torrent & torrent) const;
 		// Resolves/creates the slot and increments its reference count;
 		// returns the tracker id or -1 if not inserted.
@@ -774,11 +779,13 @@ namespace torrents
 
 		void HandleRecvFromI2PRaw (
 			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
-		void ConnectToDatagramTracker (size_t trackerID, std::string_view dest, uint16_t port);
+		void ConnectToDatagramTracker (size_t trackerID, std::string_view dest, uint16_t port,
+			std::shared_ptr<Torrent> torrent = nullptr,
+			TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
 		void HandleConnectResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
 		void HandleErrorResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
 		void HandleAnnounceResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
-		void SendAnnounceToDatagramTracker (size_t trackerID, uint64_t connectionID, std::shared_ptr<Torrent> torrent,
+		bool SendAnnounceToDatagramTracker (size_t trackerID, uint64_t connectionID, std::shared_ptr<Torrent> torrent,
 			std::string_view dest, uint16_t port, uint16_t fromPort, TrackerAnnounceEvent event);
 
 	private:
@@ -794,7 +801,12 @@ namespace torrents
 		// held across a stream, timer or torrent operation.
 		mutable std::mutex m_TrackerRegistryMutex;
 		TrackerSlots m_TrackerSlots;
+		uint64_t m_NextTrackerGeneration = 1;
 		void (*m_TrackerAppendCheckpointForTesting) () = nullptr;
+		// Test seam: observe a pending UDP tracker announce without a
+		// datagram destination or address-book lookup.
+		void (*m_DatagramAnnounceForTesting) (size_t, uint64_t, const Torrent *, uint16_t, TrackerAnnounceEvent) =
+			nullptr;
 		enum class RegistryCheckpoint
 		{
 			WantedNode,
@@ -887,14 +899,21 @@ namespace torrents
 			std::weak_ptr<Torrent> torrent;
 			uint64_t started;
 			bool connect;
+			TrackerAnnounceEvent event = eTrackerAnnounceEventNone;
+			uint64_t trackerGeneration = 0;
+			// Additional announce events queued behind a connect handshake.
+			std::vector<std::pair<std::weak_ptr<Torrent>, TrackerAnnounceEvent>> pending;
 		};
 		// Keep the transaction type even after the owner expires.
 		// Every entry pins its tracker until response or retirement.
 		using DatagramRequests = std::unordered_map<uint32_t, DatagramTrackerRequest>;
 		DatagramRequests m_DatagramTrackerTransactions;
 		bool AdmitDatagramRequest (uint32_t id, size_t trackerID, uint16_t fromPort,
-			const std::shared_ptr<Torrent> & torrent);
+			const std::shared_ptr<Torrent> & torrent, bool connect = false,
+			TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
 		DatagramRequests::iterator RetireDatagramRequest (DatagramRequests::iterator it);
+		void ClearDatagramTrackerConnection (size_t trackerID);
+		bool IsDatagramTrackerGeneration (size_t trackerID, uint64_t generation) const;
 		void ExpireDatagramRequests (uint64_t now);
 		// Per-request state of an HTTP announce that is still
 		// airborne. The deadline timer is owned here; the stream is weak
@@ -985,6 +1004,21 @@ namespace torrents
 		std::shared_ptr<WebBlock> m_WebBlock;
 		std::vector<std::weak_ptr<Torrent>> m_WebQueue;
 		uint64_t m_WebNext = 0;
+		void MarkWebSourceUnusable (const std::shared_ptr<Torrent> & torrent, size_t index);
+
+		// Complete public seeds keep one torrent-level comment discovery
+		// state so outbound tracker/PEX/DHT dialing is allowed only while
+		// the request interval has elapsed and peer/store headroom exists.
+		struct CommentDiscoveryState
+		{
+			uint64_t lastRequested = 0; // monotonic seconds
+			uint32_t unsupported = 0;
+		};
+		std::map<Torrent::InfoHash, CommentDiscoveryState> m_CommentDiscovery;
+		bool NeedsCommentDiscovery (const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds);
+		void MarkCommentDiscoveryRequested (const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds);
+		void NoteCommentDiscoveryUnsupported (const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds);
+		void ClearCommentDiscovery (const Torrent::InfoHash & infoHash);
 		TorrentCommandResult FetchMetadata (const TorrentCommand & command);
 		void PreviewMetadata (uint64_t job, std::string bytes);
 		void ClearFetch ();

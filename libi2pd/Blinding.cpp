@@ -6,11 +6,13 @@
  *
  * Implements Proposal 149 destination blinding for EdDSA and RedDSA
  * keys: b33 address parsing, credential/subcredential derivation, daily
- * key blinding and store-hash calculation. Only canonical base32,
- * supported signature types, defined flag bits and the one-byte
- * signature-type form are accepted (Java 2.14.0 rejects the two-byte
- * form); malformed, non-blindable, off-curve or secret-requiring
- * addresses produce an invalid key instead of a usable address.
+ * key blinding, optional secret-blind alpha input and store-hash
+ * calculation. Only canonical base32, supported signature types, defined
+ * flag bits and the one-byte signature-type form are accepted (Java
+ * 2.14.0 rejects the two-byte form); malformed, non-blindable, off-curve
+ * or secret-requiring addresses without a secret produce an invalid key
+ * instead of a usable address. Secret bytes are never logged and are
+ * wiped on replacement and destruction.
  *
  */
 
@@ -26,6 +28,7 @@
 #include "Base.h"
 #include "Crypto.h"
 #include "Log.h"
+#include "Modern.h"
 #include "Timestamp.h"
 #include "I2PEndian.h"
 #include "Ed25519.h"
@@ -58,9 +61,22 @@ namespace data
 		}
 	} // namespace
 
-	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, bool clientAuth)
+	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, bool clientAuth,
+		std::string_view secret)
 		: m_IsClientAuth (clientAuth)
 	{
+		if (!secret.empty ())
+		{
+			if (secret.size () > MAX_BLINDING_SECRET_LENGTH)
+			{
+				LogPrint (eLogError, "Blinding: Blinding secret is too long, length ", secret.size ());
+				m_IsValid = false;
+				return;
+			}
+			m_Secret.assign (secret.data (), secret.size ());
+			m_HasSecret = true;
+			m_RequiresSecret = true;
+		}
 		if (!identity) return;
 		m_SigType = identity->GetSigningKeyType ();
 		m_BlindedSigType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519; // always 11
@@ -81,7 +97,95 @@ namespace data
 			LogPrint (eLogError, "Blinding: Unsupported signature type ", (int)m_SigType);
 	}
 
-	BlindedPublicKey::BlindedPublicKey (std::string_view b33)
+	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, std::string_view secret,
+		bool clientAuth)
+		: BlindedPublicKey (std::move (identity), clientAuth, secret)
+	{
+	}
+
+	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, const char * secret,
+		bool clientAuth)
+		: BlindedPublicKey (std::move (identity), clientAuth,
+			  secret ? std::string_view (secret) : std::string_view { })
+	{
+	}
+
+	BlindedPublicKey::~BlindedPublicKey ()
+	{
+		ClearSecret ();
+	}
+
+	void BlindedPublicKey::ClearSecret () noexcept
+	{
+		if (!m_Secret.empty ()) OPENSSL_cleanse (m_Secret.data (), m_Secret.size ());
+		m_Secret.clear ();
+		m_HasSecret = false;
+	}
+
+	BlindedPublicKey::BlindedPublicKey (const BlindedPublicKey & other)
+		: m_PublicKey (other.m_PublicKey)
+		, m_SigType (other.m_SigType)
+		, m_BlindedSigType (other.m_BlindedSigType)
+		, m_IsClientAuth (other.m_IsClientAuth)
+		, m_IsValid (other.m_IsValid)
+		, m_HasSecret (other.m_HasSecret)
+		, m_RequiresSecret (other.m_RequiresSecret)
+		, m_Secret (other.m_Secret)
+	{
+	}
+
+	BlindedPublicKey & BlindedPublicKey::operator= (const BlindedPublicKey & other)
+	{
+		if (this == &other) return *this;
+		ClearSecret ();
+		m_PublicKey = other.m_PublicKey;
+		m_SigType = other.m_SigType;
+		m_BlindedSigType = other.m_BlindedSigType;
+		m_IsClientAuth = other.m_IsClientAuth;
+		m_IsValid = other.m_IsValid;
+		m_HasSecret = other.m_HasSecret;
+		m_RequiresSecret = other.m_RequiresSecret;
+		m_Secret = other.m_Secret;
+		return *this;
+	}
+
+	BlindedPublicKey::BlindedPublicKey (BlindedPublicKey && other) noexcept
+	{
+		*this = std::move (other);
+	}
+
+	BlindedPublicKey & BlindedPublicKey::operator= (BlindedPublicKey && other) noexcept
+	{
+		if (this == &other) return *this;
+		ClearSecret ();
+		m_PublicKey = other.m_PublicKey;
+		m_SigType = other.m_SigType;
+		m_BlindedSigType = other.m_BlindedSigType;
+		m_IsClientAuth = other.m_IsClientAuth;
+		m_IsValid = other.m_IsValid;
+		m_HasSecret = other.m_HasSecret;
+		m_RequiresSecret = other.m_RequiresSecret;
+		m_Secret = std::move (other.m_Secret);
+		other.ClearSecret ();
+		return *this;
+	}
+
+	std::shared_ptr<BlindedPublicKey> BlindedPublicKey::WithSecret (std::string_view secret) const
+	{
+		if (!IsValid () || secret.empty () || secret.size () > MAX_BLINDING_SECRET_LENGTH) return nullptr;
+		auto result = std::make_shared<BlindedPublicKey> (*this);
+		result->ClearSecret ();
+		result->m_Secret.assign (secret.data (), secret.size ());
+		result->m_HasSecret = true;
+		result->m_RequiresSecret = true;
+		return result;
+	}
+
+	BlindedPublicKey::BlindedPublicKey (std::string_view b33) : BlindedPublicKey (b33, std::string_view { })
+	{
+	}
+
+	BlindedPublicKey::BlindedPublicKey (std::string_view b33, std::string_view secret)
 	{
 		// Base32 addresses are case-insensitive; Java lowercases with
 		// Locale.US before decoding. Fold ASCII only so the canonical
@@ -124,17 +228,6 @@ namespace data
 			m_IsValid = false;
 			return;
 		}
-		if (flags & B33_PER_SECRET_FLAG)
-		{
-			// This class has no way to carry the blinding secret. Treating a
-			// secret-required address as if it had no secret would derive a
-			// store key that no peer can ever serve.
-			LogPrint (eLogError, "Blinding: b33 requires a blinding secret, which is not supported");
-			m_SigType = i2p::data::SIGNING_KEY_TYPE_DSA_SHA1;
-			m_PublicKey.fill (0);
-			m_IsValid = false;
-			return;
-		}
 		if (flags & B33_TWO_BYTES_SIGTYPE_FLAG)
 		{
 			// Java 2.14.0 (net.i2p.data.Destination's b33 decoder in
@@ -146,6 +239,30 @@ namespace data
 			m_PublicKey.fill (0);
 			m_IsValid = false;
 			return;
+		}
+		if (flags & B33_PER_SECRET_FLAG)
+		{
+			// A secret-flag b33 must never resolve through the unsecreted
+			// derivation. Treat missing or empty secret as invalid.
+			m_RequiresSecret = true;
+			if (secret.empty ())
+			{
+				LogPrint (eLogError, "Blinding: b33 requires a blinding secret, none was supplied");
+				m_SigType = i2p::data::SIGNING_KEY_TYPE_DSA_SHA1;
+				m_PublicKey.fill (0);
+				m_IsValid = false;
+				return;
+			}
+			if (secret.size () > MAX_BLINDING_SECRET_LENGTH)
+			{
+				LogPrint (eLogError, "Blinding: Blinding secret is too long, length ", secret.size ());
+				m_SigType = i2p::data::SIGNING_KEY_TYPE_DSA_SHA1;
+				m_PublicKey.fill (0);
+				m_IsValid = false;
+				return;
+			}
+			m_Secret.assign (secret.data (), secret.size ());
+			m_HasSecret = true;
 		}
 		size_t offset = 1;
 		// One-byte signature types, as emitted by ToB33() and Java.
@@ -169,7 +286,11 @@ namespace data
 		{
 			memcpy (m_PublicKey.data (), addr.data () + offset, m_PublicKey.size ());
 			m_IsValid = i2p::crypto::GetEd25519 ()->IsValidPublicKey (m_PublicKey.data ());
-			if (!m_IsValid) LogPrint (eLogError, "Blinding: b33 key is not a valid Ed25519 point");
+			if (!m_IsValid)
+			{
+				LogPrint (eLogError, "Blinding: b33 key is not a valid Ed25519 point");
+				ClearSecret ();
+			}
 		}
 		else
 		{
@@ -183,6 +304,7 @@ namespace data
 			m_SigType = i2p::data::SIGNING_KEY_TYPE_DSA_SHA1;
 			m_PublicKey.fill (0);
 			m_IsValid = false;
+			ClearSecret ();
 		}
 	}
 
@@ -202,6 +324,7 @@ namespace data
 		if (!m_IsValid || m_PublicKey.size () > 32) return ""; // assume 25519
 		uint8_t addr[35];
 		uint8_t flags = 0;
+		if (m_RequiresSecret) flags |= B33_PER_SECRET_FLAG;
 		if (m_IsClientAuth) flags |= B33_PER_CLIENT_AUTH_FLAG;
 		addr[0] = flags; // flags
 		addr[1] = static_cast<uint8_t> (m_SigType); // sig type
@@ -243,15 +366,32 @@ namespace data
 			if (seed) OPENSSL_cleanse (seed, 64);
 			return false;
 		}
+		// A secret-requiring key must never fall back to the unsecreted
+		// derivation; callers must fail the lookup instead.
+		if (m_RequiresSecret && (!m_HasSecret || m_Secret.empty () || m_Secret.size () > MAX_BLINDING_SECRET_LENGTH))
+		{
+			OPENSSL_cleanse (seed, 64);
+			return false;
+		}
 		uint16_t stA = htobe16 (GetSigType ()), stA1 = htobe16 (GetBlindedSigType ());
 		uint8_t salt[32];
-		// seed = HKDF(H("I2PGenerateAlpha", keydata), datestring,
-		// "i2pblinding1", 64). No per-secret IKM is used because
-		// secret-requiring b33 addresses are rejected above.
+		// Java Blinding.generateAlpha(): data = ASCII(date) || UTF8(secret)
+		// when a non-empty secret is present, otherwise just the date.
+		uint8_t data[8 + MAX_BLINDING_SECRET_LENGTH] { };
+		auto cleanseData = i2p::modern::ScopeExit ([&data] () { OPENSSL_cleanse (data, sizeof (data)); });
+		memcpy (data, date, 8);
+		size_t dataLen = 8;
+		if (m_HasSecret && !m_Secret.empty ())
+		{
+			memcpy (data + dataLen, m_Secret.data (), m_Secret.size ());
+			dataLen += m_Secret.size ();
+		}
+		// seed = HKDF(H("I2PGenerateAlpha", keydata), data,
+		// "i2pblinding1", 64).
 		H ("I2PGenerateAlpha",
 			{ { GetPublicKey (), GetPublicKeyLen () }, { (const uint8_t *)&stA, 2 }, { (const uint8_t *)&stA1, 2 } },
 			salt);
-		if (!i2p::crypto::HKDF (salt, (const uint8_t *)date, 8, "i2pblinding1", seed))
+		if (!i2p::crypto::HKDF (salt, data, dataLen, "i2pblinding1", seed))
 		{
 			OPENSSL_cleanse (seed, 64);
 			return false;

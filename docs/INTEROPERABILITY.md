@@ -169,7 +169,7 @@ of new protocol parity or a full Java 2.14.1 audit. See the complete
 | RouterInfo max size | `spec/common-structures` | `RouterInfo.java`: `MAX_UNCOMPRESSED_SIZE = 4*1024` | `libi2pd/RouterInfo.h`: `MAX_RI_BUFFER_SIZE` | Accepts up to 4096 bytes uncompressed | Cap is 4096; DatabaseStore decompression now accepts exactly 4096 too | **Confirmed difference fixed** | Valid 4096-byte Java RouterInfo no longer rejected at the inflate check | P0 | Cap 4096; `uncompressedSize <= MAX_RI_BUFFER_SIZE` | Static; needs large-RI fixture |
 | RouterInfo parsing/validation | `spec/common-structures` | `RouterInfo.java`: `MAX_ADDRESSES = 16`, `readBytes`; `RouterAddress.java`: `readBytes`; `DataHelper.readProperties` | `RouterInfo.cpp` `ReadFromBuffer`/`ExtractParam`, `RouterInfo.h` `MAX_RI_ADDRESSES` | At most 16 addresses; exact string lengths; sorted, non-duplicate options; introducer indices 0-2 | Strict parser with atomic commit, bounded options, optional `iexp`, NTCP2 `i`/`v`, per-family split, hidden identity, dotted version and file signature checks | Address option desynchronization fixed; property ordering remains intentionally tolerant | Compatible (static); valid Java RIs still accepted | P0 | Bounded option loops and malformed-RI rejection; malformed corpus pending | Static; needs RouterInfo fuzz/malformed fixtures |
 | LeaseSet/LeaseSet2 | `spec/common-structures` | `core/.../data/LeaseSet.java`, `LeaseSet2.java` | `libi2pd/LeaseSet.*` | Standard and LS2 variants, flags, offline signatures | Standard/LS2/encrypted/Meta paths with candidate-only updates, exact key lengths/preference, strict properties and encrypted/auth/expiry bounds | Off-by-one in LeaseSet expiration extraction fixed | Compatible (static) | P1 | `test-leaseset2-java213-regression`, `test-leaseset-netdb-2.13-freshness` and `test-leaseset2-multikey-negotiation-2026` are registered; not run for the current tree | Needs fuzz/live LS corpus |
-| EncryptedLeaseSet / b33 | `spec/encrypted-leaseset` | `LeaseSet2.java`, `BlindedPublicKey`/blinding classes | `Blinding.cpp`, `LeaseSet2` | Blinded keys, auth, offline batch | Same scheme; encrypted entries are not wrongly compared to identity hash | None found | Compatible (static) | P1 | b33 tool tests | Pending |
+| EncryptedLeaseSet / b33 | `spec/encrypted-leaseset` | `LeaseSet2.java`, `Blinding.java`, `BlindingInfoMessage.java`, `BlindData.java`, `LookupDestJob.java` | `Blinding.cpp`, `LeaseSet2`, `I2CP.cpp`, `AddressBook.cpp` | Blinded keys, per-secret alpha (`FLAG_SECRET`), DH/PSK auth, offline batch; hash lookups do not auto-blind; missing secret/auth fails closed and b33 lookups consume router-global BlindingInfo keyed by unblinded signing key | Same alpha/store-key scheme, secret/base64 validation and fail-closed missing-secret behavior; AddressBook resolves secret-flagged b33 through the public BlindingInfo store, tools accept an optional `--secret-file`, and secret values are never logged. I2CP per-session BlindingInfo publication and host-lookup secret handoff remain static follow-up; SAM secret binding pending. | No behavior gap found in alpha/store-key formula; Java-generated secret-blinded b33/BlindingInfo host-lookup vectors are still pending, so live encrypted-LeaseSet authorization is unproven. | Compatible (static); pending Java vectors | P1 | `test-blinding-secret`, `test-i2cp-b33-lookup`, `test-addressbook-subscription-cadence`, `test-clientcontext-registry`, `tools-regressions` secret vectors | Pending |
 | netDb store/lookup/floodfill | `spec/netdb` | `router/.../networkdb/kademlia/*.java` | `libi2pd/NetDb.*`, `KadDHT.*` | Kademlia lookups, floodfill rules, expiration | Candidate-first replacement, LS1 earliest freshness, strict DLM/DSRM, bounded requests and lifecycle snapshots | Store eviction, replay/retry and lookup-injection gaps fixed | Compatible (static) | P1 | DB-104..DB-112; NetDb tests passed local 48-test CTest | Needs live floodfill lookup |
 | Reseed/SU3 | `spec/su3` | `router/.../util/SU3File.java` | `Reseed.cpp` | SU3 header/signature/ZIP | Checked reads and bounds | C++ hardening only | Compatible (static) | P1 | Malformed fixture pending | Pending |
 | Tunnel build (short/variable) | `spec/tunnel-creation` | `router/.../tunnel/*.java`, build request records | `TunnelConfig.*`, `Tunnel.*` | Record layouts, reply mapping | Equivalent | None found | Compatible (static) | P1 | Existing tests limited | Needs live tunnels |
@@ -1581,3 +1581,37 @@ SessionConfirmed validates all blocks before publishing a padding
 snapshot. Short Options preserve a supplied snapshot. Absent Options
 select local defaults. The fixture now distinguishes both using a
 nondefault offer. See [NET-1383](BUILD-REGRESSIONS.md) for CI status.
+
+## Secret-blinded b33 continuation (static, pending Java vectors)
+
+`BlindedPublicKey` derives the same daily alpha/store key as Java 2.14.1
+`Blinding.generateAlpha()` with an optional printable UTF-8 secret
+(`i2cp.leaseSetSecret`, base64 in configuration, 1..255 decoded bytes).
+A b33 with `FLAG_SECRET` is invalid without a non-empty secret; an empty
+secret in I2CP BlindingInfo also fails closed. `i2cp.leaseSetSecret` is
+forwarded for proxy/shared configuration prefixes and tunnel sections,
+reaches the destination option mapping without logging the operand, and
+is validated by `ParseLeaseSetSecretOption` before publication/decryption.
+AddressBook resolves secret-flagged b33 names through the global I2CP
+BlindingInfo store (by unblinded signing key) and keeps canonical b33
+spelling; plain `.b32.i2p` hash lookups never auto-blind. `b33address`,
+`b33offlinekeys` and `keyinfo -b` accept an optional `--secret-file`
+containing the same base64 option value, use `--secret-file` rather than
+a secret-bearing argument, and never print or log the secret.
+
+Static residuals and required evidence:
+
+- I2CP `I2CPSession::BlindingInfoMessageHandler` stores records only in
+  the per-connection `m_BlindingStore`; the global store used by
+  AddressBook/SAM is not populated in production. HostLookup's host
+  branch (`I2CP.cpp:2973`) therefore needs to consult the session store
+  (or publish the record) before AddressBook resolution, and the hash
+  branch (`I2CP.cpp:3030-3055`) currently auto-blinds despite Java
+  `LookupDestJob` not auto-blinding hash lookups. SAM
+  `ResolveSAMBlindedAuthSecret` (`SAM.cpp:136-151`) still applies only
+  the 32-byte client-auth key and must bind `info.secret` with
+  `BlindedPublicKey(b33, secret)`/`WithSecret`.
+- No Java 2.14.1-generated secret-blinded b33/BlindingInfo host-lookup
+  corpus, live Java client exchange, or dynamic CI run has executed for
+  this work. Do not claim secret-blinded interoperability from offline
+  tests alone; the Java vectors and manual CI matrix remain pending.

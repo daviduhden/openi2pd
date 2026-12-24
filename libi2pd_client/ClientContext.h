@@ -104,6 +104,11 @@ namespace client
 	const char I2P_SERVER_TUNNEL_DELAY_OPEN[] = "delayOpen";
 	const char I2P_SERVER_TUNNEL_GZIP[] = "gzip";
 	const char I2P_SERVER_TUNNEL_WEBIRC_PASSWORD[] = "webircpassword";
+	const char I2P_SERVER_TUNNEL_IRCSERVER_METHOD[] = "ircserver.method";
+	const char I2P_SERVER_TUNNEL_IRCSERVER_CLOAK_KEY[] = "ircserver.cloakKey";
+	const char I2P_SERVER_TUNNEL_IRCSERVER_FAKE_HOSTNAME[] = "ircserver.fakeHostname";
+	const char I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_PASSWORD[] = "ircserver.webircPassword";
+	const char I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_SPOOF_IP[] = "ircserver.webircSpoofIP";
 	const char I2P_SERVER_TUNNEL_ADDRESS[] = "address";
 	const char I2P_SERVER_TUNNEL_ENABLE_UNIQUE_LOCAL[] = "enableuniquelocal";
 	const char I2P_SERVER_TUNNEL_SSL[] = "ssl";
@@ -424,6 +429,7 @@ namespace client
 
 	private:
 		friend struct TunnelInventoryTestAccess;
+		friend struct AddressBookCadenceTestAccess;
 		struct ServiceAdapter
 		{
 			TunnelServiceInfo info;
@@ -497,7 +503,11 @@ namespace client
 		void ReadI2CPOptions (
 			const Section & section, bool isServer, i2p::util::Mapping & options) const; // for tunnels
 		void ReadI2CPOptionsFromConfig (
-			const std::string & prefix, i2p::util::Mapping & options) const; // for HTTP and SOCKS proxy
+			const std::string & prefix, i2p::util::Mapping & options) const; // proxy/shared config prefixes
+		/// Parse and validate `ircserver.*` plus the legacy `webircpassword`
+		/// for one IRC server-tunnel section. Secret values never reach a
+		/// diagnostic; invalid values throw std::invalid_argument.
+		IRCServerOptions ReadIRCServerOptions (const boost::property_tree::ptree & section) const;
 
 		void RemoveAbsentTunnels ();
 

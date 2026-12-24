@@ -23,24 +23,65 @@ The core domain `openi2pd_t` still owns network access and most router
 state persistence. The policy narrows the optional worker roles and the
 TUI, but it does not establish complete global privilege separation. The
 legacy core state-write authority is gated by `openi2pd_core_state_writes`
-(default on) as an explicit record of that gap. The core still needs
-narrow, always-on authority to create and lock `/var/lib/i2pd/i2pd.lock`
-(`openi2pd_lock_t`) and to create or remove its TUI socket; that authority
-is not part of the tunable so disabling `openi2pd_core_state_writes` does
-not prevent the router from starting. Do not claim the target capability
-split is complete until every state write is delegated to storage or
-signer workers.
+(default on) as an explicit record of that gap. The core resolves worker
+account and group names once before the sandbox with bounded
+`getpwnam_r`/`getgrnam_r` lookups, so it calls `auth_use_nsswitch`; NSS
+account backends such as LDAP or SSSD therefore remain in the core's
+trusted base. The core still needs narrow, always-on authority to create
+and lock `/var/lib/i2pd/i2pd.lock` (`openi2pd_lock_t`), to create, update
+and remove the default data-directory pidfile `/var/lib/i2pd/i2pd.pid`
+(`openi2pd_pid_t`), and to create or remove its TUI socket
+(`openi2pd_tui_sock_t`). The `/run/i2pd/i2pd.pid` path is covered by the
+always-on `openi2pd_var_run_t` file management. None of these narrow
+authorities is part of the tunable, so disabling
+`openi2pd_core_state_writes` does not prevent the router from starting.
+Do not claim the target capability split is complete until every state
+write is delegated to storage or signer workers.
+
+SELinux capability checks are least-privilege. `openi2pd_t` receives only
+`setuid`, `setgid` and `setpcap` for the documented root-core
+`privsep.user` credential drop (supplementary-group clear, gid/uid change,
+bounding-set drop and ambient clear), plus `net_bind_service` inside the
+`openi2pd_bind_unreserved_ports` boolean. The
+`openi2pd_bind_privileged_ports` boolean enables the base policy reserved
+port helpers, which include `net_bind_service` for the core and network
+worker. No log, supervisor, storage, signer, reseed-verifier or TUI domain
+receives a capability rule. SELinux allows only permit a capability check;
+they do not grant the kernel capability, and the packaged unit still runs
+with an empty capability bounding set unless an administrator opts in.
+
+The worker credential resolver rejects uid 0 and gid 0, accepts only a
+primary-group-only supplementary group list after clearing supplementary
+groups, and publishes immutable value-snapshot credential reads for each
+caller. These checks use the `getpwnam_r`/`getgrnam_r` lookups described
+above and do not widen the worker domains.
+
+The RPM `%post` scriptlet preserves `%selinux_modules_install` failure
+status before applying default port labels. On a Fedora base policy,
+`4444/tcp` may already be labeled `kerberos_port_t` and `4447/tcp`
+`jboss_management_port_t`; the scriptlet warns and leaves an existing
+non-reserved label unchanged instead of relabeling another service. Package
+scriptlet `semanage port` updates may not persist in immutable bootc images,
+so verify or apply labels at image build time there. The published v4.1.0
+source asset predates these SELinux files; the stable RPM `%prep` fails
+clearly instead of building a package that silently omits the policy module.
 
 Worker domains correspond to the roles in `privsep/Worker.cpp`. SELinux
 cannot select a domain from command-line arguments, so the spawner reads
-`/proc/self/attr/current`; when its type starts with `openi2pd_`, it
-replaces the type field with the role domain and writes the result to
-`/proc/self/attr/exec` before `execve`. The policy allows the core to
-spawn workers and the supervisor to spawn its log worker, both with
-`nnp_transition` because the service and spawn child use
-`no_new_privs`. On systems without SELinux or outside the confined
-domains the hook is a no-op. A confined spawn that cannot enter its
-role domain fails closed and does not run unconfined.
+`/proc/self/attr/current` before `fork` and classifies the result as
+disabled/unconfined, prepared or error. When the current type starts with
+`openi2pd_`, it replaces the type field with the mapped role domain and
+writes the prepared context to `/proc/self/attr/exec` before `execve`.
+The policy allows the core to spawn workers and the supervisor to spawn
+its log worker, both with `nnp_transition` because the service and spawn
+child use `no_new_privs`. The hook is a no-op only when SELinux is absent
+or disabled, when the current type is outside `openi2pd_*`, or when the
+target role domain is already active. An
+unreadable, oversized, empty or malformed current context on, and a
+confined `openi2pd_*` current type without a mapped role domain, fail the
+spawn before `fork` with a fixed non-secret diagnostic; failure to write
+the prepared context exits the child with status 127 before `execve`. A
+confined spawn therefore never runs unconfined.
 
 Worker domains are `openi2pd_supervisor_t`, `openi2pd_log_t`,
 `openi2pd_router_storage_t`, `openi2pd_data_storage_t`,
@@ -48,11 +89,21 @@ Worker domains are `openi2pd_supervisor_t`, `openi2pd_log_t`,
 `openi2pd_signer_t` and `openi2pd_reseed_verifier_t`. There are no
 domains for OpenBSD-only or orphan broker roles. The I2PSnark torrent
 engine runs inside the core process and therefore uses `openi2pd_t`.
+The latent `torrent-storage-supervisor` role maps to
+`openi2pd_torrent_storage_t`, but `RunTorrentStorageSupervisor()` is
+disabled and unsupported on every current platform (it returns 1 and the
+OpenBSD broker body is compiled out). The policy therefore deliberately
+does not grant that domain `fork` or self `unix_stream_socket` authority;
+enabling the role requires an exec-free provisioning protocol and a
+reviewed policy update.
 The log worker domain is `openi2pd_log_t`; log files under
 `/var/log/i2pd` use the separate file type `openi2pd_log_file_t`.
 
 The TUI domain `openi2pd_tui_t` has terminal access, read-only access to
-`/etc/i2pd` and a connection to the labeled TUI socket. It cannot read
+`/etc/i2pd` and a connection to the labeled TUI socket. The
+`openi2pd_connect_tui` interface grants only traversal of `/run`
+(`files_search_pids`), traversal of `/var/lib/i2pd` (`files_search_var_lib`)
+and `/run/i2pd`, and connection to the labeled socket; it cannot read
 `/var/lib/i2pd` state or keys, write user files, or open TCP/UDP
 sockets. TUI hosts-file or reseed exports to arbitrary paths, and
 reading a configuration file stored inside `/var/lib/i2pd`, are
@@ -101,11 +152,11 @@ getsebool -a | grep openi2pd
 
 | Boolean | Default | Meaning |
 |---|---|---|
-| `openi2pd_bind_unreserved_ports` | on | Allows binding the unreserved transport-port range used by the default random NTCP2/SSU2 port. Disable only when using explicitly labeled fixed ports. |
+| `openi2pd_bind_unreserved_ports` | on | Allows binding the unreserved transport-port range used by the default random NTCP2/SSU2 port and permits the core `net_bind_service` capability check. The network worker gets the port-bind rules only. Disable only when using explicitly labeled fixed ports. |
 | `openi2pd_bind_privileged_ports` | off | Allows binding TCP/UDP ports below 1024. The systemd unit also needs `CAP_NET_BIND_SERVICE` through a reviewed override. |
 | `openi2pd_use_syslog` | off | Allows the isolated log worker (and the core legacy syslog sink) to use local AF_UNIX syslog. External network access stays denied. |
 | `openi2pd_use_upnp` | off | Allows the UPnP SSDP/IGD client path when UPnP is built and enabled. Leave off when UPnP is unused. |
-| `openi2pd_core_state_writes` | on | Allows the legacy core to write `/var/lib/i2pd` state and the legacy core file log sink. Disable only after every write is delegated to storage and log workers. |
+| `openi2pd_core_state_writes` | on | Allows the legacy core to write `/var/lib/i2pd` state and the legacy core file log sink. Disabling it still leaves the always-on lock, default pidfile (`openi2pd_pid_t` under the data directory and `openi2pd_var_run_t` under `/run/i2pd`) and TUI socket authority. Disable only after every other write is delegated to storage and log workers. |
 
 Change a boolean persistently with `setsebool -P`, for example:
 
@@ -119,16 +170,19 @@ The policy labels `/usr/bin/i2pd` as `openi2pd_exec_t`,
 `/usr/bin/i2pd-tui` as `openi2pd_tui_exec_t`, `/etc/i2pd` as
 `openi2pd_conf_t`, `/usr/share/i2pd` as `openi2pd_cert_t`,
 `/var/lib/i2pd` as `openi2pd_var_lib_t`,
-`/var/lib/i2pd/i2pd.lock` as `openi2pd_lock_t`, `/run/i2pd` as
+`/var/lib/i2pd/i2pd.lock` as `openi2pd_lock_t`,
+`/var/lib/i2pd/i2pd.pid` as `openi2pd_pid_t`, `/run/i2pd` as
 `openi2pd_var_run_t`, `/var/log/i2pd` as `openi2pd_log_file_t` and
 both default local TUI socket locations
 (`/var/lib/i2pd/i2pd-tui.sock` and `/run/i2pd/i2pd-tui.sock`) as
 `openi2pd_tui_sock_t`. The policy deliberately does not label
 `/var/lib/i2pd/certificates` through an old compatibility symlink.
 Existing custom data directories that already contain an `i2pd.lock`
-file labeled `openi2pd_var_lib_t` should be relabeled with
-`semanage fcontext -a -t openi2pd_lock_t` and `restorecon` before
-disabling `openi2pd_core_state_writes`.
+file or an `i2pd.pid` file labeled `openi2pd_var_lib_t` should be
+relabeled with `semanage fcontext -a -t openi2pd_lock_t` or
+`openi2pd_pid_t` and `restorecon` before disabling
+`openi2pd_core_state_writes`. The `/run/i2pd/i2pd.pid` pidfile remains
+`openi2pd_var_run_t`, which is always writable by the core.
 
 For a custom data directory, add a persistent rule and restore the
 label. Never use `chcon`; it does not survive a relabel or policy update.
@@ -175,9 +229,13 @@ Stock Fedora base policy already labels `4444/tcp` as
 scriptlet leaves those pre-existing labels intact instead of overriding
 another service's assignment, and the module explicitly allows the core
 to use those base port types for the default HTTP and SOCKS proxy ports.
-To use the dedicated `openi2pd_http_port_t` or `openi2pd_socks_port_t`
-types instead, an administrator can relabel or move those services as
-part of a reviewed host change.
+This is a type-level allow and therefore grants the core TCP bind,
+connect, send and receive on every port assigned to `kerberos_port_t` or
+`jboss_management_port_t`, not only 4444/tcp and 4447/tcp; do not assign
+unrelated services those base types expecting isolation from
+`openi2pd_t`. To use the dedicated `openi2pd_http_port_t` or
+`openi2pd_socks_port_t` types instead, an administrator can relabel or
+move those services as part of a reviewed host change.
 
 The type `openi2pd_port_t` is for fixed configured router transport
 ports; the default random NTCP2/SSU2 port is covered by
@@ -216,7 +274,14 @@ log, override `ExecStart` to remove `--log=stdout`, set `log = file` and
 desired. The log worker writes only the configured log file and reads
 `/etc/localtime`; isolated logging requires `log = file` or
 `log = syslog`, and syslog output additionally needs
-`openi2pd_use_syslog=on`. The supplied logrotate fragment uses
+`openi2pd_use_syslog=on`. Its SELinux rule narrows
+`openi2pd_log_file_t` to directory `getattr search add_name write` and
+file `getattr open create setattr write append`: the worker opens or
+creates the sink write-only, checks descriptor metadata and restricts
+the mode, and does not need to read log content, list the directory or
+hold locking/ioctl permissions. The logrotate `copytruncate` rule keeps
+the inode stable, and rotation is managed outside the log worker's
+SELinux file permissions. The supplied logrotate fragment uses
 `copytruncate` so the inode stays stable; the external `logrotate` domain
 can manage files labeled through `logging_log_file` without giving the
 daemon or worker broad write access. Label a custom log path with
@@ -259,30 +324,53 @@ policy files into `/etc/selinux` by hand.
 
 ## Static residuals
 
-The core and supervisor domains keep generic `proc_t:file` read/write
-access because the role hook reads `/proc/self/attr/current` and writes
-`/proc/self/attr/exec`; the shipped targeted policy macros do not expose
-a narrower distinct `/proc/*/attr` type to a loadable module. This is a
-documented residual to narrow if the base policy gains a suitable type.
-The router, data and torrent storage workers share the
-`openi2pd_var_lib_t` and `openi2pd_torrent_t` file types, so the domain
-boundary separates their capabilities and networks but does not split
-individual key and state files between storage workers; per-file type
-separation would require additional labeled artifact classes. The core
-also retains legacy network and state-write authority; this policy does
-not claim global privilege separation.
+The core and supervisor domains keep `proc_t:file` read/write access
+(`getattr open read write`) because the role hook reads
+`/proc/self/attr/current` and writes `/proc/self/attr/exec`; the shipped
+targeted policy exposes no distinct `/proc/*/attr` file type to a
+loadable module (`proc_security_t` is not the per-process attr interface).
+The broader-than-attr `proc_t:file` write is a documented static residual
+to narrow if the base policy gains a suitable type. No denial-suppression
+or allow-all rule is added for it.
+The base-policy port allows for `kerberos_port_t` and
+`jboss_management_port_t` are type-level and therefore cover the whole
+port sets assigned to those types, not just the default proxy ports
+4444/tcp and 4447/tcp. The router, data and torrent storage workers share
+the `openi2pd_var_lib_t` and `openi2pd_torrent_t` file types, so the
+SELinux domain boundary separates their capabilities and networks but
+does not split individual key and state files between storage workers;
+per-file type separation would require additional labeled artifact
+classes. Per-worker Linux Landlock path confinement and the typed IPC
+contract complement this boundary but do not replace SELinux per-file
+separation, and the files remain mutually accessible to the three
+storage domains. The core also retains legacy network and state-write
+authority; this policy does not claim global privilege separation.
+`openi2pd_core_state_writes=false` still leaves the lock, default pidfile
+and TUI socket exceptions described above; it is not a complete
+write-denial claim until a fresh enforcing-mode run validates every
+worker role and path.
 
 ## Validation status
 
-The policy files, transitions, labels, ports and booleans are reviewed
-statically. Historical manual run `51415543068` failed when the
-loadable module carried a top-level port label statement and when the
-RPM build required `pkgconfig(systemd)` without `systemd-devel`; those
-defects are corrected statically with the scriptlet port labels and the
-explicit build dependency. No fresh `semodule` load, enforcing-mode VM
+The policy files, transitions, labels, ports, booleans and the narrow
+log-worker and TUI rules are **Implemented / static**, **Pending CI
+compilation** and **Pending CI tests**. Historical manual run
+`51415543068` failed when the loadable module carried a top-level port
+label statement and when the RPM build required `pkgconfig(systemd)`
+without `systemd-devel`; those defects are corrected statically with the
+scriptlet port labels and the explicit build dependency. The later
+static corrections for core NSS lookups (`auth_use_nsswitch`), TUI `/run`
+traversal (`files_search_pids`), the `openi2pd_pid_t` data-directory
+pidfile type, the narrowed log-worker permissions, the tri-state
+fail-closed SELinux spawn hook (including `ENOENT`/`ENOTDIR` open
+failures failing closed whenever the SELinux policy filesystem is
+present), least-privilege core capability rules, gid 0 rejection and
+value-snapshot credential reads, the `proc_t` residual documentation and
+the latent torrent-storage-supervisor restriction still await manual CI
+compilation and fresh Fedora/OpenBSD validation. No fresh `semodule` load, enforcing-mode VM
 run, AVC-free check, custom-port/custom-path test, worker-role
 transition test, TUI socket test, lock-file test, logrotate test or
-Atomic policy-update test has passed for this change. The VM helpers
+Atomic policy-update test has passed for these changes. The VM helpers
 report host KVM diagnostics; the Atomic helper requires KVM by default
 and accepts `ATOMIC_VM_ALLOW_TCG=1` only as a slow explicit fallback.
 Plain container tests can check file contents and RPM payload rules

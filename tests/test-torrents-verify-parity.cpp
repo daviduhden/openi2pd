@@ -37,6 +37,7 @@
 #include "Torrents.h"
 #include "TorrentsControl.h"
 #include "Base.h"
+#include "Identity.h"
 
 #ifndef NO_TORRENTS
 
@@ -94,6 +95,12 @@ struct PeerExtendedHandshakeTestAccess
 	}
 	static void HaveAll (PeerConnection & peer) { peer.HandleHaveAllMsg (); }
 	static void HaveNoneRaw (PeerConnection & peer) { peer.HandleHaveNoneMsg (); }
+	static void Suggest (PeerConnection & peer, uint32_t index)
+	{
+		uint8_t buf[4] = { static_cast<uint8_t> (index >> 24), static_cast<uint8_t> (index >> 16),
+			static_cast<uint8_t> (index >> 8), static_cast<uint8_t> (index) };
+		peer.HandleSuggestPieceMsg (buf, sizeof (buf));
+	}
 
 	static void Parse (PeerConnection & peer, const std::string & encoded)
 	{
@@ -509,6 +516,64 @@ static void TestTrackerPeerForms ()
 	torrent.ParseTrackerResponse (2, Dict ({ { "peers", many } }));
 	assert (torrent.GetNumPeers (2) == static_cast<int> (MAX_PEERS_PER_TRACKER_RESPONSE));
 
+	// List of bare 32-byte hashes (Java TrackerInfo Case 2), with
+	// malformed and zero entries skipped individually.
+	const std::string byteList = "l" + Bytes (raw0) + Bytes ("short") + Bytes (std::string (32, '\0'))
+		+ Bytes (raw1) + "e";
+	torrent.ParseTrackerResponse (4, Dict ({ { "peers", byteList } }));
+	assert (torrent.GetNumPeers (4) == 2);
+	assert (torrent.GetNonConnectedPeers (4).contains (
+		i2p::data::IdentHash (reinterpret_cast<const uint8_t *> (raw0.data ()))));
+	assert (torrent.GetNonConnectedPeers (4).contains (
+		i2p::data::IdentHash (reinterpret_cast<const uint8_t *> (raw1.data ()))));
+	std::string manyBytes = "l";
+	for (size_t i = 0; i < MAX_PEERS_PER_TRACKER_RESPONSE + 12; ++i)
+	{
+		std::string hash (i2p::data::IdentHash::len, '\0');
+		hash[0] = static_cast<char> (1 + (i % 250));
+		hash[1] = static_cast<char> (i / 250);
+		manyBytes += Bytes (hash);
+	}
+	manyBytes += "e";
+	torrent.ParseTrackerResponse (6, Dict ({ { "peers", manyBytes } }));
+	assert (torrent.GetNumPeers (6) == static_cast<int> (MAX_PEERS_PER_TRACKER_RESPONSE));
+
+	// Java non-compact dictionary: "peer id" plus a full bounded base64
+	// Destination in "ip" (with optional .i2p suffix), hashed to the
+	// 32-byte ident hash. Legacy hash-in-ip remains accepted only when
+	// "peer id" is absent; malformed entries never enter the set.
+	auto makeDestination = [] (uint8_t marker)
+	{
+		std::string bytes (i2p::data::DEFAULT_IDENTITY_SIZE, '\0');
+		bytes[0] = static_cast<char> (marker);
+		std::array<uint8_t, i2p::data::IdentHash::len> digest { };
+		SHA256 (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size (), digest.data ());
+		return std::make_pair (bytes,
+			i2p::data::ByteStreamToBase64 (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ()));
+	};
+	const auto [destBytes0, dest0] = makeDestination (0x31);
+	const auto [destBytes1, dest1] = makeDestination (0x32);
+	std::array<uint8_t, i2p::data::IdentHash::len> digest0 { }, digest1 { };
+	SHA256 (reinterpret_cast<const uint8_t *> (destBytes0.data ()), destBytes0.size (), digest0.data ());
+	SHA256 (reinterpret_cast<const uint8_t *> (destBytes1.data ()), destBytes1.size (), digest1.data ());
+	const std::string javaList = "l"
+		+ Dict ({ { "ip", Bytes (dest0) }, { "peer id", Bytes ("peer-1") }, { "port", "i6881e" } })
+		+ Dict ({ { "ip", Bytes (dest1 + ".i2p") }, { "peer id", Bytes ("peer-2") } })
+		+ Dict ({ { "ip", Bytes (dest0) } }) // missing "peer id": not a Java destination dict
+		+ Dict ({ { "ip", Bytes (encoded0) }, { "peer id", Bytes ("legacy-id") } }) // full Destination required
+		+ Dict ({ { "ip", Bytes (dest0) }, { "peer id", "i1e" } }) // wrong type
+		+ Dict ({ { "ip", Bytes (dest0.substr (0, dest0.size () - 8)) }, { "peer id", Bytes ("short") } })
+		+ PeerEntry (encoded1) // legacy hash-in-ip without "peer id"
+		+ Bytes (raw0) // bare hash entry
+		+ "e";
+	torrent.ParseTrackerResponse (5, Dict ({ { "peers", javaList } }));
+	assert (torrent.GetNumPeers (5) == 4);
+	const auto javaPeers = torrent.GetNonConnectedPeers (5);
+	assert (javaPeers.contains (i2p::data::IdentHash (digest0.data ())));
+	assert (javaPeers.contains (i2p::data::IdentHash (digest1.data ())));
+	assert (javaPeers.contains (i2p::data::IdentHash (reinterpret_cast<const uint8_t *> (raw1.data ()))));
+	assert (javaPeers.contains (i2p::data::IdentHash (reinterpret_cast<const uint8_t *> (raw0.data ()))));
+
 	// The datagram tracker path obeys the same bound and skips zero
 	// hashes.
 	std::vector<uint8_t> hashes (i2p::data::IdentHash::len * 3, 0);
@@ -870,6 +935,22 @@ static void TestPeerBitfieldInitialization ()
 	assert (!invalidHave.IsRemoteBitfieldReceived ());
 	PeerExtendedHandshakeTestAccess::Bitfield (invalidHave, { 0x80 });
 	assert (invalidHave.IsRemoteBitfieldReceived () && invalidHave.IsPieceAvailable (0));
+
+	// BEP 6 SUGGEST also establishes availability like HAVE, even before a
+	// bitfield arrives, and preserves the suggestion hint for request policy.
+	PeerConnection suggested (nullptr, nullptr, torrent);
+	PeerExtendedHandshakeTestAccess::Suggest (suggested, 1);
+	assert (suggested.IsRemoteBitfieldReceived () && !suggested.IsPieceAvailable (0)
+		&& suggested.IsPieceAvailable (1));
+	assert (suggested.ResetSuggestedPieceIndex () == 1 && suggested.ResetSuggestedPieceIndex () == -1);
+	PeerExtendedHandshakeTestAccess::Bitfield (suggested, { 0x80 });
+	PeerExtendedHandshakeTestAccess::HaveAll (suggested);
+	assert (!suggested.IsPieceAvailable (0) && suggested.IsPieceAvailable (1));
+	PeerConnection invalidSuggest (nullptr, nullptr, torrent);
+	PeerExtendedHandshakeTestAccess::Suggest (invalidSuggest, 5);
+	assert (!invalidSuggest.IsRemoteBitfieldReceived ());
+	PeerExtendedHandshakeTestAccess::Bitfield (invalidSuggest, { 0x80 });
+	assert (invalidSuggest.IsPieceAvailable (0) && invalidSuggest.ResetSuggestedPieceIndex () == -1);
 
 	// A metadata-less magnet has no pieces and cannot report selected
 	// verification completion.

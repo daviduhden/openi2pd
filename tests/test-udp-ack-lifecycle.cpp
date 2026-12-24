@@ -591,6 +591,10 @@ static void TestStreamrSubscriptions ()
 	assert (!table.Charge (1, 1, now));
 	for (unsigned i = 0; i < 1024; ++i) assert (table.Charge (1, 1, now + 1s));
 	assert (!table.Charge (1, 1, now + 1s));
+	// Immediate initial subscribe, five 2s retry intervals, then 10s cadence
+	// (Java Pinger.java).
+	for (std::size_t sent = 1; sent <= 8; ++sent)
+		assert (i2p::client::StreamrSubscribeDelay (sent) == (sent <= 5 ? 2s : 10s));
 }
 
 int main ()

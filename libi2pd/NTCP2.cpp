@@ -812,7 +812,7 @@ namespace transport
 		, m_Server (server)
 		, m_Socket (m_Server.GetService ())
 		, m_ReadTimer (m_Server.GetService ())
-		, m_InitialReadTimer (m_Server.GetService ())
+		, m_EstablishTimer (m_Server.GetService ())
 		, m_InBudgetTimer (m_Server.GetService ())
 		, m_OutBudgetTimer (m_Server.GetService ())
 		, m_IsEstablished (false)
@@ -887,7 +887,7 @@ namespace transport
 		if (!isTerminated)
 		{
 			m_IsEstablished = false;
-			CancelInitialReadDeadline ();
+			CancelEstablishDeadline ();
 			// A data-phase failure drain and the per-frame read deadline must
 			// not outlive the session; the handlers are idempotent but the timer
 			// keeps a shared reference to this session.
@@ -925,7 +925,7 @@ namespace transport
 
 	void NTCP2Session::Close ()
 	{
-		CancelInitialReadDeadline ();
+		CancelEstablishDeadline ();
 		m_FailureDrain.Reset ();
 		m_ReadTimer.cancel ();
 		m_Socket.close ();
@@ -962,6 +962,7 @@ namespace transport
 	void NTCP2Session::Established (bool congested)
 	{
 		if (IsTerminated ()) return;
+		CancelEstablishDeadline ();
 		m_IsEstablished = true;
 		if (IsTerminated ())
 		{
@@ -1084,6 +1085,8 @@ namespace transport
 				auto done = [owner = session.shared_from_this (), handler]
 					(const boost::system::error_code & ec, size_t transferred)
 				{
+					if (!ec && transferred)
+						owner->SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
 					if (!owner->IsTerminated ()) ((*owner).*handler) (ec, transferred);
 				};
 				if (inbound)
@@ -1133,9 +1136,11 @@ namespace transport
 	void NTCP2Session::HandleSessionRequestReceived (
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
-		// Retire the service-owned deadline before handing work to the
-		// separate establisher. That executor still owns later handshake IO.
-		CancelInitialReadDeadline ();
+		// The session-level establishment deadline stays armed across
+		// every later handshake phase and is retired only by
+		// Established()/Terminate()/Close().
+		if (!ecode && bytes_transferred)
+			SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
 		if (IsTerminated ()) return;
 		if (ecode)
 		{
@@ -1749,6 +1754,7 @@ namespace transport
 		// rather than counting connect time against the handshake.
 		SetTerminationTimeout (NTCP2_ESTABLISH_TIMEOUT);
 		SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
+		ScheduleEstablishDeadline ();
 		// Version selection and ephemeral key generation belong to the
 		// establisher service so a pooled-key refill never blocks the socket
 		// service. Outbound NTCP2 always uses the version negotiated from the
@@ -1768,56 +1774,57 @@ namespace transport
 		if (m_Establisher) m_Establisher->SetVersion (version);
 		SetTerminationTimeout (NTCP2_ESTABLISH_TIMEOUT);
 		SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
-		ScheduleInitialReadDeadline ();
-		const auto generation = m_InitialReadGeneration.load (std::memory_order_relaxed);
+		ScheduleEstablishDeadline ();
+		const auto generation = m_EstablishGeneration.load (std::memory_order_relaxed);
 		WithBudget (true, 64, true, [generation] (NTCP2Session & session)
 		{
-			if (generation != session.m_InitialReadGeneration.load (std::memory_order_relaxed)) return;
+			if (generation != session.m_EstablishGeneration.load (std::memory_order_relaxed)) return;
 			boost::asio::async_read (session.m_Socket, boost::asio::buffer (session.m_Establisher->m_Buffer, 64),
 				boost::asio::transfer_all (),
 				[self = session.shared_from_this (), generation] (const boost::system::error_code & ecode, size_t transferred)
 				{
-					if (generation == self->m_InitialReadGeneration.load (std::memory_order_relaxed))
+					if (generation == self->m_EstablishGeneration.load (std::memory_order_relaxed))
 						self->HandleSessionRequestReceived (ecode, transferred);
 				});
 		});
 	}
 
-	void NTCP2Session::ScheduleInitialReadDeadline ()
+	void NTCP2Session::ScheduleEstablishDeadline ()
 	{
-		const auto generation = m_InitialReadGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
-		m_InitialReadTimer.expires_after (std::chrono::seconds (NTCP2_ESTABLISH_TIMEOUT));
-		m_InitialReadTimer.async_wait (
+		const auto generation = m_EstablishGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
+		m_EstablishTimer.cancel ();
+		m_EstablishTimer.expires_after (std::chrono::seconds (NTCP2_ESTABLISH_TIMEOUT));
+		m_EstablishTimer.async_wait (
 			[weak = weak_from_this (), generation] (const boost::system::error_code & ecode)
 			{
-				if (auto self = weak.lock ()) self->HandleInitialReadDeadline (ecode, generation);
+				if (auto self = weak.lock ()) self->HandleEstablishDeadline (ecode, generation);
 			});
 	}
 
-	void NTCP2Session::CancelInitialReadDeadline ()
+	void NTCP2Session::CancelEstablishDeadline ()
 	{
-		// Later handshake paths may terminate from the establisher thread.
+		// Handshake callbacks may terminate from the establisher thread.
 		// Revoke callbacks immediately, but mutate the timer only on its
 		// executor. A delayed cancellation must not cancel a newer arm.
-		const auto generation = m_InitialReadGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
+		const auto generation = m_EstablishGeneration.fetch_add (1, std::memory_order_relaxed) + 1;
 		boost::asio::dispatch (m_Server.GetService (),
 			[weak = weak_from_this (), generation] ()
 			{
 				if (auto self = weak.lock ();
-					self && generation == self->m_InitialReadGeneration.load (std::memory_order_relaxed))
-					self->m_InitialReadTimer.cancel ();
+					self && generation == self->m_EstablishGeneration.load (std::memory_order_relaxed))
+					self->m_EstablishTimer.cancel ();
 			});
 	}
 
-	void NTCP2Session::HandleInitialReadDeadline (const boost::system::error_code & ecode, uint64_t generation)
+	void NTCP2Session::HandleEstablishDeadline (const boost::system::error_code & ecode, uint64_t generation)
 	{
 		if (ecode == boost::asio::error::operation_aborted
-			|| generation != m_InitialReadGeneration.load (std::memory_order_relaxed))
+			|| generation != m_EstablishGeneration.load (std::memory_order_relaxed))
 			return;
 		if (IsTerminated () || IsEstablished ()) return;
-		// No protocol keys exist yet. Close silently rather than emit a
-		// termination frame or retain the prefix until the 28-33 s sweep.
-		LogPrint (eLogWarning, "NTCP2: Initial SessionRequest read timed out");
+		// This total handshake deadline may expire before any data-phase
+		// keys exist. Close silently rather than emit a termination frame.
+		LogPrint (eLogWarning, "NTCP2: Establishment timed out");
 		Terminate ();
 	}
 

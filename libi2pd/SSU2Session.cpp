@@ -160,7 +160,6 @@ namespace transport
 		outOfSequenceBytes += slab;
 		++numOutOfSequenceFragments;
 		if (fragment->isLast) lastFragmentNum = fragment->fragmentNum;
-		lastFragmentInsertTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 	}
 
 	// m_MaxPayloadSize starts from the IPv6 worst case (no IPv4 header)
@@ -3624,11 +3623,14 @@ namespace transport
 
 	void SSU2Session::HandleAddress (const uint8_t * buf, size_t len)
 	{
-		// Address handling updates RouterContext. Accept it only in the
-		// authenticated contexts where the protocol places it
+		// Base sessions record and validate Address observations only in the
+		// authenticated contexts where the protocol places them
 		// (SessionCreated, Retry and the established data phase) and only
-		// when the peer identity is known. The state whitelist already
-		// excludes it elsewhere; this is the independent defensive guard.
+		// when the peer identity is known. RouterContext updates belong to
+		// SSU2PeerTestSession::HandleAddress(), which corroborates the
+		// observation through the PeerTest flow. The state whitelist already
+		// excludes PeerTest and the pre-authentication states; this is the
+		// independent defensive guard.
 		if (!IsSSU2AddressBlockContextAllowed (m_State.load (), GetRemoteIdentity () != nullptr))
 		{
 			LogPrint (eLogWarning, "SSU2: Address block ignored in state ", (int)m_State.load ());
@@ -3639,7 +3641,7 @@ namespace transport
 		{
 			// An unspecified or zero-port observation is not a usable external
 			// address; IsInReservedRange() returns false for unspecified, so
-			// reject it before any RouterContext update.
+			// reject it before recording the observation.
 			if (ep.address ().is_unspecified () || !ep.port ())
 			{
 				LogPrint (eLogWarning, "SSU2: Unexpected our external address ", ep, " received from ",
@@ -3649,12 +3651,11 @@ namespace transport
 			// The Address block reports the recipient's apparent endpoint, so it
 			// must use the same address family as this session. Java only stores
 			// the value (PeerState2.gotAddress(), SSU2Payload.java
-			// BLOCK_ADDRESS); this implementation actively updates
-			// RouterContext, so an unvalidated cross-family value could
-			// overwrite the wrong family's external address. The SSU2 spec also
-			// permits treating a new address in the other family as invalid.
-			// Ignore the block rather than marking the whole message invalid,
-			// matching Java's non-fatal handling.
+			// BLOCK_ADDRESS); a cross-family observation cannot identify this
+			// session's family and must not reach the PeerTest corroboration
+			// path. The SSU2 spec also permits treating a new address in the
+			// other family as invalid. Ignore the block rather than marking the
+			// whole message invalid, matching Java's non-fatal handling.
 			bool isV4 = ep.address ().is_v4 ();
 			// m_Address identifies the peer's SSU2 address for this session. Use
 			// its family when it is unambiguous; fall back to the UDP endpoint
@@ -3670,76 +3671,9 @@ namespace transport
 			if (m_State == eSSU2SessionStateSessionCreatedReceived) m_AddressReceived = true;
 			// Java PeerState2.gotAddress() only records the reported value for
 			// NAT/PeerTest analysis; an ordinary SSU2 session cannot publish a
-			// new external host. Restrict RouterInfo mutation to the PeerTest
-			// state, where the endpoint is corroborated by the peer-test flow.
-			if (m_State != eSSU2SessionStatePeerTest)
-			{
-				LogPrint (eLogDebug, "SSU2: Address observation ", ep, " ignored outside PeerTest");
-				return;
-			}
-			LogPrint (eLogInfo, "SSU2: Our external address is ", ep);
-			if (!i2p::transport::transports.IsInReservedRange (ep.address ()))
-			{
-				i2p::context.UpdateAddress (ep.address ());
-				// check our port
-				if (ep.port () != m_Server.GetPort (isV4))
-				{
-					LogPrint (eLogInfo, "SSU2: Our port ", ep.port (), " received from ", m_RemoteEndpoint,
-						" is different from ", m_Server.GetPort (isV4));
-					if (isV4)
-					{
-						if (i2p::context.GetTesting ())
-							i2p::context.SetError (eRouterErrorSymmetricNAT);
-						else if (m_State == eSSU2SessionStatePeerTest)
-						{
-							i2p::context.SetError (
-								eRouterErrorFullConeNAT); // TODO: Full-Cone NAT detection isn't working.
-							// i2p::context.PublishNTCP2Address (TCP_PORT, true, true, false,
-							// false); // TODO: TCP_PORT to be filled similar to ep.port()
-							i2p::context.PublishSSU2Address (ep.port (), true, true, false, m_Server.GetVersion ());
-						}
-					}
-					else
-					{
-						if (i2p::context.GetTestingV6 ())
-							i2p::context.SetErrorV6 (eRouterErrorSymmetricNAT);
-						else if (m_State == eSSU2SessionStatePeerTest)
-						{
-							i2p::context.SetErrorV6 (eRouterErrorFullConeNAT);
-							// i2p::context.PublishNTCP2Address (TCP_PORT, true, false, true,
-							// false); // TODO: TCP_PORT to be filled similar to ep.port()
-							i2p::context.PublishSSU2Address (ep.port (), true, false, true, m_Server.GetVersion ());
-						}
-					}
-				}
-				else
-				{
-					if (isV4)
-					{
-						if (i2p::context.GetError () == eRouterErrorSymmetricNAT)
-						{
-							if (m_State == eSSU2SessionStatePeerTest
-								&& !m_Server.IsForcedFirewalled (true))
-								i2p::context.SetStatus (eRouterStatusOK);
-							i2p::context.SetError (eRouterErrorNone);
-						}
-						else if (i2p::context.GetError () == eRouterErrorFullConeNAT)
-							i2p::context.SetError (eRouterErrorNone);
-					}
-					else
-					{
-						if (i2p::context.GetErrorV6 () == eRouterErrorSymmetricNAT)
-						{
-							if (m_State == eSSU2SessionStatePeerTest
-								&& !m_Server.IsForcedFirewalled (false))
-								i2p::context.SetStatusV6 (eRouterStatusOK);
-							i2p::context.SetErrorV6 (eRouterErrorNone);
-						}
-						else if (i2p::context.GetErrorV6 () == eRouterErrorFullConeNAT)
-							i2p::context.SetErrorV6 (eRouterErrorNone);
-					}
-				}
-			}
+			// new external host. SSU2PeerTestSession overrides HandleAddress()
+			// to keep the corroborated msg 7 observation.
+			LogPrint (eLogDebug, "SSU2: Address observation ", ep, " ignored outside PeerTest");
 		}
 		else
 		{
@@ -3777,9 +3711,18 @@ namespace transport
 		// same format as I2NP message block
 		msg->len = msg->offset + len + 7;
 		memcpy (msg->GetNTCP2Header (), buf, len);
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
 		std::shared_ptr<SSU2IncompleteMessage> m;
 		bool found = false;
 		auto it = m_IncompleteMessages.find (msgID);
+		if (it != m_IncompleteMessages.end ()
+			&& (!it->second || it->second->IsExpired (now)))
+		{
+			LogPrint (eLogWarning, "SSU2: message ", msgID, " was not completed in ",
+				SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT, " seconds, deleted");
+			m_IncompleteMessages.erase (it);
+			return;
+		}
 		if (it != m_IncompleteMessages.end ())
 		{
 			found = true;
@@ -3801,14 +3744,17 @@ namespace transport
 				return;
 			}
 			m = m_Server.GetIncompleteMessagesPool ().AcquireShared ();
+			m->msg.reset ();
+			m->nextFragmentNum = 0;
 			m->lastFragmentNum = -1;
+			m->firstFragmentInsertTime = static_cast<uint32_t> (now);
+			m->outOfSequenceFragments.reset ();
 			m->outOfSequenceBytes = 0;
 			m->numOutOfSequenceFragments = 0;
 			m_IncompleteMessages.emplace (msgID, m);
 		}
 		m->msg = msg;
 		m->nextFragmentNum = 1;
-		m->lastFragmentInsertTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 		if (found && m->ConcatOutOfSequenceFragments ())
 		{
 			// we have all follow-on fragments already
@@ -3842,7 +3788,16 @@ namespace transport
 		bool isLast = buf[0] & 0x01;
 		uint32_t msgID;
 		memcpy (&msgID, buf + 1, 4);
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
 		auto it = m_IncompleteMessages.find (msgID);
+		if (it != m_IncompleteMessages.end ()
+			&& (!it->second || it->second->IsExpired (now)))
+		{
+			LogPrint (eLogWarning, "SSU2: message ", msgID, " was not completed in ",
+				SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT, " seconds, deleted");
+			m_IncompleteMessages.erase (it);
+			return;
+		}
 		if (it != m_IncompleteMessages.end ())
 		{
 			if (fragmentNum < it->second->nextFragmentNum) return; // duplicate
@@ -3877,8 +3832,6 @@ namespace transport
 						HandleI2NPMsg (std::move (it->second->msg));
 						m_IncompleteMessages.erase (it);
 					}
-					else
-						it->second->lastFragmentInsertTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 				}
 				return;
 			}
@@ -3893,8 +3846,11 @@ namespace transport
 				return;
 			}
 			auto msg = m_Server.GetIncompleteMessagesPool ().AcquireShared ();
+			msg->msg.reset ();
 			msg->nextFragmentNum = 0;
 			msg->lastFragmentNum = -1;
+			msg->firstFragmentInsertTime = static_cast<uint32_t> (now);
+			msg->outOfSequenceFragments.reset ();
 			msg->outOfSequenceBytes = 0;
 			msg->numOutOfSequenceFragments = 0;
 			it = m_IncompleteMessages.emplace (msgID, msg).first;
@@ -5060,7 +5016,7 @@ namespace transport
 										{
 											SetRouterStatus (eRouterStatusFirewalled);
 											session->SetStatusChanged ();
-											if (m_Address->IsV4 ())
+											if (v4)
 												m_Server.RescheduleIntroducersUpdateTimer ();
 											else
 												m_Server.RescheduleIntroducersUpdateTimerV6 ();
@@ -5902,7 +5858,7 @@ namespace transport
 		// introduced.
 		for (auto it = m_IncompleteMessages.begin (); it != m_IncompleteMessages.end ();)
 		{
-			if (ts > it->second->lastFragmentInsertTime + SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT)
+			if (!it->second || it->second->IsExpired (ts))
 			{
 				LogPrint (eLogWarning, "SSU2: message ", it->first, " was not completed in ",
 					SSU2_INCOMPLETE_MESSAGES_CLEANUP_TIMEOUT, " seconds, deleted");

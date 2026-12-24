@@ -5,9 +5,9 @@
  * openi2pd: Signature.
  *
  * Declares the Verifier/Signer interfaces and concrete I2P signature
- * types: DSA, ECDSA P-256/P-384/P-521, RSA PKCS#1 v1.5 verification,
- * Ed25519 and Ed25519ph, RedDSA and GOST R 34.10, together with
- * random-key generation helpers.
+ * types: DSA, ECDSA P-256/P-384/P-521, RSA PKCS#1 v1.5 verification
+ * and signing, Ed25519 and Ed25519ph, RedDSA and GOST R 34.10,
+ * together with random-key generation helpers.
  *
  */
 
@@ -439,32 +439,103 @@ namespace crypto
 
 #endif
 
-	// RSA PKCS#1 v1.5 verification (types 4/5/6). Java hashes the signed
-	// data and verifies the resulting digest with NONEwithRSA, so this
-	// verifier hashes once and then applies the raw PKCS#1 v1.5 operation.
-	// Signing and key generation are intentionally not provided.
+	// RSA PKCS#1 v1.5 suites (types 4/5/6). Java 2.14.1 has two signing
+	// paths: DSAEngine.sign/verifySignature over byte[] uses
+	// SHA256withRSA/SHA384withRSA/SHA512withRSA (a PKCS#1 v1.5
+	// DigestInfo), while the hash-operand path used by SU3File and the
+	// RouterInfo readBytes fast path uses NONEwithRSA over a precomputed
+	// digest (raw PKCS#1 v1.5 with no DigestInfo). Callers that know the
+	// Java path select the matching strict mode; the constructor default
+	// LegacyAny exists only for compatibility with existing callers and
+	// accepts either encoding. Each strict mode rejects the other.
+	enum class RSASignatureMode
+	{
+		/// Compatibility default: accept either strict encoding.
+		LegacyAny,
+		/// Java NONEwithRSA over a precomputed SHA-* digest, no DigestInfo.
+		RawDigest,
+		/// Java SHA*withRSA PKCS#1 v1.5 DigestInfo over the message.
+		DigestInfo
+	};
+
+	constexpr bool IsSupportedRSAKeyLength (size_t keyLen)
+	{
+		return keyLen == 256 || keyLen == 384 || keyLen == 512;
+	}
+
 	class RSAVerifier : public Verifier
 	{
 	public:
 		/** Accept I2P modulus widths 256, 384 or 512 with a digest.
 		 * Invalid parameters produce an inert, zero-length verifier.
+		 * @param keyLen modulus width in bytes (256, 384 or 512).
+		 * @param hash SHA-256, SHA-384 or SHA-512 digest for the suite.
+		 * @param mode strict encoding for a Java call site; the default
+		 *        LegacyAny retains compatibility with pre-existing raw
+		 *        verification while also accepting Java DigestInfo.
 		 */
-		RSAVerifier (size_t keyLen, const EVP_MD * hash);
+		RSAVerifier (size_t keyLen, const EVP_MD * hash, RSASignatureMode mode = RSASignatureMode::LegacyAny);
 		~RSAVerifier () override;
 
 		void SetPublicKey (const uint8_t * signingKey) override;
 		bool Verify (const uint8_t * buf, size_t len, const uint8_t * signature) const override;
 
 		size_t GetPublicKeyLen () const override { return m_KeyLen; };
-		size_t GetSignatureLen () const override { return m_KeyLen; }; // modulus-sized raw signature
+		size_t GetSignatureLen () const override { return m_KeyLen; }; // modulus-sized signature
 		// I2P RSA private keys are n || d, so twice the modulus size.
 		size_t GetPrivateKeyLen () const override { return 2 * m_KeyLen; };
 
 	private:
+		bool VerifyDigestInfo (const uint8_t * data, size_t len, const uint8_t * signature) const;
+		bool VerifyRawDigest (const uint8_t * data, size_t len, const uint8_t * signature) const;
+
+	private:
 		const size_t m_KeyLen;
 		const EVP_MD * m_Hash;
+		const RSASignatureMode m_Mode;
 		EVP_PKEY_ptr m_PublicKey;
 	};
+
+	class RSASigner : public Signer
+	{
+	public:
+		/** Create a signer for an I2P n||d private key.
+		 * Invalid parameters produce an inert signer. A valid width with
+		 * unusable key material keeps SignatureSize() but Sign() clears
+		 * the declared output and fails.
+		 * @param keyLen modulus width in bytes (256, 384 or 512).
+		 * @param hash SHA-256, SHA-384 or SHA-512 digest for the suite.
+		 * @param signingPrivateKey n || d, 2 * keyLen bytes.
+		 * @param mode Java byte[] signing uses DigestInfo by default;
+		 *        RawDigest is the explicit NONEwithRSA/hash-operand mode.
+		 *        LegacyAny is not a signing mode and produces an inert
+		 *        signer.
+		 */
+		RSASigner (size_t keyLen, const EVP_MD * hash, const uint8_t * signingPrivateKey,
+			RSASignatureMode mode = RSASignatureMode::DigestInfo);
+		~RSASigner () override;
+
+		size_t SignatureSize () const override { return m_KeyLen; }
+		[[nodiscard]] bool IsValid () const { return m_PrivateKey && m_PublicKey && m_Hash && m_KeyLen; }
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
+
+	private:
+		const size_t m_KeyLen;
+		const EVP_MD * m_Hash;
+		const RSASignatureMode m_Mode;
+		EVP_PKEY_ptr m_PrivateKey;
+		EVP_PKEY_ptr m_PublicKey; // Used for the post-signature fault check.
+	};
+
+	/// Generate an RSA key pair in the Java I2P wire layout.
+	/// Invalid keyLen returns false without accessing either buffer.
+	/// Provider, validation or verification failure clears both valid
+	/// output extents before returning false.
+	/// @param keyLen modulus width: 256 (2048-bit), 384 (3072-bit) or
+	///        512 (4096-bit), with public exponent 65537.
+	/// @param signingPrivateKey receives n || d, 2 * keyLen bytes.
+	/// @param signingPublicKey receives n, keyLen bytes.
+	bool CreateRSARandomKeys (size_t keyLen, uint8_t * signingPrivateKey, uint8_t * signingPublicKey);
 
 	// EdDSA
 	class EDDSA25519Verifier : public Verifier

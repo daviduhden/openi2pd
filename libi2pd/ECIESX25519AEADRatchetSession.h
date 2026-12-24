@@ -49,6 +49,11 @@ namespace garlic
 	const int ECIESX25519_SESSION_ESTABLISH_TIMEOUT = 15; // in seconds
 	const int ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT = 180; // in seconds
 	const int ECIESX25519_DEFAULT_ACK_REQUEST_INTERVAL = 33000; // in milliseconds
+	// Inbound ACK obligations are independent of the outbound request
+	// interval (5.5 s for datagram sessions). Bound them separately so a
+	// quiet live session keeps pending ACKs long enough to answer while
+	// stale entries cannot retain response state forever.
+	const uint64_t ECIESX25519_INBOUND_ACK_OBLIGATION_TIMEOUT = 600; // seconds
 	const int ECIESX25519_ACK_REQUEST_MAX_NUM_ATTEMPTS = 3;
 	const int ECIESX25519_TAGSET_MAX_NUM_TAGS = 8192; // number of tags we request new tagset after
 	const int ECIESX25519_MIN_NUM_GENERATED_TAGS = 24;
@@ -87,6 +92,13 @@ namespace garlic
 	/// generation. Derived intermediate keys support out-of-order
 	/// delivery; retrieving a cached key consumes it. The destructor wipes
 	/// the retained key material.
+	///
+	/// Lock contract: the tag/tag-chain state is serialized by the owning
+	/// session (or the destination tag map for receive-tag publication).
+	/// The symmetric-key cache is additionally guarded by the leaf
+	/// m_SymmKeyMutex because destination cleanup may prune cached keys
+	/// from another thread. Nothing called while m_SymmKeyMutex is held
+	/// may take a session, destination or other tagset lock.
 	/// @see https://i2p.net/en/docs/specs/ecies/
 	class RatchetTagSet
 	{
@@ -170,6 +182,9 @@ namespace garlic
 		uint8_t m_SessTagConstant[32], m_SymmKeyCK[32], m_CurrentSymmKeyCK[64], m_NextRootKey[32];
 		int m_NextIndex = 0, m_NextSymmKeyIndex = 0;
 		SymmKeyCache m_ItermediateSymmKeys;
+		// Leaf lock for the symmetric-key ratchet and cache shared by
+		// authenticated receive decryption and destination tag cleanup.
+		mutable std::mutex m_SymmKeyMutex;
 
 		int m_TagSetID = 0;
 	};
@@ -186,11 +201,20 @@ namespace garlic
 
 		bool IsNS () const { return m_IsNS; };
 		std::shared_ptr<ECIESX25519AEADRatchetSession> GetSession () { return m_Session; };
+		// Cleanup metadata is atomic because destination tag-map cleanup
+		// reads expiry and trim state under m_TagsMutex, while the owning
+		// session updates it under its state lock. Never call back into
+		// the session from these accessors.
 		void SetTrimBehind (int index)
 		{
-			if (index > m_TrimBehindIndex) m_TrimBehindIndex = index;
+			int current = m_TrimBehindIndex.load (std::memory_order_relaxed);
+			while (index > current
+				&& !m_TrimBehindIndex.compare_exchange_weak (
+					current, index, std::memory_order_release, std::memory_order_relaxed))
+			{
+			}
 		};
-		int GetTrimBehind () const { return m_TrimBehindIndex; };
+		int GetTrimBehind () const { return m_TrimBehindIndex.load (std::memory_order_acquire); };
 
 		void Expire ();
 		bool IsExpired (uint64_t ts) const;
@@ -203,11 +227,11 @@ namespace garlic
 		virtual bool IsSessionTerminated () const;
 
 	private:
-		int m_TrimBehindIndex = 0;
+		std::atomic<int> m_TrimBehindIndex { 0 };
 		std::shared_ptr<ECIESX25519AEADRatchetSession> m_Session;
 		bool m_IsNS;
 		std::atomic_bool m_FirstTagConsumed { false };
-		uint64_t m_ExpirationTimestamp = 0;
+		std::atomic<uint64_t> m_ExpirationTimestamp { 0 };
 	};
 
 	class SymmetricKeyTagSet : public ReceiveRatchetTagSet
@@ -391,7 +415,7 @@ namespace garlic
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 			return m_Destination ? m_Destination.get () : nullptr;
 		}; // for pongs
-		bool CheckExpired (uint64_t ts); // true is expired
+		bool CheckExpired (uint64_t ts); // true is expired; ts is wall seconds
 		bool CanBeRestarted (uint64_t ts) const
 		{
 			return ts > m_SessionCreatedTimestamp.load (std::memory_order_relaxed) + ECIESX25519_RESTART_TIMEOUT;
@@ -485,8 +509,28 @@ namespace garlic
 		bool CreateNewSessionReplyMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
 		bool NewExistingSessionMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
 
+		// Local session state staged by CreatePayload and committed only after
+		// WrapPayload produced the complete I2NP packet. A failed or throwing
+		// encryption/allocation path leaves ACK obligations and local
+		// timestamps untouched.
+		struct PreparedPayload
+		{
+			uint64_t localTimestamp = 0; // monotonic milliseconds
+			uint64_t leaseSetSubmissionTime = 0; // wall milliseconds
+			uint32_t ackRequestMsgID = 0;
+			int ackRequestNumAttempts = 0;
+			size_t numAcks = 0;
+			bool sendAckRequest = false;
+			bool leaseSetExpired = false;
+			bool leaseSetSubmission = false;
+		};
 		size_t CreatePayload (std::shared_ptr<const I2NPMessage> msg, bool first, uint8_t * payload,
-			bool bundleLeaseSet);
+			bool bundleLeaseSet, PreparedPayload & prepared);
+		void CommitPreparedPayload (const PreparedPayload & prepared);
+		// ts is wall seconds for session bookkeeping; monotonicMs is the
+		// monotonic millisecond clock used for inbound ACK obligations and
+		// send-expiration comparisons.
+		bool CheckExpiredImpl (uint64_t ts, uint64_t monotonicMs);
 		size_t CreateGarlicClove (
 			std::shared_ptr<const I2NPMessage> msg, uint8_t * buf, size_t len, bool alwaysLocal = false);
 		size_t CreateLeaseSetClove (
@@ -517,7 +561,7 @@ namespace garlic
 		// Written by the payload path and read by the administrative and
 		// liveness accessors from other threads.
 		std::atomic<uint64_t> m_SessionCreatedTimestamp { 0 }, m_LastActivityTimestamp { 0 }, // incoming (in seconds)
-			m_LastSentTimestamp { 0 }; // in milliseconds
+			m_LastSentTimestamp { 0 }; // monotonic milliseconds
 		std::shared_ptr<RatchetTagSet> m_SendTagset, m_NSRSendTagset;
 		// Every New Session Reply split that has not seen its first inbound
 		// ES tag yet. Guarded by m_PendingReplyTagsetsMutex; the actual
@@ -527,7 +571,10 @@ namespace garlic
 		std::list<PendingReplyTagsets> m_PendingReplyTagsets;
 		std::atomic_bool m_SendTagsetExhausted { false };
 		std::unique_ptr<i2p::data::IdentHash> m_Destination; // must be set for NS if outgoing and NSR if incoming
-		std::list<std::tuple<uint16_t, int, uint64_t>> m_AckRequests; // incoming (tagsetid, index, timestamp in milliseconds since epoch)
+		// incoming obligations (tagsetid, index, monotonic milliseconds).
+		// Bounded by ECIESX25519_MAX_PENDING_ACKS and expired with the
+		// dedicated inbound obligation timeout, never the outbound interval.
+		std::list<std::tuple<uint16_t, int, uint64_t>> m_AckRequests;
 		// Java caps how often a forward/reverse key is re-announced while the
 		// peer has not acknowledged it (MAX_SEND_REVERSE_KEY). That cap could
 		// not be verified against the pinned reference in this environment,
@@ -539,7 +586,7 @@ namespace garlic
 		std::atomic_bool m_ResponseTimerArmed { false };
 		std::unique_ptr<DHRatchet> m_NextReceiveRatchet, m_NextSendRatchet;
 
-		uint64_t m_LastAckRequestSendTime = 0; // milliseconds
+		uint64_t m_LastAckRequestSendTime = 0; // monotonic milliseconds
 		uint32_t m_AckRequestMsgID = 0;
 		int m_AckRequestNumAttempts = 0;
 		int m_AckRequestInterval = ECIESX25519_DEFAULT_ACK_REQUEST_INTERVAL; // milliseconds

@@ -50,10 +50,12 @@ struct WorkerCredentials
  * Resolve `user`/`group` before the startup sandbox is applied.
  *
  * An empty user and group keep the current effective identity
- * (unconfigured). A configured user must exist, must not be uid 0, and
- * its primary group is used when `group` is empty. A configured group
- * must exist. The result is a fixed uid/gid pair; later lookups or NSS
- * changes cannot alter it.
+ * (unconfigured). A configured user must exist, must not be uid 0 and
+ * its primary group must not be gid 0; that primary group is used when
+ * `group` is empty. A configured group must exist and must not be gid 0.
+ * The result is a fixed unprivileged uid/gid pair; later lookups or NSS
+ * changes cannot alter it. Spawn helpers independently refuse uid 0 or
+ * gid 0 so an unconfigured root core cannot launch a worker either.
  */
 i2p::expected<WorkerCredentials, std::string> ResolveWorkerCredentials (std::string_view user, std::string_view group);
 
@@ -61,7 +63,13 @@ i2p::expected<WorkerCredentials, std::string> ResolveWorkerCredentials (std::str
  * Install the process-wide worker identity. Must precede the first
  * spawn. */
 void SetWorkerCredentials (const WorkerCredentials & credentials);
-const WorkerCredentials & GetWorkerCredentials ();
+/*
+ * Return a value snapshot of the process-wide identity. Returning by
+ * value prevents a caller from retaining a reference into shared
+ * thread-local storage that a later call on the same thread would
+ * overwrite; concurrent Set cannot produce a torn read.
+ */
+WorkerCredentials GetWorkerCredentials ();
 
 /*
  * Effective uid a spawned worker must have. In the core this is the
@@ -82,8 +90,11 @@ bool IsAllowedParentUid (uint32_t peerUid);
 
 /*
  * Drop to the configured identity in a forked child, immediately before
- * execve. Clears supplementary groups, sets gid then uid, and verifies
- * the real/effective ids plus an empty supplementary set.
+ * execve. Refuses uid 0 and gid 0. Clears supplementary groups, sets gid
+ * then uid, and verifies the real/effective ids plus an empty
+ * supplementary set. When the process already has the requested
+ * identity, a supplementary list containing only the primary group (as
+ * systemd User= may supply) is accepted; any foreign group fails closed.
  * Async-signal-safe: only syscalls, no allocation, no logging. Returns
  * false on any mismatch; the caller must `_exit` without exec.
  *

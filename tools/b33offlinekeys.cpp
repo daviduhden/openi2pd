@@ -31,6 +31,7 @@
 #include "common/key.hpp"
 #include "common/keys.hpp"
 #include "common/crypto.hpp"
+#include "common/secret.hpp"
 
 const int kMaxDays = 0xFFFF; // the number of keys in the batch is two bytes
 
@@ -51,18 +52,19 @@ const int kMaxDays = 0xFFFF; // the number of keys in the batch is two bytes
 ///
 /// @param keys Destination private keys; must not itself hold offline
 /// keys.
+/// @param blindedKey Validated bound key for the destination, carrying the
+/// configured leaseSetSecret when the destination is secret-blinded.
 /// @param transientSigType Signature type for the daily transient keys.
 /// @param days 1..65535 days to cover.
 /// @return Packed batch, or an empty vector when any step fails.
 /// @warning The result contains private keys; the caller must wipe it.
-static std::vector<uint8_t> createB33OfflineKeys (
-	const i2p::data::PrivateKeys & keys, i2p::data::SigningKeyType transientSigType, int days)
+static std::vector<uint8_t> createB33OfflineKeys (const i2p::data::PrivateKeys & keys,
+	const i2p::data::BlindedPublicKey & blindedKey, i2p::data::SigningKeyType transientSigType, int days)
 {
 	std::vector<uint8_t> buf;
 	if (days < 1 || days > kMaxDays) return buf;
 	auto identity = keys.GetPublic ();
 	if (!identity || !keys.GetSigningPrivateKey ()) return buf;
-	i2p::data::BlindedPublicKey blindedKey (identity);
 	if (!blindedKey.IsValid ()) return buf;
 	std::unique_ptr<i2p::crypto::Verifier> transientVerifier (i2p::data::IdentityEx::CreateVerifier (transientSigType));
 	std::unique_ptr<i2p::crypto::Verifier> blindedVerifier (
@@ -147,18 +149,51 @@ static std::vector<uint8_t> createB33OfflineKeys (
 int main (int argc, char * argv[])
 {
 	constexpr const char * usage
-		= "Usage: b33offlinekeys <output offline-keys file> <destination keys file> [<days>]\n";
+		= "Usage: b33offlinekeys [--secret-file <file>] <output offline-keys file> <destination keys file> [<days>]\n";
 	if (argc == 2 && (std::string_view (argv[1]) == "-h" || std::string_view (argv[1]) == "--help"))
 	{
 		std::cout << usage;
 		return 0;
 	}
-	if (argc < 3 || argc > 4)
+	std::string secretFile;
+	std::vector<std::string> positional;
+	for (int i = 1; i < argc; i++)
+	{
+		const std::string_view option (argv[i]);
+		if (option == "--secret-file")
+		{
+			if (i + 1 >= argc)
+			{
+				std::cerr << usage;
+				return 1;
+			}
+			secretFile = argv[++i];
+		}
+		else if (option.starts_with ("--secret-file="))
+		{
+			secretFile.assign (option.substr (std::string_view ("--secret-file=").size ()));
+			if (secretFile.empty ())
+			{
+				std::cerr << usage;
+				return 1;
+			}
+		}
+		else if (option == "-h" || option == "--help" || option.starts_with ("--"))
+		{
+			std::cerr << usage;
+			return 1;
+		}
+		else
+			positional.emplace_back (argv[i]);
+	}
+	if (positional.size () < 2 || positional.size () > 3)
 	{
 		std::cerr << usage;
 		return 1;
 	}
-	if (i2p::tools::SameFile (argv[1], argv[2]))
+	const std::string & outputPath = positional[0];
+	const std::string & fname = positional[1];
+	if (i2p::tools::SameFile (outputPath, fname))
 	{
 		std::cerr << "refusing to overwrite the destination key file" << std::endl;
 		return 1;
@@ -169,8 +204,22 @@ int main (int argc, char * argv[])
 		std::cerr << "Crypto initialization failed" << std::endl;
 		return 1;
 	}
+	std::string secret;
+	i2p::modern::ScopeExit wipeSecret ([&]
+		{
+			if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+			secret.clear ();
+		});
+	if (!secretFile.empty ())
+	{
+		auto loaded = i2p::tools::LoadLeaseSetSecretFile (secretFile, secret);
+		if (!loaded)
+		{
+			std::cerr << loaded.error () << std::endl;
+			return 10;
+		}
+	}
 
-	std::string fname (argv[2]);
 	i2p::data::PrivateKeys keys;
 	if (auto loaded = i2p::tools::LoadPrivateKeys (fname, keys); !loaded)
 	{
@@ -189,7 +238,7 @@ int main (int argc, char * argv[])
 		return 3;
 	}
 	// only a blindable destination has a b33 address at all
-	i2p::data::BlindedPublicKey blindedKey (publicKeys);
+	i2p::data::BlindedPublicKey blindedKey (publicKeys, false, std::string_view (secret));
 	if (!blindedKey.IsValid ())
 	{
 		std::cerr << fname << " is a " << SigTypeToName (publicKeys->GetSigningKeyType ())
@@ -198,9 +247,9 @@ int main (int argc, char * argv[])
 	}
 
 	int days = 365; // 1 year by default
-	if (argc > 3)
+	if (positional.size () > 2)
 	{
-		auto parsed = ParseBounded<int> (argv[3], 1, kMaxDays);
+		auto parsed = ParseBounded<int> (positional[2], 1, kMaxDays);
 		if (!parsed)
 		{
 			std::cerr << "days must be 1.." << kMaxDays << std::endl;
@@ -224,7 +273,7 @@ int main (int argc, char * argv[])
 	// The outer layer of an encrypted LeaseSet is built on blinded keys,
 	// which are RedDSA
 	const i2p::data::SigningKeyType type = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
-	auto b33Keys = createB33OfflineKeys (keys, type, days);
+	auto b33Keys = createB33OfflineKeys (keys, blindedKey, type, days);
 	i2p::modern::ScopeExit wipeB33Keys ([&] { i2p::tools::Wipe (b33Keys); });
 	if (b33Keys.empty ())
 	{
@@ -248,17 +297,19 @@ int main (int argc, char * argv[])
 		return 8;
 	}
 	memcpy (out.data () + l, b33Keys.data (), b33Keys.size ());
-	const bool written = i2p::tools::SavePrivateKeys (argv[1], out);
+	const bool written = i2p::tools::SavePrivateKeys (outputPath, out);
 	if (!written)
 	{
-		std::cerr << "Can't create " << argv[1] << ": the path must be a writable regular file" << std::endl;
+		std::cerr << "Can't create " << outputPath << ": the path must be a writable regular file" << std::endl;
 		return 9;
 	}
 
 	std::cout << "Address " << blindedKey.ToB33 () << ".b32.i2p, " << days << " days" << std::endl
 			  << "Give the router this file and keep the destination keys offline:" << std::endl
-			  << "  keys = " << argv[1] << std::endl
+			  << "  keys = " << outputPath << std::endl
 			  << "  i2cp.leaseSetType = 5" << std::endl;
+	if (!secret.empty ())
+		std::cout << "  i2cp.leaseSetSecret = <the base64 value used with --secret-file>" << std::endl;
 
 	return 0;
 }

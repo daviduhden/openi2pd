@@ -56,6 +56,24 @@ namespace data
 {
 	NetDb netdb;
 
+	bool IsUsableStoreTarget (const RouterInfo & router, StoreTargetKind kind)
+	{
+		auto identity = router.GetIdentity ();
+		if (!identity) return false;
+		if (router.GetVersion () < NETDB_MIN_STORE_TARGET_VERSION) return false;
+		if (identity->GetSigningKeyType () == SIGNING_KEY_TYPE_DSA_SHA1) return false;
+		const auto crypto = identity->GetCryptoKeyType ();
+		// DatabaseLookupMessage.USE_ECIES_FF is true in Java 2.14.1, so
+		// StoreJob.shouldStoreTo accepts LeaseSetKeys.SET_BOTH.
+		if (crypto != CRYPTO_KEY_TYPE_ECIES_X25519_AEAD && crypto != CRYPTO_KEY_TYPE_ELGAMAL) return false;
+		// StoreJob.shouldStoreEncLS2To() currently uses the same 0.9.62
+		// floor; keep the kind-specific gate explicit for encrypted LS2
+		// and RedDSA-signed LS2 targets.
+		if (kind == StoreTargetKind::EncryptedLeaseSet2 && router.GetVersion () < NETDB_MIN_STORE_TARGET_VERSION)
+			return false;
+		return true;
+	}
+
 	namespace
 	{
 		// KademliaNetworkDatabaseFacade.validate(): earliest <= now - 10m is
@@ -1021,7 +1039,7 @@ namespace data
 	}
 
 	std::shared_ptr<const RouterInfo> NetDb::AddRouterInfo (
-		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, RouterSource source)
+		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, RouterInfoStoreSource source)
 	{
 		updated = false;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -1052,6 +1070,7 @@ namespace data
 
 		auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		auto r = FindStoredRouter (ident);
+		source = ResolveRouterInfoStoreSource (source, r != nullptr);
 		if (r && !r->IsNewer (buf, len))
 		{
 			r->CancelBufferToDelete (); // since an update received
@@ -1081,11 +1100,13 @@ namespace data
 			return nullptr;
 		}
 
-		// A token-bearing publication is distinct from a lookup
-		// reply. Never charge updates, reseed or transport handshakes.
-		// Draw outside map locks, then recheck key membership below.
+		// Only an unsolicited publication is sampled, independent of
+		// wire reply-token presence. Never charge updates, matched lookup
+		// replies, reseed or transport handshakes. Draw outside map locks,
+		// then recheck key membership below.
 		bool shed = false, drawFailed = false;
-		if (source == RouterSource::Publication && !r && m_AdaptiveAdmission.load (std::memory_order_relaxed))
+		if (source == RouterInfoStoreSource::UnsolicitedPublication && !r
+			&& m_AdaptiveAdmission.load (std::memory_order_relaxed))
 		{
 			const auto time = candidate->GetTimestamp ();
 			const auto weight
@@ -1119,7 +1140,7 @@ namespace data
 				// reproduction, but it cannot drop an existing entry either.
 				const size_t limit
 					= i2p::context.IsFloodfill () ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS;
-				if (m_RouterInfos.size () >= limit && source != RouterSource::Reseed)
+				if (m_RouterInfos.size () >= limit && source != RouterInfoStoreSource::Reseed)
 				{
 					overCapacity = true;
 				}
@@ -1203,7 +1224,7 @@ namespace data
 
 		if (updated)
 		{
-			if (source != RouterSource::Reseed) m_DowntimeProgress.store (true);
+			if (source != RouterInfoStoreSource::Reseed) m_DowntimeProgress.store (true);
 			if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: RouterInfo updated: ", ident.ToBase64 ());
 		}
 		// take care about requested destination
@@ -1502,7 +1523,7 @@ namespace data
 		if (auto local = context.GetIdentity (); local && identity.GetIdentHash () == local->GetIdentHash ())
 			return false;
 		bool updated = false;
-		AddRouterInfo (identity.GetIdentHash (), buf, len, updated, RouterSource::Reseed);
+		AddRouterInfo (identity.GetIdentHash (), buf, len, updated, RouterInfoStoreSource::Reseed);
 		return updated;
 	}
 
@@ -2578,8 +2599,12 @@ namespace data
 			size_t uncompressedSize = m_Inflator.Inflate (buf + offset, size, uncompressed, MAX_RI_BUFFER_SIZE);
 			if (uncompressedSize && uncompressedSize <= MAX_RI_BUFFER_SIZE)
 			{
+				auto requests = GetRequests ();
+				const bool matchedLookupReply = requests && requests->IsPendingRouterInfoLookup (ident);
+				const auto source
+					= ClassifyRouterInfoDatabaseStoreSource (origin, wireReplyToken, matchedLookupReply);
 				acceptedRouter = AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated,
-					wireReplyToken ? RouterSource::Publication : RouterSource::Ordinary);
+					source);
 				// Limit Java sendAck's extra descriptor to verified
 				// updates with a direct acknowledgement. Never
 				// answer an unvalidated or ignored LeaseSet.
@@ -2639,7 +2664,20 @@ namespace data
 			int minutesBeforeMidnight = 24 * 60 - i2p::util::GetMinutesSinceEpoch () % (24 * 60);
 			bool andNextDay = storeType ? minutesBeforeMidnight < NETDB_NEXT_DAY_LEASESET_THRESHOLD
 										: minutesBeforeMidnight < NETDB_NEXT_DAY_ROUTER_INFO_THRESHOLD;
-			Flood (ident, std::move (floodMsg), andNextDay);
+			auto targetKind = StoreTargetKind::RouterInfo;
+			if (storeType)
+			{
+				bool encrypted = storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
+				if (!encrypted)
+				{
+					auto storedLeaseSet = FindLeaseSet (ident);
+					auto leaseIdentity = storedLeaseSet ? storedLeaseSet->GetIdentity () : nullptr;
+					encrypted = leaseIdentity
+						&& leaseIdentity->GetSigningKeyType () == SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+				}
+				targetKind = encrypted ? StoreTargetKind::EncryptedLeaseSet2 : StoreTargetKind::LeaseSet2;
+			}
+			Flood (ident, std::move (floodMsg), andNextDay, targetKind);
 		}
 	}
 
@@ -2929,7 +2967,9 @@ namespace data
 					exclude_ident += 32;
 				}
 				excludedRouters.insert (i2p::context.GetIdentHash ());
-				auto closestFloodfills = GetClosestFloodfills (ident, 3, excludedRouters, false);
+				// DLM neighbor lists are not store targets: keep this
+				// selection unfiltered by StoreJob capabilities.
+				auto closestFloodfills = GetClosestFloodfills (ident, 3, excludedRouters, false, std::nullopt);
 				if (closestFloodfills.empty ())
 					LogPrint (
 						eLogWarning, "NetDb: No more floodfills for ", key, " found. ", numExcluded, " peers excluded");
@@ -2989,7 +3029,8 @@ namespace data
 		}
 	}
 
-	void NetDb::Flood (const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay)
+	void NetDb::Flood (const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay,
+		StoreTargetKind kind)
 	{
 		if (!floodMsg) return;
 		std::unordered_set<IdentHash> excluded;
@@ -2997,7 +3038,7 @@ namespace data
 		excluded.insert (ident); // don't flood back
 		for (int i = 0; i < 3; i++)
 		{
-			auto floodfill = GetClosestFloodfill (ident, excluded, false); // current day
+			auto floodfill = GetClosestFloodfill (ident, excluded, false, kind); // current day
 			if (floodfill)
 			{
 				const auto & h = floodfill->GetIdentHash ();
@@ -3021,7 +3062,7 @@ namespace data
 			excluded1.insert (ident); // don't flood back
 			for (int i = 0; i < 2; i++)
 			{
-				auto floodfill = GetClosestFloodfill (ident, excluded1, true); // next day
+				auto floodfill = GetClosestFloodfill (ident, excluded1, true, kind); // next day
 				if (floodfill)
 				{
 					const auto & h = floodfill->GetIdentHash ();
@@ -3236,14 +3277,15 @@ namespace data
 		if (requests) requests->PostDatabaseSearchReplyMsg (msg);
 	}
 
-	std::shared_ptr<const RouterInfo> NetDb::GetClosestFloodfill (
-		const IdentHash & destination, const std::unordered_set<IdentHash> & excluded, bool nextDay) const
+	std::shared_ptr<const RouterInfo> NetDb::GetClosestFloodfill (const IdentHash & destination,
+		const std::unordered_set<IdentHash> & excluded, bool nextDay, StoreTargetKind kind) const
 	{
-		return SelectFloodfill (destination, excluded, nextDay, {});
+		return SelectFloodfill (destination, excluded, nextDay, {}, kind);
 	}
 
 	std::shared_ptr<const RouterInfo> NetDb::SelectFloodfill (const IdentHash & destination,
-		const std::unordered_set<IdentHash> & excluded, bool nextDay, std::span<const IdentHash> referrals) const
+		const std::unordered_set<IdentHash> & excluded, bool nextDay, std::span<const IdentHash> referrals,
+		StoreTargetKind kind) const
 	{
 		IdentHash destKey = CreateRoutingKey (destination, nextDay);
 		const auto policy = GetRouterUsePolicy ();
@@ -3268,7 +3310,7 @@ namespace data
 			[&] (const std::shared_ptr<RouterInfo> & r) -> bool
 			{
 				if (!r || !policy.CanSelect (*r) || !IsProfileReachable (*r) || excluded.count (r->GetIdentHash ())
-					|| IsBlockedRouterInfo (*r))
+					|| IsBlockedRouterInfo (*r) || !IsUsableStoreTarget (*r, kind))
 					return false;
 				if (std::ranges::any_of (prior, [&] (const auto & peer) { return r->IsSameSubnet (*peer); }))
 				{
@@ -3287,7 +3329,8 @@ namespace data
 	}
 
 	std::vector<IdentHash> NetDb::GetClosestFloodfills (
-		const IdentHash & destination, size_t num, std::unordered_set<IdentHash> & excluded, bool closeThanUsOnly) const
+		const IdentHash & destination, size_t num, std::unordered_set<IdentHash> & excluded, bool closeThanUsOnly,
+		std::optional<StoreTargetKind> targetKind) const
 	{
 		std::vector<IdentHash> res;
 		IdentHash destKey = CreateRoutingKey (destination);
@@ -3296,10 +3339,11 @@ namespace data
 		{
 			std::lock_guard<std::mutex> l (m_FloodfillsMutex);
 			v = m_Floodfills.FindClosest (destKey, num,
-				[&excluded, &policy] (const std::shared_ptr<RouterInfo> & r) -> bool
+				[&excluded, &policy, &targetKind] (const std::shared_ptr<RouterInfo> & r) -> bool
 				{
 					return r && policy.CanSelect (*r) && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
-						&& !IsBlockedRouterInfo (*r);
+						&& !IsBlockedRouterInfo (*r)
+						&& (!targetKind || IsUsableStoreTarget (*r, *targetKind));
 				});
 		}
 		if (v.empty ()) return res;

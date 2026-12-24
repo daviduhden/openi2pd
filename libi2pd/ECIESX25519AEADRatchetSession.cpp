@@ -123,6 +123,10 @@ namespace garlic
 
 	bool RatchetTagSet::GetSymmKeyImpl (int index, uint8_t * key, KeyCheckpointHook checkpoint)
 	{
+		// m_SymmKeyMutex is a leaf lock: destination cleanup may prune cached
+		// keys from another thread, while callers hold the session state lock.
+		// The test checkpoint hook runs under the lock and must not re-enter.
+		std::lock_guard<std::mutex> lock (m_SymmKeyMutex);
 		if (!key) return false;
 		// A tagset can never index beyond the 16-bit message number space.
 		if (index < 0 || index > 0xFFFF)
@@ -189,6 +193,7 @@ namespace garlic
 
 	void RatchetTagSet::DeleteSymmKey (int index)
 	{
+		std::lock_guard<std::mutex> lock (m_SymmKeyMutex);
 		m_ItermediateSymmKeys.erase (index);
 	}
 
@@ -205,18 +210,22 @@ namespace garlic
 
 	void ReceiveRatchetTagSet::Expire ()
 	{
-		if (!m_ExpirationTimestamp)
-			m_ExpirationTimestamp = i2p::util::GetSecondsSinceEpoch () + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT;
+		uint64_t expected = 0;
+		const uint64_t expiration
+			= i2p::util::GetSecondsSinceEpoch () + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT;
+		m_ExpirationTimestamp.compare_exchange_strong (
+			expected, expiration, std::memory_order_release, std::memory_order_relaxed);
 	}
 
 	bool ReceiveRatchetTagSet::IsExpired (uint64_t ts) const
 	{
-		return m_ExpirationTimestamp && ts > m_ExpirationTimestamp;
+		const auto expiration = m_ExpirationTimestamp.load (std::memory_order_acquire);
+		return expiration && ts > expiration;
 	}
 
 	bool ReceiveRatchetTagSet::IsIndexExpired (int index) const
 	{
-		return index < m_TrimBehindIndex;
+		return index < m_TrimBehindIndex.load (std::memory_order_acquire);
 	}
 
 	bool ReceiveRatchetTagSet::HandleNextMessage (uint8_t * buf, size_t len, int index)
@@ -780,7 +789,8 @@ namespace garlic
 						LogPrint (eLogWarning, "Garlic: Ack request index is not encodable");
 					}
 					else if (m_AckRequests.size () < ECIESX25519_MAX_PENDING_ACKS)
-						m_AckRequests.emplace_back (static_cast<uint16_t> (tagsetID), index, i2p::util::GetMillisecondsSinceEpoch ());
+						m_AckRequests.emplace_back (
+							static_cast<uint16_t> (tagsetID), index, i2p::util::GetMonotonicMilliseconds ());
 					else
 						LogPrint (eLogWarning, "Garlic: Too many pending ack requests, dropping one");
 				}
@@ -1783,9 +1793,16 @@ namespace garlic
 			if (fallback) SetSendTagset (std::move (fallback));
 		}
 		auto payload = std::make_unique<uint8_t[]> (I2NP_MAX_MESSAGE_SIZE);
-		size_t len = CreatePayload (msg, m_State != eSessionStateEstablished, payload.get (), options.bundleLeaseSet);
+		PreparedPayload prepared;
+		size_t len = CreatePayload (
+			msg, m_State != eSessionStateEstablished, payload.get (), options.bundleLeaseSet, prepared);
 		if (!len) return nullptr;
-		return WrapPayload (payload.get (), len);
+		auto wrapped = WrapPayload (payload.get (), len);
+		if (!wrapped) return nullptr;
+		// Commit ACK consumption, ACK-request state and the local send
+		// timestamp only after the complete I2NP packet was produced.
+		CommitPreparedPayload (prepared);
+		return wrapped;
 	}
 
 	std::vector<std::shared_ptr<I2NPMessage>> ECIESX25519AEADRatchetSession::WrapMultipleMessages (
@@ -1797,6 +1814,10 @@ namespace garlic
 		std::vector<std::shared_ptr<I2NPMessage>> ret;
 		if (!msgs.empty ())
 		{
+			// Only the first wrapped packet carries session blocks (DateTime,
+			// LeaseSet, ACK/ACK_REQUEST and NEXT_KEY); WrapSingleMessage stages
+			// and commits that state after the packet succeeds. The remaining
+			// batches carry cloves only and cannot duplicate or consume ACKs.
 			ret.push_back (WrapSingleMessage (msgs[0]));
 			if (msgs.size () > 1)
 			{
@@ -1927,32 +1948,41 @@ namespace garlic
 		return m;
 	}
 
-	size_t ECIESX25519AEADRatchetSession::CreatePayload (
-		std::shared_ptr<const I2NPMessage> msg, bool first, uint8_t * payload, bool bundleLeaseSet)
+	size_t ECIESX25519AEADRatchetSession::CreatePayload (std::shared_ptr<const I2NPMessage> msg, bool first,
+		uint8_t * payload, bool bundleLeaseSet, PreparedPayload & prepared)
 	{
+		prepared = { };
 		if (!payload) return 0;
 		if (!first && !m_SendTagset) return 0;
-		uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
+		const uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
+		const uint64_t monotonicTs = i2p::util::GetMonotonicMilliseconds ();
 		size_t payloadLen = 0;
 		bool sendAckRequest = false;
 		bool leaseSetSubmission = false;
+		// Stage ACK-request and LeaseSet bookkeeping until the complete
+		// wrapped packet is available; failures must leave live state intact.
+		uint32_t ackRequestMsgID = m_AckRequestMsgID;
+		int ackRequestNumAttempts = m_AckRequestNumAttempts;
 		if (first) payloadLen += 7; // datatime
 		if (msg)
 		{
 			payloadLen += msg->GetPayloadLength () + 13;
 			if (m_Destination) payloadLen += 32;
 		}
-		if (GetLeaseSetUpdateStatus () == eLeaseSetSubmitted
+		auto leaseSetStatus = GetLeaseSetUpdateStatus ();
+		bool leaseSetExpired = false;
+		if (leaseSetStatus == eLeaseSetSubmitted
 			&& ts > GetLeaseSetSubmissionTime () + LEASESET_CONFIRMATION_TIMEOUT)
 		{
-			// resubmit non-confirmed LeaseSet
-			SetLeaseSetUpdateStatus (eLeaseSetUpdated);
-			SetSharedRoutingPath (nullptr); // invalidate path since leaseset was not confirmed
+			// Stage the expired-submission transition; commit it only after
+			// the payload is wrapped.
+			leaseSetStatus = eLeaseSetUpdated;
+			leaseSetExpired = true;
 		}
 		// Only the optional DatabaseStore clove is suppressed.
 		// Keep the update pending and all NS/NSR fields intact.
-		auto leaseSet = (bundleLeaseSet && GetLeaseSetUpdateStatus () == eLeaseSetUpdated)
-			? GetOwner ()->GetLeaseSet () : nullptr;
+		auto leaseSet
+			= (bundleLeaseSet && leaseSetStatus == eLeaseSetUpdated) ? GetOwner ()->GetLeaseSet () : nullptr;
 		if (leaseSet)
 		{
 			payloadLen += leaseSet->GetBufferLen () + DATABASE_STORE_HEADER_SIZE + 13;
@@ -1965,7 +1995,7 @@ namespace garlic
 				const uint32_t msgID = m_SendTagset->GetMsgID ();
 				if (msgID)
 				{
-					m_AckRequestMsgID = msgID;
+					ackRequestMsgID = msgID;
 					sendAckRequest = true;
 					leaseSetSubmission = true;
 				}
@@ -1974,16 +2004,16 @@ namespace garlic
 			}
 		}
 		if (!sendAckRequest && !first
-			&& ((!m_AckRequestMsgID && ts > m_LastAckRequestSendTime + m_AckRequestInterval) || // regular request
-				(m_AckRequestMsgID
-					&& ts > m_LastAckRequestSendTime
+			&& ((!ackRequestMsgID && monotonicTs > m_LastAckRequestSendTime + m_AckRequestInterval)
+				|| (ackRequestMsgID
+					&& monotonicTs > m_LastAckRequestSendTime
 							+ LEASESET_CONFIRMATION_TIMEOUT))) // previous request failed. try again
 		{
 			// not LeaseSet
-			m_AckRequestMsgID = m_SendTagset->GetMsgID ();
-			if (m_AckRequestMsgID)
+			ackRequestMsgID = m_SendTagset->GetMsgID ();
+			if (ackRequestMsgID)
 			{
-				m_AckRequestNumAttempts++;
+				ackRequestNumAttempts++;
 				sendAckRequest = true;
 			}
 		}
@@ -2004,7 +2034,10 @@ namespace garlic
 			if (m_NextSendRatchet->newKey) payloadLen += 32;
 		}
 		uint8_t paddingSize = 0;
-		if (payloadLen || ts > m_LastSentTimestamp + ECIESX25519_SEND_INACTIVITY_TIMEOUT)
+		if (payloadLen
+			|| monotonicTs
+					> m_LastSentTimestamp.load (std::memory_order_relaxed)
+						+ ECIESX25519_SEND_INACTIVITY_TIMEOUT)
 		{
 			paddingSize = GetNextPaddingSize (payloadLen);
 			if (paddingSize) payloadLen += paddingSize + 3;
@@ -2040,22 +2073,8 @@ namespace garlic
 			if (payloadLen > I2NP_MAX_MESSAGE_SIZE)
 			{
 				LogPrint (eLogError, "Garlic: Payload length ", payloadLen, " is too long");
-				if (leaseSetSubmission) m_AckRequestMsgID = 0;
 				return 0;
 			}
-			const uint64_t previousLastSentTimestamp = m_LastSentTimestamp;
-			const uint64_t previousAckRequestSendTime = m_LastAckRequestSendTime;
-			auto abortPayload = [&] () -> size_t
-			{
-				if (leaseSetSubmission)
-				{
-					m_AckRequestMsgID = 0;
-					m_LastSentTimestamp = previousLastSentTimestamp;
-					m_LastAckRequestSendTime = previousAckRequestSendTime;
-				}
-				return 0;
-			};
-			m_LastSentTimestamp = ts;
 			size_t offset = 0;
 			// DateTime
 			if (first)
@@ -2075,7 +2094,7 @@ namespace garlic
 				{
 					// Do not encrypt a payload with an unwritten clove slot.
 					LogPrint (eLogError, "Garlic: Can't write the LeaseSet clove");
-					return abortPayload ();
+					return 0;
 				}
 				offset += added;
 			}
@@ -2088,7 +2107,6 @@ namespace garlic
 				offset += 2;
 				payload[offset] = 0;
 				offset++; // flags
-				m_LastAckRequestSendTime = ts;
 			}
 			// msg
 			if (msg)
@@ -2097,7 +2115,7 @@ namespace garlic
 				if (!added)
 				{
 					LogPrint (eLogError, "Garlic: Can't write the message clove");
-					return abortPayload ();
+					return 0;
 				}
 				offset += added;
 			}
@@ -2118,7 +2136,6 @@ namespace garlic
 					offset += 2;
 					++it;
 				}
-				m_AckRequests.erase (m_AckRequests.begin (), it);
 			}
 			// next keys
 			if (m_SendReverseKey)
@@ -2168,17 +2185,42 @@ namespace garlic
 			if (paddingSize)
 			{
 				const auto added = CreatePaddingClove (paddingSize, payload + offset, payloadLen - offset);
-				if (!added) return abortPayload ();
+				if (!added) return 0;
 				offset += added;
 			}
-			if (leaseSetSubmission)
-			{
-				SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
-				SetLeaseSetUpdateMsgID (m_AckRequestMsgID);
-				SetLeaseSetSubmissionTime (ts);
-			}
+			prepared.localTimestamp = monotonicTs;
+			prepared.leaseSetSubmissionTime = ts;
+			prepared.ackRequestMsgID = ackRequestMsgID;
+			prepared.ackRequestNumAttempts = ackRequestNumAttempts;
+			prepared.numAcks = numAcks;
+			prepared.sendAckRequest = sendAckRequest;
+			prepared.leaseSetExpired = leaseSetExpired;
+			prepared.leaseSetSubmission = leaseSetSubmission;
 		}
 		return payloadLen;
+	}
+
+	void ECIESX25519AEADRatchetSession::CommitPreparedPayload (const PreparedPayload & prepared)
+	{
+		// Caller holds m_StateMutex. No allocation or fallible operation runs
+		// here, so committing a successfully wrapped packet cannot throw.
+		m_LastSentTimestamp.store (prepared.localTimestamp, std::memory_order_relaxed);
+		for (size_t i = 0; i < prepared.numAcks && !m_AckRequests.empty (); ++i)
+			m_AckRequests.pop_front ();
+		if (prepared.sendAckRequest) m_LastAckRequestSendTime = prepared.localTimestamp;
+		m_AckRequestMsgID = prepared.ackRequestMsgID;
+		m_AckRequestNumAttempts = prepared.ackRequestNumAttempts;
+		if (prepared.leaseSetExpired)
+		{
+			SetLeaseSetUpdateStatus (eLeaseSetUpdated);
+			SetSharedRoutingPath (nullptr); // invalidate path since leaseset was not confirmed
+		}
+		if (prepared.leaseSetSubmission)
+		{
+			SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
+			SetLeaseSetUpdateMsgID (prepared.ackRequestMsgID);
+			SetLeaseSetSubmissionTime (prepared.leaseSetSubmissionTime);
+		}
 	}
 
 	uint8_t ECIESX25519AEADRatchetSession::GetNextPaddingSize (size_t payloadLen)
@@ -2304,22 +2346,39 @@ namespace garlic
 
 	bool ECIESX25519AEADRatchetSession::CheckExpired (uint64_t ts)
 	{
+		return CheckExpiredImpl (ts, i2p::util::GetMonotonicMilliseconds ());
+	}
+
+	bool ECIESX25519AEADRatchetSession::CheckExpiredImpl (uint64_t ts, uint64_t monotonicMs)
+	{
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 		CleanupUnconfirmedLeaseSet (ts);
 		ExpirePendingReplyTagsets (ts);
-		// Drop pending ACK requests that outlived the request interval; a stale
-		// request must not keep the session active or grow the pending list
-		// indefinitely while a peer never sends its ACK block.
+		// Drop inbound ACK obligations that outlived their dedicated bounded
+		// lifetime. This is independent of the outbound ACK-request interval
+		// and uses monotonic milliseconds so NTP wall-clock jumps cannot
+		// discard or retain pending ACKs.
 		if (!m_AckRequests.empty ())
-			std::erase_if (m_AckRequests, [ts, ackRequestInterval = m_AckRequestInterval] (const auto & request)
-				{ return ts * 1000ULL > std::get<2> (request) + ackRequestInterval; });
+		{
+			const uint64_t timeoutMs = ECIESX25519_INBOUND_ACK_OBLIGATION_TIMEOUT * 1000ULL;
+			std::erase_if (m_AckRequests,
+				[monotonicMs, timeoutMs] (const auto & request)
+				{
+					const uint64_t createdAt = std::get<2> (request);
+					return monotonicMs > createdAt && monotonicMs - createdAt > timeoutMs;
+				});
+		}
 		if (!m_Destination && ts > m_LastActivityTimestamp + ECIESX25519_SESSION_CREATE_TIMEOUT)
 			return true; // m_LastActivityTimestamp is NS receive time
 		if (m_State != eSessionStateEstablished && m_SessionCreatedTimestamp
 			&& ts > m_SessionCreatedTimestamp + ECIESX25519_SESSION_ESTABLISH_TIMEOUT)
 			return true;
-		return ts > m_LastActivityTimestamp + ECIESX25519_RECEIVE_EXPIRATION_TIMEOUT && // seconds
-			ts * 1000 > m_LastSentTimestamp + ECIESX25519_SEND_EXPIRATION_TIMEOUT * 1000; // milliseconds
+		const uint64_t sendExpirationMs = ECIESX25519_SEND_EXPIRATION_TIMEOUT * 1000ULL;
+		const uint64_t lastSent = m_LastSentTimestamp.load (std::memory_order_relaxed);
+		const bool sendExpired
+			= monotonicMs > lastSent && monotonicMs - lastSent > sendExpirationMs;
+		return ts > m_LastActivityTimestamp + ECIESX25519_RECEIVE_EXPIRATION_TIMEOUT // seconds
+			&& sendExpired; // monotonic milliseconds
 	}
 
 	RouterIncomingRatchetSession::RouterIncomingRatchetSession (const i2p::crypto::NoiseSymmetricState & initState)

@@ -88,9 +88,9 @@ interface(`openi2pd_read_certs',`
 ## </summary>
 ## <desc>
 ##	<p>
-##	Allows only traversal of /var/lib/i2pd and /run/i2pd and the
-##	labeled local TUI socket; it does not grant read access to router
-##	state or keys.
+##	Allows only traversal of /run, /var/lib/i2pd and /run/i2pd and
+##	the labeled local TUI socket; it does not grant read access to
+##	router state or keys.
 ##	</p>
 ## </desc>
 ## <param name="domain">
@@ -106,6 +106,7 @@ interface(`openi2pd_connect_tui',`
 	')
 
 	files_search_var_lib($1)
+	files_search_pids($1)
 	allow $1 openi2pd_var_run_t:dir search_dir_perms;
 	stream_connect_pattern(
 		$1, openi2pd_var_lib_t, openi2pd_tui_sock_t, openi2pd_t

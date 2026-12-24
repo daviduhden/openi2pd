@@ -15,23 +15,49 @@
 #include <string>
 #include <string_view>
 #include <memory>
+#include <openssl/crypto.h>
 #include "Identity.h"
 #include "LeaseSet.h"
+#include "Modern.h"
 #include "common/key.hpp"
 #include "common/crypto.hpp"
+#include "common/secret.hpp"
 
 int main (int argc, char * argv[])
 {
-	if (argc > 1)
+	constexpr const char * usage = "Usage: b33address [--secret-file <file>] < base64-destination";
+	if (argc == 2 && (std::string_view (argv[1]) == "-h" || std::string_view (argv[1]) == "--help"))
 	{
-		const std::string_view option (argv[1]);
-		if (argc == 2 && (option == "-h" || option == "--help"))
+		std::cout << usage << std::endl;
+		return 0;
+	}
+	std::string secretFile;
+	for (int i = 1; i < argc; i++)
+	{
+		const std::string_view option (argv[i]);
+		if (option == "--secret-file")
 		{
-			std::cout << "Usage: b33address < base64-destination" << std::endl;
-			return 0;
+			if (i + 1 >= argc)
+			{
+				std::cerr << usage << std::endl;
+				return 1;
+			}
+			secretFile = argv[++i];
 		}
-		std::cerr << "Usage: b33address < base64-destination" << std::endl;
-		return 1;
+		else if (option.starts_with ("--secret-file="))
+		{
+			secretFile.assign (option.substr (std::string_view ("--secret-file=").size ()));
+			if (secretFile.empty ())
+			{
+				std::cerr << usage << std::endl;
+				return 1;
+			}
+		}
+		else
+		{
+			std::cerr << usage << std::endl;
+			return 1;
+		}
 	}
 	// Contract: the prompt goes to stderr so stdout carries only the two
 	// data lines a pipeline can parse, and only the first line of stdin is
@@ -86,6 +112,21 @@ int main (int argc, char * argv[])
 		std::cerr << "Crypto initialization failed" << std::endl;
 		return 1;
 	}
+	std::string secret;
+	i2p::modern::ScopeExit wipeSecret ([&]
+		{
+			if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+			secret.clear ();
+		});
+	if (!secretFile.empty ())
+	{
+		auto loaded = i2p::tools::LoadLeaseSetSecretFile (secretFile, secret);
+		if (!loaded)
+		{
+			std::cerr << loaded.error () << std::endl;
+			return 1;
+		}
+	}
 	auto ident = std::make_shared<i2p::data::IdentityEx> ();
 	if (ident->FromBase64 (base64) && ident->IsValid () && ident->ToBase64 () == base64)
 	{
@@ -95,7 +136,7 @@ int main (int argc, char * argv[])
 			std::cerr << "Invalid signature type " << SigTypeToName (sigType) << std::endl;
 			return 1;
 		}
-		i2p::data::BlindedPublicKey blindedKey (ident);
+		i2p::data::BlindedPublicKey blindedKey (ident, false, std::string_view (secret));
 		if (!blindedKey.IsValid ())
 		{
 			// A blindable type with unusable key material: report the data

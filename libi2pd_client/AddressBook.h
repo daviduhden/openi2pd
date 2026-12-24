@@ -30,6 +30,12 @@
  * under Java's bounded syntax and their properties are ignored.
  * Subscription ETag/Last-Modified metadata is keyed by the resolved
  * destination identity, independent of the URL host's letter case.
+ * Last-fetched timestamps use a bounded, private atomic sidecar in the
+ * same etag directory and gate automatic fetches by the configured
+ * addressbook.updateintervalhours interval; corrupt or future records
+ * fail closed as due. Address labels accept canonical lower-case ASCII
+ * xn-- Punycode forms while ordinary labels keep the doubled-hyphen
+ * restriction.
  *
  */
 
@@ -68,6 +74,15 @@ namespace client
 	const int SUBSCRIPTION_REQUEST_TIMEOUT = 120; //in seconds
 	const int ADDRESS_CACHE_EXPIRATION_TIMEOUT = 710; // in seconds
 	const int ADDRESS_CACHE_UPDATE_INTERVAL = 76; // in seconds
+
+	// Bounded subscription scheduling helpers. The update interval comes
+	// from addressbook.updateintervalhours and is clamped to 1..168 hours.
+	uint64_t SubscriptionUpdateIntervalSeconds (int hours);
+	/// True when a source has no timestamp, a corrupt/future timestamp,
+	/// or its configured last-fetched interval has elapsed.
+	bool IsSubscriptionUpdateDue (uint64_t lastFetched, uint64_t now, uint64_t intervalSeconds);
+	/// Seconds until a not-yet-due source may be fetched; zero when due.
+	uint64_t SubscriptionUpdateDelaySeconds (uint64_t lastFetched, uint64_t now, uint64_t intervalSeconds);
 
 	const uint16_t ADDRESS_RESOLVER_DATAGRAM_PORT = 53;
 	const uint16_t ADDRESS_RESPONSE_DATAGRAM_PORT = 54;
@@ -129,16 +144,43 @@ namespace client
 	/// Preserve a candidate blinded destination label for the b33 parser.
 	std::string NormalizeHostName (std::string_view name);
 
+	// Bounded RFC 3492/IDNA label helpers. Storage and lookup use
+	// canonical lower-case ASCII labels; display conversion is optional.
+	namespace idn
+	{
+		constexpr size_t MAX_LABEL_ASCII_LENGTH = 63;
+		constexpr size_t MAX_LABEL_UNICODE_LENGTH = 63;
+
+		/// Encode one UTF-8 label to canonical lower-case ASCII, using an
+		/// xn-- Punycode form when non-ASCII code points are present.
+		/// Refuses malformed, overlong, control, bidi-dangerous and
+		/// non-canonical labels.
+		bool EncodeLabel (std::string_view utf8, std::string & ascii);
+
+		/// Decode one canonical xn-- label to UTF-8. Ordinary ASCII
+		/// labels pass through unchanged after validation.
+		bool DecodeLabel (std::string_view ascii, std::string & utf8);
+
+		/// Validate one normalized ASCII label (LDH or canonical xn--).
+		bool IsValidLabel (std::string_view ascii);
+	}
+	/// Convert a complete host name to canonical lower-case ASCII,
+	/// including Punycode conversion of valid UTF-8 labels.
+	bool IDNToASCIIHostName (std::string_view name, std::string & ascii);
+	/// Decode canonical xn-- labels for display; invalid labels are
+	/// returned unchanged.
+	std::string IDNToUnicodeHostName (std::string_view ascii);
+
 	// Local, bounded address-book administration. Normalized names are
 	// 5..67 characters ending in ".i2p"; destinations are full base64
-	// identities, never paths, URLs or key filenames. Every label is
-	// LDH-only, may not start or end with a hyphen, may not contain a
-	// doubled hyphen (the IDNA "xn--" prefix position is reserved, and
-	// no I2P name needs one), and the final label may not be exactly 52
-	// base32 characters: that is the length of a base32 destination hash
-	// and would let a name imitate the "&lt;hash&gt;.b32.i2p" form. The
-	// names "proxy", "router" and "console" (and their subdomains) are
-	// reserved for local services.
+	// identities, never paths, URLs or key filenames. Ordinary labels are
+	// LDH-only, may not start or end with a hyphen and may not contain a
+	// doubled hyphen; only a canonical, lower-case Punycode label in the
+	// IDNA "xn--" prefix position may contain one. The final label may not
+	// be exactly 52 base32 characters: that is the length of a base32
+	// destination hash and would let a name imitate the
+	// "&lt;hash&gt;.b32.i2p" form. The names "proxy", "router" and
+	// "console" (and their subdomains) are reserved for local services.
 	bool IsValidHostName (std::string_view name);
 
 	// Subscription sources are fetched through the I2P HTTP client, so the
@@ -306,6 +348,22 @@ namespace client
 		virtual bool GetEtag (const i2p::data::IdentHash & subscription, std::string & etag, std::string & lastModified)
 			= 0;
 		virtual void ResetEtags () = 0;
+
+		// Persisted last-fetched timestamp (Unix seconds) for one resolved
+		// subscription identity. The default keeps custom storages usable:
+		// an absent timestamp means the source is due for fetching.
+		virtual bool LoadSubscriptionFetched (const i2p::data::IdentHash & subscription, uint64_t & fetchedAt)
+		{
+			(void)subscription;
+			(void)fetchedAt;
+			return false;
+		}
+		virtual bool SaveSubscriptionFetched (const i2p::data::IdentHash & subscription, uint64_t fetchedAt)
+		{
+			(void)subscription;
+			(void)fetchedAt;
+			return true;
+		}
 
 		// Deleted-host tombstones are a small, read-only-at-startup policy
 		// list. The default implementation keeps custom storages usable; the
@@ -551,6 +609,13 @@ namespace client
 		}
 
 		bool GetEtag (const i2p::data::IdentHash & subscription, std::string & etag, std::string & lastModified);
+		uint64_t GetSubscriptionUpdateIntervalSeconds () const;
+		/// True when the source is due because no valid timestamp exists,
+		/// the timestamp is corrupt/future, or the configured interval has
+		/// elapsed.
+		bool IsSubscriptionFetchDue (const i2p::data::IdentHash & subscription, uint64_t nowSeconds);
+		bool GetSubscriptionLastFetched (const i2p::data::IdentHash & subscription, uint64_t & fetchedAt);
+		bool SaveSubscriptionLastFetched (const i2p::data::IdentHash & subscription, uint64_t fetchedAt);
 		bool IsEnabled () const { return m_IsEnabled; }
 
 	private:
@@ -573,6 +638,10 @@ namespace client
 		// The subscription timer belongs to the shared local destination's
 		// io_context. RearmSubscriptionsTimer() must only run there.
 		void RearmSubscriptionsTimer (std::chrono::seconds delay);
+		// Caller holds m_SubscriptionsMutex. Replaces any pending wait and
+		// respects the per-Start reload token.
+		bool ArmSubscriptionsUpdateTimerLocked (
+			std::chrono::seconds delay, boost::asio::io_context * service = nullptr);
 		// Any thread: hands a re-arm to the io_context. Admission retains no
 		// owner; Stop() revokes it and waits for an admitted re-arm. The
 		// per-Start token rejects callbacks from an earlier generation.
@@ -618,6 +687,29 @@ namespace client
 		bool ApplyFeedDeleteLocked (std::string_view key, std::string_view name);
 
 		void HandleSubscriptionsUpdateTimer (const boost::system::error_code & ecode);
+		// Fetched timestamps are cached in memory so timer and scheduling paths
+		// never read storage on the event-loop thread. RefreshSubscriptionFetchCache
+		// runs from Start() (off the io_context); successful downloads update
+		// the cache on the worker thread before posting the next timer.
+		void RefreshSubscriptionFetchCache ();
+		void RememberSubscriptionFetch (
+			const i2p::data::IdentHash & subscription, uint64_t fetchedAt, bool persisted);
+		// Returns the next delay in seconds. Sets dueNow when a known source is
+		// due or a forced refresh is pending; unresolved identities and missing
+		// timestamps contribute the configured interval/backoff instead of a
+		// prompt refetch, so persistence failures cannot create a 1 s loop.
+		uint64_t ComputeNextSubscriptionUpdateDelaySeconds (uint64_t now, bool * dueNow = nullptr);
+		// Applies one download result, updates metadata/cache and returns the
+		// delay to arm. DownloadComplete() posts that delay to the io_context.
+		std::chrono::seconds ApplyDownloadResult (AddressBookDownloadResult result,
+			const i2p::data::IdentHash & subscription, const std::string & etag,
+			const std::string & lastModified);
+		// Pure selection helper used by HandleSubscriptionsUpdateTimer:
+		// forced URLs take precedence over bootstrap/default and due sources.
+		std::shared_ptr<AddressBookSubscription> SelectSubscriptionForUpdate (
+			const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions,
+			const std::string & forcedURL, bool bootstrap, const std::string & defaultSubURL,
+			std::chrono::seconds & nextDelay, bool & waitingForDue);
 
 		void StartLookups ();
 		void StopLookups ();
@@ -668,6 +760,7 @@ namespace client
 		};
 		std::mutex m_ExportMutex;
 		friend struct HostsReviewTestAccess;
+		friend struct AddressBookCadenceTestAccess;
 		std::map<std::string, HostsPlan, std::less<>> m_HostsPlans;
 		void ExpirePlansLocked ();
 		bool AdmitPlanLocked (std::string_view owner);
@@ -695,13 +788,22 @@ namespace client
 		// threads. This flag does not grant access to the storage object.
 		std::atomic<bool> m_IsLoaded;
 		std::future<void> m_Downloading;
-		int m_NumRetries;
+		std::atomic<int> m_NumRetries;
+		struct SubscriptionFetchRecord
+		{
+			uint64_t fetchedAt = 0;
+			bool persisted = false;
+		};
+		// Leaf mutex: never acquire another book lock while holding it.
+		mutable std::mutex m_SubscriptionFetchMutex;
+		std::map<i2p::data::IdentHash, SubscriptionFetchRecord> m_SubscriptionFetchTimes;
 		// Subscription sources, guarded by m_SubscriptionsMutex. The URL list
 		// is the persisted authority; the objects are rebuilt from it and are
 		// shared so an in-flight download keeps its source alive.
 		mutable std::mutex m_SubscriptionsMutex;
 		std::vector<std::string> m_SubscriptionURLs;
 		std::vector<std::shared_ptr<AddressBookSubscription>> m_Subscriptions;
+		std::string m_ForcedRefreshURL; // explicitly added source, one prompt fetch
 		std::shared_ptr<AddressBookSubscription> m_DefaultSubscription; // in case if we don't know any addresses yet
 		// Immutable handle; queued posts can retain it beyond destruction.
 		const std::shared_ptr<RearmAdmission> m_RearmAdmission;
@@ -717,6 +819,7 @@ namespace client
 	public:
 		AddressBookSubscription (AddressBook & book, std::string_view link);
 		void CheckUpdates ();
+		std::string_view GetLink () const { return m_Link; }
 
 	private:
 		// Failed, NotModified (HTTP 304) or Updated; the book keeps the

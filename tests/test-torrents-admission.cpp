@@ -14,10 +14,12 @@
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <vector>
 #include <boost/asio/io_context.hpp>
 #include <openssl/sha.h>
 #include "Destination.h"
+#include "I2PEndian.h"
 #include "TorrentsDHT.h"
 #include "TorrentsTunnel.h"
 
@@ -86,6 +88,287 @@ struct TorrentAdmissionTestAccess
 		for (const auto & slot : tunnel.m_TrackerSlots) result.push_back (slot.references);
 		return result;
 	}
+
+	inline static size_t datagramHookTracker = 0;
+	inline static uint64_t datagramHookConnection = 0;
+	inline static const Torrent * datagramHookTorrent = nullptr;
+	inline static uint16_t datagramHookFromPort = 0;
+	inline static TrackerAnnounceEvent datagramHookEvent = eTrackerAnnounceEventNone;
+	inline static std::vector<TrackerAnnounceEvent> datagramHookEvents;
+	inline static unsigned datagramHookCalls = 0;
+	static void DatagramAnnounceHook (
+		size_t trackerID, uint64_t connectionID, const Torrent * torrent, uint16_t fromPort, TrackerAnnounceEvent event)
+	{
+		datagramHookTracker = trackerID;
+		datagramHookConnection = connectionID;
+		datagramHookTorrent = torrent;
+		datagramHookFromPort = fromPort;
+		datagramHookEvent = event;
+		datagramHookEvents.push_back (event);
+		++datagramHookCalls;
+	}
+
+	static void DatagramTrackerFlow ()
+	{
+		TorrentsTunnel tunnel ("udp-flow", nullptr, "/unused-authority", "", false);
+		auto torrent = Torrent::CreateV1 ("udp", { { "", 5 } }, MIN_PIECE_LENGTH, { Hash (1) });
+		assert (torrent && torrent->HasPeerID ());
+		torrent->SetAnnounce ("udp://shared.i2p/announce");
+		torrent->SetStopped (false);
+		const auto hash = torrent->GetInfoHash ();
+		tunnel.m_Torrents.emplace (hash, torrent);
+		tunnel.RegisterTorrentTrackers (*torrent, true);
+		const size_t slot = 0;
+		assert (tunnel.IsTorrentTracker (slot, *torrent));
+		auto & tracker = tunnel.m_Trackers[slot];
+		std::get<2> (tracker) = 0;
+		std::get<3> (tracker) = 0;
+		std::get<4> (tracker) = 0;
+
+		// One connect transaction preserves the pending announce event;
+		// a second request waits rather than opening a parallel connect.
+		assert (tunnel.AdmitDatagramRequest (100, slot, 6000, torrent, true, eTrackerAnnounceEventStarted));
+		assert (tunnel.m_DatagramTrackerTransactions.at (100).event == eTrackerAnnounceEventStarted);
+		assert (tunnel.RequestTracker (slot, torrent, eTrackerAnnounceEventStarted));
+		assert (tunnel.m_DatagramTrackerTransactions.at (100).pending.empty ());
+		assert (tunnel.RequestTracker (slot, torrent, eTrackerAnnounceEventNone));
+		assert (tunnel.m_DatagramTrackerTransactions.at (100).pending.size () == 1);
+		assert (tunnel.m_DatagramTrackerTransactions.size () == 1);
+		tunnel.m_DatagramAnnounceForTesting = &DatagramAnnounceHook;
+		datagramHookCalls = 0;
+		datagramHookEvents.clear ();
+		uint8_t connect[14] { };
+		htobe32buf (connect, 100);
+		htobe64buf (connect + 4, 0x1122334455667788ULL);
+		htobe16buf (connect + 12, 5); // shorter than the 60 s default
+		const auto beforeConnect = i2p::util::GetMonotonicMilliseconds ();
+		tunnel.HandleConnectResponse (connect, sizeof (connect), 6969, 6000);
+		const auto afterConnect = i2p::util::GetMonotonicMilliseconds ();
+		assert (datagramHookCalls == 2 && datagramHookTracker == slot
+			&& datagramHookConnection == 0x1122334455667788ULL && datagramHookTorrent == torrent.get ()
+			&& datagramHookFromPort == 6000 && datagramHookEvent == eTrackerAnnounceEventNone);
+		assert (datagramHookEvents.size () == 2 && datagramHookEvents[0] == eTrackerAnnounceEventStarted
+			&& datagramHookEvents[1] == eTrackerAnnounceEventNone);
+		assert (tunnel.m_DatagramTrackerTransactions.empty ());
+		assert (std::get<2> (tracker) == 0x1122334455667788ULL && std::get<4> (tracker) == 6000);
+		assert (std::get<3> (tracker) >= beforeConnect + 5000 && std::get<3> (tracker) <= afterConnect + 5000);
+		const auto scheduled = torrent->GetNextTrackerRequestTime (slot);
+		assert (scheduled >= beforeConnect + DATAGRAM_TRACKER_TRANSACTION_TIMEOUT
+			&& scheduled <= afterConnect + DATAGRAM_TRACKER_TRANSACTION_TIMEOUT);
+
+		// Stop/private authorization is checked again before a late
+		// connect response can publish a connection or announce.
+		std::get<2> (tracker) = 0;
+		std::get<3> (tracker) = 0;
+		std::get<4> (tracker) = 0;
+		assert (tunnel.AdmitDatagramRequest (101, slot, 6001, torrent, true, eTrackerAnnounceEventNone));
+		torrent->SetStopped (true);
+		datagramHookCalls = 0;
+		uint8_t stoppedReply[12] { };
+		htobe32buf (stoppedReply, 101);
+		htobe64buf (stoppedReply + 4, 0x99ULL);
+		tunnel.HandleConnectResponse (stoppedReply, sizeof (stoppedReply), 6969, 6001);
+		assert (datagramHookCalls == 0 && tunnel.m_DatagramTrackerTransactions.empty ());
+		assert (std::get<2> (tracker) == 0 && std::get<3> (tracker) == 0 && std::get<4> (tracker) == 0);
+		torrent->SetStopped (false);
+
+		// A connect error invalidates the connection and uses the short
+		// failure ladder instead of waiting for the 15-minute interval.
+		assert (tunnel.AdmitDatagramRequest (102, slot, 6002, torrent, true, eTrackerAnnounceEventNone));
+		uint8_t errorReply[5] { 0, 0, 0, 102, 'x' };
+		tunnel.HandleErrorResponse (errorReply, sizeof (errorReply), 6969, 6002);
+		assert (tunnel.m_DatagramTrackerTransactions.empty ());
+		assert (std::get<2> (tracker) == 0 && std::get<3> (tracker) == 0 && std::get<4> (tracker) == 0);
+		assert (torrent->GetTrackerError (slot) == "datagram tracker error");
+		auto now = i2p::util::GetMonotonicMilliseconds ();
+		auto retry = torrent->GetNextTrackerRequestTime (slot);
+		assert (retry > now && retry - now <= 60 * 1000);
+
+		// Connect timeout also rearms the bounded ladder and clears any
+		// pending connection deadline.
+		assert (tunnel.AdmitDatagramRequest (103, slot, 6003, torrent, true, eTrackerAnnounceEventNone));
+		const auto started = tunnel.m_DatagramTrackerTransactions.at (103).started;
+		tunnel.ExpireDatagramRequests (started + DATAGRAM_TRACKER_TRANSACTION_TIMEOUT);
+		assert (tunnel.m_DatagramTrackerTransactions.empty ());
+		assert (std::get<2> (tracker) == 0 && std::get<3> (tracker) == 0 && std::get<4> (tracker) == 0);
+		assert (torrent->GetTrackerError (slot) == "No response");
+		now = i2p::util::GetMonotonicMilliseconds ();
+		retry = torrent->GetNextTrackerRequestTime (slot);
+		assert (retry > now && retry - now <= 120 * 1000);
+
+		// Stop/removal cancellation retires a pending connect and its
+		// connect deadline for that torrent.
+		std::get<2> (tracker) = 0x1234ULL;
+		std::get<3> (tracker) = i2p::util::GetMonotonicMilliseconds () + 5000;
+		std::get<4> (tracker) = 6004;
+		assert (tunnel.AdmitDatagramRequest (104, slot, 6004, torrent, true, eTrackerAnnounceEventStarted));
+		tunnel.CancelTrackerRequests (hash);
+		assert (tunnel.m_DatagramTrackerTransactions.empty ());
+		assert (std::get<2> (tracker) == 0 && std::get<3> (tracker) == 0 && std::get<4> (tracker) == 0);
+
+		// A stopped event is still preserved across the connect handshake.
+		auto stoppedTorrent = std::make_shared<Torrent> (Hash (9));
+		assert (stoppedTorrent->HasPeerID ());
+		stoppedTorrent->SetStopped (true);
+		assert (tunnel.AdmitDatagramRequest (105, slot, 6005, stoppedTorrent, true, eTrackerAnnounceEventStopped));
+		datagramHookCalls = 0;
+		uint8_t stoppedEventReply[12] { };
+		htobe32buf (stoppedEventReply, 105);
+		htobe64buf (stoppedEventReply + 4, 0x55ULL);
+		tunnel.HandleConnectResponse (stoppedEventReply, sizeof (stoppedEventReply), 6969, 6005);
+		assert (datagramHookCalls == 1 && datagramHookTorrent == stoppedTorrent.get ()
+			&& datagramHookEvent == eTrackerAnnounceEventStopped);
+		assert (tunnel.m_DatagramTrackerTransactions.empty ());
+
+		tunnel.m_DatagramAnnounceForTesting = nullptr;
+		tunnel.ReleaseTorrentTrackers (hash);
+		tunnel.m_Torrents.clear ();
+	}
+
+	static void CommentDiscoveryFlow ()
+	{
+		boost::asio::io_context service;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		TorrentsTunnel tunnel ("comment-discovery", owner, "/unused-authority", "", false);
+		auto torrent = Torrent::CreateV1 ("seed", { { "", 5 } }, MIN_PIECE_LENGTH, { Hash (2) });
+		assert (torrent && torrent->HasPeerID ());
+		torrent->SetStopped (false);
+		torrent->SetComplete ();
+		const auto hash = torrent->GetInfoHash ();
+		tunnel.m_Torrents.emplace (hash, torrent);
+		constexpr uint64_t now = 100000;
+
+		// Disabled comments block discovery even for a complete public seed.
+		assert (!torrent->GetCommentStore ().IsEnabled ());
+		assert (!tunnel.NeedsCommentDiscovery (torrent, now));
+		torrent->SetCommentsEnabled (true);
+		assert (torrent->GetCommentStore ().IsEnabled ());
+		assert (tunnel.NeedsCommentDiscovery (torrent, now));
+
+		// Private swarms stay blocked.
+		auto privateTorrent = Torrent::CreateV1 ("private", { { "", 5 } }, MIN_PIECE_LENGTH, { Hash (3) },
+			{ { "http://tracker.i2p/a" } }, true);
+		assert (privateTorrent);
+		privateTorrent->SetComplete ();
+		privateTorrent->SetCommentsEnabled (true);
+		assert (privateTorrent->IsPrivate () && !privateTorrent->GetCommentStore ().IsEnabled ());
+		tunnel.m_Torrents.emplace (privateTorrent->GetInfoHash (), privateTorrent);
+		assert (!tunnel.NeedsCommentDiscovery (privateTorrent, now));
+		tunnel.m_Torrents.erase (privateTorrent->GetInfoHash ());
+
+		// The request interval and peer headroom gate the next attempt.
+		tunnel.MarkCommentDiscoveryRequested (torrent, now);
+		assert (!tunnel.NeedsCommentDiscovery (torrent, now + COMMENT_DISCOVERY_INTERVAL - 1));
+		assert (tunnel.NeedsCommentDiscovery (torrent, now + COMMENT_DISCOVERY_INTERVAL));
+		tunnel.ClearCommentDiscovery (hash);
+		tunnel.m_PendingDials.emplace (1, TorrentsTunnel::PendingDial { torrent, now });
+		tunnel.m_PendingDials.emplace (2, TorrentsTunnel::PendingDial { torrent, now });
+		assert (!tunnel.NeedsCommentDiscovery (torrent, now));
+		tunnel.m_PendingDials.clear ();
+		assert (tunnel.NeedsCommentDiscovery (torrent, now));
+
+		// Unsupported comment peers reach the bounded failsafe.
+		for (uint32_t i = 0; i + 1 < MAX_COMMENT_UNSUPPORTED_PROBES; ++i)
+			tunnel.NoteCommentDiscoveryUnsupported (torrent, now);
+		assert (tunnel.NeedsCommentDiscovery (torrent, now));
+		tunnel.NoteCommentDiscoveryUnsupported (torrent, now);
+		assert (!tunnel.NeedsCommentDiscovery (torrent, now));
+		tunnel.ClearCommentDiscovery (hash);
+
+		// Tracker/PEX/DHT candidates are admitted for a complete public seed
+		// only while comment discovery is permitted.
+		i2p::data::IdentHash peer { };
+		std::memset (peer (), 0x77, peer.len);
+		std::unordered_set<i2p::data::IdentHash> peers { peer };
+		torrent->SetCommentsEnabled (false);
+		tunnel.ConnectToNewPeers (torrent, peers, ePeerConnectionOriginPEX);
+		assert (torrent->GetNumPeerCandidates () == 0);
+		torrent->SetCommentsEnabled (true);
+		tunnel.ConnectToNewPeers (torrent, peers, ePeerConnectionOriginPEX);
+		assert (torrent->GetNumPeerCandidates () == 1);
+
+		// Stop clears the discovery state.
+		tunnel.MarkCommentDiscoveryRequested (torrent, now);
+		assert (tunnel.m_CommentDiscovery.contains (hash));
+		tunnel.StopTorrent (torrent);
+		assert (!tunnel.m_CommentDiscovery.contains (hash));
+		assert (torrent->GetNumPeerCandidates () == 0);
+		tunnel.m_CommentDiscovery.clear ();
+		tunnel.m_Torrents.clear ();
+	}
+
+	static void WebFailover ()
+	{
+		const auto make = [] (std::initializer_list<std::string_view> urls)
+		{
+			auto created = Torrent::CreateV1 ("web-failover", { { "a", 5 } }, MIN_PIECE_LENGTH, { Hash (4) },
+				{ { "http://tracker.i2p/a" } });
+			assert (created);
+			auto bytes = created->CreateTorrentFileContent ();
+			assert (!bytes.empty () && bytes.back () == 'e');
+			bytes.pop_back ();
+			std::vector<std::string> entries;
+			for (const auto url : urls) entries.push_back (CreateByteString (url));
+			bytes += "8:url-list" + CreateList (entries) + "e";
+			return std::make_shared<Torrent> (std::string_view (bytes));
+		};
+		TorrentsTunnel tunnel ("web-failover", nullptr, "/unused-authority", "", false);
+		auto torrent = make ({ "http://test.i2p/files", "http://next.i2p:81/private" });
+		assert (torrent->IsValid () && torrent->GetWebSeed () == "http://test.i2p/files");
+		const auto hash = torrent->GetInfoHash ();
+		tunnel.m_Torrents.emplace (hash, torrent);
+		tunnel.m_TorrentsByID.emplace (1, torrent);
+		tunnel.m_AdminState[hash].loaded = true;
+		torrent->SetStopped (false);
+		TorrentCommand toggle { TorrentCommandKind::SetPolicy, 1, false, "web-on" };
+		auto snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (snapshot);
+		toggle.policyRevision = snapshot->torrents.front ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (toggle).success);
+		assert (tunnel.NextWebTorrent () == torrent);
+
+		// A permanent source failure marks it unusable and rotates to the
+		// next eligible I2P url-list entry.
+		tunnel.MarkWebSourceUnusable (torrent, 0);
+		assert (torrent->GetWebSeed () == "http://next.i2p:81/private");
+		tunnel.MarkWebSourceUnusable (torrent, 1);
+		assert (torrent->GetWebSeed () == "http://next.i2p:81/private");
+		assert (!tunnel.NextWebTorrent ());
+
+		// A single-source torrent has no failover target.
+		auto single = make ({ "http://only.i2p/files" });
+		assert (single && single->GetWebSeed () == "http://only.i2p/files");
+		tunnel.m_Torrents.emplace (single->GetInfoHash (), single);
+		tunnel.m_TorrentsByID.emplace (2, single);
+		tunnel.m_AdminState[single->GetInfoHash ()].loaded = true;
+		single->SetStopped (false);
+		TorrentCommand enable { TorrentCommandKind::SetPolicy, 2, false, "web-on" };
+		auto detail = tunnel.BuildControlSnapshot ({ PageSection::Detail, 2 });
+		assert (detail);
+		enable.policyRevision = detail->torrents.front ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (enable).success);
+		tunnel.MarkWebSourceUnusable (single, 0);
+		assert (single->GetWebSeed () == "http://only.i2p/files");
+		assert (!tunnel.NextWebTorrent ());
+
+		// Private torrents never gain url-list sources or failover.
+		TorrentCommand disable { TorrentCommandKind::SetPolicy, 1, false, "web-off" };
+		detail = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (detail && detail->torrents.size () == 1);
+		disable.policyRevision = detail->torrents.front ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (disable).success);
+		auto privateTorrent = Torrent::CreateV1 ("private-web", { { "a", 5 } }, MIN_PIECE_LENGTH, { Hash (5) },
+			{ { "http://tracker.i2p/a" } }, true);
+		assert (privateTorrent && privateTorrent->IsPrivate () && privateTorrent->GetWebSeed ().empty ());
+		tunnel.MarkWebSourceUnusable (privateTorrent, 0);
+		assert (privateTorrent->GetWebSeed ().empty ());
+		tunnel.m_TorrentsByID.clear ();
+		tunnel.m_Torrents.clear ();
+		tunnel.m_AdminState.clear ();
+	}
+
 	static void CheckReferences (const TorrentsTunnel & tunnel, const std::vector<size_t> & before)
 	{
 		for (size_t i = 0; i < tunnel.m_TrackerSlots.size (); ++i)
@@ -256,6 +539,25 @@ struct TorrentAdmissionTestAccess
 		};
 		assert (valid ("bytes 1-2/4") && !valid ("bytes 0-1/4") && !valid ("bytes 1-2/5"));
 		assert (!valid ("bytes 1-2/*") && !valid ("bytes 1-3/4"));
+		const auto validRange = [] (const std::string & response)
+		{
+			TorrentHttpReader::Parser parser;
+			parser.eager (true);
+			boost::system::error_code ec;
+			const auto consumed = parser.put (boost::asio::buffer (response), ec);
+			return !ec && consumed == response.size ()
+				&& TorrentHttpReader::Valid (parser, TorrentHttpRange { 1, 2, 4 });
+		};
+		assert (validRange ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nxy"));
+		assert (validRange ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Range: bytes 1-2/4\r\n\r\nxy"));
+		assert (!validRange ("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx"));
+		assert (!validRange ("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nxyz"));
+		assert (!validRange ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Range: bytes 0-1/4\r\n\r\nxy"));
+		assert (!validRange ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Range: bytes 1-2/5\r\n\r\nxy"));
+		assert (TorrentHttpReader::PermanentHttpStatus (404) && TorrentHttpReader::PermanentHttpStatus (416)
+			&& TorrentHttpReader::PermanentHttpStatus (451));
+		assert (!TorrentHttpReader::PermanentHttpStatus (200) && !TorrentHttpReader::PermanentHttpStatus (429)
+			&& !TorrentHttpReader::PermanentHttpStatus (503));
 		// Expired shared authority refuses before stream lookup.
 		auto reader = std::make_shared<TorrentHttpReader> (tunnel.GetService ());
 		auto expired = std::make_shared<unsigned> (0);
@@ -1279,6 +1581,9 @@ struct TorrentAdmissionTestAccess
 		dialing->m_InboundAcceptStopped = false;
 		dialing->StartPeerDials ();
 		WebSeeds (*dialing);
+		WebFailover ();
+		DatagramTrackerFlow ();
+		CommentDiscoveryFlow ();
 		Recovery (*dialing);
 		TrackerEdits (*dialing);
 		auto torrent = std::make_shared<Torrent> (Hash (77));

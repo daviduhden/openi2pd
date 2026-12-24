@@ -44,6 +44,8 @@ struct PeerExtendedHandshakeTestAccess
 	{
 		peer.m_WriteObserverForTesting = std::move (observer);
 	}
+	static void Establish (PeerConnection & peer) { peer.m_IsEstablished = true; }
+	static void HaveAll (PeerConnection & peer) { peer.HandleHaveAllMsg (); }
 };
 }
 namespace
@@ -799,6 +801,28 @@ int main ()
 		assert (torrent->GetCommentStore ().Add (visible));
 		PeerExtendedHandshakeTestAccess::Comment (peer, zero);
 		assert (frames == 0);
+	}
+
+	// A complete public seed keeps a seed-to-seed connection when comments
+	// are enabled and the remote advertises ut_comment, but not otherwise.
+	{
+		auto seeking = MakeTorrent ();
+		seeking->SetComplete ();
+		seeking->SetCommentsEnabled (true);
+		auto keep = std::make_shared<PeerConnection> (nullptr, nullptr, seeking);
+		PeerExtendedHandshakeTestAccess::EnableComments (*keep);
+		PeerExtendedHandshakeTestAccess::Establish (*keep);
+		PeerExtendedHandshakeTestAccess::HaveAll (*keep);
+		assert (keep->IsEstablished ());
+		assert (keep->GetRemoteBitfield ().all ());
+
+		auto disabled = MakeTorrent ();
+		disabled->SetComplete ();
+		assert (!disabled->GetCommentStore ().IsEnabled ());
+		auto drop = std::make_shared<PeerConnection> (nullptr, nullptr, disabled);
+		PeerExtendedHandshakeTestAccess::Establish (*drop);
+		PeerExtendedHandshakeTestAccess::HaveAll (*drop);
+		assert (!drop->IsEstablished ());
 	}
 
 	// --- fixed admission windows

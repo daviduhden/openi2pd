@@ -21,6 +21,9 @@ set(POLICY_IF "${SELINUX_DIR}/openi2pd.if")
 set(POLICY_FC "${SELINUX_DIR}/openi2pd.fc")
 set(POLICY_README "${SELINUX_DIR}/README.md")
 set(WORKER_CPP "${PROJECT_ROOT}/privsep/Worker.cpp")
+set(CREDENTIALS_HEADER "${PROJECT_ROOT}/privsep/Credentials.h")
+set(CREDENTIALS_CPP "${PROJECT_ROOT}/privsep/Credentials.cpp")
+set(CREDENTIALS_TEST "${PROJECT_ROOT}/tests/test-privsep-credentials.cpp")
 set(CHECK_SCRIPT "${CMAKE_CURRENT_LIST_FILE}")
 set(RPM_SPEC "${PROJECT_ROOT}/contrib/rpm/i2pd.spec")
 set(RPM_GIT_SPEC "${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec")
@@ -69,7 +72,8 @@ endfunction()
 
 foreach(path IN ITEMS
     "${POLICY_TE}" "${POLICY_IF}" "${POLICY_FC}"
-    "${POLICY_README}" "${WORKER_CPP}" "${CHECK_SCRIPT}"
+    "${POLICY_README}" "${WORKER_CPP}" "${CREDENTIALS_HEADER}"
+    "${CREDENTIALS_CPP}" "${CREDENTIALS_TEST}" "${CHECK_SCRIPT}"
     "${RPM_SPEC}" "${RPM_GIT_SPEC}" "${RPM_BUILD_HELPER}"
     "${FEDORA_VM_HELPER}" "${FEDORA_ATOMIC_HELPER}")
   require_file("${path}")
@@ -84,6 +88,9 @@ file(READ "${POLICY_IF}" ifile)
 file(READ "${POLICY_FC}" fc)
 file(READ "${POLICY_README}" readme)
 file(READ "${WORKER_CPP}" worker)
+file(READ "${CREDENTIALS_HEADER}" credentials_header)
+file(READ "${CREDENTIALS_CPP}" credentials)
+file(READ "${CREDENTIALS_TEST}" credentials_test)
 file(READ "${CHECK_SCRIPT}" self_text)
 file(READ "${RPM_SPEC}" rpm_spec)
 file(READ "${RPM_GIT_SPEC}" rpm_git_spec)
@@ -102,6 +109,10 @@ string(REGEX REPLACE " +" " " if_norm "${if_norm}")
 string(REPLACE "\n" " " worker_norm "${worker}")
 string(REPLACE "\t" " " worker_norm "${worker_norm}")
 string(REGEX REPLACE " +" " " worker_norm "${worker_norm}")
+
+string(REPLACE "\n" " " credentials_norm "${credentials}")
+string(REPLACE "\t" " " credentials_norm "${credentials_norm}")
+string(REGEX REPLACE " +" " " credentials_norm "${credentials_norm}")
 
 # Module identity and policy hygiene.
 require_contains("${te}" "policy_module(openi2pd, 1.0.0)" "openi2pd.te")
@@ -150,6 +161,8 @@ foreach(contract IN ITEMS
     "files_type(openi2pd_var_lib_t)"
     "type openi2pd_lock_t;"
     "files_type(openi2pd_lock_t)"
+    "type openi2pd_pid_t;"
+    "files_pid_file(openi2pd_pid_t)"
     "type openi2pd_var_run_t;"
     "files_pid_file(openi2pd_var_run_t)"
     "type openi2pd_log_file_t;"
@@ -265,6 +278,21 @@ require_contains("${te_norm}"
   "rw_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)"
   "openi2pd.te lock file read/write")
 require_contains("${te_norm}"
+  "filetrans_pattern( openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t, file, \"i2pd.pid\" )"
+  "openi2pd.te pid file transition")
+require_contains("${te_norm}"
+  "create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t)"
+  "openi2pd.te pid file creation")
+require_contains("${te_norm}"
+  "rw_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t)"
+  "openi2pd.te pid file read/write")
+require_contains("${te_norm}"
+  "delete_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t)"
+  "openi2pd.te pid file removal")
+require_contains("${te_norm}"
+  "allow openi2pd_t openi2pd_pid_t:file setattr"
+  "openi2pd.te pid file mode restriction")
+require_contains("${te_norm}"
   "filetrans_pattern( openi2pd_t, openi2pd_var_run_t, openi2pd_tui_sock_t, sock_file, \"i2pd-tui.sock\" )"
   "openi2pd.te runtime TUI socket transition")
 
@@ -274,17 +302,21 @@ string(FIND "${te}"
 string(FIND "${te}"
   "create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_lock_t)"
   mandatory_lock_position)
+string(FIND "${te}"
+  "create_files_pattern(openi2pd_t, openi2pd_var_lib_t, openi2pd_pid_t)"
+  mandatory_pid_position)
 string(FIND "${te}" [=[tunable_policy(`openi2pd_core_state_writes',]=]
   core_state_tunable_position)
 if(mandatory_dir_position EQUAL -1 OR mandatory_lock_position EQUAL -1 OR
-    core_state_tunable_position EQUAL -1)
+    mandatory_pid_position EQUAL -1 OR core_state_tunable_position EQUAL -1)
   message(FATAL_ERROR
-    "openi2pd.te mandatory lock/TUI-socket authority anchors are missing")
+    "openi2pd.te mandatory lock/pid/TUI-socket authority anchors are missing")
 endif()
 if(mandatory_dir_position GREATER_EQUAL core_state_tunable_position OR
-    mandatory_lock_position GREATER_EQUAL core_state_tunable_position)
+    mandatory_lock_position GREATER_EQUAL core_state_tunable_position OR
+    mandatory_pid_position GREATER_EQUAL core_state_tunable_position)
   message(FATAL_ERROR
-    "openi2pd.te mandatory lock/TUI-socket authority must stay outside openi2pd_core_state_writes")
+    "openi2pd.te mandatory lock/pid/TUI-socket authority must stay outside openi2pd_core_state_writes")
 endif()
 
 require_absent("${te_norm}" "openi2pd_tui_t self:tcp_socket" "openi2pd.te TUI network")
@@ -341,8 +373,20 @@ require_contains("${te_norm}" "allow openi2pd_supervisor_t proc_t:lnk_file read_
   "openi2pd.te supervisor proc symlink")
 require_contains("${te_norm}" "allow openi2pd_supervisor_t proc_t:file { getattr open read write }"
   "openi2pd.te supervisor proc attr")
+require_contains("${te}" "no distinct /proc/*/attr file"
+  "openi2pd.te proc attr residual comment")
+require_contains("${te}" "proc_security_t is not the per-process attr"
+  "openi2pd.te proc attr residual type distinction")
+require_contains("${te}" "latent torrent-storage-supervisor role"
+  "openi2pd.te latent torrent supervisor comment")
+require_absent("${te_norm}" "openi2pd_torrent_storage_t self:process { fork"
+  "openi2pd.te latent torrent supervisor fork")
+require_absent("${te_norm}" "openi2pd_torrent_storage_t self:unix_stream_socket"
+  "openi2pd.te latent torrent supervisor socket")
 
 # Core configuration, certificates, state and networking direction.
+require_contains("${te_norm}" "auth_use_nsswitch(openi2pd_t)"
+  "openi2pd.te core NSS lookups")
 require_contains("${te_norm}" "openi2pd_read_conf(openi2pd_t)"
   "openi2pd.te core config")
 require_contains("${te_norm}" "openi2pd_read_certs(openi2pd_t)"
@@ -372,11 +416,51 @@ require_contains("${te_norm}"
   "allow openi2pd_t jboss_management_port_t:tcp_socket { name_bind name_connect send_msg recv_msg }"
   "openi2pd.te default SOCKS proxy base port")
 
-# No capabilities are granted by default; only the privileged-port
-# boolean may introduce net_bind_service through the corenet helpers.
-require_absent("${te}" "self:capability" "openi2pd.te default capability")
-require_absent("${te}" "capability {" "openi2pd.te default capability")
+# SELinux capability checks are least privilege: the core receives only
+# setuid/setgid/setpcap for the documented root-core credential drop and
+# net_bind_service inside the unreserved-port boolean. No worker or TUI
+# domain and no other capability is allowed.
+require_contains("${te_norm}"
+  "allow openi2pd_t self:capability { setuid setgid setpcap }"
+  "openi2pd.te core credential-drop capabilities")
+require_contains("${te_norm}" "allow openi2pd_t self:capability net_bind_service"
+  "openi2pd.te core unreserved-port capability")
+require_count("${te}" "self:capability" 2
+  "openi2pd.te least-privilege capability rules")
+string(FIND "${te}" [=[tunable_policy(`openi2pd_bind_unreserved_ports',]=]
+  core_unreserved_tunable_position)
+string(FIND "${te}" "allow openi2pd_t self:capability net_bind_service;"
+  core_net_bind_position)
+string(FIND "${te}" [=[tunable_policy(`openi2pd_bind_privileged_ports',]=]
+  core_privileged_tunable_position)
+if(core_unreserved_tunable_position EQUAL -1 OR
+    core_net_bind_position EQUAL -1 OR
+    core_privileged_tunable_position EQUAL -1)
+  message(FATAL_ERROR
+    "openi2pd.te core net_bind_service/unreserved boolean anchors are missing")
+endif()
+if(core_net_bind_position LESS core_unreserved_tunable_position OR
+    core_net_bind_position GREATER core_privileged_tunable_position)
+  message(FATAL_ERROR
+    "openi2pd.te core net_bind_service must stay inside openi2pd_bind_unreserved_ports")
+endif()
+require_absent("${te}" "all_capability_perms" "openi2pd.te broad capability set")
 require_absent("${te}" "net_raw" "openi2pd.te raw capability")
+require_absent("${te}" "sys_admin" "openi2pd.te namespace/admin capability")
+require_absent("${te}" "capability2" "openi2pd.te capability2 rule")
+foreach(no_capability_domain IN ITEMS
+    openi2pd_supervisor_t
+    openi2pd_log_t
+    openi2pd_router_storage_t
+    openi2pd_data_storage_t
+    openi2pd_torrent_storage_t
+    openi2pd_network_t
+    openi2pd_signer_t
+    openi2pd_reseed_verifier_t
+    openi2pd_tui_t)
+  require_absent("${te_norm}" "${no_capability_domain} self:capability"
+    "openi2pd.te unnecessary domain capability")
+endforeach()
 require_contains("${te_norm}" "tunable_policy(\`openi2pd_bind_privileged_ports',"
   "openi2pd.te privileged boolean")
 require_contains("${te_norm}"
@@ -467,8 +551,24 @@ foreach(forbidden IN ITEMS
 endforeach()
 
 # Log worker: no service ports, keys or network; syslog gated.
-require_contains("${te_norm}" "allow openi2pd_log_t openi2pd_log_file_t:file"
+require_contains("${te_norm}"
+  "allow openi2pd_log_t openi2pd_log_file_t:dir { getattr search add_name write }"
+  "openi2pd.te log directory")
+require_contains("${te_norm}"
+  "allow openi2pd_log_t openi2pd_log_file_t:file { getattr open create setattr write append }"
   "openi2pd.te log file")
+require_absent("${te_norm}"
+  "openi2pd_log_t openi2pd_log_file_t:dir { getattr search open read lock ioctl write add_name }"
+  "openi2pd.te log directory read or broad permissions")
+require_absent("${te_norm}"
+  "openi2pd_log_t openi2pd_log_file_t:file { getattr open create setattr read write append lock ioctl }"
+  "openi2pd.te log file read or broad permissions")
+require_absent("${te_norm}"
+  "allow openi2pd_log_t openi2pd_log_file_t:file { getattr open create setattr read"
+  "openi2pd.te log file content read")
+require_absent("${te_norm}"
+  "openi2pd_log_t openi2pd_log_file_t:dir { getattr search open read"
+  "openi2pd.te log directory listing/read")
 require_contains("${te_norm}" "miscfiles_read_localization(openi2pd_log_t)"
   "openi2pd.te log localtime")
 require_contains("${te_norm}" "logging_send_syslog_msg(openi2pd_log_t)"
@@ -504,6 +604,7 @@ foreach(fc_contract IN ITEMS
     "/etc/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_conf_t,s0)"
     "/usr/share/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_cert_t,s0)"
     "/var/lib/i2pd/i2pd.lock -- gen_context(system_u:object_r:openi2pd_lock_t,s0)"
+    "/var/lib/i2pd/i2pd.pid -- gen_context(system_u:object_r:openi2pd_pid_t,s0)"
     "/var/lib/i2pd/i2pd-tui.sock -s gen_context(system_u:object_r:openi2pd_tui_sock_t,s0)"
     "/var/lib/i2pd(/.*)? gen_context(system_u:object_r:openi2pd_var_lib_t,s0)"
     "/run/i2pd/i2pd-tui.sock -s gen_context(system_u:object_r:openi2pd_tui_sock_t,s0)"
@@ -615,6 +716,7 @@ foreach(interface_contract IN ITEMS
     "interface(\`openi2pd_read_certs'"
     "interface(\`openi2pd_connect_tui'"
     [=[files_search_var_lib($1)]=]
+    [=[files_search_pids($1)]=]
     "stream_connect_pattern("
     "openi2pd_tui_exec_t")
   require_contains("${ifile}" "${interface_contract}" "openi2pd.if")
@@ -639,19 +741,70 @@ require_contains("${worker}"
 require_contains("${worker}"
   "::open (SELINUX_EXEC_PATH, O_WRONLY | O_CLOEXEC)"
   "Worker.cpp exec open")
+require_contains("${worker}" "enum class SELinuxExecState"
+  "Worker.cpp SELinux tri-state")
+require_contains("${worker}" "SELinuxExecState::DisabledNotConfined"
+  "Worker.cpp SELinux disabled/unconfined state")
+require_contains("${worker}" "SELinuxExecState::Prepared"
+  "Worker.cpp SELinux prepared state")
+require_contains("${worker}" "SELinuxExecState::Error"
+  "Worker.cpp SELinux error state")
 require_contains("${worker}"
-  "currentType.rfind (\"openi2pd_\", 0) != 0 || currentType == target"
+  "SELINUX_POLICY_ENFORCE_PATH = \"/sys/fs/selinux/enforce\""
+  "Worker.cpp SELinux policy filesystem probe")
+require_contains("${worker}" "SELinuxPolicyFilesystemPresent"
+  "Worker.cpp SELinux disabled detection")
+require_contains("${worker}" "return errno != ENOENT && errno != ENOTDIR;"
+  "Worker.cpp SELinux probe fails closed on denial")
+require_contains("${worker}" "const int openError = errno;"
+  "Worker.cpp SELinux open errno capture")
+require_contains("${worker}"
+  "if ((openError == ENOENT || openError == ENOTDIR) && !SELinuxPolicyFilesystemPresent ()) return result;"
+  "Worker.cpp SELinux open failure checks policy filesystem")
+require_absent("${worker}" "if (errno == ENOENT || errno == ENOTDIR) return result;"
+  "Worker.cpp SELinux unchecked open failure no-op")
+require_contains("${worker}" "currentType.rfind (\"openi2pd_\", 0) != 0"
   "Worker.cpp confined type guard")
+require_contains("${worker}" "SELinux worker role has no domain mapping"
+  "Worker.cpp unmapped role refusal")
+require_contains("${worker}" "if (selinuxContext.state == SELinuxExecState::Error)"
+  "Worker.cpp pre-fork error refusal")
+require_count("${worker}" "if (selinuxContext.state == SELinuxExecState::Error)" 2
+  "Worker.cpp pre-fork error refusal on both spawn paths")
+require_contains("${worker}" "worker SELinux transition failed: "
+  "Worker.cpp non-secret SELinux diagnostic")
+require_contains("${worker}"
+  "ApplySELinuxExecContext (const SELinuxExecContext & prepared) noexcept"
+  "Worker.cpp prepared context apply")
+require_contains("${worker}"
+  "if (prepared.state == SELinuxExecState::Error) return false;"
+  "Worker.cpp child error fail closed")
+require_contains("${worker}"
+  "if (prepared.state == SELinuxExecState::DisabledNotConfined) return true;"
+  "Worker.cpp disabled/unconfined no-op")
 require_contains("${worker}"
   "if (!ApplySELinuxExecContext (selinuxContext)) _exit (127);"
   "Worker.cpp fail closed")
-require_contains("${worker}" "[[maybe_unused]] std::string_view selinuxContext"
+require_contains("${worker}"
+  "[[maybe_unused]] const SELinuxExecContext & selinuxContext"
   "Worker.cpp child context parameter")
 require_contains("${worker_norm}" "ApplySELinuxExecContext (selinuxContext)"
   "Worker.cpp child apply")
 require_contains("${worker}" "PrepareSELinuxExecContext" "Worker.cpp prepared context")
 require_count("${worker}" "PrepareSELinuxExecContext" 3 "Worker.cpp prepared context")
 require_count("${worker}" "ExecWorkerChild (*roleId" 2 "Worker.cpp spawn paths")
+require_contains("${worker}" "if (credentials.uid == 0 || credentials.gid == 0)"
+  "Worker.cpp spawn refuses uid or gid 0")
+require_count("${worker}" "if (credentials.uid == 0 || credentials.gid == 0)" 2
+  "Worker.cpp spawn refuses uid or gid 0 on both paths")
+foreach(forbidden_selinux IN ITEMS
+    "if (fd < 0) return { };"
+    "if (!target) return { };"
+    "currentType.rfind (\"openi2pd_\", 0) != 0 || currentType == target"
+    "[[maybe_unused]] std::string_view selinuxContext")
+  require_absent("${worker}" "${forbidden_selinux}"
+    "Worker.cpp SELinux fail-open pattern")
+endforeach()
 
 foreach(role_map IN ITEMS
     "case WorkerRole::Supervisor: return \"openi2pd_supervisor_t\";"
@@ -669,6 +822,67 @@ require_contains("${worker}" "case WorkerRole::RouterStorage:" "Worker.cpp role 
 require_contains("${worker}" "case WorkerRole::DataStorage:" "Worker.cpp role map")
 require_contains("${worker}" "case WorkerRole::TorrentStorage:" "Worker.cpp role map")
 require_contains("${worker}" "case WorkerRole::TorrentStorageInherited:" "Worker.cpp role map")
+
+# Supplementary groups: primary-group duplication is accepted, foreign
+# groups and unconfigured identities fail closed, and the forked child
+# inspects the list with bounded stack storage only.
+foreach(credentials_contract IN ITEMS
+    "MAX_INSPECTED_SUPPLEMENTARY_GROUPS = 64"
+    "SupplementaryGroupsMatchPrimary (gid_t primaryGid) noexcept"
+    "if (primaryGid == 0) return false;"
+    "const int count = ::getgroups (0, nullptr);"
+    "if (count == 0) return true;"
+    "if (count < 0 || count > MAX_INSPECTED_SUPPLEMENTARY_GROUPS) return false;"
+    "if (groups[index] != primaryGid) return false;"
+    "if (!credentials.configured)"
+    "return SupplementaryGroupsMatchPrimary (static_cast<gid_t> (::getegid ()));"
+    "SupplementaryGroupsMatchPrimary (static_cast<gid_t> (credentials.gid))"
+    "if (!SupplementaryGroupsMatchPrimary (static_cast<gid_t> (credentials.gid))) return false;")
+  require_contains("${credentials_norm}" "${credentials_contract}"
+    "Credentials.cpp supplementary groups")
+endforeach()
+require_contains("${credentials_norm}"
+  "if (resolvedUid == 0) return i2p::unexpected (std::string (\"privsep.user must not be the superuser\"));"
+  "Credentials.cpp uid 0 refusal")
+require_contains("${credentials_norm}" "if (resolvedGid == 0)"
+  "Credentials.cpp primary gid 0 refusal")
+require_contains("${credentials}" "privsep.user primary group must not be the superuser group"
+  "Credentials.cpp primary gid 0 diagnostic")
+require_contains("${credentials_norm}" "if (resolvedGidExplicit == 0)"
+  "Credentials.cpp explicit gid 0 refusal")
+require_contains("${credentials}" "privsep.group must not be the superuser group"
+  "Credentials.cpp explicit gid 0 diagnostic")
+require_contains("${credentials_norm}"
+  "if (credentials.uid == 0 || credentials.gid == 0) return false;"
+  "Credentials.cpp drop refuses uid or gid 0")
+require_contains("${credentials_header}" "WorkerCredentials GetWorkerCredentials ();"
+  "Credentials.h value-returning snapshot")
+require_absent("${credentials_header}" "const WorkerCredentials & GetWorkerCredentials"
+  "Credentials.h reference-returning snapshot")
+require_absent("${credentials}" "thread_local WorkerCredentials snapshot"
+  "Credentials.cpp thread-local overwritten snapshot")
+require_count("${credentials}" "WorkerCredentials GetWorkerCredentials ()" 2
+  "Credentials.cpp POSIX and Windows value-returning snapshot")
+require_absent("${credentials}" "if (!credentials.configured) return true;"
+  "Credentials.cpp unconfigured foreign group fail-open")
+require_absent("${credentials}" "::getgroups (0, nullptr) != 0"
+  "Credentials.cpp empty-only supplementary check")
+foreach(credentials_test_contract IN ITEMS
+    "SupplementaryGroupsAllowed"
+    "CheckPreDroppedSupplementary"
+    "CheckUnconfiguredSupplementary"
+    "currentSupplementaryAllowed"
+    "mixedGroups"
+    "rootGroupName"
+    "zeroGroupConfigured"
+    "zeroGroupUnconfigured"
+    "retainedReference"
+    "heldSnapshot")
+  require_contains("${credentials_test}" "${credentials_test_contract}"
+    "test-privsep-credentials.cpp supplementary group regression")
+endforeach()
+require_absent("${credentials_test}" "CheckCredentialDrop (*target, true, true);"
+  "test-privsep-credentials.cpp old root-group seed signature")
 
 # Operator documentation contracts.
 foreach(doc_contract IN ITEMS
@@ -699,9 +913,25 @@ foreach(doc_contract IN ITEMS
     "loadable policy module"
     "ATOMIC_VM_ALLOW_TCG"
     "proc_t"
+    "proc_security_t"
+    "no distinct `/proc/*/attr` file type"
+    "openi2pd_pid_t"
+    "auth_use_nsswitch"
+    "files_search_pids"
+    "Landlock"
+    "type-level"
+    "primary-group-only supplementary"
+    "least-privilege core capability rules"
+    "gid 0 rejection"
+    "value-snapshot credential reads"
+    "net_bind_service"
+    "setpcap"
+    "latent"
+    "torrent-storage-supervisor"
     "kerberos_port_t"
     "jboss_management_port_t")
   require_contains("${readme}" "${doc_contract}" "README.md")
 endforeach()
 require_absent("${readme}" "setenforce 0" "README.md permissive advice")
 require_contains("${self_text}" "openi2pd_log_file_t" "check-selinux-policy.cmake")
+require_contains("${self_text}" "openi2pd_pid_t" "check-selinux-policy.cmake")

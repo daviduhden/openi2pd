@@ -278,6 +278,16 @@ RED25519-SHA512                      | 11   | For keys blinding (encrypted Lease
 
 Note: Blinded addresses / Encrypted LeaseSets (LS2) are only applicable for server tunnels (specifically the `server`, `http`, and `irc` types). The signature type must be RedDSA (`signatureType=11`). The tunnel must include the parameter `i2cp.leaseSetType=5`. Once the tunnel is started, it will automatically publish itself as an Encrypted LeaseSet2.
 
+Setting `i2cp.leaseSetSecret` publishes a secret-blinded b33 address
+(FLAG_SECRET) whose daily key and store hash depend on that secret. The
+client must use the same secret and supply it through I2CP BlindingInfo
+(missing or empty material fails closed). There is no automatic rotation:
+changing the secret changes the address and store key, and existing
+destinations require a restart to republish. Keep the value out of logs
+and shared tunnel files; prefer the configuration file over command-line
+arguments, and pass a secret file to `b33address`, `b33offlinekeys` or
+`keyinfo -b` with `--secret-file`.
+
 LeaseSet
 ------------
 
@@ -407,14 +417,20 @@ the same endpoint, remove it in a separate reload before adding the new
 name. Keep the key file to preserve its identity.
 
 With `limitAction=http`, an HTTP server tunnel may answer a signed
-connection attempt refused by the Streaming limits with a single
-signed SYN+CLOSE containing HTTP 429 and `Retry-After: 60`. This
-reveals service availability. It never opens a backend connection.
-Filter denials, ports 22 and 443, recently closed IDs and attempts
-beyond eight per minute per streaming listener remain silent. The
-budget is shared across peers. At most two replies per authenticated
-destination are allowed in that window. The same limits apply to
-`http503`, which uses Service Unavailable. Both bodies are empty.
+connection attempt refused by the Streaming limits with a single signed
+SYN+CLOSE containing a Java-compatible HTTP 429 response. The 429 body is
+the Java denial page; `Retry-After` is derived from the rejection reason
+(60/3600/86400 seconds for the minute/hour/day throttle and 120 for the
+concurrent-stream cap, omitted when no retry interval applies). This reveals
+service availability. It never opens a backend connection. Filter denials,
+recently closed IDs and attempts beyond eight per minute per streaming
+listener remain silent. The budget is shared across peers; at most two
+replies per authenticated destination are allowed in that window. A
+per-peer over-limit counter drops the connection after three such replies.
+Ports 22 and 443 use the reset path instead of an HTTP reply. `http503` is a
+native extension using Service Unavailable; `limitAction` also accepts one
+bounded custom HTTP/1.0 or HTTP/1.1 response (at most 1024 bytes with a
+`\r\n\r\n` terminator and Java `\r`/`\n` escapes, raw controls rejected).
 
 Server/generic tunnels
 ----------------------
@@ -609,9 +625,14 @@ IRC tunnels are supposed to connect to an IRC server through WEBIRC. It replaces
 
 Optional parameters:
 
-Parameter           | Description
---------------------|--------------------
-webircpassword      | Password to send with WEBIRC command
+Parameter               | Description
+------------------------|--------------------
+ircserver.method        | IRC hostname method: `user` (default, rewrite the USER hostname) or `webirc` (prefix one WEBIRC command). Invalid values fail closed.
+ircserver.cloakKey      | Optional cloaking passphrase treated as a secret (trimmed and SHA-256 hashed). Unset or empty selects a random key for the tunnel lifetime, so set it for a stable cloak across restarts. Never logged.
+ircserver.fakeHostname  | Cloaked hostname template; `%f` is the destination b32 hash and `%c` is the keyed cloak (default `%f.b32.i2p`).
+ircserver.webircSpoofIP | IP address sent in the WEBIRC command (default `127.0.0.1`). Invalid addresses fail closed.
+ircserver.webircPassword| Password for `ircserver.method=webirc`, treated as a secret and never logged. Required for WEBIRC.
+webircpassword          | Legacy WEBIRC password. A nonempty value selects `webirc` when `ircserver.method` is not set; explicit `ircserver.method` and `ircserver.webircPassword` take precedence.
 
 UDP Tunnels
 -----------
@@ -812,6 +833,7 @@ i2cp.leaseSetType             | Type of LeaseSet to be sent. 1, 3 or 5. (default
 i2cp.leaseSetOption.0         | Optional published service record as key=value. Number consecutively from .0 through .9, at most 255 bytes per pair and 2048 encoded bytes total. Only standard or encrypted LS2 destinations may carry these records. Never include secrets. Services sharing a destination must agree.
 i2cp.leaseSetEncType          | Comma separated encryption types to be used in LeaseSet type 3 or 5. (default: 0,4)
 i2cp.leaseSetPrivKey          | Decryption key for encrypted LeaseSet in base64. PSK or private DH
+i2cp.leaseSetSecret           | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Produces a secret-blinded b33 address (FLAG_SECRET); clients must supply the same secret via I2CP BlindingInfo. Never logged; no automatic rotation; changing it requires restarting/republishing the destination. Prefer the tunnel configuration file or a private secret file.
 i2cp.leaseSetAuthType         | Authentication type for encrypted LeaseSet. 0 - no authentication(default), 1 - DH, 2 - PSK
 i2cp.leaseSetClient.dh.nnn    | Client name:client's public DH in base64, for authentication type 1, nnn is integer
 i2cp.leaseSetClient.psk.nnn   | Client name:client's PSK in base64, for authentication type 2, nnn is integer

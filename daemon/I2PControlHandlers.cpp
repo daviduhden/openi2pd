@@ -13,12 +13,20 @@
  */
 
 #include <iomanip>
+#include <limits>
 #include <locale>
 #include <boost/property_tree/json_parser.hpp>
 
+#include <string>
+#include <string_view>
+
+#include "Config.h"
 #include "Log.h"
 #include "RouterContext.h"
 #include "NetDb.hpp"
+#include "Profiling.h"
+#include "Timestamp.h"
+#include "TuiServerCommon.h"
 #include "Tunnel.h"
 #include "Transports.h"
 #include "version.h"
@@ -29,6 +37,107 @@ namespace i2p
 {
 namespace client
 {
+	namespace
+	{
+		int CountFastPeers ()
+		{
+			const auto self = i2p::context.GetIdentHash ();
+			const auto now = i2p::util::GetMonotonicSeconds ();
+			int count = 0;
+			for (const auto & router :
+				i2p::data::netdb.GetRouterInfosSnapshot (I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT))
+			{
+				if (!router || router->GetIdentHash () == self) continue;
+				const auto profile = router->GetProfileIfExists ();
+				if (!profile) continue;
+				if (profile->Performance (now) == i2p::data::TunnelPerformance::Tier::Fast) ++count;
+			}
+			return count;
+		}
+
+		int CountHighCapacityPeers ()
+		{
+			const auto self = i2p::context.GetIdentHash ();
+			int count = 0;
+			for (const auto & router :
+				i2p::data::netdb.GetRouterInfosSnapshot (I2P_CONTROL_NETDB_PEER_SNAPSHOT_LIMIT))
+			{
+				if (!router || router->GetIdentHash () == self || router->IsUnreachable ()) continue;
+				if (router->IsHighBandwidth () || router->IsExtraBandwidth ()) ++count;
+			}
+			return count;
+		}
+
+		void ThrowNetworkSettingValidation (NetworkSettingValidation validation)
+		{
+			switch (validation)
+			{
+			case NetworkSettingValidation::InvalidBandwidth:
+				throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Invalid bandwidth limit");
+			case NetworkSettingValidation::BandwidthOutOfRange:
+				throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Bandwidth limit out of range");
+			case NetworkSettingValidation::InvalidShare:
+				throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, std::string (I2P_CONTROL_SHARE_INVALID));
+			case NetworkSettingValidation::ShareOutOfRange:
+				throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, std::string (I2P_CONTROL_SHARE_OUT_OF_RANGE));
+			case NetworkSettingValidation::InvalidPort:
+				throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Invalid transport port");
+			case NetworkSettingValidation::InvalidBool:
+				throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, std::string (I2P_CONTROL_CONFIG_INVALID));
+			case NetworkSettingValidation::RestartRequired:
+				throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, std::string (I2P_CONTROL_CONFIG_RESTART));
+			case NetworkSettingValidation::Ok:
+			default: return;
+			}
+		}
+
+		void RestoreBandwidth (uint64_t previous)
+		{
+			if (!previous || previous > static_cast<uint64_t> (std::numeric_limits<int>::max ())) return;
+			try
+			{
+				i2p::context.SetBandwidth (static_cast<int> (previous));
+			}
+			catch (...)
+			{
+			}
+		}
+
+		void ApplyNetworkSettingPlan (const NetworkSettingPlan & plan)
+		{
+			const auto previousBandwidth = i2p::context.GetBandwidthLimit ();
+			bool appliedBandwidth = false;
+			try
+			{
+				if (plan.hasBandwidthLimit && plan.bandwidthLimit)
+				{
+					appliedBandwidth = true;
+					i2p::context.SetBandwidth (static_cast<int> (plan.bandwidthLimit));
+				}
+				if (plan.hasShareRatio)
+				{
+					i2p::tui::AdminCommand command {
+						i2p::tui::AdminCommandKind::Share, static_cast<int32_t> (plan.shareRatio), false
+					};
+					if (!IsControlShareApplyAccepted (i2p::tui::TryEnqueueAdminCommand (command)))
+					{
+						if (appliedBandwidth) RestoreBandwidth (previousBandwidth);
+						throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Unable to apply bandwidth share");
+					}
+				}
+			}
+			catch (const I2PControlError &)
+			{
+				throw;
+			}
+			catch (...)
+			{
+				if (appliedBandwidth) RestoreBandwidth (previousBandwidth);
+				throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Unable to apply network setting");
+			}
+		}
+	}
+
 	I2PControlHandlers::I2PControlHandlers ()
 	{
 		// RouterInfo
@@ -39,6 +148,12 @@ namespace client
 		m_RouterInfoHandlers["i2p.router.netdb.activepeers"] = &I2PControlHandlers::NetDbActivePeersHandler;
 		m_RouterInfoHandlers["i2p.router.netdb.floodfills"] = &I2PControlHandlers::NetDbFloodfillsHandler;
 		m_RouterInfoHandlers["i2p.router.netdb.leasesets"] = &I2PControlHandlers::NetDbLeaseSetsHandler;
+		m_RouterInfoHandlers[std::string (I2P_CONTROL_NETDB_FAST_PEERS)]
+			= &I2PControlHandlers::NetDbFastPeersHandler;
+		m_RouterInfoHandlers[std::string (I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS)]
+			= &I2PControlHandlers::NetDbHighCapacityPeersHandler;
+		m_RouterInfoHandlers[std::string (I2P_CONTROL_NETDB_IS_RESEEDING)]
+			= &I2PControlHandlers::NetDbIsReseedingHandler;
 		m_RouterInfoHandlers["i2p.router.net.bw.inbound.1s"] = &I2PControlHandlers::InboundBandwidth1S;
 		m_RouterInfoHandlers["i2p.router.net.bw.inbound.15s"] = &I2PControlHandlers::InboundBandwidth15S;
 		m_RouterInfoHandlers["i2p.router.net.bw.outbound.1s"] = &I2PControlHandlers::OutboundBandwidth1S;
@@ -65,6 +180,10 @@ namespace client
 		// NetworkSetting
 		m_NetworkSettingHandlers["i2p.router.net.bw.in"] = &I2PControlHandlers::InboundBandwidthLimit;
 		m_NetworkSettingHandlers["i2p.router.net.bw.out"] = &I2PControlHandlers::OutboundBandwidthLimit;
+		m_NetworkSettingHandlers["i2p.router.net.bw.share"] = &I2PControlHandlers::BandwidthShareLimit;
+		m_NetworkSettingHandlers["i2p.router.net.ntcp.port"] = &I2PControlHandlers::NtcpPortSetting;
+		m_NetworkSettingHandlers["i2p.router.net.ssu.port"] = &I2PControlHandlers::SsuPortSetting;
+		m_NetworkSettingHandlers["i2p.router.net.upnp"] = &I2PControlHandlers::UpnpSetting;
 
 		// ClientServicesInfo
 		m_ClientServicesInfoHandlers["I2PTunnel"] = &I2PControlHandlers::I2PTunnelInfoHandler;
@@ -228,6 +347,27 @@ namespace client
 		InsertParam (results, "i2p.router.netdb.leasesets", i2p::data::netdb.GetNumLeaseSets ());
 	}
 
+	void I2PControlHandlers::NetDbFastPeersHandler (std::ostringstream & results)
+	{
+		RouterInfoNetDbStats stats;
+		stats.fastPeers = CountFastPeers ();
+		(void)AppendRouterInfoNetDbStat (results, I2P_CONTROL_NETDB_FAST_PEERS, stats);
+	}
+
+	void I2PControlHandlers::NetDbHighCapacityPeersHandler (std::ostringstream & results)
+	{
+		RouterInfoNetDbStats stats;
+		stats.highCapacityPeers = CountHighCapacityPeers ();
+		(void)AppendRouterInfoNetDbStat (results, I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS, stats);
+	}
+
+	void I2PControlHandlers::NetDbIsReseedingHandler (std::ostringstream & results)
+	{
+		RouterInfoNetDbStats stats;
+		stats.isReseeding = i2p::data::netdb.IsReseeding ();
+		(void)AppendRouterInfoNetDbStat (results, I2P_CONTROL_NETDB_IS_RESEEDING, stats);
+	}
+
 	void I2PControlHandlers::NetStatusHandler (std::ostringstream & results)
 	{
 		InsertParam (results, "i2p.router.net.status", (int)i2p::context.GetStatus ());
@@ -352,64 +492,80 @@ namespace client
 	void I2PControlHandlers::NetworkSettingHandler (
 		const boost::property_tree::ptree & params, std::ostringstream & results)
 	{
-		bool first = true;
+		NetworkSettingValues current;
+		current.bandwidthLimit = i2p::context.GetBandwidthLimit ();
+		current.shareRatio = i2p::context.GetShareRatio ();
+		if (const auto * spec = FindControlNetworkSettingSpec ("i2p.router.net.ntcp.port");
+			spec && !spec->configKey.empty ())
+			i2p::config::GetOption (std::string (spec->configKey), current.ntcpPort);
+		if (const auto * spec = FindControlNetworkSettingSpec ("i2p.router.net.ssu.port");
+			spec && !spec->configKey.empty ())
+			i2p::config::GetOption (std::string (spec->configKey), current.ssuPort);
+		if (const auto * spec = FindControlNetworkSettingSpec ("i2p.router.net.upnp");
+			spec && !spec->configKey.empty ())
+			i2p::config::GetOption (std::string (spec->configKey), current.upnp);
+
+		NetworkSettingPlan plan;
+		const auto validation = StageNetworkSettingWrites (params, current, plan);
+		if (validation != NetworkSettingValidation::Ok) ThrowNetworkSettingValidation (validation);
+
+		NetworkSettingState state;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
 			LogPrint (eLogDebug, "I2PControl: NetworkSetting request");
-			auto it1 = m_NetworkSettingHandlers.find (it->first);
-			if (it1 != m_NetworkSettingHandlers.end ())
+			const auto handler = m_NetworkSettingHandlers.find (it->first);
+			if (it->second.data () == "null")
 			{
-				if (!first)
-					results << ",";
+				if (handler != m_NetworkSettingHandlers.end ())
+					(this->*(handler->second)) (current, state, results);
 				else
-					first = false;
-				(this->*(it1->second)) (it->second.data (), results);
+					LogPrint (eLogError, "I2PControl: NetworkSetting unknown request");
 			}
-			else
+			else if (handler == m_NetworkSettingHandlers.end ())
 				LogPrint (eLogError, "I2PControl: NetworkSetting unknown request");
 		}
+		ApplyNetworkSettingPlan (plan);
+		// Native settings are runtime-only and never persisted to the
+		// configuration file, so SettingsSaved stays false.
+		state.settingsSaved = false;
+		state.restartNeeded = false;
+		state.AppendStatus (results);
 	}
 
-	// Both directions accept the same bounded operand. i2pd keeps one
-	// router bandwidth limit (RouterContext::SetBandwidth), so the two
-	// keys are validated and applied independently but converge on that
-	// single value; the reply reports the limit the router actually holds.
-	static unsigned ParseNetworkSettingBandwidth (const std::string & value)
+	void I2PControlHandlers::InboundBandwidthLimit (
+		const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results)
 	{
-		unsigned limit = 0;
-		switch (ParseBandwidthLimit (value, limit))
-		{
-		case BandwidthLimitResult::Ok: return limit;
-		case BandwidthLimitResult::OutOfRange:
-			throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Bandwidth limit out of range");
-		case BandwidthLimitResult::Invalid:
-		default: throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Invalid bandwidth limit");
-		}
+		state.AppendStringMember (results, "i2p.router.net.bw.in", std::to_string (current.bandwidthLimit));
 	}
 
-	void I2PControlHandlers::InboundBandwidthLimit (const std::string & value, std::ostringstream & results)
+	void I2PControlHandlers::OutboundBandwidthLimit (
+		const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results)
 	{
-		// "null" keeps the current limit, matching the previous no-op branch.
-		if (value != "null")
-		{
-			const auto limit = ParseNetworkSettingBandwidth (value);
-			// Zero leaves the router default in force; SetBandwidth(0) would
-			// otherwise also rewrite the router's bandwidth capability flags.
-			if (limit) i2p::context.SetBandwidth (static_cast<int> (limit));
-		}
-		int bw = static_cast<int> (i2p::context.GetBandwidthLimit ());
-		InsertParam (results, "i2p.router.net.bw.in", bw);
+		state.AppendStringMember (results, "i2p.router.net.bw.out", std::to_string (current.bandwidthLimit));
 	}
 
-	void I2PControlHandlers::OutboundBandwidthLimit (const std::string & value, std::ostringstream & results)
+	void I2PControlHandlers::BandwidthShareLimit (
+		const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results)
 	{
-		if (value != "null")
-		{
-			const auto limit = ParseNetworkSettingBandwidth (value);
-			if (limit) i2p::context.SetBandwidth (static_cast<int> (limit));
-		}
-		int bw = static_cast<int> (i2p::context.GetBandwidthLimit ());
-		InsertParam (results, "i2p.router.net.bw.out", bw);
+		state.AppendStringMember (results, "i2p.router.net.bw.share", std::to_string (current.shareRatio));
+	}
+
+	void I2PControlHandlers::NtcpPortSetting (
+		const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results)
+	{
+		state.AppendStringMember (results, "i2p.router.net.ntcp.port", std::to_string (current.ntcpPort));
+	}
+
+	void I2PControlHandlers::SsuPortSetting (
+		const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results)
+	{
+		state.AppendStringMember (results, "i2p.router.net.ssu.port", std::to_string (current.ssuPort));
+	}
+
+	void I2PControlHandlers::UpnpSetting (
+		const NetworkSettingValues & current, NetworkSettingState & state, std::ostringstream & results)
+	{
+		state.AppendStringMember (results, "i2p.router.net.upnp", current.upnp ? "true" : "false");
 	}
 
 	// ClientServicesInfo

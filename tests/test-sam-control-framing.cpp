@@ -771,6 +771,36 @@ void TestBlindingInfoResolution ()
 	assert (!ResolveSAMBlindedAuthSecret (decoded, secret));
 	assert (secret.empty ());
 
+	// The destination helper also preserves a secret-bound b33 and
+	// returns the separate 32-byte auth secret. The full-resolve path
+	// fails closed until both obligations are registered and satisfied.
+	{
+		const std::string rawSecret = "sam-helper-secret";
+		BlindedPublicKey bound (identity, rawSecret, true);
+		assert (bound.IsValid () && bound.RequiresSecret () && bound.HasSecret ());
+		BlindedPublicKey parsedBound (bound.ToB33 (), rawSecret);
+		assert (parsedBound.IsValid () && parsedBound.RequiresSecret () && parsedBound.HasSecret ());
+		std::shared_ptr<const BlindedPublicKey> target = std::make_shared<BlindedPublicKey> (parsedBound);
+		std::vector<uint8_t> auth (1, 1);
+		assert (!ResolveSAMBlindedDestination (target, auth));
+		assert (target && target->HasSecret ());
+		assert (auth.empty ());
+
+		I2CPBlindingInfo boundInfo;
+		boundInfo.endpointType = eI2CPBlindingEndpointDestination;
+		boundInfo.identity = identity;
+		boundInfo.signingKeyType = identity->GetSigningKeyType ();
+		boundInfo.signingKey.assign (identity->GetSigningPublicKeyBuffer (),
+			identity->GetSigningPublicKeyBuffer () + identity->GetSigningPublicKeyLen ());
+		boundInfo.authType = eI2CPBlindingAuthDH;
+		boundInfo.authPrivateKey.assign (32, 0x5a);
+		StoreI2CPBlindingInfo (boundInfo);
+		assert (ResolveSAMBlindedDestination (target, auth));
+		assert (target && target->HasSecret ());
+		assert (auth.size () == 32 && auth == boundInfo.authPrivateKey);
+		ClearI2CPBlindingInfos ();
+	}
+
 	// A registered 32-byte DH/PSK secret is returned for the matching b33.
 	I2CPBlindingInfo info;
 	info.endpointType = eI2CPBlindingEndpointDestination;

@@ -2083,6 +2083,29 @@ namespace tui
 		return result;
 	}
 
+	AdminResultCode TryEnqueueAdminCommand (const AdminCommand & command)
+	{
+		auto & queue = GetAdminQueue ();
+		std::lock_guard<std::mutex> lock (queue.mutex);
+		if (!queue.running || queue.stopping.load (std::memory_order_relaxed) || !queue.executor
+			|| queue.nextSequence == UINT64_MAX)
+			return AdminResultCode::Unavailable;
+		size_t index = 0;
+		for (; index < queue.slots.size (); ++index)
+			if (queue.slots[index].state == QueueSlotState::Free) break;
+		if (index == queue.slots.size ()) return AdminResultCode::QueueFull;
+		auto & slot = queue.slots[index];
+		slot.command = command;
+		slot.result = AdminCommandResult { };
+		// There is no waiter, so the executor frees the slot after the
+		// command runs without publishing a result.
+		slot.discard = true;
+		slot.sequence = ++queue.nextSequence;
+		slot.state = QueueSlotState::Queued;
+		queue.changed.notify_all ();
+		return AdminResultCode::Ok;
+	}
+
 	namespace
 	{
 		DispatchResult DispatchUnchecked (std::string_view line, std::string_view owner)

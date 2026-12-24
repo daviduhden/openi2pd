@@ -1594,6 +1594,8 @@ void TestRPCMetadataFields ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
 	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
 	auto tunnel = std::make_shared<TorrentsTunnel> ("rpc-meta", destination, dir.path.string (), "", false);
+	const std::vector<std::string_view> commonTrackers { "http://common.i2p/announce" };
+	assert (tunnel->AddCommonTrackers (commonTrackers));
 	auto [torrent, id] = tunnel->AddTorrent (MakeMultiFileTorrent ("meta", { "file.bin" }, 32768, 2));
 	auto [emptyTorrent, emptyId] = tunnel->AddTorrent (MakeMultiFileTorrent ("empty", { "file.bin" }, 32768, 2));
 	assert (torrent && emptyTorrent && id > 0 && emptyId > 0);
@@ -1670,6 +1672,34 @@ void TestRPCMetadataFields ()
 			== (populated ? comment : std::string { }));
 		assert (std::string_view (returnedCreator.data (), returnedCreator.size ())
 			== (populated ? creator : std::string { }));
+	}
+	// JSON-RPC preserves the common-endpoint -1 tier marker used by IPC
+	// snapshots instead of collapsing it into tier zero.
+	boost::asio::ip::tcp::socket trackerClient (clientService);
+	trackerClient.connect (server.GetEndpoint ());
+	const auto trackerBody = "{\"method\":\"torrent-get\",\"arguments\":{\"fields\":[\"trackers\","
+							 "\"trackerStats\"],\"ids\":["
+		+ std::to_string (id) + "]}}";
+	boost::asio::write (trackerClient, boost::asio::buffer (RpcPost (trackerBody)));
+	const auto trackerResponse = ReadClosedRPC (trackerClient);
+	const auto trackerSplit = trackerResponse.find ("\r\n\r\n");
+	assert (trackerSplit != std::string::npos);
+	const auto trackerJson = boost::json::parse (trackerResponse.substr (trackerSplit + 4));
+	const auto & trackerEntries
+		= trackerJson.as_object ().at ("arguments").as_object ().at ("torrents").as_array ();
+	assert (trackerEntries.size () == 1);
+	for (const auto * field : { "trackers", "trackerStats" })
+	{
+		bool foundCommon = false;
+		for (const auto & item : trackerEntries.front ().as_object ().at (field).as_array ())
+		{
+			const auto & announceValue = item.as_object ().at ("announce").as_string ();
+			if (std::string_view (announceValue.data (), announceValue.size ()) != "http://common.i2p/announce")
+				continue;
+			foundCommon = true;
+			assert (item.as_object ().at ("tier").as_int64 () == -1);
+		}
+		assert (foundCommon);
 	}
 	const auto trackerCount = tunnel->GetNumTrackers ();
 	boost::asio::ip::tcp::socket invalidBatch (clientService);

@@ -25,6 +25,7 @@
 #include <chrono>
 #include <future>
 #include <cstring>
+#include "Base.h"
 #include "Crypto.h"
 #include "Modern.h"
 #include "PostQuantum.h"
@@ -82,6 +83,60 @@ namespace client
 			case i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM1024_X25519_AEAD: return true;
 			default: return false;
 			}
+		}
+
+		// Strict UTF-8 and printable-text check for i2cp.leaseSetSecret.
+		// Java decodes the base64 option as UTF-8 and treats the result as
+		// a string; C0/DEL/C1 controls are refused before the value enters
+		// publication state so a malformed option cannot be embedded in
+		// logs or protocol text.
+		bool IsValidLeaseSetSecretText (std::string_view value) noexcept
+		{
+			size_t i = 0;
+			while (i < value.size ())
+			{
+				const uint8_t first = static_cast<uint8_t> (value[i]);
+				uint32_t codePoint = 0;
+				size_t length = 0;
+				if (first < 0x80)
+				{
+					codePoint = first;
+					length = 1;
+				}
+				else if (first >= 0xC2 && first <= 0xDF)
+				{
+					codePoint = first & 0x1F;
+					length = 2;
+				}
+				else if (first >= 0xE0 && first <= 0xEF)
+				{
+					codePoint = first & 0x0F;
+					length = 3;
+				}
+				else if (first >= 0xF0 && first <= 0xF4)
+				{
+					codePoint = first & 0x07;
+					length = 4;
+				}
+				else
+					return false;
+				if (value.size () - i < length) return false;
+				for (size_t j = 1; j < length; ++j)
+				{
+					const uint8_t next = static_cast<uint8_t> (value[i + j]);
+					if ((next & 0xC0) != 0x80) return false;
+					codePoint = (codePoint << 6) | (next & 0x3F);
+				}
+				// Reject overlong encodings, surrogates and out-of-range
+				// scalar values that a strict UTF-8 decoder must refuse.
+				if ((length == 3 && codePoint < 0x800) || (length == 4 && codePoint < 0x10000)
+					|| (codePoint >= 0xD800 && codePoint <= 0xDFFF) || codePoint > 0x10FFFF)
+					return false;
+				if (codePoint < 0x20 || codePoint == 0x7F || (codePoint >= 0x80 && codePoint <= 0x9F))
+					return false;
+				i += length;
+			}
+			return true;
 		}
 	} // namespace
 
@@ -142,6 +197,42 @@ namespace client
 			result.preferred = 0;
 		}
 		return result;
+	}
+
+	bool ParseLeaseSetSecretOption (std::string_view encoded, std::string & secret)
+	{
+		if (!secret.empty ())
+		{
+			OPENSSL_cleanse (secret.data (), secret.size ());
+			secret.clear ();
+		}
+		if (encoded.empty ()) return true;
+		constexpr size_t MAX_ENCODED_LENGTH = ((i2p::data::MAX_BLINDING_SECRET_LENGTH + 2) / 3) * 4;
+		if (encoded.size () > MAX_ENCODED_LENGTH)
+		{
+			LogPrint (eLogWarning, "Destination: i2cp.leaseSetSecret is too long; parameter rejected");
+			return false;
+		}
+		std::array<uint8_t, i2p::data::MAX_BLINDING_SECRET_LENGTH> decoded { };
+		auto cleanseDecoded = i2p::modern::ScopeExit (
+			[&decoded] () { OPENSSL_cleanse (decoded.data (), decoded.size ()); });
+		const size_t len = i2p::data::Base64ToByteStream (encoded, decoded.data (), decoded.size ());
+		if (!len || len > i2p::data::MAX_BLINDING_SECRET_LENGTH)
+		{
+			LogPrint (eLogWarning,
+				"Destination: i2cp.leaseSetSecret is not valid base64 of at most ",
+				i2p::data::MAX_BLINDING_SECRET_LENGTH, " bytes; parameter rejected");
+			return false;
+		}
+		const std::string_view text (reinterpret_cast<const char *> (decoded.data ()), len);
+		if (!IsValidLeaseSetSecretText (text))
+		{
+			LogPrint (eLogWarning,
+				"Destination: i2cp.leaseSetSecret is not printable UTF-8 text; parameter rejected");
+			return false;
+		}
+		secret.assign (text.data (), text.size ());
+		return true;
 	}
 
 	LeaseSetDestination::LeaseSetDestination (
@@ -223,6 +314,30 @@ namespace client
 						m_LeaseSetPrivKey.reset (nullptr);
 					}
 				}
+				const auto leaseSetSecret = (*params)[I2CP_PARAM_LEASESET_SECRET];
+				if (!leaseSetSecret.empty ())
+				{
+					std::string decodedSecret;
+					auto cleanseDecoded = i2p::modern::ScopeExit (
+						[&decodedSecret]
+						{
+							if (!decodedSecret.empty ()) OPENSSL_cleanse (decodedSecret.data (), decodedSecret.size ());
+						});
+					if (ParseLeaseSetSecretOption (leaseSetSecret, decodedSecret))
+					{
+						if (!m_LeaseSetSecret.empty ())
+							OPENSSL_cleanse (m_LeaseSetSecret.data (), m_LeaseSetSecret.size ());
+						m_LeaseSetSecret.clear ();
+						m_LeaseSetSecret.swap (decodedSecret);
+					}
+					else
+					{
+						m_LeaseSetSecretInvalid = true;
+						LogPrint (eLogCritical,
+							"Destination: i2cp.leaseSetSecret was rejected; encrypted LeaseSet publication is "
+							"disabled");
+					}
+				}
 				int streamingProfile = 0;
 				if (params->Get (I2CP_PARAM_STREAMING_PROFILE, streamingProfile))
 					isHighBandwidth = streamingProfile != STREAMING_PROFILE_INTERACTIVE;
@@ -270,6 +385,7 @@ namespace client
 
 	LeaseSetDestination::~LeaseSetDestination ()
 	{
+		if (!m_LeaseSetSecret.empty ()) OPENSSL_cleanse (m_LeaseSetSecret.data (), m_LeaseSetSecret.size ());
 		if (m_Pool) i2p::tunnel::tunnels.DeleteTunnelPool (m_Pool);
 		// The request map belongs to the service executor. Stop() may be
 		// called off-thread, so final completion stays here after weak-owner
@@ -859,9 +975,12 @@ namespace client
 		const i2p::data::IdentHash & key, std::shared_ptr<LeaseSetRequest> request)
 	{
 		bool found = false;
+		const auto storeTargetKind = request->requestedBlindedKey
+			? i2p::data::StoreTargetKind::EncryptedLeaseSet2
+			: i2p::data::StoreTargetKind::LeaseSet2;
 		if (request->excluded.size () < MAX_NUM_FLOODFILLS_PER_REQUEST)
 		{
-			auto floodfill = i2p::data::netdb.GetClosestFloodfill (key, request->excluded);
+			auto floodfill = i2p::data::netdb.GetClosestFloodfill (key, request->excluded, false, storeTargetKind);
 			if (floodfill)
 			{
 				LogPrint (eLogInfo, "Destination: Requesting ", key.ToBase64 (), " at ",
@@ -938,7 +1057,11 @@ namespace client
 			ArmPublication (PublishPhase::Retry, std::chrono::milliseconds (m_LastSubmissionTime + minimum - ts));
 			return;
 		}
-		auto floodfill = i2p::data::netdb.GetClosestFloodfill (leaseSet->GetStoreHash (), m_ExcludedFloodfills);
+		const auto storeTargetKind = leaseSet->GetStoreType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2
+			? i2p::data::StoreTargetKind::EncryptedLeaseSet2
+			: i2p::data::StoreTargetKind::LeaseSet2;
+		auto floodfill = i2p::data::netdb.GetClosestFloodfill (
+			leaseSet->GetStoreHash (), m_ExcludedFloodfills, false, storeTargetKind);
 		if (!floodfill)
 		{
 			LogPrint (eLogError, "Destination: Can't publish LeaseSet, no more floodfills found");
@@ -955,7 +1078,8 @@ namespace client
 			{
 				LogPrint (eLogInfo, "Destination: No compatible tunnels. Trying another floodfill");
 				m_ExcludedFloodfills.insert (floodfill->GetIdentHash ());
-				floodfill = i2p::data::netdb.GetClosestFloodfill (leaseSet->GetStoreHash (), m_ExcludedFloodfills);
+				floodfill = i2p::data::netdb.GetClosestFloodfill (
+					leaseSet->GetStoreHash (), m_ExcludedFloodfills, false, storeTargetKind);
 				if (floodfill)
 				{
 					outbound = m_Pool->GetNextOutboundTunnel (nullptr, floodfill->GetCompatibleTransports (false));
@@ -1199,7 +1323,10 @@ namespace client
 		std::function<void (const i2p::data::IdentHash &)> onMeta, std::function<void ()> onNoTunnels)
 	{
 		std::unordered_set<i2p::data::IdentHash> excluded;
-		auto floodfill = i2p::data::netdb.GetClosestFloodfill (dest, excluded);
+		const auto storeTargetKind = requestedBlindedKey
+			? i2p::data::StoreTargetKind::EncryptedLeaseSet2
+			: i2p::data::StoreTargetKind::LeaseSet2;
+		auto floodfill = i2p::data::netdb.GetClosestFloodfill (dest, excluded, false, storeTargetKind);
 		if (floodfill)
 		{
 			auto request = std::make_shared<LeaseSetRequest> (m_Service);
@@ -1220,7 +1347,8 @@ namespace client
 					LogPrint (eLogWarning, "Destination: Couldn't send LeaseSet request to ",
 						floodfill->GetIdentHash ().ToBase64 (), ". Trying another");
 					request->excluded.insert (floodfill->GetIdentHash ());
-					floodfill = i2p::data::netdb.GetClosestFloodfill (dest, request->excluded);
+					floodfill = i2p::data::netdb.GetClosestFloodfill (
+						dest, request->excluded, false, storeTargetKind);
 					if (!SendLeaseSetRequest (dest, floodfill, request))
 					{
 						// request failed
@@ -1364,7 +1492,11 @@ namespace client
 				uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
 				if (ts < it->second->requestTime + MAX_LEASESET_REQUEST_TIMEOUT)
 				{
-					auto floodfill = i2p::data::netdb.GetClosestFloodfill (dest, it->second->excluded);
+					const auto storeTargetKind = it->second->requestedBlindedKey
+						? i2p::data::StoreTargetKind::EncryptedLeaseSet2
+						: i2p::data::StoreTargetKind::LeaseSet2;
+					auto floodfill = i2p::data::netdb.GetClosestFloodfill (
+						dest, it->second->excluded, false, storeTargetKind);
 					if (floodfill)
 					{
 						// reset tunnels, because one them might fail
@@ -1396,9 +1528,20 @@ namespace client
 	{
 		if (ecode != boost::asio::error::operation_aborted)
 		{
-			CleanupExpiredTags ();
-			CleanupRemoteLeaseSets ();
-			CleanupDestination ();
+			try
+			{
+				CleanupExpiredTags ();
+				CleanupRemoteLeaseSets ();
+				CleanupDestination ();
+			}
+			catch (const std::exception &)
+			{
+				LogPrint (eLogError, "Destination: Cleanup failed; rearming timer");
+			}
+			catch (...)
+			{
+				LogPrint (eLogError, "Destination: Cleanup failed; rearming timer");
+			}
 			m_CleanupTimer.expires_after (std::chrono::seconds (
 				DESTINATION_CLEANUP_TIMEOUT + GetRng () () % DESTINATION_CLEANUP_TIMEOUT_VARIANCE));
 			std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
@@ -2232,6 +2375,12 @@ namespace client
 				*signing, keySections, tunnels, IsPublic (), publishedTimestamp, isPublishedEncrypted, m_ServiceRecords);
 			if (isPublishedEncrypted) // encrypt if type 5
 			{
+				if (m_LeaseSetSecretInvalid)
+				{
+					LogPrint (eLogError,
+						"Destination: refusing encrypted LeaseSet publication because i2cp.leaseSetSecret was invalid");
+					return;
+				}
 				if (signedUntil)
 				{
 					char date[9];
@@ -2242,7 +2391,8 @@ namespace client
 					signedUntil = std::min (signedUntil, bufbe32toh (authorization.data ()));
 					if (signedUntil <= i2p::util::GetSecondsSinceEpoch ()) return;
 				}
-				ls2 = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (ls2, *signing, GetAuthType (), m_AuthKeys);
+				ls2 = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (
+					ls2, *signing, GetAuthType (), m_AuthKeys, GetLeaseSetSecret ());
 			}
 			if (!ls2->GetBuffer () || !ls2->GetBufferLen ())
 			{
@@ -2313,19 +2463,79 @@ namespace client
 
 	void ClientDestination::ReadAuthKey (const std::string & group, const i2p::util::Mapping * params)
 	{
-		for (const auto & it : params->GetOptions ())
-			if (it.first.length () >= group.length () && !it.first.compare (0, group.length (), group))
+		// Match Java RequestLeaseSetMessageHandler: the option names are
+		// `i2cp.leaseSetClient.dh.<index>` or `...psk.<index>` starting at
+		// zero with no gaps. Each value is base64 of a 32-byte auth key and
+		// may carry a `name:` prefix. Reject malformed or unknown suffixes
+		// without ever logging key material.
+		constexpr size_t MAX_AUTH_KEYS = 32;
+		const auto & options = params->GetOptions ();
+		std::vector<i2p::data::AuthPublicKey> parsed;
+		parsed.reserve (MAX_AUTH_KEYS);
+		const std::string prefix = group + ".";
+		for (const auto & option : options)
+		{
+			if (!option.first.starts_with (prefix)) continue;
+			const std::string_view suffix (option.first.data () + prefix.size (),
+				option.first.size () - prefix.size ());
+			if (suffix.empty () || suffix.size () > 2
+				|| (suffix.size () > 1 && suffix[0] == '0')
+				|| std::any_of (suffix.begin (), suffix.end (),
+					[] (char c) { return c < '0' || c > '9'; }))
 			{
-				auto pos = it.second.find (':');
-				if (pos != std::string::npos)
+				LogPrint (eLogWarning, "Destination: Unexpected auth key option suffix");
+				return;
+			}
+			const unsigned index = (suffix.size () == 2
+				? 10u * static_cast<unsigned> (suffix[0] - '0')
+					+ static_cast<unsigned> (suffix[1] - '0')
+				: static_cast<unsigned> (suffix[0] - '0'));
+			if (index >= MAX_AUTH_KEYS)
+			{
+				LogPrint (eLogWarning, "Destination: Auth key option index exceeds the bound");
+				return;
+			}
+		}
+		for (size_t index = 0; index < MAX_AUTH_KEYS; ++index)
+		{
+			const std::string key = prefix + std::to_string (index);
+			auto it = options.find (key);
+			if (it == options.end ()) break;
+			std::string_view value = it->second;
+			const auto colon = value.find (':');
+			if (colon != std::string_view::npos) value = value.substr (colon + 1);
+			i2p::data::AuthPublicKey pubKey { };
+			if (value.empty ()
+				|| pubKey.FromBase64 (value) != i2p::data::AuthPublicKey::len)
+			{
+				// Reject the complete auth-key set: silently dropping one
+				// entry would publish a different authorization set.
+				LogPrint (eLogWarning, "Destination: Invalid auth key at option index ", index);
+				return;
+			}
+			parsed.push_back (pubKey);
+		}
+		// Reject gaps or keys beyond the contiguous prefix (for example
+		// dh.0 followed by dh.2) rather than silently ignoring them.
+		for (const auto & option : options)
+		{
+			if (!option.first.starts_with (prefix)) continue;
+			bool covered = false;
+			for (size_t index = 0; index < parsed.size (); ++index)
+			{
+				if (option.first == prefix + std::to_string (index))
 				{
-					i2p::data::AuthPublicKey pubKey;
-					if (pubKey.FromBase64 (it.second.substr (pos + 1)))
-						m_AuthKeys->push_back (pubKey);
-					else
-						LogPrint (eLogCritical, "Destination: Unexpected auth key: ", it.second.substr (pos + 1));
+					covered = true;
+					break;
 				}
 			}
+			if (!covered)
+			{
+				LogPrint (eLogWarning, "Destination: Auth key options must be contiguous from index zero");
+				return;
+			}
+		}
+		m_AuthKeys->insert (m_AuthKeys->end (), parsed.begin (), parsed.end ());
 	}
 
 	bool ClientDestination::DeleteStream (uint32_t recvStreamID)

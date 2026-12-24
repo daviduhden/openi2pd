@@ -1,0 +1,356 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright
+ * and license details.
+ *
+ * openi2pd: test i2pcontrol parity.
+ *
+ * Compile-free regression for the Java I2PControl parity additions:
+ * RouterInfo NetDb field names and JSON types, supervised restart
+ * method registration/refusal, the closed NetworkSetting model, share
+ * validation and invalid operands.
+ *
+ */
+
+#include <cstdint>
+#include <iostream>
+#include <sstream>
+#include <string>
+#include <string_view>
+
+#include <boost/property_tree/json_parser.hpp>
+
+#include "RouterContext.h"
+#include "../daemon/I2PControlHandlers.h"
+
+namespace
+{
+int failures = 0;
+
+void Check (bool condition, const std::string & what)
+{
+	if (condition) return;
+	std::cerr << "FAIL: " << what << std::endl;
+	++failures;
+}
+
+bool Parses (const std::string & document, boost::property_tree::ptree * result = nullptr)
+{
+	std::istringstream stream (document);
+	boost::property_tree::ptree tree;
+	try
+	{
+		boost::property_tree::read_json (stream, tree);
+	}
+	catch (const std::exception &)
+	{
+		return false;
+	}
+	if (result) *result = tree;
+	return true;
+}
+
+bool DocumentContains (const std::string & document, std::string_view expected)
+{
+	return document.find (expected) != std::string::npos;
+}
+
+using i2p::client::AppendRouterInfoNetDbStat;
+using i2p::client::CanRequestControlRestart;
+using i2p::client::ControlNetworkSettingEffect;
+using i2p::client::ControlNetworkSettingType;
+using i2p::client::FindControlNetworkSettingSpec;
+using i2p::client::I2P_CONTROL_MAX_SHARE_PERCENTAGE;
+using i2p::client::I2P_CONTROL_NETDB_FAST_PEERS;
+using i2p::client::I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS;
+using i2p::client::I2P_CONTROL_NETDB_IS_RESEEDING;
+using i2p::client::I2P_CONTROL_NETWORK_SETTINGS;
+using i2p::client::I2P_CONTROL_ROUTER_MANAGER_METHODS;
+using i2p::client::I2P_CONTROL_ROUTER_MANAGER_RESTART;
+using i2p::client::I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL;
+using i2p::client::IsControlShareApplyAccepted;
+using i2p::client::NetworkSettingPlan;
+using i2p::client::NetworkSettingState;
+using i2p::client::NetworkSettingValidation;
+using i2p::client::NetworkSettingValues;
+using i2p::client::ParseControlBool;
+using i2p::client::ParseControlPort;
+using i2p::client::ParseShareRatio;
+using i2p::client::RouterInfoNetDbStats;
+using i2p::client::ShareRatioResult;
+using i2p::client::StageNetworkSettingWrites;
+using i2p::tui::AdminResultCode;
+
+void CheckShare (std::string_view operand, ShareRatioResult expected, const std::string & what)
+{
+	unsigned ratio = 12345;
+	const auto result = ParseShareRatio (operand, ratio);
+	Check (result == expected, what);
+	if (result == ShareRatioResult::Ok) Check (ratio <= I2P_CONTROL_MAX_SHARE_PERCENTAGE, what + " (range)");
+}
+
+void CheckPort (std::string_view operand, bool expected, const std::string & what)
+{
+	uint16_t port = 0;
+	Check (ParseControlPort (operand, port) == expected, what);
+}
+}
+
+int main ()
+{
+	// --- RouterManager restart registration ---------------------------
+	{
+		Check (I2P_CONTROL_ROUTER_MANAGER_RESTART == "Restart", "Restart method name");
+		Check (I2P_CONTROL_ROUTER_MANAGER_RESTART_GRACEFUL == "RestartGraceful", "RestartGraceful method name");
+		bool hasRestart = false, hasGraceful = false, hasUpdate = false;
+		for (const auto method : I2P_CONTROL_ROUTER_MANAGER_METHODS)
+		{
+			if (method == "Restart") hasRestart = true;
+			if (method == "RestartGraceful") hasGraceful = true;
+			if (method == "FindUpdates" || method == "Update") hasUpdate = true;
+		}
+		Check (hasRestart, "Restart is registered");
+		Check (hasGraceful, "RestartGraceful is registered");
+		Check (!hasUpdate, "Update methods remain absent");
+	}
+
+	// --- Restart refusal semantics -------------------------------------
+	{
+		i2p::util::SupervisedRestart policy;
+		Check (!CanRequestControlRestart (policy, true, true, 0), "Disabled restart policy refuses");
+		policy.Enable (42);
+		Check (!CanRequestControlRestart (policy, true, true, 0), "Starting policy refuses");
+		policy.PublishReady ();
+		Check (CanRequestControlRestart (policy, true, true, 0), "Ready supervised policy accepts");
+		Check (!CanRequestControlRestart (policy, false, true, 0), "Stopped daemon refuses restart");
+		Check (!CanRequestControlRestart (policy, true, false, 0), "Unsupported graceful platform refuses");
+		Check (!CanRequestControlRestart (policy, true, true, 5), "Active drain refuses restart");
+		Check (!policy.Arm ("43"), "Wrong generation cannot arm restart");
+		Check (policy.Arm ("42"), "Ready generation arms restart");
+		Check (!policy.Arm ("42"), "Duplicate arm of same generation refused");
+		Check (!CanRequestControlRestart (policy, true, true, 0), "Pending restart refuses duplicate");
+		policy.Cancel ();
+		Check (CanRequestControlRestart (policy, true, true, 0), "Cancel restores readiness");
+		policy.Stop ();
+		Check (!CanRequestControlRestart (policy, true, true, 0), "Stopped policy refuses");
+	}
+
+	// --- RouterInfo NetDb field presence and JSON types ----------------
+	{
+		RouterInfoNetDbStats stats;
+		stats.fastPeers = 7;
+		stats.highCapacityPeers = 11;
+		stats.isReseeding = true;
+		std::ostringstream fields;
+		bool first = true;
+		for (const auto field :
+			{ I2P_CONTROL_NETDB_FAST_PEERS, I2P_CONTROL_NETDB_HIGH_CAPACITY_PEERS, I2P_CONTROL_NETDB_IS_RESEEDING })
+		{
+			if (!first) fields << ",";
+			first = false;
+			Check (AppendRouterInfoNetDbStat (fields, field, stats), "Known NetDb field emitted");
+		}
+		const std::string document = "{" + fields.str () + "}";
+		boost::property_tree::ptree parsed;
+		Check (Parses (document, &parsed), "NetDb fields produce valid JSON");
+		Check (parsed.get<int> ("i2p.router.netdb.fastpeers") == 7, "fastpeers numeric value");
+		Check (parsed.get<int> ("i2p.router.netdb.highcapacitypeers") == 11, "highcapacitypeers numeric value");
+		Check (parsed.get<std::string> ("i2p.router.netdb.isreseeding") == "true", "isreseeding boolean value");
+		Check (DocumentContains (document, "\"i2p.router.netdb.isreseeding\":true"),
+			"isreseeding is an unquoted JSON boolean");
+		Check (DocumentContains (document, "\"i2p.router.netdb.fastpeers\":7"),
+			"fastpeers is a JSON number");
+		stats.isReseeding = false;
+		std::ostringstream off;
+		Check (AppendRouterInfoNetDbStat (off, I2P_CONTROL_NETDB_IS_RESEEDING, stats), "False state emitted");
+		Check (off.str () == "\"i2p.router.netdb.isreseeding\":false", "False state is JSON false");
+		Check (!AppendRouterInfoNetDbStat (off, "i2p.router.netdb.unknown", stats), "Unknown field refused");
+	}
+
+	// --- Closed NetworkSetting model -----------------------------------
+	{
+		Check (I2P_CONTROL_NETWORK_SETTINGS.size () == 6, "Exact supported setting count");
+		const auto * shareSpec = FindControlNetworkSettingSpec ("i2p.router.net.bw.share");
+		Check (shareSpec && shareSpec->type == ControlNetworkSettingType::ShareRatio, "share typed spec");
+		Check (shareSpec && shareSpec->effect == ControlNetworkSettingEffect::Runtime, "share runtime effect");
+		const auto * ntcpSpec = FindControlNetworkSettingSpec ("i2p.router.net.ntcp.port");
+		Check (ntcpSpec && ntcpSpec->configKey == "ntcp2.port", "NTCP port maps to native key");
+		Check (ntcpSpec && ntcpSpec->effect == ControlNetworkSettingEffect::RestartRequired,
+			"NTCP port restart required");
+		const auto * ssuSpec = FindControlNetworkSettingSpec ("i2p.router.net.ssu.port");
+		Check (ssuSpec && ssuSpec->configKey == "ssu2.port", "SSU port maps to native key");
+		const auto * upnpSpec = FindControlNetworkSettingSpec ("i2p.router.net.upnp");
+		Check (upnpSpec && upnpSpec->configKey == "upnp.enabled", "UPnP maps to native key");
+		Check (upnpSpec && upnpSpec->type == ControlNetworkSettingType::Bool, "UPnP is boolean");
+		for (const auto unsupported : { "AdvancedSettings", "i2p.router.net.ntcp.hostname",
+				 "i2p.router.net.ntcp.autoip", "i2p.router.net.ssu.hostname", "i2p.router.net.ssu.autoip",
+				 "i2p.router.net.ssu.detectedip", "i2p.router.net.laptopmode", "config", "option" })
+			Check (!FindControlNetworkSettingSpec (unsupported), std::string ("Unsupported setting refused: ") + unsupported);
+		for (size_t i = 0; i < I2P_CONTROL_NETWORK_SETTINGS.size (); ++i)
+			for (size_t j = i + 1; j < I2P_CONTROL_NETWORK_SETTINGS.size (); ++j)
+				Check (I2P_CONTROL_NETWORK_SETTINGS[i].name != I2P_CONTROL_NETWORK_SETTINGS[j].name,
+					"Duplicate setting name");
+	}
+
+	// --- Share validation ----------------------------------------------
+	{
+		CheckShare ("0", ShareRatioResult::Ok, "zero share accepted");
+		CheckShare ("1", ShareRatioResult::Ok, "one percent accepted");
+		CheckShare ("50", ShareRatioResult::Ok, "fifty percent accepted");
+		CheckShare ("100", ShareRatioResult::Ok, "hundred percent accepted");
+		CheckShare ("", ShareRatioResult::Invalid, "empty share rejected");
+		CheckShare ("-1", ShareRatioResult::Invalid, "negative share rejected");
+		CheckShare ("abc", ShareRatioResult::Invalid, "non-numeric share rejected");
+		CheckShare ("1x", ShareRatioResult::Invalid, "trailing bytes rejected");
+		CheckShare (" 5", ShareRatioResult::Invalid, "leading space rejected");
+		CheckShare ("5 ", ShareRatioResult::Invalid, "trailing space rejected");
+		CheckShare ("+5", ShareRatioResult::Invalid, "plus sign rejected");
+		CheckShare ("101", ShareRatioResult::OutOfRange, "above maximum rejected");
+		CheckShare ("999999999999999999999", ShareRatioResult::OutOfRange, "overflow rejected");
+		unsigned share = 0;
+		Check (ParseShareRatio ("73", share) == ShareRatioResult::Ok && share == 73, "share parsed exactly");
+	}
+
+	// --- Live RouterContext share getter/roundtrip ---------------------
+	{
+		const int previous = i2p::context.GetShareRatio ();
+		i2p::context.SetShareRatio (37);
+		Check (i2p::context.GetShareRatio () == 37, "share getter reflects runtime value");
+		i2p::context.SetShareRatio (150);
+		Check (i2p::context.GetShareRatio () == 100, "share setter clamps high value");
+		i2p::context.SetShareRatio (-5);
+		Check (i2p::context.GetShareRatio () == 0, "share setter clamps low value");
+		i2p::context.SetShareRatio (previous);
+		Check (i2p::context.GetShareRatio () == previous, "share restored");
+	}
+
+	// --- Transactional NetworkSetting staging --------------------------
+	{
+		NetworkSettingValues current;
+		current.bandwidthLimit = 256;
+		current.shareRatio = 100;
+		current.ntcpPort = 1234;
+		current.ssuPort = 2345;
+		current.upnp = false;
+
+		boost::property_tree::ptree invalid;
+		invalid.put ("i2p.router.net.bw.in", "512");
+		invalid.put ("i2p.router.net.bw.share", "101");
+		NetworkSettingPlan plan;
+		Check (StageNetworkSettingWrites (invalid, current, plan) == NetworkSettingValidation::ShareOutOfRange,
+			"Invalid later share rejects combo");
+		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Invalid combo stages no partial change");
+
+		boost::property_tree::ptree invalidPort;
+		invalidPort.put ("i2p.router.net.bw.out", "512");
+		invalidPort.put ("i2p.router.net.ntcp.port", "70000");
+		Check (StageNetworkSettingWrites (invalidPort, current, plan) == NetworkSettingValidation::InvalidPort,
+			"Invalid later port rejects combo");
+		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Invalid port combo stages no change");
+
+		boost::property_tree::ptree restart;
+		restart.put ("i2p.router.net.bw.in", "256");
+		restart.put ("i2p.router.net.upnp", "true");
+		Check (StageNetworkSettingWrites (restart, current, plan) == NetworkSettingValidation::RestartRequired,
+			"Restart-required change rejects combo");
+		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Restart refusal stages no change");
+
+		boost::property_tree::ptree unchanged;
+		unchanged.put ("i2p.router.net.ntcp.port", "1234");
+		unchanged.put ("i2p.router.net.upnp", "false");
+		Check (StageNetworkSettingWrites (unchanged, current, plan) == NetworkSettingValidation::Ok,
+			"Unchanged restart settings validate");
+		Check (!plan.hasBandwidthLimit && !plan.hasShareRatio, "Unchanged restart settings stage no writes");
+
+		boost::property_tree::ptree valid;
+		valid.put ("i2p.router.net.bw.in", "512");
+		valid.put ("i2p.router.net.bw.share", "40");
+		Check (StageNetworkSettingWrites (valid, current, plan) == NetworkSettingValidation::Ok,
+			"Valid runtime combo stages");
+		Check (plan.hasBandwidthLimit && plan.bandwidthLimit == 512, "Bandwidth staged value");
+		Check (plan.hasShareRatio && plan.shareRatio == 40, "Share staged value");
+	}
+
+	// --- Async share dispatch classification ---------------------------
+	{
+		Check (IsControlShareApplyAccepted (AdminResultCode::Ok), "Queued share accepted");
+		Check (IsControlShareApplyAccepted (AdminResultCode::Accepted), "Accepted share outcome accepted");
+		Check (!IsControlShareApplyAccepted (AdminResultCode::QueueFull), "Full queue refused");
+		Check (!IsControlShareApplyAccepted (AdminResultCode::Unavailable), "Stopped queue refused");
+		Check (!IsControlShareApplyAccepted (AdminResultCode::Invalid), "Invalid share refused");
+		Check (!IsControlShareApplyAccepted (AdminResultCode::Failed), "Failed share refused");
+	}
+
+	// --- Port and boolean validation -----------------------------------
+	{
+		CheckPort ("1", true, "minimum port accepted");
+		CheckPort ("65535", true, "maximum port accepted");
+		CheckPort ("", false, "empty port rejected");
+		CheckPort ("0", false, "zero port rejected");
+		CheckPort ("65536", false, "above port range rejected");
+		CheckPort ("-1", false, "negative port rejected");
+		CheckPort ("abc", false, "non-numeric port rejected");
+		CheckPort (" 80", false, "port leading space rejected");
+		CheckPort ("80 ", false, "port trailing space rejected");
+		CheckPort ("999999999999999999999", false, "port overflow rejected");
+		bool flag = true;
+		Check (ParseControlBool ("true", flag) && flag, "true boolean accepted");
+		Check (ParseControlBool ("false", flag) && !flag, "false boolean accepted");
+		Check (!ParseControlBool ("", flag), "empty boolean rejected");
+		Check (!ParseControlBool ("yes", flag), "word boolean rejected");
+		Check (!ParseControlBool ("1", flag), "numeric boolean rejected");
+		Check (!ParseControlBool ("TRUE", flag), "uppercase boolean rejected");
+		Check (!ParseControlBool (" true", flag), "padded boolean rejected");
+	}
+
+	// --- NetworkSetting response semantics -----------------------------
+	{
+		NetworkSettingState state;
+		std::ostringstream query;
+		state.AppendStringMember (query, "i2p.router.net.bw.share", "100");
+		state.AppendStatus (query);
+		const std::string queryDoc = "{" + query.str () + "}";
+		boost::property_tree::ptree parsed;
+		Check (Parses (queryDoc, &parsed), "Query response valid JSON");
+		Check (parsed.get<std::string> ("i2p.router.net.bw.share") == "100", "Query returns string value");
+		Check (parsed.get<std::string> ("SettingsSaved") == "false", "Query SettingsSaved false");
+		Check (parsed.get<std::string> ("RestartNeeded") == "false", "Query RestartNeeded false");
+		Check (DocumentContains (queryDoc, "\"SettingsSaved\":false"), "SettingsSaved is JSON boolean");
+		Check (DocumentContains (queryDoc, "\"RestartNeeded\":false"), "RestartNeeded is JSON boolean");
+
+		NetworkSettingState saved;
+		saved.settingsSaved = true;
+		std::ostringstream write;
+		saved.AppendStatus (write);
+		const std::string writeDoc = "{" + write.str () + "}";
+		Check (Parses (writeDoc, &parsed), "Write response valid JSON");
+		Check (parsed.get<std::string> ("SettingsSaved") == "true", "Status true encodes as boolean");
+		Check (parsed.get<std::string> ("RestartNeeded") == "false", "Write RestartNeeded false");
+		Check (!parsed.get_child_optional ("i2p.router.net.bw.share"), "Write does not echo setting");
+
+		NetworkSettingState runtimeOnly;
+		std::ostringstream runtimeOut;
+		runtimeOnly.AppendStatus (runtimeOut);
+		const std::string runtimeDoc = "{" + runtimeOut.str () + "}";
+		Check (Parses (runtimeDoc, &parsed), "Runtime-only response valid JSON");
+		Check (parsed.get<std::string> ("SettingsSaved") == "false", "Runtime-only SettingsSaved false");
+		Check (parsed.get<std::string> ("RestartNeeded") == "false", "Runtime-only RestartNeeded false");
+
+		NetworkSettingState restart;
+		restart.restartNeeded = true;
+		std::ostringstream restartOut;
+		restart.AppendStatus (restartOut);
+		const std::string restartDoc = "{" + restartOut.str () + "}";
+		Check (Parses (restartDoc, &parsed), "Restart response valid JSON");
+		Check (parsed.get<std::string> ("SettingsSaved") == "false", "Restart SettingsSaved false");
+		Check (parsed.get<std::string> ("RestartNeeded") == "true", "Restart RestartNeeded true");
+		Check (DocumentContains (restartDoc, "\"RestartNeeded\":true"), "RestartNeeded is unquoted boolean");
+	}
+
+	if (failures)
+	{
+		std::cerr << failures << " I2PControl parity checks failed" << std::endl;
+		return 1;
+	}
+	std::cout << "I2PControl parity checks passed" << std::endl;
+	return 0;
+}

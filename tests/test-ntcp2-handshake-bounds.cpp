@@ -144,17 +144,17 @@ struct NTCP2AdmissionTestAccess
 	}
 };
 
-struct NTCP2InitialReadTestAccess
+struct NTCP2EstablishTestAccess
 {
 	static uint64_t Arm (NTCP2Session & session)
 	{
-		session.ScheduleInitialReadDeadline ();
-		return session.m_InitialReadGeneration.load (std::memory_order_relaxed);
+		session.ScheduleEstablishDeadline ();
+		return session.m_EstablishGeneration.load (std::memory_order_relaxed);
 	}
-	static size_t CancelPendingWait (NTCP2Session & session) { return session.m_InitialReadTimer.cancel (); }
+	static size_t CancelPendingWait (NTCP2Session & session) { return session.m_EstablishTimer.cancel (); }
 	static void Complete (NTCP2Session & session, const boost::system::error_code & error, uint64_t generation)
 	{
-		session.HandleInitialReadDeadline (error, generation);
+		session.HandleEstablishDeadline (error, generation);
 	}
 };
 }
@@ -218,25 +218,30 @@ void TestAdmissionPrefixes ()
 	assert (!pending.emplace (NTCP2AdmissionAddress (make_address ("::ffff:192.0.2.1")), 4).second);
 }
 
-void TestInitialReadDeadlineLifetime ()
+void TestEstablishDeadlineLifetime ()
 {
 	using namespace i2p::transport;
 	NTCP2Server server;
 	auto session = std::make_shared<NTCP2Session> (server);
-	const auto previous = NTCP2InitialReadTestAccess::Arm (*session);
+	const auto previous = NTCP2EstablishTestAccess::Arm (*session);
 	session->Close ();
-	const auto current = NTCP2InitialReadTestAccess::Arm (*session);
+	const auto current = NTCP2EstablishTestAccess::Arm (*session);
 	assert (current != previous);
 	// An expiry already queued before cancellation cannot close a reused
 	// session; cancellation of the current generation is inert too.
-	NTCP2InitialReadTestAccess::Complete (*session, { }, previous);
+	NTCP2EstablishTestAccess::Complete (*session, { }, previous);
 	assert (!session->IsTerminated ());
-	NTCP2InitialReadTestAccess::Complete (*session, boost::asio::error::operation_aborted, current);
+	NTCP2EstablishTestAccess::Complete (*session, boost::asio::error::operation_aborted, current);
 	assert (!session->IsTerminated ());
+	// An established session is never closed by a late deadline callback.
+	session->m_IsEstablished = true;
+	NTCP2EstablishTestAccess::Complete (*session, { }, current);
+	assert (!session->IsTerminated ());
+	session->m_IsEstablished = false;
 	// Close queued its cancellation without a running executor. It must
 	// skip the successor armed above when the executor finally runs.
 	server.GetService ().poll ();
-	assert (NTCP2InitialReadTestAccess::CancelPendingWait (*session) == 1);
+	assert (NTCP2EstablishTestAccess::CancelPendingWait (*session) == 1);
 	session->Close ();
 	std::weak_ptr<NTCP2Session> weak = session;
 	session.reset ();
@@ -275,7 +280,7 @@ int main ()
 #endif
 	TestAdmissionPrefixes ();
 	i2p::transport::NTCP2AdmissionTestAccess::Check ();
-	TestInitialReadDeadlineLifetime ();
+	TestEstablishDeadlineLifetime ();
 	// spec/ntcp2-hybrid Maximum Padding: message 1 (SessionRequest).
 	static_assert (i2p::transport::NTCP2GetMaxHandshakePadding (2, false) == 880);
 	static_assert (i2p::transport::NTCP2GetMaxHandshakePadding (3, false) == 880);

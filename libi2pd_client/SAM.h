@@ -65,8 +65,10 @@ namespace client
 	// control connection per session, accept and forward socket; the cap
 	// is admission-only and further connections are closed immediately.
 	const size_t SAM_MAX_CONTROL_CONNECTIONS = 64;
-	// Each queued receive owns at most MAX_DATAGRAM_SIZE bytes.
-	// UDP forwarding also needs room for the SAM sender header.
+	// Each queued receive owns at most MAX_DATAGRAM_SIZE bytes (the
+	// 61 KiB direct datagram ceiling). The fixed post count bounds the
+	// per-socket receive queue; UDP forwarding also needs room for the
+	// SAM sender header.
 	inline constexpr size_t SAM_MAX_DATAGRAM_POSTS = 64;
 	inline constexpr size_t SAM_MAX_UDP_SENDS = 128;
 	inline constexpr size_t SAM_MAX_UDP_BYTES = 1024 * 1024;
@@ -158,6 +160,7 @@ namespace client
 	const char SAM_PARAM_TO_PORT[] = "TO_PORT";
 	const char SAM_PARAM_PROTOCOL[] = "PROTOCOL";
 	const char SAM_PARAM_HEADER[] = "HEADER";
+	const char SAM_PARAM_SSL[] = "SSL";
 	const char SAM_VALUE_TRANSIENT[] = "TRANSIENT";
 	const char SAM_VALUE_TRUE[] = "true";
 	const char SAM_VALUE_FALSE[] = "false";
@@ -187,7 +190,9 @@ namespace client
 	constexpr std::string_view SAM_HELP_REPLY { "HELP STATUS RESULT=OK MESSAGE=https://i2p.net/en/docs/api/samv3\n" };
 
 	// Largest payload accepted by DATAGRAM SEND and RAW SEND, matching
-	// SAMv1Handler.checkDatagramSize()/checkSize().
+	// SAMv1Handler.checkDatagramSize()/checkSize(). These SAM wire limits
+	// stay unchanged and remain separate from the 61 KiB direct Datagram2/
+	// Datagram3/I2PDatagramMaker ceiling in Datagram.h.
 	constexpr size_t SAM_DATAGRAM_SEND_MAX_SIZE = 31744;
 	constexpr size_t SAM_RAW_SEND_MAX_SIZE = 32768;
 	// SAMv3DatagramServer reserves 1024 bytes above RAW and
@@ -684,6 +689,40 @@ namespace client
 		return value.empty () || SAMCommandEquals (value, SAM_VALUE_TRUE);
 	}
 
+	// STREAM FORWARD boolean parameters use the same grammar as SILENT:
+	// a bare token or "true" (case-insensitive) is true; "false" and any
+	// other value stay false.
+	inline bool ResolveSAMStreamForwardSSL (const i2p::util::Mapping & params)
+	{
+		return SAMIsParamTrue (params, SAM_PARAM_SSL);
+	}
+
+	// STREAM FORWARD HOST names use the IP-literal fast path in the
+	// command handler and this bounded ASCII hostname grammar otherwise.
+	// The caller resolves the name asynchronously with a deadline.
+	inline bool IsValidSAMForwardHostname (std::string_view host)
+	{
+		if (host.empty () || host.size () > 253) return false;
+		std::size_t start = 0;
+		for (;;)
+		{
+			const auto dot = host.find ('.', start);
+			const auto end = dot == std::string_view::npos ? host.size () : dot;
+			const auto length = end - start;
+			if (!length || length > 63) return false;
+			if (host[start] == '-' || host[end - 1] == '-') return false;
+			for (std::size_t i = start; i < end; ++i)
+			{
+				const unsigned char c = host[i];
+				if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-'))
+					return false;
+			}
+			if (dot == std::string_view::npos) return true;
+			start = end + 1;
+			if (start >= host.size ()) return false;
+		}
+	}
+
 	// Case-insensitive lookup for SAM defaults that share names with I2CP
 	// options (`crypto.tagsToSend`, `clientMessageTimeout`, ...) whose key
 	// spelling is preserved in the destination option mapping.
@@ -711,6 +750,12 @@ namespace client
 	// no usable 32-byte secret is registered; never logs key material.
 	bool ResolveSAMBlindedAuthSecret (
 		const i2p::data::BlindedPublicKey & blinded, std::vector<uint8_t> & secret);
+	// Resolve both the secret-bound blind key and the separate 32-byte
+	// client-auth secret. Fails closed when the b33 requires a blinding
+	// secret or client authentication that is not registered; never logs
+	// secret material.
+	bool ResolveSAMBlindedDestination (
+		std::shared_ptr<const i2p::data::BlindedPublicKey> & blinded, std::vector<uint8_t> & secret);
 
 	// SAM version components are compared numerically, component by
 	// component, like Java's VersionComparator. Concatenating the digits
@@ -1140,6 +1185,11 @@ namespace client
 		void ProcessStreamConnect (std::string_view buf, const char * payload, size_t rem);
 		void ProcessStreamAccept (std::string_view buf);
 		void ProcessStreamForward (std::string_view buf);
+		void CompleteStreamForward (const std::shared_ptr<SAMSession> & session, uint16_t listenPort,
+			const std::string & id, bool silent, const boost::asio::ip::tcp::endpoint & ep);
+		void HandleStreamForwardResolved (std::weak_ptr<SAMSession> session, uint16_t listenPort,
+			std::string id, bool silent, uint64_t generation, const boost::system::error_code & ec,
+			boost::asio::ip::tcp::resolver::results_type endpoints);
 		void ProcessDestGenerate (std::string_view buf);
 		void ProcessNamingLookup (std::string_view buf);
 		void ProcessSessionAdd (std::string_view buf);
@@ -1242,6 +1292,10 @@ namespace client
 		// Listen port this socket accepts/forwards on (0 is the default
 		// streaming destination), recorded when ACCEPT/FORWARD is armed.
 		uint16_t m_ListenPort = 0;
+		// STREAM FORWARD hostname resolution authority. A terminated
+		// socket revokes the generation and cancels the resolver.
+		std::shared_ptr<boost::asio::ip::tcp::resolver> m_ForwardResolver;
+		uint64_t m_ForwardGeneration = 0;
 		// Admission slot of this control connection: a shared counter so the
 		// release is safe even if the bridge is already gone, and an atomic
 		// flag so the slot is released exactly once.

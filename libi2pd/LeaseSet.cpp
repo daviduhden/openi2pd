@@ -1986,7 +1986,8 @@ namespace data
 	}
 
 	LocalEncryptedLeaseSet2::LocalEncryptedLeaseSet2 (std::shared_ptr<const LocalLeaseSet2> ls,
-		const i2p::data::PrivateKeys & keys, int authType, std::shared_ptr<std::vector<AuthPublicKey>> authKeys)
+		const i2p::data::PrivateKeys & keys, int authType, std::shared_ptr<std::vector<AuthPublicKey>> authKeys,
+		std::string_view secret)
 		: LocalLeaseSet2 (ls ? ls->GetIdentity () : nullptr)
 		, m_InnerLeaseSet (ls)
 	{
@@ -2053,7 +2054,12 @@ namespace data
 			return;
 		}
 
-		BlindedPublicKey blindedKey (ls->GetIdentity ());
+		BlindedPublicKey blindedKey (ls->GetIdentity (), false, secret);
+		if (!blindedKey.IsValid () || (blindedKey.RequiresSecret () && !blindedKey.HasSecret ()))
+		{
+			LogPrint (eLogError, "LeaseSet2: Can't blind the LeaseSet destination");
+			return;
+		}
 		auto timestamp = i2p::util::GetSecondsSinceEpoch ();
 		char date[9];
 		i2p::util::GetDateString (timestamp, date);
@@ -2213,12 +2219,17 @@ namespace data
 	}
 
 	LocalEncryptedLeaseSet2::LocalEncryptedLeaseSet2 (
-		std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len)
+		std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len, std::string_view secret)
 		: LocalLeaseSet2 (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, identity, buf, len)
 	{
 		if (!identity) return;
 		// fill inner LeaseSet2
-		auto blindedKey = std::make_shared<BlindedPublicKey> (identity);
+		auto blindedKey = std::make_shared<BlindedPublicKey> (identity, false, secret);
+		if (!blindedKey->IsValid () || (blindedKey->RequiresSecret () && !blindedKey->HasSecret ()))
+		{
+			LogPrint (eLogError, "LeaseSet2: Encrypted LeaseSet destination cannot be blinded with the configured secret");
+			return;
+		}
 		i2p::data::LeaseSet2 ls (buf, len, blindedKey); // inner layer
 		if (ls.IsValid ())
 		{

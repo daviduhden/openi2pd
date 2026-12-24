@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <limits>
 #include <map>
+#include <new>
 #include <string>
 #include <string_view>
 #include <openssl/crypto.h>
@@ -1466,6 +1467,10 @@ namespace garlic
 		std::vector<ReceiveRatchetTagSetPtr> removedTagsets;
 		{
 			std::lock_guard<std::mutex> l (m_TagsMutex);
+			// Lock order: m_TagsMutex -> tagset atomic cleanup metadata and
+			// the tagset's leaf symmetric-key mutex. This block never takes a
+			// session state lock; session callbacks run only after unlock
+			// when removedTagsets is released below.
 			for (auto it = m_ECIESx25519Tags.begin (); it != m_ECIESx25519Tags.end ();)
 			{
 				if (!it->second.tagset || it->second.tagset->IsExpired (ts)
@@ -1488,6 +1493,23 @@ namespace garlic
 					}
 					else
 						++it;
+				}
+			}
+			// A long-lived destination can accumulate an oversized bucket
+			// array after many short sessions or tag expirations. Shrink it
+			// under the same lock after removals so iteration above is safe.
+			// Bucket shrinking is optional maintenance; allocation failure
+			// must not escape cleanup and skip the caller's timer rearm.
+			if (numExpiredTags > 0
+				&& m_ECIESx25519Tags.bucket_count () > 4 * m_ECIESx25519Tags.size () + ECIESX25519_TAGSET_MAX_NUM_TAGS)
+			{
+				try
+				{
+					m_ECIESx25519Tags.rehash (0);
+				}
+				catch (const std::bad_alloc &)
+				{
+					// The map remains valid at its previous bucket count.
 				}
 			}
 		}

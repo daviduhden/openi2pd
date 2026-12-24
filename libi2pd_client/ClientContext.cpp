@@ -1764,6 +1764,10 @@ namespace client
 		if (encType.length () > 0) options.Insert (I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, encType);
 		std::string privKey = GetI2CPStringOption (section, I2CP_PARAM_LEASESET_PRIV_KEY, "");
 		if (privKey.length () > 0) options.Insert (I2CP_PARAM_LEASESET_PRIV_KEY, privKey);
+		// The secret is validated by Destination; never log either the
+		// encoded option or its decoded bytes.
+		std::string leaseSetSecret = GetI2CPStringOption (section, I2CP_PARAM_LEASESET_SECRET, "");
+		if (leaseSetSecret.length () > 0) options.Insert (I2CP_PARAM_LEASESET_SECRET, leaseSetSecret);
 		auto authType = GetI2CPOption (section, I2CP_PARAM_LEASESET_AUTH_TYPE, 0);
 		if (authType != "0") // auth is set
 		{
@@ -1810,12 +1814,53 @@ namespace client
 			options.Insert (I2CP_PARAM_LEASESET_ENCRYPTION_TYPE, value);
 		if (i2p::config::GetOption (prefix + I2CP_PARAM_LEASESET_PRIV_KEY, value) && !value.empty ())
 			options.Insert (I2CP_PARAM_LEASESET_PRIV_KEY, value);
+		if (i2p::config::GetOption (prefix + I2CP_PARAM_LEASESET_SECRET, value) && !value.empty ())
+			options.Insert (I2CP_PARAM_LEASESET_SECRET, value);
 		if (i2p::config::GetOption (prefix + I2CP_PARAM_STREAMING_PROFILE, value))
 			options.Insert (I2CP_PARAM_STREAMING_PROFILE, value);
 		if (i2p::config::GetOption (prefix + I2CP_PARAM_STREAMING_MAX_WINDOW_SIZE, value))
 			options.Insert (I2CP_PARAM_STREAMING_MAX_WINDOW_SIZE, value);
 		if (i2p::config::GetOption (prefix + I2CP_PARAM_STREAMING_MAX_RESENDS, value))
 			options.Insert (I2CP_PARAM_STREAMING_MAX_RESENDS, value);
+	}
+
+	IRCServerOptions ClientContext::ReadIRCServerOptions (
+		const boost::property_tree::ptree & section) const
+	{
+		using Path = boost::property_tree::ptree::path_type;
+		auto option = [&section] (const char * name) -> std::optional<std::string>
+		{
+			auto value = section.get_optional<std::string> (Path (name, '/'));
+			if (!value) return std::nullopt;
+			return *value;
+		};
+		IRCServerOptions options;
+		bool methodSpecified = false;
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_METHOD))
+		{
+			methodSpecified = true;
+			if (!ParseIRCServerMethod (*value, options.method))
+				throw std::invalid_argument ("Invalid IRC server method");
+		}
+		const std::string legacyPassword
+			= section.get<std::string> (Path (I2P_SERVER_TUNNEL_WEBIRC_PASSWORD, '/'), "");
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_PASSWORD))
+			options.webircPassword = *value;
+		else
+			options.webircPassword = legacyPassword;
+		// Preserve the historical tunnel option: a nonempty webircpassword
+		// selected WEBIRC unless the new method option is explicit.
+		if (!methodSpecified && !legacyPassword.empty ())
+			options.method = IRCServerMethod::eWebirc;
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_CLOAK_KEY))
+			options.cloakKey = *value;
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_FAKE_HOSTNAME))
+			options.fakeHostname = *value;
+		if (auto value = option (I2P_SERVER_TUNNEL_IRCSERVER_WEBIRC_SPOOF_IP))
+			options.webircSpoofIP = *value;
+		std::string error;
+		if (!ValidateIRCServerOptions (options, error)) throw std::invalid_argument (error);
+		return options;
 	}
 
 	static size_t GetUDPTunnelMaxWindow (const boost::property_tree::ptree & section)
@@ -2837,10 +2882,9 @@ namespace client
 					}
 					else if (type == I2P_TUNNELS_SECTION_TYPE_IRC)
 					{
-						std::string webircpass
-							= section.second.get<std::string> (I2P_SERVER_TUNNEL_WEBIRC_PASSWORD, "");
+						IRCServerOptions ircOptions = ReadIRCServerOptions (section.second);
 						serverTunnel = std::make_shared<I2PServerTunnelIRC> (
-							name, host, port, localDestination, webircpass, inPort, gzip);
+							name, host, port, localDestination, std::move (ircOptions), inPort, gzip);
 					}
 					else // regular server tunnel by default
 						serverTunnel

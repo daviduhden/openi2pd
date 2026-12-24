@@ -126,7 +126,7 @@ void TestNameRules ()
 	// A label may not contain a doubled hyphen (IDNA "xn--" prefix
 	// position).
 	assert (!IsValidHostName ("foo--bar.i2p"));
-	assert (!IsValidHostName ("xn--site.i2p"));
+	assert (!IsValidHostName ("xn--a.i2p"));
 	assert (IsValidHostName ("foo-bar.i2p"));
 	// A final label of exactly 52 characters is the base32-hash lookalike.
 	assert (!IsValidHostName (std::string (52, 'a') + ".i2p"));

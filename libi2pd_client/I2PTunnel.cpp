@@ -17,6 +17,7 @@
 #include <chrono>
 #include <filesystem>
 #include <stdexcept>
+#include <utility>
 #include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -38,6 +39,192 @@ namespace i2p
 namespace client
 {
 
+	namespace
+	{
+		constexpr size_t MAX_IRC_TAG_BYTES = 256;
+		constexpr size_t MAX_IRC_LINE_LENGTH = 510;
+
+		struct IRCLineParts
+		{
+			std::string_view tags, prefix, verb, rest;
+		};
+
+		bool IrcVerbEquals (std::string_view verb, std::string_view upper)
+		{
+			if (verb.size () != upper.size ()) return false;
+			for (size_t i = 0; i < verb.size (); ++i)
+			{
+				unsigned char ch = static_cast<unsigned char> (verb[i]);
+				if (ch >= 'a' && ch <= 'z') ch = static_cast<unsigned char> (ch - ('a' - 'A'));
+				if (ch != static_cast<unsigned char> (upper[i])) return false;
+			}
+			return true;
+		}
+
+		bool IsAllIrcDigits (std::string_view text)
+		{
+			if (text.empty ()) return false;
+			for (unsigned char ch : text)
+				if (ch < '0' || ch > '9') return false;
+			return true;
+		}
+
+		std::string_view NextIrcToken (std::string_view & rest)
+		{
+			while (!rest.empty () && rest.front () == ' ') rest.remove_prefix (1);
+			if (rest.empty ()) return {};
+			const auto space = rest.find (' ');
+			const auto token = rest.substr (0, space == rest.npos ? rest.size () : space);
+			if (space == rest.npos)
+				rest = {};
+			else
+				rest.remove_prefix (space);
+			return token;
+		}
+
+		bool ParseIRCLine (std::string_view line, bool outbound, IRCLineParts & parts)
+		{
+			parts = {};
+			if (line.empty ()) return false;
+			size_t pos = 0;
+			if (line[pos] == '@')
+			{
+				const auto space = line.find (' ');
+				if (space == line.npos || space <= 1) return false;
+				const auto tagset = line.substr (1, space - 1);
+				if (tagset.size () > MAX_IRC_TAG_BYTES) return false;
+				for (unsigned char ch : tagset)
+					if (ch <= 0x20 || ch == 0x7f) return false;
+				size_t start = 0;
+				while (start < tagset.size ())
+				{
+					const auto semi = tagset.find (';', start);
+					const auto end = semi == tagset.npos ? tagset.size () : semi;
+					if (end == start) return false;
+					const auto pair = tagset.substr (start, end - start);
+					const auto eq = pair.find ('=');
+					const auto key = pair.substr (0, eq);
+					if (key.empty ()) return false;
+					for (unsigned char ch : key)
+					{
+						const bool allowed = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+							|| (ch >= '0' && ch <= '9') || ch == '-' || ch == '+' || ch == '.';
+						if (!allowed) return false;
+					}
+					start = end + 1;
+				}
+				parts.tags = line.substr (0, space);
+				pos = space + 1;
+				if (pos >= line.size () || line[pos] == ' ') return false;
+			}
+			if (line[pos] == ':')
+			{
+				if (outbound) return false;
+				const auto space = line.find (' ', pos);
+				if (space == line.npos || space <= pos + 1) return false;
+				parts.prefix = line.substr (pos, space - pos);
+				pos = space + 1;
+				if (pos >= line.size () || line[pos] == ' ') return false;
+			}
+			if (pos >= line.size () || line[pos] == ' ') return false;
+			const auto space = line.find (' ', pos);
+			const auto verb = line.substr (pos, space == line.npos ? line.size () - pos : space - pos);
+			if (verb.empty () || verb.size () > 32) return false;
+			for (unsigned char ch : verb)
+			{
+				const bool allowed = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
+				if (!allowed) return false;
+			}
+			parts.verb = verb;
+			parts.rest = space == line.npos ? std::string_view {} : line.substr (space + 1);
+			return true;
+		}
+
+		bool IsAllowedInboundCommand (std::string_view verb)
+		{
+			static constexpr std::string_view allowed[] = {
+				"PING", "MODE", "JOIN", "NICK", "QUIT", "PART", "WALLOPS", "ERROR", "KICK", "H",
+				"TOPIC", "AUTHENTICATE", "CAP", "PROTOCTL", "AWAY", "ACCOUNT", "CHGHOST"
+			};
+			for (auto name : allowed)
+				if (IrcVerbEquals (verb, name)) return true;
+			return false;
+		}
+
+		bool IsAllowedOutboundCommand (std::string_view verb)
+		{
+			static constexpr std::string_view allowed[] = {
+				"ACCEPT", "ADMIN", "AUTHENTICATE", "AWAY", "CAP", "COMMANDS", "CYCLE", "DCCALLOW",
+				"DEVOICE", "FPART", "HELPME", "HELPOP", "INVITE", "ISON", "JOIN", "KICK", "KNOCK",
+				"LINKS", "LIST", "LUSERS", "MAP", "MODE", "MOTD", "NAMES", "NICK", "OPER", "PASS",
+				"PONG", "PROTOCTL", "RULES", "SETNAME", "SILENCE", "SSLINFO", "STATS", "TBAN",
+				"TITLE", "TOPIC", "UNINVITE", "USERHOST", "USERS", "VHOST", "WATCH", "WHO", "WHOIS",
+				"WHOWAS", "BOTSERV", "BS", "CHANSERV", "CS", "HELPSERV", "HOSTSERV", "HS",
+				"MEMOSERV", "MS", "NICKSERV", "NS", "OPERSERV", "OS", "STATSERV", "ADCHAT",
+				"ADDMOTD", "ADDOMOTD", "CBAN", "CHATOPS", "CHECK", "CHGHOST", "CHGIDENT", "CHGNAME",
+				"CLOSE", "DCCDENY", "DIE", "ELINE", "FILTER", "GLINE", "GLOBOPS", "GZLINE", "HTM",
+				"JUMPSERVER", "KILL", "KLINE", "LOADMODULE", "LOCKSERV", "LOCOPS", "MKPASSWD",
+				"NACHAT", "NICKLOCK", "NICKUNLOCK", "OLINE", "OPERMOTD", "REHASH", "RELOADMODULE",
+				"RESTART", "RLINE", "SAJOIN", "SAKICK", "SAMODE", "SANICK", "SAPART", "SATOPIC",
+				"SDESC", "SETHOST", "SETIDENT", "SHUN", "SPAMFILTER", "SQUIT", "TEMPSHUN", "TLINE",
+				"UNDCCDENY", "UNLOCKSERV", "WALLOPS", "ZLINE"
+			};
+			for (auto name : allowed)
+				if (IrcVerbEquals (verb, name)) return true;
+			return false;
+		}
+
+		bool MessageStartsDcc (std::string_view message)
+		{
+			while (!message.empty () && (message.front () == ' ' || message.front () == ':')) message.remove_prefix (1);
+			auto starts = [message] (std::string_view prefix)
+			{
+				return message.size () >= prefix.size () && boost::iequals (message.substr (0, prefix.size ()), prefix);
+			};
+			return starts ("DCC ") || starts ("XDCC ");
+		}
+
+		// CTCP is restricted to ACTION; DCC/XDCC and other CTCP are
+		// always dropped because no local DCC helper is enabled.
+		bool FilterIrcChat (std::string_view line, const IRCLineParts & parts, std::string & output)
+		{
+			auto rest = parts.rest;
+			const auto target = NextIrcToken (rest);
+			if (target.empty ()) return false;
+			while (!rest.empty () && rest.front () == ' ') rest.remove_prefix (1);
+			if (rest.empty ()) return false;
+			const bool hasCtcp = line.find ('\x01') != line.npos;
+			if (!hasCtcp)
+			{
+				if (MessageStartsDcc (rest)) return false;
+				output.append (line).append ("\r\n");
+				return true;
+			}
+			size_t markers = 0, first = line.npos, last = line.npos;
+			for (size_t i = 0; i < line.size (); ++i)
+				if (line[i] == '\x01')
+				{
+					if (markers == 0) first = i;
+					last = i;
+					++markers;
+				}
+			if (markers != 2 || first == line.npos || last <= first) return false;
+			const auto ctcp = line.substr (first + 1, last - first - 1);
+			if (ctcp.starts_with ("ACTION ") || ctcp == "ACTION")
+			{
+				output.append (line).append ("\r\n");
+				return true;
+			}
+			return false; // DCC, XDCC and all other CTCP
+		}
+	} // namespace
+
+	IRCClientFilter::IRCClientFilter (bool outbound, std::shared_ptr<std::string> expectedPong)
+		: m_Outbound (outbound)
+		, m_ExpectedPong (expectedPong ? std::move (expectedPong) : std::make_shared<std::string> ())
+	{
+	}
+
 	IRCClientFilter::~IRCClientFilter ()
 	{
 		if (!m_Line.empty ()) OPENSSL_cleanse (m_Line.data (), m_Line.size ());
@@ -48,89 +235,121 @@ namespace client
 		return !m_Line.empty () && now - m_Started >= std::chrono::seconds (30);
 	}
 
-	namespace
+	void IRCClientFilter::FilterLine (std::string_view line, std::string & output)
 	{
-		// Host header values must be one bounded token without CR, LF,
-		// tabs, controls or interior spaces. Leading/trailing spaces are
-		// trimmed like Java's config handling; line breaks are rejected
-		// rather than silently stripped.
-		bool NormalizeHostHeaderValue (std::string_view input, std::string & output)
+		bool hasCtcp = false;
+		for (unsigned char ch : line)
 		{
-			while (!input.empty () && (input.front () == ' ' || input.front () == '\t')) input.remove_prefix (1);
-			while (!input.empty () && (input.back () == ' ' || input.back () == '\t')) input.remove_suffix (1);
-			if (input.size () > FilterDefinition::MAX_TARGET_LENGTH) return false;
-			for (const unsigned char ch : input)
-				if (ch <= 0x20 || ch == 0x7f) return false;
-			output.assign (input);
-			return true;
+			if (ch == 0x01)
+			{
+				hasCtcp = true;
+				continue;
+			}
+			if (ch < 0x20 || ch == 0x7f) return;
 		}
-
-		// Closed grammar for automated client commands. Free text
-		// remains user-controlled. Tags, CTCP and DCC stay disabled.
-		void FilterIRCLine (std::string_view line, bool outbound, std::string & output)
+		IRCLineParts parts;
+		if (!ParseIRCLine (line, m_Outbound, parts)) return;
+		if (hasCtcp && !(IrcVerbEquals (parts.verb, "PRIVMSG") || IrcVerbEquals (parts.verb, "NOTICE"))) return;
+		if (!m_Outbound)
 		{
-			if (line.empty () || line.starts_with (' ') || line.starts_with ('@')) return;
-			for (unsigned char ch : line)
-				if (ch < 32 || ch == 127) return;
-			auto text = line;
-			auto take = [&text] ()
+			if (IsAllIrcDigits (parts.verb))
 			{
-				auto token = text.substr (0, text.find (' '));
-				text.remove_prefix (token.size ());
-				while (text.starts_with (' ')) text.remove_prefix (1);
-				return token;
-			};
-			if (line.starts_with (':'))
-			{
-				if (outbound || take ().size () <= 1) return;
-			}
-			const auto verb = take ();
-			if (verb.empty ()) return;
-			auto is = [verb] (std::string_view name) { return boost::iequals (verb, name); };
-			if (is ("NOTICE") || is ("PRIVMSG"))
-			{
-				if (take ().empty ()) return;
-				while (text.starts_with (':') || text.starts_with (' ')) text.remove_prefix (1);
-				if (text.empty () || boost::iequals (text.substr (0, 3), "DCC")) return;
-			}
-			else if (outbound)
-			{
-				if (is ("USER"))
-				{
-					output.append ("USER i2p 0 * :I2P\r\n");
-					return;
-				}
-				if (is ("PING") || is ("PONG"))
-				{
-					auto nonce = take ();
-					if (nonce.starts_with (':')) nonce.remove_prefix (1);
-					if (nonce.empty () || nonce.size () > 64
-						|| nonce.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
-							!= nonce.npos) return;
-					output.append (is ("PING") ? "PING :" : "PONG :").append (nonce).append ("\r\n");
-					return;
-				}
-				if (is ("QUIT"))
-				{
-					output.append ("QUIT\r\n");
-					return;
-				}
-				if (!(is ("NICK") || is ("JOIN") || is ("PART") || is ("MODE") || is ("CAP")
-					|| is ("WHO") || is ("WHOIS") || is ("LIST") || is ("NAMES") || is ("TOPIC")
-					|| is ("AWAY") || is ("INVITE") || is ("KICK") || is ("ISON"))) return;
-			}
-			else if (!(is ("PING") || is ("PONG") || is ("JOIN") || is ("PART") || is ("MODE")
-				|| is ("QUIT") || is ("CAP") || is ("NICK") || is ("KICK") || is ("TOPIC") || is ("INVITE")
-				|| is ("ERROR") || (verb.size () == 3 && verb.find_first_not_of ("0123456789") == verb.npos)))
+				output.append (line).append ("\r\n");
 				return;
-			output.append (line).append ("\r\n");
+			}
+			if (IrcVerbEquals (parts.verb, "PONG"))
+			{
+				if (m_ExpectedPong && !m_ExpectedPong->empty ())
+				{
+					output.append (*m_ExpectedPong).append ("\r\n");
+					m_ExpectedPong->clear ();
+				}
+				else
+					output.append (line).append ("\r\n");
+				return;
+			}
+			if (IrcVerbEquals (parts.verb, "PRIVMSG") || IrcVerbEquals (parts.verb, "NOTICE"))
+			{
+				FilterIrcChat (line, parts, output);
+				return;
+			}
+			if (IsAllowedInboundCommand (parts.verb)) output.append (line).append ("\r\n");
+			return;
 		}
+		if (IrcVerbEquals (parts.verb, "PING"))
+		{
+			m_ExpectedPong->clear ();
+			auto rest = parts.rest;
+			const auto first = NextIrcToken (rest);
+			if (first.empty ())
+			{
+				output.append ("PING\r\n");
+				return;
+			}
+			const auto second = NextIrcToken (rest);
+			const auto extra = NextIrcToken (rest);
+			if (second.empty ())
+			{
+				output.append ("PING ").append (first).append ("\r\n");
+				return;
+			}
+			if (!extra.empty ()) return;
+			output.append ("PING ").append (first).append ("\r\n");
+			m_ExpectedPong->assign ("PONG ").append (second).append (" :").append (first);
+			return;
+		}
+		if (IrcVerbEquals (parts.verb, "USER"))
+		{
+			auto rest = parts.rest;
+			const auto username = NextIrcToken (rest);
+			const auto second = NextIrcToken (rest);
+			while (!rest.empty () && rest.front () == ' ') rest.remove_prefix (1);
+			if (username.empty () || second.empty () || rest.empty ()) return;
+			output.append ("USER ").append (username).push_back (' ');
+			// Java preserves the numeric mode when RFC 2812 form is used
+			// and replaces only a nonnumeric hostname field.
+			if (IsAllIrcDigits (second))
+				output.append (second);
+			else
+				output.append ("hostname");
+			output.push_back (' ');
+			output.append (rest).append ("\r\n");
+			return;
+		}
+		if (IrcVerbEquals (parts.verb, "PART"))
+		{
+			auto rest = parts.rest;
+			const auto channel = NextIrcToken (rest);
+			if (channel.empty ()) return;
+			output.append ("PART ").append (channel).append (" :leaving\r\n");
+			return;
+		}
+		if (IrcVerbEquals (parts.verb, "QUIT"))
+		{
+			output.append ("QUIT :leaving\r\n");
+			return;
+		}
+		if (IrcVerbEquals (parts.verb, "PRIVMSG") || IrcVerbEquals (parts.verb, "NOTICE"))
+		{
+			FilterIrcChat (line, parts, output);
+			return;
+		}
+		if (IsAllowedOutboundCommand (parts.verb)) output.append (line).append ("\r\n");
 	}
 
 	bool IRCClientFilter::Feed (std::string_view input, std::string & output, Clock::time_point now)
 	{
 		output.clear ();
-		if (Expired (now) || input.size () > I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE) return false;
+		auto fail = [this] ()
+		{
+			if (!m_Line.empty ())
+			{
+				OPENSSL_cleanse (m_Line.data (), m_Line.size ());
+				m_Line.clear ();
+			}
+			return false;
+		};
+		if (Expired (now) || input.size () > I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE) return fail ();
 		if (!m_Count || now - m_Window >= std::chrono::minutes (1))
 		{
 			m_Window = now;
@@ -142,21 +361,377 @@ namespace client
 			if (m_Line.empty ()) m_Started = now;
 			if (ch == '\n')
 			{
-				if (++m_Count > (m_Outbound ? 240u : 4096u)) return false;
+				if (++m_Count > (m_Outbound ? 240u : 4096u)) return fail ();
 				auto line = std::string_view (m_Line);
 				if (line.ends_with ('\r')) line.remove_suffix (1);
-				if (line.size () > 510) return false;
-				FilterIRCLine (line, m_Outbound, output);
+				if (line.size () > MAX_IRC_LINE_LENGTH) return fail ();
+				FilterLine (line, output);
 				if (!m_Line.empty ()) OPENSSL_cleanse (m_Line.data (), m_Line.size ());
 				m_Line.clear ();
 			}
 			else
 			{
-				if (m_Line.size () >= 511 || m_Line.ends_with ('\r') || ch == '\0') return false;
+				if (m_Line.size () >= MAX_IRC_LINE_LENGTH + 1 || m_Line.ends_with ('\r') || ch == '\0')
+					return fail ();
 				m_Line.push_back (ch);
 			}
 		}
 		return true;
+	}
+
+	IRCServerOptions & IRCServerOptions::operator= (const IRCServerOptions & other)
+	{
+		if (this == &other) return *this;
+		if (!cloakKey.empty ()) OPENSSL_cleanse (cloakKey.data (), cloakKey.size ());
+		if (!webircPassword.empty ())
+			OPENSSL_cleanse (webircPassword.data (), webircPassword.size ());
+		method = other.method;
+		cloakKey = other.cloakKey;
+		fakeHostname = other.fakeHostname;
+		webircPassword = other.webircPassword;
+		webircSpoofIP = other.webircSpoofIP;
+		return *this;
+	}
+
+	IRCServerOptions::~IRCServerOptions ()
+	{
+		if (!cloakKey.empty ()) OPENSSL_cleanse (cloakKey.data (), cloakKey.size ());
+		if (!webircPassword.empty ())
+			OPENSSL_cleanse (webircPassword.data (), webircPassword.size ());
+	}
+
+	namespace
+	{
+		std::string_view TrimIRCOption (std::string_view value)
+		{
+			while (!value.empty () && (value.front () == ' ' || value.front () == '\t' || value.front () == '\r'
+				|| value.front () == '\n'))
+				value.remove_prefix (1);
+			while (!value.empty () && (value.back () == ' ' || value.back () == '\t' || value.back () == '\r'
+				|| value.back () == '\n'))
+				value.remove_suffix (1);
+			return value;
+		}
+
+		bool ValidateIRCHostname (std::string_view value)
+		{
+			if (value.empty () || value.size () > 255) return false;
+			for (size_t i = 0; i < value.size (); ++i)
+			{
+				const unsigned char ch = static_cast<unsigned char> (value[i]);
+				if (ch == '%')
+				{
+					if (++i >= value.size () || (value[i] != 'f' && value[i] != 'c')) return false;
+					continue;
+				}
+				const bool allowed = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+					|| (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '_';
+				if (!allowed) return false;
+			}
+			return true;
+		}
+
+		bool ValidateIRCToken (std::string_view value, size_t maxLength)
+		{
+			if (value.empty () || value.size () > maxLength) return false;
+			for (unsigned char ch : value)
+				if (ch <= 0x20 || ch == 0x7f) return false;
+			return true;
+		}
+	} // namespace
+
+	bool ParseIRCServerMethod (std::string_view text, IRCServerMethod & method)
+	{
+		const auto value = TrimIRCOption (text);
+		if (boost::iequals (value, "user"))
+		{
+			method = IRCServerMethod::eUser;
+			return true;
+		}
+		if (boost::iequals (value, "webirc"))
+		{
+			method = IRCServerMethod::eWebirc;
+			return true;
+		}
+		return false;
+	}
+
+	bool ValidateIRCServerOptions (const IRCServerOptions & options, std::string & error)
+	{
+		error.clear ();
+		if (options.method != IRCServerMethod::eUser && options.method != IRCServerMethod::eWebirc)
+		{
+			error = "invalid IRC server method";
+			return false;
+		}
+		if (!ValidateIRCHostname (options.fakeHostname))
+		{
+			error = "invalid IRC fakeHostname";
+			return false;
+		}
+		if (!ValidateIRCToken (options.webircSpoofIP, 64))
+		{
+			error = "invalid IRC webircSpoofIP";
+			return false;
+		}
+		boost::system::error_code addressError;
+		boost::asio::ip::make_address (options.webircSpoofIP, addressError);
+		if (addressError)
+		{
+			error = "invalid IRC webircSpoofIP address";
+			return false;
+		}
+		if (!options.webircPassword.empty ()
+			&& !ValidateIRCToken (options.webircPassword, 256))
+		{
+			error = "invalid IRC webircPassword";
+			return false;
+		}
+		if (options.method == IRCServerMethod::eWebirc && options.webircPassword.empty ())
+		{
+			error = "IRC webirc method requires webircPassword";
+			return false;
+		}
+		const auto cloak = TrimIRCOption (options.cloakKey);
+		if (options.cloakKey.size () > 256 || cloak.find ('\0') != cloak.npos
+			|| cloak.find ('\r') != cloak.npos || cloak.find ('\n') != cloak.npos)
+		{
+			error = "invalid IRC cloakKey";
+			return false;
+		}
+		return true;
+	}
+
+	std::array<uint8_t, 32> DeriveIRCServerCloakKey (std::string_view passphrase)
+	{
+		const auto trimmed = TrimIRCOption (passphrase);
+		std::array<uint8_t, 32> key {};
+		unsigned int length = 0;
+		if (EVP_Digest (trimmed.data (), trimmed.size (), key.data (), &length, EVP_sha256 (), nullptr) != 1
+			|| length != key.size ())
+			throw std::runtime_error ("Unable to derive IRC cloak key");
+		return key;
+	}
+
+	std::string FormatIRCServerCloakHost (const i2p::data::IdentityEx & identity,
+		const std::array<uint8_t, 32> & cloakKey, std::string_view fakeHostname)
+	{
+		const size_t identityLength = identity.GetFullLen ();
+		if (!identityLength || identityLength > 4096) return {};
+		std::vector<uint8_t> input (identityLength + cloakKey.size ());
+		if (identity.ToBuffer (input.data (), identityLength) != identityLength) return {};
+		std::memcpy (input.data () + identityLength, cloakKey.data (), cloakKey.size ());
+		std::array<uint8_t, 32> digest {};
+		unsigned int digestLength = 0;
+		if (EVP_Digest (input.data (), input.size (), digest.data (), &digestLength, EVP_sha256 (), nullptr) != 1
+			|| digestLength != digest.size ())
+			return {};
+		const auto full = identity.GetIdentHash ().ToBase32 ();
+		const auto cloaked = i2p::data::ByteStreamToBase32 (digest.data (), digest.size ());
+		std::string result (fakeHostname);
+		auto replaceAll = [&result] (std::string_view token, std::string_view value)
+		{
+			size_t pos = 0;
+			while ((pos = result.find (token, pos)) != std::string::npos)
+			{
+				result.replace (pos, token.size (), value);
+				pos += value.size ();
+			}
+		};
+		replaceAll ("%f", full);
+		replaceAll ("%c", cloaked);
+		return result;
+	}
+
+	std::string FormatIRCServerWebIrcCommand (
+		const IRCServerOptions & options, std::string_view cloakedHostname)
+	{
+		if (options.method != IRCServerMethod::eWebirc || options.webircPassword.empty ()
+			|| cloakedHostname.empty () || !ValidateIRCToken (options.webircPassword, 256)
+			|| !ValidateIRCToken (options.webircSpoofIP, 64))
+			return {};
+		std::string command = "WEBIRC ";
+		command.append (options.webircPassword)
+			.append (" cgiirc ")
+			.append (cloakedHostname)
+			.push_back (' ');
+		command.append (options.webircSpoofIP).append ("\r\n");
+		return command;
+	}
+
+	IRCServerRegistrationParser::IRCServerRegistrationParser (std::string cloakedHostname,
+		Clock::time_point started)
+		: m_Hostname (std::move (cloakedHostname))
+		, m_Started (started)
+	{
+	}
+
+	IRCServerRegistrationParser::~IRCServerRegistrationParser ()
+	{
+		Clear ();
+		if (!m_Hostname.empty ()) OPENSSL_cleanse (m_Hostname.data (), m_Hostname.size ());
+	}
+
+	void IRCServerRegistrationParser::Clear ()
+	{
+		if (!m_Line.empty ()) OPENSSL_cleanse (m_Line.data (), m_Line.size ());
+		if (!m_Pending.empty ()) OPENSSL_cleanse (m_Pending.data (), m_Pending.size ());
+		m_Line.clear ();
+		m_Pending.clear ();
+	}
+
+	bool IRCServerRegistrationParser::Expired (Clock::time_point now) const
+	{
+		return now >= m_Started + std::chrono::seconds (TIMEOUT_SECONDS);
+	}
+
+	IRCServerRegistrationParser::Result IRCServerRegistrationParser::Feed (
+		std::string_view input, std::string & output, Clock::time_point now)
+	{
+		output.clear ();
+		if (m_Failed) return Result::eRegistrationError;
+		if (m_Complete)
+		{
+			output.assign (input);
+			return Result::eComplete;
+		}
+		if (Expired (now))
+		{
+			m_Failed = true;
+			Clear ();
+			return Result::eTimeout;
+		}
+		for (size_t i = 0; i < input.size (); ++i)
+		{
+			const char ch = input[i];
+			if (ch == '\n')
+			{
+				if (m_Lines >= MAX_LINES)
+				{
+					m_Failed = true;
+					Clear ();
+					return Result::eRegistrationError;
+				}
+				++m_Lines;
+				std::string_view line (m_Line);
+				if (line.ends_with ('\r')) line.remove_suffix (1);
+				auto badProtocol = [] (std::string_view value)
+				{
+					static constexpr std::string_view bad[] = { "GET ", "HEAD ", "POST ",
+						"GNUTELLA CONNECT", "\023BitTorrent protocol" };
+					for (auto prefix : bad)
+						if (value.starts_with (prefix)) return true;
+					return false;
+				};
+				if (m_Lines == 1 && badProtocol (line))
+				{
+					m_Failed = true;
+					Clear ();
+					return Result::eRegistrationError;
+				}
+				auto trim = [] (std::string_view value)
+				{
+					while (!value.empty () && (value.front () == ' ' || value.front () == '\t'))
+						value.remove_prefix (1);
+					while (!value.empty () && (value.back () == ' ' || value.back () == '\t'))
+						value.remove_suffix (1);
+					return value;
+				};
+				const auto trimmed = trim (line);
+				if (trimmed.empty () || (m_Lines == 1 && badProtocol (trimmed)))
+				{
+					m_Failed = true;
+					Clear ();
+					return Result::eRegistrationError;
+				}
+				std::array<std::string_view, 5> fields {};
+				size_t count = 0, pos = 0;
+				while (pos < trimmed.size () && count < fields.size ())
+				{
+					while (pos < trimmed.size () && trimmed[pos] == ' ') ++pos;
+					if (pos >= trimmed.size ()) break;
+					if (count + 1 == fields.size ())
+					{
+						fields[count++] = trimmed.substr (pos);
+						break;
+					}
+					const auto end = trimmed.find (' ', pos);
+					if (end == std::string_view::npos)
+					{
+						fields[count++] = trimmed.substr (pos);
+						break;
+					}
+					fields[count++] = trimmed.substr (pos, end - pos);
+					pos = end;
+				}
+				size_t idx = 0;
+				if (count && fields[0].front () == ':') ++idx;
+				if (idx >= count)
+				{
+					m_Failed = true;
+					Clear ();
+					return Result::eRegistrationError;
+				}
+				const auto command = fields[idx++];
+				if (IrcVerbEquals (command, "USER"))
+				{
+					if (count < idx + 4)
+					{
+						m_Failed = true;
+						Clear ();
+						return Result::eRegistrationError;
+					}
+					m_Pending.append ("USER ");
+					m_Pending.append (fields[idx]);
+					m_Pending.push_back (' ');
+					m_Pending.append (m_Hostname);
+					m_Pending.push_back (' ');
+					m_Pending.append (fields[idx + 2]);
+					m_Pending.push_back (' ');
+					m_Pending.append (fields[idx + 3]);
+					m_Pending.append ("\r\n");
+				}
+				else
+				{
+					m_Pending.append (trimmed);
+					m_Pending.append ("\r\n");
+				}
+				if (m_Pending.size () > MAX_REGISTRATION_BYTES)
+				{
+					m_Failed = true;
+					Clear ();
+					return Result::eRegistrationError;
+				}
+				const bool complete = IrcVerbEquals (command, "USER") || IrcVerbEquals (command, "SERVER");
+				if (!m_Line.empty ()) OPENSSL_cleanse (m_Line.data (), m_Line.size ());
+				m_Line.clear ();
+				if (complete)
+				{
+					m_Complete = true;
+					output.swap (m_Pending);
+					if (!m_Pending.empty ()) OPENSSL_cleanse (m_Pending.data (), m_Pending.size ());
+					m_Pending.clear ();
+					if (i + 1 < input.size ())
+						output.append (input.substr (i + 1));
+					return Result::eComplete;
+				}
+				continue;
+			}
+			if (ch == '\0' || (static_cast<unsigned char> (ch) < 0x20 && ch != '\r'))
+			{
+				m_Failed = true;
+				Clear ();
+				return Result::eRegistrationError;
+			}
+			if (m_Line.size () >= MAX_LINE_LENGTH - 1)
+			{
+				m_Failed = true;
+				Clear ();
+				return Result::eRegistrationError;
+			}
+			m_Line.push_back (ch);
+		}
+		return Result::ePending;
 	}
 
 	void I2PTunnelConnection::CheckIRCDeadline ()
@@ -582,6 +1157,7 @@ namespace client
 	{
 		auto admission = ListenerGuard ();
 		if (m_Listener) m_Listener->deadline.reset ();
+		OnWriteCompleted ();
 		if (ecode)
 		{
 			if (ecode != boost::asio::error::operation_aborted)
@@ -618,7 +1194,10 @@ namespace client
 				if (len > 0) // still some data
 					Write (m_StreamBuffer, len);
 				else // no more data
+				{
+					OnConnectionEnded ();
 					Terminate ();
+				}
 			}
 		}
 	}
@@ -637,7 +1216,10 @@ namespace client
 				else if (ecode == boost::asio::error::timed_out && m_Stream && m_Stream->IsOpen ())
 					StreamReceive ();
 				else
+				{
+					OnConnectionEnded ();
 					Terminate ();
+				}
 			}
 			else
 				Terminate ();
@@ -927,81 +1509,301 @@ namespace client
 		}
 	}
 
+	namespace
+	{
+		constexpr std::string_view IRC_ERR_UNAVAILABLE
+			= ":ircserver.i2p 499 you :This I2P IRC server is unavailable. It may be down or undergoing "
+			  "maintenance. Please try again later.\r\n";
+		constexpr std::string_view IRC_ERR_REGISTRATION = ":ircserver.i2p 499 you :Bad registration.\r\n";
+		constexpr std::string_view IRC_ERR_TIMEOUT = ":ircserver.i2p 499 you :Timeout registering.\r\n";
+		constexpr std::string_view IRC_ERR_EOF = ":ircserver.i2p 499 you :EOF while registering.\r\n";
+	} // namespace
+
 	I2PTunnelConnectionIRC::I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner,
 		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target,
 		const std::string & webircpass, std::shared_ptr<boost::asio::ssl::context> sslCtx)
 		: I2PTunnelConnection (owner, stream, target, sslCtx)
 		, m_From (stream ? stream->GetRemoteIdentity () : nullptr)
-		, m_NeedsWebIrc (webircpass.length () ? true : false)
-		, m_WebircPass (webircpass)
+		, m_Options ([&webircpass] ()
+			  {
+				  IRCServerOptions options;
+				  options.webircPassword = webircpass;
+				  options.method = webircpass.empty () ? IRCServerMethod::eUser : IRCServerMethod::eWebirc;
+				  return options;
+			  } ())
 	{
+		std::string error;
+		if (!ValidateIRCServerOptions (m_Options, error)) throw std::invalid_argument (error);
+		if (m_Options.cloakKey.empty ())
+			i2p::crypto::FillRandomBytes (m_CloakKey);
+		else
+		{
+			m_CloakKey = DeriveIRCServerCloakKey (m_Options.cloakKey);
+			OPENSSL_cleanse (m_Options.cloakKey.data (), m_Options.cloakKey.size ());
+			m_Options.cloakKey.clear ();
+		}
+	}
+
+	I2PTunnelConnectionIRC::I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner,
+		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target,
+		IRCServerOptions options, std::shared_ptr<boost::asio::ssl::context> sslCtx)
+		: I2PTunnelConnection (owner, stream, target, sslCtx)
+		, m_From (stream ? stream->GetRemoteIdentity () : nullptr)
+		, m_Options (std::move (options))
+	{
+		std::string error;
+		if (!ValidateIRCServerOptions (m_Options, error)) throw std::invalid_argument (error);
+		if (m_Options.cloakKey.empty ())
+			i2p::crypto::FillRandomBytes (m_CloakKey);
+		else
+		{
+			m_CloakKey = DeriveIRCServerCloakKey (m_Options.cloakKey);
+			OPENSSL_cleanse (m_Options.cloakKey.data (), m_Options.cloakKey.size ());
+			m_Options.cloakKey.clear ();
+		}
+	}
+
+	I2PTunnelConnectionIRC::I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner,
+		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target,
+		IRCServerOptions options, const std::array<uint8_t, 32> & cloakKey,
+		std::shared_ptr<boost::asio::ssl::context> sslCtx)
+		: I2PTunnelConnection (owner, stream, target, sslCtx)
+		, m_From (stream ? stream->GetRemoteIdentity () : nullptr)
+		, m_Options (std::move (options))
+		, m_CloakKey (cloakKey)
+	{
+		std::string error;
+		if (!ValidateIRCServerOptions (m_Options, error)) throw std::invalid_argument (error);
+		if (!m_Options.cloakKey.empty ())
+		{
+			OPENSSL_cleanse (m_Options.cloakKey.data (), m_Options.cloakKey.size ());
+			m_Options.cloakKey.clear ();
+		}
 	}
 
 	I2PTunnelConnectionIRC::~I2PTunnelConnectionIRC ()
 	{
-		if (!m_WebircPass.empty ()) OPENSSL_cleanse (m_WebircPass.data (), m_WebircPass.size ());
+		CancelRegistrationTimer ();
+		m_Registration.reset ();
+		ClearOutput ();
+		OPENSSL_cleanse (m_CloakKey.data (), m_CloakKey.size ());
+	}
+
+	void I2PTunnelConnectionIRC::ClearOutput ()
+	{
+		if (!m_OutPacket.empty ())
+		{
+			OPENSSL_cleanse (m_OutPacket.data (), m_OutPacket.size ());
+			m_OutPacket.clear ();
+		}
+	}
+
+	void I2PTunnelConnectionIRC::CancelRegistrationTimer ()
+	{
+		if (m_RegistrationTimer) m_RegistrationTimer->cancel ();
+		m_RegistrationTimer.reset ();
+	}
+
+	std::string I2PTunnelConnectionIRC::BuildCloakedHostname () const
+	{
+		if (!m_From) return {};
+		return FormatIRCServerCloakHost (*m_From, m_CloakKey, m_Options.fakeHostname);
+	}
+
+	void I2PTunnelConnectionIRC::ArmRegistrationTimer ()
+	{
+		if (m_Options.method != IRCServerMethod::eUser || m_RegistrationTimer || m_Terminated)
+			return;
+		auto owner = GetOwner ();
+		if (!owner) return;
+		try
+		{
+			if (m_RegistrationStarted.time_since_epoch ().count () == 0)
+				m_RegistrationStarted = std::chrono::steady_clock::now ();
+			m_RegistrationTimer = std::make_unique<boost::asio::steady_timer> (owner->GetService (),
+				std::chrono::seconds (IRCServerRegistrationParser::TIMEOUT_SECONDS));
+			m_RegistrationTimer->async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
+				{
+					if (ec) return;
+					if (auto self = weak.lock ()) self->HandleRegistrationTimeout ();
+				});
+		}
+		catch (...)
+		{
+			m_RegistrationTimer.reset ();
+			FailRegistration (IRC_ERR_UNAVAILABLE);
+		}
+	}
+
+	void I2PTunnelConnectionIRC::HandleRegistrationTimeout ()
+	{
+		if (m_Terminated || m_Failed || m_RegistrationDone
+			|| m_Options.method != IRCServerMethod::eUser)
+			return;
+		FailRegistration (IRC_ERR_TIMEOUT);
+	}
+
+	void I2PTunnelConnectionIRC::FailRegistration (std::string_view reply)
+	{
+		if (m_Terminated || m_Failed || m_RegistrationDone) return;
+		m_Failed = true;
+		CancelRegistrationTimer ();
+		m_Registration.reset ();
+		ClearOutput ();
+		if (reply.empty ()) return Terminate ();
+		WriteToStream (reinterpret_cast<const uint8_t *> (reply.data ()), reply.size ());
+		Terminate ();
+	}
+
+	void I2PTunnelConnectionIRC::CompleteRegistration (std::string & output)
+	{
+		m_RegistrationDone = true;
+		CancelRegistrationTimer ();
+		m_Registration.reset ();
+		ClearOutput ();
+		m_OutPacket.assign (output);
+		if (!output.empty ())
+		{
+			OPENSSL_cleanse (output.data (), output.size ());
+			output.clear ();
+		}
+		if (m_OutPacket.empty ())
+		{
+			StreamReceive ();
+			return;
+		}
+		I2PTunnelConnection::Write (
+			reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
+	}
+
+	void I2PTunnelConnectionIRC::Established ()
+	{
+		if (m_Options.method == IRCServerMethod::eUser) ArmRegistrationTimer ();
+		if (m_Terminated || m_Failed) return;
+		I2PTunnelConnection::Established ();
+	}
+
+	void I2PTunnelConnectionIRC::OnWriteCompleted ()
+	{
+		ClearOutput ();
+	}
+
+	void I2PTunnelConnectionIRC::OnConnectionEnded ()
+	{
+		if (m_Terminated || m_Failed || m_RegistrationDone || m_Options.method != IRCServerMethod::eUser)
+			return;
+		m_Failed = true;
+		CancelRegistrationTimer ();
+		m_Registration.reset ();
+		ClearOutput ();
+		WriteToStream (reinterpret_cast<const uint8_t *> (IRC_ERR_EOF.data ()), IRC_ERR_EOF.size ());
+	}
+
+	void I2PTunnelConnectionIRC::Terminate ()
+	{
+		if (!m_Terminated)
+		{
+			m_Terminated = true;
+			CancelRegistrationTimer ();
+			m_Registration.reset ();
+			ClearOutput ();
+		}
+		I2PTunnelConnection::Terminate ();
 	}
 
 	void I2PTunnelConnectionIRC::Write (const uint8_t * buf, size_t len)
 	{
 		// Identity is required before formatting any upstream data, including
 		// the WEBIRC credential. Never attribute an anonymous stream locally.
+		if (m_Terminated || m_Failed || IsClosed ()) return;
 		if (!m_From)
 		{
 			Terminate ();
 			return;
 		}
-		m_OutPacket.str ("");
-		if (m_NeedsWebIrc)
+		const std::string_view input = len && buf
+			? std::string_view (reinterpret_cast<const char *> (buf), len)
+			: std::string_view { };
+		if (m_Options.method == IRCServerMethod::eWebirc && !m_RegistrationDone)
 		{
-			auto socket = GetSocket ();
-			if (!socket)
+			ClearOutput ();
+			if (!m_WebircSent)
 			{
-				Terminate ();
-				return;
-			}
-			boost::system::error_code endpointError;
-			const auto local = socket->local_endpoint (endpointError);
-			if (endpointError)
-			{
-				Terminate ();
-				return;
-			}
-			m_NeedsWebIrc = false;
-			m_OutPacket << "WEBIRC " << m_WebircPass << " cgiirc "
-						<< context.GetAddressBook ().ToAddress (m_From->GetIdentHash ()) << " "
-						<< i2p::util::net::FormatAddress (local.address ()) << std::endl;
-		}
-
-		m_InPacket.clear ();
-		m_InPacket.write ((const char *)buf, len);
-
-		while (!m_InPacket.eof () && !m_InPacket.fail ())
-		{
-			std::string line;
-			std::getline (m_InPacket, line);
-			if (line.length () == 0 && m_InPacket.eof ()) m_InPacket.str ("");
-			auto pos = line.find ("USER");
-			if (!pos) // start of line
-			{
-				pos = line.find (" ");
-				if (pos != std::string::npos) pos = line.find (" ", pos + 1);
-				auto nextpos = (pos != std::string::npos) ? line.find (" ", pos + 1) : std::string::npos;
-				if (pos == std::string::npos || nextpos == std::string::npos)
-					m_OutPacket << line << '\n'; // malformed USER line, pass through unmodified
-				else
+				const auto host = BuildCloakedHostname ();
+				if (host.empty ())
 				{
-					m_OutPacket << line.substr (0, pos + 1);
-					m_OutPacket << context.GetAddressBook ().ToAddress (m_From->GetIdentHash ());
-					m_OutPacket << line.substr (nextpos) << '\n';
+					FailRegistration (IRC_ERR_UNAVAILABLE);
+					return;
 				}
+				auto command = FormatIRCServerWebIrcCommand (m_Options, host);
+				if (command.empty ())
+				{
+					FailRegistration (IRC_ERR_UNAVAILABLE);
+					return;
+				}
+				m_WebircSent = true;
+				m_OutPacket = std::move (command);
 			}
-			else
-				m_OutPacket << line << '\n';
+			m_OutPacket.append (input);
+			if (m_OutPacket.empty ())
+			{
+				StreamReceive ();
+				return;
+			}
+			I2PTunnelConnection::Write (
+				reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
+			return;
 		}
-		// view() references m_OutPacket, which remains valid until the
-		// asynchronous write completes
-		I2PTunnelConnection::Write ((const uint8_t *)m_OutPacket.view ().data (), m_OutPacket.view ().size ());
+		if (m_RegistrationDone)
+		{
+			ClearOutput ();
+			m_OutPacket.assign (input);
+			if (m_OutPacket.empty ())
+			{
+				StreamReceive ();
+				return;
+			}
+			I2PTunnelConnection::Write (
+				reinterpret_cast<const uint8_t *> (m_OutPacket.data ()), m_OutPacket.size ());
+			return;
+		}
+		ArmRegistrationTimer ();
+		if (!m_Registration)
+		{
+			const auto host = BuildCloakedHostname ();
+			if (host.empty ())
+			{
+				FailRegistration (IRC_ERR_UNAVAILABLE);
+				return;
+			}
+			auto started = m_RegistrationStarted.time_since_epoch ().count ()
+				? m_RegistrationStarted : std::chrono::steady_clock::now ();
+			m_Registration = std::make_unique<IRCServerRegistrationParser> (host, started);
+		}
+		std::string output;
+		const auto result = m_Registration->Feed (input, output, std::chrono::steady_clock::now ());
+		switch (result)
+		{
+		case IRCServerRegistrationParser::Result::ePending:
+			if (!output.empty ())
+			{
+				OPENSSL_cleanse (output.data (), output.size ());
+				output.clear ();
+			}
+			StreamReceive ();
+			break;
+		case IRCServerRegistrationParser::Result::eComplete:
+			CompleteRegistration (output);
+			break;
+		case IRCServerRegistrationParser::Result::eTimeout:
+			if (!output.empty ()) OPENSSL_cleanse (output.data (), output.size ());
+			FailRegistration (IRC_ERR_TIMEOUT);
+			break;
+		case IRCServerRegistrationParser::Result::eRegistrationError:
+			if (!output.empty ()) OPENSSL_cleanse (output.data (), output.size ());
+			FailRegistration (IRC_ERR_REGISTRATION);
+			break;
+		}
 	}
 
 	// One accepted local connection waiting for its destination stream.
@@ -1598,8 +2400,8 @@ namespace client
 
 	void I2PServerTunnel::SetLimitAction (std::string_view limitAction)
 	{
-		m_HTTPUnavailable = limitAction == "http503" && SupportsHTTPRejection ();
-		m_HTTPRejection = m_HTTPUnavailable || (limitAction == "http" && SupportsHTTPRejection ());
+		m_HTTPRejection = false;
+		m_HTTPConfig = {};
 		if (limitAction.empty ())
 		{
 			// Filter denials are silent by default; streaming limits keep the
@@ -1608,18 +2410,47 @@ namespace client
 			m_LimitActionConfigured = false;
 			return;
 		}
-		m_LimitActionConfigured = true;
 		if (limitAction == "reset")
-			m_AccessRejectAction = TunnelAccessRejectAction::eReset;
-		else if (limitAction == "drop" || m_HTTPRejection)
-			m_AccessRejectAction = TunnelAccessRejectAction::eDrop;
-		else
 		{
-			LogPrint (eLogWarning, "I2PTunnel: unsupported limitAction for ", m_Name,
-				"; using the default reset action for limits and drop for filter denials");
-			m_AccessRejectAction = TunnelAccessRejectAction::eDrop;
-			m_LimitActionConfigured = false;
+			m_LimitActionConfigured = true;
+			m_AccessRejectAction = TunnelAccessRejectAction::eReset;
+			return;
 		}
+		if (limitAction == "drop")
+		{
+			m_LimitActionConfigured = true;
+			m_AccessRejectAction = TunnelAccessRejectAction::eDrop;
+			return;
+		}
+		if (SupportsHTTPRejection ())
+		{
+			if (limitAction == "http")
+				m_HTTPConfig.kind = i2p::stream::HTTPRejectionConfig::Kind::e429;
+			else if (limitAction == "http503")
+				m_HTTPConfig.kind = i2p::stream::HTTPRejectionConfig::Kind::e503;
+			else
+			{
+				std::string decoded, error;
+				if (!i2p::stream::DecodeHTTPRejectionResponse (limitAction, decoded, error))
+				{
+					LogPrint (eLogWarning, "I2PTunnel: invalid limitAction response for ", m_Name, ": ", error,
+						"; using the default reset action for limits and drop for filter denials");
+					m_AccessRejectAction = TunnelAccessRejectAction::eDrop;
+					m_LimitActionConfigured = false;
+					return;
+				}
+				m_HTTPConfig.kind = i2p::stream::HTTPRejectionConfig::Kind::eCustom;
+				m_HTTPConfig.custom = std::move (decoded);
+			}
+			m_HTTPRejection = true;
+			m_LimitActionConfigured = true;
+			m_AccessRejectAction = TunnelAccessRejectAction::eDrop;
+			return;
+		}
+		LogPrint (eLogWarning, "I2PTunnel: unsupported limitAction for ", m_Name,
+			"; using the default reset action for limits and drop for filter denials");
+		m_AccessRejectAction = TunnelAccessRejectAction::eDrop;
+		m_LimitActionConfigured = false;
 	}
 
 	void I2PServerTunnel::SetLocalAddress (const std::string & localAddress)
@@ -1817,7 +2648,7 @@ namespace client
 					if (!tunnel || !tunnel->IsRunning () || tunnel->m_Generation.load () != generation) return false;
 					if (filter) return filter->EvaluateNow (peer).allow;
 					return !tunnel->m_IsAccessList || tunnel->m_AccessList.count (peer) != 0;
-				}, m_HTTPUnavailable);
+				}, m_HTTPConfig);
 		}
 		else
 			destination->SetHTTPRejectionPredicate ({});
@@ -2043,14 +2874,36 @@ namespace client
 
 	I2PServerTunnelIRC::I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,
 		std::shared_ptr<ClientDestination> localDestination, const std::string & webircpass, uint16_t inport, bool gzip)
-		: I2PServerTunnel (name, address, port, localDestination, inport, gzip)
-		, m_WebircPass (webircpass)
+		: I2PServerTunnelIRC (name, address, port, std::move (localDestination), [&webircpass] ()
+			  {
+				  IRCServerOptions options;
+				  options.webircPassword = webircpass;
+				  options.method = webircpass.empty () ? IRCServerMethod::eUser : IRCServerMethod::eWebirc;
+				  return options;
+			  } (), inport, gzip)
 	{
+	}
+
+	I2PServerTunnelIRC::I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,
+		std::shared_ptr<ClientDestination> localDestination, IRCServerOptions options, uint16_t inport, bool gzip)
+		: I2PServerTunnel (name, address, port, std::move (localDestination), inport, gzip)
+		, m_Options (std::move (options))
+	{
+		std::string error;
+		if (!ValidateIRCServerOptions (m_Options, error)) throw std::invalid_argument (error);
+		if (m_Options.cloakKey.empty ())
+			i2p::crypto::FillRandomBytes (m_CloakKey);
+		else
+		{
+			m_CloakKey = DeriveIRCServerCloakKey (m_Options.cloakKey);
+			OPENSSL_cleanse (m_Options.cloakKey.data (), m_Options.cloakKey.size ());
+			m_Options.cloakKey.clear ();
+		}
 	}
 
 	I2PServerTunnelIRC::~I2PServerTunnelIRC ()
 	{
-		if (!m_WebircPass.empty ()) OPENSSL_cleanse (m_WebircPass.data (), m_WebircPass.size ());
+		OPENSSL_cleanse (m_CloakKey.data (), m_CloakKey.size ());
 	}
 
 	std::shared_ptr<I2PTunnelConnection> I2PServerTunnelIRC::CreateI2PConnection (
@@ -2058,7 +2911,7 @@ namespace client
 	{
 		if (!stream || !stream->GetRemoteIdentity ()) return nullptr;
 		return std::make_shared<I2PTunnelConnectionIRC> (
-			shared_from_this (), stream, target, m_WebircPass, GetSSLCtx ());
+			shared_from_this (), stream, target, m_Options, m_CloakKey, GetSSLCtx ());
 	}
 
 	// ---------------------------------------------------------------

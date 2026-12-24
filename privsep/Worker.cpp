@@ -45,6 +45,7 @@
 #include <sched.h>
 #include <cstdio>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -65,6 +66,29 @@ namespace i2p::privsep
 {
 namespace
 {
+	/*
+	 * SELinux role-transition outcome. Only DisabledNotConfined is a
+	 * no-op: SELinux is absent/disabled, the current type is outside
+	 * openi2pd_*, or the role domain is already active. A confined
+	 * spawn that cannot read its current context, cannot parse it or
+	 * has no mapped role domain is an Error and must fail closed before
+	 * fork. Prepared carries the exec context built before fork so the
+	 * child only performs syscalls.
+	 */
+	enum class SELinuxExecState
+	{
+		DisabledNotConfined,
+		Prepared,
+		Error
+	};
+
+	struct SELinuxExecContext
+	{
+		SELinuxExecState state = SELinuxExecState::DisabledNotConfined;
+		std::string context;
+		const char * error = nullptr;
+	};
+
 #if defined(__linux__)
 	/*
 	 * Optional SELinux role transition. The worker re-executes the same
@@ -73,10 +97,12 @@ namespace
 	 * openi2pd_* domain, replace the type component of its current
 	 * context with the role domain and write that context to
 	 * /proc/self/attr/exec before execve. Outside that confined policy
-	 * (including systems without SELinux) the helper is a no-op.
+	 * (including systems without SELinux) the helper is a no-op; every
+	 * inconclusive or unmapped confined case fails closed.
 	 */
 	constexpr const char * SELINUX_CURRENT_PATH = "/proc/self/attr/current";
 	constexpr const char * SELINUX_EXEC_PATH = "/proc/self/attr/exec";
+	constexpr const char * SELINUX_POLICY_ENFORCE_PATH = "/sys/fs/selinux/enforce";
 
 	const char * SELinuxRoleType (WorkerRole role) noexcept
 	{
@@ -98,46 +124,109 @@ namespace
 		return nullptr;
 	}
 
-	std::string PrepareSELinuxExecContext (WorkerRole role)
+	// SELinux's policy filesystem is absent when SELinux is disabled or
+	// not built into the running kernel. A malformed context without it
+	// belongs to another LSM or a non-SELinux host, not to a confined
+	// openi2pd process. Any other stat failure (for example a policy
+	// denial) conservatively counts as present so the spawn fails closed.
+	bool SELinuxPolicyFilesystemPresent () noexcept
 	{
-		const char * target = SELinuxRoleType (role);
-		if (!target) return { };
+		struct stat status { };
+		if (::stat (SELINUX_POLICY_ENFORCE_PATH, &status) == 0) return true;
+		return errno != ENOENT && errno != ENOTDIR;
+	}
+
+	SELinuxExecContext PrepareSELinuxExecContext (WorkerRole role)
+	{
+		SELinuxExecContext result;
 		const int fd = ::open (SELINUX_CURRENT_PATH, O_RDONLY | O_CLOEXEC);
-		if (fd < 0) return { };
+		if (fd < 0)
+		{
+			const int openError = errno;
+			if ((openError == ENOENT || openError == ENOTDIR) && !SELinuxPolicyFilesystemPresent ()) return result;
+			result.state = SELinuxExecState::Error;
+			result.error = "cannot open SELinux current context";
+			return result;
+		}
 		std::array<char, 512> buffer { };
 		size_t length = 0;
-		while (length + 1 < buffer.size ())
+		bool readFailed = false;
+		bool overflow = false;
+		while (true)
 		{
-			const ssize_t received = ::read (fd, buffer.data () + length, buffer.size () - 1 - length);
+			if (length == buffer.size ())
+			{
+				overflow = true;
+				break;
+			}
+			const ssize_t received = ::read (fd, buffer.data () + length, buffer.size () - length);
 			if (received < 0 && errno == EINTR) continue;
-			if (received <= 0) break;
+			if (received < 0)
+			{
+				readFailed = true;
+				break;
+			}
+			if (received == 0) break;
 			length += static_cast<size_t> (received);
 		}
 		::close (fd);
 		while (length > 0 && (buffer[length - 1] == '\0' || buffer[length - 1] == '\n' || buffer[length - 1] == '\r'))
 			--length;
-		if (length == 0 || length + 1 >= buffer.size ()) return { };
+		if (readFailed || overflow || length == 0)
+		{
+			if (!SELinuxPolicyFilesystemPresent ()) return result;
+			result.state = SELinuxExecState::Error;
+			result.error = readFailed ? "cannot read SELinux current context"
+				: (overflow ? "SELinux current context is too long" : "empty SELinux current context");
+			return result;
+		}
 		const std::string_view current (buffer.data (), length);
 		const auto first = current.find (':');
-		if (first == std::string_view::npos) return { };
-		const auto second = current.find (':', first + 1);
-		if (second == std::string_view::npos) return { };
-		const auto third = current.find (':', second + 1);
-		if (third == std::string_view::npos) return { };
+		const auto second = first == std::string_view::npos ? std::string_view::npos : current.find (':', first + 1);
+		const auto third
+			= second == std::string_view::npos ? std::string_view::npos : current.find (':', second + 1);
+		if (first == std::string_view::npos || second == std::string_view::npos
+			|| third == std::string_view::npos)
+		{
+			if (!SELinuxPolicyFilesystemPresent ()) return result;
+			result.state = SELinuxExecState::Error;
+			result.error = "malformed SELinux current context";
+			return result;
+		}
 		const auto currentType = current.substr (second + 1, third - second - 1);
-		if (currentType.rfind ("openi2pd_", 0) != 0 || currentType == target) return { };
+		if (currentType.empty ())
+		{
+			if (!SELinuxPolicyFilesystemPresent ()) return result;
+			result.state = SELinuxExecState::Error;
+			result.error = "malformed SELinux current context";
+			return result;
+		}
+		if (currentType.rfind ("openi2pd_", 0) != 0) return result;
+		const char * target = SELinuxRoleType (role);
+		if (!target)
+		{
+			result.state = SELinuxExecState::Error;
+			result.error = "SELinux worker role has no domain mapping";
+			return result;
+		}
+		if (currentType == target) return result;
 		std::string context;
 		context.reserve (current.size () - currentType.size () + std::strlen (target));
 		context.append (current.substr (0, second + 1));
 		context.append (target);
 		context.append (current.substr (third));
-		return context;
+		result.state = SELinuxExecState::Prepared;
+		result.context = std::move (context);
+		return result;
 	}
 
 	// Async-signal-safe once the context was prepared before fork.
-	bool ApplySELinuxExecContext (std::string_view context) noexcept
+	bool ApplySELinuxExecContext (const SELinuxExecContext & prepared) noexcept
 	{
-		if (context.empty ()) return true;
+		if (prepared.state == SELinuxExecState::Error) return false;
+		if (prepared.state == SELinuxExecState::DisabledNotConfined) return true;
+		const std::string_view context (prepared.context);
+		if (context.empty ()) return false;
 		const int fd = ::open (SELINUX_EXEC_PATH, O_WRONLY | O_CLOEXEC);
 		if (fd < 0) return false;
 		size_t offset = 0;
@@ -380,7 +469,7 @@ namespace
 	 */
 	[[noreturn]] void ExecWorkerChild (WorkerRole role, const std::string & executable, int channelFd,
 		int parentChannelFd, int inheritedRootFd, const std::array<uint8_t, WORKER_HELLO_NONCE_SIZE> & nonce,
-		const WorkerCredentials & credentials, [[maybe_unused]] std::string_view selinuxContext)
+		const WorkerCredentials & credentials, [[maybe_unused]] const SELinuxExecContext & selinuxContext)
 	{
 		// Restarts fork from the multi-threaded router. Drop to the
 		// configured service identity first, so every later descriptor
@@ -446,9 +535,9 @@ namespace
 				role, nonce, static_cast<uint32_t> (::geteuid ()), static_cast<uint32_t> (::getegid ())))
 			_exit (127);
 #if defined(__linux__)
-		// A confined core fails closed when the role context cannot be
-		// installed; an unconfined or non-SELinux host passes an empty
-		// context and keeps the existing behavior.
+		// A confined core fails closed when the prepared role context
+		// cannot be installed. The parent already rejected Error before
+		// fork; Apply repeats the check so the child can never proceed.
 		if (!ApplySELinuxExecContext (selinuxContext)) _exit (127);
 #endif
 		// dup2 cleared FD_CLOEXEC on fd3/fd4/fd5; everything above is
@@ -1057,8 +1146,8 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 	// spawn. An unresolved (or unauthorised root) identity is refused here
 	// instead of being discovered by the exec'ed worker.
 	const WorkerCredentials credentials = GetWorkerCredentials ();
-	if (credentials.uid == 0)
-		return i2p::unexpected (std::string ("worker identity is unresolved: refusing to spawn as uid 0"));
+	if (credentials.uid == 0 || credentials.gid == 0)
+		return i2p::unexpected (std::string ("worker identity is unresolved: refusing to spawn with uid 0 or gid 0"));
 	if (rootFd >= 0 && !WorkerRoleTakesInheritedRoot (*roleId))
 		return i2p::unexpected (std::string ("worker role does not accept an inherited root"));
 	if (rootFd < 0 && WorkerRoleTakesInheritedRoot (*roleId))
@@ -1073,6 +1162,14 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 	const std::string executable = executableOverride.empty () ? ExecutablePath () : std::string (executableOverride);
 	if (!IsSpawnableExecutablePath (executable))
 		return i2p::unexpected (std::string ("worker executable path is not frozen"));
+#if defined(__linux__)
+	const SELinuxExecContext selinuxContext = PrepareSELinuxExecContext (*roleId);
+	if (selinuxContext.state == SELinuxExecState::Error)
+		return i2p::unexpected (std::string ("worker SELinux transition failed: ")
+			+ (selinuxContext.error ? selinuxContext.error : "unknown error"));
+#else
+	const SELinuxExecContext selinuxContext;
+#endif
 	// Bind the exec'ed role to this spawn. The nonce is generated here and
 	// travels to the child through fork memory; only the child, which
 	// knows its post-drop identity, writes the record.
@@ -1098,11 +1195,6 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 	}
 	const int channelFd = child.Fd ();
 	const int parentChannelFd = parent.Fd ();
-#if defined(__linux__)
-	const std::string selinuxContext = PrepareSELinuxExecContext (*roleId);
-#else
-	const std::string_view selinuxContext;
-#endif
 	pid_t pid = fork ();
 	if (pid < 0)
 	{
@@ -1151,11 +1243,19 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 	const auto roleId = WorkerRoleFromName (role);
 	if (!roleId) return i2p::unexpected ("unknown worker role");
 	const WorkerCredentials credentials = GetWorkerCredentials ();
-	if (credentials.uid == 0)
-		return i2p::unexpected (std::string ("worker identity is unresolved: refusing to spawn as uid 0"));
+	if (credentials.uid == 0 || credentials.gid == 0)
+		return i2p::unexpected (std::string ("worker identity is unresolved: refusing to spawn with uid 0 or gid 0"));
 	const auto executable = ExecutablePath ();
 	if (!IsSpawnableExecutablePath (executable))
 		return i2p::unexpected (std::string ("worker executable path is not frozen"));
+#if defined(__linux__)
+	const SELinuxExecContext selinuxContext = PrepareSELinuxExecContext (*roleId);
+	if (selinuxContext.state == SELinuxExecState::Error)
+		return i2p::unexpected (std::string ("worker SELinux transition failed: ")
+			+ (selinuxContext.error ? selinuxContext.error : "unknown error"));
+#else
+	const SELinuxExecContext selinuxContext;
+#endif
 	std::array<uint8_t, WORKER_HELLO_NONCE_SIZE> nonce { };
 	StackSecretWipe nonceWipe (nonce);
 	if (!PlatformRandomBytes (nonce.data (), nonce.size ()))
@@ -1183,11 +1283,6 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 	}
 	const int channelFd = pair->second.Fd ();
 	const int parentChannelFd = pair->first.Fd ();
-#if defined(__linux__)
-	const std::string selinuxContext = PrepareSELinuxExecContext (*roleId);
-#else
-	const std::string_view selinuxContext;
-#endif
 	const pid_t intermediate = ::fork ();
 	if (intermediate < 0)
 	{

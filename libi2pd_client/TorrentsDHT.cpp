@@ -1713,9 +1713,12 @@ namespace torrents
 
 	void TorrentsDHT::HandleGetPeersResponsePeersAndAnnounce (std::shared_ptr<RequestInfo> info,
 		const std::vector<std::string_view> & peers, std::optional<GetPeersToken> token,
-		const i2p::data::IdentHash & toIdent, uint16_t toPort)
+		const i2p::data::IdentHash &, uint16_t)
 	{
 		if (!info || !CanPublish (info->torrent)) return;
+		// A reply carrying both peers and a token still contributes to the
+		// one bounded announce batch after the iterative lookup finishes.
+		if (token && info->lastNode) info->AddNodeToken (info->lastNode, *token);
 		if (!info->torrent->IsComplete ())
 		{
 			std::vector<i2p::data::IdentHash> decoded;
@@ -1728,11 +1731,10 @@ namespace torrents
 				m_Tunnel.ConnectToNewPeers (info->torrent, newPeers, ePeerConnectionOriginDHT);
 			}
 		}
-		LogPrint (eLogDebug, "TorrentsDHT: Send announce to ", toIdent.ToBase64 ());
-		if (token) SendAnnouncePeerQuery (info, *token, toIdent, toPort);
 		// A peers reply (including an empty list after removing the
-		// requester) does not end discovery; continue toward the remaining
-		// closest nodes.
+		// requester) does not end discovery or trigger an inline announce;
+		// continue toward the remaining closest nodes. SendNextGetPeersQuery
+		// announces once after the lookup has no closer nodes left.
 		SendNextGetPeersQuery (info);
 	}
 
