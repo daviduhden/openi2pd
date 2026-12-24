@@ -1175,7 +1175,7 @@ like($stderr, qr/VCS source checksum must be SKIP/,
     write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
 });
 is($exit_code, 1, 'stale .SRCINFO pkgver exits 1');
-like($stderr, qr/\.SRCINFO:3: pkgver is 9[.]9[.]9, expected 1[.]2[.]3/,
+like($stderr, qr/\.SRCINFO: line 3: pkgver is 9[.]9[.]9, expected 1[.]2[.]3/,
     '.SRCINFO parser diagnoses stale pkgver');
 
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
@@ -1185,7 +1185,7 @@ like($stderr, qr/\.SRCINFO:3: pkgver is 9[.]9[.]9, expected 1[.]2[.]3/,
     write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
 });
 is($exit_code, 1, 'stale .SRCINFO source exits 1');
-like($stderr, qr/\.SRCINFO:8: source is .*expected/,
+like($stderr, qr/\.SRCINFO: line 8: source is .*expected/,
     '.SRCINFO parser diagnoses stale source');
 
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
@@ -1195,7 +1195,7 @@ like($stderr, qr/\.SRCINFO:8: source is .*expected/,
     write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
 });
 is($exit_code, 1, 'stale .SRCINFO checksum exits 1');
-like($stderr, qr/\.SRCINFO:9: sha256sums is \Q$NEW_SHA\E/,
+like($stderr, qr/\.SRCINFO: line 9: sha256sums is \Q$NEW_SHA\E/,
     '.SRCINFO parser diagnoses stale checksum');
 
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
@@ -1215,7 +1215,7 @@ like($stderr, qr/duplicate pkgver assignment/,
     write_file($tree, 'contrib/artix/openi2pd-openrc/.SRCINFO', $text);
 });
 is($exit_code, 1, 'Artix init stale .SRCINFO exits 1');
-like($stderr, qr/contrib\/artix\/openi2pd-openrc\/[.]SRCINFO:3: pkgver/,
+like($stderr, qr/contrib\/artix\/openi2pd-openrc\/[.]SRCINFO: line 3: pkgver/,
     'Artix .SRCINFO diagnostic names path, line and field');
 
 # Documentation inventory, navigation and relative links.
