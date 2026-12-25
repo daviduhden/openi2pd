@@ -139,6 +139,7 @@ set(I2PD_TESTS
   test-tui-protocol
   test-tui-live-config
   test-sybil-analysis
+  test-sybil-persistence
   test-identicon-render
   test-tui-terminal
   test-tui-pipe-name

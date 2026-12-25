@@ -72,6 +72,7 @@ namespace data
 		{
 			double points = 0.0;
 			std::vector<std::string> reasons;
+			std::vector<double> reasonPoints;
 			bool hasEntry = false;
 		};
 
@@ -185,19 +186,15 @@ namespace data
 			return std::to_string (hours) + "h " + std::to_string (minutes % 60) + "m";
 		}
 
-		std::string TooMuchReason (std::string reason)
-		{
-			if (reason.size () > SYBIL_MAX_REASON_LENGTH)
-				reason.resize (SYBIL_MAX_REASON_LENGTH);
-			return reason;
-		}
-
 		void AddPoints (Accumulator & accumulator, double points, std::string reason)
 		{
 			accumulator.hasEntry = true;
 			accumulator.points += points;
 			if (accumulator.reasons.size () < SYBIL_MAX_REASONS_PER_ROUTER)
-				accumulator.reasons.push_back (TooMuchReason (std::move (reason)));
+			{
+				accumulator.reasons.push_back (SanitizeSybilReason (reason));
+				accumulator.reasonPoints.push_back (points);
+			}
 		}
 
 		NormalizedRouter NormalizeRouter (const SybilRouterFacts & facts)
@@ -678,6 +675,111 @@ namespace data
 		}
 	}
 
+	namespace
+	{
+		bool DecodeUtf8 (std::string_view value, size_t index,
+			uint32_t & codePoint, size_t & length)
+		{
+			const uint8_t lead = static_cast<uint8_t> (value[index]);
+			if (lead < 0x80)
+			{
+				codePoint = lead;
+				length = 1;
+				return true;
+			}
+			size_t need = 0;
+			uint32_t result = 0;
+			uint32_t minimum = 0;
+			if ((lead & 0xE0) == 0xC0)
+			{
+				need = 2;
+				result = lead & 0x1F;
+				minimum = 0x80;
+			}
+			else if ((lead & 0xF0) == 0xE0)
+			{
+				need = 3;
+				result = lead & 0x0F;
+				minimum = 0x800;
+			}
+			else if ((lead & 0xF8) == 0xF0)
+			{
+				need = 4;
+				result = lead & 0x07;
+				minimum = 0x10000;
+			}
+			else
+				return false;
+			if (index > value.size () || need > value.size () - index)
+				return false;
+			for (size_t i = 1; i < need; ++i)
+			{
+				const uint8_t next = static_cast<uint8_t> (value[index + i]);
+				if ((next & 0xC0) != 0x80)
+					return false;
+				result = (result << 6) | (next & 0x3F);
+			}
+			if (result < minimum || result > 0x10FFFF
+				|| (result >= 0xD800 && result <= 0xDFFF))
+				return false;
+			codePoint = result;
+			length = need;
+			return true;
+		}
+
+		bool IsStrippedBidi (uint32_t codePoint)
+		{
+			return codePoint == 0x061C || codePoint == 0x200E
+				|| codePoint == 0x200F || codePoint == 0xFEFF
+				|| (codePoint >= 0x202A && codePoint <= 0x202E)
+				|| (codePoint >= 0x2066 && codePoint <= 0x2069);
+		}
+
+		bool IsControlCodePoint (uint32_t codePoint)
+		{
+			return codePoint < 0x20 || codePoint == 0x7F
+				|| (codePoint >= 0x80 && codePoint <= 0x9F)
+				|| codePoint == 0x2028 || codePoint == 0x2029;
+		}
+	}
+
+	std::string SanitizeSybilReason (std::string_view text)
+	{
+		std::string result;
+		result.reserve (std::min (text.size (), SYBIL_MAX_REASON_LENGTH));
+		size_t index = 0;
+		while (index < text.size ()
+			&& result.size () < SYBIL_MAX_REASON_LENGTH)
+		{
+			uint32_t codePoint = 0;
+			size_t length = 0;
+			if (!DecodeUtf8 (text, index, codePoint, length))
+			{
+				if (result.size () < SYBIL_MAX_REASON_LENGTH)
+					result.push_back ('_');
+				++index;
+				continue;
+			}
+			if (IsStrippedBidi (codePoint))
+			{
+				index += length;
+				continue;
+			}
+			if (IsControlCodePoint (codePoint))
+			{
+				if (result.size () < SYBIL_MAX_REASON_LENGTH)
+					result.push_back (' ');
+				index += length;
+				continue;
+			}
+			if (length > SYBIL_MAX_REASON_LENGTH - result.size ())
+				break;
+			result.append (text.data () + index, length);
+			index += length;
+		}
+		return result;
+	}
+
 	double SybilBiLog2 (const IdentHash & distance)
 	{
 		const uint8_t * bytes = distance.data ();
@@ -785,6 +887,7 @@ namespace data
 			entry.hash = routers[index].hash;
 			entry.points = accumulators[index].points;
 			entry.reasons = std::move (accumulators[index].reasons);
+			entry.reasonPoints = std::move (accumulators[index].reasonPoints);
 			report.entries.push_back (std::move (entry));
 		}
 		return report;

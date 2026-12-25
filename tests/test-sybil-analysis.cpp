@@ -705,10 +705,13 @@ void TestHardCaps ()
 		assert (report.entries.size () == 1);
 		const SybilEntry & entry = report.entries[0];
 		assert (entry.reasons.size () == SYBIL_MAX_REASONS_PER_ROUTER);
+		assert (entry.reasonPoints.size () == entry.reasons.size ());
 		// 64 destinations, each with one close routing key: 966 each.
 		assert (Near (entry.points, 64.0 * 966.0));
-		for (const auto & reason : entry.reasons)
+		for (size_t i = 0; i < entry.reasons.size (); ++i)
 		{
+			const auto & reason = entry.reasons[i];
+			assert (Near (entry.reasonPoints[i], 966.0));
 			assert (reason.size () <= SYBIL_MAX_REASON_LENGTH);
 			assert (reason.find ('<') == std::string::npos);
 			assert (reason.find ('&') == std::string::npos);
@@ -896,6 +899,61 @@ void TestProfilePoints ()
 		assert (std::isfinite (PointsFor (report, half.hash)));
 	}
 }
+
+void TestReasonPoints ()
+{
+	SybilAnalysisRequest request = BaseRequest ();
+	request.ourFamilyName = "ours";
+	request.localIpv4 = V4 (10, 1, 2, 3);
+	SybilRouterFacts router = Router (MakeHash (0x10, 0));
+	router.ipv4 = V4 (10, 1, 2, 3);
+	router.family.status = SybilFamilyStatus::BadSignature;
+	router.family.name = "ours";
+	router.runtimeBanned = true;
+	const std::vector<SybilRouterFacts> routers { router };
+	const SybilReport report = AnalyzeSybil (request, routers);
+	const SybilEntry * entry = FindEntry (report, router.hash);
+	assert (entry != nullptr);
+	assert (entry->reasonPoints.size () == entry->reasons.size ());
+	assert (entry->reasons.size () == 3);
+	assert (Near (entry->reasonPoints[0], SYBIL_POINTS_BAD_OUR_FAMILY));
+	assert (Near (entry->reasonPoints[1], SYBIL_POINTS_US_IPV4_32));
+	assert (Near (entry->reasonPoints[2], SYBIL_POINTS_BANLIST));
+	double reasonSum = 0.0;
+	for (double points : entry->reasonPoints) reasonSum += points;
+	assert (Near (reasonSum, entry->points));
+	assert (Near (entry->points, 100.0 + 25.0 + 10.0));
+}
+
+void TestReasonSanitization ()
+{
+	std::string controls = "a";
+	controls.push_back ('\0');
+	controls += "b\r\nc\x1f" "d";
+	controls.push_back ('\x7f');
+	controls += "e";
+	const std::string cleaned = SanitizeSybilReason (controls);
+	assert (cleaned == "a b  c d e");
+	for (char ch : cleaned)
+		assert (ch >= 0x20 && ch != 0x7f);
+
+	const std::string bidi
+		= "x\xE2\x80\xAEy\xE2\x81\xA6z\xD8\x9Cq\xC2\x85w\xEF\xBB\xBFv";
+	assert (SanitizeSybilReason (bidi) == "xyzq wv");
+
+	assert (SanitizeSybilReason ("a\xFF") == "a_");
+	assert (SanitizeSybilReason ("a\xC3") == "a_");
+	assert (SanitizeSybilReason ("\xC0\xAF") == "__");
+
+	std::string atLimit (158, 'a');
+	atLimit += "\xC3\xA9";
+	assert (SanitizeSybilReason (atLimit).size () == 160);
+	std::string splitLimit (159, 'a');
+	splitLimit += "\xC3\xA9";
+	const std::string truncated = SanitizeSybilReason (splitLimit);
+	assert (truncated.size () == 159);
+	assert (SanitizeSybilReason (std::string (200, 'A')).size ()
+		== SYBIL_MAX_REASON_LENGTH);
 }
 
 int main ()
@@ -914,5 +972,7 @@ int main ()
 	TestHardCaps ();
 	TestDestinationProximity ();
 	TestProfilePoints ();
+	TestReasonPoints ();
+	TestReasonSanitization ();
 	return 0;
 }

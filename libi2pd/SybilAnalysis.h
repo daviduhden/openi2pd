@@ -175,11 +175,16 @@ namespace data
 
 	/// Bounded per-router result. points includes all scored reasons
 	/// even when the reasons list reached the per-router cap.
+	/// reasonPoints is parallel to reasons: entry i is the point value
+	/// added for reasons[i]. It may be shorter than reasons when a
+	/// caller constructs an entry directly; persistence treats missing
+	/// values as 0.0.
 	struct SybilEntry
 	{
 		IdentHash hash {};
 		double points = 0.0;
 		std::vector<std::string> reasons;
+		std::vector<double> reasonPoints;
 	};
 
 	/// Bounded report. entries is ordered by points descending, then by
@@ -224,6 +229,14 @@ namespace data
 	/// Java 2.14.1 Util.biLog2 over a big-endian 256-bit XOR distance.
 	/// Returns -1.0 for the all-zero Java BigInteger input.
 	double SybilBiLog2 (const IdentHash & distance);
+
+	/// Sanitize untrusted reason text into bounded plain text. The
+	/// result is at most SYBIL_MAX_REASON_LENGTH bytes, strips bidi
+	/// and BOM format controls, replaces C0/DEL/C1 and line/paragraph
+	/// separators with spaces, replaces invalid UTF-8 with '_' and
+	/// truncates only on a complete UTF-8 code point boundary. HTML
+	/// is never interpreted; printable text is retained as data.
+	std::string SanitizeSybilReason (std::string_view text);
 
 	/// Locale-independent fixed two-decimal formatting for report
 	/// reasons and presentation. Non-finite input returns "0.00".

@@ -750,6 +750,7 @@ set(LIBI2PD_SOURCES
   "${LIBI2PD_DIR}/SSU2Session.cpp"
   "${LIBI2PD_DIR}/Streaming.cpp"
   "${LIBI2PD_DIR}/SybilAnalysis.cpp"
+  "${LIBI2PD_DIR}/SybilPersistence.cpp"
   "${LIBI2PD_DIR}/Timestamp.cpp"
   "${LIBI2PD_DIR}/TransitTunnel.cpp"
   "${LIBI2PD_DIR}/Transports.cpp"
