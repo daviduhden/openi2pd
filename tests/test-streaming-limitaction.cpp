@@ -63,6 +63,14 @@ struct Fixture
 		defaultDestination = owner->CreateStreamingDestination (0);
 		portDestination = owner->CreateStreamingDestination (5555);
 	}
+	~Fixture ()
+	{
+		// ClientDestination owns the registered streaming destinations and
+		// each destination retains its owner; stop without an io thread to
+		// break that cycle before LeakSanitizer checks the fixture.
+		service.stop ();
+		owner->Stop ();
+	}
 };
 
 std::string ResponseText (const std::unique_ptr<i2p::stream::Packet> & response)

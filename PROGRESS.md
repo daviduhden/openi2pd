@@ -11304,3 +11304,23 @@ durable/BEP 12/endgame/layered bandwidth, `NET-172`/`SEC-025`, global
 privilege separation/core write-denying policy, Android device/UI/SAF,
 SELinux/AppArmor enforcing, package/service runtime and all
 current-revision manual CI/Java differential evidence.
+
+## Completion-continuation regression corrections (2026-12-25, static)
+
+Manual runs on the static continuation exposed only test/CI regressions
+plus two real lifetime defects. On `274cb8c7f`, Linux (OpenSSL 3.x/4.x
+including the reduced no-BitTorrent build), OpenBSD, Android unit builds,
+Packaging/service validation, Security, Agent Knowledge, TSan and
+CodeQL passed; Validation failed only ASan/UBSan (TF-1010) and Windows
+failed only MSYS2 `test-i2pcontrol-credential` (TF-1010). The corrections
+are: `SendExtendedMsg()` keeps `p`/`upload_only` encoded strings alive
+until `CreateDictionary()` serializes them; the streaming-limitaction
+fixture stops the context then owner to break the registered destination
+cycle; Windows credential absence accepts `ERROR_PATH_NOT_FOUND`; and
+stale stopped/removed tracker timers retire without charging failure.
+`71a09abad`, `69af2727e`, `274cb8c7f` and `7ced696c3` addressed the test
+expectations, fixture arguments, tracker timer and Windows absence path;
+the ASan lifetime fixes and documentation are in the next commit. All
+status stays Implemented / static, Pending CI compilation and Pending CI
+tests until the complete fresh manual matrix passes on the corrected
+revision. Historical matrix evidence is unchanged.

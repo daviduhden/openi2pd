@@ -1201,6 +1201,13 @@ so asynchronous lookups complete even when registration is refused.
   vector/string copies; the compatibility `std::string`/`std::vector` secret
   APIs and config/auth strings remain residuals under CRY-237. Regression:
   `test-secure-bytes`.
+- The December 25 sanitizer batch exposed a production variant of the
+  temporary `string_view` bug: BEP 10 `SendExtendedMsg()` passed
+  `CreateInteger()` results directly into a field vector and then read
+  them after the full-expression temporaries died. Keep every encoded
+  value in a local string until its consumer finishes, and check inline
+  arguments in `emplace_back`/aggregate initializers as well as returned
+  views.
 - The 2026-11-02 sanitizer batch found two test-fixture lifetime bugs where a
   parser/decoder returned `string_view` into a temporary input (blocklist and
   torrent DHT). Keep backing strings alive for the full lifetime of returned

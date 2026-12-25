@@ -1358,3 +1358,23 @@ survived the Gradle/vcpkg Dependabot synchronization.
   `DetectExternalIP` publish reachable `R`, which Java's `allowAsIBGW` requires
   for client inbound tunnels; otherwise the Java client waits forever for a
   LeaseSet. Print seed-mode capabilities so a missing `R` is visible on failure.
+
+## December 25 fixture lifetime and Windows absence (2026-12-25, static)
+
+- `ClientDestination::CreateStreamingDestination()` registers a
+  destination that retains its owner, so test fixtures must stop the
+  destination/owner synchronously before destruction (stop the
+  `io_context` first when no runner exists). Otherwise LeakSanitizer
+  reports every registered destination and its zlib streams.
+- `string_view` field vectors fed to `CreateDictionary()` must not hold
+  inline `CreateInteger()` temporaries. Keep `p`, `upload_only` and
+  `metadata_size` values in locals until serialization completes; the
+  ASan stack-use-after-scope report points at the temporary `ref.tmp`.
+- On Windows, opening a file under a missing directory returns
+  `ERROR_PATH_NOT_FOUND`, not `ERROR_FILE_NOT_FOUND`. Absence handling
+  for a validated fixed leaf must accept both; an existing link, reparse
+  target or non-leaf failure remains `Invalid`.
+- A stale torrent tracker request whose torrent stopped, was removed or
+  no longer owns the slot must be retired without reporting a tracker
+  failure or rearming its deadline. Keep the request object alive only
+  until its timer/token reference is released.

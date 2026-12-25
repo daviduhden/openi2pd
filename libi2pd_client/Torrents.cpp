@@ -6976,10 +6976,16 @@ namespace torrents
 			}
 			// BEP 21 partial seed: selected files are complete but the whole
 			// swarm bitfield is not. Java emits this alongside the listening
-			// port field.
-			fields.emplace_back ("p", CreateInteger (TORRENT_PORT));
+			// port field. Keep the encoded values alive for the string_view
+			// fields until CreateDictionary has serialized them.
+			auto port = CreateInteger (TORRENT_PORT);
+			fields.emplace_back ("p", port);
+			std::string uploadOnly;
 			if (m_Torrent->IsComplete () && !m_Torrent->IsSwarmSeed ())
-				fields.emplace_back ("upload_only", CreateInteger (1));
+			{
+				uploadOnly = CreateInteger (1);
+				fields.emplace_back ("upload_only", uploadOnly);
+			}
 			str = CreateDictionary (fields);
 			payload = str;
 		}

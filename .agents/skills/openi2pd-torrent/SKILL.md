@@ -551,6 +551,13 @@ A typed null completion and an allocation exception are separate paths.
   RPC still maps any local error to its existing code 3 and typed control
   snapshots carry the error text, not the internal enum.
 
+- BEP 10 handshake fields stored as `string_view` must outlive
+  `CreateDictionary`: keep encoded integers (`p`, `upload_only`,
+  `metadata_size`) and connection metadata in local strings until
+  serialization finishes. Temporary `CreateInteger()` operands leave
+  dangling views that debug/sanitizer runs expose as stack-use-after-scope;
+  `test-torrents-security` covers the metadata ceiling split.
+
 - Bencode callbacks return zero to request generic skipping, not to reject
   a known field. Metainfo handlers must also set the malformed error when
   a recognized field has the wrong type; otherwise a string file length
