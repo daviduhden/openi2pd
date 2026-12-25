@@ -861,7 +861,7 @@ void TestPeerMetadataCeilingSplit ()
 	std::vector<std::vector<uint8_t>> frames;
 	const auto observe = [&frames] (std::span<const uint8_t> bytes)
 	{ frames.emplace_back (bytes.begin (), bytes.end ()); };
-	auto peer = std::make_shared<PeerConnection> (tunnel.shared_from_this (), nullptr, oversized);
+	auto peer = std::make_shared<PeerConnection> (tunnel, nullptr, oversized);
 	TorrentInboundAcceptTestAccess::ObserveWrites (*peer, observe);
 	TorrentInboundAcceptTestAccess::EstablishPeer (*peer, "fixture-peer");
 	TransferBudget budget;
@@ -871,7 +871,7 @@ void TestPeerMetadataCeilingSplit ()
 	auto small = std::make_shared<Torrent> (MakeSingleFileTorrent ());
 	assert (small->IsValid () && !small->GetInfo ().empty ());
 	assert (small->GetInfo ().size () <= MAX_PEER_METADATA_SIZE);
-	auto smallPeer = std::make_shared<PeerConnection> (tunnel.shared_from_this (), nullptr, small);
+	auto smallPeer = std::make_shared<PeerConnection> (tunnel, nullptr, small);
 	TorrentInboundAcceptTestAccess::ObserveWrites (*smallPeer, observe);
 	TorrentInboundAcceptTestAccess::EstablishPeer (*smallPeer, "fixture-peer");
 	TorrentInboundAcceptTestAccess::ReplyMetadata (*smallPeer, 0, budget);
