@@ -4665,3 +4665,34 @@ passes on the current revision:
   `PROGRESS.md`; historical `v4.1.0` release artifacts and validation are
   untouched. Do not treat an earlier run as validation of the current
   revision.
+
+## Final candidate validation (2026-12-25)
+
+The production/behavior candidate `b41a608d2c85f58bcd3e20dc5fdf95b8a77978ac`
+passed the manual matrix on that revision: Linux including the opt-in
+mixed-router OpenSSL 3.x/4.x jobs (`51695163784`), Linux OpenSSL 3.x
+(`51695167473`) and 4.x (`51695173251`), OpenBSD (`51695179296`), Windows
+(`51695185189`), Android arm64/x86_64 unit lane (`51695191305`; UI/signing
+opt-in jobs skipped), Validation including ASan/UBSan/TSan and fuzz
+(`51695197229`), Packaging and service validation (`51695203165`),
+Agent Knowledge (`51695209294`), Security (`51695233704`), Instrumented
+OpenSSL TSan (`51695237840`), AppArmor/reproducibility (`51695243740`),
+Debian derivatives (`51695256040`), Fedora RPM/Atomic (`51695262086`),
+Homebrew (`51695268377`) and Packaging metadata (`51695274390`).
+Arch/Artix on `b41a608d2` failed only on namcap 3.6.0 false positives
+(`51695249874`): root PATH `/usr/sbin` symlink made `perl` interpreter
+ownership unresolved, and namcap cannot infer Artix hook or data-only split
+package dependencies.
+
+`8a4566512` and `129e44979262a5e8ea6bc9760df0878f53fffce0` corrected only the
+Arch/Artix CI helper and packaging metadata (`contrib/ci/arch-build-test.sh`,
+`contrib/artix/openi2pd-runit/PKGBUILD`, `.SRCINFO`, static packaging
+checker and documentation); no production C++ source changed. Final
+Arch/Artix run `51713849869` on `129e44979` passed all ten package rows
+(clean-chroot opt-in skipped), and `129e44979` also passed fresh Packaging
+(`51729572711`), Validation (`51729578907`), Agent Knowledge
+(`51729584930`), Packaging metadata (`51729590839`) and Security
+(`51729597314`) runs. A subsequent documentation/tracking commit records
+this evidence without changing executable production sources. Open residuals
+remain as listed in the December 24/25 sections and must not be described as
+validated without their own platform/device/enforcing evidence.

@@ -284,6 +284,13 @@ workflow, build or test.
   policy is a coverage limitation rather than proof of full sandboxing.
 
 ## Known issues and decisions
+- The ten-row Arch/Artix container matrix is the long pole (~80 minutes)
+  because each row builds the full split package in a disposable image;
+  dispatch it early and verify both `namcap` diagnostics and the self-test
+  after any helper change. When a later commit changes only CI/packaging
+  metadata, record production-source validation at its exact code commit
+  and rerun the affected Arch/Packaging/Validation/Agent/Security lanes on
+  the helper commit rather than attributing earlier results to it.
 - The Linux mixed-router jobs are opt-in through the `java_mixed_interop`
   workflow input (default false). A plain `gh workflow run Linux --ref main`
   skips both jobs and is not mixed-interoperability evidence; dispatch the

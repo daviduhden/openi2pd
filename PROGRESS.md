@@ -11070,7 +11070,13 @@ Artix hook dependencies `esysusers`/`etmpfiles` are invisible to namcap.
 `contrib/ci/arch-build-test.sh` now invokes `/usr/bin/namcap` with canonical
 `PATH=/usr/bin:/bin` and classifies only exact package-scoped Artix hook and
 split-package dependency warnings, with `bash` added to `openi2pd-runit`
-(TF-1008, `TEST-046`); docs/skills/checker updated. A follow-up arch run
-`51703358797` fixed base/tools but exposed the split TUI/init warnings and
-runit script interpreter; final retry is pending after the last
-classification/dependency update.
+(TF-1008, `TEST-046`); docs/skills/checker updated. Intermediate arch run
+`51703358797` fixed base/tools but exposed split TUI/init warnings and the
+runit interpreter; final Arch/Artix run `51713849869` on
+`129e44979262a5e8ea6bc9760df0878f53fffce0` passed all ten package rows
+(clean-chroot opt-in skipped). Fresh Packaging `51729572711`, Validation
+`51729578907`, Agent Knowledge `51729584930`, Packaging metadata
+`51729590839` and Security `51729597314` runs also passed on `129e44979`.
+No production C++ source changed between `b41a608d2` and `129e44979`;
+all default manual lanes are Validated by CI on their exact revisions,
+with opt-in/device/enforcing/package-runtime residuals still open.

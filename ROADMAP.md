@@ -3136,3 +3136,21 @@ interop tests, and `docs/ci/*`, `PROGRESS.md`, `TODO.md`, agent knowledge and
 skills record the exact evidence. Keep historical `v4.1.0` results separate
 and retain all previously listed open residuals; no local build or test
 execution is permitted.
+
+## Final candidate validation (2026-12-25)
+
+The `b41a608d2c85f58bcd3e20dc5fdf95b8a77978ac` production candidate completed
+the manual matrix: Linux with Java mixed-router OpenSSL 3.x/4.x, both
+OpenSSL branch workflows, OpenBSD, Windows, Android arm64/x86_64 unit lane,
+Validation (ASan/UBSan/TSan/fuzz), Packaging, Security, Agent Knowledge,
+Instrumented TSan, AppArmor/reproducibility, Debian derivatives, Fedora,
+Homebrew and Packaging metadata passed. The only failures were Arch/Artix
+namcap 3.6.0 false positives for root `/usr/sbin` interpreter lookup, Artix
+hook dependencies, and data-only split package relationships. The
+`129e44979262a5e8ea6bc9760df0878f53fffce0` CI/packaging-only follow-up fixed
+those classifications and declared `bash` for runit scripts; Arch/Artix run
+`51713849869` passed all ten rows (clean-chroot skipped), and fresh
+Packaging/Validation/Agent/Security/Metadata runs passed on `129e44979`.
+Remaining work is explicitly limited to the open residuals in
+`AUDIT-DEC24-10`/`OPEN-DEC24-01` and opt-in/device/enforcing/package-runtime
+lanes not selected in the default matrix.

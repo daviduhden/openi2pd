@@ -3545,7 +3545,9 @@ retired completion is now moved into a local owner outside the
 completion-lock block and released after unlock (`40ecc5da8`). The
 existing second Stop/restart in `TestInboundAcceptAuthority` exercises the
 path; `tests/check-control-security.cmake` pins the source shape. Status:
-Implemented / static; Pending CI compilation; Pending CI tests.
+Validated by CI: Linux/OpenBSD/Validation runs on `b41a608d2` passed
+(`51695163784`, `51695179296`, `51695197229`), including TSan and the
+torrent security/crash regression.
 
 ## RT-023: preventive locked-owner audit
 
@@ -3556,6 +3558,8 @@ callbacks under `m_OnEstablishedMutex`, and `AddressBook::Stop` could destroy
 `GetFullAddress`. The SSU2 callbacks are now exchanged into a local retired
 owner outside the mutex; `AddressBook::m_Storage` is shared, snapshotted by
 `GetFullAddress`, and retired outside the book lock. Both source shapes are
-pinned in `tests/check-control-security.cmake`; no dynamic reproducer exists
-yet beyond the existing addressbook/SSU2 suites. Status: Implemented /
-static; Pending CI compilation; Pending CI tests.
+pinned in `tests/check-control-security.cmake`; no dedicated dynamic
+reproducer exists yet beyond the existing addressbook/SSU2 suites. Status:
+Validated by CI for the existing suites and static contract on
+`b41a608d2`/`129e44979` (Validation `51695197229`/`51729578907`,
+Packaging `51695203165`/`51729572711`).

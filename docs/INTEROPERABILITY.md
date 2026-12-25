@@ -1865,6 +1865,12 @@ seed-mode diagnostics print the seeded RouterInfo capabilities. That
 correction passed both mixed-router jobs in Linux run `51691288508`
 (`159797124465` OpenSSL 3.x, `159797124003` OpenSSL 4.x), alongside its
 interop/install jobs. The default Linux run `51691215336` on the same commit
-also passed without selecting the opt-in mixed jobs. A fresh full matrix on
-the final documentation/AddressBook/SSU2 follow-up commit remains required
-before marking the exact final revision validated.
+also passed without selecting the opt-in mixed jobs. The production candidate
+`b41a608d2c85f58bcd3e20dc5fdf95b8a77978ac` passed the complete default matrix,
+including opt-in mixed jobs `159805249276`/`159805249287` in Linux run
+`51695163784`; OpenSSL 3.x/4.x, OpenBSD, Windows, Android, Validation,
+Packaging and all distribution lanes are recorded in `AGENTS.md` and
+`PROGRESS.md`. The subsequent `129e44979` commit changed only the
+Arch/Artix CI helper/packaging metadata and passed `51713849869` plus fresh
+Packaging/Validation/Agent/Security/metadata runs; production C++ sources are
+unchanged from `b41a608d2`.
