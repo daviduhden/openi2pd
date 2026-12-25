@@ -675,6 +675,36 @@ Defines native Android application resources.
     <string name="runtime_admin_control_busy">La cola de comandos está ocupada. Inténtalo de nuevo.</string>
     <string name="runtime_admin_control_invalid">El router rechazó este valor.</string>
     <string name="runtime_admin_control_failed">Falló el comando de control del router.</string>
+    <string name="runtime_admin_services_title">Servicios de protocolo</string>
+    <string name="runtime_admin_services_hint">Iniciar o detener un servicio de protocolo integrado solo afecta a esta ejecución. El cambio se pierde al reiniciar y no escribe la configuración.</string>
+    <string name="runtime_admin_services_unavailable">El estado de los servicios de protocolo no está disponible.</string>
+    <string name="runtime_admin_service_row">%1$s · %2$s · configurado %3$s</string>
+    <string name="runtime_admin_service_start">Iniciar</string>
+    <string name="runtime_admin_service_stop">Detener</string>
+    <string name="runtime_admin_service_start_confirm">¿Iniciar %1$s solo para esta ejecución? La configuración no cambia.</string>
+    <string name="runtime_admin_service_stop_confirm">¿Detener %1$s? Se cerrarán sus conexiones y el cambio durará hasta que el router se reinicie.</string>
+    <string name="runtime_admin_service_started">Servicio iniciado para esta ejecución.</string>
+    <string name="runtime_admin_service_stopped">Servicio detenido para esta ejecución.</string>
+    <string name="runtime_admin_service_running">El servicio ya está en ejecución.</string>
+    <string name="runtime_admin_service_already_stopped">El servicio ya está detenido.</string>
+    <string name="runtime_admin_service_failed">Falló el comando del servicio.</string>
+    <string name="runtime_admin_sybil_title">Análisis Sybil</string>
+    <string name="runtime_admin_sybil_hint">Resumen acotado y de solo lectura del último análisis Sybil. El bloqueo opcional se configura en el router y permanece desactivado de forma predeterminada.</string>
+    <string name="runtime_admin_sybil_run">Ejecutar Sybil</string>
+    <string name="runtime_admin_sybil_run_all">Ejecutar Sybil (todos los routers)</string>
+    <string name="runtime_admin_sybil_run_confirm">¿Ejecutar ahora el análisis Sybil para los routers floodfill?</string>
+    <string name="runtime_admin_sybil_run_all_confirm">¿Ejecutar ahora el análisis Sybil para todos los routers conocidos? Puede usar más CPU.</string>
+    <string name="runtime_admin_sybil_flags">Activado: %1$s · En ejecución: %2$s · Bloqueo: %3$s</string>
+    <string name="runtime_admin_sybil_report">Informe: %1$s · entradas %2$s · sobre el umbral %3$s · umbral %4$s</string>
+    <string name="runtime_admin_sybil_truncated">Solo se muestran las primeras 8 entradas.</string>
+    <string name="runtime_admin_sybil_empty">Aún no hay entradas en el informe.</string>
+    <string name="runtime_admin_sybil_unavailable">El servicio Sybil no está disponible.</string>
+    <string name="runtime_admin_sybil_entry">%1$s · %2$s</string>
+    <string name="runtime_admin_sybil_entry_reasons">%1$s · %2$s\n%3$s</string>
+    <string name="runtime_admin_sybil_started">Análisis Sybil iniciado.</string>
+    <string name="runtime_admin_sybil_running">El análisis Sybil ya está en ejecución.</string>
+    <string name="runtime_admin_sybil_disabled">El análisis Sybil está desactivado por configuración.</string>
+    <string name="runtime_admin_sybil_failed">Falló la solicitud de análisis Sybil.</string>
     <string-array name="runtime_admin_bandwidth_options">
         <item>K (&lt;12 KB/s)</item><item>L (12–48 KB/s)</item><item>M (48–64 KB/s)</item>
         <item>N (64–128 KB/s)</item><item>O (128–256 KB/s)</item>

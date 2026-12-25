@@ -997,6 +997,12 @@ and termination stack still do not identify the failing initializer.
   boundaries and no-IO/no-HTML contract pins synchronized when those
   modules move.
 
+- The Android continuation extended `RuntimeAdminPolicyTest` for closed
+  `runtime-services`/`service-set`/`sybil`/`sybil-run` operands, bounded
+  parser/sanitization limits and four-catalog localization; keep
+  `check-android-jni-symbols.pl` and `check-android-locales.pl` passing
+  when touching `i2pd_android.cpp`, `RouterControlOp` or strings.
+
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic

@@ -51,10 +51,35 @@ final class RuntimeAdminPolicy {
     static final int MAX_TUNNEL_ROWS = 200;
     /* Rows kept from the bounded subscription snapshot. */
     static final int MAX_SUBSCRIPTION_ROWS = 32;
+    /* Closed built-in protocol service ids and runtime Sybil bounds. */
+    static final int MAX_RUNTIME_SERVICES = 4;
+    static final int MAX_SYBIL_LIMIT = 200;
+    static final int MAX_SYBIL_ROWS = 8;
+    private static final String[] RUNTIME_SERVICE_IDS = {
+            "sam", "bob", "i2cp", "i2pcontrol"};
+    private static final int SYBIL_MAX_REASONS = 16;
+    private static final int SYBIL_MAX_REASON_LENGTH = 160;
+    private static final int SYBIL_MAX_RESPONSE = 256 * 1024;
 
     /* One configured client or server tunnel; public labels only. */
     record TunnelService(
             String name, String kind, boolean running, String endpoint, String destination) {}
+
+    /* One built-in protocol service's live and configured-at-boot state. */
+    record RuntimeServiceState(String id, boolean running, boolean configured) {}
+
+    /* One bounded, sanitized Sybil report row. */
+    record SybilEntry(String hash, String points, List<String> reasons) {}
+
+    /* Bounded Sybil status summary; rows never carry secrets or HTML. */
+    record SybilStatus(boolean available, boolean enabled, boolean running, boolean haveReport,
+            boolean blocking, String generation, String lastRun, String entries,
+            String overThreshold, String threshold, boolean truncated, List<SybilEntry> rows) {
+        static SybilStatus unavailable() {
+            return new SybilStatus(false, false, false, false, false, "0", "0", "0", "0",
+                    "0.00", false, Collections.emptyList());
+        }
+    }
 
     /** ID and revision bind confirmation to a single saved profile. */
     record Managed(String id, int revision, String name, String kind, String local,
@@ -495,6 +520,178 @@ final class RuntimeAdminPolicy {
             }
         }
         return services;
+    }
+
+    /* Exact lower-case built-in service id accepted by SERVICE-SET. */
+    private static boolean serviceId(String value) {
+        if (value == null) return false;
+        for (String candidate : RUNTIME_SERVICE_IDS)
+            if (candidate.equals(value)) return true;
+        return false;
+    }
+
+    /* Closed "<service> <on|off>" operand for the runtime toggle. */
+    static boolean validServiceSet(String argument) {
+        if (argument == null || argument.length() > 32) return false;
+        String[] fields = argument.split(" ", -1);
+        return fields.length == 2 && serviceId(fields[0])
+                && (fields[1].equals("on") || fields[1].equals("off"));
+    }
+
+    /* Native Sybil row limit: canonical decimal 1..200. */
+    static boolean validSybilLimit(String value) {
+        if (value == null || value.length() > 3 || !value.matches("[1-9][0-9]{0,2}"))
+            return false;
+        int limit = Integer.parseInt(value);
+        return limit >= 1 && limit <= MAX_SYBIL_LIMIT;
+    }
+
+    /*
+     * Decode bounded id|running|configured rows. Malformed, duplicate and
+     * over-limit rows are skipped; the caller never sees more than four.
+     */
+    static List<RuntimeServiceState> parseRuntimeServices(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > 1024)
+            return Collections.emptyList();
+        List<RuntimeServiceState> services = new ArrayList<>();
+        for (String line : raw.split("\n")) {
+            if (line.isEmpty()) continue;
+            String[] fields = line.split("\\|", -1);
+            if (fields.length != 3 || !serviceId(fields[0])
+                    || !isFlag(fields[1]) || !isFlag(fields[2]))
+                continue;
+            boolean duplicate = false;
+            for (var service : services)
+                if (service.id().equals(fields[0])) duplicate = true;
+            if (duplicate) continue;
+            services.add(new RuntimeServiceState(fields[0],
+                    fields[1].equals("1"), fields[2].equals("1")));
+            if (services.size() >= MAX_RUNTIME_SERVICES) break;
+        }
+        return Collections.unmodifiableList(services);
+    }
+
+    private static boolean isFlag(String value) {
+        return "0".equals(value) || "1".equals(value);
+    }
+
+    private static boolean unsignedDecimal(String value) {
+        return value != null && value.matches("0|[1-9][0-9]{0,19}")
+                && (value.length() < 20 || value.compareTo("18446744073709551615") <= 0);
+    }
+
+    private static boolean fixed2(String value) {
+        return value != null && value.length() <= 32
+                && value.matches("-?[0-9]{1,13}\\.[0-9]{2}");
+    }
+
+    /*
+     * Decode the bounded key=value Sybil payload. Unknown keys are
+     * ignored for forward compatibility; malformed known fields reject the
+     * whole record. Report rows are capped and every reason is sanitized
+     * as plain text for TextView rendering.
+     */
+    static SybilStatus parseSybil(String raw) {
+        if (raw == null || raw.length() > SYBIL_MAX_RESPONSE) return null;
+        String available = null, enabled = null, running = null, haveReport = null;
+        String blocking = null, generation = null, lastRun = null, entries = null;
+        String overThreshold = null, threshold = null, listed = null, truncated = null;
+        List<SybilEntry> rows = new ArrayList<>();
+        boolean extraRows = false;
+        for (String line : raw.split("\n")) {
+            if (line.isEmpty()) continue;
+            int split = line.indexOf('=');
+            if (split <= 0) return null;
+            String key = line.substring(0, split);
+            String value = line.substring(split + 1);
+            switch (key) {
+                case "sybil.available" -> {
+                    if (available != null || !isFlag(value)) return null;
+                    available = value;
+                }
+                case "sybil.enabled" -> {
+                    if (enabled != null || !isFlag(value)) return null;
+                    enabled = value;
+                }
+                case "sybil.running" -> {
+                    if (running != null || !isFlag(value)) return null;
+                    running = value;
+                }
+                case "sybil.have-report" -> {
+                    if (haveReport != null || !isFlag(value)) return null;
+                    haveReport = value;
+                }
+                case "sybil.blocking" -> {
+                    if (blocking != null || !isFlag(value)) return null;
+                    blocking = value;
+                }
+                case "sybil.generation" -> {
+                    if (generation != null || !unsignedDecimal(value)) return null;
+                    generation = value;
+                }
+                case "sybil.last-run" -> {
+                    if (lastRun != null || !unsignedDecimal(value)) return null;
+                    lastRun = value;
+                }
+                case "sybil.entries" -> {
+                    if (entries != null || !unsignedDecimal(value)) return null;
+                    entries = value;
+                }
+                case "sybil.overthreshold" -> {
+                    if (overThreshold != null || !unsignedDecimal(value)) return null;
+                    overThreshold = value;
+                }
+                case "sybil.threshold" -> {
+                    if (threshold != null || !fixed2(value)) return null;
+                    threshold = value;
+                }
+                case "sybil.listed" -> {
+                    if (listed != null || !unsignedDecimal(value)) return null;
+                    listed = value;
+                }
+                case "sybil.truncated" -> {
+                    if (truncated != null || !isFlag(value)) return null;
+                    truncated = value;
+                }
+                case "sybil.entry" -> {
+                    if (rows.size() >= MAX_SYBIL_ROWS) {
+                        extraRows = true;
+                        continue;
+                    }
+                    SybilEntry entry = sybilEntry(value);
+                    if (entry != null) rows.add(entry);
+                }
+                default -> {
+                    // Unknown additive keys are ignored, never displayed.
+                }
+            }
+        }
+        if (available == null) return null;
+        if (!available.equals("1")) return SybilStatus.unavailable();
+        if (enabled == null || running == null || haveReport == null || blocking == null
+                || generation == null || lastRun == null || entries == null
+                || overThreshold == null || threshold == null)
+            return null;
+        boolean cut = extraRows || "1".equals(truncated);
+        return new SybilStatus(true, enabled.equals("1"), running.equals("1"),
+                haveReport.equals("1"), blocking.equals("1"), generation, lastRun, entries,
+                overThreshold, threshold, cut, Collections.unmodifiableList(rows));
+    }
+
+    private static SybilEntry sybilEntry(String value) {
+        if (value == null || value.length() > 4096) return null;
+        String[] fields = value.split("\\|", -1);
+        if (fields.length < 2 || !fields[0].matches("[A-Za-z0-9+/]{43}=")
+                || !fixed2(fields[1]))
+            return null;
+        List<String> reasons = new ArrayList<>();
+        for (int i = 2; i < fields.length && reasons.size() < SYBIL_MAX_REASONS; i++) {
+            if (fields[i].isEmpty()) continue;
+            String reason = DisplayText.sanitize(fields[i], SYBIL_MAX_REASON_LENGTH);
+            if (!reason.isEmpty()) reasons.add(reason);
+        }
+        return new SybilEntry(fields[0], fields[1],
+                Collections.unmodifiableList(reasons));
     }
 
     /** Freeze one review. Keep shared UDP owners on the same page. */

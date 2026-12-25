@@ -3397,8 +3397,8 @@ history and previous regression/problem entries stay intact.
 
 ## December 25b static continuation status
 
-- [ ] **[PARITY-DEC25B-01]** Sybil analysis v1 (`PROP-2002`): Implemented / static, Pending CI compilation, Pending CI tests (bounded analyzer/service/TUI/opt-in memory-only hash bans); profile first-heard/failed-lookup points, persisted Java report/blocklist compatibility, automatic IP/hostname blocking and Android UI remain Pending.
+- [ ] **[PARITY-DEC25B-01]** Sybil analysis v1 (`PROP-2002`): Partially implemented / static, Pending CI compilation, Pending CI tests (bounded analyzer/service/TUI/Android read/run UI/opt-in memory-only hash bans); profile first-heard/failed-lookup points, persisted Java report/blocklist compatibility and automatic IP/hostname blocking remain Pending.
 - [x] **[PARITY-DEC25B-02]** Client destination negative cache (`PROP-2007`): Implemented / static, Pending CI compilation and Pending CI tests; helper + Destination/I2CP status-17/bad-identity integration prepared; no persistence or send authority.
-- [ ] **[PARITY-DEC25B-03]** Runtime service lifecycle (`PROP-2019`): Partially implemented / static, Pending CI compilation and Pending CI tests (SAM/BOB/I2CP/I2PControl typed toggle, additive rows, TUI; Android UI/JNI pending).
+- [ ] **[PARITY-DEC25B-03]** Runtime service lifecycle (`PROP-2019`): Implemented / static, Pending CI compilation and Pending CI tests (SAM/BOB/I2CP/I2PControl typed toggle, additive rows, TUI and Android closed JNI/UI actions).
 - [ ] **[PARITY-DEC25B-04]** Identicon/RandomArt (`PROP-2026`): Partially implemented / static, Pending CI compilation and Pending CI tests (pure renderer library + legal provenance; TUI/Android presentation pending).
 - [ ] **[PARITY-DEC25B-05]** Prepared regressions `test-sybil-analysis`, `test-destination-negative-cache`, `test-identicon-render`, `test-runtime-services`, extended `test-blocklist-enforce`/`test-tui-protocol`, and static pins remain Pending CI tests; no local compiler/test runner was run.

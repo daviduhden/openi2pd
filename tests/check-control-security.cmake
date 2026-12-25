@@ -2660,6 +2660,31 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Runtime-service/Sybil status contract missing: ${required}")
   endif()
 endforeach()
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RuntimeAdminPolicy.java" android_runtime_policy)
+foreach(required IN ITEMS
+    "runtime-services"
+    "service-set"
+    "sybil-run"
+    "SubmitServiceSet"
+    "RuntimeServicesPage"
+    "SybilPage")
+  string(FIND "${android_jni}" "${required}" android_runtime_jni_contract)
+  if(android_runtime_jni_contract EQUAL -1)
+    message(FATAL_ERROR "Android runtime/Sybil JNI contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "validServiceSet"
+    "validSybilLimit"
+    "parseRuntimeServices"
+    "parseSybil"
+    "MAX_SYBIL_ROWS = 8"
+    "SYBIL_MAX_REASONS = 16")
+  string(FIND "${android_runtime_policy}" "${required}" android_runtime_policy_contract)
+  if(android_runtime_policy_contract EQUAL -1)
+    message(FATAL_ERROR "Android runtime/Sybil policy contract missing: ${required}")
+  endif()
+endforeach()
 foreach(required IN ITEMS
     "The MIT License"
     "OpenBSD: key.c"

@@ -365,7 +365,12 @@ public final class I2PD_JNI {
      */
     public static native String getTunnelServices();
 
-    /** Return a tunnel page, managed profile or typed outcome. */
+    /*
+     * Closed runtime-admin bridge. Existing actions return a tunnel page,
+     * managed profile or typed outcome; runtime-services, service-set,
+     * sybil and sybil-run expose bounded protocol-service and Sybil data
+     * through the same closed vocabulary.
+     */
     static native String tunnelAdmin(String action, String argument, int revision);
 
     /*

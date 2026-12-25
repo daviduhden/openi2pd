@@ -1029,6 +1029,17 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   through the other. These verbs are already in the closed JNI command
   allowlist, so do not widen it; keep native typo/allowlist checks unchanged.
 
+- Runtime administration uses the existing closed `TUNNEL_ADMIN` JNI
+  vocabulary for built-in protocol services and Sybil, not new generic
+  verbs. `runtime-services` returns bounded `id|running|configured`
+  rows; `service-set` accepts exactly `<sam|bob|i2cp|i2pcontrol>
+  <on|off>` and returns `started|stopped|already-running|already-stopped|
+  failed`; `sybil` accepts a canonical decimal limit 1..200 and returns
+  bounded `sybil.*` key=value rows with plain sanitized entries; `sybil-run`
+  accepts only `0` or `all`. Never return exception text or log service
+  identifiers/secrets from this bridge. `RuntimeAdminPolicy.parseSybil`
+  caps rows at 8, reasons at 16/160 characters and display-sanitizes them.
+
 ## Do not
 
 - Do not compile, run Gradle, unit/instrumentation tests, Lint, an emulator or

@@ -11361,3 +11361,12 @@ Pending CI tests. This local worktree batch adds:
   legal-metadata source pins. The prior batch's manual CI runs remain
   historical and do not validate this worktree; a fresh full matrix is
   required.
+
+Android runtime administration was extended statically with the closed
+`TUNNEL_ADMIN` actions `runtime-services`, `service-set`, `sybil` and
+`sybil-run`, bounded `RuntimeAdminPolicy` parsers (8 rows/16 reasons/160
+bytes, plain display sanitization) and confirmed protocol-service/Sybil
+controls in `RuntimeAdminFragment` with four localized catalogs and
+`RuntimeAdminPolicyTest` coverage. `PROP-2019` advances to
+Implemented / static; `PROP-2002` remains PARTIAL for profile/persistence/
+automatic-blocking residuals. Android JVM/device validation is pending.

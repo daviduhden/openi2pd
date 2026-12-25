@@ -65,10 +65,14 @@ public final class RuntimeAdminFragment extends Fragment {
     private String watchedBan = "";
     private int banGeneration;
     private LinearLayout rows;
+    private LinearLayout serviceRows;
+    private TextView sybilStatus;
+    private LinearLayout sybilRows;
     private boolean busy;
     private final java.util.Map<String, RuntimeAdminPolicy.Entry> marked =
             new java.util.LinkedHashMap<>();
     private int serviceOffset, pageGeneration;
+    private int servicesGeneration, sybilGeneration;
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
     /**
      * View generation. Command and read callbacks run after their JNI
@@ -288,6 +292,33 @@ public final class RuntimeAdminFragment extends Fragment {
         share.setOnClickListener(ignored -> shareDialog());
         content.addView(share);
 
+        content.addView(sectionTitle(R.string.runtime_admin_services_title));
+        TextView servicesHint = new TextView(requireContext());
+        servicesHint.setText(R.string.runtime_admin_services_hint);
+        content.addView(servicesHint);
+        serviceRows = new LinearLayout(requireContext());
+        serviceRows.setOrientation(LinearLayout.VERTICAL);
+        content.addView(serviceRows);
+
+        content.addView(sectionTitle(R.string.runtime_admin_sybil_title));
+        TextView sybilHint = new TextView(requireContext());
+        sybilHint.setText(R.string.runtime_admin_sybil_hint);
+        content.addView(sybilHint);
+        sybilStatus = new TextView(requireContext());
+        sybilStatus.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(sybilStatus);
+        MaterialButton runSybil = UiFactory.button(requireContext());
+        runSybil.setText(R.string.runtime_admin_sybil_run);
+        runSybil.setOnClickListener(ignored -> confirmSybilRun(false));
+        content.addView(runSybil);
+        MaterialButton runSybilAll = UiFactory.button(requireContext());
+        runSybilAll.setText(R.string.runtime_admin_sybil_run_all);
+        runSybilAll.setOnClickListener(ignored -> confirmSybilRun(true));
+        content.addView(runSybilAll);
+        sybilRows = new LinearLayout(requireContext());
+        sybilRows.setOrientation(LinearLayout.VERTICAL);
+        content.addView(sybilRows);
+
         content.addView(sectionTitle(R.string.runtime_admin_bans_title));
         TextView banHint = new TextView(requireContext());
         banHint.setText(R.string.runtime_admin_bans_hint);
@@ -320,11 +351,16 @@ public final class RuntimeAdminFragment extends Fragment {
         readingBundle = false;
         busy = false;
         rows = null;
+        serviceRows = null;
+        sybilStatus = null;
+        sybilRows = null;
         status = null;
         reseedStatus = null;
         banStatus = null;
         watchedBan = "";
         ++banGeneration;
+        ++servicesGeneration;
+        ++sybilGeneration;
         super.onDestroyView();
     }
 
@@ -346,6 +382,8 @@ public final class RuntimeAdminFragment extends Fragment {
         }
         int expected = generation;
         readPage(serviceOffset);
+        readRuntimeServices();
+        readSybil();
         if (!watchedBan.isEmpty()) readBanStatus();
         model.readReseedStatus(response -> {
             if (expected != generation || reseedStatus == null || !isAdded()) {
@@ -402,6 +440,192 @@ public final class RuntimeAdminFragment extends Fragment {
         if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
         busy = false;
         status.setText(controlOutcomeLabel(result));
+    }
+
+    /*
+     * Fetch bounded protocol-service rows and the latest Sybil summary.
+     * Each read is fenced by the view generation and a per-section
+     * request counter so a late reply cannot overwrite a newer refresh.
+     */
+    private void readRuntimeServices() {
+        if (status == null || serviceRows == null) return;
+        int expected = generation;
+        int request = ++servicesGeneration;
+        model.tunnelAdmin("runtime-services", "0", 0, response -> {
+            if (expected != generation || request != servicesGeneration || status == null
+                    || serviceRows == null || !isAdded()) return;
+            renderRuntimeServices(RuntimeAdminPolicy.parseRuntimeServices(response));
+        });
+    }
+
+    private void readSybil() {
+        if (status == null || sybilStatus == null || sybilRows == null) return;
+        int expected = generation;
+        int request = ++sybilGeneration;
+        model.tunnelAdmin("sybil", Integer.toString(RuntimeAdminPolicy.MAX_SYBIL_ROWS), 0, response -> {
+            if (expected != generation || request != sybilGeneration || status == null
+                    || sybilStatus == null || sybilRows == null || !isAdded()) return;
+            renderSybil(RuntimeAdminPolicy.parseSybil(response));
+        });
+    }
+
+    private void renderRuntimeServices(java.util.List<RuntimeAdminPolicy.RuntimeServiceState> services) {
+        if (serviceRows == null || status == null || !isAdded()) return;
+        serviceRows.removeAllViews();
+        if (services.isEmpty()) {
+            TextView unavailable = new TextView(requireContext());
+            unavailable.setText(R.string.runtime_admin_services_unavailable);
+            serviceRows.addView(unavailable);
+            return;
+        }
+        for (var service : services) {
+            LinearLayout row = new LinearLayout(requireContext());
+            row.setOrientation(LinearLayout.VERTICAL);
+            TextView label = new TextView(requireContext());
+            String name = serviceLabel(service.id());
+            label.setText(getString(R.string.runtime_admin_service_row, name,
+                    getString(service.running() ? R.string.runtime_admin_state_running
+                                                : R.string.runtime_admin_state_stopped),
+                    getString(service.configured() ? R.string.value_yes : R.string.value_no)));
+            row.addView(label);
+            MaterialButton toggle = UiFactory.button(requireContext());
+            boolean start = !service.running();
+            toggle.setText(start ? R.string.runtime_admin_service_start
+                                 : R.string.runtime_admin_service_stop);
+            toggle.setOnClickListener(ignored -> confirmServiceToggle(service.id(), start));
+            row.addView(toggle);
+            serviceRows.addView(row);
+        }
+    }
+
+    private static String serviceLabel(String id) {
+        return switch (id == null ? "" : id) {
+            case "sam" -> "SAM";
+            case "bob" -> "BOB";
+            case "i2cp" -> "I2CP";
+            case "i2pcontrol" -> "I2PControl";
+            default -> "?";
+        };
+    }
+
+    private void confirmServiceToggle(String id, boolean enabled) {
+        var token = dialogs.token();
+        if (!maySubmitDialog(token) || status == null) return;
+        String operand = id + (enabled ? " on" : " off");
+        if (!RuntimeAdminPolicy.validServiceSet(operand)) {
+            status.setText(R.string.runtime_admin_control_invalid);
+            return;
+        }
+        String name = serviceLabel(id);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(name)
+                .setMessage(getString(enabled ? R.string.runtime_admin_service_start_confirm
+                                              : R.string.runtime_admin_service_stop_confirm, name))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(enabled ? R.string.runtime_admin_service_start
+                                           : R.string.runtime_admin_service_stop,
+                        (dialog, which) -> {
+                            if (!maySubmitDialog(token)) return;
+                            busy = true;
+                            int expected = generation;
+                            model.tunnelAdmin("service-set", operand, 0, outcome -> {
+                                if (!dialogs.isCurrent(token) || expected != generation
+                                        || status == null || !isAdded()) return;
+                                busy = false;
+                                status.setText(serviceOutcomeLabel(outcome));
+                                readRuntimeServices();
+                            });
+                        }));
+    }
+
+    private int serviceOutcomeLabel(String outcome) {
+        return switch (outcome == null ? "" : outcome) {
+            case "started" -> R.string.runtime_admin_service_started;
+            case "stopped" -> R.string.runtime_admin_service_stopped;
+            case "already-running" -> R.string.runtime_admin_service_running;
+            case "already-stopped" -> R.string.runtime_admin_service_already_stopped;
+            case "invalid" -> R.string.runtime_admin_control_invalid;
+            case "busy" -> R.string.runtime_admin_control_busy;
+            case "unavailable" -> R.string.value_unknown;
+            default -> R.string.runtime_admin_service_failed;
+        };
+    }
+
+    private void renderSybil(RuntimeAdminPolicy.SybilStatus sybil) {
+        if (sybilStatus == null || sybilRows == null || status == null || !isAdded()) return;
+        sybilRows.removeAllViews();
+        if (sybil == null || !sybil.available()) {
+            sybilStatus.setText(R.string.runtime_admin_sybil_unavailable);
+            return;
+        }
+        StringBuilder text = new StringBuilder();
+        text.append(getString(R.string.runtime_admin_sybil_flags,
+                getString(sybil.enabled() ? R.string.value_yes : R.string.value_no),
+                getString(sybil.running() ? R.string.value_yes : R.string.value_no),
+                getString(sybil.blocking() ? R.string.value_yes : R.string.value_no)));
+        text.append('\n').append(getString(R.string.runtime_admin_sybil_report,
+                getString(sybil.haveReport() ? R.string.value_yes : R.string.value_no),
+                sybil.entries(), sybil.overThreshold(), sybil.threshold()));
+        if (sybil.truncated()) {
+            text.append('\n').append(getString(R.string.runtime_admin_sybil_truncated));
+        }
+        sybilStatus.setText(text);
+        if (sybil.rows().isEmpty()) {
+            TextView empty = new TextView(requireContext());
+            empty.setText(R.string.runtime_admin_sybil_empty);
+            sybilRows.addView(empty);
+            return;
+        }
+        for (var entry : sybil.rows()) {
+            TextView row = new TextView(requireContext());
+            String reasons = String.join("\n", entry.reasons());
+            if (reasons.isEmpty()) {
+                row.setText(getString(R.string.runtime_admin_sybil_entry,
+                        entry.hash(), entry.points()));
+            } else {
+                row.setText(getString(R.string.runtime_admin_sybil_entry_reasons,
+                        entry.hash(), entry.points(), reasons));
+            }
+            sybilRows.addView(row);
+        }
+    }
+
+    private void confirmSybilRun(boolean includeAll) {
+        var token = dialogs.token();
+        if (!maySubmitDialog(token) || status == null) return;
+        int title = includeAll ? R.string.runtime_admin_sybil_run_all
+                               : R.string.runtime_admin_sybil_run;
+        int message = includeAll ? R.string.runtime_admin_sybil_run_all_confirm
+                                 : R.string.runtime_admin_sybil_run_confirm;
+        String operand = includeAll ? "all" : "0";
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(title)
+                .setMessage(message)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(title, (dialog, which) -> {
+                    if (!maySubmitDialog(token)) return;
+                    busy = true;
+                    int expected = generation;
+                    model.tunnelAdmin("sybil-run", operand, 0, outcome -> {
+                        if (!dialogs.isCurrent(token) || expected != generation
+                                || status == null || !isAdded()) return;
+                        busy = false;
+                        status.setText(sybilOutcomeLabel(outcome));
+                        readSybil();
+                    });
+                }));
+    }
+
+    private int sybilOutcomeLabel(String outcome) {
+        return switch (outcome == null ? "" : outcome) {
+            case "started" -> R.string.runtime_admin_sybil_started;
+            case "already-running" -> R.string.runtime_admin_sybil_running;
+            case "disabled" -> R.string.runtime_admin_sybil_disabled;
+            case "busy" -> R.string.runtime_admin_control_busy;
+            case "invalid" -> R.string.runtime_admin_control_invalid;
+            case "unavailable" -> R.string.value_unknown;
+            default -> R.string.runtime_admin_sybil_failed;
+        };
     }
 
     private static String expiryUtc(String seconds) {

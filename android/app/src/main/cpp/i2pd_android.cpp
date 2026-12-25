@@ -44,6 +44,7 @@
 #include <vector>
 #include "DaemonAndroid.h"
 #include "Reseed.h"
+#include "SybilAnalysis.h"
 #include "RouterInfo.h"
 #include "Crypto.h"
 #include "Config.h"
@@ -65,6 +66,7 @@
 #include "TorrentsControl.h"
 #include "HTTP.h"
 #include "Modern.h"
+#include "Daemon.h"
 
 namespace
 {
@@ -490,6 +492,182 @@ std::string SubmitAdminOutcome (i2p::tui::AdminCommandKind kind, std::string_vie
 	case i2p::tui::AdminResultCode::Invalid: return "invalid";
 	default: return "failed";
 	}
+}
+
+const char * RuntimeTransitionName (i2p::client::RuntimeServiceTransition change) noexcept
+{
+	switch (change)
+	{
+	case i2p::client::RuntimeServiceTransition::Started: return "started";
+	case i2p::client::RuntimeServiceTransition::Stopped: return "stopped";
+	case i2p::client::RuntimeServiceTransition::AlreadyRunning: return "already-running";
+	case i2p::client::RuntimeServiceTransition::AlreadyStopped: return "already-stopped";
+	case i2p::client::RuntimeServiceTransition::Failed: return "failed";
+	default: return "failed";
+	}
+}
+
+const char * RuntimeTransitionName (i2p::util::Daemon_Singleton::RuntimeServiceChange change) noexcept
+{
+	switch (change)
+	{
+	case i2p::util::Daemon_Singleton::RuntimeServiceChange::Started: return "started";
+	case i2p::util::Daemon_Singleton::RuntimeServiceChange::Stopped: return "stopped";
+	case i2p::util::Daemon_Singleton::RuntimeServiceChange::AlreadyRunning: return "already-running";
+	case i2p::util::Daemon_Singleton::RuntimeServiceChange::AlreadyStopped: return "already-stopped";
+	case i2p::util::Daemon_Singleton::RuntimeServiceChange::Failed: return "failed";
+	default: return "failed";
+	}
+}
+
+/*
+ * Apply one closed runtime service toggle. Configuration is never
+ * rewritten; only the mapped transition token crosses JNI. The error
+ * string is intentionally discarded so no raw runtime detail leaks.
+ */
+std::string_view SubmitServiceSet (std::string_view input)
+{
+	if (input.size () > 32) return "invalid";
+	const auto space = input.find (' ');
+	if (space == std::string_view::npos || input.find (' ', space + 1) != std::string_view::npos)
+		return "invalid";
+	const auto service = input.substr (0, space);
+	const auto mode = input.substr (space + 1);
+	bool enabled = false;
+	if (mode == "on")
+		enabled = true;
+	else if (mode != "off")
+		return "invalid";
+	const auto id = i2p::tui::ParseAdminServiceId (service);
+	if (!id) return "invalid";
+	std::string error;
+	if (*id == i2p::tui::AdminServiceId::I2PControl)
+		return RuntimeTransitionName (Daemon.SetI2PControlRuntime (enabled, error));
+	i2p::client::RuntimeService target = i2p::client::RuntimeService::Sam;
+	switch (*id)
+	{
+	case i2p::tui::AdminServiceId::Sam: target = i2p::client::RuntimeService::Sam; break;
+	case i2p::tui::AdminServiceId::Bob: target = i2p::client::RuntimeService::Bob; break;
+	case i2p::tui::AdminServiceId::I2CP: target = i2p::client::RuntimeService::I2CP; break;
+	default: return "invalid";
+	}
+	return RuntimeTransitionName (i2p::client::context.SetRuntimeService (target, enabled, error));
+}
+
+/*
+ * Bounded running/configured rows for the four built-in protocol
+ * services. The I2PControl service lives outside ClientContext and is
+ * read through the daemon singleton.
+ */
+std::string RuntimeServicesPage ()
+{
+	const auto states = i2p::client::context.GetRuntimeServiceStates ();
+	const auto control = Daemon.GetI2PControlRuntimeState ();
+	std::string out;
+	out.reserve (96);
+	auto add = [&out] (std::string_view id, bool running, bool configured)
+	{
+		out.append (id);
+		out.push_back ('|');
+		out.push_back (running ? '1' : '0');
+		out.push_back ('|');
+		out.push_back (configured ? '1' : '0');
+		out.push_back ('\n');
+	};
+	add ("sam", states.sam.running, states.sam.configured);
+	add ("bob", states.bob.running, states.bob.configured);
+	add ("i2cp", states.i2cp.running, states.i2cp.configured);
+	add ("i2pcontrol", control.running, control.configured);
+	return out;
+}
+
+const char * SybilRunOutcomeName (i2p::daemon::SybilRunResult run) noexcept
+{
+	switch (run)
+	{
+	case i2p::daemon::SybilRunResult::Started: return "started";
+	case i2p::daemon::SybilRunResult::AlreadyRunning: return "already-running";
+	case i2p::daemon::SybilRunResult::Disabled: return "disabled";
+	case i2p::daemon::SybilRunResult::Stopped: return "failed";
+	case i2p::daemon::SybilRunResult::Failed: return "failed";
+	default: return "failed";
+	}
+}
+
+std::string RequestSybilRunOutcome (bool includeAll)
+{
+	return SybilRunOutcomeName (Daemon.RequestSybilRun (includeAll));
+}
+
+/*
+ * Bounded, non-secret Sybil status and report rows. Reasons are plain
+ * sanitized text; no addresses, paths or operator credentials escape.
+ */
+std::string SybilPage (size_t limit)
+{
+	const auto status = Daemon.GetSybilStatus ();
+	i2p::data::SybilReport report;
+	const bool haveReport = Daemon.GetSybilReport (report);
+	const bool available = status.enabled || status.running || status.haveReport || haveReport
+		|| status.enableBlocking || status.generation != 0 || status.lastRunTimeMs != 0
+		|| status.nextRunInMs != 0 || status.entryCount != 0 || status.overThresholdCount != 0;
+	if (!available) return "sybil.available=0\n";
+	std::string out;
+	out.reserve (512);
+	auto add = [&out] (std::string_view key, std::string_view value)
+	{
+		out.append (key);
+		out.push_back ('=');
+		out.append (value);
+		out.push_back ('\n');
+	};
+	add ("sybil.available", "1");
+	add ("sybil.enabled", status.enabled ? "1" : "0");
+	add ("sybil.running", status.running ? "1" : "0");
+	add ("sybil.have-report", haveReport ? "1" : "0");
+	add ("sybil.blocking", status.enableBlocking ? "1" : "0");
+	add ("sybil.generation", std::to_string (status.generation));
+	add ("sybil.last-run", std::to_string (status.lastRunTimeMs));
+	add ("sybil.entries", std::to_string (status.entryCount));
+	add ("sybil.overthreshold", std::to_string (status.overThresholdCount));
+	double threshold = i2p::data::SYBIL_DEFAULT_BLOCK_THRESHOLD;
+	i2p::config::GetOption ("sybil.threshold", threshold);
+	if (haveReport) threshold = report.threshold;
+	add ("sybil.threshold", i2p::data::SybilFormatFixed2 (threshold));
+	constexpr size_t payloadBudget = i2p::tui::MAX_RESPONSE_PAYLOAD - 1024;
+	size_t listed = 0;
+	bool truncated = false;
+	if (haveReport)
+	{
+		truncated = report.entries.size () > limit;
+		for (const auto & entry : report.entries)
+		{
+			if (listed >= limit)
+			{
+				truncated = true;
+				break;
+			}
+			std::string value = entry.hash.ToBase64 ();
+			value.push_back ('|');
+			value.append (i2p::data::SybilFormatFixed2 (entry.points));
+			value.push_back ('|');
+			for (size_t i = 0; i < entry.reasons.size (); ++i)
+			{
+				if (i) value.push_back ('|');
+				value.append (i2p::tui::ServiceField (entry.reasons[i]));
+			}
+			if (out.size () + value.size () + 32 > payloadBudget)
+			{
+				truncated = true;
+				break;
+			}
+			add ("sybil.entry", value);
+			++listed;
+		}
+	}
+	add ("sybil.listed", std::to_string (listed));
+	add ("sybil.truncated", truncated ? "1" : "0");
+	return out;
 }
 
 /*
@@ -1611,6 +1789,28 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::BlocklistReload, {}, {}, false));
 				if (verb.view () == "http-reload")
 					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::HttpAccountsReload, {}, {}, false));
+				if (verb.view () == "runtime-services")
+					return NewStringChecked (env, RuntimeServicesPage ());
+			}
+			if (!revision && verb.view () == "service-set")
+				return NewStringChecked (env, SubmitServiceSet (input.view ()));
+			if (!revision && verb.view () == "sybil")
+			{
+				const auto limit = i2p::tui::detail::ParseUnsigned (input.view ());
+				if (limit && *limit >= 1 && *limit <= i2p::tui::MAX_SYBIL_RECORDS_PER_REQUEST)
+					return NewStringChecked (env, SybilPage (static_cast<size_t> (*limit)));
+				return NewStringChecked (env, "");
+			}
+			if (!revision && verb.view () == "sybil-run")
+			{
+				if (input.view () != "0" && input.view () != "all")
+					return NewStringChecked (env, "invalid");
+				const bool includeAll = input.view () == "all";
+				std::string outcome = SubmitAdminOutcome (
+					AdminCommandKind::SybilRun, {}, {}, false, includeAll ? 1 : 0);
+				if (outcome == "unavailable")
+					outcome = RequestSybilRunOutcome (includeAll);
+				return NewStringChecked (env, outcome);
 			}
 			if (verb.view () == "http-agent" && !revision && HTTPAgent::Parse (input.view ()))
 				return NewStringChecked (env, SubmitHTTPAgent (input.view ()));

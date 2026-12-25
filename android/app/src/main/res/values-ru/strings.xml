@@ -678,6 +678,36 @@ Defines native Android application resources.
     <string name="runtime_admin_control_busy">Очередь команд занята. Повторите попытку.</string>
     <string name="runtime_admin_control_invalid">Маршрутизатор отклонил это значение.</string>
     <string name="runtime_admin_control_failed">Не удалось выполнить команду управления.</string>
+    <string name="runtime_admin_services_title">Службы протоколов</string>
+    <string name="runtime_admin_services_hint">Запуск или остановка встроенной службы протокола действует только для этого запуска. Изменение сбрасывается при перезапуске и не записывается в конфигурацию.</string>
+    <string name="runtime_admin_services_unavailable">Состояние служб протоколов недоступно.</string>
+    <string name="runtime_admin_service_row">%1$s · %2$s · настроено %3$s</string>
+    <string name="runtime_admin_service_start">Запустить</string>
+    <string name="runtime_admin_service_stop">Остановить</string>
+    <string name="runtime_admin_service_start_confirm">Запустить %1$s только для этого запуска? Конфигурация не изменится.</string>
+    <string name="runtime_admin_service_stop_confirm">Остановить %1$s? Его соединения будут закрыты, а изменение сохранится до перезапуска роутера.</string>
+    <string name="runtime_admin_service_started">Служба запущена для этого запуска.</string>
+    <string name="runtime_admin_service_stopped">Служба остановлена для этого запуска.</string>
+    <string name="runtime_admin_service_running">Служба уже работает.</string>
+    <string name="runtime_admin_service_already_stopped">Служба уже остановлена.</string>
+    <string name="runtime_admin_service_failed">Команда службы не выполнена.</string>
+    <string name="runtime_admin_sybil_title">Анализ Sybil</string>
+    <string name="runtime_admin_sybil_hint">Ограниченная сводка последнего анализа Sybil только для чтения. Необязательная блокировка настраивается роутером и по умолчанию отключена.</string>
+    <string name="runtime_admin_sybil_run">Запустить Sybil</string>
+    <string name="runtime_admin_sybil_run_all">Запустить Sybil (все роутеры)</string>
+    <string name="runtime_admin_sybil_run_confirm">Запустить анализ Sybil сейчас для floodfill-роутеров?</string>
+    <string name="runtime_admin_sybil_run_all_confirm">Запустить анализ Sybil сейчас для всех известных роутеров? Это может увеличить нагрузку на процессор.</string>
+    <string name="runtime_admin_sybil_flags">Включено: %1$s · Выполняется: %2$s · Блокировка: %3$s</string>
+    <string name="runtime_admin_sybil_report">Отчёт: %1$s · записей %2$s · выше порога %3$s · порог %4$s</string>
+    <string name="runtime_admin_sybil_truncated">Показаны только первые 8 записей.</string>
+    <string name="runtime_admin_sybil_empty">В отчёте пока нет записей.</string>
+    <string name="runtime_admin_sybil_unavailable">Служба Sybil недоступна.</string>
+    <string name="runtime_admin_sybil_entry">%1$s · %2$s</string>
+    <string name="runtime_admin_sybil_entry_reasons">%1$s · %2$s\n%3$s</string>
+    <string name="runtime_admin_sybil_started">Анализ Sybil запущен.</string>
+    <string name="runtime_admin_sybil_running">Анализ Sybil уже выполняется.</string>
+    <string name="runtime_admin_sybil_disabled">Анализ Sybil отключён в конфигурации.</string>
+    <string name="runtime_admin_sybil_failed">Запрос анализа Sybil не выполнен.</string>
     <string-array name="runtime_admin_bandwidth_options">
         <item>K (&lt;12 KB/s)</item><item>L (12–48 KB/s)</item><item>M (48–64 KB/s)</item>
         <item>N (64–128 KB/s)</item><item>O (128–256 KB/s)</item>

@@ -682,6 +682,176 @@ public class RuntimeAdminPolicyTest {
         assertFalse(RuntimeAdminPolicy.parseReseedStatus("p".repeat(2000) + "|1|1|0|0|0|").isKnown());
     }
 
+    @Test
+    public void runtimeServicesDecodeRowsAndTogglesAreClosed() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        for (String id : new String[] {"sam", "bob", "i2cp", "i2pcontrol"}) {
+            for (String mode : new String[] {"on", "off"}) {
+                String operand = id + " " + mode;
+                assertTrue(RuntimeAdminPolicy.validServiceSet(operand));
+                assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
+                        new String[] {"service-set", operand}));
+                assertNull(RouterControlOp.decode(op.code, 0, 1,
+                        new String[] {"service-set", operand}));
+                assertNull(RouterControlOp.decode(op.code, 1, 0,
+                        new String[] {"service-set", operand}));
+            }
+        }
+        for (String bad : new String[] {"", "sam", "sam ", " sam on", "sam  on", "sam on ",
+                "sam ON", "SAM on", "sam yes", "sam\ton", "sam on\n", "i2pcontrol off\n", null})
+            assertFalse(RuntimeAdminPolicy.validServiceSet(bad));
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
+                new String[] {"runtime-services", "0"}));
+        for (String[] bad : new String[][] {{"runtime-services", "1"},
+                {"runtime-services", "0\n"}, {"service-set", "sam maybe"}})
+            assertNull(RouterControlOp.decode(op.code, 0, 0, bad));
+        assertNull(RouterControlOp.decode(op.code, 1, 0,
+                new String[] {"runtime-services", "0"}));
+
+        var rows = RuntimeAdminPolicy.parseRuntimeServices(
+                "sam|1|1\nbob|0|0\ni2cp|1|0\ni2pcontrol|0|1\n");
+        assertEquals(4, rows.size());
+        assertEquals("sam", rows.get(0).id());
+        assertTrue(rows.get(0).running());
+        assertTrue(rows.get(0).configured());
+        assertEquals("i2pcontrol", rows.get(3).id());
+        assertFalse(rows.get(3).running());
+        assertTrue(rows.get(3).configured());
+        var filtered = RuntimeAdminPolicy.parseRuntimeServices(
+                "sam|1|1\nsam|0|0\nunknown|1|1\nbob|2|0\nbob|0|1\n"
+                        + "i2cp|1|0\ni2pcontrol|0|1\nextra|1|1\n");
+        assertEquals(3, filtered.size());
+        assertEquals("sam", filtered.get(0).id());
+        assertEquals("bob", filtered.get(1).id());
+        assertEquals("i2cp", filtered.get(2).id());
+        assertTrue(RuntimeAdminPolicy.parseRuntimeServices(null).isEmpty());
+        assertTrue(RuntimeAdminPolicy.parseRuntimeServices("").isEmpty());
+        assertEquals(1, RuntimeAdminPolicy.parseRuntimeServices(
+                "sam|1|1\n".repeat(200)).size());
+        assertTrue(RuntimeAdminPolicy.parseRuntimeServices(
+                "x".repeat(2048) + "sam|1|1").isEmpty());
+    }
+
+    @Test
+    public void sybilLimitsRowsAndSanitizationStayBounded() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
+                new String[] {"sybil", "8"}));
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
+                new String[] {"sybil", "200"}));
+        for (String bad : new String[] {"0", "201", "01", "001", "-1", "+1", "1 ",
+                " 1", "1\n", "", null}) {
+            assertFalse(RuntimeAdminPolicy.validSybilLimit(bad));
+            assertNull(RouterControlOp.decode(op.code, 0, 0,
+                    new String[] {"sybil", bad}));
+        }
+        assertNull(RouterControlOp.decode(op.code, 0, 1,
+                new String[] {"sybil", "8"}));
+        assertNull(RouterControlOp.decode(op.code, 1, 0,
+                new String[] {"sybil", "8"}));
+
+        String first = "A".repeat(43) + "=";
+        String second = "B".repeat(43) + "=";
+        var status = RuntimeAdminPolicy.parseSybil(sybilHeader()
+                + "sybil.entry=" + first + "|61.25|Same IP as us|Bad family \"router\"\n"
+                + "sybil.entry=" + second + "|12.01|safe\u0007\u202etext\n"
+                + "sybil.secret=hidden\n");
+        assertTrue(status.available());
+        assertTrue(status.enabled());
+        assertFalse(status.running());
+        assertTrue(status.haveReport());
+        assertTrue(status.blocking());
+        assertEquals("7", status.generation());
+        assertEquals("1700000000000", status.lastRun());
+        assertEquals("2", status.entries());
+        assertEquals("1", status.overThreshold());
+        assertEquals("50.00", status.threshold());
+        assertFalse(status.truncated());
+        assertEquals(2, status.rows().size());
+        assertEquals(first, status.rows().get(0).hash());
+        assertEquals("61.25", status.rows().get(0).points());
+        assertEquals(2, status.rows().get(0).reasons().size());
+        assertEquals("Same IP as us", status.rows().get(0).reasons().get(0));
+        assertEquals("Bad family \"router\"", status.rows().get(0).reasons().get(1));
+        assertEquals("safe text", status.rows().get(1).reasons().get(0));
+        assertFalse(status.toString().contains("hidden"));
+
+        // Plain HTML-looking text is never converted or interpreted.
+        var literal = RuntimeAdminPolicy.parseSybil(sybilHeader()
+                + "sybil.entry=" + first + "|1.00|<b>plain</b>\n");
+        assertEquals("<b>plain</b>", literal.rows().get(0).reasons().get(0));
+
+        // Row, reason and reason-length caps are enforced.
+        StringBuilder many = new StringBuilder(sybilHeader());
+        for (int i = 0; i < 12; ++i)
+            many.append("sybil.entry=").append(first).append("|1.00|row ").append(i).append('\n');
+        var limited = RuntimeAdminPolicy.parseSybil(many.toString());
+        assertEquals(RuntimeAdminPolicy.MAX_SYBIL_ROWS, limited.rows().size());
+        assertTrue(limited.truncated());
+        StringBuilder reasons = new StringBuilder(sybilHeader() + "sybil.entry=" + first + "|1.00");
+        for (int i = 0; i < 20; ++i)
+            reasons.append('|').append("r".repeat(200));
+        reasons.append('\n');
+        var capped = RuntimeAdminPolicy.parseSybil(reasons.toString());
+        assertEquals(16, capped.rows().get(0).reasons().size());
+        assertEquals(160, capped.rows().get(0).reasons().get(0).length());
+
+        // Malformed rows are skipped; malformed headers reject the record.
+        var skipped = RuntimeAdminPolicy.parseSybil(sybilHeader()
+                + "sybil.entry=short|1.00|reason\n"
+                + "sybil.entry=" + first + "|notapoint|reason\n"
+                + "sybil.entry=" + first + "|1.00|ok\n");
+        assertEquals(1, skipped.rows().size());
+        assertEquals("ok", skipped.rows().get(0).reasons().get(0));
+
+        var unavailable = RuntimeAdminPolicy.parseSybil("sybil.available=0\n");
+        assertFalse(unavailable.available());
+        assertTrue(RuntimeAdminPolicy.parseSybil("") == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(null) == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil("sybil.available=2\n") == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
+                .replace("sybil.threshold=50.00\n", "")
+                .replace("sybil.listed=2\n", "")) == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
+                .replace("sybil.generation=7\n", "sybil.generation=07\n")) == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
+                .replace("sybil.enabled=1\n", "sybil.enabled=1\nsybil.enabled=0\n")) == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
+                .replace("sybil.threshold=50.00\n", "sybil.threshold=50\n")) == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil("x".repeat(300 * 1024)) == null);
+    }
+
+    @Test
+    public void sybilRunUsesOnlyTheClosedOperandSet() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        for (String operand : new String[] {"0", "all"})
+            assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
+                    new String[] {"sybil-run", operand}));
+        for (String bad : new String[] {"", "ALL", "1", "on", "all ", " 0",
+                "0\n", "all\n", null})
+            assertNull(RouterControlOp.decode(op.code, 0, 0,
+                    new String[] {"sybil-run", bad}));
+        assertNull(RouterControlOp.decode(op.code, 1, 0,
+                new String[] {"sybil-run", "0"}));
+        assertNull(RouterControlOp.decode(op.code, 0, 1,
+                new String[] {"sybil-run", "all"}));
+    }
+
+    private static String sybilHeader() {
+        return "sybil.available=1\n"
+                + "sybil.enabled=1\n"
+                + "sybil.running=0\n"
+                + "sybil.have-report=1\n"
+                + "sybil.blocking=1\n"
+                + "sybil.generation=7\n"
+                + "sybil.last-run=1700000000000\n"
+                + "sybil.entries=2\n"
+                + "sybil.overthreshold=1\n"
+                + "sybil.threshold=50.00\n"
+                + "sybil.listed=2\n"
+                + "sybil.truncated=0\n";
+    }
+
     private static String repeat(char value, int count) {
         StringBuilder builder = new StringBuilder(count);
         for (int i = 0; i < count; ++i) {

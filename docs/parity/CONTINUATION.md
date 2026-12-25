@@ -54,8 +54,8 @@ policy and no-desktop-JVM rule.
   worktree. The published 4.1.0 tag/release remains historical validated
   evidence, not a new release.
 - Structured register after the 2026-12-25b static continuation:
-  138 features, 250 unique proposals in 339 batch rows (latest status:
-  PARTIAL 158, IMPLEMENTED 79, DISCOVERED 13). Data files:
+  138 features, 250 unique proposals in 341 batch rows (latest status:
+  PARTIAL 157, IMPLEMENTED 80, DISCOVERED 13). Data files:
   `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
   All current-worktree implementation, feature and prepared-test rows
   remain Implemented / static, Pending CI compilation and Pending CI
@@ -165,6 +165,14 @@ fixture lifetime regressions and the Windows missing-parent credential
 absence path. All remain Implemented / static, Pending CI compilation and
 Pending CI tests; the current matrix is not yet validated on this
 worktree.
+
+The `static-2026-12-25c` Android follow-up (`PROP-2019` now
+IMPLEMENTED; `PROP-2002` remains PARTIAL) extends the closed `TUNNEL_ADMIN`
+JNI action set with `runtime-services`, `service-set`, `sybil` and
+`sybil-run`, bounded Android parsers/row caps and confirmed service/Sybil
+controls in `RuntimeAdminFragment`, four localized catalogs and
+`RuntimeAdminPolicyTest` coverage. Android JVM/device validation remains
+pending.
 
 ## Next concrete tasks
 

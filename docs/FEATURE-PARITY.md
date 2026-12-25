@@ -1869,8 +1869,9 @@ validation is claimed.
   never write the operator blocklist or resolve hosts. Typed `SYBIL [limit]`,
   `ADMIN SYBIL-RUN [ALL]`, additive TUI overview and `y`/`Y` confirmation
   are wired. Residual: profile first-heard/failed-lookup points, persisted
-  Java report/blocklist formats, automatic IP/hostname blocking and Android
-  UI.
+  Java report/blocklist formats and automatic IP/hostname blocking; the
+  Android bounded read/run UI and closed JNI actions are also implemented
+  statically.
 - **Destination negative cache (`PROP-2007`, IMPLEMENTED).**
   `DestinationNegativeCache` bounds transient failures by exact 32-byte
   lookup key (3 failures in a 2-minute window, 256 entries, deterministic
@@ -1890,9 +1891,9 @@ validation is claimed.
   lifecycle lock and retains up to eight stopped generations for raw
   getter safety; Daemon guards I2PControl, starts configured control before
   admin/TUI exposure and catches start/stop failures without `ThrowFatal`;
-  runtime toggles never write configuration. TUI Services `k` prompt sends
-  the typed command. Android UI/JNI and full dynamic lifecycle validation
-  remain pending.
+  runtime toggles never write configuration. TUI Services `k` prompt sends the typed command; Android closed
+  `runtime-services`/`service-set` JNI actions and confirmed start/stop UI
+  are also wired. Dynamic lifecycle/device validation remains pending.
 - **Deterministic renderers (`PROP-2026`, PARTIAL).** Pure
   `libi2pd/Identicon.{h,cpp}` implements Java array hash, NineBlock
   Identicon descriptor/geometry/SVG (16..512, <=16 KiB) and GnuTLS/OpenSSH
@@ -1909,6 +1910,7 @@ validation is claimed.
 
 Prepared tests: new `test-sybil-analysis`,
 `test-destination-negative-cache`, `test-identicon-render`,
-`test-runtime-services`, extended `test-blocklist-enforce` and
-`test-tui-protocol`, plus `tests/check-control-security.cmake` source
-pins. The full manual matrix on the corrected revision remains pending.
+`test-runtime-services`, extended `test-blocklist-enforce`,
+`test-tui-protocol` and Android `RuntimeAdminPolicyTest`, plus
+`tests/check-control-security.cmake` source pins. The full manual matrix
+on the corrected revision remains pending.

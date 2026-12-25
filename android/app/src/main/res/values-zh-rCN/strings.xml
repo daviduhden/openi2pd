@@ -677,6 +677,36 @@ Defines native Android application resources.
     <string name="runtime_admin_control_busy">路由器命令队列繁忙，请重试。</string>
     <string name="runtime_admin_control_invalid">路由器拒绝了此值。</string>
     <string name="runtime_admin_control_failed">路由器控制命令失败。</string>
+    <string name="runtime_admin_services_title">协议服务</string>
+    <string name="runtime_admin_services_hint">启动或停止内置协议服务仅影响本次运行。重启后会恢复，且不会写入配置。</string>
+    <string name="runtime_admin_services_unavailable">协议服务状态不可用。</string>
+    <string name="runtime_admin_service_row">%1$s · %2$s · 已配置 %3$s</string>
+    <string name="runtime_admin_service_start">启动</string>
+    <string name="runtime_admin_service_stop">停止</string>
+    <string name="runtime_admin_service_start_confirm">仅本次运行启动 %1$s？不会更改配置。</string>
+    <string name="runtime_admin_service_stop_confirm">停止 %1$s？其连接将关闭，更改持续到路由器重启。</string>
+    <string name="runtime_admin_service_started">本次运行已启动服务。</string>
+    <string name="runtime_admin_service_stopped">本次运行已停止服务。</string>
+    <string name="runtime_admin_service_running">服务已在运行。</string>
+    <string name="runtime_admin_service_already_stopped">服务已停止。</string>
+    <string name="runtime_admin_service_failed">服务命令失败。</string>
+    <string name="runtime_admin_sybil_title">Sybil 分析</string>
+    <string name="runtime_admin_sybil_hint">最近一次 Sybil 分析的受限只读摘要。可选封禁由路由器配置，默认禁用。</string>
+    <string name="runtime_admin_sybil_run">运行 Sybil</string>
+    <string name="runtime_admin_sybil_run_all">运行 Sybil（所有路由器）</string>
+    <string name="runtime_admin_sybil_run_confirm">立即为 floodfill 路由器运行 Sybil 分析？</string>
+    <string name="runtime_admin_sybil_run_all_confirm">立即为所有已知路由器运行 Sybil 分析？这可能占用更多 CPU。</string>
+    <string name="runtime_admin_sybil_flags">已启用：%1$s · 运行中：%2$s · 封禁：%3$s</string>
+    <string name="runtime_admin_sybil_report">报告：%1$s · 条目 %2$s · 超过阈值 %3$s · 阈值 %4$s</string>
+    <string name="runtime_admin_sybil_truncated">仅显示前 8 条记录。</string>
+    <string name="runtime_admin_sybil_empty">报告中暂无条目。</string>
+    <string name="runtime_admin_sybil_unavailable">Sybil 服务不可用。</string>
+    <string name="runtime_admin_sybil_entry">%1$s · %2$s</string>
+    <string name="runtime_admin_sybil_entry_reasons">%1$s · %2$s\n%3$s</string>
+    <string name="runtime_admin_sybil_started">Sybil 分析已开始。</string>
+    <string name="runtime_admin_sybil_running">Sybil 分析已在运行。</string>
+    <string name="runtime_admin_sybil_disabled">Sybil 分析已由配置禁用。</string>
+    <string name="runtime_admin_sybil_failed">Sybil 分析请求失败。</string>
     <string-array name="runtime_admin_bandwidth_options">
         <item>K (&lt;12 KB/s)</item><item>L (12–48 KB/s)</item><item>M (48–64 KB/s)</item>
         <item>N (64–128 KB/s)</item><item>O (128–256 KB/s)</item>

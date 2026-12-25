@@ -100,6 +100,10 @@ enum RouterControlOp {
                     case "save", "retire" -> number == 0
                             && RuntimeAdminPolicy.managed(args[1], args[0].equals("save")) != null;
                     case "preview", "sam-reload", "block-reload", "http-reload" -> number == 0 && args[1].equals("0");
+                    case "runtime-services" -> number == 0 && args[1].equals("0");
+                    case "service-set" -> number == 0 && RuntimeAdminPolicy.validServiceSet(args[1]);
+                    case "sybil" -> number == 0 && RuntimeAdminPolicy.validSybilLimit(args[1]);
+                    case "sybil-run" -> number == 0 && (args[1].equals("0") || args[1].equals("all"));
                     case "apply" -> number > 0 && args[1].equals("0");
                     case "report" -> number > 0 && args[1].matches("[0-9]{1,4}")
                             && Integer.parseInt(args[1]) <= 2048;
