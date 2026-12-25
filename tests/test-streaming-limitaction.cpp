@@ -60,8 +60,8 @@ struct Fixture
 		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 		owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false, &params);
-		defaultDestination = std::make_shared<StreamingDestination> (owner);
-		portDestination = std::make_shared<StreamingDestination> (owner, 5555);
+		defaultDestination = owner->CreateStreamingDestination (0);
+		portDestination = owner->CreateStreamingDestination (5555);
 	}
 };
 

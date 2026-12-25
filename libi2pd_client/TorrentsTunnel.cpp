@@ -5541,6 +5541,18 @@ namespace torrents
 	{
 		auto * state = m_TrackerRequests.Find (key, authority);
 		if (!state) return;
+		// A request whose torrent stopped or no longer owns the slot is
+		// stale: retire it without reporting a tracker failure instead of
+		// rearming its timer forever.
+		auto torrent = state->torrent.lock ();
+		auto stream = state->stream.lock ();
+		if (!torrent || torrent->IsStopped () || torrent->IsRemoved () || !IsTorrentTracker (key.trackerID, *torrent))
+		{
+			[[maybe_unused]] auto keepAlive = state->deadline;
+			ReleaseTrackerRequest (key, authority);
+			if (stream) stream->AsyncClose ();
+			return;
+		}
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
 		const auto remaining = TrackerHttpRemainingWaitMs (
 			state->phase, state->fastStopped, state->started, state->lastActivity, now);
@@ -5567,8 +5579,6 @@ namespace torrents
 		[[maybe_unused]] auto keepAlive = state->deadline;
 		const auto phase = state->phase;
 		const bool fastStopped = state->fastStopped;
-		auto torrent = state->torrent.lock ();
-		auto stream = state->stream.lock ();
 		ReleaseTrackerRequest (key, authority);
 		if (phase == TrackerHttpPhase::Body)
 			LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", key.trackerID,
