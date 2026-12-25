@@ -43,9 +43,23 @@ pacman_install() {
   fail "pacman $* failed after 4 attempts"
 }
 
+is_known_namcap_false_positive() {
+  case "$1" in
+    # Artix's esysusers/etmpfiles pacman hooks own the dependency;
+    # namcap only inspects ELF/script references and cannot see hooks.
+    *" W: Dependency included, but may not be needed ('esysusers')" | \
+    *" W: Dependency included, but may not be needed ('etmpfiles')")
+      return 0
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
 check_namcap_output() {
   local package_file=$1 log_file=$2 warning_budget=$3
-  local errors=0 warnings=0 line
+  local errors=0 warnings=0 known=0 line
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       "E: "* | *" E: "*)
@@ -53,12 +67,16 @@ check_namcap_output() {
         printf 'arch-build-test: namcap error: %s\n' "$line" >&2
         ;;
       "W: "* | *" W: "*)
-        warnings=$((warnings + 1))
+        if is_known_namcap_false_positive "$line"; then
+          known=$((known + 1))
+        else
+          warnings=$((warnings + 1))
+        fi
         ;;
     esac
   done <"$log_file"
-  printf 'namcap: package=%s errors=%d warnings=%d warning_budget=%d\n' \
-    "$(basename "$package_file")" "$errors" "$warnings" "$warning_budget"
+  printf 'namcap: package=%s errors=%d warnings=%d known_false_positives=%d warning_budget=%d\n' \
+    "$(basename "$package_file")" "$errors" "$warnings" "$known" "$warning_budget"
   if [ "$errors" -ne 0 ]; then
     printf 'arch-build-test: namcap reported %d error(s) for %s\n' \
       "$errors" "$(basename "$package_file")" >&2
@@ -110,6 +128,17 @@ self_test() {
   check_namcap_output fixture "$directory/namcap-warning.log" 1 \
     >/dev/null 2>&1 ||
     fail "self-test rejected a namcap warning within an explicit budget"
+  printf "openi2pd W: Dependency included, but may not be needed ('esysusers')\nopeni2pd W: Dependency included, but may not be needed ('etmpfiles')\n" \
+    >"$directory/namcap-known.log"
+  check_namcap_output fixture "$directory/namcap-known.log" 0 \
+    >/dev/null 2>&1 ||
+    fail "self-test rejected the classified Artix hook dependency warning"
+  printf "openi2pd W: Dependency included, but may not be needed ('systemd')\n" \
+    >"$directory/namcap-unknown-hook.log"
+  if check_namcap_output fixture "$directory/namcap-unknown-hook.log" 0 \
+    >/dev/null 2>&1; then
+    fail "self-test accepted an unknown dependency warning"
+  fi
   : >"$directory/namcap-clean.log"
   check_namcap_output fixture "$directory/namcap-clean.log" 0 \
     >/dev/null 2>&1 ||
@@ -638,7 +667,12 @@ inspect_packages() {
     local namcap_log="$work_dir/namcap-current.log"
     local namcap_status=0
     : >"$namcap_log"
-    namcap "$package_file" >"$namcap_log" 2>&1 || namcap_status=$?
+    # Root's PATH puts /usr/sbin before /usr/bin; on Arch /usr/sbin is a
+    # symlink to /usr/bin, so namcap's `which perl` sees a symlink path
+    # that the perl package does not own (namcap FS#66430). Use the
+    # canonical bin directories so script interpreter ownership resolves.
+    PATH=/usr/bin:/bin /usr/bin/namcap "$package_file" \
+      >"$namcap_log" 2>&1 || namcap_status=$?
     cat "$namcap_log" >>"$output_dir/$label-namcap.log"
     cat "$namcap_log"
     [ "$namcap_status" -eq 0 ] ||

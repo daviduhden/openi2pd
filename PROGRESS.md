@@ -11058,3 +11058,16 @@ before releasing it. Both shapes are pinned in
 `tests/check-control-security.cmake`; existing addressbook/SSU2 tests remain
 prepared and pending CI. Status: Implemented / static; Pending CI
 compilation; Pending CI tests.
+
+Final matrix run on `b41a608d2c85f58bcd3e20dc5fdf95b8a77978ac` passed
+Linux including mixed-router, OpenSSL 3.x/4.x, OpenBSD, Windows, Android,
+Validation, Packaging, Security, Agent Knowledge, Instrumented TSan,
+Debian derivatives, AppArmor/reproducibility, Homebrew, Packaging metadata
+and the standard packaging jobs. Arch/Artix jobs `159803234034`,
+`159803234042`, `159803234062` failed on namcap 3.6.0 false positives:
+root PATH `/usr/sbin` symlink made script interpreter `perl` unresolved, and
+Artix hook dependencies `esysusers`/`etmpfiles` are invisible to namcap.
+`contrib/ci/arch-build-test.sh` now invokes `/usr/bin/namcap` with canonical
+`PATH=/usr/bin:/bin` and classifies only exact Artix hook warnings (TF-1008,
+`TEST-046`), with self-test coverage; docs/skills/checker updated. Awaiting
+fresh Arch/Artix validation.

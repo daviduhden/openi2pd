@@ -3068,3 +3068,9 @@ run `51689387006` on that commit confirmed `[test] TestInboundAcceptAuthority`
 before the same segfault. That run also failed `control-security-static`
 because its checker still expected the pre-marker direct call; `40ecc5da8`
 updated the contract needles to `RUN_TEST (...)`.
+
+## Arch/Artix namcap false positives (2026-12-25, static)
+
+| ID | Run/job | Failure | Root cause and correction |
+|---|---|---|---|
+| TF-1008 | `51695249874`/`159803234034`, `159803234042`, `159803234062` | Arch `openi2pd-git-tools` namcap warned `Referenced library 'perl' is an uninstalled dependency` and `Dependency included, but may not be needed ('perl')`; Artix base packages warned `Dependency included, but may not be needed ('esysusers')`/`('etmpfiles')`. | Running namcap as root put `/usr/sbin` before `/usr/bin`; with `/usr/sbin -> /usr/bin` its `which perl` returned `/usr/sbin/perl`, which perl package metadata does not list (namcap FS#66430). Run namcap with `PATH=/usr/bin:/bin` and `/usr/bin/namcap`. Namcap cannot inspect pacman hook packages, so classify only the exact Artix `esysusers`/`etmpfiles` hook-dependency warnings as known false positives with a separate count; every other warning remains bound by the zero budget. Self-test covers both acceptance and unknown-warning rejection. |

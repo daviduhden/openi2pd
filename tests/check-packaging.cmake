@@ -592,6 +592,12 @@ assert_contains("${arch_build_script}" "NAMCAP_MAX_WARNINGS"
   "Arch/Artix validation must document the namcap warning budget")
 assert_contains("${arch_build_script}" "namcap reported %d error(s)"
   "Arch/Artix validation must fail on namcap error diagnostics")
+assert_contains("${arch_build_script}" "PATH=/usr/bin:/bin /usr/bin/namcap"
+  "Arch/Artix validation must run namcap with canonical interpreter lookup")
+assert_contains("${arch_build_script}" "is_known_namcap_false_positive"
+  "Arch/Artix validation must classify Artix hook dependency false positives")
+assert_contains("${arch_build_script}" "known_false_positives=%d"
+  "Arch/Artix validation must report classified namcap false positives")
 assert_contains("${arch_build_script}" "package_name_sets_match"
   "Arch/Artix validation must compare the built package set with the split")
 assert_contains("${arch_build_script}" "payload_dir_contains_build_path"

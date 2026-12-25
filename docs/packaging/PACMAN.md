@@ -112,7 +112,12 @@ payloads, verifies Artix packages have no systemd unit/libsystemd
 dependency, fails on namcap `E:` diagnostics and counts `W:` warnings
 against `NAMCAP_MAX_WARNINGS` (default 0), verifies the built package-name
 set equals the `.SRCINFO` pkgname list, and extracts payloads to reject
-embedded temporary build paths. `contrib/ci/arch-build-test.sh --self-test`
+embedded temporary build paths. Namcap runs with `PATH=/usr/bin:/bin` so
+root's `/usr/sbin` symlink cannot make `which perl` resolve to an unowned
+path (`i2pdctl` interpreter ownership; namcap FS#66430). The exact Artix
+hook-dependency warnings for `esysusers`/`etmpfiles` are counted as known
+false positives and do not consume `NAMCAP_MAX_WARNINGS`; every other
+warning still must fit the zero budget. `contrib/ci/arch-build-test.sh --self-test`
 exercises those helper predicates. The `packaging.yml` service-contract
 job shell-checks every PKGBUILD with `bash -n`. If a recipe adds a field
 the updater/checker does not know, update the script and the recipe

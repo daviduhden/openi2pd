@@ -220,6 +220,9 @@ packages remain **Pending CI** in the [compatibility matrix](COMPATIBILITY.md).
 The `esysusers`/`etmpfiles` dependency names are verified in the official
 Artix repository metadata; if a future image lacks them the container
 helper records `esysusers_etmpfiles=unavailable-on-this-distribution`
-rather than inventing an alternative package. No Artix repository or AUR
+rather than inventing an alternative package. Namcap cannot observe pacman
+hooks, so its exact "dependency included, but may not be needed" warnings
+for those two packages are classified as known false positives; all other
+warnings remain bound by the zero warning budget. No Artix repository or AUR
 submission exists; package-name conflict/provide metadata was exercised by
 the passed pacman lifecycle tests, while booted rollback remains pending.
