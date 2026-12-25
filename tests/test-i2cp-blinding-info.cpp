@@ -806,10 +806,44 @@ void TestSendMessageSeams (const i2p::data::IdentityEx & identity)
 		assert (!ParseI2CPSendMessage (buf.data (), 2 + identityBuf.size () - 1, false, request));
 	}
 
-	// The statuses the handler maps to are the Java codes 10/11/14.
+	// The statuses the handler maps to are the Java codes 0..23.
+	assert ((int)eI2CPMessageStatusAvailable == 0);
+	assert ((int)eI2CPMessageStatusAccepted == 1);
+	assert ((int)eI2CPMessageStatusBestEffortFailure == 3);
+	assert ((int)eI2CPMessageStatusGuaranteedSuccess == 4);
+	assert ((int)eI2CPMessageStatusLocalSuccess == 6);
+	assert ((int)eI2CPMessageStatusLocalFailure == 7);
 	assert ((int)eI2CPMessageStatusBadSession == 10);
 	assert ((int)eI2CPMessageStatusBadMessage == 11);
+	assert ((int)eI2CPMessageStatusBadOptions == 12);
+	assert ((int)eI2CPMessageStatusOverflow == 13);
 	assert ((int)eI2CPMessageStatusSendFailureExpired == 14);
+	assert ((int)eI2CPMessageStatusLocalLeaseSet == 15);
+	assert ((int)eI2CPMessageStatusNoLocalTunnels == 16);
+	assert ((int)eI2CPMessageStatusUnsupportedEncryption == 17);
+	assert ((int)eI2CPMessageStatusDestinationFailure == 18);
+	assert ((int)eI2CPMessageStatusBadLeaseSet == 19);
+	assert ((int)eI2CPMessageStatusExpiredLeaseSet == 20);
+	assert ((int)eI2CPMessageStatusNoLeaseSet == 21);
+	assert ((int)eI2CPMessageStatusMetaLeaseSet == 22);
+	assert ((int)eI2CPMessageStatusLoopback == 23);
+	assert (!IsI2CPTerminalMessageStatus (eI2CPMessageStatusAccepted));
+	assert (IsI2CPTerminalMessageStatus (eI2CPMessageStatusLoopback));
+
+	// Reserved option bits are BadOptions; reliability hints are ignored.
+	{
+		auto buf = makeRequest (true, 1000);
+		const auto flagsOffset = 2 + identityBuf.size () + 4 + payload.size () + 4;
+		buf[flagsOffset] = 0x08; // reserved bit 11 (0x0800)
+		buf[flagsOffset + 1] = 0;
+		I2CPSendMessageRequest request;
+		assert (ParseI2CPSendMessage (buf.data (), buf.size (), true, request));
+		assert (CheckI2CPSendMessage (request, 0x0102, true, 1000) == I2CPSendMessageCheck::BadOptions);
+		buf[flagsOffset] = 0x06; // reliability bits 0x0200/0x0400
+		buf[flagsOffset + 1] = 0x00;
+		assert (ParseI2CPSendMessage (buf.data (), buf.size (), true, request));
+		assert (CheckI2CPSendMessage (request, 0x0102, true, 1000) == I2CPSendMessageCheck::Ok);
+	}
 }
 
 void TestDataPayloadCapacity ()

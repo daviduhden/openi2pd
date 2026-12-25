@@ -20,6 +20,7 @@
 #include <vector>
 #include "Crypto.h"
 #include "Identity.h"
+#include "SecureBytes.h"
 
 namespace i2p
 {
@@ -207,16 +208,20 @@ namespace crypto
 		return 0;
 	}
 
+	/// Local key pair. Copies deep-copy SecureBytes private scalars into
+	/// fresh storage; destruction cleanses the complete capacity.
 	struct LocalEncryptionKey
 	{
-		std::vector<uint8_t> pub, priv;
+		std::vector<uint8_t> pub;
+		/// Private scalar; full allocated capacity is cleansed.
+		i2p::SecureBytes priv;
 		i2p::data::CryptoKeyType keyType;
 		std::shared_ptr<CryptoKeyDecryptor> decryptor;
 
 		LocalEncryptionKey (i2p::data::CryptoKeyType t);
-		// Returns false for an unsupported type or a provider failure. pub
-		// and priv are then all-zero/empty, so a caller must not add the key
-		// to a LeaseSet2 key section.
+		/// Returns false for an unsupported type or a provider failure.
+		/// pub and priv are then all-zero/empty, so a caller must not add
+		/// the key to a LeaseSet2 key section.
 		bool GenerateKeys ();
 		void CreateDecryptor ();
 	};

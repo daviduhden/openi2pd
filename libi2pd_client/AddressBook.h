@@ -12,7 +12,9 @@
  * had a destination: only an explicit local add/replace may re-point
  * it. Subscription sources are bounded, credential-free I2P URLs that
  * the administration thread may list, add and remove; the destination's
- * io_context reloads them.
+ * io_context reloads them. HTTPS sources use verified TLS with bounded
+ * operator anchors under certificates/ssl and at most five I2P-only
+ * redirects; an HTTPS downgrade is never followed.
  *
  * A source may retract a name it created with the legacy feed
  * hosts.txt form "&lt;name&gt;=&lt;destination&gt;#!action=delete". To
@@ -57,6 +59,8 @@
 #include <memory>
 #include <optional>
 #include <boost/asio.hpp>
+#include <boost/asio/ssl.hpp>
+#include <openssl/ssl.h>
 #include "Base.h"
 #include "Identity.h"
 #include "Log.h"
@@ -194,6 +198,63 @@ namespace client
 	const size_t MAX_SUBSCRIPTION_URLS = 16;
 	const size_t MAX_SUBSCRIPTION_URL_LENGTH = 512; // bytes
 	bool IsValidSubscriptionURL (std::string_view url, std::string & error);
+
+	// Bounded subscription redirect and HTTPS policy. Redirect targets
+	// keep the I2P-only host rule, reject HTTPS to HTTP downgrade and
+	// share the same 512-byte URL ceiling. HTTP to HTTPS upgrades are
+	// allowed. Metadata and origin labels stay bound to the original
+	// subscription source rather than a redirect target.
+	const size_t MAX_SUBSCRIPTION_REDIRECTS = 5;
+	const uint16_t SUBSCRIPTION_HTTP_PORT = 80;
+	const uint16_t SUBSCRIPTION_HTTPS_PORT = 443;
+	const size_t MAX_SUBSCRIPTION_TLS_TRUST_FILES = 64;
+	const size_t MAX_SUBSCRIPTION_TLS_TRUST_ENTRIES = 256;
+	const size_t MAX_SUBSCRIPTION_TLS_TRUST_FILE_BYTES = 256 * 1024;
+	const size_t MAX_SUBSCRIPTION_TLS_TRUST_TOTAL_BYTES = 1024 * 1024;
+
+	enum class SubscriptionResponseAction : uint8_t
+	{
+		Success,
+		NotModified,
+		Redirect,
+		Failure
+	};
+
+	struct SubscriptionURL
+	{
+		bool https = false;
+		std::string host;
+		std::string authority; // host[:port] as written
+		uint16_t port = 0; // explicit port or zero
+		std::string path = "/";
+		bool hasQuery = false;
+		std::string query;
+
+		uint16_t EffectivePort () const noexcept;
+		uint16_t DefaultPort () const noexcept;
+		std::string ToString () const;
+		std::string RequestTarget () const;
+		std::string HostHeader () const;
+	};
+
+	/// Parse one already-validated subscription URL for the fetch job.
+	bool ParseSubscriptionURL (std::string_view url, SubscriptionURL & result, std::string & error);
+	/// Resolve a single Location value against the current source. The
+	/// caller passes how many redirects were already followed; the sixth
+	/// redirect is refused. Errors never echo the Location or URL path.
+	bool ResolveSubscriptionRedirect (std::string_view currentUrl, std::string_view location,
+		size_t redirectsFollowed, std::string & nextUrl, std::string & error);
+	SubscriptionResponseAction ClassifySubscriptionResponse (unsigned status) noexcept;
+
+	/// Build the subscription HTTPS client context: TLS 1.2 minimum,
+	/// mandatory peer verification, required system verify paths and
+	/// optional bounded operator anchors from &lt;certsdir&gt;/ssl. Returns
+	/// false when the system store or operator directory is unsafe or
+	/// malformed. The context is never a cleartext fallback.
+	bool CreateSubscriptionTLSContext (std::shared_ptr<boost::asio::ssl::context> & context,
+		std::string & error);
+	/// Install SNI and hostname verification for one .i2p peer.
+	bool ConfigureSubscriptionTLSHost (SSL * ssl, std::string_view host);
 
 	enum class AddressBookMutationResult : uint8_t
 	{

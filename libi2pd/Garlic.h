@@ -213,11 +213,18 @@ namespace garlic
 
 	/// Per-message hints. Zero selects the session default for
 	/// each tag field independently. Ratchets ignore both fields.
+	/// A nonzero deliveryToken asks the session to force one
+	/// DeliveryStatus clove or ratchet ACK request for this message
+	/// and correlate its acknowledgement with that caller token.
+	/// deliveryTimeoutMilliseconds bounds only session-local
+	/// correlation retention and never changes the wire format.
 	struct GarlicDeliveryOptions
 	{
 		uint16_t tags = 0;
 		uint16_t threshold = 0;
 		bool bundleLeaseSet = true;
+		uint32_t deliveryToken = 0;
+		uint64_t deliveryTimeoutMilliseconds = 0;
 
 		/// A session without tag support stays disabled.
 		constexpr int TagCount (int configured) const noexcept
@@ -315,6 +322,10 @@ namespace garlic
 		virtual uint64_t GetLastActivityTimestamp () const { return 0; }; // non-zero for rathets only
 		virtual void SetAckRequestInterval (
 			int /* interval */) { }; // in milliseconds, override in ECIESX25519AEADRatchetSession
+		/// Drop session-local correlation for @a token after the caller
+		/// failed to publish the wrapped message. Never touches another
+		/// message's tokens or confirmed state.
+		virtual void CancelDeliveryAcknowledgement (uint32_t /* token */) { }
 		virtual std::vector<std::shared_ptr<I2NPMessage>> WrapMultipleMessages (
 			const std::vector<std::shared_ptr<const I2NPMessage>> & msgs);
 
@@ -470,6 +481,7 @@ namespace garlic
 
 		std::shared_ptr<I2NPMessage> WrapSingleMessage (
 			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) override;
+		void CancelDeliveryAcknowledgement (uint32_t token) override;
 
 		bool MessageConfirmed (uint32_t msgID) override;
 		bool CleanupExpiredTags (); // returns true if something left
@@ -479,7 +491,7 @@ namespace garlic
 		size_t CreateAESBlock (uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
 			GarlicDeliveryOptions options);
 		size_t CreateGarlicPayload (uint8_t * payload, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
-			std::unique_ptr<UnconfirmedTags> newTags, bool bundleLeaseSet);
+			std::unique_ptr<UnconfirmedTags> newTags, const GarlicDeliveryOptions & options);
 		size_t CreateGarlicClove (
 			uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg, bool isDestination);
 		size_t CreateDeliveryStatusClove (uint8_t * buf, size_t capacity, uint32_t msgID);
@@ -596,6 +608,15 @@ namespace garlic
 		virtual bool SubmitSessionKey (const uint8_t * key, const uint8_t * tag); // from different thread
 		virtual void SubmitECIESx25519Key (const uint8_t * key, uint64_t tag); // from different thread
 		void DeliveryStatusSent (GarlicRoutingSessionPtr session, uint32_t msgID);
+		/// Register an acknowledgement token only when it is unused and the
+		/// bounded delivery-status table has room. Returns false on refusal
+		/// without mutating existing entries.
+		bool TryRegisterDeliveryStatus (GarlicRoutingSessionPtr session, uint32_t msgID);
+		bool HasDeliveryStatusToken (uint32_t msgID);
+		/// Called for every authenticated DeliveryStatus or ratchet ACK
+		/// correlation token after publication-token handling. The default
+		/// is a no-op; I2CP destinations settle their pending table here.
+		virtual void HandleDeliveryStatusAcknowledgement (uint32_t /* token */) { }
 		/// Publish the next receive tag before committing its chain/index.
 		/// Allocation exceptions preserve tag generation, but do not undo
 		/// capacity eviction. Callers serialize other access to the tagset.
@@ -696,6 +717,7 @@ namespace garlic
 		std::unordered_map<SessionTag, std::shared_ptr<AESDecryption>, std::hash<i2p::data::Tag<32>>> m_Tags;
 		std::unordered_map<uint64_t, ECIESX25519AEADRatchetIndexTagset> m_ECIESx25519Tags; // session tag -> session
 		// DeliveryStatus
+		static constexpr size_t MAX_DELIVERY_STATUS_SESSIONS = 8192;
 		std::mutex m_DeliveryStatusSessionsMutex;
 		std::unordered_map<uint32_t, GarlicRoutingSessionPtr> m_DeliveryStatusSessions; // msgID -> session
 		// Bounded replay filter for clove message IDs. A clove sits inside an

@@ -26,6 +26,7 @@ namespace client
 	{
 	public:
 		using executor_type = boost::asio::any_io_executor;
+		using lowest_layer_type = BoostAsyncStream;
 
 		BoostAsyncStream (
 			std::shared_ptr<i2p::stream::Stream> stream, int receiveTimeout = i2p::stream::MAX_RECEIVE_TIMEOUT)
@@ -38,6 +39,9 @@ namespace client
 
 		// AsyncStream
 		executor_type get_executor () noexcept { return m_Stream->GetService ().get_executor (); }
+		// Lowest-layer access required by boost::asio::ssl::stream.
+		BoostAsyncStream & lowest_layer () noexcept { return *this; }
+		const BoostAsyncStream & lowest_layer () const noexcept { return *this; }
 
 		// AsyncReadStream. Try the stream's buffered receive path
 		// synchronously, then post the completion to the stream executor.

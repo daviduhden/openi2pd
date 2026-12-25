@@ -224,6 +224,16 @@ void TestAdmissionPrefixes ()
 	assert (NTCP2AdmissionAddress (prefix) == prefix);
 	assert (NTCP2AdmissionAddress (boost::asio::ip::address_v6 (first.to_v6 ().to_bytes (), 7)) == prefix);
 
+	// Yggdrasil mesh peers use the Java 0200::/7 prefix but are keyed by
+	// their full /128, so distinct mesh nodes do not share one slot.
+	const auto yggFirst = make_address ("0200:1234:5678:9abc::1");
+	const auto yggSecond = make_address ("0200:1234:5678:9abc::2");
+	assert (NTCP2AdmissionAddress (yggFirst) == yggFirst);
+	assert (NTCP2AdmissionAddress (yggSecond) == yggSecond);
+	assert (NTCP2AdmissionAddress (yggFirst) != NTCP2AdmissionAddress (yggSecond));
+	assert (NTCP2AdmissionAddress (boost::asio::ip::address_v6 (yggFirst.to_v6 ().to_bytes (), 11)) == yggFirst);
+	assert (NTCP2AdmissionAddress (make_address ("0300::1")) == make_address ("0300::1"));
+
 	// Rotating every host identifier in one subnet cannot consume the
 	// global pending budget. Release from another address in the same
 	// prefix must find the same slot, and a later handshake can reuse it.

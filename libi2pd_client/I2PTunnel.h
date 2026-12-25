@@ -17,6 +17,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <deque>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -29,6 +30,7 @@
 #include <tuple>
 #include <utility>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
@@ -226,8 +228,8 @@ namespace client
 		/// Local TCP input uses asynchronous reads with send-buffer
 		/// backpressure; this does not impose an idle-input deadline.
 		void I2PConnect (const uint8_t * msg = nullptr, size_t len = 0);
-		void Connect (bool isUniqueLocal = true);
-		void Connect (const boost::asio::ip::address & localAddress);
+		virtual void Connect (bool isUniqueLocal = true);
+		virtual void Connect (const boost::asio::ip::address & localAddress);
 		/// Close transports and unregister this shared-owned handler.
 		/// Proxy handoffs can call this even if startup failed.
 		void Terminate () override;
@@ -315,6 +317,13 @@ namespace client
 	/// Server-side HTTP tunnel connection: injects the configured host /
 	/// X-I2P identity header, evaluates the request policy and, when it
 	/// refuses, writes exactly one generated response before closing.
+	///
+	/// Each request opens a fresh backend connection with a forced
+	/// `Connection: close` (except an upgrade). Response completion and
+	/// keep-alive eligibility are parsed before another request is
+	/// handled; coalesced bytes stay in a bounded pending buffer and are
+	/// never forwarded raw. All callbacks check the stopped state and
+	/// backend generation.
 	/// @warning The rejection response is derived only from the
 	///          policy decision and a status/reason pair; the client's
 	///          request line, target and headers are never echoed, so a
@@ -326,24 +335,94 @@ namespace client
 		I2PServerTunnelConnectionHTTP (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
 			const boost::asio::ip::tcp::endpoint & target, const std::string & host, const std::string & XI2P,
 			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr,
-			std::shared_ptr<I2PServerTunnelHTTPPolicy> policy = nullptr);
+			std::shared_ptr<I2PServerTunnelHTTPPolicy> policy = nullptr, bool keepAlive = true);
+		~I2PServerTunnelConnectionHTTP () override;
+		void Terminate () override;
+		void Connect (bool isUniqueLocal = true) override;
+		void Connect (const boost::asio::ip::address & localAddress) override;
 
 	protected:
+		void Established () override;
+		void OnConnectionEnded () override;
 		void Write (const uint8_t * buf, size_t len) override;
 		void WriteToStream (const uint8_t * buf, size_t len) override;
 
 	private:
-		// Answers a request refused by the tunnel policy and closes the
-		// stream.
-		void RejectRequest (int status, std::string_view reason);
+		struct BackendContext
+		{
+			BackendContext (boost::asio::io_context & service, uint64_t generationId)
+				: socket (std::make_shared<boost::asio::ip::tcp::socket> (service))
+				, generation (generationId)
+			{
+			}
+			std::shared_ptr<boost::asio::ip::tcp::socket> socket;
+			std::shared_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> ssl;
+			std::shared_ptr<BackendTLSObservation> tls;
+			std::array<char, I2P_TUNNEL_CONNECTION_BUFFER_SIZE> readBuffer {};
+			uint64_t generation;
+			bool connecting = false, handshaking = false, reading = false;
+		};
 
-		I2PTunnelHTTPHeader m_RequestHeader, m_ResponseHeader;
+		void StartHttpSession ();
+		void ExecuteActions (std::vector<I2PHTTPServerAction> actions);
+		void OpenBackend ();
+		void CloseBackend ();
+		void FailBackend (std::string_view reason, bool tlsTimeout = false);
+		void QueueBackendWrite (std::string data);
+		void PumpBackendWrites ();
+		void HandleBackendWrite (const std::shared_ptr<BackendContext> & backend,
+			const std::shared_ptr<std::string> & buffer, const boost::system::error_code & ecode, size_t bytes);
+		void StartBackendRead ();
+		void HandleBackendRead (const std::shared_ptr<BackendContext> & backend,
+			const boost::system::error_code & ecode, size_t bytes);
+		void HandleBackendConnected (const std::shared_ptr<BackendContext> & backend,
+			const boost::system::error_code & ecode);
+		void HandleBackendHandshake (const std::shared_ptr<BackendContext> & backend,
+			const boost::system::error_code & ecode);
+		void QueueClientWrite (std::string data);
+		void PumpClientWrites ();
+		void HandleClientWrite (const std::shared_ptr<std::string> & buffer,
+			const boost::system::error_code & ecode, size_t bytes);
+		void RequestClientRead ();
+		void MaybeNotifyClientDrained ();
+		void UpdateDeadlines ();
+		void CancelHeaderTimer ();
+		void ArmHeaderTimer (std::chrono::seconds timeout);
+		void CancelResponseTimer ();
+		void ArmResponseTimer (std::chrono::seconds timeout);
+		void CancelIoTimer ();
+		void ArmIoTimer (std::chrono::seconds timeout);
+		void HandleHeaderTimeout ();
+		void HandleResponseTimeout ();
+		void HandleIoTimeout ();
+
 		std::shared_ptr<I2PServerTunnelHTTPPolicy> m_Policy;
-		bool m_RequestRejected = false;
-		std::shared_ptr<HTTPGzipStats> m_Compression;
-		HTTPGzipFilter m_Gzip;
-		std::shared_ptr<boost::asio::steady_timer> m_GzipDeadline;
-		void SendResponse (std::string_view input);
+		std::string m_Host, m_Identity;
+		boost::asio::ip::tcp::endpoint m_Target;
+		std::shared_ptr<boost::asio::ssl::context> m_SSLCtx;
+		bool m_KeepAlive;
+		std::unique_ptr<I2PHTTPServerSession> m_Session;
+		bool m_SessionStarted = false;
+		bool m_Terminated = false;
+		bool m_UniqueLocal = true;
+		std::optional<boost::asio::ip::address> m_LocalAddress;
+
+		uint64_t m_BackendGeneration = 0;
+		std::shared_ptr<BackendContext> m_Backend;
+		std::deque<std::shared_ptr<std::string>> m_BackendWriteQueue;
+		std::shared_ptr<std::string> m_BackendWriteActive;
+		size_t m_BackendQueuedBytes = 0;
+
+		std::deque<std::shared_ptr<std::string>> m_ClientWriteQueue;
+		std::shared_ptr<std::string> m_ClientWriteActive;
+		size_t m_ClientQueuedBytes = 0;
+		bool m_CloseClientAfterDrain = false;
+		bool m_ClientReadWanted = false;
+		bool m_StreamReadActive = false;
+
+		std::shared_ptr<boost::asio::steady_timer> m_HeaderTimer, m_ResponseTimer, m_IoTimer;
+		uint64_t m_HeaderTimerToken = 0, m_ResponseTimerToken = 0, m_IoTimerToken = 0;
+		uint64_t m_HeaderTimerSerial = 0, m_ResponseTimerSerial = 0;
 	};
 
 	/// IRC server-tunnel connection. In `method=user` it parses a bounded
@@ -750,7 +829,7 @@ namespace client
 	public:
 		I2PServerTunnelHTTP (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<ClientDestination> localDestination, const std::string & host, uint16_t inport = 0,
-			bool gzip = true, bool i2pheaders = true, uint16_t proxyPort = 0);
+			bool gzip = true, bool i2pheaders = true, uint16_t proxyPort = 0, bool keepAlive = true);
 
 		/// A nonzero proxy port opts into a fixed loopback proxy
 		/// with the same identity. Lifecycle calls are serialized
@@ -776,6 +855,9 @@ namespace client
 		{
 			m_Policy->SetPostPolicy (total, perPeer, window, peerBan, totalBan);
 		}
+		// Java key `keepalive.i2p`, default true. Configure before Start.
+		void SetKeepAlive (bool keepAlive) { m_KeepAlive = keepAlive; }
+		bool IsKeepAlive () const { return m_KeepAlive; }
 		const I2PServerTunnelHTTPPolicy & GetPolicy () const { return *m_Policy; }
 
 	protected:
@@ -786,6 +868,7 @@ namespace client
 	private:
 		std::string m_Host;
 		bool m_I2PHeaders;
+		bool m_KeepAlive;
 		std::shared_ptr<I2PServerTunnelHTTPPolicy> m_Policy;
 		const uint16_t m_ProxyPort;
 		std::shared_ptr<TCPIPAcceptor> m_Proxy;

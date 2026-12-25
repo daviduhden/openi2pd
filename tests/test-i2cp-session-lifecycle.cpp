@@ -51,12 +51,23 @@ struct LeaseSetLookupTestAccess
 
 	// Retain the lookup while its own timer publishes expiration.
 	// Call the late completions only after observing that frame.
+	static uint32_t Reserve (I2CPDestination & destination, uint32_t nonce)
+	{
+		I2CPSendPolicy future { I2CPSendPolicy::Clock::now () + std::chrono::minutes (1) };
+		uint32_t token = 0;
+		I2CPMessageStatus failure = eI2CPMessageStatusGuaranteedFailure;
+		assert (destination.BeginDelivery (nonce, future, token, failure));
+		assert (token != 0);
+		return token;
+	}
+
 	static std::function<void ()> HoldExpired (I2CPDestination & destination, const data::IdentHash & identity)
 	{
 		auto message = std::make_shared<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> ();
 		std::weak_ptr<I2NPMessage> payload = message;
+		const auto token = Reserve (destination, 8);
 		auto completion = destination.MakeSendCompletion (std::move (message), identity, 8,
-			{ I2CPSendPolicy::Clock::now () });
+			{ I2CPSendPolicy::Clock::now () }, token);
 		return [completion = std::move (completion), payload, identity]
 		{
 			assert (payload.expired ());
@@ -71,18 +82,20 @@ struct LeaseSetLookupTestAccess
 		// The executor is still in this handler. Expiry must win
 		// even before the ready timer gets its turn.
 		const I2CPSendPolicy expired { I2CPSendPolicy::Clock::now () };
-		auto late = destination.MakeSendCompletion (nullptr, identity, 9, expired);
+		const auto token9 = Reserve (destination, 9);
+		auto late = destination.MakeSendCompletion (nullptr, identity, 9, expired, token9);
 		late.complete (nullptr);
 		late.onNoTunnels ();
-		auto noNonce = destination.MakeSendCompletion (nullptr, identity, 0, expired);
+		auto noNonce = destination.MakeSendCompletion (nullptr, identity, 0, expired, 0);
 		noNonce.onMeta (identity);
+		const auto token10 = Reserve (destination, 10);
 		auto ready = destination.MakeSendCompletion (nullptr, identity, 10,
-			{ I2CPSendPolicy::Clock::now () + std::chrono::minutes (1) });
+			{ I2CPSendPolicy::Clock::now () + std::chrono::minutes (1) }, token10);
 		ready.onMeta (identity);
 		ready.complete (nullptr);
 	}
 
-	static std::vector<uint8_t> PrivateKeyOf (I2CPDestination & destination, data::CryptoKeyType keyType)
+	static i2p::SecureBytes PrivateKeyOf (I2CPDestination & destination, data::CryptoKeyType keyType)
 	{
 		std::lock_guard lock (destination.m_EncryptionKeysMutex);
 		auto it = destination.m_EncryptionKeys.find (keyType);
@@ -106,7 +119,9 @@ struct LeaseSetLookupTestAccess
 			auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService ());
 			auto msg = std::make_shared<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> ();
 			assert (msg);
-			request->requestComplete.push_back (destination.MakeSendCompletion (msg, identity, nonce));
+			const auto token = nonce ? Reserve (destination, nonce) : 0;
+			request->requestComplete.push_back (
+				destination.MakeSendCompletion (msg, identity, nonce, I2CPSendPolicy { }, token));
 			assert (destination.m_LeaseSetRequests.emplace (key, request).second);
 			return request;
 		};
@@ -128,7 +143,8 @@ struct LeaseSetLookupTestAccess
 		assert (first->requestComplete.empty ());
 
 		auto direct = admit (identity, 3);
-		direct->requestComplete.push_back (destination.MakeSendCompletion (nullptr, identity, 0));
+		direct->requestComplete.push_back (
+			destination.MakeSendCompletion (nullptr, identity, 0, I2CPSendPolicy { }, 0));
 		reply (valid);
 		reply (valid);
 		assert (direct->requestComplete.empty () && !destination.FindLeaseSet (identity));
@@ -158,7 +174,9 @@ struct LeaseSetLookupTestAccess
 		IdentHash other = identity;
 		other.Fill (0x23);
 		assert (other != identity && other != key);
-		pending->requestComplete.push_back (destination.MakeSendCompletion (nullptr, other, 5));
+		const auto token5 = Reserve (destination, 5);
+		pending->requestComplete.push_back (
+			destination.MakeSendCompletion (nullptr, other, 5, I2CPSendPolicy { }, token5));
 		reply (invalid);
 		reply (expired);
 		auto corrupt = encrypted;
@@ -951,8 +969,9 @@ void TestSendStatuses ()
 		assert (frame[6] == code && bufbe32toh (frame.data () + 11) == nonce);
 	};
 
-	// Real SendMessage without local tunnels. Zero nonce suppresses
-	// every status and the following nonce must receive exactly 16.
+	// Real SendMessage without a local LeaseSet. Zero nonce suppresses
+	// every status and the following nonce receives Accepted followed by
+	// the typed LocalLeaseSet failure.
 	auto remote = makeKeys ();
 	const auto size = remote.GetPublic ()->GetFullLen ();
 	std::vector<uint8_t> send (2 + size + 4 + 1 + 4, 0);
@@ -962,7 +981,8 @@ void TestSendStatuses ()
 	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, send.data (), send.size ());
 	htobe32buf (send.data () + send.size () - 4, 1);
 	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, send.data (), send.size ());
-	status (1, 16);
+	status (1, eI2CPMessageStatusAccepted);
+	status (1, eI2CPMessageStatusLocalLeaseSet);
 
 	boost::asio::post (destination->GetService (), [destination, remote = std::move (remote)]
 		{ LeaseSetLookupTestAccess::Deliver (*destination, remote); });
@@ -971,6 +991,7 @@ void TestSendStatuses ()
 	status (4, 22);
 	status (5, 21);
 	status (6, 21);
+	status (7, eI2CPMessageStatusAccepted);
 	status (7, 16);
 	const auto identity = local.GetPublic ()->GetIdentHash ();
 	auto late = LeaseSetLookupTestAccess::HoldExpired (*destination, identity);

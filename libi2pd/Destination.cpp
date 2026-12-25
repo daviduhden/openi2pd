@@ -15,6 +15,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <string>
 #include <stdexcept>
@@ -26,6 +27,7 @@
 #include <condition_variable>
 #include <future>
 #include <mutex>
+#include <system_error>
 #include <type_traits>
 #include <cstring>
 #include "Base.h"
@@ -74,6 +76,41 @@ namespace client
 				if (result > 0xFFFF) return false;
 			}
 			value = static_cast<uint16_t> (result);
+			return true;
+		}
+
+		bool EqualsIgnoreCaseAscii (std::string_view text, std::string_view expected)
+		{
+			if (text.size () != expected.size ()) return false;
+			for (size_t i = 0; i < text.size (); ++i)
+			{
+				char a = text[i], b = expected[i];
+				if (a >= 'A' && a <= 'Z') a = static_cast<char> (a + ('a' - 'A'));
+				if (b >= 'A' && b <= 'Z') b = static_cast<char> (b + ('a' - 'A'));
+				if (a != b) return false;
+			}
+			return true;
+		}
+
+		// Accept Java's case-insensitive true/false and the historical
+		// Mapping integer form (1/0).
+		bool ParseStreamingBoolOption (std::string_view text, bool & value)
+		{
+			if (EqualsIgnoreCaseAscii (text, "true"))
+			{
+				value = true;
+				return true;
+			}
+			if (EqualsIgnoreCaseAscii (text, "false"))
+			{
+				value = false;
+				return true;
+			}
+			if (text.empty () || text.size () > 10) return false;
+			int parsed = 0;
+			const auto result = std::from_chars (text.data (), text.data () + text.size (), parsed);
+			if (result.ec != std::errc {} || result.ptr != text.data () + text.size ()) return false;
+			value = parsed != 0;
 			return true;
 		}
 
@@ -202,13 +239,9 @@ namespace client
 		return result;
 	}
 
-	bool ParseLeaseSetSecretOption (std::string_view encoded, std::string & secret)
+	bool ParseLeaseSetSecretOption (std::string_view encoded, SecureBytes & secret)
 	{
-		if (!secret.empty ())
-		{
-			OPENSSL_cleanse (secret.data (), secret.size ());
-			secret.clear ();
-		}
+		secret.clear ();
 		if (encoded.empty ()) return true;
 		constexpr size_t MAX_ENCODED_LENGTH = ((i2p::data::MAX_BLINDING_SECRET_LENGTH + 2) / 3) * 4;
 		if (encoded.size () > MAX_ENCODED_LENGTH)
@@ -234,7 +267,21 @@ namespace client
 				"Destination: i2cp.leaseSetSecret is not printable UTF-8 text; parameter rejected");
 			return false;
 		}
-		secret.assign (text.data (), text.size ());
+		secret.assign (text);
+		return true;
+	}
+
+	bool ParseLeaseSetSecretOption (std::string_view encoded, std::string & secret)
+	{
+		if (!secret.empty ())
+		{
+			OPENSSL_cleanse (secret.data (), secret.size ());
+			secret.clear ();
+		}
+		SecureBytes parsed;
+		if (!ParseLeaseSetSecretOption (encoded, parsed)) return false;
+		if (!parsed.empty ())
+			secret.assign (reinterpret_cast<const char *> (parsed.data ()), parsed.size ());
 		return true;
 	}
 
@@ -320,17 +367,11 @@ namespace client
 				const auto leaseSetSecret = (*params)[I2CP_PARAM_LEASESET_SECRET];
 				if (!leaseSetSecret.empty ())
 				{
-					std::string decodedSecret;
-					auto cleanseDecoded = i2p::modern::ScopeExit (
-						[&decodedSecret]
-						{
-							if (!decodedSecret.empty ()) OPENSSL_cleanse (decodedSecret.data (), decodedSecret.size ());
-						});
+					SecureBytes decodedSecret;
 					if (ParseLeaseSetSecretOption (leaseSetSecret, decodedSecret))
 					{
-						if (!m_LeaseSetSecret.empty ())
-							OPENSSL_cleanse (m_LeaseSetSecret.data (), m_LeaseSetSecret.size ());
-						m_LeaseSetSecret.clear ();
+						// The temporary receives the old secret and its
+						// destructor wipes that full capacity.
 						m_LeaseSetSecret.swap (decodedSecret);
 					}
 					else
@@ -389,7 +430,8 @@ namespace client
 	LeaseSetDestination::~LeaseSetDestination ()
 	{
 		m_IsStopped.store (true, std::memory_order_release);
-		if (!m_LeaseSetSecret.empty ()) OPENSSL_cleanse (m_LeaseSetSecret.data (), m_LeaseSetSecret.size ());
+		// m_LeaseSetSecret owns a SecureBytes whose destructor wipes
+		// the complete allocated capacity after this body returns.
 		// The request map belongs to the service executor. Stop() may be
 		// called off-thread, so final completion stays here after weak-owner
 		// callbacks can no longer access the object.
@@ -524,6 +566,20 @@ namespace client
 		std::lock_guard<std::mutex> l (m_LeaseSetMutex);
 		if (m_SignedUntil && m_SignedUntil <= i2p::util::GetSecondsSinceEpoch ()) return {};
 		return m_LeaseSet;
+	}
+
+	std::shared_ptr<const i2p::data::LocalLeaseSet> LeaseSetDestination::GetInstalledLeaseSet () const
+	{
+		return GetLeaseSetMt ();
+	}
+
+	bool LeaseSetDestination::IsPublicationTokenReserved (uint32_t token)
+	{
+		if (!token) return true;
+		std::lock_guard lock (m_PublishMutex);
+		if (auto publication = m_Publication.Load (); publication && publication->token == token) return true;
+		return std::find (m_RecentPublishTokens.begin (), m_RecentPublishTokens.end (), token)
+			!= m_RecentPublishTokens.end ();
 	}
 
 	void LeaseSetDestination::SetLeaseSet (std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet, uint32_t signedUntil)
@@ -1773,6 +1829,7 @@ namespace client
 				params->Get ("i2p.streaming.shareEstimates", m_ShareEstimates);
 				params->Get (I2CP_PARAM_STREAMING_DONT_SIGN, m_IsStreamingDontSign);
 				params->Get (I2CP_PARAM_STREAMING_MAX_RESENDS, m_StreamingMaxResends);
+				ApplyStreamingAdmissionOptions (*params, false);
 
 				if (GetLeaseSetType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 				{
@@ -1805,6 +1862,132 @@ namespace client
 	}
 
 	ClientDestination::~ClientDestination () { }
+
+	bool ClientDestination::Reconfigure (const i2p::util::Mapping & i2cpOpts)
+	{
+		const bool result = LeaseSetDestination::Reconfigure (i2cpOpts);
+		ApplyStreamingAdmissionOptions (i2cpOpts, true);
+		return result;
+	}
+
+	std::shared_ptr<const i2p::stream::StreamingAccessPolicy> ClientDestination::GetStreamingAccessPolicy () const
+	{
+		std::lock_guard<std::mutex> lock (m_StreamingPolicyMutex);
+		return m_StreamingAccessPolicy;
+	}
+
+	i2p::stream::StreamingRejectionPolicy ClientDestination::GetStreamingRejectionPolicy () const
+	{
+		std::lock_guard<std::mutex> lock (m_StreamingPolicyMutex);
+		return m_StreamingRejectionPolicy;
+	}
+
+	std::pair<std::shared_ptr<const i2p::stream::StreamingAccessPolicy>,
+		i2p::stream::StreamingRejectionPolicy>
+	ClientDestination::GetStreamingAdmissionPolicy () const
+	{
+		std::lock_guard<std::mutex> lock (m_StreamingPolicyMutex);
+		return { m_StreamingAccessPolicy, m_StreamingRejectionPolicy };
+	}
+
+	void ClientDestination::ApplyStreamingAdmissionOptions (const i2p::util::Mapping & params, bool reconfigure)
+	{
+		std::lock_guard updateLock (m_StreamingPolicyUpdateMutex);
+		bool accessEnabled = false, blacklistEnabled = false;
+		std::string accessList;
+		i2p::stream::StreamingRejectionPolicy rejection;
+		if (reconfigure)
+		{
+			std::lock_guard<std::mutex> lock (m_StreamingPolicyMutex);
+			accessEnabled = m_StreamingAccessListEnabled;
+			blacklistEnabled = m_StreamingBlackListEnabled;
+			accessList = m_StreamingAccessList;
+			rejection = m_StreamingRejectionPolicy;
+		}
+		else
+		{
+			rejection.action = i2p::stream::StreamAdmission::eReset;
+			rejection.actionConfigured = false;
+		}
+		bool accessChanged = false, rejectionChanged = false;
+		auto readBool = [&] (const char * key, bool & target)
+		{
+			if (!params.Contains (key)) return;
+			bool value = false;
+			if (!ParseStreamingBoolOption (params[key], value))
+			{
+				LogPrint (eLogWarning, "Destination: invalid ", key, " value; using false");
+				value = false;
+			}
+			target = value;
+			accessChanged = true;
+		};
+		readBool (I2CP_PARAM_ENABLE_ACCESS_LIST, accessEnabled);
+		readBool (I2CP_PARAM_ENABLE_BLACKLIST, blacklistEnabled);
+		if (params.Contains (I2CP_PARAM_ACCESS_LIST))
+		{
+			accessList.assign (params[I2CP_PARAM_ACCESS_LIST]);
+			accessChanged = true;
+		}
+		if (params.Contains (I2CP_PARAM_STREAMING_LIMIT_ACTION))
+		{
+			i2p::stream::StreamingRejectionPolicy parsed;
+			if (!i2p::stream::ParseStreamingLimitAction (params[I2CP_PARAM_STREAMING_LIMIT_ACTION], parsed))
+			{
+				LogPrint (eLogWarning, "Destination: invalid i2p.streaming.limitAction; using reset");
+				parsed = i2p::stream::StreamingRejectionPolicy { };
+				parsed.action = i2p::stream::StreamAdmission::eReset;
+				parsed.actionConfigured = true;
+			}
+			rejection = std::move (parsed);
+			rejectionChanged = true;
+		}
+		std::shared_ptr<const i2p::stream::StreamingAccessPolicy> policy;
+		if (accessChanged)
+		{
+			policy = std::make_shared<i2p::stream::StreamingAccessPolicy> (
+				i2p::stream::ParseStreamingAccessPolicy (accessEnabled, blacklistEnabled, accessList));
+			if (policy->invalidEntries)
+				LogPrint (eLogWarning, "Destination: ignored ", policy->invalidEntries,
+					" invalid streaming peer-list entries");
+			if (policy->oversized)
+				LogPrint (eLogWarning, "Destination: streaming peer-list exceeds bounds; access denied");
+		}
+		std::shared_ptr<const i2p::stream::StreamingAccessPolicy> accessCopy;
+		i2p::stream::StreamingRejectionPolicy rejectionCopy;
+		{
+			std::lock_guard<std::mutex> lock (m_StreamingPolicyMutex);
+			if (accessChanged)
+			{
+				m_StreamingAccessListEnabled = accessEnabled;
+				m_StreamingBlackListEnabled = blacklistEnabled;
+				m_StreamingAccessList = std::move (accessList);
+				m_StreamingAccessPolicy = std::move (policy);
+			}
+			if (rejectionChanged)
+				m_StreamingRejectionPolicy = std::move (rejection);
+			accessCopy = m_StreamingAccessPolicy;
+			rejectionCopy = m_StreamingRejectionPolicy;
+		}
+		if (accessChanged || rejectionChanged) PropagateStreamingAdmissionPolicy (accessCopy, rejectionCopy);
+	}
+
+	void ClientDestination::PropagateStreamingAdmissionPolicy (
+		const std::shared_ptr<const i2p::stream::StreamingAccessPolicy> & accessPolicy,
+		const i2p::stream::StreamingRejectionPolicy & rejectionPolicy)
+	{
+		std::vector<std::shared_ptr<i2p::stream::StreamingDestination>> targets;
+		{
+			std::lock_guard<std::mutex> lock (m_StreamingDestinationsMutex);
+			if (m_StreamingDestination) targets.push_back (m_StreamingDestination);
+			for (const auto & item : m_StreamingDestinationsByPorts) targets.push_back (item.second);
+		}
+		for (auto & target : targets)
+		{
+			target->SetAccessPolicy (accessPolicy);
+			target->SetDestinationRejectionPolicy (rejectionPolicy);
+		}
+	}
 
 	void ClientDestination::Start ()
 	{
@@ -1957,7 +2140,7 @@ namespace client
 			i2p::data::OfflinePrivateKeys daily (*successor, date);
 			if (!daily.IsOfflineSignature ()) return false;
 			std::vector<uint8_t> proof (daily.GetSignatureLen ());
-			if (!daily.SignVerified (daily.GetOfflineSignature (), proof)) return false;
+			if (!daily.SignVerified (daily.GetOfflineSignature ().view (), proof)) return false;
 		}
 		std::weak_ptr<ClientDestination> weak = GetSharedFromThis ();
 		std::weak_ptr<const i2p::data::PrivateKeys> authority = successor;
@@ -2036,6 +2219,48 @@ namespace client
 			else
 				LogPrint (eLogError, "Destination: Missing datagram destination");
 			break;
+		}
+	}
+
+	bool ClientDestination::DeliverLocalI2CPPayload (const uint8_t * payload, size_t len)
+	{
+		if ((!payload && len) || len < 10 || len > i2p::I2NP_MAX_MESSAGE_SIZE - 4) return false;
+		if (GetService ().stopped ()) return false;
+		const uint16_t toPort = bufbe16toh (payload + 6);
+		const uint8_t protocol = payload[9];
+		if (protocol == PROTOCOL_TYPE_STREAMING)
+		{
+			if (!GetStreamingDestination (toPort) && !GetDefaultStreamingDestination ()) return false;
+		}
+		else if (!GetDatagramDestination ())
+			return false;
+		try
+		{
+			if (GetService ().get_executor ().running_in_this_thread ())
+			{
+				std::vector<uint8_t> framed (4 + len);
+				htobe32buf (framed.data (), static_cast<uint32_t> (len));
+				memcpy (framed.data () + 4, payload, len);
+				HandleDataMessage (framed.data (), framed.size (), nullptr);
+				return true;
+			}
+			std::vector<uint8_t> copy (payload, payload + len);
+			std::weak_ptr<ClientDestination> weak = GetSharedFromThis ();
+			boost::asio::post (GetService (),
+				[weak, data = std::move (copy)] () mutable
+				{
+					auto self = weak.lock ();
+					if (!self) return;
+					std::vector<uint8_t> framed (4 + data.size ());
+					htobe32buf (framed.data (), static_cast<uint32_t> (data.size ()));
+					memcpy (framed.data () + 4, data.data (), data.size ());
+					self->HandleDataMessage (framed.data (), framed.size (), nullptr);
+				});
+			return true;
+		}
+		catch (...)
+		{
+			return false;
 		}
 	}
 
@@ -2372,11 +2597,13 @@ namespace client
 
 			if (len == 512)
 			{
-				char pub[256], priv[256];
-				f.read (pub, 256);
-				memcpy (keys->pub.data (), pub, keys->pub.size ());
-				f.read (priv, 256);
-				memcpy (keys->priv.data (), priv, keys->priv.size ());
+				std::array<uint8_t, 256> pub { }, priv { };
+				auto wipePriv = i2p::modern::ScopeExit (
+					[&priv] { OPENSSL_cleanse (priv.data (), priv.size ()); });
+				f.read (reinterpret_cast<char *> (pub.data ()), pub.size ());
+				memcpy (keys->pub.data (), pub.data (), keys->pub.size ());
+				f.read (reinterpret_cast<char *> (priv.data ()), priv.size ());
+				memcpy (keys->priv.data (), priv.data (), keys->priv.size ());
 			}
 			else
 			{
@@ -2391,8 +2618,8 @@ namespace client
 
 		LogPrint (eLogInfo, "Destination: Creating new temporary keys of type ", keys->keyType, " for address ", ident,
 			".b32.i2p");
-		memset (keys->priv.data (), 0, keys->priv.size ());
-		memset (keys->pub.data (), 0, keys->pub.size ());
+		keys->priv.assign (keys->priv.size (), 0);
+		std::fill (keys->pub.begin (), keys->pub.end (), 0);
 		if (!keys->GenerateKeys ())
 		{
 			// Persisting a zeroed pair would make the failure permanent and
@@ -2406,14 +2633,13 @@ namespace client
 		// destination key file is secret material, so the writer replaces it
 		// atomically with mode 0600 and a failed write leaves the previous
 		// pair intact instead of truncating it.
-		std::vector<uint8_t> blob;
+		SecureBytes blob;
 		blob.reserve (keys->pub.size () + keys->priv.size ());
-		blob.insert (blob.end (), keys->pub.begin (), keys->pub.end ());
-		blob.insert (blob.end (), keys->priv.begin (), keys->priv.end ());
+		blob.append (keys->pub.data (), keys->pub.size ());
+		blob.append (keys->priv.data (), keys->priv.size ());
 		const auto artifactName = ident + "." + std::to_string (keys->keyType);
 		const bool persisted
-			= i2p::data::WriteArtifact (i2p::data::StorageArtifact::DestinationKeys, artifactName, blob);
-		OPENSSL_cleanse (blob.data (), blob.size ());
+			= i2p::data::WriteArtifact (i2p::data::StorageArtifact::DestinationKeys, artifactName, blob.view ());
 		if (!persisted)
 			LogPrint (eLogError, "Destination: Can't persist temporary keys of type ", keys->keyType, " for address ",
 				ident, ".b32.i2p");

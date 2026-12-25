@@ -25,6 +25,7 @@
 #include <mutex>
 #include <thread>
 #include <map>
+#include <optional>
 #include <unordered_map>
 #include <vector>
 #include <utility>
@@ -51,6 +52,11 @@ namespace client
 	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
 	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
 	const int I2CP_RATCHETS_RESPONSE_TIMEOUT = 1000; // in milliseconds
+	// Per-message delivery correlation. One session may have at most this
+	// many unsettled messages; each entry has one bounded timer and is
+	// removed on ACK, timeout, stop or destruction.
+	inline constexpr size_t I2CP_MAX_PENDING_DELIVERIES = 256;
+	inline constexpr uint64_t I2CP_DEFAULT_DELIVERY_TIMEOUT_MS = 60000;
 
 	// Read deadlines for the control plane. The handshake deadline covers
 	// the protocol byte and the first message; the body deadline covers a
@@ -116,9 +122,16 @@ namespace client
 	const uint8_t I2CP_GET_BANDWIDTH_LIMITS_MESSAGE = 8;
 	const uint8_t I2CP_BANDWIDTH_LIMITS_MESSAGE = 23;
 
+	/// Java MessageStatusMessage codes (MessageStatusMessage.java).
+	/// 0 AVAILABLE is incoming-only; 1 SEND_ACCEPTED is the nonterminal
+	/// admission notice. Every code from 2 through 23 is terminal once
+	/// emitted by this router. BestEffortFailure (3) and NetworkFailure (9)
+	/// are classified retryable by the Java client, but the native pending
+	/// table deliberately settles each token at most once: a late ACK after
+	/// BestEffortFailure is ignored. 2/5/8/9/18 are retained for wire
+	/// completeness even where this router maps the cause more precisely.
 	enum I2CPMessageStatus
 	{
-		// Java MessageStatusMessage codes (MessageStatusMessage.java).
 		eI2CPMessageStatusAvailable = 0,
 		eI2CPMessageStatusAccepted = 1,
 		eI2CPMessageStatusBestEffortSuccess = 2,
@@ -131,12 +144,35 @@ namespace client
 		eI2CPMessageStatusNetworkFailure = 9,
 		eI2CPMessageStatusBadSession = 10,
 		eI2CPMessageStatusBadMessage = 11,
-		eI2CPMessageStatusBadPayload = 12,
+		eI2CPMessageStatusBadOptions = 12,
+		eI2CPMessageStatusOverflow = 13,
 		eI2CPMessageStatusSendFailureExpired = 14,
+		eI2CPMessageStatusExpired = eI2CPMessageStatusSendFailureExpired,
+		eI2CPMessageStatusLocalLeaseSet = 15,
 		eI2CPMessageStatusNoLocalTunnels = 16,
+		eI2CPMessageStatusNoTunnels = eI2CPMessageStatusNoLocalTunnels,
+		eI2CPMessageStatusUnsupportedEncryption = 17,
+		eI2CPMessageStatusDestinationFailure = 18,
+		eI2CPMessageStatusDestination = eI2CPMessageStatusDestinationFailure,
+		eI2CPMessageStatusBadLeaseSet = 19,
+		eI2CPMessageStatusExpiredLeaseSet = 20,
 		eI2CPMessageStatusNoLeaseSet = 21,
-		eI2CPMessageStatusMetaLeaseSet = 22
+		eI2CPMessageStatusMetaLeaseSet = 22,
+		eI2CPMessageStatusLoopback = 23
 	};
+
+	/// True for every outbound code that ends a message's status sequence.
+	inline constexpr bool IsI2CPTerminalMessageStatus (I2CPMessageStatus status) noexcept
+	{
+		return status != eI2CPMessageStatusAvailable && status != eI2CPMessageStatusAccepted;
+	}
+
+	/// Client-side retry hint only; it does not authorize a second native
+	/// terminal status for the same token.
+	inline constexpr bool IsI2CPRetryableMessageStatus (I2CPMessageStatus status) noexcept
+	{
+		return status == eI2CPMessageStatusBestEffortFailure || status == eI2CPMessageStatusNetworkFailure;
+	}
 
 	// HostReplyMessage result codes (HostReplyMessage.java, proposal 167).
 	// 2-4 tell the client which client-auth material the blinded
@@ -236,6 +272,7 @@ namespace client
 		Ok = 0,
 		BadSession, // no session object for this connection / foreign session id
 		BadMessage, // malformed identity, payload or nonce
+		BadOptions, // reserved flags bits outside Java's defined option mask
 		Expired // SEND MESSAGE EXPIRES carried an expiration in the past
 	};
 	I2CPSendMessageCheck CheckI2CPSendMessage (
@@ -490,6 +527,21 @@ namespace client
 		void SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr,
 			std::vector<uint8_t> secret = { }, I2CPSendPolicy policy = {});
+		/// Reserve one bounded pending-delivery token for @a nonce. Returns
+		/// false with a typed refusal when the policy is expired, the table
+		/// is full, or the same nonce is already unsettled in this owner
+		/// generation. No payload or status is emitted on refusal.
+		bool BeginDelivery (uint32_t nonce, I2CPSendPolicy policy, uint32_t & token, I2CPMessageStatus & failure);
+		/// Mark a reserved token as queued to the tunnel layer. Does not
+		/// report success; only the matching ACK settles GuaranteedSuccess.
+		bool MarkDeliverySent (uint32_t token);
+		/// Settle @a token exactly once with a terminal status. Duplicate
+		/// calls, stale tokens and stopped destinations return false and
+		/// emit nothing.
+		bool FailDelivery (uint32_t token, I2CPMessageStatus status);
+		size_t GetPendingDeliveryCount () const;
+		/// Incoming ElGamal DeliveryStatus or correlated ratchet ACK hook.
+		void HandleDeliveryStatusAcknowledgement (uint32_t token) override;
 		/// Try the cached path synchronously. A failed attempt can
 		/// fall back to lookup only within the original time budget.
 		bool SendMsg (const uint8_t * payload, size_t len,
@@ -522,13 +574,48 @@ namespace client
 		}
 
 	private:
+		friend class I2CPSession;
 		friend struct LeaseSetLookupTestAccess;
+		friend struct I2CPDeliveryTestAccess;
+		// Pending delivery state machine:
+		// BeginDelivery reserves a token in Waiting; MarkDeliverySent
+		// flips it to Sent after tunnel handoff. ACK settles
+		// GuaranteedSuccess, while the timer settles Expired in Waiting
+		// or BestEffortFailure in Sent. Stop clears without reporting.
+		// Lookup by CSPRNG token routes ACKs; the (generation, nonce)
+		// index fences stale completions and reused nonces.
+		struct DeliveryEntry
+		{
+			uint32_t nonce = 0;
+			uint16_t sessionID = 0xFFFF;
+			uint64_t generation = 0;
+			I2CPSendPolicy::Clock::time_point deadline {};
+			bool sent = false;
+		};
 		LookupCompletion MakeSendCompletion (std::shared_ptr<I2NPMessage> msg,
-			const i2p::data::IdentHash & ident, uint32_t nonce, I2CPSendPolicy policy = {});
+			const i2p::data::IdentHash & ident, uint32_t nonce, I2CPSendPolicy policy = {},
+			uint32_t deliveryToken = 0);
+		void SendMsgToTracked (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
+			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded,
+			std::vector<uint8_t> secret, I2CPSendPolicy policy, uint32_t deliveryToken);
 		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg,
-			std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy);
+			std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy,
+			uint32_t deliveryToken = 0);
+		I2CPMessageStatus SendMsgTracked (const uint8_t * payload, size_t len,
+			std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy,
+			uint32_t deliveryToken);
 		bool SendMsg (std::shared_ptr<I2NPMessage> garlic, std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel,
 			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendPolicy policy = {});
+		std::optional<I2CPMessageStatus> CheckLocalSendFailure (bool requireAcknowledgement) const;
+		std::optional<I2CPMessageStatus> CheckRemoteLeaseSetFailure (
+			const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected) const;
+		bool GenerateDeliveryToken (uint32_t & token);
+		void ArmDeliveryTimer ();
+		void HandleDeliveryTimer (uint64_t serial);
+		void ReportDeliveryStatus (uint32_t nonce, I2CPMessageStatus status);
+		bool SettleDelivery (uint32_t token, I2CPMessageStatus status);
+		bool IsDeliveryPending (uint32_t token) const;
+		void ClearDeliveryState ();
 
 		void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels);
 
@@ -554,6 +641,19 @@ namespace client
 		// order).
 		i2p::data::CryptoKeyType m_ConfiguredPreferredCryptoType = 0;
 		boost::asio::steady_timer m_LeaseSetCreationTimer, m_ReadinessCheckTimer;
+		// Pending I2CP message reliability. Entries are keyed by CSPRNG
+		// token for ACK routing and indexed by (owner generation, nonce)
+		// to prevent stale or duplicate active identities. All fields
+		// below are guarded by m_DeliveryMutex; m_DeliveryTimer is
+		// rearmed only on the destination executor. Stop clears the maps
+		// and advances the generation.
+		mutable std::mutex m_DeliveryMutex;
+		std::unordered_map<uint32_t, DeliveryEntry> m_PendingDeliveries;
+		std::map<std::pair<uint64_t, uint32_t>, uint32_t> m_PendingDeliveryNonces;
+		std::atomic<bool> m_DeliveryStopped { false };
+		uint64_t m_DeliveryGeneration = 0;
+		boost::asio::steady_timer m_DeliveryTimer;
+		std::atomic<uint64_t> m_DeliveryTimerSerial { 0 };
 		i2p::util::MemoryPoolMt<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> m_I2NPMsgsPool;
 	};
 
@@ -652,7 +752,10 @@ namespace client
 		void SendI2CPMessage (uint8_t type, const uint8_t * payload, size_t len, bool closeAfterFlush = false);
 		/// Copy one inbound payload before returning to its producer.
 		/// Only an explicit fastReceive skips the bounded handshake.
-		void SendMessagePayloadMessage (const uint8_t * payload, size_t len);
+		/// Returns false when the destination is closing, the payload is
+		/// invalid or the bounded admission/frame budget refuses it.
+		bool SendMessagePayloadMessage (const uint8_t * payload, size_t len);
+		bool IsSendAccepted () const { return m_IsSendAccepted.load (std::memory_order_relaxed); }
 		/// Snapshot the number of inbound frames refused for capacity.
 		uint64_t GetReceiveDrops () const { return m_ReceiveDrops.load (); }
 		// `sessionID` defaults to this session's identifier; a BAD_SESSION
@@ -709,7 +812,7 @@ namespace client
 
 		bool QueueI2CPMessage (std::shared_ptr<i2p::stream::SendBuffer> && sendBuf, size_t len, bool closeAfterFlush);
 		struct Incoming;
-		void DeliverIncoming (const std::shared_ptr<Incoming> & record);
+		bool DeliverIncoming (const std::shared_ptr<Incoming> & record);
 		void FinishIncoming (const uint8_t * buf, size_t len, bool deliver);
 		void StartNextI2CPWrite (size_t len);
 		void HandleI2CPMessageSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);

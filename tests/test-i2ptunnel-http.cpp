@@ -6,12 +6,594 @@
  */
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
 #include "I2PTunnelHTTP.h"
 
 using Parser = i2p::client::I2PTunnelHTTPHeader;
 using Result = Parser::Result;
+using Action = i2p::client::I2PHTTPServerAction;
+using ActionType = i2p::client::I2PHTTPServerActionType;
+using Session = i2p::client::I2PHTTPServerSession;
+using Decision = i2p::client::I2PHTTPServerPolicyDecision;
+
+static size_t CountActions (const std::vector<Action> & actions, ActionType type)
+{
+	size_t count = 0;
+	for (const auto & action : actions)
+		if (action.type == type) ++count;
+	return count;
+}
+
+static std::string JoinActions (const std::vector<Action> & actions, ActionType type)
+{
+	std::string out;
+	for (const auto & action : actions)
+		if (action.type == type) out += action.data;
+	return out;
+}
+
+static void CheckRequestClassification ()
+{
+	const std::string get = "GET / HTTP/1.1\r\nHost: peer\r\n\r\n";
+	for (const auto & [text, expected] : std::array<std::pair<std::string_view, bool>, 11> { {
+		{ get, true },
+		{ "GET / HTTP/1.1\r\nHost: peer\r\nConnection: keep-alive\r\n\r\n", true },
+		{ "GET / HTTP/1.1\r\nHost: peer\r\nConnection: close\r\n\r\n", false },
+		{ "GET / HTTP/1.1\r\nHost: peer\r\nConnection: keep-alive, close\r\n\r\n", false },
+		{ "GET / HTTP/1.1\r\nHost: peer\r\nConnection: Upgrade\r\n\r\n", false },
+		{ "GET / HTTP/1.0\r\nHost: peer\r\n\r\n", false },
+		{ "HEAD / HTTP/1.1\r\nHost: peer\r\n\r\n", true },
+		{ "POST / HTTP/1.1\r\nHost: peer\r\nContent-Length: 0\r\n\r\n", false },
+		{ "GET / HTTP/1.1\r\nHost: peer\r\nContent-Length: 0\r\n\r\n", true },
+		{ "GET / HTTP/1.1\r\nHost: peer\r\nContent-Length: 5\r\n\r\n", false },
+		{ "POST / HTTP/1.1\r\nHost: peer\r\nTransfer-Encoding: chunked\r\n\r\n", false } } })
+	{
+		Parser parser (Parser::Mode::ServerRequest, "local", "X-I2P-DestHash: trusted\r\n");
+		assert (parser.Feed (text) == Result::Complete);
+		assert (parser.RequestKeepAliveEligible () == expected);
+		assert (parser.RequestHasConnectionUpgrade ()
+			== (text.find ("Upgrade") != std::string_view::npos));
+		if (text.find ("Content-Length: 5") != std::string_view::npos)
+		{
+			assert (parser.RequestHasBody ());
+			assert (parser.RequestContentLength () == 5);
+		}
+		if (text.find ("Transfer-Encoding: chunked") != std::string_view::npos)
+		{
+			assert (parser.RequestHasBody ());
+			assert (parser.RequestIsChunked ());
+		}
+	}
+	for (const char * bad : { "GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n",
+			 "GET / HTTP/1.1\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+			 "POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n",
+			 "GET / HTTP/1.1\r\nContent-Length: x\r\n\r\n",
+			 "GET / HTTP/1.1\r\nConnection:\r\n\r\n" })
+	{
+		Parser parser (Parser::Mode::ServerRequest);
+		assert (parser.Feed (bad) == Result::Rejected);
+	}
+	Parser noHost (Parser::Mode::ServerRequest);
+	assert (noHost.Feed ("GET / HTTP/1.1\r\n\r\n") == Result::Complete);
+	assert (noHost.RequestKeepAliveEligible ());
+	Parser head (Parser::Mode::ServerRequest);
+	assert (head.Feed ("HEAD / HTTP/1.1\r\nHost: peer\r\n\r\n") == Result::Complete);
+	assert (head.RequestMethod () == "HEAD");
+	assert (head.RequestIsHTTP11 () && !head.RequestIsChunked ());
+	assert (!head.RequestHasBody ());
+}
+
+static void CheckResponseClassification ()
+{
+	using Body = i2p::client::I2PHTTPServerBodyMode;
+	struct Case
+	{
+		const char * header;
+		bool complete;
+		bool eligible;
+		Body body;
+		bool connectionClose;
+	};
+	const std::array<Case, 13> cases { {
+		{ "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n", true, true, Body::ContentLength, false },
+		{ "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n", true, true, Body::Chunked, false },
+		{ "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n", false, false,
+			Body::NoBody, false },
+		{ "HTTP/1.1 200 OK\r\n\r\n", true, false, Body::CloseDelimited, true },
+		{ "HTTP/1.0 200 OK\r\nContent-Length: 5\r\n\r\n", true, false, Body::ContentLength, true },
+		{ "HTTP/1.1 204 No Content\r\n\r\n", true, true, Body::NoBody, false },
+		{ "HTTP/1.1 304 Not Modified\r\n\r\n", true, true, Body::NoBody, false },
+		{ "HTTP/1.1 100 Continue\r\n\r\n", true, false, Body::NoBody, true },
+		{ "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n", true, false,
+			Body::ContentLength, true },
+		{ "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", true,
+			false, Body::NoBody, false },
+		{ "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n", false, false,
+			Body::NoBody, false },
+		{ "HTTP/1.1 200 OK\r\nContent-Length: nope\r\n\r\n", false, false, Body::NoBody, false },
+		{ "HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\n\r\n", false, false, Body::NoBody, false } } };
+	for (const auto & test : cases)
+	{
+		Parser parser (Parser::Mode::ServerResponse);
+		const auto result = parser.Feed (test.header);
+		assert ((result == Result::Complete) == test.complete);
+		if (!test.complete)
+		{
+			assert (result == Result::Rejected);
+			assert (!parser.ResponseKeepAliveEligible ());
+			continue;
+		}
+		assert (parser.ResponseKeepAliveEligible () == test.eligible);
+		assert (parser.ResponseBodyMode (false) == test.body);
+		assert (parser.ResponseHasConnectionClose ()
+			== (std::string_view (test.header).find ("Connection: close") != std::string_view::npos));
+		const std::string header (parser.HeaderOutput ());
+		if (parser.ResponseStatus () == 101)
+			assert (header.find ("Connection: Upgrade\r\n") != std::string::npos);
+		else if (test.connectionClose)
+			assert (header.find ("Connection: close\r\n") != std::string::npos);
+		else
+			assert (header.find ("Connection: close\r\n") == std::string::npos);
+	}
+	Parser head (Parser::Mode::ServerResponse);
+	assert (head.Feed ("HTTP/1.1 200 OK\r\nContent-Length: 12345\r\n\r\n") == Result::Complete);
+	assert (head.ResponseBodyMode (true) == Body::NoBody);
+	assert (head.ResponseKeepAliveEligible ());
+	Parser headClose (Parser::Mode::ServerResponse);
+	assert (headClose.Feed ("HTTP/1.1 200 OK\r\n\r\n") == Result::Complete);
+	assert (headClose.ResponseBodyMode (true) == Body::NoBody);
+	assert (!headClose.ResponseKeepAliveEligible ());
+}
+
+static void CheckChunkedTracker ()
+{
+	using Tracker = i2p::client::I2PHTTPChunkedTracker;
+	using ChunkResult = Tracker::Result;
+	Tracker tracker;
+	const std::string body = "4\r\nWiki\r\n5;ext=1\r\npedia\r\n0\r\nX-Trailer: yes\r\n\r\n";
+	for (size_t split = 0; split < body.size (); ++split)
+	{
+		tracker.Reset ();
+		assert (tracker.Feed (std::string_view (body).substr (0, split)) == ChunkResult::Incomplete);
+		assert (tracker.Feed (std::string_view (body).substr (split)) == ChunkResult::Complete);
+		assert (tracker.Consumed () == body.size ());
+	}
+	tracker.Reset ();
+	assert (tracker.Feed ("4\r\nWiki\r\n0\r\n\r\nEXTRA") == ChunkResult::Complete);
+	assert (tracker.Consumed () == 14);
+	assert (tracker.Feed ("x") == ChunkResult::Rejected);
+	for (const char * bad : { "z\r\n\r\n", "4\r\nWikiX\r\n0\r\n\r\n", "4\r\nWiki\r\n0\r\nBadTrailer\r\n\r\n",
+			 "1\r\nA\r\n0\r\n\r\nx" })
+	{
+		Tracker invalid;
+		const auto result = invalid.Feed (bad);
+		assert (result == ChunkResult::Rejected
+			|| (result == ChunkResult::Complete && invalid.Consumed () < std::string_view (bad).size ()));
+	}
+	Tracker longLine;
+	assert (longLine.Feed ("1;" + std::string (Tracker::MAX_CHUNK_LINE_SIZE + 2, 'a')) == ChunkResult::Rejected);
+}
+
+static void CheckSequentialSession ()
+{
+	std::vector<std::string> seen;
+	auto policy = [&seen] (std::string_view header)
+	{
+		seen.emplace_back (header);
+		if (header.find ("GET /blocked ") != std::string_view::npos)
+			return Decision::eForbidden;
+		if (header.find ("POST /many ") != std::string_view::npos)
+			return Decision::eTooManyRequests;
+		return Decision::eAllow;
+	};
+	Session session ("local", "X-I2P-DestHash: trusted\r\n", true, policy);
+	auto actions = session.Start ();
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	assert (session.AwaitingRequestHeader ());
+	assert (session.HeaderTimeout () == std::chrono::seconds (15));
+	const std::string first
+		= "GET /one HTTP/1.1\r\nHost: peer\r\nConnection: keep-alive\r\nX-I2P-DestHash: forged\r\n\r\n";
+	actions = session.FeedClient (first);
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	assert (seen.size () == 1);
+	assert (seen[0].find ("Host: local\r\n") != std::string::npos);
+	assert (seen[0].find ("X-I2P-DestHash: trusted\r\n") != std::string::npos);
+	assert (seen[0].find ("forged") == std::string::npos);
+	actions = session.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	const auto firstHeader = JoinActions (actions, ActionType::WriteBackend);
+	assert (firstHeader.find ("GET /one HTTP/1.1\r\nHost: local\r\nConnection: close\r\n")
+		!= std::string::npos);
+	assert (firstHeader.find ("X-I2P-DestHash: trusted\r\n") != std::string::npos);
+	assert (firstHeader.find ("forged") == std::string::npos);
+	assert (session.AwaitingResponseHeader ());
+	actions = session.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+	assert (CountActions (actions, ActionType::WriteClient) == 2);
+	assert (JoinActions (actions, ActionType::WriteClient)
+		== "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello");
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close") == std::string::npos);
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (session.WaitingClientFlush ());
+	actions = session.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	assert (CountActions (actions, ActionType::CloseClient) == 0);
+	assert (session.AwaitingRequestHeader ());
+	assert (session.HeaderTimeout () == std::chrono::seconds (130));
+	const std::string second = "GET /two HTTP/1.1\r\nHost: peer\r\nConnection: keep-alive\r\n\r\n";
+	actions = session.FeedClient (second);
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	assert (seen.size () == 2);
+	actions = session.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	const auto secondHeader = JoinActions (actions, ActionType::WriteBackend);
+	assert (secondHeader.find ("GET /two HTTP/1.1\r\nHost: local\r\nConnection: close\r\n")
+		!= std::string::npos);
+	assert (secondHeader.find ("X-I2P-DestHash: trusted\r\n") != std::string::npos);
+	actions = session.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (session.WaitingClientFlush ());
+	actions = session.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	actions = session.FeedClient ("GET /three HTTP/1.1\r\nHost: peer\r\nConnection: close\r\n\r\n");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	actions = session.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	actions = session.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close\r\n")
+		!= std::string::npos);
+	actions = session.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+	assert (session.IsClosed ());
+}
+
+static void CheckCoalescedSession ()
+{
+	std::vector<std::string> seen;
+	auto policy = [&seen] (std::string_view header)
+	{
+		seen.emplace_back (header);
+		return header.find ("GET /blocked ") != std::string_view::npos ? Decision::eForbidden
+																		: Decision::eAllow;
+	};
+	const std::string first = "GET /one HTTP/1.1\r\nHost: peer\r\nConnection: keep-alive\r\n\r\n";
+	const std::string second = "GET /two HTTP/1.1\r\nHost: peer\r\nConnection: keep-alive\r\n\r\n";
+	Session session ("local", "X-I2P-DestHash: trusted\r\n", true, policy);
+	session.Start ();
+	auto actions = session.FeedClient (first + second);
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	assert (seen.size () == 1 && seen[0].find ("/two") == std::string::npos);
+	actions = session.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	assert (JoinActions (actions, ActionType::WriteBackend).find ("/two") == std::string::npos);
+	actions = session.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1");
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (JoinActions (actions, ActionType::WriteClient).find ("/two") == std::string::npos);
+	actions = session.OnClientWritesDrained ();
+	assert (seen.size () == 2 && seen[1].find ("GET /two ") != std::string::npos);
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	actions = session.OnBackendConnected ();
+	const auto secondHeader = JoinActions (actions, ActionType::WriteBackend);
+	assert (secondHeader.find ("GET /two HTTP/1.1\r\nHost: local\r\nConnection: close\r\n")
+		!= std::string::npos);
+	assert (secondHeader.find ("X-I2P-DestHash: trusted\r\n") != std::string::npos);
+
+	// A denied second request is never opened on a backend or forwarded raw.
+	Session denied ("local", "X-I2P-DestHash: trusted\r\n", true, policy);
+	seen.clear ();
+	denied.Start ();
+	actions = denied.FeedClient (first + "GET /blocked HTTP/1.1\r\nHost: peer\r\n\r\n");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	actions = denied.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	actions = denied.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n1");
+	actions = denied.OnClientWritesDrained ();
+	assert (seen.size () == 2 && seen[1].find ("/blocked") != std::string::npos);
+	assert (CountActions (actions, ActionType::OpenBackend) == 0);
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	assert (CountActions (actions, ActionType::WriteClient) == 1);
+	assert (JoinActions (actions, ActionType::WriteClient).find ("403 Forbidden") != std::string::npos);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+	assert (denied.IsClosed ());
+
+	Session oversized ("local", {}, true);
+	oversized.Start ();
+	actions = oversized.FeedClient (first + std::string (i2p::client::I2P_TUNNEL_HTTP_MAX_PIPELINE_BYTES + 1, 'x'));
+	assert (CountActions (actions, ActionType::OpenBackend) == 0);
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+	assert (oversized.IsClosed ());
+}
+
+static void CheckSessionBodiesAndModes ()
+{
+	// POST body prefix in the header read, bounded streaming and no keepalive.
+	Session post ("local", "X-I2P-DestHash: trusted\r\n", true);
+	post.Start ();
+	auto actions = post.FeedClient (
+		"POST /upload HTTP/1.1\r\nHost: peer\r\nContent-Length: 4\r\nConnection: keep-alive\r\n\r\nDATA");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	actions = post.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 2);
+	assert (JoinActions (actions, ActionType::WriteBackend).ends_with ("\r\n\r\nDATA"));
+	assert (CountActions (actions, ActionType::RequestClientData) == 0);
+	actions = post.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close\r\n")
+		!= std::string::npos);
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	actions = post.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+	assert (CountActions (actions, ActionType::RequestClientData) == 0);
+
+	Session split ("local", {}, true);
+	split.Start ();
+	actions = split.FeedClient ("POST /upload HTTP/1.1\r\nHost: peer\r\nContent-Length: 4\r\n\r\n");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	actions = split.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	actions = split.FeedClient ("DA");
+	assert (JoinActions (actions, ActionType::WriteBackend) == "DA");
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	actions = split.FeedClient ("TA");
+	assert (JoinActions (actions, ActionType::WriteBackend) == "TA");
+	assert (CountActions (actions, ActionType::RequestClientData) == 0);
+	actions = split.FeedClient ("X");
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session chunked ("local", {}, true);
+	chunked.Start ();
+	actions = chunked.FeedClient ("POST /upload HTTP/1.1\r\nHost: peer\r\nTransfer-Encoding: chunked\r\n\r\n");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	actions = chunked.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	actions = chunked.FeedClient ("4\r\nDATA\r\n0\r\n\r\n");
+	assert (JoinActions (actions, ActionType::WriteBackend) == "4\r\nDATA\r\n0\r\n\r\n");
+	assert (CountActions (actions, ActionType::RequestClientData) == 0);
+	actions = chunked.FeedClient ("x");
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session badChunk ("local", {}, true);
+	badChunk.Start ();
+	actions = badChunk.FeedClient (
+		"POST /upload HTTP/1.1\r\nHost: peer\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n");
+	assert (CountActions (actions, ActionType::OpenBackend) == 0);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	// No backend keepalive, close-delimited responses and short responses.
+	Session closeDelimited ("local", {}, true);
+	closeDelimited.Start ();
+	closeDelimited.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	actions = closeDelimited.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	actions = closeDelimited.FeedBackend ("HTTP/1.1 200 OK\r\n\r\npart");
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close\r\n")
+		!= std::string::npos);
+	assert (JoinActions (actions, ActionType::WriteClient).ends_with ("part"));
+	assert (CountActions (actions, ActionType::CloseBackend) == 0);
+	actions = closeDelimited.OnBackendEof ();
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (closeDelimited.WaitingClientFlush ());
+	actions = closeDelimited.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session shortBody ("local", {}, true);
+	shortBody.Start ();
+	shortBody.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	shortBody.OnBackendConnected ();
+	actions = shortBody.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nab");
+	assert (JoinActions (actions, ActionType::WriteClient).ends_with ("ab"));
+	actions = shortBody.OnBackendEof ();
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	for (const char * bad : { "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+			 "HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n",
+			 "HTTP/1.1 200 OK\r\nContent-Length: x\r\n\r\n" })
+	{
+		Session invalid ("local", {}, true);
+		invalid.Start ();
+		invalid.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+		invalid.OnBackendConnected ();
+		actions = invalid.FeedBackend (bad);
+		assert (CountActions (actions, ActionType::WriteClient) == 0);
+		assert (CountActions (actions, ActionType::CloseBackend) == 1);
+		assert (CountActions (actions, ActionType::CloseClient) == 1);
+	}
+
+	// 204/304 responses have no body and stay reusable; 1xx is not.
+	Session noContent ("local", {}, true);
+	noContent.Start ();
+	noContent.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	noContent.OnBackendConnected ();
+	actions = noContent.FeedBackend ("HTTP/1.1 204 No Content\r\n\r\n");
+	assert (CountActions (actions, ActionType::WriteClient) == 1);
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close") == std::string::npos);
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	actions = noContent.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+
+	Session continue100 ("local", {}, true);
+	continue100.Start ();
+	continue100.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	continue100.OnBackendConnected ();
+	actions = continue100.FeedBackend ("HTTP/1.1 100 Continue\r\n\r\n");
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close\r\n")
+		!= std::string::npos);
+	actions = continue100.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session head ("local", {}, true);
+	head.Start ();
+	head.FeedClient ("HEAD / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	actions = head.OnBackendConnected ();
+	assert (CountActions (actions, ActionType::WriteBackend) == 1);
+	actions = head.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 12345\r\n\r\n");
+	assert (CountActions (actions, ActionType::WriteClient) == 1);
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	actions = head.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	// A body on a HEAD response is ambiguous and closes.
+	Session headBody ("local", {}, true);
+	headBody.Start ();
+	headBody.FeedClient ("HEAD / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	headBody.OnBackendConnected ();
+	actions = headBody.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nx");
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session disabled ("local", {}, false);
+	disabled.Start ();
+	actions = disabled.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	disabled.OnBackendConnected ();
+	actions = disabled.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close\r\n")
+		!= std::string::npos);
+	actions = disabled.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session http10 ("local", {}, true);
+	http10.Start ();
+	http10.FeedClient ("GET / HTTP/1.0\r\nHost: peer\r\n\r\n");
+	http10.OnBackendConnected ();
+	actions = http10.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+	assert (JoinActions (actions, ActionType::WriteClient).find ("Connection: close\r\n")
+		!= std::string::npos);
+	actions = http10.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+}
+
+static void CheckSessionUpgradeAndGzip ()
+{
+	Session upgrade ("local", "X-I2P-DestHash: trusted\r\n", true);
+	upgrade.Start ();
+	auto actions = upgrade.FeedClient (
+		"GET /ws HTTP/1.1\r\nHost: peer\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nEARLY");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	assert (CountActions (actions, ActionType::WriteBackend) == 0);
+	actions = upgrade.OnBackendConnected ();
+	const auto requestHeader = JoinActions (actions, ActionType::WriteBackend);
+	assert (requestHeader.find ("Connection: Upgrade\r\n") != std::string::npos);
+	assert (requestHeader.find ("EARLY") == std::string::npos);
+	actions = upgrade.FeedBackend (
+		"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\nSRV");
+	assert (CountActions (actions, ActionType::WriteClient) == 2);
+	const auto upgradeResponse = JoinActions (actions, ActionType::WriteClient);
+	assert (upgradeResponse.find ("Connection: Upgrade\r\n") != std::string::npos);
+	assert (upgradeResponse.ends_with ("SRV"));
+	assert (JoinActions (actions, ActionType::WriteBackend) == "EARLY");
+	assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	assert (upgrade.IsUpgraded ());
+	actions = upgrade.FeedClient ("CFRAME");
+	assert (JoinActions (actions, ActionType::WriteBackend) == "CFRAME");
+	actions = upgrade.FeedBackend ("SFRAME");
+	assert (JoinActions (actions, ActionType::WriteClient) == "SFRAME");
+	actions = upgrade.OnBackendEof ();
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	actions = upgrade.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	auto stats = std::make_shared<i2p::client::HTTPGzipStats> ();
+	stats->enabled = true;
+	Session gzip ("local", {}, true, nullptr, stats);
+	gzip.Start ();
+	actions = gzip.FeedClient (
+		"GET / HTTP/1.1\r\nHost: peer\r\nX-Accept-Encoding: x-i2p-gzip\r\n\r\n");
+	assert (CountActions (actions, ActionType::OpenBackend) == 1);
+	gzip.OnBackendConnected ();
+	const std::string header = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n"
+		"Cache-Control: public\r\nContent-Length: 1300\r\n\r\n";
+	actions = gzip.FeedBackend (header);
+	assert (CountActions (actions, ActionType::WriteClient) == 0);
+	const std::string body (1300, 'a');
+	actions = gzip.FeedBackend (std::string_view (body).substr (0, 600));
+	assert (CountActions (actions, ActionType::WriteClient) == 0);
+	actions = gzip.FeedBackend (std::string_view (body).substr (600));
+	assert (CountActions (actions, ActionType::WriteClient) == 1);
+	const auto compressed = JoinActions (actions, ActionType::WriteClient);
+	assert (compressed.find ("Connection: close\r\n") != std::string::npos);
+	assert (compressed.find ("Content-Encoding: x-i2p-gzip\r\n") != std::string::npos);
+	assert (stats->plain.load () == 1300 && stats->encoded.load () > 0);
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	actions = gzip.OnClientWritesDrained ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+}
+
+static void CheckSessionTimeoutsAndCaps ()
+{
+	Session first ("local", {}, true);
+	first.Start ();
+	assert (first.AwaitingRequestHeader ());
+	assert (first.HeaderTimeout () == std::chrono::seconds (15));
+	auto actions = first.OnHeaderTimeout ();
+	assert (CountActions (actions, ActionType::WriteClient) == 1);
+	assert (JoinActions (actions, ActionType::WriteClient).find ("408 Request Timeout") != std::string::npos);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+	assert (first.IsClosed ());
+
+	Session keep ("local", {}, true);
+	keep.Start ();
+	keep.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	keep.OnBackendConnected ();
+	keep.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+	auto next = keep.OnClientWritesDrained ();
+	assert (CountActions (next, ActionType::RequestClientData) == 1);
+	assert (keep.HeaderTimeout () == std::chrono::seconds (130));
+	actions = keep.OnHeaderTimeout ();
+	assert (CountActions (actions, ActionType::WriteClient) == 0);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+	assert (keep.IsClosed ());
+
+	Session oversized ("local", {}, true);
+	oversized.Start ();
+	actions = oversized.FeedClient (std::string (i2p::client::I2P_TUNNEL_HTTP_MAX_HEADER_SIZE + 1, 'a'));
+	assert (CountActions (actions, ActionType::OpenBackend) == 0);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+	assert (oversized.IsClosed ());
+
+	Session eof ("local", {}, true);
+	eof.Start ();
+	actions = eof.OnClientEof ();
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session io ("local", {}, true);
+	io.Start ();
+	io.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+	io.OnBackendConnected ();
+	actions = io.OnIoTimeout ();
+	assert (CountActions (actions, ActionType::CloseBackend) == 1);
+	assert (CountActions (actions, ActionType::CloseClient) == 1);
+
+	Session many ("local", {}, true);
+	many.Start ();
+	for (size_t i = 0; i < i2p::client::I2P_TUNNEL_HTTP_MAX_REQUESTS; ++i)
+	{
+		actions = many.FeedClient ("GET / HTTP/1.1\r\nHost: peer\r\n\r\n");
+		assert (CountActions (actions, ActionType::OpenBackend) == 1);
+		actions = many.OnBackendConnected ();
+		assert (CountActions (actions, ActionType::WriteBackend) == 1);
+		actions = many.FeedBackend ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+		assert (CountActions (actions, ActionType::CloseBackend) == 1);
+		actions = many.OnClientWritesDrained ();
+		if (i + 1 == i2p::client::I2P_TUNNEL_HTTP_MAX_REQUESTS)
+			assert (CountActions (actions, ActionType::CloseClient) == 1);
+		else
+			assert (CountActions (actions, ActionType::RequestClientData) == 1);
+	}
+	assert (many.IsClosed ());
+}
 
 static void EverySplit (Parser::Mode mode, const std::string & message, const std::string & expected,
 	std::string host = { }, std::string identity = { })
@@ -137,6 +719,14 @@ static void CheckHTTPGzip ()
 int main ()
 {
 	CheckHTTPGzip ();
+	CheckRequestClassification ();
+	CheckResponseClassification ();
+	CheckChunkedTracker ();
+	CheckSequentialSession ();
+	CheckCoalescedSession ();
+	CheckSessionBodiesAndModes ();
+	CheckSessionUpgradeAndGzip ();
+	CheckSessionTimeoutsAndCaps ();
 	const std::string first = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\none";
 	const std::string expectedFirst = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\none";
 	EverySplit (Parser::Mode::SequentialResponse, first, expectedFirst);

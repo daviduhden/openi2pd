@@ -300,7 +300,7 @@ namespace garlic
 	bool GarlicRoutingSession::MessageConfirmed (uint32_t msgID)
 	{
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-		if (msgID == m_LeaseSetUpdateMsgID)
+		if (msgID && msgID == m_LeaseSetUpdateMsgID)
 		{
 			m_LeaseSetUpdateStatus = eLeaseSetUpToDate;
 			m_LeaseSetUpdateMsgID = 0;
@@ -498,9 +498,32 @@ namespace garlic
 			LogPrint (eLogError, "Garlic: No room for AES block");
 			return nullptr;
 		}
+		const auto priorLeaseSetStatus = GetLeaseSetUpdateStatus ();
+		const auto priorLeaseSetMsgID = GetLeaseSetUpdateMsgID ();
+		const auto priorLeaseSetTime = GetLeaseSetSubmissionTime ();
+		const bool hadUnconfirmedTags = options.deliveryToken
+			&& m_UnconfirmedTagsMsgs.contains (options.deliveryToken);
+		const bool hadDeliveryStatus = options.deliveryToken
+			&& GetOwner () && GetOwner ()->HasDeliveryStatusToken (options.deliveryToken);
 		const size_t blockSize = CreateAESBlock (buf, capacity - 4 - len, msg, options);
 		if (!blockSize)
 		{
+			if (options.deliveryToken)
+			{
+				// CreateAESBlock commits tag and DeliveryStatus ownership only
+				// after all cloves fit. Roll back this call's late failure
+				// without removing a pre-existing token collision.
+				if (!hadUnconfirmedTags) m_UnconfirmedTagsMsgs.erase (options.deliveryToken);
+				if (auto owner = GetOwner ())
+				{
+					if (!hadDeliveryStatus) owner->RemoveDeliveryStatusSession (options.deliveryToken);
+					if (!hadDeliveryStatus && priorLeaseSetMsgID && priorLeaseSetMsgID != options.deliveryToken)
+						owner->TryRegisterDeliveryStatus (shared_from_this (), priorLeaseSetMsgID);
+				}
+				SetLeaseSetUpdateStatus (priorLeaseSetStatus);
+				SetLeaseSetUpdateMsgID (priorLeaseSetMsgID);
+				SetLeaseSetSubmissionTime (priorLeaseSetTime);
+			}
 			LogPrint (eLogError, "Garlic: Can't create AES block");
 			return nullptr;
 		}
@@ -509,6 +532,33 @@ namespace garlic
 		m->len = baseLen + 4 + len;
 		m->FillI2NPMessageHeader (eI2NPGarlic);
 		return m;
+	}
+
+	void ElGamalAESSession::CancelDeliveryAcknowledgement (uint32_t token)
+	{
+		if (!token) return;
+		std::unique_ptr<UnconfirmedTags> removed;
+		{
+			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+			auto it = m_UnconfirmedTagsMsgs.find (token);
+			if (it != m_UnconfirmedTagsMsgs.end ())
+			{
+				removed = std::move (it->second);
+				m_UnconfirmedTagsMsgs.erase (it);
+			}
+			if (GetLeaseSetUpdateMsgID () == token)
+			{
+				if (GetLeaseSetUpdateStatus () == eLeaseSetSubmitted)
+					SetLeaseSetUpdateStatus (eLeaseSetUpdated);
+				SetLeaseSetUpdateMsgID (0);
+				SetLeaseSetSubmissionTime (0);
+			}
+		}
+		if (removed)
+			for (auto & tag : removed->sessionTags) tag.Wipe ();
+		if (auto owner = GetOwner ()) owner->RemoveDeliveryStatusSession (token);
+		// `removed` is destroyed here outside the session lock after its
+		// one-time tags have been wiped.
 	}
 
 	size_t ElGamalAESSession::CreateAESBlock (uint8_t * buf, size_t capacity,
@@ -545,7 +595,7 @@ namespace garlic
 		// stores the tags together with the DeliveryStatus message that
 		// confirms them or releases them on failure.
 		size_t len = CreateGarlicPayload (buf + blockSize, capacity - blockSize - maxPadding, msg,
-			std::move (newTags), options.bundleLeaseSet);
+			std::move (newTags), options);
 		if (!len) return 0;
 		htobe32buf (payloadSize, static_cast<uint32_t> (len));
 		SHA256 (buf + blockSize, len, payloadHash);
@@ -572,7 +622,8 @@ namespace garlic
 	}
 
 	size_t ElGamalAESSession::CreateGarlicPayload (uint8_t * payload, size_t capacity,
-		std::shared_ptr<const I2NPMessage> msg, std::unique_ptr<UnconfirmedTags> newTags, bool bundleLeaseSet)
+		std::shared_ptr<const I2NPMessage> msg, std::unique_ptr<UnconfirmedTags> newTags,
+		const GarlicDeliveryOptions & options)
 	{
 		const bool isDestination = m_Destination ? m_Destination->IsDestination () : false;
 		const size_t mainCloveSize = msg ? 1 + (isDestination ? 32 : 0) + msg->GetLength () + 4 + 8 + 3 : 0;
@@ -584,18 +635,52 @@ namespace garlic
 		}
 		size_t optionalCapacity = capacity - reserved;
 		uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
-		uint32_t msgID;
-		if (RAND_bytes ((uint8_t *)&msgID, sizeof (msgID)) != 1)
+		auto owner = GetOwner ();
+		if (options.deliveryToken && !owner)
 		{
-			LogPrint (eLogError, "Garlic: Can't generate garlic message ID");
+			LogPrint (eLogError, "Garlic: DeliveryStatus correlation needs a destination owner");
 			return 0;
+		}
+		uint32_t msgID = options.deliveryToken;
+		if (msgID)
+		{
+			if (!owner || m_UnconfirmedTagsMsgs.contains (msgID) || GetLeaseSetUpdateMsgID () == msgID
+				|| owner->HasDeliveryStatusToken (msgID))
+			{
+				LogPrint (eLogWarning, "Garlic: DeliveryStatus token is already in use");
+				return 0;
+			}
+		}
+		else
+		{
+			bool generated = false;
+			for (int attempt = 0; attempt < 8; ++attempt)
+			{
+				if (RAND_bytes (reinterpret_cast<uint8_t *> (&msgID), sizeof (msgID)) != 1)
+				{
+					LogPrint (eLogError, "Garlic: Can't generate garlic message ID");
+					return 0;
+				}
+				if (msgID && !m_UnconfirmedTagsMsgs.contains (msgID) && GetLeaseSetUpdateMsgID () != msgID
+					&& (!owner || !owner->HasDeliveryStatusToken (msgID)))
+				{
+					generated = true;
+					break;
+				}
+			}
+			if (!generated)
+			{
+				LogPrint (eLogError, "Garlic: Can't allocate a fresh garlic message ID");
+				return 0;
+			}
 		}
 		size_t size = 0;
 		uint8_t * numCloves = payload + size;
 		*numCloves = 0;
 		size++;
 
-		auto owner = GetOwner ();
+		bool statusCloveCreated = false;
+		bool leaseSetCloveCreated = false;
 		if (owner)
 		{
 			// resubmit non-confirmed LeaseSet
@@ -606,9 +691,10 @@ namespace garlic
 				SetSharedRoutingPath (nullptr); // invalidate path since leaseset was not confirmed
 			}
 
-			// attach DeliveryStatus if necessary
-			const bool attach = bundleLeaseSet && GetLeaseSetUpdateStatus () == eLeaseSetUpdated;
-			if (newTags || attach)
+			// attach DeliveryStatus if necessary or explicitly requested
+			const bool attach = options.bundleLeaseSet && GetLeaseSetUpdateStatus () == eLeaseSetUpdated;
+			const bool requestStatus = options.deliveryToken != 0;
+			if (newTags || attach || requestStatus)
 			{
 				// clove is DeliveryStatus
 				auto cloveSize = CreateDeliveryStatusClove (payload + size, optionalCapacity, msgID);
@@ -617,15 +703,13 @@ namespace garlic
 					size += cloveSize;
 					optionalCapacity -= cloveSize;
 					(*numCloves)++;
-					if (newTags) // new tags created
-					{
-						newTags->msgID = msgID;
-						m_UnconfirmedTagsMsgs.emplace (msgID, std::move (newTags));
-					}
-					owner->DeliveryStatusSent (shared_from_this (), msgID);
+					statusCloveCreated = true;
 				}
 				else
+				{
 					LogPrint (eLogWarning, "Garlic: DeliveryStatus clove was not created");
+					if (requestStatus) return 0;
+				}
 			}
 			// attach LeaseSet
 			if (attach)
@@ -636,14 +720,10 @@ namespace garlic
 					= leaseSetMsg ? CreateGarlicClove (payload + size, optionalCapacity, leaseSetMsg, false) : 0;
 				if (cloveSize > 0)
 				{
-					if (GetLeaseSetUpdateMsgID ())
-						owner->RemoveDeliveryStatusSession (GetLeaseSetUpdateMsgID ()); // remove previous
-					SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
-					SetLeaseSetUpdateMsgID (msgID);
-					SetLeaseSetSubmissionTime (ts);
 					size += cloveSize;
 					optionalCapacity -= cloveSize;
 					(*numCloves)++;
+					leaseSetCloveCreated = true;
 				}
 				else
 					LogPrint (eLogWarning, "Garlic: LeaseSet clove was not created");
@@ -679,6 +759,44 @@ namespace garlic
 		htobe64buf (payload + size, ts + 8000); // Expiration of message, 8 sec
 		size += 8;
 
+		// Commit new tag ownership, DeliveryStatus routing and LeaseSet
+		// submission only after every clove and the trailer were written.
+		bool registeredStatus = false;
+		bool insertedTags = false;
+		try
+		{
+			if (statusCloveCreated)
+			{
+				if (!owner || !owner->TryRegisterDeliveryStatus (shared_from_this (), msgID)) return 0;
+				registeredStatus = true;
+			}
+			if (newTags && statusCloveCreated)
+			{
+				newTags->msgID = msgID;
+				auto [it, inserted] = m_UnconfirmedTagsMsgs.emplace (msgID, std::move (newTags));
+				if (!inserted)
+				{
+					if (registeredStatus) owner->RemoveDeliveryStatusSession (msgID);
+					return 0;
+				}
+				insertedTags = true;
+			}
+			if (leaseSetCloveCreated)
+			{
+				const uint32_t previous = GetLeaseSetUpdateMsgID ();
+				if (previous && previous != msgID) owner->RemoveDeliveryStatusSession (previous);
+				SetLeaseSetUpdateStatus (eLeaseSetSubmitted);
+				SetLeaseSetUpdateMsgID (msgID);
+				SetLeaseSetSubmissionTime (ts);
+			}
+		}
+		catch (...)
+		{
+			if (insertedTags) m_UnconfirmedTagsMsgs.erase (msgID);
+			if (registeredStatus)
+				if (auto current = GetOwner ()) current->RemoveDeliveryStatusSession (msgID);
+			throw;
+		}
 		// newTags was either moved into m_UnconfirmedTagsMsgs above or is
 		// released here when no DeliveryStatus clove could be attached.
 		return size;
@@ -1715,10 +1833,33 @@ namespace garlic
 		m_DeliveryStatusSessions.erase (msgID);
 	}
 
+	bool GarlicDestination::TryRegisterDeliveryStatus (GarlicRoutingSessionPtr session, uint32_t msgID)
+	{
+		if (!session || !msgID) return false;
+		std::unique_lock<std::mutex> l (m_DeliveryStatusSessionsMutex);
+		if (m_DeliveryStatusSessions.contains (msgID)) return false;
+		if (m_DeliveryStatusSessions.size () >= MAX_DELIVERY_STATUS_SESSIONS) return false;
+		try
+		{
+			m_DeliveryStatusSessions.emplace (msgID, std::move (session));
+		}
+		catch (...)
+		{
+			return false;
+		}
+		return true;
+	}
+
+	bool GarlicDestination::HasDeliveryStatusToken (uint32_t msgID)
+	{
+		if (!msgID) return false;
+		std::unique_lock<std::mutex> l (m_DeliveryStatusSessionsMutex);
+		return m_DeliveryStatusSessions.contains (msgID);
+	}
+
 	void GarlicDestination::DeliveryStatusSent (GarlicRoutingSessionPtr session, uint32_t msgID)
 	{
-		std::unique_lock<std::mutex> l (m_DeliveryStatusSessionsMutex);
-		m_DeliveryStatusSessions[msgID] = session;
+		(void)TryRegisterDeliveryStatus (std::move (session), msgID);
 	}
 
 	void GarlicDestination::HandleDeliveryStatusMessage (uint32_t msgID)
@@ -1738,6 +1879,7 @@ namespace garlic
 			session->MessageConfirmed (msgID);
 			LogPrint (eLogDebug, "Garlic: Message ", msgID, " acknowledged");
 		}
+		if (msgID) HandleDeliveryStatusAcknowledgement (msgID);
 	}
 
 	void GarlicDestination::SetLeaseSetUpdated (bool /* post */)

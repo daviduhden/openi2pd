@@ -112,6 +112,20 @@ void TestReconfigureClamp ()
 	assert (pool->AcceptsInboundLength (MAX_INBOUND_HOPS));
 	assert (!pool->AcceptsInboundLength (MAX_INBOUND_HOPS + 1));
 	assert (pool->AcceptsOutboundLength (MAX_NUM_RECORDS));
+	// Quantities are clamped to the 1..16 range accepted by PoolShape.
+	assert (pool->Reconfigure (1, 1, 99, 99));
+	assert (pool->GetNumInboundTunnels () == 16);
+	assert (pool->GetNumOutboundTunnels () == 16);
+	assert (!pool->Reconfigure (1, 1, 0, 1));
+	assert (!pool->Reconfigure (1, 1, 1, -1));
+	assert (pool->GetNumInboundTunnels () == 16);
+	assert (pool->GetNumOutboundTunnels () == 16);
+
+	// The constructor path clamps both ends too.
+	auto clamped = std::make_shared<TunnelPool> (1, 1, 0, -4, 0, 0, false);
+	assert (clamped->GetNumInboundTunnels () == 1);
+	assert (clamped->GetNumOutboundTunnels () == 1);
+	tunnels.DeleteTunnelPool (clamped);
 
 	tunnels.DeleteTunnelPool (pool);
 }

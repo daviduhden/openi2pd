@@ -8,7 +8,8 @@
  * ElGamal, ECIES-P256, ECIES-GOST R 34.10 and the ECIES-X25519 ratchet
  * key agreement. Key import rejects invalid curve points, secret
  * material is cleared on destruction or generation failure, and
- * LocalEncryptionKey owns a local destination pair whose decryptor is
+ * LocalEncryptionKey owns a local destination pair whose SecureBytes
+ * private key cleanses its full capacity and whose decryptor is
  * created lazily.
  *
  */
@@ -321,8 +322,9 @@ namespace crypto
 		if (!i2p::data::PrivateKeys::GenerateCryptoKeyPair (keyType, priv.data (), pub.data ()))
 		{
 			// Never leave a zeroed key available: it would be published as a
-			// key section that no peer can use.
-			std::fill (priv.begin (), priv.end (), 0);
+			// key section that no peer can use. assign cleanses the previous
+			// full capacity before writing zeros.
+			priv.assign (priv.size (), 0);
 			std::fill (pub.begin (), pub.end (), 0);
 			return false;
 		}

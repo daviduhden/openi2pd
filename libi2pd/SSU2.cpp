@@ -1681,11 +1681,14 @@ namespace transport
 			}
 
 			auto session = std::make_shared<SSU2Session> (*this, router, address);
-			if (!isValidEndpoint && router->HasProfile () && router->GetProfile ()->HasLastEndpoint (address->IsV4 ()))
+			// Resolve one non-creating profile snapshot on the network path;
+			// lazy profile creation belongs to netDb/startup, not here.
+			const auto profile = !isValidEndpoint ? router->GetProfileIfExists () : nullptr;
+			if (profile && profile->HasLastEndpoint (address->IsV4 ()))
 			{
 				// router doesn't publish endpoint, but we connected before and hole
 				// punch might be alive
-				auto ep = router->GetProfile ()->GetLastEndpoint ();
+				auto ep = profile->GetLastEndpoint ();
 				// This cached endpoint was not in the offer. Recheck
 				// policy before substituting it for an introduction.
 				if (ep.port () && !ep.address ().is_unspecified () && address->IsCompatible (ep.address ())

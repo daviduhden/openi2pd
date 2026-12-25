@@ -104,6 +104,7 @@ namespace client
 	const char I2P_SERVER_TUNNEL_POST_MAX[] = "postMax";
 	const char I2P_SERVER_TUNNEL_DELAY_OPEN[] = "delayOpen";
 	const char I2P_SERVER_TUNNEL_GZIP[] = "gzip";
+	const char I2P_SERVER_TUNNEL_KEEPALIVE[] = "keepalive.i2p";
 	const char I2P_SERVER_TUNNEL_WEBIRC_PASSWORD[] = "webircpassword";
 	const char I2P_SERVER_TUNNEL_IRCSERVER_METHOD[] = "ircserver.method";
 	const char I2P_SERVER_TUNNEL_IRCSERVER_CLOAK_KEY[] = "ircserver.cloakKey";
@@ -544,7 +545,9 @@ namespace client
 		std::map<i2p::data::IdentHash, std::shared_ptr<ClientDestination>> m_Destinations;
 		std::shared_ptr<ClientDestination> m_SharedLocalDestination;
 
-		AddressBook m_AddressBook;
+		// ReadI2CPOptions is const but resolves literal .i2p peer-list names
+		// against the local index (no resolver query or clearnet lookup).
+		mutable AddressBook m_AddressBook;
 
 		mutable std::mutex m_ProxyMutex;
 		std::shared_ptr<I2PService> m_HttpProxy, m_SocksProxy;

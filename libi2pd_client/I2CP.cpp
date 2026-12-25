@@ -37,6 +37,7 @@
 #include "Config.h"
 #include "I2CP.h"
 #include "Modern.h"
+#include "SecureBytes.h"
 
 namespace i2p
 {
@@ -57,6 +58,21 @@ namespace client
 	namespace
 	{
 		std::atomic<uint64_t> reservedHints { 0 }, reliabilityHints { 0 }, ratchetTagHints { 0 };
+		std::atomic<uint64_t> nextDeliveryGeneration { 0 };
+
+		uint64_t GetDeliveryTimeoutMilliseconds (const I2CPSendPolicy & policy)
+		{
+			using Clock = I2CPSendPolicy::Clock;
+			if (policy.limit == Clock::time_point::max ()) return 90000;
+			const auto now = Clock::now ();
+			if (policy.limit <= now) return 1000;
+			auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (policy.limit - now).count ();
+			if (remaining < 1000) remaining = 1000;
+			else if (remaining > 115000) remaining = 115000;
+			remaining += 5000;
+			if (remaining > 119000) remaining = 119000;
+			return static_cast<uint64_t> (remaining);
+		}
 
 		std::shared_ptr<I2NPMessage> WrapForClient (i2p::garlic::GarlicRoutingSession & session,
 			std::shared_ptr<const I2NPMessage> message, i2p::garlic::GarlicDeliveryOptions options)
@@ -115,12 +131,12 @@ namespace client
 				LogPrint (eLogError, "I2CP: empty private key for type ", (int)keyType);
 				return nullptr;
 			}
-			memset (encryptionKey->priv.data (), 0, encryptionKey->priv.size ());
+			encryptionKey->priv.assign (encryptionKey->priv.size (), 0);
 			memcpy (encryptionKey->priv.data (), key, expected);
 			encryptionKey->CreateDecryptor ();
 			if (!encryptionKey->decryptor)
 			{
-				OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
+				encryptionKey->priv.clear ();
 				LogPrint (eLogError, "I2CP: unsupported encryption key type ", (int)keyType);
 				return nullptr;
 			}
@@ -163,12 +179,12 @@ namespace client
 				LogPrint (eLogError, "I2CP: unsupported ratchet encryption key type ", (int)keyType);
 				return nullptr;
 			}
-			memcpy (encryptionKey->priv.data (), key, 32);
+			encryptionKey->priv.assign (key, 32);
 			// create decryptor manually
 			auto decryptor = std::make_shared<i2p::crypto::ECIESX25519AEADRatchetDecryptor> (key, true);
 			if (i2p::data::Tag<32> (decryptor->GetPubicKey ()).IsZero ())
 			{
-				OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
+				encryptionKey->priv.clear ();
 				LogPrint (eLogError, "I2CP: invalid X25519 public key for type ", (int)keyType);
 				return nullptr;
 			}
@@ -454,7 +470,13 @@ namespace client
 		if (request.sessionID != ownSessionID) return I2CPSendMessageCheck::BadSession;
 		if (!hasDestination) return I2CPSendMessageCheck::BadSession;
 		if (!request.hasNonce || !request.identity || !request.identityLen) return I2CPSendMessageCheck::BadMessage;
-		if (request.payloadLen && !request.payload) return I2CPSendMessageCheck::BadMessage;
+		if (!request.payloadLen || !request.payload) return I2CPSendMessageCheck::BadMessage;
+		// Only SEND MESSAGE EXPIRES carries flags. Java's defined bits are
+		// low nibble tags, next nibble threshold, 0x0100 no-leaseset and
+		// 0x0200/0x0400 reliability. Reliability hints are ignored for
+		// status behavior (session reliability is authoritative); other
+		// reserved bits are invalid options.
+		if ((request.flags & 0xf800) != 0) return I2CPSendMessageCheck::BadOptions;
 		// Java accepts values below 24 hours as a relative interval for
 		// compatibility with older clients; a timestamp (or an interval
 		// whose exact deadline is computed by FromEpoch) is checked here
@@ -744,6 +766,18 @@ namespace client
 		}
 	}
 
+	namespace
+	{
+		void CopyI2CPBlindingAuthSecret (const I2CPBlindingInfo & info, SecureBytes & secret)
+		{
+			static constexpr size_t SECRET_LEN = 32;
+			secret.clear ();
+			if ((info.authType == eI2CPBlindingAuthDH || info.authType == eI2CPBlindingAuthPSK)
+				&& info.authPrivateKey.size () == SECRET_LEN)
+				secret.assign (info.authPrivateKey.data (), SECRET_LEN);
+		}
+	} // namespace
+
 	size_t GetI2CPBlindingInfoCount ()
 	{
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
@@ -768,6 +802,8 @@ namespace client
 		, m_IsSameThread (isSameThread)
 		, m_LeaseSetCreationTimer (service)
 		, m_ReadinessCheckTimer (service)
+		, m_DeliveryGeneration (nextDeliveryGeneration.fetch_add (1, std::memory_order_relaxed) + 1)
+		, m_DeliveryTimer (service)
 	{
 		// ClientConnectionRunner parses i2cp.leaseSetEncType once; the first
 		// listed selectable type is the preferred publication key. Only the
@@ -780,22 +816,266 @@ namespace client
 
 	I2CPDestination::~I2CPDestination ()
 	{
+		ClearDeliveryState ();
 		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>> keys;
 		{
 			std::lock_guard lock (m_EncryptionKeysMutex);
 			keys.swap (m_EncryptionKeys);
 		}
 		for (auto & entry : keys)
-			if (entry.second && !entry.second->priv.empty ())
-				OPENSSL_cleanse (entry.second->priv.data (), entry.second->priv.size ());
+			if (entry.second) entry.second->priv.clear ();
 	}
 
 	void I2CPDestination::Stop ()
 	{
+		ClearDeliveryState ();
 		m_LeaseSetCreationTimer.cancel ();
 		m_ReadinessCheckTimer.cancel ();
 		LeaseSetDestination::Stop ();
 		ResetOwner ();
+	}
+
+	void I2CPDestination::ClearDeliveryState ()
+	{
+		m_DeliveryStopped.store (true, std::memory_order_release);
+		{
+			std::lock_guard lock (m_DeliveryMutex);
+			++m_DeliveryGeneration;
+			m_PendingDeliveries.clear ();
+			m_PendingDeliveryNonces.clear ();
+			m_DeliveryTimerSerial.fetch_add (1, std::memory_order_relaxed);
+		}
+		try
+		{
+			m_DeliveryTimer.cancel ();
+		}
+		catch (...)
+		{
+		}
+	}
+
+	bool I2CPDestination::GenerateDeliveryToken (uint32_t & token)
+	{
+		token = 0;
+		for (int attempt = 0; attempt < 32; ++attempt)
+		{
+			uint32_t candidate = 0;
+			if (RAND_bytes (reinterpret_cast<uint8_t *> (&candidate), sizeof (candidate)) != 1) return false;
+			if (!candidate) continue;
+			if (IsPublicationTokenReserved (candidate) || HasDeliveryStatusToken (candidate)) continue;
+			token = candidate;
+			return true;
+		}
+		return false;
+	}
+
+	bool I2CPDestination::BeginDelivery (
+		uint32_t nonce, I2CPSendPolicy policy, uint32_t & token, I2CPMessageStatus & failure)
+	{
+		token = 0;
+		failure = eI2CPMessageStatusGuaranteedFailure;
+		const auto now = I2CPSendPolicy::Clock::now ();
+		if (policy.Expired (now))
+		{
+			failure = eI2CPMessageStatusSendFailureExpired;
+			return false;
+		}
+		if (!GetSessionOwner ())
+		{
+			failure = eI2CPMessageStatusBadSession;
+			return false;
+		}
+		auto deadline = policy.limit;
+		if (deadline == I2CPSendPolicy::Clock::time_point::max ())
+			deadline
+				= now + std::chrono::milliseconds (static_cast<std::chrono::milliseconds::rep> (I2CP_DEFAULT_DELIVERY_TIMEOUT_MS));
+		else if (deadline <= now)
+			deadline = now + std::chrono::milliseconds (1);
+		{
+			std::lock_guard lock (m_DeliveryMutex);
+			if (m_DeliveryStopped.load (std::memory_order_acquire))
+			{
+				failure = eI2CPMessageStatusBadSession;
+				return false;
+			}
+			const auto nonceKey = std::make_pair (m_DeliveryGeneration, nonce);
+			if (m_PendingDeliveryNonces.contains (nonceKey))
+			{
+				failure = eI2CPMessageStatusOverflow;
+				return false;
+			}
+			if (m_PendingDeliveries.size () >= I2CP_MAX_PENDING_DELIVERIES)
+			{
+				failure = eI2CPMessageStatusOverflow;
+				return false;
+			}
+			bool allocated = false;
+			for (int attempt = 0; attempt < 32; ++attempt)
+			{
+				if (!GenerateDeliveryToken (token))
+				{
+					failure = eI2CPMessageStatusRouterFailure;
+					break;
+				}
+				if (!m_PendingDeliveries.contains (token))
+				{
+					allocated = true;
+					break;
+				}
+				token = 0;
+			}
+			if (!allocated)
+			{
+				failure = eI2CPMessageStatusRouterFailure;
+				token = 0;
+				return false;
+			}
+			DeliveryEntry entry;
+			entry.nonce = nonce;
+			entry.generation = m_DeliveryGeneration;
+			entry.deadline = deadline;
+			try
+			{
+				m_PendingDeliveries.emplace (token, entry);
+				m_PendingDeliveryNonces.emplace (nonceKey, token);
+			}
+			catch (...)
+			{
+				m_PendingDeliveries.erase (token);
+				m_PendingDeliveryNonces.erase (nonceKey);
+				token = 0;
+				failure = eI2CPMessageStatusRouterFailure;
+				return false;
+			}
+		}
+		ArmDeliveryTimer ();
+		return true;
+	}
+
+	bool I2CPDestination::MarkDeliverySent (uint32_t token)
+	{
+		if (!token) return false;
+		std::lock_guard lock (m_DeliveryMutex);
+		if (m_DeliveryStopped.load (std::memory_order_acquire)) return false;
+		auto it = m_PendingDeliveries.find (token);
+		if (it == m_PendingDeliveries.end () || it->second.generation != m_DeliveryGeneration) return false;
+		it->second.sent = true;
+		return true;
+	}
+
+	bool I2CPDestination::SettleDelivery (uint32_t token, I2CPMessageStatus status)
+	{
+		if (!token) return false;
+		uint32_t nonce = 0;
+		{
+			std::lock_guard lock (m_DeliveryMutex);
+			if (m_DeliveryStopped.load (std::memory_order_acquire)) return false;
+			auto it = m_PendingDeliveries.find (token);
+			if (it == m_PendingDeliveries.end () || it->second.generation != m_DeliveryGeneration) return false;
+			nonce = it->second.nonce;
+			m_PendingDeliveryNonces.erase (std::make_pair (it->second.generation, it->second.nonce));
+			m_PendingDeliveries.erase (it);
+		}
+		ReportDeliveryStatus (nonce, status);
+		return true;
+	}
+
+	bool I2CPDestination::FailDelivery (uint32_t token, I2CPMessageStatus status)
+	{
+		if (!IsI2CPTerminalMessageStatus (status)) return false;
+		return SettleDelivery (token, status);
+	}
+
+	bool I2CPDestination::IsDeliveryPending (uint32_t token) const
+	{
+		if (!token) return true;
+		std::lock_guard lock (m_DeliveryMutex);
+		if (m_DeliveryStopped.load (std::memory_order_acquire)) return false;
+		auto it = m_PendingDeliveries.find (token);
+		return it != m_PendingDeliveries.end () && it->second.generation == m_DeliveryGeneration;
+	}
+
+	void I2CPDestination::HandleDeliveryStatusAcknowledgement (uint32_t token)
+	{
+		if (token) SettleDelivery (token, eI2CPMessageStatusGuaranteedSuccess);
+	}
+
+	size_t I2CPDestination::GetPendingDeliveryCount () const
+	{
+		std::lock_guard lock (m_DeliveryMutex);
+		return m_PendingDeliveries.size ();
+	}
+
+	void I2CPDestination::ReportDeliveryStatus (uint32_t nonce, I2CPMessageStatus status)
+	{
+		if (!nonce || m_DeliveryStopped.load (std::memory_order_acquire)) return;
+		if (auto owner = GetSessionOwner ()) owner->SendMessageStatusMessage (nonce, status);
+	}
+
+	void I2CPDestination::ArmDeliveryTimer ()
+	{
+		if (!GetService ().get_executor ().running_in_this_thread ())
+		{
+			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+			try
+			{
+				boost::asio::post (GetService (),
+					[weak] ()
+					{
+						if (auto self = weak.lock ()) self->ArmDeliveryTimer ();
+					});
+			}
+			catch (...)
+			{
+			}
+			return;
+		}
+		uint64_t serial = 0;
+		I2CPSendPolicy::Clock::time_point next = I2CPSendPolicy::Clock::time_point::max ();
+		{
+			std::lock_guard lock (m_DeliveryMutex);
+			serial = m_DeliveryTimerSerial.fetch_add (1, std::memory_order_acq_rel) + 1;
+			m_DeliveryTimer.cancel ();
+			if (m_DeliveryStopped.load (std::memory_order_acquire) || m_PendingDeliveries.empty ()) return;
+			for (const auto & item : m_PendingDeliveries)
+				if (item.second.deadline < next) next = item.second.deadline;
+		}
+		m_DeliveryTimer.expires_at (next);
+		std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+		m_DeliveryTimer.async_wait (
+			[weak, serial] (const boost::system::error_code & ec)
+			{
+				if (ec) return;
+				if (auto self = weak.lock ()) self->HandleDeliveryTimer (serial);
+			});
+	}
+
+	void I2CPDestination::HandleDeliveryTimer (uint64_t serial)
+	{
+		if (serial != m_DeliveryTimerSerial.load (std::memory_order_acquire)) return;
+		if (m_DeliveryStopped.load (std::memory_order_acquire)) return;
+		std::vector<std::pair<uint32_t, I2CPMessageStatus>> expired;
+		const auto now = I2CPSendPolicy::Clock::now ();
+		{
+			std::lock_guard lock (m_DeliveryMutex);
+			if (m_DeliveryStopped.load (std::memory_order_acquire)) return;
+			if (serial != m_DeliveryTimerSerial.load (std::memory_order_acquire)) return;
+			for (auto it = m_PendingDeliveries.begin (); it != m_PendingDeliveries.end ();)
+			{
+				if (it->second.deadline <= now)
+				{
+					const auto status = it->second.sent ? eI2CPMessageStatusBestEffortFailure
+														: eI2CPMessageStatusSendFailureExpired;
+					expired.emplace_back (it->second.nonce, status);
+					m_PendingDeliveryNonces.erase (std::make_pair (it->second.generation, it->second.nonce));
+					it = m_PendingDeliveries.erase (it);
+				}
+				else
+					++it;
+			}
+		}
+		for (const auto & item : expired) ReportDeliveryStatus (item.first, item.second);
+		if (!m_DeliveryStopped.load (std::memory_order_acquire)) ArmDeliveryTimer ();
 	}
 
 	std::shared_ptr<I2CPSession> I2CPDestination::GetSessionOwner () const
@@ -827,8 +1107,7 @@ namespace client
 				return; // same key
 		}
 		const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> single { encryptionKey };
-		if (!InstallEncryptionPrivateKeys (single))
-			OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
+		if (!InstallEncryptionPrivateKeys (single)) encryptionKey->priv.clear ();
 	}
 
 	void I2CPDestination::SetECIESx25519EncryptionPrivateKey (
@@ -844,8 +1123,7 @@ namespace client
 				return; // same key
 		}
 		const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> single { encryptionKey };
-		if (!InstallEncryptionPrivateKeys (single))
-			OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
+		if (!InstallEncryptionPrivateKeys (single)) encryptionKey->priv.clear ();
 	}
 
 	std::shared_ptr<i2p::crypto::LocalEncryptionKey> I2CPDestination::PrepareEncryptionPrivateKey (
@@ -1201,28 +1479,81 @@ namespace client
 		SetLeaseSet (ls);
 	}
 
+	std::optional<I2CPMessageStatus> I2CPDestination::CheckLocalSendFailure (bool requireAcknowledgement) const
+	{
+		auto leaseSet = GetInstalledLeaseSet ();
+		if (!leaseSet || !leaseSet->GetBuffer () || !leaseSet->GetBufferLen () || leaseSet->IsExpired ())
+			return eI2CPMessageStatusLocalLeaseSet;
+		auto pool = GetTunnelPool ();
+		if (!pool || !pool->HasOutboundTunnels ()) return eI2CPMessageStatusNoLocalTunnels;
+		if (requireAcknowledgement && !pool->HasInboundTunnels ()) return eI2CPMessageStatusNoLocalTunnels;
+		return std::nullopt;
+	}
+
+	std::optional<I2CPMessageStatus> I2CPDestination::CheckRemoteLeaseSetFailure (
+		const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected) const
+	{
+		if (!leaseSet.IsValid () || !leaseSet.GetIdentity () || !leaseSet.GetBuffer () || !leaseSet.GetBufferLen ())
+			return eI2CPMessageStatusBadLeaseSet;
+		if (leaseSet.GetIdentity ()->GetIdentHash () != expected || leaseSet.GetIdentHash () != expected)
+			return eI2CPMessageStatusBadLeaseSet;
+		if (leaseSet.IsExpired ()) return eI2CPMessageStatusExpiredLeaseSet;
+		if (leaseSet.IsIncompatibleCrypto ())
+		{
+			const auto * ls2 = dynamic_cast<const i2p::data::LeaseSet2 *> (&leaseSet);
+			if (ls2 && ls2->GetNumEncryptionKeys () == 0) return eI2CPMessageStatusBadLeaseSet;
+			return eI2CPMessageStatusUnsupportedEncryption;
+		}
+		auto leases = leaseSet.GetNonExpiredLeases (false);
+		if (leases.empty ()) leases = leaseSet.GetNonExpiredLeases (true);
+		if (leases.empty ()) return eI2CPMessageStatusBadLeaseSet;
+		return std::nullopt;
+	}
+
 	void I2CPDestination::SendMsgTo (
 		const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret,
 		I2CPSendPolicy policy)
 	{
-		if (policy.Expired ())
+		uint32_t token = 0;
+		if (nonce)
 		{
-			if (auto owner = GetSessionOwner ())
-				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusSendFailureExpired);
-			return;
+			auto owner = GetSessionOwner ();
+			if (!owner) return;
+			if (owner->IsSendAccepted ())
+			{
+				I2CPMessageStatus failure = eI2CPMessageStatusGuaranteedFailure;
+				if (!BeginDelivery (nonce, policy, token, failure))
+				{
+					owner->SendMessageStatusMessage (nonce, failure);
+					return;
+				}
+				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusAccepted);
+			}
 		}
+		SendMsgToTracked (payload, len, ident, nonce, std::move (blinded), std::move (secret), policy, token);
+	}
+
+	void I2CPDestination::SendMsgToTracked (
+		const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
+		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret,
+		I2CPSendPolicy policy, uint32_t deliveryToken)
+	{
 		auto wipeSecret = i2p::modern::ScopeExit (
 			[&secret]
 			{
 				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
 			});
+		if (policy.Expired ())
+		{
+			FailDelivery (deliveryToken, eI2CPMessageStatusSendFailureExpired);
+			return;
+		}
 		if (blinded
 			&& (!blinded->IsValid () || (blinded->RequiresSecret () && !blinded->HasSecret ())
 				|| (blinded->RequiresClientAuth () && secret.size () != 32)))
 		{
-			if (auto owner = GetSessionOwner ())
-				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusNoLeaseSet);
+			FailDelivery (deliveryToken, eI2CPMessageStatusNoLeaseSet);
 			return;
 		}
 		// A pending lookup can outlive the destination's pool. Its
@@ -1231,13 +1562,12 @@ namespace client
 		if (!msg || !AppendI2CPDataPayload (*msg, payload, len))
 		{
 			LogPrint (eLogError, "I2CP: I2NP Data payload cannot fit, ", len, " bytes");
-			if (auto owner = GetSessionOwner ())
-				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusGuaranteedFailure);
+			FailDelivery (deliveryToken, eI2CPMessageStatusGuaranteedFailure);
 			return;
 		}
 		msg->FillI2NPMessageHeader (eI2NPData, GetRng () ());
 		const auto key = blinded ? blinded->GetStoreHash () : ident;
-		auto completion = MakeSendCompletion (std::move (msg), ident, nonce, policy);
+		auto completion = MakeSendCompletion (std::move (msg), ident, nonce, policy, deliveryToken);
 		if (auto remote = FindLeaseSet (key))
 		{
 			if (m_IsSameThread)
@@ -1252,17 +1582,19 @@ namespace client
 
 	LeaseSetDestination::LookupCompletion I2CPDestination::MakeSendCompletion (
 		std::shared_ptr<I2NPMessage> msg, const i2p::data::IdentHash & ident, uint32_t nonce,
-		I2CPSendPolicy policy)
+		I2CPSendPolicy policy, uint32_t deliveryToken)
 	{
+		(void)nonce;
 		std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
-		auto report = [weak, nonce] (I2CPMessageStatus status)
+		auto report = [weak, deliveryToken] (I2CPMessageStatus status)
 		{
-			if (auto self = weak.lock ())
-				if (auto owner = self->GetSessionOwner ()) owner->SendMessageStatusMessage (nonce, status);
+			if (!deliveryToken) return;
+			if (auto self = weak.lock ()) self->FailDelivery (deliveryToken, status);
 		};
 		// Coalesced lookups may have several independent send deadlines.
-		// Only the winner touches the payload. The timer never owns
-		// the lookup or destination, even if its executor stops.
+		// Only the winner touches the payload. The pending delivery table
+		// is the single settlement gate; this timer only releases the
+		// payload and attempts the same terminal settlement.
 		struct PendingSend
 		{
 			std::atomic<bool> claimed { false };
@@ -1295,16 +1627,25 @@ namespace client
 		// The daily blinded store key identifies a signing key. A
 		// SendMessage also specifies the entire destination identity.
 		return {
-			[weak, pending, ident, report, policy, claim] (std::shared_ptr<i2p::data::LeaseSet> ls)
+			[weak, pending, ident, policy, claim, deliveryToken] (std::shared_ptr<i2p::data::LeaseSet> ls)
 			{
 				if (!claim ()) return;
 				auto message = std::move (pending->message);
 				auto self = weak.lock ();
 				if (!self) return;
-				if (!ls || !ls->IsValid () || ls->IsExpired () || !ls->GetIdentity () || ls->GetIdentHash () != ident)
-					report (eI2CPMessageStatusNoLeaseSet);
-				else
-					report (self->SendMsg (std::move (message), ls, policy));
+				if (deliveryToken && !self->IsDeliveryPending (deliveryToken)) return;
+				if (!ls)
+				{
+					self->FailDelivery (deliveryToken, eI2CPMessageStatusNoLeaseSet);
+					return;
+				}
+				if (auto failure = self->CheckRemoteLeaseSetFailure (*ls, ident))
+				{
+					self->FailDelivery (deliveryToken, *failure);
+					return;
+				}
+				const auto status = self->SendMsg (std::move (message), ls, policy, deliveryToken);
+				if (status != eI2CPMessageStatusGuaranteedSuccess) self->FailDelivery (deliveryToken, status);
 			},
 			[ident, report, claim] (const i2p::data::IdentHash & actual)
 			{
@@ -1315,23 +1656,21 @@ namespace client
 	}
 
 	I2CPMessageStatus I2CPDestination::SendMsg (
-		std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy)
+		std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy,
+		uint32_t deliveryToken)
 	{
 		if (policy.Expired ()) return eI2CPMessageStatusSendFailureExpired;
-		if (!IsReady ()) return eI2CPMessageStatusNoLocalTunnels;
+		if (auto failure = CheckLocalSendFailure (deliveryToken != 0)) return *failure;
+		if (!remote || !remote->GetIdentity ()) return eI2CPMessageStatusNoLeaseSet;
+		if (auto failure = CheckRemoteLeaseSetFailure (*remote, remote->GetIdentity ()->GetIdentHash ()))
+			return *failure;
 		auto remoteSession = GetRoutingSession (remote, true);
 		if (!remoteSession)
 		{
 			LogPrint (eLogError, "I2CP: Failed to create remote session");
-			return eI2CPMessageStatusGuaranteedFailure;
+			return eI2CPMessageStatusUnsupportedEncryption;
 		}
 		if (policy.Expired ()) return eI2CPMessageStatusSendFailureExpired;
-		auto garlic = WrapForClient (*remoteSession, msg, policy.delivery);
-		if (!garlic)
-		{
-			LogPrint (eLogError, "I2CP: Failed to wrap message");
-			return eI2CPMessageStatusGuaranteedFailure;
-		}
 		auto path = remoteSession->GetSharedRoutingPath ();
 		std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
 		std::shared_ptr<const i2p::data::Lease> remoteLease;
@@ -1368,6 +1707,29 @@ namespace client
 			else
 				remoteSession->SetSharedRoutingPath (nullptr);
 		}
+		if (!remoteLease)
+		{
+			remoteSession->CancelDeliveryAcknowledgement (deliveryToken);
+			return remote->IsExpired () ? eI2CPMessageStatusExpiredLeaseSet : eI2CPMessageStatusNoLeaseSet;
+		}
+		if (!outboundTunnel)
+		{
+			remoteSession->CancelDeliveryAcknowledgement (deliveryToken);
+			return eI2CPMessageStatusNoLocalTunnels;
+		}
+		auto options = policy.delivery;
+		if (deliveryToken)
+		{
+			options.deliveryToken = deliveryToken;
+			options.deliveryTimeoutMilliseconds = GetDeliveryTimeoutMilliseconds (policy);
+		}
+		auto garlic = WrapForClient (*remoteSession, msg, options);
+		if (!garlic)
+		{
+			remoteSession->CancelDeliveryAcknowledgement (deliveryToken);
+			LogPrint (eLogError, "I2CP: Failed to wrap message");
+			return eI2CPMessageStatusGuaranteedFailure;
+		}
 		// Key the cache by the destination's identity hash. The former key
 		// was the 32-byte signing-key slice at identity offset 352 (DSA's
 		// last key bytes, but type-specific padding or a key fragment for
@@ -1376,9 +1738,12 @@ namespace client
 		// destination's routing session. A stopped session has no owner left
 		// to cache for; the message is still sent on the path above.
 		if (auto owner = GetSessionOwner ()) owner->AddRoutingSession (remote->GetIdentHash (), remoteSession);
-		if (!remoteLease) return eI2CPMessageStatusNoLeaseSet;
-		if (!outboundTunnel) return eI2CPMessageStatusNoLocalTunnels;
-		if (SendMsg (garlic, outboundTunnel, remoteLease, policy)) return eI2CPMessageStatusGuaranteedSuccess;
+		if (SendMsg (garlic, outboundTunnel, remoteLease, policy))
+		{
+			MarkDeliverySent (deliveryToken);
+			return eI2CPMessageStatusGuaranteedSuccess;
+		}
+		remoteSession->CancelDeliveryAcknowledgement (deliveryToken);
 		return policy.Expired () ? eI2CPMessageStatusSendFailureExpired : eI2CPMessageStatusGuaranteedFailure;
 	}
 
@@ -1403,12 +1768,15 @@ namespace client
 		}
 	}
 
-	bool I2CPDestination::SendMsg (const uint8_t * payload, size_t len,
-		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy)
+	I2CPMessageStatus I2CPDestination::SendMsgTracked (const uint8_t * payload, size_t len,
+		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy,
+		uint32_t deliveryToken)
 	{
-		if (!remoteSession || policy.Expired ()) return false;
+		if (!remoteSession) return eI2CPMessageStatusGuaranteedFailure;
+		if (policy.Expired ()) return eI2CPMessageStatusSendFailureExpired;
+		if (auto failure = CheckLocalSendFailure (deliveryToken != 0)) return *failure;
 		auto path = remoteSession->GetSharedRoutingPath ();
-		if (!path) return false;
+		if (!path) return eI2CPMessageStatusNoLocalTunnels;
 		// get tunnels
 		std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
 		std::shared_ptr<const i2p::data::Lease> remoteLease;
@@ -1420,7 +1788,7 @@ namespace client
 		else
 		{
 			remoteSession->SetSharedRoutingPath (nullptr);
-			return false;
+			return eI2CPMessageStatusNoLocalTunnels;
 		}
 		// This path consumes the pooled input synchronously. A
 		// fallback lookup needs an independently owned buffer.
@@ -1428,20 +1796,40 @@ namespace client
 		if (!msg || !AppendI2CPDataPayload (*msg, payload, len))
 		{
 			LogPrint (eLogError, "I2CP: I2NP Data payload cannot fit, ", len, " bytes");
-			return false;
+			return eI2CPMessageStatusGuaranteedFailure;
 		}
 		msg->FillI2NPMessageHeader (eI2NPData, GetRng () ());
-		if (policy.Expired ()) return false;
-		auto garlic = WrapForClient (*remoteSession, msg, policy.delivery);
+		if (policy.Expired ()) return eI2CPMessageStatusSendFailureExpired;
+		auto options = policy.delivery;
+		if (deliveryToken)
+		{
+			options.deliveryToken = deliveryToken;
+			options.deliveryTimeoutMilliseconds = GetDeliveryTimeoutMilliseconds (policy);
+		}
+		auto garlic = WrapForClient (*remoteSession, msg, options);
 		if (!garlic)
 		{
 			remoteSession->SetSharedRoutingPath (nullptr);
-			return false;
+			remoteSession->CancelDeliveryAcknowledgement (deliveryToken);
+			return eI2CPMessageStatusGuaranteedFailure;
 		}
 		// send
 		const bool sent = SendMsg (garlic, outboundTunnel, remoteLease, policy);
-		if (!sent && !policy.Expired ()) remoteSession->SetSharedRoutingPath (nullptr);
-		return sent;
+		if (!sent)
+		{
+			remoteSession->CancelDeliveryAcknowledgement (deliveryToken);
+			if (!policy.Expired ()) remoteSession->SetSharedRoutingPath (nullptr);
+			return policy.Expired () ? eI2CPMessageStatusSendFailureExpired : eI2CPMessageStatusGuaranteedFailure;
+		}
+		MarkDeliverySent (deliveryToken);
+		return eI2CPMessageStatusGuaranteedSuccess;
+	}
+
+	bool I2CPDestination::SendMsg (const uint8_t * payload, size_t len,
+		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy)
+	{
+		return SendMsgTracked (payload, len, std::move (remoteSession), policy, 0)
+			== eI2CPMessageStatusGuaranteedSuccess;
 	}
 
 	void I2CPDestination::CleanupDestination ()
@@ -2547,6 +2935,10 @@ namespace client
 	void I2CPSession::SendMessageStatusMessage (uint32_t nonce, I2CPMessageStatus status, uint16_t sessionID)
 	{
 		if (!nonce) return; // don't send status with zero nonce
+		// i2cp.messageReliability=none suppresses every outbound
+		// MessageStatus for this connection, including Accepted and
+		// terminal failures, while payload delivery continues normally.
+		if (!m_IsSendAccepted.load (std::memory_order_relaxed)) return;
 		uint8_t buf[15];
 		if (sessionID == 0xFFFF) sessionID = m_SessionID.load ();
 		htobe16buf (buf, sessionID);
@@ -2680,8 +3072,7 @@ namespace client
 		const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> preparedSet { preparedKey };
 		if (!preparedKey || !destination->InstallEncryptionPrivateKeys (preparedSet))
 		{
-			if (preparedKey && !preparedKey->priv.empty ())
-				OPENSSL_cleanse (preparedKey->priv.data (), preparedKey->priv.size ());
+			if (preparedKey) preparedKey->priv.clear ();
 			LogPrint (eLogError, "I2CP: Failed to install the LeaseSet encryption key");
 			return;
 		}
@@ -2773,14 +3164,7 @@ namespace client
 		}
 		const int numPrivateKeys = buf[offset];
 		offset++;
-		std::vector<std::pair<i2p::data::CryptoKeyType, std::vector<uint8_t>>> stagedKeys;
-		auto wipeStagedKeys = i2p::modern::ScopeExit (
-			[&stagedKeys]
-			{
-				for (auto & key : stagedKeys)
-					if (!key.second.empty ())
-						OPENSSL_cleanse (key.second.data (), key.second.size ());
-			});
+		std::vector<std::pair<i2p::data::CryptoKeyType, SecureBytes>> stagedKeys;
 		stagedKeys.reserve (numPrivateKeys > 0 ? numPrivateKeys : 0);
 		std::set<uint16_t> keyTypes;
 		for (int i = 0; i < numPrivateKeys; i++)
@@ -2806,7 +3190,7 @@ namespace client
 				return;
 			}
 			stagedKeys.emplace_back (static_cast<i2p::data::CryptoKeyType> (keyType),
-				std::vector<uint8_t> (buf + offset, buf + offset + keyLen));
+				SecureBytes (buf + offset, buf + offset + keyLen));
 			offset += keyLen;
 		}
 		if (offset != len)
@@ -2846,8 +3230,7 @@ namespace client
 			{
 				if (installed) return;
 				for (auto & key : preparedKeys)
-					if (key && !key->priv.empty ())
-						OPENSSL_cleanse (key->priv.data (), key->priv.size ());
+					if (key) key->priv.clear ();
 			});
 		preparedKeys.reserve (stagedKeys.size ());
 		for (const auto & key : stagedKeys)
@@ -2914,6 +3297,8 @@ namespace client
 		auto destination = PinDestination ();
 		const auto admitted = I2CPSendPolicy::Clock::now ();
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+		if (request.flags & 0xf800) reservedHints.fetch_add (1, std::memory_order_relaxed);
+		if (request.flags & 0x0600) reliabilityHints.fetch_add (1, std::memory_order_relaxed);
 		switch (CheckI2CPSendMessage (request, m_SessionID.load (), destination != nullptr, now))
 		{
 		case I2CPSendMessageCheck::BadSession:
@@ -2924,6 +3309,10 @@ namespace client
 			LogPrint (eLogError, "I2CP: Send message has no usable destination or payload");
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusBadMessage, request.sessionID);
 			return;
+		case I2CPSendMessageCheck::BadOptions:
+			LogPrint (eLogWarning, "I2CP: Send message has invalid option flags");
+			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusBadOptions, request.sessionID);
+			return;
 		case I2CPSendMessageCheck::Expired:
 			// Java answers SendFailureExpired() without touching the tunnel
 			// pool.
@@ -2932,22 +3321,75 @@ namespace client
 			return;
 		case I2CPSendMessageCheck::Ok: break;
 		}
-		// Never log the wire operand. Reliability hints cannot
+		// Never log the wire operand. Per-message reliability hints cannot
 		// override the owning session's status contract.
-		if (request.flags & 0xf800) reservedHints.fetch_add (1, std::memory_order_relaxed);
-		if (request.flags & 0x0600) reliabilityHints.fetch_add (1, std::memory_order_relaxed);
-
-		if (!destination->IsReady ())
+		auto identity = std::make_shared<i2p::data::IdentityEx> (request.identity, request.identityLen);
+		if (!identity->IsValid () || identity->GetFullLen () != request.identityLen)
 		{
-			ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: Destination is not ready");
-			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusNoLocalTunnels);
+			LogPrint (eLogWarning, "I2CP: Send message has an invalid destination");
+			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusDestinationFailure, request.sessionID);
 			return;
 		}
-		if (m_IsSendAccepted.load ()) SendMessageStatusMessage (request.nonce, eI2CPMessageStatusAccepted); // accepted
 		// The cache is indexed by the parsed identity hash, so every
 		// signature/crypto type keys its own entry and a crafted identity
 		// cannot reuse another peer's session.
 		const auto remoteIdentHash = GetI2CPRoutingSessionKey (request.identity, request.identityLen);
+		const auto policy = I2CPSendPolicy::FromEpoch (request.expiration, now, admitted, request.flags);
+		const bool trackStatus = m_IsSendAccepted.load (std::memory_order_relaxed) && request.nonce != 0;
+		uint32_t deliveryToken = 0;
+		if (trackStatus)
+		{
+			I2CPMessageStatus failure = eI2CPMessageStatusGuaranteedFailure;
+			if (!destination->BeginDelivery (request.nonce, policy, deliveryToken, failure))
+			{
+				SendMessageStatusMessage (request.nonce, failure);
+				return;
+			}
+			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusAccepted);
+		}
+		auto failDelivery = [destination, deliveryToken] (I2CPMessageStatus status)
+		{
+			if (deliveryToken) destination->FailDelivery (deliveryToken, status);
+		};
+		if (auto ownIdentity = destination->GetIdentity ())
+		{
+			if (ownIdentity->GetIdentHash () == remoteIdentHash)
+			{
+				failDelivery (eI2CPMessageStatusLoopback);
+				return;
+			}
+		}
+		// Local delivery precedes tunnel readiness: Java's ClientManager
+		// routes another local client runner before creating an outbound job.
+		auto localSession = m_Owner.FindSessionByIdentHash (remoteIdentHash);
+		if (!localSession)
+		{
+			auto *server = i2p::client::context.GetI2CPServer ();
+			if (server && server != &m_Owner) localSession = server->FindSessionByIdentHash (remoteIdentHash);
+		}
+		if (localSession)
+		{
+			if (localSession.get () == this)
+			{
+				failDelivery (eI2CPMessageStatusLoopback);
+				return;
+			}
+			const bool delivered = localSession->SendMessagePayloadMessage (request.payload, request.payloadLen);
+			failDelivery (delivered ? eI2CPMessageStatusLocalSuccess : eI2CPMessageStatusLocalFailure);
+			return;
+		}
+		if (auto localDestination = i2p::client::context.FindLocalDestination (remoteIdentHash))
+		{
+			const bool delivered = localDestination->DeliverLocalI2CPPayload (request.payload, request.payloadLen);
+			failDelivery (delivered ? eI2CPMessageStatusLocalSuccess : eI2CPMessageStatusLocalFailure);
+			return;
+		}
+		if (auto failure = destination->CheckLocalSendFailure (deliveryToken != 0))
+		{
+			ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: Local destination is not ready");
+			failDelivery (*failure);
+			return;
+		}
 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession;
 		{
 			std::lock_guard<std::mutex> l (m_RoutingSessionsMutex);
@@ -2960,71 +3402,67 @@ namespace client
 					m_RoutingSessions.erase (it);
 			}
 		}
-		const auto policy = I2CPSendPolicy::FromEpoch (request.expiration, now, admitted, request.flags);
-		const bool sent = remoteSession
-			&& destination->SendMsg (request.payload, request.payloadLen, remoteSession, policy);
-		if (sent)
-			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusGuaranteedSuccess);
-		else if (policy.Expired ())
-			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusSendFailureExpired);
-		else
+		if (remoteSession)
 		{
-			// Cached-path SendMsg reports no status itself. After
-			// credential admission, SendMsgTo owns the final status.
-			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
-			std::vector<uint8_t> secret;
-			auto wipeSecret = i2p::modern::ScopeExit (
-				[&secret]
-				{
-					if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
-				});
+			const auto status = destination->SendMsgTracked (
+				request.payload, request.payloadLen, remoteSession, policy, deliveryToken);
+			if (status == eI2CPMessageStatusGuaranteedSuccess) return;
+			if (policy.Expired ())
 			{
-				// Match the unblinded signing key of the wire identity
-				// (TYPE_DEST and TYPE_KEY records both carry it). Consult
-				// the connection registry and the router-wide store so a
-				// BlindingInfo received on another session or over SAM is
-				// honored. Never retry a registered target in clear.
-				auto identity = std::make_shared<i2p::data::IdentityEx> (
-					request.identity, request.identityLen);
-				if (identity->IsValid () && identity->GetFullLen () == request.identityLen
-					&& identity->GetSigningPublicKeyBuffer ())
-				{
-					I2CPBlindingInfo info;
-					bool found = m_BlindingStore
-						&& FindI2CPBlindingInfoBySigningKeyInStore (*m_BlindingStore,
-							identity->GetSigningKeyType (), identity->GetSigningPublicKeyBuffer (),
-							identity->GetSigningPublicKeyLen (), info);
-					if (!found)
-						found = FindI2CPBlindingInfoBySigningKey (
-							identity->GetSigningKeyType (), identity->GetSigningPublicKeyBuffer (),
-							identity->GetSigningPublicKeyLen (), info);
-					if (found)
-					{
-						if (info.hasSecret && info.secret.empty ())
-						{
-							// FLAG_SECRET with an empty value is missing
-							// secret material; never derive the unsecreted
-							// store key as a fallback.
-							SendMessageStatusMessage (request.nonce, eI2CPMessageStatusNoLeaseSet);
-							return;
-						}
-						blinded = std::make_shared<i2p::data::BlindedPublicKey> (identity,
-							info.authType != eI2CPBlindingAuthNone,
-							info.hasSecret ? std::string_view (info.secret) : std::string_view { });
-						secret = GetI2CPBlindingAuthSecret (info);
-					}
-				}
-			}
-			if (blinded
-				&& (!blinded->IsValid () || (blinded->RequiresSecret () && !blinded->HasSecret ())
-					|| (blinded->RequiresClientAuth () && secret.size () != 32)))
-			{
-				SendMessageStatusMessage (request.nonce, eI2CPMessageStatusNoLeaseSet);
+				failDelivery (eI2CPMessageStatusSendFailureExpired);
 				return;
 			}
-			destination->SendMsgTo (request.payload, request.payloadLen, remoteIdentHash, request.nonce,
-				std::move (blinded), std::move (secret), policy);
 		}
+		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
+		std::vector<uint8_t> secret;
+		auto wipeSecret = i2p::modern::ScopeExit (
+			[&secret]
+			{
+				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+			});
+		{
+			// Match the unblinded signing key of the wire identity
+			// (TYPE_DEST and TYPE_KEY records both carry it). Consult
+			// the connection registry and the router-wide store so a
+			// BlindingInfo received on another session or over SAM is
+			// honored. Never retry a registered target in clear.
+			if (identity->GetSigningPublicKeyBuffer ())
+			{
+				I2CPBlindingInfo info;
+				bool found = m_BlindingStore
+					&& FindI2CPBlindingInfoBySigningKeyInStore (*m_BlindingStore,
+						identity->GetSigningKeyType (), identity->GetSigningPublicKeyBuffer (),
+						identity->GetSigningPublicKeyLen (), info);
+				if (!found)
+					found = FindI2CPBlindingInfoBySigningKey (
+						identity->GetSigningKeyType (), identity->GetSigningPublicKeyBuffer (),
+						identity->GetSigningPublicKeyLen (), info);
+				if (found)
+				{
+					if (info.hasSecret && info.secret.empty ())
+					{
+						// FLAG_SECRET with an empty value is missing
+						// secret material; never derive the unsecreted
+						// store key as a fallback.
+						failDelivery (eI2CPMessageStatusNoLeaseSet);
+						return;
+					}
+					blinded = std::make_shared<i2p::data::BlindedPublicKey> (identity,
+						info.authType != eI2CPBlindingAuthNone,
+						info.hasSecret ? std::string_view (info.secret) : std::string_view { });
+					secret = GetI2CPBlindingAuthSecret (info);
+				}
+			}
+		}
+		if (blinded
+			&& (!blinded->IsValid () || (blinded->RequiresSecret () && !blinded->HasSecret ())
+				|| (blinded->RequiresClientAuth () && secret.size () != 32)))
+		{
+			failDelivery (eI2CPMessageStatusNoLeaseSet);
+			return;
+		}
+		destination->SendMsgToTracked (request.payload, request.payloadLen, remoteIdentHash, request.nonce,
+			std::move (blinded), std::move (secret), policy, deliveryToken);
 	}
 
 	void I2CPSession::HostLookupMessageHandler (const uint8_t * buf, size_t len)
@@ -3140,12 +3578,7 @@ namespace client
 			SendHostReplyMessage (requestID, sessionID, nullptr);
 			return;
 		}
-		std::vector<uint8_t> secret;
-		auto wipeSecret = i2p::modern::ScopeExit (
-			[&secret]
-			{
-				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
-			});
+		SecureBytes secret;
 		if (blinded)
 		{
 			I2CPBlindingInfo blindingInfo;
@@ -3180,7 +3613,7 @@ namespace client
 					}
 					blinded = rebound;
 				}
-				secret = GetI2CPBlindingAuthSecret (blindingInfo);
+				CopyI2CPBlindingAuthSecret (blindingInfo, secret);
 			}
 			const bool requiresAuth = blinded->RequiresClientAuth ()
 				|| (haveInfo && blindingInfo.authType != eI2CPBlindingAuthNone);
@@ -3523,52 +3956,62 @@ namespace client
 		}
 	};
 
-	void I2CPSession::SendMessagePayloadMessage (const uint8_t * payload, size_t len)
+	bool I2CPSession::SendMessagePayloadMessage (const uint8_t * payload, size_t len)
 	{
 		auto authority = LockOwner ();
 		const auto sessionID = GetSessionID ();
 		if (m_Terminated.load () || !m_OwnerAuthority->owner || m_Owner.IsStopping () || sessionID == 0xFFFF
 			|| (!payload && len) || len > I2CP_MAX_MESSAGE_LENGTH - I2CP_HEADER_SIZE - 10)
-			return;
+			return false;
 
 		auto record = std::make_shared<Incoming> ();
 		if (m_IncomingCount.fetch_add (1) >= I2CP_MAX_RECEIVE_RECORDS)
 		{
 			m_IncomingCount.fetch_sub (1);
 			++m_ReceiveDrops;
-			return;
+			return false;
 		}
 		record->owner = weak_from_this ();
 		record->bytes = I2CP_HEADER_SIZE + 10 + len;
 		if (m_IncomingBytes.fetch_add (record->bytes) > I2CP_MAX_RECEIVE_BYTES - record->bytes)
 		{
 			++m_ReceiveDrops;
-			return;
+			return false;
 		}
 		record->frame = CreateI2CPMessageFrame (I2CP_MESSAGE_PAYLOAD_MESSAGE, payload, len, 10);
-		if (!record->frame) return;
+		if (!record->frame) return false;
 		record->id = m_MessageID->fetch_add (1);
 		auto body = record->frame->buf + I2CP_HEADER_SIZE;
 		htobe16buf (body, sessionID);
 		htobe32buf (body + 2, record->id);
 		htobe32buf (body + 6, static_cast<uint32_t> (len));
 
-		if (m_Owner.IsInServiceThread ())
-			DeliverIncoming (record);
-		else
+		if (m_Owner.IsInServiceThread ()) return DeliverIncoming (record);
+		try
+		{
 			boost::asio::post (m_Owner.GetService (), [record]
 				{ if (auto session = record->owner.lock ()) session->DeliverIncoming (record); });
+		}
+		catch (...)
+		{
+			return false;
+		}
+		return true;
 	}
 
-	void I2CPSession::DeliverIncoming (const std::shared_ptr<Incoming> & record)
+	bool I2CPSession::DeliverIncoming (const std::shared_ptr<Incoming> & record)
 	{
 		if (m_Terminated.load () || IsOwnerStopping () || m_CloseAfterFlush.load ()
 			|| record->expires <= std::chrono::steady_clock::now ())
-			return;
+			return false;
 		if (m_FastReceive.load ())
 		{
-			if (!QueueI2CPMessage (std::move (record->frame), record->bytes, false)) ++m_ReceiveDrops;
-			return;
+			if (!QueueI2CPMessage (std::move (record->frame), record->bytes, false))
+			{
+				++m_ReceiveDrops;
+				return false;
+			}
+			return true;
 		}
 
 		// MessageReceivedJob.messageAvailable uses the payload size
@@ -3579,7 +4022,7 @@ namespace client
 		memcpy (status + 7, record->frame->buf + I2CP_HEADER_SIZE + 6, 4);
 		htobe32buf (status + 11, 1);
 		auto notification = CreateI2CPMessageFrame (I2CP_MESSAGE_STATUS_MESSAGE, status, sizeof (status));
-		if (!notification) return;
+		if (!notification) return false;
 		record->timer.emplace (*m_ExecutorAuthority);
 		record->timer->expires_at (record->expires);
 		record->timer->async_wait ([weak = std::weak_ptr<Incoming> (record)] (const boost::system::error_code & ec)
@@ -3595,10 +4038,10 @@ namespace client
 				}
 			});
 		auto [it, inserted] = m_Incoming.emplace (record->id, record);
-		if (!inserted) return;
+		if (!inserted) return false;
 		try
 		{
-			if (QueueI2CPMessage (std::move (notification), I2CP_HEADER_SIZE + sizeof (status), false)) return;
+			if (QueueI2CPMessage (std::move (notification), I2CP_HEADER_SIZE + sizeof (status), false)) return true;
 			++m_ReceiveDrops;
 		}
 		catch (...)
@@ -3607,6 +4050,7 @@ namespace client
 			throw;
 		}
 		m_Incoming.erase (it);
+		return false;
 	}
 
 	void I2CPSession::FinishIncoming (const uint8_t * buf, size_t len, bool deliver)

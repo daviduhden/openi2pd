@@ -47,7 +47,13 @@ namespace garlic
 	const int ECIESX25519_RECEIVE_EXPIRATION_TIMEOUT = 600; // in seconds
 	const int ECIESX25519_SESSION_CREATE_TIMEOUT = 3; // in seconds, NSR must be send after NS received
 	const int ECIESX25519_SESSION_ESTABLISH_TIMEOUT = 15; // in seconds
-	const int ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT = 180; // in seconds
+	// After an inbound ES tagset is replaced by a promoted next set,
+	// keep its tags briefly for out-of-order messages, then expire them.
+	const int ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT = 30; // in seconds
+	// Java RatchetSKM.nextKeyReceived requires at least this many
+	// consumed tags on the current inbound ES tagset before accepting
+	// a ratchet key, so a peer cannot force rapid tagset rotation.
+	const uint32_t ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY = 128;
 	const int ECIESX25519_DEFAULT_ACK_REQUEST_INTERVAL = 33000; // in milliseconds
 	// Inbound ACK obligations are independent of the outbound request
 	// interval (5.5 s for datagram sessions). Bound them separately so a
@@ -55,6 +61,11 @@ namespace garlic
 	// stale entries cannot retain response state forever.
 	const uint64_t ECIESX25519_INBOUND_ACK_OBLIGATION_TIMEOUT = 600; // seconds
 	const int ECIESX25519_ACK_REQUEST_MAX_NUM_ATTEMPTS = 3;
+	// Bounded caller-token correlation for per-message acknowledgement
+	// requests. The wire ACK id is (tagsetID << 16) | index.
+	inline constexpr size_t ECIESX25519_MAX_PENDING_DELIVERY_ACKS = 256;
+	inline constexpr size_t ECIESX25519_MAX_NSR_DELIVERY_TOKENS = 32;
+	inline constexpr uint64_t ECIESX25519_DEFAULT_DELIVERY_TIMEOUT_MS = 90000;
 	const int ECIESX25519_TAGSET_MAX_NUM_TAGS = 8192; // number of tags we request new tagset after
 	const int ECIESX25519_MIN_NUM_GENERATED_TAGS = 24;
 	const int ECIESX25519_MAX_NUM_GENERATED_TAGS = 800;
@@ -134,13 +145,19 @@ namespace garlic
 		int GetTagSetID () const { return m_TagSetID; };
 		void SetTagSetID (int tagsetID) { m_TagSetID = tagsetID; };
 
+		/// ACKs carry a 16-bit tagset ID and a 16-bit message number.
+		/// (0, 0) is a valid wire ID for the first message, so callers
+		/// that must distinguish it from an unencodable ID use this.
+		bool TryGetMsgID (uint32_t & msgID) const
+		{
+			if (m_TagSetID < 0 || m_TagSetID > 0xFFFF || m_NextIndex < 0 || m_NextIndex > 0xFFFF) return false;
+			msgID = (static_cast<uint32_t> (m_TagSetID) << 16) | static_cast<uint32_t> (m_NextIndex);
+			return true;
+		}
 		uint32_t GetMsgID () const
 		{
-			// ACKs carry a 16-bit tagset ID and a 16-bit message number. Do not
-			// shift a signed/out-of-range value (UB) or invent an ID that the
-			// peer can never acknowledge.
-			if (m_TagSetID < 0 || m_TagSetID > 0xFFFF || m_NextIndex < 0 || m_NextIndex > 0xFFFF) return 0;
-			return (static_cast<uint32_t> (m_TagSetID) << 16) | static_cast<uint32_t> (m_NextIndex);
+			uint32_t msgID = 0;
+			return TryGetMsgID (msgID) ? msgID : 0;
 		}; // (tagsetid << 16) + N
 
 	private:
@@ -217,10 +234,26 @@ namespace garlic
 		int GetTrimBehind () const { return m_TrimBehindIndex.load (std::memory_order_acquire); };
 
 		void Expire ();
+		/// Set (or shorten) expiry to @a timeoutSeconds from the current
+		/// wall clock without extending an already earlier deadline.
+		void ExpireAfter (uint64_t timeoutSeconds);
 		bool IsExpired (uint64_t ts) const;
 		// Java RatchetSKM consumes the first tag of an inbound ES tagset only
 		// once and promotes the matching pending outbound tagset then.
 		bool MarkFirstTagConsumed () { return !m_FirstTagConsumed.exchange (true, std::memory_order_acq_rel); }
+		/// Count one authenticated existing-session tag consumption.
+		void MarkTagConsumed () noexcept
+		{
+			m_ConsumedTags.fetch_add (1, std::memory_order_release);
+		}
+		/// Consumed tags on this tagset; used before accepting a ratchet.
+		uint32_t GetConsumedTags () const noexcept
+		{
+			return m_ConsumedTags.load (std::memory_order_acquire);
+		}
+		// Keep expiry and the consumed counter observable across tag-map
+		// cleanup and session state transitions.
+		friend struct RatchetSessionKeyTestAccess;
 
 		virtual bool IsIndexExpired (int index) const;
 		virtual bool HandleNextMessage (uint8_t * buf, size_t len, int index);
@@ -231,6 +264,7 @@ namespace garlic
 		std::shared_ptr<ECIESX25519AEADRatchetSession> m_Session;
 		bool m_IsNS;
 		std::atomic_bool m_FirstTagConsumed { false };
+		std::atomic<uint32_t> m_ConsumedTags { 0 };
 		std::atomic<uint64_t> m_ExpirationTimestamp { 0 };
 	};
 
@@ -353,6 +387,7 @@ namespace garlic
 			uint8_t * buf, size_t len, std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int index = 0);
 		std::shared_ptr<I2NPMessage> WrapSingleMessage (
 			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) override;
+		void CancelDeliveryAcknowledgement (uint32_t token) override;
 		std::vector<std::shared_ptr<I2NPMessage>> WrapMultipleMessages (
 			const std::vector<std::shared_ptr<const I2NPMessage>> & msgs) override;
 
@@ -520,6 +555,8 @@ namespace garlic
 		bool HandleNewOutgoingSessionReply (uint8_t * buf, size_t len);
 		bool HandleExistingSessionMessage (
 			uint8_t * buf, size_t len, std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int index);
+		void HandleFirstInboundTag (const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset);
+		void ResetInboundRatchetState ();
 		void HandleNextKey (
 			const uint8_t * buf, size_t len, const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset);
 
@@ -539,14 +576,29 @@ namespace garlic
 			uint64_t leaseSetSubmissionTime = 0; // wall milliseconds
 			uint32_t ackRequestMsgID = 0;
 			int ackRequestNumAttempts = 0;
+			uint32_t deliveryToken = 0;
+			uint32_t deliveryAckId = 0;
 			size_t numAcks = 0;
 			bool sendAckRequest = false;
+			bool deliveryAckRequest = false;
 			bool leaseSetExpired = false;
 			bool leaseSetSubmission = false;
 		};
 		size_t CreatePayload (std::shared_ptr<const I2NPMessage> msg, bool first, uint8_t * payload,
-			bool bundleLeaseSet, PreparedPayload & prepared);
+			bool bundleLeaseSet, uint32_t deliveryToken, PreparedPayload & prepared);
 		void CommitPreparedPayload (const PreparedPayload & prepared);
+		struct PendingDeliveryAck
+		{
+			uint32_t token = 0;
+			uint64_t expires = 0; // monotonic milliseconds
+		};
+		void PruneDeliveryAcks (uint64_t monotonicMs);
+		bool ReserveDeliveryAck (uint32_t ackId, uint32_t token, uint64_t timeoutMs);
+		void EraseDeliveryAck (uint32_t ackId, uint32_t token);
+		bool ReserveSessionDelivery (int sessionState, uint32_t token, uint64_t timeoutMs);
+		void RollbackSessionDelivery (int sessionState, uint32_t token);
+		void NotifyNewSessionDelivery (uint64_t monotonicMs);
+		void NotifyNSRDeliveries (uint64_t monotonicMs);
 		// ts is wall seconds for session bookkeeping; monotonicMs is the
 		// monotonic millisecond clock used for inbound ACK obligations and
 		// send-expiration comparisons.
@@ -606,12 +658,25 @@ namespace garlic
 		bool m_SendReverseKey = false, m_SendForwardKey = false;
 		std::atomic_bool m_IsTerminated { false };
 		std::atomic_bool m_ResponseTimerArmed { false };
+		// Weak references avoid a session/tagset ownership cycle. The
+		// destination tag map retains both tagsets while their tags exist.
+		// At most one next-key tagset may be pending; it becomes current
+		// only when its first authenticated tag is consumed.
+		std::weak_ptr<ReceiveRatchetTagSet> m_CurrentInboundTagset, m_NextInboundTagset;
+		bool m_HasPendingInboundTagset = false;
 		std::unique_ptr<DHRatchet> m_NextReceiveRatchet, m_NextSendRatchet;
 
 		uint64_t m_LastAckRequestSendTime = 0; // monotonic milliseconds
 		uint32_t m_AckRequestMsgID = 0;
 		int m_AckRequestNumAttempts = 0;
 		int m_AckRequestInterval = ECIESX25519_DEFAULT_ACK_REQUEST_INTERVAL; // milliseconds
+		// Caller-token correlation for one-off acknowledgement requests.
+		// Each established-session message requests an ACK for its own
+		// (tagsetID, index) pair, so several sends can be outstanding at once.
+		std::unordered_map<uint32_t, PendingDeliveryAck> m_DeliveryAcks;
+		PendingDeliveryAck m_NewSessionDelivery {};
+		std::array<PendingDeliveryAck, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> m_NSRDeliveries {};
+		size_t m_NSRDeliveryCount = 0;
 
 	public:
 		// for administrative views

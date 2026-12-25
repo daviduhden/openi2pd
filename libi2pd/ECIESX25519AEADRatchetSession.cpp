@@ -16,6 +16,7 @@
 
 #include <string.h>
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include "Log.h"
 #include "Modern.h"
@@ -210,11 +211,22 @@ namespace garlic
 
 	void ReceiveRatchetTagSet::Expire ()
 	{
-		uint64_t expected = 0;
-		const uint64_t expiration
-			= i2p::util::GetSecondsSinceEpoch () + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT;
-		m_ExpirationTimestamp.compare_exchange_strong (
-			expected, expiration, std::memory_order_release, std::memory_order_relaxed);
+		ExpireAfter (static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT));
+	}
+
+	void ReceiveRatchetTagSet::ExpireAfter (uint64_t timeoutSeconds)
+	{
+		const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
+		const uint64_t expiration = timeoutSeconds > std::numeric_limits<uint64_t>::max () - now
+			? std::numeric_limits<uint64_t>::max ()
+			: now + timeoutSeconds;
+		uint64_t current = m_ExpirationTimestamp.load (std::memory_order_acquire);
+		while (current == 0 || expiration < current)
+		{
+			if (m_ExpirationTimestamp.compare_exchange_weak (current, expiration, std::memory_order_acq_rel,
+					std::memory_order_acquire))
+				break;
+		}
 	}
 
 	bool ReceiveRatchetTagSet::IsExpired (uint64_t ts) const
@@ -368,12 +380,167 @@ namespace garlic
 			m_AckRequestNumAttempts = 0;
 			ret = true;
 		}
+		uint32_t deliveryToken = 0;
+		auto delivery = m_DeliveryAcks.find (msgID);
+		if (delivery != m_DeliveryAcks.end ())
+		{
+			deliveryToken = delivery->second.token;
+			m_DeliveryAcks.erase (delivery);
+			ret = true;
+		}
+		if (deliveryToken)
+			if (auto owner = GetOwner ()) owner->HandleDeliveryStatusAcknowledgement (deliveryToken);
 		return ret;
+	}
+
+	void ECIESX25519AEADRatchetSession::CancelDeliveryAcknowledgement (uint32_t token)
+	{
+		if (!token) return;
+		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+		std::erase_if (m_DeliveryAcks, [token] (const auto & entry) { return entry.second.token == token; });
+		if (m_NewSessionDelivery.token == token) m_NewSessionDelivery = { };
+		size_t write = 0;
+		for (size_t i = 0; i < m_NSRDeliveryCount; ++i)
+		{
+			if (m_NSRDeliveries[i].token == token) continue;
+			if (write != i) m_NSRDeliveries[write] = m_NSRDeliveries[i];
+			++write;
+		}
+		for (size_t i = write; i < m_NSRDeliveryCount; ++i) m_NSRDeliveries[i] = { };
+		m_NSRDeliveryCount = write;
+	}
+
+	void ECIESX25519AEADRatchetSession::PruneDeliveryAcks (uint64_t monotonicMs)
+	{
+		std::erase_if (m_DeliveryAcks,
+			[monotonicMs] (const auto & entry)
+			{ return entry.second.expires && monotonicMs >= entry.second.expires; });
+		if (m_NewSessionDelivery.expires && monotonicMs >= m_NewSessionDelivery.expires)
+			m_NewSessionDelivery = { };
+		size_t write = 0;
+		for (size_t i = 0; i < m_NSRDeliveryCount; ++i)
+		{
+			if (m_NSRDeliveries[i].expires && monotonicMs >= m_NSRDeliveries[i].expires) continue;
+			if (write != i) m_NSRDeliveries[write] = m_NSRDeliveries[i];
+			++write;
+		}
+		for (size_t i = write; i < m_NSRDeliveryCount; ++i) m_NSRDeliveries[i] = { };
+		m_NSRDeliveryCount = write;
+	}
+
+	bool ECIESX25519AEADRatchetSession::ReserveDeliveryAck (uint32_t ackId, uint32_t token, uint64_t timeoutMs)
+	{
+		if (!token) return false;
+		const uint64_t now = i2p::util::GetMonotonicMilliseconds ();
+		PruneDeliveryAcks (now);
+		if (m_DeliveryAcks.contains (ackId)) return false;
+		if (m_DeliveryAcks.size () >= ECIESX25519_MAX_PENDING_DELIVERY_ACKS) return false;
+		if (!timeoutMs) timeoutMs = ECIESX25519_DEFAULT_DELIVERY_TIMEOUT_MS;
+		if (timeoutMs < 1000) timeoutMs = 1000;
+		if (timeoutMs > 120000) timeoutMs = 120000;
+		const uint64_t expiry
+			= now > std::numeric_limits<uint64_t>::max () - timeoutMs ? std::numeric_limits<uint64_t>::max ()
+																	   : now + timeoutMs;
+		try
+		{
+			m_DeliveryAcks.emplace (ackId, PendingDeliveryAck { token, expiry });
+		}
+		catch (...)
+		{
+			return false;
+		}
+		return true;
+	}
+
+	void ECIESX25519AEADRatchetSession::EraseDeliveryAck (uint32_t ackId, uint32_t token)
+	{
+		auto it = m_DeliveryAcks.find (ackId);
+		if (it != m_DeliveryAcks.end () && it->second.token == token) m_DeliveryAcks.erase (it);
+	}
+
+	bool ECIESX25519AEADRatchetSession::ReserveSessionDelivery (
+		int sessionState, uint32_t token, uint64_t timeoutMs)
+	{
+		if (!token) return false;
+		const uint64_t now = i2p::util::GetMonotonicMilliseconds ();
+		PruneDeliveryAcks (now);
+		if (!timeoutMs) timeoutMs = ECIESX25519_DEFAULT_DELIVERY_TIMEOUT_MS;
+		if (timeoutMs < 1000) timeoutMs = 1000;
+		if (timeoutMs > 120000) timeoutMs = 120000;
+		const uint64_t expiry
+			= now > std::numeric_limits<uint64_t>::max () - timeoutMs ? std::numeric_limits<uint64_t>::max ()
+																	   : now + timeoutMs;
+		if (sessionState == eSessionStateNew)
+		{
+			if (m_NewSessionDelivery.token) return false;
+			m_NewSessionDelivery = { token, expiry };
+			return true;
+		}
+		if (sessionState == eSessionStateNewSessionReceived || sessionState == eSessionStateNewSessionReplySent)
+		{
+			if (m_NSRDeliveryCount >= m_NSRDeliveries.size ()) return false;
+			m_NSRDeliveries[m_NSRDeliveryCount++] = { token, expiry };
+			return true;
+		}
+		return false;
+	}
+
+	void ECIESX25519AEADRatchetSession::RollbackSessionDelivery (int sessionState, uint32_t token)
+	{
+		if (!token) return;
+		if (sessionState == eSessionStateNew)
+		{
+			if (m_NewSessionDelivery.token == token) m_NewSessionDelivery = { };
+			return;
+		}
+		if (sessionState == eSessionStateNewSessionReceived
+			|| sessionState == eSessionStateNewSessionReplySent)
+		{
+			size_t write = 0;
+			for (size_t i = 0; i < m_NSRDeliveryCount; ++i)
+			{
+				if (m_NSRDeliveries[i].token == token) continue;
+				if (write != i) m_NSRDeliveries[write] = m_NSRDeliveries[i];
+				++write;
+			}
+			for (size_t i = write; i < m_NSRDeliveryCount; ++i) m_NSRDeliveries[i] = { };
+			m_NSRDeliveryCount = write;
+		}
+	}
+
+	void ECIESX25519AEADRatchetSession::NotifyNewSessionDelivery (uint64_t monotonicMs)
+	{
+		const uint32_t token
+			= m_NewSessionDelivery.token && (!m_NewSessionDelivery.expires
+				   || monotonicMs < m_NewSessionDelivery.expires)
+			? m_NewSessionDelivery.token
+			: 0;
+		m_NewSessionDelivery = { };
+		if (token)
+			if (auto owner = GetOwner ()) owner->HandleDeliveryStatusAcknowledgement (token);
+	}
+
+	void ECIESX25519AEADRatchetSession::NotifyNSRDeliveries (uint64_t monotonicMs)
+	{
+		std::array<uint32_t, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> tokens {};
+		size_t count = 0;
+		for (size_t i = 0; i < m_NSRDeliveryCount; ++i)
+		{
+			const auto & entry = m_NSRDeliveries[i];
+			if (entry.token && (!entry.expires || monotonicMs < entry.expires)) tokens[count++] = entry.token;
+		}
+		for (size_t i = 0; i < m_NSRDeliveryCount; ++i) m_NSRDeliveries[i] = { };
+		m_NSRDeliveryCount = 0;
+		if (!count) return;
+		auto owner = GetOwner ();
+		if (!owner) return;
+		for (size_t i = 0; i < count; ++i) owner->HandleDeliveryStatusAcknowledgement (tokens[i]);
 	}
 
 	bool ECIESX25519AEADRatchetSession::CleanupUnconfirmedTags ()
 	{
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+		PruneDeliveryAcks (i2p::util::GetMonotonicMilliseconds ());
 		if (m_AckRequestMsgID && m_AckRequestNumAttempts > ECIESX25519_ACK_REQUEST_MAX_NUM_ATTEMPTS)
 		{
 			m_AckRequestMsgID = 0;
@@ -819,6 +986,7 @@ namespace garlic
 					owner->RemoveECIESx25519Session (
 						RatchetSessionKey (m_RemoteStaticKeyType, m_RemoteStaticKey), this);
 				if (receiveTagset) receiveTagset->Expire ();
+				ResetInboundRatchetState ();
 				break;
 			case eECIESx25519BlkDateTime:
 				if (size != 4 || gotDateTime)
@@ -937,6 +1105,11 @@ namespace garlic
 		}
 		else
 		{
+			if (!receiveTagset)
+			{
+				LogPrint (eLogWarning, "Garlic: Forward next key without a receive tagset");
+				return;
+			}
 			// This announces the peer's next inbound key (or repeats an old
 			// key ID when the peer is reusing a key pair). Java accepts an old
 			// ID with or without the request flag, so the request bit is not
@@ -984,6 +1157,32 @@ namespace garlic
 					return;
 				}
 			}
+			// Ratchet only the current inbound ES tagset. A pending next
+			// tagset blocks a second key, and the consumed-tag floor keeps
+			// a peer from rotating tagsets faster than Java allows.
+			auto current = m_CurrentInboundTagset.lock ();
+			if (!current)
+			{
+				LogPrint (eLogWarning, "Garlic: Forward next key without a current inbound tagset");
+				return;
+			}
+			if (m_HasPendingInboundTagset || m_NextInboundTagset.lock ())
+			{
+				LogPrint (eLogWarning, "Garlic: Another inbound next key is already pending");
+				return;
+			}
+			if (current->GetConsumedTags ()
+				< static_cast<uint32_t> (ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY))
+			{
+				LogPrint (eLogWarning, "Garlic: Forward next key received before enough tags were consumed");
+				return;
+			}
+			auto owner = GetOwner ();
+			if (!owner)
+			{
+				LogPrint (eLogWarning, "Garlic: Forward next key received without a session owner");
+				return;
+			}
 			// Java generates a fresh reverse key pair for the first key and
 			// whenever the peer repeats an ID (even tagset), and reuses the
 			// previous pair for a new ID (odd tagset). The request flag alone
@@ -1020,7 +1219,7 @@ namespace garlic
 			}
 			if (!i2p::crypto::HKDF (sharedSecret, nullptr, 0, "XDHRatchetTagSet", tagsetKey, 32)) return;
 			auto newTagset = std::make_shared<ReceiveRatchetTagSet> (shared_from_this ());
-			if (!newTagset->DHInitialize (receiveTagset->GetNextRootKey (), tagsetKey)
+			if (!newTagset->DHInitialize (current->GetNextRootKey (), tagsetKey)
 				|| !newTagset->NextSessionTagRatchet ())
 				return;
 			if (!m_NextReceiveRatchet) m_NextReceiveRatchet.reset (new DHRatchet ());
@@ -1032,14 +1231,74 @@ namespace garlic
 			m_NextReceiveRatchet->newKey = generate;
 			const int tagsetID = m_NextReceiveRatchet->GetReceiveTagSetID ();
 			newTagset->SetTagSetID (tagsetID);
-			auto owner = GetOwner ();
-			GenerateMoreReceiveTags (newTagset,
-				owner ? owner->GetEffectiveNumRatchetInboundTags () : ECIESX25519_DEFAULT_INBOUND_TAGS);
-			receiveTagset->Expire ();
+			// Publish the pending pointer before tags so a tag received
+			// during or after publication can promote this exact set.
+			m_NextInboundTagset = newTagset;
+			m_HasPendingInboundTagset = true;
+			m_SendReverseKey = true;
+			GenerateMoreReceiveTags (newTagset, owner->GetEffectiveNumRatchetInboundTags ());
 
 			LogPrint (eLogDebug, "Garlic: Next receive tagset ", tagsetID, " created");
-			m_SendReverseKey = true;
 		}
+	}
+
+	void ECIESX25519AEADRatchetSession::HandleFirstInboundTag (
+		const std::shared_ptr<ReceiveRatchetTagSet> & receiveTagset)
+	{
+		if (!receiveTagset) return;
+		// Java RatchetSKM.firstTagConsumed: promote a pending next set to
+		// current and shorten the superseded set for out-of-order delivery.
+		// The old tags stay registered until their shortened expiry.
+		auto current = m_CurrentInboundTagset.lock ();
+		auto pending = m_NextInboundTagset.lock ();
+		if (m_HasPendingInboundTagset || pending)
+		{
+			if (pending && receiveTagset == pending)
+			{
+				if (current && current != receiveTagset)
+					current->ExpireAfter (
+						static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT));
+				m_CurrentInboundTagset = receiveTagset;
+				m_NextInboundTagset.reset ();
+				m_HasPendingInboundTagset = false;
+				// Only an authenticated first tag acknowledges the reverse
+				// key sent for this promoted tagset.
+				m_SendReverseKey = false;
+				LogPrint (eLogDebug, "Garlic: Promoted next receive tagset ", receiveTagset->GetTagSetID ());
+			}
+		}
+		else if (!current || current != receiveTagset)
+		{
+			// First use of an NSR split or replacement inbound tagset.
+			if (current)
+				current->ExpireAfter (
+					static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT));
+			m_CurrentInboundTagset = receiveTagset;
+		}
+		// Java RatchetSKM.consumeTag() calls firstTagConsumed() for the first
+		// successfully consumed tag of an inbound ES tagset: promote the
+		// matching pending NSR outbound tagset and drop the other splits.
+		auto promoted = TakeMatchingPendingSendTagset (receiveTagset);
+		// A bounded fallback for the first tag of a tagset that has no
+		// pending split (should not happen for an NSR split). Never
+		// re-point an already active outbound tagset here.
+		if (!promoted && !m_SendTagset) promoted = TakeFallbackPendingSendTagset ();
+		if (promoted)
+		{
+			SetSendTagset (std::move (promoted));
+			// NSR-delivered I2CP tokens are confirmed when the matching
+			// inbound tagset is consumed, matching RatchetSKM._NSRcallback.
+			NotifyNSRDeliveries (i2p::util::GetMonotonicMilliseconds ());
+		}
+	}
+
+	void ECIESX25519AEADRatchetSession::ResetInboundRatchetState ()
+	{
+		m_CurrentInboundTagset.reset ();
+		m_NextInboundTagset.reset ();
+		m_HasPendingInboundTagset = false;
+		m_NextReceiveRatchet.reset ();
+		m_SendReverseKey = false;
 	}
 
 	void ECIESX25519AEADRatchetSession::NewNextSendRatchet (
@@ -1447,6 +1706,7 @@ namespace garlic
 		// the outbound tagset must not follow the newest reply here, because
 		// the peer may still be using an earlier one.
 		AddPendingReplyTagset (receiveTagset, sendTagset);
+		if (!m_CurrentInboundTagset.lock ()) m_CurrentInboundTagset = receiveTagset;
 		GenerateMoreReceiveTags (receiveTagset, owner->GetEffectiveNumRatchetInboundTags ());
 		return true;
 	}
@@ -1601,6 +1861,7 @@ namespace garlic
 			// immediately and clears the pending list.
 			SetSendTagset (sendTagset);
 			ClearPendingReplyTagsets ();
+			m_CurrentInboundTagset = receiveTagset;
 		}
 		else
 		{
@@ -1608,6 +1869,7 @@ namespace garlic
 			// Keep its split pending; the matching inbound tagset promotes it
 			// only if the peer actually selected this split.
 			AddPendingReplyTagset (receiveTagset, sendTagset);
+			if (!m_CurrentInboundTagset.lock ()) m_CurrentInboundTagset = receiveTagset;
 		}
 		GenerateMoreReceiveTags (receiveTagset, owner->GetEffectiveNumRatchetInboundTags ());
 		if (firstReply)
@@ -1625,6 +1887,7 @@ namespace garlic
 		// we have received reply to NS with LeaseSet in it
 		SetLeaseSetUpdateStatus (eLeaseSetUpToDate);
 		SetLeaseSetUpdateMsgID (0);
+		if (firstReply) NotifyNewSessionDelivery (i2p::util::GetMonotonicMilliseconds ());
 
 		return true;
 	}
@@ -1711,18 +1974,12 @@ namespace garlic
 			LogPrint (eLogWarning, "Garlic: Invalid existing-session payload");
 			return false;
 		}
-		// Java RatchetSKM.consumeTag() calls firstTagConsumed() for the first
-		// successfully consumed tag of an inbound ES tagset: promote the
-		// matching pending NSR outbound tagset and drop the other splits.
-		if (receiveTagset->MarkFirstTagConsumed ())
-		{
-			auto promoted = TakeMatchingPendingSendTagset (receiveTagset);
-			// A bounded fallback for the first tag of a tagset that has no
-			// pending split (should not happen for an NSR split). Never
-			// re-point an already active outbound tagset here.
-			if (!promoted && !m_SendTagset) promoted = TakeFallbackPendingSendTagset ();
-			if (promoted) SetSendTagset (std::move (promoted));
-		}
+		// Count every authenticated ES tag and promote a pending next-key
+		// tagset only on its first consumed tag, before payload NEXT_KEY
+		// processing so a ratchet uses the new current set.
+		const bool firstTag = receiveTagset->MarkFirstTagConsumed ();
+		receiveTagset->MarkTagConsumed ();
+		if (firstTag) HandleFirstInboundTag (receiveTagset);
 		HandlePayload (payload, len - 16, receiveTagset, index, RatchetPayloadMode::ExistingSession);
 
 		// Keep the receive window at the configured (or Java's default 320)
@@ -1760,9 +2017,6 @@ namespace garlic
 			[[fallthrough]];
 		case eSessionStateEstablished:
 			if (!receiveTagset) return false;
-			if (m_SendReverseKey && m_NextReceiveRatchet
-				&& receiveTagset->GetTagSetID () == m_NextReceiveRatchet->GetReceiveTagSetID ())
-				m_SendReverseKey = false; // tag received on new tagset
 			if (receiveTagset->IsNS ())
 			{
 				// our of sequence NSR
@@ -1797,12 +2051,49 @@ namespace garlic
 			if (fallback) SetSendTagset (std::move (fallback));
 		}
 		auto payload = std::make_unique<uint8_t[]> (I2NP_MAX_MESSAGE_SIZE);
+		const auto initialState = m_State;
 		PreparedPayload prepared;
-		size_t len = CreatePayload (
-			msg, m_State != eSessionStateEstablished, payload.get (), options.bundleLeaseSet, prepared);
+		size_t len = CreatePayload (msg, initialState != eSessionStateEstablished, payload.get (),
+			options.bundleLeaseSet, options.deliveryToken, prepared);
 		if (!len) return nullptr;
+		bool correlationReserved = false;
+		if (options.deliveryToken)
+		{
+			if (initialState == eSessionStateEstablished)
+			{
+				if (!prepared.deliveryAckRequest
+					|| !ReserveDeliveryAck (
+						prepared.deliveryAckId, options.deliveryToken, options.deliveryTimeoutMilliseconds))
+				{
+					LogPrint (eLogWarning, "Garlic: Too many or duplicate delivery acknowledgement requests");
+					return nullptr;
+				}
+				correlationReserved = true;
+			}
+			else if (initialState == eSessionStateNew || initialState == eSessionStateNewSessionReceived
+				|| initialState == eSessionStateNewSessionReplySent)
+			{
+				if (!ReserveSessionDelivery (
+						static_cast<int> (initialState), options.deliveryToken, options.deliveryTimeoutMilliseconds))
+				{
+					LogPrint (eLogWarning, "Garlic: Too many pending session delivery acknowledgements");
+					return nullptr;
+				}
+				correlationReserved = true;
+			}
+		}
 		auto wrapped = WrapPayload (payload.get (), len);
-		if (!wrapped) return nullptr;
+		if (!wrapped)
+		{
+			if (correlationReserved)
+			{
+				if (initialState == eSessionStateEstablished)
+					EraseDeliveryAck (prepared.deliveryAckId, options.deliveryToken);
+				else
+					RollbackSessionDelivery (static_cast<int> (initialState), options.deliveryToken);
+			}
+			return nullptr;
+		}
 		// Commit ACK consumption, ACK-request state and the local send
 		// timestamp only after the complete I2NP packet was produced.
 		CommitPreparedPayload (prepared);
@@ -1958,7 +2249,7 @@ namespace garlic
 	}
 
 	size_t ECIESX25519AEADRatchetSession::CreatePayload (std::shared_ptr<const I2NPMessage> msg, bool first,
-		uint8_t * payload, bool bundleLeaseSet, PreparedPayload & prepared)
+		uint8_t * payload, bool bundleLeaseSet, uint32_t deliveryToken, PreparedPayload & prepared)
 	{
 		prepared = { };
 		if (!payload) return 0;
@@ -1972,6 +2263,17 @@ namespace garlic
 		// wrapped packet is available; failures must leave live state intact.
 		uint32_t ackRequestMsgID = m_AckRequestMsgID;
 		int ackRequestNumAttempts = m_AckRequestNumAttempts;
+		bool deliveryAckRequest = false;
+		uint32_t deliveryAckId = 0;
+		if (!first && deliveryToken && m_State == eSessionStateEstablished)
+		{
+			if (!m_SendTagset->TryGetMsgID (deliveryAckId))
+			{
+				LogPrint (eLogError, "Garlic: Can't request an ACK for this message tag index");
+				return 0;
+			}
+			deliveryAckRequest = true;
+		}
 		if (first) payloadLen += 7; // datatime
 		if (msg)
 		{
@@ -2030,6 +2332,10 @@ namespace garlic
 				sendAckRequest = true;
 			}
 		}
+		// A caller-correlated delivery always requests one ACK for this
+		// message's own wire id, even when another obligation exists. The
+		// wire format carries one ACK_REQUEST block per payload.
+		if (deliveryAckRequest) sendAckRequest = true;
 		if (sendAckRequest) payloadLen += 4;
 		// Java RatchetSKM drains at most MAX_SEND_ACKS per message; sending
 		// an unbounded ACK block can overflow I2NP_MAX_MESSAGE_SIZE and stop
@@ -2205,6 +2511,9 @@ namespace garlic
 			prepared.leaseSetSubmissionTime = ts;
 			prepared.ackRequestMsgID = ackRequestMsgID;
 			prepared.ackRequestNumAttempts = ackRequestNumAttempts;
+			prepared.deliveryToken = deliveryToken;
+			prepared.deliveryAckId = deliveryAckId;
+			prepared.deliveryAckRequest = deliveryAckRequest;
 			prepared.numAcks = numAcks;
 			prepared.sendAckRequest = sendAckRequest;
 			prepared.leaseSetExpired = leaseSetExpired;
@@ -2368,6 +2677,7 @@ namespace garlic
 		std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 		CleanupUnconfirmedLeaseSet (ts);
 		ExpirePendingReplyTagsets (ts);
+		PruneDeliveryAcks (monotonicMs);
 		// Drop inbound ACK obligations that outlived their dedicated bounded
 		// lifetime. This is independent of the outbound ACK-request interval
 		// and uses monotonic milliseconds so NTP wall-clock jumps cannot
@@ -2383,16 +2693,27 @@ namespace garlic
 				});
 		}
 		if (!m_Destination && ts > m_LastActivityTimestamp + ECIESX25519_SESSION_CREATE_TIMEOUT)
+		{
+			ResetInboundRatchetState ();
 			return true; // m_LastActivityTimestamp is NS receive time
+		}
 		if (m_State != eSessionStateEstablished && m_SessionCreatedTimestamp
 			&& ts > m_SessionCreatedTimestamp + ECIESX25519_SESSION_ESTABLISH_TIMEOUT)
+		{
+			ResetInboundRatchetState ();
 			return true;
+		}
 		const uint64_t sendExpirationMs = ECIESX25519_SEND_EXPIRATION_TIMEOUT * 1000ULL;
 		const uint64_t lastSent = m_LastSentTimestamp.load (std::memory_order_relaxed);
 		const bool sendExpired
 			= monotonicMs > lastSent && monotonicMs - lastSent > sendExpirationMs;
-		return ts > m_LastActivityTimestamp + ECIESX25519_RECEIVE_EXPIRATION_TIMEOUT // seconds
-			&& sendExpired; // monotonic milliseconds
+		if (ts > m_LastActivityTimestamp + ECIESX25519_RECEIVE_EXPIRATION_TIMEOUT // seconds
+			&& sendExpired) // monotonic milliseconds
+		{
+			ResetInboundRatchetState ();
+			return true;
+		}
+		return false;
 	}
 
 	RouterIncomingRatchetSession::RouterIncomingRatchetSession (const i2p::crypto::NoiseSymmetricState & initState)

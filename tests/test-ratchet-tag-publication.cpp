@@ -201,6 +201,21 @@ void CheckFailure (bool warm)
 	Access::CheckEntry (destination, expected, before.next, candidate);
 }
 
+void CheckExpirationShortening ()
+{
+	auto candidate = std::make_shared<i2p::garlic::ReceiveRatchetTagSet> (nullptr);
+	const auto now = i2p::util::GetSecondsSinceEpoch ();
+	assert (!candidate->IsExpired (now));
+	candidate->ExpireAfter (180);
+	assert (!candidate->IsExpired (now + 180));
+	candidate->ExpireAfter (30);
+	assert (!candidate->IsExpired (now + 29));
+	assert (candidate->IsExpired (now + 32));
+	// A later call must not extend a previously shortened deadline.
+	candidate->ExpireAfter (600);
+	assert (candidate->IsExpired (now + 32));
+}
+
 void CheckCollisionAndExhaustion ()
 {
 	Destination destination;
@@ -236,6 +251,7 @@ int main ()
 	for (unsigned i = 0; i < 3; ++i) Access::CheckInPlaceDerivation (compatible);
 	CheckFailure (false);
 	CheckFailure (true);
+	CheckExpirationShortening ();
 	CheckCollisionAndExhaustion ();
 	for (unsigned after : { 0U, 1U, 2U }) Access::CheckElGamalConfirmation (after);
 }

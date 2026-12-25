@@ -24,6 +24,7 @@
 #include <vector>
 #include <openssl/evp.h>
 #include <openssl/ec.h>
+#include <openssl/bn.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
 #include <openssl/x509.h>
@@ -763,9 +764,38 @@ static void CheckTimeWindow ()
 	assert (!X509TimeWindow (start.get (), end.get (), now));
 }
 
+void TestBundledReseedAnchor (const char * path, const char * expectedSerial, const char * expectedCommonName)
+{
+	BIO * raw = BIO_new_file (path, "rb");
+	assert (raw);
+	std::unique_ptr<BIO, decltype (&BIO_free)> bio (raw, BIO_free);
+	std::unique_ptr<X509, decltype (&X509_free)> cert (PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr),
+		X509_free);
+	assert (cert);
+	const ASN1_INTEGER * serial = X509_get_serialNumber (cert.get ());
+	std::unique_ptr<BIGNUM, decltype (&BN_free)> number (ASN1_INTEGER_to_BN (serial, nullptr), BN_free);
+	assert (number);
+	char * hex = BN_bn2hex (number.get ());
+	assert (hex);
+	const std::string actualSerial (hex);
+	OPENSSL_free (hex);
+	// BN_bn2hex omits leading zeroes; these anchor serials are full width.
+	assert (std::string (expectedSerial).ends_with (actualSerial));
+	assert (actualSerial.size () <= std::string (expectedSerial).size ());
+	char commonName[128] = { };
+	const int length = i2p::crypto::GetX509NameTextByNID (
+		X509_get_subject_name (cert.get ()), NID_commonName, commonName, sizeof (commonName));
+	assert (length > 0);
+	assert (std::string (commonName, static_cast<size_t> (length)) == expectedCommonName);
+}
+
 int main ()
 {
 	CheckTimeWindow ();
+	TestBundledReseedAnchor (I2PD_TEST_RESEED_TIDEPEERS_CERT, "4C6BCE5AD82673D643B1BE271FC1BAD1",
+		"operator@tidepeers.org");
+	TestBundledReseedAnchor (I2PD_TEST_RESEED_CREATIVECOWPAT_CERT, "2324573B7F2FDF93A6",
+		"creativecowpat@mail.i2p");
 	// A per-run directory name keeps two concurrent CTest workers (or a
 	// leftover fixture from an aborted run) from sharing this tree; the
 	// fixed name is what the openi2pd-fixed-tmp resource lock exists for.

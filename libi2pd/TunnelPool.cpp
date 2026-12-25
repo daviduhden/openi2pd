@@ -287,6 +287,12 @@ namespace tunnel
 		ClampTunnelLength (outbound, outboundVarianceValue, false);
 		m_NumOutboundHops = outbound;
 		m_OutboundVariance = outboundVarianceValue;
+		// Match Java TunnelPoolSettings: a configured quantity is always
+		// within 1..16, including when a constructor caller passes zero or
+		// a negative value. Reconfigure() rejects non-positive input instead
+		// of silently changing an existing pool.
+		if (m_NumInboundTunnels < 1) m_NumInboundTunnels = 1;
+		if (m_NumOutboundTunnels < 1) m_NumOutboundTunnels = 1;
 		if (m_NumInboundTunnels > TUNNEL_POOL_MAX_INBOUND_TUNNELS_QUANTITY)
 			m_NumInboundTunnels = TUNNEL_POOL_MAX_INBOUND_TUNNELS_QUANTITY;
 		if (m_NumOutboundTunnels > TUNNEL_POOL_MAX_OUTBOUND_TUNNELS_QUANTITY)

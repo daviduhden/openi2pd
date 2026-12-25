@@ -36,6 +36,7 @@
 #include <boost/asio.hpp>
 #include "AtomicSharedPtr.h"
 #include "Identity.h"
+#include "SecureBytes.h"
 #include "TunnelPool.h"
 #include "Crypto.h"
 #include "CryptoKey.h"
@@ -273,6 +274,12 @@ namespace client
 	const char I2CP_PARAM_STREAMING_MAX_RESENDS[] = "i2p.streaming.maxResends";
 	const char I2CP_PARAM_STREAMING_DONT_SIGN[] = "i2p.streaming.dontSign";
 	const int DEFAULT_DONT_SIGN = false;
+	const char I2CP_PARAM_STREAMING_LIMIT_ACTION[] = "i2p.streaming.limitAction";
+	const char I2CP_PARAM_ENABLE_ACCESS_LIST[] = "i2cp.enableAccessList";
+	const char I2CP_PARAM_ENABLE_BLACKLIST[] = "i2cp.enableBlackList";
+	const char I2CP_PARAM_ACCESS_LIST[] = "i2cp.accessList";
+	// Router-wide immutable startup snapshot.
+	const char I2P_PARAM_STREAMING_BLACKLIST[] = "i2p.streaming.blacklist";
 
 	// Parsed i2cp.leaseSetEncType option. Java's ClientConnectionRunner
 	// parses the value as a strict comma-separated list of decimal
@@ -298,9 +305,15 @@ namespace client
 	/// Parse and validate an i2cp.leaseSetSecret value. Java decodes the
 	/// base64 option with the I2P alphabet to UTF-8 text; this rejects
 	/// malformed base64, more than MAX_BLINDING_SECRET_LENGTH bytes,
-	/// invalid UTF-8 and C0/DEL/C1 control characters. @a secret is
-	/// cleared (and wiped) on failure. The encoded or decoded operand is
-	/// never logged by this helper or its callers.
+	/// invalid UTF-8 and C0/DEL/C1 control characters. The output is
+	/// cleared and its full capacity wiped on failure. The encoded or
+	/// decoded operand is never logged by this helper or its callers.
+	/// @param secret receives the decoded bytes; a SecureBytes owner
+	///        wipes its complete capacity.
+	bool ParseLeaseSetSecretOption (std::string_view encoded, SecureBytes & secret);
+	/// Compatibility overload for callers that store the secret in a
+	/// std::string. The string's capacity beyond size() cannot be
+	/// scrubbed; prefer the SecureBytes overload for long-lived state.
 	bool ParseLeaseSetSecretOption (std::string_view encoded, std::string & secret);
 
 	typedef std::function<void (std::shared_ptr<i2p::stream::Stream> stream)> StreamRequestComplete;
@@ -381,6 +394,11 @@ namespace client
 
 		/* i2cp reconfigure */
 		virtual bool Reconfigure (const i2p::util::Mapping & i2cpOpts);
+		/// True when @a token is an active or recently reserved publication
+		/// token. I2CP delivery tokens must avoid it because an incoming
+		/// DeliveryStatus carrying a publication token confirms publication
+		/// and must not be consumed as a message acknowledgement.
+		bool IsPublicationTokenReserved (uint32_t token);
 
 		std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () { return m_Pool; };
 		bool IsReady () const
@@ -441,6 +459,9 @@ namespace client
 		/// Publish the record and its signing deadline together.
 		/// UTC seconds, zero for records without a local deadline.
 		void SetLeaseSet (std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet, uint32_t signedUntil = 0);
+		/// Installed local LeaseSet without triggering a creation request.
+		/// Returns null when none is installed or its signing deadline passed.
+		std::shared_ptr<const i2p::data::LocalLeaseSet> GetInstalledLeaseSet () const;
 		int GetLeaseSetType () const { return m_LeaseSetType; };
 		void SetLeaseSetType (int leaseSetType) { m_LeaseSetType = leaseSetType; };
 		int GetAuthType () const { return m_AuthType; };
@@ -526,7 +547,7 @@ namespace client
 		std::string m_Nickname;
 		int m_LeaseSetType, m_AuthType;
 		std::unique_ptr<i2p::data::Tag<32>> m_LeaseSetPrivKey; // non-null if presented
-		std::string m_LeaseSetSecret; // validated secret bytes; wiped in destructor
+		SecureBytes m_LeaseSetSecret; // validated secret bytes; capacity wiped
 		bool m_LeaseSetSecretInvalid = false;
 
 	public:
@@ -549,8 +570,9 @@ namespace client
 		bool IsEncryptedLeaseSet () const { return m_LeaseSetType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2; };
 		bool IsPerClientAuth () const { return m_AuthType > 0; };
 		/// Validated i2cp.leaseSetSecret UTF-8 bytes (owned and wiped by the
-		/// destination). Empty when not configured. Never log this value.
-		const std::string & GetLeaseSetSecret () const { return m_LeaseSetSecret; };
+		/// destination). Empty when not configured. The view borrows the
+		/// destination member; never log this value.
+		std::string_view GetLeaseSetSecret () const { return m_LeaseSetSecret.as_string_view (); };
 		/// True when an i2cp.leaseSetSecret option was present but rejected;
 		/// encrypted LeaseSet publication or decryption must fail closed.
 		bool IsLeaseSetSecretInvalid () const { return m_LeaseSetSecretInvalid; };
@@ -589,6 +611,7 @@ namespace client
 
 		void Start () override;
 		void Stop () override;
+		bool Reconfigure (const i2p::util::Mapping & i2cpOpts) override;
 		void StopInternal (); // called by Stop() on the executor or when the service is stopped
 		/// Whether this destination owns a worker expected to run its
 		/// executor. Externally driven destinations return true; callers
@@ -695,6 +718,18 @@ namespace client
 		int GetStreamingMaxTotalConnsPerDay () const { return m_StreamingMaxTotalConnsPerDay; }
 		bool IsStreamingAnswerPings () const { return m_IsStreamingAnswerPings; }
 		bool IsStreamingDontSign () const { return m_IsStreamingDontSign; }
+		/// Deliver one I2CP SendMessage payload to this local destination
+		/// without using a tunnel. The payload is copied before posting and
+		/// the caller receives a bounded admission result; an unknown
+		/// destination or missing protocol handler fails closed.
+		bool DeliverLocalI2CPPayload (const uint8_t * payload, size_t len);
+		/// Destination/session admission policy copied by each
+		/// StreamingDestination.
+		std::shared_ptr<const i2p::stream::StreamingAccessPolicy> GetStreamingAccessPolicy () const;
+		i2p::stream::StreamingRejectionPolicy GetStreamingRejectionPolicy () const;
+		std::pair<std::shared_ptr<const i2p::stream::StreamingAccessPolicy>,
+			i2p::stream::StreamingRejectionPolicy>
+			GetStreamingAdmissionPolicy () const;
 		bool ShareEstimates () const { return m_ShareEstimates; }
 		int GetStreamingMaxWindowSize () const { return m_StreamingMaxWindowSize; }
 		/// Immutable ceiling for all ports on this destination.
@@ -734,6 +769,10 @@ namespace client
 		}
 		void PersistTemporaryKeys (std::shared_ptr<i2p::crypto::LocalEncryptionKey> keys);
 		void ReadAuthKey (const std::string & group, const i2p::util::Mapping * params);
+		void ApplyStreamingAdmissionOptions (const i2p::util::Mapping & params, bool reconfigure);
+		void PropagateStreamingAdmissionPolicy (
+			const std::shared_ptr<const i2p::stream::StreamingAccessPolicy> & accessPolicy,
+			const i2p::stream::StreamingRejectionPolicy & rejectionPolicy);
 
 		template <typename Dest>
 		std::shared_ptr<i2p::stream::Stream> CreateStreamSync (const Dest & dest, uint16_t port);
@@ -753,6 +792,13 @@ namespace client
 		std::shared_ptr<i2p::stream::StreamingConnectionThrottle> m_StreamingConnectionThrottle;
 		bool m_IsStreamingAnswerPings, m_IsStreamingDontSign;
 		bool m_ShareEstimates = false;
+		std::mutex m_StreamingPolicyUpdateMutex;
+		mutable std::mutex m_StreamingPolicyMutex;
+		bool m_StreamingAccessListEnabled = false;
+		bool m_StreamingBlackListEnabled = false;
+		std::string m_StreamingAccessList;
+		i2p::stream::StreamingRejectionPolicy m_StreamingRejectionPolicy;
+		std::shared_ptr<const i2p::stream::StreamingAccessPolicy> m_StreamingAccessPolicy;
 		// SAM creates and removes per-port streaming destinations from its
 		// own control thread while the destination service thread dispatches
 		// data messages, so the default pointer and the port map are guarded.

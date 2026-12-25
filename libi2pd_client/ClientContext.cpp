@@ -47,6 +47,23 @@ namespace client
 {
 	ClientContext context;
 
+	namespace
+	{
+		// Resolve only names already present in the local address book,
+		// including the local www. alias. Never trigger a lookup query.
+		i2p::stream::StreamingPeerResolver MakeLocalPeerResolver (AddressBook & book)
+		{
+			return [&book] (std::string_view host) -> std::optional<i2p::data::IdentHash>
+			{
+				auto address = book.FindAddress (host);
+				if (!address && host.size () > 4 && host.starts_with ("www."))
+					address = book.FindAddress (host.substr (4));
+				if (address && address->IsIdentHash ()) return address->identHash;
+				return std::nullopt;
+			};
+		}
+	} // namespace
+
 	std::string_view ClientContext::OfflineState (uint32_t expiry, uint64_t now) noexcept
 	{
 		if (!expiry) return "online";
@@ -233,6 +250,18 @@ namespace client
 
 		// addressbook
 		m_AddressBook.Start ();
+		// Immutable router-wide i2p.streaming.blacklist startup snapshot.
+		{
+			std::string blacklist;
+			i2p::config::GetOption (I2P_PARAM_STREAMING_BLACKLIST, blacklist);
+			const auto stats
+				= i2p::stream::ConfigureStreamingGlobalBlacklist (blacklist, MakeLocalPeerResolver (m_AddressBook));
+			if (stats.invalidEntries)
+				LogPrint (eLogWarning, "Clients: ignored ", stats.invalidEntries,
+					" invalid streaming blacklist entries");
+			if (stats.oversized)
+				LogPrint (eLogWarning, "Clients: streaming blacklist exceeds bounds; all peers denied");
+		}
 
 		// Serialize initial registration with the offline reader.
 		LoadManagedProfiles ();
@@ -1741,6 +1770,23 @@ namespace client
 			I2CP_PARAM_STREAMING_DONT_SIGN, GetI2CPOption (section, I2CP_PARAM_STREAMING_DONT_SIGN, DEFAULT_DONT_SIGN));
 		options.Insert (I2CP_PARAM_STREAMING_PROFILE,
 			GetI2CPOption (section, I2CP_PARAM_STREAMING_PROFILE, DEFAULT_STREAMING_PROFILE));
+		auto readRaw = [&section] (std::string_view key) -> std::optional<std::string>
+		{
+			using Path = boost::property_tree::ptree::path_type;
+			const std::string name (key);
+			if (auto value = section.second.get_optional<std::string> (Path (name, '/'))) return value;
+			if (auto value = section.second.get_optional<std::string> (Path ("option." + name, '/'))) return value;
+			return std::nullopt;
+		};
+		if (auto value = readRaw (I2CP_PARAM_STREAMING_LIMIT_ACTION))
+			options.Insert (I2CP_PARAM_STREAMING_LIMIT_ACTION, *value);
+		if (auto value = readRaw (I2CP_PARAM_ENABLE_ACCESS_LIST))
+			options.Insert (I2CP_PARAM_ENABLE_ACCESS_LIST, *value);
+		if (auto value = readRaw (I2CP_PARAM_ENABLE_BLACKLIST))
+			options.Insert (I2CP_PARAM_ENABLE_BLACKLIST, *value);
+		if (auto value = readRaw (I2CP_PARAM_ACCESS_LIST))
+			options.Insert (I2CP_PARAM_ACCESS_LIST,
+				i2p::stream::CanonicalizeStreamingPeerList (*value, MakeLocalPeerResolver (m_AddressBook)));
 		if (section.second.count (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE))
 		{
 			const auto text = GetI2CPStringOption (section, I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE, "");
@@ -1827,6 +1873,15 @@ namespace client
 			options.Insert (I2CP_PARAM_STREAMING_MAX_WINDOW_SIZE, value);
 		if (i2p::config::GetOption (prefix + I2CP_PARAM_STREAMING_MAX_RESENDS, value))
 			options.Insert (I2CP_PARAM_STREAMING_MAX_RESENDS, value);
+		if (i2p::config::GetOption (prefix + I2CP_PARAM_STREAMING_LIMIT_ACTION, value))
+			options.Insert (I2CP_PARAM_STREAMING_LIMIT_ACTION, value);
+		if (i2p::config::GetOption (prefix + I2CP_PARAM_ENABLE_ACCESS_LIST, value))
+			options.Insert (I2CP_PARAM_ENABLE_ACCESS_LIST, value);
+		if (i2p::config::GetOption (prefix + I2CP_PARAM_ENABLE_BLACKLIST, value))
+			options.Insert (I2CP_PARAM_ENABLE_BLACKLIST, value);
+		if (i2p::config::GetOption (prefix + I2CP_PARAM_ACCESS_LIST, value))
+			options.Insert (I2CP_PARAM_ACCESS_LIST,
+				i2p::stream::CanonicalizeStreamingPeerList (value, MakeLocalPeerResolver (m_AddressBook)));
 	}
 
 	IRCServerOptions ClientContext::ReadIRCServerOptions (
@@ -2882,8 +2937,10 @@ namespace client
 						std::string hostOverride
 							= section.second.get<std::string> (I2P_SERVER_TUNNEL_HOST_OVERRIDE, "");
 						bool i2pheaders = section.second.get (I2P_SERVER_TUNNEL_I2P_HEADERS, true);
+						const bool keepAlive = section.second.get (I2P_SERVER_TUNNEL_KEEPALIVE, true);
 						serverTunnel = std::make_shared<I2PServerTunnelHTTP> (
-							name, host, port, localDestination, hostOverride, inPort, gzip, i2pheaders, proxyPort);
+							name, host, port, localDestination, hostOverride, inPort, gzip, i2pheaders, proxyPort,
+							keepAlive);
 					}
 					else if (type == I2P_TUNNELS_SECTION_TYPE_IRC)
 					{

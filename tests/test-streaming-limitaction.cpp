@@ -13,7 +13,9 @@
  * ConnectionManager: full 429 Denied HTML with a reason-derived
  * Retry-After, an explicit local 503 extension, bounded custom bytes,
  * port 443 reset and DROP_OVER_LIMIT after three per-peer over-limit
- * replies.
+ * replies. Per-destination access lists, blacklists, the router-wide
+ * blacklist, filter denial responses and ping/echo policy are also
+ * exercised without network access.
  *
  */
 
@@ -25,6 +27,8 @@
 #include <vector>
 #include <cstdint>
 #include <memory>
+#include <iterator>
+#include <optional>
 
 #include <boost/asio.hpp>
 
@@ -86,6 +90,38 @@ void BuildSignedSyn (Fixture & fixture, i2p::stream::Packet & syn, uint32_t rece
 	htobe16buf (syn.buf + 20, static_cast<uint16_t> (syn.len - 22));
 	assert (id->ToBuffer (syn.buf + 24, size) == size);
 	assert (keys.SignVerified ({ syn.buf, syn.len }, { syn.buf + 24 + size, signature }));
+}
+
+void BuildEcho (const i2p::data::PrivateKeys & keys, i2p::stream::Packet & echo, uint32_t sendStreamID,
+	uint32_t receiveStreamID)
+{
+	using namespace i2p::stream;
+	const auto id = keys.GetPublic ();
+	const auto size = id->GetFullLen ();
+	echo = Packet {};
+	echo.len = 22 + size;
+	assert (echo.len <= sizeof (echo.buf));
+	std::memset (echo.buf, 0, echo.len);
+	htobe32buf (echo.buf, sendStreamID);
+	htobe32buf (echo.buf + 4, receiveStreamID);
+	htobe16buf (echo.buf + 18, PACKET_FLAG_ECHO | PACKET_FLAG_NO_ACK | PACKET_FLAG_FROM_INCLUDED);
+	htobe16buf (echo.buf + 20, static_cast<uint16_t> (size));
+	assert (id->ToBuffer (echo.buf + 22, size) == size);
+}
+
+std::string UpperAscii (std::string text)
+{
+	for (char & ch : text)
+		if (ch >= 'a' && ch <= 'z') ch = static_cast<char> (ch + ('A' - 'a'));
+	return text;
+}
+
+void DispatchEcho (i2p::stream::StreamingDestination & destination, const i2p::stream::Packet & echo)
+{
+	auto * packet = destination.NewPacket ();
+	*packet = echo;
+	packet->from = nullptr;
+	destination.HandleNextPacketForTesting (packet);
 }
 
 void TestHTTPResponse (Fixture & fixture)
@@ -240,6 +276,453 @@ void TestHTTPResponse (Fixture & fixture)
 
 	assert (!destination.GetNumStreams ());
 }
+
+void TestPeerListParsing ()
+{
+	using namespace i2p::stream;
+	const auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto hash = keys.GetPublic ()->GetIdentHash ();
+	const std::string b32 = hash.ToBase32 ();
+	const std::string b64 = hash.ToBase64 ();
+	const std::string destination = keys.GetPublic ()->ToBase64 ();
+	auto same = [&hash] (const std::optional<i2p::data::IdentHash> & value)
+	{
+		return value && *value == hash;
+	};
+	assert (same (ParseStreamingPeerToken (b64)));
+	assert (same (ParseStreamingPeerToken (b32)));
+	assert (same (ParseStreamingPeerToken (b32 + ".b32.i2p")));
+	assert (same (ParseStreamingPeerToken (UpperAscii (b32) + ".B32.I2P")));
+	assert (same (ParseStreamingPeerToken (destination)));
+	assert (same (ParseStreamingPeerToken (destination + ".i2p")));
+	assert (same (ParseStreamingPeerToken (b64 + ".i2p")));
+	assert (same (ParseStreamingPeerToken ("http://" + b32 + ".b32.i2p/")));
+	assert (same (ParseStreamingPeerToken (b32 + ".b32.i2p.alt")));
+	assert (!ParseStreamingPeerToken (""));
+	assert (!ParseStreamingPeerToken ("not-a-hash"));
+	assert (!ParseStreamingPeerToken (std::string (52, 'a')));
+	assert (!ParseStreamingPeerToken (b32 + "x"));
+	assert (!ParseStreamingPeerToken (destination.substr (0, destination.size () - 2)));
+	assert (!ParseStreamingPeerToken ("127.0.0.1"));
+	assert (!ParseStreamingPeerToken ("example.com"));
+
+	int resolved = 0;
+	const StreamingPeerResolver resolver = [&] (std::string_view host) -> std::optional<i2p::data::IdentHash>
+	{
+		if (host != "example.i2p") return std::nullopt;
+		++resolved;
+		return hash;
+	};
+	assert (same (ParseStreamingPeerToken ("Example.I2P", resolver)));
+	assert (resolved == 1);
+	assert (!ParseStreamingPeerToken ("unknown.i2p", resolver));
+	assert (!ParseStreamingPeerToken ("example.com", resolver));
+	assert (resolved == 1);
+	assert (!ParseStreamingPeerToken ("example.i2p"));
+
+	const auto otherKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto other = otherKeys.GetPublic ()->GetIdentHash ();
+	const std::string list
+		= b32 + ", " + other.ToBase64 () + ";" + b32 + "\tbad\n" + other.ToBase32 () + ".b32.i2p";
+	const auto parsed = ParseStreamingPeerList (list);
+	assert (parsed.peers.size () == 2 && parsed.invalidEntries == 1 && !parsed.oversized);
+	assert (parsed.peers.contains (hash) && parsed.peers.contains (other));
+	const auto separators = ParseStreamingPeerList (" ,;\t\r\n");
+	assert (separators.peers.empty () && separators.invalidEntries == 0);
+	const auto canonical = CanonicalizeStreamingPeerList ("Example.i2p;" + b64, resolver);
+	assert (canonical == b32 + " " + b32);
+	std::string many;
+	for (size_t i = 0; i <= MAX_STREAMING_PEER_LIST_ENTRIES; ++i) many += "x ";
+	assert (ParseStreamingPeerList (many).oversized);
+	assert (ParseStreamingPeerList (std::string (MAX_STREAMING_PEER_LIST_BYTES + 1, 'x')).oversized);
+}
+
+void TestAccessPolicySemantics ()
+{
+	using namespace i2p::stream;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto hash = keys.GetPublic ()->GetIdentHash ();
+	i2p::data::IdentHash other;
+	other.Fill (0x33);
+	const std::string token = hash.ToBase32 ();
+
+	auto access = ParseStreamingAccessPolicy (true, false, token);
+	assert (access.IsActive ());
+	assert (access.Check (hash) == StreamRejectionReason::eNone);
+	assert (access.Check (other) == StreamRejectionReason::eAccessListDenied);
+	assert (ParseStreamingAccessPolicy (true, false, "").Check (hash)
+		== StreamRejectionReason::eAccessListDenied);
+	assert (ParseStreamingAccessPolicy (false, true, "").Check (hash) == StreamRejectionReason::eNone);
+	auto blacklist = ParseStreamingAccessPolicy (false, true, token);
+	assert (blacklist.Check (hash) == StreamRejectionReason::eBlackListDenied);
+	assert (blacklist.Check (other) == StreamRejectionReason::eNone);
+	auto both = ParseStreamingAccessPolicy (true, true, token);
+	assert (both.Check (hash) == StreamRejectionReason::eAccessListDenied);
+	assert (both.Check (other) == StreamRejectionReason::eAccessListDenied);
+	assert (!ParseStreamingAccessPolicy (false, false, token).IsActive ());
+	const auto invalidAccess = ParseStreamingAccessPolicy (true, false, "not-a-peer");
+	assert (invalidAccess.invalidEntries == 1 && invalidAccess.Check (hash) == StreamRejectionReason::eAccessListDenied);
+	const auto invalidBlack = ParseStreamingAccessPolicy (false, true, "not-a-peer");
+	assert (invalidBlack.invalidEntries == 1 && invalidBlack.Check (hash) == StreamRejectionReason::eNone);
+	std::string many;
+	for (size_t i = 0; i <= MAX_STREAMING_PEER_LIST_ENTRIES; ++i) many += "x ";
+	const auto oversized = ParseStreamingAccessPolicy (false, true, many);
+	assert (oversized.oversized && oversized.Check (hash) == StreamRejectionReason::eBlackListDenied);
+
+	assert (ParseStreamingPeerToken (token));
+	StreamingRejectionPolicy policy;
+	assert (ParseStreamingLimitAction ("drop", policy));
+	assert (policy.action == StreamAdmission::eDrop && !policy.http && policy.actionConfigured);
+	assert (ParseStreamingLimitAction ("reset", policy));
+	assert (policy.action == StreamAdmission::eReset && !policy.http);
+	assert (ParseStreamingLimitAction ("http", policy));
+	assert (policy.http && policy.httpConfig.kind == HTTPRejectionConfig::Kind::e429);
+	assert (ParseStreamingLimitAction ("http503", policy));
+	assert (policy.http && policy.httpConfig.kind == HTTPRejectionConfig::Kind::e503);
+	assert (ParseStreamingLimitAction ("HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\n\\r\\n", policy));
+	assert (policy.http && policy.httpConfig.kind == HTTPRejectionConfig::Kind::eCustom
+		&& policy.httpConfig.custom.starts_with ("HTTP/1.1 418 Teapot\r\n"));
+	assert (!ParseStreamingLimitAction ("bogus", policy));
+	assert (policy.action == StreamAdmission::eReset && !policy.http && policy.actionConfigured);
+	assert (!ParseStreamingLimitAction ("HTTP/1.1 200 OK\r\n\r\n", policy));
+	assert (policy.action == StreamAdmission::eReset && !policy.http);
+}
+
+void TestDestinationOptionsAndReconfigure ()
+{
+	using namespace i2p::stream;
+	const auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto allowed = keys.GetPublic ()->GetIdentHash ();
+	i2p::data::IdentHash other;
+	other.Fill (0x44);
+	i2p::util::Mapping params {
+		{ i2p::client::I2CP_PARAM_ENABLE_ACCESS_LIST, "TRUE" },
+		{ i2p::client::I2CP_PARAM_ACCESS_LIST, allowed.ToBase32 () },
+		{ i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, "drop" },
+	};
+	Fixture fixture (params);
+	auto & defaultDestination = *fixture.defaultDestination;
+	auto portDestination = fixture.owner->CreateStreamingDestination (6001);
+	assert (portDestination);
+	assert (defaultDestination.EvaluateAccessForTesting (allowed) == StreamRejectionReason::eNone);
+	assert (defaultDestination.EvaluateAccessForTesting (other) == StreamRejectionReason::eAccessListDenied);
+	assert (portDestination->EvaluateAccessForTesting (allowed) == StreamRejectionReason::eNone);
+	assert (portDestination->EvaluateAccessForTesting (other) == StreamRejectionReason::eAccessListDenied);
+	assert (defaultDestination.GetRejectionAction () == StreamAdmission::eDrop);
+	assert (portDestination->GetRejectionAction () == StreamAdmission::eDrop);
+
+	i2p::util::Mapping independent {
+		{ i2p::client::I2CP_PARAM_ENABLE_BLACKLIST, "true" },
+		{ i2p::client::I2CP_PARAM_ACCESS_LIST, other.ToBase32 () },
+	};
+	Fixture second (independent);
+	assert (second.defaultDestination->EvaluateAccessForTesting (other) == StreamRejectionReason::eBlackListDenied);
+	assert (second.defaultDestination->EvaluateAccessForTesting (allowed) == StreamRejectionReason::eNone);
+	assert (defaultDestination.EvaluateAccessForTesting (allowed) == StreamRejectionReason::eNone);
+
+	// Per-port override remains isolated, then reconfigure updates the
+	// destination baseline and existing per-port destinations.
+	portDestination->SetRejectionAction (StreamAdmission::eReset);
+	assert (portDestination->GetRejectionAction () == StreamAdmission::eReset);
+	assert (defaultDestination.GetRejectionAction () == StreamAdmission::eDrop);
+	i2p::util::Mapping updated {
+		{ i2p::client::I2CP_PARAM_ENABLE_ACCESS_LIST, "false" },
+		{ i2p::client::I2CP_PARAM_ENABLE_BLACKLIST, "true" },
+		{ i2p::client::I2CP_PARAM_ACCESS_LIST, other.ToBase32 () },
+		{ i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, "http" },
+	};
+	assert (fixture.owner->Reconfigure (updated));
+	assert (defaultDestination.EvaluateAccessForTesting (other) == StreamRejectionReason::eBlackListDenied);
+	assert (defaultDestination.EvaluateAccessForTesting (allowed) == StreamRejectionReason::eNone);
+	assert (portDestination->EvaluateAccessForTesting (other) == StreamRejectionReason::eBlackListDenied);
+	assert (defaultDestination.GetRejectionAction () == StreamAdmission::eReset);
+	assert (portDestination->GetRejectionAction () == StreamAdmission::eReset);
+	defaultDestination.SetLastPortsForTesting (5555, 80);
+	portDestination->SetLastPortsForTesting (5555, 80);
+	Packet syn;
+	BuildSignedSyn (fixture, syn, 0x0BAD0001);
+	const auto http = defaultDestination.RejectSynWithReasonForTesting (
+		syn, 0x0BAD0001, StreamRejectionReason::eFilterDenied, 0, false, StreamAdmission::eDrop);
+	assert (http.http && http.payload.starts_with ("HTTP/1.1 429 Denied\r\n"));
+	assert (http.payload.find ("Retry-After:") == http.payload.npos);
+	const auto overridden = portDestination->RejectSynWithReasonForTesting (
+		syn, 0x0BAD0002, StreamRejectionReason::eFilterDenied, 0, false, StreamAdmission::eDrop);
+	assert (!overridden.http && overridden.action == StreamAdmission::eReset);
+	portDestination->ResetRejectionAction ();
+	const auto restored = portDestination->RejectSynWithReasonForTesting (
+		syn, 0x0BAD0003, StreamRejectionReason::eFilterDenied, 0, false, StreamAdmission::eDrop);
+	assert (restored.http && restored.payload.starts_with ("HTTP/1.1 429 Denied\r\n"));
+	// A partial reconfigure keeps the existing access policy.
+	assert (fixture.owner->Reconfigure (
+		i2p::util::Mapping { { i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, "drop" } }));
+	assert (defaultDestination.EvaluateAccessForTesting (other) == StreamRejectionReason::eBlackListDenied);
+	assert (defaultDestination.GetRejectionAction () == StreamAdmission::eDrop);
+}
+
+void TestAccessDeniedBeforeCounters ()
+{
+	using namespace i2p::stream;
+	i2p::data::IdentHash blocked, allowed;
+	blocked.Fill (0x51);
+	allowed.Fill (0x52);
+	static const char * const actions[] = { "drop", "reset", "http",
+		"HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n" };
+	for (const char * action : actions)
+	{
+		i2p::util::Mapping params {
+			{ i2p::client::I2CP_PARAM_STREAMING_MAX_CONNS_PER_MINUTE, "1" },
+			{ i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, action },
+			{ i2p::client::I2CP_PARAM_ENABLE_ACCESS_LIST, "true" },
+			{ i2p::client::I2CP_PARAM_ACCESS_LIST, allowed.ToBase32 () },
+		};
+		Fixture fixture (params);
+		auto & destination = *fixture.defaultDestination;
+		auto & throttle = *fixture.owner->GetStreamingConnectionThrottle ();
+		const auto decision = destination.EvaluateSynAdmissionForTesting (0x0BAD1001, blocked, blocked);
+		assert (decision.admission == StreamingDestination::SynAdmission::eAccessListDenied);
+		assert (decision.reason == StreamRejectionReason::eAccessListDenied);
+		assert (decision.retryAfter == 0);
+		assert (throttle.GetNumPeers () == 0);
+		Packet syn;
+		BuildSignedSyn (fixture, syn, 0x0BAD1001);
+		destination.SetLastPortsForTesting (5555, 443);
+		const auto silent = destination.RejectSynWithReasonForTesting (
+			syn, 0x0BAD1001, StreamRejectionReason::eAccessListDenied, 0, false);
+		assert (!silent.http && silent.payload.empty () && silent.action == StreamAdmission::eDrop);
+		assert (destination.GetNumRejectionResetsForTesting () == 0);
+		// An allowed peer still gets the fresh throttle budget.
+		const auto admitted = destination.EvaluateSynAdmissionForTesting (0x0BAD1002, allowed, allowed);
+		assert (admitted.admission == StreamingDestination::SynAdmission::eAccept);
+		assert (throttle.GetNumPeers () == 1);
+		const auto throttled = destination.EvaluateSynAdmissionForTesting (0x0BAD1003, allowed, allowed);
+		assert (throttled.admission == StreamingDestination::SynAdmission::eThrottled);
+		assert (throttled.reason == StreamRejectionReason::eThrottled && throttled.retryAfter == 60);
+	}
+	{
+		i2p::util::Mapping params {
+			{ i2p::client::I2CP_PARAM_STREAMING_MAX_CONNS_PER_MINUTE, "1" },
+			{ i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, "http" },
+			{ i2p::client::I2CP_PARAM_ENABLE_BLACKLIST, "true" },
+			{ i2p::client::I2CP_PARAM_ACCESS_LIST, blocked.ToBase32 () },
+		};
+		Fixture fixture (params);
+		auto & destination = *fixture.defaultDestination;
+		auto & throttle = *fixture.owner->GetStreamingConnectionThrottle ();
+		const auto decision = destination.EvaluateSynAdmissionForTesting (0x0BAD1004, blocked, blocked);
+		assert (decision.admission == StreamingDestination::SynAdmission::eBlackListDenied);
+		assert (decision.reason == StreamRejectionReason::eBlackListDenied);
+		assert (throttle.GetNumPeers () == 0);
+		Packet syn;
+		BuildSignedSyn (fixture, syn, 0x0BAD1004);
+		const auto silent = destination.RejectSynWithReasonForTesting (
+			syn, 0x0BAD1004, StreamRejectionReason::eBlackListDenied, 0, false);
+		assert (!silent.http && silent.payload.empty () && silent.action == StreamAdmission::eDrop);
+		assert (destination.GetNumRejectionResetsForTesting () == 0);
+	}
+	// Router-wide blacklist is checked before destination throttle
+	// counters.
+	ResetStreamingGlobalBlacklistForTesting ();
+	const auto stats = ConfigureStreamingGlobalBlacklist (blocked.ToBase32 () + " bad-token");
+	assert (stats.entries == 1 && stats.invalidEntries == 1);
+	{
+		i2p::util::Mapping params { { i2p::client::I2CP_PARAM_STREAMING_MAX_CONNS_PER_MINUTE, "1" } };
+		Fixture fixture (params);
+		auto & destination = *fixture.defaultDestination;
+		auto & throttle = *fixture.owner->GetStreamingConnectionThrottle ();
+		const auto denied = destination.EvaluateSynAdmissionForTesting (0x0BAD1005, blocked, blocked);
+		assert (denied.admission == StreamingDestination::SynAdmission::eBlackListDenied);
+		assert (denied.reason == StreamRejectionReason::eBlackListDenied);
+		assert (throttle.GetNumPeers () == 0);
+		const auto admitted = destination.EvaluateSynAdmissionForTesting (0x0BAD1006, allowed, allowed);
+		assert (admitted.admission == StreamingDestination::SynAdmission::eAccept);
+		assert (throttle.GetNumPeers () == 1);
+		const auto throttled = destination.EvaluateSynAdmissionForTesting (0x0BAD1007, allowed, allowed);
+		assert (throttled.admission == StreamingDestination::SynAdmission::eThrottled);
+	}
+	ResetStreamingGlobalBlacklistForTesting ();
+}
+
+void TestFilterRejectionActions ()
+{
+	using namespace i2p::stream;
+	const std::string custom
+		= "HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n";
+	const std::string expectedCustom
+		= "HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+	const std::string actions[] = { "drop", "reset", "http", "http503", custom };
+	for (size_t index = 0; index < std::size (actions); ++index)
+	{
+		const auto & action = actions[index];
+		i2p::util::Mapping params {
+			{ i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, action },
+		};
+		Fixture fixture (params);
+		auto & destination = *fixture.defaultDestination;
+		destination.SetAdmissionPredicate (
+			[] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eDrop; });
+		destination.SetLastPortsForTesting (5555, 80);
+		Packet syn;
+		const uint32_t id = 0x0BAD2001 + static_cast<uint32_t> (index * 2);
+		BuildSignedSyn (fixture, syn, id);
+		const auto decision = destination.EvaluateIncomingDecisionForTesting (syn);
+		assert (decision.admission == StreamAdmission::eDrop);
+		assert (decision.reason == StreamRejectionReason::eFilterDenied);
+		assert (decision.retryAfter == 0);
+		const auto outcome = destination.RejectSynWithReasonForTesting (
+			syn, id, StreamRejectionReason::eFilterDenied, 0, false, decision.admission);
+		if (action == "drop")
+		{
+			assert (!outcome.http && outcome.action == StreamAdmission::eDrop);
+			assert (destination.GetNumRejectionResetsForTesting () == 0);
+		}
+		else if (action == "reset")
+		{
+			assert (!outcome.http && outcome.action == StreamAdmission::eReset);
+			assert (destination.GetNumRejectionResetsForTesting () == 1);
+		}
+		else
+		{
+			assert (outcome.http && outcome.payload.find ("Retry-After:") == outcome.payload.npos);
+			if (action == "http")
+				assert (outcome.payload.starts_with ("HTTP/1.1 429 Denied\r\n"));
+			else if (action == "http503")
+				assert (outcome.payload.starts_with ("HTTP/1.1 503 Service Unavailable\r\n"));
+			else
+				assert (outcome.payload == expectedCustom);
+		}
+		// Port 443 forces the reset shape for non-drop actions.
+		const auto resets = destination.GetNumRejectionResetsForTesting ();
+		destination.SetLastPortsForTesting (5555, 443);
+		const auto port443 = destination.RejectSynWithReasonForTesting (
+			syn, id + 1, StreamRejectionReason::eFilterDenied, 0, false, decision.admission);
+		if (action == "drop")
+			assert (!port443.http && port443.action == StreamAdmission::eDrop
+				&& destination.GetNumRejectionResetsForTesting () == resets);
+		else
+			assert (!port443.http && port443.action == StreamAdmission::eReset
+				&& destination.GetNumRejectionResetsForTesting () == resets + 1);
+	}
+	// Explicit HTTP rejection config (server-tunnel HTTP path) also
+	// replies to filter denials with 429 and no Retry-After.
+	{
+		Fixture fixture;
+		auto & destination = *fixture.defaultDestination;
+		destination.SetAdmissionPredicate (
+			[] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eDrop; });
+		destination.SetHTTPRejectionPredicate (
+			[] (const i2p::data::IdentHash &, uint16_t) { return true; }, HTTPRejectionConfig { });
+		destination.SetLastPortsForTesting (5555, 80);
+		Packet syn;
+		BuildSignedSyn (fixture, syn, 0x0BAD2101);
+		const auto outcome = destination.RejectSynWithReasonForTesting (
+			syn, 0x0BAD2101, StreamRejectionReason::eFilterDenied, 0, false, StreamAdmission::eDrop);
+		assert (outcome.http && outcome.payload.starts_with ("HTTP/1.1 429 Denied\r\n"));
+		assert (outcome.payload.find ("Retry-After:") == outcome.payload.npos);
+	}
+	// Legacy filter denial without destination limitAction keeps the
+	// predicate's drop action.
+	{
+		Fixture fixture;
+		auto & destination = *fixture.defaultDestination;
+		destination.SetAdmissionPredicate (
+			[] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eDrop; });
+		destination.SetLastPortsForTesting (5555, 80);
+		Packet syn;
+		BuildSignedSyn (fixture, syn, 0x0BAD2102);
+		const auto outcome = destination.RejectSynWithReasonForTesting (
+			syn, 0x0BAD2102, StreamRejectionReason::eFilterDenied, 0, false, StreamAdmission::eDrop);
+		assert (!outcome.http && outcome.action == StreamAdmission::eDrop);
+	}
+	// Invalid limitAction falls back to reset.
+	{
+		i2p::util::Mapping params {
+			{ i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, "bogus" },
+		};
+		Fixture fixture (params);
+		auto & destination = *fixture.defaultDestination;
+		destination.SetAdmissionPredicate (
+			[] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eDrop; });
+		destination.SetLastPortsForTesting (5555, 80);
+		Packet syn;
+		BuildSignedSyn (fixture, syn, 0x0BAD2103);
+		const auto outcome = destination.RejectSynWithReasonForTesting (
+			syn, 0x0BAD2103, StreamRejectionReason::eFilterDenied, 0, false, StreamAdmission::eDrop);
+		assert (!outcome.http && outcome.action == StreamAdmission::eReset);
+	}
+}
+
+void TestPingAndEchoPolicy ()
+{
+	using namespace i2p::stream;
+	const auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto hash = keys.GetPublic ()->GetIdentHash ();
+	const std::string identity = keys.GetPublic ()->ToBase64 ();
+	Packet echo;
+	BuildEcho (keys, echo, 0x1234, 0x0BAD3001);
+	Packet unsolicited;
+	BuildEcho (keys, unsolicited, 0, 0x0BAD3002);
+	auto dispatchUnsupported = [&] (StreamingDestination & destination, const Packet & packet)
+	{
+		int pongs = 0;
+		destination.SetPongHandler ([&pongs] (const i2p::data::IdentHash *) { ++pongs; });
+		DispatchEcho (destination, packet);
+		return pongs;
+	};
+	// Allowed control without policy.
+	{
+		Fixture fixture;
+		assert (dispatchUnsupported (*fixture.defaultDestination, unsolicited) == 1);
+		assert (fixture.defaultDestination->IsEchoAllowedForTesting (echo));
+	}
+	// Destination access list denies ping and echo silently.
+	{
+		i2p::util::Mapping params {
+			{ i2p::client::I2CP_PARAM_ENABLE_ACCESS_LIST, "true" },
+			{ i2p::client::I2CP_PARAM_ACCESS_LIST, std::string () },
+		};
+		Fixture fixture (params);
+		auto & destination = *fixture.defaultDestination;
+		assert (!destination.IsEchoAllowedForTesting (echo));
+		assert (dispatchUnsupported (destination, unsolicited) == 0);
+		assert (destination.GetNumRejectionResetsForTesting () == 0);
+	}
+	// Destination blacklist and global blacklist deny ping and echo.
+	{
+		i2p::util::Mapping params {
+			{ i2p::client::I2CP_PARAM_ENABLE_BLACKLIST, "true" },
+			{ i2p::client::I2CP_PARAM_ACCESS_LIST, hash.ToBase32 () },
+		};
+		Fixture fixture (params);
+		auto & destination = *fixture.defaultDestination;
+		assert (!destination.IsEchoAllowedForTesting (echo));
+		assert (dispatchUnsupported (destination, unsolicited) == 0);
+	}
+	{
+		ResetStreamingGlobalBlacklistForTesting ();
+		ConfigureStreamingGlobalBlacklist (identity);
+		Fixture fixture;
+		auto & destination = *fixture.defaultDestination;
+		assert (!destination.IsEchoAllowedForTesting (echo));
+		assert (dispatchUnsupported (destination, unsolicited) == 0);
+		ResetStreamingGlobalBlacklistForTesting ();
+	}
+	// Server-tunnel filter denies unsolicited echo/ping silently.
+	{
+		Fixture fixture;
+		auto & destination = *fixture.defaultDestination;
+		destination.SetAdmissionPredicate (
+			[] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eDrop; });
+		assert (!destination.IsEchoAllowedForTesting (echo));
+		assert (dispatchUnsupported (destination, unsolicited) == 0);
+		assert (destination.GetNumRejectionResetsForTesting () == 0);
+	}
+}
+
 } // namespace
 
 int main ()
@@ -351,5 +834,11 @@ int main ()
 	// Teardown without an io thread releases the internal state.
 	defaultDestination.StopForTesting ();
 	otherDestination->StopForTesting ();
+	TestPeerListParsing ();
+	TestAccessPolicySemantics ();
+	TestDestinationOptionsAndReconfigure ();
+	TestAccessDeniedBeforeCounters ();
+	TestFilterRejectionActions ();
+	TestPingAndEchoPolicy ();
 	return 0;
 }

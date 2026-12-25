@@ -61,6 +61,7 @@ for third-party licenses. The supplied logo-original.png is unchanged.
 | `contrib/certificates/reseed/igor_at_novg.net.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `contrib/certificates/reseed/lazygravy_at_mail.i2p.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `contrib/certificates/reseed/orignal_at_mail.i2p.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
+| `contrib/certificates/reseed/operator_at_tidepeers.org.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `contrib/certificates/reseed/r4sas-reseed_at_mail.i2p.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `contrib/certificates/reseed/rambler_at_mail.i2p.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |
 | `contrib/certificates/reseed/reseed_at_diva.exchange.crt` | Certificate or structured/exact-byte data; comment headers are not part of its format. |

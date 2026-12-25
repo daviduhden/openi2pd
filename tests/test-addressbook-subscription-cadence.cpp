@@ -563,6 +563,78 @@ void TestDownloadExceptionRearmsRetry (const fs::path & root)
 	AddressBookCadenceTestAccess::SetSharedDestination (nullptr);
 }
 
+void TestHttpsSubscriptionCancellation (const fs::path & root)
+{
+	using namespace i2p::client;
+	const auto dir = root / "https-cancellation";
+	fs::create_directories (dir);
+	auto keys = MakeKeys ();
+	const std::string url = "https://" + keys.GetPublic ()->GetIdentHash ().ToBase32 ()
+		+ ".b32.i2p/SECRETPATH?token=SECRET123";
+	InitializeSubscriptionConfig (dir, "addressbook.updateintervalhours = 12\n", { url });
+	i2p::fs::DetectDataDir (dir.string (), false);
+	auto & logger = i2p::log::Logger ();
+	const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+	const uint64_t sequence = before.empty () ? 0 : before.back ().sequence;
+	{
+		boost::asio::io_context service;
+		AddressBook book (std::make_unique<TestStorage> ());
+		auto destinationKeys = MakeKeys ();
+		auto destination = std::make_shared<ClientDestination> (service, destinationKeys, false);
+		AddressBookCadenceTestAccess::SetSharedDestination (destination);
+		book.Start ();
+		// An HTTPS source stays pending on the destination path and is
+		// cancelled by the same bounded stop sequence as HTTP.
+		assert (AddressBookCadenceTestAccess::StartDownload (book, url));
+		assert (AddressBookCadenceTestAccess::HasDownloading (book));
+		const auto started = std::chrono::steady_clock::now ();
+		book.Stop ();
+		const auto elapsed = std::chrono::steady_clock::now () - started;
+		assert (elapsed < std::chrono::seconds (3));
+		assert (!AddressBookCadenceTestAccess::HasDownloading (book));
+		service.stop ();
+		destination->Stop ();
+		i2p::test::DrainReadyHandlers (service);
+		AddressBookCadenceTestAccess::SetSharedDestination (nullptr);
+		for (const auto & record : logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
+		{
+			assert (record.text.find ("SECRETPATH") == std::string::npos);
+			assert (record.text.find ("SECRET123") == std::string::npos);
+			assert (record.text.find ("token=") == std::string::npos);
+		}
+	}
+}
+
+void TestMetadataKeyedToOriginalIdentity (const fs::path & root)
+{
+	using namespace i2p::client;
+	const auto dir = root / "https-metadata-identity";
+	fs::create_directories (dir);
+	auto original = MakeKeys ();
+	auto target = MakeKeys ();
+	const auto originalHash = original.GetPublic ()->GetIdentHash ();
+	const auto targetHash = target.GetPublic ()->GetIdentHash ();
+	const std::string url = "https://" + originalHash.ToBase32 () + ".b32.i2p/hosts";
+	InitializeSubscriptionConfig (dir, "addressbook.updateintervalhours = 12\n", { url });
+	i2p::fs::DetectDataDir (dir.string (), false);
+	AddressBook book;
+	book.Start ();
+	const auto scheduled = AddressBookCadenceTestAccess::ApplyDownload (book,
+		AddressBookDownloadResult::Updated, originalHash, "\"redirect-target-etag\"", "redirect-target-lm");
+	assert (scheduled.count () >= 1);
+	std::string etag, lastModified;
+	assert (book.GetEtag (originalHash, etag, lastModified));
+	assert (etag == "\"redirect-target-etag\"" && lastModified == "redirect-target-lm");
+	etag.clear ();
+	lastModified.clear ();
+	assert (!book.GetEtag (targetHash, etag, lastModified));
+	uint64_t fetched = 0;
+	assert (book.GetSubscriptionLastFetched (originalHash, fetched) && fetched > 0);
+	uint64_t targetFetched = 0;
+	assert (!book.GetSubscriptionLastFetched (targetHash, targetFetched) || targetFetched == 0);
+	book.Stop ();
+}
+
 void TestStoppedSubscriptionStopBounded (const fs::path & root)
 {
 	using namespace i2p::client;
@@ -632,6 +704,8 @@ int main ()
 	TestSchedulingCacheAndFailedPersistence (root);
 	TestFirstDownloadDueAndForced (root);
 	TestDownloadExceptionRearmsRetry (root);
+	TestHttpsSubscriptionCancellation (root);
+	TestMetadataKeyedToOriginalIdentity (root);
 	TestStoppedSubscriptionStopBounded (root);
 
 	std::error_code ignored;

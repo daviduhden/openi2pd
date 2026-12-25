@@ -18,6 +18,7 @@
 
 #include <string.h>
 #include <algorithm>
+#include <span>
 #include "Crypto.h"
 #include "Log.h"
 #include "TunnelBase.h"
@@ -75,7 +76,7 @@ namespace datagram
 		// CreateOfflineKeys). A shorter section cannot be parsed by the
 		// receiver, so it is dropped instead of published as an unverifiable
 		// datagram.
-		bool IsCompleteOfflineSection (const std::vector<uint8_t> & offline, size_t ownerSignatureLen)
+		bool IsCompleteOfflineSection (std::span<const uint8_t> offline, size_t ownerSignatureLen)
 		{
 			if (offline.size () < i2p::data::OFFLINE_SIGNATURE_HEADER_LENGTH) return false;
 			std::unique_ptr<i2p::crypto::Verifier> verifier (i2p::data::IdentityEx::CreateVerifier (
@@ -371,11 +372,11 @@ namespace datagram
 				uint8_t flags[2]
 					= { 0x00, (uint8_t)(0x02 | (isOfflineSignature ? DATAGRAM2_FLAG_OFFLINE_SIGNATURE : 0)) };
 				if (!optionsBuf.empty ()) flags[1] |= DATAGRAM2_FLAG_OPTIONS;
-				std::vector<uint8_t> offlineSignature;
+				i2p::SecureBytes offlineSignature;
 				if (isOfflineSignature)
 				{
 					offlineSignature = keys.GetOfflineSignature ();
-					if (!IsCompleteOfflineSection (offlineSignature, keys.GetPublic ()->GetSignatureLen ()))
+					if (!IsCompleteOfflineSection (offlineSignature.view (), keys.GetPublic ()->GetSignatureLen ()))
 					{
 						LogPrint (eLogError, "Datagram: malformed offline signature section");
 						break;

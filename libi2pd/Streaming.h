@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <set>
 #include <vector>
 #include <functional>
@@ -348,6 +349,107 @@ namespace stream
 	constexpr uint32_t MAX_OVER_LIMIT_REJECTION_RESPONSES = 3; // DROP_OVER_LIMIT
 	constexpr size_t MAX_OVER_LIMIT_PEERS = 1024;
 
+	// Bounded peer-list parsing for i2cp.accessList and
+	// i2p.streaming.blacklist.
+	constexpr size_t MAX_STREAMING_PEER_LIST_BYTES = 64 * 1024;
+	constexpr size_t MAX_STREAMING_PEER_LIST_ENTRIES = 4096;
+	constexpr size_t MAX_STREAMING_PEER_TOKEN_LENGTH = 1024;
+	constexpr char DEFAULT_STREAMING_LIMIT_ACTION[] = "reset";
+
+	/// Why a streaming peer or SYN was refused. Access and blacklist
+	/// denials are always silent; the remaining classes follow the
+	/// configured limitAction.
+	enum class StreamRejectionReason : uint8_t
+	{
+		eNone = 0,
+		eAccessListDenied,
+		eBlackListDenied,
+		eFilterDenied,
+		eThrottled,
+		eConcurrentLimit,
+		eBacklogFull
+	};
+
+	/// Immutable destination-level access policy parsed from
+	/// i2cp.enableAccessList, i2cp.enableBlackList and i2cp.accessList.
+	/// Both flags enabled reproduces Java: all tokens go to the blacklist
+	/// and the empty access list denies every peer.
+	struct StreamingAccessPolicy
+	{
+		bool accessListEnabled = false;
+		bool blacklistEnabled = false;
+		bool denyAll = false; // oversized input fails closed
+		std::unordered_set<i2p::data::IdentHash> accessList;
+		std::unordered_set<i2p::data::IdentHash> blacklist;
+		size_t invalidEntries = 0;
+		bool oversized = false;
+		bool IsActive () const noexcept { return accessListEnabled || blacklistEnabled; }
+		StreamRejectionReason Check (const i2p::data::IdentHash & peer) const noexcept;
+	};
+
+	/// Resolve a non-literal .i2p host token (the caller provides the
+	/// local address-book lookup; no clearnet resolver is used).
+	using StreamingPeerResolver
+		= std::function<std::optional<i2p::data::IdentHash> (std::string_view host)>;
+
+	struct StreamingPeerList
+	{
+		std::unordered_set<i2p::data::IdentHash> peers;
+		size_t invalidEntries = 0;
+		bool oversized = false;
+	};
+
+	/// Parse one Java ConvertToHash-equivalent peer token. Supports
+	/// base64/base32 hashes, base64 destinations, .b32.i2p labels and
+	/// locally resolved .i2p host names (no clearnet names). Optional
+	/// http(s):// prefix, trailing '/' and .i2p.alt match Java.
+	std::optional<i2p::data::IdentHash> ParseStreamingPeerToken (
+		std::string_view token, const StreamingPeerResolver & resolveHost = { });
+
+	/// Split on comma, semicolon and ASCII whitespace. Invalid tokens are
+	/// counted and skipped; an over-limit list sets `oversized`.
+	StreamingPeerList ParseStreamingPeerList (
+		std::string_view value, const StreamingPeerResolver & resolveHost = { });
+
+	/// Canonicalize literal tokens and locally resolvable .i2p names to
+	/// base32 hashes while preserving separators for the destination
+	/// parser. Invalid tokens are kept so its aggregate count includes
+	/// them.
+	std::string CanonicalizeStreamingPeerList (
+		std::string_view value, const StreamingPeerResolver & resolveHost);
+
+	StreamingAccessPolicy ParseStreamingAccessPolicy (bool accessListEnabled, bool blacklistEnabled,
+		std::string_view value, const StreamingPeerResolver & resolveHost = { });
+
+	/// Router-wide i2p.streaming.blacklist snapshot.
+	struct StreamingGlobalBlacklist
+	{
+		std::unordered_set<i2p::data::IdentHash> peers;
+		bool blockAll = false; // oversized startup list fails closed
+		bool Contains (const i2p::data::IdentHash & peer) const noexcept
+		{
+			return blockAll || peers.contains (peer);
+		}
+		bool IsActive () const noexcept { return blockAll || !peers.empty (); }
+	};
+
+	struct StreamingGlobalBlacklistStats
+	{
+		size_t entries = 0;
+		size_t invalidEntries = 0;
+		bool oversized = false;
+	};
+
+	/// Install the immutable startup snapshot. Call before starting
+	/// streaming services; no runtime reload is provided.
+	StreamingGlobalBlacklistStats ConfigureStreamingGlobalBlacklist (
+		std::string_view value, const StreamingPeerResolver & resolveHost = { });
+	void SetStreamingGlobalBlacklist (std::shared_ptr<const StreamingGlobalBlacklist> snapshot);
+	std::shared_ptr<const StreamingGlobalBlacklist> GetStreamingGlobalBlacklist ();
+	bool IsStreamingGlobalBlacklisted (const i2p::data::IdentHash & peer);
+	/// Clear the snapshot for tests only.
+	void ResetStreamingGlobalBlacklistForTesting ();
+
 	/// One configured overload reply for an HTTP server tunnel.
 	struct HTTPRejectionConfig
 	{
@@ -365,6 +467,41 @@ namespace stream
 	/// HTTP response. Raw controls, non-HTTP prefixes and missing
 	/// header terminators are rejected without echoing the value.
 	bool DecodeHTTPRejectionResponse (std::string_view input, std::string & decoded, std::string & error);
+
+	/// Effective destination/session limitAction. `actionConfigured`
+	/// marks an explicit i2p.streaming.limitAction so FilterDenied uses
+	/// it instead of the legacy predicate action.
+	struct StreamingRejectionPolicy
+	{
+		StreamAdmission action = StreamAdmission::eReset;
+		bool actionConfigured = false;
+		bool http = false;
+		HTTPRejectionConfig httpConfig;
+	};
+
+	/// Parse i2p.streaming.limitAction. Empty selects "reset"; "drop",
+	/// "reset", "http", the local "http503" extension and one bounded
+	/// custom HTTP/1.x response are accepted. Invalid input leaves the
+	/// default reset policy and returns false (callers log without the
+	/// operand).
+	bool ParseStreamingLimitAction (std::string_view value, StreamingRejectionPolicy & policy);
+
+	/// Decision returned by the admission helpers.
+	struct StreamAdmissionDecision
+	{
+		StreamAdmission admission = StreamAdmission::eAllow;
+		StreamRejectionReason reason = StreamRejectionReason::eNone;
+		uint32_t retryAfter = 0;
+		bool dropOverLimit = false;
+	};
+
+	/// Observed wire outcome of one refusal (testing seam).
+	struct RejectionOutcome
+	{
+		StreamAdmission action = StreamAdmission::eDrop;
+		bool http = false;
+		std::string payload;
+	};
 
 	/// Bound verification and reply signing per streaming port.
 	/// Use only on the owning destination service thread.
@@ -740,7 +877,18 @@ namespace stream
 			eRecentlyClosed, // the peer retransmitted a SYN for a finished stream
 			eOverLimit, // concurrent stream cap
 			eBacklogFull, // pending incoming backlog is full
-			eThrottled // per-peer/total connection throttle
+			eThrottled, // per-peer/total connection throttle
+			eAccessListDenied, // destination/session whitelist denied
+			eBlackListDenied // destination/session or global blacklist denied
+		};
+
+		// Outcome of the SYN admission policy with its reason class.
+		struct SynAdmissionDecision
+		{
+			SynAdmission admission = SynAdmission::eAccept;
+			StreamRejectionReason reason = StreamRejectionReason::eNone;
+			uint32_t retryAfter = 0;
+			bool dropOverLimit = false;
 		};
 
 		StreamingDestination (
@@ -793,11 +941,23 @@ namespace stream
 		using HTTPRejectionPredicate = std::function<bool (const i2p::data::IdentHash &, uint16_t)>;
 		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, bool unavailable = false);
 		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, const HTTPRejectionConfig & config);
+		void ResetHTTPRejectionPredicate () { SetHTTPRejectionPredicate ({}); }
 		// Fallback action for a refused SYN. Java
 		// i2ptunnel's `limitAction` selects `drop` (silence) or `reset` (one
-		// signed RESET); the default keeps the historical RESET.
-		void SetRejectionAction (StreamAdmission action) { m_RejectionAction.store (action); }
-		StreamAdmission GetRejectionAction () const { return m_RejectionAction.load (); }
+		// signed RESET); the default keeps the historical RESET. Explicit
+		// calls override the destination/session baseline for this port.
+		void SetRejectionAction (StreamAdmission action);
+		void ResetRejectionAction ();
+		StreamAdmission GetRejectionAction () const;
+		// Destination/session policy installed by ClientDestination from
+		// i2cp.enableAccessList/i2cp.enableBlackList/i2cp.accessList and
+		// i2p.streaming.limitAction. Per-port overrides still win.
+		void SetAccessPolicy (std::shared_ptr<const StreamingAccessPolicy> policy);
+		void ResetAccessPolicy ();
+		std::shared_ptr<const StreamingAccessPolicy> GetAccessPolicy () const;
+		void SetDestinationRejectionPolicy (const StreamingRejectionPolicy & policy);
+		void ResetDestinationRejectionPolicy ();
+		StreamingRejectionPolicy GetDestinationRejectionPolicy () const;
 		// Arms a one-shot acceptor and returns its registration token. The
 		// registration owns every object it needs, so a late invocation after
 		// the caller gave up cannot touch a dead stack frame.
@@ -875,14 +1035,10 @@ namespace stream
 		bool AddPendingIncomingStream (std::shared_ptr<Stream> stream, bool * admitted = nullptr);
 		AcceptorToken ArmSyncAccept (const std::shared_ptr<SyncAcceptState> & state);
 		// Service thread only.
-		struct SynAdmissionDecision
-		{
-			SynAdmission admission = SynAdmission::eAccept;
-			uint32_t retryAfter = 0;
-			bool dropOverLimit = false;
-		};
-		SynAdmissionDecision DecideSynAdmissionDetail (
-			uint32_t receiveStreamID, i2p::garlic::ECIESX25519AEADRatchetSession * from);
+		SynAdmissionDecision DecideSynAdmissionDetail (uint32_t receiveStreamID,
+			i2p::garlic::ECIESX25519AEADRatchetSession * from,
+			const std::optional<i2p::data::IdentHash> & peerIdentity = std::nullopt,
+			const i2p::data::Tag<32> * throttleKey = nullptr);
 		SynAdmission DecideSynAdmission (uint32_t receiveStreamID, i2p::garlic::ECIESX25519AEADRatchetSession * from)
 		{
 			return DecideSynAdmissionDetail (receiveStreamID, from).admission;
@@ -927,16 +1083,34 @@ namespace stream
 		void RememberRecentlyClosed (uint32_t receiveStreamID);
 		void ClearRecentlyClosed ();
 		void LogSynRejection (const char * reason, uint32_t receiveStreamID);
-		// Consume a refused SYN once. HTTP policy handles overload
-		// only. The remaining modes are silence and signed RESET.
-		void RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason, bool overload = true,
-			uint32_t retryAfter = 0, bool dropOverLimit = false);
+		// Consume a refused SYN once. Access/blacklist denials are always
+		// silent. Other reasons follow the effective limitAction; a filter
+		// denial carries retryAfter=0 and blocks HTTP without Retry-After.
+		struct EffectiveRejectionPolicy
+		{
+			StreamAdmission action = StreamAdmission::eReset;
+			StreamAdmission destinationAction = StreamAdmission::eReset;
+			bool destinationActionConfigured = false;
+			bool actionOverride = false;
+			bool httpEnabled = false;
+			HTTPRejectionConfig httpConfig;
+			std::shared_ptr<const HTTPRejectionPredicate> allow;
+		};
+		EffectiveRejectionPolicy GetEffectiveRejectionPolicy () const;
+		StreamRejectionReason EvaluatePeerAccess (const i2p::data::IdentHash & peer) const;
+		bool HasActivePeerPolicy () const;
+		bool IsEchoAllowed (const Packet & packet) const;
+		void RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason,
+			StreamRejectionReason rejectionReason, uint32_t retryAfter = 0, bool dropOverLimit = false,
+			StreamAdmission filterAction = StreamAdmission::eAllow, RejectionOutcome * outcome = nullptr);
 		std::unique_ptr<Packet> BuildHTTPRejection (Stream & stream, Packet & syn, uint16_t port,
 			const HTTPRejectionPredicate & allow, const HTTPRejectionConfig & config, uint32_t retryAfter);
 		// Copies the installed predicate out of the registration lock and
 		// invokes it. Returns eAllow when no predicate is installed.
 		StreamAdmission EvaluateAdmission (const i2p::data::IdentHash & peer) const;
 		StreamAdmission EvaluateIncoming (Packet & syn);
+		StreamAdmissionDecision EvaluateIncomingDecision (Packet & syn);
+		void ApplyOwnerPolicy ();
 		void ScheduleConnectionCleanup ();
 		void HandleConnectionCleanup (const boost::system::error_code & ecode);
 
@@ -987,7 +1161,10 @@ namespace stream
 		std::shared_ptr<const HTTPRejectionPredicate> m_HTTPRejection;
 		HTTPRejectionBudget m_HTTPBudget;
 		HTTPRejectionConfig m_HTTPConfig;
-		std::atomic<StreamAdmission> m_RejectionAction { StreamAdmission::eReset };
+		std::shared_ptr<const StreamingAccessPolicy> m_AccessPolicy;
+		StreamAdmission m_RejectionAction { StreamAdmission::eReset };
+		bool m_RejectionActionOverride = false;
+		StreamingRejectionPolicy m_DestinationRejectionPolicy;
 		struct ThrottleRejectionWindow
 		{
 			uint32_t count = 0;
@@ -1069,10 +1246,25 @@ namespace stream
 		// Runs the installed admission predicate exactly as the SYN path
 		// does.
 		StreamAdmission EvaluateIncomingForTesting (Packet & syn) { return EvaluateIncoming (syn); }
+		StreamAdmissionDecision EvaluateIncomingDecisionForTesting (Packet & syn)
+		{
+			return EvaluateIncomingDecision (syn);
+		}
 		StreamAdmission EvaluateAdmissionForTesting (const i2p::data::IdentHash & peer) const
 		{
 			return EvaluateAdmission (peer);
 		}
+		StreamRejectionReason EvaluateAccessForTesting (const i2p::data::IdentHash & peer) const
+		{
+			return EvaluatePeerAccess (peer);
+		}
+		SynAdmissionDecision EvaluateSynAdmissionForTesting (uint32_t receiveStreamID,
+			const i2p::data::IdentHash & peer, const i2p::data::Tag<32> & remoteKey)
+		{
+			return DecideSynAdmissionDetail (receiveStreamID, nullptr, peer, &remoteKey);
+		}
+		bool IsEchoAllowedForTesting (const Packet & packet) const { return IsEchoAllowed (packet); }
+		void HandleNextPacketForTesting (Packet * packet) { HandleNextPacket (packet); }
 		// Applies the denial side effects of the SYN path for a denied peer:
 		// a silent drop keeps the stream set and the reset counter untouched,
 		// a reset increments the counter and remembers the connection as
@@ -1080,6 +1272,12 @@ namespace stream
 		StreamAdmission ApplyAdmissionForTesting (uint32_t receiveStreamID, const i2p::data::IdentHash & peer);
 		// Applies the configured rejection action for a limit rejection.
 		StreamAdmission ApplyRejectionActionForTesting (uint32_t receiveStreamID);
+		// Runs the real rejection wire path for a reason class and returns
+		// the observed outcome. When HTTP is selected the bounded response
+		// payload is captured for inspection.
+		RejectionOutcome RejectSynWithReasonForTesting (Packet & syn, uint32_t receiveStreamID,
+			StreamRejectionReason reason, uint32_t retryAfter = 0, bool dropOverLimit = false,
+			StreamAdmission filterAction = StreamAdmission::eAllow);
 		// Registers an extra local stream so tests can reach the concurrent
 		// stream cap without a live peer.
 		std::shared_ptr<Stream> CreateStreamForTesting () { return CreateNewIncomingStream (GetRandom ()); }

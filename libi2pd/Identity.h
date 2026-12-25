@@ -7,8 +7,9 @@
  * I2P identity and key material: the fixed 387-byte Identity layout,
  * extended identities with signing and crypto key types, IdentHash
  * derivation, sign/verify and encryption helpers, and Base64/buffer
- * codecs. Private key containers cleanse transient secrets with
- * OPENSSL_cleanse and support b33 per-day offline signing keys.
+ * codecs. Private key containers cleanse transient secrets through
+ * SecureBytes, covering the complete allocated capacity, and support
+ * b33 per-day offline signing keys.
  *
  */
 
@@ -25,6 +26,7 @@
 #include <openssl/crypto.h>
 #include "Base.h"
 #include "I2PEndian.h"
+#include "SecureBytes.h"
 #include "Signature.h"
 #include "Tag.h"
 
@@ -208,10 +210,6 @@ namespace data
 	class B33OfflineKeys
 	{
 	public:
-		~B33OfflineKeys ()
-		{
-			if (!m_Buf.empty ()) OPENSSL_cleanse (m_Buf.data (), m_Buf.size ());
-		}
 		size_t GetLen () const { return m_Buf.size (); };
 		const uint8_t * GetBuffer () const { return m_Buf.data (); };
 		bool operator== (const B33OfflineKeys & other) const { return m_Buf == other.m_Buf; };
@@ -228,7 +226,7 @@ namespace data
 		size_t ToBuffer (uint8_t * buf, size_t len) const;
 
 	private:
-		std::vector<uint8_t> m_Buf;
+		SecureBytes m_Buf;
 	};
 
 	class PrivateKeys // for eepsites
@@ -243,9 +241,6 @@ namespace data
 		{
 			m_Signer.reset ();
 			OPENSSL_cleanse (m_PrivateKey, sizeof (m_PrivateKey));
-			if (!m_SigningPrivateKey.empty ())
-				OPENSSL_cleanse (m_SigningPrivateKey.data (), m_SigningPrivateKey.size ());
-			if (!m_OfflineSignature.empty ()) OPENSSL_cleanse (m_OfflineSignature.data (), m_OfflineSignature.size ());
 		}
 
 		std::shared_ptr<const IdentityEx> GetPublic () const { return m_Public; };
@@ -303,7 +298,7 @@ namespace data
 
 		// offline keys
 		PrivateKeys CreateOfflineKeys (SigningKeyType type, uint32_t expires) const;
-		const std::vector<uint8_t> & GetOfflineSignature () const { return m_OfflineSignature; };
+		const SecureBytes & GetOfflineSignature () const { return m_OfflineSignature; };
 		const B33OfflineKeys & GetB33OfflineKeys () const { return m_B33OfflineKeys; };
 		/// Unix expiration in seconds, or zero without a delegation.
 		uint32_t OfflineExpiration () const noexcept;
@@ -320,9 +315,9 @@ namespace data
 	private:
 		std::shared_ptr<IdentityEx> m_Public;
 		uint8_t m_PrivateKey[256] { };
-		std::vector<uint8_t> m_SigningPrivateKey;
+		SecureBytes m_SigningPrivateKey;
 		mutable std::unique_ptr<i2p::crypto::Signer> m_Signer;
-		std::vector<uint8_t> m_OfflineSignature; // non zero length, if applicable
+		SecureBytes m_OfflineSignature; // non zero length, if applicable
 		size_t m_TransientSignatureLen = 0;
 		size_t m_TransientSigningPrivateKeyLen = 0;
 		B33OfflineKeys m_B33OfflineKeys;
@@ -356,12 +351,12 @@ namespace data
 			std::span<const uint8_t> message, std::span<uint8_t> signature) const;
 		bool Sign (const uint8_t *, int, uint8_t *) const = delete;
 		size_t GetSignatureLen () const { return m_Signer ? m_SignatureLen : PrivateKeys::GetSignatureLen (); };
-		const std::vector<uint8_t> & GetOfflineSignature () const { return m_OfflineSignature; };
+		const SecureBytes & GetOfflineSignature () const { return m_OfflineSignature; };
 
 	private:
 		size_t m_SignatureLen = 0;
 		std::span<const uint8_t> m_TransientPrivateKey; // points into the b33 offline keys
-		std::vector<uint8_t> m_OfflineSignature;
+		SecureBytes m_OfflineSignature;
 		std::unique_ptr<i2p::crypto::Signer> m_Signer;
 	};
 

@@ -263,7 +263,13 @@ namespace config
 					value<uint64_t> ()->default_value (0),
 					"HTTP Proxy idle timeout in milliseconds after which destination stops building tunnels. Disabled "
 					"by default(0)") ("httpproxy.i2cp.newDestOnResume", value<bool> ()->default_value (false),
-					"HTTP Proxy generate a new local destination when resuming from idle. false by default");
+					"HTTP Proxy generate a new local destination when resuming from idle. false by default") (
+			"httpproxy.i2p.streaming.limitAction", value<std::string> (),
+			"HTTP proxy streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
+			"httpproxy.i2cp.enableAccessList", value<std::string> (),
+			"HTTP proxy streaming access-list enable flag") ("httpproxy.i2cp.enableBlackList",
+			value<std::string> (), "HTTP proxy streaming blacklist enable flag") (
+			"httpproxy.i2cp.accessList", value<std::string> (), "HTTP proxy streaming peer list");
 
 		options_description socksproxy ("SOCKS Proxy options");
 		socksproxy.add_options () ("socksproxy.enabled", value<bool> ()->default_value (true),
@@ -322,7 +328,13 @@ namespace config
 					value<uint64_t> ()->default_value (0),
 					"SOCKS Proxy idle timeout in milliseconds after which destination stops building tunnels. Disabled "
 					"by default(0)") ("socksproxy.i2cp.newDestOnResume", value<bool> ()->default_value (false),
-					"SOCKS Proxy generate a new local destination when resuming from idle. false by default");
+					"SOCKS Proxy generate a new local destination when resuming from idle. false by default") (
+			"socksproxy.i2p.streaming.limitAction", value<std::string> (),
+			"SOCKS proxy streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
+			"socksproxy.i2cp.enableAccessList", value<std::string> (),
+			"SOCKS proxy streaming access-list enable flag") ("socksproxy.i2cp.enableBlackList",
+			value<std::string> (), "SOCKS proxy streaming blacklist enable flag") (
+			"socksproxy.i2cp.accessList", value<std::string> (), "SOCKS proxy streaming peer list");
 
 		options_description shareddest ("Shared local destination options");
 		shareddest.add_options () ("shareddest.inbound.length", value<std::string> ()->default_value ("3"),
@@ -343,7 +355,17 @@ namespace config
 				("shareddest.i2cp.leaseSetSecret", value<std::string> ()->default_value (""),
 					"Shared local destination encrypted LeaseSet blinding secret (base64 UTF-8)") (
 					"shareddest.i2p.streaming.profile", value<std::string> ()->default_value ("2"),
-					"Shared local destination bandwidth usage profile. 1 - bulk(high), 2- interactive(low)");
+					"Shared local destination bandwidth usage profile. 1 - bulk(high), 2- interactive(low)") (
+			"shareddest.i2p.streaming.limitAction", value<std::string> (),
+			"Shared destination streaming limitAction (reset, drop, http, http503 or bounded custom response)") (
+			"shareddest.i2cp.enableAccessList", value<std::string> (),
+			"Shared destination streaming access-list enable flag") ("shareddest.i2cp.enableBlackList",
+			value<std::string> (), "Shared destination streaming blacklist enable flag") (
+			"shareddest.i2cp.accessList", value<std::string> (), "Shared destination streaming peer list");
+
+		options_description streaming ("Streaming options");
+		streaming.add_options () ("i2p.streaming.blacklist", value<std::string> ()->default_value (""),
+			"Router-wide immutable startup streaming peer blacklist (comma/semicolon/whitespace separated)");
 
 		options_description sam ("SAM bridge options");
 		sam.add_options () (
@@ -387,7 +409,7 @@ namespace config
 			"i2pcontrol.address", value<std::string> ()->default_value ("127.0.0.1"), "I2PCP listen address") (
 			"i2pcontrol.port", value<uint16_t> ()->default_value (7650), "I2PCP listen port") ("i2pcontrol.password",
 			value<std::string> ()->default_value ("itoopie"),
-			"I2PCP access password") ("i2pcontrol.cert", value<std::string> ()->default_value ("i2pcontrol.crt.pem"),
+			"I2PCP access password; legacy input when the hashed i2pcontrol.passwd artifact is absent") ("i2pcontrol.cert", value<std::string> ()->default_value ("i2pcontrol.crt.pem"),
 			"I2PCP connection certificate") ("i2pcontrol.key",
 			value<std::string> ()->default_value ("i2pcontrol.key.pem"), "I2PCP connection certificate key");
 
@@ -422,7 +444,8 @@ namespace config
 			"Path to local .su3 file or HTTPS URL to reseed from") ("reseed.zipfile",
 			value<std::string> ()->default_value (""), "Path to local .zip file to reseed from") ("reseed.proxy",
 			value<std::string> ()->default_value (""), "url for reseed proxy, supports http/socks") ("reseed.urls",
-			value<std::string> ()->default_value ("https://reseed2.i2p.net/,"
+			value<std::string> ()->default_value ("https://reseed.tidepeers.org/,"
+												  "https://reseed2.i2p.net/,"
 												  "https://reseed.diva.exchange/,"
 												  "https://reseed-fr.i2pd.xyz/,"
 												  "https://reseed.onion.im/,"
@@ -574,6 +597,7 @@ namespace config
 
 		m_OptionsDesc.add (general)
 			.add (limits)
+			.add (streaming)
 			.add (privsep)
 			.add (tui)
 			.add (httpproxy)

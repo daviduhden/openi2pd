@@ -116,10 +116,14 @@ namespace transport
 		uint64_t idleExpirations;
 	};
 
-	/// Canonical pending-handshake key: IPv4 /32 or IPv6 /64.
-	/// Mapped IPv4 shares its native IPv4 key; IPv6 scope IDs do not
-	/// grant extra slots. This is admission policy, not a wire address.
-	/// Established sessions no longer occupy a pending-prefix slot.
+	/// Canonical pending-handshake key: IPv4 /32, ordinary IPv6 /64,
+	/// or full Yggdrasil IPv6 /128. Mapped IPv4 shares its native IPv4
+	/// key; IPv6 scope IDs do not grant extra slots. Yggdrasil peers
+	/// are identified by Java's 0200::/7 mesh prefix (TransportUtil
+	/// YGGDRASIL_PATTERN), where a /64 prefix would collapse unrelated
+	/// mesh nodes onto one pending slot. This is local admission
+	/// policy, not a wire address. Established sessions no longer
+	/// occupy a pending-prefix slot.
 	inline boost::asio::ip::address NTCP2AdmissionAddress (const boost::asio::ip::address & address)
 	{
 		if (address.is_v4 ()) return address;
@@ -128,6 +132,8 @@ namespace transport
 		if (v6.is_v4_mapped ())
 			return boost::asio::ip::address_v4 (
 				boost::asio::ip::address_v4::bytes_type { bytes[12], bytes[13], bytes[14], bytes[15] });
+		if (bytes[0] == 0x02 || bytes[0] == 0x03)
+			return boost::asio::ip::address_v6 (bytes);
 		for (size_t i = 8; i < bytes.size (); ++i) bytes[i] = 0;
 		return boost::asio::ip::address_v6 (bytes);
 	}

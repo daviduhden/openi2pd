@@ -31,6 +31,96 @@ namespace i2p
 {
 namespace stream
 {
+	namespace
+	{
+		bool EqualsIgnoreCase (std::string_view left, std::string_view right)
+		{
+			if (left.size () != right.size ()) return false;
+			for (size_t i = 0; i < left.size (); ++i)
+			{
+				char a = left[i], b = right[i];
+				if (a >= 'A' && a <= 'Z') a = static_cast<char> (a + ('a' - 'A'));
+				if (b >= 'A' && b <= 'Z') b = static_cast<char> (b + ('a' - 'A'));
+				if (a != b) return false;
+			}
+			return true;
+		}
+
+		bool EndsWithIgnoreCase (std::string_view value, std::string_view suffix)
+		{
+			return value.size () >= suffix.size () && EqualsIgnoreCase (value.substr (value.size () - suffix.size ()), suffix);
+		}
+
+		bool StartsWithIgnoreCase (std::string_view value, std::string_view prefix)
+		{
+			return value.size () >= prefix.size () && EqualsIgnoreCase (value.substr (0, prefix.size ()), prefix);
+		}
+
+		std::string ToLowerAscii (std::string_view value)
+		{
+			std::string lower;
+			lower.reserve (value.size ());
+			for (char ch : value)
+				lower.push_back (ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch + ('a' - 'A')) : ch);
+			return lower;
+		}
+
+		bool IsPeerListSeparator (char ch)
+		{
+			return ch == ',' || ch == ';' || ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '\f'
+				|| ch == '\v';
+		}
+
+		std::optional<i2p::data::IdentHash> DecodePeerBase64Hash (std::string_view encoded)
+		{
+			if (encoded.size () != 44) return std::nullopt;
+			i2p::data::IdentHash hash;
+			if (hash.FromBase64 (encoded) != hash.len || hash.ToBase64 () != encoded) return std::nullopt;
+			return hash;
+		}
+
+		std::optional<i2p::data::IdentHash> DecodePeerDestination (std::string_view encoded)
+		{
+			// Java Destination base64 bounds and the canonical identity shape.
+			constexpr size_t MIN_BASE64 = 516;
+			constexpr size_t MAX_BASE64 = 616;
+			constexpr size_t MIN_IDENTITY = 387;
+			constexpr size_t MAX_IDENTITY = 462;
+			if (encoded.size () < MIN_BASE64 || encoded.size () > MAX_BASE64) return std::nullopt;
+			i2p::data::IdentityEx identity;
+			const size_t length = identity.FromBase64 (encoded);
+			if (!length || !identity.IsValid () || length < MIN_IDENTITY || length > MAX_IDENTITY
+				|| identity.ToBase64 () != encoded)
+				return std::nullopt;
+			return identity.GetIdentHash ();
+		}
+
+		std::optional<i2p::data::IdentHash> DecodePeerBase32Hash (std::string_view encoded)
+		{
+			if (encoded.size () != 52) return std::nullopt;
+			std::string lower = ToLowerAscii (encoded);
+			i2p::data::IdentHash hash;
+			if (hash.FromBase32 (lower) != hash.len || hash.ToBase32 () != lower) return std::nullopt;
+			return hash;
+		}
+
+		bool IsValidPeerHostLookupToken (std::string_view token)
+		{
+			if (token.empty () || token.size () > 255) return false;
+			if (!EndsWithIgnoreCase (token, ".i2p")) return false;
+			for (char ch : token)
+			{
+				const auto byte = static_cast<unsigned char> (ch);
+				if (byte <= 0x20 || byte >= 0x7f) return false;
+				if (ch == '/' || ch == ':' || ch == '@' || ch == '?' || ch == '#' || ch == '\\' || ch == '[' || ch == ']')
+					return false;
+			}
+			return true;
+		}
+
+		i2p::util::AtomicSharedPtr<const StreamingGlobalBlacklist> g_StreamingBlacklist;
+	} // namespace
+
 	bool DecodeHTTPRejectionResponse (std::string_view input, std::string & decoded, std::string & error)
 	{
 		decoded.clear ();
@@ -94,6 +184,213 @@ namespace stream
 			return false;
 		}
 		return true;
+	}
+
+	std::optional<i2p::data::IdentHash> ParseStreamingPeerToken (
+		std::string_view raw, const StreamingPeerResolver & resolveHost)
+	{
+		if (raw.empty () || raw.size () > MAX_STREAMING_PEER_TOKEN_LENGTH) return std::nullopt;
+		std::string_view token = raw;
+		if (StartsWithIgnoreCase (token, "http://"))
+			token.remove_prefix (7);
+		else if (StartsWithIgnoreCase (token, "https://"))
+			token.remove_prefix (8);
+		if (token.ends_with ('/')) token.remove_suffix (1);
+		if (token.empty () || token.size () > MAX_STREAMING_PEER_TOKEN_LENGTH) return std::nullopt;
+		if (EndsWithIgnoreCase (token, ".i2p.alt")) token.remove_suffix (4);
+		const bool endsI2p = EndsWithIgnoreCase (token, ".i2p");
+		if (token.size () == 44 && !endsI2p) return DecodePeerBase64Hash (token);
+		if (token.size () == 48 && endsI2p) return DecodePeerBase64Hash (token.substr (0, 44));
+		if (token.size () >= 520 && endsI2p) return DecodePeerDestination (token.substr (0, token.size () - 4));
+		if (token.size () >= 516 && !endsI2p) return DecodePeerDestination (token);
+		if (token.size () == 60 && EndsWithIgnoreCase (token, ".b32.i2p"))
+			return DecodePeerBase32Hash (token.substr (0, 52));
+		if (token.size () == 52 && !endsI2p) return DecodePeerBase32Hash (token);
+		if (endsI2p && resolveHost && IsValidPeerHostLookupToken (token))
+		{
+			try
+			{
+				const std::string host = ToLowerAscii (token);
+				if (auto resolved = resolveHost (host)) return resolved;
+			}
+			catch (...)
+			{
+			}
+		}
+		return std::nullopt;
+	}
+
+	StreamingPeerList ParseStreamingPeerList (std::string_view value, const StreamingPeerResolver & resolveHost)
+	{
+		StreamingPeerList result;
+		if (value.size () > MAX_STREAMING_PEER_LIST_BYTES)
+		{
+			result.oversized = true;
+			return result;
+		}
+		size_t tokens = 0;
+		size_t pos = 0;
+		while (pos < value.size ())
+		{
+			while (pos < value.size () && IsPeerListSeparator (value[pos])) ++pos;
+			if (pos >= value.size ()) break;
+			const size_t start = pos;
+			while (pos < value.size () && !IsPeerListSeparator (value[pos])) ++pos;
+			const auto token = value.substr (start, pos - start);
+			++tokens;
+			if (tokens > MAX_STREAMING_PEER_LIST_ENTRIES)
+			{
+				result.oversized = true;
+				result.peers.clear ();
+				return result;
+			}
+			if (auto hash = ParseStreamingPeerToken (token, resolveHost))
+				result.peers.insert (*hash);
+			else
+				++result.invalidEntries;
+		}
+		return result;
+	}
+
+	std::string CanonicalizeStreamingPeerList (std::string_view value, const StreamingPeerResolver & resolveHost)
+	{
+		if (value.size () > MAX_STREAMING_PEER_LIST_BYTES) return std::string (value);
+		std::string output;
+		output.reserve (value.size ());
+		size_t tokens = 0;
+		size_t pos = 0;
+		while (pos < value.size ())
+		{
+			while (pos < value.size () && IsPeerListSeparator (value[pos])) ++pos;
+			if (pos >= value.size ()) break;
+			const size_t start = pos;
+			while (pos < value.size () && !IsPeerListSeparator (value[pos])) ++pos;
+			const auto token = value.substr (start, pos - start);
+			if (++tokens > MAX_STREAMING_PEER_LIST_ENTRIES) return std::string (value);
+			if (!output.empty ()) output.push_back (' ');
+			if (auto hash = ParseStreamingPeerToken (token, resolveHost))
+				output.append (hash->ToBase32 ());
+			else
+				output.append (token);
+		}
+		return output;
+	}
+
+	StreamingAccessPolicy ParseStreamingAccessPolicy (bool accessListEnabled, bool blacklistEnabled,
+		std::string_view value, const StreamingPeerResolver & resolveHost)
+	{
+		StreamingAccessPolicy policy;
+		policy.accessListEnabled = accessListEnabled;
+		policy.blacklistEnabled = blacklistEnabled;
+		// Java parses the list only when one of the flags is enabled.
+		if (!accessListEnabled && !blacklistEnabled) return policy;
+		auto parsed = ParseStreamingPeerList (value, resolveHost);
+		policy.invalidEntries = parsed.invalidEntries;
+		policy.oversized = parsed.oversized;
+		if (parsed.oversized)
+		{
+			// An over-limit value must not silently widen access or disable
+			// a blacklist; deny every peer.
+			policy.denyAll = true;
+			return policy;
+		}
+		if (accessListEnabled)
+		{
+			if (blacklistEnabled)
+				// Java puts every token in the blacklist and leaves the
+				// access list empty, which denies every peer.
+				policy.blacklist = std::move (parsed.peers);
+			else
+				policy.accessList = std::move (parsed.peers);
+		}
+		else
+			policy.blacklist = std::move (parsed.peers);
+		return policy;
+	}
+
+	StreamRejectionReason StreamingAccessPolicy::Check (const i2p::data::IdentHash & peer) const noexcept
+	{
+		if (denyAll)
+		{
+			if (accessListEnabled) return StreamRejectionReason::eAccessListDenied;
+			if (blacklistEnabled) return StreamRejectionReason::eBlackListDenied;
+			return StreamRejectionReason::eNone;
+		}
+		if (accessListEnabled && !accessList.contains (peer)) return StreamRejectionReason::eAccessListDenied;
+		if (blacklistEnabled && blacklist.contains (peer)) return StreamRejectionReason::eBlackListDenied;
+		return StreamRejectionReason::eNone;
+	}
+
+	StreamingGlobalBlacklistStats ConfigureStreamingGlobalBlacklist (
+		std::string_view value, const StreamingPeerResolver & resolveHost)
+	{
+		StreamingGlobalBlacklistStats stats;
+		auto parsed = ParseStreamingPeerList (value, resolveHost);
+		auto snapshot = std::make_shared<StreamingGlobalBlacklist> ();
+		stats.invalidEntries = parsed.invalidEntries;
+		stats.oversized = parsed.oversized;
+		if (parsed.oversized)
+			snapshot->blockAll = true;
+		else
+			snapshot->peers = std::move (parsed.peers);
+		stats.entries = snapshot->peers.size ();
+		SetStreamingGlobalBlacklist (std::move (snapshot));
+		return stats;
+	}
+
+	void SetStreamingGlobalBlacklist (std::shared_ptr<const StreamingGlobalBlacklist> snapshot)
+	{
+		g_StreamingBlacklist.Store (std::move (snapshot));
+	}
+
+	std::shared_ptr<const StreamingGlobalBlacklist> GetStreamingGlobalBlacklist ()
+	{
+		return g_StreamingBlacklist.Load ();
+	}
+
+	bool IsStreamingGlobalBlacklisted (const i2p::data::IdentHash & peer)
+	{
+		auto snapshot = GetStreamingGlobalBlacklist ();
+		return snapshot && snapshot->Contains (peer);
+	}
+
+	void ResetStreamingGlobalBlacklistForTesting ()
+	{
+		g_StreamingBlacklist.Store (nullptr);
+	}
+
+	bool ParseStreamingLimitAction (std::string_view value, StreamingRejectionPolicy & policy)
+	{
+		policy = StreamingRejectionPolicy { };
+		policy.action = StreamAdmission::eReset;
+		policy.actionConfigured = true;
+		if (value.empty () || value == "reset") return true;
+		if (value == "drop")
+		{
+			policy.action = StreamAdmission::eDrop;
+			return true;
+		}
+		if (value == "http")
+		{
+			policy.http = true;
+			policy.httpConfig.kind = HTTPRejectionConfig::Kind::e429;
+			return true;
+		}
+		if (value == "http503")
+		{
+			policy.http = true;
+			policy.httpConfig.kind = HTTPRejectionConfig::Kind::e503;
+			return true;
+		}
+		std::string decoded, error;
+		if (DecodeHTTPRejectionResponse (value, decoded, error))
+		{
+			policy.http = true;
+			policy.httpConfig.kind = HTTPRejectionConfig::Kind::eCustom;
+			policy.httpConfig.custom = std::move (decoded);
+			return true;
+		}
+		return false;
 	}
 
 	namespace
@@ -185,8 +482,7 @@ namespace stream
 		{
 			// A ratchet-authenticated SYN without a FROM option is identified
 			// by the session's destination hash.
-			if (packet->from)
-				if (auto destination = packet->from->GetDestinationPtr ()) return *destination;
+			if (packet->from) return packet->from->GetDestinationIdentity ();
 			return std::nullopt;
 		}
 		const uint8_t * optionData = packet->GetOptionData ();
@@ -3038,16 +3334,145 @@ namespace stream
 		return it->second.count > MAX_OVER_LIMIT_REJECTION_RESPONSES;
 	}
 
+	StreamingDestination::EffectiveRejectionPolicy StreamingDestination::GetEffectiveRejectionPolicy () const
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		EffectiveRejectionPolicy policy;
+		if (m_HTTPRejection)
+		{
+			policy.httpEnabled = true;
+			policy.httpConfig = m_HTTPConfig;
+			policy.allow = m_HTTPRejection;
+		}
+		else if (!m_RejectionActionOverride && m_DestinationRejectionPolicy.http)
+		{
+			policy.httpEnabled = true;
+			policy.httpConfig = m_DestinationRejectionPolicy.httpConfig;
+		}
+		policy.destinationAction = m_DestinationRejectionPolicy.action;
+		policy.destinationActionConfigured = m_DestinationRejectionPolicy.actionConfigured;
+		if (m_RejectionActionOverride)
+		{
+			policy.action = m_RejectionAction;
+			policy.actionOverride = true;
+		}
+		else
+			policy.action = policy.destinationAction;
+		return policy;
+	}
+
+	void StreamingDestination::SetRejectionAction (StreamAdmission action)
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		m_RejectionAction = action;
+		m_RejectionActionOverride = true;
+	}
+
+	void StreamingDestination::ResetRejectionAction ()
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		m_RejectionActionOverride = false;
+		m_RejectionAction = m_DestinationRejectionPolicy.action;
+	}
+
+	StreamAdmission StreamingDestination::GetRejectionAction () const
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		return m_RejectionActionOverride ? m_RejectionAction : m_DestinationRejectionPolicy.action;
+	}
+
+	void StreamingDestination::SetAccessPolicy (std::shared_ptr<const StreamingAccessPolicy> policy)
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		m_AccessPolicy = std::move (policy);
+	}
+
+	void StreamingDestination::ResetAccessPolicy ()
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		m_AccessPolicy.reset ();
+	}
+
+	std::shared_ptr<const StreamingAccessPolicy> StreamingDestination::GetAccessPolicy () const
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		return m_AccessPolicy;
+	}
+
+	void StreamingDestination::SetDestinationRejectionPolicy (const StreamingRejectionPolicy & policy)
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		m_DestinationRejectionPolicy = policy;
+	}
+
+	void StreamingDestination::ResetDestinationRejectionPolicy ()
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		m_DestinationRejectionPolicy = StreamingRejectionPolicy { };
+		m_DestinationRejectionPolicy.action = StreamAdmission::eReset;
+	}
+
+	StreamingRejectionPolicy StreamingDestination::GetDestinationRejectionPolicy () const
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		return m_DestinationRejectionPolicy;
+	}
+
+	void StreamingDestination::ApplyOwnerPolicy ()
+	{
+		if (!m_Owner) return;
+		auto policy = m_Owner->GetStreamingAdmissionPolicy ();
+		SetAccessPolicy (std::move (policy.first));
+		SetDestinationRejectionPolicy (policy.second);
+	}
+
+	StreamRejectionReason StreamingDestination::EvaluatePeerAccess (const i2p::data::IdentHash & peer) const
+	{
+		if (IsStreamingGlobalBlacklisted (peer)) return StreamRejectionReason::eBlackListDenied;
+		std::shared_ptr<const StreamingAccessPolicy> policy;
+		{
+			std::lock_guard lock (m_AcceptorMutex);
+			policy = m_AccessPolicy;
+		}
+		if (!policy || !policy->IsActive ()) return StreamRejectionReason::eNone;
+		return policy->Check (peer);
+	}
+
+	bool StreamingDestination::HasActivePeerPolicy () const
+	{
+		auto snapshot = GetStreamingGlobalBlacklist ();
+		if (snapshot && snapshot->IsActive ()) return true;
+		std::lock_guard lock (m_AcceptorMutex);
+		return m_AccessPolicy && m_AccessPolicy->IsActive ();
+	}
+
+	bool StreamingDestination::IsEchoAllowed (const Packet & packet) const
+	{
+		auto peer = ExtractSynPeerIdentity (&packet);
+		bool predicateActive = false;
+		{
+			std::lock_guard lock (m_AcceptorMutex);
+			predicateActive = m_AdmissionPredicate && *m_AdmissionPredicate;
+		}
+		const bool policyActive = HasActivePeerPolicy ();
+		if (!peer) return !policyActive && !predicateActive;
+		if (EvaluatePeerAccess (*peer) != StreamRejectionReason::eNone) return false;
+		if (predicateActive) return EvaluateAdmission (*peer) == StreamAdmission::eAllow;
+		return true;
+	}
+
 	StreamingDestination::SynAdmissionDecision StreamingDestination::DecideSynAdmissionDetail (
-		uint32_t receiveStreamID, i2p::garlic::ECIESX25519AEADRatchetSession * from)
+		uint32_t receiveStreamID, i2p::garlic::ECIESX25519AEADRatchetSession * from,
+		const std::optional<i2p::data::IdentHash> & peerIdentity, const i2p::data::Tag<32> * throttleKey)
 	{
 		SynAdmissionDecision decision;
 		// Order matters: the cheap local checks run before the connection
 		// throttle is charged, so a duplicate, an over-limit SYN or a full
 		// backlog cannot consume the per-peer admission budget that a fresh
-		// legitimate connection needs. Every rejection is answered by the
-		// caller after this decision, which keeps the throttle and the
-		// response consistent.
+		// legitimate connection needs. Access/blacklist denials run before
+		// all counters and are always silent. Every rejection is answered
+		// by the caller after this decision, which keeps the throttle and
+		// the response consistent.
 		if (IsRecentlyClosed (receiveStreamID))
 		{
 			decision.admission = SynAdmission::eRecentlyClosed;
@@ -3060,9 +3485,49 @@ namespace stream
 				decision.admission = SynAdmission::eDuplicate;
 				return decision;
 			}
+		}
+		// Java ConnectionManager checks the global blacklist and the
+		// destination access/black lists before every throttle counter.
+		std::optional<i2p::data::IdentHash> peer = peerIdentity;
+		if (!peer && from) peer = from->GetDestinationIdentity ();
+		if (HasActivePeerPolicy ())
+		{
+			StreamRejectionReason denied = StreamRejectionReason::eNone;
+			if (peer)
+				denied = EvaluatePeerAccess (*peer);
+			else
+			{
+				bool accessListActive = false, blacklistActive = false;
+				if (auto snapshot = GetStreamingGlobalBlacklist (); snapshot && snapshot->IsActive ())
+					blacklistActive = true;
+				{
+					std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+					if (m_AccessPolicy)
+					{
+						accessListActive = m_AccessPolicy->accessListEnabled;
+						blacklistActive = blacklistActive || m_AccessPolicy->blacklistEnabled
+							|| m_AccessPolicy->denyAll;
+					}
+				}
+				denied = accessListActive ? StreamRejectionReason::eAccessListDenied
+										  : (blacklistActive ? StreamRejectionReason::eBlackListDenied
+															 : StreamRejectionReason::eNone);
+			}
+			if (denied != StreamRejectionReason::eNone)
+			{
+				decision.reason = denied;
+				decision.admission = denied == StreamRejectionReason::eAccessListDenied
+					? SynAdmission::eAccessListDenied
+					: SynAdmission::eBlackListDenied;
+				return decision;
+			}
+		}
+		{
+			std::lock_guard<std::mutex> lock (m_StreamsMutex);
 			if (!WithinConcurrentStreamLimitLocked ())
 			{
 				decision.admission = SynAdmission::eOverLimit;
+				decision.reason = StreamRejectionReason::eConcurrentLimit;
 				decision.retryAfter = STREAMING_OVERLIMIT_RETRY_AFTER;
 				return decision;
 			}
@@ -3075,20 +3540,33 @@ namespace stream
 				&& m_PendingIncomingStreams.size () >= MAX_PENDING_INCOMING_BACKLOG)
 			{
 				decision.admission = SynAdmission::eBacklogFull;
+				decision.reason = StreamRejectionReason::eBacklogFull;
 				decision.retryAfter = STREAMING_BACKLOG_RETRY_AFTER;
 				return decision;
 			}
 		}
-		if (from && m_ConnectionThrottle)
+		bool haveThrottleKey = false;
+		i2p::data::Tag<32> key;
+		if (from)
+		{
+			key = i2p::data::Tag<32> (from->GetRemoteStaticKey ());
+			haveThrottleKey = true;
+		}
+		else if (throttleKey)
+		{
+			key = *throttleKey;
+			haveThrottleKey = true;
+		}
+		if (haveThrottleKey && m_ConnectionThrottle)
 		{
 			auto ts = i2p::util::GetSecondsSinceEpoch ();
-			const int retry = m_ConnectionThrottle->Check (from->GetRemoteStaticKey (), ts);
+			const int retry = m_ConnectionThrottle->Check (key, ts);
 			if (retry > 0)
 			{
 				decision.admission = SynAdmission::eThrottled;
+				decision.reason = StreamRejectionReason::eThrottled;
 				decision.retryAfter = static_cast<uint32_t> (retry);
-				decision.dropOverLimit
-					= NoteThrottleRejection (from->GetRemoteStaticKey (), decision.retryAfter, ts);
+				decision.dropOverLimit = NoteThrottleRejection (key, decision.retryAfter, ts);
 				return decision;
 			}
 		}
@@ -3125,8 +3603,9 @@ namespace stream
 		return sent;
 	}
 
-	StreamAdmission StreamingDestination::EvaluateIncoming (Packet & syn)
+	StreamAdmissionDecision StreamingDestination::EvaluateIncomingDecision (Packet & syn)
 	{
+		StreamAdmissionDecision decision;
 		std::shared_ptr<const AdmissionPredicate> predicate;
 		bool authenticate = false;
 		{
@@ -3134,28 +3613,60 @@ namespace stream
 			predicate = m_AdmissionPredicate;
 			authenticate = m_AuthenticateAdmission;
 		}
-		if (!predicate || !*predicate) return StreamAdmission::eAllow;
+		if (!predicate || !*predicate) return decision;
 		auto peer = ExtractSynPeerIdentity (&syn);
-		if (!peer) return StreamAdmission::eDrop;
+		if (!peer)
+		{
+			decision.admission = StreamAdmission::eDrop;
+			decision.reason = StreamRejectionReason::eFilterDenied;
+			return decision;
+		}
 		if (authenticate)
 		{
 			// A forged FROM must never consume somebody else's quota.
 			// Verify a scratch copy before charging the history. The
 			// stream path independently authenticates its own packet.
 			if (!(syn.GetFlags () & PACKET_FLAG_FROM_INCLUDED) || !syn.GetReceiveStreamID ()
-				|| (syn.GetFlags () & (PACKET_FLAG_RESET | PACKET_FLAG_CLOSE))) return StreamAdmission::eDrop;
+				|| (syn.GetFlags () & (PACKET_FLAG_RESET | PACKET_FLAG_CLOSE)))
+			{
+				decision.admission = StreamAdmission::eDrop;
+				decision.reason = StreamRejectionReason::eFilterDenied;
+				return decision;
+			}
 			if (syn.GetNACKCount () == 8 && memcmp (syn.GetNACKs (), m_Owner->GetIdentHash (), 32))
-				return StreamAdmission::eDrop;
+			{
+				decision.admission = StreamAdmission::eDrop;
+				decision.reason = StreamRejectionReason::eFilterDenied;
+				return decision;
+			}
 			auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
 			Packet scratch;
 			scratch.len = syn.len;
 			scratch.from = syn.from;
 			std::memcpy (scratch.buf, syn.buf, syn.len);
-			if (!stream->ProcessOptions (scratch.GetFlags (), &scratch, true)) return StreamAdmission::eDrop;
+			if (!stream->ProcessOptions (scratch.GetFlags (), &scratch, true))
+			{
+				decision.admission = StreamAdmission::eDrop;
+				decision.reason = StreamRejectionReason::eFilterDenied;
+				return decision;
+			}
 			auto remoteIdentity = stream->m_RemoteIdentity.Load ();
-			if (!remoteIdentity || remoteIdentity->GetIdentHash () != *peer) return StreamAdmission::eDrop;
+			if (!remoteIdentity || remoteIdentity->GetIdentHash () != *peer)
+			{
+				decision.admission = StreamAdmission::eDrop;
+				decision.reason = StreamRejectionReason::eFilterDenied;
+				return decision;
+			}
 		}
-		return (*predicate) (*peer, m_LocalPort);
+		decision.admission = (*predicate) (*peer, m_LocalPort);
+		if (decision.admission != StreamAdmission::eAllow)
+			decision.reason = StreamRejectionReason::eFilterDenied;
+		return decision;
+	}
+
+	StreamAdmission StreamingDestination::EvaluateIncoming (Packet & syn)
+	{
+		return EvaluateIncomingDecision (syn).admission;
 	}
 
 	StreamAdmission StreamingDestination::EvaluateAdmission (const i2p::data::IdentHash & peer) const
@@ -3174,7 +3685,24 @@ namespace stream
 	StreamAdmission StreamingDestination::ApplyAdmissionForTesting (
 		uint32_t receiveStreamID, const i2p::data::IdentHash & peer)
 	{
+		if (EvaluatePeerAccess (peer) != StreamRejectionReason::eNone)
+		{
+			LogSynRejection ("access policy drop", receiveStreamID);
+			return StreamAdmission::eDrop;
+		}
 		auto action = EvaluateAdmission (peer);
+		if (action != StreamAdmission::eAllow)
+		{
+			auto effective = GetEffectiveRejectionPolicy ();
+			const bool predicateAction
+				= action == StreamAdmission::eDrop || action == StreamAdmission::eReset;
+			if (effective.httpEnabled)
+				action = effective.action;
+			else if (effective.actionOverride && predicateAction && action == effective.action)
+				action = effective.action;
+			else if (effective.destinationActionConfigured)
+				action = effective.destinationAction;
+		}
 		switch (action)
 		{
 		case StreamAdmission::eDrop: LogSynRejection ("access filter drop", receiveStreamID); break;
@@ -3190,7 +3718,7 @@ namespace stream
 
 	StreamAdmission StreamingDestination::ApplyRejectionActionForTesting (uint32_t receiveStreamID)
 	{
-		auto action = m_RejectionAction.load ();
+		auto action = GetRejectionAction ();
 		if (action == StreamAdmission::eDrop)
 			LogSynRejection ("limit drop", receiveStreamID);
 		else
@@ -3336,10 +3864,27 @@ namespace stream
 	}
 
 	void StreamingDestination::RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason,
-		bool overload, uint32_t retryAfter, bool dropOverLimit)
+		StreamRejectionReason rejectionReason, uint32_t retryAfter, bool dropOverLimit,
+		StreamAdmission filterAction, RejectionOutcome * outcome)
 	{
 		std::unique_ptr<Packet> pending (packet);
 		LogSynRejection (reason, receiveStreamID);
+		if (outcome)
+		{
+			outcome->action = StreamAdmission::eDrop;
+			outcome->http = false;
+			outcome->payload.clear ();
+		}
+		if (!pending) return;
+		if (rejectionReason == StreamRejectionReason::eAccessListDenied
+			|| rejectionReason == StreamRejectionReason::eBlackListDenied
+			|| rejectionReason == StreamRejectionReason::eNone)
+		{
+			// Access/black list denials and silent refusals never spend a
+			// response regardless of limitAction.
+			DeletePacket (pending.release ());
+			return;
+		}
 		if (dropOverLimit)
 		{
 			// Java DROP_OVER_LIMIT: once a peer is over a per-peer
@@ -3347,45 +3892,31 @@ namespace stream
 			DeletePacket (pending.release ());
 			return;
 		}
-		std::shared_ptr<const HTTPRejectionPredicate> policy;
-		HTTPRejectionConfig config;
+		auto effective = GetEffectiveRejectionPolicy ();
+		bool useHttp = effective.httpEnabled;
+		StreamAdmission action = effective.action;
+		if (rejectionReason == StreamRejectionReason::eFilterDenied)
 		{
-			std::lock_guard lock (m_AcceptorMutex);
-			policy = m_HTTPRejection;
-			config = m_HTTPConfig;
+			// Filter denials carry no retry interval in Java. An explicit
+			// destination option wins over the legacy predicate action;
+			// an explicit per-port limitAction is matched by the predicate
+			// action installed by I2PServerTunnel.
+			retryAfter = 0;
+			if (!useHttp)
+			{
+				const bool predicateAction
+					= filterAction == StreamAdmission::eDrop || filterAction == StreamAdmission::eReset;
+				if (effective.actionOverride && predicateAction && filterAction == effective.action)
+					action = filterAction;
+				else if (effective.destinationActionConfigured)
+					action = effective.destinationAction;
+				else if (predicateAction)
+					action = filterAction;
+				else
+					action = effective.action;
+			}
 		}
-		if (policy)
-		{
-			if (!overload)
-			{
-				DeletePacket (pending.release ());
-				return;
-			}
-			if (m_LastToPort == 443)
-			{
-				// Java forces the reset shape for port 443 regardless
-				// of a configured HTTP/custom limit response.
-				RememberRecentlyClosed (receiveStreamID);
-				RejectSynWithReset (pending.release (), receiveStreamID);
-				return;
-			}
-			if (!m_HTTPBudget.Charge (HTTPRejectionBudget::Clock::now ()))
-			{
-				DeletePacket (pending.release ());
-				return;
-			}
-			auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
-			stream->SetPorts (m_LastFromPort, m_LastToPort);
-			if (auto reply = BuildHTTPRejection (*stream, *packet, m_LastToPort, *policy, config, retryAfter))
-			{
-				RememberRecentlyClosed (receiveStreamID);
-				stream->SendPackets ({ reply.get () }, m_LastToPort);
-			}
-			DeletePacket (pending.release ());
-			stream->Terminate (false);
-			return;
-		}
-		if (m_RejectionAction.load () == StreamAdmission::eDrop)
+		if (!useHttp && action == StreamAdmission::eDrop)
 		{
 			// `limitAction=drop`: the peer gets no answer at all, so the SYN is
 			// consumed without a stream and without polluting the
@@ -3393,6 +3924,47 @@ namespace stream
 			DeletePacket (pending.release ());
 			return;
 		}
+		if (m_LastToPort == 443)
+		{
+			// Java forces the reset shape for port 443 regardless of a
+			// configured HTTP/custom limit response.
+			if (outcome) outcome->action = StreamAdmission::eReset;
+			RememberRecentlyClosed (receiveStreamID);
+			RejectSynWithReset (pending.release (), receiveStreamID);
+			return;
+		}
+		if (useHttp)
+		{
+			if (!m_HTTPBudget.Charge (HTTPRejectionBudget::Clock::now ()))
+			{
+				DeletePacket (pending.release ());
+				return;
+			}
+			auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+			stream->SetPorts (m_LastFromPort, m_LastToPort);
+			HTTPRejectionPredicate allow;
+			if (effective.allow)
+				allow = *effective.allow;
+			else
+				allow = [] (const i2p::data::IdentHash &, uint16_t) { return true; };
+			if (auto reply = BuildHTTPRejection (*stream, *pending, m_LastToPort, allow, effective.httpConfig, retryAfter))
+			{
+				RememberRecentlyClosed (receiveStreamID);
+				if (outcome)
+				{
+					outcome->action = StreamAdmission::eReset;
+					outcome->http = true;
+					const auto * payload = reply->GetPayload ();
+					outcome->payload.assign (reinterpret_cast<const char *> (payload),
+						reply->len - static_cast<size_t> (payload - reply->buf));
+				}
+				stream->SendPackets ({ reply.get () }, m_LastToPort);
+			}
+			DeletePacket (pending.release ());
+			stream->Terminate (false);
+			return;
+		}
+		if (outcome) outcome->action = StreamAdmission::eReset;
 		RememberRecentlyClosed (receiveStreamID);
 		RejectSynWithReset (pending.release (), receiveStreamID);
 	}
@@ -3403,7 +3975,20 @@ namespace stream
 		auto * packet = NewPacket ();
 		*packet = syn;
 		packet->from = nullptr;
-		RejectSyn (packet, receiveStreamID, "test rejection", true, retryAfter, dropOverLimit);
+		RejectSyn (packet, receiveStreamID, "test rejection", StreamRejectionReason::eThrottled, retryAfter,
+			dropOverLimit);
+	}
+
+	RejectionOutcome StreamingDestination::RejectSynWithReasonForTesting (Packet & syn, uint32_t receiveStreamID,
+		StreamRejectionReason reason, uint32_t retryAfter, bool dropOverLimit, StreamAdmission filterAction)
+	{
+		auto * packet = NewPacket ();
+		*packet = syn;
+		packet->from = nullptr;
+		RejectionOutcome outcome;
+		RejectSyn (packet, receiveStreamID, "test rejection", reason, retryAfter, dropOverLimit, filterAction,
+			&outcome);
+		return outcome;
 	}
 
 	// Bounded memory of streams that ended, or whose SYN was refused,
@@ -3489,6 +4074,7 @@ namespace stream
 		, m_ConnectionThrottle (owner->GetStreamingConnectionThrottle ())
 	{
 		UpdateConnectionLimits ();
+		ApplyOwnerPolicy ();
 	}
 
 	void StreamingDestination::SetOwner (std::shared_ptr<i2p::client::ClientDestination> owner)
@@ -3496,6 +4082,7 @@ namespace stream
 		m_Owner = std::move (owner);
 		m_ConnectionThrottle = m_Owner ? m_Owner->GetStreamingConnectionThrottle () : nullptr;
 		UpdateConnectionLimits ();
+		ApplyOwnerPolicy ();
 	}
 
 	void StreamingDestination::UpdateConnectionLimits ()
@@ -3742,13 +4329,21 @@ namespace stream
 			}
 			if (stream)
 				stream->HandleNextPacket (pending.release ());
-			else if (packet->IsEcho () && m_Owner->IsStreamingAnswerPings ())
+			else if (packet->IsEcho ())
 			{
-				// ping
-				LogPrint (eLogInfo, "Streaming: Ping received sSID=", sendStreamID);
-				auto s = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
-				s->SetPorts (lastFromPort, lastToPort);
-				s->HandlePing (pending.release ());
+				if (m_Owner->IsStreamingAnswerPings () && IsEchoAllowed (*packet))
+				{
+					// ping
+					LogPrint (eLogInfo, "Streaming: Ping received sSID=", sendStreamID);
+					auto s = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+					s->SetPorts (lastFromPort, lastToPort);
+					s->HandlePing (pending.release ());
+				}
+				else
+				{
+					LogSynRejection ("echo policy", sendStreamID);
+					DeletePacket (pending.release ());
+				}
 			}
 			else
 			{
@@ -3774,6 +4369,12 @@ namespace stream
 					DeletePacket (pending.release ());
 					return;
 				}
+				if (!IsEchoAllowed (*packet))
+				{
+					LogSynRejection ("echo policy", packet->GetReceiveStreamID ());
+					DeletePacket (pending.release ());
+					return;
+				}
 				std::shared_ptr<const PongHandler> pongHandler;
 				{
 					std::lock_guard<std::mutex> l (m_AcceptorMutex);
@@ -3789,7 +4390,8 @@ namespace stream
 			if (packet->IsSYN () && !packet->GetSeqn ()) // new incoming stream
 			{
 				uint32_t receiveStreamID = packet->GetReceiveStreamID ();
-				const auto decision = DecideSynAdmissionDetail (receiveStreamID, packet->from);
+				const auto peerIdentity = ExtractSynPeerIdentity (packet);
+				const auto decision = DecideSynAdmissionDetail (receiveStreamID, packet->from, peerIdentity);
 				switch (decision.admission)
 				{
 				case SynAdmission::eDuplicate:
@@ -3804,18 +4406,24 @@ namespace stream
 				case SynAdmission::eRecentlyClosed:
 					// A retransmitted SYN must not resurrect a connection that is
 					// already gone (Java ConnectionManager._recentlyClosed).
-					RejectSyn (pending.release (), receiveStreamID, "recently closed", false); // consumes the packet
+					RejectSyn (pending.release (), receiveStreamID, "recently closed", StreamRejectionReason::eNone);
+					return;
+				case SynAdmission::eAccessListDenied:
+					RejectSyn (pending.release (), receiveStreamID, "access list denied", decision.reason);
+					return;
+				case SynAdmission::eBlackListDenied:
+					RejectSyn (pending.release (), receiveStreamID, "blacklist denied", decision.reason);
 					return;
 				case SynAdmission::eOverLimit:
-					RejectSyn (pending.release (), receiveStreamID, "concurrent stream limit", true,
+					RejectSyn (pending.release (), receiveStreamID, "concurrent stream limit", decision.reason,
 						decision.retryAfter);
 					return;
 				case SynAdmission::eBacklogFull:
-					RejectSyn (pending.release (), receiveStreamID, "pending incoming backlog full", true,
-						decision.retryAfter);
+					RejectSyn (pending.release (), receiveStreamID, "pending incoming backlog full",
+						decision.reason, decision.retryAfter);
 					return;
 				case SynAdmission::eThrottled:
-					RejectSyn (pending.release (), receiveStreamID, "connection throttle", true,
+					RejectSyn (pending.release (), receiveStreamID, "connection throttle", decision.reason,
 						decision.retryAfter, decision.dropOverLimit);
 					return;
 				case SynAdmission::eAccept: break;
@@ -3823,20 +4431,14 @@ namespace stream
 				// Server-tunnel access filter (Java access/*). The decision is
 				// taken on the identity the SYN announces, before the stream is
 				// created, so a refused peer gets no SYNACK and never reaches
-				// an acceptor. A denial is silent (`drop`) or answered with one
-				// signed RESET (Java limitAction=reset).
-				switch (EvaluateIncoming (*packet))
+				// an acceptor. A denial follows the effective limitAction and
+				// carries retryAfter=0 (HTTP 429 without Retry-After).
+				const auto filterDecision = EvaluateIncomingDecision (*packet);
+				if (filterDecision.admission != StreamAdmission::eAllow)
 				{
-				case StreamAdmission::eDrop:
-					LogSynRejection ("access filter drop", receiveStreamID);
-					DeletePacket (pending.release ());
+					RejectSyn (pending.release (), receiveStreamID, "access filter denied",
+						StreamRejectionReason::eFilterDenied, 0, false, filterDecision.admission);
 					return;
-				case StreamAdmission::eReset:
-					LogSynRejection ("access filter deny", receiveStreamID);
-					RememberRecentlyClosed (receiveStreamID);
-					RejectSynWithReset (pending.release (), receiveStreamID);
-					return;
-				case StreamAdmission::eAllow: break;
 				}
 				auto incomingStream = CreateNewIncomingStream (receiveStreamID);
 				bool admitted = false;

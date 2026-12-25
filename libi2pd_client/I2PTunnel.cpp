@@ -1383,145 +1383,1329 @@ namespace client
 		}
 	}
 
-	I2PServerTunnelConnectionHTTP::I2PServerTunnelConnectionHTTP (std::shared_ptr<I2PService> owner,
-		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target,
-		const std::string & host, const std::string & XI2P, std::shared_ptr<boost::asio::ssl::context> sslCtx,
-		std::shared_ptr<I2PServerTunnelHTTPPolicy> policy)
-		: I2PTunnelConnection (owner, stream, target, sslCtx)
-		, m_RequestHeader (I2PTunnelHTTPHeader::Mode::ServerRequest, host, XI2P)
-		, m_ResponseHeader (I2PTunnelHTTPHeader::Mode::ServerResponse)
+	void I2PHTTPServerSession::AddAction (std::vector<I2PHTTPServerAction> & actions,
+		I2PHTTPServerActionType type, std::string data)
+	{
+		actions.push_back (I2PHTTPServerAction { type, std::move (data) });
+	}
+
+	void I2PHTTPServerSession::AddErrorResponse (std::vector<I2PHTTPServerAction> & actions, int status,
+		std::string_view reason)
+	{
+		std::string response = "HTTP/1.1 " + std::to_string (status) + " " + std::string (reason)
+			+ "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+		AddAction (actions, I2PHTTPServerActionType::WriteClient, std::move (response));
+	}
+
+	I2PHTTPServerSession::I2PHTTPServerSession (std::string host, std::string identity, bool keepAlive,
+		I2PHTTPServerPolicyGate policy, std::shared_ptr<HTTPGzipStats> gzipStats)
+		: m_Host (std::move (host))
+		, m_Identity (std::move (identity))
+		, m_KeepAliveEnabled (keepAlive)
 		, m_Policy (std::move (policy))
+		, m_GzipStats (std::move (gzipStats))
 	{
 	}
 
-	void I2PServerTunnelConnectionHTTP::RejectRequest (int status, std::string_view reason)
+	I2PHTTPServerSession::~I2PHTTPServerSession () = default;
+
+	void I2PHTTPServerSession::ClearResponseState ()
 	{
-		m_RequestRejected = true;
-		std::string response = "HTTP/1.1 " + std::to_string (status) + " " + std::string (reason)
-			+ "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-		// Terminate() closes the stream, whose closing state flushes the send
-		// buffer before the FIN, so the status line is not lost.
-		I2PTunnelConnection::WriteToStream (reinterpret_cast<const uint8_t *> (response.data ()), response.size ());
-		Terminate ();
+		m_ResponseStarted = false;
+		m_ResponseBodyMode = I2PHTTPServerBodyMode::NoBody;
+		m_ResponseRemaining = 0;
+		m_ResponseChunked.reset ();
+		m_ResponseReusable = false;
+		m_Gzip.reset ();
+		m_CompressionActive = false;
+		m_GzipDone = false;
+		m_ResponseHeader.reset ();
+	}
+
+	void I2PHTTPServerSession::ResetRequestState ()
+	{
+		m_RequestBodyKind = RequestBodyKind::None;
+		m_RequestBodyRemaining = 0;
+		m_RequestBodyComplete = true;
+		m_RequestChunked.reset ();
+		m_RequestHeaderSent = false;
+		m_RequestKeepAlive = false;
+		m_RequestHead = false;
+		m_RequestUpgrade = false;
+		m_UseGzip = false;
+		m_RequestHeaderOutput.clear ();
+		m_DeferredClient.clear ();
+		m_KeepAliveNext = false;
+		m_ResponseComplete = false;
+		ClearResponseState ();
+		m_RequestHeader.emplace (I2PTunnelHTTPHeader::Mode::ServerRequest, m_Host, m_Identity);
+		m_ResponseHeader.emplace (I2PTunnelHTTPHeader::Mode::ServerResponse);
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::StartNextRequest ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase == Phase::Closed) return actions;
+		if (m_RequestsStarted >= I2P_TUNNEL_HTTP_MAX_REQUESTS)
+		{
+			AddAction (actions, I2PHTTPServerActionType::CloseClient);
+			m_Phase = Phase::Closed;
+			return actions;
+		}
+		ResetRequestState ();
+		++m_RequestSerial;
+		++m_RequestsStarted;
+		m_Phase = Phase::RequestHeader;
+		if (!m_Pending.empty ())
+		{
+			std::string pending;
+			pending.swap (m_Pending);
+			auto more = FeedClient (pending);
+			for (auto & action : more) actions.push_back (std::move (action));
+		}
+		else
+			AddAction (actions, I2PHTTPServerActionType::RequestClientData);
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::Start ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase != Phase::Idle) return actions;
+		return StartNextRequest ();
+	}
+
+	void I2PHTTPServerSession::FailClose (std::vector<I2PHTTPServerAction> & actions)
+	{
+		if (m_Phase == Phase::Closed) return;
+		AddAction (actions, I2PHTTPServerActionType::CloseBackend);
+		AddAction (actions, I2PHTTPServerActionType::CloseClient);
+		m_Phase = Phase::Closed;
+		m_Pending.clear ();
+		m_DeferredClient.clear ();
+		m_RequestHeaderOutput.clear ();
+		m_RequestHeader.reset ();
+		m_ResponseChunked.reset ();
+		m_RequestChunked.reset ();
+		m_Gzip.reset ();
+	}
+
+	void I2PHTTPServerSession::EmitErrorAndClose (int status, std::string_view reason,
+		std::vector<I2PHTTPServerAction> & actions)
+	{
+		AddErrorResponse (actions, status, reason);
+		AddAction (actions, I2PHTTPServerActionType::CloseClient);
+		m_Phase = Phase::Closed;
+		m_Pending.clear ();
+		m_DeferredClient.clear ();
+		m_RequestHeaderOutput.clear ();
+		m_RequestHeader.reset ();
+		m_ResponseChunked.reset ();
+		m_RequestChunked.reset ();
+		m_Gzip.reset ();
+	}
+
+	bool I2PHTTPServerSession::HandleClientHeaderComplete (std::vector<I2PHTTPServerAction> & actions)
+	{
+		if (!m_RequestHeader) return false;
+		auto & parser = *m_RequestHeader;
+		std::string header (parser.HeaderOutput ());
+		std::string trailing (parser.Trailing ());
+		const auto decision = m_Policy ? m_Policy (header) : I2PHTTPServerPolicyDecision::eAllow;
+		if (decision == I2PHTTPServerPolicyDecision::eForbidden)
+		{
+			EmitErrorAndClose (403, "Forbidden", actions);
+			return false;
+		}
+		if (decision == I2PHTTPServerPolicyDecision::eTooManyRequests)
+		{
+			EmitErrorAndClose (429, "Too Many Requests", actions);
+			return false;
+		}
+		m_RequestHeaderOutput = std::move (header);
+		m_RequestKeepAlive = m_KeepAliveEnabled && parser.RequestKeepAliveEligible ();
+		m_RequestHead = parser.RequestMethod () == "HEAD";
+		m_RequestUpgrade = parser.RequestHasConnectionUpgrade ();
+		m_UseGzip = !m_RequestHead && !m_RequestUpgrade && m_GzipStats
+			&& m_GzipStats->enabled.load () && parser.GzipRequested ();
+		if (parser.RequestIsChunked ())
+		{
+			m_RequestBodyKind = RequestBodyKind::Chunked;
+			m_RequestChunked.emplace ();
+			m_RequestBodyComplete = false;
+		}
+		else if (auto length = parser.RequestContentLength (); length && *length > 0)
+		{
+			m_RequestBodyKind = RequestBodyKind::ContentLength;
+			m_RequestBodyRemaining = *length;
+			m_RequestBodyComplete = false;
+		}
+		else
+		{
+			m_RequestBodyKind = RequestBodyKind::None;
+			m_RequestBodyComplete = true;
+		}
+		if (m_RequestBodyKind != RequestBodyKind::None || m_RequestUpgrade) m_RequestKeepAlive = false;
+		if (trailing.size () > I2P_TUNNEL_HTTP_MAX_PIPELINE_BYTES)
+		{
+			FailClose (actions);
+			return false;
+		}
+		if (m_RequestBodyKind == RequestBodyKind::None)
+		{
+			// Coalesced bytes are the next request, never a raw body prefix.
+			m_Pending = std::move (trailing);
+		}
+		else
+		{
+			if (m_RequestBodyKind == RequestBodyKind::ContentLength)
+			{
+				if (trailing.size () > m_RequestBodyRemaining)
+				{
+					FailClose (actions);
+					return false;
+				}
+			}
+			else
+			{
+				I2PHTTPChunkedTracker scratch;
+				const auto result = scratch.Feed (trailing);
+				if (result == I2PHTTPChunkedTracker::Result::Rejected
+					|| (scratch.Complete () && scratch.Consumed () != trailing.size ()))
+				{
+					FailClose (actions);
+					return false;
+				}
+			}
+			m_DeferredClient = std::move (trailing);
+		}
+		m_Phase = Phase::BackendConnecting;
+		AddAction (actions, I2PHTTPServerActionType::OpenBackend);
+		return true;
+	}
+
+	bool I2PHTTPServerSession::AppendRequestBody (std::string_view input,
+		std::vector<I2PHTTPServerAction> & actions)
+	{
+		if (m_RequestBodyKind == RequestBodyKind::None) return true;
+		if (m_RequestBodyKind == RequestBodyKind::ContentLength)
+		{
+			if (input.size () > m_RequestBodyRemaining) return false;
+			if (!input.empty ())
+				AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::string (input));
+			m_RequestBodyRemaining -= input.size ();
+			if (!m_RequestBodyRemaining) m_RequestBodyComplete = true;
+			return true;
+		}
+		if (!m_RequestChunked) return false;
+		if (input.empty ()) return true;
+		const auto result = m_RequestChunked->Feed (input);
+		if (result == I2PHTTPChunkedTracker::Result::Rejected) return false;
+		const size_t consumed = m_RequestChunked->Consumed ();
+		if (consumed < input.size ()) return false;
+		if (consumed)
+			AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::string (input.substr (0, consumed)));
+		if (m_RequestChunked->Complete ()) m_RequestBodyComplete = true;
+		return true;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnBackendConnected ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase != Phase::BackendConnecting) return actions;
+		std::vector<I2PHTTPServerAction> bodyActions;
+		bool ok = true;
+		if (m_RequestBodyKind != RequestBodyKind::None && !m_DeferredClient.empty ())
+			ok = AppendRequestBody (m_DeferredClient, bodyActions);
+		m_DeferredClient.clear ();
+		if (!ok)
+		{
+			FailClose (actions);
+			return actions;
+		}
+		AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::move (m_RequestHeaderOutput));
+		m_RequestHeaderOutput.clear ();
+		for (auto & action : bodyActions) actions.push_back (std::move (action));
+		m_RequestHeaderSent = true;
+		m_Phase = Phase::Active;
+		if (m_RequestBodyKind != RequestBodyKind::None && !m_RequestBodyComplete)
+			AddAction (actions, I2PHTTPServerActionType::RequestClientData);
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::FeedClient (std::string_view input)
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::Idle) return actions;
+		if (m_Phase == Phase::Upgraded)
+		{
+			if (!input.empty ())
+				AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::string (input));
+			return actions;
+		}
+		if (m_Phase == Phase::WaitingClientFlush)
+		{
+			if (m_KeepAliveNext && input.size () <= I2P_TUNNEL_HTTP_MAX_PIPELINE_BYTES - m_Pending.size ())
+				m_Pending.append (input);
+			return actions;
+		}
+		if (m_Phase == Phase::BackendConnecting)
+		{
+			auto & target = m_RequestBodyKind == RequestBodyKind::None ? m_Pending : m_DeferredClient;
+			if (input.size () > I2P_TUNNEL_HTTP_MAX_PIPELINE_BYTES - target.size ())
+			{
+				FailClose (actions);
+				return actions;
+			}
+			target.append (input);
+			return actions;
+		}
+		if (m_Phase == Phase::RequestHeader)
+		{
+			if (!m_RequestHeader) return actions;
+			switch (m_RequestHeader->Feed (input))
+			{
+			case I2PTunnelHTTPHeader::Result::Incomplete:
+				if (!input.empty ()) AddAction (actions, I2PHTTPServerActionType::RequestClientData);
+				return actions;
+			case I2PTunnelHTTPHeader::Result::Rejected:
+				AddAction (actions, I2PHTTPServerActionType::CloseClient);
+				m_Phase = Phase::Closed;
+				m_Pending.clear ();
+				m_DeferredClient.clear ();
+				m_RequestHeader.reset ();
+				return actions;
+			case I2PTunnelHTTPHeader::Result::Complete:
+				HandleClientHeaderComplete (actions);
+				return actions;
+			}
+		}
+		if (m_Phase != Phase::Active) return actions;
+		if (m_RequestBodyKind != RequestBodyKind::None && !m_RequestBodyComplete)
+		{
+			if (!AppendRequestBody (input, actions))
+			{
+				actions.clear ();
+				FailClose (actions);
+				return actions;
+			}
+			if (!m_RequestBodyComplete) AddAction (actions, I2PHTTPServerActionType::RequestClientData);
+			return actions;
+		}
+		if (m_RequestBodyKind != RequestBodyKind::None)
+		{
+			// A request body connection is not reusable; bytes after the
+			// declared body are ambiguous and must not reach a backend.
+			FailClose (actions);
+			return actions;
+		}
+		// Response is in progress or pending. Buffer bounded pipelined bytes;
+		// never forward them to the backend outside a parsed request.
+		if (input.size () > I2P_TUNNEL_HTTP_MAX_PIPELINE_BYTES - m_Pending.size ())
+		{
+			FailClose (actions);
+			return actions;
+		}
+		m_Pending.append (input);
+		return actions;
+	}
+
+	bool I2PHTTPServerSession::AppendResponseOutput (std::string_view input,
+		std::vector<I2PHTTPServerAction> & actions)
+	{
+		if (input.empty ()) return true;
+		if (m_UseGzip)
+		{
+			if (!m_Gzip) m_Gzip = std::make_unique<HTTPGzipFilter> ();
+			if (!m_GzipStats)
+			{
+				FailClose (actions);
+				return false;
+			}
+			switch (m_Gzip->Feed (input, true, m_GzipStats.get ()))
+			{
+			case HTTPGzipFilter::Result::Pass:
+				AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (input));
+				return true;
+			case HTTPGzipFilter::Result::Pending:
+				m_CompressionActive = true;
+				m_ResponseReusable = false;
+				return true;
+			case HTTPGzipFilter::Result::Done:
+				m_CompressionActive = true;
+				m_ResponseReusable = false;
+				m_GzipDone = true;
+				AddAction (actions, I2PHTTPServerActionType::WriteClient,
+					std::string (m_Gzip->Output ()));
+				return true;
+			case HTTPGzipFilter::Result::Reject:
+				FailClose (actions);
+				return false;
+			}
+		}
+		AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (input));
+		return true;
+	}
+
+	void I2PHTTPServerSession::CompleteResponse (std::vector<I2PHTTPServerAction> & actions)
+	{
+		if (m_Phase != Phase::Active) return;
+		if (m_CompressionActive && !m_GzipDone)
+		{
+			FailClose (actions);
+			return;
+		}
+		m_ResponseComplete = true;
+		m_KeepAliveNext = m_ResponseReusable && !m_CompressionActive && !m_RequestUpgrade
+			&& m_RequestBodyComplete && m_RequestsStarted < I2P_TUNNEL_HTTP_MAX_REQUESTS;
+		AddAction (actions, I2PHTTPServerActionType::CloseBackend);
+		m_Phase = Phase::WaitingClientFlush;
+	}
+
+	bool I2PHTTPServerSession::ProcessResponseHeader (std::vector<I2PHTTPServerAction> & actions,
+		std::string_view trailing)
+	{
+		if (!m_ResponseHeader) return false;
+		auto & header = *m_ResponseHeader;
+		const int status = header.ResponseStatus ();
+		const bool upgrade = m_RequestUpgrade && status == 101 && header.ResponseHasConnectionUpgrade ();
+		m_ResponseStarted = true;
+		if (upgrade)
+		{
+			std::string output (header.HeaderOutput ());
+			AddAction (actions, I2PHTTPServerActionType::WriteClient, std::move (output));
+			if (!trailing.empty ())
+				AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (trailing));
+			if (!m_Pending.empty ())
+			{
+				AddAction (actions, I2PHTTPServerActionType::WriteBackend, std::move (m_Pending));
+				m_Pending.clear ();
+			}
+			m_ResponseReusable = false;
+			m_ResponseBodyMode = I2PHTTPServerBodyMode::NoBody;
+			m_Phase = Phase::Upgraded;
+			AddAction (actions, I2PHTTPServerActionType::RequestClientData);
+			return true;
+		}
+		m_ResponseBodyMode = header.ResponseBodyMode (m_RequestHead);
+		m_ResponseRemaining = 0;
+		m_ResponseChunked.reset ();
+		if (m_ResponseBodyMode == I2PHTTPServerBodyMode::ContentLength)
+			m_ResponseRemaining = header.ResponseContentLength ().value_or (0);
+		else if (m_ResponseBodyMode == I2PHTTPServerBodyMode::Chunked)
+			m_ResponseChunked.emplace ();
+		m_ResponseReusable = m_RequestKeepAlive && header.ResponseKeepAliveEligible () && !m_RequestUpgrade;
+		std::string output (header.HeaderOutput ());
+		if (!header.ResponseOutputHasConnectionClose () && !header.ResponseHasConnectionUpgrade ()
+			&& !m_ResponseReusable)
+		{
+			if (!InsertHTTPConnectionClose (output))
+			{
+				FailClose (actions);
+				return false;
+			}
+		}
+		if (m_UseGzip) m_Gzip = std::make_unique<HTTPGzipFilter> ();
+		if (!AppendResponseOutput (output, actions)) return false;
+		if (!trailing.empty () || m_ResponseBodyMode == I2PHTTPServerBodyMode::NoBody
+			|| (m_ResponseBodyMode == I2PHTTPServerBodyMode::ContentLength && !m_ResponseRemaining))
+			return ProcessResponseBody (trailing, actions);
+		return true;
+	}
+
+	bool I2PHTTPServerSession::ProcessResponseBody (std::string_view input,
+		std::vector<I2PHTTPServerAction> & actions)
+	{
+		switch (m_ResponseBodyMode)
+		{
+		case I2PHTTPServerBodyMode::NoBody:
+			if (!input.empty ())
+			{
+				FailClose (actions);
+				return false;
+			}
+			CompleteResponse (actions);
+			return true;
+		case I2PHTTPServerBodyMode::ContentLength:
+			if (!m_ResponseRemaining)
+			{
+				if (!input.empty ())
+				{
+					FailClose (actions);
+					return false;
+				}
+				CompleteResponse (actions);
+				return true;
+			}
+			if (input.empty ()) return true;
+			if (input.size () > m_ResponseRemaining)
+			{
+				FailClose (actions);
+				return false;
+			}
+			if (!AppendResponseOutput (input, actions)) return false;
+			m_ResponseRemaining -= input.size ();
+			if (!m_ResponseRemaining) CompleteResponse (actions);
+			return true;
+		case I2PHTTPServerBodyMode::Chunked:
+			if (input.empty ()) return true;
+			if (!m_ResponseChunked)
+			{
+				FailClose (actions);
+				return false;
+			}
+			{
+				const auto result = m_ResponseChunked->Feed (input);
+				if (result == I2PHTTPChunkedTracker::Result::Rejected)
+				{
+					FailClose (actions);
+					return false;
+				}
+				const size_t consumed = m_ResponseChunked->Consumed ();
+				if (consumed < input.size ())
+				{
+					FailClose (actions);
+					return false;
+				}
+				if (consumed && !AppendResponseOutput (input.substr (0, consumed), actions)) return false;
+				if (m_ResponseChunked->Complete ()) CompleteResponse (actions);
+				return true;
+			}
+		case I2PHTTPServerBodyMode::CloseDelimited:
+			if (!AppendResponseOutput (input, actions)) return false;
+			return true;
+		}
+		return false;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::FeedBackend (std::string_view input)
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::WaitingClientFlush || m_Phase == Phase::Idle)
+			return actions;
+		if (m_Phase == Phase::Upgraded)
+		{
+			if (!input.empty ())
+				AddAction (actions, I2PHTTPServerActionType::WriteClient, std::string (input));
+			return actions;
+		}
+		if (m_Phase != Phase::Active) return actions;
+		if (!m_ResponseStarted)
+		{
+			if (!m_ResponseHeader) return actions;
+			switch (m_ResponseHeader->Feed (input))
+			{
+			case I2PTunnelHTTPHeader::Result::Incomplete: return actions;
+			case I2PTunnelHTTPHeader::Result::Rejected: FailClose (actions); return actions;
+			case I2PTunnelHTTPHeader::Result::Complete:
+			{
+				std::string trailing (m_ResponseHeader->Trailing ());
+				ProcessResponseHeader (actions, trailing);
+				return actions;
+			}
+			}
+		}
+		ProcessResponseBody (input, actions);
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnBackendEof ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::WaitingClientFlush || m_Phase == Phase::Idle
+			|| m_Phase == Phase::RequestHeader || m_Phase == Phase::BackendConnecting)
+			return actions;
+		if (m_Phase == Phase::Upgraded)
+		{
+			AddAction (actions, I2PHTTPServerActionType::CloseBackend);
+			m_KeepAliveNext = false;
+			m_Phase = Phase::WaitingClientFlush;
+			return actions;
+		}
+		if (m_Phase != Phase::Active) return actions;
+		if (!m_ResponseStarted)
+		{
+			FailClose (actions);
+			return actions;
+		}
+		if (m_ResponseBodyMode == I2PHTTPServerBodyMode::CloseDelimited && !m_ResponseComplete)
+			CompleteResponse (actions);
+		else
+			FailClose (actions);
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnBackendFailure ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::Idle || m_Phase == Phase::RequestHeader)
+			return actions;
+		FailClose (actions);
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnClientEof ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::Idle) return actions;
+		if (m_Phase == Phase::RequestHeader)
+		{
+			AddAction (actions, I2PHTTPServerActionType::CloseClient);
+			m_Phase = Phase::Closed;
+			m_Pending.clear ();
+			m_DeferredClient.clear ();
+			m_RequestHeader.reset ();
+			return actions;
+		}
+		FailClose (actions);
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnHeaderTimeout ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase != Phase::RequestHeader) return actions;
+		if (m_RequestsStarted <= 1)
+			EmitErrorAndClose (408, "Request Timeout", actions);
+		else
+		{
+			AddAction (actions, I2PHTTPServerActionType::CloseClient);
+			m_Phase = Phase::Closed;
+			m_Pending.clear ();
+			m_DeferredClient.clear ();
+			m_RequestHeader.reset ();
+		}
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnIoTimeout ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase == Phase::Closed || m_Phase == Phase::Idle) return actions;
+		FailClose (actions);
+		return actions;
+	}
+
+	std::vector<I2PHTTPServerAction> I2PHTTPServerSession::OnClientWritesDrained ()
+	{
+		std::vector<I2PHTTPServerAction> actions;
+		if (m_Phase != Phase::WaitingClientFlush) return actions;
+		if (m_KeepAliveNext) return StartNextRequest ();
+		AddAction (actions, I2PHTTPServerActionType::CloseClient);
+		m_Phase = Phase::Closed;
+		m_Pending.clear ();
+		m_DeferredClient.clear ();
+		return actions;
+	}
+
+	I2PServerTunnelConnectionHTTP::I2PServerTunnelConnectionHTTP (std::shared_ptr<I2PService> owner,
+		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target,
+		const std::string & host, const std::string & XI2P, std::shared_ptr<boost::asio::ssl::context> sslCtx,
+		std::shared_ptr<I2PServerTunnelHTTPPolicy> policy, bool keepAlive)
+		: I2PTunnelConnection (owner, stream, target, nullptr)
+		, m_Policy (std::move (policy))
+		, m_Host (host)
+		, m_Identity (XI2P)
+		, m_Target (target)
+		, m_SSLCtx (std::move (sslCtx))
+		, m_KeepAlive (keepAlive)
+	{
+		auto policyGate = [policy = m_Policy, weakStream = std::weak_ptr<i2p::stream::Stream> (stream)] (
+			std::string_view header)
+		{
+			if (!policy) return I2PHTTPServerPolicyDecision::eAllow;
+			auto peerStream = weakStream.lock ();
+			auto origin = peerStream ? peerStream->GetRemoteIdentity () : nullptr;
+			switch (policy->Check (header, i2p::util::GetMonotonicSeconds (),
+				origin ? &origin->GetIdentHash () : nullptr))
+			{
+			case I2PServerTunnelRequestDecision::eForbidden:
+				return I2PHTTPServerPolicyDecision::eForbidden;
+			case I2PServerTunnelRequestDecision::eTooManyRequests:
+				return I2PHTTPServerPolicyDecision::eTooManyRequests;
+			case I2PServerTunnelRequestDecision::eAllow: break;
+			}
+			return I2PHTTPServerPolicyDecision::eAllow;
+		};
+		std::shared_ptr<HTTPGzipStats> stats;
+		if (auto service = GetOwner ()) stats = service->HTTPCompression ();
+		m_Session = std::make_unique<I2PHTTPServerSession> (m_Host, m_Identity, m_KeepAlive,
+			std::move (policyGate), std::move (stats));
+	}
+
+	I2PServerTunnelConnectionHTTP::~I2PServerTunnelConnectionHTTP ()
+	{
+		m_Terminated = true;
+		CloseBackend ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::Connect (bool isUniqueLocal)
+	{
+		m_UniqueLocal = isUniqueLocal;
+		m_LocalAddress.reset ();
+		StartHttpSession ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::Connect (const boost::asio::ip::address & localAddress)
+	{
+		m_LocalAddress = localAddress;
+		m_UniqueLocal = false;
+		StartHttpSession ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::StartHttpSession ()
+	{
+		if (m_SessionStarted || m_Terminated || !m_Session) return;
+		m_SessionStarted = true;
+		ExecuteActions (m_Session->Start ());
+	}
+
+	void I2PServerTunnelConnectionHTTP::Established ()
+	{
+		// The HTTP connection opens a fresh backend per request.
+	}
+
+	void I2PServerTunnelConnectionHTTP::OnConnectionEnded ()
+	{
+		if (m_Terminated || !m_Session) return;
+		ExecuteActions (m_Session->OnClientEof ());
+	}
+
+	void I2PServerTunnelConnectionHTTP::Terminate ()
+	{
+		if (m_Terminated) return;
+		m_Terminated = true;
+		m_ClientReadWanted = false;
+		m_CloseClientAfterDrain = false;
+		m_HeaderTimer.reset ();
+		m_ResponseTimer.reset ();
+		m_IoTimer.reset ();
+		CloseBackend ();
+		m_ClientWriteQueue.clear ();
+		m_ClientWriteActive.reset ();
+		m_ClientQueuedBytes = 0;
+		m_Session.reset ();
+		I2PTunnelConnection::Terminate ();
 	}
 
 	void I2PServerTunnelConnectionHTTP::Write (const uint8_t * buf, size_t len)
 	{
-		if (m_Compression) return Terminate ();
-		if (m_RequestHeader.State () == I2PTunnelHTTPHeader::Result::Complete)
-		{
-			I2PTunnelConnection::Write (buf, len);
-			return;
-		}
-		switch (m_RequestHeader.Feed ({ reinterpret_cast<const char *> (buf), len }))
-		{
-		case I2PTunnelHTTPHeader::Result::Complete:
-		{
-			const auto & output = m_RequestHeader.Output ();
-			if (m_Policy)
-			{
-				auto stream = GetStream ();
-				auto origin = stream ? stream->GetRemoteIdentity () : nullptr;
-				switch (m_Policy->Check (output, i2p::util::GetMonotonicSeconds (),
-					origin ? &origin->GetIdentHash () : nullptr))
-				{
-				case I2PServerTunnelRequestDecision::eForbidden:
-					// rejectInproxy/rejectReferer/rejectUserAgents. The header
-					// bytes are never logged.
-					LogPrint (eLogInfo, "I2PTunnel: server tunnel refused a request (403)");
-					RejectRequest (403, "Forbidden");
-					return;
-				case I2PServerTunnelRequestDecision::eTooManyRequests:
-					LogPrint (eLogInfo, "I2PTunnel: server tunnel throttled a request (429)");
-					RejectRequest (429, "Too Many Requests");
-					return;
-				case I2PServerTunnelRequestDecision::eAllow: break;
-				}
-			}
-			if (m_RequestHeader.GzipRequested ())
-			{
-				if (auto owner = GetOwner ())
-				{
-					auto stats = owner->HTTPCompression ();
-					if (stats && stats->enabled.load ()) m_Compression = std::move (stats);
-				}
-			}
-			// The parser owns this output until connection destruction. It is
-			// never mutated after completion, including by response parsing.
-			I2PTunnelConnection::Write (reinterpret_cast<const uint8_t *> (output.data ()), output.size ());
-			break;
-		}
-		case I2PTunnelHTTPHeader::Result::Incomplete: StreamReceive (); break;
-		case I2PTunnelHTTPHeader::Result::Rejected:
-			LogPrint (eLogError, "I2PTunnel: HTTP request header exceeds bounds");
-			Terminate ();
-			break;
-		}
-	}
-
-	void I2PServerTunnelConnectionHTTP::SendResponse (std::string_view input)
-	{
-		if (m_Compression)
-		{
-			using Result = HTTPGzipFilter::Result;
-			switch (m_Gzip.Feed (input, true, m_Compression.get ()))
-			{
-				case Result::Pass: break;
-				case Result::Pending:
-				{
-					if (m_GzipDeadline) return;
-					try
-					{
-						using Timer = boost::asio::steady_timer;
-						auto owner = GetOwner ();
-						if (!owner) return Terminate ();
-						auto deadline = std::make_shared<Timer> (owner->GetService (), std::chrono::seconds (30));
-						deadline->async_wait ([weak = weak_from_this (), active = std::weak_ptr<Timer> (deadline)]
-							(const boost::system::error_code & ec)
-						{
-							if (ec || active.expired ()) return;
-							if (auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (weak.lock ()))
-								self->Terminate ();
-						});
-						m_GzipDeadline = std::move (deadline);
-					}
-					catch (...) { Terminate (); }
-					return;
-				}
-				case Result::Done:
-					// AsyncSend owns a copy. Queue the FIN after
-					// this single bounded response, as for refusal.
-					m_GzipDeadline.reset ();
-					input = m_Gzip.Output ();
-					I2PTunnelConnection::WriteToStream (
-						reinterpret_cast<const uint8_t *> (input.data ()), input.size ());
-					return Terminate ();
-				case Result::Reject: return Terminate ();
-			}
-		}
-		I2PTunnelConnection::WriteToStream (reinterpret_cast<const uint8_t *> (input.data ()), input.size ());
+		m_StreamReadActive = false;
+		if (m_Terminated || !m_Session) return;
+		const std::string_view input = len && buf
+			? std::string_view (reinterpret_cast<const char *> (buf), len)
+			: std::string_view {};
+		ExecuteActions (m_Session->FeedClient (input));
 	}
 
 	void I2PServerTunnelConnectionHTTP::WriteToStream (const uint8_t * buf, size_t len)
 	{
-		if (m_ResponseHeader.State () == I2PTunnelHTTPHeader::Result::Complete)
+		if (m_Terminated || !m_Session || !buf || !len) return;
+		ExecuteActions (m_Session->FeedBackend (
+			std::string_view (reinterpret_cast<const char *> (buf), len)));
+	}
+
+	void I2PServerTunnelConnectionHTTP::ExecuteActions (std::vector<I2PHTTPServerAction> actions)
+	{
+		if (m_Terminated) return;
+		for (auto & action : actions)
 		{
-			SendResponse ({ reinterpret_cast<const char *> (buf), len });
+			if (m_Terminated) break;
+			switch (action.type)
+			{
+			case I2PHTTPServerActionType::OpenBackend: OpenBackend (); break;
+			case I2PHTTPServerActionType::WriteBackend: QueueBackendWrite (std::move (action.data)); break;
+			case I2PHTTPServerActionType::WriteClient: QueueClientWrite (std::move (action.data)); break;
+			case I2PHTTPServerActionType::CloseBackend: CloseBackend (); break;
+			case I2PHTTPServerActionType::CloseClient:
+				m_CloseClientAfterDrain = true;
+				m_ClientReadWanted = false;
+				CloseBackend ();
+				break;
+			case I2PHTTPServerActionType::RequestClientData:
+				m_ClientReadWanted = true;
+				break;
+			}
+		}
+		if (m_Terminated) return;
+		UpdateDeadlines ();
+		PumpBackendWrites ();
+		PumpClientWrites ();
+		RequestClientRead ();
+		OnClientWritesDrained ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::OpenBackend ()
+	{
+		CloseBackend ();
+		if (m_Terminated) return;
+		auto owner = GetOwner ();
+		auto stream = GetStream ();
+		if (!owner || !stream) return Terminate ();
+		auto backend = std::make_shared<BackendContext> (owner->GetService (), ++m_BackendGeneration);
+		m_Backend = backend;
+		boost::system::error_code ec;
+		const auto protocol = m_Target.address ().is_v6 () ? boost::asio::ip::tcp::v6 ()
+															: boost::asio::ip::tcp::v4 ();
+		bool opened = false;
+#ifdef __linux__
+		if (!m_LocalAddress && m_UniqueLocal && m_Target.address ().is_loopback ())
+		{
+			auto identity = stream->GetRemoteIdentity ();
+			if (!identity) return Terminate ();
+			const auto ident = identity->GetIdentHash ();
+			if (m_Target.address ().is_v4 ())
+			{
+				backend->socket->open (boost::asio::ip::tcp::v4 (), ec);
+				if (!ec)
+				{
+					MapToLoopback (backend->socket, ident, true);
+					opened = true;
+				}
+			}
+			else if (m_Target.address ().is_v6 ())
+			{
+				backend->socket->open (boost::asio::ip::tcp::v6 (), ec);
+				if (!ec)
+				{
+					MapToLoopback (backend->socket, ident, false);
+					opened = true;
+				}
+			}
+			else
+				return Terminate ();
+		}
+#else
+		(void)opened;
+#endif
+		if (!opened && !ec)
+		{
+			if (m_LocalAddress)
+			{
+				backend->socket->open (protocol, ec);
+				if (ec)
+				{
+					LogPrint (eLogError, "I2PTunnel: Can't open HTTP backend socket: ", ec.message ());
+					return Terminate ();
+				}
+				backend->socket->bind (boost::asio::ip::tcp::endpoint (*m_LocalAddress, 0), ec);
+				if (ec)
+				{
+					LogPrint (eLogError, "I2PTunnel: Can't bind HTTP backend socket: ", ec.message ());
+					return Terminate ();
+				}
+			}
+			else
+			{
+				backend->socket->open (protocol, ec);
+				if (ec)
+				{
+					LogPrint (eLogError, "I2PTunnel: Can't open HTTP backend socket: ", ec.message ());
+					return Terminate ();
+				}
+			}
+		}
+		else if (ec)
+		{
+			LogPrint (eLogError, "I2PTunnel: Can't open HTTP backend socket: ", ec.message ());
+			return Terminate ();
+		}
+		I2PTunnelSetSocketOptions (backend->socket);
+		if (m_SSLCtx)
+		{
+			auto server = dynamic_cast<I2PServerTunnel *> (owner.get ());
+			backend->tls = server ? server->BackendTLS () : nullptr;
+			if (!server || !backend->tls)
+			{
+				LogPrint (eLogError, "I2PTunnel: HTTP backend TLS is unavailable");
+				return Terminate ();
+			}
+			backend->ssl = std::make_shared<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> (
+				*backend->socket, *m_SSLCtx);
+			if (!server->ConfigureBackendTLS (backend->ssl->native_handle (), stream->GetLocalPort ()))
+			{
+				backend->tls->Record (BackendTLSObservation::Result::Setup);
+				LogPrint (eLogError, "I2PTunnel: Unable to bind HTTP backend TLS identity");
+				return Terminate ();
+			}
+		}
+		backend->connecting = true;
+		ArmIoTimer (std::chrono::seconds (15));
+		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+		try
+		{
+			backend->socket->async_connect (m_Target,
+				[weak, backend] (const boost::system::error_code & error)
+				{
+					if (auto base = weak.lock ())
+						std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
+							->HandleBackendConnected (backend, error);
+				});
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "I2PTunnel: HTTP backend connect failed");
+			Terminate ();
+		}
+	}
+
+	void I2PServerTunnelConnectionHTTP::CloseBackend ()
+	{
+		auto backend = std::move (m_Backend);
+		m_BackendWriteQueue.clear ();
+		m_BackendWriteActive.reset ();
+		m_BackendQueuedBytes = 0;
+		if (!backend) return;
+		backend->connecting = false;
+		backend->handshaking = false;
+		backend->reading = false;
+		if (backend->socket && backend->socket->is_open ())
+		{
+			boost::system::error_code ignored;
+			backend->socket->shutdown (boost::asio::ip::tcp::socket::shutdown_send, ignored);
+			backend->socket->close (ignored);
+		}
+	}
+
+	void I2PServerTunnelConnectionHTTP::FailBackend (std::string_view reason, bool tlsTimeout)
+	{
+		LogPrint (eLogError, "I2PTunnel: HTTP backend failure: ", reason);
+		if (tlsTimeout && m_Backend && m_Backend->tls) m_Backend->tls->Record (BackendTLSObservation::Result::Timeout);
+		if (m_Session) ExecuteActions (m_Session->OnBackendFailure ());
+		else Terminate ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleBackendConnected (
+		const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode)
+	{
+		if (m_Terminated || m_Backend != backend) return;
+		backend->connecting = false;
+		if (ecode)
+		{
+			if (backend->tls) backend->tls->Record (BackendTLSObservation::Result::Connect);
+			LogPrint (eLogError, "I2PTunnel: HTTP backend connect error: ", ecode.message ());
+			if (m_Session) ExecuteActions (m_Session->OnBackendFailure ());
 			return;
 		}
-		switch (m_ResponseHeader.Feed ({ reinterpret_cast<const char *> (buf), len }))
+		if (backend->ssl)
 		{
-		case I2PTunnelHTTPHeader::Result::Complete:
-		{
-			SendResponse (m_ResponseHeader.Output ());
-			break;
+			backend->handshaking = true;
+			ArmIoTimer (std::chrono::seconds (15));
+			std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+			try
+			{
+				backend->ssl->async_handshake (boost::asio::ssl::stream_base::client,
+					[weak, backend] (const boost::system::error_code & error)
+					{
+						if (auto base = weak.lock ())
+							std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
+								->HandleBackendHandshake (backend, error);
+					});
+			}
+			catch (const std::exception &)
+			{
+				if (backend->tls) backend->tls->Record (BackendTLSObservation::Result::Setup);
+				LogPrint (eLogError, "I2PTunnel: HTTP backend TLS handshake setup failed");
+				if (m_Session) ExecuteActions (m_Session->OnBackendFailure ());
+				else Terminate ();
+			}
+			return;
 		}
-		case I2PTunnelHTTPHeader::Result::Incomplete: Receive (); break;
-		case I2PTunnelHTTPHeader::Result::Rejected:
-			LogPrint (eLogError, "I2PTunnel: HTTP response header exceeds bounds");
+		ArmIoTimer (I2P_TUNNEL_HTTP_IO_IDLE_TIMEOUT);
+		if (m_Session) ExecuteActions (m_Session->OnBackendConnected ());
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleBackendHandshake (
+		const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode)
+	{
+		if (m_Terminated || m_Backend != backend) return;
+		backend->handshaking = false;
+		if (!backend->tls || !backend->ssl
+			|| !backend->tls->Finish (backend->ssl->native_handle (), !ecode))
+		{
+			LogPrint (eLogError, "I2PTunnel: HTTP backend TLS handshake failed");
+			if (m_Session) ExecuteActions (m_Session->OnBackendFailure ());
+			return;
+		}
+		ArmIoTimer (I2P_TUNNEL_HTTP_IO_IDLE_TIMEOUT);
+		if (m_Session) ExecuteActions (m_Session->OnBackendConnected ());
+	}
+
+	void I2PServerTunnelConnectionHTTP::QueueBackendWrite (std::string data)
+	{
+		if (m_Terminated || data.empty ()) return;
+		if (!m_Backend)
+		{
 			Terminate ();
-			break;
+			return;
 		}
+		constexpr size_t MAX_BACKEND_QUEUE = 128 * 1024;
+		const size_t activeBytes = m_BackendWriteActive ? m_BackendWriteActive->size () : 0;
+		if (data.size () > MAX_BACKEND_QUEUE
+			|| m_BackendQueuedBytes + activeBytes > MAX_BACKEND_QUEUE - data.size ())
+		{
+			LogPrint (eLogError, "I2PTunnel: HTTP backend request buffer exceeded");
+			Terminate ();
+			return;
+		}
+		auto buffer = std::make_shared<std::string> (std::move (data));
+		m_BackendQueuedBytes += buffer->size ();
+		m_BackendWriteQueue.push_back (std::move (buffer));
+		PumpBackendWrites ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::PumpBackendWrites ()
+	{
+		if (m_Terminated || !m_Backend || m_Backend->connecting || m_Backend->handshaking
+			|| m_BackendWriteActive || m_BackendWriteQueue.empty ())
+			return;
+		auto backend = m_Backend;
+		auto buffer = std::move (m_BackendWriteQueue.front ());
+		m_BackendWriteQueue.pop_front ();
+		m_BackendQueuedBytes -= buffer->size ();
+		m_BackendWriteActive = buffer;
+		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+		auto handler = [weak, backend, buffer] (const boost::system::error_code & error, size_t bytes)
+		{
+			if (auto base = weak.lock ())
+				std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
+					->HandleBackendWrite (backend, buffer, error, bytes);
+		};
+		try
+		{
+			if (backend->ssl)
+				boost::asio::async_write (*backend->ssl,
+					boost::asio::buffer (buffer->data (), buffer->size ()), std::move (handler));
+			else
+				boost::asio::async_write (*backend->socket,
+					boost::asio::buffer (buffer->data (), buffer->size ()), std::move (handler));
+		}
+		catch (const std::exception &)
+		{
+			m_BackendWriteActive.reset ();
+			FailBackend ("write setup failed");
+		}
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleBackendWrite (
+		const std::shared_ptr<BackendContext> & backend, const std::shared_ptr<std::string> & buffer,
+		const boost::system::error_code & ecode, size_t bytes)
+	{
+		if (m_Terminated || m_Backend != backend) return;
+		if (m_BackendWriteActive == buffer) m_BackendWriteActive.reset ();
+		if (ecode || bytes != buffer->size ())
+		{
+			if (ecode != boost::asio::error::operation_aborted)
+				LogPrint (eLogError, "I2PTunnel: HTTP backend write error: ", ecode.message ());
+			FailBackend ("write failed");
+			return;
+		}
+		ArmIoTimer (I2P_TUNNEL_HTTP_IO_IDLE_TIMEOUT);
+		PumpBackendWrites ();
+		RequestClientRead ();
+		StartBackendRead ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::StartBackendRead ()
+	{
+		if (m_Terminated || !m_Backend || m_Backend->connecting || m_Backend->handshaking
+			|| m_Backend->reading || !m_Session || !m_Session->CanReadBackend ()
+			|| m_CloseClientAfterDrain)
+			return;
+		constexpr size_t CLIENT_WRITE_HIGH_WATER = 64 * 1024;
+		const size_t clientQueued = m_ClientQueuedBytes
+			+ (m_ClientWriteActive ? m_ClientWriteActive->size () : 0);
+		if (clientQueued >= CLIENT_WRITE_HIGH_WATER) return;
+		auto backend = m_Backend;
+		backend->reading = true;
+		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+		auto handler = [weak, backend] (const boost::system::error_code & error, size_t bytes)
+		{
+			if (auto base = weak.lock ())
+				std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
+					->HandleBackendRead (backend, error, bytes);
+		};
+		try
+		{
+			if (backend->ssl)
+				backend->ssl->async_read_some (boost::asio::buffer (backend->readBuffer),
+					std::move (handler));
+			else
+				backend->socket->async_read_some (boost::asio::buffer (backend->readBuffer),
+					std::move (handler));
+		}
+		catch (const std::exception &)
+		{
+			backend->reading = false;
+			FailBackend ("read setup failed");
+		}
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleBackendRead (
+		const std::shared_ptr<BackendContext> & backend, const boost::system::error_code & ecode,
+		size_t bytes)
+	{
+		if (m_Terminated || m_Backend != backend) return;
+		backend->reading = false;
+		if (ecode)
+		{
+			if (ecode == boost::asio::error::eof)
+			{
+				if (m_Session) ExecuteActions (m_Session->OnBackendEof ());
+				return;
+			}
+			if (ecode != boost::asio::error::operation_aborted)
+				LogPrint (eLogError, "I2PTunnel: HTTP backend read error: ", ecode.message ());
+			FailBackend ("read failed");
+			return;
+		}
+		if (!bytes) return StartBackendRead ();
+		ArmIoTimer (I2P_TUNNEL_HTTP_IO_IDLE_TIMEOUT);
+		if (m_Session)
+			ExecuteActions (m_Session->FeedBackend (
+				std::string_view (backend->readBuffer.data (), bytes)));
+		StartBackendRead ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::QueueClientWrite (std::string data)
+	{
+		if (m_Terminated || data.empty ()) return;
+		constexpr size_t MAX_CLIENT_QUEUE = 1024 * 1024;
+		const size_t activeBytes = m_ClientWriteActive ? m_ClientWriteActive->size () : 0;
+		if (data.size () > MAX_CLIENT_QUEUE
+			|| m_ClientQueuedBytes + activeBytes > MAX_CLIENT_QUEUE - data.size ())
+		{
+			Terminate ();
+			return;
+		}
+		auto buffer = std::make_shared<std::string> (std::move (data));
+		m_ClientQueuedBytes += buffer->size ();
+		m_ClientWriteQueue.push_back (std::move (buffer));
+	}
+
+	void I2PServerTunnelConnectionHTTP::PumpClientWrites ()
+	{
+		if (m_Terminated || m_ClientWriteActive || m_ClientWriteQueue.empty ()) return;
+		auto stream = GetStream ();
+		if (!stream)
+		{
+			Terminate ();
+			return;
+		}
+		auto buffer = std::move (m_ClientWriteQueue.front ());
+		m_ClientWriteQueue.pop_front ();
+		m_ClientQueuedBytes -= buffer->size ();
+		m_ClientWriteActive = buffer;
+		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+		try
+		{
+			stream->AsyncSend (reinterpret_cast<const uint8_t *> (buffer->data ()), buffer->size (),
+				[weak, buffer] (const boost::system::error_code & error, size_t bytes)
+				{
+					if (auto base = weak.lock ())
+						std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base)
+							->HandleClientWrite (buffer, error, bytes);
+				});
+		}
+		catch (const std::exception &)
+		{
+			m_ClientWriteActive.reset ();
+			Terminate ();
+		}
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleClientWrite (const std::shared_ptr<std::string> & buffer,
+		const boost::system::error_code & ecode, size_t bytes)
+	{
+		if (m_Terminated) return;
+		if (m_ClientWriteActive != buffer) return;
+		m_ClientWriteActive.reset ();
+		if (ecode || bytes != buffer->size ())
+		{
+			if (ecode != boost::asio::error::operation_aborted)
+				LogPrint (eLogError, "I2PTunnel: HTTP client write error: ", ecode.message ());
+			Terminate ();
+			return;
+		}
+		ArmIoTimer (I2P_TUNNEL_HTTP_IO_IDLE_TIMEOUT);
+		PumpClientWrites ();
+		StartBackendRead ();
+		OnClientWritesDrained ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::RequestClientRead ()
+	{
+		if (m_Terminated || !m_ClientReadWanted || m_StreamReadActive || m_CloseClientAfterDrain
+			|| !m_Session)
+			return;
+		constexpr size_t MAX_BACKEND_QUEUE = 128 * 1024;
+		const size_t activeBytes = m_BackendWriteActive ? m_BackendWriteActive->size () : 0;
+		if (m_Backend
+			&& m_BackendQueuedBytes + activeBytes > MAX_BACKEND_QUEUE - I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE)
+			return;
+		auto stream = GetStream ();
+		if (!stream) return;
+		m_ClientReadWanted = false;
+		m_StreamReadActive = true;
+		StreamReceive ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::MaybeNotifyClientDrained ()
+	{
+		if (m_Terminated || m_ClientWriteActive || !m_ClientWriteQueue.empty ()) return;
+		if (m_CloseClientAfterDrain)
+		{
+			Terminate ();
+			return;
+		}
+		if (m_Session && m_Session->WaitingClientFlush ())
+			ExecuteActions (m_Session->OnClientWritesDrained ());
+	}
+
+	void I2PServerTunnelConnectionHTTP::OnClientWritesDrained ()
+	{
+		MaybeNotifyClientDrained ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::CancelHeaderTimer ()
+	{
+		m_HeaderTimer.reset ();
+		++m_HeaderTimerToken;
+		m_HeaderTimerSerial = 0;
+	}
+
+	void I2PServerTunnelConnectionHTTP::ArmHeaderTimer (std::chrono::seconds timeout)
+	{
+		CancelHeaderTimer ();
+		auto owner = GetOwner ();
+		if (!owner) return;
+		auto timer = std::make_shared<boost::asio::steady_timer> (owner->GetService (), timeout);
+		const uint64_t token = ++m_HeaderTimerToken;
+		m_HeaderTimer = timer;
+		m_HeaderTimerSerial = m_Session ? m_Session->RequestSerial () : 0;
+		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+		std::weak_ptr<boost::asio::steady_timer> active = timer;
+		timer->async_wait ([weak, active, token] (const boost::system::error_code & error)
+		{
+			if (error) return;
+			auto base = weak.lock ();
+			if (!base) return;
+			auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
+			if (self->m_HeaderTimer != active.lock () || self->m_HeaderTimerToken != token || self->m_Terminated)
+				return;
+			self->HandleHeaderTimeout ();
+		});
+	}
+
+	void I2PServerTunnelConnectionHTTP::CancelResponseTimer ()
+	{
+		m_ResponseTimer.reset ();
+		++m_ResponseTimerToken;
+		m_ResponseTimerSerial = 0;
+	}
+
+	void I2PServerTunnelConnectionHTTP::ArmResponseTimer (std::chrono::seconds timeout)
+	{
+		CancelResponseTimer ();
+		auto owner = GetOwner ();
+		if (!owner) return;
+		auto timer = std::make_shared<boost::asio::steady_timer> (owner->GetService (), timeout);
+		const uint64_t token = ++m_ResponseTimerToken;
+		m_ResponseTimer = timer;
+		m_ResponseTimerSerial = m_Session ? m_Session->RequestSerial () : 0;
+		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+		std::weak_ptr<boost::asio::steady_timer> active = timer;
+		timer->async_wait ([weak, active, token] (const boost::system::error_code & error)
+		{
+			if (error) return;
+			auto base = weak.lock ();
+			if (!base) return;
+			auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
+			if (self->m_ResponseTimer != active.lock () || self->m_ResponseTimerToken != token
+				|| self->m_Terminated)
+				return;
+			self->HandleResponseTimeout ();
+		});
+	}
+
+	void I2PServerTunnelConnectionHTTP::CancelIoTimer ()
+	{
+		m_IoTimer.reset ();
+		++m_IoTimerToken;
+	}
+
+	void I2PServerTunnelConnectionHTTP::ArmIoTimer (std::chrono::seconds timeout)
+	{
+		CancelIoTimer ();
+		auto owner = GetOwner ();
+		if (!owner) return;
+		auto timer = std::make_shared<boost::asio::steady_timer> (owner->GetService (), timeout);
+		const uint64_t token = ++m_IoTimerToken;
+		m_IoTimer = timer;
+		std::weak_ptr<I2PTunnelConnection> weak = weak_from_this ();
+		std::weak_ptr<boost::asio::steady_timer> active = timer;
+		timer->async_wait ([weak, active, token] (const boost::system::error_code & error)
+		{
+			if (error) return;
+			auto base = weak.lock ();
+			if (!base) return;
+			auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (base);
+			if (self->m_IoTimer != active.lock () || self->m_IoTimerToken != token || self->m_Terminated)
+				return;
+			self->HandleIoTimeout ();
+		});
+	}
+
+	void I2PServerTunnelConnectionHTTP::UpdateDeadlines ()
+	{
+		if (m_Terminated || !m_Session) return;
+		const bool awaitingHeader = m_Session->AwaitingRequestHeader () && !m_CloseClientAfterDrain;
+		if (!awaitingHeader)
+			CancelHeaderTimer ();
+		else if (m_HeaderTimerSerial != m_Session->RequestSerial () || !m_HeaderTimer)
+			ArmHeaderTimer (m_Session->HeaderTimeout ());
+		const bool awaitingResponse = m_Session->AwaitingResponseHeader () && !m_CloseClientAfterDrain;
+		if (!awaitingResponse)
+			CancelResponseTimer ();
+		else if (m_ResponseTimerSerial != m_Session->RequestSerial () || !m_ResponseTimer)
+			ArmResponseTimer (I2P_TUNNEL_HTTP_RESPONSE_HEADER_TIMEOUT);
+		if (m_Session->AwaitingRequestHeader () && !m_Backend && !m_ClientWriteActive
+			&& m_ClientWriteQueue.empty ())
+			CancelIoTimer ();
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleHeaderTimeout ()
+	{
+		m_HeaderTimer.reset ();
+		++m_HeaderTimerToken;
+		m_HeaderTimerSerial = 0;
+		if (m_Terminated || !m_Session) return;
+		LogPrint (eLogInfo, "I2PTunnel: HTTP request header timeout");
+		ExecuteActions (m_Session->OnHeaderTimeout ());
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleResponseTimeout ()
+	{
+		m_ResponseTimer.reset ();
+		++m_ResponseTimerToken;
+		m_ResponseTimerSerial = 0;
+		if (m_Terminated || !m_Session) return;
+		LogPrint (eLogInfo, "I2PTunnel: HTTP response header timeout");
+		ExecuteActions (m_Session->OnIoTimeout ());
+	}
+
+	void I2PServerTunnelConnectionHTTP::HandleIoTimeout ()
+	{
+		m_IoTimer.reset ();
+		++m_IoTimerToken;
+		if (m_Terminated) return;
+		if (m_Backend && (m_Backend->connecting || m_Backend->handshaking))
+		{
+			FailBackend ("timeout", m_Backend->handshaking);
+			return;
+		}
+		if (m_Session) ExecuteActions (m_Session->OnIoTimeout ());
+		else Terminate ();
 	}
 
 	namespace
@@ -2154,14 +3338,14 @@ namespace client
 			m_PortDestination->SetAcceptor (nullptr);
 			m_PortDestination->SetHTTPRejectionPredicate ({});
 			m_PortDestination->ResetAdmissionPredicate ();
-			m_PortDestination->SetRejectionAction (i2p::stream::StreamAdmission::eReset);
+			m_PortDestination->ResetRejectionAction ();
 		}
 		if (m_DefaultAcceptorDestination)
 		{
 			m_DefaultAcceptorDestination->SetAcceptor (nullptr);
 			m_DefaultAcceptorDestination->SetHTTPRejectionPredicate ({});
 			m_DefaultAcceptorDestination->ResetAdmissionPredicate ();
-			m_DefaultAcceptorDestination->SetRejectionAction (i2p::stream::StreamAdmission::eReset);
+			m_DefaultAcceptorDestination->ResetRejectionAction ();
 			m_DefaultAcceptorDestination = nullptr;
 		}
 		m_HasAcceptor = false;
@@ -2653,17 +3837,22 @@ namespace client
 		const auto filterAction = m_AccessRejectAction == TunnelAccessRejectAction::eReset
 			? i2p::stream::StreamAdmission::eReset
 			: i2p::stream::StreamAdmission::eDrop;
-		destination->SetRejectionAction (m_LimitActionConfigured ? filterAction : i2p::stream::StreamAdmission::eReset);
+		if (m_LimitActionConfigured)
+			destination->SetRejectionAction (filterAction);
+		else
+			destination->ResetRejectionAction ();
 		if (m_HTTPRejection)
 		{
+			// Only tunnel lifecycle authority gates the HTTP reply. Filter
+			// and access-list decisions are applied by the streaming
+			// admission path, so a filter denial still follows the
+			// configured HTTP limitAction with Retry-After zero.
 			std::weak_ptr<I2PServerTunnel> weak = std::static_pointer_cast<I2PServerTunnel> (shared_from_this ());
-			destination->SetHTTPRejectionPredicate ([weak, generation = m_Generation.load (), filter]
-				(const i2p::data::IdentHash & peer, uint16_t)
+			destination->SetHTTPRejectionPredicate ([weak, generation = m_Generation.load ()]
+				(const i2p::data::IdentHash &, uint16_t)
 				{
 					auto tunnel = weak.lock ();
-					if (!tunnel || !tunnel->IsRunning () || tunnel->m_Generation.load () != generation) return false;
-					if (filter) return filter->EvaluateNow (peer).allow;
-					return !tunnel->m_IsAccessList || tunnel->m_AccessList.count (peer) != 0;
+					return tunnel && tunnel->IsRunning () && tunnel->m_Generation.load () == generation;
 				}, m_HTTPConfig);
 		}
 		else
@@ -2778,9 +3967,10 @@ namespace client
 
 	I2PServerTunnelHTTP::I2PServerTunnelHTTP (const std::string & name, const std::string & address, uint16_t port,
 		std::shared_ptr<ClientDestination> localDestination, const std::string & host, uint16_t inport, bool gzip,
-		bool i2pheaders, uint16_t proxyPort)
+		bool i2pheaders, uint16_t proxyPort, bool keepAlive)
 		: I2PServerTunnel (name, address, port, localDestination, inport, gzip)
 		, m_I2PHeaders (i2pheaders)
+		, m_KeepAlive (keepAlive)
 		, m_Policy (std::make_shared<I2PServerTunnelHTTPPolicy> ())
 		, m_ProxyPort (proxyPort)
 	{
@@ -2885,7 +4075,7 @@ namespace client
 		// for the port the client connected to.
 		const auto host = m_Policy->HostFor (stream->GetLocalPort ()); // stream already checked above
 		return std::make_shared<I2PServerTunnelConnectionHTTP> (
-			shared_from_this (), stream, target, host, identityHeaders, GetSSLCtx (), m_Policy);
+			shared_from_this (), stream, target, host, identityHeaders, GetSSLCtx (), m_Policy, m_KeepAlive);
 	}
 
 	I2PServerTunnelIRC::I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,

@@ -8,8 +8,11 @@
  * .i2p names locally or through destination lookups, and caches
  * identities plus subscription ETags on disk. Host names are matched
  * ASCII case-insensitively, while b33 labels and base64 destinations
- * keep their exact spelling. A per-destination UDP resolver answers
- * remote name queries on the address resolver ports.
+ * keep their exact spelling. HTTPS subscriptions verify TLS 1.2+ peers
+ * with bounded operator anchors under certificates/ssl and follow at
+ * most five I2P-only redirects without downgrade; metadata stays keyed
+ * to the original source. A per-destination UDP resolver answers remote
+ * name queries on the address resolver ports.
  *
  * Merge precedence: bulk/subscription input never replaces a name that
  * already had a destination when the merge started, so a subscription
@@ -73,8 +76,12 @@
 #include <future>
 #include <utility>
 #include <openssl/rand.h>
+#include <openssl/err.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 #include <boost/algorithm/string.hpp>
 #include "Base.h"
+#include "Crypto.h"
 #include "Modern.h"
 #include "Random.h"
 #include "util.h"
@@ -1213,6 +1220,517 @@ namespace client
 			error = "subscription host must be an .i2p destination";
 			return false;
 		}
+		return true;
+	}
+
+	namespace
+	{
+		std::string NormalizeSubscriptionPath (std::string_view path)
+		{
+			// Resolve dot segments while preserving a trailing slash. The
+			// parser always supplies a leading slash or an empty path.
+			const bool trailing = path.empty () || path.back () == '/';
+			std::vector<std::string_view> segments;
+			size_t pos = 0;
+			bool lastWasDot = false;
+			while (pos < path.size ())
+			{
+				while (pos < path.size () && path[pos] == '/') ++pos;
+				if (pos >= path.size ()) break;
+				size_t end = pos;
+				while (end < path.size () && path[end] != '/') ++end;
+				const auto segment = path.substr (pos, end - pos);
+				if (segment == ".")
+					lastWasDot = true;
+				else if (segment == "..")
+				{
+					if (!segments.empty ()) segments.pop_back ();
+					lastWasDot = true;
+				}
+				else
+				{
+					segments.push_back (segment);
+					lastWasDot = false;
+				}
+				pos = end;
+			}
+			if (segments.empty ()) return "/";
+			std::string result;
+			for (const auto & segment : segments)
+			{
+				result.push_back ('/');
+				result.append (segment);
+			}
+			if (trailing || lastWasDot) result.push_back ('/');
+			return result;
+		}
+
+		bool IsAllowedSubscriptionAnchorExtension (const std::filesystem::path & path)
+		{
+			auto ext = path.extension ().string ();
+			for (char & ch : ext)
+				if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch - 'A' + 'a');
+			return ext == ".crt" || ext == ".pem" || ext == ".cer" || ext == ".der";
+		}
+
+		bool ParseSubscriptionTrustAnchor (const std::filesystem::path & path, std::string_view bytes,
+			X509_STORE * store, std::vector<std::array<unsigned char, 32>> & seen)
+		{
+			auto lower = path.extension ().string ();
+			for (char & ch : lower)
+				if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch - 'A' + 'a');
+			std::unique_ptr<X509, decltype (&X509_free)> cert (nullptr, X509_free);
+			if (lower == ".der")
+			{
+				const auto * data = reinterpret_cast<const unsigned char *> (bytes.data ());
+				const unsigned char * cursor = data;
+				cert.reset (d2i_X509 (nullptr, &cursor, static_cast<long> (bytes.size ())));
+				if (!cert || cursor != data + bytes.size ()) return false;
+			}
+			else
+			{
+				using BioPtr = std::unique_ptr<BIO, decltype (&BIO_free)>;
+				BioPtr bio (BIO_new_mem_buf (bytes.data (), static_cast<int> (bytes.size ())), BIO_free);
+				if (!bio) return false;
+				cert.reset (PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr));
+				if (!cert) return false;
+				char trailing[64];
+				while (BIO_ctrl_pending (bio.get ()) > 0)
+				{
+					const int count = BIO_read (bio.get (), trailing, static_cast<int> (sizeof (trailing)));
+					if (count <= 0) return false;
+					for (int i = 0; i < count; ++i)
+						if (!std::isspace (static_cast<unsigned char> (trailing[i]))) return false;
+				}
+			}
+			if (!i2p::crypto::X509TimeWindow (
+					X509_get0_notBefore (cert.get ()), X509_get0_notAfter (cert.get ())))
+				return false;
+			const int derLength = i2d_X509 (cert.get (), nullptr);
+			if (derLength <= 0) return false;
+			std::vector<unsigned char> der (static_cast<size_t> (derLength));
+			unsigned char * cursor = der.data ();
+			if (i2d_X509 (cert.get (), &cursor) != derLength || cursor != der.data () + der.size ())
+				return false;
+			std::array<unsigned char, 32> digest {};
+			if (!SHA256 (der.data (), der.size (), digest.data ())) return false;
+			if (std::find (seen.begin (), seen.end (), digest) != seen.end ()) return true;
+			if (!store || X509_STORE_add_cert (store, cert.get ()) != 1) return false;
+			seen.push_back (digest);
+			return true;
+		}
+
+		bool LoadSubscriptionTrustAnchors (SSL_CTX * ctx, std::string & error)
+		{
+			const auto & certsDir = i2p::fs::GetCertsDir ();
+			if (certsDir.empty ()) return true;
+			const auto sslDir = std::filesystem::path (certsDir) / "ssl";
+			std::error_code ec;
+			const auto dirStatus = std::filesystem::symlink_status (sslDir, ec);
+			if (ec)
+			{
+				if (ec == std::errc::no_such_file_or_directory) return true;
+				error = "subscription TLS trust directory is unavailable";
+				return false;
+			}
+			if (dirStatus.type () == std::filesystem::file_type::not_found) return true;
+			if (!std::filesystem::is_directory (dirStatus))
+			{
+				error = "subscription TLS trust directory is unsafe";
+				return false;
+			}
+			X509_STORE * store = SSL_CTX_get_cert_store (ctx);
+			if (!store)
+			{
+				error = "subscription TLS trust store is unavailable";
+				return false;
+			}
+			std::filesystem::directory_iterator it (sslDir, ec), end;
+			if (ec)
+			{
+				error = "subscription TLS trust directory is unavailable";
+				return false;
+			}
+			size_t entries = 0, files = 0, total = 0;
+			std::vector<std::array<unsigned char, 32>> seen;
+			for (; it != end; it.increment (ec))
+			{
+				if (ec)
+				{
+					error = "subscription TLS trust directory is unavailable";
+					return false;
+				}
+				if (++entries > MAX_SUBSCRIPTION_TLS_TRUST_ENTRIES)
+				{
+					error = "subscription TLS trust directory is too large";
+					return false;
+				}
+				const auto & path = it->path ();
+				const auto filename = path.filename ().string ();
+				if (filename.empty () || filename.front () == '.') continue;
+				std::error_code statusError;
+				const auto status = std::filesystem::symlink_status (path, statusError);
+				if (statusError || std::filesystem::is_symlink (status)
+					|| !std::filesystem::is_regular_file (status))
+				{
+					error = "subscription TLS trust directory contains an unsafe entry";
+					return false;
+				}
+				if (!IsAllowedSubscriptionAnchorExtension (path)) continue;
+				if (++files > MAX_SUBSCRIPTION_TLS_TRUST_FILES)
+				{
+					error = "subscription TLS trust directory has too many files";
+					return false;
+				}
+				std::string bytes;
+				if (!ReadRegularSnapshot (path.string (), MAX_SUBSCRIPTION_TLS_TRUST_FILE_BYTES, bytes)
+					|| bytes.empty ())
+				{
+					error = "subscription TLS trust anchor is unreadable";
+					return false;
+				}
+				if (total > MAX_SUBSCRIPTION_TLS_TRUST_TOTAL_BYTES - bytes.size ())
+				{
+					error = "subscription TLS trust anchors are too large";
+					return false;
+				}
+				total += bytes.size ();
+				ERR_clear_error ();
+				if (!ParseSubscriptionTrustAnchor (path, bytes, store, seen))
+				{
+					ERR_clear_error ();
+					error = "subscription TLS trust anchor is invalid";
+					return false;
+				}
+			}
+			if (ec)
+			{
+				error = "subscription TLS trust directory is unavailable";
+				return false;
+			}
+			error.clear ();
+			return true;
+		}
+	} // namespace
+
+	uint16_t SubscriptionURL::DefaultPort () const noexcept
+	{
+		return https ? SUBSCRIPTION_HTTPS_PORT : SUBSCRIPTION_HTTP_PORT;
+	}
+
+	uint16_t SubscriptionURL::EffectivePort () const noexcept
+	{
+		return port ? port : DefaultPort ();
+	}
+
+	std::string SubscriptionURL::ToString () const
+	{
+		std::string out (https ? "https" : "http");
+		out.append ("://").append (authority);
+		out.append (path.empty () ? "/" : path);
+		if (hasQuery)
+		{
+			out.push_back ('?');
+			out.append (query);
+		}
+		return out;
+	}
+
+	std::string SubscriptionURL::RequestTarget () const
+	{
+		std::string out (path.empty () ? "/" : path);
+		if (hasQuery)
+		{
+			out.push_back ('?');
+			out.append (query);
+		}
+		return out;
+	}
+
+	std::string SubscriptionURL::HostHeader () const
+	{
+		if (port && port != DefaultPort ())
+		{
+			std::string out (host);
+			out.push_back (':');
+			out.append (std::to_string (port));
+			return out;
+		}
+		return host;
+	}
+
+	bool ParseSubscriptionURL (std::string_view url, SubscriptionURL & result, std::string & error)
+	{
+		error.clear ();
+		if (!IsValidSubscriptionURL (url, error)) return false;
+		const auto schemeEnd = url.find ("://");
+		if (schemeEnd == std::string_view::npos)
+		{
+			error = "subscription url must be absolute";
+			return false;
+		}
+		SubscriptionURL parsed;
+		parsed.https = SchemeIs (url.substr (0, schemeEnd), "https");
+		const auto authorityStart = schemeEnd + 3;
+		auto authorityEnd = url.find_first_of ("/?#", authorityStart);
+		if (authorityEnd == std::string_view::npos) authorityEnd = url.size ();
+		parsed.authority.assign (url.substr (authorityStart, authorityEnd - authorityStart));
+		const auto colon = parsed.authority.rfind (':');
+		if (colon != std::string::npos)
+		{
+			parsed.host = parsed.authority.substr (0, colon);
+			unsigned value = 0;
+			for (size_t i = colon + 1; i < parsed.authority.size (); ++i)
+				value = value * 10 + static_cast<unsigned> (parsed.authority[i] - '0');
+			parsed.port = static_cast<uint16_t> (value);
+		}
+		else
+			parsed.host = parsed.authority;
+		if (authorityEnd >= url.size () || url[authorityEnd] == '?' || url[authorityEnd] == '#')
+			parsed.path = "/";
+		else
+		{
+			const auto queryStart = url.find ('?', authorityEnd);
+			if (queryStart == std::string_view::npos)
+				parsed.path.assign (url.substr (authorityEnd));
+			else
+				parsed.path.assign (url.substr (authorityEnd, queryStart - authorityEnd));
+		}
+		if (parsed.path.empty ()) parsed.path = "/";
+		const auto queryStart = url.find ('?', authorityEnd <= url.size () ? authorityEnd : url.size ());
+		if (queryStart != std::string_view::npos)
+		{
+			parsed.hasQuery = true;
+			parsed.query.assign (url.substr (queryStart + 1));
+		}
+		result = std::move (parsed);
+		error.clear ();
+		return true;
+	}
+
+	bool ResolveSubscriptionRedirect (std::string_view currentUrl, std::string_view location,
+		size_t redirectsFollowed, std::string & nextUrl, std::string & error)
+	{
+		nextUrl.clear ();
+		error.clear ();
+		if (redirectsFollowed >= MAX_SUBSCRIPTION_REDIRECTS)
+		{
+			error = "subscription redirect limit reached";
+			return false;
+		}
+		if (location.empty ())
+		{
+			error = "subscription redirect has no location";
+			return false;
+		}
+		if (location.size () > MAX_SUBSCRIPTION_URL_LENGTH)
+		{
+			error = "subscription redirect is too long";
+			return false;
+		}
+		for (char ch : location)
+		{
+			const auto byte = static_cast<unsigned char> (ch);
+			if (byte <= 0x20 || byte >= 0x7f)
+			{
+				error = "subscription redirect contains whitespace or control characters";
+				return false;
+			}
+		}
+		if (location.find ('#') != std::string_view::npos)
+		{
+			error = "subscription redirect must not contain a fragment";
+			return false;
+		}
+		SubscriptionURL current;
+		std::string parseError;
+		if (!ParseSubscriptionURL (currentUrl, current, parseError))
+		{
+			error = "invalid current subscription url";
+			return false;
+		}
+		const std::string_view scheme = current.https ? "https" : "http";
+		std::string target;
+		bool absolute = false;
+		size_t cursor = 0;
+		if (!location.empty () && ((location[0] >= 'a' && location[0] <= 'z')
+									  || (location[0] >= 'A' && location[0] <= 'Z')))
+		{
+			cursor = 1;
+			while (cursor < location.size ())
+			{
+				const char ch = location[cursor];
+				if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+					|| ch == '+' || ch == '-' || ch == '.')
+					++cursor;
+				else
+					break;
+			}
+			if (cursor < location.size () && location[cursor] == ':')
+			{
+				if (cursor + 2 < location.size () && location[cursor + 1] == '/'
+					&& location[cursor + 2] == '/')
+				{
+					const auto targetScheme = location.substr (0, cursor);
+					if (!SchemeIs (targetScheme, "http") && !SchemeIs (targetScheme, "https"))
+					{
+						error = "subscription redirect scheme must be http or https";
+						return false;
+					}
+					target.assign (location);
+					absolute = true;
+				}
+				else
+				{
+					error = "subscription redirect scheme must be http or https";
+					return false;
+				}
+			}
+		}
+		if (!absolute)
+		{
+			if (location.starts_with ("//"))
+			{
+				target.assign (scheme);
+				target.push_back (':');
+				target.append (location);
+			}
+			else if (location.starts_with ("/"))
+			{
+				target.assign (scheme);
+				target.append ("://").append (current.authority).append (location);
+			}
+			else if (location.starts_with ("?"))
+			{
+				target.assign (scheme);
+				target.append ("://").append (current.authority).append (current.path.empty () ? "/" : current.path);
+				target.append (location);
+			}
+			else
+			{
+				std::string base = current.path.empty () ? "/" : current.path;
+				const auto slash = base.rfind ('/');
+				if (slash == std::string::npos)
+					base = "/";
+				else
+					base.resize (slash + 1);
+				if (base.empty () || base.front () != '/') base.insert (base.begin (), '/');
+				target.assign (scheme);
+				target.append ("://").append (current.authority).append (base).append (location);
+			}
+		}
+		SubscriptionURL next;
+		if (!ParseSubscriptionURL (target, next, parseError))
+		{
+			error = parseError.empty () ? "invalid subscription redirect target" : parseError;
+			return false;
+		}
+		next.path = NormalizeSubscriptionPath (next.path);
+		if (current.https && !next.https)
+		{
+			error = "subscription redirect must not downgrade https to http";
+			return false;
+		}
+		std::string normalized = next.ToString ();
+		if (!IsValidSubscriptionURL (normalized, parseError))
+		{
+			error = parseError.empty () ? "invalid subscription redirect target" : parseError;
+			return false;
+		}
+		nextUrl = std::move (normalized);
+		error.clear ();
+		return true;
+	}
+
+	SubscriptionResponseAction ClassifySubscriptionResponse (unsigned status) noexcept
+	{
+		switch (status)
+		{
+		case 200: return SubscriptionResponseAction::Success;
+		case 304: return SubscriptionResponseAction::NotModified;
+		case 301:
+		case 302:
+		case 303:
+		case 307:
+		case 308: return SubscriptionResponseAction::Redirect;
+		default: return SubscriptionResponseAction::Failure;
+		}
+	}
+
+	bool CreateSubscriptionTLSContext (std::shared_ptr<boost::asio::ssl::context> & context, std::string & error)
+	{
+		context.reset ();
+		error.clear ();
+		try
+		{
+			auto ctx = std::make_shared<boost::asio::ssl::context> (boost::asio::ssl::context::tls_client);
+			boost::system::error_code ec;
+			ctx->set_options (boost::asio::ssl::context::default_workarounds
+					| boost::asio::ssl::context::no_sslv2 | boost::asio::ssl::context::no_sslv3
+					| boost::asio::ssl::context::no_tlsv1 | boost::asio::ssl::context::no_tlsv1_1,
+				ec);
+			if (ec)
+			{
+				error = "subscription TLS options are unavailable";
+				return false;
+			}
+			if (SSL_CTX_set_min_proto_version (ctx->native_handle (), TLS1_2_VERSION) != 1)
+			{
+				error = "subscription TLS 1.2 floor is unavailable";
+				return false;
+			}
+			ctx->set_default_verify_paths (ec);
+			if (ec)
+			{
+				error = "subscription TLS system trust store is unavailable";
+				return false;
+			}
+			ctx->set_verify_mode (boost::asio::ssl::verify_peer, ec);
+			if (ec || (SSL_CTX_get_verify_mode (ctx->native_handle ()) & SSL_VERIFY_PEER) == 0)
+			{
+				error = "subscription TLS peer verification is unavailable";
+				return false;
+			}
+			if (!LoadSubscriptionTrustAnchors (ctx->native_handle (), error))
+			{
+				ERR_clear_error ();
+				return false;
+			}
+			context = std::move (ctx);
+			error.clear ();
+			return true;
+		}
+		catch (const std::exception &)
+		{
+			ERR_clear_error ();
+			context.reset ();
+			error = "subscription TLS context setup failed";
+			return false;
+		}
+	}
+
+	bool ConfigureSubscriptionTLSHost (SSL * ssl, std::string_view host)
+	{
+		if (!ssl || host.empty () || host.size () > 253 || host.find ('\0') != std::string_view::npos
+			|| !IsI2PHost (host))
+			return false;
+		for (char ch : host)
+		{
+			const char folded = (ch >= 'A' && ch <= 'Z') ? static_cast<char> (ch - 'A' + 'a') : ch;
+			if (!((folded >= 'a' && folded <= 'z') || (folded >= '0' && folded <= '9') || folded == '-'
+					|| folded == '.'))
+				return false;
+		}
+		if ((SSL_get_verify_mode (ssl) & SSL_VERIFY_PEER) == 0) return false;
+		const std::string name (host);
+		if (SSL_set_tlsext_host_name (ssl, name.c_str ()) != 1) return false;
+#if I2PD_HAVE_SSL_SET1_DNSNAME
+		if (SSL_set1_dnsname (ssl, name.c_str ()) != 1) return false;
+#elif I2PD_HAVE_SSL_SET1_HOST
+		if (SSL_set1_host (ssl, name.c_str ()) != 1) return false;
+#else
+#error "No TLS hostname verification API is available"
+#endif
 		return true;
 	}
 
@@ -2405,6 +2923,9 @@ namespace client
 	class AddressBookSubscriptionJob : public std::enable_shared_from_this<AddressBookSubscriptionJob>
 	{
 	public:
+		using Request = boost::beast::http::request<boost::beast::http::string_body>;
+		using Response = boost::beast::http::response<boost::beast::http::string_body>;
+
 		struct Exchange
 		{
 			bool complete = false;
@@ -2413,7 +2934,14 @@ namespace client
 			size_t writeBytes = 0;
 			boost::system::error_code readError;
 			size_t readBytes = 0;
-			std::shared_ptr<boost::beast::http::response<boost::beast::http::string_body>> response;
+			std::shared_ptr<Response> response;
+		};
+
+		struct HandshakeState
+		{
+			bool complete = false;
+			bool setupFailed = false;
+			boost::system::error_code error;
 		};
 
 		AddressBookSubscriptionJob (AddressBook & owner, std::shared_ptr<AddressBookSubscription> source)
@@ -2438,176 +2966,21 @@ namespace client
 			boost::asio::post (streamService, [release = std::move (stream)] () {});
 		}
 
-		void Run ()
+		template <typename StreamType>
+		static void BeginExchange (const std::shared_ptr<AddressBookSubscriptionJob> & job,
+			boost::asio::io_context & service, const std::shared_ptr<StreamType> & io,
+			const std::shared_ptr<Request> & req, const std::shared_ptr<Exchange> & exchange)
 		{
-			i2p::util::SetThreadName ("Addressbook");
-			const std::stop_token token = stopSource.get_token ();
-			bool injectFailure = false;
-			std::string linkCopy;
-			{
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				injectFailure = book->m_ThrowSubscriptionDownloadForTesting.exchange (false, std::memory_order_acq_rel);
-				linkCopy = link;
-			}
-			if (injectFailure) throw std::runtime_error ("subscription worker test exception");
-
-			LogPrint (eLogInfo, "Addressbook: Downloading hosts database");
-			// The generic URL splitter expects a path component before a
-			// query; insert the root path so a host-only query URL keeps its
-			// host and query separate.
-			if (const auto schemeEnd = linkCopy.find ("://"); schemeEnd != std::string::npos)
-			{
-				const auto authorityEnd = linkCopy.find_first_of ("/?#", schemeEnd + 3);
-				if (authorityEnd != std::string::npos && linkCopy[authorityEnd] == '?')
-					linkCopy.insert (authorityEnd, "/");
-			}
-			i2p::http::URL url;
-			if (!url.parse (linkCopy))
-			{
-				LogPrint (eLogError, "Addressbook: Invalid subscription URL");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-
-			// Never send an https source as cleartext HTTP inside the I2P
-			// stream. TLS subscription fetching is not implemented yet;
-			// fail closed until it is, while retaining URL storage.
-			if (SchemeIs (url.schema, "https"))
-			{
-				LogPrint (eLogWarning, "Addressbook: HTTPS subscription fetch is not supported; refusing plaintext downgrade");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-			std::shared_ptr<const Address> addr;
-			{
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				addr = book->GetAddress (url.host);
-			}
-			if (!addr || !addr->IsIdentHash ())
-			{
-				LogPrint (eLogError, "Addressbook: Can't resolve ", url.host);
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-			const std::string destHost = url.host;
-			const uint16_t destPort = url.port ? static_cast<uint16_t> (url.port) : 80;
-			{
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				identity = addr->identHash;
-				hasIdentity = true;
-			}
-
-			auto local = i2p::client::context.GetSharedLocalDestination ();
-			if (!local)
-			{
-				LogPrint (eLogWarning, "Addressbook: No local destination for subscription");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-			{
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				destination = local;
-				streamReady = false;
-				createdStream.reset ();
-			}
-
-			auto job = shared_from_this ();
-			local->CreateStream (
-				[job] (std::shared_ptr<i2p::stream::Stream> s)
-				{
-					std::shared_ptr<i2p::stream::Stream> rejected;
-					{
-						std::lock_guard<std::mutex> guard (job->mutex);
-						if (job->stopRequested || job->completed || job->finished || !job->book)
-							rejected = std::move (s);
-						else
-						{
-							job->createdStream = std::move (s);
-							job->streamReady = true;
-						}
-					}
-					if (rejected) CloseStream (std::move (rejected));
-					job->changed.notify_all ();
-				},
-				addr->identHash, destPort);
-
-			std::shared_ptr<i2p::stream::Stream> stream;
-			{
-				std::unique_lock<std::mutex> guard (mutex);
-				const auto deadline = std::chrono::steady_clock::now () + SUBSCRIPTION_STREAM_WAIT_TIMEOUT;
-				changed.wait_until (guard, deadline,
-					[&] { return stopRequested || token.stop_requested () || !book || streamReady; });
-				if (stopRequested || token.stop_requested () || !book)
-				{
-					// A cancellation may have raced with our CreateStream post;
-					// cancel the lookup it queued before leaving the worker.
-					guard.unlock ();
-					local->CancelDestinationRequest (addr->identHash, false);
-					return;
-				}
-				streamReady = false;
-				stream = std::move (createdStream);
-				if (stream) this->stream = stream;
-			}
-			if (!stream)
-			{
-				LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", destHost, " not found");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-
-			std::string etagValue, lastModifiedValue;
-			{
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				if (etag.empty () && lastModified.empty ())
-				{
-					book->GetEtag (identity, etag, lastModified);
-					LogPrint (eLogDebug, "Addressbook: Loaded cached subscription metadata for ", destHost);
-				}
-				etagValue = etag;
-				lastModifiedValue = lastModified;
-			}
-
-			auto req = std::make_shared<boost::beast::http::request<boost::beast::http::string_body>> (
-				boost::beast::http::verb::get, url.to_string (true), 11); // HTTP 1.1
-			std::string hostHeader = destHost;
-			if (url.port && url.port != 80) hostHeader += ":" + std::to_string (url.port);
-			req->set (boost::beast::http::field::host, hostHeader);
-			req->set (boost::beast::http::field::user_agent, "Wget/1.11.4");
-			req->set (boost::beast::http::field::accept_encoding, "gzip");
-			req->set ("X-Accept-Encoding", "x-i2p-gzip;q=1.0, identity;q=0.5, deflate;q=0, gzip;q=0, *;q=0");
-			if (!etagValue.empty ()) req->set (boost::beast::http::field::if_none_match, etagValue);
-			if (!lastModifiedValue.empty ())
-				req->set (boost::beast::http::field::if_modified_since, lastModifiedValue);
-			req->keep_alive (false); // Connection: close
-
-			auto httpStream = std::make_shared<i2p::client::BoostAsyncStream> (stream, SUBSCRIPTION_REQUEST_TIMEOUT);
-			auto exchange = std::make_shared<Exchange> ();
-			{
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				this->exchange = exchange;
-			}
-			auto & service = local->GetService ();
-			if (service.stopped ())
-			{
-				LogPrint (eLogWarning, "Addressbook: HTTP request to ", destHost, " was not sent");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-			auto postExchange = [job, httpStream, req, exchange] () mutable
+			boost::asio::post (service, [job, io, req, exchange] () mutable
 			{
 				{
 					std::lock_guard<std::mutex> guard (job->mutex);
-					if (job->stopRequested || job->completed || job->finished || !job->book) return;
+					if (job->stopRequested || job->completed || job->finished || !job->book
+						|| job->exchange != exchange)
+						return;
 				}
-				boost::beast::http::async_write (*httpStream, *req,
-					[job, httpStream, req, exchange] (const boost::system::error_code & ec, size_t bytes)
+				boost::beast::http::async_write (*io, *req,
+					[job, io, req, exchange] (const boost::system::error_code & ec, size_t bytes)
 					{
 						(void)req;
 						if (ec || !bytes)
@@ -2625,15 +2998,17 @@ namespace client
 							job->changed.notify_all ();
 							return;
 						}
-						auto buffer = std::make_shared<boost::beast::flat_buffer> (MAX_SUBSCRIPTION_BODY + 128 * 1024);
-						auto parser = std::make_shared<boost::beast::http::response_parser<boost::beast::http::string_body>> ();
+						auto buffer
+							= std::make_shared<boost::beast::flat_buffer> (MAX_SUBSCRIPTION_BODY + 128 * 1024);
+						auto parser = std::make_shared<
+							boost::beast::http::response_parser<boost::beast::http::string_body>> ();
 						parser->body_limit (MAX_SUBSCRIPTION_BODY);
 						parser->header_limit (64 * 1024);
-						boost::beast::http::async_read (*httpStream, *buffer, *parser,
-							[job, httpStream, buffer, parser, exchange] (
-								const boost::system::error_code & readEcode, size_t readBytes)
+						boost::beast::http::async_read (*io, *buffer, *parser,
+							[job, io, buffer, parser, exchange] (const boost::system::error_code & readEcode,
+								size_t readBytes)
 							{
-								(void)httpStream;
+								(void)io;
 								(void)buffer;
 								{
 									std::lock_guard<std::mutex> guard (job->mutex);
@@ -2643,9 +3018,7 @@ namespace client
 										{
 											try
 											{
-												exchange->response = std::make_shared<
-													boost::beast::http::response<boost::beast::http::string_body>> (
-													parser->release ());
+												exchange->response = std::make_shared<Response> (parser->release ());
 											}
 											catch (...)
 											{
@@ -2664,101 +3037,426 @@ namespace client
 								job->changed.notify_all ();
 							});
 					});
-			};
-			boost::asio::post (service, std::move (postExchange));
+			});
+		}
 
-			std::shared_ptr<boost::beast::http::response<boost::beast::http::string_body>> response;
-			boost::system::error_code writeError, readError;
-			bool writeFailed = false;
-			size_t writeBytes = 0, readBytes = 0;
+		void CloseActiveStream ()
+		{
+			std::shared_ptr<i2p::stream::Stream> leftover, extra;
 			{
-				std::unique_lock<std::mutex> guard (mutex);
-				const auto deadline = std::chrono::steady_clock::now () + SUBSCRIPTION_EXCHANGE_TIMEOUT;
-				changed.wait_until (guard, deadline,
-					[&] { return stopRequested || token.stop_requested () || !book
-						|| (exchange && exchange->complete); });
+				std::lock_guard<std::mutex> guard (mutex);
+				leftover = std::move (stream);
+				extra = std::move (createdStream);
+				if (extra && leftover == extra) extra.reset ();
+				exchange.reset ();
+				handshake.reset ();
+			}
+			if (leftover) CloseStream (std::move (leftover));
+			if (extra) CloseStream (std::move (extra));
+		}
+
+		void Run ()
+		{
+			i2p::util::SetThreadName ("Addressbook");
+			const std::stop_token token = stopSource.get_token ();
+			bool injectFailure = false;
+			std::string linkCopy;
+			{
+				std::lock_guard<std::mutex> guard (mutex);
 				if (stopRequested || token.stop_requested () || !book) return;
-				if (!exchange || !exchange->complete)
+				injectFailure = book->m_ThrowSubscriptionDownloadForTesting.exchange (false, std::memory_order_acq_rel);
+				linkCopy = link;
+			}
+			if (injectFailure) throw std::runtime_error ("subscription worker test exception");
+
+			LogPrint (eLogInfo, "Addressbook: Downloading hosts database");
+			SubscriptionURL url;
+			std::string urlError;
+			if (!ParseSubscriptionURL (linkCopy, url, urlError))
+			{
+				LogPrint (eLogError, "Addressbook: Invalid subscription URL");
+				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				return;
+			}
+			// The original source label and resolved identity own metadata,
+			// entry origins and retry state across all redirect hops.
+			const std::string sourceLabel = url.host;
+			const auto overallDeadline = std::chrono::steady_clock::now () + SUBSCRIPTION_EXCHANGE_TIMEOUT;
+			std::shared_ptr<boost::asio::ssl::context> tlsContext;
+			std::string etagValue, lastModifiedValue;
+			bool metadataLoaded = false;
+			size_t redirectsFollowed = 0;
+
+			for (;;)
+			{
+				const bool originalSource = redirectsFollowed == 0;
+				std::shared_ptr<const Address> addr;
 				{
-					guard.unlock ();
-					LogPrint (eLogWarning, "Addressbook: HTTP response from ", destHost, " was not received");
+					std::lock_guard<std::mutex> guard (mutex);
+					if (stopRequested || token.stop_requested () || !book) return;
+					addr = book->GetAddress (url.host);
+				}
+				if (!addr || !addr->IsIdentHash ())
+				{
+					LogPrint (eLogError, "Addressbook: Can't resolve ", url.host);
 					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
 					return;
 				}
-				writeFailed = exchange->writeFailed;
-				writeError = exchange->writeError;
-				writeBytes = exchange->writeBytes;
-				readError = exchange->readError;
-				readBytes = exchange->readBytes;
-				response = exchange->response;
-			}
-			if (writeFailed)
-			{
-				if (writeError || writeBytes)
-					LogPrint (eLogWarning, "Addressbook: Send HTTP request exception: ", writeError.message ());
-				else
-					LogPrint (eLogWarning, "Addressbook: HTTP request to ", destHost, " was not sent");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-			if (readError || !readBytes || !response)
-			{
-				if (readError)
-					LogPrint (eLogWarning, "Addressbook: Receive HTTP response exception: ", readError.message ());
-				else
-					LogPrint (eLogWarning, "Addressbook: HTTP response from ", destHost, " was not received");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-			const auto & res = *response;
-			if (res.result () != boost::beast::http::status::ok)
-			{
-				if (res.result_int () == 304)
 				{
-					LogPrint (eLogInfo, "Addressbook: No updates from ", destHost, ", code 304");
+					std::lock_guard<std::mutex> guard (mutex);
+					if (stopRequested || token.stop_requested () || !book) return;
+					if (originalSource)
+					{
+						identity = addr->identHash;
+						hasIdentity = true;
+					}
+				}
+				if (!metadataLoaded)
+				{
+					std::lock_guard<std::mutex> guard (mutex);
+					if (stopRequested || token.stop_requested () || !book) return;
+					if (etag.empty () && lastModified.empty ())
+					{
+						book->GetEtag (identity, etag, lastModified);
+						LogPrint (eLogDebug, "Addressbook: Loaded cached subscription metadata for ", sourceLabel);
+					}
+					etagValue = etag;
+					lastModifiedValue = lastModified;
+					metadataLoaded = true;
+				}
+				else
+				{
+					std::lock_guard<std::mutex> guard (mutex);
+					if (stopRequested || token.stop_requested () || !book) return;
+					etagValue = etag;
+					lastModifiedValue = lastModified;
+				}
+
+				auto local = i2p::client::context.GetSharedLocalDestination ();
+				if (!local)
+				{
+					LogPrint (eLogWarning, "Addressbook: No local destination for subscription");
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+				{
+					std::lock_guard<std::mutex> guard (mutex);
+					if (stopRequested || token.stop_requested () || !book) return;
+					destination = local;
+					streamReady = false;
+					createdStream.reset ();
+					pendingIdentity = addr->identHash;
+					hasPendingIdentity = true;
+				}
+
+				auto job = shared_from_this ();
+				local->CreateStream (
+					[job] (std::shared_ptr<i2p::stream::Stream> s)
+					{
+						std::shared_ptr<i2p::stream::Stream> rejected;
+						{
+							std::lock_guard<std::mutex> guard (job->mutex);
+							if (job->stopRequested || job->completed || job->finished || !job->book)
+								rejected = std::move (s);
+							else
+							{
+								job->createdStream = std::move (s);
+								job->streamReady = true;
+							}
+						}
+						if (rejected) CloseStream (std::move (rejected));
+						job->changed.notify_all ();
+					},
+					addr->identHash, url.EffectivePort ());
+
+				std::shared_ptr<i2p::stream::Stream> stream;
+				{
+					std::unique_lock<std::mutex> guard (mutex);
+					const auto streamDeadline
+						= std::min (overallDeadline, std::chrono::steady_clock::now () + SUBSCRIPTION_STREAM_WAIT_TIMEOUT);
+					changed.wait_until (guard, streamDeadline,
+						[&] { return stopRequested || token.stop_requested () || !book || streamReady; });
+					if (stopRequested || token.stop_requested () || !book)
+					{
+						hasPendingIdentity = false;
+						guard.unlock ();
+						// A cancellation may have raced with our CreateStream post;
+						// cancel the lookup it queued before leaving the worker.
+						local->CancelDestinationRequest (addr->identHash, false);
+						return;
+					}
+					hasPendingIdentity = false;
+					streamReady = false;
+					stream = std::move (createdStream);
+					if (stream) this->stream = stream;
+				}
+				if (!stream)
+				{
+					local->CancelDestinationRequest (addr->identHash, false);
+					LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", url.host, " not found");
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+
+				auto req = std::make_shared<Request> (
+					boost::beast::http::verb::get, url.RequestTarget (), 11); // HTTP 1.1
+				req->set (boost::beast::http::field::host, url.HostHeader ());
+				req->set (boost::beast::http::field::user_agent, "Wget/1.11.4");
+				req->set (boost::beast::http::field::accept_encoding, "gzip");
+				req->set ("X-Accept-Encoding", "x-i2p-gzip;q=1.0, identity;q=0.5, deflate;q=0, gzip;q=0, *;q=0");
+				// Conditional validators belong only to the original source;
+				// a redirect target never receives another host's metadata.
+				if (originalSource)
+				{
+					if (!etagValue.empty ()) req->set (boost::beast::http::field::if_none_match, etagValue);
+					if (!lastModifiedValue.empty ())
+						req->set (boost::beast::http::field::if_modified_since, lastModifiedValue);
+				}
+				req->keep_alive (false); // Connection: close
+
+				auto & service = local->GetService ();
+				if (service.stopped ())
+				{
+					LogPrint (eLogWarning, "Addressbook: HTTP request to ", url.host, " was not sent");
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+				auto exchange = std::make_shared<Exchange> ();
+				if (url.https)
+				{
+					if (!tlsContext)
+					{
+						std::string tlsError;
+						if (!CreateSubscriptionTLSContext (tlsContext, tlsError))
+						{
+							LogPrint (eLogWarning, "Addressbook: HTTPS subscription TLS setup failed for ", sourceLabel);
+							CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+							return;
+						}
+					}
+					auto tls = std::make_shared<boost::asio::ssl::stream<i2p::client::BoostAsyncStream>> (
+						i2p::client::BoostAsyncStream (stream, SUBSCRIPTION_REQUEST_TIMEOUT), *tlsContext);
+					auto handshakeState = std::make_shared<HandshakeState> ();
+					{
+						std::lock_guard<std::mutex> guard (mutex);
+						if (stopRequested || token.stop_requested () || !book) return;
+						handshake = handshakeState;
+						this->exchange.reset ();
+					}
+					const std::string host = url.host;
+					boost::asio::post (service, [job, tls, handshakeState, host] () mutable
+					{
+						{
+							std::lock_guard<std::mutex> guard (job->mutex);
+							if (job->stopRequested || job->completed || job->finished || !job->book
+								|| job->handshake != handshakeState)
+								return;
+						}
+						if (!ConfigureSubscriptionTLSHost (tls->native_handle (), host))
+						{
+							{
+								std::lock_guard<std::mutex> guard (job->mutex);
+								if (job->handshake == handshakeState && !handshakeState->complete)
+								{
+									handshakeState->setupFailed = true;
+									handshakeState->complete = true;
+								}
+							}
+							job->changed.notify_all ();
+							return;
+						}
+						tls->async_handshake (boost::asio::ssl::stream_base::client,
+							[job, tls, handshakeState] (const boost::system::error_code & ec)
+							{
+								{
+									std::lock_guard<std::mutex> guard (job->mutex);
+									if (job->handshake == handshakeState && !handshakeState->complete)
+									{
+										handshakeState->error = ec;
+										handshakeState->complete = true;
+									}
+								}
+								job->changed.notify_all ();
+							});
+					});
+					{
+						std::unique_lock<std::mutex> guard (mutex);
+						changed.wait_until (guard, overallDeadline,
+							[&]
+							{
+								return stopRequested || token.stop_requested () || !book
+									|| (handshake == handshakeState && handshakeState->complete);
+							});
+						if (stopRequested || token.stop_requested () || !book) return;
+						const bool done = handshake == handshakeState && handshakeState->complete;
+						const bool setupFailed = done && handshakeState->setupFailed;
+						const auto handshakeError = done ? handshakeState->error : boost::system::error_code ();
+						if (handshake == handshakeState) handshake.reset ();
+						guard.unlock ();
+						if (!done)
+						{
+							LogPrint (eLogWarning, "Addressbook: TLS handshake timed out for ", url.host);
+							CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+							return;
+						}
+						if (setupFailed || handshakeError)
+						{
+							LogPrint (eLogWarning, "Addressbook: TLS handshake failed for ", url.host);
+							CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+							return;
+						}
+					}
+					{
+						std::lock_guard<std::mutex> guard (mutex);
+						if (stopRequested || token.stop_requested () || !book) return;
+						this->exchange = exchange;
+					}
+					BeginExchange (job, service, tls, req, exchange);
+				}
+				else
+				{
+					auto httpStream
+						= std::make_shared<i2p::client::BoostAsyncStream> (stream, SUBSCRIPTION_REQUEST_TIMEOUT);
+					{
+						std::lock_guard<std::mutex> guard (mutex);
+						if (stopRequested || token.stop_requested () || !book) return;
+						this->exchange = exchange;
+					}
+					BeginExchange (job, service, httpStream, req, exchange);
+				}
+
+				std::shared_ptr<Response> response;
+				boost::system::error_code writeError, readError;
+				bool writeFailed = false;
+				size_t writeBytes = 0, readBytes = 0;
+				{
+					std::unique_lock<std::mutex> guard (mutex);
+					changed.wait_until (guard, overallDeadline,
+						[&]
+						{
+							return stopRequested || token.stop_requested () || !book
+								|| (exchange && exchange->complete);
+						});
+					if (stopRequested || token.stop_requested () || !book) return;
+					if (!exchange || !exchange->complete)
+					{
+						if (this->exchange == exchange) this->exchange.reset ();
+						guard.unlock ();
+						LogPrint (eLogWarning, "Addressbook: HTTP response from ", url.host, " was not received");
+						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						return;
+					}
+					writeFailed = exchange->writeFailed;
+					writeError = exchange->writeError;
+					writeBytes = exchange->writeBytes;
+					readError = exchange->readError;
+					readBytes = exchange->readBytes;
+					response = exchange->response;
+					if (this->exchange == exchange) this->exchange.reset ();
+				}
+				if (writeFailed)
+				{
+					if (writeError || writeBytes)
+						LogPrint (eLogWarning, "Addressbook: Send HTTP request exception: ", writeError.message ());
+					else
+						LogPrint (eLogWarning, "Addressbook: HTTP request to ", url.host, " was not sent");
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+				if (readError || !readBytes || !response)
+				{
+					if (readError)
+						LogPrint (eLogWarning, "Addressbook: Receive HTTP response exception: ", readError.message ());
+					else
+						LogPrint (eLogWarning, "Addressbook: HTTP response from ", url.host, " was not received");
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+				const auto & res = *response;
+				const auto action = ClassifySubscriptionResponse (res.result_int ());
+				if (action == SubscriptionResponseAction::Redirect)
+				{
+					const auto & fields = res.base ();
+					if (fields.count (boost::beast::http::field::location) != 1u)
+					{
+						LogPrint (eLogWarning, "Addressbook: Redirect from ", url.host, " has no single Location");
+						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						return;
+					}
+					const std::string location (res[boost::beast::http::field::location]);
+					std::string nextUrl, redirectError;
+					if (!ResolveSubscriptionRedirect (url.ToString (), location, redirectsFollowed, nextUrl,
+							redirectError))
+					{
+						LogPrint (eLogWarning, "Addressbook: Rejected redirect from ", url.host, ": ", redirectError);
+						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						return;
+					}
+					SubscriptionURL next;
+					if (!ParseSubscriptionURL (nextUrl, next, redirectError))
+					{
+						LogPrint (eLogWarning, "Addressbook: Invalid redirect target from ", url.host);
+						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						return;
+					}
+					++redirectsFollowed;
+					LogPrint (eLogInfo, "Addressbook: Redirecting subscription from ", url.host, " to ", next.host);
+					stream.reset ();
+					url = std::move (next);
+					CloseActiveStream ();
+					continue;
+				}
+				if (action == SubscriptionResponseAction::NotModified)
+				{
+					LogPrint (eLogInfo, "Addressbook: No updates from ", url.host, ", code 304");
 					CompleteDownload (AddressBookDownloadResult::NotModified, {}, {});
 					return;
 				}
-				LogPrint (eLogWarning, "Addressbook: Response code ", res.result_int (), " from ", destHost);
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
-				return;
-			}
-			const std::string newEtag (res[boost::beast::http::field::etag]);
-			const std::string newLastModified (res[boost::beast::http::field::last_modified]);
-			LogPrint (eLogInfo, "Addressbook: Got update from ", destHost);
-			bool parsed = false;
-			if (boost::iequals (res[boost::beast::http::field::content_encoding], "gzip")
-				|| boost::iequals (res[boost::beast::http::field::content_encoding], "x-i2p-gzip"))
-			{
-				std::vector<uint8_t> unzipped (MAX_SUBSCRIPTION_BODY);
-				i2p::data::GzipInflator inflator;
-				size_t unzippedLen = 0;
-				if (!inflator.InflateChecked ((const uint8_t *)res.body ().data (), res.body ().size (), unzipped.data (),
-						unzipped.size (), unzippedLen))
+				if (action != SubscriptionResponseAction::Success)
 				{
-					LogPrint (eLogError, "Addressbook: Can't gunzip http response");
+					LogPrint (eLogWarning, "Addressbook: Response code ", res.result_int (), " from ", url.host);
 					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
 					return;
 				}
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				parsed = book->LoadHostsFromStream (
-					std::stringstream (std::string (reinterpret_cast<const char *> (unzipped.data ()), unzippedLen)),
-					true, destHost);
-			}
-			else
-			{
-				std::lock_guard<std::mutex> guard (mutex);
-				if (stopRequested || token.stop_requested () || !book) return;
-				parsed = book->LoadHostsFromStream (std::stringstream (res.body ()), true, destHost);
-			}
-			if (!parsed)
-			{
-				LogPrint (eLogWarning, "Addressbook: Malformed or truncated hosts database from ", destHost);
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				const std::string newEtag (res[boost::beast::http::field::etag]);
+				const std::string newLastModified (res[boost::beast::http::field::last_modified]);
+				LogPrint (eLogInfo, "Addressbook: Got update from ", sourceLabel);
+				bool parsed = false;
+				if (boost::iequals (res[boost::beast::http::field::content_encoding], "gzip")
+					|| boost::iequals (res[boost::beast::http::field::content_encoding], "x-i2p-gzip"))
+				{
+					std::vector<uint8_t> unzipped (MAX_SUBSCRIPTION_BODY);
+					i2p::data::GzipInflator inflator;
+					size_t unzippedLen = 0;
+					if (!inflator.InflateChecked ((const uint8_t *)res.body ().data (), res.body ().size (),
+							unzipped.data (), unzipped.size (), unzippedLen))
+					{
+						LogPrint (eLogError, "Addressbook: Can't gunzip http response");
+						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						return;
+					}
+					std::lock_guard<std::mutex> guard (mutex);
+					if (stopRequested || token.stop_requested () || !book) return;
+					parsed = book->LoadHostsFromStream (
+						std::stringstream (
+							std::string (reinterpret_cast<const char *> (unzipped.data ()), unzippedLen)),
+						true, sourceLabel);
+				}
+				else
+				{
+					std::lock_guard<std::mutex> guard (mutex);
+					if (stopRequested || token.stop_requested () || !book) return;
+					parsed = book->LoadHostsFromStream (std::stringstream (res.body ()), true, sourceLabel);
+				}
+				if (!parsed)
+				{
+					LogPrint (eLogWarning, "Addressbook: Malformed or truncated hosts database from ", sourceLabel);
+					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					return;
+				}
+				CompleteDownload (AddressBookDownloadResult::Updated, newEtag, newLastModified);
 				return;
 			}
-			CompleteDownload (AddressBookDownloadResult::Updated, newEtag, newLastModified);
 		}
 
 		void CompleteDownload (AddressBookDownloadResult result, const std::string & newEtag,
@@ -2794,6 +3492,8 @@ namespace client
 				extra = std::move (createdStream);
 				if (extra && leftover == extra) extra.reset ();
 				exchange.reset ();
+				handshake.reset ();
+				hasPendingIdentity = false;
 			}
 			// AddressBook callbacks acquire subscription/rearm locks; never
 			// invoke them while holding the job mutex (Stop takes them in the
@@ -2827,12 +3527,22 @@ namespace client
 				book = nullptr;
 				subscription.reset ();
 				local = std::move (destination);
-				key = identity;
-				keyValid = hasIdentity;
+				if (hasPendingIdentity)
+				{
+					key = pendingIdentity;
+					keyValid = true;
+					hasPendingIdentity = false;
+				}
+				else
+				{
+					key = identity;
+					keyValid = hasIdentity;
+				}
 				leftover = std::move (stream);
 				extra = std::move (createdStream);
 				if (extra && leftover == extra) extra.reset ();
 				exchange.reset ();
+				handshake.reset ();
 			}
 			changed.notify_all ();
 			if (leftover) CloseStream (std::move (leftover));
@@ -2853,6 +3563,8 @@ namespace client
 				extra = std::move (createdStream);
 				if (extra && leftover == extra) extra.reset ();
 				exchange.reset ();
+				handshake.reset ();
+				hasPendingIdentity = false;
 				changed.notify_all ();
 				finishedChanged.notify_all ();
 			}
@@ -2881,12 +3593,15 @@ namespace client
 		std::shared_ptr<AddressBookSubscription> subscription;
 		std::shared_ptr<ClientDestination> destination;
 		i2p::data::IdentHash identity;
+		i2p::data::IdentHash pendingIdentity;
 		bool hasIdentity = false;
+		bool hasPendingIdentity = false;
 		std::string link;
 		std::string etag, lastModified;
 		std::shared_ptr<i2p::stream::Stream> stream;
 		std::shared_ptr<i2p::stream::Stream> createdStream;
 		std::shared_ptr<Exchange> exchange;
+		std::shared_ptr<HandshakeState> handshake;
 		bool streamReady = false;
 		bool stopRequested = false;
 		bool completed = false;
