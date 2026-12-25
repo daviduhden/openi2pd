@@ -15,6 +15,8 @@
 
 #include <cassert>
 #include <cstdint>
+#include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,6 +26,7 @@
 #include "I2CP.h"
 #include "Identity.h"
 #include "Log.h"
+#include "NetDb.hpp"
 
 namespace
 {
@@ -193,6 +196,12 @@ int main ()
 		info.secret = secret;
 		info.expiration = 0;
 		i2p::client::StoreI2CPBlindingInfo (info);
+		// A key-only record has no full destination identity and must not
+		// create a destination-hash forward mapping.
+		assert (i2p::data::netdb.FindBlindingInfoBySigningKey (
+			info.signingKeyType, std::span<const uint8_t> (info.signingKey.data (), info.signingKey.size ())));
+		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (
+			secretIdentity->GetIdentHash ()));
 
 		auto & logger = i2p::log::Logger ();
 		LogPrint (eLogWarning, "b33-lookup-redaction-capture-begin");
@@ -230,6 +239,30 @@ int main ()
 		assert (book.GetAddress (secretB33 + ".b33.i2p") == nullptr);
 		assert (book.GetAddress (secretB33 + ".i2p") == nullptr);
 		i2p::client::ClearI2CPBlindingInfos ();
+		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (
+			secretIdentity->GetIdentHash ()));
+
+		// A destination-bearing record adds the forward destination-hash
+		// mapping while a key-only record never does.
+		I2CPBlindingInfo destinationInfo;
+		destinationInfo.endpointType = i2p::client::eI2CPBlindingEndpointDestination;
+		destinationInfo.identity = std::make_shared<i2p::data::IdentityEx> (*secretIdentity);
+		destinationInfo.signingKeyType = secretIdentity->GetSigningKeyType ();
+		destinationInfo.signingKey.assign (secretIdentity->GetSigningPublicKeyBuffer (),
+			secretIdentity->GetSigningPublicKeyBuffer () + secretIdentity->GetSigningPublicKeyLen ());
+		destinationInfo.blindType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+		destinationInfo.authType = i2p::client::eI2CPBlindingAuthNone;
+		destinationInfo.hasSecret = true;
+		destinationInfo.secret = secret;
+		i2p::client::StoreI2CPBlindingInfo (destinationInfo);
+		auto byDestination = i2p::data::netdb.FindBlindingInfoByDestinationHash (
+			secretIdentity->GetIdentHash ());
+		assert (byDestination.has_value ());
+		assert (byDestination->destination
+			&& byDestination->destination->GetIdentHash () == secretIdentity->GetIdentHash ());
+		i2p::client::ClearI2CPBlindingInfos ();
+		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (
+			secretIdentity->GetIdentHash ()));
 	}
 
 	// A b33 name is decoded locally; a rejected b33 must not be remembered

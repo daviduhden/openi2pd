@@ -59,6 +59,7 @@
 #include "KadDHT.h"
 #include "IdentMetrics.h"
 #include "Timestamp.h"
+#include "BlindCache.h"
 
 namespace i2p
 {
@@ -580,6 +581,27 @@ namespace data
 		///         locally built LeaseSets do update in place, so the pointer
 		///         must not be treated as an immutable snapshot of the cache.
 		std::shared_ptr<LeaseSet> FindLeaseSet (const IdentHash & destination) const;
+		/// Bounded, memory-only blind-data helpers shared by the router
+		/// and client layers. Each operation lazily rolls the reverse
+		/// index to the current UTC day and prunes expired entries
+		/// without taking another netDb container lock. Crypto and
+		/// derivation run outside the cache lock; no secret or operand
+		/// is logged.
+		bool AddBlindingInfo (const BlindCacheUpdate & update);
+		std::optional<BlindCacheEntry> FindBlindingInfoBySigningKey (
+			SigningKeyType unblindedSigType,
+			std::span<const uint8_t> unblindedPublicKey) const;
+		std::optional<BlindCacheEntry> FindBlindingInfoByDestinationHash (
+			const IdentHash & destinationHash) const;
+		std::optional<BlindCacheEntry> FindBlindingInfoByBlindedStoreHash (
+			const IdentHash & storeHash) const;
+		bool SetBlindedDestination (std::shared_ptr<const IdentityEx> destination,
+			bool createIfMissing = false, uint64_t date = 0,
+			uint64_t expiration = 0);
+		bool RemoveBlindingInfo (SigningKeyType unblindedSigType,
+			std::span<const uint8_t> unblindedPublicKey);
+		size_t GetBlindingInfoCount () const;
+		void ClearBlindingInfos ();
 		/// Look up the profile attached to a stored router.
 		/// @return Null when the router is unknown or profiles are disabled.
 		/// @warning This uses RouterInfo::GetProfile(), which may
@@ -791,6 +813,9 @@ namespace data
 		}
 
 		void Load ();
+		// Roll the blind cache to the current UTC day and drop expired
+		// entries. Returns false only when the date rollover fails.
+		bool SyncBlindingCache () const;
 		// Check the expected shard under the storage lock. Release
 		// it before calling the data worker or parsing the record.
 		std::shared_ptr<RouterInfo> ReadStoredRouterInfo (const std::string & path, const std::string & ident);
@@ -944,6 +969,11 @@ namespace data
 		mutable std::mutex m_RequestsMutex;
 		std::shared_ptr<NetDbRequests> m_Requests;
 
+		// Memory-only bounded blind-data cache. BlindCache owns its own
+		// leaf mutex and never persists; NetDb only performs lazy UTC
+		// rollover/prune outside every netDb container lock.
+		mutable BlindCache m_BlindCache;
+
 		// Start()/Stop() may run on different threads (daemon and
 		// I2PControl).
 		std::mutex m_LifecycleMutex;
@@ -962,6 +992,25 @@ namespace data
 		std::map<std::pair<IdentHash, uint32_t>, std::pair<uint64_t, uint32_t>> m_LookupThrottle;
 		std::map<IdentHash, std::pair<uint64_t, uint32_t>> m_FloodThrottle;
 	};
+
+	/// Convert a cached blind-data entry into a validated blinded key
+	/// and an owned client-auth secret snapshot. Returns false when
+	/// required auth material is absent or the key is unusable. The
+	/// secret view is never logged.
+	bool BuildBlindingKeyFromCache (const BlindCacheEntry & entry,
+		std::shared_ptr<const BlindedPublicKey> & blinded,
+		SecureBytes & authSecret);
+
+	/// Decrypt a type-5 LeaseSet2 body with cached blind data. Returns
+	/// the verified decrypted object and a fresh standalone inner
+	/// LeaseSet2 (standard or Meta) whose store key is the inner
+	/// destination hash. Returns false on missing material, signature,
+	/// blinding, identity mismatch or inner parse failure.
+	bool DecryptLeaseSet2FromCache (const uint8_t * buf, size_t len,
+		const BlindCacheEntry & entry,
+		std::shared_ptr<LeaseSet2> & decrypted,
+		std::shared_ptr<LeaseSet2> & inner,
+		CryptoKeyType preferredCrypto = CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 
 	extern NetDb netdb;
 }

@@ -38,6 +38,7 @@
 #include "I2CP.h"
 #include "Modern.h"
 #include "SecureBytes.h"
+#include "BlindCache.h"
 
 namespace i2p
 {
@@ -195,7 +196,6 @@ namespace client
 		}
 
 		using BlindingInfoKey = I2CPBlindingStore::Key;
-		I2CPBlindingStore g_PublicBlindingStore;
 
 		BlindingInfoKey MakeBlindingInfoKey (i2p::data::SigningKeyType keyType, const uint8_t * key, size_t keyLen)
 		{
@@ -233,6 +233,87 @@ namespace client
 			auto it = store.entries.find (MakeBlindingInfoKey (keyType, key, keyLen));
 			if (it == store.entries.end ()) return false;
 			info = it->second.info;
+			return true;
+		}
+
+		uint64_t BlindingExpirationMillisecondsToSeconds (uint64_t milliseconds) noexcept
+		{
+			if (!milliseconds) return 0;
+			return milliseconds / 1000 + (milliseconds % 1000 ? 1 : 0);
+		}
+
+		uint64_t BlindingExpirationSecondsToMilliseconds (uint64_t seconds) noexcept
+		{
+			if (seconds > std::numeric_limits<uint64_t>::max () / 1000)
+				return std::numeric_limits<uint64_t>::max ();
+			return seconds * 1000;
+		}
+
+		bool ConvertBlindingCacheEntry (const i2p::data::BlindCacheEntry & entry, I2CPBlindingInfo & info)
+		{
+			I2CPBlindingInfo converted;
+			converted.endpointType = entry.destination ? eI2CPBlindingEndpointDestination
+														: eI2CPBlindingEndpointKey;
+			converted.identity = entry.destination;
+			converted.blindType = entry.blindedSigType;
+			converted.signingKeyType = entry.unblindedKey.type;
+			converted.signingKey.assign (entry.unblindedKey.publicKey.begin (),
+				entry.unblindedKey.publicKey.end ());
+			if (entry.authType == i2p::data::BLIND_CACHE_AUTH_DH)
+				converted.authType = eI2CPBlindingAuthDH;
+			else if (entry.authType == i2p::data::BLIND_CACHE_AUTH_PSK)
+				converted.authType = eI2CPBlindingAuthPSK;
+			else
+				converted.authType = eI2CPBlindingAuthNone;
+			if (converted.authType != eI2CPBlindingAuthNone
+				&& entry.authKey.size () == 32)
+				converted.authPrivateKey.assign (entry.authKey.begin (), entry.authKey.end ());
+			if (!entry.secret.empty ())
+			{
+				converted.secret.assign (entry.secret.as_string_view ());
+				converted.hasSecret = true;
+			}
+			converted.expiration = BlindingExpirationSecondsToMilliseconds (entry.expiration);
+			info = std::move (converted);
+			return true;
+		}
+
+		// Build a core blind-cache update from the I2CP record. The wire
+		// blind type is ignored like the old local registry did; the core
+		// cache currently derives only the default RedDSA blinded key.
+		bool MakeBlindingInfoUpdate (const I2CPBlindingInfo & info,
+			const std::shared_ptr<const i2p::data::IdentityEx> & destination,
+			i2p::data::BlindCacheUpdate & update)
+		{
+			if ((info.signingKeyType != i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
+					&& info.signingKeyType != i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+				|| info.signingKey.size () != i2p::data::BLIND_CACHE_SIGNING_KEY_LENGTH)
+				return false;
+			update = i2p::data::BlindCacheUpdate { };
+			update.unblindedKey.type = info.signingKeyType;
+			memcpy (update.unblindedKey.publicKey.data (), info.signingKey.data (),
+				update.unblindedKey.publicKey.size ());
+			update.blindedSigType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+			update.destination = destination;
+			if (info.hasSecret && !info.secret.empty ())
+				update.secret.assign (info.secret);
+			if (info.authType == eI2CPBlindingAuthDH)
+				update.authType = i2p::data::BLIND_CACHE_AUTH_DH;
+			else if (info.authType == eI2CPBlindingAuthPSK)
+				update.authType = i2p::data::BLIND_CACHE_AUTH_PSK;
+			else if (info.authType == eI2CPBlindingAuthNone)
+				update.authType = i2p::data::BLIND_CACHE_AUTH_NONE;
+			else
+				return false;
+			if (update.authType != i2p::data::BLIND_CACHE_AUTH_NONE)
+			{
+				if (info.authPrivateKey.size () != i2p::data::BLIND_CACHE_AUTH_KEY_LENGTH)
+					return false;
+				update.authKey.assign (info.authPrivateKey.data (),
+					info.authPrivateKey.size ());
+			}
+			update.date = 0;
+			update.expiration = BlindingExpirationMillisecondsToSeconds (info.expiration);
 			return true;
 		}
 	} // namespace
@@ -719,14 +800,77 @@ namespace client
 
 	void StoreI2CPBlindingInfo (I2CPBlindingInfo info)
 	{
-		StoreI2CPBlindingInfo (std::move (info), g_PublicBlindingStore);
+		if (info.signingKey.empty ()) return;
+		if (info.identity)
+		{
+			const auto * identityKey = info.identity->GetSigningPublicKeyBuffer ();
+			const auto identityKeyLen = info.identity->GetSigningPublicKeyLen ();
+			if (!identityKey || identityKeyLen != info.signingKey.size ()
+				|| info.identity->GetSigningKeyType () != info.signingKeyType
+				|| CRYPTO_memcmp (identityKey, info.signingKey.data (), identityKeyLen) != 0)
+			{
+				// Java BlindData.setDestination rejects a mismatched SPK.
+				LogPrint (eLogWarning, "I2CP: BlindingInfo identity does not match signing key");
+				return;
+			}
+		}
+		if ((info.signingKeyType != i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
+				&& info.signingKeyType != i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+			|| info.signingKey.size () != i2p::data::BLIND_CACHE_SIGNING_KEY_LENGTH)
+			return;
+		const auto existing = i2p::data::netdb.FindBlindingInfoBySigningKey (
+			info.signingKeyType,
+			std::span<const uint8_t> (info.signingKey.data (), info.signingKey.size ()));
+		if (!existing)
+		{
+			i2p::data::BlindCacheUpdate update;
+			if (!MakeBlindingInfoUpdate (info, info.identity, update)) return;
+			(void) i2p::data::netdb.AddBlindingInfo (update);
+			return;
+		}
+		// Preserve the registered update rules: unchanged material only
+		// changes a nonzero expiration; new auth/secret material replaces
+		// the record and its own expiration (including zero), while a
+		// destination-less update keeps the existing destination identity.
+		const bool authChanged = !info.authPrivateKey.empty ()
+			&& (existing->authKey.empty ()
+				|| !existing->authKey.equals (std::span<const uint8_t> (
+					info.authPrivateKey.data (), info.authPrivateKey.size ())));
+		const bool secretChanged = info.hasSecret
+			&& (existing->secret.empty ()
+				|| existing->secret.as_string_view () != std::string_view (info.secret));
+		if (!authChanged && !secretChanged)
+		{
+			if (!info.expiration) return;
+			const uint64_t expiration
+				= BlindingExpirationMillisecondsToSeconds (info.expiration);
+			if (expiration == existing->expiration) return;
+			i2p::data::BlindCacheUpdate update;
+			update.unblindedKey = existing->unblindedKey;
+			update.blindedSigType = existing->blindedSigType;
+			update.destination = existing->destination;
+			update.secret = existing->secret;
+			update.authType = existing->authType;
+			update.authKey = existing->authKey;
+			update.date = 0;
+			update.expiration = expiration;
+			(void) i2p::data::netdb.AddBlindingInfo (update);
+			return;
+		}
+		auto destination = info.identity ? info.identity : existing->destination;
+		i2p::data::BlindCacheUpdate update;
+		if (!MakeBlindingInfoUpdate (info, destination, update)) return;
+		(void) i2p::data::netdb.AddBlindingInfo (update);
 	}
 
 	bool FindI2CPBlindingInfoBySigningKey (
 		i2p::data::SigningKeyType keyType, const uint8_t * key, size_t keyLen, I2CPBlindingInfo & info)
 	{
-		return FindI2CPBlindingInfoBySigningKeyInStore (
-			g_PublicBlindingStore, keyType, key, keyLen, info);
+		if (!key || !keyLen) return false;
+		auto entry = i2p::data::netdb.FindBlindingInfoBySigningKey (
+			keyType, std::span<const uint8_t> (key, keyLen));
+		if (!entry) return false;
+		return ConvertBlindingCacheEntry (*entry, info);
 	}
 
 	static bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded,
@@ -746,7 +890,10 @@ namespace client
 
 	bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded, I2CPBlindingInfo & info)
 	{
-		return FindI2CPBlindingInfoByBlindedKey (blinded, info, g_PublicBlindingStore);
+		if (!blinded.IsValid () || !blinded.GetPublicKeyLen ()) return false;
+		// Proposal 149 carries the original unblinded signing key in b33.
+		return FindI2CPBlindingInfoBySigningKey (
+			blinded.GetSigType (), blinded.GetPublicKey (), blinded.GetPublicKeyLen (), info);
 	}
 
 	std::vector<uint8_t> GetI2CPBlindingAuthSecret (const I2CPBlindingInfo & info)
@@ -780,16 +927,12 @@ namespace client
 
 	size_t GetI2CPBlindingInfoCount ()
 	{
-		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-		std::lock_guard<std::mutex> l (g_PublicBlindingStore.mutex);
-		PruneBlindingInfos (now, g_PublicBlindingStore);
-		return g_PublicBlindingStore.entries.size ();
+		return i2p::data::netdb.GetBlindingInfoCount ();
 	}
 
 	void ClearI2CPBlindingInfos ()
 	{
-		std::lock_guard<std::mutex> l (g_PublicBlindingStore.mutex);
-		g_PublicBlindingStore.entries.clear ();
+		i2p::data::netdb.ClearBlindingInfos ();
 	}
 
 	I2CPDestination::I2CPDestination (boost::asio::io_context & service, std::shared_ptr<I2CPSession> owner,
@@ -3923,6 +4066,7 @@ namespace client
 		auto ownDestination = PinDestination ();
 		i2p::data::IdentHash ident;
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
+		bool fromBlindedName = false;
 		if (request.hasHost)
 		{
 			auto addr = i2p::client::context.GetAddressBook ().GetAddress (request.host);
@@ -3936,7 +4080,10 @@ namespace client
 			if (addr->IsIdentHash ())
 				ident = addr->identHash;
 			else if (addr->blindedPublicKey)
+			{
 				blinded = addr->blindedPublicKey;
+				fromBlindedName = true;
+			}
 			else
 			{
 				LogPrint (eLogError, "I2CP: HostLookup address has no destination");
@@ -3986,8 +4133,30 @@ namespace client
 		{
 			// Java LookupDestJob only derives a blinded target from an
 			// explicit .b33 name or an already-blinded hash. A plain hash
-			// lookup is never auto-blinded from a BlindingInfo record.
+			// lookup is never auto-blinded from a key-only BlindingInfo
+			// record.
 			ident = request.hash;
+		}
+
+		// Forward destination-hash lookup for send/host lookup consumers:
+		// only an entry that carries a full IdentityEx destination maps an
+		// unblinded destination hash to its current blinded store key.
+		// Key-only entries never auto-map.
+		if (!blinded && !ident.IsZero ())
+		{
+			if (auto entry = i2p::data::netdb.FindBlindingInfoByDestinationHash (ident))
+			{
+				if (entry->destination)
+				{
+					auto candidate = std::make_shared<i2p::data::BlindedPublicKey> (
+						entry->destination,
+						entry->authType != i2p::data::BLIND_CACHE_AUTH_NONE,
+						entry->secret.as_string_view ());
+					if (candidate->IsValid ()
+						&& (!candidate->RequiresSecret () || candidate->HasSecret ()))
+						blinded = std::move (candidate);
+				}
+			}
 		}
 
 		if (!ownDestination && blinded && m_Principal)
@@ -4008,6 +4177,33 @@ namespace client
 			bool haveInfo = FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo);
 			if (!haveInfo && m_BlindingStore)
 				haveInfo = FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo, *m_BlindingStore);
+			if (!haveInfo && blinded->IsValid ())
+			{
+				// Java LookupDestJob creates a default BlindData entry on a
+				// b33 cache miss. It stays memory-only and bounded (64
+				// entries) in the shared core cache. Required material uses
+				// Java's 365-day lifetime; a plain b33 uses Java's
+				// 90*24*68*60*1000 ms default. Required material is still
+				// enforced below, preserving the HostReply result codes.
+				I2CPBlindingInfo seed;
+				seed.endpointType = eI2CPBlindingEndpointKey;
+				seed.blindType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+				seed.signingKeyType = blinded->GetSigType ();
+				seed.signingKey.assign (blinded->GetPublicKey (),
+					blinded->GetPublicKey () + blinded->GetPublicKeyLen ());
+				seed.authType = eI2CPBlindingAuthNone;
+				seed.hasSecret = blinded->RequiresSecret ();
+				const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
+				constexpr uint64_t DAY_MS = 24ULL * 60ULL * 60ULL * 1000ULL;
+				const uint64_t lifetime
+					= (blinded->RequiresSecret () || blinded->RequiresClientAuth ())
+					? 365ULL * DAY_MS
+					: 90ULL * 24ULL * 68ULL * 60ULL * 1000ULL;
+				seed.expiration = now > std::numeric_limits<uint64_t>::max () - lifetime
+					? std::numeric_limits<uint64_t>::max ()
+					: now + lifetime;
+				StoreI2CPBlindingInfo (std::move (seed));
+			}
 			if (haveInfo)
 			{
 				// A shared pre-session destination may use its own access
@@ -4053,6 +4249,25 @@ namespace client
 				LogPrint (eLogWarning, "I2CP: Blinded LeaseSet needs client auth type ", static_cast<int> (authType),
 					", result ", static_cast<int> (result));
 				SendHostReplyMessage (requestID, sessionID, nullptr, request.requestOptions, result);
+				return;
+			}
+			if (fromBlindedName && haveInfo && blindingInfo.identity)
+			{
+				// Java LookupDestJob returns the cached destination identity
+				// before a LeaseSet lookup for a b33 name once auth/secret
+				// obligations are satisfied. Options are the empty Mapping
+				// when requested; plain-hash mappings still use the normal
+				// LeaseSet lookup so LS2 options are preserved when cached.
+				if (!blindingInfo.identity->IsValid ())
+				{
+					SendHostReplyMessage (requestID, sessionID, nullptr);
+					return;
+				}
+				std::vector<uint8_t> options;
+				if (request.requestOptions) options = { 0, 0 };
+				auto payload = BuildI2CPHostReplyPayload (
+					requestID, sessionID, blindingInfo.identity, options);
+				SendI2CPMessage (I2CP_HOST_REPLY_MESSAGE, payload.data (), payload.size ());
 				return;
 			}
 		}

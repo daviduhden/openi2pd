@@ -57,6 +57,99 @@ namespace data
 {
 	NetDb netdb;
 
+	namespace
+	{
+		bool MatchesBlindingCacheKey (const std::shared_ptr<const IdentityEx> & identity,
+			const BlindCacheKey & key)
+		{
+			if (!identity || !identity->IsValid ()) return false;
+			if (identity->GetSigningKeyType () != key.type) return false;
+			const uint8_t * signingKey = identity->GetSigningPublicKeyBuffer ();
+			const size_t signingKeyLen = identity->GetSigningPublicKeyLen ();
+			if (!signingKey || signingKeyLen != key.publicKey.size ()) return false;
+			return CRYPTO_memcmp (signingKey, key.publicKey.data (), signingKeyLen) == 0;
+		}
+	}
+
+	bool BuildBlindingKeyFromCache (const BlindCacheEntry & entry,
+		std::shared_ptr<const BlindedPublicKey> & blinded,
+		SecureBytes & authSecret)
+	{
+		blinded.reset ();
+		authSecret.clear ();
+		if (entry.blindedSigType != SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+			return false;
+		const bool clientAuth = entry.authType != BLIND_CACHE_AUTH_NONE;
+		if (!clientAuth)
+		{
+			if (!entry.authKey.empty ()) return false;
+		}
+		else if (entry.authType != BLIND_CACHE_AUTH_DH
+			&& entry.authType != BLIND_CACHE_AUTH_PSK)
+			return false;
+		else if (entry.authKey.size () != BLIND_CACHE_AUTH_KEY_LENGTH)
+			return false;
+		std::shared_ptr<BlindedPublicKey> key;
+		if (entry.destination)
+		{
+			if (!entry.destination->IsValid ()) return false;
+			if (!MatchesBlindingCacheKey (entry.destination, entry.unblindedKey))
+				return false;
+			key = std::make_shared<BlindedPublicKey> (entry.destination,
+				clientAuth, entry.secret.as_string_view ());
+		}
+		else
+		{
+			key = std::make_shared<BlindedPublicKey> (entry.unblindedKey.type,
+				std::span<const uint8_t> (entry.unblindedKey.publicKey.data (),
+					entry.unblindedKey.publicKey.size ()),
+				clientAuth, entry.secret.as_string_view ());
+		}
+		if (!key || !key->IsValid ()) return false;
+		if (key->RequiresSecret () && !key->HasSecret ()) return false;
+		if (clientAuth)
+			authSecret.assign (entry.authKey.data (), entry.authKey.size ());
+		blinded = std::move (key);
+		return true;
+	}
+
+	bool DecryptLeaseSet2FromCache (const uint8_t * buf, size_t len,
+		const BlindCacheEntry & entry,
+		std::shared_ptr<LeaseSet2> & decrypted,
+		std::shared_ptr<LeaseSet2> & inner,
+		CryptoKeyType preferredCrypto)
+	{
+		decrypted.reset ();
+		inner.reset ();
+		if (!buf || !len || len > MAX_LS_BUFFER_SIZE) return false;
+		std::shared_ptr<const BlindedPublicKey> key;
+		SecureBytes authKey;
+		if (!BuildBlindingKeyFromCache (entry, key, authKey)) return false;
+		const uint8_t * auth = entry.authType == BLIND_CACHE_AUTH_NONE
+			? nullptr
+			: authKey.data ();
+		auto candidate = std::make_shared<LeaseSet2> (buf, len, key, nullptr, auth,
+			preferredCrypto, entry.authType);
+		if (!candidate->IsValid ()) return false;
+		const uint8_t innerType = candidate->GetStoreType ();
+		if (innerType != NETDB_STORE_TYPE_STANDARD_LEASESET2
+			&& innerType != NETDB_STORE_TYPE_META_LEASESET2)
+			return false;
+		const auto decryptedIdentity = candidate->GetIdentity ();
+		if (!MatchesBlindingCacheKey (decryptedIdentity, entry.unblindedKey))
+			return false;
+		if (!candidate->GetBuffer () || !candidate->GetBufferLen ()) return false;
+		auto freshInner = std::make_shared<LeaseSet2> (innerType,
+			candidate->GetBuffer (), candidate->GetBufferLen (), false);
+		if (!freshInner->IsValid () || freshInner->GetStoreType () != innerType)
+			return false;
+		if (!MatchesBlindingCacheKey (freshInner->GetIdentity (), entry.unblindedKey))
+			return false;
+		decrypted = std::move (candidate);
+		inner = std::move (freshInner);
+		return true;
+	}
+
 	bool IsUsableStoreTarget (const RouterInfo & router, StoreTargetKind kind)
 	{
 		auto identity = router.GetIdentity ();
@@ -467,6 +560,8 @@ namespace data
 		// thread.
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
 		if (m_IsRunning.load (std::memory_order_relaxed) || m_Thread) return;
+		m_BlindCache.Clear ();
+		m_BlindCache.RolloverToCurrentDate ();
 		{
 			// A standalone administrative import may predate Start.
 			// Join it before opening a new generation of cache state.
@@ -716,6 +811,7 @@ namespace data
 			m_LeaseSetOrder.clear ();
 			m_LeaseSetOrderIndex.clear ();
 		}
+		m_BlindCache.Clear ();
 		{
 			// Keep this separate from ClearRouterInfos(): the exploratory path
 			// takes m_ExploratorySelectionMutex before m_RouterInfosMutex, so
@@ -1399,6 +1495,72 @@ namespace data
 		return true;
 	}
 
+	bool NetDb::SyncBlindingCache () const
+	{
+		char date[9] { };
+		i2p::util::GetCurrentDate (date);
+		const std::string_view currentDate (date, 8);
+		if (m_BlindCache.CurrentDate () != currentDate)
+		{
+			if (!m_BlindCache.Rollover (currentDate)) return false;
+		}
+		m_BlindCache.Prune (i2p::util::GetSecondsSinceEpoch ());
+		return true;
+	}
+
+	bool NetDb::AddBlindingInfo (const BlindCacheUpdate & update)
+	{
+		if (!SyncBlindingCache ()) return false;
+		return m_BlindCache.AddOrUpdate (update);
+	}
+
+	std::optional<BlindCacheEntry> NetDb::FindBlindingInfoBySigningKey (
+		SigningKeyType unblindedSigType, std::span<const uint8_t> unblindedPublicKey) const
+	{
+		if (!SyncBlindingCache ()) return std::nullopt;
+		return m_BlindCache.GetBySigningKey (unblindedSigType, unblindedPublicKey);
+	}
+
+	std::optional<BlindCacheEntry> NetDb::FindBlindingInfoByDestinationHash (
+		const IdentHash & destinationHash) const
+	{
+		if (!SyncBlindingCache ()) return std::nullopt;
+		return m_BlindCache.GetByDestinationHash (destinationHash);
+	}
+
+	std::optional<BlindCacheEntry> NetDb::FindBlindingInfoByBlindedStoreHash (
+		const IdentHash & storeHash) const
+	{
+		if (!SyncBlindingCache ()) return std::nullopt;
+		return m_BlindCache.GetByBlindedStoreHash (storeHash);
+	}
+
+	bool NetDb::SetBlindedDestination (std::shared_ptr<const IdentityEx> destination,
+		bool createIfMissing, uint64_t date, uint64_t expiration)
+	{
+		if (!SyncBlindingCache ()) return false;
+		return m_BlindCache.SetBlindedDestination (
+			std::move (destination), createIfMissing, date, expiration);
+	}
+
+	bool NetDb::RemoveBlindingInfo (SigningKeyType unblindedSigType,
+		std::span<const uint8_t> unblindedPublicKey)
+	{
+		if (!SyncBlindingCache ()) return false;
+		return m_BlindCache.Remove (unblindedSigType, unblindedPublicKey);
+	}
+
+	size_t NetDb::GetBlindingInfoCount () const
+	{
+		(void) SyncBlindingCache ();
+		return m_BlindCache.Size ();
+	}
+
+	void NetDb::ClearBlindingInfos ()
+	{
+		m_BlindCache.Clear ();
+	}
+
 	bool NetDb::AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType)
 	{
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -1415,33 +1577,60 @@ namespace data
 		}
 		auto leaseSet = std::make_shared<LeaseSet2> (storeType, buf, len, false); // we don't need leases in netdb
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
-		if (leaseSet->IsValid ())
+		if (!leaseSet->IsValid ())
 		{
-			// Standard LS2 is indexed by the destination hash; encrypted LS2 by
-			// SHA256(blinded sig type || blinded public key). Never accept a
-			// valid entry under the wrong store key.
-			if (!leaseSet->IsStoreKey (ident))
+			LogPrint (eLogError, "NetDb: New LeaseSet2 validation failed: ", ident.ToBase32 ());
+			return false;
+		}
+		// Standard LS2 is indexed by the destination hash; encrypted LS2 by
+		// SHA256(blinded sig type || blinded public key). Never accept a
+		// valid entry under the wrong store key.
+		if (!leaseSet->IsStoreKey (ident))
+		{
+			LogPrint (eLogError, "NetDb: LeaseSet2 does not match store key: ", ident.ToBase32 ());
+			return false;
+		}
+		if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+		{
+			// A floodfill cannot decrypt type 5, so apply the outer-header
+			// freshness bounds from KademliaNetworkDatabaseFacade.validate():
+			// earliest = published, latest = expires. Without this an
+			// expired/replayed encrypted LS2 with a fresh published timestamp
+			// or a far-future expiry could remain stored.
+			auto published = leaseSet->GetPublishedTimestamp () * 1000LL;
+			auto expires = leaseSet->GetExpirationTime ();
+			if (published + LEASESET2_META_MAX_PUBLISHED_AGE <= now || expires <= now - LEASESET2_CLOCK_FUDGE
+				|| expires > now + LEASESET_MAX_LEASE_FUTURE + LEASESET2_CLOCK_FUDGE)
 			{
-				LogPrint (eLogError, "NetDb: LeaseSet2 does not match store key: ", ident.ToBase32 ());
+				LogPrint (eLogWarning,
+					"NetDb: Encrypted LeaseSet2 is expired, stale or too far in the future: ", ident.ToBase32 ());
 				return false;
 			}
-			if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+		}
+		// Decryption and cache lookup run outside m_LeaseSetsMutex. A missing
+		// entry, incomplete auth material or any decryption failure keeps
+		// the outer-only store behavior and never mutates unrelated state.
+		std::shared_ptr<LeaseSet2> decrypted;
+		std::shared_ptr<LeaseSet2> decryptedInner;
+		if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+		{
+			if (auto entry = FindBlindingInfoByBlindedStoreHash (ident))
 			{
-				// A floodfill cannot decrypt type 5, so apply the outer-header
-				// freshness bounds from KademliaNetworkDatabaseFacade.validate():
-				// earliest = published, latest = expires. Without this an
-				// expired/replayed encrypted LS2 with a fresh published timestamp
-				// or a far-future expiry could remain stored.
-				auto published = leaseSet->GetPublishedTimestamp () * 1000LL;
-				auto expires = leaseSet->GetExpirationTime ();
-				if (published + LEASESET2_META_MAX_PUBLISHED_AGE <= now || expires <= now - LEASESET2_CLOCK_FUDGE
-					|| expires > now + LEASESET_MAX_LEASE_FUTURE + LEASESET2_CLOCK_FUDGE)
+				if (!DecryptLeaseSet2FromCache (buf, static_cast<size_t> (len), *entry,
+						decrypted, decryptedInner))
 				{
-					LogPrint (eLogWarning,
-						"NetDb: Encrypted LeaseSet2 is expired, stale or too far in the future: ", ident.ToBase32 ());
-					return false;
+					decrypted.reset ();
+					decryptedInner.reset ();
 				}
 			}
+		}
+		std::shared_ptr<const IdentityEx> attachDestination;
+		bool createBlindingDestination = false;
+		bool logUnpublished = false;
+		bool logUpdated = false;
+		bool logDecrypted = false;
+		IdentHash decryptedKey;
+		{
 			std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 			auto it = m_LeaseSets.find (ident);
 			bool replace = it == m_LeaseSets.end () || !it->second;
@@ -1451,26 +1640,63 @@ namespace data
 				// timestamp; an LS1/LS2 mix compares the earliest lease date.
 				replace = IsLeaseSetNewer (*leaseSet, *it->second);
 			}
-			if (replace)
+			if (!replace) return false;
+			if (!(leaseSet->IsPublic () && IsLeaseSetCurrentForNetDb (*leaseSet, now)))
 			{
-				if (leaseSet->IsPublic () && IsLeaseSetCurrentForNetDb (*leaseSet, now))
+				logUnpublished = true;
+			}
+			else if (!InstallLeaseSetLocked (ident, leaseSet, now))
+			{
+				return false;
+			}
+			else
+			{
+				// Do not evict a currently valid entry because a replay or an
+				// expired replacement arrived.
+				logUpdated = true;
+				if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 				{
-					// Do not evict a currently valid entry because a replay or an
-					// expired replacement arrived.
-					if (!InstallLeaseSetLocked (ident, leaseSet, now)) return false;
-					if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: LeaseSet2 updated: ", ident.ToBase32 ());
-					return true;
+					if (decrypted && decryptedInner)
+					{
+						const auto innerIdentity = decryptedInner->GetIdentity ();
+						if (innerIdentity && decryptedInner->IsPublic ()
+							&& IsLeaseSetCurrentForNetDb (*decryptedInner, now))
+						{
+							// Attach the verified inner destination to the reverse
+							// cache entry even if a newer inner LeaseSet already
+							// owns the destination hash.
+							attachDestination = innerIdentity;
+							const IdentHash innerKey = innerIdentity->GetIdentHash ();
+							auto innerIt = m_LeaseSets.find (innerKey);
+							bool innerReplace = innerIt == m_LeaseSets.end () || !innerIt->second
+								|| IsLeaseSetNewer (*decryptedInner, *innerIt->second);
+							if (innerReplace && InstallLeaseSetLocked (innerKey, decryptedInner, now))
+							{
+								logDecrypted = true;
+								decryptedKey = innerKey;
+							}
+						}
+					}
 				}
-				else
+				else if (leaseSet->IsPublishedEncrypted ())
 				{
-					LogPrint (
-						eLogWarning, "NetDb: Unpublished or expired LeaseSet2 received: ", ident.ToBase32 ());
+					attachDestination = leaseSet->GetIdentity ();
+					createBlindingDestination = attachDestination != nullptr;
 				}
 			}
 		}
-		else
-			LogPrint (eLogError, "NetDb: New LeaseSet2 validation failed: ", ident.ToBase32 ());
-		return false;
+		if (logUnpublished)
+		{
+			LogPrint (eLogWarning, "NetDb: Unpublished or expired LeaseSet2 received: ", ident.ToBase32 ());
+			return false;
+		}
+		if (logUpdated && CheckLogLevel (eLogInfo))
+			LogPrint (eLogInfo, "NetDb: LeaseSet2 updated: ", ident.ToBase32 ());
+		if (logDecrypted && CheckLogLevel (eLogInfo))
+			LogPrint (eLogInfo, "NetDb: Decrypted LeaseSet2 added: ", decryptedKey.ToBase32 ());
+		if (attachDestination)
+			SetBlindedDestination (std::move (attachDestination), createBlindingDestination);
+		return true;
 	}
 
 	std::shared_ptr<RouterInfo> NetDb::FindRouter (const IdentHash & ident) const

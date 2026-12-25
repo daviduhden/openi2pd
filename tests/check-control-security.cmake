@@ -2985,6 +2985,52 @@ foreach(resource IN ITEMS
   endforeach()
 endforeach()
 
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.hpp" blind_cache_netdb_header)
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.cpp" blind_cache_netdb_source)
+file(READ "${PROJECT_ROOT}/libi2pd/Destination.cpp" blind_cache_destination_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.cpp" blind_cache_i2cp_source)
+foreach(required IN ITEMS
+    "BlindCache m_BlindCache"
+    "SyncBlindingCache"
+    "AddBlindingInfo"
+    "FindBlindingInfoBySigningKey"
+    "FindBlindingInfoByDestinationHash"
+    "FindBlindingInfoByBlindedStoreHash"
+    "BuildBlindingKeyFromCache"
+    "DecryptLeaseSet2FromCache")
+  string(FIND "${blind_cache_netdb_header}" "${required}" blind_cache_netdb_contract)
+  if(blind_cache_netdb_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache NetDb integration contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "SetBlindedDestination"
+    "DecryptLeaseSet2FromCache"
+    "m_BlindCache.Rollover")
+  string(FIND "${blind_cache_netdb_source}" "${required}" blind_cache_netdb_source_contract)
+  if(blind_cache_netdb_source_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache NetDb implementation contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "FindBlindingInfoByDestinationHash"
+    "DecryptLeaseSet2FromCache"
+    "SetBlindedDestination")
+  string(FIND "${blind_cache_destination_source}" "${required}" blind_cache_destination_contract)
+  if(blind_cache_destination_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache Destination integration contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "netdb.AddBlindingInfo"
+    "FindBlindingInfoBySigningKey"
+    "FindBlindingInfoByDestinationHash")
+  string(FIND "${blind_cache_i2cp_source}" "${required}" blind_cache_i2cp_contract)
+  if(blind_cache_i2cp_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache I2CP integration contract missing: ${required}")
+  endif()
+endforeach()
+
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")
 

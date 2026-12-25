@@ -898,6 +898,80 @@ namespace client
 		}
 		case i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2: // 5
 		{
+			std::shared_ptr<const i2p::data::IdentityEx> attachDestination;
+			auto installEncrypted = [&] (const std::shared_ptr<i2p::data::LeaseSet2> & ls2)
+			{
+				if (!ls2 || !ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ())
+					return false;
+				bool notNewer = false;
+				bool installed = false;
+				{
+					// Types 1/3 above reject a reply that is not newer than
+					// the cached LeaseSet. Apply the same replay rule here:
+					// the outer published timestamp is signed and preserved
+					// by both the outer-only and the fully decrypted parse,
+					// so an authentic but older encrypted LeaseSet2 replayed
+					// by a malicious floodfill must not roll the cache back.
+					std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
+					auto cached = m_RemoteLeaseSets.find (key);
+					if (cached != m_RemoteLeaseSets.end ()
+						&& cached->second->GetPublishedTimestamp () >= ls2->GetPublishedTimestamp ())
+					{
+						// Equal is a duplicate and older is a replay: keep the
+						// cached snapshot. Answer the lookup with it while it
+						// is still usable instead of failing a request this
+						// node can serve.
+						notNewer = true;
+						if (cached->second->IsValid () && !cached->second->IsExpired ())
+							leaseSet = cached->second;
+					}
+					else if (ls2->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+					{
+						leaseSet = ls2;
+						if (const auto identity = ls2->GetIdentity ())
+							attachDestination = identity;
+						installed = true;
+					}
+					else
+					{
+						leaseSet = ls2;
+						// The ident alias must not overwrite a newer entry
+						// either: a decrypted LeaseSet2 carries the real
+						// destination hash, which can already hold a newer
+						// standard LS1/LS2 for the same destination.
+						if (const auto identity = ls2->GetIdentity ())
+						{
+							attachDestination = identity;
+							auto identKey = identity->GetIdentHash ();
+							auto alias = m_RemoteLeaseSets.find (identKey);
+							if (alias == m_RemoteLeaseSets.end ()
+								|| alias->second->GetPublishedTimestamp () < ls2->GetPublishedTimestamp ())
+								m_RemoteLeaseSets[identKey] = ls2; // ident is not key
+						}
+						m_RemoteLeaseSets[key] = ls2; // also store as key for next lookup
+						installed = true;
+					}
+				}
+				if (notNewer)
+					LogPrint (eLogDebug, "Destination: Remote encrypted LeaseSet2 is not newer. Not updated");
+				return installed;
+			};
+			auto decryptFromCache = [&] (std::shared_ptr<i2p::data::LeaseSet2> & result,
+				std::shared_ptr<i2p::data::LeaseSet2> & inner)
+			{
+				result.reset ();
+				inner.reset ();
+				auto entry = i2p::data::netdb.FindBlindingInfoByBlindedStoreHash (key);
+				if (!entry) return false;
+				if (!i2p::data::DecryptLeaseSet2FromCache (buf + offset, len - offset, *entry,
+						result, inner, GetPreferredCryptoType ()))
+				{
+					result.reset ();
+					inner.reset ();
+					return false;
+				}
+				return true;
+			};
 			auto it2 = m_LeaseSetRequests.find (key);
 			if (it2 != m_LeaseSetRequests.end ())
 			{
@@ -924,45 +998,19 @@ namespace client
 					auto ls2 = std::make_shared<i2p::data::LeaseSet2> (buf + offset, len - offset,
 						request->requestedBlindedKey, shared_from_this (), authSecret, GetPreferredCryptoType (),
 						access ? access->label.flag : uint8_t { 0 });
-					if (ls2->IsValid () && ls2->IsStoreKey (key) && !ls2->IsExpired ())
+					if (!ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ())
 					{
-						// Types 1/3 above reject a reply that is not newer than
-						// the cached LeaseSet. Apply the same replay rule here:
-						// the outer published timestamp is signed and preserved
-						// by both the outer-only and the fully decrypted parse,
-						// so an authentic but older encrypted LeaseSet2 replayed
-						// by a malicious floodfill must not roll the cache back.
-						std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
-						auto cached = m_RemoteLeaseSets.find (key);
-						if (cached != m_RemoteLeaseSets.end ()
-							&& cached->second->GetPublishedTimestamp () >= ls2->GetPublishedTimestamp ())
+						// A pending request without usable auth material may
+						// still decrypt through the router-wide blind cache.
+						if (!authSecret)
 						{
-							// Equal is a duplicate and older is a replay: keep the
-							// cached snapshot. Answer the lookup with it while it
-							// is still usable instead of failing a request this
-							// node can serve.
-							LogPrint (eLogDebug, "Destination: Remote encrypted LeaseSet2 is not newer. Not updated");
-							if (cached->second->IsValid () && !cached->second->IsExpired ()) leaseSet = cached->second;
+							std::shared_ptr<i2p::data::LeaseSet2> cached, inner;
+							if (decryptFromCache (cached, inner)) ls2 = std::move (cached);
 						}
-						else if (ls2->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
-							leaseSet = ls2;
-						else
-						{
-							leaseSet = ls2;
-							// The ident alias must not overwrite a newer entry
-							// either: a decrypted LeaseSet2 carries the real
-							// destination hash, which can already hold a newer
-							// standard LS1/LS2 for the same destination.
-							auto identKey = ls2->GetIdentHash ();
-							auto alias = m_RemoteLeaseSets.find (identKey);
-							if (alias == m_RemoteLeaseSets.end ()
-								|| alias->second->GetPublishedTimestamp () < ls2->GetPublishedTimestamp ())
-								m_RemoteLeaseSets[identKey] = ls2; // ident is not key
-							m_RemoteLeaseSets[key] = ls2; // also store as key for next lookup
-						}
+						if (!ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ())
+							return;
 					}
-					else
-						return;
+					installEncrypted (ls2);
 				}
 				else
 				{
@@ -979,7 +1027,15 @@ namespace client
 				m_LeaseSetRequests.erase (it2);
 			}
 			else
-				LogPrint (eLogWarning, "Destination: Couldn't find request for encrypted LeaseSet2");
+			{
+				std::shared_ptr<i2p::data::LeaseSet2> cached, inner;
+				if (decryptFromCache (cached, inner))
+					installEncrypted (cached);
+				else
+					LogPrint (eLogWarning, "Destination: Couldn't find request for encrypted LeaseSet2");
+			}
+			if (attachDestination)
+				i2p::data::netdb.SetBlindedDestination (std::move (attachDestination), false);
 			break;
 		}
 		default:
@@ -1352,8 +1408,45 @@ namespace client
 			{
 				auto self = weak.lock ();
 				if (self && !self->m_IsStopped.load (std::memory_order_acquire) && ready && self->IsReady ())
-					self->RequestLeaseSet (dest, std::move (completion.complete), std::move (blinded), std::move (secret),
-						std::move (completion.onMeta), std::move (completion.onNoTunnels));
+				{
+					i2p::data::IdentHash lookupDest = dest;
+					// A destination-bearing cache entry maps an unblinded
+					// destination hash to its current blinded store key.
+					// Key-only entries are not indexed by destination hash.
+					if (!blinded && secret.empty ())
+					{
+						if (auto entry
+							= i2p::data::netdb.FindBlindingInfoByDestinationHash (dest))
+						{
+							std::shared_ptr<const i2p::data::BlindedPublicKey> mapped;
+							SecureBytes mappedSecret;
+							if (!i2p::data::BuildBlindingKeyFromCache (
+									*entry, mapped, mappedSecret))
+							{
+								if (completion.complete)
+									completion.complete (nullptr);
+								else if (completion.onNoTunnels)
+									completion.onNoTunnels ();
+								return;
+							}
+							lookupDest = mapped->GetStoreHash ();
+							if (lookupDest.IsZero ())
+							{
+								if (completion.complete)
+									completion.complete (nullptr);
+								else if (completion.onNoTunnels)
+									completion.onNoTunnels ();
+								return;
+							}
+							blinded = std::move (mapped);
+							if (!mappedSecret.empty ())
+								secret.assign (mappedSecret.data (), mappedSecret.size ());
+						}
+					}
+					self->RequestLeaseSet (lookupDest, std::move (completion.complete),
+						std::move (blinded), std::move (secret), std::move (completion.onMeta),
+						std::move (completion.onNoTunnels));
+				}
 				else if (completion.onNoTunnels)
 					completion.onNoTunnels ();
 				else if (completion.complete)

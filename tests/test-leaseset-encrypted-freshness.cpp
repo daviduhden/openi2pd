@@ -4,11 +4,13 @@
  *
  * openi2pd: test leaseset encrypted freshness.
  *
- * Static checks for the encrypted LeaseSet2 client replay guard: the
- * signed outer published timestamp survives the outer-only and the
- * decrypted parse, only a strictly newer reply may replace the cached
- * entry, and a decrypted object keeps using the outer layout for later
- * Update()/IsNewer() calls.
+ * Checks the encrypted LeaseSet2 replay guard and blind-cache
+ * integration: the signed outer published timestamp survives the
+ * outer-only and decrypted parse, only a strictly newer reply replaces
+ * the cached entry, a decrypted object keeps using the outer layout for
+ * later Update()/IsNewer() calls, cached BlindingInfo material decrypts
+ * inbound/unsolicited type-5 records under both keys, negative controls
+ * stay outer-only, and FLAG_BLINDED creates the default mapping.
  *
  */
 
@@ -16,22 +18,29 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
+#include <span>
+#include <string_view>
 #include <vector>
 
+#include <boost/asio.hpp>
+
+#include "BlindCache.h"
 #include "Blinding.h"
 #include "LeaseAccess.h"
 #include "Crypto.h"
+#include "Destination.h"
+#include "I2NPProtocol.h"
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "LeaseSet.h"
+#include "NetDb.hpp"
 #include "Timestamp.h"
 
-// No destination, socket or thread is created here. The type 5 branch
-// of LeaseSetDestination::HandleDatabaseStoreMessage is private, so the
-// test pins the two contracts that branch depends on: the outer
-// timestamp is not replaced by the inner header, and the cache accepts
-// only a strictly newer candidate.
+// The local io_context below is never run and no socket, thread or
+// remote peer is created. Responses are delivered directly through the
+// friend access to pin the type-5 store branch and its cache fallback.
 
 namespace i2p::data
 {
@@ -45,6 +54,32 @@ struct LeaseSet2TestAccess
 	static void FailNextClientAuthHKDF (bool fail) noexcept
 	{
 		LeaseSet2::SetClientAuthHKDFFailureForTesting (fail);
+	}
+};
+}
+
+namespace i2p::client
+{
+struct LeaseSetLookupTestAccess
+{
+	static void Deliver (
+		LeaseSetDestination & destination, const std::vector<uint8_t> & payload)
+	{
+		destination.HandleDatabaseStoreMessage (payload.data (), payload.size (), nullptr);
+	}
+	static bool AddPending (LeaseSetDestination & destination, const data::IdentHash & key,
+		std::shared_ptr<const data::BlindedPublicKey> blinded,
+		std::function<void (std::shared_ptr<data::LeaseSet>)> complete)
+	{
+		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (
+			destination.GetService ());
+		request->requestedBlindedKey = std::move (blinded);
+		request->requestComplete.push_back ({ std::move (complete), { }, { } });
+		return destination.m_LeaseSetRequests.emplace (key, request).second;
+	}
+	static bool HasPending (const LeaseSetDestination & destination, const data::IdentHash & key)
+	{
+		return destination.m_LeaseSetRequests.find (key) != destination.m_LeaseSetRequests.end ();
 	}
 };
 }
@@ -89,14 +124,15 @@ void AppendSignature (std::vector<uint8_t> & buffer, const PrivateKeys & keys)
 // covered by the inner LeaseSet2 signature but is not part of
 // LeaseSet2::GetBuffer().
 std::vector<uint8_t> BuildStandardLeaseSet2 (
-	const PrivateKeys & keys, uint32_t published, uint16_t expires, uint32_t leaseEnd)
+	const PrivateKeys & keys, uint32_t published, uint16_t expires, uint32_t leaseEnd,
+	uint16_t flags = 0)
 {
 	std::vector<uint8_t> buffer;
 	buffer.push_back (NETDB_STORE_TYPE_STANDARD_LEASESET2);
 	AppendIdentity (buffer, keys);
 	AppendBe32 (buffer, published);
 	AppendBe16 (buffer, expires);
-	AppendBe16 (buffer, 0); // flags
+	AppendBe16 (buffer, flags);
 	AppendBe16 (buffer, 0); // empty properties
 	buffer.push_back (1); // one encryption key
 	AppendBe16 (buffer, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
@@ -110,17 +146,18 @@ std::vector<uint8_t> BuildStandardLeaseSet2 (
 	return buffer;
 }
 
-// Seals an already signed inner standard LS2 exactly like
-// LocalEncryptedLeaseSet2 with ENCRYPTED_LEASESET_AUTH_TYPE_NONE, but
-// with an explicit published timestamp so the replay order is
-// deterministic instead of depending on the wall clock.
+// Seals an already signed inner inner LS2 like LocalEncryptedLeaseSet2,
+// with optional blinding secret and PSK per-client auth, and an explicit
+// published timestamp so replay order is deterministic.
 std::vector<uint8_t> SealEncryptedLeaseSet2 (
-	const PrivateKeys & keys, const std::vector<uint8_t> & inner, uint32_t published, uint16_t expires)
+	const PrivateKeys & keys, const std::vector<uint8_t> & inner, uint32_t published, uint16_t expires,
+	std::string_view secret = { }, const uint8_t * psk = nullptr)
 {
 	assert (inner.size () > 1);
 	auto identity = keys.GetPublic ();
 	assert (identity);
-	BlindedPublicKey blindedKey (identity);
+	BlindedPublicKey blindedKey (identity, false, secret);
+	assert (blindedKey.IsValid () && (!blindedKey.RequiresSecret () || blindedKey.HasSecret ()));
 	char date[9];
 	i2p::util::GetDateString (published, date);
 	uint8_t blindedPriv[i2p::crypto::EDDSA25519_PRIVATE_KEY_LENGTH],
@@ -140,7 +177,9 @@ std::vector<uint8_t> SealEncryptedLeaseSet2 (
 	AppendBe16 (buffer, expires);
 	AppendBe16 (buffer, 0); // flags
 	size_t lenInnerPlaintext = inner.size (); // store type + LeaseSet2 body
-	size_t lenOuterPlaintext = lenInnerPlaintext + 32 + 1; // inner salt + layer 1 flags
+	const size_t authDataLen = psk ? (32 + 2 + 40) : 0;
+	const uint8_t layer1Flags = psk ? 0x03 : 0; // PSK per-client auth
+	size_t lenOuterPlaintext = lenInnerPlaintext + 32 + 1 + authDataLen;
 	size_t lenOuterCiphertext = lenOuterPlaintext + 32; // outer salt
 	assert (lenOuterCiphertext <= 0xFFFF);
 	AppendBe16 (buffer, static_cast<uint16_t> (lenOuterCiphertext));
@@ -152,18 +191,52 @@ std::vector<uint8_t> SealEncryptedLeaseSet2 (
 	htobe32buf (subcredential + 32, published);
 	uint8_t outerKeys[64], innerKeys[64];
 	assert (i2p::crypto::HKDF (buffer.data () + outerSaltPos, subcredential, 36, "ELS2_L1K", outerKeys));
-	// The layer 1 plaintext is one region: the flags byte, the inner
-	// salt and the inner plaintext. Reserve it once and index inside it.
-	// Appending the inner salt and plaintext after an already reserved
-	// region makes the sealed buffer longer than the length that its own
-	// header declares, so the reader verifies a shorter prefix and the
-	// outer signature fails.
+	// The layer 1 plaintext is one region: the flags byte, optional auth
+	// data, the inner salt and the inner plaintext. Reserve it once and
+	// index inside it.
 	size_t outerPlaintextPos = buffer.size ();
 	buffer.resize (buffer.size () + lenOuterPlaintext);
-	buffer[outerPlaintextPos] = 0; // layer 1 flags: no per-client auth
-	size_t innerSaltPos = outerPlaintextPos + 1;
+	buffer[outerPlaintextPos] = layer1Flags;
+	uint8_t authCookie[32] { };
+	if (psk)
+	{
+		assert (RAND_bytes (authCookie, sizeof (authCookie)) == 1);
+		size_t authPos = outerPlaintextPos + 1;
+		assert (RAND_bytes (buffer.data () + authPos, 32) == 1); // authSalt
+		const uint8_t * authSalt = buffer.data () + authPos;
+		authPos += 32;
+		htobe16buf (buffer.data () + authPos, 1); // one client
+		authPos += 2;
+		uint8_t input[68] { };
+		memcpy (input, psk, 32);
+		memcpy (input + 32, subcredential, sizeof (subcredential));
+		uint8_t okm[64] { };
+		assert (i2p::crypto::HKDF (authSalt, input, sizeof (input), "ELS2PSKA", okm));
+		memcpy (buffer.data () + authPos, okm + 44, 8); // clientID
+		authPos += 8;
+		uint8_t clientCookie[32] { };
+		i2p::crypto::ChaCha20 (authCookie, sizeof (authCookie), okm, okm + 32, clientCookie);
+		memcpy (buffer.data () + authPos, clientCookie, sizeof (clientCookie));
+		authPos += 32;
+		assert (authPos == outerPlaintextPos + 1 + authDataLen);
+		memset (input, 0, sizeof (input));
+		memset (okm, 0, sizeof (okm));
+		memset (clientCookie, 0, sizeof (clientCookie));
+	}
+	size_t innerSaltPos = outerPlaintextPos + 1 + authDataLen;
 	assert (RAND_bytes (buffer.data () + innerSaltPos, 32) == 1);
-	assert (i2p::crypto::HKDF (buffer.data () + innerSaltPos, subcredential, 36, "ELS2_L2K", innerKeys));
+	if (psk)
+	{
+		uint8_t innerInput[68] { };
+		memcpy (innerInput, authCookie, 32);
+		memcpy (innerInput + 32, subcredential, sizeof (subcredential));
+		assert (i2p::crypto::HKDF (buffer.data () + innerSaltPos, innerInput, sizeof (innerInput),
+			"ELS2_L2K", innerKeys));
+		memset (innerInput, 0, sizeof (innerInput));
+	}
+	else
+		assert (i2p::crypto::HKDF (buffer.data () + innerSaltPos, subcredential, 36, "ELS2_L2K", innerKeys));
+	memset (authCookie, 0, sizeof (authCookie));
 	size_t innerPlaintextPos = innerSaltPos + 32;
 	assert (innerPlaintextPos + lenInnerPlaintext == outerPlaintextPos + lenOuterPlaintext);
 	buffer[innerPlaintextPos] = inner.front (); // inner store type
@@ -496,6 +569,305 @@ void TestDecryptedLeaseSetKeepsOuterLayout ()
 	assert (decrypted.GetBufferLen () == outerBytes.size ());
 	assert (!memcmp (decrypted.GetBuffer (), outerBytes.data (), outerBytes.size ()));
 }
+
+std::array<uint8_t, 32> MakePsk (uint8_t seed)
+{
+	std::array<uint8_t, 32> psk { };
+	for (size_t i = 0; i < psk.size (); ++i)
+		psk[i] = static_cast<uint8_t> (seed + i);
+	return psk;
+}
+
+IdentHash CurrentStoreHash (const PrivateKeys & keys, bool clientAuth,
+	std::string_view secret, uint32_t published)
+{
+	char date[9] { };
+	i2p::util::GetDateString (published, date);
+	BlindedPublicKey key (keys.GetPublic (), clientAuth, secret);
+	assert (key.IsValid ());
+	return key.GetStoreHash (date);
+}
+
+bool AddBlindingCacheEntry (NetDb & db, const PrivateKeys & keys, std::string_view secret,
+	uint8_t authType, const std::array<uint8_t, 32> * authKey)
+{
+	auto identity = keys.GetPublic ();
+	assert (identity && identity->IsValid ());
+	const auto * signingKey = identity->GetSigningPublicKeyBuffer ();
+	assert (signingKey && identity->GetSigningPublicKeyLen () == 32);
+	BlindCacheUpdate update;
+	update.unblindedKey.type = identity->GetSigningKeyType ();
+	memcpy (update.unblindedKey.publicKey.data (), signingKey, 32);
+	update.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	update.destination = identity;
+	if (!secret.empty ()) update.secret.assign (secret);
+	update.authType = authType;
+	if (authKey) update.authKey.assign (authKey->data (), authKey->size ());
+	const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
+	update.date = now;
+	update.expiration = now + 3600;
+	return db.AddBlindingInfo (update);
+}
+
+std::vector<uint8_t> MakeDatabaseStorePayload (
+	const IdentHash & storeKey, uint8_t storeType, const std::vector<uint8_t> & bodyWithType)
+{
+	assert (bodyWithType.size () > 1 && bodyWithType.front () == storeType);
+	std::vector<uint8_t> payload (i2p::DATABASE_STORE_HEADER_SIZE, 0);
+	memcpy (payload.data () + i2p::DATABASE_STORE_KEY_OFFSET, storeKey.data (), IdentHash::len);
+	payload[i2p::DATABASE_STORE_TYPE_OFFSET] = storeType;
+	payload.insert (payload.end (), bodyWithType.begin () + 1, bodyWithType.end ());
+	return payload;
+}
+
+class TestLeaseSetDestination : public i2p::client::LeaseSetDestination
+{
+public:
+	TestLeaseSetDestination (
+		boost::asio::io_context & service, const PrivateKeys & localKeys)
+		: LeaseSetDestination (service, false)
+		, m_Identity (std::make_shared<IdentityEx> (*localKeys.GetPublic ()))
+	{
+	}
+
+	bool Decrypt (const uint8_t *, uint8_t *, CryptoKeyType) const override { return false; }
+	std::shared_ptr<const IdentityEx> GetIdentity () const override { return m_Identity; }
+	CryptoKeyType GetPreferredCryptoType () const override
+	{
+		return CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	}
+	void HandleDataMessage (
+		const uint8_t *, size_t, i2p::garlic::ECIESX25519AEADRatchetSession *) override
+	{
+	}
+	void CreateNewLeaseSet (
+		const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> &) override
+	{
+	}
+
+private:
+	std::shared_ptr<const IdentityEx> m_Identity;
+};
+
+void TestNetDbEncryptedLeaseSetCacheIntegration ()
+{
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto identity = keys.GetPublic ();
+	const uint32_t now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	const std::string secret = "netdb-cache-secret";
+	auto inner = BuildStandardLeaseSet2 (keys, now, 600, now + 300);
+	auto outer = SealEncryptedLeaseSet2 (keys, inner, now, 600, secret);
+	const IdentHash outerHash = CurrentStoreHash (keys, false, secret, now);
+	const IdentHash innerHash = identity->GetIdentHash ();
+
+	// Positive: cached destination-bearing BlindingInfo decrypts the outer
+	// LeaseSet2 so both the outer store key and the inner destination hash
+	// are served, and the destination identity is attached to the entry.
+	{
+		NetDb db;
+		assert (AddBlindingCacheEntry (db, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr));
+		assert (db.FindBlindingInfoByDestinationHash (innerHash).has_value ());
+		assert (db.AddLeaseSet2 (outerHash, outer.data () + 1,
+			static_cast<int> (outer.size () - 1), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+		auto storedOuter = db.FindLeaseSet (outerHash);
+		assert (storedOuter && storedOuter->IsValid ());
+		assert (storedOuter->GetStoreType () == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
+		auto storedInner = db.FindLeaseSet (innerHash);
+		assert (storedInner && storedInner->IsValid ());
+		assert (storedInner->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
+		assert (storedInner->GetIdentity ()
+			&& storedInner->GetIdentity ()->GetIdentHash () == innerHash);
+		assert (storedInner->IsStoreKey (innerHash));
+		assert (storedInner->GetPublishedTimestamp () == now);
+		auto attached = db.FindBlindingInfoByDestinationHash (innerHash);
+		assert (attached && attached->destination
+			&& attached->destination->GetIdentHash () == innerHash);
+		assert (db.FindBlindingInfoByBlindedStoreHash (outerHash).has_value ());
+
+		// An older authenticated outer replay cannot roll back either key.
+		auto olderOuter = SealEncryptedLeaseSet2 (keys, inner, now - 60, 600, secret);
+		assert (!db.AddLeaseSet2 (outerHash, olderOuter.data () + 1,
+			static_cast<int> (olderOuter.size () - 1), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+		assert (db.FindLeaseSet (outerHash) == storedOuter);
+		assert (db.FindLeaseSet (innerHash) == storedInner);
+	}
+
+	// PSK per-client auth cached material decrypts and installs the inner.
+	{
+		auto pskKeys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto pskIdentity = pskKeys.GetPublic ();
+		const auto psk = MakePsk (0x52);
+		auto pskInner = BuildStandardLeaseSet2 (pskKeys, now, 600, now + 300);
+		auto pskOuter = SealEncryptedLeaseSet2 (pskKeys, pskInner, now, 600, { }, psk.data ());
+		const IdentHash pskStoreHash = CurrentStoreHash (pskKeys, true, { }, now);
+		NetDb db;
+		assert (AddBlindingCacheEntry (db, pskKeys, { }, BLIND_CACHE_AUTH_PSK, &psk));
+		assert (db.AddLeaseSet2 (pskStoreHash, pskOuter.data () + 1,
+			static_cast<int> (pskOuter.size () - 1), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+		auto storedOuter = db.FindLeaseSet (pskStoreHash);
+		assert (storedOuter && storedOuter->IsValid ());
+		auto storedInner = db.FindLeaseSet (pskIdentity->GetIdentHash ());
+		assert (storedInner && storedInner->IsValid ()
+			&& storedInner->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
+		assert (storedInner->GetIdentity () == pskIdentity
+			|| storedInner->GetIdentity ()->GetIdentHash () == pskIdentity->GetIdentHash ());
+	}
+
+	// Negative controls: no cache, wrong PSK key or auth scheme mismatch
+	// preserve outer-only storage and never install an inner destination.
+	{
+		auto innerNoCache = BuildStandardLeaseSet2 (keys, now, 600, now + 300);
+		auto outerNoCache = SealEncryptedLeaseSet2 (keys, innerNoCache, now, 600);
+		const IdentHash noCacheStoreHash = CurrentStoreHash (keys, false, { }, now);
+		NetDb db;
+		assert (db.AddLeaseSet2 (noCacheStoreHash, outerNoCache.data () + 1,
+			static_cast<int> (outerNoCache.size () - 1), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+		assert (db.FindLeaseSet (noCacheStoreHash));
+		assert (!db.FindLeaseSet (identity->GetIdentHash ()));
+	}
+	{
+		auto wrongKeys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		const auto goodPsk = MakePsk (0x71);
+		const auto badPsk = MakePsk (0x81);
+		auto innerPsk = BuildStandardLeaseSet2 (wrongKeys, now, 600, now + 300);
+		auto outerPsk = SealEncryptedLeaseSet2 (
+			wrongKeys, innerPsk, now, 600, { }, goodPsk.data ());
+		const IdentHash storeHash = CurrentStoreHash (wrongKeys, true, { }, now);
+		NetDb db;
+		assert (AddBlindingCacheEntry (db, wrongKeys, { }, BLIND_CACHE_AUTH_PSK, &badPsk));
+		assert (db.AddLeaseSet2 (storeHash, outerPsk.data () + 1,
+			static_cast<int> (outerPsk.size () - 1), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+		assert (db.FindLeaseSet (storeHash));
+		assert (!db.FindLeaseSet (wrongKeys.GetPublic ()->GetIdentHash ()));
+
+		// Expected auth type (PSK) does not match a no-auth outer record.
+		auto innerNone = BuildStandardLeaseSet2 (wrongKeys, now, 600, now + 300);
+		auto outerNone = SealEncryptedLeaseSet2 (wrongKeys, innerNone, now, 600);
+		NetDb mismatchDb;
+		assert (AddBlindingCacheEntry (
+			mismatchDb, wrongKeys, { }, BLIND_CACHE_AUTH_PSK, &goodPsk));
+		const IdentHash noneStoreHash = CurrentStoreHash (wrongKeys, true, { }, now);
+		assert (mismatchDb.AddLeaseSet2 (noneStoreHash, outerNone.data () + 1,
+			static_cast<int> (outerNone.size () - 1), NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+		assert (mismatchDb.FindLeaseSet (noneStoreHash));
+		assert (!mismatchDb.FindLeaseSet (wrongKeys.GetPublic ()->GetIdentHash ()));
+	}
+
+	// A published/blinded standard LeaseSet (FLAG_BLINDED) creates the
+	// default cache mapping for its destination identity.
+	{
+		auto flagKeys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto flagIdentity = flagKeys.GetPublic ();
+		auto flagged = BuildStandardLeaseSet2 (
+			flagKeys, now, 600, now + 300, LEASESET2_FLAG_PUBLISHED_ENCRYPTED);
+		const IdentHash flagHash = flagIdentity->GetIdentHash ();
+		NetDb db;
+		assert (db.AddLeaseSet2 (flagHash, flagged.data () + 1,
+			static_cast<int> (flagged.size () - 1), NETDB_STORE_TYPE_STANDARD_LEASESET2));
+		assert (db.FindLeaseSet (flagHash));
+		auto byDestination = db.FindBlindingInfoByDestinationHash (flagHash);
+		assert (byDestination && byDestination->destination
+			&& byDestination->destination->GetIdentHash () == flagHash);
+		assert (byDestination->secret.empty ());
+		assert (byDestination->authType == BLIND_CACHE_AUTH_NONE);
+		const auto * signingKey = flagIdentity->GetSigningPublicKeyBuffer ();
+		auto bySigningKey = db.FindBlindingInfoBySigningKey (
+			flagIdentity->GetSigningKeyType (),
+			std::span<const uint8_t> (signingKey, flagIdentity->GetSigningPublicKeyLen ()));
+		assert (bySigningKey && !bySigningKey->blindedStoreHash.IsZero ());
+		assert (db.FindBlindingInfoByBlindedStoreHash (bySigningKey->blindedStoreHash));
+	}
+}
+
+void TestDestinationEncryptedCacheFallback ()
+{
+	using namespace i2p::client;
+	const uint32_t now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	i2p::data::netdb.ClearBlindingInfos ();
+	boost::asio::io_context service;
+	auto localKeys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<TestLeaseSetDestination> (service, localKeys);
+
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto identity = keys.GetPublic ();
+	const auto psk = MakePsk (0x44);
+	auto inner = BuildStandardLeaseSet2 (keys, now, 600, now + 300);
+	auto outer = SealEncryptedLeaseSet2 (keys, inner, now, 600, { }, psk.data ());
+	const IdentHash storeHash = CurrentStoreHash (keys, true, { }, now);
+	const IdentHash innerHash = identity->GetIdentHash ();
+	auto payload = MakeDatabaseStorePayload (
+		storeHash, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer);
+
+	// No pending request and no cached material: nothing is installed.
+	LeaseSetLookupTestAccess::Deliver (*destination, payload);
+	assert (!destination->FindLeaseSet (storeHash));
+	assert (!destination->FindLeaseSet (innerHash));
+
+	// Cached BlindingInfo decrypts an unsolicited encrypted LeaseSet2 and
+	// installs the inner LeaseSet under both the outer store key and the
+	// destination hash.
+	assert (AddBlindingCacheEntry (
+		i2p::data::netdb, keys, { }, BLIND_CACHE_AUTH_PSK, &psk));
+	LeaseSetLookupTestAccess::Deliver (*destination, payload);
+	auto cachedOuter = destination->FindLeaseSet (storeHash);
+	auto cachedInner = destination->FindLeaseSet (innerHash);
+	assert (cachedOuter && cachedOuter->IsValid ());
+	assert (cachedInner && cachedInner->IsValid ());
+	assert (cachedInner->GetIdentity ()
+		&& cachedInner->GetIdentity ()->GetIdentHash () == innerHash);
+	assert (cachedOuter->GetPublishedTimestamp () == now);
+	assert (i2p::data::netdb.FindBlindingInfoByDestinationHash (innerHash).has_value ());
+
+	// An authentic older encrypted reply is replayed without rollback.
+	auto olderOuter = SealEncryptedLeaseSet2 (keys, inner, now - 60, 600, { }, psk.data ());
+	auto olderPayload = MakeDatabaseStorePayload (
+		storeHash, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, olderOuter);
+	LeaseSetLookupTestAccess::Deliver (*destination, olderPayload);
+	assert (destination->FindLeaseSet (storeHash) == cachedOuter);
+	assert (destination->FindLeaseSet (innerHash) == cachedInner);
+	assert (destination->FindLeaseSet (storeHash)->GetPublishedTimestamp () == now);
+
+	// A pending encrypted lookup without request auth material falls back
+	// to the router-wide cache and still completes its waiter.
+	i2p::data::netdb.ClearBlindingInfos ();
+	auto pendingKeys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto pendingIdentity = pendingKeys.GetPublic ();
+	const auto pendingPsk = MakePsk (0x59);
+	auto pendingInner = BuildStandardLeaseSet2 (pendingKeys, now, 600, now + 300);
+	auto pendingOuter = SealEncryptedLeaseSet2 (
+		pendingKeys, pendingInner, now, 600, { }, pendingPsk.data ());
+	const IdentHash pendingStoreHash = CurrentStoreHash (pendingKeys, true, { }, now);
+	const IdentHash pendingInnerHash = pendingIdentity->GetIdentHash ();
+	auto pendingPayload = MakeDatabaseStorePayload (
+		pendingStoreHash, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, pendingOuter);
+	assert (AddBlindingCacheEntry (i2p::data::netdb, pendingKeys, { },
+		BLIND_CACHE_AUTH_PSK, &pendingPsk));
+	bool completed = false;
+	std::shared_ptr<LeaseSet> completedLeaseSet;
+	assert (LeaseSetLookupTestAccess::AddPending (*destination, pendingStoreHash,
+		std::make_shared<BlindedPublicKey> (pendingIdentity),
+		[&] (std::shared_ptr<LeaseSet> ls)
+		{
+			completed = true;
+			completedLeaseSet = std::move (ls);
+		}));
+	LeaseSetLookupTestAccess::Deliver (*destination, pendingPayload);
+	assert (!LeaseSetLookupTestAccess::HasPending (*destination, pendingStoreHash));
+	assert (completed && completedLeaseSet && completedLeaseSet->IsValid ());
+	assert (completedLeaseSet->GetIdentity ()
+		&& completedLeaseSet->GetIdentity ()->GetIdentHash () == pendingInnerHash);
+	assert (destination->FindLeaseSet (pendingStoreHash));
+	assert (destination->FindLeaseSet (pendingInnerHash));
+
+	i2p::data::netdb.ClearBlindingInfos ();
+}
 }
 
 int main ()
@@ -504,5 +876,7 @@ int main ()
 	TestOlderReplyDoesNotReplaceNewer ();
 	TestClientAuthHKDFFailureReturnsSentinel ();
 	TestDecryptedLeaseSetKeepsOuterLayout ();
+	TestNetDbEncryptedLeaseSetCacheIntegration ();
+	TestDestinationEncryptedCacheFallback ();
 	return 0;
 }

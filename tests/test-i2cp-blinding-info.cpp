@@ -19,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -26,8 +27,31 @@
 
 #include "I2CP.h"
 #include "Blinding.h"
+#include "BlindCache.h"
+#include "Ed25519.h"
 #include "Identity.h"
+#include "NetDb.hpp"
 #include "Timestamp.h"
+
+namespace i2p::data
+{
+struct NetDbLifecycleTestAccess
+{
+	static bool Rollover (NetDb & database, uint64_t timestampSeconds)
+	{
+		return database.m_BlindCache.RolloverForTime (timestampSeconds);
+	}
+	static std::string CurrentDate (const NetDb & database)
+	{
+		return database.m_BlindCache.CurrentDate ();
+	}
+	static std::optional<BlindCacheEntry> Reverse (const NetDb & database,
+		const IdentHash & storeHash)
+	{
+		return database.m_BlindCache.GetByBlindedStoreHash (storeHash);
+	}
+};
+}
 
 namespace
 {
@@ -344,14 +368,22 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 
 	// A later record with the same material may extend or shorten the
 	// announced lifetime, but expiration 0 (never/unspecified) does not
-	// erase an existing finite expiry.
+	// erase an existing finite expiry. The core cache stores whole UTC
+	// seconds, so I2CP millisecond deadlines round up to the next second
+	// and convert back as whole seconds.
+	auto expectedMilliseconds = [] (uint64_t ms)
+	{
+		if (!ms) return uint64_t { 0 };
+		return (ms / 1000 + (ms % 1000 ? 1 : 0)) * 1000;
+	};
 	{
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-		const uint64_t expiry[4] = { now + 300000, now + 600000, now + 400000, now + 200000 };
+		const uint64_t expiry[4] = { now + 300123, now + 600456, now + 400789, now + 200321 };
 		I2CPBlindingInfo base;
 		base.endpointType = eI2CPBlindingEndpointKey;
-		base.signingKeyType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
-		base.signingKey.assign (32, 0x51);
+		base.signingKeyType = identity.GetSigningKeyType ();
+		base.signingKey.assign (identity.GetSigningPublicKeyBuffer (),
+			identity.GetSigningPublicKeyBuffer () + identity.GetSigningPublicKeyLen ());
 		base.authType = eI2CPBlindingAuthDH;
 		base.authPrivateKey.assign (32, 0x61);
 		base.expiration = expiry[0];
@@ -362,19 +394,20 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 		I2CPBlindingInfo found;
 		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
 			base.signingKey.size (), found));
-		assert (found.expiration == expiry[1]);
+		assert (found.expiration == expectedMilliseconds (expiry[1]));
+		assert (found.expiration % 1000 == 0);
 		I2CPBlindingInfo shorter = base;
 		shorter.expiration = expiry[2];
 		StoreI2CPBlindingInfo (shorter);
 		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
 			base.signingKey.size (), found));
-		assert (found.expiration == expiry[2]);
+		assert (found.expiration == expectedMilliseconds (expiry[2]));
 		I2CPBlindingInfo unspecified = base;
 		unspecified.expiration = 0;
 		StoreI2CPBlindingInfo (unspecified);
 		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
 			base.signingKey.size (), found));
-		assert (found.expiration == expiry[2]);
+		assert (found.expiration == expectedMilliseconds (expiry[2]));
 
 		// New auth material with an earlier expiry replaces the record
 		// instead of retaining the old later expiry; old secret material
@@ -385,7 +418,7 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 		StoreI2CPBlindingInfo (rotated);
 		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
 			base.signingKey.size (), found));
-		assert (found.expiration == expiry[3]);
+		assert (found.expiration == expectedMilliseconds (expiry[3]));
 		assert (found.authPrivateKey == rotated.authPrivateKey);
 		assert (!found.hasSecret && found.secret.empty ());
 
@@ -413,20 +446,33 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 		assert (FindI2CPBlindingInfoBySigningKey (withIdentity.signingKeyType, withIdentity.signingKey.data (),
 			withIdentity.signingKey.size (), found));
 		assert (found.identity && found.identity->GetIdentHash () == identity.GetIdentHash ());
-		assert (found.expiration == expiry[1]);
+		assert (found.expiration == expectedMilliseconds (expiry[1]));
 		assert (found.authPrivateKey == withIdentity.authPrivateKey);
 		ClearI2CPBlindingInfos ();
 	}
 
-	// The registry is bounded: many distinct registrations cannot grow it
-	// without limit.
+	// The registry is bounded: many distinct valid registrations cannot
+	// grow the shared core cache beyond its 64-entry capacity.
 	ClearI2CPBlindingInfos ();
-	for (int i = 0; i < 200; i++)
+	std::vector<std::array<uint8_t, 32>> validKeys;
+	const auto * signingKey = identity.GetSigningPublicKeyBuffer ();
+	assert (signingKey && identity.GetSigningPublicKeyLen () == 32);
+	for (uint32_t counter = 0; validKeys.size () < 200 && counter < 20000; ++counter)
+	{
+		std::array<uint8_t, 32> candidate { };
+		memcpy (candidate.data (), signingKey, candidate.size ());
+		candidate[0] = static_cast<uint8_t> (counter);
+		candidate[1] = static_cast<uint8_t> (counter >> 8);
+		if (i2p::crypto::GetEd25519 ()->IsValidPublicKey (candidate.data ()))
+			validKeys.push_back (candidate);
+	}
+	assert (validKeys.size () == 200);
+	for (const auto & key : validKeys)
 	{
 		I2CPBlindingInfo info;
 		info.endpointType = eI2CPBlindingEndpointKey;
-		info.signingKeyType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
-		info.signingKey.assign (32, (uint8_t)i);
+		info.signingKeyType = identity.GetSigningKeyType ();
+		info.signingKey.assign (key.begin (), key.end ());
 		info.authType = eI2CPBlindingAuthNone;
 		StoreI2CPBlindingInfo (info);
 	}
@@ -434,6 +480,131 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 	assert (GetI2CPBlindingInfoCount () == 64); // a read must not evict
 	ClearI2CPBlindingInfos ();
 	assert (GetI2CPBlindingInfoCount () == 0);
+}
+
+void TestRegistryCoreCacheIntegration (const i2p::data::IdentityEx & identity)
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	const auto & destHash = identity.GetIdentHash ();
+	const auto signingType = identity.GetSigningKeyType ();
+	const auto * signingKey = identity.GetSigningPublicKeyBuffer ();
+	const auto signingKeyLen = identity.GetSigningPublicKeyLen ();
+	assert (signingKey && signingKeyLen == 32);
+	std::array<uint8_t, 32> authKey { };
+	for (size_t i = 0; i < authKey.size (); ++i)
+		authKey[i] = static_cast<uint8_t> (0x30 + i);
+	const std::string secret = "core-cache-secret";
+	const uint64_t originalExpiration
+		= i2p::util::GetMillisecondsSinceEpoch () + 3600ULL * 1000ULL + 321ULL;
+	const uint64_t expectedSeconds
+		= originalExpiration / 1000ULL + (originalExpiration % 1000ULL ? 1ULL : 0ULL);
+
+	ClearI2CPBlindingInfos ();
+	I2CPBlindingInfo info;
+	info.endpointType = eI2CPBlindingEndpointDestination;
+	info.identity = std::make_shared<IdentityEx> (identity);
+	info.signingKeyType = signingType;
+	info.signingKey.assign (signingKey, signingKey + signingKeyLen);
+	info.authType = eI2CPBlindingAuthPSK;
+	info.authPrivateKey.assign (authKey.begin (), authKey.end ());
+	info.hasSecret = true;
+	info.secret = secret;
+	info.expiration = originalExpiration;
+	StoreI2CPBlindingInfo (info);
+
+	auto entry = netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen));
+	assert (entry.has_value ());
+	assert (entry->unblindedKey.type == signingType);
+	assert (!memcmp (entry->unblindedKey.publicKey.data (), signingKey, signingKeyLen));
+	assert (entry->destination && entry->destination->GetIdentHash () == destHash);
+	assert (entry->destinationHash == destHash);
+	assert (entry->authType == BLIND_CACHE_AUTH_PSK);
+	assert (entry->authKey.equals (
+		std::span<const uint8_t> (authKey.data (), authKey.size ())));
+	assert (entry->secret.as_string_view () == secret);
+	assert (entry->expiration == expectedSeconds);
+	auto byDestination = netdb.FindBlindingInfoByDestinationHash (destHash);
+	assert (byDestination.has_value ());
+	assert (byDestination->unblindedKey == entry->unblindedKey);
+	auto byStore = netdb.FindBlindingInfoByBlindedStoreHash (entry->blindedStoreHash);
+	assert (byStore.has_value ());
+	assert (byStore->destinationHash == destHash);
+
+	I2CPBlindingInfo found;
+	assert (FindI2CPBlindingInfoBySigningKey (
+		signingType, signingKey, signingKeyLen, found));
+	assert (found.authType == eI2CPBlindingAuthPSK);
+	assert (found.authPrivateKey == std::vector<uint8_t> (authKey.begin (), authKey.end ()));
+	assert (found.hasSecret && found.secret == secret);
+	assert (found.identity && found.identity->GetIdentHash () == destHash);
+	assert (found.expiration == expectedSeconds * 1000ULL);
+
+	// A key-only record has reverse lookup but never a destination-hash
+	// mapping. A later destination-bearing record attaches that mapping to
+	// the existing key entry.
+	ClearI2CPBlindingInfos ();
+	I2CPBlindingInfo keyOnly;
+	keyOnly.endpointType = eI2CPBlindingEndpointKey;
+	keyOnly.signingKeyType = signingType;
+	keyOnly.signingKey.assign (signingKey, signingKey + signingKeyLen);
+	keyOnly.authType = eI2CPBlindingAuthNone;
+	StoreI2CPBlindingInfo (keyOnly);
+	auto keyEntry = netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen));
+	assert (keyEntry.has_value ());
+	assert (!keyEntry->destination);
+	assert (keyEntry->destinationHash.IsZero ());
+	assert (!netdb.FindBlindingInfoByDestinationHash (destHash));
+	assert (netdb.FindBlindingInfoByBlindedStoreHash (keyEntry->blindedStoreHash));
+	I2CPBlindingInfo withDestination = keyOnly;
+	withDestination.endpointType = eI2CPBlindingEndpointDestination;
+	withDestination.identity = std::make_shared<IdentityEx> (identity);
+	StoreI2CPBlindingInfo (withDestination);
+	auto attached = netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen));
+	assert (attached.has_value ());
+	assert (attached->destination && attached->destination->GetIdentHash () == destHash);
+	assert (attached->destinationHash == destHash);
+	assert (netdb.FindBlindingInfoByDestinationHash (destHash).has_value ());
+
+	// The core cache's explicit daily rollover changes reverse lookup while
+	// preserving the forward mappings; the next NetDb helper call lazily
+	// rolls it back to the current UTC day.
+	char currentDate[9] { };
+	i2p::util::GetCurrentDate (currentDate);
+	const std::string today (currentDate, 8);
+	assert (today != "20000101");
+	assert (NetDbLifecycleTestAccess::Rollover (netdb, 946684800ULL)); // 2000-01-01
+	assert (NetDbLifecycleTestAccess::CurrentDate (netdb) == "20000101");
+	assert (!NetDbLifecycleTestAccess::Reverse (netdb, attached->blindedStoreHash));
+	const BlindedPublicKey dayKey (std::make_shared<IdentityEx> (identity));
+	const IdentHash oldDayStoreHash = dayKey.GetStoreHash ("20000101");
+	assert (!oldDayStoreHash.IsZero ());
+	assert (NetDbLifecycleTestAccess::Reverse (netdb, oldDayStoreHash).has_value ());
+	auto restored = netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen));
+	assert (restored.has_value ());
+	assert (NetDbLifecycleTestAccess::CurrentDate (netdb) == today);
+	assert (NetDbLifecycleTestAccess::Reverse (netdb, restored->blindedStoreHash).has_value ());
+	assert (!NetDbLifecycleTestAccess::Reverse (netdb, oldDayStoreHash));
+
+	// I2CP millisecond expiry converts to core seconds; expired records are
+	// pruned on access and Clear clears the shared core cache.
+	ClearI2CPBlindingInfos ();
+	I2CPBlindingInfo expired = keyOnly;
+	expired.expiration = 1;
+	StoreI2CPBlindingInfo (expired);
+	assert (GetI2CPBlindingInfoCount () == 0);
+	assert (!FindI2CPBlindingInfoBySigningKey (signingType, signingKey, signingKeyLen, found));
+	ClearI2CPBlindingInfos ();
+	StoreI2CPBlindingInfo (keyOnly);
+	assert (GetI2CPBlindingInfoCount () == 1);
+	ClearI2CPBlindingInfos ();
+	assert (GetI2CPBlindingInfoCount () == 0);
+	assert (!netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen)));
 }
 
 void TestServiceRecords (const i2p::data::PrivateKeys & keys)
@@ -982,6 +1153,7 @@ int main ()
 	TestDestinationEndpoints (identity);
 	TestOtherEndpoints (identity);
 	TestRegistry (identity);
+	TestRegistryCoreCacheIntegration (identity);
 	TestLookupSnapshot (keys);
 	TestServiceRecords (keys);
 	TestSendDeadline ();
