@@ -2471,6 +2471,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (J
 			case i2p::tui::RequestType::TorrentAddTracker:
 			case i2p::tui::RequestType::TorrentRemoveTracker:
 			case i2p::tui::RequestType::TorrentCreateV1:
+			case i2p::tui::RequestType::TorrentCreateV2:
 			case i2p::tui::RequestType::TorrentCreateCancel:
 			case i2p::tui::RequestType::TorrentCreate:
 			case i2p::tui::RequestType::TorrentCommentsEnable:
@@ -2605,13 +2606,13 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getI2CPState (JN
 
 extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadata (JNIEnv * env, jclass,
 	jbyteArray name, jobjectArray paths, jlongArray lengths, jint pieceLength, jbyteArray hashes, jobjectArray trackers,
-	jboolean privateTorrent) noexcept
+	jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy) noexcept
 {
 #ifndef NO_TORRENTS
 	try
 	{
-		if (!env || !name || !paths || !lengths || !hashes || !trackers || pieceLength < 16384
-			|| pieceLength > 4 * 1024 * 1024 || (pieceLength & (pieceLength - 1)))
+		if (!env || !name || !paths || !lengths || !hashes || !trackers || !comment || !createdBy
+			|| pieceLength < 16384 || pieceLength > 4 * 1024 * 1024 || (pieceLength & (pieceLength - 1)))
 			return nullptr;
 		const auto count = env->GetArrayLength (paths);
 		if (env->ExceptionCheck ())
@@ -2704,8 +2705,18 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 				return nullptr;
 			tiers.push_back ({ std::move (text) });
 		}
-		auto torrent
-			= i2p::torrents::Torrent::CreateV1 (title, files, pieceLength, pieces, tiers, privateTorrent == JNI_TRUE);
+		// Optional metainfo metadata: strict UTF-8 with only tab/LF
+		// controls; CreateV1 records the automatic creation date.
+		auto commentText = bytes (comment, 1024);
+		auto createdByText = bytes (createdBy, 255);
+		if (!i2p::torrents::IsValidTorrentMetaText (commentText, 1024)
+			|| !i2p::torrents::IsValidTorrentMetaText (createdByText, 255))
+			return nullptr;
+		i2p::torrents::Torrent::CreationMetadata creationMetadata;
+		creationMetadata.comment = std::move (commentText);
+		creationMetadata.createdBy = std::move (createdByText);
+		auto torrent = i2p::torrents::Torrent::CreateV1 (
+			title, files, pieceLength, pieces, tiers, privateTorrent == JNI_TRUE, creationMetadata);
 		if (!torrent) return nullptr;
 		auto metadata = torrent->CreateTorrentFileContent ();
 		if (metadata.size () > 8 * 1024 * 1024) return nullptr;

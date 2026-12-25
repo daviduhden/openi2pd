@@ -441,8 +441,11 @@ Defines native Android application resources.
     <string name="torrent_create_piece_invalid">Выберите «Авто» или размер части, равный степени двойки от 16 КиБ до 64 МиБ</string>
     <string name="torrent_create_trackers_invalid">Укажите допустимые трекеры I2P с http:// или udp:// без учётных данных. Используйте по одной URL в строке или tier:URL с последовательными уровнями с 0.</string>
     <string name="torrent_create_tracker_required">Для приватных торрентов требуется хотя бы один трекер I2P</string>
-    <string name="torrent_create_too_long">Параметры создания слишком длинны. Укажите меньше или более коротких трекеров.</string>
+    <string name="torrent_create_too_long">Параметры создания слишком длинны. Укажите меньше или более коротких трекеров или более короткие метаданные.</string>
     <string name="torrent_create_trackers_hint">Трекеры I2P: по одной URL в строке (уровень 0) или tier:URL (уровни с 0)</string>
+    <string name="torrent_create_comment_invalid">Комментарий должен быть корректным текстом UTF-8 без управляющих символов, кроме табуляции и перевода строки, и не длиннее 1024 байт</string>
+    <string name="torrent_create_created_by_invalid">Поле «Создатель» должно быть корректным текстом UTF-8 без управляющих символов, кроме табуляции и перевода строки, и не длиннее 255 байт</string>
+    <string name="torrent_create_metadata_hint">Необязательные метаданные. Оставьте пустым, чтобы не указывать.</string>
     <string name="torrent_piece_size_auto">Размер части: Авто</string>
     <string name="torrent_cancel_engine_creation">Отменить создание торрента</string>
     <string name="torrent_creation_progress_detail">Байты %1$s / %2$s · файлы %3$s / %4$s</string>

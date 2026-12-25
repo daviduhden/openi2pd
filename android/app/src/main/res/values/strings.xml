@@ -455,8 +455,11 @@ Defines native Android application resources.
     <string name="torrent_create_piece_invalid">Choose automatic or a power-of-two piece size from 16 KiB to 64 MiB</string>
     <string name="torrent_create_trackers_invalid">Enter valid I2P trackers using http:// or udp:// without credentials. Use one URL per line or tier:URL with contiguous tiers from 0.</string>
     <string name="torrent_create_tracker_required">Private torrents require at least one I2P tracker</string>
-    <string name="torrent_create_too_long">Creation options are too long. Use fewer or shorter trackers.</string>
+    <string name="torrent_create_too_long">Creation options are too long. Use fewer or shorter trackers or shorter metadata.</string>
     <string name="torrent_create_trackers_hint">I2P trackers: one URL per line (tier 0) or tier:URL (tiers from 0)</string>
+    <string name="torrent_create_comment_invalid">Comment must be valid UTF-8 text with no control characters other than tab or line feed and at most 1024 bytes</string>
+    <string name="torrent_create_created_by_invalid">Created by must be valid UTF-8 text with no control characters other than tab or line feed and at most 255 bytes</string>
+    <string name="torrent_create_metadata_hint">Optional metadata. Leave blank to omit.</string>
     <string name="torrent_piece_size_auto">Piece size: Automatic</string>
     <string name="torrent_cancel_engine_creation">Cancel torrent creation</string>
     <string name="torrent_creation_progress_detail">Bytes %1$s / %2$s · files %3$s / %4$s</string>

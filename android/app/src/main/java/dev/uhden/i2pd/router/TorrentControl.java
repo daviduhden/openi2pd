@@ -55,8 +55,20 @@ final class TorrentControl {
     private static final int MAX_CREATE_PIECE_BYTES = 64 * 1024 * 1024;
     private static final int MAX_CREATE_TRACKER_RECORDS = 100;
     private static final int MAX_CREATE_TOKEN_LENGTH = 2048;
+    static final int MAX_CREATE_COMMENT_BYTES = 1024;
+    static final int MAX_CREATE_CREATED_BY_BYTES = 255;
     private static final int MAX_REQUEST_LINE = 4096;
     private static final int REQUEST_PREFIX_LENGTH = "I2PDTUI/1 ".length();
+    /*
+     * The Binder CREATE operation carries the source URI plus up to 32
+     * tracker strings. To carry optional SAF metadata through that
+     * existing closed envelope without changing its opcode grammar, the
+     * first tracker argument is prefixed by this printable token. Its
+     * hex payload survives the no-control-character check and never
+     * collides with a validated I2P tracker URL.
+     */
+    private static final String SAF_METADATA_PREFIX = "!openi2pd-saf-meta-v1:";
+    private static final int MAX_SAF_ARGUMENT_LENGTH = 8192;
     static final int CREATION_MESSAGE_LIMIT = 512;
     private TorrentControl() {
     }
@@ -1128,6 +1140,24 @@ final class TorrentControl {
 
     static String createV1(int tunnel, int pieceBytes, boolean privateTorrent,
             List<List<String>> trackerTiers, String source) {
+        return buildCreateCommand("V1", tunnel, pieceBytes, privateTorrent, trackerTiers, null, null,
+                source);
+    }
+
+    /*
+     * V2 appends strict lowercase metadata hex tokens (or "-" when
+     * blank) immediately before the source name. Comment and created-by
+     * limits count UTF-8 bytes, not Java characters.
+     */
+    static String createV2(int tunnel, int pieceBytes, boolean privateTorrent,
+            List<List<String>> trackerTiers, String comment, String createdBy, String source) {
+        return buildCreateCommand("V2", tunnel, pieceBytes, privateTorrent, trackerTiers, comment,
+                createdBy, source);
+    }
+
+    private static String buildCreateCommand(String version, int tunnel, int pieceBytes,
+            boolean privateTorrent, List<List<String>> trackerTiers, String comment, String createdBy,
+            String source) {
         if (tunnel < 0)
             throw new IllegalArgumentException("Invalid torrent session");
         if (pieceBytes != 0
@@ -1154,16 +1184,232 @@ final class TorrentControl {
         }
         if (privateTorrent && tokens.isEmpty())
             throw new UserMessageException(R.string.torrent_create_tracker_required);
-        StringBuilder command = new StringBuilder("TORRENT-CREATE-V1 ")
-                .append(tunnel).append(' ').append(pieceBytes).append(' ')
+        String commentToken = null;
+        String createdByToken = null;
+        if ("V2".equals(version)) {
+            commentToken = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
+                    R.string.torrent_create_comment_invalid);
+            createdByToken = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
+                    R.string.torrent_create_created_by_invalid);
+        }
+        StringBuilder command = new StringBuilder("TORRENT-CREATE-").append(version)
+                .append(' ').append(tunnel).append(' ').append(pieceBytes).append(' ')
                 .append(privateTorrent ? "private" : "public").append(' ')
                 .append(tokens.size());
         for (String token : tokens)
             command.append(' ').append(token);
+        if (commentToken != null)
+            command.append(' ').append(commentToken).append(' ').append(createdByToken);
         command.append(' ').append(source);
         if (command.length() > MAX_REQUEST_LINE - REQUEST_PREFIX_LENGTH)
             throw new UserMessageException(R.string.torrent_create_too_long);
         return command.toString();
+    }
+
+    /*
+     * Validate optional creation metadata text and encode it as UTF-8.
+     * Tab and LF are allowed; other C0 controls, DEL, C1 controls and
+     * unpaired UTF-16 surrogates are refused. The limit is measured in
+     * UTF-8 bytes.
+     */
+    static byte[] metadataBytes(String value, int maxBytes, int errorRes) {
+        if (value == null || value.isEmpty())
+            return new byte[0];
+        int bytes = 0;
+        for (int i = 0; i < value.length();) {
+            char current = value.charAt(i);
+            int codePoint;
+            if (Character.isHighSurrogate(current)) {
+                if (i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(i + 1)))
+                    throw new UserMessageException(errorRes);
+                codePoint = Character.toCodePoint(current, value.charAt(i + 1));
+                i += 2;
+            } else if (Character.isLowSurrogate(current)) {
+                throw new UserMessageException(errorRes);
+            } else {
+                codePoint = current;
+                ++i;
+            }
+            if ((codePoint < 0x20 && codePoint != '\t' && codePoint != '\n')
+                    || codePoint == 0x7f || (codePoint >= 0x80 && codePoint <= 0x9f))
+                throw new UserMessageException(errorRes);
+            bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+            if (bytes > maxBytes)
+                throw new UserMessageException(errorRes);
+        }
+        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static String encodeMetadataHex(String value, int maxBytes, int errorRes) {
+        byte[] data = metadataBytes(value, maxBytes, errorRes);
+        if (data.length == 0)
+            return "-";
+        final char[] digits = "0123456789abcdef".toCharArray();
+        StringBuilder hex = new StringBuilder(data.length * 2);
+        for (byte item : data) {
+            int unsigned = item & 0xff;
+            hex.append(digits[unsigned >>> 4]).append(digits[unsigned & 0xf]);
+        }
+        return hex.toString();
+    }
+
+    /*
+     * Strict UTF-8 and control policy for already encoded metadata
+     * bytes. Mirrors the native metainfo validator so Binder-supplied
+     * arguments cannot bypass the dialog checks.
+     */
+    static boolean validMetadataBytes(byte[] data, int maxBytes) {
+        if (data == null || data.length > maxBytes)
+            return false;
+        int index = 0;
+        while (index < data.length) {
+            int first = data[index++] & 0xff;
+            int codePoint;
+            int extra;
+            if (first < 0x80) {
+                codePoint = first;
+                extra = 0;
+            } else if (first >= 0xc2 && first <= 0xdf) {
+                codePoint = first & 0x1f;
+                extra = 1;
+            } else if (first >= 0xe0 && first <= 0xef) {
+                codePoint = first & 0x0f;
+                extra = 2;
+            } else if (first >= 0xf0 && first <= 0xf4) {
+                codePoint = first & 0x07;
+                extra = 3;
+            } else {
+                return false;
+            }
+            if (data.length - index < extra)
+                return false;
+            for (int i = 0; i < extra; ++i) {
+                int next = data[index++] & 0xff;
+                if ((next & 0xc0) != 0x80)
+                    return false;
+                codePoint = (codePoint << 6) | (next & 0x3f);
+            }
+            if ((extra == 1 && codePoint < 0x80) || (extra == 2 && codePoint < 0x800)
+                    || (extra == 3 && codePoint < 0x10000) || codePoint > 0x10ffff
+                    || (codePoint >= 0xd800 && codePoint <= 0xdfff))
+                return false;
+            if ((codePoint < 0x20 && codePoint != '\t' && codePoint != '\n')
+                    || codePoint == 0x7f || (codePoint >= 0x80 && codePoint <= 0x9f))
+                return false;
+        }
+        return true;
+    }
+
+    private static byte[] decodeMetadataHex(String token, int maxBytes, int errorRes) {
+        if ("-".equals(token))
+            return new byte[0];
+        if (token == null || token.isEmpty() || (token.length() & 1) != 0
+                || token.length() > maxBytes * 2)
+            throw new UserMessageException(errorRes);
+        byte[] data = new byte[token.length() / 2];
+        for (int i = 0; i < data.length; ++i) {
+            int high = hexDigit(token.charAt(i * 2));
+            int low = hexDigit(token.charAt(i * 2 + 1));
+            if (high < 0 || low < 0)
+                throw new UserMessageException(errorRes);
+            data[i] = (byte) ((high << 4) | low);
+        }
+        if (!validMetadataBytes(data, maxBytes))
+            throw new UserMessageException(errorRes);
+        return data;
+    }
+
+    private static int hexDigit(char value) {
+        if (value >= '0' && value <= '9')
+            return value - '0';
+        if (value >= 'a' && value <= 'f')
+            return value - 'a' + 10;
+        return -1;
+    }
+
+    /** Decoded SAF creation arguments, independent of Binder storage. */
+    record SafCreation(String[] trackers, String comment, String createdBy) {
+        SafCreation {
+            trackers = trackers.clone();
+            comment = comment == null ? "" : comment;
+            createdBy = createdBy == null ? "" : createdBy;
+        }
+
+        @Override
+        public String[] trackers() {
+            return trackers.clone();
+        }
+    }
+
+    private static String safCreationToken(String comment, String createdBy) {
+        String commentHex = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
+                R.string.torrent_create_comment_invalid);
+        String createdByHex = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
+                R.string.torrent_create_created_by_invalid);
+        if ("-".equals(commentHex) && "-".equals(createdByHex))
+            return null;
+        return SAF_METADATA_PREFIX + commentHex + ":" + createdByHex;
+    }
+
+    /*
+     * Encode optional metadata into the SAF CREATE tracker argument
+     * list. The token is fused into the first tracker slot so the
+     * existing 32-argument ceiling is preserved.
+     */
+    static String[] safCreationArguments(String[] trackers, String comment, String createdBy) {
+        if (trackers == null || trackers.length > 32)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        for (String tracker : trackers)
+            if (tracker == null)
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        String token = safCreationToken(comment, createdBy);
+        if (token == null)
+            return trackers.clone();
+        String[] encoded = new String[Math.max(1, trackers.length)];
+        if (trackers.length == 0) {
+            encoded[0] = token;
+        } else {
+            System.arraycopy(trackers, 0, encoded, 0, trackers.length);
+            encoded[0] = token + " " + trackers[0];
+        }
+        if (encoded[0].length() > MAX_SAF_ARGUMENT_LENGTH)
+            throw new UserMessageException(R.string.torrent_create_too_long);
+        return encoded;
+    }
+
+    static SafCreation decodeSafCreationArguments(String[] arguments) {
+        if (arguments == null || arguments.length > 32)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        for (String argument : arguments)
+            if (argument == null)
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        if (arguments.length == 0 || !arguments[0].startsWith(SAF_METADATA_PREFIX))
+            return new SafCreation(arguments, "", "");
+        String first = arguments[0];
+        int space = first.indexOf(' ');
+        String token = space < 0 ? first : first.substring(0, space);
+        String tracker = space < 0 ? "" : first.substring(space + 1);
+        if (token.length() > SAF_METADATA_PREFIX.length() + MAX_CREATE_COMMENT_BYTES * 2 + 1
+                        + MAX_CREATE_CREATED_BY_BYTES * 2)
+            throw new IllegalArgumentException("Invalid creation metadata");
+        String body = token.substring(SAF_METADATA_PREFIX.length());
+        int separator = body.indexOf(':');
+        if (separator < 0 || body.indexOf(':', separator + 1) >= 0)
+            throw new IllegalArgumentException("Invalid creation metadata");
+        String comment = new String(decodeMetadataHex(body.substring(0, separator),
+                MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
+                StandardCharsets.UTF_8);
+        String createdBy = new String(decodeMetadataHex(body.substring(separator + 1),
+                MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
+                StandardCharsets.UTF_8);
+        if (tracker.isEmpty()) {
+            String[] rest = new String[arguments.length - 1];
+            System.arraycopy(arguments, 1, rest, 0, rest.length);
+            return new SafCreation(rest, comment, createdBy);
+        }
+        String[] rest = arguments.clone();
+        rest[0] = tracker;
+        return new SafCreation(rest, comment, createdBy);
     }
 
     static String cancelCreate(int tunnel) {

@@ -12,6 +12,7 @@
 
 package dev.uhden.i2pd.router;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
@@ -623,6 +624,158 @@ public class TorrentControlTest {
         assertThrows(IllegalArgumentException.class,
                 () -> TorrentControl.createV1(
                         0, 0, false, java.util.List.of(longTrackers), "payload"));
+    }
+
+    private static int rejectionResource(org.junit.function.ThrowingRunnable action) {
+        return assertThrows(TorrentControl.UserMessageException.class, action).messageRes();
+    }
+
+    @Test
+    public void createV2EncodesMetadataAsBoundedLowercaseHex() {
+        assertEquals("TORRENT-CREATE-V2 0 0 public 0 - - My files",
+                TorrentControl.createV2(
+                        0, 0, false, java.util.List.of(), null, "", "My files"));
+        assertEquals(
+                "TORRENT-CREATE-V2 2 1048576 private 1 0:http://a.i2p/announce 68690a 61 payload",
+                TorrentControl.createV2(2, 1024 * 1024, true,
+                        java.util.List.of(java.util.List.of("http://a.i2p/announce")), "hi\n", "a",
+                        "payload"));
+        assertEquals("TORRENT-CREATE-V2 1 0 public 0 c3a9 f09f9880 payload",
+                TorrentControl.createV2(1, 0, false, java.util.List.of(), "\u00e9",
+                        "\uD83D\uDE00", "payload"));
+        // V1 remains available and unchanged for compatibility.
+        assertEquals("TORRENT-CREATE-V1 1 0 public 0 payload",
+                TorrentControl.createV1(1, 0, false, java.util.List.of(), "payload"));
+    }
+
+    @Test
+    public void createV2RejectsInvalidMetadataAndSelectsResourceErrors() {
+        String tracker = "http://tracker.i2p/announce";
+        String source = "payload";
+        int commentRes = rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), "\r", null, source));
+        int createdRes = rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), null, "\u007f", source));
+        int pieceRes = rejectionResource(() -> TorrentControl.createV2(
+                0, 1, false, java.util.List.of(), null, null, source));
+        int sourceRes = rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), null, null, "bad/name"));
+        int trackerRes = rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(java.util.List.of("https://tracker.example/")),
+                null, null, source));
+        assertTrue(commentRes != 0 && createdRes != 0);
+        assertEquals(commentRes, rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), "\uD800", null, source)));
+        for (String invalid : new String[] {"\u0000", "\r", "\u001f", "\u007f", "\u0080",
+                     "\u009f", "\uD800", "\uDC00", "\uD800a", "\uDE00\uD83D"}) {
+            assertEquals(commentRes, rejectionResource(() -> TorrentControl.createV2(
+                    0, 0, false, java.util.List.of(), invalid, null, source)));
+            assertEquals(createdRes, rejectionResource(() -> TorrentControl.createV2(
+                    0, 0, false, java.util.List.of(), null, invalid, source)));
+        }
+        assertEquals(commentRes, rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), "a".repeat(1025), null, source)));
+        assertEquals(createdRes, rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), null, "a".repeat(256), source)));
+        // Metadata limits count UTF-8 bytes, not Java UTF-16 characters.
+        String longestComment = "a".repeat(1024);
+        assertEquals("TORRENT-CREATE-V2 0 0 public 0 " + "61".repeat(1024) + " - " + source,
+                TorrentControl.createV2(
+                        0, 0, false, java.util.List.of(), longestComment, null, source));
+        TorrentControl.createV2(0, 0, false, java.util.List.of(),
+                "\u00e9".repeat(512), null, source);
+        assertEquals(commentRes, rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), "\u00e9".repeat(513), null, source)));
+        String longestCreated = "\u00e9".repeat(127) + "a";
+        assertEquals("TORRENT-CREATE-V2 0 0 public 0 - " + "c3a9".repeat(127) + "61 " + source,
+                TorrentControl.createV2(0, 0, false, java.util.List.of(), null, longestCreated,
+                        source));
+        assertEquals(createdRes, rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(), null, "\u00e9".repeat(128), source)));
+        // The complete request line bound includes metadata and the prefix.
+        String longestUrl = "http://a.i2p/" + "a".repeat(2033);
+        int tooLongRes = rejectionResource(() -> TorrentControl.createV2(
+                0, 0, false, java.util.List.of(java.util.List.of(longestUrl)), longestComment,
+                longestCreated, source));
+        assertEquals(6,
+                java.util.Set.of(pieceRes, sourceRes, trackerRes, commentRes, createdRes,
+                        tooLongRes).size());
+        assertEquals("TORRENT-CREATE-V2 0 0 public 1 0:" + longestUrl + " 61 62 " + source,
+                TorrentControl.createV2(0, 0, false,
+                        java.util.List.of(java.util.List.of(tracker)), "a", "b", source));
+    }
+
+    @Test
+    public void safCreationMetadataRoundTripsThroughClosedEnvelope() {
+        String tracker = "http://a.i2p/announce";
+        String[] plain = TorrentControl.safCreationArguments(new String[] {tracker}, null, "");
+        assertArrayEquals(new String[] {tracker}, plain);
+        var empty = TorrentControl.decodeSafCreationArguments(plain);
+        assertArrayEquals(new String[] {tracker}, empty.trackers());
+        assertEquals("", empty.comment());
+        assertEquals("", empty.createdBy());
+        String[] encoded = TorrentControl.safCreationArguments(
+                new String[] {tracker}, "hello\t\u00e9", "me");
+        assertEquals(1, encoded.length);
+        assertTrue(!encoded[0].equals(tracker));
+        var decoded = TorrentControl.decodeSafCreationArguments(encoded);
+        assertArrayEquals(new String[] {tracker}, decoded.trackers());
+        assertEquals("hello\t\u00e9", decoded.comment());
+        assertEquals("me", decoded.createdBy());
+        String[] metadataOnly = TorrentControl.safCreationArguments(new String[0], "a", null);
+        assertEquals(1, metadataOnly.length);
+        var only = TorrentControl.decodeSafCreationArguments(metadataOnly);
+        assertEquals(0, only.trackers().length);
+        assertEquals("a", only.comment());
+        assertEquals("", only.createdBy());
+        String[] many = new String[32];
+        for (int i = 0; i < many.length; ++i)
+            many[i] = "http://a.i2p/announce" + i;
+        String[] withMetadata = TorrentControl.safCreationArguments(many, "hi", "a");
+        assertEquals(32, withMetadata.length);
+        var full = TorrentControl.decodeSafCreationArguments(withMetadata);
+        assertArrayEquals(many, full.trackers());
+        assertEquals("hi", full.comment());
+        assertEquals(0, TorrentControl.safCreationArguments(new String[0], "", null).length);
+    }
+
+    @Test
+    public void safCreationMetadataRejectsMalformedEnvelopeAndBytes() {
+        assertTrue(TorrentControl.validMetadataBytes(
+                "a\tb\n".getBytes(StandardCharsets.UTF_8), 1024));
+        assertTrue(!TorrentControl.validMetadataBytes(new byte[] {(byte) 0xc3, 0x28}, 1024));
+        assertTrue(!TorrentControl.validMetadataBytes(new byte[] {0x00}, 1024));
+        assertTrue(!TorrentControl.validMetadataBytes(new byte[] {0x7f}, 1024));
+        assertTrue(!TorrentControl.validMetadataBytes(
+                new byte[] {(byte) 0xed, (byte) 0xa0, (byte) 0x80}, 1024));
+        assertTrue(!TorrentControl.validMetadataBytes(new byte[1025], 1024));
+        int commentRes = rejectionResource(
+                () -> TorrentControl.safCreationArguments(new String[0], "\u0001", null));
+        int createdRes = rejectionResource(
+                () -> TorrentControl.safCreationArguments(new String[0], null, "\u0080"));
+        assertTrue(commentRes != 0 && createdRes != 0 && commentRes != createdRes);
+        String token = TorrentControl.safCreationArguments(new String[0], "a", "b")[0];
+        String[] mutations = {
+            token.replace(":62", ":6A"),
+            token.replace(":62", ":6"),
+            token.replace(":62", ":00"),
+            token.replace(":62", ":ed"),
+            token.replace(":62", ":c328"),
+            token + ":00",
+            token.replace(":62", ":" + "6a".repeat(256)),
+            token.replace("61:62", "61"),
+            token.replace("61:62", "61:62:63")
+        };
+        for (String mutation : mutations) {
+            assertTrue(!mutation.equals(token));
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.decodeSafCreationArguments(
+                            new String[] {mutation}));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.decodeSafCreationArguments(null));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.decodeSafCreationArguments(new String[] {(String) null}));
     }
 
     @Test

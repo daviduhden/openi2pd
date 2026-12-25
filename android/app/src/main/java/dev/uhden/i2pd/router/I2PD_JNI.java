@@ -92,7 +92,8 @@ public final class I2PD_JNI {
     }
 
     /**
-     * Serialize a v1 torrent from already hashed SAF sources. The
+     * Serialize a v1 torrent from already hashed SAF sources, including
+     * optional metainfo text, with an automatic creation date. The
      * native encoder validates all input again and does not read the
      * source documents. Call from a worker because validation and
      * encoding scale with file and piece counts.
@@ -106,11 +107,16 @@ public final class I2PD_JNI {
      * @param trackers UTF-8 tracker URLs, subject to native I2P-only
      *                 validation
      * @param privateTorrent whether the metadata marks a private swarm
+     * @param comment optional UTF-8 metainfo comment, at most 1024
+     *                bytes, without forbidden controls
+     * @param createdBy optional UTF-8 created-by text, at most 255
+     *                  bytes, without forbidden controls
      * @return encoded metainfo, or {@code null} if validation or
      *                 encoding fails
      */
     public static native byte[] buildTorrentMetadata(byte[] name, byte[][] paths, long[] lengths,
-            int pieceLength, byte[] hashes, byte[][] trackers, boolean privateTorrent);
+            int pieceLength, byte[] hashes, byte[][] trackers, boolean privateTorrent,
+            byte[] comment, byte[] createdBy);
 
     /**
      * Install the process-owned Java SAF bridge after claiming the

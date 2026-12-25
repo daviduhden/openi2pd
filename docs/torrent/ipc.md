@@ -574,8 +574,11 @@ authority is validated by the engine as I2P HTTP/UDP only; private creation
 requires at least one tracker. `TORRENT-CREATE-CANCEL <tunnel>` requests
 cooperative cancellation of the one outstanding engine job. Session fields
 `creation.bytesDone/totalBytes/filesDone/totalFiles` expose bounded progress.
-Android private-root creation remains on V1 and receives the automatic date;
-its optional V2 metadata fields remain pending.
+Android private-root creation sends `TORRENT-CREATE-V2` with optional comment
+and created-by fields (V1 remains accepted); SAF creation carries the same
+bounded metadata through the closed CREATE argument envelope into the JNI
+`buildTorrentMetadata` call and automatic creation date. Legacy clients can
+continue using V1 without metadata.
 
 The Android private-root creation dialog sends `TORRENT-CREATE-V1` with piece
 size Auto or 16 KiB through 64 MiB, public/private privacy, and trackers entered

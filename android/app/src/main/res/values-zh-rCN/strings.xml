@@ -446,8 +446,11 @@ Defines native Android application resources.
     <string name="torrent_create_piece_invalid">请选择自动或 16 KiB 到 64 MiB 之间的 2 的幂分片大小</string>
     <string name="torrent_create_trackers_invalid">请输入有效的 I2P Tracker，使用不带凭据的 http:// 或 udp://。每行一个 URL，或使用从 0 开始连续的 tier:URL 层级。</string>
     <string name="torrent_create_tracker_required">私有种子任务至少需要一个 I2P Tracker</string>
-    <string name="torrent_create_too_long">创建选项过长。请减少或缩短 Tracker。</string>
+    <string name="torrent_create_too_long">创建选项过长。请减少或缩短 Tracker 或元数据。</string>
     <string name="torrent_create_trackers_hint">I2P Tracker：每行一个 URL（层级 0），或 tier:URL（层级从 0 开始连续）</string>
+    <string name="torrent_create_comment_invalid">注释必须是有效的 UTF-8 文本，除制表符和换行符外不含控制字符，且不超过 1024 字节</string>
+    <string name="torrent_create_created_by_invalid">创建者必须是有效的 UTF-8 文本，除制表符和换行符外不含控制字符，且不超过 255 字节</string>
+    <string name="torrent_create_metadata_hint">可选元数据。留空则不包含。</string>
     <string name="torrent_piece_size_auto">分片大小：自动</string>
     <string name="torrent_cancel_engine_creation">取消种子创建</string>
     <string name="torrent_creation_progress_detail">字节 %1$s / %2$s · 文件 %3$s / %4$s</string>

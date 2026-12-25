@@ -40,8 +40,9 @@ import java.util.function.LongConsumer;
  * <p><b>Bounds.</b> At most {@value #MAX_FILES} files, {@value
  * #MAX_BYTES} total source bytes, 32 tracker URLs, 32 directory levels,
  * 20000 visited directory ids, 5 MiB of accumulated piece hashes, a
- * 16 KiB..4 MiB power-of-two piece size and 255-byte UTF-8 path
- * components. Paths and provider authority text are separately bounded
+ * 16 KiB..4 MiB power-of-two piece size, 255-byte UTF-8 path
+ * components and optional 1024-byte/255-byte UTF-8 metadata. Paths
+ * and provider authority text are separately bounded
  * by {@link TorrentSafCreationBudget} before application retention.
  * A source whose provider-reported length disagrees with
  * the bytes actually read fails the whole creation, so metainfo never
@@ -83,14 +84,16 @@ final class TorrentSafCreator {
      *                    MiB
      * @param trackers tracker URLs checked by the native encoder
      * @param privateTorrent whether to mark the metainfo private
+     * @param comment optional UTF-8 comment text, at most 1024 bytes
+     * @param createdBy optional UTF-8 created-by text, at most 255 bytes
      * @return serialized metainfo, not a persistent grant to seed the
      *                    sources
      * @throws Exception if provider access, validation, hashing or
      *                   encoding fails
      */
     static byte[] create(ContentResolver resolver, Uri uri, boolean tree, CancellationSignal cancel,
-            LongConsumer progress, int pieceLength, String[] trackers, boolean privateTorrent)
-            throws Exception {
+            LongConsumer progress, int pieceLength, String[] trackers, boolean privateTorrent,
+            String comment, String createdBy) throws Exception {
         if (uri == null || !"content".equals(uri.getScheme()))
             throw new IOException("Invalid source");
         TorrentSafCreationBudget.uri(uri.toString());
@@ -98,6 +101,18 @@ final class TorrentSafCreator {
                 || (pieceLength & (pieceLength - 1)) != 0 || trackers == null
                 || trackers.length > 32 || (privateTorrent && trackers.length == 0))
             throw new IOException("Invalid creation options");
+        byte[] commentBytes;
+        byte[] createdBytes;
+        try {
+            commentBytes = TorrentControl.metadataBytes(
+                    comment, TorrentControl.MAX_CREATE_COMMENT_BYTES,
+                    R.string.torrent_create_comment_invalid);
+            createdBytes = TorrentControl.metadataBytes(createdBy,
+                    TorrentControl.MAX_CREATE_CREATED_BY_BYTES,
+                    R.string.torrent_create_created_by_invalid);
+        } catch (TorrentControl.UserMessageException invalid) {
+            throw new IOException("Invalid creation metadata");
+        }
         // Reject unusable tracker hints before provider enumeration or
         // hashing. The native encoder independently checks them again.
         for (String tracker : trackers)
@@ -190,7 +205,8 @@ final class TorrentSafCreator {
         for (int i = 0; i < trackers.length; ++i)
             trackerBytes[i] = trackers[i].getBytes(StandardCharsets.UTF_8);
         byte[] metadata = I2PD_JNI.buildTorrentMetadata(name.getBytes(StandardCharsets.UTF_8),
-                paths, lengths, pieceLength, hashes.toByteArray(), trackerBytes, privateTorrent);
+                paths, lengths, pieceLength, hashes.toByteArray(), trackerBytes, privateTorrent,
+                commentBytes, createdBytes);
         if (metadata == null)
             throw new IOException("Metadata rejected");
         if (progress != null) progress.accept(total);

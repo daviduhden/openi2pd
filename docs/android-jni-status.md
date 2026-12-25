@@ -261,7 +261,9 @@ Java must therefore parse defensively:
 - The string boundary never passes a null `jchar*` to `NewString` for an empty
   result, clears pending exceptions on `GetStringChars`/array failures, deletes
   local references on every `buildTorrentMetadata` failure and returns its
-  documented null fallback.
+  documented null fallback. `buildTorrentMetadata` carries optional non-null
+  `comment`/`createdBy` byte arrays bounded to 1024/255 strict UTF-8 bytes and
+  records the automatic creation date through `Torrent::CreateV1`.
 - `stopDaemon` publishes a native cancellation token before any monitor; a start
   that is inside the asset wait or between `Daemon.init` and `Daemon.start`
   aborts and returns `start-canceled`. The Java start maps that to stopped with

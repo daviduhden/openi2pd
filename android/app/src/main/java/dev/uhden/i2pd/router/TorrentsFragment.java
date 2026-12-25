@@ -2088,6 +2088,42 @@ public final class TorrentsFragment extends Fragment {
                     fields.getOrDefault("detail.policyRevision", ""));
     }
 
+    private record CreationMetadataFields(TextInputLayout commentLayout, TextInputEditText comment,
+            TextInputLayout createdLayout, TextInputEditText createdBy) {}
+
+    private static String inputText(TextInputEditText input) {
+        CharSequence value = input.getText();
+        return value == null ? "" : value.toString();
+    }
+
+    /*
+     * Optional metainfo comment and created-by fields shared by the
+     * private-root and SAF creation dialogs. TorrentControl checks the
+     * UTF-8 byte limits; the input filters only bound typing.
+     */
+    private CreationMetadataFields addCreationMetadataFields(LinearLayout form) {
+        TextInputLayout commentLayout = new TextInputLayout(requireContext());
+        commentLayout.setHint(R.string.torrent_meta_comment);
+        commentLayout.setHelperText(getString(R.string.torrent_create_metadata_hint));
+        TextInputEditText comment = new TextInputEditText(commentLayout.getContext());
+        comment.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        comment.setMinLines(2);
+        comment.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(TorrentControl.MAX_CREATE_COMMENT_BYTES)});
+        commentLayout.addView(comment);
+        form.addView(commentLayout);
+        TextInputLayout createdLayout = new TextInputLayout(requireContext());
+        createdLayout.setHint(R.string.torrent_meta_created_by);
+        TextInputEditText createdBy = new TextInputEditText(createdLayout.getContext());
+        createdBy.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(
+                        TorrentControl.MAX_CREATE_CREATED_BY_BYTES)});
+        createdLayout.addView(createdBy);
+        form.addView(createdLayout);
+        return new CreationMetadataFields(commentLayout, comment, createdLayout, createdBy);
+    }
+
     /*
      * Configure SAF metainfo creation for one picked document or tree.
      * Tracker and privacy choices are revalidated against the current
@@ -2098,8 +2134,8 @@ public final class TorrentsFragment extends Fragment {
         var dialogOwner = dialogBuilder();
         if (!dialogOwner.ready())
             return;
-        LinearLayout options = new LinearLayout(requireContext());
-        options.setOrientation(LinearLayout.VERTICAL);
+        UiFactory.Column column = UiFactory.scrollingColumn(requireContext());
+        LinearLayout options = column.content();
         TextInputLayout trackersLayout = new TextInputLayout(requireContext());
         trackersLayout.setHint(R.string.torrent_trackers_hint);
         TextInputEditText trackers = new TextInputEditText(trackersLayout.getContext());
@@ -2111,6 +2147,7 @@ public final class TorrentsFragment extends Fragment {
         var privacy = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
         privacy.setText(R.string.torrent_private_hint);
         options.addView(privacy);
+        CreationMetadataFields metadata = addCreationMetadataFields(options);
         long[] selectionRevision = {0};
         if (!currentTunnelName.isEmpty()) {
             button(options, R.string.torrent_catalog, ignored -> {
@@ -2167,7 +2204,7 @@ public final class TorrentsFragment extends Fragment {
         options.addView(size);
         var dialog = dialogOwner.setTitle(R.string.torrent_create_saf_title)
                              .setMessage(R.string.torrent_create_saf_message)
-                             .setView(options)
+                             .setView(column.scroll())
                              .setNegativeButton(R.string.action_cancel, null)
                              .setPositiveButton(R.string.torrent_create, null)
                              .create();
@@ -2177,6 +2214,9 @@ public final class TorrentsFragment extends Fragment {
                             if (!dialogOwner.ready())
                                 return;
                             try {
+                                trackersLayout.setError(null);
+                                metadata.commentLayout().setError(null);
+                                metadata.createdLayout().setError(null);
                                 String value = String.valueOf(trackers.getText()).trim();
                                 String[] addresses =
                                         value.isEmpty() ? new String[0] : value.split("\\R");
@@ -2193,9 +2233,14 @@ public final class TorrentsFragment extends Fragment {
                                     // without one.
                                     TorrentControl.creationTracker(addresses[i]);
                                 }
+                                String commentText = inputText(metadata.comment());
+                                String createdByText = inputText(metadata.createdBy());
+                                String[] arguments = TorrentControl.safCreationArguments(
+                                        addresses, commentText, createdByText);
                                 boolean restricted = privacy.isChecked();
                                 if (currentTunnelName.isEmpty() || addresses.length == 0) {
-                                    model.createSafTorrent(source, tree, pieceLength[0], addresses, restricted);
+                                    model.createSafTorrent(
+                                            source, tree, pieceLength[0], arguments, restricted);
                                     dialog.dismiss();
                                     return;
                                 }
@@ -2203,19 +2248,28 @@ public final class TorrentsFragment extends Fragment {
                                 request("TORRENT-SESSION " + tunnel, fields -> {
                                     if (!dialogOwner.ready() || restricted != privacy.isChecked()
                                             || length != pieceLength[0]
-                                            || !value.equals(String.valueOf(trackers.getText()).trim())) return;
+                                            || !value.equals(String.valueOf(trackers.getText()).trim())
+                                            || !commentText.equals(
+                                                    inputText(metadata.comment()))
+                                            || !createdByText.equals(
+                                                    inputText(metadata.createdBy())))
+                                        return;
                                     try {
                                         var catalog = TorrentControl.Catalog.read(fields);
                                         catalog.checkSelection(addresses, restricted,
                                                 selectionRevision[0] == 0 ? catalog.revision() : selectionRevision[0]);
-                                        model.createSafTorrent(source, tree, length, addresses, restricted);
+                                        model.createSafTorrent(
+                                                source, tree, length, arguments, restricted);
                                         dialog.dismiss();
                                     } catch (IllegalArgumentException rejection) {
-                                        trackersLayout.setError(errorText(rejection));
+                                        setSafCreationFieldError(rejection, trackersLayout,
+                                                metadata.commentLayout(),
+                                                metadata.createdLayout());
                                     }
                                 });
                             } catch (IllegalArgumentException error) {
-                                trackersLayout.setError(errorText(error));
+                                setSafCreationFieldError(error, trackersLayout,
+                                        metadata.commentLayout(), metadata.createdLayout());
                             }
                         }));
         showDialog(dialogOwner, dialog);
@@ -2225,8 +2279,8 @@ public final class TorrentsFragment extends Fragment {
         var dialogOwner = dialogBuilder();
         if (!dialogOwner.ready())
             return;
-        LinearLayout form = new LinearLayout(requireContext());
-        form.setOrientation(LinearLayout.VERTICAL);
+        UiFactory.Column column = UiFactory.scrollingColumn(requireContext());
+        LinearLayout form = column.content();
         TextInputLayout sourceLayout = new TextInputLayout(requireContext());
         sourceLayout.setHelperText(getString(R.string.torrent_create_help));
         TextInputEditText source = new TextInputEditText(sourceLayout.getContext());
@@ -2316,8 +2370,9 @@ public final class TorrentsFragment extends Fragment {
             });
         }
 
+        CreationMetadataFields metadata = addCreationMetadataFields(form);
         var dialog = dialogOwner.setTitle(R.string.torrent_create)
-                             .setView(form)
+                             .setView(column.scroll())
                              .setNegativeButton(R.string.action_cancel, null)
                              .setPositiveButton(R.string.torrent_create, null)
                              .create();
@@ -2328,6 +2383,8 @@ public final class TorrentsFragment extends Fragment {
                                 return;
                             String sourceName = String.valueOf(source.getText()).trim();
                             String trackerText = String.valueOf(trackers.getText()).trim();
+                            String commentText = inputText(metadata.comment());
+                            String createdByText = inputText(metadata.createdBy());
                             boolean restricted = privacy.isChecked();
                             int length = pieceBytes[0];
                             final String selectedCommand;
@@ -2335,11 +2392,14 @@ public final class TorrentsFragment extends Fragment {
                             try {
                                 sourceLayout.setError(null);
                                 trackersLayout.setError(null);
+                                metadata.commentLayout().setError(null);
+                                metadata.createdLayout().setError(null);
                                 tiers = TorrentControl.parseCreationTrackerTiers(trackerText);
-                                selectedCommand = TorrentControl.createV1(
-                                        tunnel, length, restricted, tiers, sourceName);
+                                selectedCommand = TorrentControl.createV2(tunnel, length, restricted,
+                                        tiers, commentText, createdByText, sourceName);
                             } catch (IllegalArgumentException error) {
-                                setCreateFieldError(error, sourceLayout, trackersLayout);
+                                setCreateFieldError(error, sourceLayout, trackersLayout,
+                                        metadata.commentLayout(), metadata.createdLayout());
                                 return;
                             }
                             if (busy)
@@ -2359,7 +2419,11 @@ public final class TorrentsFragment extends Fragment {
                                         || !sourceName.equals(
                                                 String.valueOf(source.getText()).trim())
                                         || !trackerText.equals(
-                                                String.valueOf(trackers.getText()).trim()))
+                                                String.valueOf(trackers.getText()).trim())
+                                        || !commentText.equals(
+                                                inputText(metadata.comment()))
+                                        || !createdByText.equals(
+                                                inputText(metadata.createdBy())))
                                     return;
                                 try {
                                     var catalog = TorrentControl.Catalog.read(fields);
@@ -2403,10 +2467,19 @@ public final class TorrentsFragment extends Fragment {
     }
 
     private void setCreateFieldError(IllegalArgumentException error, TextInputLayout sourceLayout,
-            TextInputLayout trackersLayout) {
+            TextInputLayout trackersLayout, TextInputLayout commentLayout,
+            TextInputLayout createdLayout) {
         int resource = error instanceof TorrentControl.UserMessageException typed
                 ? typed.messageRes()
                 : 0;
+        if (resource == R.string.torrent_create_comment_invalid) {
+            commentLayout.setError(errorText(error));
+            return;
+        }
+        if (resource == R.string.torrent_create_created_by_invalid) {
+            createdLayout.setError(errorText(error));
+            return;
+        }
         boolean tracker = resource == R.string.torrent_invalid_tracker
                 || resource == R.string.torrent_create_trackers_invalid
                 || resource == R.string.torrent_create_tracker_required
@@ -2414,6 +2487,20 @@ public final class TorrentsFragment extends Fragment {
                 || resource == R.string.torrent_page_stale
                 || resource == R.string.torrent_catalog_error;
         (tracker ? trackersLayout : sourceLayout).setError(errorText(error));
+    }
+
+    private void setSafCreationFieldError(IllegalArgumentException error,
+            TextInputLayout trackersLayout, TextInputLayout commentLayout,
+            TextInputLayout createdLayout) {
+        int resource = error instanceof TorrentControl.UserMessageException typed
+                ? typed.messageRes()
+                : 0;
+        if (resource == R.string.torrent_create_comment_invalid)
+            commentLayout.setError(errorText(error));
+        else if (resource == R.string.torrent_create_created_by_invalid)
+            createdLayout.setError(errorText(error));
+        else
+            trackersLayout.setError(errorText(error));
     }
 
     private void submitCreation(String command, int selectedTunnel) {
