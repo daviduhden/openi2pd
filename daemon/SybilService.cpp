@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <limits>
 #include <utility>
 
 #include "Log.h"
@@ -26,6 +27,12 @@ namespace daemon
 	{
 		constexpr uint64_t MIN_INTERVAL_MS = 60ULL * 60 * 1000;
 		constexpr uint64_t MAX_BLOCK_MS = 720ULL * 60 * 60 * 1000;
+
+		uint64_t SaturatingAdd (uint64_t left, uint64_t right)
+		{
+			const uint64_t maximum = std::numeric_limits<uint64_t>::max ();
+			return left > maximum - right ? maximum : left + right;
+		}
 	}
 
 	uint64_t SybilService::NowMilliseconds ()
@@ -57,10 +64,35 @@ namespace daemon
 		return std::max (config.initialDelayMs, uptimeDelay);
 	}
 
+	uint64_t SybilService::ComputeScheduledDelayMs (const SybilServiceConfig & config,
+		uint64_t uptimeMs, uint64_t nowMs)
+	{
+		const uint64_t baseDelay = ComputeInitialDelayMs (config, uptimeMs);
+		if (!config.persistReports || !config.latestPersistedReportMs
+			|| !config.intervalMs)
+			return baseDelay;
+		// Resume the persisted cadence at latest + interval instead of
+		// restarting a full interval from process start.
+		const uint64_t nextRun = SaturatingAdd (
+			config.latestPersistedReportMs, config.intervalMs);
+		if (nextRun <= nowMs) return baseDelay;
+		return std::max (baseDelay, nextRun - nowMs);
+	}
+
+	uint64_t SybilService::ComputeInitialDelayMs (const SybilServiceConfig & config,
+		uint64_t uptimeMs, uint64_t nowMs)
+	{
+		return ComputeScheduledDelayMs (config, uptimeMs, nowMs);
+	}
+
 	SybilService::SybilService (SybilAnalyzerFunction analyzer,
-		SybilBlockFunction blocker)
+		SybilBlockFunction blocker,
+		SybilReportPersistFunction reportPersist,
+		SybilBlocklistPersistFunction blocklistPersist)
 		: m_Analyze (std::move (analyzer))
 		, m_Block (std::move (blocker))
+		, m_PersistReport (std::move (reportPersist))
+		, m_PersistBlocklist (std::move (blocklistPersist))
 	{
 	}
 
@@ -70,7 +102,7 @@ namespace daemon
 	}
 
 	void SybilService::Start (const SybilServiceConfig & config, uint64_t uptimeMs,
-		uint64_t /*nowMs*/)
+		uint64_t nowMs)
 	{
 		Stop ();
 		std::lock_guard<std::mutex> lock (m_Mutex);
@@ -87,7 +119,7 @@ namespace daemon
 		m_Running = false;
 		m_Stopped = !m_Config.enabled;
 		if (!m_Config.enabled) return;
-		const auto delay = ComputeInitialDelayMs (m_Config, uptimeMs);
+		const auto delay = ComputeInitialDelayMs (m_Config, uptimeMs, nowMs);
 		m_NextRun = std::chrono::steady_clock::now ()
 			+ std::chrono::milliseconds (delay);
 		m_Thread = std::jthread ([this] () { Run (); });
@@ -115,6 +147,12 @@ namespace daemon
 		std::lock_guard<std::mutex> lock (m_Mutex);
 		m_Running = false;
 		m_Report.reset ();
+	}
+
+	bool SybilService::IsStopped () const
+	{
+		std::lock_guard<std::mutex> lock (m_Mutex);
+		return m_Stopped;
 	}
 
 	SybilRunResult SybilService::RequestRun (std::optional<bool> includeAll)
@@ -195,9 +233,9 @@ namespace daemon
 			{
 				if (m_Analyze) report = m_Analyze (includeAll);
 			}
-			catch (const std::exception & ex)
+			catch (const std::exception &)
 			{
-				LogPrint (eLogWarning, "Sybil: Analysis callback failed: ", ex.what ());
+				LogPrint (eLogWarning, "Sybil: Analysis callback failed");
 			}
 			catch (...)
 			{
@@ -215,19 +253,40 @@ namespace daemon
 					blockMs = m_Config.blockMs;
 				}
 			}
-			if (applyBlocking)
+			bool blockingSucceeded = !applyBlocking;
+			if (applyBlocking && !IsStopped ())
 			{
 				try
 				{
 					m_Block (*report, nowMs, blockMs);
-				}
-				catch (const std::exception & ex)
-				{
-					LogPrint (eLogWarning, "Sybil: Blocking callback failed: ", ex.what ());
+					blockingSucceeded = true;
 				}
 				catch (...)
 				{
 					LogPrint (eLogWarning, "Sybil: Blocking callback failed");
+				}
+			}
+			if (applyBlocking && report && blockingSucceeded
+				&& m_PersistBlocklist && !IsStopped ())
+			{
+				try
+				{
+					m_PersistBlocklist (*report, nowMs, blockMs);
+				}
+				catch (...)
+				{
+					LogPrint (eLogWarning, "Sybil: Blocklist persistence failed");
+				}
+			}
+			if (report && m_PersistReport && !IsStopped ())
+			{
+				try
+				{
+					m_PersistReport (*report);
+				}
+				catch (...)
+				{
+					LogPrint (eLogWarning, "Sybil: Report persistence failed");
 				}
 			}
 			{

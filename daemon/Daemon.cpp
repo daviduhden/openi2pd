@@ -2136,7 +2136,9 @@ namespace util
 						[client] (i2p::data::StorageArtifact kind, std::string_view name)
 						{ return client->Remove (kind, name); },
 						[client] (std::string_view name, std::span<char> output)
-						{ return client->ReadPrivate (name, output); });
+						{ return client->ReadPrivate (name, output); },
+						[client] (std::vector<uint64_t> & epochs, bool & truncated)
+						{ return client->ListReports (epochs, truncated); });
 					LogPrint (eLogInfo, "Daemon: Artifact writes and registered private reads are delegated");
 #else
 				LogPrint (eLogError, "Daemon: Data storage worker unavailable on this platform");
@@ -2589,24 +2591,72 @@ namespace util
 		i2p::tui::SetI2PControlStatusProvider (&DaemonI2PControlStatus);
 		try
 		{
-			const auto sybilConfig = i2p::daemon::LoadSybilServiceConfig ();
+			auto sybilConfig = i2p::daemon::LoadSybilServiceConfig ();
+			const uint64_t sybilNowMs = static_cast<uint64_t> (
+				i2p::util::GetMillisecondsSinceEpoch ());
+			// Explicit load applies even when scheduled analysis is
+			// disabled; failures leave the in-memory tables unchanged.
+			if (sybilConfig.loadBlocklist)
+			{
+				try
+				{
+					i2p::daemon::LoadPersistedSybilBlocklist (sybilNowMs);
+				}
+				catch (...)
+				{
+					LogPrint (eLogWarning,
+						"Daemon: Sybil persisted blocklist load failed closed");
+				}
+			}
+			if (sybilConfig.persistReports && sybilConfig.enabled)
+			{
+				try
+				{
+					if (auto latest
+						= i2p::daemon::GetLatestPersistedSybilReportMs ())
+						sybilConfig.latestPersistedReportMs = *latest;
+				}
+				catch (...)
+				{
+					LogPrint (eLogWarning,
+						"Daemon: Sybil persisted report listing failed");
+				}
+			}
+			i2p::daemon::SybilReportPersistFunction reportPersist;
+			if (sybilConfig.persistReports)
+			{
+				reportPersist = [sybilConfig] (const i2p::data::SybilReport & report)
+				{
+					i2p::daemon::PersistSybilReport (report,
+						sybilConfig.intervalMs, sybilConfig.retentionMs);
+				};
+			}
 			auto service = std::make_unique<i2p::daemon::SybilService> (
 				[sybilConfig] (bool includeAll)
 				{ return i2p::daemon::RunSybilAnalysis (includeAll, sybilConfig); },
-				[] (const i2p::data::SybilReport & report, uint64_t nowMs, uint64_t blockMs)
-				{ i2p::daemon::ApplySybilBlocking (report, nowMs, blockMs); });
+				[sybilConfig] (const i2p::data::SybilReport & report,
+					uint64_t nowMs, uint64_t blockMs)
+				{
+					std::vector<i2p::data::SybilBlocklistRecord> accepted;
+					i2p::daemon::ApplySybilBlocking (
+						report, nowMs, blockMs, accepted);
+					if (sybilConfig.persistBlocklist && !accepted.empty ())
+						i2p::daemon::PersistSybilBlocklistAdditions (
+							accepted, nowMs);
+				},
+				std::move (reportPersist));
 			service->Start (sybilConfig,
 				static_cast<uint64_t> (i2p::context.GetUptime ()) * 1000ULL,
-				static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+				sybilNowMs);
 			{
 				std::lock_guard lock (d->sybilMutex);
 				d->sybilService = std::move (service);
 			}
 			i2p::tui::SetSybilProviders (&DaemonSybilStatus, &DaemonSybilReport);
 		}
-		catch (const std::exception & ex)
+		catch (const std::exception &)
 		{
-			LogPrint (eLogWarning, "Daemon: Sybil service unavailable: ", ex.what ());
+			LogPrint (eLogWarning, "Daemon: Sybil service unavailable");
 			i2p::tui::SetSybilProviders (nullptr, nullptr);
 		}
 		catch (...)

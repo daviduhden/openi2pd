@@ -70,6 +70,12 @@ function(i2pd_add_test name)
     # Shared typed CONFIG/runtime-service dispatch is daemon-owned.
     target_sources(${name} PRIVATE "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp")
     target_include_directories(${name} PRIVATE "${PROJECT_ROOT}/daemon")
+  elseif(name STREQUAL "test-sybil-integration")
+    # Sybil persistence/config integration seams are daemon-owned.
+    target_sources(${name} PRIVATE
+      "${PROJECT_ROOT}/daemon/SybilAdapter.cpp"
+      "${PROJECT_ROOT}/daemon/SybilService.cpp")
+    target_include_directories(${name} PRIVATE "${PROJECT_ROOT}/daemon")
   endif()
   target_include_directories(${name} PRIVATE "${PROJECT_ROOT}" "${PROJECT_ROOT}/tools")
   target_link_libraries(${name} PRIVATE libi2pd libi2pdclient libi2pdlang i2pd_warnings)
@@ -140,6 +146,7 @@ set(I2PD_TESTS
   test-tui-live-config
   test-sybil-analysis
   test-sybil-persistence
+  test-sybil-integration
   test-identicon-render
   test-tui-terminal
   test-tui-pipe-name
@@ -400,6 +407,9 @@ foreach(test IN LISTS I2PD_TESTS)
   endif()
   if(test STREQUAL "test-udp-ack-lifecycle")
     set_property(TEST ${test} APPEND PROPERTY LABELS "memory;security")
+  endif()
+  if(test STREQUAL "test-sybil-integration")
+    set_property(TEST ${test} APPEND PROPERTY LABELS "i2p;security;memory")
   endif()
   if(test STREQUAL "test-android-daemon-lifecycle")
     set_property(TEST ${test} APPEND PROPERTY LABELS "android;security")

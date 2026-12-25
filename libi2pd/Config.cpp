@@ -488,9 +488,17 @@ namespace config
 			"sybil.analyzeall", value<bool> ()->default_value (false),
 			"Score all known routers instead of floodfills only (default: disabled)") (
 			"sybil.enableblocking", value<bool> ()->default_value (false),
-			"Opt in to timed memory-only router-hash bans for high Sybil scores (default: disabled)") (
+			"Opt in to timed router-hash and exact-address bans for high Sybil scores (default: disabled)") (
 			"sybil.blockhours", value<uint32_t> ()->default_value (168),
-			"Duration of Sybil router-hash bans in hours (1-720, default: 168)");
+			"Duration of Sybil bans in hours (1-720, default: 168)") (
+			"sybil.persistreports", value<bool> ()->default_value (false),
+			"Persist bounded gzipped analysis reports under the data directory (default: disabled)") (
+			"sybil.retentionhours", value<uint32_t> ()->default_value (0),
+			"Hours to retain persisted reports; 0 never deletes, nonzero clamps to 1-8760 (default: 0)") (
+			"sybil.loadblocklist", value<bool> ()->default_value (false),
+			"Load persisted Sybil blocklist entries at startup without DNS (default: disabled)") (
+			"sybil.persistblocklist", value<bool> ()->default_value (false),
+			"Persist accepted Sybil blocked entries when blocking is enabled (default: disabled)");
 
 		options_description addressbook ("AddressBook options");
 		addressbook.add_options () ("addressbook.enabled", value<bool> ()->default_value (true),
