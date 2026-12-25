@@ -16,7 +16,7 @@ Use with `SKILL.md`. It does not replace the architecture document.
 | Log worker | yes | one log sink / syslog only | implemented; historical Linux runtime evidence only |
 | Supervisor | yes | worker lifecycle + log forwarding | implemented for log; fork/restart tests pending |
 | Storage worker | opt-in exec | bounded payload/metadata/DHT operations | implemented statically; Linux/OpenBSD negative tests pending |
-| Router-storage worker | opt-in exec | four fixed router files under the state root | implemented statically; `privsep.routerstorage` tests pending |
+| Router-storage worker | opt-in exec | read/write four fixed router files under the state root | implemented statically; `privsep.routerstorage` tests pending |
 | Network worker | no | — | pending |
 | Crypto worker | no | — | pending |
 | TUI server | thread in core | local IPC | no process boundary |
@@ -40,6 +40,10 @@ Use with `SKILL.md`. It does not replace the architecture document.
   poison/close the channel. An idle receive timeout must not close a Windows
   message-mode pipe.
 - No generic privileged path-write or arbitrary descriptor RPC.
+- Version 7 fixed router-file reads accept only file IDs 1..4, query length
+  with limit 0 or transfer 1..32768 bytes, echo generation/file id, and
+  return no data on `Missing`/`Rejected`. Validate leaf type/owner/link
+  count/inode/size and scrub both worker and client buffers on failure.
 
 ## Lifecycle checklist
 

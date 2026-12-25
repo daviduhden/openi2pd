@@ -1010,8 +1010,24 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   lower-case 40-hex v1 hash, optional `dn` matching safe characters, and
   optional `xl` that must match the row total; no tracker hints, and preview
   checking must not append a second `xl` when the snapshot already has it.
-  The Android creation UI still sends legacy `TORRENT-CREATE`; typed
-  `TORRENT-CREATE-V1` options/cancel commands remain an open gap.
+- Android private-root creation now uses `TorrentControl.createV1`: the source
+  is one safe basename under the private root (no separators/`..`, printable
+  ASCII), piece size is automatic (`0`) or a power of two from 16 KiB to
+  64 MiB, privacy is public/private, and trackers are either flat newline
+  lines (one tier 0) or explicit contiguous `tier:URL` rows starting at 0
+  without mixing, empty lines or gaps; cap 100 records and 2048 characters
+  per token, keep the request line within 4096 bytes, require at least one
+  tracker for private torrents, and reuse the I2P-only creation tracker
+  validator (HTTP/UDP destinations, no credentials). Recheck the catalog
+  selection against the current session revision before submission.
+  `TorrentControl.Creation` bounds/clamps progress fields and maps the
+  cancelled markers; strings for piece size, trackers, progress, success and
+  cancellation ship in all four Android catalogs. Provide a separate engine
+  cancel action (`TorrentControl.cancelCreate` -> `TORRENT-CREATE-CANCEL
+  <tunnel>`) distinct from SAF creation cancel
+  (`RouterService`/`TorrentSafStorage.cancelCreation`); never route one
+  through the other. These verbs are already in the closed JNI command
+  allowlist, so do not widen it; keep native typo/allowlist checks unchanged.
 
 ## Do not
 

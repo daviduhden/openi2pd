@@ -353,7 +353,7 @@ name                | Stable tunnel name used by the TUI/Android start/stop verb
 enable              | Start the tunnel when the router starts. (default: true)
 startOnLoad         | Alias for `enable`.
 filterDefinition    | Native access filter: `default=allow|deny;explicit allow|deny <b32|*.*.*.*|*>;file allow|deny <absolute-path>;record allow|deny <threshold>`. First match wins; a denied SYN is rejected before it reaches the acceptor. `record` counters are memory-only.
-limitAction         | Use `drop` for silence, `reset` for one signed RESET or `http` (429) or `http503` (503) on HTTP server tunnels for an overload reply. Unknown or absent values select silence for filter denials and RESET for streaming limits.
+limitAction         | Use `drop` for silence, `reset` for one signed RESET, `http` (429), `http503` (503) or a bounded custom HTTP/1.x response on HTTP server tunnels. Access-list and blacklist denials are always silent regardless of this option; filter denials follow the effective `limitAction` with `Retry-After: 0`; unknown or absent values select silence for filter denials and RESET for streaming limits.
 targetForPort.<port>| Route an accepted stream whose local port is `<port>` to a different target `host:port` (up to 16 mappings). Ports 443/22 without a mapping are reset, so an HTTP tunnel never forwards TLS to the plaintext target by mistake.
 spoofedHost.<port>  | `Host:` header override for that local port (falls back to `hostoverride`).
 defaultacceptor     | Allow this tunnel to take the destination-wide (port 0) acceptor. Off by default; a port-specific tunnel must not receive traffic for other ports.
@@ -376,10 +376,19 @@ datagramversion     | UDPClient tunnels only! Sets the I2P datagram protocol ver
 So, given the example above, if you connected to 127.0.0.1:6668 on localhost, i2pd would tunnel that connection to irc.ilita.i2p.
 
 HTTP server-tunnel request filtering (`rejectUserAgents`, `rejectInproxy`,
-`rejectReferer`) and POST throttling apply to the first request header on a
-connection. Subsequent HTTP/1.1 keep-alive or pipelined requests are
-forwarded without re-evaluating that policy; this second-request policy
-gap remains open and is tracked in the parity register.
+`rejectReferer`) and POST throttling are evaluated for each request header,
+including subsequent sequential HTTP/1.1 keep-alive requests. The HTTP state
+machine parses one bounded request header at a time, opens a fresh backend for
+every request with a forced `Connection: close` (except an accepted upgrade),
+and retains coalesced or pipelined bytes in a bounded pending buffer (16 KiB)
+that is never forwarded raw. Pipelined bytes are parsed only after the
+preceding response drains. Response completion and reuse follow
+Content-Length/chunked framing, bodyless HEAD/status rules and connection
+eligibility; gzip responses close instead of reusing the connection. A
+connection is capped at 100 requests with 15 s first-header, 130 s keepalive
+header, 60 s response-header and 300 s I/O-idle deadlines, plus bounded
+backend/client queues. Upgrades forward raw bytes only after a validated 101
+response. The old first-request-only policy gap is closed statically.
 
 For the Java interval subset, prefix the definition with `java-v1:`.
 For example, `filterDefinition=java-v1:15/5 default` denies the 15th
@@ -514,6 +523,7 @@ hostoverride        | Value to send in 'Host:' header, default: the same as *hos
 ssl                 | Require authenticated TLS 1.2 or newer to the upstream service. Default is false.
 sslca               | Optional absolute path to a PEM bundle of trusted CA certificates, replacing the provider defaults for this tunnel. Requires `ssl = true`.
 i2pheaders          | Add X-I2P-* headers to HTTP requests. (default: true)
+keepalive.i2p       | Allow sequential HTTP/1.1 keep-alive requests on one I2P stream (default: true). Each request still opens a fresh backend and policy is applied per request.
 
 ### Optional local mail client
 
@@ -808,8 +818,8 @@ Parameter                     | Description
 ------------------------------|--------------------
 inbound.length                | Number of hops of an inbound tunnel. 3 by default, 8 by max;  lower value is faster but have more deanonimize risks
 outbound.length               | Number of hops of an outbound tunnel. 3 by default, 8 by max; lower value is faster but have more deanonimize risks
-inbound.quantity              | Number of inbound tunnels. 5 by default, 16 by max
-outbound.quantity             | Number of outbound tunnels. 5 by default, 16 by max
+inbound.quantity              | Number of inbound tunnels, clamped to 1..16 (5 by default). Construction clamps out-of-range values; `Reconfigure()` rejects non-positive counts without changing the existing pool and clamps larger values.
+outbound.quantity             | Number of outbound tunnels, clamped to 1..16 (5 by default) with the same construction/reconfigure rules.
 inbound.lengthVariance        | Random number of hops to add or subtract to an inbound tunnel between -3 and 3. 0 by default **(since 2.42.0)**
 outbound.lengthVariance       | Random number of hops to add or subtract to an outbound tunnel between -3 and 3. 0 by default **(since 2.42.0)**
 inbound.nickname              | Custom nickname for inbound tunnels to show in administrative views
@@ -836,6 +846,11 @@ i2p.streaming.maxTotalConnsPerDay    | Max number of incoming connections per da
 i2p.streaming.maxWindowSize   | Max window size for streams (default: 512)
 i2p.streaming.maxResends      | Max number of retransmissions before failure.(default: 10)
 i2p.streaming.dontSign        | Legacy suppression of selected signatures. CLOSE is always signed. Keep the default (false) for interoperability.
+i2p.streaming.limitAction     | Streaming refusal action: `reset` (default), `drop`, `http` (429), `http503` or one bounded custom HTTP/1.x response. Access/blacklist denials stay silent; filter denials use this action with `Retry-After: 0`.
+i2cp.enableAccessList         | Enable this destination's streaming access list (true/false or 1/0; default false)
+i2cp.enableBlackList          | Enable this destination's streaming blacklist (true/false or 1/0; default false)
+i2cp.accessList               | Bounded comma/semicolon/whitespace-separated peer list (hashes, destinations, `.b32.i2p` or locally resolvable `.i2p` names; 64 KiB, 4096 entries, 1024 bytes per token)
+i2cp.messageReliability       | `none` suppresses all outbound I2CP MessageStatus frames while payload delivery continues.
 i2cp.leaseSetType             | Type of LeaseSet to be sent. 1, 3 or 5. (default: 3)
 i2cp.leaseSetOption.0         | Optional published service record as key=value. Number consecutively from .0 through .9, at most 255 bytes per pair and 2048 encoded bytes total. Only standard or encrypted LS2 destinations may carry these records. Never include secrets. Services sharing a destination must agree.
 i2cp.leaseSetEncType          | Comma separated encryption types to be used in LeaseSet type 3 or 5. (default: 0,4)

@@ -36,6 +36,21 @@ openi2pd: Functional parity exceptions.
   copying a legacy fail-open behavior.
 - Unavailable cryptographic providers abort randomness-dependent identity
   or session publication; zero is not treated as a missing seed.
+- The I2PControl password artifact (`PROP-2018`) uses a native versioned
+  PBKDF2-HMAC-SHA256 format rather than Java `I2PControl.conf` bcrypt
+  (`$2a$10$`) because OpenSSL and LibreSSL provide no bcrypt. It fails
+  closed on malformed/ambiguous storage and locks further credential
+  changes when an ambiguous replacement cannot be reconciled; a present
+  artifact never falls back to legacy plaintext.
+- Address-book HTTPS subscriptions (`PROP-2040`) enforce verified TLS
+  1.2+ with bounded system/optional operator anchors, SNI/hostname checks
+  and at most five I2P-only redirects without downgrade. Java 2.14.1
+  itself does not perform verified `.i2p` HTTPS; local behavior is
+  deliberately stricter and fails closed on unsafe anchors or downgrade.
+  CRLs are not processed for subscription TLS peers.
+- Streaming access-list and blacklist denials (`PROP-2062`) are silent
+  before counters even when `limitAction` is `reset` or HTTP, avoiding
+  confirmation responses to denied peers.
 
 Add new exceptions only with a concrete security, interoperability or
 architectural justification and update `data/features.tsv`.

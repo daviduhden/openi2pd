@@ -38,9 +38,10 @@ Payload fields are `key=escaped-value\n`; escaping covers backslash, newline
 and carriage return. Numeric fields are parsed with `from_chars` and bounded.
 Lists have per-request limits. The protocol does not carry file descriptors,
 raw pointers or piece payloads. The native control envelope is version 1; the
-separate privileged IPC registry is at version 6 (see
-[IPC protocol](../security/ipc-protocol.md)) and the storage workers accept an
-advisory `Cancel` that is never a rollback.
+separate privileged IPC registry is at version 7 (see
+[IPC protocol](../security/ipc-protocol.md)); version 6 added direct
+network workers and version 7 added Unix fixed-router-file reads. The storage
+workers accept an advisory `Cancel` that is never a rollback.
 
 ## Torrent commands
 
@@ -437,6 +438,18 @@ thread. The IPC thread waits with a short timeout; it never iterates mutable
 `Torrent` or `PeerConnection` containers directly. A timeout returns a bounded
 error to the TUI and leaves the engine running.
 
+Torrent initialization is split across that boundary. The disk service builds
+`TorrentInitPlan` by reading paths, existing files and resume state without
+mutating a live `Torrent`, its files or pieces; the only disk-side storage
+mutation is POSIX two-link recovery performed by the storage owner. The service
+revalidates the transfer generation and exact live instance, then commits
+resume persistence, file paths, payload/storage capabilities, `.part` state and
+scratch installation in one service-thread publication. Early planning and
+commit failures clear the capacity-pending gate through the single
+`SetTorrentInitCapacity` authority; stale plans cannot mutate a replacement
+instance. Unused disk-created scratch handles are released through the disk
+queue after a failed or stale commit.
+
 ## Queue and backpressure
 
 Control requests are serialized per client and bounded by the socket timeout.
@@ -544,12 +557,22 @@ version-1 parser; use the normal tracker edit path for tracker changes.
 
 `TORRENT-CREATE-V1 <tunnel> <pieceBytes> <public|private> <trackerCount>
 <tier:URL>... <source>` adds explicit creation options. `pieceBytes=0` selects
-automatically; otherwise it must be a supported power of two. Tiers start at
-zero, are contiguous and remain bounded along with URL count and line length.
-Sources remain immediate children of the authorized root. URL authority is
-validated by the engine as I2P HTTP/UDP only. `TORRENT-CREATE-CANCEL <tunnel>`
-requests cooperative cancellation of the one outstanding job. Session fields
+automatically; otherwise it must be a supported power of two from 16 KiB
+through 64 MiB. Tiers start at zero, are contiguous and remain bounded (at most
+100 tracker records, 2,048-byte tokens and the 4,096-byte request-line limit).
+Sources remain single safe basenames immediately under the authorized root. URL
+authority is validated by the engine as I2P HTTP/UDP only; private creation
+requires at least one tracker. `TORRENT-CREATE-CANCEL <tunnel>` requests
+cooperative cancellation of the one outstanding engine job. Session fields
 `creation.bytesDone/totalBytes/filesDone/totalFiles` expose bounded progress.
+
+The Android private-root creation dialog sends `TORRENT-CREATE-V1` with piece
+size Auto or 16 KiB through 64 MiB, public/private privacy, and trackers entered
+as one flat URL-per-line tier or contiguous `tier:URL` lines from zero (mixing
+forms, empty lines and tier gaps are rejected). When the session catalog is
+used, the dialog checks its revision and selection before submission. Android
+also exposes a separate engine `TORRENT-CREATE-CANCEL` action distinct from
+SAF creation cancellation; the SAF export keeps its own provider-side cancel.
 
 File-priority and comment operations are `TORRENT-FILE-PRIORITY tunnel id
 index priority`, `TORRENT-COMMENTS tunnel id ON|OFF`, `TORRENT-COMMENT-ADD
@@ -562,7 +585,9 @@ capability channel, never exposed directly to the terminal or peers.
 ## Android payload capabilities
 
 The app-private AIDL service accepts only authorized tree capabilities, validated
-relative names and numeric file handles. Positional IO is exact and limited to
+relative names and numeric file handles. Engine creation commands and SAF
+creation cancellation are distinct operations; cancelling SAF metainfo
+export never cancels an engine job. Positional IO is exact and limited to
 16 KiB per call, with bounded client waits and no raw descriptor export. JNI
 implements the common native payload backend; the native TUI continues to use
 only administrative IPC. See [SAF storage](saf-storage.md) for authority, failure

@@ -399,7 +399,7 @@ run.
 |---|---|---|---|---|
 | Documentation | https://github.com/PurpleI2P/i2pd_docs_en | default (`master`) | `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e` | `docs/` (upstream files; fork reports coexist) |
 | Tools | https://github.com/PurpleI2P/i2pd-tools | default (`master`) | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` |
-| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `fbae70efb8257a52140f6435b2520b9257696d35` | existing main tree; selective adaptation, no bulk import |
+| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `711b026c34c27888631819e02edea2f12c166a0f` | existing main tree; selective adaptation, no bulk import |
 
 ## Reviewed router-source commits (2026-10-18/19/20 UTC)
 
@@ -878,7 +878,7 @@ merge-only and never cherry-picked.
 | `14051a72410893090f5bcddbde070b3fa4c26de0` | Equivalent (fork stricter): signing failures propagate and unpublished/failed LeaseSets are not published; `SignVerified` and ratchet ACK fixes harden the same path. |
 | `07999a586b5d7f0ec425f6275b5f5dc8749fff30` | Adopted under the tag-map mutex: shrink an oversized ECIES tag map after expired/terminated tag removal. |
 | `66958b7fe2f2c7b974cdc37fc1e280c7a44f55ef` | Equivalent: openi2pd `Log::Start` re-arms its start/running state under the lifecycle mutex; it has no separate stopped flag to leave stale. |
-| `640f92a71793ca73ce5b6ff74411268e59f2baa6` | Deferred: openi2pd already bounds up to eight pending reply splits with first-tag promotion and a three-minute pending timeout. Porting the upstream single-pending weak-reference pair would conflict with that stronger bounded design; keep the existing split state machine and revisit only if a wire-observed failure demonstrates the narrower upstream behavior is needed. |
+| `640f92a71793ca73ce5b6ff74411268e59f2baa6` | Deferred at that review: openi2pd already bounded up to eight pending reply splits with first-tag promotion and a three-minute pending timeout. The later 2026-12-25 static continuations adapted the Java master `0cf6cf3` single pending inbound ES tagset, 128 consumed-tag floor, first-tag promotion and 30 s old-tagset expiry while retaining the separate bounded NSR reply splits; see the Java master section below. |
 | `8c84fee3a28882b833d65a8489d0c236ee27ea87` | Equivalent: `I2CPSession::Stop`/`Terminate` already post termination to the owner service thread when called from a destination or timer thread, avoiding self-join. |
 | Merge commits `4ec5f544`, `1b697b8e`, `884e9dec`, `39f82803`, `164471a6`, `4eca961c`, `3919a967` | Merge-only; no additional source hunks beyond the classified commits above. |
 
@@ -901,3 +901,55 @@ cherry-pick or workflow was performed.
 
 Status: Implemented / static dispositions only; no source import or
 dynamic upstream comparison is claimed.
+
+
+## Continuation `af5ec421..711b026c` (2026-12-24..25, static)
+
+The read-only upstream comparison advanced the `openssl` tip from
+`af5ec421baad000ac53c080e4f651529c3c81f05` to
+`711b026c34c27888631819e02edea2f12c166a0f`. The window contains two
+commits after the previously reviewed tip. No merge, cherry-pick, workflow
+dispatch or dynamic upstream comparison was performed.
+
+| Upstream commit | Local disposition |
+|---|---|
+| `528eb669c3952de761295ca9e72300ecc10ce622` | `TunnelPool: clamp tunnel quantity in Reconfigure`. Already implemented and slightly stronger locally: `TunnelPool::Reconfigure()` clamps inbound/outbound quantities to the 16-tunnel maximum and rejects non-positive input without changing the existing pool; the constructor also clamps configured quantities to 1..16. `test-tunnelpool-build-backoff` covers the boundary behavior. No further source change was required for the upstream hunk. |
+| `711b026c34c27888631819e02edea2f12c166a0f` | Merge pull request #2724 carrying `528eb669`; merge-only, no independent tree change or conflict resolution beyond the classified source commit. |
+
+Status: Implemented / static; Pending CI compilation and Pending CI tests.
+No local package, build, test or dynamic upstream comparison is claimed.
+
+## Java master reference review (`c594169`, 2026-12-25, static)
+
+A read-only review compared the post-2.14.1 Java `master` tip
+`c594169716a5f345061c6defda0f400c3b8e60ae` (146 commits after the stable
+`i2p-2.14.1` commit `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`) for future and
+experimental changes. This is a source-review record, not a new compatibility
+target: stable Java remains `i2p-2.14.1`, and no Java tree is vendored or
+executed.
+
+The review informed the following static adaptations, all Implemented / static,
+Pending CI compilation and Pending CI tests:
+
+- **Reseed inventory (`e7d921e`, `306c56b`).** The default reseed list now
+  starts with `https://reseed.tidepeers.org/`, adds
+  `operator_at_tidepeers.org.crt`, and renews
+  `creativecowpat_at_mail.i2p.crt`. The existing local fail-closed trust split,
+  SU3 verification and anonymous archive bounds remain unchanged; the Java
+  master size/timeout reductions were reviewed but are not claimed as a byte
+  parity change here.
+- **Tunnel quantity clamps (`70389f7`, `113ac0f`, `b049b37`).** Java master
+  clamps tunnel quantities to 1..16 in settings parsing/reconfiguration. The
+  native constructor and `Reconfigure()` enforce the same 1..16 bounds as
+  described in the `528eb669` row above.
+- **Ratchet inbound NEXT_KEY hygiene (`0cf6cf3`).** Native ratchet state now
+  keeps one pending inbound ES tagset, requires at least 128 consumed tags on
+  the current set before accepting a ratchet key, promotes the pending set on
+  its first authenticated tag, shortens the superseded set's expiry to 30
+  seconds, and rejects duplicate/early keys. The local eight-split pending NSR
+  reply-tagset bound remains separate.
+
+Other Java master entries reviewed in the window are mostly Jetty/Susimail/
+console/eepsite/build, Android/i2psnark UI, and other hardening changes that do
+not map to the current fork's native surfaces; they remain unported unless a
+separate proposal is approved. No new release or tag was created.

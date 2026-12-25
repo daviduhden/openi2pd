@@ -19,11 +19,11 @@ or file counts. The current register contains:
 | Category: config | 11 |
 | Category: distribution | 6 |
 | Category: platform | 3 |
-| Unique proposal IDs | 239 |
-| Proposal batch rows | 315 |
-| Latest status PARTIAL | 156 |
-| Latest status IMPLEMENTED | 63 |
-| Latest status DISCOVERED | 20 |
+| Unique proposal IDs | 250 |
+| Proposal batch rows | 335 |
+| Latest status PARTIAL | 155 |
+| Latest status IMPLEMENTED | 78 |
+| Latest status DISCOVERED | 17 |
 
 ## Status definitions for equivalence
 
@@ -44,7 +44,9 @@ Do not count:
 ## Interim counters
 
 The inventory intentionally does not publish a single "percent
-equivalent" number while 156 proposals remain partial and the first
-current-revision CI matrix after this program's changes is pending. The
-per-category table can be regenerated from `data/features.tsv` and
-updated only with verifiable evidence.
+equivalent" number while 155 proposals remain partial and manual CI for
+the current worktree remains pending. Counters here are static register
+bookkeeping only; no row counts as dynamically validated until its
+manual CI evidence is linked from `validation.md`. The per-category
+table can be regenerated from `data/features.tsv` and updated only with
+verifiable evidence.

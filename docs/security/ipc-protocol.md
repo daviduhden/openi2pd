@@ -72,7 +72,7 @@ Documents project documentation.
 ```
 0                4        6        8                 12              16
 +----------------+--------+--------+-----------------+---------------+
-| magic "IP2P"   | ver=6  | type   | request-id      | payload-len    |
+| magic "IP2P"   | ver=7  | type   | request-id      | payload-len    |
 +----------------+--------+--------+-----------------+---------------+
 | payload (0..65536-16 bytes)                                      |
 +-------------------------------------------------------------------+
@@ -130,6 +130,8 @@ not compile.
 | `ConfigureLog` | core → supervisor → log worker | path mode: `u8 syslog`, `u32 path-len + path`, `u32 tag-len + tag` |
 | `ConfigureRotatingLog` | core → supervisor → log worker (v6, 44) | Same fields as ConfigureLog. File only. No descriptor. |
 | `LogDelivery` | log worker → supervisor → core (v6, 45) | Matching record ID. One byte for dropped (0), primary (1) or secondary (2). |
+| `RouterStorageReadRequest` | core → router storage (v7, 46) | 9 bytes: generation (u32), fixed file ID (u8, 1..4), limit (u32; zero queries length only, otherwise 1..32768). No descriptor. |
+| `RouterStorageReadReply` | router storage → core (v7, 47) | 14 bytes plus data: status (u8: 0 ok, 1 missing, 2 rejected), file ID, echoed generation, complete length (u32) and data length (u32), followed by exactly that many bytes up to 32768. Non-ok replies carry no length or data. No descriptor. |
 | `ConfigureLogFd` | direct test/legacy path only | same payload, plus exactly one `SCM_RIGHTS` file descriptor for a file sink |
 | `LogRecord` | core → supervisor → log worker | `u8 level`, `u64 timestamp`, `u32 text-len + text` |
 | `Shutdown` | parent → worker | empty; request-id echoed |
@@ -163,7 +165,7 @@ Per-type payload ceilings come from the single `MessageSpec` registry
 upper bound, while frames such as `ConfigureLog`, `LogRecord`, data-storage and
 router/torrent storage requests have smaller declared ceilings. A frame above
 its type ceiling is `TooLarge` even when it fits the 64 KiB transport bound.
-Descriptor policy per type: `None` for every control/log/storage-request frame;
+Descriptor policy per type: `None` for every control/log/storage-request frame, including the v7 fixed-router-file read family;
 `RequiredFile` for `ConfigureLogFd` and both RouterSigner setup messages, `OptionalDirectory` for the three configure
 frames that may carry a delegated root; `OptionalSocket` for
 `TorrentStorageSupervisorReply` (the broker acknowledges without a descriptor,
@@ -245,11 +247,45 @@ The worker handshake, negative Linux profile checks, re-verification of
 a generated multi-frame fixture, and interrupted uploads require manual
 CI. OpenBSD denial under pledge and live Java inputs remain unverified.
 
+## Fixed router-file reads
+
+Protocol v7 adds the Unix fixed-router-file read family used by the
+installed router persistence reader. There are four fixed IDs, in the
+same order as the write protocol: 1 = `router.keys`, 2 = `router.info`,
+3 = `ntcp2.keys` and 4 = `ssu2.keys`. A request carries no path field.
+`limit=0` queries the complete length without transferring bytes; a
+nonzero limit requests 1..32768 bytes and fails with `Rejected` when the
+file is larger. The reply echoes the file ID and generation so the core
+can reject a stale or substituted worker answer; every reply has a
+14-byte header and no descriptor.
+
+The router-storage worker opens the named leaf with `O_NOFOLLOW`, then
+checks both before and after the exact read that it is a nonempty regular
+file owned by the worker with one link and at most 32768 bytes. It also
+rechecks device/inode and size after reading. `Missing` means the leaf
+does not exist and returns length zero. `Rejected` covers unsafe, empty,
+oversized or concurrently replaced files; transport loss, malformed or
+error replies and a stale generation also return failure and retire the
+channel. The client never replays a read and scrubs its output buffer on
+every failure or absence result. An empty output buffer is a length-only
+query and returns the complete size, zero for absence, or failure.
+
+Daemon startup installs the reader on Unix and Windows whenever router
+storage is configured or a router signer is active. A configured
+isolation mode without the reader fails startup instead of falling back
+to direct reads. A router signer also requires an enabled router-storage
+worker and installed reader. A version-6 worker rejects the v7 header and
+read types with `UnsupportedVersion`; upgrade the daemon and workers
+together.
+
 ## RouterInfo signer
 
 Linux `privsep.routersigner=true` requires an existing service-owned
 `router.keys` of exactly 455 bytes (Ed25519 and X25519), with one link
-and no group or other permissions. Use the default network with no router family. Incompatible
+and no group or other permissions. It also requires
+`privsep.routerstorage=true` and the installed v7 router-storage read
+capability; delegated signing never falls back to direct router-file
+reads. Use the default network with no router family. Incompatible
 configurations fail startup. There is no generated replacement key,
 automatic downgrade or signing fallback. The operating system must
 support Landlock and seccomp. Use a trusted, exclusively managed data
@@ -415,9 +451,11 @@ channel.
   configure/spawn/shutdown/ping.
 - `Shutdown` and `Ping` payloads must be empty. A descriptor on `Ping`,
   `Shutdown` or a log record is rejected.
-- Router storage accepts four fixed filenames; torrent storage accepts only
-  bounded paths beneath its delegated root. No generic `write_file(path,data)`
-  API, secret-read operation or command execution operation exists.
+- Router storage reads or writes four fixed filenames; torrent storage accepts
+  only bounded paths beneath its delegated root. The v7 read family is limited
+  to bounded byte reads of those fixed leaves and returns length, absence or a
+  typed rejection. No generic `write_file(path,data)` API, arbitrary secret-read
+  operation or command execution operation exists.
 - Storage requests must use strictly increasing request IDs. A duplicate,
   replayed or out-of-order request is rejected without re-executing a mutation.
   The broker protocol similarly drops stale spawn IDs and reports per-request
@@ -477,15 +515,17 @@ channel.
 
 ## Versioning
 
-`PROTOCOL_VERSION = 6` with `MIN_PROTOCOL_VERSION = 1`. Version 2 adds the typed
-`Error` message and the shared endpoint allowlist, version 3 the data-storage
-frame family, version 4 the message registry plus the advisory `Cancel`, and
-version 5 the Windows `WorkerHello` spawn proof. Version 6 introduces
-the Linux direct UDP and TCP worker operations.
-Versioning is per type: a frame carrying a type whose `minVersion` is newer
-than its header is rejected with `UnsupportedVersion` instead of being
-interpreted with older semantics, and a header outside `1..6` is rejected.
-There is no downgrade or "best effort" mode. New senders emit version 6.
+`PROTOCOL_VERSION = 7` with `MIN_PROTOCOL_VERSION = 1`. Version 2 adds the
+typed `Error` message and the shared endpoint allowlist, version 3 the
+data-storage frame family, version 4 the message registry plus the advisory
+`Cancel`, version 5 the Windows `WorkerHello` spawn proof, version 6 the
+Linux direct UDP and TCP worker operations, and version 7 the Unix
+fixed-router-file read family (types 46 and 47). Versioning is per type: a
+frame carrying a type whose `minVersion` is newer than its header is rejected
+with `UnsupportedVersion` instead of being interpreted with older semantics,
+and a header outside `1..7` is rejected. A version-6 worker therefore fails
+closed on a v7 frame instead of ignoring or reinterpreting it. There is no
+downgrade or "best effort" mode. New senders emit version 7.
 The OpenBSD `imsg` adapter cannot carry a frame above `MAX_IMSGSIZE`
 (16 KiB), so the 32 KiB `RouterStorageRequest` ceiling is a POSIX
 `SOCK_SEQPACKET`/Windows capability; a future imsg backend must chunk or the
@@ -564,6 +604,7 @@ classes. Upgrade daemon and worker together. No on-disk conversion is required.
 | 9 | `network-plan-v1` | `network-plan-v1` | 128 |
 | 10 | `managed-<id>.profile` | same name in data root | 1,024 |
 | 11 | `managed-<id>.identity` | same name in data root | 4,096 |
+| 14 | `i2pcontrol.passwd` | `i2pcontrol.passwd` | 1,024 |
 
 The managed ID is 32 lowercase hexadecimal characters. Identity creation
 refuses replacement. Neither managed class grants deletion.
@@ -602,6 +643,7 @@ Direct mode keeps the original filenames and contents.
 | 17, 18 | `addressbook/notes-v1.txt`, `addressbook/private-v1.txt` | 65,536 |
 | 19 | `traffic-history-v1` | 392 |
 | 20 | `family-membership-v1` | 101 |
+| 21 | `i2pcontrol.passwd` | 1,024 |
 
 Family enrollment uses private read class 20 and artifact kind 13.
 The file contains ASCII `FAM1`, the local family name (1 to 32 bytes),
@@ -612,6 +654,16 @@ A short existing file cannot impersonate absence. Removal deletes the
 reference and keeps the installed credentials. Older releases ignore
 this reference. Clear it before downgrading to avoid accidental reuse
 on upgrade. The configured `family` option has separate precedence.
+
+Kind 14 is the fixed `i2pcontrol.passwd` leaf for the native hashed
+I2PControl credential. Its write is atomic with private permissions and
+requires a nonempty record of at most 1,024 bytes. Read class 21 returns
+the same leaf. The worker synthesizes the four-byte `I2P0` marker only
+for `ENOENT` at that fixed leaf; an existing regular file containing
+`I2P0` is rejected so a stored file cannot spoof absence. The worker
+cleanses incomplete staged credential bytes and its reply buffer. The
+I2PControl TLS certificate/key pair remains separately
+operator-provisioned; only the hashed credential uses kinds 14 and 21.
 
 Traffic history uses artifact write/remove kind 12 and read class 19
 with one fixed private filename. The optional v1 record is exactly 392
@@ -685,10 +737,10 @@ still receives and parses the plaintext.
 | Garlic tags, address book, subscriptions | Typed updates through kinds 4–8 | Loading, parsing and lookup |
 | Network plan | Kind 9 publication | Bootstrap read before worker startup |
 | Managed tunnels | Creation and updates through kinds 10–11 and registered reads | Profile enumeration, parsing and activation |
-| Client credentials, service TLS, family signing | Registered reads of operator-provisioned data | Verification, key use and public trust anchors |
+| Client credentials, service TLS, family signing | Registered reads of operator-provisioned data; I2PControl hashed credential through kind 14/class 21 | Verification, key use, KDF and public trust anchors; certificate/key pair remains pre-provisioned |
 | Lease access | Explicit import of the fixed input | Volatile key ring and revocation. Removing a ring entry leaves the operator file intact |
 | Operator-named tunnel keys | No arbitrary path operation | Provision existing files for direct reads |
-| Fixed router files, torrent state and logs | Separate options and workers | Their own bootstrap, recovery and platform limits apply |
+| Fixed router files, torrent state and logs | Separate options and workers; v7 fixed-file reads serve router startup and signer | Their own bootstrap, recovery and platform limits apply |
 
 This inventory describes routing at the API boundary. It does not
 remove general filesystem access from the core. The Linux and OpenBSD

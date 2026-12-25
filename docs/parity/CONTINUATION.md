@@ -16,39 +16,50 @@ policy and no-desktop-JVM rule.
 
 ## Reference
 
-- Java `i2p-2.14.1`, peeled commit
+- Stable comparison target: Java `i2p-2.14.1`, peeled commit
   `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; clone at
-  `/tmp/opencode/i2p-java-2.14.1`.
-- Latest stable release remains openi2pd 4.1.0 (no release/tag change
+  `/tmp/opencode/i2p-java-2.14.1` during this analysis. Java 2.14.1
+  remains the latest stable release and the only accepted parity target.
+- Java master `c594169` was reviewed read-only as a future/experimental
+  reference only (including future reseed trust-anchor and default
+  source updates); it is not the comparison target, is not vendored or
+  built, and does not establish 2.14.1 parity or dynamic evidence.
+- Latest stable openi2pd release remains 4.1.0 (no release/tag change
   authorized here). Java 2.14.1 publishes I2P API/netdb version `0.9.71`;
-  the current worktree `libi2pd/version.h` now advertises `0.9.71` on
+  the current worktree `libi2pd/version.h` advertises `0.9.71` on
   network ID 2, while historical 4.1.0 artifacts used `0.9.70`.
-- Upstream i2pd `openssl` reviewed tip: `af5ec421baad000ac53c080e4f651529c3c81f05`.
-  The two commits after `3919a967` are classified in
-  [upstream-sync.md](../upstream-sync.md); no applicable import was needed.
+  Historical 4.1.0 used IPC protocol 6; the current worktree uses IPC
+  protocol 7 (fixed-router-file reads), with older frames still
+  decodable per type.
+- Upstream i2pd `openssl` reviewed range:
+  `af5ec421baad000ac53c080e4f651529c3c81f05` through
+  `711b026c` (read-only); `528eb669` is already implemented locally and
+  the remaining commits have per-commit dispositions in
+  [upstream-sync.md](../upstream-sync.md). No merge, cherry-pick,
+  source import or dynamic upstream comparison is claimed.
 
 ## Current baseline
 
 - Main branch before this program's parity commits: `e182b2f72`.
 - The packaging/Android/TUI/SSU2 continuation is committed separately in
   early parity-program commits on `main`; see `git log`.
-- Latest complete default manual matrix passed on `main@79cf34a95` on
-  2026-12-24 (Linux, both OpenSSL branches, OpenBSD, Windows, Android,
-  Validation, TSan diagnostic, Packaging, Debian derivatives, Arch/Artix,
-  Fedora RPM/Mock/SELinux compile, Homebrew, AppArmor/reproducibility,
-  Packaging metadata, Security, Agent Knowledge and CodeQL; see
-  `docs/BUILD-REGRESSIONS.md` for exact runs/scope). The published 4.1.0
-  tag/release remains historical validated evidence, not a new release.
-- Follow-up commits: `d58a7106c` documentation/tracking packaging status;
-  `baefe79ca` restored the pinned `Implemented / static` token and
-  Packaging `51635681118` passed; `75e774327`/`491cd7b95`/`a5361a4e0`
-  changed the 19-skill coordination inventory/checker and tracking/docs
-  (not purely documentation-only). No manual matrix is recorded on
-  `a5361a4e0`; only push-triggered CodeQL `51639288238` is successful
-  there.
-- Structured register: 138 features, 239 unique proposals in 315 batch
-  rows (latest status: PARTIAL 156, IMPLEMENTED 63, DISCOVERED 20).
-  Data files: `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
+- Historical manual matrix evidence remains separate: the default matrix
+  passed on `main@79cf34a95` (2026-12-24), the final production candidate
+  `b41a608d2c85f58bcd3e20dc5fdf95b8a77978ac` passed the complete manual
+  matrix on 2026-12-25 (including the opt-in mixed Java/native OpenSSL
+  3.x/4.x jobs), and `129e44979262a5e8ea6bc9760df0878f53fffce0`
+  corrected only the Arch/Artix CI helper and packaging metadata and
+  passed its fresh packaging/validation/agent/security/metadata runs.
+  None of that historical evidence validates the current uncommitted
+  worktree. The published 4.1.0 tag/release remains historical validated
+  evidence, not a new release.
+- Structured register after the 2026-12-25 static continuation:
+  138 features, 250 unique proposals in 335 batch rows (latest status:
+  PARTIAL 155, IMPLEMENTED 78, DISCOVERED 17). Data files:
+  `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
+  All current-worktree implementation, feature and prepared-test rows
+  remain Implemented / static, Pending CI compilation and Pending CI
+  tests; prepared tests are not executed evidence.
 
 ## Active fronts
 
@@ -56,70 +67,137 @@ The December 24 static continuation integrated RSA, secret-blinded b33,
 I2PControl, address-book IDN/cadence, router/tunnel/netDb/transport,
 SOCKS/SAM/Streaming/IRC/datagram, I2PSnark tracker/peer/DHT fixes, static
 audit hardening (`PROP-2045`) and multi-distribution packaging remediation.
-The historical matrix on `79cf34a95` validated that earlier state; the
-uncommitted B1-B17 audit fixes (warnings, I2CP HostLookup/lease-set
-staging, SSU2/RouterContext/NTCP2/IPC/torrent/Android hardening) remain
-Implemented / static, Pending CI compilation and Pending CI tests. Do not
-claim current-worktree validation; `79cf34a95` is historical evidence.
 
 The December 24 interoperability-harness and wire-parity follow-up
-(`PROP-2001`, `PROP-2037`, `PROP-2046`..`PROP-2057`) adds the
+(`PROP-2001`, `PROP-2037`, `PROP-2046`..`PROP-2057`) added the
 `interop-vector-peer` parser harness, bidirectional Java/native signed
 destination verification with strict RSA DigestInfo default, the opt-in
-`java_mixed_interop` manual job, and small Java alignment fixes: SOCKS5
-RESOLVE reply port 1, server-tunnel `rejectUserAgents`/
-`userAgentRejectList` and disabled-by-default POST throttling, I2PControl
-knownpeers self-exclusion and NETWORK_STATUS ordinals, address-book
-HTTPS fail-closed plus subscription comments, I2CP HostLookup timeout,
-garlic clove delay and tunnel-endpoint extended options, reseed
-certificates/revocations directory split, I2NP compact-date rounding,
-torrent handshake/private-announce/tracker-query/started-event rules,
-HTTP tracker default port/Host header and UDP dispatch failure ladder,
-peer inactivity 240/480 s, legacy BEP5 PORT type 9, invalid BEP9
-metadata_size rejection and the Android minimal-magnet shape. It also
-corrects stale tracking:
-`Signer::Sign` is fallible (`bool` plus `SignVerified`) and
-LeaseSet2 self-verification exists; `I2P-016` client MetaLeaseSet
-resolution is not a Java 2.14.1 gap (Java reports the status without
-following Meta). Everything in this follow-up remains Implemented /
-static, Pending CI compilation and Pending CI tests.
+`java_mixed_interop` manual job, and small Java alignment fixes. Historical
+tracking corrections: `Signer::Sign` is fallible (`bool` plus
+`SignVerified`), LeaseSet2 self-verification exists, and `I2P-016`
+client MetaLeaseSet resolution is not a Java 2.14.1 gap.
+
+The December 25 static completion continuation (`static-2026-12-25`
+proposal batch; all still Implemented / static, Pending CI compilation
+and Pending CI tests) completes the previous residual list:
+
+- `PROP-2018`: native I2PControl hashed credential artifact
+  (`openi2pd-i2pcontrol-v1` PBKDF2-HMAC-SHA256, fresh CSPRNG salt,
+  bounded iterations, canonical LF record, legacy migration only while
+  absent, constant-time verify, token invalidation, `SettingsSaved`,
+  fail-closed ambiguous-write lock, delegated artifact kind 14/class 21
+  with `I2P0` absence marker). Deliberately not byte-compatible with
+  Java `I2PControl.conf` bcrypt.
+- `PROP-2040`: verified HTTPS subscription fetching (TLS 1.2 minimum,
+  mandatory peer verification, required system trust plus optional
+  bounded `certificates/ssl` anchors, SNI/hostname checks), at most five
+  I2P-only redirects without HTTPS downgrade, original-identity metadata
+  and no CRL processing; stricter than Java 2.14.1, which does not
+  perform verified `.i2p` HTTPS itself.
+- `PROP-2034`: I2CP full status table 0..23, `reliability=none`
+  suppression, bounded 256 pending-delivery table with CSPRNG tokens and
+  generation/nonce fencing, ElGamal DeliveryStatus and ECIES/ratchet ACK
+  token correlation, local/loopback statuses and single settlement/timeout.
+- `PROP-2025`: typed `CONFIG-PREVIEW`/`ADMIN CONFIG-APPLY` 30-second
+  single-use CSPRNG ticket bound to queue generation, revision and
+  observed value; `live`/`restart-required` actions; live delegation only
+  for bandwidth/share/notransit/loglevel; no generic config writer or
+  file mutation.
+- `CRY-237`: `SecureBytes` full-capacity wipe for B33 offline keys,
+  `PrivateKeys`, `LocalEncryptionKey` and `Destination` leaseSetSecret;
+  residual compatibility `std::string`/`std::vector` holders remain in
+  `I2CP.h`, the `ParseLeaseSetSecretOption` string overload and
+  `tools/common` secret helpers.
+- `PROP-2058`/`PROP-2059`: tracker HTTP phase deadlines and BEP 15
+  retransmission budgets; distinct 1,638,400-byte BEP 9 peer metadata
+  ceiling versus local 8 MiB metainfo.
+- `PROP-2060`: Android private-root `TORRENT-CREATE-V1` options and
+  engine `TORRENT-CREATE-CANCEL`/creation progress UI.
+- `PROP-2061`: HTTP server-tunnel keep-alive and pipelined second-request
+  policy through `I2PHTTPServerSession` with per-request policy/headers
+  and strict framing; no raw pipeline forwarding.
+- `PROP-2062`: Streaming per-destination access/blacklist and
+  `limitAction` options plus router-wide immutable startup blacklist.
+- `PROP-2063`: ratchet inbound NEXT_KEY current/pending tagset guard,
+  128 consumed-tag floor, first-tag promotion and 30 s non-extending
+  previous-tagset expiry.
+- `PROP-2064`: delegated fixed router-storage reads over IPC protocol v7
+  (`RouterStorageReadRequest` 46/`Reply` 47, fixed ids, 32 KiB cap,
+  generation echo, absence/failure scrubbing) and bounded signer worker
+  retirement/disown/cleanse with delegated-storage fail-closed guard.
+- `PROP-2065`: `TorrentsTunnel::InitTorrentFiles` disk observation plan
+  and service-thread commit split with generation/live-instance checks
+  and a single capacity gate.
+- `PROP-2066`: reviewed Java master reseed trust anchors
+  (`operator_at_tidepeers.org.crt`, renewed
+  `creativecowpat_at_mail.i2p.crt`) and `https://reseed.tidepeers.org/`
+  default source plus OpenBSD PLIST entry.
+- `PROP-2067`: upstream `openssl` `af5ec421..711b026c` review recorded;
+  `528eb669` already implemented locally, no source import claimed.
+- `PROP-2068`: tunnel constructor quantity clamp 1..16 and non-positive
+  `Reconfigure` rejection, NTCP2 Yggdrasil `0200::/7` full `/128`
+  admission key, SSU2 non-creating profile snapshot for failed endpoints.
+
+Prepared tests include new `test-i2pcontrol-credential`,
+`test-addressbook-subscription-tls`,
+`test-addressbook-subscription-redirects`,
+`test-i2ptunnel-server-http`, `test-secure-bytes`,
+`test-tui-live-config`, `test-i2cp-delivery-status` and extended
+protocol/storage/ratchet/streaming/torrent/address-book/TUI/Android
+targets; `tests/check-control-security.cmake` pins the new source
+contracts. Tracking/parity documentation and registers were synchronized
+to this state (`TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `CHANGELOG.md`,
+`docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`, `docs/parity/**`);
+this is documentation synchronization, not validation.
 
 ## Next concrete tasks
 
-1. Commit the integrated worktree in coherent English commits, push `main`,
-   and dispatch the affected manual Linux/OpenBSD/Windows/Android/Validation/
-   Packaging/Fedora/Debian-derivatives/Arch-Artix/AppArmor/Homebrew/metadata
-   workflows; triage only fresh run evidence. Include the opt-in
-   `java_mixed_interop` input only when an isolated Java 2.14.1/native
-   loopback router run is intended. Manual Agent Knowledge/Validation lanes
-   must also cover the 19-skill coordination checker on the committed HEAD.
-2. Keep open implementation work explicit: `PROP-2034` I2CP
-   DeliveryStatus/reliability, `PROP-2018` I2PControl hashed password
-   persistence, `PROP-2040` address-book TLS/redirect implementation beyond
-   the new HTTPS fail-closed and comment parsing, HTTP server-tunnel
-   pipelining second-request policy, Streaming per-destination
-   access/limitAction options, I2PSnark durable/session/endgame gaps,
-   tracker deadlines, UDP transaction retransmission/backoff and the
-   Java 1,638,400-byte BEP9 peer ceiling vs native unified 8 MiB,
-   `TorrentsTunnel::InitTorrentFiles` disk-domain mutation,
-   `NET-172`/`SEC-025` residuals, warning strict-mode cleanup, Android UI
-   torrent creation commands (V1 options/cancel) and Android device/SAF
-   checks.
+1. When the coordinator authorizes it, commit the integrated worktree in
+   coherent English commits, push `main`, and dispatch the affected
+   manual Linux/OpenSSL 3.x/4.x/OpenBSD/Windows/Android/Validation/
+   Packaging/Fedora/Debian-derivatives/Arch-Artix/AppArmor/Homebrew/
+   metadata workflows; triage only fresh run evidence on that exact
+   commit. Include opt-in `java_mixed_interop`/device/signing/enforcing
+   lanes only when explicitly authorized. Manual Agent Knowledge/
+   Validation lanes must cover the repository changes and 19-skill
+   coordination checker on the committed HEAD.
+2. Continue open implementation work only after the current static batch
+   is validated or explicitly prioritized differently: `PROP-2002`
+   Sybil analysis, `PROP-2005`/`PROP-2006`/`PROP-2007` client blind/
+   negative-cache and LeaseSet receipt separation, `PROP-2010`/`PROP-2023`
+   SusiMail capabilities, `PROP-2015` creation metadata,
+   `PROP-2016` deferred rekey actions, `PROP-2019` service lifecycle,
+   `PROP-2024` conflict view, `PROP-2026` native Identicon/RandomArt,
+   deliberate non-goal/policy decisions `PROP-2011`/`PROP-2012`/
+   `PROP-2028`, I2PSnark durable magnets/BEP 12/endgame/bandwidth,
+   `NET-172`/`SEC-025` residuals, Android UI/device/SAF checks, and
+   global network/router/verifier privilege separation with a
+   write-denying core policy.
 3. Continue Java differential fixtures and manual validation for RSA,
-   secret-blinded b33, I2CPControl, streaming/IRC, SAM/SOCKS and I2PSnark;
-   never equate source-contract tests with live interoperability. The
-   mixed Java/native router harness and bidirectional identity exchange
-   still require a manual CI run before any live-interoperability claim.
+   secret-blinded b33, I2PControl credential migration, I2CP status/ACK,
+   address-book TLS/redirects, HTTP server tunnels, Streaming access
+   controls, ratchet NEXT_KEY, tracker/BEP 9 and protocol v7 delegation;
+   never equate source-contract tests with live interoperability.
 4. Keep evaluating global privilege separation, Android device/UI,
-   SELinux/AppArmor enforcing and package runtime evidence; the historical
-   `79cf34a95` matrix does not validate the current worktree.
-5. Keep reviewing newer upstream `openssl` commits after `af5ec421` and
-   record per-commit dispositions in `docs/upstream-sync.md`.
+   SELinux/AppArmor enforcing, service starts and package runtime
+   evidence; historical `79cf34a95`, `b41a608d2` and `129e44979` runs do
+   not validate the current worktree.
+5. Keep reviewing newer Java master (future/experimental only) and
+   upstream `openssl` commits after `711b026c`; record per-commit
+   dispositions in `docs/upstream-sync.md` without merging or
+   cherry-picking blindly.
 
 ## Constraints
 
-- No local C++/Java/CMake/package/SELinux compilation or test runs.
-- Commits/push/manual workflows are authorized; no tags, releases,
-  force pushes or version branches.
-- Use only the configured Git identity; no agent attribution trailers.
-- Never discard existing worktree changes.
+- No local C++/Java/CMake/package/SELinux compilation or test runs;
+  static work and read-only text/TSV sanity checks only.
+- No commit, push, tag, release, worktree or manual workflow dispatch
+  without explicit coordinator/user authorization; this continuation has
+  none and performs no release/tag change.
+- Use only the configured Git identity; no agent attribution or
+  co-author trailers.
+- Never discard existing worktree changes; preserve historical validated
+  evidence, append-only proposal IDs/rows and resolved regression
+  history.
+- Manual workflows remain manual-only; never claim compilation, tests or
+  interoperability from static inspection.

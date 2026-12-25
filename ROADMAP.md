@@ -1222,11 +1222,13 @@ round trip, fallible hybrid Noise initialisers, and PQ downgrade resistance in
 SSU2/NTCP2.
 
 Deferred with tracking: Java type-5/7 NSR vectors (CRY-206..214),
-capacity-wide secret cleansing (CRY-237), adaptive ratchet/ElGamal ordering
-and multi-NS admission (CRY-238), variable-time provider-free Ed25519 signing
-(documented), and LibreSSL/restricted-provider lanes. `Signer::Sign` is now
-`bool` with `SignVerified` and LocalLeaseSet2/encrypted LeaseSet self-verify,
-so CRY-236 is source-corrected as Implemented / static.
+adaptive ratchet/ElGamal ordering and multi-NS admission (CRY-238),
+variable-time provider-free Ed25519 signing (documented), and
+LibreSSL/restricted-provider lanes. `Signer::Sign` is now `bool` with
+`SignVerified` and LocalLeaseSet2/encrypted LeaseSet self-verify, so CRY-236
+is source-corrected as Implemented / static. Capacity-wide secret cleansing
+(CRY-237) was later implemented statically by the 2026-12-25 continuation
+(`SecureBytes`), with residual compatibility string/vector holders.
 
 Exit criteria: manual CI compiles the crypto changes and the extended
 `test-eciesx25519-*`, `test-crypto-*`, `test-eddsa`, `test-blinding-*`,
@@ -3066,7 +3068,11 @@ torrent creation V1 commands, device checks and real
 package/service/SELinux/bootc runs remain open and must not be reported as
 validated until their evidence exists. HostLookup request timeout is now
 implemented statically (`PROP-2052`), and address-book HTTPS fail-closed plus
-comment parsing are partial progress on `PROP-2040`.
+comment parsing were partial progress on `PROP-2040` at that point. The
+2026-12-25 static completion continuation below closed these parity items
+statically (`PROP-2018`, `PROP-2025`, `PROP-2034`, `PROP-2040`,
+`PROP-2058`..`PROP-2068`, `CRY-237`); device/runtime/package/SELinux/bootc and
+manual CI evidence remain pending.
 
 ## Comprehensive CI, warning, runtime and regression audit (2026-12-24, static)
 
@@ -3085,12 +3091,15 @@ and static-only local operation.
 
 Exit criteria: fresh manual CI must compile and pass every affected lane on
 the published revision with strict-warning runs where claimed and no hidden
-warnings/skips; `AUDIT-DEC24-10` residuals (CRY-237 capacity cleansing,
-`InitTorrentFiles` disk/service split, NET-172 admission/options/socket
-ownership, OpenBSD pledge feature floor, device/provider/enforcing/package
-runtime checks) remain explicit and must not be marked validated without
-evidence. The historical `79cf34a95` matrix remains historical evidence, not
-validation of these uncommitted local corrections.
+warnings/skips; `AUDIT-DEC24-10` residuals at that point (CRY-237 capacity
+cleansing, `InitTorrentFiles` disk/service split, NET-172 admission/options/
+socket ownership, OpenBSD pledge feature floor, device/provider/enforcing/
+package runtime checks) remained explicit and must not be marked validated
+without evidence. The 2026-12-25 continuation later closed CRY-237 (with
+compatibility-holder caveats) and the `InitTorrentFiles` split statically;
+NET-172, OpenBSD pledge-floor policy, and device/provider/enforcing/package
+runtime evidence remain open. The historical `79cf34a95` matrix remains
+historical evidence, not validation of these uncommitted local corrections.
 
 ## December 24 interoperability harness and parity alignment (static)
 
@@ -3110,7 +3119,7 @@ delay/tunnel extended options, reseed certificates/revocations split, compact
 I2NP dates, and I2PSnark handshake/tracker/peer/BEP9 bounded rules
 (`PROP-2046`..`PROP-2057`).
 
-Keep explicit open residuals: I2PControl hashed password persistence;
+Open residuals at that point were I2PControl hashed password persistence;
 address-book TLS/redirect implementation; HTTP server-tunnel pipelining
 second-request policy; Streaming per-destination access/limitAction options;
 torrent tracker deadlines, UDP transaction retransmission/backoff and Java's
@@ -3122,7 +3131,11 @@ stale tracking: CRY-236 is Implemented / static (`Signer::Sign` bool,
 gap (client send paths reject MetaLeaseSet without following entries), and
 FEAT-0001 wire version is 0.9.71. All current-tree changes remain
 Implemented / static, Pending CI compilation and Pending CI tests; the
-historical `79cf34a95` matrix is not current evidence.
+historical `79cf34a95` matrix is not current evidence. The 2026-12-25 static
+completion continuation below closed the listed parity items statically
+(`PROP-2018`, `PROP-2025`, `PROP-2034`, `PROP-2040`, `PROP-2058`..`PROP-2068`,
+`CRY-237`); global privilege separation and runtime/device/enforcing/package
+evidence remain open.
 
 ## December 24 manual CI triage continuation
 
@@ -3151,6 +3164,59 @@ hook dependencies, and data-only split package relationships. The
 those classifications and declared `bash` for runit scripts; Arch/Artix run
 `51713849869` passed all ten rows (clean-chroot skipped), and fresh
 Packaging/Validation/Agent/Security/Metadata runs passed on `129e44979`.
-Remaining work is explicitly limited to the open residuals in
-`AUDIT-DEC24-10`/`OPEN-DEC24-01` and opt-in/device/enforcing/package-runtime
-lanes not selected in the default matrix.
+Remaining work at that revision was explicitly limited to the open residuals
+in `AUDIT-DEC24-10`/`OPEN-DEC24-01` and opt-in/device/enforcing/package-runtime
+lanes not selected in the default matrix. This validation is historical
+evidence for `b41a608d2`/`129e44979`; the later 2026-12-25 static completion
+continuation is uncommitted and awaits a fresh manual matrix.
+
+## December 25 static parity completion continuation (Implemented / static)
+
+Supersedes the earlier open parity lists for the named items while preserving
+their historical records and validated evidence. Complete the native parity
+and hardening items recorded in the `static-2026-12-25` proposal batch without
+changing the published 4.1.0 release, product version, historical wire
+`0.9.70` release artifacts or validated-evidence claims. Implemented
+statically: I2PControl hashed credential artifact (`PROP-2018`, native
+PBKDF2-HMAC-SHA256 not Java bcrypt), address-book verified HTTPS/redirects
+(`PROP-2040`), I2CP status table/ACK delivery (`PROP-2034`), typed live config
+preview/apply (`PROP-2025`), `SecureBytes` capacity cleansing with residual
+holders (`CRY-237`), tracker HTTP/BEP 15 deadlines (`PROP-2058`), BEP 9 peer
+metadata ceiling (`PROP-2059`), Android private-root `TORRENT-CREATE-V1`/
+cancel UI (`PROP-2060`), HTTP server-tunnel keep-alive/pipelining
+(`PROP-2061`), Streaming per-destination access/blacklist/`limitAction`
+(`PROP-2062`), ratchet inbound NEXT_KEY guard (`PROP-2063`), IPC protocol 7
+delegated router-storage reads and signer reap (`PROP-2064`), torrent
+initialization disk plan/service commit split (`PROP-2065`), Java master
+reseed anchors/default source alignment (`PROP-2066`), upstream `openssl`
+`af5ec421..711b026c` review (`PROP-2067`, `528eb669` already implemented), and
+tunnel quantity/NTCP2 Yggdrasil `/128`/SSU2 non-creating profile alignment
+(`PROP-2068`). Java 2.14.1 remains the stable target; Java master `c594169`
+was reviewed only as future/experimental context.
+
+Exit criteria: fresh manual CI compiles and passes the full matrix (Linux,
+OpenSSL 3.x/4.x, OpenBSD, Windows, Android JVM/UI/device, Validation including
+control-security/checkers and sanitizers/fuzz, Packaging/services/distribution
+and opt-in Java interoperability) on the commit containing this worktree,
+with new tests `test-i2pcontrol-credential`,
+`test-addressbook-subscription-tls`,
+`test-addressbook-subscription-redirects`,
+`test-i2ptunnel-server-http`, `test-secure-bytes`, `test-tui-live-config` and
+`test-i2cp-delivery-status` plus extended protocol/storage/ratchet/streaming/
+torrent/TUI/Android targets.
+
+Keep explicit residuals: `PROP-2002` Sybil analysis; `PROP-2005` reverse
+blind-data cache, `PROP-2006` LeaseSet receipt/client sub-DB separation and
+`PROP-2007` client destination negative cache; `PROP-2010`/`PROP-2023`
+SusiMail; `PROP-2015` creation metadata; `PROP-2016` deferred rekey actions;
+`PROP-2019` service lifecycle; `PROP-2024` conflict view; `PROP-2026`
+Identicon/RandomArt; deliberate non-goal/policy decisions `PROP-2011`
+self-update, `PROP-2012` blockfile compatibility and `PROP-2028` peer-bonus/
+proxy-header toggles; I2PSnark durable magnets, BEP 12, endgame and layered
+bandwidth; `NET-172`/`SEC-025` transport residuals; global network/router/
+verifier privilege separation and core write-denying policy; Android
+device/UI/SAF, SELinux/AppArmor enforcing and service/package runtime
+evidence; and all current-worktree manual CI/Java differential evidence. No
+current-worktree compile, CTest, sanitizer, Gradle/device, Java peer, package
+or workflow is claimed; historical `4.1.0` and `b41a608d2`/`129e44979`
+results remain historical.

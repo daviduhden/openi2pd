@@ -255,7 +255,7 @@ this scheduling change establishes no new Java-peer parity evidence.
 | DSA/ECDSA/EdDSA/RedDSA signatures | `core/.../crypto/SigType.java`, `DSAEngine.java` | `Identity.*`, `Signature.*` | Compatible, implementation different | Types 0–3 and 7/8 have native verifiers/signers. GOST 9/10 is an openi2pd extension not in stable Java. | Signature tests; Java vectors partial | P0 |
 | RSA verification, signing and key generation (types 4/5/6) | `SigType.java` 4–6; `DSAEngine`; `KeyGenerator.java`; `RSAConstants.java`; `SigUtil.java`; `RSASigningPrivateCrtKey.java` | `Signature.*`, `Identity.cpp`, `tools/keygen.cpp`, `RouterInfo.cpp` | Implemented, not validated | Modulus widths 256/384/512 with exponent 65537 and private wire layout `n || d` match Java's serialized keys (CRT parameters are in-memory only in Java). Key generation, identity certificate round-trip and signing are implemented statically. Both Java 2.14.1 modes are explicit: SHA*withRSA PKCS#1 v1.5 DigestInfo for byte[] signing and raw NONEwithRSA over a prehashed digest for SU3/hash callers; strict modes reject the other encoding. `IdentityEx`/`PrivateKeys` verification now defaults to Java's DigestInfo mode, and `RawDigest` is passed explicitly for SU3/hash-operand paths (`PROP-2046`); direct `RSAVerifier` construction retains `LegacyAny` only as a compatibility constructor. RouterInfo/LeaseSet still reject RSA identities per Java's DoS policy and LS2 must never advertise RSA. | `test-rsa-identity`, `test-signature-identity-hardening`, `test-routerinfo-rsa-reject`; Java-generated key/signature vector pending | P1 |
 | Ed25519ph/type 8 | `SigType.java`, `DSAEngine.altSign` | `Signature.*` | Implemented, not validated | Plain Ed25519 over supplied bytes is used to match Java; a Java-generated type-8 vector is still required. | Existing EdDSA tests | P1 |
-| ECIES-X25519-AEAD-Ratchet | `crypto/ecies/*`, `RatchetSKM.java`, `RatchetTagSet.java` | `ECIESX25519AEADRatchetSession.*`, `Garlic.cpp` | Partial | NS/NSR payload pre-validation, replay cache, tag bounds and multi-key LeaseSet selection exist. Secret-blinded I2CP alpha/HostReply derivation is implemented statically; NSR retransmission and Java NS/NSR vectors remain open. | `test-blinding-secret`; Ratchet tests; Java vectors pending | P0 |
+| ECIES-X25519-AEAD-Ratchet | `crypto/ecies/*`, `RatchetSKM.java`, `RatchetTagSet.java` | `ECIESX25519AEADRatchetSession.*`, `Garlic.cpp` | Partial | NS/NSR payload pre-validation, replay cache, tag bounds and multi-key LeaseSet selection exist. Secret-blinded I2CP alpha/HostReply derivation is implemented statically. Inbound NEXT_KEY now ratchets only the current tagset with one pending key, a 128 consumed-tag floor, first-tag promotion, 30 s non-extending previous-tagset expiry and weak references (`PROP-2063`), and ACK delivery tokens correlate with I2CP status (`PROP-2034`). NSR retransmission, live hybrid exchange, Java NS/NSR vectors and adaptive timing remain open. | `test-blinding-secret`, `test-eciesx25519-ratchet-session`, `test-ratchet-tag-publication`, `test-i2cp-delivery-status`; Java vectors pending | P0 |
 | ML-KEM key handling | proposal 169 / `crypto/mlkem` | `PostQuantum.*`, `Crypto.h` | Implemented, not validated | Runtime provider probe caches support for ML-KEM-512/768/1024 and refuses unsupported key creation. No current CI provider matrix or Java PQ session exists. | ML-KEM audit test; CI provider matrix pending | P0 |
 | Elligator and blinding | `Elligator2.java`, `BlindedPublicKey.java` | `Elligator.cpp`, `Blinding.cpp` | Compatible, implementation different | Boundary checks and b33 derivation exist. Case-preserving address handling and secret-blinded b33/alpha derivation (FLAG_SECRET + optional secret, fail-closed without it) were added statically; tools and address-book callers still need secret-aware wiring. | `test-blinding-secret`, Blinding/Elligator tests | P1 |
 | Identity/key certificates | `data/Identity.java`, `PrivateKeyFile.java` | `Identity.*`, `Signature.*` | Partial | DSA/ECDSA/Ed25519 and RSA key-certificate layouts are parsed, and RSA key generation, `n || d` private-key validation and identity round-trip are implemented statically. Some legacy certificate combinations remain unsupported. | `test-rsa-identity`, identity tests; malformed corpus pending | P1 |
@@ -264,26 +264,26 @@ this scheduling change establishes no new Java-peer parity evidence.
 
 | Feature | Java reference | openi2pd implementation | Status | Differences, gaps and interoperability | Files / tests | Priority |
 |---|---|---|---|---|---|---|
-| I2CP | `core/.../client/I2CP*.java` | `libi2pd_client/I2CP.*` | Partial | Message and LeaseSet flows exist; routing-session cache keys now use the parsed identity hash for every signature type. BlindingInfo consumes the secret separately from the 32-byte auth key, stores records in the shared router registry, HostReply distinguishes missing secret/auth/both, plain hash lookups never auto-blind, and initial non-strict auth allows DestLookup/GetBandwidthLimits (`PROP-2004`, `PROP-2037`, `PROP-2044`). HostLookup now bounds completion by Java's timeout (15 s default; subtract 500 ms above 1.5 s), cancels the timer on completion, distinguishes option lookup failure from plain failure, and suppresses stale completions (`PROP-2052`). Live Java client tests remain open. | `test-blinding-secret`, `test-i2cp-routing-session-key`, lifecycle tests; live I2CP pending | P0 |
+| I2CP | `core/.../client/I2CP*.java` | `libi2pd_client/I2CP.*` | Partial | Message and LeaseSet flows exist; routing-session cache keys now use the parsed identity hash for every signature type. BlindingInfo consumes the secret separately from the 32-byte auth key, stores records in the shared router registry, HostReply distinguishes missing secret/auth/both, plain hash lookups never auto-blind, and initial non-strict auth allows DestLookup/GetBandwidthLimits (`PROP-2004`, `PROP-2037`, `PROP-2044`). HostLookup now bounds completion by Java's timeout (15 s default; subtract 500 ms above 1.5 s), cancels the timer on completion, distinguishes option lookup failure from plain failure, and suppresses stale completions (`PROP-2052`). Full status table 0..23, `reliability=none` suppression, bounded 256 pending-delivery table, ElGamal/ECIES/ratchet ACK token correlation, local/loopback statuses and single settlement/timeout are implemented statically (`PROP-2034`). Live Java client tests remain open. | `test-blinding-secret`, `test-i2cp-routing-session-key`, `test-i2cp-delivery-status`, lifecycle tests; live I2CP pending | P0 |
 | SAM 3.x | `apps/sam/java/src/net/i2p/sam/*` | `libi2pd_client/SAM.*` | Implemented, not validated | Persistent bounded framing, pipelined commands, split SEND payloads, one-word PING/PONG/HELP/QUIT, quoted parameter values, case-insensitive keys and repeated-space command words were added. SAM 3.3 `LISTEN_PROTOCOL` routing, `(type,protocol,port)` duplicate keys and protocol-aware RAW dispatch are implemented statically. | `test-sam-control-framing`, `test-sam-subsessions`, datagram/version tests; live SAM client pending | P1 |
-| Streaming | `router/.../client/streaming/*` | `Streaming.*` | Partial | SYN/window/reset and MTU bounds exist. Live stream and malformed-packet interoperability are pending. | Streaming tests; live test pending | P1 |
+| Streaming | `router/.../client/streaming/*` | `Streaming.*` | Partial | SYN/window/reset and MTU bounds exist. Destination/session access and blacklist lists, router-wide startup blacklist, per-destination `limitAction` (reset/drop/http/http503/bounded custom) and per-port overrides are implemented statically (`PROP-2062`); access/blacklist denials are silent before counters. Live stream and malformed-packet interoperability are pending. | `test-streaming-limitaction`, `test-streaming-*`; live test pending | P1 |
 | Datagram1/2/3 | `core/.../client/Datagram*.java` | `Datagram.*` | Partial | Repliable/raw, ports, auth and zero-length options are implemented. Datagram2 offline-signature Java vectors and per-session version selection remain. | Datagram tests; Java vector pending | P1 |
-| Client and server tunnels | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/*` | `libi2pd_client/ClientContext.*`, `I2PTunnel.*` | Partial | Native client/server tunnel configuration exists; TUI/admin coverage is still narrower than Java's web editing. Server-tunnel parsing aligns Java's boolean `rejectUserAgents` plus `userAgentRejectList` (legacy native list value accepted) and disabled-by-default POST throttling with defaults 300 s window, 1200 s peer hold and 600 s total hold (`PROP-2049`); HTTP keep-alive/pipelined second-request policy remains a gap. | TUI reload/admin tests; `test-i2ptunnel-targets`; live tunnel test pending | P1 |
+| Client and server tunnels | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/*` | `libi2pd_client/ClientContext.*`, `I2PTunnel.*`, `I2PTunnelHTTP.h` | Partial | Native client/server tunnel configuration exists; TUI/admin coverage is still narrower than Java's web editing. Server-tunnel parsing aligns Java's boolean `rejectUserAgents` plus `userAgentRejectList` (legacy native list value accepted) and disabled-by-default POST throttling with defaults 300 s window, 1200 s peer hold and 600 s total hold (`PROP-2049`). `I2PHTTPServerSession` implements keep-alive and pipelined second-request policy with per-request policy/header evaluation, strict framing, bounded pipeline/request caps and phase timeouts; coalesced bytes are never raw-forwarded (`PROP-2061`). Live tunnel tests remain pending. | TUI reload/admin tests; `test-i2ptunnel-targets`, `test-i2ptunnel-http`, `test-i2ptunnel-server-http`; live tunnel test pending | P1 |
 | HTTP proxy | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/HTTPProxy.java` | `libi2pd_client/HTTPProxy.*` | Compatible, implementation different | Native proxy; header lifetime/compaction fixes were retained. No browser-embedded console. | HTTP tests; live proxy pending | P2 |
 | SOCKS proxy | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/SOCKS*.java` | `libi2pd_client/SOCKS.*` | Compatible, implementation different | Native implementation. Authentication/edge cases need live differential tests. | SOCKS tests pending | P2 |
-| Address book, .i2p and b32/b33 | `apps/addressbook/java/src/net/i2p/addressbook/*`; [Proposal 112](https://i2p.net/en/proposals/112-addressbook-subscription-feed-commands/) | `libi2pd_client/AddressBook.*` | Partial | Native TUI and Android support bounded entry and subscription-source administration. Signed Proposal 112 parsing/verification (`sig`/`oldsig`, date/expiry and action transitions) and an explicit local review queue are implemented statically; ordinary props-bearing host entries and exact Java mixed-case/whitespace canonicalization parity remain under audit. Subscription comment parsing now strips full-line `;` and `#` from any point on a line (`PROP-2051`); HTTPS subscription URLs are retained but fail closed instead of downgrading to cleartext HTTP, while TLS verification and bounded I2P-only redirects remain open (`PROP-2040`). Preserve origin/tombstone checks and review authority; dynamic signed-feed vectors remain pending. | `test-addressbook-actions`, `test-addressbook-persistence`, `test-addressbook-case`; signed Proposal 112 corpus pending | P0 |
+| Address book, .i2p and b32/b33 | `apps/addressbook/java/src/net/i2p/addressbook/*`; [Proposal 112](https://i2p.net/en/proposals/112-addressbook-subscription-feed-commands/) | `libi2pd_client/AddressBook.*` | Partial | Native TUI and Android support bounded entry and subscription-source administration. Signed Proposal 112 parsing/verification (`sig`/`oldsig`, date/expiry and action transitions) and an explicit local review queue are implemented statically; ordinary props-bearing host entries and exact Java mixed-case/whitespace canonicalization parity remain under audit. Subscription comment parsing strips full-line `;` and `#` from any point on a line (`PROP-2051`); HTTPS subscription fetching verifies TLS 1.2+ with system trust plus optional bounded `certificates/ssl` anchors, SNI/hostname checks, at most five I2P-only redirects without downgrade and original-identity metadata (`PROP-2040`), with no CRL processing; Java 2.14.1 itself does not perform verified `.i2p` HTTPS. Preserve origin/tombstone checks and review authority; dynamic signed-feed vectors remain pending. | `test-addressbook-actions`, `test-addressbook-persistence`, `test-addressbook-case`, `test-addressbook-subscription-tls`, `test-addressbook-subscription-redirects`; signed Proposal 112 corpus pending | P0 |
 | Naming and destination lookup | `client/NamingService.java`, `LookupDestJob.java` | `AddressBook.*`, `Destination.*` | Partial | Local and remote lookup paths exist; secret-blinded key parsing/derivation, AddressBook/SAM/I2CP BlindingInfo wiring and HostReply secret/auth result separation exist; HostLookup request timeout is implemented statically (`PROP-2052`), while live Java client tests remain pending. | `test-blinding-secret`; AddressBook/Destination tests | P1 |
-| I2PControl and local APIs | `apps/i2pcontrol/java/net/i2p/i2pcontrol/*` | `daemon/I2PControl*`, TUI IPC | Partial | Native JSON-RPC/control compatibility is retained, but not every Java console action has a TUI/Android equivalent. `knownpeers` now excludes the local router and `i2p.router.net.status[.v6]` translates native states to Java's `NETWORK_STATUS` ordinals (`PROP-2050`); hashed password persistence remains open (`PROP-2018`) and generic config writes are deliberately excluded. | Control tests; parity matrix below | P2 |
+| I2PControl and local APIs | `apps/i2pcontrol/java/net/i2p/i2pcontrol/*` | `daemon/I2PControl*`, TUI IPC | Partial | Native JSON-RPC/control compatibility is retained, but not every Java console action has a TUI/Android equivalent. `knownpeers` now excludes the local router and `i2p.router.net.status[.v6]` translates native states to Java's `NETWORK_STATUS` ordinals (`PROP-2050`). Password changes persist a native openi2pd-i2pcontrol-v1 PBKDF2-HMAC-SHA256 artifact with legacy migration, token invalidation, `SettingsSaved` and fail-closed ambiguous-write locking (`PROP-2018`); it is not byte-compatible with Java bcrypt. Generic config writes are deliberately excluded. | `test-i2pcontrol-json`, `test-i2pcontrol-parity`, `test-i2pcontrol-credential`, `test-i2pcontrol-socket`; parity matrix below | P2 |
 
 ## 4. I2PSnark and BitTorrent
 
 | Feature | Java reference | openi2pd implementation | Status | Differences, gaps and interoperability | Files / tests | Priority |
 |---|---|---|---|---|---|---|
-| Metainfo, magnets and creation | `apps/i2psnark/.../Torrent.java`, `CreateTorrent.java` | `TorrentsCreator.*`, `Torrents.*` | Implemented, not validated | Bounded v1 creation, piece hashing, tiers, privacy, cancellation/progress and magnet parsing exist. Minimal public magnets include optional `dn` and `&xl=<total>` (Android share validates exactly that shape and does not duplicate `xl`; `PROP-2056`). Pure v2 is unsupported; hybrid validation is not claimed. Android UI creation still sends only legacy `TORRENT-CREATE` without `TORRENT-CREATE-V1` options/cancel. | Creator/magnet tests; Android `TorrentControlTest`; Java torrent exchange pending | P0 |
+| Metainfo, magnets and creation | `apps/i2psnark/.../Torrent.java`, `CreateTorrent.java` | `TorrentsCreator.*`, `Torrents.*` | Implemented, not validated | Bounded v1 creation, piece hashing, tiers, privacy, cancellation/progress and magnet parsing exist. Minimal public magnets include optional `dn` and `&xl=<total>` (Android share validates exactly that shape and does not duplicate `xl`; `PROP-2056`). Pure v2 is unsupported; hybrid validation is not claimed. Android private-root creation sends `TORRENT-CREATE-V1` with auto/piece size, public/private, tracker tiers/catalog and exposes a distinct `TORRENT-CREATE-CANCEL` action plus bounded creation progress (`PROP-2060`). | Creator/magnet tests; Android `TorrentControlTest`; Java torrent exchange and Android device run pending | P0 |
 | Metainfo rewrite and editing | `I2PSnarkServlet.displayTorrentEdit/saveTorrentEdit`, `MetaInfo.java` | `Torrents.*`, `TorrentsTunnel.*`, TUI/Android | Implemented, not validated | Comment, created-by, creation date, url-list, encoding and unknown top-level keys survive tracker/metadata rewrites; comment and created-by are editable on a paused torrent through bounded TUI IPC and Android. Over-bound extras fail the rewrite instead of truncating. | `test-torrents-engine-interop`, TUI/Android command tests; CI pending | P1 |
 | Piece storage, .part and resume | `Piece`, `Storage`, `Snark` resume handling | `Torrents.*`, `TorrentPayloadStorage.*` | Implemented, not validated | Resume/final-name data is now re-hashed before availability; pending writes are withheld; failures invalidate the piece. Real restart/crash and SAF provider tests remain. | `test-torrents-verify-parity`, storage lifecycle pending | P0 |
-| Trackers, tiers and private swarms | `Snark` tracker classes, BEP 3/12 | `TorrentsTunnel.*`, `Torrents.*` | Implemented, not validated | Both compact and list-of-dicts peer responses, per-entry rejection, peer caps, min-interval/tracker-id and percent-encoded peer id are implemented. Private torrents announce only the primary `announce` URL and ignore `announce-list`; announce parameters append to a pre-existing query string; initial discovery sends `event=started`; HTTP connections default to port 80 and include an explicit URL port in `Host` without rewriting stored URLs; UDP dispatch failure returns false and records the failure ladder (`PROP-2056`, `PROP-2057`). Tracker edits preserve top-level metainfo such as comment, created-by, creation date and url-list. Tracker deadlines and UDP transaction retransmission/backoff remain open; live Java tracker test pending. | `test-torrents-verify-parity`, `test-torrents-tracker-dispatch`, `test-torrents-admission`; live tracker pending | P0 |
-| DHT and PEX | `apps/i2psnark/.../DHT*`, `PeerCoordinator` | `TorrentsDHT.*`, `Torrents.*` | Partial | DHT KRPC/token/bounds and 32-byte PEX exist; PEX now sends inbound/outbound with bounded tracking. Legacy BEP 5 PORT message type 9 accepts only a two-byte port in 1..65534 on an established authenticated non-private peer with DHT support and shares the DHT hint throttle (`PROP-2057`). Incoming BEP 10 `metadata_size` outside 1..8 MiB clears remote size; Java's peer 1,638,400-byte BEP 9 ceiling differs from the native unified 8 MiB ceiling (open). The own-bucket rendezvous path reuses local peers and publishes our destination with seed/private/cap guards. DHT source authenticity and live Java trackerless exchange remain open. | DHT/PEX tests; live test pending | P0 |
+| Trackers, tiers and private swarms | `Snark` tracker classes, BEP 3/12 | `TorrentsTunnel.*`, `Torrents.*` | Implemented, not validated | Both compact and list-of-dicts peer responses, per-entry rejection, peer caps, min-interval/tracker-id and percent-encoded peer id are implemented. Private torrents announce only the primary `announce` URL and ignore `announce-list`; announce parameters append to a pre-existing query string; initial discovery sends `event=started`; HTTP connections default to port 80 and include an explicit URL port in `Host` without rewriting stored URLs; UDP dispatch failure returns false and records the failure ladder (`PROP-2056`, `PROP-2057`). HTTP tracker phases use 45 s connect/60 s body-inactivity (5 s fast stopped connect), and BEP 15 uses 15->120 s retransmission with 60/45/5 s budgets, max 3 resends and stable transaction payload/ID (`PROP-2058`). Tracker edits preserve top-level metainfo such as comment, created-by, creation date and url-list. BEP 12 failover/tier shuffling and live Java tracker tests remain open. | `test-torrents-verify-parity`, `test-torrents-tracker-dispatch`, `test-torrents-admission`; live tracker pending | P0 |
+| DHT and PEX | `apps/i2psnark/.../DHT*`, `PeerCoordinator` | `TorrentsDHT.*`, `Torrents.*` | Partial | DHT KRPC/token/bounds and 32-byte PEX exist; PEX now sends inbound/outbound with bounded tracking. Legacy BEP 5 PORT message type 9 accepts only a two-byte port in 1..65534 on an established authenticated non-private peer with DHT support and shares the DHT hint throttle (`PROP-2057`). Incoming BEP 10 `metadata_size` outside the Java peer ceiling clears remote size; the BEP 9 peer metadata ceiling is the Java 1,638,400 bytes while local metainfo parse/import/creation/persistence remain capped at 8 MiB (`PROP-2059`). The own-bucket rendezvous path reuses local peers and publishes our destination with seed/private/cap guards. DHT source authenticity and live Java trackerless exchange remain open. | DHT/PEX tests; live test pending | P0 |
 | Peer connection limits | Java connection-manager/peer limits | `Torrents.*`, `TorrentsTunnel.*` | Implemented, not validated | Per-torrent/global peer and dial caps, bounded accepts and idle rotation were added. Peer inactivity follows Java: 240 s only for an unwanted remote seed, 480 s otherwise, using both send and receive activity with strict expiry (`PROP-2057`). No live exhaustion test exists. | `test-torrents-verify-parity`, `test-torrents-scheduler`; stress test pending | P1 |
 | Comments, ratings and metadata | `apps/i2psnark/.../Comments*`, `ut_comment` | `TorrentsComments.*` | Implemented, not validated | Opt-in negotiated exchange; empty bencode strings and private suppression retained. Java peer exchange and consent tests remain. | Comment codec tests; Java peer pending | P2 |
 | Native TUI/Android control | Java web UI (functional equivalent only) | `TuiProtocol`, `tui/*`, Android torrent fragment | Partial | Native typed control includes force recheck, metainfo comment/created-by editing, selected-file verification/promotion and Android remove-with-data, with commands retained on the torrent service thread. Durable queue recovery, uploader-slot/bandwidth controls and crash recovery remain incomplete. | TUI/IPC/Android tests; device test pending | P0 |
@@ -316,7 +316,7 @@ replacement is native terminal and Android UI over bounded local IPC/JNI.
 |---|---|---|---|---|---|---|
 | Log worker isolation | Java logging model | `privsep/LogWorker.*`, supervisor | Implemented, not validated | Opt-in separate process/supervisor. Queue quota and live failure tests remain. | Privsep tests; CI pending | P1 |
 | Torrent storage worker | Java local filesystem | `privsep/StorageWorker.*`, `TorrentStorageWorker.*` | Implemented, not validated | Opt-in isolated payload/metadata operations, bounded IPC, no parent-IO fallback. Windows backend and provider death tests remain. | Storage-worker tests; CI/device pending | P0 |
-| Router fixed-file persistence | Java persistence | `privsep/RouterStorage.*`, `PersistentStorage.*` | Implemented, not validated | Four fixed router files delegated; netDb/config/profile/client authorities remain in the network-capable parent. | Router-storage test; CI pending | P0 |
+| Router fixed-file persistence | Java persistence | `privsep/RouterStorage.*`, `privsep/Protocol.h`, `PersistentStorage.*`, `RouterContext.*` | Implemented, not validated | Four fixed router files delegated for writes and, over IPC protocol v7 message types 46/47, fixed-file reads (ids 1..4, 32 KiB cap, generation echo, Ok/Missing/Rejected, scrub on failure/absence); configured delegated storage or signer without an installed reader fails closed, and the signer requires delegated router storage on Linux foreground runs while failed workers are bounded-stopped and disowned (`PROP-2064`). netDb/config/profile/client authorities remain in the network-capable parent. | Router-storage, privsep-protocol, routercontext tests; CI pending | P0 |
 | Network/router/verifier processes | Java separate processes/threads | Not implemented | Missing | The daemon still combines network, long-term keys and most persistence. Do not claim global privilege separation. | Architecture work; negative capability tests pending | P0 |
 | pledge/unveil | Java sandbox is JVM-specific | OpenBSD daemon/privsep code | Partial | OpenBSD startup/worker policies exist; router-storage post-pledge spawn path must be revalidated. | OpenBSD CI; policy tests pending | P0 |
 | Untrusted-input bounds | Java parsers | All native parsers | Partial | Fixed buffers, caps and fuzz targets exist. Sanitizer/fuzz execution has not run for this tree. | Fuzz/sanitizer CI pending | P0 |
@@ -387,7 +387,7 @@ increment; they remain `PARITY-014` in `TODO.md`.
 | Router/reseed | Proposal 147 `?netid=` on SU3 URLs and multi-source/minimum-RouterInfo acceptance | Implemented / static for `netid` plus the two-server/100-RI threshold; no dynamic validation | P2 |
 | Router/security | Read-only startup IP/CIDR and router-hash blocklist with bounded parser and existing transport/netDb enforcement points | Implemented / static: `blocklist.txt` parser, atomic snapshot, transactional admin reload, SSU2/NTCP2 admission, netDb store/selection and `IsRouterBanned`; bounded in-memory runtime bans; offline regional table; hostnames skipped; no live GeoIP/country feed | P1 |
 | Client tunnels | Server-tunnel `filterDefinition` parser, thresholds, file lists, recorders and reset rejection | Implemented / static in §17 (parser/evaluator, admission predicate, drop/reset) | P1 |
-| Streaming | Concurrent active-stream cap, minute/hour/day and total incoming limits, destination-hash counting after signature validation, `limitAction` drop/reset/HTTP/custom | Implemented / static: active New/Open streams share the Java cap across inbound/outbound (closing/closed release); per-peer and total windows; Java 429 Denied with reason Retry-After, bounded custom response, DROP_OVER_LIMIT and port 443 reset; `http503` remains an explicit local extension. Per-destination access/`limitAction` options remain open. Pending CI compilation/tests | P1 |
+| Streaming | Concurrent active-stream cap, minute/hour/day and total incoming limits, destination-hash counting after signature validation, `limitAction` drop/reset/HTTP/custom | Implemented / static: active New/Open streams share the Java cap across inbound/outbound (closing/closed release); per-peer and total windows; Java 429 Denied with reason Retry-After, bounded custom response, DROP_OVER_LIMIT and port 443 reset; `http503` remains an explicit local extension. Per-destination/session `i2cp.enableAccessList`/`i2cp.enableBlackList`/`i2cp.accessList`, `i2p.streaming.limitAction` and immutable startup `i2p.streaming.blacklist` are implemented statically (`PROP-2062`); access/blacklist denials are silent before counters with per-port overrides. Pending CI compilation/tests | P1 |
 | SAM | `LISTEN_PROTOCOL`, protocol+port RAW/DATAGRAM receiver dispatch, per-subsession datagram version, duplicate rejection and receiver reset on `SESSION REMOVE` | Implemented / static: protocol-aware RAW dispatch, `(STYLE,protocol,port)` duplicate keying and reset; the per-subsession datagram version and the 2.14.0 per-style listen protocol are corrected in §16, and the Java differential remains pending | P1 |
 | Proxies | Local HTTP 407 Basic/Digest and SOCKS5 username/password authentication with constant-time checks and no credential forwarding | Implemented / static for Basic, RFC 7616 MD5/SHA-256 Digest and SOCKS5 RFC 1929; live differential pending | P1 |
 | Administration | Read-only peer profile diagnostics and client/server tunnel inventory; per-tunnel runtime start/stop; Android live router controls | Partial: subscription-source editing, router ban/unban, per-tunnel start/stop and live Android transit/bandwidth/share controls are implemented statically; profile diagnostics remain narrower | P2 |
@@ -473,7 +473,7 @@ implementation evidence, not dynamic equivalence. Every row remains
 | Router/netDb | Go-away RouterInfo on store ack / lookup replies, probabilistic store admission (`LIMIT_ROUTERS`/pdrop), per-use stale-RouterInfo refresh, `router.floodfillParticipant` alias | `HandleFloodfillDatabaseStoreMessageJob`, `KademliaNetworkDatabaseFacade` | Partial: deterministic caps and the 54/75-minute predicates are implemented; pdrop, go-away and per-use expiry remain | `PARITY-020`/`DB-127`/`NET-176` |
 | Client services | Server-tunnel `filterDefinition` access semantics (thresholds, explicit/file elements, recorders, reset/drop) and the pre-accept reject seam shared with Streaming `limitAction` | `access/*`, `ConnectionManager.java` | Implemented / static in §17 and the December 24 continuation (parser/evaluator, admission predicate, drop/reset, HTTP/custom overload responses) | `PARITY-017` |
 | Client services | HTTP proxy Digest authentication | `I2PTunnelHTTPClientBase.java` | Implemented / static in §17 (RFC 7616 MD5/SHA-256, opt-in; Basic remains default) | `PARITY-017` |
-| Client services | `targetForPort`, `spoofedHost.<port>`, `rejectInproxy`/`rejectReferer`/`rejectUserAgents`, `userAgentRejectList`, POST throttling, `startOnLoad`, per-tunnel start/stop | `I2PTunnel*.java` | Implemented / static in §17 and December 24 follow-up (boolean UA filtering, disabled-by-default POST quotas with 300/1200/600 s defaults; typed TUI/Android start/stop; no create/edit/restart verb). HTTP server-tunnel pipelining second-request policy remains open | `PARITY-019`/`PARITY-021`, `PROP-2049` |
+| Client services | `targetForPort`, `spoofedHost.<port>`, `rejectInproxy`/`rejectReferer`/`rejectUserAgents`, `userAgentRejectList`, POST throttling, `startOnLoad`, per-tunnel start/stop | `I2PTunnel*.java` | Implemented / static in §17 and December 24/25 follow-ups (boolean UA filtering, disabled-by-default POST quotas with 300/1200/600 s defaults; typed TUI/Android start/stop; no create/edit/restart verb). HTTP server-tunnel keep-alive and pipelined second-request policy implemented in `I2PHTTPServerSession` (`PROP-2061`) | `PARITY-019`/`PARITY-021`, `PROP-2049`, `PROP-2061` |
 | Address book | Subscription merge never re-points an already-known name; bounded conflict accounting | `Daemon.java` merge path | Implemented / static | `SEC-028` |
 | Address book | Subscription source list/add/remove with validation and atomic `subscriptions.txt` rewrite | `SubscriptionsBean.java` (functional equivalent) | Implemented / static (typed TUI and Android controls) | `PARITY-018` |
 | I2PSnark | Whole-torrent tracker `left`, `event=completed` only after every piece is verified, 15-minute advertised interval floor, 30-minute failure cap | `TrackerClient.java` | Implemented / static | `SNARK-011` |
@@ -608,8 +608,10 @@ Deferred/updated 2026-12-24: Java's probabilistic netDb store admission,
 client MetaLeaseSet resolution, exploratory router garlic forwarding,
 encrypted replies for our own RI/EXPL lookups, NTCP2 established-session
 cap/12-byte options/full establisher-thread socket ownership (`NET-172`), SSU2
-socket sharing (`SEC-025`), `TorrentsTunnel::InitTorrentFiles` disk-domain
-mutation, and Java's B1/B2/B3 payload-size normalisation remain open. Memory-pool
+socket sharing (`SEC-025`) and Java's B1/B2/B3 payload-size normalisation
+remain open; `TorrentsTunnel::InitTorrentFiles` disk-domain mutation was
+closed statically by the disk plan/service commit split (`PROP-2065`) in
+the December 25 continuation. Memory-pool
 lifetime, SSU2 endpoint snapshots, RouterInfo address-slot COW, datagram
 receiver lifetime and NTCP2 partial-length/handshake snapshot barriers were
 closed statically by AUDIT-DEC24-03/04/06; a trailing historical paragraph
@@ -729,7 +731,7 @@ trust gaps.
 | Reseed lifecycle | `Reseeder.java`, `ReseedChecker.java` | Implemented / static — cancellable job, deadlines, no peer wipe, status, disable, redaction | `RS-107` |
 | Address book | `AddressBook.java`, `Daemon.java`, `DeletedHosts.java` | Implemented / static — atomic no-follow writes, add/replace, feed retraction, bounds, 304, negative cache | `AB-106` |
 | BOB | (not present at the 2.14.0 tag) | Implemented / static — loopback/UID, caps, `getkeys` opt-in, no operand logging | `SEC-029` |
-| I2PControl | `AuthToken.java`, `JSONRPC2ExtendedError.java`, `NetworkSettingHandler.java` | Implemented / static — private local socket, JSON escaping, error objects, bounded bandwidth; knownpeers excludes self and NETWORK_STATUS uses Java ordinals (`PROP-2050`). Hashed password persistence remains open (`PROP-2018`) | `SEC-029` |
+| I2PControl | `AuthToken.java`, `JSONRPC2ExtendedError.java`, `NetworkSettingHandler.java` | Implemented / static — private local socket, JSON escaping, error objects, bounded bandwidth; knownpeers excludes self and NETWORK_STATUS uses Java ordinals (`PROP-2050`). Hashed password persistence implemented with native PBKDF2-HMAC-SHA256 artifact, legacy migration, token invalidation, SettingsSaved and delegated kind 14/class 21 (`PROP-2018`; not Java bcrypt) | `SEC-029` |
 | NTP/UPnP | `NtpClient.java`, `RouterTimestamper.java`, `UPnP.java` | Implemented / static — reply validation/agreement, 3 h lease, same-host IGD refusal | `SEC-029` |
 | TUI/Android admin | console functional equivalents | Implemented / static — typed verbs, screens, JNI bridges | `PARITY-021` |
 
@@ -1546,12 +1548,16 @@ Wire and behavior alignment:
 - I2PControl `knownpeers` excludes the local router; router network status
   maps native statuses and hidden/inbound-TCP/floodfill/fast capability to
   Java `NETWORK_STATUS` ordinals 0..14 for both IPv4 and IPv6 fields
-  (`PROP-2050`). Hashed password persistence remains open (`PROP-2018`).
+  (`PROP-2050`). Hashed password persistence was closed statically by
+  `PROP-2018` in the 2026-12-25 continuation (native PBKDF2 artifact, not
+  Java bcrypt).
 - Address-book subscription parsing treats a leading `;` as a full-line
   comment and strips `#` from any position, including trailing comments;
   HTTPS sources are retained but fail closed instead of downgrading to
-  cleartext HTTP (`PROP-2051`). TLS subscription fetching and bounded
-  I2P-only redirects remain open (`PROP-2040`).
+  cleartext HTTP (`PROP-2051`). Verified TLS fetching and bounded
+  I2P-only redirects were closed statically by `PROP-2040` in the
+  2026-12-25 continuation (no CRLs; Java 2.14.1 itself does not perform
+  verified `.i2p` HTTPS).
 - I2CP HostLookup completion is bounded by Java's timeout (15 s default,
   minus 500 ms when above 1.5 s), cancels the pending timer on completion,
   sends option-specific `LeaseSetLookupFailure` only for option requests,
@@ -1594,15 +1600,17 @@ send paths reject MetaLeaseSet with `STATUS_SEND_FAILURE_META_LEASESET` and
 do not follow Meta entries; native I2CP reports the `MetaLeaseSet` status
 instead. `FEAT-0001` reflects wire `0.9.71`.
 
-Open residuals kept explicit: I2PControl hashed password persistence;
-address-book TLS/redirect implementation; HTTP server-tunnel pipelined
-second-request policy; Streaming per-destination access/limitAction
-options; torrent tracker deadlines, UDP transaction retransmission/
-backoff and Java's 1,638,400-byte BEP 9 peer ceiling versus the native
-unified 8 MiB ceiling; Android UI `TORRENT-CREATE-V1`/cancel creation
-commands; and global privilege separation, Android device/UI,
-SELinux/AppArmor enforcing and package runtime evidence. Prepared
-regressions are `interop-vectors`, `interop-reference-vectors`,
+Residuals recorded at the time of this December 24 batch were
+subsequently closed statically by `PROP-2018`, `PROP-2025`, `PROP-2034`,
+`PROP-2040`, `PROP-2058`..`PROP-2068` and `CRY-237` in the December 25
+static completion continuation below. Remaining residuals are tracked in
+that section: Sybil analysis, client-side negative/blind cache and
+LeaseSet receipt separation, SusiMail capabilities, I2PSnark durable
+magnets/BEP 12/endgame/layered bandwidth and live peer exchange,
+`NET-172`/`SEC-025` transport residuals, Android device/UI/SAF and
+package/AppArmor/SELinux enforcing runtime evidence, and global
+network/router/verifier privilege separation. Prepared regressions for
+this batch were `interop-vectors`, `interop-reference-vectors`,
 `interop-identity`, `interop-reference`, `interop-hybrid`, the three SU3
 vectors, and updated `test-routerinfo-rsa-reject`, `test-socks-resolve`,
 `test-i2ptunnel-targets`, `test-i2pcontrol-parity`,
@@ -1613,3 +1621,225 @@ vectors, and updated `test-routerinfo-rsa-reject`, `test-socks-resolve`,
 `test-torrents-tracker-dispatch`, `test-torrents-admission` and Android
 `TorrentControlTest`. No compiler, CTest, sanitizer, Gradle, Java peer,
 mixed router, package or workflow run was performed for this batch.
+
+## December 25 static completion continuation (PROP-2018, 2025, 2034, 2040, 2058..2068, CRY-237, static)
+
+Reference: stable comparison target remains Java `i2p-2.14.1`
+(`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`). Java master `c594169` was
+reviewed read-only as future/experimental context only (including future
+reseed anchors/default source), not as the target. Upstream
+`PurpleI2P/i2pd:openssl` range `af5ec421..711b026c` was reviewed with
+`528eb669` already implemented locally; remaining dispositions are in
+[docs/upstream-sync.md](upstream-sync.md). No source import, merge,
+cherry-pick or dynamic comparison is claimed. All changes below are
+Implemented / static, Pending CI compilation and Pending CI tests; no
+current-worktree compiler, CTest, sanitizer, Gradle/device, Java peer,
+mixed-router, package or workflow run exists.
+
+Completed static slices:
+
+- **I2PControl credential persistence (`PROP-2018`).** Native
+  `openi2pd-i2pcontrol-v1` PBKDF2-HMAC-SHA256 artifact at private leaf
+  `i2pcontrol.passwd` (fresh CSPRNG 16-byte salt, 32-byte key, 100k..2M
+  iterations, canonical lowercase LF record) with constant-time verify,
+  legacy `i2pcontrol.password` migration only while the artifact is
+  absent, token invalidation on change, Java-compatible `SettingsSaved`
+  boolean, default-password loopback/peer rules and fail-closed locked
+  state after ambiguous replacement. Delegated artifact kind 14/private
+  input class 21 with ENOENT-only `I2P0` absence marker and stored-marker
+  spoof rejection. Not byte-compatible with Java `I2PControl.conf`
+  bcrypt (`$2a$10$`). Prepared tests: `test-i2pcontrol-credential`,
+  `test-i2pcontrol-parity`, data-storage/artifact tests and
+  `check-control-security.cmake` pins.
+- **Address-book verified HTTPS and redirects (`PROP-2040`).**
+  Subscription fetch uses TLS 1.2 minimum, mandatory `verify_peer`,
+  required system trust paths plus optional bounded operator anchors
+  under `certificates/ssl` (regular non-symlinks with valid windows,
+  64 files/256 entries/256 KiB per file/1 MiB total), SNI and hostname
+  checks, 512-byte URL ceiling, at most five I2P-only redirects without
+  HTTPS-to-HTTP downgrade, and original-source metadata/ETag/retry
+  identity. CRLs are not processed; Java 2.14.1 itself does not perform
+  verified `.i2p` HTTPS, so the local policy is stricter. Prepared tests:
+  `test-addressbook-subscription-tls`,
+  `test-addressbook-subscription-redirects`,
+  `test-addressbook-subscription-cadence`.
+- **I2CP delivery status/reliability (`PROP-2034`).** Full Java
+  MessageStatus table 0..23 including `BadOptions` 12, `Overflow` 13,
+  `LocalLeaseSet` 15, `UnsupportedEncryption` 17, `BadLeaseSet` 19,
+  `ExpiredLeaseSet` 20 and `Loopback` 23; `Accepted` is nonterminal and
+  every terminal code settles a token once; `i2cp.messageReliability=none`
+  suppresses every outbound status while delivery proceeds; bounded 256
+  pending deliveries per destination use CSPRNG tokens and
+  `(generation, nonce)` fencing; ElGamal DeliveryStatus and
+  ECIES/ratchet ACK tokens correlate; local/loopback/local-failure and
+  remote LeaseSet classification statuses are emitted; publication tokens
+  are never consumed as delivery ACKs. Prepared tests:
+  `test-i2cp-delivery-status`, `test-i2cp-blinding-info`,
+  `test-eciesx25519-ratchet-session`.
+- **Typed live configuration preview/apply (`PROP-2025`).** `CONFIG`
+  remap shows compiled `live`/`restart-required` action per allowlisted
+  option; `CONFIG-PREVIEW <key> <value>` validates the typed descriptor
+  and issues a 30-second single-use 32-hex CSPRNG ticket (max 32 stored);
+  `ADMIN CONFIG-APPLY <ticket>` consumes it once and enforces queue
+  generation, live revision, live option, normalized proposal and
+  unchanged observed value; live delegation maps only to existing typed
+  bandwidth/share/notransit/loglevel handlers and unchanged values return
+  `noop`. No generic writer, file mutation or process option-map write.
+  Prepared tests: `test-tui-live-config`, `test-tui-protocol`.
+- **`SecureBytes` capacity cleansing (`CRY-237`).** Owning byte container
+  cleanses the complete allocated capacity on destruction, clear,
+  assignment, resize/shrink, reallocation and move (including
+  allocation-failure paths); capacity beyond size is zero, copies
+  allocate independent storage, moves copy into fresh storage and cleanse
+  the source, strong exception guarantee and 16 MiB cap, no implicit
+  vector/string conversion; `swap` exchanges ownership without cleanse.
+  It now owns `PrivateKeys` signing/offline keys, `B33OfflineKeys`,
+  `LocalEncryptionKey` private scalars, `Destination::m_LeaseSetSecret`
+  and streaming blinding auth secrets. Residual caveats: compatibility
+  `std::vector`/`std::string` secret holders and parameters remain (for
+  example `I2CPBlindingInfo::signingKey`/`authPrivateKey`/`secret`,
+  `ParseLeaseSetSecretOption` string overload, tools/common secret
+  string/vector paths and configuration/auth strings) without a
+  full-capacity guarantee; convert or keep bounded. Prepared tests:
+  `test-secure-bytes`, `test-i2cp-blinding-info`.
+- **I2PSnark tracker deadlines and retransmission (`PROP-2058`).** HTTP
+  tracker uses 45 s connect/header timeout then 60 s body-inactivity
+  reset per chunk (fast stopped announce 5 s connect, 60 s body) with an
+  8 KiB read buffer and parser tail; monotonic regression grants one
+  full budget. BEP 15 uses 15 s default transaction timeout doubling per
+  failure to 120 s, 60 s total announce budget with 45 s connect
+  reserve, 5 s fast stopped budget, max 3 resends, stable serialized
+  payload/transaction ID, generation-fenced replies and per-tracker
+  failure count; dispatch failure returns false and enters the ladder.
+- **BEP 9 peer metadata ceiling (`PROP-2059`).** `MAX_PEER_METADATA_SIZE`
+  is Java's `MAX_NUM_TORRENT_PIECES * 20 * 5 / 4 = 1,638,400` bytes for
+  handshake advertisement, incoming `metadata_size` and peer metadata
+  assembly, while local metainfo parse/import/creation/HTTP fetch and
+  persistence retain the 8 MiB `MAX_TORRENT_METADATA_SIZE`; static
+  assertions pin both.
+- **Android creation UI (`PROP-2060`).** Private-root
+  `TORRENT-CREATE-V1` supports safe basename source, auto or power-of-two
+  16 KiB..64 MiB piece size, public/private, flat one-tier or contiguous
+  `tier:URL` rows from 0 (no mixing/empty/gaps), max 100 records/2048-byte
+  token/4096-byte request line, private requires trackers, catalog
+  selection, and a distinct `TORRENT-CREATE-CANCEL` action; bounded
+  `Creation` snapshot parsing clamps counters and recognizes cancelled
+  messages; en/es/ru/zh-CN strings updated. Native engine commands already
+  existed.
+- **HTTP server-tunnel keep-alive/pipelining (`PROP-2061`).**
+  `I2PHTTPServerSession` validates each request/response and applies
+  policy/header rewrites per request; coalesced/pipelined bytes stay in a
+  bounded 16 KiB buffer and are parsed as the next request, never
+  raw-forwarded; fresh backend per request with forced `Connection: close`
+  except accepted upgrade; strict Content-Length/chunked/close-delimited
+  and bodyless status handling, chunked trailer validation; phase
+  timeouts 15 s first header, 130 s keep-alive header, 60 s response
+  header, 300 s I/O idle; 100-request cap; `Connection: close` insertion.
+- **Streaming destination access/`limitAction` (`PROP-2062`).**
+  Per-destination/session `i2cp.enableAccessList`,
+  `i2cp.enableBlackList`, `i2cp.accessList` and
+  `i2p.streaming.limitAction` plus immutable router-wide startup
+  `i2p.streaming.blacklist`; bounded Java peer tokens (64 KiB/4096
+  entries/1024-byte tokens; base64/base32 hashes, destinations,
+  `.b32.i2p`, local-only `.i2p` names); both flags reproduce Java
+  blacklist/empty-access deny-all; oversized input fails closed.
+  Access/blacklist denials run before counters and are always silent;
+  filter/throttle/concurrency/backlog Follow effective limitAction
+  (reset/drop/http/http503/bounded custom), port 443 forces reset except
+  explicit drop, per-port overrides and reconfigure propagation; echo/ping
+  dispatch enforces policy; proxy/shared-destination options wired.
+- **Ratchet inbound NEXT_KEY guard (`PROP-2063`).** Only current inbound
+  ES tagset may be ratcheted; a pending next key blocks a second; at
+  least 128 consumed tags required on current set; pending pointer
+  published before tag generation, promoted only on first authenticated
+  tag; superseded set expires after 30 s via monotonic shortening that
+  never extends a deadline; weak references avoid ownership cycles;
+  termination/expiry/cleanup release both inbound sets; existing
+  eight-split/180 s pending NSR reply-tagset bound retained.
+- **Delegated router-storage reads and signer reap (`PROP-2064`).** IPC
+  protocol 7 adds `RouterStorageReadRequest` (46, router-storage endpoint,
+  9-byte ceiling) and `RouterStorageReadReply` (47, core endpoint,
+  14+32768-byte ceiling), descriptor-free, request
+  `generation(u32)|file(1..4)|limit(0..32768)` and reply with
+  status/file/generation/complete length/data length/data; non-OK carries
+  no data. Unix worker validates fixed leaves as regular single-link
+  worker-owned files without following links, scrubs on failure; client
+  scrubs output on every failure/absence, retires unrelated/malformed/
+  refused channels and never replays. Daemon installs reader before init,
+  requires reader for delegated storage/signer and Linux forwarded signer
+  runs, revokes reader before stopping worker and on failed init.
+  `RouterSigner` retirement closes channel, bounded 500 ms stop, falls
+  back to `Disown()` on error, cleanses partial signatures; `WorkerPid`
+  is diagnostic only. Versions 1..6 remain decodable per type; Windows
+  keeps supervisor fixed-file read path.
+- **Torrent initialization split (`PROP-2065`).** `BuildTorrentInitPlan`
+  runs on the disk worker as read-only observation (except POSIX two-link
+  recovery owned by storage) without mutating live `Torrent`/
+  `TorrentFile`/`Piece`; `CommitTorrentInitPlan` runs on the service
+  thread, checks generation and exact live instance, installs resume
+  persistence/payload/scratch, applies planned path/part/root state and
+  document cleanup, and clears the capacity gate once; test checkpoints
+  `ResumeInstalled`/`FilesApplied`/`ScratchInstalled` witness ordering and
+  stale-instance rejection.
+- **Reseed trust anchors/default sources (`PROP-2066`).** Added
+  `operator_at_tidepeers.org.crt` (serial
+  `4C6BCE5AD82673D643B1BE271FC1BAD1`), renewed
+  `creativecowpat_at_mail.i2p.crt` (serial `2324573B7F2FDF93A6`),
+  prepended `https://reseed.tidepeers.org/` to default `reseed.urls`
+  and added the OpenBSD PLIST entry; `test-su3-bounds` pins serial/CN.
+  Aligned to reviewed Java master `c594169`; stable target remains
+  2.14.1.
+- **Upstream review (`PROP-2067`).** Read-only `openssl`
+  `af5ec421..711b026c` review recorded in
+  [docs/upstream-sync.md](upstream-sync.md); `528eb669` already
+  implemented locally, remaining commits merge-only/equivalent/
+  inapplicable; no import claimed.
+- **Transport/tunnel alignment (`PROP-2068`).** TunnelPool constructor
+  clamps configured quantities to 1..16 while `Reconfigure` rejects
+  non-positive counts without mutating the existing pool; NTCP2 pending
+  admission keys `0200::/7` Yggdrasil IPv6 peers by full `/128` while
+  ordinary IPv6 remains `/64` and mapped IPv4 shares `/32`; SSU2
+  failed-endpoint substitution uses the non-creating `GetProfileIfExists`
+  snapshot.
+
+Prepared regressions: new `test-i2pcontrol-credential`,
+`test-addressbook-subscription-tls`,
+`test-addressbook-subscription-redirects`,
+`test-i2ptunnel-server-http`, `test-secure-bytes`,
+`test-tui-live-config`, `test-i2cp-delivery-status`; extended
+`test-i2pcontrol-parity`, `test-i2ptunnel-http`,
+`test-addressbook-subscription-cadence`,
+`test-streaming-limitaction`, `test-eciesx25519-ratchet-session`,
+`test-ratchet-tag-publication`, `test-privsep-protocol`,
+`test-datastorage-client`, `test-datastorage-worker`,
+`test-datastorage-protocol`, `test-router-storage`,
+`test-artifact-storage`, `test-routercontext-update-race`,
+`test-torrents-admission`, `test-torrents-security`,
+`test-torrents-engine-interop`, `test-torrents-verify-parity`,
+`test-torrent-bencode`, `test-tui-protocol`, `test-su3-bounds`,
+`test-tunnelpool-build-backoff`, `test-ntcp2-handshake-bounds`,
+`test-router-profile-race`, `test-i2cp-blinding-info`,
+`test-i2cp-session-lifecycle` and Android `TorrentControlTest`.
+`tests/check-control-security.cmake` pins the new credential, artifact,
+protocol v7, ratchet, SecureBytes, streaming, HTTP keep-alive,
+subscription TLS/redirect, tracker deadline, BEP 9, torrent init split
+and live-config contracts; `tests/check-ci-runtime-contracts.cmake` is
+included by that checker and had no separate change in this worktree
+batch.
+
+Remaining residuals kept explicit: `PROP-2002` Sybil analysis;
+`PROP-2005` reverse blind-data cache, `PROP-2006` LeaseSet receipt/client
+sub-DB separation and `PROP-2007` client destination negative cache;
+`PROP-2010`/`PROP-2023` SusiMail capabilities; `PROP-2015` creation
+metadata options; `PROP-2016` deferred rekey actions; `PROP-2019`
+service lifecycle; `PROP-2024` address-book conflict view; `PROP-2026`
+native Identicon/RandomArt; deliberate non-goal/policy decisions
+`PROP-2011` self-update, `PROP-2012` blockfile compatibility and
+`PROP-2028` optional peer bonus/proxy header toggles; I2PSnark durable
+magnets, BEP 12 tiers, endgame and layered bandwidth; `NET-172`/`SEC-025`
+transport residuals; global privilege separation and core write-denying
+policy; Android device/UI/SAF, SELinux/AppArmor enforcing, service and
+package runtime evidence; and the full current-revision manual CI
+matrix. No compiler, CTest, sanitizer, fuzzer, Gradle/device, Java peer,
+mixed router, package or workflow run was performed for this worktree
+batch.

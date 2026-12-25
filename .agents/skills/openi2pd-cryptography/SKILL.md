@@ -425,10 +425,24 @@ cannot establish successful export of its private scalar.
   their documented fallback. RSA-4096 excess signing data is bounded.
 - `PrivateKeys::FromBuffer` uses a `ScopeExit` reset guard and dismisses it only
   on final success. Do not chain an already-offline signing key.
+- `SecureBytes` owns `PrivateKeys` signing/offline key bytes,
+  `B33OfflineKeys`, `LocalEncryptionKey::priv`, `Destination` LeaseSet
+  secret and streaming blinding auth secrets. It cleanses the full
+  allocated capacity on destruction, clear, assignment, resize/shrink,
+  reallocation and move (including failure paths), keeps bytes beyond
+  `size()` zero, copies on move and cleanses the source capacity, caps
+  capacity at 16 MiB and gives the strong exception guarantee. `swap`
+  exchanges ownership without cleansing; do not add implicit vector/string
+  conversions. Callers must bound inputs before conversion and scrub their
+  own temporary views/outputs. Residual secret copies in `std::string`/
+  `std::vector` APIs (compatibility `ParseLeaseSetSecretOption`, I2CP
+  blinding info/secret vectors, config/auth strings) remain outside the
+  full-capacity guarantee and must be migrated or reported honestly.
 - LeaseSet2 DH/PSK producer and reader paths use scoped cleansing for
-  `authInput`, HKDF `okm`, and the producer's `authSalt`. This does not cover
-  copied client-key containers or serialized buffers; keep those separate in
-  CRY-237 and review every early return when extending these paths.
+  `authInput`, HKDF `okm`, and the producer's `authSalt`. This does not make
+  all compatibility copies or serialized buffers capacity-safe; review
+  every early return when extending these paths and keep CRY-237 residuals
+  explicit rather than claiming complete secret-container coverage.
 - The current published validation run reported an EdDSA verifier stack
   underflow with unsymbolized frames. Preserve it as unresolved until exact
   symbols identify the read; valid-signature verification is a positive
@@ -468,7 +482,28 @@ cannot establish successful export of its private scalar.
   `test-signature-identity-hardening` includes partial provider output,
   expired authorization and mismatched field widths.
 - The I2PControl certificate/key pair is verified before use and TLS
-  contexts set an explicit 1.2 floor.
+  contexts set an explicit 1.2 floor. The I2PControl administrative
+  password now uses the native
+  `openi2pd-i2pcontrol-v1 pbkdf2-hmac-sha256 <iterations> <salt> <key>`
+  artifact (`daemon/I2PControlCredential.h`): PBKDF2-HMAC-SHA256 with a
+  fresh 16-byte CSPRNG salt, 32-byte key, canonical lowercase hex,
+  100000..2000000 iterations (default 600000), bounded UTF-8 password
+  without controls and constant-time derived-key comparison. It is not
+  Java bcrypt and must not silently accept or emit `$2a$10$`. A present
+  artifact is authoritative; legacy `i2pcontrol.password` is migration
+  input only while it is absent and is cleansed. Never log the password,
+  derived key, salt operands or encoded artifact; cleanse encoded and
+  delegated read buffers. An ambiguous failed replacement locks
+  authentication and further password changes.
+- Address-book subscription HTTPS must use TLS 1.2 or newer, `verify_peer`,
+  SNI and the probed DNS-name hostname setter, system trust plus bounded
+  operator anchors under `certificates/ssl` (`.crt`/`.pem`/`.cer`/`.der`,
+  regular non-symlink, valid time window, bounded file/entry/total bytes,
+  DER SHA-256 deduplicated). Invalid or unsafe anchor entries fail closed.
+  Redirects are capped at five I2P-only hops, reject HTTPS-to-HTTP
+  downgrade, fragments and controls, and never move metadata/validators
+  from the original source identity. These are policy boundaries, not
+  proof of live TLS/provider behavior.
 - NSR timer lifecycle, provider PQ transcripts, Java type-8/blinding/NTCP2
   `pq` vectors, restricted-provider lanes, LibreSSL/OpenSSL 4 builds and
   ASan/UBSan/TSan crypto runs remain pending manual CI. `test-x25519-rfc7748`
@@ -485,6 +520,16 @@ cannot establish successful export of its private scalar.
   the matching inbound tagset first consumes a tag (Java `firstTagConsumed`).
   A delayed NSR must never rewind an established tagset. Tag exhaustion marks
   the session send-exhausted but readable; the next send opens a new NS.
+- Inbound ratchet NEXT_KEY has a single pending next tagset: reject a
+  second pending key, require at least 128 consumed tags on the current
+  inbound ES tagset, publish the pending pointer before generating its
+  tags, and send the reverse key until the first authenticated tag of the
+  new set promotes that exact set. Shorten the superseded tagset to 30
+  seconds with monotonic expiry that never extends; keep out-of-order old
+  tags decryptable until then. Promote the matching pending NSR send
+  split and confirm NSR delivery tokens on first tag, and drop both sets
+  on termination/expiry/cleanup. Keep the separate 8-split/180-second
+  reply-tagset cap and 128-entry ACK-request map.
 - New Session Reply allows only DateTime/Garlic/Options/Padding; Termination,
   NEXT_KEY, SessionID, ACK and unknown blocks are rejected before side effects.
   `crypto.ratchet.inboundTags` is capped at 320; the anonymous one-time NS
@@ -556,7 +601,8 @@ cannot establish successful export of its private scalar.
   nonzero legacy key and provider support) before publishing a LeaseSet2;
   failure must leave the prior key map/publication untouched. OpenSSL 4.1 was
   exercised by the moving 4.x lanes while 4.0.x remains a documented coverage
-  gap; CRY-237 capacity-wide secret cleansing remains open.
+  gap; CRY-237 is Implemented / static for `SecureBytes`-owned containers,
+  while residual `std::string`/`std::vector` secret copies remain open.
 
 - RSA verification default is strict: `IdentityEx`/`PrivateKeys` use Java
   byte-array `SHA*withRSA` DigestInfo; pass `RawDigest` explicitly only for

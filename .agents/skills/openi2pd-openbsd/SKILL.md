@@ -111,6 +111,21 @@ skill without abandoning pending tasks. Ask for:
 
 ## Known issues and decisions
 
+- Protocol v7 adds the Unix fixed router-file read family
+  (`RouterStorageReadRequest` 46 / `RouterStorageReadReply` 47): fixed file
+  IDs 1..4, length query with limit 0 or 1..32768 bytes, generation/file-id
+  echo, no descriptors, worker-side no-follow regular/single-link/owner/size
+  validation and buffer scrubbing. OpenBSD still cannot respawn an exec'ed
+  data or router-storage worker after the runtime pledge, so a lost worker
+  remains terminal until daemon restart; never promise post-pledge respawn.
+  A configured router-storage or router-signer reader must be installed
+  before `RouterContext` initialization or startup fails closed.
+- I2PControl delegated credentials use `StorageArtifact::I2PControlCredential`
+  kind 14 (`i2pcontrol.passwd`, <=1024 bytes) and private input class 21.
+  The data worker synthesizes the `I2P0` absence marker only for ENOENT at
+  the fixed leaf and rejects an existing file containing that marker; the
+  delegated read buffer is cleansed. Malformed/refused artifacts fail startup
+  and ambiguous password replacement locks changes.
 - The VM's credential tests use a dedicated non-root account with
   the base system's `/var/empty` as its configured home. Assert
   directory existence and lack of write access as that account.

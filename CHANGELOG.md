@@ -9,6 +9,75 @@ openi2pd: Changelog.
 
 ## Unreleased
 
+### Functional parity completion and hardening (Implemented / static; Pending CI compilation; Pending CI tests)
+
+- Added the native versioned I2PControl credential artifact
+  (`openi2pd-i2pcontrol-v1`, PBKDF2-HMAC-SHA256 with fresh salted,
+  bounded iterations and constant-time verification), legacy plaintext
+  migration only while absent, token invalidation, `SettingsSaved`
+  reporting, fail-closed ambiguous-write locking, and delegated artifact
+  kind 14/private-input class 21 with the `I2P0` absence marker. It is
+  deliberately not byte-compatible with Java bcrypt. Disabled default
+  credentials still require loopback or peer-authenticated local sockets.
+- Made address-book HTTPS subscription fetching verify TLS 1.2+ with
+  system trust plus optional bounded `certificates/ssl` anchors, SNI and
+  hostname checks, and at most five I2P-only redirects without HTTPS
+  downgrade or cross-host metadata leakage; no CRL processing is done
+  and Java 2.14.1 itself does not perform verified `.i2p` HTTPS.
+- Implemented I2CP delivery-status parity: full status table 0..23,
+  `reliability=none` suppression, bounded 256-entry pending delivery
+  table with CSPRNG tokens and generation/nonce fencing, ElGamal and
+  ECIES/ratchet ACK correlation, local/loopback statuses, single
+  terminal settlement and timeout, and publication-token separation.
+- Added typed live configuration `CONFIG-PREVIEW`/`ADMIN CONFIG-APPLY`
+  with 30-second single-use CSPRNG tickets bound to queue generation,
+  live revision and observed value, `live`/`restart-required` actions,
+  delegation only to existing typed bandwidth/share/notransit/loglevel
+  handlers, noop for unchanged values, and no generic config writer.
+- Added `SecureBytes` full-capacity secret cleansing for B33 offline
+  keys, identity private keys, local encryption keys, destination
+  lease-set secrets and streaming blinding auth secrets, with documented
+  residual compatibility string/vector holders.
+- Completed I2PSnark bounded parity: HTTP tracker connect/body-inactivity
+  phases and BEP 15 retransmission/backoff budgets, stable transaction
+  payloads, distinct Java 1,638,400-byte BEP 9 peer metadata ceiling
+  (local metainfo remains 8 MiB), disk-plan/service-commit split for
+  `TorrentsTunnel::InitTorrentFiles`, and Android private-root
+  `TORRENT-CREATE-V1` options plus `TORRENT-CREATE-CANCEL` UI with
+  localized strings.
+- Implemented HTTP server-tunnel keep-alive/pipelined second-request
+  policy with per-request policy/header evaluation, strict framing,
+  bounded pipeline and request caps, phase deadlines and no raw
+  forwarding of coalesced bytes.
+- Added Streaming per-destination/session access-list, blacklist,
+  immutable startup blacklist and `limitAction` options with silent
+  access denials, bounded Java peer-token parsing and per-port overrides.
+- Guarded ratchet inbound NEXT_KEY with current/pending tagset tracking,
+  a 128 consumed-tag floor, first-authenticated-tag promotion, weak
+  references and 30-second non-extending previous-tagset expiry.
+- Extended IPC to protocol 7 with descriptor-free fixed-router-file reads
+  (types 46/47, fixed ids, 32 KiB cap, generation echo, scrubbed
+  failure/absence, fail-closed delegated-storage reader guards and
+  bounded signer worker retirement/disown/signature cleansing).
+- Aligned reviewed Java master reseed anchors/default source
+  (`operator@tidepeers.org`, renewed `creativecowpat@mail.i2p`,
+  `https://reseed.tidepeers.org/` and OpenBSD PLIST), clamped tunnel
+  quantities to 1..16, keyed Yggdrasil `0200::/7` NTCP2 admission peers
+  by `/128`, and made SSU2 endpoint substitution use a non-creating
+  profile snapshot. Upstream `openssl` `af5ec421..711b026c` was reviewed
+  with `528eb669` already implemented; stable target remains Java 2.14.1.
+- Prepared new regressions `test-i2pcontrol-credential`,
+  `test-addressbook-subscription-tls`,
+  `test-addressbook-subscription-redirects`,
+  `test-i2ptunnel-server-http`, `test-secure-bytes`,
+  `test-tui-live-config` and `test-i2cp-delivery-status`, plus extended
+  protocol/storage/ratchet/streaming/torrent/address-book/TUI/Android
+  tests and `check-control-security.cmake` source-contract pins, and
+  synchronized parity/tracking registers. All items are Implemented /
+  static, Pending CI compilation and Pending CI tests; no compiler,
+  CTest, sanitizer, Gradle/device, Java peer, package or workflow ran for
+  this worktree, and the historical 4.1.0 release remains unchanged.
+
 ### Multi-distribution packaging, AppArmor, reproducibility and compatibility (Implemented / static; Pending CI compilation; Pending CI tests)
 
 - Added the packaging documentation index (`docs/packaging/README.md`),

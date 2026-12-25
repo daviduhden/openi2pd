@@ -34,6 +34,13 @@ Use with `SKILL.md`. The protocol document remains authoritative.
   cannot name arbitrary config keys or filesystem paths. Read
   `docs/tui-ipc.md` for the normative limits and closed administrative set, and
   `docs/torrent/ipc.md` for torrent command/response/queue bounds.
+- `CONFIG` reports each option's compiled `action`; `CONFIG-PREVIEW` validates
+  one typed value against the effective runtime value and only issues a
+  one-time 30 s ticket (max 32) for live options. `ADMIN CONFIG-APPLY` consumes
+  the ticket once, checks generation, revision, live option, normalized
+  proposal and observed value, delegates only to existing typed live handlers
+  and never writes files or changes the option map. Restart-required options
+  never issue a ticket; reuse/expiry/stale generation or value rejects.
 - Slow/abusive clients cannot block the service thread; queues are bounded and
   backpressure is explicit.
 - Shutdown/restart closes the transport, removes the Unix socket and does not
@@ -52,6 +59,8 @@ Use with `SKILL.md`. The protocol document remains authoritative.
 ## Test map
 
 - `test-tui-protocol`: codec/grammar/limits.
+- `test-tui-live-config`: CONFIG action metadata, preview ticket contract and
+  typed CONFIG-APPLY delegation/ticket expiry/revision/generation/no-write.
 - `test-tui-ipc-regression`: typed admin queue and daemon behavior.
 - `test-tui-terminal`: terminal abstraction.
 - `test-tui-pipe-name`: platform pipe naming.

@@ -62,3 +62,52 @@ These are Prepared / not executed. No compiler, CTest, Gradle, Java peer,
 mixed-router exchange, package or workflow ran locally; all remain Pending
 CI compilation and Pending CI tests. Open residuals stay listed in
 `remaining-work.md`, `TODO.md` and the parity register.
+
+## December 25 static continuation
+
+Status: Implemented / static; Pending CI compilation; Pending CI tests.
+No manual workflow was dispatched for this worktree, and no compiler,
+CTest, Gradle/device, Java peer, package, service or sanitizer run
+exists. The historical 4.1.0 and 2026-12-25 earlier-candidate runs remain
+historical evidence only and do not validate these changes.
+
+Prepared but unexecuted on the current worktree:
+
+- New CTest targets registered in `tests/CMakeLists.txt`:
+  `test-i2pcontrol-credential`, `test-addressbook-subscription-tls`,
+  `test-addressbook-subscription-redirects`,
+  `test-i2ptunnel-server-http`, `test-secure-bytes`,
+  `test-tui-live-config`, `test-i2cp-delivery-status`.
+- Extended tests: `test-i2pcontrol-parity`,
+  `test-i2ptunnel-http`, `test-addressbook-subscription-cadence`,
+  `test-streaming-limitaction`, `test-eciesx25519-ratchet-session`,
+  `test-ratchet-tag-publication`, `test-privsep-protocol`,
+  `test-datastorage-client`, `test-datastorage-worker`,
+  `test-datastorage-protocol`, `test-router-storage`,
+  `test-artifact-storage`, `test-routercontext-update-race`,
+  `test-torrents-admission`, `test-torrents-security`,
+  `test-torrents-engine-interop`, `test-torrents-verify-parity`,
+  `test-torrent-bencode`, `test-tui-protocol`, `test-su3-bounds`,
+  `test-tunnelpool-build-backoff`, `test-ntcp2-handshake-bounds`,
+  `test-router-profile-race`, `test-i2cp-blinding-info`,
+  `test-i2cp-session-lifecycle` and Android `TorrentControlTest`.
+- Static pins: `tests/check-control-security.cmake` adds credential,
+  artifact, protocol v7, ratchet, SecureBytes, streaming access,
+  HTTP keep-alive, subscription TLS/redirect, tracker deadline, BEP 9,
+  torrent init split and live-config contracts, and includes
+  `tests/check-ci-runtime-contracts.cmake` (not separately modified).
+- Documentation/register sanity performed for this batch: TSV column and
+  row counts, unique proposal IDs, status/priority totals, test row
+  uniqueness, `git diff --check` on the documentation files, and the
+  compile-free documentation relative-link/anchor check
+  (`perl tools/scripts/check-doc-links.pl docs`: 153 Markdown files OK).
+  These are text-only checks, not project compilation, CTest, project
+  validator or workflow evidence.
+
+Required dynamic lanes before any `VALIDATED` or `EQUIVALENT` claim:
+Linux/OpenSSL 3.x/4.x, OpenBSD, Windows, Android JVM/UI/device,
+Validation (source docs, control-security/checkers, ASan/UBSan, TSan,
+bounded fuzzing), Packaging/service/distribution and opt-in Java
+interoperability/exchange lanes. Global privilege separation, Android
+device/UI, SELinux/AppArmor enforcing and package runtime evidence remain
+open beyond these pending runs.

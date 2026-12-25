@@ -761,10 +761,21 @@ A typed null completion and an allocation exception are separate paths.
   as `Complete()`, the control snapshot and the RPC file list can wait behind
   a stuck worker; that is bounded and cycle-free but is a known residual, not
   a guarantee.
-  `TorrentsTunnel::InitTorrentFiles` still runs on the disk worker; per-file
-  operations are
-  serialized, but its remaining Torrent-level mutation is not yet split into a
-  disk phase plus service-thread commit.
+- `InitTorrentFiles` is split into a disk-domain observation plan and a
+  service-domain commit. `BuildTorrentInitPlan` must not mutate `Torrent`,
+  `TorrentFile` or `Piece` state (POSIX two-link promotion is the only
+  storage mutation and remains storage-owned); it returns paths, presence,
+  part flags, payload/scratch/resume observations, temporary scratch creation
+  and error/generation markers. `CommitTorrentInitPlan` runs on the service
+  thread, validates transfer generation, exact live instance/hash and stopping
+  state, installs delegated resume persistence before file capabilities,
+  applies all file paths/parts/payloads together, adopts scratch on the
+  service thread, releases unused scratch worker handles on the disk queue,
+  and sets the capacity gate once on every success/stale/malformed/error path.
+  Local verification starts only from committed observations and hashed
+  results; never claim files from a resume bitfield alone. `PieceScratch`
+  destructors perform no IPC; `ReleaseWorkerHandle` releases delegated handles
+  on the disk queue.
 - `TorrentPayloadStorage` is a header-only interface implemented by
   `Torrents.cpp`; do not look for a separate implementation unit.
 - Original info bytes, consent for `ut_comment`, private-swarm suppression and
@@ -851,12 +862,21 @@ A typed null completion and an allocation exception are separate paths.
   clears it. Corrupt-peer charging is bounded and best-effort (last applied
   contributor, 64-entry in-memory table, three strikes, no persisted ban).
 - Tracker dispatch preserves the failure ladder; HTTP announces are
-  single-flight per `(torrent, slot)` (cap 16) with one 8 s write/read deadline,
-  and registry slots are reference-counted/reused without renumbering. BEP 15
-  stays outside the HTTP registry. BEP 12 ordered tiers remain open.
-  Give each pending HTTP or datagram operation its own slot reference
-  before publication. Test membership edits and catalog reset with a
-  pending request, then duplicate admission, cancellation and timeout.
+  single-flight per `(torrent, slot)` (cap 16) and registry slots are
+  reference-counted/reused without renumbering. HTTP tracker phases use a
+  45 s connect/header timeout, 60 s body inactivity reset by received chunks,
+  and 5 s for a fast stopped connect; the same admission re-arms remaining
+  phase budget instead of treating an intermediate wakeup as failure. BEP 15
+  stays outside the HTTP registry and follows Java's retransmission ladder:
+  15 s base doubled per consecutive failure to 120 s, at most three resends,
+  60 s overall/45 s connect reserve and 5 s fast budget; resends reuse the
+  exact transaction ID and bytes, stale/orphan replies and expired requests
+  retire, connect timeout/error clears the connection ID and increments
+  failures, announce timeout keeps a still-valid connection ID, and a
+  successful connect response resets failure count. BEP 12 ordered tiers
+  remain open. Give each pending HTTP or datagram operation its own slot
+  reference before publication. Test membership edits and catalog reset with
+  a pending request, then duplicate admission, cancellation and timeout.
   Retire removed tracker IDs, peer lists and backoff before slot reuse.
   The BEP 15 transaction map caps at MAX_NUM_TRACKERS and distinguishes
   connect from announce even after an owner expires. Check local port
@@ -1030,9 +1050,11 @@ A typed null completion and an allocation exception are separate paths.
   document ID queries fail closed, and control ownership is bound to exact
   `(uid,pid)`. Torrent inbound/outbound peer handlers must check
   `AddHandler`'s boolean and terminate the candidate on refusal so it cannot
-  escape `ClearHandlers`/`Stop`. `TorrentsTunnel::InitTorrentFiles` still
-  performs discovery/mutation on the disk worker; keep it tracked pending a
-  service-commit split.
+  escape `ClearHandlers`/`Stop`. `TorrentsTunnel::InitTorrentFiles` now
+  delegates disk observation to `BuildTorrentInitPlan` and applies state only
+  through the generation/instance-checked service `CommitTorrentInitPlan`;
+  keep `Torrent::m_Error` atomic because storage failures may still be
+  recorded before the commit.
 
 - Java 2.14.1 bounded tracker/peer rules (PROP-2056/2057): HTTP tracker
   connections default to port 80 and include an explicit URL port in
@@ -1046,8 +1068,13 @@ A typed null completion and an allocation exception are separate paths.
   throttle before sending a ping query.
 - Extension handshake rules: advise `ut_metadata` for magnet acquisition,
   but emit `metadata_size` only when valid non-empty info exists (omit it
-  for magnet mode; zero poisons Java `MagnetState`). Reject/clear incoming
-  `metadata_size` outside 1..8 MiB. Emit `p` (6881) and `upload_only=1`
+  for magnet mode; zero poisons Java `MagnetState`). BEP 9 peer metadata has
+  the distinct Java ceiling `MAX_PEER_METADATA_SIZE = MAX_NUM_TORRENT_PIECES
+  * 20 * 5 / 4 == 1,638,400` bytes (100 blocks); local parsing, import,
+  creation, HTTP metadata fetch and persistence keep the 8 MiB
+  `MAX_TORRENT_METADATA_SIZE`. Reject/clear incoming `metadata_size` outside
+  1..1,638,400 and never advertise a larger info dict to peers. Emit `p`
+  (6881) and `upload_only=1`
   only when `IsComplete() && !IsSwarmSeed()`. Private announce contacts
   only primary `announce` (ignores `announce-list`), announce parameters
   append to existing query strings, initial discovery sends
@@ -1059,10 +1086,22 @@ A typed null completion and an allocation exception are separate paths.
   construct the final size directly (`std::vector<uint8_t> body(size);`)
   instead of suppressing the warning. Keep status/error tests on the same
   explicit byte-pointer types.
-- Keep explicit residuals: tracker deadlines, UDP transaction
-  retransmission/backoff, Java's 1,638,400-byte BEP 9 peer ceiling versus
-  the native unified 8 MiB ceiling, and Android UI `TORRENT-CREATE-V1`/
-  cancel commands (Android currently sends legacy `TORRENT-CREATE` only).
+- Android private-root torrent creation now sends `TORRENT-CREATE-V1`
+  (single safe basename source, auto or power-of-two 16 KiB..64 MiB piece
+  size, public/private, trackers as flat one-tier lines or explicit
+  contiguous `tier:URL` rows from 0 without mixing/empty/gaps, max 100
+  records, <=2048-byte token, <=4096-byte request line, private requires at
+  least one tracker, existing I2P-only tracker validation) and offers an
+  engine `TORRENT-CREATE-CANCEL` action separate from SAF creation cancel.
+  The catalog selection is rechecked against the current session revision
+  before submission; status/progress parsing clamps counters and uses the
+  four Android catalogs. Do not widen the JNI command allowlist for these
+  verbs (they are already admitted).
+- Keep explicit residuals: BEP 12 ordered tiers, per-file recheck, durable
+  upload-slot/bandwidth scheduling, live tracker/DHT/peer interoperability,
+  and Android device/UI validation. The BEP 9 1,638,400-byte peer ceiling,
+  HTTP/UDP tracker deadlines and `InitTorrentFiles` split are Implemented /
+  static only; no dynamic evidence exists.
 - `test-torrents-security` prints a `[test] <case>` marker to stderr before
   every case. CTest captures it and shows it on failure, so a platform crash
   without a stack trace still identifies the executing case; keep the marker

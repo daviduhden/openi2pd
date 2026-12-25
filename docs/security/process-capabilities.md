@@ -44,8 +44,8 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 | Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`. Foreground/stdout is rejected because worker stdio is `/dev/null`; `privsep.log` requires file or syslog. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock restricts writes to the configured log file and reads to that file plus optional `/etc/localtime` (never keys, configuration or data paths) with no `EXECUTE` or parent-directory reuse; Landlock is required and fails closed if unavailable; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame and the filesystem domain is installed before any `LogRecord` is accepted | Low-privilege AppContainer (no `internetClient`) with an append-only log handle delegated after authenticated pipe binding. Pending runtime checks |
 | Supervisor (on-demand storage broker disabled) | The supervisor is a separate process owning one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named pipes and Job Objects for supervised log and fixed-file workers |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | Optional direct SSU2 datagrams and NTCP2 TCP relays under Landlock/seccomp allowlists (`privsep.network`, `privsep.ntcp2`). Other sockets and transports remain in the core | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
-| Storage workers | Router-storage owns the four fixed router files; the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt` and `destinations/<b32>.<type>.dat`. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with no persistent directory ACL grant: the parent pins the file or root and delegates parent-backed per-operation handles after authentication (fixed-file staging, read and mapping handles). Protected pipe DACL; Job Object/mitigations. Fixed router writes only, with final replacement in the parent; `GrantAppContainerPath` is a standalone test helper with no production caller |
-| Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
+| Storage workers | Router-storage reads and writes the four fixed router files (v7 read family on Unix); the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt`, `destinations/<b32>.<type>.dat` and the fixed `i2pcontrol.passwd` credential leaf. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with no persistent directory ACL grant: the parent pins the file or root and delegates parent-backed per-operation handles after authentication (fixed-file staging, read and mapping handles). Protected pipe DACL; Job Object/mitigations. Fixed router writes only, with final replacement in the parent; `GrantAppContainerPath` is a standalone test helper with no production caller |
+| Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; it requires delegated router storage and the v7 router read capability; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
 | TUI | Separate client; local UNIX socket 0600 | Same | Win32 console over a local named pipe |
 
 The supervisor is spawned while the core is unpledged. Its active and reserve
@@ -111,13 +111,27 @@ Descriptor contract: 3 = channel, 4 = inherited storage root (OpenBSD),
 
 With `privsep.artifacts=true` the core installs a `DataStorageClient` as the
 only writer for the netDb RouterInfo cache, peer profiles, destination key
-artifacts, garlic tag files and fixed address-book state. The worker validates
+artifacts, garlic tag files, fixed address-book state and the hashed
+I2PControl credential. The worker validates
 the delegated root and creates fixed `0700` directories before applying the storage
 policy; it has no network capability. Names are canonical (44-character I2P
 base64 identity hash, base32 or `<52-char b32>.<keyType>`), re-encoded and compared
 before use; separators, NUL, `..`, drive colons, symlinked/hardlinked or
 foreign-owned targets are rejected, and writes use fixed staging slots plus an
 atomic no-follow replace.
+
+The current IPC envelope is protocol version 7. Version 6 added the Linux
+direct network workers; version 7 adds the Unix fixed-router-file read family
+on the router-storage worker. A configured router-storage worker or router
+signer requires the installed router persistence reader and fails startup
+without it; a version-6 worker rejects v7 frames. The data-storage inventory
+adds artifact kind 14 and private-input class 21 for the fixed private
+`i2pcontrol.passwd` leaf (maximum 1,024 bytes). The worker synthesizes the
+`I2P0` absence marker only for `ENOENT` at that leaf and rejects an existing
+file containing that marker, so a stored file cannot spoof absence. Pending
+staged credential chunks and credential reply buffers are cleansed on
+completion, cancellation and failure. The I2PControl TLS certificate/key
+pair is a separate pre-provisioned input and is not part of kind 14.
 
 On Linux and OpenBSD the artifact worker also serves the closed
 `ReadPrivateLeaf` inventory. It covers managed tunnel profiles and
@@ -127,7 +141,8 @@ import. The worker opens one file per bounded snapshot and the
 client verifies every chunk against the request and its generation.
 The core receives the bytes needed by the consumer. This does not
 isolate signing authority. RouterInfo and peer profile reads have
-separate delegated operations. Early network-plan loading, directory
+separate delegated operations; fixed router-file reads use the v7
+router-storage family and never accept a path. Early network-plan loading, directory
 enumeration and expiry metadata still use core access. A selected
 delegated path cannot retry through the local filesystem.
 

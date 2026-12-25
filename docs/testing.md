@@ -254,8 +254,10 @@ is prepared for the optional libFuzzer target.
   and trailing data;
 - field escaping/unescaping, empty/oversized field names and daemon-to-client
   framing;
-- the read-only, typed `CONFIG` allowlist, argument rejection and absence of a
-  `CONFIG-SET` writer;
+- the read-only, typed `CONFIG` allowlist with per-option live/restart-required
+  actions, `CONFIG-PREVIEW` key/value validation, ticket-only
+  `ADMIN CONFIG-APPLY` parsing and the absence of a generic `CONFIG-SET`
+  writer;
 - bounded `CONNECTIONS`, `NETDB-ROUTERS`/`NETDB-LEASESETS` and `SERVICES`
   requests, including limit clamping;
 - typed error-code names preserved by the client;
@@ -333,9 +335,10 @@ is the meaningful validator. `tests/test-kad-dht.cpp` exercises deterministic
 Kademlia insertion/removal/promotion/clear/filter-owner paths through
 `std::unique_ptr` trees. `tests/test-addressbook.cpp` parses in-memory
 hosts/identity forms without starting storage, resolvers or a network.
-`tests/test-privsep-protocol.cpp` covers v5/v1 frame negotiation and the v5 `WorkerHello` proof,
-typed `Error` replies, the shared endpoint allowlist, fallible path encoders and
-text/record bounds. `tests/test-privsep-linux-ipc.cpp` exercises raw
+`tests/test-privsep-protocol.cpp` covers v7/v1 frame negotiation, per-type
+version floors (including v7-only fixed-router-file read types 46/47), the v5
+`WorkerHello` proof, typed `Error` replies, the shared endpoint allowlist,
+fallible path encoders and text/record bounds. `tests/test-privsep-linux-ipc.cpp` exercises raw
 `SOCK_SEQPACKET` framing, credentials, descriptor ownership, validated channel
 adoption (including AF_UNIX/SO_PASSCRED and rejection of a pre-queued record),
 zero-length records and empty-record flood bounds, ancillary-data rejection,
@@ -1187,3 +1190,78 @@ build retains its failure status and the original job deadline. Full
 CTest requires build success. Match each staged sanitizer image to
 its hash and revision, then inspect JUnit for execution evidence.
 See the [build regression index](BUILD-REGRESSIONS.md).
+
+
+## Comprehensive parity and hardening regressions (2026-12-25, static)
+
+All tests in this continuation are registered in `tests/CMakeLists.txt` with the
+normal 120 s / sanitizer 300 s timeout and common labels as applicable. They are
+Implemented / static, Pending CI compilation and Pending CI tests; no compiler,
+CTest, sanitizer, fuzzer, Gradle/device, live network or Java peer run exists
+for them.
+
+New focused targets:
+
+- `test-i2pcontrol-credential` — PBKDF2-HMAC-SHA256 canonical artifact
+  round trip, wrong-password rejection, fresh salt, strict/canonical parser and
+  private-file checks, atomic replacement, legacy plaintext precedence only
+  when the artifact is absent, malformed/refused artifact failure, password
+  change states, `SettingsSaved` boolean, default-password listener policy,
+  ambiguous-write locking and delegated artifact 14/private class 21 fixtures.
+  It uses temporary files and local KDF operations only.
+- `test-i2ptunnel-server-http` — loopback TCP backend and in-memory streaming
+  fixture: two coalesced requests handled sequentially with fresh backends,
+  per-request policy and header rewriting, and a denied second request that
+  never opens a backend. It is not a live I2P peer or device test.
+- `test-addressbook-subscription-tls` — in-memory BIO handshakes with a
+  temporary test CA/leaf; TLS 1.2 floor, mandatory peer verification, SNI and
+  hostname checks, validity windows and bounded `certificates/ssl` anchor
+  parsing including symlink/hardlink and size rejections. No socket, destination
+  or network is used.
+- `test-addressbook-subscription-redirects` — response classification, URL
+  parsing, relative/absolute `Location` resolution, five-hop limit, HTTPS
+  downgrade refusal, host-change resolution, dot-segment normalization and log
+  redaction. No socket or TLS context runs.
+- `test-secure-bytes` — full-capacity cleansing on destruction, clear,
+  assignment, move, resize/shrink, reallocation, swap and allocation-failure
+  paths; embedded secure containers (`PrivateKeys`, `B33OfflineKeys`,
+  `LocalEncryptionKey`, destination lease-set secret) and the
+  `ParseLeaseSetSecretOption` parser via a zeroed-capacity wipe observer. No
+  secret is logged.
+- `test-tui-live-config` — snapshot live/restart-required actions,
+  `CONFIG-PREVIEW` typed validation, one-time 30 s ticket expiry/replay,
+  admin-generation/config-revision/observed-value checks, no-op outcomes and
+  exact delegation to the four live handlers through a fake executor. No
+  configuration file is opened or written.
+- `test-i2cp-delivery-status` — real loopback sockets and deterministic
+  in-process garlic sessions: complete 0..23 status handling (including BadOptions 12 and NetworkFailure 9),
+  `i2cp.messageReliability=none` suppression, 256 pending limit, ACK-driven
+  GuaranteedSuccess, timeout Expired/BestEffortFailure, ElGamal clove token and
+  ECIES ACK correlation, loopback/local delivery and no double/late reports.
+  No router, tunnel or external network is used.
+
+Extended prepared targets: `test-privsep-protocol`, `test-router-storage`,
+`test-datastorage-protocol`, `test-datastorage-worker`, `test-datastorage-client`,
+`test-artifact-storage`, `test-i2pcontrol-parity`,
+`test-addressbook-subscription-cadence`, `test-i2ptunnel-http`,
+`test-streaming-limitaction`, `test-eciesx25519-ratchet-session`,
+`test-ratchet-tag-publication`, `test-torrents-admission`,
+`test-torrents-security`, `test-torrents-engine-interop`,
+`test-torrents-verify-parity`, `test-torrent-bencode`, `test-tui-protocol`,
+`test-i2cp-blinding-info`, `test-i2cp-session-lifecycle`,
+`test-tunnelpool-build-backoff`, `test-ntcp2-handshake-bounds`,
+`test-routercontext-update-race`, `test-su3-bounds` and Android
+`TorrentControlTest` (private-root V1 dialog options, tracker tiers, catalog
+revision and separate engine/SAF cancellation).
+
+Static checker pins: `tests/check-control-security.cmake` now also pins the
+I2PControl credential format/security contracts, data-storage kind 14/class 21
+inventory, protocol v7 fixed-router read family, ratchet NEXT_KEY limits and
+first-tag promotion, `SecureBytes` capacity wiping and container ownership,
+streaming access/blacklist policy, HTTP server keep-alive state machine and
+bounded forwarding, subscription TLS/redirect policy, tracker phase deadlines,
+BEP 9 peer metadata ceiling, torrent initialization disk/service split and TUI
+live-config preview/ticket/apply contracts. `tests/CMakeLists.txt` registers
+the seven new targets and their labels; `build-system-static` continues to
+require every checked-in `test-*.cpp` and fuzz source to be named. These are
+compile-free source checks, not dynamic validation.

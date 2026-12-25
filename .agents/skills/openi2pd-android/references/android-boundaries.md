@@ -18,7 +18,7 @@ Use with `SKILL.md`. This is a static boundary map.
 | Router Binder | `IRouterControl`, `IRouterObserver`, `RouterControlOp`, `RouterControlClient`, `RouterControlEndpoint`, `RouterControlCodec` | bind by UID/PID, retire by generation, page immutable replies |
 | JNI | `I2PD_JNI`, `i2pd_android.cpp`, `DaemonAndroid.*` | worker-thread calls, bounded strings/arrays |
 | Config | `RouterConfigStore`, preferences XML | line-based validation; no UI-thread disk I/O |
-| Torrent control | `TorrentControl`, `TorrentsFragment` | typed commands/snapshots via bounded JNI |
+| Torrent control | `TorrentControl`, `TorrentsFragment` | typed commands/snapshots via bounded JNI; private-root `TORRENT-CREATE-V1` plus separate engine `TORRENT-CREATE-CANCEL` vs SAF cancel, four-catalog strings |
 | SAF broker | `TorrentSafStorage*`, `TorrentSafCreator`, AIDL, JNI | separate non-exported process, URI authority |
 | Build | `app/build.gradle`, `cpp/CMakeLists.txt`, vcpkg triplet | minSdk 29, Java 25, NDK r30, no privsep in JNI graph |
 
@@ -56,6 +56,10 @@ Use with `SKILL.md`. This is a static boundary map.
    descriptors and verify identity/size; no recursive deletion.
 10. Grant mutation and status reads (`select`/`detach`/`status`) run on the
     service SAF lane; a Fragment never queries live URI permissions.
+11. Torrent creation separates private-root engine jobs (`TORRENT-CREATE-V1`,
+    cancel by `TORRENT-CREATE-CANCEL`) from SAF document creation/cancel;
+    validate trackers/tiers/piece size and the current catalog revision before
+    submit, and keep all new UI strings in the four locale catalogs.
 
 ## Test map
 

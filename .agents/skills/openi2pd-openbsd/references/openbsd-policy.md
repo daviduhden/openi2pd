@@ -24,6 +24,10 @@ manual CI work.
 
 ## Non-negotiable rules
 
+- No post-pledge worker respawn/exec; a lost storage worker is terminal until
+  daemon restart. Router-storage reads use protocol v7 fixed-file requests
+  (IDs 1..4) or the worker rejects them; I2PControl credential artifact kind
+  14/private class 21 requires the `I2P0` absence-marker anti-spoof check.
 - No `SCM_RIGHTS` directory descriptor after `pledge`.
 - No `execpromises` assumption for a child that must install its own policy.
 - No unsandboxed fallback when isolated storage was requested.

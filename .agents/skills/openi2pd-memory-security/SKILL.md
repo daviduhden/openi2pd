@@ -861,9 +861,16 @@ so asynchronous lookups complete even when registration is refused.
   remain SEC-025.
 - `TorrentFile` serializes `Save`/`Load` with `OpenLocked`/`CloseLocked`;
   never call the public `Open()`/`Close()` from inside a locked disk path, and
-  keep `GetFullFilePath()` by value. `InitTorrentFiles` still runs on the disk
-  worker, so its remaining object mutation is only partially mitigated by this
-  per-file lock.
+  keep `GetFullFilePath()` by value. `InitTorrentFiles` now separates disk
+  observation (`BuildTorrentInitPlan`, no live object mutation except
+  storage-owned POSIX two-link recovery) from service commit
+  (`CommitTorrentInitPlan`), which validates transfer generation, exact live
+  instance/hash and stopping state before applying resume persistence, file
+  paths/parts/payload capabilities, scratch adoption and the capacity gate as
+  one service-thread publication. Scratch is tunnel-scoped; unused worker
+  handles are released on the disk queue (`PieceScratch::ReleaseWorkerHandle`)
+  and destructors perform no IPC. Preserve stale/malformed cleanup and the
+  single capacity assignment on every path.
 - Proxy handshakes are bounded: SOCKS stores pipelined bytes in
   `m_DeferredAuthInput` and resynthesizes the receive path from
   `SentSocksResponse`; do not parse request bytes before the RFC 1929 reply
@@ -874,6 +881,34 @@ so asynchronous lookups complete even when registration is refused.
   `running_in_this_thread()` before `join()`; destruction from a control
   handler would self-deadlock. `I2PTunnelInfoHandler` uses lock-copied tunnel
   snapshots, never the legacy reference accessors.
+- I2PControl now keeps only PBKDF2 credential material (never plaintext after
+  bootstrap), wipes password/derived/encoded buffers, invalidates tokens on
+  change and refuses authentication while the credential state is locked. A
+  failed password write must verify the prior artifact through the same
+  backend: an intact prior state reports `WriteFailed` and keeps auth
+  working, while a missing/changed/unverifiable state locks auth and further
+  changes until restart. The delegated path reads only class 21 and never
+  falls back to local paths. Exercise malformed/oversized/wrong-owner/link
+  artifacts, absent-marker spoofing, ambiguous write rollback and ambiguous
+  lock in `test-i2pcontrol-credential`/`test-datastorage-worker`.
+- HTTP server-tunnel keep-alive/pipelining is a bounded state machine:
+  `I2PHTTPServerSession` retains coalesced bytes only in bounded pending/
+  deferred buffers, re-parses every request and opens a fresh backend with
+  forced close (except validated 101 upgrade). Client/backend writes are
+  queued with explicit byte caps and weak-owner callbacks; timers carry
+  sequence/token fences; Terminate closes backend and clears queues. Never
+  forward pre-parsed trailing bytes to a backend, reuse a gzip response on a
+  keep-alive connection, or let callbacks outlive the session/backend
+  generation. Regression: `test-i2ptunnel-http`, `test-i2ptunnel-server-http`.
+- I2CP per-message settlement uses a bounded pending table (256) keyed by a
+  CSPRNG token and owner generation+nonce, with one timer for the earliest
+  deadline. Reserve correlation only after the wrap succeeds and roll it back
+  on failure; a token settles at most once, so late lookup/ACK completions
+  after timeout or failure must emit nothing. Stop clears pending state and
+  advances generation; local delivery precedes tunnel readiness (Loopback/
+  LocalSuccess/LocalFailure), and `i2cp.messageReliability=none` suppresses
+  all status emission while delivery continues. Regression:
+  `test-i2cp-delivery-status`, `test-i2cp-session-lifecycle`.
 - The Unix I2PControl socket cleanup compares device/inode while the
   listener's bound descriptor is still alive. A regression that closes the
   old descriptor before unlink/rebind can trigger filesystem inode reuse and
@@ -1155,8 +1190,17 @@ so asynchronous lookups complete even when registration is refused.
   0600 through the descriptor; Windows rejects reparse ancestors and applies
   a protected owner/SYSTEM DACL to the handle. `test-log-lifecycle` pins
   symlink/hardlink rejection, file privacy and rotation behavior. This is
-  Implemented / static pending manual CI. Capacity-wide cleansing of secret
-  containers remains open under CRY-237.
+  Implemented / static pending manual CI. `SecureBytes` now provides the
+  capacity-wipe contract for owned secret containers: full allocated capacity
+  is cleansed on destruction, clear, assignment, resize/shrink, reallocation
+  and move (including failure paths); bytes beyond `size()` stay zero, moves
+  copy to fresh storage and cleanse the source, copies are independent,
+  capacity is capped at 16 MiB, and `swap` transfers ownership without
+  cleansing. Callers must bound inputs before constructing/converting,
+  keep borrowed views valid only for the synchronous call, and avoid implicit
+  vector/string copies; the compatibility `std::string`/`std::vector` secret
+  APIs and config/auth strings remain residuals under CRY-237. Regression:
+  `test-secure-bytes`.
 - The 2026-11-02 sanitizer batch found two test-fixture lifetime bugs where a
   parser/decoder returned `string_view` into a temporary input (blocklist and
   torrent DHT). Keep backing strings alive for the full lifetime of returned

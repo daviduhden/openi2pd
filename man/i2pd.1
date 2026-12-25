@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the openi2pd router daemon.
 .\"
-.Dd December 22, 2026
+.Dd December 25, 2026
 .Dt I2PD 1
 .Os openi2pd 4.1.0
 .Sh NAME
@@ -142,7 +142,14 @@ Bind I2PControl to a local address.
 .It Fl -i2pcontrol.port Ar port
 Bind I2PControl to a local port.
 .It Fl -i2pcontrol.password Ar password
-Set the I2PControl password.
+Set the legacy plaintext I2PControl password used only when the private
+hashed credential artifact
+.Pa i2pcontrol.passwd
+is absent.
+The artifact is a canonical versioned PBKDF2-HMAC-SHA256 record with a random
+salt and bounded iteration count; it is not byte-compatible with Java
+I2PControl.conf bcrypt.
+A present artifact is the sole authority and never falls back to plaintext.
 Prefer the configuration file and restrictive permissions over a command line
 that may be visible in the process list.
 .It Fl -tui.enabled Ar bool
@@ -167,6 +174,14 @@ but never
 Reseed from a local SU3 file or an HTTPS URL.
 .It Fl -reseed.urls Ar urls
 Use the comma-separated reseed service URLs.
+The built-in list begins with
+.Pa https://reseed.tidepeers.org/ .
+.It Fl -i2p.streaming.blacklist Ar peers
+Set the immutable router-wide startup streaming peer blacklist.
+Entries are separated by comma, semicolon or whitespace and may name local
+.I2P
+or b32 destinations.
+An oversized list fails closed and denies all peers.
 .It Fl -upnp.enabled Ar bool
 Enable or disable UPnP port mapping.
 .El

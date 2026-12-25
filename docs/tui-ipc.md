@@ -108,6 +108,7 @@ I2PDTUI/1 ADDRESSBOOK-BLOCKED [limit]
 I2PDTUI/1 ADDRESSBOOK-SUBSCRIPTIONS [limit]
 I2PDTUI/1 BLOCKLIST [limit]
 I2PDTUI/1 CONFIG
+I2PDTUI/1 CONFIG-PREVIEW <key> <value>
 I2PDTUI/1 LOGS <after-sequence> [limit]
 I2PDTUI/1 ADMIN TRANSIT ON|OFF
 I2PDTUI/1 ADMIN ONLINE ON|OFF
@@ -119,6 +120,7 @@ I2PDTUI/1 ADMIN RESTART GRACEFUL|IMMEDIATE <generation>
 I2PDTUI/1 ADMIN RELOAD TUNNELS
 I2PDTUI/1 ADMIN BANDWIDTH K|L|M|N|O|P|X
 I2PDTUI/1 ADMIN SHARE 0..100
+I2PDTUI/1 ADMIN CONFIG-APPLY <32-lowercase-hex-ticket>
 I2PDTUI/1 TRUST [offset]
 I2PDTUI/1 ADMIN FAMILY-SET <expected-name-or-dash> <new-name-or-dash>
 I2PDTUI/1 ADMIN FAMILY-SAVE <expected-saved-name-or-dash> <new-name-or-dash>
@@ -196,7 +198,9 @@ Limits:
 | Torrent records/request | 200 |
 | Torrent argument | 2048 bytes |
 | Configuration records/request | 128 |
+| Configuration key | 64 bytes |
 | Configuration value | 512 bytes |
+| Config preview tickets | 32 (30 s TTL; one-time) |
 | Socket permissions (Unix) | 0600 |
 | Server client idle timeout | 5 s |
 | Client socket I/O timeout | 3 s |
@@ -209,8 +213,9 @@ byte over it. The Windows transport applies the same limits; see
 
 ### Configuration snapshot (`CONFIG`)
 
-`CONFIG` takes no arguments and returns the effective startup configuration for
-a fixed, compiled-in allowlist. Every record is typed:
+`CONFIG` takes no arguments and returns the effective runtime/startup
+configuration for a fixed, compiled-in allowlist. Every record is typed and
+declares whether an edit can take effect live:
 
 ```
 I2PDTUI/1 OK 123
@@ -218,29 +223,80 @@ config.schema=1
 config.readonly=1
 config.option.0.name=bandwidth
 config.option.0.type=string
+config.option.0.action=live
 config.option.0.value=L
 config.option.1.name=share
 config.option.1.type=int
+config.option.1.action=live
 config.option.1.value=100
+config.option.2.name=netid
+config.option.2.type=int
+config.option.2.action=restart-required
+config.option.2.value=2
 ...
-config.count=30
+config.count=46
 ```
 
-The snapshot is served from the in-memory, finalized option map; handling the
-request never opens or writes a configuration file. `config.schema` versions
-the payload layout (currently `1`), `config.count` is the number of options
-actually emitted, and each `config.option.N` has a `name`, a `type` (`bool`,
-`int`, `uint16`, `uint32` or `string`) and a `value`.
-Booleans use `1`/`0`. The allowlist covers router identity/network settings,
-NTCP2/SSU2, UPnP, NTP, reseed verification, persistence and the TUI switch. It
-deliberately excludes private keys, passwords, credentials, certificate or key
-files, arbitrary filesystem paths, URLs, proxy endpoints and any generic
-`GetOption(name)` lookup.
+The snapshot is served from the in-memory finalized option map and runtime
+state; handling the request never opens or writes a configuration file.
+`config.schema` versions the payload layout (currently `1`), `config.count` is
+the number of options actually emitted, and each `config.option.N` has a
+`name`, a `type` (`bool`, `int`, `uint16`, `uint32` or `string`), an `action`
+(`live` or `restart-required`) and a `value`. Booleans use `1`/`0`. `CONFIG`
+stays a read-only snapshot; it reports no keys, passwords, credentials,
+certificate or key files, arbitrary filesystem paths, URLs, proxy endpoints or
+generic `GetOption(name)` lookup.
 
-String values are bounded to 512 bytes and control characters are replaced by
-spaces before the normal field escaping. At most 128 options are returned; a
-response is still subject to the 256 KiB payload limit. Unknown fields must be
-ignored, so later schemas can add fields without a new protocol version.
+Only four allowlisted options are live: `bandwidth`, `share`, `notransit` and
+`loglevel`. They display their effective runtime value. All other options are
+`restart-required` and retain their startup value. String values are bounded to
+512 bytes and control characters are replaced by spaces before normal field
+escaping. At most 128 options are returned; a response is still subject to the
+256 KiB payload limit. Unknown fields must be ignored, so later schemas can add
+fields without a new protocol version.
+
+`CONFIG-PREVIEW <key> <value>` validates one allowlisted option without
+changing router state. The key must be in the compiled allowlist (64-byte
+maximum) and the value must be a nonempty whitespace-free token of at most 512
+bytes matching the option's typed grammar and range. The reply has the
+following fields:
+
+```
+I2PDTUI/1 OK 140
+config.preview.schema=1
+config.preview.key=share
+config.preview.current=100
+config.preview.proposed=50
+config.preview.action=live
+config.preview.changed=1
+config.preview.restart=0
+config.preview.ticket=0123456789abcdef0123456789abcdef
+config.preview.ttl=30
+config.preview.notice=live
+```
+
+`action` is `live`, `restart-required` or `invalid`. `changed` is `1` only for
+a valid value different from the current runtime value; `restart` is `1` only
+for a valid restart-required option. `notice` is `live`, `unchanged`,
+`restart-required`, `invalid` or `unknown-key`. The `ticket` and `ttl` fields
+are present only for a valid live option (including an unchanged value). A
+ticket is one random 32-lowercase-hex identifier with a 30-second TTL; at most
+32 tickets are retained, and issuing a new one evicts the earliest expiry when
+full. Each ticket is bound to the key, normalized proposed value, observed
+current runtime value, configuration live revision and admin-queue generation.
+A start or stop of the daemon-owned admin queue bumps the generation, and each
+successful live apply bumps the revision, so stale tickets are rejected.
+
+`ADMIN CONFIG-APPLY <32-lowercase-hex-ticket>` consumes one ticket exactly once
+and delegates only to an existing typed live command: `bandwidth` to Bandwidth,
+`share` to Share, `notransit` to Transit and `loglevel` to LogLevel. It rejects
+unknown, replayed, expired, stale-generation, stale-revision, non-live or
+changed-observed-state tickets before invoking any handler. A proposal matching
+the current runtime value returns `result=ok` with `outcome=noop`; a successful
+change returns `result=ok`. The live action still runs through the daemon-owned
+fixed admin queue and never modifies the in-memory option map (`m_Options`) or
+`i2pd.conf`. The only accepted form is the random ticket; supplying a key/value
+pair or any trailing token is rejected.
 
 Any argument after `CONFIG` is rejected with error code 4 (`BadArgument`).
 `STATE` exposes `restart.generation` and `restart.pending` only with
@@ -272,14 +328,13 @@ reference or an ambiguous write disables edits for this run. Check the
 next startup result before retrying. Neither endpoint accepts key
 material, paths or certificate data.
 
-`CONFIG` is read-only in version 1. There is no `CONFIG-SET` command: it is
-rejected as an unknown command (error code 3), exactly like any other
-unrecognised command. A safe writer requires validating a named allowlisted
-option and applying it on the daemon main-loop command queue, outside the IPC
-thread. The fixed daemon-owned admin queue exists for the explicitly typed
-operations; there is still no generic configuration writer. Until a typed
-operation exists, configuration changes are
-made in the daemon configuration and require a restart.
+`CONFIG` is read-only; `CONFIG-PREVIEW` plus ticket-only
+`ADMIN CONFIG-APPLY` are the only configuration edit path and cover only the
+four live runtime options. `CONFIG-SET` does not exist and is rejected as an
+unknown command (error code 3), exactly like any other unrecognised command.
+There is no generic configuration writer, no arbitrary option name and no
+configuration-file mutation; restart-required options require editing the
+daemon configuration and restarting.
 
 The server accepts one client at a time (backlog 4). This is sufficient for a
 local console and avoids per-client threads. A client that stalls is closed by
@@ -563,7 +618,9 @@ rejected.
 - netDb router/floodfill/LeaseSet counts, reseed activity, bounded router and
   LeaseSet directories, and a separate local-destination (b32) snapshot.
 - A typed, allowlisted configuration snapshot (`CONFIG`) with router,
-  transport, service and persistence switches. No secrets or paths.
+  transport, service and persistence switches and a per-option live or
+  restart-required action. No secrets or paths. `CONFIG-PREVIEW` returns a
+  validated proposal and, for live options, a one-time ticket.
 - Recent log records with sequence, timestamp, level and sanitized text, plus
   the current daemon log threshold.
 - Bounded, read-only clock diagnostics from `GetClockStatus()`:
@@ -596,7 +653,11 @@ need. `router.hash` is the public IdentHash.
    sizes above the limit produce an error rather than a truncated snapshot.
 4. **Bounded administrative operations.** Router snapshots are read-only,
    including the `CONFIG` allowlist, which contains no keys, credentials,
-   paths, URLs or generic option access. Torrent operations (start, stop,
+   paths, URLs or generic option access. Live configuration requires a
+   previewed one-time CSPRNG ticket bound to the exact key, value, observed
+   runtime state, config revision and admin generation; it maps only to the
+   four existing typed live handlers and never writes configuration files or
+   the option map. Torrent operations (start, stop,
    reannounce, remove, add) are explicit, allowlisted protocol commands; they
    are mediated by the torrents tunnel's service thread and never execute
    shell commands or expose arbitrary file paths. Router-wide writes are the
@@ -690,9 +751,13 @@ from the editable cards.
   or shutdown and restores the alternate screen through the normal path.
 - Services is a bounded list of configured client/server tunnels, proxies and
   local protocol servers; `v` opens it and Up/Down/PgUp/PgDn scroll it.
-- Config is a read-only table of the allowlisted snapshot, with the option
-  name, declared type and value. Up/Down and PgUp/PgDn scroll it. There is no
-  edit key in version 1.
+- Config is a table of the allowlisted snapshot, with the option name,
+  declared type/action and value. Up/Down and PgUp/PgDn scroll it and Home/End
+  jump to the ends. Enter or `e` on a `live` row prompts for a new value,
+  sends `CONFIG-PREVIEW`, displays the current/proposed value and asks for
+  `[y/N]` confirmation before `ADMIN CONFIG-APPLY`. Restart-required rows
+  refuse the edit with a clear status message. Editing is runtime-only and
+  never writes `i2pd.conf`.
 - If the terminal is below the minimum drawable size, input prompts are
   suspended rather than committed invisibly; Esc cancels and resizing restores
   the normal view.
@@ -832,12 +897,11 @@ No live TUI session or visual comparison has been executed for this change.
   writing, arbitrary/generic path or URL operations and generic command
   execution remain intentionally unavailable. Toggling transit does not modify
   existing tunnels.
-- `CONFIG` is a read-only snapshot. Editing is pending: it needs (a) a named
-  allowlist with per-option type/range validation, (b) reuse of the existing
-  daemon main-loop command queue so `SetOption()`/subsystem updates never run
-  on the IPC thread, and (c) an explicit policy for which settings take effect
-  without a restart. `CONFIG-SET` is intentionally not accepted before those
-  exist.
+- `CONFIG` is a read-only snapshot. Only `bandwidth`, `share`, `notransit`
+  and `loglevel` can be changed live through a previewed one-time ticket;
+  restart-required options, credential/path/URL options and generic
+  configuration editing require editing the daemon configuration and
+  restarting. `CONFIG-SET` remains intentionally unavailable.
 - No authentication beyond same-UID filesystem access. A same-UID process can
   already read the router's private keys, so a stronger local secret would not
   add a meaningful boundary.
@@ -846,12 +910,17 @@ No live TUI session or visual comparison has been executed for this change.
 
 `tests/test-tui-protocol.cpp` covers request/response parsing, version
 rejection, numeric bounds, field escaping, framing, inclusive size limits,
-payload round-tripping, the `CONFIG` request/allowlist bounds, the
+payload round-tripping, the `CONFIG` request/allowlist bounds and actions,
+`CONFIG-PREVIEW` key/value grammar, ticket-only `ADMIN CONFIG-APPLY`, the
 `CONNECTIONS`/`NETDB-*` limits and strict `ADMIN` validation for transit,
 loglevel, reseed, shutdown, tunnel reload, bandwidth, share and bounded
-address-book mutations. It also checks that `CONFIG-SET` remains an unknown
-command and that the largest
+address-book mutations. It also checks that `CONFIG-SET` and key/value
+`CONFIG-APPLY` remain rejected as unknown commands and that the largest
 `config.option.N` field name fits the wire field-name limit.
+`tests/test-tui-live-config.cpp` exercises snapshot actions, preview
+validation, ticket expiry/replay/generation/revision/observed-value checks,
+no-op outcomes and exact delegation to the four live handlers with a fake
+executor; no configuration file is opened or written.
 `tests/test-tui-ipc-regression.cpp` dispatches the bounded directory and
 service views, the typed admin queue and an atomic daemon log-level update over
 the real local socket; it also checks that an accepted-but-timed-out command is

@@ -14,8 +14,10 @@ applications and administrative operations.
 
 ## P0 blockers
 
-- Keep manual CI green on the published tree: fix static-contract,
-  build, test and packaging failures before closing parity rows.
+- Run the full manual CI matrix on the next published commit; all
+  2026-12-25 worktree changes are Implemented / static, Pending CI
+  compilation and Pending CI tests, with no current-revision dynamic
+  evidence.
 - Live bidirectional hybrid/PQ transcript evidence (PROP-302).
 - Signing failure propagation and identity/key validation across
   consumers (PROP-301 and related).
@@ -47,22 +49,27 @@ applications and administrative operations.
   metadata and web-seed/import features (PROP-202..214, 2008/2009/2015).
 - I2PTunnel modes/IRC/Streamr and proxy parity (PROP-113..117).
 - Native administrative parity for Java console operations, TUI/Android
-  diagnostics and configuration (PROP-401..416, 2014/2016).
+  diagnostics and configuration (PROP-401..416, 2014/2016/2019/2024).
 - SusiMail-equivalent native mail capabilities if retained by stable
-  Java distribution (PROP-2010).
-- Address-book blockfile compatibility and update/plugin policy
-  (PROP-2011/2012).
-- Reverse blind-data cache and client destination negative cache
-  (PROP-2005, PROP-2007); MetaLeaseSet parsing/serving and I2CP status
-  reporting exist and `I2P-016` client resolution is dropped as not a
-  Java 2.14.1 gap.
-- Current residual batch: I2PControl hashed password persistence
-  (`PROP-2018`), address-book TLS/redirect implementation (`PROP-2040`),
-  HTTP server-tunnel pipelining second-request policy, Streaming
-  per-destination access/`limitAction` options, torrent tracker deadlines,
-  UDP transaction retransmission/backoff and BEP 9 peer ceiling, Android UI
-  torrent creation V1/cancel commands, and global/device/enforcing/package
-  runtime evidence.
+  Java distribution (PROP-2010, PROP-2023).
+- Non-goal/policy decisions kept explicit: router self-update
+  (PROP-2011), address-book blockfile compatibility (PROP-2012) and
+  optional peer-bonus/proxy header toggles (PROP-2028).
+- Sybil analysis (PROP-2002), reverse blind-data cache (PROP-2005),
+  LeaseSet receipt/client sub-DB separation (PROP-2006) and client-side
+  destination negative cache (PROP-2007); MetaLeaseSet parsing/serving
+  and I2CP status reporting exist and `I2P-016` client resolution is
+  dropped as not a Java 2.14.1 gap.
+- I2PSnark creation metadata controls (PROP-2015), native Identicon/
+  RandomArt renderers (PROP-2026) and durable magnet/session, BEP 12
+  tracker tiers, endgame, upload-slot/session bandwidth and live Java
+  torrent/peer validation.
+- Dynamic evidence remains open for every current-worktree change:
+  Linux/OpenSSL 3.x/4.x, Windows, OpenBSD, Android JVM/UI/device,
+  Validation/sanitizers/fuzz, packaging, AppArmor/SELinux enforcing,
+  service/package runtime and Java-peer differential lanes. Global
+  network/router/verifier privilege separation and the core write-denying
+  policy remain implementation work, not pending tests.
 
 ## P3/P4 user experience, platforms and distribution
 
@@ -72,9 +79,29 @@ applications and administrative operations.
   packaging tracks (maintained in their packaging program).
 - Performance benchmarks and long-running recovery evidence.
 
+## Completed static slices (2026-12-25)
+
+I2PControl hashed credential artifact (`PROP-2018`), address-book
+verified HTTPS/redirects (`PROP-2040`), I2CP delivery status table and
+ACK correlation (`PROP-2034`), typed live-config preview/apply
+(`PROP-2025`), `SecureBytes` capacity cleansing with residual
+compatibility holders (`CRY-237`), tracker deadlines/BEP 15
+retransmission (`PROP-2058`), BEP 9 peer metadata ceiling
+(`PROP-2059`), Android creation/cancel UI (`PROP-2060`), HTTP
+server-tunnel keep-alive/pipelining (`PROP-2061`), Streaming
+per-destination access/`limitAction` (`PROP-2062`), ratchet inbound
+NEXT_KEY guard (`PROP-2063`), delegated router-storage reads protocol
+v7 and signer reap (`PROP-2064`), torrent initialization disk/service
+split (`PROP-2065`), reseed anchor/default URL alignment (`PROP-2066`),
+upstream `openssl` review dispositions (`PROP-2067`) and tunnel/NTCP2/
+SSU2 alignment (`PROP-2068`). All are Implemented / static, Pending CI
+compilation and Pending CI tests; this does not change dynamic status.
+
 ## Execution rule
 
 Work continues while technically justified improvements remain. Do not
 stop after an inventory or first commit; use subagent audits to discover
 new actionable gaps and drive each through implementation, review,
-commit, push and manual CI validation.
+commit, push and manual CI validation. Publication order, commit
+authorization and manual workflow dispatch follow root `AGENTS.md` and
+the active coordinator authorization.

@@ -533,6 +533,30 @@ a new advertised network capability.
   Keep BlindingInfo credentials connection-local and refresh an
   encrypted entry only with matching blinding authority.
 
+- I2CP delivery statuses cover Java codes 0..23: 0 Available is
+  incoming-only, 1 Accepted is a nonterminal admission notice, and every
+  code 2..23 settles a token once (including LocalSuccess/LocalFailure 6/7,
+  RouterFailure 8, NetworkFailure 9, BadOptions 12, Overflow 13,
+  SendFailureExpired 14, LocalLeaseSet 15, NoLocalTunnels 16,
+  UnsupportedEncryption 17, DestinationFailure 18, BadLeaseSet 19,
+  ExpiredLeaseSet 20, NoLeaseSet 21, MetaLeaseSet 22, Loopback 23).
+  Reserved SEND flag bits outside Java's defined mask return BadOptions;
+  reliability hint bits do not override session policy. With
+  `i2cp.messageReliability=none`, emit no outbound status (including
+  Accepted) while payloads still deliver. Bound pending deliveries to 256,
+  allocate a CSPRNG token that cannot collide with publication tokens, key
+  by owner generation+nonce, and arm one timer for the earliest deadline.
+  ACK correlation is requested through an ElGamal DeliveryStatus clove or
+  ratchet ACK request, bounded to 256 entries/32 NSR tokens and rolled back
+  on wrap failure; once a token times out or fails, a late ACK/lookup
+  completion must emit nothing. Local delivery precedes tunnel readiness;
+  self-send is Loopback; missing/expired local LeaseSet and no-local-tunnels
+  use their specific codes; Stop clears pending state without emitting
+  statuses. BestEffortFailure/NetworkFailure is only a client retry hint,
+  not authorization for a second native terminal status. Keep the
+  `test-i2cp-delivery-status` and lifecycle frames aligned with the wire
+  code table.
+
 - A LeaseSet lookup's send-drop and timeout callbacks use the same service
   thread authority: the exact registered request and its active attempt.
   A matching destination hash alone does not authorize work after a reply,
@@ -663,10 +687,19 @@ a new advertised network capability.
   interoperability.
 - Streaming admission follows Java `ConnThrottler`: `StreamingConnectionThrottle`
   keys windows by remote static key and checks day, hour, minute per peer and
-  in total. `limitAction=drop` and `limitAction=reset` are implemented
-  (`test-streaming-limitaction`); `http`/custom responses and the Java
-  differential run remain open. Throttled SYNs otherwise drop, so this is not
-  full equivalence. SAM 3.3 `LISTEN_PROTOCOL`
+  in total. Per-destination `i2cp.enableAccessList`/`enableBlackList`/
+  `accessList` and `i2p.streaming.limitAction` now parse bounded peer lists
+  (64 KiB/4096 entries/1024-byte tokens; hashes, destinations, `.b32.i2p`,
+  and local-only `.i2p` resolution with no query/clearnet lookup), with both
+  list flags reproducing Java's blacklist-all/empty-access-deny semantics and
+  oversized lists failing closed. Access/blacklist denials are always silent
+  before counters regardless of `limitAction`; filter denials follow the
+  effective `limitAction` (drop/reset/http/http503/custom) with
+  `Retry-After: 0` and port 443 reset except explicit drop. Destination
+  reconfigure propagates to per-port destinations; a partial reconfigure
+  preserves the access policy. `i2p.streaming.blacklist` is an immutable
+  startup snapshot and echo/ping obey access/filter policy. Java differential
+  runs remain pending. SAM 3.3 `LISTEN_PROTOCOL`
   routing and local HTTP Basic/Digest and SOCKS5 RFC 1929 auth are implemented
   statically; live Java differential runs remain pending.
 
@@ -724,6 +757,13 @@ a new advertised network capability.
 - Ratchet NSR selection follows Java `RatchetSKM`: the first inbound tagset
   that receives a tag selects the outbound split; a lost latest NSR must not
   break Bob→Alice traffic. NSR payloads carry no Termination/NEXT_KEY/ACK.
+- Inbound NEXT_KEY ratchets only the current inbound ES tagset: require 128
+  consumed tags, allow one pending next key, publish it before tag creation,
+  and promote it only on the first authenticated tag while shortening the
+  old set to 30 seconds. A second pending key or early key must not create a
+  tagset; first tag also promotes the matching pending outbound NSR split
+  and confirms correlated NSR delivery tokens. Keep the 8 split/180-second
+  reply bound and clean both inbound sets on termination/expiry.
 - RouterInfo RSA-signed identities are rejected on the netDb path (Java
   `DatabaseEntry` DoS policy); `i2cp.leaseSetEncType` accepts exact decimal
   tokens only and rejects multiple hybrid or ElGamal+hybrid combinations;
@@ -830,10 +870,21 @@ a new advertised network capability.
 - A stopped server tunnel must close its live streams/sockets and be
   restartable (`I2PServiceHandler::Terminate` is virtual; `Stop(bool forced)`).
   `filterDefinition` is evaluated by the streaming admission predicate before a
-  stream or SYNACK exists; `drop` is the filter default and `limitAction=reset`
-  opts into one signed RESET. `targetForPort.<port>` selects the upstream by
+  stream or SYNACK exists; a filter denial follows the effective
+  `limitAction` (drop default, reset/http/http503/custom) with `Retry-After: 0`.
+  `targetForPort.<port>` selects the upstream by
   accepted local port (443/22 without a mapping is reset); only port 0 or
   `defaultacceptor=true` owns the destination-wide acceptor.
+- HTTP server-tunnel keep-alive/pipelining is sequential and safe: each
+  parsed request opens a fresh backend with forced `Connection: close`
+  (except a validated 101 upgrade), applies policy/header rewrites per
+  request, and never forwards coalesced bytes raw. Validate request/response
+  Content-Length/Transfer-Encoding/chunked framing, HEAD/1xx/204/304 and
+  close-delimited responses; bounding is 16 KiB pending pipeline, 100
+  requests, 15 s first header, 130 s keepalive header, 60 s response header,
+  300 s I/O idle, and bounded client/backend write queues. `keepalive.i2p`
+  defaults true. Gzip and upgrade disable reuse; malformed or excess bytes
+  close rather than reaching a backend.
 - Reseed never deletes cached peers from a bundle: stale entries are skipped
   and counted. Administrative reseed is a cancellable job with per-phase and
   per-host deadlines (`RequestReseed`/`ReseedState`); `reseed.disable`/
@@ -842,13 +893,22 @@ a new advertised network capability.
   explicit). A subscription `#!action=delete` retracts only names whose
   recorded origin matches that source, via the bounded `entry-sources.txt`
   sidecar. b33 names are never negatively cached. All address-book artifacts
-  use the atomic no-follow writer.
+  use the atomic no-follow writer. HTTPS subscriptions use TLS 1.2+,
+  `verify_peer`, SNI/hostname verification and bounded operator anchors under
+  `certificates/ssl` (invalid/unsafe anchors fail closed). Redirects allow at
+  most five I2P-only `http`/`https` hops, reject downgrade/fragments/controls,
+  normalize dot segments and open a new stream; ETag/Last-Modified/origin/
+  retry metadata stays keyed to the original source and conditional
+  validators are sent only there. Secret paths/queries stay out of logs.
 - BOB is loopback-only legacy: 16-session cap, 4 KiB command lines,
   `getkeys` requires `bob.allowgetkeys`, no operand logging. The I2PControl
   AF_UNIX path is owner/type-checked, 0600, removed only while it is this
-  process's socket and requires a same-UID peer. NTP needs three agreeing
-  servers for a large jump; UPnP uses a 3 h renewable lease and refuses a
-  same-host IGD.
+  process's socket and requires a same-UID peer. I2PControl password changes
+  persist the native PBKDF2-HMAC-SHA256 artifact (not Java bcrypt), return
+  the `SettingsSaved` boolean and invalidate tokens; the default password
+  still requires loopback or peer-authenticated local access. NTP needs
+  three agreeing servers for a large jump; UPnP uses a 3 h renewable lease
+  and refuses a same-host IGD.
 - SAM `STREAM DIRECTION=CREATE|RECEIVE|BOTH` is a closed enum: CREATE
   suppresses LeaseSet publication and refuses accept/forward, RECEIVE
   refuses connect (`INVALID_DIRECTION`), and shared destinations never

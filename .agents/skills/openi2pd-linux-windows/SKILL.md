@@ -106,6 +106,31 @@ skill without abandoning pending tasks. Ask for:
 
 ## Known issues and decisions
 
+- Protocol v7 adds the Unix router-storage fixed-file read family
+  (`RouterStorageReadRequest` 46 / `RouterStorageReadReply` 47, 9-byte and
+  14+32768-byte ceilings, no descriptors, generation/file-id echo). Linux
+  installs `InstallRouterPersistenceReader` before router initialization and
+  clears it before stopping the worker; a missing reader with delegated
+  storage or signer configuration fails closed. The Unix reader accepts only
+  fixed leaves 1..4, rejects links/non-regular/wrong-owner/oversized files
+  before reading and scrubs buffers; Windows keeps the supervisor's own
+  fixed-file `ReadRouterFile` path, not the v7 Unix frame.
+- Linux `privsep.routersigner` requires delegated router storage in
+  foreground, no-family, default-network mode. A failed/stopped worker is
+  retired immediately with a bounded `Stop(500)` and `Disown()` fallback so
+  the child is reaped and no stale owned pid remains; `RouterSignerWorkerPid`
+  and `WorkerPid()` are diagnostics only, never readiness.
+- I2PControl delegated storage uses `StorageArtifact::I2PControlCredential`
+  kind 14 (`i2pcontrol.passwd`, max 1024, atomic private replace) and
+  private input class 21 through `ReadPrivateInput`/`PrivateInputReply`.
+  The worker's `I2P0` absence marker is synthesized only for ENOENT at that
+  leaf and an existing file containing `I2P0` must be rejected; read buffers
+  are cleansed and malformed/refused artifacts fail startup.
+- Windows storage worker tests must exercise the fixed-file read transaction
+  through the production supervisor and verify no replay/fallback after a
+  malformed or timed-out reply; Linux transfer sessions use the same
+  absolute deadline and descriptor-free authorization rules.
+
 For the Windows SU3 worker, keep `WindowsWorkerRole::ReseedVerifier`
 and its portable isolation mapping paired with the dedicated LPAC
 profile. Confirm the supervisor performs no concurrent pump during a

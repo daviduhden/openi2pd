@@ -49,6 +49,16 @@ Use with `SKILL.md`. This is a source map, not a parity or isolation claim.
     replacement. Delete native settings even when retaining payload. Cleanup
     failures retain the reservation until daemon restart; see
     [`local state`](../../../docs/torrent/local-state.md) for backend limits.
+12. Local metainfo ceiling is 8 MiB; BEP 9 peer metadata ceiling is
+    1,638,400 bytes (100 blocks). Peer advertisement/acceptance must use the
+    peer ceiling without lowering local import/persistence limits.
+13. Tracker HTTP phases are 45 s connect/header, 60 s body inactivity and
+    5 s fast stopped; UDP uses a 15 s base resend doubling to 120 s with at
+    most three resends and a 60 s budget (45 s connect reserve, 5 s fast).
+14. `BuildTorrentInitPlan` observes on the disk domain without mutating live
+    objects (POSIX two-link recovery excepted); `CommitTorrentInitPlan`
+    validates generation/instance on the service domain and applies file,
+    payload, scratch, resume and capacity state as one publication.
 
 ## Test map
 
@@ -58,7 +68,8 @@ Use with `SKILL.md`. This is a source map, not a parity or isolation claim.
   irreversible persistence revocation and metadata cleanup failure cases.
 - Engine/control: `test-torrents-engine-interop`, `test-torrents-concurrency`,
   `test-torrents-priorities`, `test-torrents-comments`,
-  `test-torrents-scheduler`, `test-torrents-tracker-dispatch`.
+  `test-torrents-scheduler`, `test-torrents-tracker-dispatch`,
+  `test-torrents-admission` (tracker deadlines/retransmission, init plan/commit).
 - State/creator: `test-torrents-state`, `test-torrents-creator`,
   `test-torrents-dht-persistence`.
 - Storage: `test-torrent-payload-storage`, `test-torrent-storage-worker`,

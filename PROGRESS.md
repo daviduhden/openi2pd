@@ -11080,3 +11080,227 @@ runit interpreter; final Arch/Artix run `51713849869` on
 No production C++ source changed between `b41a608d2` and `129e44979`;
 all default manual lanes are Validated by CI on their exact revisions,
 with opt-in/device/enforcing/package-runtime residuals still open.
+
+## December 25 static parity completion continuation (2026-12-25, static)
+
+All changes in this uncommitted continuation are **Implemented / static**,
+**Pending CI compilation** and **Pending CI tests**. No compiler, CTest,
+sanitizer, fuzzer, Gradle/device, Java peer, mixed-router, package,
+service or workflow run exists for this worktree; historical `v4.1.0`,
+`79cf34a95`, `b41a608d2` and `129e44979` evidence remains tied to its exact
+revisions and does not validate this tree. No commit, push, tag or release
+was created. Reference: stable Java target remains `i2p-2.14.1`
+(`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`); Java master `c594169` was
+reviewed read-only as future/experimental context only; upstream
+`PurpleI2P/i2pd:openssl` range `af5ec421..711b026c` was reviewed with
+`528eb669` already implemented locally and remaining dispositions recorded
+in `docs/upstream-sync.md` (no merge/import claimed).
+
+Completed static slices:
+
+- **I2PControl credential persistence (`PROP-2018`).** Added
+  `daemon/I2PControlCredential.h` defining the native versioned
+  `openi2pd-i2pcontrol-v1 pbkdf2-hmac-sha256 <iterations> <salt> <key>`
+  artifact (LF-terminated canonical lowercase hex, 16-byte CSPRNG salt,
+  32-byte key, 100000..2000000 iterations, 600000 default, bounded UTF-8
+  password without NUL/C0/C1 controls). It is deliberately not
+  byte-compatible with Java `I2PControl.conf` bcrypt (`$2a$10$`) because
+  OpenSSL/LibreSSL provide no bcrypt. Present artifact is authoritative and
+  never falls back to plaintext; legacy `i2pcontrol.password` migrates only
+  while absent and is cleansed. `I2PControl` performs constant-time verify,
+  invalidates tokens on change, reports Java-compatible boolean
+  `SettingsSaved`, preserves default-password loopback/peer restrictions
+  and locks authentication/changes after an ambiguous replacement write.
+  Delegated artifact kind 14 (`i2pcontrol.passwd`, max 1024 bytes,
+  chunk-framed, private atomic replacement) uses private-input class 21
+  with ENOENT-only `I2P0` absence marker and stored-marker spoof rejection;
+  data-storage client/worker/protocol and artifact storage include it.
+- **Address-book verified HTTPS subscriptions and redirects (`PROP-2040`).**
+  Added `SubscriptionURL`/resolution/TLS helpers in
+  `libi2pd_client/AddressBook.*` and `BoostStream.h`: TLS 1.2 minimum,
+  mandatory `verify_peer`, required system trust plus optional bounded
+  regular non-symlink anchors under `certificates/ssl`
+  (`.crt/.pem/.cer/.der`, valid windows, max 64 files/256 entries/256 KiB
+  per file/1 MiB total, duplicate DER SHA-256 de-duplicated, invalid entry
+  fails closed), SNI/hostname verification through the probed DNS-name
+  setter, 512-byte URL ceiling, at most five `http`/`https` I2P-only
+  redirects with no HTTPS-to-HTTP downgrade, fragments/controls/clearnet
+  rejected, dot-segment normalization, fresh stream per target and
+  original-source metadata/ETag/retry identity with secret path/query log
+  redaction. No CRL processing; Java 2.14.1 itself does not perform verified
+  `.i2p` HTTPS.
+- **I2CP delivery status/reliability (`PROP-2034`).** Extended
+  `libi2pd_client/I2CP.*` and `libi2pd/ECIESX25519AEADRatchetSession.*`:
+  full Java status table 0..23 (`BadOptions` 12, `Overflow` 13,
+  `LocalLeaseSet` 15, `UnsupportedEncryption` 17, `BadLeaseSet` 19,
+  `ExpiredLeaseSet` 20, `Loopback` 23); `Accepted` nonterminal and every
+  terminal status settles once; `i2cp.messageReliability=none` suppresses
+  all outbound statuses; bounded 256 pending-delivery table per destination
+  with CSPRNG token and `(generation, nonce)` indexing; ElGamal
+  `DeliveryStatus` and ECIES/ratchet ACK token correlation (bounded ACK
+  tables with rollback on wrap failure); local/loopback/local-failure and
+  remote LeaseSet classification; timeouts report
+  `SendFailureExpired`/`BestEffortFailure`; publication tokens never
+  consumed as delivery ACKs; reserved SEND flags yield `BadOptions`.
+- **Typed live configuration preview/apply (`PROP-2025`).** Extended
+  `libi2pd/TuiProtocol.h`, `daemon/TuiServerCommon.*`, `tui/main.cpp`:
+  `CONFIG` reports compiled `live`/`restart-required` action per option;
+  `CONFIG-PREVIEW <key> <value>` validates typed grammar/bounds and issues
+  a 30-second single-use 32-hex CSPRNG ticket (max 32 stored) bound to
+  admin-queue generation, live revision and observed runtime value;
+  `ADMIN CONFIG-APPLY <ticket>` consumes once and enforces generation,
+  revision, live option, normalized proposal and unchanged current value;
+  live delegation maps only to existing typed bandwidth/share/notransit/
+  loglevel handlers, unchanged values return `noop`, and there is no
+  generic writer, file write or process option-map mutation. TUI prompts
+  preview/confirmation and refuses restart-required edits.
+- **`SecureBytes` capacity cleansing (`CRY-237`).** Added
+  `libi2pd/SecureBytes.h`: owning byte container cleansing complete
+  allocated capacity on destruction, clear, assignment, resize/shrink,
+  reallocation and move including allocation-failure paths, zero unused
+  tail, independent copies, copy-then-cleanse moves, strong exception
+  guarantee, 16 MiB cap, no implicit `std::vector`/`std::string`
+  conversion, `swap` without cleanse. Migrated `PrivateKeys` signing/
+  offline keys, `B33OfflineKeys`, `LocalEncryptionKey` private scalars,
+  `Destination::m_LeaseSetSecret` and streaming blinding auth secrets.
+  Residual caveats: compatibility `std::vector`/`std::string` secret
+  holders/params (`I2CPBlindingInfo` auth key/secret, string
+  `ParseLeaseSetSecretOption`, tools/common secret helpers,
+  configuration/auth strings) do not receive the full-capacity guarantee.
+- **I2PSnark tracker deadlines/BEP 15 (`PROP-2058`).** `TorrentsTunnel`
+  HTTP tracker phases use 45 s connect/header and 60 s body-inactivity
+  reset per chunk, 5 s connect for fast stopped announce, 8 KiB
+  read buffer/pending parser tail and monotonic-regression full budget;
+  BEP 15 uses 15 s default timeout doubled per failure to 120 s, max 3
+  resends, 60 s announce budget with 45 s connect reserve, 5 s fast
+  stopped budget, stable serialized payload/transaction ID,
+  generation-fenced replies, per-tracker failure count, connection-ID
+  clearing on connect timeout/error and ladder reset on success.
+- **BEP 9 peer metadata ceiling (`PROP-2059`).** `MAX_PEER_METADATA_SIZE`
+  is Java's `MAX_NUM_TORRENT_PIECES * 20 * 5 / 4 = 1,638,400` bytes for
+  handshake advertisement, incoming `metadata_size` and peer assembly;
+  local metainfo parse/import/creation/HTTP fetch/persistence retain the
+  8 MiB `MAX_TORRENT_METADATA_SIZE`; static assertions pin both.
+- **Android creation/cancel UI (`PROP-2060`).** `TorrentControl` and
+  `TorrentsFragment` send private-root `TORRENT-CREATE-V1` with safe
+  basename source, auto or power-of-two 16 KiB..64 MiB piece size,
+  public/private, flat one-tier or contiguous `tier:URL` trackers from 0
+  (no mixing/empty/gaps), max 100 records, 2048-byte token/4096-byte
+  request line, private tracker requirement and catalog selection; distinct
+  `TORRENT-CREATE-CANCEL` action; bounded `Creation` callback clamps
+  counters and recognizes cancelled messages; en/es/ru/zh-CN strings added.
+- **HTTP server-tunnel keep-alive/pipelining (`PROP-2061`).**
+  `libi2pd_client/I2PTunnelHTTP.h`/`I2PTunnel.*` add
+  `I2PHTTPServerSession`: per-request policy/header evaluation, fresh
+  backend with forced `Connection: close` except accepted upgrade, strict
+  request/response framing (HEAD/1xx/204/304/Content-Length/chunked
+  trailers/close-delimited, gzip non-reuse), bounded 16 KiB pipeline
+  buffer, 100-request cap, phase deadlines 15 s first header/130 s
+  keep-alive/60 s response header/300 s I/O idle; coalesced/pipelined
+  bytes are parsed as the next request after response completion and never
+  raw-forwarded; 101 upgrade validates before raw tunneling.
+- **Streaming access/blacklist/`limitAction` (`PROP-2062`).**
+  `libi2pd/Streaming.*`, `Destination.*`, `ClientContext.cpp`,
+  `Config.cpp`: per-destination/session `i2cp.enableAccessList`,
+  `enableBlackList`, `accessList`, `i2p.streaming.limitAction` and
+  immutable router-wide startup `i2p.streaming.blacklist`; bounded Java
+  peer token parsing (64 KiB/4096 entries/1024-byte tokens; base64/base32
+  hashes, destinations, `.b32.i2p`, locally resolved `.i2p` names only);
+  both flags reproduce Java blacklist/empty-access deny-all; oversized
+  input fails closed; access/blacklist denials run before counters and are
+  silent; filter/throttle/concurrency/backlog keep effective limitAction
+  reset/drop/http/http503/bounded custom, Retry-After values, per-peer
+  drop and port-443 reset; per-port overrides/reconfigure propagation,
+  echo/ping policy and proxy/shared destination options wired.
+- **Ratchet inbound NEXT_KEY guard (`PROP-2063`).**
+  `ECIESX25519AEADRatchetSession.*`/`Garlic.cpp`: only current inbound ES
+  tagset can be ratcheted; one pending next tagset blocks another; at
+  least 128 consumed tags required on current tagset; pending pointer
+  published before tag generation and promoted only on first authenticated
+  tag; superseded tagset expires after 30 s via monotonic non-extending
+  shortening; weak references avoid ownership cycles; cleanup/termination
+  release both; existing eight-split/180 s NSR bound retained.
+- **IPC protocol 7 delegated router-storage reads and signer reap
+  (`PROP-2064`).** `privsep/Protocol.h` adds v7
+  `RouterStorageReadRequest` 46 (router-storage role, 9-byte ceiling) and
+  `RouterStorageReadReply` 47 (core role, 14+32768-byte ceiling), both
+  descriptor-free, with generation echo, fixed file ids 1..4, 32 KiB cap,
+  length-only query and Ok/Missing/Rejected statuses; versions 1..6 remain
+  decodable. `RouterStorage` implements fixed-file read with worker
+  validation/no-follow/single-link/scrub; client scrubs output on failure
+  or absence, retires unrelated/malformed/refused channels and never
+  replays. Daemon installs reader before init, requires it for delegated
+  storage/signer and Linux foreground forwarded signer, revokes it on
+  failed init/shutdown. `RouterSigner` retirement closes channel, bounded
+  500 ms stop, `Disown` fallback, cleanses partial signatures;
+  `WorkerPid` diagnostics only. Windows keeps supervisor fixed-file reads.
+- **Torrent initialization split (`PROP-2065`).**
+  `TorrentsTunnel::BuildTorrentInitPlan` runs on the disk worker as
+  read-only observation (except POSIX two-link recovery owned by storage)
+  without mutating live Torrent/TorrentFile/Piece; `CommitTorrentInitPlan`
+  on the service checks generation and exact live instance, installs
+  resume persistence/payload/scratch, applies file/part/root/path state and
+  document cleanup, clears capacity gate once; test checkpoints
+  `ResumeInstalled`/`FilesApplied`/`ScratchInstalled` cover ordering,
+  stale instance/lifetime, early failures, scratch/resume, document
+  cleanup and capacity gate.
+- **Reseed anchors/default source (`PROP-2066`).** Added
+  `contrib/certificates/reseed/operator_at_tidepeers.org.crt` (serial
+  `4C6BCE5AD82673D643B1BE271FC1BAD1`), renewed
+  `creativecowpat_at_mail.i2p.crt` (serial `2324573B7F2FDF93A6`),
+  prepended `https://reseed.tidepeers.org/` to default `reseed.urls`,
+  added OpenBSD PLIST entry; `test-su3-bounds` pins serial/CN. Aligned to
+  reviewed Java master `c594169`; stable target remains 2.14.1.
+- **Upstream review (`PROP-2067`).** Read-only `openssl`
+  `af5ec421..711b026c` review with `528eb669` already implemented locally
+  and remaining dispositions in `docs/upstream-sync.md`; no import or
+  dynamic comparison.
+- **Transport/tunnel alignment (`PROP-2068`).** TunnelPool constructor
+  clamps configured quantities to 1..16 and `Reconfigure` rejects
+  non-positive input without mutating the existing pool; NTCP2 pending
+  admission keys `0200::/7` Yggdrasil IPv6 peers by full `/128` while
+  ordinary IPv6 remains `/64` and mapped IPv4 shares `/32`; SSU2
+  failed-endpoint substitution uses non-creating `GetProfileIfExists`
+  snapshot (no network-path profile creation/disk I/O).
+
+Prepared tests and pins: new CTest targets `test-i2pcontrol-credential`,
+`test-addressbook-subscription-tls`,
+`test-addressbook-subscription-redirects`,
+`test-i2ptunnel-server-http`, `test-secure-bytes`,
+`test-tui-live-config`, `test-i2cp-delivery-status`; extended
+`test-i2pcontrol-parity`, `test-i2ptunnel-http`,
+`test-addressbook-subscription-cadence`,
+`test-streaming-limitaction`, `test-eciesx25519-ratchet-session`,
+`test-ratchet-tag-publication`, `test-privsep-protocol`,
+`test-datastorage-{client,worker,protocol}`, `test-router-storage`,
+`test-artifact-storage`, `test-routercontext-update-race`,
+`test-torrents-admission`, `test-torrents-security`,
+`test-torrents-engine-interop`, `test-torrents-verify-parity`,
+`test-torrent-bencode`, `test-tui-protocol`, `test-su3-bounds`,
+`test-tunnelpool-build-backoff`, `test-ntcp2-handshake-bounds`,
+`test-router-profile-race`, `test-i2cp-blinding-info`,
+`test-i2cp-session-lifecycle` and Android `TorrentControlTest`;
+`tests/check-control-security.cmake` adds source contract pins
+(including the included `check-ci-runtime-contracts.cmake`, which had no
+separate modification). Tracking/parity documentation synchronized:
+`TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `CHANGELOG.md`,
+`docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md` and
+`docs/parity/**` (`static-2026-12-25` proposal batch appends
+`PROP-2018`, `2025`, `2034`, `2040`, `2049`, `2050`, `2051`, `2056`,
+`2057` transitions and new `PROP-2058`..`PROP-2068`, test rows
+`TEST-2030`..`TEST-2043`, feature status/notes and honest static
+counters). Documentation/register checks were text/TSV sanity and the
+compile-free documentation link/anchor check only (column/row counts,
+unique proposal IDs, status/priority totals, test ID uniqueness,
+`git diff --check` and `perl tools/scripts/check-doc-links.pl docs`:
+153 Markdown files OK); no project checker, compiler, CTest,
+Gradle/device, Java peer, package or workflow was run. Historical
+validated evidence (`v4.1.0`, `79cf34a95`, `b41a608d2`, `129e44979`) is
+preserved unchanged and clearly separate. Remaining residuals stay
+explicit: `PROP-2002`, `PROP-2005`..`PROP-2007`, `PROP-2010`/`PROP-2023`,
+`PROP-2015`, `PROP-2016`, `PROP-2019`, `PROP-2024`, `PROP-2026`,
+non-goals/policy `PROP-2011`/`PROP-2012`/`PROP-2028`, I2PSnark
+durable/BEP 12/endgame/layered bandwidth, `NET-172`/`SEC-025`, global
+privilege separation/core write-denying policy, Android device/UI/SAF,
+SELinux/AppArmor enforcing, package/service runtime and all
+current-revision manual CI/Java differential evidence.

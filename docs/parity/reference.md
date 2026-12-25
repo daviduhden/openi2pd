@@ -17,9 +17,10 @@ openi2pd: Functional parity reference.
 | Commit date | 2026-11-04T11:20:56-05:00 |
 | Release publication | 2026-11-06T00:19:24Z (GitHub release API) |
 | Published I2P API/netdb version | `0.9.71` (`CoreVersion.PUBLISHED_VERSION`) |
-| Current native worktree wire version | `0.9.71` (`libi2pd/version.h`; network ID 2, product 4.1.0 and release tag unchanged) |
+| Current native worktree wire version | `0.9.71` (`libi2pd/version.h`; network ID 2, product 4.1.0 and release tag unchanged; current worktree IPC protocol 7 versus historical 4.1.0 protocol 6) |
 | Primary source | `https://i2pgit.org/I2P_Developers/i2p.i2p.git` / `https://github.com/i2p/i2p.i2p` |
 | Local read-only clone | `/tmp/opencode/i2p-java-2.14.1` |
+| Future/reference-only review | Java master `c594169` was inspected read-only for future/experimental updates (including reseed trust anchors/default sources); it is not the stable comparison target and is not vendored, built or dynamically tested. |
 
 The local clone is shallow at the tag commit and is used for source
 inspection only. It is not built, modified or added to the repository.
@@ -40,10 +41,13 @@ they are not the current comparison target.
 ## Upstream i2pd reference
 
 The fork also reviews `PurpleI2P/i2pd` branch `openssl`. The latest
-documented reviewed tip is `af5ec421baad000ac53c080e4f651529c3c81f05`
-(see [upstream-sync.md](../upstream-sync.md)); the `3919a967` and
-`af5ec421` continuations are classified there without merging or
-cherry-picking them.
+documented reviewed range is
+`af5ec421baad000ac53c080e4f651529c3c81f05..711b026c` (see
+[upstream-sync.md](../upstream-sync.md)); `528eb669` is already
+implemented locally and the remaining commits are classified as
+merge-only, equivalent or inapplicable there without merging or
+cherry-picking them. Earlier `3919a967` and `af5ec421` continuations
+remain recorded historical review evidence.
 
 ## Comparison rules
 

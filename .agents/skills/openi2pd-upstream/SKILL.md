@@ -174,6 +174,12 @@ upstream tag.
 - Browser-console, legacy Makefile and Haiku changes remain incompatible with
   the fork. Never copy an upstream pooled-packet ownership change without
   proving the source owner is released.
+- The 2026-12-25 read-only review observed Java master at `c594169` and
+  `PurpleI2P/i2pd:openssl` at `711b026c`. Record those revisions separately
+  from the pinned `i2p-2.14.1` target and historical windows; no import,
+  merge, cherry-pick or dynamic upstream validation is claimed. Put detailed
+  per-commit dispositions in `docs/upstream-sync.md` and keep `TODO.md`
+  synchronized through the coordinator.
 
 ## Do not
 

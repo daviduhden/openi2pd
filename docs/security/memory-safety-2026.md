@@ -127,13 +127,13 @@ reload paths is still pending.
 
 | ID | Severity | Finding and correction | Regression / validation |
 |---|---|---|---|
-| TUI-008 | Low/medium | The TUI had no way to inspect effective router options without opening configuration files, while any write path would bypass validation and the main-loop command queue. `I2PDTUI/1 CONFIG` now returns a bounded, typed, server-side allowlist snapshot; it exposes no keys, credentials, paths or URLs and has no `CONFIG-SET` command. | Protocol vectors added to `test-tui-protocol`; no live TUI/socket run yet. |
-| TUI-009 | Medium | Administrative writes could have become an arbitrary router control channel. Version 1 exposes a closed typed set (`ADMIN TRANSIT`, `LOGLEVEL`, `RESEED`, `SHUTDOWN`, `RELOAD TUNNELS`, `BANDWIDTH`, `SHARE`) dispatched through a fixed daemon-owned queue; each validates its action/range and rejects trailing arguments. There is still no generic configuration option, path, URL, file or command operation. | Parsing vectors in `test-tui-protocol`, queue/socket dispatch in `test-tui-ipc-regression`; live TUI/Windows validation pending. |
+| TUI-008 | Low/medium | The TUI had no way to inspect effective router options without opening configuration files, while any write path would bypass validation and the main-loop command queue. `I2PDTUI/1 CONFIG` returns a bounded, typed, server-side allowlist snapshot with a per-option `live` or `restart-required` action; it exposes no keys, credentials, paths or URLs. The later live-config continuation adds preview-bound one-time tickets and typed live apply without adding a generic writer or `CONFIG-SET` command. | Protocol vectors added to `test-tui-protocol`; live preview/ticket/apply coverage in `test-tui-live-config`; no live TUI/socket run yet. |
+| TUI-009 | Medium | Administrative writes could have become an arbitrary router control channel. Version 1 exposes a closed typed set (`ADMIN TRANSIT`, `LOGLEVEL`, `RESEED`, `SHUTDOWN`, `RELOAD TUNNELS`, `BANDWIDTH`, `SHARE`, and the ticket-only `CONFIG-APPLY` for live `bandwidth`, `share`, `notransit` and `loglevel`) dispatched through a fixed daemon-owned queue; each validates its action/range and rejects trailing arguments. There is still no generic configuration option, path, URL, file or command operation. | Parsing vectors in `test-tui-protocol`, live ticket/apply in `test-tui-live-config`, queue/socket dispatch in `test-tui-ipc-regression`; live TUI/Windows validation pending. |
 
-Residual: the snapshot is effective startup configuration, not a live
-reconfiguration API. The typed daemon queue now exists for a closed admin set,
-but generic configuration editing still requires a separately reviewed,
-validated and atomically persisted interface with explicit restart semantics.
+Residual: the snapshot still reports startup configuration. The later live
+configuration flow permits only previewed, one-time-ticket edits of the
+four live runtime values and never mutates the option map or `i2pd.conf`;
+restart-required options and generic configuration editing remain unavailable.
 
 ## Tooling and IPC regression coverage
 
@@ -293,9 +293,10 @@ Residual (SEC-025, updated 2026-12-24): SSU2 pool lifetime across deferred
 session teardown, cross-thread address/endpoint publication, `RouterInfo`
 address-slot copy-on-write and raw datagram receiver captures are closed
 statically by AUDIT-DEC24-03/06. Ratchet crypto-context serialization, the SSU2
-version-downgrade branch, SSU2 socket sharing and `InitTorrentFiles` disk-worker
-mutation/service-commit split remain open; per-file handle operations are
-serialized.
+version-downgrade branch and SSU2 socket sharing remain open. The
+`InitTorrentFiles` disk-worker mutation/service-commit split is implemented by
+static analysis in the 2026-12-25 continuation below; per-file handle
+operations remain serialized.
 
 No compiler, CTest, sanitizer, fuzzer, workflow, commit or push was performed.
 
@@ -377,3 +378,183 @@ Focused in-memory provider and ledger regressions plus source contracts are
 prepared, not executed. Existing cache-wide accounting, physical provider
 cancellation and generic asynchronous close remain distinct limits. This is a
 static correction, not an attribution or closure of historical sanitizer leaks.
+
+
+## Comprehensive parity and hardening continuation (2026-12-25, static)
+
+All work below is Implemented / static, Pending CI compilation and Pending CI
+tests. No compiler, sanitizer, fuzzer, device, Java peer, live-network or I2P
+run exists for this increment.
+
+### Secrets, credentials and TLS
+
+- **CRY-237 (`SecureBytes`).** The new owning byte container cleanses the
+  complete allocated capacity with `OPENSSL_cleanse` on destruction, `clear`,
+  `Wipe`, assignment, resize/shrink, reallocation, move and allocation-failure
+  paths; bytes beyond `size()` stay zero. Copies allocate independent storage,
+  moves copy into fresh storage and cleanse the source capacity, operations
+  provide the strong exception guarantee, and capacity is capped at 16 MiB.
+  `swap` exchanges ownership without cleansing and no implicit conversion to
+  `std::vector`/`std::string` exists. It now owns `PrivateKeys` signing and
+  offline keys, `B33OfflineKeys`, `LocalEncryptionKey` private scalars,
+  `Destination::m_LeaseSetSecret`, temporary destination key blobs and
+  streaming blinding auth secrets. Residual string/vector copies and API
+  parameters (for example the compatibility `ParseLeaseSetSecretOption`
+  string overload, I2CP `I2CPBlindingInfo` auth material, SAM/I2CP forwarding
+  vectors and configuration/auth strings) do not receive a full-capacity
+  guarantee and need conversion or explicit input bounds; the 16 MiB ceiling
+  requires bounds before conversion.
+- **I2PControl credential.** `daemon/I2PControlCredential.h` defines the
+  native versioned canonical record
+  `openi2pd-i2pcontrol-v1 pbkdf2-hmac-sha256 <iterations> <salt> <key>` with
+  LF termination, lowercase hex for a 16-byte salt and 32-byte key, and
+  iterations 100000..2000000 (default 600000). It is PBKDF2-HMAC-SHA256 and
+  deliberately not byte-compatible with Java `I2PControl.conf` bcrypt
+  (`$2a$10$`). Passwords are bounded UTF-8 without NUL/C0/C1 controls. A
+  present artifact is the sole authority and never falls back to plaintext;
+  legacy `i2pcontrol.password` is migration input only while the artifact is
+  absent, and the legacy value is cleansed after derivation. Malformed,
+  oversized, unsafe or unreadable artifacts fail startup. Password changes
+  write atomically through `AtomicWritePrivate` or the delegated worker, clear
+  tokens and `SettingsSaved` is appended as a Java-compatible boolean. On a
+  failed write the previous artifact is re-read: an intact prior state keeps
+  authentication available, while an unverifiable or changed state locks
+  further authentication and changes until restart. The default password
+  still requires loopback TCP or peer-authenticated local sockets.
+- **I2PControl artifact boundary.** Kind 14 (`i2pcontrol.passwd`, max 1024
+  bytes) and private class 21 are chunk-framed, privately atomic and
+  cleansed. The data worker synthesizes `I2P0` only for `ENOENT` at the fixed
+  leaf and rejects an existing file containing that marker; incomplete staged
+  bytes and reply buffers are scrubbed. The TLS certificate/key pair remains
+  separately operator-provisioned.
+- **Address-book subscription HTTPS.** TLS 1.2 is the floor, `verify_peer` is
+  mandatory, SNI and hostname verification use the probed DNS-name setter, and
+  the system trust store is required. Optional operator anchors under
+  `certificates/ssl` accept `.crt`/`.pem`/`.cer`/`.der` regular files only
+  (no symlinks or hardlinks, valid time window, bounded 64 files/256 entries,
+  256 KiB each and 1 MiB total, duplicate DER SHA-256 de-duplicated); an
+  unsafe or malformed directory fails closed. At most five I2P-only redirects
+  are followed, HTTPS-to-HTTP downgrade is refused, HTTP-to-HTTPS is allowed,
+  dot segments are normalized and fragments/whitespace/controls are rejected.
+  Original source identity and label own ETag/Last-Modified metadata and entry
+  origins; conditional validators go only to the original source. No CRL
+  processing exists for subscription TLS, and there is no cleartext fallback.
+
+### Protocol, HTTP server and streaming admission
+
+- **Ratchet inbound NEXT_KEY.** Only the current inbound ES tagset may be
+  ratcheted by an inbound NEXT_KEY. One pending inbound tagset is allowed; a
+  second key, an early key before 128 consumed tags on the current set, or a
+  duplicate while pending is rejected. The pending pointer is published before
+  tag generation, the reverse key is sent only until an authenticated first
+  tag promotes the new set, and the superseded tagset expires after 30 seconds
+  via shortening that never extends an existing deadline. Out-of-order old tags
+  still decrypt briefly. Matching pending send splits promote on the first
+  authenticated tag, NSR delivery tokens confirm there, and termination,
+  expiry and cleanup release both inbound sets. The separate pending NSR
+  reply-tagset bound remains.
+- **HTTP server tunnels.** A server-tunnel HTTP connection parses one bounded
+  request header at a time, applies policy and header rewriting per request,
+  and opens a fresh backend for every request with a forced `Connection: close`
+  unless an upgrade is accepted. Coalesced or pipelined bytes are retained in
+  a bounded pending buffer (16 KiB) and never forwarded raw; they are parsed
+  only after the preceding response drains. Response framing supports
+  Content-Length, chunked (bounded chunks/trailers), bodyless status/HEAD and
+  close-delimited one-shot responses; HTTP/1.1 connection reuse requires an
+  eligible request and reusable response. Gzip responses disable reuse and
+  must finish their filter or close. Maximum 100 requests per connection,
+  15 s first header, 130 s keepalive header, 60 s response header and 300 s I/O
+  idle deadlines, with bounded 128 KiB backend and 1 MiB client queues;
+  `keepalive.i2p` defaults true. The request policy (`rejectUserAgents`,
+  `rejectInproxy`, `rejectReferer`) and POST quotas now run for every request.
+- **Streaming access, blacklist and filter policy.** Per-destination
+  `i2cp.enableAccessList`, `i2cp.enableBlackList`, `i2cp.accessList` and
+  `i2p.streaming.limitAction` (plus proxy/shared-destination configuration)
+  parse bounded peer lists (64 KiB, 4096 entries, 1024-byte tokens; hashes,
+  destinations, `.b32.i2p` and locally resolved `.i2p` names only, no lookup
+  or clearnet resolver). Access and blacklist denials occur before every
+  throttle/connection counter and are always silent regardless of
+  `limitAction`; enabling both places tokens in the blacklist with an empty
+  access list that denies all, and an oversized list fails closed. Filter
+  denials follow the effective `limitAction` (including HTTP/custom replies)
+  with `Retry-After: 0`; port 443 forces reset except explicit drop.
+  Reconfiguration updates the destination baseline and existing ports while a
+  partial reconfigure preserves the current access policy. The router-wide
+  `i2p.streaming.blacklist` is an immutable startup snapshot, and echo/ping
+  handling also enforces access/filter policy.
+
+### I2CP delivery, I2PSnark and TUI live configuration
+
+- **I2CP delivery status.** Outbound codes cover the complete Java 0..23 table,
+  including BestEffortFailure (3), NetworkFailure (9), BadOptions (12),
+  Overflow (13), LocalLeaseSet (15), NoLocalTunnels (16), UnsupportedEncryption (17), DestinationFailure (18), BadLeaseSet (19),
+  ExpiredLeaseSet (20), NoLeaseSet (21), MetaLeaseSet (22) and Loopback (23);
+  0 is incoming-only and 1 is the nonterminal Accepted notice. Reserved SEND
+  flags outside the defined mask return BadOptions; reliability hint bits are
+  counted but cannot override session reliability. `i2cp.messageReliability=none`
+  suppresses every outbound status while payload delivery continues. Up to 256
+  unsettled deliveries per session use CSPRNG tokens that never collide with
+  publication tokens and a generation+nonce index; each token settles at most
+  once with one bounded deadline timer, so late ACK/lookup completions are
+  ignored after timeout or failure. ElGamal forced DeliveryStatus clove correlation and the bounded
+  ECIES multiple-ACK-ID map (256 entries) are rolled back on wrap failure; duplicate and late reports are rejected. Local destination delivery
+  runs before tunnel readiness and reports LocalSuccess/LocalFailure, self-send
+  reports Loopback, missing/expired LeaseSet and local-tunnel failures report
+  their specific codes, and Stop clears pending state without a status.
+- **I2PSnark trackers, metadata and initialization.** HTTP tracker phases use
+  45 s connect/header, 60 s body inactivity reset by each chunk and 5 s for a
+  fast stopped connect, keeping the 16-request cap. BEP 15 uses a 15 s default
+  resend timeout doubling per failure up to 120 s, at most three resends, a
+  60 s overall budget with 45 s reserved for connect and a 5 s fast budget.
+  Retransmissions reuse the same transaction ID and payload bytes; connect
+  timeout/error clears the connection ID, announce timeout preserves a valid
+  connection ID, success resets the ladder. BEP 9 peer metadata has the
+  distinct Java-aligned 1,638,400-byte ceiling while local metainfo and HTTP
+  metadata fetch keep 8 MiB. `BuildTorrentInitPlan` observes files and resume
+  state on the disk worker without mutating the live torrent; the service
+  checks generation and exact live instance before `CommitTorrentInitPlan`
+  installs resume persistence, paths, capabilities and scratch in one
+  publication. Early failures clear the capacity-pending gate and stale plans
+  are ignored; unused scratch handles are released through the disk queue.
+- **TUI live configuration.** `CONFIG` remains read-only but reports `action`
+  (`live` or `restart-required`) per allowlisted option. `CONFIG-PREVIEW <key>
+  <value>` validates typed syntax and bounds, compares the effective runtime
+  value and returns current/proposed/action/changed/restart/notice; only valid
+  live options issue a random 32-lowercase-hex one-time ticket with a 30 s TTL
+  (at most 32 tickets). `ADMIN CONFIG-APPLY <ticket>` consumes the ticket once
+  and requires matching admin-queue generation (bumped on start/stop), live
+  revision (bumped on successful apply), live option, normalized proposal and
+  unchanged observed runtime value. Unknown, replayed, expired, stale or
+  refused tickets never invoke a handler; no-op returns `outcome=noop`.
+  Delegation maps only to existing typed `Bandwidth`, `Share`, `Transit` and
+  `LogLevel` handlers for `bandwidth`, `share`, `notransit` and `loglevel`.
+  No process option map, `i2pd.conf` file or generic configuration writer is
+  modified, and `CONFIG-SET` remains an unknown command.
+- **Small ownership/transport hardening.** SSU2 cached-endpoint selection uses
+  `GetProfileIfExists()` so the network path never creates a profile. Tunnel
+  pool constructor quantities clamp to 1..16 while `Reconfigure()` rejects
+  non-positive counts without changing the existing pool. NTCP2 pending
+  admission keeps IPv4 /32 and ordinary IPv6 /64 but keys Yggdrasil `0200::/7`
+  peers by the full /128. Reseed adds `https://reseed.tidepeers.org/` with the
+  `operator_at_tidepeers.org.crt` anchor and the renewed
+  `creativecowpat_at_mail.i2p.crt` anchor.
+
+Prepared regressions: `test-secure-bytes`,
+`test-i2pcontrol-credential`, `test-addressbook-subscription-tls`,
+`test-addressbook-subscription-redirects`, `test-i2ptunnel-server-http`,
+`test-streaming-limitaction`, `test-eciesx25519-ratchet-session`,
+`test-ratchet-tag-publication`, `test-i2cp-delivery-status`,
+`test-torrents-admission`, `test-torrents-security`,
+`test-torrents-engine-interop`, `test-torrents-verify-parity`,
+`test-torrents-bencode`, `test-tui-protocol`, `test-tui-live-config`,
+`test-privsep-protocol`, `test-router-storage`, `test-datastorage-*`,
+`test-artifact-storage`, `test-i2pcontrol-parity`,
+`test-addressbook-subscription-cadence`, `test-i2cp-blinding-info`,
+`test-i2cp-session-lifecycle`, `test-tunnelpool-build-backoff`,
+`test-ntcp2-handshake-bounds`, `test-su3-bounds`,
+`test-routercontext-update-race` and Android `TorrentControlTest`.
+`tests/check-control-security.cmake` pins the credential, artifact, v7
+protocol, ratchet, `SecureBytes`, streaming, HTTP keep-alive, subscription
+TLS/redirect, tracker deadline, BEP 9, torrent initialization split and
+live-config contracts. None of these regressions has been compiled or
+executed.

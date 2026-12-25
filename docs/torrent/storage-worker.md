@@ -53,7 +53,7 @@ The separate imsg adapter's record ceiling is unchanged.
 
 ## Typed operations
 
-The `IP2P` envelope is version 6 (older frames remain readable and are rejected per-type when their minimum version is newer) and uses
+The `IP2P` envelope is version 7 (older frames remain readable and are rejected per-type when their minimum version is newer). Version 6 added the Linux direct network workers; version 7 adds the Unix fixed-router-file read family on the separate router-storage worker, not on torrent storage. Torrent storage uses these
 typed local message types: `ConfigureTorrentStorage=7`,
 `TorrentStorageRequest=8`, `TorrentStorageReply=9`,
 `SpawnTorrentStorage=10`, `TorrentStorageSupervisorReply=11`,

@@ -103,14 +103,14 @@ transport.outboundkib                  | Outgoing transport budget in KiB/s. Sam
 transport.burstkib                     | Initial and maximum credit per enabled direction, clamped to 128–65536 KiB (default 256).
 privsep.enabled                        | Enable optional isolated worker processes for logging and delegated roles (default: false). See [process capabilities](../security/process-capabilities.md).
 privsep.log                            | Isolate log writing in a worker process (default: true when `privsep.enabled` allows it). Worker failure never falls back to a weaker logging path. Requires `log = file` or `log = syslog`; foreground/stdout is rejected at startup because worker stdio is `/dev/null`.
-privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). An enabled but unavailable writer fails closed; require a reader for delegated private inputs and preprovision control TLS files.
+privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). Includes the hashed I2PControl credential (`i2pcontrol.passwd`, kind 14/read class 21). An enabled but unavailable writer fails closed; require a reader for delegated private inputs. The I2PControl TLS certificate/key pair is a separate pre-provisioned input.
 privsep.routerstorage                  | Delegate the four fixed RouterInfo/profile files to the router-storage worker (default: false); requires the configured worker identity and storage policy.
 privsep.torrentroots                   | OpenBSD pre-provisioned worker reservations relative to the data directory's `torrents` folder; missing or foreign roots are refused.
 privsep.user                           | Unprivileged worker account; root cores with worker isolation require a non-root identity. The core itself is not dropped or chrooted by this option.
 privsep.group                          | Worker group; requires `privsep.user` and defaults to that account's primary group.
 privsep.reseedverifier                 | Require the [signed reseed verifier](../security/ipc-protocol.md#signed-reseed-verifier) on Linux, OpenBSD, Windows or Android. A worker rechecks SU3 and extracts records. Windows requires LPAC. Android binds a dedicated isolated service per exchange and discards incomplete batches. Unsigned ZIP import and local fallback are disabled. Off by default.
 privsep.logrotate                      | Optional isolated POSIX file logging with a second 64 MiB file named by appending `.next`. Requires privsep.enabled, privsep.log and file mode. Existing secondary content selects the secondary on restart. Both files are append-only. Archive both while stopped before reuse. No automatic deletion.
-privsep.routersigner                   | Linux only. Enable the [RouterInfo signer](../security/ipc-protocol.md#routerinfo-signer) for pre-provisioned Ed25519/X25519 routers on the default network without a family. Enabled SSU2 requires a separately authorized control signer. No local signing fallback. Disabled by default.
+privsep.routersigner                   | Linux only. Enable the [RouterInfo signer](../security/ipc-protocol.md#routerinfo-signer) for pre-provisioned Ed25519/X25519 routers on the default network without a family. Requires `privsep.routerstorage=true` and the v7 router-file read capability; enabled SSU2 requires a separately authorized control signer. No local signing fallback. Disabled by default.
 privsep.network                        | Opt in to the [direct SSU2 worker](../security/ipc-protocol.md#direct-udp-worker) on Linux with Landlock and seccomp. Requires SSU2 without a proxy and an unprivileged worker identity. Failure stops the router without falling back to core UDP sockets. NTCP2 delegation is independent. Disabled by default.
 privsep.ntcp2                          | Opt in to the [direct TCP worker](../security/ipc-protocol.md#direct-tcp-worker) on Linux with Landlock, seccomp and an unprivileged worker identity. Requires direct NTCP2 without proxy, mesh, interface or local address overrides. Up to 1024 connecting and active streams per worker. Startup and worker failure stop the router without direct TCP fallback. Disabled by default.
 family                                 | Name of the local router family. Use 1–32 lowercase ASCII letters, digits, dot, underscore or hyphen, including at least one letter or digit. No leading, trailing or repeated dots. Requires a unique current self-signed P-256 certificate under `certificates/family` with subject and issuer CN `<name>.family.i2p.net`, plus `family/<name>.key` in the data directory. Protect the parent directories and restrict the key to its owner. Invalid enrollment prevents startup.
@@ -152,6 +152,10 @@ ntcp2.maxsessions                      | Limit on NTCP2 peer identities, includi
 ntcp2.proxy                            | Specify proxy server for NTCP2. Should be http://address:port or socks://address:port
 ntcp2.version                          | Protocol version. 2 - standard crypto, 3 - ML-KEM-512, 4 - ML-KEM-768, 5 - ML-KEM-1024 (default: 4 with post-quantum support and 2 without post-quantum support) 
 
+Pending NTCP2 handshake admission uses IPv4 `/32` and ordinary IPv6 `/64`
+keys, while Yggdrasil `0200::/7` peers use the full IPv6 `/128` so unrelated
+mesh nodes do not share a pending slot.
+
 ### SSU2
 
 Option                                 | Description
@@ -174,10 +178,13 @@ All options below still possible in cmdline, but better write it in config file:
 
 The HTTP administrative console has been removed. `i2pd-tui` is a separate
 client that connects to the router over a local IPC channel: a 0600 UNIX socket
-on Unix or a local named pipe on Windows. Snapshots are read-only. Torrent
-actions are explicit and confirmed; `t` toggles transit acceptance and `L`
-cycles the daemon log level over the same authenticated local channel. There is
-no generic configuration writer. The router runs without the TUI.
+on Unix or a local named pipe on Windows. Snapshots are read-only, but the
+Config view can preview and apply four live runtime options
+(`bandwidth`, `share`, `notransit`, `loglevel`) through one-time tickets;
+other options are restart-required and no configuration file is written.
+Torrent actions are explicit and confirmed; `t` toggles transit acceptance and
+`L` cycles the daemon log level over the same authenticated local channel.
+There is no generic configuration writer. The router runs without the TUI.
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
@@ -235,6 +242,10 @@ httpproxy.i2cp.leaseSetPrivKey         | LeaseSet private key (Decryption key fo
 httpproxy.i2cp.leaseSetSecret          | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
 httpproxy.i2p.streaming.maxOutboundSpeed | Max outbound speed of HTTP proxy stream in bytes/sec (default: 1730000000)
 httpproxy.i2p.streaming.maxInboundSpeed  | Max inbound speed of HTTP proxy stream in bytes/sec (default: 1730000000)
+httpproxy.i2p.streaming.limitAction    | Streaming refusal action for this destination: `reset` (default), `drop`, `http` (429), `http503` or one bounded custom HTTP/1.x response
+httpproxy.i2cp.enableAccessList        | Enable the per-destination streaming access list (true/false or 1/0; default false)
+httpproxy.i2cp.enableBlackList         | Enable the per-destination streaming blacklist (true/false or 1/0; default false)
+httpproxy.i2cp.accessList              | Bounded comma/semicolon/whitespace-separated peer list (hashes, destinations, `.b32.i2p` or locally resolvable `.i2p` names)
 
 ### Socks proxy
 
@@ -270,6 +281,10 @@ socksproxy.i2cp.leaseSetPrivKey        | LeaseSet private key (Decryption key fo
 socksproxy.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
 socksproxy.i2p.streaming.maxOutboundSpeed | Max outbound speed of SOCKS proxy stream in bytes/sec (default: 1730000000)
 socksproxy.i2p.streaming.maxInboundSpeed  | Max inbound speed of SOCKS proxy stream in bytes/sec (default: 1730000000)
+socksproxy.i2p.streaming.limitAction  | Streaming refusal action for this destination: `reset` (default), `drop`, `http` (429), `http503` or one bounded custom HTTP/1.x response
+socksproxy.i2cp.enableAccessList      | Enable the per-destination streaming access list (true/false or 1/0; default false)
+socksproxy.i2cp.enableBlackList       | Enable the per-destination streaming blacklist (true/false or 1/0; default false)
+socksproxy.i2cp.accessList            | Bounded comma/semicolon/whitespace-separated peer list (hashes, destinations, `.b32.i2p` or locally resolvable `.i2p` names)
 
 ### SAM interface
 
@@ -371,6 +386,7 @@ i2cp.port                              | Port of I2CP server. Usually 7654. Igno
 i2cp.singlethread                      | If false every I2CP session runs in own thread. (default: true)
 i2cp.inboundlimit                      | Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
 i2cp.outboundlimit                     | Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
+i2cp.messageReliability                | `none` suppresses all outbound I2CP MessageStatus frames for the session while payload delivery continues. Any other value (default) enables status reporting.
 
 Use the [local provisioning procedure](#provision-local-application-tokens)
 with `i2cp` as the service. Install `i2cp-clients/i2cp.auth` in the
@@ -389,6 +405,57 @@ login. BlindingInfo records on authenticated connections are scoped
 to that connection and its subsessions. Create a destination before
 requesting a blinded lookup in this mode.
 
+#### I2CP message delivery status
+
+Sessions report the complete Java-compatible MessageStatus table (0..23).
+0 Available is incoming-only; 1 Accepted is the nonterminal admission notice;
+2..23 are terminal:
+
+| Code | Status |
+|---|---|
+| 0 | Available (incoming only) |
+| 1 | Accepted |
+| 2 | BestEffortSuccess |
+| 3 | BestEffortFailure |
+| 4 | GuaranteedSuccess |
+| 5 | GuaranteedFailure |
+| 6 | LocalSuccess |
+| 7 | LocalFailure |
+| 8 | RouterFailure |
+| 9 | NetworkFailure |
+| 10 | BadSession |
+| 11 | BadMessage |
+| 12 | BadOptions |
+| 13 | Overflow |
+| 14 | SendFailureExpired |
+| 15 | LocalLeaseSet |
+| 16 | NoLocalTunnels |
+| 17 | UnsupportedEncryption |
+| 18 | DestinationFailure |
+| 19 | BadLeaseSet |
+| 20 | ExpiredLeaseSet |
+| 21 | NoLeaseSet |
+| 22 | MetaLeaseSet |
+| 23 | Loopback |
+
+Reserved SEND option flags outside the defined Java mask return BadOptions;
+reliability hint bits are counted but cannot override the session's
+`i2cp.messageReliability` setting. With `i2cp.messageReliability=none`, no
+outbound status frames are emitted while payload delivery continues.
+
+Each session retains at most 256 unsettled deliveries, indexed by a CSPRNG
+correlation token (never colliding with publication tokens) and by
+generation/nonce. A token settles at most once: a matching ElGamal
+DeliveryStatus clove or ECIES ratchet ACK reports GuaranteedSuccess, while the
+bounded deadline reports SendFailureExpired before tunnel handoff or
+BestEffortFailure after it. Late or duplicate reports are ignored. Local
+destination delivery happens before tunnel readiness and reports
+LocalSuccess/LocalFailure; sending to the same session reports Loopback; a
+missing or expired LeaseSet and missing local tunnels report their specific
+terminal codes. BestEffortFailure and NetworkFailure remain client retry
+hints, not a second native settlement. Detailed static coverage is in
+`test-i2cp-delivery-status`; no live Java exchange is claimed.
+
 ### I2PControl interface
 
 Option                                 | Description
@@ -396,13 +463,42 @@ Option                                 | Description
 i2pcontrol.enabled                     | If I2P control is enabled. (default: false)
 i2pcontrol.address                     | The address to listen on (IP or path to local socket)
 i2pcontrol.port                        | Port of I2P control service. Usually 7650. If 0 i2pcontrol.address contains path to local socket
-i2pcontrol.password                    | I2P control authentication password. (default: itoopie)
+i2pcontrol.password                    | Legacy plaintext input used only when the `i2pcontrol.passwd` artifact is absent (default: itoopie); otherwise the hashed artifact is the sole authority
 i2pcontrol.cert                        | I2P control HTTPS certificate file name. (default: i2pcontrol.crt.pem)
 i2pcontrol.key                         | I2P control HTTPS certificate key file name. (default: i2pcontrol.key.pem)
 
-Password changes through I2PControl are runtime-only and are not written
-back to a hashed credential artifact; update the configuration file to
-persist a new password. Hashed password persistence remains open.
+The administrative password is stored in the private fixed leaf
+`i2pcontrol.passwd` (maximum 1,024 bytes). The native record is one
+LF-terminated canonical line:
+
+```text
+openi2pd-i2pcontrol-v1 pbkdf2-hmac-sha256 <iterations> <salt> <key>
+```
+
+Salt is 16 bytes and key is 32 bytes, both in canonical lowercase hex.
+Iterations are canonical decimal in 100000..2000000 (default 600000). The
+format is PBKDF2-HMAC-SHA256 and is deliberately **not byte-compatible** with
+Java `I2PControl.conf` bcrypt (`$2a$10$`), because OpenSSL and LibreSSL do not
+provide bcrypt. A present artifact is the only authority; malformed, unsafe,
+oversized or unreadable artifacts fail startup and never fall back to
+plaintext. The legacy `i2pcontrol.password` value is migration input only while
+the artifact is absent, and it is cleansed after deriving the in-memory
+credential. Passwords are bounded UTF-8 of 1..256 bytes with no NUL or C0/C1
+controls; empty, default and invalid values are refused for runtime changes.
+The default password requires a loopback TCP listener or a peer-authenticated
+local socket.
+
+A password change writes atomically with private permissions (or through
+delegated storage artifact kind 14), clears existing authentication tokens, and
+returns the Java-compatible boolean `SettingsSaved` member in the I2PControl
+response (`true` only when a new credential was persisted, `false` for
+unchanged or runtime-only responses). If the write fails, the previous artifact
+is re-read: an intact prior state keeps authentication available, while a
+changed or unverifiable state locks further authentication and password changes
+until restart. With `privsep.artifacts=true` the credential uses data-worker
+kind 14/read class 21; the I2PControl TLS certificate/key pair remains a
+separate pre-provisioned control input. Passwords, derived keys, salts and
+artifact contents are never logged.
 
 ### UPNP
 
@@ -422,7 +518,7 @@ precomputation.elgamal                 | Use ElGamal precomputated tables. (defa
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 reseed.verify                          | SU3 signatures are mandatory. Remove the option or set it to true. A legacy false setting prevents startup. This applies to local and downloaded SU3 bundles.
-reseed.urls                            | Reseed URLs, separated by comma; the built-in mainline list is used when unset
+reseed.urls                            | Reseed URLs, separated by comma; the built-in mainline list is used when unset and begins with `https://reseed.tidepeers.org/`
 reseed.yggurls                         | Reseed Yggdrasil's URLs, separated by comma; the built-in list is used when unset
 reseed.file                            | Path to local .su3 file or HTTPS URL to reseed from
 reseed.zipfile                         | Path to local .zip file to reseed from
@@ -439,7 +535,11 @@ loaded from `certificates/reseed/*.crt`, and operator revocation lists from
 `certificates/reseed` is still accepted for compatibility, but `.crt` files
 under `certificates/revocations` are ignored. Both directories are compared
 as complete manifests before a new trust snapshot is published; malformed,
-unreadable or out-of-window trust files fail closed.
+unreadable or out-of-window trust files fail closed. The bundled inventory
+includes `operator_at_tidepeers.org.crt` (for the new default source) and the
+renewed `creativecowpat_at_mail.i2p.crt`. These additions follow the Java
+master reseed inventory; the pinned compatibility target remains Java 2.14.1,
+and no dynamic reseed validation is claimed.
 
 ### Operator blocklist
 
@@ -507,10 +607,19 @@ addressbook.hostsfile                  | File to dump AddressesBook in hosts.txt
 
 `subscriptions.txt` follows Java's subscription parser: a line whose first
 character is `;` is a full-line comment and `#` starts a comment anywhere on
-the line, including after a URL. HTTPS subscription fetching is not
-implemented; an `https` source is retained in configuration but fails closed
-rather than being fetched as cleartext HTTP. TLS verification and bounded
-redirects remain open.
+the line, including after a URL. HTTPS subscriptions now use verified TLS with
+a 1.2 minimum, mandatory `verify_peer`, SNI and hostname verification, and the
+required system trust store. Optional operator trust anchors under
+`certificates/ssl` accept regular `.crt`, `.pem`, `.cer` or `.der` files only;
+symlinks, hardlinks, invalid certificates or unavailable/invalid anchors fail
+closed, and input is bounded to 64 files, 256 entries, 256 KiB per file and
+1 MiB total. At most five I2P-only redirects are followed (HTTP and HTTPS
+schemes only; HTTPS-to-HTTP downgrade is refused, HTTP-to-HTTPS upgrade is
+allowed), with normalized paths and no fragments, whitespace or control
+characters. ETag/Last-Modified metadata, entry origins and retry state remain
+bound to the original source identity and label, and conditional validators
+are sent only to the original source. There is no CRL processing for
+subscription TLS and no cleartext fallback.
 
 ### Limits
 
@@ -551,6 +660,33 @@ shareddest.i2cp.leaseSetType           | Shared local destination's LeaseSet typ
 shareddest.i2cp.leaseSetEncType        | Shared local destination's LeaseSet encryption type. (default: 0,4)
 shareddest.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
 shareddest.i2p.streaming.profile       | Shared local destination bandwidth usage profile. (default: 2)
+shareddest.i2p.streaming.limitAction   | Shared destination streaming refusal action: `reset`, `drop`, `http`, `http503` or a bounded custom HTTP response
+shareddest.i2cp.enableAccessList       | Shared destination streaming access-list enable flag (true/false or 1/0)
+shareddest.i2cp.enableBlackList        | Shared destination streaming blacklist enable flag (true/false or 1/0)
+shareddest.i2cp.accessList             | Shared destination streaming peer list
+
+### Streaming access and rejection policy
+
+The router-wide immutable startup snapshot `i2p.streaming.blacklist` rejects
+matching peers before any streaming connection is admitted. There is no
+runtime reload.
+
+Option                                 | Description
+-------------------------------------- | --------------------------------------
+i2p.streaming.blacklist                | Router-wide immutable startup streaming blacklist, separated by comma, semicolon or whitespace. Lists exceeding 64 KiB, 4096 entries or 1024 bytes per token fail closed and deny all peers. Entries may be hashes, base64 destinations, `.b32.i2p` names or locally resolvable `.i2p` names (local address book only; never a query or clearnet lookup).
+
+Per-destination `i2cp.enableAccessList`, `i2cp.enableBlackList`,
+`i2cp.accessList` and `i2p.streaming.limitAction` apply to the HTTP proxy,
+SOCKS proxy, shared destination and individual tunnels/sessions (prefixed as
+above or passed as I2CP options). Enabling both access and blacklist flags puts
+every token in the blacklist and leaves the access list empty, denying all
+peers, matching Java. An oversized list fails closed. Access-list and
+blacklist denials happen before all throttle and connection counters and are
+always silent regardless of `limitAction`. Filter denials follow the effective
+`limitAction` and carry `Retry-After: 0` in HTTP replies; `limitAction` accepts
+`reset` (default), `drop`, `http` (429), `http503` or one bounded custom
+HTTP/1.x response. Port 443 forces reset except explicit `drop`. Partial
+reconfiguration preserves the existing access policy.
 
 ### Time sync
 

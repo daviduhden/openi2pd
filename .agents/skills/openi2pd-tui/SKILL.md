@@ -348,6 +348,28 @@ display pending or failed settings writes alongside the applied values.
   `tunnel.service=name|kind|running|localEndpoint|destination` plus the
   protocol-server rows. Never add a generic config writer, an arbitrary
   path/URL argument or a web console.
+- `CONFIG` is still a read-only allowlisted snapshot, but every
+  `config.option.N` now includes a compiled `action` field (`live` or
+  `restart-required`) from `ConfigOptionDescriptor`. Live edits use
+  `CONFIG-PREVIEW <key> <value>` followed by `ADMIN CONFIG-APPLY <ticket>`:
+  preview validates the typed grammar/bounds (key <=64 bytes, value <=512,
+  no whitespace/controls), compares against the effective runtime value and
+  returns `config.preview.{schema,key,current,proposed,action,changed,restart,
+  notice}`; only valid live values get a random 32-hex one-time ticket with
+  30 s TTL and at most 32 slots. Apply consumes the ticket once and requires
+  matching admin-queue generation (start/stop bumps it), live revision
+  (successful apply bumps it), live option, normalized proposal and unchanged
+  observed runtime value; unknown/replayed/expired/stale/refused tickets
+  return a typed error without invoking an executor. A live no-op returns
+  `outcome=noop` without calling a handler. Apply delegates only to existing
+  typed live handlers (`bandwidth` -> Bandwidth, `share` -> Share,
+  `notransit` -> Transit, `loglevel` -> LogLevel); it never writes a file or
+  mutates the process option map. Preview never writes anything. Restart-only
+  options report `restart-required` without a ticket, and the TUI refuses
+  editing them. Keep the daemon-side ticket table, `test-tui-live-config`,
+  `test-tui-protocol` and `tests/check-control-security.cmake` aligned. New
+  TUI live-config display strings that are not yet in the four catalogs remain
+  an `I18N-004` item.
 - New TUI strings are added in English through `tr()` and must also be added to
   the es/ru/zh-Hans catalogs; English fallback is a tracked gap, not a
   translation (`I18N-004`).
@@ -449,8 +471,8 @@ display pending or failed settings writes alongside the applied values.
 ## Prepare for CI
 
 - Add/extend `test-tui-protocol`, `test-tui-ipc-regression`,
-  `test-tui-terminal`, `test-tui-pipe-name`, `test-tui-win32-pipe` as
-  applicable; labels `tui`, `ipc`, `platform`.
+  `test-tui-terminal`, `test-tui-pipe-name`, `test-tui-win32-pipe`,
+  `test-tui-live-config` as applicable; labels `tui`, `ipc`, `platform`.
 - Extend `tests/fuzz/fuzz-tui-protocol.cpp` for new parsing surfaces.
 - Prepare manual checks for resize, key/mouse navigation, long lists, escaping,
   terminal cleanup and Win32 console/VT behavior.

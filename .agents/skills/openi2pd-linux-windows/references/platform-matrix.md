@@ -42,9 +42,14 @@ Do not start a TUI as a service. Do not inherit handles across worker spawn.
 ## Shared boundaries
 
 - `privsep/Protocol.h` and `Channel.*` are transport-neutral; platform adapters
-  must not invent a second framing.
+  must not invent a second framing. Protocol v7 fixed router-file reads
+  (`RouterStorageReadRequest` 46/Reply 47) apply to the Unix router-storage
+  worker; Windows retains the supervisor `ReadRouterFile` transaction.
 - `daemon/Daemon.*` owns startup ordering; a platform change must not bypass
-  the supervisor contract.
+  the supervisor contract. Delegated storage I2PControl credentials use
+  artifact kind 14 (`i2pcontrol.passwd`, max 1024) and private input class 21
+  with worker-synthesized `I2P0` absence; an existing file containing `I2P0`
+  is rejected.
 - CMake conditionals must register only the tests that can run on the host.
 - The Windows MSYS2 and MSVC jobs exercise different source selection and
   warning levels; keep both viable.

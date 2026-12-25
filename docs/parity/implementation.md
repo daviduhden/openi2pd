@@ -44,5 +44,63 @@ split, compact dates and bounded I2PSnark tracker/peer/BEP9 rules. See
 prepared tests. No commit SHA exists for this worktree batch; it remains
 Implemented / static, Pending CI compilation and Pending CI tests.
 
-No feature row is promoted to `EQUIVALENT` until its dynamic evidence is
-linked in `validation.md`.
+## 2026-12-25 static completion continuation
+
+Status: Implemented / static; Pending CI compilation; Pending CI tests.
+No commit SHA exists for this uncommitted worktree continuation.
+
+- Proposal batch `static-2026-12-25`: status/note transitions for
+  `PROP-2018`, `PROP-2025`, `PROP-2034`, `PROP-2040`, `PROP-2049`,
+  `PROP-2050`, `PROP-2051`, `PROP-2056`, `PROP-2057`; new
+  `PROP-2058`..`PROP-2068`. `CRY-237` is Implemented / static with
+  residual compatibility-holder caveats. Feature rows updated:
+  `FEAT-0009`, `FEAT-0011`, `FEAT-0012`, `FEAT-0103`, `FEAT-0104`,
+  `FEAT-0107`, `FEAT-0111`, `FEAT-0231`, `FEAT-0232`, `FEAT-0234`,
+  `FEAT-0235`, `FEAT-0243`, `FEAT-0262`, `FEAT-0321`, `FEAT-0328`,
+  `FEAT-0337`, `FEAT-0343`, `FEAT-0346`.
+- Components: I2PControl credential artifact
+  (`daemon/I2PControlCredential.h`, `daemon/I2PControl.*`,
+  `privsep/DataStorage.cpp`, `libi2pd/PersistentStorage.*`),
+  address-book verified TLS/redirects (`libi2pd_client/AddressBook.*`,
+  `BoostStream.h`), I2CP status/ACK delivery (`libi2pd_client/I2CP.*`,
+  `libi2pd/ECIESX25519AEADRatchetSession.*`), typed live configuration
+  (`libi2pd/TuiProtocol.h`, `daemon/TuiServerCommon.*`, `tui/main.cpp`),
+  `SecureBytes` capacity cleansing (`libi2pd/SecureBytes.h`,
+  `Identity.*`, `CryptoKey.*`, `Destination.*`), I2PSnark tracker/BEP 15
+  deadlines, BEP 9 peer ceiling, Android `TORRENT-CREATE-V1`/cancel UI
+  and `TorrentsTunnel` initialization disk/service split, HTTP
+  server-tunnel keep-alive/pipelining (`I2PTunnelHTTP.h`/
+  `I2PTunnel.*`), Streaming destination access/blacklist/`limitAction`,
+  ratchet inbound NEXT_KEY guard, IPC protocol v7 delegated router
+  storage reads and signer worker reap (`privsep/*`,
+  `RouterStorage.*`, `RouterSigner.*`, `Daemon.cpp`,
+  `RouterContext.cpp`), reseed anchors/default URL, tunnel quantity
+  clamping, NTCP2 Yggdrasil admission and SSU2 non-creating profile
+  snapshot.
+- Prepared tests: new `test-i2pcontrol-credential`,
+  `test-addressbook-subscription-tls`,
+  `test-addressbook-subscription-redirects`,
+  `test-i2ptunnel-server-http`, `test-secure-bytes`,
+  `test-tui-live-config`, `test-i2cp-delivery-status`; extended
+  `test-i2pcontrol-parity`, `test-i2ptunnel-http`,
+  `test-addressbook-subscription-cadence`,
+  `test-streaming-limitaction`, `test-eciesx25519-ratchet-session`,
+  `test-ratchet-tag-publication`, `test-privsep-protocol`,
+  `test-datastorage-{client,worker,protocol}`, `test-router-storage`,
+  `test-artifact-storage`, `test-routercontext-update-race`,
+  `test-torrents-admission`, `test-torrents-security`,
+  `test-torrents-engine-interop`, `test-torrents-verify-parity`,
+  `test-torrent-bencode`, `test-tui-protocol`, `test-su3-bounds`,
+  `test-tunnelpool-build-backoff`, `test-ntcp2-handshake-bounds`,
+  `test-router-profile-race`, `test-i2cp-blinding-info`,
+  `test-i2cp-session-lifecycle` and Android `TorrentControlTest`.
+  `tests/check-control-security.cmake` pins the new source contracts;
+  `tests/check-ci-runtime-contracts.cmake` was not changed in this
+  worktree increment (it is included by the control-security checker).
+- Upstream/Java reference: stable target remains Java 2.14.1; Java
+  master `c594169` and upstream `openssl` range `af5ec421..711b026c`
+  were reviewed read-only with `528eb669` already implemented locally;
+  no source import, merge or dynamic comparison is claimed.
+
+No feature row is promoted to `EQUIVALENT` or `VALIDATED` until its
+dynamic evidence is linked in `validation.md`.

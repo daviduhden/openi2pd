@@ -27,10 +27,15 @@ continuation notes.
   ID 2. The historical 4.1.0 release used `0.9.70`; all post-release
   changes remain Implemented / static, Pending CI compilation and Pending
   CI tests until a fresh manual matrix passes.
-- Upstream i2pd comparison: the latest reviewed `openssl` tip is
-  `af5ec421baad000ac53c080e4f651529c3c81f05`; the two commits after
-  `3919a967b8242556067ba30414aa8cb35d7a6873` have per-commit dispositions
-  in [upstream-sync.md](../upstream-sync.md).
+- Upstream i2pd comparison: the reviewed `openssl` range is
+  `af5ec421baad000ac53c080e4f651529c3c81f05..711b026c`; `528eb669` is
+  already implemented locally and the remaining commits have per-commit
+  dispositions in [upstream-sync.md](../upstream-sync.md).
+- Future/reference-only review: Java master `c594169` was inspected
+  read-only as future/experimental context; stable acceptance remains
+  pinned to Java 2.14.1. All 2026-12-25 worktree changes and prepared
+  tests are Implemented / static, Pending CI compilation and Pending CI
+  tests.
 - Interoperability harnesses: `interop-vector-peer` (CTest
   `interop-vectors`) runs production I2NP/I2CP/SAM parsers over the
   checked-in vectors without Java; `interop-identity` verifies Java- and

@@ -122,6 +122,16 @@ skill without abandoning pending tasks. Ask for:
   switch in tests/test-artifact-storage.cpp alongside the worker and
   direct backends. Verify fixed root leaves, exact size boundaries,
   unchanged prior bytes after rejection and idempotent removal.
+- The I2PControl credential is `StorageArtifact::I2PControlCredential`
+  kind 14 with the fixed leaf `i2pcontrol.passwd`, max 1024 bytes,
+  chunk-framed, atomic private replace and class 21 in
+  `ClassifyPrivateInput`. The worker synthesizes the `I2P0` absence
+  marker only for ENOENT at the fixed leaf and rejects an existing file
+  whose content equals that marker. Pending credential buffers and the
+  delegated read buffer must be cleansed. Direct and delegated writers
+  must both go through `AtomicWritePrivate`/delegated storage; an
+  unreadable or malformed credential fails startup rather than falling
+  back to plaintext.
 - Family enrollment reads the reference with class 20, independently
   of the family key selector. Write/remove kind 13 only touches the
   fixed reference leaf. Reject short files that mimic absence. A lost
@@ -482,10 +492,29 @@ the direct file as a fallback.
   refusal, not another identity transition; the core endpoint may send only
   that refusal's typed `Error` in addition to normal requests.
 - Versioning is per type: `DataStorage*` requires v3, `Cancel` requires v4,
-  Windows `WorkerHello` requires v5, and `PROTOCOL_VERSION = 6` adds
-  `ConfigureNetwork`, `NetworkExchange` and `NetworkReply`. A
-  newer type in an older header is `UnsupportedVersion`. Never reinterpret it
-  or fall back to the 64 KiB frame maximum for a per-type ceiling.
+  Windows `WorkerHello` requires v5, direct UDP worker operations require v6,
+  and the current `PROTOCOL_VERSION = 7` adds `RouterStorageReadRequest` (46)
+  and `RouterStorageReadReply` (47). Keep the per-type floors and ceilings in
+  the registry; a newer type in an older header is `UnsupportedVersion`.
+  Never reinterpret it or fall back to the 64 KiB frame maximum.
+- Version 7 router-file reads are `u32 generation | u8 file id (1..4) |
+  u32 limit`, descriptor-free, received only by `RouterStorage`, with a
+  9-byte request ceiling and a 14 + 32768-byte reply ceiling received only by
+  `Core`. Zero limit is a length query; nonzero limits 1..32768 bytes. The
+  worker pre-checks with `fstatat(AT_SYMLINK_NOFOLLOW)`, opens no-follow and
+  rechecks regular owner/single-link/inode/size before reading; failure or
+  read-short scrubs output. The client accepts only matching generation,
+  file id and request id; an `Error`, malformed reply, stale generation or
+  lost reply retires the channel and never replays. Unix worker reads use
+  only the four fixed leaves; Windows keeps its supervisor read path.
+- The daemon installs a router persistence reader before `RouterContext`
+  initialization and clears it before stopping the router-storage worker.
+  A configured `privsep.routerstorage` or `privsep.routersigner` without a
+  reader fails closed. Linux router signing requires delegated router
+  storage in foreground, no-family, default-network mode; a failed or
+  stopped signer closes the channel, calls `Stop(500)` and falls back to
+  `Disown()` on error so the child is reaped under the shared budget.
+  `RouterSignerWorkerPid`/`WorkerPid` are diagnostics only, never readiness.
 - Serving endpoints use `EnforcementPolicy::Endpoint`: registry descriptor
   presence/kind, a typed `Error` for an attributable fault, at most 8 tolerated
   faults. A frame is attributable only with magic+version+length agreement;
@@ -679,8 +708,19 @@ the direct file as a fallback.
   nonzero. OpenBSD router/data storage verify the supplied pathname still
   matches the inherited root fd before unveil. Failed `RouterSigner::Load`
   rolls back the child/channel/generation, and Linux daemonization rejects
-  init-time storage workers. Never reintroduce duplicate worker violation
-  counters or treat stale errno as a successful path operation.
+  init-time storage workers. A failed signer reply also retires and reaps
+  the child immediately under the bounded stop budget and leaves no owned
+  pid; never keep a failed generation usable. Never reintroduce duplicate
+  worker violation counters or treat stale errno as a successful path
+  operation.
+- I2PControl delegated storage must read only class 21 through
+  `ReadDelegatedInput`; missing `i2pcontrol.passwd` returns the
+  `I2P_CONTROL_CREDENTIAL_ABSENT` marker, while malformed, oversized,
+  non-private, symlinked, hardlinked or refused reads fail startup. A
+  password change that cannot prove the prior artifact is intact must lock
+  both authentication and further changes rather than emit a false success.
+  The PBKDF2-HMAC-SHA256 format (not Java bcrypt) and `SettingsSaved`
+  response contract are owned by `openi2pd-cryptography`/`openi2pd-i2p-interop`.
 - After the receiving endpoint closes on the ninth protocol violation, the
   peer sees EOF/peer-close, which `Channel::Receive()` must report as an
   error rather than an empty timeout. Prove that no refusal bytes were queued

@@ -59,9 +59,10 @@ This directory records cross-component decisions for the openi2pd fork.
   validated root, with no network capability. The writer is the only path: an
   installed writer failure never falls back to the filesystem, and an
   enabled-but-missing worker fails closed. Delegated reads cover the
-  registered private-input leaves and separate RouterInfo/profile requests;
-  early network-plan loading, directory enumeration and expiry metadata still
-  use core access.
+  registered private-input leaves (including the fixed `i2pcontrol.passwd`
+  artifact), separate RouterInfo/profile requests and the v7 fixed
+  router-file read family; early network-plan loading, directory enumeration
+  and expiry metadata still use core access.
 - **Generation fencing:** every storage channel is configured with a monotonic
   generation; requests are fenced per generation, replies from a previous
   generation are dropped, an ambiguous write is never replayed, and a failed
@@ -79,9 +80,10 @@ This directory records cross-component decisions for the openi2pd fork.
 
 ## ADR-002 — IPC framing and authentication
 
-- **Status:** Implemented across all worker channels; protocol version 6 with
-  the shared `MessageSpec` registry. Runtime validation remains platform-lane
-  dependent.
+- **Status:** Implemented across all worker channels; protocol version 7 with
+  the shared `MessageSpec` registry. Version 6 added the Linux direct network
+  workers; version 7 adds the Unix fixed-router-file read family. Runtime
+  validation remains platform-lane dependent.
 - **Decision:** Binary, network-byte-order frames with magic, version, type,
   request ID and payload length. Payload is field-encoded, never raw C++
   layouts. `SOCK_SEQPACKET` preserves message boundaries. Peer identity uses
