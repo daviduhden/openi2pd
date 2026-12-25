@@ -75,6 +75,11 @@ namespace tui
 		AddressReview,
 		AddressChoice,
 		AddressNote,
+		// Resolve one stored merge conflict by exact name, offered label
+		// and current book revision. `enabled` adopts the offered
+		// destination; false keeps the current binding and dismisses the
+		// row without writing a tombstone.
+		AddressConflict,
 		PrivateBinding,
 		// One configured client or server tunnel, addressed by its unique
 		// service name. Both are idempotent; the executor reports whether the
@@ -163,10 +168,11 @@ namespace tui
 		// there. The queue copies this struct and never allocates for a
 		// submission.
 		char name[256] = { };
-		// AddressNote carries a 52-byte label followed by UTF-8. Full base64
-		// destinations, bounded subscription URLs, family names and managed
-		// tunnel profile records also use this field; its size matches
-		// MAX_ADDRESS_DESTINATION_LENGTH + 1.
+		// AddressNote carries a 52-byte label followed by UTF-8.
+		// AddressConflict carries the canonical 52-byte offered label.
+		// Full base64 destinations, bounded subscription URLs, family names
+		// and managed tunnel profile records also use this field; its size
+		// matches MAX_ADDRESS_DESTINATION_LENGTH + 1.
 		char destination[1025] = { };
 		uint64_t addressRevision = 0;
 		// ServiceSet: closed built-in service identifier. Added at the end

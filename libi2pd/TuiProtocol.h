@@ -53,9 +53,10 @@
  * use typed ADMIN operations: reseed, cancel, reload, and start/stop
  * for one configured client or
  * server tunnel, bandwidth class, share percentage, transit acceptance,
- * daemon log level, bounded address-book edits, subscription or
- * ban-list edits, and ephemeral runtime start/stop of the built-in
- * SAM, BOB, I2CP and I2PControl services (ADMIN SERVICE-SET).
+ * daemon log level, bounded address-book edits, explicit conflict
+ * resolution, subscription or ban-list edits, and ephemeral runtime
+ * start/stop of the built-in SAM, BOB, I2CP and I2PControl services
+ * (ADMIN SERVICE-SET).
  * Each request maps to a bounded daemon command. Requests cannot carry
  * generic option names, arbitrary filesystem paths, unbounded URLs or
  * shell strings; path and URL operands are limited to command-specific,
@@ -127,6 +128,7 @@ namespace tui
 	inline constexpr size_t MAX_ADDRESS_NAME_LENGTH = 255;
 	inline constexpr size_t MAX_ADDRESS_ADD_NAME_LENGTH = 67;
 	inline constexpr size_t MAX_ADDRESS_DESTINATION_LENGTH = 1024;
+	inline constexpr size_t MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST = 200;
 	inline constexpr size_t MAX_TUNNEL_RECORDS_PER_REQUEST = 200;
 	inline constexpr size_t MAX_SERVICE_RECORDS_PER_REQUEST = 200;
 
@@ -434,6 +436,7 @@ namespace tui
 		AdminAddressSubRemove,
 		AddressBook,
 		AddressBookBlocked,
+		AddressConflicts,
 		Trust,
 		HostsBegin, HostsPart, HostsExport, HostsRead, HostsCancel, AdminHostsApply,
 		AddressPending,
@@ -445,6 +448,7 @@ namespace tui
 		AdminPrivateBinding,
 		AdminAddressReview,
 		AdminAddressChoice,
+		AdminAddressConflict,
 		AddressBookSubscriptions,
 		Blocklist,
 		Sybil,
@@ -500,7 +504,9 @@ namespace tui
 	{
 		RequestType type;
 		uint64_t after = 0; // LOGS: last sequence seen by the client
-		uint32_t limit = 0; // LOGS/PEERS/CONNECTIONS/NETDB-*/ADDRESSBOOK/TORRENTS: record count
+		// Record count for LOGS/PEERS/CONNECTIONS/NETDB-*/ADDRESSBOOK,
+		// ADDRESS-CONFLICTS and TORRENTS.
+		uint32_t limit = 0;
 		uint32_t tunnelIndex = 0; // TORRENT-*: index into the sorted tunnel snapshot
 		uint32_t pageOffset = 0;
 		std::vector<std::pair<uint32_t, uint32_t>> filePriorities { };
@@ -518,7 +524,9 @@ namespace tui
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
 		// TORRENT-REMOVE/TORRENT-REMOVE-ALL: explicit exact "files" token
 		bool deleteFiles = false;
-		bool enabled = false; // ADMIN TRANSIT/ONLINE/SERVICE-SET: requested state
+		// ADMIN TRANSIT/ONLINE/SERVICE-SET: requested state.
+		// ADMIN ADDRESS-CONFLICT-ADOPT/KEEP: true adopts, false keeps.
+		bool enabled = false;
 		AdminShutdownMode shutdownMode = AdminShutdownMode::Graceful; // ADMIN SHUTDOWN
 		AdminServiceId adminService = AdminServiceId::Sam; // ADMIN SERVICE-SET
 		// ADMIN BANDWIDTH: ASCII class; ADMIN SHARE: percent;
@@ -528,6 +536,8 @@ namespace tui
 		// tickets, subscription URLs, torrent arguments).
 		std::string argument;
 		// e.g. ADMIN ADDRESS-ADD/ADDRESS-REPLACE: full base64 identity.
+		// ADMIN ADDRESS-CONFLICT-*: name in argument and canonical
+		// 52-character offered label in argument2.
 		// CONFIG-PREVIEW: key in argument and value in argument2.
 		std::string argument2;
 		// TORRENT-DETAIL: first retained comment record to emit (0..255) and
@@ -1338,6 +1348,64 @@ namespace tui
 			&& value.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == value.npos;
 	}
 
+	/// Match one bounded safe .i2p host name for typed admin operands.
+	/// Accepts ASCII DNS labels and punycode spellings; URL/path
+	/// separators, full destinations and reserved b32/b33 names fail.
+	inline bool AddressHostName (std::string_view value)
+	{
+		if (value.size () < 5 || value.size () > MAX_ADDRESS_ADD_NAME_LENGTH) return false;
+		const auto lower = [] (char ch) noexcept
+		{
+			return ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch - 'A' + 'a') : ch;
+		};
+		const auto size = value.size ();
+		if (value[size - 4] != '.' || lower (value[size - 3]) != 'i' || value[size - 2] != '2'
+			|| lower (value[size - 1]) != 'p')
+			return false;
+		const auto core = value.substr (0, size - 4);
+		if (core.empty () || core.front () == '.' || core.back () == '.') return false;
+		bool last = false;
+		size_t start = 0;
+		while (start <= core.size ())
+		{
+			const auto dot = core.find ('.', start);
+			const auto end = dot == std::string_view::npos ? core.size () : dot;
+			last = dot == std::string_view::npos;
+			const auto label = core.substr (start, end - start);
+			if (label.empty () || label.size () > 63 || label.front () == '-' || label.back () == '-')
+				return false;
+			for (const auto ch : label)
+			{
+				const auto folded = lower (ch);
+				if (!((folded >= 'a' && folded <= 'z') || (folded >= '0' && folded <= '9') || folded == '-'))
+					return false;
+			}
+			bool punycode = label.size () >= 4 && lower (label[0]) == 'x' && lower (label[1]) == 'n'
+				&& label[2] == '-' && label[3] == '-';
+			if (!punycode && label.find ("--") != std::string_view::npos) return false;
+			if (last) break;
+			start = dot + 1;
+		}
+		if (!last) return false;
+		std::string normalized;
+		normalized.reserve (core.size ());
+		for (const auto ch : core) normalized.push_back (lower (ch));
+		if (normalized == "b32" || normalized.ends_with (".b32") || normalized.ends_with (".b33"))
+			return false;
+		const auto lastDot = normalized.rfind ('.');
+		const auto finalLabel = lastDot == std::string::npos ? normalized : normalized.substr (lastDot + 1);
+		if (finalLabel.size () == 52) return false;
+		const auto reserved = [] (std::string_view label)
+		{
+			return label == "proxy" || label == "router" || label == "console";
+		};
+		if (reserved (normalized)) return false;
+		const std::array<std::string_view, 3> reservedSuffixes { ".proxy", ".router", ".console" };
+		for (const auto suffix : reservedSuffixes)
+			if (normalized.ends_with (suffix)) return false;
+		return true;
+	}
+
 	/// Lowercase hex preserves document line endings on one IPC line.
 	inline std::string EncodeHostsPart (std::string_view bytes)
 	{
@@ -1716,6 +1784,20 @@ namespace tui
 			if (!rest.empty ())
 			{
 				auto limit = detail::ParseLimit (detail::NextToken (rest), MAX_ADDRESS_BOOK_RECORDS_PER_REQUEST);
+				if (!limit) return i2p::unexpected (limit.error ());
+				request.limit = *limit;
+			}
+		}
+		else if (command == "ADDRESS-CONFLICTS")
+		{
+			// Read-only bounded view of stored subscription merge conflicts.
+			// Resolution is a separate typed ADMIN verb.
+			request.type = RequestType::AddressConflicts;
+			request.limit = MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST;
+			if (!rest.empty ())
+			{
+				auto limit = detail::ParseLimit (
+					detail::NextToken (rest), MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST);
 				if (!limit) return i2p::unexpected (limit.error ());
 				request.limit = *limit;
 			}
@@ -2103,6 +2185,22 @@ namespace tui
 				request.argument = name;
 				request.argument2 = action == "ADDRESS-SELECT" ? "S" : "D";
 				request.argument2.append (current).append (choice);
+			}
+			else if (action == "ADDRESS-CONFLICT-ADOPT" || action == "ADDRESS-CONFLICT-KEEP")
+			{
+				// Explicit conflict resolution is fenced by a nonzero
+				// book revision and names only canonical host/answer
+				// labels; full destinations and URLs are never accepted.
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto name = detail::NextToken (rest);
+				const auto offered = detail::NextToken (rest);
+				if (!revision || !*revision || !AddressHostName (name) || !AddressLabel (offered))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address conflict" });
+				request.type = RequestType::AdminAddressConflict;
+				request.enabled = action == "ADDRESS-CONFLICT-ADOPT";
+				request.pageRevision = *revision;
+				request.argument = name;
+				request.argument2 = offered;
 			}
 			else if (action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-CAS" || action == "ADDRESS-REMOVE"
 				|| action == "ADDRESS-BLOCK" || action == "ADDRESS-UNBLOCK")

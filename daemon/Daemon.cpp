@@ -948,6 +948,7 @@ namespace util
 			case AdminCommandKind::PrivateBinding:
 			case AdminCommandKind::AddressNote:
 			case AdminCommandKind::AddressChoice:
+			case AdminCommandKind::AddressConflict:
 			case AdminCommandKind::AddressRemove:
 			case AdminCommandKind::AddressBlock:
 			case AdminCommandKind::AddressUnblock:
@@ -993,6 +994,14 @@ namespace util
 					else
 						outcome = command.enabled ? book.SelectPrimary (name, pair.substr (1, 52), pair.substr (53))
 												  : book.RemoveAlternative (name, pair.substr (1, 52), pair.substr (53));
+					break;
+				}
+				case AdminCommandKind::AddressConflict:
+				{
+					const auto name = BoundedAdminText (command.name, sizeof (command.name));
+					const auto offered = BoundedAdminText (command.destination, sizeof (command.destination));
+					outcome = book.ResolveConflict (name, offered, command.addressRevision, command.enabled);
+					success = command.enabled ? "address conflict adopted" : "address conflict kept";
 					break;
 				}
 				case AdminCommandKind::AddressRemove:

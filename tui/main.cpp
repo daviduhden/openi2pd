@@ -216,6 +216,8 @@ enum class PromptKind
 	Share,
 	HostsInput, HostsFilter, HostsAlternatives, HostsConfirm, HostsOutput,
 	AddressReview,
+	ConflictReview,
+	ConfirmConflict,
 	AddressNote,
 	AddressChoices,
 	AddressAdd,
@@ -1805,9 +1807,20 @@ private:
 	void BeginSharePrompt ();
 	void BeginTunnelServicePrompt (bool start);
 	struct AddressReviewItem { std::string description, accept, decline, name, label; };
+	struct AddressConflictRow
+	{
+		std::string name, offered, current, offeredSource, currentSource;
+	};
 	std::string m_NoteCommand, m_PrivateRevision, m_PrivateChange;
 	std::vector<AddressReviewItem> m_Reviews;
+	std::vector<AddressConflictRow> m_Conflicts;
 	size_t m_ReviewIndex = 0;
+	size_t m_ConflictIndex = 0;
+	uint64_t m_ConflictRevision = 0;
+	bool m_ConflictTruncated = false;
+	bool m_ConflictPendingAdopt = false;
+	uint64_t m_ConflictPendingRevision = 0;
+	std::string m_ConflictPendingName, m_ConflictPendingOffered;
 	std::string m_ReviewPreview;
 	std::string m_HostsTicket, m_HostsFilter;
 	int m_HostsBytes = 0;
@@ -1817,6 +1830,11 @@ private:
 	void DropHosts ();
 	void ReviewAddresses (std::string name);
 	void PromptReview ();
+	void ClearConflictState ();
+	bool LoadConflicts ();
+	void OpenConflicts ();
+	void PromptConflictReview ();
+	void PrepareConflictResolution (bool adopt);
 	void AskAddressReplace (std::string name, std::string destination);
 	const TunnelServiceRow * SelectedTunnelService () const;
 	void EnsureServiceSelectionVisible (int visible);
@@ -2226,6 +2244,7 @@ void App::ResetForReconnect ()
 	m_PrivateChange.clear ();
 	m_Reviews.clear ();
 	m_ReviewIndex = 0;
+	ClearConflictState ();
 	m_ReviewPreview.clear ();
 	m_HostsTicket.clear ();
 	m_HostsFilter.clear ();
@@ -2322,6 +2341,7 @@ void App::ResetForReconnect ()
 /// turn while keeping the console responsive between requests.
 void App::SelectTab (Tab tab)
 {
+	if (tab != Tab::Destinations) ClearConflictState ();
 	m_Tab = tab;
 	m_Scroll = 0;
 	m_NetDbScroll = 0;
@@ -4200,6 +4220,180 @@ void App::ReviewAddresses (std::string name)
 	else PromptReview ();
 }
 
+void App::ClearConflictState ()
+{
+	m_Conflicts.clear ();
+	m_ConflictIndex = 0;
+	m_ConflictRevision = 0;
+	m_ConflictTruncated = false;
+	m_ConflictPendingAdopt = false;
+	m_ConflictPendingRevision = 0;
+	m_ConflictPendingName.clear ();
+	m_ConflictPendingOffered.clear ();
+}
+
+// Load the bounded conflict snapshot. Every row and header field is
+// validated before replacing the cached list; the captured resolution
+// revision belongs to exactly this snapshot and is discarded on cancel
+// or on the next load.
+bool App::LoadConflicts ()
+{
+	ClearConflictState ();
+	if (!m_Connected)
+	{
+		SetStatus ("daemon is not connected", true);
+		return false;
+	}
+	std::string payload;
+	if (!Request ("ADDRESS-CONFLICTS 200", payload)) return false;
+	const auto reject = [this] ()
+	{
+		ClearConflictState ();
+		SetStatus ("Invalid address conflict list", true);
+		return false;
+	};
+	std::vector<AddressConflictRow> rows;
+	uint64_t revision = 0, count = 0;
+	bool haveRevision = false, haveCount = false, haveTruncated = false, truncated = false;
+	for (auto line : Split (payload, '\n'))
+	{
+		if (line.empty ()) continue;
+		if (line.starts_with ("revision="))
+		{
+			if (haveRevision) return reject ();
+			const auto parsed = i2p::tui::detail::ParseUnsigned (i2p::tui::UnescapeValue (line.substr (9)));
+			if (!parsed || !*parsed) return reject ();
+			revision = *parsed;
+			haveRevision = true;
+		}
+		else if (line.starts_with ("conflict.count="))
+		{
+			if (haveCount) return reject ();
+			const auto parsed = i2p::tui::detail::ParseUnsigned (i2p::tui::UnescapeValue (line.substr (15)));
+			if (!parsed || *parsed > i2p::tui::MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST) return reject ();
+			count = *parsed;
+			haveCount = true;
+		}
+		else if (line.starts_with ("conflict.truncated="))
+		{
+			if (haveTruncated) return reject ();
+			const auto value = i2p::tui::UnescapeValue (line.substr (19));
+			if (value != "0" && value != "1") return reject ();
+			truncated = value == "1";
+			haveTruncated = true;
+		}
+		else if (line.starts_with ("conflict="))
+		{
+			if (rows.size () >= i2p::tui::MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST) return reject ();
+			const auto value = i2p::tui::UnescapeValue (line.substr (9));
+			const auto parts = Split (value, '|');
+			if (parts.size () != 5 || !i2p::tui::AddressHostName (parts[0])
+				|| !i2p::tui::AddressLabel (parts[1])
+				|| (parts[2] != "-" && !i2p::tui::AddressLabel (parts[2])))
+				return reject ();
+			const auto source = [] (std::string_view raw) -> std::optional<std::string>
+			{
+				if (raw == "-") return std::string { };
+				if (raw.empty () || raw.size () > 256) return std::nullopt;
+				auto clean = SanitizeText (raw);
+				if (clean.empty ()) return std::nullopt;
+				return clean;
+			};
+			auto offeredSource = source (parts[3]);
+			auto currentSource = source (parts[4]);
+			if (!offeredSource || !currentSource) return reject ();
+			AddressConflictRow row;
+			row.name = std::string (parts[0]);
+			row.offered = std::string (parts[1]);
+			row.current = parts[2] == "-" ? std::string { } : std::string (parts[2]);
+			row.offeredSource = std::move (*offeredSource);
+			row.currentSource = std::move (*currentSource);
+			rows.push_back (std::move (row));
+		}
+		else
+			return reject ();
+	}
+	if (!haveRevision || !revision || !haveCount || !haveTruncated || count != rows.size ())
+		return reject ();
+	m_Conflicts = std::move (rows);
+	m_ConflictRevision = revision;
+	m_ConflictTruncated = truncated;
+	m_ConflictIndex = 0;
+	m_Dirty = true;
+	return true;
+}
+
+void App::OpenConflicts ()
+{
+	if (!LoadConflicts ()) return;
+	if (m_Conflicts.empty ())
+	{
+		SetStatus ("No address conflicts", false);
+		return;
+	}
+	m_ConflictIndex = 0;
+	PromptConflictReview ();
+}
+
+void App::PromptConflictReview ()
+{
+	if (m_Conflicts.empty () || m_ConflictIndex >= m_Conflicts.size () || !m_ConflictRevision)
+	{
+		ClearConflictState ();
+		SetStatus ("Invalid address conflict list", true);
+		return;
+	}
+	const auto & row = m_Conflicts[m_ConflictIndex];
+	const auto current = row.current.empty () ? std::string ("-") : row.current;
+	m_ReviewPreview = std::to_string (m_ConflictIndex + 1) + "/" + std::to_string (m_Conflicts.size ())
+		+ " " + SanitizeText (row.name) + " " + current + " -> " + row.offered + "  "
+		+ std::string (i2p::i18n::tr ("Offered source")) + ": "
+		+ (row.offeredSource.empty () ? std::string (i2p::i18n::tr ("unknown")) : row.offeredSource) + "  "
+		+ std::string (i2p::i18n::tr ("Current source")) + ": "
+		+ (row.currentSource.empty () ? std::string (i2p::i18n::tr ("local or unknown")) : row.currentSource)
+		+ "  " + std::string (i2p::i18n::tr ("a adopt, k keep, Enter next"));
+	if (m_ConflictTruncated)
+		m_ReviewPreview += "  " + std::string (i2p::i18n::tr ("more conflicts exist"));
+	BeginPrompt (PromptKind::ConflictReview, std::string (i2p::i18n::tr ("a/k ")));
+}
+
+void App::PrepareConflictResolution (bool adopt)
+{
+	if (m_ConflictIndex >= m_Conflicts.size () || !m_ConflictRevision)
+	{
+		ClearConflictState ();
+		SetStatus ("Invalid address conflict list", true);
+		return;
+	}
+	const auto row = m_Conflicts[m_ConflictIndex];
+	if (!i2p::tui::AddressHostName (row.name) || !i2p::tui::AddressLabel (row.offered))
+	{
+		ClearConflictState ();
+		SetStatus ("Invalid address conflict list", true);
+		return;
+	}
+	m_ConflictPendingAdopt = adopt;
+	m_ConflictPendingRevision = m_ConflictRevision;
+	m_ConflictPendingName = row.name;
+	m_ConflictPendingOffered = row.offered;
+	const auto current = row.current.empty () ? std::string ("-") : row.current;
+	std::string notice;
+	if (adopt)
+		notice = std::string (
+			i2p::i18n::tr ("Adopting replaces the current binding with the offered destination."));
+	else
+		notice = std::string (
+			i2p::i18n::tr ("Keeping dismisses this conflict without changing the current binding."));
+	m_ReviewPreview = row.name + " " + current + " -> " + row.offered + "  " + notice;
+	std::string label;
+	if (adopt)
+		label = std::string (i2p::i18n::tr ("Adopt the offered destination for '%s'? [y/N] ", row.name.c_str ()));
+	else
+		label = std::string (
+			i2p::i18n::tr ("Keep the current binding for '%s' and dismiss this conflict? [y/N] ", row.name.c_str ()));
+	BeginPrompt (PromptKind::ConfirmConflict, label);
+}
+
 void App::PromptReview ()
 {
 	const auto & item = m_Reviews.at (m_ReviewIndex);
@@ -5396,6 +5590,71 @@ void App::CommitPrompt ()
 		}
 		return;
 	}
+	if (kind == PromptKind::ConfirmConflict)
+	{
+		const bool adopt = m_ConflictPendingAdopt;
+		const auto revision = m_ConflictPendingRevision;
+		const auto name = std::move (m_ConflictPendingName);
+		const auto offered = std::move (m_ConflictPendingOffered);
+		const auto preview = m_ReviewPreview;
+		ClearConflictState ();
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (width < 40 || height < 6
+			|| static_cast<int> (WrapUtf8 (preview, width).size ()) > height - 4)
+		{
+			m_ReviewPreview.clear ();
+			SetStatus ("Terminal too small", true);
+			return;
+		}
+		m_ReviewPreview.clear ();
+		if (!IsAffirmative (input))
+		{
+			SetStatus ("cancelled", false);
+			return;
+		}
+		if (!revision || !i2p::tui::AddressHostName (name) || !i2p::tui::AddressLabel (offered))
+		{
+			SetStatus ("Invalid address conflict list", true);
+			return;
+		}
+		const std::string command = std::string ("ADMIN ADDRESS-CONFLICT-") + (adopt ? "ADOPT " : "KEEP ")
+			+ std::to_string (revision) + " " + name + " " + offered;
+		const bool accepted = SendAdminCommand (command);
+		if (accepted)
+		{
+			std::string message;
+			if (adopt)
+				message = std::string (i2p::i18n::tr ("address conflict adopted"));
+			else
+				message = std::string (i2p::i18n::tr ("address conflict kept"));
+			RefreshSoon ();
+			m_NextDestinationsAux = std::chrono::steady_clock::now ();
+			if (LoadConflicts ())
+			{
+				SetStatus (message, false);
+				if (!m_Conflicts.empty ())
+				{
+					m_ConflictIndex = 0;
+					PromptConflictReview ();
+				}
+			}
+		}
+		else
+		{
+			// Stale revision or another refusal: reload the exact daemon
+			// list but keep the failure visible in the status line.
+			const auto message = m_StatusMessage;
+			const bool error = m_StatusError;
+			const auto expiry = m_StatusExpiry;
+			LoadConflicts ();
+			m_StatusMessage = message;
+			m_StatusError = error;
+			m_StatusExpiry = expiry;
+			m_Dirty = true;
+		}
+		return;
+	}
 	if (kind == PromptKind::HostsConfirm)
 	{
 		int height = 0, width = 0;
@@ -5410,6 +5669,45 @@ void App::CommitPrompt ()
 			BeginPrompt (PromptKind::HostsOutput, "New .txt file here: ", "hosts-export.txt");
 		else SendAdminCommand ("ADMIN HOSTS-APPLY " + std::exchange (m_HostsTicket, std::string {}));
 		m_ReviewPreview.clear ();
+		return;
+	}
+	if (kind == PromptKind::ConflictReview)
+	{
+		if (m_Conflicts.empty () || m_ConflictIndex >= m_Conflicts.size () || !m_ConflictRevision)
+		{
+			ClearConflictState ();
+			SetStatus ("Invalid address conflict list", true);
+			return;
+		}
+		if (input.empty ())
+		{
+			m_ConflictIndex = (m_ConflictIndex + 1) % m_Conflicts.size ();
+			PromptConflictReview ();
+			return;
+		}
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (width < 40 || height < 6
+			|| static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
+		{
+			ClearConflictState ();
+			m_ReviewPreview.clear ();
+			SetStatus ("Terminal too small", true);
+			return;
+		}
+		if (input == "a" || input == "A")
+		{
+			PrepareConflictResolution (true);
+			return;
+		}
+		if (input == "k" || input == "K")
+		{
+			PrepareConflictResolution (false);
+			return;
+		}
+		ClearConflictState ();
+		m_ReviewPreview.clear ();
+		SetStatus ("cancelled", false);
 		return;
 	}
 	if (kind == PromptKind::AddressReview && m_ReviewIndex < m_Reviews.size ())
@@ -6420,6 +6718,7 @@ void App::CancelPrompt ()
 	m_NoteCommand.clear ();
 	m_BookSearch.clear ();
 	m_BookNext.clear ();
+	ClearConflictState ();
 	m_Prompt = PromptKind::None;
 	m_PendingTunnelName.clear ();
 	m_Reviews.clear ();
@@ -6727,7 +7026,7 @@ void App::DrawFooter (int height, int width)
 	else if (m_Tab == Tab::Destinations)
 		line += std::string (i2p::i18n::tr (" | / search")) + std::string (i2p::i18n::tr (" | I import E export"))
 			+ std::string (i2p::i18n::tr (" | p pending j alternatives")) + std::string (i2p::i18n::tr (
-			" | a add d remove b/u block/unblock s/x subscriptions | q quit, Tab/0-9 switch, r refresh, ? help"));
+			" | c conflicts a add d remove b/u block/unblock s/x subscriptions | q quit, Tab/0-9 switch, r refresh, ? help"));
 	else
 		line += i2p::i18n::tr (" | q quit, Tab/0-9 switch, r refresh, ? help");
 	PutLine (height - 1, line, width, m_Theme.Attributes (ThemeRole::StatusBar));
@@ -7590,7 +7889,9 @@ void App::DrawConfig (int top, int height, int width)
 void App::DrawDestinations (int top, int height, int width)
 {
 	if (m_Prompt == PromptKind::HostsConfirm || m_Prompt == PromptKind::PrivateConfirm
-		|| m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext || m_Prompt == PromptKind::AddressNote)
+		|| m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::ConflictReview
+		|| m_Prompt == PromptKind::ConfirmConflict || m_Prompt == PromptKind::BookNext
+		|| m_Prompt == PromptKind::AddressNote)
 	{
 		auto preview = m_ReviewPreview;
 		if (m_Prompt == PromptKind::AddressNote) preview += "   " + SanitizeText (m_InputBuffer.View ());
@@ -7617,7 +7918,8 @@ void App::DrawDestinations (int top, int height, int width)
 		return;
 	}
 	std::string title = "  "
-		+ std::string (i2p::i18n::tr ("Local destinations and address book (a add, d remove, b/u block/unblock)"));
+		+ std::string (i2p::i18n::tr (
+			"Local destinations and address book (a add, d remove, b/u block/unblock, c conflicts)"));
 	if (!m_Connected) title += " " + std::string (i2p::i18n::tr ("[stale]"));
 	PutLine (top, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	const int visible = std::max (0, height - 1);
@@ -7963,6 +8265,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  a / d                   add name.i2p + base64 destination (asks before replacing) / remove address",
 		"  b / u                   block/unblock subscription name or wildcard (e.g. *spam*.i2p)",
 		"  s / x                   add/remove an address-book subscription URL",
+		"  c                       list and resolve address-book conflicts (confirmed)",
 		"Config", "", "  Status (1)",
 		"  e                       request a NetDb reseed from the network (confirmed)",
 		"  o                       bring transports online/offline (confirmed; router keeps running)",
@@ -9878,6 +10181,11 @@ void App::HandleKey (int key)
 	{
 		if (key == 'I') BeginPrompt (PromptKind::HostsInput, "Local .txt file here: ", "hosts.txt");
 		else BeginPrompt (PromptKind::HostsFilter, "a all, f feeds, u other + prefix or *: ", "a *");
+		return;
+	}
+	if (m_Tab == Tab::Destinations && (key == 'c' || key == 'C'))
+	{
+		OpenConflicts ();
 		return;
 	}
 	if (m_Tab == Tab::Destinations && (key == 'p' || key == 'j'))

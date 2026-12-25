@@ -74,6 +74,8 @@ namespace tui
 	// accept a value the book then rejects (or vice versa).
 	static_assert (i2p::tui::MAX_SUBSCRIPTION_URL_LENGTH == i2p::client::MAX_SUBSCRIPTION_URL_LENGTH,
 		"TUI and address-book subscription URL bounds must match");
+	static_assert (i2p::tui::MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST == i2p::client::MAX_MERGE_CONFLICTS,
+		"TUI and address-book conflict page bounds must match");
 	static_assert (i2p::util::ClockDiagnostics::MaxOffsetMs == i2p::tui::CLOCK_MAX_OFFSET_MS,
 		"TUI and clock offset bounds must match");
 	static_assert (i2p::util::ClockDiagnostics::MaxConsensusAgeSeconds
@@ -1399,6 +1401,41 @@ namespace tui
 			return payload;
 		}
 
+		// Snapshot stored merge conflicts for the bounded TUI view. Rows
+		// expose only canonical host/hash labels and sanitized source
+		// labels; no full destination, URL or filesystem path is emitted.
+		// The book lock owns the revision and row set; callers must present
+		// the returned revision with a later resolution.
+		std::string BuildAddressConflicts (uint32_t limit)
+		{
+			std::string payload;
+			const auto page = i2p::client::context.GetAddressBook ().GetConflicts (
+				static_cast<size_t> (limit));
+			std::vector<std::string> rows;
+			rows.reserve (page.entries.size ());
+			for (const auto & entry : page.entries)
+			{
+				if (rows.size () >= limit) break;
+				if (!AddressHostName (entry.name) || !AddressLabel (entry.offered)) continue;
+				if (!entry.current.empty () && !AddressLabel (entry.current)) continue;
+				std::string row = ServiceField (entry.name);
+				row.push_back ('|');
+				row.append (entry.offered);
+				row.push_back ('|');
+				row.append (entry.current.empty () ? "-" : ServiceField (entry.current));
+				row.push_back ('|');
+				row.append (entry.offeredSource.empty () ? "-" : ServiceField (entry.offeredSource));
+				row.push_back ('|');
+				row.append (entry.currentSource.empty () ? "-" : ServiceField (entry.currentSource));
+				rows.push_back (std::move (row));
+			}
+			AppendField (payload, "revision", page.revision);
+			AppendField (payload, "conflict.count", rows.size ());
+			AppendField (payload, "conflict.truncated", page.truncated);
+			for (const auto & row : rows) AppendField (payload, "conflict", row);
+			return payload;
+		}
+
 		std::string BuildBlockedAddresses (uint32_t limit)
 		{
 			std::string payload;
@@ -2652,6 +2689,7 @@ namespace tui
 			}
 			case RequestType::AddressBook: return makeOk (BuildAddressBook (request->limit));
 			case RequestType::AddressBookBlocked: return makeOk (BuildBlockedAddresses (request->limit));
+			case RequestType::AddressConflicts: return makeOk (BuildAddressConflicts (request->limit));
 			case RequestType::AddressBookSubscriptions: return makeOk (BuildSubscriptions (request->limit));
 			case RequestType::Blocklist: return makeOk (BuildBlocklist (request->limit));
 		case RequestType::Sybil: return makeOk (BuildSybil (request->limit));
@@ -2829,6 +2867,7 @@ namespace tui
 			case RequestType::AdminPrivateBinding:
 			case RequestType::AdminAddressNote:
 			case RequestType::AdminAddressChoice:
+			case RequestType::AdminAddressConflict:
 			case RequestType::AdminAddressAdd:
 			case RequestType::AdminAddressReplace:
 			case RequestType::AdminAddressRemove:
@@ -2864,6 +2903,13 @@ namespace tui
 					command.kind = AdminCommandKind::AddressChoice;
 					command.enabled = request->argument2.starts_with ('S');
 					action = command.enabled ? "address-select" : "address-drop";
+				}
+				else if (request->type == RequestType::AdminAddressConflict)
+				{
+					command.kind = AdminCommandKind::AddressConflict;
+					command.enabled = request->enabled;
+					command.addressRevision = request->pageRevision;
+					action = command.enabled ? "address-conflict-adopt" : "address-conflict-keep";
 				}
 				else if (request->type == RequestType::AdminAddressAdd || request->type == RequestType::AdminAddressReplace)
 				{

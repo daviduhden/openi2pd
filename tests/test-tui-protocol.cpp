@@ -1457,6 +1457,67 @@ static void TestAddressReplaceVerbs ()
 	assert (AdminResultCodeName (AdminResultCode::Failed) == "failed");
 }
 
+static void TestAddressConflictVerbs ()
+{
+	static_assert (size_t (53) <= sizeof (AdminCommand::destination),
+		"ADDRESS-CONFLICT offered label must fit AdminCommand::destination");
+	assert (AddressHostName ("site.i2p"));
+	assert (AddressHostName ("xn--e1afmkfd.i2p"));
+	assert (!AddressHostName ("site"));
+	assert (!AddressHostName ("http://site.i2p"));
+	assert (!AddressHostName ("site.i2p/path"));
+	assert (!AddressHostName ("a--b.i2p"));
+	assert (!AddressHostName ("site.b32.i2p"));
+	assert (!AddressHostName (std::string (64, 'a') + ".i2p"));
+
+	const std::string offered (52, 'a');
+	auto conflicts = ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS");
+	assert (conflicts && conflicts->type == RequestType::AddressConflicts);
+	assert (conflicts->limit == MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST);
+	auto one = ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS 1");
+	assert (one && one->limit == 1);
+	auto maxConflicts = ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS 200");
+	assert (maxConflicts && maxConflicts->limit == 200);
+	auto clamped = ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS 201");
+	assert (clamped && clamped->limit == MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST);
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS 0"));
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS -1"));
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS x"));
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS 1 extra"));
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-CONFLICTS 18446744073709551616"));
+
+	auto adopt = ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-CONFLICT-ADOPT 42 site.i2p " + offered);
+	assert (adopt && adopt->type == RequestType::AdminAddressConflict);
+	assert (adopt->enabled && adopt->pageRevision == 42);
+	assert (adopt->argument == "site.i2p" && adopt->argument2 == offered);
+	auto keep = ParseRequest (
+		"I2PDTUI/1 ADMIN ADDRESS-CONFLICT-KEEP 18446744073709551615 site.i2p " + offered);
+	assert (keep && keep->type == RequestType::AdminAddressConflict && !keep->enabled);
+	assert (keep->pageRevision == 18446744073709551615ULL);
+	assert (keep->argument == "site.i2p" && keep->argument2 == offered);
+	assert (RequestType::AdminAddressConflict != RequestType::AdminAddressChoice);
+
+	const auto prefix = std::string ("I2PDTUI/1 ADMIN ADDRESS-CONFLICT-");
+	assert (!ParseRequest (prefix + "ADOPT 0 site.i2p " + offered));
+	assert (!ParseRequest (prefix + "KEEP 0 site.i2p " + offered));
+	assert (!ParseRequest (prefix + "ADOPT site.i2p " + offered));
+	assert (!ParseRequest (prefix + "ADOPT 1 site.i2p"));
+	assert (!ParseRequest (prefix + "KEEP 1 " + offered));
+	assert (!ParseRequest (prefix + "ADOPT 1 site.i2p " + offered + " extra"));
+	assert (!ParseRequest (prefix + "ADOPT 1 site.i2p " + offered + "\nQUIT"));
+	assert (!ParseRequest (prefix + "adopt 1 site.i2p " + offered));
+	assert (!ParseRequest (prefix + " 1 site.i2p " + offered));
+	assert (!ParseRequest (prefix + "ADOPT 1 http://site.i2p " + offered));
+	assert (!ParseRequest (prefix + "ADOPT 1 site " + offered));
+	assert (!ParseRequest (prefix + "KEEP 1 site.i2p " + std::string (51, 'a')));
+	assert (!ParseRequest (prefix + "KEEP 1 site.i2p " + std::string (53, 'a')));
+	assert (!ParseRequest (prefix + "KEEP 1 site.i2p " + std::string (52, 'A')));
+	assert (!ParseRequest (prefix + "KEEP 1 site.i2p " + std::string (51, 'a') + "1"));
+	assert (!ParseRequest (prefix + "KEEP 1 site.i2p " + std::string (51, 'a') + "b"));
+	assert (!ParseRequest (prefix + "ADOPT 1 site.i2p " + std::string (516, 'A')));
+	assert (!ParseRequest (prefix + "ADOPT 1 " + std::string (64, 'a') + ".i2p " + offered));
+}
+
 static void TestConfigRequests ()
 {
 	auto config = ParseRequest ("I2PDTUI/1 CONFIG");
@@ -1789,6 +1850,7 @@ int main ()
 	run ("admin-commands", &TestAdminCommands);
 	run ("tunnel-reseed-admin", &TestTunnelAndReseedAdminVerbs);
 	run ("address-replace", &TestAddressReplaceVerbs);
+	run ("address-conflict", &TestAddressConflictVerbs);
 	run ("config-requests", &TestConfigRequests);
 	run ("torrent-requests", &TestTorrentRequests);
 	run ("comment-page-bounds", &TestCommentPageBounds);
