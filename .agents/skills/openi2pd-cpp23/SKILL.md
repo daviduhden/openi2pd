@@ -501,6 +501,15 @@ rejected session can increase the ticket count after a status read.
   `-Warray-bounds` by constructing final-sized vectors, and load a
   `GarlicOwnerLease` or owner authority once per operation.
 
+- `RouterInfo` publishes bounded version/family metadata through an
+  immutable `AtomicSharedPtr<const RouterMetadata>` snapshot replaced only
+  after complete validation; readers never mutate the shared snapshot.
+  `daemon/SybilService` owns a joinable `std::jthread`, runs analysis and
+  blocking callbacks outside its mutex, checks stopped state before
+  publishing/before blocking, and joins in `Stop()` before daemon
+  subsystems are torn down. Do not introduce raw `this` callbacks or
+  detached worker threads for analysis/blocking.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers or

@@ -237,7 +237,9 @@ enum class PromptKind
 	ConfirmHTTPGzip,
 	ConfirmListenerTLS,
 	ConfirmPool,
-	ConfirmTunnelStop
+	ConfirmTunnelStop,
+	ConfirmSybilRun,
+	ServiceSet
 };
 
 struct PeerRow
@@ -262,6 +264,13 @@ struct NetDbRouterRow
 	bool v6 = false;
 	bool reachable = false;
 	uint64_t timestamp = 0;
+};
+
+struct RuntimeServiceRow
+{
+	std::string id;
+	bool running = false;
+	bool configured = false;
 };
 
 struct ServiceRow
@@ -1737,6 +1746,7 @@ public:
 		m_NextNetDbList = m_NextConnect;
 		m_NextBanStatus = m_NextConnect;
 		m_NextBlocklist = m_NextConnect;
+		m_NextSybil = m_NextConnect;
 		m_NextDestinationsAux = m_NextConnect;
 		m_NextTorrentTunnels = m_NextConnect;
 		m_NextTorrentList = m_NextConnect;
@@ -1769,6 +1779,7 @@ private:
 	void ParseBlockedAddresses (const std::string & payload);
 	void ParseSubscriptions (const std::string & payload);
 	void ParseBlocklist (const std::string & payload);
+	void ParseSybil (const std::string & payload);
 	void ParseLogs (const std::string & payload);
 	const std::string & Field (std::string_view name) const;
 
@@ -1895,6 +1906,7 @@ private:
 	std::chrono::steady_clock::time_point m_NextNetDbList;
 	std::chrono::steady_clock::time_point m_NextBanStatus;
 	std::chrono::steady_clock::time_point m_NextBlocklist;
+	std::chrono::steady_clock::time_point m_NextSybil;
 	std::chrono::steady_clock::time_point m_NextDestinationsAux;
 	int m_DestinationsAux = 0;
 
@@ -1903,6 +1915,10 @@ private:
 	std::map<std::string, std::string> m_NetDb;
 	std::vector<std::string> m_Blocklist;
 	bool m_BlocklistLoaded = false;
+	std::string m_SybilState;
+	std::vector<std::string> m_SybilRows;
+	bool m_SybilLoaded = false;
+	bool m_SybilIncludeAll = false;
 	int m_NetDbScroll = 0;
 	std::string m_WatchedBan, m_BanProgress;
 	std::string m_PreviousFamily, m_PendingFamily;
@@ -1940,6 +1956,7 @@ private:
 	std::vector<std::string> m_BlockedAddresses;
 	std::vector<std::string> m_Subscriptions;
 	std::vector<ServiceRow> m_Services;
+	std::vector<RuntimeServiceRow> m_RuntimeServices;
 	std::vector<TunnelServiceRow> m_TunnelServices;
 	struct PoolRow { std::string ticket, shape; bool active, editable; };
 	std::vector<PoolRow> m_Pools;
@@ -2150,6 +2167,7 @@ void App::ConnectIfNeeded ()
 	m_NextNetDbList = now;
 	m_NextBanStatus = now;
 	m_NextBlocklist = now;
+	m_NextSybil = now;
 	m_NextDestinationsAux = now;
 	ScheduleTorrentRefresh (true);
 	SetStatus ("connected to daemon", false);
@@ -2172,6 +2190,10 @@ void App::ResetForReconnect ()
 	m_NetDb.clear ();
 	m_Blocklist.clear ();
 	m_BlocklistLoaded = false;
+	m_SybilState.clear ();
+	m_SybilRows.clear ();
+	m_SybilLoaded = false;
+	m_SybilIncludeAll = false;
 	m_WatchedBan.clear ();
 	m_BanProgress.clear ();
 	m_Trust.clear ();
@@ -2225,6 +2247,7 @@ void App::ResetForReconnect ()
 	m_Subscriptions.clear ();
 	m_AddressBookNames.clear ();
 	m_Services.clear ();
+	m_RuntimeServices.clear ();
 	m_TunnelServices.clear ();
 	m_ServiceGroup.clear ();
 	m_ServiceSelection = m_ServiceOffset = m_ServiceTotal = 0;
@@ -2310,6 +2333,7 @@ void App::SelectTab (Tab tab)
 		m_NextNetDbList = now;
 		m_NextBanStatus = now;
 		m_NextBlocklist = now;
+		m_NextSybil = now;
 	}
 	if (tab == Tab::Logs) m_NextLogs = now;
 	if (tab == Tab::Destinations) m_NextDestinationsAux = now;
@@ -2331,6 +2355,7 @@ void App::RefreshSoon ()
 		m_NextNetDbList = now;
 		m_NextBanStatus = now;
 		m_NextBlocklist = now;
+		m_NextSybil = now;
 	}
 	if (m_Tab == Tab::Destinations) m_NextDestinationsAux = now;
 }
@@ -2559,10 +2584,18 @@ void App::Refresh ()
 			}
 			return;
 		}
-		if (NetDbOverviewVisible () && now >= m_NextBlocklist)
+		if (NetDbOverviewVisible () && (now >= m_NextBlocklist || now >= m_NextSybil))
 		{
-			m_NextBlocklist = now + 10s;
-			if (Request ("BLOCKLIST 200", payload, false)) ParseBlocklist (payload);
+			if (now >= m_NextBlocklist)
+			{
+				m_NextBlocklist = now + 10s;
+				if (Request ("BLOCKLIST 200", payload, false)) ParseBlocklist (payload);
+			}
+			if (now >= m_NextSybil)
+			{
+				m_NextSybil = now + 10s;
+				if (Request ("SYBIL 200", payload, false)) ParseSybil (payload);
+			}
 			return;
 		}
 	}
@@ -2961,6 +2994,7 @@ void App::ReadPools (size_t offset)
 void App::ParseServices (const std::string & payload)
 {
 	m_Services.clear ();
+	m_RuntimeServices.clear ();
 	m_TunnelServices.clear ();
 	for (auto line : Split (payload, '\n'))
 	{
@@ -3001,6 +3035,18 @@ void App::ParseServices (const std::string & payload)
 			if (row.name.empty ()) continue;
 			if (m_TunnelServices.size () < i2p::tui::MAX_SERVICE_RECORDS_PER_REQUEST)
 				m_TunnelServices.push_back (std::move (row));
+			continue;
+		}
+		if (line.starts_with ("runtime.service="))
+		{
+			auto value = i2p::tui::UnescapeValue (line.substr (16));
+			auto parts = Split (value, '|');
+			if (parts.size () != 3 || (parts[1] != "0" && parts[1] != "1") || (parts[2] != "0" && parts[2] != "1"))
+				continue;
+			if (parts[0] != "sam" && parts[0] != "bob" && parts[0] != "i2cp" && parts[0] != "i2pcontrol")
+				continue;
+			if (m_RuntimeServices.size () < 4)
+				m_RuntimeServices.push_back (RuntimeServiceRow { std::string (parts[0]), parts[1] == "1", parts[2] == "1" });
 			continue;
 		}
 		if (!line.starts_with ("service=")) continue;
@@ -3091,6 +3137,42 @@ void App::ParseBlocklist (const std::string & payload)
 	if (!recognized) return;
 	m_Blocklist = std::move (rows);
 	m_BlocklistLoaded = true;
+	m_Dirty = true;
+}
+
+void App::ParseSybil (const std::string & payload)
+{
+	const auto fields = ParseFieldMap (payload);
+	const auto available = MapValue (fields, "sybil.available");
+	if (available != "1")
+	{
+		m_SybilState = std::string (i2p::i18n::tr ("disabled"));
+		m_SybilRows.clear ();
+		m_SybilLoaded = true;
+		m_Dirty = true;
+		return;
+	}
+	const bool enabled = MapValue (fields, "sybil.enabled") == "1";
+	const bool running = MapValue (fields, "sybil.running") == "1";
+	const auto entries = MapValue (fields, "sybil.entries");
+	const auto over = MapValue (fields, "sybil.overthreshold");
+	const auto generated = MapValue (fields, "sybil.generated");
+	m_SybilState = enabled ? (running ? i2p::i18n::tr ("running") : i2p::i18n::tr ("idle"))
+						   : i2p::i18n::tr ("stopped");
+	if (!entries.empty ()) m_SybilState += " " + std::string (entries);
+	if (!over.empty ()) m_SybilState += " / " + std::string (over);
+	if (!generated.empty ()) m_SybilState += "  " + TimestampAged (ToU64 (generated) / 1000);
+	std::vector<std::string> rows;
+	for (auto line : Split (payload, '\n'))
+	{
+		if (!line.starts_with ("sybil.entry=")) continue;
+		auto value = i2p::tui::UnescapeValue (line.substr (12));
+		if (value.empty () || value.size () > 4096) continue;
+		if (rows.size () >= i2p::tui::MAX_SYBIL_RECORDS_PER_REQUEST) break;
+		rows.push_back (BoundUtf8 (value, 4096));
+	}
+	m_SybilRows = std::move (rows);
+	m_SybilLoaded = true;
 	m_Dirty = true;
 }
 
@@ -5080,6 +5162,33 @@ void App::CommitPrompt ()
 	if (kind == PromptKind::ConfirmBlocklistReload)
 	{
 		if (IsAffirmative (ToLowerAscii (Trim (input)))) SendAdminCommand ("ADMIN BLOCKLIST-RELOAD");
+		return;
+	}
+	if (kind == PromptKind::ConfirmSybilRun)
+	{
+		if (IsAffirmative (ToLowerAscii (Trim (input))))
+			SendAdminCommand (m_SybilIncludeAll ? "ADMIN SYBIL-RUN ALL" : "ADMIN SYBIL-RUN");
+		m_SybilIncludeAll = false;
+		return;
+	}
+	if (kind == PromptKind::ServiceSet)
+	{
+		auto normalized = Trim (input);
+		auto space = normalized.find (' ');
+		if (space == std::string::npos)
+		{
+			SetStatus ("Profile unavailable or invalid", true);
+			return;
+		}
+		std::string id = ToLowerAscii (normalized.substr (0, space));
+		const std::string mode = ToLowerAscii (Trim (normalized.substr (space + 1)));
+		if ((id != "sam" && id != "bob" && id != "i2cp" && id != "i2pcontrol")
+			|| (mode != "on" && mode != "off"))
+		{
+			SetStatus ("Profile unavailable or invalid", true);
+			return;
+		}
+		SendAdminCommand ("ADMIN SERVICE-SET " + id + " " + (mode == "on" ? "ON" : "OFF"));
 		return;
 	}
 	if (kind == PromptKind::ConfirmExportReseed)
@@ -7319,7 +7428,18 @@ void App::DrawNetDb (int top, int height, int width)
 		{
 			for (const auto & hash : m_Blocklist) show ("Hash", hash);
 		}
+		if (m_SybilLoaded)
+		{
+			show ("Sybil analysis", m_SybilState);
+			size_t shown = 0;
+			for (const auto & row : m_SybilRows)
+			{
+				if (shown++ >= 8) break;
+				lines.push_back ({ "  " + SanitizeText (row), 0 });
+			}
+		}
 		hint ("  " + std::string (i2p::i18n::tr ("e reseed now, b/u ban or unban a router hash")));
+		hint ("  " + std::string (i2p::i18n::tr ("y/Y run Sybil analysis (ALL includes all routers)")));
 		hint ("  " + std::string (i2p::i18n::tr ("Z export unsigned reseed ZIP")));
 		renderPage (lines);
 		if (row >= top + height) return;
@@ -7703,7 +7823,7 @@ void App::DrawServices (int top, int height, int width)
 		"  " + FitUtf8 (i2p::i18n::tr ("Type"), 12) + FitUtf8 (i2p::i18n::tr ("Name"), 25)
 			+ FitUtf8 (i2p::i18n::tr ("Endpoint"), 26) + FitUtf8 (i2p::i18n::tr ("Destination"), 24),
 		width, m_Theme.Attributes (ThemeRole::Primary));
-	if (m_Services.empty ())
+	if (m_Services.empty () && m_RuntimeServices.empty ())
 	{
 		PutLine (row,
 			m_Connected ? "  " + std::string (i2p::i18n::tr ("no proxies or protocol servers configured"))
@@ -7718,6 +7838,22 @@ void App::DrawServices (int top, int height, int width)
 			+ FitUtf8 (service.endpoint, 26) + FitUtf8 (service.address, 24);
 		line += service.enabled ? std::string (i2p::i18n::tr ("up")) : std::string (i2p::i18n::tr ("off"));
 		PutLine (row++, line, width, m_Theme.Attributes (service.enabled ? ThemeRole::Success : ThemeRole::Muted));
+	}
+	if (!m_RuntimeServices.empty () && row < top + height)
+	{
+		PutLine (row++, "  " + std::string (i2p::i18n::tr ("Runtime services (k toggle)"),
+			width, m_Theme.Attributes (ThemeRole::Primary));
+		for (const auto & service : m_RuntimeServices)
+		{
+			if (row >= top + height) break;
+			std::string line = "  " + FitUtf8 (service.id, 12)
+				+ (service.running ? std::string (i2p::i18n::tr ("running"))
+								   : std::string (i2p::i18n::tr ("stopped")))
+				+ " (" + std::string (service.configured ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled"))
+				+ ")";
+			PutLine (row++, line, width,
+				m_Theme.Attributes (service.running ? ThemeRole::Success : ThemeRole::Muted));
+		}
 	}
 }
 
@@ -9690,6 +9826,11 @@ void App::HandleKey (int key)
 		case 'H': BeginReloadTunnelsPrompt (); return;
 		case 'x':
 		case 'X': BeginTunnelServicePrompt (false); return;
+		case 'k':
+		case 'K':
+			BeginPrompt (PromptKind::ServiceSet,
+				i2p::i18n::tr ("Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): "));
+			return;
 		default: break;
 		}
 	}
@@ -9765,6 +9906,14 @@ void App::HandleKey (int key)
 	if (m_Tab == Tab::Destinations && (key == 'x' || key == 'X'))
 	{
 		BeginPrompt (PromptKind::AddressSubRemove, "subscription URL to remove: ");
+		return;
+	}
+	if (m_Tab == Tab::NetDb && !m_ShowTrust && (key == 'y' || key == 'Y'))
+	{
+		m_SybilIncludeAll = key == 'Y';
+		BeginPrompt (PromptKind::ConfirmSybilRun,
+			m_SybilIncludeAll ? i2p::i18n::tr ("Run Sybil analysis including all routers? [y/N] ")
+							  : i2p::i18n::tr ("Run Sybil analysis? [y/N] "));
 		return;
 	}
 	if (m_Tab == Tab::NetDb && (key == 'b' || key == 'B'))
@@ -9904,6 +10053,7 @@ void App::HandleKey (int key)
 		m_NextNetDbList = now;
 		m_NextBanStatus = now;
 		m_NextBlocklist = now;
+		m_NextSybil = now;
 		m_NextDestinationsAux = now;
 		if (!m_Connected) m_NextConnect = now;
 		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);

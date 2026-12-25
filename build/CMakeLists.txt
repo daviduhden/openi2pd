@@ -717,6 +717,7 @@ set(LIBI2PD_SOURCES
   "${LIBI2PD_DIR}/CryptoKey.cpp"
   "${LIBI2PD_DIR}/Datagram.cpp"
   "${LIBI2PD_DIR}/Destination.cpp"
+  "${LIBI2PD_DIR}/DestinationNegativeCache.cpp"
   "${LIBI2PD_DIR}/ECIESX25519AEADRatchetSession.cpp"
   "${LIBI2PD_DIR}/Ed25519.cpp"
   "${LIBI2PD_DIR}/Elligator.cpp"
@@ -729,6 +730,7 @@ set(LIBI2PD_SOURCES
   "${LIBI2PD_DIR}/I2NPProtocol.cpp"
   "${LIBI2PD_DIR}/Identity.cpp"
   "${LIBI2PD_DIR}/IdentMetrics.cpp"
+  "${LIBI2PD_DIR}/Identicon.cpp"
   "${LIBI2PD_DIR}/KadDHT.cpp"
   "${LIBI2PD_DIR}/LeaseSet.cpp"
   "${LIBI2PD_DIR}/Log.cpp"
@@ -746,6 +748,7 @@ set(LIBI2PD_SOURCES
   "${LIBI2PD_DIR}/SSU2OutOfSession.cpp"
   "${LIBI2PD_DIR}/SSU2Session.cpp"
   "${LIBI2PD_DIR}/Streaming.cpp"
+  "${LIBI2PD_DIR}/SybilAnalysis.cpp"
   "${LIBI2PD_DIR}/Timestamp.cpp"
   "${LIBI2PD_DIR}/TransitTunnel.cpp"
   "${LIBI2PD_DIR}/Transports.cpp"
@@ -800,6 +803,8 @@ set(DAEMON_COMMON_SOURCES
   "${DAEMON_DIR}/I2PControlHandlers.cpp"
   "${DAEMON_DIR}/UPnP.cpp"
   "${DAEMON_DIR}/TuiServerCommon.cpp"
+  "${DAEMON_DIR}/SybilAdapter.cpp"
+  "${DAEMON_DIR}/SybilService.cpp"
 )
 set(DAEMON_SOURCES
   ${DAEMON_COMMON_SOURCES}

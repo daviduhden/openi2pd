@@ -80,6 +80,8 @@
 #include "Streaming.h"
 #include "Destination.h"
 #include "I2PControl.h"
+#include "SybilAdapter.h"
+#include "SybilService.h"
 #if !defined(__ANDROID__)
 #include "TuiServer.h"
 #endif
@@ -306,7 +308,12 @@ namespace util
 		bool verifierPrepared = false;
 		std::shared_ptr<i2p::privsep::WindowsWorkerSupervisor> windowsLog, windowsStorage;
 #endif
+		// Serializes runtime I2PControl start/stop with status reads and
+		// the daemon shutdown path.
+		mutable std::mutex i2pControlMutex;
 		std::unique_ptr<i2p::client::I2PControlService> m_I2PControlService;
+		mutable std::mutex sybilMutex;
+		std::unique_ptr<i2p::daemon::SybilService> sybilService;
 		std::unique_ptr<i2p::transport::UPnP> UPnP;
 		std::unique_ptr<i2p::util::NTPTimeSync> m_NTPSync;
 	};
@@ -330,6 +337,22 @@ namespace util
 			const int written = std::snprintf (result.message, sizeof (result.message), "%s", message ? message : "");
 			result.messageLength
 				= written > 0 ? std::min<size_t> (static_cast<size_t> (written), sizeof (result.message) - 1) : 0;
+		}
+
+		i2p::tui::RuntimeServiceAvailability DaemonI2PControlStatus ()
+		{
+			const auto state = Daemon.GetI2PControlRuntimeState ();
+			return { state.running, state.configured };
+		}
+
+		i2p::daemon::SybilServiceStatus DaemonSybilStatus ()
+		{
+			return Daemon.GetSybilStatus ();
+		}
+
+		bool DaemonSybilReport (i2p::data::SybilReport & report)
+		{
+			return Daemon.GetSybilReport (report);
 		}
 
 		/*
@@ -379,6 +402,143 @@ namespace util
 				const bool queued = bridge && bridge->RequestAccountReload ();
 				result.code = queued ? AdminResultCode::Accepted : AdminResultCode::Failed;
 				SetAdminResultMessage (result, queued ? "accepted" : "refused");
+				break;
+			}
+			case AdminCommandKind::ServiceSet:
+			{
+				const auto service = command.service;
+				const std::string_view id = i2p::tui::AdminServiceName (service);
+				if (id.empty ())
+				{
+					result.code = AdminResultCode::Invalid;
+					SetAdminResultMessage (result, "invalid admin service");
+					break;
+				}
+				enum class Change { Started, Stopped, AlreadyRunning, AlreadyStopped, Failed };
+				auto mapClientChange = [] (i2p::client::RuntimeServiceTransition change)
+				{
+					switch (change)
+					{
+					case i2p::client::RuntimeServiceTransition::Started: return Change::Started;
+					case i2p::client::RuntimeServiceTransition::Stopped: return Change::Stopped;
+					case i2p::client::RuntimeServiceTransition::AlreadyRunning:
+						return Change::AlreadyRunning;
+					case i2p::client::RuntimeServiceTransition::AlreadyStopped:
+						return Change::AlreadyStopped;
+					case i2p::client::RuntimeServiceTransition::Failed: return Change::Failed;
+					}
+					return Change::Failed;
+				};
+				auto mapControlChange = [] (Daemon_Singleton::RuntimeServiceChange change)
+				{
+					switch (change)
+					{
+					case Daemon_Singleton::RuntimeServiceChange::Started: return Change::Started;
+					case Daemon_Singleton::RuntimeServiceChange::Stopped: return Change::Stopped;
+					case Daemon_Singleton::RuntimeServiceChange::AlreadyRunning:
+						return Change::AlreadyRunning;
+					case Daemon_Singleton::RuntimeServiceChange::AlreadyStopped:
+						return Change::AlreadyStopped;
+					case Daemon_Singleton::RuntimeServiceChange::Failed: return Change::Failed;
+					}
+					return Change::Failed;
+				};
+				std::string error;
+				Change change = Change::Failed;
+				if (service == i2p::tui::AdminServiceId::I2PControl)
+					change = mapControlChange (Daemon.SetI2PControlRuntime (command.enabled, error));
+				else
+				{
+					i2p::client::RuntimeService target = i2p::client::RuntimeService::I2CP;
+					if (service == i2p::tui::AdminServiceId::Sam)
+						target = i2p::client::RuntimeService::Sam;
+					else if (service == i2p::tui::AdminServiceId::Bob)
+						target = i2p::client::RuntimeService::Bob;
+					change = mapClientChange (i2p::client::context.SetRuntimeService (target, command.enabled, error));
+				}
+				if (change == Change::Failed)
+				{
+					result.code = AdminResultCode::Failed;
+					bool running = false;
+					if (service == i2p::tui::AdminServiceId::I2PControl)
+						running = Daemon.GetI2PControlRuntimeState ().running;
+					else
+					{
+						const auto states = i2p::client::context.GetRuntimeServiceStates ();
+						if (service == i2p::tui::AdminServiceId::Sam)
+							running = states.sam.running;
+						else if (service == i2p::tui::AdminServiceId::Bob)
+							running = states.bob.running;
+						else
+							running = states.i2cp.running;
+					}
+					result.enabled = running;
+					result.value = running ? 1 : 0;
+					SetAdminResultMessage (result, error.empty () ? "service command failed" : error.c_str ());
+					break;
+				}
+				result.code = AdminResultCode::Ok;
+				result.enabled = change == Change::Started || change == Change::AlreadyRunning;
+				result.value = result.enabled ? 1 : 0;
+				std::string message (id);
+				switch (change)
+				{
+				case Change::Started: message += " started"; break;
+				case Change::Stopped: message += " stopped"; break;
+				case Change::AlreadyRunning: message += " already running"; break;
+				case Change::AlreadyStopped: message += " already stopped"; break;
+				default: message += " failed"; break;
+				}
+				SetAdminResultMessage (result, message.c_str ());
+				switch (change)
+				{
+				case Change::Started: result.outcome = AdminOutcome::Started; break;
+				case Change::Stopped: result.outcome = AdminOutcome::Stopped; break;
+				case Change::AlreadyRunning: result.outcome = AdminOutcome::AlreadyRunning; break;
+				case Change::AlreadyStopped: result.outcome = AdminOutcome::AlreadyStopped; break;
+				default: break;
+				}
+				break;
+			}
+			case AdminCommandKind::SybilRun:
+			{
+				i2p::daemon::SybilService * service = nullptr;
+				{
+					std::lock_guard lock (d->sybilMutex);
+					service = d->sybilService.get ();
+				}
+				if (!service)
+				{
+					result.code = AdminResultCode::Failed;
+					SetAdminResultMessage (result, "sybil service unavailable");
+					break;
+				}
+				const auto run = service->RequestRun (command.value == 1 ? std::optional<bool> (true)
+																		   : std::optional<bool> ());
+				switch (run)
+				{
+				case i2p::daemon::SybilRunResult::Started:
+					result.code = AdminResultCode::Ok;
+					result.outcome = AdminOutcome::Started;
+					SetAdminResultMessage (result, "sybil analysis started");
+					break;
+				case i2p::daemon::SybilRunResult::AlreadyRunning:
+					result.code = AdminResultCode::Ok;
+					result.outcome = AdminOutcome::AlreadyRunning;
+					SetAdminResultMessage (result, "sybil analysis already running");
+					break;
+				case i2p::daemon::SybilRunResult::Disabled:
+					result.code = AdminResultCode::Failed;
+					result.outcome = AdminOutcome::Disabled;
+					SetAdminResultMessage (result, "sybil analysis disabled");
+					break;
+				case i2p::daemon::SybilRunResult::Stopped:
+				case i2p::daemon::SybilRunResult::Failed:
+				default:
+					result.code = AdminResultCode::Failed;
+					SetAdminResultMessage (result, "sybil analysis failed");
+					break;
+				}
 				break;
 			}
 			case AdminCommandKind::BlocklistReload:
@@ -1273,6 +1433,87 @@ namespace util
 		m_GracefulTransitRestore = false;
 		LogPrint (eLogInfo, "Daemon: Graceful shutdown cancelled");
 		return true;
+	}
+
+	Daemon_Singleton::I2PControlRuntimeState Daemon_Singleton::GetI2PControlRuntimeState () const
+	{
+		I2PControlRuntimeState state;
+		i2p::config::GetOption ("i2pcontrol.enabled", state.configured);
+		std::lock_guard lock (d->i2pControlMutex);
+		state.running = static_cast<bool> (d->m_I2PControlService);
+		return state;
+	}
+
+	Daemon_Singleton::RuntimeServiceChange Daemon_Singleton::SetI2PControlRuntime (
+		bool enabled, std::string & error)
+	{
+		error.clear ();
+		std::lock_guard lock (d->i2pControlMutex);
+		if (!enabled)
+		{
+			if (!d->m_I2PControlService) return RuntimeServiceChange::AlreadyStopped;
+			try
+			{
+				d->m_I2PControlService->Stop ();
+				d->m_I2PControlService.reset ();
+				return RuntimeServiceChange::Stopped;
+			}
+			catch (const std::exception & e)
+			{
+				error = e.what ();
+			}
+			catch (...)
+			{
+				error = "I2PControl stop failed";
+			}
+			return RuntimeServiceChange::Failed;
+		}
+		if (d->m_I2PControlService) return RuntimeServiceChange::AlreadyRunning;
+		try
+		{
+			std::string address;
+			i2p::config::GetOption ("i2pcontrol.address", address);
+			uint16_t port = 0;
+			i2p::config::GetOption ("i2pcontrol.port", port);
+			auto candidate = std::make_unique<i2p::client::I2PControlService> (address, port);
+			candidate->Start ();
+			d->m_I2PControlService = std::move (candidate);
+			return RuntimeServiceChange::Started;
+		}
+		catch (const std::exception & e)
+		{
+			error = e.what ();
+		}
+		catch (...)
+		{
+			error = "I2PControl start failed";
+		}
+		return RuntimeServiceChange::Failed;
+	}
+
+	i2p::daemon::SybilServiceStatus Daemon_Singleton::GetSybilStatus () const
+	{
+		std::lock_guard lock (d->sybilMutex);
+		if (!d->sybilService) return {};
+		return d->sybilService->GetStatus ();
+	}
+
+	bool Daemon_Singleton::GetSybilReport (i2p::data::SybilReport & report) const
+	{
+		std::lock_guard lock (d->sybilMutex);
+		if (!d->sybilService) return false;
+		auto value = d->sybilService->GetReport ();
+		if (!value) return false;
+		report = std::move (*value);
+		return true;
+	}
+
+	i2p::daemon::SybilRunResult Daemon_Singleton::RequestSybilRun (bool includeAll)
+	{
+		std::lock_guard lock (d->sybilMutex);
+		if (!d->sybilService) return i2p::daemon::SybilRunResult::Stopped;
+		return d->sybilService->RequestRun (includeAll ? std::optional<bool> (true)
+														: std::optional<bool> ());
 	}
 
 	void Daemon_Singleton::setDataDir (std::string_view path)
@@ -2294,6 +2535,83 @@ namespace util
 		LogPrint (eLogInfo, "Daemon: Starting Client");
 		i2p::client::context.Start ();
 
+		// I2P Control Protocol. Start the configured control service before
+		// the administrative queue and TUI socket are exposed, so no
+		// SERVICE-SET or SERVICES request can observe a half-initialized
+		// control service. Later runtime transitions use the same state.
+		bool i2pcontrol;
+		i2p::config::GetOption ("i2pcontrol.enabled", i2pcontrol);
+		if (i2pcontrol)
+		{
+			std::string i2pcpAddr;
+			i2p::config::GetOption ("i2pcontrol.address", i2pcpAddr);
+			uint16_t i2pcpPort;
+			i2p::config::GetOption ("i2pcontrol.port", i2pcpPort);
+			LogPrint (eLogInfo, "Daemon: Starting I2PControl at ", i2pcpAddr, ":", i2pcpPort);
+			try
+			{
+				auto candidate = std::make_unique<i2p::client::I2PControlService> (i2pcpAddr, i2pcpPort);
+				candidate->Start ();
+				std::lock_guard lock (d->i2pControlMutex);
+				d->m_I2PControlService = std::move (candidate);
+			}
+			catch (std::exception & ex)
+			{
+				// ThrowFatal only forwards to a platform throw function, which
+				// exists in the Windows build alone. A configured control service
+				// that cannot bind its endpoint, resolve its address or load its
+				// certificate must therefore fail the start explicitly: skipping
+				// it would run the router without the administration channel the
+				// operator asked for and still report a successful start.
+				LogPrint (eLogCritical, "Daemon: Failed to start I2PControl: ", ex.what ());
+				ThrowFatal ("Unable to start I2PControl service at ", i2pcpAddr, ":", i2pcpPort, ": ", ex.what ());
+				{
+					std::lock_guard lock (d->i2pControlMutex);
+					d->m_I2PControlService.reset ();
+				}
+				// Client/router contexts, tunnels, transports and NetDb are
+				// already live. Tear them down in the normal order; the caller
+				// turns the failed start into a nonzero exit.
+				//
+				// Android is the exception: its lifecycle helper owns exactly
+				// one rollback stop after a failed start, so stopping here would
+				// violate that contract and run teardown twice.
+#if !defined(__ANDROID__)
+				LogPrint (eLogError, "Daemon: Startup failed, stopping the services that already started");
+				stop ();
+#endif
+				return false;
+			}
+		}
+		i2p::tui::SetI2PControlStatusProvider (&DaemonI2PControlStatus);
+		try
+		{
+			const auto sybilConfig = i2p::daemon::LoadSybilServiceConfig ();
+			auto service = std::make_unique<i2p::daemon::SybilService> (
+				[sybilConfig] (bool includeAll)
+				{ return i2p::daemon::RunSybilAnalysis (includeAll, sybilConfig); },
+				[] (const i2p::data::SybilReport & report, uint64_t nowMs, uint64_t blockMs)
+				{ i2p::daemon::ApplySybilBlocking (report, nowMs, blockMs); });
+			service->Start (sybilConfig,
+				static_cast<uint64_t> (i2p::context.GetUptime ()) * 1000ULL,
+				static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+			{
+				std::lock_guard lock (d->sybilMutex);
+				d->sybilService = std::move (service);
+			}
+			i2p::tui::SetSybilProviders (&DaemonSybilStatus, &DaemonSybilReport);
+		}
+		catch (const std::exception & ex)
+		{
+			LogPrint (eLogWarning, "Daemon: Sybil service unavailable: ", ex.what ());
+			i2p::tui::SetSybilProviders (nullptr, nullptr);
+		}
+		catch (...)
+		{
+			LogPrint (eLogWarning, "Daemon: Sybil service unavailable");
+			i2p::tui::SetSybilProviders (nullptr, nullptr);
+		}
+
 		// Destructive and router-wide TUI operations are serialized on this
 		// daemon-owned executor, not executed on the local-IPC thread.
 		if (!i2p::tui::StartAdminCommandQueue (&ExecuteAdminCommand))
@@ -2320,48 +2638,6 @@ namespace util
 			}
 		}
 #endif
-
-		// I2P Control Protocol
-		bool i2pcontrol;
-		i2p::config::GetOption ("i2pcontrol.enabled", i2pcontrol);
-		if (i2pcontrol)
-		{
-			std::string i2pcpAddr;
-			i2p::config::GetOption ("i2pcontrol.address", i2pcpAddr);
-			uint16_t i2pcpPort;
-			i2p::config::GetOption ("i2pcontrol.port", i2pcpPort);
-			LogPrint (eLogInfo, "Daemon: Starting I2PControl at ", i2pcpAddr, ":", i2pcpPort);
-			try
-			{
-				d->m_I2PControlService = std::make_unique<i2p::client::I2PControlService> (i2pcpAddr, i2pcpPort);
-				d->m_I2PControlService->Start ();
-			}
-			catch (std::exception & ex)
-			{
-				// ThrowFatal only forwards to a platform throw function, which
-				// exists in the Windows build alone. A configured control service
-				// that cannot bind its endpoint, resolve its address or load its
-				// certificate must therefore fail the start explicitly: skipping
-				// it would run the router without the administration channel the
-				// operator asked for and still report a successful start.
-				LogPrint (eLogCritical, "Daemon: Failed to start I2PControl: ", ex.what ());
-				ThrowFatal ("Unable to start I2PControl service at ", i2pcpAddr, ":", i2pcpPort, ": ", ex.what ());
-				d->m_I2PControlService.reset ();
-				// Everything started above this point is live (TUI IPC, the
-				// administrative queue, client/router contexts, tunnels,
-				// transports and NetDb). Tear it down in the normal order; the
-				// caller turns the failed start into a nonzero exit.
-				//
-				// Android is the exception: its lifecycle helper owns exactly
-				// one rollback stop after a failed start, so stopping here would
-				// violate that contract and run teardown twice.
-#if !defined(__ANDROID__)
-				LogPrint (eLogError, "Daemon: Startup failed, stopping the services that already started");
-				stop ();
-#endif
-				return false;
-			}
-		}
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->privsepLog && d->logSink && d->logWorker && !d->logSupervisor.joinable ())
 		{
@@ -2372,13 +2648,12 @@ namespace util
 		}
 #endif
 		using Executor = boost::asio::io_context;
-		const std::array<Executor *, 3> services { &i2p::transport::transports.GetService (),
-			i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
 		d->trafficArchive = StartTrafficArchive ();
-		d->progress = std::jthread ([services, network, stream] (std::stop_token stop)
+		d->progress = std::jthread ([network, stream] (std::stop_token stop)
 		{
 			using Clock = ProgressProbe::Clock;
 			std::array<ProgressProbe, 3> probes;
+			std::array<Executor *, 3> previousExecutors { nullptr, nullptr, nullptr };
 			std::array<std::optional<QueueHealth>, 4> previous {};
 			std::array<Clock::time_point, 4> changed {};
 			auto last = Clock::now ();
@@ -2391,12 +2666,19 @@ namespace util
 					break;
 				}
 				const auto now = Clock::now ();
+				const std::array<Executor *, 3> executors { &i2p::transport::transports.GetService (),
+					i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
 				unsigned flags = 0;
 				for (size_t i = 0; i < probes.size (); ++i)
 				{
-					if (!services[i]) continue;
+					if (executors[i] != previousExecutors[i])
+					{
+						probes[i] = ProgressProbe { };
+						previousExecutors[i] = executors[i];
+					}
+					if (!executors[i]) continue;
 					const auto state = probes[i].Observe (now,
-						[io = services[i]] (auto receipt) { boost::asio::post (*io, std::move (receipt)); });
+						[io = executors[i]] (auto receipt) { boost::asio::post (*io, std::move (receipt)); });
 					if (state != ProgressProbe::State::Waiting)
 						flags |= 1U << (i + 8U * (static_cast<unsigned> (state) - 1U));
 				}
@@ -2463,11 +2745,24 @@ namespace util
 #endif
 		// No IPC thread can submit after the server above has been joined.
 		i2p::tui::StopAdminCommandQueue ();
-		if (d->m_I2PControlService)
+		i2p::tui::SetI2PControlStatusProvider (nullptr);
+		i2p::tui::SetSybilProviders (nullptr, nullptr);
 		{
-			LogPrint (eLogInfo, "Daemon: Stopping I2PControl");
-			d->m_I2PControlService->Stop ();
-			d->m_I2PControlService = nullptr;
+			std::lock_guard lock (d->sybilMutex);
+			if (d->sybilService)
+			{
+				d->sybilService->Stop ();
+				d->sybilService.reset ();
+			}
+		}
+		{
+			std::lock_guard lock (d->i2pControlMutex);
+			if (d->m_I2PControlService)
+			{
+				LogPrint (eLogInfo, "Daemon: Stopping I2PControl");
+				d->m_I2PControlService->Stop ();
+				d->m_I2PControlService.reset ();
+			}
 		}
 
 		// UPnP and NTP read router state from their own threads, so stop them

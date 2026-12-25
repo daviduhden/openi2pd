@@ -1065,6 +1065,25 @@ a new advertised network capability.
   compact I2NP date rounding/half-second reconstruction, server-tunnel
   UA/POST defaults, and Torrent rules recorded in `openi2pd-torrent`.
 
+- The bounded Sybil analyzer (`libi2pd/SybilAnalysis.{h,cpp}`) is pure and
+  deterministic over caller snapshots; `daemon/SybilAdapter.cpp` resolves
+  router metadata, local routing keys and optional hash bans. Implemented
+  Java 2.14.1 v1 scope covers family/IP/IPv6/pair/routing-key/version/cap
+  scores and opt-in memory-only timed hash bans (`sybil.*` options).
+  First-heard/lookup-failure profile points, Java `blocklist-sybil.txt`
+  persistence and automatic IP/hostname blocking remain explicit
+  residuals; never copy HTML anchors into reasons or enable blocking by
+  default. Stable target remains Java 2.14.1; do not confuse the reviewed
+  Java master anchors with stable parity evidence.
+- Client destination negative caching separates transient lookup keys
+  (32-byte exact destination/store key, `MAX_FAILURES=3` per 2-minute
+  window, 256 entries) from permanent unsupported-crypto identities
+  (128 entries, canonical identity bytes only). Suppression and bad
+  destinations never authorize a send/route; only terminal remote
+  failures are charged. Reverse blind-data cache (`PROP-2005`) and receipt
+  state/client sub-DB separation (`PROP-2006`) remain open; do not claim
+  them from this negative-cache work.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, interop scripts, Java

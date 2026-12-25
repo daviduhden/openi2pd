@@ -608,7 +608,7 @@ namespace client
 			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendPolicy policy = {});
 		std::optional<I2CPMessageStatus> CheckLocalSendFailure (bool requireAcknowledgement) const;
 		std::optional<I2CPMessageStatus> CheckRemoteLeaseSetFailure (
-			const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected) const;
+			const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected);
 		bool GenerateDeliveryToken (uint32_t & token);
 		void ArmDeliveryTimer ();
 		void HandleDeliveryTimer (uint64_t serial);

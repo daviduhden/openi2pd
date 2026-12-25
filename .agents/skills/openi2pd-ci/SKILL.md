@@ -985,6 +985,18 @@ and termination stack still do not identify the failing initializer.
   the same manual job. Keep `FAIL_REGULAR_EXPRESSION` on interop tests and
   do not add Java to the default build/runtime graph.
 
+- The December 25 continuation prepared `test-sybil-analysis`,
+  `test-destination-negative-cache`, `test-identicon-render`,
+  `test-runtime-services`, and extended `test-blocklist-enforce`,
+  `test-tui-protocol`, `test-destination-leaseset-session` consumers and
+  `check-control-security.cmake`. `test-runtime-services` compiles
+  `daemon/TuiServerCommon.cpp` with the daemon include path;
+  `test-sybil-analysis`/negative-cache/renderer link only `libi2pd`.
+  `check-legal-metadata.cmake` pins the Identicon MIT and RandomArt
+  OpenSSH provenance in `NOTICE`. Keep the new callback/provider source
+  boundaries and no-IO/no-HTML contract pins synchronized when those
+  modules move.
+
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic

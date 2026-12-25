@@ -455,6 +455,22 @@ display pending or failed settings writes alongside the applied values.
   and `id`. Keep `Put` as the terminal-control backstop even when layout
   helpers operate on already-sanitized text.
 
+- Runtime administration now includes the closed
+  `ADMIN SERVICE-SET <sam|bob|i2cp|i2pcontrol> ON|OFF` verb and additive
+  `runtime.service=<id>|<running>|<configured>` rows in the full SERVICES
+  response (never the auxiliary tunnel inventory). Runtime state is
+  ephemeral until restart; it never writes configuration. The TUI Services
+  tab toggles one service with `k` (`sam|bob|i2cp|i2pcontrol ON|OFF`);
+  stop/start is idempotent and `ClientContext` retains bounded retired
+  generations because some readers still use raw getters.
+- The NetDb overview reads `SYBIL 200`, renders the bounded summary and
+  sanitized plain reasons, and offers `y` (configured mode) / `Y` (ALL)
+  confirmation for `ADMIN SYBIL-RUN [ALL]`. `SYBIL` rows are
+  `hash|points|reason...`; reasons contain no HTML, and no config file or
+  operator blocklist is changed by the admin run. Keep the fixed bounded
+  provider callbacks (`SetSybilProviders`) thread-safe and unregister them
+  before stopping the service.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, the console, sanitizers,

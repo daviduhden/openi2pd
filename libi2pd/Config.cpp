@@ -480,6 +480,18 @@ namespace config
 			"Operator blocklist file, relative to the data directory (default: blocklist.txt)") ("blocklist.detail",
 			value<bool> ()->default_value (false), "Retain a bounded diagnostic sample of rejected blocklist reasons");
 
+		options_description sybil ("Sybil analysis options");
+		sybil.add_options () ("sybil.frequencyhours", value<uint32_t> ()->default_value (24),
+			"Hours between bounded Sybil analyses; 0 disables (minimum: 1, default: 24)") (
+			"sybil.threshold", value<double> ()->default_value (50.0),
+			"Minimum Sybil score for reporting/opt-in blocking (minimum: 12.01, default: 50)") (
+			"sybil.analyzeall", value<bool> ()->default_value (false),
+			"Score all known routers instead of floodfills only (default: disabled)") (
+			"sybil.enableblocking", value<bool> ()->default_value (false),
+			"Opt in to timed memory-only router-hash bans for high Sybil scores (default: disabled)") (
+			"sybil.blockhours", value<uint32_t> ()->default_value (168),
+			"Duration of Sybil router-hash bans in hours (1-720, default: 168)");
+
 		options_description addressbook ("AddressBook options");
 		addressbook.add_options () ("addressbook.enabled", value<bool> ()->default_value (true),
 			"Enable address book lookups and subscriptions (default: enabled)") ("addressbook.defaulturl",
@@ -611,6 +623,7 @@ namespace config
 			.add (precomputation)
 			.add (reseed)
 			.add (blocklist)
+			.add (sybil)
 			.add (addressbook)
 			.add (trust)
 			.add (websocket) // deprecated

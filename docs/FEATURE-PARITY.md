@@ -1843,3 +1843,72 @@ package runtime evidence; and the full current-revision manual CI
 matrix. No compiler, CTest, sanitizer, fuzzer, Gradle/device, Java peer,
 mixed router, package or workflow run was performed for this worktree
 batch.
+
+## December 25b static bounded services, Sybil and client-cache continuation
+
+All rows in this section are Implemented / partially implemented static,
+Pending CI compilation and Pending CI tests; no current-worktree dynamic
+validation is claimed.
+
+- **Sybil analysis v1 (`PROP-2002`, PARTIAL).**
+  `libi2pd/SybilAnalysis.{h,cpp}` is a pure deterministic Java 2.14.1
+  formula implementation over immutable caller snapshots (IPv4 /32,/24,/16,
+  IPv6 /64,/48, local network, top-20 floodfill pairs, top-10 routing-key
+  proximity, family status matrix, caps/version, runtime ban) with hard
+  bounds (4000 routers, 256 report rows, 16 reasons/160 bytes, checked pair
+  budget). `RouterInfo` stores bounded version/family metadata in an
+  immutable `AtomicSharedPtr` snapshot; `Families::ClassifyFamily` keeps
+  trusted-anchor verification strict. `daemon/SybilAdapter.cpp` maps live
+  NetDb/local context into the analyzer; `daemon/SybilService.cpp` owns a
+  joinable worker, periodic scheduling (default 24 h, min 1 h, 15 s plus
+  75-minute uptime delay), single-flight manual trigger and stop gate.
+  `libi2pd/Config.cpp` registers `sybil.frequencyhours`,
+  `sybil.threshold`, `sybil.analyzeall`, `sybil.enableblocking` (default
+  false) and `sybil.blockhours`; opt-in timed hash-only bans are a separate
+  512-entry memory-only Blocklist table consulted by runtime-ban checks and
+  never write the operator blocklist or resolve hosts. Typed `SYBIL [limit]`,
+  `ADMIN SYBIL-RUN [ALL]`, additive TUI overview and `y`/`Y` confirmation
+  are wired. Residual: profile first-heard/failed-lookup points, persisted
+  Java report/blocklist formats, automatic IP/hostname blocking and Android
+  UI.
+- **Destination negative cache (`PROP-2007`, IMPLEMENTED).**
+  `DestinationNegativeCache` bounds transient failures by exact 32-byte
+  lookup key (3 failures in a 2-minute window, 256 entries, deterministic
+  oldest eviction, no read eviction) and permanent unsupported-crypto
+  identities (128 canonical validated `IdentityEx` copies). `RequestLeaseSet`
+  suppresses doomed lookups; only terminal failures after a sent query
+  charge the transient table; success clears; Stop/Start clear. I2CP maps
+  unsupported LeaseSet/bad-destination completion to status 17 and plain
+  HostLookup/DestLookup can return the stored identity without authorizing
+  a send or route. Reverse blind cache (`PROP-2005`) and receipt/client-DB
+  separation (`PROP-2006`) remain open.
+- **Runtime service lifecycle (`PROP-2019`, PARTIAL).** Closed
+  `ADMIN SERVICE-SET <sam|bob|i2cp|i2pcontrol> ON|OFF` selection with exact
+  lowercase ids/modes, idempotent outcomes and additive
+  `runtime.service=<id>|<running>|<configured>` rows in the full `SERVICES`
+  response. `ClientContext` constructs/starts candidates under its
+  lifecycle lock and retains up to eight stopped generations for raw
+  getter safety; Daemon guards I2PControl, starts configured control before
+  admin/TUI exposure and catches start/stop failures without `ThrowFatal`;
+  runtime toggles never write configuration. TUI Services `k` prompt sends
+  the typed command. Android UI/JNI and full dynamic lifecycle validation
+  remain pending.
+- **Deterministic renderers (`PROP-2026`, PARTIAL).** Pure
+  `libi2pd/Identicon.{h,cpp}` implements Java array hash, NineBlock
+  Identicon descriptor/geometry/SVG (16..512, <=16 KiB) and GnuTLS/OpenSSH
+  RandomArt ASCII/Unicode (17x9, <=4096 bytes) with no IO/network/log/RNG/
+  clock/active HTML. Full MIT DocuVerse and OpenSSH/BSD notices are kept in
+  the source and `NOTICE`; `docs/file-headers.md` documents the intentional
+  third-party header exception. TUI/Android presentation remains pending.
+- **Regression corrections.** BEP 10 `SendExtendedMsg` keeps encoded `p`/
+  `upload_only` strings alive until dictionary serialization; registered
+  streaming test fixtures stop their context/owner to break the destination
+  cycle; Windows credential absence accepts `ERROR_PATH_NOT_FOUND`; stale
+  stopped/removed tracker timers retire without charging failure. Prior
+  static batch remains Pending CI compilation/tests.
+
+Prepared tests: new `test-sybil-analysis`,
+`test-destination-negative-cache`, `test-identicon-render`,
+`test-runtime-services`, extended `test-blocklist-enforce` and
+`test-tui-protocol`, plus `tests/check-control-security.cmake` source
+pins. The full manual matrix on the corrected revision remains pending.

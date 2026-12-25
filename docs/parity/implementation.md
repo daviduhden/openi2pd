@@ -104,3 +104,17 @@ No commit SHA exists for this uncommitted worktree continuation.
 
 No feature row is promoted to `EQUIVALENT` or `VALIDATED` until its
 dynamic evidence is linked in `validation.md`.
+
+## 2026-12-25b static continuation
+
+Status: Implemented / partially implemented static; Pending CI
+compilation; Pending CI tests. Proposal batch `static-2026-12-25b`
+updates `PROP-2002` (bounded Sybil analyzer/service/TUI, PARTIAL),
+`PROP-2007` (destination negative cache, IMPLEMENTED), `PROP-2019`
+(runtime service lifecycle, PARTIAL), and `PROP-2026` (Identicon/RandomArt
+library, PARTIAL); test rows `TEST-2044`..`TEST-2048` are prepared.
+Feature rows `FEAT-0110`, `FEAT-0329`, `FEAT-0265`, `FEAT-0322` and
+`FEAT-0106` were updated with honest partial notes. No commit SHA exists
+for this local batch; manual CI, Android UI, profile/persistence Sybil
+residuals, reverse blind cache (`PROP-2005`) and LeaseSet receipt state
+(`PROP-2006`) remain open.

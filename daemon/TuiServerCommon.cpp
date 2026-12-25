@@ -189,6 +189,9 @@ namespace tui
 		std::array<ConfigPreviewTicket, MAX_CONFIG_PREVIEW_TICKETS> g_ConfigTickets { };
 		std::function<std::chrono::steady_clock::time_point ()> g_ConfigTicketClock;
 		std::atomic<uint64_t> g_ConfigLiveRevision { 0 };
+		std::atomic<I2PControlStatusProvider> g_I2PControlStatusProvider { nullptr };
+		std::atomic<SybilStatusProvider> g_SybilStatusProvider { nullptr };
+		std::atomic<SybilReportProvider> g_SybilReportProvider { nullptr };
 
 		std::chrono::steady_clock::time_point ConfigTicketNowLocked ()
 		{
@@ -1202,7 +1205,8 @@ namespace tui
 			if (action == "transit") AppendField (payload, "transit", result.enabled);
 			if (action == "online") AppendField (payload, "online", result.enabled);
 			if (action == "log-reopen") AppendField (payload, "reopened", result.enabled);
-			if (action == "tunnel-start" || action == "tunnel-stop") AppendField (payload, "running", result.enabled);
+			if (action == "tunnel-start" || action == "tunnel-stop" || action == "service-set")
+				AppendField (payload, "running", result.enabled);
 			AppendField (payload, "message",
 				std::string_view (result.message, std::min (result.messageLength, sizeof (result.message) - 1)));
 			return payload;
@@ -1297,12 +1301,10 @@ namespace tui
 				add ("http-proxy", proxy->GetName (), "local proxy", addressOf (proxy->GetLocalDestination ()), true);
 			if (auto proxy = i2p::client::context.GetSocksProxy ())
 				add ("socks-proxy", proxy->GetName (), "local proxy", addressOf (proxy->GetLocalDestination ()), true);
-			const auto sam = i2p::client::context.GetSAMBridge ();
-			add ("sam", "SAM bridge", "local control", { }, sam != nullptr);
-			const auto bob = i2p::client::context.GetBOBCommandChannel ();
-			add ("bob", "BOB command channel", "local control", { }, bob != nullptr);
-			const auto i2cp = i2p::client::context.GetI2CPServer ();
-			add ("i2cp", "I2CP server", "local control", { }, i2cp != nullptr);
+			const auto runtime = i2p::client::context.GetRuntimeServiceStates ();
+			add ("sam", "SAM bridge", "local control", { }, runtime.sam.running);
+			add ("bob", "BOB command channel", "local control", { }, runtime.bob.running);
+			add ("i2cp", "I2CP server", "local control", { }, runtime.i2cp.running);
 			AppendField (payload, "service.count", count);
 			AppendField (payload, "service.truncated", serviceTruncated);
 			if (auxiliaryOnly) return payload;
@@ -1343,6 +1345,36 @@ namespace tui
 			}
 			AppendField (payload, "tunnel.service.count", tunnelCount);
 			AppendField (payload, "tunnel.service.truncated", tunnelTruncated);
+
+			// Additive bounded runtime lifecycle rows. The auxiliary tunnel
+			// inventory above returns before this block, so existing Android
+			// and console parsers keep their exact response shape.
+			RuntimeServiceAvailability control;
+			if (auto provider = g_I2PControlStatusProvider.load (std::memory_order_acquire))
+				control = provider ();
+			else
+			{
+				bool enabled = false;
+				i2p::config::GetOption ("i2pcontrol.enabled", enabled);
+				control.configured = enabled;
+			}
+			size_t runtimeCount = 0;
+			auto addRuntime = [&] (std::string_view id, bool running, bool configured)
+			{
+				std::string value (id);
+				value.push_back ('|');
+				value.push_back (running ? '1' : '0');
+				value.push_back ('|');
+				value.push_back (configured ? '1' : '0');
+				if (payload.size () + value.size () + 32 > payloadBudget) return;
+				AppendField (payload, "runtime.service", value);
+				++runtimeCount;
+			};
+			addRuntime ("sam", runtime.sam.running, runtime.sam.configured);
+			addRuntime ("bob", runtime.bob.running, runtime.bob.configured);
+			addRuntime ("i2cp", runtime.i2cp.running, runtime.i2cp.configured);
+			addRuntime ("i2pcontrol", control.running, control.configured);
+			AppendField (payload, "runtime.service.count", runtimeCount);
 			return payload;
 		}
 
@@ -1410,6 +1442,69 @@ namespace tui
 			AppendField (payload, "blocklist.listed", bans.size ());
 			AppendField (payload, "blocklist.truncated", truncated);
 			for (size_t i = 0; i < bans.size (); ++i) AppendField (payload, "blocklist.banned", bans[i].ToBase64 ());
+			return payload;
+		}
+
+		std::string BuildSybil (uint32_t limit)
+		{
+			std::string payload;
+			auto statusProvider = g_SybilStatusProvider.load (std::memory_order_acquire);
+			auto reportProvider = g_SybilReportProvider.load (std::memory_order_acquire);
+			AppendField (payload, "sybil.available", statusProvider && reportProvider);
+			if (!statusProvider || !reportProvider) return payload;
+			const auto status = statusProvider ();
+			AppendField (payload, "sybil.enabled", status.enabled);
+			AppendField (payload, "sybil.running", status.running);
+			AppendField (payload, "sybil.have-report", status.haveReport);
+			AppendField (payload, "sybil.last-success", status.lastRunSuccess);
+			AppendField (payload, "sybil.blocking", status.enableBlocking);
+			AppendField (payload, "sybil.generation", status.generation);
+			AppendField (payload, "sybil.last-run", status.lastRunTimeMs);
+			AppendField (payload, "sybil.next-run", status.nextRunInMs);
+			AppendField (payload, "sybil.entries", status.entryCount);
+			AppendField (payload, "sybil.overthreshold", status.overThresholdCount);
+			i2p::data::SybilReport report;
+			if (!reportProvider (report)) return payload;
+			AppendField (payload, "sybil.generated", report.generatedAt);
+			AppendField (payload, "sybil.analyzed", report.analyzedRouters);
+			AppendField (payload, "sybil.floodfills", report.floodfillCount);
+			AppendField (payload, "sybil.scored", report.scoredRouters);
+			AppendField (payload, "sybil.pairs", report.pairCount);
+			AppendField (payload, "sybil.includeall", report.includeAll);
+			AppendField (payload, "sybil.input-truncated", report.inputTruncated);
+			AppendField (payload, "sybil.destinations-truncated", report.destinationsTruncated);
+			AppendField (payload, "sybil.pair-limit", report.pairLimitReached);
+			AppendField (payload, "sybil.entries-truncated", report.entriesTruncated);
+			AppendField (payload, "sybil.threshold", i2p::data::SybilFormatFixed2 (report.threshold));
+			constexpr size_t payloadBudget = MAX_RESPONSE_PAYLOAD - 1024;
+			size_t listed = 0;
+			bool truncated = report.entries.size () > limit;
+			for (const auto & entry : report.entries)
+			{
+				if (listed >= limit)
+				{
+					truncated = true;
+					break;
+				}
+				std::string value = entry.hash.ToBase64 ();
+				value.push_back ('|');
+				value.append (i2p::data::SybilFormatFixed2 (entry.points));
+				value.push_back ('|');
+				for (size_t i = 0; i < entry.reasons.size (); ++i)
+				{
+					if (i) value.push_back ('|');
+					value.append (entry.reasons[i]);
+				}
+				if (payload.size () + value.size () + 32 > payloadBudget)
+				{
+					truncated = true;
+					break;
+				}
+				AppendField (payload, "sybil.entry", value);
+				++listed;
+			}
+			AppendField (payload, "sybil.listed", listed);
+			AppendField (payload, "sybil.truncated", truncated);
 			return payload;
 		}
 
@@ -2132,6 +2227,17 @@ namespace tui
 		return payload;
 	}
 
+	void SetI2PControlStatusProvider (I2PControlStatusProvider provider)
+	{
+		g_I2PControlStatusProvider.store (provider, std::memory_order_release);
+	}
+
+	void SetSybilProviders (SybilStatusProvider status, SybilReportProvider report)
+	{
+		g_SybilStatusProvider.store (status, std::memory_order_release);
+		g_SybilReportProvider.store (report, std::memory_order_release);
+	}
+
 	bool StartAdminCommandQueue (AdminCommandExecutor executor)
 	{
 		if (!executor) return false;
@@ -2548,6 +2654,7 @@ namespace tui
 			case RequestType::AddressBookBlocked: return makeOk (BuildBlockedAddresses (request->limit));
 			case RequestType::AddressBookSubscriptions: return makeOk (BuildSubscriptions (request->limit));
 			case RequestType::Blocklist: return makeOk (BuildBlocklist (request->limit));
+		case RequestType::Sybil: return makeOk (BuildSybil (request->limit));
 			case RequestType::Logs: return makeOk (BuildLogs (request->after, request->limit));
 			case RequestType::Config: return makeOk (BuildConfig ());
 			case RequestType::ConfigPreview:
@@ -2614,6 +2721,18 @@ namespace tui
 				return runAdmin ("http-accounts-reload", { AdminCommandKind::HttpAccountsReload, 0, false });
 			case RequestType::AdminSamAccountsReload:
 				return runAdmin ("sam-accounts-reload", { AdminCommandKind::SamAccountsReload, 0, false });
+			case RequestType::AdminServiceSet:
+			{
+				AdminCommand command { AdminCommandKind::ServiceSet, 0, request->enabled };
+				command.service = request->adminService;
+				return runAdmin ("service-set", command);
+			}
+			case RequestType::AdminSybilRun:
+			{
+				AdminCommand command { AdminCommandKind::SybilRun, 0, false };
+				command.value = request->adminValue == 1 ? 1 : 0;
+				return runAdmin ("sybil-run", command);
+			}
 			case RequestType::AdminBlocklistReload:
 				return runAdmin ("blocklist-reload", { AdminCommandKind::BlocklistReload, 0, false });
 			case RequestType::AdminExportReseed:

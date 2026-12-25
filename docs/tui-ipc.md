@@ -107,6 +107,7 @@ I2PDTUI/1 ADDRESSBOOK [limit]
 I2PDTUI/1 ADDRESSBOOK-BLOCKED [limit]
 I2PDTUI/1 ADDRESSBOOK-SUBSCRIPTIONS [limit]
 I2PDTUI/1 BLOCKLIST [limit]
+I2PDTUI/1 SYBIL [limit]
 I2PDTUI/1 CONFIG
 I2PDTUI/1 CONFIG-PREVIEW <key> <value>
 I2PDTUI/1 LOGS <after-sequence> [limit]
@@ -115,6 +116,8 @@ I2PDTUI/1 ADMIN ONLINE ON|OFF
 I2PDTUI/1 ADMIN LOG-REOPEN
 I2PDTUI/1 ADMIN LOGLEVEL none|critical|error|warn|info|debug
 I2PDTUI/1 ADMIN RESEED
+I2PDTUI/1 ADMIN SYBIL-RUN [ALL]
+I2PDTUI/1 ADMIN SERVICE-SET <sam|bob|i2cp|i2pcontrol> ON|OFF
 I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL|IMMEDIATE|CANCEL
 I2PDTUI/1 ADMIN RESTART GRACEFUL|IMMEDIATE <generation>
 I2PDTUI/1 ADMIN RELOAD TUNNELS
@@ -366,7 +369,14 @@ labels are included: never private keys, listener objects or filesystem
 paths. The snapshot is copied under the client-context locks; the `running`
 flag is a snapshot and `ADMIN TUNNEL-START`/`TUNNEL-STOP` re-check the live
 state before acting (`already-running`/`already-stopped` are reported instead
-of a spurious action). `NETDB` also carries the reseed status:
+of a spurious action). The full `SERVICES` response (not the auxiliary
+tunnel-only inventory) also returns additive bounded
+`runtime.service=<id>|<running>|<configured>` rows for `sam`, `bob`,
+`i2cp` and `i2pcontrol` plus `runtime.service.count`. `ADMIN SERVICE-SET`
+changes only the current process state, never a configuration file:
+`started`/`stopped`/`already-running`/`already-stopped` outcomes are
+idempotent, failed starts leave the service stopped and authentication/TLS
+validation remains mandatory. `NETDB` also carries the reseed status:
 `netdb.reseed.phase` (`idle|running|succeeded|failed|disabled`),
 `.enabled`, `.attempts`, `.succeeded`, `.last_attempt_ms`,
 `.last_success_ms` and `.last_error` (a bounded, non-secret reason token).
@@ -530,6 +540,10 @@ I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 ADMIN TUNNEL-START site
 I2PDTUI/1 ADMIN TUNNEL-STOP site
+I2PDTUI/1 ADMIN SERVICE-SET sam ON
+I2PDTUI/1 ADMIN SERVICE-SET i2pcontrol OFF
+I2PDTUI/1 ADMIN SYBIL-RUN
+I2PDTUI/1 ADMIN SYBIL-RUN ALL
 ```
 
 `ADDRESS-ADD` never re-points an existing name: it answers
@@ -560,6 +574,22 @@ and `blocklist.runtime` plus bounded `blocklist.banned=<base64-hash>` rows.
 `ADMIN NETDB-BAN`/`NETDB-UNBAN` edit only the in-memory runtime set (1024
 entries, cleared on restart); they never rewrite the blocklist file. The
 startup blocklist is read once before netDb loads cached RouterInfos.
+
+`SYBIL [limit]` returns a bounded read-only view of the last bounded
+Sybil analysis report: availability/enabled/running/report status,
+generation, timing, analyzed/floodfill/scored/over-threshold counts,
+threshold and at most `limit` (default and maximum 200) rows
+`sybil.entry=<base64-hash>|<points>|<plain-reason...>`. Reasons are
+sanitized plain text with no HTML/anchors; no private destination data,
+address list or hostname is returned. `ADMIN SYBIL-RUN [ALL]` queues one
+single-flight analysis (ALL overrides the configured floodfill-only mode
+for that run); disabled/unavailable configurations return a failed typed
+result without writing any file. Optional timed hash-only bans (default
+disabled; `sybil.enableblocking`) use a separate memory-only bounded set
+(512 entries, iterated by `IsRuntimeRouterBanned`) and never modify the
+operator blocklist or resolve hosts. `ADMIN SERVICE-SET` accepts only the
+four lowercase service identifiers and exact `ON`/`OFF`; all other
+tokens/trailing arguments are rejected.
 
 An accepted ban request may still be queued. A successful ban starts
 retirement on the transport executors. Read `NETDB-BAN-STATUS` for

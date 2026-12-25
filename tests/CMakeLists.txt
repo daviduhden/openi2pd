@@ -66,8 +66,8 @@ function(i2pd_add_test name)
     target_include_directories(${name} PRIVATE
       "${PROJECT_ROOT}/daemon"
       "${PROJECT_ROOT}/tui")
-  elseif(name STREQUAL "test-tui-live-config")
-    # Shared typed CONFIG preview/ticket/apply dispatch is daemon-owned.
+  elseif(name STREQUAL "test-tui-live-config" OR name STREQUAL "test-runtime-services")
+    # Shared typed CONFIG/runtime-service dispatch is daemon-owned.
     target_sources(${name} PRIVATE "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp")
     target_include_directories(${name} PRIVATE "${PROJECT_ROOT}/daemon")
   endif()
@@ -120,6 +120,7 @@ set(I2PD_TESTS
   test-i2ptunnel-targets
   test-tunnel-destination-cache
   test-destination-leaseset-session
+  test-destination-negative-cache
   test-i2p-service-readiness
   test-deadline-mutex
   test-child-stop-budget
@@ -136,6 +137,8 @@ set(I2PD_TESTS
   test-aes
   test-tui-protocol
   test-tui-live-config
+  test-sybil-analysis
+  test-identicon-render
   test-tui-terminal
   test-tui-pipe-name
   test-routerinfo-firewall
@@ -285,6 +288,7 @@ set(I2PD_TESTS
   test-i2pcontrol-parity
   test-i2pcontrol-socket
   test-i2pcontrol-credential
+  test-runtime-services
   test-bob-command
   test-upnp-mapping
   test-transports-prestart-send

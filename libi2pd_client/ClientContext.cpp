@@ -235,12 +235,283 @@ namespace client
 	ClientContext::~ClientContext ()
 	{
 		StopOfflineReader ();
+		// Clear published pointers before destroying any generation.
+		// Runtime stopped generations are retained until full Stop() or
+		// this destructor so a concurrent raw getter cannot observe freed
+		// memory while runtime administration replaces a service.
+		m_PublishedSamBridge.store (nullptr, std::memory_order_release);
+		m_PublishedBobChannel.store (nullptr, std::memory_order_release);
+		m_PublishedI2CPServer.store (nullptr, std::memory_order_release);
 		// Preserve the historical destruction order (SAM, BOB, I2CP). Stop()
 		// already resets these; the explicit resets keep the destructor
 		// correct when the context is torn down without a preceding Stop().
 		m_SamBridge.reset ();
 		m_BOBCommandChannel.reset ();
 		m_I2CPServer.reset ();
+		for (size_t i = 0; i < m_RetiredSamCount; ++i) m_RetiredSamBridges[i].reset ();
+		for (size_t i = 0; i < m_RetiredBobCount; ++i) m_RetiredBobChannels[i].reset ();
+		for (size_t i = 0; i < m_RetiredI2CPCount; ++i) m_RetiredI2CPServers[i].reset ();
+		m_RetiredSamCount = m_RetiredBobCount = m_RetiredI2CPCount = 0;
+	}
+
+	RuntimeServiceStates ClientContext::GetRuntimeServiceStates () const
+	{
+		RuntimeServiceStates states;
+		bool configured = false;
+		i2p::config::GetOption ("sam.enabled", configured);
+		states.sam.configured = configured;
+		configured = false;
+		i2p::config::GetOption ("bob.enabled", configured);
+		states.bob.configured = configured;
+		configured = false;
+		i2p::config::GetOption ("i2cp.enabled", configured);
+		states.i2cp.configured = configured;
+		states.sam.running = m_PublishedSamBridge.load (std::memory_order_acquire) != nullptr;
+		states.bob.running = m_PublishedBobChannel.load (std::memory_order_acquire) != nullptr;
+		states.i2cp.running = m_PublishedI2CPServer.load (std::memory_order_acquire) != nullptr;
+		return states;
+	}
+
+	RuntimeServiceTransition ClientContext::StartSamRuntime (std::string & error)
+	{
+		if (m_PublishedSamBridge.load (std::memory_order_acquire)) return RuntimeServiceTransition::AlreadyRunning;
+		if (m_RetiredSamCount >= MAX_RETIRED_RUNTIME_SERVICES)
+		{
+			error = "SAM runtime restart limit reached; restart the router";
+			return RuntimeServiceTransition::Failed;
+		}
+		try
+		{
+			std::string samAddr;
+			i2p::config::GetOption ("sam.address", samAddr);
+			uint16_t samPortTCP = 0;
+			i2p::config::GetOption ("sam.port", samPortTCP);
+			uint16_t samPortUDP = 0;
+			i2p::config::GetOption ("sam.portudp", samPortUDP);
+			bool singleThread = false;
+			i2p::config::GetOption ("sam.singlethread", singleThread);
+			bool requireAuth = false;
+			i2p::config::GetOption ("sam.auth", requireAuth);
+			bool requireTLS = false;
+			i2p::config::GetOption ("sam.tls", requireTLS);
+			uint16_t pingInterval = 0;
+			i2p::config::GetOption ("sam.pinginterval", pingInterval);
+			auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::SAM) : nullptr;
+			auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::SAM) : nullptr;
+			auto candidate = std::make_unique<SAMBridge> (
+				samAddr, samPortTCP, samPortUDP, singleThread, policy, tls, pingInterval);
+			candidate->Start ();
+			m_SamBridge = std::move (candidate);
+			m_PublishedSamBridge.store (m_SamBridge.get (), std::memory_order_release);
+			return RuntimeServiceTransition::Started;
+		}
+		catch (const std::exception & e)
+		{
+			error = e.what ();
+		}
+		catch (...)
+		{
+			error = "SAM service start failed";
+		}
+		return RuntimeServiceTransition::Failed;
+	}
+
+	RuntimeServiceTransition ClientContext::StopSamRuntime (std::string & error)
+	{
+		if (!m_PublishedSamBridge.load (std::memory_order_acquire))
+			return RuntimeServiceTransition::AlreadyStopped;
+		if (!m_SamBridge)
+		{
+			m_PublishedSamBridge.store (nullptr, std::memory_order_release);
+			return RuntimeServiceTransition::Stopped;
+		}
+		m_PublishedSamBridge.store (nullptr, std::memory_order_release);
+		try
+		{
+			LogPrint (eLogInfo, "Clients: Stopping SAM bridge");
+			m_SamBridge->Stop ();
+		}
+		catch (const std::exception & e)
+		{
+			m_PublishedSamBridge.store (m_SamBridge.get (), std::memory_order_release);
+			error = e.what ();
+			return RuntimeServiceTransition::Failed;
+		}
+		catch (...)
+		{
+			m_PublishedSamBridge.store (m_SamBridge.get (), std::memory_order_release);
+			error = "SAM service stop failed";
+			return RuntimeServiceTransition::Failed;
+		}
+		if (m_RetiredSamCount < MAX_RETIRED_RUNTIME_SERVICES)
+			m_RetiredSamBridges[m_RetiredSamCount++] = std::move (m_SamBridge);
+		else
+			m_SamBridge.reset ();
+		return RuntimeServiceTransition::Stopped;
+	}
+
+	RuntimeServiceTransition ClientContext::StartBobRuntime (std::string & error)
+	{
+		if (m_PublishedBobChannel.load (std::memory_order_acquire)) return RuntimeServiceTransition::AlreadyRunning;
+		if (m_RetiredBobCount >= MAX_RETIRED_RUNTIME_SERVICES)
+		{
+			error = "BOB runtime restart limit reached; restart the router";
+			return RuntimeServiceTransition::Failed;
+		}
+		try
+		{
+			std::string bobAddr;
+			i2p::config::GetOption ("bob.address", bobAddr);
+			uint16_t bobPort = 0;
+			i2p::config::GetOption ("bob.port", bobPort);
+			auto candidate = std::make_unique<BOBCommandChannel> (bobAddr, bobPort);
+			candidate->Start ();
+			m_BOBCommandChannel = std::move (candidate);
+			m_PublishedBobChannel.store (m_BOBCommandChannel.get (), std::memory_order_release);
+			return RuntimeServiceTransition::Started;
+		}
+		catch (const std::exception & e)
+		{
+			error = e.what ();
+		}
+		catch (...)
+		{
+			error = "BOB service start failed";
+		}
+		return RuntimeServiceTransition::Failed;
+	}
+
+	RuntimeServiceTransition ClientContext::StopBobRuntime (std::string & error)
+	{
+		if (!m_PublishedBobChannel.load (std::memory_order_acquire))
+			return RuntimeServiceTransition::AlreadyStopped;
+		if (!m_BOBCommandChannel)
+		{
+			m_PublishedBobChannel.store (nullptr, std::memory_order_release);
+			return RuntimeServiceTransition::Stopped;
+		}
+		m_PublishedBobChannel.store (nullptr, std::memory_order_release);
+		try
+		{
+			LogPrint (eLogInfo, "Clients: Stopping BOB command channel");
+			m_BOBCommandChannel->Stop ();
+		}
+		catch (const std::exception & e)
+		{
+			m_PublishedBobChannel.store (m_BOBCommandChannel.get (), std::memory_order_release);
+			error = e.what ();
+			return RuntimeServiceTransition::Failed;
+		}
+		catch (...)
+		{
+			m_PublishedBobChannel.store (m_BOBCommandChannel.get (), std::memory_order_release);
+			error = "BOB service stop failed";
+			return RuntimeServiceTransition::Failed;
+		}
+		if (m_RetiredBobCount < MAX_RETIRED_RUNTIME_SERVICES)
+			m_RetiredBobChannels[m_RetiredBobCount++] = std::move (m_BOBCommandChannel);
+		else
+			m_BOBCommandChannel.reset ();
+		return RuntimeServiceTransition::Stopped;
+	}
+
+	RuntimeServiceTransition ClientContext::StartI2CPRuntime (std::string & error)
+	{
+		if (m_PublishedI2CPServer.load (std::memory_order_acquire)) return RuntimeServiceTransition::AlreadyRunning;
+		if (m_RetiredI2CPCount >= MAX_RETIRED_RUNTIME_SERVICES)
+		{
+			error = "I2CP runtime restart limit reached; restart the router";
+			return RuntimeServiceTransition::Failed;
+		}
+		try
+		{
+			std::string i2cpAddr;
+			i2p::config::GetOption ("i2cp.address", i2cpAddr);
+			uint16_t i2cpPort = 0;
+			i2p::config::GetOption ("i2cp.port", i2cpPort);
+			bool singleThread = false;
+			i2p::config::GetOption ("i2cp.singlethread", singleThread);
+			bool requireAuth = false, strict = true;
+			i2p::config::GetOption ("i2cp.auth", requireAuth);
+			bool requireTLS = false;
+			i2p::config::GetOption ("i2cp.tls", requireTLS);
+			i2p::config::GetOption ("i2cp.authstrict", strict);
+			auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::I2CP) : nullptr;
+			auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::I2CP) : nullptr;
+			auto candidate = std::make_unique<I2CPServer> (
+				i2cpAddr, i2cpPort, singleThread, policy, strict, tls);
+			candidate->Start ();
+			m_I2CPServer = std::move (candidate);
+			m_PublishedI2CPServer.store (m_I2CPServer.get (), std::memory_order_release);
+			return RuntimeServiceTransition::Started;
+		}
+		catch (const std::exception & e)
+		{
+			error = e.what ();
+		}
+		catch (...)
+		{
+			error = "I2CP service start failed";
+		}
+		return RuntimeServiceTransition::Failed;
+	}
+
+	RuntimeServiceTransition ClientContext::StopI2CPRuntime (std::string & error)
+	{
+		if (!m_PublishedI2CPServer.load (std::memory_order_acquire))
+			return RuntimeServiceTransition::AlreadyStopped;
+		if (!m_I2CPServer)
+		{
+			m_PublishedI2CPServer.store (nullptr, std::memory_order_release);
+			return RuntimeServiceTransition::Stopped;
+		}
+		m_PublishedI2CPServer.store (nullptr, std::memory_order_release);
+		try
+		{
+			LogPrint (eLogInfo, "Clients: Stopping I2CP");
+			m_I2CPServer->Stop ();
+		}
+		catch (const std::exception & e)
+		{
+			m_PublishedI2CPServer.store (m_I2CPServer.get (), std::memory_order_release);
+			error = e.what ();
+			return RuntimeServiceTransition::Failed;
+		}
+		catch (...)
+		{
+			m_PublishedI2CPServer.store (m_I2CPServer.get (), std::memory_order_release);
+			error = "I2CP service stop failed";
+			return RuntimeServiceTransition::Failed;
+		}
+		if (m_RetiredI2CPCount < MAX_RETIRED_RUNTIME_SERVICES)
+			m_RetiredI2CPServers[m_RetiredI2CPCount++] = std::move (m_I2CPServer);
+		else
+			m_I2CPServer.reset ();
+		return RuntimeServiceTransition::Stopped;
+	}
+
+	RuntimeServiceTransition ClientContext::SetRuntimeService (
+		RuntimeService service, bool enabled, std::string & error)
+	{
+		error.clear ();
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (m_Offline && m_Offline->stopping)
+		{
+			error = "router is stopping";
+			return RuntimeServiceTransition::Failed;
+		}
+		switch (service)
+		{
+		case RuntimeService::Sam:
+			return enabled ? StartSamRuntime (error) : StopSamRuntime (error);
+		case RuntimeService::Bob:
+			return enabled ? StartBobRuntime (error) : StopBobRuntime (error);
+		case RuntimeService::I2CP:
+			return enabled ? StartI2CPRuntime (error) : StopI2CPRuntime (error);
+		default:
+			error = "invalid runtime service";
+			return RuntimeServiceTransition::Failed;
+		}
 	}
 
 	void ClientContext::Start ()
@@ -284,28 +555,13 @@ namespace client
 			i2p::config::GetOption ("sam.port", samPortTCP);
 			uint16_t samPortUDP;
 			i2p::config::GetOption ("sam.portudp", samPortUDP);
-			bool singleThread;
-			i2p::config::GetOption ("sam.singlethread", singleThread);
-			bool requireAuth = false;
-			i2p::config::GetOption ("sam.auth", requireAuth);
-			bool requireTLS = false;
-			i2p::config::GetOption ("sam.tls", requireTLS);
-			uint16_t pingInterval = 0;
-			i2p::config::GetOption ("sam.pinginterval", pingInterval);
 			LogPrint (eLogInfo, "Clients: Starting SAM bridge at ", samAddr, ":", samPortTCP);
-			try
+			std::string error;
+			const auto result = SetRuntimeService (RuntimeService::Sam, true, error);
+			if (result != RuntimeServiceTransition::Started)
 			{
-				auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::SAM) : nullptr;
-				auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::SAM) : nullptr;
-				m_SamBridge = std::make_unique<SAMBridge> (
-					samAddr, samPortTCP, samPortUDP, singleThread, policy, tls, pingInterval);
-				m_SamBridge->Start ();
-			}
-			catch (std::exception & e)
-			{
-				LogPrint (eLogCritical, "Clients: Exception in SAM bridge: ", e.what ());
-				ThrowFatal (
-					"Unable to start SAM bridge at ", samAddr, ":[", samPortTCP, "|", samPortUDP, "]: ", e.what ());
+				LogPrint (eLogCritical, "Clients: Exception in SAM bridge: ", error);
+				ThrowFatal ("Unable to start SAM bridge at ", samAddr, ":[", samPortTCP, "|", samPortUDP, "]: ", error);
 			}
 		}
 
@@ -319,15 +575,12 @@ namespace client
 			uint16_t bobPort;
 			i2p::config::GetOption ("bob.port", bobPort);
 			LogPrint (eLogInfo, "Clients: Starting BOB command channel at ", bobAddr, ":", bobPort);
-			try
+			std::string error;
+			const auto result = SetRuntimeService (RuntimeService::Bob, true, error);
+			if (result != RuntimeServiceTransition::Started)
 			{
-				m_BOBCommandChannel = std::make_unique<BOBCommandChannel> (bobAddr, bobPort);
-				m_BOBCommandChannel->Start ();
-			}
-			catch (std::exception & e)
-			{
-				LogPrint (eLogCritical, "Clients: Exception in BOB bridge: ", e.what ());
-				ThrowFatal ("Unable to start BOB bridge at ", bobAddr, ":", bobPort, ": ", e.what ());
+				LogPrint (eLogCritical, "Clients: Exception in BOB bridge: ", error);
+				ThrowFatal ("Unable to start BOB bridge at ", bobAddr, ":", bobPort, ": ", error);
 			}
 		}
 
@@ -340,25 +593,13 @@ namespace client
 			i2p::config::GetOption ("i2cp.address", i2cpAddr);
 			uint16_t i2cpPort;
 			i2p::config::GetOption ("i2cp.port", i2cpPort);
-			bool singleThread;
-			i2p::config::GetOption ("i2cp.singlethread", singleThread);
-			bool requireAuth = false, strict = true;
-			i2p::config::GetOption ("i2cp.auth", requireAuth);
-			bool requireTLS = false;
-			i2p::config::GetOption ("i2cp.tls", requireTLS);
-			i2p::config::GetOption ("i2cp.authstrict", strict);
 			LogPrint (eLogInfo, "Clients: Starting I2CP at ", i2cpAddr, ":", i2cpPort);
-			try
+			std::string error;
+			const auto result = SetRuntimeService (RuntimeService::I2CP, true, error);
+			if (result != RuntimeServiceTransition::Started)
 			{
-				auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::I2CP) : nullptr;
-				auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::I2CP) : nullptr;
-				m_I2CPServer = std::make_unique<I2CPServer> (i2cpAddr, i2cpPort, singleThread, policy, strict, tls);
-				m_I2CPServer->Start ();
-			}
-			catch (std::exception & e)
-			{
-				LogPrint (eLogCritical, "Clients: Exception in I2CP: ", e.what ());
-				ThrowFatal ("Unable to start I2CP at ", i2cpAddr, ":", i2cpPort, ": ", e.what ());
+				LogPrint (eLogCritical, "Clients: Exception in I2CP: ", error);
+				ThrowFatal ("Unable to start I2CP at ", i2cpAddr, ":", i2cpPort, ": ", error);
 			}
 		}
 
@@ -444,6 +685,7 @@ namespace client
 			m_ManagedState = ManagedState::Unloaded;
 		}
 
+		m_PublishedSamBridge.store (nullptr, std::memory_order_release);
 		if (m_SamBridge)
 		{
 			LogPrint (eLogInfo, "Clients: Stopping SAM bridge");
@@ -451,6 +693,7 @@ namespace client
 			m_SamBridge.reset ();
 		}
 
+		m_PublishedBobChannel.store (nullptr, std::memory_order_release);
 		if (m_BOBCommandChannel)
 		{
 			LogPrint (eLogInfo, "Clients: Stopping BOB command channel");
@@ -458,12 +701,20 @@ namespace client
 			m_BOBCommandChannel.reset ();
 		}
 
+		m_PublishedI2CPServer.store (nullptr, std::memory_order_release);
 		if (m_I2CPServer)
 		{
 			LogPrint (eLogInfo, "Clients: Stopping I2CP");
 			m_I2CPServer->Stop ();
 			m_I2CPServer.reset ();
 		}
+		// A full client Stop retires the runtime generations too. The
+		// daemon joins its progress monitor before entering Stop(), and
+		// no IPC or admin command can publish a new reader after this.
+		for (size_t i = 0; i < m_RetiredSamCount; ++i) m_RetiredSamBridges[i].reset ();
+		for (size_t i = 0; i < m_RetiredBobCount; ++i) m_RetiredBobChannels[i].reset ();
+		for (size_t i = 0; i < m_RetiredI2CPCount; ++i) m_RetiredI2CPServers[i].reset ();
+		m_RetiredSamCount = m_RetiredBobCount = m_RetiredI2CPCount = 0;
 
 		decltype (m_StreamrTunnels) streams;
 		{

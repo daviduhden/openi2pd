@@ -17,6 +17,7 @@
 
 #include <map>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <optional>
 #include <cstdint>
@@ -171,6 +172,37 @@ namespace client
 		uint32_t postDenied = 0;
 		/// Effective demand for a running client with idle thresholds.
 		std::string demand {};
+	};
+
+	/// Closed set of built-in client protocol services controllable at runtime.
+	enum class RuntimeService : uint8_t
+	{
+		Sam = 0,
+		Bob,
+		I2CP
+	};
+
+	/// Result of one idempotent runtime service transition.
+	enum class RuntimeServiceTransition : uint8_t
+	{
+		Started = 0,
+		Stopped,
+		AlreadyRunning,
+		AlreadyStopped,
+		Failed
+	};
+
+	/// One service's running state and configured-at-boot state. Configured
+	/// is informational; runtime changes never rewrite configuration.
+	struct RuntimeServiceInfo
+	{
+		bool running = false;
+		bool configured = false;
+	};
+
+	struct RuntimeServiceStates
+	{
+		RuntimeServiceInfo sam, bob, i2cp;
 	};
 
 	// Stable administrative service name: the configured `name=` value
@@ -344,13 +376,43 @@ namespace client
 			i2p::data::CryptoKeyType cryptoType = i2p::data::CRYPTO_KEY_TYPE_ELGAMAL);
 
 		AddressBook & GetAddressBook () { return m_AddressBook; };
-		const BOBCommandChannel * GetBOBCommandChannel () const { return m_BOBCommandChannel.get (); };
-		const SAMBridge * GetSAMBridge () const { return m_SamBridge.get (); };
-		const I2CPServer * GetI2CPServer () const { return m_I2CPServer.get (); };
-		/// Borrow only between Start and Stop. The daemon joins the
-		/// progress monitor before ending either listener lifetime.
-		boost::asio::io_context * SAMExecutor () { return m_SamBridge ? &m_SamBridge->GetService () : nullptr; }
-		boost::asio::io_context * I2CPExecutor () { return m_I2CPServer ? &m_I2CPServer->GetService () : nullptr; }
+		const BOBCommandChannel * GetBOBCommandChannel () const
+		{
+			return m_PublishedBobChannel.load (std::memory_order_acquire);
+		};
+		const SAMBridge * GetSAMBridge () const
+		{
+			return m_PublishedSamBridge.load (std::memory_order_acquire);
+		};
+		const I2CPServer * GetI2CPServer () const
+		{
+			return m_PublishedI2CPServer.load (std::memory_order_acquire);
+		};
+		/// Borrow only while a service is published running. A runtime
+		/// stopped generation stays retired until a full Stop() or
+		/// ClientContext destruction so a concurrent raw getter cannot
+		/// observe freed memory; the daemon joins its progress monitor
+		/// before entering a full Stop().
+		boost::asio::io_context * SAMExecutor ()
+		{
+			auto * service = m_PublishedSamBridge.load (std::memory_order_acquire);
+			return service ? &service->GetService () : nullptr;
+		}
+		boost::asio::io_context * I2CPExecutor ()
+		{
+			auto * service = m_PublishedI2CPServer.load (std::memory_order_acquire);
+			return service ? &service->GetService () : nullptr;
+		}
+
+		/// Snapshot running and configured-at-boot state without taking the
+		/// lifecycle lock, so a slow stop cannot block status reads.
+		RuntimeServiceStates GetRuntimeServiceStates () const;
+		/// Start or stop one built-in service for this run only. Serialized
+		/// with ReloadConfig and tunnel lifecycle by m_TunnelLifecycle.
+		/// Does not modify configuration. On failure `error` receives a
+		/// bounded non-secret description and the prior state is preserved.
+		RuntimeServiceTransition SetRuntimeService (
+			RuntimeService service, bool enabled, std::string & error);
 
 		// --- administrative tunnel inventory and lifecycle
 		// ------------------- Legacy TCP and Streamr service inventory.
@@ -432,6 +494,14 @@ namespace client
 	private:
 		friend struct TunnelInventoryTestAccess;
 		friend struct AddressBookCadenceTestAccess;
+		friend struct RuntimeServiceTestAccess;
+		static constexpr size_t MAX_RETIRED_RUNTIME_SERVICES = 8;
+		RuntimeServiceTransition StartSamRuntime (std::string & error);
+		RuntimeServiceTransition StopSamRuntime (std::string & error);
+		RuntimeServiceTransition StartBobRuntime (std::string & error);
+		RuntimeServiceTransition StopBobRuntime (std::string & error);
+		RuntimeServiceTransition StartI2CPRuntime (std::string & error);
+		RuntimeServiceTransition StopI2CPRuntime (std::string & error);
 		struct ServiceAdapter
 		{
 			TunnelServiceInfo info;
@@ -611,9 +681,20 @@ namespace client
 		std::unordered_map<uint16_t, std::shared_ptr<i2p::torrents::TorrentsRPCServer>> m_TorrentsRPCServers;
 #endif
 
+		// Published running pointers are atomic so status/metrics readers do
+		// not race pointer replacement. Runtime stopped generations stay
+		// retired (bounded count) until full Stop()/destruction to preserve
+		// raw getter lifetime safety.
+		std::atomic<SAMBridge *> m_PublishedSamBridge { nullptr };
+		std::atomic<BOBCommandChannel *> m_PublishedBobChannel { nullptr };
+		std::atomic<I2CPServer *> m_PublishedI2CPServer { nullptr };
 		std::unique_ptr<SAMBridge> m_SamBridge;
 		std::unique_ptr<BOBCommandChannel> m_BOBCommandChannel;
 		std::unique_ptr<I2CPServer> m_I2CPServer;
+		std::array<std::unique_ptr<SAMBridge>, MAX_RETIRED_RUNTIME_SERVICES> m_RetiredSamBridges { };
+		std::array<std::unique_ptr<BOBCommandChannel>, MAX_RETIRED_RUNTIME_SERVICES> m_RetiredBobChannels { };
+		std::array<std::unique_ptr<I2CPServer>, MAX_RETIRED_RUNTIME_SERVICES> m_RetiredI2CPServers { };
+		size_t m_RetiredSamCount = 0, m_RetiredBobCount = 0, m_RetiredI2CPCount = 0;
 
 		// i18n
 		std::shared_ptr<const i2p::i18n::Locale> m_Language;

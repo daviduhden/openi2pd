@@ -82,6 +82,8 @@ for third-party licenses. The supplied logo-original.png is unchanged.
 | `debian/compat` | Exact-format package, store or protocol fixture data; retained without extra records. |
 | `debian/copyright` | Legal/provenance text; retained verbatim with its own license terms. |
 | `debian/docs` | Unclassified text/data format; requires a format-specific header rather than an unsafe insertion. |
+| `libi2pd/Identicon.cpp` | Derived third-party renderer implementation; retains the verbatim MIT DocuVerse and OpenSSH/BSD RandomArt notices in its preamble. |
+| `libi2pd/Identicon.h` | Derived third-party renderer interface; retains the verbatim MIT DocuVerse and OpenSSH/BSD RandomArt notices in its preamble. |
 | `man/i2pd.1` | Installed by the CMake `Runtime` component; the former `debian/i2pd.1` copy was removed to avoid duplicate ownership. |
 | `debian/i2pd.logrotate` | Symbolic link; target provenance is retained. |
 | `debian/i2pd.service` | Symbolic link; target provenance is retained. |

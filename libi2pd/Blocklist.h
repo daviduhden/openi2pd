@@ -45,6 +45,9 @@ namespace data
 	constexpr size_t OPERATOR_BLOCKLIST_MAX_IPV6_ADDRESSES = 65536;
 	constexpr size_t OPERATOR_BLOCKLIST_MAX_ROUTER_HASHES = 65536;
 	constexpr size_t OPERATOR_BLOCKLIST_MAX_RUNTIME_BANS = 1024;
+	// Optional Sybil scoring bans are separate from administrative runtime
+	// bans, expire automatically and are never persisted.
+	constexpr size_t OPERATOR_BLOCKLIST_MAX_SYBIL_BANS = 512;
 	// Bounded, optional reason sample retained when blocklist.detail is
 	// true.
 	constexpr size_t OPERATOR_BLOCKLIST_MAX_DIAGNOSTIC_REASONS = 8;
@@ -253,6 +256,14 @@ namespace data
 	// written.
 	size_t GetRuntimeRouterBans (std::vector<IdentHash> & out, size_t max);
 	size_t GetRuntimeRouterBanCount ();
+
+	/* Timed, memory-only Sybil hash bans. An expired ban is removed on
+	 * demand; no IP or hostname is ever accepted by this interface. */
+	bool AddSybilRouterBan (const IdentHash & hash, uint64_t expiresAtMs);
+	bool RemoveSybilRouterBan (const IdentHash & hash);
+	bool IsSybilRouterBanned (const IdentHash & hash);
+	size_t ClearSybilRouterBans ();
+	size_t GetSybilRouterBanCount ();
 
 	OperatorBlocklistStats GetOperatorBlocklistStats ();
 }

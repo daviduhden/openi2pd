@@ -11324,3 +11324,40 @@ the ASan lifetime fixes and documentation are in the next commit. All
 status stays Implemented / static, Pending CI compilation and Pending CI
 tests until the complete fresh manual matrix passes on the corrected
 revision. Historical matrix evidence is unchanged.
+
+## December 25b static continuation: Sybil, negative cache, renderers, runtime services
+
+Status: Implemented / partially implemented static; Pending CI compilation;
+Pending CI tests. This local worktree batch adds:
+
+- `PROP-2002` (PARTIAL): pure deterministic bounded `SybilAnalysis`
+  (Java 2.14.1 family/IP/IPv6/pair/routing-key/version/cap formulas),
+  immutable `RouterInfo` metadata and strict family classification,
+  `SybilAdapter`/`SybilService` periodic single-flight worker,
+  `sybil.*` configuration, opt-in timed memory-only hash bans in
+  `Blocklist` (default disabled, 512 cap, no operator file writes), typed
+  `SYBIL`/`ADMIN SYBIL-RUN [ALL]`, additive TUI overview and `y`/`Y`
+  confirmation. Residual: profile points, persisted Java formats,
+  automatic IP/hostname blocking, Android UI.
+- `PROP-2007` (IMPLEMENTED): `DestinationNegativeCache` transient 3
+  failures/2-minute window (256 keys) and permanent canonical bad
+  destination registry (128), Destination request suppression/success/
+  failure accounting, I2CP unsupported-crypto status 17 and plain
+  HostLookup/DestLookup identity replies. No persistence or send authority.
+- `PROP-2019` (PARTIAL): closed typed `ADMIN SERVICE-SET` and
+  `runtime.service` rows, candidate start/stop lifecycle for SAM/BOB/I2CP
+  in `ClientContext` with bounded retired generations, guarded I2PControl
+  lifecycle and startup ordering, TUI Services `k` toggle; Android UI/JNI
+  remains pending.
+- `PROP-2026` (PARTIAL): pure deterministic `Identicon`/`RandomArt`
+  library with fixed bounds and full MIT/OpenSSH provenance in source,
+  `NOTICE`, `docs/file-headers.md`; TUI/Android presentation pending.
+- Regression corrections: BEP 10 encoded-string lifetime, streaming
+  fixture stop/join cleanup, Windows missing-parent credential absence
+  (`ERROR_PATH_NOT_FOUND`), stale tracker timer retirement. Prepared
+  tests: `test-sybil-analysis`, `test-destination-negative-cache`,
+  `test-identicon-render`, `test-runtime-services`, extended
+  `test-blocklist-enforce`/`test-tui-protocol`, and control-security/
+  legal-metadata source pins. The prior batch's manual CI runs remain
+  historical and do not validate this worktree; a fresh full matrix is
+  required.

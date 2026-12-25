@@ -355,6 +355,15 @@ available.
   `coverage.md`, `CONTINUATION.md`) after every row append. Never present
   source-contract or harness preparation as manual CI validation.
 
+- Native Identicon/RandomArt code in `libi2pd/Identicon.{h,cpp}` is
+  derived from third-party MIT (DocuVerse Don Park) and OpenSSH/BSD
+  (Markus Friedl, Alexander von Gernler) code. Preserve the full upstream
+  notices in the derived source preambles, list the provenance in
+  `NOTICE`, and keep the two files in the documented
+  `docs/file-headers.md` exception table because their third-party
+  `Copyright (c)` notice is intentional. Do not use that exception table
+  for ordinary first-party files or strip the upstream notices.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, `mkdocs`, Doxygen or

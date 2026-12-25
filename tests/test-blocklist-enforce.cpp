@@ -132,6 +132,31 @@ void TestRuntimeBans ()
 	assert (!i2p::data::IsRouterBanned (first));
 }
 
+void TestSybilBans ()
+{
+	assert (GetSybilRouterBanCount () == 0);
+	const auto now = static_cast<uint64_t> (
+		std::chrono::duration_cast<std::chrono::milliseconds> (
+			std::chrono::system_clock::now ().time_since_epoch ())
+			.count ());
+	const auto first = MakeHash (0x101);
+	const auto second = MakeHash (0x102);
+	assert (!AddSybilRouterBan (first, now - 1));
+	assert (AddSybilRouterBan (first, now + 60000));
+	assert (AddSybilRouterBan (first, now + 60000)); // idempotent refresh
+	assert (AddSybilRouterBan (second, now + 60000));
+	assert (GetSybilRouterBanCount () == 2);
+	assert (IsSybilRouterBanned (first));
+	assert (IsRuntimeRouterBanned (first));
+	assert (i2p::data::IsRouterBanned (first));
+	assert (RemoveSybilRouterBan (second));
+	assert (!RemoveSybilRouterBan (second));
+	assert (!IsRuntimeRouterBanned (second));
+	assert (ClearSybilRouterBans () == 1);
+	assert (GetSybilRouterBanCount () == 0);
+	assert (!IsRuntimeRouterBanned (first));
+}
+
 void TestRuntimeBanCap ()
 {
 	assert (GetRuntimeRouterBanCount () == 0);
@@ -257,6 +282,7 @@ int main ()
 	TestSnapshotAddresses ();
 	TestRuntimeBans ();
 	TestRuntimeBanCap ();
+	TestSybilBans ();
 	TestUnloadedStats ();
 	TestReload ();
 	return 0;

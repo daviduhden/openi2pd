@@ -194,37 +194,23 @@ namespace data
 			m_SigningKeys.size (), " retained");
 	}
 
-	bool Families::VerifyFamily (
-		const std::string & family, const IdentHash & ident, std::string_view signature, const char * /* key */) const
+	FamilyVerificationStatus Families::ClassifyFamily (
+		const std::string & family, const IdentHash & ident, std::string_view signature) const
 	{
+		if (family.empty ()) return FamilyVerificationStatus::NoFamily;
 		std::array<uint8_t, 100> buf { };
 		const size_t familyLength = family.length ();
-		if (familyLength + IdentHash::len > buf.size ())
-		{
-			LogPrint (eLogError, "Family: ", family, " is too long");
-			return false;
-		}
+		if (familyLength + IdentHash::len > buf.size ()) return FamilyVerificationStatus::BadSignature;
 
 		std::shared_lock lock (m_SigningKeysMutex);
 		auto it = m_SigningKeys.find (family);
-		if (it == m_SigningKeys.end () || !it->second.pkey)
-		{
-			// Preserve the existing policy: an unknown family is not a
-			// signature failure here; RouterInfo policy decides whether it is
-			// acceptable. No key material is available to verify.
-			return true;
-		}
+		if (it == m_SigningKeys.end ()) return FamilyVerificationStatus::UnknownFamily;
+		if (!it->second.pkey) return FamilyVerificationStatus::UnsupportedKey;
+		if (signature.empty ()) return FamilyVerificationStatus::NoSignature;
 
 		std::array<uint8_t, 64> signatureBuf { };
 		const auto signatureBufLen = Base64ToByteStream (signature, signatureBuf);
-		if (signatureBufLen != signatureBuf.size ())
-		{
-			// A known family must authenticate with exactly one P-256 r||s
-			// signature. Returning true here would let any peer claim family
-			// membership with malformed base64.
-			LogPrint (eLogWarning, "Family: ", family, " signature is not 64 bytes");
-			return false;
-		}
+		if (signatureBufLen != signatureBuf.size ()) return FamilyVerificationStatus::BadSignature;
 
 		std::memcpy (buf.data (), family.data (), familyLength);
 		std::memcpy (buf.data () + familyLength, ident.data (), IdentHash::len);
@@ -233,21 +219,36 @@ namespace data
 		EcdsaSigPtr sig (ECDSA_SIG_new (), ECDSA_SIG_free);
 		BnPtr r (BN_bin2bn (signatureBuf.data (), 32, nullptr), BN_free);
 		BnPtr s (BN_bin2bn (signatureBuf.data () + 32, 32, nullptr), BN_free);
-		if (!sig || !r || !s || ECDSA_SIG_set0 (sig.get (), r.get (), s.get ()) != 1) return false;
-		// ECDSA_SIG_set0() took ownership on success.
+		if (!sig || !r || !s || ECDSA_SIG_set0 (sig.get (), r.get (), s.get ()) != 1)
+			return FamilyVerificationStatus::BadSignature;
 		(void)r.release ();
 		(void)s.release ();
 
 		const int derLength = i2d_ECDSA_SIG (sig.get (), nullptr);
-		if (derLength <= 0) return false;
+		if (derLength <= 0) return FamilyVerificationStatus::BadSignature;
 		std::vector<uint8_t> der (static_cast<size_t> (derLength));
 		uint8_t * derPos = der.data ();
-		if (i2d_ECDSA_SIG (sig.get (), &derPos) != derLength) return false;
+		if (i2d_ECDSA_SIG (sig.get (), &derPos) != derLength) return FamilyVerificationStatus::BadSignature;
 
 		MdCtxPtr ctx (EVP_MD_CTX_new (), EVP_MD_CTX_free);
 		if (!ctx || EVP_DigestVerifyInit (ctx.get (), nullptr, EVP_sha256 (), nullptr, it->second.pkey.get ()) != 1)
+			return FamilyVerificationStatus::BadSignature;
+		return EVP_DigestVerify (ctx.get (), der.data (), der.size (), buf.data (), messageLength) == 1
+			? FamilyVerificationStatus::VerifiedKnownKey
+			: FamilyVerificationStatus::BadSignature;
+	}
+
+	bool Families::VerifyFamily (
+		const std::string & family, const IdentHash & ident, std::string_view signature, const char * /* key */) const
+	{
+		const auto status = ClassifyFamily (family, ident, signature);
+		if (status == FamilyVerificationStatus::UnknownFamily
+			|| status == FamilyVerificationStatus::NoFamily)
+			return true;
+		if (status == FamilyVerificationStatus::UnsupportedKey
+			|| status == FamilyVerificationStatus::NoSignature)
 			return false;
-		return EVP_DigestVerify (ctx.get (), der.data (), der.size (), buf.data (), messageLength) == 1;
+		return status == FamilyVerificationStatus::VerifiedKnownKey;
 	}
 
 	FamilyID Families::GetFamilyID (const std::string & family) const

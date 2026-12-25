@@ -1277,6 +1277,12 @@ namespace i18n
 			{ "o / O                   toggle comment text / ratings display",
 				"o / O                   mostrar/ocultar texto / valoraciones" },
 			{ "running", "en ejecución" },
+			{ "Sybil analysis", "Análisis Sybil" },
+			{ "y/Y run Sybil analysis (ALL includes all routers)", "y/Y ejecutar análisis Sybil (ALL incluye todos los routers)" },
+			{ "Runtime services (k toggle)", "Servicios en ejecución (k alternar)" },
+			{ "Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): ", "Id de servicio y estado (sam|bob|i2cp|i2pcontrol ON|OFF): " },
+			{ "Run Sybil analysis including all routers? [y/N] ", "¿Ejecutar análisis Sybil incluyendo todos los routers? [s/N] " },
+			{ "Run Sybil analysis? [y/N] ", "¿Ejecutar análisis Sybil? [s/N] " },
 		};
 
 		static const std::map<std::string, std::vector<std::string>> plurals {

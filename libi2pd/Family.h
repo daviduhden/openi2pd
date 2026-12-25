@@ -14,6 +14,7 @@
 #ifndef FAMILY_H__
 #define FAMILY_H__
 
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -38,6 +39,19 @@ namespace data
 		bool localIssuer = false;
 	};
 
+	/// Strict family verification classification. Only a signature
+	/// verified with a trusted installed family anchor is
+	/// VerifiedKnownKey; RI-supplied family keys are never trusted.
+	enum class FamilyVerificationStatus : uint8_t
+	{
+		NoFamily = 0,
+		NoSignature,
+		UnknownFamily,
+		VerifiedKnownKey,
+		BadSignature,
+		UnsupportedKey
+	};
+
 	class Families
 	{
 	public:
@@ -46,6 +60,10 @@ namespace data
 		void LoadCertificates ();
 		/// Copy the last load result under the family registry lock.
 		TrustInventory GetTrustInventory () const;
+		/// Classify an untrusted RouterInfo family claim without
+		/// weakening the compatibility semantics of VerifyFamily().
+		FamilyVerificationStatus ClassifyFamily (const std::string & family,
+			const IdentHash & ident, std::string_view signature) const;
 		bool VerifyFamily (const std::string & family, const IdentHash & ident, std::string_view signature,
 			const char * key = nullptr) const;
 		FamilyID GetFamilyID (const std::string & family) const;

@@ -20,6 +20,8 @@
 #include <cstdint>
 #include <chrono>
 #include <functional>
+#include "TuiProtocol.h"
+#include "SybilService.h"
 
 namespace i2p
 {
@@ -94,7 +96,13 @@ namespace tui
 		// Consume one config preview ticket on the admin queue, then
 		// delegate to an existing typed live handler. It is not generic
 		// configuration mutation.
-		ConfigApply
+		ConfigApply,
+		// Start or stop one built-in client service for the current run.
+		// Runtime state is ephemeral and never rewrites configuration.
+		ServiceSet,
+		// Signal the daemon-owned Sybil service to run once. `value` is
+		// 1 for an ALL override and 0 for the configured default.
+		SybilRun
 	};
 
 	/*
@@ -161,6 +169,10 @@ namespace tui
 		// MAX_ADDRESS_DESTINATION_LENGTH + 1.
 		char destination[1025] = { };
 		uint64_t addressRevision = 0;
+		// ServiceSet: closed built-in service identifier. Added at the end
+		// so existing positional AdminCommand aggregate initializers keep
+		// their field order.
+		AdminServiceId service = AdminServiceId::Sam;
 	};
 
 	enum class AdminResultCode : uint8_t
@@ -194,8 +206,8 @@ namespace tui
 		// reports through `code` alone.
 		AdminOutcome outcome = AdminOutcome::None;
 		int32_t value = 0;
-		// Transit: applied acceptance state. Tunnel start/stop: running state
-		// after the command.
+		// Transit: applied acceptance state. Tunnel start/stop and
+		// ServiceSet: running state after the command.
 		bool enabled = false;
 		// Fixed storage: the IPC thread only copies, never allocates, this.
 		// messageLength makes the valid prefix explicit so serialization
@@ -211,6 +223,30 @@ namespace tui
 	 * result.
 	 */
 	using AdminCommandExecutor = void (*) (const AdminCommand &, AdminCommandResult &);
+
+	/// Running/configured snapshot for one built-in service. The provider
+	/// only reports booleans; it never exposes listener sockets or secrets.
+	struct RuntimeServiceAvailability
+	{
+		bool running = false;
+		bool configured = false;
+	};
+
+	/*
+	 * Optional daemon-owned read callback for the I2PControl service,
+	 * which lives outside ClientContext. Return false/false when no
+	 * daemon provider is installed (for example in a transport-only test).
+	 * The callback must be non-blocking and thread-safe.
+	 */
+	using I2PControlStatusProvider = RuntimeServiceAvailability (*)();
+	void SetI2PControlStatusProvider (I2PControlStatusProvider provider);
+
+	/// Optional daemon-owned read callbacks for the bounded Sybil report.
+	/// The status callback must be non-blocking; the report callback copies
+	/// the last immutable analyzer report into the output argument.
+	using SybilStatusProvider = i2p::daemon::SybilServiceStatus (*)();
+	using SybilReportProvider = bool (*) (i2p::data::SybilReport & report);
+	void SetSybilProviders (SybilStatusProvider status, SybilReportProvider report);
 
 	/// A named managed profile or "new" for an unclaimed draft.
 	/// No identity data is included. External names fail at save.

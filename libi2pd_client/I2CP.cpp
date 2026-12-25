@@ -1491,7 +1491,7 @@ namespace client
 	}
 
 	std::optional<I2CPMessageStatus> I2CPDestination::CheckRemoteLeaseSetFailure (
-		const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected) const
+		const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected)
 	{
 		if (!leaseSet.IsValid () || !leaseSet.GetIdentity () || !leaseSet.GetBuffer () || !leaseSet.GetBufferLen ())
 			return eI2CPMessageStatusBadLeaseSet;
@@ -1502,6 +1502,7 @@ namespace client
 		{
 			const auto * ls2 = dynamic_cast<const i2p::data::LeaseSet2 *> (&leaseSet);
 			if (ls2 && ls2->GetNumEncryptionKeys () == 0) return eI2CPMessageStatusBadLeaseSet;
+			if (leaseSet.GetIdentity ()) RecordBadDestination (*leaseSet.GetIdentity ());
 			return eI2CPMessageStatusUnsupportedEncryption;
 		}
 		auto leases = leaseSet.GetNonExpiredLeases (false);
@@ -1636,7 +1637,7 @@ namespace client
 				if (deliveryToken && !self->IsDeliveryPending (deliveryToken)) return;
 				if (!ls)
 				{
-					self->FailDelivery (deliveryToken, eI2CPMessageStatusNoLeaseSet);
+					self->FailDelivery (deliveryToken, self->GetBadDestination (ident) ? eI2CPMessageStatusUnsupportedEncryption : eI2CPMessageStatusNoLeaseSet);
 					return;
 				}
 				if (auto failure = self->CheckRemoteLeaseSetFailure (*ls, ident))
@@ -3648,6 +3649,16 @@ namespace client
 				SendHostReplyMessage (requestID, sessionID, std::move (ls), request.requestOptions);
 				return;
 			}
+			if (!request.requestOptions)
+			{
+				if (auto bad = destination->GetBadDestination (ident))
+				{
+					auto payload = BuildI2CPHostReplyPayload (requestID, sessionID,
+						std::make_shared<i2p::data::IdentityEx> (*bad));
+					SendI2CPMessage (I2CP_HOST_REPLY_MESSAGE, payload.data (), payload.size ());
+					return;
+				}
+			}
 		}
 		const auto requestedStoreKey = blinded ? blinded->GetStoreHash () : i2p::data::IdentHash { };
 		if (blinded && requestedStoreKey.IsZero ())
@@ -3853,6 +3864,14 @@ namespace client
 			{
 				std::weak_ptr<I2CPSession> weak = shared_from_this ();
 				i2p::data::IdentHash ident (buf);
+				if (auto bad = destination->GetBadDestination (ident))
+				{
+					auto l = bad->GetFullLen ();
+					std::vector<uint8_t> identBuf (l);
+					bad->ToBuffer (identBuf.data (), l);
+					SendI2CPMessage (I2CP_DEST_REPLY_MESSAGE, identBuf.data (), l);
+					return;
+				}
 				destination->RequestDestination (ident,
 					[weak, ident] (std::shared_ptr<i2p::data::LeaseSet> leaseSet)
 					{

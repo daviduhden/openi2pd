@@ -112,6 +112,8 @@ foreach(needle IN ITEMS "BSD-3-Clause" "tools/LICENSE" "android/LICENSE"
     "docs/LICENSE" "debian/copyright")
   assert_present("${notice}" "${needle}" "NOTICE inventory")
 endforeach()
+assert_present("${notice}" "NineBlockIdenticonRenderer2" "NOTICE Identicon MIT provenance")
+assert_present("${notice}" "Markus Friedl" "NOTICE RandomArt OpenSSH provenance")
 assert_present("${docs_about_license}" "NOTICE" "documentation licence page NOTICE link")
 assert_absent("${notice}" "CC-BY-SA-4.0" "NOTICE must not list CC-licensed project documentation")
 assert_absent("${docs_about_license}" "CC-BY-SA-4.0" "documentation licence page must not list the replaced CC license")

@@ -1315,6 +1315,14 @@ so asynchronous lookups complete even when registration is refused.
   and `ClearOnEstablished`) and to external storage holders
   (`AddressBook::m_Storage` is shared and snapshotted before use; `Stop`
   moves it to a retired local outside the book lock).
+- The bounded Sybil report and destination negative cache keep all
+  untrusted values inside fixed caps (4000 routers, 256 report entries,
+  16 reasons, 160-byte reasons, 64 family/label bytes, 256 transient/128
+  bad destinations). Analysis/blocking callbacks must run without the
+  service mutex; `Stop()` sets a stopped gate before joining so no late
+  report or hash ban is published. Negative entries never authorize
+  send/route, and bad identities are canonical validated copies only.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers,

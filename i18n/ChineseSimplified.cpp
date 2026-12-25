@@ -1210,6 +1210,12 @@ namespace i18n
 			{ "o / O                   toggle comment text / ratings display",
 				"o / O                   切换评论正文 / 评分显示" },
 			{ "running", "运行中" },
+			{ "Sybil analysis", "Sybil 分析" },
+			{ "y/Y run Sybil analysis (ALL includes all routers)", "y/Y 运行 Sybil 分析（ALL 包含所有路由器）" },
+			{ "Runtime services (k toggle)", "运行时服务（k 切换）" },
+			{ "Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): ", "服务标识与状态（sam|bob|i2cp|i2pcontrol ON|OFF）： " },
+			{ "Run Sybil analysis including all routers? [y/N] ", "对所有路由器运行 Sybil 分析？[y/N] " },
+			{ "Run Sybil analysis? [y/N] ", "运行 Sybil 分析？[y/N] " },
 		};
 
 		static const std::map<std::string, std::vector<std::string>> plurals {

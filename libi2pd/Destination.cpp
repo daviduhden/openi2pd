@@ -447,6 +447,7 @@ namespace client
 	void LeaseSetDestination::Start ()
 	{
 		m_IsStopped.store (false, std::memory_order_release);
+		m_NegativeCache.Clear ();
 		if (m_Nickname.empty ())
 			m_Nickname = i2p::data::GetIdentHashAbbreviation (GetIdentHash ()); // set default nickname
 		LoadTags ();
@@ -466,6 +467,7 @@ namespace client
 	void LeaseSetDestination::Stop ()
 	{
 		m_IsStopped.store (true, std::memory_order_release);
+		m_NegativeCache.Clear ();
 		m_IncomingMsgsQueue.Stop ();
 		m_CleanupTimer.cancel ();
 		// Complete every pending lookup on its owner thread (or inline when
@@ -985,6 +987,16 @@ namespace client
 			return;
 		}
 
+		if (leaseSet && leaseSet->IsValid ())
+		{
+			m_NegativeCache.RecordSuccess (key);
+			if (leaseSet->GetIdentity ())
+			{
+				m_NegativeCache.RecordSuccess (leaseSet->GetIdentity ()->GetIdentHash ());
+				if (leaseSet->IsIncompatibleCrypto ())
+					m_NegativeCache.RecordBadDestination (*leaseSet->GetIdentity ());
+			}
+		}
 		if (!request)
 		{
 			auto it1 = m_LeaseSetRequests.find (key);
@@ -1071,6 +1083,8 @@ namespace client
 		{
 			LogPrint (eLogInfo, "Destination: ", key.ToBase64 (), " was not found on ", MAX_NUM_FLOODFILLS_PER_REQUEST,
 				" floodfills");
+			if (request->attempt > 0 && !request->missingTunnels)
+				m_NegativeCache.RecordFailure (key, i2p::util::GetMonotonicMilliseconds ());
 			m_LeaseSetRequests.erase (key);
 			request->Complete (nullptr);
 		}
@@ -1443,6 +1457,16 @@ namespace client
 				onNoTunnels ();
 			return;
 		}
+		const auto nowMono = i2p::util::GetMonotonicMilliseconds ();
+		if (m_NegativeCache.IsSuppressed (dest, nowMono)
+			|| (!requestedBlindedKey && m_NegativeCache.IsBadDestination (dest)))
+		{
+			if (requestComplete)
+				requestComplete (nullptr);
+			else if (onNoTunnels)
+				onNoTunnels ();
+			return;
+		}
 		std::unordered_set<i2p::data::IdentHash> excluded;
 		const auto storeTargetKind = requestedBlindedKey
 			? i2p::data::StoreTargetKind::EncryptedLeaseSet2
@@ -1610,6 +1634,7 @@ namespace client
 			if (it != m_LeaseSetRequests.end ())
 			{
 				bool done = false;
+				bool remoteFailure = false;
 				uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
 				if (ts < it->second->requestTime + MAX_LEASESET_REQUEST_TIMEOUT)
 				{
@@ -1624,20 +1649,27 @@ namespace client
 						it->second->outboundTunnel = nullptr;
 						it->second->replyTunnel = nullptr;
 						done = !SendLeaseSetRequest (dest, floodfill, it->second);
+						remoteFailure = done && it->second->attempt > 0 && !it->second->missingTunnels;
 					}
 					else
+					{
 						done = true;
+						remoteFailure = it->second->attempt > 0 && !it->second->missingTunnels;
+					}
 				}
 				else
 				{
 					LogPrint (eLogWarning, "Destination: ", dest.ToBase64 (), " was not found within ",
 						MAX_LEASESET_REQUEST_TIMEOUT, " milliseconds");
 					done = true;
+					remoteFailure = it->second->attempt > 0 && !it->second->missingTunnels;
 				}
 
 				if (done)
 				{
 					auto requestComplete = it->second;
+					if (remoteFailure)
+						m_NegativeCache.RecordFailure (dest, i2p::util::GetMonotonicMilliseconds ());
 					m_LeaseSetRequests.erase (it);
 					if (requestComplete) requestComplete->Complete (nullptr);
 				}
@@ -1676,6 +1708,7 @@ namespace client
 
 	void LeaseSetDestination::CleanupRemoteLeaseSets ()
 	{
+		m_NegativeCache.Prune (i2p::util::GetMonotonicMilliseconds ());
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
 		for (auto it = m_RemoteLeaseSets.begin (); it != m_RemoteLeaseSets.end ();)

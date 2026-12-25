@@ -15,8 +15,10 @@
 #define DAEMON_H__
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 #include "SupervisedRestart.h"
+#include "SybilService.h"
 #include <memory>
 #include <string>
 #include <string_view>
@@ -63,6 +65,37 @@ namespace util
 		/// Arm one successor for this service generation. The daemon
 		/// thread owns teardown, even for an immediate restart.
 		bool RequestRestart (std::string_view generation, bool immediate);
+
+		/// Runtime I2PControl lifecycle outside ClientContext. The closed
+		/// ADMIN SERVICE-SET path uses the same guarded state for its
+		/// status provider and its start/stop transition.
+		struct I2PControlRuntimeState
+		{
+			bool running = false;
+			bool configured = false;
+		};
+		enum class RuntimeServiceChange : uint8_t
+		{
+			Started = 0,
+			Stopped,
+			AlreadyRunning,
+			AlreadyStopped,
+			Failed
+		};
+		I2PControlRuntimeState GetI2PControlRuntimeState () const;
+		/// Start or stop I2PControl for this run only. The caller serializes
+		/// against daemon shutdown (the admin queue is stopped first).
+		/// Configuration is never modified; failures are caught and reported
+		/// as a non-secret description in `error`.
+		RuntimeServiceChange SetI2PControlRuntime (bool enabled, std::string & error);
+
+		/// Bounded read/trigger surface for the daemon-owned Sybil service.
+		/// Reports and status are immutable copies; no raw worker state or
+		/// addresses escape through these calls.
+		i2p::daemon::SybilServiceStatus GetSybilStatus () const;
+		bool GetSybilReport (i2p::data::SybilReport & report) const;
+		i2p::daemon::SybilRunResult RequestSybilRun (bool includeAll);
+
 		void RequestImmediateShutdown ()
 		{
 			RestartPolicy ().Stop ();

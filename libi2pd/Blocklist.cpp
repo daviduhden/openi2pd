@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <charconv>
+#include <chrono>
 #include <cctype>
 #include <filesystem>
 #include <cerrno>
@@ -24,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <unordered_map>
 
 #include <boost/system/error_code.hpp>
 #include <openssl/evp.h>
@@ -65,6 +67,17 @@ namespace data
 		std::unordered_set<IdentHash> g_RuntimeBans;
 		std::atomic<size_t> g_RuntimeBanCount { 0 };
 		std::atomic<bool> g_RuntimeBanFullLogged { false };
+		std::mutex g_SybilBansMutex;
+		std::unordered_map<IdentHash, uint64_t> g_SybilBans;
+		std::atomic<size_t> g_SybilBanCount { 0 };
+
+		uint64_t NowMilliseconds ()
+		{
+			return static_cast<uint64_t> (
+				std::chrono::duration_cast<std::chrono::milliseconds> (
+					std::chrono::system_clock::now ().time_since_epoch ())
+					.count ());
+		}
 
 		bool LooksLikeHostname (std::string_view value)
 		{
@@ -685,11 +698,71 @@ namespace data
 		return snapshot && snapshot->ContainsRouter (hash);
 	}
 
+	bool IsSybilRouterBanned (const IdentHash & hash)
+	{
+		if (g_SybilBanCount.load (std::memory_order_acquire) == 0) return false;
+		std::lock_guard<std::mutex> lock (g_SybilBansMutex);
+		auto it = g_SybilBans.find (hash);
+		if (it == g_SybilBans.end ()) return false;
+		if (it->second > NowMilliseconds ()) return true;
+		g_SybilBans.erase (it);
+		g_SybilBanCount.store (g_SybilBans.size (), std::memory_order_release);
+		return false;
+	}
+
 	bool IsRuntimeRouterBanned (const IdentHash & hash)
 	{
-		if (g_RuntimeBanCount.load (std::memory_order_acquire) == 0) return false;
-		std::lock_guard<std::mutex> lock (g_RuntimeBansMutex);
-		return g_RuntimeBans.contains (hash);
+		if (g_RuntimeBanCount.load (std::memory_order_acquire) != 0)
+		{
+			std::lock_guard<std::mutex> lock (g_RuntimeBansMutex);
+			if (g_RuntimeBans.contains (hash)) return true;
+		}
+		return IsSybilRouterBanned (hash);
+	}
+
+	bool AddSybilRouterBan (const IdentHash & hash, uint64_t expiresAtMs)
+	{
+		const auto now = NowMilliseconds ();
+		if (expiresAtMs <= now) return false;
+		std::lock_guard<std::mutex> lock (g_SybilBansMutex);
+		for (auto it = g_SybilBans.begin (); it != g_SybilBans.end ();)
+		{
+			if (it->second <= now)
+				it = g_SybilBans.erase (it);
+			else
+				++it;
+		}
+		auto it = g_SybilBans.find (hash);
+		if (it == g_SybilBans.end () && g_SybilBans.size () >= OPERATOR_BLOCKLIST_MAX_SYBIL_BANS)
+		{
+			g_SybilBanCount.store (g_SybilBans.size (), std::memory_order_release);
+			return false;
+		}
+		g_SybilBans[hash] = expiresAtMs;
+		g_SybilBanCount.store (g_SybilBans.size (), std::memory_order_release);
+		return true;
+	}
+
+	bool RemoveSybilRouterBan (const IdentHash & hash)
+	{
+		std::lock_guard<std::mutex> lock (g_SybilBansMutex);
+		const bool removed = g_SybilBans.erase (hash) > 0;
+		if (removed) g_SybilBanCount.store (g_SybilBans.size (), std::memory_order_release);
+		return removed;
+	}
+
+	size_t ClearSybilRouterBans ()
+	{
+		std::lock_guard<std::mutex> lock (g_SybilBansMutex);
+		const size_t removed = g_SybilBans.size ();
+		g_SybilBans.clear ();
+		g_SybilBanCount.store (0, std::memory_order_release);
+		return removed;
+	}
+
+	size_t GetSybilRouterBanCount ()
+	{
+		return g_SybilBanCount.load (std::memory_order_acquire);
 	}
 
 	bool AddRuntimeRouterBan (const IdentHash & hash)

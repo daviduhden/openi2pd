@@ -870,6 +870,18 @@ static void TestAdminCommands ()
 	auto blockReload = ParseRequest ("I2PDTUI/1 ADMIN BLOCKLIST-RELOAD");
 	assert (blockReload && blockReload->type == RequestType::AdminBlocklistReload);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN BLOCKLIST-RELOAD file"));
+	const auto serviceSet = ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET i2pcontrol OFF");
+	assert (serviceSet && serviceSet->type == RequestType::AdminServiceSet
+		&& !serviceSet->enabled && serviceSet->adminService == AdminServiceId::I2PControl);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET I2PControl OFF").has_value ());
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET sam maybe").has_value ());
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN SERVICE-SET sam ON extra").has_value ());
+	const auto sybilRun = ParseRequest ("I2PDTUI/1 ADMIN SYBIL-RUN");
+	assert (sybilRun && sybilRun->type == RequestType::AdminSybilRun && sybilRun->adminValue == 0);
+	const auto sybilAll = ParseRequest ("I2PDTUI/1 ADMIN SYBIL-RUN ALL");
+	assert (sybilAll && sybilAll->type == RequestType::AdminSybilRun && sybilAll->adminValue == 1);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN SYBIL-RUN some").has_value ());
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN SYBIL-RUN ALL extra").has_value ());
 	assert (reseed.has_value () && reseed->type == RequestType::AdminReseed && !reseed->enabled);
 	auto localReseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL");
 	assert (ParseRequest ("I2PDTUI/1 ADMIN RESEED-EXPORT ACK-CACHE-DISCLOSURE"));
@@ -1196,6 +1208,12 @@ static void TestAdminCommands ()
 	auto clampedBlocklist = ParseRequest ("I2PDTUI/1 BLOCKLIST 201");
 	assert (clampedBlocklist.has_value ());
 	assert (clampedBlocklist->limit == i2p::tui::MAX_BLOCKLIST_RECORDS_PER_REQUEST);
+	auto sybil = ParseRequest ("I2PDTUI/1 SYBIL 200");
+	assert (sybil.has_value () && sybil->type == RequestType::Sybil && sybil->limit == 200);
+	auto clampedSybil = ParseRequest ("I2PDTUI/1 SYBIL 201");
+	assert (clampedSybil.has_value ());
+	assert (clampedSybil->limit == i2p::tui::MAX_SYBIL_RECORDS_PER_REQUEST);
+	assert (!ParseRequest ("I2PDTUI/1 SYBIL 0").has_value ());
 	auto netDbBan = ParseRequest ("I2PDTUI/1 ADMIN NETDB-BAN AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
 	assert (netDbBan.has_value () && netDbBan->type == RequestType::AdminNetDbBan);
 	auto banStatus = ParseRequest ("I2PDTUI/1 NETDB-BAN-STATUS " + netDbBan->argument);

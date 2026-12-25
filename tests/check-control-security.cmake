@@ -2585,6 +2585,96 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 
+file(READ "${PROJECT_ROOT}/libi2pd/SybilAnalysis.h" sybil_header)
+file(READ "${PROJECT_ROOT}/libi2pd/SybilAnalysis.cpp" sybil_source)
+file(READ "${PROJECT_ROOT}/daemon/SybilService.h" sybil_service_header)
+file(READ "${PROJECT_ROOT}/daemon/SybilService.cpp" sybil_service_source)
+file(READ "${PROJECT_ROOT}/libi2pd/DestinationNegativeCache.h" negative_cache_header)
+file(READ "${PROJECT_ROOT}/libi2pd/DestinationNegativeCache.cpp" negative_cache_source)
+file(READ "${PROJECT_ROOT}/libi2pd/Identicon.h" identicon_header)
+file(READ "${PROJECT_ROOT}/libi2pd/Identicon.cpp" identicon_source)
+foreach(required IN ITEMS
+    "SYBIL_MAX_ROUTERS = 4000"
+    "SYBIL_MAX_REPORT_ENTRIES = 256"
+    "SYBIL_MAX_REASONS_PER_ROUTER = 16"
+    "SYBIL_MIN_BLOCK_POINTS = 12.01"
+    "VerifiedKnownKey")
+  string(FIND "${sybil_header}" "${required}" sybil_contract)
+  if(sybil_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil analysis bound/status contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "<a[ >]|href=|script" sybil_html "${sybil_source}")
+if(sybil_html)
+  message(FATAL_ERROR "Sybil analysis reasons must stay plain text without HTML anchors")
+endif()
+foreach(required IN ITEMS
+    "std::jthread m_Thread"
+    "RequestRun"
+    "ComputeInitialDelayMs"
+    "m_Stopped")
+  string(FIND "${sybil_service_header}\n${sybil_service_source}" "${required}" sybil_service_contract)
+  if(sybil_service_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil service lifecycle contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_TRANSIENT_ENTRIES = 256"
+    "MAX_BAD_DESTINATIONS = 128"
+    "CLEANUP_WINDOW_MS = 2 * 60 * 1000"
+    "RecordBadDestination")
+  string(FIND "${negative_cache_header}" "${required}" negative_cache_contract)
+  if(negative_cache_contract EQUAL -1)
+    message(FATAL_ERROR "Destination negative-cache bound contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "ofstream|filesystem|fopen|socket[(]" negative_cache_io "${negative_cache_source}")
+if(negative_cache_io)
+  message(FATAL_ERROR "Destination negative cache must stay memory-only")
+endif()
+foreach(required IN ITEMS
+    "m_NegativeCache"
+    "IsSuppressed (dest, nowMono)"
+    "RecordBadDestination")
+  string(FIND "${destination_header_leaseset}\n${destination_source_leaseset}" "${required}" negative_cache_integration)
+  if(negative_cache_integration EQUAL -1)
+    message(FATAL_ERROR "Destination negative-cache integration missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "SERVICE-SET"
+    "SYBIL-RUN"
+    "SYBIL"
+    "ParseAdminServiceId")
+  string(FIND "${tui_protocol}" "${required}" runtime_service_protocol)
+  if(runtime_service_protocol EQUAL -1)
+    message(FATAL_ERROR "Runtime-service/Sybil protocol contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "runtime.service"
+    "SetSybilProviders"
+    "BuildSybil")
+  string(FIND "${tui_server_common}" "${required}" runtime_service_status)
+  if(runtime_service_status EQUAL -1)
+    message(FATAL_ERROR "Runtime-service/Sybil status contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "The MIT License"
+    "OpenBSD: key.c"
+    "IDENTICON_MAX_SVG_BYTES = 16 * 1024"
+    "RANDOMART_MAX_OUTPUT_BYTES = 4096")
+  string(FIND "${identicon_header}\n${identicon_source}" "${required}" identicon_contract)
+  if(identicon_contract EQUAL -1)
+    message(FATAL_ERROR "Renderer provenance/bound contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "<script|<foreignObject|href=|xlink:" identicon_active "${identicon_source}")
+if(identicon_active)
+  message(FATAL_ERROR "Identicon renderer must not emit active SVG content")
+endif()
+
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")
 

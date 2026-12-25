@@ -53,8 +53,9 @@
  * use typed ADMIN operations: reseed, cancel, reload, and start/stop
  * for one configured client or
  * server tunnel, bandwidth class, share percentage, transit acceptance,
- * daemon log level, bounded address-book edits, and subscription
- * or ban-list edits.
+ * daemon log level, bounded address-book edits, subscription or
+ * ban-list edits, and ephemeral runtime start/stop of the built-in
+ * SAM, BOB, I2CP and I2PControl services (ADMIN SERVICE-SET).
  * Each request maps to a bounded daemon command. Requests cannot carry
  * generic option names, arbitrary filesystem paths, unbounded URLs or
  * shell strings; path and URL operands are limited to command-specific,
@@ -112,6 +113,7 @@ namespace tui
 	// itself; the protocol refuses to page beyond that fixed bound.
 	inline constexpr size_t MAX_SUBSCRIPTION_RECORDS_PER_REQUEST = 16;
 	inline constexpr size_t MAX_BLOCKLIST_RECORDS_PER_REQUEST = 200;
+	inline constexpr size_t MAX_SYBIL_RECORDS_PER_REQUEST = 200;
 	inline constexpr size_t MAX_SUBSCRIPTION_URL_LENGTH = 512;
 	inline constexpr size_t MAX_ROUTER_HASH_TEXT_LENGTH = 64; // base64 of a 32-byte hash
 	// A configured tunnel service name is printable, whitespace-free text.
@@ -319,6 +321,37 @@ namespace tui
 		Cancel
 	};
 
+	/// Closed set of built-in client services addressable by ADMIN SERVICE-SET.
+	/// Runtime state is ephemeral until restart and never rewrites configuration.
+	enum class AdminServiceId : uint8_t
+	{
+		Sam = 0,
+		Bob,
+		I2CP,
+		I2PControl
+	};
+
+	inline std::string_view AdminServiceName (AdminServiceId service) noexcept
+	{
+		switch (service)
+		{
+		case AdminServiceId::Sam: return "sam";
+		case AdminServiceId::Bob: return "bob";
+		case AdminServiceId::I2CP: return "i2cp";
+		case AdminServiceId::I2PControl: return "i2pcontrol";
+		default: return "";
+		}
+	}
+
+	inline std::optional<AdminServiceId> ParseAdminServiceId (std::string_view value) noexcept
+	{
+		if (value == "sam") return AdminServiceId::Sam;
+		if (value == "bob") return AdminServiceId::Bob;
+		if (value == "i2cp") return AdminServiceId::I2CP;
+		if (value == "i2pcontrol") return AdminServiceId::I2PControl;
+		return std::nullopt;
+	}
+
 	enum class RequestType
 	{
 		State,
@@ -346,6 +379,8 @@ namespace tui
 		AdminExportReseed,
 		AdminHttpAccountsReload,
 		AdminSamAccountsReload,
+		AdminServiceSet,
+		AdminSybilRun,
 		AdminBlocklistReload,
 		AccessList,
 		AccessPrepare,
@@ -404,6 +439,7 @@ namespace tui
 		AdminAddressChoice,
 		AddressBookSubscriptions,
 		Blocklist,
+		Sybil,
 		Ping,
 		Quit,
 		Torrents,
@@ -473,8 +509,9 @@ namespace tui
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
 		// TORRENT-REMOVE/TORRENT-REMOVE-ALL: explicit exact "files" token
 		bool deleteFiles = false;
-		bool enabled = false; // ADMIN TRANSIT: requested acceptance state
+		bool enabled = false; // ADMIN TRANSIT/ONLINE/SERVICE-SET: requested state
 		AdminShutdownMode shutdownMode = AdminShutdownMode::Graceful; // ADMIN SHUTDOWN
+		AdminServiceId adminService = AdminServiceId::Sam; // ADMIN SERVICE-SET
 		// ADMIN BANDWIDTH: ASCII class; ADMIN SHARE: percent;
 		// ADMIN LOGLEVEL: zero-based index into the fixed level table.
 		uint32_t adminValue = 0;
@@ -1650,6 +1687,19 @@ namespace tui
 				request.limit = *limit;
 			}
 		}
+		else if (command == "SYBIL")
+		{
+			// Bounded read-only view of the last bounded Sybil report.
+			// Reasons are plain sanitized text and never contain HTML.
+			request.type = RequestType::Sybil;
+			request.limit = MAX_SYBIL_RECORDS_PER_REQUEST;
+			if (!rest.empty ())
+			{
+				auto limit = detail::ParseLimit (detail::NextToken (rest), MAX_SYBIL_RECORDS_PER_REQUEST);
+				if (!limit) return i2p::unexpected (limit.error ());
+				request.limit = *limit;
+			}
+		}
 		else if (command == "ADMIN")
 		{
 			const auto action = detail::NextToken (rest);
@@ -1748,6 +1798,36 @@ namespace tui
 				request.type = RequestType::AdminHttpAccountsReload;
 			else if (action == "SAM-ACCOUNTS-RELOAD")
 				request.type = RequestType::AdminSamAccountsReload;
+			else if (action == "SERVICE-SET")
+			{
+				const auto service = detail::NextToken (rest);
+				const auto mode = detail::NextToken (rest);
+				const auto id = ParseAdminServiceId (service);
+				if (service.empty () || service.size () > MAX_ADMIN_ARGUMENT_LENGTH || !id)
+					return i2p::unexpected (
+						ProtocolError { ErrorCode::BadArgument, "invalid admin service identifier" });
+				if (mode == "ON")
+					request.enabled = true;
+				else if (mode == "OFF")
+					request.enabled = false;
+				else
+					return i2p::unexpected (
+						ProtocolError { ErrorCode::BadArgument, "admin service-set expects ON or OFF" });
+				request.adminService = *id;
+				request.type = RequestType::AdminServiceSet;
+			}
+			else if (action == "SYBIL-RUN")
+			{
+				const auto mode = detail::NextToken (rest);
+				if (mode.empty ())
+					request.adminValue = 0;
+				else if (mode == "ALL")
+					request.adminValue = 1;
+				else
+					return i2p::unexpected (
+						ProtocolError { ErrorCode::BadArgument, "admin sybil-run expects ALL or no argument" });
+				request.type = RequestType::AdminSybilRun;
+			}
 			else if (action == "BLOCKLIST-RELOAD")
 				request.type = RequestType::AdminBlocklistReload;
 			else if (action == "RESEED-EXPORT")

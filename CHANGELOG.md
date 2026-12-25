@@ -331,3 +331,23 @@ remains in [ChangeLog](ChangeLog).
   I2P protocol 0.9.70, network ID 2, IPC version 6 and persisted formats
   compatible. Release tags are immutable `vX.Y.Z` tags on `main`; no
   release branches are created.
+
+## Unreleased static parity continuation (December 25b)
+
+- Added bounded deterministic native Sybil analysis, daemon scheduler,
+  typed `SYBIL`/`ADMIN SYBIL-RUN [ALL]`, `sybil.*` options, opt-in timed
+  memory-only hash bans and TUI summary/confirmation (`PROP-2002`, static;
+  profile persistence and Android UI pending).
+- Added bounded client destination negative cache and I2CP unsupported
+  LeaseSet/bad-destination classification (`PROP-2007`, static).
+- Added typed runtime `ADMIN SERVICE-SET` lifecycle for SAM, BOB, I2CP and
+  I2PControl with additive `runtime.service` rows and TUI toggle
+  (`PROP-2019`, static; Android UI pending).
+- Added pure deterministic Identicon/RandomArt renderers with MIT/OpenSSH
+  provenance and legal notice updates (`PROP-2026`, static; UI surfaces
+  pending).
+- Fixed BEP 10 field string lifetime, registered streaming fixture
+  cleanup, Windows missing-parent credential absence and stale tracker
+  timer retirement.
+- All items remain Implemented / static, Pending CI compilation and Pending
+  CI tests until the full manual matrix passes on the corrected revision.

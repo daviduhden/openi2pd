@@ -26,19 +26,19 @@ The register currently records 138 feature rows across these categories:
 | distribution | 6 |
 | platform | 3 |
 
-Latest status distribution (2026-12-25 static continuation; all
+Latest status distribution (2026-12-25b static continuation; all
 current-worktree implementation rows remain Pending CI compilation and
 Pending CI tests):
 
 | Status | Rows |
 |---|---:|
-| PARTIAL | 62 |
+| PARTIAL | 65 |
 | ARCHITECTURE_SPECIFIC | 25 |
 | IMPLEMENTED | 30 |
 | EQUIVALENT | 6 |
 | DIFFERENT | 4 |
 | DISCOVERED | 4 |
-| MISSING | 4 |
+| MISSING | 1 |
 | NOT_EVALUATED | 2 |
 | EXPERIMENTAL | 1 |
 

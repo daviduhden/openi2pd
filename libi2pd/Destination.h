@@ -41,6 +41,7 @@
 #include "Crypto.h"
 #include "CryptoKey.h"
 #include "LeaseSet.h"
+#include "DestinationNegativeCache.h"
 #include "Garlic.h"
 #include "NetDb.hpp"
 #include "Streaming.h"
@@ -528,6 +529,7 @@ namespace client
 		std::shared_ptr<i2p::tunnel::TunnelPool> m_Pool;
 		mutable std::mutex m_LeaseSetMutex;
 		std::shared_ptr<const i2p::data::LocalLeaseSet> m_LeaseSet;
+		i2p::data::DestinationNegativeCache m_NegativeCache;
 		uint32_t m_SignedUntil = 0; // same mutex as the signed record
 		std::atomic<bool> m_IsPublic;
 		// Set on the owner thread during Stop() so late posts complete
@@ -568,6 +570,14 @@ namespace client
 			for (const auto & it : m_RemoteLeaseSets) leaseSets.push_back (it.second);
 			return leaseSets;
 		}
+		std::optional<i2p::data::IdentityEx> GetBadDestination (const i2p::data::IdentHash & ident) const
+		{
+			return m_NegativeCache.GetBadDestination (ident);
+		};
+		void RecordBadDestination (const i2p::data::IdentityEx & identity)
+		{
+			m_NegativeCache.RecordBadDestination (identity);
+		};
 		bool IsEncryptedLeaseSet () const { return m_LeaseSetType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2; };
 		bool IsPerClientAuth () const { return m_AuthType > 0; };
 		/// Validated i2cp.leaseSetSecret UTF-8 bytes (owned and wiped by the

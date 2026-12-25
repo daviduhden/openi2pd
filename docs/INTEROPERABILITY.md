@@ -2160,3 +2160,23 @@ new source contracts (it includes `tests/check-ci-runtime-contracts.cmake`,
 which had no separate modification in this worktree batch). No prepared
 test or static pin is claimed executed. The full manual matrix and
 Java/native differential evidence remain pending.
+
+### Bounded Sybil and client negative-cache contracts (static)
+
+- Sybil analysis (`PROP-2002`) is intentionally deterministic and
+  bounded over immutable NetDb snapshots; it uses Java 2.14.1 score
+  constants and family/version/cap classifications but adds no wire
+  format. Optional blocking is opt-in, timed, hash-only and memory-only;
+  Java profile persistence, automatic IP/hostname blocking and Android
+  presentation remain residuals. Typed local IPC `SYBIL` reports plain
+  sanitized reasons (no HTML); `ADMIN SYBIL-RUN [ALL]` is single-flight.
+- Client destination negative caching (`PROP-2007`) is local memory
+  state, never persisted or sent on the wire. Three terminal lookup
+  failures inside 2 minutes suppress a key up to the 256-entry bound;
+  permanently unsupported identities are held only as validated
+  canonical `IdentityEx` copies (128-entry bound) for identity/status-17
+  classification. Negative entries never authorize send/route and are
+  cleared on destination Stop/Start; plain HostLookup/DestLookup identity
+  replies and I2CP unsupported-crypto status are prepared regressions.
+  Reverse blind-data cache (`PROP-2005`) and receipt/client-sub-DB
+  separation (`PROP-2006`) remain open.

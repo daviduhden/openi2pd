@@ -40,6 +40,19 @@ The I2P Java implementation is a read-only interoperability reference. It is
 not vendored, built, linked or distributed with openi2pd. Fixture provenance
 is recorded in `tests/interop/FIXTURES.md`.
 
+Native Identicon and RandomArt renderers
+----------------------------------------
+`libi2pd/Identicon.h` and `libi2pd/Identicon.cpp` contain native
+translations derived from the I2P Java 2.14.1 imagegen application.
+The Identicon implementation derives from `NineBlockIdenticonRenderer2`
+and `IdenticonServlet` under the MIT License, copyright (c) 2007-2014
+Don Park and contributor Paulo Miguel Almeida Rodenas. The RandomArt
+implementation derives from I2P Java `RandomArt.java`, itself translated
+from OpenSSH `key.c` and gnutls `randomart.c`, under the OpenSSH/BSD
+notice with copyright (c) 2000, 2001 Markus Friedl and (c) 2008
+Alexander von Gernler. The complete upstream notices and source paths
+are reproduced in both source files.
+
 Android QR generation
 ---------------------
 The Android application includes ZXing Core 3.6.0, copyright the ZXing

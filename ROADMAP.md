@@ -3220,3 +3220,21 @@ evidence; and all current-worktree manual CI/Java differential evidence. No
 current-worktree compile, CTest, sanitizer, Gradle/device, Java peer, package
 or workflow is claimed; historical `4.1.0` and `b41a608d2`/`129e44979`
 results remain historical.
+
+## December 25b static services, Sybil and client-cache continuation
+
+Status: Implemented / partially implemented static; Pending CI compilation;
+Pending CI tests. The `static-2026-12-25b` register adds bounded Sybil v1
+analysis/service/typed run/TUI plus opt-in timed hash bans (`PROP-2002`,
+PARTIAL), destination negative caching and I2CP bad-destination
+classification (`PROP-2007`, IMPLEMENTED), runtime typed service lifecycle
+for SAM/BOB/I2CP/I2PControl with TUI toggle and additive status rows
+(`PROP-2019`, PARTIAL), and the pure Identicon/RandomArt renderer library
+with MIT/OpenSSH provenance (`PROP-2026`, PARTIAL). Tests `TEST-2044`..
+`TEST-2048` are prepared. Remaining implementation/evidence:
+Android runtime-service/Sybil/renderer UI, Sybil profile/persistence points,
+reverse blind cache (`PROP-2005`), LeaseSet receipt/client-DB separation
+(`PROP-2006`), creation metadata/conflict view/SusiMail/rekey policy and
+transport/privilege-separation residuals; fresh full manual CI and
+Java/differential lanes must pass on the corrected revision before any
+dynamic validation claim.

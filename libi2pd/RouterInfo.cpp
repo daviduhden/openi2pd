@@ -218,6 +218,7 @@ namespace data
 		, m_Congestion (eLowCongestion)
 	{
 		m_Addresses = AddressesPtr (new Addresses ()); // create empty list
+		m_Metadata.Store (std::make_shared<const RouterMetadata> ());
 	}
 
 	RouterInfo::RouterInfo (const std::string & fullPath)
@@ -238,6 +239,7 @@ namespace data
 		, m_Congestion (eLowCongestion)
 	{
 		m_Addresses = AddressesPtr (new Addresses ()); // create empty list
+		m_Metadata.Store (std::make_shared<const RouterMetadata> ());
 		m_Buffer = RouterInfo::NewBuffer (); // always RouterInfo's
 		ReadFromFile (fullPath);
 	}
@@ -262,6 +264,7 @@ namespace data
 		if (len <= MAX_RI_BUFFER_SIZE)
 		{
 			m_Addresses = AddressesPtr (new Addresses ()); // create empty list
+			m_Metadata.Store (std::make_shared<const RouterMetadata> ());
 			m_Buffer = buf;
 			if (m_Buffer) m_Buffer->SetBufferLen (len);
 			ReadFromBuffer (true);
@@ -1000,6 +1003,7 @@ namespace data
 		bool valid = true;
 		std::string family;
 		std::string familySignature;
+		std::string versionText;
 		bool hasFamilySignature = false;
 		uint8_t caps = 0;
 		char bandwidthCap = 0;
@@ -1040,7 +1044,10 @@ namespace data
 			if (key == "caps") ExtractCaps (value, caps, bandwidthCap, congestion);
 			// extract version
 			else if (key == ROUTER_INFO_PROPERTY_VERSION)
+			{
 				version = ParseRouterVersion (value);
+				if (value.size () <= 64) versionText.assign (value);
+			}
 			// check netId
 			else if (key == ROUTER_INFO_PROPERTY_NETID)
 			{
@@ -1086,6 +1093,14 @@ namespace data
 		// a tolerated unsorted "family.sig" before "family" must not disable
 		// the family binding.
 		FamilyID familyID = 0;
+		FamilyVerificationStatus familyStatus = FamilyVerificationStatus::NoFamily;
+		if (!family.empty ())
+		{
+			if (!hasFamilySignature)
+				familyStatus = FamilyVerificationStatus::NoSignature;
+			else
+				familyStatus = netdb.GetFamilies ().ClassifyFamily (family, GetIdentHash (), familySignature);
+		}
 		if (hasFamilySignature)
 		{
 			if (netdb.GetFamilies ().VerifyFamily (family, GetIdentHash (), familySignature)) // TODO
@@ -1096,6 +1111,8 @@ namespace data
 				valid = false;
 			}
 		}
+		if (family.size () > 64 && !family.empty ())
+			familyStatus = FamilyVerificationStatus::UnknownFamily;
 
 		// Java accepts a fresh signature-valid RouterInfo with no addresses
 		// (or only an address style it does not use) for up to 54 minutes;
@@ -1120,6 +1137,11 @@ namespace data
 		m_BandwidthCap.store (bandwidthCap);
 		m_Congestion.store (congestion);
 		m_FamilyID.store (familyID);
+		auto metadata = std::make_shared<RouterMetadata> ();
+		metadata->version = versionText;
+		metadata->familyName = family.size () <= 64 ? family : std::string ();
+		metadata->familyStatus = familyStatus;
+		m_Metadata.Store (std::move (metadata));
 		m_SupportedTransports.store (supportedTransports);
 		m_ReachableTransports.store (reachableTransports);
 		m_PublishedTransports.store (publishedTransports);

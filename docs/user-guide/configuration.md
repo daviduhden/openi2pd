@@ -595,6 +595,30 @@ openbsd.unveil_file                    | Optional unveil path list; the applied 
 Runtime router bans added from the TUI (`ADMIN NETDB-BAN`) are held in memory
 only and are cleared when the daemon restarts.
 
+### Sybil analysis options
+
+Bounded periodic Sybil scoring is implemented natively from Java 2.14.1
+formulas over an immutable NetDb snapshot (floodfills by default). It is
+memory-only, never edits the operator blocklist and resolves no hostnames.
+Scoring currently covers IPv4/IPv6 concentration, local network proximity,
+closest floodfill pairs, routing-key/self proximity, family status,
+version/capabilities and runtime bans; Java profile first-heard/lookup
+failure points and persisted `blocklist-sybil.txt` compatibility remain
+explicit residuals.
+
+Option                                 | Description
+-------------------------------------- | --------------------------------------
+sybil.frequencyhours                   | Hours between bounded periodic analyses; `0` disables and any nonzero value is clamped to at least 1 hour (default: 24).
+sybil.threshold                        | Minimum score for report/opt-in blocking; clamped to at least 12.01 (default: 50).
+sybil.analyzeall                       | Score all known routers instead of floodfills only (default: false).
+sybil.enableblocking                   | Opt in to timed, memory-only router-hash bans for entries at/above threshold; never writes the operator blocklist (default: false).
+sybil.blockhours                       | Memory-only Sybil ban duration in hours, clamped to 1-720 (default: 168).
+
+The first run waits at least 15 s and the 75-minute minimum-uptime delay
+from Java scheduling. `ADMIN SYBIL-RUN` (or `ALL`) triggers a single-flight
+manual run without blocking the admin thread. Use `SYBIL [limit]` for the
+bounded plain-text report; no analysis files are persisted.
+
 ### Addressbook options
 
 Option                                 | Description

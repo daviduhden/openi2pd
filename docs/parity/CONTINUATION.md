@@ -53,9 +53,9 @@ policy and no-desktop-JVM rule.
   None of that historical evidence validates the current uncommitted
   worktree. The published 4.1.0 tag/release remains historical validated
   evidence, not a new release.
-- Structured register after the 2026-12-25 static continuation:
-  138 features, 250 unique proposals in 335 batch rows (latest status:
-  PARTIAL 155, IMPLEMENTED 78, DISCOVERED 17). Data files:
+- Structured register after the 2026-12-25b static continuation:
+  138 features, 250 unique proposals in 339 batch rows (latest status:
+  PARTIAL 158, IMPLEMENTED 79, DISCOVERED 13). Data files:
   `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
   All current-worktree implementation, feature and prepared-test rows
   remain Implemented / static, Pending CI compilation and Pending CI
@@ -149,6 +149,22 @@ contracts. Tracking/parity documentation and registers were synchronized
 to this state (`TODO.md`, `ROADMAP.md`, `PROGRESS.md`, `CHANGELOG.md`,
 `docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`, `docs/parity/**`);
 this is documentation synchronization, not validation.
+
+The December 25b static continuation (`static-2026-12-25b`, 4 transition
+rows and `TEST-2044`..`TEST-2048`) adds the bounded native Sybil v1
+analyzer/service/typed admin/TUI path and opt-in timed hash bans
+(`PROP-2002`, PARTIAL with profile/persistence/Android residuals),
+destination negative cache and I2CP bad-destination classification
+(`PROP-2007`, IMPLEMENTED), runtime typed service lifecycle for
+SAM/BOB/I2CP/I2PControl plus TUI toggle and additive SERVICES rows
+(`PROP-2019`, PARTIAL with Android pending), and the pure deterministic
+Identicon/RandomArt renderer library with MIT/OpenSSH provenance
+(`PROP-2026`, PARTIAL with TUI/Android presentation pending). It also
+closes the BEP 10 temporary `string_view` and registered streaming
+fixture lifetime regressions and the Windows missing-parent credential
+absence path. All remain Implemented / static, Pending CI compilation and
+Pending CI tests; the current matrix is not yet validated on this
+worktree.
 
 ## Next concrete tasks
 

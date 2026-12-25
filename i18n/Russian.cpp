@@ -1267,6 +1267,12 @@ namespace i18n
 			{ "o / O                   toggle comment text / ratings display",
 				"o / O                   переключить текст / оценки комментариев" },
 			{ "running", "работает" },
+			{ "Sybil analysis", "Анализ Sybil" },
+			{ "y/Y run Sybil analysis (ALL includes all routers)", "y/Y запустить анализ Sybil (ALL включает все маршрутизаторы)" },
+			{ "Runtime services (k toggle)", "Служебные сервисы (k переключить)" },
+			{ "Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): ", "Идентификатор и состояние службы (sam|bob|i2cp|i2pcontrol ON|OFF): " },
+			{ "Run Sybil analysis including all routers? [y/N] ", "Запустить анализ Sybil для всех маршрутизаторов? [д/Н] " },
+			{ "Run Sybil analysis? [y/N] ", "Запустить анализ Sybil? [д/Н] " },
 		};
 
 		static const std::map<std::string, std::vector<std::string>> plurals {

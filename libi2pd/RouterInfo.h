@@ -543,6 +543,33 @@ namespace data
 		FamilyID VerifiedFamily () const { return m_FamilyID.load (); }
 		bool IsSameFamily (const RouterInfo & other) const { return IsFamily (other.m_FamilyID.load ()); };
 
+		/// Bounded parsed metadata for local diagnostics and Sybil
+		/// analysis. It is an immutable snapshot replaced only after a
+		/// complete RouterInfo validation, so readers never observe a
+		/// partially updated family/version classification.
+		struct RouterMetadata
+		{
+			std::string version;
+			std::string familyName;
+			FamilyVerificationStatus familyStatus = FamilyVerificationStatus::NoFamily;
+		};
+		std::shared_ptr<const RouterMetadata> GetMetadata () const { return m_Metadata.Load (); };
+		std::string GetVersionString () const
+		{
+			auto metadata = GetMetadata ();
+			return metadata ? metadata->version : std::string ();
+		};
+		FamilyVerificationStatus GetFamilyStatus () const
+		{
+			auto metadata = GetMetadata ();
+			return metadata ? metadata->familyStatus : FamilyVerificationStatus::NoFamily;
+		};
+		std::string GetFamilyName () const
+		{
+			auto metadata = GetMetadata ();
+			return metadata ? metadata->familyName : std::string ();
+		};
+
 		// implements RoutingDestination
 		std::shared_ptr<const IdentityEx> GetIdentity () const { return m_RouterIdentity; };
 		bool Encrypt (const uint8_t * data, uint8_t * encrypted) const;
@@ -606,6 +633,7 @@ namespace data
 
 	private:
 		std::atomic<FamilyID> m_FamilyID;
+		mutable i2p::util::AtomicSharedPtr<const RouterMetadata> m_Metadata;
 		std::shared_ptr<const IdentityEx> m_RouterIdentity;
 		std::shared_ptr<Buffer> m_Buffer;
 		std::atomic<uint64_t> m_Timestamp; // in milliseconds
