@@ -129,6 +129,9 @@ public final class RouterControlCodecTest {
                 "ADMIN PRIVATE-REMOVE 1 strict site.i2p", "ADMIN PRIVATE-BIND 1 shadow site.i2p " + "A".repeat(516),
                 "ADMIN ADDRESS-CAS 1 site.i2p " + "A".repeat(516),
                 "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2/2", "ADDRESS-PENDING",
+                "ADDRESS-CONFLICTS", "ADDRESS-CONFLICTS 200",
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 site.i2p " + "a".repeat(52),
+                "ADMIN ADDRESS-CONFLICT-KEEP 1 site.i2p " + "a".repeat(52),
                 "ADMIN ADDRESS-APPROVE " + "f".repeat(32))) {
             assertEquals(RouterControlOp.REVIEW,
                     RouterControlOp.decode(review, 0, 0, new String[]{line}));
@@ -142,7 +145,12 @@ public final class RouterControlCodecTest {
                 "ADMIN LOG-WINDOW 8 5 300",
                 "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2",
                 "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2/2/2",
-                "ADMIN NETWORK-POLICY 1/100/100/200/-3/3/2/2")) {
+                "ADMIN NETWORK-POLICY 1/100/100/200/-3/3/2/2",
+                "ADDRESS-CONFLICTS 0", "ADDRESS-CONFLICTS 201",
+                "ADMIN ADDRESS-CONFLICT-ADOPT 0 site.i2p " + "a".repeat(52),
+                "ADMIN ADDRESS-CONFLICT-KEEP 18446744073709551616 site.i2p "
+                        + "a".repeat(52),
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 site.i2p " + "A".repeat(52))) {
             assertNull(RouterControlOp.decode(review, 0, 0, new String[]{line}));
         }
     }

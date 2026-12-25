@@ -104,6 +104,7 @@ public final class AddressBookFragment extends Fragment {
         button(content, R.string.address_book_block, ignored -> blockDialog());
         button(content, R.string.address_book_blocked_list, ignored -> blockedDialog());
         button(content, R.string.book_review, ignored -> review(""));
+        button(content, R.string.address_book_conflicts, ignored -> loadConflicts());
         button(content, R.string.hosts_import, ignored -> chooseDocument(null));
         button(content, R.string.hosts_export, ignored -> filterExport());
         rows = new LinearLayout(requireContext());
@@ -807,6 +808,131 @@ public final class AddressBookFragment extends Fragment {
                                 .setNegativeButton(R.string.action_cancel, null));
                     })
                     .setNegativeButton(R.string.action_cancel, null));
+        });
+    }
+
+    /*
+     * Load one bounded conflict snapshot. The captured revision fences
+     * every later action; a malformed or failed snapshot is never retried
+     * automatically and never offers a resolution.
+     */
+    private void loadConflicts() {
+        if (busy || status == null)
+            return;
+        busy = true;
+        status.setText(R.string.address_book_conflicts_loading);
+        int expected = generation;
+        model.addressReview("ADDRESS-CONFLICTS 200", raw -> {
+            if (expected != generation || status == null || !isAdded())
+                return;
+            busy = false;
+            var page = RuntimeAdminPolicy.addressConflicts(raw);
+            if (page == null) {
+                status.setText(R.string.address_book_conflict_failed);
+                return;
+            }
+            if (page.rows().isEmpty()) {
+                status.setText(page.truncated()
+                        ? R.string.address_book_conflicts_truncated
+                        : R.string.address_book_conflicts_empty);
+                return;
+            }
+            if (page.truncated())
+                status.setText(R.string.address_book_conflicts_truncated);
+            else
+                status.setText("");
+            showConflictList(page);
+        });
+    }
+
+    private void showConflictList(RuntimeAdminPolicy.AddressConflictPage page) {
+        var token = dialogs.token();
+        if (!maySubmitDialog(token))
+            return;
+        String none = getString(R.string.address_book_conflict_none);
+        String[] labels = new String[page.rows().size()];
+        for (int i = 0; i < labels.length; ++i) {
+            var row = page.rows().get(i);
+            labels[i] = getString(R.string.address_book_conflict_row, row.name(), row.offered(),
+                    row.current().isEmpty() ? none : row.current());
+        }
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.address_book_conflicts)
+                .setItems(labels, (dialog, which) -> {
+                    if (!maySubmitDialog(token) || which < 0 || which >= page.rows().size())
+                        return;
+                    showConflictActions(token, page.revision(), page.rows().get(which));
+                })
+                .setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void showConflictActions(UiDialogEpoch.Token token, String revision,
+            RuntimeAdminPolicy.AddressConflict row) {
+        if (!maySubmitDialog(token))
+            return;
+        String none = getString(R.string.address_book_conflict_none);
+        String unknown = getString(R.string.address_book_conflict_unknown_source);
+        String details = getString(R.string.address_book_conflict_details, row.name(),
+                row.offered(), row.current().isEmpty() ? none : row.current(),
+                row.offeredSource().isEmpty() ? unknown : row.offeredSource(),
+                row.currentSource().isEmpty() ? unknown : row.currentSource());
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.address_book_conflict_actions)
+                .setMessage(details)
+                .setPositiveButton(R.string.address_book_conflict_adopt,
+                        (dialog, which) -> confirmConflict(token, revision, row, true))
+                .setNeutralButton(R.string.address_book_conflict_keep,
+                        (dialog, which) -> confirmConflict(token, revision, row, false))
+                .setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void confirmConflict(UiDialogEpoch.Token token, String revision,
+            RuntimeAdminPolicy.AddressConflict row, boolean adopt) {
+        if (!maySubmitDialog(token))
+            return;
+        int title = adopt ? R.string.address_book_conflict_adopt
+                          : R.string.address_book_conflict_keep;
+        String message = adopt
+                ? getString(R.string.address_book_conflict_adopt_confirm,
+                        row.name(), row.offered())
+                : getString(R.string.address_book_conflict_keep_confirm,
+                        row.name(), row.offered());
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(title)
+                .setMessage(message)
+                .setPositiveButton(title, (dialog, which) -> {
+                    if (!maySubmitDialog(token))
+                        return;
+                    String command = RuntimeAdminPolicy.conflictCommand(
+                            revision, row.name(), row.offered(), adopt);
+                    if (command == null) {
+                        status.setText(R.string.address_book_conflict_failed);
+                        return;
+                    }
+                    submitConflict(token, command, adopt);
+                })
+                .setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void submitConflict(UiDialogEpoch.Token token, String command, boolean adopt) {
+        if (!maySubmitDialog(token))
+            return;
+        busy = true;
+        int expected = generation;
+        model.addressReview(command, result -> {
+            if (expected != generation || !isAdded() || status == null)
+                return;
+            busy = false;
+            String reply = result == null ? "" : result;
+            if (reply.contains("\nresult=ok\n")) {
+                status.setText(adopt ? R.string.address_book_conflict_adopted
+                                     : R.string.address_book_conflict_kept);
+                refresh();
+            } else if (reply.contains("\nresult=accepted\n")) {
+                status.setText(R.string.book_queued);
+            } else {
+                status.setText(R.string.address_book_conflict_failed);
+            }
         });
     }
 

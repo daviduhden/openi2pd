@@ -837,6 +837,156 @@ public class RuntimeAdminPolicyTest {
                 new String[] {"sybil-run", "all"}));
     }
 
+    @Test
+    public void conflictSnapshotsValidateEveryFieldTogether() {
+        String offered = "a".repeat(52);
+        String current = "b".repeat(51) + "q";
+        var page = RuntimeAdminPolicy.addressConflicts(
+                "revision=18446744073709551615\nconflict.count=1\n"
+                        + "conflict.truncated=0\nconflict=site.i2p|" + offered
+                        + "|" + current + "|feed.example.i2p|-\n");
+        assertEquals("18446744073709551615", page.revision());
+        assertFalse(page.truncated());
+        assertEquals(1, page.rows().size());
+        var parsed = page.rows().get(0);
+        assertEquals("site.i2p", parsed.name());
+        assertEquals(offered, parsed.offered());
+        assertEquals(current, parsed.current());
+        assertEquals("feed.example.i2p", parsed.offeredSource());
+        assertEquals("", parsed.currentSource());
+
+        var empty = RuntimeAdminPolicy.addressConflicts(
+                "revision=1\nconflict.count=0\nconflict.truncated=0\n");
+        assertTrue(empty.rows().isEmpty());
+        assertFalse(empty.truncated());
+        var truncated = RuntimeAdminPolicy.addressConflicts(
+                "revision=2\nconflict.count=0\nconflict.truncated=1\n");
+        assertTrue(truncated.rows().isEmpty());
+        assertTrue(truncated.truncated());
+
+        var missing = RuntimeAdminPolicy.addressConflicts(
+                "revision=3\nconflict.count=1\nconflict.truncated=0\n"
+                        + "conflict=site.i2p|" + offered + "|-|-|-\n");
+        assertEquals("", missing.rows().get(0).current());
+        assertEquals("", missing.rows().get(0).offeredSource());
+        assertEquals("", missing.rows().get(0).currentSource());
+
+        String longestName = "a".repeat(63) + ".i2p";
+        String longestSource = "x".repeat(256);
+        var boundary = RuntimeAdminPolicy.addressConflicts(
+                "revision=4\nconflict.count=1\nconflict.truncated=0\nconflict="
+                        + longestName + "|" + offered + "|-|" + longestSource + "|-\n");
+        assertEquals(longestName, boundary.rows().get(0).name());
+        assertEquals(longestSource, boundary.rows().get(0).offeredSource());
+
+        StringBuilder full = new StringBuilder(
+                "revision=7\nconflict.count=200\nconflict.truncated=0\n");
+        String alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+        for (int i = 0; i < 200; ++i) {
+            String label = "" + alphabet.charAt(i / 32)
+                    + alphabet.charAt(i % 32) + "a".repeat(50);
+            full.append("conflict=site").append(i).append(".i2p|").append(label)
+                    .append("|-|feed.example.i2p|-\n");
+        }
+        var fullPage = RuntimeAdminPolicy.addressConflicts(full.toString());
+        assertEquals(200, fullPage.rows().size());
+        assertEquals("site199.i2p", fullPage.rows().get(199).name());
+        assertNull(RuntimeAdminPolicy.addressConflicts(
+                full.toString().replace("conflict.count=200", "conflict.count=201")));
+        assertNull(RuntimeAdminPolicy.addressConflicts(
+                full.toString() + "conflict=extra.i2p|" + offered + "|-|-|-\n"));
+
+        String secondOffered = "b".repeat(51) + "q";
+        var multi = RuntimeAdminPolicy.addressConflicts(
+                "revision=9\nconflict.count=2\nconflict.truncated=0\n"
+                        + "conflict=site.i2p|" + offered + "|-|-|-\n"
+                        + "conflict=site.i2p|" + secondOffered + "|-|-|-\n");
+        assertEquals(2, multi.rows().size());
+
+        var escapedSlash = RuntimeAdminPolicy.addressConflicts(
+                "revision=5\nconflict.count=1\nconflict.truncated=0\n"
+                        + "conflict=site.i2p|" + offered + "|-|feed\\\\example.i2p|-\n");
+        assertEquals("feed\\example.i2p", escapedSlash.rows().get(0).offeredSource());
+
+        String valid = "revision=42\nconflict.count=1\nconflict.truncated=0\n"
+                + "conflict=site.i2p|" + offered + "|-|feed.example.i2p|-\n";
+        for (String invalid : new String[] {
+                null, "", "revision=1\nconflict.count=0\n",
+                valid.substring(0, valid.length() - 1),
+                valid.replace("revision=42", "revision=0"),
+                valid.replace("revision=42", "revision=042"),
+                valid.replace("revision=42", "revision=18446744073709551616"),
+                valid.replace("conflict.count=1", "conflict.count=0"),
+                valid.replace("conflict.count=1", "conflict.count=2"),
+                valid.replace("conflict.count=1", "conflict.count=01"),
+                valid.replace("conflict.count=1", "conflict.count=201"),
+                valid.replace("conflict.truncated=0", "conflict.truncated=2"),
+                valid.replace("conflict.truncated=0\n", ""),
+                valid.replace("conflict.count=1\n", ""),
+                valid.replace("revision=42\n", ""),
+                valid + "revision=43\n",
+                valid + "conflict.count=1\n",
+                valid + "conflict.truncated=0\n",
+                valid + "unknown=1\n",
+                valid.replace("revision=42\n", "revision=42\n\n"),
+                valid.replace("conflict.count=1\n", "conflict.count=1\nbroken\n"),
+                valid.replace("|-|feed.example.i2p|-", "|-|feed.example.i2p"),
+                valid.replace("site.i2p", "a".repeat(64) + ".i2p"),
+                valid.replace("site.i2p", "site.i2p."),
+                valid.replace("site.i2p", "site.b32.i2p"),
+                valid.replace("site.i2p", "proxy.i2p"),
+                valid.replace("site.i2p", "a--b.i2p"),
+                valid.replace("site.i2p", "-site.i2p"),
+                valid.replace("site.i2p", "site.i2p\n"),
+                valid.replace(offered, "a".repeat(51) + "b"),
+                valid.replace(offered, "A".repeat(52)),
+                valid.replace(offered, "a".repeat(51) + "1"),
+                valid.replace(offered, offered + "a"),
+                valid.replace(offered, offered.substring(1)),
+                valid.replace("|feed.example.i2p|", "|" + "x".repeat(257) + "|"),
+                valid.replace("|feed.example.i2p|", "|feed\u0001.example.i2p|"),
+                valid.replace("|feed.example.i2p|", "|feed\u202e.example.i2p|"),
+                valid.replace("|feed.example.i2p|", "|feed\u2028.example.i2p|"),
+                valid.replace("|feed.example.i2p|", "|feed\ud800.example.i2p|"),
+                valid.replace("|feed.example.i2p|", "||"),
+                valid.replace("|-|feed.example.i2p|-", "|not-a-label|feed.example.i2p|-"),
+                valid.replace("|-|feed.example.i2p|-", "||feed.example.i2p|-"),
+                valid.replace("|feed.example.i2p|-", "|feed.example.i2p|-|extra"),
+                "revision=42\nconflict.count=2\nconflict.truncated=0\n"
+                        + "conflict=site.i2p|" + offered + "|-|-|-\n"
+                        + "conflict=site.i2p|" + offered + "|-|-|-\n",
+                "revision=42\nconflict.count=2\nconflict.truncated=0\n"
+                        + "conflict=site.i2p|" + offered + "|-|-|-\n"
+                        + "conflict=bad|" + offered + "|-|-|-\n",
+                "revision=42\nconflict.count=1\nconflict.truncated=0\n"
+                        + "conflict=site.i2p|" + offered + "|-|feed\\.example.i2p|-\n",
+                "revision=42\nconflict.count=0\nconflict.truncated=0\n"
+                        + "x".repeat(256 * 1024)})
+            assertNull(RuntimeAdminPolicy.addressConflicts(invalid));
+    }
+
+    @Test
+    public void conflictCommandsUseOnlyCapturedSnapshotOperands() {
+        String label = "a".repeat(52);
+        String adopt = RuntimeAdminPolicy.conflictCommand("42", "site.i2p", label, true);
+        String keep = RuntimeAdminPolicy.conflictCommand(
+                "18446744073709551615", "Site.I2P", label, false);
+        assertEquals("ADMIN ADDRESS-CONFLICT-ADOPT 42 site.i2p " + label, adopt);
+        assertEquals("ADMIN ADDRESS-CONFLICT-KEEP 18446744073709551615 Site.I2P " + label, keep);
+        assertTrue(RuntimeAdminPolicy.validAddressConflictCommand(adopt, true));
+        assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(adopt, false));
+        assertTrue(RuntimeAdminPolicy.validAddressConflictCommand(keep, false));
+        assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(keep, true));
+        assertNull(RuntimeAdminPolicy.conflictCommand("0", "site.i2p", label, true));
+        assertNull(RuntimeAdminPolicy.conflictCommand("18446744073709551616", "site.i2p", label, true));
+        assertNull(RuntimeAdminPolicy.conflictCommand("42", "site", label, true));
+        assertNull(RuntimeAdminPolicy.conflictCommand("42", "site.i2p", "A".repeat(52), true));
+        assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(adopt + " extra", true));
+        assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(adopt + "\n", true));
+        assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(
+                "ADDRESS-CONFLICT-ADOPT 42 site.i2p " + label, true));
+    }
+
     private static String sybilHeader() {
         return "sybil.available=1\n"
                 + "sybil.enabled=1\n"

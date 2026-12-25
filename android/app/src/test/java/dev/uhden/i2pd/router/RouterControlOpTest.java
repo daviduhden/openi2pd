@@ -149,6 +149,39 @@ public final class RouterControlOpTest {
     }
 
     @Test
+    public void conflictReviewsAndResolutionsAreClosed() {
+        var review = RouterControlOp.REVIEW;
+        String name = "site.i2p";
+        String label = "a".repeat(52);
+        for (String line : new String[] {
+                "ADDRESS-CONFLICTS", "ADDRESS-CONFLICTS 1", "ADDRESS-CONFLICTS 200",
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 " + name + " " + label,
+                "ADMIN ADDRESS-CONFLICT-KEEP 18446744073709551615 Site.I2P " + label})
+            assertEquals(review, RouterControlOp.decode(review.code, 0, 0,
+                    new String[] {line}));
+        for (String line : new String[] {
+                "ADDRESS-CONFLICTS 0", "ADDRESS-CONFLICTS 01", "ADDRESS-CONFLICTS 201",
+                "ADDRESS-CONFLICTS 1 extra", "ADDRESS-CONFLICTS 200\n",
+                "ADMIN ADDRESS-CONFLICT-ADOPT 0 " + name + " " + label,
+                "ADMIN ADDRESS-CONFLICT-KEEP 0 " + name + " " + label,
+                "ADMIN ADDRESS-CONFLICT-ADOPT 18446744073709551616 " + name + " " + label,
+                "ADMIN ADDRESS-CONFLICT-ADOPT 01 " + name + " " + label,
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 " + name,
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 " + name + " " + label + " extra",
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42  " + name + " " + label,
+                "ADDRESS-CONFLICT-ADOPT 42 " + name + " " + label,
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 site " + label,
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 http://site.i2p " + label,
+                "ADMIN ADDRESS-CONFLICT-KEEP 42 proxy.i2p " + label,
+                "ADMIN ADDRESS-CONFLICT-KEEP 42 a--b.i2p " + label,
+                "ADMIN ADDRESS-CONFLICT-KEEP 42 site.i2p " + "A".repeat(52),
+                "ADMIN ADDRESS-CONFLICT-KEEP 42 site.i2p " + "a".repeat(51) + "b",
+                "ADMIN ADDRESS-CONFLICT-KEEP 42 site.i2p " + "a".repeat(51) + "1",
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 " + name + " " + label + "\n"})
+            assertNull(RouterControlOp.decode(review.code, 0, 0, new String[] {line}));
+    }
+
+    @Test
     public void reviewRevisionAndOperandBoundsStayCanonical() {
         var review = RouterControlOp.REVIEW;
         assertEquals(review, RouterControlOp.decode(review.code, 0, 0,

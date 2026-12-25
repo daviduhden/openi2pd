@@ -111,12 +111,16 @@ public final class I2PD_JNI {
      *                bytes, without forbidden controls
      * @param createdBy optional UTF-8 created-by text, at most 255
      *                  bytes, without forbidden controls
+     * @param webSeeds optional BEP 19 I2P HTTP web-seed URLs, at most
+     *                 32 distinct URLs of 2048 bytes each and a raw
+     *                 url-list budget of 16384 bytes; rejected for
+     *                 private torrents
      * @return encoded metainfo, or {@code null} if validation or
      *                 encoding fails
      */
     public static native byte[] buildTorrentMetadata(byte[] name, byte[][] paths, long[] lengths,
             int pieceLength, byte[] hashes, byte[][] trackers, boolean privateTorrent,
-            byte[] comment, byte[] createdBy);
+            byte[] comment, byte[] createdBy, byte[][] webSeeds);
 
     /**
      * Install the process-owned Java SAF bridge after claiming the

@@ -271,6 +271,232 @@ final class RuntimeAdminPolicy {
         return token.equals(noteToken(text)) ? new AddressNote(revisionText, text) : null;
     }
 
+    /* Bounded address-book merge-conflict snapshot limits. */
+    static final int MAX_ADDRESS_CONFLICTS = 200;
+    private static final int MAX_ADDRESS_CONFLICT_RESPONSE = 256 * 1024;
+    private static final int MAX_CONFLICT_SOURCE_BYTES = 256;
+
+    /** One validated public conflict row; labels and host sources only. */
+    record AddressConflict(String name, String offered, String current,
+            String offeredSource, String currentSource) {}
+
+    /** One revision-fenced conflict snapshot validated all-or-nothing. */
+    record AddressConflictPage(String revision, boolean truncated,
+            List<AddressConflict> rows) {}
+
+    /**
+     * Build the closed conflict-resolution command from captured snapshot
+     * operands. Only a nonzero revision, safe host name and canonical
+     * 52-character base32 label are accepted.
+     */
+    static String conflictCommand(String revision, String name, String offered, boolean adopt) {
+        if (!validRevision(revision) || !addressHostName(name) || !addressLabel(offered))
+            return null;
+        return (adopt ? "ADMIN ADDRESS-CONFLICT-ADOPT " : "ADMIN ADDRESS-CONFLICT-KEEP ")
+                + revision + " " + name + " " + offered;
+    }
+
+    /** Validate the exact conflict command before Binder/JNI dispatch. */
+    static boolean validAddressConflictCommand(String line, boolean adopt) {
+        if (line == null) return false;
+        String prefix = adopt ? "ADMIN ADDRESS-CONFLICT-ADOPT "
+                              : "ADMIN ADDRESS-CONFLICT-KEEP ";
+        if (!line.startsWith(prefix)) return false;
+        String[] parts = line.substring(prefix.length()).split(" ", -1);
+        if (parts.length != 3 || !validRevision(parts[0])
+                || !addressHostName(parts[1]) || !addressLabel(parts[2]))
+            return false;
+        return line.equals(conflictCommand(parts[0], parts[1], parts[2], adopt));
+    }
+
+    /*
+     * Parse one bounded ADDRESS-CONFLICTS response. Any malformed,
+     * duplicate, missing, zero/overflowed, oversized, control-bearing or
+     * unknown field rejects the entire snapshot, so the UI never binds an
+     * action to a partially validated revision.
+     */
+    static AddressConflictPage addressConflicts(String raw) {
+        if (raw == null || raw.isEmpty() || raw.length() > MAX_ADDRESS_CONFLICT_RESPONSE
+                || !raw.endsWith("\n"))
+            return null;
+        String[] lines = raw.split("\n", -1);
+        if (lines.length < 4) return null;
+        String revision = null;
+        int count = -1;
+        Boolean truncated = null;
+        List<AddressConflict> rows = new ArrayList<>();
+        var keys = new java.util.HashSet<String>();
+        for (int i = 0; i < lines.length - 1; ++i) {
+            String line = lines[i];
+            if (line.isEmpty()) return null;
+            int split = line.indexOf('=');
+            if (split <= 0) return null;
+            String name = line.substring(0, split);
+            String value = unescapeField(line.substring(split + 1));
+            if (value == null) return null;
+            switch (name) {
+                case "revision" -> {
+                    if (revision != null || !validRevision(value)) return null;
+                    revision = value;
+                }
+                case "conflict.count" -> {
+                    if (count >= 0 || !value.matches("0|[1-9][0-9]{0,2}")) return null;
+                    count = Integer.parseInt(value);
+                    if (count > MAX_ADDRESS_CONFLICTS) return null;
+                }
+                case "conflict.truncated" -> {
+                    if (truncated != null || (!value.equals("0") && !value.equals("1")))
+                        return null;
+                    truncated = value.equals("1");
+                }
+                case "conflict" -> {
+                    if (rows.size() >= MAX_ADDRESS_CONFLICTS) return null;
+                    var row = conflictRow(value, keys);
+                    if (row == null) return null;
+                    rows.add(row);
+                }
+                default -> return null;
+            }
+        }
+        if (revision == null || count < 0 || truncated == null || count != rows.size())
+            return null;
+        return new AddressConflictPage(revision, truncated, Collections.unmodifiableList(rows));
+    }
+
+    private static AddressConflict conflictRow(String value, java.util.Set<String> keys) {
+        String[] fields = value.split("\\|", -1);
+        if (fields.length != 5 || !addressHostName(fields[0]) || !addressLabel(fields[1]))
+            return null;
+        String current = fields[2];
+        if (current.equals("-")) current = "";
+        else if (!addressLabel(current)) return null;
+        String offeredSource = conflictSource(fields[3]);
+        String currentSource = conflictSource(fields[4]);
+        if (offeredSource == null || currentSource == null) return null;
+        if (!keys.add(fields[0] + "|" + fields[1])) return null;
+        return new AddressConflict(fields[0], fields[1], current, offeredSource, currentSource);
+    }
+
+    private static String unescapeField(String value) {
+        if (value.indexOf('\\') < 0) return value;
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); ++i) {
+            char ch = value.charAt(i);
+            if (ch != '\\') {
+                out.append(ch);
+                continue;
+            }
+            if (++i >= value.length()) return null;
+            char escaped = value.charAt(i);
+            if (escaped == 'n') out.append('\n');
+            else if (escaped == 'r') out.append('\r');
+            else if (escaped == '\\') out.append('\\');
+            else return null;
+        }
+        return out.toString();
+    }
+
+    private static String conflictSource(String value) {
+        if (value.equals("-")) return "";
+        if (value.isEmpty()) return null;
+        return safeSourceBytes(value) > 0 ? value : null;
+    }
+
+    /* Safe printable UTF-8 source label within the native 256-byte bound. */
+    private static int safeSourceBytes(String value) {
+        int bytes = 0;
+        for (int i = 0; i < value.length(); ++i) {
+            char ch = value.charAt(i);
+            int codePoint;
+            if (Character.isHighSurrogate(ch)) {
+                if (i + 1 >= value.length() || !Character.isLowSurrogate(value.charAt(i + 1)))
+                    return -1;
+                codePoint = Character.toCodePoint(ch, value.charAt(++i));
+            } else if (Character.isLowSurrogate(ch)) {
+                return -1;
+            } else {
+                codePoint = ch;
+            }
+            if (Character.isISOControl(codePoint) || codePoint == 0x2028
+                    || codePoint == 0x2029 || (codePoint >= 0x202a && codePoint <= 0x202e)
+                    || (codePoint >= 0x2066 && codePoint <= 0x2069)
+                    || codePoint == 0x200e || codePoint == 0x200f || codePoint == 0x061c
+                    || Character.getType(codePoint) == Character.FORMAT)
+                return -1;
+            if (codePoint < 0x80) bytes += 1;
+            else if (codePoint < 0x800) bytes += 2;
+            else if (codePoint < 0x10000) bytes += 3;
+            else bytes += 4;
+            if (bytes > MAX_CONFLICT_SOURCE_BYTES) return -1;
+        }
+        return bytes;
+    }
+
+    private static char lowerAscii(char ch) {
+        return ch >= 'A' && ch <= 'Z' ? (char) (ch - 'A' + 'a') : ch;
+    }
+
+    /* Mirror TuiProtocol::AddressHostName for typed resolution operands. */
+    private static boolean addressHostName(String value) {
+        if (value == null || value.length() < 5 || value.length() > 67) return false;
+        int size = value.length();
+        if (value.charAt(size - 4) != '.' || lowerAscii(value.charAt(size - 3)) != 'i'
+                || value.charAt(size - 2) != '2' || lowerAscii(value.charAt(size - 1)) != 'p')
+            return false;
+        String core = value.substring(0, size - 4);
+        if (core.isEmpty() || core.charAt(0) == '.' || core.charAt(core.length() - 1) == '.')
+            return false;
+        boolean last = false;
+        int start = 0;
+        while (start <= core.length()) {
+            int dot = core.indexOf('.', start);
+            int end = dot < 0 ? core.length() : dot;
+            last = dot < 0;
+            String label = core.substring(start, end);
+            if (label.isEmpty() || label.length() > 63
+                    || label.charAt(0) == '-' || label.charAt(label.length() - 1) == '-')
+                return false;
+            for (int i = 0; i < label.length(); ++i) {
+                char folded = lowerAscii(label.charAt(i));
+                if (!((folded >= 'a' && folded <= 'z')
+                        || (folded >= '0' && folded <= '9') || folded == '-'))
+                    return false;
+            }
+            boolean punycode = label.length() >= 4 && lowerAscii(label.charAt(0)) == 'x'
+                    && lowerAscii(label.charAt(1)) == 'n'
+                    && label.charAt(2) == '-' && label.charAt(3) == '-';
+            if (!punycode && label.contains("--")) return false;
+            if (last) break;
+            start = dot + 1;
+        }
+        if (!last) return false;
+        StringBuilder folded = new StringBuilder(core.length());
+        for (int i = 0; i < core.length(); ++i)
+            folded.append(lowerAscii(core.charAt(i)));
+        String normalized = folded.toString();
+        if (normalized.equals("b32") || normalized.endsWith(".b32")
+                || normalized.endsWith(".b33")) return false;
+        int lastDot = normalized.lastIndexOf('.');
+        String finalLabel = lastDot < 0 ? normalized : normalized.substring(lastDot + 1);
+        if (finalLabel.length() == 52) return false;
+        if (normalized.equals("proxy") || normalized.equals("router")
+                || normalized.equals("console")) return false;
+        return !normalized.endsWith(".proxy") && !normalized.endsWith(".router")
+                && !normalized.endsWith(".console");
+    }
+
+    /* Mirror TuiProtocol::AddressLabel for canonical base32 labels. */
+    private static boolean addressLabel(String value) {
+        if (value == null || value.length() != 52) return false;
+        char tail = value.charAt(51);
+        if (tail != 'a' && tail != 'q') return false;
+        for (int i = 0; i < 52; ++i) {
+            char ch = value.charAt(i);
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= '2' && ch <= '7'))) return false;
+        }
+        return true;
+    }
+
     static List<AddressDecision> decisions(String name, String raw) {
         List<AddressDecision> items = new ArrayList<>();
         if (raw == null || raw.length() > 32768 || name == null) return items;

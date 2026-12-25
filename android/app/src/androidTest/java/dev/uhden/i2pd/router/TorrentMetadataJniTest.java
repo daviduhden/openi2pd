@@ -30,19 +30,41 @@ public final class TorrentMetadataJniTest {
         return result.toString();
     }
 
+    private static byte[][] seeds(String... values) {
+        byte[][] result = new byte[values.length][];
+        for (int i = 0; i < values.length; ++i)
+            result[i] = utf8(values[i]);
+        return result;
+    }
+
+    private static byte[][] distinctSeeds(int count) {
+        byte[][] result = new byte[count][];
+        for (int i = 0; i < count; ++i)
+            result[i] = utf8("http://a.i2p/" + i);
+        return result;
+    }
+
+    private static byte[][] longDistinctSeeds(int count) {
+        String path = repeat("a", 2034);
+        byte[][] result = new byte[count][];
+        for (int i = 0; i < count; ++i)
+            result[i] = utf8("http://a.i2p/" + path + (char) ('a' + i));
+        return result;
+    }
+
     @Test
     public void singleFileAndSharedBoundaryMetadata() throws Exception {
         I2PD_JNI.loadLibraries();
         byte[] digest = MessageDigest.getInstance("SHA-1").digest(utf8("abcdef"));
         byte[] single = I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {6}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
-                new byte[0]);
+                new byte[0], new byte[0][]);
         assertNotNull(single);
         assertTrue(new String(single, StandardCharsets.ISO_8859_1).contains("6:lengthi6e"));
         byte[] multi =
                 I2PD_JNI.buildTorrentMetadata(utf8("folder"), new byte[][] {utf8("a"), utf8("b")},
                         new long[] {2, 4}, 1024 * 1024, digest, new byte[0][], false,
-                        new byte[0], new byte[0]);
+                        new byte[0], new byte[0], new byte[0][]);
         assertNotNull(multi);
         String encoded = new String(multi, StandardCharsets.ISO_8859_1);
         assertTrue(encoded.contains("5:filesl"));
@@ -55,16 +77,16 @@ public final class TorrentMetadataJniTest {
         byte[] digest = MessageDigest.getInstance("SHA-1").digest(utf8("a"));
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("folder"), new byte[][] {utf8("../outside")},
                 new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
-                new byte[0]));
+                new byte[0], new byte[0][]));
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {-1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
-                new byte[0]));
+                new byte[0], new byte[0][]));
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {1}, 1024 * 1024, digest, new byte[19], new byte[0][], false,
-                new byte[0], new byte[0]));
+                new byte[0], new byte[0], new byte[0][]));
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {Long.MAX_VALUE}, 1024 * 1024, digest, new byte[0][], false,
-                new byte[0], new byte[0]));
+                new byte[0], new byte[0], new byte[0][]));
     }
 
     @Test
@@ -79,13 +101,13 @@ public final class TorrentMetadataJniTest {
         byte[] digest = MessageDigest.getInstance("SHA-1").digest(new byte[paths.length]);
         assertNull(I2PD_JNI.buildTorrentMetadata(
                 utf8("folder"), paths, lengths, 1024 * 1024, digest, new byte[0][], false,
-                new byte[0], new byte[0]));
+                new byte[0], new byte[0], new byte[0][]));
         // The individual paths remain valid below the aggregate cap.
         byte[] smallDigest = MessageDigest.getInstance("SHA-1").digest(new byte[2]);
         assertNotNull(
                 I2PD_JNI.buildTorrentMetadata(utf8("folder"), new byte[][] {paths[0], paths[1]},
                         new long[] {1, 1}, 1024 * 1024, smallDigest, new byte[0][], false,
-                        new byte[0], new byte[0]));
+                        new byte[0], new byte[0], new byte[0][]));
     }
 
     @Test
@@ -95,10 +117,10 @@ public final class TorrentMetadataJniTest {
         String supplementary = "\uD83D\uDE00";
         assertNotNull(I2PD_JNI.buildTorrentMetadata(utf8(repeat(supplementary, 63)),
                 new byte[][] {utf8("")}, new long[] {1}, 1024 * 1024, digest, new byte[0][],
-                false, new byte[0], new byte[0]));
+                false, new byte[0], new byte[0], new byte[0][]));
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8(repeat(supplementary, 64)),
                 new byte[][] {utf8("")}, new long[] {1}, 1024 * 1024, digest, new byte[0][],
-                false, new byte[0], new byte[0]));
+                false, new byte[0], new byte[0], new byte[0][]));
     }
 
     @Test
@@ -107,7 +129,7 @@ public final class TorrentMetadataJniTest {
         byte[] digest = MessageDigest.getInstance("SHA-1").digest(utf8("abcdef"));
         byte[] withMetadata = I2PD_JNI.buildTorrentMetadata(utf8("source"),
                 new byte[][] {utf8("")}, new long[] {6}, 1024 * 1024, digest, new byte[0][],
-                false, utf8("hello\t\n"), utf8("openi2pd"));
+                false, utf8("hello\t\n"), utf8("openi2pd"), new byte[0][]);
         assertNotNull(withMetadata);
         String encoded = new String(withMetadata, StandardCharsets.ISO_8859_1);
         assertTrue(encoded.contains("7:comment7:hello\t\n"));
@@ -115,11 +137,12 @@ public final class TorrentMetadataJniTest {
         assertTrue(encoded.contains("13:creation datei"));
         byte[] absent = I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {6}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
-                new byte[0]);
+                new byte[0], new byte[0][]);
         assertNotNull(absent);
         String absentEncoded = new String(absent, StandardCharsets.ISO_8859_1);
         assertFalse(absentEncoded.contains("7:comment"));
         assertFalse(absentEncoded.contains("10:created by"));
+        assertFalse(absentEncoded.contains("8:url-list"));
         assertTrue(absentEncoded.contains("13:creation datei"));
         byte[] longestComment = new byte[1024];
         java.util.Arrays.fill(longestComment, (byte) 'a');
@@ -127,30 +150,110 @@ public final class TorrentMetadataJniTest {
         java.util.Arrays.fill(longestCreated, (byte) 'b');
         assertNotNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {6}, 1024 * 1024, digest, new byte[0][], false, longestComment,
-                longestCreated));
+                longestCreated, new byte[0][]));
         byte[] tooLongComment = new byte[1025];
         java.util.Arrays.fill(tooLongComment, (byte) 'a');
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {6}, 1024 * 1024, digest, new byte[0][], false, tooLongComment,
-                new byte[0]));
+                new byte[0], new byte[0][]));
         byte[] tooLongCreated = new byte[256];
         java.util.Arrays.fill(tooLongCreated, (byte) 'b');
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {6}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
-                tooLongCreated));
+                tooLongCreated, new byte[0][]));
         for (byte[] invalid : new byte[][] {new byte[] {(byte) 0xc3, 0x28}, new byte[] {0x01},
                      new byte[] {0x7f}, new byte[] {(byte) 0xc2, (byte) 0x80},
                      new byte[] {(byte) 0xed, (byte) 0xa0, (byte) 0x80}}) {
             assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                     new long[] {6}, 1024 * 1024, digest, new byte[0][], false, invalid,
-                    new byte[0]));
+                    new byte[0], new byte[0][]));
             assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                     new long[] {6}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
-                    invalid));
+                    invalid, new byte[0][]));
         }
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
-                new long[] {6}, 1024 * 1024, digest, new byte[0][], false, null, new byte[0]));
+                new long[] {6}, 1024 * 1024, digest, new byte[0][], false, null, new byte[0],
+                new byte[0][]));
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
-                new long[] {6}, 1024 * 1024, digest, new byte[0][], false, new byte[0], null));
+                new long[] {6}, 1024 * 1024, digest, new byte[0][], false, new byte[0], null,
+                new byte[0][]));
+    }
+
+    @Test
+    public void urlListEncodesPublicSeedsAndOmitsWhenAbsent() throws Exception {
+        I2PD_JNI.loadLibraries();
+        byte[] digest = MessageDigest.getInstance("SHA-1").digest(utf8("a"));
+        byte[] withSeeds = I2PD_JNI.buildTorrentMetadata(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 1024 * 1024, digest, new byte[0][],
+                false, new byte[0], new byte[0],
+                seeds("http://a.i2p/x", "http://b.i2p/y"));
+        assertNotNull(withSeeds);
+        String encoded = new String(withSeeds, StandardCharsets.ISO_8859_1);
+        assertTrue(encoded.contains(
+                "8:url-listl14:http://a.i2p/x14:http://b.i2p/ye"));
+        byte[] absent = I2PD_JNI.buildTorrentMetadata(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 1024 * 1024, digest, new byte[0][],
+                false, new byte[0], new byte[0], new byte[0][]);
+        assertNotNull(absent);
+        assertFalse(new String(absent, StandardCharsets.ISO_8859_1).contains("8:url-list"));
+    }
+
+    @Test
+    public void webSeedsRejectPrivateInvalidNullAndOversizedOperands() throws Exception {
+        I2PD_JNI.loadLibraries();
+        byte[] digest = MessageDigest.getInstance("SHA-1").digest(utf8("a"));
+        byte[] seed = utf8("http://a.i2p/x");
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, seeds("http://t.i2p/announce"), true,
+                new byte[0], new byte[0], seeds("http://a.i2p/x")));
+        for (String invalid : new String[] {"", "https://a.i2p/x", "HTTP://a.i2p/x",
+                     "http://a.i2p", "http://a.i2p//x", "http://example.com/x",
+                     "http://a..i2p/x", "http://.a.i2p/x", "http://a.i2p./x",
+                     "http://u:p@a.i2p/x", "http://a.i2p/x?q", "http://a.i2p/x#f",
+                     "http://a.i2p/%zz", "http://a.i2p/%2", "http://a.i2p:0/x",
+                     "http://a.i2p:65536/x", "http://a.i2p:/x", "http://a.i2p:8x/x",
+                     "http://a.i2p/x\n", " http://a.i2p/x", "http://a.i2p/x|y",
+                     "http://a.i2p/\u00e9"}) {
+            assertNull(invalid, I2PD_JNI.buildTorrentMetadata(utf8("source"),
+                    new byte[][] {utf8("")}, new long[] {1}, 1024 * 1024, digest,
+                    new byte[0][], false, new byte[0], new byte[0], seeds(invalid)));
+        }
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], null));
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], new byte[][] {null}));
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], seeds("http://a.i2p/x", "http://a.i2p/x")));
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], new byte[][] {new byte[] {(byte) 0xc3, 0x28}}));
+        String longest = "http://a.i2p/" + repeat("a", 2035);
+        assertEquals(2048, longest.length());
+        assertNotNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], seeds(longest)));
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], seeds(longest + "a")));
+        assertNotNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], distinctSeeds(32)));
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], distinctSeeds(33)));
+        // Seven maximum-length seeds fit the raw 16 KiB url-list budget;
+        // an eighth exceeds it even though fewer than 32 are present.
+        assertNotNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], longDistinctSeeds(7)));
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], longDistinctSeeds(8)));
+        assertNotNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
+                new byte[0], new byte[][] {seed}));
     }
 }

@@ -57,17 +57,25 @@ final class TorrentControl {
     private static final int MAX_CREATE_TOKEN_LENGTH = 2048;
     static final int MAX_CREATE_COMMENT_BYTES = 1024;
     static final int MAX_CREATE_CREATED_BY_BYTES = 255;
+    static final int MAX_CREATE_WEB_SEEDS = 32;
+    static final int MAX_CREATE_WEB_SEED_LENGTH = 2048;
+    private static final int MAX_CREATE_WEB_SEED_LIST_BYTES = 16 * 1024;
     private static final int MAX_REQUEST_LINE = 4096;
     private static final int REQUEST_PREFIX_LENGTH = "I2PDTUI/1 ".length();
     /*
      * The Binder CREATE operation carries the source URI plus up to 32
      * tracker strings. To carry optional SAF metadata through that
      * existing closed envelope without changing its opcode grammar, the
-     * first tracker argument is prefixed by this printable token. Its
-     * hex payload survives the no-control-character check and never
-     * collides with a validated I2P tracker URL.
+     * first tracker argument is prefixed by one of these printable
+     * tokens. Their hex and URL fields survive the no-control-character
+     * check and never collide with a validated I2P tracker URL. The v2
+     * token separates web seeds with ';', which is outside the I2P HTTP
+     * seed grammar, and is emitted only when seeds are present so older
+     * commands keep the v1 form.
      */
+    private static final String SAF_METADATA_FAMILY = "!openi2pd-saf-meta-";
     private static final String SAF_METADATA_PREFIX = "!openi2pd-saf-meta-v1:";
+    private static final String SAF_METADATA_PREFIX_V2 = "!openi2pd-saf-meta-v2:";
     private static final int MAX_SAF_ARGUMENT_LENGTH = 8192;
     static final int CREATION_MESSAGE_LIMIT = 512;
     private TorrentControl() {
@@ -1141,7 +1149,7 @@ final class TorrentControl {
     static String createV1(int tunnel, int pieceBytes, boolean privateTorrent,
             List<List<String>> trackerTiers, String source) {
         return buildCreateCommand("V1", tunnel, pieceBytes, privateTorrent, trackerTiers, null, null,
-                source);
+                null, source);
     }
 
     /*
@@ -1152,12 +1160,25 @@ final class TorrentControl {
     static String createV2(int tunnel, int pieceBytes, boolean privateTorrent,
             List<List<String>> trackerTiers, String comment, String createdBy, String source) {
         return buildCreateCommand("V2", tunnel, pieceBytes, privateTorrent, trackerTiers, comment,
-                createdBy, source);
+                createdBy, null, source);
+    }
+
+    /*
+     * V3 appends a web-seed count and that many BEP 19 web-seed URLs
+     * between the metadata tokens and the source name. Private torrents
+     * reject non-empty seeds; an empty list emits count 0 with no URL
+     * tokens.
+     */
+    static String createV3(int tunnel, int pieceBytes, boolean privateTorrent,
+            List<List<String>> trackerTiers, String comment, String createdBy,
+            List<String> webSeeds, String source) {
+        return buildCreateCommand("V3", tunnel, pieceBytes, privateTorrent, trackerTiers, comment,
+                createdBy, webSeeds, source);
     }
 
     private static String buildCreateCommand(String version, int tunnel, int pieceBytes,
             boolean privateTorrent, List<List<String>> trackerTiers, String comment, String createdBy,
-            String source) {
+            List<String> webSeeds, String source) {
         if (tunnel < 0)
             throw new IllegalArgumentException("Invalid torrent session");
         if (pieceBytes != 0
@@ -1166,6 +1187,11 @@ final class TorrentControl {
             throw new UserMessageException(R.string.torrent_create_piece_invalid);
         if (!validCreateSource(source))
             throw new UserMessageException(R.string.torrent_create_source_invalid);
+        boolean v3 = "V3".equals(version);
+        if (v3)
+            validateCreationWebSeeds(webSeeds, privateTorrent);
+        else if (webSeeds != null)
+            throw new IllegalArgumentException("Invalid creation options");
         if (trackerTiers == null)
             throw new UserMessageException(R.string.torrent_create_trackers_invalid);
         var tokens = new java.util.ArrayList<String>();
@@ -1186,7 +1212,7 @@ final class TorrentControl {
             throw new UserMessageException(R.string.torrent_create_tracker_required);
         String commentToken = null;
         String createdByToken = null;
-        if ("V2".equals(version)) {
+        if (!"V1".equals(version)) {
             commentToken = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
                     R.string.torrent_create_comment_invalid);
             createdByToken = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
@@ -1200,10 +1226,147 @@ final class TorrentControl {
             command.append(' ').append(token);
         if (commentToken != null)
             command.append(' ').append(commentToken).append(' ').append(createdByToken);
+        if (v3) {
+            command.append(' ').append(webSeeds.size());
+            for (String seed : webSeeds)
+                command.append(' ').append(seed);
+        }
         command.append(' ').append(source);
         if (command.length() > MAX_REQUEST_LINE - REQUEST_PREFIX_LENGTH)
             throw new UserMessageException(R.string.torrent_create_too_long);
         return command.toString();
+    }
+
+    /*
+     * Shared I2P HTTP web-seed validator mirroring the native
+     * TorrentHttpResource::Parse and IsValidTorrentCreationWebSeeds
+     * bounds. Only printable ASCII with an exact lowercase http://
+     * prefix, an I2P host without credentials, an optional numeric port
+     * and an origin-form path without query or fragment is accepted.
+     * Errors are generic and never echo the rejected URL.
+     */
+    static void creationWebSeed(String url) {
+        if (url == null || url.isEmpty() || url.length() > MAX_CREATE_WEB_SEED_LENGTH)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        for (int i = 0; i < url.length(); ++i) {
+            char c = url.charAt(i);
+            if (c <= 0x20 || c >= 0x7f)
+                throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        }
+        if (!url.startsWith("http://"))
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        int slash = url.indexOf('/', 7);
+        if (slash < 0)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        String authority = url.substring(7, slash);
+        String path = url.substring(slash);
+        if (path.startsWith("//"))
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        int colon = authority.indexOf(':');
+        String host = colon < 0 ? authority : authority.substring(0, colon);
+        if (host.length() > 253 || host.startsWith('.') || !isI2pSeedHost(host))
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        if (colon >= 0) {
+            String port = authority.substring(colon + 1);
+            if (port.isEmpty() || port.length() > 5)
+                throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+            int value = 0;
+            for (int i = 0; i < port.length(); ++i) {
+                char c = port.charAt(i);
+                if (c < '0' || c > '9')
+                    throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+                value = value * 10 + (c - '0');
+            }
+            if (value == 0 || value > 65535)
+                throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        }
+        for (int i = 0; i < path.length(); ++i) {
+            char c = path.charAt(i);
+            if (isAsciiAlphaNum(c) || c == '/' || c == '.' || c == '-' || c == '_' || c == '~')
+                continue;
+            if (c != '%' || i + 2 >= path.length() || !isAsciiHex(path.charAt(i + 1))
+                    || !isAsciiHex(path.charAt(i + 2)))
+                throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+            i += 2;
+        }
+    }
+
+    private static boolean isAsciiAlphaNum(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+    }
+
+    private static boolean isAsciiHex(char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    private static boolean isI2pSeedHost(String host) {
+        if (host.length() <= 4 || host.indexOf("..") >= 0)
+            return false;
+        if (!host.regionMatches(true, host.length() - 4, ".i2p", 0, 4))
+            return false;
+        for (int i = 0; i < host.length(); ++i) {
+            char c = host.charAt(i);
+            if (!isAsciiAlphaNum(c) && c != '-' && c != '.')
+                return false;
+        }
+        return true;
+    }
+
+    /*
+     * Validate a bounded list of distinct public web seeds and the raw
+     * 16 KiB url-list budget. A private torrent rejects any seed before
+     * per-seed parsing; diagnostics remain generic.
+     */
+    static void validateCreationWebSeeds(List<String> seeds, boolean privateTorrent) {
+        if (seeds == null)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        if (privateTorrent && !seeds.isEmpty())
+            throw new UserMessageException(R.string.torrent_create_web_seeds_private);
+        if (seeds.size() > MAX_CREATE_WEB_SEEDS)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        var distinct = new java.util.HashSet<String>();
+        int encoded = 2;
+        for (String seed : seeds) {
+            creationWebSeed(seed);
+            if (!distinct.add(seed))
+                throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+            int digits = 1;
+            for (int value = seed.length(); value >= 10; value /= 10)
+                ++digits;
+            int entry = digits + 1 + seed.length();
+            if (entry > MAX_CREATE_WEB_SEED_LIST_BYTES - encoded)
+                throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+            encoded += entry;
+        }
+    }
+
+    static void validateCreationWebSeeds(String[] seeds, boolean privateTorrent) {
+        if (seeds == null)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        validateCreationWebSeeds(java.util.Arrays.asList(seeds), privateTorrent);
+    }
+
+    /*
+     * Parse the dialog's optional web-seed field: one URL per line, outer
+     * whitespace trimmed, blank lines between URLs rejected, maximum 32
+     * distinct URLs. A blank field yields an empty list.
+     */
+    static List<String> parseCreationWebSeeds(String value) {
+        String text = value == null ? "" : value.trim();
+        if (text.isEmpty())
+            return java.util.Collections.emptyList();
+        String[] rawLines = text.split("\\R", -1);
+        if (rawLines.length > MAX_CREATE_WEB_SEEDS)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        var seeds = new java.util.ArrayList<String>(rawLines.length);
+        for (String raw : rawLines) {
+            String line = raw.trim();
+            if (line.isEmpty())
+                throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+            seeds.add(line);
+        }
+        validateCreationWebSeeds(seeds, false);
+        return java.util.Collections.unmodifiableList(seeds);
     }
 
     /*
@@ -1328,43 +1491,70 @@ final class TorrentControl {
     }
 
     /** Decoded SAF creation arguments, independent of Binder storage. */
-    record SafCreation(String[] trackers, String comment, String createdBy) {
+    record SafCreation(String[] trackers, String comment, String createdBy, String[] webSeeds) {
         SafCreation {
             trackers = trackers.clone();
             comment = comment == null ? "" : comment;
             createdBy = createdBy == null ? "" : createdBy;
+            webSeeds = webSeeds == null ? new String[0] : webSeeds.clone();
+        }
+
+        SafCreation(String[] trackers, String comment, String createdBy) {
+            this(trackers, comment, createdBy, new String[0]);
         }
 
         @Override
         public String[] trackers() {
             return trackers.clone();
         }
+
+        @Override
+        public String[] webSeeds() {
+            return webSeeds.clone();
+        }
     }
 
-    private static String safCreationToken(String comment, String createdBy) {
+    private static String safCreationToken(String comment, String createdBy, String[] webSeeds) {
         String commentHex = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
                 R.string.torrent_create_comment_invalid);
         String createdByHex = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
                 R.string.torrent_create_created_by_invalid);
-        if ("-".equals(commentHex) && "-".equals(createdByHex))
-            return null;
-        return SAF_METADATA_PREFIX + commentHex + ":" + createdByHex;
+        if (webSeeds == null || webSeeds.length == 0) {
+            if ("-".equals(commentHex) && "-".equals(createdByHex))
+                return null;
+            return SAF_METADATA_PREFIX + commentHex + ":" + createdByHex;
+        }
+        StringBuilder seeds = new StringBuilder();
+        for (int i = 0; i < webSeeds.length; ++i) {
+            if (i > 0)
+                seeds.append(';');
+            seeds.append(webSeeds[i]);
+        }
+        return SAF_METADATA_PREFIX_V2 + commentHex + ":" + createdByHex + ":" + seeds;
     }
 
     /*
-     * Encode optional metadata into the SAF CREATE tracker argument
-     * list. The token is fused into the first tracker slot so the
-     * existing 32-argument ceiling is preserved.
+     * Encode optional metadata and web seeds into the SAF CREATE tracker
+     * argument list. The token is fused into the first tracker slot so
+     * the existing 32-argument ceiling is preserved; with no seeds the
+     * legacy v1 token is unchanged.
      */
-    static String[] safCreationArguments(String[] trackers, String comment, String createdBy) {
+    static String[] safCreationArguments(String[] trackers, String comment, String createdBy,
+            String[] webSeeds) {
         if (trackers == null || trackers.length > 32)
             throw new UserMessageException(R.string.torrent_create_trackers_invalid);
         for (String tracker : trackers)
-            if (tracker == null)
+            if (tracker == null || tracker.length() > MAX_SAF_ARGUMENT_LENGTH)
                 throw new UserMessageException(R.string.torrent_create_trackers_invalid);
-        String token = safCreationToken(comment, createdBy);
+        if (webSeeds == null)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        if (webSeeds.length > 0)
+            validateCreationWebSeeds(java.util.Arrays.asList(webSeeds), false);
+        String token = safCreationToken(comment, createdBy, webSeeds);
         if (token == null)
             return trackers.clone();
+        if (token.length() > MAX_SAF_ARGUMENT_LENGTH)
+            throw new UserMessageException(R.string.torrent_create_too_long);
         String[] encoded = new String[Math.max(1, trackers.length)];
         if (trackers.length == 0) {
             encoded[0] = token;
@@ -1377,39 +1567,75 @@ final class TorrentControl {
         return encoded;
     }
 
+    static String[] safCreationArguments(String[] trackers, String comment, String createdBy) {
+        return safCreationArguments(trackers, comment, createdBy, new String[0]);
+    }
+
     static SafCreation decodeSafCreationArguments(String[] arguments) {
         if (arguments == null || arguments.length > 32)
             throw new UserMessageException(R.string.torrent_create_trackers_invalid);
         for (String argument : arguments)
-            if (argument == null)
+            if (argument == null || argument.length() > MAX_SAF_ARGUMENT_LENGTH)
                 throw new UserMessageException(R.string.torrent_create_trackers_invalid);
-        if (arguments.length == 0 || !arguments[0].startsWith(SAF_METADATA_PREFIX))
-            return new SafCreation(arguments, "", "");
+        if (arguments.length == 0 || !arguments[0].startsWith(SAF_METADATA_FAMILY))
+            return new SafCreation(arguments, "", "", new String[0]);
         String first = arguments[0];
         int space = first.indexOf(' ');
         String token = space < 0 ? first : first.substring(0, space);
         String tracker = space < 0 ? "" : first.substring(space + 1);
-        if (token.length() > SAF_METADATA_PREFIX.length() + MAX_CREATE_COMMENT_BYTES * 2 + 1
-                        + MAX_CREATE_CREATED_BY_BYTES * 2)
+        String comment;
+        String createdBy;
+        String[] webSeeds = new String[0];
+        if (token.startsWith(SAF_METADATA_PREFIX_V2)) {
+            String body = token.substring(SAF_METADATA_PREFIX_V2.length());
+            int firstSeparator = body.indexOf(':');
+            int secondSeparator =
+                    firstSeparator < 0 ? -1 : body.indexOf(':', firstSeparator + 1);
+            if (firstSeparator < 0 || secondSeparator < 0)
+                throw new IllegalArgumentException("Invalid creation metadata");
+            String seedList = body.substring(secondSeparator + 1);
+            if (seedList.isEmpty())
+                throw new IllegalArgumentException("Invalid creation metadata");
+            String[] parts = seedList.split(";", -1);
+            if (parts.length > MAX_CREATE_WEB_SEEDS)
+                throw new IllegalArgumentException("Invalid creation metadata");
+            for (String part : parts)
+                if (part.isEmpty())
+                    throw new IllegalArgumentException("Invalid creation metadata");
+            validateCreationWebSeeds(java.util.Arrays.asList(parts), false);
+            comment = new String(decodeMetadataHex(body.substring(0, firstSeparator),
+                    MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
+                    StandardCharsets.UTF_8);
+            createdBy = new String(decodeMetadataHex(
+                    body.substring(firstSeparator + 1, secondSeparator),
+                    MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
+                    StandardCharsets.UTF_8);
+            webSeeds = parts;
+        } else if (token.startsWith(SAF_METADATA_PREFIX)) {
+            if (token.length() > SAF_METADATA_PREFIX.length() + MAX_CREATE_COMMENT_BYTES * 2 + 1
+                            + MAX_CREATE_CREATED_BY_BYTES * 2)
+                throw new IllegalArgumentException("Invalid creation metadata");
+            String body = token.substring(SAF_METADATA_PREFIX.length());
+            int separator = body.indexOf(':');
+            if (separator < 0 || body.indexOf(':', separator + 1) >= 0)
+                throw new IllegalArgumentException("Invalid creation metadata");
+            comment = new String(decodeMetadataHex(body.substring(0, separator),
+                    MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
+                    StandardCharsets.UTF_8);
+            createdBy = new String(decodeMetadataHex(body.substring(separator + 1),
+                    MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
+                    StandardCharsets.UTF_8);
+        } else {
             throw new IllegalArgumentException("Invalid creation metadata");
-        String body = token.substring(SAF_METADATA_PREFIX.length());
-        int separator = body.indexOf(':');
-        if (separator < 0 || body.indexOf(':', separator + 1) >= 0)
-            throw new IllegalArgumentException("Invalid creation metadata");
-        String comment = new String(decodeMetadataHex(body.substring(0, separator),
-                MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
-                StandardCharsets.UTF_8);
-        String createdBy = new String(decodeMetadataHex(body.substring(separator + 1),
-                MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
-                StandardCharsets.UTF_8);
+        }
         if (tracker.isEmpty()) {
             String[] rest = new String[arguments.length - 1];
             System.arraycopy(arguments, 1, rest, 0, rest.length);
-            return new SafCreation(rest, comment, createdBy);
+            return new SafCreation(rest, comment, createdBy, webSeeds);
         }
         String[] rest = arguments.clone();
         rest[0] = tracker;
-        return new SafCreation(rest, comment, createdBy);
+        return new SafCreation(rest, comment, createdBy, webSeeds);
     }
 
     static String cancelCreate(int tunnel) {

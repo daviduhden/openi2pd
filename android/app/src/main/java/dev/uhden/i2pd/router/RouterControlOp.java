@@ -192,7 +192,8 @@ enum RouterControlOp {
     private static boolean review(String line) {
         if (!boundedReviewRevision(line)) return false;
         return line.length() <= 1024 && switch (line) {
-            case "NETDB-COUNTS", "ADDRESS-PENDING", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
+            case "NETDB-COUNTS", "ADDRESS-PENDING", "ADDRESS-CONFLICTS",
+                    "ADDRESS-CONFLICTS 200", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
                     "NETWORK-POLICY", "TRUST", "LOG-WINDOWS" -> true;
             default -> line.matches("ADMIN NETWORK-POLICY [0-9]{1,20}(/[0-9]{1,20}){7}")
                     || line.matches("NETDB-BAN-STATUS [A-Za-z0-9+~/-]{43}=?")
@@ -206,6 +207,9 @@ enum RouterControlOp {
                     || line.matches("ADMIN PRIVATE-REMOVE [1-9][0-9]{0,19} (strict|shadow) [A-Za-z0-9_.-]{1,67}")
                     || line.matches("ADMIN ADDRESS-CAS [1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,67} [A-Za-z0-9~=\\-]{516,616}")
                     || line.matches("ADDRESS-CHOICES [A-Za-z0-9_.-]{1,255}")
+                    || conflictRequest(line)
+                    || RuntimeAdminPolicy.validAddressConflictCommand(line, true)
+                    || RuntimeAdminPolicy.validAddressConflictCommand(line, false)
                     || line.matches("ADDRESS-ALIASES [afu] [a-z2-7]{51}[aq] (0 [*]|[1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,255})")
                     || line.matches("ADDRESS-NOTE [A-Za-z0-9_.-]{1,255} [a-z2-7]{51}[aq]")
                     || line.matches("ADMIN ADDRESS-NOTE [1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,255}"
@@ -216,6 +220,15 @@ enum RouterControlOp {
         };
     }
 
+    /* Only the canonical bounded conflict snapshot limit is exposed. */
+    private static boolean conflictRequest(String line) {
+        String prefix = "ADDRESS-CONFLICTS ";
+        if (!line.startsWith(prefix)) return false;
+        String limit = line.substring(prefix.length());
+        if (!limit.matches("[1-9][0-9]{0,2}")) return false;
+        return Integer.parseInt(limit) <= RuntimeAdminPolicy.MAX_ADDRESS_CONFLICTS;
+    }
+
     /* Reject revision fields outside the canonical unsigned 64-bit range. */
     private static boolean boundedReviewRevision(String line) {
         int start;
@@ -223,6 +236,8 @@ enum RouterControlOp {
         else if (line.startsWith("ADMIN PRIVATE-BIND ")) start = 19;
         else if (line.startsWith("ADMIN PRIVATE-REMOVE ")) start = 21;
         else if (line.startsWith("ADMIN ADDRESS-CAS ")) start = 18;
+        else if (line.startsWith("ADMIN ADDRESS-CONFLICT-ADOPT ")) start = 29;
+        else if (line.startsWith("ADMIN ADDRESS-CONFLICT-KEEP ")) start = 28;
         else return true;
         int end = line.indexOf(' ', start);
         return end > start && RuntimeAdminPolicy.validRevision(line.substring(start, end));

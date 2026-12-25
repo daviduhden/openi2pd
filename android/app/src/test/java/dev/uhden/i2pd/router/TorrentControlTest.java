@@ -706,6 +706,116 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void creationWebSeedValidatorMirrorsNativeGrammar() {
+        for (String accepted : new String[] {"http://a.i2p/x", "http://a.i2p/",
+                     "http://a.i2p:65535/path%20file", "http://A.I2P/Path_-.~",
+                     "http://a.i2p/%2F%2f", "http://" + "a".repeat(249) + ".i2p/x",
+                     "http://a.i2p/" + "a".repeat(2035)}) {
+            TorrentControl.creationWebSeed(accepted);
+        }
+        for (String rejected : new String[] {"", "https://a.i2p/x", "HTTP://a.i2p/x",
+                     "http://a.i2p", "http://a.i2p//x", "http://example.com/x",
+                     "http://a..i2p/x", "http://.a.i2p/x", "http://a.i2p./x",
+                     "http://u:p@a.i2p/x", "http://a.i2p/x?q", "http://a.i2p/x#f",
+                     "http://a.i2p/%zz", "http://a.i2p/%2", "http://a.i2p/%2G",
+                     "http://a.i2p:0/x", "http://a.i2p:65536/x", "http://a.i2p:/x",
+                     "http://a.i2p:8x/x", "http://a.i2p:80:90/x", "http://a.i2p/x\n",
+                     " http://a.i2p/x", "http://a.i2p/x|y", "http://a.i2p/x;y",
+                     "http://a.i2p/x\\y", "http://a.i2p/\u00e9",
+                     "http://" + "a".repeat(250) + ".i2p/x",
+                     "http://a.i2p/" + "a".repeat(2036)}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.creationWebSeed(rejected));
+        }
+    }
+
+    @Test
+    public void parseCreationWebSeedsSplitsLinesAndRejectsMalformed() {
+        assertTrue(TorrentControl.parseCreationWebSeeds(null).isEmpty());
+        assertTrue(TorrentControl.parseCreationWebSeeds(" \n ").isEmpty());
+        assertEquals(java.util.List.of("http://a.i2p/x", "http://b.i2p/y"),
+                TorrentControl.parseCreationWebSeeds(
+                        " http://a.i2p/x \r\nhttp://b.i2p/y\n"));
+        int invalidRes = rejectionResource(() -> TorrentControl.parseCreationWebSeeds(
+                "http://a.i2p/x\n\nhttp://b.i2p/y"));
+        assertEquals(R.string.torrent_create_web_seed_invalid, invalidRes);
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.parseCreationWebSeeds("http://a.i2p/x http://b.i2p/y"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.parseCreationWebSeeds(
+                        "http://a.i2p/x\nhttp://a.i2p/x"));
+        StringBuilder many = new StringBuilder();
+        for (int i = 0; i < 33; ++i) {
+            if (i > 0) many.append('\n');
+            many.append("http://a.i2p/").append(i);
+        }
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.parseCreationWebSeeds(many.toString())));
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.parseCreationWebSeeds(
+                        "http://a.i2p/" + "a".repeat(2036))));
+    }
+
+    @Test
+    public void createV3EmitsWebSeedsAndPreservesV1V2() {
+        assertEquals("TORRENT-CREATE-V3 0 0 public 0 - - 0 My files",
+                TorrentControl.createV3(0, 0, false, java.util.List.of(), null, "",
+                        java.util.List.of(), "My files"));
+        assertEquals(
+                "TORRENT-CREATE-V3 2 1048576 public 2 0:http://t1.i2p/announce "
+                        + "1:udp://t2.i2p:6969/announce 68690a 61 2 http://w1.i2p/x "
+                        + "http://w2.i2p/y payload",
+                TorrentControl.createV3(2, 1024 * 1024, false,
+                        java.util.List.of(java.util.List.of("http://t1.i2p/announce"),
+                                java.util.List.of("udp://t2.i2p:6969/announce")),
+                        "hi\n", "a",
+                        java.util.List.of("http://w1.i2p/x", "http://w2.i2p/y"), "payload"));
+        assertEquals(
+                "TORRENT-CREATE-V3 0 0 private 1 0:http://t.i2p/announce - - 0 payload",
+                TorrentControl.createV3(0, 0, true,
+                        java.util.List.of(java.util.List.of("http://t.i2p/announce")), null,
+                        null, java.util.List.of(), "payload"));
+        assertEquals("TORRENT-CREATE-V2 0 0 public 0 - - My files",
+                TorrentControl.createV2(0, 0, false, java.util.List.of(), null, "", "My files"));
+        assertEquals("TORRENT-CREATE-V1 0 0 public 0 My files",
+                TorrentControl.createV1(0, 0, false, java.util.List.of(), "My files"));
+    }
+
+    @Test
+    public void createV3RejectsPrivateInvalidAndTooLongWebSeeds() {
+        String tracker = "http://t.i2p/announce";
+        int privateRes = rejectionResource(() -> TorrentControl.createV3(0, 0, true,
+                java.util.List.of(java.util.List.of(tracker)), null, null,
+                java.util.List.of("http://w.i2p/x"), "payload"));
+        int invalidRes = rejectionResource(() -> TorrentControl.createV3(0, 0, false,
+                java.util.List.of(), null, null, java.util.List.of("http://example.com/x"),
+                "payload"));
+        assertEquals(R.string.torrent_create_web_seeds_private, privateRes);
+        assertEquals(R.string.torrent_create_web_seed_invalid, invalidRes);
+        String first = "http://a.i2p/" + "a".repeat(2035);
+        String second = "http://a.i2p/" + "a".repeat(2034) + "b";
+        assertEquals(2048, first.length());
+        assertEquals(2048, second.length());
+        int tooLongRes = rejectionResource(() -> TorrentControl.createV3(0, 0, false,
+                java.util.List.of(), null, null, java.util.List.of(first, second), "payload"));
+        assertEquals(R.string.torrent_create_too_long, tooLongRes);
+        assertEquals(3, java.util.Set.of(privateRes, invalidRes, tooLongRes).size());
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.createV3(0, 0, false,
+                        java.util.List.of(), null, null, null, "payload")));
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.createV3(0, 0, false,
+                        java.util.List.of(), null, null,
+                        java.util.List.of("http://a.i2p/x", "http://a.i2p/x"), "payload")));
+        var tooMany = new java.util.ArrayList<String>();
+        for (int i = 0; i < 33; ++i)
+            tooMany.add("http://a.i2p/" + i);
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.createV3(0, 0, false,
+                        java.util.List.of(), null, null, tooMany, "payload")));
+    }
+
+    @Test
     public void safCreationMetadataRoundTripsThroughClosedEnvelope() {
         String tracker = "http://a.i2p/announce";
         String[] plain = TorrentControl.safCreationArguments(new String[] {tracker}, null, "");
@@ -776,6 +886,118 @@ public class TorrentControlTest {
                 () -> TorrentControl.decodeSafCreationArguments(null));
         assertThrows(IllegalArgumentException.class,
                 () -> TorrentControl.decodeSafCreationArguments(new String[] {(String) null}));
+    }
+
+    @Test
+    public void safCreationWebSeedsRoundTripAndKeepLegacyV1() {
+        String seed1 = "http://a.i2p/x";
+        String seed2 = "http://b.i2p/y";
+        String[] tokenOnly = TorrentControl.safCreationArguments(
+                new String[0], "", "", new String[] {seed1, seed2});
+        assertEquals(1, tokenOnly.length);
+        assertTrue(tokenOnly[0].startsWith("!openi2pd-saf-meta-v2:-:-:"));
+        var decoded = TorrentControl.decodeSafCreationArguments(tokenOnly);
+        assertEquals(0, decoded.trackers().length);
+        assertEquals("", decoded.comment());
+        assertEquals("", decoded.createdBy());
+        assertArrayEquals(new String[] {seed1, seed2}, decoded.webSeeds());
+        String[] exposed = decoded.webSeeds();
+        exposed[0] = "http://changed.i2p/x";
+        assertArrayEquals(new String[] {seed1, seed2}, decoded.webSeeds());
+        String tracker = "http://t.i2p/announce";
+        String trailer = "http://t2.i2p/announce";
+        String[] withTracker = TorrentControl.safCreationArguments(
+                new String[] {tracker, trailer}, "hi", "me", new String[] {seed1});
+        var full = TorrentControl.decodeSafCreationArguments(withTracker);
+        assertArrayEquals(new String[] {tracker, trailer}, full.trackers());
+        assertEquals("hi", full.comment());
+        assertEquals("me", full.createdBy());
+        assertArrayEquals(new String[] {seed1}, full.webSeeds());
+        String[] v1 = TorrentControl.safCreationArguments(
+                new String[] {tracker}, "hi", "me", new String[0]);
+        assertTrue(v1[0].startsWith("!openi2pd-saf-meta-v1:"));
+        assertArrayEquals(new String[0], TorrentControl.decodeSafCreationArguments(v1).webSeeds());
+        var legacy = TorrentControl.decodeSafCreationArguments(
+                new String[] {"!openi2pd-saf-meta-v1:61:62"});
+        assertEquals("a", legacy.comment());
+        assertEquals("b", legacy.createdBy());
+        assertArrayEquals(new String[0], legacy.webSeeds());
+    }
+
+    @Test
+    public void safCreationWebSeedsRejectMalformedTamperAndCaps() {
+        String seed = "http://a.i2p/x";
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.safCreationArguments(
+                        new String[0], "", "", new String[] {"http://a.i2p/x|y"})));
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.safCreationArguments(
+                        new String[0], "", "", new String[] {"http://a.i2p/x;y"})));
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.safCreationArguments(
+                        new String[0], "", "", new String[] {seed, seed})));
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(() -> TorrentControl.safCreationArguments(
+                        new String[0], "", "", null)));
+        assertEquals(R.string.torrent_create_web_seeds_private,
+                rejectionResource(() -> TorrentControl.validateCreationWebSeeds(
+                        new String[] {seed}, true)));
+        StringBuilder multiple = new StringBuilder("!openi2pd-saf-meta-v2:-:-:");
+        for (int i = 0; i < 33; ++i) {
+            if (i > 0) multiple.append(';');
+            multiple.append("http://a.i2p/").append(i);
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.decodeSafCreationArguments(
+                        new String[] {multiple.toString()}));
+        String path = "a".repeat(2034);
+        String[] three = new String[] {
+            "http://a.i2p/" + path + "a", "http://a.i2p/" + path + "b",
+            "http://a.i2p/" + path + "c"};
+        assertEquals(3, TorrentControl.decodeSafCreationArguments(
+                TorrentControl.safCreationArguments(new String[0], "", "", three))
+                .webSeeds().length);
+        String[] four = new String[] {
+            "http://a.i2p/" + path + "a", "http://a.i2p/" + path + "b",
+            "http://a.i2p/" + path + "c", "http://a.i2p/" + path + "d"};
+        assertEquals(R.string.torrent_create_too_long,
+                rejectionResource(() -> TorrentControl.safCreationArguments(
+                        new String[0], "", "", four)));
+        String[] seven = java.util.Arrays.copyOf(three, 7);
+        seven[3] = "http://a.i2p/" + path + "d";
+        seven[4] = "http://a.i2p/" + path + "e";
+        seven[5] = "http://a.i2p/" + path + "f";
+        seven[6] = "http://a.i2p/" + path + "g";
+        TorrentControl.validateCreationWebSeeds(seven, false);
+        String[] eight = java.util.Arrays.copyOf(seven, 8);
+        eight[7] = "http://a.i2p/" + path + "h";
+        assertEquals(R.string.torrent_create_web_seed_invalid,
+                rejectionResource(
+                        () -> TorrentControl.validateCreationWebSeeds(eight, false)));
+        String base = TorrentControl.safCreationArguments(
+                new String[0], "a", "b", new String[] {seed})[0];
+        String[] mutations = {
+            base.replace(":" + seed, ":"),
+            base + ";",
+            base.replace(seed, seed + ";" + seed),
+            base.replace("http://", "https://"),
+            base.replace(seed, seed + "?q"),
+            base.replace(seed, seed + ":extra"),
+            base.replace("!openi2pd-saf-meta-v2:", "!openi2pd-saf-meta-v3:"),
+            base.replace(seed, seed + "\n"),
+            base.replace(seed, "http://a.i2p/" + "a".repeat(2036)),
+            "!openi2pd-saf-meta-v2:-:-:",
+            "!openi2pd-saf-meta-v2:61:62:63:" + seed,
+            "!openi2pd-saf-meta-v2:-:-:" + seed + ";;" + seed
+        };
+        for (String mutation : mutations) {
+            assertTrue(!mutation.equals(base));
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.decodeSafCreationArguments(new String[] {mutation}));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.decodeSafCreationArguments(
+                        new String[] {seed + " ".repeat(8193)}));
     }
 
     @Test

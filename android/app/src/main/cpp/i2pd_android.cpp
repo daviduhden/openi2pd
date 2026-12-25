@@ -2275,6 +2275,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 		case Type::NetDbBanStatus:
 		case Type::AddressAliases:
 		case Type::AddressNote:
+		case Type::AddressConflicts:
 		case Type::AdminPrivateBinding:
 		case Type::AdminAddressNote:
 		case Type::LogWindows:
@@ -2282,6 +2283,10 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 		case Type::NetworkPolicy:
 		case Type::AdminNetworkPolicy:
 		case Type::AdminPeerTest: break;
+		case Type::AdminAddressConflict:
+			// Resolution is revision-fenced and never owner-prefixed.
+			if (!parsed->pageRevision) return NewStringChecked (env, "");
+			break;
 		case Type::AdminSetFamily:
 			if (!parsed->enabled) return NewStringChecked (env, "");
 			break;
@@ -2472,6 +2477,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (J
 			case i2p::tui::RequestType::TorrentRemoveTracker:
 			case i2p::tui::RequestType::TorrentCreateV1:
 			case i2p::tui::RequestType::TorrentCreateV2:
+			case i2p::tui::RequestType::TorrentCreateV3:
 			case i2p::tui::RequestType::TorrentCreateCancel:
 			case i2p::tui::RequestType::TorrentCreate:
 			case i2p::tui::RequestType::TorrentCommentsEnable:
@@ -2606,12 +2612,12 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getI2CPState (JN
 
 extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadata (JNIEnv * env, jclass,
 	jbyteArray name, jobjectArray paths, jlongArray lengths, jint pieceLength, jbyteArray hashes, jobjectArray trackers,
-	jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy) noexcept
+	jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds) noexcept
 {
 #ifndef NO_TORRENTS
 	try
 	{
-		if (!env || !name || !paths || !lengths || !hashes || !trackers || !comment || !createdBy
+		if (!env || !name || !paths || !lengths || !hashes || !trackers || !comment || !createdBy || !webSeeds
 			|| pieceLength < 16384 || pieceLength > 4 * 1024 * 1024 || (pieceLength & (pieceLength - 1)))
 			return nullptr;
 		const auto count = env->GetArrayLength (paths);
@@ -2712,9 +2718,38 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 		if (!i2p::torrents::IsValidTorrentMetaText (commentText, 1024)
 			|| !i2p::torrents::IsValidTorrentMetaText (createdByText, 255))
 			return nullptr;
+		const auto webSeedCount = env->GetArrayLength (webSeeds);
+		if (env->ExceptionCheck ())
+		{
+			ClearJniException (env);
+			return nullptr;
+		}
+		if (webSeedCount < 0 || static_cast<size_t> (webSeedCount) > i2p::torrents::MAX_TORRENT_WEB_SEEDS
+			|| (privateTorrent && webSeedCount > 0))
+			return nullptr;
+		std::vector<std::string> seedUrls;
+		seedUrls.reserve (static_cast<size_t> (webSeedCount));
+		for (jsize i = 0; i < webSeedCount; ++i)
+		{
+			ScopedLocalRef<jbyteArray> seed (
+				env, static_cast<jbyteArray> (env->GetObjectArrayElement (webSeeds, i)));
+			if (env->ExceptionCheck ())
+			{
+				ClearJniException (env);
+				return nullptr;
+			}
+			if (!seed) return nullptr;
+			seedUrls.push_back (bytes (seed.get (), i2p::torrents::MAX_TORRENT_WEB_SEED_LENGTH));
+		}
+		// The engine helper enforces the I2P HTTP grammar, distinctness
+		// and the raw 16 KiB url-list budget; failures stay generic and
+		// never echo a rejected URL.
+		if (!i2p::torrents::IsValidTorrentCreationWebSeeds (seedUrls, privateTorrent == JNI_TRUE))
+			return nullptr;
 		i2p::torrents::Torrent::CreationMetadata creationMetadata;
 		creationMetadata.comment = std::move (commentText);
 		creationMetadata.createdBy = std::move (createdByText);
+		creationMetadata.webSeeds = std::move (seedUrls);
 		auto torrent = i2p::torrents::Torrent::CreateV1 (
 			title, files, pieceLength, pieces, tiers, privateTorrent == JNI_TRUE, creationMetadata);
 		if (!torrent) return nullptr;

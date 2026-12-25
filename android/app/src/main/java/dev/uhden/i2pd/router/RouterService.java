@@ -2682,9 +2682,10 @@ public class RouterService extends Service {
      * <p>The result is metadata only and does not establish payload
      * seeding authority.</p>
      *
-     * The progress consumer is optional. Optional creation metadata is
-     * decoded from the closed CREATE argument envelope before provider
-     * work starts; invalid metadata fails without retaining the source.
+     * The progress consumer is optional. Optional creation metadata and
+     * BEP 19 web seeds are decoded from the closed CREATE argument
+     * envelope before provider work starts; invalid input fails without
+     * retaining the source.
      *
      * @return operation-specific cancellation or null when busy
      */
@@ -2701,16 +2702,17 @@ public class RouterService extends Service {
             return null;
         }
         return createSafTorrent(source, tree, pieceLength, options.trackers(), privateTorrent,
-                options.comment(), options.createdBy(), progress, callback);
+                options.comment(), options.createdBy(), options.webSeeds(), progress, callback);
     }
 
     /*
-     * SAF creation with already decoded metadata text. Callers pass
-     * validated UTF-8 metadata; TorrentSafCreator and JNI recheck it.
+     * SAF creation with already decoded metadata text and web seeds.
+     * Callers pass validated UTF-8 metadata and BEP 19 seeds;
+     * TorrentSafCreator and JNI recheck both before provider work.
      */
     Runnable createSafTorrent(android.net.Uri source, boolean tree, int pieceLength,
             String[] trackers, boolean privateTorrent, String comment, String createdBy,
-            java.util.function.LongConsumer progress,
+            String[] webSeeds, java.util.function.LongConsumer progress,
             java.util.function.Consumer<byte[]> callback) {
         final long requestOwnerEpoch = ownerEpoch;
         if (destroyed || !torrentInFlight.compareAndSet(false, true)) {
@@ -2749,7 +2751,7 @@ public class RouterService extends Service {
                                     command
                                     -> mainHandler.post(command),
                                     () -> statusSink.accept(value)),
-                            pieceLength, trackers, privateTorrent, comment, createdBy);
+                            pieceLength, trackers, privateTorrent, comment, createdBy, webSeeds);
                 } catch (Throwable ignored) {
                     // Provider diagnostics may disclose document names
                     // or account identifiers.
