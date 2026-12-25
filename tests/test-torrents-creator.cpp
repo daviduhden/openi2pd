@@ -216,6 +216,181 @@ int main ()
 			MIN_PIECE_LENGTH, hashes, { }, false, badMeta));
 	}
 
+	// Optional BEP 19 web seeds are validated before traversal or hashing,
+	// encoded once as a url-list list and preserved without changing the
+	// infohash. Empty lists are omitted and private creation rejects them.
+	{
+		const std::string seed = "http://seed.i2p/files";
+		const std::string nextSeed = "http://next.i2p:81/private";
+		const std::vector<std::pair<std::filesystem::path, size_t>> directFiles {
+			{ "a", first.size () }, { "b", second.size () }, { "empty", 0 }
+		};
+		TorrentCreateOptions webOptions;
+		webOptions.pieceLength = MIN_PIECE_LENGTH;
+		webOptions.creationDate = 1700000000;
+		auto webEmpty = CreateTorrentFromPath (root, "payload", webOptions, error);
+		assert (webEmpty && webEmpty->GetWebSeed ().empty ());
+		assert (webEmpty->CreateTorrentFileContent ().find ("8:url-list") == std::string::npos);
+
+		webOptions.webSeeds = { seed };
+		auto webSingle = CreateTorrentFromPath (root, "payload", webOptions, error);
+		assert (webSingle && webSingle->GetWebSeed () == seed);
+		assert (webSingle->GetInfoHash () == webEmpty->GetInfoHash ());
+		const std::string singleList = CreateList ({ CreateByteString (seed) });
+		{
+			const auto content = webSingle->CreateTorrentFileContent ();
+			const auto key = "8:url-list";
+			assert (content.find (key) != std::string::npos);
+			assert (content.find (key) == content.rfind (key));
+			assert (content.find (key + singleList) != std::string::npos);
+			Torrent reparsedWeb (content);
+			assert (reparsedWeb.GetError () == eTorrentErrorNoError);
+			assert (reparsedWeb.GetWebSeed () == seed);
+			assert (reparsedWeb.GetInfoHash () == webSingle->GetInfoHash ());
+			const auto rewritten = reparsedWeb.CreateTorrentFileContent ();
+			assert (rewritten.find (key) != std::string::npos);
+			assert (rewritten.find (key) == rewritten.rfind (key));
+			assert (rewritten.find (key + singleList) != std::string::npos);
+			Torrent again (rewritten);
+			assert (again.GetError () == eTorrentErrorNoError && again.GetWebSeed () == seed);
+			assert (again.GetInfoHash () == webSingle->GetInfoHash ());
+		}
+		webOptions.webSeeds = { seed, nextSeed };
+		auto webMultiple = CreateTorrentFromPath (root, "payload", webOptions, error);
+		assert (webMultiple && webMultiple->GetWebSeed () == seed);
+		{
+			const auto content = webMultiple->CreateTorrentFileContent ();
+			const auto expected = CreateList ({ CreateByteString (seed), CreateByteString (nextSeed) });
+			assert (content.find ("8:url-list" + expected) != std::string::npos);
+			assert (content.find ("8:url-list") == content.rfind ("8:url-list"));
+			Torrent reparsedMultiple (content);
+			assert (reparsedMultiple.GetError () == eTorrentErrorNoError);
+			assert (reparsedMultiple.GetWebSeed () == seed);
+			assert (reparsedMultiple.GetInfoHash () == webEmpty->GetInfoHash ());
+		}
+
+		// Direct CreateV1 uses the same validation and encoding.
+		Torrent::CreationMetadata directWeb;
+		directWeb.creationDate = 1700000000;
+		directWeb.webSeeds = { seed };
+		auto directWithWeb = Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb);
+		assert (directWithWeb && directWithWeb->GetWebSeed () == seed);
+		assert (directWithWeb->GetInfoHash () == webEmpty->GetInfoHash ());
+		assert (directWithWeb->CreateTorrentFileContent ().find ("8:url-list" + singleList) != std::string::npos);
+
+		const std::vector<std::vector<std::string>> invalidWebSeeds {
+			{ "https://seed.i2p/files" },
+			{ "udp://seed.i2p/announce" },
+			{ "http://clearnet.example/files" },
+			{ "http://localhost/files" },
+			{ "http://user@seed.i2p/files" },
+			{ "http://user:password@seed.i2p/files" },
+			{ "http://seed.i2p/files?secret=1" },
+			{ "http://seed.i2p/files#fragment" },
+			{ "http://seed.i2p/files\n" },
+			{ "http://seed.i2p//double" },
+			{ "http://seed.i2p" },
+			{ std::string { } },
+			{ std::string ("http://seed.i2p/") + std::string (MAX_TORRENT_WEB_SEED_LENGTH, 'a') },
+		};
+		for (const auto & badSeeds : invalidWebSeeds)
+		{
+			directWeb.webSeeds = badSeeds;
+			assert (!Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb));
+			webOptions.webSeeds = badSeeds;
+			int progressCalls = 0;
+			webOptions.progress = [&] (uint64_t, uint64_t, size_t, size_t) { ++progressCalls; };
+			assert (!CreateTorrentFromPath (root, "payload", webOptions, error));
+			assert (error == "invalid creation web seeds" && progressCalls == 0);
+			webOptions.progress = { };
+		}
+
+		// Duplicates, over-count lists and private nonempty lists fail before
+		// opening the source tree.
+		webOptions.webSeeds = { seed, seed };
+		directWeb.webSeeds = webOptions.webSeeds;
+		int duplicateProgress = 0;
+		webOptions.progress = [&] (uint64_t, uint64_t, size_t, size_t) { ++duplicateProgress; };
+		assert (!CreateTorrentFromPath (root, "payload", webOptions, error));
+		assert (error == "invalid creation web seeds" && duplicateProgress == 0);
+		webOptions.progress = { };
+		assert (!Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb));
+
+		std::vector<std::string> manySeeds;
+		for (size_t i = 0; i < MAX_TORRENT_WEB_SEEDS; ++i)
+			manySeeds.push_back ("http://seed" + std::to_string (i) + ".i2p/files");
+		webOptions.webSeeds = manySeeds;
+		auto webMaxCount = CreateTorrentFromPath (root, "payload", webOptions, error);
+		assert (webMaxCount && webMaxCount->GetWebSeed () == manySeeds.front ());
+		manySeeds.push_back ("http://seedextra.i2p/files");
+		assert (!IsValidTorrentCreationWebSeeds (manySeeds, false));
+		directWeb.webSeeds = manySeeds;
+		assert (!Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb));
+
+		webOptions.webSeeds = { seed };
+		webOptions.privateTorrent = true;
+		webOptions.trackers = { { "http://tracker.i2p/announce" } };
+		directWeb.webSeeds = webOptions.webSeeds;
+		int privateProgress = 0;
+		webOptions.progress = [&] (uint64_t, uint64_t, size_t, size_t) { ++privateProgress; };
+		assert (!CreateTorrentFromPath (root, "payload", webOptions, error));
+		assert (error == "invalid creation web seeds" && privateProgress == 0);
+		webOptions.progress = { };
+		assert (!Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, webOptions.trackers, true,
+			directWeb));
+		webOptions.webSeeds.clear ();
+		auto privateNoWeb = CreateTorrentFromPath (root, "payload", webOptions, error);
+		assert (privateNoWeb && privateNoWeb->IsPrivate () && privateNoWeb->GetWebSeed ().empty ());
+		assert (privateNoWeb->CreateTorrentFileContent ().find ("8:url-list") == std::string::npos);
+		webOptions.privateTorrent = false;
+		webOptions.trackers.clear ();
+
+		// The encoded raw url-list may equal the 16 KiB top-level extra cap
+		// but not exceed it by one byte.
+		std::vector<std::string> boundarySeeds;
+		for (size_t i = 0; i < MAX_TORRENT_WEB_SEEDS; ++i)
+		{
+			std::string url = "http://s" + std::to_string (i) + ".i2p/";
+			const size_t targetLength = i == 0 ? 630 : 504;
+			assert (url.size () <= targetLength);
+			url.append (targetLength - url.size (), 'a');
+			assert (url.size () == targetLength);
+			boundarySeeds.push_back (std::move (url));
+		}
+		size_t encodedSize = 2;
+		for (const auto & url : boundarySeeds)
+		{
+			size_t digits = 1;
+			for (size_t value = url.size (); value >= 10; value /= 10) ++digits;
+			encodedSize += digits + 1 + url.size ();
+		}
+		assert (encodedSize == MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES);
+		assert (IsValidTorrentCreationWebSeeds (boundarySeeds, false));
+		directWeb.webSeeds = boundarySeeds;
+		auto boundaryTorrent = Torrent::CreateV1 (
+			"payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb);
+		assert (boundaryTorrent && boundaryTorrent->GetWebSeed () == boundarySeeds.front ());
+		{
+			const auto content = boundaryTorrent->CreateTorrentFileContent ();
+			assert (content.find ("8:url-listl") != std::string::npos);
+			assert (content.find ("8:url-list") == content.rfind ("8:url-list"));
+			Torrent reparsedBoundary (content);
+			assert (reparsedBoundary.GetError () == eTorrentErrorNoError);
+			assert (reparsedBoundary.GetWebSeed () == boundarySeeds.front ());
+			assert (reparsedBoundary.GetInfoHash () == boundaryTorrent->GetInfoHash ());
+		}
+		boundarySeeds.front ().push_back ('a');
+		assert (!IsValidTorrentCreationWebSeeds (boundarySeeds, false));
+		directWeb.webSeeds = boundarySeeds;
+		assert (!Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb));
+		webOptions.webSeeds = boundarySeeds;
+		int boundaryProgress = 0;
+		webOptions.progress = [&] (uint64_t, uint64_t, size_t, size_t) { ++boundaryProgress; };
+		assert (!CreateTorrentFromPath (root, "payload", webOptions, error));
+		assert (error == "invalid creation web seeds" && boundaryProgress == 0);
+		webOptions.progress = { };
+	}
+
 	// Imported creation date and unknown extras survive rewrites exactly
 	// once and remain typed.
 	{

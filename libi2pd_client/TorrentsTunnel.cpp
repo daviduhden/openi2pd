@@ -3750,13 +3750,15 @@ namespace torrents
 	{
 		const auto source = std::string_view (command.argument);
 		if (m_Stopping || m_Creation.pending) return { false, "creation unavailable or already pending", 0 };
-		// Creation metadata is validated at admission, before queueing any
-		// disk hashing or publishing a job. Errors stay generic and never
-		// echo the supplied comment or created-by text.
+		// Creation metadata and web seeds are validated at admission,
+		// before queueing any disk hashing or publishing a job. Errors stay
+		// generic and never echo the supplied comment, created-by or URLs.
 		if (!IsValidTorrentMetaText (command.createComment, 1024))
 			return { false, "invalid creation comment", 0 };
 		if (!IsValidTorrentMetaText (command.createCreatedBy, 255))
 			return { false, "invalid creation created-by", 0 };
+		if (!IsValidTorrentCreationWebSeeds (command.createWebSeeds, command.createPrivate))
+			return { false, "invalid creation web seeds", 0 };
 		std::filesystem::path relative { std::string (source) };
 		if (source.empty () || source == ".openi2pd-state" || source.size () > MAX_CONTROL_ARGUMENT
 			|| !IsSafeRelativePath (relative) || !relative.parent_path ().empty ())
@@ -3793,6 +3795,7 @@ namespace torrents
 		options.trackers = std::move (creationTrackers);
 		options.comment = command.createComment;
 		options.createdBy = command.createCreatedBy;
+		options.webSeeds = command.createWebSeeds;
 		options.creationDate = creationDate;
 		auto progress = std::make_shared<CreationProgress> ();
 		m_CreationProgress = progress;

@@ -32,6 +32,11 @@ struct TorrentCreateOptions
 	std::string comment;
 	/// Optional created-by label (<= 255 UTF-8 bytes), omitted when empty.
 	std::string createdBy;
+	/// Optional BEP 19 I2P HTTP web seeds. At most 32 distinct URLs of
+	/// 1..2048 bytes whose encoded url-list fits 16 KiB; omitted when
+	/// empty and rejected with privateTorrent. See
+	/// IsValidTorrentCreationWebSeeds.
+	std::vector<std::string> webSeeds;
 	/// Unix seconds recorded as `creation date`. Production captures this
 	/// once on the service thread at creation admission; tests may inject
 	/// a fixed value. Absent uses the current time. No user option sets it.

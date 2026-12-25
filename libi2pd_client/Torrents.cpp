@@ -57,6 +57,7 @@
 #include "Timestamp.h"
 #include "TorrentsTunnel.h"
 #include "Torrents.h"
+#include "TorrentsHttp.h"
 #if defined(__linux__) || defined(__OpenBSD__)
 #include "../privsep/TorrentStorage.h"
 #endif
@@ -1179,6 +1180,29 @@ namespace torrents
 			if (cp == 0x7F || (cp >= 0x80 && cp <= 0x9F)) return false;
 		}
 		return true;
+	}
+
+	bool IsValidTorrentCreationWebSeeds (const std::vector<std::string> & webSeeds, bool privateTorrent)
+	{
+		if (webSeeds.empty ()) return true;
+		if (privateTorrent || webSeeds.size () > MAX_TORRENT_WEB_SEEDS) return false;
+		// Account for the list delimiters and every byte-string header up
+		// front so an oversized url-list never reaches bencode output.
+		size_t encodedLength = 2;
+		for (size_t i = 0; i < webSeeds.size (); ++i)
+		{
+			const auto & url = webSeeds[i];
+			if (url.empty () || url.size () > MAX_TORRENT_WEB_SEED_LENGTH || !TorrentHttpResource::Parse (url))
+				return false;
+			for (size_t earlier = 0; earlier < i; ++earlier)
+				if (webSeeds[earlier] == url) return false;
+			size_t digits = 1;
+			for (size_t value = url.size (); value >= 10; value /= 10) ++digits;
+			const size_t entryLength = digits + 1 + url.size ();
+			if (entryLength > MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES - encodedLength) return false;
+			encodedLength += entryLength;
+		}
+		return encodedLength <= MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES;
 	}
 
 	std::pair<std::string_view, size_t> ExtractByteString (std::string_view buf)
@@ -2901,7 +2925,8 @@ namespace torrents
 					if (!rawLen) return 0;
 					size_t total = 0;
 					for (const auto & [unused, value] : m_TopLevelExtras) total += value.size ();
-					if (m_TopLevelExtras.size () >= 16 || total + rawLen > 16 * 1024)
+					if (m_TopLevelExtras.size () >= 16
+						|| total + rawLen > MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES)
 						m_MetaInfoComplete = false;
 					else
 						m_TopLevelExtras.emplace_back (std::string (key), std::string (buf.substr (0, rawLen)));
@@ -2947,7 +2972,7 @@ namespace torrents
 				if (key != "url-list") continue;
 				const auto add = [&] (std::string_view url)
 				{
-					if (m_WebSources.size () < 32 && TorrentHttpResource::Parse (url)
+					if (m_WebSources.size () < MAX_TORRENT_WEB_SEEDS && TorrentHttpResource::Parse (url)
 						&& std::ranges::find (m_WebSources, url, &WebSeed::url) == m_WebSources.end ())
 						m_WebSources.push_back ({ std::string (url) });
 				};
@@ -3368,6 +3393,7 @@ namespace torrents
 	{
 		if (!IsValidTorrentMetaText (metadata.comment, 1024)
 			|| !IsValidTorrentMetaText (metadata.createdBy, 255)
+			|| !IsValidTorrentCreationWebSeeds (metadata.webSeeds, privateTorrent)
 			|| (metadata.creationDate && *metadata.creationDate < 0))
 			return nullptr;
 		const bool hasTracker = std::any_of (
@@ -3420,9 +3446,18 @@ namespace torrents
 		auto encodedComment = metadata.comment.empty () ? std::string { } : CreateByteString (metadata.comment);
 		auto encodedCreatedBy = metadata.createdBy.empty () ? std::string { } : CreateByteString (metadata.createdBy);
 		auto encodedCreationDate = CreateInteger (creationDate);
+		std::string encodedWebSeeds;
+		if (!metadata.webSeeds.empty ())
+		{
+			std::vector<std::string> entries;
+			entries.reserve (metadata.webSeeds.size ());
+			for (const auto & seed : metadata.webSeeds) entries.push_back (CreateByteString (seed));
+			encodedWebSeeds = CreateList (entries);
+		}
 		std::vector<std::pair<std::string_view, std::string_view>> outer { { "info", info } };
 		if (!encodedComment.empty ()) outer.emplace_back ("comment", encodedComment);
 		if (!encodedCreatedBy.empty ()) outer.emplace_back ("created by", encodedCreatedBy);
+		if (!encodedWebSeeds.empty ()) outer.emplace_back ("url-list", encodedWebSeeds);
 		outer.emplace_back ("creation date", encodedCreationDate);
 		auto result = std::make_shared<Torrent> (CreateDictionary (outer));
 		if (result->GetError () || !result->IsValid ()) return nullptr;

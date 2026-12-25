@@ -231,13 +231,16 @@ try
 		error = why;
 		return nullptr;
 	};
-	// Validate creation metadata before opening or hashing any source file.
+	// Validate creation metadata and web seeds before opening or hashing any
+	// source file.
 	if (!IsValidTorrentMetaText (options.comment, 1024))
 		return fail ("invalid creation comment");
 	if (!IsValidTorrentMetaText (options.createdBy, 255))
 		return fail ("invalid creation created-by");
 	if (options.creationDate && *options.creationDate < 0)
 		return fail ("invalid creation date");
+	if (!IsValidTorrentCreationWebSeeds (options.webSeeds, options.privateTorrent))
+		return fail ("invalid creation web seeds");
 	if (root.empty () || !IsSafeRelativePath (relativePath))
 		return fail ("source must be relative to the authorized root");
 	if (options.pieceLength
@@ -354,6 +357,7 @@ try
 	metadata.creationDate = options.creationDate;
 	metadata.comment = options.comment;
 	metadata.createdBy = options.createdBy;
+	metadata.webSeeds = options.webSeeds;
 	auto torrent = Torrent::CreateV1 (relativePath.filename ().string (), layout, pieceLength, hashes, options.trackers,
 		options.privateTorrent, metadata);
 	if (!torrent) return fail ("source names, tracker list or metadata are invalid");

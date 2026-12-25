@@ -310,6 +310,11 @@ namespace tui
 	inline constexpr size_t MAX_TORRENT_CREATE_CREATED_BY_BYTES = 255;
 	inline constexpr size_t MAX_TORRENT_CREATE_COMMENT_HEX_LENGTH = MAX_TORRENT_CREATE_COMMENT_BYTES * 2;
 	inline constexpr size_t MAX_TORRENT_CREATE_CREATED_BY_HEX_LENGTH = MAX_TORRENT_CREATE_CREATED_BY_BYTES * 2;
+	// TORRENT-CREATE-V3 web seed token bounds mirror the engine
+	// IsValidTorrentCreationWebSeeds contract; the engine validates URL
+	// syntax, uniqueness and the raw 16 KiB url-list cap.
+	inline constexpr size_t MAX_TORRENT_CREATE_WEB_SEEDS = 32;
+	inline constexpr size_t MAX_TORRENT_CREATE_WEB_SEED_LENGTH = 2048;
 	// CONFIG returns an allowlisted, typed snapshot. Both the number of
 	// options and each string value are bounded so a misconfigured router
 	// cannot turn the snapshot into an unbounded response.
@@ -474,6 +479,7 @@ namespace tui
 		TorrentCreate,
 		TorrentCreateV1,
 		TorrentCreateV2,
+		TorrentCreateV3,
 		TorrentCreateCancel,
 		TorrentCommentsEnable,
 		TorrentCommentAdd,
@@ -548,9 +554,12 @@ namespace tui
 		uint32_t createPieceLength = 0;
 		bool createPrivate = false;
 		std::vector<std::vector<std::string>> createTrackers;
-		// TORRENT-CREATE-V2 decoded UTF-8 metadata; empty means absent.
+		// TORRENT-CREATE-V2/V3 decoded UTF-8 metadata; empty means absent.
 		std::string createComment;
 		std::string createCreatedBy;
+		// TORRENT-CREATE-V3 structurally bounded web seed candidates; the
+		// engine validates I2P HTTP authority, uniqueness and privacy.
+		std::vector<std::string> createWebSeeds;
 	};
 
 	enum class ErrorCode : uint32_t
@@ -2621,7 +2630,8 @@ namespace tui
 			|| command == "TORRENT-COMMENT-HIDE" || command == "TORRENT-COMMENT-UNHIDE"
 			|| command == "TORRENT-FILE-PRIORITY" || command == "TORRENT-META-COMMENT"
 			|| command == "TORRENT-META-CREATED-BY" || command == "TORRENT-CREATE-V1"
-			|| command == "TORRENT-CREATE-V2" || command == "TORRENT-CREATE-CANCEL" || command == "TORRENT-CREATE"
+			|| command == "TORRENT-CREATE-V2" || command == "TORRENT-CREATE-V3" || command == "TORRENT-CREATE-CANCEL"
+			|| command == "TORRENT-CREATE"
 			|| command == "TORRENT-ADD-FILE"
 			|| command == "TORRENT-SESSION" || command == "TORRENT-DHT")
 		{
@@ -2679,6 +2689,8 @@ namespace tui
 				request.type = RequestType::TorrentCreateV1;
 			else if (command == "TORRENT-CREATE-V2")
 				request.type = RequestType::TorrentCreateV2;
+			else if (command == "TORRENT-CREATE-V3")
+				request.type = RequestType::TorrentCreateV3;
 			else if (command == "TORRENT-CREATE-CANCEL")
 				request.type = RequestType::TorrentCreateCancel;
 			else if (command == "TORRENT-CREATE")
@@ -2705,7 +2717,8 @@ namespace tui
 					request.deleteFiles = true;
 				}
 			}
-			else if (request.type == RequestType::TorrentCreateV1 || request.type == RequestType::TorrentCreateV2)
+			else if (request.type == RequestType::TorrentCreateV1 || request.type == RequestType::TorrentCreateV2
+				|| request.type == RequestType::TorrentCreateV3)
 			{
 				auto size = detail::ParseUnsigned (detail::NextToken (rest));
 				auto privacy = detail::NextToken (rest);
@@ -2729,7 +2742,7 @@ namespace tui
 					if (*tier == request.createTrackers.size ()) request.createTrackers.emplace_back ();
 					request.createTrackers[static_cast<size_t> (*tier)].emplace_back (token.substr (split + 1));
 				}
-				if (request.type == RequestType::TorrentCreateV2)
+				if (request.type == RequestType::TorrentCreateV2 || request.type == RequestType::TorrentCreateV3)
 				{
 					auto comment = detail::DecodeMetainfoHex (
 						detail::NextToken (rest), MAX_TORRENT_CREATE_COMMENT_BYTES);
@@ -2739,6 +2752,24 @@ namespace tui
 					if (!createdBy) return i2p::unexpected (createdBy.error ());
 					request.createComment = std::move (*comment);
 					request.createCreatedBy = std::move (*createdBy);
+				}
+				if (request.type == RequestType::TorrentCreateV3)
+				{
+					auto webCount = detail::ParseUnsigned (detail::NextToken (rest));
+					if (!webCount || *webCount > MAX_TORRENT_CREATE_WEB_SEEDS
+						|| (request.createPrivate && *webCount))
+						return i2p::unexpected (
+							ProtocolError { ErrorCode::BadArgument, "invalid creation web seeds" });
+					for (uint64_t webIndex = 0; webIndex < *webCount; ++webIndex)
+					{
+						auto webToken = detail::NextToken (rest);
+						if (webToken.empty () || webToken.size () > MAX_TORRENT_CREATE_WEB_SEED_LENGTH
+							|| std::any_of (webToken.begin (), webToken.end (),
+								[] (unsigned char c) { return c <= 0x20 || c == 0x7f; }))
+							return i2p::unexpected (
+								ProtocolError { ErrorCode::BadArgument, "invalid creation web seeds" });
+						request.createWebSeeds.emplace_back (webToken);
+					}
 				}
 				auto source = detail::ParseRestOfLine (rest);
 				if (!source) return i2p::unexpected (source.error ());

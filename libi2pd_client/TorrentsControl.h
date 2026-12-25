@@ -496,9 +496,13 @@ namespace torrents
 		size_t createPieceLength = 0;
 		bool createPrivate = false;
 		std::vector<std::vector<std::string>> createTrackers;
-		/// Optional validated creation metadata (TORRENT-CREATE-V2).
+		/// Optional validated creation metadata (TORRENT-CREATE-V2/V3).
 		std::string createComment;
 		std::string createCreatedBy;
+		/// Optional BEP 19 creation web seeds (TORRENT-CREATE-V3). The
+		/// tunnel validates them at admission; private creation forbids
+		/// non-empty lists.
+		std::vector<std::string> createWebSeeds;
 	};
 
 	/// Result of a command: `success` covers acceptance, not completion of

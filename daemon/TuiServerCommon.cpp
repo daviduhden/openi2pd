@@ -3166,6 +3166,7 @@ namespace tui
 					{ i2p::torrents::TorrentCommandKind::SetCreatedBy, request->torrentId, false, request->argument }));
 			case RequestType::TorrentCreateV1:
 			case RequestType::TorrentCreateV2:
+			case RequestType::TorrentCreateV3:
 			{
 				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::Create, 0, false,
 					request->argument };
@@ -3174,6 +3175,7 @@ namespace tui
 				command.createTrackers = request->createTrackers;
 				command.createComment = request->createComment;
 				command.createCreatedBy = request->createCreatedBy;
+				command.createWebSeeds = request->createWebSeeds;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}
 			case RequestType::TorrentCreateCancel:

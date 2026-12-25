@@ -10,7 +10,7 @@
  *
  * The parser is the only place in the console path where an integer
  * read from a request line reaches a container index (the
- * TORRENT-CREATE-V1/V2 tracker tier) and where a validated argument
+ * TORRENT-CREATE-V1/V2/V3 tracker tier) and where a validated argument
  * reaches fixed daemon storage, so both seams are pinned here.
  *
  */
@@ -597,6 +597,91 @@ static void TestCommentRequests ()
 			assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
 		}
 	}
+}
+
+static void TestTorrentCreateV3 ()
+{
+	// V3 adds a webSeedCount and that many URL tokens between the V2
+	// metadata tokens and the source. The parser enforces only structural
+	// count/length bounds and privacy; the engine validates the I2P HTTP
+	// resource authority and the encoded url-list capacity.
+	const auto v3Absent = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 0 payload");
+	assert (v3Absent && v3Absent->type == RequestType::TorrentCreateV3 && !v3Absent->createPrivate);
+	assert (!v3Absent->createPieceLength && v3Absent->createTrackers.empty ());
+	assert (v3Absent->createComment.empty () && v3Absent->createCreatedBy.empty ());
+	assert (v3Absent->createWebSeeds.empty () && v3Absent->argument == "payload");
+	const auto v3Full = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V3 1 1048576 public 2 "
+									  "0:http://a.i2p/a 1:udp://b.i2p/a 68656c6c6f 6f70656e69327064 "
+									  "2 http://seed.i2p/files http://next.i2p:81/private My files");
+	assert (v3Full && v3Full->type == RequestType::TorrentCreateV3 && v3Full->tunnelIndex == 1u);
+	assert (v3Full->createPieceLength == 1048576 && !v3Full->createPrivate);
+	assert (v3Full->createTrackers.size () == 2 && v3Full->createTrackers.front ().size () == 1);
+	assert (v3Full->createComment == "hello" && v3Full->createCreatedBy == "openi2pd");
+	assert (v3Full->createWebSeeds
+		== std::vector<std::string> ({ "http://seed.i2p/files", "http://next.i2p:81/private" }));
+	assert (v3Full->argument == "My files");
+	const auto v3Private = ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 private 1 0:http://a.i2p/a - - 0 payload");
+	assert (v3Private && v3Private->type == RequestType::TorrentCreateV3 && v3Private->createPrivate);
+	assert (v3Private->createWebSeeds.empty () && v3Private->argument == "payload");
+
+	const auto privateWebSeed = ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 private 1 0:http://a.i2p/a - - 1 http://secret.i2p/files payload");
+	assert (!privateWebSeed && privateWebSeed.error ().code == ErrorCode::BadArgument);
+	assert (privateWebSeed.error ().message.find ("http://secret.i2p/files") == std::string_view::npos);
+
+	for (const auto * bad : { "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - payload",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - x payload",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - -1 payload",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 4294967296 payload",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 33 payload",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 payload",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 0",
+			 "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 http://seed.i2p/files" })
+	{
+		const auto rejected = ParseRequest (bad);
+		assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
+	}
+
+	const std::string maxUrl (MAX_TORRENT_CREATE_WEB_SEED_LENGTH, 'a');
+	auto maxWeb = ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 " + maxUrl + " payload");
+	assert (maxWeb && maxWeb->createWebSeeds.size () == 1 && maxWeb->createWebSeeds.front () == maxUrl);
+	assert (maxWeb->argument == "payload");
+	const std::string overlongWebUrl = "http://" + std::string (MAX_TORRENT_CREATE_WEB_SEED_LENGTH, 'z');
+	auto overlongWeb = ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 " + overlongWebUrl + " payload");
+	assert (!overlongWeb && overlongWeb.error ().code == ErrorCode::BadArgument);
+	assert (overlongWeb.error ().message.find (overlongWebUrl) == std::string_view::npos);
+	const auto controlWeb = ParseRequest (
+		"I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 1 http://seed.i2p/a\x01 payload");
+	assert (!controlWeb && controlWeb.error ().code == ErrorCode::BadArgument);
+	assert (controlWeb.error ().message.find ("http://seed.i2p/a") == std::string_view::npos);
+
+	std::string manyPrefix = "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - "
+		+ std::to_string (MAX_TORRENT_CREATE_WEB_SEEDS);
+	std::vector<std::string> manyUrls;
+	for (size_t i = 0; i < MAX_TORRENT_CREATE_WEB_SEEDS; ++i)
+	{
+		manyUrls.push_back ("http://seed" + std::to_string (i) + ".i2p/files");
+		manyPrefix += " " + manyUrls.back ();
+	}
+	manyPrefix += " payload";
+	auto manyWeb = ParseRequest (manyPrefix);
+	assert (manyWeb && manyWeb->createWebSeeds == manyUrls && manyWeb->argument == "payload");
+
+	const std::string overlongV3 = "I2PDTUI/1 TORRENT-CREATE-V3 0 0 public 0 - - 0 "
+		+ std::string (MAX_REQUEST_LINE, 'a');
+	auto tooLongV3 = ParseRequest (overlongV3);
+	assert (!tooLongV3 && tooLongV3.error ().code == ErrorCode::MalformedRequest);
+
+	// Existing V1 and V2 grammars keep their fields and default web seeds
+	// to absent.
+	auto v1Only = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 0 public 0 payload");
+	assert (v1Only && v1Only->type == RequestType::TorrentCreateV1 && v1Only->createWebSeeds.empty ());
+	auto v2Only = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - - payload");
+	assert (v2Only && v2Only->type == RequestType::TorrentCreateV2 && v2Only->createWebSeeds.empty ());
 }
 
 static void TestBoundedContainerWrites ()
@@ -1844,6 +1929,7 @@ int main ()
 		test ();
 	};
 	run ("requests", &TestRequests);
+	run ("torrent-create-v3", &TestTorrentCreateV3);
 	run ("request-line-feed", &TestRequestLineFeed);
 	run ("comment-requests", &TestCommentRequests);
 	run ("bounded-container-writes", &TestBoundedContainerWrites);

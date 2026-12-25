@@ -60,6 +60,14 @@ namespace torrents
 	/// unchanged; presentation code can omit invalid values.
 	bool IsValidTorrentMetaText (std::string_view text, size_t maxBytes);
 
+	/// Validate optional BEP 19 creation web seeds before traversal or
+	/// hashing. Each entry must be 1..2048 bytes accepted by the I2P HTTP
+	/// resource authority, at most 32 distinct URLs are allowed, and the
+	/// encoded `url-list` list must fit the 16 KiB raw top-level extra
+	/// cap. Private creation requires an empty list. Diagnostics must stay
+	/// generic and never echo a rejected URL.
+	bool IsValidTorrentCreationWebSeeds (const std::vector<std::string> & webSeeds, bool privateTorrent);
+
 	/// Bencode readers parse one value from the front of @a buf and return
 	/// the consumed byte count, or 0 for a malformed value. A successful
 	/// prefix can leave trailing bytes; callers requiring a complete frame
@@ -142,6 +150,10 @@ namespace torrents
 	constexpr size_t MAX_NUM_TORRENT_FILES = 10000;
 	constexpr size_t MAX_NUM_TRACKERS = 512;
 	constexpr size_t MAX_TRACKER_ANNOUNCE_LENGTH = 2048;
+	constexpr size_t MAX_TORRENT_WEB_SEEDS = 32;
+	constexpr size_t MAX_TORRENT_WEB_SEED_LENGTH = 2048;
+	// Raw top-level extras (including a BEP 19 url-list) share this cap.
+	constexpr size_t MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES = 16 * 1024;
 	constexpr uint16_t TORRENT_PORT = 6881; //  not used by required by protocol
 	constexpr int MIN_TRACKER_REQUESTS_INTERVAL = 15 * 1000; // in milliseconds
 	constexpr int MAX_TRACKER_REQUESTS_INTERVAL = 24 * 3600 * 1000; // in milliseconds
@@ -1404,12 +1416,16 @@ namespace torrents
 		MetadataDownload & GetMetadataDownload () { return m_MetadataDownload; }
 		/// Optional creation metadata for CreateV1. The creation date is
 		/// Unix seconds; an absent value records the current time. Comment
-		/// and created-by are omitted from metainfo when empty.
+		/// and created-by are omitted from metainfo when empty. Web seeds
+		/// are distinct I2P HTTP resource URLs encoded once as a BEP 19
+		/// `url-list` list, omitted when empty and rejected for private
+		/// torrents. See IsValidTorrentCreationWebSeeds.
 		struct CreationMetadata
 		{
 			std::optional<int64_t> creationDate;
 			std::string comment;
 			std::string createdBy;
+			std::vector<std::string> webSeeds;
 		};
 		// Pure metadata builder for the storage/hash worker. Piece hashes
 		// cover concatenated files in the supplied order, including file

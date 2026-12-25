@@ -2684,6 +2684,29 @@ struct TorrentAdmissionTestAccess
 		SetTorrentPayloadStorageFactory ({ });
 	}
 
+	static void CreationWebSeedAdmission ()
+	{
+		TorrentsTunnel tunnel ("creation-web", nullptr, "/unused-authority", "", false);
+		TorrentCommand badUrl { TorrentCommandKind::Create, 0, false, "payload" };
+		badUrl.createWebSeeds = { "http://user:secret@seed.i2p/files" };
+		auto result = tunnel.QueueTorrentCreation (badUrl);
+		assert (!result.success && result.message == "invalid creation web seeds");
+		assert (result.message.find ("secret") == std::string::npos);
+		TorrentCommand duplicate { TorrentCommandKind::Create, 0, false, "payload" };
+		duplicate.createWebSeeds = { "http://seed.i2p/files", "http://seed.i2p/files" };
+		result = tunnel.QueueTorrentCreation (duplicate);
+		assert (!result.success && result.message == "invalid creation web seeds");
+		TorrentCommand privateSeed { TorrentCommandKind::Create, 0, false, "payload" };
+		privateSeed.createPrivate = true;
+		privateSeed.createWebSeeds = { "http://seed.i2p/files" };
+		result = tunnel.QueueTorrentCreation (privateSeed);
+		assert (!result.success && result.message == "invalid creation web seeds");
+		TorrentCommand validSeedsNoSource { TorrentCommandKind::Create, 0, false, "" };
+		validSeedsNoSource.createWebSeeds = { "http://seed.i2p/files" };
+		result = tunnel.QueueTorrentCreation (validSeedsNoSource);
+		assert (!result.success && result.message.find ("source must be") != std::string::npos);
+	}
+
 	static void PaddingFiles ()
 	{
 		const auto file = [] (std::string_view path, size_t length, bool padding)
@@ -2776,5 +2799,6 @@ int main ()
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanStaleInstance ();
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanScratchAndResume ();
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanDocumentCleanup ();
+	i2p::torrents::TorrentAdmissionTestAccess::CreationWebSeedAdmission ();
 	i2p::torrents::TorrentAdmissionTestAccess::PaddingFiles ();
 }
