@@ -227,7 +227,8 @@ public final class MixedRouterExchange {
         var shard = targetRoot.resolve("netDb").resolve("r" + b64.charAt(0));
         Files.createDirectories(shard);
         Files.copy(source, shard.resolve("routerInfo-" + b64 + ".dat"), StandardCopyOption.REPLACE_EXISTING);
-        System.out.println("SEEDED " + b64);
+        System.out.println("SEEDED " + b64 + " caps=" + info.getCapabilities()
+                + " addresses=" + describeTransports(info));
     }
 
     private static Properties sessionOptions(int port) {

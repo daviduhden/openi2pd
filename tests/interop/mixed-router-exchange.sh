@@ -94,7 +94,7 @@ on_exit() {
 			printf '%s\n' "--- $log (tail) ---"
 			tail -n 80 "$log" || true
 		done
-		for log in "$work"/java-*.log "$work"/client.log; do
+		for log in "$work"/java-*.log "$work"/seed-*.log "$work"/client.log; do
 			[ -f "$log" ] || continue
 			printf '%s\n' "--- $log (head) ---"
 			head -n 80 "$log" || true
@@ -116,6 +116,7 @@ trap on_exit EXIT INT TERM
 
 start_native() {
 	label=$1
+	shift
 	"$i2pd" \
 		--datadir="$native_root" --conf="$native_root/i2pd.conf" \
 		--netid=42 \
@@ -124,7 +125,7 @@ start_native() {
 		--httpproxy.enabled=0 --socksproxy.enabled=0 \
 		--sam.enabled=0 --bob.enabled=0 --tui.enabled=0 --i2pcontrol.enabled=0 \
 		--i2cp.enabled=1 --i2cp.address=127.0.0.1 --i2cp.port=28654 \
-		--loglevel=info >"$work/native-$label.log" 2>&1 &
+		--loglevel=info "$@" >"$work/native-$label.log" 2>&1 &
 	native_pid=$!
 }
 
@@ -180,13 +181,22 @@ java_pid=
 # otherwise the only peer is marked declined for 5.5 minutes. Java readiness
 # no longer probes NTCP2 with connect/close, so loopback is not blocked.
 start_java_server run
+java_hash=$(tr -d '\r\n' <"$java_root/ready")
+[ -n "$java_hash" ] || {
+	printf '%s\n' 'Java router readiness marker has no router hash' >&2
+	exit 1
+}
 java_started_at=$(date +%s)
 elapsed=$(( $(date +%s) - java_started_at ))
 if [ "$elapsed" -lt 100 ]; then
 	printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
 	sleep $((100 - elapsed))
 fi
-start_native run
+# Restricted routing to the sole Java peer makes native's DetectExternalIP
+# mark IPv4 reachable because no external peer test is possible in a
+# two-router loopback network. Without the published 'R' capability Java's
+# allowAsIBGW rejects native for Java client inbound tunnels.
+start_native run --trust.enabled=true --trust.routers="$java_hash"
 kill -0 "$native_pid" 2>/dev/null || {
 	printf '%s\n' 'native router exited during run startup' >&2
 	exit 1

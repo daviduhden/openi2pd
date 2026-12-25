@@ -991,8 +991,13 @@ a new advertised network capability.
   allowing it for router bootstrap one-hop tunnels. Symlink the reference's
   prebuilt `libjbigi-linux-none_64.so` as `libjbigi.so` and pass
   `-Djava.library.path` to the Java processes so Java advertises normal
-  capabilities (no `D`). On failure print native startup/error lines and
-  the Java router log files, not just the last tail lines.
+  capabilities (no `D`). Native cannot complete a peer test with one peer,
+  so start it with `--trust.enabled=true --trust.routers="$java_hash"`:
+  restricted routing makes `DetectExternalIP` set status OK and publish the
+  `R` capability Java's `allowAsIBGW` requires for client inbound tunnels.
+  Print the Java readiness hash before starting native and seed-mode
+  capability diagnostics on failure. On failure print native startup/error
+  lines and the Java router log files, not just the last tail lines.
 - Cross-check the rest of the December 24 alignment when touching these
   surfaces: SOCKS5 RESOLVE BND.PORT=1, I2PControl knownpeers/self and Java
   NETWORK_STATUS ordinals, HostLookup timeout (15 s default minus 500 ms

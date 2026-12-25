@@ -1465,6 +1465,8 @@ assert_present("${mixed_script}" "libjbigi-linux-none_64.so"
   "Mixed-router script must load reference jbigi to avoid Java slow-mode congestion")
 assert_present("${mixed_script}" "java.library.path"
   "Mixed-router script must pass the jbigi library path to the Java router")
+assert_present("${mixed_script}" "--trust.enabled=true --trust.routers=\"$java_hash\""
+  "Mixed-router native must trust the sole Java peer so it publishes reachable status")
 read_required("${PROJECT_ROOT}/libi2pd/Destination.h" destination_header)
 assert_present("${destination_header}" "void Start () override;"
   "RunnableClientDestination::Start must carry override")
