@@ -220,7 +220,7 @@ void TestValidAnchorAndHandshake (const Cert & ca, EVP_PKEY * caKey, const Cert 
 	std::shared_ptr<boost::asio::ssl::context> context;
 	assert (CreateContext (context));
 	assert (context);
-	const auto * native = context->native_handle ();
+	auto * native = context->native_handle ();
 	assert (SSL_CTX_get_min_proto_version (native) == TLS1_2_VERSION);
 	assert ((SSL_CTX_get_verify_mode (native) & SSL_VERIFY_PEER) != 0);
 
@@ -284,7 +284,7 @@ void TestTrustDirectorySafety (const Cert & ca, const Cert & expiredLeaf)
 	CertsDirOverride overrideDir (root);
 	const auto sslDir = root / "ssl";
 	const std::string caPem = ToPem (ca.get ());
-	auto reset = [&] () -> std::filesystem::path &
+	auto reset = [&] ()
 	{
 		std::error_code ignored;
 		std::filesystem::remove_all (sslDir, ignored);

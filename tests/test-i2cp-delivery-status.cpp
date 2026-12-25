@@ -84,6 +84,8 @@ namespace client
 {
 struct LeaseSetLookupTestAccess
 {
+	static auto Pin (I2CPSession & session) { return session.PinDestination (); }
+
 	static void InstallLocalLeaseSet (I2CPDestination & destination)
 	{
 		using namespace i2p::data;
@@ -101,17 +103,17 @@ struct LeaseSetLookupTestAccess
 		destination.SetLeaseSet (leaseSet);
 	}
 
-	static void SetRoutingSession (I2CPDestination & destination, const data::IdentHash & key,
+	static void SetRoutingSession (I2CPSession & owner, const data::IdentHash & key,
 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> session)
 	{
-		std::lock_guard lock (destination.m_RoutingSessionsMutex);
-		destination.m_RoutingSessions[key] = std::move (session);
+		std::lock_guard lock (owner.m_RoutingSessionsMutex);
+		owner.m_RoutingSessions[key] = std::move (session);
 	}
 
-	static void ClearRoutingSessions (I2CPDestination & destination)
+	static void ClearRoutingSessions (I2CPSession & owner)
 	{
-		std::lock_guard lock (destination.m_RoutingSessionsMutex);
-		destination.m_RoutingSessions.clear ();
+		std::lock_guard lock (owner.m_RoutingSessionsMutex);
+		owner.m_RoutingSessions.clear ();
 	}
 };
 
@@ -271,8 +273,8 @@ public:
 		SetSharedRoutingPath (std::move (path));
 	}
 
-	std::shared_ptr<I2NPMessage> WrapSingleMessage (
-		std::shared_ptr<const I2NPMessage> msg, i2p::garlic::GarlicDeliveryOptions options) override
+	std::shared_ptr<i2p::I2NPMessage> WrapSingleMessage (
+		std::shared_ptr<const i2p::I2NPMessage> msg, i2p::garlic::GarlicDeliveryOptions options) override
 	{
 		std::lock_guard lock (m_Mutex);
 		++m_Wrapped;
@@ -462,7 +464,7 @@ protected:
 	}
 
 private:
-	i2p::crypto::X25519Keys m_Keys;
+	mutable i2p::crypto::X25519Keys m_Keys;
 	std::shared_ptr<const IdentityEx> m_Identity;
 	mutable std::mutex m_Mutex;
 	std::vector<uint32_t> m_Acks;
@@ -492,7 +494,7 @@ private:
 	uint8_t m_Key[32] = { };
 };
 
-std::shared_ptr<I2NPMessage> DataMessage (uint8_t tag)
+std::shared_ptr<i2p::I2NPMessage> DataMessage (uint8_t tag)
 {
 	const std::array<uint8_t, 1> body { tag };
 	return i2p::CreateI2NPMessage (i2p::eI2NPData, body.data (), body.size (), 0x11000000u + tag);
@@ -844,7 +846,7 @@ void TestReliabilityNoneAndAckE2E ()
 	const auto remoteIdent = GetI2CPRoutingSessionKey (remoteBytes.data (), remoteBytes.size ());
 	auto routingSession = std::make_shared<CaptureRoutingSession> (
 		destination.get (), MakeCapturePath (outboundCapture));
-	LeaseSetLookupTestAccess::SetRoutingSession (*destination, remoteIdent, routingSession);
+	LeaseSetLookupTestAccess::SetRoutingSession (*session, remoteIdent, routingSession);
 
 	// reliability=none suppresses all statuses but still queues the
 	// payload with no forced I2CP acknowledgement token.
@@ -881,7 +883,7 @@ void TestAcceptedOnlyAckAndLocalDelivery ()
 	const auto remoteIdent = GetI2CPRoutingSessionKey (remoteBytes.data (), remoteBytes.size ());
 	auto routing = std::make_shared<CaptureRoutingSession> (
 		destination.get (), MakeCapturePath (outboundCapture));
-	LeaseSetLookupTestAccess::SetRoutingSession (*destination, remoteIdent, routing);
+	LeaseSetLookupTestAccess::SetRoutingSession (*session, remoteIdent, routing);
 
 	// Two concurrent sends: Accepted only, then each matching ACK emits
 	// exactly one GuaranteedSuccess even when duplicated/reordered.
