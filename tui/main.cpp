@@ -208,6 +208,8 @@ enum class PromptKind
 	ConfirmShutdownImmediate,
 	ConfirmRestart,
 	ConfirmRestartNow,
+	ConfigValue,
+	ConfirmConfig,
 	Bandwidth,
 	PlanField,
 	ConfirmPlan,
@@ -470,7 +472,13 @@ struct ConfigOptionRow
 {
 	std::string name;
 	std::string type;
+	std::string action;
 	std::string value;
+
+	bool Live () const noexcept
+	{
+		return action == "live";
+	}
 };
 
 struct TorrentLayout
@@ -1919,6 +1927,8 @@ private:
 	int m_ConfigSchema = 0;
 	bool m_ConfigReadOnly = true;
 	bool m_ConfigLoaded = false;
+	size_t m_ConfigSelection = 0;
+	std::string m_ConfigKey, m_ConfigProposal, m_ConfigTicket, m_ConfigPreview;
 	std::vector<PeerRow> m_Peers;
 	std::vector<PeerRow> m_Connections;
 	std::vector<TunnelRow> m_Tunnels;
@@ -2184,6 +2194,11 @@ void App::ResetForReconnect ()
 	m_ConfigSchema = 0;
 	m_ConfigReadOnly = true;
 	m_ConfigLoaded = false;
+	m_ConfigSelection = 0;
+	m_ConfigKey.clear ();
+	m_ConfigProposal.clear ();
+	m_ConfigTicket.clear ();
+	m_ConfigPreview.clear ();
 	m_NoteCommand.clear ();
 	m_PrivateRevision.clear ();
 	m_PrivateChange.clear ();
@@ -2760,6 +2775,8 @@ void App::ParseConfig (const std::string & payload)
 	m_ConfigSchema = ToInt (MapValue (fields, "config.schema"));
 	auto readonly = ToLowerAscii (MapValue (fields, "config.readonly"));
 	m_ConfigReadOnly = readonly == "1" || readonly == "true" || readonly == "yes";
+	const std::string selectedName
+		= m_ConfigSelection < m_Config.size () ? m_Config[m_ConfigSelection].name : std::string { };
 
 	std::map<long, ConfigOptionRow> rows;
 	for (const auto & [key, value] : fields)
@@ -2778,6 +2795,8 @@ void App::ParseConfig (const std::string & payload)
 			option.name = BoundUtf8 (value, 128);
 		else if (field == "type")
 			option.type = BoundUtf8 (value, 16);
+		else if (field == "action")
+			option.action = ToLowerAscii (BoundUtf8 (value, 32));
 		else if (field == "value")
 			option.value = BoundUtf8 (value, i2p::tui::MAX_CONFIG_VALUE_LENGTH);
 	}
@@ -2788,9 +2807,18 @@ void App::ParseConfig (const std::string & payload)
 		(void)index;
 		if (option.name.empty ()) continue;
 		if (option.type.empty ()) option.type = "unknown";
+		if (option.action != "live") option.action = "restart-required";
 		m_Config.push_back (std::move (option));
 		if (m_Config.size () >= i2p::tui::MAX_CONFIG_RECORDS_PER_REQUEST) break;
 	}
+	m_ConfigSelection = 0;
+	if (!selectedName.empty ())
+		for (size_t i = 0; i < m_Config.size (); ++i)
+			if (m_Config[i].name == selectedName)
+			{
+				m_ConfigSelection = i;
+				break;
+			}
 	for (const auto & option : m_Config)
 	{
 		if (option.name == "loglevel" && !option.value.empty ())
@@ -4627,6 +4655,135 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::ConfigValue)
+	{
+		if (!m_Connected)
+		{
+			SetStatus ("daemon is not connected", true);
+			return;
+		}
+		const auto value = Trim (input);
+		if (value.empty () || value.size () > i2p::tui::MAX_CONFIG_VALUE_LENGTH
+			|| value.find_first_of (" \t\r\n") != std::string::npos)
+		{
+			SetStatus ("Invalid request", true);
+			return;
+		}
+		const ConfigOptionRow * selected = nullptr;
+		for (const auto & option : m_Config)
+			if (option.name == m_ConfigKey)
+			{
+				selected = &option;
+				break;
+			}
+		if (!selected || !selected->Live ())
+		{
+			SetStatus ("Change failed", true);
+			return;
+		}
+		std::string payload;
+		if (!Request ("CONFIG-PREVIEW " + m_ConfigKey + " " + value, payload)) return;
+		const auto fields = ParseFieldMap (payload);
+		const auto action = ToLowerAscii (MapValue (fields, "config.preview.action"));
+		const auto current = BoundUtf8 (MapValue (fields, "config.preview.current"),
+			i2p::tui::MAX_CONFIG_VALUE_LENGTH);
+		const auto proposed = BoundUtf8 (MapValue (fields, "config.preview.proposed"),
+			i2p::tui::MAX_CONFIG_VALUE_LENGTH);
+		const auto notice = ToLowerAscii (MapValue (fields, "config.preview.notice"));
+		m_ConfigPreview = m_ConfigKey + "\n" + std::string (i2p::i18n::tr ("current")) + ": " + current + "\n"
+			+ std::string (i2p::i18n::tr ("Value")) + ": " + proposed + "\n" + action;
+		if (action == "invalid")
+		{
+			SetStatus (std::string (i2p::i18n::tr ("Invalid request")) + ": " + notice, true);
+			return;
+		}
+		if (action == "restart-required")
+		{
+			SetStatus (std::string (i2p::i18n::tr ("Change failed")) + ": " + action, true);
+			return;
+		}
+		if (action != "live" || MapValue (fields, "config.preview.changed") != "1")
+		{
+			SetStatus (action == "live" ? std::string (i2p::i18n::tr ("No changes or alternatives"))
+										: std::string (i2p::i18n::tr ("Change failed")),
+				action != "live");
+			return;
+		}
+		const auto ticket = MapValue (fields, "config.preview.ticket");
+		if (!i2p::tui::ConfigTicket (ticket))
+		{
+			SetStatus ("Change failed", true);
+			return;
+		}
+		m_ConfigTicket = ticket;
+		m_ConfigProposal = proposed;
+		BeginPrompt (PromptKind::ConfirmConfig, "Confirm? [y/N] ");
+		return;
+	}
+	if (kind == PromptKind::ConfirmConfig)
+	{
+		const auto ticket = std::exchange (m_ConfigTicket, std::string { });
+		const auto proposal = std::exchange (m_ConfigProposal, std::string { });
+		if (proposal.empty ())
+		{
+			m_ConfigPreview.clear ();
+			SetStatus ("Invalid request", true);
+			return;
+		}
+		if (!IsAffirmative (Trim (input)))
+		{
+			m_ConfigPreview.clear ();
+			SetStatus ("cancelled", false);
+			return;
+		}
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (height < 6 || width < 40
+			|| static_cast<int> (WrapUtf8 (m_ConfigPreview, width).size ()) > height - 4)
+		{
+			m_ConfigPreview.clear ();
+			SetStatus ("Terminal too small", true);
+			return;
+		}
+		if (!i2p::tui::ConfigTicket (ticket))
+		{
+			m_ConfigPreview.clear ();
+			SetStatus ("Invalid request", true);
+			return;
+		}
+		std::string payload;
+		if (!Request ("ADMIN CONFIG-APPLY " + ticket, payload))
+		{
+			m_ConfigPreview.clear ();
+			return;
+		}
+		m_ConfigPreview.clear ();
+		const auto fields = ParseFieldMap (payload);
+		const auto result = ToLowerAscii (MapValue (fields, "result"));
+		const auto outcome = ToLowerAscii (MapValue (fields, "outcome"));
+		if (result == "ok" && outcome == "noop")
+		{
+			SetStatus ("No changes or alternatives", false);
+			return;
+		}
+		if (result == "ok")
+		{
+			SetStatus ("Change applied", false);
+			RefreshSoon ();
+			return;
+		}
+		if (result == "accepted")
+		{
+			SetStatus ("Pending", false);
+			return;
+		}
+		const auto message = BoundUtf8 (MapValue (fields, "message"), 512);
+		SetStatus (message.empty () ? std::string (i2p::i18n::tr ("Change failed"))
+									: std::string (i2p::i18n::tr ("Change failed")) + ": " + message,
+			true);
+		return;
+	}
+
 	if (kind == PromptKind::ChooseAgent || kind == PromptKind::ConfirmAgent)
 	{
 		auto edit = std::exchange (m_AgentApply, std::string {});
@@ -6140,6 +6297,10 @@ void App::CancelPrompt ()
 	}
 	m_PoolApply.clear ();
 	m_PoolDraft.clear ();
+	m_ConfigKey.clear ();
+	m_ConfigProposal.clear ();
+	m_ConfigTicket.clear ();
+	m_ConfigPreview.clear ();
 	DropHosts ();
 	m_HostsFilter.clear ();
 	m_PrivateChange.clear ();
@@ -6419,7 +6580,10 @@ void App::DrawFooter (int height, int width)
 			" | Enter detail Esc/q back a/A add n/N create t/T trackers p pause/resume R reannounce "
 			"V recheck d/D remove Ctrl-X/Ctrl-D remove all x/z start/stop all / search s sort ? help");
 	else if (m_Tab == Tab::Config)
-		line += i2p::i18n::tr (" | read-only | Up/Down scroll | q quit, Tab/0-9/v switch, r refresh, ? help");
+	{
+		line += " | " + std::string (i2p::i18n::tr ("Config")) + " | live / restart-required";
+		line += i2p::i18n::tr (" | q quit, Tab/0-9 switch, r refresh, ? help");
+	}
 	else if (m_Tab == Tab::Services)
 		line += i2p::i18n::tr (" | v services, Up/Down scroll | q quit, Tab/0-9/v switch, r refresh, ? help");
 	else if (m_Tab == Tab::Status)
@@ -7242,9 +7406,22 @@ void App::DrawNetDb (int top, int height, int width)
 
 void App::DrawConfig (int top, int height, int width)
 {
+	if (m_Prompt == PromptKind::ConfigValue || m_Prompt == PromptKind::ConfirmConfig)
+	{
+		const auto lines = WrapUtf8 (m_ConfigPreview, width);
+		if (static_cast<int> (lines.size ()) > height)
+			PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
+		else
+			for (size_t i = 0; i < lines.size (); ++i)
+				PutLine (top + static_cast<int> (i), lines[i], width);
+		return;
+	}
 	int row = top;
+	const bool anyLive = std::any_of (m_Config.begin (), m_Config.end (),
+		[] (const ConfigOptionRow & option) { return option.Live (); });
 	std::string title = "  " + std::string (i2p::i18n::tr ("Router configuration ("));
-	title += m_ConfigReadOnly ? std::string (i2p::i18n::tr ("read-only")) : std::string (i2p::i18n::tr ("snapshot"));
+	title += !m_ConfigReadOnly || anyLive ? std::string (i2p::i18n::tr ("snapshot"))
+										  : std::string (i2p::i18n::tr ("read-only"));
 	if (m_ConfigSchema > 0) title += ", " + std::string (i2p::i18n::tr ("schema ")) + std::to_string (m_ConfigSchema);
 	title += ")";
 	if (!m_Connected) title += " " + std::string (i2p::i18n::tr ("[stale]"));
@@ -7260,33 +7437,30 @@ void App::DrawConfig (int top, int height, int width)
 		PutLine (row, "  " + std::string (i2p::i18n::tr ("no allowlisted configuration options reported")), width);
 		return;
 	}
+	m_ConfigSelection = std::min (m_ConfigSelection, m_Config.size () - 1);
 
-	const int nameColumns = width >= 72 ? 32 : (width >= 56 ? 24 : 18);
-	constexpr int typeColumns = 9;
-	const int valueColumns = std::max (8, width - 2 - nameColumns - typeColumns);
+	const int nameColumns = width >= 72 ? 28 : (width >= 56 ? 22 : 16);
+	const int typeColumns = width >= 86 ? 26 : 20;
+	const int valueColumns = std::max (8, width - 3 - nameColumns - typeColumns);
 	std::string header = "  " + FitUtf8 (i2p::i18n::tr ("Option"), nameColumns)
 		+ FitUtf8 (i2p::i18n::tr ("Type"), typeColumns) + FitUtf8 (i2p::i18n::tr ("Value"), valueColumns);
 	PutLine (row++, header, width, m_Theme.Attributes (ThemeRole::Primary));
 
-	const int visible = std::max (0, top + height - row);
+	const int visible = std::max (1, top + height - row);
+	if (static_cast<int> (m_ConfigSelection) < m_Scroll) m_Scroll = static_cast<int> (m_ConfigSelection);
+	if (static_cast<int> (m_ConfigSelection) >= m_Scroll + visible)
+		m_Scroll = static_cast<int> (m_ConfigSelection) - visible + 1;
 	const int maximum = std::max (0, static_cast<int> (m_Config.size ()) - visible);
 	m_Scroll = std::clamp (m_Scroll, 0, maximum);
 	for (int i = m_Scroll; i < static_cast<int> (m_Config.size ()) && row < top + height; ++i)
 	{
 		const auto & option = m_Config[i];
-		std::string line = "  " + FitUtf8 (option.name, nameColumns) + FitUtf8 (option.type, typeColumns);
-		line += FitUtf8 (option.value, valueColumns);
-		PutLine (row++, line, width);
-	}
-
-	if (row < top + height)
-	{
-		PutLine (row++, "", width);
-		PutLine (row,
-			"  "
-				+ std::string (i2p::i18n::tr (
-					"Editing is unavailable in protocol version 1; use the daemon configuration and restart.")),
-			width, m_Theme.Attributes (ThemeRole::Muted));
+		const bool selected = static_cast<size_t> (i) == m_ConfigSelection;
+		std::string line = (selected ? "> " : "  ") + FitUtf8 (option.name, nameColumns)
+			+ FitUtf8 (option.type + "/" + option.action, typeColumns)
+			+ FitUtf8 (option.value, valueColumns);
+		PutLine (row++, line, width,
+			selected ? m_Theme.Attributes (ThemeRole::SelectedRow) : 0);
 	}
 }
 
@@ -7650,7 +7824,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  a / d                   add name.i2p + base64 destination (asks before replacing) / remove address",
 		"  b / u                   block/unblock subscription name or wildcard (e.g. *spam*.i2p)",
 		"  s / x                   add/remove an address-book subscription URL",
-		"  Config (9) is a read-only allowlisted snapshot. Connections (0) lists live peers.", "", "  Status (1)",
+		"Config", "", "  Status (1)",
 		"  e                       request a NetDb reseed from the network (confirmed)",
 		"  o                       bring transports online/offline (confirmed; router keeps running)",
 		"  H                       reload tunnel configuration (confirmed)",
@@ -7724,6 +7898,11 @@ void App::DrawHelp (int top, int height, int width)
 		{
 			translated += "b / %                   ";
 			translated += i2p::i18n::tr ("set bandwidth class / share ratio percent");
+		}
+		else if (core == "Config")
+		{
+			translated = "  " + std::string (i2p::i18n::tr ("Config")) + " (9) | live / restart-required | "
+				+ std::string (i2p::i18n::tr ("Connections")) + " (0)";
 		}
 		else
 			translated += i2p::i18n::tr (core);
@@ -8988,6 +9167,67 @@ void App::HandleKey (int key)
 				return;
 			default: break;
 			}
+		}
+	}
+
+	if (m_Tab == Tab::Config && m_ConfigLoaded && !m_Config.empty ())
+	{
+		m_ConfigSelection = std::min (m_ConfigSelection, m_Config.size () - 1);
+		if (key == terminal::KEY_UP && m_ConfigSelection)
+		{
+			--m_ConfigSelection;
+			m_Dirty = true;
+			return;
+		}
+		if (key == terminal::KEY_DOWN && m_ConfigSelection + 1 < m_Config.size ())
+		{
+			++m_ConfigSelection;
+			m_Dirty = true;
+			return;
+		}
+		if (key == terminal::KEY_PPAGE)
+		{
+			m_ConfigSelection = m_ConfigSelection > 10 ? m_ConfigSelection - 10 : 0;
+			m_Dirty = true;
+			return;
+		}
+		if (key == terminal::KEY_NPAGE)
+		{
+			m_ConfigSelection = std::min (m_Config.size () - 1, m_ConfigSelection + 10);
+			m_Dirty = true;
+			return;
+		}
+		if (key == terminal::KEY_HOME)
+		{
+			m_ConfigSelection = 0;
+			m_Dirty = true;
+			return;
+		}
+		if (key == terminal::KEY_END)
+		{
+			m_ConfigSelection = m_Config.size () - 1;
+			m_Dirty = true;
+			return;
+		}
+		if (key == terminal::KEY_ENTER || key == '\r' || key == '\n' || key == 'e' || key == 'E')
+		{
+			const auto & option = m_Config[m_ConfigSelection];
+			if (!option.Live ())
+			{
+				SetStatus (std::string (i2p::i18n::tr ("Change failed")) + ": restart-required", true);
+				return;
+			}
+			if (!m_Connected)
+			{
+				SetStatus ("daemon is not connected", true);
+				return;
+			}
+			m_ConfigKey = option.name;
+			m_ConfigProposal.clear ();
+			m_ConfigTicket.clear ();
+			m_ConfigPreview = option.name + "\n" + std::string (i2p::i18n::tr ("current")) + ": " + option.value;
+			BeginPrompt (PromptKind::ConfigValue, std::string (i2p::i18n::tr ("Value")) + ": ", option.value);
+			return;
 		}
 	}
 

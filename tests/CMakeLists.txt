@@ -66,6 +66,10 @@ function(i2pd_add_test name)
     target_include_directories(${name} PRIVATE
       "${PROJECT_ROOT}/daemon"
       "${PROJECT_ROOT}/tui")
+  elseif(name STREQUAL "test-tui-live-config")
+    # Shared typed CONFIG preview/ticket/apply dispatch is daemon-owned.
+    target_sources(${name} PRIVATE "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp")
+    target_include_directories(${name} PRIVATE "${PROJECT_ROOT}/daemon")
   endif()
   target_include_directories(${name} PRIVATE "${PROJECT_ROOT}" "${PROJECT_ROOT}/tools")
   target_link_libraries(${name} PRIVATE libi2pd libi2pdclient libi2pdlang i2pd_warnings)
@@ -110,6 +114,7 @@ set(I2PD_TESTS
   test-http-url
   test-http-url_decode
   test-i2ptunnel-http
+  test-i2ptunnel-server-http
   test-i2ptunnel-stop
   test-i2ptunnel-filter
   test-i2ptunnel-targets
@@ -130,6 +135,7 @@ set(I2PD_TESTS
   test-siphash
   test-aes
   test-tui-protocol
+  test-tui-live-config
   test-tui-terminal
   test-tui-pipe-name
   test-routerinfo-firewall
@@ -210,6 +216,8 @@ set(I2PD_TESTS
   test-addressbook-persistence
   test-addressbook-idn
   test-addressbook-subscription-cadence
+  test-addressbook-subscription-tls
+  test-addressbook-subscription-redirects
   test-blocklist-parse
   test-blocklist-enforce
   test-ssu2-address-negotiation
@@ -246,6 +254,7 @@ set(I2PD_TESTS
   test-http-proxy-limits
   test-proxy-auth
   test-i2cp-session-lifecycle
+  test-i2cp-delivery-status
   test-i2cp-routing-session-key
   test-i2cp-b33-lookup
   test-i2cp-blinding-info
@@ -269,11 +278,13 @@ set(I2PD_TESTS
   test-privsep-supervisor
   test-privsep-authorization
   test-tunnels-restart
+  test-secure-bytes
   test-timestamp-offset
   test-ntp-timesync-lifecycle
   test-i2pcontrol-json
   test-i2pcontrol-parity
   test-i2pcontrol-socket
+  test-i2pcontrol-credential
   test-bob-command
   test-upnp-mapping
   test-transports-prestart-send
@@ -342,7 +353,9 @@ foreach(test IN LISTS I2PD_TESTS)
   if(test STREQUAL "test-su3-bounds")
     # Only public certificate bytes are copied into the reload fixture.
     target_compile_definitions(${test} PRIVATE
-      I2PD_TEST_RESEED_CERT="${PROJECT_ROOT}/contrib/certificates/reseed/orignal_at_mail.i2p.crt")
+      I2PD_TEST_RESEED_CERT="${PROJECT_ROOT}/contrib/certificates/reseed/orignal_at_mail.i2p.crt"
+      I2PD_TEST_RESEED_TIDEPEERS_CERT="${PROJECT_ROOT}/contrib/certificates/reseed/operator_at_tidepeers.org.crt"
+      I2PD_TEST_RESEED_CREATIVECOWPAT_CERT="${PROJECT_ROOT}/contrib/certificates/reseed/creativecowpat_at_mail.i2p.crt")
   endif()
   if(test STREQUAL "test-boost-linkage")
     set_property(TEST ${test} APPEND PROPERTY LABELS "ci;torrent")
@@ -424,6 +437,7 @@ foreach(test IN LISTS I2PD_TESTS)
     set_property(TEST ${test} APPEND PROPERTY LABELS security)
   endif()
   if(test STREQUAL "test-i2ptunnel-http"
+      OR test STREQUAL "test-i2ptunnel-server-http"
       OR test STREQUAL "test-addressbook-admin"
       OR test STREQUAL "test-addressbook-case"
       OR test STREQUAL "test-addressbook-merge"
@@ -432,6 +446,8 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-addressbook-persistence"
       OR test STREQUAL "test-addressbook-idn"
       OR test STREQUAL "test-addressbook-subscription-cadence"
+      OR test STREQUAL "test-addressbook-subscription-tls"
+      OR test STREQUAL "test-addressbook-subscription-redirects"
       OR test STREQUAL "test-socks-resolve"
       OR test STREQUAL "test-i2ptunnel-stop"
       OR test STREQUAL "test-i2ptunnel-filter"
@@ -443,6 +459,8 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-reseed-netid-url"
       OR test STREQUAL "test-i2pcontrol-json"
       OR test STREQUAL "test-i2pcontrol-parity"
+      OR test STREQUAL "test-i2pcontrol-credential"
+      OR test STREQUAL "test-secure-bytes"
       OR test STREQUAL "test-blinding-secret"
       OR test STREQUAL "test-i2pcontrol-socket"
       OR test STREQUAL "test-bob-command"
@@ -495,7 +513,8 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-torrents-state"
       OR test STREQUAL "test-sam-stream-lifecycle"
       OR test STREQUAL "test-i2cp-b33-lookup"
-      OR test STREQUAL "test-i2cp-blinding-info")
+      OR test STREQUAL "test-i2cp-blinding-info"
+      OR test STREQUAL "test-i2cp-delivery-status")
     set_property(TEST ${test} APPEND PROPERTY LABELS "security;memory")
   endif()
   if(test STREQUAL "test-ssu2-socket-lifecycle")

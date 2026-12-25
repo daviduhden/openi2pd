@@ -303,6 +303,9 @@ namespace tui
 	// cannot turn the snapshot into an unbounded response.
 	inline constexpr size_t MAX_CONFIG_RECORDS_PER_REQUEST = 128;
 	inline constexpr size_t MAX_CONFIG_VALUE_LENGTH = 512;
+	inline constexpr size_t MAX_CONFIG_KEY_LENGTH = 64;
+	inline constexpr size_t MAX_CONFIG_PREVIEW_TICKETS = 32;
+	inline constexpr uint32_t CONFIG_PREVIEW_TICKET_TTL_SECONDS = 30;
 	// Maximum ADMIN LOGLEVEL token length only. Other ADMIN operands use
 	// their own typed bounds: subscription URLs 512, address destinations
 	// 1024, managed tunnel profile records 1024, tunnel service names 64.
@@ -330,7 +333,8 @@ namespace tui
 		Destinations,
 		Services,
 		Logs,
-		Config, // bounded, typed snapshot of allowlisted options; no writer
+		Config, // bounded, typed snapshot of allowlisted options
+		ConfigPreview, // validate one live or restart option without writing
 		AdminTransit,
 		AdminOnline,
 		AdminLogReopen,
@@ -373,6 +377,7 @@ namespace tui
 		TunnelReport,
 		AdminBandwidth,
 		AdminShare,
+		AdminConfigApply,
 		AdminTunnelStart,
 		AdminTunnelStop,
 		AdminAddressAdd,
@@ -476,7 +481,9 @@ namespace tui
 		// Command-specific bounded operand (e.g. names, hashes, service names,
 		// tickets, subscription URLs, torrent arguments).
 		std::string argument;
-		std::string argument2; // e.g. ADMIN ADDRESS-ADD/ADDRESS-REPLACE: full base64 identity
+		// e.g. ADMIN ADDRESS-ADD/ADDRESS-REPLACE: full base64 identity.
+		// CONFIG-PREVIEW: key in argument and value in argument2.
+		std::string argument2;
 		// TORRENT-DETAIL: first retained comment record to emit (0..255) and
 		// the page size (1..16). The defaults reproduce the paging-free
 		// response every existing client already understands.
@@ -536,6 +543,13 @@ namespace tui
 	inline bool TunnelTicket (std::string_view text)
 	{
 		return text.size () == 32 && text.find_first_not_of ("0123456789abcdef") == text.npos;
+	}
+
+	/// A configuration preview ticket is a one-time random identifier.
+	/// Only the live daemon may issue and consume it.
+	inline bool ConfigTicket (std::string_view text)
+	{
+		return TunnelTicket (text);
 	}
 
 	/// The built-in proxy alias only authorizes a fresh review.
@@ -884,6 +898,224 @@ namespace tui
 				offset += scalar.length;
 			}
 			return true;
+		}
+	}
+
+	enum class ConfigValueKind : uint8_t
+	{
+		Bool,
+		Int,
+		UInt16,
+		UInt32,
+		String
+	};
+
+	enum class ConfigValueParser : uint8_t
+	{
+		Bool,
+		SignedInteger,
+		UnsignedInteger,
+		BandwidthClass,
+		LogLevel,
+		FamilyName
+	};
+
+	enum class ConfigAction : uint8_t
+	{
+		Live,
+		RestartRequired
+	};
+
+	/// Compiled allowlist metadata for one configuration option.
+	/// The fields are validated by ParseConfigValue and never grant a
+	/// generic option writer.
+	struct ConfigOptionDescriptor
+	{
+		const char * name;
+		ConfigValueKind kind;
+		ConfigValueParser parser;
+		ConfigAction action;
+		int64_t minimum;
+		int64_t maximum;
+		size_t maximumLength;
+	};
+
+	inline constexpr ConfigOptionDescriptor CONFIG_OPTIONS[] = {
+		{ "bandwidth", ConfigValueKind::String, ConfigValueParser::BandwidthClass, ConfigAction::Live, 0, 0, 1 },
+		{ "share", ConfigValueKind::Int, ConfigValueParser::SignedInteger, ConfigAction::Live, 0, 100, 0 },
+		{ "netid", ConfigValueKind::Int, ConfigValueParser::SignedInteger, ConfigAction::RestartRequired, 0, 255, 0 },
+		{ "floodfill", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "notransit", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::Live, 0, 1, 0 },
+		{ "nat", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ipv4", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ipv6", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0,
+			65535, 0 },
+		{ "loglevel", ConfigValueKind::String, ConfigValueParser::LogLevel, ConfigAction::Live, 0, 0, 16 },
+		{ "logclftime", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "family", ConfigValueKind::String, ConfigValueParser::FamilyName, ConfigAction::RestartRequired, 0, 0, 32 },
+		{ "reservedrange", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "stan", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ntcp2.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ntcp2.published", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ntcp2.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired,
+			0, 65535, 0 },
+		{ "ssu2.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ssu2.published", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ssu2.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired,
+			0, 65535, 0 },
+		{ "ssu2.firewalled4", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "ssu2.firewalled6", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "upnp.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "nettime.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "reseed.verify", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "addressbook.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
+			0 },
+		{ "persist.profiles", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "persist.addressbook", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
+			0 },
+		{ "tui.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "limits.transittunnels", ConfigValueKind::UInt32, ConfigValueParser::UnsignedInteger,
+			ConfigAction::RestartRequired, 0, 4294967295LL, 0 },
+		// Service switches and public listen ports are bounded numbers
+		// or booleans; paths, credentials and upstream endpoints stay
+		// outside the snapshot.
+		{ "httpproxy.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
+			0 },
+		{ "httpproxy.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger,
+			ConfigAction::RestartRequired, 0, 65535, 0 },
+		{ "socksproxy.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
+			0 },
+		{ "socksproxy.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger,
+			ConfigAction::RestartRequired, 0, 65535, 0 },
+		{ "sam.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "sam.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0,
+			65535, 0 },
+		{ "bob.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "bob.allowgetkeys", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "i2cp.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "i2cp.port", ConfigValueKind::UInt16, ConfigValueParser::UnsignedInteger, ConfigAction::RestartRequired, 0,
+			65535, 0 },
+		{ "i2pcontrol.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1,
+			0 },
+		{ "privsep.enabled", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "privsep.log", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "trafficarchive", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0, 1, 0 },
+		{ "netdb.adaptiveadmission", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0,
+			1, 0 },
+		{ "netdb.correctfloodfill", ConfigValueKind::Bool, ConfigValueParser::Bool, ConfigAction::RestartRequired, 0,
+			1, 0 },
+	};
+
+	inline constexpr size_t CONFIG_OPTION_COUNT = sizeof (CONFIG_OPTIONS) / sizeof (CONFIG_OPTIONS[0]);
+	static_assert (CONFIG_OPTION_COUNT <= MAX_CONFIG_RECORDS_PER_REQUEST,
+		"TUI configuration allowlist exceeds protocol limit");
+
+	inline std::string_view ConfigTypeName (ConfigValueKind kind) noexcept
+	{
+		switch (kind)
+		{
+		case ConfigValueKind::Bool: return "bool";
+		case ConfigValueKind::Int: return "int";
+		case ConfigValueKind::UInt16: return "uint16";
+		case ConfigValueKind::UInt32: return "uint32";
+		case ConfigValueKind::String: return "string";
+		default: return "string";
+		}
+	}
+
+	inline std::string_view ConfigActionName (ConfigAction action) noexcept
+	{
+		return action == ConfigAction::Live ? "live" : "restart-required";
+	}
+
+	inline const ConfigOptionDescriptor * FindConfigOption (std::string_view name) noexcept
+	{
+		for (const auto & option : CONFIG_OPTIONS)
+			if (name == option.name) return &option;
+		return nullptr;
+	}
+
+	/// Parse one allowlisted value with its typed grammar and bounds.
+	/// @param option Descriptor from the compiled allowlist.
+	/// @param input Nonempty, whitespace-free candidate token.
+	/// @param normalized Canonical value for comparison and live apply.
+	/// @return true when the value is valid for this option.
+	inline bool ParseConfigValue (
+		const ConfigOptionDescriptor & option, std::string_view input, std::string & normalized)
+	{
+		normalized.clear ();
+		if (input.empty () || input.size () > MAX_CONFIG_VALUE_LENGTH) return false;
+		if (option.maximumLength && input.size () > option.maximumLength) return false;
+		for (const auto ch : input)
+		{
+			const auto byte = static_cast<unsigned char> (ch);
+			if (byte <= 0x20 || byte >= 0x7F) return false;
+		}
+		switch (option.parser)
+		{
+		case ConfigValueParser::Bool:
+			if (input == "1" || input == "true" || input == "on" || input == "yes")
+			{
+				normalized = "1";
+				return true;
+			}
+			if (input == "0" || input == "false" || input == "off" || input == "no")
+			{
+				normalized = "0";
+				return true;
+			}
+			return false;
+		case ConfigValueParser::SignedInteger:
+		{
+			int64_t value = 0;
+			const auto result = std::from_chars (input.data (), input.data () + input.size (), value);
+			if (result.ec != std::errc () || result.ptr != input.data () + input.size ()) return false;
+			if (value < option.minimum || value > option.maximum) return false;
+			normalized = std::to_string (value);
+			return true;
+		}
+		case ConfigValueParser::UnsignedInteger:
+		{
+			uint64_t value = 0;
+			const auto result = std::from_chars (input.data (), input.data () + input.size (), value);
+			if (result.ec != std::errc () || result.ptr != input.data () + input.size ()) return false;
+			if (value < static_cast<uint64_t> (option.minimum)
+				|| value > static_cast<uint64_t> (option.maximum)) return false;
+			normalized = std::to_string (value);
+			return true;
+		}
+		case ConfigValueParser::BandwidthClass:
+			if (input.size () != 1) return false;
+			switch (input.front ())
+			{
+			case 'K':
+			case 'L':
+			case 'M':
+			case 'N':
+			case 'O':
+			case 'P':
+			case 'X':
+				normalized.assign (input);
+				return true;
+			default: return false;
+			}
+		case ConfigValueParser::LogLevel:
+			if (input != "none" && input != "critical" && input != "error" && input != "warn"
+				&& input != "info" && input != "debug")
+				return false;
+			normalized.assign (input);
+			return true;
+		case ConfigValueParser::FamilyName:
+			if (input == "-")
+			{
+				normalized.clear ();
+				return true;
+			}
+			if (!i2p::data::IsLocalFamilyName (input)) return false;
+			normalized.assign (input);
+			return true;
+		default: return false;
 		}
 	}
 
@@ -1256,6 +1488,23 @@ namespace tui
 			if (trailing) return i2p::unexpected (*trailing);
 			request.type = RequestType::Config;
 		}
+		else if (command == "CONFIG-PREVIEW")
+		{
+			const auto key = detail::NextToken (rest);
+			const auto value = detail::NextToken (rest);
+			const auto option = FindConfigOption (key);
+			if (!option || key.size () > MAX_CONFIG_KEY_LENGTH)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "unknown config option" });
+			if (value.empty ())
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "missing config value" });
+			if (value.size () > MAX_CONFIG_VALUE_LENGTH)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "config value too long" });
+			auto trailing = detail::RejectTrailing (rest);
+			if (trailing) return i2p::unexpected (*trailing);
+			request.type = RequestType::ConfigPreview;
+			request.argument = std::string (key);
+			request.argument2 = std::string (value);
+		}
 		else if (command == "ACCESS-LIST") request.type = RequestType::AccessList;
 		else if (command == "ACCESS-PREPARE") request.type = RequestType::AccessPrepare;
 		else if (command == "TRUST")
@@ -1624,6 +1873,16 @@ namespace tui
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "admin share expects 0..100" });
 				request.adminValue = static_cast<uint32_t> (*percent);
 				request.type = RequestType::AdminShare;
+			}
+			else if (action == "CONFIG-APPLY")
+			{
+				const auto ticket = detail::NextToken (rest);
+				if (!ConfigTicket (ticket))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid config ticket" });
+				auto trailing = detail::RejectTrailing (rest);
+				if (trailing) return i2p::unexpected (*trailing);
+				request.argument = std::string (ticket);
+				request.type = RequestType::AdminConfigApply;
 			}
 			else if (action == "TUNNEL-START" || action == "TUNNEL-STOP")
 			{

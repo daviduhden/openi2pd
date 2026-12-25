@@ -1385,11 +1385,86 @@ static void TestConfigRequests ()
 	assert (!ParseRequest ("I2PDTUI/2 CONFIG").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 config").has_value ());
 
-	// Version 1 has no configuration writer. It must stay an unknown
-	// command so a client cannot mistake a rejection for a partial update.
+	// Version 1 has no generic configuration writer. It must stay an
+	// unknown command so a client cannot mistake a rejection for a
+	// partial update.
 	auto write = ParseRequest ("I2PDTUI/1 CONFIG-SET bandwidth L");
 	assert (!write.has_value ());
 	assert (write.error ().code == ErrorCode::UnknownCommand);
+	auto applyWrite = ParseRequest ("I2PDTUI/1 CONFIG-APPLY bandwidth L");
+	assert (!applyWrite.has_value ());
+	assert (applyWrite.error ().code == ErrorCode::UnknownCommand);
+
+	// CONFIG-PREVIEW carries one allowlisted key and one bounded value.
+	for (const auto * preview : { "share 50", "bandwidth L", "notransit on", "loglevel info",
+			"netid 2", "port 65535", "family example", "limits.transittunnels 25000" })
+	{
+		auto previewRequest = ParseRequest (std::string ("I2PDTUI/1 CONFIG-PREVIEW ") + preview);
+		assert (previewRequest.has_value ());
+		assert (previewRequest->type == RequestType::ConfigPreview);
+		assert (!previewRequest->argument.empty () && !previewRequest->argument2.empty ());
+	}
+	for (const auto * invalid : { "", "share", "share ", "unknown 1", "share 50 extra", "share 50 ",
+			"bandwidth L\nQUIT", "nonet 1" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 CONFIG-PREVIEW ") + invalid).has_value ());
+	std::string longValue = "share " + std::string (MAX_CONFIG_VALUE_LENGTH + 1, '1');
+	assert (!ParseRequest ("I2PDTUI/1 CONFIG-PREVIEW " + longValue).has_value ());
+
+	// Live apply accepts only a random ticket, never a key/value pair.
+	const std::string ticket (32, 'a');
+	auto apply = ParseRequest ("I2PDTUI/1 ADMIN CONFIG-APPLY " + ticket);
+	assert (apply.has_value ());
+	assert (apply->type == RequestType::AdminConfigApply);
+	assert (apply->argument == ticket);
+	for (const auto * invalid : { "", "abc", "0123456789abcdef0123456789abcdef extra",
+			"0123456789ABCDEF0123456789abcdef" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN CONFIG-APPLY ") + invalid).has_value ());
+
+	// The compiled metadata distinguishes live and restart actions and
+	// validates typed grammar and bounds.
+	const auto * bandwidth = FindConfigOption ("bandwidth");
+	assert (bandwidth && bandwidth->action == ConfigAction::Live);
+	assert (bandwidth->parser == ConfigValueParser::BandwidthClass);
+	const auto * share = FindConfigOption ("share");
+	assert (share && share->action == ConfigAction::Live && share->minimum == 0 && share->maximum == 100);
+	const auto * transit = FindConfigOption ("notransit");
+	assert (transit && transit->action == ConfigAction::Live);
+	const auto * loglevel = FindConfigOption ("loglevel");
+	assert (loglevel && loglevel->action == ConfigAction::Live);
+	const auto * netid = FindConfigOption ("netid");
+	assert (netid && netid->action == ConfigAction::RestartRequired);
+	assert (!FindConfigOption ("conf") && !FindConfigOption ("datadir"));
+	assert (!FindConfigOption ("logfile") && !FindConfigOption ("httpproxy.outproxy"));
+	assert (!FindConfigOption ("httpproxy.auth.password") && !FindConfigOption ("reseed.urls"));
+	assert (!FindConfigOption ("privsep.user"));
+	std::string normalized;
+	assert (ParseConfigValue (*share, "50", normalized) && normalized == "50");
+	assert (!ParseConfigValue (*share, "101", normalized));
+	assert (!ParseConfigValue (*share, "-1", normalized));
+	assert (!ParseConfigValue (*share, "+1", normalized));
+	assert (!ParseConfigValue (*share, "050 ", normalized));
+	assert (ParseConfigValue (*bandwidth, "L", normalized) && normalized == "L");
+	assert (!ParseConfigValue (*bandwidth, "Q", normalized));
+	assert (!ParseConfigValue (*bandwidth, "LL", normalized));
+	assert (ParseConfigValue (*transit, "off", normalized) && normalized == "0");
+	assert (ParseConfigValue (*transit, "true", normalized) && normalized == "1");
+	assert (!ParseConfigValue (*transit, "TRUE", normalized));
+	assert (!ParseConfigValue (*transit, "maybe", normalized));
+	assert (ParseConfigValue (*loglevel, "warn", normalized) && normalized == "warn");
+	assert (!ParseConfigValue (*loglevel, "trace", normalized));
+	const auto * port = FindConfigOption ("port");
+	assert (port && ParseConfigValue (*port, "65535", normalized));
+	assert (!ParseConfigValue (*port, "65536", normalized));
+	assert (!ParseConfigValue (*port, "-1", normalized));
+	const auto * family = FindConfigOption ("family");
+	assert (family && family->action == ConfigAction::RestartRequired);
+	assert (ParseConfigValue (*family, "example", normalized) && normalized == "example");
+	assert (ParseConfigValue (*family, "-", normalized) && normalized.empty ());
+	assert (!ParseConfigValue (*family, "../path", normalized));
+	assert (ConfigActionName (ConfigAction::Live) == "live");
+	assert (ConfigActionName (ConfigAction::RestartRequired) == "restart-required");
+	assert (ConfigTicket (ticket) && !ConfigTicket ("abc"));
+	assert (CONFIG_OPTION_COUNT <= MAX_CONFIG_RECORDS_PER_REQUEST);
 
 	// A typed record must survive framing and escaping unchanged.
 	std::string payload;

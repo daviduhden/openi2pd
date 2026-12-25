@@ -23,6 +23,7 @@ endif()
 file(READ "${PROJECT_ROOT}/libi2pd_client/BOB.cpp" bob)
 file(READ "${PROJECT_ROOT}/daemon/I2PControl.cpp" control)
 file(READ "${PROJECT_ROOT}/daemon/I2PControl.h" control_header)
+file(READ "${PROJECT_ROOT}/daemon/I2PControlCredential.h" i2pcontrol_credential)
 
 if(bob MATCHES "setkeys[^\n]*operand")
   message(FATAL_ERROR "BOB setkeys must never log or format its secret operand")
@@ -57,11 +58,14 @@ foreach(required IN ITEMS
     "I2P_CONTROL_MAX_TOKENS"
     "WritePEMAtomically"
     "if (i2p::data::RequiresArtifactStorage ())"
-    "Delegated storage requires provisioned I2PControl credentials"
+    "BootstrapI2PControlCredential"
+    "ChangeI2PControlPassword"
+    "LoadDelegatedI2PControlCredential"
+    "LoadI2PControlCredentialFile"
     "AtomicWritePrivate"
     "m_Connections"
     "refuses a non-loopback listener with the default password")
-  string(FIND "${control}${control_header}" "${required}" position)
+  string(FIND "${control}${control_header}${i2pcontrol_credential}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing I2PControl security contract: ${required}")
   endif()
@@ -97,6 +101,7 @@ file(READ "${PROJECT_ROOT}/libi2pd/LeaseSet.cpp" leaseset_source)
 file(READ "${PROJECT_ROOT}/libi2pd/Blocklist.h" blocklist_header)
 file(READ "${PROJECT_ROOT}/libi2pd/Blocklist.cpp" blocklist_source)
 file(READ "${PROJECT_ROOT}/libi2pd/TuiProtocol.h" tui_protocol)
+file(READ "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp" tui_server_common)
 file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsTunnel.h" torrents_tunnel_header)
 file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsTunnel.cpp" torrents_tunnel)
 file(READ "${PROJECT_ROOT}/libi2pd_client/SOCKS.cpp" socks)
@@ -320,7 +325,12 @@ foreach(required IN ITEMS
     "MarkFirstTagConsumed"
     "ValidateNewSessionReplyPayload"
     "m_SendTagsetExhausted"
-    "ECIESX25519_MAX_INBOUND_TAGS")
+    "ECIESX25519_MAX_INBOUND_TAGS"
+    "ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY = 128"
+    "ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT = 30"
+    "m_NextInboundTagset"
+    "HandleFirstInboundTag"
+    "ExpireAfter")
   string(FIND "${ratchet_header}${ratchet_source}${garlic_header}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing ratchet security contract: ${required}")
@@ -2425,6 +2435,153 @@ foreach(required IN ITEMS
   string(FIND "${ssu2_session}\n${ssu2_session_header}" "${required}" ssu2_callback_contract)
   if(ssu2_callback_contract EQUAL -1)
     message(FATAL_ERROR "SSU2 on-established retirement contract missing: ${required}")
+  endif()
+endforeach()
+
+file(READ "${PROJECT_ROOT}/libi2pd/SecureBytes.h" secure_bytes)
+file(READ "${PROJECT_ROOT}/libi2pd/Identity.h" identity_header)
+file(READ "${PROJECT_ROOT}/libi2pd/CryptoKey.h" crypto_key_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2PTunnelHTTP.h" i2ptunnel_http_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2PTunnel.cpp" i2ptunnel_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/AddressBook.cpp" addressbook_source_new)
+file(READ "${PROJECT_ROOT}/privsep/Protocol.h" privsep_protocol)
+file(READ "${PROJECT_ROOT}/libi2pd/PersistentStorage.h" persistent_storage_header)
+foreach(required IN ITEMS
+    "OPENSSL_cleanse (m_Data.get (), m_Capacity)"
+    "WipeAndRelease")
+  string(FIND "${secure_bytes}" "${required}" secure_bytes_contract)
+  if(secure_bytes_contract EQUAL -1)
+    message(FATAL_ERROR "SecureBytes capacity-wipe contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "SecureBytes m_SigningPrivateKey"
+    "SecureBytes m_OfflineSignature"
+    "SecureBytes m_Buf")
+  string(FIND "${identity_header}" "${required}" identity_secret_contract)
+  if(identity_secret_contract EQUAL -1)
+    message(FATAL_ERROR "Identity secure-key ownership contract missing: ${required}")
+  endif()
+endforeach()
+string(FIND "${crypto_key_header}" "i2p::SecureBytes priv" local_key_contract)
+if(local_key_contract EQUAL -1)
+  message(FATAL_ERROR "LocalEncryptionKey must own its private scalar in SecureBytes")
+endif()
+string(FIND "${destination_header}" "SecureBytes m_LeaseSetSecret" lease_secret_contract)
+if(lease_secret_contract EQUAL -1)
+  message(FATAL_ERROR "Destination lease-set secret must use SecureBytes")
+endif()
+foreach(required IN ITEMS
+    "StreamingAccessPolicy"
+    "ParseStreamingAccessPolicy"
+    "ConfigureStreamingGlobalBlacklist")
+  string(FIND "${streaming_header}" "${required}" streaming_access_contract)
+  if(streaming_access_contract EQUAL -1)
+    message(FATAL_ERROR "Streaming access-policy contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ApplyStreamingAdmissionOptions"
+    "ParseStreamingAccessPolicy")
+  string(FIND "${destination}" "${required}" destination_access_contract)
+  if(destination_access_contract EQUAL -1)
+    message(FATAL_ERROR "Destination streaming admission contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ResetRejectionAction ()"
+    "StreamRejectionReason")
+  string(FIND "${i2ptunnel_source}\n${streaming_header}" "${required}" i2ptunnel_streaming_contract)
+  if(i2ptunnel_streaming_contract EQUAL -1)
+    message(FATAL_ERROR "Server-tunnel streaming policy integration missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "I2PHTTPServerSession"
+    "HeaderOutput ()"
+    "Trailing ()"
+    "RequestKeepAliveEligible")
+  string(FIND "${i2ptunnel_http_header}" "${required}" http_keepalive_contract)
+  if(http_keepalive_contract EQUAL -1)
+    message(FATAL_ERROR "HTTP server keep-alive state machine contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_SUBSCRIPTION_REDIRECTS = 5"
+    "ResolveSubscriptionRedirect"
+    "CreateSubscriptionTLSContext")
+  string(FIND "${addressbook_header}\n${addressbook_source_new}" "${required}" subscription_tls_contract)
+  if(subscription_tls_contract EQUAL -1)
+    message(FATAL_ERROR "Subscription TLS/redirect contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "SSL_CTX_set_min_proto_version"
+    "SSL_set_tlsext_host_name"
+    "subscription TLS trust anchor is invalid")
+  string(FIND "${addressbook_source_new}" "${required}" subscription_tls_source_contract)
+  if(subscription_tls_source_contract EQUAL -1)
+    message(FATAL_ERROR "Subscription TLS source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "PROTOCOL_VERSION = 7"
+    "RouterStorageReadRequest = 46"
+    "RouterStorageReadReply = 47")
+  string(FIND "${privsep_protocol}" "${required}" router_read_contract)
+  if(router_read_contract EQUAL -1)
+    message(FATAL_ERROR "Router storage read protocol contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "StorageArtifact::I2PControlCredential"
+    "I2P_CONTROL_CREDENTIAL_LEAF"
+    "I2P_CONTROL_CREDENTIAL_ABSENT")
+  string(FIND "${persistent_storage_header}" "${required}" credential_artifact_contract)
+  if(credential_artifact_contract EQUAL -1)
+    message(FATAL_ERROR "I2PControl credential artifact contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "TRACKER_HTTP_CONNECT_TIMEOUT = 45"
+    "DATAGRAM_TRACKER_MAX_WAIT = 60 * 1000"
+    "DatagramTrackerResendTimeout"
+    "TrackerHttpPhase")
+  string(FIND "${torrents_tunnel_header}" "${required}" tracker_deadline_contract)
+  if(tracker_deadline_contract EQUAL -1)
+    message(FATAL_ERROR "Tracker deadline contract missing: ${required}")
+  endif()
+endforeach()
+string(FIND "${torrents_header}" "MAX_PEER_METADATA_SIZE = MAX_NUM_TORRENT_PIECES * 20 * 5 / 4"
+  peer_metadata_contract)
+if(peer_metadata_contract EQUAL -1)
+  message(FATAL_ERROR "BEP 9 peer metadata ceiling must match Java 2.14.1")
+endif()
+foreach(required IN ITEMS
+    "BuildTorrentInitPlan"
+    "CommitTorrentInitPlan"
+    "SetTorrentInitCapacity")
+  string(FIND "${torrents_tunnel_header}\n${torrents_tunnel}" "${required}" torrent_init_contract)
+  if(torrent_init_contract EQUAL -1)
+    message(FATAL_ERROR "Torrent init disk/service split contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "CONFIG-PREVIEW"
+    "CONFIG-APPLY"
+    "ParseConfigValue")
+  string(FIND "${tui_protocol}\n${tui_server_common}" "${required}" live_config_contract)
+  if(live_config_contract EQUAL -1)
+    message(FATAL_ERROR "Live-config preview/apply contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "PrepareConfigApply"
+    "ConfigApplyOutcome::Noop"
+    "ParseConfigValue")
+  string(FIND "${tui_server_common}" "${required}" live_config_apply_contract)
+  if(live_config_apply_contract EQUAL -1)
+    message(FATAL_ERROR "Live-config apply contract missing: ${required}")
   endif()
 endforeach()
 

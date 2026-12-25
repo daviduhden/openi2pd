@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <chrono>
+#include <functional>
 
 namespace i2p
 {
@@ -89,7 +90,11 @@ namespace tui
 		NetworkPolicy,
 		HttpAccountsReload,
 		SamAccountsReload,
-		BlocklistReload
+		BlocklistReload,
+		// Consume one config preview ticket on the admin queue, then
+		// delegate to an existing typed live handler. It is not generic
+		// configuration mutation.
+		ConfigApply
 	};
 
 	/*
@@ -108,7 +113,8 @@ namespace tui
 		AlreadyStopped,
 		Unknown, // no configured tunnel with that name
 		Disabled, // reseed is disabled by configuration
-		Exists // ADDRESS-ADD found the name without a replace request
+		Exists, // ADDRESS-ADD found the name without a replace request
+		Noop // CONFIG-APPLY found the live value already effective
 	};
 
 	inline std::string_view AdminOutcomeName (AdminOutcome outcome)
@@ -123,6 +129,7 @@ namespace tui
 		case AdminOutcome::Unknown: return "unknown";
 		case AdminOutcome::Disabled: return "disabled";
 		case AdminOutcome::Exists: return "exists";
+		case AdminOutcome::Noop: return "noop";
 		default: return "";
 		}
 	}
@@ -269,6 +276,13 @@ namespace tui
 	/// Redact secret-key values and sanitize one recent log line for the
 	/// local administrative wire. The result is bounded to 512 bytes.
 	std::string SanitizeTuiLogText (std::string_view text);
+
+	/// Test seam: replace the steady clock used for config preview
+	/// ticket expiry. An empty callable restores the production clock.
+	/// The hook never changes ticket authority, revision or generation
+	/// checks.
+	void SetConfigPreviewTicketClockForTesting (
+		std::function<std::chrono::steady_clock::time_point ()> clock);
 
 	/*
 	 * Enqueue one typed command and wait up to timeout for its result.

@@ -20,13 +20,18 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -134,6 +139,9 @@ namespace tui
 			// A waiter may resume after Stop and a new Start have
 			// reused its slot. Never recycle submission identities.
 			uint64_t nextSequence = 0;
+			// Bumped on every accepted start and stop so config tickets
+			// cannot survive a queue generation change.
+			std::atomic<uint64_t> generation { 0 };
 			bool running = false;
 		};
 
@@ -157,6 +165,298 @@ namespace tui
 			const int written = std::snprintf (result.message, sizeof (result.message), "%s", message ? message : "");
 			result.messageLength
 				= written > 0 ? std::min<size_t> (static_cast<size_t> (written), sizeof (result.message) - 1) : 0;
+		}
+
+		// Fixed command buffers are copied without a trailing NUL when a
+		// direct embedder fills the whole array.
+		std::string_view FixedAdminText (const char * buffer, size_t size)
+		{
+			size_t length = 0;
+			while (length < size && buffer[length]) ++length;
+			return std::string_view (buffer, length);
+		}
+
+		struct ConfigPreviewTicket
+		{
+			bool active = false;
+			std::string ticket, key, proposed, observed;
+			uint64_t revision = 0;
+			uint64_t generation = 0;
+			std::chrono::steady_clock::time_point expires { };
+		};
+
+		std::mutex g_ConfigTicketMutex;
+		std::array<ConfigPreviewTicket, MAX_CONFIG_PREVIEW_TICKETS> g_ConfigTickets { };
+		std::function<std::chrono::steady_clock::time_point ()> g_ConfigTicketClock;
+		std::atomic<uint64_t> g_ConfigLiveRevision { 0 };
+
+		std::chrono::steady_clock::time_point ConfigTicketNowLocked ()
+		{
+			return g_ConfigTicketClock ? g_ConfigTicketClock () : std::chrono::steady_clock::now ();
+		}
+
+		void PruneConfigTicketsLocked (std::chrono::steady_clock::time_point now)
+		{
+			for (auto & item : g_ConfigTickets)
+				if (item.active && now >= item.expires) item = ConfigPreviewTicket { };
+		}
+
+		std::string IssueConfigTicket (
+			std::string_view key, std::string_view proposed, std::string_view observed, uint64_t generation)
+		{
+			const auto revision = g_ConfigLiveRevision.load (std::memory_order_acquire);
+			std::lock_guard<std::mutex> lock (g_ConfigTicketMutex);
+			const auto now = ConfigTicketNowLocked ();
+			PruneConfigTicketsLocked (now);
+			ConfigPreviewTicket * slot = nullptr;
+			for (auto & item : g_ConfigTickets)
+				if (!item.active)
+				{
+					slot = &item;
+					break;
+				}
+			if (!slot)
+			{
+				slot = &g_ConfigTickets.front ();
+				for (auto & item : g_ConfigTickets)
+					if (item.expires < slot->expires) slot = &item;
+			}
+			constexpr std::string_view digits = "0123456789abcdef";
+			for (int attempt = 0; attempt < 8; ++attempt)
+			{
+				std::array<uint8_t, 16> bytes { };
+				i2p::crypto::FillRandomBytes (bytes);
+				std::string ticket;
+				ticket.reserve (32);
+				for (const auto byte : bytes)
+				{
+					ticket.push_back (digits[byte >> 4]);
+					ticket.push_back (digits[byte & 15]);
+				}
+				bool collision = false;
+				for (const auto & item : g_ConfigTickets)
+					if (item.active && item.ticket == ticket)
+					{
+						collision = true;
+						break;
+					}
+				if (collision) continue;
+				*slot = ConfigPreviewTicket { true, ticket, std::string (key), std::string (proposed),
+					std::string (observed), revision, generation,
+					now + std::chrono::seconds (CONFIG_PREVIEW_TICKET_TTL_SECONDS) };
+				return ticket;
+			}
+			throw std::runtime_error ("config preview ticket generation failed");
+		}
+
+		std::string GetConfigOptionDisplayValue (const ConfigOptionDescriptor & option)
+		{
+			switch (option.kind)
+			{
+			case ConfigValueKind::Bool:
+			{
+				bool value = false;
+				i2p::config::GetOption (option.name, value);
+				return value ? "1" : "0";
+			}
+			case ConfigValueKind::Int:
+			{
+				int value = 0;
+				i2p::config::GetOption (option.name, value);
+				return std::to_string (value);
+			}
+			case ConfigValueKind::UInt16:
+			{
+				uint16_t value = 0;
+				i2p::config::GetOption (option.name, value);
+				return std::to_string (value);
+			}
+			case ConfigValueKind::UInt32:
+			{
+				uint32_t value = 0;
+				i2p::config::GetOption (option.name, value);
+				return std::to_string (value);
+			}
+			case ConfigValueKind::String:
+			{
+				std::string value;
+				i2p::config::GetOption (option.name, value);
+				return detail::SafeDisplayText (value, MAX_CONFIG_VALUE_LENGTH);
+			}
+			default: return {};
+			}
+		}
+
+		std::string BandwidthClassName (uint64_t limit)
+		{
+			if (limit > i2p::data::EXTRA_BANDWIDTH_LIMIT) return "X";
+			if (limit > i2p::data::HIGH_BANDWIDTH_LIMIT) return "P";
+			if (limit > 128) return "O";
+			if (limit > 64) return "N";
+			if (limit > i2p::data::LOW_BANDWIDTH_LIMIT) return "M";
+			if (limit > 12) return "L";
+			return "K";
+		}
+
+		std::string GetConfigRuntimeValue (const ConfigOptionDescriptor & option)
+		{
+			const std::string_view name (option.name);
+			if (option.action == ConfigAction::Live)
+			{
+				if (name == "bandwidth") return BandwidthClassName (i2p::context.GetBandwidthLimit ());
+				if (name == "share") return std::to_string (i2p::context.GetShareRatio ());
+				if (name == "notransit") return i2p::context.AcceptsTunnels () ? "0" : "1";
+				if (name == "loglevel")
+				{
+					static constexpr std::array<std::string_view, 6> levels { "none", "critical", "error", "warn",
+						"info", "debug" };
+					const auto level = static_cast<size_t> (i2p::log::Logger ().GetLogLevel ());
+					return level < levels.size () ? std::string (levels[level]) : std::string ("none");
+				}
+			}
+			return GetConfigOptionDisplayValue (option);
+		}
+
+		std::string BuildConfigPreview (std::string_view key, std::string_view value)
+		{
+			std::string payload;
+			AppendField (payload, "config.preview.schema", 1);
+			AppendField (payload, "config.preview.key", detail::SafeDisplayText (key, MAX_CONFIG_KEY_LENGTH));
+			const auto option = FindConfigOption (key);
+			if (!option)
+			{
+				AppendField (payload, "config.preview.current", "");
+				AppendField (payload, "config.preview.proposed",
+					detail::SafeDisplayText (value, MAX_CONFIG_VALUE_LENGTH));
+				AppendField (payload, "config.preview.action", "invalid");
+				AppendField (payload, "config.preview.changed", false);
+				AppendField (payload, "config.preview.restart", false);
+				AppendField (payload, "config.preview.notice", "unknown-key");
+				return payload;
+			}
+			const auto current = GetConfigRuntimeValue (*option);
+			std::string normalized;
+			const bool valid = ParseConfigValue (*option, value, normalized);
+			AppendField (payload, "config.preview.current", current);
+			AppendField (payload, "config.preview.proposed",
+				valid ? normalized : detail::SafeDisplayText (value, MAX_CONFIG_VALUE_LENGTH));
+			const auto action = !valid ? std::string_view ("invalid")
+									   : ConfigActionName (option->action);
+			AppendField (payload, "config.preview.action", action);
+			const bool changed = valid && normalized != current;
+			AppendField (payload, "config.preview.changed", changed);
+			const bool restart = valid && option->action == ConfigAction::RestartRequired;
+			AppendField (payload, "config.preview.restart", restart);
+			std::string_view notice = "invalid";
+			if (valid)
+			{
+				if (restart)
+					notice = "restart-required";
+				else
+				{
+					notice = changed ? "live" : "unchanged";
+					const auto ticket = IssueConfigTicket (key, normalized, current,
+						GetAdminQueue ().generation.load (std::memory_order_acquire));
+					AppendField (payload, "config.preview.ticket", ticket);
+					AppendField (payload, "config.preview.ttl", CONFIG_PREVIEW_TICKET_TTL_SECONDS);
+				}
+			}
+			AppendField (payload, "config.preview.notice", notice);
+			return payload;
+		}
+
+		enum class ConfigApplyOutcome : uint8_t
+		{
+			Reject,
+			Noop,
+			Delegate
+		};
+
+		ConfigApplyOutcome RejectConfigApply (AdminCommandResult & result, const char * message)
+		{
+			result = AdminCommandResult { };
+			result.code = AdminResultCode::Invalid;
+			SetAdminMessage (result, message);
+			return ConfigApplyOutcome::Reject;
+		}
+
+		ConfigApplyOutcome PrepareConfigApply (const AdminQueue & queue, const AdminCommand & command,
+			AdminCommand & translated, AdminCommandResult & result)
+		{
+			result = AdminCommandResult { };
+			const auto ticketText = FixedAdminText (command.name, sizeof (command.name));
+			if (!ConfigTicket (ticketText)) return RejectConfigApply (result, "invalid config ticket");
+			ConfigPreviewTicket ticket;
+			bool found = false;
+			bool expired = false;
+			{
+				std::lock_guard<std::mutex> lock (g_ConfigTicketMutex);
+				const auto now = ConfigTicketNowLocked ();
+				for (auto & item : g_ConfigTickets)
+				{
+					if (!item.active || item.ticket != ticketText) continue;
+					found = true;
+					expired = now >= item.expires;
+					ticket = item;
+					item = ConfigPreviewTicket { };
+					break;
+				}
+				PruneConfigTicketsLocked (now);
+			}
+			if (!found) return RejectConfigApply (result, "config ticket is unknown or expired");
+			if (expired) return RejectConfigApply (result, "config ticket expired");
+			if (ticket.generation != queue.generation.load (std::memory_order_acquire))
+				return RejectConfigApply (result, "config ticket generation is stale");
+			if (ticket.revision != g_ConfigLiveRevision.load (std::memory_order_acquire))
+				return RejectConfigApply (result, "config revision changed");
+			const auto option = FindConfigOption (ticket.key);
+			if (!option || option->action != ConfigAction::Live)
+				return RejectConfigApply (result, "config option is not live");
+			std::string proposed;
+			if (!ParseConfigValue (*option, ticket.proposed, proposed) || proposed != ticket.proposed)
+				return RejectConfigApply (result, "invalid config proposal");
+			const auto current = GetConfigRuntimeValue (*option);
+			if (current != ticket.observed)
+				return RejectConfigApply (result, "config value changed");
+			if (current == proposed)
+			{
+				result.code = AdminResultCode::Ok;
+				result.outcome = AdminOutcome::Noop;
+				SetAdminMessage (result, "configuration unchanged");
+				return ConfigApplyOutcome::Noop;
+			}
+			const std::string_view key (option->name);
+			translated = AdminCommand { };
+			if (key == "bandwidth")
+			{
+				translated.kind = AdminCommandKind::Bandwidth;
+				translated.value = static_cast<int32_t> (proposed.front ());
+			}
+			else if (key == "share")
+			{
+				int32_t percent = 0;
+				const auto parsed = std::from_chars (
+					proposed.data (), proposed.data () + proposed.size (), percent);
+				if (parsed.ec != std::errc () || parsed.ptr != proposed.data () + proposed.size ())
+					return RejectConfigApply (result, "invalid config proposal");
+				translated.kind = AdminCommandKind::Share;
+				translated.value = percent;
+			}
+			else if (key == "notransit")
+			{
+				translated.kind = AdminCommandKind::Transit;
+				translated.enabled = proposed == "0";
+			}
+			else if (key == "loglevel")
+			{
+				const auto index = detail::AdminLogLevelIndex (proposed);
+				if (!index) return RejectConfigApply (result, "invalid config proposal");
+				translated.kind = AdminCommandKind::LogLevel;
+				translated.value = static_cast<int32_t> (*index);
+			}
+			else
+				return RejectConfigApply (result, "config option is not live");
+			return ConfigApplyOutcome::Delegate;
 		}
 
 		char LowerAscii (char ch)
@@ -305,26 +605,46 @@ namespace tui
 				}
 
 				AdminCommandResult result { };
-				if (executor)
+				bool runExecutor = true;
+				bool configDelegated = false;
+				if (command.kind == AdminCommandKind::ConfigApply)
 				{
-					try
+					AdminCommand translated { };
+					switch (PrepareConfigApply (*queue, command, translated, result))
 					{
-						executor (command, result);
-					}
-					catch (...)
-					{
-						// A subsystem exception must not kill the single
-						// administrative executor and strand every later IPC
-						// waiter. The operation is reported as failed.
-						result = AdminCommandResult { };
-						result.code = AdminResultCode::Failed;
-						SetAdminMessage (result, "admin command failed");
+					case ConfigApplyOutcome::Reject:
+					case ConfigApplyOutcome::Noop: runExecutor = false; break;
+					case ConfigApplyOutcome::Delegate:
+						command = translated;
+						configDelegated = true;
+						break;
 					}
 				}
-				else
+				if (runExecutor)
 				{
-					result.code = AdminResultCode::Unavailable;
-					SetAdminMessage (result, "admin command executor is unavailable");
+					if (executor)
+					{
+						try
+						{
+							executor (command, result);
+						}
+						catch (...)
+						{
+							// A subsystem exception must not kill the single
+							// administrative executor and strand every later
+							// IPC waiter. The operation is reported as failed.
+							result = AdminCommandResult { };
+							result.code = AdminResultCode::Failed;
+							SetAdminMessage (result, "admin command failed");
+						}
+						if (configDelegated && result.code == AdminResultCode::Ok)
+							g_ConfigLiveRevision.fetch_add (1, std::memory_order_acq_rel);
+					}
+					else
+					{
+						result.code = AdminResultCode::Unavailable;
+						SetAdminMessage (result, "admin command executor is unavailable");
+					}
 				}
 				command = AdminCommand { };
 
@@ -1093,160 +1413,29 @@ namespace tui
 			return payload;
 		}
 
-		enum class ConfigValueKind
-		{
-			Bool,
-			Int,
-			UInt16,
-			UInt32,
-			String
-		};
-
-		struct ConfigOptionDescriptor
-		{
-			const char * name;
-			ConfigValueKind kind;
-		};
-
-		// Deliberately small and explicit. Nothing that can contain a key,
-		// credential, arbitrary filesystem path or URL is included, and the
-		// snapshot never exposes a generic option lookup. Adding an entry is
-		// a protocol change that must stay bounded and documented.
-		constexpr ConfigOptionDescriptor CONFIG_OPTIONS[] = {
-			{ "bandwidth", ConfigValueKind::String },
-			{ "share", ConfigValueKind::Int },
-			{ "netid", ConfigValueKind::Int },
-			{ "floodfill", ConfigValueKind::Bool },
-			{ "notransit", ConfigValueKind::Bool },
-			{ "nat", ConfigValueKind::Bool },
-			{ "ipv4", ConfigValueKind::Bool },
-			{ "ipv6", ConfigValueKind::Bool },
-			{ "port", ConfigValueKind::UInt16 },
-			{ "loglevel", ConfigValueKind::String },
-			{ "logclftime", ConfigValueKind::Bool },
-			{ "family", ConfigValueKind::String },
-			{ "reservedrange", ConfigValueKind::Bool },
-			{ "stan", ConfigValueKind::Bool },
-			{ "ntcp2.enabled", ConfigValueKind::Bool },
-			{ "ntcp2.published", ConfigValueKind::Bool },
-			{ "ntcp2.port", ConfigValueKind::UInt16 },
-			{ "ssu2.enabled", ConfigValueKind::Bool },
-			{ "ssu2.published", ConfigValueKind::Bool },
-			{ "ssu2.port", ConfigValueKind::UInt16 },
-			{ "ssu2.firewalled4", ConfigValueKind::Bool },
-			{ "ssu2.firewalled6", ConfigValueKind::Bool },
-			{ "upnp.enabled", ConfigValueKind::Bool },
-			{ "nettime.enabled", ConfigValueKind::Bool },
-			{ "reseed.verify", ConfigValueKind::Bool },
-			{ "addressbook.enabled", ConfigValueKind::Bool },
-			{ "persist.profiles", ConfigValueKind::Bool },
-			{ "persist.addressbook", ConfigValueKind::Bool },
-			{ "tui.enabled", ConfigValueKind::Bool },
-			{ "limits.transittunnels", ConfigValueKind::UInt32 },
-			// Service switches and public listen ports are bounded numbers
-			// or booleans; paths, credentials and upstream endpoints stay
-			// outside the snapshot.
-			{ "httpproxy.enabled", ConfigValueKind::Bool },
-			{ "httpproxy.port", ConfigValueKind::UInt16 },
-			{ "socksproxy.enabled", ConfigValueKind::Bool },
-			{ "socksproxy.port", ConfigValueKind::UInt16 },
-			{ "sam.enabled", ConfigValueKind::Bool },
-			{ "sam.port", ConfigValueKind::UInt16 },
-			{ "bob.enabled", ConfigValueKind::Bool },
-			{ "bob.allowgetkeys", ConfigValueKind::Bool },
-			{ "i2cp.enabled", ConfigValueKind::Bool },
-			{ "i2cp.port", ConfigValueKind::UInt16 },
-			{ "i2pcontrol.enabled", ConfigValueKind::Bool },
-			{ "privsep.enabled", ConfigValueKind::Bool },
-			{ "privsep.log", ConfigValueKind::Bool },
-			{ "trafficarchive", ConfigValueKind::Bool },
-			{ "netdb.adaptiveadmission", ConfigValueKind::Bool },
-			{ "netdb.correctfloodfill", ConfigValueKind::Bool },
-		};
-
-		constexpr size_t CONFIG_OPTION_COUNT = sizeof (CONFIG_OPTIONS) / sizeof (CONFIG_OPTIONS[0]);
-		static_assert (CONFIG_OPTION_COUNT <= MAX_CONFIG_RECORDS_PER_REQUEST,
-			"TUI configuration allowlist exceeds protocol limit");
-
-		std::string_view ConfigTypeName (ConfigValueKind kind)
-		{
-			switch (kind)
-			{
-			case ConfigValueKind::Bool: return "bool";
-			case ConfigValueKind::Int: return "int";
-			case ConfigValueKind::UInt16: return "uint16";
-			case ConfigValueKind::UInt32: return "uint32";
-			case ConfigValueKind::String: return "string";
-			default: return "string";
-			}
-		}
-
-		std::string SanitizeConfigValue (std::string_view value)
-		{
-			return detail::SafeDisplayText (value, MAX_CONFIG_VALUE_LENGTH);
-		}
-
 		std::string BuildConfig ()
 		{
 			std::string payload;
 			payload.reserve (4096);
 			AppendField (payload, "config.schema", 1);
-			// Version 1 can only read the effective startup configuration.
-			// Writes need validation and a main-loop command queue.
+			// CONFIG remains a read-only snapshot. Live edits use
+			// CONFIG-PREVIEW followed by ADMIN CONFIG-APPLY.
 			AppendField (payload, "config.readonly", true);
 
 			size_t index = 0;
-			auto append = [&payload, &index] (const char * name, ConfigValueKind kind, std::string_view value)
+			auto append = [&payload, &index] (const ConfigOptionDescriptor & option, std::string_view value)
 			{
 				if (index >= MAX_CONFIG_RECORDS_PER_REQUEST) return;
 				const auto prefix = "config.option." + std::to_string (index);
-				AppendField (payload, prefix + ".name", name);
-				AppendField (payload, prefix + ".type", ConfigTypeName (kind));
+				AppendField (payload, prefix + ".name", option.name);
+				AppendField (payload, prefix + ".type", ConfigTypeName (option.kind));
+				AppendField (payload, prefix + ".action", ConfigActionName (option.action));
 				AppendField (payload, prefix + ".value", value);
 				++index;
 			};
 
 			for (const auto & option : CONFIG_OPTIONS)
-			{
-				switch (option.kind)
-				{
-				case ConfigValueKind::Bool:
-				{
-					bool value = false;
-					i2p::config::GetOption (option.name, value);
-					append (option.name, option.kind, value ? "1" : "0");
-					break;
-				}
-				case ConfigValueKind::Int:
-				{
-					int value = 0;
-					i2p::config::GetOption (option.name, value);
-					append (option.name, option.kind, std::to_string (value));
-					break;
-				}
-				case ConfigValueKind::UInt16:
-				{
-					uint16_t value = 0;
-					i2p::config::GetOption (option.name, value);
-					append (option.name, option.kind, std::to_string (value));
-					break;
-				}
-				case ConfigValueKind::UInt32:
-				{
-					uint32_t value = 0;
-					i2p::config::GetOption (option.name, value);
-					append (option.name, option.kind, std::to_string (value));
-					break;
-				}
-				case ConfigValueKind::String:
-				{
-					std::string value;
-					i2p::config::GetOption (option.name, value);
-					append (option.name, option.kind, SanitizeConfigValue (value));
-					break;
-				}
-				}
-			}
+				append (option, GetConfigOptionDisplayValue (option));
 
 			// Report what was actually emitted, not the compile-time array
 			// size, so a future bound regression stays observable.
@@ -1718,6 +1907,13 @@ namespace tui
 		return result;
 	}
 
+	void SetConfigPreviewTicketClockForTesting (
+		std::function<std::chrono::steady_clock::time_point ()> clock)
+	{
+		std::lock_guard<std::mutex> lock (g_ConfigTicketMutex);
+		g_ConfigTicketClock = std::move (clock);
+	}
+
 	std::string TunnelProfile (std::string_view name)
 	{
 		if (!ManagedLabel (name)) return {};
@@ -1955,6 +2151,7 @@ namespace tui
 		}
 		queue.executor = executor;
 		queue.running = true;
+		queue.generation.fetch_add (1, std::memory_order_acq_rel);
 		return true;
 	}
 
@@ -1966,6 +2163,7 @@ namespace tui
 			std::lock_guard<std::mutex> lock (queue.mutex);
 			if (!queue.running) return;
 			queue.stopping.store (true, std::memory_order_relaxed);
+			queue.generation.fetch_add (1, std::memory_order_acq_rel);
 			queue.changed.notify_all ();
 		}
 		if (queue.executorThread.joinable ()) queue.executorThread.join ();
@@ -2352,6 +2550,16 @@ namespace tui
 			case RequestType::Blocklist: return makeOk (BuildBlocklist (request->limit));
 			case RequestType::Logs: return makeOk (BuildLogs (request->after, request->limit));
 			case RequestType::Config: return makeOk (BuildConfig ());
+			case RequestType::ConfigPreview:
+				return makeOk (BuildConfigPreview (request->argument, request->argument2));
+			case RequestType::AdminConfigApply:
+			{
+				AdminCommand command { AdminCommandKind::ConfigApply, 0, false };
+				if (request->argument.size () >= sizeof (command.name))
+					return { MakeErrorResponse (ErrorCode::BadArgument, "invalid config ticket"), false };
+				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				return runAdmin ("config-apply", command);
+			}
 			case RequestType::AdminTransit:
 				return runAdmin ("transit", { AdminCommandKind::Transit, 0, request->enabled });
 			case RequestType::AdminOnline:
