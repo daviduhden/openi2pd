@@ -19,6 +19,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <string>
 #include <string_view>
@@ -90,7 +91,7 @@ int main ()
 {
 	// Versioning is per type: the data-storage family only exists from
 	// version 3, and a version-1/2 header must not carry it.
-	assert (PROTOCOL_VERSION == 7);
+	assert (PROTOCOL_VERSION == 8);
 	assert (MIN_PROTOCOL_VERSION == 1);
 	for (uint16_t version : { uint16_t { 1 }, uint16_t { 2 } })
 	{
@@ -98,7 +99,8 @@ int main ()
 			= Decode (Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (MessageType::DataStorageRequest), 1, 0));
 		assert (!refused && refused.error ().code == ErrorCode::UnsupportedVersion);
 	}
-	for (uint16_t version : { uint16_t { 3 }, uint16_t { 4 } })
+	for (uint16_t version : { uint16_t { 3 }, uint16_t { 4 }, uint16_t { 5 }, uint16_t { 6 }, uint16_t { 7 },
+			 uint16_t { 8 } })
 		assert (Decode (Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (MessageType::DataStorageRequest), 1, 0))
 				.has_value ());
 	// Cancel is version 4 only.
@@ -108,7 +110,14 @@ int main ()
 	for (uint16_t type = static_cast<uint16_t> (MessageType::ConfigureTorrentStorageSupervised);
 		type <= static_cast<uint16_t> (MessageType::DataStorageReply); ++type)
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, type, 1, 0)).has_value ());
-	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::RouterStorageReadReply));
+	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::DataStorageListReply));
+	assert (MAX_PRIVATE_INPUT_SELECTOR_SIZE == 96);
+	assert (MAX_PRIVATE_INPUT_REQUEST_SIZE == 109);
+	assert (MAX_PRIVATE_INPUT_REPLY_SIZE == 8305);
+	assert (DATA_STORAGE_LIST_REQUEST_SIZE == 5);
+	assert (MAX_DATA_STORAGE_LIST_REPLY_SIZE == 8202);
+	assert (DATA_STORAGE_LIST_KIND_SYBIL_REPORT
+		== static_cast<uint8_t> (StorageArtifact::SybilReport));
 	{
 		auto check = [] (MessageType type, size_t limit)
 		{
@@ -116,8 +125,8 @@ int main ()
 			assert (!Encode ({ type, 1, std::string (limit + 1, 'x') }));
 			assert (!Decode (Header (PROTOCOL_MAGIC, 5, static_cast<uint16_t> (type), 1, 0)));
 		};
-		check (MessageType::ReadPrivateInput, 62);
-		check (MessageType::PrivateInputReply, 8258);
+		check (MessageType::ReadPrivateInput, 13 + MAX_PRIVATE_INPUT_SELECTOR_SIZE);
+		check (MessageType::PrivateInputReply, MAX_PRIVATE_INPUT_REPLY_SIZE);
 		check (MessageType::WindowsRouterRead, 31);
 		check (MessageType::ConfigureRouterSignerSSU2, 36);
 		check (MessageType::SignSSU2, 101);
@@ -129,28 +138,57 @@ int main ()
 		check (MessageType::LogDelivery, 1);
 		check (MessageType::RouterStorageReadRequest, 9);
 		check (MessageType::RouterStorageReadReply, 14 + 32768);
+		check (MessageType::DataStorageListRequest, 5);
+		check (MessageType::DataStorageListReply, 8202);
 		for (uint16_t version : { uint16_t { 1 }, uint16_t { 2 }, uint16_t { 3 }, uint16_t { 4 }, uint16_t { 5 },
-				 uint16_t { 6 } })
+				 uint16_t { 6 }, uint16_t { 7 } })
 		{
-			for (auto type : { MessageType::RouterStorageReadRequest, MessageType::RouterStorageReadReply })
+			for (auto type : { MessageType::RouterStorageReadRequest, MessageType::RouterStorageReadReply,
+					 MessageType::DataStorageListRequest, MessageType::DataStorageListReply })
 			{
 				auto refused = Decode (Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (type), 1, 0));
 				assert (!refused && refused.error ().code == ErrorCode::UnsupportedVersion);
 			}
 		}
+		assert (Decode (Header (PROTOCOL_MAGIC, 7,
+			static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
+		assert (Decode (Header (PROTOCOL_MAGIC, 7,
+			static_cast<uint16_t> (MessageType::RouterStorageReadReply), 1, 0)));
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION,
 			static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION,
 			static_cast<uint16_t> (MessageType::RouterStorageReadReply), 1, 0)));
+		assert (Decode (Header (PROTOCOL_MAGIC, 8,
+			static_cast<uint16_t> (MessageType::DataStorageListRequest), 1, 0)));
+		assert (Decode (Header (PROTOCOL_MAGIC, 8,
+			static_cast<uint16_t> (MessageType::DataStorageListReply), 1, 0)));
+		// Legacy v6/v7 private-input frames keep the original ceilings.
+		const auto v6Frame = [] (uint16_t version, MessageType type, size_t size)
+		{
+			return Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (type), 1,
+					   static_cast<uint32_t> (size))
+				+ std::string (size, 'x');
+		};
+		assert (Decode (v6Frame (6, MessageType::ReadPrivateInput, 62)).has_value ());
+		auto oldSelectorOver = Decode (v6Frame (7, MessageType::ReadPrivateInput, 63));
+		assert (!oldSelectorOver && oldSelectorOver.error ().code == ErrorCode::UnsupportedVersion);
+		assert (Decode (v6Frame (7, MessageType::PrivateInputReply, 8258)).has_value ());
+		auto oldReplyOver = Decode (v6Frame (7, MessageType::PrivateInputReply, 8259));
+		assert (!oldReplyOver && oldReplyOver.error ().code == ErrorCode::UnsupportedVersion);
+		assert (Decode (v6Frame (8, MessageType::ReadPrivateInput, 109)).has_value ());
+		assert (Decode (v6Frame (8, MessageType::PrivateInputReply, 8305)).has_value ());
 		const auto base = "managed-" + std::string (32, '9');
 		const auto hash = std::string (43, 'A') + '=';
-		const std::array<std::string, 21> valid { "lease-access", "managed-server-ports",
+		const std::array<std::string, 23> valid { "lease-access", "managed-server-ports",
 			base + ".profile", base + ".identity", "sam.auth", "i2cp.auth", "sam.crt",
 			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key",
 			"ri-" + hash, "pp-" + hash, "tunnel-filter.b32", "addressbook/notes-v1.txt", "addressbook/private-v1.txt",
-			"traffic-history-v1", "family-membership-v1", "i2pcontrol.passwd" };
-		constexpr std::array<size_t, 21> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
-			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024 };
+			"traffic-history-v1", "family-membership-v1", "i2pcontrol.passwd",
+			"sybil-analysis/blocklist-sybil.txt",
+			"sybil-analysis/results/sybil-18446744073709551615.txt.gz" };
+		constexpr std::array<size_t, 23> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
+			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024,
+			1024 * 1024, 1024 * 1024 };
 		assert (!i2p::data::ClassifyPrivateInput ("../family-membership-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../traffic-history-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../i2pcontrol.passwd").kind);
@@ -164,6 +202,11 @@ int main ()
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../notes-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("notes-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../tunnel-filter.b32").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("sybil-analysis/results/../sybil-0.txt.gz").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("sybil-analysis/results/sybil-00.txt.gz").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("sybil-analysis/results/sybil-1.txt.gz/").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("/sybil-analysis/blocklist-sybil.txt").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt/").kind);
 		for (const auto & bad : { "ri-" + std::string (42, 'A') + "B=", "pp-" + hash + "/",
 			"pp-" + hash.substr (1), "pp/" + hash, "ri-/" + hash.substr (1), "dk-" + hash })
 			assert (!i2p::data::ClassifyPrivateInput (bad).kind);
@@ -204,13 +247,13 @@ int main ()
 	assert (!AllowsOperation (EndpointRole::RouterStorage, MessageType::DataStorageRequest));
 	assert (!AllowsOperation (EndpointRole::Supervisor, MessageType::ConfigureDataStorage));
 
-	// Artifact kinds are exactly the three hash-named artifacts.
+	// Artifact kinds are exactly the hash-named artifacts.
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::RouterInfoCache)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::PeerProfile)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::DestinationKeys)));
 	assert (!IsKnownArtifactKind (0));
-	for (uint8_t kind = 4; kind <= 14; ++kind) assert (IsKnownArtifactKind (kind));
-	assert (!IsKnownArtifactKind (15));
+	for (uint8_t kind = 4; kind <= 16; ++kind) assert (IsKnownArtifactKind (kind));
+	assert (!IsKnownArtifactKind (17));
 	assert (ArtifactRelativePath (StorageArtifact::FamilyReference, "family-membership-v1") == "family-membership-v1");
 	assert (!IsCanonicalArtifactName (StorageArtifact::FamilyReference, "family/team.key"));
 	assert (ArtifactRelativePath (StorageArtifact::TrafficArchive, "traffic-history-v1") == "traffic-history-v1");
@@ -222,6 +265,33 @@ int main ()
 	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "../i2pcontrol.passwd"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd/"));
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::I2PControlCredential)) == ".");
+	assert (std::string_view (ArtifactDirectory (StorageArtifact::SybilBlocklist)) == "sybil-analysis");
+	assert (std::string_view (ArtifactDirectory (StorageArtifact::SybilReport)) == "sybil-analysis");
+	assert (ArtifactSubdirectory (StorageArtifact::SybilBlocklist) == nullptr);
+	assert (std::string_view (ArtifactSubdirectory (StorageArtifact::SybilReport)) == "results");
+	assert (ArtifactSubdirectory (StorageArtifact::I2PControlCredential) == nullptr);
+	assert (ArtifactRelativePath (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt")
+		== "sybil-analysis/blocklist-sybil.txt");
+	const auto reportLeaf = std::string ("sybil-") + std::to_string (std::numeric_limits<uint64_t>::max ())
+		+ ".txt.gz";
+	assert (reportLeaf == "sybil-18446744073709551615.txt.gz");
+	assert (ArtifactRelativePath (StorageArtifact::SybilReport, "sybil-0.txt.gz")
+		== "sybil-analysis/results/sybil-0.txt.gz");
+	assert (ArtifactRelativePath (StorageArtifact::SybilReport, reportLeaf)
+		== "sybil-analysis/results/" + reportLeaf);
+	assert (IsCanonicalArtifactName (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilBlocklist, "blocklist-sybil"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilBlocklist, "sybil-1.txt.gz"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilBlocklist, "../blocklist-sybil.txt"));
+	assert (IsCanonicalArtifactName (StorageArtifact::SybilReport, "sybil-0.txt.gz"));
+	assert (IsCanonicalArtifactName (StorageArtifact::SybilReport, reportLeaf));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilReport, "sybil-01.txt.gz"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilReport, "sybil-.txt.gz"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilReport, "sybil-1.txt"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilReport, "sybil-18446744073709551616.txt.gz"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilReport, "../sybil-1.txt.gz"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::SybilReport, "sybil-analysis/results/sybil-1.txt.gz"));
+	assert (ArtifactRelativePath (StorageArtifact::SybilReport, "../sybil-1.txt.gz").empty ());
 	const auto managed = "managed-" + std::string (32, '9');
 	assert (ArtifactRelativePath (StorageArtifact::TunnelProfile, managed + ".profile") == managed + ".profile");
 	assert (ArtifactRelativePath (StorageArtifact::TunnelIdentity, managed + ".identity") == managed + ".identity");
@@ -434,6 +504,168 @@ int main ()
 		zeroGeneration.WriteU64BE (2);
 		zeroGeneration.WriteU32 (0);
 		assert (!DecodeConfigureDataStorage (zeroGeneration.Data ()).has_value ());
+	}
+
+	// The v8 list family has a narrow role, descriptor and version
+	// contract.
+	{
+		assert (MinVersionFor (MessageType::DataStorageListRequest) == 8);
+		assert (MinVersionFor (MessageType::DataStorageListReply) == 8);
+		assert (AllowsOperation (EndpointRole::DataStorage, MessageType::DataStorageListRequest));
+		assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::DataStorageListReply));
+		assert (AllowsOperation (EndpointRole::Core, MessageType::DataStorageListReply));
+		assert (!AllowsOperation (EndpointRole::Core, MessageType::DataStorageListRequest));
+		for (auto role : { EndpointRole::Log, EndpointRole::Supervisor, EndpointRole::TorrentStorage,
+				 EndpointRole::StorageBroker, EndpointRole::Network, EndpointRole::RouterSigner,
+				 EndpointRole::RouterStorage, EndpointRole::ReseedVerifier })
+		{
+			assert (!AllowsOperation (role, MessageType::DataStorageListRequest));
+			assert (!AllowsOperation (role, MessageType::DataStorageListReply));
+		}
+		assert (DescriptorPolicyFor (MessageType::DataStorageListRequest) == DescriptorPolicy::None);
+		assert (DescriptorPolicyFor (MessageType::DataStorageListReply) == DescriptorPolicy::None);
+		assert (!DescriptorPresenceAllowed (MessageType::DataStorageListRequest, true));
+		assert (!DescriptorPresenceAllowed (MessageType::DataStorageListReply, true));
+		assert (MaxPayloadFor (MessageType::DataStorageListRequest) == 5);
+		assert (MaxPayloadFor (MessageType::DataStorageListReply) == 8202);
+	}
+
+	// Private-input request codec accepts the wider selector and rejects
+	// every malformed framing variant before worker lookup.
+	{
+		const std::string maximum (MAX_PRIVATE_INPUT_SELECTOR_SIZE, 'a');
+		auto encoded = EncodeReadPrivateInput (3, 8192, 22, maximum);
+		assert (encoded && encoded->size () == 13 + MAX_PRIVATE_INPUT_SELECTOR_SIZE);
+		auto decoded = DecodeReadPrivateInput (*encoded);
+		assert (decoded && decoded->generation == 3 && decoded->offset == 8192 && decoded->kind == 22
+			&& decoded->name == maximum);
+		const auto selector = "sybil-analysis/results/sybil-18446744073709551615.txt.gz";
+		assert (std::string_view (selector).size () == 56);
+		auto blocklist = EncodeReadPrivateInput (1, 0, 22, "sybil-analysis/blocklist-sybil.txt");
+		assert (blocklist);
+		auto blocklistDecoded = DecodeReadPrivateInput (*blocklist);
+		assert (blocklistDecoded && blocklistDecoded->kind == 22
+			&& blocklistDecoded->name == "sybil-analysis/blocklist-sybil.txt");
+		auto report = EncodeReadPrivateInput (1, 0, 23, selector);
+		assert (report && DecodeReadPrivateInput (*report));
+		assert (!EncodeReadPrivateInput (0, 0, 22, maximum));
+		assert (!EncodeReadPrivateInput (1, 0, 0, maximum));
+		assert (!EncodeReadPrivateInput (1, 0, 22, ""));
+		assert (!EncodeReadPrivateInput (1, 0, 22, std::string (MAX_PRIVATE_INPUT_SELECTOR_SIZE + 1, 'a')));
+		assert (!EncodeReadPrivateInput (1, 0, 22, std::string ("a\0b", 3)));
+		assert (!DecodeReadPrivateInput (""));
+		assert (!DecodeReadPrivateInput (encoded->substr (0, encoded->size () - 1)));
+		assert (!DecodeReadPrivateInput (*encoded + "x"));
+		PayloadWriter shortName;
+		shortName.WriteU32 (1);
+		shortName.WriteU32 (0);
+		shortName.WriteU8 (22);
+		shortName.WriteU32 (5);
+		shortName.WriteRaw ("abcd");
+		assert (!DecodeReadPrivateInput (shortName.Data ()));
+	}
+
+	// List request/reply codecs enforce exact framing, ordering and caps.
+	{
+		auto request = EncodeDataStorageListRequest (7, DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
+		assert (request && request->size () == DATA_STORAGE_LIST_REQUEST_SIZE);
+		auto decodedRequest = DecodeDataStorageListRequest (*request);
+		assert (decodedRequest && decodedRequest->generation == 7
+			&& decodedRequest->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
+		assert (!EncodeDataStorageListRequest (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT));
+		assert (!EncodeDataStorageListRequest (7, 0));
+		assert (!EncodeDataStorageListRequest (7, 15));
+		assert (!DecodeDataStorageListRequest (""));
+		assert (!DecodeDataStorageListRequest (request->substr (0, 4)));
+		assert (!DecodeDataStorageListRequest (*request + "x"));
+		PayloadWriter wrongKind;
+		wrongKind.WriteU32 (7);
+		wrongKind.WriteU8 (15);
+		assert (!DecodeDataStorageListRequest (wrongKind.Data ()));
+		PayloadWriter zeroGeneration;
+		zeroGeneration.WriteU32 (0);
+		zeroGeneration.WriteU8 (DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
+		assert (!DecodeDataStorageListRequest (zeroGeneration.Data ()));
+
+		const std::vector<uint64_t> epochs { 30, 20, 10 };
+		auto reply = EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, epochs, true);
+		assert (reply && reply->size () == 10 + 3 * 8);
+		auto decodedReply = DecodeDataStorageListReply (*reply);
+		assert (decodedReply && decodedReply->status == DataStorageStatus::Ok
+			&& decodedReply->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT
+			&& decodedReply->generation == 9 && decodedReply->truncated
+			&& decodedReply->epochs == epochs);
+		const std::vector<uint64_t> ascending { 10, 20 };
+		const std::vector<uint64_t> duplicate { 20, 20 };
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, ascending, false));
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, duplicate, false));
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Rejected, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, epochs, true));
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 0, epochs, false));
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Ok, 15, 9, epochs, false));
+		auto rejected = EncodeDataStorageListReply (
+			DataStorageStatus::Rejected, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9,
+			std::span<const uint64_t> { }, false);
+		assert (rejected && rejected->size () == 10);
+		auto decodedRejected = DecodeDataStorageListReply (*rejected);
+		assert (decodedRejected && decodedRejected->status == DataStorageStatus::Rejected
+			&& decodedRejected->epochs.empty () && !decodedRejected->truncated);
+
+		auto rawReply = [] (uint8_t status, uint8_t kind, uint32_t generation, uint16_t count,
+					 uint8_t truncated, uint8_t reserved, const std::vector<uint64_t> & values)
+		{
+			PayloadWriter writer;
+			writer.WriteU8 (status);
+			writer.WriteU8 (kind);
+			writer.WriteU32 (generation);
+			writer.WriteU16 (count);
+			writer.WriteU8 (truncated);
+			writer.WriteU8 (reserved);
+			for (const auto value : values) writer.WriteU64BE (value);
+			return writer.Data ();
+		};
+		const auto validRaw = rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 0, { 20, 10 });
+		assert (DecodeDataStorageListReply (validRaw).has_value ());
+		assert (!DecodeDataStorageListReply (validRaw.substr (0, 9)).has_value ());
+		assert (!DecodeDataStorageListReply (validRaw + "x").has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 3, 0, 0, { 20, 10 })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 0, { 20, 20 })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 0, { 10, 20 })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 2, 0, { 20, 10 })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 1, { 20, 10 })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (3, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 0, 0, { })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (0, 15, 9, 0, 0, 0, { })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 0, 0, 0, 0, { })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 1, 0, 0, { 20 })).has_value ());
+		assert (!DecodeDataStorageListReply (
+			rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 1, 0, { })).has_value ());
+		assert (DecodeDataStorageListReply (
+			rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 0, 0, { })).has_value ());
+		std::vector<uint64_t> maximumEpochs (MAX_DATA_STORAGE_LIST_ENTRIES);
+		for (size_t i = 0; i < maximumEpochs.size (); ++i)
+			maximumEpochs[i] = MAX_DATA_STORAGE_LIST_ENTRIES - i;
+		auto maximumReply = EncodeDataStorageListReply (DataStorageStatus::Ok,
+			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, maximumEpochs, true);
+		assert (maximumReply && maximumReply->size () == 8202);
+		auto maximumDecoded = DecodeDataStorageListReply (*maximumReply);
+		assert (maximumDecoded && maximumDecoded->epochs == maximumEpochs);
+		maximumEpochs.push_back (0);
+		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
+			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, maximumEpochs, true));
 	}
 
 	// Generation/id fencing: only the in-flight request of the current

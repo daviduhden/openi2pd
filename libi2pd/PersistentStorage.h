@@ -10,7 +10,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <optional>
+#include <string>
+#include <vector>
 #include "FamilyName.h"
 #include <span>
 #include <string_view>
@@ -72,7 +75,9 @@ enum class StorageArtifact : uint8_t
 	TunnelIdentity,
 	TrafficArchive,
 	FamilyReference,
-	I2PControlCredential
+	I2PControlCredential,
+	SybilBlocklist = 15,
+	SybilReport = 16
 };
 inline constexpr char FAMILY_REFERENCE_LEAF[] = "family-membership-v1";
 inline constexpr size_t FAMILY_REFERENCE_MAX = 4 + 32 + 1 + 64;
@@ -86,9 +91,75 @@ inline constexpr std::string_view TRAFFIC_ARCHIVE_ABSENT = "OIH0";
 inline constexpr char I2P_CONTROL_CREDENTIAL_LEAF[] = "i2pcontrol.passwd";
 inline constexpr size_t I2P_CONTROL_CREDENTIAL_MAX = 1024;
 inline constexpr std::string_view I2P_CONTROL_CREDENTIAL_ABSENT = "I2P0";
+/// Sybil analysis artifacts share one fixed directory and canonical
+/// timestamp leaf. Names stay synchronized with SybilPersistence.h
+/// without creating a storage-module dependency.
+inline constexpr char SYBIL_STORAGE_DIR[] = "sybil-analysis";
+inline constexpr char SYBIL_STORAGE_BLOCKLIST_LEAF[] =
+	"blocklist-sybil.txt";
+inline constexpr size_t SYBIL_STORAGE_BLOCKLIST_MAX = 1024 * 1024;
+inline constexpr std::string_view SYBIL_STORAGE_BLOCKLIST_ABSENT = "SYB0";
+inline constexpr char SYBIL_STORAGE_REPORT_DIR[] =
+	"sybil-analysis/results";
+inline constexpr char SYBIL_STORAGE_REPORT_SUBDIR[] = "results";
+inline constexpr char SYBIL_STORAGE_REPORT_PREFIX[] = "sybil-";
+inline constexpr char SYBIL_STORAGE_REPORT_SUFFIX[] = ".txt.gz";
+inline constexpr size_t SYBIL_STORAGE_REPORT_MAX = 1024 * 1024;
+/// Bound enumeration output and total directory entries scanned.
+inline constexpr size_t SYBIL_STORAGE_REPORT_LIST_LIMIT = 1024;
+inline constexpr size_t SYBIL_STORAGE_REPORT_SCAN_LIMIT = 4096;
+inline constexpr std::string_view SYBIL_STORAGE_BLOCKLIST_SELECTOR =
+	"sybil-analysis/blocklist-sybil.txt";
+inline constexpr std::string_view SYBIL_STORAGE_REPORT_SELECTOR_PREFIX =
+	"sybil-analysis/results/";
+/// Highest private input class limit (1 MiB).
+inline constexpr size_t MAX_PRIVATE_INPUT_LIMIT = 1024 * 1024;
+
+/// Parse a canonical sybil-&lt;uint64&gt;.txt.gz leaf. Leading zeros,
+/// overflow, other prefixes/suffixes and separators are rejected.
+constexpr std::optional<uint64_t> ParseSybilStorageReportEpoch (
+	std::string_view name)
+{
+	const std::string_view prefix (SYBIL_STORAGE_REPORT_PREFIX);
+	const std::string_view suffix (SYBIL_STORAGE_REPORT_SUFFIX);
+	if (name.size () <= prefix.size () + suffix.size ())
+		return std::nullopt;
+	if (!name.starts_with (prefix) || !name.ends_with (suffix))
+		return std::nullopt;
+	const std::string_view digits = name.substr (prefix.size (),
+		name.size () - prefix.size () - suffix.size ());
+	if (digits.empty ()) return std::nullopt;
+	if (digits.size () > 1 && digits.front () == '0')
+		return std::nullopt;
+	uint64_t value = 0;
+	for (const char ch : digits)
+	{
+		if (ch < '0' || ch > '9') return std::nullopt;
+		const uint64_t digit = static_cast<uint64_t> (ch - '0');
+		if (value
+			> (std::numeric_limits<uint64_t>::max () - digit) / 10)
+			return std::nullopt;
+		value = value * 10 + digit;
+	}
+	return value;
+}
+
+constexpr bool IsCanonicalSybilStorageReportName (std::string_view name)
+{
+	return ParseSybilStorageReportEpoch (name).has_value ();
+}
+
+inline std::string FormatSybilStorageReportName (uint64_t epoch)
+{
+	return std::string (SYBIL_STORAGE_REPORT_PREFIX)
+		+ std::to_string (epoch) + SYBIL_STORAGE_REPORT_SUFFIX;
+}
+
 using ArtifactWriter
 	= std::function<bool (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)>;
 using ArtifactRemover = std::function<bool (StorageArtifact kind, std::string_view name)>;
+using ArtifactLister
+	= std::function<bool (std::vector<uint64_t> & epochs, bool & truncated)>;
 
 /// Original classes use a single unframed payload.
 constexpr size_t MAX_ARTIFACT_SIZE = 16 * 1024;
@@ -101,7 +172,7 @@ constexpr size_t PROFILE_CACHE_LIMIT = 16384;
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
 {
-	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::I2PControlCredential;
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::SybilReport;
 }
 
 /// Managed identities and profile tombstones survive retirement.
@@ -140,10 +211,16 @@ struct PrivateInputSpec
 inline constexpr std::string_view ROUTER_CACHE_INPUT = "ri-";
 inline constexpr std::string_view PROFILE_CACHE_INPUT = "pp-";
 
-/// Closed selectors for the data worker. The only caller-supplied
-/// directory component is the fixed family directory.
+/// Closed selectors for the data worker. Only fixed directories
+/// (family, addressbook, sybil-analysis) are accepted.
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
+	if (name == SYBIL_STORAGE_BLOCKLIST_SELECTOR)
+		return { 22, SYBIL_STORAGE_BLOCKLIST_MAX };
+	if (name.starts_with (SYBIL_STORAGE_REPORT_SELECTOR_PREFIX)
+		&& IsCanonicalSybilStorageReportName (name.substr (
+			SYBIL_STORAGE_REPORT_SELECTOR_PREFIX.size ())))
+		return { 23, SYBIL_STORAGE_REPORT_MAX };
 	if (name == I2P_CONTROL_CREDENTIAL_LEAF) return { 21, I2P_CONTROL_CREDENTIAL_MAX };
 	if (name == FAMILY_REFERENCE_LEAF) return { 20, FAMILY_REFERENCE_MAX };
 	if (name == TRAFFIC_ARCHIVE_LEAF) return { 19, TRAFFIC_ARCHIVE_SIZE };
@@ -218,6 +295,11 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF && size == TRAFFIC_ARCHIVE_SIZE;
 	case StorageArtifact::I2PControlCredential:
 		return name == I2P_CONTROL_CREDENTIAL_LEAF && size > 0 && size <= I2P_CONTROL_CREDENTIAL_MAX;
+	case StorageArtifact::SybilBlocklist:
+		return name == SYBIL_STORAGE_BLOCKLIST_LEAF && size > 0 && size <= SYBIL_STORAGE_BLOCKLIST_MAX;
+	case StorageArtifact::SybilReport:
+		return IsCanonicalSybilStorageReportName (name) && size > 0
+			&& size <= SYBIL_STORAGE_REPORT_MAX;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
 	case StorageArtifact::RouterInfoCache: return size && size <= ROUTER_CACHE_LIMIT;
@@ -281,10 +363,11 @@ bool AreArtifactWritesDelegated ();
 /*
  * Replace the artifact backend. Install before the storage users start;
  * the caller owns the worker lifecycle. A missing reader refuses
- * private inputs once a writer or remover is installed. There is
- * no direct fallback when privsep.artifacts is enabled.
+ * private inputs once a writer, remover or lister is installed. There
+ * is no direct fallback when privsep.artifacts is enabled.
  */
-void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader = {});
+void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover,
+	PrivateInputReader reader = {}, ArtifactLister lister = {});
 /*
  * Drop the installed backend. Direct access still requires
  * privsep.artifacts to be disabled.
@@ -305,6 +388,14 @@ bool RequiresArtifactStorage ();
 bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes);
 /* Remove one artifact; an already absent artifact is a success. */
 bool RemoveArtifact (StorageArtifact kind, std::string_view name);
+/*
+ * List existing Sybil report epochs newest-first. Use the installed
+ * lister when present; fail closed while any artifact capability is
+ * installed or privsep.artifacts is enabled without a lister. Direct
+ * mode scans the validated results directory; a missing directory is
+ * an empty success.
+ */
+bool ListSybilReports (std::vector<uint64_t> & epochs, bool & truncated);
 /*
  * stable log/protocol token for a kind, or nullptr for an unknown value
  */

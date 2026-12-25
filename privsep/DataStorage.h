@@ -23,18 +23,25 @@
 #include <string>
 #include <string_view>
 #include <stop_token>
+#include <vector>
 
 #include "../libi2pd/PersistentStorage.h"
 #include "Protocol.h"
 
 namespace i2p::privsep
 {
+static_assert (static_cast<uint8_t> (i2p::data::StorageArtifact::SybilReport)
+	== DATA_STORAGE_LIST_KIND_SYBIL_REPORT, "sybil report list kind mismatch");
 /* True for the artifact kinds this worker is allowed to own. */
 bool IsKnownArtifactKind (uint8_t kind);
 /*
  * Fixed per-kind directory, or "." for the root subscription file.
+ * Sybil artifacts live below "sybil-analysis"; reports add the
+ * "results" subdirectory returned by ArtifactSubdirectory.
  */
 const char * ArtifactDirectory (i2p::data::StorageArtifact kind);
+/* Fixed second directory component, or nullptr when absent. */
+const char * ArtifactSubdirectory (i2p::data::StorageArtifact kind);
 
 /*
  * Canonical artifact name validation.
@@ -175,6 +182,16 @@ public:
 	bool Write (i2p::data::StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes,
 		std::stop_token token = { });
 	bool Remove (i2p::data::StorageArtifact kind, std::string_view name, std::stop_token token = { });
+
+	/*
+	 * List Sybil report epochs newest-first under one transaction
+	 * deadline. On success epochs is descending, truncated reports
+	 * that newer valid entries exist beyond the 1024-entry reply cap.
+	 * Failure clears both outputs. A stop token cancels cooperatively
+	 * without replay; a malformed or uncorrelated reply retires the
+	 * channel.
+	 */
+	bool ListReports (std::vector<uint64_t> & epochs, bool & truncated, std::stop_token token = { });
 
 	/// Read a registered private input under one transaction deadline.
 	/// Returns the exact byte count, or zero with output scrubbed.

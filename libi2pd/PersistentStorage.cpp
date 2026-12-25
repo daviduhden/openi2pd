@@ -5,17 +5,31 @@
  * openi2pd: transport-independent router persistence dispatch.
  */
 #include "PersistentStorage.h"
+#include <algorithm>
 #include <filesystem>
 #include "Config.h"
 #include "FS.h"
 #include "Log.h"
+#include "Modern.h"
 #include "Tag.h"
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstring>
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 namespace i2p::data
 {
 namespace
@@ -31,12 +45,13 @@ namespace
 	ArtifactWriter installedArtifactWriter;
 	ArtifactRemover installedArtifactRemover;
 	PrivateInputReader installedPrivateReader;
+	ArtifactLister installedArtifactLister;
 
 	// Per-kind error throttling: at most one line per minute for a kind so
 	// a failing worker cannot turn a persistence pass into unbounded log
 	// output.
 	constexpr uint64_t ARTIFACT_LOG_INTERVAL_MS = 60 * 1000;
-	std::array<std::atomic<uint64_t>, 14> artifactLogNotBefore { };
+	std::array<std::atomic<uint64_t>, 16> artifactLogNotBefore { };
 
 	uint64_t SteadyMilliseconds ()
 	{
@@ -63,6 +78,8 @@ namespace
 		case StorageArtifact::TrafficArchive: return 11;
 		case StorageArtifact::FamilyReference: return 12;
 		case StorageArtifact::I2PControlCredential: return 13;
+		case StorageArtifact::SybilBlocklist: return 14;
+		case StorageArtifact::SybilReport: return 15;
 		}
 		return 0;
 	}
@@ -84,6 +101,8 @@ namespace
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions:
 		case StorageArtifact::I2PControlCredential:
+		case StorageArtifact::SybilBlocklist:
+		case StorageArtifact::SybilReport:
 		case StorageArtifact::DestinationKeys: return true;
 		}
 		return false;
@@ -146,6 +165,277 @@ namespace
 		return keyType == std::string_view (canonical);
 	}
 
+#ifndef _WIN32
+	struct DirectDirectoryFd
+	{
+		int value = -1;
+		DirectDirectoryFd () = default;
+		explicit DirectDirectoryFd (int fd)
+			: value (fd)
+		{
+		}
+		DirectDirectoryFd (const DirectDirectoryFd &) = delete;
+		DirectDirectoryFd & operator= (const DirectDirectoryFd &) = delete;
+		~DirectDirectoryFd ()
+		{
+			if (value >= 0) ::close (value);
+		}
+		int Release ()
+		{
+			const int fd = value;
+			value = -1;
+			return fd;
+		}
+	};
+
+	enum class DirectDirectoryState : uint8_t
+	{
+		Ok = 0,
+		Missing,
+		Invalid
+	};
+
+	DirectDirectoryState OpenDirectChildDirectory (int parent, std::string_view child, bool create,
+		bool ownerOnly, bool allowRootOwner, int & opened)
+	{
+		opened = -1;
+		if (child.empty () || child == "." || child == ".." || child.find ('/') != std::string_view::npos
+			|| child.find ('\0') != std::string_view::npos)
+			return DirectDirectoryState::Invalid;
+		const std::string name (child);
+		struct stat named { };
+		if (::fstatat (parent, name.c_str (), &named, AT_SYMLINK_NOFOLLOW) != 0)
+		{
+			if (errno != ENOENT) return DirectDirectoryState::Invalid;
+			if (!create) return DirectDirectoryState::Missing;
+			if (::mkdirat (parent, name.c_str (), 0700) != 0) return DirectDirectoryState::Invalid;
+			if (::fstatat (parent, name.c_str (), &named, AT_SYMLINK_NOFOLLOW) != 0)
+				return DirectDirectoryState::Invalid;
+		}
+		if (!S_ISDIR (named.st_mode)) return DirectDirectoryState::Invalid;
+		DirectDirectoryFd fd { ::openat (parent, name.c_str (),
+			O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
+		if (fd.value < 0) return DirectDirectoryState::Invalid;
+		struct stat actual { };
+		if (::fstat (fd.value, &actual) != 0 || !S_ISDIR (actual.st_mode)
+			|| actual.st_dev != named.st_dev || actual.st_ino != named.st_ino)
+			return DirectDirectoryState::Invalid;
+		if (allowRootOwner)
+		{
+			if (actual.st_uid != ::geteuid () && actual.st_uid != 0)
+				return DirectDirectoryState::Invalid;
+		}
+		else if (actual.st_uid != ::geteuid ())
+			return DirectDirectoryState::Invalid;
+		if (ownerOnly)
+		{
+			if ((actual.st_mode & 0077) != 0) return DirectDirectoryState::Invalid;
+		}
+		else if ((actual.st_mode & 0022) != 0)
+			return DirectDirectoryState::Invalid;
+		opened = fd.Release ();
+		return DirectDirectoryState::Ok;
+	}
+
+	DirectDirectoryState OpenDirectSybilDirectory (StorageArtifact kind, bool create, bool ownerOnly,
+		bool allowRootOwner, int & opened)
+	{
+		opened = -1;
+		DirectDirectoryFd root { ::open (i2p::fs::GetDataDir ().c_str (), O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
+		if (root.value < 0) return DirectDirectoryState::Invalid;
+		int base = -1;
+		const auto baseState = OpenDirectChildDirectory (
+			root.value, SYBIL_STORAGE_DIR, create, ownerOnly, allowRootOwner, base);
+		if (baseState != DirectDirectoryState::Ok) return baseState;
+		DirectDirectoryFd baseFd { base };
+		if (kind == StorageArtifact::SybilReport || create)
+		{
+			int results = -1;
+			const auto subState = OpenDirectChildDirectory (
+				base, SYBIL_STORAGE_REPORT_SUBDIR, create, ownerOnly, allowRootOwner, results);
+			if (subState != DirectDirectoryState::Ok) return subState;
+			if (kind == StorageArtifact::SybilReport)
+			{
+				opened = results;
+				return DirectDirectoryState::Ok;
+			}
+			::close (results);
+		}
+		opened = baseFd.Release ();
+		return DirectDirectoryState::Ok;
+	}
+#else
+	bool ValidateWindowsPrivateDirectory (const std::filesystem::path & path, bool create, bool & missing)
+	{
+		missing = false;
+		DWORD attributes = GetFileAttributesW (path.c_str ());
+		if (attributes == INVALID_FILE_ATTRIBUTES)
+		{
+			const DWORD error = GetLastError ();
+			if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND) return false;
+			if (!create)
+			{
+				missing = true;
+				return false;
+			}
+			if (!CreateDirectoryW (path.c_str (), nullptr) && GetLastError () != ERROR_ALREADY_EXISTS)
+				return false;
+			attributes = GetFileAttributesW (path.c_str ());
+			if (attributes == INVALID_FILE_ATTRIBUTES) return false;
+		}
+		if (!(attributes & FILE_ATTRIBUTE_DIRECTORY) || (attributes & FILE_ATTRIBUTE_REPARSE_POINT))
+			return false;
+		const HANDLE handle = CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+			FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		if (handle == INVALID_HANDLE_VALUE) return false;
+		BY_HANDLE_FILE_INFORMATION info { };
+		const bool valid = GetFileType (handle) == FILE_TYPE_DISK
+			&& GetFileInformationByHandle (handle, &info)
+			&& (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+			&& (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0;
+		CloseHandle (handle);
+		return valid;
+	}
+
+	bool OpenDirectSybilDirectory (StorageArtifact kind, bool create, std::filesystem::path & base, bool & missing)
+	{
+		missing = false;
+		base = std::filesystem::path (i2p::fs::GetDataDir ())
+			/ std::filesystem::path (std::string (SYBIL_STORAGE_DIR));
+		if (!ValidateWindowsPrivateDirectory (base, create, missing)) return false;
+		if (kind == StorageArtifact::SybilReport || create)
+		{
+			const auto results = base / std::filesystem::path (std::string (SYBIL_STORAGE_REPORT_SUBDIR));
+			if (!ValidateWindowsPrivateDirectory (results, create, missing)) return false;
+			if (kind == StorageArtifact::SybilReport) base = results;
+		}
+		return true;
+	}
+#endif
+
+	bool DirectListSybilReports (std::vector<uint64_t> & epochs, bool & truncated)
+	{
+		epochs.clear ();
+		truncated = false;
+#ifndef _WIN32
+		int results = -1;
+		const auto state = OpenDirectSybilDirectory (
+			StorageArtifact::SybilReport, false, false, true, results);
+		if (state == DirectDirectoryState::Missing) return true;
+		if (state != DirectDirectoryState::Ok) return false;
+		DirectDirectoryFd directory { results };
+		DIR * dir = ::fdopendir (directory.Release ());
+		if (!dir) return false;
+		auto closeDir = i2p::modern::ScopeExit ([dir] () noexcept { ::closedir (dir); });
+		const int dirFd = ::dirfd (dir);
+		size_t scanned = 0;
+		bool scanTruncated = false;
+		std::vector<uint64_t> found;
+		while (true)
+		{
+			errno = 0;
+			const auto * entry = ::readdir (dir);
+			if (!entry)
+			{
+				if (errno != 0) return false;
+				break;
+			}
+			if (std::strcmp (entry->d_name, ".") == 0 || std::strcmp (entry->d_name, "..") == 0)
+				continue;
+			if (scanned >= SYBIL_STORAGE_REPORT_SCAN_LIMIT)
+			{
+				scanTruncated = true;
+				break;
+			}
+			++scanned;
+			const auto epoch = ParseSybilStorageReportEpoch (std::string_view (entry->d_name));
+			if (!epoch) continue;
+			struct stat status { };
+			if (::fstatat (dirFd, entry->d_name, &status, AT_SYMLINK_NOFOLLOW) != 0)
+				continue;
+			if (!S_ISREG (status.st_mode) || status.st_nlink != 1
+				|| (status.st_uid != ::geteuid () && status.st_uid != 0)
+				|| (status.st_mode & 0077) || status.st_size <= 0
+				|| status.st_size > static_cast<off_t> (SYBIL_STORAGE_REPORT_MAX))
+				continue;
+			found.push_back (*epoch);
+		}
+#else
+		std::filesystem::path base;
+		bool missing = false;
+		if (!OpenDirectSybilDirectory (StorageArtifact::SybilReport, false, base, missing))
+			return missing;
+		const auto pattern = base / std::filesystem::path (L"*");
+		WIN32_FIND_DATAW data { };
+		const HANDLE find = FindFirstFileW (pattern.c_str (), &data);
+		if (find == INVALID_HANDLE_VALUE)
+			return GetLastError () == ERROR_FILE_NOT_FOUND;
+		auto closeFind = i2p::modern::ScopeExit ([find] () noexcept { FindClose (find); });
+		size_t scanned = 0;
+		bool scanTruncated = false;
+		std::vector<uint64_t> found;
+		bool more = true;
+		while (more)
+		{
+			const std::wstring_view wide (data.cFileName);
+			if (wide != L"." && wide != L"..")
+			{
+				if (scanned >= SYBIL_STORAGE_REPORT_SCAN_LIMIT)
+				{
+					scanTruncated = true;
+					break;
+				}
+				++scanned;
+				std::string leaf;
+				leaf.reserve (wide.size ());
+				bool ascii = true;
+				for (const wchar_t ch : wide)
+				{
+					if (ch > 0x7f)
+					{
+						ascii = false;
+						break;
+					}
+					leaf.push_back (static_cast<char> (ch));
+				}
+				std::optional<uint64_t> epoch;
+				if (ascii) epoch = ParseSybilStorageReportEpoch (leaf);
+				if (epoch)
+				{
+					const auto full = base / std::filesystem::path (leaf);
+					const HANDLE file = CreateFileW (full.c_str (), FILE_READ_ATTRIBUTES,
+						FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+						FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+					if (file != INVALID_HANDLE_VALUE)
+					{
+						BY_HANDLE_FILE_INFORMATION info { };
+						const bool valid = GetFileType (file) == FILE_TYPE_DISK
+							&& GetFileInformationByHandle (file, &info)
+							&& (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) == 0
+							&& info.nNumberOfLinks == 1 && !info.nFileSizeHigh && info.nFileSizeLow > 0
+							&& info.nFileSizeLow <= static_cast<DWORD> (SYBIL_STORAGE_REPORT_MAX);
+						CloseHandle (file);
+						if (valid) found.push_back (*epoch);
+					}
+				}
+			}
+			more = FindNextFileW (find, &data) != 0;
+			if (!more && GetLastError () != ERROR_NO_MORE_FILES) return false;
+		}
+#endif
+		std::sort (found.begin (), found.end (), std::greater<uint64_t> ());
+		found.erase (std::unique (found.begin (), found.end ()), found.end ());
+		if (found.size () > SYBIL_STORAGE_REPORT_LIST_LIMIT)
+		{
+			found.resize (SYBIL_STORAGE_REPORT_LIST_LIMIT);
+			truncated = true;
+		}
+		if (scanTruncated) truncated = true;
+		epochs = std::move (found);
+		return true;
+	}
+
 	// The direct backend resolves the same paths the storage classes used
 	// before the worker existed: the shard is the leading alphabet
 	// character of the canonical name.
@@ -170,6 +460,10 @@ namespace
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions:
 		case StorageArtifact::I2PControlCredential: return i2p::fs::DataDirPath (encoded);
+		case StorageArtifact::SybilBlocklist:
+			return i2p::fs::DataDirPath (SYBIL_STORAGE_DIR, encoded);
+		case StorageArtifact::SybilReport:
+			return i2p::fs::DataDirPath (SYBIL_STORAGE_DIR, SYBIL_STORAGE_REPORT_SUBDIR, encoded);
 		case StorageArtifact::DestinationKeys: return i2p::fs::DataDirPath ("destinations", encoded + ".dat");
 		}
 		return { };
@@ -178,6 +472,19 @@ namespace
 	bool DirectWriteArtifact (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
 	{
 		const auto path = DirectArtifactPath (kind, name);
+		if (kind == StorageArtifact::SybilBlocklist || kind == StorageArtifact::SybilReport)
+		{
+#ifndef _WIN32
+			int parent = -1;
+			const auto state = OpenDirectSybilDirectory (kind, true, true, false, parent);
+			if (state != DirectDirectoryState::Ok) return false;
+			::close (parent);
+#else
+			std::filesystem::path base;
+			bool missing = false;
+			if (!OpenDirectSybilDirectory (kind, true, base, missing)) return false;
+#endif
+		}
 		if (kind == StorageArtifact::TunnelIdentity)
 		{
 			// The daemon exclusively owns the data root. A retained
@@ -199,6 +506,37 @@ namespace
 	bool DirectRemoveArtifact (StorageArtifact kind, std::string_view name)
 	{
 		const auto path = DirectArtifactPath (kind, name);
+		if (kind == StorageArtifact::SybilBlocklist || kind == StorageArtifact::SybilReport)
+		{
+			const std::string leaf = kind == StorageArtifact::SybilBlocklist
+				? std::string (SYBIL_STORAGE_BLOCKLIST_LEAF)
+				: std::string (name);
+#ifndef _WIN32
+			int directory = -1;
+			const auto state = OpenDirectSybilDirectory (kind, false, false, true, directory);
+			if (state == DirectDirectoryState::Missing) return true;
+			if (state != DirectDirectoryState::Ok) return false;
+			DirectDirectoryFd guard { directory };
+			struct stat status { };
+			if (::fstatat (directory, leaf.c_str (), &status, AT_SYMLINK_NOFOLLOW) != 0)
+				return errno == ENOENT;
+			if (!S_ISREG (status.st_mode) || status.st_nlink != 1 || status.st_uid != ::geteuid ())
+				return false;
+			return ::unlinkat (directory, leaf.c_str (), 0) == 0;
+#else
+			std::filesystem::path base;
+			bool missing = false;
+			if (!OpenDirectSybilDirectory (kind, false, base, missing)) return missing;
+			const auto target = base / std::filesystem::path (leaf);
+			std::error_code ec;
+			const auto status = std::filesystem::symlink_status (target, ec);
+			if (status.type () == std::filesystem::file_type::not_found) return true;
+			if (ec || !std::filesystem::is_regular_file (status)
+				|| std::filesystem::hard_link_count (target, ec) != 1 || ec)
+				return false;
+			return std::filesystem::remove (target, ec) && !ec;
+#endif
+		}
 		if (kind == StorageArtifact::TrafficArchive || kind == StorageArtifact::FamilyReference
 			|| kind == StorageArtifact::I2PControlCredential)
 		{
@@ -276,6 +614,8 @@ const char * StorageArtifactName (StorageArtifact kind)
 	case StorageArtifact::TrafficArchive: return "traffic-archive";
 	case StorageArtifact::FamilyReference: return "family-reference";
 	case StorageArtifact::I2PControlCredential: return "i2pcontrol-credential";
+	case StorageArtifact::SybilBlocklist: return "sybil-blocklist";
+	case StorageArtifact::SybilReport: return "sybil-report";
 	case StorageArtifact::NetworkPlan: return "network-plan";
 	case StorageArtifact::Subscriptions: return "subscriptions";
 	}
@@ -296,6 +636,8 @@ bool IsValidArtifactName (StorageArtifact kind, std::string_view name)
 	case StorageArtifact::FamilyReference: return name == FAMILY_REFERENCE_LEAF;
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF;
 	case StorageArtifact::I2PControlCredential: return name == I2P_CONTROL_CREDENTIAL_LEAF;
+	case StorageArtifact::SybilBlocklist: return name == SYBIL_STORAGE_BLOCKLIST_LEAF;
+	case StorageArtifact::SybilReport: return IsCanonicalSybilStorageReportName (name);
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case StorageArtifact::AddressBookState: return IsAddressBookState (name);
@@ -314,7 +656,8 @@ std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char>
 	{
 		std::lock_guard lock (artifactMutex);
 		reader = installedPrivateReader;
-		if (!reader && (installedArtifactWriter || installedArtifactRemover)) return 0;
+		if (!reader && (installedArtifactWriter || installedArtifactRemover || installedArtifactLister))
+			return 0;
 	}
 	if (!reader)
 	{
@@ -326,12 +669,14 @@ std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char>
 	const auto count = reader (name, output);
 	return count <= output.size () ? count : 0;
 }
-void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader)
+void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader,
+	ArtifactLister lister)
 {
 	std::lock_guard lock (artifactMutex);
 	installedArtifactWriter = std::move (writer);
 	installedArtifactRemover = std::move (remover);
 	installedPrivateReader = std::move (reader);
+	installedArtifactLister = std::move (lister);
 }
 void ClearArtifactStorage ()
 {
@@ -339,12 +684,15 @@ void ClearArtifactStorage ()
 	installedArtifactWriter = nullptr;
 	installedArtifactRemover = nullptr;
 	installedPrivateReader = nullptr;
+	installedArtifactLister = nullptr;
 }
 bool RequiresArtifactStorage ()
 {
 	{
 		std::lock_guard lock (artifactMutex);
-		if (installedArtifactWriter || installedArtifactRemover || installedPrivateReader) return true;
+		if (installedArtifactWriter || installedArtifactRemover || installedPrivateReader
+			|| installedArtifactLister)
+			return true;
 	}
 	return AreArtifactWritesDelegated ();
 }
@@ -364,7 +712,8 @@ bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const
 	{
 		std::lock_guard lock (artifactMutex);
 		writer = installedArtifactWriter;
-		if (!writer && (installedArtifactRemover || installedPrivateReader)) return false;
+		if (!writer && (installedArtifactRemover || installedPrivateReader || installedArtifactLister))
+			return false;
 	}
 	if (writer)
 	{
@@ -399,7 +748,7 @@ bool RemoveArtifact (StorageArtifact kind, std::string_view name)
 		std::lock_guard lock (artifactMutex);
 		writer = installedArtifactWriter;
 		remover = installedArtifactRemover;
-		if (!remover && installedPrivateReader) return false;
+		if (!remover && (installedPrivateReader || installedArtifactLister)) return false;
 	}
 	if (remover)
 	{
@@ -422,5 +771,41 @@ bool RemoveArtifact (StorageArtifact kind, std::string_view name)
 	if (DirectRemoveArtifact (kind, name)) return true;
 	LogArtifactError (kind, "direct removal failed for", name);
 	return false;
+}
+bool ListSybilReports (std::vector<uint64_t> & epochs, bool & truncated)
+{
+	epochs.clear ();
+	truncated = false;
+	ArtifactLister lister;
+	bool installed = false;
+	{
+		std::lock_guard lock (artifactMutex);
+		lister = installedArtifactLister;
+		installed = installedArtifactWriter || installedArtifactRemover || installedPrivateReader
+			|| installedArtifactLister;
+	}
+	bool ok = false;
+	if (lister)
+		ok = lister (epochs, truncated);
+	else if (installed || AreArtifactWritesDelegated ())
+		ok = false;
+	else
+		ok = DirectListSybilReports (epochs, truncated);
+	if (!ok || epochs.size () > SYBIL_STORAGE_REPORT_LIST_LIMIT)
+	{
+		epochs.clear ();
+		truncated = false;
+		return false;
+	}
+	for (size_t i = 1; i < epochs.size (); ++i)
+	{
+		if (epochs[i] >= epochs[i - 1])
+		{
+			epochs.clear ();
+			truncated = false;
+			return false;
+		}
+	}
+	return true;
 }
 }

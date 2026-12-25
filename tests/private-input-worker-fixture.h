@@ -127,6 +127,37 @@ namespace
 		assert (worker.Remove (i2p::data::StorageArtifact::PeerProfile, hash));
 		refused (profile, 16384);
 
+		// Sybil selectors use classes 22/23 and the raised private-input
+		// ceiling; a 70 KiB blocklist exercises multi-frame reads.
+		{
+			const auto blocklistName = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF);
+			const auto blocklistSelector = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR);
+			const std::string blocklist (70000, 's');
+			assert (worker.Write (i2p::data::StorageArtifact::SybilBlocklist, blocklistName,
+				std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (blocklist.data ()),
+					blocklist.size ())));
+			std::vector<char> sybilRead (i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX);
+			assert (worker.ReadPrivate (blocklistSelector, std::span<char> (sybilRead))
+				== blocklist.size ());
+			assert (std::string_view (sybilRead.data (), blocklist.size ()) == blocklist);
+			assert (worker.Remove (i2p::data::StorageArtifact::SybilBlocklist, blocklistName));
+			const auto marker = i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT;
+			assert (worker.ReadPrivate (blocklistSelector, std::span<char> (sybilRead))
+				== marker.size ());
+			assert (std::string_view (sybilRead.data (), marker.size ()) == marker);
+			const auto reportName = i2p::data::FormatSybilStorageReportName (7);
+			const auto reportSelector
+				= std::string (i2p::data::SYBIL_STORAGE_REPORT_SELECTOR_PREFIX) + reportName;
+			const std::string report ("sybil-report");
+			assert (worker.Write (i2p::data::StorageArtifact::SybilReport, reportName,
+				std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (report.data ()),
+					report.size ())));
+			assert (worker.ReadPrivate (reportSelector, std::span<char> (sybilRead))
+				== report.size ());
+			assert (std::string_view (sybilRead.data (), report.size ()) == report);
+			assert (worker.Remove (i2p::data::StorageArtifact::SybilReport, reportName));
+		}
+
 		// Nested reads pin the lock boundary of the TLS callbacks.
 		i2p::data::InstallArtifactStorage ({}, {}, [&worker] (auto name, auto output)
 			{ return worker.ReadPrivate (name, output); });

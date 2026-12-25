@@ -290,7 +290,12 @@ int main ()
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 47, 1, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 6, 46, 1, 0), ErrorCode::UnsupportedVersion);
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 6, 47, 1, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 47);
+	// The data-storage list family is version 8 only.
+	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 48, 1, 0)).has_value ());
+	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 49, 1, 0)).has_value ());
+	ExpectDecodeError (Header (PROTOCOL_MAGIC, 7, 48, 1, 0), ErrorCode::UnsupportedVersion);
+	ExpectDecodeError (Header (PROTOCOL_MAGIC, 7, 49, 1, 0), ErrorCode::UnsupportedVersion);
+	assert (MAX_MESSAGE_TYPE == 49);
 	assert (AllowsOperation (EndpointRole::Supervisor, MessageType::ConfigureRotatingLog));
 	assert (!AllowsOperation (EndpointRole::Log, MessageType::LogDelivery));
 	assert (AllowsOperation (EndpointRole::Network, MessageType::ConfigureStream));
@@ -429,7 +434,7 @@ int main ()
 	// The version-7 fixed-router-file read family has its own narrow
 	// role, descriptor and payload contract.
 	{
-		assert (PROTOCOL_VERSION == 7);
+		assert (PROTOCOL_VERSION >= 7);
 		assert (MinVersionFor (MessageType::RouterStorageReadRequest) == 7);
 		assert (MinVersionFor (MessageType::RouterStorageReadReply) == 7);
 		assert (AllowsOperation (EndpointRole::RouterStorage, MessageType::RouterStorageReadRequest));
@@ -568,6 +573,84 @@ int main ()
 			mismatch.WriteRaw ("ab");
 			assert (!DecodeRouterStorageReadReply (mismatch.Data ()).has_value ());
 		}
+	}
+
+	// Version 8 adds the data-storage Sybil report list family and the
+	// enlarged private-input selector ceiling with legacy version fences.
+	{
+		assert (PROTOCOL_VERSION == 8);
+		assert (MinVersionFor (MessageType::DataStorageListRequest) == 8);
+		assert (MinVersionFor (MessageType::DataStorageListReply) == 8);
+		assert (AllowsOperation (EndpointRole::DataStorage, MessageType::DataStorageListRequest));
+		assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::DataStorageListReply));
+		assert (AllowsOperation (EndpointRole::Core, MessageType::DataStorageListReply));
+		assert (!AllowsOperation (EndpointRole::Core, MessageType::DataStorageListRequest));
+		for (auto role : { EndpointRole::Log, EndpointRole::Supervisor, EndpointRole::TorrentStorage,
+				 EndpointRole::StorageBroker, EndpointRole::Network, EndpointRole::RouterSigner,
+				 EndpointRole::ReseedVerifier })
+		{
+			assert (!AllowsOperation (role, MessageType::DataStorageListRequest));
+			assert (!AllowsOperation (role, MessageType::DataStorageListReply));
+		}
+		assert (!DescriptorPresenceAllowed (MessageType::DataStorageListRequest, true));
+		assert (!DescriptorPresenceAllowed (MessageType::DataStorageListReply, true));
+		assert (MaxPayloadFor (MessageType::DataStorageListRequest) == 5);
+		assert (MaxPayloadFor (MessageType::DataStorageListReply) == 10 + 8 * 1024);
+		assert (MaxPayloadFor (MessageType::ReadPrivateInput) == 109);
+		assert (MaxPayloadFor (MessageType::PrivateInputReply) == 8305);
+
+		auto listRequest = EncodeDataStorageListRequest (5, DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
+		assert (listRequest.has_value ());
+		auto decodedListRequest = DecodeDataStorageListRequest (*listRequest);
+		assert (decodedListRequest && decodedListRequest->generation == 5
+			&& decodedListRequest->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
+		assert (!EncodeDataStorageListRequest (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT).has_value ());
+		assert (!EncodeDataStorageListRequest (5, 15).has_value ());
+		assert (!DecodeDataStorageListRequest ("").has_value ());
+		assert (!DecodeDataStorageListRequest (*listRequest + "x").has_value ());
+
+		const std::array<uint64_t, 3> epochs { 9, 5, 1 };
+		auto listReply = EncodeDataStorageListReply (DataStorageStatus::Ok,
+			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, epochs, true);
+		assert (listReply.has_value ());
+		auto decodedListReply = DecodeDataStorageListReply (*listReply);
+		assert (decodedListReply && decodedListReply->status == DataStorageStatus::Ok
+			&& decodedListReply->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT
+			&& decodedListReply->generation == 7 && decodedListReply->truncated
+			&& decodedListReply->epochs.size () == epochs.size ()
+			&& std::equal (epochs.begin (), epochs.end (), decodedListReply->epochs.begin ()));
+		const std::array<uint64_t, 2> duplicate { 5, 5 };
+		const std::array<uint64_t, 2> ascending { 1, 5 };
+		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
+			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, duplicate, false).has_value ());
+		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
+			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, ascending, false).has_value ());
+		assert (!EncodeDataStorageListReply (DataStorageStatus::Rejected,
+			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, epochs, false).has_value ());
+		std::vector<uint64_t> tooMany (MAX_DATA_STORAGE_LIST_ENTRIES + 1);
+		for (size_t i = 0; i < tooMany.size (); ++i) tooMany[i] = tooMany.size () - i;
+		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
+			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, tooMany, true).has_value ());
+
+		const std::string sybilSelector = "sybil-analysis/results/sybil-18446744073709551615.txt.gz";
+		assert (sybilSelector.size () <= MAX_PRIVATE_INPUT_SELECTOR_SIZE);
+		auto privateRead = EncodeReadPrivateInput (5, 0, 23, sybilSelector);
+		assert (privateRead.has_value ());
+		auto decodedRead = DecodeReadPrivateInput (*privateRead);
+		assert (decodedRead && decodedRead->generation == 5 && decodedRead->offset == 0
+			&& decodedRead->kind == 23 && decodedRead->name == sybilSelector);
+		assert (!EncodeReadPrivateInput (0, 0, 23, sybilSelector).has_value ());
+		assert (!EncodeReadPrivateInput (5, 0, 23,
+			std::string (MAX_PRIVATE_INPUT_SELECTOR_SIZE + 1, 'a')).has_value ());
+		// Legacy v6/v7 headers retain the original 62/8258-byte ceilings.
+		ExpectDecodeError (Header (PROTOCOL_MAGIC, 7,
+			static_cast<uint16_t> (MessageType::ReadPrivateInput), 1, PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 1)
+			+ std::string (PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 1, 'x'),
+			ErrorCode::UnsupportedVersion);
+		ExpectDecodeError (Header (PROTOCOL_MAGIC, 7,
+			static_cast<uint16_t> (MessageType::PrivateInputReply), 1, PRIVATE_INPUT_V6_MAX_REPLY_SIZE + 1)
+			+ std::string (PRIVATE_INPUT_V6_MAX_REPLY_SIZE + 1, 'x'),
+			ErrorCode::UnsupportedVersion);
 	}
 
 	// Log-record field bounds: truncation on encode and rejection on

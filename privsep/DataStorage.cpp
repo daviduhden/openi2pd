@@ -70,6 +70,7 @@ bool StorageClientRestart::CanAttempt (std::chrono::steady_clock::time_point now
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <dirent.h>
 #include <memory>
 #include <fcntl.h>
 #include <limits>
@@ -273,6 +274,7 @@ namespace
 	struct TargetLayout
 	{
 		std::string directory;
+		std::string subdirectory;
 		std::string shard;
 		std::string file;
 	};
@@ -294,16 +296,16 @@ namespace
 		switch (kind)
 		{
 		case i2p::data::StorageArtifact::GarlicTags:
-			out = { "tags", { }, base + ".tags" };
+			out = { "tags", { }, { }, base + ".tags" };
 			return true;
 		case i2p::data::StorageArtifact::AddressIdentity:
-			out = { "addressbook", std::string ("b") + base.front (), base + ".b32" };
+			out = { "addressbook", { }, std::string ("b") + base.front (), base + ".b32" };
 			return true;
 		case i2p::data::StorageArtifact::AddressEtag:
-			out = { "addressbook", "etags", base + ".txt" };
+			out = { "addressbook", { }, "etags", base + ".txt" };
 			return true;
 		case i2p::data::StorageArtifact::AddressBookState:
-			out = { "addressbook", { }, base };
+			out = { "addressbook", { }, { }, base };
 			return true;
 		case i2p::data::StorageArtifact::TunnelProfile:
 		case i2p::data::StorageArtifact::TunnelIdentity:
@@ -312,7 +314,14 @@ namespace
 		case i2p::data::StorageArtifact::NetworkPlan:
 		case i2p::data::StorageArtifact::Subscriptions:
 		case i2p::data::StorageArtifact::I2PControlCredential:
-			out = { ".", { }, base };
+			out = { ".", { }, { }, base };
+			return true;
+		case i2p::data::StorageArtifact::SybilBlocklist:
+			out = { i2p::data::SYBIL_STORAGE_DIR, { }, { }, base };
+			return true;
+		case i2p::data::StorageArtifact::SybilReport:
+			out = { i2p::data::SYBIL_STORAGE_DIR, i2p::data::SYBIL_STORAGE_REPORT_SUBDIR,
+				{ }, base };
 			return true;
 		case i2p::data::StorageArtifact::RouterInfoCache:
 			out.directory = "netDb";
@@ -340,7 +349,8 @@ namespace
 	 * through the opened descriptor so a replaced entry between the two
 	 * calls is detected.
 	 */
-	int OpenChildDirectory (int root, std::string_view child, bool create = true, bool * missing = nullptr)
+	int OpenChildDirectory (int root, std::string_view child, bool create = true, bool * missing = nullptr,
+		bool ownerOnly = false)
 	{
 		if (missing) *missing = false;
 		if (child.empty () || child.find ('/') != std::string_view::npos || child.find ('\0') != std::string_view::npos)
@@ -363,7 +373,8 @@ namespace
 		if (opened.value < 0) return -1;
 		struct stat actual { };
 		if (::fstat (opened.value, &actual) || actual.st_dev != named.st_dev || actual.st_ino != named.st_ino
-			|| !S_ISDIR (actual.st_mode) || actual.st_uid != ::geteuid () || (actual.st_mode & 0022))
+			|| !S_ISDIR (actual.st_mode) || actual.st_uid != ::geteuid ()
+			|| (actual.st_mode & (ownerOnly ? 0077 : 0022)))
 			return -1;
 		return opened.Release ();
 	}
@@ -383,9 +394,19 @@ namespace
 		std::string_view name, std::string_view bytes)
 	{
 		if (!ValidArtifactSize (kind, name, bytes.size ())) return false;
-		Fd kindDirectory { OpenChildDirectory (root, layout.directory) };
+		const bool privateDirs = kind == i2p::data::StorageArtifact::SybilBlocklist
+			|| kind == i2p::data::StorageArtifact::SybilReport;
+		Fd kindDirectory { OpenChildDirectory (root, layout.directory, false, nullptr, privateDirs) };
 		if (kindDirectory.value < 0) return false;
 		int directory = kindDirectory.value;
+		Fd subdirectory;
+		if (!layout.subdirectory.empty ())
+		{
+			subdirectory.value = OpenChildDirectory (
+				directory, layout.subdirectory, false, nullptr, privateDirs);
+			if (subdirectory.value < 0) return false;
+			directory = subdirectory.value;
+		}
 		Fd shardDirectory;
 		if (!layout.shard.empty ())
 		{
@@ -456,12 +477,22 @@ namespace
 		return ::fsync (directory) == 0;
 	}
 
-	bool RemoveArtifact (int root, const TargetLayout & layout)
+	bool RemoveArtifact (int root, const TargetLayout & layout, i2p::data::StorageArtifact kind)
 	{
 		bool missing = false;
-		Fd kindDirectory { OpenChildDirectory (root, layout.directory, false, &missing) };
+		const bool privateDirs = kind == i2p::data::StorageArtifact::SybilBlocklist
+			|| kind == i2p::data::StorageArtifact::SybilReport;
+		Fd kindDirectory { OpenChildDirectory (root, layout.directory, false, &missing, privateDirs) };
 		if (kindDirectory.value < 0) return missing;
 		int directory = kindDirectory.value;
+		Fd subdirectory;
+		if (!layout.subdirectory.empty ())
+		{
+			subdirectory.value = OpenChildDirectory (
+				directory, layout.subdirectory, false, &missing, privateDirs);
+			if (subdirectory.value < 0) return missing;
+			directory = subdirectory.value;
+		}
 		Fd shardDirectory;
 		if (!layout.shard.empty ())
 		{
@@ -480,7 +511,73 @@ namespace
 		return ::unlinkat (directory, layout.file.c_str (), 0) == 0 && ::fsync (directory) == 0;
 	}
 
-	constexpr size_t CHUNK_SIZE = 8192;
+	/*
+	 * Enumerate canonical Sybil report leaves in the pre-created
+	 * results directory. Noncanonical, unsafe, link or wrong-mode
+	 * entries are ignored. Output is newest-first, bounded and marks
+	 * truncation when more entries exist than can be returned.
+	 */
+	bool ListSybilReportsInDirectory (int root, std::vector<uint64_t> & epochs, bool & truncated)
+	{
+		epochs.clear ();
+		truncated = false;
+		bool missing = false;
+		Fd base { OpenChildDirectory (
+			root, i2p::data::SYBIL_STORAGE_DIR, false, &missing, true) };
+		if (base.value < 0) return missing;
+		Fd results { OpenChildDirectory (base.value,
+			i2p::data::SYBIL_STORAGE_REPORT_SUBDIR, false, &missing, true) };
+		if (results.value < 0) return missing;
+		DIR * dir = ::fdopendir (results.value);
+		if (!dir) return false;
+		const int dirFd = results.Release ();
+		auto closeDir = i2p::modern::ScopeExit ([dir] () noexcept { ::closedir (dir); });
+		size_t scanned = 0;
+		bool scanTruncated = false;
+		std::vector<uint64_t> found;
+		while (true)
+		{
+			errno = 0;
+			const auto * entry = ::readdir (dir);
+			if (!entry)
+			{
+				if (errno != 0) return false;
+				break;
+			}
+			if (std::strcmp (entry->d_name, ".") == 0 || std::strcmp (entry->d_name, "..") == 0)
+				continue;
+			if (scanned >= i2p::data::SYBIL_STORAGE_REPORT_SCAN_LIMIT)
+			{
+				scanTruncated = true;
+				break;
+			}
+			++scanned;
+			const auto epoch = i2p::data::ParseSybilStorageReportEpoch (
+				std::string_view (entry->d_name));
+			if (!epoch) continue;
+			struct stat status { };
+			if (::fstatat (dirFd, entry->d_name, &status, AT_SYMLINK_NOFOLLOW) != 0)
+				continue;
+			if (!S_ISREG (status.st_mode) || status.st_nlink != 1
+				|| (status.st_uid != ::geteuid () && status.st_uid != 0)
+				|| (status.st_mode & 0077) || status.st_size <= 0
+				|| status.st_size > static_cast<off_t> (i2p::data::SYBIL_STORAGE_REPORT_MAX))
+				continue;
+			found.push_back (*epoch);
+		}
+		std::sort (found.begin (), found.end (), std::greater<uint64_t> ());
+		found.erase (std::unique (found.begin (), found.end ()), found.end ());
+		if (found.size () > i2p::data::SYBIL_STORAGE_REPORT_LIST_LIMIT)
+		{
+			found.resize (i2p::data::SYBIL_STORAGE_REPORT_LIST_LIMIT);
+			truncated = true;
+		}
+		if (scanTruncated) truncated = true;
+		epochs = std::move (found);
+		return true;
+	}
+
+	constexpr size_t CHUNK_SIZE = DATA_STORAGE_CHUNK_SIZE;
 
 	// Snapshot exactly one opened private file per transaction. Never
 	// reopen between chunks or keep the descriptor after reading.
@@ -501,7 +598,7 @@ namespace
 		bool Load (int root, std::string_view selector, size_t limit)
 		{
 			name = selector;
-			Fd directory, shard;
+			Fd directory, subdirectory, shard;
 			TargetLayout layout;
 			const char * leaf = name.c_str ();
 			const bool router = selector.starts_with (i2p::data::ROUTER_CACHE_INPUT);
@@ -535,16 +632,46 @@ namespace
 				root = directory.value;
 				leaf += 7;
 			}
+			else if (selector == i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR)
+			{
+				using i2p::data::StorageArtifact;
+				if (!BuildLayout (StorageArtifact::SybilBlocklist,
+						i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF, layout))
+					return false;
+				directory.value = OpenChildDirectory (root, layout.directory, false, nullptr, true);
+				if (directory.value < 0) return false;
+				root = directory.value;
+				leaf = layout.file.c_str ();
+			}
+			else if (selector.starts_with (i2p::data::SYBIL_STORAGE_REPORT_SELECTOR_PREFIX))
+			{
+				using i2p::data::StorageArtifact;
+				if (!BuildLayout (StorageArtifact::SybilReport,
+						selector.substr (i2p::data::SYBIL_STORAGE_REPORT_SELECTOR_PREFIX.size ()),
+						layout))
+					return false;
+				directory.value = OpenChildDirectory (root, layout.directory, false, nullptr, true);
+				if (directory.value < 0) return false;
+				subdirectory.value = OpenChildDirectory (
+					directory.value, layout.subdirectory, false, nullptr, true);
+				if (subdirectory.value < 0) return false;
+				root = subdirectory.value;
+				leaf = layout.file.c_str ();
+			}
 			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) };
-			if (file.value < 0 && errno == ENOENT && (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
-				|| selector == i2p::data::FAMILY_REFERENCE_LEAF
-				|| selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF))
+			if (file.value < 0 && errno == ENOENT
+				&& (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
+					|| selector == i2p::data::FAMILY_REFERENCE_LEAF
+					|| selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
+					|| selector == i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR))
 			{
 				const auto absent = selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
 					? i2p::data::TRAFFIC_ARCHIVE_ABSENT
 					: (selector == i2p::data::FAMILY_REFERENCE_LEAF
 							? i2p::data::FAMILY_REFERENCE_ABSENT
-							: i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT);
+							: (selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
+									? i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT
+									: i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT));
 				bytes.assign (absent.begin (), absent.end ());
 				return true;
 			}
@@ -591,12 +718,18 @@ namespace
 				&& after.st_ctim.tv_sec == st.st_ctim.tv_sec && after.st_ctim.tv_nsec == st.st_ctim.tv_nsec;
 #endif
 			if (!stable) return false;
-			// An existing credential file cannot spoof the absence marker
-			// that is synthesized only for ENOENT at the fixed leaf.
+			// An existing credential or blocklist file cannot spoof
+			// the absence marker synthesized only for leaf ENOENT.
+			const auto equalsAbsent = [&] (std::string_view marker)
+			{
+				return bytes.size () == marker.size ()
+					&& std::equal (bytes.data (), bytes.data () + bytes.size (), marker.begin ());
+			};
 			if (selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
-				&& bytes.size () == i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT.size ()
-				&& std::equal (bytes.begin (), bytes.end (),
-					i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT.begin ()))
+				&& equalsAbsent (i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT))
+				return false;
+			if (selector == i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR
+				&& equalsAbsent (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT))
 				return false;
 			return true;
 		}
@@ -657,7 +790,7 @@ namespace
 		if (frame.payload.empty () || !UsesArtifactChunks (kind))
 		{
 			pending.reset ();
-			if (frame.payload.empty ()) return !IsManagedArtifact (kind) && RemoveArtifact (root, layout);
+			if (frame.payload.empty ()) return !IsManagedArtifact (kind) && RemoveArtifact (root, layout, kind);
 			return AtomicArtifactWrite (root, layout, kind, frame.name, frame.payload);
 		}
 		PayloadReader reader (frame.payload);
@@ -726,6 +859,8 @@ bool IsKnownArtifactKind (uint8_t kind)
 	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions:
 	case i2p::data::StorageArtifact::I2PControlCredential:
+	case i2p::data::StorageArtifact::SybilBlocklist:
+	case i2p::data::StorageArtifact::SybilReport:
 	case i2p::data::StorageArtifact::DestinationKeys: return true;
 	}
 	return false;
@@ -742,6 +877,8 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::AddressIdentity:
 	case i2p::data::StorageArtifact::AddressBookState:
 	case i2p::data::StorageArtifact::AddressEtag: return "addressbook";
+	case i2p::data::StorageArtifact::SybilBlocklist:
+	case i2p::data::StorageArtifact::SybilReport: return i2p::data::SYBIL_STORAGE_DIR;
 	case i2p::data::StorageArtifact::TunnelProfile:
 	case i2p::data::StorageArtifact::TunnelIdentity:
 	case i2p::data::StorageArtifact::FamilyReference:
@@ -750,6 +887,13 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::Subscriptions:
 	case i2p::data::StorageArtifact::I2PControlCredential: return ".";
 	}
+	return nullptr;
+}
+
+const char * ArtifactSubdirectory (i2p::data::StorageArtifact kind)
+{
+	if (kind == i2p::data::StorageArtifact::SybilReport)
+		return i2p::data::SYBIL_STORAGE_REPORT_SUBDIR;
 	return nullptr;
 }
 
@@ -781,6 +925,10 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 	case i2p::data::StorageArtifact::TrafficArchive: return name == i2p::data::TRAFFIC_ARCHIVE_LEAF;
 	case i2p::data::StorageArtifact::I2PControlCredential:
 		return name == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF;
+	case i2p::data::StorageArtifact::SybilBlocklist:
+		return name == i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF;
+	case i2p::data::StorageArtifact::SybilReport:
+		return i2p::data::IsCanonicalSybilStorageReportName (name);
 	case i2p::data::StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case i2p::data::StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case i2p::data::StorageArtifact::AddressBookState: return i2p::data::IsAddressBookState (name);
@@ -829,6 +977,7 @@ std::string ArtifactRelativePath (i2p::data::StorageArtifact kind, std::string_v
 	if (!BuildLayout (kind, name, layout)) return { };
 	if (layout.directory == ".") return layout.file;
 	std::string path = layout.directory;
+	if (!layout.subdirectory.empty ()) path += "/" + layout.subdirectory;
 	if (!layout.shard.empty ()) path += "/" + layout.shard;
 	path += "/" + layout.file;
 	return path;
@@ -918,6 +1067,16 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		if (!name) return 1;
 		Fd directory { OpenChildDirectory (root.value, name) };
 		if (directory.value < 0) return 1;
+	}
+	{
+		const auto * sybilName = ArtifactDirectory (i2p::data::StorageArtifact::SybilBlocklist);
+		const auto * resultsName = ArtifactSubdirectory (i2p::data::StorageArtifact::SybilReport);
+		if (!sybilName || !resultsName) return 1;
+		Fd sybilDirectory { OpenChildDirectory (root.value, sybilName, true, nullptr, true) };
+		if (sybilDirectory.value < 0) return 1;
+		Fd resultsDirectory { OpenChildDirectory (
+			sybilDirectory.value, resultsName, true, nullptr, true) };
+		if (resultsDirectory.value < 0) return 1;
 	}
 #if defined(__OpenBSD__)
 	// The pathname used for unveil must still name the inherited root
@@ -1014,16 +1173,13 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		if (request.type == MessageType::ReadPrivateInput)
 		{
 			pending.reset ();
-			PayloadReader fields (request.payload);
-			auto epoch = fields.ReadU32 ();
-			auto offset = fields.ReadU32 ();
-			auto kind = fields.ReadU8 ();
-			auto name = fields.ReadString ();
-			const auto spec = i2p::data::ClassifyPrivateInput (name ? *name : std::string_view {});
-			if (!epoch || *epoch != generation || !offset || !kind || !name || !fields.Done ()
-				|| !spec.kind || spec.kind != *kind
-				|| (*offset && (!snapshot || snapshot->last + 1 != request.requestId
-					|| snapshot->offset != *offset || snapshot->name != *name
+			auto decodedRead = DecodeReadPrivateInput (request.payload);
+			const auto spec = i2p::data::ClassifyPrivateInput (
+				decodedRead ? std::string_view (decodedRead->name) : std::string_view {});
+			if (!decodedRead || *decodedRead->generation != generation || !spec.kind
+				|| spec.kind != decodedRead->kind
+				|| (decodedRead->offset && (!snapshot || snapshot->last + 1 != request.requestId
+					|| snapshot->offset != decodedRead->offset || snapshot->name != decodedRead->name
 					|| PrivateSnapshot::Clock::now () >= snapshot->deadline)))
 			{
 				snapshot.reset ();
@@ -1041,9 +1197,50 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			{
 				snapshot.reset ();
 			}
-			else if (!*offset && !snapshot.emplace ().Load (root.value, *name, spec.limit))
+			else if (!decodedRead->offset
+				&& !snapshot.emplace ().Load (root.value, decodedRead->name, spec.limit))
 				snapshot.reset ();
-			if (!SendPrivateChunk (channel, request, snapshot, *offset)) return 1;
+			if (!SendPrivateChunk (channel, request, snapshot, decodedRead->offset)) return 1;
+			continue;
+		}
+		if (request.type == MessageType::DataStorageListRequest)
+		{
+			pending.reset ();
+			snapshot.reset ();
+			auto decodedList = DecodeDataStorageListRequest (request.payload);
+			if (!decodedList)
+			{
+				if (!reject (ErrorCode::BadField, "invalid data storage list request")) return 1;
+				continue;
+			}
+			const auto admission = sequence.Admit (request.requestId);
+			if (admission == StorageRequestSequence::Result::Stale)
+			{
+				if (!reject (ErrorCode::BadField, "invalid data storage list request")) return 1;
+				continue;
+			}
+			std::vector<uint64_t> epochs;
+			bool truncated = false;
+			DataStorageStatus listStatus = DataStorageStatus::Rejected;
+			if (admission == StorageRequestSequence::Result::Cancelled)
+				listStatus = DataStorageStatus::Busy;
+			else if (decodedList->generation == generation
+				&& ListSybilReportsInDirectory (root.value, epochs, truncated))
+				listStatus = DataStorageStatus::Ok;
+			if (listStatus != DataStorageStatus::Ok)
+			{
+				epochs.clear ();
+				truncated = false;
+			}
+			auto reply = EncodeDataStorageListReply (listStatus, decodedList->kind,
+				generation, std::span<const uint64_t> (epochs), truncated);
+			if (!reply)
+				reply = EncodeDataStorageListReply (DataStorageStatus::Rejected,
+					decodedList->kind, generation, std::span<const uint64_t> { }, false);
+			if (!reply
+				|| !channel.Send ({ MessageType::DataStorageListReply, request.requestId, *reply },
+					REQUEST_TIMEOUT_MS))
+				return 1;
 			continue;
 		}
 		snapshot.reset ();
@@ -1319,13 +1516,11 @@ struct DataStorageClient::Impl
 		do
 		{
 			if (nextRequest == std::numeric_limits<uint32_t>::max () || Clock::now () >= deadline) return 0;
-			PayloadWriter payload;
-			payload.WriteU32 (generation);
-			payload.WriteU32 (static_cast<uint32_t> (offset));
-			payload.WriteU8 (spec.kind);
-			if (!payload.WriteStringBounded (name, 49)) return 0;
+			auto encoded = EncodeReadPrivateInput (
+				generation, static_cast<uint32_t> (offset), spec.kind, name);
+			if (!encoded) return 0;
 			const auto id = ++nextRequest;
-			const Message request { MessageType::ReadPrivateInput, id, payload.Data () };
+			const Message request { MessageType::ReadPrivateInput, id, *encoded };
 			// A partial exchange leaves no authority to reuse the
 			// channel. Retire on exceptions and all ambiguous results.
 			bool correlated = false;
@@ -1434,6 +1629,93 @@ struct DataStorageClient::Impl
 				return false;
 			offset += chunk.size ();
 		} while (offset < bytes.size ());
+		return true;
+	}
+
+	bool ListReports (std::vector<uint64_t> & epochs, bool & truncated, std::stop_token token)
+	{
+		epochs.clear ();
+		truncated = false;
+		std::lock_guard lock (mutex);
+		auto fail = [&] (DataStorageStatus status)
+		{
+			epochs.clear ();
+			truncated = false;
+			lastStatus.store (status);
+			return false;
+		};
+		if (token.stop_requested ()) return fail (DataStorageStatus::Busy);
+		if (state == State::Stopped || state == State::Failed) return fail (DataStorageStatus::Rejected);
+		if (!EnsureReady ()) return fail (DataStorageStatus::Busy);
+		if (nextRequest == std::numeric_limits<uint32_t>::max ())
+		{
+			if (!idExhausted)
+			{
+				idExhausted = true;
+				std::fprintf (stderr, "privsep data storage: request id space exhausted\n");
+			}
+			return fail (DataStorageStatus::Busy);
+		}
+		const auto kind = static_cast<uint8_t> (i2p::data::StorageArtifact::SybilReport);
+		auto encoded = EncodeDataStorageListRequest (generation, kind);
+		if (!encoded) return fail (DataStorageStatus::Rejected);
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (REQUEST_TIMEOUT_MS);
+		const auto id = ++nextRequest;
+		auto & channel = child.ChannelFd ();
+		if (!channel.IsOpen ()
+			|| !channel.SendUntil ({ MessageType::DataStorageListRequest, id, *encoded }, deadline))
+		{
+			lastStatus.store (DataStorageStatus::Busy);
+			MarkRestart ("list send failed", false);
+			return false;
+		}
+		const bool cancelledAfterSend = token.stop_requested ();
+		if (cancelledAfterSend)
+		{
+			const auto cancelDeadline
+				= std::min (deadline, std::chrono::steady_clock::now () + std::chrono::milliseconds (250));
+			if (std::chrono::steady_clock::now () < cancelDeadline)
+				(void)channel.SendUntil ({ MessageType::Cancel, 0, EncodeCancel (id) }, cancelDeadline);
+		}
+		auto reply = channel.ReceiveUntil (deadline);
+		if (!reply || !*reply || std::chrono::steady_clock::now () >= deadline)
+		{
+			lastStatus.store (DataStorageStatus::Busy);
+			MarkRestart ("worker did not answer", false);
+			return false;
+		}
+		const auto & message = **reply;
+		if (message.type == MessageType::Error)
+		{
+			if (!IsCorrelatedError (message, MessageType::DataStorageListRequest, id))
+			{
+				lastStatus.store (DataStorageStatus::Busy);
+				MarkRestart ("uncorrelated worker error", false);
+				return false;
+			}
+			lastStatus.store (DataStorageStatus::Rejected);
+			return false;
+		}
+		auto decoded = DecodeDataStorageListReply (message.payload);
+		if (message.type != MessageType::DataStorageListReply || !decoded
+			|| decoded->kind != kind
+			|| !IsCurrentDataStorageReply (decoded->generation, message.requestId, generation, id))
+		{
+			lastStatus.store (DataStorageStatus::Busy);
+			MarkRestart ("invalid or uncorrelated worker reply", false);
+			return false;
+		}
+		restart.NoteStable (Now ());
+		const auto status = decoded->status;
+		if (cancelledAfterSend)
+		{
+			lastStatus.store (DataStorageStatus::Busy);
+			return false;
+		}
+		lastStatus.store (status);
+		if (status != DataStorageStatus::Ok) return false;
+		epochs = std::move (decoded->epochs);
+		truncated = decoded->truncated;
 		return true;
 	}
 
@@ -1616,6 +1898,11 @@ bool DataStorageClient::Remove (i2p::data::StorageArtifact kind, std::string_vie
 	return m_Impl->Operate (kind, name, { }, true, token);
 }
 
+bool DataStorageClient::ListReports (std::vector<uint64_t> & epochs, bool & truncated, std::stop_token token)
+{
+	return m_Impl->ListReports (epochs, truncated, token);
+}
+
 DataStorageStatus DataStorageClient::LastStatus () const
 {
 	return m_Impl->lastStatus.load ();
@@ -1657,6 +1944,10 @@ bool IsKnownArtifactKind (uint8_t)
 	return false;
 }
 const char * ArtifactDirectory (i2p::data::StorageArtifact)
+{
+	return nullptr;
+}
+const char * ArtifactSubdirectory (i2p::data::StorageArtifact)
 {
 	return nullptr;
 }
@@ -1705,6 +1996,12 @@ bool DataStorageClient::Write (i2p::data::StorageArtifact, std::string_view, std
 }
 bool DataStorageClient::Remove (i2p::data::StorageArtifact, std::string_view, std::stop_token)
 {
+	return false;
+}
+bool DataStorageClient::ListReports (std::vector<uint64_t> & epochs, bool & truncated, std::stop_token)
+{
+	epochs.clear ();
+	truncated = false;
 	return false;
 }
 DataStorageStatus DataStorageClient::LastStatus () const

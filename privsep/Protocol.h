@@ -17,9 +17,12 @@
  * minimum version, payload ceiling and descriptor policy) and the
  * advisory Cancel frame. Version 5 adds Windows WorkerHello. Version
  * 6 adds Linux direct UDP and TCP network worker operations. Version 7
- * adds the Unix fixed-router-file read family. Versions 1..7 remain
- * decodable. A type whose minimum version is newer than the frame is
- * rejected rather than interpreted with different semantics.
+ * adds the Unix fixed-router-file read family. Version 8 adds the
+ * data-storage Sybil report list family and the 96-byte private-input
+ * selector ceiling. Versions 1..8 remain decodable. A type whose
+ * minimum version is newer than the frame is rejected rather than
+ * interpreted with different semantics; legacy v6/v7 private-input
+ * frames retain their original 62/8258-byte ceilings.
  */
 
 #ifndef I2PD_PRIVSEP_PROTOCOL_H__
@@ -44,12 +47,13 @@ inline constexpr uint32_t PROTOCOL_MAGIC = 0x49503250; // "IP2P"
 // Version 2 adds the typed Error message and the shared role allowlist,
 // while version 3 adds the data-storage frames. Version 4 adds the
 // message registry and advisory Cancel, version 5 the Windows worker
-// identity handshake, version 6 the direct network worker frames and
-// version 7 the fixed-router-file read family. Older frames stay
-// readable so a worker from an earlier build cannot be silently starved
-// of its own protocol.
+// identity handshake, version 6 the direct network worker frames,
+// version 7 the fixed-router-file read family and version 8 the
+// data-storage Sybil report list family and enlarged private-input
+// selector ceiling. Older frames stay readable so a worker from an
+// earlier build cannot be silently starved of its own protocol.
 inline constexpr uint16_t MIN_PROTOCOL_VERSION = 1;
-inline constexpr uint16_t PROTOCOL_VERSION = 7;
+inline constexpr uint16_t PROTOCOL_VERSION = 8;
 /// Header fields are big-endian: magic at 0 (u32), version at 4 (u16),
 /// type at 6 (u16), request id at 8 (u32), and payload length at 12
 /// (u32). One transport record carries exactly this header and its
@@ -69,6 +73,27 @@ inline constexpr size_t MAX_ARTIFACT_NAME_SIZE = 80;
 inline constexpr size_t MAX_ARTIFACT_PAYLOAD_SIZE = 16 * 1024;
 inline constexpr size_t MAX_ROUTER_STORAGE_FILE_SIZE = 32768;
 inline constexpr uint8_t MAX_ROUTER_STORAGE_FILE_ID = 4;
+/// Private input request: u32 generation, u32 offset, u8 kind, bounded
+/// string. Version 6 allowed 49 selector bytes; version 8 allows 96.
+inline constexpr size_t MAX_PRIVATE_INPUT_SELECTOR_SIZE = 96;
+inline constexpr size_t PRIVATE_INPUT_V6_MAX_SELECTOR_SIZE = 49;
+inline constexpr size_t DATA_STORAGE_CHUNK_SIZE = 8192;
+inline constexpr size_t MAX_PRIVATE_INPUT_REQUEST_SIZE =
+	4 + 4 + 1 + 4 + MAX_PRIVATE_INPUT_SELECTOR_SIZE;
+inline constexpr size_t PRIVATE_INPUT_V6_MAX_REQUEST_SIZE =
+	4 + 4 + 1 + 4 + PRIVATE_INPUT_V6_MAX_SELECTOR_SIZE;
+inline constexpr size_t MAX_PRIVATE_INPUT_REPLY_SIZE =
+	MAX_PRIVATE_INPUT_REQUEST_SIZE + 4 + DATA_STORAGE_CHUNK_SIZE;
+inline constexpr size_t PRIVATE_INPUT_V6_MAX_REPLY_SIZE =
+	PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 4 + DATA_STORAGE_CHUNK_SIZE;
+/// Data-storage report list: u32 generation | u8 kind; reply fixed
+/// header 10 bytes plus count u64 epochs (0..1024).
+inline constexpr size_t MAX_DATA_STORAGE_LIST_ENTRIES = 1024;
+inline constexpr size_t DATA_STORAGE_LIST_REQUEST_SIZE = 5;
+inline constexpr size_t DATA_STORAGE_LIST_REPLY_HEADER_SIZE = 10;
+inline constexpr size_t MAX_DATA_STORAGE_LIST_REPLY_SIZE =
+	DATA_STORAGE_LIST_REPLY_HEADER_SIZE + 8 * MAX_DATA_STORAGE_LIST_ENTRIES;
+inline constexpr uint8_t DATA_STORAGE_LIST_KIND_SYBIL_REPORT = 16;
 
 enum class MessageType : uint16_t
 {
@@ -179,10 +204,18 @@ enum class MessageType : uint16_t
 	 * u32 complete length, u32 data length and exactly that many bytes.
 	 */
 	RouterStorageReadRequest = 46,
-	RouterStorageReadReply = 47
+	RouterStorageReadReply = 47,
+	/*
+	 * Data-storage Sybil report listing. Request: u32 generation,
+	 * u8 kind (only SybilReport = 16). Reply: u8 status, u8 kind,
+	 * u32 generation, u16 count, u8 truncated, u8 reserved (0), then
+	 * count u64 epochs newest-first strictly descending.
+	 */
+	DataStorageListRequest = 48,
+	DataStorageListReply = 49
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::RouterStorageReadReply);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::DataStorageListReply);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -408,10 +441,10 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 		DescriptorPolicy::None },
 	// generation, offset, class and one bounded selector. The reply
 	// echoes all four and adds the total size plus a single chunk.
-	{ MessageType::ReadPrivateInput, 6, MessageDirection::Request, RoleBit (EndpointRole::DataStorage), 62,
-		DescriptorPolicy::None },
-	{ MessageType::PrivateInputReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 8258,
-		DescriptorPolicy::None },
+	{ MessageType::ReadPrivateInput, 6, MessageDirection::Request, RoleBit (EndpointRole::DataStorage),
+		MAX_PRIVATE_INPUT_REQUEST_SIZE, DescriptorPolicy::None },
+	{ MessageType::PrivateInputReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core),
+		MAX_PRIVATE_INPUT_REPLY_SIZE, DescriptorPolicy::None },
 	{ MessageType::WindowsRouterRead, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterStorage), 31,
 		DescriptorPolicy::None },
 	{ MessageType::ConfigureRouterSignerSSU2, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterSigner), 36,
@@ -434,6 +467,10 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 		DescriptorPolicy::None },
 	{ MessageType::RouterStorageReadReply, 7, MessageDirection::Reply, RoleBit (EndpointRole::Core),
 		14 + MAX_ROUTER_STORAGE_FILE_SIZE, DescriptorPolicy::None },
+	{ MessageType::DataStorageListRequest, 8, MessageDirection::Request, RoleBit (EndpointRole::DataStorage),
+		DATA_STORAGE_LIST_REQUEST_SIZE, DescriptorPolicy::None },
+	{ MessageType::DataStorageListReply, 8, MessageDirection::Reply, RoleBit (EndpointRole::Core),
+		MAX_DATA_STORAGE_LIST_REPLY_SIZE, DescriptorPolicy::None },
 };
 
 constexpr const MessageSpec * FindMessageSpec (uint16_t type)
@@ -644,6 +681,18 @@ static_assert (MaxPayloadFor (MessageType::RouterStorageRequest) <= MAX_MESSAGE_
 static_assert (MaxPayloadFor (MessageType::RouterStorageReadRequest) == 9, "router storage read request ceiling");
 static_assert (MaxPayloadFor (MessageType::RouterStorageReadReply) == 14 + MAX_ROUTER_STORAGE_FILE_SIZE,
 	"router storage read reply ceiling");
+static_assert (MAX_PRIVATE_INPUT_SELECTOR_SIZE == 96, "private input selector ceiling");
+static_assert (MAX_PRIVATE_INPUT_REQUEST_SIZE == 109, "private input request ceiling");
+static_assert (MAX_PRIVATE_INPUT_REPLY_SIZE == 8305, "private input reply ceiling");
+static_assert (MaxPayloadFor (MessageType::ReadPrivateInput) == MAX_PRIVATE_INPUT_REQUEST_SIZE,
+	"private input request registry ceiling");
+static_assert (MaxPayloadFor (MessageType::PrivateInputReply) == MAX_PRIVATE_INPUT_REPLY_SIZE,
+	"private input reply registry ceiling");
+static_assert (MAX_DATA_STORAGE_LIST_REPLY_SIZE == 8202, "data storage list reply ceiling");
+static_assert (MaxPayloadFor (MessageType::DataStorageListRequest) == DATA_STORAGE_LIST_REQUEST_SIZE,
+	"data storage list request ceiling");
+static_assert (MaxPayloadFor (MessageType::DataStorageListReply) == MAX_DATA_STORAGE_LIST_REPLY_SIZE,
+	"data storage list reply registry ceiling");
 
 struct ProtocolError
 {
@@ -936,6 +985,19 @@ inline i2p::expected<Message, ProtocolError> Decode (std::string_view frame)
 		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "payload too large for its type" });
 	if (*length > MAX_MESSAGE_SIZE - HEADER_SIZE)
 		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "payload too large" });
+	// Version 8 raised the private-input ceilings. A v6/v7 header may
+	// not carry a selector or reply above the original bounds.
+	if (*version < 8)
+	{
+		if (*type == static_cast<uint16_t> (MessageType::ReadPrivateInput)
+			&& *length > PRIVATE_INPUT_V6_MAX_REQUEST_SIZE)
+			return i2p::unexpected (ProtocolError { ErrorCode::UnsupportedVersion,
+				"private input selector requires a newer version" });
+		if (*type == static_cast<uint16_t> (MessageType::PrivateInputReply)
+			&& *length > PRIVATE_INPUT_V6_MAX_REPLY_SIZE)
+			return i2p::unexpected (ProtocolError { ErrorCode::UnsupportedVersion,
+				"private input reply requires a newer version" });
+	}
 	// One SOCK_SEQPACKET record is one frame. A short/long frame is a
 	// framing error, not a size limit violation.
 	if (*length != frame.size () - HEADER_SIZE)
@@ -1160,6 +1222,59 @@ inline i2p::expected<DataStorageRequestFrame, ProtocolError> DecodeDataStorageRe
 	return DataStorageRequestFrame { *kind, std::string (*name), std::string (*bytes) };
 }
 
+struct ReadPrivateInputRequestFrame
+{
+	uint32_t generation = 0;
+	uint32_t offset = 0;
+	uint8_t kind = 0;
+	std::string name;
+};
+
+/*
+ * Registered private-input read: u32 generation | u32 offset | u8
+ * class | u32 name length | selector bytes. Selectors are bounded by
+ * MAX_PRIVATE_INPUT_SELECTOR_SIZE; empty names and embedded NULs are
+ * rejected before any worker lookup.
+ */
+inline i2p::expected<std::string, ProtocolError> EncodeReadPrivateInput (
+	uint32_t generation, uint32_t offset, uint8_t kind, std::string_view name)
+{
+	if (!generation || !kind) return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input request" });
+	if (name.empty () || name.size () > MAX_PRIVATE_INPUT_SELECTOR_SIZE
+		|| name.find ('\0') != std::string_view::npos)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input selector" });
+	PayloadWriter writer;
+	writer.WriteU32 (generation);
+	writer.WriteU32 (offset);
+	writer.WriteU8 (kind);
+	if (!writer.WriteStringBounded (name, MAX_PRIVATE_INPUT_SELECTOR_SIZE))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input selector" });
+	if (writer.Data ().size () > MAX_PRIVATE_INPUT_REQUEST_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "private input request too large" });
+	return writer.Data ();
+}
+
+inline i2p::expected<ReadPrivateInputRequestFrame, ProtocolError> DecodeReadPrivateInput (std::string_view payload)
+{
+	if (payload.size () < 13 || payload.size () > MAX_PRIVATE_INPUT_REQUEST_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input request length" });
+	PayloadReader reader (payload);
+	auto generation = reader.ReadU32 ();
+	auto offset = reader.ReadU32 ();
+	auto kind = reader.ReadU8 ();
+	auto nameLength = reader.ReadU32 ();
+	if (!generation || !offset || !kind || !nameLength || !*generation || !*kind)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input request" });
+	if (*nameLength == 0 || *nameLength > MAX_PRIVATE_INPUT_SELECTOR_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input selector length" });
+	if (reader.Remaining () != *nameLength)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "private input selector length mismatch" });
+	auto name = reader.ReadRaw (*nameLength);
+	if (!name || !reader.Done () || name->find ('\0') != std::string_view::npos)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input selector" });
+	return ReadPrivateInputRequestFrame { *generation, *offset, *kind, std::string (*name) };
+}
+
 /// Fixed six-byte reply: `u8 status | u8 kind | u32 generation`. The
 /// generation is echoed from the configure request so a client can
 /// fence a reply that belongs to a replaced worker; the decoder rejects
@@ -1370,6 +1485,133 @@ inline i2p::expected<std::tuple<uint8_t, uint8_t, uint32_t>, ProtocolError> Deco
 	if (!reader.Done () || !IsKnownDataStorageStatus (*status) || *generation == 0)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage reply" });
 	return std::tuple { *status, *kind, *generation };
+}
+
+struct DataStorageListRequestFrame
+{
+	uint32_t generation = 0;
+	uint8_t kind = 0;
+};
+
+struct DataStorageListReplyFrame
+{
+	DataStorageStatus status = DataStorageStatus::Rejected;
+	uint8_t kind = 0;
+	uint32_t generation = 0;
+	bool truncated = false;
+	std::vector<uint64_t> epochs;
+};
+
+/*
+ * Data-storage report list request: u32 generation | u8 kind. Only
+ * the SybilReport kind (16, synchronized with StorageArtifact) is
+ * accepted in v8. The reply echoes the worker generation so a client
+ * can fence a stale worker and reject an uncorrelated list.
+ */
+inline i2p::expected<std::string, ProtocolError> EncodeDataStorageListRequest (uint32_t generation, uint8_t kind)
+{
+	if (!generation || kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list request" });
+	PayloadWriter writer;
+	writer.WriteU32 (generation);
+	writer.WriteU8 (kind);
+	return writer.Data ();
+}
+
+inline i2p::expected<DataStorageListRequestFrame, ProtocolError> DecodeDataStorageListRequest (
+	std::string_view payload)
+{
+	if (payload.size () != DATA_STORAGE_LIST_REQUEST_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list request length" });
+	PayloadReader reader (payload);
+	auto generation = reader.ReadU32 ();
+	auto kind = reader.ReadU8 ();
+	if (!generation || !kind || !reader.Done () || *generation == 0
+		|| *kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list request" });
+	return DataStorageListRequestFrame { *generation, *kind };
+}
+
+/*
+ * Reply: u8 status | u8 kind | u32 generation | u16 count |
+ * u8 truncated | u8 reserved (0) | count u64 epochs. Epochs are
+ * newest-first and strictly descending; non-Ok replies carry no
+ * epochs and truncated is false. The exact payload length follows
+ * from count.
+ */
+inline i2p::expected<std::string, ProtocolError> EncodeDataStorageListReply (DataStorageStatus status,
+	uint8_t kind, uint32_t generation, std::span<const uint64_t> epochs, bool truncated)
+{
+	if (!IsKnownDataStorageStatus (static_cast<uint8_t> (status)) || !generation
+		|| kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list reply" });
+	if (epochs.size () > MAX_DATA_STORAGE_LIST_ENTRIES)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "data storage list too large" });
+	if (status != DataStorageStatus::Ok && (!epochs.empty () || truncated))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "non-ok list reply carries results" });
+	for (size_t i = 1; i < epochs.size (); ++i)
+		if (epochs[i] >= epochs[i - 1])
+			return i2p::unexpected (ProtocolError { ErrorCode::BadField,
+				"list epochs must be strictly descending" });
+	PayloadWriter writer;
+	writer.WriteU8 (static_cast<uint8_t> (status));
+	writer.WriteU8 (kind);
+	writer.WriteU32 (generation);
+	writer.WriteU16 (static_cast<uint16_t> (epochs.size ()));
+	writer.WriteU8 (truncated ? 1 : 0);
+	writer.WriteU8 (0);
+	for (const uint64_t epoch : epochs) writer.WriteU64BE (epoch);
+	if (writer.Data ().size () > MAX_DATA_STORAGE_LIST_REPLY_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "data storage list reply too large" });
+	return writer.Data ();
+}
+
+inline i2p::expected<DataStorageListReplyFrame, ProtocolError> DecodeDataStorageListReply (
+	std::string_view payload)
+{
+	if (payload.size () < DATA_STORAGE_LIST_REPLY_HEADER_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list reply length" });
+	if (payload.size () > MAX_DATA_STORAGE_LIST_REPLY_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "data storage list reply too large" });
+	PayloadReader reader (payload);
+	auto status = reader.ReadU8 ();
+	auto kind = reader.ReadU8 ();
+	auto generation = reader.ReadU32 ();
+	auto count = reader.ReadU16 ();
+	auto truncated = reader.ReadU8 ();
+	auto reserved = reader.ReadU8 ();
+	if (!status || !kind || !generation || !count || !truncated || !reserved
+		|| !IsKnownDataStorageStatus (*status) || *kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT
+		|| *generation == 0 || *truncated > 1 || *reserved != 0)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list reply" });
+	if (*count > MAX_DATA_STORAGE_LIST_ENTRIES)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "data storage list too large" });
+	if (reader.Remaining () != static_cast<size_t> (*count) * sizeof (uint64_t))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "data storage list length mismatch" });
+	DataStorageListReplyFrame frame;
+	frame.status = static_cast<DataStorageStatus> (*status);
+	frame.kind = *kind;
+	frame.generation = *generation;
+	frame.truncated = *truncated != 0;
+	frame.epochs.reserve (*count);
+	uint64_t previous = 0;
+	bool havePrevious = false;
+	for (uint16_t i = 0; i < *count; ++i)
+	{
+		auto epoch = reader.ReadU64BE ();
+		if (!epoch) return i2p::unexpected (epoch.error ());
+		if (havePrevious && *epoch >= previous)
+			return i2p::unexpected (ProtocolError { ErrorCode::BadField,
+				"list epochs must be strictly descending" });
+		previous = *epoch;
+		havePrevious = true;
+		frame.epochs.push_back (*epoch);
+	}
+	if (!reader.Done ())
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "trailing data storage list data" });
+	if (frame.status != DataStorageStatus::Ok && (!frame.epochs.empty () || frame.truncated))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "non-ok list reply carries results" });
+	return frame;
 }
 
 }

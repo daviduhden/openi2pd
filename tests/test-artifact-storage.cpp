@@ -15,12 +15,16 @@
  *
  */
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -35,6 +39,9 @@
 #include "NetworkPlan.h"
 #ifdef _WIN32
 #include <sddl.h>
+#else
+#include <sys/types.h>
+#include <unistd.h>
 #endif
 
 namespace
@@ -114,6 +121,10 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 	case StorageArtifact::I2PControlCredential:
 	case StorageArtifact::NetworkPlan:
 	case StorageArtifact::Subscriptions: return root / name;
+	case StorageArtifact::SybilBlocklist:
+		return root / "sybil-analysis" / "blocklist-sybil.txt";
+	case StorageArtifact::SybilReport:
+		return root / "sybil-analysis" / "results" / name;
 	}
 	return { };
 }
@@ -140,6 +151,26 @@ struct RecordedRemove
 	StorageArtifact kind = StorageArtifact::RouterInfoCache;
 	std::string name;
 };
+
+struct RecordedList
+{
+	bool called = false;
+	bool result = true;
+	bool truncated = false;
+	std::vector<uint64_t> epochs;
+};
+
+ArtifactLister RecordingLister (RecordedList & record)
+{
+	return [&record] (std::vector<uint64_t> & epochs, bool & truncated)
+	{
+		record.called = true;
+		if (!record.result) return false;
+		epochs = record.epochs;
+		truncated = record.truncated;
+		return true;
+	};
+}
 
 ArtifactWriter RecordingWriter (RecordedWrite & record, bool result)
 {
@@ -235,9 +266,67 @@ void TestNameFormats ()
 	// Unknown kinds and names are rejected by every authority.
 	assert (UsesArtifactChunks (StorageArtifact::I2PControlCredential));
 	assert (StorageArtifactName (StorageArtifact::I2PControlCredential) != nullptr);
-	assert (StorageArtifactName (static_cast<StorageArtifact> (15)) == nullptr);
-	assert (!IsValidArtifactName (static_cast<StorageArtifact> (15), "i2pcontrol.passwd"));
-	assert (!ValidArtifactSize (static_cast<StorageArtifact> (15), "i2pcontrol.passwd", 1));
+	assert (StorageArtifactName (static_cast<StorageArtifact> (17)) == nullptr);
+	assert (!IsValidArtifactName (static_cast<StorageArtifact> (17), "i2pcontrol.passwd"));
+	assert (!ValidArtifactSize (static_cast<StorageArtifact> (17), "i2pcontrol.passwd", 1));
+
+	// Sybil artifacts: fixed blocklist leaf and canonical report names.
+	assert (std::string_view (SYBIL_STORAGE_DIR) == "sybil-analysis");
+	assert (std::string_view (SYBIL_STORAGE_BLOCKLIST_LEAF) == "blocklist-sybil.txt");
+	assert (std::string_view (SYBIL_STORAGE_BLOCKLIST_ABSENT) == "SYB0");
+	assert (std::string_view (SYBIL_STORAGE_REPORT_DIR) == "sybil-analysis/results");
+	assert (std::string_view (SYBIL_STORAGE_BLOCKLIST_SELECTOR) == "sybil-analysis/blocklist-sybil.txt");
+	assert (SYBIL_STORAGE_BLOCKLIST_MAX == 1024 * 1024);
+	assert (SYBIL_STORAGE_REPORT_MAX == 1024 * 1024);
+	assert (SYBIL_STORAGE_REPORT_LIST_LIMIT == 1024 && SYBIL_STORAGE_REPORT_SCAN_LIMIT == 4096);
+	assert (UsesArtifactChunks (StorageArtifact::SybilBlocklist));
+	assert (UsesArtifactChunks (StorageArtifact::SybilReport));
+	const std::string_view blocklistToken = StorageArtifactName (StorageArtifact::SybilBlocklist);
+	const std::string_view reportToken = StorageArtifactName (StorageArtifact::SybilReport);
+	assert (blocklistToken == "sybil-blocklist");
+	assert (reportToken == "sybil-report");
+	assert (blocklistToken != reportToken);
+	assert (IsValidArtifactName (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilBlocklist, "sybil-1.txt.gz"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilBlocklist, "../blocklist-sybil.txt"));
+	assert (IsValidArtifactName (StorageArtifact::SybilReport, "sybil-0.txt.gz"));
+	assert (IsValidArtifactName (StorageArtifact::SybilReport, "sybil-18446744073709551615.txt.gz"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "sybil-01.txt.gz"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "sybil-.txt.gz"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "sybil-1.txt"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "sybil-1.txt.gz.tmp"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "sybil-18446744073709551616.txt.gz"));
+	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "../sybil-1.txt.gz"));
+	assert (ValidArtifactSize (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", 1));
+	assert (ValidArtifactSize (
+		StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", SYBIL_STORAGE_BLOCKLIST_MAX));
+	assert (!ValidArtifactSize (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", 0));
+	assert (!ValidArtifactSize (
+		StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", SYBIL_STORAGE_BLOCKLIST_MAX + 1));
+	assert (ValidArtifactSize (StorageArtifact::SybilReport, "sybil-1.txt.gz", 1));
+	assert (ValidArtifactSize (
+		StorageArtifact::SybilReport, "sybil-1.txt.gz", SYBIL_STORAGE_REPORT_MAX));
+	assert (!ValidArtifactSize (StorageArtifact::SybilReport, "sybil-1.txt.gz", 0));
+	assert (!ValidArtifactSize (
+		StorageArtifact::SybilReport, "sybil-1.txt.gz", SYBIL_STORAGE_REPORT_MAX + 1));
+	assert (FormatSybilStorageReportName (0) == "sybil-0.txt.gz");
+	assert (FormatSybilStorageReportName (18446744073709551615ULL) == "sybil-18446744073709551615.txt.gz");
+	assert (ParseSybilStorageReportEpoch ("sybil-0.txt.gz") == std::optional<uint64_t> (0));
+	assert (ParseSybilStorageReportEpoch ("sybil-18446744073709551615.txt.gz")
+		== std::optional<uint64_t> (std::numeric_limits<uint64_t>::max ()));
+	assert (!ParseSybilStorageReportEpoch ("sybil-01.txt.gz"));
+	assert (!ParseSybilStorageReportEpoch ("sybil-18446744073709551616.txt.gz"));
+	assert (!ParseSybilStorageReportEpoch ("sybil-1.txt"));
+	assert (ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt").kind == 22);
+	assert (ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt").limit == SYBIL_STORAGE_BLOCKLIST_MAX);
+	assert (ClassifyPrivateInput ("sybil-analysis/results/sybil-0.txt.gz").kind == 23);
+	assert (ClassifyPrivateInput ("sybil-analysis/results/sybil-0.txt.gz").limit == SYBIL_STORAGE_REPORT_MAX);
+	assert (!ClassifyPrivateInput ("sybil-analysis/results/sybil-00.txt.gz").kind);
+	assert (!ClassifyPrivateInput ("sybil-analysis/results/sybil-18446744073709551616.txt.gz").kind);
+	assert (!ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt/").kind);
+	assert (!ClassifyPrivateInput ("/sybil-analysis/blocklist-sybil.txt").kind);
+	assert (!ClassifyPrivateInput ("sybil-analysis/results/../sybil-0.txt.gz").kind);
+	assert (!ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt\0", 35).kind);
 	const auto prefix = "managed-" + std::string (32, 'f');
 	assert (IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".profile"));
 	assert (!IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".identity"));
@@ -653,6 +742,313 @@ void TestDestinationKeyArtifact ()
 
 	fs::remove_all (root);
 }
+
+void TestSybilListerDispatch ()
+{
+	const auto root = MakeRoot ("sybillister");
+	InitialiseConfig (root, false);
+	ClearArtifactStorage ();
+	i2p::fs::DetectDataDir (root.string (), false);
+	std::vector<uint64_t> epochs { 1, 2 };
+	bool truncated = true;
+	// Direct mode with a missing results directory is an empty success.
+	assert (ListSybilReports (epochs, truncated));
+	assert (epochs.empty () && !truncated);
+	const std::vector<uint8_t> payload { 1, 2, 3 };
+	assert (WriteArtifact (StorageArtifact::SybilReport, "sybil-10.txt.gz", payload));
+	assert (WriteArtifact (StorageArtifact::SybilReport, "sybil-20.txt.gz", payload));
+	assert (ListSybilReports (epochs, truncated));
+	assert ((epochs == std::vector<uint64_t> { 20, 10 }) && !truncated);
+
+	RecordedList list;
+	list.epochs = { 99, 42 };
+	list.truncated = true;
+	InstallArtifactStorage ({ }, { }, { }, RecordingLister (list));
+	assert (RequiresArtifactStorage ());
+	assert (!IsArtifactStorageInstalled ());
+	assert (ListSybilReports (epochs, truncated));
+	assert (list.called && epochs == list.epochs && truncated);
+	// Installed capabilities without their operation fail closed.
+	list.result = false;
+	assert (!ListSybilReports (epochs, truncated));
+	assert (epochs.empty () && !truncated);
+	RecordedWrite write;
+	RecordedRemove remove;
+	assert (!WriteArtifact (StorageArtifact::SybilReport, "sybil-30.txt.gz", payload));
+	assert (!RemoveArtifact (StorageArtifact::SybilReport, "sybil-10.txt.gz"));
+	std::array<char, 512> privateBytes {};
+	assert (i2p::data::ReadDelegatedInput ("lease-access", std::span<char> (privateBytes))
+		== std::optional<size_t> (0));
+	// Non-descending lister output is rejected as a corrupt response.
+	list.result = true;
+	list.epochs = { 10, 20 };
+	assert (!ListSybilReports (epochs, truncated));
+	assert (epochs.empty () && !truncated);
+	ClearArtifactStorage ();
+	assert (!RequiresArtifactStorage ());
+
+	InstallArtifactStorage (RecordingWriter (write, true), { }, { });
+	assert (!ListSybilReports (epochs, truncated));
+	ClearArtifactStorage ();
+	InstallArtifactStorage ({ }, RecordingRemover (remove, true), { });
+	assert (!ListSybilReports (epochs, truncated));
+	ClearArtifactStorage ();
+	InstallArtifactStorage ({ }, { }, [] (std::string_view, std::span<char>) { return size_t { 0 }; });
+	assert (!ListSybilReports (epochs, truncated));
+	assert (epochs.empty () && !truncated);
+	ClearArtifactStorage ();
+	InitialiseConfig (root, true);
+	assert (!ListSybilReports (epochs, truncated));
+	assert (epochs.empty () && !truncated);
+	InitialiseConfig (root, false);
+	assert (ListSybilReports (epochs, truncated));
+	assert ((epochs == std::vector<uint64_t> { 20, 10 }) && !truncated);
+	fs::remove_all (root);
+}
+
+void TestSybilDirectFallback ()
+{
+	const auto root = MakeRoot ("sybildirect");
+	InitialiseConfig (root, false);
+	ClearArtifactStorage ();
+	i2p::fs::DetectDataDir (root.string (), false);
+	for (const char * invalidName : { "../lease-access", "/sybil-analysis/blocklist-sybil.txt",
+			 "sybil-analysis//blocklist-sybil.txt", "sybil-analysis/./blocklist-sybil.txt" })
+	{
+		bool consumed = false;
+		try
+		{
+			i2p::fs::ReadPrivateLeaf (invalidName, 512,
+				[&] (std::string_view) { consumed = true; return true; });
+			assert (false);
+		}
+		catch (const std::runtime_error &) {}
+		assert (!consumed);
+	}
+	const auto sybilDir = root / "sybil-analysis";
+	const auto resultsDir = sybilDir / "results";
+	const std::vector<uint8_t> payload { 's', 'y', 'b', 'i', 'l', 0, 1 };
+	const std::string blocklistLeaf (SYBIL_STORAGE_BLOCKLIST_LEAF);
+	const std::string blocklistSelector (SYBIL_STORAGE_BLOCKLIST_SELECTOR);
+	const auto blocklistPath = DirectPath (root, StorageArtifact::SybilBlocklist, blocklistLeaf);
+	assert (blocklistPath == sybilDir / blocklistLeaf);
+	std::vector<uint64_t> epochs { 7 };
+	bool truncated = true;
+	assert (ListSybilReports (epochs, truncated));
+	assert (epochs.empty () && !truncated);
+	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, "sybil-1.txt.gz", payload));
+	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, { }));
+	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf,
+		std::vector<uint8_t> (SYBIL_STORAGE_BLOCKLIST_MAX + 1, 0x41)));
+	assert (!fs::exists (sybilDir));
+	assert (WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, payload));
+	assert (ReadFile (blocklistPath) == AsString (payload));
+#ifndef _WIN32
+	for (const auto & directory : { sybilDir, resultsDir })
+	{
+		assert (fs::is_directory (directory));
+		const auto permissions = fs::status (directory).permissions ();
+		assert ((permissions & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+	}
+	const auto blocklistPermissions = fs::status (blocklistPath).permissions ();
+	assert ((blocklistPermissions & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+#endif
+	assert (i2p::fs::ReadPrivateLeaf (blocklistSelector.c_str (), SYBIL_STORAGE_BLOCKLIST_MAX,
+		[&] (std::string_view input) { return input == AsString (payload); }));
+	assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
+	assert (!fs::exists (blocklistPath));
+	assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
+	assert (i2p::fs::ReadPrivateLeaf (blocklistSelector.c_str (), SYBIL_STORAGE_BLOCKLIST_MAX,
+		[&] (std::string_view input) { return input == SYBIL_STORAGE_BLOCKLIST_ABSENT; }));
+	{
+		assert (i2p::fs::AtomicWritePrivate (blocklistPath.string (),
+			std::string (SYBIL_STORAGE_BLOCKLIST_ABSENT)));
+		bool consumed = false;
+		try
+		{
+			i2p::fs::ReadPrivateLeaf (blocklistSelector.c_str (), SYBIL_STORAGE_BLOCKLIST_MAX,
+				[&] (std::string_view) { consumed = true; return true; });
+			assert (false);
+		}
+		catch (const std::runtime_error &) {}
+		assert (!consumed);
+		assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
+	}
+	{
+		const std::vector<uint8_t> large (70000, 0x5A);
+		assert (WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, large));
+		assert (i2p::fs::ReadPrivateLeaf (blocklistSelector.c_str (), large.size (),
+			[&] (std::string_view input)
+			{
+				return input.size () == large.size ()
+					&& std::equal (large.begin (), large.end (), input.begin (),
+						[] (uint8_t left, char right)
+						{ return left == static_cast<uint8_t> (right); });
+			}));
+		assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
+	}
+
+	const std::string reportName = "sybil-42.txt.gz";
+	const std::string reportSelector = "sybil-analysis/results/" + reportName;
+	const auto reportPath = DirectPath (root, StorageArtifact::SybilReport, reportName);
+	assert (reportPath == resultsDir / reportName);
+	assert (!WriteArtifact (StorageArtifact::SybilReport, "sybil-042.txt.gz", payload));
+	assert (!WriteArtifact (StorageArtifact::SybilReport, reportName, { }));
+	assert (!WriteArtifact (StorageArtifact::SybilReport, reportName,
+		std::vector<uint8_t> (SYBIL_STORAGE_REPORT_MAX + 1, 0x41)));
+	assert (WriteArtifact (StorageArtifact::SybilReport, reportName, payload));
+	assert (ReadFile (reportPath) == AsString (payload));
+	assert (i2p::fs::ReadPrivateLeaf (reportSelector.c_str (), SYBIL_STORAGE_REPORT_MAX,
+		[&] (std::string_view input) { return input == AsString (payload); }));
+	{
+		const std::string missing = "sybil-analysis/results/sybil-43.txt.gz";
+		bool consumed = false;
+		try
+		{
+			i2p::fs::ReadPrivateLeaf (missing.c_str (), SYBIL_STORAGE_REPORT_MAX,
+				[&] (std::string_view) { consumed = true; return true; });
+			assert (false);
+		}
+		catch (const std::runtime_error &) {}
+		assert (!consumed);
+	}
+	assert (WriteArtifact (StorageArtifact::SybilReport, "sybil-10.txt.gz", payload));
+	assert (WriteArtifact (StorageArtifact::SybilReport, "sybil-100.txt.gz", payload));
+	assert (ListSybilReports (epochs, truncated));
+	assert ((epochs == std::vector<uint64_t> { 100, 42, 10 }) && !truncated);
+
+#ifndef _WIN32
+	// Group-writable parent rejects writes, reads and listing.
+	fs::permissions (resultsDir, fs::perms::group_write, fs::perm_options::add);
+	assert (!WriteArtifact (StorageArtifact::SybilReport, "sybil-50.txt.gz", payload));
+	{
+		bool consumed = false;
+		try
+		{
+			i2p::fs::ReadPrivateLeaf (reportSelector.c_str (), SYBIL_STORAGE_REPORT_MAX,
+				[&] (std::string_view) { consumed = true; return true; });
+			assert (false);
+		}
+		catch (const std::runtime_error &) {}
+		assert (!consumed);
+	}
+	epochs = { 7 };
+	truncated = true;
+	assert (!ListSybilReports (epochs, truncated));
+	assert (epochs.empty () && !truncated);
+	fs::permissions (resultsDir, fs::perms::group_write, fs::perm_options::remove);
+	// Owner-only 0700 is required for writing new children.
+	fs::permissions (sybilDir, fs::perms::group_read, fs::perm_options::add);
+	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, payload));
+	fs::permissions (sybilDir, fs::perms::group_read, fs::perm_options::remove);
+	if (::geteuid () == 0
+		&& ::chown (sybilDir.c_str (), 12345, static_cast<gid_t> (-1)) == 0)
+	{
+		assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, payload));
+		assert (::chown (sybilDir.c_str (), 0, static_cast<gid_t> (-1)) == 0);
+	}
+	// Symlinked parents are refused by writes, reads, removal and listing.
+	fs::rename (sybilDir, root / "sybil-held");
+	fs::create_directory_symlink (root / "sybil-held", sybilDir);
+	assert (!WriteArtifact (StorageArtifact::SybilReport, "sybil-50.txt.gz", payload));
+	assert (!RemoveArtifact (StorageArtifact::SybilReport, reportName));
+	{
+		bool consumed = false;
+		try
+		{
+			i2p::fs::ReadPrivateLeaf (reportSelector.c_str (), SYBIL_STORAGE_REPORT_MAX,
+				[&] (std::string_view) { consumed = true; return true; });
+			assert (false);
+		}
+		catch (const std::runtime_error &) {}
+		assert (!consumed);
+	}
+	epochs = { 7 };
+	truncated = true;
+	assert (!ListSybilReports (epochs, truncated));
+	fs::remove (sybilDir);
+	fs::rename (root / "sybil-held", sybilDir);
+#endif
+
+	// Invalid, unsafe and noncanonical report entries are ignored.
+	assert (fs::create_directory (resultsDir / "sybil-9.txt.gz"));
+	{
+		std::ofstream empty (resultsDir / "sybil-8.txt.gz", std::ios::binary);
+		assert (empty);
+	}
+	{
+		std::ofstream other (resultsDir / "not-a-report.txt", std::ios::binary);
+		other.put ('x');
+	}
+	const auto outside = root / "outside-report.txt.gz";
+	assert (i2p::fs::AtomicWritePrivate (outside.string (), "outside"));
+	fs::create_hard_link (outside, resultsDir / "sybil-7.txt.gz");
+#ifndef _WIN32
+	{
+		std::ofstream loose (resultsDir / "sybil-5.txt.gz", std::ios::binary);
+		loose.put ('x');
+	}
+	fs::permissions (resultsDir / "sybil-5.txt.gz", fs::perms::group_read, fs::perm_options::add);
+	fs::create_symlink (outside, resultsDir / "sybil-6.txt.gz");
+#endif
+	assert (ListSybilReports (epochs, truncated));
+	assert ((epochs == std::vector<uint64_t> { 100, 42, 10 }) && !truncated);
+	fs::remove_all (resultsDir / "sybil-9.txt.gz");
+	fs::remove (resultsDir / "sybil-8.txt.gz");
+	fs::remove (resultsDir / "not-a-report.txt");
+	fs::remove (resultsDir / "sybil-7.txt.gz");
+	fs::remove (outside);
+#ifndef _WIN32
+	fs::remove (resultsDir / "sybil-5.txt.gz");
+	fs::remove (resultsDir / "sybil-6.txt.gz");
+#endif
+
+	assert (RemoveArtifact (StorageArtifact::SybilReport, reportName));
+	assert (!fs::exists (reportPath));
+	assert (RemoveArtifact (StorageArtifact::SybilReport, reportName));
+#ifndef _WIN32
+	fs::create_symlink (outside, reportPath);
+	assert (!RemoveArtifact (StorageArtifact::SybilReport, reportName));
+	assert (fs::is_symlink (reportPath));
+	fs::remove (reportPath);
+#endif
+	{
+		std::ofstream file (reportPath, std::ios::binary);
+		file.put ('x');
+	}
+#ifndef _WIN32
+	fs::permissions (reportPath, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+#endif
+	fs::create_hard_link (reportPath, root / "report-alias");
+	assert (!RemoveArtifact (StorageArtifact::SybilReport, reportName));
+	assert (fs::remove (root / "report-alias"));
+	assert (RemoveArtifact (StorageArtifact::SybilReport, reportName));
+	fs::create_directory (reportPath);
+	assert (!RemoveArtifact (StorageArtifact::SybilReport, reportName));
+	assert (fs::is_directory (reportPath));
+	fs::remove (reportPath);
+
+	// More than the 1024-entry cap returns the newest entries and marks
+	// truncation.
+	fs::remove_all (sybilDir);
+	assert (WriteArtifact (StorageArtifact::SybilReport, "sybil-1.txt.gz", payload));
+	for (uint64_t epoch = 2; epoch <= 1025; ++epoch)
+	{
+		const auto path = resultsDir / FormatSybilStorageReportName (epoch);
+		std::ofstream out (path, std::ios::binary);
+		assert (out);
+		out.put ('x');
+		out.close ();
+#ifndef _WIN32
+		fs::permissions (path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
+#endif
+	}
+	assert (ListSybilReports (epochs, truncated));
+	assert (truncated);
+	assert (epochs.size () == SYBIL_STORAGE_REPORT_LIST_LIMIT);
+	assert (epochs.front () == 1025 && epochs.back () == 2);
+	fs::remove_all (root);
+}
 }
 
 int main ()
@@ -683,5 +1079,7 @@ int main ()
 	TestNoFallbackOnWriterFailure ();
 	TestDirectFallback ();
 	TestDestinationKeyArtifact ();
+	TestSybilListerDispatch ();
+	TestSybilDirectFallback ();
 	return 0;
 }

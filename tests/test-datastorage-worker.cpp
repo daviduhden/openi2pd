@@ -12,14 +12,20 @@
  * only.
  */
 
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <span>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
+#include <tuple>
 #include <unistd.h>
 #include <vector>
 
@@ -28,6 +34,7 @@
 #include "private-input-worker-fixture.h"
 #include "privsep/LinuxSandbox.h"
 #include "privsep/RunWorker.h"
+#include "privsep/Worker.h"
 
 using namespace i2p::privsep;
 using i2p::data::StorageArtifact;
@@ -103,6 +110,13 @@ int main (int argc, char ** argv)
 	assert (client.Start (root, error));
 	assert (std::filesystem::is_directory (root / "peerProfiles"));
 	assert (client.Generation () == 1);
+	for (const auto & directory : { root / "sybil-analysis", root / "sybil-analysis" / "results" })
+	{
+		struct stat status { };
+		assert (::stat (directory.c_str (), &status) == 0);
+		assert (S_ISDIR (status.st_mode));
+		assert ((status.st_mode & 0777) == 0700);
+	}
 	ExercisePrivateInputs (client, root);
 	for (const bool personal : { false, true })
 	{
@@ -257,6 +271,169 @@ int main (int argc, char ** argv)
 		assert (client.Remove (kind, name));
 		assert (!std::filesystem::exists (path));
 	}
+
+	const auto resultsDir = root / "sybil-analysis" / "results";
+	const auto writePrivate = [&] (const std::filesystem::path & path, std::string_view contents)
+	{
+		std::ofstream out (path, std::ios::binary);
+		assert (out);
+		if (!contents.empty ())
+			out.write (contents.data (), static_cast<std::streamsize> (contents.size ()));
+		out.close ();
+		assert (::chmod (path.c_str (), 0600) == 0);
+	};
+	{
+		const auto kind = StorageArtifact::SybilBlocklist;
+		const auto name = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF);
+		const auto selector = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR);
+		const auto marker = i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT;
+		const auto path = root / ArtifactRelativePath (kind, name);
+		assert (path == root / "sybil-analysis" / "blocklist-sybil.txt");
+		std::vector<char> record (i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX);
+		const auto readPrivate = [&] ()
+		{ return client.ReadPrivate (selector, std::span<char> (record)); };
+		assert (readPrivate () == marker.size ());
+		assert (std::string_view (record.data (), marker.size ()) == marker);
+		assert (!client.Write (kind, "sybil-1.txt.gz", Bytes (1, 10)));
+		assert (!client.Write (kind, "../blocklist-sybil.txt", Bytes (1, 10)));
+		assert (!client.Write (kind, name, { }));
+		assert (!client.Write (kind, name, Bytes (1, i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX + 1)));
+		const auto payload = Bytes (24, 70000);
+		assert (client.Write (kind, name, payload));
+		struct stat status { };
+		assert (::stat (path.c_str (), &status) == 0);
+		assert ((status.st_mode & 0777) == 0600);
+		assert (status.st_nlink == 1);
+		std::vector<uint8_t> read;
+		assert (ReadBack (path, read) && read == payload);
+		assert (readPrivate () == payload.size ());
+		assert (std::equal (payload.begin (), payload.end (), record.begin (),
+			[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); }));
+		i2p::data::InstallArtifactStorage ({ }, { }, [&client] (auto n, auto out)
+			{ return client.ReadPrivate (n, out); });
+		const bool delegatedRead = i2p::fs::ReadPrivateLeaf (selector.c_str (),
+			i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX, [&] (std::string_view input)
+			{
+				return input.size () == payload.size ()
+					&& std::equal (payload.begin (), payload.end (), input.begin (),
+						[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); });
+			});
+		assert (delegatedRead);
+		i2p::data::ClearArtifactStorage ();
+		assert (!::chmod (path.c_str (), 0644));
+		assert (!readPrivate ());
+		assert (std::ranges::all_of (record, [] (char byte) { return !byte; }));
+		assert (!::chmod (path.c_str (), 0600));
+		assert (client.Remove (kind, name));
+		assert (!std::filesystem::exists (path));
+		assert (client.Remove (kind, name));
+		assert (readPrivate () == marker.size ());
+		assert (std::string_view (record.data (), marker.size ()) == marker);
+		writePrivate (path, marker);
+		assert (!readPrivate ());
+		assert (client.Remove (kind, name));
+		std::filesystem::create_symlink ("absent", path);
+		assert (!client.Write (kind, name, Bytes (2, 16)));
+		assert (!readPrivate ());
+		std::filesystem::remove (path);
+	}
+	{
+		const auto kind = StorageArtifact::SybilReport;
+		const auto name0 = std::string ("sybil-0.txt.gz");
+		const auto name1000 = std::string ("sybil-1000.txt.gz");
+		const auto selector = "sybil-analysis/results/" + name0;
+		std::vector<char> record (i2p::data::SYBIL_STORAGE_REPORT_MAX);
+		const auto readReport = [&] (std::string_view key)
+		{ return client.ReadPrivate (key, std::span<char> (record)); };
+		assert (!client.Write (kind, "sybil-01.txt.gz", Bytes (1, 10)));
+		assert (!client.Write (kind, "../sybil-1.txt.gz", Bytes (1, 10)));
+		assert (!client.Write (kind, name0, { }));
+		assert (!client.Write (kind, name0, Bytes (1, i2p::data::SYBIL_STORAGE_REPORT_MAX + 1)));
+		const auto payload = Bytes (25, 128);
+		assert (client.Write (kind, name0, payload));
+		assert (client.Write (kind, name1000, payload));
+		const auto path0 = resultsDir / name0;
+		assert (path0 == root / ArtifactRelativePath (kind, name0));
+		std::vector<uint8_t> read;
+		assert (ReadBack (path0, read) && read == payload);
+		assert (readReport (selector) == payload.size ());
+		assert (std::equal (payload.begin (), payload.end (), record.begin (),
+			[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); }));
+		const std::string missing = "sybil-analysis/results/sybil-5.txt.gz";
+		std::ranges::fill (record, 'x');
+		assert (!readReport (missing));
+		assert (std::ranges::all_of (record, [] (char byte) { return !byte; }));
+		std::vector<uint64_t> epochs;
+		bool truncated = true;
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 1000, 0 }) && !truncated);
+		writePrivate (resultsDir / "not-a-report.txt", "private");
+		writePrivate (resultsDir / "sybil-01.txt.gz", "private");
+		writePrivate (resultsDir / "sybil-5.txt.gz", "private");
+		assert (::chmod ((resultsDir / "sybil-5.txt.gz").c_str (), 0644) == 0);
+		std::filesystem::create_directory (resultsDir / "sybil-6.txt.gz");
+		writePrivate (resultsDir / "sybil-8.txt.gz", "");
+		std::filesystem::create_symlink (path0, resultsDir / "sybil-9.txt.gz");
+		writePrivate (root / "outside-sybil.txt", "outside");
+		std::filesystem::create_hard_link (root / "outside-sybil.txt", resultsDir / "sybil-7.txt.gz");
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 1000, 0 }) && !truncated);
+		std::filesystem::remove (resultsDir / "not-a-report.txt");
+		std::filesystem::remove (resultsDir / "sybil-01.txt.gz");
+		std::filesystem::remove (resultsDir / "sybil-5.txt.gz");
+		std::filesystem::remove (resultsDir / "sybil-6.txt.gz");
+		std::filesystem::remove (resultsDir / "sybil-7.txt.gz");
+		std::filesystem::remove (root / "outside-sybil.txt");
+		std::filesystem::remove (resultsDir / "sybil-8.txt.gz");
+		std::filesystem::remove (resultsDir / "sybil-9.txt.gz");
+		// Nested results directory mode and symlink safety.
+		assert (::chmod (resultsDir.c_str (), 0755) == 0);
+		assert (!readReport (selector));
+		assert (!client.Write (kind, "sybil-3000.txt.gz", payload));
+		epochs = { 7 };
+		truncated = true;
+		assert (!client.ListReports (epochs, truncated));
+		assert (epochs.empty () && !truncated);
+		assert (::chmod (resultsDir.c_str (), 0700) == 0);
+		std::filesystem::rename (resultsDir, root / "results-held");
+		std::filesystem::create_directory_symlink (root / "results-held", resultsDir);
+		assert (!readReport (selector));
+		assert (!client.Write (kind, "sybil-3000.txt.gz", payload));
+		epochs = { 7 };
+		truncated = true;
+		assert (!client.ListReports (epochs, truncated));
+		std::filesystem::remove (resultsDir);
+		std::filesystem::rename (root / "results-held", resultsDir);
+		assert (readReport (selector) == payload.size ());
+		// Oversize on-disk report is ignored and refused on read.
+		writePrivate (resultsDir / "sybil-4242.txt.gz",
+			std::string (i2p::data::SYBIL_STORAGE_REPORT_MAX + 1, 'x'));
+		assert (!readReport ("sybil-analysis/results/sybil-4242.txt.gz"));
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 1000, 0 }) && !truncated);
+		std::filesystem::remove (resultsDir / "sybil-4242.txt.gz");
+		assert (!::chmod (path0.c_str (), 0644));
+		assert (!readReport (selector));
+		assert (!::chmod (path0.c_str (), 0600));
+		std::filesystem::create_hard_link (path0, root / "report-alias");
+		assert (!readReport (selector));
+		assert (!client.Remove (kind, name0));
+		std::filesystem::remove (root / "report-alias");
+		assert (client.Remove (kind, name0));
+		assert (!std::filesystem::exists (path0));
+		assert (!readReport (selector));
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 1000 }) && !truncated);
+		// 1025 valid reports: newest 1024 are returned, truncated true.
+		for (uint64_t epoch = 1; epoch <= 1025; ++epoch)
+			writePrivate (resultsDir / i2p::data::FormatSybilStorageReportName (epoch), "x");
+		epochs = { 7 };
+		truncated = true;
+		assert (client.ListReports (epochs, truncated));
+		assert (truncated);
+		assert (epochs.size () == i2p::data::SYBIL_STORAGE_REPORT_LIST_LIMIT);
+		assert (epochs.front () == 1025 && epochs.back () == 2);
+	}
 	// Managed identity leaves survive profile changes and removal.
 	{
 		const auto base = "managed-" + std::string (32, 'f');
@@ -408,6 +585,52 @@ int main (int argc, char ** argv)
 		assert (ReadBack (root / ArtifactRelativePath (StorageArtifact::RouterInfoCache, infoName), read));
 		assert (read == Bytes (2, 8));
 		second.Stop ();
+	}
+	// A stale generation list request is answered with typed Rejected
+	// while a matching request on the same worker succeeds.
+	{
+		const int rootFd = ::open (root.c_str (), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		assert (rootFd >= 0);
+		struct stat rootStatus { };
+		assert (::fstat (rootFd, &rootStatus) == 0);
+		auto worker = SpawnWorker ("data-storage", { });
+		assert (worker);
+		auto & channel = worker->ChannelFd ();
+		channel.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+		auto setup = EncodeConfigureDataStorage (std::filesystem::canonical (root).string (),
+			static_cast<uint64_t> (rootStatus.st_dev), static_cast<uint64_t> (rootStatus.st_ino), 77);
+		assert (setup);
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+		assert (channel.SendWithFdUntil ({ MessageType::ConfigureDataStorage, 1, *setup }, rootFd, deadline));
+		::close (rootFd);
+		auto configReply = channel.ReceiveUntil (deadline);
+		assert (configReply && *configReply);
+		assert ((**configReply).type == MessageType::DataStorageReply);
+		auto configDecoded = DecodeDataStorageReply ((**configReply).payload);
+		assert (configDecoded
+			&& std::get<0> (*configDecoded) == static_cast<uint8_t> (DataStorageStatus::Ok)
+			&& std::get<2> (*configDecoded) == 77);
+		auto wrongGeneration = EncodeDataStorageListRequest (76, DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
+		assert (wrongGeneration);
+		assert (channel.SendUntil ({ MessageType::DataStorageListRequest, 2, *wrongGeneration }, deadline));
+		auto rejectedReply = channel.ReceiveUntil (deadline);
+		assert (rejectedReply && *rejectedReply);
+		assert ((**rejectedReply).type == MessageType::DataStorageListReply);
+		auto rejected = DecodeDataStorageListReply ((**rejectedReply).payload);
+		assert (rejected && rejected->status == DataStorageStatus::Rejected
+			&& rejected->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT
+			&& rejected->generation == 77 && rejected->epochs.empty () && !rejected->truncated);
+		auto correctGeneration = EncodeDataStorageListRequest (77, DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
+		assert (correctGeneration);
+		assert (channel.SendUntil ({ MessageType::DataStorageListRequest, 3, *correctGeneration }, deadline));
+		auto listedReply = channel.ReceiveUntil (deadline);
+		assert (listedReply && *listedReply);
+		assert ((**listedReply).type == MessageType::DataStorageListReply);
+		auto listed = DecodeDataStorageListReply ((**listedReply).payload);
+		assert (listed && listed->status == DataStorageStatus::Ok
+			&& listed->generation == 77
+			&& listed->epochs.size () == i2p::data::SYBIL_STORAGE_REPORT_LIST_LIMIT && listed->truncated);
+		worker->Stop ();
 	}
 #endif
 	return 0;

@@ -24,6 +24,8 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <span>
+#include <stop_token>
 #include <string>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -153,6 +155,46 @@ int main (int argc, char ** argv)
 		assert (std::string_view (record.data (), marker.size ()) == marker);
 	}
 
+	// Sybil artifacts use chunked writes and the report lister shares
+	// the same generation-fenced client.
+	{
+		const auto blocklistName = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF);
+		const auto blocklistSelector = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR);
+		const auto blocklist = Bytes (31, 70000);
+		assert (client.Write (StorageArtifact::SybilBlocklist, blocklistName, blocklist));
+		std::vector<char> blocklistRead (i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX);
+		assert (client.ReadPrivate (blocklistSelector, std::span<char> (blocklistRead))
+			== blocklist.size ());
+		assert (std::equal (blocklist.begin (), blocklist.end (), blocklistRead.begin (),
+			[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); }));
+		assert (client.Remove (StorageArtifact::SybilBlocklist, blocklistName));
+		const auto marker = i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT;
+		assert (client.ReadPrivate (blocklistSelector, std::span<char> (blocklistRead))
+			== marker.size ());
+		assert (std::string_view (blocklistRead.data (), marker.size ()) == marker);
+
+		const auto reportA = "sybil-2000.txt.gz";
+		const auto reportB = "sybil-1000.txt.gz";
+		assert (client.Write (StorageArtifact::SybilReport, reportA, Bytes (32, 96)));
+		assert (client.Write (StorageArtifact::SybilReport, reportB, Bytes (33, 96)));
+		std::vector<uint64_t> epochs;
+		bool truncated = true;
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 2000, 1000 }) && !truncated);
+		assert (client.Remove (StorageArtifact::SybilReport, reportB));
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 2000 }) && !truncated);
+		std::stop_source cancelled;
+		cancelled.request_stop ();
+		epochs = { 5 };
+		truncated = true;
+		assert (!client.ListReports (epochs, truncated, cancelled.get_token ()));
+		assert (epochs.empty () && !truncated);
+		assert (client.LastStatus () == DataStorageStatus::Busy);
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 2000 }) && !truncated);
+	}
+
 	// Worker death: the in-flight write fails and is never replayed, so
 	// the artifact still holds the last durable content.
 	const long firstWorker = client.WorkerPid ();
@@ -179,6 +221,13 @@ int main (int argc, char ** argv)
 	assert (!client.ReadPrivate ("lease-access", privateBytes));
 	assert (std::ranges::all_of (privateBytes, [] (char byte) { return !byte; }));
 	assert (client.LastStatus () == DataStorageStatus::Busy);
+	{
+		std::vector<uint64_t> epochs { 5 };
+		bool truncated = true;
+		assert (!client.ListReports (epochs, truncated));
+		assert (epochs.empty () && !truncated);
+		assert (client.LastStatus () == DataStorageStatus::Busy);
+	}
 	assert (!client.Write (StorageArtifact::RouterInfoCache, name, Bytes (2, 16)));
 	assert (client.LastStatus () == DataStorageStatus::Busy);
 	assert (client.Generation () == 1);
@@ -197,6 +246,12 @@ int main (int argc, char ** argv)
 	assert (client.LastStatus () == DataStorageStatus::Ok);
 	assert (client.Generation () == 2);
 	assert (client.WorkerPid () > 0);
+	{
+		std::vector<uint64_t> epochs { 5 };
+		bool truncated = true;
+		assert (client.ListReports (epochs, truncated));
+		assert ((epochs == std::vector<uint64_t> { 2000 }) && !truncated);
+	}
 	// Configure reaps the retired child before adopting a successor.
 	errno = 0;
 	assert (::waitpid (static_cast<pid_t> (firstWorker), nullptr, WNOHANG) == -1);
@@ -269,6 +324,13 @@ int main (int argc, char ** argv)
 	now += std::chrono::seconds (60);
 	assert (!client.Write (StorageArtifact::RouterInfoCache, name, Bytes (8, 8)));
 	assert (client.LastStatus () == DataStorageStatus::Rejected);
+	{
+		std::vector<uint64_t> epochs { 5 };
+		bool truncated = true;
+		assert (!client.ListReports (epochs, truncated));
+		assert (epochs.empty () && !truncated);
+		assert (client.LastStatus () == DataStorageStatus::Rejected);
+	}
 	assert (client.Generation () == stoppedGeneration);
 	assert (client.WorkerPid () <= 0);
 
