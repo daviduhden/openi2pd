@@ -68,12 +68,12 @@ namespace daemon
 		{
 			switch (status)
 			{
-				case FamilyVerificationStatus::NoFamily: return i2p::data::SybilFamilyStatus::NoFamily;
-				case FamilyVerificationStatus::NoSignature: return i2p::data::SybilFamilyStatus::NoSignature;
-				case FamilyVerificationStatus::UnknownFamily: return i2p::data::SybilFamilyStatus::UnknownFamily;
-				case FamilyVerificationStatus::VerifiedKnownKey: return i2p::data::SybilFamilyStatus::VerifiedKnownKey;
-				case FamilyVerificationStatus::BadSignature: return i2p::data::SybilFamilyStatus::BadSignature;
-				case FamilyVerificationStatus::UnsupportedKey: return i2p::data::SybilFamilyStatus::UnsupportedKey;
+				case i2p::data::FamilyVerificationStatus::NoFamily: return i2p::data::SybilFamilyStatus::NoFamily;
+				case i2p::data::FamilyVerificationStatus::NoSignature: return i2p::data::SybilFamilyStatus::NoSignature;
+				case i2p::data::FamilyVerificationStatus::UnknownFamily: return i2p::data::SybilFamilyStatus::UnknownFamily;
+				case i2p::data::FamilyVerificationStatus::VerifiedKnownKey: return i2p::data::SybilFamilyStatus::VerifiedKnownKey;
+				case i2p::data::FamilyVerificationStatus::BadSignature: return i2p::data::SybilFamilyStatus::BadSignature;
+				case i2p::data::FamilyVerificationStatus::UnsupportedKey: return i2p::data::SybilFamilyStatus::UnsupportedKey;
 			}
 			return i2p::data::SybilFamilyStatus::UnknownFamily;
 		}
