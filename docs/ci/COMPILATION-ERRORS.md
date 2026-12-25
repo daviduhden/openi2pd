@@ -3138,3 +3138,19 @@ pending on `0ab2d8347`.
 
 No compiler, configure or test was run locally for these corrections; exact
 new-run results are pending final manual CI.
+
+## December 25b continuation compile fixes (2026-12-25, static)
+
+Run `51814628802` Packaging Container image job `160187346978` on
+`1ec6a42b4` stopped in the Release i2pd build while compiling
+`daemon/SybilAdapter.cpp` because the adapter used `SybilVersion`,
+`SybilFamilyStatus`, `SybilAnalysisRequest`, `SybilLocalDestination` and
+`SybilRouterFacts` unqualified inside `i2p::daemon` (they live in
+`i2p::data`). Run `51814605393` Linux install-components job
+`160187273605` then exposed `daemon/Daemon.cpp` free function
+`ExecuteAdminCommand` using the member-only `d->sybilMutex`/`d->sybilService`
+for the Sybil admin trigger. `6596e1cca` qualifies the analyzer types and
+`f87b392f9` routes the trigger through the public
+`Daemon.RequestSybilRun` method. No local compiler was run for these
+corrections; fresh manual compilation/tests on the corrected revision
+remain pending.
