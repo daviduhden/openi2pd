@@ -3277,16 +3277,20 @@ namespace data
 					// RouterInfos older than one hour, except our own. Apply
 					// the rule only here, not to LeaseSet or Meta LS replies.
 					// Allow the two-minute rejection threshold for clock skew.
-					bool isSelf = ident == i2p::context.GetIdentHash ();
+					const bool isSelf = ident == i2p::context.GetIdentHash ();
+					const bool answerAllQueries = context.IsFloodfill ();
 					uint64_t maxAge = (uint64_t)NETDB_FLOODFILL_EXPIRATION_TIMEOUT * 1000LL
 						+ (uint64_t)NETDB_EXPIRATION_TIMEOUT_THRESHOLD * 1000LL;
-					if (isSelf || router->GetTimestamp () + maxAge >= nowMs)
+					if (ShouldAnswerCachedRouterInfo (answerAllQueries, isSelf,
+							router->GetTimestamp (), maxAge, nowMs))
 					{
 						LogPrint (eLogDebug, "NetDb: Requested RouterInfo ", key, " found");
 						if (PopulateRouterInfoBuffer (router)) replyMsg = CreateDatabaseStoreMsg (router);
 					}
-					else
+					else if (answerAllQueries)
 						LogPrint (eLogDebug, "NetDb: Requested RouterInfo ", key, " is too old, not sent");
+					else
+						LogPrint (eLogDebug, "NetDb: Non-floodfill does not answer cached RouterInfo ", key);
 				}
 			}
 

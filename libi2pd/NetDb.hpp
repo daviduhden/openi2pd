@@ -403,6 +403,20 @@ namespace data
 	}
 
 	/*
+	 * Java HandleDatabaseLookupMessageJob answers its own RouterInfo from
+	 * any role but returns another cached RouterInfo only when floodfill
+	 * answering is enabled and the entry is within the RouterInfo expiry
+	 * delay. A non-floodfill falls through to the closest-router reply.
+	 */
+	inline bool ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf,
+		uint64_t timestampMs, uint64_t maxAgeMs, uint64_t nowMs) noexcept
+	{
+		if (isSelf) return true;
+		if (!floodfillEnabled) return false;
+		return timestampMs >= nowMs || nowMs - timestampMs <= maxAgeMs;
+	}
+
+	/*
 	 * Delivery path of a DatabaseStore/DatabaseLookup.
 	 *
 	 * Java's InboundMessageDistributor treats a message that crossed an

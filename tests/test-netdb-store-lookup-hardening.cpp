@@ -15,6 +15,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1004,6 +1005,25 @@ void TestFloodfillGoAwayPredicates ()
 	assert (ShouldSendLookupGoAway (false));
 }
 
+void TestCachedRouterInfoLookupGate ()
+{
+	constexpr uint64_t now = 2'000'000'000'000ULL;
+	constexpr uint64_t maxAge = 3'600'000ULL + 120'000ULL;
+	// Own RouterInfo is always answered regardless of role or age.
+	assert (ShouldAnswerCachedRouterInfo (false, true, 0, maxAge, now));
+	assert (ShouldAnswerCachedRouterInfo (true, true, 0, maxAge, now));
+	// Non-floodfill never answers another cached RouterInfo.
+	assert (!ShouldAnswerCachedRouterInfo (false, false, now, maxAge, now));
+	assert (!ShouldAnswerCachedRouterInfo (false, false, now - 1000, maxAge, now));
+	// Floodfill answers within the expiry delay, including equality and
+	// future timestamps without overflow.
+	assert (ShouldAnswerCachedRouterInfo (true, false, now, maxAge, now));
+	assert (ShouldAnswerCachedRouterInfo (true, false, now - 1000, maxAge, now));
+	assert (ShouldAnswerCachedRouterInfo (true, false, now - maxAge, maxAge, now));
+	assert (!ShouldAnswerCachedRouterInfo (true, false, now - maxAge - 1, maxAge, now));
+	assert (ShouldAnswerCachedRouterInfo (true, false, std::numeric_limits<uint64_t>::max (), maxAge, now));
+}
+
 void TestDatabaseLookupReplyKeyParser ()
 {
 	DatabaseLookupReplyKey parsed;
@@ -1091,6 +1111,7 @@ int main ()
 	TestNonFloodfillLeaseSetStore ();
 	TestRequestDestinationBuildsCompletion ();
 	TestFloodfillGoAwayPredicates ();
+	TestCachedRouterInfoLookupGate ();
 	TestDatabaseLookupReplyKeyParser ();
 	return 0;
 }
