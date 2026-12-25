@@ -13,6 +13,7 @@
 #include <array>
 #include <cassert>
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -144,6 +145,15 @@ void RunUntil (boost::asio::io_context & service, i2p::stream::Stream & stream, 
 		}
 		service.poll ();
 	}
+	if (!done (output))
+	{
+		std::fprintf (stderr, "RunUntil failed: output=%zu bytes, stopped=%d\n", output.size (),
+			static_cast<int> (service.stopped ()));
+		for (const unsigned char ch : output)
+			std::fprintf (stderr, "%c", (ch >= 0x20 && ch < 0x7f) ? ch : '.');
+		std::fprintf (stderr, "\n");
+		output.clear ();
+	}
 	assert (done (output));
 }
 
@@ -262,8 +272,13 @@ void CheckDeniedSecondRequest (Fixture & fixture)
 
 int main ()
 {
-	Fixture fixture;
-	CheckTwoRequestKeepAlive (fixture);
-	CheckDeniedSecondRequest (fixture);
+	{
+		Fixture fixture;
+		CheckTwoRequestKeepAlive (fixture);
+	}
+	{
+		Fixture fixture;
+		CheckDeniedSecondRequest (fixture);
+	}
 	return 0;
 }

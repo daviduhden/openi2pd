@@ -301,7 +301,7 @@ void TestPeerListParsing ()
 	assert (same (ParseStreamingPeerToken (b32 + ".b32.i2p.alt")));
 	assert (!ParseStreamingPeerToken (""));
 	assert (!ParseStreamingPeerToken ("not-a-hash"));
-	assert (!ParseStreamingPeerToken (std::string (52, 'a')));
+	assert (!ParseStreamingPeerToken (std::string (52, '1')));
 	assert (!ParseStreamingPeerToken (b32 + "x"));
 	assert (!ParseStreamingPeerToken (destination.substr (0, destination.size () - 2)));
 	assert (!ParseStreamingPeerToken ("127.0.0.1"));

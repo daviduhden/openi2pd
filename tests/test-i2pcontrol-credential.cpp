@@ -817,14 +817,14 @@ void TestNoSecretLogging ()
 
 void TestSettingsSavedResponse ()
 {
-	bool first = true;
+	bool first = false;
 	std::ostringstream saved;
 	saved << "\"i2pcontrol.password\":null";
 	i2p::client::AppendI2PControlSettingsSaved (saved, first, true);
 	Check (saved.str () == "\"i2pcontrol.password\":null,\"SettingsSaved\":true",
 		"saved password response keeps key and boolean");
 
-	bool unchangedFirst = true;
+	bool unchangedFirst = false;
 	std::ostringstream unchanged;
 	unchanged << "\"i2pcontrol.password\":null";
 	i2p::client::AppendI2PControlSettingsSaved (unchanged, unchangedFirst, false);

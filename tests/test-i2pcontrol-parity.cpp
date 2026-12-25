@@ -398,7 +398,7 @@ int main ()
 
 	// --- Password response and default-password listener policy --------
 	{
-		bool first = true;
+		bool first = false;
 		std::ostringstream saved;
 		saved << "\"i2pcontrol.password\":null";
 		i2p::client::AppendI2PControlSettingsSaved (saved, first, true);

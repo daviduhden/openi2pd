@@ -642,7 +642,8 @@ void TestReliabilityNoneAndNonceZero ()
 	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, message.data (), message.size ());
 	auto frame = ReadFrameOfType (socket, I2CP_MESSAGE_PAYLOAD_MESSAGE);
 	assert (frame.size () == 13 && bufbe16toh (frame.data ()) == childID);
-	assert (bufbe32toh (frame.data () + 6) == 3 && frame[12] == payload[0]);
+	assert (bufbe32toh (frame.data () + 6) == 3);
+	assert (frame[10] == payload[0] && frame[11] == payload[1] && frame[12] == payload[2]);
 	Barrier (socket);
 	server.Stop ();
 }
