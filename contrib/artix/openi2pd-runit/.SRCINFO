@@ -5,6 +5,7 @@ pkgbase = openi2pd-runit
 	url = https://github.com/daviduhden/openi2pd
 	arch = any
 	license = BSD-3-Clause
+	depends = bash
 	depends = openi2pd
 	depends = runit
 	provides = init-openi2pd

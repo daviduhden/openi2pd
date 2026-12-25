@@ -11068,6 +11068,9 @@ and the standard packaging jobs. Arch/Artix jobs `159803234034`,
 root PATH `/usr/sbin` symlink made script interpreter `perl` unresolved, and
 Artix hook dependencies `esysusers`/`etmpfiles` are invisible to namcap.
 `contrib/ci/arch-build-test.sh` now invokes `/usr/bin/namcap` with canonical
-`PATH=/usr/bin:/bin` and classifies only exact Artix hook warnings (TF-1008,
-`TEST-046`), with self-test coverage; docs/skills/checker updated. Awaiting
-fresh Arch/Artix validation.
+`PATH=/usr/bin:/bin` and classifies only exact package-scoped Artix hook and
+split-package dependency warnings, with `bash` added to `openi2pd-runit`
+(TF-1008, `TEST-046`); docs/skills/checker updated. A follow-up arch run
+`51703358797` fixed base/tools but exposed the split TUI/init warnings and
+runit script interpreter; final retry is pending after the last
+classification/dependency update.

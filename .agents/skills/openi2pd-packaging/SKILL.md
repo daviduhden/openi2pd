@@ -666,10 +666,13 @@ of manager startup and of the existing start-limit settings.
 - Namcap 3.6 run as root resolves `#!/usr/bin/env perl` through `/usr/sbin`
   (a symlink to `/usr/bin` on Arch) and reports `perl` as uninstalled/not
   needed (FS#66430); invoke `/usr/bin/namcap` with `PATH=/usr/bin:/bin`.
-  Namcap cannot see Artix pacman hook dependencies, so classify only the
-  exact `esysusers`/`etmpfiles` hook-dependency warnings as known false
-  positives and keep all other warnings against the strict budget; test both
-  acceptance and unknown-warning rejection in `--self-test`.
+  Namcap cannot see Artix pacman hook or data-only split package
+  relationships, so classify only exact package-scoped `esysusers`/`etmpfiles`
+  warnings for the base recipes and the `openi2pd`/manager dependency warnings
+  for `openi2pd-tui`/`openi2pd-git-tui` and the init packages; keep all other
+  warnings against the strict budget, declare `bash` for runit `/bin/sh`
+  scripts, and test accepted, wrong-package and unknown-warning rejection in
+  `--self-test`.
 - `tools/test-perl-install.cmake` installs `Tools`; when
   `I2PD_INSTALL_DOCS=ON` the shared `LICENSE.i2pd-tools` belongs to
   `Documentation`, so the test must install that component too before checking

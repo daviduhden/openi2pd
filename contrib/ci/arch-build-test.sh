@@ -44,21 +44,70 @@ pacman_install() {
 }
 
 is_known_namcap_false_positive() {
-  case "$1" in
-    # Artix's esysusers/etmpfiles pacman hooks own the dependency;
-    # namcap only inspects ELF/script references and cannot see hooks.
-    *" W: Dependency included, but may not be needed ('esysusers')" | \
-    *" W: Dependency included, but may not be needed ('etmpfiles')")
-      return 0
+  local package_name=$1 line=$2
+  local prefix="$package_name W: "
+  case "$package_name" in
+    openi2pd | openi2pd-git)
+      # Artix's esysusers/etmpfiles pacman hooks own the dependency;
+      # namcap only inspects ELF/script references and cannot see hooks.
+      case "$line" in
+        "$prefix""Dependency included, but may not be needed ('esysusers')" | \
+        "$prefix""Dependency included, but may not be needed ('etmpfiles')")
+          return 0
+          ;;
+      esac
       ;;
-    *)
-      return 1
+    openi2pd-tui | openi2pd-git-tui)
+      # The TUI split is a client for the local router package; its
+      # dependency is a package relationship, not an ELF library link.
+      case "$line" in
+        "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
+        "$prefix""Dependency included, but may not be needed ('openi2pd-git')")
+          return 0
+          ;;
+      esac
+      ;;
+    openi2pd-openrc)
+      case "$line" in
+        "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
+        "$prefix""Dependency included, but may not be needed ('openrc')")
+          return 0
+          ;;
+      esac
+      ;;
+    openi2pd-runit)
+      case "$line" in
+        "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
+        "$prefix""Dependency included, but may not be needed ('runit')")
+          return 0
+          ;;
+      esac
+      ;;
+    openi2pd-s6)
+      case "$line" in
+        "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
+        "$prefix""Dependency included, but may not be needed ('execline')" | \
+        "$prefix""Dependency included, but may not be needed ('s6')" | \
+        "$prefix""Dependency included, but may not be needed ('s6-rc')")
+          return 0
+          ;;
+      esac
+      ;;
+    openi2pd-dinit)
+      case "$line" in
+        "$prefix""Dependency included, but may not be needed ('openi2pd')" | \
+        "$prefix""Dependency included, but may not be needed ('dinit')")
+          return 0
+          ;;
+      esac
       ;;
   esac
+  return 1
 }
 
 check_namcap_output() {
   local package_file=$1 log_file=$2 warning_budget=$3
+  local package_name=${4:-fixture}
   local errors=0 warnings=0 known=0 line
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
@@ -67,7 +116,7 @@ check_namcap_output() {
         printf 'arch-build-test: namcap error: %s\n' "$line" >&2
         ;;
       "W: "* | *" W: "*)
-        if is_known_namcap_false_positive "$line"; then
+        if is_known_namcap_false_positive "$package_name" "$line"; then
           known=$((known + 1))
         else
           warnings=$((warnings + 1))
@@ -130,14 +179,30 @@ self_test() {
     fail "self-test rejected a namcap warning within an explicit budget"
   printf "openi2pd W: Dependency included, but may not be needed ('esysusers')\nopeni2pd W: Dependency included, but may not be needed ('etmpfiles')\n" \
     >"$directory/namcap-known.log"
-  check_namcap_output fixture "$directory/namcap-known.log" 0 \
+  check_namcap_output fixture "$directory/namcap-known.log" 0 openi2pd \
     >/dev/null 2>&1 ||
     fail "self-test rejected the classified Artix hook dependency warning"
+  printf "openi2pd-runit W: Dependency included, but may not be needed ('runit')\n" \
+    >"$directory/namcap-known-split.log"
+  check_namcap_output fixture "$directory/namcap-known-split.log" 0 openi2pd-runit \
+    >/dev/null 2>&1 ||
+    fail "self-test rejected the classified init split dependency warning"
+  printf "openi2pd-dinit W: Dependency included, but may not be needed ('dinit')\n" \
+    >"$directory/namcap-known-dinit.log"
+  check_namcap_output fixture "$directory/namcap-known-dinit.log" 0 openi2pd-dinit \
+    >/dev/null 2>&1 ||
+    fail "self-test rejected the classified dinit split dependency warning"
   printf "openi2pd W: Dependency included, but may not be needed ('systemd')\n" \
     >"$directory/namcap-unknown-hook.log"
-  if check_namcap_output fixture "$directory/namcap-unknown-hook.log" 0 \
+  if check_namcap_output fixture "$directory/namcap-unknown-hook.log" 0 openi2pd \
     >/dev/null 2>&1; then
     fail "self-test accepted an unknown dependency warning"
+  fi
+  printf "openi2pd-runit W: Dependency included, but may not be needed ('esysusers')\n" \
+    >"$directory/namcap-wrong-package.log"
+  if check_namcap_output fixture "$directory/namcap-wrong-package.log" 0 openi2pd-runit \
+    >/dev/null 2>&1; then
+    fail "self-test accepted a classified warning for the wrong package"
   fi
   : >"$directory/namcap-clean.log"
   check_namcap_output fixture "$directory/namcap-clean.log" 0 \
@@ -678,7 +743,7 @@ inspect_packages() {
     [ "$namcap_status" -eq 0 ] ||
       fail "namcap failed for $(basename "$package_file") with status $namcap_status"
     check_namcap_output "$package_file" "$namcap_log" \
-      "$namcap_max_warnings" ||
+      "$namcap_max_warnings" "$(package_name_from_file "$package_file")" ||
       fail "namcap diagnostic check failed for $(basename "$package_file")"
   done
 }

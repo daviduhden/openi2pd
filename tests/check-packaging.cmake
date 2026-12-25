@@ -596,6 +596,10 @@ assert_contains("${arch_build_script}" "PATH=/usr/bin:/bin /usr/bin/namcap"
   "Arch/Artix validation must run namcap with canonical interpreter lookup")
 assert_contains("${arch_build_script}" "is_known_namcap_false_positive"
   "Arch/Artix validation must classify Artix hook dependency false positives")
+assert_contains("${arch_build_script}" "openi2pd-runit)"
+  "Arch/Artix validation must keep init split package false positives scoped")
+assert_contains("${arch_build_script}" "openi2pd-dinit)"
+  "Arch/Artix validation must scope dinit split package false positives")
 assert_contains("${arch_build_script}" "known_false_positives=%d"
   "Arch/Artix validation must report classified namcap false positives")
 assert_contains("${arch_build_script}" "package_name_sets_match"

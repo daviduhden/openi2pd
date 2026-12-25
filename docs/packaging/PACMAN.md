@@ -115,9 +115,11 @@ set equals the `.SRCINFO` pkgname list, and extracts payloads to reject
 embedded temporary build paths. Namcap runs with `PATH=/usr/bin:/bin` so
 root's `/usr/sbin` symlink cannot make `which perl` resolve to an unowned
 path (`i2pdctl` interpreter ownership; namcap FS#66430). The exact Artix
-hook-dependency warnings for `esysusers`/`etmpfiles` are counted as known
-false positives and do not consume `NAMCAP_MAX_WARNINGS`; every other
-warning still must fit the zero budget. `contrib/ci/arch-build-test.sh --self-test`
+hook-dependency warnings for `esysusers`/`etmpfiles` and per-package
+relationship warnings for the split TUI/init service packages are counted
+as known false positives and do not consume `NAMCAP_MAX_WARNINGS`; every
+other warning still must fit the zero budget. The runit service package
+explicitly depends on `bash` for its `/bin/sh` scripts. `contrib/ci/arch-build-test.sh --self-test`
 exercises those helper predicates. The `packaging.yml` service-contract
 job shell-checks every PKGBUILD with `bash -n`. If a recipe adds a field
 the updater/checker does not know, update the script and the recipe
