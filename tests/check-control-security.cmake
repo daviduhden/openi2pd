@@ -2525,21 +2525,88 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 foreach(required IN ITEMS
-    "PROTOCOL_VERSION = 7"
+    "PROTOCOL_VERSION = 8"
     "RouterStorageReadRequest = 46"
-    "RouterStorageReadReply = 47")
+    "RouterStorageReadReply = 47"
+    "DataStorageListRequest = 48"
+    "DataStorageListReply = 49"
+    "MAX_PRIVATE_INPUT_SELECTOR_SIZE = 96"
+    "MAX_PRIVATE_INPUT_REQUEST_SIZE"
+    "MAX_PRIVATE_INPUT_REPLY_SIZE"
+    "MAX_DATA_STORAGE_LIST_ENTRIES = 1024"
+    "EncodeReadPrivateInput"
+    "DecodeReadPrivateInput"
+    "EncodeDataStorageListRequest"
+    "DecodeDataStorageListRequest"
+    "EncodeDataStorageListReply"
+    "DecodeDataStorageListReply")
   string(FIND "${privsep_protocol}" "${required}" router_read_contract)
   if(router_read_contract EQUAL -1)
-    message(FATAL_ERROR "Router storage read protocol contract missing: ${required}")
+    message(FATAL_ERROR "Router storage read/Protocol v8 contract missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS
     "StorageArtifact::I2PControlCredential"
     "I2P_CONTROL_CREDENTIAL_LEAF"
-    "I2P_CONTROL_CREDENTIAL_ABSENT")
+    "I2P_CONTROL_CREDENTIAL_ABSENT"
+    "SybilBlocklist = 15"
+    "SybilReport = 16"
+    "SYBIL_STORAGE_DIR"
+    "SYBIL_STORAGE_BLOCKLIST_LEAF"
+    "SYBIL_STORAGE_BLOCKLIST_MAX = 1024 * 1024"
+    "SYBIL_STORAGE_BLOCKLIST_ABSENT = \"SYB0\""
+    "SYBIL_STORAGE_REPORT_MAX = 1024 * 1024"
+    "SYBIL_STORAGE_REPORT_LIST_LIMIT = 1024"
+    "SYBIL_STORAGE_REPORT_SCAN_LIMIT = 4096"
+    "MAX_PRIVATE_INPUT_LIMIT = 1024 * 1024"
+    "ArtifactLister"
+    "ListSybilReports"
+    "ParseSybilStorageReportEpoch"
+    "FormatSybilStorageReportName")
   string(FIND "${persistent_storage_header}" "${required}" credential_artifact_contract)
   if(credential_artifact_contract EQUAL -1)
-    message(FATAL_ERROR "I2PControl credential artifact contract missing: ${required}")
+    message(FATAL_ERROR "Persistent storage v8/Sybil artifact contract missing: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/libi2pd/PrivateInput.h" private_input_header)
+file(READ "${PROJECT_ROOT}/privsep/DataStorage.h" data_storage_header)
+file(READ "${PROJECT_ROOT}/privsep/DataStorage.cpp" data_storage_source)
+foreach(required IN ITEMS
+    "SplitPrivateInputName"
+    "OpenPrivateInputDirectory"
+    "MAX_PRIVATE_INPUT_LIMIT")
+  string(FIND "${private_input_header}" "${required}" private_input_contract)
+  if(private_input_contract EQUAL -1)
+    message(FATAL_ERROR "Private input nested-path/max-limit contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ListReports"
+    "ListSybilReports")
+  string(FIND "${data_storage_header}\n${persistent_storage_header}" "${required}" data_storage_list_contract)
+  if(data_storage_list_contract EQUAL -1)
+    message(FATAL_ERROR "Data storage list contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "DataStorageListRequest"
+    "DataStorageListReply"
+    "ListSybilReportsInDirectory"
+    "ArtifactSubdirectory"
+    "ParseSybilStorageReportEpoch")
+  string(FIND "${data_storage_source}" "${required}" data_storage_source_list_contract)
+  if(data_storage_source_list_contract EQUAL -1)
+    message(FATAL_ERROR "Data storage list/artifact source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "DirectListSybilReports"
+    "OpenDirectChildDirectory"
+    "SYBIL_STORAGE_BLOCKLIST_ABSENT"
+    "ListSybilReports (std::vector<uint64_t> & epochs, bool & truncated)")
+  string(FIND "${persistent_storage_source}" "${required}" persistent_storage_list_source_contract)
+  if(persistent_storage_list_source_contract EQUAL -1)
+    message(FATAL_ERROR "Direct Sybil storage/list contract missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS
@@ -2612,10 +2679,31 @@ foreach(required IN ITEMS
     "std::jthread m_Thread"
     "RequestRun"
     "ComputeInitialDelayMs"
+    "ComputeScheduledDelayMs"
+    "latestPersistedReportMs"
+    "persistReports"
+    "loadBlocklist"
+    "persistBlocklist"
+    "m_PersistReport"
+    "m_PersistBlocklist"
+    "IsStopped"
+    "Sybil: Report persistence failed"
+    "Sybil: Blocklist persistence failed"
     "m_Stopped")
   string(FIND "${sybil_service_header}\n${sybil_service_source}" "${required}" sybil_service_contract)
   if(sybil_service_contract EQUAL -1)
     message(FATAL_ERROR "Sybil service lifecycle contract missing: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/libi2pd/Config.cpp" sybil_config_source)
+foreach(required IN ITEMS
+    "sybil.persistreports"
+    "sybil.retentionhours"
+    "sybil.loadblocklist"
+    "sybil.persistblocklist")
+  string(FIND "${sybil_config_source}" "${required}" sybil_config_contract)
+  if(sybil_config_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil persistence config option missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS
@@ -2700,6 +2788,159 @@ if(identicon_active)
   message(FATAL_ERROR "Identicon renderer must not emit active SVG content")
 endif()
 
+file(READ "${PROJECT_ROOT}/libi2pd/TuiProtocol.h" identity_art_protocol)
+file(READ "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp" identity_art_daemon)
+file(READ "${PROJECT_ROOT}/tui/main.cpp" identity_art_tui)
+foreach(required IN ITEMS
+    "IDENTITY-ART"
+    "IDENTITY_ART_LINE_COUNT = 11"
+    "IDENTITY_ART_LINE_COLUMNS = 19"
+    "IDENTITY_ART_MAX_RENDERED_BYTES = 4096"
+    "IDENTITY_ART_MAX_RESPONSE_BYTES = 8 * 1024"
+    "IdentityArtSubject"
+    "IsPublicIdentityArtServiceKind"
+    "EncodeIdentityArtPayload"
+    "ParseIdentityArtPayload"
+    "IdentityArtFits"
+    "art.subject"
+    "art.line.")
+  string(FIND "${identity_art_protocol}" "${required}" identity_art_protocol_contract)
+  if(identity_art_protocol_contract EQUAL -1)
+    message(FATAL_ERROR "Identity-art TUI protocol contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ResolveIdentityArtRouterHash"
+    "ResolveIdentityArtServiceHash"
+    "BuildIdentityArt"
+    "RenderRandomArt"
+    "\"SHA\", 256, false, { }"
+    "IsPublicIdentityArtServiceKind"
+    "RequestType::IdentityArt")
+  string(FIND "${identity_art_daemon}" "${required}" identity_art_daemon_contract)
+  if(identity_art_daemon_contract EQUAL -1)
+    message(FATAL_ERROR "Identity-art daemon contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "LoadIdentityArt"
+    "DrawIdentityArt"
+    "IDENTITY-ART router"
+    "IDENTITY-ART service "
+    "Visual aid only, not identity proof"
+    "IdentityArtDisplayLine"
+    "IdentityArtFits")
+  string(FIND "${identity_art_tui}" "${required}" identity_art_tui_contract)
+  if(identity_art_tui_contract EQUAL -1)
+    message(FATAL_ERROR "Identity-art TUI presentation contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "RenderIdenticonSvg|<svg|WebView" identity_art_active "${identity_art_daemon}\n${identity_art_tui}")
+if(identity_art_active)
+  message(FATAL_ERROR "Identity-art terminal path must not render active SVG/HTML")
+endif()
+foreach(required IN ITEMS
+    "IDENTITY-ICON"
+    "IDENTITY_ICON_SIZE = 128"
+    "IDENTITY_ICON_PATCH_COUNT = 9"
+    "IdentityIconResponse"
+    "EncodeIdentityIconPayload"
+    "ParseIdentityIconPayload")
+  string(FIND "${identity_art_protocol}" "${required}" identity_icon_protocol_contract)
+  if(identity_icon_protocol_contract EQUAL -1)
+    message(FATAL_ERROR "Identity-icon TUI protocol contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "BuildIdentityIcon"
+    "JavaArraysHashCode"
+    "DescribeIdenticon"
+    "DescribeIdenticonPatch"
+    "RequestType::IdentityIcon"
+    "identity icon unavailable")
+  string(FIND "${identity_art_daemon}" "${required}" identity_icon_daemon_contract)
+  if(identity_icon_daemon_contract EQUAL -1)
+    message(FATAL_ERROR "Identity-icon daemon contract missing: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/i2pd_android.cpp" identity_art_android_jni)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/IdenticonView.java" identity_icon_view)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RuntimeAdminFragment.java" identity_art_android_fragment)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RuntimeAdminPolicy.java" identity_art_android_policy)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterControlOp.java" identity_art_android_op)
+foreach(required IN ITEMS
+    "case Type::IdentityArt:"
+    "case Type::IdentityIcon:")
+  string(FIND "${identity_art_android_jni}" "${required}" identity_icon_jni_contract)
+  if(identity_icon_jni_contract EQUAL -1)
+    message(FATAL_ERROR "Android identity visual JNI admission missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "IDENTITY-(ART|ICON) router"
+    "IDENTITY-(ART|ICON) service [0-9a-f]{32}")
+  string(FIND "${identity_art_android_op}" "${required}" identity_icon_op_contract)
+  if(identity_icon_op_contract EQUAL -1)
+    message(FATAL_ERROR "Android identity visual allowlist missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "record IdentityArt"
+    "record IdentityIcon"
+    "record IdentityIconPatch"
+    "static IdentityArt identityArt(String raw)"
+    "static IdentityIcon identityIcon(String raw)")
+  string(FIND "${identity_art_android_policy}" "${required}" identity_icon_policy_contract)
+  if(identity_icon_policy_contract EQUAL -1)
+    message(FATAL_ERROR "Android identity visual parser missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "IDENTITY-ICON service "
+    "IDENTITY-ART service "
+    "IdenticonView"
+    "setHorizontallyScrolling(true)"
+    "identity_art_trust_note")
+  string(FIND "${identity_art_android_fragment}" "${required}" identity_icon_fragment_contract)
+  if(identity_icon_fragment_contract EQUAL -1)
+    message(FATAL_ERROR "Android identity visual UI contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "Canvas"
+    "Path"
+    "onDraw")
+  string(FIND "${identity_icon_view}" "${required}" identity_icon_view_contract)
+  if(identity_icon_view_contract EQUAL -1)
+    message(FATAL_ERROR "Android Identicon Canvas view contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "WebView|RenderIdenticonSvg|<svg" identity_icon_active "${identity_icon_view}\n${identity_art_android_fragment}")
+if(identity_icon_active)
+  message(FATAL_ERROR "Android identity visuals must not use WebView/SVG/HTML")
+endif()
+foreach(resource IN ITEMS
+    "android/app/src/main/res/values/strings.xml"
+    "android/app/src/main/res/values-es/strings.xml"
+    "android/app/src/main/res/values-ru/strings.xml"
+    "android/app/src/main/res/values-zh-rCN/strings.xml")
+  file(READ "${PROJECT_ROOT}/${resource}" identity_art_strings)
+  foreach(required IN ITEMS
+      "identity_icon_title"
+      "identity_icon_unavailable"
+      "identity_icon_accessibility"
+      "identity_art_title"
+      "identity_art_hint"
+      "identity_art_unavailable"
+      "identity_art_accessibility"
+      "identity_art_trust_note")
+    string(FIND "${identity_art_strings}" "${required}" identity_art_string_contract)
+    if(identity_art_string_contract EQUAL -1)
+      message(FATAL_ERROR "Android identity visual string missing in ${resource}: ${required}")
+    endif()
+  endforeach()
+endforeach()
+
 file(READ "${PROJECT_ROOT}/libi2pd/TuiProtocol.h" torrent_create_protocol)
 file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsCreator.cpp" torrent_creator_source)
 file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsTunnel.cpp" torrent_tunnel_source)
@@ -2707,22 +2948,30 @@ file(READ "${PROJECT_ROOT}/libi2pd_client/Torrents.h" torrents_header_create)
 file(READ "${PROJECT_ROOT}/libi2pd_client/Torrents.cpp" torrents_source_create)
 foreach(required IN ITEMS
     "TORRENT-CREATE-V2"
+    "TORRENT-CREATE-V3"
     "MAX_TORRENT_CREATE_PIECE_LENGTH = 64ULL * 1024 * 1024"
     "MAX_TORRENT_CREATE_COMMENT_BYTES = 1024"
     "MAX_TORRENT_CREATE_CREATED_BY_BYTES = 255"
+    "MAX_TORRENT_CREATE_WEB_SEEDS = 32"
+    "MAX_TORRENT_CREATE_WEB_SEED_LENGTH = 2048"
     "DecodeMetainfoHex"
-    "invalid creation metadata")
+    "invalid creation metadata"
+    "invalid creation web seeds"
+    "createWebSeeds")
   string(FIND "${torrent_create_protocol}" "${required}" torrent_create_contract)
   if(torrent_create_contract EQUAL -1)
-    message(FATAL_ERROR "Torrent V2 metadata protocol contract missing: ${required}")
+    message(FATAL_ERROR "Torrent creation metadata protocol contract missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS
     "invalid creation comment"
     "invalid creation created-by"
     "invalid creation date"
+    "invalid creation web seeds"
     "metadata.creationDate = options.creationDate"
-    "metadata.comment = options.comment")
+    "metadata.comment = options.comment"
+    "metadata.webSeeds = options.webSeeds"
+    "IsValidTorrentCreationWebSeeds")
   string(FIND "${torrent_creator_source}" "${required}" torrent_creator_contract)
   if(torrent_creator_contract EQUAL -1)
     message(FATAL_ERROR "Torrent creation metadata validation missing: ${required}")
@@ -2731,9 +2980,11 @@ endforeach()
 foreach(required IN ITEMS
     "invalid creation comment"
     "invalid creation created-by"
+    "invalid creation web seeds"
     "GetSecondsSinceEpoch"
     "options.creationDate = creationDate"
-    "options.comment = command.createComment")
+    "options.comment = command.createComment"
+    "options.webSeeds = command.createWebSeeds")
   string(FIND "${torrent_tunnel_source}" "${required}" torrent_admission_contract)
   if(torrent_admission_contract EQUAL -1)
     message(FATAL_ERROR "Torrent creation admission contract missing: ${required}")
@@ -2742,10 +2993,34 @@ endforeach()
 foreach(required IN ITEMS
     "GetCreationDate"
     "m_CreationDate"
-    "else if (key == \"creation date\")")
+    "else if (key == \"creation date\")"
+    "IsValidTorrentCreationWebSeeds"
+    "MAX_TORRENT_WEB_SEEDS = 32"
+    "MAX_TORRENT_WEB_SEED_LENGTH = 2048"
+    "MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES = 16 * 1024"
+    "url-list")
   string(FIND "${torrents_header_create}\n${torrents_source_create}" "${required}" torrent_date_contract)
   if(torrent_date_contract EQUAL -1)
-    message(FATAL_ERROR "Torrent creation-date metadata contract missing: ${required}")
+    message(FATAL_ERROR "Torrent creation metadata contract missing: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp" torrent_create_daemon)
+file(READ "${PROJECT_ROOT}/tui/main.cpp" torrent_create_tui)
+foreach(required IN ITEMS
+    "command.createWebSeeds = request->createWebSeeds"
+    "RequestType::TorrentCreateV3")
+  string(FIND "${torrent_create_daemon}" "${required}" torrent_create_daemon_contract)
+  if(torrent_create_daemon_contract EQUAL -1)
+    message(FATAL_ERROR "Torrent creation daemon propagation missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "TORRENT-CREATE-V3"
+    "0 public 0 - - 0 "
+    "webSeedCount webSeedURL")
+  string(FIND "${torrent_create_tui}" "${required}" torrent_create_tui_contract)
+  if(torrent_create_tui_contract EQUAL -1)
+    message(FATAL_ERROR "Torrent creation TUI V3 contract missing: ${required}")
   endif()
 endforeach()
 
@@ -2755,6 +3030,12 @@ foreach(required IN ITEMS
     "MAX_ENTRIES = 64"
     "SecureBytes secret"
     "SecureBytes authKey"
+    "secretRequired = false"
+    "PERSISTED_MAX_FILE_SIZE = 64 * 1024"
+    "PERSISTED_MAX_LINE_LENGTH = 2048"
+    "SerializePersisted"
+    "LoadPersisted"
+    "StateRevision"
     "GetBySigningKey"
     "GetByDestinationHash"
     "GetByBlindedStoreHash"
@@ -2766,8 +3047,27 @@ foreach(required IN ITEMS
 endforeach()
 string(REGEX MATCH "ofstream|fopen|socket[(]|LogPrint" blind_cache_io "${blind_cache_source}")
 if(blind_cache_io)
-  message(FATAL_ERROR "Blind cache must stay memory-only and never log operands")
+  message(FATAL_ERROR "Blind cache codec must perform no file I/O and never log operands")
 endif()
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.cpp" blind_cache_netdb_validation)
+foreach(required IN ITEMS
+    "entry.secretRequired"
+    "key->RequiresSecret () != entry.secretRequired")
+  string(FIND "${blind_cache_netdb_validation}" "${required}" blind_cache_netdb_validation_contract)
+  if(blind_cache_netdb_validation_contract EQUAL -1)
+    message(FATAL_ERROR "Blind cache fail-closed validation missing: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.cpp" blind_cache_i2cp_conversion)
+foreach(required IN ITEMS
+    "converted.hasSecret = entry.secretRequired"
+    "ValidateI2CPBlindingInfoForStorage"
+    "update.blindedSigType = info.blindType")
+  string(FIND "${blind_cache_i2cp_conversion}" "${required}" blind_cache_i2cp_conversion_contract)
+  if(blind_cache_i2cp_conversion_contract EQUAL -1)
+    message(FATAL_ERROR "Blind cache I2CP marker/type contract missing: ${required}")
+  endif()
+endforeach()
 
 file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.h" i2cp_lease_header)
 file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.cpp" i2cp_lease_source)
@@ -2837,20 +3137,99 @@ foreach(required IN ITEMS
     "SYBIL_PROFILE_NEW_AGE_MS"
     "firstHeardAtMs"
     "lookupFailures"
-    "lookupEvents")
+    "lookupEvents"
+    "reasonPoints"
+    "SanitizeSybilReason")
   string(FIND "${sybil_analysis_header}" "${required}" sybil_analysis_contract)
   if(sybil_analysis_contract EQUAL -1)
     message(FATAL_ERROR "Sybil profile scoring contract missing: ${required}")
+  endif()
+endforeach()
+file(READ "${PROJECT_ROOT}/libi2pd/SybilPersistence.h" sybil_persistence_header)
+file(READ "${PROJECT_ROOT}/libi2pd/SybilPersistence.cpp" sybil_persistence_source)
+foreach(required IN ITEMS
+    "SYBIL_PERSIST_MAX_REPORT_COMPRESSED_BYTES"
+    "SYBIL_PERSIST_MAX_REPORT_UNCOMPRESSED_BYTES"
+    "SYBIL_PERSIST_MAX_REPORT_ENTRIES = 4096"
+    "SYBIL_PERSIST_MAX_GZIP_MEMBERS = 1024"
+    "SYBIL_PERSIST_MAX_BLOCKLIST_BYTES"
+    "SYBIL_PERSIST_LOAD_GRACE_MS"
+    "SYBIL_RETENTION_MIN_MS"
+    "FormatSybilReportFileName"
+    "ParseSybilReportFileName"
+    "SybilGzipCompress"
+    "SybilGzipDecompress"
+    "SerializeSybilReport"
+    "ParseSybilReport"
+    "ParseSybilBlocklist"
+    "FormatSybilBlocklist"
+    "MergeSybilBlocklist"
+    "PlanSybilReportRetention"
+    "HostnameSkipped")
+  string(FIND "${sybil_persistence_header}" "${required}" sybil_persistence_contract)
+  if(sybil_persistence_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil persistence codec contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "deflateInit2"
+    "inflateInit2"
+    "make_address"
+    "&#x25;")
+  string(FIND "${sybil_persistence_source}" "${required}" sybil_persistence_source_contract)
+  if(sybil_persistence_source_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil persistence source contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "ofstream|fopen|socket[(]|LogPrint|getaddrinfo|res_query" sybil_persistence_io "${sybil_persistence_source}")
+if(sybil_persistence_io)
+  message(FATAL_ERROR "Sybil persistence codec must stay pure and never log or resolve names")
+endif()
+file(READ "${PROJECT_ROOT}/libi2pd/SybilAnalysis.cpp" sybil_analysis_source)
+foreach(required IN ITEMS
+    "SanitizeSybilReason"
+    "reasonPoints.push_back")
+  string(FIND "${sybil_analysis_source}" "${required}" sybil_analysis_source_contract)
+  if(sybil_analysis_source_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil reason-points/sanitization contract missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS
     "GetRouterProfileIfExists"
     "IsSybilAddressBanEligible"
     "AddSybilAddressBan"
-    "timed address ban")
+    "timed address ban"
+    "ComputeScheduledDelayMs"
+    "LoadPersistedSybilBlocklist"
+    "ApplySybilBlocklistRecords"
+    "BuildMergedSybilBlocklistDocument"
+    "PersistSybilBlocklistAdditions"
+    "PersistSybilReport"
+    "GetLatestPersistedSybilReportMs"
+    "SYBIL_STORAGE_BLOCKLIST_ABSENT"
+    "WriteArtifact (i2p::data::StorageArtifact::SybilBlocklist"
+    "WriteArtifact (i2p::data::StorageArtifact::SybilReport"
+    "ListSybilReports"
+    "RemoveArtifact")
   string(FIND "${sybil_adapter_source}" "${required}" sybil_adapter_contract)
   if(sybil_adapter_contract EQUAL -1)
-    message(FATAL_ERROR "Sybil adapter blocking contract missing: ${required}")
+    message(FATAL_ERROR "Sybil adapter blocking/persistence contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "getaddrinfo|res_query|resolver|ofstream|fopen|AtomicWrite" sybil_adapter_forbidden "${sybil_adapter_source}")
+if(sybil_adapter_forbidden)
+  message(FATAL_ERROR "Sybil adapter must use artifact capabilities without DNS or direct file I/O")
+endif()
+file(READ "${PROJECT_ROOT}/daemon/Daemon.cpp" sybil_daemon_wiring)
+foreach(required IN ITEMS
+    "client->ListReports (epochs, truncated)"
+    "LoadPersistedSybilBlocklist (sybilNowMs)"
+    "GetLatestPersistedSybilReportMs ()"
+    "PersistSybilReport (report"
+    "PersistSybilBlocklistAdditions")
+  string(FIND "${sybil_daemon_wiring}" "${required}" sybil_daemon_contract)
+  if(sybil_daemon_contract EQUAL -1)
+    message(FATAL_ERROR "Daemon Sybil persistence wiring missing: ${required}")
   endif()
 endforeach()
 foreach(path IN ITEMS
@@ -2868,6 +3247,68 @@ foreach(required IN ITEMS
   string(FIND "${sybil_netdb_wiring}" "${required}" sybil_netdb_address_wired)
   if(sybil_netdb_address_wired EQUAL -1)
     message(FATAL_ERROR "NetDb Sybil address policy missing: ${required}")
+  endif()
+endforeach()
+
+file(READ "${PROJECT_ROOT}/libi2pd/LeaseSet.h" lease_receipt_header)
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.hpp" lease_receipt_netdb_header)
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.cpp" lease_receipt_netdb_source)
+file(READ "${PROJECT_ROOT}/libi2pd/Destination.h" lease_receipt_destination_header)
+file(READ "${PROJECT_ROOT}/libi2pd/Destination.cpp" lease_receipt_destination_source)
+foreach(required IN ITEMS
+    "struct LeaseSetReceipt"
+    "receivedAsPublished = false"
+    "receivedAsReply = false"
+    "MergeLeaseSetReceipt"
+    "MakeLeaseSetDatabaseStoreReceipt"
+    "IsLeaseSetPublished")
+  string(FIND "${lease_receipt_header}" "${required}" lease_receipt_header_contract)
+  if(lease_receipt_header_contract EQUAL -1)
+    message(FATAL_ERROR "LeaseSet receipt contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "struct LeaseSetCacheEntry"
+    "FindAnswerableLeaseSetForLookup"
+    "GetLeaseSetReceipt"
+    "GetNumPublishedLeaseSets"
+    "ShouldAnswerCachedRouterInfo"
+    "LeaseSetReceipt")
+  string(FIND "${lease_receipt_netdb_header}" "${required}" lease_receipt_netdb_header_contract)
+  if(lease_receipt_netdb_header_contract EQUAL -1)
+    message(FATAL_ERROR "NetDb LeaseSet receipt API missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MergeLeaseSetReceipt (it->second.receipt, incoming)"
+    "FindAnswerableLeaseSetForLookup (ident, nowMs)"
+    "ShouldAnswerCachedRouterInfo (answerAllQueries, isSelf"
+    "stored->second.receipt.receivedAsReply"
+    "InstallLeaseSetLocked (innerKey, decryptedInner, LeaseSetReceipt { }, now)"
+    "MakeLeaseSetDatabaseStoreReceipt (false)")
+  string(FIND "${lease_receipt_netdb_source}" "${required}" lease_receipt_netdb_source_contract)
+  if(lease_receipt_netdb_source_contract EQUAL -1)
+    message(FATAL_ERROR "NetDb LeaseSet receipt source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_REMOTE_LEASESETS = 750"
+    "struct RemoteLeaseSetEntry"
+    "GetRemoteLeaseSetReceipt"
+    "TrimRemoteLeaseSetsLocked")
+  string(FIND "${lease_receipt_destination_header}" "${required}" lease_receipt_destination_header_contract)
+  if(lease_receipt_destination_header_contract EQUAL -1)
+    message(FATAL_ERROR "Client LeaseSet receipt cache contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MergeRemoteLeaseSetReceiptLocked"
+    "IsRemoteLeaseSetNewer"
+    "TrimRemoteLeaseSetsLocked ()"
+    "MakeLeaseSetDatabaseStoreReceipt (matchedPending, false)")
+  string(FIND "${lease_receipt_destination_source}" "${required}" lease_receipt_destination_source_contract)
+  if(lease_receipt_destination_source_contract EQUAL -1)
+    message(FATAL_ERROR "Client LeaseSet receipt source contract missing: ${required}")
   endif()
 endforeach()
 
@@ -2933,17 +3374,117 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 
+file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/i2pd_android.cpp" address_conflict_android_jni)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterControlOp.java" address_conflict_android_op)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RuntimeAdminPolicy.java" address_conflict_android_policy)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/AddressBookFragment.java" address_conflict_android_fragment)
+foreach(required IN ITEMS
+    "case Type::AddressConflicts:"
+    "case Type::AdminAddressConflict:"
+    "if (!parsed->pageRevision) return NewStringChecked (env, \"\");")
+  string(FIND "${address_conflict_android_jni}" "${required}" address_conflict_android_jni_contract)
+  if(address_conflict_android_jni_contract EQUAL -1)
+    message(FATAL_ERROR "Android address-conflict JNI contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "\"ADDRESS-CONFLICTS\""
+    "\"ADDRESS-CONFLICTS 200\""
+    "conflictRequest(line)"
+    "RuntimeAdminPolicy.validAddressConflictCommand(line, true)"
+    "RuntimeAdminPolicy.validAddressConflictCommand(line, false)"
+    "\"ADMIN ADDRESS-CONFLICT-ADOPT \""
+    "\"ADMIN ADDRESS-CONFLICT-KEEP \""
+    "start = 29"
+    "start = 28"
+    "MAX_ADDRESS_CONFLICTS")
+  string(FIND "${address_conflict_android_op}" "${required}" address_conflict_android_op_contract)
+  if(address_conflict_android_op_contract EQUAL -1)
+    message(FATAL_ERROR "Android address-conflict operation allowlist missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_ADDRESS_CONFLICTS = 200"
+    "MAX_ADDRESS_CONFLICT_RESPONSE = 256 * 1024"
+    "record AddressConflict"
+    "record AddressConflictPage"
+    "addressConflicts(String raw)"
+    "conflictCommand(String revision, String name, String offered, boolean adopt)"
+    "validAddressConflictCommand(String line, boolean adopt)"
+    "conflictRow(String value, java.util.Set<String> keys)"
+    "unescapeField(String value)"
+    "addressHostName(String value)"
+    "addressLabel(String value)")
+  string(FIND "${address_conflict_android_policy}" "${required}" address_conflict_android_policy_contract)
+  if(address_conflict_android_policy_contract EQUAL -1)
+    message(FATAL_ERROR "Android address-conflict parser contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "loadConflicts()"
+    "showConflictList(RuntimeAdminPolicy.AddressConflictPage page)"
+    "showConflictActions(UiDialogEpoch.Token token"
+    "confirmConflict(UiDialogEpoch.Token token"
+    "submitConflict(UiDialogEpoch.Token token"
+    "ADDRESS-CONFLICTS 200"
+    "RuntimeAdminPolicy.conflictCommand("
+    "address_book_conflict_failed")
+  string(FIND "${address_conflict_android_fragment}" "${required}" address_conflict_android_fragment_contract)
+  if(address_conflict_android_fragment_contract EQUAL -1)
+    message(FATAL_ERROR "Android address-conflict UI contract missing: ${required}")
+  endif()
+endforeach()
+foreach(resource IN ITEMS
+    "android/app/src/main/res/values/strings.xml"
+    "android/app/src/main/res/values-es/strings.xml"
+    "android/app/src/main/res/values-ru/strings.xml"
+    "android/app/src/main/res/values-zh-rCN/strings.xml")
+  file(READ "${PROJECT_ROOT}/${resource}" address_conflict_android_strings)
+  foreach(required IN ITEMS
+      "address_book_conflicts"
+      "address_book_conflicts_loading"
+      "address_book_conflicts_empty"
+      "address_book_conflicts_truncated"
+      "address_book_conflict_actions"
+      "address_book_conflict_row"
+      "address_book_conflict_details"
+      "address_book_conflict_none"
+      "address_book_conflict_unknown_source"
+      "address_book_conflict_adopt"
+      "address_book_conflict_keep"
+      "address_book_conflict_adopt_confirm"
+      "address_book_conflict_keep_confirm"
+      "address_book_conflict_adopted"
+      "address_book_conflict_kept"
+      "address_book_conflict_failed")
+    string(FIND "${address_conflict_android_strings}" "${required}" address_conflict_android_string_contract)
+    if(address_conflict_android_string_contract EQUAL -1)
+      message(FATAL_ERROR "Android address-conflict string missing in ${resource}: ${required}")
+    endif()
+  endforeach()
+endforeach()
+
 file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentControl.java" android_torrent_create)
 file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafCreator.java" android_saf_create)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentsFragment.java" android_torrents_fragment)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/RouterService.java" android_router_service)
 file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/I2PD_JNI.java" android_jni_java)
 file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h" android_jni_header)
 file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/i2pd_android.cpp" android_jni_source)
 foreach(required IN ITEMS
     "createV2("
+    "createV3("
     "MAX_CREATE_COMMENT_BYTES = 1024"
     "MAX_CREATE_CREATED_BY_BYTES = 255"
+    "MAX_CREATE_WEB_SEEDS = 32"
+    "MAX_CREATE_WEB_SEED_LENGTH = 2048"
     "SAF_METADATA_PREFIX"
+    "SAF_METADATA_PREFIX_V2"
+    "!openi2pd-saf-meta-v2:"
     "validMetadataBytes"
+    "creationWebSeed("
+    "parseCreationWebSeeds("
+    "validateCreationWebSeeds("
     "TORRENT-CREATE-")
   string(FIND "${android_torrent_create}" "${required}" android_torrent_contract)
   if(android_torrent_contract EQUAL -1)
@@ -2953,19 +3494,51 @@ endforeach()
 foreach(required IN ITEMS
     "buildTorrentMetadata"
     "creationMetadata.comment"
-    "IsValidTorrentMetaText")
+    "creationMetadata.webSeeds = std::move (seedUrls)"
+    "IsValidTorrentMetaText"
+    "IsValidTorrentCreationWebSeeds"
+    "validateCreationWebSeeds"
+    "webSeedBytes")
   string(FIND "${android_saf_create}\n${android_jni_source}" "${required}" android_saf_contract)
   if(android_saf_contract EQUAL -1)
     message(FATAL_ERROR "Android SAF creation metadata contract missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS
-    "byte[] comment, byte[] createdBy"
-    "jbyteArray, jbyteArray"
-    "jbyteArray comment, jbyteArray createdBy")
-  string(FIND "${android_jni_java}\n${android_jni_header}\n${android_jni_source}" "${required}" android_jni_contract)
+    "case i2p::tui::RequestType::TorrentCreateV3:"
+    "jobjectArray webSeeds")
+  string(FIND "${android_jni_source}" "${required}" android_jni_source_contract)
+  if(android_jni_source_contract EQUAL -1)
+    message(FATAL_ERROR "Android JNI V3/web-seed contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "byte[] comment, byte[] createdBy, byte[][] webSeeds"
+    "jbyteArray, jbyteArray, jobjectArray"
+    "jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds")
+  string(FIND "${android_jni_java}\n${android_jni_header}\n${android_jni_source}\n${android_saf_create}" "${required}" android_jni_contract)
   if(android_jni_contract EQUAL -1)
     message(FATAL_ERROR "Android JNI creation metadata signature missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "webSeedLayout"
+    "bindPrivateWebSeedState("
+    "parseCreationWebSeeds("
+    "validateCreationWebSeeds("
+    "createV3("
+    "safCreationArguments(")
+  string(FIND "${android_torrents_fragment}" "${required}" android_torrents_fragment_contract)
+  if(android_torrents_fragment_contract EQUAL -1)
+    message(FATAL_ERROR "Android creation web-seed UI contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "options.webSeeds()"
+    "String[] webSeeds")
+  string(FIND "${android_router_service}" "${required}" android_router_service_contract)
+  if(android_router_service_contract EQUAL -1)
+    message(FATAL_ERROR "Android SAF web-seed propagation missing: ${required}")
   endif()
 endforeach()
 foreach(resource IN ITEMS
@@ -2977,7 +3550,10 @@ foreach(resource IN ITEMS
   foreach(required IN ITEMS
       "torrent_create_comment_invalid"
       "torrent_create_created_by_invalid"
-      "torrent_create_metadata_hint")
+      "torrent_create_metadata_hint"
+      "torrent_create_web_seeds_hint"
+      "torrent_create_web_seed_invalid"
+      "torrent_create_web_seeds_private")
     string(FIND "${android_creation_strings}" "${required}" android_creation_string_contract)
     if(android_creation_string_contract EQUAL -1)
       message(FATAL_ERROR "Android creation metadata string missing in ${resource}: ${required}")

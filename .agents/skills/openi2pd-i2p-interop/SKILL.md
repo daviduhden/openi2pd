@@ -1090,28 +1090,65 @@ a new advertised network capability.
   (1024 IPv4/256 IPv6) alongside 512 hash bans, rejecting own/reserved/
   private/loopback/multicast/hostname targets without DNS; combined
   `IsBlockedAddress` is enforced at transport/NTCP2/SSU2/netDb checks.
-  Java `blocklist-sybil.txt`/gzip report persistence remains pending.
-- The core `BlindCache` is a bounded 64-entry memory-only cache with
-  forward unblinded-key, destination-hash and current-day reverse
-  store-hash mappings, explicit UTC date rollover, deterministic oldest
-  eviction and `SecureBytes` secret/auth storage. NetDb owns the shared
-  cache and lazily rolls/prunes it at helper boundaries; I2CP BlindingInfo
-  converts millisecond expiries to Unix seconds (ceiling) and keeps
-  key-only entries out of destination-hash mapping; NetDb/Destination
-  decrypt cached encrypted LeaseSet2 entries into fresh inner destination
-  entries and create FLAG_BLINDED mappings; destination-bearing entries
-  forward sends; b33 cache misses create bounded default entries and can
-  return cached destination identities. Never hold cache locks across
-  crypto/logging and do not claim `router.blindcache.dat` persistence or
-  an explicit empty-FLAG_SECRET marker; wire blind-type preservation is
-  also pending.
+  The pure `SybilPersistence` module implements Java `PersistSybil`
+  file shapes: deterministic gzip `sybil-analysis/results/sybil-<epoch>.txt.gz`
+  with header/44-char base64 hash/finite double/% reasons (literal `%`
+  escaped `&#x25;`, exact entity decoded on read), blocklist
+  `sybil-analysis/blocklist-sybil.txt` with column-1 # comments,
+  max-expiry merge, canonical literal IPv4/IPv6/base64 keys and 5-minute
+  load grace, no DNS, plus retention planning (nonpositive disables,
+  max(age, 2*frequency), 60 s floor, 1024-delete cap). Native deviations:
+  strict finite doubles, deterministic sorting, canonical hash/keys,
+  bounded report/line/entry caps and exact-entity rewrite stability.
+  Daemon options `sybil.persistreports`, `sybil.retentionhours`,
+  `sybil.loadblocklist` and `sybil.persistblocklist` drive stop-gated
+  worker callbacks, persisted-cadence resume (latest + interval),
+  no-DNS loaded-key application respecting own/reserved/table caps,
+  max-expiry blocklist merge that refuses malformed/unrepresentable
+  existing files, and retention removal through artifact I/O only.
+  Protocol v8 kinds 15/16, private classes 22/23 and list types 48/49
+  carry these operations; UI exposure of persisted status and live
+  scheduling/storage/device validation remain pending.
+- The core `BlindCache` is a bounded 64-entry cache with forward
+  unblinded-key, destination-hash and current-day reverse store-hash
+  mappings, explicit UTC date rollover, deterministic oldest eviction and
+  `SecureBytes` secret/auth storage. NetDb owns the shared cache and
+  lazily rolls/prunes it at helper boundaries; I2CP BlindingInfo converts
+  millisecond expiries to Unix seconds (ceiling) and keeps key-only
+  entries out of destination-hash mapping; NetDb/Destination decrypt
+  cached encrypted LeaseSet2 entries into fresh inner destination entries
+  and create FLAG_BLINDED mappings; destination-bearing entries forward
+  sends; b33 cache misses create bounded default entries and can return
+  cached destination identities. The explicit empty-FLAG_SECRET marker is
+  preserved through I2CP/cache conversions and fails closed for
+  cache-derived keys/decryption; wire blind types are preserved and
+  unsupported types rejected rather than coerced. The pure Java-format
+  `router.blindcache.dat` codec (header, 8 comma fields, timestamp ms
+  semantics, canonical base64/identity checks, 64 KiB/64-entry caps) is
+  present, but atomic artifact storage/lifecycle wiring is still pending;
+  empty-marker entries cannot round-trip through Java's file format
+  (reload sees absent marker) and sub-second Java timestamps lose
+  precision at the whole-second native boundary. Never hold cache locks
+  across crypto/logging.
 - I2CP local LeaseSet authorization uses generation-fenced pending request
   receipts, bounded ordered lease snapshots, a five-failure exponential
   retry ladder (1..30 s), unchanged-lease suppression beyond a two-minute
   refresh margin and Java LS1/LS2 timestamp fudge. `Start()` reopens the
   request gate; stale/repeated completions and timers cannot overwrite a
-  successor. Legacy type-21 selection remains open because native does
-  not retain the handshake client version.
+  successor. NetDb/destination LeaseSet cache wrappers now keep immutable
+  receipt metadata (`receivedAsPublished`, `receivedAsReply`, optional
+  `receivedBy`) outside shared LeaseSet objects: validate candidate before
+  duplicate merge; merge precedence follows Java (incoming receivedBy
+  replaces stored and suppresses incoming RAR, otherwise RAR OR,
+  publication flag always OR); answer lookups only for current public
+  entries with RAP; protect RAR entries from cap trimming; install
+  encrypted-LS2 inner entries with all-false receipts; cap destination
+  cache at 750; duplicate/older valid pending completion returns the
+  cached LeaseSet. Main NetDb has no pending LeaseSet request index yet,
+  so all its LeaseSet stores are classified as unsolicited publications;
+  legacy type-21 selection remains open because native does not retain
+  the handshake client version. Reviewed Java-master `9b12ffe` additionally
+  gates non-self cached RouterInfo lookup replies on floodfill role.
 
 ## Do not
 

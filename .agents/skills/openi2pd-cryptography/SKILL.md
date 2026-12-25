@@ -621,11 +621,21 @@ cannot establish successful export of its private scalar.
   before retaining secret bytes; the bounded `BlindCache` keeps
   secret/auth material in `SecureBytes`, derives crypto outside its lock,
   uses seconds while I2CP announces milliseconds (ceiling conversion),
-  and fails closed on reverse/destination collisions. Encrypted LeaseSet2
-  cache decryption must pass the cached auth type as `expectedAuth`,
-  match the inner identity signing key to the cached unblinded key and
-  keep `router.blindcache.dat` persistence plus the explicit empty-secret
-  marker separate pending work.
+  and fails closed on reverse/destination collisions. The explicit
+  `secretRequired`/FLAG_SECRET marker (including empty required secrets)
+  is preserved through I2CP conversion and registry change detection and
+  fails closed in `BuildBlindingKeyFromCache`/`DecryptLeaseSet2FromCache`;
+  wire blind types are preserved/validated as RedDSA rather than coerced.
+  `BlindCache` now has a pure bounded Java-format line codec
+  (`SerializePersisted`/`LoadPersisted`, 64 entries, 64 KiB file, 2048-byte
+  line, strict canonical base64/identity/timestamp checks, state
+  revision). The Java file cannot represent an empty marker (reload loses
+  the marker) and millisecond precision floors/ceils to native seconds;
+  atomic artifact storage/lifecycle wiring for `router.blindcache.dat`
+  remains a follow-up. Encrypted LeaseSet2 cache decryption must pass the
+  cached auth type as `expectedAuth`, match the inner identity signing key
+  to the cached unblinded key, and never derive an unsecreted key for an
+  empty marker.
 
 ## Do not
 

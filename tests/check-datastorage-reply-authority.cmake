@@ -64,3 +64,28 @@ string(FIND "${reply_validation}" "channel.Send" replay)
 if(NOT replay LESS 0)
   message(FATAL_ERROR "Invalid storage reply must not replay the ambiguous operation")
 endif()
+
+# Report listing is a separate v8 request/reply family. Its client path
+# must correlate the typed Error, request ID, kind and worker generation
+# and retire the channel on malformed/uncorrelated replies instead of
+# replaying the list.
+string(FIND "${storage}" "bool ListReports (" list_begin)
+string(FIND "${storage}" "bool Exchange (" list_end)
+if(list_begin LESS 0 OR list_end LESS_EQUAL list_begin)
+  message(FATAL_ERROR "Data-storage list operation boundary missing")
+endif()
+math(EXPR list_length "${list_end} - ${list_begin}")
+string(SUBSTRING "${storage}" ${list_begin} ${list_length} list_operation)
+foreach(required IN ITEMS
+    "EncodeDataStorageListRequest (generation, kind)"
+    "if (!IsCorrelatedError (message, MessageType::DataStorageListRequest, id))"
+    "DecodeDataStorageListReply (message.payload)"
+    "decoded->kind != kind"
+    "IsCurrentDataStorageReply (decoded->generation, message.requestId, generation, id)"
+    "MarkRestart (\"uncorrelated worker error\", false);"
+    "MarkRestart (\"invalid or uncorrelated worker reply\", false);")
+  string(FIND "${list_operation}" "${required}" list_found)
+  if(list_found LESS 0)
+    message(FATAL_ERROR "Data-storage list reply authority missing: ${required}")
+  endif()
+endforeach()

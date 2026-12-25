@@ -314,6 +314,14 @@ affirmative keys in localized confirmation prompts.
   `std::string(...)` before concatenation (TUI status/footer builders do this).
   `check-i18n.cmake` rejects the unwrapped pattern in `tui/main.cpp`; a new
   rendering helper must follow the same shape.
+- The December 25e continuation added four-catalog keys for Android
+  address-book conflict review (`address_book_conflict_*`), Android/torrent
+  creation web-seed hints/errors (`torrent_create_web_seed*`), Android
+  identity visual aids (`identity_art_*`/`identity_icon_*`) and TUI
+  identity-art titles/footer/help (`Visual aid only...`, `Esc close`,
+  `Identity art unavailable`, `i`/`p` RandomArt help). Keep all four
+  catalogs synchronized and do not translate `RandomArt`, `Identicon`,
+  `SHA`, `Esc`, `i`/`p`, protocol verbs or URLs.
 
 ## Do not
 

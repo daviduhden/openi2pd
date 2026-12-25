@@ -120,18 +120,27 @@ before use; separators, NUL, `..`, drive colons, symlinked/hardlinked or
 foreign-owned targets are rejected, and writes use fixed staging slots plus an
 atomic no-follow replace.
 
-The current IPC envelope is protocol version 7. Version 6 added the Linux
-direct network workers; version 7 adds the Unix fixed-router-file read family
-on the router-storage worker. A configured router-storage worker or router
-signer requires the installed router persistence reader and fails startup
-without it; a version-6 worker rejects v7 frames. The data-storage inventory
-adds artifact kind 14 and private-input class 21 for the fixed private
-`i2pcontrol.passwd` leaf (maximum 1,024 bytes). The worker synthesizes the
-`I2P0` absence marker only for `ENOENT` at that leaf and rejects an existing
-file containing that marker, so a stored file cannot spoof absence. Pending
-staged credential chunks and credential reply buffers are cleansed on
-completion, cancellation and failure. The I2PControl TLS certificate/key
-pair is a separate pre-provisioned input and is not part of kind 14.
+The current IPC envelope is protocol version 8. Version 6 added the Linux
+direct network workers, version 7 the Unix fixed-router-file read family on
+the router-storage worker, and version 8 the data-storage Sybil report list
+types 48/49 plus a 96-byte private-input selector ceiling (legacy v6/v7
+private-input frames retain 49-byte selectors and 62/8,258-byte ceilings).
+A configured router-storage worker or router signer requires the installed
+router persistence reader and fails startup without it; a version-6 worker
+rejects v7/v8 frames. The data-storage inventory includes artifact kind 14 /
+class 21 for the fixed private `i2pcontrol.passwd` leaf (maximum 1,024
+bytes), kind 15 / class 22 for `sybil-analysis/blocklist-sybil.txt` (1 MiB,
+`SYB0` absence marker) and kind 16 / class 23 for canonical
+`sybil-analysis/results/sybil-<uint64>.txt.gz` reports (1 MiB). The worker
+synthesizes `I2P0`/`SYB0` absence markers only for `ENOENT` at their exact
+fixed leaves and rejects an existing file containing those marker bytes, so
+a stored file cannot spoof absence. Pending staged credential chunks and
+credential reply buffers are cleansed on completion, cancellation and
+failure. The I2PControl TLS certificate/key pair is a separate
+pre-provisioned input and is not part of kind 14. Report listing is bounded
+to 1024 newest-first epochs after a 4096-entry scan; installed artifact
+capabilities without a lister fail closed instead of scanning the core
+filesystem.
 
 On Linux and OpenBSD the artifact worker also serves the closed
 `ReadPrivateLeaf` inventory. It covers managed tunnel profiles and

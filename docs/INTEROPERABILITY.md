@@ -2165,11 +2165,13 @@ Java/native differential evidence remain pending.
 
 - Sybil analysis (`PROP-2002`) is intentionally deterministic and
   bounded over immutable NetDb snapshots; it uses Java 2.14.1 score
-  constants and family/version/cap classifications but adds no wire
-  format. Optional blocking is opt-in, timed, hash-only and memory-only;
-  Java profile persistence, automatic IP/hostname blocking and Android
-  presentation remain residuals. Typed local IPC `SYBIL` reports plain
-  sanitized reasons (no HTML); `ADMIN SYBIL-RUN [ALL]` is single-flight.
+  constants and family/version/cap classifications. Optional blocking is
+  opt-in, timed, exact hash/literal-address only and memory-resident at
+  runtime; hostnames are never resolved or blocked. The December 25e
+  continuation adds Java-compatible report/blocklist codecs and daemon
+  persistence controls (see below). Typed local IPC `SYBIL` reports
+  plain sanitized reasons (no HTML); `ADMIN SYBIL-RUN [ALL]` is
+  single-flight.
 - Client destination negative caching (`PROP-2007`) is local memory
   state, never persisted or sent on the wire. Three terminal lookup
   failures inside 2 minutes suppress a key up to the 256-entry bound;
@@ -2178,8 +2180,8 @@ Java/native differential evidence remain pending.
   classification. Negative entries never authorize send/route and are
   cleared on destination Stop/Start; plain HostLookup/DestLookup identity
   replies and I2CP unsupported-crypto status are prepared regressions.
-  Reverse blind-data cache (`PROP-2005`) and receipt/client-sub-DB
-  separation (`PROP-2006`) remain open.
+  Reverse blind-data cache and LeaseSet receipt/cache bounds are advanced
+  statically in the December 25e continuation below.
 
 ### December 25d static continuation contracts
 
@@ -2226,4 +2228,83 @@ Java/native differential evidence remain pending.
   default entries and cached-destination HostReply shortcuts are wired.
   Tests prepared in `test-i2cp-blinding-info`, `test-i2cp-b33-lookup` and
   `test-leaseset-encrypted-freshness`; Java `router.blindcache.dat`
-  persistence and an explicit empty-secret marker remain open.
+  persistence wiring remains open; the pure codec and marker work are
+  recorded in December 25e below.
+
+### December 25e static continuation contracts
+
+All entries are Implemented / static, Pending CI compilation and Pending
+CI tests. No current-worktree compile, CTest, sanitizer, fuzzer, Android,
+Java peer, package or workflow result exists.
+
+- Torrent creation (`PROP-2015`) adds `TORRENT-CREATE-V3` with optional
+  BEP 19 web seeds: up to 32 distinct 1..2048-byte I2P HTTP URLs, raw
+  `url-list` <=16 KiB, private combinations rejected, validated before
+  traversal/hashing/admission and emitted once/preserved on rewrite.
+  TUI uses V3; Android uses V3 and a closed SAF `v2` metadata envelope
+  only when seeds are present (legacy `v1` remains decodable); the JNI
+  builder takes trailing `byte[][] webSeeds`.
+- Address-book conflicts (`PROP-2024`) are exposed in Android with the
+  same all-or-nothing snapshot parser, revision prefix fences, confirmed
+  adopt/keep dialogs and four localized catalogs as the TUI.
+- LeaseSet receipts (`PROP-2006`) are immutable cache-wrapper metadata:
+  validation precedes duplicate merge with Java precedence; lookups answer
+  only current public entries received as published; reply-only entries
+  survive cap trimming; decrypted encrypted-LS2 inner entries carry
+  all-false receipts; the destination cache is capped at 750 and
+  duplicate/older pending completion returns the cached LeaseSet. The
+  main NetDb has no pending LeaseSet request index yet; legacy type-21 and
+  wire non-ID correlation remain open. Future-master Java `9b12ffe` is
+  adopted for non-self cached RouterInfo lookup replies (floodfill role
+  plus expiry-delay gate; own RI/LeaseSet replies unchanged).
+- Blind-cache (`PROP-2005`) preserves the explicit empty-FLAG_SECRET
+  marker, fails closed for derivation/decryption, preserves wire blind
+  types and rejects unsupported types rather than coercing. The pure
+  Java 8-field `router.blindcache.dat` codec adds 64-entry/64 KiB/2048-byte
+  line bounds, canonical base64/identity/timestamp checks, cleansing and
+  `StateRevision`; the Java file cannot represent an empty marker (reload
+  loses it), sub-second timestamps round at the native second boundary,
+  and artifact storage/lifecycle wiring remains open.
+- Sybil persistence (`PROP-2002`) now spans pure bounded gzip/report/
+  blocklist/retention codecs, per-reason points, plain-text sanitization,
+  artifact kinds 15/16 and private classes 22/23, protocol v8 list types
+  48/49 (newest-first, 1024 return/4096 scan, 96-byte private selector with
+  v6/v7 fences), nested no-follow owner/mode checks, direct `SYB0`
+  absence synthesis/anti-spoof, fail-closed lister requirements, and
+  daemon options `sybil.persistreports`, `sybil.retentionhours`,
+  `sybil.loadblocklist`, `sybil.persistblocklist`. Persistence callbacks
+  are worker-only, stop-gated and exception-isolated; loads apply only
+  canonical literal/hash keys with own/reserved/no-DNS eligibility and
+  existing table caps; blocklist merges max-expiry and refuses malformed
+  or unrepresentable existing files; reports resume persisted cadence and
+  remove retention-selected reports through the artifact remover. Native
+  deviations (strict finite doubles, deterministic sort, canonical keys,
+  bounded files/lines/entries, exact `&#x25;` entity handling, no
+  direct fallback, count-only logs) are intentional and documented.
+  UI exposure of persisted report state and live scheduling/storage
+  evidence remain open.
+- Identity presentation (`PROP-2026`) uses read-only
+  `IDENTITY-ART`/`IDENTITY-ICON` requests (`router` or live service
+  ticket only) with strict bounded canonical payloads. TUI Status `i` and
+  Services `p` show fixed 11x19 ASCII RandomArt without wrapping plus
+  localized fallback/trust wording; Android address dialogs show QR,
+  selectable address, Canvas `IdenticonView` geometry and monospace
+  RandomArt with localized unavailable/trust text. No SVG/WebView/HTML
+  execution or terminal Identicon approximation is used.
+- Protocol v8 (`privsep/Protocol.h`) raises `PROTOCOL_VERSION` to 8 with
+  types 48/49 and new ceilings; legacy v6/v7 private-input frames keep
+  49-byte selectors and 62/8258-byte request/reply ceilings. Artifact
+  kinds 15/16 and classes 22/23 are synchronized across `AGENTS.md`,
+  `docs/security/ipc-protocol.md`, `process-capabilities.md`,
+  configuration docs and privsep/OpenBSD skills.
+
+Prepared regressions added or extended: `test-sybil-persistence`,
+`test-sybil-integration`, `test-blind-cache`, `test-artifact-storage`,
+`test-datastorage-{protocol,client,worker}`, `test-privsep-protocol`,
+`test-tui-protocol`, `test-tui-terminal`, `test-torrents-{creator,admission}`,
+`test-netdb-store-lookup-hardening`, `test-leaseset-encrypted-freshness`,
+`test-destination-leaseset-session`, `test-i2cp-{blinding-info,b33-lookup}`
+and Android `TorrentControlTest`, `TorrentMetadataJniTest`,
+`RuntimeAdminPolicyTest`, `RouterControlOpTest`,
+`RouterControlCodecTest`, `RuntimeAdminParityTest`. No prepared test is
+claimed executed.

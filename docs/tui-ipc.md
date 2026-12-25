@@ -581,7 +581,10 @@ offered label: `ADMIN ADDRESS-CONFLICT-ADOPT` replaces the current binding
 through the shared replace authority (refusing entries with unselected
 alternatives) and removes the row; `ADMIN ADDRESS-CONFLICT-KEEP` removes only
 the offered conflict row without touching the binding or tombstones. Stale
-revisions and wrong/missing rows are refused without writes.
+revisions and wrong/missing rows are refused without writes. The Android
+address-book screen exposes the same revision-fenced snapshot and confirmed
+adopt/keep actions through its closed review allowlist; it sends only the
+captured revision, host name and offered base32 label.
 
 `BLOCKLIST [limit]` returns the startup blocklist counters
 (`blocklist.loaded`, `blocklist.ipv4`, `blocklist.ipv6`, `blocklist.hashes`)
@@ -608,6 +611,34 @@ reasons include profile first-heard/lookup-failure text but never expose
 address lists, hostnames or raw operands. `ADMIN SERVICE-SET` accepts only the
 four lowercase service identifiers and exact `ON`/`OFF`; all other
 tokens/trailing arguments are rejected.
+
+`IDENTITY-ART router` and `IDENTITY-ART service <ticket>` are read-only
+visual-aid requests. A service is resolved only from the live 32-character
+lowercase-hex opaque ticket emitted by the tunnel inventory; arbitrary
+base32/base64 identities, destinations, keys and malformed operands are
+rejected without echo. The daemon renders native SHA-256 RandomArt and returns
+strict LF-terminated fields `art.subject=router|service`, canonical
+`art.identity` (44-char I2P base64 router hash or 52-char lowercase base32
+destination), `art.count=11` and `art.line.0`..`art.line.10`, each line
+exactly 19 printable ASCII columns, total payload at most 8 KiB. TUI Status
+`i` and public-server Services `p` present the fixed block without wrapping
+or split lines (21 columns including the two-column prefix; narrow or short
+terminals show a localized fallback). The full identity remains visible and
+the UI states that RandomArt is a visual aid, not identity proof. The TUI
+never executes SVG or renders an Identicon approximation.
+
+`IDENTITY-ICON router` and `IDENTITY-ICON service <ticket>` use the same
+ticket-only subject resolution and canonical identity checks. The response
+is strict LF-terminated: `icon.subject`, canonical `icon.identity`,
+`icon.size` (16..512; daemon emits 128), lowercase 6-hex `icon.foreground`,
+`icon.background`, `icon.stroke=0|1` plus `icon.strokecolor` exactly when
+stroke is 1, and `icon.patch.0`..`icon.patch.8` with
+`type,rotation,invert,stroked,vertexCount,x:y,...` quarter-grid coordinates
+(0..4). All fields are validated all-or-nothing with an 8 KiB payload cap.
+Native `JavaArraysHashCode`/`DescribeIdenticon`/`DescribeIdenticonPatch`
+derive the geometry; Android draws it with a local Canvas view and never
+executes SVG or HTML. The prompt-ticket and protocol parser reject arbitrary
+hashes, destinations, keys and malformed operands without echo.
 
 An accepted ban request may still be queued. A successful ban starts
 retirement on the transport executors. Read `NETDB-BAN-STATUS` for

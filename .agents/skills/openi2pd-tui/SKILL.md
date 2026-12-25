@@ -476,10 +476,32 @@ display pending or failed settings writes alongside the applied values.
   `KEEP` actions bound to the captured revision, safe name and canonical
   52-char offered label; stale results reload, and tab change/cancel
   clears captured state. Never accept a full destination or URL operand.
+- `IDENTITY-ART router` and `IDENTITY-ART service <ticket>` are read-only
+  daemon requests; services are addressed only by the live 32-char
+  lowercase-hex opaque ticket from the tunnel inventory (never arbitrary
+  base32/base64/destination/key text). The daemon renders
+  `RenderRandomArt(hash, "SHA", 256, false, {})` and returns strictly
+  validated `art.subject`, canonical `art.identity`, `art.count=11` and
+  `art.line.0..10` (each 19 printable ASCII columns, <=8 KiB, no
+  ANSI/control/HTML/SVG). Status `i` shows router art; Services `p` shows
+  the selected public server's full b32.i2p address plus art in a modal
+  closed by Esc/q/Q. Art lines are never wrapped/split (2-column prefix,
+  21 columns minimum; narrow/short terminals show a localized fallback),
+  resizing preserves loaded art, and the trust note must state visual aid
+  only, not identity proof, with the full identity visible. TUI never
+  draws Identicon approximations or executes SVG/HTML. The sibling
+  `IDENTITY-ICON router|service <ticket>` shares subject resolution and
+  returns strict bounded `icon.*` descriptor geometry for Android Canvas
+  rendering; TUI does not display it. Extend `test-tui-protocol` and
+  `test-tui-terminal`; both are static until CI.
 - The modal prompt buffer is 4096 bytes so advanced torrent creation can
   use the full protocol request-line budget; quick source names keep the
-  2048-byte guard. New translatable literals must ship in all three
-  translated catalogs with key/placeholder parity.
+  2048-byte guard. `N` sends `TORRENT-CREATE-V3` with
+  `pieceBytes public|private trackerCount tier:URL... commentHex createdByHex
+  webSeedCount webSeedURL... source`; the default prefill is
+  `0 public 0 - - 0 `. Keep V1/V2 accepted, never echo rejected tokens or
+  URLs, and ship prompt/help updates in all three translated catalogs with
+  key/placeholder/trailing-space parity.
 
 ## Do not
 

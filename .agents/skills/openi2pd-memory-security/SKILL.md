@@ -1322,6 +1322,28 @@ so asynchronous lookups complete even when registration is refused.
   service mutex; `Stop()` sets a stopped gate before joining so no late
   report or hash ban is published. Negative entries never authorize
   send/route, and bad identities are canonical validated copies only.
+  Reasons now retain per-reason points and pass `SanitizeSybilReason`
+  (UTF-8 boundary truncation, C0/DEL/C1/LS/PS line separation, bidi/BOM
+  stripping, invalid bytes replaced, no HTML interpretation).
+  `SybilPersistence` is pure and bounded: strict gzip (4 MiB input,
+  1024 members, 4 MiB/1 MiB report output caps), Java report parser
+  (4096 entries, 64 KiB line, 16 reasons, canonical 44-char base64 hash,
+  strict finite doubles, exact `&#x25;` handling), blocklist classifier
+  (literal `make_address` only, no DNS, 1 MiB/1024-byte line/16384
+  entries, canonical base64 hashes, 5-minute expiry grace with saturated
+  deadline), deterministic sorted serializers and retention planner
+  (nonpositive disables, max(age, 2*frequency), 60 s floor, 1024-delete
+  cap). All serialized/cleansed temp buffers are wiped and no file I/O,
+  clock, network, DNS or logging belongs in that module. Delegated
+  storage adds kinds 15/16 and private classes 22/23 with fixed
+  `sybil-analysis`/`results` directories created owner-only before
+  sandboxing and revalidated no-follow on every write/remove/read/list;
+  direct mode validates intermediate path components as real non-link
+  owner/root directories with no group/world write. Installed artifact
+  capabilities require a lister for report enumeration; a missing lister
+  fails closed and never scans locally. Selector length is bounded to 96
+  bytes in protocol v8 with legacy v6/v7 49-byte ceilings fenced; listing
+  caps 4096 scanned and 1024 returned newest-first epochs.
 - Address-book merge conflicts are a bounded sidecar (`merge-conflicts.txt`,
   header `#openi2pd-merge-conflicts-v1`, 200 rows/8 per name/512 KiB)
   keyed by name and validated offered hash, with host-only sanitized
@@ -1330,13 +1352,21 @@ so asynchronous lookups complete even when registration is refused.
   dismiss restores on sidecar failure.
 - `BlindCache` returns owning snapshots by value, keeps secrets/auth keys
   in `SecureBytes`, performs crypto/derivation outside its mutex and
-  rejects reverse/destination collisions instead of overwriting. No
-  persistence/logging of secrets; rollover keeps forward mappings while
-  old-day reverse lookups fail immediately. NetDb owns the shared cache
-  with lazy rollover/prune at helper boundaries; encrypted LeaseSet2
-  cache decryption in NetDb/Destination must install a fresh inner
-  destination object and must not hold netDb/lease-set locks across
-  decryption.
+  rejects reverse/destination collisions instead of overwriting.
+  `secretRequired`/empty-marker entries fail closed for derivation and
+  store-hash reverse mapping; a non-empty secret requires the marker and
+  the codec validates all invariants. The pure Java-format line codec is
+  capped at 64 entries, 64 KiB file, 2048-byte lines, canonical I2P
+  base64/keys/destinations, strict finite timestamp conversions and
+  skips/counts malformed/unsupported/expired/colliding lines without
+  logging contents; all temporary secret/auth buffers are cleansed and
+  no file I/O belongs in `BlindCache.cpp`. `StateRevision` excludes date
+  rollover so persistence will not churn on daily derives. Empty-marker
+  entries cannot round-trip through Java's file format (reload loads
+  them as absent) and are documented. NetDb owns the shared cache with
+  lazy rollover/prune at helper boundaries; encrypted LeaseSet2 cache
+  decryption in NetDb/Destination must install a fresh inner destination
+  object and must not hold netDb/lease-set locks across decryption.
 
 ## Do not
 

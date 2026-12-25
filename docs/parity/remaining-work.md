@@ -138,3 +138,18 @@ LeaseSet2 decryption and destination-hash forwarding (`PROP-2005`
 partial). Java `router.blindcache.dat` persistence, an explicit
 empty-FLAG_SECRET marker, wire blind-type preservation and live vectors
 remain open; all other residuals above stand.
+
+## December 25e update
+
+Completed statically in this batch: creation web seeds (`PROP-2015`),
+Android conflict view (`PROP-2024`), blind-cache marker/wire-type/codec
+(`PROP-2005` partial), LeaseSet receipt separation/destination cap
+(`PROP-2006` partial), Sybil persistence/protocol v8/daemon controls
+(`PROP-2002` partial), TUI/Android identity presentation (`PROP-2026`), and
+future-master RouterInfo lookup gate (`PROP-2070`). Remaining priorities:
+atomic `router.blindcache.dat` lifecycle; main NetDb LeaseSet request index,
+type-21 and wire non-ID correlation; UI exposure of persisted Sybil state and
+live storage/scheduling; Android device/UI/JNI evidence; SSU2 firewall
+keepalive (`PROP-2071`); SusiMail; I2PSnark durable magnets/BEP 12/endgame/
+layered bandwidth; `NET-172`/`SEC-025`; global privilege separation; and the
+full new manual CI matrix.

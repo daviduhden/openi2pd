@@ -150,13 +150,15 @@ retention fail closed instead of silently dropping metadata.
 
 `n` creates from a file/directory directly below the authorized torrent root;
 the engine records an automatic `creation date`. `N` accepts advanced
-`TORRENT-CREATE-V2` options: `pieceBytes public|private trackerCount
-tier:URL... commentHex|- createdByHex|- source`. Metadata tokens are strict
-lowercase UTF-8 hex (at most 1,024 comment bytes and 255 created-by bytes);
-`-` omits a field. Zero selects automatic piece size; tiers start at zero and
-are contiguous. `K` requests cancellation. Session details show hashed bytes
-and file counts. Example: `0 private 2 0:http://first.i2p/a
-1:http://second.i2p/a - - payload`.
+`TORRENT-CREATE-V3` options: `pieceBytes public|private trackerCount
+tier:URL... commentHex|- createdByHex|- webSeedCount webSeedURL... source`.
+Metadata tokens are strict lowercase UTF-8 hex (at most 1,024 comment bytes
+and 255 created-by bytes); `-` omits a field. `webSeedCount` is 0..32 distinct
+public I2P HTTP web-seed URLs (each at most 2,048 bytes; encoded `url-list`
+at most 16 KiB; rejected for private torrents). Zero selects automatic piece
+size; tiers start at zero and are contiguous. `K` requests cancellation.
+Session details show hashed bytes and file counts. Example: `0 private 2
+0:http://first.i2p/a 1:http://second.i2p/a - - 0 payload`.
 
 Pause a complete torrent and press `V` to force a local recheck. The torrent
 service re-hashes local data through the storage path and keeps availability

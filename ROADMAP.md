@@ -3272,3 +3272,41 @@ across NetDb, Destination and I2CP with lazy UTC rollover/prune, cached
 encrypted LeaseSet2 decryption and destination-hash send forwarding
 (`PROP-2005` partial); `router.blindcache.dat` persistence and b33
 auto-entry remain open.
+
+## December 25e static continuation (Implemented / static; Pending CI compilation; Pending CI tests)
+
+- Torrent creation web seeds (`PROP-2015`) are complete statically:
+  `TORRENT-CREATE-V3`, shared I2P HTTP validation (max 32 distinct
+  1..2048-byte URLs, raw `url-list` <=16 KiB, private rejection), TUI V3,
+  Android V3/SAF v1/v2 envelope and JNI webSeeds propagation; `url-list`
+  is emitted once and preserved on rewrites.
+- Android address-book conflict review (`PROP-2024`) exposes the closed
+  snapshot/confirm flow with allowlist, revision prefixes, JNI admission
+  and four localized catalogs; broader SusiDNS source-book views remain
+  separate work.
+- BlindCache (`PROP-2005`) preserves explicit empty-FLAG_SECRET markers
+  fail-closed, preserves/rejects wire blind types, and adds a pure bounded
+  Java `router.blindcache.dat` codec; atomic artifact storage/lifecycle
+  wiring remains open.
+- LeaseSet receipts/cache bounds (`PROP-2006`) are immutable wrappers with
+  validation-before-merge, RAP-only lookup answers, RAR cap protection,
+  encrypted inner all-false receipts, destination cap 750 and duplicate
+  pending completion recovery; main NetDb LeaseSet request indexing and
+  legacy type-21 remain open.
+- Sybil persistence (`PROP-2002`) adds bounded Java-compatible report/
+  blocklist codecs, protocol v8 listing types 48/49, artifacts 15/16 and
+  private classes 22/23, and opt-in daemon report/blocklist controls with
+  stop-gated callbacks, cadence resume, no-DNS eligibility/caps and
+  fail-closed max-expiry merge/retention; UI exposure of persisted state
+  and live storage/scheduling evidence remain open.
+- Identity presentation (`PROP-2026`) completes TUI RandomArt (`i`/`p`,
+  no-wrap 11x19 modal/fallback) and Android address-dialog QR/Identicon
+  Canvas/RandomArt with trust wording and four catalogs; device/layout/JNI
+  evidence remains pending.
+- Future Java master `9b12ffe` is adopted for non-floodfill cached
+  RouterInfo lookup gating (`PROP-2070`); SSU2 firewall keepalive
+  (`9e0c78a`) is tracked as `PROP-2071` pending design. Protocol version
+  is 8; documentation, parity registers (`static-2026-12-25e`,
+  `TEST-2060`..`TEST-2070`), AGENTS and owning skills are synchronized.
+  No current-worktree dynamic validation exists; request the manual matrix
+  through `docs/ci/PENDING-VALIDATIONS.md`.

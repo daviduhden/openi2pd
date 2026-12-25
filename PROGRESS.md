@@ -11428,3 +11428,53 @@ separated static slices (commits on `main`, not independently validated):
   Pending CI compilation/tests and awaits explicit supervisor approval.
 
 - Blind-cache integration additional slice (`PROP-2005` partial): NetDb now owns the bounded cache with lazy UTC rollover/prune; I2CP BlindingInfo uses the shared store (ms↔s conversion, key-only vs destination mapping); NetDb/Destination decrypt cached encrypted LeaseSet2 entries into standalone inner destination entries and create FLAG_BLINDED mappings; destination-bearing entries forward send lookups to current blinded store keys. Tests extended in `test-i2cp-blinding-info`, `test-i2cp-b33-lookup` and `test-leaseset-encrypted-freshness` (`TEST-2059`); b33 cache-miss default entries and cached-destination HostReply shortcut are wired. Persistence/empty-secret marker remain pending; no dynamic validation.
+
+## December 25e static continuation (2026-12-25, static)
+
+Implemented by static analysis, Pending CI compilation and Pending CI tests;
+no compiler, CTest, sanitizer, fuzzer, Gradle/device, Java peer, package,
+project validator or workflow was run for this continuation.
+
+- `PROP-2015`: BEP 19 creation web seeds through `TORRENT-CREATE-V3`
+  (I2P HTTP authority, max 32 distinct 1..2048-byte URLs, encoded
+  `url-list` <=16 KiB, private rejection, validation before traversal/
+  hashing/admission, single emission/preserved rewrite), TUI V3 prompt,
+  Android V3/SAF v1/v2 metadata envelope and extended JNI
+  `buildTorrentMetadata` webSeeds signature; tests prepared.
+- `PROP-2024`: Android conflict review (`ADDRESS-CONFLICTS 200` parser,
+  closed allowlist/revision prefixes, JNI admission, confirmed adopt/keep
+  dialogs, 16 strings in four catalogs); broader SusiDNS views remain.
+- `PROP-2005`: explicit `secretRequired`/empty FLAG_SECRET fail-closed
+  marker, wire blind-type preservation/rejection, pure bounded Java
+  8-field `router.blindcache.dat` serializer/parser with `StateRevision`
+  and cleansing; atomic artifact storage/lifecycle wiring remains open.
+  Empty marker non-round-trip and timestamp ms-to-second boundary are
+  documented.
+- `PROP-2006`: immutable LeaseSet receipt wrappers (validation before
+  merge, Java precedence), RAP-only lookup answers, RAR cap preservation,
+  encrypted-LS2 inner all-false receipt, destination cap 750 and
+  duplicate/older pending completion returning cached LeaseSet; main
+  NetDb LeaseSet request index, legacy type-21 and wire non-ID correlation
+  remain open.
+- `PROP-2002`: per-reason points/reason sanitization, pure bounded gzip/
+  report/blocklist/retention codecs, protocol v8 data-storage list types
+  48/49, artifact kinds 15/16 and private classes 22/23 with nested
+  no-follow validation, `SYB0` marker anti-spoof and bounded listing, and
+  daemon `sybil.persistreports`/`sybil.retentionhours`/`sybil.loadblocklist`/
+  `sybil.persistblocklist` wiring with stop-gated callbacks, persisted
+  cadence, no-DNS eligibility/caps, fail-closed max-expiry merge and
+  retention removal. UI exposure of persisted state and live evidence
+  remain open.
+- `PROP-2026`: read-only `IDENTITY-ART`/`IDENTITY-ICON` requests with
+  strict 8 KiB canonical payloads, TUI RandomArt modal (`i`/`p`, 11x19
+  no-wrap/fallback/trust wording) and Android public address dialog
+  (QR/selectable address/Canvas IdenticonView/monospace RandomArt, four-
+  catalog unavailable/trust strings); no SVG/WebView/terminal Identicon.
+- `PROP-2070` / `PROP-2071`: Java master review `c594169..9b12ffe`;
+  9b12ffe non-floodfill cached RouterInfo gate adopted with boundary tests;
+  9e0c78a SSU2 firewall keepalive tracked as pending design.
+- Protocol version is 8 (`AGENTS.md`, IPC/process-capability docs,
+  configuration/TUI/torrent/interoperability docs, parity registers
+  `static-2026-12-25e` and `TEST-2060`..`TEST-2070`, and owning skills
+  synchronized). Push remains pending because remote CodeQL default setup
+  is still configured; no automatic validation claim is made.

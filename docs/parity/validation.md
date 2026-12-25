@@ -144,3 +144,18 @@ The blind-cache integration additionally extends `test-i2cp-blinding-info`,
 store conversion/expiry/rollover, key-only vs destination mapping,
 encrypted LeaseSet2 cache decryption/replay and Destination unsolicited/
 pending cache fallback (`TEST-2059`). All remain Pending CI tests.
+
+## December 25e validation additions
+
+New/updated prepared tests: `test-sybil-persistence`, `test-sybil-integration`,
+`test-blind-cache`, `test-artifact-storage`, `test-datastorage-*`,
+`test-privsep-protocol`, `test-tui-protocol`, `test-tui-terminal`,
+`test-torrents-{creator,admission}`, `test-netdb-store-lookup-hardening`,
+`test-leaseset-encrypted-freshness`, `test-destination-leaseset-session`,
+`test-i2cp-{blinding-info,b33-lookup}` and Android `TorrentControlTest`,
+`TorrentMetadataJniTest`, `RuntimeAdminPolicyTest`, `RouterControlOpTest`,
+`RouterControlCodecTest`, `RuntimeAdminParityTest`. All remain Pending CI
+tests; no local compilation, test runner, sanitizer, fuzzer, Gradle/device,
+project validator or workflow was run. Protocol is v8 (types 48/49 and
+96-byte private selectors with legacy v6/v7 fences); remote CodeQL default
+setup remains configured and push stays pending.

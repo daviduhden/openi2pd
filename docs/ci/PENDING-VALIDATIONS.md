@@ -39,6 +39,22 @@ Android `TorrentControlTest`/`TorrentMetadataJniTest`. Static source
 pins are in `tests/check-control-security.cmake`; these are compile-free
 checks, not dynamic validation.
 
+## Current batch coverage (December 25e static)
+
+The next supervisor-approved matrix should additionally cover the
+December 25e changes: `test-sybil-persistence`, `test-sybil-integration`,
+`test-blind-cache`, protocol-v8/storage tests (`test-privsep-protocol`,
+`test-artifact-storage`, `test-datastorage-{protocol,client,worker}`),
+`test-torrents-{creator,admission}`, `test-tui-protocol`,
+`test-tui-terminal`, `test-netdb-store-lookup-hardening`,
+`test-leaseset-encrypted-freshness`, `test-destination-leaseset-session`,
+`test-i2cp-{blinding-info,b33-lookup}` and Android
+`TorrentControlTest`, `TorrentMetadataJniTest`, `RuntimeAdminPolicyTest`,
+`RouterControlOpTest`, `RouterControlCodecTest`,
+`RuntimeAdminParityTest`. Android UI/instrumentation and Linux/OpenBSD
+data-storage worker listing/Sybil artifact paths are specifically pending.
+These are Prepared / Pending CI tests, not dynamic validation evidence.
+
 ## Evidence to retain per approved run
 
 - Exact workflow run ID, job name, event inputs and commit SHA.

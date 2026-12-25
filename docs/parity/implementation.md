@@ -141,3 +141,14 @@ BlindingInfo uses it; encrypted LeaseSet2 cache decryption installs inner
 destination entries in NetDb/Destination; destination-bearing cache
 entries forward send lookups. Java `router.blindcache.dat` persistence
 and explicit empty-secret marker remain open; b33 default entries and cached-destination HostReply shortcut are wired. No dynamic validation exists.
+
+## December 25e static batch
+
+The `static-2026-12-25e` rows record completion of creation web seeds
+(`PROP-2015`), Android conflict presentation (`PROP-2024`), blind-cache
+marker/wire-type/codec (`PROP-2005` partial), LeaseSet receipts and
+destination cap (`PROP-2006` partial), Sybil persistence/protocol v8/daemon
+controls (`PROP-2002` partial), TUI/Android identity visual aids
+(`PROP-2026`), future-master RouterInfo lookup gating (`PROP-2070`) and
+pending SSU2 firewall keepalive (`PROP-2071`). All are static; dynamic
+validation awaits supervisor approval.

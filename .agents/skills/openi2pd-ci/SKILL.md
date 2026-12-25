@@ -1003,6 +1003,16 @@ and termination stack still do not identify the failing initializer.
   `check-android-jni-symbols.pl` and `check-android-locales.pl` passing
   when touching `i2pd_android.cpp`, `RouterControlOp` or strings.
 
+- The December 25e continuation registers `test-sybil-persistence` and
+  `test-sybil-integration` (the latter compiles `daemon/SybilAdapter.cpp`
+  and `daemon/SybilService.cpp` and carries `i2p;security;memory` labels)
+  and extends protocol-v8/storage/blind-cache/LeaseSet/TUI/Android
+  tests. `tests/check-control-security.cmake` pins protocol version 8,
+  Sybil artifact/private/list and daemon persistence wiring, LeaseSet
+  receipts, blind-cache codec/marker, web-seed V3/SAF v2/JNI, Android
+  conflict review and identity visual payloads. Keep `tests/CMakeLists.txt`
+  target/source/label entries synchronized with any new daemon-owned test
+  and leave its execution Pending CI until the manual matrix passes.
 - Supervisor approval and pending validation tracking live in
   `docs/ci/SUPERVISOR-APPROVAL.md`, `docs/ci/PENDING-VALIDATIONS.md`,
   `docs/ci/VALIDATION-MATRIX.md` and `docs/ci/REGRESSION-HISTORY.md`.

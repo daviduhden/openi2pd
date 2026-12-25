@@ -2323,13 +2323,16 @@ NUL, `..`, drive colons, symlinked/hardlinked/foreign targets. Writes use fixed
 staging slots and an atomic no-follow replace (0600 for keys). The installed
 writer is the only write path: a writer failure must never fall back to a
 local filesystem write, and an enabled-but-unavailable worker must fail closed.
-For registered private inputs, the PROP-504 continuation delegates
-reads through operations 35 and 36 (`ReadPrivateInput` and
-`PrivateInputReply`, v6 floor; current protocol version 7). Check
-ClassifyPrivateInput against every ReadPrivateLeaf consumer, including
-nested TLS reads. An installed writer without a reader cannot authorize
-direct reads. Distinguish these operations from the network plan read
-before worker startup and from the legacy cache and profile readers.
+For registered private inputs, operations 35 and 36 (`ReadPrivateInput`
+and `PrivateInputReply`, v6 floor) are delegated reads; current protocol
+version 8 raised the selector ceiling to 96 bytes (request ceiling 109,
+reply ceiling 8305) while v6/v7 frames retain the original 62/8258-byte
+ceilings. Check `ClassifyPrivateInput` against every `ReadPrivateLeaf`
+consumer, including nested TLS and Sybil paths, and validate intermediate
+directories as real no-follow owner/mode-safe directories. An installed
+writer without a reader cannot authorize direct reads. Distinguish these
+operations from the network plan read before worker startup and from the
+legacy cache and profile readers.
 
 Storage channels are generation-fenced. A client restart bumps the generation;
 replies from an older generation are dropped, a request-id collision or
@@ -2369,13 +2372,19 @@ endpoint may receive `Error` and `TorrentStorageSupervisorReply`, because the
 supervisor and broker issue their own requests. `ValidateMessageRegistry()`
 must stay a compile-time assertion over a contiguous table.
 
-Versioning is per type. `PROTOCOL_VERSION = 7`. `DataStorage*` requires 3,
+Versioning is per type. `PROTOCOL_VERSION = 8`. `DataStorage*` requires 3,
 advisory `Cancel` requires 4, Windows `WorkerHello` requires 5, direct UDP
-worker operations require 6 and the fixed-router-file read family (46/47)
-requires 7. A type carried in an older header is `UnsupportedVersion`.
-Never reinterpret it. Per-type payload ceilings are normative: an empty
-`Ping` and a bounded storage frame are not interchangeable with the 64 KiB
-frame maximum.
+worker operations require 6, the fixed-router-file read family (46/47)
+requires 7 and the data-storage report list family (48/49) requires 8.
+A type carried in an older header is `UnsupportedVersion`. Never
+reinterpret it. Per-type payload ceilings are normative: an empty `Ping`
+and a bounded storage frame are not interchangeable with the 64 KiB frame
+maximum. Version 8 adds `DataStorageListRequest` (48, 5 bytes) and
+`DataStorageListReply` (49, 10 + 8×1024 bytes, newest-first strictly
+descending epoch list) for the Sybil report directory; the worker scans
+at most 4096 entries and returns at most 1024. Listing is read-only;
+writes/removes still use the artifact operations and never fall back
+when the installed lister/reader/writer is missing.
 
 Version 7 adds the Unix fixed-router-file read family on the router-storage
 worker: `RouterStorageReadRequest` (46, received only by `RouterStorage`,
@@ -3009,7 +3018,7 @@ identifiers (`i2pd`, `i2pd-tui`, `i2pdctl`, paths, service/package names,
 Android application ID) unchanged.
 
 Documentation is Markdown/MkDocs-compatible and English-only. The IPC pages
-must state the current protocol version (`PROTOCOL_VERSION = 7`, including
+must state the current protocol version (`PROTOCOL_VERSION = 8`, including
 the per-type minimum-version floors), per-type registry ceilings, descriptor
 3/4/5, the 25-byte child-written `WorkerHello`, cancellation/generation
 fencing and the canonical TUI/torrent verbs. Keep one H1 per page, tag code fences, link the
@@ -3906,9 +3915,11 @@ columns in PROGRESS.md before claiming parity. A loaded trust summary
 is a point-in-time observation. Never reuse its validity flags for
 authorization. Android policy writes cross a same-UID process boundary.
 Verify the scheduled revision separately from the active snapshot.
-IPC version 6 added Windows file delegation; the current protocol version
-is 7, adding Unix fixed-router-file reads. Review the MessageSpec registry
-before using historical v5/v6 role or payload assumptions.
+IPC version 6 added Windows file delegation, version 7 added Unix
+fixed-router-file reads, and the current protocol version is 8, adding
+Sybil report listing (types 48/49) and the 96-byte private-input selector
+ceiling with v6/v7 bounds retained. Review the MessageSpec registry before
+using historical v5/v6/v7 role or payload assumptions.
 
 ## Native parity acceptance boundaries
 
@@ -4767,16 +4778,28 @@ Load-bearing boundaries:
   `I2P0` only for ENOENT at that exact leaf; an existing stored file with the
   marker bytes is rejected so absence cannot be spoofed. Registered private
   input class 21 (`i2pcontrol.passwd`, limit 1024) is the only delegated read
-  selector and is cleansed on return. Existing artifact kinds 1
-  RouterInfoCache, 2 PeerProfile, 3 DestinationKeys, 4 GarlicTags, 5
-  AddressIdentity, 6 AddressBookState, 7 AddressEtag, 8 Subscriptions, 9
-  NetworkPlan, 10 TunnelProfile, 11 TunnelIdentity, 12 TrafficArchive, 13
-  FamilyReference and private classes 1 lease-access, 2 managed-server-ports,
-  3 managed profile, 4 managed identity, 5 sam.auth, 6 i2cp.auth, 7 sam.crt,
-  8 i2cp.crt, 9 tunnel.crt, 10 sam.key, 11 i2cp.key, 12 tunnel.key, 13 family
-  keys, 14 router cache, 15 profile cache, 16 tunnel-filter.b32, 17 address
-  notes, 18 private book, 19 traffic-history-v1 and 20 family-membership-v1
-  stay closed and synchronized with `PersistentStorage.h` and the worker.
+  selector for that artifact and is cleansed on return. Sybil persistence
+  adds kind 15 `SybilBlocklist` (`sybil-analysis/blocklist-sybil.txt`,
+  fixed leaf `blocklist-sybil.txt`, 1 MiB cap, chunked, absence marker
+  `SYB0`, class 22) and kind 16 `SybilReport` (canonical
+  `sybil-analysis/results/sybil-<uint64>.txt.gz`, 1 MiB cap, chunked,
+  class 23; no absence marker). Report listing uses protocol v8 types
+  48/49 (newest-first, 1024 output/4096 scan caps); direct mode validates
+  the same nested directories with no-follow owner/mode checks and a
+  missing results directory is empty success. Installed artifact
+  capabilities without a lister fail closed instead of scanning directly.
+  Existing artifact kinds 1 RouterInfoCache, 2 PeerProfile, 3
+  DestinationKeys, 4 GarlicTags, 5 AddressIdentity, 6 AddressBookState,
+  7 AddressEtag, 8 Subscriptions, 9 NetworkPlan, 10 TunnelProfile, 11
+  TunnelIdentity, 12 TrafficArchive, 13 FamilyReference, 14
+  I2PControlCredential, 15 SybilBlocklist, 16 SybilReport and private
+  classes 1 lease-access, 2 managed-server-ports, 3 managed profile, 4
+  managed identity, 5 sam.auth, 6 i2cp.auth, 7 sam.crt, 8 i2cp.crt, 9
+  tunnel.crt, 10 sam.key, 11 i2cp.key, 12 tunnel.key, 13 family keys, 14
+  router cache, 15 profile cache, 16 tunnel-filter.b32, 17 address notes,
+  18 private book, 19 traffic-history-v1, 20 family-membership-v1, 21
+  i2pcontrol.passwd, 22 sybil blocklist and 23 sybil report stay closed
+  and synchronized with `PersistentStorage.h` and the worker.
 - Address-book subscription HTTPS: TLS 1.2 minimum, `verify_peer`, SNI and
   hostname verification through the probed DNS-name setter, system trust plus
   operator anchors under `certificates/ssl` (`.crt`/`.pem`/`.cer`/`.der`,
@@ -4938,3 +4961,92 @@ init split and live-config contracts. The full manual matrix (Linux/OpenSSL
 3.x/4.x, Windows, OpenBSD, Android unit/UI, Validation/sanitizer/fuzz,
 Packaging, Security) remains pending; do not describe any current-worktree
 path as compiled or validated.
+
+## December 25e static continuation (2026-12-25, static)
+
+All changes in this continuation are Implemented / partially implemented
+static, Pending CI compilation and Pending CI tests; no current-worktree
+compiler, CTest, sanitizer, fuzzer, Gradle/device, Java peer, package,
+validator or workflow evidence exists. Historical 4.1.0 and earlier matrix
+results do not validate these changes.
+
+Load-bearing rules:
+
+- Torrent creation web seeds (`PROP-2015`): `TORRENT-CREATE-V3` adds
+  `webSeedCount webSeedURL...` between metadata and source. Validate with
+  the shared I2P HTTP authority (max 32 distinct 1..2048-byte URLs, raw
+  encoded `url-list` <=16 KiB, private combination rejected) before
+  traversal/hashing/admission, emit `url-list` once through top-level extras
+  and preserve it on rewrites. Android private-root creation sends V3;
+  SAF emits `!openi2pd-saf-meta-v1:` when no seeds exist and
+  `!openi2pd-saf-meta-v2:` with `;`-separated valid URLs only when seeds are
+  present; all arguments stay <=8192 chars. JNI `buildTorrentMetadata`
+  carries a trailing `byte[][] webSeeds`/`jobjectArray` and revalidates.
+  Never echo rejected URLs; V1/V2 remain compatible.
+- Address-book conflicts (`PROP-2024`): Android reuses the unprefixed
+  `REVIEW` path with exact `ADDRESS-CONFLICTS [1..200]` and
+  `ADMIN ADDRESS-CONFLICT-ADOPT|KEEP` allowlisting, prefix revision offsets
+  29/28, all-or-nothing `RuntimeAdminPolicy.addressConflicts` parsing,
+  16 localized strings, JNI admission of AddressConflicts and nonzero
+  AdminAddressConflict, and confirmed dialogs bound to captured
+  revision/name/offered label. Never accept full destinations/URLs or
+  replay rejected commands.
+- BlindCache (`PROP-2005`): `secretRequired` is explicit FLAG_SECRET
+  presence (empty allowed); non-empty secret requires marker true;
+  derivation/decryption fails closed when required secret is empty and
+  never derives the unsecreted key. Preserve wire blind types and reject
+  unsupported types instead of coercing. `SerializePersisted`/
+  `LoadPersisted` implement the Java 8-field file with 64 entries, 64 KiB
+  file, 2048-byte line, canonical base64/identity/timestamp checks,
+  cleansing and `StateRevision`; the Java file cannot represent an empty
+  marker (reload loses it), and milliseconds round at native whole-second
+  boundaries. `BlindCache.cpp` performs no file I/O/logging; atomic
+  artifact storage/lifecycle wiring remains open.
+- LeaseSet receipts (`PROP-2006`): keep receipt metadata in immutable cache
+  wrappers, never mutable fields on shared LeaseSet objects. Validate a
+  candidate before duplicate receipt merge (native hardening vs Java's
+  merge-first order); Java precedence: incoming receivedBy replaces stored
+  and suppresses incoming RAR, otherwise RAR ORs, RAP always ORs. Answer
+  lookups only for valid/current/public entries received as published;
+  reply-only entries survive cap trimming; encrypted-LS2 inner entries use
+  all-false receipts; destination cache cap is 750; duplicate/older valid
+  pending completion returns the cached LeaseSet. Main NetDb has no pending
+  LeaseSet request index yet, so all main-cache stores are classified as
+  unsolicited publications; legacy type-21/wire non-ID correlation remain
+  open. Future-master 9b12ffe gate (`PROP-2070`) answers only own
+  RouterInfo from non-floodfill and cached foreign RouterInfo from
+  floodfill within expiry delay.
+- Sybil persistence (`PROP-2002`): pure codecs own strict bounded gzip,
+  report parse/serialize (4096 entries, 64 KiB line, 16 reasons, canonical
+  44-char hash, finite doubles, exact `&#x25;` handling), blocklist
+  parse/format/merge (1 MiB, 1024-byte line, 16384 entries, canonical
+  literal/hash keys, five-minute grace, no DNS) and retention. Protocol v8
+  adds artifact kinds 15/16 (`sybil-analysis/blocklist-sybil.txt`, `SYB0`
+  ENOENT-only marker; canonical `sybil-analysis/results/sybil-<uint64>.txt.gz`),
+  private classes 22/23, nested no-follow owner/mode validation and
+  newest-first list types 48/49 (4096 scan/1024 return); selector ceiling
+  is 96 bytes with legacy v6/v7 49-byte/62/8258-byte bounds fenced. Direct
+  missing sybil tree is genuine absence; installed artifact capabilities
+  without a lister fail closed (no local scan). Daemon options
+  `sybil.persistreports`, `sybil.retentionhours` (0 disabled; nonzero
+  clamps 1..8760; effective max(age,2*frequency) and 60 s floor),
+  `sybil.loadblocklist`, `sybil.persistblocklist` opt in; callbacks are
+  worker-only, stop-gated, exception-isolated with count-only logs.
+  Loaded keys apply only canonical literal/hash keys with own/reserved/no
+  DNS eligibility and existing caps; blocklist merge preserves max expiry
+  and refuses malformed/unrepresentable existing files; retention removes
+  through artifact I/O only. UI exposure of persisted status and live
+  storage/scheduling evidence remain open.
+- Identity visual aids (`PROP-2026`): TUI/Android only, on demand, from
+  read-only `IDENTITY-ART`/`IDENTITY-ICON` `router|service <ticket>`
+  requests with canonical 8 KiB strict responses; ticket-only service
+  resolution rejects arbitrary hashes/destinations/keys without echo. TUI
+  `i`/`p` renders fixed 11x19 ASCII RandomArt without wrapping with
+  fallback/trust wording; Android public-address dialogs show QR,
+  selectable address, Canvas `IdenticonView` geometry and monospace
+  RandomArt with localized unavailable/trust strings. Never execute
+  SVG/WebView/HTML or render a terminal Identicon approximation; visual
+  patterns are aids, not identity proof.
+- The supervisor approval/pending-validation model and CodeQL push check
+  remain authoritative. New tests and checkers stay Prepared / Pending CI
+  until a supervisor-approved manual run passes on the published revision.

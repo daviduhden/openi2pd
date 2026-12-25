@@ -132,6 +132,21 @@ skill without abandoning pending tasks. Ask for:
   must both go through `AtomicWritePrivate`/delegated storage; an
   unreadable or malformed credential fails startup rather than falling
   back to plaintext.
+- Sybil persistence adds write kinds 15 (`SybilBlocklist`, fixed
+  `sybil-analysis/blocklist-sybil.txt`, 1 MiB, `SYB0` absence marker,
+  class 22) and 16 (`SybilReport`, canonical
+  `sybil-analysis/results/sybil-<uint64>.txt.gz`, no leading zero, 1 MiB,
+  class 23, no absence marker). The worker pre-creates both fixed
+  directories owner-only before sandboxing; writes/removes/list validate
+  intermediate directories without following links. Direct mode validates
+  parent components and owner/mode (`0700` write, no group/world write
+  read/list) and supports a bounded scan (4096 scanned/1024 returned,
+  newest-first). `InstallArtifactStorage` takes an optional lister;
+  installed artifact capabilities without a lister fail closed rather
+  than scanning locally, and a lister-only installation never authorizes
+  writes/reads. Tests for kinds 15/16 and classes 22/23 live in
+  `test-artifact-storage`, `test-datastorage-*`, `private-input-worker-fixture`
+  and `test-privsep-protocol`.
 - Family enrollment reads the reference with class 20, independently
   of the family key selector. Write/remove kind 13 only touches the
   fixed reference leaf. Reject short files that mimic absence. A lost
@@ -493,10 +508,24 @@ the direct file as a fallback.
   that refusal's typed `Error` in addition to normal requests.
 - Versioning is per type: `DataStorage*` requires v3, `Cancel` requires v4,
   Windows `WorkerHello` requires v5, direct UDP worker operations require v6,
-  and the current `PROTOCOL_VERSION = 7` adds `RouterStorageReadRequest` (46)
-  and `RouterStorageReadReply` (47). Keep the per-type floors and ceilings in
-  the registry; a newer type in an older header is `UnsupportedVersion`.
-  Never reinterpret it or fall back to the 64 KiB frame maximum.
+  `RouterStorageReadRequest` (46)/`RouterStorageReadReply` (47) require v7,
+  and current `PROTOCOL_VERSION = 8` adds `DataStorageListRequest` (48,
+  5 bytes) and `DataStorageListReply` (49, `10 + 8*1024` bytes) while raising
+  the private-input selector ceiling to 96 bytes (request 109, reply 8305).
+  Legacy v6/v7 private-input frames retain the 49-byte selector / 62-byte
+  request / 8258-byte reply ceilings and are rejected as `UnsupportedVersion`
+  above them. Keep the per-type floors and ceilings in the registry; a newer
+  type in an older header is `UnsupportedVersion`. Never reinterpret it or
+  fall back to the 64 KiB frame maximum.
+- Version 8 report listing is `u32 generation | u8 kind` (only kind 16),
+  descriptor-free, received only by `DataStorage`; the reply is received
+  only by `Core` and carries status/kind/generation/count/truncated/reserved(0)
+  followed by strictly descending newest-first `u64` epochs (0..1024,
+  max 8202 bytes). The worker scans at most 4096 directory entries, ignores
+  invalid/unsafe report leaves, and replies Rejected on generation mismatch.
+  `DataStorageClient::ListReports` is single-flight, generation/request-ID
+  correlated, deadline-bounded, drains advisory cancellation and never
+  replays; malformed/uncorrelated replies retire the channel.
 - Version 7 router-file reads are `u32 generation | u8 file id (1..4) |
   u32 limit`, descriptor-free, received only by `RouterStorage`, with a
   9-byte request ceiling and a 14 + 32768-byte reply ceiling received only by

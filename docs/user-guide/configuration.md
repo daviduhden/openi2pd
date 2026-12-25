@@ -103,7 +103,7 @@ transport.outboundkib                  | Outgoing transport budget in KiB/s. Sam
 transport.burstkib                     | Initial and maximum credit per enabled direction, clamped to 128–65536 KiB (default 256).
 privsep.enabled                        | Enable optional isolated worker processes for logging and delegated roles (default: false). See [process capabilities](../security/process-capabilities.md).
 privsep.log                            | Isolate log writing in a worker process (default: true when `privsep.enabled` allows it). Worker failure never falls back to a weaker logging path. Requires `log = file` or `log = syslog`; foreground/stdout is rejected at startup because worker stdio is `/dev/null`.
-privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). Includes the hashed I2PControl credential (`i2pcontrol.passwd`, kind 14/read class 21). An enabled but unavailable writer fails closed; require a reader for delegated private inputs. The I2PControl TLS certificate/key pair is a separate pre-provisioned input.
+privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). Includes the hashed I2PControl credential (`i2pcontrol.passwd`, kind 14/read class 21) and Sybil artifacts (`sybil-analysis/blocklist-sybil.txt`, kind 15/class 22; canonical `sybil-analysis/results/sybil-<epoch>.txt.gz`, kind 16/class 23 plus protocol-v8 report listing). An enabled but unavailable writer/reader/lister fails closed with no direct fallback. The I2PControl TLS certificate/key pair is a separate pre-provisioned input.
 privsep.routerstorage                  | Delegate the four fixed RouterInfo/profile files to the router-storage worker (default: false); requires the configured worker identity and storage policy.
 privsep.torrentroots                   | OpenBSD pre-provisioned worker reservations relative to the data directory's `torrents` folder; missing or foreign roots are refused.
 privsep.user                           | Unprivileged worker account; root cores with worker isolation require a non-root identity. The core itself is not dropped or chrooted by this option.
@@ -606,23 +606,34 @@ version/capabilities, runtime bans, and floodfill profile first-heard and
 24-hour lookup-failure rates. Opt-in blocking applies timed bounded
 router-hash bans and exact literal-address bans (IPv4/IPv6, excluding
 own/reserved/private/loopback/multicast addresses); hostnames are never
-resolved or blocked. Persisted Java report/`blocklist-sybil.txt`
-compatibility remains an explicit residual.
+resolved or blocked. Optional Java-compatible persistence stores gzipped
+reports under `sybil-analysis/results/sybil-<epoch>.txt.gz` and merges a
+canonical `sybil-analysis/blocklist-sybil.txt` with five-minute load grace.
+Persistence is opt-in, uses the installed artifact/private-input
+capabilities, fails closed without direct fallback when delegation fails,
+and never logs hashes, addresses or operands. The runtime ban tables remain
+memory-only; loaded/persisted records only seed or merge those bounded
+tables and never modify the operator blocklist.
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 sybil.frequencyhours                   | Hours between bounded periodic analyses; `0` disables and any nonzero value is clamped to at least 1 hour (default: 24).
 sybil.threshold                        | Minimum score for report/opt-in blocking; clamped to at least 12.01 (default: 50).
 sybil.analyzeall                       | Score all known routers instead of floodfills only (default: false).
-sybil.enableblocking                   | Opt in to timed, memory-only router-hash and exact-address bans for entries at/above threshold; never writes the operator blocklist (default: false).
-sybil.blockhours                       | Memory-only Sybil ban duration in hours, clamped to 1-720 (default: 168).
+sybil.enableblocking                   | Opt in to timed router-hash and exact-address bans for entries at/above threshold; the in-memory tables are bounded and never write the operator blocklist (default: false).
+sybil.blockhours                       | Sybil ban duration in hours, clamped to 1-720 (default: 168).
+sybil.persistreports                   | Persist bounded gzipped analysis reports and resume persisted cadence (default: false).
+sybil.retentionhours                   | Hours to retain persisted reports; 0 never deletes, nonzero clamps to 1-8760 with effective age max(age, 2*frequency) and a 60 s floor (default: 0).
+sybil.loadblocklist                    | Load canonical `blocklist-sybil.txt` entries at startup through the bounded no-DNS eligibility policy; applied even when scheduled analysis is disabled (default: false).
+sybil.persistblocklist                 | Merge accepted threshold hash/address bans into `blocklist-sybil.txt` using max-expiry merge and fail-closed artifact writes (default: false).
 
 Profile first-heard timestamps and two 24-hour lookup counters are scalar
 fields in the existing peer-profile INI; legacy profiles without them
 initialize conservatively on load. The exact-address ban tables are
 bounded separately (1024 IPv4, 256 IPv6) and never evict unexpired bans.
 The first run waits at least 15 s and the 75-minute minimum-uptime delay
-from Java scheduling. `ADMIN SYBIL-RUN` (or `ALL`) triggers a single-flight
+from Java scheduling; persisted reports resume the latest epoch plus the
+configured interval rather than restarting a full interval. `ADMIN SYBIL-RUN` (or `ALL`) triggers a single-flight
 manual run without blocking the admin thread. Use `SYBIL [limit]` for the
 bounded plain-text report; no analysis files are persisted.
 
@@ -659,6 +670,8 @@ never changed automatically. TUI Destinations (`c`) exposes the list and
 requires confirmed `ADOPT` or `KEEP` resolution; adopted entries use the
 normal explicit replace authority (including alternative-destination checks)
 and dismissed rows never write a tombstone or change the current origin.
+Android exposes the same revision-fenced conflict review and confirmed
+adopt/keep actions through its closed review allowlist.
 
 ### Limits
 

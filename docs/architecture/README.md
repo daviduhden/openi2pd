@@ -80,10 +80,11 @@ This directory records cross-component decisions for the openi2pd fork.
 
 ## ADR-002 — IPC framing and authentication
 
-- **Status:** Implemented across all worker channels; protocol version 7 with
+- **Status:** Implemented across all worker channels; protocol version 8 with
   the shared `MessageSpec` registry. Version 6 added the Linux direct network
-  workers; version 7 adds the Unix fixed-router-file read family. Runtime
-  validation remains platform-lane dependent.
+  workers, version 7 the Unix fixed-router-file read family, and version 8
+  the data-storage Sybil report list family plus the 96-byte private-input
+  selector ceiling. Runtime validation remains platform-lane dependent.
 - **Decision:** Binary, network-byte-order frames with magic, version, type,
   request ID and payload length. Payload is field-encoded, never raw C++
   layouts. `SOCK_SEQPACKET` preserves message boundaries. Peer identity uses

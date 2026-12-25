@@ -1123,10 +1123,20 @@ A typed null completion and an allocation exception are separate paths.
 - Torrent creation always records a service-thread Unix-second `creation
   date`; optional `comment` (1024 UTF-8 bytes) and `created by` (255)
   are validated before source hashing. `TORRENT-CREATE-V2` uses strict
-  lowercase even-length hex tokens with `-` for absence and V1 remains
-  compatible at the shared 64 MiB piece ceiling. TUI `N` uses the full
-  4096-byte request budget; Android sends V2 and passes SAF metadata via
-  the closed `CREATE` argument envelope to the extended JNI builder.
+  lowercase even-length hex tokens with `-` for absence; `V3` appends
+  `webSeedCount webSeedURL...` and keeps V1/V2 compatible at the shared
+  64 MiB piece ceiling. Web seeds are validated by the I2P HTTP authority
+  (up to 32 distinct 2048-byte URLs, raw `url-list` <= 16 KiB, no
+  private combinations), validated before traversal/hashing/admission,
+  emitted once through top-level extras and preserved on rewrites; never
+  echo rejected URLs. TUI `N` uses the full 4096-byte request budget and
+  sends V3. Android sends V3 (or V2 with no seeds) and carries optional
+  seeds in the closed `v2` SAF envelope only when present; old `v1`
+  envelopes remain decodable. `buildTorrentMetadata` takes a trailing
+  `jobjectArray webSeeds` and revalidates all bounds. Test maps:
+  `test-torrents-creator`, `test-tui-protocol`,
+  `test-torrents-admission`, `TorrentControlTest`,
+  `TorrentMetadataJniTest`; all static until manual CI.
 - Peer transfer rates use a 10-second linear decaying average
   (`PEER_RATE_DECAY_TIME`, `DecayPeerRateByElapsed/At`,
   `AddPeerRateSample`) and commit actual downloaded/sent block lengths,

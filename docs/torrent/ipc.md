@@ -63,6 +63,7 @@ TORRENT-TRACKER-EDIT <tunnel-index> <torrent-id> <revision> <slot> <tier> <actio
 TORRENT-CREATE <tunnel-index> <name>
 TORRENT-CREATE-V1 <tunnel-index> <pieceBytes> public|private <trackerCount> <tier:URL...> <source>
 TORRENT-CREATE-V2 <tunnel-index> <pieceBytes> public|private <trackerCount> <tier:URL...> <commentHex|-> <createdByHex|-> <source>
+TORRENT-CREATE-V3 <tunnel-index> <pieceBytes> public|private <trackerCount> <tier:URL...> <commentHex|-> <createdByHex|-> <webSeedCount> <webSeedURL...> <source>
 TORRENT-CREATE-CANCEL <tunnel-index>
 TORRENT-FILE-PRIORITY <tunnel-index> <torrent-id> <file-index> <0|1|2>
 TORRENT-COMMENTS <tunnel-index> <torrent-id> ON|OFF
@@ -562,10 +563,19 @@ adds two strict metadata tokens between the trackers and the source:
 `<commentHex|-> <createdByHex|->`. Each token is lowercase even-length hex of
 validated UTF-8 metadata (at most 1,024 bytes decoded for comment and 255
 bytes for created-by); a single `-` means absent. Decoded text is validated by
-the same metainfo policy as editing, and errors never echo the token. Both V1
-and V2 always record an automatic integer `creation date` (Unix seconds)
-captured once at service admission; no client may set the date. Invalid
-metadata fails before source hashing. `pieceBytes=0` selects automatically;
+the same metainfo policy as editing, and errors never echo the token.
+`TORRENT-CREATE-V3` preserves V1/V2 fields and adds `<webSeedCount>
+<webSeedURL...>` between the metadata tokens and `<source>`: the count is
+0..32, each distinct URL is 1..2,048 bytes of the I2P HTTP resource grammar
+(lowercase `http://`, `.i2p` host without credentials, origin-form path, no
+query/fragment/control bytes), the encoded BEP 19 `url-list` must fit the
+16 KiB raw top-level-extra cap, and a private torrent requires count 0. The
+engine revalidates the list before traversal or hashing and emits `url-list`
+once as a BEP 19 byte-string list, preserving it on rewrites. Errors are
+generic and never echo a rejected URL. V1, V2 and V3 always record an
+automatic integer `creation date` (Unix seconds) captured once at service
+admission; no client may set the date. Invalid metadata or web seeds fail
+before source hashing. `pieceBytes=0` selects automatically;
 otherwise it must be a supported power of two from 16 KiB through 64 MiB.
 Tiers start at zero, are contiguous and remain bounded (at most 100 tracker
 records, 2,048-byte tokens and the 4,096-byte request-line limit). Sources
@@ -574,19 +584,25 @@ authority is validated by the engine as I2P HTTP/UDP only; private creation
 requires at least one tracker. `TORRENT-CREATE-CANCEL <tunnel>` requests
 cooperative cancellation of the one outstanding engine job. Session fields
 `creation.bytesDone/totalBytes/filesDone/totalFiles` expose bounded progress.
-Android private-root creation sends `TORRENT-CREATE-V2` with optional comment
-and created-by fields (V1 remains accepted); SAF creation carries the same
-bounded metadata through the closed CREATE argument envelope into the JNI
-`buildTorrentMetadata` call and automatic creation date. Legacy clients can
-continue using V1 without metadata.
+Android private-root creation sends `TORRENT-CREATE-V3` with optional comment,
+created-by and web-seed fields (V1/V2 remain accepted); SAF creation carries
+the same bounded metadata and optional web seeds through the closed CREATE
+argument envelope (`!openi2pd-saf-meta-v1:` or, when seeds are present,
+`!openi2pd-saf-meta-v2:` with `;`-separated validated URLs) into the extended
+JNI `buildTorrentMetadata` call and automatic creation date. Legacy clients
+can continue using V1 without metadata.
 
-The Android private-root creation dialog sends `TORRENT-CREATE-V1` with piece
-size Auto or 16 KiB through 64 MiB, public/private privacy, and trackers entered
+The Android private-root creation dialog sends `TORRENT-CREATE-V3` with piece
+size Auto or 16 KiB through 64 MiB, public/private privacy, trackers entered
 as one flat URL-per-line tier or contiguous `tier:URL` lines from zero (mixing
-forms, empty lines and tier gaps are rejected). When the session catalog is
-used, the dialog checks its revision and selection before submission. Android
-also exposes a separate engine `TORRENT-CREATE-CANCEL` action distinct from
-SAF creation cancellation; the SAF export keeps its own provider-side cancel.
+forms, empty lines and tier gaps are rejected), optional metainfo fields and
+an optional public web-seed list (one URL per line; disabled and cleared for
+private torrents). The SAF dialog carries the same fields in the closed CREATE
+envelope; the `v2` metadata token is emitted only when web seeds are present.
+When the session catalog is used, the dialog checks its revision and selection
+before submission. Android also exposes a separate engine
+`TORRENT-CREATE-CANCEL` action distinct from SAF creation cancellation; the
+SAF export keeps its own provider-side cancel.
 
 File-priority and comment operations are `TORRENT-FILE-PRIORITY tunnel id
 index priority`, `TORRENT-COMMENTS tunnel id ON|OFF`, `TORRENT-COMMENT-ADD

@@ -56,8 +56,8 @@ policy and no-desktop-JVM rule.
   worktree. The published 4.1.0 tag/release remains historical validated
   evidence, not a new release.
 - Structured register after the 2026-12-25b static continuation:
-  138 features, 250 unique proposals in 341 batch rows (latest status:
-  PARTIAL 157, IMPLEMENTED 80, DISCOVERED 13). Data files:
+  138 features, 253 unique proposals in 357 batch rows (combined batch
+  status: PARTIAL 220, IMPLEMENTED 91, DISCOVERED 46). Data files:
   `docs/parity/data/{features,proposals,tests,regressions}.tsv`.
   All current-worktree implementation, feature and prepared-test rows
   remain Implemented / static, Pending CI compilation and Pending CI
@@ -262,3 +262,40 @@ NetDb/Destination/I2CP wiring (`TEST-2059`) in addition to the bounded
 core module; `router.blindcache.dat` persistence and the explicit
 empty-FLAG_SECRET marker remain open, while b33 default entries and
 cached-destination HostReply shortcuts are wired.
+
+## December 25e static continuation handoff
+
+The worktree now includes the `static-2026-12-25e` batch (all Implemented /
+partially implemented static, Pending CI compilation and Pending CI tests;
+no current-worktree dynamic validation):
+
+- `PROP-2015` complete: BEP 19 creation web seeds via `TORRENT-CREATE-V3`,
+  TUI V3, Android V3/SAF v1/v2 envelope and JNI `buildTorrentMetadata`
+  `webSeeds`; raw `url-list` <=16 KiB, private rejection, single emission/
+  preservation, tests prepared.
+- `PROP-2024` Android conflict review implemented (closed allowlist/revision
+  checks, all-or-nothing parser, confirmed adopt/keep dialogs, four
+  catalogs); broader SusiDNS source-book views remain separate.
+- `PROP-2005` marker/wire-type/codec slice implemented (empty FLAG_SECRET
+  fail-closed, Java 8-field `router.blindcache.dat` codec, `StateRevision`);
+  atomic artifact lifecycle remains open.
+- `PROP-2006` NetDb/destination receipt separation and destination 750 cap
+  implemented; main NetDb pending LeaseSet request index, legacy type-21
+  and wire non-ID correlation remain open. Java master `9b12ffe` gate is
+  `PROP-2070`.
+- `PROP-2002` Sybil persistence complete statically end-to-end: codecs,
+  protocol v8 list types 48/49, artifacts 15/16, private classes 22/23,
+  daemon `sybil.persistreports`/`retentionhours`/`loadblocklist`/
+  `persistblocklist`, stop-gated callbacks, cadence resume, no-DNS
+  eligibility/caps, fail-closed merge and retention; UI exposure of
+  persisted status and live evidence remain open.
+- `PROP-2026` TUI RandomArt and Android Identicon/RandomArt presentation
+  implemented with strict `IDENTITY-ART`/`IDENTITY-ICON` payloads, trust
+  wording, fallback states and four catalogs.
+- `PROP-2071` records the reviewed Java master SSU2 firewall keepalive gap
+  (`9e0c78a`) as pending design; stable target remains Java 2.14.1.
+- Protocol version is 8; `AGENTS.md`, IPC/process-capability/config/TUI/
+  torrent/interoperability docs, parity registers (`static-2026-12-25e`,
+  `TEST-2060`..`TEST-2070`) and owning skills are synchronized. Push remains
+  pending because GitHub-managed CodeQL default setup is configured
+  remotely; validate only through supervisor-approved manual workflows.

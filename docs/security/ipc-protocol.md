@@ -515,21 +515,36 @@ channel.
 
 ## Versioning
 
-`PROTOCOL_VERSION = 7` with `MIN_PROTOCOL_VERSION = 1`. Version 2 adds the
+`PROTOCOL_VERSION = 8` with `MIN_PROTOCOL_VERSION = 1`. Version 2 adds the
 typed `Error` message and the shared endpoint allowlist, version 3 the
 data-storage frame family, version 4 the message registry plus the advisory
 `Cancel`, version 5 the Windows `WorkerHello` spawn proof, version 6 the
-Linux direct UDP and TCP worker operations, and version 7 the Unix
-fixed-router-file read family (types 46 and 47). Versioning is per type: a
-frame carrying a type whose `minVersion` is newer than its header is rejected
-with `UnsupportedVersion` instead of being interpreted with older semantics,
-and a header outside `1..7` is rejected. A version-6 worker therefore fails
-closed on a v7 frame instead of ignoring or reinterpreting it. There is no
-downgrade or "best effort" mode. New senders emit version 7.
+Linux direct UDP and TCP worker operations, version 7 the Unix
+fixed-router-file read family (types 46 and 47), and version 8 the
+data-storage Sybil report list family (`DataStorageListRequest` 48,
+`DataStorageListReply` 49) plus the enlarged 96-byte private-input selector
+ceiling. Versioning is per type: a frame carrying a type whose `minVersion`
+is newer than its header is rejected with `UnsupportedVersion` instead of
+being interpreted with older semantics, and a header outside `1..8` is
+rejected. Version-6/7 private-input frames retain their original 62-byte
+request and 8258-byte reply ceilings; larger selectors or replies require
+version 8. A version-7 worker therefore fails closed on a v8 listing frame
+or an oversized private-input frame instead of ignoring or reinterpreting
+it. There is no downgrade or "best effort" mode. New senders emit version 8.
 The OpenBSD `imsg` adapter cannot carry a frame above `MAX_IMSGSIZE`
 (16 KiB), so the 32 KiB `RouterStorageRequest` ceiling is a POSIX
 `SOCK_SEQPACKET`/Windows capability; a future imsg backend must chunk or the
 operation must stay below that bound.
+
+The v8 list request is `u32 generation | u8 kind` (kind 16 = SybilReport,
+5-byte ceiling). The reply is `u8 status | u8 kind | u32 generation |
+u16 count | u8 truncated | u8 reserved(0)` followed by `count` `u64`
+epochs, newest-first and strictly descending, with a ceiling of
+`10 + 8 * 1024` bytes. Non-Ok replies carry no epochs and `truncated=0`.
+The worker scans at most 4096 directory entries and returns at most 1024
+validated entries. The client correlates request ID, type, kind and
+generation; an uncorrelated/malformed reply retires the channel and an
+ambiguous list is never replayed.
 
 ## OpenBSD native adapter
 
@@ -605,9 +620,20 @@ classes. Upgrade daemon and worker together. No on-disk conversion is required.
 | 10 | `managed-<id>.profile` | same name in data root | 1,024 |
 | 11 | `managed-<id>.identity` | same name in data root | 4,096 |
 | 14 | `i2pcontrol.passwd` | `i2pcontrol.passwd` | 1,024 |
+| 15 | `blocklist-sybil.txt` | `sybil-analysis/blocklist-sybil.txt` | 1 MiB |
+| 16 | canonical `sybil-<uint64>.txt.gz` (no leading zero except `0`) | `sybil-analysis/results/<name>` | 1 MiB |
 
 The managed ID is 32 lowercase hexadecimal characters. Identity creation
-refuses replacement. Neither managed class grants deletion.
+refuses replacement. Neither managed class grants deletion. Sybil
+artifacts are chunk-framed, write private owner-only `sybil-analysis` and
+`sybil-analysis/results` directories after no-follow validation, and
+use protocol v8 listing for reports. The worker pre-creates both
+directories before sandboxing and synthesizes `SYB0` only for `ENOENT`
+at the exact blocklist leaf; an existing file containing `SYB0` is
+rejected. Reports have no absence marker. Direct mode validates the same
+nested directories and treats a missing results directory as an empty
+list; any installed artifact capability without a matching lister fails
+closed instead of scanning locally.
 
 An empty payload always requests removal. New writes carry two big-endian
 u32 fields for total length and byte offset followed by the next 8192 bytes
@@ -644,6 +670,8 @@ Direct mode keeps the original filenames and contents.
 | 19 | `traffic-history-v1` | 392 |
 | 20 | `family-membership-v1` | 101 |
 | 21 | `i2pcontrol.passwd` | 1,024 |
+| 22 | `sybil-analysis/blocklist-sybil.txt` | 1 MiB |
+| 23 | `sybil-analysis/results/sybil-<uint64>.txt.gz` | 1 MiB |
 
 Family enrollment uses private read class 20 and artifact kind 13.
 The file contains ASCII `FAM1`, the local family name (1 to 32 bytes),
@@ -664,6 +692,19 @@ for `ENOENT` at that fixed leaf; an existing regular file containing
 cleanses incomplete staged credential bytes and its reply buffer. The
 I2PControl TLS certificate/key pair remains separately
 operator-provisioned; only the hashed credential uses kinds 14 and 21.
+
+Classes 22 and 23 select Sybil artifacts. Class 22 is the fixed
+`sybil-analysis/blocklist-sybil.txt` leaf and synthesizes `SYB0` only for
+`ENOENT` after both parent directories validate (a stored `SYB0` file is
+rejected). Class 23 requires a canonical
+`sybil-analysis/results/sybil-<uint64>.txt.gz` selector with no leading
+zero except `0`; missing reports are refused, not synthesized. Both
+intermediate directories must be real no-follow directories owned by the
+worker/root and deny group/world writes; files are nonempty singly linked
+worker-owned entries with no group/other permissions and stable reads.
+Direct-mode `ReadPrivateLeaf` validates the same relative path components
+before opening the final leaf. Selector length is at most 96 bytes in
+version 8; legacy v6/v7 frames remain limited to 49-byte selectors.
 
 Traffic history uses artifact write/remove kind 12 and read class 19
 with one fixed private filename. The optional v1 record is exactly 392
@@ -710,12 +751,13 @@ require exclusive ownership of the data directory. Removal targets the
 canonical name and does not compare the file with a prior snapshot.
 
 * `ReadPrivateInput` (35) carries big-endian generation and byte offset
-  (u32), read class (u8) and a u32-length selector of at most 49 bytes.
-  The request payload ceiling is 62 bytes.
+  (u32), read class (u8) and a u32-length selector of at most 96 bytes.
+  The request payload ceiling is 109 bytes (v8); legacy v6/v7 frames
+  retain the 49-byte selector / 62-byte request ceiling.
 * `PrivateInputReply` (36) echoes the request ID and complete payload,
   then appends total size (u32) and 8,192 bytes or the exact remainder.
-  The reply payload ceiling is 8,258 bytes. Zero size without data
-  refuses the read.
+  The reply payload ceiling is 8,305 bytes (v8; legacy v6/v7 retains
+  8,258 bytes). Zero size without data refuses the read.
 
 An initial offset of zero starts a fresh snapshot from one descriptor.
 The worker checks size, mode, owner, link count, timestamps and EOF.

@@ -17,10 +17,10 @@ openi2pd: Functional parity reference.
 | Commit date | 2026-11-04T11:20:56-05:00 |
 | Release publication | 2026-11-06T00:19:24Z (GitHub release API) |
 | Published I2P API/netdb version | `0.9.71` (`CoreVersion.PUBLISHED_VERSION`) |
-| Current native worktree wire version | `0.9.71` (`libi2pd/version.h`; network ID 2, product 4.1.0 and release tag unchanged; current worktree IPC protocol 7 versus historical 4.1.0 protocol 6) |
+| Current native worktree wire version | `0.9.71` (`libi2pd/version.h`; network ID 2, product 4.1.0 and release tag unchanged; current worktree IPC protocol 8 versus historical 4.1.0 protocol 6) |
 | Primary source | `https://i2pgit.org/I2P_Developers/i2p.i2p.git` / `https://github.com/i2p/i2p.i2p` |
 | Local read-only clone | `/tmp/opencode/i2p-java-2.14.1` |
-| Future/reference-only review | Java master `c594169` was inspected read-only for future/experimental updates (including reseed trust anchors/default sources); it is not the stable comparison target and is not vendored, built or dynamically tested. |
+| Future/reference-only review | Java master `c594169` and `c594169..9b12ffe` were inspected read-only for future/experimental updates (including reseed trust anchors/default sources and the 9b12ffe non-floodfill RouterInfo reply gate, PROP-2070); Java master is not the stable comparison target and is not vendored, built or dynamically tested. |
 
 The local clone is shallow at the tag commit and is used for source
 inspection only. It is not built, modified or added to the repository.

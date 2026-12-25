@@ -1010,7 +1010,7 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   lower-case 40-hex v1 hash, optional `dn` matching safe characters, and
   optional `xl` that must match the row total; no tracker hints, and preview
   checking must not append a second `xl` when the snapshot already has it.
-- Android private-root creation now uses `TorrentControl.createV1`: the source
+- Android private-root creation now uses `TorrentControl.createV3` (V1/V2 helpers stay compatible): the source
   is one safe basename under the private root (no separators/`..`, printable
   ASCII), piece size is automatic (`0`) or a power of two from 16 KiB to
   64 MiB, privacy is public/private, and trackers are either flat newline
@@ -1040,13 +1040,49 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   identifiers/secrets from this bridge. `RuntimeAdminPolicy.parseSybil`
   caps rows at 8, reasons at 16/160 characters and display-sanitizes them.
 - Torrent creation metadata is optional strict UTF-8 with only tab/LF
-  controls (1024/255 bytes), emitted through `TORRENT-CREATE-V2` lowercase
-  hex. Private-root creation sends V2; SAF creation multiplexes the same
-  metadata through the closed `CREATE` tracker-argument envelope
-  (`!openi2pd-saf-meta-v1:`) into the `buildTorrentMetadata` JNI builder,
-  which requires non-null comment/created-by byte arrays in sync across
-  Java/header/C++. Keep V1 compatibility, 32-tracker and 4096-line bounds,
-  resource-based field errors and four-catalog strings.
+  controls (1024/255 bytes). Private-root creation sends `TORRENT-CREATE-V3`
+  with optional BEP 19 web seeds (`0..32` distinct public I2P HTTP URLs of
+  1..2048 bytes, raw `url-list` <=16 KiB, disabled/cleared and rejected for
+  private torrents); V1/V2 remain accepted. SAF creation multiplexes
+  metadata and optional web seeds through the closed `CREATE`
+  tracker-argument envelope: `!openi2pd-saf-meta-v1:<comment>:<createdBy>`
+  stays byte-compatible when no seeds exist, while seeds use
+  `!openi2pd-saf-meta-v2:...:<url1>;<url2>` with `;` outside the URL grammar
+  and the whole first argument capped at 8192 characters. Extend
+  `buildTorrentMetadata` with trailing `byte[][] webSeeds` / `jobjectArray`
+  in sync across Java, checked-in header and C++; validate before provider
+  work and again in JNI, keep errors generic without echoing URLs, and ship
+  the three new strings in all four catalogs. Keep V1 compatibility,
+  32-tracker and 4096-line bounds and resource-based field errors.
+- Address-book conflicts use the existing unprefixed `REVIEW` path, not a
+  new Binder opcode: `ADDRESS-CONFLICTS [1..200]` returns bounded
+  `revision`, `conflict.count`, `conflict.truncated` and 5-field rows;
+  `ADMIN ADDRESS-CONFLICT-ADOPT|KEEP <nonzero-revision> <name.i2p> <b32>`
+  is gated by `RouterControlOp.review` plus prefix-offset revision checks
+  (29/28), `RuntimeAdminPolicy.addressConflicts` all-or-nothing parsing,
+  `conflictCommand`/`validAddressConflictCommand`, and JNI's
+  `AddressConflicts`/nonzero `AdminAddressConflict` admission. The UI
+  validates the full snapshot before offering an action, binds confirmation
+  to captured revision/name/offered label, refreshes on `result=ok`, reports
+  queued on `result=accepted`, never replays rejected commands, and keeps
+  all 16 strings in four catalogs.
+- Public server address dialogs show the QR and selectable full address
+  plus on-demand visual identity aids through the existing worker-backed
+  `REVIEW` path: `IDENTITY-ICON service <ticket>` (native-derived 3x3
+  Identicon descriptor geometry drawn by `IdenticonView` with Canvas/Path,
+  never SVG/WebView) and `IDENTITY-ART service <ticket>` (fixed 11x19
+  printable ASCII RandomArt in a monospace non-wrapping TextView).
+  `RouterControlOp.review` admits exactly `IDENTITY-(ART|ICON) router` or
+  `service <32 lowercase hex ticket>` and JNI admits `IdentityArt`/
+  `IdentityIcon` as non-transfer commands. `RuntimeAdminPolicy.identityArt`
+  and `identityIcon` parse all-or-nothing immutable records; both callbacks
+  check dialog token and view generation, show localized unavailable text
+  per section, and keep the trust note that visual patterns are aids, not
+  proof. The eight `identity_*` strings ship in all four catalogs; never
+  log identity operands or parse HTML/SVG. Tests: `RuntimeAdminPolicyTest`,
+  `RouterControlOpTest`, `RouterControlCodecTest`,
+  `RuntimeAdminParityTest` and native `test-tui-protocol`; device/layout
+  and JNI validation remain pending manual CI.
 
 ## Do not
 

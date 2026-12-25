@@ -1265,3 +1265,23 @@ live-config preview/ticket/apply contracts. `tests/CMakeLists.txt` registers
 the seven new targets and their labels; `build-system-static` continues to
 require every checked-in `test-*.cpp` and fuzz source to be named. These are
 compile-free source checks, not dynamic validation.
+
+## December 25e prepared test additions
+
+The December 25e static batch adds `test-sybil-persistence` and
+`test-sybil-integration` (daemon SybilAdapter/SybilService sources) and
+extends `test-blind-cache`, `test-artifact-storage`,
+`test-datastorage-{protocol,client,worker}`, `test-privsep-protocol`,
+`test-tui-protocol`, `test-tui-terminal`, `test-torrents-{creator,admission}`,
+`test-netdb-store-lookup-hardening`, `test-leaseset-encrypted-freshness`,
+`test-destination-leaseset-session`, `test-i2cp-{blinding-info,b33-lookup}`
+and Android `TorrentControlTest`, `TorrentMetadataJniTest`,
+`RuntimeAdminPolicyTest`, `RouterControlOpTest`,
+`RouterControlCodecTest` and `RuntimeAdminParityTest`.
+`tests/check-control-security.cmake` additionally pins protocol v8
+list/private-selector contracts, Sybil artifact/private-class and daemon
+persistence wiring, LeaseSet receipt metadata, blind-cache marker/codec,
+web-seed V3/SAF/JNI contracts, Android conflict review, and TUI/Android
+identity-art payloads/no-SVG rules. All remain Prepared / Pending CI tests;
+no local compile, CTest, sanitizer, fuzzer, Gradle/device, project validator
+or workflow was run.

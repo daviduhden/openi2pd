@@ -30,6 +30,14 @@ campaign is tracked in [PENDING-VALIDATIONS.md](PENDING-VALIDATIONS.md).
 | Security | `security.yml` | Dependency review, SBOM and policy contracts | Pending manual campaign |
 | Agent knowledge | `agent-maintenance.yml` | Compile-free validator and skill contracts | Pending manual campaign |
 
+Current worktree additions from the December 25e static batch are
+included in every lane's pending scope: protocol v8 storage listing/private
+selectors, Sybil persistence/config/artifact tests, LeaseSet receipt/cache
+regressions, blind-cache codec/marker tests, torrent V3/web-seed/Android
+SAF v2/JNI paths, Android conflict and identity visual UI, and TUI
+RandomArt. See [PENDING-VALIDATIONS.md](PENDING-VALIDATIONS.md) for the
+concrete prepared targets.
+
 ## Interoperability and platform-specific evidence
 
 | Area | Lane / prerequisite | Status |

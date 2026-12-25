@@ -391,3 +391,29 @@ remains in [ChangeLog](ChangeLog).
   forwarding (`PROP-2005` partial, static; b33 default entries and
   cached-destination HostReply shortcut wired; Java `router.blindcache.dat`
   persistence and empty-secret marker residual).
+
+### December 25e static continuation (Implemented / static; Pending CI compilation; Pending CI tests)
+
+- Added optional BEP 19 torrent creation web seeds through
+  `TORRENT-CREATE-V3`, TUI V3 fields, Android V3 and SAF v1/v2 metadata
+  envelopes, and the extended JNI `buildTorrentMetadata` builder.
+- Exposed address-book conflict review and confirmed adopt/keep actions in
+  Android with a closed review allowlist, revision fencing, all-or-nothing
+  snapshot parsing and four localized catalogs.
+- Preserved explicit empty `FLAG_SECRET` markers fail-closed and wire
+  blind types, and added a pure bounded Java `router.blindcache.dat`
+  codec with `StateRevision`; artifact lifecycle wiring remains pending.
+- Added immutable LeaseSet receipt metadata, RAP-only lookup answers,
+  RAR-preserving cache caps, encrypted inner all-false receipts, a
+  750-entry destination cap and duplicate/older pending completion
+  recovery; added the future-master non-floodfill RouterInfo lookup gate.
+- Added bounded Java-compatible Sybil gzip report and blocklist persistence,
+  protocol v8 report listing (types 48/49), artifact kinds 15/16 and
+  private classes 22/23, and opt-in daemon persistence/retention/load/
+  merge controls with stop-gated callbacks and fail-closed artifact I/O.
+- Added read-only TUI and Android identity visual aids (`IDENTITY-ART` /
+  `IDENTITY-ICON`) with fixed-width RandomArt, Canvas Identicon rendering,
+  trust wording, fallback states and four localized catalogs.
+- Synchronized `AGENTS.md`, IPC/process-capability/configuration/TUI/torrent/
+  interoperability docs, parity registers and owning skills; protocol
+  version is now 8. No dynamic validation exists for these changes.
