@@ -3433,3 +3433,5 @@ New or extended tests in this batch: `test-blind-cache`,
 `TorrentMetadataJniTest`. All are Prepared / Pending CI tests; no local
 test execution, compilation, project script or workflow dispatch was
 performed for this continuation.
+
+- **[PARITY-DEC25D-06 update]** `PROP-2005` partial now includes shared NetDb/Destination/I2CP BlindCache wiring (`TEST-2059`) beyond the core module; Java `router.blindcache.dat` persistence, explicit empty-FLAG_SECRET marker and wire blind-type preservation remain Pending; b33 default entries and cached-destination HostReply shortcut are wired.

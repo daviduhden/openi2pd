@@ -20,7 +20,7 @@ or file counts. The current register contains:
 | Category: distribution | 6 |
 | Category: platform | 3 |
 | Unique proposal IDs | 251 |
-| Proposal batch rows | 348 |
+| Proposal batch rows | 349 |
 | Latest status PARTIAL | 160 |
 | Latest status IMPLEMENTED | 82 |
 | Latest status DISCOVERED | 9 |

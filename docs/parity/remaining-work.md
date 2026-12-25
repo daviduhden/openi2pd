@@ -131,3 +131,10 @@ Remaining high-priority implementation work:
   policy and all platform/device/enforcing/package runtime evidence.
 - Run the complete supervisor-approved manual matrix; historical runs
   do not validate this worktree.
+
+Blind-cache integration update: NetDb, Destination and I2CP now share the
+bounded memory-only BlindCache with lazy UTC rollover, cached encrypted
+LeaseSet2 decryption and destination-hash forwarding (`PROP-2005`
+partial). Java `router.blindcache.dat` persistence, an explicit
+empty-FLAG_SECRET marker, wire blind-type preservation and live vectors
+remain open; all other residuals above stand.

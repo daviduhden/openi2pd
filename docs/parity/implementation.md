@@ -133,3 +133,11 @@ Test rows `TEST-2050`..`TEST-2058` are prepared/extended. Source
 contracts and skills were synchronized. No current-worktree dynamic
 validation exists; remaining residuals stay explicit in
 [remaining-work.md](remaining-work.md) and [TODO.md](../../TODO.md).
+
+NetDb/Destination/I2CP blind-cache integration was subsequently completed
+in the same static continuation (`PROP-2005` partial, `TEST-2059`):
+NetDb owns the shared cache with lazy UTC rollover/prune; I2CP
+BlindingInfo uses it; encrypted LeaseSet2 cache decryption installs inner
+destination entries in NetDb/Destination; destination-bearing cache
+entries forward send lookups. Java `router.blindcache.dat` persistence
+and explicit empty-secret marker remain open; b33 default entries and cached-destination HostReply shortcut are wired. No dynamic validation exists.

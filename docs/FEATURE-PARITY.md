@@ -1973,13 +1973,19 @@ historical evidence on their exact commits.
   tombstone. Typed `ADDRESS-CONFLICTS` and `ADMIN ADDRESS-CONFLICT-ADOPT/
   KEEP` verbs, TUI Destinations `c` review with confirmations and four
   catalog strings are wired; an Android conflict view remains pending.
-- **Blind-data cache core (`PROP-2005`, PARTIAL).** Added raw-SPK
+- **Blind-data cache (`PROP-2005`, PARTIAL).** Added raw-SPK
   `BlindedPublicKey` validation and a bounded 64-entry memory-only
   `BlindCache` with forward unblinded-key, destination-hash and
   current-day reverse store-hash mappings, explicit UTC-date rollover,
   deterministic oldest eviction and `SecureBytes` secret/auth storage.
-  NetDb/Destination/I2CP wiring and Java `router.blindcache.dat`
-  persistence remain open.
+  NetDb now owns the cache with lazy daily rollover/prune; I2CP
+  BlindingInfo uses the shared store; NetDb/Destination decrypt cached
+  encrypted LeaseSet2 entries and install the inner LeaseSet under its
+  destination hash, destination-bearing entries map send lookups to the
+  current blinded store key, and b33 cache misses create bounded
+  memory-only default entries with Java-style lifetimes plus the cached-
+  destination HostReply shortcut. Java `router.blindcache.dat`
+  persistence and the explicit empty-secret marker remain open.
 - **Regression and static contracts.** Android creation metadata JNI
   signatures, SAF metadata envelope bounds, four-catalog strings, V2
   protocol bounds, I2CP request receipts, Sybil profile/address bans,
@@ -1996,3 +2002,14 @@ Prepared tests include new `test-blind-cache` and extended
 `test-torrents-scheduler` and Android `TorrentControlTest`/
 `TorrentMetadataJniTest`. No compiler, CTest, Gradle/device, Java peer,
 package or workflow was run for this worktree.
+
+- **Blind-cache integration (`PROP-2005` partial continuation).** NetDb
+  owns the shared bounded blind cache with lazy UTC rollover/prune; I2CP
+  BlindingInfo uses the shared store with explicit ms↔seconds expiry
+  conversion; NetDb and Destination decrypt cached encrypted LeaseSet2
+  entries into standalone inner destination entries and create
+  FLAG_BLINDED mappings; destination-bearing entries forward send lookups
+  to the current blinded store key. Tests extended in
+  `test-i2cp-blinding-info`, `test-i2cp-b33-lookup` and
+  `test-leaseset-encrypted-freshness`. Java `router.blindcache.dat`
+  persistence and empty-secret marker remain open; static only, Pending CI.

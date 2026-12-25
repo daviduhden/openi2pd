@@ -138,3 +138,9 @@ Prepared but unexecuted:
   [SUPERVISOR-APPROVAL.md](../ci/SUPERVISOR-APPROVAL.md),
   [PENDING-VALIDATIONS.md](../ci/PENDING-VALIDATIONS.md) and
   [VALIDATION-MATRIX.md](../ci/VALIDATION-MATRIX.md).
+
+The blind-cache integration additionally extends `test-i2cp-blinding-info`,
+`test-i2cp-b33-lookup` and `test-leaseset-encrypted-freshness` for shared
+store conversion/expiry/rollover, key-only vs destination mapping,
+encrypted LeaseSet2 cache decryption/replay and Destination unsolicited/
+pending cache fallback (`TEST-2059`). All remain Pending CI tests.

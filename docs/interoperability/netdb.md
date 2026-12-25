@@ -17,8 +17,12 @@ openi2pd: interoperable netDb.
   key `0x12` remains intentionally fail-closed because Java 2.14.1 has no
   sender/KDF.
 - LeaseSet receipt metadata (`receivedAsPublished`, `receivedAsReply`)
-  and client sub-DB separation remain open (`PROP-2006`); reverse
-  blind-data cache remains open (`PROP-2005`).
+  and client sub-DB separation remain open (`PROP-2006`). The bounded
+  memory-only blind-data cache is integrated across NetDb, Destination
+  and I2CP for forward/destination/current-day reverse mappings, lazy UTC
+  rollover, cached encrypted LeaseSet2 decryption and destination-hash
+  forwarding (`PROP-2005` partial); Java `router.blindcache.dat`
+  persistence remains open.
 - Persistence uses ledger/atomic replacement and delegated storage where
   enabled; writer failure never falls back to direct writes.
 

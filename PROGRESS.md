@@ -11426,3 +11426,5 @@ separated static slices (commits on `main`, not independently validated):
   boundaries. No compiler, CTest, sanitizer, Gradle/device, Java peer,
   package, validator or workflow was run; every prepared test remains
   Pending CI compilation/tests and awaits explicit supervisor approval.
+
+- Blind-cache integration additional slice (`PROP-2005` partial): NetDb now owns the bounded cache with lazy UTC rollover/prune; I2CP BlindingInfo uses the shared store (ms↔s conversion, key-only vs destination mapping); NetDb/Destination decrypt cached encrypted LeaseSet2 entries into standalone inner destination entries and create FLAG_BLINDED mappings; destination-bearing entries forward send lookups to current blinded store keys. Tests extended in `test-i2cp-blinding-info`, `test-i2cp-b33-lookup` and `test-leaseset-encrypted-freshness` (`TEST-2059`); b33 cache-miss default entries and cached-destination HostReply shortcut are wired. Persistence/empty-secret marker remain pending; no dynamic validation.

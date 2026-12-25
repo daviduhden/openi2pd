@@ -256,3 +256,9 @@ web-seed creation controls; continue I2PSnark/transport/privilege
 separation work. Dynamic validation must be requested from the supervisor
 using `docs/ci/PENDING-VALIDATIONS.md`; no workflow was dispatched or
 watched by agents.
+
+Blind-cache integration update: `PROP-2005` now includes shared
+NetDb/Destination/I2CP wiring (`TEST-2059`) in addition to the bounded
+core module; `router.blindcache.dat` persistence and the explicit
+empty-FLAG_SECRET marker remain open, while b33 default entries and
+cached-destination HostReply shortcuts are wired.

@@ -3266,3 +3266,9 @@ web-seed torrent creation controls; SusiMail, I2PSnark durable magnets/BEP
 separation and Android/device/enforcing/package runtime evidence. The
 supervisor approval model and pending campaign are in
 `docs/ci/SUPERVISOR-APPROVAL.md` and `docs/ci/PENDING-VALIDATIONS.md`.
+
+Blind-cache integration update: the bounded memory-only cache is shared
+across NetDb, Destination and I2CP with lazy UTC rollover/prune, cached
+encrypted LeaseSet2 decryption and destination-hash send forwarding
+(`PROP-2005` partial); `router.blindcache.dat` persistence and b33
+auto-entry remain open.

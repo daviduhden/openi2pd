@@ -2209,7 +2209,21 @@ Java/native differential evidence remain pending.
   and exposed through typed revision-fenced TUI/IPC adopt/dismiss actions
   using the existing replace authority; Android conflict presentation is
   pending.
-- The bounded memory-only BlindCache core module (forward key,
-  destination-hash, current-day reverse store-hash, explicit UTC rollover,
-  64 entries, `SecureBytes` secret/auth) is prepared for NetDb/
-  Destination/I2CP integration; persistence and integration remain open.
+- The bounded memory-only BlindCache (forward key, destination-hash,
+  current-day reverse store-hash, explicit UTC rollover, 64 entries,
+  `SecureBytes` secret/auth) is shared by NetDb, Destination and I2CP:
+  cached encrypted LeaseSet2 entries decrypt into standalone inner
+  destinations stored under destination keys, destination-bearing entries
+  forward send lookups to the current blinded store key, and lazy UTC
+  date rollover/prune runs at the NetDb helper boundary. Java
+  `router.blindcache.dat` persistence remains open.
+
+- Blind-cache integration follow-up: NetDb owns the shared
+  memory-only cache with lazy UTC rollover/prune; I2CP BlindingInfo,
+  Destination encrypted LeaseSet2 decryption/forwarding and NetDb
+  encrypted LeaseSet2 handling use the shared cache, with fresh inner
+  destination entries and destination-hash forwarding; b33 cache-miss
+  default entries and cached-destination HostReply shortcuts are wired.
+  Tests prepared in `test-i2cp-blinding-info`, `test-i2cp-b33-lookup` and
+  `test-leaseset-encrypted-freshness`; Java `router.blindcache.dat`
+  persistence and an explicit empty-secret marker remain open.

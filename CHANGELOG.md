@@ -383,3 +383,11 @@ remains in [ChangeLog](ChangeLog).
 - All items remain Implemented / partially implemented static, Pending
   CI compilation and Pending CI tests until the manual matrix passes on
   the published revision.
+
+- Integrated the bounded memory-only blind-data cache across NetDb,
+  Destination and I2CP for shared BlindingInfo storage, lazy UTC
+  rollover/prune, cached encrypted LeaseSet2 decryption into inner
+  destination entries, FLAG_BLINDED mappings and destination-hash send
+  forwarding (`PROP-2005` partial, static; b33 default entries and
+  cached-destination HostReply shortcut wired; Java `router.blindcache.dat`
+  persistence and empty-secret marker residual).
