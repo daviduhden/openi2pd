@@ -4551,7 +4551,7 @@ namespace transport
 						// This endpoint is where Charlie will send msg 5, so
 						// it must be routable, supported and not blocked.
 						if (AllowSSU2PeerTestTarget (endpointValid, supported,
-								endpointValid && i2p::data::IsOperatorBlockedAddress (ep.address ()))
+								endpointValid && i2p::data::IsBlockedAddress (ep.address ()))
 							&& addr && i2p::context.GetRouterInfo ().IsSSU2PeerTesting (ep.address ().is_v4 ()))
 						{
 							if (!m_Server.IsConnectedRecently (ep)) // no alive hole punch
@@ -4976,7 +4976,7 @@ namespace transport
 										const auto charlieEndpoint = session->GetRemoteEndpoint ();
 										if (!AllowSSU2PeerTestTarget (IsValidPeerTestEndpoint (charlieEndpoint),
 												m_Server.IsSupported (charlieEndpoint.address ()),
-												i2p::data::IsOperatorBlockedAddress (charlieEndpoint.address ())))
+												i2p::data::IsBlockedAddress (charlieEndpoint.address ())))
 										{
 											LogPrint (eLogWarning, "SSU2: PeerTest 4 Charlie endpoint ",
 												charlieEndpoint, " is not acceptable");
@@ -5006,7 +5006,7 @@ namespace transport
 												addr->host, static_cast<uint16_t> (addr->port));
 											if (!AllowSSU2PeerTestTarget (IsValidPeerTestEndpoint (charlieEndpoint),
 													m_Server.IsSupported (charlieEndpoint.address ()),
-													i2p::data::IsOperatorBlockedAddress (charlieEndpoint.address ())))
+													i2p::data::IsBlockedAddress (charlieEndpoint.address ())))
 											{
 												LogPrint (eLogWarning, "SSU2: PeerTest 4 target ", charlieEndpoint,
 													" is not acceptable");

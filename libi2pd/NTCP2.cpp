@@ -3116,7 +3116,7 @@ namespace transport
 	static bool PermittedStream (const boost::asio::ip::address & ip)
 	{
 		return !ip.is_unspecified () && !ip.is_multicast () && !i2p::util::net::IsYggdrasilAddress (ip)
-			&& !transports.IsInReservedRange (ip) && !i2p::data::IsOperatorBlockedAddress (ip)
+			&& !transports.IsInReservedRange (ip) && !i2p::data::IsBlockedAddress (ip)
 			&& !transports.IsBanned (ip);
 	}
 
@@ -3588,7 +3588,7 @@ namespace transport
 			{
 				LogPrint (eLogDebug, "NTCP2: Connected from ", ep);
 				if (!i2p::transport::transports.IsInReservedRange (ep.address ())
-					&& !i2p::data::IsOperatorBlockedAddress (ep.address ())
+					&& !i2p::data::IsBlockedAddress (ep.address ())
 					&& !i2p::transport::transports.IsBanned (ep.address ()))
 				{
 					if (m_PendingIncomingSessions.size () >= NTCP2_MAX_PENDING_INCOMING_SESSIONS)
@@ -3640,7 +3640,7 @@ namespace transport
 				LogPrint (eLogDebug, "NTCP2: Connected from ", ep);
 				if ((!i2p::transport::transports.IsInReservedRange (ep.address ())
 						|| i2p::util::net::IsYggdrasilAddress (ep.address ()))
-					&& !i2p::data::IsOperatorBlockedAddress (ep.address ())
+					&& !i2p::data::IsBlockedAddress (ep.address ())
 					&& !i2p::transport::transports.IsBanned (ep.address ()))
 				{
 					if (m_PendingIncomingSessions.size () >= NTCP2_MAX_PENDING_INCOMING_SESSIONS)

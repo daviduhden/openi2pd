@@ -5,8 +5,8 @@
  * openi2pd: SybilAdapter.
  *
  * Bridges the pure Sybil analyzer with daemon snapshots, configuration
- * and the bounded memory-only hash ban set. No operator blocklist file
- * is read or written here.
+ * and the bounded memory-only hash/exact-address ban sets. No operator
+ * blocklist file is read or written here.
  *
  */
 
@@ -35,9 +35,10 @@ namespace daemon
 	std::optional<i2p::data::SybilReport> RunSybilAnalysis (bool includeAll,
 		const SybilServiceConfig & config);
 
-	/// Apply hash-only timed bans for entries at or above the report
-	/// threshold. Never touches the operator blocklist or resolves hosts.
-	/// Returns the number of newly accepted bounded ban entries.
+	/// Apply timed router-hash bans and bounded eligible literal-address
+	/// bans for entries at or above the report threshold. Never touches
+	/// the operator blocklist, resolves hosts or logs operands. Returns
+	/// the number of newly accepted hash and address ban entries.
 	size_t ApplySybilBlocking (const i2p::data::SybilReport & report,
 		uint64_t nowMs, uint64_t blockMs);
 }

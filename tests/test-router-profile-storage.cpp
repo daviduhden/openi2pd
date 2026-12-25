@@ -5,9 +5,8 @@
  * openi2pd: test router profile storage.
  *
  * Exercises isolated profile persistence, immutable storage-root
- * authority,
- * and serialization between profile replacement and obsolete-file
- * cleanup.
+ * authority, bounded Sybil lookup/first-heard scalar handling and
+ * serialization between profile replacement and obsolete-file cleanup.
  *
  */
 
@@ -18,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -28,6 +28,7 @@
 #include "FS.h"
 #include "PersistentStorage.h"
 #include "Profiling.h"
+#include "Timestamp.h"
 
 namespace
 {
@@ -111,6 +112,130 @@ int main ()
 	assert (loaded.IsReal ());
 	assert (loaded.IsDuplicated ());
 	assert (!loaded.IsUpdated ());
+
+	// Sybil profile inputs persist in the existing INI. First-heard
+	// never moves forward and the two-bucket lookup counters round-trip.
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto firstHeard = loaded.Snapshot (nowMs).firstHeardAtMs;
+	assert (firstHeard > 0);
+	loaded.RecordLookupFailure (nowMs);
+	loaded.RecordLookupSuccess (nowMs);
+	const auto recorded = loaded.Snapshot (nowMs);
+	assert (recorded.lookupEvents == 2 && recorded.lookupFailures == 1);
+	assert (loaded.Save (ident));
+	i2p::data::RouterProfile reloaded;
+	reloaded.Load (ident);
+	const auto reloadedSnapshot = reloaded.Snapshot (nowMs);
+	assert (reloadedSnapshot.firstHeardAtMs == firstHeard);
+	assert (reloadedSnapshot.lookupEvents == 2 && reloadedSnapshot.lookupFailures == 1);
+	{
+		std::ifstream saved (profilePath);
+		std::string updated ((std::istreambuf_iterator<char> (saved)), std::istreambuf_iterator<char> ());
+		assert (updated.find ("firstheardatms=") != std::string::npos);
+		assert (updated.find ("lookupbucketstartms=") != std::string::npos);
+		assert (updated.find ("lookupfailures=") != std::string::npos);
+		assert (updated.find ("lookupevents=") != std::string::npos);
+	}
+
+	// Lazy 24-hour bucket rotation: one bucket becomes previous, two
+	// elapsed buckets drop both, and a snapshot does not mutate state.
+	{
+		i2p::data::RouterProfile rotation;
+		rotation.RecordLookupFailure (nowMs);
+		auto snapshot = rotation.Snapshot (nowMs);
+		assert (snapshot.lookupEvents == 1 && snapshot.lookupFailures == 1);
+		const auto nextBucket = nowMs + i2p::data::PEER_PROFILE_LOOKUP_BUCKET_MS;
+		rotation.RecordLookupSuccess (nextBucket);
+		snapshot = rotation.Snapshot (nextBucket);
+		assert (snapshot.lookupEvents == 2 && snapshot.lookupFailures == 1);
+		snapshot = rotation.Snapshot (nextBucket + 2 * i2p::data::PEER_PROFILE_LOOKUP_BUCKET_MS - 1);
+		assert (snapshot.lookupEvents == 1 && snapshot.lookupFailures == 0);
+		snapshot = rotation.Snapshot (nextBucket + 2 * i2p::data::PEER_PROFILE_LOOKUP_BUCKET_MS);
+		assert (snapshot.lookupEvents == 0 && snapshot.lookupFailures == 0);
+	}
+
+	auto profilePathFor = [&root] (const i2p::data::IdentHash & id)
+	{
+		const auto encoded = id.ToBase64 ();
+		return root / "peerProfiles" / ("p" + encoded.substr (0, 1)) / ("profile-" + encoded + ".txt");
+	};
+	auto writeProfile = [&profilePathFor] (const i2p::data::IdentHash & id, const std::string & text)
+	{
+		const auto path = profilePathFor (id);
+		std::filesystem::create_directories (path.parent_path ());
+		assert (i2p::fs::AtomicWrite (path.string (), text));
+	};
+	const auto nowSeconds = i2p::util::GetSecondsSinceEpoch ();
+	const auto maxCounter = std::to_string (std::numeric_limits<uint32_t>::max ());
+
+	// Saturating counters survive persistence and further recording.
+	{
+		i2p::data::IdentHash satIdent;
+		satIdent.Fill (0x6E);
+		writeProfile (satIdent,
+			"lastupdatetimestamp=" + std::to_string (nowSeconds) + "\n"
+			"firstheardatms=12345\n"
+			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
+			"lookupfailures=" + maxCounter + "\nlookupevents=" + maxCounter + "\n"
+			"previouslookupfailures=" + maxCounter + "\npreviouslookupevents=" + maxCounter + "\n");
+		i2p::data::RouterProfile saturated;
+		saturated.Load (satIdent);
+		auto snapshot = saturated.Snapshot (nowMs);
+		assert (snapshot.firstHeardAtMs == 12345);
+		assert (snapshot.lookupFailures == std::numeric_limits<uint32_t>::max ());
+		assert (snapshot.lookupEvents == std::numeric_limits<uint32_t>::max ());
+		saturated.RecordLookupFailure (nowMs);
+		snapshot = saturated.Snapshot (nowMs);
+		assert (snapshot.lookupFailures == std::numeric_limits<uint32_t>::max ());
+		assert (snapshot.lookupEvents == std::numeric_limits<uint32_t>::max ());
+	}
+
+	// Malformed, negative, oversized or inconsistent scalar fields are
+	// ignored and never wrap; first-heard survives expiry reset.
+	{
+		i2p::data::IdentHash badIdent;
+		badIdent.Fill (0x6F);
+		writeProfile (badIdent,
+			"lastupdatetimestamp=" + std::to_string (nowSeconds) + "\n"
+			"firstheardatms=-5\n"
+			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
+			"lookupfailures=notanumber\nlookupevents=10\n"
+			"previouslookupfailures=5\npreviouslookupevents=5\n");
+		i2p::data::RouterProfile malformed;
+		malformed.Load (badIdent);
+		auto snapshot = malformed.Snapshot (nowMs);
+		assert (snapshot.lookupEvents == 0 && snapshot.lookupFailures == 0);
+		assert (snapshot.firstHeardAtMs > 0);
+
+		i2p::data::IdentHash inconsistentIdent;
+		inconsistentIdent.Fill (0x71);
+		writeProfile (inconsistentIdent,
+			"lastupdatetimestamp=" + std::to_string (nowSeconds) + "\n"
+			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
+			"lookupfailures=10\nlookupevents=5\n"
+			"previouslookupfailures=0\npreviouslookupevents=0\n");
+		i2p::data::RouterProfile inconsistent;
+		inconsistent.Load (inconsistentIdent);
+		snapshot = inconsistent.Snapshot (nowMs);
+		assert (snapshot.lookupEvents == 0 && snapshot.lookupFailures == 0);
+
+		i2p::data::IdentHash oldIdent;
+		oldIdent.Fill (0x70);
+		const auto staleSeconds = nowSeconds
+			- static_cast<uint64_t> (i2p::data::PEER_PROFILE_EXPIRATION_TIMEOUT) - 60;
+		writeProfile (oldIdent,
+			"lastupdatetimestamp=" + std::to_string (staleSeconds) + "\n"
+			"firstheardatms=777\n"
+			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
+			"lookupfailures=9\nlookupevents=10\n"
+			"previouslookupfailures=0\npreviouslookupevents=0\n");
+		i2p::data::RouterProfile expired;
+		expired.Load (oldIdent);
+		snapshot = expired.Snapshot (nowMs);
+		assert (snapshot.firstHeardAtMs == 777);
+		assert (snapshot.lookupEvents == 0 && snapshot.lookupFailures == 0);
+		assert (!expired.IsReal ());
+	}
 
 	const auto alternateRoot = root.string () + "-alternate";
 	bool rejectedRootChange = false;

@@ -38,6 +38,8 @@ int main ()
 					profile.Unreachable ((i & 7) == 0);
 					profile.Connected ();
 					profile.SetLastEndpoint ({ boost::asio::ip::address_v4::loopback (), 7656 });
+					profile.RecordLookupFailure (static_cast<uint64_t> (i + 1));
+					profile.RecordLookupSuccess (static_cast<uint64_t> (i + 1));
 				}
 			});
 	for (int reader = 0; reader < 4; ++reader)
@@ -52,6 +54,7 @@ int main ()
 					(void)profile.IsUseful ();
 					(void)profile.GetLastEndpoint ();
 					(void)profile.IsUpdated ();
+					(void)profile.Snapshot (2000);
 				}
 			});
 	start.store (true, std::memory_order_release);

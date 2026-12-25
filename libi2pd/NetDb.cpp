@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 #include <map>
+#include <optional>
 #include <utility>
 #include <boost/asio.hpp>
 #include <stdexcept>
@@ -76,6 +77,28 @@ namespace data
 
 	namespace
 	{
+		// HandleDatabaseStoreMsg knows the authenticated direct sender of
+		// a DatabaseStore, while the private AddRouterInfo signature is
+		// shared with reseed and transport callers. Keep that responder
+		// in a scoped thread-local for the duration of this single call so
+		// RequestComplete can credit only an authoritative peer without
+		// widening the public interface or adding a NetDb lock.
+		thread_local std::optional<IdentHash> g_DatabaseStoreResponder;
+		struct DatabaseStoreResponderScope
+		{
+			explicit DatabaseStoreResponderScope (std::optional<IdentHash> responder)
+				: previous (std::move (g_DatabaseStoreResponder))
+			{
+				g_DatabaseStoreResponder = std::move (responder);
+			}
+			~DatabaseStoreResponderScope () { g_DatabaseStoreResponder = std::move (previous); }
+			std::optional<IdentHash> previous;
+		};
+		std::optional<IdentHash> GetDatabaseStoreResponder ()
+		{
+			return g_DatabaseStoreResponder;
+		}
+
 		// KademliaNetworkDatabaseFacade.validate(): earliest <= now - 10m is
 		// rejected for LeaseSet1. Router.CLOCK_FUDGE_FACTOR is 60 seconds.
 		constexpr uint64_t LEASESET1_MAX_EARLIEST_AGE = 10 * 60 * 1000LL;
@@ -212,7 +235,8 @@ namespace data
 			if (rules && rules->ContainsRouter (router.GetIdentHash ())) return true;
 			// Only remote cache entries have immutable endpoints.
 			if (&router == &context.GetRouterInfo ()) return false;
-			if (!regions && (!rules || (!rules->GetNumIPv4Ranges () && !rules->GetNumIPv6Addresses ()))) return false;
+			if (!regions && (!rules || (!rules->GetNumIPv4Ranges () && !rules->GetNumIPv6Addresses ()))
+				&& !HasSybilAddressBans ()) return false;
 			// Only published endpoints count: an internal/firewalled address
 			// entry with no host must not keep an otherwise blocked router
 			// alive.
@@ -224,8 +248,10 @@ namespace data
 			{
 				if (!address || address->host.is_unspecified ()) continue;
 				anyAddress = true;
-				if ((!regions || !regions->Excludes (address->host))
-					&& (!rules || !rules->IsAddressBlocked (address->host))) return false;
+				const bool blocked = (regions && regions->Excludes (address->host))
+					|| (rules && rules->IsAddressBlocked (address->host))
+					|| IsSybilAddressBanned (address->host);
+				if (!blocked) return false;
 			}
 			return anyAddress;
 		}
@@ -1042,6 +1068,9 @@ namespace data
 		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, RouterInfoStoreSource source)
 	{
 		updated = false;
+		// Scoped by HandleDatabaseStoreMsg for a direct DatabaseStore;
+		// null for reseed and other internal inserts.
+		const auto replyResponder = GetDatabaseStoreResponder ();
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
 		{
 			LogPrint (eLogWarning, "NetDb: RouterInfo rejected because NetDb is stopped: ", ident.ToBase64 ());
@@ -1064,7 +1093,7 @@ namespace data
 		{
 			LogPrint (eLogInfo, "NetDb: RouterInfo from blocklisted router rejected ", ident.ToBase64 ());
 			auto requests = GetRequests ();
-			if (requests) requests->RequestComplete (ident, nullptr);
+			if (requests) requests->RequestComplete (ident, nullptr, replyResponder);
 			return nullptr;
 		}
 
@@ -1076,7 +1105,7 @@ namespace data
 			r->CancelBufferToDelete (); // since an update received
 			if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: RouterInfo is older: ", ident.ToBase64 ());
 			auto requests = GetRequests ();
-			if (requests) requests->RequestComplete (ident, r);
+			if (requests) requests->RequestComplete (ident, r, replyResponder);
 			return r;
 		}
 
@@ -1092,11 +1121,11 @@ namespace data
 			if (r)
 			{
 				auto requests = GetRequests ();
-				if (requests) requests->RequestComplete (ident, r);
+				if (requests) requests->RequestComplete (ident, r, replyResponder);
 				return r;
 			}
 			auto requests = GetRequests ();
-			if (requests) requests->RequestComplete (ident, nullptr);
+			if (requests) requests->RequestComplete (ident, nullptr, replyResponder);
 			return nullptr;
 		}
 
@@ -1218,7 +1247,7 @@ namespace data
 				LogPrint (eLogInfo, "NetDb: RouterInfo store cap reached, dropping new entry ", ident.ToBase64 (), " (",
 					rejected, " dropped)");
 			auto requests = GetRequests ();
-			if (requests) requests->RequestComplete (ident, r);
+			if (requests) requests->RequestComplete (ident, r, replyResponder);
 			return r;
 		}
 
@@ -1229,7 +1258,7 @@ namespace data
 		}
 		// take care about requested destination
 		auto requests = GetRequests ();
-		if (requests) requests->RequestComplete (ident, stored);
+		if (requests) requests->RequestComplete (ident, stored, replyResponder);
 		return stored;
 	}
 
@@ -2603,6 +2632,20 @@ namespace data
 				const bool matchedLookupReply = requests && requests->IsPendingRouterInfoLookup (ident);
 				const auto source
 					= ClassifyRouterInfoDatabaseStoreSource (origin, wireReplyToken, matchedLookupReply);
+				// Only a direct transport DatabaseStore has an
+				// authenticated sender identity. Tunnel and garlic
+				// origins stay unknown so RequestComplete uses its
+				// conservative single-peer fallback or credits nobody.
+				std::optional<IdentHash> storeResponder;
+				if (origin == DatabaseStoreOrigin::Direct && !m->fromClove)
+				{
+					if (auto session = m->immediateTransport.lock ())
+					{
+						if (auto identity = session->GetRemoteIdentity ())
+							storeResponder = identity->GetIdentHash ();
+					}
+				}
+				DatabaseStoreResponderScope responderScope (std::move (storeResponder));
 				acceptedRouter = AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated,
 					source);
 				// Limit Java sendAck's extra descriptor to verified

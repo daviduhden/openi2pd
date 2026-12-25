@@ -6,9 +6,11 @@
  *
  * Peer profiles used for tunnel and routing decisions: participation,
  * usage, reachability and last-endpoint history with decline and
- * usefulness thresholds. Profiles persist to disk, expire after 1.5
- * days, and are updated through a coalesced path so the router thread
- * is not blocked by storage.
+ * usefulness thresholds. Profiles also retain the bounded first-heard
+ * and rolling 24-hour lookup-failure inputs read by the Sybil analyzer.
+ * Profiles persist to disk, expire after 1.5 days, and are updated
+ * through a coalesced path so the router thread is not blocked by
+ * storage.
  *
  */
 
@@ -69,6 +71,14 @@ namespace data
 	const char PEER_PROFILE_LAST_UPDATE_TIME[] = "lastupdatetime"; // deprecated
 	const char PEER_PROFILE_LAST_UPDATE_TIMESTAMP[] = "lastupdatetimestamp";
 	const char PEER_PROFILE_LAST_UNREACHABLE_TIME[] = "lastunreachabletime";
+	// Sybil profile score inputs. All values are scalar, strictly
+	// bounded on load and persisted in the existing profile INI.
+	const char PEER_PROFILE_FIRST_HEARD_AT_MS[] = "firstheardatms";
+	const char PEER_PROFILE_LOOKUP_BUCKET_START_MS[] = "lookupbucketstartms";
+	const char PEER_PROFILE_LOOKUP_FAILURES[] = "lookupfailures";
+	const char PEER_PROFILE_LOOKUP_EVENTS[] = "lookupevents";
+	const char PEER_PROFILE_PREVIOUS_LOOKUP_FAILURES[] = "previouslookupfailures";
+	const char PEER_PROFILE_PREVIOUS_LOOKUP_EVENTS[] = "previouslookupevents";
 	const char PEER_PROFILE_PARTICIPATION_AGREED[] = "agreed";
 	const char PEER_PROFILE_PARTICIPATION_DECLINED[] = "declined";
 	const char PEER_PROFILE_PARTICIPATION_NON_REPLIED[] = "nonreplied";
@@ -90,6 +100,9 @@ namespace data
 	const int PEER_PROFILE_ALWAYS_DECLINING_NUM = 5; // num declines in row to consider always declined
 	const int PEER_PROFILE_APPLY_POSTPONED_TIMEOUT = 2100; // in milliseconds
 	const int PEER_PROFILE_APPLY_POSTPONED_TIMEOUT_VARIANCE = 500; // in milliseconds
+	// Rolling two-bucket lookup failure window (24 hours per bucket).
+	// current plus previous matches Java's 24-hour Rate averaging.
+	constexpr uint64_t PEER_PROFILE_LOOKUP_BUCKET_MS = 24ULL * 60 * 60 * 1000;
 
 	/// Local, nonpersistent observations. The owning profile
 	/// serializes all access. Times are monotonic seconds.
@@ -147,6 +160,24 @@ namespace data
 		Facts Inspect (uint64_t now) const;
 		bool IsReal () const;
 
+		/// Bounded Sybil scoring inputs. firstHeardAtMs is epoch
+		/// milliseconds and never moves forward; lookup counts are the
+		/// saturated sum of the current and previous 24-hour buckets.
+		struct SybilSnapshot
+		{
+			uint64_t firstHeardAtMs = 0;
+			uint32_t lookupFailures = 0;
+			uint32_t lookupEvents = 0;
+		};
+		/// Locked, lazily rotated read for the Sybil analyzer. It does
+		/// not create profiles, perform I/O or sleep.
+		SybilSnapshot Snapshot (uint64_t nowMs) const;
+		/// Record one terminal lookup outcome. nowMs is epoch
+		/// milliseconds; counters rotate lazily and saturate at
+		/// UINT32_MAX without unbounded storage.
+		void RecordLookupSuccess (uint64_t nowMs);
+		void RecordLookupFailure (uint64_t nowMs);
+
 		void TunnelBuildResponse (uint8_t ret);
 		void TunnelNonReplied (int tunnelLength);
 		/// Path-wide hints only. Zero denotes an absent measurement.
@@ -180,6 +211,8 @@ namespace data
 
 	private:
 		void UpdateTime ();
+		void RotateLookupBucketsLocked (uint64_t nowMs);
+		void RecordLookupOutcomeLocked (uint64_t nowMs, bool failure);
 
 		bool IsRealLocked () const;
 		bool IsUnreachableLocked (uint64_t ts);
@@ -192,6 +225,14 @@ namespace data
 		bool m_IsUpdated;
 		uint64_t m_LastDeclineTime, m_LastUnreachableTime, m_LastUpdateTime, m_LastAccessTime,
 			m_LastPersistTime; // in seconds
+		// Epoch milliseconds. Initialized once at construction and only
+		// replaced by an older persisted value.
+		uint64_t m_FirstHeardAtMs;
+		// Two 24-hour lookup buckets, lazily rotated under m_Mutex.
+		bool m_LookupBucketInitialized;
+		uint64_t m_LookupBucketStartMs;
+		uint32_t m_LookupFailures, m_LookupEvents;
+		uint32_t m_PreviousLookupFailures, m_PreviousLookupEvents;
 		// participation
 		uint32_t m_NumTunnelsAgreed;
 		uint32_t m_NumTunnelsDeclined;

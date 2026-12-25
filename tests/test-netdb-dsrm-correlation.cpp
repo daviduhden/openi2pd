@@ -5,8 +5,9 @@
  * openi2pd: test netdb dsrm correlation.
  *
  * Checks RequestedDestination correlation for direct and exploratory
- * lookups, recording reply senders once and rejecting
- * DatabaseSearchReply senders outside the requested set.
+ * lookups, recording reply senders once, rejecting DatabaseSearchReply
+ * senders outside the requested set and conservative profile lookup
+ * failure/success attribution.
  *
  */
 
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -25,7 +27,9 @@
 #include "Identity.h"
 #include "NetDb.hpp"
 #include "NetDbRequests.h"
+#include "Profiling.h"
 #include "RouterContext.h"
+#include "Timestamp.h"
 
 namespace i2p
 {
@@ -251,6 +255,124 @@ struct NetDbRequestTestAccess
 		request.reset ();
 		service->Stop ();
 		assert (service->m_DiscoveredRouterHashes.empty ());
+	}
+
+	static void CheckProfileAttribution ()
+	{
+		auto makePeer = [] (uint32_t value)
+		{
+			IdentHash hash;
+			hash.Fill (0);
+			htobe32buf (hash, value);
+			return hash;
+		};
+		auto now = [] { return i2p::util::GetMillisecondsSinceEpoch (); };
+		const auto queriedA = makePeer (0x9101);
+		const auto queriedB = makePeer (0x9102);
+		const auto noProfile = makePeer (0x9103);
+		auto profileA = GetRouterProfile (queriedA);
+		auto profileB = GetRouterProfile (queriedB);
+		assert (profileA && profileB);
+		assert (GetRouterProfileIfExists (queriedA) == profileA);
+		assert (!GetRouterProfileIfExists (noProfile));
+
+		auto service = std::make_shared<NetDbRequests> ();
+		service->m_Accepting.store (true);
+		const auto baseA = profileA->Snapshot (now ());
+		const auto baseB = profileB->Snapshot (now ());
+
+		// Remote terminal failure charges every actually queried peer
+		// that has a resident profile.
+		auto key = makePeer (0x9201);
+		auto request = service->CreateRequest (key, false, true);
+		assert (request && request->CreateRequestMessage (queriedA)
+			&& request->CreateRequestMessage (queriedB));
+		service->FinishMiss (request, true);
+		const auto afterFailureA = profileA->Snapshot (now ());
+		const auto afterFailureB = profileB->Snapshot (now ());
+		assert (afterFailureA.lookupEvents == baseA.lookupEvents + 1);
+		assert (afterFailureA.lookupFailures == baseA.lookupFailures + 1);
+		assert (afterFailureB.lookupEvents == baseB.lookupEvents + 1);
+		assert (afterFailureB.lookupFailures == baseB.lookupFailures + 1);
+
+		// Local/offline failures and local drops never charge a peer.
+		auto offlineKey = makePeer (0x9202);
+		auto offline = service->CreateRequest (offlineKey, false, true);
+		assert (offline && offline->CreateRequestMessage (queriedA));
+		service->FinishMiss (offline, false);
+		assert (profileA->Snapshot (now ()).lookupEvents == afterFailureA.lookupEvents);
+		auto dropKey = makePeer (0x9203);
+		auto dropped = service->CreateRequest (dropKey, false, true);
+		assert (dropped && dropped->CreateRequestMessage (queriedA));
+		dropped->m_HadLocalDrop = true;
+		service->FinishMiss (dropped, true);
+		assert (profileA->Snapshot (now ()).lookupEvents == afterFailureA.lookupEvents);
+
+		// Unsolicited/unknown peers without a profile are never created.
+		auto unknownKey = makePeer (0x9204);
+		auto unknown = service->CreateRequest (unknownKey, false, true);
+		assert (unknown && unknown->CreateRequestMessage (noProfile));
+		service->FinishMiss (unknown, true);
+		assert (!GetRouterProfileIfExists (noProfile));
+
+		const auto selfIdent = context.GetIdentHash ();
+		NetDbLifecycleTestAccess::PublishLocal (true);
+		const auto successPeer = makePeer (0x9110);
+		const auto multiA = makePeer (0x9111);
+		const auto multiB = makePeer (0x9112);
+		auto profileSuccess = GetRouterProfile (successPeer);
+		auto profileMultiA = GetRouterProfile (multiA);
+		auto profileMultiB = GetRouterProfile (multiB);
+		auto & io = service->GetIOService ();
+
+		// Single queried peer fallback credits that peer when no direct
+		// responder identity is attached.
+		const auto beforeSuccess = profileSuccess->Snapshot (now ());
+		auto single = service->CreateRequest (selfIdent, false, true);
+		assert (single && single->CreateRequestMessage (successPeer));
+		service->RequestComplete (selfIdent, context.GetSharedRouterInfo ());
+		assert (io.poll () == 1 && !single->IsActive ());
+		const auto afterSuccess = profileSuccess->Snapshot (now ());
+		assert (afterSuccess.lookupEvents == beforeSuccess.lookupEvents + 1);
+		assert (afterSuccess.lookupFailures == beforeSuccess.lookupFailures);
+
+		// Multiple peers without a known responder: conservative
+		// fallback credits nobody.
+		const auto beforeMultiA = profileMultiA->Snapshot (now ());
+		const auto beforeMultiB = profileMultiB->Snapshot (now ());
+		auto ambiguous = service->CreateRequest (selfIdent, false, true);
+		assert (ambiguous && ambiguous->CreateRequestMessage (multiA)
+			&& ambiguous->CreateRequestMessage (multiB));
+		service->RequestComplete (selfIdent, context.GetSharedRouterInfo ());
+		assert (io.poll () == 1 && !ambiguous->IsActive ());
+		assert (profileMultiA->Snapshot (now ()).lookupEvents == beforeMultiA.lookupEvents);
+		assert (profileMultiB->Snapshot (now ()).lookupEvents == beforeMultiB.lookupEvents);
+
+		// A known authenticated responder matching a queried peer is
+		// authoritative. A responder outside the queried set is not.
+		auto known = service->CreateRequest (selfIdent, false, true);
+		assert (known && known->CreateRequestMessage (multiA)
+			&& known->CreateRequestMessage (multiB));
+		service->RequestComplete (selfIdent, context.GetSharedRouterInfo (),
+			std::optional<IdentHash> (multiB));
+		assert (io.poll () == 1 && !known->IsActive ());
+		assert (profileMultiA->Snapshot (now ()).lookupEvents == beforeMultiA.lookupEvents);
+		const auto afterKnownB = profileMultiB->Snapshot (now ());
+		assert (afterKnownB.lookupEvents == beforeMultiB.lookupEvents + 1);
+		assert (afterKnownB.lookupFailures == beforeMultiB.lookupFailures);
+
+		auto wrongResponder = service->CreateRequest (selfIdent, false, true);
+		assert (wrongResponder && wrongResponder->CreateRequestMessage (multiA));
+		service->RequestComplete (selfIdent, context.GetSharedRouterInfo (),
+			std::optional<IdentHash> (multiB));
+		assert (io.poll () == 1 && !wrongResponder->IsActive ());
+		const auto afterWrongA = profileMultiA->Snapshot (now ());
+		const auto afterWrongB = profileMultiB->Snapshot (now ());
+		assert (afterWrongA.lookupEvents == beforeMultiA.lookupEvents);
+		assert (afterWrongB.lookupEvents == afterKnownB.lookupEvents);
+
+		NetDbLifecycleTestAccess::PublishLocal (false);
+		service->Stop ();
 	}
 
 	static void CheckDrops (const IdentHash & key, const IdentHash & first, const IdentHash & second)
@@ -495,6 +617,7 @@ int main ()
 	i2p::data::NetDbRequestTestAccess::CheckRefresh ();
 	i2p::data::NetDbRequestTestAccess::CheckReferrals (MakeHash (81), MakeHash (82), MakeHash (83), MakeHash (84));
 	i2p::data::NetDbRequestTestAccess::CheckDiscoveredBounds (MakeHash (91), MakeHash (92));
+	i2p::data::NetDbRequestTestAccess::CheckProfileAttribution ();
 	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));
 	TestDirectExploratoryLookupType ();
 	TestResponseSenderTracking ();

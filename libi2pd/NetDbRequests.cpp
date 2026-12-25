@@ -118,8 +118,10 @@ namespace data
 		if (!msg) return nullptr;
 		if (router)
 		{
-			m_ExcludedPeers.insert (router->GetIdentHash ());
-			m_RequestedPeers.insert (router->GetIdentHash ());
+			if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
+				m_ExcludedPeers.insert (router->GetIdentHash ());
+			if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
+				m_RequestedPeers.insert (router->GetIdentHash ());
 			m_LastPeer = router->GetIdentHash ();
 		}
 		else m_LastPeer.reset ();
@@ -141,8 +143,10 @@ namespace data
 		auto msg = i2p::CreateRouterInfoDatabaseLookupMsg (
 			m_Destination, local->GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
 		if (!msg) return nullptr;
-		m_ExcludedPeers.insert (floodfill);
-		m_RequestedPeers.insert (floodfill);
+		if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
+			m_ExcludedPeers.insert (floodfill);
+		if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
+			m_RequestedPeers.insert (floodfill);
 		m_LastPeer = floodfill;
 		m_NumAttempts++;
 		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
@@ -349,13 +353,14 @@ namespace data
 		return dest;
 	}
 
-	void NetDbRequests::RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r)
+	void NetDbRequests::RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r,
+		std::optional<IdentHash> responder)
 	{
 		// A rejected store carries no attempt identifier. It cannot
 		// terminate a lookup. Local failures retire the exact request
 		// at the caller, while a valid store can satisfy any waiter.
 		if (!r || !r->GetIdentity () || r->GetIdentHash () != ident) return;
-		Submit ([ident] (NetDbRequests * self)
+		Submit ([ident, responder = std::move (responder)] (NetDbRequests * self)
 		{
 			if (!self) return;
 			// A replacement or expiry can win before dispatch.
@@ -364,6 +369,25 @@ namespace data
 			self->m_Misses.Success (ident);
 			auto request = self->FindRequest (ident);
 			if (!request || !request->IsActive ()) return;
+			// Conservative lookup-success attribution: an authenticated
+			// direct sender must match a queried peer. Without a known
+			// responder only a single queried peer is unambiguous; a
+			// multi-peer lookup never guesses. Existing profiles only:
+			// completion paths never create or load profiles.
+			std::optional<IdentHash> authoritative;
+			if (responder)
+			{
+				if (request->IsRequestedPeer (*responder)) authoritative = *responder;
+			}
+			else if (!request->m_HadLocalDrop && request->m_RequestedPeers.size () == 1)
+			{
+				authoritative = *request->m_RequestedPeers.begin ();
+			}
+			if (authoritative)
+			{
+				if (auto profile = GetRouterProfileIfExists (*authoritative))
+					profile->RecordLookupSuccess (i2p::util::GetMillisecondsSinceEpoch ());
+			}
 			self->m_RequestedDestinations.erase (ident);
 			self->UnindexRequest (ident);
 			request->Success (current);
@@ -416,6 +440,23 @@ namespace data
 		if (!request->IsActive () || FindRequest (key) != request) return;
 		m_RequestedDestinations.erase (key);
 		UnindexRequest (key);
+		if (remote && !request->m_HadLocalDrop && m_Accepting.load ())
+		{
+			// Charge a remote terminal failure only to peers this lookup
+			// actually queried, excluding local transport drops and
+			// offline/local send failures (which pass remote=false).
+			// Peers that replied with a DatabaseSearchReply responded and
+			// are not failed; unsolicited peers never enter the set.
+			// Updates use existing profiles only, with no disk I/O and no
+			// lock held across profile work.
+			const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+			for (const auto & peer : request->m_RequestedPeers)
+			{
+				if (request->m_RepliedPeers.contains (peer)) continue;
+				if (auto profile = GetRouterProfileIfExists (peer))
+					profile->RecordLookupFailure (nowMs);
+			}
+		}
 		if (remote && !request->IsExploratory () && !request->m_HadLocalDrop
 			&& request->m_RequestedPeers.size () >= 3 && m_Accepting.load ())
 			m_Misses.Miss (key, RouterMissHistory::Clock::now ());

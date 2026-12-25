@@ -7,9 +7,10 @@
  * Declares the operator blocklist: a bounded parser for the
  * Java-compatible blocklist file grammar, an immutable snapshot
  * published through an atomic shared pointer for concurrent reader
- * queries, and a small in-memory runtime-ban set. Deliberately no
- * reload watcher or persisted runtime bans. A separate pinned
- * prefix table supports optional offline regional exclusions.
+ * queries, a small in-memory runtime-ban set and bounded timed Sybil
+ * hash/exact-address tables. Deliberately no reload watcher, DNS or
+ * persisted runtime/Sybil bans. A separate pinned prefix table supports
+ * optional offline regional exclusions.
  *
  */
 
@@ -20,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -48,6 +50,10 @@ namespace data
 	// Optional Sybil scoring bans are separate from administrative runtime
 	// bans, expire automatically and are never persisted.
 	constexpr size_t OPERATOR_BLOCKLIST_MAX_SYBIL_BANS = 512;
+	// Timed exact-address Sybil bans are a separate bounded table. The
+	// per-family caps avoid evicting unexpired entries and bound memory.
+	constexpr size_t OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS = 1024;
+	constexpr size_t OPERATOR_BLOCKLIST_MAX_SYBIL_IPV6_BANS = 256;
 	// Bounded, optional reason sample retained when blocklist.detail is
 	// true.
 	constexpr size_t OPERATOR_BLOCKLIST_MAX_DIAGNOSTIC_REASONS = 8;
@@ -218,6 +224,16 @@ namespace data
 	 */
 	bool IsOperatorBlockedAddress (const boost::asio::ip::address & address);
 
+	/// Combined address policy: existing operator/regional exclusions
+	/// plus the bounded timed Sybil exact-address bans. Operator-only
+	/// statistics keep using IsOperatorBlockedAddress.
+	bool IsBlockedAddress (const boost::asio::ip::address & address);
+
+	/// True only for a concrete, globally routable literal address.
+	/// Rejects unspecified, loopback, multicast, private, link-local and
+	/// other reserved ranges. Hostnames are never resolved or accepted.
+	bool IsSybilAddressBanEligible (const boost::asio::ip::address & address) noexcept;
+
 	/// Offline regional exclusion policy. The table is newline-terminated
 	/// lines of `CC network/prefix` where `CC` is an uppercase
 	/// two-letter code; @a codes lists requested codes separated by
@@ -258,12 +274,29 @@ namespace data
 	size_t GetRuntimeRouterBanCount ();
 
 	/* Timed, memory-only Sybil hash bans. An expired ban is removed on
-	 * demand; no IP or hostname is ever accepted by this interface. */
+	 * demand; exact addresses use the separate table below. */
 	bool AddSybilRouterBan (const IdentHash & hash, uint64_t expiresAtMs);
 	bool RemoveSybilRouterBan (const IdentHash & hash);
 	bool IsSybilRouterBanned (const IdentHash & hash);
 	size_t ClearSybilRouterBans ();
 	size_t GetSybilRouterBanCount ();
+
+	/* Timed exact-address Sybil bans, separate from operator snapshots
+	 * and runtime router bans. IPv4-mapped IPv6 inputs normalize to
+	 * IPv4; expired entries prune lazily; an existing entry keeps the
+	 * larger expiry. At a family cap new entries are refused without
+	 * evicting unexpired bans. `ownAddresses` are rejected (normalized
+	 * equality) so automatic blocking never denies the local router.
+	 * No hostname, subnet or DNS lookup is accepted. */
+	bool AddSybilAddressBan (const boost::asio::ip::address & address, uint64_t expiresAtMs,
+		std::span<const boost::asio::ip::address> ownAddresses = std::span<const boost::asio::ip::address> {});
+	bool RemoveSybilAddressBan (const boost::asio::ip::address & address);
+	bool IsSybilAddressBanned (const boost::asio::ip::address & address);
+	/// Lock-free hint used by selection fast paths; true while the
+	/// table has entries (possibly expired until the next prune).
+	bool HasSybilAddressBans () noexcept;
+	size_t ClearSybilAddressBans ();
+	size_t GetSybilAddressBanCount ();
 
 	OperatorBlocklistStats GetOperatorBlocklistStats ();
 }

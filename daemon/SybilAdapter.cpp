@@ -13,10 +13,15 @@
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include <boost/asio/ip/address.hpp>
 
 #include "Blocklist.h"
 #include "ClientContext.h"
@@ -37,6 +42,27 @@ namespace daemon
 	namespace
 	{
 		constexpr uint64_t MILLISECONDS_PER_HOUR = 60ULL * 60 * 1000;
+		// Automatic exact-address bans are bounded per router and across
+		// the whole report before the stricter Blocklist family caps.
+		constexpr size_t SYBIL_MAX_BLOCKED_ADDRESSES_PER_ROUTER = 8;
+		constexpr size_t SYBIL_MAX_BLOCKED_ADDRESSES_COLLECTED
+			= i2p::data::SYBIL_MAX_REPORT_ENTRIES * SYBIL_MAX_BLOCKED_ADDRESSES_PER_ROUTER;
+
+		boost::asio::ip::address NormalizeSybilAddress (const boost::asio::ip::address & address)
+		{
+			if (!address.is_v6 ()) return address;
+			const auto v6 = address.to_v6 ();
+			if (!v6.is_v4_mapped ()) return address;
+			const auto bytes = v6.to_bytes ();
+			const boost::asio::ip::address_v4::bytes_type v4 { bytes[12], bytes[13], bytes[14], bytes[15] };
+			return boost::asio::ip::address_v4 (v4);
+		}
+
+		bool ContainsAddress (const std::vector<boost::asio::ip::address> & addresses,
+			const boost::asio::ip::address & candidate)
+		{
+			return std::ranges::find (addresses, candidate) != addresses.end ();
+		}
 
 		i2p::data::SybilVersion ParseVersionText (std::string_view text)
 		{
@@ -179,6 +205,16 @@ namespace daemon
 			item.family.name = router->GetFamilyName ();
 			item.runtimeBanned = i2p::data::IsRuntimeRouterBanned (item.hash);
 			ExtractAddresses (*router, item.ipv4, item.ipv6);
+			// Non-creating, lock-only observation of resident profile
+			// state. Absence is normal and never loads or creates a
+			// profile from the analyzer path.
+			if (auto profile = i2p::data::GetRouterProfileIfExists (item.hash))
+			{
+				const auto snapshot = profile->Snapshot (nowMs);
+				item.firstHeardAtMs = snapshot.firstHeardAtMs;
+				item.lookupFailures = snapshot.lookupFailures;
+				item.lookupEvents = snapshot.lookupEvents;
+			}
 			facts.push_back (std::move (item));
 		}
 		return i2p::data::AnalyzeSybil (request, facts);
@@ -196,16 +232,77 @@ namespace daemon
 	{
 		if (!report.threshold || report.entries.empty ()) return 0;
 		const uint64_t now = nowMs ? nowMs : static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ());
-		const uint64_t expiresAt = now + std::max<uint64_t> (blockMs, 1000);
-		size_t applied = 0;
+		const uint64_t block = std::max<uint64_t> (blockMs, 1000);
+		const uint64_t expiresAt = now > std::numeric_limits<uint64_t>::max () - block
+			? std::numeric_limits<uint64_t>::max ()
+			: now + block;
+
+		std::unordered_set<i2p::data::IdentHash> wanted;
+		for (const auto & entry : report.entries)
+			if (entry.points >= report.threshold) wanted.insert (entry.hash);
+		if (wanted.empty ()) return 0;
+
+		// Own published addresses are never candidates. Snapshot is
+		// thread-safe and returns owned copies; no router lock is held
+		// while addresses are classified.
+		std::vector<boost::asio::ip::address> ownAddresses;
+		if (auto selfInfo = i2p::context.GetRouterInfoSnapshot ())
+		{
+			if (auto addresses = selfInfo->GetAddresses ())
+			{
+				for (const auto & address : *addresses)
+				{
+					if (!address || address->host.is_unspecified ()) continue;
+					const auto normalized = NormalizeSybilAddress (address->host);
+					if (!ContainsAddress (ownAddresses, normalized)) ownAddresses.push_back (normalized);
+				}
+			}
+		}
+
+		// Collect unique published literal addresses from the bounded
+		// router snapshot. Only exact addresses eligible for automatic
+		// blocking are retained; hostnames never resolve and reserved,
+		// local, multicast, loopback and own addresses are skipped.
+		std::vector<boost::asio::ip::address> addresses;
+		const auto routers = i2p::data::netdb.GetRouterInfosSnapshot (i2p::data::SYBIL_MAX_ROUTERS);
+		for (const auto & router : routers)
+		{
+			if (!router || !wanted.contains (router->GetIdentHash ())) continue;
+			auto routerAddresses = router->GetAddresses ();
+			if (!routerAddresses) continue;
+			size_t perRouter = 0;
+			for (const auto & address : *routerAddresses)
+			{
+				if (perRouter >= SYBIL_MAX_BLOCKED_ADDRESSES_PER_ROUTER) break;
+				if (addresses.size () >= SYBIL_MAX_BLOCKED_ADDRESSES_COLLECTED) break;
+				if (!address || !address->published || address->host.is_unspecified ()) continue;
+				if (!i2p::data::IsSybilAddressBanEligible (address->host)) continue;
+				const auto normalized = NormalizeSybilAddress (address->host);
+				if (ContainsAddress (ownAddresses, normalized)) continue;
+				if (!ContainsAddress (addresses, normalized)) addresses.push_back (normalized);
+				++perRouter;
+			}
+			if (addresses.size () >= SYBIL_MAX_BLOCKED_ADDRESSES_COLLECTED) break;
+		}
+
+		size_t hashApplied = 0;
 		for (const auto & entry : report.entries)
 		{
 			if (entry.points < report.threshold) continue;
-			if (i2p::data::AddSybilRouterBan (entry.hash, expiresAt)) ++applied;
+			if (i2p::data::AddSybilRouterBan (entry.hash, expiresAt)) ++hashApplied;
 		}
-		if (applied)
-			LogPrint (eLogWarning, "Sybil: Applied ", applied, " timed hash-only ban(s)");
-		return applied;
+		size_t addressApplied = 0;
+		const std::span<const boost::asio::ip::address> ownSpan (ownAddresses);
+		for (const auto & address : addresses)
+		{
+			if (i2p::data::AddSybilAddressBan (address, expiresAt, ownSpan)) ++addressApplied;
+		}
+		// Report aggregate counts only: never log address operands,
+		// router hashes or RouterInfo contents.
+		if (hashApplied || addressApplied)
+			LogPrint (eLogWarning, "Sybil: Applied ", hashApplied, " timed hash ban(s), ",
+				addressApplied, " timed address ban(s)");
+		return hashApplied + addressApplied;
 	}
 }
 }

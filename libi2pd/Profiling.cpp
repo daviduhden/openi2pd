@@ -18,6 +18,9 @@
 #include <thread>
 #include <random>
 #include <sstream>
+#include <charconv>
+#include <system_error>
+#include <limits>
 #include <span>
 #include <string_view>
 #include <stdexcept>
@@ -73,6 +76,69 @@ namespace data
 		return runtime;
 	}
 
+	namespace
+	{
+		uint32_t SaturatingAdd32 (uint32_t left, uint32_t right) noexcept
+		{
+			if (left >= std::numeric_limits<uint32_t>::max () - right)
+				return std::numeric_limits<uint32_t>::max ();
+			return left + right;
+		}
+
+		// Rotate a two-bucket 24-hour accumulator forward to nowMs.
+		// Elapsed time under one bucket stays in the current bucket;
+		// exactly one busy bucket becomes previous; two or more drop
+		// both. A backwards wall-clock step never moves buckets
+		// backwards or duplicates events.
+		void RotateLookupBuckets (uint64_t nowMs, uint64_t & start, uint32_t & currentFailures,
+			uint32_t & currentEvents, uint32_t & previousFailures, uint32_t & previousEvents) noexcept
+		{
+			if (!start || nowMs < start) return;
+			const uint64_t elapsed = nowMs - start;
+			if (elapsed < PEER_PROFILE_LOOKUP_BUCKET_MS) return;
+			const uint64_t buckets = elapsed / PEER_PROFILE_LOOKUP_BUCKET_MS;
+			if (buckets == 1)
+			{
+				previousFailures = currentFailures;
+				previousEvents = currentEvents;
+				currentFailures = 0;
+				currentEvents = 0;
+				start += PEER_PROFILE_LOOKUP_BUCKET_MS;
+			}
+			else
+			{
+				previousFailures = 0;
+				previousEvents = 0;
+				currentFailures = 0;
+				currentEvents = 0;
+				// buckets * bucketMs <= elapsed, so this cannot overflow.
+				start += buckets * PEER_PROFILE_LOOKUP_BUCKET_MS;
+			}
+		}
+
+		// Strict unsigned decimal parser for scalar INI fields. Missing
+		// keys leave `value` unchanged and return true; present keys must
+		// be non-empty ASCII digits within maxValue.
+		bool ParseBoundedUnsigned (const boost::property_tree::ptree & pt, const char * key,
+			uint64_t maxValue, uint64_t & value, bool & present)
+		{
+			present = false;
+			const auto text = pt.get_optional<std::string> (key);
+			if (!text) return true;
+			present = true;
+			if (text->empty () || text->size () > 20) return false;
+			for (const char ch : *text)
+				if (ch < '0' || ch > '9') return false;
+			uint64_t parsed = 0;
+			const auto [end, ec]
+				= std::from_chars (text->data (), text->data () + text->size (), parsed);
+			if (ec != std::errc () || end != text->data () + text->size () || parsed > maxValue)
+				return false;
+			value = parsed;
+			return true;
+		}
+	}
+
 	void PrepareProfilesRuntime ()
 	{
 		(void)GetProfilingRuntime ();
@@ -85,6 +151,13 @@ namespace data
 		, m_LastUpdateTime (i2p::util::GetSecondsSinceEpoch ())
 		, m_LastAccessTime (0)
 		, m_LastPersistTime (0)
+		, m_FirstHeardAtMs (i2p::util::GetMillisecondsSinceEpoch ())
+		, m_LookupBucketInitialized (false)
+		, m_LookupBucketStartMs (0)
+		, m_LookupFailures (0)
+		, m_LookupEvents (0)
+		, m_PreviousLookupFailures (0)
+		, m_PreviousLookupEvents (0)
 		, m_NumTunnelsAgreed (0)
 		, m_NumTunnelsDeclined (0)
 		, m_NumTunnelsNonReplied (0)
@@ -113,6 +186,12 @@ namespace data
 		uint32_t numTimesRejected = 0;
 		bool hasConnected = false;
 		bool isDuplicated = false;
+		uint64_t firstHeardAtMs = 0;
+		uint64_t lookupBucketStartMs = 0;
+		uint32_t lookupFailures = 0;
+		uint32_t lookupEvents = 0;
+		uint32_t previousLookupFailures = 0;
+		uint32_t previousLookupEvents = 0;
 		{
 			std::lock_guard lock (m_Mutex);
 			lastUpdateTime = m_LastUpdateTime;
@@ -124,6 +203,12 @@ namespace data
 			numTimesRejected = m_NumTimesRejected;
 			hasConnected = m_HasConnected;
 			isDuplicated = m_IsDuplicated;
+			firstHeardAtMs = m_FirstHeardAtMs;
+			lookupBucketStartMs = m_LookupBucketStartMs;
+			lookupFailures = m_LookupFailures;
+			lookupEvents = m_LookupEvents;
+			previousLookupFailures = m_PreviousLookupFailures;
+			previousLookupEvents = m_PreviousLookupEvents;
 		}
 		// fill sections
 		boost::property_tree::ptree participation;
@@ -139,6 +224,12 @@ namespace data
 		boost::property_tree::ptree pt;
 		pt.put (PEER_PROFILE_LAST_UPDATE_TIMESTAMP, lastUpdateTime);
 		if (lastUnreachableTime) pt.put (PEER_PROFILE_LAST_UNREACHABLE_TIME, lastUnreachableTime);
+		if (firstHeardAtMs) pt.put (PEER_PROFILE_FIRST_HEARD_AT_MS, firstHeardAtMs);
+		pt.put (PEER_PROFILE_LOOKUP_BUCKET_START_MS, lookupBucketStartMs);
+		pt.put (PEER_PROFILE_LOOKUP_FAILURES, lookupFailures);
+		pt.put (PEER_PROFILE_LOOKUP_EVENTS, lookupEvents);
+		pt.put (PEER_PROFILE_PREVIOUS_LOOKUP_FAILURES, previousLookupFailures);
+		pt.put (PEER_PROFILE_PREVIOUS_LOOKUP_EVENTS, previousLookupEvents);
 		pt.put_child (PEER_PROFILE_SECTION_PARTICIPATION, participation);
 		pt.put_child (PEER_PROFILE_SECTION_USAGE, usage);
 
@@ -222,6 +313,14 @@ namespace data
 		uint32_t numTimesRejected = 0;
 		bool hasConnected = false;
 		bool isDuplicated = false;
+		uint64_t firstHeardFromDisk = 0;
+		uint64_t lookupBucketStartMs = 0;
+		uint32_t lookupFailures = 0;
+		uint32_t lookupEvents = 0;
+		uint32_t previousLookupFailures = 0;
+		uint32_t previousLookupEvents = 0;
+		bool profileExpired = false;
+		bool lookupBucketInitialized = false;
 		try
 		{
 			auto ts = pt.get (PEER_PROFILE_LAST_UPDATE_TIMESTAMP, 0);
@@ -281,6 +380,43 @@ namespace data
 				numTimesRejected = 0;
 				hasConnected = false;
 				isDuplicated = false;
+				profileExpired = true;
+			}
+
+			// Parse the scalar Sybil inputs even when the profile is
+			// expired: first-heard is a lifetime fact and still affects
+			// the two-day analyzer window. Malformed values are ignored
+			// rather than trusted; absent fields keep safe defaults.
+			bool present = false;
+			uint64_t parsed = 0;
+			if (ParseBoundedUnsigned (pt, PEER_PROFILE_FIRST_HEARD_AT_MS,
+					std::numeric_limits<uint64_t>::max (), parsed, present)
+				&& present && parsed)
+				firstHeardFromDisk = parsed;
+
+			uint64_t bucketStart = 0;
+			uint64_t currentFailures = 0, currentEvents = 0;
+			uint64_t priorFailures = 0, priorEvents = 0;
+			bool startPresent = false;
+			const bool valid = ParseBoundedUnsigned (pt, PEER_PROFILE_LOOKUP_BUCKET_START_MS,
+								   std::numeric_limits<uint64_t>::max (), bucketStart, startPresent)
+				&& ParseBoundedUnsigned (pt, PEER_PROFILE_LOOKUP_FAILURES,
+					std::numeric_limits<uint32_t>::max (), currentFailures, present)
+				&& ParseBoundedUnsigned (pt, PEER_PROFILE_LOOKUP_EVENTS,
+					std::numeric_limits<uint32_t>::max (), currentEvents, present)
+				&& ParseBoundedUnsigned (pt, PEER_PROFILE_PREVIOUS_LOOKUP_FAILURES,
+					std::numeric_limits<uint32_t>::max (), priorFailures, present)
+				&& ParseBoundedUnsigned (pt, PEER_PROFILE_PREVIOUS_LOOKUP_EVENTS,
+					std::numeric_limits<uint32_t>::max (), priorEvents, present);
+			if (valid && startPresent && bucketStart && !profileExpired
+				&& currentFailures <= currentEvents && priorFailures <= priorEvents)
+			{
+				lookupBucketInitialized = true;
+				lookupBucketStartMs = bucketStart;
+				lookupFailures = static_cast<uint32_t> (currentFailures);
+				lookupEvents = static_cast<uint32_t> (currentEvents);
+				previousLookupFailures = static_cast<uint32_t> (priorFailures);
+				previousLookupEvents = static_cast<uint32_t> (priorEvents);
 			}
 		}
 		catch (std::exception & ex)
@@ -297,6 +433,16 @@ namespace data
 			m_LastAccessTime = 0;
 			m_LastPersistTime = 0;
 			m_IsUpdated = false;
+			// Never move first-heard forward: only accept an older
+			// persisted timestamp over the construction-time value.
+			if (firstHeardFromDisk && (!m_FirstHeardAtMs || firstHeardFromDisk < m_FirstHeardAtMs))
+				m_FirstHeardAtMs = firstHeardFromDisk;
+			m_LookupBucketInitialized = lookupBucketInitialized;
+			m_LookupBucketStartMs = lookupBucketStartMs;
+			m_LookupFailures = lookupFailures;
+			m_LookupEvents = lookupEvents;
+			m_PreviousLookupFailures = previousLookupFailures;
+			m_PreviousLookupEvents = previousLookupEvents;
 			m_NumTunnelsAgreed = numTunnelsAgreed;
 			m_NumTunnelsDeclined = numTunnelsDeclined;
 			m_NumTunnelsNonReplied = numTunnelsNonReplied;
@@ -353,6 +499,67 @@ namespace data
 	{
 		std::lock_guard lock (m_Mutex);
 		return m_Performance.Snapshot (now);
+	}
+
+	void RouterProfile::RotateLookupBucketsLocked (uint64_t nowMs)
+	{
+		if (!m_LookupBucketInitialized || !m_LookupBucketStartMs)
+		{
+			// First observation establishes the current 24-hour bucket.
+			m_LookupBucketInitialized = true;
+			m_LookupBucketStartMs = nowMs;
+			m_LookupFailures = m_LookupEvents = 0;
+			m_PreviousLookupFailures = m_PreviousLookupEvents = 0;
+			return;
+		}
+		RotateLookupBuckets (nowMs, m_LookupBucketStartMs, m_LookupFailures, m_LookupEvents,
+			m_PreviousLookupFailures, m_PreviousLookupEvents);
+	}
+
+	void RouterProfile::RecordLookupOutcomeLocked (uint64_t nowMs, bool failure)
+	{
+		RotateLookupBucketsLocked (nowMs);
+		// Keep failures <= events even when one counter reaches the
+		// saturation ceiling: a full event bucket stops accepting new
+		// outcomes rather than widening the ratio.
+		if (m_LookupEvents < std::numeric_limits<uint32_t>::max ())
+		{
+			++m_LookupEvents;
+			if (failure && m_LookupFailures < std::numeric_limits<uint32_t>::max ())
+				++m_LookupFailures;
+		}
+		UpdateTime ();
+	}
+
+	void RouterProfile::RecordLookupSuccess (uint64_t nowMs)
+	{
+		std::lock_guard lock (m_Mutex);
+		RecordLookupOutcomeLocked (nowMs, false);
+	}
+
+	void RouterProfile::RecordLookupFailure (uint64_t nowMs)
+	{
+		std::lock_guard lock (m_Mutex);
+		RecordLookupOutcomeLocked (nowMs, true);
+	}
+
+	RouterProfile::SybilSnapshot RouterProfile::Snapshot (uint64_t nowMs) const
+	{
+		std::lock_guard lock (m_Mutex);
+		SybilSnapshot result;
+		result.firstHeardAtMs = m_FirstHeardAtMs;
+		uint64_t start = m_LookupBucketStartMs;
+		uint32_t currentFailures = m_LookupFailures;
+		uint32_t currentEvents = m_LookupEvents;
+		uint32_t previousFailures = m_PreviousLookupFailures;
+		uint32_t previousEvents = m_PreviousLookupEvents;
+		if (m_LookupBucketInitialized)
+		{
+			RotateLookupBuckets (nowMs, start, currentFailures, currentEvents, previousFailures, previousEvents);
+			result.lookupFailures = SaturatingAdd32 (currentFailures, previousFailures);
+			result.lookupEvents = SaturatingAdd32 (currentEvents, previousEvents);
+		}
+		return result;
 	}
 
 	void RouterProfile::TunnelBuildResponse (uint8_t ret)

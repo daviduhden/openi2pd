@@ -830,7 +830,7 @@ namespace transport
 					if (!connector || !address || !TransportOffer::Matches (*address, type) ||
 						(!mesh && connectContext.IsReserved (address->host)) ||
 						(!address->host.is_unspecified () &&
-							(IsOperatorBlockedAddress (address->host) || IsBanned (address->host)))) continue;
+							(IsBlockedAddress (address->host) || IsBanned (address->host)))) continue;
 					TransportOffer offer;
 					offer.bytes = bytes;
 					offer.compatible = true;

@@ -7,7 +7,8 @@
  * Exercises the pure deterministic bounded Sybil analyzer: biLog2
  * vectors, IP/IPv6 grouping, local proximity, pair distances and
  * caps, routing-key proximity, family matrix, version/caps, runtime
- * ban, threshold clamping, ordering, truncation and reason bounds.
+ * ban, profile first-heard/lookup-rate points, threshold clamping,
+ * ordering, truncation and reason bounds.
  * No network, filesystem, clock or RNG operations are involved.
  *
  */
@@ -17,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -732,6 +734,168 @@ void TestDestinationProximity ()
 	assert (entry != nullptr);
 	assert (HasReasonContaining (*entry, "mysite.i2p"));
 }
+
+void TestProfilePoints ()
+{
+	constexpr uint64_t DAY = SYBIL_DAY_MS;
+	constexpr uint64_t NOW = 10 * DAY;
+	auto expectedNewPoints = [] (uint64_t ageMs)
+	{
+		if (ageMs < 1) ageMs = 1;
+		if (ageMs >= SYBIL_PROFILE_NEW_AGE_MS) return 0.0;
+		const double window = static_cast<double> (SYBIL_PROFILE_NEW_AGE_MS);
+		return std::min (SYBIL_POINTS_NEW, (window - static_cast<double> (ageMs)) / (window / SYBIL_POINTS_NEW));
+	};
+	auto requestFor = [] (uint64_t now)
+	{
+		SybilAnalysisRequest request = BaseRequest ();
+		request.generatedAt = now;
+		return request;
+	};
+
+	// First-heard boundaries: age 0 and 1 both clamp to 1 ms, a future
+	// timestamp also clamps to 1, 2 days minus 1 ms still scores and
+	// exactly 2 days or an unknown timestamp does not.
+	{
+		const uint64_t heardAges[] = { 0, 1, 2 * DAY - 1 };
+		for (size_t i = 0; i < std::size (heardAges); ++i)
+		{
+			SybilAnalysisRequest request = requestFor (NOW + i);
+			const uint64_t heard = request.generatedAt - heardAges[i];
+			SybilRouterFacts router = Router (MakeHash (static_cast<uint8_t> (0x10 + i), 0));
+			router.firstHeardAtMs = heard;
+			const std::vector<SybilRouterFacts> routers { router };
+			const SybilReport report = AnalyzeSybil (request, routers);
+			const auto age = heardAges[i] == 0 ? 1 : heardAges[i];
+			assert (Near (PointsFor (report, router.hash), expectedNewPoints (age)));
+			const SybilEntry * entry = FindEntry (report, router.hash);
+			assert (entry != nullptr);
+			assert (HasReasonContaining (*entry, "First heard"));
+			for (const auto & reason : entry->reasons)
+				assert (reason.size () <= SYBIL_MAX_REASON_LENGTH && reason.find ('<') == std::string::npos
+					&& reason.find ('&') == std::string::npos);
+		}
+
+		SybilAnalysisRequest request = requestFor (NOW);
+		SybilRouterFacts future = Router (MakeHash (0x14, 0));
+		future.firstHeardAtMs = NOW + 5000;
+		SybilRouterFacts twoDays = Router (MakeHash (0x15, 0));
+		twoDays.firstHeardAtMs = NOW - 2 * DAY;
+		SybilRouterFacts unknown = Router (MakeHash (0x16, 0));
+		unknown.firstHeardAtMs = 0;
+		const std::vector<SybilRouterFacts> routers { future, twoDays, unknown };
+		const SybilReport report = AnalyzeSybil (request, routers);
+		assert (Near (PointsFor (report, future.hash), expectedNewPoints (1)));
+		assert (FindEntry (report, twoDays.hash) == nullptr);
+		assert (FindEntry (report, unknown.hash) == nullptr);
+	}
+
+	// request.generatedAt is the only clock used for age.
+	{
+		SybilRouterFacts router = Router (MakeHash (0x20, 0));
+		router.firstHeardAtMs = NOW - 6 * 60 * 60 * 1000ULL; // 6 hours old
+		const std::vector<SybilRouterFacts> routers { router };
+		const SybilReport first = AnalyzeSybil (requestFor (NOW), routers);
+		assert (Near (PointsFor (first, router.hash), 3.5));
+		const SybilReport later = AnalyzeSybil (requestFor (NOW + 6 * 60 * 60 * 1000ULL), routers);
+		assert (Near (PointsFor (later, router.hash), 3.0));
+	}
+
+	// Profile terms are floodfill-only. Runtime-ban scoring still applies
+	// to a selected non-floodfill router when includeAll is true.
+	{
+		SybilAnalysisRequest request = requestFor (NOW);
+		request.includeAll = true;
+		SybilRouterFacts nonFloodfill = Router (MakeHash (0x30, 0), false, true);
+		nonFloodfill.firstHeardAtMs = NOW;
+		nonFloodfill.lookupFailures = 100;
+		nonFloodfill.lookupEvents = 100;
+		const std::vector<SybilRouterFacts> single { nonFloodfill };
+		assert (FindEntry (AnalyzeSybil (request, single), nonFloodfill.hash) == nullptr);
+
+		nonFloodfill.runtimeBanned = true;
+		const SybilReport banned = AnalyzeSybil (request, single);
+		assert (Near (PointsFor (banned, nonFloodfill.hash), SYBIL_POINTS_BANLIST));
+		const SybilEntry * entry = FindEntry (banned, nonFloodfill.hash);
+		assert (entry != nullptr && entry->reasons.size () == 1);
+		assert (HasReasonContaining (*entry, "Runtime banned"));
+		assert (!HasReasonContaining (*entry, "First heard"));
+		assert (!HasReasonContaining (*entry, "Lookup fail"));
+	}
+
+	// Floodfill runtime ban combines with both profile terms.
+	{
+		SybilAnalysisRequest request = requestFor (NOW);
+		SybilRouterFacts router = Router (MakeHash (0x40, 0));
+		router.runtimeBanned = true;
+		router.firstHeardAtMs = NOW;
+		router.lookupFailures = 100;
+		router.lookupEvents = 100;
+		const std::vector<SybilRouterFacts> routers { router };
+		const SybilReport report = AnalyzeSybil (request, routers);
+		assert (Near (PointsFor (report, router.hash),
+			expectedNewPoints (1) + SYBIL_POINTS_BANLIST + 10.0));
+		const SybilEntry * entry = FindEntry (report, router.hash);
+		assert (entry != nullptr);
+		assert (HasReasonContaining (*entry, "Runtime banned"));
+		assert (HasReasonContaining (*entry, "First heard"));
+		assert (HasReasonContaining (*entry, "Lookup fail rate 100%"));
+	}
+
+	// Failed lookup rate: events == 0, exactly 40%, just above 40% and
+	// 100%. Reasons remain bounded plain text.
+	{
+		struct Case { uint32_t failures; uint32_t events; bool expect; double expected; };
+		const Case cases[] = {
+			{ 0, 0, false, 0.0 },
+			{ 4, 10, false, 0.0 }, // avg == 40
+			{ 41, 100, true, (41.0 - 40.0) / 6.0 },
+			{ 5, 10, true, (50.0 - 40.0) / 6.0 },
+			{ 100, 100, true, 10.0 },
+			{ 0, 100, false, 0.0 },
+		};
+		SybilAnalysisRequest request = requestFor (NOW);
+		for (size_t i = 0; i < std::size (cases); ++i)
+		{
+			SybilRouterFacts router = Router (MakeHash (static_cast<uint8_t> (0x50 + i), 0));
+			router.lookupFailures = cases[i].failures;
+			router.lookupEvents = cases[i].events;
+			const std::vector<SybilRouterFacts> routers { router };
+			const SybilReport report = AnalyzeSybil (request, routers);
+			const SybilEntry * entry = FindEntry (report, router.hash);
+			if (!cases[i].expect)
+			{
+				assert (entry == nullptr);
+				continue;
+			}
+			assert (entry != nullptr);
+			assert (Near (entry->points, cases[i].expected));
+			assert (HasReasonContaining (*entry, "Lookup fail rate"));
+			if (i == 2) assert (HasReasonContaining (*entry, "41%"));
+			for (const auto & reason : entry->reasons)
+				assert (reason.size () <= SYBIL_MAX_REASON_LENGTH && reason.find ('<') == std::string::npos
+					&& reason.find ('&') == std::string::npos);
+		}
+	}
+
+	// Saturated counters do not overflow the percentage or point math.
+	{
+		SybilAnalysisRequest request = requestFor (NOW);
+		SybilRouterFacts full = Router (MakeHash (0x60, 0));
+		full.lookupFailures = std::numeric_limits<uint32_t>::max ();
+		full.lookupEvents = std::numeric_limits<uint32_t>::max ();
+		SybilRouterFacts half = Router (MakeHash (0x61, 0));
+		half.lookupFailures = std::numeric_limits<uint32_t>::max () / 2;
+		half.lookupEvents = std::numeric_limits<uint32_t>::max ();
+		const std::vector<SybilRouterFacts> routers { full, half };
+		const SybilReport report = AnalyzeSybil (request, routers);
+		assert (Near (PointsFor (report, full.hash), 10.0));
+		const double avg = 100.0 * static_cast<double> (half.lookupFailures)
+			/ static_cast<double> (half.lookupEvents);
+		assert (Near (PointsFor (report, half.hash), (avg - 40.0) / 6.0));
+		assert (std::isfinite (PointsFor (report, half.hash)));
+	}
+}
 }
 
 int main ()
@@ -749,5 +913,6 @@ int main ()
 	TestThresholdAndOrdering ();
 	TestHardCaps ();
 	TestDestinationProximity ();
+	TestProfilePoints ();
 	return 0;
 }

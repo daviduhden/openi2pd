@@ -95,7 +95,7 @@ namespace transport
 		if (transports.IsInReservedRange (ep.address ()) || IsSSU2TestAddressTooClose (ep.address ())) return false;
 		// The operator blocklist is checked before any PeerTest state or
 		// cryptographic work for this endpoint.
-		if (i2p::data::IsOperatorBlockedAddress (ep.address ())) return false;
+		if (i2p::data::IsBlockedAddress (ep.address ())) return false;
 		return !transports.IsBanned (ep.address ());
 	}
 

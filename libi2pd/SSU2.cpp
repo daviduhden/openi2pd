@@ -1030,7 +1030,7 @@ namespace transport
 			if (!identity || identity->GetIdentHash () == excluded) return false;
 			const auto & ident = identity->GetIdentHash ();
 			const auto address = session->GetRemoteEndpoint ().address ();
-			if (i2p::data::IsOperatorBlockedAddress (address) || IsSSU2TestAddressTooClose (address)) return false;
+			if (i2p::data::IsBlockedAddress (address) || IsSSU2TestAddressTooClose (address)) return false;
 			return !i2p::data::IsRouterBanned (ident) && !i2p::data::IsOperatorBlockedRouter (ident);
 		};
 		int ind = static_cast<int> (m_Rng () % m_Sessions.size ());
@@ -1311,7 +1311,7 @@ namespace transport
 		auto refuse = [this] { ++m_Refused; return true; };
 		if (!buf || len < SSU2_MIN_RECEIVED_PACKET_SIZE || len > SSU2_MAX_PACKET_SIZE || sender != entry.endpoint
 			|| transports.IsInReservedRange (sender.address ()) || transports.IsBanned (sender.address ())
-			|| data::IsOperatorBlockedAddress (sender.address ()) || data::IsOperatorBlockedRouter (entry.peer)
+			|| data::IsBlockedAddress (sender.address ()) || data::IsOperatorBlockedRouter (entry.peer)
 			|| data::IsRuntimeRouterBanned (entry.peer)) return refuse ();
 
 		// ProcessNextPacket already recovered the first header
@@ -1502,7 +1502,7 @@ namespace transport
 					pending->ProcessRetry (buf, len);
 			}
 			else if (!i2p::transport::transports.IsInReservedRange (senderEndpoint.address ()) && senderEndpoint.port ()
-				&& !i2p::data::IsOperatorBlockedAddress (senderEndpoint.address ())
+				&& !i2p::data::IsBlockedAddress (senderEndpoint.address ())
 				&& !i2p::transport::transports.IsBanned (senderEndpoint.address ()))
 			{
 				// assume new incoming session
@@ -1673,7 +1673,7 @@ namespace transport
 			if (isValidEndpoint)
 			{
 				if (transports.IsInReservedRange (address->host) || transports.IsBanned (address->host)
-					|| i2p::data::IsOperatorBlockedAddress (address->host)) return false;
+					|| i2p::data::IsBlockedAddress (address->host)) return false;
 				if (CheckPendingOutgoingSession (
 						boost::asio::ip::udp::endpoint (address->host, static_cast<uint16_t> (address->port)),
 						peerTest))
@@ -1693,7 +1693,7 @@ namespace transport
 				// policy before substituting it for an introduction.
 				if (ep.port () && !ep.address ().is_unspecified () && address->IsCompatible (ep.address ())
 					&& !transports.IsInReservedRange (ep.address ()) && !transports.IsBanned (ep.address ())
-					&& !i2p::data::IsOperatorBlockedAddress (ep.address ()) && IsConnectedRecently (ep, false))
+					&& !i2p::data::IsBlockedAddress (ep.address ()) && IsConnectedRecently (ep, false))
 				{
 					if (CheckPendingOutgoingSession (ep, peerTest)) return false;
 					session->SetRemoteEndpoint (ep);

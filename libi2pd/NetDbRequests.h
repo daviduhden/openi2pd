@@ -62,6 +62,11 @@ namespace data
 	// queried peer must not be able to grow it or make the timer re-query
 	// the same identity indefinitely.
 	const size_t MAX_DISCOVERED_ROUTER_HASHES = 1024;
+	// Bound per-request queried-peer bookkeeping used for reply
+	// correlation and conservative profile lookup accounting. A normal
+	// lookup makes at most MAX_NUM_REQUEST_ATTEMPTS attempts; the cap
+	// also limits externally constructed RequestedDestination objects.
+	const size_t MAX_TRACKED_REQUESTED_PEERS = 16;
 
 	/// Per-run RI history owned by the request executor. The
 	/// first miss starts a fixed window. Hits never extend it.
@@ -139,6 +144,9 @@ namespace data
 		IdentHash m_Destination;
 		bool m_IsExploratory, m_IsDirect, m_IsActive, m_IsSentDirectly;
 		bool m_HadLocalDrop = false;
+		// All three sets are bounded by MAX_TRACKED_REQUESTED_PEERS
+		// insertions or a subset of it; requested/replied peers are
+		// transport destinations, never untrusted wire claims.
 		std::unordered_set<IdentHash> m_ExcludedPeers, m_RequestedPeers, m_RepliedPeers;
 		std::optional<IdentHash> m_LastPeer;
 		uint64_t m_Registration = 0;
@@ -175,7 +183,11 @@ namespace data
 
 		/// Notify a successful store. Null or mismatched results
 		/// have no authority over the current lookup attempt.
-		void RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r);
+		/// `responder` is the authenticated direct Store sender when
+		/// known; unknown/ambiguous multi-peer completions never guess
+		/// a peer for profile accounting.
+		void RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r,
+			std::optional<IdentHash> responder = std::nullopt);
 		/// Thread-safe snapshot used by DatabaseStore source classification.
 		/// An active RouterInfo lookup makes a matching store a reply.
 		bool IsPendingRouterInfoLookup (const IdentHash & ident) const;

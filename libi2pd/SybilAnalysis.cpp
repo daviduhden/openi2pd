@@ -48,6 +48,9 @@ namespace data
 			std::string familyDisplay;
 			std::optional<Ipv4Bytes> ipv4;
 			std::optional<Ipv6Bytes> ipv6;
+			uint64_t firstHeardAtMs = 0;
+			uint32_t lookupFailures = 0;
+			uint32_t lookupEvents = 0;
 		};
 
 		struct NormalizedDestination
@@ -167,6 +170,21 @@ namespace data
 				+ std::to_string (version.micro);
 		}
 
+		// Plain-text duration for the first-heard reason. It contains
+		// only digits and ASCII unit letters, so no HTML or control
+		// characters can be introduced.
+		std::string FormatAge (uint64_t ageMs)
+		{
+			const uint64_t seconds = ageMs / 1000;
+			if (seconds < 60)
+				return std::to_string (seconds) + "s";
+			const uint64_t minutes = seconds / 60;
+			if (minutes < 60)
+				return std::to_string (minutes) + "m " + std::to_string (seconds % 60) + "s";
+			const uint64_t hours = minutes / 60;
+			return std::to_string (hours) + "h " + std::to_string (minutes % 60) + "m";
+		}
+
 		std::string TooMuchReason (std::string reason)
 		{
 			if (reason.size () > SYBIL_MAX_REASON_LENGTH)
@@ -190,6 +208,9 @@ namespace data
 			result.hasReachableCapability = facts.hasReachableCapability;
 			result.runtimeBanned = facts.runtimeBanned;
 			result.version = facts.version;
+			result.firstHeardAtMs = facts.firstHeardAtMs;
+			result.lookupFailures = facts.lookupFailures;
+			result.lookupEvents = facts.lookupEvents;
 
 			SybilFamilyStatus status = facts.family.status;
 			const std::string_view rawName = facts.family.name;
@@ -583,12 +604,50 @@ namespace data
 			}
 		}
 
-		void AddProfilePoints (const std::vector<NormalizedRouter> & routers,
-			std::vector<Accumulator> & accumulators)
+		// Java Analysis.addProfilePoints: the runtime-ban analogue applies
+		// to every selected router. Profile age and lookup-failure points
+		// apply only to floodfill routers. request.generatedAt is the only
+		// clock; this function performs no profile lookup or I/O.
+		void AddProfilePoints (const SybilAnalysisRequest & request,
+			const std::vector<NormalizedRouter> & routers, std::vector<Accumulator> & accumulators)
 		{
+			const uint64_t now = request.generatedAt;
 			for (size_t i = 0; i < routers.size (); ++i)
-				if (routers[i].runtimeBanned)
+			{
+				const auto & router = routers[i];
+				if (router.runtimeBanned)
 					AddPoints (accumulators[i], SYBIL_POINTS_BANLIST, "Runtime banned");
+				if (!router.isFloodfill) continue;
+
+				if (router.firstHeardAtMs > 0)
+				{
+					// Match Java long arithmetic: a timestamp ahead of
+					// the request clock clamps to age 1 ms, not underflow.
+					uint64_t age = now >= router.firstHeardAtMs ? now - router.firstHeardAtMs : 0;
+					if (age < 1) age = 1;
+					if (age < SYBIL_PROFILE_NEW_AGE_MS)
+					{
+						const double window = static_cast<double> (SYBIL_PROFILE_NEW_AGE_MS);
+						const double points = std::min (SYBIL_POINTS_NEW,
+							(window - static_cast<double> (age)) / (window / SYBIL_POINTS_NEW));
+						AddPoints (accumulators[i], points,
+							"First heard about: " + FormatAge (age) + " ago");
+					}
+				}
+
+				if (router.lookupEvents > 0)
+				{
+					const double avg = 100.0 * static_cast<double> (router.lookupFailures)
+						/ static_cast<double> (router.lookupEvents);
+					if (avg > 40.0)
+					{
+						const double points = (avg - 40.0) / 6.0;
+						const auto display = static_cast<uint64_t> (avg);
+						AddPoints (accumulators[i], points,
+							"Lookup fail rate " + std::to_string (display) + '%');
+					}
+				}
+			}
 		}
 
 		void AddVersionPoints (const SybilAnalysisRequest & request,
@@ -699,7 +758,7 @@ namespace data
 			AddKeyProximity (destination.today, destination.label, routers, accumulators);
 			AddKeyProximity (destination.tomorrow, destination.label + " (tomorrow)", routers, accumulators);
 		}
-		AddProfilePoints (routers, accumulators);
+		AddProfilePoints (request, routers, accumulators);
 		AddVersionPoints (request, routers, accumulators);
 
 		std::vector<size_t> scored;

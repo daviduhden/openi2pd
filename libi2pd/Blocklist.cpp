@@ -36,6 +36,7 @@
 #include "FS.h"
 #include "Log.h"
 #include "Modern.h"
+#include "util.h"
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -70,6 +71,14 @@ namespace data
 		std::mutex g_SybilBansMutex;
 		std::unordered_map<IdentHash, uint64_t> g_SybilBans;
 		std::atomic<size_t> g_SybilBanCount { 0 };
+		// Exact-address Sybil bans are independent of the immutable
+		// operator snapshot and of administrative runtime bans. The
+		// count is an atomic fast-path gate; all entries stay under the
+		// single mutex and are bounded by the two family caps.
+		std::mutex g_SybilAddressBansMutex;
+		std::unordered_map<uint32_t, uint64_t> g_SybilIpv4Bans;
+		std::unordered_map<std::array<uint8_t, 16>, uint64_t, OperatorBlocklistIPv6Hash> g_SybilIpv6Bans;
+		std::atomic<size_t> g_SybilAddressBanCount { 0 };
 
 		uint64_t NowMilliseconds ()
 		{
@@ -159,6 +168,18 @@ namespace data
 			for (size_t i = 0; i < 10; ++i)
 				if (bytes[i]) return false;
 			return bytes[10] == 0xFF && bytes[11] == 0xFF;
+		}
+
+		// Represent an IPv4-mapped IPv6 input as plain IPv4 so both
+		// families share one table entry and one cap.
+		boost::asio::ip::address NormalizeSybilAddress (const boost::asio::ip::address & address)
+		{
+			if (!address.is_v6 ()) return address;
+			const auto v6 = address.to_v6 ();
+			if (!v6.is_v4_mapped ()) return address;
+			const auto bytes = v6.to_bytes ();
+			const boost::asio::ip::address_v4::bytes_type v4 { bytes[12], bytes[13], bytes[14], bytes[15] };
+			return boost::asio::ip::address_v4 (v4);
 		}
 
 		// Read one boolean option with an explicit fallback. GetOption()
@@ -690,6 +711,188 @@ namespace data
 		if (auto policy = GetRegionPolicy (); policy && policy->Excludes (address)) return true;
 		auto snapshot = g_Snapshot.Load ();
 		return snapshot && snapshot->IsAddressBlocked (address);
+	}
+
+	bool IsSybilAddressBanEligible (const boost::asio::ip::address & address) noexcept
+	{
+		try
+		{
+			if (address.is_unspecified () || address.is_loopback () || address.is_multicast ())
+				return false;
+			const auto normalized = NormalizeSybilAddress (address);
+			if (!normalized.is_v4 () && !normalized.is_v6 ()) return false;
+			// Project reserved ranges already include private, link-local,
+			// documentation, CGNAT, multicast and broadcast space; an
+			// IPv4-mapped address was normalized before this check.
+			return !i2p::util::net::IsInReservedRange (normalized);
+		}
+		catch (...)
+		{
+			return false;
+		}
+	}
+
+	bool AddSybilAddressBan (const boost::asio::ip::address & address, uint64_t expiresAtMs,
+		std::span<const boost::asio::ip::address> ownAddresses)
+	{
+		const auto now = NowMilliseconds ();
+		if (expiresAtMs <= now) return false;
+		const auto normalized = NormalizeSybilAddress (address);
+		if (!IsSybilAddressBanEligible (normalized)) return false;
+		for (const auto & own : ownAddresses)
+		{
+			if (own.is_unspecified ()) continue;
+			if (NormalizeSybilAddress (own) == normalized) return false;
+		}
+		std::lock_guard<std::mutex> lock (g_SybilAddressBansMutex);
+		for (auto it = g_SybilIpv4Bans.begin (); it != g_SybilIpv4Bans.end ();)
+		{
+			if (it->second <= now)
+				it = g_SybilIpv4Bans.erase (it);
+			else
+				++it;
+		}
+		for (auto it = g_SybilIpv6Bans.begin (); it != g_SybilIpv6Bans.end ();)
+		{
+			if (it->second <= now)
+				it = g_SybilIpv6Bans.erase (it);
+			else
+				++it;
+		}
+		bool accepted = false;
+		if (normalized.is_v4 ())
+		{
+			const uint32_t key = normalized.to_v4 ().to_uint ();
+			auto it = g_SybilIpv4Bans.find (key);
+			if (it == g_SybilIpv4Bans.end ())
+			{
+				if (g_SybilIpv4Bans.size () >= OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS)
+				{
+					g_SybilAddressBanCount.store (
+						g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+					return false;
+				}
+				g_SybilIpv4Bans.emplace (key, expiresAtMs);
+				accepted = true;
+			}
+			else
+			{
+				// Max expiry wins: a shorter refresh cannot weaken an
+				// existing unexpired ban.
+				if (expiresAtMs > it->second) it->second = expiresAtMs;
+				accepted = true;
+			}
+		}
+		else if (normalized.is_v6 ())
+		{
+			const auto key = normalized.to_v6 ().to_bytes ();
+			auto it = g_SybilIpv6Bans.find (key);
+			if (it == g_SybilIpv6Bans.end ())
+			{
+				if (g_SybilIpv6Bans.size () >= OPERATOR_BLOCKLIST_MAX_SYBIL_IPV6_BANS)
+				{
+					g_SybilAddressBanCount.store (
+						g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+					return false;
+				}
+				g_SybilIpv6Bans.emplace (key, expiresAtMs);
+				accepted = true;
+			}
+			else
+			{
+				if (expiresAtMs > it->second) it->second = expiresAtMs;
+				accepted = true;
+			}
+		}
+		g_SybilAddressBanCount.store (
+			g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+		return accepted;
+	}
+
+	bool RemoveSybilAddressBan (const boost::asio::ip::address & address)
+	{
+		const auto normalized = NormalizeSybilAddress (address);
+		std::lock_guard<std::mutex> lock (g_SybilAddressBansMutex);
+		bool removed = false;
+		if (normalized.is_v4 ())
+			removed = g_SybilIpv4Bans.erase (normalized.to_v4 ().to_uint ()) > 0;
+		else if (normalized.is_v6 ())
+			removed = g_SybilIpv6Bans.erase (normalized.to_v6 ().to_bytes ()) > 0;
+		if (removed)
+			g_SybilAddressBanCount.store (
+				g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+		return removed;
+	}
+
+	bool IsSybilAddressBanned (const boost::asio::ip::address & address)
+	{
+		if (g_SybilAddressBanCount.load (std::memory_order_acquire) == 0) return false;
+		const auto normalized = NormalizeSybilAddress (address);
+		const auto now = NowMilliseconds ();
+		std::lock_guard<std::mutex> lock (g_SybilAddressBansMutex);
+		if (normalized.is_v4 ())
+		{
+			auto it = g_SybilIpv4Bans.find (normalized.to_v4 ().to_uint ());
+			if (it == g_SybilIpv4Bans.end ()) return false;
+			if (it->second > now) return true;
+			g_SybilIpv4Bans.erase (it);
+		}
+		else if (normalized.is_v6 ())
+		{
+			auto it = g_SybilIpv6Bans.find (normalized.to_v6 ().to_bytes ());
+			if (it == g_SybilIpv6Bans.end ()) return false;
+			if (it->second > now) return true;
+			g_SybilIpv6Bans.erase (it);
+		}
+		else
+			return false;
+		g_SybilAddressBanCount.store (
+			g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+		return false;
+	}
+
+	bool HasSybilAddressBans () noexcept
+	{
+		return g_SybilAddressBanCount.load (std::memory_order_acquire) != 0;
+	}
+
+	size_t ClearSybilAddressBans ()
+	{
+		std::lock_guard<std::mutex> lock (g_SybilAddressBansMutex);
+		const size_t removed = g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size ();
+		g_SybilIpv4Bans.clear ();
+		g_SybilIpv6Bans.clear ();
+		g_SybilAddressBanCount.store (0, std::memory_order_release);
+		return removed;
+	}
+
+	size_t GetSybilAddressBanCount ()
+	{
+		if (g_SybilAddressBanCount.load (std::memory_order_acquire) == 0) return 0;
+		const auto now = NowMilliseconds ();
+		std::lock_guard<std::mutex> lock (g_SybilAddressBansMutex);
+		for (auto it = g_SybilIpv4Bans.begin (); it != g_SybilIpv4Bans.end ();)
+		{
+			if (it->second <= now)
+				it = g_SybilIpv4Bans.erase (it);
+			else
+				++it;
+		}
+		for (auto it = g_SybilIpv6Bans.begin (); it != g_SybilIpv6Bans.end ();)
+		{
+			if (it->second <= now)
+				it = g_SybilIpv6Bans.erase (it);
+			else
+				++it;
+		}
+		const size_t count = g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size ();
+		g_SybilAddressBanCount.store (count, std::memory_order_release);
+		return count;
+	}
+
+	bool IsBlockedAddress (const boost::asio::ip::address & address)
+	{
+		return IsOperatorBlockedAddress (address) || IsSybilAddressBanned (address);
 	}
 
 	bool IsOperatorBlockedRouter (const IdentHash & hash)

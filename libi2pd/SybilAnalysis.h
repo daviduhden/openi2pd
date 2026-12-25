@@ -67,6 +67,11 @@ namespace data
 	inline constexpr double SYBIL_POINTS_BAD_VERSION = 20.0;
 	inline constexpr double SYBIL_POINTS_UNREACHABLE = 4.0;
 	inline constexpr double SYBIL_POINTS_BANLIST = 10.0;
+	/// Java 2.14.1 Analysis.POINTS_NEW: maximum first-heard score.
+	inline constexpr double SYBIL_POINTS_NEW = 4.0;
+	/// Two-day freshness window for the first-heard score, in ms.
+	inline constexpr uint64_t SYBIL_DAY_MS = 24ULL * 60 * 60 * 1000;
+	inline constexpr uint64_t SYBIL_PROFILE_NEW_AGE_MS = 2 * SYBIL_DAY_MS;
 	inline constexpr double SYBIL_MIN_BLOCK_POINTS = 12.01;
 	inline constexpr double SYBIL_DEFAULT_BLOCK_THRESHOLD = 50.0;
 
@@ -123,6 +128,15 @@ namespace data
 		std::optional<std::array<uint8_t, 16>> ipv6;
 		/// Native runtime-ban analogue of the Java banlist signal.
 		bool runtimeBanned = false;
+		/// Epoch-millisecond timestamp of first observation. Zero means
+		/// unknown. Scored only for floodfill routers and only while
+		/// the age relative to request.generatedAt is under two days.
+		uint64_t firstHeardAtMs = 0;
+		/// Bounded, saturating 24-hour lookup failure and total event
+		/// counters from the router profile. The analyzer computes the
+		/// failure percentage itself and never queries a profile.
+		uint32_t lookupFailures = 0;
+		uint32_t lookupEvents = 0;
 	};
 
 	/// Local published destination fact. Routing keys are supplied by
@@ -195,9 +209,11 @@ namespace data
 	/// item, applies the hard caps and performs no blocking.
 	///
 	/// Java 2.14.1 residuals intentionally not implemented:
-	/// - profile first-heard and failed-lookup-rate points;
 	/// - RI-supplied family public keys and Java's verification caches;
 	/// - hostname/DNS blocking, persistence and web/HTML presentation.
+	/// Profile first-heard and failed-lookup-rate points use only the
+	/// caller-supplied facts and request.generatedAt clock; this module
+	/// never reads RouterProfile state or the system clock.
 	///
 	/// The IP /32, /24, /16, /64 and /48 grouping formulas are included
 	/// here even though Java backgroundAnalysis comments them out while
