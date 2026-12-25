@@ -288,6 +288,15 @@ int main (int argc, char ** argv)
 		assert (std::filesystem::file_size (root / "addressbook" / "addresses.csv") == 0);
 		assert (client.Remove (StorageArtifact::AddressBookState, "addresses.csv"));
 		assert (!std::filesystem::exists (root / "addressbook" / "addresses.csv"));
+		const std::string mergeHeader (i2p::data::MERGE_CONFLICTS_HEADER);
+		const std::vector<uint8_t> mergeBytes (mergeHeader.begin (), mergeHeader.end ());
+		assert (client.Write (StorageArtifact::AddressBookState, "merge-conflicts.txt", mergeBytes));
+		std::vector<uint8_t> merged;
+		assert (ReadBack (root / "addressbook" / "merge-conflicts.txt", merged));
+		assert (merged == mergeBytes);
+		assert (!client.Write (StorageArtifact::AddressBookState, "merge-conflicts.txt", { }));
+		assert (client.Remove (StorageArtifact::AddressBookState, "merge-conflicts.txt"));
+		assert (!std::filesystem::exists (root / "addressbook" / "merge-conflicts.txt"));
 	}
 
 	// Replacement keeps one file and the newest bytes.

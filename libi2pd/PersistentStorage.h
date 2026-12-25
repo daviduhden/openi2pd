@@ -124,6 +124,8 @@ inline constexpr std::string_view ADDRESS_NOTES_HEADER = "#openi2pd-address-note
 inline constexpr size_t ADDRESS_NOTES_LIMIT = 65536;
 inline constexpr std::string_view PRIVATE_BOOK_HEADER = "#openi2pd-private-v1\n";
 inline constexpr size_t PRIVATE_BOOK_LIMIT = 65536;
+inline constexpr std::string_view MERGE_CONFLICTS_HEADER = "#openi2pd-merge-conflicts-v1\n";
+inline constexpr size_t MERGE_CONFLICTS_LIMIT = 512 * 1024;
 
 /// Independent of the write registry. A private input grants no
 /// creation, replacement or removal operation. IDs are IPC v6.
@@ -189,7 +191,8 @@ std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char>
 constexpr bool IsAddressBookState (std::string_view name)
 {
 	return name == "addresses.csv" || name == "addresses.csv.previous" || name == "deleted.txt"
-		|| name == "entry-sources.txt" || name == "notes-v1.txt" || name == "private-v1.txt";
+		|| name == "entry-sources.txt" || name == "notes-v1.txt" || name == "private-v1.txt"
+		|| name == "merge-conflicts.txt";
 }
 
 /// Check the entire replacement size before accepting any bytes.
@@ -205,6 +208,8 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 		if (name == "entry-sources.txt") return size <= 1024 * 1024;
 		if (name == "notes-v1.txt") return size >= ADDRESS_NOTES_HEADER.size () && size <= ADDRESS_NOTES_LIMIT;
 		if (name == "private-v1.txt") return size >= PRIVATE_BOOK_HEADER.size () && size <= PRIVATE_BOOK_LIMIT;
+		if (name == "merge-conflicts.txt")
+			return size >= MERGE_CONFLICTS_HEADER.size () && size <= MERGE_CONFLICTS_LIMIT;
 		return IsAddressBookState (name) && size <= 32 * 1024 * 1024;
 	case StorageArtifact::TunnelProfile: return IsManagedLeaf (kind, name) && size > 0 && size <= 1024;
 	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name) && size > 0 && size <= 4096;

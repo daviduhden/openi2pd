@@ -20,8 +20,11 @@
  * inside one source still follow last-wins (properties-style), and an
  * explicit local add/replace is an operator action that may re-point a
  * name. Declined offers are counted in a saturating in-memory counter
- * and logged at warning level, bounded per merge; no per-conflict file
- * is written.
+ * and logged at warning level, bounded per merge. Bounded conflict rows
+ * keep the name, full public destination and sanitized source host in
+ * the merge-conflicts.txt sidecar; explicit local resolution adopts or
+ * dismisses one row without leaking source URLs or destinations in
+ * diagnostics.
  *
  * Feed retraction: a subscription may ask for the removal of a name it
  * created with the legacy feed form
@@ -863,6 +866,79 @@ namespace client
 			if (left.empty () || left.size () > 255 || right.empty () || right.size () > 255) return false;
 			name = NormalizeHostName (left);
 			origin.assign (right);
+			return true;
+		}
+
+		// Sanitize one conflict source host label. URL scheme, userinfo,
+		// port, path and query are stripped through the existing host
+		// parser; only a bounded canonical printable host label survives.
+		std::string SanitizeMergeSource (std::string_view source)
+		{
+			if (source.empty ()) return {};
+			if (source.size () > 4096) return {};
+			std::string host;
+			if (!ParseSubscriptionURLHost (source, host)) return {};
+			if (host.empty () || host.size () > MAX_MERGE_CONFLICT_SOURCE_LENGTH)
+				return {};
+			if (host.front () == '.' || host.back () == '.' || host.find ("..") != std::string::npos)
+				return {};
+			for (char & ch : host)
+			{
+				const auto byte = static_cast<unsigned char> (ch);
+				if (byte <= 0x20 || byte >= 0x7f) return {};
+				if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch - 'A' + 'a');
+				if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.'
+					|| ch == '_')
+					continue;
+				return {};
+			}
+			return host;
+		}
+
+		bool ParseMergeConflictFile (std::string_view contents,
+			std::vector<AddressBookStorage::ConflictRecord> & conflicts)
+		{
+			conflicts.clear ();
+			constexpr auto header = i2p::data::MERGE_CONFLICTS_HEADER;
+			if (contents.size () < header.size () || contents.size () > i2p::data::MERGE_CONFLICTS_LIMIT
+				|| !contents.starts_with (header))
+				return false;
+			contents.remove_prefix (header.size ());
+			if (contents.empty ()) return true;
+			std::map<std::string, size_t, std::less<>> perName;
+			std::map<std::pair<std::string, i2p::data::IdentHash>, bool> seen;
+			while (!contents.empty ())
+			{
+				const auto eol = contents.find ('\n');
+				if (eol == std::string_view::npos) return false;
+				const auto line = contents.substr (0, eol);
+				contents.remove_prefix (eol + 1);
+				if (line.empty ()) return false;
+				const auto first = line.find ('\t');
+				if (first == std::string_view::npos) return false;
+				const auto second = line.find ('\t', first + 1);
+				if (second == std::string_view::npos) return false;
+				if (line.find ('\t', second + 1) != std::string_view::npos) return false;
+				const auto name = line.substr (0, first);
+				const auto destination = line.substr (first + 1, second - first - 1);
+				const auto sourceText = line.substr (second + 1);
+				if (name.size () > 67 || !IsValidHostName (name) || NormalizeHostName (name) != name)
+					return false;
+				auto identity = HostLine::Decode (destination);
+				if (!identity) return false;
+				auto source = SanitizeMergeSource (sourceText);
+				if (source != sourceText) return false;
+				if (conflicts.size () >= MAX_MERGE_CONFLICTS) return false;
+				if (++perName[std::string (name)] > MAX_MERGE_CONFLICTS_PER_NAME) return false;
+				const std::pair<std::string, i2p::data::IdentHash> key { std::string (name),
+					identity->GetIdentHash () };
+				if (!seen.emplace (key, true).second) return false;
+				AddressBookStorage::ConflictRecord record;
+				record.name.assign (name);
+				record.destination.assign (destination);
+				record.source = std::move (source);
+				conflicts.push_back (std::move (record));
+			}
 			return true;
 		}
 
@@ -1857,6 +1933,8 @@ namespace client
 		}
 		ForgetAddressSourceLocked (key);
 		m_NegativeCache.Clear ();
+		if (PruneMergeConflictsLocked () && m_Storage && !SaveMergeConflictsLocked ())
+			LogPrint (eLogWarning, "Addressbook: Could not persist pruned merge conflicts");
 		if (previous && previous->IsIdentHash () && m_Storage)
 		{
 			bool referenced = false;
@@ -1912,6 +1990,134 @@ namespace client
 		if (!m_AddressSources.empty ())
 			LogPrint (eLogInfo, "Addressbook: ", m_AddressSources.size (), " subscription origins loaded");
 		if (stale) LogPrint (eLogInfo, "Addressbook: ", stale, " stale subscription origins ignored");
+	}
+
+	void AddressBook::LoadMergeConflicts ()
+	{
+		if (!m_Storage) return;
+		std::vector<AddressBookStorage::ConflictRecord> loaded;
+		const bool loadedOk = m_Storage->LoadMergeConflicts (loaded);
+		std::lock_guard<std::mutex> l (m_AddressBookMutex);
+		m_MergeConflicts.clear ();
+		if (!loadedOk)
+		{
+			loaded.clear ();
+			return;
+		}
+		std::map<std::pair<std::string, i2p::data::IdentHash>, MergeConflictRecord> candidate;
+		std::map<std::string, size_t, std::less<>> perName;
+		bool valid = loaded.size () <= MAX_MERGE_CONFLICTS;
+		for (const auto & row : loaded)
+		{
+			if (!valid) break;
+			const auto source = SanitizeMergeSource (row.source);
+			if (row.name.size () > 67 || !IsValidHostName (row.name)
+				|| NormalizeHostName (row.name) != row.name || source != row.source)
+			{
+				valid = false;
+				break;
+			}
+			auto identity = HostLine::Decode (row.destination);
+			if (!identity)
+			{
+				valid = false;
+				break;
+			}
+			if (++perName[row.name] > MAX_MERGE_CONFLICTS_PER_NAME)
+			{
+				valid = false;
+				break;
+			}
+			const auto hash = identity->GetIdentHash ();
+			const std::pair<std::string, i2p::data::IdentHash> key { row.name, hash };
+			if (!candidate.emplace (key, MergeConflictRecord { row.destination, hash, source }).second)
+			{
+				valid = false;
+				break;
+			}
+		}
+		if (!valid)
+		{
+			LogPrint (eLogWarning, "Addressbook: Rejected invalid merge-conflict records");
+			return;
+		}
+		m_MergeConflicts.swap (candidate);
+		m_SearchRevision = 0;
+		m_NegativeCache.Clear ();
+		if (PruneMergeConflictsLocked () && !SaveMergeConflictsLocked ())
+			LogPrint (eLogWarning, "Addressbook: Could not persist pruned merge conflicts");
+		if (!m_MergeConflicts.empty ())
+			LogPrint (eLogInfo, "Addressbook: ", m_MergeConflicts.size (), " merge conflicts loaded");
+	}
+
+	bool AddressBook::AddMergeConflictLocked (const std::string & name,
+		const std::shared_ptr<const i2p::data::IdentityEx> & identity,
+		std::string_view source, bool & capacityWarned)
+	{
+		if (!identity) return false;
+		const auto hash = identity->GetIdentHash ();
+		const std::pair<std::string, i2p::data::IdentHash> key { name, hash };
+		if (m_MergeConflicts.contains (key)) return false;
+		size_t perName = 0;
+		for (const auto & item : m_MergeConflicts)
+			if (item.first.first == name) ++perName;
+		if (m_MergeConflicts.size () >= MAX_MERGE_CONFLICTS
+			|| perName >= MAX_MERGE_CONFLICTS_PER_NAME)
+		{
+			if (!capacityWarned)
+			{
+				LogPrint (eLogWarning,
+					"Addressbook: Merge conflict record limit reached; keeping earlier offers");
+				capacityWarned = true;
+			}
+			return false;
+		}
+		const auto destination = identity->ToBase64 ();
+		if (!IsValidDestinationLength (destination)) return false;
+		auto sanitized = SanitizeMergeSource (source);
+		auto record = MergeConflictRecord { destination, hash, std::move (sanitized) };
+		if (!m_MergeConflicts.emplace (key, std::move (record)).second) return false;
+		m_SearchRevision = 0;
+		return true;
+	}
+
+	bool AddressBook::PruneMergeConflictsLocked ()
+	{
+		if (m_MergeConflicts.empty ()) return false;
+		const auto before = m_MergeConflicts.size ();
+		for (auto it = m_MergeConflicts.begin (); it != m_MergeConflicts.end ();)
+		{
+			const auto & name = it->first.first;
+			const auto & offered = it->first.second;
+			auto binding = m_Addresses.find (name);
+			const bool stale = IsDeletedHostLocked (name) || binding == m_Addresses.end ()
+				|| !binding->second || binding->second->References (offered);
+			if (stale)
+				it = m_MergeConflicts.erase (it);
+			else
+				++it;
+		}
+		if (m_MergeConflicts.size () == before) return false;
+		m_SearchRevision = 0;
+		m_NegativeCache.Clear ();
+		return true;
+	}
+
+	bool AddressBook::SaveMergeConflictsLocked ()
+	{
+		if (!m_Storage) return false;
+		std::vector<AddressBookStorage::ConflictRecord> rows;
+		rows.reserve (m_MergeConflicts.size ());
+		for (const auto & [key, record] : m_MergeConflicts)
+			rows.push_back (AddressBookStorage::ConflictRecord { key.first, record.destination, record.source });
+		return m_Storage->SaveMergeConflicts (rows);
+	}
+
+	void AddressBook::PruneAndPersistMergeConflictsLocked ()
+	{
+		if (!PruneMergeConflictsLocked ()) return;
+		if (m_Storage && !SaveMergeConflictsLocked ())
+			LogPrint (eLogWarning, "Addressbook: Could not persist pruned merge conflicts");
 	}
 
 	void detail::AddressLookupRequests::Prune (uint64_t now)
@@ -2060,6 +2266,8 @@ namespace client
 		bool SaveDeletedHosts (const std::vector<std::string> & patterns) override;
 		bool LoadAddressSources (std::map<std::string, std::string, std::less<>> & sources) override;
 		bool SaveAddressSources (const std::map<std::string, std::string, std::less<>> & sources) override;
+		bool LoadMergeConflicts (std::vector<AddressBookStorage::ConflictRecord> & conflicts) override;
+		bool SaveMergeConflicts (const std::vector<AddressBookStorage::ConflictRecord> & conflicts) override;
 		std::optional<std::string> ReadNote (const NoteKey & key) const override;
 		bool WriteNote (const NoteKey & key, std::string_view text) override;
 
@@ -2086,7 +2294,7 @@ namespace client
 
 	private:
 		i2p::fs::HashedStorage storage;
-		std::string etagsPath, indexPath, localPath, deletedPath, sourcesPath;
+		std::string etagsPath, indexPath, localPath, deletedPath, sourcesPath, mergeConflictsPath;
 		bool m_IsPersist = false;
 		std::string m_HostsFile; // file to dump hosts.txt, empty if not used
 		std::unordered_map<i2p::data::IdentHash, std::pair<std::vector<uint8_t>, uint64_t>>
@@ -2108,6 +2316,7 @@ namespace client
 			localPath = i2p::fs::StorageRootPath (storage, "local.csv");
 			deletedPath = i2p::fs::StorageRootPath (storage, "deleted.txt");
 			sourcesPath = i2p::fs::StorageRootPath (storage, "entry-sources.txt");
+			mergeConflictsPath = i2p::fs::StorageRootPath (storage, "merge-conflicts.txt");
 			return true;
 		}
 		return false;
@@ -2780,6 +2989,65 @@ namespace client
 		if (!WriteBook (StorageArtifact::AddressBookState, "entry-sources.txt", contents))
 		{
 			LogPrint (eLogWarning, "Addressbook: Could not replace ", sourcesPath);
+			return false;
+		}
+		return true;
+	}
+
+	bool AddressBookFilesystemStorage::LoadMergeConflicts (
+		std::vector<AddressBookStorage::ConflictRecord> & conflicts)
+	{
+		conflicts.clear ();
+		if (!IsRegularArtifact (mergeConflictsPath)) return false;
+		std::string contents;
+		if (!ReadRegularSnapshot (mergeConflictsPath, i2p::data::MERGE_CONFLICTS_LIMIT, contents))
+		{
+			LogPrint (eLogWarning,
+				"Addressbook: merge-conflicts.txt is unavailable or exceeds its size bound; ignored");
+			return false;
+		}
+		if (!ParseMergeConflictFile (contents, conflicts))
+		{
+			conflicts.clear ();
+			LogPrint (eLogWarning, "Addressbook: merge-conflicts.txt is malformed; ignored");
+			return false;
+		}
+		return true;
+	}
+
+	bool AddressBookFilesystemStorage::SaveMergeConflicts (
+		const std::vector<AddressBookStorage::ConflictRecord> & conflicts)
+	{
+		if (conflicts.size () > MAX_MERGE_CONFLICTS) return false;
+		std::string contents (i2p::data::MERGE_CONFLICTS_HEADER);
+		std::map<std::string, size_t, std::less<>> perName;
+		std::map<std::pair<std::string, i2p::data::IdentHash>, bool> seen;
+		for (const auto & row : conflicts)
+		{
+			if (row.name.size () > 67 || !IsValidHostName (row.name)
+				|| NormalizeHostName (row.name) != row.name)
+				return false;
+			auto identity = HostLine::Decode (row.destination);
+			if (!identity) return false;
+			const auto source = SanitizeMergeSource (row.source);
+			if (source != row.source) return false;
+			if (++perName[row.name] > MAX_MERGE_CONFLICTS_PER_NAME) return false;
+			const std::pair<std::string, i2p::data::IdentHash> key { row.name,
+				identity->GetIdentHash () };
+			if (!seen.emplace (key, true).second) return false;
+			if (contents.size () + row.name.size () + row.destination.size () + row.source.size () + 3
+				> i2p::data::MERGE_CONFLICTS_LIMIT)
+				return false;
+			contents.append (row.name);
+			contents.push_back ('\t');
+			contents.append (row.destination);
+			contents.push_back ('\t');
+			contents.append (row.source);
+			contents.push_back ('\n');
+		}
+		if (!WriteBook (StorageArtifact::AddressBookState, "merge-conflicts.txt", contents))
+		{
+			LogPrint (eLogWarning, "Addressbook: Could not replace merge-conflicts.txt");
 			return false;
 		}
 		return true;
@@ -3627,7 +3895,7 @@ namespace client
 		, m_RearmAdmission (std::make_shared<RearmAdmission> ())
 		, m_CacheAdmission (std::make_shared<CacheAdmission> ())
 		, m_ReloadAlive (std::make_shared<std::atomic<bool>> (false))
-		, m_MergeConflicts (0)
+		, m_MergeConflictCount (0)
 		, m_SubscriptionsUpdateTimer (nullptr)
 		, m_IsEnabled (true)
 	{
@@ -3754,6 +4022,7 @@ namespace client
 			m_SearchRevision = 0;
 			m_Aliases.reset ();
 			m_AddressSources.clear ();
+			m_MergeConflicts.clear ();
 			m_DeletedHosts.clear ();
 			m_Resolvers.clear ();
 			m_PendingActions.clear ();
@@ -3899,6 +4168,7 @@ namespace client
 			LogPrint (eLogInfo, "Addressbook: Refusing blocked host ", address);
 			return;
 		}
+		bool changed = false;
 		if (jump.ends_with (".b32.i2p"))
 		{
 			// The label is decoded, never stored as text: a jump link whose
@@ -3912,6 +4182,7 @@ namespace client
 			}
 			m_SearchRevision = 0;
 			m_Addresses[key] = candidate;
+			changed = true;
 			LogPrint (eLogInfo, "Addressbook: Added ", address, " -> ", jump);
 		}
 		else
@@ -3930,6 +4201,7 @@ namespace client
 				if (m_Storage) m_Storage->AddAddress (ident);
 				m_SearchRevision = 0;
 				m_Addresses[key] = std::make_shared<Address> (ident->GetIdentHash ());
+				changed = true;
 				LogPrint (eLogInfo, "Addressbook: Added ", address, " -> ", ToAddress (ident->GetIdentHash ()));
 			}
 			else
@@ -3939,6 +4211,7 @@ namespace client
 		ForgetAddressSourceLocked (key);
 		m_NegativeCache.Clear ();
 		if (m_Storage) m_Storage->Save (m_Addresses);
+		if (changed) PruneAndPersistMergeConflictsLocked ();
 	}
 
 	void AddressBook::InsertFullAddress (std::shared_ptr<const i2p::data::IdentityEx> address)
@@ -4362,6 +4635,7 @@ namespace client
 		m_SearchRevision = 0;
 		m_NegativeCache.Clear ();
 		m_IsLoaded = true;
+		PruneAndPersistMergeConflictsLocked ();
 		return true;
 	}
 
@@ -4493,6 +4767,100 @@ namespace client
 		return rows;
 	}
 
+	AddressBookConflictPage AddressBook::GetConflicts (size_t limit)
+	{
+		if (!limit) limit = MAX_MERGE_CONFLICTS;
+		limit = std::min<size_t> (limit, MAX_MERGE_CONFLICTS);
+		AddressBookConflictPage page;
+		std::lock_guard<std::mutex> l (m_AddressBookMutex);
+		if (!EnsureRevisionLocked (0)) return {};
+		page.revision = m_SearchRevision;
+		std::vector<AddressBookConflict> rows;
+		rows.reserve (std::min (limit, m_MergeConflicts.size ()));
+		for (const auto & [key, record] : m_MergeConflicts)
+		{
+			AddressBookConflict row;
+			row.name = key.first;
+			row.offered = key.second.ToBase32 ();
+			auto current = m_Addresses.find (key.first);
+			if (current != m_Addresses.end () && current->second && current->second->IsIdentHash ())
+				row.current = current->second->identHash.ToBase32 ();
+			row.offeredSource = record.source;
+			auto origin = m_AddressSources.find (key.first);
+			if (origin != m_AddressSources.end ())
+				row.currentSource = SanitizeMergeSource (origin->second);
+			rows.push_back (std::move (row));
+		}
+		std::sort (rows.begin (), rows.end (), [] (const auto & a, const auto & b)
+		{
+			if (a.name != b.name) return a.name < b.name;
+			return a.offered < b.offered;
+		});
+		if (rows.size () > limit)
+		{
+			page.truncated = true;
+			rows.resize (limit);
+		}
+		page.entries = std::move (rows);
+		return page;
+	}
+
+	AddressBookMutationResult AddressBook::ResolveConflict (std::string_view name,
+		std::string_view offered, uint64_t revision, bool adopt)
+	{
+		using Result = AddressBookMutationResult;
+		if (!IsValidHostName (name)) return Result::InvalidName;
+		if (offered.size () != B32_HASH_LABEL_LENGTH) return Result::NotFound;
+		const Address offeredAddress (offered);
+		if (!offeredAddress.IsIdentHash () || offeredAddress.ToBase32 () != offered)
+			return Result::NotFound;
+		const auto keyName = NormalizeHostName (name);
+		const auto offeredHash = offeredAddress.identHash;
+		std::lock_guard<std::mutex> l (m_AddressBookMutex);
+		if (!m_Storage || !revision || revision != m_SearchRevision) return Result::Unavailable;
+		const std::pair<std::string, i2p::data::IdentHash> key { keyName, offeredHash };
+		auto conflict = m_MergeConflicts.find (key);
+		if (conflict == m_MergeConflicts.end ()) return Result::NotFound;
+		auto identity = HostLine::Decode (conflict->second.destination);
+		if (!identity || identity->GetIdentHash () != offeredHash) return Result::NotFound;
+		if (!adopt)
+		{
+			auto previous = std::move (conflict->second);
+			m_MergeConflicts.erase (conflict);
+			if (!SaveMergeConflictsLocked ())
+			{
+				m_MergeConflicts.emplace (key, std::move (previous));
+				return Result::Unavailable;
+			}
+			m_SearchRevision = 0;
+			m_NegativeCache.Clear ();
+			return Result::Ok;
+		}
+		auto binding = m_Addresses.find (keyName);
+		if (binding == m_Addresses.end () || !binding->second
+			|| binding->second->References (offeredHash))
+			return Result::NotFound;
+		const auto outcome = AddAddressCheckedLocked (keyName, identity, true, revision);
+		if (outcome != AddressAddResult::Ok)
+		{
+			switch (outcome)
+			{
+			case AddressAddResult::InvalidName: return Result::InvalidName;
+			case AddressAddResult::InvalidDestination: return Result::InvalidDestination;
+			case AddressAddResult::Exists: return Result::Exists;
+			case AddressAddResult::Unavailable: return Result::Unavailable;
+			case AddressAddResult::Ok: break;
+			}
+		}
+		m_MergeConflicts.erase (key);
+		PruneMergeConflictsLocked ();
+		if (!SaveMergeConflictsLocked ())
+			LogPrint (eLogWarning, "Addressbook: Could not persist resolved merge conflict");
+		m_SearchRevision = 0;
+		m_NegativeCache.Clear ();
+		return Result::Ok;
+	}
+
 	AddressBookMutationResult AddressBook::SelectPrimary (
 		std::string_view name, std::string_view current, std::string_view choice)
 	{
@@ -4529,6 +4897,7 @@ namespace client
 		m_SearchRevision = 0;
 		m_Addresses.swap (next);
 		m_NegativeCache.Clear ();
+		PruneAndPersistMergeConflictsLocked ();
 		return Result::Ok;
 	}
 
@@ -4569,6 +4938,8 @@ namespace client
 		}
 		LogPrint (eLogInfo, "Addressbook: Blocked ", key);
 		m_SearchRevision = 0;
+		m_NegativeCache.Clear ();
+		PruneAndPersistMergeConflictsLocked ();
 		return AddressBookMutationResult::Ok;
 	}
 
@@ -4590,6 +4961,8 @@ namespace client
 		}
 		LogPrint (eLogInfo, "Addressbook: Unblocked ", key);
 		m_SearchRevision = 0;
+		m_NegativeCache.Clear ();
+		PruneAndPersistMergeConflictsLocked ();
 		return AddressBookMutationResult::Ok;
 	}
 
@@ -4613,12 +4986,20 @@ namespace client
 			return AddressAddResult::InvalidDestination;
 		}
 		const auto key = NormalizeHostName (name);
-		const auto hash = identity->GetIdentHash ();
-
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
+		const auto result = AddAddressCheckedLocked (key, identity, replace, revision);
+		if (result == AddressAddResult::Ok) PruneAndPersistMergeConflictsLocked ();
+		return result;
+	}
+
+	AddressAddResult AddressBook::AddAddressCheckedLocked (const std::string & key,
+		const std::shared_ptr<const i2p::data::IdentityEx> & identity, bool replace, uint64_t revision)
+	{
+		if (!identity) return AddressAddResult::InvalidDestination;
 		if (!m_Storage) return AddressAddResult::Unavailable;
 		if (revision && (revision != m_SearchRevision || !replace || !m_Addresses.contains (key)))
 			return AddressAddResult::Unavailable;
+		const auto hash = identity->GetIdentHash ();
 		auto it = m_Addresses.find (key);
 		if (it != m_Addresses.end () && it->second)
 		{
@@ -4745,6 +5126,7 @@ namespace client
 		}
 		ForgetAddressSourceLocked (key);
 		m_NegativeCache.Clear ();
+		PruneAndPersistMergeConflictsLocked ();
 		LogPrint (eLogInfo, "Addressbook: Removed ", key);
 		return AddressBookMutationResult::Ok;
 	}
@@ -4776,6 +5158,10 @@ namespace client
 			m_IsEnabled = false;
 			m_IsLoaded = false;
 			m_SearchRevision = 0;
+			{
+				std::lock_guard<std::mutex> l (m_AddressBookMutex);
+				m_MergeConflicts.clear ();
+			}
 			m_Addresses.clear ();
 			return;
 		}
@@ -4785,6 +5171,7 @@ namespace client
 			// explicitly removed and must not be resurrected from hosts.txt.
 			m_IsLoaded = true;
 			LoadAddressSources ();
+			LoadMergeConflicts ();
 			return;
 		}
 
@@ -4794,6 +5181,13 @@ namespace client
 		{
 			if (LoadHostsFromStream (std::move (f), false)) m_IsLoaded = true;
 			else LogPrint (eLogWarning, "Addressbook: hosts.txt is truncated or unreadable");
+		}
+		if (m_IsLoaded)
+			LoadMergeConflicts ();
+		else
+		{
+			std::lock_guard<std::mutex> l (m_AddressBookMutex);
+			m_MergeConflicts.clear ();
 		}
 
 		// reset eTags, because we don’t know how old hosts.txt is or can't
@@ -5015,6 +5409,7 @@ namespace client
 		m_Addresses.swap (next);
 		m_NegativeCache.Clear ();
 		m_IsLoaded = true;
+		PruneAndPersistMergeConflictsLocked ();
 		m_PendingActions.erase (it);
 		return Result::Ok;
 	}
@@ -5050,7 +5445,11 @@ namespace client
 		int numAddresses = 0;
 		size_t deletions = 0;
 		bool sourcesChanged = false;
+		bool conflictRowsChanged = false;
+		bool conflictCapacityWarned = false;
 		bool incomplete = false;
+		const auto conflictSource = SanitizeMergeSource (source);
+		const std::string sourceLabel = conflictSource.empty () ? "Bulk source" : conflictSource;
 		// Precedence: an automatic merge never overwrites a name that already
 		// had a destination when the stream started. Duplicate lines inside
 		// one source may refine each other (last value wins, like a
@@ -5111,7 +5510,7 @@ namespace client
 				}
 				if (!IsFeedOriginLocked (key, source))
 				{
-					LogPrint (eLogWarning, "Addressbook: ", std::string (source), " asked to retract ", name,
+					LogPrint (eLogWarning, "Addressbook: ", sourceLabel, " asked to retract ", name,
 						" which it did not supply; keeping it");
 					continue;
 				}
@@ -5192,7 +5591,7 @@ namespace client
 			if (it != m_Addresses.end ()) // already exists ?
 			{
 				const bool sameDestination
-					= it->second->IsIdentHash () && it->second->identHash == ident->GetIdentHash ();
+					= it->second && it->second->References (ident->GetIdentHash ());
 				if (!batchNames.contains (key))
 				{
 					// The name was known before this merge: keep it. Only an
@@ -5201,13 +5600,14 @@ namespace client
 					{
 						conflicts++;
 						RecordMergeConflict ();
+						if (AddMergeConflictLocked (key, ident, conflictSource, conflictCapacityWarned))
+							conflictRowsChanged = true;
 						if (conflictLogs++ < MAX_CONFLICT_LOG_LINES)
-							LogPrint (eLogWarning,
-								"Addressbook: ", source.empty () ? "Bulk source" : std::string (source),
+							LogPrint (eLogWarning, "Addressbook: ", sourceLabel,
 								" offers another destination for ", name, "; keeping the existing entry");
 					}
 				}
-				else if (!sameDestination && it->second->IsIdentHash () && // address changed inside this source?
+				else if (!sameDestination && it->second && it->second->IsIdentHash () && // address changed inside this source?
 					ident->GetSigningKeyType () != i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) // don't replace by DSA
 				{
 					const auto old = it->second->identHash;
@@ -5239,19 +5639,23 @@ namespace client
 		if (f.bad ()) incomplete = true;
 		if (conflicts > MAX_CONFLICT_LOG_LINES)
 			LogPrint (eLogWarning, "Addressbook: ", conflicts, " subscription entries for ",
-				source.empty () ? "this source" : std::string (source), " were declined; local destinations kept");
+				conflictSource.empty () ? "this source" : conflictSource,
+				" were declined; local destinations kept");
 		if (deletions > 0)
 			LogPrint (eLogInfo, "Addressbook: ", deletions, " entries retracted by ",
-				source.empty () ? "this source" : std::string (source));
+				conflictSource.empty () ? "this source" : conflictSource);
 		LogPrint (eLogInfo, "Addressbook: ", numAddresses, " addresses processed");
-		if (numAddresses > 0 || deletions > 0)
+		if (numAddresses > 0 || deletions > 0 || conflictRowsChanged)
 		{
 			if (!incomplete) m_IsLoaded = true;
 			if (sourcesChanged && m_Storage && !SaveAddressSourcesLocked ())
 				LogPrint (eLogWarning, "Addressbook: Could not persist entry origins");
+			if (conflictRowsChanged && m_Storage && !SaveMergeConflictsLocked ())
+				LogPrint (eLogWarning, "Addressbook: Could not persist merge conflicts");
 			if (m_Storage) m_Storage->Save (m_Addresses);
 			// The merge changed what the book knows, so a cached miss may now be
 			// a hit.
+			if (conflictRowsChanged) m_SearchRevision = 0;
 			m_NegativeCache.Clear ();
 		}
 		return !incomplete;
@@ -5469,9 +5873,9 @@ namespace client
 	{
 		// Saturating: the counter is a diagnostic and must not overflow after
 		// a hostile source offers millions of conflicting names.
-		uint64_t current = m_MergeConflicts.load (std::memory_order_relaxed);
+		uint64_t current = m_MergeConflictCount.load (std::memory_order_relaxed);
 		while (current != std::numeric_limits<uint64_t>::max ()
-			&& !m_MergeConflicts.compare_exchange_weak (
+			&& !m_MergeConflictCount.compare_exchange_weak (
 				current, current + 1, std::memory_order_relaxed, std::memory_order_relaxed))
 		{
 		}

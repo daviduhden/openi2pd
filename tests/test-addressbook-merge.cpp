@@ -15,6 +15,7 @@
  */
 
 #include <cassert>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <sstream>
@@ -23,7 +24,9 @@
 #include <vector>
 
 #include "AddressBook.h"
+#include "Base.h"
 #include "Identity.h"
+#include "Timestamp.h"
 
 namespace
 {
@@ -66,9 +69,22 @@ public:
 		deleted = patterns;
 		return true;
 	}
+	bool LoadMergeConflicts (std::vector<AddressBookStorage::ConflictRecord> & conflicts) override
+	{
+		conflicts = conflictRows;
+		return true;
+	}
+	bool SaveMergeConflicts (const std::vector<AddressBookStorage::ConflictRecord> & conflicts) override
+	{
+		if (refuseConflicts) return false;
+		conflictRows = conflicts;
+		return true;
+	}
 
 	std::map<i2p::data::IdentHash, std::shared_ptr<const i2p::data::IdentityEx>> identities;
 	std::vector<std::string> deleted;
+	std::vector<AddressBookStorage::ConflictRecord> conflictRows;
+	bool refuseConflicts = false;
 	int saveCount = 0;
 };
 
@@ -115,6 +131,16 @@ void TestKnownNameKeepsLocalDestination ()
 	assert (book.FindAddress ("curated.example.i2p")->identHash == localHash);
 	assert (!fake->identities.contains (remoteHash));
 	assert (book.GetMergeConflicts () == 1);
+	{
+		const auto conflicts = book.GetConflicts (10);
+		assert (conflicts.revision && !conflicts.truncated && conflicts.entries.size () == 1);
+		const auto & row = conflicts.entries.front ();
+		assert (row.name == "curated.example.i2p");
+		assert (row.offered == remoteHash.ToBase32 ());
+		assert (row.current == localHash.ToBase32 ());
+		assert (row.offeredSource == "stats.i2p");
+		assert (row.currentSource.empty ());
+	}
 
 	// Repeating the value the book already holds is not a conflict.
 	std::istringstream offersSame ("curated.example.i2p=" + Base64 (local) + "\n");
@@ -123,12 +149,14 @@ void TestKnownNameKeepsLocalDestination ()
 	assert (book.GetMergeConflicts () == 1);
 
 	// An explicit administrative replace is an operator action and still
-	// wins.
+	// wins. The now-referenced offered row is pruned.
 	assert (
 		book.AddAddress ("curated.example.i2p", Base64 (remote), true) == i2p::client::AddressBookMutationResult::Ok);
 	assert (book.FindAddress ("curated.example.i2p")->identHash == remoteHash);
 	assert (fake->identities.contains (remoteHash));
 	assert (!fake->identities.contains (localHash));
+	assert (book.GetConflicts (10).entries.empty ());
+	assert (fake->conflictRows.empty ());
 }
 
 void TestSourceAddsAndRefinesItsOwnNames ()
@@ -275,6 +303,189 @@ void TestConflictCounterIsPerEntry ()
 	assert (book.LoadHostsFromStream (std::move (source), true, "stats.i2p"));
 	assert (book.GetMergeConflicts () == 32);
 	assert (book.FindAddress ("kept.i2p")->identHash == localHash);
+	// Duplicate offers keep a single row and the first witness while the
+	// cumulative counter still counts every declined entry.
+	const auto conflicts = book.GetConflicts (10);
+	assert (conflicts.revision && !conflicts.truncated && conflicts.entries.size () == 1);
+	assert (conflicts.entries.front ().offered == Hash (remote).ToBase32 ());
+	assert (conflicts.entries.front ().offeredSource == "stats.i2p");
+}
+
+void TestConflictSourceSanitizedAndDeduplicated ()
+{
+	auto local = MakeKeys ();
+	auto remote = MakeKeys ();
+	const auto localHash = Hash (local);
+	const auto remoteHash = Hash (remote);
+
+	auto storage = std::make_unique<MemoryStorage> ();
+	auto * fake = storage.get ();
+	i2p::client::AddressBook book (std::move (storage));
+	assert (book.AddAddress ("curated.example.i2p", Base64 (local), false)
+		== i2p::client::AddressBookMutationResult::Ok);
+	assert (fake->identities.contains (localHash));
+
+	std::istringstream offers ("curated.example.i2p=" + Base64 (remote) + "\n"
+		+ "curated.example.i2p=" + Base64 (remote) + "\n");
+	assert (book.LoadHostsFromStream (std::move (offers), true,
+		"https://user:secret@Feed.Example.I2P:8443/hosts?token=1"));
+	assert (book.FindAddress ("curated.example.i2p")->identHash == localHash);
+	assert (!fake->identities.contains (remoteHash));
+	assert (book.GetMergeConflicts () == 2);
+	auto page = book.GetConflicts (10);
+	assert (page.revision && !page.truncated && page.entries.size () == 1);
+	const auto & row = page.entries.front ();
+	assert (row.name == "curated.example.i2p");
+	assert (row.offered == remoteHash.ToBase32 ());
+	assert (row.current == localHash.ToBase32 ());
+	assert (row.offeredSource == "feed.example.i2p");
+	assert (row.currentSource.empty ());
+	assert (fake->conflictRows.size () == 1);
+	assert (fake->conflictRows.front ().source == "feed.example.i2p");
+	assert (fake->conflictRows.front ().destination == Base64 (remote));
+
+	// A different source for the same offer is still a duplicate and keeps
+	// the first witness.
+	assert (book.LoadHostsFromStream (
+		std::istringstream ("curated.example.i2p=" + Base64 (remote) + "\n"), true, "other.i2p"));
+	assert (book.GetMergeConflicts () == 3);
+	page = book.GetConflicts (10);
+	assert (page.entries.size () == 1 && page.entries.front ().offeredSource == "feed.example.i2p");
+
+	// An offer matching the current primary is known, not a conflict.
+	assert (book.LoadHostsFromStream (
+		std::istringstream ("curated.example.i2p=" + Base64 (local) + "\n"), true, "other.i2p"));
+	assert (book.GetMergeConflicts () == 3);
+
+	// A sidecar persistence failure never changes the merge result, the
+	// binding or the in-memory row.
+	auto secondLocal = MakeKeys ();
+	auto secondRemote = MakeKeys ();
+	assert (book.AddAddress ("second.example.i2p", Base64 (secondLocal), false)
+		== i2p::client::AddressBookMutationResult::Ok);
+	fake->refuseConflicts = true;
+	assert (book.LoadHostsFromStream (
+		std::istringstream ("second.example.i2p=" + Base64 (secondRemote) + "\n"), true, "other.i2p"));
+	assert (book.FindAddress ("second.example.i2p")->identHash == Hash (secondLocal));
+	assert (book.GetMergeConflicts () == 4);
+	page = book.GetConflicts (10);
+	assert (page.entries.size () == 2);
+	assert (fake->conflictRows.size () == 1);
+	fake->refuseConflicts = false;
+}
+
+std::string SignRecord (const i2p::data::PrivateKeys & signer, const std::string & record)
+{
+	std::vector<uint8_t> bytes (signer.GetSignatureLen ());
+	assert (signer.SignVerified ({ reinterpret_cast<const uint8_t *> (record.data ()), record.size () }, bytes));
+	return i2p::data::ByteStreamToBase64 (bytes);
+}
+
+void TestAlternativeOfferIsKnown ()
+{
+	using Result = i2p::client::AddressBookMutationResult;
+	auto primary = MakeKeys ();
+	auto alternate = MakeKeys ();
+	auto third = MakeKeys ();
+	const auto primaryHash = Hash (primary);
+	const auto alternateHash = Hash (alternate);
+
+	auto storage = std::make_unique<MemoryStorage> ();
+	auto * fake = storage.get ();
+	i2p::client::AddressBook book (std::move (storage));
+	assert (book.AddAddress ("alt.example.i2p", Base64 (primary), false) == Result::Ok);
+	const auto inner = "alt.example.i2p=" + Base64 (alternate) + "#!action=adddest#date="
+		+ std::to_string (i2p::util::GetSecondsSinceEpoch ()) + "#olddest=" + Base64 (primary);
+	const auto outer = inner + "#oldsig=" + SignRecord (primary, inner);
+	assert (book.LoadHostsFromStream (
+		std::istringstream (outer + "#sig=" + SignRecord (alternate, outer) + "\n"), true));
+	const auto pending = book.GetPendingHostActions (1);
+	assert (pending.size () == 1);
+	assert (book.ResolveHostAction (pending.front ().id, true) == Result::Ok);
+	assert (book.GetDestinations ("alt.example.i2p", 0, 8).size () == 2);
+	assert (fake->identities.contains (alternateHash));
+
+	// Offering an inactive alternative is known and is not a conflict.
+	assert (book.LoadHostsFromStream (
+		std::istringstream ("alt.example.i2p=" + Base64 (alternate) + "\n"), true, "stats.i2p"));
+	assert (book.GetMergeConflicts () == 0);
+	assert (book.GetConflicts (10).entries.empty ());
+
+	// Offering a different destination still records a conflict with the
+	// primary as current.
+	assert (book.LoadHostsFromStream (
+		std::istringstream ("alt.example.i2p=" + Base64 (third) + "\n"), true, "stats.i2p"));
+	assert (book.GetMergeConflicts () == 1);
+	const auto page = book.GetConflicts (10);
+	assert (page.entries.size () == 1);
+	assert (page.entries.front ().current == primaryHash.ToBase32 ());
+	assert (page.entries.front ().offered == Hash (third).ToBase32 ());
+
+	// A signed adddest that publishes the offered destination also prunes
+	// the now-matched conflict row.
+	const auto thirdInner = "alt.example.i2p=" + Base64 (third) + "#!action=adddest#date="
+		+ std::to_string (i2p::util::GetSecondsSinceEpoch ()) + "#olddest=" + Base64 (primary);
+	const auto thirdOuter = thirdInner + "#oldsig=" + SignRecord (primary, thirdInner);
+	assert (book.LoadHostsFromStream (
+		std::istringstream (thirdOuter + "#sig=" + SignRecord (third, thirdOuter) + "\n"), true));
+	const auto pendingThird = book.GetPendingHostActions (1);
+	assert (pendingThird.size () == 1);
+	assert (book.ResolveHostAction (pendingThird.front ().id, true) == Result::Ok);
+	assert (book.GetDestinations ("alt.example.i2p", 0, 8).size () == 3);
+	assert (book.GetConflicts (10).entries.empty ());
+}
+
+void TestConflictCapsAndOrder ()
+{
+	auto local = MakeKeys ();
+	std::vector<i2p::data::PrivateKeys> remotes;
+	for (size_t i = 0; i < 9; i++) remotes.push_back (MakeKeys ());
+	const auto localHash = Hash (local);
+
+	auto storage = std::make_unique<MemoryStorage> ();
+	i2p::client::AddressBook book (std::move (storage));
+	std::string offers;
+	constexpr size_t names = 26;
+	for (size_t name = 0; name < names; name++)
+	{
+		const auto host = "cap" + std::to_string (name) + ".i2p";
+		assert (book.AddAddress (host, Base64 (local), false)
+			== i2p::client::AddressBookMutationResult::Ok);
+		for (size_t offer = 0; offer < remotes.size (); offer++)
+			offers.append (host).append ("=").append (Base64 (remotes[offer])).append ("\n");
+	}
+	assert (book.LoadHostsFromStream (std::istringstream (offers), true, "stats.i2p"));
+	assert (book.GetMergeConflicts () == names * remotes.size ());
+	const auto all = book.GetConflicts (0);
+	assert (all.revision && !all.truncated);
+	assert (all.entries.size () == i2p::client::MAX_MERGE_CONFLICTS);
+	std::map<std::string, size_t> counts;
+	std::string previousName, previousOffered;
+	for (const auto & row : all.entries)
+	{
+		assert (row.name.size () < 12);
+		assert (row.current == localHash.ToBase32 ());
+		if (!previousName.empty ())
+		{
+			assert (previousName < row.name
+				|| (previousName == row.name && previousOffered < row.offered));
+		}
+		previousName = row.name;
+		previousOffered = row.offered;
+		counts[row.name]++;
+	}
+	for (const auto & [name, count] : counts)
+	{
+		assert (count <= i2p::client::MAX_MERGE_CONFLICTS_PER_NAME);
+		assert (name != "cap25.i2p");
+	}
+	assert (counts.size () == 25);
+	const auto limited = book.GetConflicts (10);
+	assert (limited.revision == all.revision && limited.truncated && limited.entries.size () == 10);
+	const auto first = book.GetConflicts (1);
+	assert (first.truncated && first.entries.size () == 1);
+	assert (first.entries.front ().name == all.entries.front ().name
+		&& first.entries.front ().offered == all.entries.front ().offered);
 }
 } // namespace
 
@@ -286,5 +497,8 @@ int main ()
 	TestAliasAndWwwFallbackUnaffected ();
 	TestInvalidJumpLinkIsNeverStored ();
 	TestConflictCounterIsPerEntry ();
+	TestConflictSourceSanitizedAndDeduplicated ();
+	TestAlternativeOfferIsKnown ();
+	TestConflictCapsAndOrder ();
 	return 0;
 }

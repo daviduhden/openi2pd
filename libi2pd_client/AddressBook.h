@@ -10,11 +10,14 @@
  *
  * An automatic subscription merge never replaces a name that already
  * had a destination: only an explicit local add/replace may re-point
- * it. Subscription sources are bounded, credential-free I2P URLs that
- * the administration thread may list, add and remove; the destination's
- * io_context reloads them. HTTPS sources use verified TLS with bounded
- * operator anchors under certificates/ssl and at most five I2P-only
- * redirects; an HTTPS downgrade is never followed.
+ * it. Declined offers are kept in a bounded merge-conflicts.txt sidecar
+ * with their sanitized source host; explicit resolution adopts or
+ * dismisses one stored row. Subscription sources are bounded,
+ * credential-free I2P URLs that the administration thread may list, add
+ * and remove; the destination's io_context reloads them. HTTPS sources
+ * use verified TLS with bounded operator anchors under certificates/ssl
+ * and at most five I2P-only redirects; an HTTPS downgrade is never
+ * followed.
  *
  * A source may retract a name it created with the legacy feed
  * hosts.txt form "&lt;name&gt;=&lt;destination&gt;#!action=delete". To
@@ -51,6 +54,7 @@
 #include <string>
 #include <string_view>
 #include <map>
+#include <utility>
 #include <vector>
 #include <iostream>
 #include <mutex>
@@ -112,6 +116,12 @@ namespace client
 	const size_t MIN_IDENTITY_LENGTH = 387;
 	const size_t MAX_IDENTITY_LENGTH = 462;
 	bool IsValidDestinationLength (std::string_view base64);
+
+	// Bounded merge conflict records. Each row keeps the first differing
+	// offer for a name and the sanitized source host label.
+	const size_t MAX_MERGE_CONFLICTS = 200;
+	const size_t MAX_MERGE_CONFLICTS_PER_NAME = 8;
+	const size_t MAX_MERGE_CONFLICT_SOURCE_LENGTH = 255;
 
 	struct Address
 	{
@@ -312,6 +322,22 @@ namespace client
 		bool blinded = false;
 	};
 
+	struct AddressBookConflict
+	{
+		std::string name;
+		std::string offered; // canonical 52-char base32 identity hash
+		std::string current; // primary 52-char base32 or empty
+		std::string offeredSource; // sanitized host label or empty
+		std::string currentSource; // sanitized host label or empty
+	};
+
+	struct AddressBookConflictPage
+	{
+		uint64_t revision = 0;
+		bool truncated = false;
+		std::vector<AddressBookConflict> entries;
+	};
+
 	namespace detail
 	{
 		// Correlate authenticated datagram replies with a bounded,
@@ -458,6 +484,26 @@ namespace client
 		virtual bool SaveAddressSources (const std::map<std::string, std::string, std::less<>> & sources)
 		{
 			(void)sources;
+			return true;
+		}
+
+		// Bounded merge-conflict rows. The filesystem backend persists
+		// them in the merge-conflicts.txt address-book sidecar; custom
+		// storages may leave the no-op default.
+		struct ConflictRecord
+		{
+			std::string name;
+			std::string destination; // full canonical public base64
+			std::string source; // sanitized source host label or empty
+		};
+		virtual bool LoadMergeConflicts (std::vector<ConflictRecord> & conflicts)
+		{
+			(void)conflicts;
+			return false;
+		}
+		virtual bool SaveMergeConflicts (const std::vector<ConflictRecord> & conflicts)
+		{
+			(void)conflicts;
 			return true;
 		}
 
@@ -620,6 +666,17 @@ namespace client
 		/// Consume a local approval or denial exactly once. Revalidate
 		/// the original name bindings before committing any change.
 		AddressBookMutationResult ResolveHostAction (std::string_view id, bool approve);
+		/// Snapshot stored merge conflicts under the book lock. Rows are
+		/// sorted by name then offered label; truncated records more rows
+		/// than the requested limit. No operands are logged.
+		AddressBookConflictPage GetConflicts (size_t limit);
+		/// Resolve one exact stored conflict using a nonzero current
+		/// revision. Adopt runs the locked replace path and then removes
+		/// the row; dismiss only removes the row and never writes a
+		/// tombstone, binding or origin. Stale revisions return
+		/// Unavailable; missing rows return NotFound.
+		AddressBookMutationResult ResolveConflict (std::string_view name, std::string_view offered,
+			uint64_t revision, bool adopt);
 		// Administrative add. The rejected destination value is never logged;
 		// only the reason and the name are. AddAddress() keeps the historical
 		// AddressBookMutationResult contract for the existing callers and is
@@ -649,9 +706,9 @@ namespace client
 		bool AddSubscription (std::string_view url, std::string & error);
 		bool RemoveSubscription (std::string_view url, std::string & error);
 		// Cumulative, saturating count of subscription offers declined
-		// because the name already had a destination. Diagnostics only: no
-		// per-conflict file is written.
-		uint64_t GetMergeConflicts () const { return m_MergeConflicts.load (std::memory_order_relaxed); }
+		// because the name already had a different destination. Diagnostics
+		// only; bounded rows live in the conflict sidecar.
+		uint64_t GetMergeConflicts () const { return m_MergeConflictCount.load (std::memory_order_relaxed); }
 
 		bool LoadHostsFromStream (std::istream && f, bool is_update);
 		// Source-aware merge used by subscription downloads. `source` is a
@@ -691,6 +748,7 @@ namespace client
 		void LoadHosts ();
 		void LoadDeletedHosts ();
 		void LoadAddressSources ();
+		void LoadMergeConflicts ();
 		void LoadSubscriptions ();
 		void LoadLocal ();
 
@@ -736,6 +794,21 @@ namespace client
 		};
 
 		void RecordMergeConflict ();
+		struct MergeConflictRecord
+		{
+			std::string destination;
+			i2p::data::IdentHash offered;
+			std::string source;
+		};
+		bool AddMergeConflictLocked (const std::string & name,
+			const std::shared_ptr<const i2p::data::IdentityEx> & identity,
+			std::string_view source, bool & capacityWarned);
+		bool PruneMergeConflictsLocked ();
+		bool SaveMergeConflictsLocked ();
+		void PruneAndPersistMergeConflictsLocked ();
+		AddressAddResult AddAddressCheckedLocked (const std::string & key,
+			const std::shared_ptr<const i2p::data::IdentityEx> & identity,
+			bool replace, uint64_t revision);
 
 		static bool IsValidDeletedPattern (std::string_view pattern);
 		static bool MatchesDeletedPattern (std::string_view pattern, std::string_view name);
@@ -860,6 +933,7 @@ namespace client
 		// Origin of entries that a subscription supplied; see the file
 		// comment.
 		std::map<std::string, std::string, std::less<>> m_AddressSources;
+		std::map<std::pair<std::string, i2p::data::IdentHash>, MergeConflictRecord> m_MergeConflicts;
 		detail::NegativeAddressCache m_NegativeCache;
 		std::map<i2p::data::IdentHash, std::shared_ptr<AddressResolver>> m_Resolvers; // local destination->resolver
 		const std::shared_ptr<LookupAdmission> m_LookupAdmission;
@@ -898,7 +972,7 @@ namespace client
 		const std::shared_ptr<RearmAdmission> m_RearmAdmission;
 		const std::shared_ptr<CacheAdmission> m_CacheAdmission;
 		std::shared_ptr<std::atomic<bool>> m_ReloadAlive; // see PostSubscriptionsRearm()
-		std::atomic<uint64_t> m_MergeConflicts;
+		std::atomic<uint64_t> m_MergeConflictCount;
 		std::unique_ptr<boost::asio::steady_timer> m_SubscriptionsUpdateTimer, m_AddressCacheUpdateTimer;
 		bool m_IsEnabled;
 	};

@@ -31,6 +31,7 @@
 #include "FS.h"
 #include "HTTP.h"
 #include "Identity.h"
+#include "PersistentStorage.h"
 
 namespace fs = std::filesystem;
 
@@ -128,6 +129,7 @@ int main ()
 
 	const auto keys = MakeKeys ();
 	const auto feedKeys = MakeKeys ();
+	const auto conflictKeys = MakeKeys ();
 	const std::string destination = Base64 (keys);
 	const std::string b32 = keys.GetPublic ()->GetIdentHash ().ToBase32 ();
 
@@ -136,6 +138,7 @@ int main ()
 	const auto indexPath = storageRoot / "addresses.csv";
 	const auto deletedPath = storageRoot / "deleted.txt";
 	const auto sourcesPath = storageRoot / "entry-sources.txt";
+	const auto conflictsPath = storageRoot / "merge-conflicts.txt";
 	const auto etagsPath = storageRoot / "etags";
 	const auto identityPath = storageRoot / ("b" + std::string (1, b32[0])) / (b32 + ".b32");
 
@@ -198,6 +201,7 @@ int main ()
 		PlaceSymlink (victim, deletedPath);
 		PlaceSymlink (victim, etagPath);
 		PlaceSymlink (victim, sourcesPath);
+		PlaceSymlink (victim, conflictsPath);
 #endif
 		assert (book.AddAddressChecked ("artifact.i2p", destination, false) == i2p::client::AddressAddResult::Ok);
 		assert (!fs::is_symlink (identityPath));
@@ -233,12 +237,32 @@ int main ()
 		assert (sources.find ("artifact.i2p") == std::string::npos);
 		assert (!fs::is_symlink (hostsDump));
 		assert (ReadFile (hostsDump).find ("fromfeed.i2p=" + Base64 (feedKeys) + "\n") != std::string::npos);
+
+		// A conflicting subscription offer stores only sanitized source host
+		// metadata and atomically replaces the conflict sidecar.
+		std::istringstream conflictOffer ("artifact.i2p=" + Base64 (conflictKeys) + "\n");
+		assert (book.LoadHostsFromStream (std::move (conflictOffer), true,
+			"https://user:secret@Feed.Example.I2P:8443/hosts?token=1"));
+		assert (!fs::is_symlink (conflictsPath));
+		const auto conflicts = ReadFile (conflictsPath);
+		assert (conflicts.starts_with (i2p::data::MERGE_CONFLICTS_HEADER));
+		assert (conflicts.find ("artifact.i2p\t" + Base64 (conflictKeys) + "\tfeed.example.i2p\n")
+			!= std::string::npos);
+		assert (conflicts.find ("secret") == std::string::npos);
+		assert (conflicts.find ("token") == std::string::npos);
+		assert (conflicts.find ("/hosts") == std::string::npos);
+		const auto conflictPage = book.GetConflicts (10);
+		assert (conflictPage.entries.size () == 1);
+		assert (conflictPage.entries.front ().name == "artifact.i2p");
+		assert (conflictPage.entries.front ().offered == conflictKeys.GetPublic ()->GetIdentHash ().ToBase32 ());
+		assert (conflictPage.entries.front ().offeredSource == "feed.example.i2p");
 #ifndef _WIN32
 		assert (ReadFile (victim) == VICTIM_CONTENT);
 		assert (!fs::is_symlink (identityPath));
 		assert (!fs::is_symlink (etagPath));
 		assert (!fs::is_symlink (deletedPath));
 		assert (!fs::is_symlink (sourcesPath));
+		assert (!fs::is_symlink (conflictsPath));
 #endif
 		book.Stop ();
 		assert (CountStagingFiles (storageRoot) == 0);
@@ -255,6 +279,16 @@ int main ()
 		book.Start ();
 		assert (book.FindAddress ("artifact.i2p"));
 		assert (book.FindAddress ("fromfeed.i2p"));
+		const auto conflictPage = book.GetConflicts (10);
+		assert (conflictPage.entries.size () == 1);
+		assert (conflictPage.entries.front ().name == "artifact.i2p");
+		assert (conflictPage.entries.front ().current == b32);
+		assert (conflictPage.entries.front ().offeredSource == "feed.example.i2p");
+		assert (conflictPage.entries.front ().currentSource.empty ());
+		assert (book.ResolveConflict ("artifact.i2p",
+					conflictKeys.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, false)
+			== i2p::client::AddressBookMutationResult::Ok);
+		assert (book.GetConflicts (10).entries.empty ());
 		auto deleted = book.GetDeletedHosts (10);
 		assert (deleted.size () == 1 && deleted[0] == "blocked.i2p");
 		std::istringstream stale ("fromfeed.i2p=" + destination + "#!action=delete\n");
@@ -304,6 +338,20 @@ int main ()
 		const auto rows = book.GetPendingHostActions (1);
 		assert (rows.size () == 1 && rows[0].action == i2p::client::HostActionType::AddDestination);
 		assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+		const auto conflictOffer = MakeKeys ();
+		assert (book.LoadHostsFromStream (
+			std::istringstream ("multi.i2p=" + Base64 (conflictOffer) + "\n"), true, "offer.i2p"));
+		const auto conflictPage = book.GetConflicts (10);
+		assert (conflictPage.revision && conflictPage.entries.size () == 1);
+		assert (book.ResolveConflict ("multi.i2p",
+					conflictOffer.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, true)
+			== Result::Exists);
+		assert (book.FindAddress ("multi.i2p")->ToBase32 () == b32);
+		assert (book.GetConflicts (10).entries.size () == 1);
+		assert (book.ResolveConflict ("multi.i2p",
+					conflictOffer.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, false)
+			== Result::Ok);
+		assert (book.GetConflicts (10).entries.empty ());
 		const auto empty = book.GetNote ("multi.i2p", b32, 0);
 		assert (empty && empty->text.empty () && empty->revision);
 		assert (book.SetNote ("multi.i2p", b32, 0, note) == Result::Unavailable);
@@ -522,6 +570,60 @@ int main ()
 		assert (book.GetEtag (resolved->identHash, etag, lastModified));
 		assert (etag == "\"etag-mixed\"" && lastModified == "last-mod-mixed");
 		book.Stop ();
+	}
+
+	// Valid conflict sidecars round-trip, prune stale nonexistent names and
+	// rewrite only the remaining rows.
+	const auto conflictOffered = Base64 (conflictKeys);
+	{
+		std::string contents (i2p::data::MERGE_CONFLICTS_HEADER);
+		contents += "ghost.i2p\t" + conflictOffered + "\tfeed.i2p\n";
+		contents += "artifact.i2p\t" + conflictOffered + "\tfeed.i2p\n";
+		WriteFile (conflictsPath, contents);
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto page = book.GetConflicts (10);
+		assert (page.entries.size () == 1 && page.entries.front ().name == "artifact.i2p");
+		book.Stop ();
+		const auto narrowed = ReadFile (conflictsPath);
+		assert (narrowed.find ("ghost.i2p") == std::string::npos);
+		assert (narrowed.find ("artifact.i2p\t" + conflictOffered + "\tfeed.i2p\n") != std::string::npos);
+	}
+
+	// Malformed, duplicate and oversized sidecars are rejected as a whole
+	// and never partially applied or overwritten by startup.
+	{
+		std::string malformed (i2p::data::MERGE_CONFLICTS_HEADER);
+		malformed += "artifact.i2p=" + conflictOffered + "\tfeed.i2p\n";
+		WriteFile (conflictsPath, malformed);
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.GetConflicts (10).entries.empty ());
+		assert (book.FindAddress ("artifact.i2p"));
+		book.Stop ();
+		assert (ReadFile (conflictsPath) == malformed);
+	}
+	{
+		std::string duplicate (i2p::data::MERGE_CONFLICTS_HEADER);
+		const std::string row = "artifact.i2p\t" + conflictOffered + "\tfeed.i2p\n";
+		duplicate += row;
+		duplicate += row;
+		WriteFile (conflictsPath, duplicate);
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.GetConflicts (10).entries.empty ());
+		book.Stop ();
+		assert (ReadFile (conflictsPath) == duplicate);
+	}
+	{
+		std::string oversized (i2p::data::MERGE_CONFLICTS_HEADER);
+		oversized.append (i2p::data::MERGE_CONFLICTS_LIMIT, 'x');
+		WriteFile (conflictsPath, oversized);
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.GetConflicts (10).entries.empty ());
+		book.Stop ();
+		assert (ReadFile (conflictsPath) == oversized);
 	}
 
 	// Stopping clears in-memory bindings and tombstones before a restart

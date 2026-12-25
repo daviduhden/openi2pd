@@ -598,7 +598,7 @@ classes. Upgrade daemon and worker together. No on-disk conversion is required.
 | 4 | base32 identity | `tags/<name>.tags` | 4096 records of 68 bytes |
 | 5 | base32 identity | `addressbook/b<first>/<name>.b32` | 16 KiB |
 | 6 | `addresses.csv` or `addresses.csv.previous` | `addressbook/<name>` | 32 MiB |
-| 6 | `deleted.txt` or `entry-sources.txt` | `addressbook/<name>` | 64 KiB or 1 MiB respectively |
+| 6 | `deleted.txt`, `entry-sources.txt`, `notes-v1.txt`, `private-v1.txt` or `merge-conflicts.txt` | `addressbook/<name>` | 64 KiB, 1 MiB, 64 KiB, 64 KiB or 512 KiB respectively |
 | 7 | base32 subscription hash | `addressbook/etags/<name>.txt` | 16 KiB |
 | 8 | `subscriptions.txt` | `subscriptions.txt` | 64 KiB |
 | 9 | `network-plan-v1` | `network-plan-v1` | 128 |

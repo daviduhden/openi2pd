@@ -249,6 +249,17 @@ void TestNameFormats ()
 	assert (ValidArtifactSize (StorageArtifact::GarlicTags, base32, 68 * 4096));
 	assert (!ValidArtifactSize (StorageArtifact::GarlicTags, base32, 68 * 4097));
 	assert (!ValidArtifactSize (StorageArtifact::GarlicTags, base32, 67));
+	assert (IsValidArtifactName (StorageArtifact::AddressBookState, "merge-conflicts.txt"));
+	assert (!IsValidArtifactName (StorageArtifact::AddressBookState, "../merge-conflicts.txt"));
+	assert (!IsValidArtifactName (StorageArtifact::AddressBookState, "merge-conflicts"));
+	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt", 0));
+	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt",
+		MERGE_CONFLICTS_HEADER.size () - 1));
+	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt",
+		MERGE_CONFLICTS_HEADER.size ()));
+	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt", MERGE_CONFLICTS_LIMIT));
+	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt",
+		MERGE_CONFLICTS_LIMIT + 1));
 	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "deleted.txt", 0));
 	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "notes-v1.txt", 0));
 	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "notes-v1.txt", 65536));
@@ -505,6 +516,24 @@ void TestDirectFallback ()
 						| fs::perms::others_write))
 			== fs::perms::none);
 #endif
+		assert (RemoveArtifact (kind, leaf));
+		assert (!fs::exists (path));
+		assert (RemoveArtifact (kind, leaf));
+	}
+
+	{
+		const auto kind = StorageArtifact::AddressBookState;
+		const auto leaf = "merge-conflicts.txt";
+		PrepareDirectRoot (root, kind, leaf);
+		const auto path = DirectPath (root, kind, leaf);
+		assert (path == root / "addressbook" / leaf);
+		const std::string contents (MERGE_CONFLICTS_HEADER);
+		const std::vector<uint8_t> bytes (contents.begin (), contents.end ());
+		assert (!WriteArtifact (kind, leaf, std::vector<uint8_t> (MERGE_CONFLICTS_HEADER.size () - 1, 0x45)));
+		assert (!WriteArtifact (kind, leaf,
+			std::vector<uint8_t> (MERGE_CONFLICTS_LIMIT + 1, 0x45)));
+		assert (WriteArtifact (kind, leaf, bytes));
+		assert (ReadFile (path) == contents);
 		assert (RemoveArtifact (kind, leaf));
 		assert (!fs::exists (path));
 		assert (RemoveArtifact (kind, leaf));
