@@ -157,7 +157,8 @@ int main ()
 		assert (!i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd/").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("I2Pcontrol.passwd").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("sub/i2pcontrol.passwd").kind);
-		assert (i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd").limit == I2P_CONTROL_CREDENTIAL_MAX);
+		assert (i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd").limit
+			== i2p::data::I2P_CONTROL_CREDENTIAL_MAX);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../notes-v1.txt").kind);
