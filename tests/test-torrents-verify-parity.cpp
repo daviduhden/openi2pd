@@ -760,7 +760,7 @@ static void TestExtendedHandshakeFieldTypes ()
 	assert (PeerExtendedHandshakeTestAccess::Disabled (disabled));
 	// BEP 9 metadata_size values outside 1..MAX_PEER_METADATA_SIZE must
 	// clear any remote size instead of publishing an invalid request size.
-	for (const char * invalid : { "i0e", "i-1e", "i8388609e" })
+	for (const char * invalid : { "i0e", "i-1e", "i1638401e" })
 	{
 		auto torrent = MakeVerifiedTorrent ("handshake-size", false).torrent;
 		PeerConnection peer (nullptr, nullptr, torrent);
@@ -772,7 +772,7 @@ static void TestExtendedHandshakeFieldTypes ()
 	PeerConnection accepted (nullptr, nullptr, boundary);
 	PeerExtendedHandshakeTestAccess::Parse (accepted,
 		Dict ({ { "m", Dict ({ { "ut_metadata", "i1e" } }) },
-			{ "metadata_size", "i8388608e" } }));
+			{ "metadata_size", "i1638400e" } }));
 	assert (PeerExtendedHandshakeTestAccess::RemoteMetadataSize (accepted) == MAX_PEER_METADATA_SIZE);
 }
 

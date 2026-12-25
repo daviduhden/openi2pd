@@ -534,6 +534,201 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void createV1BuildsExactCommandWithBoundedOptions() {
+        assertEquals("TORRENT-CREATE-V1 0 0 public 0 My files",
+                TorrentControl.createV1(0, 0, false, java.util.List.of(), "My files"));
+        assertEquals(
+                "TORRENT-CREATE-V1 2 1048576 private 3 0:http://a.i2p/announce "
+                        + "0:http://b.i2p/announce 1:udp://c.i2p:6969/announce payload",
+                TorrentControl.createV1(2, 1024 * 1024, true,
+                        java.util.List.of(
+                                java.util.List.of("http://a.i2p/announce",
+                                        "http://b.i2p/announce"),
+                                java.util.List.of("udp://c.i2p:6969/announce")),
+                        "payload"));
+        for (int size : new int[] {16 * 1024, 32 * 1024, 64 * 1024 * 1024}) {
+            assertEquals("TORRENT-CREATE-V1 1 " + size + " public 0 payload",
+                    TorrentControl.createV1(1, size, false, java.util.List.of(), "payload"));
+        }
+    }
+
+    @Test
+    public void createV1RejectsInvalidPiecesTiersTrackersAndInjection() {
+        String tracker = "http://tracker.i2p/announce";
+        for (int size : new int[] {-1, 1, 8192, 16383, 16385, 3 * 1024 * 1024,
+                     64 * 1024 * 1024 + 1, Integer.MIN_VALUE}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.createV1(
+                            0, size, false, java.util.List.of(), "payload"));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(-1, 0, false, java.util.List.of(), "payload"));
+        for (String invalid : new String[] {"", ".", "..", "../escape", "/absolute",
+                     "nested/file", "nested\\file", "name\nQUIT", "é"}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.createV1(
+                            0, 0, false, java.util.List.of(), invalid));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(0, 0, false, null, "payload"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(0, 0, false,
+                        java.util.Arrays.asList((java.util.List<String>) null), "payload"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(
+                        0, 0, false, java.util.List.of(java.util.List.of()), "payload"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(0, 0, false,
+                        java.util.List.of(java.util.Arrays.asList((String) null)), "payload"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(0, 0, false,
+                        java.util.List.of(java.util.List.of(tracker), java.util.List.of()),
+                        "payload"));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(
+                        0, 0, true, java.util.List.of(), "payload"));
+        for (String invalid : new String[] {"", "http://example.com/announce",
+                     "https://tracker.i2p/announce", "http://user:secret@tracker.i2p/announce",
+                     "http://tracker.i2p/announce\nQUIT", "http://tracker.i2p/announce ",
+                     "http://tracker.i2p:0/announce", "http://tracker.i2p/announce#secret",
+                     "udp://tracker.i2p/announce\rQUIT"}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.createV1(0, 0, false,
+                            java.util.List.of(java.util.List.of(invalid)), "payload"));
+        }
+        String longestUrl = "http://a.i2p/" + "a".repeat(2033);
+        assertEquals(2048, longestUrl.length() + 2);
+        assertEquals("TORRENT-CREATE-V1 0 0 public 1 0:" + longestUrl + " payload",
+                TorrentControl.createV1(0, 0, false,
+                        java.util.List.of(java.util.List.of(longestUrl)), "payload"));
+        String tooLongUrl = "http://a.i2p/" + "a".repeat(2034);
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(0, 0, false,
+                        java.util.List.of(java.util.List.of(tooLongUrl)), "payload"));
+
+        var hundred = new java.util.ArrayList<String>();
+        for (int i = 0; i < 100; ++i)
+            hundred.add("http://a.i2p/x");
+        TorrentControl.createV1(
+                0, 0, false, java.util.List.of(hundred), "payload");
+        hundred.add("http://a.i2p/x");
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(
+                        0, 0, false, java.util.List.of(hundred), "payload"));
+
+        var longTrackers = new java.util.ArrayList<String>();
+        String longTracker = "http://a.i2p/" + "a".repeat(30);
+        for (int i = 0; i < 100; ++i)
+            longTrackers.add(longTracker);
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.createV1(
+                        0, 0, false, java.util.List.of(longTrackers), "payload"));
+    }
+
+    @Test
+    public void creationTrackerTiersParseFlatAndExplicitSyntax() {
+        assertTrue(TorrentControl.parseCreationTrackerTiers("  ").isEmpty());
+        var flat = TorrentControl.parseCreationTrackerTiers(
+                "http://a.i2p/announce\n udp://b.i2p:6969/announce ");
+        assertEquals(1, flat.size());
+        assertEquals(java.util.List.of(
+                             "http://a.i2p/announce", "udp://b.i2p:6969/announce"),
+                flat.get(0));
+        var explicit = TorrentControl.parseCreationTrackerTiers(
+                "0:http://a.i2p/announce\n0:http://b.i2p/announce\n1:udp://c.i2p/announce");
+        assertEquals(2, explicit.size());
+        assertEquals(java.util.List.of(
+                             "http://a.i2p/announce", "http://b.i2p/announce"),
+                explicit.get(0));
+        assertEquals(java.util.List.of("udp://c.i2p/announce"), explicit.get(1));
+        var reordered = TorrentControl.parseCreationTrackerTiers(
+                "1:udp://c.i2p/announce\n0:http://a.i2p/announce");
+        assertEquals(java.util.List.of("http://a.i2p/announce"), reordered.get(0));
+        assertEquals(java.util.List.of("udp://c.i2p/announce"), reordered.get(1));
+        for (String invalid : new String[] {
+                     "http://a.i2p/announce\n0:http://b.i2p/announce",
+                     "1:http://a.i2p/announce",
+                     "0:http://a.i2p/announce\n2:http://b.i2p/announce",
+                     "http://a.i2p/announce\n\nhttp://b.i2p/announce",
+                     "0:", "x:http://a.i2p/announce", "100:http://a.i2p/announce",
+                     "http://example.com/announce"}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.parseCreationTrackerTiers(invalid));
+        }
+        StringBuilder lines = new StringBuilder();
+        for (int i = 0; i < 100; ++i)
+            lines.append(i == 0 ? "" : "\n").append("http://a.i2p/announce");
+        assertEquals(1, TorrentControl.parseCreationTrackerTiers(lines.toString()).size());
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.parseCreationTrackerTiers(
+                        lines.toString() + "\nhttp://a.i2p/announce"));
+    }
+
+    @Test
+    public void cancelCreateBuildsExactCommandAndRejectsNegativeSession() {
+        assertEquals("TORRENT-CREATE-CANCEL 0", TorrentControl.cancelCreate(0));
+        assertEquals("TORRENT-CREATE-CANCEL 12", TorrentControl.cancelCreate(12));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.cancelCreate(-1));
+    }
+
+    @Test
+    public void creationStatusClampsFieldsAndDetectsCancellation() {
+        var fields = new java.util.HashMap<String, String>();
+        fields.put("creation.pending", "1");
+        fields.put("creation.success", "0");
+        fields.put("creation.bytesDone", "12");
+        fields.put("creation.totalBytes", "10");
+        fields.put("creation.filesDone", "5");
+        fields.put("creation.totalFiles", "3");
+        fields.put("creation.torrentId", "999999999999");
+        fields.put("creation.message", "x".repeat(600));
+        var creation = TorrentControl.Creation.read(fields);
+        assertTrue(creation.pending());
+        assertTrue(!creation.success());
+        assertEquals(10, creation.bytesDone());
+        assertEquals(10, creation.totalBytes());
+        assertEquals(3, creation.filesDone());
+        assertEquals(3, creation.totalFiles());
+        assertEquals(Integer.MAX_VALUE, creation.torrentId());
+        assertEquals(TorrentControl.CREATION_MESSAGE_LIMIT, creation.message().length());
+        assertTrue(!creation.cancelled());
+        fields.put("creation.bytesDone", "18446744073709551615");
+        fields.put("creation.totalBytes", "18446744073709551615");
+        fields.put("creation.filesDone", "not-a-number");
+        fields.put("creation.totalFiles", "-1");
+        fields.put("creation.torrentId", "7");
+        fields.put("creation.pending", "true");
+        fields.put("creation.success", "false");
+        var saturated = TorrentControl.Creation.read(fields);
+        assertEquals(Long.MAX_VALUE, saturated.bytesDone());
+        assertEquals(Long.MAX_VALUE, saturated.totalBytes());
+        assertEquals(0, saturated.filesDone());
+        assertEquals(0, saturated.totalFiles());
+        assertEquals(7, saturated.torrentId());
+        assertTrue(saturated.pending());
+        fields.put("creation.pending", "0");
+        fields.put("creation.bytesDone", "0");
+        fields.put("creation.totalBytes", "0");
+        fields.put("creation.filesDone", "0");
+        fields.put("creation.totalFiles", "0");
+        fields.put("creation.message", "creation cancelled");
+        assertTrue(TorrentControl.Creation.read(fields).cancelled());
+        fields.put("creation.message", "creation cancelled by shutdown");
+        assertTrue(TorrentControl.Creation.read(fields).cancelled());
+        fields.put("creation.message", "hashing source files");
+        assertTrue(!TorrentControl.Creation.read(fields).cancelled());
+        fields.put("creation.success", "1");
+        fields.put("creation.torrentId", "5");
+        var success = TorrentControl.Creation.read(fields);
+        assertTrue(success.success());
+        assertEquals(5, success.torrentId());
+        var empty = TorrentControl.Creation.read(java.util.Map.of());
+        assertTrue(!empty.pending());
+        assertEquals(0, empty.bytesDone());
+        assertTrue(!empty.cancelled());
+    }
+
+    @Test
     public void commentsPreserveUnicodeWithoutPublishingAnImplicitIdentity() {
         assertEquals("TORRENT-COMMENT-ADD 0 7 5 |Useful \uD83D\uDE00",
                 TorrentControl.comment(0, "7", 5, "", "Useful \uD83D\uDE00"));

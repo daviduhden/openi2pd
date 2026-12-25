@@ -19,8 +19,9 @@
 
 namespace i2p::torrents
 {
-	/// Single metainfo ceiling shared by peer metadata, control/startup
-	/// file import, RPC torrent-add and delegated metadata persistence.
+	/// Local metainfo ceiling for control/startup file import, RPC
+	/// torrent-add, preview and delegated metadata persistence. BEP 9
+	/// peer exchange has a distinct Java-aligned ceiling.
 	inline constexpr size_t MAX_TORRENT_METADATA_SIZE = 8 * 1024 * 1024;
 }
 

@@ -98,7 +98,38 @@ namespace torrents
 		const std::string & tunnelName, const std::string & infoHash)>;
 	void SetTorrentPayloadStorageFactory (TorrentPayloadStorageFactory factory);
 
-	constexpr int TRACKER_RESPONSE_TIMEOUT = 8; // in seconds
+	// HTTP tracker request phases follow Java EepGet: a bounded
+	// connect/header timeout, then a body inactivity timeout reset by
+	// every received chunk and never a fixed total-body deadline. A fast
+	// stopped announce uses the short connect/header timeout.
+	constexpr int TRACKER_HTTP_CONNECT_TIMEOUT = 45; // in seconds
+	constexpr int TRACKER_HTTP_INACTIVITY_TIMEOUT = 60; // in seconds
+	constexpr int TRACKER_HTTP_FAST_STOPPED_TIMEOUT = 5; // in seconds
+	constexpr size_t TRACKER_HTTP_READ_BUFFER_SIZE = 8192;
+	enum class TrackerHttpPhase
+	{
+		Connect = 0,
+		Body
+	};
+	inline int TrackerHttpPhaseTimeoutSeconds (TrackerHttpPhase phase, bool fastStopped)
+	{
+		if (phase == TrackerHttpPhase::Connect)
+			return fastStopped ? TRACKER_HTTP_FAST_STOPPED_TIMEOUT : TRACKER_HTTP_CONNECT_TIMEOUT;
+		return TRACKER_HTTP_INACTIVITY_TIMEOUT;
+	}
+	/// Remaining milliseconds of the active phase budget; zero means the
+	/// phase has expired. A monotonic clock regression grants one full
+	/// phase budget instead of underflowing.
+	inline uint64_t TrackerHttpRemainingWaitMs (TrackerHttpPhase phase, bool fastStopped, uint64_t started,
+		uint64_t lastActivity, uint64_t now)
+	{
+		const uint64_t timeout
+			= static_cast<uint64_t> (TrackerHttpPhaseTimeoutSeconds (phase, fastStopped)) * 1000ULL;
+		const uint64_t base = phase == TrackerHttpPhase::Connect ? started : lastActivity;
+		if (now <= base) return timeout;
+		const uint64_t elapsed = now - base;
+		return elapsed >= timeout ? 0 : timeout - elapsed;
+	}
 	// Hard cap on announces that may be airborne at the same time across
 	// every torrent of this tunnel. A hostile or silent tracker must never
 	// accumulate parallel requests from the retry ladder.
@@ -136,8 +167,35 @@ namespace torrents
 		if (!url.port) return url.host;
 		return url.host + ":" + std::to_string (url.port);
 	}
-	constexpr int DATAGRAM_TRACKER_TRANSACTION_TIMEOUT = 10000; // in milliseconds
+	// BEP 15 transaction timing follows Java UDPTrackerClient: a 15 s
+	// default retransmission timeout doubled per consecutive failure up to
+	// 2 minutes, a 60 s total announce budget whose connect phase reserves
+	// three quarters, and a 5 s budget for a fast stopped announce.
+	constexpr int DATAGRAM_TRACKER_TRANSACTION_TIMEOUT = 15 * 1000; // in milliseconds
+	constexpr int DATAGRAM_TRACKER_MAX_WAIT = 60 * 1000; // in milliseconds
+	constexpr int DATAGRAM_TRACKER_FAST_MAX_WAIT = 5 * 1000; // in milliseconds
+	constexpr int DATAGRAM_TRACKER_MAX_RESEND_TIMEOUT = 120 * 1000; // in milliseconds
+	constexpr uint64_t DATAGRAM_TRACKER_MIN_WAIT = 1000; // in milliseconds
+	constexpr uint32_t DATAGRAM_TRACKER_MAX_RESENDS = 3;
 	constexpr int DATAGRAM_TRACKER_CONNECTION_EXPIRATION = 60000; // in milliseconds
+	inline int DatagramTrackerResendTimeout (uint32_t consecutiveFailures)
+	{
+		const uint32_t exponent = std::min<uint32_t> (consecutiveFailures, 3);
+		return std::min<int> (
+			DATAGRAM_TRACKER_TRANSACTION_TIMEOUT << exponent, DATAGRAM_TRACKER_MAX_RESEND_TIMEOUT);
+	}
+	inline int DatagramTrackerConnectWait (bool fast)
+	{
+		return fast ? DATAGRAM_TRACKER_FAST_MAX_WAIT : DATAGRAM_TRACKER_MAX_WAIT * 3 / 4;
+	}
+	inline int DatagramTrackerAnnounceWait (bool fast)
+	{
+		return fast ? DATAGRAM_TRACKER_FAST_MAX_WAIT : DATAGRAM_TRACKER_MAX_WAIT;
+	}
+	inline uint64_t DatagramTrackerRemainingWait (uint64_t deadline, uint64_t now)
+	{
+		return deadline > now ? deadline - now : 0;
+	}
 	constexpr int TRACKER_REQUESTS_CHECK_TIMEOUT = 1900; // in milliseconds
 	constexpr int RECONNECT_INTERVAL = 45; // in seconds
 	constexpr int RECONNECT_INTERVAL_VARIANCE = 30; // in seconds
@@ -174,6 +232,14 @@ namespace torrents
 	constexpr std::array<std::string_view, eTrackerNumAnnounceEvents> TrackerAnnounceEventStr { "", "completed",
 		"started", "stopped" };
 
+	// A stopped announce may be sent while the router is shutting down, so
+	// both transports bound its connect/header phase with the Java short
+	// timeout instead of the normal request budget.
+	inline bool IsFastTrackerAnnounce (TrackerAnnounceEvent event)
+	{
+		return event == eTrackerAnnounceEventStopped;
+	}
+
 	// Identity of one outstanding tracker announce. Torrent-side tracker
 	// statistics are keyed by registry slot, so (torrent, slot) is the
 	// single-flight key: two torrents may legitimately announce to one
@@ -184,6 +250,15 @@ namespace torrents
 		Torrent::InfoHash infoHash { };
 		size_t trackerID = 0;
 		auto operator<=> (const TrackerRequestKey &) const = default;
+	};
+
+	// One bounded read chunk plus the unconsumed parser tail. The tail is
+	// at most one fragmented header/chunk line; headers and bodies are
+	// bounded by the response parser.
+	struct TrackerHttpReadBuffer
+	{
+		std::array<uint8_t, TRACKER_HTTP_READ_BUFFER_SIZE> bytes { };
+		std::string pending;
 	};
 
 	// Bounded, service-thread-only single-flight admission for tracker
@@ -409,9 +484,10 @@ namespace torrents
 			void Stop () { StopWorkAndFinishTasks (); }
 		};
 
-		using TrackerInfo = std::tuple<i2p::http::URL, bool, uint64_t, uint64_t, uint16_t>;
+		using TrackerInfo = std::tuple<i2p::http::URL, bool, uint64_t, uint64_t, uint16_t, uint32_t>;
 		// (announce url, common, connection_id, connection expiration time in
-		// monotonic milliseconds, connection from_port)
+		// monotonic milliseconds, connection from_port, consecutive datagram
+		// transaction failures)
 
 	public:
 		TorrentsTunnel (std::string_view name, std::shared_ptr<i2p::client::ClientDestination> localDestination,
@@ -694,24 +770,67 @@ namespace torrents
 		bool SaveTorrentFile (std::shared_ptr<Torrent> torrent, const std::string & content);
 		// Disk-domain durability, never inferred from a successful read.
 		void RecordResolvedPersistence (const std::shared_ptr<Torrent> & torrent, bool metainfo);
-		/// Prepare one torrent's payload authority after its metainfo is
-		/// inserted or completed by BEP 9 metadata. Runs on the disk service:
-		/// it installs the resume persistence callback, injects the
-		/// administrative payload capability, resolves/validates every file
-		/// path and probes existing data (final file, .part or SAF document)
-		/// so only intact data is marked present. Filesystem failures publish
-		/// the atomic eTorrentErrorFilesystem from this thread; the caller
-		/// must check GetError() before announcing.
-		/// @warning It still runs on the disk service and mutates per-file
-		///          path, part and payload-capability fields plus Torrent
-		///          resume and scratch state. Per-file TorrentFile mutexes
-		///          serialize individual accesses, but a service-thread
-		///          snapshot can observe mixed per-file progress and the
-		///          resume/scratch assignments have no separate service-owned
-		///          commit. The follow-up is a disk observation plan returned
-		///          to the service thread, which then commits storage, path,
-		///          part, resume and scratch state as one live-instance-checked
-		///          update (CONC-005).
+		// Disk-phase observation plan for one torrent initialization.
+		// Built without mutating Torrent, TorrentFile or Piece state; the
+		// service commit applies the complete plan after authority checks.
+		struct TorrentInitFilePlan
+		{
+			std::shared_ptr<TorrentFile> file;
+			std::filesystem::path fullPath;
+			std::filesystem::path rootDir;
+			bool padding = false;
+			bool present = false;
+			bool isPart = false;
+			bool setPart = false;
+			bool setRootDir = false;
+			bool clearPath = false;
+		};
+		struct TorrentInitPlan
+		{
+			Torrent::InfoHash hash { };
+			std::weak_ptr<Torrent> instance;
+			uint64_t generation = 0;
+			bool malformed = false;
+			bool error = false;
+			bool documentStorage = false;
+			bool manageCapacity = false;
+			bool announceAllowed = false;
+			bool installResumePersistence = false;
+			bool scratchRequested = false;
+			bool scratchCreated = false;
+			bool resumeComplete = false;
+			bool resumeInvalid = false;
+			bool removeResume = false;
+			std::shared_ptr<TorrentPayloadStorage> payload;
+			std::shared_ptr<TorrentStorageWorker> storageWorker;
+			std::shared_ptr<PieceScratch> scratch;
+			std::filesystem::path relativeResumePath;
+			std::vector<TorrentInitFilePlan> files;
+			std::optional<std::vector<uint8_t>> resumeBitfield;
+		};
+		enum class TorrentInitCheckpoint
+		{
+			ResumeInstalled,
+			FilesApplied,
+			ScratchInstalled
+		};
+		void (*m_TorrentInitCheckpointForTesting) (TorrentInitCheckpoint, const Torrent &) = nullptr;
+		/// Disk phase: inspect paths, existing payload files and resume
+		/// state without mutating the live torrent or its files. Probe
+		/// operations are read-only observation; POSIX two-link recovery
+		/// is the only storage mutation and keeps the storage owner.
+		TorrentInitPlan BuildTorrentInitPlan (const std::shared_ptr<Torrent> & torrent);
+		/// Service phase: validate the generation and exact live instance,
+		/// install resume persistence and capabilities, apply all planned
+		/// file/part/path state, then clear the capacity gate in one place.
+		/// @pre Call on the tunnel service thread, never on a disk worker.
+		void CommitTorrentInitPlan (std::shared_ptr<Torrent> torrent, TorrentInitPlan plan);
+		/// Single assignment point for the initialization admission gate.
+		void SetTorrentInitCapacity (Torrent & torrent, bool managed);
+		/// Disk entry point: build the observation plan on the calling disk
+		/// service and post the live-checked commit to the service thread.
+		/// All failure, malformed, containment and stale paths resolve the
+		/// capacity gate through CommitTorrentInitPlan.
 		void InitTorrentFiles (std::shared_ptr<Torrent> torrent);
 		void QueueCapacityCheck (const std::shared_ptr<Torrent> & torrent);
 		void ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent);
@@ -799,7 +918,19 @@ namespace torrents
 		void CancelTrackerRequests (const Torrent::InfoHash & infoHash);
 		void CancelAllTrackerRequests ();
 		void ScheduleTrackerRequestDeadline (const TrackerRequestKey & key, uint64_t authority);
+		void MarkTrackerRequestFastStopped (const TrackerRequestKey & key, uint64_t authority);
 		void HandleTrackerRequestTimeout (const TrackerRequestKey & key, uint64_t authority);
+		using TrackerResponseParser = boost::beast::http::response_parser<boost::beast::http::string_body>;
+		void ReadTrackerResponse (const TrackerRequestKey & key, uint64_t authority,
+			std::shared_ptr<i2p::client::BoostAsyncStream> httpStream, std::shared_ptr<Torrent> torrent,
+			std::shared_ptr<TrackerResponseParser> parser, std::shared_ptr<TrackerHttpReadBuffer> buf);
+		void HandleTrackerResponseRead (const boost::system::error_code & ecode, size_t bytesRead,
+			std::shared_ptr<i2p::client::BoostAsyncStream> httpStream, std::shared_ptr<Torrent> torrent,
+			std::shared_ptr<TrackerResponseParser> parser, std::shared_ptr<TrackerHttpReadBuffer> buf,
+			const TrackerRequestKey & key, uint64_t authority);
+		void FinishTrackerResponse (const TrackerRequestKey & key, uint64_t authority,
+			const std::shared_ptr<i2p::client::BoostAsyncStream> & httpStream,
+			const std::shared_ptr<Torrent> & torrent, const TrackerResponseParser & parser, bool accepted);
 
 		enum class TimerSlot : size_t
 		{
@@ -862,7 +993,8 @@ namespace torrents
 		void HandleErrorResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
 		void HandleAnnounceResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
 		bool SendAnnounceToDatagramTracker (size_t trackerID, uint64_t connectionID, std::shared_ptr<Torrent> torrent,
-			std::string_view dest, uint16_t port, uint16_t fromPort, TrackerAnnounceEvent event);
+			std::string_view dest, uint16_t port, uint16_t fromPort, TrackerAnnounceEvent event,
+			uint64_t requestDeadline = 0);
 
 	private:
 		std::string m_Name;
@@ -882,6 +1014,11 @@ namespace torrents
 		// Test seam: observe a pending UDP tracker announce without a
 		// datagram destination or address-book lookup.
 		void (*m_DatagramAnnounceForTesting) (size_t, uint64_t, const Torrent *, uint16_t, TrackerAnnounceEvent) =
+			nullptr;
+		// Test seam: accept and observe each serialized UDP tracker datagram
+		// (including retransmissions) without a live destination. Returning
+		// false simulates a synchronous send failure.
+		bool (*m_DatagramSendForTesting) (size_t, bool, uint32_t, const uint8_t *, size_t, uint16_t, uint16_t) =
 			nullptr;
 		enum class RegistryCheckpoint
 		{
@@ -966,21 +1103,35 @@ namespace torrents
 		DiskIOService m_DiskIOService;
 		bool m_UseIsolatedStorage = false;
 		std::shared_ptr<TorrentStorageWorker> m_StorageWorker;
+		// Guard scratch publication between disk planning and service
+		// commit/stop. Piece pointers are still installed under Piece locks.
+		std::mutex m_PieceScratchMutex;
 		std::shared_ptr<PieceScratch> m_PieceScratch;
 		std::shared_ptr<TorrentStorageWorker> m_DHTStorageWorker;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_RawDatagramReceiver;
 		std::shared_ptr<RawDatagramAdmission> m_RawDatagramAdmission;
 		struct DatagramTrackerRequest
 		{
-			size_t trackerID;
-			uint16_t fromPort;
+			size_t trackerID = 0;
+			uint16_t fromPort = 0;
 			std::weak_ptr<Torrent> torrent;
-			uint64_t started;
-			bool connect;
+			uint64_t started = 0;
+			bool connect = false;
 			TrackerAnnounceEvent event = eTrackerAnnounceEventNone;
 			uint64_t trackerGeneration = 0;
 			// Additional announce events queued behind a connect handshake.
 			std::vector<std::pair<std::weak_ptr<Torrent>, TrackerAnnounceEvent>> pending;
+			// Exact serialized request bytes and correlation fields so a
+			// retransmission repeats the same transaction ID and payload.
+			std::vector<uint8_t> payload;
+			uint32_t transactionID = 0;
+			uint64_t connectionID = 0;
+			i2p::data::IdentHash destination { };
+			uint16_t toPort = 0;
+			uint64_t deadline = 0; // phase expiry in monotonic milliseconds
+			uint64_t requestDeadline = 0; // overall connect+announce budget
+			uint64_t nextResend = 0;
+			uint32_t resends = 0;
 		};
 		// Keep the transaction type even after the owner expires.
 		// Every entry pins its tracker until response or retirement.
@@ -989,9 +1140,15 @@ namespace torrents
 		bool AdmitDatagramRequest (uint32_t id, size_t trackerID, uint16_t fromPort,
 			const std::shared_ptr<Torrent> & torrent, bool connect = false,
 			TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
+		bool SendDatagramTrackerTransaction (const DatagramTrackerRequest & request);
 		DatagramRequests::iterator RetireDatagramRequest (DatagramRequests::iterator it);
+		DatagramRequests::iterator FailDatagramTrackerRequest (DatagramRequests::iterator it,
+			bool incrementFailure, bool clearConnection, std::string_view reason);
 		void ClearDatagramTrackerConnection (size_t trackerID);
 		bool IsDatagramTrackerGeneration (size_t trackerID, uint64_t generation) const;
+		uint32_t DatagramTrackerFailureCount (size_t trackerID) const;
+		void IncrementDatagramTrackerFailure (size_t trackerID);
+		void ResetDatagramTrackerFailure (size_t trackerID);
 		void ExpireDatagramRequests (uint64_t now);
 		// Per-request state of an HTTP announce that is still
 		// airborne. The deadline timer is owned here; the stream is weak
@@ -1003,6 +1160,9 @@ namespace torrents
 			std::weak_ptr<i2p::stream::Stream> stream;
 			std::weak_ptr<Torrent> torrent;
 			uint64_t started = 0; // monotonic milliseconds
+			uint64_t lastActivity = 0; // header/body progress clock
+			TrackerHttpPhase phase = TrackerHttpPhase::Connect;
+			bool fastStopped = false;
 		};
 		TrackerInflightRegistry<TrackerRequestState> m_TrackerRequests;
 		std::unique_ptr<TorrentsDHT> m_DHT;

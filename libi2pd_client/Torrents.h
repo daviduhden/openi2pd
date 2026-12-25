@@ -313,10 +313,15 @@ namespace torrents
 	// extensions
 	constexpr std::string_view EXTENSION_NAME_UT_METADATA { "ut_metadata" };
 	constexpr uint8_t EXTENSION_MSGID_UT_METADATA = 1;
-	/// BEP 9 transfers only info bytes, bounded independently of peer count.
-	/// This alias shares the canonical metainfo ceiling with control,
-	/// RPC, startup and isolated metadata persistence.
-	constexpr size_t MAX_PEER_METADATA_SIZE = MAX_TORRENT_METADATA_SIZE;
+	/// BEP 9 peer metadata ceiling matching Java
+	/// ExtensionHandler.MAX_METADATA_SIZE:
+	/// MAX_NUM_TORRENT_PIECES * 20 * 5 / 4 == 1,638,400 bytes.
+	/// Local metainfo parsing, import, creation and persistence keep
+	/// MAX_TORRENT_METADATA_SIZE (8 MiB).
+	constexpr size_t MAX_PEER_METADATA_SIZE = MAX_NUM_TORRENT_PIECES * 20 * 5 / 4;
+	static_assert (MAX_PEER_METADATA_SIZE == 1638400, "BEP 9 peer metadata ceiling must match Java I2PSnark");
+	static_assert (MAX_PEER_METADATA_SIZE < MAX_TORRENT_METADATA_SIZE,
+		"peer metadata ceiling is distinct from local metainfo");
 
 	/// Service-thread BEP 9 assembly shared by all peers of one magnet.
 	/// Numeric owners identify connection lifetimes without borrowing peers.
@@ -564,6 +569,12 @@ namespace torrents
 		// legitimately do not exist yet) and never falls back to a POSIX
 		// path.
 		bool ProbePayload ();
+		/// Probe an explicit candidate path through @a storage without
+		/// mutating this file. Padding succeeds without provider IO;
+		/// null storage/root or an unsafe relative path fails closed.
+		bool ProbePayload (const std::filesystem::path & fullPath,
+			const std::shared_ptr<TorrentPayloadStorage> & storage,
+			const std::filesystem::path & storageRoot) const;
 
 		std::filesystem::path GetFullFilePath () const
 		{
@@ -764,6 +775,10 @@ namespace torrents
 		PieceScratch (const PieceScratch &) = delete;
 		PieceScratch & operator= (const PieceScratch &) = delete;
 		~PieceScratch ();
+		/// Release a delegated worker handle on the disk queue. The
+		/// destructor performs no IPC because worker shutdown owns the
+		/// final retirement of a tunnel-scoped handle.
+		bool ReleaseWorkerHandle ();
 
 	private:
 		friend class Piece;
@@ -890,6 +905,8 @@ namespace torrents
 			bool * hashMismatch = nullptr);
 		/// Install only on idle, large pieces before download.
 		void SetScratch (const std::shared_ptr<PieceScratch> & scratch);
+		/// True when this piece currently holds a scratch capability.
+		bool HasScratch () const;
 		/// Staged pieces require hashing on the disk queue.
 		bool NeedsDiskHash () const;
 		bool HasData () const;

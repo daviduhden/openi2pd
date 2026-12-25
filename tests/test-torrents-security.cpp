@@ -19,12 +19,14 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -124,6 +126,16 @@ struct TorrentInboundAcceptTestAccess
 		peer.m_NextMsgLength = 0;
 	}
 	static void Handshake (PeerConnection & peer) { peer.HandleHandshakeMsg (); }
+	static void ObserveWrites (PeerConnection & peer, std::function<void (std::span<const uint8_t>)> observer)
+	{
+		peer.m_WriteObserverForTesting = std::move (observer);
+	}
+	static void SendExtendedHandshake (PeerConnection & peer) { peer.SendExtendedMsg (); }
+	static void ReplyMetadata (PeerConnection & peer, size_t index, TransferBudget & budget)
+	{
+		peer.m_RemoteMsgIDUtMetadata = 1;
+		peer.ReplyMetadata (index, budget);
+	}
 
 	static void CheckFaults (const std::shared_ptr<TorrentsTunnel> & tunnel, auto makeStream, auto accept)
 	{
@@ -420,6 +432,35 @@ std::string MakeSingleFileTorrent ()
 		{ "info",
 			Dict ({ { "length", "i16384e" }, { "name", Bytes ("file.bin") }, { "piece length", "i16384e" },
 				{ "pieces", Bytes (hashes) } }) } });
+}
+
+std::string MakeTorrentFromInfo (const std::string & info)
+{
+	return Dict ({ { "announce", Bytes ("http://tracker.i2p/announce") }, { "info", info } });
+}
+
+std::string MakeTorrentInfoWithSize (size_t target)
+{
+	const std::string hashes (SHA_DIGEST_LENGTH, 'A');
+	const auto make = [&] (size_t payload)
+	{
+		return Dict ({ { "length", "i16384e" }, { "name", Bytes ("file.bin") },
+			{ "pad", Bytes (std::string (payload, 'z')) }, { "piece length", "i16384e" },
+			{ "pieces", Bytes (hashes) } });
+	};
+	size_t payload = target;
+	for (unsigned i = 0; i < 16; ++i)
+	{
+		const auto encoded = make (payload);
+		if (encoded.size () == target) return encoded;
+		const auto overhead = encoded.size () - payload;
+		assert (overhead < target);
+		const auto next = target - overhead;
+		if (next == payload) return encoded;
+		payload = next;
+	}
+	assert (false);
+	return { };
 }
 
 std::string StringList (std::initializer_list<std::string_view> items)
@@ -765,6 +806,107 @@ void TestInfoIsNotCopied ()
 	oversized.set ();
 	assert (!torrent.HasIncompletePieces (oversized));
 	torrent.ApplyPeerRemoteBitfield (oversized);
+}
+
+void CheckMetadataAdvertisement (TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent,
+	bool expectedUtMetadata, std::optional<size_t> expectedMetadataSize)
+{
+	std::vector<std::vector<uint8_t>> frames;
+	auto peer = std::make_shared<PeerConnection> (tunnel, nullptr, torrent);
+	TorrentInboundAcceptTestAccess::ObserveWrites (*peer,
+		[&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); });
+	TorrentInboundAcceptTestAccess::SendExtendedHandshake (*peer);
+	assert (frames.size () == 1);
+	const auto & frame = frames.front ();
+	assert (frame.size () > 6 && frame[4] == eMessageTypeExtended && frame[5] == 0);
+	const std::string payload (frame.begin () + 6, frame.end ());
+	const auto [fields, consumed] = ExtractDictionary (payload);
+	assert (consumed == payload.size ());
+	const auto extensionsIt = fields.find ("m");
+	assert (extensionsIt != fields.end ());
+	const auto [extensions, extensionBytes] = ExtractDictionary (extensionsIt->second);
+	assert (extensionBytes == extensionsIt->second.size ());
+	assert ((extensions.find ("ut_metadata") != extensions.end ()) == expectedUtMetadata);
+	const auto sizeIt = fields.find ("metadata_size");
+	if (!expectedMetadataSize)
+	{
+		assert (sizeIt == fields.end ());
+		return;
+	}
+	assert (sizeIt != fields.end ());
+	const auto [metadataSize, sizeBytes] = ExtractInteger (sizeIt->second);
+	assert (sizeBytes == sizeIt->second.size ());
+	assert (metadataSize == static_cast<int64_t> (*expectedMetadataSize));
+}
+
+void TestPeerMetadataCeilingSplit ()
+{
+	TempDir dir { MakeTempDir () };
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto tunnel = std::make_shared<TorrentsTunnel> (
+		"peer-metadata-limits", destination, dir.path.string (), "", false);
+
+	const auto oversizedContent
+		= MakeTorrentFromInfo (MakeTorrentInfoWithSize (MAX_PEER_METADATA_SIZE + 1));
+	auto oversized = std::make_shared<Torrent> (oversizedContent);
+	assert (oversized->GetError () == eTorrentErrorNoError && oversized->IsValid ());
+	assert (oversized->GetInfo ().size () == MAX_PEER_METADATA_SIZE + 1);
+	assert (oversized->GetInfo ().size () <= MAX_TORRENT_METADATA_SIZE);
+	const auto preview = Torrent::PreviewMetainfo (oversizedContent);
+	assert (preview && preview->length == 16384);
+
+	std::vector<std::vector<uint8_t>> frames;
+	const auto observe = [&frames] (std::span<const uint8_t> bytes)
+	{ frames.emplace_back (bytes.begin (), bytes.end ()); };
+	auto peer = std::make_shared<PeerConnection> (tunnel, nullptr, oversized);
+	TorrentInboundAcceptTestAccess::ObserveWrites (*peer, observe);
+	TorrentInboundAcceptTestAccess::EstablishPeer (*peer, "fixture-peer");
+	TransferBudget budget;
+	TorrentInboundAcceptTestAccess::ReplyMetadata (*peer, 0, budget);
+	assert (frames.empty ());
+
+	auto small = std::make_shared<Torrent> (MakeSingleFileTorrent ());
+	assert (small->IsValid () && !small->GetInfo ().empty ());
+	assert (small->GetInfo ().size () <= MAX_PEER_METADATA_SIZE);
+	auto smallPeer = std::make_shared<PeerConnection> (tunnel, nullptr, small);
+	TorrentInboundAcceptTestAccess::ObserveWrites (*smallPeer, observe);
+	TorrentInboundAcceptTestAccess::EstablishPeer (*smallPeer, "fixture-peer");
+	TorrentInboundAcceptTestAccess::ReplyMetadata (*smallPeer, 0, budget);
+	assert (frames.size () == 1);
+	assert (frames.front ().size () > 6 && frames.front ()[4] == eMessageTypeExtended && frames.front ()[5] == 1);
+	assert (frames.front ().size () >= 6 + small->GetInfo ().size ());
+
+	CheckMetadataAdvertisement (*tunnel, oversized, false, std::nullopt);
+	CheckMetadataAdvertisement (*tunnel, small, true, small->GetInfo ().size ());
+	auto privateTorrent = Torrent::CreateV1 ("private", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH,
+		{ Torrent::InfoHash { } }, { { "http://tracker.i2p/a" } }, true);
+	assert (privateTorrent && privateTorrent->IsValid () && privateTorrent->IsPrivate ());
+	CheckMetadataAdvertisement (*tunnel, privateTorrent, false, std::nullopt);
+	auto magnet = std::make_shared<Torrent> (Torrent::InfoHash { });
+	assert (!magnet->IsValid () && magnet->GetInfo ().empty ());
+	CheckMetadataAdvertisement (*tunnel, magnet, true, std::nullopt);
+}
+
+void TestLocalHttpMetainfoCeiling ()
+{
+	const auto accepted = [] (size_t bodySize, size_t limit)
+	{
+		TorrentHttpReader::Parser parser;
+		parser.eager (true);
+		parser.body_limit (limit);
+		const std::string response = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string (bodySize)
+			+ "\r\n\r\n" + std::string (bodySize, 'x');
+		boost::system::error_code ec;
+		const auto used = parser.put (boost::asio::buffer (response), ec);
+		return !ec && used == response.size () && TorrentHttpReader::Valid (parser);
+	};
+	assert (accepted (MAX_PEER_METADATA_SIZE + 1, MAX_TORRENT_METADATA_SIZE));
+	assert (accepted (MAX_TORRENT_METADATA_SIZE, MAX_TORRENT_METADATA_SIZE));
+	assert (!accepted (MAX_TORRENT_METADATA_SIZE + 1, MAX_TORRENT_METADATA_SIZE + 1));
+	assert (!accepted (MAX_TORRENT_METADATA_SIZE + 1, MAX_TORRENT_METADATA_SIZE));
 }
 
 void TestRoutingTableOwnership ()
@@ -2438,6 +2580,8 @@ int main ()
 	RUN_TEST (TestPieceCorruptionAndReset);
 	RUN_TEST (TestCorruptResumeBitfield);
 	RUN_TEST (TestInfoIsNotCopied);
+	RUN_TEST (TestPeerMetadataCeilingSplit);
+	RUN_TEST (TestLocalHttpMetainfoCeiling);
 	RUN_TEST (TestRoutingTableOwnership);
 	RUN_TEST (TestDHTRequestBounds);
 	RUN_TEST (TestDHTPeerBounds);

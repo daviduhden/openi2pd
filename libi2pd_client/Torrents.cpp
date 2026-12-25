@@ -1706,24 +1706,42 @@ namespace torrents
 		return m_File >= 0 || m_StorageHandle != 0;
 	}
 
+	namespace
+	{
+		bool ProbePayloadPath (const std::filesystem::path & fullPath, size_t fileLength,
+			const std::shared_ptr<TorrentPayloadStorage> & storage, const std::filesystem::path & storageRoot)
+		{
+			auto relative = fullPath.lexically_relative (storageRoot);
+			if (relative.empty () || !IsSafeRelativePath (relative)) return false;
+			std::string error;
+			try
+			{
+				const auto handle = storage->Open (relative, fileLength, false, error);
+				if (!handle) return false;
+				return storage->Close (handle, error);
+			}
+			catch (...)
+			{
+				return false;
+			}
+		}
+	}
+
 	bool TorrentFile::ProbePayload ()
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
 		// Synthetic padding always supplies its declared zero bytes.
 		if (m_Padding) return true;
 		if (!m_PayloadStorage || m_StorageRootDir.empty ()) return m_File >= 0;
-		auto relative = m_FullFilePath.lexically_relative (m_StorageRootDir);
-		if (relative.empty () || !IsSafeRelativePath (relative)) return false;
-		std::string error;
-		try
-		{
-			const auto handle = m_PayloadStorage->Open (relative, m_FileLength, false, error);
-			return handle && ReleasePayloadLocked (handle);
-		}
-		catch (...)
-		{
-			return false;
-		}
+		return ProbePayloadPath (m_FullFilePath, m_FileLength, m_PayloadStorage, m_StorageRootDir);
+	}
+
+	bool TorrentFile::ProbePayload (const std::filesystem::path & fullPath,
+		const std::shared_ptr<TorrentPayloadStorage> & storage, const std::filesystem::path & storageRoot) const
+	{
+		if (m_Padding) return true;
+		if (!storage || storageRoot.empty ()) return false;
+		return ProbePayloadPath (fullPath, m_FileLength, storage, storageRoot);
 	}
 
 	bool TorrentFile::UpdateFullPath (const std::filesystem::path & rootDir)
@@ -1773,6 +1791,24 @@ namespace torrents
 #if defined(__linux__) || defined(__OpenBSD__)
 		if (m_Fd >= 0) ::close (m_Fd);
 #endif
+	}
+
+	bool PieceScratch::ReleaseWorkerHandle ()
+	{
+		std::lock_guard lock (m_Mutex);
+		if (!m_Worker || !m_Handle) return false;
+		try
+		{
+			std::string error;
+			const bool released = m_Worker->Release (m_Handle, error);
+			m_Handle = 0;
+			return released;
+		}
+		catch (...)
+		{
+			m_Handle = 0;
+			return false;
+		}
 	}
 
 	std::shared_ptr<PieceScratch::Claim> PieceScratch::Acquire ()
@@ -1838,6 +1874,12 @@ namespace torrents
 		std::lock_guard lock (m_Mutex);
 		if (m_Size > PieceScratch::Threshold && !m_IsRequested && !m_Data && !m_Claim && m_Blocks)
 			m_Scratch = scratch;
+	}
+
+	bool Piece::HasScratch () const
+	{
+		std::lock_guard lock (m_Mutex);
+		return static_cast<bool> (m_Scratch);
 	}
 
 	bool Piece::NeedsDiskHash () const
@@ -2636,7 +2678,9 @@ namespace torrents
 		std::span<const uint8_t> data, const std::array<uint8_t, SHA_DIGEST_LENGTH> & infoHash, uint64_t now)
 	{
 		Expire (now);
-		if (!owner || m_Verified || totalSize != m_Data.size () || piece >= m_Blocks.size ()) return Result::Rejected;
+		if (!owner || m_Verified || totalSize > MAX_PEER_METADATA_SIZE || totalSize != m_Data.size ()
+			|| piece >= m_Blocks.size ())
+			return Result::Rejected;
 		auto & block = m_Blocks[piece];
 		if (block.received || block.owner != owner) return Result::Rejected;
 		const auto offset = piece * REQUEST_BLOCK_SIZE;
@@ -2737,7 +2781,7 @@ namespace torrents
 
 	std::optional<Torrent::Preview> Torrent::PreviewMetainfo (std::string_view buf)
 	{
-		if (buf.empty () || buf.size () > MAX_PEER_METADATA_SIZE) return {};
+		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE) return {};
 		Torrent parsed (buf, Purpose::PreviewOnly);
 		if (parsed.m_Error || parsed.m_Name.empty () || !parsed.m_PieceLength || !parsed.m_Length) return {};
 		return Preview { parsed.m_Length, parsed.m_IsPrivate };
@@ -6902,9 +6946,16 @@ namespace torrents
 			// Advertising ut_comment:0 is not "disabled" in BEP10 and Java
 			// treats key presence as capability.
 			if (comments) extensions.emplace_back (COMMENT_EXTENSION_NAME, comment);
-			// A private torrent with metadata must not offer its info dict.
-			// Magnet mode still needs ut_metadata to acquire it.
-			const bool advertiseMetadata = !m_Torrent->IsPrivate () || !m_Torrent->IsValid ();
+			// BEP 9 serves only metadata within the peer ceiling. A valid
+			// info dict above MAX_PEER_METADATA_SIZE is not advertised.
+			// Magnet mode still advertises ut_metadata to acquire it, and a
+			// private torrent with metadata never offers its info dict.
+			const bool isValid = m_Torrent->IsValid ();
+			const auto & info = m_Torrent->GetInfo ();
+			const bool hasInfo = isValid && !info.empty ();
+			const bool peerSizable = hasInfo && info.size () <= MAX_PEER_METADATA_SIZE;
+			const bool metadataAcquisition = !isValid;
+			const bool advertiseMetadata = metadataAcquisition || (!m_Torrent->IsPrivate () && peerSizable);
 			if (advertiseMetadata) extensions.emplace_back (EXTENSION_NAME_UT_METADATA, metadata);
 			auto encodedExtensions = CreateDictionary (extensions);
 			auto requests = CreateInteger (MAX_INCOMING_REQUESTS_QUEUE_SIZE);
@@ -6915,11 +6966,12 @@ namespace torrents
 			// advertising ut_metadata would leak the size of an info dict this
 			// peer is never allowed to request, so both are gated together.
 			// A magnet has no metadata yet; Java uses metasize=-1 and omits
-			// the field, because zero would poison Java MagnetState.
+			// the field, because zero would poison Java MagnetState. Only a
+			// servable ut_metadata offer carries metadata_size.
 			std::string metadataSize;
-			if (advertiseMetadata && m_Torrent->IsValid () && !m_Torrent->GetInfo ().empty ())
+			if (advertiseMetadata && peerSizable)
 			{
-				metadataSize = CreateInteger (m_Torrent->GetInfo ().size ());
+				metadataSize = CreateInteger (info.size ());
 				fields.emplace_back ("metadata_size", metadataSize);
 			}
 			// BEP 21 partial seed: selected files are complete but the whole

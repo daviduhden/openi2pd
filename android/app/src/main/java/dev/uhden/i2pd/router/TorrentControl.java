@@ -18,6 +18,7 @@ package dev.uhden.i2pd.router;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /*
@@ -49,6 +50,14 @@ final class TorrentControl {
     static final int COMMENT_PAGE = 16;
     /* Highest comment record offset the daemon accepts. */
     private static final int MAX_COMMENT_OFFSET = 255;
+    /* Creation bounds shared with the daemon request parser. */
+    private static final int MIN_CREATE_PIECE_BYTES = 16 * 1024;
+    private static final int MAX_CREATE_PIECE_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_CREATE_TRACKER_RECORDS = 100;
+    private static final int MAX_CREATE_TOKEN_LENGTH = 2048;
+    private static final int MAX_REQUEST_LINE = 4096;
+    private static final int REQUEST_PREFIX_LENGTH = "I2PDTUI/1 ".length();
+    static final int CREATION_MESSAGE_LIMIT = 512;
     private TorrentControl() {
     }
 
@@ -169,6 +178,59 @@ final class TorrentControl {
             if (tunnel < 0 || (confirm && !"ready".equals(phase)))
                 throw new UserMessageException(R.string.torrent_fetch_failed);
             return (confirm ? "TORRENT-FETCH-CONFIRM " : "TORRENT-FETCH-CANCEL ") + tunnel + " " + job;
+        }
+    }
+
+    /*
+     * Bounded engine creation snapshot. Numeric fields are clamped so a
+     * malformed or foreign reply cannot overflow the display, and done
+     * counts never exceed their totals.
+     */
+    record Creation(boolean pending, boolean success, int torrentId, long bytesDone,
+            long totalBytes, long filesDone, long totalFiles, String message) {
+        static Creation read(Map<String, String> fields) {
+            boolean pending = flag(fields.get("creation.pending"));
+            boolean success = flag(fields.get("creation.success"));
+            int torrentId = boundedInt(fields.get("creation.torrentId"));
+            long totalBytes = boundedLong(fields.get("creation.totalBytes"));
+            long bytesDone = Math.min(boundedLong(fields.get("creation.bytesDone")), totalBytes);
+            long totalFiles = boundedLong(fields.get("creation.totalFiles"));
+            long filesDone = Math.min(boundedLong(fields.get("creation.filesDone")), totalFiles);
+            String message = DisplayText.bound(
+                    fields.getOrDefault("creation.message", ""), CREATION_MESSAGE_LIMIT);
+            return new Creation(pending, success, torrentId, bytesDone, totalBytes,
+                    filesDone, totalFiles, message == null ? "" : message);
+        }
+
+        boolean cancelled() {
+            return !pending && !success
+                    && ("creation cancelled".equals(message)
+                            || "creation cancelled by shutdown".equals(message));
+        }
+
+        private static boolean flag(String value) {
+            return "1".equals(value) || "true".equals(value);
+        }
+
+        private static long boundedLong(String value) {
+            if (value == null || value.isEmpty())
+                return 0;
+            long result = 0;
+            for (int i = 0; i < value.length(); ++i) {
+                char c = value.charAt(i);
+                if (c < '0' || c > '9')
+                    return 0;
+                int digit = c - '0';
+                if (result > (Long.MAX_VALUE - digit) / 10)
+                    return Long.MAX_VALUE;
+                result = result * 10 + digit;
+            }
+            return result;
+        }
+
+        private static int boundedInt(String value) {
+            long parsed = boundedLong(value);
+            return parsed > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) parsed;
         }
     }
 
@@ -958,14 +1020,156 @@ final class TorrentControl {
         }
     }
 
+    private static boolean validCreateSource(String source) {
+        return source != null && !source.isEmpty() && source.length() <= 2048
+                && !source.equals(".") && !source.equals("..")
+                && source.indexOf('/') < 0 && source.indexOf('\\') < 0
+                && source.chars().allMatch(value -> value >= 32 && value < 127);
+    }
+
     static String create(int tunnel, String source) {
-        if (tunnel < 0 || source == null || source.isEmpty() || source.length() > 2048
-                || source.equals(".") || source.equals("..") || source.indexOf('/') >= 0
-                || source.indexOf('\\') >= 0
-                || source.chars().anyMatch(value -> value < 32 || value >= 127)) {
+        if (tunnel < 0 || !validCreateSource(source)) {
             throw new UserMessageException(R.string.torrent_create_source_invalid);
         }
         return "TORRENT-CREATE " + tunnel + " " + source;
+    }
+
+    private static boolean allDigits(String text, int end) {
+        if (end <= 0)
+            return false;
+        for (int i = 0; i < end; ++i) {
+            char c = text.charAt(i);
+            if (c < '0' || c > '9')
+                return false;
+        }
+        return true;
+    }
+
+    private static int parseCreateTier(String text, int end) {
+        if (end <= 0 || end > 3 || !allDigits(text, end))
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        int tier = 0;
+        for (int i = 0; i < end; ++i)
+            tier = tier * 10 + (text.charAt(i) - '0');
+        if (tier >= MAX_CREATE_TRACKER_RECORDS)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        return tier;
+    }
+
+    private static String validateCreationTracker(String tracker) {
+        try {
+            creationTracker(tracker);
+        } catch (IllegalArgumentException error) {
+            throw new UserMessageException(R.string.torrent_invalid_tracker);
+        }
+        return tracker;
+    }
+
+    /*
+     * Parse the creation dialog tracker field into tiers. Flat
+     * newline-separated URLs form one tier (tier 0); explicit tier:URL
+     * lines address contiguous tiers from 0. Mixing both forms, empty
+     * lines and tier gaps are rejected.
+     */
+    static List<List<String>> parseCreationTrackerTiers(String value) {
+        String text = value == null ? "" : value.trim();
+        if (text.isEmpty())
+            return java.util.Collections.emptyList();
+        String[] rawLines = text.split("\\R", -1);
+        if (rawLines.length > MAX_CREATE_TRACKER_RECORDS)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        var lines = new java.util.ArrayList<String>(rawLines.length);
+        boolean explicit = false;
+        boolean flat = false;
+        for (String raw : rawLines) {
+            String line = raw.trim();
+            if (line.isEmpty())
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            int colon = line.indexOf(':');
+            if (colon > 0 && allDigits(line, colon))
+                explicit = true;
+            else
+                flat = true;
+            lines.add(line);
+        }
+        if (explicit && flat)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        if (flat) {
+            var tier = new java.util.ArrayList<String>(lines.size());
+            for (String line : lines)
+                tier.add(validateCreationTracker(line));
+            var tiers = new java.util.ArrayList<List<String>>(1);
+            tiers.add(java.util.Collections.unmodifiableList(tier));
+            return java.util.Collections.unmodifiableList(tiers);
+        }
+        var grouped = new java.util.TreeMap<Integer, List<String>>();
+        for (String line : lines) {
+            int colon = line.indexOf(':');
+            int tier = parseCreateTier(line, colon);
+            String url = line.substring(colon + 1);
+            if (url.isEmpty())
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            validateCreationTracker(url);
+            var entries = grouped.get(tier);
+            if (entries == null) {
+                entries = new java.util.ArrayList<>();
+                grouped.put(tier, entries);
+            }
+            entries.add(url);
+        }
+        for (int tier = 0; tier < grouped.size(); ++tier)
+            if (!grouped.containsKey(tier))
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        var tiers = new java.util.ArrayList<List<String>>(grouped.size());
+        for (var entry : grouped.entrySet())
+            tiers.add(java.util.Collections.unmodifiableList(entry.getValue()));
+        return java.util.Collections.unmodifiableList(tiers);
+    }
+
+    static String createV1(int tunnel, int pieceBytes, boolean privateTorrent,
+            List<List<String>> trackerTiers, String source) {
+        if (tunnel < 0)
+            throw new IllegalArgumentException("Invalid torrent session");
+        if (pieceBytes != 0
+                && (pieceBytes < MIN_CREATE_PIECE_BYTES || pieceBytes > MAX_CREATE_PIECE_BYTES
+                        || (pieceBytes & (pieceBytes - 1)) != 0))
+            throw new UserMessageException(R.string.torrent_create_piece_invalid);
+        if (!validCreateSource(source))
+            throw new UserMessageException(R.string.torrent_create_source_invalid);
+        if (trackerTiers == null)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        var tokens = new java.util.ArrayList<String>();
+        for (int tier = 0; tier < trackerTiers.size(); ++tier) {
+            List<String> entries = trackerTiers.get(tier);
+            if (entries == null || entries.isEmpty())
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            for (String url : entries) {
+                validateCreationTracker(url);
+                String token = tier + ":" + url;
+                if (token.length() > MAX_CREATE_TOKEN_LENGTH
+                        || tokens.size() >= MAX_CREATE_TRACKER_RECORDS)
+                    throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+                tokens.add(token);
+            }
+        }
+        if (privateTorrent && tokens.isEmpty())
+            throw new UserMessageException(R.string.torrent_create_tracker_required);
+        StringBuilder command = new StringBuilder("TORRENT-CREATE-V1 ")
+                .append(tunnel).append(' ').append(pieceBytes).append(' ')
+                .append(privateTorrent ? "private" : "public").append(' ')
+                .append(tokens.size());
+        for (String token : tokens)
+            command.append(' ').append(token);
+        command.append(' ').append(source);
+        if (command.length() > MAX_REQUEST_LINE - REQUEST_PREFIX_LENGTH)
+            throw new UserMessageException(R.string.torrent_create_too_long);
+        return command.toString();
+    }
+
+    static String cancelCreate(int tunnel) {
+        if (tunnel < 0)
+            throw new IllegalArgumentException("Invalid torrent session");
+        return "TORRENT-CREATE-CANCEL " + tunnel;
     }
 
     /**

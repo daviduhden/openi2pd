@@ -39,7 +39,11 @@ static_assert (static_cast<uint64_t> (MAX_PIECE_LENGTH) * MAX_NUM_TORRENT_PIECES
 	"total limit must match Java I2PSnark");
 static_assert (MAX_TORRENT_LENGTH > std::numeric_limits<uint32_t>::max (), "limit must exceed 32-bit size_t");
 static_assert (MAX_TORRENT_METADATA_SIZE == 8 * 1024 * 1024, "metainfo ceiling is 8 MiB");
-static_assert (MAX_PEER_METADATA_SIZE == MAX_TORRENT_METADATA_SIZE, "peer metadata shares the metainfo ceiling");
+static_assert (MAX_PEER_METADATA_SIZE == 1638400, "BEP 9 peer metadata must match Java ExtensionHandler");
+static_assert (MAX_PEER_METADATA_SIZE == MAX_NUM_TORRENT_PIECES * 20 * 5 / 4,
+	"BEP 9 peer metadata must stay derived from Java piece cap");
+static_assert (MAX_PEER_METADATA_SIZE < MAX_TORRENT_METADATA_SIZE,
+	"peer metadata ceiling is distinct from local metainfo");
 static_assert (MAX_CONTROL_FILE_BYTES == MAX_TORRENT_METADATA_SIZE, "control/startup shares the metainfo ceiling");
 
 static std::string Bytes (std::string_view value)

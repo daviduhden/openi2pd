@@ -175,7 +175,9 @@ namespace i2p::torrents
 			namespace http = boost::beast::http;
 			if (!parser.is_done ()) return false;
 			const auto & response = parser.get ();
-			if (response.body ().empty () || response.body ().size () > MAX_PEER_METADATA_SIZE
+			// Local metadata fetches retain the 8 MiB metainfo ceiling,
+			// independent of the BEP 9 peer metadata ceiling.
+			if (response.body ().empty () || response.body ().size () > MAX_TORRENT_METADATA_SIZE
 				|| response.count (http::field::content_length) != 1 || response.count (http::field::content_encoding)
 				|| response.count (http::field::transfer_encoding)) return false;
 			if (!range)
@@ -220,7 +222,7 @@ namespace i2p::torrents
 			m_Parser.header_limit (16384);
 			if (range && !range->Valid ()) return Finish ({ });
 			m_Range = range;
-			m_Parser.body_limit (range ? range->length : MAX_PEER_METADATA_SIZE);
+			m_Parser.body_limit (range ? range->length : MAX_TORRENT_METADATA_SIZE);
 			m_Parser.eager (true);
 			auto & request = m_Request;
 			request = "GET " + resource.path + " HTTP/1.1\r\nHost: " + resource.host;

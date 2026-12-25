@@ -106,8 +106,26 @@ void TestSharedMetadata ()
 	assert (download.Request (2, 1, now) == 0);
 	assert (download.Receive (2, 0, 1, byte, oneHash, now) == Result::Complete);
 	assert (download.TakeVerified () == std::vector<uint8_t> (byte.begin (), byte.end ()));
+	static_assert (MAX_PEER_METADATA_SIZE % REQUEST_BLOCK_SIZE == 0, "peer metadata blocks must be exact");
+	constexpr size_t peerBlocks = MAX_PEER_METADATA_SIZE / REQUEST_BLOCK_SIZE;
+	static_assert (peerBlocks == 100, "Java BEP 9 peer metadata is 100 blocks");
+	assert (!download.Request (1, MAX_PEER_METADATA_SIZE + 1, now));
 	assert (download.Request (1, MAX_PEER_METADATA_SIZE, now) == 0);
 	assert (download.Size () == MAX_PEER_METADATA_SIZE);
+	std::vector<uint8_t> maxInfo (MAX_PEER_METADATA_SIZE, 0x5A);
+	std::array<uint8_t, SHA_DIGEST_LENGTH> maxHash { };
+	assert (SHA1 (maxInfo.data (), maxInfo.size (), maxHash.data ()));
+	for (size_t block = 0; block < peerBlocks; ++block)
+	{
+		const auto owner = static_cast<MetadataDownload::Owner> (block + 1);
+		if (block) assert (download.Request (owner, MAX_PEER_METADATA_SIZE, now) == block);
+		const auto bytes
+			= std::span<const uint8_t> (maxInfo).subspan (block * REQUEST_BLOCK_SIZE, REQUEST_BLOCK_SIZE);
+		const auto result = download.Receive (owner, block, MAX_PEER_METADATA_SIZE, bytes, maxHash, now);
+		assert (result == (block + 1 == peerBlocks ? Result::Complete : Result::Accepted));
+	}
+	assert (download.TakeVerified () == maxInfo);
+	assert (!download.Request (1, MAX_PEER_METADATA_SIZE + 1, now));
 	download.Reset ();
 	Torrent magnet (hash);
 	auto owner = magnet.AllocateMetadataOwner ();
