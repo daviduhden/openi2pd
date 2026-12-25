@@ -408,8 +408,9 @@ namespace client
 
 	/*
 	 * Read the fixed credential artifact without following a link.
-	 * Absence is reported only for ENOENT/ERROR_FILE_NOT_FOUND at the
-	 * validated leaf; links, hardlinks, non-regular files,
+	 * Absence is reported only for ENOENT or ERROR_FILE_NOT_FOUND /
+	 * ERROR_PATH_NOT_FOUND at the validated leaf; links, hardlinks,
+	 * non-regular files,
 	 * non-private modes or DACLs, foreign ownership, size outside the
 	 * bound and malformed content are Invalid. The read buffer is
 	 * cleansed before return.
@@ -474,8 +475,10 @@ namespace client
 			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (file == INVALID_HANDLE_VALUE)
 		{
-			result.status = GetLastError () == ERROR_FILE_NOT_FOUND ? I2PControlCredentialFileStatus::Absent
-																	: I2PControlCredentialFileStatus::Invalid;
+			const auto error = GetLastError ();
+			result.status = (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+				? I2PControlCredentialFileStatus::Absent
+				: I2PControlCredentialFileStatus::Invalid;
 			return result;
 		}
 		auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { CloseHandle (file); });
