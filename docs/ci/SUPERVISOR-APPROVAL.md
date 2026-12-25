@@ -9,9 +9,12 @@ openi2pd: CI supervisor approval model.
 
 All repository-owned GitHub Actions workflows are manual-only. A
 `workflow_dispatch` run is an explicit human decision; agent sessions do
-not dispatch, rerun, cancel or watch workflows, and a push never starts
-automatic validation. Dedicated `reusable-*.yml` workflows may declare
-`workflow_call` only when a manual entry workflow invokes them.
+not dispatch, rerun, cancel or watch workflows. Repository workflows
+have no automatic push trigger, but GitHub-managed features such as
+CodeQL default setup can still react to a push; check that external
+configuration before publishing (see below). Dedicated `reusable-*.yml`
+workflows may declare `workflow_call` only when a manual entry workflow
+invokes them.
 
 ## Roles
 
@@ -56,6 +59,21 @@ before a protected validation campaign:
 The repository cannot verify these remote settings from static source
 inspection. Record them as externally pending until an administrator
 confirms them with read-only GitHub metadata inspection.
+
+### GitHub-managed security scanning and push safety
+
+Repository workflows being manual-only does not by itself prove that a
+push starts no automatic validation. GitHub-managed features can create
+events outside `.github/workflows/`. At the 2026-12-25 review the remote
+**CodeQL default setup** was configured (`state=configured`, languages
+`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`, weekly schedule). A push
+therefore created an automatic CodeQL `dynamic` run. That setting is
+administrator-owned and outside repository write scope: never disable or
+change it without independent authorization. Before pushing, check it
+with read-only `gh api repos/<owner>/<repo>/code-scanning/default-setup`.
+If automatic scanning remains configured and the current instruction
+requires a push with no automatic execution, leave the commits local and
+document the pending push instead of claiming a manual-only guarantee.
 
 ## Campaign approval record
 
