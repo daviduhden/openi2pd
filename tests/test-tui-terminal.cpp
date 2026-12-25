@@ -360,7 +360,7 @@ static void TestUtf8Backspace ()
 static void TestPromptLimit ()
 {
 	text::PromptBuffer buffer;
-	const std::string full (2048, 'a');
+	const std::string full (text::PromptBuffer::Limit, 'a');
 	assert (buffer.Reset (full));
 	assert (buffer.View () == full);
 	buffer.Append ('b');
@@ -374,7 +374,7 @@ static void TestPromptLimit ()
 	assert (buffer.Reset ());
 	assert (!buffer.Overflowed () && buffer.View ().empty ());
 
-	const auto prefix = full.substr (0, 2045);
+	const auto prefix = full.substr (0, text::PromptBuffer::Limit - 3);
 	const std::string scalar = "\xE4\xB8\xAD";
 	assert (buffer.Reset (prefix));
 	for (char byte : scalar) buffer.Append (byte);

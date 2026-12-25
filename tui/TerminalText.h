@@ -296,7 +296,7 @@ namespace tui
 			class PromptBuffer
 			{
 			public:
-				static constexpr std::size_t Limit = 2048;
+				static constexpr std::size_t Limit = 4096;
 
 				/// Reject an oversized initial value in full.
 				bool Reset (std::string_view initial = {})

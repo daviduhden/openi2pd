@@ -5910,7 +5910,10 @@ void App::CommitPrompt ()
 		const int tunnel = m_PendingTorrentTunnel;
 		m_PendingTorrentTunnel = -1;
 		auto source = Trim (input);
-		if (source.empty () || source.size () > 2048
+		// Quick creation names stay within 2048 bytes; advanced V2 options
+		// may use the full 4096-byte request-line budget.
+		const size_t limit = kind == PromptKind::CreateTorrentAdvanced ? i2p::tui::MAX_REQUEST_LINE : 2048;
+		if (source.empty () || source.size () > limit
 			|| std::any_of (source.begin (), source.end (), [] (unsigned char c) { return c < 32 || c == 127; }))
 		{
 			SetStatus ("invalid source name", true);
