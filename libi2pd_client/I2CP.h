@@ -496,6 +496,7 @@ namespace client
 			const i2p::util::Mapping & params);
 		~I2CPDestination ();
 
+		void Start () override;
 		void Stop () override;
 
 		void SetEncryptionPrivateKey (i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen = 0);

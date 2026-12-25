@@ -837,6 +837,21 @@ namespace client
 			if (entry.second) entry.second->priv.clear ();
 	}
 
+	void I2CPDestination::Start ()
+	{
+		// A restarted destination begins with no prior request receipt
+		// state; Stop() leaves the request gate closed between runs.
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			m_LeaseSetRequestStopped = false;
+			m_PendingLeaseSetRequest.reset ();
+			m_ConsecutiveLeaseSetFailures = 0;
+			++m_LeaseSetRetrySerial;
+			m_LeaseSetRetryArmed = false;
+		}
+		LeaseSetDestination::Start ();
+	}
+
 	void I2CPDestination::Stop ()
 	{
 		ClearDeliveryState ();
