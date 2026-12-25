@@ -42,6 +42,7 @@
 #include <fstream>
 #include <mutex>
 #include "util.h"
+#include "Timestamp.h"
 #include "TorrentsComments.h"
 #include "TorrentsControl.h"
 #include "TorrentsState.h"
@@ -234,16 +235,15 @@ namespace torrents
 	// stays a safety net for connections that keep sending keep-alives or
 	// other blocks.
 	constexpr uint64_t PEER_REQUEST_TIMEOUT = 60; // in seconds
-	// Idle peer rate decay. A peer rate is sampled only while blocks move,
-	// so without decay an idle connection would report the last burst
-	// forever. CheckKeepAlive runs every 15 s and halves a direction's
-	// rate after one idle window and zeroes it after two. The window is
-	// deliberately longer than the 2.5-second bandwidth sample; treating
-	// each scheduler tick as idle would discard useful transfer history.
-	constexpr uint64_t PEER_RATE_DECAY_INTERVAL = 30; // in seconds
+	// Peer transfer rates use a linearly decaying average. Every block
+	// adds its actual byte count to the already-decayed rate, and reads
+	// decay the last sample without mutating it. Compared with a fixed
+	// sampling window this reports short bursts immediately and decays
+	// idle connections smoothly. The monotonic timestamp is milliseconds
+	// and a non-monotonic reading never raises the rate.
+	constexpr uint64_t PEER_RATE_DECAY_TIME = 10000; // milliseconds
 	constexpr int PIECE_INACTIVITY_TIMEOUT = 22; // in seconds
 	constexpr int HANDSHAKE_RECEIVE_TIMEOUT = 20; // in seconds
-	constexpr int BANDWIDTH_RATE_SAMPLING_INTERVAL = 2500; // milliseconds
 	constexpr int TORRENT_FILE_FLUSH_INTERVAL = 30; // in seconds
 	constexpr int TORRENT_FILE_INACTIVITY_TIMEOUT = 90; // in seconds
 	// Routine per-piece resume persistence is throttled. A fast swarm can
@@ -283,13 +283,40 @@ namespace torrents
 		return now - requestedAt >= timeout;
 	}
 
-	// Decayed peer rate after `idleSeconds` without a sample. Unchanged
-	// inside the first window, halved after one window and zero after two
-	// or more.
-	constexpr uint64_t DecayPeerRate (uint64_t rate, uint64_t idleSeconds)
+	// Decayed peer rate after `elapsed` milliseconds. The result is exact
+	// integer floor(rate * (window - elapsed) / window) without overflowing
+	// when the rate is large: split the multiplication by the window.
+	constexpr uint64_t DecayPeerRateByElapsed (uint64_t rate, uint64_t elapsed)
 	{
-		if (!rate || idleSeconds < PEER_RATE_DECAY_INTERVAL) return rate;
-		return (idleSeconds / PEER_RATE_DECAY_INTERVAL >= 2) ? 0 : rate / 2;
+		if (!rate) return 0;
+		if (elapsed >= PEER_RATE_DECAY_TIME) return 0;
+		const uint64_t remaining = PEER_RATE_DECAY_TIME - elapsed;
+		return (rate / PEER_RATE_DECAY_TIME) * remaining
+			+ (rate % PEER_RATE_DECAY_TIME) * remaining / PEER_RATE_DECAY_TIME;
+	}
+
+	// Decay a stored rate using its last block timestamp (monotonic
+	// milliseconds). Unknown timestamps mean no sample; a clock regression
+	// preserves the last reported rate instead of wrapping.
+	constexpr uint64_t DecayPeerRateAt (uint64_t rate, uint64_t lastTimestamp, uint64_t now)
+	{
+		if (!rate || !lastTimestamp) return 0;
+		if (now <= lastTimestamp) return rate;
+		return DecayPeerRateByElapsed (rate, now - lastTimestamp);
+	}
+
+	// Commit one received or sent block to a decaying rate. `bytes` must be
+	// the actual wire payload length, not the nominal block size.
+	constexpr uint64_t AddPeerRateSample (uint64_t rate, uint64_t lastTimestamp,
+		uint64_t now, size_t bytes)
+	{
+		const uint64_t current = DecayPeerRateAt (rate, lastTimestamp, now);
+		if (!bytes) return current;
+		const auto amount = static_cast<uint64_t> (bytes);
+		// Split by the window to avoid overflowing bytes * 1000.
+		const uint64_t contribution = (amount / PEER_RATE_DECAY_TIME) * 1000
+			+ (amount % PEER_RATE_DECAY_TIME) * 1000 / PEER_RATE_DECAY_TIME;
+		return current + contribution;
 	}
 
 	// Bytes one transferred block charges to the peer and torrent
@@ -2175,8 +2202,16 @@ namespace torrents
 		/// interested*. Called once when the local torrent completes, so no
 		/// further block is requested.
 		void TorrentComplete ();
-		uint64_t GetDownloadRate () const { return m_DownloadRate; }
-		uint64_t GetUploadRate () const { return m_UploadRate; }
+		uint64_t GetDownloadRate () const
+		{
+			return DecayPeerRateAt (m_DownloadRate, m_LastBlockDownloadTimestamp,
+				i2p::util::GetMonotonicMilliseconds ());
+		}
+		uint64_t GetUploadRate () const
+		{
+			return DecayPeerRateAt (m_UploadRate, m_LastBlockUploadTimestamp,
+				i2p::util::GetMonotonicMilliseconds ());
+		}
 		bool IsDownloading () const { return m_IsInterested && !m_IsChoked; }
 		bool IsUploading () const { return m_IsRemoteInterested && !m_IsRemoteChoked; }
 		bool IsInterested () const { return m_IsInterested; }
@@ -2267,9 +2302,6 @@ namespace torrents
 		// until a terminal reply or another request deadline closes the peer.
 		// Never touches the incoming/upload queue.
 		bool ReleaseExpiredOutgoingRequests (uint64_t now);
-		// Halves/zeroes a direction's reported rate after idle windows.
-		void UpdateIdleRates (uint64_t nowSeconds);
-
 	private:
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
 		PeerConnectionOrigin m_Origin;
@@ -2356,9 +2388,8 @@ namespace torrents
 		uint64_t m_LastDHTHintTime = 0;
 		uint64_t m_LastDHTAdvertisementTime = 0;
 		// stats
-		uint64_t m_DownloadRate, m_UploadRate; // B/sec
+		uint64_t m_DownloadRate, m_UploadRate; // B/sec at the last block
 		uint64_t m_LastBlockDownloadTimestamp, m_LastBlockUploadTimestamp; // monotonic milliseconds
-		size_t m_ReceivedSinceLastTimestamp, m_SentSinceLastTimestamp; // bytes
 		size_t m_Downloaded, m_Uploaded; // bytes
 	};
 }

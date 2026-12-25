@@ -7,16 +7,16 @@
  * Pins the socket-free rules behind the peer scheduler: outbound
  * request
  * expiry, epoch-stale block release, actual-length block accounting,
- * verified-completion progress and idle rate decay, plus the bounded
- * best-effort corrupt-peer counters.
+ * verified-completion progress and decaying peer rate arithmetic, plus
+ * the bounded best-effort corrupt-peer counters.
  *
  * Everything here is pure arithmetic, metadata or piece state. No
  * stream, io_context, timer, thread or filesystem payload is involved,
  * so the connection-level call sites (ReleaseExpiredOutgoingRequests,
- * UpdateIdleRates, the disk write error path and the hash-mismatch
- * charge) are exercised only through the helpers they use. Those call
- * sites still need a live peer/tunnel run and remain statically
- * reviewed only.
+ * DecayPeerRateAt/AddPeerRateSample, the disk write error path and the
+ * hash-mismatch charge) are exercised only through the helpers they
+ * use. Those call sites still need a live peer/tunnel run and remain
+ * statically reviewed only.
  */
 
 #include <atomic>
@@ -632,22 +632,41 @@ int main ()
 	assert (!IsPeerInactive (1000, 760, 1000, 240));
 	assert (IsPeerInactive (1000, 759, 1000, 240));
 
-	// --- idle rate decay
-	// ----------------------------------------------------
-	assert (DecayPeerRate (0, 0) == 0);
-	assert (DecayPeerRate (0, 10 * PEER_RATE_DECAY_INTERVAL) == 0);
-	assert (DecayPeerRate (1000, 0) == 1000);
-	assert (DecayPeerRate (1000, PEER_RATE_DECAY_INTERVAL - 1) == 1000);
-	assert (DecayPeerRate (1000, PEER_RATE_DECAY_INTERVAL) == 500);
-	assert (DecayPeerRate (1000, 2 * PEER_RATE_DECAY_INTERVAL - 1) == 500);
-	// Two idle windows zero the rate instead of keeping the last burst.
-	assert (DecayPeerRate (1000, 2 * PEER_RATE_DECAY_INTERVAL) == 0);
-	assert (DecayPeerRate (1000, 10 * PEER_RATE_DECAY_INTERVAL) == 0);
-	// Integer halving has a floor; it must not wrap.
-	assert (DecayPeerRate (1, PEER_RATE_DECAY_INTERVAL) == 0);
-	// Compare durations, not the numeric seconds and milliseconds.
+	// --- decaying peer rate
+	// -------------------------------------------------
+	assert (PEER_RATE_DECAY_TIME == 10000);
+	assert (DecayPeerRateByElapsed (0, 0) == 0);
+	assert (DecayPeerRateByElapsed (0, 5000) == 0);
+	assert (DecayPeerRateByElapsed (1000, 0) == 1000);
+	assert (DecayPeerRateByElapsed (1000, 2500) == 750);
+	assert (DecayPeerRateByElapsed (1000, 5000) == 500);
+	assert (DecayPeerRateByElapsed (1000, PEER_RATE_DECAY_TIME - 1) == 0);
+	assert (DecayPeerRateByElapsed (1000, PEER_RATE_DECAY_TIME) == 0);
+	assert (DecayPeerRateByElapsed (1000, 2 * PEER_RATE_DECAY_TIME) == 0);
+	// Unknown timestamps have no sample; a clock regression must not wrap
+	// or inflate the last reported rate.
+	assert (DecayPeerRateAt (1000, 0, 1000) == 0);
+	assert (DecayPeerRateAt (1000, 5000, 5000) == 1000);
+	assert (DecayPeerRateAt (1000, 5000, 10000) == 500);
+	assert (DecayPeerRateAt (1000, 5000, 4000) == 1000);
+	// A block adds its actual byte contribution to the already-decayed
+	// rate. A 1000-byte block over a 10-second window contributes 100 B/s.
+	assert (AddPeerRateSample (0, 0, 5000, 1000) == 100);
+	assert (AddPeerRateSample (1000, 1000, 5000, 8192) == 1419);
+	assert (AddPeerRateSample (1000, 5000, 5000, 0) == 1000);
+	assert (AddPeerRateSample (1000, 5000, 4000, 0) == 1000);
+	// Split multiplication keeps large rates representable without
+	// overflowing uint64_t.
+	const auto huge = DecayPeerRateByElapsed (
+		std::numeric_limits<uint64_t>::max (), PEER_RATE_DECAY_TIME / 2);
+	assert (huge > 0 && huge <= std::numeric_limits<uint64_t>::max () / 2);
+	// Very large byte counts also avoid overflowing the sample product.
+	const auto largeBlock = AddPeerRateSample (0, 0, 1000,
+		std::numeric_limits<size_t>::max () / 2000);
+	assert (largeBlock > 0);
+	// Compare durations, not the numeric milliseconds and seconds.
 	assert (
-		std::chrono::seconds (PEER_RATE_DECAY_INTERVAL) > std::chrono::milliseconds (BANDWIDTH_RATE_SAMPLING_INTERVAL));
+		std::chrono::milliseconds (PEER_RATE_DECAY_TIME) == std::chrono::seconds (10));
 
 	// --- verified-completion rule
 	// ------------------------------------------

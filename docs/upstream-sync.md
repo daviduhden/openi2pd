@@ -399,7 +399,7 @@ run.
 |---|---|---|---|---|
 | Documentation | https://github.com/PurpleI2P/i2pd_docs_en | default (`master`) | `30ddc4c7c74e055fc858ecff3ae6f69d1a73ab5e` | `docs/` (upstream files; fork reports coexist) |
 | Tools | https://github.com/PurpleI2P/i2pd-tools | default (`master`) | `ca7ece8da86aa80b58fce6fa64375bfd75cbf843` | `tools/` |
-| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `711b026c34c27888631819e02edea2f12c166a0f` | existing main tree; selective adaptation, no bulk import |
+| Router source | https://github.com/PurpleI2P/i2pd | `openssl` | reviewed through `faa91061690f7f404bc018d1d5c02379f6a3b83f` | existing main tree; selective adaptation, no bulk import |
 
 ## Reviewed router-source commits (2026-10-18/19/20 UTC)
 
@@ -918,6 +918,24 @@ dispatch or dynamic upstream comparison was performed.
 
 Status: Implemented / static; Pending CI compilation and Pending CI tests.
 No local package, build, test or dynamic upstream comparison is claimed.
+
+## Continuation `711b026c..faa9106` (2026-12-25, static)
+
+The read-only upstream comparison advanced the `openssl` tip from
+`711b026c34c27888631819e02edea2f12c166a0f` to
+`faa91061690f7f404bc018d1d5c02379f6a3b83f` (merge of PR #2727). The
+window contains one source commit after the previously reviewed tip.
+No merge, cherry-pick, workflow dispatch or dynamic upstream comparison
+was performed.
+
+| Upstream commit | Local disposition |
+|---|---|
+| `e44dd089281c4436bb9a5253a356cb200f6d984d` | Adopted with bounds and wire-length accounting: `Torrents.h` now uses a linearly decaying peer rate (`PEER_RATE_DECAY_TIME = 10000` ms), `DecayPeerRateByElapsed`/`DecayPeerRateAt` and `AddPeerRateSample`; every applied downloaded block and every successfully sent piece commits the actual payload length to the decaying rate instead of waiting for a fixed sampling window. The helper splits multiplication to avoid overflow, preserves the last rate on a non-monotonic timestamp, and resets stale timestamps when choke/not-interested clears a direction. The old `UpdateIdleRates`, sampling counters and fields were removed; `test-torrents-scheduler` pins the decay arithmetic, actual-length contribution, clock regression and large-value bounds. |
+| `faa91061690f7f404bc018d1d5c02379f6a3b83f` | Merge pull request #2727 carrying `e44dd08`; merge-only, no independent tree change or conflict resolution beyond the classified source commit. |
+
+Status: Implemented / static; Pending CI compilation and Pending CI tests.
+No upstream source tree is vendored, no release metadata changes and no
+local package, build, test or dynamic upstream comparison is claimed.
 
 ## Java master reference review (`c594169`, 2026-12-25, static)
 

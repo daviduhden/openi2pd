@@ -5442,8 +5442,6 @@ namespace torrents
 		m_UploadRate = 0;
 		m_LastBlockDownloadTimestamp = 0;
 		m_LastBlockUploadTimestamp = 0;
-		m_ReceivedSinceLastTimestamp = 0;
-		m_SentSinceLastTimestamp = 0;
 	}
 
 	void PeerConnection::TorrentComplete ()
@@ -5569,9 +5567,6 @@ namespace torrents
 		if (m_IsEstablished && m_RemoteMsgIDI2PPEX && ts > m_LastPEXTime + PEER_PEX_SEND_INTERVAL) NotifyPEXPeers ();
 		if (m_IsEstablished)
 		{
-			// A rate sampled while blocks moved must not be reported forever
-			// after the transfer stopped.
-			UpdateIdleRates (ts);
 			// Java PeerCheckerTask disconnects when max(lastSent,
 			// lastRcvd) silence exceeds MAX_SEED_INACTIVE for a seed we do
 			// not want, otherwise MAX_INACTIVE.
@@ -5615,31 +5610,6 @@ namespace torrents
 				}
 			}
 		}
-	}
-
-	void PeerConnection::UpdateIdleRates (uint64_t nowSeconds)
-	{
-		// The last accounted block is the only traffic timestamp a rate has.
-		// A direction that never moved a block has no rate to decay.
-		const auto decay = [nowSeconds] (uint64_t & rate, uint64_t & lastBlockTimestamp, size_t & sinceLastTimestamp)
-		{
-			if (!rate || !lastBlockTimestamp) return;
-			const auto lastSeconds = lastBlockTimestamp / 1000;
-			if (nowSeconds <= lastSeconds) return;
-			const auto decayed = DecayPeerRate (rate, nowSeconds - lastSeconds);
-			if (decayed == rate) return;
-			rate = decayed;
-			if (!rate)
-			{
-				// Nothing is left to decay: drop the stale window so the next
-				// block starts a fresh sample instead of averaging against a
-				// long idle interval, which would report a far too low rate.
-				lastBlockTimestamp = 0;
-				sinceLastTimestamp = 0;
-			}
-		};
-		decay (m_DownloadRate, m_LastBlockDownloadTimestamp, m_ReceivedSinceLastTimestamp);
-		decay (m_UploadRate, m_LastBlockUploadTimestamp, m_SentSinceLastTimestamp);
 	}
 
 	void PeerConnection::StreamReceive ()
@@ -5819,6 +5789,7 @@ namespace torrents
 			case eMessageTypeNotInterested:
 				m_IsRemoteInterested = false;
 				m_UploadRate = 0;
+				m_LastBlockUploadTimestamp = 0;
 				if (m_Torrent) m_Torrent->RefreshUploadSlots ();
 				break;
 			case eMessageTypeHave: HandleHaveMsg (m_ReceiveBuffer + offset + 1, msgLen - 1); break;
@@ -6246,20 +6217,10 @@ namespace torrents
 		const auto accounted = BlockTransferBytes (len);
 		m_Downloaded += accounted;
 		m_Torrent->AddDownloaded (accounted);
-		auto ts = i2p::util::GetMonotonicMilliseconds ();
-		if (m_LastBlockDownloadTimestamp)
-		{
-			m_ReceivedSinceLastTimestamp += accounted;
-			auto delta = ts - m_LastBlockDownloadTimestamp;
-			if (delta >= BANDWIDTH_RATE_SAMPLING_INTERVAL)
-			{
-				m_DownloadRate = m_ReceivedSinceLastTimestamp * 1000 / delta;
-				m_LastBlockDownloadTimestamp = ts;
-				m_ReceivedSinceLastTimestamp = 0;
-			}
-		}
-		else
-			m_LastBlockDownloadTimestamp = ts;
+		const auto ts = i2p::util::GetMonotonicMilliseconds ();
+		m_DownloadRate = AddPeerRateSample (m_DownloadRate,
+			m_LastBlockDownloadTimestamp, ts, accounted);
+		m_LastBlockDownloadTimestamp = ts;
 	}
 
 	void PeerConnection::SendPieceMsg (uint32_t index, uint32_t offset, const uint8_t * data, size_t len)
@@ -6281,21 +6242,12 @@ namespace torrents
 				if (!ecode && s->m_Stream)
 				{
 					s->ProcessUploadRequests ();
-					// update stats
-					auto ts = i2p::util::GetMonotonicMilliseconds ();
-					if (s->m_LastBlockUploadTimestamp)
-					{
-						s->m_SentSinceLastTimestamp += blockLength;
-						auto delta = ts - s->m_LastBlockUploadTimestamp;
-						if (delta >= BANDWIDTH_RATE_SAMPLING_INTERVAL)
-						{
-							s->m_UploadRate = s->m_SentSinceLastTimestamp * 1000 / delta;
-							s->m_LastBlockUploadTimestamp = ts;
-							s->m_SentSinceLastTimestamp = 0;
-						}
-					}
-					else
-						s->m_LastBlockUploadTimestamp = ts;
+					// Charge the actual sent block length to the decaying
+					// upload rate rather than the nominal request size.
+					const auto ts = i2p::util::GetMonotonicMilliseconds ();
+					s->m_UploadRate = AddPeerRateSample (s->m_UploadRate,
+						s->m_LastBlockUploadTimestamp, ts, blockLength);
+					s->m_LastBlockUploadTimestamp = ts;
 				}
 				else
 					s->Terminate ();
@@ -6655,6 +6607,7 @@ namespace torrents
 			queued.splice (queued.end (), m_IncomingRequestsQueue);
 			m_IsRemoteChoked = true;
 			m_UploadRate = 0;
+			m_LastBlockUploadTimestamp = 0;
 			SendChokeMsg ();
 			// BEP 6 requires explicit rejections after choke. This router
 			// advertises no upload Allowed Fast set, so no piece is exempt.
@@ -6696,6 +6649,7 @@ namespace torrents
 		if (!m_IsFast) ReleaseOutgoingRequests ();
 		m_LastRequestedPieceIndex = -1;
 		m_DownloadRate = 0;
+		m_LastBlockDownloadTimestamp = 0;
 	}
 
 	void PeerConnection::HandleSuggestPieceMsg (const uint8_t * buf, size_t len)
