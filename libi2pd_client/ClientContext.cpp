@@ -1774,8 +1774,10 @@ namespace client
 		{
 			using Path = boost::property_tree::ptree::path_type;
 			const std::string name (key);
-			if (auto value = section.second.get_optional<std::string> (Path (name, '/'))) return value;
-			if (auto value = section.second.get_optional<std::string> (Path ("option." + name, '/'))) return value;
+			if (auto value = section.second.template get_optional<std::string> (Path (name, '/')))
+				return std::optional<std::string> (*value);
+			if (auto value = section.second.template get_optional<std::string> (Path ("option." + name, '/')))
+				return std::optional<std::string> (*value);
 			return std::nullopt;
 		};
 		if (auto value = readRaw (I2CP_PARAM_STREAMING_LIMIT_ACTION))
