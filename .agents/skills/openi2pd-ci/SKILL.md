@@ -1011,6 +1011,12 @@ and termination stack still do not identify the failing initializer.
   `workflow_dispatch` and agents never dispatch, rerun or watch runs.
   Record exact run IDs/SHAs/artifacts and keep historical validation
   separate from current worktree state.
+  Manual-only repository workflows do not prove a push is quiet: verify
+  read-only `gh api repos/<owner>/<repo>/code-scanning/default-setup`
+  before publishing. While GitHub-managed CodeQL default setup remains
+  configured, a push can start an automatic scan outside repository
+  scope; leave commits local and record the pending push instead of
+  disabling or reconfiguring remote security without authorization.
 
 ## Do not
 

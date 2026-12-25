@@ -971,3 +971,24 @@ Other Java master entries reviewed in the window are mostly Jetty/Susimail/
 console/eepsite/build, Android/i2psnark UI, and other hardening changes that do
 not map to the current fork's native surfaces; they remain unported unless a
 separate proposal is approved. No new release or tag was created.
+
+## Java master reference review (`9b12ffe`, 2026-12-25, static)
+
+A read-only follow-up reviewed `c594169716a5f345061c6defda0f400c3b8e60ae`
+through `9b12ffe29ca966b70f12aa2004235d5bc5639161` (six single-parent
+commits and no merge commits). The stable comparison target remains
+`i2p-2.14.1` at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; this window is
+future and experimental context only. No Java tree is vendored, built or
+executed, and no merge or cherry-pick was performed.
+
+| Java master commit | Local disposition |
+|---|---|
+| `2d7e8653409a8196c95a7346cc30b7d17c9bdcd7` | Already equivalent: native `TunnelEndpoint` fragment reassembly owns messages through `shared_ptr` and a periodic cleanup sweep rather than Java's pooled-buffer manual release/per-message timer, so there is no double-free or throw path to port. |
+| `3139cf963772037d697c85e17b30d4cf0a10ddce` | Web/eepsite-only Jetty SSL configuration is incompatible with the native no-web-console policy. The TLS protocol-exclusion portion is already equivalent: native reseed, address-book subscription, I2PControl, server-tunnel and local client TLS contexts set a TLS 1.2 floor and exclude legacy protocols. |
+| `9e0c78aa8c6f2bb9b45a9524cc9a98cb7168448f` | Adaptation needed but not yet implemented: Java's SSU2 firewall keepalive pings all IPv4 peers in slices when symmetric NATted, while native `SSU2Server` lacks the general firewall-keepalive loop. A later proposal must define status/family mapping, published-port checks, bounded slicing and a ping path that does not extend idle termination. |
+| `3ee22ea2fc57cea1a16572dd0c9f1e3d05a21780` | Already equivalent / not applicable: native's only pre-generated key supplier is `X25519KeysPairSupplier`, which uses `std::jthread`/stop tokens and joins before clearing; the Java ML-KEM/ElGamal lazy key factories, `ECIESAEADEngine` and `RatchetSKM` do not exist natively. A future regression may pin immediate start/stop. |
+| `7aa1d6a4a03d0b6b01c4ba49eb00d9eb9abd846c` | Already equivalent / not applicable: native graceful-shutdown draining is state on the daemon and has no dedicated shutdown-detector thread to interrupt. |
+| `9b12ffe29ca966b70f12aa2004235d5bc5639161` | Adaptation proposed: Java now answers non-self cached RouterInfo lookups only when the router is floodfill (`answerAllQueries`), while own RouterInfo and LeaseSet replies remain unchanged. Native `NetDb::HandleDatabaseLookupMsg` still replies from any non-floodfill router; gate the cached non-self RI branch on `context.IsFloodfill()`, retain self/freshness/LeaseSet behavior and add controlled lookup tests. This is future-master hardening, not a 2.14.1 gap. |
+
+Status: read-only review and dispositions only; no source change is claimed
+by this upstream-sync entry and no dynamic validation exists.
