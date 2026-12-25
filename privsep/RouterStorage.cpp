@@ -443,7 +443,7 @@ struct RouterStorageClient::Impl
 			::close (frame.fd);
 			frame.fd = -1;
 		}
-		const auto & message = frame.message;
+		auto & message = frame.message;
 		auto scrub = i2p::modern::ScopeExit ([&] () noexcept
 			{
 				if (!message.payload.empty ()) OPENSSL_cleanse (message.payload.data (), message.payload.size ());
