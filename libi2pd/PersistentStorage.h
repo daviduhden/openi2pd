@@ -71,7 +71,8 @@ enum class StorageArtifact : uint8_t
 	TunnelProfile,
 	TunnelIdentity,
 	TrafficArchive,
-	FamilyReference
+	FamilyReference,
+	I2PControlCredential
 };
 inline constexpr char FAMILY_REFERENCE_LEAF[] = "family-membership-v1";
 inline constexpr size_t FAMILY_REFERENCE_MAX = 4 + 32 + 1 + 64;
@@ -79,6 +80,12 @@ inline constexpr std::string_view FAMILY_REFERENCE_ABSENT = "FAM0";
 inline constexpr char TRAFFIC_ARCHIVE_LEAF[] = "traffic-history-v1";
 inline constexpr size_t TRAFFIC_ARCHIVE_SIZE = 392;
 inline constexpr std::string_view TRAFFIC_ARCHIVE_ABSENT = "OIH0";
+/// Fixed private leaf for the hashed I2PControl credential. The
+/// worker synthesizes the absence marker only for ENOENT at the leaf
+/// and rejects a stored file with that exact content.
+inline constexpr char I2P_CONTROL_CREDENTIAL_LEAF[] = "i2pcontrol.passwd";
+inline constexpr size_t I2P_CONTROL_CREDENTIAL_MAX = 1024;
+inline constexpr std::string_view I2P_CONTROL_CREDENTIAL_ABSENT = "I2P0";
 using ArtifactWriter
 	= std::function<bool (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)>;
 using ArtifactRemover = std::function<bool (StorageArtifact kind, std::string_view name)>;
@@ -94,7 +101,7 @@ constexpr size_t PROFILE_CACHE_LIMIT = 16384;
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
 {
-	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::FamilyReference;
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::I2PControlCredential;
 }
 
 /// Managed identities and profile tombstones survive retirement.
@@ -135,6 +142,7 @@ inline constexpr std::string_view PROFILE_CACHE_INPUT = "pp-";
 /// directory component is the fixed family directory.
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
+	if (name == I2P_CONTROL_CREDENTIAL_LEAF) return { 21, I2P_CONTROL_CREDENTIAL_MAX };
 	if (name == FAMILY_REFERENCE_LEAF) return { 20, FAMILY_REFERENCE_MAX };
 	if (name == TRAFFIC_ARCHIVE_LEAF) return { 19, TRAFFIC_ARCHIVE_SIZE };
 	if (name == "lease-access") return { 1, 512 };
@@ -203,6 +211,8 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 	case StorageArtifact::FamilyReference:
 		return name == FAMILY_REFERENCE_LEAF && size >= 70 && size <= FAMILY_REFERENCE_MAX;
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF && size == TRAFFIC_ARCHIVE_SIZE;
+	case StorageArtifact::I2PControlCredential:
+		return name == I2P_CONTROL_CREDENTIAL_LEAF && size > 0 && size <= I2P_CONTROL_CREDENTIAL_MAX;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
 	case StorageArtifact::RouterInfoCache: return size && size <= ROUTER_CACHE_LIMIT;

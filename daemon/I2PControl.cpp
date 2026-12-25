@@ -23,6 +23,7 @@
 #include <vector>
 #include <sstream>
 #include <iomanip>
+#include <utility>
 #include <openssl/x509.h>
 #include <openssl/bn.h>
 #include <openssl/rsa.h>
@@ -43,6 +44,7 @@
 #include <boost/algorithm/string.hpp>
 
 #include "FS.h"
+#include "Modern.h"
 #include "PersistentStorage.h"
 #include "Base.h"
 #include "Crypto.h"
@@ -141,13 +143,38 @@ namespace client
 		, m_ShutdownTimer (m_Service)
 	{
 		// Validate the credentials before binding anything: a rejected
-		// startup must not leave a socket behind.
-		i2p::config::GetOption ("i2pcontrol.password", m_Password);
-		if (m_Password.empty ()) throw std::invalid_argument ("I2PControl password must not be empty");
-		if (port && m_Password == I2P_CONTROL_DEFAULT_PASSWORD)
+		// startup must not leave a socket behind. The native artifact is
+		// PBKDF2-HMAC-SHA256, not Java I2PControl.conf bcrypt.
+		const bool delegatedStorage = i2p::data::RequiresArtifactStorage ();
+		// A delegated service keeps no direct path, so a later write can
+		// never fall back to the local filesystem.
+		m_CredentialPath
+			= delegatedStorage ? std::string{} : i2p::fs::DataDirPath (I2P_CONTROL_CREDENTIAL_LEAF);
+		auto bootstrap = BootstrapI2PControlCredential (delegatedStorage, m_CredentialPath,
+			[] (std::string & legacyPassword) {
+				i2p::config::GetOption ("i2pcontrol.password", legacyPassword);
+			},
+			I2P_CONTROL_DEFAULT_PASSWORD);
+		switch (bootstrap.status)
+		{
+		case I2PControlCredentialBootstrapStatus::InvalidArtifact:
+			throw std::runtime_error ("I2PControl credential artifact is invalid");
+		case I2PControlCredentialBootstrapStatus::EmptyLegacyPassword:
+			throw std::invalid_argument ("I2PControl password must not be empty");
+		case I2PControlCredentialBootstrapStatus::InvalidLegacyPassword:
+			throw std::invalid_argument ("I2PControl password is invalid");
+		case I2PControlCredentialBootstrapStatus::ProviderFailure:
+			throw std::runtime_error ("I2PControl cannot derive its password credential");
+		case I2PControlCredentialBootstrapStatus::Ok: break;
+		}
+		m_CredentialState.credential = std::move (bootstrap.credential);
+		m_CredentialState.hasArtifact = bootstrap.fromArtifact;
+		m_CredentialState.locked = false;
+		m_DefaultPassword = bootstrap.isDefaultPassword;
+		if (port && m_DefaultPassword)
 		{
 			auto listenAddress = boost::asio::ip::make_address (address);
-			if (!listenAddress.is_loopback ())
+			if (!I2PControlAllowsDefaultPassword (true, listenAddress.is_loopback (), false, m_DefaultPassword))
 				throw std::invalid_argument ("I2PControl refuses a non-loopback listener with the default password");
 		}
 		// A local socket is protected by its mode and its peer-user check.
@@ -155,7 +182,7 @@ namespace client
 		// refuses the default password so a non-default password remains the
 		// gate; this check applies only when local sockets are available.
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
-		if (!port && !I2P_CONTROL_LOCAL_PEER_AUTH && m_Password == I2P_CONTROL_DEFAULT_PASSWORD)
+		if (!port && !I2PControlAllowsDefaultPassword (false, false, I2P_CONTROL_LOCAL_PEER_AUTH, m_DefaultPassword))
 			throw std::invalid_argument (
 				"I2PControl refuses a local socket without peer credentials and the default password");
 #endif
@@ -927,7 +954,12 @@ namespace client
 		if (!ParseUnsignedDecimal (*apiValue, api) || api != I2P_CONTROL_SUPPORTED_API)
 			throw I2PControlError (I2P_CONTROL_ERROR_API_UNSUPPORTED, "I2PControl API version not supported");
 		// The password is never logged or formatted anywhere in this handler.
-		const auto password = params.get<std::string> ("Password", "");
+		std::string password = params.get<std::string> ("Password", "");
+		auto wipePassword = i2p::modern::ScopeExit ([&password] () noexcept
+			{
+				if (!password.empty ()) OPENSSL_cleanse (password.data (), password.size ());
+				password.clear ();
+			});
 		LogPrint (eLogDebug, "I2PControl: Authenticate API=", api);
 		const auto now = i2p::util::GetSecondsSinceEpoch ();
 		PurgeExpiredTokens (now);
@@ -942,9 +974,12 @@ namespace client
 			throw I2PControlError (I2P_CONTROL_ERROR_RATE_LIMITED, "Too many authentication attempts");
 		}
 		++m_AuthenticationsInWindow;
-		const bool isValid = password.size () == m_Password.size ()
-			&& CRYPTO_memcmp (password.data (), m_Password.data (), m_Password.size ()) == 0;
-		if (!isValid)
+		if (m_CredentialState.locked)
+		{
+			LogPrint (eLogError, "I2PControl: Authentication unavailable while credential state is uncertain");
+			throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Authentication is unavailable");
+		}
+		if (!m_CredentialState.credential.Verify (password))
 		{
 			LogPrint (eLogError, "I2PControl: Authenticate - Invalid password");
 			throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PASSWORD, "Invalid password");
@@ -1011,32 +1046,59 @@ namespace client
 	void I2PControlService::I2PControlHandler (const boost::property_tree::ptree & params, std::ostringstream & results)
 	{
 		bool first = true;
+		bool handled = false;
+		bool settingsSaved = false;
 		for (auto & it : params)
 		{
 			LogPrint (eLogDebug, "I2PControl: I2PControl request");
 			auto it1 = m_I2PControlHandlers.find (it.first);
 			if (it1 != m_I2PControlHandlers.end ())
 			{
-				(this->*(it1->second)) (it.second.data ());
+				const bool saved = (this->*(it1->second)) (it.second.data ());
 				if (!first) results << ",";
 				first = false;
 				InsertParam (results, it.first, "");
+				handled = true;
+				settingsSaved = settingsSaved || saved;
 			}
 			else
 				LogPrint (eLogError, "I2PControl: I2PControl unknown request");
 		}
+		if (handled) AppendI2PControlSettingsSaved (results, first, settingsSaved);
 	}
 
-	void I2PControlService::PasswordHandler (const std::string & value)
+	bool I2PControlService::PasswordHandler (const std::string & value)
 	{
-		if (value.empty () || value == I2P_CONTROL_DEFAULT_PASSWORD)
+		const auto status
+			= ChangeI2PControlPassword (m_CredentialState, m_CredentialPath, value);
+		switch (status)
 		{
-			LogPrint (eLogWarning, "I2PControl: Refusing an empty or default administrative password");
-			return;
+		case I2PControlPasswordChangeStatus::Saved:
+			m_DefaultPassword = m_CredentialState.credential.Verify (I2P_CONTROL_DEFAULT_PASSWORD);
+			m_Tokens.clear ();
+			LogPrint (eLogInfo, "I2PControl: Administrative password changed");
+			return true;
+		case I2PControlPasswordChangeStatus::Unchanged:
+			LogPrint (eLogInfo, "I2PControl: Administrative password unchanged");
+			return false;
+		case I2PControlPasswordChangeStatus::InvalidPassword:
+			LogPrint (eLogWarning, "I2PControl: Refusing an invalid or default administrative password");
+			throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Invalid administrative password");
+		case I2PControlPasswordChangeStatus::Locked:
+			LogPrint (eLogError, "I2PControl: Password change unavailable while credential state is uncertain");
+			throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Password change is unavailable");
+		case I2PControlPasswordChangeStatus::ProviderFailure:
+		case I2PControlPasswordChangeStatus::EncodeFailure:
+			LogPrint (eLogError, "I2PControl: Unable to create password credential");
+			throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Unable to create password credential");
+		case I2PControlPasswordChangeStatus::WriteFailed:
+			LogPrint (eLogError, "I2PControl: Unable to persist password change");
+			throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Unable to persist password change");
+		case I2PControlPasswordChangeStatus::WriteAmbiguous:
+			LogPrint (eLogError, "I2PControl: Password change state is uncertain; restart required");
+			throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Password change state is uncertain; restart required");
 		}
-		LogPrint (eLogWarning, "I2PControl: Administrative password changed; update the configuration to persist it");
-		m_Password = value;
-		m_Tokens.clear ();
+		throw I2PControlError (I2P_CONTROL_ERROR_INTERNAL, "Password change is unavailable");
 	}
 
 	// RouterManager

@@ -36,7 +36,7 @@ namespace
 	// a failing worker cannot turn a persistence pass into unbounded log
 	// output.
 	constexpr uint64_t ARTIFACT_LOG_INTERVAL_MS = 60 * 1000;
-	std::array<std::atomic<uint64_t>, 13> artifactLogNotBefore { };
+	std::array<std::atomic<uint64_t>, 14> artifactLogNotBefore { };
 
 	uint64_t SteadyMilliseconds ()
 	{
@@ -62,6 +62,7 @@ namespace
 		case StorageArtifact::TunnelIdentity: return 10;
 		case StorageArtifact::TrafficArchive: return 11;
 		case StorageArtifact::FamilyReference: return 12;
+		case StorageArtifact::I2PControlCredential: return 13;
 		}
 		return 0;
 	}
@@ -82,6 +83,7 @@ namespace
 		case StorageArtifact::TrafficArchive:
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions:
+		case StorageArtifact::I2PControlCredential:
 		case StorageArtifact::DestinationKeys: return true;
 		}
 		return false;
@@ -166,7 +168,8 @@ namespace
 		case StorageArtifact::FamilyReference:
 		case StorageArtifact::TrafficArchive:
 		case StorageArtifact::NetworkPlan:
-		case StorageArtifact::Subscriptions: return i2p::fs::DataDirPath (encoded);
+		case StorageArtifact::Subscriptions:
+		case StorageArtifact::I2PControlCredential: return i2p::fs::DataDirPath (encoded);
 		case StorageArtifact::DestinationKeys: return i2p::fs::DataDirPath ("destinations", encoded + ".dat");
 		}
 		return { };
@@ -184,9 +187,11 @@ namespace
 				return false;
 		}
 		const std::string_view contents (bytes.empty () ? "" : reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
-		// Destination keys are secret material: the direct fallback keeps the
-		// private mode the worker uses and replaces the file atomically.
-		if (kind == StorageArtifact::DestinationKeys || UsesArtifactChunks (kind))
+		// Destination keys and the credential artifact are secret
+		// material: the direct fallback keeps the private mode the
+		// worker uses and replaces the file atomically.
+		if (kind == StorageArtifact::DestinationKeys || kind == StorageArtifact::I2PControlCredential
+			|| UsesArtifactChunks (kind))
 			return i2p::fs::AtomicWritePrivate (path, contents);
 		return i2p::fs::AtomicWrite (path, contents);
 	}
@@ -194,7 +199,8 @@ namespace
 	bool DirectRemoveArtifact (StorageArtifact kind, std::string_view name)
 	{
 		const auto path = DirectArtifactPath (kind, name);
-		if (kind == StorageArtifact::TrafficArchive || kind == StorageArtifact::FamilyReference)
+		if (kind == StorageArtifact::TrafficArchive || kind == StorageArtifact::FamilyReference
+			|| kind == StorageArtifact::I2PControlCredential)
 		{
 			std::error_code ec;
 			const auto status = std::filesystem::symlink_status (path, ec);
@@ -269,6 +275,7 @@ const char * StorageArtifactName (StorageArtifact kind)
 	case StorageArtifact::TunnelIdentity: return "tunnel-identity";
 	case StorageArtifact::TrafficArchive: return "traffic-archive";
 	case StorageArtifact::FamilyReference: return "family-reference";
+	case StorageArtifact::I2PControlCredential: return "i2pcontrol-credential";
 	case StorageArtifact::NetworkPlan: return "network-plan";
 	case StorageArtifact::Subscriptions: return "subscriptions";
 	}
@@ -288,6 +295,7 @@ bool IsValidArtifactName (StorageArtifact kind, std::string_view name)
 	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name);
 	case StorageArtifact::FamilyReference: return name == FAMILY_REFERENCE_LEAF;
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF;
+	case StorageArtifact::I2PControlCredential: return name == I2P_CONTROL_CREDENTIAL_LEAF;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case StorageArtifact::AddressBookState: return IsAddressBookState (name);

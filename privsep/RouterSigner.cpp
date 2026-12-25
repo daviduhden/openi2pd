@@ -14,6 +14,7 @@
 #include "Modern.h"
 #include "Signature.h"
 #include "Timestamp.h"
+#include <openssl/crypto.h>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -92,7 +93,7 @@ namespace
 						m_Child.ChannelFd ().Close ();
 						try
 						{
-							m_Child.Stop ();
+							m_Child.Stop (500);
 						}
 						catch (...)
 						{
@@ -151,8 +152,8 @@ namespace
 			catch (...)
 			{
 			}
-			m_Ready = false;
-			m_Child.ChannelFd ().Close ();
+			if (!signature.empty ()) OPENSSL_cleanse (signature.data (), signature.size ());
+			RetireWorkerLocked ();
 			return false;
 		}
 
@@ -170,11 +171,15 @@ namespace
 				payload.WriteBytes (input.Payload ());
 				bool refused = false;
 				if (Exchange (MessageType::SignSSU2, payload.Data (), -1, signature, &refused)) return true;
-				if (refused) return false;
+				if (refused)
+				{
+					if (!signature.empty ()) OPENSSL_cleanse (signature.data (), signature.size ());
+					return false;
+				}
 			}
 			catch (...) { }
-			m_Ready = false;
-			m_Child.ChannelFd ().Close ();
+			if (!signature.empty ()) OPENSSL_cleanse (signature.data (), signature.size ());
+			RetireWorkerLocked ();
 			return false;
 		}
 
@@ -183,12 +188,41 @@ namespace
 			std::lock_guard lock (m_Mutex);
 			if (m_Retired) return;
 			m_Retired = true;
-			m_Ready = false;
-			m_Child.ChannelFd ().Close ();
-			m_Child.Stop ();
+			RetireWorkerLocked ();
+		}
+
+		long WorkerPid ()
+		{
+			std::lock_guard lock (m_Mutex);
+			return static_cast<long> (m_Child.Pid ());
 		}
 
 	private:
+		/*
+		 * Retire a failed or stopped worker immediately under a bounded
+		 * stop budget. The caller holds m_Mutex; the failed state and this
+		 * object's generation remain terminal for this run.
+		 */
+		void RetireWorkerLocked () noexcept
+		{
+			m_Ready = false;
+			m_Child.ChannelFd ().Close ();
+			try
+			{
+				m_Child.Stop (500);
+			}
+			catch (...)
+			{
+				try
+				{
+					m_Child.Disown ();
+				}
+				catch (...)
+				{
+				}
+			}
+		}
+
 		bool Exchange (MessageType type, const std::string & data, int file, std::span<uint8_t> output,
 			bool * refused = nullptr)
 		{
@@ -226,6 +260,13 @@ namespace
 std::shared_ptr<i2p::data::RouterInfoSigner> MakeRouterSigner (std::string keyFile, bool allowSSU2)
 {
 	return std::make_shared<SignerClient> (std::move (keyFile), allowSSU2);
+}
+
+long RouterSignerWorkerPid (const std::shared_ptr<i2p::data::RouterInfoSigner> & signer)
+{
+	if (!signer) return -1;
+	auto * client = dynamic_cast<SignerClient *> (signer.get ());
+	return client ? client->WorkerPid () : -1;
 }
 
 int RunRouterSigner (int fd)

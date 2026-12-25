@@ -206,6 +206,57 @@ int main (int argc, char ** argv)
 		assert (!client.ReadPrivate (name, record));
 		assert (client.Remove (kind, name));
 	}
+	{
+		const auto kind = StorageArtifact::I2PControlCredential;
+		const auto name = i2p::data::I2P_CONTROL_CREDENTIAL_LEAF;
+		const auto payload = Bytes (23, 200);
+		std::array<char, i2p::data::I2P_CONTROL_CREDENTIAL_MAX> record {};
+		const auto marker = i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT;
+		assert (client.ReadPrivate (name, record) == marker.size ());
+		assert (std::string_view (record.data (), marker.size ()) == marker);
+		assert (!client.Write (kind, "i2pcontrol.cert", payload));
+		assert (!client.Write (kind, "../i2pcontrol.passwd", payload));
+		assert (!client.Write (kind, name, { }));
+		assert (!client.Write (kind, name, Bytes (23, i2p::data::I2P_CONTROL_CREDENTIAL_MAX + 1)));
+		assert (client.Write (kind, name, payload));
+		const auto path = root / name;
+		struct stat status { };
+		assert (::stat (path.c_str (), &status) == 0);
+		assert ((status.st_mode & 0777) == 0600);
+		assert (status.st_nlink == 1);
+		std::vector<uint8_t> read;
+		assert (ReadBack (path, read) && read == payload);
+		assert (client.ReadPrivate (name, record) == payload.size ());
+		assert (std::string_view (record.data (), payload.size ())
+			== std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
+		for (const auto & entry : std::filesystem::directory_iterator (root))
+			assert (entry.path ().filename ().string ().find (".openi2pd-artifact-") == std::string::npos);
+		// A non-private target, symlink or hardlink is refused.
+		assert (!::chmod (path.c_str (), 0644));
+		assert (!client.ReadPrivate (name, record));
+		assert (!::chmod (path.c_str (), 0600));
+		assert (client.Remove (kind, name));
+		assert (!std::filesystem::exists (path));
+		// An existing file cannot spoof the absence marker.
+		{
+			std::ofstream out (path, std::ios::binary);
+			out.write (marker.data (), static_cast<std::streamsize> (marker.size ()));
+		}
+		assert (!::chmod (path.c_str (), 0600));
+		assert (!client.ReadPrivate (name, record));
+		assert (client.Remove (kind, name));
+		std::filesystem::create_symlink ("absent", path);
+		assert (!client.Write (kind, name, payload));
+		assert (!client.ReadPrivate (name, record));
+		std::filesystem::remove (path);
+		assert (client.Write (kind, name, payload));
+		std::filesystem::create_hard_link (path, root / "credential-alias");
+		assert (!client.ReadPrivate (name, record));
+		assert (!client.Remove (kind, name));
+		std::filesystem::remove (root / "credential-alias");
+		assert (client.Remove (kind, name));
+		assert (!std::filesystem::exists (path));
+	}
 	// Managed identity leaves survive profile changes and removal.
 	{
 		const auto base = "managed-" + std::string (32, 'f');

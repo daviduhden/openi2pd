@@ -263,6 +263,11 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	bool requireSigner = false;
 	i2p::config::GetOption ("privsep.routersigner", requireSigner);
 	if (requireSigner && !signer) throw std::runtime_error ("Router: required signing worker unavailable");
+	bool requireStorage = false;
+	i2p::config::GetOption ("privsep.routerstorage", requireStorage);
+	// Delegated signing or storage never falls back to direct key reads.
+	if ((requireStorage || requireSigner || signer) && !i2p::data::GetRouterPersistenceReader ())
+		throw std::runtime_error ("Router: delegated router storage reader unavailable");
 	if (signer)
 	{
 		bool useSSU2 = true;
@@ -1934,6 +1939,12 @@ bool RouterContext::Load ()
 	};
 	using Slot = i2p::data::RouterPersistentFile;
 	const auto reader = i2p::data::GetRouterPersistenceReader ();
+	bool requireStorage = false, requireSigner = false;
+	i2p::config::GetOption ("privsep.routerstorage", requireStorage);
+	i2p::config::GetOption ("privsep.routersigner", requireSigner);
+	// A configured isolation mode must not fall through to direct reads.
+	if (!reader && (requireStorage || requireSigner || m_RouterSigner))
+		throw std::runtime_error ("Router: delegated router storage reader unavailable");
 	const auto load = [&] (Slot file, std::span<uint8_t> output) -> size_t
 	{
 		if (reader)

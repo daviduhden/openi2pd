@@ -311,6 +311,7 @@ namespace
 		case i2p::data::StorageArtifact::TrafficArchive:
 		case i2p::data::StorageArtifact::NetworkPlan:
 		case i2p::data::StorageArtifact::Subscriptions:
+		case i2p::data::StorageArtifact::I2PControlCredential:
 			out = { ".", { }, base };
 			return true;
 		case i2p::data::StorageArtifact::RouterInfoCache:
@@ -536,10 +537,14 @@ namespace
 			}
 			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) };
 			if (file.value < 0 && errno == ENOENT && (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
-				|| selector == i2p::data::FAMILY_REFERENCE_LEAF))
+				|| selector == i2p::data::FAMILY_REFERENCE_LEAF
+				|| selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF))
 			{
 				const auto absent = selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
-					? i2p::data::TRAFFIC_ARCHIVE_ABSENT : i2p::data::FAMILY_REFERENCE_ABSENT;
+					? i2p::data::TRAFFIC_ARCHIVE_ABSENT
+					: (selector == i2p::data::FAMILY_REFERENCE_LEAF
+							? i2p::data::FAMILY_REFERENCE_ABSENT
+							: i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT);
 				bytes.assign (absent.begin (), absent.end ());
 				return true;
 			}
@@ -574,7 +579,7 @@ namespace
 			const auto tail = ::read (file.value, &extra, 1);
 			OPENSSL_cleanse (&extra, 1);
 			struct stat after {};
-			return tail == 0 && !::fstat (file.value, &after) && after.st_size == st.st_size
+			const bool stable = tail == 0 && !::fstat (file.value, &after) && after.st_size == st.st_size
 				&& after.st_mode == st.st_mode && after.st_uid == st.st_uid && after.st_nlink == 1
 #ifdef __APPLE__
 				&& after.st_mtimespec.tv_sec == st.st_mtimespec.tv_sec
@@ -585,6 +590,15 @@ namespace
 				&& after.st_mtim.tv_sec == st.st_mtim.tv_sec && after.st_mtim.tv_nsec == st.st_mtim.tv_nsec
 				&& after.st_ctim.tv_sec == st.st_ctim.tv_sec && after.st_ctim.tv_nsec == st.st_ctim.tv_nsec;
 #endif
+			if (!stable) return false;
+			// An existing credential file cannot spoof the absence marker
+			// that is synthesized only for ENOENT at the fixed leaf.
+			if (selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
+				&& bytes.size () == i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT.size ()
+				&& std::equal (bytes.begin (), bytes.end (),
+					i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT.begin ()))
+				return false;
+			return true;
 		}
 	};
 
@@ -627,7 +641,8 @@ namespace
 		~PendingArtifact ()
 		{
 			if (kind == static_cast<uint8_t> (i2p::data::StorageArtifact::GarlicTags)
-				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::TunnelIdentity))
+				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::TunnelIdentity)
+				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::I2PControlCredential))
 			{
 				volatile char * p = data.get ();
 				for (size_t i = 0; i < used; ++i) p[i] = 0;
@@ -710,6 +725,7 @@ bool IsKnownArtifactKind (uint8_t kind)
 	case i2p::data::StorageArtifact::TrafficArchive:
 	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions:
+	case i2p::data::StorageArtifact::I2PControlCredential:
 	case i2p::data::StorageArtifact::DestinationKeys: return true;
 	}
 	return false;
@@ -731,7 +747,8 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::FamilyReference:
 	case i2p::data::StorageArtifact::TrafficArchive:
 	case i2p::data::StorageArtifact::NetworkPlan:
-	case i2p::data::StorageArtifact::Subscriptions: return ".";
+	case i2p::data::StorageArtifact::Subscriptions:
+	case i2p::data::StorageArtifact::I2PControlCredential: return ".";
 	}
 	return nullptr;
 }
@@ -762,6 +779,8 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 	case i2p::data::StorageArtifact::TunnelIdentity: return i2p::data::IsManagedLeaf (kind, name);
 	case i2p::data::StorageArtifact::FamilyReference: return name == i2p::data::FAMILY_REFERENCE_LEAF;
 	case i2p::data::StorageArtifact::TrafficArchive: return name == i2p::data::TRAFFIC_ARCHIVE_LEAF;
+	case i2p::data::StorageArtifact::I2PControlCredential:
+		return name == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF;
 	case i2p::data::StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case i2p::data::StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case i2p::data::StorageArtifact::AddressBookState: return i2p::data::IsAddressBookState (name);

@@ -13,6 +13,8 @@
  *
  */
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
@@ -20,6 +22,7 @@
 #include <initializer_list>
 #include <limits>
 #include <poll.h>
+#include <span>
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
@@ -282,7 +285,12 @@ int main ()
 	// an older header and at the boundary above it.
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 21, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 4, 21, 0, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 45);
+	// The fixed-router-file read family is version 7 only.
+	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 46, 1, 0)).has_value ());
+	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 47, 1, 0)).has_value ());
+	ExpectDecodeError (Header (PROTOCOL_MAGIC, 6, 46, 1, 0), ErrorCode::UnsupportedVersion);
+	ExpectDecodeError (Header (PROTOCOL_MAGIC, 6, 47, 1, 0), ErrorCode::UnsupportedVersion);
+	assert (MAX_MESSAGE_TYPE == 47);
 	assert (AllowsOperation (EndpointRole::Supervisor, MessageType::ConfigureRotatingLog));
 	assert (!AllowsOperation (EndpointRole::Log, MessageType::LogDelivery));
 	assert (AllowsOperation (EndpointRole::Network, MessageType::ConfigureStream));
@@ -417,6 +425,150 @@ int main ()
 	auto unknownFrame = Encode (unknownType);
 	assert (!unknownFrame.has_value ());
 	assert (unknownFrame.error ().code == ErrorCode::UnknownType);
+
+	// The version-7 fixed-router-file read family has its own narrow
+	// role, descriptor and payload contract.
+	{
+		assert (PROTOCOL_VERSION == 7);
+		assert (MinVersionFor (MessageType::RouterStorageReadRequest) == 7);
+		assert (MinVersionFor (MessageType::RouterStorageReadReply) == 7);
+		assert (AllowsOperation (EndpointRole::RouterStorage, MessageType::RouterStorageReadRequest));
+		assert (!AllowsOperation (EndpointRole::RouterStorage, MessageType::RouterStorageReadReply));
+		assert (AllowsOperation (EndpointRole::Core, MessageType::RouterStorageReadReply));
+		assert (!AllowsOperation (EndpointRole::Core, MessageType::RouterStorageReadRequest));
+		for (auto role : { EndpointRole::Log, EndpointRole::Supervisor, EndpointRole::TorrentStorage,
+				 EndpointRole::StorageBroker, EndpointRole::DataStorage, EndpointRole::Network,
+				 EndpointRole::RouterSigner, EndpointRole::ReseedVerifier })
+		{
+			assert (!AllowsOperation (role, MessageType::RouterStorageReadRequest));
+			assert (!AllowsOperation (role, MessageType::RouterStorageReadReply));
+		}
+		assert (!DescriptorPresenceAllowed (MessageType::RouterStorageReadRequest, true));
+		assert (!DescriptorPresenceAllowed (MessageType::RouterStorageReadReply, true));
+		assert (DescriptorPolicyFor (MessageType::RouterStorageReadRequest) == DescriptorPolicy::None);
+		assert (DescriptorPolicyFor (MessageType::RouterStorageReadReply) == DescriptorPolicy::None);
+		assert (MaxPayloadFor (MessageType::RouterStorageReadRequest) == 9);
+		assert (MaxPayloadFor (MessageType::RouterStorageReadReply) == 14 + 32768);
+		assert (Encode ({ MessageType::RouterStorageReadRequest, 1, std::string (9, 'x') }));
+		assert (!Encode ({ MessageType::RouterStorageReadRequest, 1, std::string (10, 'x') }));
+		assert (Encode ({ MessageType::RouterStorageReadReply, 1, std::string (32782, 'x') }));
+		assert (!Encode ({ MessageType::RouterStorageReadReply, 1, std::string (32783, 'x') }));
+
+		auto request = EncodeRouterStorageReadRequest (5, 2, 0);
+		assert (request.has_value ());
+		auto decodedRequest = DecodeRouterStorageReadRequest (*request);
+		assert (decodedRequest && decodedRequest->generation == 5 && decodedRequest->file == 2
+			&& decodedRequest->limit == 0);
+		assert (EncodeRouterStorageReadRequest (std::numeric_limits<uint32_t>::max (), 4, 32768).has_value ());
+		assert (!EncodeRouterStorageReadRequest (0, 2, 0).has_value ());
+		assert (!EncodeRouterStorageReadRequest (5, 0, 0).has_value ());
+		assert (!EncodeRouterStorageReadRequest (5, 5, 0).has_value ());
+		assert (EncodeRouterStorageReadRequest (5, 2, 32769).error ().code == ErrorCode::TooLarge);
+		assert (!DecodeRouterStorageReadRequest ("").has_value ());
+		assert (!DecodeRouterStorageReadRequest (request->substr (0, 8)).has_value ());
+		assert (!DecodeRouterStorageReadRequest (*request + "x").has_value ());
+		{
+			PayloadWriter zeroGeneration;
+			zeroGeneration.WriteU32 (0);
+			zeroGeneration.WriteU8 (2);
+			zeroGeneration.WriteU32 (0);
+			assert (!DecodeRouterStorageReadRequest (zeroGeneration.Data ()).has_value ());
+			PayloadWriter zeroFile;
+			zeroFile.WriteU32 (5);
+			zeroFile.WriteU8 (0);
+			zeroFile.WriteU32 (0);
+			assert (!DecodeRouterStorageReadRequest (zeroFile.Data ()).has_value ());
+			PayloadWriter badFile;
+			badFile.WriteU32 (5);
+			badFile.WriteU8 (5);
+			badFile.WriteU32 (0);
+			assert (!DecodeRouterStorageReadRequest (badFile.Data ()).has_value ());
+			PayloadWriter tooLargeLimit;
+			tooLargeLimit.WriteU32 (5);
+			tooLargeLimit.WriteU8 (2);
+			tooLargeLimit.WriteU32 (32769);
+			auto rejected = DecodeRouterStorageReadRequest (tooLargeLimit.Data ());
+			assert (!rejected && rejected.error ().code == ErrorCode::TooLarge);
+		}
+
+		const std::array<uint8_t, 3> body { 0x11, 0x22, 0x33 };
+		auto metadata = EncodeRouterStorageReadReply (
+			RouterStorageReadStatus::Ok, 2, 5, 3, std::span<const uint8_t> { });
+		assert (metadata.has_value ());
+		auto decodedMetadata = DecodeRouterStorageReadReply (*metadata);
+		assert (decodedMetadata && decodedMetadata->status == RouterStorageReadStatus::Ok
+			&& decodedMetadata->file == 2 && decodedMetadata->generation == 5 && decodedMetadata->length == 3
+			&& decodedMetadata->data.empty ());
+		auto full = EncodeRouterStorageReadReply (
+			RouterStorageReadStatus::Ok, 2, 5, 3, std::span<const uint8_t> (body));
+		assert (full.has_value ());
+		auto decodedFull = DecodeRouterStorageReadReply (*full);
+		assert (decodedFull && decodedFull->status == RouterStorageReadStatus::Ok
+			&& decodedFull->file == 2 && decodedFull->generation == 5 && decodedFull->length == 3
+			&& decodedFull->data.size () == 3
+			&& std::equal (body.begin (), body.end (), decodedFull->data.begin ()));
+		for (auto status : { RouterStorageReadStatus::Missing, RouterStorageReadStatus::Rejected })
+		{
+			auto empty = EncodeRouterStorageReadReply (status, 2, 5, 0, std::span<const uint8_t> { });
+			assert (empty.has_value ());
+			auto decoded = DecodeRouterStorageReadReply (*empty);
+			assert (decoded && decoded->status == status && decoded->length == 0 && decoded->data.empty ());
+			assert (!EncodeRouterStorageReadReply (status, 2, 5, 1, std::span<const uint8_t> { }).has_value ());
+			assert (!EncodeRouterStorageReadReply (status, 2, 5, 0, std::span<const uint8_t> (body)).has_value ());
+		}
+		assert (!EncodeRouterStorageReadReply (
+					 RouterStorageReadStatus::Ok, 2, 5, 0, std::span<const uint8_t> { })
+					 .has_value ());
+		assert (!EncodeRouterStorageReadReply (
+					 RouterStorageReadStatus::Ok, 0, 5, 3, std::span<const uint8_t> { })
+					 .has_value ());
+		assert (!EncodeRouterStorageReadReply (
+					 RouterStorageReadStatus::Ok, 2, 0, 3, std::span<const uint8_t> { })
+					 .has_value ());
+		assert (!EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 2, 5, 4, std::span<const uint8_t> (body))
+					.has_value ());
+		assert (!EncodeRouterStorageReadReply (
+					 static_cast<RouterStorageReadStatus> (3), 2, 5, 0, std::span<const uint8_t> { })
+					 .has_value ());
+		assert (!EncodeRouterStorageReadReply (
+					 RouterStorageReadStatus::Ok, 2, 5, 32769, std::span<const uint8_t> { })
+					 .has_value ());
+		assert (!DecodeRouterStorageReadReply ("").has_value ());
+		assert (!DecodeRouterStorageReadReply (metadata->substr (0, 13)).has_value ());
+		assert (!DecodeRouterStorageReadReply (*metadata + "x").has_value ());
+		auto corruptFull = *full;
+		corruptFull.back () ^= 1;
+		auto truncatedFull = corruptFull.substr (0, corruptFull.size () - 1);
+		assert (!DecodeRouterStorageReadReply (truncatedFull).has_value ());
+		{
+			PayloadWriter missingWithLength;
+			missingWithLength.WriteU8 (static_cast<uint8_t> (RouterStorageReadStatus::Missing));
+			missingWithLength.WriteU8 (2);
+			missingWithLength.WriteU32 (5);
+			missingWithLength.WriteU32 (2);
+			missingWithLength.WriteU32 (0);
+			assert (!DecodeRouterStorageReadReply (missingWithLength.Data ()).has_value ());
+		}
+		{
+			PayloadWriter okZero;
+			okZero.WriteU8 (static_cast<uint8_t> (RouterStorageReadStatus::Ok));
+			okZero.WriteU8 (2);
+			okZero.WriteU32 (5);
+			okZero.WriteU32 (0);
+			okZero.WriteU32 (0);
+			assert (!DecodeRouterStorageReadReply (okZero.Data ()).has_value ());
+		}
+		{
+			PayloadWriter mismatch;
+			mismatch.WriteU8 (static_cast<uint8_t> (RouterStorageReadStatus::Ok));
+			mismatch.WriteU8 (2);
+			mismatch.WriteU32 (5);
+			mismatch.WriteU32 (3);
+			mismatch.WriteU32 (2);
+			mismatch.WriteRaw ("ab");
+			assert (!DecodeRouterStorageReadReply (mismatch.Data ()).has_value ());
+		}
+	}
 
 	// Log-record field bounds: truncation on encode and rejection on
 	// decode.

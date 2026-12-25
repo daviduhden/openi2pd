@@ -1038,6 +1038,7 @@ namespace util
 		if (d->routerStorage)
 		{
 			i2p::data::InstallRouterPersistenceWriter ([] (auto, auto) { return false; });
+			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
 			d->routerStorage->Stop ();
 			d->routerStorage.reset ();
 		}
@@ -1473,9 +1474,12 @@ namespace util
 				break;
 			case DaemonInitPhase::RouterContext: i2p::context.ResetAfterFailedInit (); break;
 			case DaemonInitPhase::RouterStorage:
-				// Replace the callback before stopping its authority. A failed
-				// isolated initialization must never fall back to core writes.
+				// Replace the callbacks before stopping their authority. A failed
+				// isolated initialization must never fall back to core access.
 				i2p::data::InstallRouterPersistenceWriter ([] (auto, auto) { return false; });
+#if defined(_WIN32) || (!defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP))
+				i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
+#endif
 #if !defined(_WIN32) && !defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP)
 				if (d->routerStorage)
 				{
@@ -1787,7 +1791,7 @@ namespace util
 			return false;
 		}
 #endif
-#ifdef _WIN32
+#if defined(_WIN32) || (!defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP))
 		if (routerStorage)
 			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
 		else
@@ -1809,6 +1813,9 @@ namespace util
 					}
 					i2p::data::InstallRouterPersistenceWriter (
 						[worker = d->routerStorage] (auto file, auto bytes) { return worker->Write (file, bytes); });
+					i2p::data::InstallRouterPersistenceReader (
+						[worker = d->routerStorage] (auto file, auto output) -> std::optional<size_t>
+						{ return worker->Read (file, output); });
 					return true;
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 					using namespace i2p::privsep;
@@ -1848,7 +1855,12 @@ namespace util
 			if (!storageReady) return false;
 		}
 		else
+		{
 			i2p::data::InstallRouterPersistenceWriter ({ });
+#if defined(_WIN32) || (!defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP))
+			i2p::data::InstallRouterPersistenceReader ({ });
+#endif
+		}
 
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->privsepArtifacts)
@@ -1903,6 +1915,11 @@ namespace util
 			if (isDaemon || !configuredFamily.empty () || netID != I2PD_NET_ID)
 			{
 				LogPrint (eLogCritical, "Router signer requires foreground, no family and the default network");
+				return false;
+			}
+			if (!routerStorage || !i2p::data::GetRouterPersistenceReader ())
+			{
+				LogPrint (eLogCritical, "Router signer requires delegated router storage");
 				return false;
 			}
 			routerSigner = i2p::privsep::MakeRouterSigner (i2p::fs::DataDirPath (i2p::ROUTER_KEYS), useSSU2);
@@ -2490,7 +2507,12 @@ namespace util
 			d->dataStorage->Stop ();
 			d->dataStorage.reset ();
 		}
-		if (d->routerStorage) d->routerStorage->Stop ();
+		if (d->routerStorage)
+		{
+			i2p::data::InstallRouterPersistenceWriter ([] (auto, auto) { return false; });
+			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
+			d->routerStorage->Stop ();
+		}
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		StopPrivsepWorkers ();
 #endif

@@ -90,7 +90,7 @@ int main ()
 {
 	// Versioning is per type: the data-storage family only exists from
 	// version 3, and a version-1/2 header must not carry it.
-	assert (PROTOCOL_VERSION == 6);
+	assert (PROTOCOL_VERSION == 7);
 	assert (MIN_PROTOCOL_VERSION == 1);
 	for (uint16_t version : { uint16_t { 1 }, uint16_t { 2 } })
 	{
@@ -108,7 +108,7 @@ int main ()
 	for (uint16_t type = static_cast<uint16_t> (MessageType::ConfigureTorrentStorageSupervised);
 		type <= static_cast<uint16_t> (MessageType::DataStorageReply); ++type)
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, type, 1, 0)).has_value ());
-	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::LogDelivery));
+	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::RouterStorageReadReply));
 	{
 		auto check = [] (MessageType type, size_t limit)
 		{
@@ -127,17 +127,37 @@ int main ()
 		check (MessageType::StreamSession, 43);
 		check (MessageType::ConfigureRotatingLog, 12297);
 		check (MessageType::LogDelivery, 1);
+		check (MessageType::RouterStorageReadRequest, 9);
+		check (MessageType::RouterStorageReadReply, 14 + 32768);
+		for (uint16_t version : { uint16_t { 1 }, uint16_t { 2 }, uint16_t { 3 }, uint16_t { 4 }, uint16_t { 5 },
+				 uint16_t { 6 } })
+		{
+			for (auto type : { MessageType::RouterStorageReadRequest, MessageType::RouterStorageReadReply })
+			{
+				auto refused = Decode (Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (type), 1, 0));
+				assert (!refused && refused.error ().code == ErrorCode::UnsupportedVersion);
+			}
+		}
+		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION,
+			static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
+		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION,
+			static_cast<uint16_t> (MessageType::RouterStorageReadReply), 1, 0)));
 		const auto base = "managed-" + std::string (32, '9');
 		const auto hash = std::string (43, 'A') + '=';
-		const std::array<std::string, 20> valid { "lease-access", "managed-server-ports",
+		const std::array<std::string, 21> valid { "lease-access", "managed-server-ports",
 			base + ".profile", base + ".identity", "sam.auth", "i2cp.auth", "sam.crt",
 			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key",
 			"ri-" + hash, "pp-" + hash, "tunnel-filter.b32", "addressbook/notes-v1.txt", "addressbook/private-v1.txt",
-			"traffic-history-v1", "family-membership-v1" };
-		constexpr std::array<size_t, 20> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
-			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101 };
+			"traffic-history-v1", "family-membership-v1", "i2pcontrol.passwd" };
+		constexpr std::array<size_t, 21> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
+			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024 };
 		assert (!i2p::data::ClassifyPrivateInput ("../family-membership-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../traffic-history-v1").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("../i2pcontrol.passwd").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd/").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("I2Pcontrol.passwd").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("sub/i2pcontrol.passwd").kind);
+		assert (i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd").limit == I2P_CONTROL_CREDENTIAL_MAX);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../notes-v1.txt").kind);
@@ -188,12 +208,19 @@ int main ()
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::PeerProfile)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::DestinationKeys)));
 	assert (!IsKnownArtifactKind (0));
-	for (uint8_t kind = 4; kind <= 13; ++kind) assert (IsKnownArtifactKind (kind));
-	assert (!IsKnownArtifactKind (14));
+	for (uint8_t kind = 4; kind <= 14; ++kind) assert (IsKnownArtifactKind (kind));
+	assert (!IsKnownArtifactKind (15));
 	assert (ArtifactRelativePath (StorageArtifact::FamilyReference, "family-membership-v1") == "family-membership-v1");
 	assert (!IsCanonicalArtifactName (StorageArtifact::FamilyReference, "family/team.key"));
 	assert (ArtifactRelativePath (StorageArtifact::TrafficArchive, "traffic-history-v1") == "traffic-history-v1");
 	assert (!IsCanonicalArtifactName (StorageArtifact::TrafficArchive, "router.keys"));
+	assert (ArtifactRelativePath (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd")
+		== "i2pcontrol.passwd");
+	assert (IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.cert"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "../i2pcontrol.passwd"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd/"));
+	assert (std::string_view (ArtifactDirectory (StorageArtifact::I2PControlCredential)) == ".");
 	const auto managed = "managed-" + std::string (32, '9');
 	assert (ArtifactRelativePath (StorageArtifact::TunnelProfile, managed + ".profile") == managed + ".profile");
 	assert (ArtifactRelativePath (StorageArtifact::TunnelIdentity, managed + ".identity") == managed + ".identity");

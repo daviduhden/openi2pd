@@ -39,6 +39,7 @@
 #include <unistd.h>
 #endif
 #include "I2PControlHandlers.h"
+#include "I2PControlCredential.h"
 
 namespace i2p
 {
@@ -51,7 +52,6 @@ namespace client
 	const size_t I2P_CONTROL_MAX_TOKENS = 128;
 	const size_t I2P_CONTROL_MAX_AUTHENTICATIONS_PER_MINUTE = 32;
 	const std::chrono::seconds I2P_CONTROL_OPERATION_TIMEOUT { 15 };
-	constexpr std::string_view I2P_CONTROL_DEFAULT_PASSWORD { "itoopie" };
 
 	const uint64_t I2P_CONTROL_TOKEN_LIFETIME = 60 * 60; // 1 hour, in seconds
 	const long I2P_CONTROL_CERTIFICATE_VALIDITY = 365 * 10; // 10 years
@@ -265,8 +265,8 @@ namespace client
 		void RouterManagerHandler (const boost::property_tree::ptree & params, std::ostringstream & results);
 
 		// I2PControl
-		typedef void (I2PControlService::*I2PControlRequestHandler) (const std::string & value);
-		void PasswordHandler (const std::string & value);
+		typedef bool (I2PControlService::*I2PControlRequestHandler) (const std::string & value);
+		bool PasswordHandler (const std::string & value);
 
 		// RouterManager
 		typedef void (I2PControlService::*RouterManagerRequestHandler) (std::ostringstream & results);
@@ -278,7 +278,12 @@ namespace client
 		void RequestSupervisedRestart (bool immediate, std::string_view responseName, std::ostringstream & results);
 
 	private:
-		std::string m_Password;
+		// All credential, token and throttle state is owned by the single
+		// control io_context thread. Password changes therefore complete
+		// between authentication requests without a second lock.
+		I2PControlCredentialState m_CredentialState;
+		std::string m_CredentialPath;
+		bool m_DefaultPassword { false };
 		std::atomic<bool> m_IsRunning;
 		std::unique_ptr<std::thread> m_Thread;
 

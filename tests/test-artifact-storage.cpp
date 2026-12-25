@@ -111,6 +111,7 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 	case StorageArtifact::TunnelIdentity:
 	case StorageArtifact::TrafficArchive:
 	case StorageArtifact::FamilyReference:
+	case StorageArtifact::I2PControlCredential:
 	case StorageArtifact::NetworkPlan:
 	case StorageArtifact::Subscriptions: return root / name;
 	}
@@ -218,6 +219,25 @@ void TestNameFormats ()
 	assert (IsValidArtifactName (StorageArtifact::AddressBookState, "addresses.csv.previous"));
 	assert (!IsValidArtifactName (StorageArtifact::AddressBookState, "local.csv"));
 	assert (!IsValidArtifactName (StorageArtifact::Subscriptions, "router.keys"));
+	assert (IsValidArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd"));
+	assert (!IsValidArtifactName (StorageArtifact::I2PControlCredential, "../i2pcontrol.passwd"));
+	assert (!IsValidArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd/"));
+	assert (!IsValidArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.cert"));
+	assert (!IsValidArtifactName (StorageArtifact::I2PControlCredential, "router.keys"));
+	assert (ClassifyPrivateInput ("i2pcontrol.passwd").kind == 21);
+	assert (ClassifyPrivateInput ("i2pcontrol.passwd").limit == I2P_CONTROL_CREDENTIAL_MAX);
+	assert (ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd", 1));
+	assert (ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd",
+		I2P_CONTROL_CREDENTIAL_MAX));
+	assert (!ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd", 0));
+	assert (!ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd",
+		I2P_CONTROL_CREDENTIAL_MAX + 1));
+	// Unknown kinds and names are rejected by every authority.
+	assert (UsesArtifactChunks (StorageArtifact::I2PControlCredential));
+	assert (StorageArtifactName (StorageArtifact::I2PControlCredential) != nullptr);
+	assert (StorageArtifactName (static_cast<StorageArtifact> (15)) == nullptr);
+	assert (!IsValidArtifactName (static_cast<StorageArtifact> (15), "i2pcontrol.passwd"));
+	assert (!ValidArtifactSize (static_cast<StorageArtifact> (15), "i2pcontrol.passwd", 1));
 	const auto prefix = "managed-" + std::string (32, 'f');
 	assert (IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".profile"));
 	assert (!IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".identity"));
@@ -283,6 +303,13 @@ void TestWriterReceivesArtifact ()
 	write = RecordedWrite ();
 	assert (WriteArtifact (StorageArtifact::RouterInfoCache, name, bytes));
 	assert (write.called && write.kind == StorageArtifact::RouterInfoCache);
+	write = RecordedWrite ();
+	const std::vector<uint8_t> credential (147, 0x12);
+	assert (WriteArtifact (StorageArtifact::I2PControlCredential, I2P_CONTROL_CREDENTIAL_LEAF, credential));
+	assert (write.called && write.kind == StorageArtifact::I2PControlCredential);
+	assert (write.name == I2P_CONTROL_CREDENTIAL_LEAF && write.bytes == credential);
+	assert (!WriteArtifact (StorageArtifact::I2PControlCredential, I2P_CONTROL_CREDENTIAL_LEAF,
+		std::vector<uint8_t> (I2P_CONTROL_CREDENTIAL_MAX + 1, 0x12)));
 
 	ClearArtifactStorage ();
 	assert (!IsArtifactStorageInstalled ());
@@ -460,6 +487,28 @@ void TestDirectFallback ()
 	};
 	checkFixed (StorageArtifact::TrafficArchive, "traffic-history-v1", 392, 392);
 	checkFixed (StorageArtifact::FamilyReference, "family-membership-v1", 70, 101);
+	{
+		const auto kind = StorageArtifact::I2PControlCredential;
+		const auto leaf = "i2pcontrol.passwd";
+		const auto path = DirectPath (root, kind, leaf);
+		assert (path == root / leaf);
+		const std::vector<uint8_t> bytes (I2P_CONTROL_CREDENTIAL_MAX, 0x45);
+		assert (!WriteArtifact (kind, "router.keys", bytes));
+		assert (!WriteArtifact (kind, leaf, std::vector<uint8_t> ()));
+		assert (!WriteArtifact (kind, leaf, std::vector<uint8_t> (I2P_CONTROL_CREDENTIAL_MAX + 1, 0x45)));
+		assert (WriteArtifact (kind, leaf, bytes));
+		assert (ReadFile (path) == AsString (bytes));
+#ifndef _WIN32
+		const auto permissions = fs::status (path).permissions ();
+		assert ((permissions
+					& (fs::perms::group_read | fs::perms::group_write | fs::perms::others_read
+						| fs::perms::others_write))
+			== fs::perms::none);
+#endif
+		assert (RemoveArtifact (kind, leaf));
+		assert (!fs::exists (path));
+		assert (RemoveArtifact (kind, leaf));
+	}
 
 	// RouterInfo cache: the unchanged cache path and exact bytes.
 	PrepareDirectRoot (root, StorageArtifact::RouterInfoCache, name);

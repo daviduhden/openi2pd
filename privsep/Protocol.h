@@ -16,10 +16,10 @@
  * adds the shared MessageSpec registry (per-type roles, direction,
  * minimum version, payload ceiling and descriptor policy) and the
  * advisory Cancel frame. Version 5 adds Windows WorkerHello. Version
- * 6 adds Linux direct UDP and TCP network worker operations. Versions
- * 1..6 remain decodable. A type whose minimum version is newer than
- * the frame is rejected rather than interpreted with different
- * semantics.
+ * 6 adds Linux direct UDP and TCP network worker operations. Version 7
+ * adds the Unix fixed-router-file read family. Versions 1..7 remain
+ * decodable. A type whose minimum version is newer than the frame is
+ * rejected rather than interpreted with different semantics.
  */
 
 #ifndef I2PD_PRIVSEP_PROTOCOL_H__
@@ -44,11 +44,12 @@ inline constexpr uint32_t PROTOCOL_MAGIC = 0x49503250; // "IP2P"
 // Version 2 adds the typed Error message and the shared role allowlist,
 // while version 3 adds the data-storage frames. Version 4 adds the
 // message registry and advisory Cancel, version 5 the Windows worker
-// identity handshake and version 6 the direct network worker frames.
-// Older frames stay readable so a worker from an earlier build cannot
-// be silently starved of its own protocol.
+// identity handshake, version 6 the direct network worker frames and
+// version 7 the fixed-router-file read family. Older frames stay
+// readable so a worker from an earlier build cannot be silently starved
+// of its own protocol.
 inline constexpr uint16_t MIN_PROTOCOL_VERSION = 1;
-inline constexpr uint16_t PROTOCOL_VERSION = 6;
+inline constexpr uint16_t PROTOCOL_VERSION = 7;
 /// Header fields are big-endian: magic at 0 (u32), version at 4 (u16),
 /// type at 6 (u16), request id at 8 (u32), and payload length at 12
 /// (u32). One transport record carries exactly this header and its
@@ -66,6 +67,8 @@ inline constexpr size_t MAX_ERROR_DETAIL = 256;
  */
 inline constexpr size_t MAX_ARTIFACT_NAME_SIZE = 80;
 inline constexpr size_t MAX_ARTIFACT_PAYLOAD_SIZE = 16 * 1024;
+inline constexpr size_t MAX_ROUTER_STORAGE_FILE_SIZE = 32768;
+inline constexpr uint8_t MAX_ROUTER_STORAGE_FILE_ID = 4;
 
 enum class MessageType : uint16_t
 {
@@ -168,10 +171,18 @@ enum class MessageType : uint16_t
 	StreamReply = 42,
 	StreamSession = 43,
 	ConfigureRotatingLog = 44,
-	LogDelivery = 45
+	LogDelivery = 45,
+	/*
+	 * Fixed-router-file read. Payload: u32 generation, u8 fixed-file id
+	 * (1..4), u32 transfer limit (0 queries the length only, otherwise
+	 * 1..32768). Reply: u8 status, u8 file id, u32 generation echoed,
+	 * u32 complete length, u32 data length and exactly that many bytes.
+	 */
+	RouterStorageReadRequest = 46,
+	RouterStorageReadReply = 47
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::LogDelivery);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::RouterStorageReadReply);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -419,6 +430,10 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	{ MessageType::ConfigureRotatingLog, 6, MessageDirection::Request,
 		RoleBit (EndpointRole::Supervisor) | RoleBit (EndpointRole::Log), 12297, DescriptorPolicy::None },
 	{ MessageType::LogDelivery, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 1, DescriptorPolicy::None },
+	{ MessageType::RouterStorageReadRequest, 7, MessageDirection::Request, RoleBit (EndpointRole::RouterStorage), 9,
+		DescriptorPolicy::None },
+	{ MessageType::RouterStorageReadReply, 7, MessageDirection::Reply, RoleBit (EndpointRole::Core),
+		14 + MAX_ROUTER_STORAGE_FILE_SIZE, DescriptorPolicy::None },
 };
 
 constexpr const MessageSpec * FindMessageSpec (uint16_t type)
@@ -626,6 +641,9 @@ constexpr bool ValidateMessageRegistry ()
 static_assert (ValidateMessageRegistry (), "message registry is incomplete or out of order");
 static_assert (MaxPayloadFor (MessageType::RouterStorageRequest) <= MAX_MESSAGE_SIZE - HEADER_SIZE,
 	"per-type ceiling exceeds the frame maximum");
+static_assert (MaxPayloadFor (MessageType::RouterStorageReadRequest) == 9, "router storage read request ceiling");
+static_assert (MaxPayloadFor (MessageType::RouterStorageReadReply) == 14 + MAX_ROUTER_STORAGE_FILE_SIZE,
+	"router storage read reply ceiling");
 
 struct ProtocolError
 {
@@ -1205,6 +1223,136 @@ inline i2p::expected<uint32_t, ProtocolError> DecodeCancel (std::string_view pay
 	if (*requestId == 0 || !reader.Done ())
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid cancel request id" });
 	return *requestId;
+}
+
+enum class RouterStorageReadStatus : uint8_t
+{
+	Ok = 0,
+	Missing = 1,
+	Rejected = 2
+};
+
+inline bool IsKnownRouterStorageReadStatus (uint8_t status)
+{
+	return status <= static_cast<uint8_t> (RouterStorageReadStatus::Rejected);
+}
+
+struct RouterStorageReadRequestFrame
+{
+	uint32_t generation = 0;
+	uint8_t file = 0;
+	uint32_t limit = 0;
+};
+
+struct RouterStorageReadReplyFrame
+{
+	RouterStorageReadStatus status = RouterStorageReadStatus::Rejected;
+	uint8_t file = 0;
+	uint32_t generation = 0;
+	uint32_t length = 0;
+	std::string_view data;
+};
+
+/*
+ * Fixed-file read request: `u32 generation | u8 file id | u32 limit`.
+ * A zero limit queries only the complete file length; a nonzero limit
+ * requests 1..limit data bytes and never exceeds the fixed file cap.
+ * The reply echoes generation and file id so a replaced worker or an
+ * unrelated response cannot satisfy an in-flight read.
+ */
+inline i2p::expected<std::string, ProtocolError> EncodeRouterStorageReadRequest (
+	uint32_t generation, uint8_t file, uint32_t limit)
+{
+	if (!generation || !file || file > MAX_ROUTER_STORAGE_FILE_ID)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read request" });
+	if (limit > MAX_ROUTER_STORAGE_FILE_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "router storage read limit too large" });
+	PayloadWriter writer;
+	writer.WriteU32 (generation);
+	writer.WriteU8 (file);
+	writer.WriteU32 (limit);
+	return writer.Data ();
+}
+
+inline i2p::expected<RouterStorageReadRequestFrame, ProtocolError> DecodeRouterStorageReadRequest (
+	std::string_view payload)
+{
+	if (payload.size () != 9)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read request length" });
+	PayloadReader reader (payload);
+	auto generation = reader.ReadU32 ();
+	auto file = reader.ReadU8 ();
+	auto limit = reader.ReadU32 ();
+	if (!generation || !file || !limit || !reader.Done () || !*generation || !*file
+		|| *file > MAX_ROUTER_STORAGE_FILE_ID)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read request" });
+	if (*limit > MAX_ROUTER_STORAGE_FILE_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "router storage read limit too large" });
+	return RouterStorageReadRequestFrame { *generation, *file, *limit };
+}
+
+/*
+ * Fixed-file read reply: `u8 status | u8 file id | u32 generation |
+ * u32 length | u32 dataLength | data`. `length` is the complete file
+ * size (zero for missing or rejected), while `dataLength` is zero for a
+ * length-only query and equals `length` for a full read. The decoder
+ * borrows its data view from the payload; keep the payload alive while
+ * inspecting it.
+ */
+inline i2p::expected<std::string, ProtocolError> EncodeRouterStorageReadReply (RouterStorageReadStatus status,
+	uint8_t file, uint32_t generation, uint32_t length, std::span<const uint8_t> data)
+{
+	const bool ok = status == RouterStorageReadStatus::Ok;
+	if (!IsKnownRouterStorageReadStatus (static_cast<uint8_t> (status)) || !file
+		|| file > MAX_ROUTER_STORAGE_FILE_ID || !generation)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply" });
+	if (!ok && (length || !data.empty ()))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "non-ok router read reply carries data" });
+	if (ok && (!length || length > MAX_ROUTER_STORAGE_FILE_SIZE))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read length" });
+	if (data.size () > MAX_ROUTER_STORAGE_FILE_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "router storage read data too large" });
+	if (!data.empty () && (!ok || data.size () != length))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "router storage read data length mismatch" });
+	PayloadWriter writer;
+	writer.WriteU8 (static_cast<uint8_t> (status));
+	writer.WriteU8 (file);
+	writer.WriteU32 (generation);
+	writer.WriteU32 (length);
+	writer.WriteU32 (static_cast<uint32_t> (data.size ()));
+	writer.WriteBytes (data);
+	return writer.Data ();
+}
+
+inline i2p::expected<RouterStorageReadReplyFrame, ProtocolError> DecodeRouterStorageReadReply (std::string_view payload)
+{
+	if (payload.size () < 14)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply length" });
+	PayloadReader reader (payload);
+	auto status = reader.ReadU8 ();
+	auto file = reader.ReadU8 ();
+	auto generation = reader.ReadU32 ();
+	auto length = reader.ReadU32 ();
+	auto dataLength = reader.ReadU32 ();
+	if (!status || !file || !generation || !length || !dataLength)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply" });
+	if (!IsKnownRouterStorageReadStatus (*status) || !*file || *file > MAX_ROUTER_STORAGE_FILE_ID || !*generation)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply" });
+	if (*length > MAX_ROUTER_STORAGE_FILE_SIZE || *dataLength > MAX_ROUTER_STORAGE_FILE_SIZE)
+		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "router storage read reply too large" });
+	const bool ok = static_cast<RouterStorageReadStatus> (*status) == RouterStorageReadStatus::Ok;
+	if (!ok && (*length || *dataLength))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "non-ok router read reply carries data" });
+	if (ok && (!*length || (*dataLength && *dataLength != *length)))
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply length" });
+	if (reader.Remaining () != *dataLength)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "router storage read reply length mismatch" });
+	auto data = reader.ReadRaw (*dataLength);
+	if (!data || !reader.Done ())
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply data" });
+	return RouterStorageReadReplyFrame {
+		static_cast<RouterStorageReadStatus> (*status), *file, *generation, *length, *data
+	};
 }
 
 inline i2p::expected<std::tuple<uint8_t, uint8_t, uint32_t>, ProtocolError> DecodeDataStorageReply (

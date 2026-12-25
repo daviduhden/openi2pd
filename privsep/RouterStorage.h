@@ -8,6 +8,7 @@
 #define I2PD_PRIVSEP_ROUTER_STORAGE_H
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include "../libi2pd/PersistentStorage.h"
@@ -15,9 +16,9 @@ namespace i2p::privsep
 {
 /// Owns the worker and validated directory capability for fixed router
 /// files. Calls are serialized. A lost response makes a write's outcome
-/// ambiguous; the client may restart a worker for a later call but
-/// never replays that write. OpenBSD cannot respawn this worker after
-/// runtime pledge and fails closed.
+/// ambiguous and leaves a read unresolved; the client may restart a
+/// worker for a later call but never replays that request. OpenBSD
+/// cannot respawn this worker after runtime pledge and fails closed.
 /// Scope: exactly the four fixed names (`router.keys`, `router.info`,
 /// `ntcp2.keys`, `ssu2.keys`). A request carries no path field, so the
 /// worker cannot be redirected; netDb RouterInfo files, peer profiles,
@@ -50,8 +51,19 @@ public:
 	/// after the filesystem change, so the caller must not assume
 	/// rollback.
 	bool Write (i2p::data::RouterPersistentFile file, std::span<const uint8_t> bytes);
+	/// Read one fixed router file through the worker.
+	/// An empty output queries the complete length without transferring
+	/// bytes. Returns the complete length, zero for an absent leaf, or
+	/// nullopt for a failed, rejected or ambiguous operation; output is
+	/// scrubbed on every failure and absent result. A lost or malformed
+	/// reply retires the channel and is never replayed.
+	/// @return exact length, zero for absence, or nullopt on failure.
+	std::optional<size_t> Read (i2p::data::RouterPersistentFile file, std::span<uint8_t> output);
 	/// Close the retained root capability and stop or detach the worker.
 	void Stop ();
+	/// Owned child pid, or -1 when no child is owned. A positive pid does
+	/// not imply channel readiness.
+	long WorkerPid () const;
 
 private:
 	struct Impl;

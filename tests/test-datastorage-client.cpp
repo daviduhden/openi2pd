@@ -136,6 +136,23 @@ int main (int argc, char ** argv)
 	assert (client.Write (StorageArtifact::RouterInfoCache, name, baseline));
 	assert (client.LastStatus () == DataStorageStatus::Ok);
 
+	// The fixed private credential leaf round trips through the same
+	// generation-fenced client and reports absence on removal.
+	{
+		const auto credentialName = i2p::data::I2P_CONTROL_CREDENTIAL_LEAF;
+		const auto credential = Bytes (21, 180);
+		assert (client.Write (StorageArtifact::I2PControlCredential, credentialName, credential));
+		assert (client.LastStatus () == DataStorageStatus::Ok);
+		std::array<char, i2p::data::I2P_CONTROL_CREDENTIAL_MAX> record {};
+		assert (client.ReadPrivate (credentialName, record) == credential.size ());
+		assert (std::string_view (record.data (), credential.size ())
+			== std::string_view (reinterpret_cast<const char *> (credential.data ()), credential.size ()));
+		assert (client.Remove (StorageArtifact::I2PControlCredential, credentialName));
+		const auto marker = i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT;
+		assert (client.ReadPrivate (credentialName, record) == marker.size ());
+		assert (std::string_view (record.data (), marker.size ()) == marker);
+	}
+
 	// Worker death: the in-flight write fails and is never replayed, so
 	// the artifact still holds the last durable content.
 	const long firstWorker = client.WorkerPid ();

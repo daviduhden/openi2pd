@@ -126,6 +126,45 @@ struct RouterPersistenceTestAccess
 		}
 	}
 
+	static void CheckDelegatedStorageGuard ()
+	{
+		using File = data::RouterPersistentFile;
+		InitDefaultConfig ();
+		data::InstallRouterPersistenceReader ({});
+		const auto expectFailure = [&] (const char * option)
+		{
+			assert (i2p::config::SetOption (option, true));
+			RouterContext guarded;
+			bool failed = false;
+			try
+			{
+				(void)guarded.Load ();
+			}
+			catch (const std::runtime_error &)
+			{
+				failed = true;
+			}
+			assert (failed);
+			assert (i2p::config::SetOption (option, false));
+		};
+		expectFailure ("privsep.routerstorage");
+		expectFailure ("privsep.routersigner");
+		// An installed reader satisfies the delegation gate; the empty
+		// answer is accepted as absence, not replaced by a direct read.
+		data::InstallRouterPersistenceReader ([] (File file, std::span<uint8_t> bytes) -> std::optional<size_t>
+		{
+			assert (bytes.empty () == (file != File::RouterKeys));
+			return 0;
+		});
+		assert (i2p::config::SetOption ("privsep.routerstorage", true));
+		{
+			RouterContext delegated;
+			assert (!delegated.Load ());
+		}
+		assert (i2p::config::SetOption ("privsep.routerstorage", false));
+		data::InstallRouterPersistenceReader ({});
+	}
+
 	static void CheckDrain ()
 	{
 		using File = data::RouterPersistentFile;
@@ -807,6 +846,7 @@ int main ()
 {
 	i2p::RouterPersistenceTestAccess::CheckControlSignature ();
 	i2p::RouterPersistenceTestAccess::CheckReads ();
+	i2p::RouterPersistenceTestAccess::CheckDelegatedStorageGuard ();
 	i2p::RouterPersistenceTestAccess::CheckDrain ();
 	i2p::RouterPersistenceTestAccess::CheckForcedFirewalled ();
 	i2p::RouterContext router;

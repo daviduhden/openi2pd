@@ -19,10 +19,15 @@
 #include "../privsep/LinuxSandbox.h"
 #include "FS.h"
 #include "Timestamp.h"
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cerrno>
 #include <fstream>
+#include <optional>
+#include <string_view>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
@@ -181,7 +186,11 @@ int main (int argc, char ** argv)
 				std::string_view (reinterpret_cast<const char *> (file.data ()), file.size ())));
 			OPENSSL_cleanse (file.data (), file.size ());
 		}
+		std::shared_ptr<i2p::data::RouterInfoSigner> noSigner;
+		assert (i2p::privsep::RouterSignerWorkerPid (noSigner) < 0);
 		assert (signer->Load (encryption));
+		const long signerPid = i2p::privsep::RouterSignerWorkerPid (signer);
+		assert (signerPid > 0);
 		assert (!signer->Load (encryption));
 		std::array<uint8_t, 64> signature { };
 		assert (!encryption.SignVerified (signature, signature));
@@ -207,6 +216,8 @@ int main (int argc, char ** argv)
 		PrivateKeys delegatedKeys;
 		auto control = i2p::privsep::MakeRouterSigner (keyPath, true);
 		assert (control->Load (delegatedKeys));
+		const long controlPid = i2p::privsep::RouterSignerWorkerPid (control);
+		assert (controlPid > 0);
 		std::array<uint8_t, 42> reject { 1 };
 		htobe32buf (reject.data () + 36, static_cast<uint32_t> (now));
 		reject[40] = 2;
@@ -218,6 +229,9 @@ int main (int argc, char ** argv)
 		assert (encryption.GetPublic ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
 		assert (!encryption.GetPublic ()->Verify (test.data (), test.size (), signature.data ()));
 		control->Stop ();
+		assert (i2p::privsep::RouterSignerWorkerPid (control) < 0);
+		errno = 0;
+		assert (::waitpid (static_cast<pid_t> (controlPid), nullptr, WNOHANG) == -1 && errno == ECHILD);
 		assert (!control->SignSSU2 (*input, signature));
 		LocalRouterInfo ri;
 		ri.SetRouterIdentity (encryption.GetPublic ());
@@ -245,10 +259,19 @@ int main (int argc, char ** argv)
 		assert (!RouterInfo::ValidSigningBody (encryption.GetPublic (), body, ri.GetTimestamp () + 120001));
 		body.front () ^= 1;
 		assert (!RouterInfo::ValidSigningBody (encryption.GetPublic (), body, ri.GetTimestamp ()));
+		assert (i2p::privsep::RouterSignerWorkerPid (signer) == signerPid);
 		assert (!signer->Sign (body, signature));
+		// A failed reply retires and reaps the worker immediately under
+		// the bounded stop budget, and retains the terminal failed state.
+		assert (i2p::privsep::RouterSignerWorkerPid (signer) < 0);
+		errno = 0;
+		assert (::waitpid (static_cast<pid_t> (signerPid), nullptr, WNOHANG) == -1 && errno == ECHILD);
 		body.front () ^= 1;
 		assert (!signer->Sign (body, signature));
 		signer->Stop ();
+		assert (i2p::privsep::RouterSignerWorkerPid (signer) < 0);
+		errno = 0;
+		assert (::waitpid (static_cast<pid_t> (signerPid), nullptr, WNOHANG) == -1 && errno == ECHILD);
 		assert (!ri.CreateBuffer (encryption, signer.get ()));
 
 		// A failed Load after the worker spawned must stop that child and
@@ -258,6 +281,7 @@ int main (int argc, char ** argv)
 		auto retry = i2p::privsep::MakeRouterSigner (retryPath, true);
 		PrivateKeys retryKeys;
 		assert (!retry->Load (retryKeys));
+		assert (i2p::privsep::RouterSignerWorkerPid (retry) < 0);
 		assert (!retryKeys.GetPublic ());
 		assert (std::filesystem::copy_file (keyPath, retryPath));
 		std::filesystem::permissions (retryPath,
@@ -265,10 +289,15 @@ int main (int argc, char ** argv)
 			std::filesystem::perm_options::replace);
 		assert (retry->Load (retryKeys));
 		assert (retryKeys.GetPublic ());
+		const long retryPid = i2p::privsep::RouterSignerWorkerPid (retry);
+		assert (retryPid > 0);
 		assert (retry->SignSSU2 (*input, signature));
 		assert (encryption.GetPublic ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
 		assert (!retry->Load (retryKeys));
 		retry->Stop ();
+		assert (i2p::privsep::RouterSignerWorkerPid (retry) < 0);
+		errno = 0;
+		assert (::waitpid (static_cast<pid_t> (retryPid), nullptr, WNOHANG) == -1 && errno == ECHILD);
 		assert (!retry->Load (retryKeys));
 		assert (std::filesystem::remove (retryPath));
 
@@ -276,13 +305,20 @@ int main (int argc, char ** argv)
 		PrivateKeys missing;
 		auto unavailable = i2p::privsep::MakeRouterSigner (keyPath);
 		assert (!unavailable->Load (missing));
+		assert (i2p::privsep::RouterSignerWorkerPid (unavailable) < 0);
 		unavailable->Stop ();
 	}
 	i2p::privsep::RouterStorageClient client;
 	std::string error;
 	assert (client.Start (root, error));
+	const long storagePid = client.WorkerPid ();
+	assert (storagePid > 0);
 	const std::array<uint8_t, 5> bytes { 1, 0, 2, 0, 3 };
 	using File = i2p::data::RouterPersistentFile;
+	const auto cleared = [] (std::span<const uint8_t> data)
+	{
+		return std::all_of (data.begin (), data.end (), [] (uint8_t byte) { return !byte; });
+	};
 	for (auto file : { File::RouterKeys, File::RouterInfo, File::NTCP2Keys, File::SSU2Keys })
 	{
 		assert (client.Write (file, bytes));
@@ -293,18 +329,83 @@ int main (int argc, char ** argv)
 		std::array<uint8_t, 5> read { };
 		input.read (reinterpret_cast<char *> (read.data ()), read.size ());
 		assert (input && read == bytes);
+		auto metadata = client.Read (file, { });
+		assert (metadata && *metadata == bytes.size ());
+		std::array<uint8_t, 5> output { };
+		auto full = client.Read (file, output);
+		assert (full && *full == bytes.size () && output == bytes);
+		std::array<uint8_t, 4> small { 9, 9, 9, 9 };
+		assert (!client.Read (file, small));
+		assert (cleared (small));
 	}
 	assert (!client.Write (static_cast<File> (255), bytes));
 	assert (!client.Write (File::RouterKeys, { }));
+	std::array<uint8_t, 5> output { 9, 9, 9, 9, 9 };
+	assert (!client.Read (static_cast<File> (255), output));
+	assert (cleared (output));
+	// Absence is zero; failures and rejections are nullopt and scrub.
+	std::filesystem::remove (root / "ntcp2.keys");
+	auto absent = client.Read (File::NTCP2Keys, { });
+	assert (absent && *absent == 0);
+	output = { 9, 9, 9, 9, 9 };
+	auto absentData = client.Read (File::NTCP2Keys, output);
+	assert (absentData && *absentData == 0);
+	assert (cleared (output));
+	assert (client.Write (File::NTCP2Keys, bytes));
+	// Empty, oversized, hard-linked, directory and symlink targets fail
+	// closed without poisoning the channel.
+	std::filesystem::remove (root / "ssu2.keys");
+	{
+		std::ofstream empty (root / "ssu2.keys", std::ios::binary);
+		assert (empty);
+	}
+	assert (!client.Read (File::SSU2Keys, { }));
+	output = { 9, 9, 9, 9, 9 };
+	assert (!client.Read (File::SSU2Keys, output));
+	assert (cleared (output));
+	std::filesystem::remove (root / "ssu2.keys");
+	{
+		std::ofstream oversized (root / "ssu2.keys", std::ios::binary);
+		std::string content (32769, 'x');
+		oversized.write (content.data (), content.size ());
+		assert (oversized);
+	}
+	assert (!client.Read (File::SSU2Keys, { }));
+	output = { 9, 9, 9, 9, 9 };
+	assert (!client.Read (File::SSU2Keys, output));
+	assert (cleared (output));
+	std::filesystem::remove (root / "ssu2.keys");
+	assert (client.Write (File::SSU2Keys, bytes));
+	std::filesystem::create_hard_link (root / "router.keys", root / "router-alias");
+	assert (!client.Read (File::RouterKeys, { }));
+	output = { 9, 9, 9, 9, 9 };
+	assert (!client.Read (File::RouterKeys, output));
+	assert (cleared (output));
+	assert (std::filesystem::remove (root / "router-alias"));
+	auto restored = client.Read (File::RouterKeys, { });
+	assert (restored && *restored == bytes.size ());
+	std::filesystem::remove (root / "router.keys");
+	assert (std::filesystem::create_directory (root / "router.keys"));
+	assert (!client.Read (File::RouterKeys, { }));
+	assert (std::filesystem::remove (root / "router.keys"));
+	assert (client.Write (File::RouterKeys, bytes));
 	// A worker-level rejection (here an unsafe symlink target) must not
 	// poison the channel: the following request uses the same ready
 	// worker.
 	std::filesystem::remove (root / "router.keys");
 	std::filesystem::create_symlink ("/etc/passwd", root / "router.keys");
+	assert (!client.Read (File::RouterKeys, { }));
+	output = { 9, 9, 9, 9, 9 };
+	assert (!client.Read (File::RouterKeys, output));
+	assert (cleared (output));
 	assert (!client.Write (File::RouterKeys, bytes));
 	std::filesystem::remove (root / "router.keys");
 	assert (client.Write (File::RouterKeys, bytes));
 	client.Stop ();
+	assert (client.WorkerPid () < 0);
+	output = { 9, 9, 9, 9, 9 };
+	assert (!client.Read (File::RouterKeys, output));
+	assert (cleared (output));
 	assert (!client.Write (File::RouterKeys, bytes));
 	// A failed transport must not cause core dispatch to write a local key
 	// file.

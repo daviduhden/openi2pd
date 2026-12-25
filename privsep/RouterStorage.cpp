@@ -4,29 +4,37 @@
  *
  * openi2pd: atomic router-key and RouterInfo storage process.
  *
- * Only four fixed filenames are writable (router.keys, router.info,
- * ntcp2.keys, ssu2.keys); a write request carries no path field, so the
- * worker cannot be pointed at another object. The worker has no network
- * capability. Each write stages into one fixed same-directory slot,
- * fsyncs it, renames it over the target and fsyncs the directory, and
- * refuses a symlink, hardlink, directory or foreign-owned target at
- * every step.
+ * Only four fixed filenames are readable or writable (router.keys,
+ * router.info, ntcp2.keys, ssu2.keys); a request carries no path field,
+ * so the worker cannot be pointed at another object. The worker has no
+ * network capability. Each write stages into one fixed same-directory
+ * slot, fsyncs it, renames it over the target and fsyncs the directory,
+ * and refuses a symlink, hardlink, directory or foreign-owned target at
+ * every step. A read validates the opened leaf as a regular, single-link
+ * file owned by the worker and within the bounded fixed file size before
+ * returning bounded bytes; no key material is ever logged.
  * The client is single-flight and generation-fenced: a reply is applied
  * only when both its generation and its request id match the
  * outstanding request, so a reply from a replaced worker cannot be
- * mistaken for the current one. A lost reply leaves the write's outcome
- * unknown; it is reported as a failure and is never replayed. Restarts
- * use the shared bounded ladder and fail closed without a core-side
- * filesystem fallback. On OpenBSD the worker cannot be re-exec'ed after
- * the runtime pledge, so a lost worker stays terminal until the daemon
- * restarts.
+ * mistaken for the current one. A lost reply leaves a write's outcome
+ * unknown and a read unresolved; it is reported as a failure and is
+ * never replayed. Restarts use the shared bounded ladder and fail closed
+ * without a core-side filesystem fallback. On OpenBSD the worker cannot
+ * be re-exec'ed after the runtime pledge, so a lost worker stays
+ * terminal until the daemon restarts.
  */
 #include "RouterStorage.h"
 #include "Credentials.h"
 #include "DataStorage.h"
+#include "Modern.h"
+#include "Protocol.h"
 #include "Worker.h"
 #include "LinuxSandbox.h"
 #include "OpenBSDSandbox.h"
+#include <openssl/crypto.h>
+#include <algorithm>
+#include <chrono>
+#include <cstring>
 #include <mutex>
 #include <limits>
 #include <utility>
@@ -103,6 +111,64 @@ namespace
 			return false;
 		}
 		return ::fsync (root) == 0;
+	}
+	void ReadFixedFile (int root, uint8_t id, uint32_t limit, RouterStorageReadStatus & status, uint32_t & length,
+		std::string & data)
+	{
+		status = RouterStorageReadStatus::Rejected;
+		length = 0;
+		data.clear ();
+		const char * name = FileName (id);
+		if (!name || limit > MAX_ROUTER_STORAGE_FILE_SIZE) return;
+		// Validate the leaf without following links before opening it, then
+		// revalidate the opened object so a concurrent replacement fails.
+		struct stat initial { };
+		if (::fstatat (root, name, &initial, AT_SYMLINK_NOFOLLOW) != 0)
+		{
+			if (errno == ENOENT) status = RouterStorageReadStatus::Missing;
+			return;
+		}
+		if (!S_ISREG (initial.st_mode) || initial.st_uid != ::geteuid () || initial.st_nlink != 1
+			|| initial.st_size <= 0
+			|| static_cast<uintmax_t> (initial.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE)
+			return;
+		Fd input { ::openat (root, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) };
+		if (input.value < 0) return;
+		struct stat info { };
+		if (::fstat (input.value, &info) || !S_ISREG (info.st_mode) || info.st_uid != ::geteuid ()
+			|| info.st_nlink != 1 || info.st_size <= 0
+			|| static_cast<uintmax_t> (info.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE
+			|| info.st_dev != initial.st_dev || info.st_ino != initial.st_ino)
+			return;
+		const auto size = static_cast<uint32_t> (info.st_size);
+		if (limit && size > limit) return;
+		if (!limit)
+		{
+			length = size;
+			status = RouterStorageReadStatus::Ok;
+			return;
+		}
+		std::string bytes (size, '\0');
+		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+			{
+				if (!bytes.empty ()) OPENSSL_cleanse (bytes.data (), bytes.size ());
+			});
+		size_t offset = 0;
+		while (offset < size)
+		{
+			const ssize_t count = ::read (input.value, bytes.data () + offset, size - offset);
+			if (count < 0 && errno == EINTR) continue;
+			if (count <= 0) return;
+			offset += static_cast<size_t> (count);
+		}
+		struct stat after { };
+		if (::fstat (input.value, &after) || !S_ISREG (after.st_mode) || after.st_uid != ::geteuid ()
+			|| after.st_nlink != 1 || after.st_size != info.st_size)
+			return;
+		data = std::move (bytes);
+		wipe.dismiss ();
+		length = size;
+		status = RouterStorageReadStatus::Ok;
 	}
 }
 struct RouterStorageClient::Impl
@@ -330,6 +396,130 @@ struct RouterStorageClient::Impl
 		restart.NoteStable (std::chrono::steady_clock::now ());
 		return reply.message.payload == std::string (1, '\0');
 	}
+
+	std::optional<size_t> Read (i2p::data::RouterPersistentFile file, std::span<uint8_t> output)
+	{
+		std::lock_guard lock (mutex);
+		bool complete = false;
+		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+			{
+				if (!complete && !output.empty ()) OPENSSL_cleanse (output.data (), output.size ());
+			});
+		const uint8_t fileId = static_cast<uint8_t> (file);
+		if (!FileName (fileId) || state == State::Stopped || state == State::Failed) return std::nullopt;
+		if (!EnsureReady ()) return std::nullopt;
+		if (next == std::numeric_limits<uint32_t>::max ())
+		{
+			if (!idExhausted)
+			{
+				idExhausted = true;
+				std::fprintf (stderr, "privsep router storage: request id space exhausted\n");
+			}
+			return std::nullopt;
+		}
+		const uint32_t limit
+			= output.empty () ? 0u : static_cast<uint32_t> (std::min (output.size (), MAX_ROUTER_STORAGE_FILE_SIZE));
+		const uint32_t requestGeneration = generation;
+		auto encoded = EncodeRouterStorageReadRequest (requestGeneration, fileId, limit);
+		if (!encoded) return std::nullopt;
+		const auto id = ++next;
+		auto & channel = child.ChannelFd ();
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+		if (!channel.SendUntil ({ MessageType::RouterStorageReadRequest, id, *encoded }, deadline))
+		{
+			MarkRestart ("send failed", false);
+			return std::nullopt;
+		}
+		auto result = channel.ReceiveWithFdUntil (deadline);
+		if (!result || !*result)
+		{
+			MarkRestart ("worker did not answer", false);
+			return std::nullopt;
+		}
+		auto & frame = **result;
+		const bool hasDescriptor = frame.fd >= 0;
+		if (hasDescriptor)
+		{
+			::close (frame.fd);
+			frame.fd = -1;
+		}
+		const auto & message = frame.message;
+		auto scrub = i2p::modern::ScopeExit ([&] () noexcept
+			{
+				if (!message.payload.empty ()) OPENSSL_cleanse (message.payload.data (), message.payload.size ());
+			});
+		if (std::chrono::steady_clock::now () >= deadline || hasDescriptor || requestGeneration != generation)
+		{
+			MarkRestart ("malformed reply", false);
+			return std::nullopt;
+		}
+		if (message.type == MessageType::Error)
+		{
+			// A refusal or version mismatch cannot satisfy the read. Retire
+			// the channel instead of leaving a real reply queued behind it.
+			MarkRestart (IsCorrelatedError (message, MessageType::RouterStorageReadRequest, id) ? "read refused"
+																							  : "malformed reply",
+				false);
+			return std::nullopt;
+		}
+		if (message.type != MessageType::RouterStorageReadReply || message.requestId != id)
+		{
+			MarkRestart ("malformed reply", false);
+			return std::nullopt;
+		}
+		auto decoded = DecodeRouterStorageReadReply (message.payload);
+		if (!decoded || decoded->file != fileId || decoded->generation != requestGeneration)
+		{
+			MarkRestart ("malformed reply", false);
+			return std::nullopt;
+		}
+		if (decoded->status == RouterStorageReadStatus::Missing)
+		{
+			if (decoded->length || !decoded->data.empty ())
+			{
+				MarkRestart ("malformed reply", false);
+				return std::nullopt;
+			}
+			restart.NoteStable (std::chrono::steady_clock::now ());
+			return 0;
+		}
+		if (decoded->status == RouterStorageReadStatus::Rejected)
+		{
+			if (decoded->length || !decoded->data.empty ())
+			{
+				MarkRestart ("malformed reply", false);
+				return std::nullopt;
+			}
+			restart.NoteStable (std::chrono::steady_clock::now ());
+			return std::nullopt;
+		}
+		if (decoded->length == 0 || decoded->length > MAX_ROUTER_STORAGE_FILE_SIZE)
+		{
+			MarkRestart ("malformed reply", false);
+			return std::nullopt;
+		}
+		if (output.empty ())
+		{
+			if (!decoded->data.empty ())
+			{
+				MarkRestart ("malformed reply", false);
+				return std::nullopt;
+			}
+			restart.NoteStable (std::chrono::steady_clock::now ());
+			complete = true;
+			return decoded->length;
+		}
+		if (decoded->data.size () != decoded->length || decoded->length > output.size ()
+			|| (limit && decoded->length > limit))
+		{
+			MarkRestart ("malformed reply", false);
+			return std::nullopt;
+		}
+		std::memcpy (output.data (), decoded->data.data (), decoded->length);
+		restart.NoteStable (std::chrono::steady_clock::now ());
+		complete = true;
+		return decoded->length;
+	}
 };
 RouterStorageClient::RouterStorageClient ()
 	: m_Impl (std::make_unique<Impl> ())
@@ -421,6 +611,16 @@ bool RouterStorageClient::Write (i2p::data::RouterPersistentFile file, std::span
 	std::string request (1, static_cast<char> (file));
 	request.append (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
 	return m_Impl->Exchange (MessageType::RouterStorageRequest, std::move (request));
+}
+std::optional<size_t> RouterStorageClient::Read (
+	i2p::data::RouterPersistentFile file, std::span<uint8_t> output)
+{
+	return m_Impl->Read (file, output);
+}
+long RouterStorageClient::WorkerPid () const
+{
+	std::lock_guard lock (m_Impl->mutex);
+	return static_cast<long> (m_Impl->child.Pid ());
 }
 int RunRouterStorageWorker (int fd, int inheritedRoot)
 {
@@ -540,6 +740,51 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 				continue;
 			}
 			sequence.Cancel (*cancelled);
+			continue;
+		}
+		if (request.type == MessageType::RouterStorageReadRequest)
+		{
+			if (!request.requestId)
+			{
+				if (!reject (ErrorCode::BadField, "invalid router storage read request")) return 1;
+				continue;
+			}
+			auto decoded = DecodeRouterStorageReadRequest (request.payload);
+			if (!decoded)
+			{
+				if (!reject (ErrorCode::BadField, "invalid router storage read request")) return 1;
+				continue;
+			}
+			const auto admission = sequence.Admit (request.requestId);
+			if (admission != StorageRequestSequence::Result::Admitted)
+			{
+				if (admission == StorageRequestSequence::Result::Stale
+					&& !channel.ChargeProtocolViolation ())
+					return 1;
+				auto reply = EncodeRouterStorageReadReply (RouterStorageReadStatus::Rejected, decoded->file,
+					decoded->generation, 0, std::span<const uint8_t> { });
+				if (!reply
+					|| !channel.Send ({ MessageType::RouterStorageReadReply, request.requestId, *reply }, 5000))
+					return 1;
+				continue;
+			}
+			RouterStorageReadStatus status = RouterStorageReadStatus::Rejected;
+			uint32_t length = 0;
+			std::string data;
+			auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+				{
+					if (!data.empty ()) OPENSSL_cleanse (data.data (), data.size ());
+				});
+			ReadFixedFile (root.value, decoded->file, decoded->limit, status, length, data);
+			auto encoded = EncodeRouterStorageReadReply (status, decoded->file, decoded->generation, length,
+				std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (data.data ()), data.size ()));
+			if (!encoded) return 1;
+			auto scrubReply = i2p::modern::ScopeExit ([&] () noexcept
+				{
+					if (!encoded->empty ()) OPENSSL_cleanse (encoded->data (), encoded->size ());
+				});
+			if (!channel.Send ({ MessageType::RouterStorageReadReply, request.requestId, *encoded }, 5000))
+				return 1;
 			continue;
 		}
 		if (request.type != MessageType::RouterStorageRequest || !request.requestId || request.payload.size () < 2

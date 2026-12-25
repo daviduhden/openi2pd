@@ -21,6 +21,7 @@
 
 #include "RouterContext.h"
 #include "../daemon/I2PControlHandlers.h"
+#include "../daemon/I2PControlCredential.h"
 
 namespace
 {
@@ -393,6 +394,29 @@ int main ()
 		Check (parsed.get<std::string> ("SettingsSaved") == "false", "Restart SettingsSaved false");
 		Check (parsed.get<std::string> ("RestartNeeded") == "true", "Restart RestartNeeded true");
 		Check (DocumentContains (restartDoc, "\"RestartNeeded\":true"), "RestartNeeded is unquoted boolean");
+	}
+
+	// --- Password response and default-password listener policy --------
+	{
+		bool first = true;
+		std::ostringstream saved;
+		saved << "\"i2pcontrol.password\":null";
+		i2p::client::AppendI2PControlSettingsSaved (saved, first, true);
+		const std::string savedDoc = "{" + saved.str () + "}";
+		boost::property_tree::ptree parsed;
+		Check (Parses (savedDoc, &parsed), "Password response valid JSON");
+		Check (FindLiteralChild (parsed, "i2pcontrol.password") != nullptr,
+			"Password response keeps legacy key");
+		Check (parsed.get<std::string> ("SettingsSaved") == "true", "Saved password reports SettingsSaved true");
+		Check (DocumentContains (savedDoc, "\"SettingsSaved\":true"), "Password SettingsSaved is boolean");
+		Check (i2p::client::I2PControlAllowsDefaultPassword (true, true, false, true),
+			"Default password loopback listener allowed");
+		Check (!i2p::client::I2PControlAllowsDefaultPassword (true, false, false, true),
+			"Default password non-loopback listener refused");
+		Check (!i2p::client::I2PControlAllowsDefaultPassword (false, false, false, true),
+			"Default password local listener without peer credentials refused");
+		Check (i2p::client::I2PControlAllowsDefaultPassword (true, false, false, false),
+			"Non-default password outside loopback allowed");
 	}
 
 	if (failures)
