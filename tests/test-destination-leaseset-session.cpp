@@ -191,6 +191,17 @@ struct LeaseSetLookupTestAccess
 		return destination.m_LeaseSetRequests.contains (key);
 	}
 
+	static void SetRemoteLeaseSetCap (LeaseSetDestination & destination, size_t cap)
+	{
+		std::lock_guard lock (destination.m_RemoteLeaseSetsMutex);
+		destination.m_RemoteLeaseSetCapOverride = cap;
+	}
+
+	static void CleanupRemoteLeaseSets (LeaseSetDestination & destination)
+	{
+		destination.CleanupRemoteLeaseSets ();
+	}
+
 	static void Admit (
 		LeaseSetDestination & destination, const data::IdentHash & key, int & direct, int & meta, int & legacy)
 	{
@@ -211,6 +222,8 @@ struct LeaseSetLookupTestAccess
 	}
 };
 }
+
+static_assert (i2p::client::MAX_REMOTE_LEASESETS == 750, "client LeaseSet cap must match Java");
 
 namespace
 {
@@ -302,16 +315,22 @@ int main ()
 	destination->Store (valid, nullptr);
 	assert (direct == 0 && meta == 1 && legacy == 1);
 	assert (!destination->FindLeaseSet (remote));
+	assert (!destination->GetRemoteLeaseSetReceipt (remote).has_value ());
+	assert (destination->GetNumRemoteLeaseSets () == 0);
 
 	// Even a signature-valid LS1 cannot identify an ECIES session peer.
 	destination->Store (payload, session.get ());
 	assert (!destination->FindLeaseSet (remote));
+	assert (!destination->GetRemoteLeaseSetReceipt (remote).has_value ());
 	assert (!session->GetDestinationPtr ());
 
 	// Ordinary LS1 delivery remains accepted for an ElGamal destination.
 	destination->Store (payload, nullptr);
 	auto cached = destination->FindLeaseSet (remote);
 	assert (cached && cached->IsValid () && !cached->IsIncompatibleCrypto ());
+	auto unsolicitedReceipt = destination->GetRemoteLeaseSetReceipt (remote);
+	assert (unsolicitedReceipt && !unsolicitedReceipt->receivedAsPublished
+		&& !unsolicitedReceipt->receivedAsReply);
 	// A cached LeaseSet without a default streaming destination makes
 	// ClientDestination::CreateStream() return null; the embeddable API must
 	// propagate that failure instead of dereferencing the stream.
@@ -331,9 +350,169 @@ int main ()
 	cached->ExpireLease ();
 	assert (cached->IsExpired ());
 	assert (!destination->FindLeaseSet (remote));
+	assert (!destination->GetRemoteLeaseSetReceipt (remote).has_value ());
 	destination->Store (newer, nullptr);
 	auto successor = destination->FindLeaseSet (remote);
 	assert (successor && successor != cached && !successor->IsExpired ());
+	auto successorReceipt = destination->GetRemoteLeaseSetReceipt (remote);
+	assert (successorReceipt && !successorReceipt->receivedAsPublished
+		&& !successorReceipt->receivedAsReply);
+
+	// An equal valid store with a pending request merges RAR and completes
+	// the waiter with the existing cached LeaseSet.
+	int duplicateCompletions = 0;
+	std::shared_ptr<LeaseSet> duplicateReply;
+	i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*destination, remote,
+		[&] (std::shared_ptr<LeaseSet> leaseSet)
+		{
+			++duplicateCompletions;
+			duplicateReply = std::move (leaseSet);
+		});
+	destination->Store (newer, nullptr);
+	assert (duplicateCompletions == 1 && duplicateReply == successor);
+	assert (!i2p::client::LeaseSetLookupTestAccess::HasPendingRequest (*destination, remote));
+	assert (destination->FindLeaseSet (remote) == successor);
+	auto mergedReceipt = destination->GetRemoteLeaseSetReceipt (remote);
+	assert (mergedReceipt && !mergedReceipt->receivedAsPublished && mergedReceipt->receivedAsReply);
+
+	// An older valid store with a pending request also completes with the
+	// cached object and preserves its pointer.
+	auto olderKeys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto olderIdent = olderKeys.GetPublic ()->GetIdentHash ();
+	auto olderCurrent = MakeStore (olderKeys, expires + 5000);
+	auto olderReplay = MakeStore (olderKeys, expires + 4000);
+	destination->Store (olderCurrent, nullptr);
+	auto olderCached = destination->FindLeaseSet (olderIdent);
+	assert (olderCached && olderCached->IsValid ());
+	int olderCompletions = 0;
+	std::shared_ptr<LeaseSet> olderReply;
+	i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*destination, olderIdent,
+		[&] (std::shared_ptr<LeaseSet> leaseSet)
+		{
+			++olderCompletions;
+			olderReply = std::move (leaseSet);
+		});
+	destination->Store (olderReplay, nullptr);
+	assert (olderCompletions == 1 && olderReply == olderCached);
+	assert (!i2p::client::LeaseSetLookupTestAccess::HasPendingRequest (*destination, olderIdent));
+	assert (destination->FindLeaseSet (olderIdent) == olderCached);
+	auto olderReceipt = destination->GetRemoteLeaseSetReceipt (olderIdent);
+	assert (olderReceipt && !olderReceipt->receivedAsPublished && olderReceipt->receivedAsReply);
+
+	// An invalid older candidate must not merge receipt flags or wrongly
+	// complete a pending request.
+	auto invalidKeys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto invalidIdent = invalidKeys.GetPublic ()->GetIdentHash ();
+	auto validForInvalid = MakeStore (invalidKeys, expires + 7000);
+	destination->Store (validForInvalid, nullptr);
+	auto validCached = destination->FindLeaseSet (invalidIdent);
+	auto invalidBefore = destination->GetRemoteLeaseSetReceipt (invalidIdent);
+	assert (validCached && invalidBefore && !invalidBefore->receivedAsPublished
+		&& !invalidBefore->receivedAsReply);
+	int invalidCompletions = 0;
+	std::shared_ptr<LeaseSet> invalidReply;
+	i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*destination, invalidIdent,
+		[&] (std::shared_ptr<LeaseSet> leaseSet)
+		{
+			++invalidCompletions;
+			invalidReply = std::move (leaseSet);
+		});
+	auto invalidStore = MakeStore (invalidKeys, expires + 6000);
+	assert (invalidStore.size () > DATABASE_STORE_HEADER_SIZE);
+	invalidStore.back () ^= 0x80;
+	destination->Store (invalidStore, nullptr);
+	assert (invalidCompletions == 0);
+	assert (i2p::client::LeaseSetLookupTestAccess::HasPendingRequest (*destination, invalidIdent));
+	assert (destination->FindLeaseSet (invalidIdent) == validCached);
+	auto invalidAfter = destination->GetRemoteLeaseSetReceipt (invalidIdent);
+	assert (invalidAfter && *invalidAfter == *invalidBefore);
+	auto validCompletion = MakeStore (invalidKeys, expires + 8000);
+	destination->Store (validCompletion, nullptr);
+	assert (invalidCompletions == 1 && invalidReply && invalidReply != validCached);
+	assert (!i2p::client::LeaseSetLookupTestAccess::HasPendingRequest (*destination, invalidIdent));
+	auto completionReceipt = destination->GetRemoteLeaseSetReceipt (invalidIdent);
+	assert (completionReceipt && !completionReceipt->receivedAsPublished
+		&& completionReceipt->receivedAsReply);
+
+	// Client sub-DB cap trimming protects RAR entries even when they are
+	// the oldest, and leaves an all-RAR cache over a lowered cap.
+	{
+		auto capDest = std::make_shared<DestinationFixture> (service, localKeys, false);
+		i2p::client::LeaseSetLookupTestAccess::SetRemoteLeaseSetCap (*capDest, 2);
+		auto capKeysA = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto capKeysB = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto capKeysC = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		const auto capIdentA = capKeysA.GetPublic ()->GetIdentHash ();
+		const auto capIdentB = capKeysB.GetPublic ()->GetIdentHash ();
+		const auto capIdentC = capKeysC.GetPublic ()->GetIdentHash ();
+		auto capPayloadA = MakeStore (capKeysA, expires + 5000);
+		auto capPayloadB = MakeStore (capKeysB, expires + 6000);
+		auto capPayloadC = MakeStore (capKeysC, expires + 7000);
+		int capCompleted = 0;
+		std::shared_ptr<LeaseSet> capReply;
+		i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*capDest, capIdentA,
+			[&] (std::shared_ptr<LeaseSet> leaseSet)
+			{
+				++capCompleted;
+				capReply = std::move (leaseSet);
+			});
+		capDest->Store (capPayloadA, nullptr);
+		assert (capCompleted == 1 && capReply);
+		auto capCachedA = capDest->FindLeaseSet (capIdentA);
+		assert (capCachedA);
+		auto capReceiptA = capDest->GetRemoteLeaseSetReceipt (capIdentA);
+		assert (capReceiptA && capReceiptA->receivedAsReply && !capReceiptA->receivedAsPublished);
+		capDest->Store (capPayloadB, nullptr);
+		auto capCachedB = capDest->FindLeaseSet (capIdentB);
+		assert (capCachedB);
+		auto capReceiptB = capDest->GetRemoteLeaseSetReceipt (capIdentB);
+		assert (capReceiptB && !capReceiptB->receivedAsPublished && !capReceiptB->receivedAsReply);
+		capDest->Store (capPayloadC, nullptr);
+		assert (capDest->FindLeaseSet (capIdentA) == capCachedA);
+		assert (capDest->GetRemoteLeaseSetReceipt (capIdentA)->receivedAsReply);
+		assert (!capDest->FindLeaseSet (capIdentB));
+		assert (!capDest->GetRemoteLeaseSetReceipt (capIdentB).has_value ());
+		assert (capDest->FindLeaseSet (capIdentC));
+		assert (capDest->GetNumRemoteLeaseSets () == 2);
+
+		auto allRarDest = std::make_shared<DestinationFixture> (service, localKeys, false);
+		i2p::client::LeaseSetLookupTestAccess::SetRemoteLeaseSetCap (*allRarDest, 2);
+		auto allRarKeysD = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto allRarKeysE = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		const auto allRarIdentD = allRarKeysD.GetPublic ()->GetIdentHash ();
+		const auto allRarIdentE = allRarKeysE.GetPublic ()->GetIdentHash ();
+		int allRarDone = 0;
+		i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*allRarDest, allRarIdentD,
+			[&] (std::shared_ptr<LeaseSet> leaseSet)
+			{
+				assert (leaseSet);
+				++allRarDone;
+			});
+		i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*allRarDest, allRarIdentE,
+			[&] (std::shared_ptr<LeaseSet> leaseSet)
+			{
+				assert (leaseSet);
+				++allRarDone;
+			});
+		allRarDest->Store (MakeStore (allRarKeysD, expires + 5000), nullptr);
+		allRarDest->Store (MakeStore (allRarKeysE, expires + 6000), nullptr);
+		assert (allRarDone == 2);
+		auto allRarCachedD = allRarDest->FindLeaseSet (allRarIdentD);
+		auto allRarCachedE = allRarDest->FindLeaseSet (allRarIdentE);
+		assert (allRarCachedD && allRarCachedE);
+		i2p::client::LeaseSetLookupTestAccess::SetRemoteLeaseSetCap (*allRarDest, 1);
+		i2p::client::LeaseSetLookupTestAccess::CleanupRemoteLeaseSets (*allRarDest);
+		assert (allRarDest->FindLeaseSet (allRarIdentD) == allRarCachedD);
+		assert (allRarDest->FindLeaseSet (allRarIdentE) == allRarCachedE);
+		assert (allRarDest->GetNumRemoteLeaseSets () == 2);
+	}
 
 	// A stopped destination invokes a posted RequestDestination completion
 	// directly instead of dropping it, and Stop completes every pending

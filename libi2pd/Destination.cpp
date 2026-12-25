@@ -469,6 +469,9 @@ namespace client
 		m_IsStopped.store (true, std::memory_order_release);
 		m_NegativeCache.Clear ();
 		m_IncomingMsgsQueue.Stop ();
+		// Pending lookups are retired below, but the remote LeaseSet cache
+		// is retained across Stop/Start as before; cleanup owns expiry and
+		// capacity trimming.
 		m_CleanupTimer.cancel ();
 		// Complete every pending lookup on its owner thread (or inline when
 		// the service is already stopped). Retire the map first so a
@@ -521,6 +524,106 @@ namespace client
 		return pool->Reconfigure (inLen, outLen, inQuant, outQuant);
 	}
 
+	namespace
+	{
+		// Java isNewer(): two LS2 entries compare published timestamps;
+		// an LS1/LS2 mix compares earliest lease dates.
+		bool IsRemoteLeaseSetNewer (const i2p::data::LeaseSet & candidate, const i2p::data::LeaseSet & stored)
+		{
+			if (candidate.GetStoreType () != i2p::data::NETDB_STORE_TYPE_LEASESET
+				&& stored.GetStoreType () != i2p::data::NETDB_STORE_TYPE_LEASESET)
+				return candidate.GetPublishedTimestamp () > stored.GetPublishedTimestamp ();
+			return candidate.GetEarliestLeaseDate () > stored.GetEarliestLeaseDate ();
+		}
+	}
+
+	size_t LeaseSetDestination::GetRemoteLeaseSetCapLocked () const
+	{
+		return m_RemoteLeaseSetCapOverride ? m_RemoteLeaseSetCapOverride : MAX_REMOTE_LEASESETS;
+	}
+
+	void LeaseSetDestination::EraseRemoteLeaseSetLocked (const i2p::data::IdentHash & ident)
+	{
+		auto it = m_RemoteLeaseSets.find (ident);
+		if (it == m_RemoteLeaseSets.end ()) return;
+		m_RemoteLeaseSetOrder.erase (std::make_pair (it->second.sequence, ident));
+		m_RemoteLeaseSets.erase (it);
+	}
+
+	void LeaseSetDestination::InstallRemoteLeaseSetLocked (const i2p::data::IdentHash & ident,
+		std::shared_ptr<i2p::data::LeaseSet> leaseSet,
+		const i2p::data::LeaseSetReceipt & receipt)
+	{
+		const uint64_t sequence = ++m_RemoteLeaseSetNextSequence;
+		auto it = m_RemoteLeaseSets.find (ident);
+		if (it == m_RemoteLeaseSets.end ())
+		{
+			it = m_RemoteLeaseSets.emplace (ident, RemoteLeaseSetEntry { leaseSet, receipt, sequence }).first;
+		}
+		else
+		{
+			m_RemoteLeaseSetOrder.erase (std::make_pair (it->second.sequence, ident));
+			it->second.leaseSet = std::move (leaseSet);
+			it->second.receipt = receipt;
+			it->second.sequence = sequence;
+		}
+		m_RemoteLeaseSetOrder.emplace (sequence, ident);
+	}
+
+	void LeaseSetDestination::MergeRemoteLeaseSetReceiptLocked (const i2p::data::IdentHash & ident,
+		const i2p::data::LeaseSetReceipt & incoming,
+		const std::shared_ptr<i2p::data::LeaseSet> & leaseSet)
+	{
+		auto it = m_RemoteLeaseSets.find (ident);
+		if (it != m_RemoteLeaseSets.end () && it->second.leaseSet)
+			it->second.receipt = i2p::data::MergeLeaseSetReceipt (it->second.receipt, incoming);
+		if (!leaseSet) return;
+		// Native encrypted entries share one object under store-key and
+		// identity-alias keys, so keep both wrappers' receipts aligned.
+		for (auto & entry : m_RemoteLeaseSets)
+		{
+			if (entry.first == ident) continue;
+			if (entry.second.leaseSet == leaseSet)
+				entry.second.receipt = i2p::data::MergeLeaseSetReceipt (entry.second.receipt, incoming);
+		}
+	}
+
+	void LeaseSetDestination::PurgeRemoteLeaseSetsLocked (uint64_t ts)
+	{
+		for (auto it = m_RemoteLeaseSets.begin (); it != m_RemoteLeaseSets.end ();)
+		{
+			if (!it->second.leaseSet || it->second.leaseSet->IsEmpty ()
+				|| ts > it->second.leaseSet->GetExpirationTime ())
+			{
+				LogPrint (eLogDebug, "Destination: Remote LeaseSet ", it->first.ToBase64 (), " expired");
+				m_RemoteLeaseSetOrder.erase (std::make_pair (it->second.sequence, it->first));
+				it = m_RemoteLeaseSets.erase (it);
+			}
+			else
+				++it;
+		}
+	}
+
+	void LeaseSetDestination::TrimRemoteLeaseSetsLocked ()
+	{
+		const size_t limit = GetRemoteLeaseSetCapLocked ();
+		while (m_RemoteLeaseSets.size () > limit)
+		{
+			bool removed = false;
+			for (auto order = m_RemoteLeaseSetOrder.begin (); order != m_RemoteLeaseSetOrder.end (); ++order)
+			{
+				const auto & ident = order->second;
+				auto it = m_RemoteLeaseSets.find (ident);
+				if (it == m_RemoteLeaseSets.end ()) continue;
+				if (it->second.receipt.receivedAsReply) continue;
+				EraseRemoteLeaseSetLocked (ident);
+				removed = true;
+				break;
+			}
+			if (!removed) return;
+		}
+	}
+
 	std::shared_ptr<i2p::data::LeaseSet> LeaseSetDestination::FindLeaseSet (const i2p::data::IdentHash & ident)
 	{
 		// Select and erase the same expired entry under one lock. Keep its
@@ -532,9 +635,14 @@ namespace client
 			std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
 			auto it = m_RemoteLeaseSets.find (ident);
 			if (it == m_RemoteLeaseSets.end ()) return nullptr;
-			remoteLS = it->second;
+			remoteLS = it->second.leaseSet;
+			if (!remoteLS)
+			{
+				EraseRemoteLeaseSetLocked (ident);
+				return nullptr;
+			}
 			expired = remoteLS->IsExpired ();
-			if (expired) m_RemoteLeaseSets.erase (it);
+			if (expired) EraseRemoteLeaseSetLocked (ident);
 		}
 		if (expired)
 		{
@@ -808,10 +916,10 @@ namespace client
 		{
 			auto pending = m_LeaseSetRequests.find (key);
 			if (pending != m_LeaseSetRequests.end () && pending->second->requestedBlindedKey) return;
+			const bool matchedPending = pending != m_LeaseSetRequests.end ();
 			LogPrint (eLogDebug, "Destination: Remote LeaseSet");
-			// Build a candidate instead of mutating a LeaseSet that may be
-			// referenced by streaming/datagram readers. Readers can keep using
-			// the old immutable object until the map replacement is published.
+			// Build and validate a candidate outside the cache lock instead of
+			// mutating a LeaseSet that streaming/datagram readers may hold.
 			auto makeLeaseSet = [&] () -> std::shared_ptr<i2p::data::LeaseSet>
 			{
 				if (storeType == i2p::data::NETDB_STORE_TYPE_LEASESET)
@@ -834,50 +942,48 @@ namespace client
 				return ls;
 			};
 
-			std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
-			auto it = m_RemoteLeaseSets.find (key);
-			if (it != m_RemoteLeaseSets.end () && it->second->GetStoreType () == storeType) // update only if same type
+			auto candidate = makeLeaseSet ();
+			if (!candidate || !candidate->IsValid () || candidate->GetIdentHash () != key
+				|| candidate->IsExpired ())
 			{
-				if (it->second->IsNewer (buf + offset, len - offset))
-				{
-					auto candidate = makeLeaseSet ();
-					if (candidate && candidate->IsValid () && candidate->GetIdentHash () == key
-						&& !candidate->IsExpired () && candidate->GetIdentHash () != GetIdentHash ())
-					{
-						m_RemoteLeaseSets.insert_or_assign (key, candidate);
-						leaseSet = candidate;
-						if (from) from->SetDestination (key);
-						LogPrint (eLogDebug, "Destination: Remote LeaseSet updated");
-					}
-					else
-					{
-						// Keep the previous, still valid snapshot rather than
-						// invalidating it for every reader after a bad update.
-						LogPrint (eLogDebug, "Destination: Remote LeaseSet update failed");
-						leaseSet = nullptr;
-					}
-				}
-				else
-					LogPrint (eLogDebug, "Destination: Remote LeaseSet is older. Not updated");
+				// Invalid candidates never merge receipt flags or complete a
+				// pending lookup with a null reply; keep the previous snapshot.
+				LogPrint (eLogDebug, "Destination: Remote LeaseSet candidate rejected");
+				return;
 			}
-			else
+			if (candidate->GetIdentHash () == GetIdentHash ())
 			{
-				leaseSet = makeLeaseSet ();
-				if (leaseSet && leaseSet->IsValid () && leaseSet->GetIdentHash () == key && !leaseSet->IsExpired ())
+				LogPrint (eLogDebug, "Destination: Own remote LeaseSet dropped");
+				leaseSet = candidate;
+				break;
+			}
+			// Java client sub-DB store job never marks entries published.
+			// Candidate validation above precedes receipt mutation; receivedBy
+			// is unset because the owning destination is implicit.
+			const i2p::data::LeaseSetReceipt incomingReceipt
+				= i2p::data::MakeLeaseSetDatabaseStoreReceipt (matchedPending, false);
+			{
+				std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
+				auto it = m_RemoteLeaseSets.find (key);
+				bool existingUsable = it != m_RemoteLeaseSets.end () && it->second.leaseSet
+					&& it->second.leaseSet->IsValid () && !it->second.leaseSet->IsExpired ();
+				if (existingUsable && !IsRemoteLeaseSetNewer (*candidate, *it->second.leaseSet))
 				{
-					if (leaseSet->GetIdentHash () != GetIdentHash ())
-					{
-						LogPrint (eLogDebug, "Destination: New remote LeaseSet added");
-						m_RemoteLeaseSets.insert_or_assign (key, leaseSet);
-						if (from) from->SetDestination (key);
-					}
-					else
-						LogPrint (eLogDebug, "Destination: Own remote LeaseSet dropped");
+					// Valid duplicate or older store: merge flags and keep the
+					// cached object, pointer, order and expiry. Return the
+					// cached valid object so a pending lookup completes.
+					MergeRemoteLeaseSetReceiptLocked (key, incomingReceipt, it->second.leaseSet);
+					leaseSet = it->second.leaseSet;
+					LogPrint (eLogDebug, "Destination: Remote LeaseSet is older. Not updated");
 				}
 				else
 				{
-					LogPrint (eLogError, "Destination: New remote LeaseSet failed");
-					return;
+					PurgeRemoteLeaseSetsLocked (i2p::util::GetMillisecondsSinceEpoch ());
+					InstallRemoteLeaseSetLocked (key, candidate, incomingReceipt);
+					TrimRemoteLeaseSetsLocked ();
+					leaseSet = candidate;
+					if (from) from->SetDestination (key);
+					LogPrint (eLogDebug, "Destination: Remote LeaseSet added");
 				}
 			}
 			break;
@@ -899,34 +1005,36 @@ namespace client
 		case i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2: // 5
 		{
 			std::shared_ptr<const i2p::data::IdentityEx> attachDestination;
-			auto installEncrypted = [&] (const std::shared_ptr<i2p::data::LeaseSet2> & ls2)
+			auto installEncrypted = [&] (const std::shared_ptr<i2p::data::LeaseSet2> & ls2,
+				const i2p::data::LeaseSetReceipt & receipt)
 			{
+				// Validate before merging receipt flags into cache wrappers.
 				if (!ls2 || !ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ())
 					return false;
+				const bool isMeta = ls2->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2;
 				bool notNewer = false;
 				bool installed = false;
 				{
-					// Types 1/3 above reject a reply that is not newer than
-					// the cached LeaseSet. Apply the same replay rule here:
-					// the outer published timestamp is signed and preserved
-					// by both the outer-only and the fully decrypted parse,
-					// so an authentic but older encrypted LeaseSet2 replayed
-					// by a malicious floodfill must not roll the cache back.
+					// Both outer-only and decrypted parses preserve the signed
+					// outer published timestamp, so an authentic older replay
+					// must not roll the cache back. Duplicate/older valid
+					// stores merge receipt flags and return the cached object.
 					std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
 					auto cached = m_RemoteLeaseSets.find (key);
-					if (cached != m_RemoteLeaseSets.end ()
-						&& cached->second->GetPublishedTimestamp () >= ls2->GetPublishedTimestamp ())
+					bool cachedUsable = cached != m_RemoteLeaseSets.end () && cached->second.leaseSet
+						&& cached->second.leaseSet->IsValid () && !cached->second.leaseSet->IsExpired ();
+					if (cachedUsable
+						&& cached->second.leaseSet->GetPublishedTimestamp () >= ls2->GetPublishedTimestamp ())
 					{
-						// Equal is a duplicate and older is a replay: keep the
-						// cached snapshot. Answer the lookup with it while it
-						// is still usable instead of failing a request this
-						// node can serve.
 						notNewer = true;
-						if (cached->second->IsValid () && !cached->second->IsExpired ())
-							leaseSet = cached->second;
+						if (!isMeta)
+							MergeRemoteLeaseSetReceiptLocked (key, receipt, cached->second.leaseSet);
+						leaseSet = cached->second.leaseSet;
 					}
-					else if (ls2->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+					else if (isMeta)
 					{
+						// MetaLeaseSet is pending-only; never cache indirect
+						// destinations in the client sub-DB.
 						leaseSet = ls2;
 						if (const auto identity = ls2->GetIdentity ())
 							attachDestination = identity;
@@ -935,20 +1043,39 @@ namespace client
 					else
 					{
 						leaseSet = ls2;
+						PurgeRemoteLeaseSetsLocked (i2p::util::GetMillisecondsSinceEpoch ());
 						// The ident alias must not overwrite a newer entry
 						// either: a decrypted LeaseSet2 carries the real
 						// destination hash, which can already hold a newer
-						// standard LS1/LS2 for the same destination.
+						// standard LS1/LS2 for the same destination. Native
+						// aliases share one object/receipt, unlike Java's
+						// separate outer and inner sub-DB entries.
 						if (const auto identity = ls2->GetIdentity ())
 						{
 							attachDestination = identity;
 							auto identKey = identity->GetIdentHash ();
-							auto alias = m_RemoteLeaseSets.find (identKey);
-							if (alias == m_RemoteLeaseSets.end ()
-								|| alias->second->GetPublishedTimestamp () < ls2->GetPublishedTimestamp ())
-								m_RemoteLeaseSets[identKey] = ls2; // ident is not key
+							if (identKey != key)
+							{
+								auto alias = m_RemoteLeaseSets.find (identKey);
+								bool aliasUsable = alias != m_RemoteLeaseSets.end () && alias->second.leaseSet
+									&& alias->second.leaseSet->IsValid () && !alias->second.leaseSet->IsExpired ();
+								if (!aliasUsable)
+									InstallRemoteLeaseSetLocked (identKey, ls2, receipt);
+								else if (alias->second.leaseSet->GetPublishedTimestamp ()
+									< ls2->GetPublishedTimestamp ())
+									InstallRemoteLeaseSetLocked (identKey, ls2, receipt);
+								else if (alias->second.leaseSet == ls2)
+									MergeRemoteLeaseSetReceiptLocked (identKey, receipt, ls2);
+								else
+									alias->second.receipt
+										= i2p::data::MergeLeaseSetReceipt (alias->second.receipt, receipt);
+							}
 						}
-						m_RemoteLeaseSets[key] = ls2; // also store as key for next lookup
+						// Insert the store-key entry after the alias so cap
+						// pressure evicts the alias first and keeps the
+						// canonical store-key object reachable.
+						InstallRemoteLeaseSetLocked (key, ls2, receipt);
+						TrimRemoteLeaseSetsLocked ();
 						installed = true;
 					}
 				}
@@ -1010,7 +1137,7 @@ namespace client
 						if (!ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ())
 							return;
 					}
-					installEncrypted (ls2);
+					installEncrypted (ls2, i2p::data::MakeLeaseSetDatabaseStoreReceipt (true, false));
 				}
 				else
 				{
@@ -1030,7 +1157,7 @@ namespace client
 			{
 				std::shared_ptr<i2p::data::LeaseSet2> cached, inner;
 				if (decryptFromCache (cached, inner))
-					installEncrypted (cached);
+					installEncrypted (cached, i2p::data::MakeLeaseSetDatabaseStoreReceipt (false, false));
 				else
 					LogPrint (eLogWarning, "Destination: Couldn't find request for encrypted LeaseSet2");
 			}
@@ -1804,17 +1931,8 @@ namespace client
 		m_NegativeCache.Prune (i2p::util::GetMonotonicMilliseconds ());
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
-		for (auto it = m_RemoteLeaseSets.begin (); it != m_RemoteLeaseSets.end ();)
-		{
-			if (it->second->IsEmpty () || ts > it->second->GetExpirationTime ()) // leaseset expired
-			{
-				LogPrint (
-					eLogDebug, "Destination: Remote LeaseSet ", it->second->GetIdentHash ().ToBase64 (), " expired");
-				it = m_RemoteLeaseSets.erase (it);
-			}
-			else
-				++it;
-		}
+		PurgeRemoteLeaseSetsLocked (ts);
+		TrimRemoteLeaseSetsLocked ();
 	}
 
 	ClientDestination::ClientDestination (boost::asio::io_context & service, const i2p::data::PrivateKeys & keys,

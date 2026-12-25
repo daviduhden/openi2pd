@@ -22,6 +22,7 @@
 #include <set>
 #include <map>
 #include <memory>
+#include <optional>
 #include <functional>
 #include <string_view>
 #include "Identity.h"
@@ -207,6 +208,75 @@ namespace data
 		std::unique_ptr<uint8_t[]> m_Buffer;
 		size_t m_BufferLen;
 	};
+
+	// Java DatabaseEntry receipt metadata kept outside the shared
+	// LeaseSet object so cache updates never mutate a cached snapshot.
+	struct LeaseSetReceipt
+	{
+		bool receivedAsPublished = false;
+		bool receivedAsReply = false;
+		std::optional<IdentHash> receivedBy;
+		bool operator== (const LeaseSetReceipt &) const = default;
+	};
+
+	// Java DatabaseEntry merge precedence: an incoming sender replaces
+	// the stored sender and suppresses the incoming reply flag;
+	// otherwise reply flags combine. Publication flags always combine.
+	// Native callers validate a candidate before calling this.
+	inline LeaseSetReceipt MergeLeaseSetReceipt (
+		const LeaseSetReceipt & stored, const LeaseSetReceipt & incoming) noexcept
+	{
+		LeaseSetReceipt merged;
+		merged.receivedAsPublished = stored.receivedAsPublished || incoming.receivedAsPublished;
+		if (incoming.receivedBy)
+		{
+			merged.receivedBy = incoming.receivedBy;
+			merged.receivedAsReply = stored.receivedAsReply;
+		}
+		else
+		{
+			merged.receivedBy = stored.receivedBy;
+			merged.receivedAsReply = stored.receivedAsReply || incoming.receivedAsReply;
+		}
+		return merged;
+	}
+
+	// Build the receipt for a DatabaseStore. A matched lookup reply sets
+	// receivedAsReply and never receivedAsPublished; an unsolicited
+	// store sets receivedAsPublished unless published is false. Client
+	// sub-DB callers always pass published=false so a store job never
+	// marks a client entry as published.
+	inline LeaseSetReceipt MakeLeaseSetDatabaseStoreReceipt (
+		bool matchedLookupReply, bool published = true,
+		std::optional<IdentHash> receivedBy = std::nullopt) noexcept
+	{
+		LeaseSetReceipt receipt;
+		receipt.receivedBy = receivedBy;
+		if (matchedLookupReply)
+			receipt.receivedAsReply = true;
+		else
+			receipt.receivedAsPublished = published;
+		return receipt;
+	}
+
+	// LeaseSet2 UNPUBLISHED overrides publication for the unsolicited
+	// store receipt; a matched lookup reply remains reply-only.
+	inline LeaseSetReceipt MakeLeaseSetDatabaseStoreReceipt (
+		const LeaseSet & leaseSet, bool matchedLookupReply,
+		std::optional<IdentHash> receivedBy = std::nullopt) noexcept
+	{
+		return MakeLeaseSetDatabaseStoreReceipt (
+			matchedLookupReply, leaseSet.IsPublic (), receivedBy);
+	}
+
+	// True only when a cached entry may be served as published:
+	// valid, public (LeaseSet2 unpublished clears this) and received as
+	// a publication. Callers also check freshness.
+	inline bool IsLeaseSetPublished (
+		const LeaseSet & leaseSet, const LeaseSetReceipt & receipt) noexcept
+	{
+		return receipt.receivedAsPublished && leaseSet.IsValid () && leaseSet.IsPublic ();
+	}
 
 	/*
 	 * validate lease set buffer signature and extract expiration timestamp

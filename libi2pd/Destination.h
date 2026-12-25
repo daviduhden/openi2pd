@@ -68,6 +68,10 @@ namespace client
 	const int MAX_LEASESET_REQUEST_TIMEOUT = 17000; // in milliseconds
 	const int DESTINATION_CLEANUP_TIMEOUT = 44; // in seconds
 	const int DESTINATION_CLEANUP_TIMEOUT_VARIANCE = 30; // in seconds
+	// Java client sub-DB LeaseSet cache limit. Expired or empty entries are
+	// purged first; trim evicts oldest non-RAR entries. RAR entries are
+	// protected, so an all-RAR cache may remain above the nominal cap.
+	const size_t MAX_REMOTE_LEASESETS = 750;
 	// The garlic queue is fed by network input before the destination
 	// service runs, so it must never grow without limit. 256 pending
 	// garlic messages is far beyond the burst a legitimate peer produces.
@@ -519,9 +523,33 @@ namespace client
 		void CleanupRemoteLeaseSets ();
 
 	private:
+		struct RemoteLeaseSetEntry
+		{
+			std::shared_ptr<i2p::data::LeaseSet> leaseSet;
+			i2p::data::LeaseSetReceipt receipt;
+			uint64_t sequence = 0;
+		};
+		// Client sub-DB helpers require m_RemoteLeaseSetsMutex.
+		size_t GetRemoteLeaseSetCapLocked () const;
+		void EraseRemoteLeaseSetLocked (const i2p::data::IdentHash & ident);
+		void InstallRemoteLeaseSetLocked (const i2p::data::IdentHash & ident,
+			std::shared_ptr<i2p::data::LeaseSet> leaseSet,
+			const i2p::data::LeaseSetReceipt & receipt);
+		void MergeRemoteLeaseSetReceiptLocked (const i2p::data::IdentHash & ident,
+			const i2p::data::LeaseSetReceipt & incoming,
+			const std::shared_ptr<i2p::data::LeaseSet> & leaseSet);
+		void PurgeRemoteLeaseSetsLocked (uint64_t ts);
+		void TrimRemoteLeaseSetsLocked ();
 		boost::asio::io_context & m_Service;
 		mutable std::mutex m_RemoteLeaseSetsMutex;
-		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<i2p::data::LeaseSet>> m_RemoteLeaseSets;
+		// Client sub-DB entries are scoped to this destination; the
+		// receipt's optional receivedBy stays unset because the owning
+		// destination is implicit.
+		std::unordered_map<i2p::data::IdentHash, RemoteLeaseSetEntry> m_RemoteLeaseSets;
+		std::set<std::pair<uint64_t, i2p::data::IdentHash>> m_RemoteLeaseSetOrder;
+		uint64_t m_RemoteLeaseSetNextSequence = 0;
+		// Test-only cap override; zero selects MAX_REMOTE_LEASESETS.
+		size_t m_RemoteLeaseSetCapOverride = 0;
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<LeaseSetRequest>> m_LeaseSetRequests;
 
 		IncomingGarlicQueue m_IncomingMsgsQueue;
@@ -567,8 +595,19 @@ namespace client
 			std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
 			std::vector<std::shared_ptr<i2p::data::LeaseSet>> leaseSets;
 			leaseSets.reserve (m_RemoteLeaseSets.size ());
-			for (const auto & it : m_RemoteLeaseSets) leaseSets.push_back (it.second);
+			for (const auto & it : m_RemoteLeaseSets)
+				if (it.second.leaseSet) leaseSets.push_back (it.second.leaseSet);
 			return leaseSets;
+		}
+		/// Return the client sub-DB receipt copied under the cache lock,
+		/// or null when @a ident is not cached.
+		std::optional<i2p::data::LeaseSetReceipt> GetRemoteLeaseSetReceipt (
+			const i2p::data::IdentHash & ident) const
+		{
+			std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
+			auto it = m_RemoteLeaseSets.find (ident);
+			if (it == m_RemoteLeaseSets.end () || !it->second.leaseSet) return std::nullopt;
+			return it->second.receipt;
 		}
 		std::optional<i2p::data::IdentityEx> GetBadDestination (const i2p::data::IdentHash & ident) const
 		{

@@ -20,6 +20,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string_view>
 #include <vector>
@@ -80,6 +81,11 @@ struct LeaseSetLookupTestAccess
 	static bool HasPending (const LeaseSetDestination & destination, const data::IdentHash & key)
 	{
 		return destination.m_LeaseSetRequests.find (key) != destination.m_LeaseSetRequests.end ();
+	}
+	static void SetRemoteLeaseSetCap (LeaseSetDestination & destination, size_t cap)
+	{
+		std::lock_guard lock (destination.m_RemoteLeaseSetsMutex);
+		destination.m_RemoteLeaseSetCapOverride = cap;
 	}
 };
 }
@@ -674,6 +680,8 @@ void TestNetDbEncryptedLeaseSetCacheIntegration ()
 		auto storedOuter = db.FindLeaseSet (outerHash);
 		assert (storedOuter && storedOuter->IsValid ());
 		assert (storedOuter->GetStoreType () == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
+		auto outerReceipt = db.GetLeaseSetReceipt (outerHash);
+		assert (outerReceipt && outerReceipt->receivedAsPublished && !outerReceipt->receivedAsReply);
 		auto storedInner = db.FindLeaseSet (innerHash);
 		assert (storedInner && storedInner->IsValid ());
 		assert (storedInner->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
@@ -681,6 +689,10 @@ void TestNetDbEncryptedLeaseSetCacheIntegration ()
 			&& storedInner->GetIdentity ()->GetIdentHash () == innerHash);
 		assert (storedInner->IsStoreKey (innerHash));
 		assert (storedInner->GetPublishedTimestamp () == now);
+		// The decrypted inner entry is a local derivative with default
+		// all-false receipt metadata.
+		auto innerReceipt = db.GetLeaseSetReceipt (innerHash);
+		assert (innerReceipt && !innerReceipt->receivedAsPublished && !innerReceipt->receivedAsReply);
 		auto attached = db.FindBlindingInfoByDestinationHash (innerHash);
 		assert (attached && attached->destination
 			&& attached->destination->GetIdentHash () == innerHash);
@@ -876,6 +888,11 @@ void TestDestinationEncryptedCacheFallback ()
 	assert (cachedInner->GetIdentity ()
 		&& cachedInner->GetIdentity ()->GetIdentHash () == innerHash);
 	assert (cachedOuter->GetPublishedTimestamp () == now);
+	assert (cachedOuter == cachedInner);
+	auto outerReceipt = destination->GetRemoteLeaseSetReceipt (storeHash);
+	assert (outerReceipt && !outerReceipt->receivedAsPublished && !outerReceipt->receivedAsReply);
+	auto innerReceipt = destination->GetRemoteLeaseSetReceipt (innerHash);
+	assert (innerReceipt && *innerReceipt == *outerReceipt);
 	assert (i2p::data::netdb.FindBlindingInfoByDestinationHash (innerHash).has_value ());
 
 	// An authentic older encrypted reply is replayed without rollback.
@@ -886,6 +903,10 @@ void TestDestinationEncryptedCacheFallback ()
 	assert (destination->FindLeaseSet (storeHash) == cachedOuter);
 	assert (destination->FindLeaseSet (innerHash) == cachedInner);
 	assert (destination->FindLeaseSet (storeHash)->GetPublishedTimestamp () == now);
+	auto replayReceipt = destination->GetRemoteLeaseSetReceipt (storeHash);
+	assert (replayReceipt && *replayReceipt == *outerReceipt);
+	auto replayInnerReceipt = destination->GetRemoteLeaseSetReceipt (innerHash);
+	assert (replayInnerReceipt && *replayInnerReceipt == *outerReceipt);
 
 	// A pending encrypted lookup without request auth material falls back
 	// to the router-wide cache and still completes its waiter.
@@ -917,9 +938,71 @@ void TestDestinationEncryptedCacheFallback ()
 	assert (completed && completedLeaseSet && completedLeaseSet->IsValid ());
 	assert (completedLeaseSet->GetIdentity ()
 		&& completedLeaseSet->GetIdentity ()->GetIdentHash () == pendingInnerHash);
-	assert (destination->FindLeaseSet (pendingStoreHash));
-	assert (destination->FindLeaseSet (pendingInnerHash));
+	auto pendingOuter = destination->FindLeaseSet (pendingStoreHash);
+	auto pendingInner = destination->FindLeaseSet (pendingInnerHash);
+	assert (pendingOuter && pendingInner && pendingOuter == pendingInner);
+	auto pendingOuterReceipt = destination->GetRemoteLeaseSetReceipt (pendingStoreHash);
+	assert (pendingOuterReceipt && !pendingOuterReceipt->receivedAsPublished
+		&& pendingOuterReceipt->receivedAsReply);
+	auto pendingInnerReceipt = destination->GetRemoteLeaseSetReceipt (pendingInnerHash);
+	assert (pendingInnerReceipt && *pendingInnerReceipt == *pendingOuterReceipt);
 
+	i2p::data::netdb.ClearBlindingInfos ();
+}
+
+void TestDestinationEncryptedAliasCacheCap ()
+{
+	using namespace i2p::client;
+	i2p::data::netdb.ClearBlindingInfos ();
+	const uint32_t now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	boost::asio::io_context service;
+	auto localKeys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<TestLeaseSetDestination> (service, localKeys);
+	LeaseSetLookupTestAccess::SetRemoteLeaseSetCap (*destination, 2);
+
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto identity = keys.GetPublic ();
+	const std::string secret = "cap-secret";
+	auto inner = BuildStandardLeaseSet2 (keys, now, 600, now + 300);
+	auto outer = SealEncryptedLeaseSet2 (keys, inner, now, 600, secret);
+	const IdentHash storeHash = CurrentStoreHash (keys, false, secret, now);
+	const IdentHash innerHash = identity->GetIdentHash ();
+	auto payload = MakeDatabaseStorePayload (
+		storeHash, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, outer);
+	assert (AddBlindingCacheEntry (
+		i2p::data::netdb, keys, secret, BLIND_CACHE_AUTH_NONE, nullptr));
+
+	LeaseSetLookupTestAccess::Deliver (*destination, payload);
+	auto outerCached = destination->FindLeaseSet (storeHash);
+	auto innerCached = destination->FindLeaseSet (innerHash);
+	assert (outerCached && innerCached && outerCached == innerCached);
+	assert (destination->GetNumRemoteLeaseSets () == 2);
+	auto outerReceipt = destination->GetRemoteLeaseSetReceipt (storeHash);
+	auto innerReceipt = destination->GetRemoteLeaseSetReceipt (innerHash);
+	assert (outerReceipt && !outerReceipt->receivedAsPublished && !outerReceipt->receivedAsReply);
+	assert (innerReceipt && *innerReceipt == *outerReceipt);
+
+	// Equal duplicate retains both pointers and receipts.
+	LeaseSetLookupTestAccess::Deliver (*destination, payload);
+	assert (destination->FindLeaseSet (storeHash) == outerCached);
+	assert (destination->FindLeaseSet (innerHash) == innerCached);
+	assert (destination->GetNumRemoteLeaseSets () == 2);
+
+	// Cap pressure evicts the alias first and keeps the store-key pointer.
+	auto otherKeys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const IdentHash otherHash = otherKeys.GetPublic ()->GetIdentHash ();
+	auto otherInner = BuildStandardLeaseSet2 (otherKeys, now, 600, now + 300);
+	auto otherPayload = MakeDatabaseStorePayload (
+		otherHash, NETDB_STORE_TYPE_STANDARD_LEASESET2, otherInner);
+	LeaseSetLookupTestAccess::Deliver (*destination, otherPayload);
+	assert (destination->FindLeaseSet (storeHash) == outerCached);
+	assert (!destination->FindLeaseSet (innerHash));
+	assert (!destination->GetRemoteLeaseSetReceipt (innerHash));
+	assert (destination->FindLeaseSet (otherHash));
+	assert (destination->GetNumRemoteLeaseSets () == 2);
 	i2p::data::netdb.ClearBlindingInfos ();
 }
 }
@@ -933,5 +1016,6 @@ int main ()
 	TestNetDbEncryptedLeaseSetCacheIntegration ();
 	TestEmptySecretMarkerCannotDecryptUnsecreted ();
 	TestDestinationEncryptedCacheFallback ();
+	TestDestinationEncryptedAliasCacheCap ();
 	return 0;
 }

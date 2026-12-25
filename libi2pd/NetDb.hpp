@@ -544,6 +544,13 @@ namespace data
 		// accounting.
 		bool FloodRouterInfoConditional (std::shared_ptr<const RouterInfo> router);
 		bool AddLeaseSet (const IdentHash & ident, const uint8_t * buf, int len);
+		// Explicit receipt overload. The default overload uses the
+		// unsolicited main-cache receipt (RAP=true, RAR=false). A valid
+		// duplicate or older candidate merges receipt flags into the
+		// stored wrapper and still returns false. Validation runs before
+		// any receipt merge (security deviation from Java's merge-first
+		// order).
+		bool AddLeaseSet (const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt);
 		/// Store a LeaseSet2 from an untrusted DatabaseStore. The entry is
 		/// accepted only while updates are open, with one of the three known
 		/// store types, a valid signature and a store key that matches
@@ -554,6 +561,14 @@ namespace data
 		/// @return False when the entry was rejected; the caller must not
 		/// acknowledge or flood a rejected store.
 		bool AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType);
+		// Explicit receipt overload. The default overload uses the
+		// unsolicited main-cache receipt. Encrypted LS2 installs the
+		// outer entry with `receipt` and any decrypted inner entry with
+		// the default all-false receipt. A valid duplicate or older
+		// candidate merges receipt flags and returns false without
+		// changing pointer, order or expiry.
+		bool AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
+			const LeaseSetReceipt & receipt);
 		/// Look up a router by identity hash.
 		/// @return A snapshot under shared ownership, or null when
 		///         absent or expired. Fresh entries without addresses
@@ -581,6 +596,14 @@ namespace data
 		///         locally built LeaseSets do update in place, so the pointer
 		///         must not be treated as an immutable snapshot of the cache.
 		std::shared_ptr<LeaseSet> FindLeaseSet (const IdentHash & destination) const;
+		/// Return the receipt metadata copied under the cache lock, or
+		/// null when no cached LeaseSet exists for @a destination.
+		std::optional<LeaseSetReceipt> GetLeaseSetReceipt (const IdentHash & destination) const;
+		/// Count cached entries currently acceptable as published.
+		/// GetNumLeaseSets() remains the raw cache depth; RouterContext
+		/// leasesets still reports that raw depth until its separate
+		/// parity update.
+		size_t GetNumPublishedLeaseSets () const;
 		/// Bounded, memory-only blind-data helpers shared by the router
 		/// and client layers. Each operation lazily rolls the reverse
 		/// index to the current UTC day and prunes expired entries
@@ -830,13 +853,22 @@ namespace data
 		void ManageLeaseSets ();
 		// LeaseSet cache helpers. All require m_LeaseSetsMutex; none
 		// acquires another lock.
+		struct LeaseSetCacheEntry
+		{
+			std::shared_ptr<LeaseSet> leaseSet;
+			LeaseSetReceipt receipt;
+		};
 		using LeaseSetOrderKey = std::tuple<uint64_t, uint64_t, IdentHash>;
 		size_t GetLeaseSetCacheLimitLocked () const;
 		void EraseLeaseSetOrderLocked (const IdentHash & ident);
 		void RemoveLeaseSetLocked (const IdentHash & ident);
 		void PurgeExpiredLeaseSetsLocked (uint64_t now, const IdentHash * protectedKey = nullptr);
 		void TrimLeaseSetsToCapLocked (size_t limit, const IdentHash * protectedKey);
-		bool InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet, uint64_t now);
+		bool InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet,
+			const LeaseSetReceipt & receipt, uint64_t now);
+		// Fetch pointer and receipt under one lock, then evaluate outside.
+		std::shared_ptr<LeaseSet> FindAnswerableLeaseSetForLookup (
+			const IdentHash & ident, uint64_t nowMs) const;
 
 		void ReseedFromFloodfill (const RouterInfo & ri, int numRouters = 40, int numFloodfills = 20);
 
@@ -895,7 +927,7 @@ namespace data
 			= std::make_shared<i2p::util::MemoryPoolMt<RouterProfile>> ();
 
 		mutable std::mutex m_LeaseSetsMutex;
-		std::unordered_map<IdentHash, std::shared_ptr<LeaseSet>> m_LeaseSets;
+		std::unordered_map<IdentHash, LeaseSetCacheEntry> m_LeaseSets;
 		// Expiry-ordered index for bounded eviction and its key lookup.
 		// Both are guarded by m_LeaseSetsMutex.
 		std::set<LeaseSetOrderKey> m_LeaseSetOrder;

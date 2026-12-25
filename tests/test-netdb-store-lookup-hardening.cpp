@@ -15,6 +15,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -64,6 +65,11 @@ struct NetDbLifecycleTestAccess
 	static void HandleDatabaseStore (NetDb & database, std::shared_ptr<const i2p::I2NPMessage> message)
 	{
 		database.HandleDatabaseStoreMsg (std::move (message));
+	}
+	static std::shared_ptr<LeaseSet> FindAnswerableLeaseSet (
+		const NetDb & database, const IdentHash & ident, uint64_t nowMs)
+	{
+		return database.FindAnswerableLeaseSetForLookup (ident, nowMs);
 	}
 };
 }
@@ -343,6 +349,14 @@ void TestLeaseSet1StoreAndReplacement ()
 	assert (db.AddLeaseSet (ident, current.data (), current.size ()));
 	auto stored = db.FindLeaseSet (ident);
 	assert (stored && stored->IsValid ());
+	auto receipt1 = db.GetLeaseSetReceipt (ident);
+	assert (receipt1 && receipt1->receivedAsPublished && !receipt1->receivedAsReply);
+	auto equal = BuildLeaseSet1 (keys, { now + 5 * 60 * 1000, now + 10 * 60 * 1000 });
+	assert (!db.AddLeaseSet (ident, equal.data (), equal.size (),
+		MakeLeaseSetDatabaseStoreReceipt (true)));
+	assert (db.FindLeaseSet (ident) == stored);
+	receipt1 = db.GetLeaseSetReceipt (ident);
+	assert (receipt1 && receipt1->receivedAsPublished && receipt1->receivedAsReply);
 	// LS1 GetExpirationTime() includes LEASE_ENDDATE_THRESHOLD; the
 	// netDb freshness helper removes that local margin before applying
 	// Java's 60-second clock fudge.
@@ -534,6 +548,263 @@ void TestLeaseSet2CacheAdmission ()
 	assert (db.FindLeaseSet (identB));
 }
 
+void TestLeaseSetReceiptHelpers ()
+{
+	LeaseSetReceipt empty;
+	assert (!empty.receivedAsPublished && !empty.receivedAsReply && !empty.receivedBy);
+
+	IdentHash senderA, senderB;
+	senderA.Fill (0x11);
+	senderB.Fill (0x22);
+
+	LeaseSetReceipt stored;
+	stored.receivedAsPublished = true;
+	stored.receivedBy = senderA;
+	LeaseSetReceipt incoming;
+	incoming.receivedAsReply = true;
+	incoming.receivedBy = senderB;
+	auto merged = MergeLeaseSetReceipt (stored, incoming);
+	assert (merged.receivedAsPublished);
+	assert (!merged.receivedAsReply);
+	assert (merged.receivedBy && *merged.receivedBy == senderB);
+
+	LeaseSetReceipt storedReply;
+	storedReply.receivedAsReply = true;
+	storedReply.receivedBy = senderA;
+	LeaseSetReceipt incomingNoSender;
+	incomingNoSender.receivedAsPublished = true;
+	incomingNoSender.receivedAsReply = true;
+	auto mergedReply = MergeLeaseSetReceipt (storedReply, incomingNoSender);
+	assert (mergedReply.receivedAsPublished && mergedReply.receivedAsReply);
+	assert (mergedReply.receivedBy && *mergedReply.receivedBy == senderA);
+
+	LeaseSetReceipt incomingSenderOnly;
+	incomingSenderOnly.receivedBy = senderB;
+	auto mergedSender = MergeLeaseSetReceipt (storedReply, incomingSenderOnly);
+	assert (mergedSender.receivedAsReply);
+	assert (mergedSender.receivedBy && *mergedSender.receivedBy == senderB);
+
+	auto unsolicited = MakeLeaseSetDatabaseStoreReceipt (false);
+	assert (unsolicited.receivedAsPublished && !unsolicited.receivedAsReply && !unsolicited.receivedBy);
+	auto reply = MakeLeaseSetDatabaseStoreReceipt (true);
+	assert (!reply.receivedAsPublished && reply.receivedAsReply && !reply.receivedBy);
+	auto clientStore = MakeLeaseSetDatabaseStoreReceipt (false, false);
+	assert (!clientStore.receivedAsPublished && !clientStore.receivedAsReply);
+	auto clientReply = MakeLeaseSetDatabaseStoreReceipt (true, false);
+	assert (!clientReply.receivedAsPublished && clientReply.receivedAsReply);
+
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto nowSec = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	auto publishedBuf = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+	LeaseSet2 publishedLs (NETDB_STORE_TYPE_STANDARD_LEASESET2, publishedBuf.data () + 1,
+		publishedBuf.size () - 1, false);
+	assert (publishedLs.IsValid () && publishedLs.IsPublic ());
+	assert (IsLeaseSetPublished (publishedLs, unsolicited));
+	assert (!IsLeaseSetPublished (publishedLs, reply));
+	auto unpublishedBuf = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300,
+		LEASESET2_FLAG_UNPUBLISHED_LEASESET);
+	LeaseSet2 unpublishedLs (NETDB_STORE_TYPE_STANDARD_LEASESET2, unpublishedBuf.data () + 1,
+		unpublishedBuf.size () - 1, false);
+	assert (unpublishedLs.IsValid () && !unpublishedLs.IsPublic ());
+	assert (!IsLeaseSetPublished (unpublishedLs, unsolicited));
+	assert (!IsLeaseSetPublished (unpublishedLs, MakeLeaseSetDatabaseStoreReceipt (true)));
+	auto unpublishedReceipt = MakeLeaseSetDatabaseStoreReceipt (unpublishedLs, false);
+	assert (!unpublishedReceipt.receivedAsPublished && !unpublishedReceipt.receivedAsReply);
+	auto publishedReceipt = MakeLeaseSetDatabaseStoreReceipt (publishedLs, false);
+	assert (publishedReceipt.receivedAsPublished && !publishedReceipt.receivedAsReply);
+}
+
+void TestLeaseSetReceiptStoreAndAnswer ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto ident = keys.GetPublic ()->GetIdentHash ();
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto nowSec = static_cast<uint32_t> (nowMs / 1000);
+	const LeaseSetReceipt replyReceipt = MakeLeaseSetDatabaseStoreReceipt (true);
+
+	NetDb db;
+	auto ls2 = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+	assert (db.AddLeaseSet2 (
+		ident, ls2.data () + 1, ls2.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2));
+	auto stored = db.FindLeaseSet (ident);
+	assert (stored && stored->IsValid ());
+	auto receipt = db.GetLeaseSetReceipt (ident);
+	assert (receipt && receipt->receivedAsPublished && !receipt->receivedAsReply);
+	assert (db.GetNumPublishedLeaseSets () == 1);
+	assert (Access::FindAnswerableLeaseSet (db, ident, nowMs) == stored);
+
+	// Equal valid duplicate with RAR receipt merges flags, returns false
+	// and retains the pointer, order and expiry.
+	assert (!db.AddLeaseSet2 (ident, ls2.data () + 1, ls2.size () - 1,
+		NETDB_STORE_TYPE_STANDARD_LEASESET2, replyReceipt));
+	assert (db.FindLeaseSet (ident) == stored);
+	receipt = db.GetLeaseSetReceipt (ident);
+	assert (receipt && receipt->receivedAsPublished && receipt->receivedAsReply);
+	const auto metadataBefore = db.GetLeaseMetadata (1);
+	auto older = BuildLeaseSet2 (keys, nowSec - 120, nowSec + 300);
+	assert (!db.AddLeaseSet2 (ident, older.data () + 1, older.size () - 1,
+		NETDB_STORE_TYPE_STANDARD_LEASESET2, replyReceipt));
+	assert (db.FindLeaseSet (ident) == stored);
+	assert (db.GetLeaseMetadata (1) == metadataBefore);
+
+	// RAR-only cache entries are never answered even while public/current.
+	auto replyKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto replyIdent = replyKeys.GetPublic ()->GetIdentHash ();
+	auto replyLs = BuildLeaseSet2 (replyKeys, nowSec - 60, nowSec + 300);
+	assert (db.AddLeaseSet2 (replyIdent, replyLs.data () + 1, replyLs.size () - 1,
+		NETDB_STORE_TYPE_STANDARD_LEASESET2, replyReceipt));
+	auto replyStored = db.FindLeaseSet (replyIdent);
+	assert (replyStored && replyStored->IsValid ());
+	auto replyStoredReceipt = db.GetLeaseSetReceipt (replyIdent);
+	assert (replyStoredReceipt && !replyStoredReceipt->receivedAsPublished
+		&& replyStoredReceipt->receivedAsReply);
+	assert (!Access::FindAnswerableLeaseSet (db, replyIdent, nowMs));
+	assert (!db.AddLeaseSet2 (replyIdent, replyLs.data () + 1, replyLs.size () - 1,
+		NETDB_STORE_TYPE_STANDARD_LEASESET2));
+	replyStoredReceipt = db.GetLeaseSetReceipt (replyIdent);
+	assert (replyStoredReceipt && replyStoredReceipt->receivedAsPublished
+		&& replyStoredReceipt->receivedAsReply);
+	assert (Access::FindAnswerableLeaseSet (db, replyIdent, nowMs) == replyStored);
+
+	// Unpublished LS2 is rejected by the main cache and never answerable.
+	auto unpublishedKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto unpublishedIdent = unpublishedKeys.GetPublic ()->GetIdentHash ();
+	auto unpublished = BuildLeaseSet2 (unpublishedKeys, nowSec - 60, nowSec + 300,
+		LEASESET2_FLAG_UNPUBLISHED_LEASESET);
+	assert (!db.AddLeaseSet2 (unpublishedIdent, unpublished.data () + 1,
+		unpublished.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2));
+	assert (!db.FindLeaseSet (unpublishedIdent));
+	assert (!db.GetLeaseSetReceipt (unpublishedIdent));
+	assert (!Access::FindAnswerableLeaseSet (db, unpublishedIdent, nowMs));
+
+	// Invalid older candidate must not merge receipt flags.
+	auto invalidKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto invalidIdent = invalidKeys.GetPublic ()->GetIdentHash ();
+	auto validInvalid = BuildLeaseSet2 (invalidKeys, nowSec - 60, nowSec + 300);
+	assert (db.AddLeaseSet2 (invalidIdent, validInvalid.data () + 1,
+		validInvalid.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2));
+	auto invalidStored = db.FindLeaseSet (invalidIdent);
+	auto invalidBefore = db.GetLeaseSetReceipt (invalidIdent);
+	assert (invalidStored && invalidBefore && invalidBefore->receivedAsPublished
+		&& !invalidBefore->receivedAsReply);
+	auto invalidCandidate = BuildLeaseSet2 (invalidKeys, nowSec - 120, nowSec + 300);
+	invalidCandidate.back () ^= 0x80;
+	assert (!db.AddLeaseSet2 (invalidIdent, invalidCandidate.data () + 1,
+		invalidCandidate.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2, replyReceipt));
+	assert (db.FindLeaseSet (invalidIdent) == invalidStored);
+	auto invalidAfter = db.GetLeaseSetReceipt (invalidIdent);
+	assert (invalidAfter && *invalidAfter == *invalidBefore);
+}
+
+void TestLeaseSetReceiptCapPreservation ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto keysA
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysB
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysC
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identA = keysA.GetPublic ()->GetIdentHash ();
+	const auto identB = keysB.GetPublic ()->GetIdentHash ();
+	const auto identC = keysC.GetPublic ()->GetIdentHash ();
+	auto a = BuildLeaseSet1 (keysA, { now + 5 * 60 * 1000 });
+	auto b = BuildLeaseSet1 (keysB, { now + 6 * 60 * 1000 });
+	auto c = BuildLeaseSet1 (keysC, { now + 7 * 60 * 1000 });
+	const LeaseSetReceipt rar = MakeLeaseSetDatabaseStoreReceipt (true);
+
+	NetDb db;
+	Access::SetLeaseSetCap (db, 2);
+	assert (db.AddLeaseSet (identA, a.data (), a.size (), rar));
+	auto storedA = db.FindLeaseSet (identA);
+	assert (storedA);
+	assert (db.AddLeaseSet (identB, b.data (), b.size ()));
+	auto storedB = db.FindLeaseSet (identB);
+	assert (storedB);
+	assert (db.AddLeaseSet (identC, c.data (), c.size ()));
+	// Oldest entry A is RAR-protected, so the newer non-RAR B is evicted.
+	assert (db.FindLeaseSet (identA) == storedA);
+	auto receiptA = db.GetLeaseSetReceipt (identA);
+	assert (receiptA && receiptA->receivedAsReply && !receiptA->receivedAsPublished);
+	assert (!db.FindLeaseSet (identB));
+	assert (!db.GetLeaseSetReceipt (identB));
+	assert (db.FindLeaseSet (identC));
+	auto status = db.GetLeaseSetCacheStatus ();
+	assert (status.depth == 2 && status.capacity == 2 && status.evictions == 1);
+
+	// All-RAR entries may stay above a lowered cap and cannot be evicted
+	// to admit a new non-RAR store.
+	auto keysD
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysE
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysF
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identD = keysD.GetPublic ()->GetIdentHash ();
+	const auto identE = keysE.GetPublic ()->GetIdentHash ();
+	const auto identF = keysF.GetPublic ()->GetIdentHash ();
+	auto d = BuildLeaseSet1 (keysD, { now + 5 * 60 * 1000 });
+	auto e = BuildLeaseSet1 (keysE, { now + 6 * 60 * 1000 });
+	auto f = BuildLeaseSet1 (keysF, { now + 7 * 60 * 1000 });
+	NetDb rarDb;
+	Access::SetLeaseSetCap (rarDb, 2);
+	assert (rarDb.AddLeaseSet (identD, d.data (), d.size (), rar));
+	assert (rarDb.AddLeaseSet (identE, e.data (), e.size (), rar));
+	auto storedD = rarDb.FindLeaseSet (identD);
+	auto storedE = rarDb.FindLeaseSet (identE);
+	assert (storedD && storedE);
+	Access::SetLeaseSetCap (rarDb, 1);
+	Access::ManageLeaseSets (rarDb);
+	assert (rarDb.FindLeaseSet (identD) == storedD);
+	assert (rarDb.FindLeaseSet (identE) == storedE);
+	status = rarDb.GetLeaseSetCacheStatus ();
+	assert (status.depth == 2 && status.capacity == 1 && status.evictions == 0);
+	assert (!rarDb.AddLeaseSet (identF, f.data (), f.size ()));
+	assert (rarDb.FindLeaseSet (identD) == storedD);
+	assert (rarDb.FindLeaseSet (identE) == storedE);
+}
+
+void TestDuplicateMergeKeepsOrder ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto keysA
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysB
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysC
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identA = keysA.GetPublic ()->GetIdentHash ();
+	const auto identB = keysB.GetPublic ()->GetIdentHash ();
+	const auto identC = keysC.GetPublic ()->GetIdentHash ();
+	auto a = BuildLeaseSet1 (keysA, { now + 5 * 60 * 1000 });
+	auto b = BuildLeaseSet1 (keysB, { now + 6 * 60 * 1000 });
+	auto c = BuildLeaseSet1 (keysC, { now + 7 * 60 * 1000 });
+	NetDb db;
+	Access::SetLeaseSetCap (db, 2);
+	assert (db.AddLeaseSet (identA, a.data (), a.size ()));
+	assert (db.AddLeaseSet (identB, b.data (), b.size ()));
+	auto storedA = db.FindLeaseSet (identA);
+	auto storedB = db.FindLeaseSet (identB);
+	assert (storedA && storedB);
+	assert (!db.AddLeaseSet (
+		identA, a.data (), a.size (), MakeLeaseSetDatabaseStoreReceipt (true)));
+	assert (db.FindLeaseSet (identA) == storedA);
+	// A duplicate merge must not refresh A's eviction order.
+	assert (db.AddLeaseSet (identC, c.data (), c.size ()));
+	assert (!db.FindLeaseSet (identA));
+	assert (db.FindLeaseSet (identB) == storedB);
+	assert (db.FindLeaseSet (identC));
+	assert (db.GetLeaseSetCacheStatus ().evictions == 1);
+}
+
 void TestLeaseSetCachePurgeAndOfflineCleanup ()
 {
 	using Access = i2p::data::NetDbLifecycleTestAccess;
@@ -678,11 +949,15 @@ void TestNonFloodfillLeaseSetStore ()
 	payload.insert (payload.end (), ls2.begin () + 1, ls2.end ());
 	auto message = i2p::CreateI2NPMessage (i2p::eI2NPDatabaseStore, payload.data (), payload.size (), 0x5151);
 	assert (message);
+	message->fromTunnel = true;
 
 	NetDb db;
 	NetDbLifecycleTestAccess::HandleDatabaseStore (db, message);
 	auto stored = db.FindLeaseSet (ident);
 	assert (stored && stored->IsValid () && stored->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
+	// Delivery origin never changes the main-DB unsolicited receipt.
+	auto receipt = db.GetLeaseSetReceipt (ident);
+	assert (receipt && receipt->receivedAsPublished && !receipt->receivedAsReply);
 }
 
 void TestRequestDestinationBuildsCompletion ()
@@ -807,6 +1082,10 @@ int main ()
 	TestLeaseSetCacheCapacity ();
 	TestLeaseSetCacheEviction ();
 	TestLeaseSet2CacheAdmission ();
+	TestLeaseSetReceiptHelpers ();
+	TestLeaseSetReceiptStoreAndAnswer ();
+	TestLeaseSetReceiptCapPreservation ();
+	TestDuplicateMergeKeepsOrder ();
 	TestLeaseSetCachePurgeAndOfflineCleanup ();
 	TestMetaLeaseSetNetDbAdmission ();
 	TestNonFloodfillLeaseSetStore ();

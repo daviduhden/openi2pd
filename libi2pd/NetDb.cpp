@@ -1394,7 +1394,7 @@ namespace data
 		for (auto it = m_LeaseSets.begin (); it != m_LeaseSets.end ();)
 		{
 			if ((!protectedKey || it->first != *protectedKey)
-				&& (!it->second || IsLeaseSetExpiredOrInvalid (*it->second, now)))
+				&& (!it->second.leaseSet || IsLeaseSetExpiredOrInvalid (*it->second.leaseSet, now)))
 			{
 				EraseLeaseSetOrderLocked (it->first);
 				it = m_LeaseSets.erase (it);
@@ -1409,7 +1409,9 @@ namespace data
 	{
 		// The map stores remote DatabaseStore entries only; local
 		// LeaseSets belong to LeaseSetDestination. The just-installed key
-		// is protected so a replacement is never its own victim.
+		// is protected so a replacement is never its own victim. RAR
+		// entries are never aggressive-eviction victims; if only RAR
+		// entries remain, stop over the nominal cap.
 		while (m_LeaseSets.size () > limit)
 		{
 			const IdentHash * victim = nullptr;
@@ -1417,6 +1419,9 @@ namespace data
 			{
 				const auto & key = std::get<2> (*it);
 				if (protectedKey && key == *protectedKey) continue;
+				auto stored = m_LeaseSets.find (key);
+				if (stored == m_LeaseSets.end ()) continue;
+				if (stored->second.receipt.receivedAsReply) continue;
 				victim = &key;
 				break;
 			}
@@ -1428,8 +1433,8 @@ namespace data
 		}
 	}
 
-	bool NetDb::InstallLeaseSetLocked (
-		const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet, uint64_t now)
+	bool NetDb::InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet,
+		const LeaseSetReceipt & receipt, uint64_t now)
 	{
 		if (!leaseSet) return false;
 		const auto limit = GetLeaseSetCacheLimitLocked ();
@@ -1440,20 +1445,21 @@ namespace data
 			if (m_LeaseSets.size () >= limit)
 			{
 				// First reclaim invalid or expired entries, then retire the
-				// oldest remote entries until the new key fits.
+				// oldest non-RAR remote entries until the new key fits.
 				PurgeExpiredLeaseSetsLocked (now);
 				if (m_LeaseSets.size () >= limit)
 					TrimLeaseSetsToCapLocked (limit - 1, &ident);
 			}
 			if (m_LeaseSets.size () >= limit) return false;
-			it = m_LeaseSets.emplace (ident, leaseSet).first;
+			it = m_LeaseSets.emplace (ident, LeaseSetCacheEntry { leaseSet, receipt }).first;
 		}
 		else
 		{
 			// Replacement keeps the same map slot; never evict the key just
 			// replaced to make room for itself.
 			EraseLeaseSetOrderLocked (ident);
-			it->second = std::move (leaseSet);
+			it->second.leaseSet = std::move (leaseSet);
+			it->second.receipt = receipt;
 		}
 		if (m_LeaseSets.size () > limit)
 		{
@@ -1463,7 +1469,7 @@ namespace data
 			TrimLeaseSetsToCapLocked (limit, &ident);
 		}
 		const auto sequence = ++m_LeaseSetNextSequence;
-		const auto expiration = it->second->GetExpirationTime ();
+		const auto expiration = it->second.leaseSet->GetExpirationTime ();
 		auto [order, inserted] = m_LeaseSetOrder.emplace (
 			LeaseSetOrderKey { expiration, sequence, ident });
 		(void)inserted;
@@ -1473,16 +1479,21 @@ namespace data
 
 	bool NetDb::AddLeaseSet (const IdentHash & ident, const uint8_t * buf, int len)
 	{
+		return AddLeaseSet (ident, buf, len, MakeLeaseSetDatabaseStoreReceipt (false));
+	}
+
+	bool NetDb::AddLeaseSet (
+		const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt)
+	{
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
 		{
 			LogPrint (eLogWarning, "NetDb: LeaseSet rejected because NetDb is stopped: ", ident.ToBase32 ());
 			return false;
 		}
 		if (!buf || len <= 0) return false;
-		// Build and verify a candidate before touching the cached object. The
-		// old path called Update() on the stored LeaseSet and could leave
-		// that object invalid (and later erase it) if the replacement was
-		// rejected.
+		// Build and verify a candidate before touching the cached object or
+		// its receipt. Java merges DatabaseEntry metadata before validation;
+		// native validates first and merges only accepted candidates.
 		auto leaseSet = std::make_shared<LeaseSet> (buf, len, false); // we don't need leases in netdb
 		auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		if (!leaseSet->IsValid () || !leaseSet->GetIdentity () || leaseSet->GetIdentity ()->GetIdentHash () != ident
@@ -1492,16 +1503,25 @@ namespace data
 			return false;
 		}
 
+		LeaseSetReceipt incoming = receipt;
+		if (!leaseSet->IsPublic ()) incoming.receivedAsPublished = false;
 		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 		auto it = m_LeaseSets.find (ident);
-		if (it != m_LeaseSets.end () && (!it->second || !IsLeaseSetNewer (*leaseSet, *it->second)))
+		if (it != m_LeaseSets.end ())
 		{
-			// Java isNewer(): LS1 uses the earliest lease date; a valid stored
-			// entry is never evicted by an older or replayed replacement.
-			if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: LeaseSet is older: ", ident.ToBase32 ());
-			return false;
+			if (!it->second.leaseSet)
+				return false;
+			if (!IsLeaseSetNewer (*leaseSet, *it->second.leaseSet))
+			{
+				// Java isNewer(): LS1 uses the earliest lease date; a valid
+				// stored entry is never evicted by an older or replayed
+				// replacement, but its receipt flags still merge.
+				it->second.receipt = MergeLeaseSetReceipt (it->second.receipt, incoming);
+				if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: LeaseSet is older: ", ident.ToBase32 ());
+				return false;
+			}
 		}
-		if (!InstallLeaseSetLocked (ident, leaseSet, now)) return false;
+		if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now)) return false;
 		if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: LeaseSet added: ", ident.ToBase32 ());
 		return true;
 	}
@@ -1574,6 +1594,12 @@ namespace data
 
 	bool NetDb::AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType)
 	{
+		return AddLeaseSet2 (ident, buf, len, storeType, MakeLeaseSetDatabaseStoreReceipt (false));
+	}
+
+	bool NetDb::AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
+		const LeaseSetReceipt & receipt)
+	{
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
 		{
 			LogPrint (eLogWarning, "NetDb: LeaseSet2 rejected because NetDb is stopped: ", ident.ToBase32 ());
@@ -1618,6 +1644,16 @@ namespace data
 				return false;
 			}
 		}
+		// Validate public and freshness before merging receipt flags. Java
+		// merges DatabaseEntry metadata first; native validates the
+		// candidate first so a rejected store cannot change cached state.
+		if (!(leaseSet->IsPublic () && IsLeaseSetCurrentForNetDb (*leaseSet, now)))
+		{
+			LogPrint (eLogWarning, "NetDb: Unpublished or expired LeaseSet2 received: ", ident.ToBase32 ());
+			return false;
+		}
+		LeaseSetReceipt incoming = receipt;
+		if (!leaseSet->IsPublic ()) incoming.receivedAsPublished = false;
 		// Decryption and cache lookup run outside m_LeaseSetsMutex. A missing
 		// entry, incomplete auth material or any decryption failure keeps
 		// the outer-only store behavior and never mutates unrelated state.
@@ -1637,69 +1673,62 @@ namespace data
 		}
 		std::shared_ptr<const IdentityEx> attachDestination;
 		bool createBlindingDestination = false;
-		bool logUnpublished = false;
 		bool logUpdated = false;
 		bool logDecrypted = false;
 		IdentHash decryptedKey;
 		{
 			std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 			auto it = m_LeaseSets.find (ident);
-			bool replace = it == m_LeaseSets.end () || !it->second;
+			bool replace = it == m_LeaseSets.end () || !it->second.leaseSet;
 			if (!replace)
 			{
 				// Java isNewer(): two LS2 entries compare the signed published
 				// timestamp; an LS1/LS2 mix compares the earliest lease date.
-				replace = IsLeaseSetNewer (*leaseSet, *it->second);
+				replace = IsLeaseSetNewer (*leaseSet, *it->second.leaseSet);
 			}
-			if (!replace) return false;
-			if (!(leaseSet->IsPublic () && IsLeaseSetCurrentForNetDb (*leaseSet, now)))
+			if (!replace)
 			{
-				logUnpublished = true;
-			}
-			else if (!InstallLeaseSetLocked (ident, leaseSet, now))
-			{
+				// Valid duplicate or older candidate: merge receipt flags and
+				// retain the existing object, order entry and expiry.
+				if (it != m_LeaseSets.end () && it->second.leaseSet)
+					it->second.receipt = MergeLeaseSetReceipt (it->second.receipt, incoming);
 				return false;
 			}
-			else
+			if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now))
+				return false;
+			logUpdated = true;
+			if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 			{
-				// Do not evict a currently valid entry because a replay or an
-				// expired replacement arrived.
-				logUpdated = true;
-				if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+				if (decrypted && decryptedInner)
 				{
-					if (decrypted && decryptedInner)
+					const auto innerIdentity = decryptedInner->GetIdentity ();
+					if (innerIdentity && decryptedInner->IsPublic ()
+						&& IsLeaseSetCurrentForNetDb (*decryptedInner, now))
 					{
-						const auto innerIdentity = decryptedInner->GetIdentity ();
-						if (innerIdentity && decryptedInner->IsPublic ()
-							&& IsLeaseSetCurrentForNetDb (*decryptedInner, now))
+						// Attach the verified inner destination to the reverse
+						// cache entry even if a newer inner LeaseSet already
+						// owns the destination hash.
+						attachDestination = innerIdentity;
+						const IdentHash innerKey = innerIdentity->GetIdentHash ();
+						auto innerIt = m_LeaseSets.find (innerKey);
+						bool innerReplace = innerIt == m_LeaseSets.end () || !innerIt->second.leaseSet
+							|| IsLeaseSetNewer (*decryptedInner, *innerIt->second.leaseSet);
+						// The decrypted inner entry is a fresh local derivative,
+						// not a received DatabaseStore: default all-false receipt.
+						if (innerReplace
+							&& InstallLeaseSetLocked (innerKey, decryptedInner, LeaseSetReceipt { }, now))
 						{
-							// Attach the verified inner destination to the reverse
-							// cache entry even if a newer inner LeaseSet already
-							// owns the destination hash.
-							attachDestination = innerIdentity;
-							const IdentHash innerKey = innerIdentity->GetIdentHash ();
-							auto innerIt = m_LeaseSets.find (innerKey);
-							bool innerReplace = innerIt == m_LeaseSets.end () || !innerIt->second
-								|| IsLeaseSetNewer (*decryptedInner, *innerIt->second);
-							if (innerReplace && InstallLeaseSetLocked (innerKey, decryptedInner, now))
-							{
-								logDecrypted = true;
-								decryptedKey = innerKey;
-							}
+							logDecrypted = true;
+							decryptedKey = innerKey;
 						}
 					}
 				}
-				else if (leaseSet->IsPublishedEncrypted ())
-				{
-					attachDestination = leaseSet->GetIdentity ();
-					createBlindingDestination = attachDestination != nullptr;
-				}
 			}
-		}
-		if (logUnpublished)
-		{
-			LogPrint (eLogWarning, "NetDb: Unpublished or expired LeaseSet2 received: ", ident.ToBase32 ());
-			return false;
+			else if (leaseSet->IsPublishedEncrypted ())
+			{
+				attachDestination = leaseSet->GetIdentity ();
+				createBlindingDestination = attachDestination != nullptr;
+			}
 		}
 		if (logUpdated && CheckLogLevel (eLogInfo))
 			LogPrint (eLogInfo, "NetDb: LeaseSet2 updated: ", ident.ToBase32 ());
@@ -1732,9 +1761,46 @@ namespace data
 		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 		auto it = m_LeaseSets.find (destination);
 		if (it != m_LeaseSets.end ())
-			return it->second;
+			return it->second.leaseSet;
 		else
 			return nullptr;
+	}
+
+	std::optional<LeaseSetReceipt> NetDb::GetLeaseSetReceipt (const IdentHash & destination) const
+	{
+		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
+		auto it = m_LeaseSets.find (destination);
+		if (it == m_LeaseSets.end () || !it->second.leaseSet) return std::nullopt;
+		return it->second.receipt;
+	}
+
+	size_t NetDb::GetNumPublishedLeaseSets () const
+	{
+		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
+		size_t count = 0;
+		for (const auto & entry : m_LeaseSets)
+		{
+			if (entry.second.leaseSet && IsLeaseSetPublished (*entry.second.leaseSet, entry.second.receipt))
+				++count;
+		}
+		return count;
+	}
+
+	std::shared_ptr<LeaseSet> NetDb::FindAnswerableLeaseSetForLookup (
+		const IdentHash & ident, uint64_t nowMs) const
+	{
+		std::shared_ptr<LeaseSet> leaseSet;
+		LeaseSetReceipt receipt;
+		{
+			std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
+			auto it = m_LeaseSets.find (ident);
+			if (it == m_LeaseSets.end () || !it->second.leaseSet) return nullptr;
+			leaseSet = it->second.leaseSet;
+			receipt = it->second.receipt;
+		}
+		if (!IsLeaseSetPublished (*leaseSet, receipt)) return nullptr;
+		if (!IsLeaseSetCurrentForNetDb (*leaseSet, nowMs)) return nullptr;
+		return leaseSet;
 	}
 
 	std::shared_ptr<RouterProfile> NetDb::FindRouterProfile (const IdentHash & ident) const
@@ -2279,10 +2345,10 @@ namespace data
 		if (!max) return leaseSets;
 		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 		leaseSets.reserve (std::min (max, m_LeaseSets.size ()));
-		for (const auto & [ident, leaseSet] : m_LeaseSets)
+		for (const auto & [ident, entry] : m_LeaseSets)
 		{
 			if (leaseSets.size () >= max) break;
-			if (leaseSet) leaseSets.emplace_back (ident, leaseSet);
+			if (entry.leaseSet) leaseSets.emplace_back (ident, entry.leaseSet);
 		}
 		return leaseSets;
 	}
@@ -2295,7 +2361,7 @@ namespace data
 		rows.reserve (std::min (max, m_LeaseSets.size ()));
 		for (const auto & entry : m_LeaseSets)
 		{
-			const auto & ls = entry.second;
+			const auto & ls = entry.second.leaseSet;
 			if (ls) rows.emplace_back (ls->GetStoreType (), ls->GetPublishedTimestamp ());
 			if (rows.size () == max) break;
 		}
@@ -2323,7 +2389,8 @@ namespace data
 		{
 			std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 			leaseSets.reserve (m_LeaseSets.size ());
-			for (const auto & entry : m_LeaseSets) leaseSets.emplace_back (entry.first, entry.second);
+			for (const auto & entry : m_LeaseSets)
+				if (entry.second.leaseSet) leaseSets.emplace_back (entry.first, entry.second.leaseSet);
 		}
 		for (const auto & entry : leaseSets) v (entry.first, entry.second);
 	}
@@ -2831,18 +2898,24 @@ namespace data
 			}
 			if (AcceptsUnsolicitedDatabaseStore (origin)) // any origin; only the ack is origin-gated
 			{
+				// NetDbRequests tracks only RouterInfo lookups. Without a
+				// LeaseSet request index a store is classified as an
+				// unsolicited publication (RAP=true, RAR=false); never infer
+				// receipt flags from the reply token, origin or wire flags.
+				// A LeaseSet request index remains a PROP-2006 residual.
+				const LeaseSetReceipt receipt = MakeLeaseSetDatabaseStoreReceipt (false);
 				if (storeType == NETDB_STORE_TYPE_LEASESET) // 1
 				{
 					if (CheckLogLevel (eLogDebug))
 						LogPrint (eLogDebug, "NetDb: Store request: LeaseSet for ", ident.ToBase32 ());
-					updated = AddLeaseSet (ident, buf + offset, static_cast<int> (len - offset));
+					updated = AddLeaseSet (ident, buf + offset, static_cast<int> (len - offset), receipt);
 				}
 				else // all others are considered as LeaseSet2
 				{
 					if (CheckLogLevel (eLogDebug))
 						LogPrint (eLogDebug, "NetDb: Store request: LeaseSet2 of type ", int (storeType), " for ",
 							ident.ToBase32 ());
-					updated = AddLeaseSet2 (ident, buf + offset, static_cast<int> (len - offset), storeType);
+					updated = AddLeaseSet2 (ident, buf + offset, static_cast<int> (len - offset), storeType, receipt);
 				}
 			}
 		}
@@ -3221,16 +3294,17 @@ namespace data
 				&& (lookupType == DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP
 					|| lookupType == DATABASE_LOOKUP_TYPE_NORMAL_LOOKUP))
 			{
-				// Both roles answer a locally cached published LeaseSet. A
-				// non-floodfill now stores published LeaseSets up to its
-				// role-aware cap, matching Java HandleDatabaseLookupMessageJob.
-				auto leaseSet = FindLeaseSet (ident);
+				// Fetch pointer and receipt under one cache lock, then check
+				// published state and freshness outside it. Both roles answer
+				// only a current public LeaseSet received as a publication
+				// (RAP); otherwise fall through to the closest-floodfill
+				// search reply.
+				auto leaseSet = FindAnswerableLeaseSetForLookup (ident, nowMs);
 				if (!leaseSet)
 				{
-					// no leaseset found
-					LogPrint (eLogDebug, "NetDb: Requested LeaseSet not found for ", ident.ToBase32 ());
+					LogPrint (eLogDebug, "NetDb: Requested LeaseSet not answerable for ", ident.ToBase32 ());
 				}
-				else if (leaseSet->IsPublic () && IsLeaseSetCurrentForNetDb (*leaseSet, nowMs))
+				else
 				{
 					LogPrint (eLogDebug, "NetDb: Requested LeaseSet ", key, " found");
 					replyMsg = CreateDatabaseStoreMsg (ident, leaseSet);
@@ -3723,9 +3797,9 @@ namespace data
 			std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 			for (auto it = m_LeaseSets.begin (); it != m_LeaseSets.end ();)
 			{
-				if (!it->second || IsLeaseSetExpiredOrInvalid (*it->second, ts))
+				if (!it->second.leaseSet || IsLeaseSetExpiredOrInvalid (*it->second.leaseSet, ts))
 				{
-					if (it->second)
+					if (it->second.leaseSet)
 						LogPrint (eLogInfo, "NetDb: LeaseSet ", it->first.ToBase64 (), " expired or invalid");
 					EraseLeaseSetOrderLocked (it->first);
 					it = m_LeaseSets.erase (it);
