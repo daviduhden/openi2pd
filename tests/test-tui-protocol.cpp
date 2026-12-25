@@ -15,6 +15,7 @@
  *
  */
 
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -22,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include "Identicon.h"
 #include "TuiProtocol.h"
 // The daemon-side header is self-contained and declares only enums plus
 // inline name tables, so the token vocabulary can be pinned by this
@@ -2075,6 +2077,303 @@ static void TestIdentityArt ()
 	assert (frame.substr (newline + 1) == *routerPayload);
 }
 
+static IdentityIconResponse MakeSampleIdentityIconResponse (
+	IdentityArtSubject subject, const std::string & identity, bool stroke = true)
+{
+	IdentityIconResponse response;
+	response.subject = subject;
+	response.identity = identity;
+	response.size = IDENTITY_ICON_SIZE;
+	response.foreground = 0x123456;
+	response.background = 0xffffff;
+	response.hasStroke = stroke;
+	response.strokeColor = stroke ? 0xedcba9 : 0;
+	IdentityIconPatch patch;
+	patch.type = 1;
+	patch.rotation = 2;
+	patch.invert = true;
+	patch.stroked = stroke;
+	patch.vertexCount = 3;
+	patch.vertices[0] = IdentityIconPoint { 0, 4 };
+	patch.vertices[1] = IdentityIconPoint { 4, 0 };
+	patch.vertices[2] = IdentityIconPoint { 0, 0 };
+	for (auto & row : response.patches)
+		for (auto & item : row) item = patch;
+	return response;
+}
+
+static IdentityIconResponse MakeNativeIdentityIconResponse (
+	IdentityArtSubject subject, const std::string & identity)
+{
+	std::array<uint8_t, 32> digest { };
+	for (size_t i = 0; i < digest.size (); ++i)
+		digest[i] = static_cast<uint8_t> (i * 7 + 3);
+	const auto code = i2p::identicon::JavaArraysHashCode (digest);
+	const auto descriptor = i2p::identicon::DescribeIdenticon (code, IDENTITY_ICON_SIZE);
+	const auto colorValue = [] (i2p::identicon::IdenticonColor color) -> uint32_t
+	{
+		return (static_cast<uint32_t> (color.red) << 16)
+			| (static_cast<uint32_t> (color.green) << 8)
+			| static_cast<uint32_t> (color.blue);
+	};
+	IdentityIconResponse response;
+	response.subject = subject;
+	response.identity = identity;
+	response.size = descriptor.size;
+	response.foreground = colorValue (descriptor.foreground);
+	response.background = colorValue (descriptor.background);
+	response.hasStroke = descriptor.hasStroke;
+	response.strokeColor = descriptor.hasStroke ? colorValue (descriptor.stroke) : 0;
+	for (size_t row = 0; row < 3; ++row)
+	{
+		for (size_t column = 0; column < 3; ++column)
+		{
+			const auto geometry = i2p::identicon::DescribeIdenticonPatch (descriptor, row, column);
+			assert (geometry);
+			auto & patch = response.patches[row][column];
+			patch.type = geometry->type;
+			patch.rotation = geometry->rotation;
+			patch.invert = geometry->invert;
+			patch.stroked = geometry->stroked;
+			patch.vertexCount = geometry->vertexCount;
+			for (size_t i = 0; i < geometry->vertexCount; ++i)
+				patch.vertices[i] = IdentityIconPoint {
+					geometry->vertices[i].x, geometry->vertices[i].y };
+		}
+	}
+	return response;
+}
+
+static void TestIdentityIcon ()
+{
+	static_assert (IDENTITY_ICON_MIN_SIZE == 16);
+	static_assert (IDENTITY_ICON_MAX_SIZE == 512);
+	static_assert (IDENTITY_ICON_SIZE >= IDENTITY_ICON_MIN_SIZE
+		&& IDENTITY_ICON_SIZE <= IDENTITY_ICON_MAX_SIZE);
+	static_assert (IDENTITY_ICON_PATCH_COUNT == 9);
+	static_assert (IDENTITY_ICON_MAX_RESPONSE_BYTES < MAX_RESPONSE_PAYLOAD);
+
+	// Strict read-only request grammar, matching IDENTITY-ART.
+	const std::string ticket (32, 'a');
+	auto router = ParseRequest ("I2PDTUI/1 IDENTITY-ICON router");
+	assert (router && router->type == RequestType::IdentityIcon);
+	assert (router->identityArtSubject == IdentityArtSubject::Router && router->argument.empty ());
+	auto service = ParseRequest ("I2PDTUI/1 IDENTITY-ICON service " + ticket);
+	assert (service && service->type == RequestType::IdentityIcon);
+	assert (service->identityArtSubject == IdentityArtSubject::Service);
+	assert (service->argument == ticket);
+	const std::string marker = "SECRET_OPERAND_MARKER";
+	const std::string b32 (52, 'a');
+	const std::string upperTicket (32, 'A');
+	const std::string base64Identity = std::string (43, 'A') + "=";
+	const std::string destination (516, 'A');
+	for (const auto & bad : { std::string (), std::string ("router extra"),
+			 std::string ("ROUTER"), std::string ("service"), std::string ("service " + ticket + " extra"),
+			 std::string ("service " + upperTicket), std::string ("service " + std::string (31, 'a')),
+			 std::string ("service " + std::string (33, 'a')), std::string ("service " + b32),
+			 std::string ("service " + base64Identity), std::string ("service " + destination),
+			 std::string ("service " + marker), std::string ("service ") + marker,
+			 std::string ("service " + ticket + "\nQUIT") })
+	{
+		auto rejected = ParseRequest ("I2PDTUI/1 IDENTITY-ICON " + bad);
+		assert (!rejected);
+		assert (rejected.error ().message.find (marker) == std::string_view::npos);
+		assert (rejected.error ().message.find (ticket) == std::string_view::npos);
+	}
+	std::string overlong = "I2PDTUI/1 IDENTITY-ICON service ";
+	overlong.append (MAX_REQUEST_LINE, 'a');
+	auto tooLong = ParseRequest (overlong);
+	assert (!tooLong && tooLong.error ().code == ErrorCode::MalformedRequest);
+	// IDENTITY-ART remains the separate request type.
+	auto art = ParseRequest ("I2PDTUI/1 IDENTITY-ART router");
+	assert (art && art->type == RequestType::IdentityArt);
+
+	// Canonical response encoding for both public subjects.
+	const std::string serviceIdentity (52, 'a');
+	const std::string routerIdentity = std::string (43, 'A') + "=";
+	const auto serviceSample = MakeSampleIdentityIconResponse (
+		IdentityArtSubject::Service, serviceIdentity);
+	const auto servicePayload = EncodeIdentityIconPayload (serviceSample);
+	assert (servicePayload && servicePayload->size () <= IDENTITY_ICON_MAX_RESPONSE_BYTES);
+	assert (servicePayload->starts_with ("icon.subject=service\nicon.identity=" + serviceIdentity
+		+ "\nicon.size=128\nicon.foreground=123456\nicon.background=ffffff\n"
+		+ "icon.stroke=1\nicon.strokecolor=edcba9\n"));
+	assert (servicePayload->find ("icon.patch.0=1,2,1,1,3,0:4,4:0,0:0\n")
+		!= std::string::npos);
+	assert (servicePayload->find ("icon.patch.8=1,2,1,1,3,0:4,4:0,0:0\n")
+		!= std::string::npos);
+	const auto parsedService = ParseIdentityIconPayload (*servicePayload);
+	assert (parsedService && *parsedService == serviceSample);
+	const auto routerSample = MakeSampleIdentityIconResponse (
+		IdentityArtSubject::Router, routerIdentity);
+	const auto routerPayload = EncodeIdentityIconPayload (routerSample);
+	assert (routerPayload && routerPayload->size () <= IDENTITY_ICON_MAX_RESPONSE_BYTES);
+	const auto parsedRouter = ParseIdentityIconPayload (*routerPayload);
+	assert (parsedRouter && *parsedRouter == routerSample);
+
+	// Stroke-free payloads omit the optional stroke color.
+	const auto plainSample = MakeSampleIdentityIconResponse (
+		IdentityArtSubject::Service, serviceIdentity, false);
+	const auto plainPayload = EncodeIdentityIconPayload (plainSample);
+	assert (plainPayload);
+	assert (plainPayload->find ("icon.stroke=0\n") != std::string::npos);
+	assert (plainPayload->find ("icon.strokecolor=") == std::string::npos);
+	const auto parsedPlain = ParseIdentityIconPayload (*plainPayload);
+	assert (parsedPlain && *parsedPlain == plainSample);
+
+	// Geometry derived by the native renderer survives the protocol.
+	const auto derivedSample = MakeNativeIdentityIconResponse (
+		IdentityArtSubject::Service, serviceIdentity);
+	const auto derivedPayload = EncodeIdentityIconPayload (derivedSample);
+	assert (derivedPayload && derivedPayload->size () <= IDENTITY_ICON_MAX_RESPONSE_BYTES);
+	const auto parsedDerived = ParseIdentityIconPayload (*derivedPayload);
+	assert (parsedDerived && *parsedDerived == derivedSample);
+	assert (parsedDerived->size == IDENTITY_ICON_SIZE);
+	assert (static_cast<size_t> (parsedDerived->patches[1][1].type)
+		< i2p::identicon::IDENTICON_PATCH_COUNT);
+
+	// Canonical identity encodings only.
+	auto invalid = serviceSample;
+	invalid.subject = IdentityArtSubject::Router;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.identity = routerIdentity;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.identity = std::string (51, 'a') + "b";
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.identity = std::string (52, 'A');
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = routerSample;
+	invalid.identity = std::string (42, 'A') + "B=";
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = routerSample;
+	invalid.identity = std::string (43, 'A');
+	assert (!EncodeIdentityIconPayload (invalid));
+
+	// Size, color and patch geometry bounds in the encoder.
+	invalid = serviceSample;
+	invalid.size = IDENTITY_ICON_MIN_SIZE - 1;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.size = IDENTITY_ICON_MAX_SIZE + 1;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.foreground = 0x1000000;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.background = 0x1000000;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.strokeColor = 0x1000000;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.hasStroke = false;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.patches[0][0].type = 16;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.patches[0][0].rotation = 4;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.patches[0][0].vertexCount = 2;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.patches[0][0].vertexCount = 8;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.patches[0][0].stroked = false;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.patches[0][0].vertices[0].x = 5;
+	assert (!EncodeIdentityIconPayload (invalid));
+	invalid = serviceSample;
+	invalid.patches[0][0].vertices[0].y = 5;
+	assert (!EncodeIdentityIconPayload (invalid));
+
+	// Strict payload parsing: missing, duplicate, unknown, malformed,
+	// CRLF, controls, oversized fields and geometry bounds fail closed.
+	const auto replaceOnce = [] (std::string text, std::string_view from, std::string_view to)
+	{
+		const auto pos = text.find (from);
+		assert (pos != std::string::npos);
+		text.replace (pos, from.size (), to);
+		return text;
+	};
+	const auto & base = *servicePayload;
+	const std::string patchRow = "1,2,1,1,3,0:4,4:0,0:0";
+	for (const auto & bad : { std::string (),
+			 replaceOnce (base, "icon.size=128\n", ""),
+			 replaceOnce (base, "icon.size=128\n", "icon.size=15\n"),
+			 replaceOnce (base, "icon.size=128\n", "icon.size=513\n"),
+			 replaceOnce (base, "icon.size=128\n", "icon.size=0128\n"),
+			 replaceOnce (base, "icon.foreground=123456\n", ""),
+			 replaceOnce (base, "icon.background=ffffff\n", ""),
+			 replaceOnce (base, "icon.stroke=1\n", "icon.stroke=2\n"),
+			 replaceOnce (base, "icon.stroke=1\n", "icon.stroke=0\n"),
+			 replaceOnce (base, "icon.strokecolor=edcba9\n", ""),
+			 replaceOnce (base, "icon.subject=service\n", "icon.subject=bad\n"),
+			 replaceOnce (base, "icon.subject=service\n", "icon.subject=router\n"),
+			 replaceOnce (base, serviceIdentity, std::string (52, 'A')),
+			 replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=1234567\n"),
+			 replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=ABCDEF\n"),
+			 replaceOnce (base, "icon.foreground=123456\n", "icon.foreground=#12345\n"),
+			 replaceOnce (base, "icon.background=ffffff\n", "icon.background=fffff\n"),
+			 replaceOnce (base, "icon.strokecolor=edcba9\n", "icon.strokecolor=GGGGGG\n"),
+			 replaceOnce (base, "icon.patch.0=", "icon.patch.9="),
+			 replaceOnce (base, "icon.patch.0=", "icon.patch.00="),
+			 replaceOnce (base, "icon.patch.8=", "icon.patch.09="),
+			 replaceOnce (base, patchRow, "1,2,1,1,3,0:4,4:0,5:0"),
+			 replaceOnce (base, patchRow, "1,2,1,1,3,0:4,4:0"),
+			 replaceOnce (base, patchRow, patchRow + ",0:0"),
+			 replaceOnce (base, patchRow, "16,2,1,1,3,0:4,4:0,0:0"),
+			 replaceOnce (base, patchRow, "1,4,1,1,3,0:4,4:0,0:0"),
+			 replaceOnce (base, patchRow, "1,2,1,0,3,0:4,4:0,0:0"),
+			 replaceOnce (base, patchRow, "1,2,2,1,3,0:4,4:0,0:0"),
+			 replaceOnce (base, patchRow, "1,2,1,1,3,0:4,40:0,0:0"),
+			 replaceOnce (base, patchRow, "1,2,1,1,3,0,4:4:0,0:0"),
+			 replaceOnce (base, "\n", "\r\n"),
+			 replaceOnce (base, "icon.subject=service\n", "icon.subject=service\nextra=1\n"),
+			 replaceOnce (base, "icon.background=ffffff\n",
+				 "icon.background=ffffff\nicon.background=ffffff\n"),
+			 base.substr (0, base.size () - 1),
+			 std::string (IDENTITY_ICON_MAX_RESPONSE_BYTES + 1, 'a') })
+		assert (!ParseIdentityIconPayload (bad));
+	std::string missingPatch = base;
+	const auto patchLine = missingPatch.find ("icon.patch.8=");
+	assert (patchLine != std::string::npos);
+	const auto patchEnd = missingPatch.find ('\n', patchLine);
+	missingPatch.erase (patchLine, patchEnd - patchLine + 1);
+	assert (!ParseIdentityIconPayload (missingPatch));
+	std::string duplicatePatch = base;
+	duplicatePatch += "icon.patch.0=" + patchRow + "\n";
+	assert (!ParseIdentityIconPayload (duplicatePatch));
+	std::string plainWithColor = *plainPayload;
+	plainWithColor = replaceOnce (plainWithColor, "icon.stroke=0\n",
+		"icon.stroke=0\nicon.strokecolor=000000\n");
+	assert (!ParseIdentityIconPayload (plainWithColor));
+	std::string control = base;
+	control[control.find ("icon.subject=service")] = '\x1b';
+	assert (!ParseIdentityIconPayload (control));
+	std::string del = base;
+	del[del.find ("icon.size=128")] = '\x7f';
+	assert (!ParseIdentityIconPayload (del));
+	std::string bidi = base;
+	bidi.insert (bidi.find ("icon.size=128"), "\xE2\x80\xAE");
+	assert (!ParseIdentityIconPayload (bidi));
+
+	// Framing stays well below the protocol payload ceiling.
+	auto frame = MakeResponse (ResponseStatus::Ok, *routerPayload);
+	const auto newline = frame.find ('\n');
+	assert (newline != std::string::npos);
+	auto header = ParseResponseHeader (std::string_view (frame).substr (0, newline));
+	assert (header && header->payloadSize == routerPayload->size ());
+	assert (header->payloadSize <= MAX_RESPONSE_PAYLOAD);
+	assert (frame.substr (newline + 1) == *routerPayload);
+}
+
 int main ()
 {
 	// Flush constant phase names before executing each check. A native
@@ -2101,6 +2400,7 @@ int main ()
 	run ("torrent-requests", &TestTorrentRequests);
 	run ("comment-page-bounds", &TestCommentPageBounds);
 	run ("identity-art", &TestIdentityArt);
+	run ("identity-icon", &TestIdentityIcon);
 	run ("response-header", &TestResponseHeader);
 	run ("framing", &TestFraming);
 	run ("clock-diagnostics", &TestClockDiagnostics);

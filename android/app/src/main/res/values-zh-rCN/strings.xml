@@ -799,6 +799,14 @@ Defines native Android application resources.
     <string name="service_soon">将在 30 天内到期</string>
     <string name="service_expired">不在有效期内</string>
     <string name="service_qr">显示公开地址二维码</string>
+    <string name="identity_art_title">RandomArt</string>
+    <string name="identity_icon_title">Identicon</string>
+    <string name="identity_art_hint">根据此公开标识通过 SHA-256 生成的 ASCII 视觉辅助图案。</string>
+    <string name="identity_art_unavailable">RandomArt 不可用。</string>
+    <string name="identity_icon_unavailable">Identicon 不可用。</string>
+    <string name="identity_art_trust_note">视觉图案仅用于辅助比较公开标识，不构成证明。请核对完整的公开地址。</string>
+    <string name="identity_icon_accessibility">%1$s 的 Identicon</string>
+    <string name="identity_art_accessibility">%1$s 的 RandomArt</string>
     <string name="lease_title">加密目标访问权限</string>
     <string name="lease_import">导入访问文件</string>
     <string name="lease_confirm">要使用此本地文件直到授权过期或路由器停止吗？原文件仍将保留在设备上。</string>

@@ -2296,7 +2296,13 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 		case Type::AddressPending:
 		case Type::AddressChoices:
 		case Type::AdminAddressReview:
-		case Type::AdminAddressChoice: break;
+		case Type::AdminAddressChoice:
+		case Type::IdentityArt:
+		case Type::IdentityIcon:
+			// Public identity visual aids; the protocol parser validates
+			// the subject and service ticket. Owner prefixes are refused
+			// below because these are non-transfer read requests.
+			break;
 		default: return NewStringChecked (env, "");
 		}
 		if (transfer != !owner.empty ()) return NewStringChecked (env, "");

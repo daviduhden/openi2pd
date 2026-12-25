@@ -844,21 +844,93 @@ public final class RuntimeAdminFragment extends Fragment {
         }
     }
 
+    /*
+     * Public server address dialog: QR, selectable full address and
+     * asynchronous RandomArt/Identicon aids. Visual patterns are aids
+     * only, not proof; both responses reuse the worker-backed review
+     * path, and callbacks keep the dialog token and view generation.
+     */
     private void showAddress(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
         if (!maySubmitDialog(token)) return;
+        String address = RuntimeAdminPolicy.publicAddress(service);
+        String ticket = service.ticket();
+        if (address.isEmpty() || ticket == null || !ticket.matches("[0-9a-f]{32}")) {
+            status.setText(R.string.tunnel_reload_unavailable);
+            return;
+        }
         var image = addressCode(service);
         if (image == null) {
             status.setText(R.string.tunnel_reload_unavailable);
             return;
         }
-        var view = new android.widget.ImageView(requireContext());
-        view.setAdjustViewBounds(true);
-        view.setContentDescription(RuntimeAdminPolicy.publicAddress(service));
-        view.setImageBitmap(image);
+        final int expected = generation;
+        UiFactory.Column column = UiFactory.scrollingColumn(requireContext());
+        LinearLayout content = column.content();
+        TextView addressView = new TextView(requireContext());
+        addressView.setText(address);
+        addressView.setTextIsSelectable(true);
+        content.addView(addressView);
+        var qr = new android.widget.ImageView(requireContext());
+        qr.setAdjustViewBounds(true);
+        qr.setContentDescription(address);
+        qr.setImageBitmap(image);
+        content.addView(qr);
+
+        content.addView(sectionTitle(R.string.identity_icon_title));
+        IdenticonView icon = new IdenticonView(requireContext());
+        icon.setContentDescription(getString(R.string.identity_icon_accessibility, address));
+        icon.setVisibility(View.GONE);
+        content.addView(icon, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView iconStatus = new TextView(requireContext());
+        content.addView(iconStatus);
+
+        content.addView(sectionTitle(R.string.identity_art_title));
+        TextView artHint = new TextView(requireContext());
+        artHint.setText(R.string.identity_art_hint);
+        content.addView(artHint);
+        TextView art = new TextView(requireContext());
+        art.setTypeface(android.graphics.Typeface.MONOSPACE);
+        art.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+        art.setHorizontallyScrolling(true);
+        art.setContentDescription(getString(R.string.identity_art_accessibility, address));
+        content.addView(art);
+        TextView artStatus = new TextView(requireContext());
+        content.addView(artStatus);
+        TextView trust = new TextView(requireContext());
+        trust.setText(R.string.identity_art_trust_note);
+        content.addView(trust);
+
         showDialog(token, new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(service.name())
-                .setView(view)
+                .setView(column.scroll())
                 .setPositiveButton(android.R.string.ok, null));
+
+        model.addressReview("IDENTITY-ICON service " + ticket, reply -> {
+            if (!dialogs.isCurrent(token) || expected != generation
+                    || status == null || !isAdded()) return;
+            var data = RuntimeAdminPolicy.identityIcon(reply);
+            if (data == null) {
+                icon.setVisibility(View.GONE);
+                iconStatus.setText(R.string.identity_icon_unavailable);
+                return;
+            }
+            iconStatus.setText("");
+            icon.setIcon(data);
+            icon.setVisibility(View.VISIBLE);
+        });
+        model.addressReview("IDENTITY-ART service " + ticket, reply -> {
+            if (!dialogs.isCurrent(token) || expected != generation
+                    || status == null || !isAdded()) return;
+            var data = RuntimeAdminPolicy.identityArt(reply);
+            if (data == null) {
+                artStatus.setText(R.string.identity_art_unavailable);
+                return;
+            }
+            artStatus.setText("");
+            art.setText(String.join("\n", data.lines()));
+        });
     }
 
     private void showCertificate(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service,

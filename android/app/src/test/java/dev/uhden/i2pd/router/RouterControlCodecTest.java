@@ -132,7 +132,10 @@ public final class RouterControlCodecTest {
                 "ADDRESS-CONFLICTS", "ADDRESS-CONFLICTS 200",
                 "ADMIN ADDRESS-CONFLICT-ADOPT 42 site.i2p " + "a".repeat(52),
                 "ADMIN ADDRESS-CONFLICT-KEEP 1 site.i2p " + "a".repeat(52),
-                "ADMIN ADDRESS-APPROVE " + "f".repeat(32))) {
+                "ADMIN ADDRESS-APPROVE " + "f".repeat(32),
+                "IDENTITY-ART router", "IDENTITY-ICON router",
+                "IDENTITY-ART service " + "a".repeat(32),
+                "IDENTITY-ICON service " + "0123456789abcdef".repeat(2))) {
             assertEquals(RouterControlOp.REVIEW,
                     RouterControlOp.decode(review, 0, 0, new String[]{line}));
         }
@@ -150,7 +153,12 @@ public final class RouterControlCodecTest {
                 "ADMIN ADDRESS-CONFLICT-ADOPT 0 site.i2p " + "a".repeat(52),
                 "ADMIN ADDRESS-CONFLICT-KEEP 18446744073709551616 site.i2p "
                         + "a".repeat(52),
-                "ADMIN ADDRESS-CONFLICT-ADOPT 42 site.i2p " + "A".repeat(52))) {
+                "ADMIN ADDRESS-CONFLICT-ADOPT 42 site.i2p " + "A".repeat(52),
+                "IDENTITY-ART service " + "A".repeat(32),
+                "IDENTITY-ICON service " + "a".repeat(31),
+                "IDENTITY-ICON service " + "a".repeat(32) + " extra",
+                "IDENTITY-ICON service " + "a".repeat(52),
+                "IDENTITY-ART " + "a".repeat(52))) {
             assertNull(RouterControlOp.decode(review, 0, 0, new String[]{line}));
         }
     }

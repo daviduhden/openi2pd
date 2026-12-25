@@ -15,6 +15,7 @@ package dev.uhden.i2pd.router;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -985,6 +986,179 @@ public class RuntimeAdminPolicyTest {
         assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(adopt + "\n", true));
         assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(
                 "ADDRESS-CONFLICT-ADOPT 42 site.i2p " + label, true));
+    }
+
+    private static String sampleIdentityArt(String subject, String identity) {
+        String line = "+--[ SHA  256]----+";
+        String middle = "|" + ".".repeat(17) + "|";
+        String bottom = "+" + "-".repeat(17) + "+";
+        StringBuilder payload = new StringBuilder();
+        payload.append("art.subject=").append(subject).append('\n');
+        payload.append("art.identity=").append(identity).append('\n');
+        payload.append("art.count=11\n");
+        payload.append("art.line.0=").append(line).append('\n');
+        for (int i = 1; i <= 9; ++i)
+            payload.append("art.line.").append(i).append('=').append(middle).append('\n');
+        payload.append("art.line.10=").append(bottom).append('\n');
+        return payload.toString();
+    }
+
+    private static String sampleIdentityIcon(String subject, String identity, boolean stroke) {
+        String row = stroke ? "1,2,1,1,3,0:4,4:0,0:0" : "1,2,1,0,3,0:4,4:0,0:0";
+        StringBuilder payload = new StringBuilder();
+        payload.append("icon.subject=").append(subject).append('\n');
+        payload.append("icon.identity=").append(identity).append('\n');
+        payload.append("icon.size=128\n");
+        payload.append("icon.foreground=123456\n");
+        payload.append("icon.background=ffffff\n");
+        payload.append("icon.stroke=").append(stroke ? '1' : '0').append('\n');
+        if (stroke) payload.append("icon.strokecolor=edcba9\n");
+        for (int i = 0; i < 9; ++i)
+            payload.append("icon.patch.").append(i).append('=').append(row).append('\n');
+        return payload.toString();
+    }
+
+    @Test
+    public void identityArtParserAcceptsOnlyStrictCanonicalPayloads() {
+        String router = "A".repeat(43) + "=";
+        String service = "a".repeat(52);
+        String payload = sampleIdentityArt("service", service);
+        var parsed = RuntimeAdminPolicy.identityArt(payload);
+        assertEquals("service", parsed.subject());
+        assertEquals(service, parsed.identity());
+        assertEquals(11, parsed.lines().size());
+        assertEquals("+--[ SHA  256]----+", parsed.lines().get(0));
+        assertEquals("+" + "-".repeat(17) + "+", parsed.lines().get(10));
+        assertThrows(UnsupportedOperationException.class, () -> parsed.lines().set(0, "x"));
+        assertEquals(router, RuntimeAdminPolicy.identityArt(
+                sampleIdentityArt("router", router)).identity());
+
+        for (String bad : new String[] {
+                null, "", payload.substring(0, payload.length() - 1),
+                payload.replace("art.count=11\n", ""),
+                payload.replace("art.count=11\n", "art.count=12\n"),
+                payload.replace("art.count=11\n", "art.count=011\n"),
+                payload.replace("art.subject=service\n", "art.subject=bad\n"),
+                payload.replace("art.subject=service\n", "art.subject=router\n"),
+                payload.replace(service, "A".repeat(52)),
+                payload.replace(service, "a".repeat(51) + "b"),
+                payload.replace("art.line.0=", "art.line.00="),
+                payload.replace("art.line.0=", "art.line.9="),
+                payload.replace("art.line.10=", "art.line.11="),
+                payload + "unknown=1\n",
+                payload.replace("art.subject=service\n",
+                        "art.subject=service\nart.subject=service\n"),
+                payload.replace("art.line.0=", "extra=1\nart.line.0="),
+                payload.replace("art.line.0=+--[ SHA  256]----+",
+                        "art.line.0=+--[ SHA  256]---"),
+                payload.replace("art.line.0=+--[ SHA  256]----+",
+                        "art.line.0=+--[ SHA  256]----+" + "x"),
+                payload.replace("art.line.1=|", "art.line.1=\u001b"),
+                payload.replace("art.line.1=|", "art.line.1=\u202e"),
+                payload.replace("\n", "\r\n"),
+                payload.replace("art.subject=service\n", "art.subject=service\r\n"),
+                payload + "\n",
+                "x".repeat(RuntimeAdminPolicy.IDENTITY_ART_MAX_BYTES + 1),
+                payload.replace("art.identity=" + service, "art.identity=" + service + " ")})
+            assertNull(RuntimeAdminPolicy.identityArt(bad));
+    }
+
+    @Test
+    public void identityIconParserValidatesGeometryColorsAndBounds() {
+        String router = "A".repeat(43) + "=";
+        String service = "a".repeat(52);
+        String payload = sampleIdentityIcon("service", service, true);
+        var icon = RuntimeAdminPolicy.identityIcon(payload);
+        assertEquals("service", icon.subject());
+        assertEquals(service, icon.identity());
+        assertEquals(128, icon.size());
+        assertEquals(0x123456, icon.foreground());
+        assertEquals(0xffffff, icon.background());
+        assertTrue(icon.stroke());
+        assertEquals(0xedcba9, icon.strokeColor());
+        assertEquals(9, icon.patches().size());
+        assertThrows(UnsupportedOperationException.class, () -> icon.patches().clear());
+        var patch = icon.patches().get(0);
+        assertEquals(1, patch.type());
+        assertEquals(2, patch.rotation());
+        assertTrue(patch.invert());
+        assertTrue(patch.stroked());
+        assertEquals(3, patch.vertexCount());
+        assertEquals(List.of(new RuntimeAdminPolicy.IdentityIconPoint(0, 4),
+                new RuntimeAdminPolicy.IdentityIconPoint(4, 0),
+                new RuntimeAdminPolicy.IdentityIconPoint(0, 0)), patch.vertices());
+        assertThrows(UnsupportedOperationException.class, () -> patch.vertices().clear());
+        assertEquals(router, RuntimeAdminPolicy.identityIcon(
+                sampleIdentityIcon("router", router, false)).identity());
+        var plain = RuntimeAdminPolicy.identityIcon(sampleIdentityIcon("service", service, false));
+        assertFalse(plain.stroke());
+        assertEquals(0, plain.strokeColor());
+        assertTrue(RuntimeAdminPolicy.identityIcon(payload).patches().get(8).stroked());
+
+        String patchRow = "1,2,1,1,3,0:4,4:0,0:0";
+        for (String bad : new String[] {
+                null, "", payload.substring(0, payload.length() - 1),
+                payload.replace("icon.subject=service\n", ""),
+                payload.replace("icon.identity=" + service + "\n", ""),
+                payload.replace("icon.size=128\n", ""),
+                payload.replace("icon.foreground=123456\n", ""),
+                payload.replace("icon.background=ffffff\n", ""),
+                payload.replace("icon.stroke=1\n", ""),
+                payload.replace("icon.stroke=1\n", "icon.stroke=2\n"),
+                payload.replace("icon.stroke=1\n", "icon.stroke=0\n"),
+                payload.replace("icon.strokecolor=edcba9\n", ""),
+                payload.replace("icon.size=128\n", "icon.size=15\n"),
+                payload.replace("icon.size=128\n", "icon.size=513\n"),
+                payload.replace("icon.size=128\n", "icon.size=0128\n"),
+                payload.replace("icon.size=128\n", "icon.size=128 \n"),
+                payload.replace("icon.subject=service\n", "icon.subject=router\n"),
+                payload.replace("icon.subject=service\n", "icon.subject=bad\n"),
+                payload.replace(service, "A".repeat(52)),
+                payload.replace(service, "a".repeat(51) + "b"),
+                payload.replace(service, "a".repeat(51) + "1"),
+                payload.replace(service, "a".repeat(53)),
+                payload.replace("icon.foreground=123456\n", "icon.foreground=ABCDEF\n"),
+                payload.replace("icon.foreground=123456\n", "icon.foreground=12345\n"),
+                payload.replace("icon.foreground=123456\n", "icon.foreground=#12345\n"),
+                payload.replace("icon.foreground=123456\n", "icon.foreground=1234567\n"),
+                payload.replace("icon.background=ffffff\n", "icon.background=GGGGGG\n"),
+                payload.replace("icon.strokecolor=edcba9\n", "icon.strokecolor=edcba\n"),
+                payload.replace("icon.patch.0=", "icon.patch.9="),
+                payload.replace("icon.patch.0=", "icon.patch.00="),
+                payload.replace("icon.patch.8=", "icon.patch.09="),
+                payload.replace("icon.patch.8=" + patchRow + "\n", ""),
+                payload + "icon.patch.0=" + patchRow + "\n",
+                payload + "unknown=1\n",
+                payload.replace("icon.subject=service\n",
+                        "icon.subject=service\nicon.subject=service\n"),
+                payload.replace(patchRow, "1,2,1,1,3,0:4,4:0,5:0"),
+                payload.replace(patchRow, "1,2,1,1,3,0:4,4:0"),
+                payload.replace(patchRow, patchRow + ",0:0"),
+                payload.replace(patchRow, "1,2,1,1,2,0:4,4:0"),
+                payload.replace(patchRow, "1,2,1,1,8,0:4,4:0,0:0,1:1,2:2,3:3,4:4,0:0"),
+                payload.replace(patchRow, "16,2,1,1,3,0:4,4:0,0:0"),
+                payload.replace(patchRow, "1,4,1,1,3,0:4,4:0,0:0"),
+                payload.replace(patchRow, "1,2,2,1,3,0:4,4:0,0:0"),
+                payload.replace(patchRow, "1,2,1,0,3,0:4,4:0,0:0"),
+                payload.replace(patchRow, "1,2,1,1,3,0,4:4:0,0:0"),
+                payload.replace(patchRow, "1,2,1,1,3,00:4,4:0,0:0"),
+                payload.replace("\n", "\r\n"),
+                payload.replace("icon.subject=service\n", "icon.subject=service\r\n"),
+                payload.replace("icon.subject=service\n", "icon.subject=\u001b\n"),
+                payload.replace("icon.identity=" + service, "icon.identity=" + service + "\u202e"),
+                payload + "\n",
+                "x".repeat(RuntimeAdminPolicy.IDENTITY_ICON_MAX_BYTES + 1)})
+            assertNull(RuntimeAdminPolicy.identityIcon(bad));
+
+        String plain = sampleIdentityIcon("service", service, false);
+        assertNull(RuntimeAdminPolicy.identityIcon(plain.replace(
+                "icon.stroke=0\n", "icon.stroke=0\nicon.strokecolor=000000\n")));
+        assertNull(RuntimeAdminPolicy.identityIcon(plain.replace(
+                "icon.stroke=0\n", "icon.stroke=1\n")));
+        assertNull(RuntimeAdminPolicy.identityIcon(payload.replace(
+                "icon.strokecolor=edcba9\n", "")));
+        assertNull(RuntimeAdminPolicy.identityIcon(payload.replace(
+                "icon.strokecolor=edcba9\n", "icon.strokecolor=edcba9\nicon.strokecolor=edcba9\n")));
     }
 
     private static String sybilHeader() {

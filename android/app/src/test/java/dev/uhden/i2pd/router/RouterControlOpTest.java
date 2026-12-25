@@ -182,6 +182,37 @@ public final class RouterControlOpTest {
     }
 
     @Test
+    public void identityVisualReviewsAreClosed() {
+        var review = RouterControlOp.REVIEW;
+        String ticket = "0123456789abcdef".repeat(2);
+        for (String line : new String[] {
+                "IDENTITY-ART router", "IDENTITY-ART service " + ticket,
+                "IDENTITY-ICON router", "IDENTITY-ICON service " + ticket})
+            assertEquals(review, RouterControlOp.decode(review.code, 0, 0,
+                    new String[] {line}));
+        String marker = "SECRET_OPERAND_MARKER";
+        String upperTicket = "A".repeat(32);
+        String b32 = "a".repeat(52);
+        String base64 = "A".repeat(43) + "=";
+        for (String command : new String[] {"IDENTITY-ART", "IDENTITY-ICON"}) {
+            for (String bad : new String[] {
+                    "", "router ", " router", "ROUTER", "service",
+                    "service " + ticket + " extra", "service " + ticket + " ",
+                    "service " + upperTicket, "service " + ticket.substring(1),
+                    "service " + ticket + "0", "service " + b32,
+                    "service " + base64, "service " + marker, "service " + ticket + "\n",
+                    "@1 router", "@1 service " + ticket}) {
+                assertNull(command + " " + bad, RouterControlOp.decode(review.code, 0, 0,
+                        new String[] {command + " " + bad}));
+            }
+        }
+        assertNull(RouterControlOp.decode(review.code, 0, 0,
+                new String[] {"IDENTITY-ICON service " + ticket + " extra"}));
+        assertNull(RouterControlOp.decode(review.code, 0, 0,
+                new String[] {"@1 IDENTITY-ICON router"}));
+    }
+
+    @Test
     public void reviewRevisionAndOperandBoundsStayCanonical() {
         var review = RouterControlOp.REVIEW;
         assertEquals(review, RouterControlOp.decode(review.code, 0, 0,

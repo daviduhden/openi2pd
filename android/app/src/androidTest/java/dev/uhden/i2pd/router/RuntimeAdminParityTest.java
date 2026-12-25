@@ -19,9 +19,13 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.view.View;
 
 import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import java.util.Arrays;
 
@@ -61,6 +65,40 @@ public final class RuntimeAdminParityTest {
                 "site", "server", true, "", hash.substring(0, 51) + "b", "", true)) == null);
         assertTrue(RuntimeAdminFragment.addressCode(new RuntimeAdminPolicy.Entry(
                 "site", "server", true, "", "https://example.invalid", "", true)) == null);
+    }
+
+    @Test
+    public void identiconCanvasIsDeterministic() {
+        String identity = repeat('a', 52);
+        StringBuilder payload = new StringBuilder();
+        payload.append("icon.subject=service\nicon.identity=").append(identity)
+                .append("\nicon.size=128\nicon.foreground=123456\n")
+                .append("icon.background=ffffff\nicon.stroke=1\n")
+                .append("icon.strokecolor=edcba9\n");
+        for (int i = 0; i < 9; ++i)
+            payload.append("icon.patch.").append(i)
+                    .append("=1,2,1,1,3,0:4,4:0,0:0\n");
+        var icon = RuntimeAdminPolicy.identityIcon(payload.toString());
+        assertTrue(icon != null);
+        Context context = ApplicationProvider.getApplicationContext();
+        Bitmap[] rendered = new Bitmap[1];
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+            var view = new IdenticonView(context);
+            view.setIcon(icon);
+            int spec = View.MeasureSpec.makeMeasureSpec(240, View.MeasureSpec.AT_MOST);
+            view.measure(spec, spec);
+            view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
+            assertTrue(view.getMeasuredWidth() > 0);
+            Bitmap first = Bitmap.createBitmap(view.getMeasuredWidth(),
+                    view.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
+            view.draw(new Canvas(first));
+            Bitmap second = Bitmap.createBitmap(view.getMeasuredWidth(),
+                    view.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
+            view.draw(new Canvas(second));
+            assertTrue(first.sameAs(second));
+            rendered[0] = first;
+        });
+        assertTrue(rendered[0] != null);
     }
 
     @Test

@@ -89,6 +89,13 @@ namespace tui
 		"TUI identity art columns must match the renderer frame");
 	static_assert (i2p::tui::IDENTITY_ART_MAX_RENDERED_BYTES == i2p::identicon::RANDOMART_MAX_OUTPUT_BYTES,
 		"TUI identity art bound must match the renderer output bound");
+	static_assert (i2p::tui::IDENTITY_ICON_MIN_SIZE == i2p::identicon::IDENTICON_MIN_SIZE
+		&& i2p::tui::IDENTITY_ICON_MAX_SIZE == i2p::identicon::IDENTICON_MAX_SIZE,
+		"TUI identity icon size bounds must match the renderer");
+	static_assert (i2p::tui::IDENTITY_ICON_MAX_VERTICES == i2p::identicon::IDENTICON_MAX_PATCH_VERTICES,
+		"TUI identity icon vertex bound must match the renderer");
+	static_assert (i2p::tui::IDENTITY_ICON_PATCH_COUNT == 9u,
+		"TUI identity icon must expose nine blocks");
 #ifndef NO_TORRENTS
 	// The comment page size and text bounds are declared once by the
 	// protocol and once by the snapshot helper; a mismatch would either
@@ -1404,7 +1411,7 @@ namespace tui
 			{
 				if (row.ticket != ticket) continue;
 				// Only live public server rows with a canonical 32-byte
-				// destination hash can produce RandomArt.
+				// destination hash can produce a visual identity aid.
 				if (!IsPublicIdentityArtServiceKind (row.kind) || !AddressLabel (row.destination))
 					return std::nullopt;
 				i2p::data::IdentHash hash;
@@ -1429,6 +1436,56 @@ namespace tui
 				? hash.ToBase64 ()
 				: hash.ToBase32 ();
 			const auto payload = EncodeIdentityArtPayload (query.identityArtSubject, identity, *rendered);
+			if (!payload) return {};
+			return *payload;
+		}
+
+		std::string BuildIdentityIcon (const Request & query)
+		{
+			const auto resolved = query.identityArtSubject == IdentityArtSubject::Router
+				? ResolveIdentityArtRouterHash ()
+				: ResolveIdentityArtServiceHash (query.argument);
+			if (!resolved || resolved->IsZero ()) return {};
+			const auto & hash = *resolved;
+			const auto code = i2p::identicon::JavaArraysHashCode (
+				std::span<const uint8_t> (hash.data (), i2p::data::IdentHash::len));
+			const auto descriptor = i2p::identicon::DescribeIdenticon (code, IDENTITY_ICON_SIZE);
+			const auto colorValue = [] (i2p::identicon::IdenticonColor color) -> uint32_t
+			{
+				return (static_cast<uint32_t> (color.red) << 16)
+					| (static_cast<uint32_t> (color.green) << 8)
+					| static_cast<uint32_t> (color.blue);
+			};
+			IdentityIconResponse response;
+			response.subject = query.identityArtSubject;
+			response.identity = query.identityArtSubject == IdentityArtSubject::Router
+				? hash.ToBase64 ()
+				: hash.ToBase32 ();
+			response.size = descriptor.size;
+			response.foreground = colorValue (descriptor.foreground);
+			response.background = colorValue (descriptor.background);
+			response.hasStroke = descriptor.hasStroke;
+			response.strokeColor = descriptor.hasStroke ? colorValue (descriptor.stroke) : 0;
+			for (size_t row = 0; row < 3; ++row)
+			{
+				for (size_t column = 0; column < 3; ++column)
+				{
+					const auto geometry = i2p::identicon::DescribeIdenticonPatch (descriptor, row, column);
+					if (!geometry) return {};
+					auto & patch = response.patches[row][column];
+					patch.type = geometry->type;
+					patch.rotation = geometry->rotation;
+					patch.invert = geometry->invert;
+					patch.stroked = geometry->stroked;
+					patch.vertexCount = geometry->vertexCount;
+					for (size_t i = 0; i < geometry->vertexCount; ++i)
+					{
+						patch.vertices[i] = IdentityIconPoint {
+							geometry->vertices[i].x, geometry->vertices[i].y };
+					}
+				}
+			}
+			const auto payload = EncodeIdentityIconPayload (response);
 			if (!payload) return {};
 			return *payload;
 		}
@@ -2589,6 +2646,13 @@ namespace tui
 				auto payload = BuildIdentityArt (*request);
 				if (payload.empty ())
 					return { MakeErrorResponse (ErrorCode::BadArgument, "identity art unavailable"), false };
+				return makeOk (std::move (payload));
+			}
+			case RequestType::IdentityIcon:
+			{
+				auto payload = BuildIdentityIcon (*request);
+				if (payload.empty ())
+					return { MakeErrorResponse (ErrorCode::BadArgument, "identity icon unavailable"), false };
 				return makeOk (std::move (payload));
 			}
 			case RequestType::HostsBegin:

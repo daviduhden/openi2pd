@@ -350,7 +350,28 @@ namespace tui
 	static_assert (IDENTITY_ART_MAX_RESPONSE_BYTES < MAX_RESPONSE_PAYLOAD,
 		"identity art response must fit the protocol payload ceiling");
 
-	/// Public identity subjects accepted by IDENTITY-ART.
+	// IDENTITY-ICON response bounds: fixed 3x3 patch rows with at most
+	// seven quarter-grid vertices each and a bounded frame payload below
+	// MAX_RESPONSE_PAYLOAD. The geometry is derived by the daemon from the
+	// native renderer; clients only validate and draw the resolved paths.
+	inline constexpr int32_t IDENTITY_ICON_MIN_SIZE = 16;
+	inline constexpr int32_t IDENTITY_ICON_MAX_SIZE = 512;
+	inline constexpr int32_t IDENTITY_ICON_SIZE = 128;
+	inline constexpr size_t IDENTITY_ICON_PATCH_COUNT = 9;
+	inline constexpr size_t IDENTITY_ICON_MAX_VERTICES = 7;
+	inline constexpr uint8_t IDENTITY_ICON_MAX_COORDINATE = 4;
+	inline constexpr size_t IDENTITY_ICON_MAX_RESPONSE_BYTES = 8 * 1024;
+	inline constexpr size_t IDENTITY_ICON_REQUIRED_FIELDS = 6;
+	inline constexpr size_t IDENTITY_ICON_MIN_FIELDS =
+		IDENTITY_ICON_REQUIRED_FIELDS + IDENTITY_ICON_PATCH_COUNT;
+	inline constexpr size_t IDENTITY_ICON_MAX_FIELDS = IDENTITY_ICON_MIN_FIELDS + 1;
+	static_assert (IDENTITY_ICON_MAX_RESPONSE_BYTES < MAX_RESPONSE_PAYLOAD,
+		"identity icon response must fit the protocol payload ceiling");
+	static_assert (IDENTITY_ICON_SIZE >= IDENTITY_ICON_MIN_SIZE
+		&& IDENTITY_ICON_SIZE <= IDENTITY_ICON_MAX_SIZE,
+		"identity icon size must be inside the clamped range");
+
+	/// Public identity subjects accepted by IDENTITY-ART/IDENTITY-ICON.
 	enum class IdentityArtSubject : uint8_t
 	{
 		Router = 0,
@@ -414,6 +435,7 @@ namespace tui
 		Destinations,
 		Services,
 		IdentityArt,
+		IdentityIcon,
 		Logs,
 		Config, // bounded, typed snapshot of allowlisted options
 		ConfigPreview, // validate one live or restart option without writing
@@ -569,7 +591,8 @@ namespace tui
 		bool enabled = false;
 		AdminShutdownMode shutdownMode = AdminShutdownMode::Graceful; // ADMIN SHUTDOWN
 		AdminServiceId adminService = AdminServiceId::Sam; // ADMIN SERVICE-SET
-		IdentityArtSubject identityArtSubject = IdentityArtSubject::Router; // IDENTITY-ART
+		// IDENTITY-ART/IDENTITY-ICON public identity subject.
+		IdentityArtSubject identityArtSubject = IdentityArtSubject::Router;
 		// ADMIN BANDWIDTH: ASCII class; ADMIN SHARE: percent;
 		// ADMIN LOGLEVEL: zero-based index into the fixed level table.
 		uint32_t adminValue = 0;
@@ -1664,11 +1687,12 @@ namespace tui
 				request.limit = *limit;
 			}
 		}
-		else if (command == "IDENTITY-ART")
+		else if (command == "IDENTITY-ART" || command == "IDENTITY-ICON")
 		{
-			// Read-only visual aid for a public identity. A service is
+			// Read-only visual aids for a public identity. A service is
 			// addressed only by its live opaque ticket: arbitrary hash,
 			// destination or key text is never accepted or echoed.
+			const bool icon = command == "IDENTITY-ICON";
 			const auto subject = detail::NextToken (rest);
 			if (subject == "router")
 			{
@@ -1688,9 +1712,10 @@ namespace tui
 				request.argument = std::string (ticket);
 			}
 			else
-				return i2p::unexpected (
-					ProtocolError { ErrorCode::BadArgument, "identity art expects router or service" });
-			request.type = RequestType::IdentityArt;
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument,
+					icon ? "identity icon expects router or service"
+						: "identity art expects router or service" });
+			request.type = icon ? RequestType::IdentityIcon : RequestType::IdentityArt;
 		}
 		else if (command == "LOGS")
 		{
@@ -3358,6 +3383,330 @@ namespace tui
 		for (const bool seen : haveLine)
 			if (!seen) return std::nullopt;
 		if (!IdentityArtResponse::ValidIdentity (result.subject, result.identity)) return std::nullopt;
+		return result;
+	}
+
+	/*
+	 * IDENTITY-ICON response payload (strict, read-only visual aid):
+	 *   icon.subject=router|service
+	 *   icon.identity=canonical 44-char I2P base64 router hash or
+	 *                 canonical 52-char lowercase base32 destination hash
+	 *   icon.size=16..512 (canonical decimal)
+	 *   icon.foreground=rrggbb
+	 *   icon.background=rrggbb
+	 *   icon.stroke=0|1
+	 *   icon.strokecolor=rrggbb (required only when icon.stroke=1)
+	 *   icon.patch.0=... icon.patch.8=...
+	 * Each patch row is "type,rotation,invert,stroked,vertexCount,x:y,..."
+	 * with canonical decimal grid coordinates in 0..4. Exactly nine blocks
+	 * in row-major order; total payload is bounded to 8 KiB. Unknown,
+	 * duplicate, missing or malformed fields are rejected. The icon is a
+	 * visual aid only, not identity proof; the public identity remains
+	 * visible beside it in the client view.
+	 */
+	struct IdentityIconPoint
+	{
+		uint8_t x = 0;
+		uint8_t y = 0;
+
+		friend constexpr bool operator== (const IdentityIconPoint &, const IdentityIconPoint &) = default;
+	};
+
+	struct IdentityIconPatch
+	{
+		uint8_t type = 0;
+		uint8_t rotation = 0;
+		bool invert = false;
+		bool stroked = false;
+		uint8_t vertexCount = 0;
+		std::array<IdentityIconPoint, IDENTITY_ICON_MAX_VERTICES> vertices { };
+
+		friend constexpr bool operator== (const IdentityIconPatch &, const IdentityIconPatch &) = default;
+	};
+
+	struct IdentityIconResponse
+	{
+		IdentityArtSubject subject = IdentityArtSubject::Router;
+		std::string identity;
+		int32_t size = IDENTITY_ICON_SIZE;
+		uint32_t foreground = 0;
+		uint32_t background = 0xffffff;
+		bool hasStroke = false;
+		uint32_t strokeColor = 0;
+		std::array<std::array<IdentityIconPatch, 3>, 3> patches { };
+
+		friend bool operator== (const IdentityIconResponse &, const IdentityIconResponse &) = default;
+	};
+
+	inline bool ValidIdentityIconColor (uint32_t color) noexcept
+	{
+		return color <= 0xffffffu;
+	}
+
+	inline std::string IdentityIconColorText (uint32_t color)
+	{
+		constexpr char HEX_DIGITS[] = "0123456789abcdef";
+		std::string text (6, '0');
+		for (size_t i = 0; i < 6; ++i)
+			text[5 - i] = HEX_DIGITS[(color >> (4 * i)) & 0x0fu];
+		return text;
+	}
+
+	inline std::optional<uint32_t> ParseIdentityIconColor (std::string_view text) noexcept
+	{
+		if (text.size () != 6) return std::nullopt;
+		uint32_t color = 0;
+		for (char ch : text)
+		{
+			uint32_t digit = 0;
+			if (ch >= '0' && ch <= '9')
+				digit = static_cast<uint32_t> (ch - '0');
+			else if (ch >= 'a' && ch <= 'f')
+				digit = static_cast<uint32_t> (ch - 'a' + 10);
+			else
+				return std::nullopt;
+			color = (color << 4) | digit;
+		}
+		return color;
+	}
+
+	// Canonical unsigned decimal without leading zeros or signs.
+	inline std::optional<uint32_t> ParseIdentityIconDecimal (
+		std::string_view text, uint32_t maximum) noexcept
+	{
+		if (text.empty () || text.size () > 10) return std::nullopt;
+		if (text.size () > 1 && text.front () == '0') return std::nullopt;
+		uint32_t value = 0;
+		for (char ch : text)
+		{
+			if (ch < '0' || ch > '9') return std::nullopt;
+			value = value * 10 + static_cast<uint32_t> (ch - '0');
+			if (value > maximum) return std::nullopt;
+		}
+		return value;
+	}
+
+	inline std::optional<IdentityIconPatch> ParseIdentityIconPatch (std::string_view value) noexcept
+	{
+		std::array<std::string_view, 5 + IDENTITY_ICON_MAX_VERTICES> tokens { };
+		size_t count = 0;
+		size_t offset = 0;
+		for (;;)
+		{
+			if (count >= tokens.size ()) return std::nullopt;
+			const auto comma = value.find (',', offset);
+			const auto token = comma == std::string_view::npos
+				? value.substr (offset) : value.substr (offset, comma - offset);
+			if (token.empty ()) return std::nullopt;
+			tokens[count++] = token;
+			if (comma == std::string_view::npos) break;
+			offset = comma + 1;
+			if (offset >= value.size ()) return std::nullopt;
+		}
+		if (count < 5) return std::nullopt;
+		const auto type = ParseIdentityIconDecimal (tokens[0], 15);
+		const auto rotation = ParseIdentityIconDecimal (tokens[1], 3);
+		const auto invert = ParseIdentityIconDecimal (tokens[2], 1);
+		const auto stroked = ParseIdentityIconDecimal (tokens[3], 1);
+		const auto vertexCount = ParseIdentityIconDecimal (tokens[4],
+			static_cast<uint32_t> (IDENTITY_ICON_MAX_VERTICES));
+		if (!type || !rotation || !invert || !stroked || !vertexCount || *vertexCount < 3)
+			return std::nullopt;
+		if (count != 5 + static_cast<size_t> (*vertexCount)) return std::nullopt;
+		IdentityIconPatch patch;
+		patch.type = static_cast<uint8_t> (*type);
+		patch.rotation = static_cast<uint8_t> (*rotation);
+		patch.invert = *invert != 0;
+		patch.stroked = *stroked != 0;
+		patch.vertexCount = static_cast<uint8_t> (*vertexCount);
+		for (size_t i = 0; i < patch.vertexCount; ++i)
+		{
+			const auto vertex = tokens[5 + i];
+			if (vertex.size () != 3 || vertex[1] != ':') return std::nullopt;
+			const auto x = ParseIdentityIconDecimal (vertex.substr (0, 1), IDENTITY_ICON_MAX_COORDINATE);
+			const auto y = ParseIdentityIconDecimal (vertex.substr (2, 1), IDENTITY_ICON_MAX_COORDINATE);
+			if (!x || !y) return std::nullopt;
+			patch.vertices[i] = IdentityIconPoint { static_cast<uint8_t> (*x), static_cast<uint8_t> (*y) };
+		}
+		return patch;
+	}
+
+	inline bool ValidIdentityIconPatch (const IdentityIconPatch & patch, bool hasStroke) noexcept
+	{
+		if (patch.type > 15 || patch.rotation > 3 || patch.vertexCount < 3
+			|| patch.vertexCount > IDENTITY_ICON_MAX_VERTICES || patch.stroked != hasStroke)
+			return false;
+		for (size_t i = 0; i < patch.vertexCount; ++i)
+		{
+			const auto & point = patch.vertices[i];
+			if (point.x > IDENTITY_ICON_MAX_COORDINATE || point.y > IDENTITY_ICON_MAX_COORDINATE)
+				return false;
+		}
+		return true;
+	}
+
+	/// Validate and serialize one IDENTITY-ICON response. Returns no value
+	/// for an invalid identity, color, bound, patch geometry or an
+	/// inconsistent stroke state.
+	inline std::optional<std::string> EncodeIdentityIconPayload (const IdentityIconResponse & response)
+	{
+		if (!IdentityArtResponse::ValidIdentity (response.subject, response.identity))
+			return std::nullopt;
+		if (response.size < IDENTITY_ICON_MIN_SIZE || response.size > IDENTITY_ICON_MAX_SIZE)
+			return std::nullopt;
+		if (!ValidIdentityIconColor (response.foreground) || !ValidIdentityIconColor (response.background)
+			|| !ValidIdentityIconColor (response.strokeColor))
+			return std::nullopt;
+		if (!response.hasStroke && response.strokeColor != 0) return std::nullopt;
+		for (const auto & row : response.patches)
+			for (const auto & patch : row)
+				if (!ValidIdentityIconPatch (patch, response.hasStroke)) return std::nullopt;
+		std::string payload;
+		AppendField (payload, "icon.subject", IdentityArtSubjectName (response.subject));
+		AppendField (payload, "icon.identity", response.identity);
+		AppendField (payload, "icon.size", response.size);
+		AppendField (payload, "icon.foreground", IdentityIconColorText (response.foreground));
+		AppendField (payload, "icon.background", IdentityIconColorText (response.background));
+		AppendField (payload, "icon.stroke", response.hasStroke ? "1" : "0");
+		if (response.hasStroke)
+			AppendField (payload, "icon.strokecolor", IdentityIconColorText (response.strokeColor));
+		for (size_t row = 0; row < 3; ++row)
+		{
+			for (size_t column = 0; column < 3; ++column)
+			{
+				const auto & patch = response.patches[row][column];
+				std::string text = std::to_string (patch.type);
+				text += ','; text += std::to_string (patch.rotation);
+				text += ','; text += (patch.invert ? "1" : "0");
+				text += ','; text += (patch.stroked ? "1" : "0");
+				text += ','; text += std::to_string (patch.vertexCount);
+				for (size_t i = 0; i < patch.vertexCount; ++i)
+				{
+					text += ',';
+					text += std::to_string (patch.vertices[i].x);
+					text += ':';
+					text += std::to_string (patch.vertices[i].y);
+				}
+				AppendField (payload, "icon.patch." + std::to_string (row * 3 + column), text);
+			}
+		}
+		if (payload.size () > IDENTITY_ICON_MAX_RESPONSE_BYTES) return std::nullopt;
+		return payload;
+	}
+
+	/// Strictly parse and validate one IDENTITY-ICON payload. All fields
+	/// are validated before a result is returned.
+	inline std::optional<IdentityIconResponse> ParseIdentityIconPayload (std::string_view payload)
+	{
+		if (payload.empty () || payload.size () > IDENTITY_ICON_MAX_RESPONSE_BYTES)
+			return std::nullopt;
+		IdentityIconResponse result;
+		bool haveSubject = false, haveIdentity = false, haveSize = false;
+		bool haveForeground = false, haveBackground = false, haveStroke = false;
+		bool haveStrokeColor = false;
+		std::array<bool, IDENTITY_ICON_PATCH_COUNT> havePatch { };
+		size_t fields = 0;
+		while (!payload.empty ())
+		{
+			const auto newline = payload.find ('\n');
+			if (newline == std::string_view::npos) return std::nullopt;
+			const auto line = payload.substr (0, newline);
+			payload.remove_prefix (newline + 1);
+			if (line.empty ()) return std::nullopt;
+			for (const char ch : line)
+			{
+				const auto byte = static_cast<unsigned char> (ch);
+				if (byte < 0x20 || byte > 0x7e) return std::nullopt;
+			}
+			const auto equals = line.find ('=');
+			if (equals == std::string_view::npos || equals == 0 || equals > MAX_FIELD_NAME)
+				return std::nullopt;
+			const auto name = line.substr (0, equals);
+			if (!ValidFieldName (name)) return std::nullopt;
+			const auto value = UnescapeValue (line.substr (equals + 1));
+			++fields;
+			if (fields > IDENTITY_ICON_MAX_FIELDS) return std::nullopt;
+			if (name == "icon.subject")
+			{
+				if (haveSubject) return std::nullopt;
+				if (value == "router") result.subject = IdentityArtSubject::Router;
+				else if (value == "service") result.subject = IdentityArtSubject::Service;
+				else return std::nullopt;
+				haveSubject = true;
+			}
+			else if (name == "icon.identity")
+			{
+				if (haveIdentity) return std::nullopt;
+				result.identity = value;
+				haveIdentity = true;
+			}
+			else if (name == "icon.size")
+			{
+				if (haveSize) return std::nullopt;
+				const auto size = ParseIdentityIconDecimal (value,
+					static_cast<uint32_t> (IDENTITY_ICON_MAX_SIZE));
+				if (!size || *size < IDENTITY_ICON_MIN_SIZE) return std::nullopt;
+				result.size = static_cast<int32_t> (*size);
+				haveSize = true;
+			}
+			else if (name == "icon.foreground" || name == "icon.background"
+				|| name == "icon.strokecolor")
+			{
+				const auto color = ParseIdentityIconColor (value);
+				if (!color) return std::nullopt;
+				if (name == "icon.foreground")
+				{
+					if (haveForeground) return std::nullopt;
+					result.foreground = *color;
+					haveForeground = true;
+				}
+				else if (name == "icon.background")
+				{
+					if (haveBackground) return std::nullopt;
+					result.background = *color;
+					haveBackground = true;
+				}
+				else
+				{
+					if (haveStrokeColor) return std::nullopt;
+					result.strokeColor = *color;
+					haveStrokeColor = true;
+				}
+			}
+			else if (name == "icon.stroke")
+			{
+				if (haveStroke) return std::nullopt;
+				if (value == "0") result.hasStroke = false;
+				else if (value == "1") result.hasStroke = true;
+				else return std::nullopt;
+				haveStroke = true;
+			}
+			else if (name.starts_with ("icon.patch."))
+			{
+				const auto indexText = name.substr (11);
+				const auto index = ParseIdentityIconDecimal (
+					indexText, static_cast<uint32_t> (IDENTITY_ICON_PATCH_COUNT - 1));
+				if (!index) return std::nullopt;
+				const auto position = static_cast<size_t> (*index);
+				if (havePatch[position]) return std::nullopt;
+				const auto patch = ParseIdentityIconPatch (value);
+				if (!patch) return std::nullopt;
+				result.patches[position / 3][position % 3] = *patch;
+				havePatch[position] = true;
+			}
+			else
+				return std::nullopt;
+		}
+		if (!haveSubject || !haveIdentity || !haveSize || !haveForeground
+			|| !haveBackground || !haveStroke) return std::nullopt;
+		if (haveStrokeColor != result.hasStroke) return std::nullopt;
+		if (fields != IDENTITY_ICON_MIN_FIELDS + (haveStrokeColor ? 1 : 0)) return std::nullopt;
+		for (const bool seen : havePatch)
+			if (!seen) return std::nullopt;
+		if (!IdentityArtResponse::ValidIdentity (result.subject, result.identity)) return std::nullopt;
+		for (const auto & row : result.patches)
+			for (const auto & patch : row)
+				if (!ValidIdentityIconPatch (patch, result.hasStroke)) return std::nullopt;
 		return result;
 	}
 

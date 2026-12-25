@@ -1077,6 +1077,312 @@ final class RuntimeAdminPolicy {
         };
     }
 
+    /*
+     * Public identity visual aids. Both payloads are strict, bounded,
+     * all-or-nothing decoders that mirror the native wire contract.
+     * Patterns are aids for comparison, never identity proof; the
+     * dialog keeps the full public address visible. No HTML, SVG,
+     * WebView or remote resource is involved.
+     */
+    static final int IDENTITY_ART_LINES = 11;
+    static final int IDENTITY_ART_COLUMNS = 19;
+    static final int IDENTITY_ART_MAX_BYTES = 8 * 1024;
+    static final int IDENTITY_ICON_PATCHES = 9;
+    static final int IDENTITY_ICON_MAX_BYTES = 8 * 1024;
+    static final int IDENTITY_ICON_MIN_SIZE = 16;
+    static final int IDENTITY_ICON_MAX_SIZE = 512;
+
+    /** Validated ASCII RandomArt lines; immutable once parsed. */
+    record IdentityArt(String subject, String identity, List<String> lines) {
+        IdentityArt {
+            lines = Collections.unmodifiableList(new ArrayList<>(lines));
+        }
+    }
+
+    /** One bounded polygon point in quarter-block grid units 0..4. */
+    record IdentityIconPoint(int x, int y) {}
+
+    /** One draw-ready block geometry record; vertices are immutable. */
+    record IdentityIconPatch(int type, int rotation, boolean invert, boolean stroked,
+            int vertexCount, List<IdentityIconPoint> vertices) {
+        IdentityIconPatch {
+            vertices = Collections.unmodifiableList(new ArrayList<>(vertices));
+        }
+    }
+
+    /** Validated icon descriptor; patches are immutable row-major blocks. */
+    record IdentityIcon(String subject, String identity, int size, int foreground,
+            int background, boolean stroke, int strokeColor, List<IdentityIconPatch> patches) {
+        IdentityIcon {
+            patches = Collections.unmodifiableList(new ArrayList<>(patches));
+        }
+    }
+
+    private static boolean identityPayloadAscii(String raw) {
+        for (int i = 0; i < raw.length(); ++i) {
+            char ch = raw.charAt(i);
+            if (ch != '\n' && (ch < 0x20 || ch > 0x7e)) return false;
+        }
+        return true;
+    }
+
+    private static boolean validIdentityFieldName(String name) {
+        if (name.isEmpty() || name.length() > 64) return false;
+        for (int i = 0; i < name.length(); ++i) {
+            char ch = name.charAt(i);
+            if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+                    || (ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-'))
+                return false;
+        }
+        return true;
+    }
+
+    /* Mirror the native field-value unescape so escaped controls fail. */
+    private static String unescapeIdentityValue(String value) {
+        StringBuilder decoded = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); ++i) {
+            char ch = value.charAt(i);
+            if (ch != '\\' || i + 1 >= value.length()) {
+                decoded.append(ch);
+                continue;
+            }
+            char next = value.charAt(++i);
+            switch (next) {
+                case 'n' -> decoded.append('\n');
+                case 'r' -> decoded.append('\r');
+                case '\\' -> decoded.append('\\');
+                default -> decoded.append('\\').append(next);
+            }
+        }
+        return decoded.toString();
+    }
+
+    private static int identityDecimal(String text, int maximum) {
+        if (text == null || text.isEmpty() || text.length() > 10) return -1;
+        if (text.length() > 1 && text.charAt(0) == '0') return -1;
+        long value = 0;
+        for (int i = 0; i < text.length(); ++i) {
+            char ch = text.charAt(i);
+            if (ch < '0' || ch > '9') return -1;
+            value = value * 10 + (ch - '0');
+            if (value > maximum) return -1;
+        }
+        return (int) value;
+    }
+
+    private static int identityColor(String text) {
+        if (text == null || text.length() != 6) return -1;
+        int color = 0;
+        for (int i = 0; i < 6; ++i) {
+            char ch = text.charAt(i);
+            int digit;
+            if (ch >= '0' && ch <= '9') digit = ch - '0';
+            else if (ch >= 'a' && ch <= 'f') digit = ch - 'a' + 10;
+            else return -1;
+            color = (color << 4) | digit;
+        }
+        return color;
+    }
+
+    private static int identityBase64Index(char ch) {
+        if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+        if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+        if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+        if (ch == '-') return 62;
+        if (ch == '~') return 63;
+        return -1;
+    }
+
+    /* Same canonical identity contract as IdentityArtResponse in TuiProtocol. */
+    static boolean validIdentity(String subject, String identity) {
+        if (subject == null || identity == null) return false;
+        if ("router".equals(subject)) {
+            if (identity.length() != 44 || identity.charAt(43) != '=') return false;
+            for (int i = 0; i < 43; ++i)
+                if (identityBase64Index(identity.charAt(i)) < 0) return false;
+            return identityBase64Index(identity.charAt(42)) % 4 == 0;
+        }
+        if ("service".equals(subject)) {
+            if (identity.length() != 52) return false;
+            char last = identity.charAt(51);
+            if (last != 'a' && last != 'q') return false;
+            for (int i = 0; i < 52; ++i) {
+                char ch = identity.charAt(i);
+                if (!((ch >= 'a' && ch <= 'z') || (ch >= '2' && ch <= '7'))) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private static boolean validIdentityArtLine(String line) {
+        if (line.length() != IDENTITY_ART_COLUMNS) return false;
+        for (int i = 0; i < line.length(); ++i) {
+            char ch = line.charAt(i);
+            if (ch < 0x20 || ch > 0x7e) return false;
+        }
+        return true;
+    }
+
+    /** Strictly parse an IDENTITY-ART payload; null on any malformed field. */
+    static IdentityArt identityArt(String raw) {
+        if (raw == null || raw.length() > IDENTITY_ART_MAX_BYTES || !raw.endsWith("\n")
+                || !identityPayloadAscii(raw)) return null;
+        String[] data = raw.split("\n", -1);
+        if (data.length < 2) return null;
+        boolean haveSubject = false, haveIdentity = false, haveCount = false;
+        boolean[] haveLine = new boolean[IDENTITY_ART_LINES];
+        String subject = "", identity = "";
+        String[] lines = new String[IDENTITY_ART_LINES];
+        int fields = 0;
+        for (int i = 0; i < data.length - 1; ++i) {
+            String line = data[i];
+            int equals = line.indexOf('=');
+            if (equals <= 0 || equals > 64) return null;
+            String name = line.substring(0, equals);
+            if (!validIdentityFieldName(name)) return null;
+            String value = unescapeIdentityValue(line.substring(equals + 1));
+            ++fields;
+            if (fields > IDENTITY_ART_LINES + 3) return null;
+            if (name.equals("art.subject")) {
+                if (haveSubject || (!value.equals("router") && !value.equals("service")))
+                    return null;
+                subject = value;
+                haveSubject = true;
+            } else if (name.equals("art.identity")) {
+                if (haveIdentity) return null;
+                identity = value;
+                haveIdentity = true;
+            } else if (name.equals("art.count")) {
+                if (haveCount || !value.equals(Integer.toString(IDENTITY_ART_LINES)))
+                    return null;
+                haveCount = true;
+            } else if (name.startsWith("art.line.")) {
+                int index = identityDecimal(name.substring(9), IDENTITY_ART_LINES - 1);
+                if (index < 0 || haveLine[index] || !validIdentityArtLine(value)) return null;
+                lines[index] = value;
+                haveLine[index] = true;
+            } else {
+                return null;
+            }
+        }
+        if (!haveSubject || !haveIdentity || !haveCount
+                || fields != IDENTITY_ART_LINES + 3) return null;
+        for (boolean seen : haveLine)
+            if (!seen) return null;
+        if (!validIdentity(subject, identity)) return null;
+        return new IdentityArt(subject, identity, java.util.Arrays.asList(lines));
+    }
+
+    private static IdentityIconPatch identityIconPatch(String value) {
+        if (value == null) return null;
+        String[] tokens = value.split(",", -1);
+        if (tokens.length < 5) return null;
+        int type = identityDecimal(tokens[0], 15);
+        int rotation = identityDecimal(tokens[1], 3);
+        int invert = identityDecimal(tokens[2], 1);
+        int stroked = identityDecimal(tokens[3], 1);
+        int vertexCount = identityDecimal(tokens[4], 7);
+        if (type < 0 || rotation < 0 || invert < 0 || stroked < 0
+                || vertexCount < 3 || tokens.length != 5 + vertexCount) return null;
+        var vertices = new ArrayList<IdentityIconPoint>(vertexCount);
+        for (int i = 0; i < vertexCount; ++i) {
+            String token = tokens[5 + i];
+            if (token.length() != 3 || token.charAt(1) != ':') return null;
+            int x = identityDecimal(token.substring(0, 1), 4);
+            int y = identityDecimal(token.substring(2), 4);
+            if (x < 0 || y < 0) return null;
+            vertices.add(new IdentityIconPoint(x, y));
+        }
+        return new IdentityIconPatch(type, rotation, invert == 1, stroked == 1,
+                vertexCount, vertices);
+    }
+
+    /** Strictly parse an IDENTITY-ICON payload; null on malformed fields. */
+    static IdentityIcon identityIcon(String raw) {
+        if (raw == null || raw.length() > IDENTITY_ICON_MAX_BYTES || !raw.endsWith("\n")
+                || !identityPayloadAscii(raw)) return null;
+        String[] data = raw.split("\n", -1);
+        if (data.length < 2) return null;
+        boolean haveSubject = false, haveIdentity = false, haveSize = false;
+        boolean haveForeground = false, haveBackground = false, haveStroke = false;
+        boolean haveStrokeColor = false;
+        boolean[] havePatch = new boolean[IDENTITY_ICON_PATCHES];
+        IdentityIconPatch[] patches = new IdentityIconPatch[IDENTITY_ICON_PATCHES];
+        String subject = "", identity = "";
+        int size = 0, foreground = 0, background = 0, strokeColor = 0;
+        boolean stroke = false;
+        int fields = 0;
+        for (int i = 0; i < data.length - 1; ++i) {
+            String line = data[i];
+            int equals = line.indexOf('=');
+            if (equals <= 0 || equals > 64) return null;
+            String name = line.substring(0, equals);
+            if (!validIdentityFieldName(name)) return null;
+            String value = unescapeIdentityValue(line.substring(equals + 1));
+            ++fields;
+            if (fields > IDENTITY_ICON_PATCHES + 7) return null;
+            if (name.equals("icon.subject")) {
+                if (haveSubject || (!value.equals("router") && !value.equals("service")))
+                    return null;
+                subject = value;
+                haveSubject = true;
+            } else if (name.equals("icon.identity")) {
+                if (haveIdentity) return null;
+                identity = value;
+                haveIdentity = true;
+            } else if (name.equals("icon.size")) {
+                int parsed = identityDecimal(value, IDENTITY_ICON_MAX_SIZE);
+                if (haveSize || parsed < IDENTITY_ICON_MIN_SIZE) return null;
+                size = parsed;
+                haveSize = true;
+            } else if (name.equals("icon.foreground") || name.equals("icon.background")
+                    || name.equals("icon.strokecolor")) {
+                int parsed = identityColor(value);
+                if (parsed < 0) return null;
+                if (name.equals("icon.foreground")) {
+                    if (haveForeground) return null;
+                    foreground = parsed;
+                    haveForeground = true;
+                } else if (name.equals("icon.background")) {
+                    if (haveBackground) return null;
+                    background = parsed;
+                    haveBackground = true;
+                } else {
+                    if (haveStrokeColor) return null;
+                    strokeColor = parsed;
+                    haveStrokeColor = true;
+                }
+            } else if (name.equals("icon.stroke")) {
+                if (haveStroke) return null;
+                if (value.equals("0")) stroke = false;
+                else if (value.equals("1")) stroke = true;
+                else return null;
+                haveStroke = true;
+            } else if (name.startsWith("icon.patch.")) {
+                int index = identityDecimal(name.substring(11), IDENTITY_ICON_PATCHES - 1);
+                if (index < 0 || havePatch[index]) return null;
+                IdentityIconPatch patch = identityIconPatch(value);
+                if (patch == null) return null;
+                patches[index] = patch;
+                havePatch[index] = true;
+            } else {
+                return null;
+            }
+        }
+        if (!haveSubject || !haveIdentity || !haveSize || !haveForeground
+                || !haveBackground || !haveStroke) return null;
+        if (haveStrokeColor != stroke) return null;
+        if (fields != IDENTITY_ICON_PATCHES + (haveStrokeColor ? 7 : 6)) return null;
+        for (boolean seen : havePatch)
+            if (!seen) return null;
+        if (!validIdentity(subject, identity)) return null;
+        for (IdentityIconPatch patch : patches)
+            if (patch.stroked() != stroke) return null;
+        return new IdentityIcon(subject, identity, size, foreground, background,
+                stroke, strokeColor, java.util.Arrays.asList(patches));
+    }
+
     /** A document read ends at cancellation or JNI handoff, once. */
     static final class ReseedRead {
         private final String ticket = "read-" + java.util.UUID.randomUUID().toString().replace("-", "");
