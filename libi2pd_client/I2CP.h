@@ -49,6 +49,16 @@ namespace client
 	inline constexpr size_t I2CP_MAX_RECEIVE_BYTES = 1024 * 1024;
 	inline constexpr auto I2CP_RECEIVE_LIFETIME = std::chrono::seconds (60);
 	const int I2CP_LEASESET_CREATION_TIMEOUT = 10; // in seconds
+	// Java ClientConnectionRunner.MAX_LEASE_FAILS: consecutive failed
+	// local LeaseSet requests before terminating the session.
+	const uint32_t I2CP_MAX_LEASE_FAILS = 5;
+	// Bounded exponential retry delays after a request timeout. The
+	// first rerequest waits one second and the cap is 30 seconds.
+	const int I2CP_LEASESET_RETRY_DELAY = 1; // in seconds
+	const int I2CP_LEASESET_RETRY_MAX_DELAY = 30; // in seconds
+	// An installed local LeaseSet within this window is refreshed even
+	// if the requested tunnels are unchanged.
+	const uint64_t I2CP_LEASESET_REFRESH_MARGIN_MS = 2 * 60 * 1000;
 	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
 	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
 	const int I2CP_RATCHETS_RESPONSE_TIMEOUT = 1000; // in milliseconds
@@ -514,9 +524,15 @@ namespace client
 		// Called from I2CPSession. Nonzero expiration is the validated
 		// lease-set expiry in milliseconds; zero keeps the requested lease
 		// time. Updates are marshalled to the destination service when it
-		// runs on a separate thread.
-		void LeaseSetCreated (const uint8_t * buf, size_t len, uint64_t expiration = 0);
-		void LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration = 0);
+		// runs on a separate thread. A nonzero @a requestGeneration must
+		// match the active pending request generation; it settles that
+		// request exactly once. Zero is only a direct/untracked client
+		// publication while no request is pending; stale or repeated
+		// generations never overwrite the active request or installed set.
+		void LeaseSetCreated (
+			const uint8_t * buf, size_t len, uint64_t expiration = 0, uint64_t requestGeneration = 0);
+		void LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration = 0,
+			uint64_t requestGeneration = 0);
 		/// Decrypt and authenticate an encrypted LeaseSet2 for this
 		/// destination without changing destination state. False logs the
 		/// non-secret cause; callers must reject before installing keys.
@@ -577,6 +593,29 @@ namespace client
 		friend class I2CPSession;
 		friend struct LeaseSetLookupTestAccess;
 		friend struct I2CPDeliveryTestAccess;
+		friend struct I2CPLeaseSetRequestTestAccess;
+		// Bounded local LeaseSet request receipt data. Leases preserve the
+		// order in which they were requested; end dates are milliseconds.
+		struct LeaseSetLeaseSnapshot
+		{
+			struct Lease
+			{
+				i2p::data::IdentHash gateway;
+				uint32_t tunnelID = 0;
+				uint64_t endDate = 0;
+			};
+			std::array<Lease, i2p::data::MAX_NUM_LEASES> leases { };
+			size_t count = 0;
+			uint64_t earliestEndDate = 0;
+			uint64_t latestEndDate = 0;
+		};
+		struct LeaseSetRequestReceipt
+		{
+			// Monotonically increasing token for this pending request.
+			uint64_t generation = 0;
+			std::chrono::steady_clock::time_point deadline { };
+			LeaseSetLeaseSnapshot requested;
+		};
 		// Pending delivery state machine:
 		// BeginDelivery reserves a token in Waiting; MarkDeliverySent
 		// flips it to Sent after tunnel handoff. ACK settles
@@ -618,6 +657,23 @@ namespace client
 		void ClearDeliveryState ();
 
 		void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels);
+		static bool ParseLeaseSetLeases (
+			const i2p::data::LocalLeaseSet & leaseSet, LeaseSetLeaseSnapshot & snapshot);
+		static bool AreSameRequestedLeases (
+			const LeaseSetLeaseSnapshot & first, const LeaseSetLeaseSnapshot & second);
+		static uint64_t ComputeLeaseSetRequestEndTime (bool isLeaseSet2, uint64_t requestedEarliest,
+			uint64_t currentEarliest, uint64_t nowMilliseconds);
+		static void ApplyLeaseSetRequestFudge (bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot,
+			uint64_t currentEarliest, uint64_t nowMilliseconds);
+		static std::chrono::seconds GetLeaseSetRetryDelay (uint32_t consecutiveFailures);
+		uint64_t GetActiveLeaseSetRequestGeneration () const;
+		bool AcquireLeaseSetCompletion (uint64_t requestGeneration, uint64_t & fallbackExpiration);
+		bool CommitLeaseSetCompletion (uint64_t requestGeneration);
+		void HandleLeaseSetRequestTimeout (uint64_t generation);
+		void ArmLeaseSetRetryTimer (std::chrono::seconds delay);
+		void HandleLeaseSetRetryTimer (uint64_t serial);
+		void RetryLeaseSetRequest ();
+		void ClearLeaseSetRequestState ();
 
 		// The session reference is cleared by Stop(), which can run on the
 		// I2CP server thread while a destination callback, a posted send or
@@ -636,11 +692,22 @@ namespace client
 		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>>
 			m_EncryptionKeys; // last is most preferable; guarded by mutex
 		uint64_t m_LeaseSetExpirationTime = 0;
-		bool m_IsCreatingLeaseSet, m_IsSameThread;
+		bool m_IsSameThread;
+		// Local LeaseSet request receipt state. All fields below are
+		// guarded by m_LeaseSetRequestMutex; timers are armed only from the
+		// destination executor and callbacks re-check generation/serial.
+		mutable std::mutex m_LeaseSetRequestMutex;
+		bool m_LeaseSetRequestMappingIsLS2 = false;
+		bool m_LeaseSetRequestStopped = false;
+		uint64_t m_NextLeaseSetRequestGeneration = 0;
+		std::optional<LeaseSetRequestReceipt> m_PendingLeaseSetRequest;
+		uint32_t m_ConsecutiveLeaseSetFailures = 0;
+		uint64_t m_LeaseSetRetrySerial = 0;
+		bool m_LeaseSetRetryArmed = false;
 		// First selectable type of i2cp.leaseSetEncType (Java publication
 		// order).
 		i2p::data::CryptoKeyType m_ConfiguredPreferredCryptoType = 0;
-		boost::asio::steady_timer m_LeaseSetCreationTimer, m_ReadinessCheckTimer;
+		boost::asio::steady_timer m_LeaseSetCreationTimer, m_LeaseSetRetryTimer, m_ReadinessCheckTimer;
 		// Pending I2CP message reliability. Entries are keyed by CSPRNG
 		// token for ACK routing and indexed by (owner generation, nonce)
 		// to prevent stale or duplicate active identities. All fields

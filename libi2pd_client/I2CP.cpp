@@ -798,9 +798,9 @@ namespace client
 		: LeaseSetDestination (service, isPublic, &params)
 		, m_Owner (owner)
 		, m_Identity (identity)
-		, m_IsCreatingLeaseSet (false)
 		, m_IsSameThread (isSameThread)
 		, m_LeaseSetCreationTimer (service)
+		, m_LeaseSetRetryTimer (service)
 		, m_ReadinessCheckTimer (service)
 		, m_DeliveryGeneration (nextDeliveryGeneration.fetch_add (1, std::memory_order_relaxed) + 1)
 		, m_DeliveryTimer (service)
@@ -812,11 +812,22 @@ namespace client
 		// installed type instead of publishing a dead section.
 		m_ConfiguredPreferredCryptoType
 			= ParseLeaseSetEncryptionTypes (params[I2CP_PARAM_LEASESET_ENCRYPTION_TYPE]).preferred;
+		// RequestLeaseSetJob selects the LS2 timestamp fudge when the
+		// session option i2cp.leaseSetType is present and not "1";
+		// ClientMessageEventListener forces "3" for an offline-signed
+		// session without the option. Match that raw-option rule.
+		const auto leaseSetType = params[I2CP_PARAM_LEASESET_TYPE];
+		const bool hasOfflineSignature = !params["i2cp.leaseSetOfflineExpiration"].empty ()
+			|| !params["i2cp.leaseSetTransientPublicKey"].empty ()
+			|| !params["i2cp.leaseSetOfflineSignature"].empty ();
+		m_LeaseSetRequestMappingIsLS2
+			= (!leaseSetType.empty () && leaseSetType != "1") || (leaseSetType.empty () && hasOfflineSignature);
 	}
 
 	I2CPDestination::~I2CPDestination ()
 	{
 		ClearDeliveryState ();
+		ClearLeaseSetRequestState ();
 		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>> keys;
 		{
 			std::lock_guard lock (m_EncryptionKeysMutex);
@@ -829,10 +840,24 @@ namespace client
 	void I2CPDestination::Stop ()
 	{
 		ClearDeliveryState ();
-		m_LeaseSetCreationTimer.cancel ();
+		ClearLeaseSetRequestState ();
 		m_ReadinessCheckTimer.cancel ();
 		LeaseSetDestination::Stop ();
 		ResetOwner ();
+	}
+
+	void I2CPDestination::ClearLeaseSetRequestState ()
+	{
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			m_LeaseSetRequestStopped = true;
+			m_PendingLeaseSetRequest.reset ();
+			m_ConsecutiveLeaseSetFailures = 0;
+			++m_LeaseSetRetrySerial;
+			m_LeaseSetRetryArmed = false;
+		}
+		m_LeaseSetCreationTimer.cancel ();
+		m_LeaseSetRetryTimer.cancel ();
 	}
 
 	void I2CPDestination::ClearDeliveryState ()
@@ -1320,12 +1345,179 @@ namespace client
 			});
 	}
 
+	bool I2CPDestination::ParseLeaseSetLeases (
+		const i2p::data::LocalLeaseSet & leaseSet, LeaseSetLeaseSnapshot & snapshot)
+	{
+		snapshot = { };
+		const i2p::data::LocalLeaseSet * inner = &leaseSet;
+		if (auto decrypted = leaseSet.GetInnerLeaseSet ()) inner = decrypted.get ();
+		if (!inner) return false;
+		const auto identity = inner->GetIdentity ();
+		const uint8_t * buf = inner->GetBuffer ();
+		const size_t len = inner->GetBufferLen ();
+		if (!identity || !buf || !len) return false;
+		size_t offset = identity->GetFullLen ();
+		if (offset > len) return false;
+		uint64_t earliest = std::numeric_limits<uint64_t>::max ();
+		uint64_t latest = 0;
+		if (auto ls2 = dynamic_cast<const i2p::data::LocalLeaseSet2 *> (inner))
+		{
+			if (ls2->GetStoreType () != i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2) return false;
+			if (len - offset < 8) return false;
+			offset += 4; // published timestamp
+			offset += 2; // expires
+			const uint16_t flags = bufbe16toh (buf + offset);
+			offset += 2;
+			// Offline-signed LS2 bodies carry a variable verifier block.
+			// They are valid but not needed for lease comparison here.
+			if (flags & i2p::data::LEASESET2_FLAG_OFFLINE_KEYS) return false;
+			if (len - offset < 2) return false;
+			const uint16_t propertiesLen = bufbe16toh (buf + offset);
+			offset += 2;
+			if (propertiesLen > len - offset) return false;
+			offset += propertiesLen;
+			if (offset >= len) return false;
+			const uint8_t numKeys = buf[offset++];
+			if (!numKeys || numKeys > i2p::data::MAX_NUM_ENCRYPTION_KEYS) return false;
+			for (uint8_t i = 0; i < numKeys; ++i)
+			{
+				if (len - offset < 4) return false;
+				const uint16_t keyLen = bufbe16toh (buf + offset + 2);
+				offset += 4;
+				if (keyLen > len - offset) return false;
+				offset += keyLen;
+			}
+			if (offset >= len) return false;
+			const uint8_t numLeases = buf[offset++];
+			if (!numLeases || numLeases > i2p::data::MAX_NUM_LEASES) return false;
+			if (static_cast<size_t> (numLeases) * i2p::data::LEASE2_SIZE > len - offset) return false;
+			for (uint8_t i = 0; i < numLeases; ++i)
+			{
+				auto & lease = snapshot.leases[i];
+				lease.gateway = buf + offset;
+				offset += 32;
+				lease.tunnelID = bufbe32toh (buf + offset);
+				offset += 4;
+				lease.endDate = static_cast<uint64_t> (bufbe32toh (buf + offset)) * 1000ULL;
+				offset += 4;
+				if (lease.endDate < earliest) earliest = lease.endDate;
+				if (lease.endDate > latest) latest = lease.endDate;
+				snapshot.count = static_cast<size_t> (i) + 1;
+			}
+		}
+		else
+		{
+			const size_t signingKeyLen = identity->GetSigningPublicKeyLen ();
+			if (len - offset < 256 + signingKeyLen + 1) return false;
+			offset += 256 + signingKeyLen;
+			const uint8_t numLeases = buf[offset++];
+			if (!numLeases || numLeases > i2p::data::MAX_NUM_LEASES) return false;
+			if (static_cast<size_t> (numLeases) * i2p::data::LEASE_SIZE > len - offset) return false;
+			for (uint8_t i = 0; i < numLeases; ++i)
+			{
+				auto & lease = snapshot.leases[i];
+				lease.gateway = buf + offset;
+				offset += 32;
+				lease.tunnelID = bufbe32toh (buf + offset);
+				offset += 4;
+				lease.endDate = bufbe64toh (buf + offset);
+				offset += 8;
+				if (lease.endDate < earliest) earliest = lease.endDate;
+				if (lease.endDate > latest) latest = lease.endDate;
+				snapshot.count = static_cast<size_t> (i) + 1;
+			}
+		}
+		if (!snapshot.count) return false;
+		snapshot.earliestEndDate = earliest;
+		snapshot.latestEndDate = latest;
+		return true;
+	}
+
+	bool I2CPDestination::AreSameRequestedLeases (
+		const LeaseSetLeaseSnapshot & first, const LeaseSetLeaseSnapshot & second)
+	{
+		// ClientConnectionRunner.requestLeaseSet() compares leases by
+		// tunnel ID and then gateway in order. It deliberately ignores
+		// end dates because the local lease builder advances the small
+		// expiration fudge on each request.
+		if (!first.count || first.count != second.count) return false;
+		for (size_t i = 0; i < first.count; ++i)
+		{
+			if (first.leases[i].tunnelID != second.leases[i].tunnelID) return false;
+			if (first.leases[i].gateway != second.leases[i].gateway) return false;
+		}
+		return true;
+	}
+
+	uint64_t I2CPDestination::ComputeLeaseSetRequestEndTime (bool isLeaseSet2, uint64_t requestedEarliest,
+		uint64_t currentEarliest, uint64_t nowMilliseconds)
+	{
+		// RequestLeaseSetJob.MAX_FUDGE and its two timestamp rules.
+		if (isLeaseSet2)
+		{
+			uint64_t earliest = currentEarliest;
+			if (earliest <= std::numeric_limits<uint64_t>::max () - 1000)
+				earliest += 1000;
+			else
+				earliest = std::numeric_limits<uint64_t>::max ();
+			return requestedEarliest < earliest ? earliest : requestedEarliest;
+		}
+		constexpr int64_t MAX_FUDGE = 2 * 1000;
+		constexpr int64_t SCALE_DIVISOR = (10 * 60 * 1000) / MAX_FUDGE;
+		if (requestedEarliest > static_cast<uint64_t> (std::numeric_limits<int64_t>::max ()))
+			return requestedEarliest;
+		int64_t endTime = static_cast<int64_t> (requestedEarliest);
+		const int64_t now = static_cast<int64_t> (
+			std::min<uint64_t> (nowMilliseconds, static_cast<uint64_t> (std::numeric_limits<int64_t>::max ())));
+		const int64_t diff = endTime - now;
+		const int64_t fudge = MAX_FUDGE - (diff / SCALE_DIVISOR);
+		if (fudge > 0 && endTime > std::numeric_limits<int64_t>::max () - fudge)
+			return std::numeric_limits<uint64_t>::max ();
+		if (fudge < 0 && endTime < -fudge) return 0;
+		endTime += fudge;
+		return static_cast<uint64_t> (endTime);
+	}
+
+	void I2CPDestination::ApplyLeaseSetRequestFudge (bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot,
+		uint64_t currentEarliest, uint64_t nowMilliseconds)
+	{
+		if (!snapshot.count) return;
+		const uint64_t endTime = ComputeLeaseSetRequestEndTime (
+			isLeaseSet2, snapshot.earliestEndDate, currentEarliest, nowMilliseconds);
+		uint64_t earliest = std::numeric_limits<uint64_t>::max ();
+		uint64_t latest = 0;
+		for (size_t i = 0; i < snapshot.count; ++i)
+		{
+			auto & lease = snapshot.leases[i];
+			if (lease.endDate < endTime) lease.endDate = endTime;
+			if (lease.endDate < earliest) earliest = lease.endDate;
+			if (lease.endDate > latest) latest = lease.endDate;
+		}
+		snapshot.earliestEndDate = earliest;
+		snapshot.latestEndDate = latest;
+	}
+
+	std::chrono::seconds I2CPDestination::GetLeaseSetRetryDelay (uint32_t consecutiveFailures)
+	{
+		uint32_t shift = consecutiveFailures > 1 ? consecutiveFailures - 1 : 0;
+		if (shift > 5) shift = 5;
+		uint64_t seconds = static_cast<uint64_t> (I2CP_LEASESET_RETRY_DELAY) << shift;
+		if (seconds > static_cast<uint64_t> (I2CP_LEASESET_RETRY_MAX_DELAY))
+			seconds = I2CP_LEASESET_RETRY_MAX_DELAY;
+		if (!seconds) seconds = 1;
+		return std::chrono::seconds (seconds);
+	}
+
 	void I2CPDestination::PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels)
 	{
-		if (m_IsCreatingLeaseSet)
 		{
-			ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: LeaseSet is being created");
-			return;
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped) return;
+			if (m_PendingLeaseSetRequest)
+			{
+				ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: LeaseSet is being created");
+				return;
+			}
 		}
 		m_ReadinessCheckTimer.cancel ();
 		auto pool = GetTunnelPool ();
@@ -1343,37 +1535,244 @@ namespace client
 			return;
 		}
 		uint8_t priv[256] = { 0 };
-		i2p::data::LocalLeaseSet ls (
-			m_Identity, priv, tunnels); // we don't care about encryption key, we need leases only
-		m_LeaseSetExpirationTime = ls.GetExpirationTime ();
-		uint8_t * leases = ls.GetLeases ();
-		int numLeases = leases[-1];
-		auto owner = GetSessionOwner ();
-		if (owner && numLeases)
+		i2p::data::LocalLeaseSet leaseSet (
+			m_Identity, priv, tunnels); // encryption key is not needed, only leases
+		LeaseSetLeaseSnapshot requested;
+		if (!ParseLeaseSetLeases (leaseSet, requested))
 		{
-			uint16_t sessionID = owner->GetSessionID ();
-			if (sessionID != 0xFFFF)
+			LogPrint (eLogError, "I2CP: Can't request LeaseSet");
+			return;
+		}
+		auto owner = GetSessionOwner ();
+		if (!owner)
+		{
+			LogPrint (eLogError, "I2CP: Can't request LeaseSet");
+			return;
+		}
+		const uint16_t sessionID = owner->GetSessionID ();
+		if (sessionID == 0xFFFF) return;
+
+		const uint64_t nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+		auto installed = GetInstalledLeaseSet ();
+		LeaseSetLeaseSnapshot installedSnapshot;
+		bool installedParsed = false;
+		bool installedUsable = false;
+		if (installed && installed->GetBuffer () && installed->GetBufferLen ())
+		{
+			installedParsed = ParseLeaseSetLeases (*installed, installedSnapshot);
+			installedUsable = installedParsed && installed->GetExpirationTime () > nowMs + I2CP_LEASESET_REFRESH_MARGIN_MS
+				&& installedSnapshot.earliestEndDate > nowMs + I2CP_LEASESET_REFRESH_MARGIN_MS;
+		}
+
+		bool skipped = false;
+		LeaseSetRequestReceipt receipt;
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped) return;
+			if (m_PendingLeaseSetRequest)
 			{
-				m_IsCreatingLeaseSet = true;
-				htobe16buf (leases - 3, sessionID);
-				size_t l = 2 /*sessionID*/ + 1 /*num leases*/ + i2p::data::LEASE_SIZE * numLeases;
-				owner->SendI2CPMessage (I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE, leases - 3, l);
-				m_LeaseSetCreationTimer.expires_after (std::chrono::seconds (I2CP_LEASESET_CREATION_TIMEOUT));
-				std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
-				m_LeaseSetCreationTimer.async_wait (
-					[weak] (const boost::system::error_code & ecode)
-					{
-						if (ecode == boost::asio::error::operation_aborted) return;
-						if (auto self = weak.lock ())
-						{
-							LogPrint (eLogInfo, "I2CP: LeaseSet creation timeout expired. Terminate");
-							if (auto stopped = self->GetSessionOwner ()) stopped->Stop ();
-						}
-					});
+				ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: LeaseSet is being created");
+				return;
+			}
+			if (installedUsable && AreSameRequestedLeases (requested, installedSnapshot))
+			{
+				// The installed LeaseSet is still fresh and advertises the
+				// same ordered leases; skip a duplicate request.
+				m_ConsecutiveLeaseSetFailures = 0;
+				++m_LeaseSetRetrySerial;
+				m_LeaseSetRetryArmed = false;
+				skipped = true;
+			}
+			else
+			{
+				const uint64_t currentEarliest = installedParsed ? installedSnapshot.earliestEndDate : 0;
+				ApplyLeaseSetRequestFudge (
+					m_LeaseSetRequestMappingIsLS2, requested, currentEarliest, nowMs);
+				receipt.generation = ++m_NextLeaseSetRequestGeneration;
+				receipt.deadline = std::chrono::steady_clock::now ()
+					+ std::chrono::seconds (I2CP_LEASESET_CREATION_TIMEOUT);
+				receipt.requested = requested;
+				m_PendingLeaseSetRequest = receipt;
+				m_LeaseSetExpirationTime = requested.latestEndDate;
+				++m_LeaseSetRetrySerial;
+				m_LeaseSetRetryArmed = false;
 			}
 		}
+		if (skipped)
+		{
+			LogPrint (eLogDebug, "I2CP: Requested LeaseSet hasn't changed");
+			m_LeaseSetCreationTimer.cancel ();
+			m_LeaseSetRetryTimer.cancel ();
+			return;
+		}
+		m_LeaseSetRetryTimer.cancel ();
+		const size_t payloadSize
+			= 2 /*sessionID*/ + 1 /*num leases*/ + i2p::data::LEASE_SIZE * requested.count;
+		std::vector<uint8_t> payload (payloadSize);
+		htobe16buf (payload.data (), sessionID);
+		payload[2] = static_cast<uint8_t> (requested.count);
+		size_t offset = 3;
+		for (size_t i = 0; i < requested.count; ++i)
+		{
+			const auto & lease = requested.leases[i];
+			memcpy (payload.data () + offset, lease.gateway.data (), 32);
+			offset += 32;
+			htobe32buf (payload.data () + offset, lease.tunnelID);
+			offset += 4;
+			htobe64buf (payload.data () + offset, lease.endDate);
+			offset += 8;
+		}
+		// RequestVariableLeaseSet (37) is used for every native client;
+		// RequestLeaseSet (21) would require the handshake client version.
+		owner->SendI2CPMessage (I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE, payload.data (), payload.size ());
+		m_LeaseSetCreationTimer.expires_at (receipt.deadline);
+		std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+		const uint64_t generation = receipt.generation;
+		m_LeaseSetCreationTimer.async_wait (
+			[weak, generation] (const boost::system::error_code & ecode)
+			{
+				if (ecode == boost::asio::error::operation_aborted) return;
+				if (auto self = weak.lock ()) self->HandleLeaseSetRequestTimeout (generation);
+			});
+	}
+
+	void I2CPDestination::HandleLeaseSetRequestTimeout (uint64_t generation)
+	{
+		uint32_t failures = 0;
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped) return;
+			if (!m_PendingLeaseSetRequest || m_PendingLeaseSetRequest->generation != generation) return;
+			m_PendingLeaseSetRequest.reset ();
+			failures = ++m_ConsecutiveLeaseSetFailures;
+			++m_LeaseSetRetrySerial;
+			m_LeaseSetRetryArmed = false;
+		}
+		m_LeaseSetCreationTimer.cancel ();
+		if (failures >= I2CP_MAX_LEASE_FAILS)
+		{
+			LogPrint (eLogInfo, "I2CP: LeaseSet creation failed after ", failures,
+				" consecutive attempts. Terminate");
+			if (auto stopped = GetSessionOwner ()) stopped->Stop ();
+			return;
+		}
+		ArmLeaseSetRetryTimer (GetLeaseSetRetryDelay (failures));
+	}
+
+	void I2CPDestination::ArmLeaseSetRetryTimer (std::chrono::seconds delay)
+	{
+		if (!GetService ().get_executor ().running_in_this_thread ())
+		{
+			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+			try
+			{
+				boost::asio::post (GetService (),
+					[weak, delay] ()
+					{
+						if (auto self = weak.lock ()) self->ArmLeaseSetRetryTimer (delay);
+					});
+			}
+			catch (...)
+			{
+			}
+			return;
+		}
+		uint64_t serial = 0;
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped) return;
+			serial = ++m_LeaseSetRetrySerial;
+			m_LeaseSetRetryArmed = true;
+		}
+		m_LeaseSetRetryTimer.cancel ();
+		m_LeaseSetRetryTimer.expires_after (delay);
+		std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+		m_LeaseSetRetryTimer.async_wait (
+			[weak, serial] (const boost::system::error_code & ecode)
+			{
+				if (ecode == boost::asio::error::operation_aborted) return;
+				if (auto self = weak.lock ()) self->HandleLeaseSetRetryTimer (serial);
+			});
+	}
+
+	void I2CPDestination::HandleLeaseSetRetryTimer (uint64_t serial)
+	{
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped) return;
+			if (serial != m_LeaseSetRetrySerial || !m_LeaseSetRetryArmed) return;
+			m_LeaseSetRetryArmed = false;
+			if (m_PendingLeaseSetRequest) return;
+			if (m_ConsecutiveLeaseSetFailures >= I2CP_MAX_LEASE_FAILS) return;
+		}
+		RetryLeaseSetRequest ();
+	}
+
+	void I2CPDestination::RetryLeaseSetRequest ()
+	{
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped || m_PendingLeaseSetRequest) return;
+		}
+		auto pool = GetTunnelPool ();
+		if (!pool || !pool->HasOutboundTunnels ()) return;
+		int numTunnels = pool->GetNumInboundTunnels () + 2;
+		if (numTunnels > i2p::data::MAX_NUM_LEASES) numTunnels = i2p::data::MAX_NUM_LEASES;
+		auto tunnels = pool->GetInboundTunnels (numTunnels);
+		if (tunnels.empty ()) return;
+		PostCreateNewLeaseSet (std::move (tunnels));
+	}
+
+	uint64_t I2CPDestination::GetActiveLeaseSetRequestGeneration () const
+	{
+		std::lock_guard lock (m_LeaseSetRequestMutex);
+		if (m_LeaseSetRequestStopped) return 0;
+		if (m_PendingLeaseSetRequest) return m_PendingLeaseSetRequest->generation;
+		// After a request was ever issued, a response arriving without a
+		// pending request is a stale or repeated completion, not a direct
+		// publication. Returning the last issued generation lets Acquire
+		// reject it while a never-requested session still accepts an
+		// unsolicited CreateLeaseSet publication (generation 0).
+		return m_NextLeaseSetRequestGeneration;
+	}
+
+	bool I2CPDestination::AcquireLeaseSetCompletion (uint64_t requestGeneration, uint64_t & fallbackExpiration)
+	{
+		std::lock_guard lock (m_LeaseSetRequestMutex);
+		if (m_LeaseSetRequestStopped) return false;
+		if (m_PendingLeaseSetRequest)
+		{
+			if (requestGeneration != m_PendingLeaseSetRequest->generation) return false;
+			fallbackExpiration = m_PendingLeaseSetRequest->requested.latestEndDate;
+		}
 		else
-			LogPrint (eLogError, "I2CP: Can't request LeaseSet");
+		{
+			if (requestGeneration != 0) return false;
+			fallbackExpiration = m_LeaseSetExpirationTime;
+		}
+		if (!fallbackExpiration) fallbackExpiration = m_LeaseSetExpirationTime;
+		return true;
+	}
+
+	bool I2CPDestination::CommitLeaseSetCompletion (uint64_t requestGeneration)
+	{
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped) return false;
+			if (m_PendingLeaseSetRequest)
+			{
+				if (requestGeneration != m_PendingLeaseSetRequest->generation) return false;
+				m_PendingLeaseSetRequest.reset ();
+			}
+			else if (requestGeneration != 0)
+				return false;
+			m_ConsecutiveLeaseSetFailures = 0;
+			++m_LeaseSetRetrySerial;
+			m_LeaseSetRetryArmed = false;
+		}
+		m_LeaseSetCreationTimer.cancel ();
+		m_LeaseSetRetryTimer.cancel ();
+		return true;
 	}
 
 	namespace
@@ -1420,7 +1819,8 @@ namespace client
 		return DecryptI2CPEncryptedLeaseSet (m_Identity, buf, len, GetLeaseSetSecret ()) != nullptr;
 	}
 
-	void I2CPDestination::LeaseSetCreated (const uint8_t * buf, size_t len, uint64_t expiration)
+	void I2CPDestination::LeaseSetCreated (
+		const uint8_t * buf, size_t len, uint64_t expiration, uint64_t requestGeneration)
 	{
 		if (!buf || !len) return;
 		if (!m_IsSameThread)
@@ -1428,22 +1828,23 @@ namespace client
 			std::vector<uint8_t> copy (buf, buf + len);
 			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
 			boost::asio::post (GetService (),
-				[weak, data = std::move (copy), expiration] ()
+				[weak, data = std::move (copy), expiration, requestGeneration] ()
 				{
 					if (auto self = weak.lock ())
-						self->LeaseSetCreated (data.data (), data.size (), expiration);
+						self->LeaseSetCreated (data.data (), data.size (), expiration, requestGeneration);
 				});
 			return;
 		}
-		m_IsCreatingLeaseSet = false;
-		m_LeaseSetCreationTimer.cancel ();
+		uint64_t fallbackExpiration = 0;
+		if (!AcquireLeaseSetCompletion (requestGeneration, fallbackExpiration)) return;
 		auto ls = std::make_shared<i2p::data::LocalLeaseSet> (m_Identity, buf, len);
-		ls->SetExpirationTime (expiration ? expiration : m_LeaseSetExpirationTime);
+		ls->SetExpirationTime (expiration ? expiration : fallbackExpiration);
+		if (!CommitLeaseSetCompletion (requestGeneration)) return;
 		SetLeaseSet (ls);
 	}
 
 	void I2CPDestination::LeaseSet2Created (
-		uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration)
+		uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration, uint64_t requestGeneration)
 	{
 		if (!buf || !len) return;
 		if (!m_IsSameThread)
@@ -1451,15 +1852,16 @@ namespace client
 			std::vector<uint8_t> copy (buf, buf + len);
 			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
 			boost::asio::post (GetService (),
-				[weak, storeType, data = std::move (copy), expiration] ()
+				[weak, storeType, data = std::move (copy), expiration, requestGeneration] ()
 				{
 					if (auto self = weak.lock ())
-						self->LeaseSet2Created (storeType, data.data (), data.size (), expiration);
+						self->LeaseSet2Created (
+							storeType, data.data (), data.size (), expiration, requestGeneration);
 				});
 			return;
 		}
-		m_IsCreatingLeaseSet = false;
-		m_LeaseSetCreationTimer.cancel ();
+		uint64_t fallbackExpiration = 0;
+		if (!AcquireLeaseSetCompletion (requestGeneration, fallbackExpiration)) return;
 		std::shared_ptr<i2p::data::LocalLeaseSet> ls;
 		if (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 		{
@@ -1475,7 +1877,8 @@ namespace client
 		}
 		else
 			ls = std::make_shared<i2p::data::LocalLeaseSet2> (storeType, m_Identity, buf, len);
-		ls->SetExpirationTime (expiration ? expiration : m_LeaseSetExpirationTime);
+		ls->SetExpirationTime (expiration ? expiration : fallbackExpiration);
+		if (!CommitLeaseSetCompletion (requestGeneration)) return;
 		SetLeaseSet (ls);
 	}
 
@@ -3003,6 +3406,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: CreateLeaseSetMessage without a session destination");
 			return;
 		}
+		const uint64_t requestGeneration = destination->GetActiveLeaseSetRequestGeneration ();
 		auto identity = destination->GetIdentity ();
 		if (!identity)
 		{
@@ -3077,7 +3481,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: Failed to install the LeaseSet encryption key");
 			return;
 		}
-		destination->LeaseSetCreated (buf + offset, len - offset, expires);
+		destination->LeaseSetCreated (buf + offset, len - offset, expires, requestGeneration);
 	}
 
 	void I2CPSession::CreateLeaseSet2MessageHandler (const uint8_t * buf, size_t len)
@@ -3099,6 +3503,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: CreateLeaseSet2Message without a session destination");
 			return;
 		}
+		const uint64_t requestGeneration = destination->GetActiveLeaseSetRequestGeneration ();
 		size_t offset = 2;
 		const uint8_t storeType = buf[offset];
 		offset++; // store type
@@ -3151,7 +3556,8 @@ namespace client
 				LogPrint (eLogError, "I2CP: CreateLeaseSet2Message has trailing bytes");
 				return;
 			}
-			destination->LeaseSet2Created (storeType, ls.GetBuffer (), ls.GetBufferLen (), ls.GetExpirationTime ());
+			destination->LeaseSet2Created (
+				storeType, ls.GetBuffer (), ls.GetBufferLen (), ls.GetExpirationTime (), requestGeneration);
 			return;
 		}
 		if (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2
@@ -3266,7 +3672,8 @@ namespace client
 		}
 		installed = true;
 
-		destination->LeaseSet2Created (storeType, ls.GetBuffer (), ls.GetBufferLen (), ls.GetExpirationTime ());
+		destination->LeaseSet2Created (
+			storeType, ls.GetBuffer (), ls.GetBufferLen (), ls.GetExpirationTime (), requestGeneration);
 	}
 
 	void I2CPSession::SendMessageMessageHandler (const uint8_t * buf, size_t len)

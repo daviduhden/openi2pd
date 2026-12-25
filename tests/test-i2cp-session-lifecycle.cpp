@@ -37,9 +37,31 @@
 #include "RouterContext.h"
 #include "Timestamp.h"
 #include "Transports.h"
+#include "Tunnel.h"
+#include "TunnelPool.h"
 #include "version.h"
 #include "Blinding.h"
 #include "i2cp-meta-fixture.h"
+
+namespace i2p
+{
+namespace tunnel
+{
+struct TunnelPoolTestAccess
+{
+	static void AddInbound (TunnelPool & pool, std::shared_ptr<InboundTunnel> tunnel)
+	{
+		std::lock_guard<std::mutex> l (pool.m_InboundTunnelsMutex);
+		pool.m_InboundTunnels.insert (std::move (tunnel));
+	}
+	static void AddOutbound (TunnelPool & pool, std::shared_ptr<OutboundTunnel> tunnel)
+	{
+		std::lock_guard<std::mutex> l (pool.m_OutboundTunnelsMutex);
+		pool.m_OutboundTunnels.insert (std::move (tunnel));
+	}
+};
+} // tunnel
+} // i2p
 
 namespace i2p::client
 {
@@ -204,6 +226,124 @@ struct LeaseSetLookupTestAccess
 		destination.SendMsgTo (&byte, 1, identity, 7);
 	}
 };
+
+struct I2CPLeaseSetRequestTestAccess
+{
+	static uint64_t PendingGeneration (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		return destination.m_PendingLeaseSetRequest ? destination.m_PendingLeaseSetRequest->generation : 0;
+	}
+
+	static bool HasPending (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		return destination.m_PendingLeaseSetRequest.has_value ();
+	}
+
+	static uint32_t FailureCount (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		return destination.m_ConsecutiveLeaseSetFailures;
+	}
+
+	static bool RetryArmed (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		return destination.m_LeaseSetRetryArmed;
+	}
+
+	static bool UsesLS2Fudge (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		return destination.m_LeaseSetRequestMappingIsLS2;
+	}
+
+	static size_t PendingLeaseCount (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		if (!destination.m_PendingLeaseSetRequest) return 0;
+		return destination.m_PendingLeaseSetRequest->requested.count;
+	}
+
+	static uint32_t PendingTunnelID (I2CPDestination & destination, size_t index)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		if (!destination.m_PendingLeaseSetRequest) return 0;
+		const auto & requested = destination.m_PendingLeaseSetRequest->requested;
+		if (index >= requested.count) return 0;
+		return requested.leases[index].tunnelID;
+	}
+
+	static uint64_t PendingLeaseEndDate (I2CPDestination & destination, size_t index)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		if (!destination.m_PendingLeaseSetRequest) return 0;
+		const auto & requested = destination.m_PendingLeaseSetRequest->requested;
+		if (index >= requested.count) return 0;
+		return requested.leases[index].endDate;
+	}
+
+	static uint64_t PendingEarliestEndDate (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		if (!destination.m_PendingLeaseSetRequest) return 0;
+		return destination.m_PendingLeaseSetRequest->requested.earliestEndDate;
+	}
+
+	static void PostCreate (I2CPDestination & destination,
+		std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels)
+	{
+		destination.PostCreateNewLeaseSet (std::move (tunnels));
+	}
+
+	static void TriggerTimeout (I2CPDestination & destination, uint64_t generation)
+	{
+		destination.HandleLeaseSetRequestTimeout (generation);
+	}
+
+	static void TriggerRetry (I2CPDestination & destination)
+	{
+		uint64_t serial = 0;
+		{
+			std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+			if (!destination.m_LeaseSetRetryArmed) return;
+			serial = destination.m_LeaseSetRetrySerial;
+		}
+		destination.HandleLeaseSetRetryTimer (serial);
+	}
+
+	static uint64_t ComputeEndTime (
+		bool isLeaseSet2, uint64_t requestedEarliest, uint64_t currentEarliest, uint64_t nowMilliseconds)
+	{
+		return I2CPDestination::ComputeLeaseSetRequestEndTime (
+			isLeaseSet2, requestedEarliest, currentEarliest, nowMilliseconds);
+	}
+
+	static std::vector<uint64_t> FudgeEndDates (
+		bool isLeaseSet2, const std::vector<uint64_t> & dates, uint64_t currentEarliest, uint64_t nowMilliseconds)
+	{
+		I2CPDestination::LeaseSetLeaseSnapshot snapshot;
+		assert (dates.size () <= i2p::data::MAX_NUM_LEASES);
+		snapshot.count = dates.size ();
+		for (size_t i = 0; i < dates.size (); ++i)
+		{
+			snapshot.leases[i].endDate = dates[i];
+			if (!i || dates[i] < snapshot.earliestEndDate) snapshot.earliestEndDate = dates[i];
+			if (dates[i] > snapshot.latestEndDate) snapshot.latestEndDate = dates[i];
+		}
+		I2CPDestination::ApplyLeaseSetRequestFudge (
+			isLeaseSet2, snapshot, currentEarliest, nowMilliseconds);
+		std::vector<uint64_t> result;
+		for (size_t i = 0; i < snapshot.count; ++i) result.push_back (snapshot.leases[i].endDate);
+		return result;
+	}
+
+	static std::chrono::seconds RetryDelay (uint32_t failures)
+	{
+		return I2CPDestination::GetLeaseSetRetryDelay (failures);
+	}
+};
 }
 
 namespace
@@ -354,7 +494,7 @@ std::vector<uint8_t> ReadFrame (Socket & socket, uint8_t type)
 uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bool fast,
 	const uint8_t * sharedEncryptionKey = nullptr,
 	i2p::client::I2CPSessionStatus expected = i2p::client::eI2CPSessionStatusCreated, bool corrupt = false,
-	std::string_view token = {}, bool expectClosed = false)
+	std::string_view token = {}, bool expectClosed = false, const i2p::util::Mapping * extra = nullptr)
 {
 	using namespace i2p::client;
 	std::array<uint8_t, 2048> body {};
@@ -369,6 +509,9 @@ uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bo
 		assert (params.Insert ("i2cp.password", token));
 	}
 	if (fast) assert (params.Insert ("i2cp.fastReceive", "TrUe"));
+	if (extra)
+		for (const auto & [name, value] : extra->GetOptions ())
+			assert (params.Insert (name, value));
 	size += params.ToBuffer (body.data () + size, body.size () - size);
 	htobe64buf (body.data () + size, i2p::util::GetMillisecondsSinceEpoch ());
 	size += 8;
@@ -1233,6 +1376,327 @@ void TestServerLifecycle ()
 	retained->SendI2CPMessage (I2CP_SET_DATE_MESSAGE, nullptr, 0);
 	retained.reset ();
 }
+
+template <typename Function>
+void RunOnService (boost::asio::io_context & service, Function && function)
+{
+	std::packaged_task<void ()> task (std::forward<Function> (function));
+	auto done = task.get_future ();
+	boost::asio::post (service, [task = std::move (task)] () mutable { task (); });
+	assert (done.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+	done.get ();
+}
+
+std::shared_ptr<i2p::tunnel::InboundTunnel> MakeInboundTunnel ()
+{
+	auto tunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+	tunnel->SetState (i2p::tunnel::eTunnelStateEstablished);
+	return tunnel;
+}
+
+void AttachLeaseTunnels (i2p::client::I2CPDestination & destination,
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> & tunnels)
+{
+	auto pool = destination.GetTunnelPool ();
+	assert (pool);
+	for (const auto & tunnel : tunnels)
+		i2p::tunnel::TunnelPoolTestAccess::AddInbound (*pool, tunnel);
+	if (!pool->HasOutboundTunnels ())
+	{
+		auto outbound = std::make_shared<i2p::tunnel::ZeroHopsOutboundTunnel> ();
+		outbound->SetState (i2p::tunnel::eTunnelStateEstablished);
+		i2p::tunnel::TunnelPoolTestAccess::AddOutbound (*pool, outbound);
+	}
+}
+
+std::vector<uint8_t> ReadLeaseSetRequestFrame (Socket & socket, uint16_t sessionID)
+{
+	auto frame = ReadFrame (socket, i2p::client::I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE);
+	assert (frame.size () >= 3 && bufbe16toh (frame.data ()) == sessionID);
+	const size_t numLeases = frame[2];
+	assert (numLeases == 1 && frame.size () == 3 + i2p::data::LEASE_SIZE * numLeases);
+	return frame;
+}
+
+std::vector<uint8_t> ExtractLeaseSet2RawBody (
+	const std::vector<uint8_t> & message, const LeaseSet2CreateFixture & fixture)
+{
+	// Message layout: sessionID(2), storeType(1), raw LS2 body, then the
+	// private-key count and length-prefixed private-key sections.
+	size_t trailing = 1;
+	for (const auto & key : fixture.privateKeys)
+		trailing += 4 + key.second.size ();
+	assert (message.size () > 3 + trailing);
+	return std::vector<uint8_t> (message.begin () + 3, message.end () - trailing);
+}
+
+void TestLeaseSetRequestFudgeFormula ()
+{
+	using Access = i2p::client::I2CPLeaseSetRequestTestAccess;
+	// LS2 raises the requested earliest date to current earliest + 1 s.
+	assert (Access::ComputeEndTime (true, 1000000, 500000, 900000) == 1000000);
+	assert (Access::ComputeEndTime (true, 1000000, 1000000, 900000) == 1001000);
+	assert (Access::ComputeEndTime (true, 1000000, 999500, 900000) == 1000500);
+	// LS1 adds MAX_FUDGE (2 s) scaled by the remaining lifetime.
+	assert (Access::ComputeEndTime (false, 60000, 0, 60000) == 62000);
+	assert (Access::ComputeEndTime (false, 360000, 0, 60000) == 361000);
+	assert (Access::ComputeEndTime (false, 660000, 0, 60000) == 660000);
+	auto dates = Access::FudgeEndDates (false, { 60000, 90000, 61000 }, 0, 60000);
+	assert (dates.size () == 3 && dates[0] == 62000 && dates[1] == 90000 && dates[2] == 62000);
+	auto ls2 = Access::FudgeEndDates (true, { 500000, 600000 }, 900000, 900000);
+	assert (ls2.size () == 2 && ls2[0] == 901000 && ls2[1] == 901000);
+	assert (Access::RetryDelay (1) == std::chrono::seconds (1));
+	assert (Access::RetryDelay (2) == std::chrono::seconds (2));
+	assert (Access::RetryDelay (3) == std::chrono::seconds (4));
+	assert (Access::RetryDelay (4) == std::chrono::seconds (8));
+	assert (Access::RetryDelay (100) == std::chrono::seconds (i2p::client::I2CP_LEASESET_RETRY_MAX_DELAY));
+}
+
+void TestLeaseSetRequestReceiptAndStaleCompletion ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	i2p::util::Mapping options;
+	assert (options.Insert ("i2cp.leaseSetType", "3"));
+	const auto id = CreateSession (
+		socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, { }, false, &options);
+	auto session = server.FindSessionByID (id);
+	assert (session);
+	auto destination = LeaseSetLookupTestAccess::Pin (*session);
+	assert (destination);
+	assert (I2CPLeaseSetRequestTestAccess::UsesLS2Fudge (*destination));
+
+	auto inbound1 = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> list1 { inbound1 };
+	AttachLeaseTunnels (*destination, list1);
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, list1); });
+	const auto firstGeneration = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+	assert (firstGeneration != 0 && I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	assert (I2CPLeaseSetRequestTestAccess::PendingLeaseCount (*destination) == 1);
+	assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 0);
+	auto frame = ReadLeaseSetRequestFrame (socket, id);
+	assert (!memcmp (frame.data () + 3, inbound1->GetNextIdentHash ().data (), 32));
+	assert (bufbe32toh (frame.data () + 3 + 32) == inbound1->GetNextTunnelID ());
+	assert (bufbe64toh (frame.data () + 3 + 36)
+		== I2CPLeaseSetRequestTestAccess::PendingLeaseEndDate (*destination, 0));
+
+	// A timeout fails the active request, increments the ladder, and arms
+	// a bounded rerequest instead of terminating on the first timeout.
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::TriggerTimeout (*destination, firstGeneration); });
+	assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 1);
+	assert (I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::TriggerRetry (*destination); });
+	const auto secondGeneration = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+	assert (secondGeneration > firstGeneration);
+	assert (I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 1);
+	assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+	ReadLeaseSetRequestFrame (socket, id);
+
+	auto pair = MakeX25519Pair ();
+	LeaseSet2CreateFixture fixture;
+	fixture.sections = { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, pair.second } };
+	fixture.privateKeys = { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, pair.first } };
+	const auto published = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	auto payload = BuildLeaseSet2CreateMessage (id, keys, fixture, published);
+	auto rawBody = ExtractLeaseSet2RawBody (payload, fixture);
+	const uint64_t expiration = (static_cast<uint64_t> (published) + 300) * 1000ULL;
+
+	// A completion belonging to the older generation cannot clear the
+	// newer pending request.
+	RunOnService (destination->GetService (),
+		[&]
+		{
+			destination->LeaseSet2Created (NETDB_STORE_TYPE_STANDARD_LEASESET2, rawBody.data (),
+				rawBody.size (), expiration, firstGeneration);
+		});
+	assert (I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination) == secondGeneration);
+	assert (!LeaseSetLookupTestAccess::PublishedLeaseSet (*destination));
+
+	// The wire handler captures the active generation and settles it.
+	SendFrame (socket, I2CP_CREATE_LEASESET2_MESSAGE, payload.data (), payload.size ());
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	auto date = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	assert (date.size () == 8);
+	assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 0);
+	assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+	auto installed = LeaseSetLookupTestAccess::PublishedLeaseSet (*destination);
+	assert (installed);
+
+	// Repeated or older completions after settlement leave the installed
+	// LeaseSet untouched.
+	RunOnService (destination->GetService (),
+		[&]
+		{
+			destination->LeaseSet2Created (NETDB_STORE_TYPE_STANDARD_LEASESET2, rawBody.data (),
+				rawBody.size (), expiration, secondGeneration);
+			destination->LeaseSet2Created (NETDB_STORE_TYPE_STANDARD_LEASESET2, rawBody.data (),
+				rawBody.size (), expiration, firstGeneration);
+		});
+	assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination) == installed);
+
+	// A new request is pending when Stop cleans all request state.
+	auto inbound2 = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> list2 { inbound2 };
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, list2); });
+	const auto thirdGeneration = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+	assert (thirdGeneration > secondGeneration);
+	ReadLeaseSetRequestFrame (socket, id);
+	server.Stop ();
+	assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+	assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 0);
+	I2CPLeaseSetRequestTestAccess::TriggerTimeout (*destination, thirdGeneration);
+	assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	destination->LeaseSet2Created (NETDB_STORE_TYPE_STANDARD_LEASESET2, rawBody.data (), rawBody.size (),
+		expiration, thirdGeneration);
+	assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination) == installed);
+}
+
+void TestLeaseSetRequestFailureLadder ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto id = CreateSession (socket, keys, true);
+	auto session = server.FindSessionByID (id);
+	assert (session);
+	auto destination = LeaseSetLookupTestAccess::Pin (*session);
+	assert (destination);
+	assert (!I2CPLeaseSetRequestTestAccess::UsesLS2Fudge (*destination));
+	auto inbound = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { inbound };
+	AttachLeaseTunnels (*destination, tunnels);
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, tunnels); });
+
+	uint64_t generation = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+	for (uint32_t failure = 1; failure <= I2CP_MAX_LEASE_FAILS; ++failure)
+	{
+		assert (generation != 0);
+		ReadLeaseSetRequestFrame (socket, id);
+		RunOnService (destination->GetService (),
+			[&] { I2CPLeaseSetRequestTestAccess::TriggerTimeout (*destination, generation); });
+		if (failure < I2CP_MAX_LEASE_FAILS)
+		{
+			assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == failure);
+			assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+			assert (I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+			assert (server.FindSessionByID (id) != nullptr);
+			RunOnService (destination->GetService (),
+				[&] { I2CPLeaseSetRequestTestAccess::TriggerRetry (*destination); });
+			const auto next = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+			assert (next > generation);
+			assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == failure);
+			generation = next;
+		}
+		else
+		{
+			assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+			assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+			assert (WaitUntil ([&] { return server.FindSessionByID (id) == nullptr; },
+				std::chrono::seconds (3)));
+			AssertClosed (socket);
+		}
+	}
+	server.Stop ();
+}
+
+void TestLeaseSetUnchangedAndRefresh ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto id = CreateSession (socket, keys, true);
+	auto session = server.FindSessionByID (id);
+	assert (session);
+	auto destination = LeaseSetLookupTestAccess::Pin (*session);
+	assert (destination);
+	auto inbound1 = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> list1 { inbound1 };
+	AttachLeaseTunnels (*destination, list1);
+
+	std::array<uint8_t, 256> encryptionKey { };
+	if (const uint8_t * key = destination->GetIdentity ()->GetEncryptionPublicKey ())
+		memcpy (encryptionKey.data (), key, encryptionKey.size ());
+	auto installed = std::make_shared<LocalLeaseSet> (destination->GetIdentity (), encryptionKey.data (), list1);
+	assert (installed->GetBuffer () && installed->GetBufferLen ());
+	destination->SetLeaseSet (installed);
+
+	// Same ordered tunnels and a fresh installed LeaseSet: no request is
+	// sent (GET_DATE returns before any unexpected frame).
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, list1); });
+	assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	auto date = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	assert (date.size () == 8);
+
+	// Near expiry, the same tunnels force a refresh request.
+	const auto identity = destination->GetIdentity ();
+	const size_t leaseOffset = identity->GetFullLen () + 256 + identity->GetSigningPublicKeyLen ();
+	uint8_t * buffer = installed->GetBuffer ();
+	assert (buffer && buffer[leaseOffset] == 1);
+	const uint64_t nearExpiry = i2p::util::GetMillisecondsSinceEpoch () + 30000;
+	htobe64buf (buffer + leaseOffset + 1 + 36, nearExpiry);
+	installed->SetExpirationTime (nearExpiry);
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, list1); });
+	const auto firstGeneration = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+	assert (firstGeneration != 0);
+	auto firstFrame = ReadLeaseSetRequestFrame (socket, id);
+	assert (!memcmp (firstFrame.data () + 3, inbound1->GetNextIdentHash ().data (), 32));
+	assert (bufbe32toh (firstFrame.data () + 3 + 32) == inbound1->GetNextTunnelID ());
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::TriggerTimeout (*destination, firstGeneration); });
+	assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 1);
+	assert (I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+
+	// A changed tunnel snapshot issues a new request to the active pool
+	// snapshot and cancels the pending retry.
+	auto inbound2 = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> list2 { inbound2 };
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, list2); });
+	const auto secondGeneration = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+	assert (secondGeneration > firstGeneration);
+	assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+	auto secondFrame = ReadLeaseSetRequestFrame (socket, id);
+	assert (!memcmp (secondFrame.data () + 3, inbound2->GetNextIdentHash ().data (), 32));
+	assert (bufbe32toh (secondFrame.data () + 3 + 32) == inbound2->GetNextTunnelID ());
+	assert (bufbe32toh (secondFrame.data () + 3 + 32) != bufbe32toh (firstFrame.data () + 3 + 32));
+	server.Stop ();
+	assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+}
 } // namespace
 
 int main ()
@@ -1370,6 +1834,10 @@ int main ()
 	TestDelivery (true);
 	TestSubsessions (true);
 	TestSubsessions (false);
+	TestLeaseSetRequestFudgeFormula ();
+	TestLeaseSetRequestReceiptAndStaleCompletion ();
+	TestLeaseSetRequestFailureLadder ();
+	TestLeaseSetUnchangedAndRefresh ();
 	// This fixture initializes process-wide transport budgets.
 	TestBandwidthLimits ();
 	assert (GetI2CPHostLookupTimeoutMilliseconds (0) == 15000);
