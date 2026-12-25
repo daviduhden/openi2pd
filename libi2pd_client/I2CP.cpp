@@ -256,6 +256,9 @@ namespace client
 														: eI2CPBlindingEndpointKey;
 			converted.identity = entry.destination;
 			converted.blindType = entry.blindedSigType;
+			if (converted.blindType
+				!= i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+				return false;
 			converted.signingKeyType = entry.unblindedKey.type;
 			converted.signingKey.assign (entry.unblindedKey.publicKey.begin (),
 				entry.unblindedKey.publicKey.end ());
@@ -263,24 +266,36 @@ namespace client
 				converted.authType = eI2CPBlindingAuthDH;
 			else if (entry.authType == i2p::data::BLIND_CACHE_AUTH_PSK)
 				converted.authType = eI2CPBlindingAuthPSK;
-			else
+			else if (entry.authType == i2p::data::BLIND_CACHE_AUTH_NONE)
 				converted.authType = eI2CPBlindingAuthNone;
-			if (converted.authType != eI2CPBlindingAuthNone
-				&& entry.authKey.size () == 32)
-				converted.authPrivateKey.assign (entry.authKey.begin (), entry.authKey.end ());
-			if (!entry.secret.empty ())
+			else
+				return false;
+			if (converted.authType != eI2CPBlindingAuthNone)
 			{
-				converted.secret.assign (entry.secret.as_string_view ());
-				converted.hasSecret = true;
+				if (entry.authKey.size ()
+					!= i2p::data::BLIND_CACHE_AUTH_KEY_LENGTH)
+					return false;
+				converted.authPrivateKey.assign (
+					entry.authKey.begin (), entry.authKey.end ());
 			}
+			else if (!entry.authKey.empty ())
+				return false;
+			if ((!entry.secretRequired && !entry.secret.empty ())
+				|| (entry.secretRequired
+					&& entry.secret.size ()
+						> i2p::data::MAX_BLINDING_SECRET_LENGTH))
+				return false;
+			converted.hasSecret = entry.secretRequired;
+			if (!entry.secret.empty ())
+				converted.secret.assign (entry.secret.as_string_view ());
 			converted.expiration = BlindingExpirationSecondsToMilliseconds (entry.expiration);
 			info = std::move (converted);
 			return true;
 		}
 
 		// Build a core blind-cache update from the I2CP record. The wire
-		// blind type is ignored like the old local registry did; the core
-		// cache currently derives only the default RedDSA blinded key.
+		// blinded type is preserved; unsupported types are rejected by
+		// the cache and install no entry.
 		bool MakeBlindingInfoUpdate (const I2CPBlindingInfo & info,
 			const std::shared_ptr<const i2p::data::IdentityEx> & destination,
 			i2p::data::BlindCacheUpdate & update)
@@ -293,16 +308,27 @@ namespace client
 			update.unblindedKey.type = info.signingKeyType;
 			memcpy (update.unblindedKey.publicKey.data (), info.signingKey.data (),
 				update.unblindedKey.publicKey.size ());
-			update.blindedSigType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+			update.blindedSigType = info.blindType;
 			update.destination = destination;
-			if (info.hasSecret && !info.secret.empty ())
-				update.secret.assign (info.secret);
+			update.secretRequired = info.hasSecret;
+			if (info.hasSecret)
+			{
+				if (info.secret.size () > i2p::data::MAX_BLINDING_SECRET_LENGTH)
+					return false;
+				if (!info.secret.empty ())
+					update.secret.assign (info.secret);
+			}
+			else if (!info.secret.empty ())
+				return false;
 			if (info.authType == eI2CPBlindingAuthDH)
 				update.authType = i2p::data::BLIND_CACHE_AUTH_DH;
 			else if (info.authType == eI2CPBlindingAuthPSK)
 				update.authType = i2p::data::BLIND_CACHE_AUTH_PSK;
 			else if (info.authType == eI2CPBlindingAuthNone)
+			{
+				if (!info.authPrivateKey.empty ()) return false;
 				update.authType = i2p::data::BLIND_CACHE_AUTH_NONE;
+			}
 			else
 				return false;
 			if (update.authType != i2p::data::BLIND_CACHE_AUTH_NONE)
@@ -315,6 +341,33 @@ namespace client
 			update.date = 0;
 			update.expiration = BlindingExpirationMillisecondsToSeconds (info.expiration);
 			return true;
+		}
+
+		bool ValidateI2CPBlindingInfoForStorage (const I2CPBlindingInfo & info)
+		{
+			if (info.signingKey.empty ()) return false;
+			if (info.blindType != i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+				return false;
+			if ((info.signingKeyType != i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
+					&& info.signingKeyType
+						!= i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+				|| info.signingKey.size ()
+					!= i2p::data::BLIND_CACHE_SIGNING_KEY_LENGTH)
+				return false;
+			if (!info.hasSecret && !info.secret.empty ()) return false;
+			if (info.hasSecret
+				&& info.secret.size () > i2p::data::MAX_BLINDING_SECRET_LENGTH)
+				return false;
+			switch (info.authType)
+			{
+			case eI2CPBlindingAuthNone:
+				return info.authPrivateKey.empty ();
+			case eI2CPBlindingAuthDH:
+			case eI2CPBlindingAuthPSK:
+				return info.authPrivateKey.size ()
+					== i2p::data::BLIND_CACHE_AUTH_KEY_LENGTH;
+			default: return false;
+			}
 		}
 	} // namespace
 
@@ -762,6 +815,7 @@ namespace client
 				return;
 			}
 		}
+		if (!ValidateI2CPBlindingInfoForStorage (info)) return;
 		auto key = MakeBlindingInfoKey (info.signingKeyType, info.signingKey.data (), info.signingKey.size ());
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
 		std::lock_guard lock (store.mutex);
@@ -783,6 +837,14 @@ namespace client
 			&& (!existing.info.hasSecret || info.secret != existing.info.secret);
 		if (!keyChanged && !secretChanged)
 		{
+			// A destination-only record attaches the cached identity
+			// without dropping existing secret/auth material.
+			bool changed = false;
+			if (info.identity && !existing.info.identity)
+			{
+				existing.info.identity = info.identity;
+				changed = true;
+			}
 			// Expiration 0 on the wire means never/unspecified. Keep an
 			// existing finite lifetime in that case; a nonzero announced
 			// expiration is authoritative and may shorten a revoked
@@ -790,8 +852,9 @@ namespace client
 			if (info.expiration && info.expiration != existing.info.expiration)
 			{
 				existing.info.expiration = info.expiration;
-				existing.updated = now;
+				changed = true;
 			}
+			if (changed) existing.updated = now;
 			return;
 		}
 		if (!info.identity) info.identity = existing.info.identity;
@@ -814,10 +877,7 @@ namespace client
 				return;
 			}
 		}
-		if ((info.signingKeyType != i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
-				&& info.signingKeyType != i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
-			|| info.signingKey.size () != i2p::data::BLIND_CACHE_SIGNING_KEY_LENGTH)
-			return;
+		if (!ValidateI2CPBlindingInfoForStorage (info)) return;
 		const auto existing = i2p::data::netdb.FindBlindingInfoBySigningKey (
 			info.signingKeyType,
 			std::span<const uint8_t> (info.signingKey.data (), info.signingKey.size ()));
@@ -837,19 +897,26 @@ namespace client
 				|| !existing->authKey.equals (std::span<const uint8_t> (
 					info.authPrivateKey.data (), info.authPrivateKey.size ())));
 		const bool secretChanged = info.hasSecret
-			&& (existing->secret.empty ()
-				|| existing->secret.as_string_view () != std::string_view (info.secret));
+			&& (!existing->secretRequired
+				|| existing->secret.as_string_view ()
+					!= std::string_view (info.secret));
+		const bool destinationChanged
+			= info.identity && !existing->destination;
 		if (!authChanged && !secretChanged)
 		{
-			if (!info.expiration) return;
-			const uint64_t expiration
-				= BlindingExpirationMillisecondsToSeconds (info.expiration);
-			if (expiration == existing->expiration) return;
+			const uint64_t expiration = info.expiration
+				? BlindingExpirationMillisecondsToSeconds (info.expiration)
+				: existing->expiration;
+			if (!destinationChanged && expiration == existing->expiration)
+				return;
 			i2p::data::BlindCacheUpdate update;
 			update.unblindedKey = existing->unblindedKey;
 			update.blindedSigType = existing->blindedSigType;
-			update.destination = existing->destination;
+			update.destination = destinationChanged
+				? info.identity
+				: existing->destination;
 			update.secret = existing->secret;
+			update.secretRequired = existing->secretRequired;
 			update.authType = existing->authType;
 			update.authKey = existing->authKey;
 			update.date = 0;
@@ -4005,7 +4072,8 @@ namespace client
 						identity->GetSigningPublicKeyLen (), info);
 				if (found)
 				{
-					if (info.hasSecret && info.secret.empty ())
+					if ((info.hasSecret && info.secret.empty ())
+						|| (!info.hasSecret && !info.secret.empty ()))
 					{
 						// FLAG_SECRET with an empty value is missing
 						// secret material; never derive the unsecreted
@@ -4148,13 +4216,41 @@ namespace client
 			{
 				if (entry->destination)
 				{
-					auto candidate = std::make_shared<i2p::data::BlindedPublicKey> (
-						entry->destination,
-						entry->authType != i2p::data::BLIND_CACHE_AUTH_NONE,
-						entry->secret.as_string_view ());
-					if (candidate->IsValid ()
-						&& (!candidate->RequiresSecret () || candidate->HasSecret ()))
-						blinded = std::move (candidate);
+					// Never derive an unsecreted key when the cache
+					// carries a required-secret marker without bytes.
+					std::shared_ptr<const i2p::data::BlindedPublicKey> mapped;
+					SecureBytes authSecret;
+					if (!i2p::data::BuildBlindingKeyFromCache (
+							*entry, mapped, authSecret))
+					{
+						uint8_t authType = eI2CPBlindingAuthNone;
+						if (entry->authType == i2p::data::BLIND_CACHE_AUTH_DH)
+							authType = eI2CPBlindingAuthDH;
+						else if (entry->authType == i2p::data::BLIND_CACHE_AUTH_PSK)
+							authType = eI2CPBlindingAuthPSK;
+						else if (entry->authType
+							!= i2p::data::BLIND_CACHE_AUTH_NONE)
+						{
+							SendHostReplyMessage (requestID, sessionID,
+								nullptr, request.requestOptions,
+								eI2CPHostReplyFailure);
+							return;
+						}
+						uint8_t result = GetI2CPHostReplyResultForBlinding (
+							authType, authType != eI2CPBlindingAuthNone,
+							entry->authKey.size ()
+								== i2p::data::BLIND_CACHE_AUTH_KEY_LENGTH,
+							entry->secretRequired,
+							entry->secretRequired
+								? !entry->secret.empty ()
+								: true);
+						if (result == eI2CPHostReplySuccess)
+							result = eI2CPHostReplyFailure;
+						SendHostReplyMessage (requestID, sessionID, nullptr,
+							request.requestOptions, result);
+						return;
+					}
+					blinded = std::move (mapped);
 				}
 			}
 		}
@@ -4422,6 +4518,13 @@ namespace client
 			LogPrint (eLogWarning, "I2CP: BlindingInfo endpoint type ", (int)info.endpointType,
 				" is not supported, host length ",
 				info.endpointType == eI2CPBlindingEndpointHost ? info.host.size () : 0);
+			return;
+		}
+		if (info.blindType
+			!= i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+		{
+			LogPrint (eLogWarning, "I2CP: BlindingInfo blind type ",
+				(int)info.blindType, " is unsupported");
 			return;
 		}
 		LogPrint (eLogDebug, "I2CP: BlindingInfo for ",

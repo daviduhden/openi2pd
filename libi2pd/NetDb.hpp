@@ -995,8 +995,9 @@ namespace data
 
 	/// Convert a cached blind-data entry into a validated blinded key
 	/// and an owned client-auth secret snapshot. Returns false when
-	/// required auth material is absent or the key is unusable. The
-	/// secret view is never logged.
+	/// required auth or secret material is absent or the key is
+	/// unusable; a secret marker with empty bytes never derives the
+	/// unsecreted key. The secret view is never logged.
 	bool BuildBlindingKeyFromCache (const BlindCacheEntry & entry,
 		std::shared_ptr<const BlindedPublicKey> & blinded,
 		SecureBytes & authSecret);

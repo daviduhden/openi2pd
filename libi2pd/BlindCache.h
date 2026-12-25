@@ -7,8 +7,10 @@
  * Bounded memory-only cache for reverse and forward destination
  * blinding data. Key-only entries and full IdentityEx destinations
  * share daily blinded store-hash derivation, with explicit UTC-day
- * rollover and deterministic oldest-entry eviction. Nothing is
- * persisted or logged; secret/auth material lives in SecureBytes.
+ * rollover and deterministic oldest-entry eviction. A pure bounded
+ * Java-compatible line codec is provided for a later persistence
+ * slice; this translation unit performs no file I/O and no logging.
+ * Secret/auth material lives in SecureBytes.
  */
 
 #ifndef BLIND_CACHE_H__
@@ -68,6 +70,10 @@ namespace data
 		std::shared_ptr<const IdentityEx> destination; // optional
 		IdentHash destinationHash { }; // zero when destination absent
 		SecureBytes secret; // UTF-8 blinding secret; empty when absent
+		// Explicit FLAG_SECRET/I2CP marker. True permits empty or
+		// <=255-byte secret; non-empty secret requires true. The
+		// Java file format cannot represent an empty marker.
+		bool secretRequired = false;
 		uint8_t authType = BLIND_CACHE_AUTH_NONE; // 0, 1 or 3
 		SecureBytes authKey; // exact 32 bytes when authType is 1 or 3
 		uint64_t date = 0; // creation/update Unix seconds
@@ -80,16 +86,36 @@ namespace data
 	/// existing destination on update. Date zero means current time
 	/// for a new entry and preserves the existing date on update.
 	/// Expiration zero means no expiry and is authoritative on update.
+	/// Secret invariant: secretRequired permits empty or <=255-byte
+	/// secret bytes; non-empty secret requires secretRequired. The
+	/// update overload with secret bytes sets the marker when non-empty.
 	struct BlindCacheUpdate
 	{
 		BlindCacheKey unblindedKey;
 		SigningKeyType blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
 		std::shared_ptr<const IdentityEx> destination;
 		SecureBytes secret;
+		// True permits empty or <=255-byte secret. An explicit update
+		// with false and non-empty secret is rejected.
+		bool secretRequired = false;
 		uint8_t authType = BLIND_CACHE_AUTH_NONE;
 		SecureBytes authKey;
 		uint64_t date = 0;
 		uint64_t expiration = 0;
+	};
+
+	/// Result of LoadPersisted(). Counts are per input line; rejected
+	/// means the input exceeded the file cap or the cache changed
+	/// concurrently on every retry and was left unchanged.
+	struct BlindCachePersistedLoadResult
+	{
+		size_t loaded = 0;
+		size_t expired = 0;
+		size_t malformed = 0;
+		size_t unsupported = 0;
+		size_t overflow = 0;
+		size_t oversizedLines = 0;
+		bool rejected = false;
 	};
 
 	/// Memory-only bounded blind-data cache modeled on Java 2.14.1
@@ -98,7 +124,7 @@ namespace data
 	/// blinded store hashes back to their entry. Unlike Java's
 	/// unbounded ConcurrentHashMaps this cache has a hard 64-entry
 	/// default bound with deterministic oldest-inserted eviction
-	/// (updates keep insertion order) and no persistence.
+	/// (updates keep insertion order) and no file I/O.
 	///
 	/// Lock discipline: m_Mutex protects only maps and metadata.
 	/// Validation, curve-point checks, alpha/blinded-key derivation,
@@ -121,6 +147,12 @@ namespace data
 	public:
 		static constexpr size_t MAX_ENTRIES = 64;
 		static constexpr size_t DEFAULT_MAX_ENTRIES = MAX_ENTRIES;
+		static constexpr size_t PERSISTED_MAX_ENTRIES = MAX_ENTRIES;
+		static constexpr size_t PERSISTED_MAX_FILE_SIZE = 64 * 1024;
+		static constexpr size_t PERSISTED_MAX_LINE_LENGTH = 2048;
+		static constexpr std::string_view PERSISTED_HEADER =
+			"# Blinding cache entries. Format is: "
+			"sigtype,bsigtype,authtype,time,key,[secret],[privkey],[dest]";
 
 		/// Requested capacity is clamped to 1..MAX_ENTRIES.
 		explicit BlindCache (size_t maxEntries = DEFAULT_MAX_ENTRIES);
@@ -129,12 +161,15 @@ namespace data
 		BlindCache & operator= (const BlindCache &) = delete;
 
 		/// Add a new entry or update an existing key. Validates key
-		/// type/length/point, secret bound, auth type/key shape,
-		/// destination identity/signing key and requested blinded type
-		/// before mutating. On update, a null destination preserves
-		/// the existing destination/hash mapping; a different
-		/// destination for the same signing key fails closed.
+		/// type/length/point, secret invariant/bound, auth type/key
+		/// shape, destination identity/signing key and requested
+		/// blinded type (RedDSA only) before mutating. A required
+		/// secret with no bytes is stored with a zero store hash and
+		/// no reverse mapping, never derived unsecreted. On update, a
+		/// null destination preserves the existing destination/hash
+		/// mapping; a different destination fails closed.
 		bool AddOrUpdate (const BlindCacheUpdate & update);
+		/// Byte-span helper; a non-empty secret implies the marker.
 		bool AddOrUpdate (SigningKeyType unblindedSigType,
 			std::span<const uint8_t> unblindedPublicKey,
 			std::string_view secret = { },
@@ -142,7 +177,8 @@ namespace data
 			std::span<const uint8_t> authKey = { },
 			SigningKeyType blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519,
 			std::shared_ptr<const IdentityEx> destination = nullptr,
-			uint64_t date = 0, uint64_t expiration = 0);
+			uint64_t date = 0, uint64_t expiration = 0,
+			bool secretRequired = false);
 
 		/// Forward lookup by unblinded signing key. Returns an owning
 		/// snapshot by value or nullopt; never creates an entry.
@@ -198,6 +234,32 @@ namespace data
 		/// Remove all entries and indexes. Active date is preserved.
 		void Clear ();
 
+		/// Serialize the Java router.blindcache.dat text format: exact
+		/// header, 8 comma-separated fields, LF endings and entries in
+		/// deterministic unblinded-key order. Empty cache emits only
+		/// the header line; persistence callers remove stale files.
+		/// Returns false and clears output on an invariant violation
+		/// or a 2048-byte line / 64 KiB file bound violation.
+		bool SerializePersisted (SecureBytes & output) const;
+
+		/// Replace cache contents from Java-format bytes without file
+		/// I/O or logging. Input above 64 KiB is rejected without
+		/// mutation. Lines starting with '#' and LF/CRLF terminators
+		/// are accepted. Malformed, unsupported, expired (Java strict
+		/// expiration < now), duplicate/colliding and over-capacity
+		/// entries are skipped and counted. First valid entries up to
+		/// capacity are kept. Timestamps are Java milliseconds: date
+		/// floors, expiration rounds up to native seconds, persisted
+		/// date zero is kept as zero. An empty required-secret marker
+		/// is not representable in the Java file and loads as absent.
+		BlindCachePersistedLoadResult LoadPersisted (
+			std::string_view data, uint64_t nowSeconds);
+
+		/// Content revision for persistence dirty checks: advances on
+		/// add/update, destination attach/create, remove, prune removal,
+		/// load and clear; not on date rollover or reverse rebuild.
+		uint64_t StateRevision () const;
+
 		/// Owning snapshot of every entry, ordered by unblinded key.
 		std::vector<BlindCacheEntry> Snapshot () const;
 		size_t Size () const;
@@ -220,9 +282,9 @@ namespace data
 			const IdentHash & destinationHash);
 
 		static bool DeriveStoreHash (const BlindCacheKey & key,
-			std::string_view secret, uint8_t authType,
-			SigningKeyType blindedSigType, std::string_view date,
-			IdentHash & storeHash);
+			std::string_view secret, bool secretRequired,
+			uint8_t authType, SigningKeyType blindedSigType,
+			std::string_view date, IdentHash & storeHash);
 		static bool ValidateDestination (
 			const std::shared_ptr<const IdentityEx> & destination,
 			const BlindCacheKey & key, IdentHash & destinationHash);
@@ -234,6 +296,7 @@ namespace data
 		std::string m_CurrentDate;
 		uint64_t m_NextSequence = 0;
 		uint64_t m_Generation = 0;
+		uint64_t m_StateRevision = 0;
 		size_t m_MaxEntries = DEFAULT_MAX_ENTRIES;
 	};
 }

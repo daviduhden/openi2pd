@@ -601,6 +601,7 @@ bool AddBlindingCacheEntry (NetDb & db, const PrivateKeys & keys, std::string_vi
 	update.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
 	update.destination = identity;
 	if (!secret.empty ()) update.secret.assign (secret);
+	update.secretRequired = !secret.empty ();
 	update.authType = authType;
 	if (authKey) update.authKey.assign (authKey->data (), authKey->size ());
 	const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
@@ -783,6 +784,59 @@ void TestNetDbEncryptedLeaseSetCacheIntegration ()
 	}
 }
 
+void TestEmptySecretMarkerCannotDecryptUnsecreted ()
+{
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto identity = keys.GetPublic ();
+	const uint32_t now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	auto inner = BuildStandardLeaseSet2 (keys, now, 600, now + 300);
+	auto outer = SealEncryptedLeaseSet2 (keys, inner, now, 600);
+	const IdentHash unsecretedHash = CurrentStoreHash (keys, false, { }, now);
+	const IdentHash innerHash = identity->GetIdentHash ();
+	const auto * signingKey = identity->GetSigningPublicKeyBuffer ();
+	assert (signingKey && identity->GetSigningPublicKeyLen () == 32);
+	BlindCacheUpdate marker;
+	marker.unblindedKey.type = identity->GetSigningKeyType ();
+	memcpy (marker.unblindedKey.publicKey.data (), signingKey, 32);
+	marker.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	marker.destination = identity;
+	marker.secretRequired = true;
+	marker.date = now;
+	marker.expiration = now + 3600;
+	NetDb db;
+	assert (db.AddBlindingInfo (marker));
+	auto entry = db.FindBlindingInfoBySigningKey (
+		marker.unblindedKey.type,
+		std::span<const uint8_t> (signingKey, 32));
+	assert (entry.has_value ());
+	assert (entry->secretRequired && entry->secret.empty ());
+	assert (entry->blindedStoreHash.IsZero ());
+	assert (!db.FindBlindingInfoByBlindedStoreHash (IdentHash { }));
+	assert (db.FindBlindingInfoByDestinationHash (innerHash).has_value ());
+
+	// Marker with no usable bytes never derives the unsecreted key or
+	// decrypts with it.
+	std::shared_ptr<const BlindedPublicKey> blinded;
+	SecureBytes authSecret;
+	assert (!BuildBlindingKeyFromCache (*entry, blinded, authSecret));
+	assert (!blinded && authSecret.empty ());
+	std::shared_ptr<LeaseSet2> decrypted;
+	std::shared_ptr<LeaseSet2> decryptedInner;
+	assert (!DecryptLeaseSet2FromCache (outer.data () + 1, outer.size () - 1,
+		*entry, decrypted, decryptedInner));
+	assert (!decrypted && !decryptedInner);
+
+	// The unsecreted outer record is stored outer-only and never
+	// installs the inner destination.
+	assert (db.AddLeaseSet2 (unsecretedHash, outer.data () + 1,
+		static_cast<int> (outer.size () - 1),
+		NETDB_STORE_TYPE_ENCRYPTED_LEASESET2));
+	assert (db.FindLeaseSet (unsecretedHash));
+	assert (!db.FindLeaseSet (innerHash));
+	assert (!db.FindBlindingInfoByBlindedStoreHash (unsecretedHash));
+}
+
 void TestDestinationEncryptedCacheFallback ()
 {
 	using namespace i2p::client;
@@ -877,6 +931,7 @@ int main ()
 	TestClientAuthHKDFFailureReturnsSentinel ();
 	TestDecryptedLeaseSetKeepsOuterLayout ();
 	TestNetDbEncryptedLeaseSetCacheIntegration ();
+	TestEmptySecretMarkerCannotDecryptUnsecreted ();
 	TestDestinationEncryptedCacheFallback ();
 	return 0;
 }

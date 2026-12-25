@@ -50,6 +50,10 @@ struct NetDbLifecycleTestAccess
 	{
 		return database.m_BlindCache.GetByBlindedStoreHash (storeHash);
 	}
+	static uint64_t StateRevision (const NetDb & database)
+	{
+		return database.m_BlindCache.StateRevision ();
+	}
 };
 }
 
@@ -98,8 +102,9 @@ void AppendIdentity (std::vector<uint8_t> & buf, const i2p::data::IdentityEx & i
 
 std::vector<uint8_t> MakeDestinationMessage (uint8_t flags, const i2p::data::IdentityEx & identity, uint32_t expiration)
 {
-	// blindType = EdDSA (7), endpoint type = destination (2)
-	auto buf = MakeHeader (flags, i2p::client::eI2CPBlindingEndpointDestination, 7, expiration);
+	// blindType = RedDSA (11), endpoint type = destination (2)
+	auto buf = MakeHeader (flags, i2p::client::eI2CPBlindingEndpointDestination,
+		(uint16_t)i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, expiration);
 	AppendIdentity (buf, identity);
 	return buf;
 }
@@ -259,6 +264,29 @@ void TestDestinationEndpoints (const i2p::data::IdentityEx & identity)
 		buf[5] = 0xff;
 		I2CPBlindingInfo info;
 		assert (ParseI2CPBlindingInfoMessage (buf.data (), buf.size (), info, error) == eI2CPBlindingInfoUnsupported);
+	}
+
+	// The default record type is RedDSA. A valid wire EdDSA (7)
+	// blinded type is preserved by the parser but rejected on store
+	// rather than silently rewritten to RedDSA (11).
+	{
+		assert (I2CPBlindingInfo { }.blindType
+			== i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+		auto buf = MakeHeader (0, eI2CPBlindingEndpointDestination, 7, 0);
+		AppendIdentity (buf, identity);
+		I2CPBlindingInfo wireEdDsa;
+		assert (ParseI2CPBlindingInfoMessage (buf.data (), buf.size (), wireEdDsa, error)
+			== eI2CPBlindingInfoOk);
+		assert (wireEdDsa.blindType
+			== i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+		ClearI2CPBlindingInfos ();
+		StoreI2CPBlindingInfo (wireEdDsa);
+		assert (GetI2CPBlindingInfoCount () == 0);
+		I2CPBlindingInfo found;
+		assert (!FindI2CPBlindingInfoBySigningKey (identity.GetSigningKeyType (),
+			identity.GetSigningPublicKeyBuffer (), identity.GetSigningPublicKeyLen (),
+			found));
+		ClearI2CPBlindingInfos ();
 	}
 }
 
@@ -605,6 +633,118 @@ void TestRegistryCoreCacheIntegration (const i2p::data::IdentityEx & identity)
 	assert (GetI2CPBlindingInfoCount () == 0);
 	assert (!netdb.FindBlindingInfoBySigningKey (
 		signingType, std::span<const uint8_t> (signingKey, signingKeyLen)));
+
+	// An empty FLAG_SECRET marker round-trips exactly, keeps the
+	// destination mapping but installs no reverse store hash, and
+	// distinguishes marker/byte changes from identical updates.
+	ClearI2CPBlindingInfos ();
+	const uint64_t markerExpiration
+		= (i2p::util::GetMillisecondsSinceEpoch () / 1000ULL + 3600ULL) * 1000ULL;
+	I2CPBlindingInfo marker;
+	marker.endpointType = eI2CPBlindingEndpointDestination;
+	marker.identity = std::make_shared<IdentityEx> (identity);
+	marker.signingKeyType = signingType;
+	marker.signingKey.assign (signingKey, signingKey + signingKeyLen);
+	marker.blindType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	marker.authType = eI2CPBlindingAuthNone;
+	marker.hasSecret = true;
+	marker.secret.clear ();
+	marker.expiration = markerExpiration;
+	StoreI2CPBlindingInfo (marker);
+	auto markerEntry = netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen));
+	assert (markerEntry.has_value ());
+	assert (markerEntry->secretRequired && markerEntry->secret.empty ());
+	assert (markerEntry->destination
+		&& markerEntry->destination->GetIdentHash () == destHash);
+	assert (markerEntry->destinationHash == destHash);
+	assert (markerEntry->blindedStoreHash.IsZero ());
+	assert (!netdb.FindBlindingInfoByBlindedStoreHash (IdentHash { }));
+	auto markerByDestination
+		= netdb.FindBlindingInfoByDestinationHash (destHash);
+	assert (markerByDestination.has_value ());
+	assert (markerByDestination->secretRequired
+		&& markerByDestination->secret.empty ());
+	I2CPBlindingInfo markerFound;
+	assert (FindI2CPBlindingInfoBySigningKey (
+		signingType, signingKey, signingKeyLen, markerFound));
+	assert (markerFound.hasSecret && markerFound.secret.empty ());
+	assert (markerFound.identity
+		&& markerFound.identity->GetIdentHash () == destHash);
+	assert (markerFound.blindType == SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+	// A cached destination never bypasses the missing-secret result.
+	assert (GetI2CPHostReplyResultForBlinding (markerFound.authType, false,
+		false, markerFound.hasSecret, !markerFound.secret.empty ())
+		== eI2CPHostReplySecretRequired);
+	const uint64_t markerRevision = NetDbLifecycleTestAccess::StateRevision (netdb);
+	StoreI2CPBlindingInfo (marker);
+	assert (NetDbLifecycleTestAccess::StateRevision (netdb) == markerRevision);
+
+	I2CPBlindingInfo markerWithSecret = marker;
+	markerWithSecret.secret = "marker-secret";
+	StoreI2CPBlindingInfo (markerWithSecret);
+	assert (NetDbLifecycleTestAccess::StateRevision (netdb) > markerRevision);
+	auto secretEntry = netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen));
+	assert (secretEntry.has_value ());
+	assert (secretEntry->secretRequired
+		&& secretEntry->secret.as_string_view () == "marker-secret");
+	assert (!secretEntry->blindedStoreHash.IsZero ());
+	assert (netdb.FindBlindingInfoByBlindedStoreHash (
+		secretEntry->blindedStoreHash));
+	const uint64_t secretRevision
+		= NetDbLifecycleTestAccess::StateRevision (netdb);
+	StoreI2CPBlindingInfo (markerWithSecret);
+	assert (NetDbLifecycleTestAccess::StateRevision (netdb) == secretRevision);
+
+	StoreI2CPBlindingInfo (marker);
+	assert (NetDbLifecycleTestAccess::StateRevision (netdb) > secretRevision);
+	auto clearedEntry = netdb.FindBlindingInfoBySigningKey (
+		signingType, std::span<const uint8_t> (signingKey, signingKeyLen));
+	assert (clearedEntry.has_value ());
+	assert (clearedEntry->secretRequired && clearedEntry->secret.empty ());
+	assert (clearedEntry->blindedStoreHash.IsZero ());
+	assert (!netdb.FindBlindingInfoByBlindedStoreHash (
+		secretEntry->blindedStoreHash));
+	assert (FindI2CPBlindingInfoBySigningKey (
+		signingType, signingKey, signingKeyLen, markerFound));
+	assert (markerFound.hasSecret && markerFound.secret.empty ());
+
+	// Marker false with non-empty secret is rejected without change.
+	const uint64_t rejectRevision
+		= NetDbLifecycleTestAccess::StateRevision (netdb);
+	I2CPBlindingInfo invalidMarker = marker;
+	invalidMarker.hasSecret = false;
+	invalidMarker.secret = "invalid-marker-secret";
+	StoreI2CPBlindingInfo (invalidMarker);
+	assert (NetDbLifecycleTestAccess::StateRevision (netdb)
+		== rejectRevision);
+	assert (FindI2CPBlindingInfoBySigningKey (
+		signingType, signingKey, signingKeyLen, markerFound));
+	assert (markerFound.hasSecret && markerFound.secret.empty ());
+
+	// A replacement auth record without FLAG_SECRET drops the stale
+	// marker and secret instead of retaining them.
+	I2CPBlindingInfo both = marker;
+	both.secret = "stale-secret";
+	both.authType = eI2CPBlindingAuthPSK;
+	both.authPrivateKey.assign (32, 0x77);
+	StoreI2CPBlindingInfo (both);
+	assert (FindI2CPBlindingInfoBySigningKey (
+		signingType, signingKey, signingKeyLen, markerFound));
+	assert (markerFound.hasSecret && markerFound.secret == "stale-secret");
+	assert (markerFound.authType == eI2CPBlindingAuthPSK);
+	I2CPBlindingInfo rotated = both;
+	rotated.hasSecret = false;
+	rotated.secret.clear ();
+	rotated.authPrivateKey.assign (32, 0x78);
+	StoreI2CPBlindingInfo (rotated);
+	assert (FindI2CPBlindingInfoBySigningKey (
+		signingType, signingKey, signingKeyLen, markerFound));
+	assert (!markerFound.hasSecret && markerFound.secret.empty ());
+	assert (markerFound.authPrivateKey
+		== std::vector<uint8_t> (32, 0x78));
+	ClearI2CPBlindingInfos ();
 }
 
 void TestServiceRecords (const i2p::data::PrivateKeys & keys)

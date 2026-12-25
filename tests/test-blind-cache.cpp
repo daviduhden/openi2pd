@@ -22,7 +22,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
+#include "Base.h"
 #include "BlindCache.h"
 #include "Blinding.h"
 #include "Crypto.h"
@@ -614,6 +616,792 @@ void TestUnsupportedInputs ()
 	assert (cache.Size () == 0);
 }
 
+void TestSecretMarkerInvariants ()
+{
+	const auto a = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const auto b = MakeIdentityKey (SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+	const auto c = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const auto d = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const auto e = MakeIdentityKey (SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+	const auto f = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	BlindCache cache;
+	assert (cache.Rollover ("20260101"));
+	const uint64_t initialRevision = cache.StateRevision ();
+
+	// Unmarked empty secret is the ordinary unsecreted entry.
+	BlindCacheUpdate plain;
+	plain.unblindedKey = { a.type, a.publicKey };
+	plain.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	assert (cache.AddOrUpdate (plain));
+	assert (cache.StateRevision () > initialRevision);
+	auto plainEntry = cache.GetBySigningKey (a.type, Span (a.publicKey));
+	assert (plainEntry.has_value ());
+	assert (!plainEntry->secretRequired && plainEntry->secret.empty ());
+	assert (!plainEntry->blindedStoreHash.IsZero ());
+	auto plainCopy = *plainEntry;
+	auto plainMoved = std::move (plainCopy);
+	assert (!plainMoved.secretRequired && plainMoved.secret.empty ());
+
+	// Marker false with non-empty secret is rejected without insertion.
+	BlindCacheUpdate invalidMarker;
+	invalidMarker.unblindedKey = { b.type, b.publicKey };
+	invalidMarker.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	invalidMarker.secret.assign ("invalid-marker-secret");
+	assert (!cache.AddOrUpdate (invalidMarker));
+	assert (!cache.GetBySigningKey (b.type, Span (b.publicKey)));
+	const uint64_t afterReject = cache.StateRevision ();
+
+	// Marker true accepts a zero-byte secret, never derives an
+	// unsecreted reverse key and preserves the marker everywhere.
+	BlindCacheUpdate marked;
+	marked.unblindedKey = { b.type, b.publicKey };
+	marked.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	marked.destination = b.identity;
+	marked.secretRequired = true;
+	marked.date = 123;
+	marked.expiration = 456;
+	assert (cache.AddOrUpdate (marked));
+	assert (cache.StateRevision () > afterReject);
+	auto markedEntry = cache.GetBySigningKey (b.type, Span (b.publicKey));
+	assert (markedEntry.has_value ());
+	assert (markedEntry->secretRequired && markedEntry->secret.empty ());
+	assert (markedEntry->destination == b.identity);
+	assert (markedEntry->destinationHash == b.identity->GetIdentHash ());
+	assert (markedEntry->blindedStoreHash.IsZero ());
+	assert (!cache.GetByBlindedStoreHash (IdentHash { }));
+	assert (cache.GetByDestinationHash (b.identity->GetIdentHash ()).has_value ());
+	const BlindCacheEntry copied = *markedEntry;
+	assert (copied.secretRequired && copied.secret.empty ());
+	BlindCacheEntry moved = copied;
+	BlindCacheEntry movedTarget = std::move (moved);
+	assert (movedTarget.secretRequired && movedTarget.secret.empty ());
+	assert (cache.Rollover ("20260102"));
+	auto rolled = cache.GetBySigningKey (b.type, Span (b.publicKey));
+	assert (rolled.has_value ());
+	assert (rolled->secretRequired && rolled->secret.empty ());
+	assert (rolled->destination == b.identity);
+	assert (rolled->blindedStoreHash.IsZero ());
+	assert (!cache.GetByBlindedStoreHash (IdentHash { }));
+
+	// Attaching a destination preserves an existing marker.
+	BlindCacheUpdate cMarked;
+	cMarked.unblindedKey = { c.type, c.publicKey };
+	cMarked.secretRequired = true;
+	assert (cache.AddOrUpdate (cMarked));
+	assert (cache.SetBlindedDestination (c.identity, false));
+	auto cAttached = cache.GetBySigningKey (c.type, Span (c.publicKey));
+	assert (cAttached.has_value ());
+	assert (cAttached->secretRequired && cAttached->secret.empty ());
+	assert (cAttached->destination == c.identity);
+	assert (cAttached->blindedStoreHash.IsZero ());
+
+	// Prune retains markers on surviving entries.
+	assert (cache.Prune (0) == 0);
+	auto bRetained = cache.GetBySigningKey (b.type, Span (b.publicKey));
+	assert (bRetained && bRetained->secretRequired);
+
+	// Replacing a non-empty secret with an empty marker clears the
+	// old reverse hash and secret bytes; replacing it again restores
+	// a marker with non-empty bytes and reverse lookup.
+	assert (cache.AddOrUpdate (d.type, Span (d.publicKey), "old-secret",
+		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, d.identity, 1, 0));
+	auto dSecret = cache.GetBySigningKey (d.type, Span (d.publicKey));
+	assert (dSecret && dSecret->secretRequired
+		&& dSecret->secret.as_string_view () == "old-secret");
+	const IdentHash oldHash = dSecret->blindedStoreHash;
+	assert (!oldHash.IsZero ());
+	BlindCacheUpdate dEmpty;
+	dEmpty.unblindedKey = { d.type, d.publicKey };
+	dEmpty.destination = d.identity;
+	dEmpty.secretRequired = true;
+	dEmpty.date = 1;
+	assert (cache.AddOrUpdate (dEmpty));
+	auto dCleared = cache.GetBySigningKey (d.type, Span (d.publicKey));
+	assert (dCleared.has_value ());
+	assert (dCleared->secretRequired && dCleared->secret.empty ());
+	assert (dCleared->blindedStoreHash.IsZero ());
+	assert (dCleared->destination == d.identity);
+	assert (!cache.GetByBlindedStoreHash (oldHash));
+	BlindCacheUpdate dNew;
+	dNew.unblindedKey = { d.type, d.publicKey };
+	dNew.destination = d.identity;
+	dNew.secretRequired = true;
+	dNew.secret.assign ("new-secret");
+	dNew.date = 1;
+	assert (cache.AddOrUpdate (dNew));
+	auto dRestored = cache.GetBySigningKey (d.type, Span (d.publicKey));
+	assert (dRestored.has_value ());
+	assert (dRestored->secretRequired
+		&& dRestored->secret.as_string_view () == "new-secret");
+	assert (!dRestored->blindedStoreHash.IsZero ());
+	assert (cache.GetByBlindedStoreHash (dRestored->blindedStoreHash));
+
+	// Convenience overload sets the marker for non-empty secrets and
+	// accepts an explicit empty marker.
+	assert (cache.AddOrUpdate (e.type, Span (e.publicKey), { },
+		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 1, 0, true));
+	auto eEntry = cache.GetBySigningKey (e.type, Span (e.publicKey));
+	assert (eEntry && eEntry->secretRequired && eEntry->secret.empty ());
+
+	// Marker-true oversized secrets and off-curve marked keys fail.
+	BlindCacheUpdate oversized;
+	oversized.unblindedKey = { f.type, f.publicKey };
+	oversized.secretRequired = true;
+	oversized.secret.assign (
+		std::string (MAX_BLINDING_SECRET_LENGTH + 1, 'x'));
+	assert (!cache.AddOrUpdate (oversized));
+	std::array<uint8_t, 32> offCurve { };
+	for (unsigned i = 0; i < 256; ++i)
+	{
+		offCurve[0] = static_cast<uint8_t> (i);
+		if (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ()))
+			break;
+	}
+	BlindCacheUpdate offCurveUpdate;
+	offCurveUpdate.unblindedKey = { f.type, offCurve };
+	offCurveUpdate.secretRequired = true;
+	assert (!cache.AddOrUpdate (offCurveUpdate));
+	assert (!cache.GetBySigningKey (f.type,
+		std::span<const uint8_t> (offCurve.data (), offCurve.size ())));
+	for (const auto & snapshot : cache.Snapshot ())
+	{
+		if (snapshot.unblindedKey == BlindCacheKey { b.type, b.publicKey })
+			assert (snapshot.secretRequired && snapshot.secret.empty ());
+		if (snapshot.unblindedKey == BlindCacheKey { c.type, c.publicKey })
+			assert (snapshot.secretRequired && snapshot.secret.empty ());
+	}
+}
+
+void TestStateRevision ()
+{
+	const auto a = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	BlindCache cache;
+	assert (cache.StateRevision () == 0);
+	assert (cache.Rollover ("20260101"));
+	assert (cache.StateRevision () == 0);
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r1",
+		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 100, 200));
+	const uint64_t added = cache.StateRevision ();
+	assert (added == 1);
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r2",
+		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 100, 200));
+	assert (cache.StateRevision () == added + 1);
+	assert (cache.Rollover ("20260102"));
+	assert (cache.StateRevision () == added + 1);
+	assert (cache.Prune (199) == 0);
+	assert (cache.StateRevision () == added + 1);
+	assert (cache.SetBlindedDestination (a.identity, false));
+	const uint64_t attached = cache.StateRevision ();
+	assert (attached == added + 2);
+	assert (cache.SetBlindedDestination (a.identity, false));
+	assert (cache.StateRevision () == attached + 1);
+	const uint64_t reattached = cache.StateRevision ();
+	assert (!cache.Remove (BlindCacheKey { }));
+	assert (cache.StateRevision () == reattached);
+	assert (cache.Prune (200) == 1);
+	assert (cache.StateRevision () == reattached + 1);
+	const uint64_t pruned = cache.StateRevision ();
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r3",
+		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 100, 0));
+	assert (cache.Remove (a.type, Span (a.publicKey)));
+	assert (cache.StateRevision () == pruned + 2);
+	const uint64_t removed = cache.StateRevision ();
+	assert (!cache.Remove (a.type, Span (a.publicKey)));
+	assert (cache.StateRevision () == removed);
+	cache.Clear ();
+	assert (cache.StateRevision () == removed + 1);
+	const uint64_t cleared = cache.StateRevision ();
+	cache.Clear ();
+	assert (cache.StateRevision () == cleared + 1);
+}
+
+std::string SerializedView (const SecureBytes & bytes)
+{
+	return std::string (bytes.as_string_view ());
+}
+
+std::string FirstDataLine (const std::string & text)
+{
+	size_t pos = 0;
+	while (pos < text.size ())
+	{
+		const size_t end = text.find ('\n', pos);
+		const size_t lineEnd = end == std::string::npos ? text.size () : end;
+		std::string_view line (text.data () + pos, lineEnd - pos);
+		if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
+		if (!line.empty () && line.front () != '#') return std::string (line);
+		if (end == std::string::npos) break;
+		pos = end + 1;
+	}
+	return { };
+}
+
+std::vector<std::string> SplitFields (std::string_view line)
+{
+	std::vector<std::string> fields;
+	size_t start = 0;
+	for (size_t i = 0; i < line.size () && fields.size () < 7; ++i)
+	{
+		if (line[i] != ',') continue;
+		fields.emplace_back (line.substr (start, i - start));
+		start = i + 1;
+	}
+	fields.emplace_back (line.substr (start));
+	return fields;
+}
+
+std::string JoinFields (const std::vector<std::string> & fields)
+{
+	std::string line;
+	for (size_t i = 0; i < fields.size (); ++i)
+	{
+		if (i) line.push_back (',');
+		line += fields[i];
+	}
+	return line;
+}
+
+std::string ReplaceField (const std::string & line, size_t index,
+	const std::string & value)
+{
+	auto fields = SplitFields (line);
+	assert (fields.size () == 8);
+	fields[index] = value;
+	return JoinFields (fields);
+}
+
+void TestPersistedCodecFormatAndRoundTrip ()
+{
+	using namespace i2p::data;
+	const auto a = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const auto b = MakeIdentityKey (SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+	const auto c = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const auto authKey = MakeAuthKey (0x33);
+	const std::string secret = "codec-secret-\xC3\xA9";
+
+	auto populate = [] (BlindCache & cache)
+	{
+		assert (cache.Rollover ("20260101"));
+	};
+	BlindCache source;
+	populate (source);
+	BlindCacheUpdate rich;
+	rich.unblindedKey = { a.type, a.publicKey };
+	rich.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	rich.destination = a.identity;
+	rich.secretRequired = true;
+	rich.secret.assign (secret);
+	rich.authType = BLIND_CACHE_AUTH_PSK;
+	rich.authKey.assign (authKey.data (), authKey.size ());
+	rich.date = 1700000000;
+	rich.expiration = 1800000000;
+	assert (source.AddOrUpdate (rich));
+	BlindCacheUpdate zeroDate;
+	zeroDate.unblindedKey = { b.type, b.publicKey };
+	zeroDate.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	zeroDate.date = 0;
+	assert (source.AddOrUpdate (zeroDate));
+	BlindCacheUpdate emptyMarker;
+	emptyMarker.unblindedKey = { c.type, c.publicKey };
+	emptyMarker.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	emptyMarker.secretRequired = true;
+	emptyMarker.date = 42;
+	assert (source.AddOrUpdate (emptyMarker));
+
+	SecureBytes serialized;
+	assert (source.SerializePersisted (serialized));
+	const std::string text = SerializedView (serialized);
+	assert (text.size () <= BlindCache::PERSISTED_MAX_FILE_SIZE);
+	const size_t firstNewline = text.find ('\n');
+	assert (firstNewline != std::string::npos);
+	assert (std::string_view (text).substr (0, firstNewline)
+		== BlindCache::PERSISTED_HEADER);
+	assert (text.ends_with ("\n"));
+	assert (text.find ('\r') == std::string::npos);
+	assert (text.find ("\n\n") == std::string::npos);
+	size_t lineCount = 0;
+	size_t pos = firstNewline + 1;
+	std::array<std::string, 3> lines;
+	while (pos < text.size ())
+	{
+		const size_t end = text.find ('\n', pos);
+		const size_t lineEnd = end == std::string::npos ? text.size () : end;
+		const std::string line = text.substr (pos, lineEnd - pos);
+		assert (!line.empty () && line.size ()
+			<= BlindCache::PERSISTED_MAX_LINE_LENGTH);
+		assert (line.front () != '#');
+		const auto fields = SplitFields (line);
+		assert (fields.size () == 8);
+		for (size_t i = 0; i < 4; ++i)
+			assert (!fields[i].empty ());
+		assert (fields[4].size () == 44);
+		assert (lineCount < lines.size ());
+		lines[lineCount++] = line;
+		pos = lineEnd == text.size () ? text.size () : lineEnd + 1;
+	}
+	assert (lineCount == 3);
+
+	// Deterministic output regardless of insertion order.
+	BlindCache reordered;
+	populate (reordered);
+	assert (reordered.AddOrUpdate (emptyMarker));
+	assert (reordered.AddOrUpdate (rich));
+	assert (reordered.AddOrUpdate (zeroDate));
+	SecureBytes second;
+	assert (reordered.SerializePersisted (second));
+	assert (second.as_string_view () == serialized.as_string_view ());
+
+	// Field 5 is empty for the empty marker; timestamp 0 is explicit.
+	bool sawZeroDate = false;
+	bool sawEmptySecret = false;
+	bool sawNegativeExpiration = false;
+	for (const auto & line : lines)
+	{
+		const auto fields = SplitFields (line);
+		if (fields[3] == "0")
+		{
+			sawZeroDate = true;
+			assert (fields[1] == "11");
+		}
+		if (fields[5].empty ())
+		{
+			sawEmptySecret = true;
+			assert (fields[6].empty () && fields[7].empty ());
+		}
+		if (fields[3] == "-1800000000000")
+		{
+			sawNegativeExpiration = true;
+			assert (fields[0] == "7" && fields[1] == "11");
+			assert (fields[2] == "3");
+			assert (fields[5] == ByteStreamToBase64 (
+				std::span<const uint8_t> (
+					reinterpret_cast<const uint8_t *> (secret.data ()),
+					secret.size ())));
+			assert (fields[6].size () == 44);
+			assert (!fields[7].empty ());
+		}
+	}
+	assert (sawZeroDate && sawEmptySecret && sawNegativeExpiration);
+
+	// Load accepts comments and CRLF, preserves the explicit date 0,
+	// converts timestamps to whole seconds and exposes exact markers.
+	// A marker with an empty secret cannot round-trip.
+	std::string crlf = text;
+	size_t crlfPos = 0;
+	while ((crlfPos = crlf.find ('\n', crlfPos)) != std::string::npos)
+	{
+		crlf.insert (crlfPos, "\r");
+		crlfPos += 2;
+	}
+	std::string withComment = "# extra comment\r\n" + crlf;
+	const uint64_t loadedNow = 1750000000;
+	BlindCache loaded;
+	assert (loaded.Rollover ("20260101"));
+	const uint64_t beforeLoad = loaded.StateRevision ();
+	const auto result = loaded.LoadPersisted (withComment, loadedNow);
+	assert (!result.rejected);
+	assert (result.loaded == 3 && result.expired == 0);
+	assert (result.malformed == 0 && result.unsupported == 0);
+	assert (result.overflow == 0 && result.oversizedLines == 0);
+	assert (loaded.StateRevision () > beforeLoad);
+	assert (loaded.Size () == 3);
+
+	auto loadedRich = loaded.GetBySigningKey (a.type, Span (a.publicKey));
+	assert (loadedRich.has_value ());
+	assert (loadedRich->secretRequired);
+	assert (loadedRich->secret.as_string_view () == secret);
+	assert (loadedRich->authType == BLIND_CACHE_AUTH_PSK);
+	assert (loadedRich->authKey.equals (Span (authKey)));
+	assert (loadedRich->destination
+		&& loadedRich->destination->GetIdentHash () == a.identity->GetIdentHash ());
+	assert (loadedRich->destinationHash == a.identity->GetIdentHash ());
+	assert (loadedRich->date == loadedNow);
+	assert (loadedRich->expiration == 1800000000);
+	assert (!loadedRich->blindedStoreHash.IsZero ());
+	auto sourceRich = source.GetBySigningKey (a.type, Span (a.publicKey));
+	assert (sourceRich.has_value ());
+	assert (loadedRich->blindedStoreHash == sourceRich->blindedStoreHash);
+	assert (loaded.GetByBlindedStoreHash (loadedRich->blindedStoreHash));
+	assert (loaded.GetByDestinationHash (a.identity->GetIdentHash ()));
+
+	auto loadedZero = loaded.GetBySigningKey (b.type, Span (b.publicKey));
+	assert (loadedZero.has_value ());
+	assert (!loadedZero->secretRequired && loadedZero->secret.empty ());
+	assert (loadedZero->date == 0 && loadedZero->expiration == 0);
+	assert (!loadedZero->blindedStoreHash.IsZero ());
+
+	auto loadedMarker = loaded.GetBySigningKey (c.type, Span (c.publicKey));
+	assert (loadedMarker.has_value ());
+	assert (!loadedMarker->secretRequired && loadedMarker->secret.empty ());
+	assert (loadedMarker->date == 42 && loadedMarker->expiration == 0);
+	// The Java file cannot represent an empty required marker, so a
+	// round-tripped empty marker loads as an ordinary unsecreted entry.
+	assert (!loadedMarker->blindedStoreHash.IsZero ());
+
+	// Empty cache serializes only the header and loads as empty.
+	BlindCache empty;
+	SecureBytes headerOnly;
+	assert (empty.SerializePersisted (headerOnly));
+	const std::string expectedHeader
+		= std::string (BlindCache::PERSISTED_HEADER) + "\n";
+	assert (headerOnly.as_string_view () == expectedHeader);
+	BlindCache cleared;
+	assert (cleared.AddOrUpdate (a.type, Span (a.publicKey), "old",
+		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519));
+	const auto emptyResult = cleared.LoadPersisted (
+		std::string_view (expectedHeader), loadedNow);
+	assert (!emptyResult.rejected && emptyResult.loaded == 0);
+	assert (cleared.Size () == 0);
+}
+
+void TestPersistedCodecValidationAndLimits ()
+{
+	using namespace i2p::data;
+	const auto a = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const auto b = MakeIdentityKey (SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+	const auto other = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const uint64_t now = 1700000000;
+
+	auto simpleLine = [] (const KeyMaterial & material, int64_t timestamp)
+	{
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		BlindCacheUpdate update;
+		update.unblindedKey = { material.type, material.publicKey };
+		update.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+		// Serialization uses creation only when expiration is zero.
+		if (timestamp >= 0)
+			update.date = static_cast<uint64_t> (timestamp) / 1000;
+		else
+			update.expiration = static_cast<uint64_t> (-timestamp) / 1000;
+		assert (cache.AddOrUpdate (update));
+		SecureBytes out;
+		assert (cache.SerializePersisted (out));
+		return FirstDataLine (SerializedView (out));
+	};
+	const std::string base = simpleLine (a, 1000);
+	assert (!base.empty ());
+	const std::string otherLine = simpleLine (other, 1000);
+	const auto baseFields = SplitFields (base);
+	assert (baseFields.size () == 8);
+	const auto otherFields = SplitFields (otherLine);
+	assert (otherFields.size () == 8);
+
+	auto loadOne = [] (const std::string & content, uint64_t nowSeconds = 1700000000)
+	{
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		return cache.LoadPersisted (content, nowSeconds);
+	};
+
+	// CRLF and comments; trailing LF optional.
+	{
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		const auto result = cache.LoadPersisted (
+			"# header\r\n" + base + "\r\n", now);
+		assert (!result.rejected && result.loaded == 1);
+		assert (result.malformed == 0 && result.expired == 0);
+		assert (cache.Size () == 1);
+		const auto resultNoLf = loadOne (base);
+		assert (!resultNoLf.rejected && resultNoLf.loaded == 1);
+	}
+
+	// Field count and malformed numeric/base64 fields.
+	{
+		assert (loadOne (base.substr (0, base.size () - 1)).malformed == 1);
+		assert (loadOne ("7,11,0,1,,\n").malformed == 1);
+		assert (loadOne ("\n").malformed == 1);
+		assert (loadOne (" 7,11,0,1," + baseFields[4] + ",,,\n").malformed == 1);
+		assert (loadOne ("x,11,0,1," + baseFields[4] + ",,,\n").malformed == 1);
+		assert (loadOne ("7,11,0,1," + baseFields[4] + ",,,,\n").malformed == 1);
+		auto badKey = ReplaceField (base, 4, "not-base64!");
+		assert (loadOne (badKey).malformed == 1);
+		// Canonical rejection: flip an ignored low pad bit of the key.
+		{
+			auto fields = baseFields;
+			const auto table = GetBase64SubstitutionTable ();
+			const size_t keyLen = fields[4].size ();
+			assert (keyLen == 44 && fields[4][keyLen - 1] == '=');
+			const size_t charIndex = keyLen - 2;
+			size_t value = 64;
+			for (size_t i = 0; i < table.size (); ++i)
+				if (table[i] == fields[4][charIndex])
+				{
+					value = i;
+					break;
+				}
+			assert (value < 64 && (value & 0x03) == 0);
+			fields[4][charIndex] = table[value + 1];
+			assert (loadOne (JoinFields (fields)).malformed == 1);
+		}
+		// All-zero off-curve key has canonical base64 but fails curve check.
+		const std::string zeroKey = std::string (43, 'A') + "=";
+		assert (zeroKey.size () == 44);
+		assert (loadOne (ReplaceField (base, 4, zeroKey)).malformed == 1);
+	}
+
+	// Unsupported type codes versus malformed input.
+	{
+		assert (loadOne (ReplaceField (base, 0, "0")).unsupported == 1);
+		assert (loadOne (ReplaceField (base, 0, "-1")).unsupported == 1);
+		assert (loadOne (ReplaceField (base, 0, "999999999999")).malformed == 1);
+		assert (loadOne (ReplaceField (base, 1, "7")).unsupported == 1);
+		assert (loadOne (ReplaceField (base, 1, "0")).unsupported == 1);
+		assert (loadOne (ReplaceField (base, 2, "2")).unsupported == 1);
+		assert (loadOne (ReplaceField (base, 2, "3")).malformed == 1);
+		assert (loadOne (ReplaceField (base, 2, "100000000000")).malformed == 1);
+	}
+
+	// Auth key presence and exact 32-byte length.
+	{
+		const auto authBytes = MakeAuthKey (0x10);
+		const std::string authKey = ByteStreamToBase64 (
+			std::span<const uint8_t> (authBytes.data (), authBytes.size ()));
+		assert (loadOne (ReplaceField (base, 2, "1")).malformed == 1);
+		assert (loadOne (ReplaceField (
+			ReplaceField (base, 2, "1"), 6, "AAAA")).malformed == 1);
+		assert (loadOne (ReplaceField (base, 6, authKey)).malformed == 1);
+		auto withAuth = ReplaceField (ReplaceField (base, 2, "1"), 6, authKey);
+		{
+			BlindCache cache;
+			assert (cache.Rollover ("20260101"));
+			const auto result = cache.LoadPersisted (withAuth, now);
+			assert (!result.rejected && result.loaded == 1);
+			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
+			assert (entry && entry->authType == BLIND_CACHE_AUTH_DH);
+			assert (entry->authKey.equals (
+				std::span<const uint8_t> (authBytes.data (), authBytes.size ())));
+		}
+		assert (loadOne (ReplaceField (withAuth, 2, "0")).malformed == 1);
+	}
+
+	// Secret field validation, length bound and marker semantics.
+	{
+		const std::string oversized (MAX_BLINDING_SECRET_LENGTH + 1, 's');
+		const std::string oversizedB64 = ByteStreamToBase64 (
+			std::span<const uint8_t> (
+				reinterpret_cast<const uint8_t *> (oversized.data ()),
+				oversized.size ()));
+		assert (loadOne (ReplaceField (base, 5, oversizedB64)).malformed == 1);
+		assert (loadOne (ReplaceField (base, 5, "%%%%")).malformed == 1);
+		const std::string secret = "codec-marker";
+		const std::string secretB64 = ByteStreamToBase64 (
+			std::span<const uint8_t> (
+				reinterpret_cast<const uint8_t *> (secret.data ()),
+				secret.size ()));
+		auto markedLine = ReplaceField (base, 5, secretB64);
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		const auto result = cache.LoadPersisted (markedLine, now);
+		assert (!result.rejected && result.loaded == 1);
+		auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
+		assert (entry && entry->secretRequired);
+		assert (entry->secret.as_string_view () == secret);
+	}
+
+	// Timestamp conversion: zero date stays zero, positive ms floors,
+	// negative ms expiration converts ceil and uses Java strict <.
+	{
+		// Date zero is not replaced by the supplied current time.
+		{
+			BlindCache cache;
+			assert (cache.Rollover ("20260101"));
+			const auto result = cache.LoadPersisted (
+				ReplaceField (base, 3, "0"), now);
+			assert (!result.rejected && result.loaded == 1);
+			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
+			assert (entry && entry->date == 0 && entry->expiration == 0);
+		}
+		// Positive ms creation date floors to seconds.
+		{
+			BlindCache cache;
+			assert (cache.Rollover ("20260101"));
+			const auto result = cache.LoadPersisted (
+				ReplaceField (base, 3, "1999"), now);
+			assert (!result.rejected && result.loaded == 1);
+			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
+			assert (entry && entry->date == 1 && entry->expiration == 0);
+		}
+		// Equal and greater expiration milliseconds are kept; strictly
+		// older ones are skipped. Ceiling seconds are stored.
+		{
+			BlindCache cache;
+			assert (cache.Rollover ("20260101"));
+			auto result = cache.LoadPersisted (
+				ReplaceField (base, 3, "-1000"), 1);
+			assert (!result.rejected && result.loaded == 1);
+			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
+			assert (entry && entry->date == 1 && entry->expiration == 1);
+		}
+		{
+			BlindCache cache;
+			assert (cache.Rollover ("20260101"));
+			auto result = cache.LoadPersisted (
+				ReplaceField (base, 3, "-1500"), 1);
+			assert (!result.rejected && result.loaded == 1);
+			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
+			assert (entry && entry->date == 1 && entry->expiration == 2);
+		}
+		{
+			BlindCache cache;
+			assert (cache.Rollover ("20260101"));
+			auto result = cache.LoadPersisted (
+				ReplaceField (base, 3, "-999"), 1);
+			assert (!result.rejected && result.loaded == 0
+				&& result.expired == 1);
+		}
+		{
+			const auto expired = loadOne (
+				ReplaceField (base, 3, "-1999"), 2);
+			assert (!expired.rejected && expired.loaded == 0
+				&& expired.expired == 1);
+		}
+		// INT64_MIN and overflow are malformed, not expired or date.
+		assert (loadOne (ReplaceField (base, 3,
+			"-9223372036854775808")).malformed == 1);
+		assert (loadOne (ReplaceField (base, 3,
+			"9223372036854775808")).malformed == 1);
+	}
+
+	// Destination must be canonical, full-length and match the key.
+	{
+		auto destLine = [] (const KeyMaterial & key, const KeyMaterial & dest)
+		{
+			BlindCache cache;
+			assert (cache.Rollover ("20260101"));
+			BlindCacheUpdate update;
+			update.unblindedKey = { key.type, key.publicKey };
+			update.destination = dest.identity;
+			assert (cache.AddOrUpdate (update));
+			SecureBytes out;
+			assert (cache.SerializePersisted (out));
+			return FirstDataLine (SerializedView (out));
+		};
+		const std::string goodDest = destLine (a, a);
+		assert (loadOne (goodDest).loaded == 1);
+		const std::string mismatched = ReplaceField (
+			goodDest, 7, SplitFields (destLine (a, other))[7]);
+		assert (loadOne (mismatched).malformed == 1);
+		assert (loadOne (ReplaceField (goodDest, 7, "AAAA")).malformed == 1);
+		const std::string badKeyB64 = ReplaceField (
+			goodDest, 4, std::string (43, 'A') + "=");
+		assert (loadOne (badKeyB64).malformed == 1);
+	}
+
+	// Duplicate keys and capacity: first valid entry wins, extras are
+	// counted as overflow without allocating beyond capacity.
+	{
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		const auto result = cache.LoadPersisted (
+			base + "\n" + base + "\n", now);
+		assert (!result.rejected && result.loaded == 1
+			&& result.malformed == 1);
+	}
+	{
+		BlindCache three;
+		assert (three.Rollover ("20260101"));
+		for (const auto & item : { &a, &b, &other })
+		{
+			BlindCacheUpdate update;
+			update.unblindedKey = { item->type, item->publicKey };
+			assert (three.AddOrUpdate (update));
+		}
+		SecureBytes serialized;
+		assert (three.SerializePersisted (serialized));
+		BlindCache bounded (2);
+		assert (bounded.Rollover ("20260101"));
+		const auto result = bounded.LoadPersisted (
+			serialized.as_string_view (), now);
+		assert (!result.rejected && result.loaded == 2
+			&& result.overflow == 1);
+		assert (bounded.Size () == 2);
+	}
+
+	// Line and file caps. Oversized lines are skipped and counted;
+	// an oversized file rejects the whole load and preserves state.
+	{
+		const std::string longLine (
+			BlindCache::PERSISTED_MAX_LINE_LENGTH + 1, 'A');
+		const auto result = loadOne (longLine + "\n" + base + "\n", now);
+		assert (!result.rejected && result.loaded == 1
+			&& result.oversizedLines == 1);
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "keep-me",
+			BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+			SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519));
+		const uint64_t revision = cache.StateRevision ();
+		const std::string huge (BlindCache::PERSISTED_MAX_FILE_SIZE + 1, '#');
+		const auto rejected = cache.LoadPersisted (huge, now);
+		assert (rejected.rejected && rejected.loaded == 0);
+		assert (cache.Size () == 1);
+		assert (cache.StateRevision () == revision);
+		assert (cache.GetBySigningKey (a.type, Span (a.publicKey)));
+	}
+
+	// Serialization fails closed on an unrepresentable timestamp and
+	// clears the output buffer.
+	{
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		BlindCacheUpdate update;
+		update.unblindedKey = { a.type, a.publicKey };
+		update.expiration = std::numeric_limits<uint64_t>::max ();
+		assert (cache.AddOrUpdate (update));
+		SecureBytes output;
+		output.assign ("stale");
+		assert (!cache.SerializePersisted (output));
+		assert (output.empty ());
+	}
+}
+
+void TestPersistedCodecCleansing ()
+{
+	const std::string secretMarker = "CODEC-SECRET-MARKER-5a7e";
+	const auto authKey = MakeAuthKey (0x5a);
+	WipeRecorder wipes;
+	{
+		const auto a = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+		BlindCache cache;
+		assert (cache.Rollover ("20260101"));
+		BlindCacheUpdate update;
+		update.unblindedKey = { a.type, a.publicKey };
+		update.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+		update.secretRequired = true;
+		update.secret.assign (secretMarker);
+		update.authType = BLIND_CACHE_AUTH_PSK;
+		update.authKey.assign (authKey.data (), authKey.size ());
+		update.date = 100;
+		assert (cache.AddOrUpdate (update));
+		SecureBytes serialized;
+		assert (cache.SerializePersisted (serialized));
+		BlindCache loaded;
+		assert (loaded.Rollover ("20260101"));
+		const auto result = loaded.LoadPersisted (
+			serialized.as_string_view (), 1700000000);
+		assert (!result.rejected && result.loaded == 1);
+		auto entry = loaded.GetBySigningKey (a.type, Span (a.publicKey));
+		assert (entry.has_value ());
+		assert (entry->secretRequired
+			&& entry->secret.as_string_view () == secretMarker);
+		assert (entry->authKey.equals (Span (authKey)));
+	}
+	assert (!wipes.Overflow ());
+	assert (wipes.Count () > 0);
+	for (size_t i = 0; i < wipes.Count (); ++i)
+		assert (wipes.At (i).allZero);
+	assert (wipes.HasFullWipe (secretMarker.size ()));
+	assert (wipes.HasFullWipe (BLIND_CACHE_AUTH_KEY_LENGTH));
+}
+
 void TestSecretCleansingAndLogRedaction ()
 {
 	const std::string secretMarker = "CACHE-SECRET-MARKER-9f21";
@@ -671,6 +1459,11 @@ int main ()
 	TestDailyRollover ();
 	TestRemovePruneClearAndCapacity ();
 	TestUnsupportedInputs ();
+	TestSecretMarkerInvariants ();
+	TestStateRevision ();
+	TestPersistedCodecFormatAndRoundTrip ();
+	TestPersistedCodecValidationAndLimits ();
+	TestPersistedCodecCleansing ();
 	TestSecretCleansingAndLogRedaction ();
 	return 0;
 }

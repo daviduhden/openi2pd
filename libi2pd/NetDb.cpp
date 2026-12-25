@@ -79,6 +79,16 @@ namespace data
 		authSecret.clear ();
 		if (entry.blindedSigType != SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
 			return false;
+		// Fail closed when a secret marker has no usable bytes and
+		// never derive an unsecreted key for a non-empty secret.
+		if (entry.secretRequired)
+		{
+			if (entry.secret.empty ()
+				|| entry.secret.size () > MAX_BLINDING_SECRET_LENGTH)
+				return false;
+		}
+		else if (!entry.secret.empty ())
+			return false;
 		const bool clientAuth = entry.authType != BLIND_CACHE_AUTH_NONE;
 		if (!clientAuth)
 		{
@@ -106,6 +116,7 @@ namespace data
 				clientAuth, entry.secret.as_string_view ());
 		}
 		if (!key || !key->IsValid ()) return false;
+		if (key->RequiresSecret () != entry.secretRequired) return false;
 		if (key->RequiresSecret () && !key->HasSecret ()) return false;
 		if (clientAuth)
 			authSecret.assign (entry.authKey.data (), entry.authKey.size ());

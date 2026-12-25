@@ -414,7 +414,9 @@ namespace client
 
 		uint8_t endpointType = eI2CPBlindingEndpointDestination;
 		std::shared_ptr<const i2p::data::IdentityEx> identity; // destination endpoint only
-		i2p::data::SigningKeyType blindType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
+		// Native blinded keys are always RedDSA; wire types are
+		// preserved and unsupported types are rejected on store.
+		i2p::data::SigningKeyType blindType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
 		i2p::data::SigningKeyType signingKeyType = i2p::data::SIGNING_KEY_TYPE_DSA_SHA1;
 		// Unblinded signing public key: the registry key. Empty for hash/host
 		// endpoints, which carry no signing key.
@@ -426,7 +428,9 @@ namespace client
 		// Blinding secret string for per-secret blinded destinations. It
 		// is not the PSK client-auth key and is never logged.
 		std::string secret;
-		bool hasSecret = false; // FLAG_SECRET was present, including empty
+		// FLAG_SECRET was present, including an empty value. An empty
+		// true marker is a secret obligation with no usable bytes.
+		bool hasSecret = false;
 		uint64_t expiration = 0; // milliseconds since epoch, 0 = never
 		std::string host; // host endpoint only
 
