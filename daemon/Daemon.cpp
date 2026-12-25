@@ -502,19 +502,13 @@ namespace util
 			}
 			case AdminCommandKind::SybilRun:
 			{
-				i2p::daemon::SybilService * service = nullptr;
-				{
-					std::lock_guard lock (d->sybilMutex);
-					service = d->sybilService.get ();
-				}
-				if (!service)
+				const auto run = Daemon.RequestSybilRun (command.value == 1);
+				if (run == i2p::daemon::SybilRunResult::Stopped)
 				{
 					result.code = AdminResultCode::Failed;
 					SetAdminResultMessage (result, "sybil service unavailable");
 					break;
 				}
-				const auto run = service->RequestRun (command.value == 1 ? std::optional<bool> (true)
-																		   : std::optional<bool> ());
 				switch (run)
 				{
 				case i2p::daemon::SybilRunResult::Started:
