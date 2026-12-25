@@ -1560,7 +1560,7 @@ namespace data
 				keys.CreateSigner ();
 				return keys;
 			}
-			auto authorization = keys.m_OfflineSignature.view ();
+			auto authorization = keys.m_OfflineSignature.mutable_view ();
 			if (!SignVerified (authorization.first (pubKeyLen + 6), authorization.subspan (pubKeyLen + 6)))
 			{
 				LogPrint (eLogError, "Identity: Generated offline signature does not verify");

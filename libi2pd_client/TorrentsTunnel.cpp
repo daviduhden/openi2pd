@@ -5283,7 +5283,7 @@ namespace torrents
 		std::shared_ptr<TrackerResponseParser> parser, std::shared_ptr<TrackerHttpReadBuffer> buf)
 	{
 		std::weak_ptr<i2p::client::I2PService> weakSelf = weak_from_this ();
-		boost::asio::async_read_some (*httpStream, boost::asio::buffer (buf->bytes),
+		httpStream->async_read_some (boost::asio::buffer (buf->bytes),
 			[weakSelf, httpStream, torrent, buf, parser, key, authority] (
 				const boost::system::error_code & ecode, size_t bytesRead)
 			{

@@ -308,6 +308,7 @@ namespace client
 	/// invalid UTF-8 and C0/DEL/C1 control characters. The output is
 	/// cleared and its full capacity wiped on failure. The encoded or
 	/// decoded operand is never logged by this helper or its callers.
+	/// @param encoded base64 option text; never logged by this helper.
 	/// @param secret receives the decoded bytes; a SecureBytes owner
 	///        wipes its complete capacity.
 	bool ParseLeaseSetSecretOption (std::string_view encoded, SecureBytes & secret);
