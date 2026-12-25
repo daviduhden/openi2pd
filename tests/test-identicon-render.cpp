@@ -93,10 +93,10 @@ void TestDescribeIdenticon ()
 	const auto zero = DescribeIdenticon (0, 32);
 	assert (zero.code == 0);
 	assert (zero.size == 32);
-	assert (zero.foreground == IdenticonColor { 0, 0, 0 });
-	assert (zero.background == IdenticonColor { 255, 255, 255 });
+	assert ((zero.foreground == IdenticonColor { 0, 0, 0 }));
+	assert ((zero.background == IdenticonColor { 255, 255, 255 }));
 	assert (!zero.hasStroke);
-	assert (zero.stroke == IdenticonColor { 0, 0, 0 });
+	assert ((zero.stroke == IdenticonColor { 0, 0, 0 }));
 
 	assert (zero.patches[1][1].type == 0 && zero.patches[1][1].rotation == 0);
 	assert (!zero.patches[1][1].invert);
@@ -112,7 +112,7 @@ void TestDescribeIdenticon ()
 	const auto negative = DescribeIdenticon (-2034984870, 64);
 	assert (negative.code == -2034984870);
 	assert (negative.size == 64);
-	assert (negative.foreground == IdenticonColor { 128, 168, 160 });
+	assert ((negative.foreground == IdenticonColor { 128, 168, 160 }));
 	assert (!negative.hasStroke);
 	assert (negative.patches[1][1].type == 8 && negative.patches[1][1].rotation == 0);
 	assert (!negative.patches[1][1].invert);
@@ -143,15 +143,15 @@ void TestDescribeIdenticon ()
 	assert (toggled.patches[0][0].type == 15 && !toggled.patches[0][0].invert);
 	assert (toggled.patches[0][1].type == 15 && !toggled.patches[0][1].invert);
 
-	assert (NeedsIdenticonStroke (IdenticonColor { 248, 240, 232 }, IdenticonColor { 255, 255, 255 }));
-	assert (!NeedsIdenticonStroke (IdenticonColor { 248, 224, 248 }, IdenticonColor { 255, 255, 255 }));
+	assert ((NeedsIdenticonStroke (IdenticonColor { 248, 240, 232 }, IdenticonColor { 255, 255, 255 })));
+	assert ((!NeedsIdenticonStroke (IdenticonColor { 248, 224, 248 }, IdenticonColor { 255, 255, 255 })));
 	const auto stroked = DescribeIdenticon (-69402624, 32);
-	assert (stroked.foreground == IdenticonColor { 248, 240, 232 });
+	assert ((stroked.foreground == IdenticonColor { 248, 240, 232 }));
 	assert (stroked.hasStroke);
-	assert (stroked.stroke == IdenticonColor { 7, 15, 23 });
+	assert ((stroked.stroke == IdenticonColor { 7, 15, 23 }));
 	assert (ComplementaryIdenticonColor (stroked.foreground) == stroked.stroke);
 	const auto unstroked = DescribeIdenticon (-73465856, 32);
-	assert (unstroked.foreground == IdenticonColor { 248, 224, 248 });
+	assert ((unstroked.foreground == IdenticonColor { 248, 224, 248 }));
 	assert (!unstroked.hasStroke);
 
 	assert (ClampIdenticonSize (0) == 16);
@@ -175,47 +175,47 @@ void TestPatchGeometry ()
 	const auto top = DescribeIdenticonPatch (rotated, 0, 1);
 	assert (top && top->type == 2 && top->rotation == 1 && !top->invert && !top->stroked);
 	assert (top->vertexCount == 3);
-	assert (top->vertices[0] == IdenticonGridPoint { 4, 2 });
-	assert (top->vertices[1] == IdenticonGridPoint { 0, 4 });
-	assert (top->vertices[2] == IdenticonGridPoint { 0, 0 });
+	assert ((top->vertices[0] == IdenticonGridPoint { 4, 2 }));
+	assert ((top->vertices[1] == IdenticonGridPoint { 0, 4 }));
+	assert ((top->vertices[2] == IdenticonGridPoint { 0, 0 }));
 
 	const auto right = DescribeIdenticonPatch (rotated, 1, 2);
 	assert (right && right->rotation == 2 && right->vertexCount == 3);
-	assert (right->vertices[0] == IdenticonGridPoint { 2, 4 });
-	assert (right->vertices[1] == IdenticonGridPoint { 0, 0 });
-	assert (right->vertices[2] == IdenticonGridPoint { 4, 0 });
+	assert ((right->vertices[0] == IdenticonGridPoint { 2, 4 }));
+	assert ((right->vertices[1] == IdenticonGridPoint { 0, 0 }));
+	assert ((right->vertices[2] == IdenticonGridPoint { 4, 0 }));
 
 	const auto bottom = DescribeIdenticonPatch (rotated, 2, 1);
 	assert (bottom && bottom->rotation == 3 && bottom->vertexCount == 3);
-	assert (bottom->vertices[0] == IdenticonGridPoint { 0, 2 });
-	assert (bottom->vertices[1] == IdenticonGridPoint { 4, 0 });
-	assert (bottom->vertices[2] == IdenticonGridPoint { 4, 4 });
+	assert ((bottom->vertices[0] == IdenticonGridPoint { 0, 2 }));
+	assert ((bottom->vertices[1] == IdenticonGridPoint { 4, 0 }));
+	assert ((bottom->vertices[2] == IdenticonGridPoint { 4, 4 }));
 
 	const auto left = DescribeIdenticonPatch (rotated, 1, 0);
 	assert (left && left->rotation == 0 && left->vertexCount == 3);
-	assert (left->vertices[0] == IdenticonGridPoint { 2, 0 });
-	assert (left->vertices[1] == IdenticonGridPoint { 4, 4 });
-	assert (left->vertices[2] == IdenticonGridPoint { 0, 4 });
+	assert ((left->vertices[0] == IdenticonGridPoint { 2, 0 }));
+	assert ((left->vertices[1] == IdenticonGridPoint { 4, 4 }));
+	assert ((left->vertices[2] == IdenticonGridPoint { 0, 4 }));
 
 	const auto corner = DescribeIdenticonPatch (rotated, 0, 2);
 	assert (corner && corner->type == 0 && corner->rotation == 1 && corner->vertexCount == 4);
-	assert (corner->vertices[0] == IdenticonGridPoint { 4, 0 });
-	assert (corner->vertices[1] == IdenticonGridPoint { 4, 4 });
-	assert (corner->vertices[2] == IdenticonGridPoint { 0, 4 });
-	assert (corner->vertices[3] == IdenticonGridPoint { 0, 0 });
+	assert ((corner->vertices[0] == IdenticonGridPoint { 4, 0 }));
+	assert ((corner->vertices[1] == IdenticonGridPoint { 4, 4 }));
+	assert ((corner->vertices[2] == IdenticonGridPoint { 0, 4 }));
+	assert ((corner->vertices[3] == IdenticonGridPoint { 0, 0 }));
 
 	IdenticonDescriptor custom;
 	custom.size = 32;
 	custom.patches[0][0] = IdenticonPatch { 6, 0, false };
 	const auto multi = DescribeIdenticonPatch (custom, 0, 0);
 	assert (multi && multi->vertexCount == 7);
-	assert (multi->vertices[0] == IdenticonGridPoint { 2, 0 });
-	assert (multi->vertices[1] == IdenticonGridPoint { 4, 4 });
-	assert (multi->vertices[2] == IdenticonGridPoint { 2, 4 });
-	assert (multi->vertices[3] == IdenticonGridPoint { 3, 2 });
-	assert (multi->vertices[4] == IdenticonGridPoint { 1, 2 });
-	assert (multi->vertices[5] == IdenticonGridPoint { 2, 4 });
-	assert (multi->vertices[6] == IdenticonGridPoint { 0, 4 });
+	assert ((multi->vertices[0] == IdenticonGridPoint { 2, 0 }));
+	assert ((multi->vertices[1] == IdenticonGridPoint { 4, 4 }));
+	assert ((multi->vertices[2] == IdenticonGridPoint { 2, 4 }));
+	assert ((multi->vertices[3] == IdenticonGridPoint { 3, 2 }));
+	assert ((multi->vertices[4] == IdenticonGridPoint { 1, 2 }));
+	assert ((multi->vertices[5] == IdenticonGridPoint { 2, 4 }));
+	assert ((multi->vertices[6] == IdenticonGridPoint { 0, 4 }));
 
 	const auto inverted = DescribeIdenticon (15480, 32);
 	const auto invertedGeometry = DescribeIdenticonPatch (inverted, 0, 0);

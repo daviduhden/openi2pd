@@ -7841,7 +7841,7 @@ void App::DrawServices (int top, int height, int width)
 	}
 	if (!m_RuntimeServices.empty () && row < top + height)
 	{
-		PutLine (row++, "  " + std::string (i2p::i18n::tr ("Runtime services (k toggle)"),
+		PutLine (row++, "  " + std::string (i2p::i18n::tr ("Runtime services (k toggle)")),
 			width, m_Theme.Attributes (ThemeRole::Primary));
 		for (const auto & service : m_RuntimeServices)
 		{

@@ -3154,3 +3154,13 @@ for the Sybil admin trigger. `6596e1cca` qualifies the analyzer types and
 `Daemon.RequestSybilRun` method. No local compiler was run for these
 corrections; fresh manual compilation/tests on the corrected revision
 remain pending.
+
+The subsequent Linux GCC OpenSSL 3.x job `160187280662` on
+`1ec6a42b4` exposed two additional source-level compile failures in the
+same batch: `tui/main.cpp` missed the closing parenthesis around the
+`Runtime services (k toggle)` translation call, and
+`tests/test-identicon-render.cpp` passed brace-initialized colors/grid
+points directly to `assert()`, whose macro split on the brace commas.
+Both are corrected by closing the expression and parenthesizing the
+assert expression. Fresh compile/tests on the corrected revision remain
+pending.
