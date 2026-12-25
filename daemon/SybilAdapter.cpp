@@ -38,9 +38,9 @@ namespace daemon
 	{
 		constexpr uint64_t MILLISECONDS_PER_HOUR = 60ULL * 60 * 1000;
 
-		SybilVersion ParseVersionText (std::string_view text)
+		i2p::data::SybilVersion ParseVersionText (std::string_view text)
 		{
-			SybilVersion result;
+			i2p::data::SybilVersion result;
 			uint32_t values[3] = { 0, 0, 0 };
 			size_t part = 0;
 			size_t offset = 0;
@@ -64,18 +64,18 @@ namespace daemon
 			return result;
 		}
 
-		SybilFamilyStatus MapFamilyStatus (FamilyVerificationStatus status)
+		i2p::data::SybilFamilyStatus MapFamilyStatus (FamilyVerificationStatus status)
 		{
 			switch (status)
 			{
-				case FamilyVerificationStatus::NoFamily: return SybilFamilyStatus::NoFamily;
-				case FamilyVerificationStatus::NoSignature: return SybilFamilyStatus::NoSignature;
-				case FamilyVerificationStatus::UnknownFamily: return SybilFamilyStatus::UnknownFamily;
-				case FamilyVerificationStatus::VerifiedKnownKey: return SybilFamilyStatus::VerifiedKnownKey;
-				case FamilyVerificationStatus::BadSignature: return SybilFamilyStatus::BadSignature;
-				case FamilyVerificationStatus::UnsupportedKey: return SybilFamilyStatus::UnsupportedKey;
+				case FamilyVerificationStatus::NoFamily: return i2p::data::SybilFamilyStatus::NoFamily;
+				case FamilyVerificationStatus::NoSignature: return i2p::data::SybilFamilyStatus::NoSignature;
+				case FamilyVerificationStatus::UnknownFamily: return i2p::data::SybilFamilyStatus::UnknownFamily;
+				case FamilyVerificationStatus::VerifiedKnownKey: return i2p::data::SybilFamilyStatus::VerifiedKnownKey;
+				case FamilyVerificationStatus::BadSignature: return i2p::data::SybilFamilyStatus::BadSignature;
+				case FamilyVerificationStatus::UnsupportedKey: return i2p::data::SybilFamilyStatus::UnsupportedKey;
 			}
-			return SybilFamilyStatus::UnknownFamily;
+			return i2p::data::SybilFamilyStatus::UnknownFamily;
 		}
 
 		void ExtractAddresses (const i2p::data::RouterInfo & router,
@@ -103,9 +103,9 @@ namespace daemon
 			}
 		}
 
-		SybilVersion LocalVersion ()
+		i2p::data::SybilVersion LocalVersion ()
 		{
-			SybilVersion version;
+			i2p::data::SybilVersion version;
 			version.major = I2P_VERSION_MAJOR;
 			version.minor = I2P_VERSION_MINOR;
 			version.micro = I2P_VERSION_MICRO;
@@ -140,7 +140,7 @@ namespace daemon
 		if (!selfInfo) return std::nullopt;
 		const auto selfHash = selfInfo->GetIdentHash ();
 
-		SybilAnalysisRequest request;
+		i2p::data::SybilAnalysisRequest request;
 		request.includeAll = includeAll;
 		request.threshold = config.threshold;
 		request.selfHash = selfHash;
@@ -156,7 +156,7 @@ namespace daemon
 		{
 			if (request.localDestinations.size () >= i2p::data::SYBIL_MAX_LOCAL_DESTINATIONS) break;
 			if (!destination) continue;
-			SybilLocalDestination item;
+			i2p::data::SybilLocalDestination item;
 			item.hash = hash;
 			item.routingKeyToday = i2p::data::CreateRoutingKey (hash, false);
 			item.routingKeyTomorrow = i2p::data::CreateRoutingKey (hash, true);
@@ -164,13 +164,13 @@ namespace daemon
 		}
 
 		const auto routers = i2p::data::netdb.GetRouterInfosSnapshot (i2p::data::SYBIL_MAX_ROUTERS + 1);
-		std::vector<SybilRouterFacts> facts;
+		std::vector<i2p::data::SybilRouterFacts> facts;
 		facts.reserve (std::min (routers.size (), i2p::data::SYBIL_MAX_ROUTERS));
 		for (const auto & router : routers)
 		{
 			if (!router) continue;
 			if (facts.size () >= i2p::data::SYBIL_MAX_ROUTERS) break;
-			SybilRouterFacts item;
+			i2p::data::SybilRouterFacts item;
 			item.hash = router->GetIdentHash ();
 			item.isFloodfill = router->IsFloodfill ();
 			item.hasReachableCapability = (router->GetCaps () & i2p::data::RouterInfo::eReachable) != 0;
