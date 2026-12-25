@@ -351,3 +351,35 @@ remains in [ChangeLog](ChangeLog).
   timer retirement.
 - All items remain Implemented / static, Pending CI compilation and Pending
   CI tests until the full manual matrix passes on the corrected revision.
+
+## Unreleased static parity continuation (December 25d)
+
+- Adopted upstream `e44dd08` as a 10-second linearly decaying peer
+  transfer rate with actual block-length accounting, overflow-safe helpers
+  and monotonic timestamp guards (`PROP-2069`, static).
+- Added automatic torrent creation dates and bounded optional
+  comment/created-by through `TORRENT-CREATE-V2` strict lowercase hex,
+  preserving V1 compatibility and wiring TUI advanced creation, Android
+  private-root V2 and SAF/JNI metadata (`PROP-2015`, static; optional
+  web-seed creation residual).
+- Added bounded peer-profile first-heard/24-hour lookup counters and
+  floodfill Sybil score points plus timed exact literal-address bans
+  enforced across transport/NTCP2/SSU2/netDb without DNS or hostname
+  blocking (`PROP-2002` partial, static).
+- Added generation-fenced I2CP local LeaseSet request receipts, a
+  five-failure exponential retry ladder, unchanged-lease suppression and
+  Java LS1/LS2 timestamp fudge (`PROP-2006` partial, static).
+- Added bounded address-book merge-conflict sidecar persistence,
+  revision-fenced adopt/dismiss authority, typed `ADDRESS-CONFLICTS` /
+  `ADMIN ADDRESS-CONFLICT-*` IPC and TUI Destinations reconciliation
+  (`PROP-2024` partial, static; Android view pending).
+- Added the bounded memory-only BlindCache core module with explicit UTC
+  rollover, deterministic eviction and `SecureBytes` secret/auth storage
+  (`PROP-2005` partial, static; NetDb/Destination/I2CP integration and
+  persistence pending).
+- Added supervisor approval/interoperability topic documentation,
+  pending-validation/validation-matrix/regression-history indexes, owning
+  skill updates and static security/source contract pins.
+- All items remain Implemented / partially implemented static, Pending
+  CI compilation and Pending CI tests until the manual matrix passes on
+  the published revision.

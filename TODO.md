@@ -3402,3 +3402,34 @@ history and previous regression/problem entries stay intact.
 - [ ] **[PARITY-DEC25B-03]** Runtime service lifecycle (`PROP-2019`): Implemented / static, Pending CI compilation and Pending CI tests (SAM/BOB/I2CP/I2PControl typed toggle, additive rows, TUI and Android closed JNI/UI actions).
 - [ ] **[PARITY-DEC25B-04]** Identicon/RandomArt (`PROP-2026`): Partially implemented / static, Pending CI compilation and Pending CI tests (pure renderer library + legal provenance; TUI/Android presentation pending).
 - [ ] **[PARITY-DEC25B-05]** Prepared regressions `test-sybil-analysis`, `test-destination-negative-cache`, `test-identicon-render`, `test-runtime-services`, extended `test-blocklist-enforce`/`test-tui-protocol`, and static pins remain Pending CI tests; no local compiler/test runner was run.
+
+## December 25d static interoperability, creation, Sybil, conflict and blind-cache continuation
+
+All rows below are **Implemented / static**, **Partially implemented /
+static**, **Pending CI compilation** and **Pending CI tests** unless
+stated otherwise. No local compiler, CTest, Gradle, sanitizer, package,
+Java peer or workflow was run for this worktree.
+
+| ID | State | Scope and acceptance |
+|---|---|---|
+| PARITY-DEC25D-01 / PROP-2069 | Implemented / static; Pending CI compilation; Pending CI tests | Reviewed `PurpleI2P/i2pd:openssl` window `711b026c..faa9106`; adopted `e44dd08` as a 10-second linear decaying peer rate with actual received/sent block-length accounting, overflow-safe decay/sample helpers, monotonic timestamp guards and stale-direction reset in `Torrents.*`; `UpdateIdleRates`/fixed sample removed. Test `test-torrents-scheduler` updated; no upstream import or dynamic comparison. |
+| PARITY-DEC25D-02 / PROP-2015 | Implemented / static; Pending CI compilation; Pending CI tests | Automatic Unix-second `creation date` on every native creation; typed/canonical imported date and unknown-extra preservation without duplicate keys; bounded optional comment (1024 UTF-8 bytes) and created-by (255) validated before hashing; `TORRENT-CREATE-V2` strict lowercase hex with `-` absence and V1 compatibility at the shared 64 MiB ceiling; TUI `N` uses 4096-byte prompt/request budget with four-catalog strings; Android private-root V2 and SAF closed-envelope metadata plus extended JNI `buildTorrentMetadata`. Tests: extended creator/TUI/Android/JNI fixtures. Residual: optional web-seed/`url-list` creation controls and live Android/device/CI evidence. |
+| PARITY-DEC25D-03 / PROP-2002 | Partially implemented / static; Pending CI compilation; Pending CI tests | Added bounded peer-profile first-heard/two-bucket 24h lookup counters with strict persisted scalar parsing, saturation, lazy rotation and conservative NetDb attribution; pure analyzer now applies Java floodfill-only first-heard/lookup-failure formulas. Opt-in blocking adds timed exact literal-address bans (1024 IPv4/256 IPv6, no unexpired eviction, max-expiry merge, own/reserved/hostname rejection/no DNS) alongside 512 hash bans, and wires combined address policy into transport/NTCP2/SSU2/netDb checks with count-only logging. Residual: persisted Java gzip report/`blocklist-sybil.txt` compatibility, live scheduling/device evidence. |
+| PARITY-DEC25D-04 / PROP-2006 | Partially implemented / static; Pending CI compilation; Pending CI tests | I2CP local LeaseSet authorization now has generation-fenced pending request receipts, bounded ordered lease snapshots, five-failure exponential rerequest ladder (1..30 s), unchanged-lease suppression beyond a two-minute refresh margin, Java LS1/LS2 timestamp fudge and Start/Stop gate reset. Tests: extended `test-i2cp-session-lifecycle`. Residual: legacy type 21 selection, wire-response non-ID correlation limit, NetDb receipt flags and per-client sub-DB separation. |
+| PARITY-DEC25D-05 / PROP-2024 | Partially implemented / static; Pending CI compilation; Pending CI tests | Bounded 200-row `merge-conflicts.txt` sidecar (8/name, 512 KiB, sanitized host-only source labels, atomic artifact, primary/alternative-aware deduping, prune-on-binding changes), locked revision-fenced `GetConflicts`/`ResolveConflict` adopt-or-dismiss sharing the replace rollback, typed `ADDRESS-CONFLICTS`/`ADMIN ADDRESS-CONFLICT-ADOPT|KEEP` IPC and TUI Destinations conflict review/confirmation with four-catalog strings. Tests prepared across address-book/artifact/worker/TUI. Residual: Android conflict-resolution view and live CI/device evidence. |
+| PARITY-DEC25D-06 / PROP-2005 | Partially implemented / static; Pending CI compilation; Pending CI tests | Added raw-SPK `BlindedPublicKey` validation and bounded 64-entry memory-only `BlindCache` (forward unblinded-key/destination-hash/current-day reverse store-hash mappings, explicit UTC rollover, deterministic oldest eviction, `SecureBytes` secret/auth storage, no logging/persistence) with `test-blind-cache`. Residual: NetDb/Destination/I2CP wiring, lazy daily rollover integration and Java `router.blindcache.dat` persistence. |
+| PARITY-DEC25D-07 | Implemented / static; Pending CI tests | Documentation/contracts: `docs/ci/{SUPERVISOR-APPROVAL,PENDING-VALIDATIONS,VALIDATION-MATRIX,REGRESSION-HISTORY}.md`, `docs/interoperability/` topic index, updated torrent/TUI/Sybil/I2CP/IPC/interoperability docs, seven owning skills and `tests/check-control-security.cmake` source pins. No dynamic validation implied. |
+| PARITY-DEC25D-08 | Pending (awaiting supervisor approval) | Approve and execute the fresh manual matrix on the published commits (Linux/OpenSSL 3.x/4.x, OpenBSD, Windows, Android JVM/UI/signing, Validation/sanitizers/fuzz, Packaging/services/distribution, Security/metadata/agent and opt-in Java interoperability); record exact run IDs/SHAs/artifacts and keep historical validation separate. |
+
+### Prepared tests and validation boundary
+
+New or extended tests in this batch: `test-blind-cache`,
+`test-torrents-creator`, `test-torrents-scheduler`,
+`test-tui-protocol`, `test-tui-terminal`, `test-addressbook-{admin,merge,persistence}`,
+`test-artifact-storage`, `test-datastorage-worker`,
+`test-i2cp-session-lifecycle`, `test-sybil-analysis`,
+`test-blocklist-enforce`, `test-router-profile-{storage,race}`,
+`test-netdb-dsrm-correlation`, and Android `TorrentControlTest` /
+`TorrentMetadataJniTest`. All are Prepared / Pending CI tests; no local
+test execution, compilation, project script or workflow dispatch was
+performed for this continuation.

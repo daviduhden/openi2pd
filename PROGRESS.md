@@ -11370,3 +11370,59 @@ controls in `RuntimeAdminFragment` with four localized catalogs and
 `RuntimeAdminPolicyTest` coverage. `PROP-2019` advances to
 Implemented / static; `PROP-2002` remains PARTIAL for profile/persistence/
 automatic-blocking residuals. Android JVM/device validation is pending.
+
+## December 25d static interoperability, creation, Sybil, conflict and blind-cache continuation
+
+Status: Implemented / partially implemented static; Pending CI compilation;
+Pending CI tests. This continuation committed the following thematically
+separated static slices (commits on `main`, not independently validated):
+
+- Upstream peer-rate decay (`PROP-2069`): `Torrents.h/.cpp` use a 10-second
+  linear decaying average with overflow-safe helpers, actual received/sent
+  block lengths and monotonic timestamp guards; `UpdateIdleRates` and the
+  fixed sampling window were removed; `test-torrents-scheduler` updated;
+  `docs/upstream-sync.md` records the `711b026c..faa9106` dispositions.
+- Interoperability and supervisor documentation: added
+  `docs/interoperability/` topic index, `docs/ci/SUPERVISOR-APPROVAL.md`,
+  `PENDING-VALIDATIONS.md`, `VALIDATION-MATRIX.md` and
+  `REGRESSION-HISTORY.md`; docs navigation and upstream reviewed tip
+  (`faa9106`) synchronized.
+- Torrent creation metadata (`PROP-2015`): automatic service-thread
+  Unix-second creation date, typed imported date/extras canonical
+  round-trip, bounded optional comment/created-by validated before hashing,
+  `TORRENT-CREATE-V2` strict hex protocol and 64 MiB V1/V2 ceiling, TUI
+  advanced prompt with 4096-byte buffer and four catalog strings, Android
+  private-root V2/SAF metadata envelope and extended JNI
+  `buildTorrentMetadata` signature, docs/tests/contracts updated.
+- Address-book conflicts (`PROP-2024` partial): bounded 200-row
+  `merge-conflicts.txt` sidecar (8/name, 512 KiB, atomic artifact,
+  sanitized host sources), `GetConflicts`/`ResolveConflict` revision-fenced
+  adopt through shared replace rollback or dismiss, bind-source pruning,
+  typed `ADDRESS-CONFLICTS` and `ADMIN ADDRESS-CONFLICT-ADOPT|KEEP`,
+  TUI Destinations `c` review/confirmation and four-catalog localization;
+  Android conflict view remains pending.
+- I2CP local receipts (`PROP-2006` partial): generation/token-fenced
+  pending LeaseSet request receipt, bounded ordered lease snapshot,
+  five-failure exponential retry ladder with 1..30 s delay, unchanged
+  fresh-lease suppression beyond two minutes, Java LS1/LS2 timestamp
+  fudge and Start/Stop reset; legacy type-21 selection and NetDb receipt/
+  client-sub-DB separation remain open.
+- Sybil profile/address blocking (`PROP-2002` partial): persisted scalar
+  first-heard/two-bucket 24h lookup counters with lazy rotation/saturation,
+  conservative NetDb attribution, Java floodfill-only profile score
+  points, timed exact literal-address bans (1024 IPv4/256 IPv6, no expiry
+  eviction, own/reserved/hostname rejection/no DNS) alongside 512 hash
+  bans and combined transport/NTCP2/SSU2/netDb address predicate; Java
+  persisted report/blocklist compatibility remains open.
+- BlindCache core (`PROP-2005` partial): raw-SPK `BlindedPublicKey`
+  validation and bounded 64-entry memory-only core with forward,
+  destination-hash and current-day reverse mappings, explicit UTC rollover,
+  deterministic oldest eviction, `SecureBytes` secret/auth storage and
+  `test-blind-cache`; NetDb/Destination/I2CP wiring and persistence remain
+  open.
+- Skills and static contracts: updated `openi2pd-{torrent,i2p-interop,tui,
+  android,memory-security,privsep,ci,upstream}` skills and added
+  `tests/check-control-security.cmake` pins for all new source/UI/JNI
+  boundaries. No compiler, CTest, sanitizer, Gradle/device, Java peer,
+  package, validator or workflow was run; every prepared test remains
+  Pending CI compilation/tests and awaits explicit supervisor approval.

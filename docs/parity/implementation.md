@@ -118,3 +118,18 @@ Feature rows `FEAT-0110`, `FEAT-0329`, `FEAT-0265`, `FEAT-0322` and
 for this local batch; manual CI, Android UI, profile/persistence Sybil
 residuals, reverse blind cache (`PROP-2005`) and LeaseSet receipt state
 (`PROP-2006`) remain open.
+
+## 2026-12-25d static continuation
+
+Status: Implemented / partially implemented static; Pending CI
+compilation; Pending CI tests. Proposal batch `static-2026-12-25d`
+records `PROP-2069` (upstream decaying peer rates, IMPLEMENTED),
+`PROP-2015` (torrent creation metadata and automatic date, IMPLEMENTED
+with web-seed residual), `PROP-2002` partial (profile scoring inputs and
+exact-address blocking), `PROP-2006` partial (I2CP local LeaseSet request
+receipts), `PROP-2024` partial (bounded conflict sidecar plus typed
+TUI/IPC reconciliation) and `PROP-2005` partial (bounded BlindCache core).
+Test rows `TEST-2050`..`TEST-2058` are prepared/extended. Source
+contracts and skills were synchronized. No current-worktree dynamic
+validation exists; remaining residuals stay explicit in
+[remaining-work.md](remaining-work.md) and [TODO.md](../../TODO.md).

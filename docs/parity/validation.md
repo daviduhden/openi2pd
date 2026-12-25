@@ -111,3 +111,30 @@ bounded fuzzing), Packaging/service/distribution and opt-in Java
 interoperability/exchange lanes. Global privilege separation, Android
 device/UI, SELinux/AppArmor enforcing and package runtime evidence remain
 open beyond these pending runs.
+
+## December 25d static continuation
+
+Status: Implemented / partially implemented static; Pending CI
+compilation; Pending CI tests. No manual workflow was dispatched and no
+local compiler, CTest, Gradle/device, Java peer, package, sanitizer,
+validator or project script was run for this continuation.
+
+Prepared but unexecuted:
+
+- New `test-blind-cache`; extended `test-torrents-creator`,
+  `test-torrents-scheduler`, `test-tui-protocol`,
+  `test-tui-terminal`, `test-addressbook-{admin,merge,persistence}`,
+  `test-artifact-storage`, `test-datastorage-worker`,
+  `test-i2cp-session-lifecycle`, `test-sybil-analysis`,
+  `test-blocklist-enforce`, `test-router-profile-{storage,race}` and
+  `test-netdb-dsrm-correlation`; Android `TorrentControlTest` and
+  `TorrentMetadataJniTest` extended.
+- Static pins in `tests/check-control-security.cmake` cover torrent V2
+  metadata bounds, Android JNI signature/SAF envelope/four-catalog strings,
+  I2CP request receipts/failure ladder/fudge, Sybil profile/address bans
+  and predicate wiring, address-conflict sidecar/TUI verbs, blind-cache
+  bounds/no-IO and TUI conflict command grammar.
+- Required campaign order and approval rules are in
+  [SUPERVISOR-APPROVAL.md](../ci/SUPERVISOR-APPROVAL.md),
+  [PENDING-VALIDATIONS.md](../ci/PENDING-VALIDATIONS.md) and
+  [VALIDATION-MATRIX.md](../ci/VALIDATION-MATRIX.md).

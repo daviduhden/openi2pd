@@ -2180,3 +2180,36 @@ Java/native differential evidence remain pending.
   replies and I2CP unsupported-crypto status are prepared regressions.
   Reverse blind-data cache (`PROP-2005`) and receipt/client-sub-DB
   separation (`PROP-2006`) remain open.
+
+### December 25d static continuation contracts
+
+- Upstream `PurpleI2P/i2pd:openssl` window `711b026c..faa9106` adds only
+  `e44dd08` (peer rate decaying average). The fork adopts the 10-second
+  linear decay with actual block-length accounting, overflow-safe helpers
+  and monotonic timestamp guards; no upstream tree is imported and no
+  dynamic comparison is claimed. Stable comparison target remains Java
+  `2.14.1` (`a1c317c7`).
+- Torrent creation now emits an automatic Unix-second `creation date` and
+  supports optional bounded comment/created-by via `TORRENT-CREATE-V2`
+  strict lowercase hex (V1 remains compatible) across TUI, Android
+  private-root and SAF/JNI creation. Imported creation dates/extras
+  preserve the infohash and serialize canonically. Optional web-seed
+  creation controls remain unimplemented.
+- I2CP local LeaseSet authorization is generation-fenced with bounded
+  lease snapshots, a five-failure exponential rerequest ladder, unchanged
+  lease suppression and Java LS1/LS2 timestamp fudge; legacy type-21
+  selection and NetDb receipt/client-sub-DB separation remain open.
+- Sybil analysis covers floodfill profile first-heard and 24-hour lookup
+  failure scoring with bounded profile facts and conservative NetDb
+  attribution. Opt-in exact-address bans are bounded, timed, literal-only
+  (1024 IPv4/256 IPv6, no DNS/hostnames/reserved targets) and enforced by
+  combined transport/netDb address predicates; Java gzip report and
+  `blocklist-sybil.txt` persistence remain open.
+- Address-book merge conflicts are stored in a bounded sanitized sidecar
+  and exposed through typed revision-fenced TUI/IPC adopt/dismiss actions
+  using the existing replace authority; Android conflict presentation is
+  pending.
+- The bounded memory-only BlindCache core module (forward key,
+  destination-hash, current-day reverse store-hash, explicit UTC rollover,
+  64 entries, `SecureBytes` secret/auth) is prepared for NetDb/
+  Destination/I2CP integration; persistence and integration remain open.

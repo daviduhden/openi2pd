@@ -1914,3 +1914,85 @@ Prepared tests: new `test-sybil-analysis`,
 `test-tui-protocol` and Android `RuntimeAdminPolicyTest`, plus
 `tests/check-control-security.cmake` source pins. The full manual matrix
 on the corrected revision remains pending.
+
+## December 25d static interoperability, creation, Sybil, conflict and blind-cache continuation
+
+All items in this section remain Implemented / partially implemented
+static, Pending CI compilation and Pending CI tests; no current-worktree
+dynamic validation exists. Historical 4.1.0 and earlier runs remain
+historical evidence on their exact commits.
+
+- **Upstream peer-rate decay (`PROP-2069`, IMPLEMENTED).** The reviewed
+  `PurpleI2P/i2pd:openssl` window `711b026c..faa9106` adapts `e44dd08`
+  to a 10-second linear decaying peer rate with actual received/sent
+  block-length accounting, overflow-safe decay/sample helpers, monotonic
+  timestamp guards and stale-direction reset. `UpdateIdleRates` and the
+  old fixed sampling window were removed; `test-torrents-scheduler` pins
+  the arithmetic. No upstream tree is imported and no dynamic comparison
+  is claimed.
+- **Torrent creation metadata (`PROP-2015`, IMPLEMENTED with web-seed
+  residual).** Every native-created torrent records an automatic
+  service-thread Unix-second `creation date`; imported dates and unknown
+  extras round-trip canonically without duplicate keys. Optional comment
+  (1024 UTF-8 bytes) and created-by (255) are validated before source
+  hashing. `TORRENT-CREATE-V2` adds strict lowercase hex tokens with `-`
+  absence while V1 stays compatible and both share the 64 MiB engine
+  ceiling. TUI advanced creation uses the full 4096-byte prompt/request
+  budget with localized prompts; Android private-root creation sends V2
+  and SAF creation carries validated metadata through the closed CREATE
+  envelope to the extended `buildTorrentMetadata` JNI builder. Optional
+  web-seed/`url-list` creation remains a residual.
+- **I2CP local LeaseSet receipts (`PROP-2006`, PARTIAL).** Pending local
+  LeaseSet authorization now carries a generation token, absolute
+  deadline, bounded ordered lease snapshot and consecutive failure count;
+  late/repeated completions and timers cannot overwrite a successor.
+  A five-failure ladder schedules bounded exponential rerequests
+  (1..30 s), an installed fresh LeaseSet with unchanged tunnel IDs and
+  gateways skips duplicate requests beyond a two-minute margin, and
+  Java LS1/LS2 timestamp fudge is applied. `Start()` reopens the request
+  gate. Legacy type-21 selection and NetDb receipt/client-sub-DB
+  separation remain open.
+- **Sybil profile scoring and exact-address blocking (`PROP-2002`,
+  PARTIAL).** Peer profiles persist bounded first-heard epoch-ms and
+  two-bucket 24-hour lookup failure/event counters with lazy rotation,
+  saturation and conservative NetDb attribution (known direct responder
+  or unambiguous single-peer fallback). The pure analyzer adds Java
+  floodfill-only first-heard/lookup-failure points. Opt-in blocking now
+  adds timed exact literal-address bans (1024 IPv4/256 IPv6, max-expiry
+  merge, no unexpired eviction, own/reserved/private/loopback/multicast
+  and hostname rejection without DNS) alongside 512 router-hash bans,
+  enforcing combined `IsBlockedAddress` across transport/NTCP2/SSU2/
+  NetDb paths with count-only logging. Persisted Java
+  report/`blocklist-sybil.txt` compatibility remains open.
+- **Address-book conflict reconciliation (`PROP-2024`, PARTIAL).**
+  Subscription conflicts are retained in a bounded 200-row
+  `merge-conflicts.txt` sidecar (8/name, 512 KiB, sanitized host-only
+  source labels, primary/alternative-aware deduping, prune-on-binding
+  changes). Locked `GetConflicts`/`ResolveConflict` provide revision-
+  fenced adopt through the shared replace rollback or dismiss without a
+  tombstone. Typed `ADDRESS-CONFLICTS` and `ADMIN ADDRESS-CONFLICT-ADOPT/
+  KEEP` verbs, TUI Destinations `c` review with confirmations and four
+  catalog strings are wired; an Android conflict view remains pending.
+- **Blind-data cache core (`PROP-2005`, PARTIAL).** Added raw-SPK
+  `BlindedPublicKey` validation and a bounded 64-entry memory-only
+  `BlindCache` with forward unblinded-key, destination-hash and
+  current-day reverse store-hash mappings, explicit UTC-date rollover,
+  deterministic oldest eviction and `SecureBytes` secret/auth storage.
+  NetDb/Destination/I2CP wiring and Java `router.blindcache.dat`
+  persistence remain open.
+- **Regression and static contracts.** Android creation metadata JNI
+  signatures, SAF metadata envelope bounds, four-catalog strings, V2
+  protocol bounds, I2CP request receipts, Sybil profile/address bans,
+  address conflicts, blind-cache bounds and TUI conflict verbs are pinned
+  in `tests/check-control-security.cmake`; owning skills and user/TUI/
+  IPC/interoperability docs were synchronized.
+
+Prepared tests include new `test-blind-cache` and extended
+`test-torrents-creator`, `test-tui-protocol`, `test-tui-terminal`,
+`test-addressbook-{admin,merge,persistence}`, `test-artifact-storage`,
+`test-datastorage-worker`, `test-i2cp-session-lifecycle`,
+`test-sybil-analysis`, `test-blocklist-enforce`,
+`test-router-profile-{storage,race}`, `test-netdb-dsrm-correlation`,
+`test-torrents-scheduler` and Android `TorrentControlTest`/
+`TorrentMetadataJniTest`. No compiler, CTest, Gradle/device, Java peer,
+package or workflow was run for this worktree.

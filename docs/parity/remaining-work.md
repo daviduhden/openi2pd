@@ -105,3 +105,29 @@ new actionable gaps and drive each through implementation, review,
 commit, push and manual CI validation. Publication order, commit
 authorization and manual workflow dispatch follow root `AGENTS.md` and
 the active coordinator authorization.
+
+## December 25d update
+
+Completed or advanced statically (all Pending CI compilation and Pending
+CI tests): upstream decaying peer rates (`PROP-2069`), torrent creation
+metadata/automatic date across core/TUI/Android/SAF (`PROP-2015`),
+Sybil profile facts and exact-address bans (`PROP-2002` partial), I2CP
+local LeaseSet request receipts/failure ladder (`PROP-2006` partial),
+address-book conflict sidecar plus typed TUI/IPC resolution (`PROP-2024`
+partial) and bounded memory-only BlindCache core (`PROP-2005` partial).
+
+Remaining high-priority implementation work:
+
+- Integrate BlindCache into NetDb/Destination/I2CP (reverse encrypted
+  LeaseSet decryption and destination-hash mappings) and decide Java
+  `router.blindcache.dat` persistence.
+- Add NetDb LeaseSet receipt flags/client sub-DB separation and legacy
+  I2CP type-21 selection/correlation residuals (`PROP-2006`).
+- Add Sybil Java gzip report/`blocklist-sybil.txt` persistence
+  compatibility and Android conflict-resolution view (`PROP-2002`/`PROP-2024`).
+- Complete optional web-seed creation controls (`PROP-2015`), SusiMail,
+  I2PSnark durable magnets/BEP 12/endgame/layered bandwidth, transport
+  `NET-172`/`SEC-025`, global privilege separation/core write-denying
+  policy and all platform/device/enforcing/package runtime evidence.
+- Run the complete supervisor-approved manual matrix; historical runs
+  do not validate this worktree.

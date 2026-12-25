@@ -3238,3 +3238,31 @@ reverse blind cache (`PROP-2005`), LeaseSet receipt/client-DB separation
 transport/privilege-separation residuals; fresh full manual CI and
 Java/differential lanes must pass on the corrected revision before any
 dynamic validation claim.
+
+## December 25d static interoperability, creation, Sybil, conflict and blind-cache continuation (Implemented / static)
+
+All changes in this continuation are Implemented or partially
+implemented static, Pending CI compilation and Pending CI tests. No
+current-worktree compiler, CTest, Gradle/device, Java peer, package,
+sanitizer or workflow evidence exists; historical 4.1.0 and earlier
+matrices remain historical evidence on their exact revisions.
+
+Implemented statically: upstream decaying peer-rate arithmetic
+(`PROP-2069`, actual-length accounting and timestamp guards), torrent
+creation metadata (`PROP-2015`, automatic creation date plus bounded V2
+comment/created-by across TUI, Android and SAF/JNI with V1 compatibility),
+Sybil profile first-heard/lookup-failure inputs and bounded exact-address
+bans (`PROP-2002` partial), generation-fenced I2CP LeaseSet request
+receipts/failure ladder (`PROP-2006` partial), address-book merge-conflict
+sidecar plus typed TUI/IPC reconciliation (`PROP-2024` partial), and the
+bounded memory-only BlindCache core module (`PROP-2005` partial).
+
+Remaining work: NetDb/Destination/I2CP blind-cache integration and
+`router.blindcache.dat` persistence; NetDb LeaseSet receipt flags/client
+sub-DB separation and legacy I2CP type-21 selection; Sybil Java persisted
+report/blocklist compatibility and Android conflict view; optional
+web-seed torrent creation controls; SusiMail, I2PSnark durable magnets/BEP
+12/endgame/layered bandwidth, NET-172/SEC-025, global privilege
+separation and Android/device/enforcing/package runtime evidence. The
+supervisor approval model and pending campaign are in
+`docs/ci/SUPERVISOR-APPROVAL.md` and `docs/ci/PENDING-VALIDATIONS.md`.

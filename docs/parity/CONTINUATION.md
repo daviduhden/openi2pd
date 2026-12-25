@@ -229,3 +229,30 @@ pending.
   history.
 - Manual workflows remain manual-only; never claim compilation, tests or
   interoperability from static inspection.
+
+## December 25d static continuation handoff
+
+The active continuation added static slices for upstream decaying peer
+rates (`PROP-2069`), torrent creation metadata/V2/TUI/Android/SAF
+(`PROP-2015`), Sybil profile inputs and exact-address bans (`PROP-2002`
+partial), generation-fenced I2CP LeaseSet request receipts (`PROP-2006`
+partial), address-book conflict sidecar plus typed TUI/IPC resolution
+(`PROP-2024` partial) and bounded BlindCache core (`PROP-2005` partial).
+The supervisor approval model, pending validation register, validation
+matrix, regression history index and `docs/interoperability/` topic pages
+were added and nav-updated; owning skills and static source pins were
+synchronized.
+
+All current-worktree implementation and prepared tests remain
+Implemented / partially implemented static, Pending CI compilation and
+Pending CI tests. Historical 4.1.0/`79cf34a95`/`b41a608d2`/`129e44979`
+evidence is unchanged and does not validate this worktree.
+
+Next static tasks: integrate BlindCache into NetDb/Destination/I2CP and
+evaluate persistence; add NetDb LeaseSet receipt/client-sub-DB separation
+and legacy I2CP type-21 support; add Sybil persisted Java report/
+blocklist compatibility and Android conflict view; complete optional
+web-seed creation controls; continue I2PSnark/transport/privilege
+separation work. Dynamic validation must be requested from the supervisor
+using `docs/ci/PENDING-VALIDATIONS.md`; no workflow was dispatched or
+watched by agents.

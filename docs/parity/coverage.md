@@ -19,11 +19,11 @@ or file counts. The current register contains:
 | Category: config | 11 |
 | Category: distribution | 6 |
 | Category: platform | 3 |
-| Unique proposal IDs | 250 |
-| Proposal batch rows | 341 |
-| Latest status PARTIAL | 157 |
-| Latest status IMPLEMENTED | 80 |
-| Latest status DISCOVERED | 13 |
+| Unique proposal IDs | 251 |
+| Proposal batch rows | 348 |
+| Latest status PARTIAL | 160 |
+| Latest status IMPLEMENTED | 82 |
+| Latest status DISCOVERED | 9 |
 
 ## Status definitions for equivalence
 
@@ -44,7 +44,7 @@ Do not count:
 ## Interim counters
 
 The inventory intentionally does not publish a single "percent
-equivalent" number while 157 proposals remain partial and manual CI for
+equivalent" number while 160 proposals remain partial and manual CI for
 the current worktree remains pending. Counters here are static register
 bookkeeping only; no row counts as dynamically validated until its
 manual CI evidence is linked from `validation.md`. The per-category

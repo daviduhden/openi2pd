@@ -26,6 +26,19 @@ approves and executes a lane.
 | VAL-009 | Android API 29 UI/instrumentation | next published `main` | `build-android.yml` with `android_ui=true` | Emulator x86_64 | P2 | Validate device UI, accessibility, SAF and runtime administration | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-010 | Enforcing AppArmor/SELinux and real package installation | next published `main` | manual distribution/VM lanes | Hardened Linux VM | P2 | Validate enforcing policy, package lifecycle and service start/stop | AWAITING_SUPERVISOR_APPROVAL |
 
+## Current batch coverage (December 25d static)
+
+Prepared tests awaiting manual execution include new `test-blind-cache`;
+extended `test-torrents-creator`, `test-torrents-scheduler`,
+`test-tui-protocol`, `test-tui-terminal`,
+`test-addressbook-{admin,merge,persistence}`, `test-artifact-storage`,
+`test-datastorage-worker`, `test-i2cp-session-lifecycle`,
+`test-sybil-analysis`, `test-blocklist-enforce`,
+`test-router-profile-{storage,race}`, `test-netdb-dsrm-correlation` and
+Android `TorrentControlTest`/`TorrentMetadataJniTest`. Static source
+pins are in `tests/check-control-security.cmake`; these are compile-free
+checks, not dynamic validation.
+
 ## Evidence to retain per approved run
 
 - Exact workflow run ID, job name, event inputs and commit SHA.

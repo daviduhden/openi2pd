@@ -8,23 +8,24 @@ openi2pd: Functional parity proposals.
 # Proposal register
 
 Proposals are stored append-only in
-[`data/proposals.tsv`](data/proposals.tsv). The register contains 250
-unique proposal identifiers across 341 batch rows: the legacy
+[`data/proposals.tsv`](data/proposals.tsv). The register contains 251
+unique proposal identifiers across 348 batch rows: the legacy
 `initial-2026-10-20` (92), `followup-2026-12-21` (120),
 `native-2026-12-21` (20), `new-2026-12-23` (16),
 `native-2026-12-24` (1), `new-2026-12-24` (28),
 `static-2026-12-24` (22), `parity-2026-12-24` (16),
-`static-2026-12-25` (20) and `static-2026-12-25b` (4) and `static-2026-12-25c` (2) batches.
+`static-2026-12-25` (20), `static-2026-12-25b` (4),
+`static-2026-12-25c` (2) and `static-2026-12-25d` (7) batches.
 
-The latest status per identifier after the static 2026-12-25c batch is:
+The latest status per identifier after the static 2026-12-25d batch is:
 
 | Status | Proposals |
 |---|---:|
-| PARTIAL | 157 |
-| IMPLEMENTED | 80 |
-| DISCOVERED | 13 |
+| PARTIAL | 160 |
+| IMPLEMENTED | 82 |
+| DISCOVERED | 9 |
 
-Priorities cover P0 (15), P1 (107), P2 (94) and P3 (34). All
+Priorities cover P0 (15), P1 (107), P2 (95) and P3 (34). All
 `IMPLEMENTED` rows remain `STATICALLY_REVIEWED` only; none is promoted
 to `VALIDATED` until the corresponding manual CI evidence passes.
 
