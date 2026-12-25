@@ -1889,6 +1889,9 @@ private:
 	void DrawConfig (int top, int height, int width);
 	void DrawDestinations (int top, int height, int width);
 	void DrawServices (int top, int height, int width);
+	void DrawIdentityArt (int top, int height, int width);
+	bool LoadIdentityArt (i2p::tui::IdentityArtSubject subject, std::string_view ticket,
+		const std::string & expectedIdentity);
 	void DrawLogs (int top, int height, int width);
 	void DrawHelp (int top, int height, int width);
 	void DrawTorrentContext (int width);
@@ -1986,6 +1989,7 @@ private:
 	std::string m_GroupAction;
 	i2p::tui::ServiceReview m_Review;
 	std::string m_ServiceDetail, m_ServiceHeading;
+	i2p::tui::IdentityArtView m_IdentityArt;
 	std::string m_AgentApply, m_GzipApply;
 	std::string m_TLSService, m_TLSName, m_TLSApply;
 	size_t m_GroupPosition = 0;
@@ -2281,6 +2285,7 @@ void App::ResetForReconnect ()
 	m_Review = { };
 	m_ServiceDetail.clear ();
 	m_ServiceHeading.clear ();
+	m_IdentityArt.Close ();
 	m_AgentApply.clear ();
 	m_GzipApply.clear ();
 	m_TLSService.clear ();
@@ -3084,6 +3089,30 @@ void App::ParseServices (const std::string & payload)
 	const int maximum = std::max (0, static_cast<int> (m_TunnelServices.size ()) - 1);
 	m_ServiceSelection = std::clamp (m_ServiceSelection, 0, maximum);
 	m_Dirty = true;
+}
+
+bool App::LoadIdentityArt (i2p::tui::IdentityArtSubject subject, std::string_view ticket,
+	const std::string & expectedIdentity)
+{
+	const std::string command = subject == i2p::tui::IdentityArtSubject::Router
+		? std::string ("IDENTITY-ART router")
+		: std::string ("IDENTITY-ART service ") + std::string (ticket);
+	std::string payload;
+	if (!Request (command, payload, false))
+	{
+		SetStatus ("Identity art unavailable", true);
+		return false;
+	}
+	auto art = i2p::tui::ParseIdentityArtPayload (payload);
+	if (!art || art->subject != subject ||
+		(!expectedIdentity.empty () && art->identity != expectedIdentity))
+	{
+		SetStatus ("Identity art unavailable", true);
+		return false;
+	}
+	m_IdentityArt.Show (std::move (*art));
+	m_Dirty = true;
+	return true;
 }
 
 void App::ParseAddressBook (const std::string & payload)
@@ -6986,6 +7015,13 @@ void App::DrawFooter (int height, int width)
 	line += m_Connected ? i2p::i18n::tr ("connected") : i2p::i18n::tr ("disconnected");
 	if (!m_Error.empty ()) line += " | " + m_Error;
 	line += " | " + std::string (i2p::i18n::tr ("socket")) + " " + m_Options.socketPath;
+	if (m_IdentityArt.Open ())
+	{
+		line += " | RandomArt | ";
+		line += i2p::i18n::tr ("Esc close");
+		PutLine (height - 1, line, width, m_Theme.Attributes (ThemeRole::StatusBar));
+		return;
+	}
 	if (m_Tab == Tab::Torrents)
 		line += i2p::i18n::tr (
 			" | Enter detail Esc/q back a/A add n/N create t/T trackers p pause/resume R reannounce "
@@ -7000,6 +7036,7 @@ void App::DrawFooter (int height, int width)
 	else if (m_Tab == Tab::Status)
 	{
 		line += i2p::i18n::tr (" | D dashboard");
+		line += i2p::i18n::tr (" | i identity art");
 		line += " | w ";
 		line += i2p::i18n::tr ("Network settings");
 		line += " W ";
@@ -7940,6 +7977,34 @@ void App::DrawDestinations (int top, int height, int width)
 		PutLine (row, "  " + std::string (rowAt (i)), width);
 }
 
+void App::DrawIdentityArt (int top, int height, int width)
+{
+	const auto * art = m_IdentityArt.Get ();
+	if (!art) return;
+	int row = top;
+	const std::string identity = art->identity +
+		(art->subject == i2p::tui::IdentityArtSubject::Service ? ".b32.i2p" : "");
+	const auto identityLines = WrapUtf8 (SanitizeText (identity), width);
+	if (!i2p::tui::IdentityArtFits (width, height, identityLines.size ()))
+	{
+		PutLine (row++, i2p::i18n::tr ("Terminal too small"), width, m_Theme.Attributes (ThemeRole::Error));
+		if (row < top + height) PutLine (row, i2p::i18n::tr ("Esc close"), width);
+		return;
+	}
+	const auto title = art->subject == i2p::tui::IdentityArtSubject::Router
+		? i2p::i18n::tr ("Router identity")
+		: i2p::i18n::tr ("Destination");
+	const std::string heading = std::string (title) + " · RandomArt · Esc";
+	PutLine (row++, heading, width, m_Theme.Attributes (ThemeRole::Primary));
+	for (const auto & line : identityLines) PutLine (row++, line, width);
+	PutLine (row++,
+		i2p::i18n::tr ("Visual aid only, not identity proof. Verify the full address above."), width,
+		m_Theme.Attributes (ThemeRole::Muted));
+	for (const auto & line : art->lines) PutLine (row++, i2p::tui::IdentityArtDisplayLine (line), width);
+	if (row < top + height)
+		PutLine (row, i2p::i18n::tr ("Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
+}
+
 void App::DrawServices (int top, int height, int width)
 {
 	int row = top;
@@ -8066,7 +8131,7 @@ void App::DrawServices (int top, int height, int width)
 	}
 	const std::string hint = m_ServiceGroup.empty ()
 		? std::string (i2p::i18n::tr ("P pools")) + "  " + std::string (i2p::i18n::tr ("u User-Agent, U main proxy")) + "  " +
-			std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address"))
+			std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address/art"))
 			+ "  " + std::string (i2p::i18n::tr ("g HTTP gzip, G main proxy"))
 			+ "  " + std::string (i2p::i18n::tr ("o check offline signature"))
 		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
@@ -8273,6 +8338,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  s / S                   graceful / immediate shutdown (confirmed; S requires SHUTDOWN)",
 		"  c                       cancel a pending graceful shutdown", "  b / %",
 		"  t                       toggle transit tunnel acceptance (confirmed)",
+		"  i                       show router RandomArt (visual aid, not proof)",
 		"  The bandwidth history keeps the last 60 fifteen-second samples.", "", "  Connections (0)",
 		"  Up/Down, PgUp/PgDn      scroll established transport sessions",
 		"  t                       toggle transit tunnel acceptance (confirmed)", "", "  NetDb (5)",
@@ -8283,6 +8349,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  O                       reopen the daemon log file", "  /                       filter records by text",
 		"  c                       clear the log filter", "", "  Services (v)",
 		"  Up/Down, PgUp/PgDn      select a configured client or server tunnel",
+		"  p                       show address and RandomArt for the selected public server",
 		"  s / x                   start / stop the selected tunnel (confirmed)",
 		"  The protocol/proxy table below is display-only and bounded.",
 		"  NetDb (5) also shows e   reseed phase, last error and last success; e requests a reseed",
@@ -9013,6 +9080,11 @@ void App::Draw ()
 			terminal::Move (1, 0);
 			terminal::Put (i2p::i18n::tr ("Prompt suspended; Esc cancels"), std::max (0, width));
 		}
+		else if (m_IdentityArt.Open () && height > 1)
+		{
+			terminal::Move (1, 0);
+			terminal::Put (i2p::i18n::tr ("Esc close"), std::max (0, width));
+		}
 		terminal::SetAttribute (terminal::ATTR_NORMAL);
 		terminal::Refresh ();
 		m_Dirty = false;
@@ -9025,6 +9097,14 @@ void App::Draw ()
 	DrawFooter (height, width);
 	const int top = 2;
 	const int contentHeight = height - 4;
+	if (m_IdentityArt.Open ())
+	{
+		DrawIdentityArt (top, contentHeight, width);
+		DrawTorrentStatusLine (height, width);
+		terminal::Refresh ();
+		m_Dirty = false;
+		return;
+	}
 	switch (m_Tab)
 	{
 	case Tab::Status:
@@ -9099,6 +9179,12 @@ void App::HandleKey (int key)
 	if (m_Prompt != PromptKind::None)
 	{
 		HandlePromptKey (key);
+		return;
+	}
+	if (m_IdentityArt.Open ())
+	{
+		m_Dirty = true;
+		m_IdentityArt.CloseOnKey (key);
 		return;
 	}
 	if (m_Tab == Tab::Services && m_PoolsOpen)
@@ -10019,14 +10105,10 @@ void App::HandleKey (int key)
 		case 'p':
 		{
 			const auto * item = SelectedTunnelService ();
-			if (!item || (item->kind != "server" && item->kind != "http" && item->kind != "irc" &&
-				item->kind != "httpbidirserver" && item->kind != "udpserver" && item->kind != "streamrserver") ||
-				item->destination.size () != 52 ||
-				item->destination.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") != std::string::npos ||
-				(item->destination.back () != 'a' && item->destination.back () != 'q')) return;
-			m_ServiceHeading = "B32 · Esc";
-			m_ServiceDetail = item->destination + ".b32.i2p";
-			m_Dirty = true;
+			if (!item || !i2p::tui::IsPublicIdentityArtServiceKind (item->kind) ||
+				!i2p::tui::AddressLabel (item->destination) || !i2p::tui::TunnelTicket (item->ticket))
+				return;
+			LoadIdentityArt (i2p::tui::IdentityArtSubject::Service, item->ticket, item->destination);
 			return;
 		}
 		case 'o':
@@ -10263,6 +10345,9 @@ void App::HandleKey (int key)
 		case 'o':
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
+		case 'i':
+			LoadIdentityArt (i2p::tui::IdentityArtSubject::Router, { }, Field ("router.hash"));
+			return;
 		case 'G':
 			m_RatePeriod = (m_RatePeriod + 1) % (Field ("rates.4.in").empty () ? 7u : 9u);
 			return;

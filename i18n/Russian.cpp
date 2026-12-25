@@ -161,7 +161,7 @@ namespace i18n
 			{ "Batch unavailable. Refresh before retrying.", "Группа недоступна. Обновите список перед повтором." },
 			{ "b mark", "b отметить" },
 			{ "b mark, B clear, + start, - stop, R restart", "b отметить, B очистить, + пуск, - стоп, R перезапуск" },
-			{ "b mark, c TLS, p address", "b отметить, c TLS, p адрес" },
+			{ "b mark, c TLS, p address/art", "b отметить, c TLS, p адрес/арт" },
 			{ "Backend TLS", "TLS сервера назначения" },
 			{ "Backend TLS disabled", "TLS сервера назначения отключён" },
 			{ "Default trust store", "Стандартное хранилище доверия" },
@@ -1294,6 +1294,15 @@ namespace i18n
 			{ "Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): ", "Идентификатор и состояние службы (sam|bob|i2cp|i2pcontrol ON|OFF): " },
 			{ "Run Sybil analysis including all routers? [y/N] ", "Запустить анализ Sybil для всех маршрутизаторов? [д/Н] " },
 			{ "Run Sybil analysis? [y/N] ", "Запустить анализ Sybil? [д/Н] " },
+			{ "Visual aid only, not identity proof. Verify the full address above.",
+				"Только визуальная подсказка, не доказательство идентичности. Проверьте полный адрес выше." },
+			{ "Esc close", "Esc закрыть" },
+			{ "Identity art unavailable", "Арт идентичности недоступен" },
+			{ " | i identity art", " | i арт идентичности" },
+			{ "i                       show router RandomArt (visual aid, not proof)",
+				"i                       показать RandomArt роутера (визуальная подсказка, не доказательство)" },
+			{ "p                       show address and RandomArt for the selected public server",
+				"p                       показать адрес и RandomArt выбранного публичного сервера" },
 		};
 
 		static const std::map<std::string, std::vector<std::string>> plurals {

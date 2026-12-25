@@ -31,6 +31,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -46,6 +47,7 @@
 #include "ClientContext.h"
 #include "Config.h"
 #include "Expected.h"
+#include "Identicon.h"
 #include "I2PService.h"
 #include "I2PTunnel.h"
 #include "Log.h"
@@ -81,6 +83,12 @@ namespace tui
 	static_assert (i2p::util::ClockDiagnostics::MaxConsensusAgeSeconds
 			== i2p::tui::CLOCK_MAX_CONSENSUS_AGE_SECONDS,
 		"TUI and clock consensus bounds must match");
+	static_assert (i2p::tui::IDENTITY_ART_LINE_COUNT == i2p::identicon::RANDOMART_FIELD_HEIGHT + 2,
+		"TUI identity art line count must match the renderer frame");
+	static_assert (i2p::tui::IDENTITY_ART_LINE_COLUMNS == i2p::identicon::RANDOMART_FIELD_WIDTH + 2,
+		"TUI identity art columns must match the renderer frame");
+	static_assert (i2p::tui::IDENTITY_ART_MAX_RENDERED_BYTES == i2p::identicon::RANDOMART_MAX_OUTPUT_BYTES,
+		"TUI identity art bound must match the renderer output bound");
 #ifndef NO_TORRENTS
 	// The comment page size and text bounds are declared once by the
 	// protocol and once by the snapshot helper; a mismatch would either
@@ -1380,6 +1388,51 @@ namespace tui
 			return payload;
 		}
 
+		std::optional<i2p::data::IdentHash> ResolveIdentityArtRouterHash ()
+		{
+			if (const auto snapshot = i2p::context.GetRouterInfoSnapshot ())
+				return snapshot->GetIdentHash ();
+			if (const auto identity = i2p::context.GetIdentity ())
+				return identity->GetIdentHash ();
+			return std::nullopt;
+		}
+
+		std::optional<i2p::data::IdentHash> ResolveIdentityArtServiceHash (std::string_view ticket)
+		{
+			if (!TunnelTicket (ticket)) return std::nullopt;
+			for (const auto & row : i2p::client::context.TunnelInventory ())
+			{
+				if (row.ticket != ticket) continue;
+				// Only live public server rows with a canonical 32-byte
+				// destination hash can produce RandomArt.
+				if (!IsPublicIdentityArtServiceKind (row.kind) || !AddressLabel (row.destination))
+					return std::nullopt;
+				i2p::data::IdentHash hash;
+				if (hash.FromBase32 (row.destination) != i2p::data::IdentHash::len) return std::nullopt;
+				if (hash.IsZero () || hash.ToBase32 () != row.destination) return std::nullopt;
+				return hash;
+			}
+			return std::nullopt;
+		}
+
+		std::string BuildIdentityArt (const Request & query)
+		{
+			const auto resolved = query.identityArtSubject == IdentityArtSubject::Router
+				? ResolveIdentityArtRouterHash ()
+				: ResolveIdentityArtServiceHash (query.argument);
+			if (!resolved || resolved->IsZero ()) return {};
+			const auto & hash = *resolved;
+			const auto rendered = i2p::identicon::RenderRandomArt (
+				std::span<const uint8_t> (hash.data (), i2p::data::IdentHash::len), "SHA", 256, false, { });
+			if (!rendered) return {};
+			const auto identity = query.identityArtSubject == IdentityArtSubject::Router
+				? hash.ToBase64 ()
+				: hash.ToBase32 ();
+			const auto payload = EncodeIdentityArtPayload (query.identityArtSubject, identity, *rendered);
+			if (!payload) return {};
+			return *payload;
+		}
+
 		std::string BuildAddressBook (uint32_t limit)
 		{
 			std::string payload;
@@ -2531,6 +2584,13 @@ namespace tui
 				return makeOk (TunnelReportPage (static_cast<int32_t> (request->adminValue),
 					static_cast<size_t> (request->after)));
 			case RequestType::Services: return makeOk (BuildServices (request->limit));
+			case RequestType::IdentityArt:
+			{
+				auto payload = BuildIdentityArt (*request);
+				if (payload.empty ())
+					return { MakeErrorResponse (ErrorCode::BadArgument, "identity art unavailable"), false };
+				return makeOk (std::move (payload));
+			}
 			case RequestType::HostsBegin:
 			case RequestType::HostsPart:
 			case RequestType::HostsExport:

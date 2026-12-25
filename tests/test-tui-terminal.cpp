@@ -413,6 +413,77 @@ static void TestStatusClockDetail ()
 	assert (payload.size () < i2p::tui::MAX_RESPONSE_PAYLOAD);
 }
 
+static void TestIdentityArtPresentation ()
+{
+	using i2p::tui::IdentityArtFits;
+	using i2p::tui::IdentityArtResponse;
+	using i2p::tui::IdentityArtSubject;
+	using i2p::tui::IdentityArtView;
+	using i2p::tui::ParseIdentityArtPayload;
+	using i2p::tui::EncodeIdentityArtPayload;
+	using i2p::tui::IdentityArtDisplayLine;
+
+	static_assert (i2p::tui::IDENTITY_ART_LINE_COUNT == 11);
+	static_assert (i2p::tui::IDENTITY_ART_LINE_COLUMNS == 19);
+	static_assert (i2p::tui::IDENTITY_ART_REQUIRED_COLUMNS == 21);
+
+	std::string rendered = "+--[ SHA  256]----+\n";
+	for (int i = 0; i < 9; ++i) rendered += "|" + std::string (17, '.') + "|\n";
+	rendered += "+" + std::string (17, '-') + "+\n";
+	const std::string identity (52, 'a');
+	auto payload = EncodeIdentityArtPayload (IdentityArtSubject::Service, identity, rendered);
+	assert (payload && payload->size () <= i2p::tui::IDENTITY_ART_MAX_RESPONSE_BYTES);
+	auto parsed = ParseIdentityArtPayload (*payload);
+	assert (parsed && parsed->subject == IdentityArtSubject::Service && parsed->identity == identity);
+
+	// Fixed 11x19 layout: each display row is exactly 21 columns (two
+	// prefix columns plus the 19 art columns), never wrapped or clipped.
+	for (const auto & line : parsed->lines)
+	{
+		const auto display = IdentityArtDisplayLine (line);
+		assert (display.size () == i2p::tui::IDENTITY_ART_REQUIRED_COLUMNS);
+		assert (display.compare (0, 2, "  ") == 0);
+		assert (display.compare (2, 19, line) == 0);
+		assert (display.find ('\n') == std::string::npos);
+	}
+	assert (IdentityArtDisplayLine ("short").empty ());
+	assert (IdentityArtDisplayLine (std::string (20, '.')).empty ());
+	std::string ansi = "|";
+	ansi.append (16, '.');
+	ansi.push_back ('\x1b');
+	ansi.push_back ('|');
+	assert (ansi.size () == 19 && !IdentityArtResponse::ValidLine (ansi));
+	const std::string html = "|" + std::string (17, '<') + "|";
+	assert (IdentityArtResponse::ValidLine (html));
+	assert (IdentityArtDisplayLine (html) == "  " + html);
+
+	// Narrow/short terminals fall back; identity wrapping consumes extra
+	// rows, and the art rows are never squeezed.
+	assert (IdentityArtFits (21, 15));
+	assert (!IdentityArtFits (20, 15));
+	assert (!IdentityArtFits (21, 14));
+	assert (!IdentityArtFits (21, -1));
+	assert (IdentityArtFits (40, 16, 2));
+	assert (!IdentityArtFits (40, 15, 2));
+	assert (!IdentityArtFits (40, 20, 0));
+
+	// Modal close and resize contract. Resizing leaves the loaded art in
+	// place; the next draw recomputes the fit and may show the fallback.
+	IdentityArtView view;
+	assert (!view.Open () && !view.CloseOnKey (27));
+	view.Show (*parsed);
+	assert (view.Open () && view.Get () && view.Get ()->identity == identity);
+	assert (!view.CloseOnKey ('x') && view.Open ());
+	assert (!view.CloseOnKey (KEY_DOWN) && view.Open ());
+	assert (!IdentityArtFits (18, 20) && view.Open ());
+	assert (IdentityArtFits (40, 20) && view.Open ());
+	assert (view.CloseOnKey (27) && !view.Open () && !view.Get ());
+	view.Show (*parsed);
+	assert (view.CloseOnKey ('q') && !view.Open ());
+	view.Show (*parsed);
+	assert (view.CloseOnKey ('Q') && !view.Open ());
+}
+
 int main ()
 {
 	i2p::tui::Dashboard layout;
@@ -455,5 +526,6 @@ int main ()
 	TestUtf8Backspace ();
 	TestPromptLimit ();
 	TestStatusClockDetail ();
+	TestIdentityArtPresentation ();
 	return 0;
 }

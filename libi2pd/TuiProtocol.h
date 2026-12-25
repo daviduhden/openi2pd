@@ -336,6 +336,39 @@ namespace tui
 		Cancel
 	};
 
+	// IDENTITY-ART response bounds: fixed 11x19 ASCII lines and a
+	// bounded frame payload well below MAX_RESPONSE_PAYLOAD.
+	inline constexpr size_t IDENTITY_ART_LINE_COUNT = 11;
+	inline constexpr size_t IDENTITY_ART_LINE_COLUMNS = 19;
+	inline constexpr size_t IDENTITY_ART_MAX_RENDERED_BYTES = 4096;
+	inline constexpr size_t IDENTITY_ART_MAX_RESPONSE_BYTES = 8 * 1024;
+	inline constexpr size_t IDENTITY_ART_PREFIX_COLUMNS = 2;
+	inline constexpr size_t IDENTITY_ART_REQUIRED_COLUMNS = IDENTITY_ART_PREFIX_COLUMNS + IDENTITY_ART_LINE_COLUMNS;
+	inline constexpr size_t IDENTITY_ART_CHROME_ROWS = 4; // title, identity, note, hint
+	static_assert (IDENTITY_ART_MAX_RENDERED_BYTES <= IDENTITY_ART_MAX_RESPONSE_BYTES,
+		"RandomArt output must fit the response payload bound");
+	static_assert (IDENTITY_ART_MAX_RESPONSE_BYTES < MAX_RESPONSE_PAYLOAD,
+		"identity art response must fit the protocol payload ceiling");
+
+	/// Public identity subjects accepted by IDENTITY-ART.
+	enum class IdentityArtSubject : uint8_t
+	{
+		Router = 0,
+		Service
+	};
+
+	inline std::string_view IdentityArtSubjectName (IdentityArtSubject subject) noexcept
+	{
+		return subject == IdentityArtSubject::Router ? "router" : "service";
+	}
+
+	/// Only public server tunnel kinds publish a destination identity.
+	inline bool IsPublicIdentityArtServiceKind (std::string_view kind) noexcept
+	{
+		return kind == "server" || kind == "http" || kind == "irc" || kind == "httpbidirserver"
+			|| kind == "udpserver" || kind == "streamrserver";
+	}
+
 	/// Closed set of built-in client services addressable by ADMIN SERVICE-SET.
 	/// Runtime state is ephemeral until restart and never rewrites configuration.
 	enum class AdminServiceId : uint8_t
@@ -380,6 +413,7 @@ namespace tui
 		NetDbLeaseSets,
 		Destinations,
 		Services,
+		IdentityArt,
 		Logs,
 		Config, // bounded, typed snapshot of allowlisted options
 		ConfigPreview, // validate one live or restart option without writing
@@ -535,6 +569,7 @@ namespace tui
 		bool enabled = false;
 		AdminShutdownMode shutdownMode = AdminShutdownMode::Graceful; // ADMIN SHUTDOWN
 		AdminServiceId adminService = AdminServiceId::Sam; // ADMIN SERVICE-SET
+		IdentityArtSubject identityArtSubject = IdentityArtSubject::Router; // IDENTITY-ART
 		// ADMIN BANDWIDTH: ASCII class; ADMIN SHARE: percent;
 		// ADMIN LOGLEVEL: zero-based index into the fixed level table.
 		uint32_t adminValue = 0;
@@ -1628,6 +1663,34 @@ namespace tui
 				if (!limit) return i2p::unexpected (limit.error ());
 				request.limit = *limit;
 			}
+		}
+		else if (command == "IDENTITY-ART")
+		{
+			// Read-only visual aid for a public identity. A service is
+			// addressed only by its live opaque ticket: arbitrary hash,
+			// destination or key text is never accepted or echoed.
+			const auto subject = detail::NextToken (rest);
+			if (subject == "router")
+			{
+				auto trailing = detail::RejectTrailing (rest);
+				if (trailing) return i2p::unexpected (*trailing);
+				request.identityArtSubject = IdentityArtSubject::Router;
+			}
+			else if (subject == "service")
+			{
+				const auto ticket = detail::NextToken (rest);
+				if (!TunnelTicket (ticket))
+					return i2p::unexpected (
+						ProtocolError { ErrorCode::BadArgument, "invalid service ticket" });
+				auto trailing = detail::RejectTrailing (rest);
+				if (trailing) return i2p::unexpected (*trailing);
+				request.identityArtSubject = IdentityArtSubject::Service;
+				request.argument = std::string (ticket);
+			}
+			else
+				return i2p::unexpected (
+					ProtocolError { ErrorCode::BadArgument, "identity art expects router or service" });
+			request.type = RequestType::IdentityArt;
 		}
 		else if (command == "LOGS")
 		{
@@ -3113,6 +3176,189 @@ namespace tui
 		if (value == "1") return true;
 		if (value == "0") return false;
 		return std::nullopt;
+	}
+
+	/*
+	 * IDENTITY-ART response payload (strict, read-only visual aid):
+	 *   art.subject=router|service
+	 *   art.identity=canonical 44-char I2P base64 router hash or
+	 *                canonical 52-char lowercase base32 destination hash
+	 *   art.count=11
+	 *   art.line.0=... art.line.10=...
+	 * Exactly 11 printable-ASCII lines of 19 columns; total payload is
+	 * bounded to 8 KiB. Unknown, duplicate, missing or malformed fields
+	 * are rejected. The art is a visual aid only, not identity proof;
+	 * the full identity remains visible beside it in the TUI view.
+	 */
+	struct IdentityArtResponse
+	{
+		IdentityArtSubject subject = IdentityArtSubject::Router;
+		std::string identity;
+		std::array<std::string, IDENTITY_ART_LINE_COUNT> lines { };
+
+		static bool ValidLine (std::string_view line) noexcept
+		{
+			if (line.size () != IDENTITY_ART_LINE_COLUMNS) return false;
+			for (const char ch : line)
+			{
+				const auto byte = static_cast<unsigned char> (ch);
+				if (byte < 0x20 || byte > 0x7e) return false;
+			}
+			return true;
+		}
+
+		static bool ValidIdentity (IdentityArtSubject subject, std::string_view identity) noexcept
+		{
+			if (subject == IdentityArtSubject::Router)
+			{
+				if (identity.size () != 44 || identity.back () != '=') return false;
+				auto base64Index = [] (char ch) noexcept -> int
+				{
+					if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+					if (ch >= 'a' && ch <= 'z') return ch - 'a' + 26;
+					if (ch >= '0' && ch <= '9') return ch - '0' + 52;
+					if (ch == '-') return 62;
+					if (ch == '~') return 63;
+					return -1;
+				};
+				for (size_t i = 0; i < 43; ++i)
+					if (base64Index (identity[i]) < 0) return false;
+				// The final data character carries two padding bits.
+				return base64Index (identity[42]) % 4 == 0;
+			}
+			return AddressLabel (identity);
+		}
+	};
+
+	/// Fixed-width display row for one validated art line. Invalid lines
+	/// return empty rather than a wrapped or clipped approximation.
+	inline std::string IdentityArtDisplayLine (std::string_view line)
+	{
+		if (!IdentityArtResponse::ValidLine (line)) return { };
+		return std::string (IDENTITY_ART_PREFIX_COLUMNS, ' ') + std::string (line);
+	}
+
+	/// Column/height gate for the art modal. The art lines are never
+	/// wrapped or split: a narrow or short terminal shows a fallback.
+	inline bool IdentityArtFits (int width, int height, size_t identityRows = 1) noexcept
+	{
+		if (width < static_cast<int> (IDENTITY_ART_REQUIRED_COLUMNS)) return false;
+		if (!identityRows || height < 0) return false;
+		if (identityRows > static_cast<size_t> (height)) return false;
+		const auto rows = IDENTITY_ART_CHROME_ROWS - 1 + identityRows + IDENTITY_ART_LINE_COUNT;
+		return static_cast<size_t> (height) >= rows;
+	}
+
+	/// Read-only modal state. Esc, q or Q closes it; other keys are
+	/// swallowed and a resize never discards the loaded art.
+	struct IdentityArtView
+	{
+		std::optional<IdentityArtResponse> content;
+
+		bool Open () const noexcept { return content.has_value (); }
+		const IdentityArtResponse * Get () const noexcept { return content ? &*content : nullptr; }
+		void Show (IdentityArtResponse value) { content = std::move (value); }
+		void Close () noexcept { content.reset (); }
+		bool CloseOnKey (int key) noexcept
+		{
+			if (!content) return false;
+			if (key != 27 && key != 'q' && key != 'Q') return false;
+			content.reset ();
+			return true;
+		}
+	};
+
+	/// Validate renderer output and serialize the deterministic frame
+	/// fields. Returns no value for a malformed line, identity or bound.
+	inline std::optional<std::string> EncodeIdentityArtPayload (
+		IdentityArtSubject subject, std::string_view identity, std::string_view rendered)
+	{
+		if (!IdentityArtResponse::ValidIdentity (subject, identity)) return std::nullopt;
+		if (rendered.empty () || rendered.size () > IDENTITY_ART_MAX_RENDERED_BYTES) return std::nullopt;
+		std::array<std::string_view, IDENTITY_ART_LINE_COUNT> lines { };
+		size_t offset = 0;
+		for (size_t i = 0; i < lines.size (); ++i)
+		{
+			const auto newline = rendered.find ('\n', offset);
+			if (newline == std::string_view::npos) return std::nullopt;
+			const auto line = rendered.substr (offset, newline - offset);
+			if (!IdentityArtResponse::ValidLine (line)) return std::nullopt;
+			lines[i] = line;
+			offset = newline + 1;
+		}
+		if (offset != rendered.size ()) return std::nullopt;
+		std::string payload;
+		AppendField (payload, "art.subject", IdentityArtSubjectName (subject));
+		AppendField (payload, "art.identity", identity);
+		AppendField (payload, "art.count", IDENTITY_ART_LINE_COUNT);
+		for (size_t i = 0; i < lines.size (); ++i)
+			AppendField (payload, "art.line." + std::to_string (i), lines[i]);
+		if (payload.size () > IDENTITY_ART_MAX_RESPONSE_BYTES) return std::nullopt;
+		return payload;
+	}
+
+	/// Strictly parse and validate one IDENTITY-ART payload.
+	inline std::optional<IdentityArtResponse> ParseIdentityArtPayload (std::string_view payload)
+	{
+		if (payload.empty () || payload.size () > IDENTITY_ART_MAX_RESPONSE_BYTES) return std::nullopt;
+		IdentityArtResponse result;
+		bool haveSubject = false, haveIdentity = false, haveCount = false;
+		std::array<bool, IDENTITY_ART_LINE_COUNT> haveLine { };
+		size_t fields = 0;
+		while (!payload.empty ())
+		{
+			const auto newline = payload.find ('\n');
+			if (newline == std::string_view::npos) return std::nullopt;
+			const auto line = payload.substr (0, newline);
+			payload.remove_prefix (newline + 1);
+			const auto equals = line.find ('=');
+			if (line.empty () || equals == std::string_view::npos || equals == 0 || equals > MAX_FIELD_NAME)
+				return std::nullopt;
+			const auto name = line.substr (0, equals);
+			if (!ValidFieldName (name)) return std::nullopt;
+			const auto value = UnescapeValue (line.substr (equals + 1));
+			++fields;
+			if (fields > IDENTITY_ART_LINE_COUNT + 3) return std::nullopt;
+			if (name == "art.subject")
+			{
+				if (haveSubject) return std::nullopt;
+				if (value == "router") result.subject = IdentityArtSubject::Router;
+				else if (value == "service") result.subject = IdentityArtSubject::Service;
+				else return std::nullopt;
+				haveSubject = true;
+			}
+			else if (name == "art.identity")
+			{
+				if (haveIdentity) return std::nullopt;
+				result.identity = value;
+				haveIdentity = true;
+			}
+			else if (name == "art.count")
+			{
+				if (haveCount || value != std::to_string (IDENTITY_ART_LINE_COUNT)) return std::nullopt;
+				haveCount = true;
+			}
+			else if (name.starts_with ("art.line."))
+			{
+				const auto indexText = name.substr (9);
+				const auto index = detail::ParseUnsigned (indexText);
+				if (!index || *index >= IDENTITY_ART_LINE_COUNT || indexText.empty ()
+					|| (indexText.size () > 1 && indexText.front () == '0'))
+					return std::nullopt;
+				const auto position = static_cast<size_t> (*index);
+				if (haveLine[position] || !IdentityArtResponse::ValidLine (value)) return std::nullopt;
+				result.lines[position] = value;
+				haveLine[position] = true;
+			}
+			else
+				return std::nullopt;
+		}
+		if (!haveSubject || !haveIdentity || !haveCount || fields != IDENTITY_ART_LINE_COUNT + 3)
+			return std::nullopt;
+		for (const bool seen : haveLine)
+			if (!seen) return std::nullopt;
+		if (!IdentityArtResponse::ValidIdentity (result.subject, result.identity)) return std::nullopt;
+		return result;
 	}
 
 	inline constexpr int64_t CLOCK_MAX_OFFSET_SECONDS = 3 * 24 * 3600;

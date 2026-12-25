@@ -156,7 +156,7 @@ namespace i18n
 			{ "Batch unavailable. Refresh before retrying.", "Lote no disponible. Actualiza antes de reintentar." },
 			{ "b mark", "b marcar" },
 			{ "b mark, B clear, + start, - stop, R restart", "b marcar, B limpiar, + iniciar, - detener, R reiniciar" },
-			{ "b mark, c TLS, p address", "b marcar, c TLS, p dirección" },
+			{ "b mark, c TLS, p address/art", "b marcar, c TLS, p dirección/arte" },
 			{ "Backend TLS", "TLS del destino" },
 			{ "Backend TLS disabled", "TLS del destino desactivado" },
 			{ "Default trust store", "Almacén de confianza predeterminado" },
@@ -1304,6 +1304,15 @@ namespace i18n
 			{ "Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): ", "Id de servicio y estado (sam|bob|i2cp|i2pcontrol ON|OFF): " },
 			{ "Run Sybil analysis including all routers? [y/N] ", "¿Ejecutar análisis Sybil incluyendo todos los routers? [s/N] " },
 			{ "Run Sybil analysis? [y/N] ", "¿Ejecutar análisis Sybil? [s/N] " },
+			{ "Visual aid only, not identity proof. Verify the full address above.",
+				"Solo ayuda visual, no prueba de identidad. Verifica la dirección completa de arriba." },
+			{ "Esc close", "Esc cerrar" },
+			{ "Identity art unavailable", "Arte de identidad no disponible" },
+			{ " | i identity art", " | i arte de identidad" },
+			{ "i                       show router RandomArt (visual aid, not proof)",
+				"i                       mostrar RandomArt del router (ayuda visual, no prueba)" },
+			{ "p                       show address and RandomArt for the selected public server",
+				"p                       mostrar dirección y RandomArt del servidor público seleccionado" },
 		};
 
 		static const std::map<std::string, std::vector<std::string>> plurals {

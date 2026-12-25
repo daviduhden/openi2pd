@@ -1915,6 +1915,166 @@ static void TestCommentPageBounds ()
 #endif
 }
 
+static std::string SampleIdentityArtRendered (int interiorLines = 9)
+{
+	std::string rendered = "+--[ SHA  256]----+\n";
+	for (int i = 0; i < interiorLines; ++i) rendered += "|" + std::string (17, '.') + "|\n";
+	rendered += "+" + std::string (17, '-') + "+\n";
+	return rendered;
+}
+
+static void TestIdentityArt ()
+{
+	static_assert (IDENTITY_ART_LINE_COUNT == 11);
+	static_assert (IDENTITY_ART_LINE_COLUMNS == 19);
+	static_assert (IDENTITY_ART_MAX_RENDERED_BYTES <= IDENTITY_ART_MAX_RESPONSE_BYTES);
+	static_assert (IDENTITY_ART_MAX_RESPONSE_BYTES < MAX_RESPONSE_PAYLOAD);
+	assert (IsPublicIdentityArtServiceKind ("server"));
+	assert (IsPublicIdentityArtServiceKind ("http"));
+	assert (IsPublicIdentityArtServiceKind ("irc"));
+	assert (IsPublicIdentityArtServiceKind ("httpbidirserver"));
+	assert (IsPublicIdentityArtServiceKind ("udpserver"));
+	assert (IsPublicIdentityArtServiceKind ("streamrserver"));
+	for (const auto kind : { "client", "ircclient", "httpproxy", "socksproxy", "sam", "torrents", "" })
+		assert (!IsPublicIdentityArtServiceKind (kind));
+
+	// Strict read-only request grammar. Service rows use the live opaque
+	// ticket; arbitrary hashes, destinations and keys are never accepted.
+	const std::string ticket (32, 'a');
+	auto router = ParseRequest ("I2PDTUI/1 IDENTITY-ART router");
+	assert (router && router->type == RequestType::IdentityArt);
+	assert (router->identityArtSubject == IdentityArtSubject::Router && router->argument.empty ());
+	auto service = ParseRequest ("I2PDTUI/1 IDENTITY-ART service " + ticket);
+	assert (service && service->type == RequestType::IdentityArt);
+	assert (service->identityArtSubject == IdentityArtSubject::Service);
+	assert (service->argument == ticket);
+	const std::string marker = "SECRET_OPERAND_MARKER";
+	const std::string b32 (52, 'a');
+	const std::string upperTicket (32, 'A');
+	const std::string base64Identity = std::string (43, 'A') + "=";
+	const std::string destination (516, 'A');
+	for (const auto & bad : { std::string (), std::string ("router extra"), std::string ("ROUTER"),
+			 std::string ("service"), std::string ("service " + ticket + " extra"), std::string ("service " + upperTicket),
+			 std::string ("service " + std::string (31, 'a')), std::string ("service " + std::string (33, 'a')),
+			 std::string ("service " + b32), std::string ("service " + base64Identity),
+			 std::string ("service " + destination), std::string ("service " + marker),
+			 std::string ("service ") + marker, std::string ("service " + ticket + "\nQUIT") })
+	{
+		auto rejected = ParseRequest ("I2PDTUI/1 IDENTITY-ART " + bad);
+		assert (!rejected);
+		assert (rejected.error ().message.find (marker) == std::string_view::npos);
+		assert (rejected.error ().message.find (ticket) == std::string_view::npos);
+	}
+	std::string overlong = "I2PDTUI/1 IDENTITY-ART service ";
+	overlong.append (MAX_REQUEST_LINE, 'a');
+	auto tooLong = ParseRequest (overlong);
+	assert (!tooLong && tooLong.error ().code == ErrorCode::MalformedRequest);
+
+	// The response is a strict bounded encoding of the 11x19 renderer.
+	const std::string rendered = SampleIdentityArtRendered ();
+	const std::string serviceIdentity (52, 'a');
+	const std::string routerIdentity = std::string (43, 'A') + "=";
+	auto servicePayload = EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, rendered);
+	assert (servicePayload && servicePayload->size () <= IDENTITY_ART_MAX_RESPONSE_BYTES);
+	assert (servicePayload->starts_with ("art.subject=service\nart.identity=" + serviceIdentity + "\nart.count=11\n"));
+	auto parsedService = ParseIdentityArtPayload (*servicePayload);
+	assert (parsedService && parsedService->subject == IdentityArtSubject::Service);
+	assert (parsedService->identity == serviceIdentity);
+	assert (parsedService->lines[0] == "+--[ SHA  256]----+");
+	assert (parsedService->lines[10] == "+" + std::string (17, '-') + "+");
+	for (const auto & line : parsedService->lines) assert (IdentityArtResponse::ValidLine (line));
+	auto routerPayload = EncodeIdentityArtPayload (IdentityArtSubject::Router, routerIdentity, rendered);
+	assert (routerPayload && routerPayload->size () <= IDENTITY_ART_MAX_RESPONSE_BYTES);
+	auto parsedRouter = ParseIdentityArtPayload (*routerPayload);
+	assert (parsedRouter && parsedRouter->subject == IdentityArtSubject::Router);
+	assert (parsedRouter->identity == routerIdentity);
+
+	// Canonical identity encodings only.
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Router, serviceIdentity, rendered));
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, routerIdentity, rendered));
+	assert (!EncodeIdentityArtPayload (
+		IdentityArtSubject::Service, std::string (51, 'a') + "b", rendered));
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, std::string (52, 'A'), rendered));
+	assert (!EncodeIdentityArtPayload (
+		IdentityArtSubject::Router, std::string (42, 'A') + "B=", rendered));
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Router, std::string (43, 'A'), rendered));
+
+	// Renderer output bounds: exact line count/width, printable ASCII,
+	// LF termination and the 4096-byte ceiling.
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, ""));
+	assert (!EncodeIdentityArtPayload (
+		IdentityArtSubject::Service, serviceIdentity, SampleIdentityArtRendered (8)));
+	assert (!EncodeIdentityArtPayload (
+		IdentityArtSubject::Service, serviceIdentity, SampleIdentityArtRendered (10)));
+	std::string noTerminator = rendered;
+	noTerminator.pop_back ();
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, noTerminator));
+	std::string crlf = rendered;
+	for (size_t pos = 0; (pos = crlf.find ('\n', pos)) != std::string::npos; pos += 2)
+		crlf.replace (pos, 1, "\r\n");
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, crlf));
+	std::string shortLine = rendered;
+	shortLine.replace (shortLine.find ("|.................|"), 19, "|................|");
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, shortLine));
+	std::string ansiLine = rendered;
+	ansiLine[ansiLine.find ("|.................|") + 1] = '\x1b';
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, ansiLine));
+	std::string nonAscii = rendered;
+	nonAscii[nonAscii.find ("|.................|") + 1] = '\x80';
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, nonAscii));
+	std::string oversized = rendered;
+	oversized.append (5000, 'x');
+	assert (!EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, oversized));
+	// Printable markup is data, not interpreted, and survives unchanged.
+	std::string htmlRendered = rendered;
+	htmlRendered.replace (
+		htmlRendered.find ("|.................|"), 19, "|" + std::string (17, '<') + "|");
+	auto htmlPayload = EncodeIdentityArtPayload (IdentityArtSubject::Service, serviceIdentity, htmlRendered);
+	assert (htmlPayload);
+	auto htmlParsed = ParseIdentityArtPayload (*htmlPayload);
+	assert (htmlParsed && htmlParsed->lines[1] == "|" + std::string (17, '<') + "|");
+
+	// Malformed responses fail closed: missing/duplicate/unknown fields,
+	// wrong count, broken lines, CRLF, truncation and payload overflow.
+	const auto replaceOnce = [] (std::string text, std::string_view from, std::string_view to)
+	{
+		const auto pos = text.find (from);
+		assert (pos != std::string::npos);
+		text.replace (pos, from.size (), to);
+		return text;
+	};
+	for (const auto & bad : { std::string (),
+			 replaceOnce (*servicePayload, "art.count=11\n", ""),
+			 replaceOnce (*servicePayload, "art.count=11\n", "art.count=12\n"),
+			 replaceOnce (*servicePayload, "art.count=11\n", "art.count=11\nextra=1\n"),
+			 replaceOnce (*servicePayload, "art.subject=service\n", "art.subject=bad\n"),
+			 replaceOnce (*servicePayload, "art.identity=" + serviceIdentity,
+				 "art.identity=" + routerIdentity),
+			 replaceOnce (*servicePayload, serviceIdentity, std::string (52, 'A')),
+			 replaceOnce (*servicePayload, "\n", "\r\n"),
+			 replaceOnce (*servicePayload, "|.................|", "|................|"),
+			 (*servicePayload).substr (0, servicePayload->size () - 1),
+			 std::string (IDENTITY_ART_MAX_RESPONSE_BYTES + 1, 'a') })
+		assert (!ParseIdentityArtPayload (bad));
+	std::string duplicate = *servicePayload;
+	duplicate += "art.subject=service\n";
+	assert (!ParseIdentityArtPayload (duplicate));
+	std::string ansiPayload = *servicePayload;
+	const auto interior = ansiPayload.find (std::string (17, '.'));
+	assert (interior != std::string::npos);
+	ansiPayload[interior] = '\x1b';
+	assert (!ParseIdentityArtPayload (ansiPayload));
+
+	// Framing stays well below the protocol payload ceiling.
+	auto frame = MakeResponse (ResponseStatus::Ok, *routerPayload);
+	const auto newline = frame.find ('\n');
+	assert (newline != std::string::npos);
+	auto header = ParseResponseHeader (std::string_view (frame).substr (0, newline));
+	assert (header && header->payloadSize == routerPayload->size ());
+	assert (header->payloadSize <= MAX_RESPONSE_PAYLOAD);
+	assert (frame.substr (newline + 1) == *routerPayload);
+}
+
 int main ()
 {
 	// Flush constant phase names before executing each check. A native
@@ -1940,6 +2100,7 @@ int main ()
 	run ("config-requests", &TestConfigRequests);
 	run ("torrent-requests", &TestTorrentRequests);
 	run ("comment-page-bounds", &TestCommentPageBounds);
+	run ("identity-art", &TestIdentityArt);
 	run ("response-header", &TestResponseHeader);
 	run ("framing", &TestFraming);
 	run ("clock-diagnostics", &TestClockDiagnostics);

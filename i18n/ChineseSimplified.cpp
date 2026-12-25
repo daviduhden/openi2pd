@@ -155,7 +155,7 @@ namespace i18n
 			{ "Batch unavailable. Refresh before retrying.", "批处理不可用。重试前请刷新。" },
 			{ "b mark", "b 标记" },
 			{ "b mark, B clear, + start, - stop, R restart", "b 标记，B 清除，+ 启动，- 停止，R 重启" },
-			{ "b mark, c TLS, p address", "b 标记，c TLS，p 地址" },
+			{ "b mark, c TLS, p address/art", "b 标记，c TLS，p 地址/图案" },
 			{ "Backend TLS", "目标服务 TLS" },
 			{ "Backend TLS disabled", "目标服务 TLS 已禁用" },
 			{ "Default trust store", "默认信任库" },
@@ -1236,6 +1236,15 @@ namespace i18n
 			{ "Service id and state (sam|bob|i2cp|i2pcontrol ON|OFF): ", "服务标识与状态（sam|bob|i2cp|i2pcontrol ON|OFF）： " },
 			{ "Run Sybil analysis including all routers? [y/N] ", "对所有路由器运行 Sybil 分析？[y/N] " },
 			{ "Run Sybil analysis? [y/N] ", "运行 Sybil 分析？[y/N] " },
+			{ "Visual aid only, not identity proof. Verify the full address above.",
+				"仅作视觉辅助，不能证明身份。请核对上方完整地址。" },
+			{ "Esc close", "Esc 关闭" },
+			{ "Identity art unavailable", "身份图案不可用" },
+			{ " | i identity art", " | i 身份图案" },
+			{ "i                       show router RandomArt (visual aid, not proof)",
+				"i                       显示路由器 RandomArt（仅视觉辅助，不作证明）" },
+			{ "p                       show address and RandomArt for the selected public server",
+				"p                       显示所选公共服务器的地址和 RandomArt" },
 		};
 
 		static const std::map<std::string, std::vector<std::string>> plurals {
