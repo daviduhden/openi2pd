@@ -64,7 +64,7 @@ namespace daemon
 			return result;
 		}
 
-		i2p::data::SybilFamilyStatus MapFamilyStatus (FamilyVerificationStatus status)
+		i2p::data::SybilFamilyStatus MapFamilyStatus (i2p::data::FamilyVerificationStatus status)
 		{
 			switch (status)
 			{
