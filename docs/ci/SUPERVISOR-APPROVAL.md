@@ -1,0 +1,89 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: CI supervisor approval model.
+-->
+
+# Supervisor approval model
+
+All repository-owned GitHub Actions workflows are manual-only. A
+`workflow_dispatch` run is an explicit human decision; agent sessions do
+not dispatch, rerun, cancel or watch workflows, and a push never starts
+automatic validation. Dedicated `reusable-*.yml` workflows may declare
+`workflow_call` only when a manual entry workflow invokes them.
+
+## Roles
+
+- **Development agents** investigate, implement, review statically, write
+  regression tests and workflows, update documentation, and may create
+  authorized commits and pushes. They never run compilers, build
+  configuration, tests, sanitizers, fuzzers, Gradle, package managers,
+  project scripts, or validation workflows.
+- **Supervisor** selects the workflow, exact commit SHA, inputs,
+  platform matrix, external Java reference revision and timeout, then
+  approves and evaluates the dynamic evidence. An earlier approval is
+  valid only for the recorded run and revision.
+- **GitHub environment reviewers** hold the remote execution gate for
+  jobs that consume protected environments or signing credentials. The
+  `android-openi2pd-release` environment already requires an explicit
+  reviewer and branch policy for Android signing.
+
+## Remote configuration required outside the repository
+
+A local workflow file cannot create or prove GitHub environment rules.
+An administrator must configure the following in repository settings
+before a protected validation campaign:
+
+1. Create protected environments for privileged or expensive validation
+   classes, for example `validation-supervisor` for general build/test
+   campaigns and `android-openi2pd-release` for signing. Require named
+   reviewers, disallow self-review where the plan supports it, and
+   restrict deployment branches to `main` and the approved release tag or
+   commit.
+2. Keep signing secrets, release tokens and any provider credentials
+   scoped only to the isolated environment or job that needs them. Never
+   pass secrets to build, test or checkout steps.
+3. Protect `main` against force pushes, deletion and unreviewed branch
+   changes. Do not add automatic `push`, `pull_request`, `schedule`,
+   `workflow_run` or `repository_dispatch` triggers.
+4. Confirm the selected workflow, SHA and input values in the approval
+   record before a reviewer approves the environment gate. Environment
+   approval does not itself change the workflow conclusions; the
+   supervisor still reviews the uploaded logs, JUnit reports and
+   artifacts.
+
+The repository cannot verify these remote settings from static source
+inspection. Record them as externally pending until an administrator
+confirms them with read-only GitHub metadata inspection.
+
+## Campaign approval record
+
+Every manual campaign should identify:
+
+- openi2pd commit SHA and Java `i2p-2.14.1` peeled commit.
+- Affected components and the static proposals or changes under test.
+- Workflow file, including ref, and every non-default input.
+- Platforms, compilers, cryptographic providers, Android ABI/API and
+  packaging targets.
+- Required tests, sanitizers, fuzzing, mixed-router or device lanes.
+- Required artifacts, log retention and diagnostic collection rules.
+- Acceptance criteria and known capability skips.
+- The supervisor who approved the run and the run ID returned by GitHub.
+
+## Workflow constraints
+
+Validation workflows remain `workflow_dispatch` entry points. Do not add
+automatic triggers, `secrets: inherit`, `continue-on-error` for mandatory
+jobs, source-built OpenSSL downloads, unpublished package publication,
+or self-approval hooks. Jobs that only sign or publish an already
+validated artifact remain isolated from checkout and compilation.
+
+## Honest status vocabulary
+
+Static implementation and prepared tests are not dynamic validation.
+Use `Implemented / static`, `Pending CI compilation`, `Pending CI tests`,
+`Awaiting supervisor approval`, `CI pending`, `CI failed` and
+`Validated by CI` only for the scope actually evidenced. Include the
+exact run ID, job name, commit SHA and artifact digest when recording a
+passed validation.

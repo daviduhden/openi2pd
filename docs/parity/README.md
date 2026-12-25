@@ -28,9 +28,10 @@ continuation notes.
   changes remain Implemented / static, Pending CI compilation and Pending
   CI tests until a fresh manual matrix passes.
 - Upstream i2pd comparison: the reviewed `openssl` range is
-  `af5ec421baad000ac53c080e4f651529c3c81f05..711b026c`; `528eb669` is
-  already implemented locally and the remaining commits have per-commit
-  dispositions in [upstream-sync.md](../upstream-sync.md).
+  `af5ec421baad000ac53c080e4f651529c3c81f05..faa91061690f7f404bc018d1d5c02379f6a3b83f`;
+  `e44dd08` (linear decaying peer transfer rates) was adopted statically
+  with actual-length accounting, and the remaining commits have
+  per-commit dispositions in [upstream-sync.md](../upstream-sync.md).
 - Future/reference-only review: Java master `c594169` was inspected
   read-only as future/experimental context; stable acceptance remains
   pinned to Java 2.14.1. All 2026-12-25 worktree changes and prepared

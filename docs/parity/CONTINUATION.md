@@ -33,8 +33,10 @@ policy and no-desktop-JVM rule.
   decodable per type.
 - Upstream i2pd `openssl` reviewed range:
   `af5ec421baad000ac53c080e4f651529c3c81f05` through
-  `711b026c` (read-only); `528eb669` is already implemented locally and
-  the remaining commits have per-commit dispositions in
+  `faa91061690f7f404bc018d1d5c02379f6a3b83f` (read-only); `e44dd08`
+  (decaying peer transfer rates) is adopted statically with actual-length
+  accounting and `528eb669` is already implemented locally. The
+  remaining commits have per-commit dispositions in
   [upstream-sync.md](../upstream-sync.md). No merge, cherry-pick,
   source import or dynamic upstream comparison is claimed.
 
@@ -215,9 +217,11 @@ pending.
 
 - No local C++/Java/CMake/package/SELinux compilation or test runs;
   static work and read-only text/TSV sanity checks only.
-- No commit, push, tag, release, worktree or manual workflow dispatch
-  without explicit coordinator/user authorization; this continuation has
-  none and performs no release/tag change.
+- The active static-development program has explicit user authorization
+  for commits and `main` push to the fork; it still forbids local
+  compilation/tests/workflows, releases, tags, version branches and
+  destructive Git operations. Manual workflow dispatch and validation
+  remain supervisor-only.
 - Use only the configured Git identity; no agent attribution or
   co-author trailers.
 - Never discard existing worktree changes; preserve historical validated

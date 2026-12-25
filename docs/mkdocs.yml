@@ -38,6 +38,24 @@ nav:
       - Architecture: architecture.md
       - Architecture decisions: architecture/README.md
       - Interoperability: INTEROPERABILITY.md
+      - Interoperability program:
+          - Overview: interoperability/README.md
+          - Reference: interoperability/reference.md
+          - Protocols: interoperability/protocols.md
+          - Transports: interoperability/transports.md
+          - Messages: interoperability/messages.md
+          - Identities: interoperability/identities.md
+          - netDb: interoperability/netdb.md
+          - Tunnels: interoperability/tunnels.md
+          - Clients: interoperability/clients.md
+          - Applications: interoperability/applications.md
+          - Torrents: interoperability/torrents.md
+          - Formats: interoperability/formats.md
+          - Versions: interoperability/versions.md
+          - Platforms: interoperability/platforms.md
+          - Test matrix: interoperability/test-matrix.md
+          - Known differences: interoperability/known-differences.md
+          - Validation: interoperability/validation.md
       - Functional parity: FEATURE-PARITY.md
       - Functional parity program:
           - Overview: parity/README.md
@@ -80,6 +98,10 @@ nav:
       - Testing: testing.md
       - OpenBSD validation: security/openbsd-validation.md
       - CI policy: ci.md
+      - Supervisor approval: ci/SUPERVISOR-APPROVAL.md
+      - Pending validations: ci/PENDING-VALIDATIONS.md
+      - Validation matrix: ci/VALIDATION-MATRIX.md
+      - Regression history: ci/REGRESSION-HISTORY.md
       - 4.1.0 release readiness: release/4.1.0-readiness.md
       - 4.0.0 release readiness: release/4.0.0-readiness.md
       - Files changed: files-changed.md

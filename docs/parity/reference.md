@@ -42,12 +42,13 @@ they are not the current comparison target.
 
 The fork also reviews `PurpleI2P/i2pd` branch `openssl`. The latest
 documented reviewed range is
-`af5ec421baad000ac53c080e4f651529c3c81f05..711b026c` (see
-[upstream-sync.md](../upstream-sync.md)); `528eb669` is already
-implemented locally and the remaining commits are classified as
-merge-only, equivalent or inapplicable there without merging or
-cherry-picking them. Earlier `3919a967` and `af5ec421` continuations
-remain recorded historical review evidence.
+`af5ec421baad000ac53c080e4f651529c3c81f05..faa91061690f7f404bc018d1d5c02379f6a3b83f`
+(see [upstream-sync.md](../upstream-sync.md)); `e44dd08` (decaying peer
+transfer rates) was adopted statically with actual-length accounting,
+`528eb669` was already implemented locally, and the remaining commits
+are classified as merge-only, equivalent or inapplicable without
+merging or cherry-picking them. Earlier `3919a967`, `af5ec421` and
+`711b026c` continuations remain recorded historical review evidence.
 
 ## Comparison rules
 

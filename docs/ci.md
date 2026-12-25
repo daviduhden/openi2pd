@@ -481,6 +481,11 @@ published revision passes.
 - [testing](testing.md)
 - [build system](build-system.md)
 - [Developer guide](developer-guide/README.md)
+- [Supervisor approval model](ci/SUPERVISOR-APPROVAL.md)
+- [Pending validations](ci/PENDING-VALIDATIONS.md)
+- [Validation matrix](ci/VALIDATION-MATRIX.md)
+- [Regression history](ci/REGRESSION-HISTORY.md)
+- [Interoperability program](interoperability/README.md)
 
 ## Timer and command-line regression controls
 

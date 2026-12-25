@@ -1,0 +1,48 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: pending manual validation campaign.
+-->
+
+# Pending validations
+
+The entries below are **Awaiting supervisor approval**. No development
+agent may dispatch, rerun or cancel these workflows. Static inspection
+and source-contract checks are not dynamic validation. Record the exact
+run ID, job, commit SHA, platform and artifact digest when the supervisor
+approves and executes a lane.
+
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+|---|---|---|---|---|---|---|---|
+| VAL-001 | Native build, full CTest and OpenSSL 3.x/4.x branches | next published `main` | `build-linux.yml`, `build-linux-openssl3.yml`, `build-linux-openssl4.yml` | Linux GCC/Clang | P0 | Validate all current static changes including recent Sybil/Identicon/runtime-service work | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-002 | OpenBSD build, portable tests | next published `main` | `build-openbsd.yml` | OpenBSD amd64 | P0 | Validate libc++/LibreSSL and pledge/unveil changes | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-003 | Windows build and targeted tests | next published `main` | `build-windows.yml` | Windows MSVC/MSYS2 | P0 | Validate Win32 IPC and cross-platform compilation | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-004 | Android arm64/x86_64 build, JVM tests and Lint | next published `main` | `build-android.yml` | Android API 29 floor | P1 | Validate Java 25/D8, SAF, JNI and runtime-administration changes | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-005 | Sanitizers and bounded fuzzing | next published `main` | `validation.yml`, `crypto-tsan.yml` | Linux ASan/UBSan/TSan | P1 | Validate lifetime, concurrency, secret cleansing and fuzzer regressions | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-006 | Packaging and service contracts | next published `main` | `packaging.yml`, `debian-derivatives.yml`, `arch-artix.yml`, `rpm-distribution.yml`, `homebrew-formula.yml`, `apparmor-reproducibility.yml` | Distribution matrix | P1 | Validate manifests, services, static package and AppArmor/SELinux compilation | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-007 | Agent knowledge and security checks | next published `main` | `agent-maintenance.yml`, `security.yml` | GitHub runner | P2 | Validate instruction, documentation, workflow and legal/security contracts | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-008 | Bidirectional Java/native interoperability | next published `main` | `build-linux.yml` with `java_mixed_interop=true` | Loopback private netid 42 | P1 | Validate Java-to-native and native-to-Java I2CP exchange after approval | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-009 | Android API 29 UI/instrumentation | next published `main` | `build-android.yml` with `android_ui=true` | Emulator x86_64 | P2 | Validate device UI, accessibility, SAF and runtime administration | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-010 | Enforcing AppArmor/SELinux and real package installation | next published `main` | manual distribution/VM lanes | Hardened Linux VM | P2 | Validate enforcing policy, package lifecycle and service start/stop | AWAITING_SUPERVISOR_APPROVAL |
+
+## Evidence to retain per approved run
+
+- Exact workflow run ID, job name, event inputs and commit SHA.
+- Build logs and compiler/toolchain versions, including the selected
+  OpenSSL/LibreSSL provider version.
+- JUnit XML, sanitizer/fuzzer outputs and any capability skips with
+  their startup reason.
+- Package/install artifacts and their SHA-256 digests when packaging is
+  selected.
+- Failed-job logs and successful sibling job logs if any job fails or
+  is stopped before later targets compile.
+
+## Historical evidence boundary
+
+The published 4.1.0 release and the historical `79cf34a95`,
+`b41a608d2` and `129e44979` manual matrices remain separate historical
+records. They do not validate later worktree changes. See
+[the 4.1.0 readiness register](../release/4.1.0-readiness.md),
+[validation history](../parity/validation.md) and
+[the regression index](../BUILD-REGRESSIONS.md).
