@@ -2749,6 +2749,242 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 
+file(READ "${PROJECT_ROOT}/libi2pd/BlindCache.h" blind_cache_header)
+file(READ "${PROJECT_ROOT}/libi2pd/BlindCache.cpp" blind_cache_source)
+foreach(required IN ITEMS
+    "MAX_ENTRIES = 64"
+    "SecureBytes secret"
+    "SecureBytes authKey"
+    "GetBySigningKey"
+    "GetByDestinationHash"
+    "GetByBlindedStoreHash"
+    "Rollover")
+  string(FIND "${blind_cache_header}" "${required}" blind_cache_contract)
+  if(blind_cache_contract EQUAL -1)
+    message(FATAL_ERROR "Blind cache bound/API contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCH "ofstream|fopen|socket[(]|LogPrint" blind_cache_io "${blind_cache_source}")
+if(blind_cache_io)
+  message(FATAL_ERROR "Blind cache must stay memory-only and never log operands")
+endif()
+
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.h" i2cp_lease_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.cpp" i2cp_lease_source)
+foreach(required IN ITEMS
+    "I2CP_MAX_LEASE_FAILS = 5"
+    "I2CP_LEASESET_RETRY_DELAY = 1"
+    "I2CP_LEASESET_RETRY_MAX_DELAY = 30"
+    "I2CP_LEASESET_REFRESH_MARGIN_MS = 2 * 60 * 1000"
+    "m_PendingLeaseSetRequest"
+    "ParseLeaseSetLeases"
+    "AreSameRequestedLeases"
+    "ApplyLeaseSetRequestFudge"
+    "GetLeaseSetRetryDelay"
+    "ClearLeaseSetRequestState")
+  string(FIND "${i2cp_lease_header}" "${required}" i2cp_lease_contract)
+  if(i2cp_lease_contract EQUAL -1)
+    message(FATAL_ERROR "I2CP LeaseSet request receipt contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_FUDGE = 2 * 1000"
+    "SCALE_DIVISOR = (10 * 60 * 1000) / MAX_FUDGE"
+    "m_LeaseSetRequestStopped"
+    "GetActiveLeaseSetRequestGeneration"
+    "m_LeaseSetRequestStopped = false"
+    "LeaseSet creation failed after "
+    "I2CP_MAX_LEASE_FAILS"
+    )
+  string(FIND "${i2cp_lease_source}" "${required}" i2cp_lease_source_contract)
+  if(i2cp_lease_source_contract EQUAL -1)
+    message(FATAL_ERROR "I2CP LeaseSet request source contract missing: ${required}")
+  endif()
+endforeach()
+
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.cpp" sybil_netdb_wiring)
+file(READ "${PROJECT_ROOT}/libi2pd/Blocklist.h" sybil_blocklist_header)
+file(READ "${PROJECT_ROOT}/libi2pd/Blocklist.cpp" sybil_blocklist_source)
+file(READ "${PROJECT_ROOT}/libi2pd/Profiling.h" sybil_profile_header)
+file(READ "${PROJECT_ROOT}/libi2pd/SybilAnalysis.h" sybil_analysis_header)
+file(READ "${PROJECT_ROOT}/daemon/SybilAdapter.cpp" sybil_adapter_source)
+foreach(required IN ITEMS
+    "OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS = 1024"
+    "OPERATOR_BLOCKLIST_MAX_SYBIL_IPV6_BANS = 256"
+    "IsBlockedAddress"
+    "AddSybilAddressBan"
+    "HasSybilAddressBans"
+    "IsSybilAddressBanEligible")
+  string(FIND "${sybil_blocklist_header}" "${required}" sybil_blocklist_contract)
+  if(sybil_blocklist_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil address ban contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "PEER_PROFILE_FIRST_HEARD_AT_MS"
+    "firstheardatms"
+    "PEER_PROFILE_LOOKUP_BUCKET_MS"
+    "SybilSnapshot"
+    "RecordLookupSuccess"
+    "RecordLookupFailure")
+  string(FIND "${sybil_profile_header}" "${required}" sybil_profile_contract)
+  if(sybil_profile_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil profile fact contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "SYBIL_POINTS_NEW = 4.0"
+    "SYBIL_PROFILE_NEW_AGE_MS"
+    "firstHeardAtMs"
+    "lookupFailures"
+    "lookupEvents")
+  string(FIND "${sybil_analysis_header}" "${required}" sybil_analysis_contract)
+  if(sybil_analysis_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil profile scoring contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "GetRouterProfileIfExists"
+    "IsSybilAddressBanEligible"
+    "AddSybilAddressBan"
+    "timed address ban")
+  string(FIND "${sybil_adapter_source}" "${required}" sybil_adapter_contract)
+  if(sybil_adapter_contract EQUAL -1)
+    message(FATAL_ERROR "Sybil adapter blocking contract missing: ${required}")
+  endif()
+endforeach()
+foreach(path IN ITEMS
+    "libi2pd/Transports.cpp" "libi2pd/NTCP2.cpp" "libi2pd/SSU2.cpp"
+    "libi2pd/SSU2OutOfSession.cpp" "libi2pd/SSU2Session.cpp")
+  file(READ "${PROJECT_ROOT}/${path}" sybil_address_wiring)
+  string(FIND "${sybil_address_wiring}" "IsBlockedAddress" sybil_address_wired)
+  if(sybil_address_wired EQUAL -1)
+    message(FATAL_ERROR "Combined Sybil address predicate not wired in ${path}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "HasSybilAddressBans"
+    "IsSybilAddressBanned")
+  string(FIND "${sybil_netdb_wiring}" "${required}" sybil_netdb_address_wired)
+  if(sybil_netdb_address_wired EQUAL -1)
+    message(FATAL_ERROR "NetDb Sybil address policy missing: ${required}")
+  endif()
+endforeach()
+
+file(READ "${PROJECT_ROOT}/libi2pd_client/AddressBook.h" address_conflict_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/AddressBook.cpp" address_conflict_source)
+file(READ "${PROJECT_ROOT}/libi2pd/PersistentStorage.h" address_conflict_storage)
+file(READ "${PROJECT_ROOT}/libi2pd/TuiProtocol.h" address_conflict_protocol)
+file(READ "${PROJECT_ROOT}/daemon/Daemon.cpp" address_conflict_daemon)
+file(READ "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp" address_conflict_server)
+file(READ "${PROJECT_ROOT}/tui/main.cpp" address_conflict_tui)
+foreach(required IN ITEMS
+    "MAX_MERGE_CONFLICTS = 200"
+    "MAX_MERGE_CONFLICTS_PER_NAME = 8"
+    "MAX_MERGE_CONFLICT_SOURCE_LENGTH = 255"
+    "GetConflicts"
+    "ResolveConflict")
+  string(FIND "${address_conflict_header}" "${required}" address_conflict_contract)
+  if(address_conflict_contract EQUAL -1)
+    message(FATAL_ERROR "Address-book conflict contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "openi2pd-merge-conflicts-v1"
+    "merge-conflicts.txt"
+    "AddAddressCheckedLocked")
+  string(FIND "${address_conflict_source}\n${address_conflict_storage}" "${required}" address_conflict_persistence)
+  if(address_conflict_persistence EQUAL -1)
+    message(FATAL_ERROR "Address-book conflict persistence contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ADDRESS-CONFLICTS"
+    "ADDRESS-CONFLICT-ADOPT"
+    "ADDRESS-CONFLICT-KEEP"
+    "AddressHostName"
+    "MAX_ADDRESS_CONFLICT_RECORDS_PER_REQUEST = 200")
+  string(FIND "${address_conflict_protocol}" "${required}" address_conflict_protocol_contract)
+  if(address_conflict_protocol_contract EQUAL -1)
+    message(FATAL_ERROR "Address-book conflict protocol contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "BuildAddressConflicts"
+    "AdminAddressConflict"
+    "AddressConflict")
+  string(FIND "${address_conflict_server}" "${required}" address_conflict_server_contract)
+  if(address_conflict_server_contract EQUAL -1)
+    message(FATAL_ERROR "Address-book conflict server dispatch missing: ${required}")
+  endif()
+endforeach()
+string(FIND "${address_conflict_daemon}" "AdminCommandKind::AddressConflict" address_conflict_daemon_contract)
+if(address_conflict_daemon_contract EQUAL -1)
+  message(FATAL_ERROR "Address-book conflict daemon execution missing")
+endif()
+foreach(required IN ITEMS
+    "ConflictReview"
+    "ConfirmConflict"
+    "ADDRESS-CONFLICTS 200"
+    "ADMIN ADDRESS-CONFLICT-")
+  string(FIND "${address_conflict_tui}" "${required}" address_conflict_tui_contract)
+  if(address_conflict_tui_contract EQUAL -1)
+    message(FATAL_ERROR "Address-book conflict TUI contract missing: ${required}")
+  endif()
+endforeach()
+
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentControl.java" android_torrent_create)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/TorrentSafCreator.java" android_saf_create)
+file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/I2PD_JNI.java" android_jni_java)
+file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/dev_uhden_i2pd_router_I2PD_JNI.h" android_jni_header)
+file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/i2pd_android.cpp" android_jni_source)
+foreach(required IN ITEMS
+    "createV2("
+    "MAX_CREATE_COMMENT_BYTES = 1024"
+    "MAX_CREATE_CREATED_BY_BYTES = 255"
+    "SAF_METADATA_PREFIX"
+    "validMetadataBytes"
+    "TORRENT-CREATE-")
+  string(FIND "${android_torrent_create}" "${required}" android_torrent_contract)
+  if(android_torrent_contract EQUAL -1)
+    message(FATAL_ERROR "Android creation metadata contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "buildTorrentMetadata"
+    "creationMetadata.comment"
+    "IsValidTorrentMetaText")
+  string(FIND "${android_saf_create}\n${android_jni_source}" "${required}" android_saf_contract)
+  if(android_saf_contract EQUAL -1)
+    message(FATAL_ERROR "Android SAF creation metadata contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "byte[] comment, byte[] createdBy"
+    "jbyteArray, jbyteArray"
+    "jbyteArray comment, jbyteArray createdBy")
+  string(FIND "${android_jni_java}\n${android_jni_header}\n${android_jni_source}" "${required}" android_jni_contract)
+  if(android_jni_contract EQUAL -1)
+    message(FATAL_ERROR "Android JNI creation metadata signature missing: ${required}")
+  endif()
+endforeach()
+foreach(resource IN ITEMS
+    "android/app/src/main/res/values/strings.xml"
+    "android/app/src/main/res/values-es/strings.xml"
+    "android/app/src/main/res/values-ru/strings.xml"
+    "android/app/src/main/res/values-zh-rCN/strings.xml")
+  file(READ "${PROJECT_ROOT}/${resource}" android_creation_strings)
+  foreach(required IN ITEMS
+      "torrent_create_comment_invalid"
+      "torrent_create_created_by_invalid"
+      "torrent_create_metadata_hint")
+    string(FIND "${android_creation_strings}" "${required}" android_creation_string_contract)
+    if(android_creation_string_contract EQUAL -1)
+      message(FATAL_ERROR "Android creation metadata string missing in ${resource}: ${required}")
+    endif()
+  endforeach()
+endforeach()
+
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")
 

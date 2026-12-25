@@ -1083,6 +1083,29 @@ a new advertised network capability.
   failures are charged. Reverse blind-data cache (`PROP-2005`) and receipt
   state/client sub-DB separation (`PROP-2006`) remain open; do not claim
   them from this negative-cache work.
+- Sybil profile scoring now consumes bounded first-heard epoch-ms and
+  two-bucket 24-hour lookup counters persisted in peer profiles with
+  conservative NetDb attribution (known direct responder or single-peer
+  fallback only). Opt-in blocking adds timed exact literal-address bans
+  (1024 IPv4/256 IPv6) alongside 512 hash bans, rejecting own/reserved/
+  private/loopback/multicast/hostname targets without DNS; combined
+  `IsBlockedAddress` is enforced at transport/NTCP2/SSU2/netDb checks.
+  Java `blocklist-sybil.txt`/gzip report persistence remains pending.
+- The core `BlindCache` is a bounded 64-entry memory-only cache with
+  forward unblinded-key, destination-hash and current-day reverse
+  store-hash mappings, explicit UTC date rollover, deterministic oldest
+  eviction and `SecureBytes` secret/auth storage. Convert I2CP millisecond
+  expiries to Unix seconds explicitly, keep key-only entries out of
+  destination-hash mapping, never hold cache locks across crypto/logging
+  and do not claim `router.blindcache.dat` persistence. NetDb/Destination/
+  I2CP integration is tracked separately from the pure module.
+- I2CP local LeaseSet authorization uses generation-fenced pending request
+  receipts, bounded ordered lease snapshots, a five-failure exponential
+  retry ladder (1..30 s), unchanged-lease suppression beyond a two-minute
+  refresh margin and Java LS1/LS2 timestamp fudge. `Start()` reopens the
+  request gate; stale/repeated completions and timers cannot overwrite a
+  successor. Legacy type-21 selection remains open because native does
+  not retain the handshake client version.
 
 ## Do not
 

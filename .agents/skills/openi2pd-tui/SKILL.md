@@ -470,6 +470,16 @@ display pending or failed settings writes alongside the applied values.
   operator blocklist is changed by the admin run. Keep the fixed bounded
   provider callbacks (`SetSybilProviders`) thread-safe and unregister them
   before stopping the service.
+- Destinations `c` loads `ADDRESS-CONFLICTS 200`, validates the nonzero
+  revision/count/truncated/5-field rows and shows sanitized source host
+  labels only. `a`/`k` open confirmed `ADMIN ADDRESS-CONFLICT-ADOPT`/
+  `KEEP` actions bound to the captured revision, safe name and canonical
+  52-char offered label; stale results reload, and tab change/cancel
+  clears captured state. Never accept a full destination or URL operand.
+- The modal prompt buffer is 4096 bytes so advanced torrent creation can
+  use the full protocol request-line budget; quick source names keep the
+  2048-byte guard. New translatable literals must ship in all three
+  translated catalogs with key/placeholder parity.
 
 ## Do not
 

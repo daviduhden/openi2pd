@@ -1322,6 +1322,17 @@ so asynchronous lookups complete even when registration is refused.
   service mutex; `Stop()` sets a stopped gate before joining so no late
   report or hash ban is published. Negative entries never authorize
   send/route, and bad identities are canonical validated copies only.
+- Address-book merge conflicts are a bounded sidecar (`merge-conflicts.txt`,
+  header `#openi2pd-merge-conflicts-v1`, 200 rows/8 per name/512 KiB)
+  keyed by name and validated offered hash, with host-only sanitized
+  source labels (never URLs/HTML). Parsing is all-or-nothing and rejects
+  malformed/duplicate rows; adopt shares the locked replace rollback and
+  dismiss restores on sidecar failure.
+- `BlindCache` returns owning snapshots by value, keeps secrets/auth keys
+  in `SecureBytes`, performs crypto/derivation outside its mutex and
+  rejects reverse/destination collisions instead of overwriting. No
+  persistence/logging of secrets; rollover keeps forward mappings while
+  old-day reverse lookups fail immediately.
 
 ## Do not
 

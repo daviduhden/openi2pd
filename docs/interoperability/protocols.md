@@ -11,7 +11,7 @@ openi2pd: interoperability protocols.
 |---|---|---|---|
 | NTCP2 | Java<->native handshake and data phase | Proposal 111; Java `NTCP2Transport` | Implemented / static, residuals in `NET-172` |
 | SSU2 | Java<->native handshake, relay, PeerTest, fragments | Proposal 111; Java `SSU2Transport` | Implemented / static, residuals tracked |
-| I2NP | Both producers and consumers | Proposal 0.9.71 message table | Implemented / static |
+| I2NP | Both producers and consumers | I2NP message table; Java 2.14.1 wire `0.9.71` | Implemented / static |
 | Garlic / tunnels | Both directions | Proposal 123/tunnel build records | Implemented / static; core-only keys |
 | netDb | Store, lookup, search reply, floodfill | Java Kademlia/NetDb jobs | Implemented / static; receipt/sub-DB residuals |
 | SAM | Client command/reply and stream/datagram | Java SAM v3 handlers | Implemented / static |

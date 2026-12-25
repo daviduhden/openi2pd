@@ -1120,6 +1120,20 @@ A typed null completion and an allocation exception are separate paths.
   `pthread_mutex_destroy on mutex with waiters!` crash on the second
   Stop/restart (TF-1006). Keep the retired owner until after unlock;
   `tests/check-control-security.cmake` pins the shape.
+- Torrent creation always records a service-thread Unix-second `creation
+  date`; optional `comment` (1024 UTF-8 bytes) and `created by` (255)
+  are validated before source hashing. `TORRENT-CREATE-V2` uses strict
+  lowercase even-length hex tokens with `-` for absence and V1 remains
+  compatible at the shared 64 MiB piece ceiling. TUI `N` uses the full
+  4096-byte request budget; Android sends V2 and passes SAF metadata via
+  the closed `CREATE` argument envelope to the extended JNI builder.
+- Peer transfer rates use a 10-second linear decaying average
+  (`PEER_RATE_DECAY_TIME`, `DecayPeerRateByElapsed/At`,
+  `AddPeerRateSample`) and commit actual downloaded/sent block lengths,
+  never the nominal block size. Keep multiplication overflow-safe,
+  preserve rates on clock regression and reset stale direction
+  timestamps on choke/not-interested; `test-torrents-scheduler` pins the
+  arithmetic.
 
 ## Do not
 

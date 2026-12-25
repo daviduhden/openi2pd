@@ -1003,6 +1003,15 @@ and termination stack still do not identify the failing initializer.
   `check-android-jni-symbols.pl` and `check-android-locales.pl` passing
   when touching `i2pd_android.cpp`, `RouterControlOp` or strings.
 
+- Supervisor approval and pending validation tracking live in
+  `docs/ci/SUPERVISOR-APPROVAL.md`, `docs/ci/PENDING-VALIDATIONS.md`,
+  `docs/ci/VALIDATION-MATRIX.md` and `docs/ci/REGRESSION-HISTORY.md`.
+  Environment rules (required reviewers/branch policy) are external
+  GitHub settings that static files cannot prove; workflows remain
+  `workflow_dispatch` and agents never dispatch, rerun or watch runs.
+  Record exact run IDs/SHAs/artifacts and keep historical validation
+  separate from current worktree state.
+
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic

@@ -20,7 +20,10 @@ listeners and `.b33.i2p` resolution follow Java 2.14.1 rules.
 Session creation/destruction/reconfiguration, HostLookup, BlindingInfo,
 LeaseSet creation, application messages, delivery status codes 0..23 and
 `reliability=none` handling are implemented. Local LeaseSet authorization
-receipt/request correlation remains under `PROP-2006`.
+receipts now use generation-fenced pending request state, bounded ordered
+lease snapshots, a five-failure retry ladder, unchanged-lease suppression
+and Java LS1/LS2 timestamp fudge (`PROP-2006` partial); legacy type-21
+selection and NetDb receipt/client-sub-DB separation remain open.
 
 ## Streaming and Datagram
 

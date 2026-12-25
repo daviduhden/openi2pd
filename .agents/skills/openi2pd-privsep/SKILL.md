@@ -726,6 +726,12 @@ the direct file as a fallback.
   error rather than an empty timeout. Prove that no refusal bytes were queued
   with `recv(..., MSG_PEEK)` (EOF) instead of `Receive(0)`; mirror the
   existing Linux IPC helper on portable POSIX tests.
+- AddressBookState artifact kind 6 includes the bounded
+  `merge-conflicts.txt` leaf (header `#openi2pd-merge-conflicts-v1`, max
+  512 KiB) alongside existing address-book files; canonical name/size
+  validation comes from the shared `IsAddressBookState`/`ValidArtifactSize`
+  predicates and delegated worker layout. Keep direct/delegated allowlists
+  and tests synchronized when adding another address-book leaf.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, process tests

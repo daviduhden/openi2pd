@@ -1039,6 +1039,14 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   accepts only `0` or `all`. Never return exception text or log service
   identifiers/secrets from this bridge. `RuntimeAdminPolicy.parseSybil`
   caps rows at 8, reasons at 16/160 characters and display-sanitizes them.
+- Torrent creation metadata is optional strict UTF-8 with only tab/LF
+  controls (1024/255 bytes), emitted through `TORRENT-CREATE-V2` lowercase
+  hex. Private-root creation sends V2; SAF creation multiplexes the same
+  metadata through the closed `CREATE` tracker-argument envelope
+  (`!openi2pd-saf-meta-v1:`) into the `buildTorrentMetadata` JNI builder,
+  which requires non-null comment/created-by byte arrays in sync across
+  Java/header/C++. Keep V1 compatibility, 32-tracker and 4096-line bounds,
+  resource-based field errors and four-catalog strings.
 
 ## Do not
 

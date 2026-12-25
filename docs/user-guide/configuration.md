@@ -600,20 +600,27 @@ only and are cleared when the daemon restarts.
 Bounded periodic Sybil scoring is implemented natively from Java 2.14.1
 formulas over an immutable NetDb snapshot (floodfills by default). It is
 memory-only, never edits the operator blocklist and resolves no hostnames.
-Scoring currently covers IPv4/IPv6 concentration, local network proximity,
-closest floodfill pairs, routing-key/self proximity, family status,
-version/capabilities and runtime bans; Java profile first-heard/lookup
-failure points and persisted `blocklist-sybil.txt` compatibility remain
-explicit residuals.
+Scoring covers IPv4/IPv6 concentration, local network proximity, closest
+floodfill pairs, routing-key/self proximity, family status,
+version/capabilities, runtime bans, and floodfill profile first-heard and
+24-hour lookup-failure rates. Opt-in blocking applies timed bounded
+router-hash bans and exact literal-address bans (IPv4/IPv6, excluding
+own/reserved/private/loopback/multicast addresses); hostnames are never
+resolved or blocked. Persisted Java report/`blocklist-sybil.txt`
+compatibility remains an explicit residual.
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 sybil.frequencyhours                   | Hours between bounded periodic analyses; `0` disables and any nonzero value is clamped to at least 1 hour (default: 24).
 sybil.threshold                        | Minimum score for report/opt-in blocking; clamped to at least 12.01 (default: 50).
 sybil.analyzeall                       | Score all known routers instead of floodfills only (default: false).
-sybil.enableblocking                   | Opt in to timed, memory-only router-hash bans for entries at/above threshold; never writes the operator blocklist (default: false).
+sybil.enableblocking                   | Opt in to timed, memory-only router-hash and exact-address bans for entries at/above threshold; never writes the operator blocklist (default: false).
 sybil.blockhours                       | Memory-only Sybil ban duration in hours, clamped to 1-720 (default: 168).
 
+Profile first-heard timestamps and two 24-hour lookup counters are scalar
+fields in the existing peer-profile INI; legacy profiles without them
+initialize conservatively on load. The exact-address ban tables are
+bounded separately (1024 IPv4, 256 IPv6) and never evict unexpired bans.
 The first run waits at least 15 s and the 75-minute minimum-uptime delay
 from Java scheduling. `ADMIN SYBIL-RUN` (or `ALL`) triggers a single-flight
 manual run without blocking the admin thread. Use `SYBIL [limit]` for the
@@ -644,6 +651,14 @@ characters. ETag/Last-Modified metadata, entry origins and retry state remain
 bound to the original source identity and label, and conditional validators
 are sent only to the original source. There is no CRL processing for
 subscription TLS and no cleartext fallback.
+
+Subscription offers that conflict with an existing name are kept in the
+bounded `addressbook/merge-conflicts.txt` sidecar (at most 200 rows, 8 per
+name, 512 KiB) with a sanitized source host label. The existing binding is
+never changed automatically. TUI Destinations (`c`) exposes the list and
+requires confirmed `ADOPT` or `KEEP` resolution; adopted entries use the
+normal explicit replace authority (including alternative-destination checks)
+and dismissed rows never write a tombstone or change the current origin.
 
 ### Limits
 

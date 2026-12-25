@@ -106,6 +106,7 @@ I2PDTUI/1 SERVICES [limit]
 I2PDTUI/1 ADDRESSBOOK [limit]
 I2PDTUI/1 ADDRESSBOOK-BLOCKED [limit]
 I2PDTUI/1 ADDRESSBOOK-SUBSCRIPTIONS [limit]
+I2PDTUI/1 ADDRESS-CONFLICTS [limit]
 I2PDTUI/1 BLOCKLIST [limit]
 I2PDTUI/1 SYBIL [limit]
 I2PDTUI/1 CONFIG
@@ -134,6 +135,8 @@ I2PDTUI/1 ADMIN ADDRESS-BLOCK <name-or-wildcard.i2p>
 I2PDTUI/1 ADMIN ADDRESS-UNBLOCK <name-or-wildcard.i2p>
 I2PDTUI/1 ADMIN ADDRESS-SUB-ADD <http(s)-subscription-url>
 I2PDTUI/1 ADMIN ADDRESS-SUB-REMOVE <http(s)-subscription-url>
+I2PDTUI/1 ADMIN ADDRESS-CONFLICT-ADOPT <nonzero-revision> <name.i2p> <offered-b32>
+I2PDTUI/1 ADMIN ADDRESS-CONFLICT-KEEP <nonzero-revision> <name.i2p> <offered-b32>
 I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 NETDB-BAN-STATUS <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
@@ -568,6 +571,18 @@ never accept a path, key filename or subscription URL. Only
 token of at most 512 bytes with no userinfo, fragment or whitespace, validated
 again by the address book and written to `subscriptions.txt` atomically.
 
+`ADDRESS-CONFLICTS [limit]` returns the bounded merge-conflict snapshot
+(default/max 200): `revision`, `conflict.count`, `conflict.truncated=0|1` and
+`conflict=<name>|<offered-b32>|<current-b32-or->|<offered-source-or->|
+<current-source-or->` rows. Source fields are sanitized subscription host
+labels, never URLs, credentials or HTML. Resolution takes only the captured
+nonzero revision, safe `.i2p` name and canonical 52-character lowercase base32
+offered label: `ADMIN ADDRESS-CONFLICT-ADOPT` replaces the current binding
+through the shared replace authority (refusing entries with unselected
+alternatives) and removes the row; `ADMIN ADDRESS-CONFLICT-KEEP` removes only
+the offered conflict row without touching the binding or tombstones. Stale
+revisions and wrong/missing rows are refused without writes.
+
 `BLOCKLIST [limit]` returns the startup blocklist counters
 (`blocklist.loaded`, `blocklist.ipv4`, `blocklist.ipv6`, `blocklist.hashes`)
 and `blocklist.runtime` plus bounded `blocklist.banned=<base64-hash>` rows.
@@ -584,10 +599,13 @@ sanitized plain text with no HTML/anchors; no private destination data,
 address list or hostname is returned. `ADMIN SYBIL-RUN [ALL]` queues one
 single-flight analysis (ALL overrides the configured floodfill-only mode
 for that run); disabled/unavailable configurations return a failed typed
-result without writing any file. Optional timed hash-only bans (default
-disabled; `sybil.enableblocking`) use a separate memory-only bounded set
-(512 entries, iterated by `IsRuntimeRouterBanned`) and never modify the
-operator blocklist or resolve hosts. `ADMIN SERVICE-SET` accepts only the
+result without writing any file. Optional timed bans (default disabled;
+`sybil.enableblocking`) use separate memory-only bounded sets for router
+hashes (512 entries, checked by `IsRuntimeRouterBanned`) and exact literal
+addresses (1024 IPv4/256 IPv6, combined into transport and netDb address
+checks), and never modify the operator blocklist or resolve hosts. Report
+reasons include profile first-heard/lookup-failure text but never expose
+address lists, hostnames or raw operands. `ADMIN SERVICE-SET` accepts only the
 four lowercase service identifiers and exact `ON`/`OFF`; all other
 tokens/trailing arguments are rejected.
 
