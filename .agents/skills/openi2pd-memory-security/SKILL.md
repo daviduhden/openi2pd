@@ -1260,6 +1260,10 @@ so asynchronous lookups complete even when registration is refused.
   `TorrentsTunnel::ClaimStopCompletion`). Move the retired owner to a local
   declared outside the lock scope so it is destroyed after unlock; pin the
   pattern in a compile-free contract and exercise repeated lifecycle calls.
+  Apply the same rule to callback storage (`SSU2Session::SetOnEstablished`
+  and `ClearOnEstablished`) and to external storage holders
+  (`AddressBook::m_Storage` is shared and snapshotted before use; `Stop`
+  moves it to a retired local outside the book lock).
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers,

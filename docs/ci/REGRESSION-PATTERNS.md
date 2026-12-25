@@ -1345,7 +1345,16 @@ survived the Gradle/vcpkg Dependabot synchronization.
   unlocks freed memory (TF-1006). Move the old owner to a separate local
   declared outside the lock scope so destruction occurs after unlock; pin the
   pattern in a compile-free source contract and exercise the repeated
-  lifecycle in a focused test.
+  lifecycle in a focused test. Apply it to callback containers
+  (`SSU2Session::SetOnEstablished`/`ClearOnEstablished`) and to storage whose
+  own mutex may be held by another caller (`AddressBook::m_Storage` is shared,
+  snapshotted for `GetFullAddress`, and retired outside `Stop`'s lock).
 - Add per-case stderr progress markers to crash-prone multi-case tests. CTest
   captures them and prints them on failure, letting a platform crash without a
   stack trace identify the active case; keep them when adding cases.
+- In an isolated two-router loopback exchange native cannot complete an SSU2
+  peer test, so it must be started with explicit trust restricted to the Java
+  router (`trust.enabled=true`, `trust.routers=<hash>`). That makes
+  `DetectExternalIP` publish reachable `R`, which Java's `allowAsIBGW` requires
+  for client inbound tunnels; otherwise the Java client waits forever for a
+  LeaseSet. Print seed-mode capabilities so a missing `R` is visible on failure.

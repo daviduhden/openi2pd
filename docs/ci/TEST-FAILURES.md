@@ -3057,9 +3057,14 @@ run was executed.
 
 | ID | Run/job | Failure | Root cause and correction |
 |---|---|---|---|
-| TF-1006 | `51683756725`/`159767364802` OpenBSD job | `test-torrents-security` segfaulted after 0.06 s with stderr `pthread_mutex_destroy on mutex with waiters!` following the three malformed-handshake messages. | On the fixture's second Stop/restart cycle, `TorrentsTunnel::ClaimStopCompletion()` replaced a completed `m_StopCompletion` while holding that old handshake's own `std::mutex`. The assignment destroyed the locked mutex (OpenBSD reports EBUSY and leaks it); the lock guard then unlocked freed owner memory. Keep the retired `shared_ptr` alive until after the completion lock is released, then drop it before returning. `test-torrents-security` already exercises the restart path and now carries the regression comment; `tests/check-control-security.cmake` pins the retired-owner shape. |
+| TF-1006 | `51683756725`/`159767364802` OpenBSD job; `51683768602`/`159771683520` TSan job | `test-torrents-security` segfaulted after 0.06 s on OpenBSD with `pthread_mutex_destroy on mutex with waiters!`; TSan on Linux reported heap-use-after-free in `pthread_mutex_unlock` from `TorrentsTunnel::ClaimStopCompletion()` line 495 (old object freed at line 494 under its own mutex). | On the fixture's second Stop/restart cycle, `ClaimStopCompletion()` replaced a completed `m_StopCompletion` while holding that old handshake's own `std::mutex`. The assignment destroyed the locked mutex (OpenBSD reports EBUSY) and the lock guard then unlocked freed owner memory. Keep the retired `shared_ptr` alive until after the completion lock is released, then drop it before returning (`40ecc5da8`). `test-torrents-security` already exercises the restart path; `tests/check-control-security.cmake` pins the retired-owner shape. |
+| TF-1007 | `51688821615`/`159781943739`, `159781943814` mixed jobs | Native client session connected to native, but Java I2CP session waited for a LeaseSet until the 360 s deadline; native logged repeated `Can't select a compatible next hop` for the 3-hop shared pool while logging `LeaseSet2 updated` for the native session. | Native had no reachable `R` capability because a two-router loopback network cannot complete an SSU2 PeerTest, and Java's `allowAsIBGW` rejects non-`R` peers for client inbound tunnels. Start native with `trust.enabled=true` and `trust.routers=<Java router hash>`: restricted routing makes `DetectExternalIP` mark IPv4 OK and publish `R` (`2c823cb9f`). Both mixed jobs passed in run `51691288508` (`159797124465`/`159797124003`); print seed-mode capabilities on failure. |
 
-The OpenBSD evidence is on `b9ef3a3a6`; the correction is Implemented /
-static, Pending CI compilation and Pending CI tests until a fresh matrix
+The OpenBSD/TSan evidence is on `b9ef3a3a6`; the corrections are Implemented
+/ static, Pending CI compilation and Pending CI tests until a fresh matrix
 passes. Per-case markers (`[test] ...`) in `test-torrents-security` make a
-stackless platform crash localizable; `eb71a1689` added them.
+stackless platform crash localizable; `eb71a1689` added them, and OpenBSD
+run `51689387006` on that commit confirmed `[test] TestInboundAcceptAuthority`
+before the same segfault. That run also failed `control-security-static`
+because its checker still expected the pre-marker direct call; `40ecc5da8`
+updated the contract needles to `RUN_TEST (...)`.

@@ -284,6 +284,12 @@ workflow, build or test.
   policy is a coverage limitation rather than proof of full sandboxing.
 
 ## Known issues and decisions
+- The Linux mixed-router jobs are opt-in through the `java_mixed_interop`
+  workflow input (default false). A plain `gh workflow run Linux --ref main`
+  skips both jobs and is not mixed-interoperability evidence; dispatch the
+  final matrix with `-f java_mixed_interop=true` when claiming bidirectional
+  Java/native validation, and keep the separate default dispatch only for
+  the standard lanes.
 - Packaging continuation historical runs: `51415543404` metadata check
   succeeded; `51415543679` Homebrew failed with seven formula style offenses
   fixed statically; `51415543068` Fedora failed missing `pkgconfig(systemd)`,

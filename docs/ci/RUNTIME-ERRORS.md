@@ -3534,11 +3534,28 @@ modes not selected in the matrix remain unexecuted.
 OpenBSD run `51683756725` job `159767364802` failed
 `test-torrents-security` with a 0.06 s segfault and
 `pthread_mutex_destroy on mutex with waiters!` after the three
-malformed-handshake logs. `TorrentsTunnel::ClaimStopCompletion()`
-reassigned `m_StopCompletion` while holding `m_StopCompletion->mutex`,
-destroying the old handshake (including its locked mutex) before the lock
-guard unlocked it. The retired completion is now moved into a local owner
-outside the completion-lock block and released after unlock. The existing
-second Stop/restart in `TestInboundAcceptAuthority` exercises the path;
-`tests/check-control-security.cmake` pins the source shape. Status:
+malformed-handshake logs. Validation run `51683768602` job `159771683520`
+(TSan) independently reported heap-use-after-free at
+`ClaimStopCompletion()` line 495 in `pthread_mutex_unlock`
+(`SUMMARY: ThreadSanitizer: heap-use-after-free ... pthread_mutex_unlock`):
+`TorrentsTunnel::ClaimStopCompletion()` reassigned `m_StopCompletion`
+while holding `m_StopCompletion->mutex`, destroying the old handshake
+(including its locked mutex) before the lock guard unlocked it. The
+retired completion is now moved into a local owner outside the
+completion-lock block and released after unlock (`40ecc5da8`). The
+existing second Stop/restart in `TestInboundAcceptAuthority` exercises the
+path; `tests/check-control-security.cmake` pins the source shape. Status:
 Implemented / static; Pending CI compilation; Pending CI tests.
+
+## RT-023: preventive locked-owner audit
+
+The TF-1006 root-cause search also found two latent locked-owner patterns:
+`SSU2Session::SetOnEstablished`/`ClearOnEstablished` overwrote self-owning
+callbacks under `m_OnEstablishedMutex`, and `AddressBook::Stop` could destroy
+`AddressBookFilesystemStorage` while its cache mutex was held by a concurrent
+`GetFullAddress`. The SSU2 callbacks are now exchanged into a local retired
+owner outside the mutex; `AddressBook::m_Storage` is shared, snapshotted by
+`GetFullAddress`, and retired outside the book lock. Both source shapes are
+pinned in `tests/check-control-security.cmake`; no dynamic reproducer exists
+yet beyond the existing addressbook/SSU2 suites. Status: Implemented /
+static; Pending CI compilation; Pending CI tests.

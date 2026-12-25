@@ -2407,6 +2407,27 @@ if(replacement_position EQUAL -1)
   message(FATAL_ERROR "ClaimStopCompletion must replace the retired handshake after moving it out")
 endif()
 
+# Storage and SSU2 callback retirement use shared ownership so an object
+# containing a mutex is not destroyed while another path holds or waits on
+# its lock. Keep the snapshot/retired-local shapes explicit.
+foreach(required IN ITEMS
+    "std::shared_ptr<AddressBookStorage> m_Storage;"
+    "retiredStorage = std::move (m_Storage);"
+    "storage = m_Storage;")
+  string(FIND "${addressbook_header}\n${addressbook_source}" "${required}" addressbook_storage_contract)
+  if(addressbook_storage_contract EQUAL -1)
+    message(FATAL_ERROR "AddressBook storage lifetime contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "retired = std::exchange (m_OnEstablished, nullptr);"
+    "retired = std::exchange (m_OnEstablished, std::move (e));")
+  string(FIND "${ssu2_session}\n${ssu2_session_header}" "${required}" ssu2_callback_contract)
+  if(ssu2_callback_contract EQUAL -1)
+    message(FATAL_ERROR "SSU2 on-established retirement contract missing: ${required}")
+  endif()
+endforeach()
+
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")
 

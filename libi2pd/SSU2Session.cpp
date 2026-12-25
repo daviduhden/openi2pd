@@ -642,8 +642,13 @@ namespace transport
 
 	void SSU2Session::ClearOnEstablished ()
 	{
-		std::lock_guard<std::mutex> l (m_OnEstablishedMutex);
-		m_OnEstablished = nullptr;
+		OnEstablished retired;
+		{
+			std::lock_guard<std::mutex> l (m_OnEstablishedMutex);
+			retired = std::exchange (m_OnEstablished, nullptr);
+		}
+		// A callback can retain the last session owner; release it only
+		// after m_OnEstablishedMutex is unlocked.
 	}
 
 	void SSU2Session::Done ()

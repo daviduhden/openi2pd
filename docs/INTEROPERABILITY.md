@@ -1720,8 +1720,12 @@ compilation and Pending CI tests; no run on the current worktree exists.
   `installer/lib/jbigi/libjbigi-linux-none_64.so` via `-Djava.library.path`
   so the ant-built Java router does not treat itself as slow and advertise
   the moderate-congestion `D` cap that native rejects for client tunnels.
-  It reads no credentials, starts no web console and makes no
-  public-network contact. `check-workflows.pl` pins the input gate.
+  Native is additionally started with `trust.enabled=true` and
+  `trust.routers=<Java router hash>`: a two-router loopback network cannot
+  complete an SSU2 PeerTest, so restricted routing makes `DetectExternalIP`
+  publish reachable `R`, which Java's `allowAsIBGW` requires for client
+  inbound tunnels. It reads no credentials, starts no web console and makes
+  no public-network contact. `check-workflows.pl` pins the input gate.
 
 ### Wire and option alignment
 
@@ -1846,3 +1850,21 @@ advertise high bandwidth and select the interactive session profile, and
 preserve Java/native failure logs. Final mixed-router and full matrix
 validation is pending on `0ab2d8347`; all earlier results remain historical
 evidence only.
+
+### Mixed-router follow-up on `5194f837a` and `2c823cb9f`
+
+Linux run `51688821615` on `5194f837a` passed interop, install, reduced
+build and OpenSSL 3.x/4.x builds, but mixed jobs `159781943739` and
+`159781943814` still failed after the jbigi load: native connected the Java
+client to native I2CP and logged `LeaseSet2 updated`, while the Java router's
+client session never obtained a LeaseSet because native lacked the reachable
+`R` capability (two-router loopback cannot complete SSU2 PeerTest). Native is
+now started with `trust.enabled=true` and `trust.routers=<Java router hash>`
+so restricted routing marks IPv4 OK and publishes `R` (`2c823cb9f`);
+seed-mode diagnostics print the seeded RouterInfo capabilities. That
+correction passed both mixed-router jobs in Linux run `51691288508`
+(`159797124465` OpenSSL 3.x, `159797124003` OpenSSL 4.x), alongside its
+interop/install jobs. The default Linux run `51691215336` on the same commit
+also passed without selecting the opt-in mixed jobs. A fresh full matrix on
+the final documentation/AddressBook/SSU2 follow-up commit remains required
+before marking the exact final revision validated.

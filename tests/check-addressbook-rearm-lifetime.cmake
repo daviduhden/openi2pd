@@ -79,7 +79,13 @@ require_order("${stop}" "m_CacheAdmission->owner = nullptr"
 require_order("${stop}" "m_CacheAdmission->generation.reset ()"
   "m_AddressCacheUpdateTimer.reset ()")
 require_order("${stop}" "m_AddressCacheUpdateTimer.reset ()"
-  "m_Storage.reset ()")
+  "retiredStorage = std::move (m_Storage)")
+require_order("${stop}" "std::shared_ptr<AddressBookStorage> retiredStorage;"
+  "retiredStorage = std::move (m_Storage)")
+if(NOT header MATCHES "std::shared_ptr<AddressBookStorage> m_Storage;")
+  message(FATAL_ERROR
+    "AddressBook storage must be shared so snapshots outlive Stop()")
+endif()
 require_order("${reset}" "cache (m_CacheAdmission->mutex)"
   "if (m_CacheAdmission->owner != this) return")
 require_order("${reset}" "m_CacheAdmission->generation ="

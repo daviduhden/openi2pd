@@ -1214,8 +1214,13 @@ namespace transport
 		};
 		void SetOnEstablished (OnEstablished e)
 		{
-			std::lock_guard<std::mutex> l (m_OnEstablishedMutex);
-			m_OnEstablished = std::move (e);
+			OnEstablished retired;
+			{
+				std::lock_guard<std::mutex> l (m_OnEstablishedMutex);
+				retired = std::exchange (m_OnEstablished, std::move (e));
+			}
+			// The previous callback may retain this session; destroy it
+			// after unlocking m_OnEstablishedMutex.
 		};
 		// Append instead of replacing, so a peer-test or introduction
 		// callback registered while another callback is pending is not lost.

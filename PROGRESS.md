@@ -11027,3 +11027,34 @@ and memory-security skills record the reusable lifetime rule. Status:
 Implemented / static; Pending CI compilation; Pending CI tests. No local
 compiler/CTest/Java/network/workflow validation was performed for this
 correction; fresh manual runs on the corrected revision are required.
+
+The same `b9ef3a3a6` Validation run `51683768602` job `159771683520`
+(TSan) failed only `test-torrents-security`, with an independent
+`heap-use-after-free` in `pthread_mutex_unlock` at
+`TorrentsTunnel::ClaimStopCompletion()` line 495; all other 305 tests
+passed. That stack confirms the OpenBSD mutex diagnosis.
+
+Linux run `51688821615` on `5194f837a` passed interop/install/reduced
+build/OpenSSL jobs and failed only mixed jobs `159781943739`/`159781943814`:
+native connected the Java client to native I2CP and published its
+`LeaseSet2`, but Java's own router client never received a LeaseSet because
+native lacked the reachable `R` capability without a two-router PeerTest.
+`2c823cb9f` starts native with restricted trust to the seeded Java router
+hash so `DetectExternalIP` marks IPv4 OK and publishes `R` (TF-1007,
+`TEST-044`, interop skill and `docs/INTEROPERABILITY.md` updated). Both
+mixed-router jobs then passed on `2c823cb9f` in Linux run `51691288508`
+(`159797124465` OpenSSL 3.x, `159797124003` OpenSSL 4.x); the default Linux
+run `51691215336` on the same commit also passed its non-mixed lanes.
+`40ecc5da8` plus `2c823cb9f` remain Implemented / static until a fresh full
+matrix on the final follow-up commit passes.
+
+The equivalent-pattern audit after TF-1006 also corrected two latent
+lifetime hazards: `AddressBook::m_Storage` is now a shared owner snapshotted
+by `GetFullAddress` and moved to a retired local outside `Stop`'s book lock
+so `AddressBookFilesystemStorage`'s cache mutex is never destroyed while
+held; `SSU2Session::SetOnEstablished`/`ClearOnEstablished` move the previous
+self-owning callback to a local declared outside `m_OnEstablishedMutex`
+before releasing it. Both shapes are pinned in
+`tests/check-control-security.cmake`; existing addressbook/SSU2 tests remain
+prepared and pending CI. Status: Implemented / static; Pending CI
+compilation; Pending CI tests.

@@ -3007,6 +3007,7 @@ namespace client
 			std::lock_guard<std::mutex> fetch (m_SubscriptionFetchMutex);
 			m_SubscriptionFetchTimes.clear ();
 		}
+		std::shared_ptr<AddressBookStorage> retiredStorage;
 		{
 			std::lock_guard lock (m_AddressBookMutex);
 			// Do not materialise an empty index when no index existed at
@@ -3017,7 +3018,10 @@ namespace client
 			m_Private.reset ();
 			m_HostsPlans.clear ();
 			m_PrivateRevision = 0;
-			m_Storage.reset ();
+			// Keep the storage owner alive outside the book lock so an
+			// in-flight GetFullAddress snapshot can finish and destroy it
+			// only after its own cache mutex is released.
+			retiredStorage = std::move (m_Storage);
 			m_Addresses.clear ();
 		}
 		m_DefaultSubscription = nullptr;
@@ -4034,7 +4038,12 @@ namespace client
 	{
 		auto addr = GetAddress (address);
 		if (!addr || !addr->IsIdentHash ()) return nullptr;
-		return m_Storage ? m_Storage->GetAddress (addr->identHash) : nullptr;
+		std::shared_ptr<AddressBookStorage> storage;
+		{
+			std::lock_guard lock (m_AddressBookMutex);
+			storage = m_Storage;
+		}
+		return storage ? storage->GetAddress (addr->identHash) : nullptr;
 	}
 
 	void AddressBook::LoadHosts ()
