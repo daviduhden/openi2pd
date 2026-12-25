@@ -5921,9 +5921,9 @@ void App::CommitPrompt ()
 			SetStatus ("torrent session changed; creation cancelled", true);
 			return;
 		}
-		// The daemon validates sizes, tracker tiers and paths. The terminal
-		// never opens the source.
-		SendTorrentCommand (std::string (kind == PromptKind::CreateTorrent ? "TORRENT-CREATE " : "TORRENT-CREATE-V1 ")
+		// The daemon validates sizes, tracker tiers, hex metadata and paths.
+		// The terminal never opens the source.
+		SendTorrentCommand (std::string (kind == PromptKind::CreateTorrent ? "TORRENT-CREATE " : "TORRENT-CREATE-V2 ")
 			+ std::to_string (tunnel) + " " + source);
 		return;
 	}
@@ -7987,7 +7987,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  a / A                   add magnet / add .torrent file path",
 		"  w / W                   fetch or confirm I2P metainfo / cancel",
 		"  n                       create from file/directory in torrent root",
-		"  N                       advanced creation: pieceBytes public|private trackerCount tier:URL... source",
+		"  N                       advanced creation: pieceBytes public|private trackerCount tier:URL... commentHex createdByHex source",
 		"                          pieceBytes 0=auto; tracker tiers contiguous 0..99",
 		"  K                       cancel creation for the selected torrent session",
 		"  , / .                   previous / next torrent page (sort and filter per page)",
@@ -9199,8 +9199,14 @@ void App::HandleKey (int key)
 				if (key == 'n')
 					BeginPrompt (PromptKind::CreateTorrent, "create from file/directory name in torrent root: ");
 				else
+				{
+					// The daemon validates the hex metadata and never
+					// echoes it. Field tokens stay untranslated.
 					BeginPrompt (PromptKind::CreateTorrentAdvanced,
-						"create: pieceBytes public|private trackerCount tier:URL|@ID:revision... source: ", "0 public 0 ");
+						"create: pieceBytes public|private trackerCount tier:URL|@ID:revision... "
+						"commentHex createdByHex source: ",
+						"0 public 0 - - ");
+				}
 				return;
 			case 't':
 			case 'T':

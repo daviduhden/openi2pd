@@ -590,7 +590,7 @@ namespace i18n
 			{ "L History for new metadata", "L Historial de nuevos metadatos" },
 			{ "Use 0 for new, ID to edit. Scopes: manual, common (public), private.", "0 para alta, ID para editar. Ámbitos: manual, common (público), private (privado)." },
 			{ "ID scope name URL / - remove / * reset / Esc k next: ", "ID ámbito nombre URL / - quitar / * restablecer / Esc k siguiente: " },
-			{ "create: pieceBytes public|private trackerCount tier:URL|@ID:revision... source: ", "crear: bytesPieza public|private cantidad nivel:URL|@ID:revisión... origen: " },
+			{ "create: pieceBytes public|private trackerCount tier:URL|@ID:revision... commentHex createdByHex source: ", "crear: bytesPieza public|private cantidad nivel:URL|@ID:revisión... comentarioHex creadoPorHex origen: " },
 			{ "no magnet supplied", "no se indicó ningún magnet" },
 			{ "no peer information reported", "no se informó información de pares" },
 			{ "no proxies or protocol servers configured", "no hay proxies ni servidores de protocolo configurados" },
@@ -1059,9 +1059,9 @@ namespace i18n
 			{ "Logs (6)", "Registros (6)" },
 			{ "Long UTF-8 values are truncated without splitting characters.",
 				"Los valores UTF-8 largos se recortan sin dividir caracteres." },
-			{ "N                       advanced creation: pieceBytes public|private trackerCount tier:URL... source",
+			{ "N                       advanced creation: pieceBytes public|private trackerCount tier:URL... commentHex createdByHex source",
 				"N                       creación avanzada: pieceBytes public|private trackerCount tier:URL... "
-				"source" },
+				"commentHex createdByHex source" },
 			{ "NetDb (5)", "NetDb (5)" },
 			{ "NetDb (5) also shows e   reseed phase, last error and last success; e requests a reseed",
 				"NetDb (5) también muestra la fase de resembrado, el último error y el último éxito; e solicita un "

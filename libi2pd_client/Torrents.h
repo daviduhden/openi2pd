@@ -1402,15 +1402,25 @@ namespace torrents
 		/// Service-thread metadata authority; IDs never repeat in this torrent.
 		MetadataDownload::Owner AllocateMetadataOwner ();
 		MetadataDownload & GetMetadataDownload () { return m_MetadataDownload; }
+		/// Optional creation metadata for CreateV1. The creation date is
+		/// Unix seconds; an absent value records the current time. Comment
+		/// and created-by are omitted from metainfo when empty.
+		struct CreationMetadata
+		{
+			std::optional<int64_t> creationDate;
+			std::string comment;
+			std::string createdBy;
+		};
 		// Pure metadata builder for the storage/hash worker. Piece hashes
 		// cover concatenated files in the supplied order, including file
 		// boundaries. Empty relative paths denote a single file; otherwise
 		// all paths are relative to name. No filesystem or network operation
-		// is performed.
+		// is performed. Every created torrent records an automatic
+		// `creation date`; metadata is validated before hashing or building.
 		static std::shared_ptr<Torrent> CreateV1 (std::string_view name,
 			const std::vector<std::pair<std::filesystem::path, size_t>> & files, size_t pieceLength,
 			const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers = { },
-			bool privateTorrent = false);
+			bool privateTorrent = false, const CreationMetadata & metadata = { });
 
 		struct Preview
 		{
@@ -1436,8 +1446,8 @@ namespace torrents
 		///       inserted as usable.
 		size_t ParseInfo (std::string_view buf);
 		/// Rebuild the .torrent bencode from the retained info bytes plus the
-		/// current trackers, comment, created-by and bounded unknown
-		/// top-level keys.
+		/// current trackers, comment, created-by, creation date and bounded
+		/// unknown top-level keys.
 		/// @return The file content, or an empty string when no complete info
 		/// dictionary is held (a metadata-less magnet has nothing to write).
 		std::string CreateTorrentFileContent () const;
@@ -1544,6 +1554,8 @@ namespace torrents
 		std::string_view GetName () const { return m_Name; }
 		std::string_view GetMetaComment () const { return m_MetaComment; }
 		std::string_view GetCreatedBy () const { return m_CreatedBy; }
+		/// Imported or created `creation date` in Unix seconds, if present.
+		const std::optional<int64_t> & GetCreationDate () const { return m_CreationDate; }
 		bool SetMetaComment (std::string_view comment);
 		bool SetCreatedBy (std::string_view createdBy);
 		void SetName (std::string_view name) { m_Name = AdjustName (name); }
@@ -1998,9 +2010,13 @@ namespace torrents
 		std::atomic<uint64_t> m_SwarmEpoch { 0 };
 		std::string m_Name, m_Announce;
 		std::string m_MetaComment, m_CreatedBy;
+		// Parsed top-level `creation date`; absent for imported metainfo
+		// without one. Serialized canonically as a nonnegative integer.
+		std::optional<int64_t> m_CreationDate;
 		// Raw top-level bencode values other than
-		// announce/announce-list/info. Bounded so a hostile metainfo cannot
-		// make a rewrite allocate freely.
+		// announce/announce-list/info/comment/created by/creation date.
+		// Bounded so a hostile metainfo cannot make a rewrite allocate
+		// freely.
 		std::vector<std::pair<std::string, std::string>> m_TopLevelExtras;
 		bool m_MetaInfoComplete = true;
 		PeerID m_PeerID { };

@@ -3119,12 +3119,15 @@ namespace tui
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::SetCreatedBy, request->torrentId, false, request->argument }));
 			case RequestType::TorrentCreateV1:
+			case RequestType::TorrentCreateV2:
 			{
 				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::Create, 0, false,
 					request->argument };
 				command.createPieceLength = request->createPieceLength;
 				command.createPrivate = request->createPrivate;
 				command.createTrackers = request->createTrackers;
+				command.createComment = request->createComment;
+				command.createCreatedBy = request->createCreatedBy;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}
 			case RequestType::TorrentCreateCancel:

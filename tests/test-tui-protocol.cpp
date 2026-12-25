@@ -10,7 +10,7 @@
  *
  * The parser is the only place in the console path where an integer
  * read from a request line reaches a container index (the
- * TORRENT-CREATE-V1 tracker tier) and where a validated argument
+ * TORRENT-CREATE-V1/V2 tracker tier) and where a validated argument
  * reaches fixed daemon storage, so both seams are pinned here.
  *
  */
@@ -61,6 +61,76 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 0 private 1 1:http://a.i2p/a payload"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 0 private 101 payload"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-CANCEL 0 trailing"));
+	// V1 keeps its grammar and shares the engine 64 MiB piece ceiling.
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 67108864 public 0 payload").has_value ());
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 67108865 public 0 payload"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 268435456 public 0 payload"));
+
+	// V2 adds strict lowercase hex metadata tokens between trackers and
+	// source. Exact "-" means absent; decoded UTF-8 is validated with the
+	// engine metainfo text policy and never echoed in errors.
+	auto advancedV2 = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 1048576 private 1 0:http://a.i2p/a "
+									"68656c6c6f 6f70656e69327064 payload");
+	assert (advancedV2 && advancedV2->type == RequestType::TorrentCreateV2 && advancedV2->createPrivate);
+	assert (advancedV2->createPieceLength == 1048576);
+	assert (advancedV2->createTrackers.size () == 1 && advancedV2->createTrackers.front ().size () == 1);
+	assert (advancedV2->createComment == "hello" && advancedV2->createCreatedBy == "openi2pd");
+	assert (advancedV2->argument == "payload");
+	auto v2Absent = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - - payload");
+	assert (v2Absent && v2Absent->type == RequestType::TorrentCreateV2 && v2Absent->createPieceLength == 0);
+	assert (v2Absent->createTrackers.empty () && v2Absent->createComment.empty ()
+		&& v2Absent->createCreatedBy.empty () && v2Absent->argument == "payload");
+	auto v2TabNewline = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 0961 0a payload");
+	assert (v2TabNewline && v2TabNewline->createComment == "\ta" && v2TabNewline->createCreatedBy == "\n");
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 67108864 public 0 - - payload").has_value ());
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 67108865 public 0 - - payload"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - -"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - payload"));
+	const auto rejectedV2 = [] (std::string_view commentHex, std::string_view createdByHex)
+	{
+		return !ParseRequest (std::string ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 ") + std::string (commentHex)
+								+ " " + std::string (createdByHex) + " payload")
+					.has_value ();
+	};
+	assert (rejectedV2 ("4", "-"));
+	assert (rejectedV2 ("4A", "-"));
+	assert (rejectedV2 ("ZZ", "-"));
+	assert (rejectedV2 ("7f", "-"));
+	assert (rejectedV2 ("01", "-"));
+	assert (rejectedV2 ("00", "-"));
+	assert (rejectedV2 ("c285", "-"));
+	assert (rejectedV2 ("c080", "-"));
+	assert (rejectedV2 ("eda080", "-"));
+	assert (rejectedV2 ("f4908080", "-"));
+	assert (rejectedV2 ("ff", "-"));
+	assert (rejectedV2 ("-", "4A"));
+	assert (rejectedV2 ("-", "01"));
+	assert (rejectedV2 ("-", "c285"));
+	assert (rejectedV2 ("-", "ff"));
+	const std::string rejectedToken = "c285";
+	auto badMeta = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + rejectedToken + " - payload");
+	assert (!badMeta && badMeta.error ().code == ErrorCode::BadArgument);
+	assert (badMeta.error ().message.find (rejectedToken) == std::string_view::npos);
+	std::string maxCommentHex, maxCreatedByHex;
+	for (size_t i = 0; i < MAX_TORRENT_CREATE_COMMENT_BYTES; ++i) maxCommentHex += "66";
+	for (size_t i = 0; i < MAX_TORRENT_CREATE_CREATED_BY_BYTES; ++i) maxCreatedByHex += "62";
+	assert (maxCommentHex.size () == MAX_TORRENT_CREATE_COMMENT_HEX_LENGTH);
+	assert (maxCreatedByHex.size () == MAX_TORRENT_CREATE_CREATED_BY_HEX_LENGTH);
+	auto maxMeta = ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + " " + maxCreatedByHex
+								 + " payload");
+	assert (maxMeta && maxMeta->createComment == std::string (MAX_TORRENT_CREATE_COMMENT_BYTES, 'f'));
+	assert (maxMeta->createCreatedBy == std::string (MAX_TORRENT_CREATE_CREATED_BY_BYTES, 'b'));
+	assert (maxMeta->argument == "payload");
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + "66 " + maxCreatedByHex
+						   + " payload")
+				.has_value ());
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 " + maxCommentHex + " " + maxCreatedByHex
+						   + "62 payload")
+				.has_value ());
+	const std::string overlongV2 = "I2PDTUI/1 TORRENT-CREATE-V2 0 0 public 0 - - "
+		+ std::string (MAX_REQUEST_LINE, 'a');
+	auto tooLongV2 = ParseRequest (overlongV2);
+	assert (!tooLongV2 && tooLongV2.error ().code == ErrorCode::MalformedRequest);
 	auto rates = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS 2 0 1048576 200");
 	const auto sorted = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 0 list 0 16 0 0 size desc long name");
 	assert (sorted && sorted->listOrder == "size" && sorted->listDescending && !sorted->listCursor

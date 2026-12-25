@@ -62,6 +62,7 @@ TORRENT-TRACKER-REMOVE <tunnel-index> <torrent-id> <url>
 TORRENT-TRACKER-EDIT <tunnel-index> <torrent-id> <revision> <slot> <tier> <action> [url]
 TORRENT-CREATE <tunnel-index> <name>
 TORRENT-CREATE-V1 <tunnel-index> <pieceBytes> public|private <trackerCount> <tier:URL...> <source>
+TORRENT-CREATE-V2 <tunnel-index> <pieceBytes> public|private <trackerCount> <tier:URL...> <commentHex|-> <createdByHex|-> <source>
 TORRENT-CREATE-CANCEL <tunnel-index>
 TORRENT-FILE-PRIORITY <tunnel-index> <torrent-id> <file-index> <0|1|2>
 TORRENT-COMMENTS <tunnel-index> <torrent-id> ON|OFF
@@ -556,15 +557,25 @@ version-1 parser; use the normal tracker edit path for tracker changes.
 ### Creation options, progress and cancellation
 
 `TORRENT-CREATE-V1 <tunnel> <pieceBytes> <public|private> <trackerCount>
-<tier:URL>... <source>` adds explicit creation options. `pieceBytes=0` selects
-automatically; otherwise it must be a supported power of two from 16 KiB
-through 64 MiB. Tiers start at zero, are contiguous and remain bounded (at most
-100 tracker records, 2,048-byte tokens and the 4,096-byte request-line limit).
-Sources remain single safe basenames immediately under the authorized root. URL
+<tier:URL>... <source>` adds explicit creation options. `TORRENT-CREATE-V2`
+adds two strict metadata tokens between the trackers and the source:
+`<commentHex|-> <createdByHex|->`. Each token is lowercase even-length hex of
+validated UTF-8 metadata (at most 1,024 bytes decoded for comment and 255
+bytes for created-by); a single `-` means absent. Decoded text is validated by
+the same metainfo policy as editing, and errors never echo the token. Both V1
+and V2 always record an automatic integer `creation date` (Unix seconds)
+captured once at service admission; no client may set the date. Invalid
+metadata fails before source hashing. `pieceBytes=0` selects automatically;
+otherwise it must be a supported power of two from 16 KiB through 64 MiB.
+Tiers start at zero, are contiguous and remain bounded (at most 100 tracker
+records, 2,048-byte tokens and the 4,096-byte request-line limit). Sources
+remain single safe basenames immediately under the authorized root. URL
 authority is validated by the engine as I2P HTTP/UDP only; private creation
 requires at least one tracker. `TORRENT-CREATE-CANCEL <tunnel>` requests
 cooperative cancellation of the one outstanding engine job. Session fields
 `creation.bytesDone/totalBytes/filesDone/totalFiles` expose bounded progress.
+Android private-root creation remains on V1 and receives the automatic date;
+its optional V2 metadata fields remain pending.
 
 The Android private-root creation dialog sends `TORRENT-CREATE-V1` with piece
 size Auto or 16 KiB through 64 MiB, public/private privacy, and trackers entered

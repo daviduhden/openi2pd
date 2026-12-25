@@ -15,6 +15,8 @@
 #ifndef NO_TORRENTS
 #include "Torrents.h"
 #include <functional>
+#include <optional>
+#include <string>
 namespace i2p::torrents
 {
 /// Configuration and callbacks for one v1 metainfo creation job. The
@@ -25,6 +27,15 @@ struct TorrentCreateOptions
 	size_t pieceLength = 0; // zero selects a bounded automatic size
 	Torrent::TrackerTiers trackers;
 	bool privateTorrent = false;
+	/// Optional creation comment (<= 1024 UTF-8 bytes). Empty omits the
+	/// top-level field; invalid text fails the job before hashing.
+	std::string comment;
+	/// Optional created-by label (<= 255 UTF-8 bytes), omitted when empty.
+	std::string createdBy;
+	/// Unix seconds recorded as `creation date`. Production captures this
+	/// once on the service thread at creation admission; tests may inject
+	/// a fixed value. Absent uses the current time. No user option sets it.
+	std::optional<int64_t> creationDate;
 	std::function<bool ()> cancelled; ///< Cooperative cancellation predicate.
 	/// Called synchronously with completed/total bytes and completed/total
 	/// files.

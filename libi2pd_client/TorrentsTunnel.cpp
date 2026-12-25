@@ -3750,6 +3750,13 @@ namespace torrents
 	{
 		const auto source = std::string_view (command.argument);
 		if (m_Stopping || m_Creation.pending) return { false, "creation unavailable or already pending", 0 };
+		// Creation metadata is validated at admission, before queueing any
+		// disk hashing or publishing a job. Errors stay generic and never
+		// echo the supplied comment or created-by text.
+		if (!IsValidTorrentMetaText (command.createComment, 1024))
+			return { false, "invalid creation comment", 0 };
+		if (!IsValidTorrentMetaText (command.createCreatedBy, 255))
+			return { false, "invalid creation created-by", 0 };
 		std::filesystem::path relative { std::string (source) };
 		if (source.empty () || source == ".openi2pd-state" || source.size () > MAX_CONTROL_ARGUMENT
 			|| !IsSafeRelativePath (relative) || !relative.parent_path ().empty ())
@@ -3774,6 +3781,9 @@ namespace torrents
 					return { false, "invalid I2P creation tracker", 0 };
 		if (command.createPrivate && !trackers)
 			return { false, "private torrents require at least one I2P tracker", 0 };
+		// Capture the automatic creation date once on the service thread at
+		// admission so hashing time cannot change the recorded timestamp.
+		const auto creationDate = static_cast<int64_t> (i2p::util::GetSecondsSinceEpoch ());
 		auto self = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		m_Creation = { m_Creation.job + 1, true, false, 0, "hashing source files" };
 		const auto job = m_Creation.job;
@@ -3781,6 +3791,9 @@ namespace torrents
 		options.pieceLength = command.createPieceLength;
 		options.privateTorrent = command.createPrivate;
 		options.trackers = std::move (creationTrackers);
+		options.comment = command.createComment;
+		options.createdBy = command.createCreatedBy;
+		options.creationDate = creationDate;
 		auto progress = std::make_shared<CreationProgress> ();
 		m_CreationProgress = progress;
 		options.cancelled = [self, progress] { return self->m_Stopping.load () || progress->cancelled.load (); };

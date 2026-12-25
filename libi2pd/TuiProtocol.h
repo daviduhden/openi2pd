@@ -300,6 +300,14 @@ namespace tui
 	inline constexpr size_t MAX_TORRENT_COMMENT_RECORDS_PER_REQUEST = 16;
 	inline constexpr size_t MAX_TORRENT_COMMENT_OFFSET = 255;
 	inline constexpr size_t MAX_TORRENT_ARGUMENT_LENGTH = 2048;
+	// Creation bounds mirror the torrent engine (MAX_PIECE_LENGTH and the
+	// metainfo comment/created-by byte limits) without depending on
+	// libi2pd_client from this shared protocol header.
+	inline constexpr uint64_t MAX_TORRENT_CREATE_PIECE_LENGTH = 64ULL * 1024 * 1024;
+	inline constexpr size_t MAX_TORRENT_CREATE_COMMENT_BYTES = 1024;
+	inline constexpr size_t MAX_TORRENT_CREATE_CREATED_BY_BYTES = 255;
+	inline constexpr size_t MAX_TORRENT_CREATE_COMMENT_HEX_LENGTH = MAX_TORRENT_CREATE_COMMENT_BYTES * 2;
+	inline constexpr size_t MAX_TORRENT_CREATE_CREATED_BY_HEX_LENGTH = MAX_TORRENT_CREATE_CREATED_BY_BYTES * 2;
 	// CONFIG returns an allowlisted, typed snapshot. Both the number of
 	// options and each string value are bounded so a misconfigured router
 	// cannot turn the snapshot into an unbounded response.
@@ -461,6 +469,7 @@ namespace tui
 		TorrentEditTracker,
 		TorrentCreate,
 		TorrentCreateV1,
+		TorrentCreateV2,
 		TorrentCreateCancel,
 		TorrentCommentsEnable,
 		TorrentCommentAdd,
@@ -529,6 +538,9 @@ namespace tui
 		uint32_t createPieceLength = 0;
 		bool createPrivate = false;
 		std::vector<std::vector<std::string>> createTrackers;
+		// TORRENT-CREATE-V2 decoded UTF-8 metadata; empty means absent.
+		std::string createComment;
+		std::string createCreatedBy;
 	};
 
 	enum class ErrorCode : uint32_t
@@ -878,6 +890,51 @@ namespace tui
 			while (!rest.empty () && rest.front () == ' ') rest.remove_prefix (1);
 			if (!rest.empty ()) return ProtocolError { ErrorCode::BadArgument, "unexpected trailing arguments" };
 			return std::nullopt;
+		}
+
+		// Mirrors IsValidTorrentMetaText without linking libi2pd_client.
+		// Tab and LF are accepted; other C0, DEL, C1 and malformed UTF-8
+		// are refused. The engine validates the decoded string again.
+		inline bool IsValidMetainfoText (std::string_view text, size_t maxBytes) noexcept
+		{
+			if (text.size () > maxBytes) return false;
+			for (size_t offset = 0; offset < text.size ();)
+			{
+				const auto scalar = DecodeUtf8Scalar (text, offset);
+				if (!scalar.valid) return false;
+				const auto cp = scalar.codePoint;
+				if (cp < 0x20 && cp != '\t' && cp != '\n') return false;
+				if (cp == 0x7F || (cp >= 0x80 && cp <= 0x9F)) return false;
+				offset += scalar.length;
+			}
+			return true;
+		}
+
+		// Strict lowercase even-length hex of validated UTF-8 metadata.
+		// The exact "-" token encodes absence; no error echoes the token.
+		inline i2p::expected<std::string, ProtocolError> DecodeMetainfoHex (
+			std::string_view token, size_t maxBytes)
+		{
+			const auto invalid = [] { return i2p::unexpected (
+				ProtocolError { ErrorCode::BadArgument, "invalid creation metadata" }); };
+			if (token == "-") return std::string { };
+			if (token.empty () || token.size () % 2 || token.size () > maxBytes * 2) return invalid ();
+			auto hex = [] (char ch) -> int
+			{
+				if (ch >= '0' && ch <= '9') return ch - '0';
+				if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+				return -1;
+			};
+			std::string decoded;
+			decoded.reserve (token.size () / 2);
+			for (size_t i = 0; i < token.size (); i += 2)
+			{
+				const auto high = hex (token[i]), low = hex (token[i + 1]);
+				if (high < 0 || low < 0) return invalid ();
+				decoded.push_back (static_cast<char> ((high << 4) | low));
+			}
+			if (!IsValidMetainfoText (decoded, maxBytes)) return invalid ();
+			return decoded;
 		}
 
 		inline bool IsAdminLogLevel (std::string_view value)
@@ -2466,7 +2523,8 @@ namespace tui
 			|| command == "TORRENT-COMMENT-HIDE" || command == "TORRENT-COMMENT-UNHIDE"
 			|| command == "TORRENT-FILE-PRIORITY" || command == "TORRENT-META-COMMENT"
 			|| command == "TORRENT-META-CREATED-BY" || command == "TORRENT-CREATE-V1"
-			|| command == "TORRENT-CREATE-CANCEL" || command == "TORRENT-CREATE" || command == "TORRENT-ADD-FILE"
+			|| command == "TORRENT-CREATE-V2" || command == "TORRENT-CREATE-CANCEL" || command == "TORRENT-CREATE"
+			|| command == "TORRENT-ADD-FILE"
 			|| command == "TORRENT-SESSION" || command == "TORRENT-DHT")
 		{
 			if (rest.empty ())
@@ -2521,6 +2579,8 @@ namespace tui
 				request.type = RequestType::TorrentSetCreatedBy;
 			else if (command == "TORRENT-CREATE-V1")
 				request.type = RequestType::TorrentCreateV1;
+			else if (command == "TORRENT-CREATE-V2")
+				request.type = RequestType::TorrentCreateV2;
 			else if (command == "TORRENT-CREATE-CANCEL")
 				request.type = RequestType::TorrentCreateCancel;
 			else if (command == "TORRENT-CREATE")
@@ -2547,12 +2607,13 @@ namespace tui
 					request.deleteFiles = true;
 				}
 			}
-			else if (request.type == RequestType::TorrentCreateV1)
+			else if (request.type == RequestType::TorrentCreateV1 || request.type == RequestType::TorrentCreateV2)
 			{
 				auto size = detail::ParseUnsigned (detail::NextToken (rest));
 				auto privacy = detail::NextToken (rest);
 				auto count = detail::ParseUnsigned (detail::NextToken (rest));
-				if (!size || *size > 256 * 1024 * 1024 || (*size && (*size < 16384 || (*size & (*size - 1))))
+				if (!size || *size > MAX_TORRENT_CREATE_PIECE_LENGTH
+					|| (*size && (*size < 16384 || (*size & (*size - 1))))
 					|| (privacy != "public" && privacy != "private") || !count
 					|| *count > MAX_TORRENT_TRACKER_RECORDS_PER_REQUEST)
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid creation options" });
@@ -2569,6 +2630,17 @@ namespace tui
 							ProtocolError { ErrorCode::BadArgument, "invalid creation tracker tier" });
 					if (*tier == request.createTrackers.size ()) request.createTrackers.emplace_back ();
 					request.createTrackers[static_cast<size_t> (*tier)].emplace_back (token.substr (split + 1));
+				}
+				if (request.type == RequestType::TorrentCreateV2)
+				{
+					auto comment = detail::DecodeMetainfoHex (
+						detail::NextToken (rest), MAX_TORRENT_CREATE_COMMENT_BYTES);
+					if (!comment) return i2p::unexpected (comment.error ());
+					auto createdBy = detail::DecodeMetainfoHex (
+						detail::NextToken (rest), MAX_TORRENT_CREATE_CREATED_BY_BYTES);
+					if (!createdBy) return i2p::unexpected (createdBy.error ());
+					request.createComment = std::move (*comment);
+					request.createCreatedBy = std::move (*createdBy);
 				}
 				auto source = detail::ParseRestOfLine (rest);
 				if (!source) return i2p::unexpected (source.error ());

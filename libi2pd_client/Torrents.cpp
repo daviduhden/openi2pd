@@ -2876,11 +2876,27 @@ namespace torrents
 						m_MetaInfoComplete = false;
 					return l;
 				}
+				else if (key == "creation date")
+				{
+					auto [creationDate, l] = ExtractInteger (buf);
+					if (!l)
+					{
+						m_Error = eTorrentErrorMalformedMetaInfo;
+						return 0;
+					}
+					if (creationDate < 0)
+					{
+						m_Error = eTorrentErrorMalformedMetaInfo;
+						return l;
+					}
+					m_CreationDate = creationDate;
+					return l;
+				}
 				else
 				{
-					// Preserve creation date, url-list, encoding and unknown
-					// top-level keys as raw bencode. Tracker/metadata rewrites
-					// must not silently discard data the engine does not use.
+					// Preserve url-list, encoding and unknown top-level keys
+					// as raw bencode. Tracker/metadata rewrites must not
+					// silently discard data the engine does not use.
 					auto rawLen = ParseBEncoded (buf, 1);
 					if (!rawLen) return 0;
 					size_t total = 0;
@@ -3281,7 +3297,14 @@ namespace torrents
 		if (!tiers.empty () || explicitTrackers) add ("announce-list", CreateList (tiers));
 		if (!m_MetaComment.empty ()) add ("comment", CreateByteString (m_MetaComment));
 		if (!m_CreatedBy.empty ()) add ("created by", CreateByteString (m_CreatedBy));
-		for (const auto & [key, value] : m_TopLevelExtras) fields.emplace_back (key, value);
+		if (m_CreationDate) add ("creation date", CreateInteger (*m_CreationDate));
+		for (const auto & [key, value] : m_TopLevelExtras)
+		{
+			// The dedicated field above owns this key; never emit a
+			// duplicate dictionary entry.
+			if (key == "creation date") continue;
+			fields.emplace_back (key, value);
+		}
 		fields.emplace_back ("info", std::string_view ((const char *)m_Info.data (), m_Info.size ()));
 		return CreateDictionary (fields);
 	}
@@ -3340,8 +3363,13 @@ namespace torrents
 
 	std::shared_ptr<Torrent> Torrent::CreateV1 (std::string_view name,
 		const std::vector<std::pair<std::filesystem::path, size_t>> & files, size_t pieceLength,
-		const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers, bool privateTorrent)
+		const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers, bool privateTorrent,
+		const CreationMetadata & metadata)
 	{
+		if (!IsValidTorrentMetaText (metadata.comment, 1024)
+			|| !IsValidTorrentMetaText (metadata.createdBy, 255)
+			|| (metadata.creationDate && *metadata.creationDate < 0))
+			return nullptr;
 		const bool hasTracker = std::any_of (
 			trackers.begin (), trackers.end (), [] (const std::vector<std::string> & tier) { return !tier.empty (); });
 		if (name.empty () || AdjustName (name) != name || files.empty () || files.size () > MAX_NUM_TORRENT_FILES
@@ -3386,7 +3414,17 @@ namespace torrents
 			{ "name", encodedName }, { "piece length", encodedLength }, { "pieces", encodedHashes } };
 		if (privateTorrent) fields.emplace_back ("private", encodedPrivate);
 		auto info = CreateDictionary (fields);
-		auto result = std::make_shared<Torrent> (CreateDictionary ({ { "info", info } }));
+		const auto creationDate = metadata.creationDate.value_or (
+			static_cast<int64_t> (i2p::util::GetSecondsSinceEpoch ()));
+		if (creationDate < 0) return nullptr;
+		auto encodedComment = metadata.comment.empty () ? std::string { } : CreateByteString (metadata.comment);
+		auto encodedCreatedBy = metadata.createdBy.empty () ? std::string { } : CreateByteString (metadata.createdBy);
+		auto encodedCreationDate = CreateInteger (creationDate);
+		std::vector<std::pair<std::string_view, std::string_view>> outer { { "info", info } };
+		if (!encodedComment.empty ()) outer.emplace_back ("comment", encodedComment);
+		if (!encodedCreatedBy.empty ()) outer.emplace_back ("created by", encodedCreatedBy);
+		outer.emplace_back ("creation date", encodedCreationDate);
+		auto result = std::make_shared<Torrent> (CreateDictionary (outer));
 		if (result->GetError () || !result->IsValid ()) return nullptr;
 		if (!trackers.empty () && !result->SetTrackerTiers (trackers)) return nullptr;
 		for (const auto & tier : result->m_TrackerTiers)

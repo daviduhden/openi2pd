@@ -2700,6 +2700,55 @@ if(identicon_active)
   message(FATAL_ERROR "Identicon renderer must not emit active SVG content")
 endif()
 
+file(READ "${PROJECT_ROOT}/libi2pd/TuiProtocol.h" torrent_create_protocol)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsCreator.cpp" torrent_creator_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsTunnel.cpp" torrent_tunnel_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/Torrents.h" torrents_header_create)
+file(READ "${PROJECT_ROOT}/libi2pd_client/Torrents.cpp" torrents_source_create)
+foreach(required IN ITEMS
+    "TORRENT-CREATE-V2"
+    "MAX_TORRENT_CREATE_PIECE_LENGTH = 64ULL * 1024 * 1024"
+    "MAX_TORRENT_CREATE_COMMENT_BYTES = 1024"
+    "MAX_TORRENT_CREATE_CREATED_BY_BYTES = 255"
+    "DecodeMetainfoHex"
+    "invalid creation metadata")
+  string(FIND "${torrent_create_protocol}" "${required}" torrent_create_contract)
+  if(torrent_create_contract EQUAL -1)
+    message(FATAL_ERROR "Torrent V2 metadata protocol contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "invalid creation comment"
+    "invalid creation created-by"
+    "invalid creation date"
+    "metadata.creationDate = options.creationDate"
+    "metadata.comment = options.comment")
+  string(FIND "${torrent_creator_source}" "${required}" torrent_creator_contract)
+  if(torrent_creator_contract EQUAL -1)
+    message(FATAL_ERROR "Torrent creation metadata validation missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "invalid creation comment"
+    "invalid creation created-by"
+    "GetSecondsSinceEpoch"
+    "options.creationDate = creationDate"
+    "options.comment = command.createComment")
+  string(FIND "${torrent_tunnel_source}" "${required}" torrent_admission_contract)
+  if(torrent_admission_contract EQUAL -1)
+    message(FATAL_ERROR "Torrent creation admission contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "GetCreationDate"
+    "m_CreationDate"
+    "else if (key == \"creation date\")")
+  string(FIND "${torrents_header_create}\n${torrents_source_create}" "${required}" torrent_date_contract)
+  if(torrent_date_contract EQUAL -1)
+    message(FATAL_ERROR "Torrent creation-date metadata contract missing: ${required}")
+  endif()
+endforeach()
+
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")
 

@@ -496,6 +496,9 @@ namespace torrents
 		size_t createPieceLength = 0;
 		bool createPrivate = false;
 		std::vector<std::vector<std::string>> createTrackers;
+		/// Optional validated creation metadata (TORRENT-CREATE-V2).
+		std::string createComment;
+		std::string createCreatedBy;
 	};
 
 	/// Result of a command: `success` covers acceptance, not completion of
