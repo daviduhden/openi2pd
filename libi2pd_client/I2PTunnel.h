@@ -385,6 +385,7 @@ namespace client
 			const boost::system::error_code & ecode, size_t bytes);
 		void RequestClientRead ();
 		void MaybeNotifyClientDrained ();
+		void OnClientWritesDrained ();
 		void UpdateDeadlines ();
 		void CancelHeaderTimer ();
 		void ArmHeaderTimer (std::chrono::seconds timeout);
