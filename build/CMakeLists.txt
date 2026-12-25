@@ -710,6 +710,7 @@ set(TUI_DIR "${PROJECT_ROOT}/tui")
 set(LIBI2PD_SOURCES
   "${LIBI2PD_DIR}/api.cpp"
   "${LIBI2PD_DIR}/Base.cpp"
+  "${LIBI2PD_DIR}/BlindCache.cpp"
   "${LIBI2PD_DIR}/Blinding.cpp"
   "${LIBI2PD_DIR}/Blocklist.cpp"
   "${LIBI2PD_DIR}/Config.cpp"

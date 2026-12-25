@@ -19,6 +19,7 @@
 #include <string_view>
 #include <array>
 #include <memory>
+#include <span>
 #include <vector>
 #include "Crypto.h"
 #include "Identity.h"
@@ -53,6 +54,16 @@ namespace data
 		/// the boolean clientAuth argument.
 		BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, const char * secret,
 			bool clientAuth = false);
+		/// Construct from a raw unblinded signing public key without a
+		/// full IdentityEx destination. Only 32-byte EdDSA/RedDSA keys
+		/// that are valid Ed25519 points are accepted; unsupported
+		/// types, wrong lengths, off-curve keys and oversized secrets
+		/// leave IsValid() false. The blinded signature type is always
+		/// RedDSA, and a non-empty secret follows the same alpha rule
+		/// and bounds as the identity constructor. Secret bytes are
+		/// wiped on replacement and destruction, never logged.
+		BlindedPublicKey (SigningKeyType sigType, std::span<const uint8_t> publicKey,
+			bool clientAuth = false, std::string_view secret = {});
 		/// Parse a b33 address without an explicit secret. A b33 carrying
 		/// FLAG_SECRET fails closed as invalid.
 		BlindedPublicKey (std::string_view b33); // from b33 without .b32.i2p

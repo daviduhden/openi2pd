@@ -129,6 +129,7 @@ set(I2PD_TESTS
   test-gost
   test-gost-sig
   test-aeadchacha20poly1305
+  test-blind-cache
   test-blinding
   test-elligator
   test-eddsa
@@ -466,6 +467,7 @@ foreach(test IN LISTS I2PD_TESTS)
       OR test STREQUAL "test-i2pcontrol-credential"
       OR test STREQUAL "test-secure-bytes"
       OR test STREQUAL "test-blinding-secret"
+      OR test STREQUAL "test-blind-cache"
       OR test STREQUAL "test-i2pcontrol-socket"
       OR test STREQUAL "test-bob-command"
       OR test STREQUAL "test-upnp-mapping"
@@ -536,7 +538,7 @@ foreach(test IN LISTS I2PD_TESTS)
   if(test MATCHES "^test-(http|base-64|gost|aead|blinding|elligator|eddsa|siphash|aes|crypto|ecies|signature|su3|reseed|openssl|ntcp2|ssu2|protocol|netdb|leaseset|routerinfo|routercontext|kad|addressbook|datagram|streaming|timestamp|ntp|i2cp|i2ptunnel|sam|clientcontext|log|tunnel|transport)")
     set_property(TEST ${test} APPEND PROPERTY LABELS i2p)
   endif()
-  if(test MATCHES "leaseset|routerinfo-java213|blocklist|torrents-(engine-interop|dht-interop|comments|magnet|creator|verify-parity|tracker-schedule)")
+  if(test MATCHES "leaseset|routerinfo-java213|blocklist|blind-cache|torrents-(engine-interop|dht-interop|comments|magnet|creator|verify-parity|tracker-schedule)")
     set_property(TEST ${test} APPEND PROPERTY LABELS interop)
   endif()
   if(test MATCHES "privsep-(linux|openbsd)|tui-win32|privsep-windows|win32-com-contracts")

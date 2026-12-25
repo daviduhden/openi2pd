@@ -110,6 +110,51 @@ namespace data
 	{
 	}
 
+	BlindedPublicKey::BlindedPublicKey (SigningKeyType sigType,
+		std::span<const uint8_t> publicKey, bool clientAuth, std::string_view secret)
+		: m_IsClientAuth (clientAuth)
+	{
+		// Key-only construction must enforce the same type, length and
+		// curve-point rules as the IdentityEx path. Reject before
+		// retaining secret bytes when the key cannot be blinded.
+		if (sigType != i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
+			&& sigType != i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
+		{
+			LogPrint (eLogError, "Blinding: Unsupported signature type ", (int)sigType);
+			return;
+		}
+		if (!publicKey.data () || publicKey.size () != m_PublicKey.size ())
+		{
+			LogPrint (eLogError, "Blinding: Signing key of type ", (int)sigType,
+				" has the wrong length");
+			return;
+		}
+		if (!secret.empty ())
+		{
+			if (secret.size () > MAX_BLINDING_SECRET_LENGTH)
+			{
+				LogPrint (eLogError, "Blinding: Blinding secret is too long, length ",
+					secret.size ());
+				return;
+			}
+			m_Secret.assign (secret.data (), secret.size ());
+			m_HasSecret = true;
+			m_RequiresSecret = true;
+		}
+		m_SigType = sigType;
+		m_BlindedSigType = i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+		memcpy (m_PublicKey.data (), publicKey.data (), m_PublicKey.size ());
+		m_IsValid = i2p::crypto::GetEd25519 ()->IsValidPublicKey (m_PublicKey.data ());
+		if (!m_IsValid)
+		{
+			LogPrint (eLogError, "Blinding: signing key is not a valid Ed25519 point");
+			m_PublicKey.fill (0);
+			m_SigType = i2p::data::SIGNING_KEY_TYPE_DSA_SHA1;
+			m_BlindedSigType = i2p::data::SIGNING_KEY_TYPE_DSA_SHA1;
+			ClearSecret ();
+		}
+	}
+
 	BlindedPublicKey::~BlindedPublicKey ()
 	{
 		ClearSecret ();
