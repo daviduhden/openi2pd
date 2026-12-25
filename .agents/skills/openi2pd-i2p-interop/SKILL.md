@@ -1094,11 +1094,17 @@ a new advertised network capability.
 - The core `BlindCache` is a bounded 64-entry memory-only cache with
   forward unblinded-key, destination-hash and current-day reverse
   store-hash mappings, explicit UTC date rollover, deterministic oldest
-  eviction and `SecureBytes` secret/auth storage. Convert I2CP millisecond
-  expiries to Unix seconds explicitly, keep key-only entries out of
-  destination-hash mapping, never hold cache locks across crypto/logging
-  and do not claim `router.blindcache.dat` persistence. NetDb/Destination/
-  I2CP integration is tracked separately from the pure module.
+  eviction and `SecureBytes` secret/auth storage. NetDb owns the shared
+  cache and lazily rolls/prunes it at helper boundaries; I2CP BlindingInfo
+  converts millisecond expiries to Unix seconds (ceiling) and keeps
+  key-only entries out of destination-hash mapping; NetDb/Destination
+  decrypt cached encrypted LeaseSet2 entries into fresh inner destination
+  entries and create FLAG_BLINDED mappings; destination-bearing entries
+  forward sends; b33 cache misses create bounded default entries and can
+  return cached destination identities. Never hold cache locks across
+  crypto/logging and do not claim `router.blindcache.dat` persistence or
+  an explicit empty-FLAG_SECRET marker; wire blind-type preservation is
+  also pending.
 - I2CP local LeaseSet authorization uses generation-fenced pending request
   receipts, bounded ordered lease snapshots, a five-failure exponential
   retry ladder (1..30 s), unchanged-lease suppression beyond a two-minute

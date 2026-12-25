@@ -617,6 +617,15 @@ cannot establish successful export of its private scalar.
   `revocations` is ignored. Both complete manifests are SHA-256 digested and
   compared before publishing parsed state; trust files remain operator-
   provisioned and CRL signatures are deliberately not independently verified.
+- Blinding raw-SPK construction validates 32-byte Ed25519/RedDSA points
+  before retaining secret bytes; the bounded `BlindCache` keeps
+  secret/auth material in `SecureBytes`, derives crypto outside its lock,
+  uses seconds while I2CP announces milliseconds (ceiling conversion),
+  and fails closed on reverse/destination collisions. Encrypted LeaseSet2
+  cache decryption must pass the cached auth type as `expectedAuth`,
+  match the inner identity signing key to the cached unblinded key and
+  keep `router.blindcache.dat` persistence plus the explicit empty-secret
+  marker separate pending work.
 
 ## Do not
 

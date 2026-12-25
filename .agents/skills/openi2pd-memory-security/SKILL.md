@@ -1332,7 +1332,11 @@ so asynchronous lookups complete even when registration is refused.
   in `SecureBytes`, performs crypto/derivation outside its mutex and
   rejects reverse/destination collisions instead of overwriting. No
   persistence/logging of secrets; rollover keeps forward mappings while
-  old-day reverse lookups fail immediately.
+  old-day reverse lookups fail immediately. NetDb owns the shared cache
+  with lazy rollover/prune at helper boundaries; encrypted LeaseSet2
+  cache decryption in NetDb/Destination must install a fresh inner
+  destination object and must not hold netDb/lease-set locks across
+  decryption.
 
 ## Do not
 
