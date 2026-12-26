@@ -10,6 +10,13 @@ Documents project documentation.
 
 # Progress log
 
+## REL-420 — December 27 candidate
+
+Implemented / static. cd99bf64 checks Android run and artifact metadata
+before download. 689ff64e applies the transit share to tunnel offers.
+Review the new mutation cases and rounding limits in manual CI. Managed
+CodeQL is accepted for this campaign only. Recheck the published SHA.
+
 ## REL-420 — December 26 stabilization
 
 Implemented / static. The previous stable release is v4.1.0 with 24

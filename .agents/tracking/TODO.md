@@ -20,7 +20,7 @@ installed documentation checks. Preserve internal records in sources.
 ### Findings outside the documentation change
 
 - CFG-BANDWIDTH (P1, Implemented / static). Verify numeric limits,
-  congestion, restart and class L help in the release campaign.
+  congestion, partial transit shares, restart and class L help in the release campaign.
 - UI-DESCRIPTIONS (P3, Implemented / static). Check daemon help and
   Android refresh guidance in all four locales. DrawHelp appends the
   localized description after the literal b / % shortcuts.

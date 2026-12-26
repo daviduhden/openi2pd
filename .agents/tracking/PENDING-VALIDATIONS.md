@@ -25,16 +25,16 @@ Manual dispatch is authorized for the current 4.2.0 campaign only.
 The SHA below identifies the implementation before tracking edits.
 Use the final published main SHA for
 every [required workflow](../../docs/releases/RELEASE-CHECKLIST.md).
-The managed CodeQL push restriction remains in effect.
+Managed CodeQL is authorized for this campaign only.
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
 |---|---|---|---|---|---|---|---|
-| REL-420 | Full release | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | All 18 checklist workflows | All maintained targets | P0 | Published SHA required | BLOCKED |
-| REL-420-INT | Mixed exchange | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | BLOCKED |
-| REL-420-APK | Production signing | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | BLOCKED |
-| REL-420-UPGRADE | Daemon recovery | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | release-preparation.yml | Linux | P0 | Verify baseline keys and applied bandwidth after two candidate starts | BLOCKED |
-| REL-420-SOCKS | Proxy reply and deadline | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | validation.yml, build-linux-openssl3.yml | Linux | P0 | Check long bound names, port truncation and deadline handling | BLOCKED |
-| CFG-BANDWIDTH | Rate limits and generation guards | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | validation.yml, build-linux-openssl4.yml | Linux | P1 | Test conversions, congestion above 4 GiB/s and stale timer callbacks | BLOCKED |
+| REL-420 | Full release | 689ff64e964d987f42127896873c90c763d15a40 | All 18 checklist workflows | All maintained targets | P0 | Published SHA required | REVALIDATION_REQUIRED |
+| REL-420-INT | Mixed exchange | 689ff64e964d987f42127896873c90c763d15a40 | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | REVALIDATION_REQUIRED |
+| REL-420-APK | Production signing | 689ff64e964d987f42127896873c90c763d15a40 | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | REVALIDATION_REQUIRED |
+| REL-420-UPGRADE | Daemon recovery | 689ff64e964d987f42127896873c90c763d15a40 | release-preparation.yml | Linux | P0 | Verify baseline keys and applied bandwidth after two candidate starts | REVALIDATION_REQUIRED |
+| REL-420-SOCKS | Proxy reply and deadline | 689ff64e964d987f42127896873c90c763d15a40 | validation.yml, build-linux-openssl3.yml | Linux | P0 | Check long bound names, port truncation and deadline handling | REVALIDATION_REQUIRED |
+| CFG-BANDWIDTH | Rate limits and generation guards | 689ff64e964d987f42127896873c90c763d15a40 | validation.yml, build-linux-openssl4.yml | Linux | P1 | Test conversions, congestion above 4 GiB/s and stale timer callbacks | REVALIDATION_REQUIRED |
 
 ## December 26 follow-up
 

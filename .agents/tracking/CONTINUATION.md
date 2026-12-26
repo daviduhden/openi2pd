@@ -7,7 +7,7 @@ and license details.
 
 Start at [AGENTS.md](../../AGENTS.md). The documentation split and
 proxy changes are committed locally. The release code review reached
-`1955e42405969cfbfc7f9683a0409119bd2d3ebe` before documentation updates.
+`689ff64e964d987f42127896873c90c763d15a40` before documentation updates.
 Remote main was `3f38dff16d1916c29094efae1b3ec6c03f5dc54a`.
 Recheck both heads, managed CodeQL and current authorization before
 publishing or dispatching anything.

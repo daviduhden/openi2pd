@@ -7,8 +7,8 @@ and license details.
 
 | Owner | Dependency | Evidence required to unblock |
 |---|---|---|
-| REL-420 | Managed CodeQL default setup returned configured on December 26 | Recheck read-only against the correct fork and follow [Git policy](../workflows/GIT-POLICY.md). Never change repository settings as a workaround. |
-| Release validation | Local main diverges from the published evidence | Manual dispatch is authorized for this campaign only. Verify a published candidate before dispatch. |
+| REL-420 | Managed CodeQL accepted for 4.2.0 only on December 27 | Recheck read-only against the correct fork and follow [Git policy](../workflows/GIT-POLICY.md). Never change repository settings as a workaround. |
+| Release validation | Final main SHA needs fresh evidence | Manual dispatch is authorized for this campaign only. Verify a published candidate before dispatch. |
 | Distribution | Signing and platform-specific checks | Confirm protected Android signer identity, installer upgrades, Homebrew ARM64 and package artifacts against one revision. |
 
 Review the [validation register](PENDING-VALIDATIONS.md) for individual
