@@ -559,8 +559,8 @@ namespace transport
 		}
 	}
 
-	void Transports::UpdateBandwidthValues (int interval, std::atomic<uint32_t> & in, std::atomic<uint32_t> & out,
-		std::atomic<uint32_t> & transit)
+	void Transports::UpdateBandwidthValues (int interval, std::atomic<uint64_t> & in, std::atomic<uint64_t> & out,
+		std::atomic<uint64_t> & transit)
 	{
 		TrafficSample & sample1 = m_TrafficSamples[m_TrafficSamplePtr];
 		TrafficSample & sample2
@@ -616,8 +616,8 @@ namespace transport
 
 		if (tbwLimit == 0 || bwLimit == 0) return CONGESTION_LEVEL_FULL;
 
-		uint32_t bw;
-		uint32_t tbw;
+		uint64_t bw;
+		uint64_t tbw;
 		if (longTerm)
 		{
 			bw = std::max (m_InBandwidth5m.load (), m_OutBandwidth5m.load ());
@@ -630,7 +630,7 @@ namespace transport
 		}
 		auto bwCongestionLevel = BandwidthCongestion (bw, bwLimit);
 		auto tbwCongestionLevel = BandwidthCongestion (tbw, tbwLimit);
-		return static_cast<int> (std::max (bwCongestionLevel, tbwCongestionLevel));
+		return std::max (bwCongestionLevel, tbwCongestionLevel);
 	}
 
 	std::future<std::shared_ptr<TransportSession>> Transports::SendMessage (

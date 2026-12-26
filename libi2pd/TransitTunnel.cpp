@@ -611,21 +611,20 @@ namespace tunnel
 					i2p::util::Mapping buildOptions;
 					buildOptions.FromBuffer (clearText + SHORT_REQUEST_RECORD_TUNNEL_BUILD_OPTIONS_OFFSET,
 						SHORT_REQUEST_RECORD_CLEAR_TEXT_SIZE - SHORT_REQUEST_RECORD_TUNNEL_BUILD_OPTIONS_OFFSET);
-					uint32_t bw = 0, bwUse = 0;
-					uint64_t bwLimit = 0;
+					uint32_t bw = 0;
+					uint64_t bwLimit = 0, bwUse = 0;
 					if (buildOptions.Get (TRANSIT_TUNNEL_MINIMUM_BANDWIDTH, bw))
 					{
 						bwLimit = i2p::context.GetBandwidthLimit () * 1024;
-						bwUse = i2p::transport::transports.GetTransitBandwidth ();
-						if ((uint64_t)bw * 1024 + bwUse
-							> bwLimit) // bw comes from the request, 32-bit product overflows
+						bwUse = i2p::transport::transports.GetTransitByteRate ();
+						if (bwUse > bwLimit || uint64_t { bw } * 1024 > bwLimit - bwUse)
 							retCode = 30;
 					}
 					if (!retCode && buildOptions.Get (TRANSIT_TUNNEL_REQUESTED_BANDWIDTH, bw))
 					{
 						if (!bwLimit)
 							bwLimit = i2p::context.GetBandwidthLimit () * 1024;
-						if (!bwUse) bwUse = i2p::transport::transports.GetTransitBandwidth ();
+						if (!bwUse) bwUse = i2p::transport::transports.GetTransitByteRate ();
 						if (bwUse < bwLimit)
 						{
 							// Bound by the request before narrowing to the wire field.

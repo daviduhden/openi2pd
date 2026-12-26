@@ -19,6 +19,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <deque>
 #include <thread>
 #include <stop_token>
@@ -518,20 +519,29 @@ namespace transport
 	const int BAN_LIST_CLEANUP_INTERVAL_VARIANCE = 20; // in seconds
 
 	const int TRAFFIC_SAMPLE_COUNT = 301; // seconds
-	/// Convert a counter difference to bytes per second. Saturate
-	/// the 32-bit telemetry field instead of wrapping to idle.
-	constexpr uint32_t SampleBandwidth (uint64_t bytes, uint64_t elapsedMs) noexcept
+	/// Keep full byte rates for admission. An unrepresentable
+	/// intermediate conservatively indicates overload.
+	constexpr uint64_t SampleBandwidth (uint64_t bytes, uint64_t elapsedMs) noexcept
 	{
 		if (!elapsedMs) return 0;
-		if (bytes > UINT64_MAX / 1000) return UINT32_MAX;
-		return static_cast<uint32_t> (std::min<uint64_t> (UINT32_MAX, bytes * 1000 / elapsedMs));
+		if (bytes > UINT64_MAX / 1000) return UINT64_MAX;
+		return bytes * 1000 / elapsedMs;
+	}
+
+	/// Preserve the existing width of public telemetry.
+	constexpr uint32_t ReportBandwidth (uint64_t rate) noexcept
+	{
+		return static_cast<uint32_t> (std::min<uint64_t> (UINT32_MAX, rate));
 	}
 
 	/// Keep overloads above 100 percent visible to admission policy.
 	/// Nonzero limits are whole KB/s converted to bytes per second.
-	constexpr uint64_t BandwidthCongestion (uint32_t rate, uint64_t limit) noexcept
+	constexpr int BandwidthCongestion (uint64_t rate, uint64_t limit) noexcept
 	{
-		return limit ? uint64_t { CONGESTION_LEVEL_FULL } * rate / limit : CONGESTION_LEVEL_FULL;
+		if (!limit) return CONGESTION_LEVEL_FULL;
+		constexpr auto maximum = (std::numeric_limits<int>::max) ();
+		if (rate > UINT64_MAX / CONGESTION_LEVEL_FULL) return maximum;
+		return static_cast<int> (std::min<uint64_t> (maximum, rate * CONGESTION_LEVEL_FULL / limit));
 	}
 
 	struct TrafficSample
@@ -672,12 +682,14 @@ namespace transport
 		uint64_t GetTotalReceivedBytes () const { return m_TotalReceivedBytes; };
 		uint64_t GetTotalTransitTransmittedBytes () const { return m_TotalTransitTransmittedBytes; }
 		void UpdateTotalTransitTransmittedBytes (uint32_t add) { m_TotalTransitTransmittedBytes += add; };
-		uint32_t GetInBandwidth () const { return m_InBandwidth; };
-		uint32_t GetOutBandwidth () const { return m_OutBandwidth; };
-		uint32_t GetTransitBandwidth () const { return m_TransitBandwidth; };
-		uint32_t GetInBandwidth15s () const { return m_InBandwidth15s; };
-		uint32_t GetOutBandwidth15s () const { return m_OutBandwidth15s; };
-		uint32_t GetTransitBandwidth15s () const { return m_TransitBandwidth15s; };
+		uint32_t GetInBandwidth () const { return ReportBandwidth (m_InBandwidth.load ()); };
+		uint32_t GetOutBandwidth () const { return ReportBandwidth (m_OutBandwidth.load ()); };
+		/// Unsaturated transit usage for tunnel admission, in bytes/s.
+		uint64_t GetTransitByteRate () const { return m_TransitBandwidth.load (); }
+		uint32_t GetTransitBandwidth () const { return ReportBandwidth (GetTransitByteRate ()); };
+		uint32_t GetInBandwidth15s () const { return ReportBandwidth (m_InBandwidth15s.load ()); };
+		uint32_t GetOutBandwidth15s () const { return ReportBandwidth (m_OutBandwidth15s.load ()); };
+		uint32_t GetTransitBandwidth15s () const { return ReportBandwidth (m_TransitBandwidth15s.load ()); };
 		int GetCongestionLevel (bool longTerm) const;
 		size_t GetNumPeers () const;
 		size_t GetNumConnectedPeers () const;
@@ -782,8 +794,8 @@ namespace transport
 		void HandlePeerTestTimer (const boost::system::error_code & ecode);
 		void HandleUpdateBandwidthTimer (const boost::system::error_code & ecode);
 		void HandleBanListCleanupTimer (const boost::system::error_code & ecode);
-		void UpdateBandwidthValues (int interval, std::atomic<uint32_t> & in, std::atomic<uint32_t> & out,
-			std::atomic<uint32_t> & transit);
+		void UpdateBandwidthValues (int interval, std::atomic<uint64_t> & in, std::atomic<uint64_t> & out,
+			std::atomic<uint64_t> & transit);
 
 		void DetectExternalIP ();
 
@@ -847,11 +859,11 @@ namespace transport
 		int m_TrafficSamplePtr;
 
 		// Each rate is sampled independently by other threads.
-		std::atomic<uint32_t> m_InBandwidth, m_OutBandwidth, m_TransitBandwidth;
+		std::atomic<uint64_t> m_InBandwidth, m_OutBandwidth, m_TransitBandwidth;
 		// Bandwidth during last 15 seconds
-		std::atomic<uint32_t> m_InBandwidth15s, m_OutBandwidth15s, m_TransitBandwidth15s;
+		std::atomic<uint64_t> m_InBandwidth15s, m_OutBandwidth15s, m_TransitBandwidth15s;
 		// Bandwidth during last 5 minutes
-		std::atomic<uint32_t> m_InBandwidth5m, m_OutBandwidth5m, m_TransitBandwidth5m;
+		std::atomic<uint64_t> m_InBandwidth5m, m_OutBandwidth5m, m_TransitBandwidth5m;
 
 		/* which router families to trust for first hops */
 		std::vector<i2p::data::FamilyID> m_TrustedFamilies;
