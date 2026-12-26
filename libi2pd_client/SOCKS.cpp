@@ -600,7 +600,13 @@ namespace proxy
 		void ForwardSOCKS ();
 		void AdvanceExit (SocksExitHandshake::Step step);
 
-		template <typename Socket> void SocksUpstreamSuccess (std::shared_ptr<Socket> & upstreamSock);
+		template <typename Socket> void SocksUpstreamSuccess (std::shared_ptr<Socket> upstreamSock);
+		template <typename Socket> void HandleUpstreamSuccessWritten (const boost::system::error_code & ecode,
+			std::size_t transferred, std::size_t expected, std::shared_ptr<Socket> upstreamSock);
+		template <typename Socket> void HandleUpstreamRemainingWritten (const boost::system::error_code & ecode,
+			std::size_t transferred, std::size_t expected, std::shared_ptr<Socket> upstreamSock);
+		template <typename Socket> void CompleteUpstreamHandover (
+			std::unique_lock<std::recursive_mutex> & lock, std::shared_ptr<Socket> upstreamSock);
 		template <typename Socket> void SendUpstreamRequest (std::shared_ptr<Socket> & upstreamSock);
 		void HandleUpstreamConnected (
 			const boost::system::error_code & ecode, const boost::asio::ip::tcp::endpoint & ep);
@@ -640,6 +646,7 @@ namespace proxy
 		SOCKSUserPassAuth m_Auth;
 		// Section-configured IPv4-to-domain mappings, snapshotted at accept.
 		SocksIpMapping m_IpMappings;
+		bool m_UpstreamSuccessPending = false;
 		const bool m_FilterIRC;
 		std::array<char, SOCKS_AUTH_BUFFER_SIZE> m_authUser { };
 		std::array<char, SOCKS_AUTH_BUFFER_SIZE> m_authPassword { };
@@ -769,6 +776,7 @@ namespace proxy
 	{
 		std::lock_guard lock (m_HandshakeMutex);
 		boost::system::error_code ignored;
+		m_UpstreamSuccessPending = false;
 		CancelHandshakeTimer ();
 		// Any decoded credential is dropped before the socket state changes.
 		WipeCredentialFields ();
@@ -1638,8 +1646,11 @@ namespace proxy
 		{
 			if (m_state == READY)
 			{
-				if (m_ExitMode != SocksExitMode::Socks5 && m_ExitMode != SocksExitMode::Connect)
-					CancelHandshakeTimer ();
+				// Keep the handshake deadline armed until the selected path
+				// either starts an owned stream/UDP/resolve operation or
+				// completes the local-upstream handshake and reply. Those
+				// paths cancel explicitly once their own lifecycle owns the
+				// operation; the local upstream path has no other deadline.
 				const auto listener = GetServer ();
 				if (!listener) return Terminate ();
 				if (!m_FilterIRC && listener->HasResolvedAddresses ())
@@ -1695,6 +1706,7 @@ namespace proxy
 				if (m_cmd == CMD_RESOLVE)
 				{
 					// resolve to 255.x.x.x address
+					CancelHandshakeTimer ();
 					LogPrint (eLogInfo, "SOCKS: Resolve ", addr);
 					auto owner = GetOwner ();
 					if (!owner)
@@ -1934,6 +1946,7 @@ namespace proxy
 				[s] (const boost::system::error_code & ecode)
 				{
 					std::lock_guard lock (s->m_HandshakeMutex);
+					if (!s->m_sock || !s->m_upstreamLocalSock) return;
 					if (ecode)
 					{
 						LogPrint (eLogWarning, "SOCKS: Could not connect to local upstream proxy: ", ecode.message ());
@@ -1955,9 +1968,14 @@ namespace proxy
 		}
 	}
 
-	template <typename Socket> void SOCKSHandler::SocksUpstreamSuccess (std::shared_ptr<Socket> & upstreamSock)
+	template <typename Socket> void SOCKSHandler::SocksUpstreamSuccess (std::shared_ptr<Socket> upstreamSock)
 	{
 		std::unique_lock<std::recursive_mutex> lock (m_HandshakeMutex);
+		if (m_UpstreamSuccessPending)
+		{
+			LogPrint (eLogWarning, "SOCKS: Duplicate upstream success callback ignored");
+			return;
+		}
 		if (!m_sock || !upstreamSock || !m_sock->is_open () || !upstreamSock->is_open ())
 		{
 			// A late upstream handshake callback may race terminal cleanup,
@@ -1980,7 +1998,130 @@ namespace proxy
 			response = GenerateSOCKS5Response (SOCKS5_OK, ADDR_DNS, m_address, m_port);
 			break;
 		}
-		m_sock->send (response);
+		if (!response.size ())
+		{
+			Terminate ();
+			return;
+		}
+		// Copy the reply out of m_response so no later parser state can
+		// overwrite the buffer while the async write is in flight.
+		auto payload = std::make_shared<std::vector<std::uint8_t>> (
+			static_cast<const std::uint8_t *> (response.data ()),
+			static_cast<const std::uint8_t *> (response.data ()) + response.size ());
+		m_UpstreamSuccessPending = true;
+		auto self = shared_from_this ();
+		try
+		{
+			// Re-arm the handshake deadline around the success reply and any
+			// coalesced payload write so a stalled client is cancelled instead
+			// of pinning the handler forever.
+			ArmHandshakeDeadline ();
+			boost::asio::async_write (*m_sock, boost::asio::buffer (*payload), boost::asio::transfer_all (),
+				[self, upstreamSock, payload] (const boost::system::error_code & ecode, std::size_t transferred)
+				{ self->HandleUpstreamSuccessWritten (ecode, transferred, payload->size (), upstreamSock); });
+		}
+		catch (...)
+		{
+			m_UpstreamSuccessPending = false;
+			Terminate ();
+		}
+	}
+
+	template <typename Socket> void SOCKSHandler::HandleUpstreamSuccessWritten (const boost::system::error_code & ecode,
+		std::size_t transferred, std::size_t expected, std::shared_ptr<Socket> upstreamSock)
+	{
+		std::unique_lock<std::recursive_mutex> lock (m_HandshakeMutex);
+		if (!m_UpstreamSuccessPending) return;
+		if (std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ())
+		{
+			LogPrint (eLogWarning, "SOCKS: Upstream success reply timed out");
+			m_UpstreamSuccessPending = false;
+			Terminate ();
+			return;
+		}
+		if (ecode || transferred != expected || !m_sock || !upstreamSock || !m_sock->is_open ()
+			|| !upstreamSock->is_open ())
+		{
+			if (ecode)
+				LogPrint (eLogWarning, "SOCKS: Failed to send upstream success reply: ", ecode.message ());
+			else if (transferred != expected)
+				LogPrint (eLogWarning, "SOCKS: Incomplete upstream success reply");
+			else
+				LogPrint (eLogWarning, "SOCKS: Upstream socket closed before reply handover");
+			m_UpstreamSuccessPending = false;
+			Terminate ();
+			return;
+		}
+		if (m_remaining_data_len)
+		{
+			if (!m_remaining_data)
+			{
+				m_UpstreamSuccessPending = false;
+				Terminate ();
+				return;
+			}
+			// Preserve bytes that arrived in the same read as the request.
+			// They are written to the upstream before the pipe begins
+			// reading, so the payload order matches the client stream.
+			auto remaining = std::make_shared<std::vector<std::uint8_t>> (
+				m_remaining_data, m_remaining_data + m_remaining_data_len);
+			auto self = shared_from_this ();
+			try
+			{
+				boost::asio::async_write (*upstreamSock, boost::asio::buffer (*remaining),
+					boost::asio::transfer_all (),
+					[self, upstreamSock, remaining] (const boost::system::error_code & writeError,
+						std::size_t written)
+					{
+						self->HandleUpstreamRemainingWritten (writeError, written, remaining->size (), upstreamSock);
+					});
+			}
+			catch (...)
+			{
+				m_UpstreamSuccessPending = false;
+				Terminate ();
+			}
+			return;
+		}
+		CancelHandshakeTimer ();
+		m_UpstreamSuccessPending = false;
+		CompleteUpstreamHandover (lock, upstreamSock);
+	}
+
+	template <typename Socket> void SOCKSHandler::HandleUpstreamRemainingWritten (
+		const boost::system::error_code & ecode, std::size_t transferred, std::size_t expected,
+		std::shared_ptr<Socket> upstreamSock)
+	{
+		std::unique_lock<std::recursive_mutex> lock (m_HandshakeMutex);
+		if (!m_UpstreamSuccessPending) return;
+		if (std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ())
+		{
+			LogPrint (eLogWarning, "SOCKS: Upstream payload forwarding timed out");
+			m_UpstreamSuccessPending = false;
+			Terminate ();
+			return;
+		}
+		CancelHandshakeTimer ();
+		m_UpstreamSuccessPending = false;
+		if (ecode || transferred != expected || !m_sock || !upstreamSock || !m_sock->is_open ()
+			|| !upstreamSock->is_open ())
+		{
+			if (ecode)
+				LogPrint (eLogWarning, "SOCKS: Failed to forward coalesced upstream payload: ",
+					ecode.message ());
+			else if (transferred != expected)
+				LogPrint (eLogWarning, "SOCKS: Incomplete coalesced upstream payload");
+			else
+				LogPrint (eLogWarning, "SOCKS: Socket closed before upstream payload handover");
+			Terminate ();
+			return;
+		}
+		CompleteUpstreamHandover (lock, upstreamSock);
+	}
+
+	template <typename Socket> void SOCKSHandler::CompleteUpstreamHandover (
+		std::unique_lock<std::recursive_mutex> & lock, std::shared_ptr<Socket> upstreamSock)
+	{
 		auto owner = GetOwner ();
 		if (!owner)
 		{
@@ -1988,7 +2129,13 @@ namespace proxy
 			return;
 		}
 		auto forwarder = CreateSocketsPipe (owner, m_sock, upstreamSock);
-		upstreamSock = nullptr;
+		const void * upstreamRaw = static_cast<const void *> (upstreamSock.get ());
+		if (m_upstreamSock && static_cast<const void *> (m_upstreamSock.get ()) == upstreamRaw)
+			m_upstreamSock = nullptr;
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+		if (m_upstreamLocalSock && static_cast<const void *> (m_upstreamLocalSock.get ()) == upstreamRaw)
+			m_upstreamLocalSock = nullptr;
+#endif
 		m_sock = nullptr;
 		const bool admitted = owner->AddHandler (forwarder, GetAdmissionGeneration ());
 		lock.unlock ();
@@ -2021,11 +2168,12 @@ namespace proxy
 		if (upstreamSock)
 		{
 			auto s = shared_from_this ();
-			auto onHandshake = [s, &upstreamSock] (const boost::system::error_code & ec)
+			auto upstream = upstreamSock;
+			auto onHandshake = [s, upstream] (const boost::system::error_code & ec)
 			{
 				std::lock_guard lock (s->m_HandshakeMutex);
 				if (!ec)
-					s->SocksUpstreamSuccess (upstreamSock);
+					s->SocksUpstreamSuccess (upstream);
 				else
 				{
 					s->SocksRequestFailed (SOCKS5_NET_UNREACH);

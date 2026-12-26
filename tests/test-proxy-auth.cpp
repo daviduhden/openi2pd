@@ -8,8 +8,9 @@
  * bounds, constant time comparison, 407 challenges, nonce
  * replay/staleness and no credential forwarding), the shared
  * loopback/private clearnet target classifier and the SOCKS5 RFC 1929
- * authenticator with its method-selection state machine. No socket,
- * listener or peer is used.
+ * authenticator with its method-selection state machine. POSIX builds
+ * additionally exercise the loopback SOCKS local-upstream asynchronous
+ * reply, coalesced payload, authentication failure and timeout paths.
  *
  */
 
@@ -615,6 +616,254 @@ void TestStreamingExit ()
 	assert (tooLong.Feed (std::string (4096, 'b')) == Step::Failed);
 }
 
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+template <typename Socket>
+bool ReadExact (Socket & socket, std::string & out, std::size_t size)
+{
+	out.assign (size, '\0');
+	boost::system::error_code ec;
+	boost::asio::read (socket, boost::asio::buffer (out), ec);
+	return !ec && out.size () == size;
+}
+
+template <typename Socket>
+bool WriteAll (Socket & socket, std::string_view data)
+{
+	boost::system::error_code ec;
+	boost::asio::write (socket, boost::asio::buffer (data.data (), data.size ()), ec);
+	return !ec;
+}
+
+struct SocksUpstreamObservation
+{
+	bool ok = false;
+	std::string host;
+	std::string payload;
+	std::uint16_t port = 0;
+};
+
+void TestSocksAsyncPaths ()
+{
+	using boost::asio::ip::tcp;
+	using LocalSocket = boost::asio::local::stream_protocol::socket;
+	using LocalAcceptor = boost::asio::local::stream_protocol::acceptor;
+	ProxyAuthFixture fixture;
+	const auto root = std::filesystem::temp_directory_path ()
+		/ ("openi2pd-socks-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+	assert (std::filesystem::create_directory (root));
+	const auto successPath = root / "success.sock";
+	const auto stallPath = root / "stall.sock";
+	const std::string token = "socktok";
+	const std::string mapped = "mapped.example";
+	const std::uint16_t destinationPort = 8080;
+
+	std::promise<void> successReady, stallReady;
+	std::promise<SocksUpstreamObservation> successDone;
+	std::thread successServer ([&] ()
+	{
+		SocksUpstreamObservation observation;
+		bool ready = false;
+		try
+		{
+			boost::asio::io_context localIo;
+			LocalAcceptor acceptor (localIo, boost::asio::local::stream_protocol::endpoint (successPath.string ()));
+			successReady.set_value ();
+			ready = true;
+			LocalSocket socket (localIo);
+			acceptor.accept (socket);
+			std::string greeting;
+			if (!ReadExact (socket, greeting, 3) || greeting != std::string ("\x05\x01\x00", 3))
+				throw std::runtime_error ("upstream greeting");
+			if (!WriteAll (socket, std::string_view ("\x05\x00", 2)))
+				throw std::runtime_error ("upstream method reply");
+			std::string head;
+			if (!ReadExact (socket, head, 4) || head[0] != '\x05' || head[1] != '\x01'
+				|| head[2] != '\x00' || head[3] != '\x03')
+				throw std::runtime_error ("upstream request header");
+			std::string lengthByte;
+			if (!ReadExact (socket, lengthByte, 1))
+				throw std::runtime_error ("upstream host length");
+			if (!ReadExact (socket, observation.host, static_cast<unsigned char> (lengthByte[0])))
+				throw std::runtime_error ("upstream host");
+			std::string portBytes;
+			if (!ReadExact (socket, portBytes, 2))
+				throw std::runtime_error ("upstream port");
+			observation.port = static_cast<std::uint16_t> (
+				(static_cast<std::uint16_t> (static_cast<unsigned char> (portBytes[0])) << 8)
+				| static_cast<unsigned char> (portBytes[1]));
+			if (!WriteAll (socket, std::string_view ("\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x01", 10)))
+				throw std::runtime_error ("upstream success reply");
+			const std::string expectedPing = "PING " + token + "\n";
+			if (!ReadExact (socket, observation.payload, expectedPing.size ())
+				|| observation.payload != expectedPing)
+				throw std::runtime_error ("upstream coalesced payload");
+			const std::string pong = "PONG " + token + "\n";
+			if (!WriteAll (socket, pong))
+				throw std::runtime_error ("upstream pong");
+			observation.ok = true;
+		}
+		catch (...)
+		{
+			if (!ready) successReady.set_exception (std::current_exception ());
+			observation.ok = false;
+		}
+		successDone.set_value (std::move (observation));
+	});
+
+	std::thread stallServer ([&] ()
+	{
+		bool ready = false;
+		try
+		{
+			boost::asio::io_context localIo;
+			LocalAcceptor acceptor (localIo, boost::asio::local::stream_protocol::endpoint (stallPath.string ()));
+			stallReady.set_value ();
+			ready = true;
+			LocalSocket socket (localIo);
+			acceptor.accept (socket);
+			std::array<char, 256> ignored { };
+			boost::system::error_code ec;
+			// Hold the upstream handshake open without a method reply until
+			// the SOCKS handler's handshake deadline closes the connection.
+			boost::asio::read (socket, boost::asio::buffer (ignored), ec);
+		}
+		catch (...)
+		{
+			if (!ready) stallReady.set_exception (std::current_exception ());
+		}
+	});
+	successReady.get_future ().get ();
+	stallReady.get_future ().get ();
+
+	i2p::proxy::SocksIpMapping mappings;
+	assert (mappings.Add ("203.0.113.10", mapped));
+	auto successProxy = std::make_shared<i2p::proxy::SOCKSProxy> ("socks-success", "127.0.0.1", 0, true,
+		successPath.string (), 0, fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
+	successProxy->SetIpMappings (mappings);
+	successProxy->Start ();
+	auto stallProxy = std::make_shared<i2p::proxy::SOCKSProxy> ("socks-stall", "127.0.0.1", 0, true,
+		stallPath.string (), 0, fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
+	stallProxy->Start ();
+	auto authProxy = std::make_shared<i2p::proxy::SOCKSProxy> ("socks-auth", "127.0.0.1", 0, false, "", 0,
+		fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
+	authProxy->SetAuth ("good", "pass");
+	authProxy->Start ();
+
+	auto work = boost::asio::make_work_guard (fixture.service);
+	std::thread serviceThread ([&] () { fixture.service.run (); });
+
+	{
+		boost::asio::io_context clientIo;
+		tcp::socket client (clientIo);
+		client.connect (successProxy->GetLocalEndpoint ());
+		assert (WriteAll (client, std::string_view ("\x05\x01\x00", 3)));
+		std::string method;
+		assert (ReadExact (client, method, 2));
+		assert (method == std::string ("\x05\x00", 2));
+		std::string request;
+		request.push_back ('\x05');
+		request.push_back ('\x01');
+		request.push_back ('\x00');
+		request.push_back ('\x01');
+		request.push_back (static_cast<char> (203));
+		request.push_back (static_cast<char> (0));
+		request.push_back (static_cast<char> (113));
+		request.push_back (static_cast<char> (10));
+		request.push_back (static_cast<char> (destinationPort >> 8));
+		request.push_back (static_cast<char> (destinationPort & 0xff));
+		request += "PING " + token + "\n";
+		assert (WriteAll (client, request));
+		std::string expectedReply;
+		expectedReply.push_back ('\x05');
+		expectedReply.push_back ('\x00');
+		expectedReply.push_back ('\x00');
+		expectedReply.push_back ('\x03');
+		expectedReply.push_back (static_cast<char> (mapped.size ()));
+		expectedReply += mapped;
+		expectedReply.push_back (static_cast<char> (destinationPort >> 8));
+		expectedReply.push_back (static_cast<char> (destinationPort & 0xff));
+		std::string reply;
+		assert (ReadExact (client, reply, expectedReply.size ()));
+		assert (reply == expectedReply);
+		const std::string expectedPong = "PONG " + token + "\n";
+		std::string pong;
+		assert (ReadExact (client, pong, expectedPong.size ()));
+		assert (pong == expectedPong);
+		auto observation = successDone.get_future ().get ();
+		assert (observation.ok);
+		assert (observation.host == mapped);
+		assert (observation.port == destinationPort);
+		assert (observation.payload == "PING " + token + "\n");
+		client.close ();
+	}
+	successServer.join ();
+
+	{
+		boost::asio::io_context clientIo;
+		tcp::socket client (clientIo);
+		client.connect (authProxy->GetLocalEndpoint ());
+		assert (WriteAll (client, std::string_view ("\x05\x02\x00\x02", 4)));
+		std::string method;
+		assert (ReadExact (client, method, 2));
+		assert (method == std::string ("\x05\x02", 2));
+		const std::string credentials = std::string ("\x01\x03" "bad\x03" "bad", 9);
+		assert (WriteAll (client, credentials));
+		std::string reply;
+		assert (ReadExact (client, reply, 2));
+		assert (reply == std::string ("\x01\x01", 2));
+		char ignored = 0;
+		boost::system::error_code ec;
+		boost::asio::read (client, boost::asio::buffer (&ignored, 1), ec);
+		assert (ec);
+		client.close ();
+	}
+
+	{
+		boost::asio::io_context clientIo;
+		tcp::socket client (clientIo);
+		client.connect (stallProxy->GetLocalEndpoint ());
+		assert (WriteAll (client, std::string_view ("\x05\x01\x00", 3)));
+		std::string method;
+		assert (ReadExact (client, method, 2));
+		assert (method == std::string ("\x05\x00", 2));
+		const std::string request = std::string ("\x05\x01\x00\x01", 4) + std::string ("\xcb\x00\x71\x0a", 4)
+			+ std::string ("\x1f\x90", 2);
+		assert (WriteAll (client, request));
+		const auto started = std::chrono::steady_clock::now ();
+		char ignored = 0;
+		boost::system::error_code ec;
+		boost::asio::read (client, boost::asio::buffer (&ignored, 1), ec);
+		const auto elapsed = std::chrono::steady_clock::now () - started;
+		assert (ec);
+		assert (elapsed >= std::chrono::seconds (20));
+		client.close ();
+	}
+	stallServer.join ();
+
+	auto stopOnService = [&] (const std::shared_ptr<i2p::proxy::SOCKSProxy> & proxy)
+	{
+		auto done = std::make_shared<std::promise<void>> ();
+		auto future = done->get_future ();
+		boost::asio::post (fixture.service,
+			[proxy, done] ()
+			{
+				proxy->Stop ();
+				done->set_value ();
+			});
+		future.wait ();
+	};
+	stopOnService (successProxy);
+	stopOnService (stallProxy);
+	stopOnService (authProxy);
+	work.reset ();
+	fixture.service.stop ();
+	serviceThread.join ();
+	std::filesystem::remove (successPath);
+	std::filesystem::remove (stallPath);
+	assert (std::filesystem::remove (root));
+}
+#endif
+
 void TestSocksMethodSelection ()
 {
 	// Authentication required: only a verifiable exchange is acceptable.
@@ -1101,6 +1350,9 @@ int main ()
 	TestBlockedClearnetTargets ();
 	TestSocksFieldBounds ();
 	TestSocksUserPass ();
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+	TestSocksAsyncPaths ();
+#endif
 	TestSocksMethodSelection ();
 	TestStreamingExit ();
 	TestHttpAccounts ();
