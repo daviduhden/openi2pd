@@ -17,6 +17,7 @@ openi2pd: Changelog.
 - **Traffic limits.** Check numeric bandwidth settings before scaling,
   preserve wide transit limits and compute congestion without 32-bit
   multiplication overflow. Invalid nonempty rates fall back to class L.
+  Limit transit tunnel offers to the remaining shared bandwidth.
 - **Interface guidance.** Describe TUI administrative access in daemon help
   and direct Android users to refresh unavailable torrent sessions
   before checking startup and storage logs.

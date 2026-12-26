@@ -281,6 +281,20 @@ namespace tunnel
 	constexpr std::string_view TRANSIT_TUNNEL_LIMIT_BANDWIDTH { "l" };
 	constexpr std::string_view TRANSIT_TUNNEL_AVAILABLE_BANDWIDTH { "b" };
 
+	/// Evaluate both options against the same transit share and byte rate.
+	/// A zero offer omits the reply option. Only nullopt declines the build.
+	constexpr std::optional<uint32_t> TransitBandwidthOffer (const auto & router, uint64_t usedBytesPerSec,
+		uint32_t minimumKiB, uint32_t requestedKiB)
+	{
+		const auto limitKiB = router.GetTransitBandwidthLimit ();
+		const auto usedKiB = usedBytesPerSec / 1024;
+		if (usedKiB >= limitKiB) return std::nullopt;
+		// Round remaining capacity down without multiplying a large rate.
+		const auto availableKiB = limitKiB - usedKiB - (usedBytesPerSec % 1024 != 0 ? 1U : 0U);
+		if (availableKiB < minimumKiB) return std::nullopt;
+		return availableKiB < requestedKiB ? static_cast<uint32_t> (availableKiB) : requestedKiB;
+	}
+
 	/// Registry and owner of the transit tunnels this router participates
 	/// in.
 	///

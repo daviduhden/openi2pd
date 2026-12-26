@@ -34,6 +34,7 @@
 #include "Identity.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
+#include "TransitTunnel.h"
 #include "NetDb.hpp"
 #include "RouterContext.h"
 #include "Profiling.h"
@@ -565,6 +566,26 @@ int main ()
 	static_assert (BandwidthCongestion (50U << 20, 50U << 20) == 100);
 	static_assert (BandwidthCongestion (75U << 20, 50U << 20) == 150);
 	static_assert (BandwidthCongestion (0, 0) == 100);
+	using i2p::tunnel::TransitBandwidthOffer;
+	struct RouterLimits
+	{
+		uint64_t shared;
+		constexpr uint64_t GetBandwidthLimit () const { return 1000; }
+		constexpr uint64_t GetTransitBandwidthLimit () const { return shared; }
+	};
+	constexpr RouterLimits partial { 100 };
+	static_assert (TransitBandwidthOffer (partial, 0, 100, 900) == partial.GetBandwidthLimit () / 10);
+	static_assert (!TransitBandwidthOffer (partial, 0, 101, 900));
+	static_assert (TransitBandwidthOffer (partial, 1, 0, 900) == 99U);
+	static_assert (TransitBandwidthOffer (partial, 100 * 1024 - 1, 0, 10) == 0U);
+	static_assert (!TransitBandwidthOffer (partial, 100 * 1024 - 1, 1, 10));
+	static_assert (!TransitBandwidthOffer (partial, 1, 100, 0));
+	static_assert (TransitBandwidthOffer (partial, 1024, 99, 0) == 0U);
+	static_assert (TransitBandwidthOffer (partial, 1024, 0, 10) == 10U);
+	static_assert (!TransitBandwidthOffer (partial, 100 * 1024, 0, 1));
+	static_assert (!TransitBandwidthOffer (RouterLimits { 0 }, 0, 0, 1));
+	static_assert (!TransitBandwidthOffer (partial, UINT64_MAX, 0, 1));
+	static_assert (TransitBandwidthOffer (RouterLimits { (5U << 20) + 1 }, highRate, 1, 2) == 1U);
 	i2p::util::OperationLatencyTestAccess::Check ();
 	i2p::transport::PeerLookupTestAccess::Check ();
 	i2p::transport::EphemeralSupplierTestAccess::Check ();
