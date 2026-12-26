@@ -10,6 +10,13 @@ Documents project documentation.
 
 # I2P Java functional parity matrix
 
+## REL-420 scope
+
+The [4.2.0 notes](releases/4.2.0.md) describe native features under
+review. Keep Java service parity and live protocol evidence separate.
+The mixed proxy job cannot validate Java torrent transfers or all
+I2PTunnel options.
+
 ## December 26 delivery follow-up
 
 DB-DEC26 aligns flagged DatabaseLookup tunnel validation with Java

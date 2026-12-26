@@ -33,8 +33,11 @@ Review successful jobs and failures. Missing evidence keeps the gate open.
 - [ ] `validation.yml` with `perl_style=true`, all sanitizer lanes and
   fuzz smoke. Inspect TF-1010, leak reports, source docs and catalogs.
   Include `crypto-tsan.yml` and `agent-maintenance.yml`.
-- [ ] `build-android.yml` with `android_ui=true`, `expected_commit`
-  set to the candidate and `sign_release=true`. Respect protected
+- [ ] `build-android.yml` with `android_ui=true` and `sign_release=true`.
+  Leave `expected_commit` and both unsigned IDs empty for a same-run
+  build and signature. For a separate signing run supply all three
+  together (`unsigned_artifact_id`, `unsigned_run_id`, `expected_commit`)
+  and verify the build SHA. Respect protected
   reviewer approval. Verify JNI, Lint, emulator reports and the production
   arm64 certificate against the previous signed APK.
 - [ ] `packaging.yml`, `rpm-distribution.yml`, `debian-derivatives.yml`,

@@ -10,6 +10,14 @@ Documents project documentation.
 
 # I2P Java interoperability audit
 
+## REL-420 mixed exchange gates
+
+The [test matrix](interoperability/test-matrix.md) now distinguishes
+Java destination publication, service startup, payload exchange and
+child termination. Require separate results for both directions on the
+same SHA. The Java reference remains i2p-2.14.1 at
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (November 4, 2026).
+
 ## December 26 routing audit
 
 DB-DEC26 compares Java 2.14.1 delivery flags and tunnel identifiers in

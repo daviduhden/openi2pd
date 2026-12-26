@@ -7,6 +7,19 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## REL-420
+
+Manual dispatch is authorized for this campaign only. The local SHA
+below precedes tracking edits. Use the final published main SHA for
+every [required workflow](../releases/RELEASE-CHECKLIST.md).
+The managed CodeQL push restriction remains in effect.
+
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+|---|---|---|---|---|---|---|---|
+| REL-420 | Full release | e94a2311cef74c2b85dd28c52ba0ccca998635fb | All 18 checklist workflows | All maintained targets | P0 | Published SHA required | BLOCKED |
+| REL-420-INT | Mixed exchange | e94a2311cef74c2b85dd28c52ba0ccca998635fb | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | BLOCKED |
+| REL-420-APK | Production signing | e94a2311cef74c2b85dd28c52ba0ccca998635fb | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | BLOCKED |
+
 ## December 26 follow-up
 
 The SHA identifies the integrated implementation before tracking edits.

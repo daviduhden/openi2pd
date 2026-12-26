@@ -10,6 +10,12 @@ Documents project documentation.
 
 # Roadmap
 
+## REL-420 — Stable distribution
+
+Prepare 4.2.0 on main. Keep the 4.1.0 download pins until verified
+source publication. Advance the project tap and archive-backed recipes
+only after reviewing the published digest and running the matching jobs.
+
 ## December 26 verification dependencies
 
 DB-DEC26 and LS-DEC26 require swapped Java/native floodfill and client

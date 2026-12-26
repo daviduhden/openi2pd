@@ -10,6 +10,13 @@ Documents project documentation.
 
 # Master TODO
 
+## REL-420 — Blocked
+
+Publish the reviewed main commit only after resolving the configured
+automatic CodeQL scan under AGENTS.md. Run the [same-SHA campaign](docs/releases/RELEASE-CHECKLIST.md).
+Obtain fresh sanitizer, mixed network, Android signing, package upgrade
+and Homebrew ARM64 evidence before promoting assets.
+
 ## December 26 lookup and storage follow-up
 
 - DB-DEC26 and LS-DEC26 — Implemented / static. Pending CI compilation

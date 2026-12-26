@@ -7,6 +7,14 @@ openi2pd: Functional parity continuation.
 
 # Continuation state
 
+## REL-420 — Release preparation
+
+The [4.2.0 checklist](../releases/RELEASE-CHECKLIST.md) records the
+campaign. Review committed main separately from local proxy changes.
+The tunnel matrix uses the existing HTTP, SOCKS and client section
+types. The new job requires isolated Linux networking and both OpenSSL
+majors. No 4.2.0 runtime evidence is available.
+
 ## December 26 follow-up through 7a06bd20
 
 On 2026-12-26 both i2pgit and the GitHub mirror resolved stable

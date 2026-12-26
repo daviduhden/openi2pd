@@ -10,6 +10,21 @@ Documents project documentation.
 
 # Progress log
 
+## REL-420 — December 26 release preparation
+
+Implemented / static. Pending CI compilation and Pending CI tests.
+Starting point f84aa42e0. Prepared version and Android codes (0b2ba9990),
+distribution pins (58d88f57f), package source roots (1e55c3993),
+mixed tunnel exchanges (cd8ec4b79), sanitizer history (b7792ba17),
+release documents (d174cb8c) and process exit checks (e94a2311).
+The manual campaign is authorized. Managed CodeQL is configured and
+the automatic scan restriction prevents pushing. Remote main observed
+at 3f38dff16d1916c29094efae1b3ec6c03f5dc54a. No 4.2.0 run or tag.
+
+The separate local proxy implementation remains outside these commits.
+Before integrating it, test inherited credentials across upgrades,
+SOCKS UDP source handling and policy changes with waiting streams.
+
 ## December 26 routing, credential and storage follow-up
 
 Based on fd7241f7f. DB-DEC26 covers nonzero tunnel generation, lookup
