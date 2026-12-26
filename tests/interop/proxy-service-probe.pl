@@ -646,8 +646,9 @@ sub run_positive {
 }
 
 sub run_tunnel {
-    @_ == 4 or usage_fail();
-    my ($local_host, $port, $token, $seconds) = @_;
+    my @args = @_;
+    @args == 4 or usage_fail();
+    my ($local_host, $port, $token, $seconds) = @args;
     usage_fail()
       unless $local_host eq '127.0.0.1'
       && valid_port($port)
