@@ -17,3 +17,7 @@ repository-facing pointer excluded from the MkDocs navigation; update
 The upstream i2pd-docs provenance and BSD-3-Clause notice are recorded in
 [`upstream-sync.md`](upstream-sync.md) and
 [`LICENSE`](LICENSE).
+
+Browse [user guides](user-guide/getting-started.md),
+[operations](administration/README.md), [development](development/README.md)
+or [distribution maintenance](maintainers/README.md).
