@@ -50,6 +50,7 @@
 #include "Streaming.h"
 #include "I2PService.h"
 #include "TorrentsBudget.h"
+#include "TorrentsPeerPipeline.h"
 
 namespace i2p
 {
@@ -237,8 +238,13 @@ namespace torrents
 		return sinceSent > timeout || sinceReceived > timeout;
 	}
 	constexpr int PEER_KEEP_SEND_INTERVAL = 95; // in seconds
+	// Native negotiation bounds remain 8..24 with MIN default.
+	// Divergence: Java 2.14.1 PeerState uses 5..12 and defaults to 12.
+	// The AIMD pipeline target is clamped to this negotiated ceiling.
 	constexpr size_t MIN_NUM_REQUESTS = 8;
 	constexpr size_t MAX_NUM_REQUESTS = 24;
+	static_assert (PeerRequestPipeline::AbsoluteMaximum == MAX_NUM_REQUESTS,
+		"pipeline ceiling must match request cap");
 	constexpr size_t MAX_NUM_PIECES = 6;
 	constexpr size_t MAX_INCOMING_REQUESTS_QUEUE_SIZE = 32;
 	// Per-request stall recovery. An outbound block request that the peer
@@ -248,6 +254,10 @@ namespace torrents
 	// deadline fires first; the blanket release on a send-idle connection
 	// stays a safety net for connections that keep sending keep-alives or
 	// other blocks.
+	// Divergence: Java PeerConnectionOut retransmits after 7 min
+	// (2 * SEND_TIMEOUT + 60 s); native retires the lease at 60 s and
+	// leaves reselection to the torrent instead of duplicating wire
+	// requests.
 	constexpr uint64_t PEER_REQUEST_TIMEOUT = 60; // in seconds
 	// Peer transfer rates use a linearly decaying average. Every block
 	// adds its actual byte count to the already-decayed rate, and reads
@@ -2088,6 +2098,9 @@ namespace torrents
 		size_t m_Uploaded, m_Downloaded;
 		// Layered session -> torrent -> peer shaping state (service only).
 		LayeredTransferBudget m_LayeredDownloadBudget, m_LayeredUploadBudget;
+		// Config-only torrent download limit in bytes/second; zero is
+		// unlimited. Fed to the peer request pipeline controller.
+		uint64_t m_ConfiguredDownloadRate = 0;
 		uint64_t m_NextUpdateStatusTime, m_NextReconnectTime, m_NextDHTUpdateTime,
 			m_LastDHTAnnounceTime; // in monotonic seconds
 		std::atomic<TorrentError> m_Error;
@@ -2128,6 +2141,8 @@ namespace torrents
 	public:
 		explicit TransferBudget (uint32_t kib = 0);
 		bool Limited () const { return m_Rate != 0; }
+		/// Configured rate in bytes/second; zero is unlimited.
+		uint64_t Rate () const { return m_Rate; }
 		/// Apply the old rate up to now and cap retained credit.
 		/// Toggling a limit never creates extra burst credit.
 		void SetLimit (uint32_t kib, uint64_t now);
@@ -2343,6 +2358,16 @@ namespace torrents
 
 		std::optional<RequestedBlockLease> GetNextBlockToRequest ();
 		bool RequestNextBlocks ();
+		// Service-thread fill helper. Bootstrap performs one AIMD
+		// opportunity only when the target is zero; Refill fills to the
+		// current target without advancing it. Targets stay within
+		// MAX_NUM_REQUESTS; the native 60 s expiry, BEP 3 CANCEL leases
+		// and Fast tombstones stay in the ledger, and stale epochs
+		// never authorize refill or advance.
+		bool RequestNextBlocksInternal (bool allowBootstrap, uint64_t nowMilliseconds);
+		void AdvanceRequestPipeline (uint64_t nowMilliseconds);
+		uint64_t GetRequestPipelineLimitRate () const;
+		bool IsDownloadBudgetLimited () const;
 		bool SendRequestedBlock (const RequestedBlock & requestedBlock, uint64_t epoch);
 		// Service thread: cached sends and disk loads share the same six
 		// active slots and the existing total 32-request admission bound.
@@ -2365,6 +2390,12 @@ namespace torrents
 		PeerID m_RemotePeerID;
 		std::string m_RemoteName; // from BEP10
 		size_t m_MaxNumRequests; // min or from BEP10
+		// Service-thread AIMD request pipeline target. Never exceeds the
+		// negotiated request ceiling; stale completions never refill.
+		PeerRequestPipeline m_RequestPipeline;
+		// Config-only peer download limit in bytes/second; zero is
+		// unlimited. Fed to the request pipeline controller.
+		uint64_t m_ConfiguredDownloadRate = 0;
 		boost::dynamic_bitset<> m_RemoteBitfield;
 		// Distinguishes a received (even empty) bitfield from "nothing yet",
 		// so an empty bitset is not mistaken for a seed.

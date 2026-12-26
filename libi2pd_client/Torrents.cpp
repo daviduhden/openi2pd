@@ -4812,6 +4812,8 @@ namespace torrents
 				ledger.erase (found);
 				if (peer->m_NumRequests) --peer->m_NumRequests;
 			}
+			// Endgame sibling cancellation backs off the retired pipeline.
+			peer->m_RequestPipeline.Backoff ();
 			if (count < cancelled.size ()) cancelled[count++] = std::move (peer);
 			else peer->m_RequestRetirementTimedOut = true;
 		}
@@ -5211,6 +5213,7 @@ namespace torrents
 	{
 		m_LayeredDownloadBudget.Configure (limits.torrentDownloadKiB);
 		m_LayeredUploadBudget.Configure (limits.torrentUploadKiB);
+		m_ConfiguredDownloadRate = static_cast<uint64_t> (limits.torrentDownloadKiB) * 1024;
 	}
 
 	void Torrent::ResetLayeredBudgets ()
@@ -5474,6 +5477,7 @@ namespace torrents
 		, m_ReceiveBufferOffset (0)
 		, m_NextMsgLength (0)
 		, m_MaxNumRequests (MIN_NUM_REQUESTS)
+		, m_RequestPipeline (MIN_NUM_REQUESTS)
 		, m_IsHandshakeSent (false)
 		, m_IsEstablished (false)
 		, m_IsChoked (true)
@@ -5511,6 +5515,7 @@ namespace torrents
 	{
 		if (Kill ()) return;
 		ResetLayeredBudgets ();
+		m_RequestPipeline.Reset ();
 		m_IsEstablished = false;
 		m_UploadClosing.store (true, std::memory_order_release);
 		m_UploadLoads.Close ();
@@ -5538,6 +5543,7 @@ namespace torrents
 	{
 		m_LayeredDownloadBudget.Configure (limits.peerDownloadKiB);
 		m_LayeredUploadBudget.Configure (limits.peerUploadKiB);
+		m_ConfiguredDownloadRate = static_cast<uint64_t> (limits.peerDownloadKiB) * 1024;
 	}
 
 	void PeerConnection::ResetLayeredBudgets ()
@@ -5572,6 +5578,7 @@ namespace torrents
 		}
 		ResetStats ();
 		ReleaseOutgoingRequests (true);
+		m_RequestPipeline.Reset ();
 		m_LastRequestedPieceIndex = -1;
 		if (m_IsInterested)
 		{
@@ -5632,6 +5639,7 @@ namespace torrents
 
 	void PeerConnection::Connect ()
 	{
+		m_RequestPipeline.Reset ();
 		auto tunnel = GetTorrentsTunnel ();
 		if (m_Torrent && tunnel && m_Torrent->AddConnection (shared_from_this (), tunnel->PendingFor (*m_Torrent)))
 		{
@@ -5896,7 +5904,8 @@ namespace torrents
 			case eMessageTypeChoke: HandleChokeMsg (); break;
 			case eMessageTypeUnchoke:
 				m_IsChoked = false;
-				RequestNextBlocks ();
+				AdvanceRequestPipeline (0);
+				RequestNextBlocksInternal (false, 0);
 				break;
 			case eMessageTypeInterested:
 				m_IsRemoteInterested = true;
@@ -6262,7 +6271,10 @@ namespace torrents
 			if (len != cancelled->length) return;
 			m_OutgoingRequests.erase (cancelled);
 			if (m_NumRequests) --m_NumRequests;
-			RequestNextBlocks ();
+			// Stale terminal response: back off, never refill as a fresh
+			// completion. A limited scheduler re-arms the demand instead.
+			m_RequestPipeline.Backoff ();
+			if (IsDownloadBudgetLimited ()) m_DownloadDemand.waiting = true;
 			return;
 		}
 		const auto active = std::find_if (m_OutgoingRequests.begin (), m_OutgoingRequests.end (),
@@ -6324,7 +6336,8 @@ namespace torrents
 			}
 		}
 		ReleaseOutgoingRequest (index, offset, len);
-		if (m_NumRequests <= m_MaxNumRequests * 2 / 3) RequestNextBlocks ();
+		// A duplicate, stale-epoch or unmatched block must release its slot
+		// without refilling or advancing the pipeline target.
 		if (!applied) return;
 		// update stats only for a block that changed the piece state. Charge
 		// the bytes actually received: the final block of a piece is shorter
@@ -6337,6 +6350,10 @@ namespace torrents
 		m_DownloadRate = AddPeerRateSample (m_DownloadRate,
 			m_LastBlockDownloadTimestamp, ts, accounted);
 		m_LastBlockDownloadTimestamp = ts;
+		// The receipt and its rate sample feed one Java addRequest step
+		// before refilling to the updated target.
+		AdvanceRequestPipeline (ts);
+		RequestNextBlocksInternal (false, ts);
 	}
 
 	void PeerConnection::SendPieceMsg (uint32_t index, uint32_t offset, const uint8_t * data, size_t len)
@@ -6379,6 +6396,10 @@ namespace torrents
 	void PeerConnection::HandleRejectRequestMsg (const uint8_t * buf, size_t len)
 	{
 		// BEP 6 Reject Request identifies all three exact request fields.
+		// Divergence: Java discards or retransmits requests through its
+		// own timeout path; native keeps strict Fast handling: only a
+		// negotiated BEP 6 peer with an exact 12-byte tuple may retire
+		// ledger authority, and a stale epoch never authorizes release.
 		if (!m_IsFast || !m_Torrent || !buf || len != REJECT_REQUEST_MSG_PAYLOAD_LENGTH) return;
 		const uint32_t index = bufbe32toh (buf);
 		const uint32_t offset = bufbe32toh (buf + 4);
@@ -6387,8 +6408,11 @@ namespace torrents
 			[index, offset, length] (const OutgoingRequest & request)
 			{ return request.index == index && request.offset == offset && request.length == length; });
 		if (found == m_OutgoingRequests.end ()) return;
+		// Fast reject is a peer backoff signal; retain the remaining leases
+		// and fill only to the reduced target.
 		ReleaseOutgoingRequest (index, offset, length);
-		RequestNextBlocks ();
+		m_RequestPipeline.Backoff ();
+		RequestNextBlocksInternal (false, 0);
 	}
 
 	void PeerConnection::SendRejectRequestMsg (uint32_t index, uint32_t offset, uint32_t len)
@@ -6763,6 +6787,7 @@ namespace torrents
 	void PeerConnection::HandleChokeMsg ()
 	{
 		m_IsChoked = true;
+		m_RequestPipeline.ResetTarget ();
 		// BEP 6 Choke does not implicitly reject pending Fast requests.
 		if (!m_IsFast) ReleaseOutgoingRequests ();
 		m_LastRequestedPieceIndex = -1;
@@ -6924,6 +6949,8 @@ namespace torrents
 				// not become a huge size_t that is then clamped by accident.
 				m_MaxNumRequests = static_cast<size_t> (
 					std::clamp<int64_t> (handshake.requests, MIN_NUM_REQUESTS, MAX_NUM_REQUESTS));
+				// A changed handshake ceiling restarts pipeline slow start.
+				m_RequestPipeline.SetMaximum (m_MaxNumRequests);
 			}
 			if (handshake.hasClientVersion) m_RemoteName = handshake.clientVersion;
 			// trigger extensions
@@ -7487,19 +7514,73 @@ namespace torrents
 		return { };
 	}
 
+	bool PeerConnection::IsDownloadBudgetLimited () const
+	{
+		const auto tunnel = GetTorrentsTunnel ();
+		return tunnel && m_Torrent
+			&& AnyTorrentBudgetLimited (tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget,
+				m_LayeredDownloadBudget);
+	}
+
+	uint64_t PeerConnection::GetRequestPipelineLimitRate () const
+	{
+		uint64_t limit = 0;
+		const auto merge = [&limit] (uint64_t rate)
+		{
+			if (rate && (!limit || rate < limit)) limit = rate;
+		};
+		if (const auto tunnel = GetTorrentsTunnel ()) merge (tunnel->m_DownloadBudget.Rate ());
+		if (m_Torrent) merge (m_Torrent->m_ConfiguredDownloadRate);
+		merge (m_ConfiguredDownloadRate);
+		return limit;
+	}
+
+	void PeerConnection::AdvanceRequestPipeline (uint64_t nowMilliseconds)
+	{
+		if (!m_IsEstablished || !m_Torrent || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()
+			|| m_Torrent->IsComplete () || m_RequestRetirementTimedOut
+			|| m_UploadClosing.load (std::memory_order_acquire))
+			return;
+		m_RequestPipeline.SetMaximum (std::min<size_t> (m_MaxNumRequests, MAX_NUM_REQUESTS));
+		if (!nowMilliseconds) nowMilliseconds = i2p::util::GetMonotonicMilliseconds ();
+		m_RequestPipeline.OnRequestOpportunity (nowMilliseconds, GetDownloadRate (),
+			GetRequestPipelineLimitRate (), false);
+	}
+
 	bool PeerConnection::RequestNextBlocks ()
+	{
+		return RequestNextBlocksInternal (true, 0);
+	}
+
+	bool PeerConnection::RequestNextBlocksInternal (bool allowBootstrap, uint64_t nowMilliseconds)
 	{
 		if (!m_IsEstablished || m_IsChoked || !m_Torrent || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()
 			|| m_Torrent->IsComplete () || m_RequestRetirementTimedOut
 			|| m_UploadClosing.load (std::memory_order_acquire))
 			return false;
-		if (m_NumRequests >= m_MaxNumRequests) return false;
 		if (m_MaxNumRequests > MAX_NUM_REQUESTS)
 		{
 			LogPrint (eLogError, "Torrents: Max number or requests ", m_MaxNumRequests, " exceeds ", MAX_NUM_REQUESTS);
 			m_MaxNumRequests = MAX_NUM_REQUESTS;
-			if (m_NumRequests >= m_MaxNumRequests) return false;
 		}
+		m_RequestPipeline.SetMaximum (m_MaxNumRequests);
+		if (!m_MaxNumRequests) return false;
+		// Bootstrap only a zero target; explicit block/unchoke events
+		// advance the controller before calling the refill-only path.
+		if (allowBootstrap && m_RequestPipeline.Target () == 0)
+			AdvanceRequestPipeline (nowMilliseconds);
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel && !m_WriteObserverForTesting) return false;
+		const bool limited = tunnel
+			&& AnyTorrentBudgetLimited (tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget,
+				m_LayeredDownloadBudget);
+		const size_t target = m_RequestPipeline.Target ();
+		if (!target)
+		{
+			if (limited) m_DownloadDemand.waiting = true;
+			return false;
+		}
+		if (m_NumRequests >= target) return false;
 		uint8_t buf[REQUEST_MSG_LENGTH * MAX_NUM_REQUESTS];
 		size_t bufOffset = 0;
 		const auto now = i2p::util::GetMonotonicSeconds ();
@@ -7518,12 +7599,7 @@ namespace torrents
 				}
 				m_LastRequestedPieceIndex = previousPiece;
 			});
-		const auto tunnel = GetTorrentsTunnel ();
-		if (!tunnel && !m_WriteObserverForTesting) return false;
-		const bool limited = tunnel
-			&& AnyTorrentBudgetLimited (tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget,
-				m_LayeredDownloadBudget);
-		while (m_NumRequests < m_MaxNumRequests)
+		while (m_NumRequests < target)
 		{
 			// Wait without holding a piece lease. A grant covers
 			// one block, including a short final block.
@@ -7552,6 +7628,8 @@ namespace torrents
 					tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget, m_LayeredDownloadBudget))
 			{
 				m_DownloadDemand.waiting = true;
+				// Budget refusal is throttled progress; floor at zero.
+				m_RequestPipeline.Backoff ();
 				break;
 			}
 			m_OutgoingRequests.push_back (OutgoingRequest { index, offset, len, epoch, now });
@@ -7595,9 +7673,11 @@ namespace torrents
 			const auto now = i2p::util::GetMonotonicSeconds ();
 			std::array<RequestedBlock, MAX_NUM_REQUESTS> cancelled;
 			size_t count = 0;
+			bool cancelledAny = false;
 			for (auto & block : m_OutgoingRequests)
 			{
 				if (block.cancelled) continue;
+				cancelledAny = true;
 				if (m_Torrent && block.index < m_Torrent->GetNumPieces ())
 					m_Torrent->GetPiece (static_cast<int> (block.index)).ReleaseBlock (block.offset, block.epoch);
 				block.cancelled = true;
@@ -7610,6 +7690,7 @@ namespace torrents
 					m_RequestRetirementTimedOut = true;
 				}
 			}
+			if (cancelledAny) m_RequestPipeline.Backoff ();
 			// All leases are retired before fallible frame submission.
 			for (size_t i = 0; i < count; ++i)
 			{
@@ -7627,6 +7708,7 @@ namespace torrents
 			for (const auto & block : retired)
 				if (!block.cancelled && block.index < m_Torrent->GetNumPieces ())
 					m_Torrent->GetPiece (static_cast<int> (block.index)).ReleaseBlock (block.offset, block.epoch);
+		if (notify && !retired.empty ()) m_RequestPipeline.Backoff ();
 		if (notify)
 			for (const auto & block : retired) SendCancelMsg (block.index, block.offset, block.length);
 	}
@@ -7668,7 +7750,11 @@ namespace torrents
 			released = true;
 			SendCancelMsg (block.index, block.offset, block.length);
 		}
-		if (released && !m_Torrent->IsStopped ()) RequestNextBlocks ();
+		if (released)
+		{
+			m_RequestPipeline.Backoff ();
+			if (!m_Torrent->IsStopped ()) RequestNextBlocksInternal (false, 0);
+		}
 		return released;
 	}
 

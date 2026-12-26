@@ -11,13 +11,16 @@
 #include <cassert>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <new>
 #include <algorithm>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 #include "Torrents.h"
+#include "TorrentsTunnel.h"
 
 #ifndef NO_TORRENTS
 namespace i2p::torrents
@@ -156,6 +159,61 @@ struct PeerRequestLedgerTestAccess
 		std::vector<uint8_t> payload (8 + length);
 		peer.HandlePieceMsg (payload.data (), payload.size ());
 	}
+	static size_t Target (const PeerConnection & peer)
+	{
+		return peer.m_RequestPipeline.Target ();
+	}
+	static size_t PipelineMaximum (const PeerConnection & peer)
+	{
+		return peer.m_RequestPipeline.Maximum ();
+	}
+	static size_t MaxRequests (const PeerConnection & peer) { return peer.m_MaxNumRequests; }
+	static void SetMaxRequests (PeerConnection & peer, size_t maximum)
+	{
+		peer.m_MaxNumRequests = maximum;
+	}
+	static void SetInterested (PeerConnection & peer, bool interested)
+	{
+		peer.m_IsInterested = interested;
+	}
+	static void SetChoked (PeerConnection & peer, bool choked) { peer.m_IsChoked = choked; }
+	static void PrimePipeline (PeerConnection & peer, size_t target)
+	{
+		assert (target <= peer.m_MaxNumRequests);
+		peer.m_RequestPipeline.SetMaximum (peer.m_MaxNumRequests);
+		peer.m_RequestPipeline.Reset ();
+		for (size_t i = 0; i < target; ++i)
+			peer.m_RequestPipeline.OnRequestOpportunity (i + 1, 0, 0, false);
+		assert (peer.m_RequestPipeline.Target () == target);
+	}
+	static void AdvancePipeline (PeerConnection & peer, uint64_t nowMilliseconds)
+	{
+		peer.AdvanceRequestPipeline (nowMilliseconds);
+	}
+	static void ParseExtended (PeerConnection & peer, const std::string & encoded)
+	{
+		peer.HandleExtendedMsg (reinterpret_cast<const uint8_t *> (encoded.data ()), encoded.size ());
+	}
+	static void Terminate (PeerConnection & peer) { peer.Terminate (); }
+	static void ConfigureTorrentLayers (Torrent & torrent, const LayeredTransferLimits & limits)
+	{
+		torrent.ConfigureLayeredBudgets (limits);
+	}
+	static void ConfigurePeerLayers (PeerConnection & peer, const LayeredTransferLimits & limits)
+	{
+		peer.ConfigureLayeredBudgets (limits);
+	}
+	static void SetDownloadRate (PeerConnection & peer, uint64_t rate, uint64_t timestamp)
+	{
+		peer.m_DownloadRate = rate;
+		peer.m_LastBlockDownloadTimestamp = timestamp;
+	}
+	static void SetDemand (PeerConnection & peer, bool waiting, bool admitted)
+	{
+		peer.m_DownloadDemand.waiting = waiting;
+		peer.m_DownloadDemand.admitted = admitted;
+	}
+	static bool DemandWaiting (const PeerConnection & peer) { return peer.m_DownloadDemand.waiting; }
 };
 }
 
@@ -518,6 +576,9 @@ void TestAdmissionFailureRetiresLeases ()
 	{
 		Fixture fixture (false, 2 * MIN_PIECE_LENGTH);
 		PeerRequestLedgerTestAccess::Release (fixture.peer, false);
+		// The AIMD target starts at one; prime two so a later failure in
+		// the multi-frame batch is reachable.
+		PeerRequestLedgerTestAccess::PrimePipeline (fixture.peer, 2);
 		const auto previousPiece = fixture.peer.GetLastRequestedPieceIndex ();
 		bool failed = false;
 		try
@@ -597,6 +658,329 @@ void TestChokeAndExplicitRetirement ()
 	PeerRequestLedgerTestAccess::Release (explicitLegacy.peer, true);
 	explicitLegacy.CheckCancel ();
 }
+
+std::shared_ptr<Torrent> CreatePipelineTorrent (size_t pieces, size_t pieceLength = 2 * REQUEST_BLOCK_SIZE)
+{
+	const size_t length = pieces * pieceLength;
+	std::vector<uint8_t> bytes (length);
+	std::vector<Torrent::InfoHash> hashes;
+	for (size_t offset = 0; offset < length; offset += pieceLength)
+	{
+		Torrent::InfoHash hash;
+		assert (SHA1 (bytes.data () + offset, pieceLength, hash.data ()));
+		hashes.push_back (hash);
+	}
+	auto created = Torrent::CreateV1 ("pipeline", { { "", length } }, pieceLength, hashes);
+	assert (created && created->GetNumPieces () == hashes.size ());
+	return created;
+}
+
+std::shared_ptr<PeerConnection> PreparePipelinePeer (const std::shared_ptr<Torrent> & torrent,
+	std::vector<std::vector<uint8_t>> & frames, size_t maxRequests = MIN_NUM_REQUESTS)
+{
+	torrent->SetStopped (false);
+	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	Access::Prepare (*peer, false, [&frames] (std::span<const uint8_t> bytes)
+		{ frames.emplace_back (bytes.begin (), bytes.end ()); });
+	Access::SetInterested (*peer, true);
+	Access::SetMaxRequests (*peer, maxRequests);
+	return peer;
+}
+
+std::string ExtendedHandshake (int64_t reqq)
+{
+	auto metadata = CreateDictionary ({ { "ut_metadata", CreateInteger (1) } });
+	auto requests = CreateInteger (reqq);
+	auto version = CreateByteString ("pipeline");
+	auto dictionary = CreateDictionary ({
+		{ "m", metadata }, { "reqq", requests }, { "v", version } });
+	return std::string (1, '\0') + dictionary;
+}
+
+void TestPipelineControllerThresholds ()
+{
+	using Pipeline = PeerRequestPipeline;
+	const uint64_t max = std::numeric_limits<uint64_t>::max ();
+	Pipeline pipeline (17);
+	assert (pipeline.Maximum () == 17 && pipeline.Target () == 0);
+	// Bootstrap at zero rate below the 70 percent threshold.
+	assert (pipeline.OnRequestOpportunity (1, 0, 1000, false) == 1);
+	size_t expected = 1;
+	for (uint64_t time = 2; time < 30; ++time)
+	{
+		expected = std::min<size_t> (expected + 1, 17);
+		assert (pipeline.OnRequestOpportunity (time, 0, 1000, false) == expected);
+	}
+	assert (pipeline.Target () == 17);
+
+	pipeline.SetMaximum (12);
+	assert (pipeline.Target () == 0 && pipeline.Maximum () == 12);
+	uint64_t time = 100;
+	for (int i = 0; i < 5; ++i)
+		assert (pipeline.OnRequestOpportunity (time++, 0, 0, false) == static_cast<size_t> (i + 1));
+	assert (pipeline.Target () == 5);
+	// Java threshold order: <70% ramps, 70..90% only lifts below two,
+	// >90% sets one and >130% resets to zero.
+	assert (pipeline.OnRequestOpportunity (time++, 69, 100, false) == 6);
+	assert (pipeline.OnRequestOpportunity (time++, 70, 100, false) == 6);
+	assert (pipeline.OnRequestOpportunity (time++, 90, 100, false) == 6);
+	assert (pipeline.OnRequestOpportunity (time++, 91, 100, false) == 1);
+	assert (pipeline.OnRequestOpportunity (time++, 130, 100, false) == 1);
+	assert (pipeline.OnRequestOpportunity (time++, 131, 100, false) == 0);
+
+	pipeline.ResetTarget ();
+	assert (pipeline.OnRequestOpportunity (time++, 70, 100, false) == 1);
+	assert (pipeline.OnRequestOpportunity (time++, 90, 100, false) == 2);
+	assert (pipeline.OnRequestOpportunity (time++, 70, 100, false) == 2);
+	// Deterministic throttle/backoff decrements floor at zero.
+	assert (pipeline.OnRequestOpportunity (time++, 0, 100, true) == 1);
+	assert (pipeline.OnRequestOpportunity (time++, 0, 100, true) == 0);
+	assert (pipeline.OnRequestOpportunity (time++, 0, 100, true) == 0);
+	assert (pipeline.Backoff () == 0);
+
+	// Unlimited budgets slow-start regardless of the observed rate.
+	pipeline.Reset ();
+	assert (pipeline.OnRequestOpportunity (time++, 0, 0, false) == 1);
+	assert (pipeline.OnRequestOpportunity (time++, max, 0, false) == 2);
+
+	// A backwards monotonic observation is ignored; equal time works.
+	pipeline.SetMaximum (8);
+	uint64_t clock = 1000;
+	for (int i = 0; i < 4; ++i)
+		assert (pipeline.OnRequestOpportunity (clock++, 0, 0, false) == static_cast<size_t> (i + 1));
+	assert (pipeline.Target () == 4);
+	assert (pipeline.OnRequestOpportunity (clock - 10, 1000, 100, false) == 4);
+	assert (pipeline.OnRequestOpportunity (clock - 1, 131, 100, false) == 0);
+
+	// Threshold scaling saturates instead of overflowing.
+	Pipeline overflow (24);
+	assert (overflow.OnRequestOpportunity (1, max, max, false) == 1);
+	assert (overflow.OnRequestOpportunity (2, 0, max, false) == 2);
+
+	// Zero maximum and hard clamp.
+	Pipeline none (0);
+	assert (none.OnRequestOpportunity (1, 0, 100, false) == 0);
+	assert (none.Backoff () == 0);
+	none.SetMaximum (100);
+	assert (none.Maximum () == Pipeline::AbsoluteMaximum);
+	assert (none.OnRequestOpportunity (2, 0, 0, false) == 1);
+
+	// Lowering the maximum resets; an unchanged maximum preserves target.
+	Pipeline lowered (10);
+	for (int i = 0; i < 6; ++i) lowered.OnRequestOpportunity (static_cast<uint64_t> (i + 1), 0, 0, false);
+	assert (lowered.Target () == 6);
+	lowered.SetMaximum (3);
+	assert (lowered.Maximum () == 3 && lowered.Target () == 0);
+	Pipeline unchanged (5);
+	unchanged.OnRequestOpportunity (1, 0, 0, false);
+	unchanged.OnRequestOpportunity (2, 0, 0, false);
+	assert (unchanged.Target () == 2);
+	unchanged.SetMaximum (5);
+	assert (unchanged.Target () == 2);
+	// Reset clears the observation baseline for a fresh connection.
+	Pipeline fresh (4);
+	fresh.OnRequestOpportunity (100, 0, 0, false);
+	fresh.Reset ();
+	assert (fresh.OnRequestOpportunity (1, 0, 0, false) == 1);
+}
+
+void TestPipelineIntegrationRampAndClamp ()
+{
+	auto torrent = CreatePipelineTorrent (4);
+	std::vector<std::vector<uint8_t>> frames;
+	auto peerOwner = PreparePipelinePeer (torrent, frames);
+	auto & peer = *peerOwner;
+	assert (Access::Target (peer) == 0);
+	assert (Access::Refill (peer));
+	assert (Access::Target (peer) == 1);
+	assert (Access::Count (peer) == 1);
+	assert (frames.size () == 1 && frames.front ().size () == REQUEST_MSG_LENGTH);
+	assert (frames.front ()[4] == eMessageTypeRequest);
+	const uint32_t pieceIndex = Access::RequestedPiece (peer);
+	// Keep the peer unchoked so the receipt refills immediately.
+	Access::SetChoked (peer, false);
+	// A real partial block updates the rate sample and ramps the target.
+	Access::Deliver (peer, pieceIndex, 0, std::vector<uint8_t> (REQUEST_BLOCK_SIZE, 0));
+	assert (Access::Target (peer) == 2);
+	assert (Access::Count (peer) == 2);
+	assert (frames.size () == 2 && frames.back ().size () == 2 * REQUEST_MSG_LENGTH);
+	assert (frames.back ()[4] == eMessageTypeRequest);
+
+	// Negotiated reqq clamps and a changed handshake restarts slow start.
+	const std::array<std::pair<int64_t, size_t>, 7> reqqRows { {
+		{ -2, MIN_NUM_REQUESTS }, { 0, MIN_NUM_REQUESTS }, { 8, MIN_NUM_REQUESTS },
+		{ 17, 17 }, { 24, MAX_NUM_REQUESTS }, { 25, MAX_NUM_REQUESTS },
+		{ 100, MAX_NUM_REQUESTS } } };
+	for (const auto & [reqq, expected] : reqqRows)
+	{
+		std::vector<std::vector<uint8_t>> handshakeFrames;
+		auto handshakeTorrent = CreatePipelineTorrent (2);
+		auto handshakePeer = PreparePipelinePeer (handshakeTorrent, handshakeFrames);
+		Access::ParseExtended (*handshakePeer, ExtendedHandshake (reqq));
+		assert (Access::MaxRequests (*handshakePeer) == expected);
+		assert (Access::PipelineMaximum (*handshakePeer) == expected);
+		assert (Access::Target (*handshakePeer) == 0);
+	}
+	{
+		std::vector<std::vector<uint8_t>> resetFrames;
+		auto resetTorrent = CreatePipelineTorrent (2);
+		auto resetPeer = PreparePipelinePeer (resetTorrent, resetFrames);
+		Access::AdvancePipeline (*resetPeer, 0);
+		Access::AdvancePipeline (*resetPeer, 0);
+		Access::AdvancePipeline (*resetPeer, 0);
+		assert (Access::Target (*resetPeer) == 3);
+		Access::ParseExtended (*resetPeer, ExtendedHandshake (17));
+		assert (Access::MaxRequests (*resetPeer) == 17);
+		assert (Access::PipelineMaximum (*resetPeer) == 17);
+		assert (Access::Target (*resetPeer) == 0);
+		assert (Access::Refill (*resetPeer));
+		assert (Access::Target (*resetPeer) == 1);
+		assert (Access::Count (*resetPeer) == 1);
+	}
+	{
+		// Direct maximum overwrite is clamped before a request fill.
+		std::vector<std::vector<uint8_t>> clampFrames;
+		auto clampTorrent = CreatePipelineTorrent (2);
+		auto clampPeer = PreparePipelinePeer (clampTorrent, clampFrames, 100);
+		assert (Access::Refill (*clampPeer));
+		assert (Access::MaxRequests (*clampPeer) == MAX_NUM_REQUESTS);
+		assert (Access::PipelineMaximum (*clampPeer) == MAX_NUM_REQUESTS);
+		assert (Access::Target (*clampPeer) == 1);
+		assert (Access::Count (*clampPeer) == 1);
+	}
+}
+
+void TestPipelineIntegrationRateAndEvents ()
+{
+	// Over-limit resets the target; a zero/decayed rate bootstraps again.
+	{
+		auto torrent = CreatePipelineTorrent (2);
+		std::vector<std::vector<uint8_t>> frames;
+		auto peerOwner = PreparePipelinePeer (torrent, frames, 8);
+		auto & peer = *peerOwner;
+		LayeredTransferLimits limits;
+		limits.peerDownloadKiB = 10;
+		Access::ConfigurePeerLayers (peer, limits);
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		Access::SetDownloadRate (peer, 1000000000ULL, now);
+		Access::AdvancePipeline (peer, now);
+		assert (Access::Target (peer) == 0);
+		assert (!Access::Refill (peer));
+		assert (Access::Count (peer) == 0 && frames.empty ());
+		Access::SetDownloadRate (peer, 0, 0);
+		assert (Access::Refill (peer));
+		assert (Access::Target (peer) == 1);
+		assert (Access::Count (peer) == 1 && frames.size () == 1);
+	}
+	// Terminate resets the AIMD target but preserves the maximum.
+	{
+		auto torrent = CreatePipelineTorrent (2);
+		std::vector<std::vector<uint8_t>> frames;
+		auto peerOwner = PreparePipelinePeer (torrent, frames, 4);
+		for (int i = 0; i < 3; ++i) Access::AdvancePipeline (*peerOwner, 0);
+		assert (Access::Target (*peerOwner) == 3);
+		Access::Terminate (*peerOwner);
+		assert (Access::Target (*peerOwner) == 0);
+		assert (Access::PipelineMaximum (*peerOwner) == 4);
+	}
+	// Choke resets to zero; unchoke bootstraps one request.
+	{
+		auto torrent = CreatePipelineTorrent (2);
+		std::vector<std::vector<uint8_t>> frames;
+		auto peerOwner = PreparePipelinePeer (torrent, frames, 8);
+		for (int i = 0; i < 3; ++i) Access::AdvancePipeline (*peerOwner, 0);
+		assert (Access::Target (*peerOwner) == 3);
+		Access::Choke (*peerOwner);
+		assert (Access::Target (*peerOwner) == 0);
+		assert (Access::PipelineMaximum (*peerOwner) == 8);
+		assert (Access::Refill (*peerOwner));
+		assert (Access::Target (*peerOwner) == 1);
+		assert (Access::Count (*peerOwner) == 1 && frames.size () == 1);
+	}
+	// Expiry, Fast reject and cancelled replies back off and never refill
+	// from a stale completion.
+	{
+		Fixture legacy (false);
+		Access::PrimePipeline (legacy.peer, 2);
+		assert (Access::Expire (legacy.peer, deadline));
+		assert (Access::Target (legacy.peer) == 1);
+		assert (!Access::Count (legacy.peer));
+		legacy.CheckCancel ();
+
+		Fixture fast (true);
+		Access::PrimePipeline (fast.peer, 2);
+		Access::Reject (fast.peer, blockLength);
+		assert (Access::Target (fast.peer) == 1);
+		assert (!Access::Count (fast.peer) && fast.frames.empty ());
+	}
+	{
+		Fixture fast (true);
+		Access::PrimePipeline (fast.peer, 2);
+		assert (Access::Expire (fast.peer, deadline));
+		assert (Access::Target (fast.peer) == 1);
+		assert (Access::Count (fast.peer) == 1 && Access::Cancelled (fast.peer));
+		fast.CheckCancel ();
+		Access::DeliverCancelled (fast.peer);
+		assert (Access::Target (fast.peer) == 0);
+		assert (!Access::Count (fast.peer));
+		fast.CheckCancel (); // No refill request after the stale reply.
+	}
+	// A duplicate/stale-epoch block releases its slot without refill.
+	{
+		Fixture stale (false);
+		Access::PrimePipeline (stale.peer, 1);
+		const auto oldEpoch = stale.torrent->GetPiece (0).GetBlockEpoch ();
+		assert (stale.torrent->InvalidatePiece (0));
+		assert (stale.torrent->GetPiece (0).GetBlockEpoch () != oldEpoch);
+		Access::Deliver (stale.peer, 0, 0, std::vector<uint8_t> (blockLength, 0));
+		assert (!Access::Count (stale.peer));
+		assert (Access::Target (stale.peer) == 1);
+		assert (stale.frames.empty ());
+	}
+}
+
+void TestPipelineBudgetChargeInteraction ()
+{
+	TransferLimits session;
+	session.downloadKiB = 1;
+	session.uploadKiB = 0;
+	session.uploadSlots = 20;
+	LayeredTransferLimits layered;
+	layered.peerDownloadKiB = 1;
+	auto tunnel = std::make_shared<TorrentsTunnel> ("pipeline-budget", nullptr,
+		"/unused-authority", "", false, "", false, session, false, layered);
+	auto torrent = CreatePipelineTorrent (4);
+	Access::ConfigureTorrentLayers (*torrent, layered);
+	std::vector<std::vector<uint8_t>> frames;
+	torrent->SetStopped (false);
+	auto peerOwner = std::make_shared<PeerConnection> (tunnel, nullptr, torrent);
+	auto & peer = *peerOwner;
+	Access::Prepare (peer, false, [&frames] (std::span<const uint8_t> bytes)
+		{ frames.emplace_back (bytes.begin (), bytes.end ()); });
+	Access::SetInterested (peer, true);
+	Access::ConfigurePeerLayers (peer, layered);
+	Access::SetMaxRequests (peer, 4);
+	Access::PrimePipeline (peer, 2);
+	assert (Access::Target (peer) == 2);
+
+	// One admitted scheduler turn charges and requests one block.
+	Access::SetDemand (peer, false, true);
+	assert (Access::Refill (peer));
+	assert (Access::Count (peer) == 1);
+	assert (Access::Target (peer) == 2);
+	assert (Access::DemandWaiting (peer));
+	assert (frames.size () == 1 && frames.front ().size () == REQUEST_MSG_LENGTH);
+	// The next turn is over budget: refusal preserves the lease set and
+	// backs the target off instead of issuing another request.
+	Access::SetDemand (peer, false, true);
+	assert (!Access::Refill (peer));
+	assert (Access::Count (peer) == 1);
+	assert (Access::Target (peer) == 1);
+	assert (Access::DemandWaiting (peer));
+	assert (frames.size () == 1);
+	peerOwner.reset ();
+	tunnel.reset ();
+}
 }
 
 int main ()
@@ -615,6 +999,10 @@ int main ()
 	TestEndGameCancelFailure ();
 	TestSequentialWindow ();
 	TestEndGameThreshold ();
+	TestPipelineControllerThresholds ();
+	TestPipelineIntegrationRampAndClamp ();
+	TestPipelineIntegrationRateAndEvents ();
+	TestPipelineBudgetChargeInteraction ();
 	return 0;
 }
 #else
