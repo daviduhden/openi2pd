@@ -37,7 +37,8 @@ Review successful jobs and failures. Missing evidence keeps the gate open.
   Leave `expected_commit` and both unsigned IDs empty for a same-run
   build and signature. For a separate signing run supply all three
   together (`unsigned_artifact_id`, `unsigned_run_id`, `expected_commit`)
-  and verify the build SHA. Respect protected
+  and require the build and signing dispatch to share one main SHA.
+  Check GitHub run and artifact metadata before download. Respect protected
   reviewer approval. Verify JNI, Lint, emulator reports and the production
   arm64 certificate against the previous signed APK.
 - [ ] `packaging.yml`, `rpm-distribution.yml`, `debian-derivatives.yml`,

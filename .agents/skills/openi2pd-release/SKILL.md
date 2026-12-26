@@ -210,8 +210,9 @@ the certificate baseline only. Require a new signed arm64 artifact.
   not the older `Signer #1 certificate SHA-256 digest:` label. Pin both
   exact observations so signer inspection cannot stop on a cosmetic
   output-format mismatch.
-- If a signer-only workflow defect is fixed after the verified unsigned
-  artifact exists, dispatch the fixed workflow on `main` with
+- For a signing retry, verify the original Android workflow, repository,
+  main ref, run and unexpired artifact against the signing SHA. A workflow
+  fix changes that SHA and requires a fresh build. Otherwise use
   `sign_release=true`, `unsigned_run_id`, `unsigned_artifact_id` and
   `expected_commit` to sign that exact artifact without rebuilding. The
   build job is skipped, BUILDINFO version/platform/commit/run are

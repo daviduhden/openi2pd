@@ -928,6 +928,18 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         [ '-Pi2pd.abis=arm64-v8a,x86_64', 4, 'Android dependency boundary' ],
         [ q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"}, 5, 'Android dependency boundary' ],
         [ q{<<<"$listing" | sort -u)" = arm64-v8a}, 2, 'exact APK ABI check missing' ],
+        [ q{[[ "$INPUT_EXPECTED_COMMIT" == "$GITHUB_SHA" ]]}, 1, 'missing APK provenance' ],
+        [
+            q{APK_ARTIFACT_ID: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}},
+            1, 'missing APK provenance'
+        ],
+        [ q{PRODUCER_RUN_ID: ${{ inputs.unsigned_run_id || github.run_id }}}, 1, 'missing APK provenance' ],
+        [ q{.repository.full_name == $repo}, 1, 'missing APK provenance' ],
+        [ q{.head_repository.full_name == $repo}, 1, 'missing APK provenance' ],
+        [ q{.path == ".github/workflows/build-android.yml"}, 1, 'missing APK provenance' ],
+        [ q{.head_sha == $sha}, 2, 'missing APK provenance' ],
+        [ q{.name == "android-production-unsigned" and .expired == false}, 1, 'missing APK provenance' ],
+        [ q{(.workflow_run.id | tostring) == $run}, 1, 'missing APK provenance' ],
       )
     {
         my ( $operand, $count, $message ) = @{$guard};

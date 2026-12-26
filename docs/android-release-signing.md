@@ -43,8 +43,13 @@ certificate SHA-256 digest:`), rejects debuggable APKs or a debug signer,
 and checks that signature processing preserved package metadata and
 native library bytes.
 
-If a signer-only workflow defect is corrected after the verified
-unsigned artifact was produced, dispatch the fixed workflow on `main`
+Before download, the signer queries GitHub for the producing run and
+artifact. Both must identify this repository, main branch and signing
+commit. The producer must be a manual Android workflow run and the
+artifact must be unexpired and named `android-production-unsigned`.
+If the signing workflow changes, rebuild and validate the new revision.
+
+For a signing retry on the same commit, dispatch the workflow on `main`
 with `sign_release=true`, `unsigned_run_id`, `unsigned_artifact_id` and
 `expected_commit` set to that exact build. The build job is skipped; the
 signer downloads that artifact ID from that run, verifies its BUILDINFO

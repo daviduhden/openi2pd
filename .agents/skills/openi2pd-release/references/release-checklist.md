@@ -139,10 +139,9 @@ platforms and architectures actually covered by the maintained CI matrix:
   staged archive and BUILDINFO retain that commit.
 - Android: signed production APK(s) verified against the expected
   certificate and version/ABI metadata, plus provenance JSON and checksums.
-  Do not publish unsigned or debug APKs. If the signer rejects an already
-  verified unsigned artifact after a signer-only workflow fix, use the
-  existing unsigned run/artifact IDs and `expected_commit` inputs instead
-  of rebuilding a different commit or moving the tag.
+  Keep unsigned and debug APKs out of release assets. Reuse an unsigned
+  artifact only when its run and the signing dispatch share a main SHA.
+  A changed workflow requires a fresh build and validation.
 - Source archive, SPDX SBOM where available, aggregate `SHA256SUMS` and
   `SHA512SUMS`, and any authorized signature files. Workflows produce
   per-bundle checksums only; compute both aggregate manifests from the

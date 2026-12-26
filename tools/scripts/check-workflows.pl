@@ -1154,12 +1154,57 @@ q{timeout --kill-after=15s 30m ./gradlew :i2pd:connectedDebugAndroidTest}
     return @violations;
 }
 
+sub android_provenance_errors {
+    my ($sign) = @_;
+    my $input = 'Require one build artifact ID';
+    my $verify = 'Verify unsigned APK provenance before download';
+    my $input_body = android_step_body( $sign, $input ) // '';
+    my $proof = android_step_body( $sign, $verify ) // '';
+    my $first = index( $sign, "- name: $input" );
+    my $second = index( $sign, "- name: $verify" );
+    my $download = index( $sign, 'uses: actions/download-artifact@' );
+    my @violations;
+    push @violations, 'build-android.yml: check APK provenance before download'
+      unless $first >= 0 && $second > $first && $download > $second;
+    push @violations, 'build-android.yml: missing APK provenance commit check'
+      if index( $input_body, q{[[ "$INPUT_EXPECTED_COMMIT" == "$GITHUB_SHA" ]]} ) < 0;
+    for my $marker (
+q{APK_ARTIFACT_ID: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}},
+        q{PRODUCER_RUN_ID: ${{ inputs.unsigned_run_id || github.run_id }}},
+        q{set -euo pipefail},
+        q{gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PRODUCER_RUN_ID"},
+        q{jq -e --arg run "$PRODUCER_RUN_ID" --arg sha "$GITHUB_SHA"},
+        q{(.id | tostring) == $run},
+        q{.repository.full_name == $repo},
+        q{.head_repository.full_name == $repo},
+        q{.path == ".github/workflows/build-android.yml"},
+        q{.event == "workflow_dispatch" and .head_branch == "main"},
+        q{.head_sha == $sha},
+        q{gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$APK_ARTIFACT_ID"},
+        q{jq -e --arg artifact "$APK_ARTIFACT_ID" --arg run "$PRODUCER_RUN_ID"},
+        q{--arg sha "$GITHUB_SHA" --arg repo_id "$GITHUB_REPOSITORY_ID"},
+        q{(.id | tostring) == $artifact},
+        q{.name == "android-production-unsigned" and .expired == false},
+        q{(.workflow_run.id | tostring) == $run},
+        q{(.workflow_run.repository_id | tostring) == $repo_id},
+        q{(.workflow_run.head_repository_id | tostring) == $repo_id},
+        q{.workflow_run.head_branch == "main"},
+        q{.workflow_run.head_sha == $sha}
+      )
+    {
+        push @violations, "build-android.yml: missing APK provenance check $marker"
+          if $proof !~ /^[ ]+\Q$marker\E/mx;
+    }
+    return @violations;
+}
+
 sub android_signing_errors {
     my ($android) = @_;
     my @violations;
 
     # Only the isolated, explicitly approved job can access signing secrets.
     my $sign = $android->{'android-sign'} // '';
+    push @violations, android_provenance_errors($sign);
     for my $marker (
         q{environment: android-openi2pd-release},
         q{github.ref == 'refs/heads/main'},
