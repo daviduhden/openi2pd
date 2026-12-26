@@ -1,0 +1,21 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+-->
+
+# Git operations
+
+Read status, branch, remote, history and both diffs. Inventory untracked
+files and unrelated hunks. Preserve existing work and file modes. Only
+the coordinator can make explicitly authorized commits, worktrees,
+pushes, tags or releases for the active task. Never change identity or
+signing settings. Use short thematic US English subjects and no agent
+attribution.
+
+Before a permitted commit, review the complete staged diff independently
+of the worktree and inspect hooks. Before push, confirm the owner's
+origin and main, a fast-forward, manual workflow triggers, and read
+`gh api repos/<owner>/<repo>/code-scanning/default-setup`. When default
+setup remains configured, leave commits local and record the block under
+the root policy. Never alter remote protections, bypass hooks, force-push,
+move a published tag or create release branches.

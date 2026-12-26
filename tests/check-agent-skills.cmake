@@ -260,6 +260,11 @@ foreach(skill_file IN LISTS skill_files)
 endforeach()
 
 file(READ "${PROJECT_ROOT}/AGENTS.md" agents_text)
+# The entry point delegates detailed policies to the agent tree.
+foreach(policy IN ITEMS context/CONSTRAINTS workflows/MAINTENANCE workflows/SUBAGENT-COORDINATION)
+  file(READ "${PROJECT_ROOT}/.agents/${policy}.md" policy_text)
+  string(APPEND agents_text "\n${policy_text}")
+endforeach()
 foreach(required_policy IN ITEMS
     "Never log, format, echo or retain passwords"
     "Raw `this` is forbidden"
@@ -280,6 +285,19 @@ foreach(required_policy IN ITEMS
     "NO ORPHANED SUBAGENTS."
     "NO PREMATURE FINAL RESPONSES."
     "NO EXECUTION OF SUBSEQUENT INDEPENDENT PROMPTS UNTIL THE CURRENT PROMPT HAS FULLY TERMINATED."
+    "## Permanent autonomous development policy"
+    "For every implementation change, including small edits, launch several"
+    "matrices/registers (`docs/FEATURE-PARITY.md`, `docs/INTEROPERABILITY.md`,"
+    "current `git status`/`git diff` and relevant historical"
+    "validators, generators or compiler `-fsyntax-only` locally. Prepare focused"
+    "Project scripts, source validators, generators and compile-free checkers;"
+    "authorization in the active prompt for that specific operation."
+    "authorization never carries over to another prompt."
+    "repos/<owner>/<repo>/code-scanning/default-setup` whether GitHub-managed"
+    "interoperability with the latest stable I2P Java release (currently pinned"
+    "compatibility or interoperability complete without sufficient evidence,"
+    "technical US English; the coordinator's final user-facing report MUST be in"
+    "Spanish, including task IDs, changed files, decisions, unresolved findings,"
     "## Sequential prompt execution and subagent coordination"
     "States MUST be equivalent to `PENDING`, `RUNNING`, `WAITING`,"
     "1. Query the state of every created subagent."

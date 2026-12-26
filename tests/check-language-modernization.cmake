@@ -53,6 +53,9 @@ foreach(path IN ITEMS
 endforeach()
 
 read_required("${agents}" agents_text)
+read_required("${PROJECT_ROOT}/.agents/context/CONSTRAINTS.md" language_policy)
+read_required("${PROJECT_ROOT}/.agents/workflows/MAINTENANCE.md" maintenance_policy)
+string(APPEND agents_text "\n${language_policy}\n${maintenance_policy}")
 read_required("${top_cmake}" cmake_text)
 read_required("${android_gradle}" gradle_text)
 read_required("${cpp_doc}" cpp_doc_text)

@@ -121,4 +121,4 @@ and both documented CLI modes in authorized CI. Under the repository's local
 static-only policy, prepare these runs and report their pending status; do not
 execute the Test::More suite locally. Never auto-edit instruction files to
 satisfy the gate. Migration inventory and source-equivalence limitations live
-in [the Perl migration report](development/perl-migration.md).
+in [the Perl migration report](../../docs/development/perl-migration.md).

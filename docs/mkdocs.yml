@@ -176,7 +176,6 @@ nav:
   - Developer:
       - Guide: developer-guide/README.md
       - Source documentation: source-documentation.md
-      - Agent knowledge validation: agent-knowledge-validation.md
       - Build regressions: BUILD-REGRESSIONS.md
       - Requirements: devs/building/requirements.md
       - Linux and OpenBSD: devs/building/unix.md
