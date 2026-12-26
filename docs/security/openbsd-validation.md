@@ -371,9 +371,8 @@ That earlier continuation also introduced `privsep/OpenBSDSandbox.{h,cpp}`,
 `tests/test-privsep-openbsd-imsg.cpp`. The imsg test links `libutil` on
 OpenBSD. OpenBSD 7.7–7.9 expose `imsg_get()`, while 8.0 replaced it with
 `imsgbuf_get()`; the configure probe sets `I2PD_HAVE_IMSGBUF_GET` and the
-adapter selects the available name. Those files have not been compiled
-locally under the static-only policy; the manual OpenBSD job is the required
-dynamic check for them and for later edits. If the selected libutil ABI
+adapter selects the available name. Verify the selected API in the manual
+OpenBSD job after each change. If the selected libutil ABI
 differs from the adapter assumptions, correct it from the CI error rather
 than weakening the version/type checks.
 

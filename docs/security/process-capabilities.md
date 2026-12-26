@@ -492,7 +492,7 @@ against constants and offsets exposed by installed headers. Missing base
 Landlock headers produce an explicit sandbox-installation error. They never
 convert requested confinement into success. UDP rights remain conditional on
 available build-header declarations. Old/new header and kernel combinations
-are pending manual CI; see [the static build audit](../static-build-audit.md).
+are pending manual CI; see [build diagnostics](../BUILD-REGRESSIONS.md).
 
 ### Core write migration inventory
 

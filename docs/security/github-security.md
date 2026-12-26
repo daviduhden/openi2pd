@@ -16,8 +16,8 @@ This page records the audited GitHub security configuration and the local
 integration added to the repository. Local configuration is versioned here;
 repository settings that require an administrator are listed separately and
 are not changed by repository files. Remote observations below were read on
-2026-12-19 and supplemented on 2026-12-24; they can change without a local
-commit.
+2026-12-19 and supplemented on 2026-12-24 and 2026-12-26; they can change
+without a local commit.
 
 ## Repository layout and dependency coverage
 
@@ -94,7 +94,7 @@ coverage is not claimed.
 | Secret scanning validity checks | Disabled; repository API update did not change the state | No action; enable through the UI only if the plan provides it. |
 | Secret scanning alerts | No open alerts reported by read-only API query | Review any future alert individually; never dismiss without analysis. |
 | Dependabot alerts | No open alerts reported by read-only API query | Review future alerts individually. |
-| CodeQL default setup | Configured with `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`, default suite, weekly schedule; initial setup and push scans succeeded with 0 open alerts at observation. Run `51494472215` recorded a JavaScript/TypeScript (JS/TS, `javascript-typescript`) configuration anomaly and cancelled runs; cancelled runs are not validation evidence. | Retained as the single CodeQL mechanism; see CodeQL section. |
+| CodeQL default setup | Configured with `actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`, default suite, weekly schedule; initial setup and push scans succeeded with 0 open alerts at observation, including push run `51827554483` on `3f38dff16` (2026-12-26). Run `51494472215` recorded a JavaScript/TypeScript (JS/TS, `javascript-typescript`) configuration anomaly and cancelled runs; cancelled runs are not validation evidence. | Retained as the single CodeQL mechanism; see CodeQL section. |
 | Code scanning alerts | No open alerts reported by read-only API query | Review future alerts individually. |
 | Repository security advisories | None listed | Use the procedure in [vulnerability management](vulnerability-management.md). |
 | Default workflow token permissions | `read`; no GitHub Actions PR approval | Suitable; keep read-only defaults. |
@@ -325,12 +325,6 @@ follow-up is listed after them.
 
 ## Validation status
 
-Local validation is limited to static checks as required by `AGENTS.md`.
-`git diff --check`, YAML parsing/linting, `actionlint`, `zizmor`, the workflow
-policy checker, documentation link/navigation checks, and the compile-free
-security integration checker are run without compiling or executing project
-tests. Remote settings observed through GitHub API calls are verified
-read-only where possible. Manual workflow results are recorded separately
-when dispatched on the published revision; remote settings cannot be proven
-by repository files alone, and no public advisory or CVE was requested or
-published.
+Review branch protection and scanning settings directly on GitHub.
+Repository files describe intended settings. Record observed settings
+separately from workflow results on the published revision.

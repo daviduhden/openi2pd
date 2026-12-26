@@ -127,8 +127,7 @@ storage, Linux direct SSU2/NTCP2 relays, pre-provisioned router signing and
 signed-reseed verification are split into separate roles; opt-in Windows log
 and fixed-router-storage workers are wired statically. The core still combines
 network access with persistent writes, so it does not satisfy the target
-invariant and does not protect against a core compromise. See `TODO.md`
-`PRIVSEP-005`, `PRIVSEP-006` and `PRIVSEP-007`.
+invariant and does not protect against a core compromise.
 
 ## Why not split everything at once
 
