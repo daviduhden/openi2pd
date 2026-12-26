@@ -96,7 +96,9 @@ struct LeaseSetLookupTestAccess
 			memcpy (encryptionKey.data (), key, encryptionKey.size ());
 		auto leaseSet = std::make_shared<LocalLeaseSet> (identity, encryptionKey.data (),
 			std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> { });
-		assert (leaseSet->GetBuffer () && leaseSet->GetBufferLen ());
+		// Check the LS1 storage before publishing the base pointer.
+		assert (leaseSet->LocalLeaseSet::GetBuffer ());
+		assert (leaseSet->LocalLeaseSet::GetBufferLen ());
 		leaseSet->SetExpirationTime (
 			(static_cast<uint64_t> (i2p::util::GetSecondsSinceEpoch ()) + 300) * 1000ULL);
 		destination.SetPublic (false);

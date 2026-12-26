@@ -1763,7 +1763,7 @@ void TestLeaseSetUnchangedAndRefresh ()
 	if (const uint8_t * key = destination->GetIdentity ()->GetEncryptionPublicKey ())
 		memcpy (encryptionKey.data (), key, encryptionKey.size ());
 	auto installed = std::make_shared<LocalLeaseSet> (destination->GetIdentity (), encryptionKey.data (), list1);
-	assert (installed->GetBuffer () && installed->GetBufferLen ());
+	assert (installed->LocalLeaseSet::GetBuffer () && installed->LocalLeaseSet::GetBufferLen ());
 	LeaseSetLookupTestAccess::Install (*destination, installed);
 
 	// Same ordered tunnels and a fresh installed LeaseSet: no request is
@@ -1778,7 +1778,7 @@ void TestLeaseSetUnchangedAndRefresh ()
 	// Near expiry, the same tunnels force a refresh request.
 	const auto identity = destination->GetIdentity ();
 	const size_t leaseOffset = identity->GetFullLen () + 256 + identity->GetSigningPublicKeyLen ();
-	uint8_t * buffer = installed->GetBuffer ();
+	uint8_t * buffer = installed->LocalLeaseSet::GetBuffer ();
 	assert (buffer && buffer[leaseOffset] == 1);
 	const uint64_t nearExpiry = i2p::util::GetMillisecondsSinceEpoch () + 30000;
 	htobe64buf (buffer + leaseOffset + 1 + 36, nearExpiry);
@@ -2116,10 +2116,10 @@ void TestLegacyLeaseSetRequestLS2Fudge ()
 		memcpy (encryptionKey.data (), key, encryptionKey.size ());
 	auto installed = std::make_shared<LocalLeaseSet> (
 		destination->GetIdentity (), encryptionKey.data (), installedList);
-	assert (installed->GetBuffer () && installed->GetBufferLen ());
+	assert (installed->LocalLeaseSet::GetBuffer () && installed->LocalLeaseSet::GetBufferLen ());
 	const auto identity = destination->GetIdentity ();
 	const size_t leaseOffset = identity->GetFullLen () + 256 + identity->GetSigningPublicKeyLen ();
-	uint8_t * buffer = installed->GetBuffer ();
+	uint8_t * buffer = installed->LocalLeaseSet::GetBuffer ();
 	assert (buffer && buffer[leaseOffset] == 1);
 	const uint64_t installedEnd = i2p::util::GetMillisecondsSinceEpoch () + 3600000;
 	const uint64_t expectedCommon = installedEnd + 1000;
