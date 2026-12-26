@@ -16,6 +16,7 @@
 package dev.uhden.i2pd.router;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -84,6 +85,8 @@ public final class LocaleResourceTest {
             R.string.torrent_storage_status_reconnecting,
             R.string.torrent_storage_status_connected,
             R.string.router_status_firewalled,
+            R.string.identity_art_title,
+            R.string.identity_icon_title,
     };
 
     @Test
@@ -107,6 +110,10 @@ public final class LocaleResourceTest {
                 }
             }
             assertTrue("locale " + tag + " did not select a translated catalog", translated);
+            assertNotEquals(tag, englishContext.getString(R.string.identity_art_title),
+                    localized.getString(R.string.identity_art_title));
+            assertNotEquals(tag, englishContext.getString(R.string.identity_icon_title),
+                    localized.getString(R.string.identity_icon_title));
         }
         assertEquals("启动", localized(base, "zh-CN").getString(R.string.action_start));
 

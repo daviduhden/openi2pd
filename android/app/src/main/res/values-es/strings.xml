@@ -797,8 +797,8 @@ Defines native Android application resources.
     <string name="service_soon">Caduca en 30 días o menos</string>
     <string name="service_expired">Fuera del plazo de validez</string>
     <string name="service_qr">Mostrar el código QR de la dirección pública</string>
-    <string name="identity_art_title">RandomArt</string>
-    <string name="identity_icon_title">Identicon</string>
+    <string name="identity_art_title">Patrón ASCII (RandomArt)</string>
+    <string name="identity_icon_title">Icono de identidad (Identicon)</string>
     <string name="identity_art_hint">Ayuda visual ASCII derivada con SHA-256 de esta identidad pública.</string>
     <string name="identity_art_unavailable">RandomArt no disponible.</string>
     <string name="identity_icon_unavailable">Identicon no disponible.</string>
