@@ -3380,6 +3380,15 @@ namespace client
 						LogPrint (eLogError, "Clients: Invalid torrent transfer limits");
 						continue;
 					}
+					const auto trackerPolicy = i2p::torrents::ParseTrackerPolicy (
+						section.second.get<std::string> ("trackerpolicy", "flat"));
+					const auto openTrackers
+						= i2p::torrents::ParseOpenTrackers (section.second.get<std::string> ("opentrackers", "false"));
+					if (!trackerPolicy || !openTrackers)
+					{
+						LogPrint (eLogError, "Clients: Invalid torrents tracker policy");
+						continue;
+					}
 					limits->explicitSlots = section.second.count ("uploadslots") != 0;
 					// optional params
 
@@ -3426,7 +3435,7 @@ namespace client
 					}
 					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name, localDestination,
 						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false),
-						*limits, keys == "transient", *layeredLimits);
+						*limits, keys == "transient", *layeredLimits, *trackerPolicy, *openTrackers);
 					bool inserted = false;
 					{
 						std::lock_guard<std::mutex> l (m_TorrentsTunnelsMutex);

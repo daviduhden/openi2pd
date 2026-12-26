@@ -51,6 +51,7 @@
 #include "Torrents.h"
 #include "TorrentsControl.h"
 #include "TorrentsDHT.h"
+#include "TorrentsTrackerPolicy.h"
 #include "TorrentsState.h"
 #include "TorrentsHttp.h"
 #include "TunnelPool.h"
@@ -493,7 +494,8 @@ namespace torrents
 		TorrentsTunnel (std::string_view name, std::shared_ptr<i2p::client::ClientDestination> localDestination,
 			std::string_view torrentsDir, std::string_view trackers = "", bool dht = true,
 			std::string_view dhtFileName = "", bool isolatedStorage = false, TransferLimits limits = { },
-			bool dedicatedTransient = false, LayeredTransferLimits layeredLimits = { });
+			bool dedicatedTransient = false, LayeredTransferLimits layeredLimits = { },
+			TrackerPolicyMode trackerPolicy = TrackerPolicyMode::Flat, bool openTrackers = false);
 		~TorrentsTunnel () override;
 
 		/// Start the tunnel service: load persisted DHT state, begin
@@ -843,8 +845,27 @@ namespace torrents
 		void CompleteTorrent (std::shared_ptr<Torrent> torrent);
 		void StopTorrent (std::shared_ptr<Torrent> torrent);
 		bool IsTorrentTracker (size_t trackerID, const Torrent & torrent) const;
+		bool IsOpenTrackerSlot (size_t trackerID) const;
 		bool RequestTracker (size_t trackerID, std::shared_ptr<Torrent> torrent, TrackerAnnounceEvent event);
 		void RequestTorrentTrackers (std::shared_ptr<Torrent> torrent, TrackerAnnounceEvent event);
+		// Ordered policy is an opt-in BEP 12 extension. Flat is the default
+		// and keeps announce-all behavior. Policy state is service-thread
+		// only and is reset by tracker edit, removal, stop and restart.
+		void EnsureOrderedTrackerPolicy (const std::shared_ptr<Torrent> & torrent);
+		std::vector<std::vector<size_t>> BuildOrderedTrackerTiers (const Torrent & torrent) const;
+		bool TrackerAllowedByPolicy (
+			const std::shared_ptr<Torrent> & torrent, size_t trackerID, TrackerAnnounceEvent event);
+		void NoteTrackerSuccess (const std::shared_ptr<Torrent> & torrent, size_t trackerID);
+		void NoteTrackerPolicyFailure (const std::shared_ptr<Torrent> & torrent, size_t trackerID);
+		void NoteTrackerFailure (const std::shared_ptr<Torrent> & torrent, size_t trackerID, std::string_view reason);
+		void ResetTrackerPolicy (const Torrent::InfoHash & infoHash);
+		void ResetAllTrackerPolicies ();
+		uint64_t NextTrackerPolicySeed (const Torrent & torrent);
+		// Service-thread propagation of validated public tracker peers into
+		// the local I2P DHT swarm record (bounded, never network-thread).
+		void AdmitTrackerPeersToDHT (const std::shared_ptr<Torrent> & torrent, size_t trackerID);
+		void ProcessTrackerRequestsForTorrent (
+			const std::shared_ptr<Torrent> & torrent, uint64_t ts, uint64_t nowEpoch);
 		void TrackerRequestSent (const boost::beast::error_code & ecode, size_t bytes_transferred,
 			std::shared_ptr<i2p::client::BoostAsyncStream> httpStream, std::shared_ptr<Torrent> torrent,
 			std::shared_ptr<boost::beast::http::request<boost::beast::http::string_body>> req,
@@ -1006,6 +1027,11 @@ namespace torrents
 		std::filesystem::path m_TorrentsDir;
 		// Resolved at initialization for reservation comparisons only.
 		std::shared_ptr<const std::filesystem::path> m_ReservationRoot;
+		// Flat is the default; ordered is an explicit BEP 12 opt-in.
+		// Open trackers default false so explicit-tracker audiences are
+		// never broadened silently, and private torrents never use them.
+		TrackerPolicyMode m_TrackerPolicyMode = TrackerPolicyMode::Flat;
+		bool m_OpenTrackers = false;
 		std::vector<TrackerInfo> m_Trackers;
 		// Slot state parallel to m_Trackers; both vectors always have the
 		// same size and index i in one describes index i in the other. The
@@ -1015,6 +1041,18 @@ namespace torrents
 		mutable std::mutex m_TrackerRegistryMutex;
 		TrackerSlots m_TrackerSlots;
 		uint64_t m_NextTrackerGeneration = 1;
+		// Service-thread ordered-mode state keyed by torrent info hash.
+		struct TrackerPolicyEntry
+		{
+			TrackerTierPolicy policy;
+			uint64_t revision = 0;
+		};
+		std::map<Torrent::InfoHash, TrackerPolicyEntry> m_TrackerPolicies;
+		// Bumped by common/catalog tracker edits on any thread; service-
+		// thread policy entries rebuild lazily when it changes.
+		std::atomic<uint64_t> m_TrackerPolicyRevision { 0 };
+		// Test seam: deterministic seed source instead of destination RNG.
+		uint64_t (*m_TrackerPolicySeedForTesting) () = nullptr;
 		void (*m_TrackerAppendCheckpointForTesting) () = nullptr;
 		// Test seam: observe a pending UDP tracker announce without a
 		// datagram destination or address-book lookup.
@@ -1043,6 +1081,7 @@ namespace torrents
 		};
 		void (*m_RegistryCheckpointForTesting) (RegistryCheckpoint) = nullptr;
 		friend struct TorrentAdmissionTestAccess;
+		friend struct TrackerPolicyTestAccess;
 		// Registry slots referenced by one torrent membership. Indexed by
 		// info hash so removal releases exactly one reference per membership
 		// even when the torrent's tier list or instance is already gone.
@@ -1201,6 +1240,7 @@ namespace torrents
 		{
 			std::weak_ptr<Torrent> torrent;
 			uint64_t started = 0; // monotonic seconds
+			i2p::data::IdentHash peer { }; // service-thread admission filter
 		};
 		std::unordered_map<uint64_t, PendingDial> m_PendingDials;
 		uint64_t m_NextDialID = 1;

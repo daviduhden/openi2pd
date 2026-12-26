@@ -1492,6 +1492,16 @@ namespace torrents
 			LogPrint (eLogDebug, "TorrentsDHT: Ignoring get_peers for a locally private info hash");
 			return;
 		}
+		// Trackers may seed this local DHT record with public peer hashes.
+		// A known local torrent that is paused or removed must not keep
+		// exposing that swarm through our node either; unknown hashes still
+		// participate as ordinary DHT routing state.
+		if (auto local = m_Tunnel.FindTorrent (infoHash);
+			local && (local->IsStopped () || local->IsRemoved () || local->IsPrivate ()))
+		{
+			LogPrint (eLogDebug, "TorrentsDHT: Ignoring get_peers for an inactive local torrent");
+			return;
+		}
 
 		// The token stays cryptographic: eight CSPRNG bytes, never derived
 		// from the query or the node ID. The bounded store owns capacity, the
@@ -1565,6 +1575,12 @@ namespace torrents
 			// trackers. Refuse before the token table is consulted so no token,
 			// peer or reply confirms local knowledge of the hash.
 			LogPrint (eLogDebug, "TorrentsDHT: Ignoring announce_peer for a locally private info hash");
+			return;
+		}
+		if (auto local = m_Tunnel.FindTorrent (infoHash);
+			local && (local->IsStopped () || local->IsRemoved () || local->IsPrivate ()))
+		{
+			LogPrint (eLogDebug, "TorrentsDHT: Ignoring announce_peer for an inactive local torrent");
 			return;
 		}
 		DHTIncomingToken entry;
@@ -2421,6 +2437,62 @@ namespace torrents
 	{
 		return torrent && DHTTorrent::CanAnnounce (*torrent) && !IsLocallyPrivate (torrent->GetInfoHash ())
 			&& m_Tunnel.FindTorrent (torrent->GetInfoHash ()) == torrent;
+	}
+
+	size_t TorrentsDHT::AdmitTrackerPeerHashes (const std::shared_ptr<Torrent> & torrent,
+		std::span<const uint8_t> compactHashes, size_t maxPeers)
+	{
+		constexpr size_t peerWidth = i2p::data::IdentHash::len;
+		if (compactHashes.empty () || compactHashes.size () % peerWidth != 0) return 0;
+		const size_t count = compactHashes.size () / peerWidth;
+		if (count > MAX_PEERS_PER_TRACKER_RESPONSE) return 0;
+		std::vector<i2p::data::IdentHash> peers;
+		peers.reserve (count);
+		for (size_t offset = 0; offset < compactHashes.size (); offset += peerWidth)
+			peers.emplace_back (compactHashes.data () + offset);
+		return AdmitTrackerPeers (torrent, peers, maxPeers);
+	}
+
+	size_t TorrentsDHT::AdmitTrackerPeers (const std::shared_ptr<Torrent> & torrent,
+		std::span<const i2p::data::IdentHash> peers, size_t maxPeers)
+	{
+		// Service thread only. Tracker peers are local rendezvous hints for
+		// this public swarm; they never bypass the existing private-hash
+		// suppression, TTL or purge rules and never change the DHT format.
+		if (!m_RoutingTable || !torrent || peers.empty ()) return 0;
+		if (peers.size () > MAX_PEERS_PER_TRACKER_RESPONSE) return 0;
+		if (!torrent->IsValid () || torrent->GetError () != eTorrentErrorNoError || !CanPublish (torrent)) return 0;
+		const size_t limit
+			= std::min ({ maxPeers, MAX_DHT_TRACKER_ADMIT_PEERS, MAX_DHT_PEERS_PER_TORRENT });
+		if (!limit) return 0;
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		std::unordered_set<i2p::data::IdentHash> candidates;
+		for (const auto & candidate : torrent->GetPeerCandidatesToConnect (now, MAX_PEER_CANDIDATES))
+			candidates.insert (candidate);
+		auto destination = m_Tunnel.GetLocalDestination ();
+		std::vector<i2p::data::IdentHash> accepted;
+		accepted.reserve (limit);
+		for (const auto & peer : peers)
+		{
+			if (accepted.size () >= limit) break;
+			if (peer.IsZero ()) continue;
+			if (destination && peer == destination->GetIdentHash ()) continue;
+			if (torrent->IsConnectedToPeer (peer)) continue;
+			if (candidates.contains (peer)) continue;
+			accepted.push_back (peer);
+		}
+		if (accepted.empty ()) return 0;
+		const auto infoHash = torrent->GetInfoHash ();
+		auto it = m_Torrents.find (infoHash);
+		if (it == m_Torrents.end ())
+		{
+			if (m_Torrents.size () >= MAX_DHT_TORRENTS) return 0;
+			it = m_Torrents.emplace (infoHash, std::make_shared<DHTTorrent> ()).first;
+		}
+		size_t inserted = 0;
+		for (const auto & peer : accepted)
+			if (it->second->AddPeer (peer, false)) ++inserted;
+		return inserted;
 	}
 
 	void TorrentsDHT::GetPeersAndAnnounce (std::shared_ptr<Torrent> torrent)

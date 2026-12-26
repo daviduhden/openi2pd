@@ -80,6 +80,13 @@ namespace torrents
 	// growing the maps without limit between expiration sweeps.
 	constexpr size_t MAX_DHT_TORRENTS = 2048;
 	constexpr size_t MAX_DHT_PEERS_PER_TORRENT = 128;
+	// A successful public tracker announce may seed the local I2P DHT
+	// swarm record with at most this many tracker-discovered peers. This
+	// matches Java's 36-peer MAX_WANT budget and is always below the
+	// normal per-torrent DHT peer cap.
+	constexpr size_t MAX_DHT_TRACKER_ADMIT_PEERS = 36;
+	static_assert (MAX_DHT_TRACKER_ADMIT_PEERS <= MAX_DHT_PEERS_PER_TORRENT,
+		"tracker-to-DHT admission must not exceed the DHT peer cap");
 	constexpr size_t MAX_DHT_INCOMING_TOKENS = 4096;
 	constexpr size_t MAX_DHT_HEARD_FROM = 8192;
 	constexpr size_t MAX_DHT_FAILED_PEERS = 2048;
@@ -722,6 +729,28 @@ namespace torrents
 		// hash). The private marker, if any, is retained so a removed private
 		// hash cannot be served between removal and a later re-add.
 		void Forget (const Torrent::InfoHash & infoHash);
+		/// Service-thread only, called after a fully validated successful
+		/// public tracker response committed its peers. Admit a bounded
+		/// subset of tracker-discovered 32-byte I2P destination hashes into
+		/// the local DHTTorrent record using the normal DHT peer TTL and
+		/// purge paths. Self, zero, connected, currently dialable candidate
+		/// duplicates, private/stopped/removed torrents, locally private
+		/// hashes and non-public metadata are filtered. The per-call cap is
+		/// clamped to MAX_DHT_TRACKER_ADMIT_PEERS and never above
+		/// MAX_DHT_PEERS_PER_TORRENT; oversized inputs are rejected without
+		/// mutating state. Returns the number of newly inserted peers
+		/// (existing entries are refreshed, not duplicated). Never logs
+		/// peer operands.
+		size_t AdmitTrackerPeers (const std::shared_ptr<Torrent> & torrent,
+			std::span<const i2p::data::IdentHash> peers,
+			size_t maxPeers = MAX_DHT_TRACKER_ADMIT_PEERS);
+		/// Decode whole 32-byte compact I2P destination hashes. A width
+		/// that is not a multiple of the destination hash length, or an
+		/// input above the bounded tracker peer count, is rejected before
+		/// any state mutation.
+		size_t AdmitTrackerPeerHashes (const std::shared_ptr<Torrent> & torrent,
+			std::span<const uint8_t> compactHashes,
+			size_t maxPeers = MAX_DHT_TRACKER_ADMIT_PEERS);
 		bool IsLocallyPrivate (const Torrent::InfoHash & infoHash) const
 		{
 			return m_PrivateInfoHashes.Contains (infoHash);

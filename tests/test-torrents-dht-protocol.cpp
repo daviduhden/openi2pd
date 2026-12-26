@@ -7,9 +7,10 @@
  * Pins the side-effect free KRPC frame decoder, the bounded
  * issued-token store with its per-node quota, the compact node/peer
  * decoders, the per-peer routing cap, the anonymous raw-frame budget,
- * the port-safety helpers and the flat state-record validation. The
- * restart regression drives a real queued state save with in-memory
- * persistence; no socket or live peer is involved.
+ * the port-safety helpers, the flat state-record validation and the
+ * bounded tracker-to-DHT peer admission filter. The restart regression
+ * drives a real queued state save with in-memory persistence; no socket
+ * or live peer is involved.
  */
 
 #include <array>
@@ -107,6 +108,24 @@ struct DHTLifecycleTestAccess
 		return count;
 	}
 	static size_t RawFrameCount (const TorrentsDHT & dht) { return dht.m_RawFrameLimiter.GetCount (); }
+	static std::shared_ptr<DHTTorrent> Swarm (const TorrentsDHT & dht, const Torrent::InfoHash & infoHash)
+	{
+		auto it = dht.m_Torrents.find (infoHash);
+		return it == dht.m_Torrents.end () ? nullptr : it->second;
+	}
+	static bool HasSwarm (const TorrentsDHT & dht, const Torrent::InfoHash & infoHash)
+	{
+		return dht.m_Torrents.contains (infoHash);
+	}
+	static void ExpireSwarm (TorrentsDHT & dht, const Torrent::InfoHash & infoHash, uint64_t ts)
+	{
+		auto it = dht.m_Torrents.find (infoHash);
+		if (it != dht.m_Torrents.end () && it->second->CleanUp (ts)) dht.m_Torrents.erase (it);
+	}
+	static bool CanPublish (const TorrentsDHT & dht, const std::shared_ptr<Torrent> & torrent)
+	{
+		return dht.CanPublish (torrent);
+	}
 };
 
 struct TorrentAdmissionTestAccess
@@ -1091,6 +1110,164 @@ std::vector<uint8_t> StoredRawPayload (const uint8_t * payload, size_t len)
 	return compressed;
 }
 
+std::span<const i2p::data::IdentHash> FirstPeers (
+	const std::vector<i2p::data::IdentHash> & peers, size_t count)
+{
+	return std::span<const i2p::data::IdentHash> (peers.data (), std::min (count, peers.size ()));
+}
+
+void TestTrackerPeerAdmission ()
+{
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	TorrentsTunnel tunnel ("tracker-peer-admission", destination, "/unused-authority", "", false);
+	auto torrent = Torrent::CreateV1 (
+		"tracker-peer-admission", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x90) });
+	assert (torrent && torrent->HasPeerID ());
+	torrent->SetStopped (false);
+	TorrentAdmissionTestAccess::Register (tunnel, torrent);
+	TorrentsDHT dht (tunnel, 1234, "");
+	DHTLifecycleTestAccess::SetupRouting (dht);
+
+	const auto infoHash = torrent->GetInfoHash ();
+	const auto self = destination->GetIdentHash ();
+	const auto makePeer = [] (uint32_t value)
+	{
+		i2p::data::IdentHash peer { };
+		peer[0] = static_cast<uint8_t> (value >> 24);
+		peer[1] = static_cast<uint8_t> (value >> 16);
+		peer[2] = static_cast<uint8_t> (value >> 8);
+		peer[3] = static_cast<uint8_t> (value);
+		peer[31] = 0xAB;
+		return peer;
+	};
+	std::vector<i2p::data::IdentHash> valid;
+	for (uint32_t i = 0; i < MAX_DHT_TRACKER_ADMIT_PEERS + 12; ++i) valid.push_back (makePeer (0x2000 + i));
+	for (auto & peer : valid)
+		if (peer == self) peer[30] ^= 1;
+	i2p::data::IdentHash zero { };
+	const auto candidatePeer = makePeer (0x1001);
+	assert (torrent->AddPeerCandidate (candidatePeer, ePeerConnectionOriginPEX, i2p::util::GetMonotonicSeconds ()));
+
+	// Invalid compact widths and oversized tracker batches never mutate
+	// DHT state.
+	std::array<uint8_t, i2p::data::IdentHash::len - 1> truncated { };
+	assert (DHTLifecycleTestAccess::Swarm (dht, infoHash) == nullptr);
+	assert (dht.AdmitTrackerPeerHashes (torrent, truncated, MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+	std::vector<uint8_t> oversized ((MAX_PEERS_PER_TRACKER_RESPONSE + 1) * i2p::data::IdentHash::len, 0x11);
+	assert (dht.AdmitTrackerPeerHashes (torrent, oversized, MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, infoHash) && dht.GetNumTorrents () == 0);
+
+	// Self, zero, candidate duplicates and peers past the 36-peer cap are
+	// filtered; only bounded 32-byte I2P destination hashes are stored.
+	std::vector<i2p::data::IdentHash> input { self, zero, candidatePeer };
+	input.insert (input.end (), valid.begin (), valid.end ());
+	assert (dht.AdmitTrackerPeers (torrent, input, MAX_DHT_TRACKER_ADMIT_PEERS) == MAX_DHT_TRACKER_ADMIT_PEERS);
+	auto swarm = DHTLifecycleTestAccess::Swarm (dht, infoHash);
+	assert (swarm);
+	const auto stored = swarm->GetPeers ();
+	assert (stored.size () == MAX_DHT_TRACKER_ADMIT_PEERS);
+	assert (!stored.contains (self) && !stored.contains (zero) && !stored.contains (candidatePeer));
+	for (size_t i = 0; i < MAX_DHT_TRACKER_ADMIT_PEERS; ++i) assert (stored.contains (valid[i]));
+	for (size_t i = MAX_DHT_TRACKER_ADMIT_PEERS; i < valid.size (); ++i) assert (!stored.contains (valid[i]));
+	auto encoded = swarm->GetBEncodedPeers ();
+	auto [encodedPeers, encodedLength] = ParseStringList (encoded);
+	assert (encodedLength == encoded.size ());
+	assert (!encodedPeers.empty ());
+	for (const auto & entry : encodedPeers) assert (entry.size () == i2p::data::IdentHash::len);
+	// Duplicate admission refreshes without growing the record or
+	// counting as new admission.
+	assert (dht.AdmitTrackerPeers (torrent, FirstPeers (valid, 10), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+	assert (swarm->GetPeers ().size () == MAX_DHT_TRACKER_ADMIT_PEERS);
+	// A larger caller limit is clamped to the tracker-admission cap.
+	std::vector<i2p::data::IdentHash> secondBatch;
+	for (uint32_t i = 0; i < MAX_DHT_TRACKER_ADMIT_PEERS + 8; ++i)
+		secondBatch.push_back (makePeer (0x5000 + i));
+	for (auto & peer : secondBatch)
+		if (peer == self) peer[30] ^= 1;
+	assert (dht.AdmitTrackerPeers (torrent, secondBatch, 1000) == MAX_DHT_TRACKER_ADMIT_PEERS);
+	assert (swarm->GetPeers ().size () == 2 * MAX_DHT_TRACKER_ADMIT_PEERS);
+	assert (swarm->GetPeers ().size () <= MAX_DHT_PEERS_PER_TORRENT);
+
+	// Private, stopped and removed torrents never admit tracker peers.
+	auto privateTorrent = Torrent::CreateV1 ("tracker-private", { { "", 5 } }, MIN_PIECE_LENGTH,
+		{ MakeInfoHash (0x91) }, { { "http://tracker.i2p/announce" } }, true);
+	assert (privateTorrent && privateTorrent->HasPeerID ());
+	privateTorrent->SetStopped (false);
+	TorrentAdmissionTestAccess::Register (tunnel, privateTorrent);
+	assert (!DHTLifecycleTestAccess::CanPublish (dht, privateTorrent));
+	assert (dht.AdmitTrackerPeers (privateTorrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, privateTorrent->GetInfoHash ()));
+
+	auto stoppedTorrent = Torrent::CreateV1 (
+		"tracker-stopped", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x92) });
+	assert (stoppedTorrent && stoppedTorrent->HasPeerID ());
+	stoppedTorrent->SetStopped (true);
+	TorrentAdmissionTestAccess::Register (tunnel, stoppedTorrent);
+	assert (!DHTLifecycleTestAccess::CanPublish (dht, stoppedTorrent));
+	assert (dht.AdmitTrackerPeers (stoppedTorrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, stoppedTorrent->GetInfoHash ()));
+
+	auto removedTorrent = Torrent::CreateV1 (
+		"tracker-removed", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x93) });
+	assert (removedTorrent && removedTorrent->HasPeerID ());
+	removedTorrent->SetStopped (false);
+	TorrentAdmissionTestAccess::Register (tunnel, removedTorrent);
+	assert (DHTLifecycleTestAccess::CanPublish (dht, removedTorrent));
+	removedTorrent->MarkRemoved ();
+	assert (!DHTLifecycleTestAccess::CanPublish (dht, removedTorrent));
+	assert (dht.AdmitTrackerPeers (removedTorrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, removedTorrent->GetInfoHash ()));
+
+	// Private transition purges the public tracker-seeded record and
+	// blocks any later admission for that hash.
+	dht.MarkPrivate (infoHash);
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, infoHash));
+	assert (dht.IsLocallyPrivate (infoHash));
+	assert (dht.AdmitTrackerPeers (torrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
+
+	// Normal TTL cleanup and explicit removal purge tracker-seeded peers.
+	auto expiryTorrent = Torrent::CreateV1 (
+		"tracker-expiry", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x94) });
+	assert (expiryTorrent && expiryTorrent->HasPeerID ());
+	expiryTorrent->SetStopped (false);
+	TorrentAdmissionTestAccess::Register (tunnel, expiryTorrent);
+	assert (dht.AdmitTrackerPeers (expiryTorrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 4);
+	assert (DHTLifecycleTestAccess::HasSwarm (dht, expiryTorrent->GetInfoHash ()));
+	DHTLifecycleTestAccess::ExpireSwarm (
+		dht, expiryTorrent->GetInfoHash (), i2p::util::GetMonotonicSeconds () + DHT_TORRENT_PEER_EXPIRATION_TIME + 1);
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, expiryTorrent->GetInfoHash ()));
+
+	auto removeTorrent = Torrent::CreateV1 (
+		"tracker-remove", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x95) });
+	assert (removeTorrent && removeTorrent->HasPeerID ());
+	removeTorrent->SetStopped (false);
+	TorrentAdmissionTestAccess::Register (tunnel, removeTorrent);
+	assert (dht.AdmitTrackerPeers (removeTorrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 4);
+	dht.Forget (removeTorrent->GetInfoHash ());
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, removeTorrent->GetInfoHash ()));
+
+	// Raw network parsing never creates or mutates tracker-seeded DHT
+	// peer records; only token-authenticated service-thread paths may.
+	const auto beforeTorrents = dht.GetNumTorrents ();
+	const std::string rawToken (8, 'z');
+	const auto rawInfoHash = MakeInfoHash (0x96);
+	const auto rawNodeID = MakeNodeID (MakePeer (0x77), 0x4444, 0x05);
+	const auto rawAnnounce
+		= CreateDictionary ({ { "a",
+								  CreateDictionary ({ { "id", CreateByteString (AsView (rawNodeID)) },
+									  { "info_hash", CreateByteString (AsView (rawInfoHash)) },
+									  { "token", CreateByteString (rawToken) } }) },
+			{ "q", CreateByteString ("announce_peer") }, { "t", CreateByteString ("raw1") },
+			{ "y", CreateByteString ("q") } });
+	dht.HandleRawDatagram (reinterpret_cast<const uint8_t *> (rawAnnounce.data ()), rawAnnounce.size (), 4000,
+		dht.GetRPort ());
+	assert (dht.GetNumTorrents () == beforeTorrents);
+	assert (!DHTLifecycleTestAccess::HasSwarm (dht, rawInfoHash));
+}
+
 void TestRawReceiverWeakLifetime ()
 {
 	boost::asio::io_context service;
@@ -1144,6 +1321,7 @@ int main ()
 	TestPersistenceGeneration ();
 	TestTimerOwnerAdmission ();
 	TestStopClearsRuntimeState ();
+	TestTrackerPeerAdmission ();
 	TestRawDatagramAdmission ();
 	TestRawReceiverWeakLifetime ();
 	return 0;
