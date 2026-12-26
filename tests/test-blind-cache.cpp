@@ -36,6 +36,7 @@
 namespace
 {
 using namespace i2p::data;
+using i2p::SecureBytes;
 
 struct KeyMaterial
 {

@@ -2246,6 +2246,14 @@ namespace client
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret,
 		I2CPSendPolicy policy)
 	{
+		// Protect the compatibility input even on admission failure.
+		auto wipeSecret = i2p::modern::ScopeExit (
+			[&secret]
+			{
+				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+			});
+		SecureBytes authKey;
+		if (secret.size () == 32) authKey.assign (secret.data (), secret.size ());
 		uint32_t token = 0;
 		if (nonce)
 		{
@@ -2262,19 +2270,19 @@ namespace client
 				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusAccepted);
 			}
 		}
-		SendMsgToTracked (payload, len, ident, nonce, std::move (blinded), std::move (secret), policy, token);
+		if (!secret.empty () && authKey.empty ())
+		{
+			FailDelivery (token, eI2CPMessageStatusNoLeaseSet);
+			return;
+		}
+		SendMsgToTracked (payload, len, ident, nonce, std::move (blinded), std::move (authKey), policy, token);
 	}
 
 	void I2CPDestination::SendMsgToTracked (
 		const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
-		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret,
+		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, SecureBytes && secret,
 		I2CPSendPolicy policy, uint32_t deliveryToken)
 	{
-		auto wipeSecret = i2p::modern::ScopeExit (
-			[&secret]
-			{
-				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
-			});
 		if (policy.Expired ())
 		{
 			FailDelivery (deliveryToken, eI2CPMessageStatusSendFailureExpired);
@@ -4193,12 +4201,7 @@ namespace client
 			}
 		}
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
-		std::vector<uint8_t> secret;
-		auto wipeSecret = i2p::modern::ScopeExit (
-			[&secret]
-			{
-				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
-			});
+		SecureBytes secret;
 		{
 			// Match the unblinded signing key of the wire identity
 			// (TYPE_DEST and TYPE_KEY records both carry it). Consult
@@ -4230,7 +4233,7 @@ namespace client
 					blinded = std::make_shared<i2p::data::BlindedPublicKey> (identity,
 						info.authType != eI2CPBlindingAuthNone,
 						info.hasSecret ? std::string_view (info.secret) : std::string_view { });
-					secret = GetI2CPBlindingAuthSecret (info);
+					CopyI2CPBlindingAuthSecret (info, secret);
 				}
 			}
 		}

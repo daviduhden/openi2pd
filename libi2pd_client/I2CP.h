@@ -32,6 +32,7 @@
 #include <boost/asio.hpp>
 #include "util.h"
 #include "Destination.h"
+#include "SecureBytes.h"
 #include "Streaming.h"
 #include "CryptoKey.h"
 #include "LocalClientAuth.h"
@@ -560,7 +561,8 @@ namespace client
 		bool ValidateEncryptedLeaseSet2 (const uint8_t * buf, size_t len) const;
 		/// Copy a payload for this session and report the terminal
 		/// outcome for nonzero nonce while its owner remains active.
-		/// Optional blinding material belongs to this connection.
+		/// Supply an empty vector or a 32-byte DH key or PSK. This
+		/// call scrubs its copy. Callers own any retained copies.
 		void SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr,
 			std::vector<uint8_t> secret = { }, I2CPSendPolicy policy = {});
@@ -662,7 +664,7 @@ namespace client
 			uint32_t deliveryToken = 0);
 		void SendMsgToTracked (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded,
-			std::vector<uint8_t> secret, I2CPSendPolicy policy, uint32_t deliveryToken);
+			SecureBytes && secret, I2CPSendPolicy policy, uint32_t deliveryToken);
 		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg,
 			std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy,
 			uint32_t deliveryToken = 0);

@@ -361,11 +361,9 @@ namespace client
 			std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
 			std::shared_ptr<i2p::tunnel::InboundTunnel> replyTunnel;
 			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey; // for encrypted LeaseSet2 only
-			// Client-auth material for an encrypted LeaseSet2, supplied by the
-			// I2CP BlindingInfo for this destination. Exactly 32 bytes: the
-			// per-client DH private key (authType 1/3) or the pre-shared key
-			// (authType 2/3). Empty means "use the session key, if any".
-			std::vector<uint8_t> authSecret;
+			// Own the 32-byte DH private key or PSK through retries.
+			// Empty permits the configured session key, if any.
+			SecureBytes authSecret;
 
 			void Complete (std::shared_ptr<i2p::data::LeaseSet> ls)
 			{
@@ -452,10 +450,12 @@ namespace client
 		/// callbacks to distinguish tunnel loss from a failed lookup.
 		/// They own their captures. For a blinded request, supply its
 		/// daily store hash as dest and the matching blinding key.
+		/// The optional client-auth key follows the queued request
+		/// and is scrubbed even when the executor drops the handler.
 		/// The executor delivers replies. Teardown can fail pending
 		/// requests from the final owner thread.
 		bool RequestDestinationForSend (const i2p::data::IdentHash & dest, LookupCompletion completion,
-			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr, std::vector<uint8_t> secret = { });
+			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr, SecureBytes && secret = { });
 
 		// implements GarlicDestination
 		void HandleI2NPMessage (const uint8_t * buf, size_t len) override;
@@ -511,7 +511,7 @@ namespace client
 
 		void RequestLeaseSet (const i2p::data::IdentHash & dest, RequestComplete requestComplete,
 			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey = nullptr,
-			std::vector<uint8_t> authSecret = { }, std::function<void (const i2p::data::IdentHash &)> onMeta = { },
+			SecureBytes && authSecret = { }, std::function<void (const i2p::data::IdentHash &)> onMeta = { },
 			std::function<void ()> onNoTunnels = { });
 		bool SendLeaseSetRequest (const i2p::data::IdentHash & dest,
 			std::shared_ptr<const i2p::data::RouterInfo> nextFloodfill, std::shared_ptr<LeaseSetRequest> request);

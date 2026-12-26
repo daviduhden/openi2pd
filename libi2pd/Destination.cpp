@@ -1514,7 +1514,7 @@ namespace client
 
 	bool LeaseSetDestination::RequestDestinationForSend (
 		const i2p::data::IdentHash & dest, LookupCompletion completion,
-		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret)
+		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, SecureBytes && secret)
 	{
 		const bool ready = !m_IsStopped.load (std::memory_order_acquire) && m_Pool && IsReady ();
 		if (m_Service.stopped ())
@@ -1528,27 +1528,36 @@ namespace client
 				completion.complete (nullptr);
 			return false;
 		}
+		// Moving SecureBytes can allocate. Keep handler moves
+		// nonthrowing and plain lookups free of key allocations.
+		std::unique_ptr<SecureBytes> queuedKey;
+		if (!secret.empty ())
+		{
+			queuedKey = std::make_unique<SecureBytes> ();
+			queuedKey->swap (secret);
+		}
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
 		boost::asio::post (m_Service,
 			[weak, dest, ready, completion = std::move (completion), blinded = std::move (blinded),
-				secret = std::move (secret)] () mutable
+				queuedKey = std::move (queuedKey)] () mutable
 			{
 				auto self = weak.lock ();
 				if (self && !self->m_IsStopped.load (std::memory_order_acquire) && ready && self->IsReady ())
 				{
 					i2p::data::IdentHash lookupDest = dest;
+					SecureBytes authKey;
+					if (queuedKey) authKey.swap (*queuedKey);
 					// A destination-bearing cache entry maps an unblinded
 					// destination hash to its current blinded store key.
 					// Key-only entries are not indexed by destination hash.
-					if (!blinded && secret.empty ())
+					if (!blinded && authKey.empty ())
 					{
 						if (auto entry
 							= i2p::data::netdb.FindBlindingInfoByDestinationHash (dest))
 						{
 							std::shared_ptr<const i2p::data::BlindedPublicKey> mapped;
-							SecureBytes mappedSecret;
 							if (!i2p::data::BuildBlindingKeyFromCache (
-									*entry, mapped, mappedSecret))
+									*entry, mapped, authKey))
 							{
 								if (completion.complete)
 									completion.complete (nullptr);
@@ -1566,12 +1575,10 @@ namespace client
 								return;
 							}
 							blinded = std::move (mapped);
-							if (!mappedSecret.empty ())
-								secret.assign (mappedSecret.data (), mappedSecret.size ());
 						}
 					}
 					self->RequestLeaseSet (lookupDest, std::move (completion.complete),
-						std::move (blinded), std::move (secret), std::move (completion.onMeta),
+						std::move (blinded), std::move (authKey), std::move (completion.onMeta),
 						std::move (completion.onNoTunnels));
 				}
 				else if (completion.onNoTunnels)
@@ -1597,12 +1604,6 @@ namespace client
 			}
 			return false;
 		}
-		// The client-auth material is a 32-byte DH private key or PSK. Any
-		// other length is not usable and is ignored rather than truncated: a
-		// wrong cookie would silently turn a decryption failure into a false
-		// negative.
-		std::vector<uint8_t> authSecret;
-		if (secret && secretLen == 32) authSecret.assign (secret, secret + secretLen);
 		auto storeHash = dest->GetStoreHash ();
 		auto leaseSet = FindLeaseSet (storeHash);
 		if (leaseSet)
@@ -1621,10 +1622,14 @@ namespace client
 			if (requestComplete) requestComplete (nullptr);
 			return false;
 		}
+		// Copy only an exact DH private key or PSK on cache miss.
+		std::unique_ptr<SecureBytes> queuedKey;
+		if (secret && secretLen == 32)
+			queuedKey = std::make_unique<SecureBytes> (secret, secretLen);
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
 		boost::asio::post (m_Service,
 			[weak, storeHash, requestComplete = std::move (requestComplete), dest,
-				authSecret = std::move (authSecret)] () mutable
+				queuedKey = std::move (queuedKey)] () mutable
 			{
 				if (auto self = weak.lock ())
 				{
@@ -1633,7 +1638,12 @@ namespace client
 						if (requestComplete) requestComplete (nullptr);
 					}
 					else
-						self->RequestLeaseSet (storeHash, requestComplete, std::move (dest), std::move (authSecret));
+					{
+						SecureBytes authKey;
+						if (queuedKey) authKey.swap (*queuedKey);
+						self->RequestLeaseSet (storeHash, std::move (requestComplete),
+							std::move (dest), std::move (authKey));
+					}
 				}
 				else if (requestComplete)
 					requestComplete (nullptr);
@@ -1666,7 +1676,7 @@ namespace client
 	}
 
 	void LeaseSetDestination::RequestLeaseSet (const i2p::data::IdentHash & dest, RequestComplete requestComplete,
-		std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey, std::vector<uint8_t> authSecret,
+		std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey, SecureBytes && authSecret,
 		std::function<void (const i2p::data::IdentHash &)> onMeta, std::function<void ()> onNoTunnels)
 	{
 		if (m_IsStopped.load (std::memory_order_acquire))
@@ -1696,7 +1706,7 @@ namespace client
 		{
 			auto request = std::make_shared<LeaseSetRequest> (m_Service);
 			request->requestedBlindedKey = requestedBlindedKey; // for encrypted LeaseSet2
-			request->authSecret = std::move (authSecret);
+			request->authSecret.swap (authSecret);
 			if (requestComplete)
 				request->requestComplete.push_back (
 					{ std::move (requestComplete), std::move (onMeta), std::move (onNoTunnels) });
@@ -1789,8 +1799,6 @@ namespace client
 				LogPrint (eLogError, "Destination: Lookup randomness unavailable");
 				return false;
 			}
-			AddECIESx25519Key (replyKey, replyTag);
-
 			auto lookup = CreateLeaseSetDatabaseLookupMsg (
 				dest, request->excluded, request->replyTunnel, replyKey, replyTag);
 			if (!lookup) return false;
@@ -1810,6 +1818,8 @@ namespace client
 								self->SendNextLeaseSetRequest (dest, current);
 						});
 			};
+			// Publish only after lookup and envelope construction.
+			AddECIESx25519Key (replyKey, replyTag);
 			request->outboundTunnel->SendTunnelDataMsgs ({ i2p::tunnel::TunnelMessageBlock {
 				i2p::tunnel::eDeliveryTypeRouter, nextFloodfill->GetIdentHash (), 0, msg } });
 

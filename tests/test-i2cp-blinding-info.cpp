@@ -31,6 +31,7 @@
 #include "Ed25519.h"
 #include "Identity.h"
 #include "NetDb.hpp"
+#include "SecureBytes.h"
 #include "Timestamp.h"
 
 namespace i2p::data
@@ -556,6 +557,13 @@ void TestRegistryCoreCacheIntegration (const i2p::data::IdentityEx & identity)
 	auto byDestination = netdb.FindBlindingInfoByDestinationHash (destHash);
 	assert (byDestination.has_value ());
 	assert (byDestination->unblindedKey == entry->unblindedKey);
+	std::shared_ptr<const BlindedPublicKey> mapped;
+	i2p::SecureBytes mappedAuth;
+	assert (BuildBlindingKeyFromCache (*byDestination, mapped, mappedAuth));
+	assert (mapped && mapped->RequiresClientAuth () && mapped->HasSecret ());
+	assert (mappedAuth.equals (authKey));
+	mappedAuth.clear ();
+	assert (byDestination->authKey.equals (authKey));
 	auto byStore = netdb.FindBlindingInfoByBlindedStoreHash (entry->blindedStoreHash);
 	assert (byStore.has_value ());
 	assert (byStore->destinationHash == destHash);

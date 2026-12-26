@@ -23,6 +23,7 @@
 #include <mutex>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -37,6 +38,7 @@
 #include "Identity.h"
 #include "LeaseSet.h"
 #include "NetDb.hpp"
+#include "SecureBytes.h"
 #include "Timestamp.h"
 
 // The local io_context below is never run and no socket, thread or
@@ -63,6 +65,17 @@ namespace i2p::client
 {
 struct LeaseSetLookupTestAccess
 {
+	static void QueueWithoutTunnels (LeaseSetDestination & destination,
+		std::shared_ptr<const data::BlindedPublicKey> blinded, SecureBytes && key)
+	{
+		const auto hash = blinded->GetStoreHash ();
+		assert (!destination.RequestDestinationForSend (hash, { }, std::move (blinded), std::move (key)));
+	}
+	static void RetireRequest (boost::asio::io_context & service, SecureBytes && key)
+	{
+		LeaseSetDestination::LeaseSetRequest request (service);
+		request.authSecret.swap (key);
+	}
 	static void Deliver (
 		LeaseSetDestination & destination, const std::vector<uint8_t> & payload)
 	{
@@ -656,6 +669,40 @@ private:
 	std::shared_ptr<const IdentityEx> m_Identity;
 };
 
+void TestLookupAuthKeyRetirement ()
+{
+	using i2p::client::LeaseSetLookupTestAccess;
+	static const uint8_t * observed = nullptr;
+	const auto psk = MakePsk (0x47);
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	i2p::SecureBytes::SetWipeObserverForTest ([] (const uint8_t * bytes, size_t capacity) noexcept
+	{
+		if (bytes != observed) return;
+		assert (capacity == 32);
+		for (size_t i = 0; i < capacity; ++i) assert (bytes[i] == 0);
+		observed = nullptr;
+	});
+	{
+		boost::asio::io_context service;
+		i2p::SecureBytes key (psk.data (), psk.size ());
+		observed = key.data ();
+		LeaseSetLookupTestAccess::RetireRequest (service, std::move (key));
+		assert (key.empty () && !observed);
+
+		// Without tunnels the handler queues a failure. Destroy
+		// the service without dispatching it.
+		auto destination = std::make_shared<TestLeaseSetDestination> (service, keys);
+		auto blinded = std::make_shared<BlindedPublicKey> (keys.GetPublic (), true);
+		key.assign (psk.data (), psk.size ());
+		observed = key.data ();
+		LeaseSetLookupTestAccess::QueueWithoutTunnels (*destination, blinded, std::move (key));
+		assert (key.empty () && observed);
+	}
+	assert (!observed);
+	i2p::SecureBytes::SetWipeObserverForTest (nullptr);
+}
+
 void TestNetDbEncryptedLeaseSetCacheIntegration ()
 {
 	auto keys = PrivateKeys::CreateRandomKeys (
@@ -830,7 +877,7 @@ void TestEmptySecretMarkerCannotDecryptUnsecreted ()
 	// Marker with no usable bytes never derives the unsecreted key or
 	// decrypts with it.
 	std::shared_ptr<const BlindedPublicKey> blinded;
-	SecureBytes authSecret;
+	i2p::SecureBytes authSecret;
 	assert (!BuildBlindingKeyFromCache (*entry, blinded, authSecret));
 	assert (!blinded && authSecret.empty ());
 	std::shared_ptr<LeaseSet2> decrypted;
@@ -1009,6 +1056,7 @@ void TestDestinationEncryptedAliasCacheCap ()
 
 int main ()
 {
+	TestLookupAuthKeyRetirement ();
 	TestOuterTimestampSurvivesBothParses ();
 	TestOlderReplyDoesNotReplaceNewer ();
 	TestClientAuthHKDFFailureReturnsSentinel ();
