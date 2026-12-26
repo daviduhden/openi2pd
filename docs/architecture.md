@@ -1,173 +1,125 @@
 <!--
 See the LICENSE file at the top of the project tree for copyright
 and license details.
-
-openi2pd: architecture.
-
-Documents project documentation.
-
 -->
 
-# Architecture and refactoring report
+# How the router works
 
-This document records the state found during the audit and the architectural
-changes applied in this refactoring. It is a working report, not a claim that
-every component has been validated dynamically. Increment-specific status
-notes below describe their original static checkpoint; see the
-[4.1.0 readiness register](release/4.1.0-readiness.md), the historical
-[4.0.0 readiness register](release/4.0.0-readiness.md) and [CI records](ci.md)
-for published validation evidence and later pending changes.
+A router maintains connections to other routers. A local application uses a
+**destination** to communicate through those routers. One router can host many
+destinations, each with its own identity and delivery state. Keep this boundary
+in mind when tracing a connection failure. A working transport session says
+little about whether a particular destination can be reached.
 
-## Component map
+## Startup and shutdown
 
-| Component | Location | Responsibility | External consumers |
-|---|---|---|---|
-| Core library | `libi2pd/` | Identity, crypto, I2NP, transports (NTCP2/SSU2), tunnels, netDb, reseed, streaming, HTTP parsing | `libi2pd.a`, installed headers |
-| Client library | `libi2pd_client/` | HTTP/SOCKS proxies, SAM, BOB, I2CP, client tunnels, torrents | `libi2pdclient.a`, installed headers |
-| Language data | `i18n/` | en/es/ru/zh-Hans UI catalogs and translation helper | `libi2pdlang.a` |
-| Daemon | `daemon/` | Lifecycle, configuration, signals, I2PControl, UPnP, local TUI IPC | `i2pd` executable |
-| Diagnostics UI | `tui/` | ncursesw (Unix) or Win32/VT (Windows) client, no router state ownership | `i2pd-tui` executable |
-| Tests | `tests/` | Parsing, encoding and crypto vectors | CTest |
-| Privilege separation | `privsep/` | Supervisor/worker channels, message registry, capability policy and platform sandboxes | internal `i2pd_privsep` archive, installed headers |
-| Build | `build/CMakeLists.txt`, `Makefile` | CMake build graph, POSIX make front-end | packagers |
+Start with `daemon/i2pd.cpp` and `daemon/Daemon.cpp`. The daemon coordinates
+process-wide services. Configuration and data paths determine which keys,
+storage handlers and listeners the process will use. The diagram shows
+startup dependencies within the daemon. A box represents a subsystem and
+can span several threads.
 
-Dependency direction after the change:
-
-```
-i2pd-tui ──(line protocol over AF_UNIX or a local named pipe)──> i2pd
-i2pd ──> libi2pdclient ──> libi2pd
-libi2pdclient ──> libi2pdlang
-libi2pd ──> Boost, OpenSSL/LibreSSL, zlib, Threads
+```mermaid
+flowchart TD
+    D[Daemon initialization] --> N[Network database]
+    N --> T[Transports]
+    T --> P[Tunnels]
+    P --> R[Router context]
+    R --> C[Client context]
+    C --> A[Administration]
 ```
 
-`i2pd-tui` deliberately does **not** link `libi2pd`. It consumes a bounded
-protocol shared through `libi2pd/TuiProtocol.h`. Unix builds use ncursesw;
-Windows builds use the Win32 console/VT backend and no Curses library. The
-daemon has no dependency on a terminal and never reads stdin. The shared
-snapshot/dispatch code is `daemon/TuiServerCommon.cpp`; only the listener and
-peer policy differ per platform. See
-[TUI on Windows](TUI-WINDOWS.md).
+Starting a subsystem allows work to begin. It does not imply that peer
+discovery has completed or that tunnels already exist. Check the first
+startup error before investigating dependent services. Transport startup
+failure triggers cleanup. Failure to start configured I2PControl also fails
+startup. Failure to open the optional TUI endpoint leaves a headless router
+running.
 
-## Findings from the initial audit
+Shutdown stops administrative entry points before the client context, router
+context, tunnels, transports and network database. Storage and logging must
+remain available to the components that still need to save state or report
+errors. Review startup rollback separately from normal shutdown when adding
+a service.
 
-1. The administrative HTTP server was a full HTML/CSS/JavaScript application
-   inside `daemon/HTTPServer.cpp` (about 1,700 lines), including its own TCP
-   acceptor, basic-auth handling, token map and status rendering. It was the
-   only consumer of `http.*` options and `contrib/webconsole`.
-2. The build had three GNU make platform fragments, GNU-only wildcard and
-   conditional syntax, a C++20 fallback, and CMake conditionals for Boost
-   1.46 and CMake 3.7. The `-D_GLIBCXX_USE_NANOSLEEP` workaround dates back to
-   GCC 4.7/4.8.
-3. CMake used `file(GLOB ...)` for all libraries, so adding a source file did
-   not reliably reconfigure the build, and installed headers were tied to
-   whatever happened to be in the directory.
-4. `libi2pd/Base.cpp` initialized its base64 reverse table lazily with a plain
-   `static int`. Two threads decoding base64 for the first time could race.
-   Invalid base64 characters were mapped to `-1` and then used as unsigned,
-   producing silently corrupted keys instead of rejecting them.
-5. `NetDb::GetNumRouters/GetNumFloodfills/GetNumLeaseSets` read containers
-   without their mutexes. These getters were used by the old web console and
-   I2PControl, so administrative reads could race with netDb insertion and
-   cleanup.
-6. `Transports::GetPeers()` exposed a reference to the peer map without
-   locking; I2PControl called `.size()` through it. The TUI needs a safe
-   snapshot instead.
-7. `Reseed::ProcessSU3Stream` read several header fields without checking the
-   stream state. A truncated SU3 file could feed uninitialized values into
-   offsets and allocation sizes; signature and content lengths were not
-   bounded tightly.
-8. The HTTP header parser required whitespace after `:`. RFC 9110 permits
-   zero optional whitespace, so `Host:example.i2p` was rejected. Conversely,
-   `Content-Length` used `strtoul`, which accepted signs, whitespace and
-   trailing garbage, and chunk lengths used `std::stoi` with the same issue.
-9. Translation state and several status getters were written for a single
-   in-process HTML renderer. They are retained, but the TUI only reads
-   immutable/snapshotted values and does not share rendering code with the
-   removed console.
-10. OpenBSD already had `pledge`/`unveil` support from earlier fork commits.
-    The new socket path is added to path canonicalization and unveil rules;
-    no promise was broadened.
+## Follow an outbound stream
 
-## Changes applied
+1. A local SAM client or a proxy submits a request to a service in
+   `libi2pd_client/`. `ClientContext.cpp` manages services and local
+   destinations. `AddressBook.cpp` resolves familiar names to destination
+   information. A name match alone does not provide a delivery route.
+2. In `libi2pd/`, `Destination.cpp` manages destination lookups and tunnel
+   use. The remote LeaseSet supplies the delivery information, including
+   expiring inbound tunnel leases. A lookup can time out even if other
+   destinations work.
+3. `Streaming.cpp` tracks ordered delivery and retransmission for a stream.
+   `Datagram.cpp` handles separate messages for datagram clients.
+   `Garlic.cpp` handles encrypted bundles of messages and delivery
+   instructions. Keep session state with the intended recipient.
+4. `TunnelPool.cpp` manages tunnel selection and renewal. Outbound traffic
+   travels through an outbound tunnel toward a remote inbound gateway.
+   `TunnelGateway.cpp` and `TunnelEndpoint.cpp` handle packing and
+   reassembly. `TransitTunnel.cpp` handles participation in other routers'
+   tunnels.
+5. `Transports.cpp` manages peer connections and queues messages for a
+   next hop. `NTCP2.cpp` runs over TCP. `SSU2.cpp` and `SSU2Session.cpp`
+   handle UDP traffic and session state. Transport acknowledgment alone
+   cannot confirm delivery to a remote application.
 
-- **Web console removed**: `daemon/HTTPServer.cpp`, `HTTPServer.h`,
-  `HTTPServerResources.h`, `contrib/webconsole`, the `[http]` configuration
-  block, Win32 menu entry, Docker port 7070 and related documentation/tests.
-  `HTTPProxy`, HTTP tunnels, reseed and I2PControl were left untouched.
-- **Local administration**: new `i2p::tui::Server` in `daemon/TuiServer.cpp`
-  and `i2p::tui` protocol in `libi2pd/TuiProtocol.h`. The server is a separate
-  thread with a bounded request accumulator, per-connection timeouts, peer UID
-  checks, 0600 socket permissions, bounded read-only snapshots, explicitly
-  authorized torrent control operations and a typed, daemon-owned
-  administration queue (capacity 8) for router, tunnel and address-book
-  operations. There is still no generic configuration writer or arbitrary
-  command execution.
-- **ncurses client**: `tui/main.cpp` and `tui/TuiClient.cpp`, target
-  `i2pd-tui`, optional at configure time; includes native torrent status,
-  details and administrative actions over the local IPC.
-- **Native torrent console**: the browser HTML/CSS/JS console was removed.
-  `TorrentsControl`/`TorrentsTunnel` publish bounded service-thread snapshots;
-  `TuiProtocol`/`TuiServer` expose list/detail/action messages; the optional
-  Transmission JSON-RPC listener is loopback-only. See `docs/torrent/`.
-- **Thread-safe snapshots**: `Log::GetRecent`, `NetDb` locked counters and
-  reseed flag, `Transports::GetPeersSnapshot`, exposed through the IPC layer.
-- **Parser hardening**: strict base64 alphabet/padding, HTTP field-name
-  validation, optional OWS after the colon, complete numeric parsing for
-  `Content-Length` and chunk sizes, chunk extensions, URL port validation.
-- **Reseed hardening**: checked reads, bounded signature length, checked
-  allocation arithmetic, `std::vector` ownership instead of manual arrays.
-- **Build modernization**: explicit source lists, target-scoped usage
-  requirements, C++23 only, CTest, install rules, Ninja-based POSIX make
-  front-end, removal of `filelist.mk` and platform make fragments.
+For inbound traffic, follow the decoded I2NP message through
+`I2NPProtocol.cpp`. Routing depends on message type and delivery instructions.
+Database messages can go to the network database, tunnel traffic to tunnel
+processing, and locally addressed garlic messages to decryption and dispatch.
+A participating router need not host either application's destination.
 
-## Ownership and lifetime notes
+## Discovery, trust and persistence
 
-- IRC tunnels require a remote identity before creating the forwarding
-  connection or formatting WEBIRC/USER output. A directly constructed
-  connection also refuses to write without its retained identity, closing
-  its socket and removing its registration. Linux unique-local loopback
-  mapping rejects a missing stream identity before opening the source
-  socket. SEC-032 regressions cover these negative paths without an
-  upstream; implementation is static and compilation/tests await manual CI.
+`NetDb.cpp` manages router information, lookup requests and database messages.
+RouterInfo describes a router and its published transport addresses. LeaseSets
+describe how to reach destinations. Floodfill routers participate in publishing
+and answering lookups. Inspect `RouterInfo.cpp` and `LeaseSet.cpp` for record
+parsing and validation. When debugging a rejected update, compare the identity,
+signature, publication time and expiration relevant to that record type.
+A record recovered from disk can be stale.
 
-- `ClientContext` serializes factory publication and destination startup
-  with a creation mutex, taking the registry mutex only for insertion and
-  winner selection. All factories return that winner; duplicate-key callers
-  cannot receive an unregistered, unstarted candidate. Offline-signature
-  updates apply to the winner. Hash replacement rejects an occupied target
-  key and preserves the old registration until the new insertion succeeds.
-  This CONC-026 change is Implemented / static, pending manual CI compilation
-  and concurrent registry tests. It does not serialize factory creation with
-  Stop or configuration reload, which require a separate lifecycle barrier.
+`Crypto.cpp`, `CryptoKey.cpp` and `Signature.cpp` connect protocol code to
+cryptographic operations. CMake probes the selected OpenSSL or LibreSSL
+headers and libraries. Check both the probe and the caller before assuming
+an algorithm is available. Preserve the exact signed bytes across parsing
+and serialization. Keep private keys out of logs, status snapshots and
+test reports.
 
-- Router-global singletons (`i2p::context`, `transports`, `netdb`, `tunnels`)
-  remain, because they model process-wide protocol state and are referenced by
-  the public API. The refactoring does not pretend they are injectable
-  services; instead, new code snapshots their state under their existing
-  locks and avoids exposing references.
-- `TuiServer` owns only its socket, path and thread. It does not own router
-  objects and cannot destroy them.
-- `LogRecord` and `PeerSnapshot` are values. They never carry `RouterInfo`,
-  session or key pointers out of the router.
-- No cryptographic material is serialized by the TUI protocol. `router.hash`
-  is the public identity hash; private keys, ratchet sessions, torrent keys and
-  introducer tags are not exposed. Torrent file paths are reduced to display
-  names; administrative add-file paths are read only by the daemon.
+## Concurrency and process boundaries
 
-## Residual architectural risks
+The database and transport managers each run a thread. Database messages can
+cross a queue through `NetDb::PostI2NPMsg`. Destination callbacks use Asio
+executors and timers. An object held alive by a callback may belong to a
+stopped service. Check the current run and cancellation state before
+applying results. During teardown, stop accepting work, cancel pending
+operations and join the owning thread before releasing its resources.
 
-- Many status getters still return plain integers that are written by other
-  threads (tunnel state, router status). They were already used by the HTTP
-  console and GUI; converting all of them to atomics is a larger change and is
-  listed as pending validation with ThreadSanitizer.
-- `libi2pd` still contains large translation units (`SSU2Session.cpp`,
-  `NTCP2.cpp`, `Streaming.cpp`). Splitting them would create review risk
-  without a protocol change and was intentionally deferred.
-- Public headers expose global state; ABI stability was preserved rather than
-  redesigned.
+The daemon can delegate specific operations to separate processes. For
+example, the Unix logging supervisor manages a writer process. Storage
+workers accept restricted requests for designated files or artifacts.
+A failed delegated write must not trigger a retry through unrestricted
+filesystem access. The core retains significant network, key and persistence
+authority. The actual boundary depends on platform and configuration.
 
-## See also
+- [Architecture decisions](architecture/README.md) explain the tradeoffs.
+- [Process capabilities](security/process-capabilities.md) map privileges to roles.
+- [Worker protocol](security/ipc-protocol.md) describes request validation.
+- [Privilege separation](security/privilege-separation.md) describes platform limits.
 
-- [privilege separation](security/privilege-separation.md)
-- [architecture](torrent/architecture.md)
-- [build system](build-system.md)
+## Administration and applications
+
+| Entry point | Where to follow a request | Ownership and failure boundary |
+|---|---|---|
+| Command line | `daemon/i2pd.cpp`, `libi2pd/Config.cpp` | Startup options select process settings. Check the effective configuration before investigating a listener. |
+| Terminal | `tui/`, `daemon/TuiServerCommon.cpp` | The terminal reads snapshots. The daemon serializes destructive and router-wide operations on its administrative queue. Check the operation result before refreshing the view. |
+| Android | `android/app/`, `daemon/Daemon.cpp` | The app bridge uses the shared dispatcher without starting a desktop TUI socket. Java and native resource lifetimes meet at the [JNI boundary](android-jni-status.md). |
+| Native BitTorrent | `libi2pd_client/Torrents.cpp`, `TorrentsState.cpp`, `TorrentStorageWorker.cpp` | The client owns transfer state. Storage requests and resume data have separate failure modes. Check piece integrity before treating recovered data as complete. |
+
+See the [terminal protocol](tui-ipc.md), [torrent engine](torrent/architecture.md)
+and [Android storage broker](torrent/saf-storage.md) for request formats and
+platform-specific behavior. For external clients, start with the
+[API guide](developer-guide/README.md).
