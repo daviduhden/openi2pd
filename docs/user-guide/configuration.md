@@ -1,80 +1,75 @@
 <!--
 See the LICENSE file at the top of the project tree for copyright
 and license details.
-
-openi2pd: configuration.
-
-Documents project documentation.
-
 -->
 
 openi2pd configuration
 ==================
 
-For 4.1.0, preserve the current network ID and transport settings when
-upgrading from 4.0.0; configuration keys, data paths and persisted formats
-are unchanged. The daemon runs without a connected TUI. Keep its PID file in
-a private service-owned directory on Unix. A symlink, hard-linked file or
-file owned by another user can prevent startup. Check for a live daemon
-before repairing a stale PID path. Use the [upgrade checklist](install.md)
-and review each optional worker's prerequisites before enabling isolation.
+Use `i2pd.conf` for the router and its built-in listeners. Define individual
+client and server tunnels in [tunnels.conf](tunnels.md). Start with an
+owner-protected copy of your working configuration. Keep a second copy for
+rollback and follow the [service guide](../administration/README.md) to
+restart the same instance and check its logs.
 
-openi2pd can be configured via either command-line arguments or config files.
-Modifying `i2pd.conf` is just a way of passing command line arguments to i2pd at boot;
-for example, running i2pd with argument `--port=10123` and setting option `port = 10123` in config file will have
-the same effect.
+## Reading and changing settings
 
-There are two separate config files: `i2pd.conf` and `tunnels.conf`. `i2pd.conf` is the main configuration file, where
-you configure all options. `tunnels.conf` is the tunnel configuration file, where you configure I2P hidden services
-and client tunnels. The `tunnels.conf` options are documented [here](tunnels.md).
+Use one `key = value` per line. A section adds its name and a dot to every
+following key until the next section. Put global options first. Use `#` for
+comments. For example, the following file sends foreground logs to standard
+output and binds the HTTP proxy to the local computer.
 
-This documentation describes the openi2pd fork: C++23, CMake/Ninja (with a
-POSIX make front-end), no HTTP administrative console, and the local
-`i2pd-tui` client.
+```ini
+log = stdout
+loglevel = warn
 
-`i2pd.conf` accepts INI-like syntax, such as the following : <key> = <value>.
-Comments are "#", not ";" as you might expect. See [boost ticket](https://svn.boost.org/trac/boost/ticket/808)
-All command-line parameters are allowed as keys, but for those which contains dot (.), there is a special syntax.
+[httpproxy]
+enabled = true
+address = 127.0.0.1
+port = 4444
+```
 
-For example:
+The last setting corresponds to `--httpproxy.port=4444`. Explicit command-line
+options take precedence. Check the service definition before editing a file.
+The daemon rejects unknown keys and command-line proxy credentials. Never
+place secrets in shell history or service arguments. See the [sample
+configuration](https://github.com/daviduhden/openi2pd/blob/main/contrib/i2pd.conf) for additional examples.
 
-i2pd.conf:
+Unless a section describes a live action, restart after editing the main
+file. A tunnel reload does not reread it. A live change in the TUI can be
+temporary. To keep it, update the corresponding startup setting too.
 
-    # comment
-    log = true # use stdout (default)
-    ipv6 = true
-    # settings for specific module
-    [httpproxy]
-    port = 4444
-    # ^^ this will be --httproxy.port= in cmdline
-    # another comment
-    [sam]
-    enabled = true
+## Available options
 
-You are also encouraged to see the commented config with examples of all options in ``contrib/i2pd.conf``.
+Use `i2pd --help` to see the keys registered by the installed build. The
+tables use dotted names, `true` and `false` for booleans, decimal integers
+for counts and ports, and literal strings for paths, names and addresses.
+A port fits in 16 bits. Use 1–65535 for an explicit listener and reserve
+zero for options that define automatic selection. Settings for optional
+features take effect only when their parent feature is enabled. Some
+builds omit platform-specific keys.
 
-Options specified on the command line take precedence over those in the config file.
-
-Available options
------------------
-
-Run `./i2pd --help` to show builtin help message (default value of option will be shown in braces)
+For example, write `enabled = false` under `[sam]` to disable the SAM
+listener. Use `port = 4448` under `[socksproxy]` to move SOCKS to an
+unused port, restart, and update the application to use that port.
+Restore the old values and restart to undo the change. Never point a
+client at an occupied port without checking which program owns it.
 
 ### General options
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-conf                                   | Config file (default: ~/.i2pd/i2pd.conf or /var/lib/i2pd/i2pd.conf). This parameter will be silently ignored if the specified config file does not exist.
-tunconf                                | Tunnels config file (default: ~/.i2pd/tunnels.conf or /var/lib/i2pd/tunnels.conf)
-tunnelsdir                             | Path to extra tunnels' configs folder. All *.conf files inside are automatically loaded (recommended for modular setups) default: or /var/lib/i2pd/tunnels.d or ~/.i2pd/tunnels.d
-certsdir                               | Path to certificates used for verifying .su3, families (default: ). Reseed signer certificates live under `certificates/reseed`; revocation lists live under `certificates/revocations` (legacy CRLs under `certificates/reseed` are still accepted).
+conf | Path selected with `--conf`. Without it the daemon tries `<datadir>/i2pd.conf` and allows a missing default file. An explicit missing or unreadable file stops startup.
+tunconf | Tunnel file path. Defaults to `<datadir>/tunnels.conf`.
+tunnelsdir | Directory for additional `.conf` files. Defaults to `<datadir>/tunnels.d`. The packaged systemd unit passes `/etc/i2pd/tunnels.conf.d`.
+certsdir                               | Path to certificates used for verifying .su3, families (default under `<datadir>/certificates`). Reseed signer certificates live under `certificates/reseed`; revocation lists live under `certificates/revocations` (legacy CRLs under `certificates/reseed` are still accepted).
 pidfile                                | Where to write pidfile (default: `<datadir>/i2pd.pid`, not used in Windows; packaged services pass `/run/i2pd/i2pd.pid`)
-log                                    | Logs destination: stdout, file, syslog (stdout if not set or invalid) (if daemon, stdout/unspecified are replaced by file in some cases)
+log | Destination for logs. Unix foreground mode defaults to `stdout`. Daemon mode redirects an empty value or `stdout` to `file`. Unix also supports `syslog`. The Windows GUI uses `file`.
 logfile                                | Path to logfile (default - autodetect)
-loglevel                               | Log messages above this level (debug, info, warn, error, none; default - warn)
+loglevel | Minimum severity to record. Choose `debug`, `info`, `warn` (default), `error`, `critical` or `none`.
 lang                                   | Native UI/daemon language: en, es, ru, zh-Hans; empty follows the process locale (see [language policy](../i18n.md))
 logclftime                             | Write full CLF-formatted date and time to log (default: false (write only time))
-datadir                                | Path to storage of i2pd data (configs, keys, netdb, peer profiles, etc ...). Can be passed as an agrument only.
+datadir | Path to private router state, including identity keys. Set it on the command line before configuration lookup.
 host                                   | Router external IP for incoming connections (default: auto if SSU2 is enabled)
 port                                   | Port to listen for incoming connections (default: auto (random))
 daemon                                 | Router will go to background after start (default: false; service managers should leave it false so they can supervise the foreground process)
@@ -96,7 +91,7 @@ floodfill                              | Enable the floodfill role manually (def
 floodfillauto                          | Allow automatic public floodfill participation (default: false). Requires two hours of uptime, published IPv4 on NTCP2 and SSU2, transit enabled with at least 128 KiB/s shared, 12 connected peers and low congestion. Promotion requires fewer than 100 known floodfills, recent transit growth (15 minutes) and clock agreement within ten seconds. Clock evidence expires after 96 hours for consensus or 15 minutes for three distinct authenticated outbound SSU2 observations. A healthy router waits six hours between role changes and leaves above 200 known floodfills. Loss of eligibility can stop participation earlier. Hidden routers cannot join automatically.
 netdb.correctfloodfill                 | Opt in to sending a local non-floodfill RouterInfo to the original authenticated session after a direct RI lookup miss or accepted direct RI publication with an acknowledgement (default: false). One correction per peer per ten minutes, at most 64 total in that interval. Disabled in hidden mode.
 netdb.adaptiveadmission                | Opt in to probabilistic admission for unsolicited RouterInfo publications older than ten minutes above 75% occupancy (default: false), including tokenless direct and tunnel-origin stores. Keeps the hard cap. Matched lookup replies, updates and reseed bypass the probability check.
-bandwidth                              | Bandwidth limit: integer (kilobytes per second), letters: L (32), O (256), P (2048), X (unlimited), or integer with unit (b, kb, mb, gb), e.g., 100mb = 1000000 kb/s
+bandwidth | Integer KB/s or value with suffix `b`, `kb`, `mb` or `gb`. Each unit uses a factor of 1000, so `100mb` means 100000 KB/s. See the class table below.
 share                                  | Max % of bandwidth limit for transit. 0-100 (default: 100)
 transport.inboundkib                   | Received NTCP2 frames and SSU2 datagrams admitted per second in KiB. Zero disables pacing (default), capped at 1048576.
 transport.outboundkib                  | Outgoing transport budget in KiB/s. Same range and default as inbound.
@@ -104,7 +99,7 @@ transport.burstkib                     | Initial and maximum credit per enabled 
 privsep.enabled                        | Enable optional isolated worker processes for logging and delegated roles (default: false). See [process capabilities](../security/process-capabilities.md).
 privsep.log                            | Isolate log writing in a worker process (default: true when `privsep.enabled` allows it). Worker failure never falls back to a weaker logging path. Requires `log = file` or `log = syslog`; foreground/stdout is rejected at startup because worker stdio is `/dev/null`.
 privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). Includes the hashed I2PControl credential (`i2pcontrol.passwd`, kind 14/read class 21) and Sybil artifacts (`sybil-analysis/blocklist-sybil.txt`, kind 15/class 22; canonical `sybil-analysis/results/sybil-<epoch>.txt.gz`, kind 16/class 23 plus protocol-v8 report listing). An enabled but unavailable writer/reader/lister fails closed with no direct fallback. The I2PControl TLS certificate/key pair is a separate pre-provisioned input.
-privsep.routerstorage                  | Delegate the four fixed RouterInfo/profile files to the router-storage worker (default: false); requires the configured worker identity and storage policy.
+privsep.routerstorage                  | Delegate `router.keys`, `router.info`, `ntcp2.keys` and `ssu2.keys` to the router-storage worker (default: false); requires the configured worker identity and storage policy.
 privsep.torrentroots                   | OpenBSD pre-provisioned worker reservations relative to the data directory's `torrents` folder; missing or foreign roots are refused.
 privsep.user                           | Unprivileged worker account; root cores with worker isolation require a non-root identity. The core itself is not dropped or chrooted by this option.
 privsep.group                          | Worker group; requires `privsep.user` and defaults to that account's primary group.
@@ -134,11 +129,23 @@ before sealing, with at most 1024 tickets and 64 queued slabs per session.
 Control packets, retries and receive admission retain immediate limits. Very low
 rates can cause retransmissions, connection failures and tunnel expiry.
 
-`datadir` is only effective as a command-line argument: the data directory is
-resolved before `i2pd.conf` is parsed. `service` is read from the configuration
-on OpenBSD, which re-resolves the data directory after parsing; on other
-platforms pass it on the command line. The native service definitions pass both
-explicitly.
+| Bandwidth class | Router limit in KB/s |
+|---|---|
+| K | 12 |
+| L | 48 |
+| M | 64 |
+| N | 128 |
+| O | 256 |
+| P | 2048 |
+| X | 1000000 |
+
+Without an explicit limit, a floodfill uses X. Other x86-64 builds use P
+when the system reports four or more hardware threads and O otherwise.
+Other architectures use L. Choose an explicit value on a metered connection.
+
+Pass `--datadir` and `--service` when selecting the initial directory. On
+OpenBSD the daemon resolves these settings again after parsing. The file
+cannot select its own location.
 
 ### NTCP2
 
@@ -172,7 +179,6 @@ ssu2.firewalled4                       | Set ipv4 network status to Firewalled e
 ssu2.firewalled6                       | Set ipv6 network status to Firewalled even if OK (default: false)
 ssu2.version                           | Protocol version. 2 - standard crypto, 3 - ML-KEM-512, 4 - ML-KEM-768 (default: 4 with post-quantum support, 2 without)
     
-All options below still possible in cmdline, but better write it in config file:
 
 ### Local TUI
 
@@ -190,7 +196,11 @@ Option                                 | Description
 -------------------------------------- | --------------------------------------
 tui.enabled                            | Enable the local TUI IPC channel (default: true; false on Android)
 tui.socket                             | Unix socket path or Windows logical endpoint (default: `<datadir>/i2pd-tui.sock`; the Windows pipe name is derived from it)
-tui.language                           | TUI language: en, es, ru, zh-Hans (overridden by `--lang`; empty follows `LC_ALL`/`LC_MESSAGES`/`LANG`)
+
+Set the client language with `i2pd-tui --lang es` (also `en`, `ru`, `zh-Hans`).
+The standalone client can read `language` under `[tui]` in a separate
+client file. Omit it from the shared file because the daemon rejects
+`tui.language`.
 
 On Unix the socket is created with mode 0600 and only accepts the daemon's
 effective UID. On Windows the pipe uses a protected DACL and rejects remote
@@ -201,12 +211,27 @@ administration. It does not implement the removed web UI.
 
 ### HTTP proxy
 
+The HTTP and SOCKS listeners use the same destination by default.
+When both are active and their `keys` settings match, SOCKS reuses
+the HTTP destination, including its tunnel settings. Use distinct
+values such as `transient-http` and `transient-socks` to separate
+their temporary identities. Any key name beginning with `transient`
+selects temporary keys. Avoid that prefix for a persistent key file.
+Use `shareddest` to select the [shared destination](#shared-local-destination).
+Sharing an identity can link requests across applications.
+
+For both proxies and the shared destination, `i2cp.leaseSetEncType` is an
+ordered comma-separated list. The compiled default is `6,4` with
+`OPENSSL_PQ` and `4,0` otherwise. Actual availability also depends on
+the cryptographic provider. Leave these defaults in place unless a
+client requires specific key types.
+
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 httpproxy.enabled                      | If HTTP proxy is enabled. (default: true)
-httpproxy.address                      | The address to listen on (HTTP Proxy)
+httpproxy.address | Listen address, default `127.0.0.1`. Changing it can expose the proxy to other hosts.
 httpproxy.port                         | The port to listen on (HTTP Proxy) (default: 4444)
-httpproxy.keys                         | Optional keys file for HTTP proxy local destination
+httpproxy.keys | Destination selector or key file. Defaults to `transient-proxy`.
 httpproxy.signaturetype                | Signature type for new keys if keys file is set. (default: 7)
 httpproxy.inbound.length               | Inbound tunnels length if keys is set. (default: 3)
 httpproxy.inbound.quantity             | Inbound tunnels quantity if keys is set. (default: 5)
@@ -214,7 +239,8 @@ httpproxy.inbound.lengthVariance       | Inbound tunnels length variance if keys
 httpproxy.outbound.length              | Outbound tunnels length if keys is set. (default: 3)
 httpproxy.outbound.quantity            | Outbound tunnels quantity if keys is set. (default: 5)
 httpproxy.outbound.lengthVariance      | Outbound tunnels length variance if keys is set. (default: 0)
-httpproxy.outproxy                     | HTTP proxy upstream outproxy URL (for example http://outproxy.example.i2p)
+httpproxy.outproxy | Upstream outproxy URL, empty by default. An exit can observe requests leaving I2P.
+httpproxy.httpgzip | Negotiate bounded `x-i2p-gzip` compression for eligible direct HTTP resources. Defaults to false.
 httpproxy.outproxyaffinity | Opt in to host and port affinity for ten minutes, with up to 128 bindings in memory. Failed exits cool down for 30 seconds. Default false.
 httpproxy.httpoutproxy | Dedicated HTTP exit list. Omission inherits outproxy. An explicit empty list disables exits for HTTP.
 httpproxy.connectoutproxy | Dedicated CONNECT exit list with the same inheritance. Neither group retries through the other.
@@ -223,7 +249,7 @@ httpproxy.addresshelper                | Enable or disable addresshelper. (defau
 httpproxy.senduseragent                | Legacy pass-through only for default profiles. Reveals browser identity if enabled. Default false.
 httpproxy.useragent.i2p                | Internal HTTP profile. Use default (anonymous), anonymous, browser or omit.
 httpproxy.useragent.exit               | External HTTP profile. Default selects the fixed browser profile. Both keys apply to all HTTP proxy listeners. CONNECT strips the outer field. TLS application headers remain under browser control.
-httpproxy.auth.enabled                | Require local HTTP Basic authentication (407). Empty credentials fail closed. (default: false)
+httpproxy.auth.enabled | Require local authentication (HTTP 407) using the selected scheme. Defaults to false.
 httpproxy.auth.username               | Accepted HTTP proxy username, 1..255 bytes. Never logged or forwarded.
 httpproxy.auth.password               | Accepted HTTP proxy password, 1..255 bytes. Never logged or forwarded.
 httpproxy.auth.type                   | Proxy authentication scheme: `basic` (default) or `digest` (RFC 7616 qop=auth, MD5/SHA-256)
@@ -239,7 +265,7 @@ httpproxy.i2p.streaming.maxWindowSize  | Max window size for streams (default: 5
 httpproxy.latency.min                  | HTTP proxy min latency for tunnels (default: 0)
 httpproxy.latency.max                  | HTTP proxy max latency for tunnels (default: 0)
 httpproxy.i2cp.leaseSetPrivKey         | LeaseSet private key (Decryption key for encrypted LeaseSet) in base64. PSK or private DH
-httpproxy.i2cp.leaseSetSecret          | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
+httpproxy.i2cp.leaseSetSecret          | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Keep secrets in a protected file.
 httpproxy.i2p.streaming.maxOutboundSpeed | Max outbound speed of HTTP proxy stream in bytes/sec (default: 1730000000)
 httpproxy.i2p.streaming.maxInboundSpeed  | Max inbound speed of HTTP proxy stream in bytes/sec (default: 1730000000)
 httpproxy.i2p.streaming.limitAction    | Streaming refusal action for this destination: `reset` (default), `drop`, `http` (429), `http503` or one bounded custom HTTP/1.x response
@@ -252,9 +278,9 @@ httpproxy.i2cp.accessList              | Bounded comma/semicolon/whitespace-sepa
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 socksproxy.enabled                     | If SOCKS proxy is enabled. (default: true)
-socksproxy.address                     | The address to listen on (SOCKS Proxy)
+socksproxy.address | Listen address, default `127.0.0.1`. Keep it local unless access is restricted.
 socksproxy.port                        | The port to listen on (SOCKS Proxy). (default: 4447)
-socksproxy.keys                        | Optional keys file for SOCKS proxy local destination
+socksproxy.keys | Destination selector or key file. Defaults to `transient-proxy`. See [proxy sharing](#http-proxy).
 socksproxy.signaturetype               | Signature type for new keys if keys file is set. (default: 7)
 socksproxy.inbound.length              | Inbound tunnels length if keys is set. (default: 3)
 socksproxy.inbound.quantity            | Inbound tunnels quantity if keys is set. (default: 5)
@@ -262,9 +288,10 @@ socksproxy.inbound.lengthVariance      | Inbound tunnels length variance if keys
 socksproxy.outbound.length             | Outbound tunnels length if keys is set. (default: 3)
 socksproxy.outbound.quantity           | Outbound tunnels quantity if keys is set. (default: 5)
 socksproxy.outbound.lengthVariance     | Outbound tunnels length variance if keys is set. (default: 0)
-socksproxy.outproxy.enabled            | Enable or disable SOCKS5 outproxy. (default: false)
-socksproxy.outproxy                    | Address of outproxy(IP or local). Requests outside I2P will go there.
-socksproxy.outproxyport                | Outproxy port. If 0 socksproxy.outproxy contains path to local socket
+socksproxy.outproxy.enabled | Allow forwarding through an outproxy. Defaults to false.
+socksproxy.outproxy | Upstream address, default `127.0.0.1`. Use a trusted service for destinations outside I2P.
+socksproxy.outproxyport | Upstream port, default 9050. Zero selects a local socket path in `socksproxy.outproxy` on supported platforms.
+socksproxy.outproxytype | Select `auto` (default), `socks5` or `connect`. See [forwarding details](#policy-and-forwarding-details).
 socksproxy.auth.enabled                | Require local RFC 1929 username/password authentication. Empty credentials fail closed. (default: false)
 socksproxy.auth.username               | Accepted SOCKS username, 1..255 bytes. Never logged or forwarded.
 socksproxy.auth.password               | Accepted SOCKS password, 1..255 bytes. Never logged or forwarded.
@@ -278,7 +305,7 @@ socksproxy.i2p.streaming.maxWindowSize | Max window size for streams (default: 5
 socksproxy.latency.min                 | SOCKS proxy min latency for tunnels (default: 0)
 socksproxy.latency.max                 | SOCKS proxy max latency for tunnels (default: 0)
 socksproxy.i2cp.leaseSetPrivKey        | LeaseSet private key (Decryption key for encrypted LeaseSet) in base64. PSK or private DH
-socksproxy.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
+socksproxy.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Keep secrets in a protected file.
 socksproxy.i2p.streaming.maxOutboundSpeed | Max outbound speed of SOCKS proxy stream in bytes/sec (default: 1730000000)
 socksproxy.i2p.streaming.maxInboundSpeed  | Max inbound speed of SOCKS proxy stream in bytes/sec (default: 1730000000)
 socksproxy.i2p.streaming.limitAction  | Streaming refusal action for this destination: `reset` (default), `drop`, `http` (429), `http503` or one bounded custom HTTP/1.x response
@@ -291,9 +318,9 @@ socksproxy.i2cp.accessList            | Bounded comma/semicolon/whitespace-separ
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 sam.enabled                            | If SAM is enabled. (default: true)
-sam.address                            | The address to listen on (SAM bridge)
-sam.port                               | Port of SAM bridge. Usually 7656. SAM is off if not specified
-sam.portudp                            | PortUDP of SAM bridge. Usually 7655.
+sam.address | TCP and UDP listen address. Defaults to `127.0.0.1`.
+sam.port | TCP listen port. Defaults to 7656. Set `sam.enabled=false` to disable the bridge.
+sam.portudp | UDP listen port. Zero (default) selects one below a nonzero TCP port, normally 7655.
 sam.singlethread                       | If false every SAM session runs in own thread. (default: true)
 sam.pinginterval                       | Opt-in PING and matching PONG timeout for idle SAM 3.2+ session control sockets in seconds (0 disables, otherwise 30–3600). Stream sockets are excluded.
 sam.auth                               | Require a per-application token on TCP. Defaults to false.
@@ -369,8 +396,8 @@ tokens above for client authentication.
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 bob.enabled                            | If BOB is enabled. (default: false)
-bob.address                            | The address to listen on (BOB command channel)
-bob.port                               | Port of BOB command channel. Usually 2827. BOB is off if not specified
+bob.address | Local address. Defaults to `127.0.0.1`. Keep BOB on loopback.
+bob.port | TCP port, default 2827. Requires `bob.enabled=true`.
 bob.allowgetkeys                       | Allow the BOB `getkeys` command to return a destination's private keys. Fail-closed by default. BOB is a loopback-only legacy extra and accepts local peers only.
 
 ### I2CP interface
@@ -381,12 +408,17 @@ i2cp.enabled                           | If I2CP is enabled. (default: false; en
 i2cp.auth                              | Require application tokens from `i2cp.auth` on TCP. Defaults to false.
 i2cp.tls                               | Require [listener TLS](#listener-tls). Defaults to false.
 i2cp.authstrict                        | Authenticate with GetDate before CREATE. Defaults to true.
-i2cp.address                           | The address to listen on or an abstract address for Android LocalSocket
-i2cp.port                              | Port of I2CP server. Usually 7654. Ignored for Android
+i2cp.address | Listen address, default `127.0.0.1`. Android also supports an abstract local socket name.
+i2cp.port | TCP listen port, default 7654. Local sockets do not use a TCP port.
+i2cp.maxconnections | Concurrent control connections. Zero (default) selects 50, capped at 2048.
+i2cp.maxsessions | Concurrent sessions. Zero (default) selects 512, capped at 4096.
 i2cp.singlethread                      | If false every I2CP session runs in own thread. (default: true)
 i2cp.inboundlimit                      | Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
 i2cp.outboundlimit                     | Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
-i2cp.messageReliability                | `none` suppresses all outbound I2CP MessageStatus frames for the session while payload delivery continues. Any other value (default) enables status reporting.
+
+Set `i2cp.messageReliability` in the client's session options. The
+daemon does not register it as an `i2pd.conf` key. The primary session
+requests delivery status by default. Subsessions inherit its choice.
 
 Use the [local provisioning procedure](#provision-local-application-tokens)
 with `i2cp` as the service. Install `i2cp-clients/i2cp.auth` in the
@@ -461,8 +493,8 @@ hints, not a second native settlement. Detailed static coverage is in
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 i2pcontrol.enabled                     | If I2P control is enabled. (default: false)
-i2pcontrol.address                     | The address to listen on (IP or path to local socket)
-i2pcontrol.port                        | Port of I2P control service. Usually 7650. If 0 i2pcontrol.address contains path to local socket
+i2pcontrol.address | Listen address, default `127.0.0.1`. Use a private socket path for a Unix listener.
+i2pcontrol.port | TCP port, default 7650. Zero selects a Unix socket on supported systems.
 i2pcontrol.password                    | Legacy plaintext input used only when the `i2pcontrol.passwd` artifact is absent (default: itoopie); otherwise the hashed artifact is the sole authority
 i2pcontrol.cert                        | I2P control HTTPS certificate file name. (default: i2pcontrol.crt.pem)
 i2pcontrol.key                         | I2P control HTTPS certificate key file name. (default: i2pcontrol.key.pem)
@@ -511,7 +543,7 @@ upnp.name                              | Name openi2pd appears in UPnP forwardin
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-precomputation.elgamal                 | Use ElGamal precomputated tables. (default: false for x86-64 and true for other platforms)
+precomputation.elgamal | Boolean. The registered default is false on x86-64 and true elsewhere. At daemon startup with legacy SSU off, implicit precomputation is disabled on all architectures. An explicit setting takes precedence.
 
 ### Reseeding
 
@@ -525,8 +557,8 @@ reseed.zipfile                         | Path to local .zip file to reseed from
 reseed.threshold                       | Minimum number of known routers before requesting reseed. (default: 25)
 reseed.disable                         | Disable reseed: no automatic or administrative RouterInfo bootstrap. (default: false)
 i2p.noReseed                           | Alias for `reseed.disable`. (default: false)
-reseed.proxy                           | Url for https/socks reseed proxy
-reseed.floodfill                       | Ignored. Always empty. Path to router info of floodfill to reseed from.
+reseed.proxy | Optional proxy URL, empty by default. Use `http://` (default port 80) or `socks://` (default port 1080). The HTTPS reseed connection runs through this proxy.
+reseed.floodfill | Ignored legacy string. Leave empty.
 reseed.followredirect                  | Follow redirects when reseeding from URLs (default: false)
 
 Reseed trust files follow Java's directory split: signer certificates are
@@ -642,10 +674,10 @@ bounded plain-text report; no analysis files are persisted.
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 addressbook.enabled                    | Enable or disable AddressBook. (default: true)
-addressbook.defaulturl                 | AddressBook subscription URL. Only used to initialize the AddressBook.
-addressbook.subscriptions              | AddressBook subscriptions URLs, separated by comma. Note that defaulturl is not added to subscriptions URLs
+addressbook.defaulturl | Initial address book URL. Defaults to `http://shx5vqsw7usdaunyzr2qmes2fq37oumybpudrd4jjj4e4vk4uusa.b32.i2p/hosts.txt`.
+addressbook.subscriptions | Comma-separated subscription URLs, default `http://reg.i2p/hosts.txt`. The initial URL is separate. Check for an overriding `subscriptions.txt` in the data directory.
 addressbook.updateintervalhours        | Automatic subscription refresh interval in hours, 1–168 (default: 12).
-addressbook.hostsfile                  | File to dump AddressesBook in hosts.txt format
+addressbook.hostsfile | Export path for addresses in `hosts.txt` format. Empty by default. Requires `persist.addressbook=true`. Keep the file private.
 
 `subscriptions.txt` follows Java's subscription parser: a line whose first
 character is `;` is a full-line comment and `#` starts a comment anywhere on
@@ -679,7 +711,7 @@ Option                                 | Description
 -------------------------------------- | --------------------------------------
 limits.transittunnels                  | Override maximum number of transit tunnels. (default: 25000)
 limits.openfiles                       | Limit number of open file descriptors (default: 0 - use system limit)
-limits.coresize                        | Maximum size of corefile in Kb (default: 0 - use system limit)
+limits.coresize | Unix core dump limit in KiB. Zero leaves the system setting in effect. Dumps may include private keys.
 limits.zombies                         | Minimum percentage of successfully created tunnels under which tunnel cleanup is paused (default [%]: 0.00)
 
 ### Trust options
@@ -709,8 +741,8 @@ shareddest.inbound.quantity            | Shared local destination inbound tunnel
 shareddest.outbound.length             | Shared local destination outbound tunnels length. (default: 3)
 shareddest.outbound.quantity           | Shared local destination outbound tunnels quantity. (default: 3)
 shareddest.i2cp.leaseSetType           | Shared local destination's LeaseSet type. (default: 3)
-shareddest.i2cp.leaseSetEncType        | Shared local destination's LeaseSet encryption type. (default: 0,4)
-shareddest.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Prefer the configuration file over command-line arguments.
+shareddest.i2cp.leaseSetEncType | Ordered encryption types. See the [provider-dependent defaults](#http-proxy).
+shareddest.i2cp.leaseSetSecret         | Optional encrypted LeaseSet blinding secret as base64 of 1..255 printable UTF-8 bytes (no C0/DEL/C1 controls). Secret-blinded b33 addresses carry the secret flag, the value is never logged, there is no automatic rotation, and changing it changes the published address/store key. Read at startup; restart to change. Keep secrets in a protected file.
 shareddest.i2p.streaming.profile       | Shared local destination bandwidth usage profile. (default: 2)
 shareddest.i2p.streaming.limitAction   | Shared destination streaming refusal action: `reset`, `drop`, `http`, `http503` or a bounded custom HTTP response
 shareddest.i2cp.enableAccessList       | Shared destination streaming access-list enable flag (true/false or 1/0)
@@ -745,7 +777,7 @@ reconfiguration preserves the existing access policy.
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 nettime.enabled                        | Enable NTP sync. (default: false)
-nettime.ntpservers                     | Comma-separated list of NTP server. (default: pool.ntp.org)
+nettime.ntpservers | Comma-separated NTP hosts. Defaults to `0.pool.ntp.org,1.pool.ntp.org,2.pool.ntp.org,3.pool.ntp.org`.
 nettime.ntpsyncinterval                | NTP time sync interval in hours. (default: 72)
 nettime.frompeers                      | Sync clock from transport peers (default: true)
 
@@ -764,12 +796,24 @@ Option                                 | Description
 meshnets.yggdrasil                     | Support transports through the Yggdrasil (default: false)
 meshnets.yggaddress                    | Local Yggdrasil's address to publish
 
+### Legacy keys
+
+The parser still recognizes `ntcp`, `ssu` (both false), `ntcpproxy` (empty)
+and `reseed.floodfill` (empty). These do not enable first-generation
+transports or select reseed peers. Use the NTCP2, SSU2 and reseed sections.
+Deprecated compatibility options include `websockets.enabled` (false),
+`websockets.address` (empty), `websockets.port` (0), `cpuext.aesni` (true),
+`cpuext.avx` and `cpuext.force` (both false). Omit them from new files.
+The old limits `limits.ntcpsoft` (0), `limits.ntcphard` (0) and
+`limits.ntcpthreads` (1) are ignored. Use `ntcp2.maxsessions` for current
+session limits. Windows also ignores the `svcctl` string.
+
 ### Windows-specific options
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-insomnia                               | Prevent system from sleeping
-close                                  | Action on close: minimize, exit, ask
+insomnia | Request that Windows stay awake while the router runs. Defaults to false.
+close | GUI close action. Choose `minimize`, `exit` or `ask` (default).
 
 ### UNIX-specific options
 
@@ -783,12 +827,12 @@ SIGTSTP can be called using Ctrl+Z in terminal with running i2pd in it or by `ki
 
 To restore network connectivity you need to send SIGCONT signal to the process. Tunnels will be cleared if they should expire during the frozen state and new ones will be built.
 
-Local addressbook
+Local address book
 -----------------
 
-There is also a special addressbook config file in the working directory at `addressbook/local.csv`.
-It lets your routers to work as a resolver for 3ld domains if you run that 2ld address on your router and it' presented in addressbook.
-Only openi2pd can resolve such addresses, by sending special datagram requests.
+The router reads `addressbook/local.csv` under the data directory.
+A router hosting a second-level name can answer requests for its subdomains.
+This lookup uses a router-specific datagram exchange. Clients should not assume other implementations support it.
 
 ### Policy and forwarding details
 
