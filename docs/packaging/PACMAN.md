@@ -16,23 +16,12 @@ maintained recipes live under [`contrib/arch/`](../../contrib/arch) and
 [`contrib/artix/`](../../contrib/artix); distribution-specific instructions
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
-The recipes, metadata and updater integration are **Implemented / static**.
-Historical manual run `51612639313` on `79cf34a95` passed the earlier
-recipe revision through `makepkg`, `.SRCINFO` comparison, pacman
-install/reinstall/dotted-pkgrel-upgrade/remove and static init-file
-validation for all Arch and Artix stable/git rows, but its helper only
-logged namcap output without failing on `E:` diagnostics and did not check
-the exact split package set. The current recipes and helper add
-`hicolor-icon-theme` to the TUI package, set `options=('!debug')`, use
-stable prefix-map flags for the temporary build path, fail on namcap
-errors, enforce the package set and reject payloads embedding the build
-path; fresh manual CI on this revision remains **Pending CI compilation**
-and **Pending CI tests**. The opt-in clean-chroot/VM and booted
-init-service starts remain pending. No AUR submission, official Arch Linux
-repository or Artix repository is published by this repository. Do not
-upload packages or treat a local build as validation evidence. The product
-version under review is 4.2.0; the published 4.1.0 release assets remain historical
-evidence.
+The stable recipes select 4.1.0 while this checkout targets 4.2.0.
+The TUI depends on `hicolor-icon-theme`. The recipes use
+`options=('!debug')` to avoid an implicit debug package and map temporary
+build paths to stable prefixes. The validation helper rejects namcap
+errors, unexpected packages and embedded build paths. These checks
+require a fresh run on the revised recipes.
 
 ## Release and update contract
 
@@ -186,9 +175,7 @@ service.
 
 ## Installation, no automatic start and local validation
 
-Typical local authoring and validation commands (run only in a disposable
-container or VM during authorized manual CI; never in an implementation
-agent's workspace):
+Build and inspect the packages in a disposable container or VM.
 
 ```sh
 cd contrib/arch/openi2pd
@@ -237,8 +224,7 @@ historical run `51612639313` on `79cf34a95` passed all Arch and Artix
 stable/git recipe rows through makepkg, `.SRCINFO` comparison, pacman
 install/reinstall/upgrade/remove and static init-file validation, but its
 namcap step did not fail on `E:` diagnostics or enforce the package set.
-The current strict helper and corrected recipes have no fresh run result
-yet and remain **Pending CI compilation** and **Pending CI tests**. The
+The stricter helper and corrected recipes still need a new build. The
 opt-in clean-chroot job and booted init service/start tests were not
 executed and remain pending. See
 [ARCH.md](ARCH.md), [ARTIX.md](ARTIX.md) and

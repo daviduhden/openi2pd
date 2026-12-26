@@ -10,22 +10,18 @@ support, formula or bottle is claimed.
 
 # macOS portability status
 
-macOS (Darwin) is **not supported** by the current openi2pd tree. This
-page is a blocked portability and packaging design record; it is not a
-macOS build guide, launchd recipe or Homebrew formula. The design
-documentation is **Implemented / static**, while macOS build, package
-and service validation are **Blocked** and would remain **Pending CI compilation**
-and **Pending CI tests** after a platform port. No macOS
-binary, bottle, formula change or runtime result exists for this
-revision.
+macOS (Darwin) is **not supported**. There is no openi2pd binary,
+launchd definition or macOS Homebrew bottle for this revision.
+
+**Source review only.** Build and runtime tests are blocked by the
+platform check.
 
 ## Current blockers
 
 - **CMake platform gate.** [`build/CMakeLists.txt`](../../build/CMakeLists.txt)
   accepts only `Windows`, `Linux`, `OpenBSD` and `Android` before
   configuring targets and rejects Darwin. A real macOS port requires a
-  reviewed CMake/source portability change; agents must not bypass the
-  gate locally.
+  reviewed port of the build system and platform-specific code.
 - **Homebrew formula is Linux-only.** The maintained
   [`contrib/homebrew/Formula/openi2pd.rb`](../../contrib/homebrew/Formula/openi2pd.rb)
   and tap declare `depends_on :linux`; no macOS bottle is built or
@@ -86,7 +82,7 @@ revision.
 No macOS recipe, launchd plist or bottle exists. No macOS build, CTest,
 `launchctl`, Homebrew formula test, sandbox or runtime check has run for
 openi2pd. Keep [Homebrew on Linux](HOMEBREW.md), the
-[compatibility matrix](COMPATIBILITY.md), [init systems](INIT-SYSTEMS.md)
-and [platform parity](../parity/platforms.md) aligned if that changes.
+[compatibility matrix](COMPATIBILITY.md) and [init systems](INIT-SYSTEMS.md)
+aligned if that changes.
 macOS remains **Blocked** and outside the supported platforms; see
 [Installing openi2pd](../user-guide/install.md).

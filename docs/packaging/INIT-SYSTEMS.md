@@ -11,22 +11,21 @@ the pending validation status without duplicating the service matrix.
 # Init systems and distribution selection
 
 This page maps distributions and packaging formats to the native service
-definitions installed from `contrib/`. The runtime contracts (signals, the
+definitions installed from `contrib/`. For signals, the
 660-second stop budget, exit codes, account/path defaults, manager
-supervision and readiness limits) are owned by
-[Service management](../service-management.md); do not duplicate that
-matrix here. The definition layouts are **Implemented / static**; initial
-validation was **Pending CI compilation** and **Pending CI tests**. Manual
+supervision and readiness limits, see
+[Service management](../service-management.md). Manual
 run `51612650351` on `79cf34a95` passed the service-contract and
 `service-install-matrix` jobs for all selectable managers, and
 `51612639313` passed historical Arch/Artix package installation and static
 init-asset checks (its helper did not enforce namcap errors or the split
-package set). Current packaging corrections require a fresh manual dispatch
-and remain **Implemented / static**, **Pending CI compilation** and
-**Pending CI tests**. Actual init-manager start/stop/restart and VM service
-validation remain **Pending CI** (pending). The Homebrew validation lane
-built the formula's published v4.1.0 source archive, not current-tree
-source. The published 4.1.0 artifacts and its manual validation matrix
+package set). Read the current status labels as follows.
+
+- **Implemented / static** means the service definition is present.
+- **Pending CI compilation** means a fresh package build is needed.
+- **Pending CI tests** means service behavior still needs verification.
+
+The Homebrew run used the published v4.1.0 source archive. Its results
 remain historical evidence in the
 [4.1.0 readiness register](../release/4.1.0-readiness.md).
 

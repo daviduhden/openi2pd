@@ -17,12 +17,8 @@ defines `services.openi2pd`. They target openi2pd 4.2.0 and are local
 templates rather than a published nixpkgs package, flake, binary cache
 or NixOS module.
 
-The templates are **Implemented / static**, **Pending CI compilation**
-and **Pending CI tests**. No `nix-build`, `nixos-rebuild`, NixOS VM boot,
-service start or binary-cache publication has run for this revision.
-The historical 4.1.0 release evidence in the
-[4.1.0 readiness register](../release/4.1.0-readiness.md) does not
-validate these templates or create a new release.
+**Source review only.** Build and runtime tests are pending. These include
+a NixOS VM boot and service startup. No binary cache has been published.
 
 ## Package expression
 
@@ -45,8 +41,7 @@ script; the template includes Perl in the build inputs for shebang
 handling, and any runtime wrapper or module path update must be
 verified on a real Nix host.
 
-Build and install locally only in a disposable Nix environment or
-authorized manual CI. A local evaluation looks like:
+Use a disposable Nix environment to evaluate the local expression.
 
 ```sh
 nix-build -E '

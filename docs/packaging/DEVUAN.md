@@ -15,17 +15,10 @@ there is no `devuan/` overlay. The package installs `i2pd` and `i2pd-tui`
 with the same binaries, configuration, state paths and preserved `i2pd`
 identifiers described in [Debian packages](DEBIAN.md).
 
-This documentation is **Implemented / static**. Historical manual run
-`51612707008` on `79cf34a95` passed the Devuan stable/testing/unstable
-container build/install/reinstall/smoke/remove/purge and autopkgtest lanes
-for the earlier metadata revision. The current Debian metadata and
-derivative-fixture corrections (including the policy-rc.d assertion) remain
-**Pending CI compilation** and **Pending CI tests** until a fresh manual
-dispatch passes. SysVinit service start/stop, AppArmor enforcing and
-OpenRC/runit runtime integration were not started and remain **Pending CI**.
-The package is not published in any Devuan repository, and no Devuan-specific
-apt channel is configured. The validated 4.1.0 release artifacts remain
-historical evidence; the product version under review is 4.2.0.
+The project does not publish a Devuan apt repository. For 4.2.0, check
+the [compatibility matrix](COMPATIBILITY.md) before installing local
+packages. Container checks on earlier metadata did not exercise a booted
+SysVinit, OpenRC or runit service or AppArmor enforcement.
 
 ## Devuan releases and package baseline
 

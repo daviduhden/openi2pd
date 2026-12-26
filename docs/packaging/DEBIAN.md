@@ -16,24 +16,12 @@ separate distribution overlay directory. The package builds with
 debhelper, CMake and Ninja and produces the `i2pd` daemon package and the
 separate `i2pd-tui` client package.
 
-This packaging is **Implemented / static**; historical manual runs
-`51612650351` (Debian packages) and `51612707008` (Debian/Devuan/Ubuntu
-derivative containers and Debian stable upgrade lifecycle) on `79cf34a95`
-passed package build, lintian/autopkgtest checks where executed, install,
-reinstall, smoke, remove/purge and the Debian upgrade lifecycle for the
-earlier metadata revision. The current metadata corrections (stand-alone
-Apache-2.0 paragraph, obsolete `Testsuite` field removal, Maintainer/changelog
-identity alignment, Boost 1.81 program_options floor, NEWS upgrade fixture
-and policy-rc.d assertion) remain **Pending CI compilation** and **Pending
-CI tests** until a fresh manual dispatch passes. Service start,
-AppArmor/SELinux enforcing, Ubuntu upgrade lifecycle and host piuparts lanes
-were skipped or not selected and remain **Pending CI**. No Debian repository,
-apt archive or Launchpad/PPA channel is configured or published by this
-repository. The published openi2pd 4.1.0 release assets remain the validated
-historical release set; see the
-[4.1.0 readiness register](../release/4.1.0-readiness.md). The existing
-product version under review is 4.2.0 and the Debian packaging revision is
-`4.2.0-1`; these packaging files do not create a new upstream release.
+The packaging targets `4.2.0-1`. Build local packages from the candidate
+source or obtain verified packages for your distribution. The project
+does not operate an apt archive or PPA. Check the
+[compatibility matrix](COMPATIBILITY.md) before upgrading. The earlier
+container results predate changes to dependency metadata, the NEWS upgrade
+fixture and the `policy-rc.d` check.
 
 ## Source format and build dependencies
 
@@ -111,9 +99,8 @@ metadata corrections):
 | `i2pd-tui` | `/usr/bin/i2pd-tui`, its `i2pd-tui(1)` man page, `openi2pd.desktop`, the hicolor SVG/PNG icons and the `/etc/apparmor.d/usr.bin.i2pd-tui` profile. It contains no service definition, init script or `/etc/i2pd` configuration. |
 | `-dbgsym` | Debug symbols split by `dh_strip`/`dh_dwz`; Ubuntu emits `.ddeb`, Debian emits `-dbgsym_*.deb`. The manual packaging workflow retains both spellings. |
 
-The daemon package currently also contains the tools on Debian; whether to
-split a separate `i2pd-tools` binary package remains an open decision
-(`PKG-027`). Fedora already uses a separate `i2pd-tools` subpackage.
+Debian includes the tools in `i2pd`. Fedora ships a separate `i2pd-tools`
+subpackage.
 
 ## CMake/Ninja build and debhelper rules
 
@@ -221,7 +208,7 @@ Configuration stays in `/etc/i2pd`; the old `/var/lib/i2pd` configuration
 symlinks are not recreated. Only `/var/lib/i2pd/certificates` remains as a
 compatibility symlink to `/usr/share/i2pd/certificates`.
 
-**Maintainer script phases.** `debian/preinst` runs only for `install` and
+**Maintainer script phases.** `debian/i2pd.preinst` runs only for `install` and
 `upgrade`: if `/var/lib/i2pd/certificates` is a real directory (not a
 symlink), it moves it to `certificates.dpkg-old`, choosing a unique
 timestamped backup if that name or a dangling symlink already exists
@@ -243,7 +230,7 @@ files survive purge; it removes `/var/lib/i2pd`, `/var/log/i2pd`,
 upgrades keep state and conffiles. The package excludes `debian/` from the
 upstream orig tarball through `debian/copyright` `Files-Excluded` and
 `debian/watch` notes (no `+ds` repacksuffix is set while the version stays
-`4.1.0`). The generated `#DEBHELPER#` snippets own service
+`4.2.0`). The generated `#DEBHELPER#` snippets own service
 enable/disable/start/stop through `invoke-rc.d`; there is no duplicate
 manual `update-rc.d` call in the regular package postrm.
 
@@ -295,7 +282,7 @@ and has its own narrow terminal/socket/owner-home rules. See
 path model, worker re-exec limitation, local includes and enforcing-mode
 limits. Enforcing validation remains pending.
 
-## Debian temporary-file policy limitation (`PKG-029`)
+## Debian temporary-file policy limitation
 
 `debian/postinst` preserves an administrator's existing directory ownership
 and mode during package upgrades, and `debian/rules` installs
@@ -305,10 +292,8 @@ step. The tmpfiles policy itself still contains `d` entries that re-apply
 `0700 i2pd:i2pd` to `/var/lib/i2pd`, `/var/log/i2pd` and `/run/i2pd`
 whenever `systemd-tmpfiles` runs at boot. Package operations therefore keep
 administrator modes, but a deliberately widened mode still needs a local
-tmpfiles.d drop-in for boot persistence. This limitation is tracked as
-`PKG-029` and remains open until directory mode is explicitly chosen as
-either immutable policy or operator-mutable and tested; do not claim that
-widened modes survive boot on systemd hosts.
+tmpfiles.d override to persist across reboots. Check directory owners
+and modes again after reboot.
 
 ## Validation: lintian, autopkgtest and manual CI
 
@@ -377,12 +362,8 @@ enforcing test ran.
 
 ## Known limitations and open items
 
-- `PKG-027`: the duplicate `update-rc.d` purge call in the static package
-  was resolved by delegation to `dh_installinit`; the open decisions remain
-  the Debian `i2pd-tools` split, AppArmor enforcement validation and the
-  OpenBSD port build lane.
-- `PKG-029`: tmpfiles mode re-application versus upgrade mode preservation
-  remains open as described above.
+- The static package delegates service removal to `dh_installinit`.
+  Verify the generated removal script when changing debhelper versions.
 - Debian 12 Bookworm's default GCC 12 does not satisfy the C++23 floor; a
   supported backport/newer compiler path is not validated.
 - No hosted Debian repository, apt source, PPA or package archive is

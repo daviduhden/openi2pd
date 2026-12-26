@@ -22,11 +22,9 @@ AppArmor profiles are maintained under [`contrib/apparmor/`](../../contrib/appar
   profile for the image built from `contrib/docker/`, not installed by
   CMake or the Debian package.
 
-The profiles are **Implemented / static** and await enabling-kernel
-validation. A syntax check with `apparmor_parser -Q -T` is not enforcing-mode
-evidence, and no AppArmor enforcing service/TUI run has been performed for
-the current revision. The product version under review is 4.2.0; these files are
-packaging additions, not a new release.
+The profiles still need testing on a kernel with AppArmor enforcement
+enabled. The `apparmor_parser -Q -T` syntax check cannot demonstrate
+that the router or TUI can start and run in enforcing mode.
 
 ## Router profile and path model
 

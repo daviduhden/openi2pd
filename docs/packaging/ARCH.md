@@ -22,21 +22,11 @@ Each directory contains a `PKGBUILD`, its generated `.SRCINFO` and a
 maintainer `README.md`. The recipes use CMake and Ninja, install the
 systemd unit, sysusers/tmpfiles snippets, configuration and notices under
 the preserved `i2pd` identifiers, and use `backup=()` for configuration
-files. The recipes are **Implemented / static**. Historical manual run
-`51612639313` on `79cf34a95` passed the earlier recipe revision through
-`makepkg`, `.SRCINFO` comparison, pacman install/reinstall/upgrade/remove
-and static checks, but that helper only logged namcap output (without
-failing on `E:` diagnostics) and did not assert the exact split package set.
-The current recipes add `hicolor-icon-theme` to the TUI package, set
-`options=('!debug')` to suppress the implicit debug package, map temporary
-build paths with stable prefix-map flags, and make the validation helper
-fail on namcap errors, package-set mismatches and embedded build paths.
-Fresh manual CI on this revision remains **Pending CI compilation** and
-**Pending CI tests**; clean-chroot/VM and booted service validation also
-remain pending. No AUR submission, official Arch Linux repository package
-or binary repository is published by this repository. The product version
-under review is 4.2.0; the published 4.1.0 release assets and readiness register
-remain historical evidence.
+files. The stable recipe selects 4.1.0. Use the Git variant to package a
+reviewed commit from `main`. See the [Pacman guide](PACMAN.md) for the
+package split and the [compatibility matrix](COMPATIBILITY.md) for the
+limits of the container tests. This project does not publish an AUR entry
+or operate an Arch binary repository.
 
 The checked-in stable `PKGBUILD` declares
 `pkgbase=openi2pd` with `pkgname=('openi2pd' 'openi2pd-tui'
@@ -84,8 +74,7 @@ epoch unless a documented version-scheme migration requires it.
 
 ## Build commands
 
-Run package build and validation commands only in a disposable Arch
-environment during authorized manual CI, never as local agent actions.
+Build and test packages in a disposable Arch environment.
 A normal Arch host with `base-devel` provides `makepkg`; install
 `namcap` and `devtools` for linting and clean-chroot builds:
 

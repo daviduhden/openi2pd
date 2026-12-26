@@ -1256,10 +1256,15 @@ foreach(new_packaging_doc IN ITEMS
     GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md)
   read_file("${PROJECT_ROOT}/docs/packaging/${new_packaging_doc}"
     new_packaging_doc_text)
+  if(new_packaging_doc MATCHES "^(FREEBSD|MACOS)[.]md$")
+    set(test_status "blocked")
+  else()
+    set(test_status "pending")
+  endif()
   foreach(required IN ITEMS
-      "Implemented / static" "Pending CI compilation" "Pending CI tests")
+      "Source review only." "Build and runtime tests are ${test_status}")
     assert_contains("${new_packaging_doc_text}" "${required}"
-      "new packaging documentation must carry static-only status wording")
+      "packaging guidance must distinguish review from build and runtime tests")
   endforeach()
   assert_absent("${new_packaging_doc_text}" "validated by CI"
     "new packaging documentation must not claim CI validation")

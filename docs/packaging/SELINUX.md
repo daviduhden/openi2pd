@@ -328,5 +328,5 @@ writes by default. It does not establish global privilege separation, does not
 protect a system with SELinux disabled, and does not replace host firewall,
 systemd hardening or the application's own IPC authentication. See the
 [4.1.0 readiness register](../release/4.1.0-readiness.md) for validated
-4.1.0 evidence and the [static build audit](../static-build-audit.md) for the
-documented limits of static review.
+4.1.0 evidence and the [build regression guide](../BUILD-REGRESSIONS.md)
+for the limits of source review.

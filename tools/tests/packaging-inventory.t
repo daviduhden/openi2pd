@@ -980,17 +980,17 @@ CTL
     );
     my %new_doc_tokens = (
         'GENTOO.md' =>
-          'Implemented / static Pending CI compilation Pending CI tests contrib/gentoo KEYWORDS="" Manifest acct-user/i2pd !net-vpn/i2pd -DI2PD_SERVICE_MANAGER OpenRC systemd',
+          'Source review only. Build and runtime tests are pending. contrib/gentoo KEYWORDS="" Manifest acct-user/i2pd !net-vpn/i2pd -DI2PD_SERVICE_MANAGER OpenRC systemd',
         'NIX.md' =>
-          'Implemented / static Pending CI compilation Pending CI tests contrib/nix WITH_LIBRARY=OFF services.openi2pd i2pd.service KillMode=mixed TimeoutStopSec=660 flake.lock',
+          'Source review only. Build and runtime tests are pending. contrib/nix WITH_LIBRARY=OFF services.openi2pd i2pd.service KillMode=mixed TimeoutStopSec=660 flake.lock',
         'GUIX.md' =>
-          'Implemented / static Pending CI compilation Pending CI tests contrib/guix cmake-build-system shepherd-root-service-type SIGINT 660 local-file 0700',
+          'Source review only. Build and runtime tests are pending. contrib/guix cmake-build-system shepherd-root-service-type SIGINT 660 local-file 0700',
         'WINDOWS.md' =>
-          'Implemented / static Pending CI compilation Pending CI tests openi2pd.chm i2pdctl runtime-licenses %APPDATA% build_mingw.cmd Windows 10 x86_64',
+          'Source review only. Build and runtime tests are pending. openi2pd.chm i2pdctl runtime-licenses %APPDATA% build_mingw.cmd Windows 10 x86_64',
         'FREEBSD.md' =>
-          'Implemented / static Pending CI compilation Pending CI tests CMake FreeBSD rc.d pledge Blocked not supported',
+          'Source review only. Build and runtime tests are blocked. CMake FreeBSD rc.d pledge Blocked not supported',
         'MACOS.md' =>
-          'Implemented / static Pending CI compilation Pending CI tests CMake Darwin launchd depends_on :linux Blocked not supported',
+          'Source review only. Build and runtime tests are blocked. CMake Darwin launchd depends_on :linux Blocked not supported',
     );
     write_file($tree, 'docs/index.md', "# Fixture documentation\n");
     my @nav = (
@@ -1852,6 +1852,17 @@ like($stderr, qr/Guix service contract: #o700/,
     'Guix checker requires 0700 runtime directories');
 
 # Static-only documentation contracts.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/docs/packaging/MACOS.md");
+    $text =~ s/Build and runtime tests are blocked/Build and runtime tests are pending/
+      or die "missing blocked platform status\n";
+    write_file($tree, 'docs/packaging/MACOS.md', $text);
+});
+is($exit_code, 1, 'blocked platform relabeled as pending exits 1');
+like($stderr, qr/docs\/packaging\/MACOS[.]md: missing static-only status: Build and runtime tests are blocked/,
+    'portability notes must distinguish blocked from pending tests');
+
 ($exit_code, $stdout, $stderr) = mutated_check(sub {
     my ($tree) = @_;
     my $text = read_file("$tree/docs/packaging/NIX.md");

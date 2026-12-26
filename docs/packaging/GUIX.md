@@ -17,12 +17,8 @@ defines a Guix System service type. They target openi2pd 4.2.0 as local
 templates, not as a published Guix channel, substitute server or
 upstream Guix package.
 
-The templates are **Implemented / static**, **Pending CI compilation**
-and **Pending CI tests**. No `guix build`, `guix system`, Shepherd
-service start or channel publication has run for this revision. The
-historical 4.1.0 release evidence in the
-[4.1.0 readiness register](../release/4.1.0-readiness.md) does not
-validate these templates or create a new release.
+**Source review only.** Build and runtime tests are pending. These include
+Guix System deployment and Shepherd service startup.
 
 ## Package template
 
@@ -42,8 +38,7 @@ configuration, service units, users or `/var` state. Its declared
 license is `bsd-3-clause`; the module imports the package from the
 `(openi2pd)` module on the Guile load path.
 
-A local build command, run only in a disposable Guix environment or
-authorized manual CI, is:
+Use a disposable Guix environment to build the local package.
 
 ```sh
 guix build -L contrib/guix openi2pd

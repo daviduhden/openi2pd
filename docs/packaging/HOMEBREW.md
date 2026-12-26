@@ -15,15 +15,10 @@ The Homebrew tap for openi2pd is
 **Linux-only** and is intended for Homebrew on Linux (Linuxbrew), including
 the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
-The tap formula, bottle workflow and packaging documentation are
-**Implemented / static**. Historical manual run `51614061005` on
-`79cf34a95` validated the formula metadata, style, strict online audit,
-source build/install, `brew test`, linkage, `brew services info` and layout
-checks on Linux x86_64 and arm64. That workflow builds the formula's
-published v4.1.0 release source archive, not the current-tree source
-revision; current-tree source validation remains **Pending CI compilation**
-and **Pending CI tests** after formula or packaging changes. No prebuilt
-bottles are published. Bottle builds remain optional evidence.
+The formula still selects the published 4.1.0 archive. No prebuilt
+bottles are published. The source build passed on Linux x86_64 and
+arm64 in run `51614061005` on `79cf34a95`. This result covers the
+archive selected at the time.
 ARM64 verification exited with status 132 in runs `51612713299` and
 `51821724284`. The intervening pass leaves the cause open. The next
 manual run records CPU and ELF metadata, the executable digest and

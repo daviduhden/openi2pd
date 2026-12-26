@@ -10,13 +10,12 @@ support, package or ports recipe is claimed.
 
 # FreeBSD portability status
 
-FreeBSD is **not supported** by the current openi2pd tree. This page is
-a blocked portability and packaging design record, not a recipe or
-support claim. The design documentation is **Implemented / static**,
-while FreeBSD build, package and service validation are **Blocked** and
-remain **Pending CI compilation** and **Pending CI tests** if the
-platform gate is later changed. No `ports` recipe, `pkg` package, rc.d
-script or runtime result exists for FreeBSD.
+FreeBSD is **not supported**. CMake rejects FreeBSD before target
+configuration. There is no openi2pd ports recipe, pkg package or rc.d
+script.
+
+**Source review only.** Build and runtime tests are blocked by the
+platform check.
 
 ## Current blockers
 

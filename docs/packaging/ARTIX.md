@@ -27,21 +27,10 @@ same release archive. The base package ships
 repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
-The recipes are **Implemented / static**. Historical manual run
-`51612639313` on `79cf34a95` passed the earlier stable/git Artix rows
-through `makepkg`, `.SRCINFO` comparison, pacman install/reinstall/upgrade/
-remove and static init checks, but that helper only logged namcap output
-without failing on `E:` diagnostics or checking the exact split package set.
-The current recipes add `hicolor-icon-theme` to the TUI package, set
-`options=('!debug')` so makepkg emits only the four documented split
-packages, map temporary build paths with stable prefix-map flags, and use
-the stricter helper that fails on namcap errors, package-set mismatches and
-embedded build paths. Fresh manual CI on this revision remains **Pending CI
-compilation** and **Pending CI tests**; clean-chroot or Artix VM package
-build, booted init-service start/stop and account/directory runtime
-validation remain pending. No Artix repository, AUR package or binary
-archive is published by this repository. The product version under review is 4.2.0;
-published 4.1.0 artifacts remain historical release evidence.
+The stable recipe selects 4.1.0. The Git variant builds a reviewed
+revision from `main`. Install one init package alongside the router.
+The project does not operate a binary repository. See the
+[Pacman guide](PACMAN.md) for the common package checks.
 
 ## Names, conflicts and Artix conventions
 
@@ -143,8 +132,7 @@ between them and remove the old variant before switching init systems.
 
 ## Build and local validation commands
 
-Build and check packages only in a disposable Artix environment during
-authorized manual CI, never in an implementation workspace:
+Build and check packages in a disposable Artix environment.
 
 ```sh
 sudo pacman -S --needed base-devel namcap devtools
@@ -207,8 +195,7 @@ runit, s6 and dinit stable/git rows through `makepkg`,
 remove/purge, account/directory checks and static init assets; its namcap
 step only logged output without enforcing `E:` diagnostics or the package
 set, so it does not validate the stricter helper or corrected recipes on
-this revision. Fresh manual CI remains **Pending CI compilation** and
-**Pending CI tests**. The `perl-packaging-inventory` and
+this revision. The `perl-packaging-inventory` and
 `update-packaging-metadata.pl --check` contracts validate Artix metadata,
 versioned `depends`/`provides`, TUI `hicolor-icon-theme` and `.SRCINFO`
 pairing, and the packaging service-contract job shell-checks every

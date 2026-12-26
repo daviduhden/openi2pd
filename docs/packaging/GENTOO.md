@@ -16,12 +16,9 @@ template for openi2pd 4.2.0, not a published Gentoo repository, overlay
 or binary package. No `emerge`, `pkgcheck`, Manifest generation or
 package installation has run on this revision.
 
-The template is **Implemented / static**, **Pending CI compilation** and
-**Pending CI tests**. The published 4.1.0 release artifacts and their
-readiness register remain historical release evidence; they do not
-validate this overlay template or add a new release. No Gentoo
-repository, mirror or overlay publication is performed by this
-repository.
+**Source review only.** Build and runtime tests are pending. See the
+[verification procedure](#local-verification-procedure) before generating
+the Manifest.
 
 ## Overlay layout
 
@@ -101,8 +98,7 @@ template; the generic AppArmor/SELinux recipes remain separate.
 
 ## Local verification procedure
 
-Run these steps only in a disposable Gentoo environment or authorized
-manual CI, never as a local agent action. Import the overlay directory
+Use a disposable Gentoo environment. Import the overlay directory
 with your normal Gentoo overlay method, verify the release archive, and
 generate a local Manifest on that host:
 

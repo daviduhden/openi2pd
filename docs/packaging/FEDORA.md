@@ -393,11 +393,9 @@ port-label definitions, and make the VM jobs explicit opt-in with a runner
 capability report, derived Cloud boot timeouts and an opt-in Atomic TCG
 fallback. The Mock job has a larger timeout and captures container/build
 logs with an explicit no-RPMs diagnostic. These corrections are not
-validated until a fresh manual run passes on the corrected revision. Runs
-`51415543679` (Homebrew) and the service-contract and Agent Skills
-inventory lanes are tracked in [CI policy](../ci.md) separately. Do
-not claim Fedora package build, install, SELinux enforcing, service or
-upgrade validation.
+validated until a fresh manual run passes on the corrected revision.
+See the [compatibility matrix](COMPATIBILITY.md) for separate build,
+installation, service and upgrade results.
 
 The spec files also received static alignment for `%tmpfiles_create
 i2pd.conf`, `%{sysusersdir}/i2pd.conf`/`i2pd.conf` tmpfiles file lists,

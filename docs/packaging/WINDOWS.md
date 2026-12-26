@@ -11,9 +11,9 @@ upgrade/uninstall checklist and pending validation.
 
 # Windows packaging contract
 
-The Windows packaging path is **Implemented / static**, **Pending CI compilation**
-and **Pending CI tests** for the current revision. It
-consists of the CMake/Ninja build, the runtime staging helper
+**Source review only.** Build and runtime tests are pending for this
+revision. Windows packaging combines a CMake/Ninja build, the runtime
+staging helper
 [`build/windows-runtime.sh`](../../build/windows-runtime.sh), the
 manual release helper [`build/build_mingw.cmd`](../../build/build_mingw.cmd),
 the compiled HTML Help target under
@@ -44,9 +44,7 @@ claimed.
   the native 32-bit and 64-bit trees, stages runtime DLLs and licences,
   creates per-architecture ZIPs and compiles the Inno Setup installer.
   It refuses existing outputs, does not delete or pull the worktree and
-  verifies its final `SHA256SUMS`. Do not invoke it as a local agent
-  action; only an authorized manual Windows lane or release operator
-  may build packages.
+  verifies its final `SHA256SUMS`. Use a clean staging directory.
 
 Windows packaging does not include a browser console or web assets.
 The runtime starts `i2pd.exe` directly or under the Windows service
@@ -148,8 +146,7 @@ files to an issue or CI artifact.
 
 ## Upgrade and uninstall checklist
 
-Use this checklist only for authorized manual validation or operator
-upgrade; the current revision has not run it:
+Use a disposable Windows installation to rehearse an upgrade.
 
 1. Stop transfers and the router cleanly; wait for workers to finish.
    Stop any manually configured Windows service or running `i2pd.exe`

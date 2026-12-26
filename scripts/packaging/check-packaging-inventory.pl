@@ -3302,8 +3302,10 @@ sub validate_new_packaging_docs {
         my $relative = "docs/packaging/$name";
         my $text = read_required($relative);
         next unless defined $text;
-        for my $status ('Implemented / static',
-            'Pending CI compilation', 'Pending CI tests')
+        my $test_status = $name eq 'FREEBSD.md' || $name eq 'MACOS.md'
+          ? 'blocked' : 'pending';
+        for my $status ('Source review only.',
+            "Build and runtime tests are $test_status")
         {
             require_token($relative, $text, $status, 'static-only status');
         }

@@ -15,28 +15,19 @@ from the 4.1.0 archive still pinned by Homebrew and Pacman. RPM checks
 the manifest filename before digest verification. No existing result
 establishes upgrade safety for the [candidate](../releases/4.2.0.md).
 
-This matrix records the status of the maintained distribution packaging.
-A recipe existing in the tree does **not** make a distribution supported:
-only a manual CI run on the exact published revision can change a cell to
-`Build validated`, `Install validated`, `Service validated` or
-`Full compatibility verified`. The default manual packaging lanes passed on
-`79cf34a95` (2026-12-24) as recorded per row and below; those results are
-historical evidence for that commit revision. Follow-up packaging
-corrections in the current tree (Arch/Artix hicolor-icon-theme, non-debug
-split and prefix-map changes with strict namcap/package-set/payload checks;
-Debian metadata, NEWS and policy-rc.d fixture corrections; docs TSV install
-filter and Homebrew documentation wording) remain **Implemented / static**,
-**Pending CI compilation** and **Pending CI tests** until a fresh manual
-dispatch passes. The new local Gentoo/Portage overlay template, Nix/NixOS
-and GNU Guix package/service templates, the Windows ZIP/installer contract
-and the blocked FreeBSD/macOS portability records are **Implemented / static**,
-**Pending CI compilation** and **Pending CI tests**; they do not
-change any platform to supported and no recipe is published to a
-distribution repository, channel, cache or bottle store. Unselected
-opt-in/VM, service-start, Windows installer/upgrade and enforcing-security
-cells remain **Pending CI**, **Pending research** or **Blocked** as noted
-below. A separate docs-only tracking commit may follow the validated code
-revision; each cell names the evidence run.
+Read the revision and scope in each row before using a result. The
+default packaging runs for `79cf34a95` on December 24, 2026 predate
+changes to Arch and Artix package checks, Debian metadata and upgrade
+fixtures, and the documentation installation filter. In particular,
+the older Arch and Artix runs logged namcap errors without rejecting the
+packages or checking the exact set of split packages. The current checks
+also inspect embedded build paths.
+
+Treat each package build, installation, service start, upgrade and
+enforcement test as a separate result. A successful build alone cannot
+confirm that a service starts under SELinux or AppArmor. The Gentoo,
+NixOS and Guix templates still need platform testing. FreeBSD and macOS
+remain outside the CMake platform list.
 
 ## Status vocabulary
 
@@ -277,8 +268,7 @@ a disabled-by-default `services.openi2pd` module that creates
 caller source (no invented base32 hash), and a service type extending
 `shepherd-root-service-type` with the `i2pd` account, foreground service,
 `0700` directories and `SIGINT`/660-second Shepherd stop (process-group
-caveat). All three are **Implemented / static**, **Pending CI
-compilation** and **Pending CI tests**; no Gentoo repository/overlay,
+caveat). These templates still require builds and runtime tests. No Gentoo overlay,
 Nix channel/cache or Guix channel/substitute is published, and no build,
 account, service or upgrade result is claimed. See
 [Gentoo Linux](GENTOO.md), [Nix and NixOS](NIX.md) and
@@ -330,8 +320,7 @@ exists.
   Fedora splits `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and `i2pd-doc`
   from `i2pd`; Arch/Artix split the TUI, tools and documentation as
   declared by their `PKGBUILD`; Homebrew installs all binaries in one
-  formula. On Debian, splitting `i2pd-tools` remains an open decision
-  (`PKG-027`).
+  formula. Debian includes the tools in the router package.
 - `/etc/i2pd/subscriptions.txt` is a packaged sample and conffile; the
   daemon's live subscription path is under the data directory
   (`DataDirPath` / `addressbook.subscriptions`). Do not describe the
