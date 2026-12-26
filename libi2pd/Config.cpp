@@ -188,7 +188,7 @@ namespace config
 		const bool tuiDefault = true;
 #endif
 		tui.add_options () ("tui.enabled", value<bool> ()->default_value (tuiDefault),
-			"Enable the local read-only TUI IPC channel") ("tui.socket", value<std::string> ()->default_value (""),
+			"Enable local TUI monitoring and administration over IPC") ("tui.socket", value<std::string> ()->default_value (""),
 			"Local TUI IPC endpoint (default: datadir/i2pd-tui.sock; a named pipe is derived from it on Windows)");
 
 		options_description httpproxy ("HTTP Proxy options");

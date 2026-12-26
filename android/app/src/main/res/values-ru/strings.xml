@@ -521,7 +521,7 @@ Defines native Android application resources.
     <string name="torrent_dht">Состояние DHT</string>
     <string name="torrent_loading">Загрузка…</string>
     <string name="torrent_error">Операция с торрентом не удалась: %1$s</string>
-    <string name="torrent_no_session">Сеанс торрентов не настроен. Добавьте раздел торрентов в tunnels.conf и перезапустите роутер.</string>
+    <string name="torrent_no_session">Нет доступных сеансов торрентов. После запуска роутера нажмите «Обновить торренты». Если сеанс не появится, проверьте журналы на наличие ошибок запуска или доступа к хранилищу.</string>
     <string name="torrent_session">Выберите сеанс торрентов</string>
     <plurals name="torrent_count">
         <item quantity="one">Торрент: %1$d</item>

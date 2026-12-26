@@ -533,7 +533,7 @@ Defines native Android application resources.
     <string name="torrent_dht">DHT status</string>
     <string name="torrent_loading">Loading…</string>
     <string name="torrent_error">Torrent operation failed: %1$s</string>
-    <string name="torrent_no_session">No torrent session configured. Add a torrents section to tunnels.conf, then restart the router.</string>
+    <string name="torrent_no_session">No torrent session is available. Tap “Refresh torrents” after the router starts. If no session appears, check the logs for startup or storage errors.</string>
     <string name="torrent_session">Choose torrent session</string>
     <plurals name="torrent_count">
         <item quantity="one">Torrent: %1$d</item>

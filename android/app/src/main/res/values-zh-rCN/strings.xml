@@ -523,7 +523,7 @@ Defines native Android application resources.
     <string name="torrent_dht">DHT 状态</string>
     <string name="torrent_loading">正在加载…</string>
     <string name="torrent_error">种子操作失败：%1$s</string>
-    <string name="torrent_no_session">未配置种子会话。请在 tunnels.conf 中添加 torrents 段，然后重启路由器。</string>
+    <string name="torrent_no_session">没有可用的种子会话。路由器启动后，请点按“刷新种子任务”。如果仍未显示会话，请查看日志中是否有启动或存储错误。</string>
     <string name="torrent_session">选择种子会话</string>
     <plurals name="torrent_count">
         <item quantity="other">种子任务：%1$d</item>
