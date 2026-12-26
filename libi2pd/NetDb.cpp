@@ -1528,8 +1528,7 @@ namespace data
 			return result;
 		}
 
-		LeaseSetReceipt incoming = receipt;
-		if (!leaseSet->IsPublic ()) incoming.receivedAsPublished = false;
+		// LS1 is always public. Only LS2 carries a publication flag.
 		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
 		auto it = m_LeaseSets.find (ident);
 		if (it != m_LeaseSets.end ())
@@ -1541,14 +1540,14 @@ namespace data
 				// Java isNewer(): LS1 uses the earliest lease date; a valid
 				// stored entry is never evicted by an older or replayed
 				// replacement, but its receipt flags still merge.
-				it->second.receipt = MergeLeaseSetReceipt (it->second.receipt, incoming);
+				it->second.receipt = MergeLeaseSetReceipt (it->second.receipt, receipt);
 				if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: LeaseSet is older: ", ident.ToBase32 ());
 				result.outcome = LeaseSetStoreOutcome::Duplicate;
 				result.leaseSet = it->second.leaseSet;
 				return result;
 			}
 		}
-		if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now)) return result;
+		if (!InstallLeaseSetLocked (ident, leaseSet, receipt, now)) return result;
 		if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: LeaseSet added: ", ident.ToBase32 ());
 		result.outcome = LeaseSetStoreOutcome::Installed;
 		result.leaseSet = leaseSet;

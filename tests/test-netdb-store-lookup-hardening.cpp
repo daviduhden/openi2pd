@@ -429,6 +429,16 @@ void TestLeaseSet1StoreAndReplacement ()
 	assert (db.FindLeaseSet (ident) == stored);
 	receipt1 = db.GetLeaseSetReceipt (ident);
 	assert (receipt1 && receipt1->receivedAsPublished && receipt1->receivedAsReply);
+	// A public LS1 received as a reply still needs a publication
+	// receipt before it can answer another router's lookup.
+	NetDb replyFirst;
+	assert (replyFirst.AddLeaseSet (ident, current.data (), current.size (),
+		MakeLeaseSetDatabaseStoreReceipt (true)));
+	auto replyReceipt = replyFirst.GetLeaseSetReceipt (ident);
+	assert (replyReceipt && !replyReceipt->receivedAsPublished && replyReceipt->receivedAsReply);
+	assert (!replyFirst.AddLeaseSet (ident, equal.data (), equal.size ()));
+	replyReceipt = replyFirst.GetLeaseSetReceipt (ident);
+	assert (replyReceipt && replyReceipt->receivedAsPublished && replyReceipt->receivedAsReply);
 	// LS1 GetExpirationTime() includes LEASE_ENDDATE_THRESHOLD; the
 	// netDb freshness helper removes that local margin before applying
 	// Java's 60-second clock fudge.
