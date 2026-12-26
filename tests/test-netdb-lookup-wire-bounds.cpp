@@ -14,6 +14,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <unordered_set>
 #include <vector>
 
@@ -22,7 +23,10 @@
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
 #include "Identity.h"
+#include "LeaseSet.h"
 #include "RouterContext.h"
+#include "Tunnel.h"
+#include "TunnelConfig.h"
 
 // Static wire checks for I2NP DatabaseLookup (type 2) and
 // DatabaseSearchReply (type 3) serialization and parsing. No network,
@@ -114,6 +118,56 @@ void TestLookupDeliveryPrefix ()
 	htobe32buf (payload.data () + 65, UINT32_MAX);
 	assert (ParseDatabaseLookupReplyTunnel (payload) == UINT32_MAX);
 	assert (!CreateLeaseSetDatabaseLookupMsg (MakeHash (1), {}, nullptr, payload.data (), 1));
+}
+
+void TestStoreDeliveryBounds ()
+{
+	struct InvalidPath final : tunnel::ZeroHopsTunnelConfig
+	{
+		uint32_t GetNextTunnelID () const override { return 0; }
+	};
+	const auto invalid = std::make_shared<tunnel::InboundTunnel> (std::make_shared<InvalidPath> ());
+	std::array<uint8_t, 32> key {};
+	assert (!CreateLeaseSetDatabaseLookupMsg (MakeHash (1), {}, invalid, key.data (), 1));
+	assert (!CreateDatabaseStoreMsg (std::shared_ptr<const RouterInfo> {}, 1, invalid));
+
+	// Use a synthetic body to exercise framing independently of
+	// the smaller production LeaseSet limit and signature checks.
+	struct Record final : LocalLeaseSet
+	{
+		using LocalLeaseSet::LocalLeaseSet;
+		mutable std::vector<uint8_t> bytes;
+		size_t declared = 0;
+		uint8_t * GetBuffer () const override { return bytes.data (); }
+		size_t GetBufferLen () const override { return declared; }
+	};
+	auto identity = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD).GetPublic ();
+	auto record = std::make_shared<Record> (identity, nullptr, size_t { 0 });
+	assert (!CreateDatabaseStoreMsg (record));
+	auto path = std::make_shared<tunnel::ZeroHopsInboundTunnel> ();
+	const size_t maxBody = I2NP_MAX_MESSAGE_SIZE - 2 - I2NP_HEADER_SIZE - DATABASE_STORE_HEADER_SIZE - 36;
+	record->bytes.resize (maxBody + 1, 0x5a);
+	record->declared = maxBody;
+	const auto direct = CreateDatabaseStoreMsg (record, 1);
+	if (const auto local = context.GetIdentity ())
+	{
+		AssertHeader (direct, eI2NPDatabaseStore);
+		const auto * route = direct->GetPayload () + DATABASE_STORE_HEADER_SIZE;
+		assert (bufbe32toh (route) == 0);
+		assert (!memcmp (route + 4, local->GetIdentHash (), 32));
+	}
+	else assert (!direct);
+	assert (!CreateDatabaseStoreMsg (record, 1, invalid));
+	auto msg = CreateDatabaseStoreMsg (record, 1, path);
+	assert (msg && msg->len == msg->maxLen);
+	assert (bufbe32toh (msg->GetPayload () + DATABASE_STORE_HEADER_SIZE) == path->GetNextTunnelID ());
+	assert (msg->GetPayload ()[msg->GetPayloadLength () - 1] == 0x5a);
+	record->declared = maxBody + 1;
+	assert (!CreateDatabaseStoreMsg (record, 1, path));
+	assert (CreateDatabaseStoreMsg (record));
+	record->declared = SIZE_MAX;
+	assert (!CreateDatabaseStoreMsg (record));
 }
 
 void TestRouterInfoLookupDirectLayout ()
@@ -325,7 +379,10 @@ void TestDatabaseSearchReplySerialization ()
 int main ()
 {
 	TestLookupFlagConstants ();
+	if (!context.GetRouterInfo ().GetIdentity ())
+		assert (!CreateDatabaseSearchReply (MakeHash (1), {}));
 	TestLookupDeliveryPrefix ();
+	TestStoreDeliveryBounds ();
 	TestRouterInfoLookupDirectLayout ();
 	TestRouterInfoLookupTunnelLayout ();
 	TestExploratoryLookupDirectLayout ();

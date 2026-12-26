@@ -691,6 +691,10 @@ struct DatabaseSearchReply
 
 bool ParseDatabaseSearchReply (const uint8_t * buf, size_t len, DatabaseSearchReply & reply);
 
+/// Store factories borrow immutable records for serialization.
+/// A token without a tunnel requests direct delivery. A supplied
+/// reply tunnel must have a nonzero ID when a token is present.
+/// Return nullptr on missing record data or insufficient space.
 std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::data::RouterInfo> router = nullptr,
 	uint32_t replyToken = 0, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel = nullptr);
 std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (

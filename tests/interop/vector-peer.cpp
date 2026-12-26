@@ -118,23 +118,17 @@ void AppendHexArray (std::string & out, const std::vector<data::IdentHash> & has
 
 bool BuildDatabaseLookup (const uint8_t * payload, size_t len, std::string & out)
 {
-	if (!payload || len < 67) return false;
+	if (!payload) return false;
+	const auto delivery = ParseDatabaseLookupReplyTunnel ({ payload, len });
+	if (!delivery) return false;
 	const data::IdentHash key (payload);
 	const data::IdentHash from (payload + 32);
 	if (key.IsZero () || from.IsZero ()) return false;
 	const uint8_t flags = payload[64];
 	const uint8_t lookupType = flags & DATABASE_LOOKUP_TYPE_FLAGS_MASK;
-	size_t offset = 65;
-	bool hasTunnel = false;
-	uint32_t tunnelID = 0;
-	if (flags & DATABASE_LOOKUP_DELIVERY_FLAG)
-	{
-		if (len < offset + 4 + 2) return false;
-		tunnelID = bufbe32toh (payload + offset);
-		offset += 4;
-		hasTunnel = true;
-	}
-	if (len < offset + 2) return false;
+	const uint32_t tunnelID = *delivery;
+	const bool hasTunnel = tunnelID != 0;
+	size_t offset = hasTunnel ? 69 : 65;
 	const size_t numPeers = bufbe16toh (payload + offset);
 	offset += 2;
 	if (numPeers > DATABASE_LOOKUP_MAX_NUM_PEERS || numPeers > (len - offset) / 32) return false;

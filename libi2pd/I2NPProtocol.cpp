@@ -313,6 +313,8 @@ bool ParseDatabaseSearchReply (const uint8_t * buf, size_t len, DatabaseSearchRe
 std::shared_ptr<I2NPMessage> CreateDatabaseSearchReply (
 	const i2p::data::IdentHash & ident, std::vector<i2p::data::IdentHash> routers)
 {
+	const auto local = context.GetRouterInfo ().GetIdentity ();
+	if (!local) return nullptr;
 	// "num" is one byte. Also keep the whole serialized message inside the
 	// selected I2NP buffer instead of truncating the count field.
 	size_t cnt = std::min<size_t> (routers.size (), DATABASE_SEARCH_REPLY_MAX_NUM_PEERS);
@@ -328,7 +330,7 @@ std::shared_ptr<I2NPMessage> CreateDatabaseSearchReply (
 		memcpy (buf + len, routers[i], 32);
 		len += 32;
 	}
-	memcpy (buf + len, i2p::context.GetRouterInfo ().GetIdentHash (), 32);
+	memcpy (buf + len, local->GetIdentHash (), 32);
 	len += 32;
 	m->len += len;
 	m->FillI2NPMessageHeader (eI2NPDatabaseSearchReply);
@@ -338,8 +340,10 @@ std::shared_ptr<I2NPMessage> CreateDatabaseSearchReply (
 std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::data::RouterInfo> router,
 	uint32_t replyToken, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel)
 {
+	if (replyToken && replyTunnel && !replyTunnel->GetNextTunnelID ()) return nullptr;
 	if (!router) // we send own RouterInfo
 		router = context.GetSharedRouterInfo ();
+	if (!router || !router->GetIdentity ()) return nullptr;
 
 	// Keep one owning snapshot for the whole serialization. GetBuffer()
 	// only returns a raw pointer after releasing m_BufferMutex, so a
@@ -354,11 +358,11 @@ std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::
 	const size_t routerBufferLen = routerBuffer->GetBufferLen ();
 	const uint8_t * routerBufferData = routerBuffer->data ();
 
-	// Select a buffer that can hold the uncompressed RouterInfo too. A
-	// RouterInfo may be up to MAX_RI_BUFFER_SIZE (4096) bytes; a fixed
-	// short-message buffer would otherwise reject valid large RouterInfos
-	// even if compression is not applied.
-	size_t required = DATABASE_STORE_HEADER_SIZE + (replyToken ? 36 : 0) + 2 + routerBufferLen;
+	// Leave room for gzip framing and incompressible data at
+	// the short-message boundary. The compressor also enforces
+	// the actual remaining capacity.
+	if (!routerBufferLen || routerBufferLen > routerBuffer->size ()) return nullptr;
+	const size_t required = DATABASE_STORE_HEADER_SIZE + (replyToken ? 36 : 0) + 2 + routerBufferLen + 64;
 	auto m = NewI2NPMessage (required);
 	if (!m) return nullptr;
 	uint8_t * payload = m->GetPayload ();
@@ -378,9 +382,11 @@ std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::
 		}
 		else
 		{
+			const auto local = context.GetIdentity ();
+			if (!local) return nullptr;
 			memset (buf, 0, 4); // zero tunnelID means direct reply
 			buf += 4;
-			memcpy (buf, context.GetIdentHash (), 32);
+			memcpy (buf, local->GetIdentHash (), 32);
 			buf += 32;
 		}
 	}
@@ -408,24 +414,33 @@ std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::
 	return m;
 }
 
+static std::shared_ptr<I2NPMessage> AllocateLeaseSetStore (size_t body, uint32_t replyToken)
+{
+	const size_t prefix = DATABASE_STORE_HEADER_SIZE + (replyToken ? 36 : 0);
+	// Reserve the transport offset and I2NP header before adding
+	// the caller's length. The largest pool tier is finite.
+	if (!body || body > I2NP_MAX_MESSAGE_SIZE - 2 - I2NP_HEADER_SIZE - prefix) return nullptr;
+	const auto required = prefix + body;
+	auto msg = NewI2NPMessage (required);
+	if (!msg || msg->len > msg->maxLen || required > msg->maxLen - msg->len) return nullptr;
+	return msg;
+}
+
 std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (
 	const i2p::data::IdentHash & storeHash, std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
 {
 	if (!leaseSet) return nullptr;
-	size_t required = DATABASE_STORE_HEADER_SIZE + leaseSet->GetBufferLen ();
-	auto m = NewI2NPMessage (required);
-	if (required > m->maxLen)
-	{
-		LogPrint (eLogError, "I2NP: LeaseSet is too long for DatabaseStore ", leaseSet->GetBufferLen ());
-		return nullptr;
-	}
+	const auto len = leaseSet->GetBufferLen ();
+	const auto * body = leaseSet->GetBuffer ();
+	auto m = AllocateLeaseSetStore (len, 0);
+	if (!m || !body) return nullptr;
 	uint8_t * payload = m->GetPayload ();
 	memcpy (payload + DATABASE_STORE_KEY_OFFSET, storeHash, 32);
 	payload[DATABASE_STORE_TYPE_OFFSET] = leaseSet->GetStoreType (); // 1 for LeaseSet
 	htobe32buf (payload + DATABASE_STORE_REPLY_TOKEN_OFFSET, 0);
 	size_t size = DATABASE_STORE_HEADER_SIZE;
-	memcpy (payload + size, leaseSet->GetBuffer (), leaseSet->GetBufferLen ());
-	size += leaseSet->GetBufferLen ();
+	memcpy (payload + size, body, len);
+	size += len;
 	m->len += size;
 	m->FillI2NPMessageHeader (eI2NPDatabaseStore);
 	return m;
@@ -434,20 +449,18 @@ std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (
 std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::data::LocalLeaseSet> leaseSet,
 	uint32_t replyToken, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel)
 {
-	if (!leaseSet) return nullptr;
+	if (!leaseSet || !leaseSet->GetIdentity ()) return nullptr;
+	if (replyToken && replyTunnel && !replyTunnel->GetNextTunnelID ()) return nullptr;
 	// A non-zero reply token always requires the 4-byte reply tunnel ID
 	// and 32-byte reply gateway. Java's
 	// DatabaseStoreMessage.writeMessageBody() writes a zero tunnel ID plus
 	// the writer's hash when no tunnel is set; omitting the block entirely
 	// would make the receiver treat the first LeaseSet bytes as reply
 	// information.
-	size_t required = DATABASE_STORE_HEADER_SIZE + (replyToken ? 36 : 0) + leaseSet->GetBufferLen ();
-	auto m = NewI2NPMessage (required);
-	if (required > m->maxLen)
-	{
-		LogPrint (eLogError, "I2NP: LeaseSet is too long for DatabaseStore ", leaseSet->GetBufferLen ());
-		return nullptr;
-	}
+	const auto len = leaseSet->GetBufferLen ();
+	const auto * body = leaseSet->GetBuffer ();
+	auto m = AllocateLeaseSetStore (len, replyToken);
+	if (!m || !body) return nullptr;
 	uint8_t * payload = m->GetPayload ();
 	memcpy (payload + DATABASE_STORE_KEY_OFFSET, leaseSet->GetStoreHash (), 32);
 	payload[DATABASE_STORE_TYPE_OFFSET] = leaseSet->GetStoreType (); // LeaseSet or LeaseSet2
@@ -464,14 +477,16 @@ std::shared_ptr<I2NPMessage> CreateDatabaseStoreMsg (std::shared_ptr<const i2p::
 		}
 		else
 		{
+			const auto local = context.GetIdentity ();
+			if (!local) return nullptr;
 			htobe32buf (payload + size, 0); // zero tunnelID means direct reply
 			size += 4;
-			memcpy (payload + size, i2p::context.GetIdentHash (), 32);
+			memcpy (payload + size, local->GetIdentHash (), 32);
 			size += 32;
 		}
 	}
-	memcpy (payload + size, leaseSet->GetBuffer (), leaseSet->GetBufferLen ());
-	size += leaseSet->GetBufferLen ();
+	memcpy (payload + size, body, len);
+	size += len;
 	m->len += size;
 	m->FillI2NPMessageHeader (eI2NPDatabaseStore);
 	return m;
