@@ -5,6 +5,16 @@ and license details.
 
 # Runtime error inventory
 
+## BREW-DEC26 installed formula verification
+
+At `6e9a06989dedb1069a334fbaaeec821579714906`, run 51821724284
+job 160209994472 exited 132 during Linux ARM64 verification. The
+x86_64 sibling 160209994784 succeeded. Both logged the Homebrew
+developer-command warning for style. The earlier 51612713299 failure
+and 51614061005 pass leave the command and cause unresolved. Preserve
+the first probe status and separate output streams with the image
+digest, ELF metadata and CPU report. The formula builds v4.1.0.
+
 ## 4e6aed8d: exact module identity; original worker failure retained
 
 RT-087 persists: Windows run 44749077334/job 136331939592, artifact

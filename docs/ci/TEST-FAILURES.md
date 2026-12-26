@@ -5,6 +5,16 @@ and license details.
 
 # Test failure inventory
 
+## AND-DEC26 runtime service fixture
+
+Run 51821696306, job 160209905410, revision
+`6e9a06989dedb1069a334fbaaeec821579714906` reported one failure in
+309 JVM tests at RuntimeAdminPolicyTest.java line 723. Four distinct
+valid services survive filtering, including I2PControl. The later
+duplicate fixture also exceeded 1024 characters before parsing.
+Check first-valid flags and the exact boundary plus one in the next
+manual Android run. Device and signing skips provide no coverage.
+
 ## REL-400 Android argument checker
 
 The Perl gate also reported tools/scripts/check-workflows.pl line 1010

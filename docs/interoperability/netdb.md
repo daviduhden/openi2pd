@@ -7,6 +7,26 @@ openi2pd: interoperable netDb.
 
 # netDb
 
+## DB-DEC26 reply routing
+
+Java 2.14.1 `DatabaseLookupMessage.java` reads a TunnelId when bit 0
+is present and writes the bit for a supplied tunnel. Its constructor
+requires 1 through 0xffffffff. Native netDb and the vector peer reject
+truncated prefixes and flagged zero IDs. Native callers with a supplied
+path refuse zero before serialization. A direct lookup omits the ID.
+In contrast, `DatabaseStoreMessage.java` writes and accepts zero for
+direct acknowledgment when a token is present. The gateway remains
+mandatory. See the [I2NP specification](https://i2p.net/en/docs/specs/i2np/).
+
+Pending mixed-network scenario on private netid 42. Run Java and native
+requesters against each floodfill implementation with synthetic identities.
+Observe direct and tunneled lookup replies and token-bearing store
+acknowledgments at the selected gateway. Confirm that a flagged zero
+lookup yields no direct reply. Repeat after tunnel replacement. Record
+the four outcomes independently of the parser tests.
+
+## Storage and selection
+
 - RouterInfo and LeaseSet storage enforce canonical artifact names,
   identity-hash binding, signature verification and freshness before
   publication.

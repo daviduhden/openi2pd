@@ -10,6 +10,16 @@ Documents project documentation.
 
 # Master TODO
 
+## December 26 lookup and storage follow-up
+
+- DB-DEC26 and LS-DEC26 — Implemented / static. Pending CI compilation
+  and Pending CI tests for routing, framing and lookup key retirement.
+- SNARK-009 and AND-DEC26 — Pending CI tests for SAF selection,
+  handle ownership and runtime service snapshots. Exercise process death
+  after a failed commit with both possible persisted mappings.
+- BREW-DEC26 — CI failure. Identify the ARM64 verification command
+  and cause using the new bounded probe. See docs/BUILD-REGRESSIONS.md.
+
 ## 2026-12-22 static hardening continuation
 
 - DOC-2026-12-22 — Implemented / static; Pending CI compilation; Pending CI

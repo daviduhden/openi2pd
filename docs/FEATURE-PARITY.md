@@ -10,6 +10,14 @@ Documents project documentation.
 
 # I2P Java functional parity matrix
 
+## December 26 delivery follow-up
+
+DB-DEC26 aligns flagged DatabaseLookup tunnel validation with Java
+2.14.1 and preserves intentional direct DatabaseStore replies.
+LS-DEC26 protects credentials during asynchronous lookup. Both remain
+Pending CI compilation and Pending CI tests. See the
+[netDb comparison](interoperability/netdb.md).
+
 ## 4.1.0 stabilization
 
 No parity status advances on a version bump. openi2pd 4.1.0 is a hardening

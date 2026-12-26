@@ -7,6 +7,24 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## December 26 follow-up
+
+The SHA identifies the integrated implementation before tracking edits.
+Record the actual published SHA separately when approved. A changed
+implementation requires revalidation.
+
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+|---|---|---|---|---|---|---|---|
+| DB-DEC26 | Database delivery | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | build-linux-openssl3.yml, build-linux-openssl4.yml, build-openbsd.yml, build-windows.yml | Linux, OpenBSD, Windows | P0 | Lookup and store boundary tests | AWAITING_SUPERVISOR_APPROVAL |
+| LS-DEC26 | LeaseSet credentials | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | validation.yml | Linux sanitizers | P0 | Cache, abandoned handler and request retirement | AWAITING_SUPERVISOR_APPROVAL |
+| AND-DEC26 | Runtime services | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | build-android.yml | Android JVM | P0 | Four rows and 1024-character cap | AWAITING_SUPERVISOR_APPROVAL |
+| SNARK-009 | SAF | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | build-android.yml with android_ui=true | API 29 x86_64 | P0 | Ambiguous grant commit and native handle isolation | AWAITING_SUPERVISOR_APPROVAL |
+| BREW-DEC26 | Installed formula | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | homebrew-formula.yml | Linux ARM64 and x86_64 | P1 | Resolve repeated exit 132 | AWAITING_SUPERVISOR_APPROVAL |
+| DB-DEC26-REF | Vector peer | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | build-linux.yml | Linux | P1 | Compare typed DLM corpus and negative cases | AWAITING_SUPERVISOR_APPROVAL |
+| AK-DEC26 | Agent knowledge | 7a06bd20140068ffcd3111ef1ecdfce2b3946fe0 | agent-maintenance.yml, validation.yml | Linux | P2 | Check skills, policy and CI contracts | AWAITING_SUPERVISOR_APPROVAL |
+
+## Earlier campaigns
+
 The entries below are **Awaiting supervisor approval**. No development
 agent may dispatch, rerun or cancel these workflows. Static inspection
 and source-contract checks are not dynamic validation. Record the exact

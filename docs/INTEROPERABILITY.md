@@ -10,6 +10,13 @@ Documents project documentation.
 
 # I2P Java interoperability audit
 
+## December 26 routing audit
+
+DB-DEC26 compares Java 2.14.1 delivery flags and tunnel identifiers in
+both directions. The native vector reader now shares the delivery
+parser with netDb. The [netDb test plan](interoperability/netdb.md)
+separates static wire review from outstanding live exchanges.
+
 ## 4.1.0 compatibility gates
 
 Status: **Validated by CI on `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa`.**

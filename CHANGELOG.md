@@ -9,6 +9,13 @@ openi2pd: Changelog.
 
 ## Unreleased
 
+### Database routing and Android storage (Implemented / static)
+
+- Reject invalid reply tunnels, bound LeaseSet store serialization
+  and scrub queued encrypted lookup credentials on retirement.
+- Keep ambiguous SAF selections unavailable until process restart
+  and check document ownership before native reads, writes and closes.
+
 ### December 26 static parity and hardening continuation (Implemented / static; Pending CI compilation; Pending CI tests)
 
 - Adapted reviewed upstream `7ef6f67f` (30-second monotonic pending inbound

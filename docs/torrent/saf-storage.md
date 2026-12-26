@@ -7,6 +7,15 @@ Explains native piece IO, bounded Binder capabilities and remaining recovery wor
 -->
 # Android SAF payload storage
 
+During selection or detach the client masks the affected root until
+the preference commit succeeds and the cached authorization retires.
+An ambiguous commit keeps that selection unavailable and freezes grant
+mutations and deferred releases until process restart. Other selections
+remain readable. The next process reads the persisted map. Operators
+should check the resulting selection before retrying. Existing handles
+are separate capabilities. Native reads, writes and closes require
+membership in the issuing payload's live handle set.
+
 The exact positional transfer pump is shared with framework-free JVM fixtures
 in `TorrentSafTransfer`. It checks cancellation before each positive fragment,
 rejects EOF/zero/invalid progress and never refreshes a deadline or retries a

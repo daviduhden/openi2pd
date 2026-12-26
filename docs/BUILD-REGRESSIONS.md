@@ -7,6 +7,18 @@ openi2pd: Build regressions.
 
 # Build and runtime regressions
 
+## December 26 static follow-up
+
+- AND-DEC26 corrects the [Android service fixture](ci/TEST-FAILURES.md).
+- BREW-DEC26 adds [ARM64 process evidence](ci/RUNTIME-ERRORS.md).
+  The cause remains open.
+- LS-DEC26 found two compile risks by inspection on fd7241f7f.
+  The vector assignment in Destination passed a pointer and a length
+  to an iterator-pair overload. The blind-cache and encrypted freshness
+  fixtures used SecureBytes outside its namespace. Use the owning type
+  throughout lookup and qualify the test references. Rebuild all native
+  lanes before claiming a compiler result.
+
 Use this index with the cumulative [compiler errors](ci/COMPILATION-ERRORS.md),
 [compiler warnings](ci/COMPILATION-WARNINGS.md), [build patterns](ci/COMPILATION-PATTERNS.md),
 [runtime errors](ci/RUNTIME-ERRORS.md), [test failures](ci/TEST-FAILURES.md)

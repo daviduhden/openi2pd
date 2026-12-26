@@ -7,6 +7,27 @@ openi2pd: Functional parity continuation.
 
 # Continuation state
 
+## December 26 follow-up through 7a06bd20
+
+On 2026-12-26 both i2pgit and the GitHub mirror resolved stable
+`i2p-2.14.1` (2026-11-04) to the commit below. The separate read-only
+reference clone at `/var/tmp/openi2pd-ref-fd7241f7f` used the existing
+GitHub checkout after a fresh network clone exhausted its temporary
+quota. Read Java objects by commit. No Java build ran.
+
+| Area | Static change | Next evidence |
+|---|---|---|
+| DB-DEC26 | TunnelConfig, I2NPProtocol, NetDb, NetDbRequests and vector-peer share nonzero tunnel semantics. Store sizing accounts for headers. | test-tunnel-build-records, test-netdb-lookup-wire-bounds and swapped floodfill roles |
+| LS-DEC26 | Destination and I2CP retain lookup credentials in SecureBytes | test-blind-cache, test-i2cp-blinding-info and test-leaseset-encrypted-freshness under sanitizers |
+| AND-DEC26 | RuntimeAdminPolicyTest follows the four JNI rows and parser cap | Android JVM suite |
+| SNARK-009 | TorrentSafStorage fences uncertain mappings. SafPayload limits operations to owned IDs. | TorrentSafStorageTest, source mutations and real provider recovery |
+| BREW-DEC26 | Homebrew verification captures the installed image and probe status | Diagnose recurrent ARM64 exit 132 before closing |
+
+These are static changes. See [pending approvals](../ci/PENDING-VALIDATIONS.md).
+The preexisting proxy and tunnel work remains outside this snapshot.
+Continue with live-equivalent synthetic delivery fixtures, SAF recovery
+after process death and the [remaining work](remaining-work.md).
+
 ## Objective
 
 Reach verified native functional equivalence with stable I2P Java
@@ -28,9 +49,9 @@ policy and no-desktop-JVM rule.
   authorized here). Java 2.14.1 publishes I2P API/netdb version `0.9.71`;
   the current worktree `libi2pd/version.h` advertises `0.9.71` on
   network ID 2, while historical 4.1.0 artifacts used `0.9.70`.
-  Historical 4.1.0 used IPC protocol 6; the current worktree uses IPC
-  protocol 7 (fixed-router-file reads), with older frames still
-  decodable per type.
+  Historical 4.1.0 used IPC protocol 6. Version 7 added fixed router
+  file reads. Version 8 adds Sybil report listing and retains earlier
+  frame limits by version.
 - Upstream i2pd `openssl` reviewed range:
   `af5ec421baad000ac53c080e4f651529c3c81f05` through
   `faa91061690f7f404bc018d1d5c02379f6a3b83f` (read-only); `e44dd08`

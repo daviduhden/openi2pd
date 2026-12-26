@@ -103,6 +103,11 @@ peer or add a hidden external checkout. The reference is for reading only.
   protocol requirement justifies it.
 
 ## Known issues and decisions
+
+- DatabaseLookup bit 0 requires a nonzero TunnelId. DatabaseStore
+  with a reply token encodes zero for an intentional direct route.
+  Test the absent route and a supplied invalid tunnel separately.
+  Include the two-byte offset and I2NP header in capacity checks.
 For NTCP2 Options, seed a nondefault policy before testing short or
 absent blocks. Compare pointer and span failure outputs separately.
 

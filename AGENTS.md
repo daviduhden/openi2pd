@@ -10,6 +10,14 @@ Documents project documentation.
 
 # Subagent operating instructions
 
+## Reply routing and storage authority
+
+Review absent routes separately from explicitly invalid tunnel IDs.
+Check the production parser and differential peer together. For Android
+storage, distinguish a persisted selection, a root issued by the broker
+and a handle registered by a particular native payload. Verify all three
+before attributing a failed operation to provider behavior.
+
 This file is for agents working in this repository. It is not user-facing
 documentation.
 

@@ -130,6 +130,11 @@ run Gradle, install an APK or run a device test.
   artifact path, not an extra ABI filter alone.
 
 ## Known issues and decisions
+
+- SharedPreferences can expose edits in memory before commit returns.
+  Exercise failed replacement and detach while readers query cached
+  roots. Check local handle membership under the payload lock before
+  entering JNI, independently of numeric and broker generation checks.
 - Check the dev/uhden/i2pd root in every source set and the Java 25
   probe. Match the router suffix in JNI, Binder, XML, shrinker rules,
   reports and test fixture producers. Keep existing Intent tokens.

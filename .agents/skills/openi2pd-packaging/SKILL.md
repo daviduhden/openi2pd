@@ -223,6 +223,11 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+- For Homebrew verification failures, compare the PATH executable
+  with the installed keg, retain image and CPU metadata and isolate
+  the bounded version probe. Exit 132 alone cannot identify a faulting
+  instruction or establish a CPU feature mismatch.
+
 Review every Inno Setup userappdata entry in both directions. A
 non-overwriting installation still registers new files for deletion.
 Preserve operator edits through uninstall with uninsneveruninstall and

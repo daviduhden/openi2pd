@@ -10,6 +10,13 @@ Documents project documentation.
 
 # Roadmap
 
+## December 26 verification dependencies
+
+DB-DEC26 and LS-DEC26 require swapped Java/native floodfill and client
+roles after native boundary tests. SNARK-009 requires Android provider
+and restart evidence. Keep BREW-DEC26 open independently of router
+builds because the tap uses the published archive.
+
 ## First stable release on main
 
 The first stable release, openi2pd 4.0.0, was published on December 21,

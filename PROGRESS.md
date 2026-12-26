@@ -10,6 +10,21 @@ Documents project documentation.
 
 # Progress log
 
+## December 26 routing, credential and storage follow-up
+
+Based on fd7241f7f. DB-DEC26 covers nonzero tunnel generation, lookup
+delivery parsing and store framing (e9ebad36, 7a06bd20). LS-DEC26
+retains client credentials in cleansing owners (bf48e553).
+AND-DEC26 adjusts the service fixture (3921ec20). SNARK-009 fences
+ambiguous preference writes and checks native handle ownership
+(8adbe368, e5bc9115). BREW-DEC26 adds image and probe evidence
+(c5d25429, 058417cf). See docs/parity/CONTINUATION.md.
+
+Implemented / static. Pending CI compilation and Pending CI tests.
+The preexisting proxy, tunnel and maintenance edits remain outside
+these commits. CodeQL default setup still reports configured, so the
+commits remain local.
+
 Chronological, append-only record. New sessions should read this file first,
 then `TODO.md` and `ROADMAP.md`, then verify the code state.
 
