@@ -14,6 +14,9 @@
 #ifndef SOCKS5_H__
 #define SOCKS5_H__
 
+#include <array>
+#include <cstdint>
+#include <cstring>
 #include <string>
 #include <memory>
 #include <vector>
@@ -53,13 +56,21 @@ namespace transport
 	/// by the reads. No authentication method is implemented.
 	template <typename Socket, typename Handler> void Socks5ReadReply (Socket & s, Handler handler)
 	{
-		auto readbuff = std::make_shared<std::vector<int8_t>> (258); // max possible
+		// The first read consumes ATYP and one address octet. For a
+		// domain that octet is an unsigned length. The remaining read
+		// covers at most 255 name bytes and the two-byte bound port.
+		auto readbuff = std::make_shared<std::array<uint8_t, 255 + 2>> ();
 		boost::asio::async_read (s, boost::asio::buffer (readbuff->data (), 5),
 			boost::asio::transfer_all (), // read 4 bytes of header + first byte of address
-			[readbuff, &s, handler] (const boost::system::error_code & ec, std::size_t /*transferred*/)
+			[readbuff, &s, handler] (const boost::system::error_code & ec, std::size_t headerBytes)
 			{
 				if (!ec)
 				{
+					if (headerBytes != 5 || (*readbuff)[0] != SOCKS5_VER || (*readbuff)[2] != 0)
+					{
+						handler (boost::asio::error::make_error_code (boost::asio::error::invalid_argument));
+						return;
+					}
 					if ((*readbuff)[1] == SOCKS5_REPLY_SUCCESS)
 					{
 						size_t len = 0;
@@ -67,17 +78,17 @@ namespace transport
 						{
 						case SOCKS5_ATYP_IPV4: len = 3; break; // address length 4 bytes
 						case SOCKS5_ATYP_IPV6: len = 15; break; // address length 16 bytes
-						case SOCKS5_ATYP_NAME: len += (*readbuff)[4]; break; // first byte of address is length
+						case SOCKS5_ATYP_NAME: len = (*readbuff)[4]; break;
 						default:;
 						}
-						if (len)
+						if (len && len <= readbuff->size () - 2)
 						{
 							len += 2; // port
 							boost::asio::async_read (s, boost::asio::buffer (readbuff->data (), len),
 								boost::asio::transfer_all (),
-								[readbuff, handler] (const boost::system::error_code & ec, std::size_t /*transferred*/)
+								[readbuff, handler, len] (const boost::system::error_code & bodyError, std::size_t bodyBytes)
 								{
-									if (!ec)
+									if (!bodyError && bodyBytes == len)
 										handler (boost::system::error_code ()); // success
 									else
 										handler (boost::asio::error::make_error_code (
@@ -201,10 +212,9 @@ namespace transport
 	{
 		static const uint8_t methodSelection[3] = { SOCKS5_VER, 0x01, 0x00 }; // 1 method, no auth
 		boost::asio::async_write (s, boost::asio::buffer (methodSelection, 3), boost::asio::transfer_all (),
-			[&s, ep, handler] (const boost::system::error_code & ec, std::size_t transferred)
+			[&s, ep, handler] (const boost::system::error_code & writeError, std::size_t)
 			{
-				(void)transferred;
-				if (!ec)
+				if (!writeError)
 				{
 					auto readbuff = std::make_shared<std::vector<uint8_t>> (2);
 					boost::asio::async_read (s, boost::asio::buffer (*readbuff), boost::asio::transfer_all (),
@@ -212,7 +222,7 @@ namespace transport
 						{
 							if (!ec)
 							{
-								if (transferred == 2 && (*readbuff)[1] == 0x00) // no auth
+								if (transferred == 2 && (*readbuff)[0] == SOCKS5_VER && (*readbuff)[1] == 0x00)
 									Socks5Connect (s, ep, handler);
 								else
 									handler (
@@ -223,7 +233,7 @@ namespace transport
 						});
 				}
 				else
-					handler (ec);
+					handler (writeError);
 			});
 	}
 

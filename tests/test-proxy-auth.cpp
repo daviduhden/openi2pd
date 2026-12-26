@@ -41,6 +41,7 @@
 #include "HTTPProxy.h"
 #include "Identity.h"
 #include "SOCKS.h"
+#include "Socks5.h"
 #include "io-context-drain.h"
 
 namespace
@@ -614,6 +615,72 @@ void TestStreamingExit ()
 	assert (tooLong.Start (Mode::Connect, "example.org", 80) == Step::Write);
 	assert (tooLong.Feed (std::string (4096, 'a')) == Step::Read);
 	assert (tooLong.Feed (std::string (4096, 'b')) == Step::Failed);
+}
+
+// Exercise the shared transport reader with half-closed loopback
+// input. A short frame must complete with an error. A valid reply
+// must leave the first application byte for the next consumer.
+void TestSocksTransportReply ()
+{
+	using namespace std::string_view_literals;
+	using boost::asio::ip::tcp;
+	auto check = [] (std::string wire, bool success, bool negotiate = false)
+	{
+		boost::asio::io_context io;
+		tcp::acceptor listener (io, tcp::endpoint (boost::asio::ip::address_v4::loopback (), 0));
+		tcp::socket client (io);
+		client.connect (listener.local_endpoint ());
+		auto server = listener.accept ();
+		if (success) wire.push_back ('!');
+		boost::asio::write (server, boost::asio::buffer (wire));
+		server.shutdown (tcp::socket::shutdown_send);
+
+		std::optional<boost::system::error_code> result;
+		auto complete = [&result] (const boost::system::error_code & ec)
+		{
+			assert (!result);
+			result = ec;
+		};
+		if (negotiate)
+			i2p::transport::Socks5Handshake (client, tcp::endpoint (boost::asio::ip::address_v4::loopback (), 80),
+				complete);
+		else
+			i2p::transport::Socks5ReadReply (client, complete);
+		io.run ();
+		assert (result.has_value ());
+		assert ((!*result) == success);
+		if (success)
+		{
+			char next = 0;
+			assert (boost::asio::read (client, boost::asio::buffer (&next, 1)) == 1);
+			assert (next == '!');
+		}
+	};
+	const std::string ipv4 ("\x05\x00\x00\x01\x7f\x00\x00\x01\x01\xbb"sv);
+	check (std::string ("\x05\x00"sv) + ipv4, true, true);
+	check (std::string ("\x04\x00"sv) + ipv4, false, true);
+	check (std::string ("\x05\x00\x00\x04"sv) + std::string (18, '\0'), true);
+	for (const auto length : {1, 127, 128, 254, 255})
+	{
+		std::string reply ("\x05\x00\x00\x03"sv);
+		reply.push_back (static_cast<char> (length));
+		reply.append (static_cast<std::size_t> (length), 'a');
+		reply += "\x01\xbb"sv;
+		check (reply, true);
+		reply.pop_back ();
+		check (reply, false);
+	}
+	check (std::string ("\x05\x00\x00\x03\x00\x01\xbb"sv), false);
+	check (std::string ("\x05\x00\x00\x01"sv), false);
+	auto invalid = ipv4;
+	invalid[0] = '\x04';
+	check (invalid, false);
+	invalid = ipv4;
+	invalid[2] = '\x01';
+	check (invalid, false);
+	invalid = ipv4;
+	invalid[3] = '\x7f';
+	check (invalid, false);
 }
 
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
@@ -1350,6 +1417,7 @@ int main ()
 	TestBlockedClearnetTargets ();
 	TestSocksFieldBounds ();
 	TestSocksUserPass ();
+	TestSocksTransportReply ();
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
 	TestSocksAsyncPaths ();
 #endif
