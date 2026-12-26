@@ -571,6 +571,13 @@ endforeach()
 # and a rejected SYN is answered.
 file(READ "${PROJECT_ROOT}/libi2pd_client/SAM.h" sam_header)
 file(READ "${PROJECT_ROOT}/libi2pd_client/SAM.cpp" sam_source)
+file(READ "${PROJECT_ROOT}/daemon/I2PControlHandlers.cpp" admin_handlers)
+if(admin_handlers MATCHES "remote_endpoint" OR
+   NOT admin_handlers MATCHES "socket->GetConnectedPeer" OR
+   NOT sam_source MATCHES "newSocket->m_ConnectedPeer = ep" OR
+   NOT sam_source MATCHES "socket->m_ConnectedPeer = ep")
+  message(FATAL_ERROR "SAM administration must read peer snapshots for both connection directions")
+endif()
 file(READ "${PROJECT_ROOT}/libi2pd/Streaming.h" streaming_header)
 file(READ "${PROJECT_ROOT}/libi2pd/Streaming.cpp" streaming_source)
 file(READ "${PROJECT_ROOT}/libi2pd/Datagram.h" datagram_header)

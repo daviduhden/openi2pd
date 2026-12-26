@@ -33,6 +33,7 @@
 #include <functional>
 #include <thread>
 #include <mutex>
+#include <optional>
 #include <memory>
 #include <algorithm>
 #include <boost/asio.hpp>
@@ -1081,6 +1082,13 @@ namespace client
 		~SAMSocket ();
 
 		Socket_t & GetSocket () { return m_Socket; };
+		/// Copy the connected peer without touching the service socket.
+		/// Pending forwards have no peer until connect succeeds.
+		std::optional<Socket_t::endpoint_type> GetConnectedPeer () const
+		{
+			std::lock_guard lock (m_IDMutex);
+			return m_ConnectedPeer;
+		}
 		void ReceiveHandshake ();
 		void SetSocketType (SAMSocketType socketType) { m_SocketType = socketType; };
 		SAMSocketType GetSocketType () const { return m_SocketType; };
@@ -1275,8 +1283,9 @@ namespace client
 		std::deque<OutputBuffer> m_WriteQueue; // SAM service thread only
 		bool m_IsWriting; // SAM service thread only
 
-		SAMSocketType m_SocketType;
-		mutable std::mutex m_IDMutex; // protects m_ID for ListSockets() readers
+		std::atomic<SAMSocketType> m_SocketType;
+		mutable std::mutex m_IDMutex; // protects ID and peer snapshots
+		std::optional<Socket_t::endpoint_type> m_ConnectedPeer;
 		std::string m_ID; // nickname
 		bool m_IsSilent;
 		bool m_IsAccepting; // armed acceptor/forwarder owns the streaming acceptor

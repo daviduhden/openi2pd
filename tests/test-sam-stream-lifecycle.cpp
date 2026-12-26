@@ -597,6 +597,9 @@ void TestSAMUnknownCommands ()
 		io_context io;
 		SamTestClient client (io, endpoint);
 		client.Handshake ();
+		const auto connected = bridge.ListSockets ("");
+		assert (connected.size () == 1);
+		assert (connected.front ()->GetConnectedPeer () == client.socket.local_endpoint ());
 		client.Write ("bogus op DESTINATION=privatekeymaterial PASSWORD=hunter2\nPING\n");
 		const auto first = client.ReadLine ();
 		assert (first
@@ -926,9 +929,11 @@ void TestSAMAcceptOwnership ()
 	auto acceptor = std::make_shared<SAMSocket> (bridge);
 	Access::ConfigureAcceptor (*acceptor, "test", 0);
 	Access::OpenSocket (*acceptor);
+	assert (!acceptor->GetConnectedPeer ());
 	bridge.AddSocket (acceptor);
 	Access::AcceptOnService (*acceptor, stream);
 	assert (acceptor->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated);
+	assert (!acceptor->GetConnectedPeer ());
 	for (int i = 0; i < 32 && bridge.GetService ().poll_one () != 0; ++i)
 	{
 	}

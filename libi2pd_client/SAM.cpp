@@ -220,7 +220,7 @@ namespace client
 	{
 		// Terminate is idempotent and may be re-entered by CloseSession() ->
 		// CloseStreams() -> Terminate() for the same socket.
-		auto previousType = m_SocketType;
+		const auto previousType = m_SocketType.load ();
 		if (previousType == SAMSocketType::eSAMSocketTypeTerminated) return;
 		m_SocketType = SAMSocketType::eSAMSocketTypeTerminated;
 		ResetAllDatagramReceivers ();
@@ -3070,7 +3070,7 @@ namespace client
 				}
 			});
 		newSocket->GetSocket ().async_connect (ep,
-			[weakSelf, newSocket, stream, silent, version] (const boost::system::error_code & ecode)
+			[weakSelf, newSocket, stream, silent, version, ep] (const boost::system::error_code & ecode)
 			{
 				newSocket->m_Timer.cancel ();
 				if (newSocket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated)
@@ -3087,6 +3087,10 @@ namespace client
 					if (forwarder && forwarder->m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
 						forwarder->Terminate ("SAM: forward connect failed");
 					return;
+				}
+				{
+					std::lock_guard lock (newSocket->m_IDMutex);
+					newSocket->m_ConnectedPeer = ep;
 				}
 				if (!silent)
 				{
@@ -3968,6 +3972,7 @@ namespace client
 					LogPrint (eLogDebug, "SAM: New connection from ", ep);
 					try
 					{
+						socket->m_ConnectedPeer = ep;
 						AddSocket (socket);
 						socket->ReceiveHandshake ();
 					}

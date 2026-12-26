@@ -716,9 +716,12 @@ namespace client
 
 				for (const auto & socket : sam->ListSockets (it.first))
 				{
+					const auto peer = socket->GetConnectedPeer ();
+					const auto socketType = socket->GetSocketType ();
+					if (!peer || socketType == SAMSocketType::eSAMSocketTypeTerminated) continue;
 					boost::property_tree::ptree stream;
-					stream.put ("type", (int)socket->GetSocketType ());
-					stream.put ("peer", i2p::util::net::FormatEndpoint (socket->GetSocket ().remote_endpoint ()));
+					stream.put ("type", static_cast<int> (socketType));
+					stream.put ("peer", i2p::util::net::FormatEndpoint (*peer));
 
 					sam_session_sockets.push_back (std::make_pair ("", stream));
 				}
