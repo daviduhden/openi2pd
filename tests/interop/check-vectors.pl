@@ -263,6 +263,21 @@ sub check_java_citation {
     return;
 }
 
+sub check_i2np_checksum {
+    my ( $payload, $checksum, $expected ) = @_;
+    my $want = hex substr( sha256_hex($payload), 0, 2 );
+    if ( ref($expected) eq 'HASH' && exists $expected->{checksum_valid}
+        && !$expected->{checksum_valid} )
+    {
+        return sprintf( 'expected checksum mismatch but header matches %02x', $want )
+          if $checksum == $want;
+        return;
+    }
+    return sprintf( 'checksum %02x != SHA-256 prefix %02x', $checksum, $want )
+      if $checksum != $want;
+    return;
+}
+
 sub check_i2np_fixture {
     my ( $c, $bytes, $expectation ) = @_;
     my @errors;
@@ -280,19 +295,7 @@ sub check_i2np_fixture {
         if ( $expectation eq 'accept' ) {
             push @errors, "declared size $size != payload " . length($payload)
               if $size != length($payload);
-            my $want = hex substr( sha256_hex($payload), 0, 2 );
-            my $ev = $c->{expect}{value};
-            my $expect_bad_checksum
-              = ref($ev) eq 'HASH' && exists $ev->{checksum_valid} && !$ev->{checksum_valid};
-            if ($expect_bad_checksum) {
-                push @errors, sprintf( 'expected checksum mismatch but header matches %02x', $want )
-                  if $chk == $want;
-            }
-            else {
-                push @errors,
-                  sprintf( 'checksum %02x != SHA-256 prefix %02x', $chk, $want )
-                  if $chk != $want;
-            }
+            push @errors, check_i2np_checksum( $payload, $chk, $c->{expect}{value} );
         }
         my $ev = $c->{expect}{value};
         if ( $expectation eq 'accept' && ref($ev) eq 'HASH' ) {
@@ -401,8 +404,8 @@ sub run_binary {
         );
         $input = File::Spec->rel2abs( $temp->filename );
         binmode $temp;
-        print {$temp} $bytes or die "write: $!";
-        close $temp           or die "close: $!";
+        print {$temp} $bytes or croak "write: $!";
+        close $temp           or croak "close: $!";
         1;
     } or return ( undef, "cannot stage decoded fixture input: $@" );
     my $pid = open my $ph, '-|', $bin, '--case', $c->{id}, $input

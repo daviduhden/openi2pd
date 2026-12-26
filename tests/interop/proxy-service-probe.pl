@@ -71,7 +71,7 @@ sub valid_b32 {
 
 sub valid_negative_target {
     my ($host) = @_;
-    return 0 unless defined $host && length($host) <= 64;
+    return 0 if !defined $host || length($host) > 64;
     return 1 if $host eq 'localhost';
     my @octets = $host =~ /\A
         ([0-9]{1,3}) \. ([0-9]{1,3}) \. ([0-9]{1,3}) \. ([0-9]{1,3})
@@ -80,6 +80,11 @@ sub valid_negative_target {
     for my $octet (@octets) {
         return 0 if $octet > 255;
     }
+    return allowed_negative_network(@octets);
+}
+
+sub allowed_negative_network {
+    my @octets = @_;
     return 1 if $octets[0] == 127 || $octets[0] == 10;
     return 1 if $octets[0] == 172 && $octets[1] >= 16 && $octets[1] <= 31;
     return 1 if $octets[0] == 192 && $octets[1] == 168;
@@ -92,23 +97,23 @@ sub valid_negative_target {
 
 sub remaining {
     my ($deadline) = @_;
-    my $left = $deadline - time();
-    return $left > 0 ? $left : 0;
+    my $seconds_left = $deadline - time();
+    return $seconds_left > 0 ? $seconds_left : 0;
 }
 
 sub nap_short {
     my ($deadline) = @_;
-    my $left = remaining($deadline);
-    return if $left <= 0;
-    select(undef, undef, undef, $left > 0.5 ? 0.5 : $left);
+    my $seconds_left = remaining($deadline);
+    return if $seconds_left <= 0;
+    Time::HiRes::sleep($seconds_left > 0.5 ? 0.5 : $seconds_left);
     return;
 }
 
 sub connect_loopback {
     my ($port, $deadline) = @_;
-    my $left = remaining($deadline);
-    return if $left <= 0;
-    my $timeout = $left > 2 ? 2 : 1;
+    my $seconds_left = remaining($deadline);
+    return if $seconds_left <= 0;
+    my $timeout = $seconds_left > 2 ? 2 : 1;
     my $sock = IO::Socket::INET->new(
         PeerAddr => '127.0.0.1',
         PeerPort => $port,
@@ -124,9 +129,9 @@ sub connect_loopback {
 # I/O failure, and -3 when the bounded buffer would exceed its limit.
 sub fill_buffer {
     my ($sock, $buffer_ref, $deadline, $limit) = @_;
-    my $left = remaining($deadline);
-    return -2 if $left <= 0;
-    my $wait = $left > 0.25 ? 0.25 : $left;
+    my $seconds_left = remaining($deadline);
+    return -2 if $seconds_left <= 0;
+    my $wait = $seconds_left > 0.25 ? 0.25 : $seconds_left;
     my $select = IO::Select->new($sock);
     my @ready = $select->can_read($wait);
     return 0 unless @ready;
@@ -147,9 +152,9 @@ sub write_all {
     my $offset = 0;
     my $length = length($data);
     while ($offset < $length) {
-        my $left = remaining($deadline);
-        return 0 if $left <= 0;
-        my $wait = $left > 0.25 ? 0.25 : $left;
+        my $seconds_left = remaining($deadline);
+        return 0 if $seconds_left <= 0;
+        my $wait = $seconds_left > 0.25 ? 0.25 : $seconds_left;
         my $select = IO::Select->new($sock);
         my @ready = $select->can_write($wait);
         next unless @ready;
@@ -204,7 +209,7 @@ sub read_line_buf {
     return;
 }
 
-sub read_http_response {
+sub read_http_headers {
     my ($sock, $deadline) = @_;
     my ($header, $rest) =
       read_until_marker($sock, "\r\n\r\n", $deadline, 65536);
@@ -230,38 +235,22 @@ sub read_http_response {
             $headers{$name} = $value;
         }
     }
+    return ($status, \%headers, $rest);
+}
+
+sub read_http_response {
+    my ($sock, $deadline) = @_;
+    my ($status, $fields, $rest) = read_http_headers($sock, $deadline);
+    return (undef, undef) unless defined $status;
     my $body = '';
-    my $encoding = $headers{'transfer-encoding'} // '';
-    my $length = $headers{'content-length'};
+    my $encoding = $fields->{'transfer-encoding'} // '';
+    my $length = $fields->{'content-length'};
     if ($encoding =~ / (?: ^ | , ) \s* chunked \b /ix) {
-        my $buffer = $rest // '';
-        my $total = 0;
-        while (1) {
-            my $line = read_line_buf($sock, \$buffer, $deadline, 128);
-            return (undef, undef) unless defined $line;
-            $line =~ s/ \r? \n \z //x;
-            $line =~ s/ ; .* \z //x;
-            return (undef, undef) unless $line =~ /\A [0-9A-Fa-f]{1,8} \z/x;
-            my $size = hex $line;
-            return (undef, undef)
-              if $size > 65536 || $total + $size > 65536;
-            last if $size == 0;
-            my $chunk = read_exact_buf($sock, \$buffer, $size, $deadline, 65536);
-            return (undef, undef) unless defined $chunk;
-            my $end = read_exact_buf($sock, \$buffer, 2, $deadline, 65536);
-            return (undef, undef) unless defined $end && $end eq "\r\n";
-            $body .= $chunk;
-            $total += $size;
-        }
-        while (1) {
-            my $trailer = read_line_buf($sock, \$buffer, $deadline, 1024);
-            return (undef, undef) unless defined $trailer;
-            last if $trailer eq "\r\n" || $trailer eq "\n";
-        }
+        $body = read_chunked_body($sock, $deadline, $rest // '');
+        return (undef, undef) unless defined $body;
     }
     elsif (defined $length) {
-        return (undef, undef)
-          unless $length =~ /\A [0-9]{1,6} \z/x && $length <= 65536;
+        return (undef, undef) if $length !~ /\A [0-9]{1,6} \z/x || $length > 65536;
         my $buffer = $rest // '';
         if ($length > 0) {
             $body =
@@ -278,7 +267,33 @@ sub read_http_response {
         }
         $body = $buffer;
     }
-    return ($status, \%headers, $body);
+    return ($status, $fields, $body);
+}
+
+sub read_chunked_body {
+    my ($sock, $deadline, $buffer) = @_;
+    my $body = '';
+    while (1) {
+        my $line = read_line_buf($sock, \$buffer, $deadline, 128);
+        return unless defined $line;
+        $line =~ s/ \r? \n \z //x;
+        $line =~ s/ ; .* \z //x;
+        return unless $line =~ /\A [0-9A-Fa-f]{1,8} \z/x;
+        my $size = hex $line;
+        return if length($body) + $size > 65536;
+        last if $size == 0;
+        my $chunk = read_exact_buf($sock, \$buffer, $size, $deadline, 65536);
+        return unless defined $chunk;
+        my $end = read_exact_buf($sock, \$buffer, 2, $deadline, 65536);
+        return unless defined $end && $end eq "\r\n";
+        $body .= $chunk;
+    }
+    while (1) {
+        my $trailer = read_line_buf($sock, \$buffer, $deadline, 1024);
+        return unless defined $trailer;
+        last if $trailer eq "\r\n" || $trailer eq "\n";
+    }
+    return $body;
 }
 
 sub attempt_http_proxy {
@@ -305,16 +320,16 @@ sub attempt_http_proxy {
 sub probe_http_proxy {
     my ($proxy_port, $dest_host, $dest_port, $token, $seconds) = @_;
     my $deadline = time() + $seconds;
-    my $last = 'deadline';
+    my $failure_reason = 'deadline';
     while (remaining($deadline) > 0) {
         my $result =
           attempt_http_proxy($proxy_port, $dest_host, $dest_port, $token,
             $deadline);
         ok_probe('http-proxy') if $result eq 'ok';
-        $last = $result;
+        $failure_reason = $result;
         nap_short($deadline);
     }
-    fail_probe('http-proxy', $last);
+    fail_probe('http-proxy', $failure_reason);
     return;
 }
 
@@ -340,7 +355,7 @@ sub attempt_http_negative {
 sub probe_http_negative {
     my ($proxy_port, $target_host, $target_port, $seconds, $side) = @_;
     my $deadline = time() + $seconds;
-    my $last = 'deadline';
+    my $failure_reason = 'deadline';
     while (remaining($deadline) > 0) {
         my $result =
           attempt_http_negative($proxy_port, $target_host, $target_port,
@@ -352,10 +367,10 @@ sub probe_http_negative {
             ok_probe("http-negative status=$1");
         }
         fail_probe('http-negative', 'status') if $result eq 'unexpected';
-        $last = $result;
+        $failure_reason = $result;
         nap_short($deadline);
     }
-    fail_probe('http-negative', $last);
+    fail_probe('http-negative', $failure_reason);
     return;
 }
 
@@ -449,16 +464,16 @@ sub attempt_socks_positive {
 sub probe_socks_positive {
     my ($proxy_port, $dest_host, $dest_port, $token, $seconds) = @_;
     my $deadline = time() + $seconds;
-    my $last = 'deadline';
+    my $failure_reason = 'deadline';
     while (remaining($deadline) > 0) {
         my $result =
           attempt_socks_positive($proxy_port, $dest_host, $dest_port, $token,
             $deadline);
         ok_probe('socks') if $result eq 'ok';
-        $last = $result;
+        $failure_reason = $result;
         nap_short($deadline);
     }
-    fail_probe('socks', $last);
+    fail_probe('socks', $failure_reason);
     return;
 }
 
@@ -485,7 +500,7 @@ sub attempt_socks_negative {
 sub probe_socks_negative {
     my ($proxy_port, $target_host, $target_port, $seconds, $side) = @_;
     my $deadline = time() + $seconds;
-    my $last = 'deadline';
+    my $failure_reason = 'deadline';
     while (remaining($deadline) > 0) {
         my $result =
           attempt_socks_negative($proxy_port, $target_host, $target_port,
@@ -496,10 +511,10 @@ sub probe_socks_negative {
             ok_probe("socks-negative reply=$1");
         }
         fail_probe('socks-negative', 'accepted') if $result eq 'unexpected';
-        $last = $result;
+        $failure_reason = $result;
         nap_short($deadline);
     }
-    fail_probe('socks-negative', $last);
+    fail_probe('socks-negative', $failure_reason);
     return;
 }
 
@@ -521,14 +536,14 @@ sub attempt_tcp_tunnel {
 sub probe_tcp_tunnel {
     my ($port, $token, $seconds) = @_;
     my $deadline = time() + $seconds;
-    my $last = 'deadline';
+    my $failure_reason = 'deadline';
     while (remaining($deadline) > 0) {
         my $result = attempt_tcp_tunnel($port, $token, $deadline);
         ok_probe('tcp-tunnel') if $result eq 'ok';
-        $last = $result;
+        $failure_reason = $result;
         nap_short($deadline);
     }
-    fail_probe('tcp-tunnel', $last);
+    fail_probe('tcp-tunnel', $failure_reason);
     return;
 }
 
@@ -607,20 +622,19 @@ sub serve_tcp {
     return;
 }
 
-@ARGV >= 2 or usage_fail();
-my $mode = shift @ARGV;
-
-if ($mode eq 'serve-http' || $mode eq 'serve-tcp') {
-    @ARGV == 2 or usage_fail();
-    my ($port, $token) = @ARGV;
+sub run_service {
+    my ($serve, @args) = @_;
+    @args == 2 or usage_fail();
+    my ($port, $token) = @args;
     usage_fail() unless valid_port($port) && valid_token($token);
-    serve_http($port, $token) if $mode eq 'serve-http';
-    serve_tcp($port, $token);
+    return $serve->($port, $token);
 }
-elsif ($mode eq 'http-proxy' || $mode eq 'socks') {
-    @ARGV == 6 or usage_fail();
+
+sub run_positive {
+    my ($probe, @args) = @_;
+    @args == 6 or usage_fail();
     my ($proxy_host, $proxy_port, $dest_host, $dest_port, $token, $seconds) =
-      @ARGV;
+      @args;
     usage_fail()
       unless $proxy_host eq '127.0.0.1'
       && valid_port($proxy_port)
@@ -628,24 +642,24 @@ elsif ($mode eq 'http-proxy' || $mode eq 'socks') {
       && valid_port($dest_port)
       && valid_token($token)
       && valid_deadline($seconds);
-    if ($mode eq 'http-proxy') {
-        probe_http_proxy($proxy_port, $dest_host, $dest_port, $token, $seconds);
-    }
-    probe_socks_positive($proxy_port, $dest_host, $dest_port, $token, $seconds);
+    return $probe->($proxy_port, $dest_host, $dest_port, $token, $seconds);
 }
-elsif ($mode eq 'tcp-tunnel') {
-    @ARGV == 4 or usage_fail();
-    my ($local_host, $port, $token, $seconds) = @ARGV;
+
+sub run_tunnel {
+    @_ == 4 or usage_fail();
+    my ($local_host, $port, $token, $seconds) = @_;
     usage_fail()
       unless $local_host eq '127.0.0.1'
       && valid_port($port)
       && valid_token($token)
       && valid_deadline($seconds);
-    probe_tcp_tunnel($port, $token, $seconds);
+    return probe_tcp_tunnel($port, $token, $seconds);
 }
-elsif ($mode eq 'http-negative' || $mode eq 'socks-negative') {
-    @ARGV == 6 or usage_fail();
-    my ($proxy_host, $proxy_port, $target_host, $target_port, $seconds, $side) = @ARGV;
+
+sub run_negative {
+    my ($probe, @args) = @_;
+    @args == 6 or usage_fail();
+    my ($proxy_host, $proxy_port, $target_host, $target_port, $seconds, $side) = @args;
     usage_fail()
       unless $proxy_host eq '127.0.0.1'
       && ($side eq "native" || $side eq "java")
@@ -653,11 +667,19 @@ elsif ($mode eq 'http-negative' || $mode eq 'socks-negative') {
       && valid_negative_target($target_host)
       && valid_port($target_port)
       && valid_deadline($seconds);
-    if ($mode eq 'http-negative') {
-        probe_http_negative($proxy_port, $target_host, $target_port, $seconds, $side);
-    }
-    probe_socks_negative($proxy_port, $target_host, $target_port, $seconds, $side);
+    return $probe->($proxy_port, $target_host, $target_port, $seconds, $side);
 }
-else {
-    usage_fail();
-}
+
+my %dispatch = (
+    'serve-http'     => sub { return run_service(\&serve_http, @_) },
+    'serve-tcp'      => sub { return run_service(\&serve_tcp, @_) },
+    'http-proxy'     => sub { return run_positive(\&probe_http_proxy, @_) },
+    'socks'          => sub { return run_positive(\&probe_socks_positive, @_) },
+    'tcp-tunnel'     => \&run_tunnel,
+    'http-negative'  => sub { return run_negative(\&probe_http_negative, @_) },
+    'socks-negative' => sub { return run_negative(\&probe_socks_negative, @_) },
+);
+@ARGV >= 2 or usage_fail();
+my $mode = shift @ARGV;
+exists $dispatch{$mode} or usage_fail();
+$dispatch{$mode}->(@ARGV);

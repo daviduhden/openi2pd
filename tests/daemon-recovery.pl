@@ -59,14 +59,17 @@ my ( $binary, $seconds, $previous ) = @ARGV;
 die "usage: daemon-recovery.pl /absolute/path/to/i2pd 60|1800 [previous]\n"
   unless ( @ARGV == 2 || @ARGV == 3 ) && $binary =~ m{ \A/ }x && -f $binary && -x _
   && $seconds =~ / \A(?:60|1800)\z /x;
-if ( defined $previous ) {
+sub check_previous_executable {
+    my ( $previous_path, $candidate_path ) = @_;
     die "invalid previous executable\n"
-      unless $previous =~ m{ \A/ }x && -f $previous && -x _;
-    my @old = stat $previous;
-    my @new = stat $binary;
+      unless $previous_path =~ m{ \A/ }x && -f $previous_path && -x _;
+    my @old = stat $previous_path;
+    my @new = stat $candidate_path;
     die "distinct executables required\n"
-      unless @old && @new && ( $old[0] != $new[0] || $old[1] != $new[1] );
+      if !@old || !@new || ( $old[0] == $new[0] && $old[1] == $new[1] );
+    return;
 }
+check_previous_executable( $previous, $binary ) if defined $previous;
 die "Linux unprivileged user required\n" if $^O ne 'linux' || $> == 0;
 # The syntax inventory also runs on Windows. Resolve Linux-only
 # clock and process primitives after the platform check.
