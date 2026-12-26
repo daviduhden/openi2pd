@@ -1467,6 +1467,72 @@ assert_present("${mixed_script}" "java.library.path"
   "Mixed-router script must pass the jbigi library path to the Java router")
 assert_present("${mixed_script}" "--trust.enabled=true --trust.routers=\"$java_hash\""
   "Mixed-router native must trust the sole Java peer so it publishes reachable status")
+read_required("${PROJECT_ROOT}/tests/interop/I2PTunnelExchange.java"
+  tunnel_proxy_exchange)
+foreach(tunnel_proxy_pin IN ITEMS
+    "router.networkID"
+    "router.reseedDisable"
+    "router.blocklist.enable"
+    "i2np.allowLocal"
+    "i2np.udp.status"
+    "TunnelController"
+    "httpserver"
+    "httpclient"
+    "sockstunnel"
+    "destinationB32")
+  assert_present("${tunnel_proxy_exchange}" "${tunnel_proxy_pin}"
+    "I2PTunnel interop helper must retain isolated Java tunnel setup")
+endforeach()
+assert_absent("${tunnel_proxy_exchange}" "portOpen("
+  "I2PTunnel interop helper must not probe Java NTCP2 with connect/close")
+read_required("${PROJECT_ROOT}/tests/interop/tunnel-proxy-exchange.sh"
+  tunnel_proxy_script)
+foreach(tunnel_proxy_script_pin IN ITEMS
+    "--netid=42"
+    "reseed.disable = true"
+    "addressbook.enabled = false"
+    "--httpproxy.enabled=0 --socksproxy.enabled=0"
+    "--trust.enabled=true --trust.routers=\"$java_hash\""
+    "TUNNEL_PROXY_OK")
+  assert_present("${tunnel_proxy_script}" "${tunnel_proxy_script_pin}"
+    "I2PTunnel interop script must keep loopback isolation and matrix verdict")
+endforeach()
+read_required("${PROJECT_ROOT}/tests/interop/proxy-service-probe.pl"
+  tunnel_proxy_probe)
+foreach(tunnel_proxy_probe_pin IN ITEMS
+    "PeerAddr => '127.0.0.1'"
+    "valid_b32"
+    "http-negative"
+    "socks-negative"
+    "PROXY_PROBE_OK")
+  assert_present("${tunnel_proxy_probe}" "${tunnel_proxy_probe_pin}"
+    "I2PTunnel proxy probe must remain loopback-only and allowlisted")
+endforeach()
+read_required("${PROJECT_ROOT}/.github/workflows/build-linux.yml" build_linux_workflow)
+foreach(helper IN ITEMS mixed_exchange tunnel_proxy_exchange)
+  assert_present("${${helper}}" "props.setProperty(\"time.disabled\", \"true\")"
+    "Mixed Java routers must disable NTP")
+  assert_present("${${helper}}" "props.setProperty(\"i2np.upnp.enable\", \"false\")"
+    "Mixed Java routers must disable UPnP")
+endforeach()
+foreach(driver IN ITEMS mixed_script tunnel_proxy_script)
+  assert_present("${${driver}}" "nettime.enabled = false" "Disable native NTP")
+  assert_present("${${driver}}" "upnp.enabled = false" "Disable native UPnP")
+endforeach()
+foreach(driver IN ITEMS mixed-router-exchange tunnel-proxy-exchange)
+  string(REPLACE "\\\n" " " joined "${build_linux_workflow}")
+  if(NOT joined MATCHES
+      "sudo ip netns exec interop /usr/bin/setpriv [^\n]*--no-new-privs [^\n]*timeout --kill-after=30s [0-9]+s tests/interop/${driver}[.]sh")
+    message(FATAL_ERROR "Run ${driver} unprivileged in the isolated network")
+  endif()
+endforeach()
+foreach(tunnel_workflow_pin IN ITEMS
+    "tunnel-proxy-interop:"
+    "buildI2PTunnelJars"
+    "tests/interop/tunnel-proxy-exchange.sh")
+  assert_present("${build_linux_workflow}" "${tunnel_workflow_pin}"
+    "Manual Linux workflow must build and run the I2PTunnel/proxy interop matrix")
+endforeach()
 read_required("${PROJECT_ROOT}/libi2pd/Destination.h" destination_header)
 assert_present("${destination_header}" "void Start () override;"
   "RunnableClientDestination::Start must carry override")

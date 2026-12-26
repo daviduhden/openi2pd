@@ -77,6 +77,10 @@ public final class MixedRouterExchange {
         props.setProperty("router.floodfillParticipant", "true");
         props.setProperty("router.hideFloodfillParticipant", "false");
         props.setProperty("router.reseedDisable", "true");
+        // A private network ID alone does not disable host discovery
+        // or time synchronization. Apply this on every router start.
+        props.setProperty("time.disabled", "true");
+        props.setProperty("i2np.upnp.enable", "false");
         // The reference installer resource blocklist includes the bogon
         // 127.0.0.0/8 range; disable it for this isolated loopback test.
         props.setProperty("router.blocklist.enable", "false");

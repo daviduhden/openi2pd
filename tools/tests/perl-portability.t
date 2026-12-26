@@ -157,6 +157,7 @@ my @scripts = (
     'tools/tests/fixtures/signal-child.pl',
     'tests/interop/hex-to-binary.pl',
     'tests/interop/sam-stream-send.pl',
+    'tests/interop/proxy-service-probe.pl',
     sort @perl_modules,
 );
 

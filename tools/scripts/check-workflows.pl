@@ -1049,7 +1049,8 @@ sub opt_in_errors {
     my %input_gate = (
         'build-linux.yml' =>
           { 'system-openssl-floor' => 'linux_floor_toolchains',
-            'mixed-interop' => 'java_mixed_interop' },
+            'mixed-interop' => 'java_mixed_interop',
+            'tunnel-proxy-interop' => 'java_mixed_interop' },
         'build-android.yml' =>
           { 'android-ui' => 'android_ui', 'android-sign' => 'sign_release' },
         'validation.yml' => { 'perl-quality' => 'perl_style' },

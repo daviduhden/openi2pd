@@ -55,6 +55,8 @@ printf '%s\n' \
 	'ipv4 = true' \
 	'ipv6 = false' \
 	'nat = false' \
+	'nettime.enabled = false' \
+	'upnp.enabled = false' \
 	'reservedrange = false' \
 	'tunneldiversity = false' \
 	'floodfill = true' \

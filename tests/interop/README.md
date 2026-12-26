@@ -85,6 +85,9 @@ optional checkout may be supplied independently.
 | `vectors/malformed/` | Checked-in invalid inputs that Java rejects. |
 | `vectors/README.md` | Case schema and C++ harness contract. |
 | `templates/` | Deterministic rules that contain no wire keys/signatures; documentation for future test targets, not parsed by `check-vectors.pl`. |
+| `I2PTunnelExchange.java` | Isolated Java 2.14.1 router and real I2PTunnel server/proxy/client harness for the proxy matrix. |
+| `tunnel-proxy-exchange.sh` | POSIX `sh` orchestrator for the bidirectional mixed Java/native I2PTunnel proxy matrix. |
+| `proxy-service-probe.pl` | Bounded loopback-only HTTP/SOCKS/TCP probe and local backend fixture. |
 
 ## Quick start (static only)
 
@@ -172,6 +175,146 @@ The separate array overload attempts to copy 256 bytes from a typed
 Only that exact array exception is classified as a producer divergence.
 A returned array must match in full. Keep the stream assertions mandatory
 and the native truncation and expired offline tests independent.
+
+## Isolated I2PTunnel and proxy exchange (not executed)
+
+`tests/interop/tunnel-proxy-exchange.sh`, `I2PTunnelExchange.java` and
+`proxy-service-probe.pl` prepare a separate bidirectional I2PTunnel/proxy
+matrix. The helpers and probe are **implemented / static** and **not executed**
+for the current tree; this is prepared manual-CI coverage, not a compatibility
+validation. The manual `tunnel-proxy-interop` job in `.github/workflows/build-linux.yml`
+is gated by `java_mixed_interop`, and the workflow, Perl/CMake inventory and
+static isolation contracts are prepared; the matrix remains unexecuted.
+
+### Java build prerequisites
+
+Build the pinned Java 2.14.1 reference outside the checkout. The existing
+mixed-router job builds `buildCore` and `buildrouter`; this lane additionally
+needs the streaming and I2PTunnel jars and the `gnu-getopt.jar` runtime jar when
+the reference build produces it:
+
+```sh
+reference="$RUNNER_TEMP/i2p-java-2.14.1"
+build="$RUNNER_TEMP/i2p-java-build"
+classes="$RUNNER_TEMP/tunnel-proxy-classes"
+rm -rf "$build" "$classes"
+cp -a "$reference" "$build"
+chmod -R u+w "$build"
+(cd "$build" && ant -q buildCore buildrouter buildStreaming buildI2PTunnelJars)
+classpath="$classes:$build/build/i2p.jar:$build/build/router.jar"
+classpath="$classpath:$build/build/mstreaming.jar:$build/build/streaming.jar"
+classpath="$classpath:$build/build/i2ptunnel.jar"
+if [ -f "$build/build/gnu-getopt.jar" ]; then
+  classpath="$classpath:$build/build/gnu-getopt.jar"
+fi
+mkdir -p "$classes"
+javac -proc:none -encoding UTF-8 -cp "$classpath" \
+  -d "$classes" tests/interop/I2PTunnelExchange.java
+```
+
+The build host needs the JDK, `ant`, `gettext`, `perl`, `git` and
+`ca-certificates` already used by the manual Linux workflow. The reference
+checkout remains read-only; build in a writable copy outside the repository.
+`MixedRouterExchange.java` is not needed by this script; the helper implements
+its own `prepare`, `run`, `seed` and `b32` modes.
+
+### Manual invocation
+
+```sh
+chmod +x tests/interop/tunnel-proxy-exchange.sh
+timeout --kill-after=30s 1200s tests/interop/tunnel-proxy-exchange.sh \
+  "$PWD/build-tunnel-proxy/i2pd" "$reference" "$classpath" java
+```
+
+The fifth optional argument overrides the probe path (default: the sibling
+`proxy-service-probe.pl`). Use an `i2pd` built with default proxy, client and
+server-tunnel support (the opt-in CI job builds `build-tunnel-proxy/i2pd`).
+The script owns the fixed loopback port set
+28601-28602, 28611-28612, 28654-28655, 28701-28702, 28711-28713, 28801-28802
+and 28811-28813; those ports must be free. All temporary router trees, keys,
+configurations, markers and backend PID state live under
+`${RUNNER_TEMP:-${TMPDIR:-/tmp}}/openi2pd-tunnel-proxy.*` with mode `0700` and
+are removed by the `EXIT`/`INT`/`TERM` trap. No private key is written into the
+repository, passed as a command-line argument or printed. Synthetic key files
+use mode `0600` (`SecureFileOutputStream` or the native private atomic writer)
+for Ed25519 signing. LeaseSet2 encryption is explicitly restricted to ECIES
+X25519 (`option.i2cp.leaseSetEncType=4` on Java and `i2cp.leaseSetEncType=4`
+on native) so no ML-KEM parameter set is negotiated; native identities also use
+the X25519 certificate (`cryptotype=4`).
+
+### Matrix
+
+Both routers run on private network ID 42 with only `127.0.0.1` listeners and
+seeded mutual RouterInfo files. Native address book persistence/subscriptions are disabled,
+while Java uses empty `hosts.txt`/`clients.config` with no subscriptions or
+console loaded; outproxies, SAM, BOB, TUI and I2PControl are disabled. All
+application targets are `.b32.i2p`; no public DNS, TLS outproxy or clearnet
+connection is used. The Java router stays on its startup throttle window
+before the native router starts, matching `mixed-router-exchange.sh`.
+
+| Case | Path | Verified payload |
+|---|---|---|
+| `native-http-proxy-to-java-http` | local probe -> native HTTP proxy -> Java `I2PTunnelHTTPServer` -> Java loopback HTTP backend | exact HTTP body `openi2pd-java-http-ok\n` |
+| `native-socks-to-java-tcp` | local probe -> native SOCKS proxy -> Java `I2PTunnelServer` -> Java loopback TCP backend | exact TCP line `PONG openi2pd-java-tcp-ok\n` |
+| `native-client-to-java-tcp` | local probe -> native `I2PTunnelClient` -> Java `I2PTunnelServer` -> Java loopback TCP backend | exact TCP line `PONG openi2pd-java-tcp-ok\n` |
+| `java-http-proxy-to-native-http` | local probe -> Java `I2PTunnelHTTPClient` -> native `I2PTunnelHTTPServer` -> native loopback HTTP backend | exact HTTP body `openi2pd-native-http-ok\n` |
+| `java-socks-to-native-tcp` | local probe -> Java `I2PSOCKSTunnel` -> native `I2PTunnelServer` -> native loopback TCP backend | exact TCP line `PONG openi2pd-native-tcp-ok\n` |
+| `java-client-to-native-tcp` | local probe -> Java `I2PTunnelClient` -> native `I2PTunnelServer` -> native loopback TCP backend | exact TCP line `PONG openi2pd-native-tcp-ok\n` |
+
+Each side also has six negative controls: its HTTP proxy and SOCKS proxy must
+refuse loopback `127.0.0.1`, private `10.0.0.1` (explicit target block in both
+implementations) and documentation clearnet `192.0.2.1` (rejected because no
+outproxy is configured). Loopback and private targets require HTTP 403 and
+SOCKS5 reply 2. With no outproxy, the documentation address requires HTTP
+502 and SOCKS5 reply 8 on native, HTTP 503 and SOCKS5 reply 2 on Java.
+The probe connects only to the loopback proxy. Both mixed jobs run as the
+runner user in a network namespace with only a loopback interface.
+
+The probe uses bounded 64 KiB response/line limits, 150-second positive and
+30-second negative deadlines, and retries failed attempts only within that
+absolute deadline. Its standard output
+is allowlisted to `PROXY_PROBE_OK` plus a fixed mode name and optional numeric
+HTTP status/SOCKS reply code; remote response text, payloads, paths and errors
+are never echoed. Script progress lines are `MATRIX_CASE <name>` and the final
+success line is `TUNNEL_PROXY_OK`. On failure the script prints bounded log
+heads/tails to stderr and exits nonzero; the disposable tree is still deleted.
+
+The probe also provides `serve-http` and `serve-tcp` loopback backend modes for
+the native service tunnels. The Java helper runs equivalent bounded loopback
+HTTP/TCP backends internally so the Java-published services are real server
+tunnels from the Java reference tree, not synthetic peers.
+
+### Limits and coordination notes
+
+- This lane exercises the Java 2.14.1 `I2PTunnel` and proxy implementations on one
+  isolated loopback host; it is not a public-network, TLS, UDP, IRC, torrent or
+  device test and does not contact Java peers outside the seeded pair.
+- Java 2.14.1 rejects a destination key certificate whose encryption type is
+  not `ELGAMAL_2048` in `CreateSessionMessage` (`proposal 145` unsupported), so
+  the persistent Java key files use the standard Ed25519 destination
+  certificate while `option.i2cp.leaseSetEncType=4` restricts LeaseSet2
+  encryption to ECIES X25519. Java `startHttpClient()` does not pass a
+  private key file to `runHttpClient()`, so the Java HTTP proxy destination is
+  transient Ed25519 with the same X25519-only LeaseSet2 option; the helper
+  leaves `persistentClientKey` unset for that tunnel. Java server tunnels,
+  Java SOCKS, Java client tunnel and all native tunnels/proxies use persistent
+  synthetic key files in the disposable tree; native key files use Ed25519
+  signing with the X25519 identity certificate.
+- The helper's `run` mode waits for the native service destinations in a
+  private control file after starting its two server tunnels, then starts
+  the Java HTTP proxy, SOCKS proxy and client tunnel. Native `tunconf` sections
+  are written only after the Java destination marker is present.
+- Integration prepared: `.github/workflows/build-linux.yml` has the opt-in
+  `tunnel-proxy-interop` job (`java_mixed_interop`, OpenSSL 3.x/4.x) that
+  builds Java `buildI2PTunnelJars`, compiles `I2PTunnelExchange.java` and runs
+  `tunnel-proxy-exchange.sh`; `tools/tests/perl-portability.t` and
+  `tools/CMakeLists.txt` include `proxy-service-probe.pl`; and
+  `tests/check-build-system.cmake` and
+  `tools/scripts/check-workflows.pl` pin the harness, isolation, gate and
+  inventory. Each positive/negative invocation is exactly the `run_probe`
+  line in `tunnel-proxy-exchange.sh`; the script returns zero only after all
+  eighteen probes print `PROXY_PROBE_OK` and `TUNNEL_PROXY_OK`. Integration is
+  static only; no workflow or probe was executed.
 
 ## Java 2.14.1 ECDSA SU3 exchange
 

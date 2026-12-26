@@ -286,3 +286,29 @@ contract rather than a Java-peer fixture: typed values must traverse the
 service worker, reach the existing daemon admin queue, reject out-of-range
 input and never invoke JNI on the main thread. Gradle/device execution remains
 manual CI only.
+
+## 11. I2PTunnel and proxy matrix (prepared, not executed)
+
+These rows describe the isolated loopback matrix implemented statically by
+`tests/interop/tunnel-proxy-exchange.sh`, `I2PTunnelExchange.java` and
+`proxy-service-probe.pl`. Both routers use private netid 42, seeded mutual
+RouterInfo files and `127.0.0.1` listeners; native address book persistence/
+subscriptions, reseed, outproxies, SAM, BOB, TUI and I2PControl are disabled,
+and Java uses empty hosts/clients config without subscriptions or console.
+Targets are `.b32.i2p` only. Synthetic keys use persistent Ed25519 files with
+LeaseSet2 encryption restricted to ECIES X25519 for Java server/SOCKS/client
+tunnels and native tunnels/proxies; the Java HTTP proxy remains transient
+because its client path ignores a key file. None of these rows has been
+executed or promoted to passing status. The opt-in
+`tunnel-proxy-interop` job, Perl/CMake inventory and static isolation pins are
+prepared; only manual execution remains pending.
+
+| Scenario | Status | Java source / harness | Native target and assertion |
+|---|---|---|---|
+| `i2ptunnel-native-http-proxy-to-java-http` | Dynamic pending (prepared, not executed) | `I2PTunnelExchange.java`, Java 2.14.1 `I2PTunnelHTTPServer` and loopback HTTP backend | Native `HTTPProxy` -> Java server tunnel -> Java loopback HTTP backend; exact body `openi2pd-java-http-ok\n` through `proxy-service-probe.pl http-proxy`. |
+| `i2ptunnel-native-socks-to-java-tcp` | Dynamic pending (prepared, not executed) | Java `I2PTunnelServer` TCP tunnel and loopback TCP backend | Native `SOCKSProxy` -> Java TCP service; exact `PONG openi2pd-java-tcp-ok\n` through `proxy-service-probe.pl socks`. |
+| `i2ptunnel-native-client-to-java-tcp` | Dynamic pending (prepared, not executed) | Java `I2PTunnelServer` TCP tunnel | Native `I2PTunnelClient` -> Java TCP service; exact `PONG openi2pd-java-tcp-ok\n` through `proxy-service-probe.pl tcp-tunnel`. |
+| `i2ptunnel-java-http-proxy-to-native-http` | Dynamic pending (prepared, not executed) | Java `I2PTunnelHTTPClient` and Java router | Native `I2PTunnelHTTPServer` -> native loopback HTTP backend; exact body `openi2pd-native-http-ok\n` through `proxy-service-probe.pl http-proxy`. |
+| `i2ptunnel-java-socks-to-native-tcp` | Dynamic pending (prepared, not executed) | Java `I2PSOCKSTunnel` and Java router | Native `I2PTunnelServer` TCP tunnel -> native loopback TCP backend; exact `PONG openi2pd-native-tcp-ok\n` through `proxy-service-probe.pl socks`. |
+| `i2ptunnel-java-client-to-native-tcp` | Dynamic pending (prepared, not executed) | Java `I2PTunnelClient` and Java router | Native `I2PTunnelServer` TCP tunnel -> native loopback TCP backend; exact `PONG openi2pd-native-tcp-ok\n` through `proxy-service-probe.pl tcp-tunnel`. |
+| `i2ptunnel-proxy-negative-rejection` | Dynamic pending (prepared, not executed) | Java `I2PTunnelHTTPClient`, `I2PSOCKSTunnel`; native `HTTPProxy`, `SOCKSProxy` | Six negative controls per side for loopback `127.0.0.1`, private `10.0.0.1` and documentation clearnet `192.0.2.1` with no outproxy: require the implementation-specific HTTP and SOCKS5 refusal codes in the matrix. |

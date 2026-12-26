@@ -25,7 +25,7 @@ on:
         type: boolean
         default: false
       java_mixed_interop:
-        description: Run isolated Java 2.14.1 and native mixed-router I2CP payload exchange
+        description: Run isolated Java 2.14.1 and native mixed-router I2CP and I2PTunnel/proxy exchanges
         type: boolean
         default: false
 
@@ -420,7 +420,7 @@ jobs:
       - name: Install Java router build and runtime tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends ant gettext perl git ca-certificates
+          sudo apt-get install -y --no-install-recommends ant gettext perl git ca-certificates iproute2 util-linux
       - name: Clone current I2P Java comparison reference
         run: |
           git -c init.defaultBranch=main init --quiet "$RUNNER_TEMP/i2p-java"
@@ -470,5 +470,111 @@ jobs:
           set -euo pipefail
           classpath="$RUNNER_TEMP/mixed-classes:$RUNNER_TEMP/i2p-java-build/build/i2p.jar:$RUNNER_TEMP/i2p-java-build/build/router.jar"
           chmod +x tests/interop/mixed-router-exchange.sh
-          timeout --kill-after=30s 900s tests/interop/mixed-router-exchange.sh \
+          # Only loopback exists in this namespace. Drop privileges
+          # before restoring tool paths or running repository code.
+          sudo ip netns add interop
+          trap 'sudo ip netns delete interop' EXIT
+          sudo ip -n interop link set lo up
+          # Java NetMonitor ignores 127/8. Give lo a TEST-NET host
+          # address only, with no external interface or gateway.
+          sudo ip -n interop addr add 198.51.100.1/32 dev lo scope host
+          sudo ip netns exec interop /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$HOME" PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" \
+            LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:?}" \
+            timeout --kill-after=30s 900s tests/interop/mixed-router-exchange.sh \
             "$PWD/build-mixed/i2pd" "$RUNNER_TEMP/i2p-java" "$classpath" java
+
+  tunnel-proxy-interop:
+    name: Mixed Java/native I2PTunnel and proxy exchange (OpenSSL ${{ matrix.major }}.x)
+    if: ${{ inputs.java_mixed_interop }}
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [3, 4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Java I2PTunnel build and runtime tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ant gettext perl git ca-certificates iproute2 util-linux
+      - name: Clone current I2P Java comparison reference
+        run: |
+          git -c init.defaultBranch=main init --quiet "$RUNNER_TEMP/i2p-java"
+          git -C "$RUNNER_TEMP/i2p-java" remote add origin https://github.com/i2p/i2p.i2p.git
+          git -C "$RUNNER_TEMP/i2p-java" fetch --depth 1 origin \
+            refs/tags/i2p-2.14.1:refs/tags/i2p-2.14.1
+          git -C "$RUNNER_TEMP/i2p-java" checkout --detach refs/tags/i2p-2.14.1
+          chmod -R a-w "$RUNNER_TEMP/i2p-java"
+      - name: Validate current comparison reference
+        env:
+          I2P_JAVA_REFERENCE: ${{ runner.temp }}/i2p-java
+        run: |
+          tests/interop/check-reference.sh
+      - name: Install native OpenSSL toolchain
+        uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax
+        with:
+          openssl: openssl@${{ matrix.major }}
+      - name: Build Java 2.14.1 I2PTunnel and native router
+        env:
+          INTEROP_MAJOR: ${{ matrix.major }}
+        run: |
+          set -euo pipefail
+          "$OPENSSL_ROOT_DIR/bin/openssl" version
+          java -version
+          javac -version
+          ant -version
+          reference="$RUNNER_TEMP/i2p-java"
+          build="$RUNNER_TEMP/i2p-java-build"
+          classes="$RUNNER_TEMP/tunnel-proxy-classes"
+          rm -rf "$build" "$classes"
+          cp -a "$reference" "$build"
+          chmod -R u+w "$build"
+          (cd "$build" && ant -q buildCore buildrouter buildI2PTunnelJars)
+          mkdir -p "$classes"
+          classpath="$build/build/i2p.jar:$build/build/router.jar:$build/build/mstreaming.jar:$build/build/streaming.jar:$build/build/i2ptunnel.jar"
+          for library in "$build/build/gnu-getopt.jar" "$build/core/java/build/gnu-getopt.jar"; do
+            if [ -f "$library" ]; then
+              classpath="$classpath:$library"
+              break
+            fi
+          done
+          javac -proc:none -encoding UTF-8 -cp "$classpath" \
+            -d "$classes" tests/interop/I2PTunnelExchange.java
+          cmake -S build -B build-tunnel-proxy -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DI2PD_OPENSSL_EXPECT=OpenSSL -DI2PD_OPENSSL_EXPECT_MAJOR="$INTEROP_MAJOR"
+          cmake --build build-tunnel-proxy --target i2pd --parallel 2
+      - name: Run isolated mixed Java/native I2PTunnel and proxy matrix
+        env:
+          INTEROP_MAJOR: ${{ matrix.major }}
+        run: |
+          set -euo pipefail
+          build="$RUNNER_TEMP/i2p-java-build"
+          classpath="$RUNNER_TEMP/tunnel-proxy-classes:$build/build/i2p.jar:$build/build/router.jar:$build/build/mstreaming.jar:$build/build/streaming.jar:$build/build/i2ptunnel.jar"
+          for library in "$build/build/gnu-getopt.jar" "$build/core/java/build/gnu-getopt.jar"; do
+            if [ -f "$library" ]; then
+              classpath="$classpath:$library"
+              break
+            fi
+          done
+          chmod +x tests/interop/tunnel-proxy-exchange.sh tests/interop/proxy-service-probe.pl
+          # Only loopback exists in this namespace. Drop privileges
+          # before restoring tool paths or running repository code.
+          sudo ip netns add interop
+          trap 'sudo ip netns delete interop' EXIT
+          sudo ip -n interop link set lo up
+          # Java NetMonitor ignores 127/8. Give lo a TEST-NET host
+          # address only, with no external interface or gateway.
+          sudo ip -n interop addr add 198.51.100.1/32 dev lo scope host
+          sudo ip netns exec interop /usr/bin/setpriv \
+            --reuid="$(id -u)" --regid="$(id -g)" --clear-groups --no-new-privs \
+            /usr/bin/env -i HOME="$HOME" PATH="$PATH" RUNNER_TEMP="$RUNNER_TEMP" \
+            LANG=C.UTF-8 LD_LIBRARY_PATH="${LD_LIBRARY_PATH:?}" \
+            timeout --kill-after=30s 1200s tests/interop/tunnel-proxy-exchange.sh \
+            "$PWD/build-tunnel-proxy/i2pd" "$RUNNER_TEMP/i2p-java" "$classpath" java

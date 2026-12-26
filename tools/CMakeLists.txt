@@ -140,6 +140,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${PROJECT_ROOT}/tests/interop/check-ctest-verdicts.pl"
       "${PROJECT_ROOT}/tests/interop/hex-to-binary.pl"
       "${PROJECT_ROOT}/tests/interop/sam-stream-send.pl"
+      "${PROJECT_ROOT}/tests/interop/proxy-service-probe.pl"
       "${PROJECT_ROOT}/android/tools/compact-vector-paths.pl"
       "${PROJECT_ROOT}/android/tools/check-android-locales.pl"
       "${PROJECT_ROOT}/android/tools/check-android-javadoc.pl"
@@ -183,7 +184,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       set_tests_properties(perl-client-auth PROPERTIES LABELS "perl;tools;security" TIMEOUT 30)
       find_program(I2PD_POSIX_SHELL NAMES sh REQUIRED)
       foreach(shell_source IN ITEMS build/make-driver.sh debian/build-driver.sh
-          contrib/static/debian/install-payload.sh contrib/openbsd/port/install-examples.sh)
+          contrib/static/debian/install-payload.sh contrib/openbsd/port/install-examples.sh
+          tests/interop/mixed-router-exchange.sh tests/interop/tunnel-proxy-exchange.sh)
         string(REPLACE "/" "-" shell_name "${shell_source}")
         add_test(NAME "shell-syntax-${shell_name}"
           COMMAND "${I2PD_POSIX_SHELL}" -n "${PROJECT_ROOT}/${shell_source}")
@@ -317,6 +319,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${PROJECT_ROOT}/tests/interop/check-ctest-verdicts.pl"
         "${PROJECT_ROOT}/tests/interop/hex-to-binary.pl"
         "${PROJECT_ROOT}/tests/interop/sam-stream-send.pl"
+        "${PROJECT_ROOT}/tests/interop/proxy-service-probe.pl"
         "${PROJECT_ROOT}/android/tools/compact-vector-paths.pl"
         "${PROJECT_ROOT}/android/tools/check-android-locales.pl"
         "${PROJECT_ROOT}/android/tools/check-android-javadoc.pl"
