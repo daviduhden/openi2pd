@@ -12,6 +12,16 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+The second packaging run 52023180074 passed on bde9d14d1. Debian job
+160852515923 exposed a GCC 15 LTO warning through Boost's throwing
+endpoint query. ac5a9500 moves SAM peer observation to snapshots.
+MSVC 160850274997 reported six shadowing diagnostics addressed in
+6fbb1370 and 0f6568de. GCC 16 job 160850298930 and MSYS2 job
+160850721516 exposed LS1 and test fixture issues addressed through
+196f9fff. Android 52024307070 passed AIDL and stopped at a Java
+switch rule corrected in df6cb47f. Superseded runs canceled during
+the campaign provide no acceptance evidence. Revalidate on one SHA.
+
 The first matrix on 1af14ff83 includes Dependabot #4 and #5.
 Android 52022621752 stopped on untranslated identity titles (2c4b6b6c).
 Validation 52022615226 and packaging 52022638855 exposed stale Sybil

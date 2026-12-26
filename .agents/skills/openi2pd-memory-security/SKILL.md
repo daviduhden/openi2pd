@@ -108,6 +108,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+For SAM administration, retaining a socket owner does not serialize
+Asio operations with close. Read the peer snapshot and atomic type.
+Accepted sockets publish the endpoint before registration. Forwarded
+sockets register before connect and publish only on success. Exercise
+both the connected and absent peer cases in the lifecycle suite.
+
 Check signedness at each SOCKS5 reply boundary. Exercise lengths 127,
 128 and 255 with a trailing application byte and truncate the port in
 negative controls. Trace the initial deadline through both success
