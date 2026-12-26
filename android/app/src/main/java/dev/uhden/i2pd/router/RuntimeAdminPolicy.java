@@ -355,7 +355,9 @@ final class RuntimeAdminPolicy {
                     if (row == null) return null;
                     rows.add(row);
                 }
-                default -> return null;
+                default -> {
+                    return null;
+                }
             }
         }
         if (revision == null || count < 0 || truncated == null || count != rows.size())
