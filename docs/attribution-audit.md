@@ -10,10 +10,10 @@ Documents project documentation.
 
 # Attribution and personal-reference audit
 
-Scope: all 938 tracked files in the current working tree (372 C/C++ source and
+Scope: all 938 tracked files in the original audit (372 C/C++ source and
 header files, Markdown, CMake, scripts, packaging and CI), excluding only
 `.git/` history and build output. This is a historical static audit; dynamic
-claims in the Verification section predate the current static-only policy and
+claims in the Verification section predate subsequent changes and
 are not current evidence.
 
 ## Rule applied
@@ -109,7 +109,7 @@ PurpleI2P header. New fork-only files use the short `LICENSE` reference.
   `Maintainer`, `Originally`, personal names, and email addresses across code,
   CMake, scripts, docs, packaging and CI.
 - Re-read the modified files to ensure only comments/metadata changed.
-- Historical, before the static-only policy: the router, TUI and tools were
+- Historical build: the router, TUI and tools were
   rebuilt and 16/16 CTest tests passed, including `tools-smoke`. This is not
   evidence for the current tree.
 - CI remains manual-only (`workflow_dispatch`, with `workflow_call` only in

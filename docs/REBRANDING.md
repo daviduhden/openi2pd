@@ -147,7 +147,7 @@ app-specific directory and copy it into the new one.
   and JDK 25. The published 4.0.0 final-candidate Android lanes are recorded
   in the [4.0.0 readiness register](release/4.0.0-readiness.md); post-tag
   JNI/lifecycle changes and physical-device validation remain pending CI.
-- Historical, before the static-only policy: CMake C++ build and 20/20 CTest
+- Historical build: CMake C++ build and 20/20 CTest
   passed at the Session 7 checkpoint; the 2026-10-18 Java 2.13.0
   transport/netDb/LeaseSet recheck reached 48/48 on Linux/GCC 16. These are not
   evidence for the current tree; other platform validation is delegated to CI.
