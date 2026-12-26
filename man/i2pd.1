@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the openi2pd router daemon.
 .\"
-.Dd December 25, 2026
+.Dd December 26, 2026
 .Dt I2PD 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -31,7 +31,8 @@ The router is a long-running daemon and does not require a terminal.
 The administrative web console has been removed.
 Use
 .Xr i2pd-tui 1
-for local, authenticated administration over a UNIX-domain socket.
+for local administration over a UNIX-domain socket on Unix or a local
+named pipe on Windows.
 .Pp
 Except for
 .Fl -help
@@ -43,7 +44,7 @@ the leading
 Command-line values take precedence over
 .Pa i2pd.conf .
 The
-.Fl --help
+.Fl -help
 output is the authoritative list for the installed build.
 .Sh OPTIONS
 .Bl -tag -width Ds
@@ -96,6 +97,9 @@ Service definitions use this option so the service manager retains the
 router process.
 .It Fl -service
 Use system service directories and defaults.
+.It Fl -lang Ar language
+Select en, es, ru or zh-Hans for localized messages.
+An empty value follows the locale.
 .It Fl -ipv4 , Fl -ipv6
 Enable or disable the corresponding address family.
 .It Fl -host Ar address
@@ -153,10 +157,11 @@ A present artifact is the sole authority and never falls back to plaintext.
 Prefer the configuration file and restrictive permissions over a command line
 that may be visible in the process list.
 .It Fl -tui.enabled Ar bool
-Enable or disable the local TUI socket.
+Enable or disable the local administrative channel.
 .It Fl -tui.socket Ar path
-Set the UNIX-domain socket used by
+Set the endpoint used by
 .Xr i2pd-tui 1 .
+Windows derives a named pipe from the endpoint.
 .It Fl -privsep.enabled Ar bool
 Enable supported privilege-separation workers.
 The log worker and the opt-in torrent/router storage workers use separate
@@ -164,12 +169,8 @@ processes; networking, crypto and the router core are not separated by this
 option.
 .It Fl -privsep.log Ar bool
 Route file logging through the isolated log worker.
-On .Ox the supervisor is spawned while the startup pledge still permits
-.Fn exec ;
-the runtime core retains
-.Va proc
-but never
-.Va exec .
+On OpenBSD the supervisor and reserve workers start before sandboxing.
+The runtime policy does not permit executing a replacement image.
 .It Fl -reseed.file Ar path-or-url
 Reseed from a local SU3 file or an HTTPS URL.
 .It Fl -reseed.urls Ar urls
@@ -207,11 +208,17 @@ Reload tunnel configuration.
 Reopen an in-process file log for rotation.
 This is a no-op for stdout, syslog and
 .Va privsep.log
-logging; use copy-truncate rotation for the isolated log worker.
+logging.
+See the separate
+.Va privsep.logrotate
+setting for isolated file logging.
 .It Dv SIGINT
 Perform a graceful shutdown, draining transit tunnels.
-.It Dv SIGTERM , Dv SIGABRT
+.It Dv SIGTERM
 Perform an orderly shutdown without the transit-tunnel grace period.
+.It Dv SIGABRT
+Retain the default abnormal termination behavior.
+Never use this signal for a routine stop.
 .It Dv SIGTSTP
 Disconnect from the network when
 .Va unix.handle_sigtstp
@@ -222,7 +229,7 @@ Restore network operation after
 .El
 .Sh SECURITY
 The daemon must run as an unprivileged user.
-The local TUI socket is created with mode 0600 and accepts only peers with the
+On Unix the local TUI socket has mode 0600 and accepts only peers with the
 daemon's effective UID.
 The router exposes no administrative HTTP interface.
 .Pp

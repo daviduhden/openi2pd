@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the i2pdctl I2PControl CLI client.
 .\"
-.Dd December 22, 2026
+.Dd December 26, 2026
 .Dt I2PDCTL 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -19,15 +19,16 @@
 .Sh DESCRIPTION
 .Nm
 is a Perl 5 client for the local I2PControl JSON-RPC service.
-It preserves the former project Python client's command names and output
-semantics while using only core Perl modules and the system
+For HTTPS it can use IO::Socket::SSL or the system
 .Xr openssl 1
-binary for the self-signed HTTPS fallback.
+binary.
 The client never silently downgrades an HTTPS request to cleartext.
 .Pp
 The service is disabled by default and must be enabled in
 .Pa i2pd.conf
 before use.
+The terminal client uses a separate local endpoint and does not require
+I2PControl.
 .Sh COMMANDS
 .Bl -tag -width Ds
 .It Cm exec Op Fl j Ar method Ar parameters
@@ -60,6 +61,8 @@ I2PControl URL, default
 I2PControl password, default
 .Ql itoopie .
 Change the router password before enabling the service.
+Limit the environment variable to the client process and keep it out of
+shell history and diagnostic reports.
 .It Ev I2PDCTL_TLS_BACKEND
 Set to
 .Ql auto

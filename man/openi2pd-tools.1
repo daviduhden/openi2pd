@@ -3,7 +3,7 @@
 .\"
 .\" openi2pd: native auxiliary tools reference.
 .\"
-.Dd December 22, 2026
+.Dd December 26, 2026
 .Dt OPENI2PD-TOOLS 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -273,9 +273,13 @@ build configuration; these manual pages belong to the Tools component.
 Zero indicates success.
 Nonzero indicates an invalid invocation, rejected input, unsupported
 algorithm, crypto-provider failure or file operation failure.
-Specific nonzero values differ between commands; scripts must preserve
-the
-status of the selected command.
+Specific nonzero values differ between commands.
+Scripts should preserve the status of the selected command.
+.Sh SECURITY
+Use a private working directory for identity files.
+Review the output of the selected tool before redirecting it to a log.
+Keep private key material out of issue reports, terminal recordings and
+shared shell history.
 .Sh SEE ALSO
 .Xr i2pd 1 ,
 .Xr i2pd-tui 1 ,

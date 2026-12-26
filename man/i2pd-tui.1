@@ -5,17 +5,18 @@
 .\"
 .\" Man page source for the i2pd-tui terminal client.
 .\"
-.Dd December 22, 2026
+.Dd December 26, 2026
 .Dt I2PD-TUI 1
 .Os openi2pd 4.2.0
 .Sh NAME
 .Nm i2pd-tui
-.Nd local ncursesw console for openi2pd
+.Nd local administrative console for openi2pd
 .Sh SYNOPSIS
 .Nm
 .Op Fl -socket Ar path
 .Op Fl -datadir Ar directory
 .Op Fl -conf Ar file
+.Op Fl -lang Ar language
 .Op Fl -dashboard=IDS
 .Op Fl -watch-progress
 .Op Fl -service
@@ -23,21 +24,20 @@
 .Op Fl -version
 .Sh DESCRIPTION
 .Nm
-is a separate-process ncursesw client for a running
+is a terminal client for a running
 .Xr i2pd 1
 router.
 It displays router status, peers, tunnels, network database, logs, and native
 BitTorrent state.
-It does not open router data files, network sockets, download files, or a
-JSON-RPC connection.
+It uses ncursesw on Unix and the native Windows console on Windows.
+The daemon manages torrent payloads and peer connections.
+The client can read a configuration file and transfer local hosts files.
 .Pp
-The client communicates only over the local UNIX-domain socket published by
-the daemon using the bounded
+The client uses a local UNIX-domain socket or a Windows named pipe and the
 .Dv I2PDTUI/1
 protocol.
-The daemon accepts only a peer with its effective UID.
-Router views are read-only; torrent start, stop, reannounce, add, and remove
-operations require explicit confirmation where they change state.
+The daemon accepts a limited set of administrative requests.
+Check the selected view and target before acting.
 .Pp
 The console never requires a bitmap logo, external font, or truecolor
 terminal.
@@ -45,16 +45,18 @@ It adapts to monochrome, 8-, 16-, and 256-color terminals.
 .Sh OPTIONS
 .Bl -tag -width Ds
 .It Fl -socket Ar path
-Connect to an explicit UNIX-domain socket.
+Select a local socket path or the endpoint used to derive a Windows pipe.
 .It Fl -datadir Ar directory
 Resolve the default socket below
 .Ar directory .
 .It Fl -conf Ar file
 Read the
 .Ql [tui]
-socket and language settings from this
-.Xr i2pd 1
-configuration file.
+socket setting from the configuration file.
+Use the language setting in this section only in a dedicated
+terminal configuration file.
+For a shared daemon file, select the terminal language with
+.Fl -lang .
 .It Fl -lang Ar language
 Select the UI language: en, es, ru or zh-Hans.
 Overrides the
@@ -118,6 +120,17 @@ Show the help view.
 Refresh the current view.
 .It Ql D
 On Status, edit the dashboard order for this session.
+.It Ql s , Ql c
+On Status, request a graceful stop or cancel a pending drain.
+.It Ql / , Ql c
+On Logs, filter the displayed records or clear the filter.
+.It Ql I , Ql E
+On Destinations, preview a local hosts file import or public export.
+.It Ql s , Ql x
+On Services, start or stop the selected configured tunnel.
+Stopping closes its connections.
+.It Ql Enter
+On Config, edit the selected live setting and review the proposed change.
 .El
 .Pp
 The following keys apply to the Torrents view:
@@ -142,19 +155,36 @@ requires typing YES.
 Start all torrents or stop all torrents.
 .It Ql s , Ql S
 Change torrent sorting or reverse its direction.
+.It Ql m , Ql M
+Toggle a row mark or clear all marks.
+.It Ql + , Ql -
+Review starting or stopping marked transfers.
+.It Ql V
+Recheck the selected paused, complete torrent.
 .It Ql [ , ]
 Switch the selected torrent service tunnel.
 .El
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa i2pd-tui.sock
-Default daemon socket, relative to the data directory.
+Default Unix daemon socket, relative to the data directory.
 .El
 .Sh EXIT STATUS
 .Ex -std
+.Sh EXAMPLES
+Show router, bandwidth and tunnel groups in that order:
+.Bd -literal -offset indent
+i2pd-tui --dashboard=RBT
+.Ed
+.Pp
+Observe service progress without opening the interactive console:
+.Bd -literal -offset indent
+i2pd-tui --service --watch-progress
+.Ed
 .Sh SECURITY
-The client trusts the daemon only after the kernel reports the same effective
+On Unix the client checks that the kernel reports the same effective
 UID for the socket peer.
+On Windows the named pipe restricts local access by account.
 Do not make the socket directory world-writable or copy the socket path into an
 untrusted environment.
 .Pp
