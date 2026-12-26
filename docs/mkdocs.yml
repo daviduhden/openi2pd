@@ -128,7 +128,6 @@ nav:
       - Stable release checklist: releases/RELEASE-CHECKLIST.md
       - 4.1.0 release readiness: release/4.1.0-readiness.md
       - 4.0.0 release readiness: release/4.0.0-readiness.md
-      - Files changed: files-changed.md
       - Attribution audit: attribution-audit.md
       - Rebranding audit: REBRANDING.md
       - Upstream synchronization: upstream-sync.md

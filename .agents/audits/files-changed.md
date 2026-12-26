@@ -101,9 +101,9 @@ was created.
   `logo-horizontal.svg`, `symbol.svg`, light/dark/monochrome variants),
   rasterized `logo.png`/`symbol.png`, the supplied `logo-original.png`
   reference, and canonical `colors.md`.
-- `docs/branding/` — [overview](branding/README.md),
-  [logo usage](branding/logo-usage.md), [colors](branding/colors.md) and
-  [asset inventory](branding/assets.md).
+- `docs/branding/` — [overview](../../docs/branding/README.md),
+  [logo usage](../../docs/branding/logo-usage.md), [colors](../../docs/branding/colors.md) and
+  [asset inventory](../../docs/branding/assets.md).
 
 ### Documentation
 
