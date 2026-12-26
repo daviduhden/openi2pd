@@ -34,7 +34,9 @@
 #include "Random.h"
 #include "FS.h"
 #include "Destination.h"
+#include "HTTPProxy.h"
 #include "I2PTunnel.h"
+#include "SOCKS.h"
 #include "Identity.h"
 #include "PersistentStorage.h"
 #include "io-context-drain.h"
@@ -652,6 +654,98 @@ int main ()
 		assert (SwitchTunnel (previous.get (), *candidate, true) == TunnelChange::Applied);
 		assert (!previous->IsRunning () && candidate->IsRunning ());
 		candidate->Stop ();
+	}
+
+	// --- Java tunnel type aliases and SOCKS ipmapping config
+	// ------------------------------------------------
+	{
+		assert (i2p::client::NormalizeTunnelSectionType ("httpclient") == "httpproxy");
+		assert (i2p::client::NormalizeTunnelSectionType ("httpserver") == "http");
+		assert (i2p::client::NormalizeTunnelSectionType ("sockstunnel") == "socks");
+		assert (i2p::client::NormalizeTunnelSectionType ("socksirctunnel") == "socksirc");
+		assert (i2p::client::NormalizeTunnelSectionType ("ircserver") == "irc");
+		for (const auto * canonical : { "httpproxy", "http", "socks", "socksirc", "irc", "connectclient",
+				 "httpbidirserver", "client", "server", "unknown", "" })
+			assert (i2p::client::NormalizeTunnelSectionType (canonical) == canonical);
+
+		const auto root = std::filesystem::temp_directory_path ()
+			/ ("openi2pd-aliases-" + std::to_string (i2p::crypto::RandomUInt32 ()));
+		assert (std::filesystem::create_directory (root));
+		const auto path = root / "tunnels.conf";
+		auto set = [] (const char * name, const std::string & value)
+		{
+			i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false));
+		};
+		set ("tunconf", path.string ());
+		set ("tunnelsdir", (root / "unused").string ());
+		assert (std::ofstream (path)
+			<< "[hc]\ntype=httpclient\nport=12000\n"
+			   "[hs]\ntype=httpserver\nhost=127.0.0.1\nport=12001\n"
+			   "[st]\ntype=sockstunnel\nport=12002\nipmapping.192.0.2.1=example.i2p\n"
+			   "[sit]\ntype=socksirctunnel\nport=12003\n"
+			   "[is]\ntype=ircserver\nhost=127.0.0.1\nport=12004\n");
+		{
+			i2p::client::ClientContext client;
+			assert (client.PreviewTunnelReload () > 0);
+			const auto report = client.GetTunnelReloadReport ();
+			for (const auto * name : { "hc", "hs", "st", "sit", "is" })
+				assert (report.entries.at (name) == i2p::client::TunnelChange::Add);
+			// An invalid canonical IPv4 ipmapping key rejects the preview.
+			assert (std::ofstream (path)
+				<< "[st]\ntype=sockstunnel\nport=12002\n"
+				   "ipmapping.192.0.02.1=example.i2p\n");
+			assert (client.PreviewTunnelReload () == 0);
+			// A malformed mapped domain is rejected as well.
+			assert (std::ofstream (path)
+				<< "[st]\ntype=sockstunnel\nport=12002\n"
+				   "ipmapping.192.0.2.1=bad domain\n");
+			assert (client.PreviewTunnelReload () == 0);
+		}
+		// Actual config load: alias normalization, dotted auth/ipmapping keys
+		// and section-scoped credentials must reach the instantiated
+		// services without starting listeners.
+		assert (std::ofstream (path)
+			<< "[cfg-socks]\ntype=sockstunnel\nport=12010\nkeys=transient\n"
+			   "enable=false\n"
+			   "ipmapping.203.0.113.10=alias.example.i2p\n"
+			   "auth.enabled=true\nauth.username=socks-user\n"
+			   "auth.password=socks-pass\n"
+			   "[cfg-digest]\ntype=httpclient\nport=12011\nkeys=transient\n"
+			   "enable=false\n"
+			   "auth.enabled=true\nauth.type=digest\n"
+			   "auth.username=digest-user\nauth.password=digest-pass\n"
+			   "auth.realm=digest-realm\nauth.failuredelay=125\n");
+		{
+			i2p::client::ClientContext client;
+			const auto ticket = client.PreviewTunnelReload ();
+			assert (ticket > 0);
+			assert (client.ReloadConfig (ticket));
+			auto services = client.GetClientTunnelsSnapshot ();
+			assert (services.size () == 2);
+			std::shared_ptr<i2p::proxy::SOCKSProxy> socks;
+			std::shared_ptr<i2p::proxy::HTTPProxy> http;
+			for (const auto & item : services)
+			{
+				if (auto candidate = std::dynamic_pointer_cast<i2p::proxy::SOCKSProxy> (item.second))
+					socks = candidate;
+				else if (auto httpCandidate = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (item.second))
+					http = httpCandidate;
+			}
+			assert (socks && http);
+			assert (socks->GetAuth ().IsEnabled ());
+			assert (socks->GetAuth ().username == "socks-user");
+			assert (socks->GetAuth ().password == "socks-pass");
+			assert (socks->GetIpMappings ().Lookup ("203.0.113.10") == "alias.example.i2p");
+			assert (http->GetAuthScheme () == i2p::proxy::ProxyAuthScheme::Digest);
+			assert (http->GetDigestAuth ());
+			assert (http->GetDigestAuth ()->HasUsableCredentials ());
+			assert (http->GetAuthRealm () == "digest-realm");
+			assert (http->GetAuthFailureDelayMs () == 125);
+		}
+		i2p::config::m_Options.erase ("tunconf");
+		i2p::config::m_Options.erase ("tunnelsdir");
+		assert (std::filesystem::remove (path));
+		assert (std::filesystem::remove (root));
 	}
 
 	// --- administrative name helpers

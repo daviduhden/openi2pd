@@ -921,6 +921,16 @@ namespace client
 		}
 	}
 
+	std::string NormalizeTunnelSectionType (std::string_view type)
+	{
+		if (type == "httpclient") return "httpproxy";
+		if (type == "httpserver") return "http";
+		if (type == "sockstunnel") return "socks";
+		if (type == "socksirctunnel") return "socksirc";
+		if (type == "ircserver") return "irc";
+		return std::string (type);
+	}
+
 	std::string MakeTunnelServiceName (
 		std::string_view configuredName, std::string_view sectionName, std::string_view type, std::string_view endpoint)
 	{
@@ -2598,7 +2608,8 @@ namespace client
 				for (const auto & file : snapshot)
 					for (const auto & section : file)
 					{
-						const auto type = section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE);
+						const auto type = NormalizeTunnelSectionType (
+							section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE));
 						const auto name = MakeTunnelServiceName (
 							section.second.get<std::string> (I2P_TUNNEL_NAME, ""), section.first, type, "");
 						if (!IsValidTunnelServiceName (name) || desired.size () >= 1024) return false;
@@ -2774,7 +2785,8 @@ namespace client
 			});
 			try
 			{
-				std::string type = section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE);
+				std::string type = NormalizeTunnelSectionType (
+					section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE));
 				const auto configuredName = section.second.get<std::string> (I2P_TUNNEL_NAME, "");
 				name = MakeTunnelServiceName (configuredName, section.first, type, "");
 				if (!m_ServiceNames.Register (name))

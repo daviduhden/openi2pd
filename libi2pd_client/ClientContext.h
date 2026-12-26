@@ -205,6 +205,11 @@ namespace client
 		RuntimeServiceInfo sam, bob, i2cp;
 	};
 
+	// Map legacy I2P Java tunnel type aliases to the canonical native
+	// types: httpclient -> httpproxy, httpserver -> http,
+	// sockstunnel -> socks, socksirctunnel -> socksirc and
+	// ircserver -> irc. Every other value is returned unchanged.
+	std::string NormalizeTunnelSectionType (std::string_view type);
 	// Stable administrative service name: the configured `name=` value
 	// when set, the INI section name otherwise and
 	// `&lt;type&gt;://&lt;endpoint&gt;` as the last fallback for a
