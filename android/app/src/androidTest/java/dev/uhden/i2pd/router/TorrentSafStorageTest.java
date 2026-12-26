@@ -13,6 +13,65 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public final class TorrentSafStorageTest {
     @Test
+    public void failedGrantMutationMasksMemoryAndBlocksDeferredRelease() {
+        for (boolean detach : new boolean[] {false, true}) {
+            int[] maintenance = {0};
+            var authority = new TorrentSafStorage.MappingAuthority(() -> maintenance[0]++);
+            var memory = new java.util.HashMap<String, String>();
+            memory.put("target", "old");
+            assertFalse(authority.run(() -> authority.commit("target", () -> {
+                if (detach) {
+                    memory.remove("target");
+                    return false;
+                }
+                memory.put("target", "replacement");
+                throw new IllegalStateException();
+            }, () -> fail("ambiguous result must not publish"))));
+            assertEquals(detach ? null : "replacement", memory.get("target"));
+            assertTrue(authority.read(null, true, () -> !memory.isEmpty()));
+            assertTrue(authority.read("target", true, () -> memory.containsKey("target")));
+            assertEquals("unavailable",
+                    authority.read("target", "unavailable", () -> memory.get("target")));
+            assertEquals("other", authority.read("sibling", "", () -> "other"));
+            assertFalse(authority.run(() -> failUnexpectedGrantMutation()));
+            assertEquals(1, maintenance[0]);
+        }
+    }
+
+    @Test
+    public void publishGrantOnlyAfterCachedRootRetires() throws Exception {
+        var authority = new TorrentSafStorage.MappingAuthority();
+        var entered = new java.util.concurrent.CountDownLatch(1);
+        var leave = new java.util.concurrent.CountDownLatch(1);
+        var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        String[] cached = {"old"};
+        try {
+            var result = worker.submit(() -> authority.run(() -> authority.commit("key", () -> {
+                entered.countDown();
+                try {
+                    return leave.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }, () -> {
+                assertEquals("", authority.read("key", "", () -> cached[0]));
+                cached[0] = "new";
+            })));
+            assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals("", authority.read("key", "", () -> cached[0]));
+            leave.countDown();
+            assertTrue(result.get(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertEquals("new", authority.read("key", "", () -> cached[0]));
+            assertTrue(authority.run(() -> true));
+        } finally {
+            leave.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
     public void payloadStorageStatusMapIsClosedAndLocalized() {
         assertEquals(R.string.torrent_storage_status_unavailable,
                 TorrentsFragment.storageStatusResource("unavailable"));

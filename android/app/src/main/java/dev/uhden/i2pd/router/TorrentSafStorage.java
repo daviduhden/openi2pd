@@ -48,6 +48,40 @@ final class TorrentSafStorage {
         private final java.util.concurrent.locks.ReentrantLock mutex =
                 new java.util.concurrent.locks.ReentrantLock();
         private final Runnable maintenance;
+        // A failed commit can still change the in-memory map. Keep
+        // the affected key fenced until process restart. A subsequent
+        // write could flush the entire ambiguous map to disk, and
+        // lease cleanup could revoke a still-needed grant.
+        private String uncertainKey;
+
+        synchronized <T> T read(String key, T unavailable, java.util.function.Supplier<T> lookup) {
+            if (uncertainKey != null && (key == null || uncertainKey.equals(key)))
+                return unavailable;
+            return lookup.get();
+        }
+
+        // Readers may hold the broker lock. Never hold this monitor
+        // across a commit or while acquiring the broker lock.
+        boolean commit(String key, java.util.function.BooleanSupplier save, Runnable invalidate) {
+            if (!mutex.isHeldByCurrentThread() || key == null)
+                return false;
+            synchronized (this) {
+                if (uncertainKey != null)
+                    return false;
+                uncertainKey = key;
+            }
+            try {
+                if (!save.getAsBoolean())
+                    return false;
+                invalidate.run();
+                synchronized (this) {
+                    uncertainKey = null;
+                }
+                return true;
+            } catch (RuntimeException failed) {
+                return false;
+            }
+        }
 
         MappingAuthority() {
             this(() -> {});
@@ -61,6 +95,8 @@ final class TorrentSafStorage {
             if (mutex.isHeldByCurrentThread() || !mutex.tryLock())
                 return false;
             try {
+                if (uncertainKey != null)
+                    return false;
                 // Closed tokens stay bounded when an earlier cleanup
                 // lost authority to a concurrent provider operation.
                 maintenance.run();
@@ -649,11 +685,7 @@ final class TorrentSafStorage {
         String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
         if (!mappingAuthority.run(() -> selectGrantLocked(app, key, tree)))
             return false;
-        // Cache invalidation and binding happen after grant authority
-        // is released, so neither lock can be acquired beneath the
-        // other during framework grant operations.
         synchronized (lock) {
-            authorized.remove(key);
             budget.reset();
         }
         retryBinding();
@@ -697,11 +729,10 @@ final class TorrentSafStorage {
             }
             var prefs = app.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE);
             String previous = prefs.getString(key, null);
-            boolean saved = prefs.edit().putString(key, tree.toString()).commit();
-            if (!saved) {
-                releaseUnmappedLocked(app, tree, flags & ~retained);
+            if (!mappingAuthority.commit(key,
+                        () -> prefs.edit().putString(key, tree.toString()).commit(),
+                        () -> invalidateMapping(key)))
                 return false;
-            }
             if (previous != null && !previous.equals(tree.toString()))
                 releaseUnreferencedGrantLocked(prefs.getAll(), previous, key,
                         (uri, modes)
@@ -713,9 +744,8 @@ final class TorrentSafStorage {
         }
     }
 
-    // Called only within mappingAuthority after failed acquisition or
-    // commit. A concurrent selection cannot add a reference between
-    // this check and the framework release.
+    // Called under mapping authority after failed acquisition.
+    // Retain grants after ambiguous preference commits.
     private static void releaseUnmappedLocked(Context app, Uri tree, int flags) {
         if (flags == 0)
             return;
@@ -869,32 +899,31 @@ final class TorrentSafStorage {
         if (app == null || tunnel == null || hash == null || !hash.matches("[0-9a-fA-F]{40}"))
             return false;
         String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
-        if (!mappingAuthority.run(() -> detachGrantLocked(app, key)))
-            return false;
+        return mappingAuthority.run(() -> detachGrantLocked(app, key));
+    }
+
+    private static void invalidateMapping(String key) {
         synchronized (lock) {
             authorized.remove(key);
         }
-        return true;
     }
 
     private static boolean detachGrantLocked(Context app, String key) {
         var prefs = app.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE);
         String previous = prefs.getString(key, null);
-        boolean saved = prefs.edit().remove(key).commit();
-        // A failed commit means the key still points at this tree;
-        // never revoke the permission underneath it.
-        if (!saved)
+        if (!mappingAuthority.commit(key, () -> prefs.edit().remove(key).commit(),
+                    () -> invalidateMapping(key)))
             return false;
         releaseUnreferencedGrantLocked(prefs.getAll(), previous, key,
                 (uri, modes)
                         -> app.getContentResolver().releasePersistableUriPermission(uri, modes));
-        return saved;
+        return true;
     }
     // Called only from native disk workers, never the main thread. A
     // selected but revoked/unavailable mapping remains selected and
     // fails closed.
     /**
-     * True when any torrent-to-tree mapping is persisted.
+     * True for any mapping or an uncertain mapping inventory.
      *
      * <p>Called from {@link DaemonWrapper}'s start worker through the
      * native bridge, never from the main thread. A mapping counts even
@@ -903,10 +932,10 @@ final class TorrentSafStorage {
      * private filesystem storage.</p>
      */
     static boolean hasAnyGrant() {
-        return context != null
-                && !context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
+        return mappingAuthority.read(null, true, () -> context == null
+                || !context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
                             .getAll()
-                            .isEmpty();
+                            .isEmpty());
     }
     /**
      * Whether the native backend must treat this torrent as
@@ -929,9 +958,12 @@ final class TorrentSafStorage {
         // returns zero.
         if (context == null)
             return true;
-        return tunnel != null && hash != null
-                && context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
-                           .contains(tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT));
+        if (tunnel == null || hash == null)
+            return true;
+        String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
+        return mappingAuthority.read(key, true,
+                () -> context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
+                              .contains(key));
     }
     /**
      * Create or return the local tree capability for one torrent's
@@ -941,28 +973,33 @@ final class TorrentSafStorage {
      * root ID is cached per binding generation and re-authorized after
      * a reconnect. The cap {@link TorrentSafStorageService#MAX_ROOTS}
      * and an exhausted ID space both answer zero, and a torrent without
-     * a persisted grant gets no capability at all.</p>
+     * a persisted grant gets no capability at all. Pending or ambiguous
+     * writes mask even a cached ID for the affected key.</p>
      *
      * @return a non-zero local tree ID, or {@code 0} when unavailable
      */
     public static long root(String tunnel, String hash) {
         synchronized (lock) {
-            if (context == null)
+            if (context == null || tunnel == null || hash == null)
                 return 0;
             String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
-            Long existing = authorized.get(key);
-            if (existing != null)
-                return existing;
-            String uri = context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
-                                 .getString(key, null);
-            if (uri == null || roots.size() >= TorrentSafStorageService.MAX_ROOTS
-                    || nextId == Long.MAX_VALUE)
-                return 0;
-            long id = nextId++;
-            roots.put(id, new Root(uri));
-            authorized.put(key, id);
-            return id;
+            return mappingAuthority.read(key, 0L, () -> mappedRootLocked(key));
         }
+    }
+
+    private static long mappedRootLocked(String key) {
+        Long existing = authorized.get(key);
+        if (existing != null)
+            return existing;
+        String uri = context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
+                             .getString(key, null);
+        if (uri == null || roots.size() >= TorrentSafStorageService.MAX_ROOTS
+                || nextId == Long.MAX_VALUE)
+            return 0;
+        long id = nextId++;
+        roots.put(id, new Root(uri));
+        authorized.put(key, id);
+        return id;
     }
     private static long rootId(Session session, long id) throws Exception {
         Root root;
@@ -1412,9 +1449,12 @@ final class TorrentSafStorage {
         synchronized (lock) {
             if (context == null)
                 return STATUS_UNAVAILABLE;
-            String uri = context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
-                                 .getString(tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT),
-                                         null);
+            String key = tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT);
+            String uri = mappingAuthority.read(key, "",
+                    () -> context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
+                                  .getString(key, null));
+            if ("".equals(uri))
+                return STATUS_UNAVAILABLE;
             if (uri == null)
                 return STATUS_PRIVATE;
             boolean readPermission = false, writePermission = false;
