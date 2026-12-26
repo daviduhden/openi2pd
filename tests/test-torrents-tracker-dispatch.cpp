@@ -906,17 +906,18 @@ void TestOpenTrackersAndPrivatePolicy ()
 
 void TestTrackerPolicyResetLifecycle ()
 {
-	const uint64_t ts = 1'000'000'000ULL;
 	const std::string r0 = "udp://reset0.i2p/announce";
 	const std::string r1 = "udp://reset1.i2p/announce";
 
 	auto tunnel = MakePolicyTunnel (TrackerPolicyMode::Ordered, false, "policy-reset");
 	auto torrent = MakePolicyTorrent (0x301, { { r0 }, { r1 } });
 	RegisterPolicyTrackers (*tunnel, torrent);
-	const auto s0 = *TrackerPolicyTestAccess::SlotFor (*tunnel, r0);
-	const auto s1 = *TrackerPolicyTestAccess::SlotFor (*tunnel, r1);
-	TrackerPolicyTestAccess::NoteFailure (*tunnel, torrent, s0);
+	const auto s0 = TrackerPolicyTestAccess::SlotFor (*tunnel, r0);
+	const auto s1 = TrackerPolicyTestAccess::SlotFor (*tunnel, r1);
+	assert (s0 && s1 && s0 != s1);
+	TrackerPolicyTestAccess::NoteFailure (*tunnel, torrent, *s0);
 	assert (TrackerPolicyTestAccess::ActiveTier (*tunnel, torrent) == 1);
+	assert (TrackerPolicyTestAccess::ActiveSlots (*tunnel, torrent) == std::vector<size_t> { *s1 });
 	// Explicit stop resets ordered state; a later resume starts at tier 0.
 	TrackerPolicyTestAccess::StopTorrent (*tunnel, torrent);
 	auto & disk = tunnel->GetDiskIOService ();
@@ -927,10 +928,10 @@ void TestTrackerPolicyResetLifecycle ()
 	torrent->SetStopped (false);
 	assert (TrackerPolicyTestAccess::ActiveTier (*tunnel, torrent) == 0);
 	const auto resumedActive = TrackerPolicyTestAccess::ActiveSlots (*tunnel, torrent);
-	assert (std::set<size_t> (resumedActive.begin (), resumedActive.end ()) == (std::set<size_t> { s0 }));
+	assert (std::set<size_t> (resumedActive.begin (), resumedActive.end ()) == (std::set<size_t> { *s0 }));
 
 	// Removal releases registry membership and drops ordered state.
-	TrackerPolicyTestAccess::NoteFailure (*tunnel, torrent, s0);
+	TrackerPolicyTestAccess::NoteFailure (*tunnel, torrent, *s0);
 	assert (TrackerPolicyTestAccess::ActiveTier (*tunnel, torrent) == 1);
 	TrackerPolicyTestAccess::ReleaseTrackers (*tunnel, *torrent);
 	assert (!TrackerPolicyTestAccess::HasPolicy (*tunnel, torrent->GetInfoHash ()));
