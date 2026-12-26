@@ -50,6 +50,7 @@ nav:
   - Glossary: glossary.md
   - Administration: administration/README.md
   - Development: development/README.md
+  - Maintainers: maintainers/README.md
   - Technical reference:
       - Branding:
           - Overview: branding/README.md

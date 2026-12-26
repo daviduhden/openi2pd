@@ -10,8 +10,8 @@ and license details.
 - [ ] Record the latest public stable tag, peeled commit and release
   inventory. For 4.2.0 the baseline is v4.1.0 at
   `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` with 24 assets.
-- [ ] Inspect staged content independently of local work. Resolve the
-  managed CodeQL push restriction in AGENTS.md before publishing main.
+- [ ] Inspect staged content and review required branch protections and
+  any managed CodeQL scans before publishing main.
   Leave administrator settings unchanged.
 - [ ] Verify origin/main, freeze the full SHA and require it in every
   manual run. Record run ID, attempt, job, architecture, toolchain,
