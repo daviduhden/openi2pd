@@ -28,7 +28,7 @@ import org.junit.Test;
  * deadline rules. Everything exercised here is framework-free broker
  * state (one-shot export grants, the `(uid, pid)` owner binding, the
  * bounded admission table, transfer/path caps and the two watchdog
- * stages), so the AIDL v4 contract can be pinned without a device.
+ * stages), so the AIDL v5 contract can be pinned without a device.
  * Device evidence is still required for real providers.
  */
 public class TorrentSafProtocolTest {
@@ -42,8 +42,8 @@ public class TorrentSafProtocolTest {
     private static final String URI = "content://dev.uhden.i2pd.router.test.saf/document/payload";
 
     @Test
-    public void wireContractIsPinnedToVersionFour() {
-        assertEquals(4, TorrentSafStorageService.API_VERSION);
+    public void wireContractIsPinnedToVersionFive() {
+        assertEquals(5, TorrentSafStorageService.API_VERSION);
         // Admission, handle and root bounds are part of the wire
         // contract.
         assertEquals(8, TorrentSafStorageService.MAX_OPERATIONS);
@@ -56,6 +56,15 @@ public class TorrentSafProtocolTest {
         // A provider is cancelled first and fenced only afterwards.
         assertTrue(TorrentSafStorageService.CANCEL_DEADLINE_MS
                 < TorrentSafStorageService.KILL_DEADLINE_MS);
+        // Creation jobs have their own bounded registry and deadline
+        // stages distinct from the payload watchdog.
+        assertEquals(2, TorrentSafStorageService.MAX_CREATION_JOBS);
+        assertEquals(TorrentSafStorageService.MAX_EXPORT,
+                TorrentSafStorageService.MAX_CREATION_RESULT);
+        assertTrue(TorrentSafStorageService.CREATION_STALL_CANCEL_MS
+                < TorrentSafStorageService.CREATION_STALL_FENCE_MS);
+        assertTrue(TorrentSafStorageService.CREATION_STALL_FENCE_MS
+                < TorrentSafStorageService.CREATION_DEADLINE_MS);
     }
 
     @Test

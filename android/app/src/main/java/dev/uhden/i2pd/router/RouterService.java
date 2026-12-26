@@ -2701,12 +2701,13 @@ public class RouterService extends Service {
                     command -> mainHandler.post(command), () -> callback.accept(null));
             return null;
         }
-        return createSafTorrent(source, tree, pieceLength, options.trackers(), privateTorrent,
+        return createSafTorrent(source, tree, pieceLength, options.trackerTiers(), privateTorrent,
                 options.comment(), options.createdBy(), options.webSeeds(), progress, callback);
     }
 
     /*
-     * SAF creation with already decoded metadata text and web seeds.
+     * Compatibility entry point for decoded flat trackers. Legacy
+     * one-tracker-per-tier meaning is preserved; new callers pass tiers.
      * Callers pass validated UTF-8 metadata and BEP 19 seeds;
      * TorrentSafCreator and JNI recheck both before provider work.
      */
@@ -2714,8 +2715,44 @@ public class RouterService extends Service {
             String[] trackers, boolean privateTorrent, String comment, String createdBy,
             String[] webSeeds, java.util.function.LongConsumer progress,
             java.util.function.Consumer<byte[]> callback) {
+        java.util.List<java.util.List<String>> tiers;
+        try {
+            tiers = TorrentControl.legacyTrackerTiers(trackers);
+        } catch (IllegalArgumentException invalid) {
+            TorrentSafCallbackPublisher.post(ownerEpoch,
+                    command -> mainHandler.post(command), () -> callback.accept(null));
+            return null;
+        }
+        return createSafTorrent(source, tree, pieceLength, tiers, privateTorrent, comment,
+                createdBy, webSeeds, progress, callback);
+    }
+
+    /*
+     * SAF creation runs as a broker job. The router SAF worker only
+     * holds the temporary grant lease, polls bounded status/chunks and
+     * publishes epoch-fenced progress/result callbacks; provider IO and
+     * hashing never run here. Cancellation wakes the loop, which cancels
+     * the broker job on its original binding without replay.
+     */
+    Runnable createSafTorrent(android.net.Uri source, boolean tree, int pieceLength,
+            java.util.List<java.util.List<String>> trackerTiers, boolean privateTorrent,
+            String comment, String createdBy, String[] webSeeds,
+            java.util.function.LongConsumer progress,
+            java.util.function.Consumer<byte[]> callback) {
         final long requestOwnerEpoch = ownerEpoch;
-        if (destroyed || !torrentInFlight.compareAndSet(false, true)) {
+        if (callback == null)
+            return null;
+        if (destroyed || source == null || !"content".equals(source.getScheme())
+                || !torrentInFlight.compareAndSet(false, true)) {
+            TorrentSafCallbackPublisher.post(requestOwnerEpoch,
+                    command -> mainHandler.post(command), () -> callback.accept(null));
+            return null;
+        }
+        try {
+            TorrentSafCreator.validateCreation(
+                    pieceLength, trackerTiers, privateTorrent, comment, createdBy, webSeeds);
+        } catch (Exception invalid) {
+            torrentInFlight.set(false);
             TorrentSafCallbackPublisher.post(requestOwnerEpoch,
                     command -> mainHandler.post(command), () -> callback.accept(null));
             return null;
@@ -2723,16 +2760,12 @@ public class RouterService extends Service {
         // Progress is optional reporting, not a precondition for the
         // creation itself: a caller that does not want it must not turn
         // an otherwise valid request into a failure on the SAF worker.
-        java.util.function.LongConsumer sink = progress;
-        if (sink == null) {
-            sink = ignored -> {
-            };
-        }
-        var cancel = new android.os.CancellationSignal();
-        cancelTorrentImport = cancel::cancel;
-        final java.util.function.LongConsumer statusSink = sink;
-        Runnable deadline = cancel::cancel;
-        mainHandler.postDelayed(deadline, 30 * 60 * 1000L);
+        final java.util.function.LongConsumer sink =
+                progress == null ? ignored -> {} : progress;
+        final var owner = new TorrentSafStorage.Creation(
+                () -> destroyed || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch));
+        final Runnable cancel = owner::cancel;
+        cancelTorrentImport = cancel;
         try {
             if (destroyed)
                 throw new RejectedExecutionException();
@@ -2740,25 +2773,28 @@ public class RouterService extends Service {
                 byte[] metadata = null;
                 TorrentSafGrantLeases.Token grantLease = null;
                 try {
-                    var resolver = getContentResolver();
                     grantLease = TorrentSafStorage.acquireTemporaryGrant(
                             getApplicationContext(), source, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     if (grantLease == null)
                         throw new java.io.IOException("Source grant unavailable");
-                    metadata = TorrentSafCreator.create(resolver, source, tree, cancel,
-                            value
-                            -> TorrentSafCallbackPublisher.post(requestOwnerEpoch,
-                                    command
-                                    -> mainHandler.post(command),
-                                    () -> statusSink.accept(value)),
-                            pieceLength, trackers, privateTorrent, comment, createdBy, webSeeds);
+                    metadata = TorrentSafStorage.createTorrent(source, tree, pieceLength,
+                            privateTorrent, trackerTiers, comment, createdBy, webSeeds,
+                            value -> {
+                                if (owner.canceled())
+                                    return;
+                                TorrentSafCallbackPublisher.post(requestOwnerEpoch,
+                                        command -> mainHandler.post(command), () -> {
+                                            if (!owner.canceled())
+                                                sink.accept(value);
+                                        });
+                            }, owner);
                 } catch (Throwable ignored) {
                     // Provider diagnostics may disclose document names
                     // or account identifiers.
                 } finally {
                     TorrentSafStorage.releaseTemporaryGrant(grantLease);
-                    mainHandler.removeCallbacks(deadline);
-                    cancelTorrentImport = null;
+                    if (cancelTorrentImport == cancel)
+                        cancelTorrentImport = null;
                     torrentInFlight.set(false);
                 }
                 byte[] result = metadata;
@@ -2766,15 +2802,16 @@ public class RouterService extends Service {
                         command -> mainHandler.post(command), () -> callback.accept(result));
             });
         } catch (RejectedExecutionException error) {
-            mainHandler.removeCallbacks(deadline);
-            cancelTorrentImport = null;
+            owner.cancel();
+            if (cancelTorrentImport == cancel)
+                cancelTorrentImport = null;
             torrentInFlight.set(false);
             TorrentSafCallbackPublisher.post(requestOwnerEpoch,
                     command -> mainHandler.post(command), () -> callback.accept(null));
         }
         // Bind cancellation to this operation, never to the next
         // import or export admitted after worker completion.
-        return cancel::cancel;
+        return cancel;
     }
 
     /*

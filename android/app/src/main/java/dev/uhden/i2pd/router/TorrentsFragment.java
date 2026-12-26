@@ -57,7 +57,7 @@ public final class TorrentsFragment extends Fragment {
     private static final int MAX_COMMENT_TOTAL = 256;
     private static final int MAX_COMMENT_OWNER = 32;
     private static final int MAX_COMMENT_TEXT = 512;
-    private static final int[] CREATE_PIECE_BYTES = {
+    static final int[] CREATE_PIECE_BYTES = {
         16 * 1024, 32 * 1024, 64 * 1024, 128 * 1024, 256 * 1024, 512 * 1024,
         1024 * 1024, 2 * 1024 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024,
         16 * 1024 * 1024, 32 * 1024 * 1024, 64 * 1024 * 1024
@@ -2170,7 +2170,7 @@ public final class TorrentsFragment extends Fragment {
         UiFactory.Column column = UiFactory.scrollingColumn(requireContext());
         LinearLayout options = column.content();
         TextInputLayout trackersLayout = new TextInputLayout(requireContext());
-        trackersLayout.setHint(R.string.torrent_trackers_hint);
+        trackersLayout.setHint(R.string.torrent_create_trackers_hint);
         TextInputEditText trackers = new TextInputEditText(trackersLayout.getContext());
         trackers.setMinLines(2);
         trackers.setFilters(
@@ -2207,7 +2207,8 @@ public final class TorrentsFragment extends Fragment {
                             .setItems(labels, (window, choice) -> {
                                 if (!dialogOwner.ready()) return;
                                 String current = String.valueOf(trackers.getText()).trim();
-                                String updated = (current.isEmpty() ? "" : current + "\n") + choices.get(choice).endpoint();
+                                String updated = appendCreationTracker(
+                                        current, choices.get(choice).endpoint());
                                 if (updated.length() > 8192) {
                                     trackersLayout.setError(getString(R.string.torrent_catalog_error));
                                     return;
@@ -2220,19 +2221,31 @@ public final class TorrentsFragment extends Fragment {
             });
         }
         var size = UiFactory.button(requireContext());
-        int[] pieceLength = {1024 * 1024};
-        size.setText(getString(R.string.torrent_piece_size_value, 1024));
+        int[] pieceLength = {CREATE_PIECE_BYTES[6]};
+        size.setText(getString(R.string.torrent_piece_size_value, pieceLength[0] / 1024));
         size.setOnClickListener(view -> {
             if (!dialogOwner.ready())
                 return;
+            String[] labels = new String[CREATE_PIECE_BYTES.length];
+            int selected = 0;
+            for (int i = 0; i < CREATE_PIECE_BYTES.length; ++i) {
+                labels[i] = getString(
+                        R.string.torrent_piece_size_value, CREATE_PIECE_BYTES[i] / 1024);
+                if (CREATE_PIECE_BYTES[i] == pieceLength[0])
+                    selected = i;
+            }
             dialogBuilder()
                     .setTitle(R.string.torrent_piece_size_title)
-                    .setItems(new String[] {"256 KiB", "512 KiB", "1 MiB", "2 MiB", "4 MiB"},
-                            (dialog, selected) -> {
-                                pieceLength[0] = 262144 << selected;
-                                size.setText(getString(
-                                        R.string.torrent_piece_size_value, pieceLength[0] / 1024));
-                            })
+                    .setSingleChoiceItems(labels, selected, (choice, which) -> {
+                        if (!dialogOwner.ready()) {
+                            choice.dismiss();
+                            return;
+                        }
+                        pieceLength[0] = CREATE_PIECE_BYTES[which];
+                        size.setText(getString(R.string.torrent_piece_size_value,
+                                pieceLength[0] / 1024));
+                        choice.dismiss();
+                    })
                     .show();
         });
         options.addView(size);
@@ -2253,21 +2266,21 @@ public final class TorrentsFragment extends Fragment {
                                 metadata.createdLayout().setError(null);
                                 metadata.webSeedLayout().setError(null);
                                 String value = String.valueOf(trackers.getText()).trim();
-                                String[] addresses =
-                                        value.isEmpty() ? new String[0] : value.split("\\R");
-                                if (addresses.length > 32
-                                        || (privacy.isChecked() && addresses.length == 0))
-                                    throw new IllegalArgumentException(
-                                            getString(R.string.torrent_private_tracker_required));
-                                for (int i = 0; i < addresses.length; ++i) {
-                                    addresses[i] = addresses[i].trim();
-                                    // A SAF creation has no engine
-                                    // torrent id yet, so the
-                                    // creation-scoped validator applies
-                                    // the same I2P-only URL rules
-                                    // without one.
-                                    TorrentControl.creationTracker(addresses[i]);
-                                }
+                                java.util.List<java.util.List<String>> tiers =
+                                        TorrentControl.parseCreationTrackerTiers(value);
+                                int trackerTotal = 0;
+                                for (var tier : tiers) trackerTotal += tier.size();
+                                if (trackerTotal > TorrentControl.MAX_SAF_TRACKERS)
+                                    throw new TorrentControl.UserMessageException(
+                                            R.string.torrent_create_trackers_invalid);
+                                if (privacy.isChecked() && trackerTotal == 0)
+                                    throw new TorrentControl.UserMessageException(
+                                            R.string.torrent_private_tracker_required);
+                                String[] addresses = new String[trackerTotal];
+                                int trackerIndex = 0;
+                                for (var tier : tiers)
+                                    for (String address : tier)
+                                        addresses[trackerIndex++] = address;
                                 String webSeedsText = inputText(metadata.webSeeds());
                                 var webSeedList =
                                         TorrentControl.parseCreationWebSeeds(webSeedsText);
@@ -2277,7 +2290,7 @@ public final class TorrentsFragment extends Fragment {
                                 String commentText = inputText(metadata.comment());
                                 String createdByText = inputText(metadata.createdBy());
                                 String[] arguments = TorrentControl.safCreationArguments(
-                                        addresses, commentText, createdByText, webSeeds);
+                                        tiers, commentText, createdByText, webSeeds);
                                 boolean restricted = privacy.isChecked();
                                 if (currentTunnelName.isEmpty() || addresses.length == 0) {
                                     model.createSafTorrent(

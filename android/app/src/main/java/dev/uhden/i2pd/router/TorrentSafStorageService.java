@@ -2,7 +2,7 @@
  * See the LICENSE file at the top of the project tree for copyright and
  * license details.
  *
- * openi2pd: capability-based SAF payload broker (protocol v4).
+ * openi2pd: capability-based SAF payload and creation broker (protocol v5).
  *
  * Owns document descriptors in a separate process and never exports raw
  * FDs. Authorization is the application UID plus the exact (uid, pid)
@@ -31,7 +31,9 @@ import android.system.StructStat;
 import java.io.IOException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -85,6 +87,21 @@ public class TorrentSafStorageService extends Service {
      * Second stage: fence only a provider that ignored cancellation.
      */
     static final long KILL_DEADLINE_MS = 30_000;
+
+    // Creation jobs have their own bounded registry, overall deadline and
+    // per-read stall stages; payload watchdog bounds never apply to the
+    // whole hashing job.
+    static final int MAX_CREATION_JOBS = 2;
+    static final int MAX_CREATION_RESULT = 8 * 1024 * 1024;
+    static final long CREATION_DEADLINE_MS = 30 * 60 * 1000L;
+    static final long CREATION_STALL_CANCEL_MS = 30_000;
+    static final long CREATION_STALL_FENCE_MS = 60_000;
+    static final long CREATION_STALL_CHECK_MS = 5_000;
+    static final long CREATION_TERMINAL_TTL_MS = 120_000;
+    static final int CREATION_RUNNING = 0;
+    static final int CREATION_READY = 1;
+    static final int CREATION_FAILED = 2;
+    static final int CREATION_CANCELED = 3;
 
     /* Exact process identity of one Binder caller. */
     record Caller(int uid, int pid) {}
@@ -242,6 +259,312 @@ public class TorrentSafStorageService extends Service {
         }
     }
 
+    /*
+     * One bounded creation job. Provider work runs under ioLock in the
+     * creation executor, but only the job authority and result are
+     * fenced on deadline or stall; the broker process and unrelated
+     * payload handles are never retired for a creation failure.
+     */
+    static final class CreationJob {
+        final long token;
+        final long generation;
+        final long operation;
+        final Caller owner;
+        final Object control;
+        final String source;
+        final boolean tree;
+        final int pieceLength;
+        final boolean privateTorrent;
+        final String[] trackers;
+        final int[] trackerTiers;
+        final String comment;
+        final String createdBy;
+        final String[] webSeeds;
+        final long deadline;
+        volatile int state = CREATION_RUNNING;
+        volatile long progress;
+        volatile long lastActivityAt;
+        volatile long terminalAt;
+        volatile boolean fenced;
+        volatile boolean stallCanceled;
+        volatile boolean started;
+        volatile Runnable cancelAction = () -> {};
+        volatile ScheduledFuture<?> deadlineTask;
+        volatile ScheduledFuture<?> stallTask;
+        byte[] result;
+        int nextOffset;
+
+        CreationJob(long token, long generation, Caller owner, Object control, long operation,
+                String source, boolean tree, int pieceLength, boolean privateTorrent,
+                String[] trackers, int[] trackerTiers, String comment, String createdBy,
+                String[] webSeeds, long deadline, long now) {
+            this.token = token;
+            this.generation = generation;
+            this.owner = owner;
+            this.control = control;
+            this.operation = operation;
+            this.source = source;
+            this.tree = tree;
+            this.pieceLength = pieceLength;
+            this.privateTorrent = privateTorrent;
+            this.trackers = trackers.clone();
+            this.trackerTiers = trackerTiers == null ? null : trackerTiers.clone();
+            this.comment = comment;
+            this.createdBy = createdBy;
+            this.webSeeds = webSeeds.clone();
+            this.deadline = deadline;
+            this.lastActivityAt = now;
+        }
+    }
+
+    /*
+     * Framework-free creation job table. All state transitions are
+     * serialized here; no method calls provider or external callbacks
+     * while holding this monitor. A token is owner/generation bound and
+     * result chunks are contiguous, exact and capped at 16 KiB.
+     */
+    static final class Creations {
+        private final Map<Long, CreationJob> jobs = new HashMap<>();
+
+        synchronized CreationJob admit(long token, long generation, Caller owner, Object control,
+                long operation, String source, boolean tree, int pieceLength,
+                boolean privateTorrent, String[] trackers, int[] trackerTiers, String comment,
+                String createdBy, String[] webSeeds, long deadline, long now) {
+            pruneLocked(now);
+            if (token <= 0 || generation <= 0 || owner == null || control == null
+                    || operation <= 0 || source == null
+                    || source.isEmpty() || source.length() > MAX_TEXT
+                    || !TorrentSafCreator.validPieceLength(pieceLength) || trackers == null
+                    || trackers.length > TorrentControl.MAX_SAF_TRACKERS || webSeeds == null
+                    || webSeeds.length > TorrentControl.MAX_CREATE_WEB_SEEDS || comment == null
+                    || comment.length() > TorrentControl.MAX_CREATE_COMMENT_BYTES
+                    || createdBy == null
+                    || createdBy.length() > TorrentControl.MAX_CREATE_CREATED_BY_BYTES
+                    || deadline <= now || jobs.size() >= MAX_CREATION_JOBS
+                    || jobs.containsKey(token))
+                return null;
+            for (String tracker : trackers)
+                if (tracker == null || tracker.isEmpty() || tracker.length() > 2048)
+                    return null;
+            if (trackerTiers != null && trackerTiers.length != trackers.length)
+                return null;
+            for (String seed : webSeeds)
+                if (seed == null || seed.isEmpty()
+                        || seed.length() > TorrentControl.MAX_CREATE_WEB_SEED_LENGTH)
+                    return null;
+            try {
+                TorrentControl.trackerTiers(trackers, trackerTiers, privateTorrent);
+            } catch (RuntimeException invalid) {
+                return null;
+            }
+            CreationJob job = new CreationJob(token, generation, owner, control, operation, source,
+                    tree, pieceLength, privateTorrent, trackers, trackerTiers, comment, createdBy,
+                    webSeeds, deadline, now);
+            jobs.put(token, job);
+            return job;
+        }
+
+        synchronized boolean contains(long token) {
+            return jobs.containsKey(token);
+        }
+
+        synchronized int size() {
+            return jobs.size();
+        }
+
+        synchronized CreationJob owned(
+                long token, long generation, Caller caller, Object control) {
+            CreationJob job = jobs.get(token);
+            if (job == null || job.generation != generation || control == null
+                    || job.control != control || !sameOwner(job.owner, caller))
+                return null;
+            return job;
+        }
+
+        synchronized List<CreationJob> cancelForControl(Object control, long now) {
+            var dropped = new ArrayList<CreationJob>();
+            if (control == null)
+                return dropped;
+            var entries = jobs.values().iterator();
+            while (entries.hasNext()) {
+                CreationJob job = entries.next();
+                if (job.control != control)
+                    continue;
+                job.result = null;
+                job.nextOffset = 0;
+                job.fenced = true;
+                if (job.state == CREATION_RUNNING)
+                    job.state = CREATION_CANCELED;
+                job.terminalAt = now;
+                entries.remove();
+                dropped.add(job);
+            }
+            return dropped;
+        }
+
+        synchronized CreationJob findByOperation(
+                long operation, Object control, Caller owner, long generation) {
+            for (CreationJob job : jobs.values())
+                if (job.operation == operation && control != null && job.control == control
+                        && job.generation == generation && sameOwner(job.owner, owner))
+                    return job;
+            return null;
+        }
+
+        synchronized boolean markRunning(CreationJob job, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced
+                    || now >= job.deadline)
+                return false;
+            job.lastActivityAt = now;
+            job.stallCanceled = false;
+            job.started = true;
+            return true;
+        }
+
+        synchronized boolean activity(CreationJob job, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced
+                    || now >= job.deadline)
+                return false;
+            job.lastActivityAt = now;
+            return true;
+        }
+
+        synchronized void progress(CreationJob job, long bytes, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING || bytes < 0
+                    || bytes > TorrentSafCreator.MAX_BYTES)
+                return;
+            if (bytes > job.progress)
+                job.progress = bytes;
+            job.lastActivityAt = now;
+        }
+
+        synchronized boolean publishResult(CreationJob job, byte[] metadata, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced || !job.started
+                    || now >= job.deadline || metadata == null || metadata.length <= 0
+                    || metadata.length > MAX_CREATION_RESULT)
+                return false;
+            job.result = metadata;
+            job.nextOffset = 0;
+            job.state = CREATION_READY;
+            job.terminalAt = now;
+            return true;
+        }
+
+        synchronized boolean fail(CreationJob job, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING)
+                return false;
+            job.result = null;
+            job.nextOffset = 0;
+            job.state = CREATION_FAILED;
+            job.fenced = true;
+            job.terminalAt = now;
+            return true;
+        }
+
+        synchronized boolean cancel(CreationJob job, long now) {
+            if (!current(job))
+                return false;
+            job.result = null;
+            job.nextOffset = 0;
+            job.state = CREATION_CANCELED;
+            job.fenced = true;
+            job.terminalAt = now;
+            jobs.remove(job.token, job);
+            return true;
+        }
+
+        synchronized boolean finish(CreationJob job, long now) {
+            if (job == null || !jobs.remove(job.token, job))
+                return false;
+            if (job.state == CREATION_RUNNING) {
+                job.state = CREATION_CANCELED;
+                job.fenced = true;
+            }
+            job.result = null;
+            job.nextOffset = 0;
+            job.terminalAt = now;
+            return true;
+        }
+
+        synchronized long[] status(CreationJob job) {
+            if (!current(job))
+                return null;
+            long length = job.state == CREATION_READY && job.result != null
+                    ? job.result.length : 0;
+            return new long[] {job.state, job.progress, length};
+        }
+
+        synchronized byte[] read(CreationJob job, int offset, int count) {
+            if (job == null || !current(job) || job.state != CREATION_READY
+                    || job.result == null || offset < 0 || count < 1
+                    || count > TorrentSafPolicy.MAX_TRANSFER || offset != job.nextOffset
+                    || offset > job.result.length - count)
+                return null;
+            byte[] part = Arrays.copyOfRange(job.result, offset, offset + count);
+            job.nextOffset = offset + count;
+            return part;
+        }
+
+        synchronized boolean markExpired(CreationJob job, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING || now < job.deadline)
+                return false;
+            job.result = null;
+            job.nextOffset = 0;
+            job.state = CREATION_FAILED;
+            job.fenced = true;
+            job.terminalAt = now;
+            return true;
+        }
+
+        synchronized boolean markStalled(CreationJob job, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced
+                    || now - job.lastActivityAt < CREATION_STALL_FENCE_MS)
+                return false;
+            job.result = null;
+            job.nextOffset = 0;
+            job.state = CREATION_FAILED;
+            job.fenced = true;
+            job.terminalAt = now;
+            return true;
+        }
+
+        synchronized boolean requestStallCancel(CreationJob job, long now) {
+            if (!current(job) || job.state != CREATION_RUNNING || job.fenced
+                    || job.stallCanceled || now - job.lastActivityAt < CREATION_STALL_CANCEL_MS)
+                return false;
+            job.stallCanceled = true;
+            return true;
+        }
+
+        synchronized List<CreationJob> takeAll() {
+            var dropped = new ArrayList<>(jobs.values());
+            for (CreationJob job : dropped) {
+                job.result = null;
+                job.fenced = true;
+                if (job.state == CREATION_RUNNING)
+                    job.state = CREATION_CANCELED;
+            }
+            jobs.clear();
+            return dropped;
+        }
+
+        private boolean current(CreationJob job) {
+            return job != null && jobs.get(job.token) == job;
+        }
+
+        private void pruneLocked(long now) {
+            var entries = jobs.values().iterator();
+            while (entries.hasNext()) {
+                CreationJob job = entries.next();
+                if (job.state != CREATION_RUNNING && job.terminalAt > 0
+                        && now - job.terminalAt >= CREATION_TERMINAL_TTL_MS) {
+                    job.result = null;
+                    entries.remove();
+                }
+            }
+        }
+    }
+
     /* One admitted operation and its two watchdog stages. */
     private static final class Operation {
         final long token;
@@ -266,11 +589,13 @@ public class TorrentSafStorageService extends Service {
 
     // Lock order: ioLock may take operationLock; nothing takes ioLock
     // while holding operationLock. Control transactions never take
-    // ioLock.
+    // ioLock. The creation registry is a leaf monitor: no code holds it
+    // while taking ioLock or operationLock.
     private final Object ioLock = new Object(), operationLock = new Object();
     private final SecureRandom random = new SecureRandom();
     private final BrokerIdentity identity = new BrokerIdentity(random.nextLong());
     private final Admission<Operation> admission = new Admission<>();
+    private final Creations creations = new Creations();
     // Control-table state below is guarded by ioLock.
     private final ExportGrants exports = new ExportGrants();
     // A provider can expose one document through several grants.
@@ -369,6 +694,11 @@ public class TorrentSafStorageService extends Service {
             new ScheduledThreadPoolExecutor(2, WATCHDOG_THREADS);
     private final ExecutorService reaper = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "saf-close-reaper");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final ExecutorService creationExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "saf-creation");
         thread.setDaemon(true);
         return thread;
     });
@@ -537,7 +867,7 @@ public class TorrentSafStorageService extends Service {
         do {
             value = random.nextLong() & Long.MAX_VALUE;
         } while (value == 0 || roots.containsKey(value) || files.containsKey(value)
-                || exports.contains(value));
+                || exports.contains(value) || creations.contains(value));
         return value;
     }
 
@@ -772,6 +1102,156 @@ public class TorrentSafStorageService extends Service {
             Inbox current = inbox.get();
             if (current != null && token == current.token && current.control.owner.equals(owner))
                 retireInbox(current);
+        }
+
+        @Override
+        public long beginCreation(String source, boolean tree, int pieceLength,
+                boolean privateTorrent, String[] trackers, int[] trackerTiers, String comment,
+                String createdBy, String[] webSeeds, long operation) {
+            Caller owner = caller();
+            Operation current = begin(operation, owner);
+            if (current == null)
+                return 0;
+            final CancellationSignal signal = new CancellationSignal();
+            CreationJob job = null;
+            try {
+                synchronized (ioLock) {
+                    if (identity.retired() || current.control == null || current.signal.isCanceled()
+                            || source == null
+                            || source.isEmpty() || source.length() > MAX_TEXT || trackers == null
+                            || trackers.length > TorrentControl.MAX_SAF_TRACKERS || comment == null
+                            || comment.length() > TorrentControl.MAX_CREATE_COMMENT_BYTES
+                            || createdBy == null
+                            || createdBy.length() > TorrentControl.MAX_CREATE_CREATED_BY_BYTES
+                            || webSeeds == null
+                            || webSeeds.length > TorrentControl.MAX_CREATE_WEB_SEEDS
+                            || !TorrentSafCreator.validPieceLength(pieceLength))
+                        return 0;
+                    Uri uri;
+                    try {
+                        uri = Uri.parse(source);
+                        if (!"content".equals(uri.getScheme())
+                                || (tree && !DocumentsContract.isTreeUri(uri)))
+                            return 0;
+                        TorrentControl.metadataBytes(comment,
+                                TorrentControl.MAX_CREATE_COMMENT_BYTES,
+                                R.string.torrent_create_comment_invalid);
+                        TorrentControl.metadataBytes(createdBy,
+                                TorrentControl.MAX_CREATE_CREATED_BY_BYTES,
+                                R.string.torrent_create_created_by_invalid);
+                        TorrentControl.validateCreationWebSeeds(
+                                java.util.Arrays.asList(webSeeds), privateTorrent);
+                        TorrentControl.trackerTiers(trackers, trackerTiers, privateTorrent);
+                    } catch (RuntimeException invalid) {
+                        return 0;
+                    }
+                    if (!documentGrant(uri, false) || current.signal.isCanceled())
+                        return 0;
+                    long now = SystemClock.elapsedRealtime();
+                    synchronized (operationLock) {
+                        if (activeControl != current.control || identity.retired()
+                                || current.signal.isCanceled())
+                            return 0;
+                        long token = id();
+                        CreationJob admitted = creations.admit(token, identity.generation(), owner,
+                                current.control, operation, source, tree, pieceLength,
+                                privateTorrent, trackers, trackerTiers, comment, createdBy,
+                                webSeeds, now + CREATION_DEADLINE_MS, now);
+                        if (admitted == null)
+                            return 0;
+                        admitted.cancelAction = signal::cancel;
+                        job = admitted;
+                    }
+                }
+            } catch (RuntimeException failure) {
+                return 0;
+            } finally {
+                end(current);
+            }
+            if (job == null)
+                return 0;
+            startCreation(job, signal);
+            return job.token;
+        }
+
+        @Override
+        public long[] creationStatus(long token, long operation) {
+            Caller owner = caller();
+            Operation current = begin(operation, owner);
+            if (current == null)
+                return null;
+            try {
+                CreationJob job = creations.owned(
+                        token, identity.generation(), owner, current.control);
+                if (job == null)
+                    return null;
+                expireCreation(job);
+                return creations.status(job);
+            } finally {
+                end(current);
+            }
+        }
+
+        @Override
+        public byte[] readCreation(long token, int offset, int count, long operation) {
+            Caller owner = caller();
+            Operation current = begin(operation, owner);
+            if (current == null)
+                return null;
+            try {
+                CreationJob job = creations.owned(
+                        token, identity.generation(), owner, current.control);
+                if (job == null)
+                    return null;
+                expireCreation(job);
+                return creations.read(job, offset, count);
+            } finally {
+                end(current);
+            }
+        }
+
+        @Override
+        public boolean finishCreation(long token, long operation) {
+            Caller owner = caller();
+            Operation current = begin(operation, owner);
+            if (current == null)
+                return false;
+            try {
+                CreationJob job = creations.owned(
+                        token, identity.generation(), owner, current.control);
+                if (job == null)
+                    return false;
+                boolean wasRunning = job.state == CREATION_RUNNING;
+                if (!creations.finish(job, SystemClock.elapsedRealtime()))
+                    return false;
+                stopCreationTimers(job);
+                if (wasRunning)
+                    requestCreationCancel(job);
+                return true;
+            } finally {
+                end(current);
+            }
+        }
+
+        @Override
+        public boolean cancelCreation(long token, long operation) {
+            Caller owner = caller();
+            Operation current = begin(operation, owner);
+            if (current == null)
+                return false;
+            try {
+                CreationJob job = creations.owned(
+                        token, identity.generation(), owner, current.control);
+                if (job == null)
+                    return false;
+                if (!creations.cancel(job, SystemClock.elapsedRealtime()))
+                    return false;
+                stopCreationTimers(job);
+                requestCreationCancel(job);
+                return true;
+            } finally {
+                end(current);
+            }
         }
         @Override
         public long handshake() {
@@ -1304,15 +1784,21 @@ public class TorrentSafStorageService extends Service {
         @Override
         public ITorrentSafControl openControl(long generation) {
             Caller owner = caller();
+            Control previous = null;
+            Control opened;
             synchronized (operationLock) {
                 if (owner.pid() <= 0 || identity.retired() || generation != identity.generation())
                     return null;
                 Caller activeOwner = activeControl == null ? null : activeControl.owner;
                 if (!mayReplaceControl(activeOwner, owner))
                     return null;
-                activeControl = new Control(owner);
-                return activeControl;
+                previous = activeControl;
+                opened = new Control(owner);
+                activeControl = opened;
             }
+            if (previous != null && previous != opened)
+                cancelCreationsForControl(previous);
+            return opened;
         }
     };
 
@@ -1335,13 +1821,21 @@ public class TorrentSafStorageService extends Service {
                     return;
                 Admission.Slot<Operation> slot = admission.find(operation);
                 current = slot == null ? null : slot.value();
-                if (current == null || current.control != this || !current.owner.equals(owner))
-                    return;
+                if (current != null && (current.control != this || !current.owner.equals(owner)))
+                    current = null;
             }
             // Hold the exact signal and invoke it beyond operationLock.
-            try {
-                current.signal.cancel();
-            } catch (RuntimeException ignored) {
+            if (current != null) {
+                try {
+                    current.signal.cancel();
+                } catch (RuntimeException ignored) {
+                }
+            }
+            CreationJob job =
+                    creations.findByOperation(operation, this, owner, identity.generation());
+            if (job != null && creations.cancel(job, SystemClock.elapsedRealtime())) {
+                stopCreationTimers(job);
+                requestCreationCancel(job);
             }
         }
 
@@ -1354,6 +1848,173 @@ public class TorrentSafStorageService extends Service {
                 activeControl = null;
             }
             retireProcess();
+        }
+    }
+
+    private boolean isCreationControlActive(Object control) {
+        synchronized (operationLock) {
+            return control != null && activeControl == control && !identity.retired();
+        }
+    }
+
+    private void cancelCreationsForControl(Object control) {
+        List<CreationJob> dropped =
+                creations.cancelForControl(control, SystemClock.elapsedRealtime());
+        for (CreationJob job : dropped) {
+            stopCreationTimers(job);
+            requestCreationCancel(job);
+        }
+    }
+
+    private static void closeCreationResource(Object value) {
+        if (value instanceof AutoCloseable closeable) {
+            try {
+                closeable.close();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void startCreation(CreationJob job, CancellationSignal signal) {
+        try {
+            creationExecutor.execute(() -> runCreation(job, signal));
+        } catch (RejectedExecutionException gone) {
+            failCreationJob(job);
+        }
+    }
+
+    private void failCreationJob(CreationJob job) {
+        if (creations.fail(job, SystemClock.elapsedRealtime())) {
+            stopCreationTimers(job);
+            requestCreationCancel(job);
+        }
+    }
+
+    private void expireCreation(CreationJob job) {
+        long now = SystemClock.elapsedRealtime();
+        if (now >= job.deadline && creations.markExpired(job, now)) {
+            stopCreationTimers(job);
+            requestCreationCancel(job);
+        }
+    }
+
+    private void creationDeadline(CreationJob job) {
+        long now = Math.max(SystemClock.elapsedRealtime(), job.deadline);
+        if (creations.markExpired(job, now)) {
+            stopCreationTimers(job);
+            requestCreationCancel(job);
+        }
+    }
+
+    private void checkCreationStall(CreationJob job) {
+        long now = SystemClock.elapsedRealtime();
+        if (creations.markExpired(job, now) || creations.markStalled(job, now)) {
+            stopCreationTimers(job);
+            requestCreationCancel(job);
+        } else if (creations.requestStallCancel(job, now)) {
+            requestCreationCancel(job);
+        }
+    }
+
+    private static void stopCreationTimers(CreationJob job) {
+        ScheduledFuture<?> deadline = job.deadlineTask;
+        job.deadlineTask = null;
+        if (deadline != null)
+            deadline.cancel(false);
+        ScheduledFuture<?> stall = job.stallTask;
+        job.stallTask = null;
+        if (stall != null)
+            stall.cancel(false);
+    }
+
+    private static void requestCreationCancel(CreationJob job) {
+        try {
+            job.cancelAction.run();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void stopCreations() {
+        List<CreationJob> dropped = creations.takeAll();
+        for (CreationJob job : dropped) {
+            stopCreationTimers(job);
+            requestCreationCancel(job);
+        }
+        creationExecutor.shutdownNow();
+    }
+
+    /*
+     * Provider enumeration, reads and hashing run only here in the
+     * broker process. The gate checks job authority, deadline and the
+     * URI grant before each provider call and serializes calls with
+     * ioLock. A stall fences only this job; unrelated handles remain.
+     */
+    private void runCreation(CreationJob job, CancellationSignal signal) {
+        final List<List<String>> tiers;
+        try {
+            tiers = TorrentControl.trackerTiers(
+                    job.trackers, job.trackerTiers, job.privateTorrent);
+        } catch (RuntimeException invalid) {
+            failCreationJob(job);
+            return;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (!creations.markRunning(job, now)) {
+            expireCreation(job);
+            return;
+        }
+        try {
+            job.deadlineTask = watchdog.schedule(
+                    () -> creationDeadline(job), Math.max(1L, job.deadline - now),
+                    TimeUnit.MILLISECONDS);
+            job.stallTask = watchdog.scheduleAtFixedRate(
+                    () -> checkCreationStall(job), CREATION_STALL_CHECK_MS,
+                    CREATION_STALL_CHECK_MS, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException gone) {
+            failCreationJob(job);
+            return;
+        }
+        final Uri source = Uri.parse(job.source);
+        TorrentSafCreator.ProviderGate gate = new TorrentSafCreator.ProviderGate() {
+            @Override
+            public <T> T call(TorrentSafCreator.ProviderCall<T> call) throws Exception {
+                long at = SystemClock.elapsedRealtime();
+                if (!creations.activity(job, at) || !isCreationControlActive(job.control)
+                        || !documentGrant(source, false))
+                    throw new IOException();
+                signal.throwIfCanceled();
+                synchronized (ioLock) {
+                    if (!creations.activity(job, SystemClock.elapsedRealtime())
+                            || !isCreationControlActive(job.control)
+                            || !documentGrant(source, false))
+                        throw new IOException();
+                    T value = call.call();
+                    if (!creations.activity(job, SystemClock.elapsedRealtime())
+                            || !isCreationControlActive(job.control)
+                            || !documentGrant(source, false)) {
+                        closeCreationResource(value);
+                        throw new IOException();
+                    }
+                    return value;
+                }
+            }
+        };
+        byte[] metadata = null;
+        try {
+            metadata = TorrentSafCreator.create(getContentResolver(), source, job.tree, signal,
+                    value -> creations.progress(job, value, SystemClock.elapsedRealtime()),
+                    job.pieceLength, tiers, job.privateTorrent, job.comment, job.createdBy,
+                    job.webSeeds, gate);
+            if (!creations.publishResult(job, metadata, SystemClock.elapsedRealtime()))
+                metadata = null;
+        } catch (Throwable ignored) {
+            // Provider diagnostics can disclose document names or
+            // account identifiers; failures remain typed job states.
+            metadata = null;
+        } finally {
+            stopCreationTimers(job);
+            if (metadata == null)
+                failCreationJob(job);
         }
     }
 
@@ -1632,18 +2293,20 @@ public class TorrentSafStorageService extends Service {
      */
     @Override
     public boolean onUnbind(Intent intent) {
+        stopCreations();
         retireProcess();
         return false;
     }
 
     /*
-     * Release the process-owned resources: pending watchdog stages and
-     * queued descriptor closes are dropped, and the process is fenced.
-     * A close that was still queued is abandoned, but the descriptor
-     * dies with the process and never left it.
+     * Release the process-owned resources: pending watchdog stages,
+     * creation results and queued descriptor closes are dropped, and the
+     * process is fenced. A close that was still queued is abandoned, but
+     * the descriptor dies with the process and never left it.
      */
     @Override
     public void onDestroy() {
+        stopCreations();
         reaper.shutdownNow();
         watchdog.shutdownNow();
         retireProcess();

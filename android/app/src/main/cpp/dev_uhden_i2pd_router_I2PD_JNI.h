@@ -122,9 +122,9 @@ extern "C"
 
 	JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (JNIEnv *, jclass, jbyteArray) noexcept;
 
-	JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadata (
+	JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadataTiered (
 		JNIEnv *, jclass, jbyteArray, jobjectArray, jlongArray, jint, jbyteArray, jobjectArray, jboolean,
-		jbyteArray, jbyteArray, jobjectArray) noexcept;
+		jbyteArray, jbyteArray, jobjectArray, jintArray) noexcept;
 
 	JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importTorrent (JNIEnv *, jclass, jint, jbyteArray) noexcept;
 	JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_previewInbox (JNIEnv *, jclass, jbyteArray) noexcept;

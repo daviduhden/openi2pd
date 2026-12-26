@@ -1,6 +1,6 @@
 // See the LICENSE file at the top of the project tree for copyright and
-// license details. openi2pd: bounded, app-private SAF payload
-// capabilities (protocol v4).
+// license details. openi2pd: bounded, app-private SAF payload and
+// creation capabilities (protocol v5).
 //
 // Authorization model
 // -------------------
@@ -36,7 +36,7 @@ package dev.uhden.i2pd.router;
 import dev.uhden.i2pd.router.ITorrentSafControl;
 
 interface ITorrentSafStorage {
-    const int API_VERSION = 4;
+    const int API_VERSION = 5;
 
     // Returns the stable, CSPRNG-generated broker process identity.
     long handshake();
@@ -154,4 +154,38 @@ interface ITorrentSafStorage {
 
     // Revoke only the caller's current inbox. No provider IO.
     void closeInbox(long token);
+
+    // Submit one bounded metadata creation job and return its owner-bound
+    // one-shot token, or 0 on refusal. trackers has at most 32 entries;
+    // trackerTiers is either null (legacy one tracker per tier) or matches
+    // trackers with contiguous nondecreasing tiers from 0. Provider work
+    // runs in this broker under the job's overall deadline, per-read
+    // stall timeout and the broker's io lock. At most two live jobs, an
+    // 8 MiB result and 16 KiB chunks. No descriptor crosses Binder.
+    long beginCreation(String source, boolean tree, int pieceLength, boolean privateTorrent,
+            String[] trackers, int[] trackerTiers, String comment, String createdBy,
+            String[] webSeeds, long operation);
+
+    // Returns {state, hashedBytes, resultLength} for a token owned by the
+    // caller. state: 0 running, 1 ready, 2 failed. Null on canceled,
+    // foreign, stale, expired or unknown token. This call never touches
+    // provider state.
+    long[] creationStatus(long token, long operation);
+
+    // Reads the next contiguous result chunk of the exact count at the
+    // current offset. count is 1..16384 and within the remaining result;
+    // out-of-order, oversize, truncated or foreign requests return null.
+    // Result bytes are released by finishCreation/cancelCreation.
+    byte[] readCreation(long token, int offset, int count, long operation);
+
+    // Acknowledges a terminal job and releases its token and result. A
+    // running job is canceled rather than completed. Only the owner may
+    // finish it; foreign or unknown tokens return false.
+    boolean finishCreation(long token, long operation);
+
+    // Cancels one owned running or queued job and releases its token and
+    // result. Foreign or unknown tokens return false. Cancellation is
+    // advisory for a provider that ignores CancellationSignal; that job
+    // is fenced without retiring the broker or unrelated handles.
+    boolean cancelCreation(long token, long operation);
 }

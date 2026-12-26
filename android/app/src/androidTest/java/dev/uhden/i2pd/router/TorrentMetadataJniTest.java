@@ -94,6 +94,10 @@ public final class TorrentMetadataJniTest {
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {Long.MAX_VALUE}, 1024 * 1024, digest, new byte[0][], false,
                 new byte[0], new byte[0], new byte[0][]));
+        // A zero-length-only source yields no piece digest and fails closed.
+        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {0}, 1024 * 1024, new byte[0], new byte[0][], false,
+                new byte[0], new byte[0], new byte[0][]));
     }
 
     @Test
@@ -203,6 +207,57 @@ public final class TorrentMetadataJniTest {
                 false, new byte[0], new byte[0], new byte[0][]);
         assertNotNull(absent);
         assertFalse(new String(absent, StandardCharsets.ISO_8859_1).contains("8:url-list"));
+    }
+
+    @Test
+    public void trackerTiersArePreservedAndLegacyFlatStaysPerTracker() throws Exception {
+        I2PD_JNI.loadLibraries();
+        byte[] digest = MessageDigest.getInstance("SHA-1").digest(utf8("a"));
+        String a = "http://a.i2p/announce";
+        String b = "http://b.i2p/announce";
+        String c = "udp://c.i2p:6969/announce";
+        byte[][] trackers = seeds(a, b, c);
+        byte[] grouped = I2PD_JNI.buildTorrentMetadataTiered(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 16 * 1024, digest, trackers, false,
+                new byte[0], new byte[0], new byte[0][], new int[] {0, 0, 1});
+        assertNotNull(grouped);
+        String encoded = new String(grouped, StandardCharsets.ISO_8859_1);
+        assertTrue(encoded.contains("13:announce-listll21:" + a + "21:" + b + "el25:" + c
+                + "ee"));
+        // Legacy wrapper keeps every tracker as its own tier.
+        byte[] legacy = I2PD_JNI.buildTorrentMetadata(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 16 * 1024, digest, trackers, false,
+                new byte[0], new byte[0], new byte[0][]);
+        assertNotNull(legacy);
+        String legacyEncoded = new String(legacy, StandardCharsets.ISO_8859_1);
+        assertTrue(legacyEncoded.contains("13:announce-listll21:" + a + "el21:" + b + "el25:"
+                + c + "ee"));
+        // Null tier indexes still mean the legacy one-tracker-per-tier
+        // layout; invalid indexes and mismatched lengths fail closed.
+        assertNotNull(I2PD_JNI.buildTorrentMetadataTiered(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 16 * 1024, digest, seeds(a), false,
+                new byte[0], new byte[0], new byte[0][], null));
+        for (int[] invalid : new int[][] {{}, {0, 1}, {0, 2}, {1}, {-1}}) {
+            assertNull(java.util.Arrays.toString(invalid),
+                    I2PD_JNI.buildTorrentMetadataTiered(utf8("source"),
+                            new byte[][] {utf8("")}, new long[] {1}, 16 * 1024, digest,
+                            seeds(a), false, new byte[0], new byte[0], new byte[0][], invalid));
+        }
+        // The native tier index validation accepts max 32 trackers and
+        // contiguous tiers only; 16 KiB..64 MiB piece sizes are admitted.
+        byte[][] two = seeds(a, b);
+        assertNotNull(I2PD_JNI.buildTorrentMetadataTiered(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 16 * 1024, digest, two, false,
+                new byte[0], new byte[0], new byte[0][], new int[] {0, 0}));
+        assertNotNull(I2PD_JNI.buildTorrentMetadataTiered(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 64 * 1024 * 1024, digest, two, false,
+                new byte[0], new byte[0], new byte[0][], new int[] {0, 1}));
+        assertNull(I2PD_JNI.buildTorrentMetadataTiered(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 64 * 1024 * 1024 + 1, digest, two,
+                false, new byte[0], new byte[0], new byte[0][], new int[] {0, 0}));
+        assertNull(I2PD_JNI.buildTorrentMetadataTiered(utf8("source"),
+                new byte[][] {utf8("")}, new long[] {1}, 8192, digest, two, false,
+                new byte[0], new byte[0], new byte[0][], new int[] {0, 0}));
     }
 
     @Test

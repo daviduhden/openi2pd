@@ -389,6 +389,20 @@ inline bool AdmitProcessRole (JNIEnv * env, i2p::android::ProcessRole required) 
 	return false;
 }
 
+/*
+ * Pure metadata serialization is shared by the router and the SAF
+ * storage broker, which now performs provider hashing. No other role
+ * may call it.
+ */
+inline bool AdmitMetadataProcessRole (JNIEnv * env) noexcept
+{
+	if (i2p::android::HasProcessRole (i2p::android::ProcessRole::Router)
+		|| i2p::android::HasProcessRole (i2p::android::ProcessRole::StorageBroker))
+		return true;
+	ClearJniException (env);
+	return false;
+}
+
 #ifdef __ANDROID__
 /*
  * Install the Android no_new_privs and TSYNC seccomp filter shared by
@@ -2811,16 +2825,18 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getI2CPState (JN
 		JNI_FALSE);
 }
 
-extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadata (JNIEnv * env, jclass,
+extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_buildTorrentMetadataTiered (JNIEnv * env, jclass,
 	jbyteArray name, jobjectArray paths, jlongArray lengths, jint pieceLength, jbyteArray hashes, jobjectArray trackers,
-	jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds) noexcept
+	jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds,
+	jintArray trackerTiers) noexcept
 {
-	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
+	if (!AdmitMetadataProcessRole (env)) return nullptr;
 #ifndef NO_TORRENTS
 	try
 	{
 		if (!env || !name || !paths || !lengths || !hashes || !trackers || !comment || !createdBy || !webSeeds
-			|| pieceLength < 16384 || pieceLength > 4 * 1024 * 1024 || (pieceLength & (pieceLength - 1)))
+			|| pieceLength < 16384 || pieceLength > 64 * 1024 * 1024
+			|| (pieceLength & (pieceLength - 1)))
 			return nullptr;
 		const auto count = env->GetArrayLength (paths);
 		if (env->ExceptionCheck ())
@@ -2894,7 +2910,30 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 			return nullptr;
 		}
 		if (trackerCount > 32 || (privateTorrent && !trackerCount)) return nullptr;
+		std::vector<jint> tierIndexes;
+		const bool legacyTiers = trackerTiers == nullptr;
+		if (!legacyTiers)
+		{
+			const auto tierCount = env->GetArrayLength (trackerTiers);
+			if (env->ExceptionCheck ())
+			{
+				ClearJniException (env);
+				return nullptr;
+			}
+			if (tierCount != trackerCount) return nullptr;
+			tierIndexes.resize (static_cast<size_t> (tierCount));
+			if (tierCount > 0)
+			{
+				env->GetIntArrayRegion (trackerTiers, 0, tierCount, tierIndexes.data ());
+				if (env->ExceptionCheck ())
+				{
+					ClearJniException (env);
+					return nullptr;
+				}
+			}
+		}
 		i2p::torrents::Torrent::TrackerTiers tiers;
+		jint currentTier = -1;
 		for (jsize i = 0; i < trackerCount; ++i)
 		{
 			ScopedLocalRef<jbyteArray> tracker (
@@ -2911,7 +2950,23 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 				|| !i2p::torrents::IsI2PTrackerHost (url.host) || !url.user.empty () || !url.pass.empty () || url.ipv6
 				|| (url.schema != "http" && url.schema != "udp"))
 				return nullptr;
-			tiers.push_back ({ std::move (text) });
+			const jint tier = legacyTiers ? i : tierIndexes[static_cast<size_t> (i)];
+			if (tier < 0 || tier > 31) return nullptr;
+			if (i == 0)
+			{
+				if (tier != 0) return nullptr;
+				currentTier = 0;
+				tiers.emplace_back ();
+			}
+			else if (tier == currentTier + 1)
+			{
+				if (tiers.size () >= static_cast<size_t> (32)) return nullptr;
+				currentTier = tier;
+				tiers.emplace_back ();
+			}
+			else if (tier != currentTier)
+				return nullptr;
+			tiers.back ().push_back (std::move (text));
 		}
 		// Optional metainfo metadata: strict UTF-8 with only tab/LF
 		// controls; CreateV1 records the automatic creation date.

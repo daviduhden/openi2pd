@@ -1040,6 +1040,102 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void safCreationTierEnvelopePreservesGroupsAndLegacyFlatMeaning() {
+        String a = "http://a.i2p/announce";
+        String b = "http://b.i2p/announce";
+        String c = "udp://c.i2p:6969/announce";
+        var grouped = java.util.List.of(java.util.List.of(a, b), java.util.List.of(c));
+        String[] encoded = TorrentControl.safCreationArguments(
+                grouped, "hi\t\u00e9", "me", new String[] {"http://seed.i2p/x"});
+        assertEquals(3, encoded.length);
+        assertTrue(encoded[0].startsWith("!openi2pd-saf-meta-v3:"));
+        var decoded = TorrentControl.decodeSafCreationArguments(encoded);
+        assertArrayEquals(new String[] {a, b, c}, decoded.trackers());
+        assertEquals(2, decoded.trackerTiers().size());
+        assertEquals(java.util.List.of(a, b), decoded.trackerTiers().get(0));
+        assertEquals(java.util.List.of(c), decoded.trackerTiers().get(1));
+        assertEquals("hi\t\u00e9", decoded.comment());
+        assertEquals("me", decoded.createdBy());
+        assertArrayEquals(new String[] {"http://seed.i2p/x"}, decoded.webSeeds());
+        // A flat new-UI field is still one tier; explicit tier rows keep
+        // their contiguous grouping.
+        var flatTier = TorrentControl.safCreationArguments(
+                java.util.List.of(java.util.List.of(a, b)), "", "", new String[0]);
+        var flatDecoded = TorrentControl.decodeSafCreationArguments(flatTier);
+        assertEquals(1, flatDecoded.trackerTiers().size());
+        assertEquals(java.util.List.of(a, b), flatDecoded.trackerTiers().get(0));
+        var metadataOnly = TorrentControl.safCreationArguments(
+                java.util.List.of(), "a", "b", new String[0]);
+        assertEquals(1, metadataOnly.length);
+        assertTrue(metadataOnly[0].startsWith("!openi2pd-saf-meta-v3:61:62:0:-"));
+        var only = TorrentControl.decodeSafCreationArguments(metadataOnly);
+        assertEquals(0, only.trackers().length);
+        assertEquals(0, only.trackerTiers().size());
+        assertEquals("a", only.comment());
+        assertEquals("b", only.createdBy());
+        assertEquals(0, TorrentControl.safCreationArguments(
+                java.util.List.of(), "", "", new String[0]).length);
+        // Legacy raw and v1/v2 arguments keep one tracker per tier and
+        // are never reinterpreted as grouped rows.
+        var legacy = TorrentControl.decodeSafCreationArguments(new String[] {a, b});
+        assertEquals(2, legacy.trackerTiers().size());
+        assertEquals(java.util.List.of(a), legacy.trackerTiers().get(0));
+        assertEquals(java.util.List.of(b), legacy.trackerTiers().get(1));
+        var legacyV2 = TorrentControl.decodeSafCreationArguments(
+                TorrentControl.safCreationArguments(new String[] {a, b}, "x", "y",
+                        new String[] {"http://seed.i2p/x"}));
+        assertEquals(2, legacyV2.trackerTiers().size());
+        assertArrayEquals(new String[] {a, b}, legacyV2.trackers());
+        // Tier index/validation helpers enforce contiguous rows and
+        // the 32-tracker SAF ceiling.
+        assertArrayEquals(new int[] {0, 0, 1},
+                TorrentControl.trackerTierIndexes(grouped));
+        assertEquals(1, TorrentControl.trackerTiers(
+                new String[] {a, b}, new int[] {0, 0}, false).size());
+        assertEquals(2, TorrentControl.trackerTiers(
+                new String[] {a, b}, null, false).size());
+        for (int[] invalid : new int[][] {{1}, {0, 2}, {0, -1}}) {
+            int[] trackers = invalid.length == 1
+                    ? new String[] {a}
+                    : new String[] {a, b};
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.trackerTiers(trackers, invalid, false));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.validateTrackerTiers(
+                        java.util.List.of(), true, TorrentControl.MAX_SAF_TRACKERS));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.validateTrackerTiers(
+                        java.util.List.of(java.util.List.of()), false,
+                        TorrentControl.MAX_SAF_TRACKERS));
+        var tooMany = new java.util.ArrayList<String>();
+        for (int i = 0; i < 33; ++i)
+            tooMany.add("http://a.i2p/" + i);
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.safCreationArguments(
+                        java.util.List.of(tooMany), "", "", new String[0]));
+        // Malformed v3 counts, missing trackers, oversized counts and
+        // invalid seeds/metadata fail closed without echoing operands.
+        String[] invalidTokens = {
+            "!openi2pd-saf-meta-v3:-:-:1:-",
+            "!openi2pd-saf-meta-v3:-:-:0:- " + a,
+            "!openi2pd-saf-meta-v3:-:-:2:- " + a,
+            "!openi2pd-saf-meta-v3:-:-:1,0:- " + a,
+            "!openi2pd-saf-meta-v3:-:-:33:-",
+            "!openi2pd-saf-meta-v3:-:-:01:- " + a,
+            "!openi2pd-saf-meta-v3:-:-:1:https://a.i2p/x " + a,
+            "!openi2pd-saf-meta-v3:61:62:1:- " + "http://example.com/announce"
+        };
+        for (String token : invalidTokens) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> TorrentControl.decodeSafCreationArguments(new String[] {token}));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.safCreationArguments(
+                        grouped, "", "", new String[] {"http://a.i2p/x;y"}));
+    }
+
+    @Test
     public void cancelCreateBuildsExactCommandAndRejectsNegativeSession() {
         assertEquals("TORRENT-CREATE-CANCEL 0", TorrentControl.cancelCreate(0));
         assertEquals("TORRENT-CREATE-CANCEL 12", TorrentControl.cancelCreate(12));

@@ -149,6 +149,29 @@ public final class TorrentSafProviderCancellationTest {
         }
     }
     @Test
+    public void creationRequiresRegularSeekableDescriptors() throws Exception {
+        TorrentSafFixtureProvider provider = provider();
+        provider.configure(TorrentSafFixtureProvider.NORMAL, "open");
+        try (ParcelFileDescriptor fd = provider.openDocument(
+                     TorrentSafFixtureProvider.EMPTY, "r", new CancellationSignal())) {
+            assertEquals(0, TorrentSafCreator.requireRegularSeekable(fd).st_size);
+        }
+        for (int mode : new int[] {
+                     TorrentSafFixtureProvider.PIPE,
+                     TorrentSafFixtureProvider.NO_SEEK}) {
+            provider.configure(mode, "open");
+            try (ParcelFileDescriptor fd = provider.openDocument(
+                         "payload", "r", new CancellationSignal())) {
+                try {
+                    TorrentSafCreator.requireRegularSeekable(fd);
+                    fail("Creation must reject non-regular or non-seekable providers: " + mode);
+                } catch (java.io.IOException expected) {
+                }
+            }
+        }
+    }
+
+    @Test
     public void revokedProviderFailsClosed() throws Exception {
         TorrentSafFixtureProvider provider = provider();
         provider.configure(TorrentSafFixtureProvider.REVOKED, "open");

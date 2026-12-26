@@ -95,14 +95,17 @@ public final class I2PD_JNI {
      * Serialize a v1 torrent from already hashed SAF sources, including
      * optional metainfo text, with an automatic creation date. The
      * native encoder validates all input again and does not read the
-     * source documents. Call from a worker because validation and
-     * encoding scale with file and piece counts.
+     * source documents. Call from the broker or router worker because
+     * validation and encoding scale with file and piece counts.
+     *
+     * <p>This compatibility overload keeps the legacy flat-tracker
+     * layout in which every tracker is its own announce tier.</p>
      *
      * @param name UTF-8 torrent name
      * @param paths UTF-8 relative paths, in the same order as {@code
      *              lengths}
      * @param lengths byte lengths of the source files
-     * @param pieceLength power-of-two piece size in the supported range
+     * @param pieceLength power-of-two piece size from 16 KiB to 64 MiB
      * @param hashes concatenated 20-byte SHA-1 piece digests
      * @param trackers UTF-8 tracker URLs, subject to native I2P-only
      *                 validation
@@ -118,9 +121,29 @@ public final class I2PD_JNI {
      * @return encoded metainfo, or {@code null} if validation or
      *                 encoding fails
      */
-    public static native byte[] buildTorrentMetadata(byte[] name, byte[][] paths, long[] lengths,
+    public static byte[] buildTorrentMetadata(byte[] name, byte[][] paths, long[] lengths,
             int pieceLength, byte[] hashes, byte[][] trackers, boolean privateTorrent,
-            byte[] comment, byte[] createdBy, byte[][] webSeeds);
+            byte[] comment, byte[] createdBy, byte[][] webSeeds) {
+        if (trackers == null || trackers.length > TorrentControl.MAX_SAF_TRACKERS)
+            return null;
+        int[] tiers = new int[trackers.length];
+        for (int i = 0; i < tiers.length; ++i)
+            tiers[i] = i;
+        return buildTorrentMetadataTiered(name, paths, lengths, pieceLength, hashes, trackers,
+                privateTorrent, comment, createdBy, webSeeds, tiers);
+    }
+
+    /**
+     * Tiered variant of {@link #buildTorrentMetadata}. {@code
+     * trackerTiers} must match {@code trackers}; each entry is a
+     * contiguous nondecreasing tier index starting at 0, or null for the
+     * legacy one-tracker-per-tier layout. Both Router and StorageBroker
+     * process roles may call this pure encoder.
+     */
+    public static native byte[] buildTorrentMetadataTiered(byte[] name, byte[][] paths,
+            long[] lengths, int pieceLength, byte[] hashes, byte[][] trackers,
+            boolean privateTorrent, byte[] comment, byte[] createdBy, byte[][] webSeeds,
+            int[] trackerTiers);
 
     /**
      * Install the process-owned Java SAF bridge after claiming the

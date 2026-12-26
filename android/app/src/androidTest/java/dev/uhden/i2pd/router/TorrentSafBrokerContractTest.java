@@ -176,6 +176,7 @@ public final class TorrentSafBrokerContractTest {
     @Test
     public void brokerAnswersVersionedHandshake() throws Exception {
         bind();
+        assertEquals(5, ITorrentSafStorage.API_VERSION);
         assertEquals(ITorrentSafStorage.API_VERSION, broker.apiVersion());
         long generation = broker.handshake();
         assertTrue("Broker generation must be a non-zero CSPRNG value", generation > 0);
@@ -243,6 +244,19 @@ public final class TorrentSafBrokerContractTest {
         assertFalse(broker.removeEmptyDirectory(UNKNOWN, "", next()));
         broker.closeFile(UNKNOWN);
         broker.revokeTree(UNKNOWN);
+        // Creation v5 capabilities fail closed on invalid/foreign input
+        // and never retire the broker.
+        assertEquals(0L,
+                broker.beginCreation(null, false, 16384, false, null, null, null, null, null,
+                        next()));
+        assertEquals(0L,
+                broker.beginCreation(NO_GRANT, false, 16384, false, new String[0], new int[0],
+                        "", "", new String[0], next()));
+        assertNull(broker.creationStatus(UNKNOWN, next()));
+        assertNull(broker.readCreation(UNKNOWN, 0, 1, next()));
+        assertNull(broker.readCreation(UNKNOWN, 0, 16385, next()));
+        assertFalse(broker.finishCreation(UNKNOWN, next()));
+        assertFalse(broker.cancelCreation(UNKNOWN, next()));
         ITorrentSafControl endpoint = control(generation);
         endpoint.cancel(UNKNOWN);
         endpoint.cancel(0L);
@@ -296,6 +310,13 @@ public final class TorrentSafBrokerContractTest {
         assertFalse(broker.removeEmptyDirectory(UNKNOWN, "torrent/sub", next()));
         broker.closeFile(UNKNOWN);
         broker.revokeTree(UNKNOWN);
+        assertNull(broker.creationStatus(UNKNOWN, next()));
+        assertNull(broker.readCreation(UNKNOWN, 0, 1, next()));
+        assertFalse(broker.finishCreation(UNKNOWN, next()));
+        assertFalse(broker.cancelCreation(UNKNOWN, next()));
+        assertEquals(0L,
+                broker.beginCreation(NO_GRANT, false, 16384, false, new String[0], new int[0],
+                        "", "", new String[0], next()));
         assertTrue("A refused capability must not kill the rebound broker", binder.isBinderAlive());
         assertEquals(replacement, broker.handshake());
     }

@@ -51,8 +51,8 @@ final class TorrentControl {
     /* Highest comment record offset the daemon accepts. */
     private static final int MAX_COMMENT_OFFSET = 255;
     /* Creation bounds shared with the daemon request parser. */
-    private static final int MIN_CREATE_PIECE_BYTES = 16 * 1024;
-    private static final int MAX_CREATE_PIECE_BYTES = 64 * 1024 * 1024;
+    static final int MIN_CREATE_PIECE_BYTES = 16 * 1024;
+    static final int MAX_CREATE_PIECE_BYTES = 64 * 1024 * 1024;
     private static final int MAX_CREATE_TRACKER_RECORDS = 100;
     private static final int MAX_CREATE_TOKEN_LENGTH = 2048;
     static final int MAX_CREATE_COMMENT_BYTES = 1024;
@@ -76,7 +76,9 @@ final class TorrentControl {
     private static final String SAF_METADATA_FAMILY = "!openi2pd-saf-meta-";
     private static final String SAF_METADATA_PREFIX = "!openi2pd-saf-meta-v1:";
     private static final String SAF_METADATA_PREFIX_V2 = "!openi2pd-saf-meta-v2:";
+    private static final String SAF_METADATA_PREFIX_V3 = "!openi2pd-saf-meta-v3:";
     private static final int MAX_SAF_ARGUMENT_LENGTH = 8192;
+    static final int MAX_SAF_TRACKERS = 32;
     static final int CREATION_MESSAGE_LIMIT = 512;
     private TorrentControl() {
     }
@@ -1490,13 +1492,155 @@ final class TorrentControl {
         return -1;
     }
 
+    /*
+     * Split the flat tracker argument list into legacy singleton tiers.
+     * The old JNI encoder made every SAF tracker its own tier; keeping
+     * that representation here preserves legacy v1/v2/plain arguments
+     * without reinterpreting their flat text.
+     */
+    static List<List<String>> legacyTrackerTiers(String[] trackers) {
+        if (trackers == null || trackers.length == 0)
+            return java.util.Collections.emptyList();
+        var tiers = new java.util.ArrayList<List<String>>(trackers.length);
+        for (String tracker : trackers) {
+            if (tracker == null)
+                throw new IllegalArgumentException("Invalid creation trackers");
+            tiers.add(java.util.Collections.singletonList(tracker));
+        }
+        return java.util.Collections.unmodifiableList(tiers);
+    }
+
+    static List<String> flattenTrackerTiers(List<List<String>> tiers) {
+        if (tiers == null)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        var flat = new java.util.ArrayList<String>();
+        for (List<String> tier : tiers) {
+            if (tier == null || tier.isEmpty())
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            flat.addAll(tier);
+        }
+        return java.util.Collections.unmodifiableList(flat);
+    }
+
+    static int[] trackerTierIndexes(List<List<String>> tiers) {
+        if (tiers == null || tiers.size() > MAX_SAF_TRACKERS)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        int total = 0;
+        for (List<String> tier : tiers) {
+            if (tier == null || tier.isEmpty() || total > MAX_SAF_TRACKERS - tier.size())
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            total += tier.size();
+        }
+        int[] indexes = new int[total];
+        int offset = 0;
+        for (int tier = 0; tier < tiers.size(); ++tier)
+            for (int i = 0; i < tiers.get(tier).size(); ++i)
+                indexes[offset++] = tier;
+        return indexes;
+    }
+
+    /*
+     * Validate a bounded SAF creation tracker list. Tiers are contiguous
+     * rows from 0 and the total stays at the SAF envelope ceiling of 32.
+     * Errors are generic resources and never echo a URL.
+     */
+    static void validateTrackerTiers(
+            List<List<String>> tiers, boolean privateTorrent, int maxTrackers) {
+        if (tiers == null || maxTrackers < 1 || maxTrackers > MAX_SAF_TRACKERS)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        int total = 0;
+        for (List<String> tier : tiers) {
+            if (tier == null || tier.isEmpty())
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            for (String tracker : tier) {
+                if (++total > maxTrackers)
+                    throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+                validateCreationTracker(tracker);
+            }
+        }
+        if (privateTorrent && total == 0)
+            throw new UserMessageException(R.string.torrent_create_tracker_required);
+    }
+
+    /*
+     * Convert flattened trackers and contiguous nondecreasing tier
+     * indexes into immutable tiers. Null indexes mean the legacy one
+     * tracker per tier form.
+     */
+    static List<List<String>> trackerTiers(String[] trackers, int[] tierIndexes) {
+        if (trackers == null || trackers.length > MAX_SAF_TRACKERS)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        if (trackers.length == 0) {
+            if (tierIndexes == null || tierIndexes.length == 0)
+                return java.util.Collections.emptyList();
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        }
+        int[] indexes = tierIndexes;
+        if (indexes == null) {
+            indexes = new int[trackers.length];
+            for (int i = 0; i < indexes.length; ++i)
+                indexes[i] = i;
+        }
+        if (indexes.length != trackers.length)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        var tiers = new java.util.ArrayList<List<String>>();
+        int current = -1;
+        for (int i = 0; i < trackers.length; ++i) {
+            int tier = indexes[i];
+            if (tier < 0 || tier > MAX_SAF_TRACKERS - 1)
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            if (i == 0) {
+                if (tier != 0)
+                    throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+                current = 0;
+                tiers.add(new java.util.ArrayList<>());
+            } else if (tier == current + 1) {
+                current = tier;
+                tiers.add(new java.util.ArrayList<>());
+            } else if (tier != current) {
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            }
+            if (trackers[i] == null)
+                throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+            tiers.get(tiers.size() - 1).add(trackers[i]);
+        }
+        var immutable = new java.util.ArrayList<List<String>>(tiers.size());
+        for (List<String> tier : tiers)
+            immutable.add(java.util.Collections.unmodifiableList(tier));
+        return java.util.Collections.unmodifiableList(immutable);
+    }
+
+    static List<List<String>> trackerTiers(
+            String[] trackers, int[] tierIndexes, boolean privateTorrent) {
+        List<List<String>> tiers = trackerTiers(trackers, tierIndexes);
+        validateTrackerTiers(tiers, privateTorrent, MAX_SAF_TRACKERS);
+        return tiers;
+    }
+
     /** Decoded SAF creation arguments, independent of Binder storage. */
-    record SafCreation(String[] trackers, String comment, String createdBy, String[] webSeeds) {
+    record SafCreation(String[] trackers, String comment, String createdBy, String[] webSeeds,
+            List<List<String>> trackerTiers) {
         SafCreation {
-            trackers = trackers.clone();
+            trackers = trackers == null ? new String[0] : trackers.clone();
             comment = comment == null ? "" : comment;
             createdBy = createdBy == null ? "" : createdBy;
             webSeeds = webSeeds == null ? new String[0] : webSeeds.clone();
+            if (trackerTiers == null) {
+                trackerTiers = legacyTrackerTiers(trackers);
+            } else {
+                var copy = new java.util.ArrayList<List<String>>(trackerTiers.size());
+                for (var tier : trackerTiers) {
+                    if (tier == null)
+                        throw new IllegalArgumentException("Invalid creation trackers");
+                    copy.add(java.util.Collections.unmodifiableList(
+                            new java.util.ArrayList<>(tier)));
+                }
+                trackerTiers = java.util.Collections.unmodifiableList(copy);
+            }
+        }
+
+        SafCreation(String[] trackers, String comment, String createdBy, String[] webSeeds) {
+            this(trackers, comment, createdBy, webSeeds, legacyTrackerTiers(trackers));
         }
 
         SafCreation(String[] trackers, String comment, String createdBy) {
@@ -1511,6 +1655,15 @@ final class TorrentControl {
         @Override
         public String[] webSeeds() {
             return webSeeds.clone();
+        }
+
+        @Override
+        public List<List<String>> trackerTiers() {
+            var copy = new java.util.ArrayList<List<String>>(trackerTiers.size());
+            for (var tier : trackerTiers)
+                copy.add(java.util.Collections.unmodifiableList(
+                        new java.util.ArrayList<>(tier)));
+            return java.util.Collections.unmodifiableList(copy);
         }
     }
 
@@ -1571,6 +1724,118 @@ final class TorrentControl {
         return safCreationArguments(trackers, comment, createdBy, new String[0]);
     }
 
+    /*
+     * Version 3 keeps explicit contiguous tier boundaries beside the v2
+     * metadata/web-seed payload. Legacy v1/v2/plain arguments keep their
+     * old flat meaning (one tracker per tier).
+     */
+    static String[] safCreationArguments(List<List<String>> trackerTiers, String comment,
+            String createdBy, String[] webSeeds) {
+        if (trackerTiers == null)
+            throw new UserMessageException(R.string.torrent_create_trackers_invalid);
+        validateTrackerTiers(trackerTiers, false, MAX_SAF_TRACKERS);
+        if (webSeeds == null)
+            throw new UserMessageException(R.string.torrent_create_web_seed_invalid);
+        if (webSeeds.length > 0)
+            validateCreationWebSeeds(java.util.Arrays.asList(webSeeds), false);
+        List<String> flat = flattenTrackerTiers(trackerTiers);
+        String commentHex = encodeMetadataHex(comment, MAX_CREATE_COMMENT_BYTES,
+                R.string.torrent_create_comment_invalid);
+        String createdByHex = encodeMetadataHex(createdBy, MAX_CREATE_CREATED_BY_BYTES,
+                R.string.torrent_create_created_by_invalid);
+        if (flat.isEmpty() && webSeeds.length == 0 && "-".equals(commentHex)
+                && "-".equals(createdByHex))
+            return new String[0];
+        StringBuilder counts = new StringBuilder();
+        if (trackerTiers.isEmpty()) {
+            counts.append('0');
+        } else {
+            for (int i = 0; i < trackerTiers.size(); ++i) {
+                if (i > 0)
+                    counts.append(',');
+                counts.append(trackerTiers.get(i).size());
+            }
+        }
+        StringBuilder seeds = new StringBuilder();
+        if (webSeeds.length == 0) {
+            seeds.append('-');
+        } else {
+            for (int i = 0; i < webSeeds.length; ++i) {
+                if (i > 0)
+                    seeds.append(';');
+                seeds.append(webSeeds[i]);
+            }
+        }
+        String token = SAF_METADATA_PREFIX_V3 + commentHex + ":" + createdByHex + ":" + counts
+                + ":" + seeds;
+        if (token.length() > MAX_SAF_ARGUMENT_LENGTH)
+            throw new UserMessageException(R.string.torrent_create_too_long);
+        if (flat.isEmpty())
+            return new String[] {token};
+        String[] encoded = flat.toArray(new String[0]);
+        encoded[0] = token + " " + flat.get(0);
+        if (encoded[0].length() > MAX_SAF_ARGUMENT_LENGTH)
+            throw new UserMessageException(R.string.torrent_create_too_long);
+        return encoded;
+    }
+
+    static String[] safCreationArguments(List<List<String>> trackerTiers, String comment,
+            String createdBy) {
+        return safCreationArguments(trackerTiers, comment, createdBy, new String[0]);
+    }
+
+    private static int[] parseSafTierCounts(String token) {
+        if ("0".equals(token))
+            return new int[0];
+        if (token == null || token.isEmpty())
+            throw new IllegalArgumentException("Invalid creation trackers");
+        String[] pieces = token.split(",", -1);
+        if (pieces.length > MAX_SAF_TRACKERS)
+            throw new IllegalArgumentException("Invalid creation trackers");
+        int[] counts = new int[pieces.length];
+        int total = 0;
+        for (int i = 0; i < pieces.length; ++i) {
+            String piece = pieces[i];
+            if (piece.isEmpty() || piece.length() > 2
+                    || (piece.length() > 1 && piece.charAt(0) == '0')
+                    || !piece.chars().allMatch(c -> c >= '0' && c <= '9'))
+                throw new IllegalArgumentException("Invalid creation trackers");
+            int count = Integer.parseInt(piece);
+            if (count < 1 || count > MAX_SAF_TRACKERS - total)
+                throw new IllegalArgumentException("Invalid creation trackers");
+            total += count;
+            counts[i] = count;
+        }
+        return counts;
+    }
+
+    private static List<List<String>> groupedTrackerTiers(String[] trackers, int[] counts) {
+        if (trackers == null || counts == null || trackers.length > MAX_SAF_TRACKERS)
+            throw new IllegalArgumentException("Invalid creation trackers");
+        int total = 0;
+        for (int count : counts) {
+            if (count < 1 || count > MAX_SAF_TRACKERS - total)
+                throw new IllegalArgumentException("Invalid creation trackers");
+            total += count;
+        }
+        if (total != trackers.length)
+            throw new IllegalArgumentException("Invalid creation trackers");
+        var tiers = new java.util.ArrayList<List<String>>(counts.length);
+        int offset = 0;
+        for (int count : counts) {
+            var tier = new java.util.ArrayList<String>(count);
+            for (int i = 0; i < count; ++i) {
+                String tracker = trackers[offset++];
+                if (tracker == null)
+                    throw new IllegalArgumentException("Invalid creation trackers");
+                validateCreationTracker(tracker);
+                tier.add(tracker);
+            }
+            tiers.add(java.util.Collections.unmodifiableList(tier));
+        }
+        return java.util.Collections.unmodifiableList(tiers);
+    }
+
     static SafCreation decodeSafCreationArguments(String[] arguments) {
         if (arguments == null || arguments.length > 32)
             throw new UserMessageException(R.string.torrent_create_trackers_invalid);
@@ -1586,7 +1851,49 @@ final class TorrentControl {
         String comment;
         String createdBy;
         String[] webSeeds = new String[0];
-        if (token.startsWith(SAF_METADATA_PREFIX_V2)) {
+        List<List<String>> tiers = null;
+        if (token.startsWith(SAF_METADATA_PREFIX_V3)) {
+            String body = token.substring(SAF_METADATA_PREFIX_V3.length());
+            int firstSeparator = body.indexOf(':');
+            int secondSeparator =
+                    firstSeparator < 0 ? -1 : body.indexOf(':', firstSeparator + 1);
+            int thirdSeparator =
+                    secondSeparator < 0 ? -1 : body.indexOf(':', secondSeparator + 1);
+            if (firstSeparator < 0 || secondSeparator < 0 || thirdSeparator < 0)
+                throw new IllegalArgumentException("Invalid creation metadata");
+            String countsToken = body.substring(secondSeparator + 1, thirdSeparator);
+            int[] counts = parseSafTierCounts(countsToken);
+            String seedList = body.substring(thirdSeparator + 1);
+            if (!"-".equals(seedList)) {
+                if (seedList.isEmpty())
+                    throw new IllegalArgumentException("Invalid creation metadata");
+                String[] parts = seedList.split(";", -1);
+                if (parts.length > MAX_CREATE_WEB_SEEDS)
+                    throw new IllegalArgumentException("Invalid creation metadata");
+                for (String part : parts)
+                    if (part.isEmpty())
+                        throw new IllegalArgumentException("Invalid creation metadata");
+                validateCreationWebSeeds(java.util.Arrays.asList(parts), false);
+                webSeeds = parts;
+            }
+            comment = new String(decodeMetadataHex(body.substring(0, firstSeparator),
+                    MAX_CREATE_COMMENT_BYTES, R.string.torrent_create_comment_invalid),
+                    StandardCharsets.UTF_8);
+            createdBy = new String(decodeMetadataHex(
+                    body.substring(firstSeparator + 1, secondSeparator),
+                    MAX_CREATE_CREATED_BY_BYTES, R.string.torrent_create_created_by_invalid),
+                    StandardCharsets.UTF_8);
+            String[] rest;
+            if (tracker.isEmpty()) {
+                rest = new String[arguments.length - 1];
+                System.arraycopy(arguments, 1, rest, 0, rest.length);
+            } else {
+                rest = arguments.clone();
+                rest[0] = tracker;
+            }
+            tiers = groupedTrackerTiers(rest, counts);
+            return new SafCreation(rest, comment, createdBy, webSeeds, tiers);
+        } else if (token.startsWith(SAF_METADATA_PREFIX_V2)) {
             String body = token.substring(SAF_METADATA_PREFIX_V2.length());
             int firstSeparator = body.indexOf(':');
             int secondSeparator =

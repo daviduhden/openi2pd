@@ -13,6 +13,7 @@ import android.content.ServiceConnection;
 import android.net.Uri;
 import android.os.IBinder;
 import android.provider.DocumentsContract;
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -214,9 +215,128 @@ final class TorrentSafStorage {
             this.create = create;
         }
     }
-    private record Session(ITorrentSafStorage remote, long generation, long operation) {}
+    record Session(ITorrentSafStorage remote, long generation, long operation) {}
     private interface Operation<T> {
         T run(Session session) throws Exception;
+    }
+
+    /*
+     * Client-side owner authority for one broker creation job. Canceling
+     * wakes the waiting worker without Binder under this monitor; the
+     * worker performs the owner-scoped cancel on the captured binding.
+     * A broker rebind changes the local generation, so an old job token
+     * is never sent to a replacement process and provider work is never
+     * replayed.
+     */
+    static final class Creation {
+        private final java.util.function.BooleanSupplier revoked;
+        private volatile boolean canceled;
+        private long generation = -1;
+        private Session session;
+        private long job;
+
+        Creation(java.util.function.BooleanSupplier revoked) {
+            this.revoked = revoked == null ? () -> false : revoked;
+        }
+
+        boolean canceled() {
+            return canceled || revoked.getAsBoolean();
+        }
+
+        void cancel() {
+            synchronized (this) {
+                if (canceled)
+                    return;
+                canceled = true;
+                notifyAll();
+            }
+        }
+
+        boolean bind(Session admitted, long token) {
+            if (admitted == null || token <= 0)
+                return false;
+            synchronized (this) {
+                if (canceled() || session != null
+                        || (generation >= 0 && generation != admitted.generation))
+                    return false;
+                generation = admitted.generation;
+                session = admitted;
+                job = token;
+                notifyAll();
+                return true;
+            }
+        }
+
+        synchronized Session session() {
+            return session;
+        }
+
+        synchronized long job() {
+            return session == null ? 0 : job;
+        }
+
+        synchronized boolean isBound() {
+            return session != null && job > 0;
+        }
+
+        boolean await(long millis) throws InterruptedException {
+            synchronized (this) {
+                if (canceled())
+                    return false;
+                wait(millis);
+                return !canceled();
+            }
+        }
+    }
+
+    /*
+     * Bounded client reassembly for one creation result. Every chunk
+     * must match the exact remaining slice (final chunk shorter only by
+     * the result length); truncation, oversize and ordering mistakes
+     * fail without returning partial metadata.
+     */
+    static final class CreationAssembly {
+        private final int length;
+        private final byte[] bytes;
+        private int offset;
+
+        private CreationAssembly(int length) {
+            this.length = length;
+            this.bytes = new byte[length];
+        }
+
+        static CreationAssembly create(int length) {
+            if (length <= 0 || length > TorrentSafStorageService.MAX_CREATION_RESULT)
+                return null;
+            return new CreationAssembly(length);
+        }
+
+        int offset() {
+            return offset;
+        }
+
+        int remaining() {
+            return length - offset;
+        }
+
+        boolean complete() {
+            return offset == length;
+        }
+
+        boolean append(byte[] part) {
+            if (part == null || complete())
+                return false;
+            int expected = Math.min(TorrentSafPolicy.MAX_TRANSFER, length - offset);
+            if (part.length != expected)
+                return false;
+            System.arraycopy(part, 0, bytes, offset, part.length);
+            offset += part.length;
+            return true;
+        }
+
+        byte[] take() {
+            return complete() ? bytes : null;
+        }
     }
 
     /*
@@ -973,6 +1093,216 @@ final class TorrentSafStorage {
         invalidate(handle);
         return false;
     }
+    private static long nextOperationId() {
+        synchronized (lock) {
+            if (nextOperation == Long.MAX_VALUE)
+                return 0;
+            return nextOperation++;
+        }
+    }
+
+    private static int creationState(long value) {
+        if (value < TorrentSafStorageService.CREATION_RUNNING
+                || value > TorrentSafStorageService.CREATION_CANCELED)
+            return -1;
+        return (int) value;
+    }
+
+    private static <T> Outcome<T> creationCall(
+            Creation owner, Operation<T> action, T fallback) {
+        if (owner == null)
+            return Outcome.of(fallback, Failure.UNAVAILABLE);
+        boolean canceled = owner.canceled();
+        Session session;
+        synchronized (lock) {
+            Session bound = owner.session();
+            if (canceled || bound == null || remote == null || remote != bound.remote
+                    || generation != bound.generation || nextOperation == Long.MAX_VALUE)
+                return Outcome.of(fallback, Failure.UNAVAILABLE);
+            session = sessionLocked();
+        }
+        if (session == null)
+            return Outcome.of(fallback, Failure.BUSY);
+        return execute(session, action, fallback,
+                android.os.SystemClock.elapsedRealtime() + OPERATION_TIMEOUT_MS, true);
+    }
+
+    /**
+     * Submit one broker-owned creation job and assemble its bounded
+     * metadata result. Only Binder transactions run here; provider
+     * enumeration, reads and hashing stay in the broker under ioLock.
+     * The job is begun once, chunk offsets are exact, and a lost or
+     * ambiguous reply cancels the original binding instead of replaying
+     * provider work. The caller holds the temporary URI grant lease for
+     * the job lifetime.
+     *
+     * @return complete metadata bytes, or null on refusal, failure,
+     *                 cancellation, broker death or protocol mismatch
+     */
+    private record CreationSpec(String[] trackers, int[] tierIndexes, String[] webSeeds,
+            String comment, String createdBy) {}
+
+    private static CreationSpec prepareCreation(int pieceLength, boolean privateTorrent,
+            List<List<String>> trackerTiers, String comment, String createdBy, String[] webSeeds) {
+        String commentText = comment == null ? "" : comment;
+        String createdByText = createdBy == null ? "" : createdBy;
+        try {
+            TorrentSafCreator.validateCreation(
+                    pieceLength, trackerTiers, privateTorrent, commentText, createdByText, webSeeds);
+            List<String> flat = TorrentControl.flattenTrackerTiers(trackerTiers);
+            return new CreationSpec(flat.toArray(new String[0]),
+                    TorrentControl.trackerTierIndexes(trackerTiers), webSeeds.clone(),
+                    commentText, createdByText);
+        } catch (Exception invalid) {
+            return null;
+        }
+    }
+
+    static byte[] createTorrent(Uri source, boolean tree, int pieceLength, boolean privateTorrent,
+            List<List<String>> trackerTiers, String comment, String createdBy, String[] webSeeds,
+            java.util.function.LongConsumer progress, Creation owner) {
+        if (source == null || !"content".equals(source.getScheme()) || owner == null
+                || owner.canceled())
+            return null;
+        CreationSpec spec = prepareCreation(
+                pieceLength, privateTorrent, trackerTiers, comment, createdBy, webSeeds);
+        if (spec == null)
+            return null;
+        try {
+            TorrentSafCreationBudget.uri(source.toString());
+        } catch (Exception invalid) {
+            return null;
+        }
+        final java.util.function.LongConsumer progressSink =
+                progress == null ? ignored -> {} : progress;
+        final String[] trackers = spec.trackers();
+        final int[] tierIndexes = spec.tierIndexes();
+        final String[] seedList = spec.webSeeds();
+        final String commentText = spec.comment();
+        final String createdByText = spec.createdBy();
+        Session bound = null;
+        long job = 0;
+        boolean finished = false;
+        try {
+            Outcome<Long> begin = run(session -> {
+                if (owner.canceled())
+                    return 0L;
+                long token = session.remote.beginCreation(source.toString(), tree, pieceLength,
+                        privateTorrent, trackers, tierIndexes, commentText, createdByText, seedList,
+                        session.operation);
+                if (token <= 0)
+                    return 0L;
+                if (!owner.bind(session, token)) {
+                    long cancel = nextOperationId();
+                    if (cancel > 0) {
+                        try {
+                            session.remote.cancelCreation(token, cancel);
+                        } catch (android.os.RemoteException | RuntimeException ignored) {
+                        }
+                    }
+                    return 0L;
+                }
+                return token;
+            }, 0L);
+            Session admitted = owner.session();
+            long admittedJob = owner.job();
+            if (admitted != null && admittedJob > 0) {
+                bound = admitted;
+                job = admittedJob;
+            }
+            if (begin.failure() != Failure.NONE || begin.value() == null || begin.value() <= 0
+                    || bound == null || job <= 0)
+                return null;
+            final long jobToken = job;
+            long deadline = android.os.SystemClock.elapsedRealtime()
+                    + TorrentSafStorageService.CREATION_DEADLINE_MS;
+            long lastProgress = -1;
+            for (;;) {
+                if (owner.canceled() || android.os.SystemClock.elapsedRealtime() >= deadline)
+                    return null;
+                Outcome<long[]> statusOutcome = creationCall(owner,
+                        session
+                        -> session.remote.creationStatus(jobToken, session.operation),
+                        null);
+                long[] status = statusOutcome.value();
+                if (statusOutcome.failure() != Failure.NONE || status == null
+                        || status.length != 3)
+                    return null;
+                if (owner.canceled() || android.os.SystemClock.elapsedRealtime() >= deadline)
+                    return null;
+                int state = creationState(status[0]);
+                long hashed = status[1];
+                long resultLength = status[2];
+                if (state < 0 || hashed < 0 || hashed > TorrentSafCreator.MAX_BYTES
+                        || hashed < lastProgress || resultLength < 0
+                        || resultLength > TorrentSafStorageService.MAX_CREATION_RESULT)
+                    return null;
+                if (hashed != lastProgress) {
+                    lastProgress = hashed;
+                    if (!owner.canceled())
+                        progressSink.accept(hashed);
+                }
+                if (state == TorrentSafStorageService.CREATION_READY) {
+                    if (resultLength <= 0
+                            || resultLength > TorrentSafStorageService.MAX_CREATION_RESULT)
+                        return null;
+                    CreationAssembly assembly = CreationAssembly.create((int) resultLength);
+                    if (assembly == null)
+                        return null;
+                    while (!assembly.complete()) {
+                        if (owner.canceled()
+                                || android.os.SystemClock.elapsedRealtime() >= deadline)
+                            return null;
+                        final int offset = assembly.offset();
+                        final int count =
+                                Math.min(TorrentSafPolicy.MAX_TRANSFER, assembly.remaining());
+                        Outcome<byte[]> partOutcome = creationCall(owner,
+                                session
+                                -> session.remote.readCreation(
+                                        jobToken, offset, count, session.operation),
+                                null);
+                        byte[] part = partOutcome.value();
+                        if (partOutcome.failure() != Failure.NONE || part == null
+                                || part.length != count || !assembly.append(part))
+                            return null;
+                    }
+                    Outcome<Boolean> finishOutcome = creationCall(owner,
+                            session
+                            -> session.remote.finishCreation(jobToken, session.operation),
+                            false);
+                    if (finishOutcome.failure() != Failure.NONE
+                            || !Boolean.TRUE.equals(finishOutcome.value()))
+                        return null;
+                    finished = true;
+                    return assembly.take();
+                }
+                if (state == TorrentSafStorageService.CREATION_FAILED
+                        || state == TorrentSafStorageService.CREATION_CANCELED)
+                    return null;
+                if (resultLength != 0)
+                    return null;
+                try {
+                    owner.await(200);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return null;
+                }
+            }
+        } finally {
+            if (!finished && bound != null && job > 0) {
+                long operation = nextOperationId();
+                if (operation > 0) {
+                    try {
+                        bound.remote.cancelCreation(job, operation);
+                    } catch (android.os.RemoteException | RuntimeException ignored) {
+                        if (!bound.remote.asBinder().isBinderAlive())
+                            brokerDied(bound.generation, bound.remote.asBinder());
+                    }
+                }
+            }
+        }
+    }
+
     static boolean export(Uri target, byte[] metadata, TorrentSafTransfer.Export owner) {
         if (target == null || !"content".equals(target.getScheme()) || metadata == null
                 || metadata.length == 0 || metadata.length > 8 * 1024 * 1024 || owner.canceled())
