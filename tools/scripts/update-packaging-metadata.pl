@@ -2235,6 +2235,20 @@ if (defined $source_sha_text
     $source_sha = lc $1;
 }
 
+# Check published downloads independently of candidate product files.
+# Never allow a write to relabel the known predecessor archive.
+my $archive_version = $target_version;
+my $previous_sha =
+  'c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3';
+if ($target_version eq '4.2.0') {
+    if ($mode eq 'check' && defined $source_sha && $source_sha eq $previous_sha) {
+        $archive_version = '4.1.0';
+    }
+    if ($mode eq 'write' && $checksum_arg eq $previous_sha) {
+        problem_text('cannot reuse the 4.1.0 source digest for 4.2.0');
+        exit 1;
+    }
+}
 my $target_checksum = $mode eq 'write' ? $checksum_arg : undef;
 if ($mode eq 'check') {
     if (defined $checksum_arg) {
@@ -2275,7 +2289,7 @@ elsif (defined $source_sha_text) {
         my ($updated, $errors, $mismatches) =
           transform_source_sha(
             $RPM_SOURCE_SHA, $source_sha_text,
-            $target_version, $target_checksum
+            $archive_version, $target_checksum
           );
         push @diagnostics, @{$errors}, @{$mismatches};
     }
@@ -2310,7 +2324,7 @@ for my $relative (@editable_files) {
         }
         ($updated, $errors, $mismatches) =
           transform_formula(
-            $relative, $text, $target_version, $target_checksum
+            $relative, $text, $archive_version, $target_checksum
           );
     }
     elsif ($relative eq $OPENBSD_MAKEFILE) {
@@ -2385,20 +2399,20 @@ for my $relative (@pkgbuild_files) {
         my ($updated_pkgbuild, $pkg_errors, $pkg_mismatches) =
           transform_pkgbuild(
               $relative, $pkgbuild_text,
-              $target_version, $target_checksum // ''
+              $archive_version, $target_checksum // ''
           );
         push @diagnostics, @{$pkg_errors};
         if (!@{$pkg_errors} && defined $target_checksum) {
             my $verification = inspect_pkgbuild(
                 $relative, $updated_pkgbuild,
-                $target_version, $target_checksum
+                $archive_version, $target_checksum
             );
             push @diagnostics, @{ $verification->{errors} },
               @{ $verification->{mismatches} };
         }
         my $analysis = inspect_pkgbuild(
             $relative, $updated_pkgbuild,
-            $target_version, $target_checksum // ''
+            $archive_version, $target_checksum // ''
         );
         my $init_like = $analysis->{init_like};
         my $git_like  = $analysis->{git_like};
@@ -2437,14 +2451,14 @@ for my $relative (@pkgbuild_files) {
             my ($updated_srcinfo, $src_errors, $src_mismatches) =
               transform_srcinfo(
                   $srcinfo_relative, $srcinfo_text,
-                  $target_version, $target_checksum, $analysis
+                  $archive_version, $target_checksum, $analysis
               );
             push @diagnostics, @{$src_errors};
             if (!@{$src_errors}) {
                 my ($replay_text, $replay_errors, $replay_mismatches) =
                   transform_srcinfo(
                       $srcinfo_relative, $updated_srcinfo,
-                      $target_version, $target_checksum, $analysis
+                      $archive_version, $target_checksum, $analysis
                   );
                 push @diagnostics, @{$replay_errors}, @{$replay_mismatches};
             }
@@ -2474,12 +2488,12 @@ for my $relative (@pkgbuild_files) {
         my ($updated_pkgbuild, $pkg_errors, $pkg_mismatches) =
           transform_pkgbuild(
               $relative, $pkgbuild_text,
-              $target_version, $target_checksum
+              $archive_version, $target_checksum
           );
         push @diagnostics, @{$pkg_errors}, @{$pkg_mismatches};
         my $analysis = inspect_pkgbuild(
             $relative, $pkgbuild_text,
-            $target_version, $target_checksum
+            $archive_version, $target_checksum
         );
         my $init_like = $analysis->{init_like};
         my $git_like  = $analysis->{git_like};
@@ -2505,7 +2519,7 @@ for my $relative (@pkgbuild_files) {
         my ($updated_srcinfo, $src_errors, $src_mismatches) =
           transform_srcinfo(
               $srcinfo_relative, $srcinfo_text,
-              $target_version, $target_checksum, $analysis
+              $archive_version, $target_checksum, $analysis
           );
         push @diagnostics, @{$src_errors}, @{$src_mismatches};
     }
@@ -2548,7 +2562,7 @@ if (defined $tap_arg) {
         else {
             my ($updated, $errors, $mismatches) =
               transform_formula(
-                $tap_path, $tap_text, $target_version, $target_checksum
+                $tap_path, $tap_text, $archive_version, $target_checksum
               );
             if ($mode eq 'write') {
                 push @diagnostics, @{$errors};
@@ -2659,9 +2673,13 @@ recipes under F<contrib/artix> as F<PKGBUILD> (or F<PKGBUILD->suffix) files.
 Each recipe must have a generated F<.SRCINFO> sidecar in the same directory.
 The maintained inventory must include an Arch stable recipe plus an Artix
 base recipe and an Artix init/service recipe. Local-only init recipes may use
-local source entries or empty source arrays, but every recipe's F<pkgver>
-must equal the product version and every F<pkgrel> must be a positive Arch
-revision.
+local source entries or empty source arrays. Every recipe's F<pkgver>
+must match the published archive version. Each F<pkgrel> must be a positive
+Arch revision.
+
+During 4.2.0 preparation, C<--check> accepts the pinned 4.1.0 digest
+only with 4.1.0 download metadata. Product files still follow the
+4.2.0 header. C<--write> requires a new digest for 4.2.0.
 
 Stable release sources must be named
 C<openi2pd-X.Y.Z-source.tar.gz>, use the GitHub release URL for the matching

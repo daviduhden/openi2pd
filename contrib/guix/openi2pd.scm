@@ -27,7 +27,7 @@
           #:key
           (source (local-file "../../" "openi2pd-checkout"
                               #:recursive? #t))
-          (version "4.1.0"))
+          (version "4.2.0"))
   (package
     (name "openi2pd")
     (version version)

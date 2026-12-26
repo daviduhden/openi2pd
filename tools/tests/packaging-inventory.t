@@ -294,8 +294,12 @@ SRCINFO
 }
 
 sub make_fixture {
+    my ($product, $published, $digest) = @_;
+    $product //= $SAMPLE_VERSION;
+    $published //= $product;
+    $digest //= $SAMPLE_SHA;
     my $tree = tempdir(DIR => $temporary);
-    my ($major, $minor, $micro) = split /\./, $SAMPLE_VERSION, 3;
+    my ($major, $minor, $micro) = split /\./, $product, 3;
     write_file($tree, 'libi2pd/version.h', <<"HEADER");
 #ifndef _VERSION_H_
 #define _VERSION_H_
@@ -352,7 +356,7 @@ Description: TUI for i2pd
  Fixture description.
 CONTROL
     write_file($tree, 'debian/changelog', <<"CHANGELOG");
-i2pd ($SAMPLE_VERSION-1) unstable; urgency=medium
+i2pd ($product-1) unstable; urgency=medium
 
   * Fixture release.
 
@@ -490,11 +494,11 @@ SMOKE
     write_file($tree, 'debian/source/format', "3.0 (quilt)\n");
 
     write_file($tree, 'contrib/rpm/i2pd.spec',
-        make_rpm_spec('i2pd', $SAMPLE_VERSION, 0));
+        make_rpm_spec('i2pd', $product, 0));
     write_file($tree, 'contrib/rpm/i2pd-git.spec',
-        make_rpm_spec('i2pd-git', $SAMPLE_VERSION, 1));
+        make_rpm_spec('i2pd-git', $product, 1));
     write_file($tree, 'contrib/rpm/source.sha256',
-        "$SAMPLE_SHA  openi2pd-$SAMPLE_VERSION-source.tar.gz\n");
+        "$digest  openi2pd-$published-source.tar.gz\n");
     write_file($tree, 'contrib/static/i2pd.spec', <<'STATIC');
 Name: i2pd
 Version: %{ver}
@@ -530,9 +534,9 @@ STATIC
 class Openi2pd < Formula
   desc "Fixture"
   homepage "https://github.com/daviduhden/openi2pd"
-  url "https://github.com/daviduhden/openi2pd/releases/download/v$SAMPLE_VERSION/openi2pd-$SAMPLE_VERSION-source.tar.gz"
-  sha256 "$SAMPLE_SHA"
-  version "$SAMPLE_VERSION"
+  url "https://github.com/daviduhden/openi2pd/releases/download/v$published/openi2pd-$published-source.tar.gz"
+  sha256 "$digest"
+  version "$published"
   license "BSD-3-Clause"
 
   livecheck do
@@ -575,7 +579,7 @@ FORMULA
     write_file($tree, 'contrib/openbsd/port/Makefile', <<"PORT");
 GH_ACCOUNT = daviduhden
 GH_PROJECT = openi2pd
-GH_TAGNAME = v$SAMPLE_VERSION
+GH_TAGNAME = v$product
 DISTNAME = openi2pd-\${GH_TAGNAME:S/^v//}
 PKGNAME = i2pd-\${GH_TAGNAME:S/^v//}
 WANTLIB += boost_container-mt boost_json-mt boost_program_options-mt boost_url-mt
@@ -694,7 +698,7 @@ ACCT_USER_ID=-1
 ACCT_USER_GROUPS=( i2pd )
 ACCT_USER_HOME=/var/lib/i2pd
 ACCTUSER
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", <<'EBUILD');
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$product.ebuild", <<'EBUILD');
 EAPI=8
 inherit cmake
 DESCRIPTION="fixture"
@@ -726,7 +730,7 @@ src_install() {
 EBUILD
     write_file($tree, 'contrib/nix/openi2pd.nix', <<"NIXPKG");
 { lib, stdenv, cmake, ninja, perl, boost, openssl, zlib, miniupnpc, ncurses
-, src ? ../.., version ? "$SAMPLE_VERSION" }:
+, src ? ../.., version ? "$product" }:
 stdenv.mkDerivation {
   pname = "openi2pd";
   inherit version src;
@@ -804,7 +808,7 @@ NIXMOD
 (define* (openi2pd-package
           #:key
           (source (local-file "../../" "openi2pd-checkout" #:recursive? #t))
-          (version "$SAMPLE_VERSION"))
+          (version "$product"))
   (package
     (name "openi2pd")
     (version version)
@@ -923,21 +927,21 @@ profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
 APPARMOR
 
     write_file($tree, 'contrib/arch/openi2pd/PKGBUILD',
-        make_pkgbuild_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+        make_pkgbuild_stable('openi2pd', $published, $digest));
     write_file($tree, 'contrib/arch/openi2pd/.SRCINFO',
-        make_srcinfo_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+        make_srcinfo_stable('openi2pd', $published, $digest));
     write_file($tree, 'contrib/arch/openi2pd-git/PKGBUILD',
-        make_pkgbuild_git('openi2pd-git', $SAMPLE_VERSION));
+        make_pkgbuild_git('openi2pd-git', $published));
     write_file($tree, 'contrib/arch/openi2pd-git/.SRCINFO',
-        make_srcinfo_git('openi2pd-git', $SAMPLE_VERSION));
+        make_srcinfo_git('openi2pd-git', $published));
     write_file($tree, 'contrib/artix/openi2pd/PKGBUILD',
-        make_pkgbuild_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+        make_pkgbuild_stable('openi2pd', $published, $digest));
     write_file($tree, 'contrib/artix/openi2pd/.SRCINFO',
-        make_srcinfo_stable('openi2pd', $SAMPLE_VERSION, $SAMPLE_SHA));
+        make_srcinfo_stable('openi2pd', $published, $digest));
     write_file($tree, 'contrib/artix/openi2pd-openrc/PKGBUILD',
-        make_pkgbuild_init('openi2pd-openrc', $SAMPLE_VERSION));
+        make_pkgbuild_init('openi2pd-openrc', $published));
     write_file($tree, 'contrib/artix/openi2pd-openrc/.SRCINFO',
-        make_srcinfo_init('openi2pd-openrc', $SAMPLE_VERSION));
+        make_srcinfo_init('openi2pd-openrc', $published));
 
     for my $page (qw(i2pd i2pd-tui i2pdctl openi2pd-tools)) {
         (my $upper = uc $page) =~ s/[^A-Z0-9]/_/gx;
@@ -945,7 +949,7 @@ APPARMOR
 .\\" fixture
 .Dd January 10, 2025
 .Dt $upper 1
-.Os openi2pd $SAMPLE_VERSION
+.Os openi2pd $product
 .Sh NAME
 .Nm $page
 MAN
@@ -958,7 +962,7 @@ MAN
 #!/usr/bin/env perl
 use strict;
 use warnings;
-my \$VERSION = '$SAMPLE_VERSION';
+my \$VERSION = '$product';
 CTL
 
     my @docs = qw(
@@ -1049,6 +1053,20 @@ is($code, 2, 'missing root exits 2');
 like($err, qr/--root/, 'missing root diagnostic names option');
 
 my $baseline = make_fixture();
+my $published_digest =
+  'c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3';
+for my $case (
+    [ '4.1.0', $published_digest, 0, 'pinned predecessor' ],
+    [ '4.1.0', $NEW_SHA, 1, 'unknown predecessor digest' ],
+    [ '4.2.0', $published_digest, 1, 'relabeled predecessor' ],
+    [ '4.2.0', $NEW_SHA, 0, 'synchronized new archive' ],
+) {
+    my ($published, $digest, $expected, $label) = @{$case};
+    my $tree = make_fixture('4.2.0', $published, $digest);
+    ($code, $out, $err) = invoke('--root', $tree);
+    is($code, $expected, "inventory transition: $label");
+    like($err, qr/source version .* does not match/, $label) if $expected;
+}
 my $before = snapshot_tree($baseline);
 ($code, $out, $err) = invoke('--root', $baseline);
 is($code, 0, 'baseline fixture passes');

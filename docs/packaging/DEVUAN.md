@@ -25,7 +25,7 @@ dispatch passes. SysVinit service start/stop, AppArmor enforcing and
 OpenRC/runit runtime integration were not started and remain **Pending CI**.
 The package is not published in any Devuan repository, and no Devuan-specific
 apt channel is configured. The validated 4.1.0 release artifacts remain
-historical evidence; the product version remains 4.1.0.
+historical evidence; the product version under review is 4.2.0.
 
 ## Devuan releases and package baseline
 
@@ -88,7 +88,7 @@ Build and install locally with the same commands as Debian:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
+sudo apt install ./i2pd_4.2.0-1_amd64.deb ./i2pd-tui_4.2.0-1_amd64.deb
 ```
 
 On Devuan, verify the service through SysVinit rather than systemd:

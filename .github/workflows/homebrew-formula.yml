@@ -109,16 +109,11 @@ jobs:
           set -euo pipefail
           echo 'Resolving Homebrew environment'
           eval "$("$HOMEBREW_BIN" shellenv)"
-          echo 'Reading expected version'
-          version=$(awk '
-            /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
-            /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
-            /^#define I2PD_VERSION_MICRO[[:space:]]/ { micro=$3 }
-            END {
-              if (major=="" || minor=="" || micro=="") exit 1
-              print major "." minor "." micro
-            }
-          ' libi2pd/version.h)
+          # The preceding metadata check binds the formula to this
+          # published archive, which can predate the main checkout.
+          version=$(sed -nE 's/^[0-9a-f]{64}  openi2pd-([0-9]+[.][0-9]+[.][0-9]+)-source[.]tar[.]gz$/\1/p' contrib/rpm/source.sha256)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "Checking published Homebrew source version $version"
           router="$(brew --prefix openi2pd)/bin/i2pd"
           test -x "$router"
           test "$router" -ef "$(command -v i2pd)"

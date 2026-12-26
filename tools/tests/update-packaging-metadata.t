@@ -241,7 +241,8 @@ SRCINFO
 }
 
 sub make_fixture {
-    my ($version, $checksum) = @_;
+    my ($version, $checksum, $published) = @_;
+    $published //= $version;
     my $tree = tempdir(DIR => $temporary);
     my $tap_root = tempdir(DIR => $temporary);
     my $tap_path =
@@ -249,8 +250,8 @@ sub make_fixture {
     my ($major, $minor, $micro) = split /\./, $version, 3;
     my $android_base = $major * 1_000_000 + $minor * 10_000 + $micro * 100;
 
-    my $formula = make_formula($version, $checksum, 'fixture');
-    my $tap_formula = make_formula($version, $checksum, 'tap copy');
+    my $formula = make_formula($published, $checksum, 'fixture');
+    my $tap_formula = make_formula($published, $checksum, 'tap copy');
     write_file("$tree/contrib/homebrew/Formula/openi2pd.rb", $formula);
     write_file($tap_path, $tap_formula);
 
@@ -297,7 +298,7 @@ Source0:       https://github.com/daviduhden/openi2pd/archive/%{git_hash}/openi2
 GITSPEC
 
     write_file("$tree/contrib/rpm/source.sha256",
-        "$checksum  openi2pd-$version-source.tar.gz\n");
+        "$checksum  openi2pd-$published-source.tar.gz\n");
 
     write_file("$tree/contrib/openbsd/port/Makefile", <<"PORT");
 GH_ACCOUNT = daviduhden
@@ -351,21 +352,21 @@ def i2pdBaseVersionCode = $android_base
 GRADLE
 
     write_file("$tree/contrib/arch/openi2pd/PKGBUILD",
-        make_pkgbuild_stable('openi2pd', $version, $checksum, 'arch stable'));
+        make_pkgbuild_stable('openi2pd', $published, $checksum, 'arch stable'));
     write_file("$tree/contrib/arch/openi2pd/.SRCINFO",
-        make_srcinfo_stable('openi2pd', $version, $checksum));
+        make_srcinfo_stable('openi2pd', $published, $checksum));
     write_file("$tree/contrib/arch/openi2pd-git/PKGBUILD",
-        make_pkgbuild_git('openi2pd-git', $version));
+        make_pkgbuild_git('openi2pd-git', $published));
     write_file("$tree/contrib/arch/openi2pd-git/.SRCINFO",
-        make_srcinfo_git('openi2pd-git', $version));
+        make_srcinfo_git('openi2pd-git', $published));
     write_file("$tree/contrib/artix/openi2pd/PKGBUILD",
-        make_pkgbuild_stable('openi2pd', $version, $checksum, 'artix base'));
+        make_pkgbuild_stable('openi2pd', $published, $checksum, 'artix base'));
     write_file("$tree/contrib/artix/openi2pd/.SRCINFO",
-        make_srcinfo_stable('openi2pd', $version, $checksum));
+        make_srcinfo_stable('openi2pd', $published, $checksum));
     write_file("$tree/contrib/artix/openi2pd-openrc/PKGBUILD",
-        make_pkgbuild_init('openi2pd-openrc', $version));
+        make_pkgbuild_init('openi2pd-openrc', $published));
     write_file("$tree/contrib/artix/openi2pd-openrc/.SRCINFO",
-        make_srcinfo_init('openi2pd-openrc', $version));
+        make_srcinfo_init('openi2pd-openrc', $published));
 
     write_file("$tree/contrib/static/i2pd.spec", <<'STATIC');
 Name: i2pd
@@ -409,6 +410,27 @@ is($code, 2, 'malformed checksum exits 2');
 like($err, qr/--source-sha256/, 'malformed checksum diagnostic names option');
 
 my $first = make_fixture($SAMPLE_VERSION, $SAMPLE_SHA);
+my $published_digest =
+  'c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3';
+my $transition = make_fixture('4.2.0', $published_digest, '4.1.0');
+($code, $out, $err) = invoke(
+    '--check', '--tree', $transition->{tree},
+    '--version', '4.2.0', '--tap-formula', $transition->{tap}
+);
+is($code, 0, 'candidate permits only the verified predecessor archive');
+($code, $out, $err) = invoke(
+    '--write', '--tree', $transition->{tree},
+    '--version', '4.2.0', '--source-sha256', $published_digest
+);
+is($code, 1, 'cannot relabel the old digest');
+like($err, qr/cannot reuse the 4[.]1[.]0 source digest/, 'digest refusal');
+is(read_file("$transition->{tree}/contrib/rpm/source.sha256"),
+    "$published_digest  openi2pd-4.1.0-source.tar.gz\n",
+    'refused write preserves predecessor manifest');
+my $unknown = make_fixture('4.2.0', $NEW_SHA, '4.1.0');
+($code, $out, $err) = invoke('--check', '--tree', $unknown->{tree});
+is($code, 1, 'unknown digest cannot authorize a version gap');
+like($err, qr/expected openi2pd-4[.]2[.]0-source/, 'archive mismatch');
 my $first_formula = "$first->{tree}/contrib/homebrew/Formula/openi2pd.rb";
 my $first_rpm     = "$first->{tree}/contrib/rpm/i2pd.spec";
 my $first_header  = "$first->{tree}/libi2pd/version.h";

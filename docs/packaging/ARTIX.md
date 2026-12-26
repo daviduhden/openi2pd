@@ -40,7 +40,7 @@ embedded build paths. Fresh manual CI on this revision remains **Pending CI
 compilation** and **Pending CI tests**; clean-chroot or Artix VM package
 build, booted init-service start/stop and account/directory runtime
 validation remain pending. No Artix repository, AUR package or binary
-archive is published by this repository. The product version remains 4.1.0;
+archive is published by this repository. The product version under review is 4.2.0;
 published 4.1.0 artifacts remain historical release evidence.
 
 ## Names, conflicts and Artix conventions

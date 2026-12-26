@@ -32,8 +32,8 @@ apt archive or Launchpad/PPA channel is configured or published by this
 repository. The published openi2pd 4.1.0 release assets remain the validated
 historical release set; see the
 [4.1.0 readiness register](../release/4.1.0-readiness.md). The existing
-product version remains 4.1.0 and the Debian packaging revision is
-`4.1.0-2`; these packaging files do not create a new upstream release.
+product version under review is 4.2.0 and the Debian packaging revision is
+`4.2.0-1`; these packaging files do not create a new upstream release.
 
 ## Source format and build dependencies
 
@@ -86,8 +86,8 @@ metadata corrections):
 
 - Debian 13 Trixie stable provides debhelper 13.24.2, default GCC 14.2,
   Boost 1.83 and CMake 3.31.6. This satisfies the declared build floors. The
-  Debian package revision is `4.1.0-2`; local artifact names use that
-  revision while the upstream product version remains 4.1.0.
+  Debian package revision is `4.2.0-1`; local artifact names use that
+  revision while the upstream product version under review is 4.2.0.
 - Debian 12 Bookworm oldstable provides debhelper 13.11.4 and default GCC 12;
   default GCC 12 does **not** meet the C++23 GCC 13 floor. A Bookworm build
   requires an explicit newer toolchain/backport and remains unverified;
@@ -207,7 +207,7 @@ writes only below `build-debian/` and `debian/tmp/`. A normal install uses
 the local `.deb` files, not a repository:
 
 ```sh
-sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
+sudo apt install ./i2pd_4.2.0-1_amd64.deb ./i2pd-tui_4.2.0-1_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 ```

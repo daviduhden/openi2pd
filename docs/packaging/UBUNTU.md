@@ -25,7 +25,7 @@ manual dispatch passes. The opt-in Ubuntu upgrade lifecycle was skipped, and
 service start/AppArmor enforcing remain **Pending CI**. No Ubuntu package,
 PPA, Launchpad project or apt repository is configured or published. The
 published openi2pd 4.1.0 artifacts remain the historical validated release
-set; the product version remains 4.1.0.
+set; the product version under review is 4.2.0.
 
 ## Ubuntu releases and toolchain notes
 
@@ -148,7 +148,7 @@ The local build and install commands are the common Debian ones:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
+sudo apt install ./i2pd_4.2.0-1_amd64.deb ./i2pd-tui_4.2.0-1_amd64.deb
 sudo systemctl status i2pd
 sudo service i2pd status
 ```

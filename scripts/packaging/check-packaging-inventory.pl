@@ -1371,22 +1371,29 @@ sub validate_rpm {
 
     my $checksum_text = read_required($RPM_SOURCE_SHA);
     my $digest;
+    my $archive_version = $version;
     if (defined $checksum_text) {
         if ($checksum_text
             =~ /\A([0-9a-f]{64})[ ]{2}openi2pd-([0-9]+\.[0-9]+\.[0-9]+)-source[.]tar[.]gz\n?\z/x)
         {
             my ($sha, $checksum_version) = ($1, $2);
             $digest = $sha;
+            # Only the exact published predecessor may lag the product.
+            if ($version eq '4.2.0'
+                && $sha eq 'c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3')
+            {
+                $archive_version = '4.1.0';
+            }
             add_error($RPM_SOURCE_SHA,
-                "source version $checksum_version does not match $version")
-              unless $checksum_version eq $version;
+                "source version $checksum_version does not match $archive_version")
+              unless $checksum_version eq $archive_version;
         }
         else {
             add_error($RPM_SOURCE_SHA,
                 'must contain one lowercase SHA-256 and openi2pd-X.Y.Z-source.tar.gz');
         }
     }
-    return $digest;
+    return ($digest, $archive_version);
 }
 
 sub validate_homebrew {
@@ -3575,12 +3582,12 @@ if (!defined $version) {
 
 validate_license_notice_paths();
 check_script_texts();
-my $source_digest = validate_rpm($version);
+my ($source_digest, $archive_version) = validate_rpm($version);
 validate_debian($version);
-validate_homebrew($version, $source_digest);
+validate_homebrew($archive_version, $source_digest);
 validate_openbsd($version);
 validate_apparmor_profiles();
-validate_arch_artix($version, $source_digest);
+validate_arch_artix($archive_version, $source_digest);
 validate_new_recipe_artifacts();
 validate_gentoo($version);
 validate_nix($version);
@@ -3624,6 +3631,11 @@ wording and relative links; and license/notice installation paths. It also
 rejects Python sources or invocations, inline interpreter source, GNU make
 and hidden network downloads, fabricated hashes, Manifests, distinfo and
 lockfiles in maintained packaging files.
+
+For the 4.2.0 candidate, the verified 4.1.0 source digest pins Homebrew
+and Pacman to the published version. The current RPM specs, Debian
+changelog, platform templates and product files follow the candidate.
+An archive with a different digest must match the product version.
 
 Missing files are reported as diagnostics with exit status 1 so partially
 assembled trees fail with clear paths rather than an execution error. The

@@ -49,7 +49,7 @@ package repository, PPA, AUR package, published RPM/DEB/Pacman assets or
 Homebrew bottles exist yet. The published 4.1.0 release artifacts and
 evidence remain those in the
 [4.1.0 readiness register](../release/4.1.0-readiness.md), and the product
-version remains 4.1.0; these packaging additions do not create a new release.
+version under review is 4.2.0; these packaging additions do not create a new release.
 All packaging keeps the established `i2pd` binary, service, user/group and
 path identifiers (`/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`,
 `/var/log/i2pd`, `/usr/share/i2pd`); alternative `/etc/openi2pd`-style paths
@@ -242,7 +242,7 @@ packages with debhelper, CMake and Ninja and install the resulting files:
 
 ```sh
 dpkg-buildpackage -us -uc -b
-sudo apt install ./i2pd_4.1.0-2_amd64.deb ./i2pd-tui_4.1.0-2_amd64.deb
+sudo apt install ./i2pd_4.2.0-1_amd64.deb ./i2pd-tui_4.2.0-1_amd64.deb
 dpkg -L i2pd
 dpkg -L i2pd-tui
 systemctl status i2pd
@@ -267,7 +267,7 @@ package-owned empty directories, keys and logs while preserving
 administrator-added files under `/etc/i2pd`. A pre-existing real
 `/var/lib/i2pd/certificates` directory is moved to a collision-safe
 `certificates.dpkg-old*` name before the packaged compatibility symlink is
-installed. The Debian package revision is `4.1.0-2`; local builds honor
+installed. The Debian package revision is `4.2.0-1`; local builds honor
 `DEB_BUILD_OPTIONS=parallel=N`, `noopt` and `nodoc`, and `debian/watch`
 relies on `Files-Excluded: debian` without a `+ds` suffix. The packaged
 `/etc/i2pd/subscriptions.txt` is a sample, not the daemon's live subscription

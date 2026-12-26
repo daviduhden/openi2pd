@@ -14,7 +14,7 @@
 %global modulename openi2pd
 
 Name:          i2pd
-Version:       4.1.0
+Version:       4.2.0
 Release:       1%{?dist}
 Summary:       C++ daemon for accessing the I2P network
 Conflicts:     i2pd-git
@@ -140,6 +140,11 @@ This package does not depend on the router daemon.
 
 
 %prep
+# Reject an older manifest even if its archive is also present.
+awk -v source="openi2pd-%{version}-source.tar.gz" '
+  NR != 1 || NF != 2 || $2 != source { exit 1 }
+  END { if (NR != 1) exit 1 }
+' "%{SOURCE1}" || exit 1
 (cd "$(dirname "%{SOURCE0}")" && sha256sum -c "%{SOURCE1}")
 %autosetup -n openi2pd-%{version}
 for required in \
@@ -446,6 +451,9 @@ fi
 
 
 %changelog
+* Sat Dec 26 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.2.0-1
+- Prepare the router, terminal interface and tools for openi2pd 4.2.0.
+
 * Wed Dec 23 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.1.0-1
 - Modernize Fedora RPM packaging for Fedora 44/45/Rawhide and Atomic:
   source checksum verification, CMake macros, split TUI/tools/SELinux/doc

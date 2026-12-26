@@ -31,7 +31,7 @@ and **Pending CI tests**. The opt-in clean-chroot/VM and booted
 init-service starts remain pending. No AUR submission, official Arch Linux
 repository or Artix repository is published by this repository. Do not
 upload packages or treat a local build as validation evidence. The product
-version remains 4.1.0; the published 4.1.0 release assets remain historical
+version under review is 4.2.0; the published 4.1.0 release assets remain historical
 evidence.
 
 ## Release and update contract

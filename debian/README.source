@@ -69,7 +69,7 @@ same Build-Depends from their main components. The Debian and Ubuntu
 archives may also contain an upstream `i2pd` binary package with the
 same package name, paths and service identity; this fork keeps the
 same binary package name because the project identity is `i2pd`, so the
-higher `4.1.0-2` version replaces it as a normal dpkg upgrade instead
+higher `4.2.0-1` version replaces it as a normal dpkg upgrade instead
 of being installable side by side. Back up `/etc/i2pd` and
 `/var/lib/i2pd` and stop the existing router before replacing a
 distribution package. No separate fork package name or `Conflicts` on
@@ -94,8 +94,8 @@ be carried in the upstream orig tarball: `debian/copyright` declares
 `Files-Excluded: debian`, so `uscan`/`mk-origtargz` repacks the
 downloaded archive without `debian/` before writing
 `i2pd_<upstream>.orig.tar.*`. No `repacksuffix` is set because the
-Debian package keeps the unchanged upstream version `4.1.0` and the
-revision `4.1.0-2`; if a `+ds` suffix is ever adopted, both the
+Debian package keeps the unchanged upstream version `4.2.0` and the
+revision `4.2.0-1`; if a `+ds` suffix is ever adopted, both the
 changelog version and `debian/watch` `repacksuffix` must change
 together. The reproducible release asset
 `openi2pd-<version>-source.tar.gz` is also a `git archive` of the full

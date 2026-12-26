@@ -6,16 +6,17 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
 
 ## Files
 
-- `i2pd.spec` is the stable Fedora spec for the latest `vX.Y.Z` release
-  asset. The file keeps the canonical `i2pd.spec` name because Fedora
+- `i2pd.spec` tracks the product version and requires the corresponding
+  source archive. The file keeps the canonical `i2pd.spec` name because Fedora
   packaging requires `<name>.spec`; the installed package, binary, paths
   and service keep the `i2pd` identity.
 - `i2pd-git.spec` builds a rolling snapshot from the reviewed full main
   commit passed as `--define 'git_hash <full-sha>'`. It keeps the
   `archive/<git_hash>/openi2pd-<git_hash>.tar.gz` source URL and has no
   release checksum file.
-- `source.sha256` pins the stable Source0 tarball and is installed as
-  `Source1`. `%prep` runs `sha256sum -c` in the directory of `%{SOURCE0}`
+- `source.sha256` pins the last published source tarball and is installed as
+  `Source1`. `%prep` checks the archive name against the version and
+  runs `sha256sum -c` in the directory of `%{SOURCE0}`
   before `%autosetup`, so the tarball must be in `SOURCES` beside the
   checksum without relying on the deprecated `%{_sourcedir}` macro.
 - `i2pd.rpmlintrc` filters only the intentional runtime `/var/log/i2pd`
@@ -35,7 +36,7 @@ belong to manual CI or a maintainer's Fedora/Mock environment.
    and regenerate `contrib/rpm/source.sha256` from that exact asset:
 
    ```sh
-   sha256sum openi2pd-4.1.0-source.tar.gz > contrib/rpm/source.sha256
+   sha256sum openi2pd-4.2.0-source.tar.gz > contrib/rpm/source.sha256
    ```
 
 3. Update `Version:` in both specs and add a `%changelog` entry. The
@@ -168,15 +169,17 @@ non-KVM hosted runners; never infer VM validation from the container
 build jobs.
 
 The manual RPM/Atomic workflow builds a deterministic `git archive` source
-archive from the checked-out main revision while the product version remains
-4.1.0, writes a temporary matching checksum manifest, and never downloads or
+archive from the checked-out main revision, writes a temporary matching
+checksum manifest, and never downloads or
 re-points the published v4.1.0 asset. The stable and git spec `%prep` blocks
 explicitly fail with a clear diagnostic if the source archive lacks
 `contrib/selinux/openi2pd.{te,if,fc}` or `docs/packaging/SELINUX.md`; the
 published v4.1.0 asset predates them, so official stable builds require a
-future release archive containing these files. Do not silently drop the
-SELinux subpackage or invent a replacement checksum. The tracked
-`source.sha256` and `Source0` URL remain the official release authority; see
+new release archive containing these files. Before 4.2.0 publication, the
+tracked manifest still identifies 4.1.0. The stable spec rejects it even
+when both archives are present. After publication, update the manifest,
+Homebrew formula and Pacman recipes together using the verified 4.2.0
+source digest. Keep the SELinux subpackage and checksum check enabled. See
 `docs/packaging/FEDORA.md` and `contrib/ci/README.md`. The Mock job uses a
 larger timeout and captures container/mock build logs and an explicit
 no-RPMs diagnostic on failure; its tracked `source.sha256` is not modified

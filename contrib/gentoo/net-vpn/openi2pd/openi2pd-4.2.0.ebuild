@@ -3,7 +3,7 @@
 #
 # openi2pd: net-vpn/openi2pd.
 #
-# Local Gentoo overlay ebuild template for openi2pd 4.1.0. The package
+# Local Gentoo overlay ebuild template for openi2pd 4.2.0. The package
 # builds with CMake and Ninja, installs exactly one service definition
 # through the CMake Service component (OpenRC by default, systemd when
 # the USE flag is enabled), preserves the i2pd technical paths and

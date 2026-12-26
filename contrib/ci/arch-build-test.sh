@@ -401,6 +401,17 @@ fi
   printf 'image=%s\n' "$arch_image"
 } >"$output_dir/tools.txt"
 
+# The checked-in recipes bind the last published archive. Only the
+# disposable build tree may consume this job's verified source.
+perl "$repo_root/tools/scripts/update-packaging-metadata.pl" --check \
+  --tree "$repo_root" --version "$I2PD_VERSION" ||
+  fail "published recipe metadata is inconsistent"
+recipe_version="$(sed -nE 's/^[0-9a-f]{64}  openi2pd-([0-9]+[.][0-9]+[.][0-9]+)-source[.]tar[.]gz$/\1/p' "$repo_root/contrib/rpm/source.sha256")"
+[[ "$recipe_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+  fail "invalid published archive version"
+[ "$archive_name" = "openi2pd-$I2PD_VERSION-source.tar.gz" ] ||
+  fail "candidate archive filename does not match product version"
+
 render_recipe() {
   local recipe_rel=$1 dest=$2 pkgrel_override=${3:-}
   local recipe_dir="$repo_root/$recipe_rel"
@@ -419,8 +430,8 @@ render_recipe() {
     awk -F= '/^pkgver=/ { value = $2; gsub(/["'\''[:space:]]/, "", value); print value; exit }' \
       "$source_pkgbuild"
   )"
-  [ "$source_pkgver" = "$I2PD_VERSION" ] ||
-    fail "PKGBUILD pkgver $source_pkgver does not match I2PD_VERSION $I2PD_VERSION for $recipe_rel"
+  [ "$source_pkgver" = "$recipe_version" ] ||
+    fail "PKGBUILD pkgver $source_pkgver differs from $recipe_version for $recipe_rel"
   base_pkgrel="$(
     awk -F= '/^pkgrel=/ { value = $2; gsub(/["'\''[:space:]]/, "", value); print value; exit }' \
       "$source_pkgbuild"
@@ -443,9 +454,10 @@ render_recipe() {
     git_recipe=1
   fi
   awk -v archive="$archive_name" -v sha="$actual_sha" \
-    -v pkgrel="$pkgrel_override" -v pkgver="$source_pkgver" \
+    -v pkgrel="$pkgrel_override" -v pkgver="$I2PD_VERSION" \
     -v git_recipe="$git_recipe" '
     BEGIN { in_source = 0; in_sha = 0; in_pkgver = 0 }
+    /^pkgver=/ { print "pkgver=" pkgver; next }
     /^pkgver\(\)[[:space:]]*\{/ {
       print "pkgver() {"
       print "\tprintf \047%s\\n\047 \"" pkgver "\""
@@ -497,7 +509,15 @@ render_recipe() {
 }
 
 normalize_srcinfo() {
-  awk -F= '
+  awk -F= -v expected="$2" -v product="$I2PD_VERSION" '
+    /^[[:space:]]*pkgver[[:space:]]*=/ {
+      value = $2
+      gsub(/[[:space:]]/, "", value)
+      if (value != expected || ++versions > 1) exit 1
+      print "\tpkgver = " product
+      next
+    }
+    END { if (versions != 1) exit 1 }
     /^[[:space:]]*source[[:space:]]*=/ {
       print "\tsource = <local-archive>"
       next
@@ -528,8 +548,10 @@ compare_checked_srcinfo() {
     fail "missing checked-in .SRCINFO for recipe $recipe_rel"
   local expected="$output_dir/srcinfo/$label.checked.SRCINFO"
   local actual="$output_dir/srcinfo/$label.generated.SRCINFO"
-  normalize_srcinfo "$checked_in" >"$expected"
-  normalize_srcinfo "$generated" >"$actual"
+  normalize_srcinfo "$checked_in" "$recipe_version" >"$expected" ||
+    fail "wrong checked-in .SRCINFO pkgver for $recipe_rel"
+  normalize_srcinfo "$generated" "$I2PD_VERSION" >"$actual" ||
+    fail "wrong generated .SRCINFO pkgver for $recipe_rel"
   if ! diff -u "$expected" "$actual" \
     >"$output_dir/srcinfo/$label.srcinfo.diff"; then
     fail "generated .SRCINFO differs from checked-in metadata for $recipe_rel"

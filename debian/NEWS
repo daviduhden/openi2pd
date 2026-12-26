@@ -1,3 +1,12 @@
+i2pd (4.2.0-1) unstable; urgency=medium
+
+  * Upgrade i2pd and i2pd-tui together. The router and its workers now
+    use IPC version 8. Restart the service after upgrading so that all
+    workers run the same version. Existing service and data paths remain
+    unchanged.
+
+ -- David Uhden Collado <david@uhden.dev>  Sat, 26 Dec 2026 00:00:00 +0000
+
 i2pd (4.1.0-2) unstable; urgency=medium
 
   * Debian packaging revision for openi2pd 4.1.0; the upstream version and

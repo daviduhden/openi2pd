@@ -1046,17 +1046,24 @@ assert_contains("${rpm_git}" "Summary:       Terminal TUI for the openi2pd route
   "Git RPM TUI summary must avoid a technical spelling error")
 read_file("${PROJECT_ROOT}/contrib/rpm/source.sha256" rpm_source_checksum)
 string(STRIP "${rpm_source_checksum}" rpm_source_checksum_stripped)
-string(REGEX MATCH "^[0-9a-f]+  openi2pd-${_version}-source\\.tar\\.gz$"
-  _rpm_source_match "${rpm_source_checksum_stripped}")
-if(_rpm_source_match STREQUAL "")
-  message(FATAL_ERROR
-    "contrib/rpm/source.sha256 must contain one SHA-256 and the openi2pd-${_version}-source.tar.gz filename")
-endif()
+assert_contains("${rpm}" "NR != 1 || NF != 2 || $2 != source"
+  "RPM must reject a manifest for a different source archive")
 string(REGEX REPLACE "  .*$" "" _rpm_source_digest "${rpm_source_checksum_stripped}")
 string(LENGTH "${_rpm_source_digest}" _rpm_source_digest_length)
-if(NOT _rpm_source_digest_length EQUAL 64)
+if(NOT _rpm_source_digest_length EQUAL 64 OR NOT _rpm_source_digest MATCHES "^[0-9a-f]+$")
   message(FATAL_ERROR
     "contrib/rpm/source.sha256 digest must be exactly 64 lowercase hex digits")
+endif()
+# The release archive cannot contain its own checksum. Accept only
+# the pinned predecessor until its published source is superseded.
+set(_archive_version "${_version}")
+if(_version STREQUAL "4.2.0" AND _rpm_source_digest STREQUAL
+    "c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3")
+  set(_archive_version "4.1.0")
+endif()
+if(NOT rpm_source_checksum_stripped STREQUAL
+    "${_rpm_source_digest}  openi2pd-${_archive_version}-source.tar.gz")
+  message(FATAL_ERROR "RPM source digest and archive version disagree")
 endif()
 assert_contains("${openbsd_port_make}" "GH_TAGNAME = v${_version}"
   "OpenBSD port tag must match libi2pd/version.h")
@@ -1114,7 +1121,7 @@ assert_contains("${homebrew_formula}" "desc \""
 assert_contains("${homebrew_formula}" "homepage \"https://github.com/daviduhden/openi2pd\""
   "Homebrew formula homepage")
 assert_contains("${homebrew_formula}"
-  "url \"https://github.com/daviduhden/openi2pd/releases/download/v${_version}/openi2pd-${_version}-source.tar.gz\""
+  "url \"https://github.com/daviduhden/openi2pd/releases/download/v${_archive_version}/openi2pd-${_archive_version}-source.tar.gz\""
   "Homebrew formula release source URL")
 assert_contains("${homebrew_formula}" "sha256 \"${_rpm_source_digest}\""
   "Homebrew formula source checksum must match contrib/rpm/source.sha256")

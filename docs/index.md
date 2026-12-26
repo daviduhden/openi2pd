@@ -57,7 +57,7 @@ tap, reproducibility and a per-distribution compatibility matrix. These
 packaging additions are **Implemented / static**, **Pending CI compilation**
 and **Pending CI tests**; no Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR
 repository, published RPM/DEB/Pacman assets or Homebrew bottles exist yet.
-The product version remains 4.1.0, and the published 4.1.0 artifacts are the
+The product version under review is 4.2.0, and the published 4.1.0 artifacts are the
 historical validated release set.
 
 Fork guides

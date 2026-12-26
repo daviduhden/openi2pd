@@ -17,7 +17,7 @@
 %global modulename openi2pd
 
 Name:          i2pd-git
-Version:       4.1.0
+Version:       4.2.0
 Release:       git%{git_hash}%{?dist}
 Summary:       C++ daemon for accessing the I2P network (git snapshot)
 Conflicts:     i2pd
@@ -449,6 +449,9 @@ fi
 
 
 %changelog
+* Sat Dec 26 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.2.0-1
+- Prepare the router, terminal interface and tools for openi2pd 4.2.0.
+
 * Wed Dec 23 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.1.0-1
 - Modernize Fedora git RPM packaging for Fedora 44/45/Rawhide and Atomic:
   matching TUI/tools/SELinux/doc subpackages, sysusers/tmpfiles policy,

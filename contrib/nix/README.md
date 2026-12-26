@@ -5,10 +5,10 @@ and license details.
 
 # Nix and NixOS packaging templates
 
-This directory contains unvalidated local templates for openi2pd 4.1.0:
+This directory contains unvalidated local templates for openi2pd 4.2.0:
 
 - `openi2pd.nix` is a package expression taking `src` and `version`
-  parameters, defaulting to this checkout and `4.1.0`. It builds with
+  parameters, defaulting to this checkout and `4.2.0`. It builds with
   CMake and Ninja, sets `WITH_LIBRARY=OFF`, installs no `/etc` or `/var`
   paths and carries no fetcher hash or lockfile.
 - `nixos-module.nix` defines `services.openi2pd`, disabled by default,

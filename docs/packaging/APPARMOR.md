@@ -25,7 +25,7 @@ AppArmor profiles are maintained under [`contrib/apparmor/`](../../contrib/appar
 The profiles are **Implemented / static** and await enabling-kernel
 validation. A syntax check with `apparmor_parser -Q -T` is not enforcing-mode
 evidence, and no AppArmor enforcing service/TUI run has been performed for
-the current revision. The product version remains 4.1.0; these files are
+the current revision. The product version under review is 4.2.0; these files are
 packaging additions, not a new release.
 
 ## Router profile and path model

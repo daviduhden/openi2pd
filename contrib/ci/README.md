@@ -177,7 +177,7 @@ synchronized with these helpers.
 
 The published v4.1.0 release source asset predates the current SELinux,
 AppArmor and multi-distribution packaging metadata. For manual CI of the
-current main revision while the product version remains 4.1.0, the
+current main revision before publication, the
 workflows build a deterministic source archive from the checked-out
 commit inside the runner:
 

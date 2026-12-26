@@ -44,7 +44,7 @@ follow-up corrections in this tree remain **Implemented / static**,
 **Pending CI compilation** and **Pending CI tests** until a fresh manual
 dispatch passes. No Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR repository,
 PPA, AUR package, published RPM/DEB/Pacman assets or Homebrew bottles is
-available yet. The product version remains 4.1.0, and the published 4.1.0
+available yet. The product version under review is 4.2.0, and the published 4.1.0
 artifacts remain the historical validated release set. The Android UI ships
 complete English, Spanish, Russian and Simplified Chinese (`zh-CN`) catalogs; the
 native TUI, proxy messages and daemon UI use `en`/`es`/`ru`/`zh-Hans` catalogs

@@ -13,7 +13,7 @@ identities and pending validation.
 The Nix and NixOS templates live under [`contrib/nix/`](../../contrib/nix):
 [`openi2pd.nix`](../../contrib/nix/openi2pd.nix) is a local-source
 package expression and [`nixos-module.nix`](../../contrib/nix/nixos-module.nix)
-defines `services.openi2pd`. They target openi2pd 4.1.0 and are local
+defines `services.openi2pd`. They target openi2pd 4.2.0 and are local
 templates rather than a published nixpkgs package, flake, binary cache
 or NixOS module.
 
@@ -28,7 +28,7 @@ validate these templates or create a new release.
 
 `openi2pd.nix` takes `src` and `version` parameters. `src` defaults to
 this checkout (`../..` relative to the expression) and `version`
-defaults to `"4.1.0"`; callers that use a published archive must supply
+defaults to `"4.2.0"`; callers that use a published archive must supply
 their own verified `src` and matching `version` through `callPackage`
 or an overlay. The template contains no fetcher call, fetch hash or
 `flake.lock`; do not invent a hash or commit a lockfile for an
