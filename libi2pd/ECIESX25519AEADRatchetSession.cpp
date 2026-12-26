@@ -1158,18 +1158,30 @@ namespace garlic
 				}
 			}
 			// Ratchet only the current inbound ES tagset. A pending next
-			// tagset blocks a second key, and the consumed-tag floor keeps
-			// a peer from rotating tagsets faster than Java allows.
+			// key is rejected for 30 monotonic seconds, then may be
+			// replaced. The consumed-tag floor still applies.
 			auto current = m_CurrentInboundTagset.lock ();
 			if (!current)
 			{
 				LogPrint (eLogWarning, "Garlic: Forward next key without a current inbound tagset");
 				return;
 			}
-			if (m_HasPendingInboundTagset || m_NextInboundTagset.lock ())
+			const auto pending = m_NextInboundTagset.lock ();
+			const bool hasPending = m_HasPendingInboundTagset || pending;
+			const uint64_t now = m_NextInboundClockOverrideForTesting
+				? m_NextInboundClockOverrideForTesting
+				: i2p::util::GetMonotonicSeconds ();
+			if (hasPending)
 			{
-				LogPrint (eLogWarning, "Garlic: Another inbound next key is already pending");
-				return;
+				const uint64_t receiveTime
+					= m_NextInboundTagsetReceiveTime.load (std::memory_order_acquire);
+				if (receiveTime == 0 || now <= receiveTime
+					|| now - receiveTime
+						<= static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT))
+				{
+					LogPrint (eLogWarning, "Garlic: Inbound next key is still pending");
+					return;
+				}
 			}
 			if (current->GetConsumedTags ()
 				< static_cast<uint32_t> (ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY))
@@ -1222,7 +1234,14 @@ namespace garlic
 			if (!newTagset->DHInitialize (current->GetNextRootKey (), tagsetKey)
 				|| !newTagset->NextSessionTagRatchet ())
 				return;
-			if (!m_NextReceiveRatchet) m_NextReceiveRatchet.reset (new DHRatchet ());
+			// All fallible work is complete; commit the replacement.
+			if (!m_NextReceiveRatchet) m_NextReceiveRatchet = std::make_unique<DHRatchet> ();
+			if (hasPending && pending)
+			{
+				pending->Expire ();
+				LogPrint (eLogDebug, "Garlic: Replaced stale pending receive tagset ",
+					pending->GetTagSetID ());
+			}
 			m_NextReceiveRatchet->keyID = keyID;
 			m_NextReceiveRatchet->key = key;
 			memcpy (m_NextReceiveRatchet->remote, remote, 32);
@@ -1235,6 +1254,7 @@ namespace garlic
 			// during or after publication can promote this exact set.
 			m_NextInboundTagset = newTagset;
 			m_HasPendingInboundTagset = true;
+			m_NextInboundTagsetReceiveTime.store (now, std::memory_order_release);
 			m_SendReverseKey = true;
 			GenerateMoreReceiveTags (newTagset, owner->GetEffectiveNumRatchetInboundTags ());
 
@@ -1261,6 +1281,7 @@ namespace garlic
 				m_CurrentInboundTagset = receiveTagset;
 				m_NextInboundTagset.reset ();
 				m_HasPendingInboundTagset = false;
+				m_NextInboundTagsetReceiveTime.store (0, std::memory_order_release);
 				// Only an authenticated first tag acknowledges the reverse
 				// key sent for this promoted tagset.
 				m_SendReverseKey = false;
@@ -1297,6 +1318,7 @@ namespace garlic
 		m_CurrentInboundTagset.reset ();
 		m_NextInboundTagset.reset ();
 		m_HasPendingInboundTagset = false;
+		m_NextInboundTagsetReceiveTime.store (0, std::memory_order_release);
 		m_NextReceiveRatchet.reset ();
 		m_SendReverseKey = false;
 	}

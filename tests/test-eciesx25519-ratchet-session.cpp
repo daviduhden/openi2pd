@@ -176,6 +176,41 @@ struct RatchetSessionKeyTestAccess
 	{
 		tagset.m_ConsumedTags.store (consumed, std::memory_order_release);
 	}
+	static uint64_t NextInboundReceiveTime (const ECIESX25519AEADRatchetSession & session)
+	{
+		return session.m_NextInboundTagsetReceiveTime.load (std::memory_order_acquire);
+	}
+	static void SetNextInboundReceiveTime (
+		ECIESX25519AEADRatchetSession & session, uint64_t seconds)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		session.m_NextInboundTagsetReceiveTime.store (seconds, std::memory_order_release);
+	}
+	static void SetNextInboundClock (ECIESX25519AEADRatchetSession & session, uint64_t seconds)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		session.m_NextInboundClockOverrideForTesting = seconds;
+	}
+	static void ResetInboundState (ECIESX25519AEADRatchetSession & session)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		session.ResetInboundRatchetState ();
+	}
+	static std::shared_ptr<i2p::garlic::RatchetTagSet> SendTagset (
+		const ECIESX25519AEADRatchetSession & session)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		return session.m_SendTagset;
+	}
+	static std::shared_ptr<i2p::garlic::RatchetTagSet> SwapSendTagset (
+		ECIESX25519AEADRatchetSession & session,
+		std::shared_ptr<i2p::garlic::RatchetTagSet> tagset)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		auto previous = std::move (session.m_SendTagset);
+		session.m_SendTagset = std::move (tagset);
+		return previous;
+	}
 };
 }
 
@@ -1535,6 +1570,169 @@ void CheckNextKeyRatchetStateMachine ()
 	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0x62 });
 }
 
+void CheckNextKeyPendingReplacement ()
+{
+	using Access = i2p::garlic::RatchetSessionKeyTestAccess;
+	using namespace i2p::garlic;
+	const auto type = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	Peer alice = MakePeer (type);
+	Peer bob = MakePeer (type);
+	uint32_t msgID = 0x64000000;
+	CompleteExistingSession (alice, bob, msgID);
+	auto current = Access::CurrentInbound (*bob.session);
+	assert (current && current->GetTagSetID () == 0);
+	Access::SetConsumedTags (*current, ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY);
+	Access::SetNextInboundClock (*bob.session, 1000);
+
+	// First forward key publishes pending tagset 1 at t=1000.
+	auto oldSend = Access::SendTagset (*alice.session);
+	assert (oldSend && oldSend->GetTagSetID () == 0);
+	assert (Access::StartForwardNextKey (*alice.session));
+	auto first = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x80 }, ++msgID));
+	assert (first);
+	bob.destination->ProcessGarlicMessage (first);
+	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0x80 });
+	bob.destination->ClearReceived ();
+	auto pending = Access::NextInbound (*bob.session);
+	assert (pending && pending != current && pending->GetTagSetID () == 1);
+	assert (Access::HasPendingInbound (*bob.session));
+	assert (Access::NextReceiveKeyID (*bob.session) == 0);
+	assert (Access::NextInboundReceiveTime (*bob.session) == 1000);
+
+	// Build an old-pending-tag message from Bob's reverse key 0.
+	auto reverse = bob.session->WrapSingleMessage (MakeDataMessage ({ 0x90 }, ++msgID));
+	assert (reverse);
+	alice.destination->ProcessGarlicMessage (reverse);
+	assert (alice.destination->Received ().back ().payload == std::vector<uint8_t> { 0x90 });
+	alice.destination->ClearReceived ();
+	assert (alice.session->GetSendTagsetID () == 1);
+	auto oldPendingMessage
+		= alice.session->WrapSingleMessage (MakeDataMessage ({ 0x91 }, ++msgID));
+	assert (oldPendingMessage);
+	auto id1 = Access::SwapSendTagset (*alice.session, oldSend);
+	assert (id1 && id1->GetTagSetID () == 1);
+	assert (alice.session->GetSendTagsetID () == 0);
+
+	// Alice announces forward key 1 on the old send split.
+	assert (Access::StartForwardNextKey (*alice.session));
+	auto deliverRejected = [&] (uint64_t clockSeconds, uint8_t body, uint64_t expectedTime)
+	{
+		Access::SetNextInboundClock (*bob.session, clockSeconds);
+		const auto tagsBefore = bob.destination->GetNumIncomingECIESx25519Tags ();
+		auto message = alice.session->WrapSingleMessage (MakeDataMessage ({ body }, ++msgID));
+		assert (message);
+		bob.destination->ProcessGarlicMessage (message);
+		assert (bob.destination->Received ().size () == 1);
+		assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { body });
+		bob.destination->ClearReceived ();
+		assert (Access::NextInbound (*bob.session) == pending);
+		assert (Access::CurrentInbound (*bob.session) == current);
+		assert (Access::HasPendingInbound (*bob.session));
+		assert (Access::NextReceiveKeyID (*bob.session) == 0);
+		assert (Access::NextInboundReceiveTime (*bob.session) == expectedTime);
+		assert (bob.destination->GetNumIncomingECIESx25519Tags () == tagsBefore - 1);
+	};
+
+	// Missing timestamp, same second and exactly 30 s are rejected.
+	Access::SetNextInboundReceiveTime (*bob.session, 0);
+	deliverRejected (5000, 0x81, 0);
+	Access::SetNextInboundReceiveTime (*bob.session, 1000);
+	deliverRejected (1000, 0x82, 1000);
+	deliverRejected (1030, 0x83, 1000);
+
+	// At t=1031 the stale pending set is replaced after validation.
+	Access::SetNextInboundClock (*bob.session, 1031);
+	const auto wallBefore = i2p::util::GetSecondsSinceEpoch ();
+	const auto tagsBeforeReplace = bob.destination->GetNumIncomingECIESx25519Tags ();
+	auto replacement = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x84 }, ++msgID));
+	assert (replacement);
+	bob.destination->ProcessGarlicMessage (replacement);
+	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0x84 });
+	bob.destination->ClearReceived ();
+	auto newPending = Access::NextInbound (*bob.session);
+	assert (newPending && newPending != pending && newPending->GetTagSetID () == 2);
+	assert (Access::HasPendingInbound (*bob.session));
+	assert (Access::NextReceiveKeyID (*bob.session) == 1);
+	assert (Access::NextInboundReceiveTime (*bob.session) == 1031);
+	assert (Access::CurrentInbound (*bob.session) == current);
+	const auto wallAfter = i2p::util::GetSecondsSinceEpoch ();
+	assert (pending->IsExpired (wallAfter + ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT + 1));
+	assert (!pending->IsExpired (wallBefore));
+	assert (bob.destination->GetNumIncomingECIESx25519Tags () > tagsBeforeReplace);
+
+	// An old-pending tag must not replace current or new pending.
+	const auto oldConsumed = pending->GetConsumedTags ();
+	bob.destination->ProcessGarlicMessage (oldPendingMessage);
+	assert (bob.destination->Received ().size () == 1);
+	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0x91 });
+	bob.destination->ClearReceived ();
+	assert (Access::CurrentInbound (*bob.session) == current);
+	assert (Access::NextInbound (*bob.session) == newPending);
+	assert (Access::HasPendingInbound (*bob.session));
+	assert (Access::NextInboundReceiveTime (*bob.session) == 1031);
+	assert (Access::NextReceiveKeyID (*bob.session) == 1);
+	assert (pending->GetConsumedTags () == oldConsumed + 1);
+
+	// A reverse key for key 1 leads Alice to the matching send split.
+	auto reverse2 = bob.session->WrapSingleMessage (MakeDataMessage ({ 0xa0 }, ++msgID));
+	assert (reverse2);
+	alice.destination->ProcessGarlicMessage (reverse2);
+	assert (alice.destination->Received ().back ().payload == std::vector<uint8_t> { 0xa0 });
+	alice.destination->ClearReceived ();
+	assert (alice.session->GetSendTagsetID () == 2);
+
+	// First new tag promotes the pending set and clears timestamp.
+	auto promotedMessage
+		= alice.session->WrapSingleMessage (MakeDataMessage ({ 0xb0 }, ++msgID));
+	assert (promotedMessage);
+	bob.destination->ProcessGarlicMessage (promotedMessage);
+	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0xb0 });
+	bob.destination->ClearReceived ();
+	assert (Access::CurrentInbound (*bob.session) == newPending);
+	assert (!Access::HasPendingInbound (*bob.session));
+	assert (!Access::NextInbound (*bob.session));
+	assert (Access::NextInboundReceiveTime (*bob.session) == 0);
+	assert (!Access::SendReverseKey (*bob.session));
+
+	auto createPending = [&] (Peer & a, Peer & b)
+	{
+		a = MakePeer (type);
+		b = MakePeer (type);
+		uint32_t id = 0x65000000;
+		CompleteExistingSession (a, b, id);
+		auto active = Access::CurrentInbound (*b.session);
+		assert (active);
+		Access::SetConsumedTags (*active, ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY);
+		Access::SetNextInboundClock (*b.session, 2000);
+		assert (Access::StartForwardNextKey (*a.session));
+		auto message = a.session->WrapSingleMessage (MakeDataMessage ({ 0x70 }, ++id));
+		assert (message);
+		b.destination->ProcessGarlicMessage (message);
+		assert (Access::HasPendingInbound (*b.session));
+		assert (Access::NextInboundReceiveTime (*b.session) == 2000);
+	};
+
+	// Inbound state reset and termination clear the timestamp.
+	{
+		Peer resetAlice, resetBob;
+		createPending (resetAlice, resetBob);
+		Access::ResetInboundState (*resetBob.session);
+		assert (!Access::HasPendingInbound (*resetBob.session));
+		assert (!Access::NextInbound (*resetBob.session));
+		assert (!Access::CurrentInbound (*resetBob.session));
+		assert (Access::NextReceiveKeyID (*resetBob.session) == -1);
+		assert (Access::NextInboundReceiveTime (*resetBob.session) == 0);
+		assert (!Access::SendReverseKey (*resetBob.session));
+	}
+	{
+		Peer terminateAlice, terminateBob;
+		createPending (terminateAlice, terminateBob);
+		terminateBob.session->Terminate ();
+		assert (terminateBob.session->IsTerminated ());
+		assert (Access::NextInboundReceiveTime (*terminateBob.session) == 0);
+	}
+}
+
 void CheckNextKeyStopRestartCleanup ()
 {
 	using Access = i2p::garlic::RatchetSessionKeyTestAccess;
@@ -1597,6 +1795,7 @@ int main ()
 	CheckTagCleanupContracts ();
 	CheckNextKeyPayloadBoundaries ();
 	CheckNextKeyRatchetStateMachine ();
+	CheckNextKeyPendingReplacement ();
 	CheckNextKeyStopRestartCleanup ();
 
 	InteropLoop (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, "ECIES-X25519");

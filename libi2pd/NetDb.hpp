@@ -404,15 +404,17 @@ namespace data
 
 	/*
 	 * Java HandleDatabaseLookupMessageJob answers its own RouterInfo from
-	 * any role but returns another cached RouterInfo only when floodfill
-	 * answering is enabled and the entry is within the RouterInfo expiry
-	 * delay. A non-floodfill falls through to the closest-router reply.
+	 * any role. A non-floodfill may answer a fresh cached floodfill
+	 * RouterInfo so the requester can store to it. Otherwise only a
+	 * floodfill answers cached RouterInfos within the RouterInfo expiry
+	 * delay. Native keeps the hidden/unreachable caller filter.
 	 */
 	inline bool ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf,
-		uint64_t timestampMs, uint64_t maxAgeMs, uint64_t nowMs) noexcept
+		bool requestedFloodfill, uint64_t timestampMs, uint64_t maxAgeMs,
+		uint64_t nowMs) noexcept
 	{
 		if (isSelf) return true;
-		if (!floodfillEnabled) return false;
+		if (!floodfillEnabled && !requestedFloodfill) return false;
 		return timestampMs >= nowMs || nowMs - timestampMs <= maxAgeMs;
 	}
 

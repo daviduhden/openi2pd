@@ -438,7 +438,11 @@ namespace garlic
 			m_RemoteStaticKeyType = keyType;
 			memcpy (m_RemoteStaticKey, key, 32);
 		}
-		void Terminate () { m_IsTerminated.store (true, std::memory_order_release); }
+		void Terminate ()
+		{
+			m_NextInboundTagsetReceiveTime.store (0, std::memory_order_release);
+			m_IsTerminated.store (true, std::memory_order_release);
+		}
 		void SetDestination (const i2p::data::IdentHash & dest)
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
@@ -661,9 +665,15 @@ namespace garlic
 		// Weak references avoid a session/tagset ownership cycle. The
 		// destination tag map retains both tagsets while their tags exist.
 		// At most one next-key tagset may be pending; it becomes current
-		// only when its first authenticated tag is consumed.
+		// only when its first authenticated tag is consumed. A pending
+		// set older than 30 monotonic seconds may be replaced.
 		std::weak_ptr<ReceiveRatchetTagSet> m_CurrentInboundTagset, m_NextInboundTagset;
 		bool m_HasPendingInboundTagset = false;
+		// Monotonic seconds when the pending inbound tagset was
+		// accepted. Atomic so Terminate() clears it without the lock.
+		std::atomic<uint64_t> m_NextInboundTagsetReceiveTime { 0 };
+		// Non-zero test clock override for next-key tests.
+		uint64_t m_NextInboundClockOverrideForTesting = 0;
 		std::unique_ptr<DHRatchet> m_NextReceiveRatchet, m_NextSendRatchet;
 
 		uint64_t m_LastAckRequestSendTime = 0; // monotonic milliseconds
