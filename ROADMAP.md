@@ -3310,3 +3310,28 @@ auto-entry remain open.
   `TEST-2060`..`TEST-2070`), AGENTS and owning skills are synchronized.
   No current-worktree dynamic validation exists; request the manual matrix
   through `docs/ci/PENDING-VALIDATIONS.md`.
+
+## December 26 static parity and hardening continuation (2026-12-26, static)
+
+Implemented / static, Pending CI compilation and Pending CI tests: reviewed
+upstream `7ef6f67f`/`a45a0000` and Java master `92abed93` ratchet/RouterInfo
+adaptations; Windows worker background monitor and explicit Admin/FdPassSend
+capability rows; Android router-only JNI role admission and SU3 pre-crypto
+seccomp sandbox; read-only POP3 listing/MIME header slice; main NetDb pending
+LeaseSet lookup index/outcomes and I2CP legacy type-21 selection; BlindCache
+private artifact kind 17/class 24/BLC0 persistence lifecycle; bounded SSU2
+firewall keepalive; per-tunnel layered torrent shaping, ordered tracker policy
+and bounded tracker-to-DHT propagation, AIMD request pipeline; Android SAF
+v5 broker creation jobs and tiered v3 envelope/JNI; local Gentoo/Nix/NixOS/
+Guix templates, Windows contract and blocked FreeBSD/macOS records; static
+audit corrections and synchronized docs/skills/checkers/tracking.
+
+Remaining residuals: main NetDb LeaseSet lookup dispatch callers, wire-level
+late I2CP response ambiguity and per-client sub-DB separation; SusiMail
+deletion/cache/folders/background checks; daemon-wide torrent bandwidth
+coordinator and runtime layered UI; Android device/provider/CheckJNI/SAF
+stall and store evidence; Windows service/AppContainer runtime; Gentoo/Nix/
+Guix host validation and Windows installer/upgrade/uninstall evidence;
+FreeBSD/macOS remain blocked; live Java interoperability and the full manual
+CI matrix remain pending. Push remains pending while remote CodeQL default
+setup is configured; no workflow was dispatched.

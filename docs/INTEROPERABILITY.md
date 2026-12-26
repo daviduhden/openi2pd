@@ -2308,3 +2308,31 @@ and Android `TorrentControlTest`, `TorrentMetadataJniTest`,
 `RuntimeAdminPolicyTest`, `RouterControlOpTest`,
 `RouterControlCodecTest`, `RuntimeAdminParityTest`. No prepared test is
 claimed executed.
+
+## December 26 static interoperability and hardening continuation
+
+Status: **Implemented / static; Pending CI compilation; Pending CI tests.**
+No compiler, CTest, Gradle/device, Java peer, package, validator or workflow
+was run for this continuation; historical 4.1.0 validation remains historical.
+
+- Reviewed Java master `9b12ffe..92abed93` and upstream `faa9106..a45a0000`:
+  `7ef6f67f` pending inbound NEXT_KEY 30-second replacement and
+  `a45a0000`/`92abed93` non-floodfill cached floodfill RouterInfo replies are
+  adapted with native guards; stable comparison target remains Java 2.14.1.
+- NetDb pending LeaseSet lookup index, outcome/refusal rules and RAR/RAP
+  receipt classification; I2CP bounded GetDate client version and legacy
+  type-21 vs variable type-37 selection; wire late-response ambiguity
+  remains documented. BlindCache persistence uses artifact kind 17/class 24
+  with `BLC0` ENOENT marker and fail-closed NetDb lifecycle.
+- SSU2 firewall keepalive policy and non-activity padding ping path; torrent
+  layered shaping, flat/ordered tracker policy (`trackerpolicy`, default
+  `flat` matching Java), opt-in public open trackers and <=36 bounded
+  tracker-to-DHT seeding; AIMD request pipeline preserving native expiry/
+  CANCEL/Fast/endgame bounds.
+- Android JNI role admission, isolated SU3 seccomp-before-crypto and SAF AIDL
+  v5 broker creation jobs/tiered v3 envelope/JNI tiered builder; Windows
+  monitor/admin capability updates and local Gentoo/Nix/Guix packaging
+  templates with Windows/FreeBSD/macOS records.
+- Prepared tests and checker pins are listed in TODO/PROGRESS/parity TSV;
+  live Java differential, mixed-router, device/provider, enforcing sandbox
+  and host packaging validation remain pending manual CI.

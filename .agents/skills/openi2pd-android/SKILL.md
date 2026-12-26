@@ -782,7 +782,8 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   pure `BootUpReceiver.mayResume(action, autostartEnabled, runIntentRequested)`
   seam; `BootResumePolicyTest` (JVM) pins the matrix and
   `RouterServiceLifecycleTest` adds a device-side negative broadcast case.
-- SAF AIDL v4 appends `scanInbox`, `readInbox` and `closeInbox`.
+- SAF AIDL v5 retains the v4 payload/inbox/export surface and adds bounded
+  creation-job methods; exact version mismatch fails closed on rebind.
   Preserve the selected tree as temporary read-only authority. Audit
   scan cancellation separately from revocation after a preview. Neither
   a stale session nor a new broker can resume an earlier token. Require
@@ -801,11 +802,21 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   Check both future timeout and caller interruption paths for remote
   advisory cancellation. Restore the interrupt flag and keep provider
   deadlines and broker generation checks in effect.
-- Native code claims one process role (`Router`/`StorageBroker`) before its
-  first router/document entry; a conflict returns `process-role-conflict`.
-  `stopDaemon` publishes the native stop token before the monitor and a start
-  returns `start-canceled`; the JNI empty-string path must never pass a null
-  `jchar*` and must clear exceptions/local refs on failure.
+- Native code claims one process role (`Router`/`StorageBroker`/`Su3Verifier`)
+  before its first router/document/verifier entry; a conflict returns
+  `process-role-conflict`. Every router-only JNI entry calls the single
+  `AdmitProcessRole(..., Router)` gate before JNI conversion/state access,
+  returning fixed false/nullptr/zero; the closed exemption allowlist is role
+  claim/query, `getABICompiledWith`, SAF broker (`StorageBroker`) and isolated
+  SU3 (`Su3Verifier`) calls that still require their exact role.
+  `initializeSu3Verifier` claims `Su3Verifier` and installs the shared
+  `InstallAndroidProcessSandbox()` (`PR_SET_NO_NEW_PRIVS` + TSYNC seccomp)
+  before `InitCrypto(false)`, failing closed on either failure; the SAF broker
+  uses the same helper. `stopDaemon` publishes the native stop token before
+  the monitor and a start returns `start-canceled`; the JNI empty-string path
+  must never pass a null `jchar*` and must clear exceptions/local refs on
+  failure. Host tests pin the pure role matrix; Binder/seccomp/device behavior
+  remains pending manual API-29 evidence.
 - Separate Gradle/NDK compilation and host JVM results from device evidence.
   Successful arm64 linking does not exercise Binder/SAF permissions,
   provider cancellation or process separation on a device. Inspect whether
@@ -820,12 +831,26 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   require an engine torrent id, and the admin tracker verb still requires a
   positive id. `TorrentControl.single` and `Bulk.REMOVE_ALL*` are the typed
   builders for the torrent detail/session actions.
-- Metainfo creation still reads providers directly on the SAF worker. A
-  broker migration needs owner- and generation-bound creation/result tokens
-  and bounded result chunks, because an 8 MiB metainfo result cannot fit in
-  one Binder reply. Keep an overall creation deadline distinct from a stalled
-  provider operation. Whole-tree hashing cannot inherit the short watchdog or
-  client deadlines for a single payload read.
+- SAF metainfo creation is an AIDL v5 broker job in `:torrent_storage`
+  (`beginCreation`/`creationStatus`/`readCreation`/`finishCreation`/
+  `cancelCreation`): bound to broker generation, exact `(uid,pid)`, active
+  control endpoint and a one-shot token; max 2 jobs, 8 MiB result in exact
+  ordered 1..16384-byte chunks, 30-minute overall deadline, 30 s stall cancel
+  and 60 s stall fence checked every 5 s, 120 s terminal tombstones. Provider
+  enumeration/read/hash/encoding runs only in the broker creation executor
+  under `ioLock` and a per-call gate rechecking job authority, grant, control
+  endpoint and deadline; `RouterService` only holds the temporary grant lease
+  and polls bounded status/chunks with owner-epoch fencing. Never replay an
+  ambiguous begin/read/status/finish on rebind or death; cancel the original
+  bound job. Creation fences only that job and never retires the broker or
+  unrelated payload handles; a provider that never returns can still hold
+  `ioLock` (device/provider validation pending). SAF creation uses the closed
+  tiered v3 envelope `!openi2pd-saf-meta-v3:<commentHex>:<createdByHex>:<counts>:<seeds>`
+  while legacy flat/v1/v2 keeps one tracker per tier; UI accepts flat lines or
+  contiguous `tier:URL` rows and 16 KiB..64 MiB power-of-two pieces. JNI
+  `buildTorrentMetadataTiered` admits only Router/StorageBroker and validates
+  matching contiguous tier arrays; `buildTorrentMetadata` remains a legacy
+  wrapper.
 
 - Torrent comments page through `TORRENT-DETAIL <tunnel> <id> [offset]
   [limit]` via `TorrentControl.commentPage`; offset 0/limit 16 keeps the
@@ -1043,16 +1068,17 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   controls (1024/255 bytes). Private-root creation sends `TORRENT-CREATE-V3`
   with optional BEP 19 web seeds (`0..32` distinct public I2P HTTP URLs of
   1..2048 bytes, raw `url-list` <=16 KiB, disabled/cleared and rejected for
-  private torrents); V1/V2 remain accepted. SAF creation multiplexes
-  metadata and optional web seeds through the closed `CREATE`
-  tracker-argument envelope: `!openi2pd-saf-meta-v1:<comment>:<createdBy>`
-  stays byte-compatible when no seeds exist, while seeds use
-  `!openi2pd-saf-meta-v2:...:<url1>;<url2>` with `;` outside the URL grammar
-  and the whole first argument capped at 8192 characters. Extend
-  `buildTorrentMetadata` with trailing `byte[][] webSeeds` / `jobjectArray`
-  in sync across Java, checked-in header and C++; validate before provider
-  work and again in JNI, keep errors generic without echoing URLs, and ship
-  the three new strings in all four catalogs. Keep V1 compatibility,
+  private torrents); V1/V2 remain accepted. SAF creation uses the closed v3
+  `CREATE` tier envelope
+  `!openi2pd-saf-meta-v3:<commentHex>:<createdByHex>:<tierCounts>:<seeds>`
+  with explicit contiguous tracker tiers, while legacy flat/v1/v2 arguments
+  remain one tracker per tier and cap the first argument at 8192 characters.
+  `buildTorrentMetadataTiered` appends trailing `byte[][] webSeeds` /
+  `int[] trackerTiers` across Java, checked-in header and C++, validates
+  bounds and role (Router/StorageBroker only), and is called by the broker
+  creation job; `buildTorrentMetadata` stays a legacy flat wrapper. Validate
+  before provider work and again in JNI, keep errors generic without echoing
+  URLs, and ship the new strings in all four catalogs. Keep V1 compatibility,
   32-tracker and 4096-line bounds and resource-based field errors.
 - Address-book conflicts use the existing unprefixed `REVIEW` path, not a
   new Binder opcode: `ADDRESS-CONFLICTS [1..200]` returns bounded

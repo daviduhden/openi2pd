@@ -1360,13 +1360,17 @@ so asynchronous lookups complete even when registration is refused.
   base64/keys/destinations, strict finite timestamp conversions and
   skips/counts malformed/unsupported/expired/colliding lines without
   logging contents; all temporary secret/auth buffers are cleansed and
-  no file I/O belongs in `BlindCache.cpp`. `StateRevision` excludes date
-  rollover so persistence will not churn on daily derives. Empty-marker
-  entries cannot round-trip through Java's file format (reload loads
-  them as absent) and are documented. NetDb owns the shared cache with
-  lazy rollover/prune at helper boundaries; encrypted LeaseSet2 cache
-  decryption in NetDb/Destination must install a fresh inner destination
-  object and must not hold netDb/lease-set locks across decryption.
+  no file I/O belongs in `BlindCache.cpp`. Capture snapshots entries and
+  `StateRevision` together under one lock and serialize outside it;
+  empty required-secret markers fail serialization rather than being
+  emitted unsecreted. `StateRevision` excludes date rollover so
+  persistence will not churn on daily derives. NetDb owns the shared cache
+  with lazy rollover/prune at helper boundaries, loads kind 17/class 24
+  `router.blindcache.dat` only after storage readiness, suppresses writes
+  on read/parse damage, retries dirty revisions outside the cache lock and
+  never writes on Stop/destructor. Encrypted LeaseSet2 cache decryption in
+  NetDb/Destination must install a fresh inner destination object and must
+  not hold netDb/lease-set locks across decryption.
 
 ## Do not
 

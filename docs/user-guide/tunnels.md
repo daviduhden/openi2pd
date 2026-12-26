@@ -794,15 +794,31 @@ Parameter           | Description
 torrentsdir         | Directory where `.torrent`, `.part`, `.resume` and downloaded files are stored. **Mandatory**; the directory must already exist and is containment-checked.
 keys                | Destination key file. Same file in several tunnels shares the same local destination; empty/`transient` creates transient keys. (default: `transient`)
 trackers            | Comma-separated I2P tracker announce URLs shared by all torrents in this tunnel. Clearnet trackers are rejected. (default: empty)
+trackerpolicy       | `flat` (default) announces every eligible tracker like Java 2.14.1; opt-in `ordered` implements BEP 12 tier shuffle, active-tier suppression and monotonic failover, reset on edit/remove/stop/restart. Private torrents always use only their primary tracker.
+opentrackers        | `false` (default) preserves explicit-tracker audiences; `true` lets configured/common I2P trackers join public torrents with metadata-validated explicit trackers (never private torrents or unresolved magnets). In ordered mode they form the final fallback tier.
 signaturetype       | Signature type for new keys. (default: 7)
 dht                 | Enable the I2P-only DHT for peer discovery. (default: true)
 dhtfile             | DHT routing-table file. If empty and the keys are transient, the DHT is non-persistent. (default: empty)
+downloadkib         | Session/tunnel download admission budget in KiB/s; `0` unlimited; runtime-editable through the session command. (default: 0)
+uploadkib           | Session/tunnel upload admission budget in KiB/s; `0` unlimited; runtime-editable through the session command. (default: 0)
+uploadslots         | Maximum interested uploaders across the tunnel, 1..200. (default: 20)
+torrentdownloadkib  | Config-only per-torrent download layer beneath the session budget in KiB/s; `0` unlimited. (default: 0)
+torrentuploadkib    | Config-only per-torrent upload layer beneath the session budget in KiB/s; `0` unlimited. (default: 0)
+peerdownloadkib     | Config-only per-peer download layer beneath the torrent budget in KiB/s; `0` unlimited; web seeds skip this layer. (default: 0)
+peeruploadkib       | Config-only per-peer upload layer beneath the torrent budget in KiB/s; `0` unlimited. (default: 0)
 rpcport             | Optional Transmission-compatible JSON-RPC port. `0` disables the server. (default: 0)
 rpcpath             | URL path prefix for the RPC endpoint (`/<rpcpath>/rpc`; `/rpc` when empty). (default: empty)
 rpcaddress          | Loopback bind address for the RPC server. Non-loopback addresses are refused. (default: `127.0.0.1`)
 rpcauth             | Enable HTTP Basic Authentication for the RPC. `rpcuser`/`rpcpass` must be non-empty and bounded; the listener remains loopback-only. (default: false)
 rpcuser             | RPC Basic Auth username. (default: empty)
 rpcpass             | RPC Basic Auth password. (default: empty)
+
+Validation of a successful public HTTP/UDP tracker response can admit at most
+36 deterministic tracker-discovered 32-byte I2P peer hashes into the local
+I2P DHT record on the torrent service thread (never network-thread mutation);
+self, connected/candidate duplicates, private, stopped and removed swarms are
+filtered, existing DHT TTL/purge behavior and the 128-peer DHT cap remain
+unchanged and no public DHT or DNS fallback is introduced.
 
 The former `web` tunnel option and `contrib/torrents/web` assets are not read
 or shipped. The RPC is not a browser console: only POST + `application/json`

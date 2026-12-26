@@ -24,6 +24,11 @@ published 4.1.0 artifacts are historical validated evidence.
 | RPM | `contrib/rpm/i2pd.spec`, `i2pd-git.spec`, `i2pd.rpmlintrc`, `source.sha256`, `README.md` | Fedora 44/45/Rawhide + Atomic; subpackages `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux`, `i2pd-doc`; `%cmake`/Ninja; sysusers/tmpfiles as `i2pd.conf`; `%check` temporary `OPENSSL_CONF` enabling `rh-allow-sha1-signatures = yes` for legacy DSA-SHA1 fixtures; source digest verified relative to `%{SOURCE0}`; rpmlint technical-name/logrotate filters; SELinux policy with `Requires(postun)`, preserved module-install failure status, non-destructive `bzip2 -c`, pinned port-label equivalence; stable v4.1.0 source guard fails clearly without SELinux files; no `/var` payload/ghost or `/usr/etc`; Mock timeout/log capture |
 | SELinux | `contrib/selinux/openi2pd.{te,if,fc}`, `README.md` | targeted policy; core/worker/TUI domains; per-service port types and five booleans; worker `/proc/self/attr/exec` transitions; `openi2pd_core_state_writes=false` retains always-on lock/pidfile/TUI-socket authority statically but awaits enforcing validation; custom labels/ports via `semanage`; Fedora base `kerberos_port_t`/`jboss_management_port_t` exception and bootc label limitation documented |
 | Homebrew | `contrib/homebrew/Formula/openi2pd.rb`, `README.md` | Linux-only tap `daviduhden/homebrew-openi2pd`; release source SHA-256; canonical `etc/i2pd`/`share/i2pd`/`var/lib/i2pd` paths only; `--tap-formula` metadata check; `brew services`; `deny_network_access!`; no macOS/bottles yet; seven historical style offenses corrected statically, validation pending CI |
+| Gentoo/Portage template | `contrib/gentoo/` (`metadata/layout.conf`, `profiles/repo_name`, `net-vpn/openi2pd/{metadata.xml,openi2pd-4.1.0.ebuild}`, `acct-{group,user}/i2pd/`) | Local unpublished overlay template; EAPI 8, CMake/Ninja, `KEYWORDS=""`, `IUSE="systemd"`, OpenRC default or systemd through one `I2PD_SERVICE_MANAGER`, `!net-vpn/i2pd`; no Manifest/checksum; host `emerge`/`pkgcheck` validation pending |
+| Nix/NixOS templates | `contrib/nix/openi2pd.nix`, `contrib/nix/nixos-module.nix`, `README.md` | Local-source package and disabled-by-default `services.openi2pd` module; preserves `i2pd.service`, `i2pd` account/paths, `Type=exec`, `KillMode=mixed`, 660 s stop, `0700` state/runtime/log dirs; no fetcher/hash/lockfile or `/etc`/`/var` ownership; host evaluation/VM validation pending |
+| GNU Guix templates | `contrib/guix/openi2pd.scm`, `contrib/guix/openi2pd-service.scm`, `README.md` | `cmake-build-system` + explicit `-GNinja`, local-file source, no base32 origin/lockfile; Shepherd service preserves `i2pd` identity/paths, `SIGINT`/660 s grace with documented process-group caveat, no `/etc`/`/var` package ownership; host `guix build`/`guix system` validation pending |
+| Windows packaging contract | `docs/packaging/WINDOWS.md`, `build/windows-runtime.sh`, `build/build_mingw.cmd`, `build/win_installer.iss`, `build/windows-manual/` | Maintained Windows 10+ x86_64 ZIP/Inno Setup contract; required compiled `openi2pd.chm`; runtime licence staging with `PACKAGES`/`SHA256SUMS`; `%APPDATA%\i2pd` preservation via `uninsneveruninstall`; no runtime downloads or `i2pdctl` in helper/installer; installer/upgrade validation pending |
+| Blocked portability records | `docs/packaging/FREEBSD.md`, `docs/packaging/MACOS.md` | FreeBSD/macOS remain blocked by the CMake platform gate and missing rc.d/launchd, account/path and sandbox designs; no recipe, bottle or support claim |
 | Static build | `contrib/static/package.sh`, `contrib/static/build-musl.sh`, `contrib/static/i2pd.spec` | no runtime downloads; sysusers/tmpfiles and standard systemd macros; Alpine/package pinning and reproducibility gaps open |
 | Docker | `contrib/docker/` | non-root `i2pd` group/account, `0700` `/home/i2pd/data`, root-owned read-only config, `umask 077`/`chdir` entrypoint; no TUI/HTTP console; runtime validation pending |
 | OpenBSD | `contrib/openbsd/`, `contrib/openbsd/port/` | rc.d, login class, config, port/PLIST template; `share/examples/var/i2pd/subscriptions.txt` root-owned read-only; `/var/i2pd` `0700` `_i2pd` state authority; pending `pkg_create`/`pkg_add` |
@@ -61,6 +66,11 @@ auto-start on package installation.
 - `docs/packaging/FEDORA.md`, `FEDORA-ATOMIC.md`, `SELINUX.md`,
   `HOMEBREW.md` — Fedora/Atomic/SELinux/Homebrew details and historical
   failures.
+- `docs/packaging/GENTOO.md`, `NIX.md`, `GUIX.md` — local template
+  contracts, preserved identities/paths, sensitive state and pending host
+  validation.
+- `docs/packaging/WINDOWS.md`, `FREEBSD.md`, `MACOS.md` — compiled CHM,
+  runtime-licence/`%APPDATA%` contract and blocked portability records.
 - `docs/packaging/REPRODUCIBILITY.md` — source vs binary reproducibility,
   pinning and required `diffoscope` evidence.
 - `docs/packaging/COMPATIBILITY.md` — required status matrix and evidence
@@ -147,6 +157,17 @@ compatibility symlinks/dual-read and tests.
   lack two-build evidence.
 - No TUI unit/init script; no duplicate daemon; no service auto-start on
   install; helpers may enable it without creating a second action.
+- Gentoo/Nix/NixOS/Guix: check overlay metadata, account packages, version
+  parity, one-service selection, no Manifest/distinfo/lockfile/fetch
+  hash/checksum, no `/etc`/`/var` package ownership and disabled-by-default
+  service modules through `scripts/packaging/check-packaging-inventory.pl`
+  and `tools/tests/packaging-inventory.t`; then require host `emerge`/
+  `pkgcheck`, `nix-build`/`nixos-rebuild` or `guix build`/`guix system`
+  validation in manual CI. None of these lanes has run.
+- Windows: check the compiled `openi2pd.chm` input, runtime-licence
+  `PACKAGES`/`SHA256SUMS`, `uninsneveruninstall` `%APPDATA%` preservation,
+  no `i2pdctl` in helper/installer and no runtime download; manual installer
+  build/upgrade/uninstall and desktop launch checks remain pending.
 - Keep license/copyright/NEWS/changelog provenance; static packages may
   omit AppArmor/SELinux policy pending decision.
 

@@ -59,6 +59,24 @@ Use with `SKILL.md`. This is a source map, not a parity or isolation claim.
     objects (POSIX two-link recovery excepted); `CommitTorrentInitPlan`
     validates generation/instance on the service domain and applies file,
     payload, scratch, resume and capacity state as one publication.
+15. Tracker policy defaults to flat announce-all; `ordered` is an explicit
+    BEP 12 extension with deterministic shuffle, monotonic failover and
+    reset on edit/remove/stop/start/catalog changes. `opentrackers` defaults
+    false and never applies to private or unresolved-magnet torrents.
+16. Validated public tracker peers may seed the local I2P DHT record with
+    at most 36 deterministic hashes on the service thread; private/stopped/
+    removed swarms stay suppressed and persisted DHT format is unchanged.
+17. Layered per-tunnel shaping charges session -> torrent -> peer
+    atomically; web seeds skip the peer layer, cancellation retains debit,
+    and `limits-v1` persists only the session rates. Daemon-wide
+    coordination remains separate.
+18. Outbound request filling uses `PeerRequestPipeline` AIMD within the
+    negotiated 8..24 ceiling: zero-target bootstrap, 70/90/130% thresholds
+    under a tightest layered limit, deterministic floor-zero backoff on
+    throttle/expiry/cancel/endgame/Fast reject, applied-block advance and
+    no refill/advance on duplicate/stale/unmatched completions. Choke and
+    handshake maximum changes reset; native 60 s expiry, Fast tombstones,
+    endgame 8/4 and BEP 3 CANCEL leases remain authoritative.
 
 ## Test map
 

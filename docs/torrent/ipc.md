@@ -38,10 +38,12 @@ Payload fields are `key=escaped-value\n`; escaping covers backslash, newline
 and carriage return. Numeric fields are parsed with `from_chars` and bounded.
 Lists have per-request limits. The protocol does not carry file descriptors,
 raw pointers or piece payloads. The native control envelope is version 1; the
-separate privileged IPC registry is at version 7 (see
+separate privileged IPC registry is at version 8 (see
 [IPC protocol](../security/ipc-protocol.md)); version 6 added direct
-network workers and version 7 added Unix fixed-router-file reads. The storage
-workers accept an advisory `Cancel` that is never a rollback.
+network workers, version 7 Unix fixed-router-file reads and version 8
+data-storage Sybil report listing plus the 96-byte private-input selector
+ceiling. The storage workers accept an advisory `Cancel` that is never a
+rollback.
 
 ## Torrent commands
 
@@ -586,11 +588,16 @@ cooperative cancellation of the one outstanding engine job. Session fields
 `creation.bytesDone/totalBytes/filesDone/totalFiles` expose bounded progress.
 Android private-root creation sends `TORRENT-CREATE-V3` with optional comment,
 created-by and web-seed fields (V1/V2 remain accepted); SAF creation carries
-the same bounded metadata and optional web seeds through the closed CREATE
-argument envelope (`!openi2pd-saf-meta-v1:` or, when seeds are present,
-`!openi2pd-saf-meta-v2:` with `;`-separated validated URLs) into the extended
-JNI `buildTorrentMetadata` call and automatic creation date. Legacy clients
-can continue using V1 without metadata.
+the same bounded metadata, contiguous tracker tiers and optional web seeds
+through the closed v3 CREATE argument envelope
+(`!openi2pd-saf-meta-v3:<commentHex>:<createdByHex>:<tierCounts>:<seeds>`)
+while legacy flat/v1/v2 arguments remain one tracker per tier. Provider
+enumeration/read/hash/encoding runs in the AIDL v5 storage-broker creation
+job; `RouterService` holds only the temporary URI grant lease and bounded
+polling/progress callbacks. The tiered JNI `buildTorrentMetadataTiered`
+validates matching contiguous tier arrays and admits only Router/StorageBroker
+roles; `buildTorrentMetadata` remains a legacy flat wrapper with automatic
+creation date. Legacy clients can continue using V1 without metadata.
 
 The Android private-root creation dialog sends `TORRENT-CREATE-V3` with piece
 size Auto or 16 KiB through 64 MiB, public/private privacy, trackers entered

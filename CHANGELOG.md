@@ -9,6 +9,54 @@ openi2pd: Changelog.
 
 ## Unreleased
 
+### December 26 static parity and hardening continuation (Implemented / static; Pending CI compilation; Pending CI tests)
+
+- Adapted reviewed upstream `7ef6f67f` (30-second monotonic pending inbound
+  NEXT_KEY replacement with validate-before-mutate and timestamp clearing)
+  and `a45a0000`/Java master `92abed93` (non-floodfill fresh cached
+  floodfill RouterInfo replies) with deterministic tests; stable target
+  remains Java 2.14.1.
+- Added Windows `WindowsWorkerSupervisor::StartMonitor()` background monitor
+  wiring and explicit `Admin` / Network `FdPassSend` capability rows while
+  retaining the legacy core network+write gap.
+- Added Android router-only JNI process-role admission with closed
+  exemptions, shared no-new-privs/TSYNC seccomp installed before isolated
+  SU3 crypto initialization, and SAF broker reuse of the sandbox helper.
+- Added read-only native POP3 listing/header metadata (`Pop3Session`,
+  `ListMailbox`), bounded CAPA/STAT/LIST/UIDL/TOP-to-RETR handling,
+  sanitized MIME headers and inert attachment descriptors; no DELE, HTML,
+  resource fetch, attachment disk write or retained credentials.
+- Indexed pending LeaseSet lookups in main NetDb with bounded generations,
+  deadlines, replay fences and RAR/RAP receipt classification; added I2CP
+  bounded GetDate version tracking, Java VersionComparator and legacy
+  type-21 vs type-37 LeaseSet request selection.
+- Persisted BlindCache through private artifact kind 17/class 24
+  (`router.blindcache.dat`, 64 KiB, `BLC0` ENOENT marker) with revisioned
+  fail-closed codec, Start-only load, damage write suppression, coalesced
+  maintenance writes outside the cache lock and no Stop/destructor write.
+- Added bounded SSU2 firewall keepalive policy/timer with non-activity
+  padding pings that preserve idle termination.
+- Added per-tunnel layered torrent shaping (`torrentdownloadkib`,
+  `torrentuploadkib`, `peerdownloadkib`, `peeruploadkib`), opt-in ordered
+  BEP 12 tracker policy and public open-tracker selection, bounded <=36
+  tracker-to-local-DHT seeding, and an AIMD peer request pipeline within
+  the native 8..24 negotiated ceiling.
+- Brokerized Android SAF torrent creation through AIDL v5 bounded creation
+  jobs (owner/generation/control/token binding, chunked results, separate
+  deadline/stall fences, no replay or process retirement) and added the
+  closed SAF v3 tiered envelope, flat/`tier:URL` UI and tiered JNI builder.
+- Added local Gentoo/Portage, Nix/NixOS and GNU Guix packaging templates,
+  Windows packaging contract documentation and blocked FreeBSD/macOS
+  portability records with expanded compile-free checkers and mutation
+  tests; no fabricated hashes, manifests, lockfiles or downloads.
+- Corrected static audit findings in mail MIME qualification, NetDb
+  duplicate-order testing, identity visual matcher forms and focused MSVC
+  Sybil coverage; synchronized AGENTS/skills/docs/parity/tracking and
+  `check-control-security.cmake` source contracts. All changes remain
+  Implemented / static, Pending CI compilation and Pending CI tests; no
+  compiler, test runner, package manager or workflow was executed, and push
+  remains pending while remote CodeQL default setup is configured.
+
 ### Functional parity completion and hardening (Implemented / static; Pending CI compilation; Pending CI tests)
 
 - Added the native versioned I2PControl credential artifact

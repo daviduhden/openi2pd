@@ -72,7 +72,7 @@ Documents project documentation.
 ```
 0                4        6        8                 12              16
 +----------------+--------+--------+-----------------+---------------+
-| magic "IP2P"   | ver=7  | type   | request-id      | payload-len    |
+| magic "IP2P"   | ver=8  | type   | request-id      | payload-len    |
 +----------------+--------+--------+-----------------+---------------+
 | payload (0..65536-16 bytes)                                      |
 +-------------------------------------------------------------------+
@@ -132,6 +132,8 @@ not compile.
 | `LogDelivery` | log worker → supervisor → core (v6, 45) | Matching record ID. One byte for dropped (0), primary (1) or secondary (2). |
 | `RouterStorageReadRequest` | core → router storage (v7, 46) | 9 bytes: generation (u32), fixed file ID (u8, 1..4), limit (u32; zero queries length only, otherwise 1..32768). No descriptor. |
 | `RouterStorageReadReply` | router storage → core (v7, 47) | 14 bytes plus data: status (u8: 0 ok, 1 missing, 2 rejected), file ID, echoed generation, complete length (u32) and data length (u32), followed by exactly that many bytes up to 32768. Non-ok replies carry no length or data. No descriptor. |
+| `DataStorageListRequest` | core → data worker (v8, 48) | 5 bytes: generation (u32) and artifact kind (u8, only 16 = SybilReport). No descriptor. |
+| `DataStorageListReply` | data worker → core (v8, 49) | 10 bytes fixed plus `count` u64 epochs: status (u8), kind (u8), generation (u32), count (u16, 0..1024), truncated (u8), reserved zero (u8). Epochs are newest-first strictly descending; ceiling 10 + 8*1024 bytes. Non-ok replies carry no epochs and truncated=0. No descriptor. |
 | `ConfigureLogFd` | direct test/legacy path only | same payload, plus exactly one `SCM_RIGHTS` file descriptor for a file sink |
 | `LogRecord` | core → supervisor → log worker | `u8 level`, `u64 timestamp`, `u32 text-len + text` |
 | `Shutdown` | parent → worker | empty; request-id echoed |
@@ -165,7 +167,7 @@ Per-type payload ceilings come from the single `MessageSpec` registry
 upper bound, while frames such as `ConfigureLog`, `LogRecord`, data-storage and
 router/torrent storage requests have smaller declared ceilings. A frame above
 its type ceiling is `TooLarge` even when it fits the 64 KiB transport bound.
-Descriptor policy per type: `None` for every control/log/storage-request frame, including the v7 fixed-router-file read family;
+Descriptor policy per type: `None` for every control/log/storage-request frame, including the v7 fixed-router-file read family and v8 data-storage list family;
 `RequiredFile` for `ConfigureLogFd` and both RouterSigner setup messages, `OptionalDirectory` for the three configure
 frames that may carry a delegated root; `OptionalSocket` for
 `TorrentStorageSupervisorReply` (the broker acknowledges without a descriptor,
@@ -622,6 +624,7 @@ classes. Upgrade daemon and worker together. No on-disk conversion is required.
 | 14 | `i2pcontrol.passwd` | `i2pcontrol.passwd` | 1,024 |
 | 15 | `blocklist-sybil.txt` | `sybil-analysis/blocklist-sybil.txt` | 1 MiB |
 | 16 | canonical `sybil-<uint64>.txt.gz` (no leading zero except `0`) | `sybil-analysis/results/<name>` | 1 MiB |
+| 17 | `router.blindcache.dat` | `router.blindcache.dat` | 64 KiB |
 
 The managed ID is 32 lowercase hexadecimal characters. Identity creation
 refuses replacement. Neither managed class grants deletion. Sybil
@@ -672,6 +675,7 @@ Direct mode keeps the original filenames and contents.
 | 21 | `i2pcontrol.passwd` | 1,024 |
 | 22 | `sybil-analysis/blocklist-sybil.txt` | 1 MiB |
 | 23 | `sybil-analysis/results/sybil-<uint64>.txt.gz` | 1 MiB |
+| 24 | `router.blindcache.dat` | 64 KiB |
 
 Family enrollment uses private read class 20 and artifact kind 13.
 The file contains ASCII `FAM1`, the local family name (1 to 32 bytes),
@@ -705,6 +709,21 @@ worker-owned entries with no group/other permissions and stable reads.
 Direct-mode `ReadPrivateLeaf` validates the same relative path components
 before opening the final leaf. Selector length is at most 96 bytes in
 version 8; legacy v6/v7 frames remain limited to 49-byte selectors.
+
+Kind 17 is the fixed `router.blindcache.dat` leaf for the bounded
+Java-format blind-data cache; it may contain secret blinding material,
+uses chunk framing and private atomic replacement, and read class 24
+returns the same leaf with a 64 KiB cap. The worker synthesizes the
+four-byte `BLC0` marker only for `ENOENT` at that leaf and rejects an
+existing regular file containing `BLC0`, so a stored file cannot spoof
+absence. Direct reads require a regular singly linked private leaf with
+no-follow checks and cleanse the returned buffer; an installed artifact
+capability without a reader fails closed instead of falling back to the
+direct leaf. NetDb loads the file only after `Start()` establishes
+storage readiness, treats damage as fail-closed (memory-only for that
+generation and no overwrite), writes coalesced dirty revisions on its
+maintenance thread outside the cache lock, and performs no write from
+`Stop()` or the destructor.
 
 Traffic history uses artifact write/remove kind 12 and read class 19
 with one fixed private filename. The optional v1 record is exactly 392

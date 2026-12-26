@@ -147,6 +147,17 @@ skill without abandoning pending tasks. Ask for:
   writes/reads. Tests for kinds 15/16 and classes 22/23 live in
   `test-artifact-storage`, `test-datastorage-*`, `private-input-worker-fixture`
   and `test-privsep-protocol`.
+- Blind-cache persistence is `StorageArtifact::BlindCacheFile` kind 17 at
+  the root leaf `router.blindcache.dat` (max 64 KiB, chunk-framed, private
+  0600 atomic replacement, `BLC0` ENOENT-only absence marker, private input
+  class 24). The worker rejects a stored marker file; direct
+  `ReadBlindCacheStorage` requires a regular single-link private leaf with
+  no-follow, validates size and cleanses output. An installed artifact
+  capability without a reader fails closed and never falls back to the
+  direct file. NetDb loads only after storage readiness, suppresses writes
+  on read/parse damage for that generation, writes coalesced dirty
+  revisions outside the cache lock, and never writes from Stop or the
+  destructor.
 - Family enrollment reads the reference with class 20, independently
   of the family key selector. Write/remove kind 13 only touches the
   fixed reference leaf. Reject short files that mimic absence. A lost
@@ -615,11 +626,20 @@ the direct file as a fallback.
   Grant only the delegated root to the container SID. Supervisor uses a
   restricted token; never silently substitute it for a container role.
 - `WindowsWorkerSupervisor` owns one role and restarts under the shared budget
-  with generation fencing; the service drains `Daemon.stop()` with non-zero
-  wait hints. The opt-in file logger uses ConfigureWindowsLog after
-  authentication. Keep the child-local handle and volume/index tuple together,
-  refuse POSIX configuration on Windows and truncate at the redaction budget
-  before either side can copy an unchecked tail.
+  with generation fencing; `StartMonitor()` is an opt-in single-use
+  `std::jthread` that observes idle worker death, is refused for the one-shot
+  reseed verifier, and is joined under `m_MonitorMutex` before lifecycle,
+  channel, container or pipe reset (lock order monitor -> lifecycle; monitor
+  never takes monitor mutex or calls Stop). Daemon log/router-storage
+  supervisors start it and call explicit `Stop()`. The service drains
+  `Daemon.stop()` with non-zero wait hints. The opt-in file logger uses
+  ConfigureWindowsLog after authentication. Keep the child-local handle and
+  volume/index tuple together, refuse POSIX configuration on Windows and
+  truncate at the redaction budget before either side can copy an unchecked
+  tail. `NETWORK_CAPABILITIES` carries `FdPassSend` for the Linux stream relay
+  only (no receive), and `ProcessRole::Admin` is an explicit IPC-only row
+  mapped from Windows admin workers; the legacy core network+write violation
+  stays explicit.
 
 - Android is a two-process same-UID app: `:torrent_storage` is a SAF capability
   broker (containment, not privilege separation) and the default process hosts
@@ -629,14 +649,29 @@ the direct file as a fallback.
   uses a handshake generation and one-shot export tokens, and never exports a
   file descriptor. Admission is typed, not exceptional; a slow provider cancels
   at 15 s and fences only at 30 s.
-- Native process roles are one-shot (`Router`/`StorageBroker`); a conflict must
-  fail closed. The JNI string boundary and stop-token ordering are load-bearing.
+- Native process roles are one-shot (`Router`/`StorageBroker`/`Su3Verifier`);
+  a conflict must fail closed. Router-only JNI entries require the exact
+  `Router` role via `AdmitProcessRole`; role claim/query, ABI diagnostics, SAF
+  broker and isolated SU3 are the closed exemptions. `initializeSu3Verifier`
+  installs the shared `InstallAndroidProcessSandbox()` no-new-privs + TSYNC
+  seccomp filter before crypto initialization and fails closed. The JNI string
+  boundary, stop-token ordering and device/CheckJNI validation gap remain
+  load-bearing.
 
 - The SAF broker watchdog is armed only after the operation owns the provider
   lock, so a queued operation is not process-fenced for a stalled sibling. The
   15 s cancel / 30 s fence ordering, owner `(uid,pid)` binding and generation
   retirement are unchanged. Client bind recovery is bounded (6 attempts,
-  250 ms→10 s; attempts restored only after a 30 s stable binding).
+  250 ms→10 s; attempts restored only after a 30 s stable binding). AIDL v5
+  adds bounded creation jobs (max 2, 8 MiB result, 16 KiB chunks, 30 min
+  deadline, 30 s stall cancel/60 s job fence every 5 s, 120 s terminal TTL)
+  bound to generation/owner/active control/token; provider IO runs in the
+  broker creation executor under `ioLock`, a rebind cancels old-control jobs,
+  and these creation fences never retire the broker or unrelated handles.
+  Temporary URI grant leases are held by `RouterService`; ambiguous
+  begin/read/status/finish operations are never replayed. Same-UID broker
+  containment is not privilege separation; provider ignoring cancellation can
+  hold `ioLock` until return.
 
 - The daemon must not initialize ncurses, read stdin or require a TTY. The TUI
   is an optional local-IPC client; headless/session-0 operation and service

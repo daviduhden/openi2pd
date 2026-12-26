@@ -112,7 +112,18 @@ AIDL IO includes operation tokens. `cancel` is scoped to one operation and does
 not kill the broker; `retire` remains the explicit process-fence operation.
 Tokens register before acquiring the IO lock, with at most eight active
 operations. Provider queries and descriptor opens use CancellationSignal.
-The AIDL is version 4. `handshake()` returns a CSPRNG broker generation.
+The AIDL is version 5. `handshake()` returns a CSPRNG broker generation.
+Version 5 adds bounded creation jobs (`beginCreation`, `creationStatus`,
+`readCreation`, `finishCreation`, `cancelCreation`) bound to the broker
+generation, exact `(uid, pid)` caller, active control endpoint and a
+one-shot token. At most two live jobs are permitted, with an 8 MiB metadata
+result read in exact ordered `1..16384`-byte chunks, a 30-minute overall
+deadline, a 30-second per-read stall cancel and 60-second stall job fence
+checked every 5 seconds, and 120-second terminal tombstones. These creation
+stall/deadline fences mark or cancel only the affected job and never retire
+the broker process or unrelated payload handles. A provider that ignores
+cancellation and never returns can still hold broker `ioLock` until it
+returns; that residual requires device/provider validation.
 The synchronous `openControl(generation)` call records the calling process
 and returns a separate endpoint for oneway `cancel` and `retire`.
 Only the latest endpoint is active. Cancellation matches the exact
@@ -148,11 +159,22 @@ advisory cancellation through the current broker control endpoint. The
 interrupted caller retains its interrupt flag. Provider work that has
 already started remains subject to the broker's deadlines.
 
-SAF torrent creation reads provider streams directly on the app's SAF worker;
-it does not go through this broker watchdog. Its 30-minute deadline cancels a
-`CancellationSignal`, but a provider that ignores cancellation can keep the
-worker blocked. A bounded recovery design and device regression remain open
-under `ANDROID-032`.
+SAF torrent creation runs as a bounded broker job in `:torrent_storage`:
+provider enumeration, regular/seekable descriptor checks, incremental hashing
+and native metadata serialization execute on the broker creation executor
+under `ioLock` and the job's authority gate, never on `RouterService`'s SAF
+worker or the main thread. `RouterService` holds only the temporary URI grant
+lease, polls bounded status/chunks and publishes owner-epoch-fenced progress and
+result callbacks; cancellation wakes the worker, which cancels the original
+bound job and never replays provider work after broker death or rebind. Each
+provider call rechecks the job deadline, grant and active control endpoint.
+Creation does not apply the 15 s/30 s payload process-retirement watchdog and
+never fences unrelated handles; a provider that ignores cancellation can still
+hold `ioLock` for that job, so real slow-provider, revocation, death and rebind
+coverage remains manual device/provider work. AIDL v5 creation job accounting
+and the closed SAF tiered v3 envelope/`buildTorrentMetadataTiered` boundary are
+Implemented / static, Pending CI compilation and Pending CI tests; the durable
+SAF creation/export storage design remains separate.
 
 External document providers remain outside this fence: their remote operations
 may finish after client death. Immutable destination authority, exact offsets

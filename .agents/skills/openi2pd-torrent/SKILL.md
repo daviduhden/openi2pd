@@ -862,7 +862,21 @@ A typed null completion and an allocation exception are separate paths.
   the 95 s blanket keep-alive release; the release carries the request's piece
   epoch so a recheck/reset block cannot be resurrected. Transfer counters charge
   the real block length (the final block is short), and idle peer rates decay
-  (half after 30 s, zero after 60 s).
+  (half after 30 s, zero after 60 s). Outbound request filling uses the pure
+  `PeerRequestPipeline` AIMD controller (`TorrentsPeerPipeline.h`): target
+  starts at zero, bootstraps one request on the first eligible opportunity,
+  slow-starts up to the negotiated 8..24 ceiling, uses Java 70%/90%/130%
+  threshold rules when a tightest layered download limit is active (zero limit
+  slow-starts), and deterministically backs off to floor zero on throttle,
+  expiry, explicit cancellation, endgame sibling retirement and Fast reject.
+  Applied blocks advance the target after updating the decayed peer rate;
+  duplicates, stale epochs and unmatched completions release their slot
+  without refill/advance. Choke resets the target, handshake ceiling changes
+  reset maximum/target, and terminate resets everything. Preserve native 60 s
+  expiry, epoch/tuple leases, Fast tombstones, endgame 8/4 and BEP 3 CANCEL.
+  Documented Java divergences: 5..12/12 default vs native 8..24/8, ~7 min
+  retransmit vs native 60 s retirement, per-peer rate vs torrent-wide rate and
+  deterministic vs random throttle decrement.
 - Per-file progress uses complete+verified+not-saving, matching promotion and
   HAVE/serving withholding. A failed payload write sets the atomic
   `eTorrentErrorFilesystem` from the disk worker; only a later verified write
@@ -880,22 +894,48 @@ A typed null completion and an allocation exception are separate paths.
   exact transaction ID and bytes, stale/orphan replies and expired requests
   retire, connect timeout/error clears the connection ID and increments
   failures, announce timeout keeps a still-valid connection ID, and a
-  successful connect response resets failure count. BEP 12 ordered tiers
-  remain open. Give each pending HTTP or datagram operation its own slot
-  reference before publication. Test membership edits and catalog reset with
-  a pending request, then duplicate admission, cancellation and timeout.
-  Retire removed tracker IDs, peer lists and backoff before slot reuse.
-  The BEP 15 transaction map caps at MAX_NUM_TRACKERS and distinguishes
-  connect from announce even after an owner expires. Check local port
-  and action before retirement. Select datagram framing per send and
-  keep raw tracker errors out of diagnostics and snapshots.
+  successful connect response resets failure count. `[torrents]`
+  `trackerpolicy` defaults to `flat` (announce-all, matching Java 2.14.1);
+  opt-in `ordered` is a BEP 12 extension that shuffles tiers
+  deterministically, dispatches only the active tier, suppresses lower
+  tiers while a tier is healthy/unexhausted, advances monotonically after
+  tier exhaustion, and resets on edit/remove/stop/metadata/start/catalog
+  changes. Private torrents stay primary-only. `opentrackers` defaults
+  false; true adds configured/common trackers only for metadata-validated
+  public torrents with explicit trackers (never unresolved magnets or
+  private torrents) and forms the final ordered fallback tier. Give each
+  pending HTTP or datagram operation its own slot reference before
+  publication. Test membership edits and catalog reset with a pending
+  request, then duplicate admission, cancellation and timeout. Retire
+  removed tracker IDs, peer lists and backoff before slot reuse. The BEP
+  15 transaction map caps at MAX_NUM_TRACKERS and distinguishes connect
+  from announce even after an owner expires. Check local port and action
+  before retirement. Select datagram framing per send and keep raw tracker
+  errors out of diagnostics and snapshots.
 - A private-swarm discovery purges DHT peers, rendezvous state, tokens and
   outstanding queries; a bounded private-hash set refuses later inbound
-  get_peers/announce_peer. `TORRENT-REMOVE-ALL` is the session-wide verb and
-  `TORRENT-COMMENT-UNHIDE` must stay in both parser branches. Android's JNI
-  allowlist must admit every verb its UI builds.
-- `SNARK-012` retains BEP 12, per-file recheck, typed results
-  and live scheduling evidence. Distinguish payload admission from
+  get_peers/announce_peer. Locally known stopped/removed/private swarms are
+  also refused by the local DHT. `TORRENT-REMOVE-ALL` is the session-wide
+  verb and `TORRENT-COMMENT-UNHIDE` must stay in both parser branches.
+  Android's JNI allowlist must admit every verb its UI builds.
+- After a fully validated successful HTTP/UDP public tracker response,
+  the service thread admits at most 36 deterministic tracker-discovered
+  32-byte I2P hashes into the local `DHTTorrent` record (`MAX_DHT_TRACKER_ADMIT_PEERS`,
+  no wire/persisted format change) after filtering self, zero, connected,
+  candidate/pending-dial duplicates and private/stopped/removed/invalid
+  swarms. Existing TTL, refresh, private purge and `MaxPeer` bounds remain
+  authoritative; tracker admission never runs on the network thread.
+- Torrent transfer shaping has per-tunnel session budgets plus layered
+  `torrentdownloadkib`/`torrentuploadkib`/`peerdownloadkib`/`peeruploadkib`
+  defaults (0 unlimited) owned on the service thread. Check-and-charge is
+  session -> torrent -> peer as one staged operation with no partial debit;
+  web seeds charge session+torrent only; cancels retain the debit; peer
+  budgets reset on teardown and torrent budgets on stop. `limits-v1` stays
+  unchanged; these keys are config-only. A daemon-wide cross-tunnel
+  coordinator and runtime UI edits remain follow-up work.
+- `SNARK-012` retains per-file recheck, typed results, global multi-tunnel
+  coordination, exact Java torrent-wide rate semantics if desired, and live
+  scheduling/interoperability evidence. Distinguish payload admission from
   measured network rates, metadata exchange and total router bandwidth.
 
 - DHT datagrams are network-thread input: repliable frames are queued and
@@ -923,8 +963,10 @@ A typed null completion and an allocation exception are separate paths.
   `fuzz-torrents-krpc`, `fuzz-torrents-extensions`.
 - Outgoing DHT `announce_peer` announces `"port": TORRENT_PORT` (6881) with
   the seed bit; `test-torrents-priorities` pins it. Open: incoming BEP 5
-  `port`/`implied_port` interpretation and Java differential check, BEP 12
-  tiers, differential Java/native fixtures, live churn and peer bans.
+  `port`/`implied_port` interpretation and Java differential check,
+  differential Java/native fixtures, live churn and peer bans. Ordered
+  tiers are an opt-in BEP 12 extension; Java 2.14.1 itself deliberately
+  ignores BEP 12, so preserve flat as default.
 
 - Keep pending inbox bytes outside the transfer table. Approval requires
   a fresh queue revision and an explicit item index. A stop or toggle must
@@ -1104,11 +1146,12 @@ A typed null completion and an allocation exception are separate paths.
   before submission; status/progress parsing clamps counters and uses the
   four Android catalogs. Do not widen the JNI command allowlist for these
   verbs (they are already admitted).
-- Keep explicit residuals: BEP 12 ordered tiers, per-file recheck, durable
-  upload-slot/bandwidth scheduling, live tracker/DHT/peer interoperability,
-  and Android device/UI validation. The BEP 9 1,638,400-byte peer ceiling,
-  HTTP/UDP tracker deadlines and `InitTorrentFiles` split are Implemented /
-  static only; no dynamic evidence exists.
+- Keep explicit residuals: per-file recheck, global multi-tunnel bandwidth
+  coordination, live tracker/DHT/peer interoperability and Android
+  device/UI validation. Layered per-tunnel shaping, ordered tracker tiers,
+  tracker-to-DHT admission, BEP 9 1,638,400-byte peer ceiling, HTTP/UDP
+  tracker deadlines and `InitTorrentFiles` split are Implemented / static
+  only; no dynamic evidence exists.
 - `test-torrents-security` prints a `[test] <case>` marker to stderr before
   every case. CTest captures it and shows it on failure, so a platform crash
   without a stack trace still identifies the executing case; keep the marker
@@ -1130,13 +1173,19 @@ A typed null completion and an allocation exception are separate paths.
   private combinations), validated before traversal/hashing/admission,
   emitted once through top-level extras and preserved on rewrites; never
   echo rejected URLs. TUI `N` uses the full 4096-byte request budget and
-  sends V3. Android sends V3 (or V2 with no seeds) and carries optional
-  seeds in the closed `v2` SAF envelope only when present; old `v1`
-  envelopes remain decodable. `buildTorrentMetadata` takes a trailing
-  `jobjectArray webSeeds` and revalidates all bounds. Test maps:
+  sends V3. Android sends V3 (or V2 with no seeds); SAF creation uses the
+  closed v3 tier envelope
+  `!openi2pd-saf-meta-v3:<commentHex>:<createdByHex>:<counts>:<seeds>` with
+  explicit contiguous tracker tiers, while legacy flat/v1/v2 inputs keep one
+  tracker per tier. `buildTorrentMetadataTiered` takes trailing
+  `jobjectArray webSeeds` and `jintArray trackerTiers`, admits only
+  Router/StorageBroker roles, and revalidates bounds; `buildTorrentMetadata`
+  remains a legacy flat wrapper. SAF provider hashing runs in the AIDL v5
+  broker creation job, not RouterService. Test maps:
   `test-torrents-creator`, `test-tui-protocol`,
   `test-torrents-admission`, `TorrentControlTest`,
-  `TorrentMetadataJniTest`; all static until manual CI.
+  `TorrentSafCreationTest`, `TorrentMetadataJniTest`; all static until
+  manual CI.
 - Peer transfer rates use a 10-second linear decaying average
   (`PEER_RATE_DECAY_TIME`, `DecayPeerRateByElapsed/At`,
   `AddPeerRateSample`) and commit actual downloaded/sent block lengths,

@@ -127,9 +127,15 @@ Keep origin identities out of service rows.
 - Review `mail/main.cpp` separately from the service screens. The
   optional Unix `i2pd-mail` process only opens two numeric loopback
   tunnel endpoints. Keep credentials out of daemon commands, argv,
-  persistent account files and diagnostics. Verify POP3 dot unstuffing,
-  bounded nested MIME and ambiguous SMTP completion in `test-mail`.
-  Scripted failures cannot establish the identity of a local listener.
+  persistent account files and diagnostics. `Pop3Session`/`ListMailbox`
+  are read-only (never send DELE) and bound CAPA/STAT/LIST/UIDL and
+  TOP->RETR fallback, dot unstuffing, a 256 KiB message, 2048-byte lines,
+  1024 messages and 70-byte canonical UIDLs. `Headers::Parse` and
+  `Message::Parse` bound header blocks/lines, sanitize display controls and
+  expose inert attachment descriptors only; never render HTML, fetch
+  resources or write attachments to disk. Verify these limits and SMTP
+  completion in `test-mail`. Scripted failures cannot establish the
+  identity of a local listener.
 
 - Service review is local to the current view. Keep the 64-row selection
   separate from the 16-ticket request. Group UDP servers by public

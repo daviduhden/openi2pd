@@ -745,6 +745,17 @@ a new advertised network capability.
   sends reason 14 at 30 s. Clock skew gets SessionCreated first and reason 7
   only after SessionConfirmed. A foreign netID is reason 17 plus a ban, not a
   signature failure.
+- SSU2 firewall keepalive is a service-thread bounded loop for Unknown or
+  Firewalled families with an open SSU2 port: 30 s window/15 s strict
+  cutoff, four slices keyed by connection ID, 3 s short loop when pinging,
+  at low capacity or floodfill, 25 s otherwise, 256 sessions per tick and
+  a single IPv4 ping per tick when collapsing for a published SSU2 v4
+  address whose port matches the listening port outside symmetric NAT.
+  Firewall pings use one padding block without immediate ACK, reliable
+  state or retransmission; outbound and inbound classification excludes
+  them from activity/byte counters so idle termination remains
+  authoritative. ACK-only replies still refresh activity under the older
+  broad accounting rule; that residual stays explicit.
 - SSU2 HolePunch/Introduced accept only DateTime, Address, RelayResponse,
   Padding and Termination. PeerTest msg 5 never publishes an address; msg 7 is
   corroborated against the Charlie learned in msg 4; msg 4→6 targets pass
@@ -758,12 +769,15 @@ a new advertised network capability.
   that receives a tag selects the outbound split; a lost latest NSR must not
   break Bob→Alice traffic. NSR payloads carry no Termination/NEXT_KEY/ACK.
 - Inbound NEXT_KEY ratchets only the current inbound ES tagset: require 128
-  consumed tags, allow one pending next key, publish it before tag creation,
-  and promote it only on the first authenticated tag while shortening the
-  old set to 30 seconds. A second pending key or early key must not create a
-  tagset; first tag also promotes the matching pending outbound NSR split
-  and confirms correlated NSR delivery tokens. Keep the 8 split/180-second
-  reply bound and clean both inbound sets on termination/expiry.
+  consumed tags, reject a pending replacement within 30 monotonic seconds
+  of its receive timestamp, then allow a fully validated older pending
+  tagset to be replaced, publish it before tag creation, and promote it only
+  on the first authenticated tag while shortening the old set to 30 seconds.
+  Clear the pending receive timestamp on promotion/reset/termination. A
+  duplicate/early key must not create a tagset; first tag also promotes the
+  matching pending outbound NSR split and confirms correlated NSR delivery
+  tokens. Keep the 8 split/180-second reply bound and clean both inbound sets
+  on termination/expiry.
 - RouterInfo RSA-signed identities are rejected on the netDb path (Java
   `DatabaseEntry` DoS policy); `i2cp.leaseSetEncType` accepts exact decimal
   tokens only and rejects multiple hybrid or ElGamal+hybrid combinations;
@@ -1125,11 +1139,15 @@ a new advertised network capability.
   unsupported types rejected rather than coerced. The pure Java-format
   `router.blindcache.dat` codec (header, 8 comma fields, timestamp ms
   semantics, canonical base64/identity checks, 64 KiB/64-entry caps) is
-  present, but atomic artifact storage/lifecycle wiring is still pending;
-  empty-marker entries cannot round-trip through Java's file format
-  (reload sees absent marker) and sub-second Java timestamps lose
-  precision at the whole-second native boundary. Never hold cache locks
-  across crypto/logging.
+  wired to artifact kind 17/class 24 with a `BLC0` ENOENT-only marker.
+  NetDb loads it only after Start, suppresses writes after read/parse
+  damage, captures entries with `StateRevision` under one lock, writes
+  coalesced dirty revisions on its maintenance thread outside the cache
+  lock, retries failed writes and never writes on Stop/destructor.
+  Empty required-secret markers fail serialization instead of emitting an
+  unsecreted line; sub-second Java timestamps lose precision at the
+  whole-second native boundary. Never hold cache locks across
+  crypto/logging or artifact I/O.
 - I2CP local LeaseSet authorization uses generation-fenced pending request
   receipts, bounded ordered lease snapshots, a five-failure exponential
   retry ladder (1..30 s), unchanged-lease suppression beyond a two-minute
@@ -1144,11 +1162,20 @@ a new advertised network capability.
   entries with RAP; protect RAR entries from cap trimming; install
   encrypted-LS2 inner entries with all-false receipts; cap destination
   cache at 750; duplicate/older valid pending completion returns the
-  cached LeaseSet. Main NetDb has no pending LeaseSet request index yet,
-  so all its LeaseSet stores are classified as unsolicited publications;
-  legacy type-21 selection remains open because native does not retain
-  the handshake client version. Reviewed Java-master `9b12ffe` additionally
-  gates non-self cached RouterInfo lookup replies on floodfill role.
+  cached LeaseSet. Main NetDb now owns a bounded (4096) leaf pending
+  LeaseSet lookup table with monotonic generations, strict deadlines,
+  exact-generation completion/cancellation and restart clearing; stores
+  matching a pending lookup receive RAR-only receipts and unsolicited
+  stores RAP-only, and complete pending state only on Installed/Duplicate.
+  Main lookup dispatch callers remain to be wired. I2CP tracks the bounded
+  GetDate client version per connection and child sessions, uses Java
+  VersionComparator ordering and selects legacy RequestLeaseSet (21) below
+  `0.9.7` versus RequestVariableLeaseSet (37) otherwise; wire responses
+  still carry no request generation, so a late response during an active
+  successor is inherently ambiguous. Reviewed Java-master `92abed93`
+  (upstream `a45a0000`) allows non-floodfill routers to answer fresh cached
+  floodfill RouterInfo lookups while own/hidden/unreachable/expiry rules
+  remain.
 
 ## Do not
 

@@ -983,7 +983,7 @@ Lint, JNI link, emulator or device run exists.
 The Android multiprocess/lifecycle continuation adds JVM-testable contracts:
 `RouterRunStateTest` (legacy `should_run` migration, drain expiry and clamping,
 corrupt deadlines, generation monotonicity, stopped-never-starts) and
-`TorrentSafProtocolTest` (AIDL v4 constants, one-shot export tokens, caller
+`TorrentSafProtocolTest` (AIDL v5 constants, one-shot export tokens, caller
 `(uid,pid)` binding, bounded admission, generation-fenced retirement,
 range/path bounds). Normal Gradle `testDebugUnitTest` discovers both. The
 instrumentation suite adds `TorrentSafBrokerContractTest` (real broker bind,
@@ -1285,3 +1285,23 @@ web-seed V3/SAF/JNI contracts, Android conflict review, and TUI/Android
 identity-art payloads/no-SVG rules. All remain Prepared / Pending CI tests;
 no local compile, CTest, sanitizer, fuzzer, Gradle/device, project validator
 or workflow was run.
+
+## December 26 prepared test additions
+
+The December 26 static batch extends ratchet pending-timestamp and NetDb
+store/lookup hardening tests, `test-mail`, `test-i2cp-session-lifecycle`,
+SSU2 policy/control-plane tests, `test-blind-cache` and
+`test-netdb-persistence` plus artifact/data-storage/protocol suites,
+torrent scheduler/admission/tracker-dispatch/DHT-protocol/request suites,
+packaging inventory/service contracts, Windows/Android host role and
+monitor tests, and adds Android JVM `TorrentSafCreationTest` with
+`TorrentSafProtocolTest`/`TorrentControlTest` updates and instrumentation
+`TorrentSafBrokerContractTest`/`TorrentSafProviderCancellationTest`/
+`TorrentMetadataJniTest` updates. `tests/check-control-security.cmake`
+adds December 26 source-contract pins for blind-cache artifact/lifecycle,
+pending LeaseSet lookups, I2CP legacy selection, SSU2 keepalive,
+ratchet/RouterInfo rules, Windows monitor/admin capabilities, Android
+JNI/SU3/SAF v5 creation roles, layered torrent budgets, tracker
+policy/DHT propagation and AIMD pipeline. All remain Prepared / Pending
+CI tests; no compiler, CTest, Gradle/device, project validator or workflow
+was run locally.

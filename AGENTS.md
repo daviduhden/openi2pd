@@ -5050,3 +5050,144 @@ Load-bearing rules:
 - The supervisor approval/pending-validation model and CodeQL push check
   remain authoritative. New tests and checkers stay Prepared / Pending CI
   until a supervisor-approved manual run passes on the published revision.
+
+## December 26 static parity and hardening continuation (2026-12-26, static)
+
+All changes in this continuation are Implemented / static, Pending CI
+compilation and Pending CI tests. No compiler, CTest, sanitizer, fuzzer,
+Gradle/device, Java peer, package, service, project script, validator,
+workflow dispatch, commit or push ran for this worktree; historical 4.0.0,
+4.1.0 and earlier runs remain historical evidence only.
+
+Load-bearing boundaries:
+
+- BlindCache persistence uses `StorageArtifact::BlindCacheFile = 17` at the
+  fixed root leaf `router.blindcache.dat`, max 64 KiB, chunk-framed, private
+  atomic replacement, `BLC0` ENOENT-only absence marker and private input
+  class 24. The worker and direct read path reject a stored marker file; an
+  installed artifact capability without a reader fails closed and never
+  falls back to direct I/O. NetDb loads only after `Start()` establishes
+  storage readiness, suppresses writes for that generation after read/parse
+  damage, captures entries plus `StateRevision` under one cache lock and
+  writes coalesced dirty revisions on its maintenance thread outside the
+  cache lock; failed writes retain dirty state and Stop/destructor never
+  write. `SerializePersisted` fails closed and clears output for an empty
+  required-secret marker instead of emitting an unsecreted line; such
+  entries therefore cannot round-trip through Java's file format.
+- Main NetDb owns a bounded 4096-entry leaf pending LeaseSet lookup table
+  with monotonic non-reused generations, strict deadlines, generation-fenced
+  completion/cancellation and restart clearing. LeaseSet storage results
+  distinguish Rejected/Installed/Duplicate while public bool APIs stay true
+  only for Installed; DatabaseStore receipts derive RAR/RAP from pending
+  lookup state (never from reply token/origin) and complete pending state
+  only for installed or valid duplicate stores. Main lookup dispatch callers
+  remain a residual. I2CP tracks the bounded GetDate client version per
+  connection and child sessions, uses Java VersionComparator ordering and
+  selects legacy RequestLeaseSet type 21 below 0.9.7 versus variable type 37
+  otherwise; wire responses still carry no request generation, so a late
+  response during an active successor is inherently ambiguous.
+- Inbound NEXT_KEY pending replacement is rejected for 30 monotonic seconds
+  from its receive timestamp, after which a fully validated older pending
+  tagset may replace it with validate-before-mutate publication; promotion,
+  reset and termination clear the timestamp. Reviewed upstream
+  `7ef6f67f`/`a45a0000` and Java master `92abed93` also allow a
+  non-floodfill router to answer a fresh cached floodfill RouterInfo while
+  own/hidden/unreachable/expiry rules remain.
+- SSU2 firewall keepalive is a bounded service-thread timer for Unknown or
+  Firewalled families with an open port: 30 s window, strict 15 s cutoff,
+  four connection-key slices, 3 s short loop (ping need, low capacity or
+  floodfill) or 25 s long loop, 256 sessions per tick, and one IPv4 ping per
+  tick when collapsing for a published matching-port SSU2 v4 address outside
+  symmetric NAT. Pings use one Padding block without immediate ACK, reliable
+  state or retransmission; default-preserving non-activity send/receive
+  paths keep them out of byte/activity accounting so idle expiry remains
+  authoritative. ACK-only replies still refresh activity under the older
+  broad rule (documented residual); live timer validation is pending.
+- Windows `WindowsWorkerSupervisor::StartMonitor()` is an opt-in single-use
+  jthread monitoring idle worker death, refused for the one-shot reseed
+  verifier, serialized by monitor-then-lifecycle mutex order and joined
+  before lifecycle/channel/container/pipe reset; daemon log/router-storage
+  supervisors start and explicitly stop it. `NETWORK_CAPABILITIES` adds
+  `FdPassSend` for the Linux stream relay only and `ProcessRole::Admin` is
+  an explicit IPC-only row mapped from Windows admin workers; the legacy
+  core network+write gap remains explicit.
+- Android every router-only JNI entry requires the exact `Router` role via
+  `AdmitProcessRole` before state access; claim/query, `getABICompiledWith`,
+  SAF broker and isolated SU3 are the closed exemptions. The isolated SU3
+  verifier claims `Su3Verifier` and installs the shared no-new-privs/TSYNC
+  seccomp sandbox before `InitCrypto(false)`, failing closed; the SAF broker
+  uses the same helper. Android SAF AIDL v5 adds bounded broker creation
+  jobs (max 2, 8 MiB result in exact 1..16384-byte chunks, 30-minute overall
+  deadline, 30 s stall cancel/60 s job fence checked every 5 s, 120 s
+  terminal TTL) bound to generation, exact `(uid,pid)`, active control
+  endpoint and one-shot token. Provider enumeration/read/hash/encoding runs
+  only in `:torrent_storage` under `ioLock`; old-control jobs are canceled on
+  rebind, per-call gates recheck grant/control/activity and close returned
+  resources on failure, ambiguous operations are never replayed, and job
+  failure never retires the broker or unrelated handles. `RouterService`
+  holds only the temporary grant lease and epoch-fenced polling/progress.
+  Closed SAF v3 metadata envelope preserves contiguous tracker tiers; legacy
+  flat/v1/v2 keeps one tracker per tier; UI accepts flat or contiguous
+  `tier:URL` rows and 16 KiB..64 MiB power-of-two pieces. JNI
+  `buildTorrentMetadataTiered` allows only Router/StorageBroker roles and
+  validates matching contiguous tier arrays; `buildTorrentMetadata` is a
+  compatibility wrapper. Same-UID containment is not privilege separation;
+  an ignoring provider can still hold `ioLock` until it returns.
+- Native mail adds read-only POP3 CAPA/STAT/LIST/UIDL/TOP->RETR fallback,
+  dot unstuffing, 256 KiB/1024-message/2048-byte-line/70-byte-UIDL bounds,
+  bounded sanitized headers and inert attachment descriptors, with no DELE,
+  HTML rendering, remote resource fetch, attachment disk write or retained
+  credential. MIME multipart helpers must stay qualified in `i2p::mail::detail`.
+- Each `torrents` tunnel has session budgets plus config-only
+  `torrentdownloadkib`/`torrentuploadkib`/`peerdownloadkib`/`peeruploadkib`
+  layers (0 unlimited, max 1048576 KiB/s): staged session -> torrent -> peer
+  check/charge with no partial debit, actual block length, cancellation
+  retained debit, peer reset on teardown and torrent reset on stop; web
+  seeds charge session+torrent only. `limits-v1` stays unchanged; no daemon-
+  wide cross-tunnel coordinator or runtime layered-edit UI exists yet.
+- Tracker policy defaults to `flat` (Java 2.14.1 announce-all); opt-in
+  `trackerpolicy=ordered` is a BEP 12 extension with deterministic tier
+  shuffle, active-tier-only dispatch, healthy-tier suppression, monotonic
+  tier failure and reset on edit/remove/stop/metadata/start/catalog changes;
+  private torrents stay primary-only. `opentrackers` defaults false; true
+  adds configured/common trackers only for metadata-validated public torrents
+  with explicit trackers (never unresolved magnets/private). Validated
+  successful public HTTP/UDP responses admit at most 36 deterministic
+  32-byte I2P hashes into the local DHT record on the service thread, with
+  self/connected/candidate/private/stopped/removed filtering and unchanged
+  TTL/purge/persisted format; local DHT also refuses known inactive/private
+  swarms.
+- Outbound request filling uses `PeerRequestPipeline` AIMD inside the native
+  8..24 negotiated ceiling: zero-target bootstrap, 70/90/130% thresholds
+  under the tightest layered limit, unlimited slow start, deterministic
+  floor-zero backoff on throttle/expiry/cancel/endgame/Fast reject, applied-
+  block advance and stale/duplicate/unmatched completion no-refill. Choke
+  resets target, handshake ceiling changes reset maximum, termination resets;
+  native 60 s expiry, epoch/tuple leases, Fast tombstones, endgame 8/4 and
+  BEP 3 CANCEL remain authoritative. Java differences (5..12/12 default,
+  ~7-minute retransmit, torrent-wide rate, random throttle) are documented.
+- Local packaging templates add Gentoo/Portage overlay metadata/account/
+  one-service ebuild, Nix/NixOS package/module and GNU Guix package/Shepherd
+  service templates with no fabricated Manifest/distinfo/lockfile/checksum/
+  fetcher/base32 origin, plus Windows contract documentation and blocked
+  FreeBSD/macOS records. `scripts/packaging/check-packaging-inventory.pl`
+  rejects Python, GNU make, network fetchers, embedded checksums and
+  manifest/lockfile artifacts; new docs and recipes stay unpublished and
+  pending host validation.
+- Static audit corrections qualify mail MIME helpers, separate NetDb
+  duplicate-order testing from RAR protection, keep identity visual checks
+  to real code forms, and include Sybil persistence/integration tests in the
+  focused MSVC lane. `tests/check-control-security.cmake` pins the new
+  December 26 source contracts.
+
+Prepared regressions include extended tests for ratchet pending timestamp,
+NetDb store/lookup hardening, mail POP3/MIME, I2CP session lifecycle, SSU2
+control plane/peertest policy, BlindCache and NetDb persistence/artifact/
+data-storage/framing, torrent scheduler/admission/tracker dispatch/DHT
+protocol/requests, packaging inventory and service contracts, Android JVM
+`TorrentSafCreationTest`/`TorrentSafProtocolTest`/`TorrentControlTest` and
+instrumentation `TorrentMetadataJniTest`/`TorrentSafBrokerContractTest`/
+`TorrentSafProviderCancellationTest`, plus Windows/Android host/contract
+tests. All remain Prepared / Pending manual CI; no current-worktree dynamic
+validation exists. Push remains pending while remote CodeQL default setup
+is configured.

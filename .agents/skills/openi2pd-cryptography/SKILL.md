@@ -521,15 +521,19 @@ cannot establish successful export of its private scalar.
   A delayed NSR must never rewind an established tagset. Tag exhaustion marks
   the session send-exhausted but readable; the next send opens a new NS.
 - Inbound ratchet NEXT_KEY has a single pending next tagset: reject a
-  second pending key, require at least 128 consumed tags on the current
-  inbound ES tagset, publish the pending pointer before generating its
-  tags, and send the reverse key until the first authenticated tag of the
-  new set promotes that exact set. Shorten the superseded tagset to 30
-  seconds with monotonic expiry that never extends; keep out-of-order old
-  tags decryptable until then. Promote the matching pending NSR send
-  split and confirm NSR delivery tokens on first tag, and drop both sets
-  on termination/expiry/cleanup. Keep the separate 8-split/180-second
-  reply-tagset cap and 128-entry ACK-request map.
+  second pending key within 30 monotonic seconds of its receive timestamp
+  (missing, zero, same-second or backward timestamps reject); after 30
+  seconds a fully validated older pending tagset may be replaced with
+  validate-before-mutate publication. Require at least 128 consumed tags on
+  the current inbound ES tagset, publish the pending pointer before
+  generating its tags, and send the reverse key until the first
+  authenticated tag of the new set promotes that exact set. Clear the
+  pending receive timestamp on promotion, reset and termination. Shorten
+  the superseded tagset to 30 seconds with monotonic expiry that never
+  extends; keep out-of-order old tags decryptable until then. Promote the
+  matching pending NSR send split and confirm NSR delivery tokens on first
+  tag, and drop both sets on termination/expiry/cleanup. Keep the separate
+  8-split/180-second reply-tagset cap and 128-entry ACK-request map.
 - New Session Reply allows only DateTime/Garlic/Options/Padding; Termination,
   NEXT_KEY, SessionID, ACK and unknown blocks are rejected before side effects.
   `crypto.ratchet.inboundTags` is capped at 320; the anonymous one-time NS
@@ -626,16 +630,19 @@ cannot establish successful export of its private scalar.
   is preserved through I2CP conversion and registry change detection and
   fails closed in `BuildBlindingKeyFromCache`/`DecryptLeaseSet2FromCache`;
   wire blind types are preserved/validated as RedDSA rather than coerced.
-  `BlindCache` now has a pure bounded Java-format line codec
+  `BlindCache` has a pure bounded Java-format line codec
   (`SerializePersisted`/`LoadPersisted`, 64 entries, 64 KiB file, 2048-byte
-  line, strict canonical base64/identity/timestamp checks, state
-  revision). The Java file cannot represent an empty marker (reload loses
-  the marker) and millisecond precision floors/ceils to native seconds;
-  atomic artifact storage/lifecycle wiring for `router.blindcache.dat`
-  remains a follow-up. Encrypted LeaseSet2 cache decryption must pass the
-  cached auth type as `expectedAuth`, match the inner identity signing key
-  to the cached unblinded key, and never derive an unsecreted key for an
-  empty marker.
+  line, strict canonical base64/identity/timestamp checks). Capture
+  snapshots entry copies and `StateRevision` under one lock and serialize
+  outside it; serialization fails closed and clears output for an empty
+  required-secret marker instead of emitting an unsecreted line. NetDb
+  persists through private artifact kind 17/class 24 only after Start,
+  suppresses writes on damaged reads, retries failed writes, and never
+  writes on Stop/destructor. Millisecond precision floors/ceils to native
+  seconds. Encrypted LeaseSet2 cache decryption must pass the cached auth
+  type as `expectedAuth`, match the inner identity signing key to the
+  cached unblinded key, and never derive an unsecreted key for an empty
+  marker.
 
 ## Do not
 

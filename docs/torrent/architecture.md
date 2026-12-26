@@ -60,7 +60,11 @@ The following existing behavior is preserved rather than reimplemented:
   resume bitfields.
 - I2P stream peer connections, I2P PEX/DHT extensions and UDP tracker
   datagrams over I2P.
-- Tracker request scheduling, DHT peer discovery and session statistics.
+- Tracker request scheduling (`flat` default or opt-in BEP 12 `ordered`
+  tiers with optional open trackers), validated tracker-to-local-DHT peer
+  seeding (at most 36 deterministic hashes on the service thread, with
+  private/stopped/removed filtering and no persisted DHT format change),
+  DHT peer discovery and session statistics.
 - Transmission-compatible JSON-RPC operations (kept separately optional).
 
 The browser console's presentation logic has been mapped to native

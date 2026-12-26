@@ -299,3 +299,31 @@ no current-worktree dynamic validation):
   `TEST-2060`..`TEST-2070`) and owning skills are synchronized. Push remains
   pending because GitHub-managed CodeQL default setup is configured
   remotely; validate only through supervisor-approved manual workflows.
+
+## December 26 static parity and hardening continuation (2026-12-26, static)
+
+Status: Implemented / static, Pending CI compilation and Pending CI tests.
+No dynamic validation exists for this continuation. Completed static slices:
+upstream/Java master ratchet+RouterInfo adaptations (`PROP-2070`); Windows
+worker background monitor and explicit Admin/FdPassSend capability rows
+(`PROP-2072`); Android JNI process-role admission and isolated SU3 pre-crypto
+seccomp (`PROP-2073`); read-only native POP3 listing/MIME header slice
+(`PROP-2010`/`PROP-2023`); main NetDb pending LeaseSet lookup index and I2CP
+legacy type-21 selection (`PROP-2006`); BlindCache private artifact kind
+17/class 24/BLC0 persistence lifecycle (`PROP-2005`); bounded SSU2 firewall
+keepalive (`PROP-2071`); per-tunnel layered torrent shaping, ordered/open
+tracker policy with tracker-to-DHT propagation and AIMD request pipeline
+(`PROP-2074`/`2075`/`2076`); Android SAF v5 broker creation jobs and tiered
+v3 envelope/JNI builder (`PROP-2077`); local Gentoo/Nix/NixOS/Guix templates,
+Windows contract and blocked FreeBSD/macOS records (`PROP-2078`); static
+audit corrections and synchronized AGENTS/skills/docs/checkers/tracking.
+
+Open residuals: main NetDb LeaseSet lookup dispatch callers and per-client
+sub-DB; I2CP wire late-response ambiguity; SusiMail cache/folders/deletion/
+background checks; daemon-wide torrent bandwidth coordinator and runtime
+layered UI; Android device/provider/SAF stall/death/rebind/CheckJNI evidence;
+Windows service/AppContainer runtime; Gentoo/Nix/Guix host validation and
+Windows installer/upgrade/uninstall evidence; FreeBSD/macOS port; NET-172/
+SEC-025 and global privilege separation; full manual CI matrix on the
+published commit. Push remains pending because remote CodeQL default setup
+is configured; no workflow was dispatched.

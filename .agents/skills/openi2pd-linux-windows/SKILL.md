@@ -486,6 +486,15 @@ worker exit; retain both without removing containment to change results.
   `ChannelSnapshot()`, serialized `SendUntil`/`ReceiveUntil`/`CloseChannel`
   and snapshot accessors; `Start()` is single-use and serialized by
   `m_LifecycleMutex` with `Stop()`. Retired channels must not be touched.
+  Daemon-owned log/storage supervisors use opt-in `StartMonitor()`, a
+  single-use joinable monitor thread refused for the one-shot reseed
+  verifier, joined under `m_MonitorMutex` before lifecycle/container/pipe
+  reset (lock order monitor -> lifecycle; monitor never takes monitor mutex
+  or calls Stop); `IsMonitorRunning()` exposes its state.
+- Capability matrix: `NETWORK_CAPABILITIES` includes `FdPassSend` for the
+  Linux stream relay and no `FdPassReceive`; `ProcessRole::Admin` is an
+  explicit IPC-only row mapped from Windows admin workers. Preserve the
+  legacy core network+write gap until the core lockdown slice.
 
 - Windows `ConnectBound` must query the named-pipe server PID/session
   directly rather than opening the supervisor token from a low-privilege

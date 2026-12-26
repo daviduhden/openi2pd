@@ -130,13 +130,14 @@ router persistence reader and fails startup without it; a version-6 worker
 rejects v7/v8 frames. The data-storage inventory includes artifact kind 14 /
 class 21 for the fixed private `i2pcontrol.passwd` leaf (maximum 1,024
 bytes), kind 15 / class 22 for `sybil-analysis/blocklist-sybil.txt` (1 MiB,
-`SYB0` absence marker) and kind 16 / class 23 for canonical
-`sybil-analysis/results/sybil-<uint64>.txt.gz` reports (1 MiB). The worker
-synthesizes `I2P0`/`SYB0` absence markers only for `ENOENT` at their exact
-fixed leaves and rejects an existing file containing those marker bytes, so
-a stored file cannot spoof absence. Pending staged credential chunks and
-credential reply buffers are cleansed on completion, cancellation and
-failure. The I2PControl TLS certificate/key pair is a separate
+`SYB0` absence marker), kind 16 / class 23 for canonical
+`sybil-analysis/results/sybil-<uint64>.txt.gz` reports (1 MiB), and
+kind 17 / class 24 for the private 64 KiB `router.blindcache.dat` leaf
+(`BLC0` absence marker). The worker synthesizes `I2P0`/`SYB0`/`BLC0`
+absence markers only for `ENOENT` at their exact fixed leaves and rejects
+an existing file containing those marker bytes, so a stored file cannot
+spoof absence. Pending staged credential/blind-cache chunks and reply
+buffers are cleansed on completion, cancellation and failure. The I2PControl TLS certificate/key pair is a separate
 pre-provisioned input and is not part of kind 14. Report listing is bounded
 to 1024 newest-first epochs after a 4096-entry scan; installed artifact
 capabilities without a lister fail closed instead of scanning the core

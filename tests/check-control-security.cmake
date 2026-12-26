@@ -1539,7 +1539,7 @@ if(android_detach_call EQUAL -1)
   message(FATAL_ERROR "The daemon stop path does not detach SAF payloads")
 endif()
 
-# Android SAF broker protocol v4 and the durable router run intent.
+# Android SAF broker protocol v5 and the durable router run intent.
 # These are compile-free guards for contracts whose real compilation
 # happens in the manual Android job; they catch an accidental
 # protocol/state downgrade in the Linux static lane first.
@@ -1558,17 +1558,38 @@ file(READ "${PROJECT_ROOT}/android/app/src/main/java/dev/uhden/i2pd/router/Addre
 file(READ "${PROJECT_ROOT}/android/app/src/main/AndroidManifest.xml" android_manifest)
 
 foreach(required IN ITEMS
-    "const int API_VERSION = 4;"
+    "const int API_VERSION = 5;"
     "String[] scanInbox(String tree, long operation);"
     "byte[] readInbox(long token, int index, int offset, long operation);"
     "void closeInbox(long token);"
     "long handshake();"
     "ITorrentSafControl openControl(long generation);"
     "long prepareExport(String uri, long length, long operation);"
-    "long openExport(long token, long operation);")
+    "long openExport(long token, long operation);"
+    "long beginCreation(String source, boolean tree, int pieceLength, boolean privateTorrent,"
+    "long[] creationStatus(long token, long operation);"
+    "byte[] readCreation(long token, int offset, int count, long operation);"
+    "boolean finishCreation(long token, long operation);"
+    "boolean cancelCreation(long token, long operation);")
   string(FIND "${android_saf_aidl}" "${required}" android_saf_contract)
   if(android_saf_contract EQUAL -1)
-    message(FATAL_ERROR "SAF AIDL v4 contract is missing: ${required}")
+    message(FATAL_ERROR "SAF AIDL v5 contract is missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_CREATION_JOBS = 2"
+    "MAX_CREATION_RESULT = 8 * 1024 * 1024"
+    "CREATION_DEADLINE_MS = 30 * 60 * 1000L"
+    "CREATION_STALL_CANCEL_MS = 30_000"
+    "CREATION_STALL_FENCE_MS = 60_000"
+    "CREATION_STALL_CHECK_MS = 5_000"
+    "CREATION_TERMINAL_TTL_MS = 120_000"
+    "activeControl != current.control"
+    "creations.cancelForControl"
+    "creations.owned(")
+  string(FIND "${android_saf_broker}" "${required}" android_saf_creation)
+  if(android_saf_creation EQUAL -1)
+    message(FATAL_ERROR "SAF creation job contract is missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS "oneway interface ITorrentSafControl"
@@ -2919,6 +2940,20 @@ string(REGEX MATCH "android\\.webkit\\.WebView|new[ \t\r\n]+WebView|RenderIdenti
 if(identity_icon_active)
   message(FATAL_ERROR "Android identity visuals must not use WebView/SVG/HTML")
 endif()
+# Matcher self-check: prose mentions are allowed, real code forms fail.
+string(REGEX MATCH "android\\.webkit\\.WebView|new[ \t\r\n]+WebView" identity_icon_prose "No embedded browser is used")
+if(identity_icon_prose)
+  message(FATAL_ERROR "Identity visual matcher must ignore prose comments")
+endif()
+string(REGEX MATCH "android\\.webkit\\.WebView|new[ \t\r\n]+WebView" identity_icon_import "import android.webkit.WebView;")
+string(REGEX MATCH "android\\.webkit\\.WebView|new[ \t\r\n]+WebView" identity_icon_ctor "final View v = new WebView (context);")
+if(NOT identity_icon_import OR NOT identity_icon_ctor)
+  message(FATAL_ERROR "Identity visual matcher must reject real WebView code")
+endif()
+string(REGEX MATCH "RenderIdenticonSvg|<svg" identity_icon_svg_probe "<svg viewBox='0 0 1 1'>")
+if(NOT identity_icon_svg_probe)
+  message(FATAL_ERROR "Identity visual matcher must reject active SVG")
+endif()
 foreach(resource IN ITEMS
     "android/app/src/main/res/values/strings.xml"
     "android/app/src/main/res/values-es/strings.xml"
@@ -3480,11 +3515,16 @@ foreach(required IN ITEMS
     "MAX_CREATE_WEB_SEED_LENGTH = 2048"
     "SAF_METADATA_PREFIX"
     "SAF_METADATA_PREFIX_V2"
+    "SAF_METADATA_PREFIX_V3"
     "!openi2pd-saf-meta-v2:"
+    "!openi2pd-saf-meta-v3:"
     "validMetadataBytes"
     "creationWebSeed("
     "parseCreationWebSeeds("
     "validateCreationWebSeeds("
+    "parseCreationTrackerTiers("
+    "validateTrackerTiers("
+    "trackerTierIndexes("
     "TORRENT-CREATE-")
   string(FIND "${android_torrent_create}" "${required}" android_torrent_contract)
   if(android_torrent_contract EQUAL -1)
@@ -3492,7 +3532,10 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 foreach(required IN ITEMS
-    "buildTorrentMetadata"
+    "buildTorrentMetadataTiered"
+    "ProviderGate"
+    "requireRegularSeekable"
+    "validateCreation("
     "creationMetadata.comment"
     "creationMetadata.webSeeds = std::move (seedUrls)"
     "IsValidTorrentMetaText"
@@ -3515,7 +3558,9 @@ endforeach()
 foreach(required IN ITEMS
     "byte[] comment, byte[] createdBy, byte[][] webSeeds"
     "jbyteArray, jbyteArray, jobjectArray"
-    "jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds")
+    "jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds"
+    "buildTorrentMetadataTiered"
+    "jintArray")
   string(FIND "${android_jni_java}\n${android_jni_header}\n${android_jni_source}\n${android_saf_create}" "${required}" android_jni_contract)
   if(android_jni_contract EQUAL -1)
     message(FATAL_ERROR "Android JNI creation metadata signature missing: ${required}")
@@ -3526,6 +3571,8 @@ foreach(required IN ITEMS
     "bindPrivateWebSeedState("
     "parseCreationWebSeeds("
     "validateCreationWebSeeds("
+    "parseCreationTrackerTiers("
+    "CREATE_PIECE_BYTES"
     "createV3("
     "safCreationArguments(")
   string(FIND "${android_torrents_fragment}" "${required}" android_torrents_fragment_contract)
@@ -3535,7 +3582,10 @@ foreach(required IN ITEMS
 endforeach()
 foreach(required IN ITEMS
     "options.webSeeds()"
-    "String[] webSeeds")
+    "String[] webSeeds"
+    "TorrentSafStorage.createTorrent"
+    "TorrentSafStorage.Creation"
+    "trackerTiers()")
   string(FIND "${android_router_service}" "${required}" android_router_service_contract)
   if(android_router_service_contract EQUAL -1)
     message(FATAL_ERROR "Android SAF web-seed propagation missing: ${required}")
@@ -3606,6 +3656,358 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Blind-cache I2CP integration contract missing: ${required}")
   endif()
 endforeach()
+
+# December 26 continuation contracts: private blind-cache artifact and
+# lifecycle, ratchet/SSU2/netDb/I2CP/torrent/mail/Windows/Android slices.
+file(READ "${PROJECT_ROOT}/libi2pd/PersistentStorage.h" dec26_persistent_header)
+file(READ "${PROJECT_ROOT}/libi2pd/PersistentStorage.cpp" dec26_persistent_source)
+file(READ "${PROJECT_ROOT}/privsep/DataStorage.cpp" dec26_datastorage_source)
+file(READ "${PROJECT_ROOT}/libi2pd/BlindCache.h" dec26_blindcache_header)
+file(READ "${PROJECT_ROOT}/libi2pd/BlindCache.cpp" dec26_blindcache_source)
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.hpp" dec26_netdb_header)
+file(READ "${PROJECT_ROOT}/libi2pd/NetDb.cpp" dec26_netdb_source)
+file(READ "${PROJECT_ROOT}/libi2pd/SSU2.h" dec26_ssu2_header)
+file(READ "${PROJECT_ROOT}/libi2pd/SSU2.cpp" dec26_ssu2_source)
+file(READ "${PROJECT_ROOT}/libi2pd/SSU2Session.cpp" dec26_ssu2_session_source)
+file(READ "${PROJECT_ROOT}/libi2pd/ECIESX25519AEADRatchetSession.h" dec26_ratchet_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.cpp" dec26_i2cp_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2CP.h" dec26_i2cp_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/ClientContext.cpp" dec26_client_context)
+file(READ "${PROJECT_ROOT}/libi2pd_client/Torrents.cpp" dec26_torrents_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsTunnel.cpp" dec26_torrents_tunnel)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsBudget.h" dec26_torrents_budget)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsTrackerPolicy.h" dec26_tracker_policy)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsPeerPipeline.h" dec26_torrents_pipeline)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsDHT.h" dec26_torrents_dht_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/TorrentsDHT.cpp" dec26_torrents_dht_source)
+file(READ "${PROJECT_ROOT}/mail/Mail.h" dec26_mail_header)
+file(READ "${PROJECT_ROOT}/mail/Mime.h" dec26_mime_header)
+file(READ "${PROJECT_ROOT}/privsep/Capabilities.h" dec26_capabilities)
+file(READ "${PROJECT_ROOT}/privsep/WindowsSupervisor.h" dec26_windows_supervisor_header)
+file(READ "${PROJECT_ROOT}/privsep/WindowsSupervisor.cpp" dec26_windows_supervisor_source)
+file(READ "${PROJECT_ROOT}/daemon/Daemon.cpp" dec26_daemon_source)
+file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/DaemonAndroid.h" dec26_android_header)
+file(READ "${PROJECT_ROOT}/android/app/src/main/cpp/i2pd_android.cpp" dec26_android_source)
+
+foreach(required IN ITEMS
+    "BlindCacheFile = 17"
+    "router.blindcache.dat"
+    "BLC0"
+    "return { 24, BLIND_CACHE_STORAGE_MAX };"
+    "ReadBlindCacheStorage")
+  string(FIND "${dec26_persistent_header}" "${required}" dec26_persistent_contract)
+  if(dec26_persistent_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache artifact header contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ReadBlindCacheStorage"
+    "BLIND_CACHE_STORAGE_ABSENT"
+    "AtomicWritePrivate")
+  string(FIND "${dec26_persistent_source}" "${required}" dec26_persistent_source_contract)
+  if(dec26_persistent_source_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache artifact source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "BlindCacheFile"
+    "BLIND_CACHE_STORAGE_LEAF"
+    "BLIND_CACHE_STORAGE_ABSENT")
+  string(FIND "${dec26_datastorage_source}" "${required}" dec26_datastorage_contract)
+  if(dec26_datastorage_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache data-storage contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "BlindCachePersistedSnapshot"
+    "CapturePersistedSnapshot"
+    "SerializePersisted (const BlindCachePersistedSnapshot"
+    "revision = 0")
+  string(FIND "${dec26_blindcache_header}" "${required}" dec26_blindcache_header_contract)
+  if(dec26_blindcache_header_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache codec header contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "BlindCache::CapturePersistedSnapshot () const"
+    "(entry.secretRequired && entry.secret.empty ())"
+    "counts.revision = m_StateRevision;")
+  string(FIND "${dec26_blindcache_source}" "${required}" dec26_blindcache_source_contract)
+  if(dec26_blindcache_source_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache codec source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "StartBlindingCachePersistence ();"
+    "PersistBlindingCacheIfDirty ();"
+    "StopBlindingCachePersistence ();"
+    "CapturePersistedSnapshot ()"
+    "StorageArtifact::BlindCacheFile"
+    "m_BlindCacheWriteSuppressed = true;")
+  string(FIND "${dec26_netdb_source}" "${required}" dec26_netdb_blind_contract)
+  if(dec26_netdb_blind_contract EQUAL -1)
+    message(FATAL_ERROR "Blind-cache NetDb lifecycle contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_NUM_PENDING_LEASESET_LOOKUPS = 4096"
+    "BeginPendingLeaseSetLookup"
+    "CompletePendingLeaseSetLookup"
+    "CancelPendingLeaseSetLookup"
+    "ExpirePendingLeaseSetLookups")
+  string(FIND "${dec26_netdb_header}" "${required}" dec26_pending_contract)
+  if(dec26_pending_contract EQUAL -1)
+    message(FATAL_ERROR "NetDb pending LeaseSet contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MakeLeaseSetDatabaseStoreReceipt (pending.has_value ())"
+    "LeaseSetStoreOutcome::Duplicate"
+    "CompletePendingLeaseSetLookup (ident, *pending);")
+  string(FIND "${dec26_netdb_source}" "${required}" dec26_pending_source_contract)
+  if(dec26_pending_source_contract EQUAL -1)
+    message(FATAL_ERROR "NetDb LeaseSet outcome contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf,"
+    "bool requestedFloodfill, uint64_t timestampMs")
+  string(FIND "${dec26_netdb_header}" "${required}" dec26_cached_ri_contract)
+  if(dec26_cached_ri_contract EQUAL -1)
+    message(FATAL_ERROR "cached RouterInfo gate contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "SSU2_FIREWALL_PING_CUTOFF_MS = SSU2_FIREWALL_PING_WINDOW_MS / 2"
+    "IsSSU2FirewallPingSlice"
+    "ShouldCollapseSSU2IPv4FirewallPing"
+    "ShouldPingSSU2FirewallSession")
+  string(FIND "${dec26_ssu2_header}" "${required}" dec26_ssu2_header_contract)
+  if(dec26_ssu2_header_contract EQUAL -1)
+    message(FATAL_ERROR "SSU2 firewall keepalive policy contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "HandleFirewallKeepAliveTimer"
+    "m_FirewallKeepAliveTimer.cancel ();"
+    "session->SendFirewallPing (nowMs)")
+  string(FIND "${dec26_ssu2_source}" "${required}" dec26_ssu2_source_contract)
+  if(dec26_ssu2_source_contract EQUAL -1)
+    message(FATAL_ERROR "SSU2 firewall keepalive source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "bool SSU2Session::SendFirewallPing (uint64_t nowMs)"
+    "IsSSU2FirewallPingPayload"
+    "if (sent && recordActivity) UpdateNumSentBytes (len + 32);")
+  string(FIND "${dec26_ssu2_session_source}" "${required}" dec26_ssu2_session_contract)
+  if(dec26_ssu2_session_contract EQUAL -1)
+    message(FATAL_ERROR "SSU2 firewall ping activity contract missing: ${required}")
+  endif()
+endforeach()
+if(NOT dec26_ratchet_header MATCHES "m_NextInboundTagsetReceiveTime")
+  message(FATAL_ERROR "pending inbound NEXT_KEY timestamp contract missing")
+endif()
+foreach(required IN ITEMS
+    "I2CP_REQUEST_LEASESET_MESSAGE = 21"
+    "CompareI2CPClientVersion"
+    "I2CPClientSupportsVariableLeaseSet")
+  string(FIND "${dec26_i2cp_header}" "${required}" dec26_i2cp_header_contract)
+  if(dec26_i2cp_header_contract EQUAL -1)
+    message(FATAL_ERROR "I2CP legacy LeaseSet header contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "const bool variable = owner->SupportsVariableLeaseSet ();"
+    "I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE : I2CP_REQUEST_LEASESET_MESSAGE")
+  string(FIND "${dec26_i2cp_source}" "${required}" dec26_i2cp_source_contract)
+  if(dec26_i2cp_source_contract EQUAL -1)
+    message(FATAL_ERROR "I2CP legacy LeaseSet source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "\"torrentdownloadkib\""
+    "\"torrentuploadkib\""
+    "\"peerdownloadkib\""
+    "\"peeruploadkib\"")
+  string(FIND "${dec26_client_context}" "${required}" dec26_layered_config_contract)
+  if(dec26_layered_config_contract EQUAL -1)
+    message(FATAL_ERROR "layered torrent option contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "TryChargeTorrentBudgets"
+    "ResetLayeredBudgets")
+  string(FIND "${dec26_torrents_source}" "${required}" dec26_layered_source_contract)
+  if(dec26_layered_source_contract EQUAL -1)
+    message(FATAL_ERROR "layered torrent budget source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "TryChargeTorrentBudgets"
+    "m_ConfiguredLayeredLimits")
+  string(FIND "${dec26_torrents_tunnel}" "${required}" dec26_layered_tunnel_contract)
+  if(dec26_layered_tunnel_contract EQUAL -1)
+    message(FATAL_ERROR "layered torrent tunnel contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "class LayeredTransferBudget"
+    "TryChargeTorrentBudgets"
+    "TORRENT_BUDGET_BLOCK_SIZE")
+  string(FIND "${dec26_torrents_budget}" "${required}" dec26_layered_budget_contract)
+  if(dec26_layered_budget_contract EQUAL -1)
+    message(FATAL_ERROR "layered torrent budget helper contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ParseTrackerPolicy"
+    "ParseOpenTrackers"
+    "class TrackerTierPolicy"
+    "AdvanceIfExhausted"
+    "MarkUsed")
+  string(FIND "${dec26_tracker_policy}" "${required}" dec26_tracker_policy_contract)
+  if(dec26_tracker_policy_contract EQUAL -1)
+    message(FATAL_ERROR "ordered tracker policy contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "\"trackerpolicy\""
+    "\"opentrackers\"")
+  string(FIND "${dec26_client_context}" "${required}" dec26_tracker_config_contract)
+  if(dec26_tracker_config_contract EQUAL -1)
+    message(FATAL_ERROR "tracker policy option contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "BuildOrderedTrackerTiers"
+    "AdmitTrackerPeersToDHT"
+    "MAX_DHT_TRACKER_ADMIT_PEERS"
+    "NoteTrackerFailure")
+  string(FIND "${dec26_torrents_tunnel}" "${required}" dec26_tracker_tunnel_contract)
+  if(dec26_tracker_tunnel_contract EQUAL -1)
+    message(FATAL_ERROR "tracker policy/DHT tunnel contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "MAX_DHT_TRACKER_ADMIT_PEERS = 36"
+    "AdmitTrackerPeers"
+    "AdmitTrackerPeerHashes")
+  string(FIND "${dec26_torrents_dht_header}" "${required}" dec26_tracker_dht_header_contract)
+  if(dec26_tracker_dht_header_contract EQUAL -1)
+    message(FATAL_ERROR "tracker-to-DHT header contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "TorrentsDHT::AdmitTrackerPeers"
+    "CanPublish (torrent)"
+    "IsConnectedToPeer")
+  string(FIND "${dec26_torrents_dht_source}" "${required}" dec26_tracker_dht_source_contract)
+  if(dec26_tracker_dht_source_contract EQUAL -1)
+    message(FATAL_ERROR "tracker-to-DHT source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "class PeerRequestPipeline"
+    "AbsoluteMaximum = 24"
+    "OnRequestOpportunity"
+    "ScaleDiv10"
+    "Backoff ()")
+  string(FIND "${dec26_torrents_pipeline}" "${required}" dec26_pipeline_header_contract)
+  if(dec26_pipeline_header_contract EQUAL -1)
+    message(FATAL_ERROR "AIMD request pipeline header contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "AdvanceRequestPipeline"
+    "RequestNextBlocksInternal"
+    "m_RequestPipeline.SetMaximum"
+    "m_RequestPipeline.Backoff ()")
+  string(FIND "${dec26_torrents_source}" "${required}" dec26_pipeline_source_contract)
+  if(dec26_pipeline_source_contract EQUAL -1)
+    message(FATAL_ERROR "AIMD request pipeline source contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "class Pop3Session"
+    "MailboxList ListMailbox"
+    "m_Channel.Send (\"TOP \""
+    "FetchHeaders")
+  string(FIND "${dec26_mail_header}" "${required}" dec26_mail_contract)
+  if(dec26_mail_contract EQUAL -1)
+    message(FATAL_ERROR "POP3 listing/header contract missing: ${required}")
+  endif()
+endforeach()
+if(dec26_mail_header MATCHES "Send \\(\"DELE")
+  message(FATAL_ERROR "POP3 session must never send DELE")
+endif()
+foreach(required IN ITEMS
+    "detail::MediaType"
+    "detail::Trim"
+    "struct Attachment")
+  string(FIND "${dec26_mime_header}" "${required}" dec26_mime_contract)
+  if(dec26_mime_contract EQUAL -1)
+    message(FATAL_ERROR "bounded MIME metadata contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ProcessRole::Admin"
+    "ADMIN_CAPABILITIES"
+    "Capability::FdPassSend")
+  string(FIND "${dec26_capabilities}" "${required}" dec26_capability_contract)
+  if(dec26_capability_contract EQUAL -1)
+    message(FATAL_ERROR "capability matrix contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "StartMonitor ()"
+    "IsMonitorRunning")
+  string(FIND "${dec26_windows_supervisor_header}" "${required}" dec26_monitor_header_contract)
+  if(dec26_monitor_header_contract EQUAL -1)
+    message(FATAL_ERROR "Windows monitor header contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "m_Monitor.request_stop ();"
+    "m_Monitor.join ();")
+  string(FIND "${dec26_windows_supervisor_source}" "${required}" dec26_monitor_source_contract)
+  if(dec26_monitor_source_contract EQUAL -1)
+    message(FATAL_ERROR "Windows monitor join contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "worker->StartMonitor ()"
+    "sink->StartMonitor ()")
+  string(FIND "${dec26_daemon_source}" "${required}" dec26_monitor_wiring_contract)
+  if(dec26_monitor_wiring_contract EQUAL -1)
+    message(FATAL_ERROR "daemon Windows monitor wiring missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "ProcessRoleAllows"
+    "IsKnownProcessRole")
+  string(FIND "${dec26_android_header}" "${required}" dec26_android_role_contract)
+  if(dec26_android_role_contract EQUAL -1)
+    message(FATAL_ERROR "Android role predicate contract missing: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "AdmitProcessRole"
+    "AdmitMetadataProcessRole"
+    "InstallAndroidProcessSandbox"
+    "static const bool sandboxed = InstallAndroidProcessSandbox ();")
+  string(FIND "${dec26_android_source}" "${required}" dec26_android_source_contract)
+  if(dec26_android_source_contract EQUAL -1)
+    message(FATAL_ERROR "Android JNI/SU3 role contract missing: ${required}")
+  endif()
+endforeach()
+string(REGEX MATCHALL
+  "AdmitProcessRole \\(env, i2p::android::ProcessRole::Router\\)"
+  dec26_android_router_guards "${dec26_android_source}")
+list(LENGTH dec26_android_router_guards dec26_android_router_guard_count)
+if(dec26_android_router_guard_count LESS 40)
+  message(FATAL_ERROR "Android router JNI role guard coverage regressed")
+endif()
 
 include("${PROJECT_ROOT}/tests/check-log-start-publication.cmake")
 include("${PROJECT_ROOT}/tests/check-ntcp2-initial-deadline.cmake")

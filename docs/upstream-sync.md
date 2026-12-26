@@ -992,3 +992,40 @@ executed, and no merge or cherry-pick was performed.
 
 Status: read-only review and dispositions only; no source change is claimed
 by this upstream-sync entry and no dynamic validation exists.
+
+## Continuation `faa9106..a45a0000` (2026-12-25, static)
+
+The read-only upstream comparison advanced the `openssl` tip from
+`faa91061690f7f404bc018d1d5c02379f6a3b83f` to
+`a45a00000d22be160018bb94393f0770a806f09c`. The window contains two
+source commits after the previously reviewed tip. No merge, cherry-pick,
+workflow dispatch or dynamic upstream comparison was performed.
+
+| Upstream commit | Local disposition |
+|---|---|
+| `7ef6f67ffb86f547ca2554a9a7c22c7bdc99c1ae` | Adopted statically: a pending inbound NEXT_KEY cannot be replaced within 30 monotonic seconds from its receive timestamp (missing, zero, same-second or backward timestamps reject). After 30 seconds a fully validated older pending tagset may be replaced with validate-before-mutate publication, preserving the 128-consumed-tag floor, single pending pointer, first-tag promotion and reverse-key rules. Promotion, reset and termination clear the timestamp. New deterministic ratchet timestamps tests cover equality, stale replacement and clearing. |
+| `a45a00000d22be160018bb94393f0770a806f09c` | Adopted statically: `ShouldAnswerCachedRouterInfo` now also takes the requested router's floodfill capability. Own RouterInfo always answers; a non-floodfill router answers a fresh cached floodfill RouterInfo; a floodfill answers a fresh cached RouterInfo for either capability. Existing hidden/unreachable filtering and expiry-delay freshness remain enforced. Boundary tests cover all role combinations. |
+
+Status: Implemented / static; Pending CI compilation and Pending CI tests.
+No upstream source tree is vendored, no release metadata changes and no
+local package, build, test or dynamic upstream comparison is claimed.
+
+## Java master reference review (`9b12ffe..92abed93`, 2026-12-25, static)
+
+A read-only follow-up compared Java `master` from
+`9b12ffe29ca966b70f12aa2004235d5bc5639161` to
+`92abed93060181d2ad0de91ee9364c859c119985` (four single-parent commits).
+The stable comparison target remains Java `i2p-2.14.1`; this window is
+future/experimental context only. No Java tree is vendored, built or
+executed, and no merge or cherry-pick was performed.
+
+| Java master commit | Local disposition |
+|---|---|
+| `fc56ea579083792dbc591b97acf090d1fa7cb239` | Already equivalent: native streaming pong-with-data handling already keeps exception handling and bounded send semantics; no port required. |
+| `506520df9fc4a86cdfe8712715d2942dbd2d1aec` | Already equivalent: native SAM datagram hostname/b32 sends resolve through the bounded asynchronous lookup and fail closed on errors; no port required. |
+| `76f23415a0cb1eb19cf1be061d83578fec2c0607` | Not applicable: native does not maintain Java's optional `blocklist.txt` missing-file startup log contract; operator blocklist state is reported through its own documented paths. |
+| `92abed93060181d2ad0de91ee9364c859c119985` | Adapted statically (also matching upstream `a45a0000`): non-floodfill routers may answer a fresh cached floodfill RouterInfo lookup, while own RouterInfo, hidden/unreachable filtering and expiry-delay freshness remain. This refines the earlier `9b12ffe` floodfill-only disposition recorded above. |
+
+Status: Implemented / static dispositions and the `92abed93` adaptation;
+Pending CI compilation and Pending CI tests. No release or dynamic
+validation is claimed.

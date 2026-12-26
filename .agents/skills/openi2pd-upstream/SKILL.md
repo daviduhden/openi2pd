@@ -183,6 +183,14 @@ upstream tag.
   rather than upstream's nominal block size. Put detailed per-commit
   dispositions in `docs/upstream-sync.md` and keep `TODO.md` synchronized
   through the coordinator.
+- The 2026-12-26 follow-up reviewed `PurpleI2P/i2pd:openssl` through
+  `a45a0000` (`7ef6f67f` pending NEXT_KEY 30-second replacement with
+  validate-before-mutate timestamp clear, `a45a0000` non-floodfill cached
+  floodfill RouterInfo reply) and Java master through `92abed93` (which
+  matches `a45a0000`; `fc56ea57`/`506520df` already equivalent and
+  `76f23415` not applicable). Keep these as future/hardening dispositions
+  separate from the stable `i2p-2.14.1` target and record them in
+  `docs/upstream-sync.md`.
 
 ## Do not
 

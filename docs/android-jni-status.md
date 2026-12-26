@@ -253,17 +253,24 @@ Java must therefore parse defensively:
   arbitrary path/URL or generic configuration, and require no additional
   permission beyond the app process. They are serialized by the existing
   `NativeCallGuard` and must run on the service worker.
-- A process claims exactly one native role (`Router` or `StorageBroker`) before
-  its first router- or document-capable entry. `startDaemon` and the SAF bridge
-  require `Router`; `restrictSafStorageProcess` claims `StorageBroker` and is
-  irreversible. A conflict returns the fixed token `process-role-conflict` and
+- A process claims exactly one native role (`Router`, `StorageBroker` or
+  `Su3Verifier`) before its first router-, document- or verifier-capable entry.
+  `startDaemon` and the SAF bridge require `Router`; `restrictSafStorageProcess`
+  claims `StorageBroker` and is irreversible; `initializeSu3Verifier` claims
+  `Su3Verifier`, installs the shared no-new-privs/TSYNC seccomp sandbox before
+  `InitCrypto(false)` and fails closed. Router-only JNI entries use
+  `AdmitProcessRole(..., Router)` with fixed false/null/zero refusals; only
+  claim/query, `getABICompiledWith`, SAF broker and isolated SU3 are closed
+  exemptions. A conflict returns the fixed token `process-role-conflict` and
   never starts a second router.
 - The string boundary never passes a null `jchar*` to `NewString` for an empty
   result, clears pending exceptions on `GetStringChars`/array failures, deletes
-  local references on every `buildTorrentMetadata` failure and returns its
-  documented null fallback. `buildTorrentMetadata` carries optional non-null
-  `comment`/`createdBy` byte arrays bounded to 1024/255 strict UTF-8 bytes and
-  records the automatic creation date through `Torrent::CreateV1`.
+  local references on every metadata-builder failure and returns its documented
+  null fallback. `buildTorrentMetadataTiered` carries optional `comment`/
+  `createdBy` byte arrays bounded to 1024/255 strict UTF-8 bytes, contiguous
+  `trackerTiers` matching `trackers`, web seeds and 16 KiB..64 MiB piece sizes,
+  records automatic creation date through `Torrent::CreateV1`, and admits only
+  Router/StorageBroker roles; `buildTorrentMetadata` is a legacy flat wrapper.
 - `stopDaemon` publishes a native cancellation token before any monitor; a start
   that is inside the asset wait or between `Daemon.init` and `Daemon.start`
   aborts and returns `start-canceled`. The Java start maps that to stopped with

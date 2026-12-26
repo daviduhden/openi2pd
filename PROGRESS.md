@@ -11478,3 +11478,80 @@ project validator or workflow was run for this continuation.
   `static-2026-12-25e` and `TEST-2060`..`TEST-2070`, and owning skills
   synchronized). Push remains pending because remote CodeQL default setup
   is still configured; no automatic validation claim is made.
+
+## December 26 static parity and hardening continuation (2026-12-26, static)
+
+Implemented by static analysis only; Pending CI compilation and Pending CI
+tests. No compiler, CTest, sanitizer, fuzzer, Gradle/device, Java peer,
+package simulator, project script/validator or workflow ran for this
+continuation. Historical 4.1.0 and earlier matrix evidence remains
+historical and does not validate this worktree.
+
+- Upstream/Java master (`PROP-2070`): reviewed `PurpleI2P/i2pd:openssl`
+  `faa9106..a45a0000` and Java master `9b12ffe..92abed93`; adapted
+  `7ef6f67f` 30-second monotonic pending NEXT_KEY replacement with
+  validate-before-mutate and timestamp clearing, and `a45a0000`/`92abed93`
+  non-floodfill cached floodfill RouterInfo replies with existing guards.
+- Windows (`PROP-2072`): opt-in joinable `WindowsWorkerSupervisor::StartMonitor`
+  with reseed one-shot refusal, monitor->lifecycle lock order and reset
+  ordering; daemon log/router-storage wiring; Network `FdPassSend` and
+  IPC-only `Admin` capability rows; legacy core gap retained.
+- Android process roles (`PROP-2073`): `AdmitProcessRole` on router-only JNI
+  entries with closed exemptions; isolated SU3 claims `Su3Verifier` and
+  installs shared no-new-privs/TSYNC seccomp before crypto; SAF broker uses
+  shared helper; host matrix tests extended, device/CheckJNI pending.
+- Mail (`PROP-2010`/`PROP-2023`): read-only `Pop3Session`/`ListMailbox`
+  bounded CAPA/STAT/LIST/UIDL/TOP->RETR and dot unstuffing, canonical UIDL,
+  message/line/message-count caps, sanitized MIME headers and inert
+  attachment descriptors; no DELE/HTML/resources/disk writes/credential
+  retention. Cache/folders/background checks remain open.
+- I2CP/NetDb LeaseSets (`PROP-2006`): main NetDb 4096-entry leaf pending
+  LeaseSet lookup table with monotonic generations, strict deadlines,
+  generation-fenced completion/cancellation/expiry and restart clearing;
+  Rejected/Installed/Duplicate store outcomes preserving bool APIs; RAR/RAP
+  receipts derived from pending state; I2CP bounded GetDate version,
+  Java comparator and legacy type-21 vs variable type-37 selection. Main
+  lookup dispatch callers and wire late-response ambiguity remain.
+- BlindCache (`PROP-2005`): artifact kind 17 `router.blindcache.dat` (64 KiB,
+  chunked, private atomic, `BLC0` ENOENT-only marker, class 24), strict
+  direct/delegated read validation and cleansing, revisioned snapshot codec
+  failing closed on empty required-secret markers, and NetDb Start-only load,
+  fail-closed damage suppression, coalesced maintenance saves outside cache
+  lock, retry on write failure and no Stop/destructor writes.
+- SSU2 firewall keepalive (`PROP-2071`): bounded service-thread timer and
+  pure policy (status/family, four slices, strict cutoff, loops, low
+  capacity, published matching-port non-symmetric NAT single-IPv4 collapse);
+  padding-only non-activity pings leave idle termination authoritative while
+  ACK-only replies keep older broad accounting.
+- Torrents (`PROP-2074`/`2075`/`2076`): layered per-tunnel shaping with
+  atomic session->torrent->peer staged debit and config-only keys; flat
+  default + opt-in ordered BEP 12 tracker tiers/open-tracker privacy and
+  <=36 bounded tracker-to-DHT admission; pure AIMD request pipeline within
+  the native 8..24 ceiling with threshold/bootstrap/backoff/reset rules and
+  preserved native expiry/CANCEL/Fast/endgame contracts.
+- Android SAF creation (`PROP-2077`): AIDL v5 bounded broker creation jobs
+  with generation/owner/control/token binding, exact ordered 16 KiB result
+  chunks, separate 30 min/30 s/60 s/5 s/120 s bounds, ioLock-contained
+  provider work with authority/grant/resource-close gates, rebind control
+  cancellation and no replay/process retirement; RouterService only holds
+  temporary grant lease and epoch-fenced status/progress callbacks. Closed
+  v3 tiered envelope, flat/tier:URL UI, 16 KiB..64 MiB choices, tiered JNI
+  builder with Router/StorageBroker role gate and legacy wrapper.
+- Packaging (`PROP-2078`): local unpublished Gentoo/Nix/NixOS/Guix templates,
+  Windows contract and blocked FreeBSD/macOS records, inventory/service
+  checkers and mutation suite; no checksums/manifests/lockfiles/downloads.
+- Audit/sync (`AUDIT-DEC26`): corrected mail MIME helper qualification,
+  NetDb duplicate-order vs RAR test separation, identity visual code-form
+  checker/comments, `std::uintmax_t{1}` comparisons, focused MSVC Sybil
+  coverage; synchronized AGENTS, security/storage/IPC/torrent/packaging/
+  upstream/user docs, parity TSV rows, TODO/ROADMAP/PROGRESS/CHANGELOG and
+  owning skills; added Dec 26 pin block to `check-control-security.cmake`.
+
+Prepared tests include ratchet pending timestamp, NetDb store/lookup
+hardening, mail POP3/MIME, I2CP session lifecycle, SSU2 control plane and
+policy, BlindCache/NetDb/artifact/data-storage/protocol suites, torrent
+scheduler/admission/tracker dispatch/DHT protocol/requests, packaging
+inventory/service contracts, Windows/Android host/contract tests and
+Android JVM/instrumentation SAF creation tests. All are Prepared / Pending
+CI tests; push remains pending while remote CodeQL default setup is
+configured.

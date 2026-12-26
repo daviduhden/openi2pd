@@ -1,6 +1,6 @@
 ---
 name: openi2pd-packaging
-description: Use when changing openi2pd Debian/Devuan/Ubuntu, Arch/Artix Pacman, Fedora/Atomic, SELinux/AppArmor, Homebrew, static packaging, reproducibility or compatibility docs, checkers and init/install layout.
+description: Use when changing openi2pd packaging for Debian/Devuan/Ubuntu, Arch/Artix, Fedora/Atomic, SELinux/AppArmor, Homebrew, Gentoo, Nix/NixOS, GNU Guix, Windows contract, FreeBSD/macOS status, static packaging, reproducibility or compatibility docs, checkers and init/install layout.
 ---
 
 ## Maintenance & Continuous Learning
@@ -16,7 +16,8 @@ and license details.
 ## Activate when
 
 Use this skill for `debian/`, `contrib/static/`, `contrib/rpm/`,
-`contrib/arch/`, `contrib/artix/`, `contrib/homebrew/`, `contrib/docker/`,
+`contrib/arch/`, `contrib/artix/`, `contrib/homebrew/`, `contrib/gentoo/`,
+`contrib/nix/`, `contrib/guix/`, `contrib/docker/`,
 AppArmor/SELinux policy packaging, init/service definitions (`systemd`,
 `OpenRC`, `runit`, `s6`, `s6-rc`, GNU Shepherd, SysVinit, Upstart, dinit),
 logrotate, desktop metadata, man-page installation, reproducibility or
@@ -48,6 +49,26 @@ migration exists.
   `tools/scripts/update-packaging-metadata.pl` and the external tap
   <https://github.com/daviduhden/homebrew-openi2pd>; keep the formula,
   release asset SHA-256 and tap copy synchronized.
+- `contrib/gentoo/` (overlay layout, repo_name, metadata.xml, account
+  ebuilds, versioned one-service ebuild), `contrib/nix/openi2pd.nix`,
+  `contrib/nix/nixos-module.nix`, `contrib/guix/openi2pd.scm` and
+  `contrib/guix/openi2pd-service.scm`; these are local unpublished templates
+  with no Manifest, distinfo, lockfile or fetch hash. Read their READMEs and
+  `docs/packaging/{GENTOO,NIX,GUIX}.md` before changing versions, accounts,
+  service flags or stop budgets.
+- `build/windows-runtime.sh`, `build/build_mingw.cmd`,
+  `build/win_installer.iss` and `build/windows-manual/`; the Windows
+  contract requires the compiled `openi2pd.chm`, preserves `%APPDATA%`
+  edits through uninstall (`uninsneveruninstall`), stages runtime licences
+  under `runtime-licenses/PACKAGES` with verified checksums, excludes
+  `i2pdctl` from helper/installer payload, and performs no runtime download.
+- `docs/packaging/WINDOWS.md`, `FREEBSD.md` and `MACOS.md`; FreeBSD and
+  macOS remain blocked by the CMake platform gate and missing rc.d/launchd,
+  account/path and sandbox designs. Do not add a recipe or support claim
+  without a reviewed port and manual evidence. The Windows, Gentoo, Nix and
+  Guix pages document sensitive runtime state (`i2pcontrol.passwd`,
+  `sybil-analysis/` blocklist/reports and Windows `%APPDATA%\i2pd`) for
+  private backup/restore guidance.
 - `contrib/i2pd.service`, `contrib/sysusers.d/`, `contrib/tmpfiles.d/`,
   `contrib/systemd/README.md` and
   `contrib/{openrc,runit,s6,s6-rc,shepherd,sysvinit,upstart,dinit}/`,
@@ -186,6 +207,19 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   once through `dh_installinit` and lets `dh_installsystemd` generate the
   standard systemd snippets; `deb-systemd-invoke` actions stay inert without
   systemd or when `policy-rc.d` denies them.
+- Local Gentoo/Nix/NixOS/Guix templates stay unpublished and static until a
+  host toolchain run passes. Gentoo uses EAPI 8, CMake/Ninja, `KEYWORDS=""`,
+  one `I2PD_SERVICE_MANAGER` choice (OpenRC default, systemd via USE), the
+  `i2pd` account/group and `!net-vpn/i2pd`; never check in a Manifest or
+  ebuild checksum. Nix/Guix package expressions take caller-supplied source
+  and version, own no `/etc` or `/var` paths, add no `/etc/i2pd` migration
+  and carry no fetcher/hash/lockfile/base32 origin. Their service modules
+  are disabled by default, preserve `i2pd.service`/`i2pd` paths, use
+  foreground mode with 660-second stop budgets; the Guix Shepherd
+  `make-kill-destructor` process-group signal caveat must not be equated
+  with systemd `KillMode=mixed`. `scripts/packaging/check-packaging-inventory.pl`
+  rejects Python, GNU make calls, network fetchers, embedded checksums and
+  manifest/lockfile artifacts in these templates.
 
 ## Known issues and decisions
 
@@ -253,6 +287,14 @@ of manager startup and of the existing start-limit settings.
   `I2Pd_Manual` input together. Keep the CHM outside per-architecture
   build directories and treat a failed CHM build as a packaging failure.
   See [Windows HTML Help](../../../docs/build-system.md#windows-html-help).
+  The installer preserves edited `%APPDATA%\i2pd` files with
+  `uninsneveruninstall`; neither helper nor installer packages `i2pdctl`,
+  and `windows-runtime.sh` stages licences plus checksums without downloads.
+- Host packaging validation remains pending for Gentoo (`emerge`/`pkgcheck`),
+  Nix (`nix-build`/`nixos-rebuild`), Guix (`guix build`/`guix system`),
+  Windows installer upgrade/uninstall and FreeBSD/macOS portability. Mark
+  those lanes pending or blocked; do not infer validation from the
+  historical 4.1.0 matrix or from static checker success.
 - Package Makefiles delegate procedural work without changing framework
   authority: Debian build flags and parallel options belong in its driver;
   the static payload helper travels with the copied `debian/` directory.
