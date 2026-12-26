@@ -1081,8 +1081,8 @@ final class RuntimeAdminPolicy {
      * Public identity visual aids. Both payloads are strict, bounded,
      * all-or-nothing decoders that mirror the native wire contract.
      * Patterns are aids for comparison, never identity proof; the
-     * dialog keeps the full public address visible. No HTML, SVG,
-     * WebView or remote resource is involved.
+     * dialog keeps the full public address visible. No markup, vector
+     * document, embedded browser or remote resource is involved.
      */
     static final int IDENTITY_ART_LINES = 11;
     static final int IDENTITY_ART_COLUMNS = 19;

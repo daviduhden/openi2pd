@@ -371,7 +371,7 @@ namespace i2p::mail
 				from = headers.from;
 				subject = headers.subject;
 			}
-			const auto media = MediaType (fields.type);
+			const auto media = detail::MediaType (fields.type);
 			const bool attachment = !fields.disposition.empty () && fields.disposition != "inline";
 			if (attachment) return AddAttachment (data, fields, media);
 			if (media.starts_with ("multipart/")) return Multipart (data, fields.type, depth, parts);
@@ -393,10 +393,10 @@ namespace i2p::mail
 				const auto next = type.find (';');
 				if (next == type.npos) break;
 				type.remove_prefix (next + 1);
-				auto param = Trim (type.substr (0, type.find (';')));
+				auto param = detail::Trim (type.substr (0, type.find (';')));
 				auto equals = param.find ('=');
-				if (equals == param.npos || Lower (Trim (param.substr (0, equals))) != "boundary") continue;
-				auto name = Trim (param.substr (equals + 1));
+				if (equals == param.npos || detail::Lower (detail::Trim (param.substr (0, equals))) != "boundary") continue;
+				auto name = detail::Trim (param.substr (equals + 1));
 				if (name.size () >= 2 && name.starts_with ('"') && name.ends_with ('"'))
 					name = name.substr (1, name.size () - 2);
 				if (!boundary.empty () || name.empty () || name.size () > 70) return false;

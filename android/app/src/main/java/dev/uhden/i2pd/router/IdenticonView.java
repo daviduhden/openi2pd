@@ -17,9 +17,10 @@ import android.view.View;
  * Draws only validated RuntimeAdminPolicy.IdentityIcon records with
  * local Paint/Path/Canvas primitives. The geometry follows the native
  * renderer's 60x60 view-box: 3x3 blocks, per-block inversion, optional
- * complementary outline and grid coordinates 0..4. No SVG, HTML,
- * WebView or remote image is used. The side is capped to five touch
- * targets and scaled down to the available width.
+ * complementary outline and grid coordinates 0..4. No embedded
+ * browser, vector document, markup or remote image is used. The side
+ * is capped to five touch targets and scaled down to the available
+ * width.
  */
 final class IdenticonView extends View {
     private static final float VIEW_BOX = 60f;

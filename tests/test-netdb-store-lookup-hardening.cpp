@@ -866,15 +866,40 @@ void TestDuplicateMergeKeepsOrder ()
 	auto storedA = db.FindLeaseSet (identA);
 	auto storedB = db.FindLeaseSet (identB);
 	assert (storedA && storedB);
+	// Use a published duplicate here so the order assertion is not
+	// confounded by the separate RAR eviction-protection rule below.
 	assert (!db.AddLeaseSet (
-		identA, a.data (), a.size (), MakeLeaseSetDatabaseStoreReceipt (true)));
+		identA, a.data (), a.size (), MakeLeaseSetDatabaseStoreReceipt (false)));
 	assert (db.FindLeaseSet (identA) == storedA);
+	auto mergedReceipt = db.GetLeaseSetReceipt (identA);
+	assert (mergedReceipt && mergedReceipt->receivedAsPublished && !mergedReceipt->receivedAsReply);
 	// A duplicate merge must not refresh A's eviction order.
 	assert (db.AddLeaseSet (identC, c.data (), c.size ()));
 	assert (!db.FindLeaseSet (identA));
 	assert (db.FindLeaseSet (identB) == storedB);
 	assert (db.FindLeaseSet (identC));
 	assert (db.GetLeaseSetCacheStatus ().evictions == 1);
+
+	// A duplicate RAR receipt protects the existing entry from trimming
+	// while an unprotected sibling is evicted.
+	NetDb rarDb;
+	Access::SetLeaseSetCap (rarDb, 2);
+	assert (rarDb.AddLeaseSet (identA, a.data (), a.size (),
+		MakeLeaseSetDatabaseStoreReceipt (false)));
+	assert (rarDb.AddLeaseSet (identB, b.data (), b.size (),
+		MakeLeaseSetDatabaseStoreReceipt (false)));
+	auto rarStoredA = rarDb.FindLeaseSet (identA);
+	auto rarStoredB = rarDb.FindLeaseSet (identB);
+	assert (rarStoredA && rarStoredB);
+	assert (!rarDb.AddLeaseSet (
+		identA, a.data (), a.size (), MakeLeaseSetDatabaseStoreReceipt (true)));
+	auto rarReceipt = rarDb.GetLeaseSetReceipt (identA);
+	assert (rarReceipt && rarReceipt->receivedAsPublished && rarReceipt->receivedAsReply);
+	assert (rarDb.AddLeaseSet (identC, c.data (), c.size ()));
+	assert (rarDb.FindLeaseSet (identA) == rarStoredA);
+	assert (!rarDb.FindLeaseSet (identB));
+	assert (rarDb.FindLeaseSet (identC));
+	assert (rarDb.GetLeaseSetCacheStatus ().evictions == 1);
 }
 
 void TestLeaseSetCachePurgeAndOfflineCleanup ()
