@@ -102,6 +102,21 @@ namespace client
 	};
 	I2CPAdmissionPolicy MakeI2CPAdmissionPolicy (size_t configuredConnections, size_t configuredSessions);
 
+	// I2CP GetDate client version state is bounded by the one-byte
+	// length prefix on the wire. The comparator mirrors Java
+	// VersionComparator and only considers these bytes.
+	inline constexpr size_t I2CP_MAX_CLIENT_VERSION_LENGTH = 255;
+	/// Compare client version strings with Java VersionComparator
+	/// ordering: '.', '_' and '-' separate components, non-digits
+	/// inside a component are skipped, digitless components are
+	/// ignored and missing components read as zero. Returns -1, 0 or
+	/// 1. Inputs longer than 255 bytes are truncated to that bound.
+	int CompareI2CPClientVersion (std::string_view lhs, std::string_view rhs);
+	/// Java sends RequestLeaseSet (21) below client version 0.9.7 and
+	/// RequestVariableLeaseSet (37) at or above it. An absent or empty
+	/// version selects the legacy format.
+	bool I2CPClientSupportsVariableLeaseSet (std::optional<std::string_view> version);
+
 	/// I2CP message header: four-byte big-endian payload length followed
 	/// by a one-byte type. The connection begins with I2CP_PROTOCOL_BYTE
 	/// before any such header. See https://i2p.net/en/docs/specs/i2cp/.
@@ -115,6 +130,7 @@ namespace client
 	const uint8_t I2CP_RECONFIGURE_SESSION_MESSAGE = 2;
 	const uint8_t I2CP_SESSION_STATUS_MESSAGE = 20;
 	const uint8_t I2CP_DESTROY_SESSION_MESSAGE = 3;
+	const uint8_t I2CP_REQUEST_LEASESET_MESSAGE = 21;
 	const uint8_t I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE = 37;
 	const uint8_t I2CP_CREATE_LEASESET_MESSAGE = 4;
 	const uint8_t I2CP_CREATE_LEASESET2_MESSAGE = 41;
@@ -620,6 +636,11 @@ namespace client
 			uint64_t generation = 0;
 			std::chrono::steady_clock::time_point deadline { };
 			LeaseSetLeaseSnapshot requested;
+			// True selects RequestVariableLeaseSet (37) with
+			// per-lease end dates; false selects RequestLeaseSet
+			// (21) with one shared commonEndDate.
+			bool requestVariable = false;
+			uint64_t commonEndDate = 0;
 		};
 		// Pending delivery state machine:
 		// BeginDelivery reserves a token in Waiting; MarkDeliverySent
@@ -668,7 +689,9 @@ namespace client
 			const LeaseSetLeaseSnapshot & first, const LeaseSetLeaseSnapshot & second);
 		static uint64_t ComputeLeaseSetRequestEndTime (bool isLeaseSet2, uint64_t requestedEarliest,
 			uint64_t currentEarliest, uint64_t nowMilliseconds);
-		static void ApplyLeaseSetRequestFudge (bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot,
+		// Applies the fudge to every lease and returns the shared
+		// endTime computed once from the original earliest date.
+		static uint64_t ApplyLeaseSetRequestFudge (bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot,
 			uint64_t currentEarliest, uint64_t nowMilliseconds);
 		static std::chrono::seconds GetLeaseSetRetryDelay (uint32_t consecutiveFailures);
 		uint64_t GetActiveLeaseSetRequestGeneration () const;
@@ -836,6 +859,14 @@ namespace client
 		void AddRoutingSession (
 			const i2p::data::IdentHash & identHash, std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession);
 		void CleanupRoutingSessions ();
+		// Connection-shared GetDate client version. Child sessions
+		// borrow the primary state pointer. Values are capped at
+		// I2CP_MAX_CLIENT_VERSION_LENGTH and never logged.
+		bool SetClientVersion (std::string_view version);
+		/// Returns nullopt before any GetDate carried a version; an
+		/// explicit empty version string is preserved as present.
+		std::optional<std::string> GetClientVersion () const;
+		bool SupportsVariableLeaseSet () const;
 
 		// message handlers
 		void GetDateMessageHandler (const uint8_t * buf, size_t len);
@@ -919,6 +950,13 @@ namespace client
 		std::unique_ptr<ConnectionSessions> m_Sessions;
 		std::weak_ptr<I2CPSession> m_Primary;
 		std::shared_ptr<std::atomic<uint32_t>> m_MessageID;
+		struct ClientVersionState
+		{
+			mutable std::mutex mutex;
+			bool hasVersion = false;
+			std::string value;
+		};
+		std::shared_ptr<ClientVersionState> m_ClientVersion;
 		// Owner-thread only. A compatible CREATE authenticates the
 		// connection only after SessionConfig signature verification.
 		LocalClientAuth::Principal m_Principal = 0;

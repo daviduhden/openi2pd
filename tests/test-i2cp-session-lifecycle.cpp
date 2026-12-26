@@ -21,6 +21,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <string_view>
 #include <utility>
@@ -291,6 +292,27 @@ struct I2CPLeaseSetRequestTestAccess
 		return destination.m_PendingLeaseSetRequest->requested.earliestEndDate;
 	}
 
+	static uint64_t PendingLatestEndDate (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		if (!destination.m_PendingLeaseSetRequest) return 0;
+		return destination.m_PendingLeaseSetRequest->requested.latestEndDate;
+	}
+
+	static uint64_t PendingCommonEndDate (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		if (!destination.m_PendingLeaseSetRequest) return 0;
+		return destination.m_PendingLeaseSetRequest->commonEndDate;
+	}
+
+	static bool PendingVariableFormat (I2CPDestination & destination)
+	{
+		std::lock_guard lock (destination.m_LeaseSetRequestMutex);
+		return destination.m_PendingLeaseSetRequest
+			&& destination.m_PendingLeaseSetRequest->requestVariable;
+	}
+
 	static void PostCreate (I2CPDestination & destination,
 		std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels)
 	{
@@ -489,6 +511,28 @@ std::vector<uint8_t> ReadFrame (Socket & socket, uint8_t type)
 	assert (WaitUntil ([&] { return socket.available () >= length; }, std::chrono::seconds (3)));
 	boost::asio::read (socket, boost::asio::buffer (message));
 	return message;
+}
+
+void SendVersionlessDate (Socket & socket)
+{
+	SendFrame (socket, i2p::client::I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	auto date = ReadFrame (socket, i2p::client::I2CP_SET_DATE_MESSAGE);
+	assert (date.size () == 8 && bufbe64toh (date.data ()) > 0);
+}
+
+void SendClientVersion (Socket & socket, std::string_view version)
+{
+	std::array<uint8_t, 300> request {};
+	const auto requestSize
+		= i2p::util::Mapping::WriteString (version, request.data (), request.size ());
+	SendFrame (socket, i2p::client::I2CP_GET_DATE_MESSAGE, request.data (), requestSize);
+	auto reply = ReadFrame (socket, i2p::client::I2CP_SET_DATE_MESSAGE);
+	constexpr std::string_view routerVersion (I2P_VERSION);
+	assert (reply.size () == 8 + 1 + routerVersion.size ());
+	assert (bufbe64toh (reply.data ()) > 0);
+	assert (reply[8] == static_cast<uint8_t> (routerVersion.size ()));
+	assert (std::string_view (reinterpret_cast<const char *> (reply.data () + 9), routerVersion.size ())
+		== routerVersion);
 }
 
 uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bool fast,
@@ -1409,13 +1453,76 @@ void AttachLeaseTunnels (i2p::client::I2CPDestination & destination,
 	}
 }
 
-std::vector<uint8_t> ReadLeaseSetRequestFrame (Socket & socket, uint16_t sessionID)
+std::vector<uint8_t> ReadLeaseSetRequestFrame (Socket & socket, uint16_t sessionID,
+	size_t expectedLeases = 1)
 {
 	auto frame = ReadFrame (socket, i2p::client::I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE);
 	assert (frame.size () >= 3 && bufbe16toh (frame.data ()) == sessionID);
 	const size_t numLeases = frame[2];
-	assert (numLeases == 1 && frame.size () == 3 + i2p::data::LEASE_SIZE * numLeases);
+	assert (numLeases == expectedLeases && frame.size () == 3 + i2p::data::LEASE_SIZE * numLeases);
 	return frame;
+}
+
+std::vector<uint8_t> ReadLegacyLeaseSetRequestFrame (Socket & socket, uint16_t sessionID,
+	size_t expectedLeases = 1)
+{
+	auto frame = ReadFrame (socket, i2p::client::I2CP_REQUEST_LEASESET_MESSAGE);
+	assert (frame.size () == 3 + (32 + 4) * expectedLeases + 8);
+	assert (bufbe16toh (frame.data ()) == sessionID);
+	assert (frame[2] == static_cast<uint8_t> (expectedLeases));
+	return frame;
+}
+
+std::vector<uint8_t> BuildLeaseSet1CreateMessage (uint16_t sessionID,
+	const i2p::data::PrivateKeys & keys, const std::shared_ptr<i2p::tunnel::InboundTunnel> & tunnel)
+{
+	using namespace i2p::data;
+	auto identity = keys.GetPublic ();
+	assert (identity && identity->IsValid ());
+	assert (identity->GetCryptoKeyType () == CRYPTO_KEY_TYPE_ELGAMAL);
+	assert (identity->GetSigningKeyType () == SIGNING_KEY_TYPE_DSA_SHA1);
+	auto append16 = [&] (std::vector<uint8_t> & buf, uint16_t value)
+	{
+		buf.push_back (static_cast<uint8_t> (value >> 8));
+		buf.push_back (static_cast<uint8_t> (value));
+	};
+	auto append32 = [&] (std::vector<uint8_t> & buf, uint32_t value)
+	{
+		buf.push_back (static_cast<uint8_t> (value >> 24));
+		buf.push_back (static_cast<uint8_t> (value >> 16));
+		buf.push_back (static_cast<uint8_t> (value >> 8));
+		buf.push_back (static_cast<uint8_t> (value));
+	};
+	auto append64 = [&] (std::vector<uint8_t> & buf, uint64_t value)
+	{
+		for (int shift = 56; shift >= 0; shift -= 8)
+			buf.push_back (static_cast<uint8_t> (value >> shift));
+	};
+	std::vector<uint8_t> leaseSet (identity->GetFullLen ());
+	assert (identity->ToBuffer (leaseSet.data (), leaseSet.size ()) == leaseSet.size ());
+	const uint8_t * encryptionKey = identity->GetEncryptionPublicKey ();
+	assert (encryptionKey);
+	leaseSet.insert (leaseSet.end (), encryptionKey, encryptionKey + 256);
+	const size_t signingPublicLen = identity->GetSigningPublicKeyLen ();
+	leaseSet.resize (leaseSet.size () + signingPublicLen, 0);
+	leaseSet.push_back (1); // one lease
+	const auto & gateway = tunnel->GetNextIdentHash ();
+	leaseSet.insert (leaseSet.end (), gateway.data (), gateway.data () + 32);
+	append32 (leaseSet, tunnel->GetNextTunnelID ());
+	append64 (leaseSet, i2p::util::GetMillisecondsSinceEpoch () + 300000);
+	const size_t signedSize = leaseSet.size ();
+	const size_t signatureLen = keys.GetSignatureLen ();
+	leaseSet.resize (signedSize + signatureLen);
+	assert (keys.SignVerified ({ leaseSet.data (), signedSize },
+		{ leaseSet.data () + signedSize, signatureLen }));
+	std::vector<uint8_t> message;
+	append16 (message, sessionID);
+	const auto signingPrivate = MakeNonZeroKey (identity->GetSigningPrivateKeyLen (), 0x11);
+	message.insert (message.end (), signingPrivate.begin (), signingPrivate.end ());
+	const auto encryptionPrivate = MakeNonZeroKey (256, 0x21);
+	message.insert (message.end (), encryptionPrivate.begin (), encryptionPrivate.end ());
+	message.insert (message.end (), leaseSet.begin (), leaseSet.end ());
+	return message;
 }
 
 std::vector<uint8_t> ExtractLeaseSet2RawBody (
@@ -1468,6 +1575,7 @@ void TestLeaseSetRequestReceiptAndStaleCompletion ()
 	assert (options.Insert ("i2cp.leaseSetType", "3"));
 	const auto id = CreateSession (
 		socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, { }, false, &options);
+	SendClientVersion (socket, "2.14.1");
 	auto session = server.FindSessionByID (id);
 	assert (session);
 	auto destination = LeaseSetLookupTestAccess::Pin (*session);
@@ -1580,6 +1688,7 @@ void TestLeaseSetRequestFailureLadder ()
 	auto keys = PrivateKeys::CreateRandomKeys (
 		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 	const auto id = CreateSession (socket, keys, true);
+	SendClientVersion (socket, "2.14.1");
 	auto session = server.FindSessionByID (id);
 	assert (session);
 	auto destination = LeaseSetLookupTestAccess::Pin (*session);
@@ -1636,6 +1745,7 @@ void TestLeaseSetUnchangedAndRefresh ()
 	auto keys = PrivateKeys::CreateRandomKeys (
 		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 	const auto id = CreateSession (socket, keys, true);
+	SendClientVersion (socket, "2.14.1");
 	auto session = server.FindSessionByID (id);
 	assert (session);
 	auto destination = LeaseSetLookupTestAccess::Pin (*session);
@@ -1696,6 +1806,455 @@ void TestLeaseSetUnchangedAndRefresh ()
 	server.Stop ();
 	assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
 	assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+}
+
+void TestClientVersionComparatorAndState ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	assert (CompareI2CPClientVersion ("0.9.7", "0.9.7") == 0);
+	assert (CompareI2CPClientVersion ("0.9.7-rc", "0.9.7") == 0);
+	assert (CompareI2CPClientVersion ("0.9.7_rc", "0.9.7") == 0);
+	assert (CompareI2CPClientVersion ("0_9-7", "0.9.7") == 0);
+	assert (CompareI2CPClientVersion ("0.9.7.0", "0.9.7") == 0);
+	assert (CompareI2CPClientVersion ("0.9.6", "0.9.7") < 0);
+	assert (CompareI2CPClientVersion ("0.9", "0.9.7") < 0);
+	assert (CompareI2CPClientVersion ("0.9.70", "0.9.7") > 0);
+	assert (CompareI2CPClientVersion ("2.14.1", "0.9.7") > 0);
+	assert (CompareI2CPClientVersion ("1.x2", "1.2") == 0);
+	assert (CompareI2CPClientVersion ("1.rc-2", "1.2") == 0);
+	assert (CompareI2CPClientVersion ("1.rc-2", "1.1") > 0);
+	assert (CompareI2CPClientVersion ("999999999999999999999999999999", "1") > 0);
+	assert (CompareI2CPClientVersion ("1", "999999999999999999999999999999") < 0);
+	assert (!I2CPClientSupportsVariableLeaseSet (std::nullopt));
+	assert (!I2CPClientSupportsVariableLeaseSet (std::optional<std::string_view> ()));
+	assert (!I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view { })));
+	assert (!I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view ("0.9.6"))));
+	assert (!I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view ("0.9"))));
+	assert (I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view ("0.9.7"))));
+	assert (I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view ("0.9.7-rc"))));
+	assert (I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view ("0.9.70"))));
+	assert (I2CPClientSupportsVariableLeaseSet (
+		std::optional<std::string_view> (std::string_view ("2.14.1"))));
+
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto id = CreateSession (socket, keys, true);
+	auto session = server.FindSessionByID (id);
+	assert (session);
+	assert (!session->GetClientVersion ());
+	assert (!session->SupportsVariableLeaseSet ());
+	SendClientVersion (socket, "0.9.7");
+	assert (session->GetClientVersion () == std::optional<std::string> ("0.9.7"));
+	assert (session->SupportsVariableLeaseSet ());
+	// A versionless GetDate leaves the stored version unchanged.
+	SendVersionlessDate (socket);
+	assert (session->GetClientVersion () == std::optional<std::string> ("0.9.7"));
+	assert (session->SupportsVariableLeaseSet ());
+	// An empty version field is present but selects the legacy format.
+	SendClientVersion (socket, "");
+	{
+		auto version = session->GetClientVersion ();
+		assert (version && version->empty ());
+		assert (!session->SupportsVariableLeaseSet ());
+	}
+	SendVersionlessDate (socket);
+	{
+		auto version = session->GetClientVersion ();
+		assert (version && version->empty ());
+	}
+	SendClientVersion (socket, "0.9.6");
+	assert (session->GetClientVersion () == std::optional<std::string> ("0.9.6"));
+	assert (!session->SupportsVariableLeaseSet ());
+	assert (!session->SetClientVersion (std::string (I2CP_MAX_CLIENT_VERSION_LENGTH + 1, '9')));
+	assert (session->GetClientVersion () == std::optional<std::string> ("0.9.6"));
+	const std::string maxVersion (I2CP_MAX_CLIENT_VERSION_LENGTH, '9');
+	assert (session->SetClientVersion (maxVersion));
+	assert (session->GetClientVersion () == maxVersion);
+
+	// Malformed options after a bounded version string terminate the
+	// connection without updating the previously stored version.
+	SendClientVersion (socket, "0.9.6");
+	i2p::util::Mapping options;
+	assert (options.Insert ("a", "b"));
+	std::array<uint8_t, 512> withOptions {};
+	auto withOptionsSize
+		= i2p::util::Mapping::WriteString ("2.14.1", withOptions.data (), withOptions.size ());
+	withOptionsSize
+		+= options.ToBuffer (withOptions.data () + withOptionsSize, withOptions.size () - withOptionsSize);
+	withOptions[withOptionsSize - 1] = '!';
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, withOptions.data (), withOptionsSize);
+	AssertClosed (socket);
+	assert (session->GetClientVersion () == std::optional<std::string> ("0.9.6"));
+	assert (!session->SupportsVariableLeaseSet ());
+	server.Stop ();
+}
+
+void TestClientVersionSubsessionInheritance ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto first = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto second = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto encryption = first.GetPublic ()->GetEncryptionPublicKey ();
+	SendClientVersion (socket, "0.9.7");
+	const auto primaryID = CreateSession (socket, first, false);
+	const auto childID = CreateSession (socket, second, true, encryption);
+	auto primary = server.FindSessionByID (primaryID);
+	auto child = server.FindSessionByID (childID);
+	assert (primary && child && child != primary);
+	assert (primary->GetClientVersion () == std::optional<std::string> ("0.9.7"));
+	assert (child->GetClientVersion () == std::optional<std::string> ("0.9.7"));
+	assert (child->SupportsVariableLeaseSet ());
+	// A connection-level GetDate update reaches existing children.
+	SendClientVersion (socket, "0.9.6");
+	assert (primary->GetClientVersion () == std::optional<std::string> ("0.9.6"));
+	assert (child->GetClientVersion () == std::optional<std::string> ("0.9.6"));
+	assert (!child->SupportsVariableLeaseSet ());
+	auto destination = LeaseSetLookupTestAccess::Pin (*child);
+	assert (destination);
+	auto inbound = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { inbound };
+	AttachLeaseTunnels (*destination, tunnels);
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, tunnels); });
+	assert (!I2CPLeaseSetRequestTestAccess::PendingVariableFormat (*destination));
+	ReadLegacyLeaseSetRequestFrame (socket, childID);
+	server.Stop ();
+}
+
+void TestLeaseSetRequestFormatSelection ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	const std::string_view emptyVersion;
+	struct VersionCase
+	{
+		std::optional<std::string_view> version;
+		bool variable;
+	};
+	const VersionCase cases[] = {
+		{ std::nullopt, false },
+		{ std::optional<std::string_view> (emptyVersion), false },
+		{ std::optional<std::string_view> (std::string_view ("invalid")), false },
+		{ std::optional<std::string_view> (std::string_view ("0.9.6")), false },
+		{ std::optional<std::string_view> (std::string_view ("0.9")), false },
+		{ std::optional<std::string_view> (std::string_view ("0.9.7")), true },
+		{ std::optional<std::string_view> (std::string_view ("0.9.7-rc")), true },
+		{ std::optional<std::string_view> (std::string_view ("0.9.70")), true },
+		{ std::optional<std::string_view> (std::string_view ("2.14.1")), true },
+	};
+	for (const auto & entry : cases)
+	{
+		Socket socket (clients);
+		socket.connect (server.GetEndpoint ());
+		boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+		if (entry.version) SendClientVersion (socket, *entry.version);
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		const auto id = CreateSession (socket, keys, true);
+		auto session = server.FindSessionByID (id);
+		assert (session);
+		assert (session->SupportsVariableLeaseSet () == entry.variable);
+		if (entry.version)
+			assert (session->GetClientVersion ()
+				== std::optional<std::string> (std::string (*entry.version)));
+		else
+			assert (!session->GetClientVersion ());
+		auto destination = LeaseSetLookupTestAccess::Pin (*session);
+		assert (destination);
+		auto inbound = MakeInboundTunnel ();
+		const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { inbound };
+		AttachLeaseTunnels (*destination, tunnels);
+		RunOnService (destination->GetService (),
+			[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, tunnels); });
+		assert (I2CPLeaseSetRequestTestAccess::PendingVariableFormat (*destination) == entry.variable);
+		if (entry.variable)
+		{
+			auto frame = ReadLeaseSetRequestFrame (socket, id);
+			assert (!memcmp (frame.data () + 3, inbound->GetNextIdentHash ().data (), 32));
+			assert (bufbe32toh (frame.data () + 3 + 32) == inbound->GetNextTunnelID ());
+			assert (bufbe64toh (frame.data () + 3 + 36)
+				== I2CPLeaseSetRequestTestAccess::PendingLeaseEndDate (*destination, 0));
+		}
+		else
+		{
+			auto frame = ReadLegacyLeaseSetRequestFrame (socket, id);
+			assert (!memcmp (frame.data () + 3, inbound->GetNextIdentHash ().data (), 32));
+			assert (bufbe32toh (frame.data () + 3 + 32) == inbound->GetNextTunnelID ());
+			assert (bufbe64toh (frame.data () + frame.size () - 8)
+				== I2CPLeaseSetRequestTestAccess::PendingCommonEndDate (*destination));
+		}
+	}
+	server.Stop ();
+}
+
+void TestLeaseSetRequestPayloadFormats ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	auto run = [&] (bool variable)
+	{
+		Socket socket (clients);
+		socket.connect (server.GetEndpoint ());
+		boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+		if (variable) SendClientVersion (socket, "0.9.7");
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		const auto id = CreateSession (socket, keys, true);
+		auto session = server.FindSessionByID (id);
+		assert (session);
+		auto destination = LeaseSetLookupTestAccess::Pin (*session);
+		assert (destination);
+		const uint32_t nowSec = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		auto inbound1 = MakeInboundTunnel ();
+		auto inbound2 = MakeInboundTunnel ();
+		inbound1->SetCreationTime (nowSec - 500);
+		inbound2->SetCreationTime (nowSec - 100);
+		const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { inbound1, inbound2 };
+		AttachLeaseTunnels (*destination, tunnels);
+		RunOnService (destination->GetService (),
+			[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, tunnels); });
+		assert (I2CPLeaseSetRequestTestAccess::PendingVariableFormat (*destination) == variable);
+		assert (I2CPLeaseSetRequestTestAccess::PendingLeaseCount (*destination) == 2);
+		const uint64_t firstEnd = I2CPLeaseSetRequestTestAccess::PendingLeaseEndDate (*destination, 0);
+		const uint64_t secondEnd = I2CPLeaseSetRequestTestAccess::PendingLeaseEndDate (*destination, 1);
+		assert (firstEnd != secondEnd && firstEnd < secondEnd);
+		if (variable)
+		{
+			auto frame = ReadLeaseSetRequestFrame (socket, id, 2);
+			for (size_t i = 0; i < 2; ++i)
+			{
+				const auto & tunnel = i == 0 ? inbound1 : inbound2;
+				const size_t offset = 3 + i * LEASE_SIZE;
+				assert (!memcmp (frame.data () + offset, tunnel->GetNextIdentHash ().data (), 32));
+				assert (bufbe32toh (frame.data () + offset + 32) == tunnel->GetNextTunnelID ());
+				assert (bufbe64toh (frame.data () + offset + 36)
+					== I2CPLeaseSetRequestTestAccess::PendingLeaseEndDate (*destination, i));
+			}
+		}
+		else
+		{
+			auto frame = ReadLegacyLeaseSetRequestFrame (socket, id, 2);
+			size_t offset = 3;
+			for (size_t i = 0; i < 2; ++i)
+			{
+				const auto & tunnel = i == 0 ? inbound1 : inbound2;
+				assert (!memcmp (frame.data () + offset, tunnel->GetNextIdentHash ().data (), 32));
+				offset += 32;
+				assert (bufbe32toh (frame.data () + offset) == tunnel->GetNextTunnelID ());
+				offset += 4;
+			}
+			const uint64_t commonEndDate = bufbe64toh (frame.data () + offset);
+			assert (commonEndDate == I2CPLeaseSetRequestTestAccess::PendingCommonEndDate (*destination));
+			assert (commonEndDate == firstEnd);
+			assert (commonEndDate < secondEnd);
+		}
+	};
+	run (false);
+	run (true);
+	server.Stop ();
+}
+
+void TestLegacyLeaseSetRequestLS2Fudge ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	i2p::util::Mapping options;
+	assert (options.Insert ("i2cp.leaseSetType", "3"));
+	const auto id = CreateSession (
+		socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, { }, false, &options);
+	auto session = server.FindSessionByID (id);
+	assert (session && !session->SupportsVariableLeaseSet ());
+	auto destination = LeaseSetLookupTestAccess::Pin (*session);
+	assert (destination);
+	assert (I2CPLeaseSetRequestTestAccess::UsesLS2Fudge (*destination));
+	auto installedTunnel = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> installedList { installedTunnel };
+	AttachLeaseTunnels (*destination, installedList);
+	std::array<uint8_t, 256> encryptionKey { };
+	if (const uint8_t * key = destination->GetIdentity ()->GetEncryptionPublicKey ())
+		memcpy (encryptionKey.data (), key, encryptionKey.size ());
+	auto installed = std::make_shared<LocalLeaseSet> (
+		destination->GetIdentity (), encryptionKey.data (), installedList);
+	assert (installed->GetBuffer () && installed->GetBufferLen ());
+	const auto identity = destination->GetIdentity ();
+	const size_t leaseOffset = identity->GetFullLen () + 256 + identity->GetSigningPublicKeyLen ();
+	uint8_t * buffer = installed->GetBuffer ();
+	assert (buffer && buffer[leaseOffset] == 1);
+	const uint64_t installedEnd = i2p::util::GetMillisecondsSinceEpoch () + 3600000;
+	const uint64_t expectedCommon = installedEnd + 1000;
+	htobe64buf (buffer + leaseOffset + 1 + 36, installedEnd);
+	installed->SetExpirationTime (installedEnd);
+	destination->SetLeaseSet (installed);
+	auto requestedTunnel = MakeInboundTunnel ();
+	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> requestedList { requestedTunnel };
+	RunOnService (destination->GetService (),
+		[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, requestedList); });
+	assert (!I2CPLeaseSetRequestTestAccess::PendingVariableFormat (*destination));
+	auto frame = ReadLegacyLeaseSetRequestFrame (socket, id);
+	assert (!memcmp (frame.data () + 3, requestedTunnel->GetNextIdentHash ().data (), 32));
+	assert (bufbe32toh (frame.data () + 3 + 32) == requestedTunnel->GetNextTunnelID ());
+	assert (bufbe64toh (frame.data () + frame.size () - 8) == expectedCommon);
+	assert (I2CPLeaseSetRequestTestAccess::PendingCommonEndDate (*destination) == expectedCommon);
+	assert (I2CPLeaseSetRequestTestAccess::PendingLeaseEndDate (*destination, 0) == expectedCommon);
+	assert (I2CPLeaseSetRequestTestAccess::PendingEarliestEndDate (*destination) == expectedCommon);
+	assert (I2CPLeaseSetRequestTestAccess::PendingLatestEndDate (*destination) == expectedCommon);
+	server.Stop ();
+}
+
+void TestLegacyLeaseSetRequestResponses ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	{
+		Socket socket (clients);
+		socket.connect (server.GetEndpoint ());
+		boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		const auto id = CreateSession (socket, keys, true);
+		auto session = server.FindSessionByID (id);
+		assert (session && !session->SupportsVariableLeaseSet ());
+		auto destination = LeaseSetLookupTestAccess::Pin (*session);
+		assert (destination);
+		auto inbound1 = MakeInboundTunnel ();
+		const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> list1 { inbound1 };
+		AttachLeaseTunnels (*destination, list1);
+		RunOnService (destination->GetService (),
+			[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, list1); });
+		const auto firstGeneration = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+		assert (firstGeneration != 0);
+		ReadLegacyLeaseSetRequestFrame (socket, id);
+		RunOnService (destination->GetService (),
+			[&] { I2CPLeaseSetRequestTestAccess::TriggerTimeout (*destination, firstGeneration); });
+		assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+		assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 1);
+		assert (I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+
+		auto pair = MakeX25519Pair ();
+		LeaseSet2CreateFixture fixture;
+		fixture.sections = { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, pair.second } };
+		fixture.privateKeys = { { CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, pair.first } };
+		const auto published = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		auto payload = BuildLeaseSet2CreateMessage (id, keys, fixture, published);
+		auto rawBody = ExtractLeaseSet2RawBody (payload, fixture);
+		const uint64_t expiration = (static_cast<uint64_t> (published) + 300) * 1000ULL;
+
+		// A completion for the timed-out generation is stale while no
+		// successor is pending, both internally and on the wire.
+		RunOnService (destination->GetService (),
+			[&]
+			{
+				destination->LeaseSet2Created (NETDB_STORE_TYPE_STANDARD_LEASESET2, rawBody.data (),
+					rawBody.size (), expiration, firstGeneration);
+			});
+		assert (!LeaseSetLookupTestAccess::PublishedLeaseSet (*destination));
+		SendFrame (socket, I2CP_CREATE_LEASESET2_MESSAGE, payload.data (), payload.size ());
+		SendVersionlessDate (socket);
+		assert (!LeaseSetLookupTestAccess::PublishedLeaseSet (*destination));
+		assert (I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+		assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+
+		// The retry creates a successor. Internal stale completions are
+		// fenced by generation; a late wire response cannot be matched
+		// to a request and settles the active successor.
+		RunOnService (destination->GetService (),
+			[&] { I2CPLeaseSetRequestTestAccess::TriggerRetry (*destination); });
+		const auto secondGeneration = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+		assert (secondGeneration > firstGeneration);
+		ReadLegacyLeaseSetRequestFrame (socket, id);
+		RunOnService (destination->GetService (),
+			[&]
+			{
+				destination->LeaseSet2Created (NETDB_STORE_TYPE_STANDARD_LEASESET2, rawBody.data (),
+					rawBody.size (), expiration, firstGeneration);
+			});
+		assert (!LeaseSetLookupTestAccess::PublishedLeaseSet (*destination));
+		assert (I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination) == secondGeneration);
+		SendFrame (socket, I2CP_CREATE_LEASESET2_MESSAGE, payload.data (), payload.size ());
+		SendVersionlessDate (socket);
+		assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+		assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 0);
+		assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+		auto installed = LeaseSetLookupTestAccess::PublishedLeaseSet (*destination);
+		assert (installed);
+
+		// Repeated settlement of the same response is rejected.
+		SendFrame (socket, I2CP_CREATE_LEASESET2_MESSAGE, payload.data (), payload.size ());
+		SendVersionlessDate (socket);
+		assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination) == installed);
+		assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+	}
+	// CreateLeaseSet (type 4) is accepted for both request formats.
+	for (bool variable : { false, true })
+	{
+		Socket socket (clients);
+		socket.connect (server.GetEndpoint ());
+		boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+		if (variable) SendClientVersion (socket, "0.9.7");
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_DSA_SHA1, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		const auto id = CreateSession (socket, keys, true);
+		auto session = server.FindSessionByID (id);
+		assert (session && session->SupportsVariableLeaseSet () == variable);
+		auto destination = LeaseSetLookupTestAccess::Pin (*session);
+		assert (destination);
+		auto inbound = MakeInboundTunnel ();
+		const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { inbound };
+		AttachLeaseTunnels (*destination, tunnels);
+		RunOnService (destination->GetService (),
+			[&] { I2CPLeaseSetRequestTestAccess::PostCreate (*destination, tunnels); });
+		const auto generation = I2CPLeaseSetRequestTestAccess::PendingGeneration (*destination);
+		assert (generation != 0);
+		if (variable) ReadLeaseSetRequestFrame (socket, id);
+		else ReadLegacyLeaseSetRequestFrame (socket, id);
+		auto payload = BuildLeaseSet1CreateMessage (id, keys, inbound);
+		SendFrame (socket, I2CP_CREATE_LEASESET_MESSAGE, payload.data (), payload.size ());
+		SendVersionlessDate (socket);
+		assert (!I2CPLeaseSetRequestTestAccess::HasPending (*destination));
+		assert (I2CPLeaseSetRequestTestAccess::FailureCount (*destination) == 0);
+		assert (!I2CPLeaseSetRequestTestAccess::RetryArmed (*destination));
+		assert (LeaseSetLookupTestAccess::PublishedLeaseSet (*destination));
+	}
+	server.Stop ();
 }
 } // namespace
 
@@ -1838,6 +2397,12 @@ int main ()
 	TestLeaseSetRequestReceiptAndStaleCompletion ();
 	TestLeaseSetRequestFailureLadder ();
 	TestLeaseSetUnchangedAndRefresh ();
+	TestClientVersionComparatorAndState ();
+	TestClientVersionSubsessionInheritance ();
+	TestLeaseSetRequestFormatSelection ();
+	TestLeaseSetRequestPayloadFormats ();
+	TestLegacyLeaseSetRequestLS2Fudge ();
+	TestLegacyLeaseSetRequestResponses ();
 	// This fixture initializes process-wide transport budgets.
 	TestBandwidthLimits ();
 	assert (GetI2CPHostLookupTimeoutMilliseconds (0) == 15000);

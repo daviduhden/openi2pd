@@ -21,6 +21,7 @@
 #include <chrono>
 #include <future>
 #include <limits>
+#include <new>
 #include <optional>
 #include <set>
 #include <boost/algorithm/string/predicate.hpp>
@@ -55,6 +56,57 @@ namespace client
 		std::mutex mutex;
 		std::map<Key, Entry> entries;
 	};
+
+	int CompareI2CPClientVersion (std::string_view lhs, std::string_view rhs)
+	{
+		lhs = lhs.substr (0, std::min (lhs.size (), I2CP_MAX_CLIENT_VERSION_LENGTH));
+		rhs = rhs.substr (0, std::min (rhs.size (), I2CP_MAX_CLIENT_VERSION_LENGTH));
+		auto nextComponent = [] (std::string_view text, size_t & pos, uint64_t & value)
+		{
+			while (pos < text.size ())
+			{
+				const size_t start = pos;
+				while (pos < text.size () && text[pos] != '.' && text[pos] != '_' && text[pos] != '-')
+					++pos;
+				const size_t end = pos;
+				if (pos < text.size ()) ++pos; // separator
+				bool hasDigit = false;
+				uint64_t parsed = 0;
+				for (size_t i = start; i < end; ++i)
+				{
+					const unsigned char ch = static_cast<unsigned char> (text[i]);
+					if (ch < '0' || ch > '9') continue;
+					hasDigit = true;
+					const uint64_t digit = static_cast<uint64_t> (ch - '0');
+					if (parsed > (std::numeric_limits<uint64_t>::max () - digit) / 10)
+						parsed = std::numeric_limits<uint64_t>::max ();
+					else
+						parsed = parsed * 10 + digit;
+				}
+				if (!hasDigit) continue;
+				value = parsed;
+				return true;
+			}
+			value = 0;
+			return false;
+		};
+		size_t lpos = 0, rpos = 0;
+		while (true)
+		{
+			uint64_t lv = 0, rv = 0;
+			const bool lhas = nextComponent (lhs, lpos, lv);
+			const bool rhas = nextComponent (rhs, rpos, rv);
+			if (!lhas && !rhas) return 0;
+			if (lv < rv) return -1;
+			if (lv > rv) return 1;
+		}
+	}
+
+	bool I2CPClientSupportsVariableLeaseSet (std::optional<std::string_view> version)
+	{
+		if (!version || version->empty ()) return false;
+		return CompareI2CPClientVersion (*version, "0.9.7") >= 0;
+	}
 
 	namespace
 	{
@@ -1703,10 +1755,10 @@ namespace client
 		return static_cast<uint64_t> (endTime);
 	}
 
-	void I2CPDestination::ApplyLeaseSetRequestFudge (bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot,
+	uint64_t I2CPDestination::ApplyLeaseSetRequestFudge (bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot,
 		uint64_t currentEarliest, uint64_t nowMilliseconds)
 	{
-		if (!snapshot.count) return;
+		if (!snapshot.count) return 0;
 		const uint64_t endTime = ComputeLeaseSetRequestEndTime (
 			isLeaseSet2, snapshot.earliestEndDate, currentEarliest, nowMilliseconds);
 		uint64_t earliest = std::numeric_limits<uint64_t>::max ();
@@ -1720,6 +1772,7 @@ namespace client
 		}
 		snapshot.earliestEndDate = earliest;
 		snapshot.latestEndDate = latest;
+		return endTime;
 	}
 
 	std::chrono::seconds I2CPDestination::GetLeaseSetRetryDelay (uint32_t consecutiveFailures)
@@ -1776,6 +1829,7 @@ namespace client
 		}
 		const uint16_t sessionID = owner->GetSessionID ();
 		if (sessionID == 0xFFFF) return;
+		const bool variable = owner->SupportsVariableLeaseSet ();
 
 		const uint64_t nowMs = i2p::util::GetMillisecondsSinceEpoch ();
 		auto installed = GetInstalledLeaseSet ();
@@ -1790,7 +1844,7 @@ namespace client
 		}
 
 		bool skipped = false;
-		LeaseSetRequestReceipt receipt;
+		uint64_t commonEndDate = 0;
 		{
 			std::lock_guard lock (m_LeaseSetRequestMutex);
 			if (m_LeaseSetRequestStopped) return;
@@ -1811,16 +1865,8 @@ namespace client
 			else
 			{
 				const uint64_t currentEarliest = installedParsed ? installedSnapshot.earliestEndDate : 0;
-				ApplyLeaseSetRequestFudge (
+				commonEndDate = ApplyLeaseSetRequestFudge (
 					m_LeaseSetRequestMappingIsLS2, requested, currentEarliest, nowMs);
-				receipt.generation = ++m_NextLeaseSetRequestGeneration;
-				receipt.deadline = std::chrono::steady_clock::now ()
-					+ std::chrono::seconds (I2CP_LEASESET_CREATION_TIMEOUT);
-				receipt.requested = requested;
-				m_PendingLeaseSetRequest = receipt;
-				m_LeaseSetExpirationTime = requested.latestEndDate;
-				++m_LeaseSetRetrySerial;
-				m_LeaseSetRetryArmed = false;
 			}
 		}
 		if (skipped)
@@ -1830,26 +1876,77 @@ namespace client
 			m_LeaseSetRetryTimer.cancel ();
 			return;
 		}
-		m_LeaseSetRetryTimer.cancel ();
-		const size_t payloadSize
-			= 2 /*sessionID*/ + 1 /*num leases*/ + i2p::data::LEASE_SIZE * requested.count;
-		std::vector<uint8_t> payload (payloadSize);
-		htobe16buf (payload.data (), sessionID);
-		payload[2] = static_cast<uint8_t> (requested.count);
-		size_t offset = 3;
-		for (size_t i = 0; i < requested.count; ++i)
+		// Build the payload before publishing the pending generation,
+		// receipt, deadline or timer so an allocation failure leaves
+		// no pending request state behind.
+		std::vector<uint8_t> payload;
+		try
 		{
-			const auto & lease = requested.leases[i];
-			memcpy (payload.data () + offset, lease.gateway.data (), 32);
-			offset += 32;
-			htobe32buf (payload.data () + offset, lease.tunnelID);
-			offset += 4;
-			htobe64buf (payload.data () + offset, lease.endDate);
-			offset += 8;
+			if (variable)
+			{
+				payload.resize (2 /*sessionID*/ + 1 /*num leases*/
+					+ i2p::data::LEASE_SIZE * requested.count);
+				htobe16buf (payload.data (), sessionID);
+				payload[2] = static_cast<uint8_t> (requested.count);
+				size_t offset = 3;
+				for (size_t i = 0; i < requested.count; ++i)
+				{
+					const auto & lease = requested.leases[i];
+					memcpy (payload.data () + offset, lease.gateway.data (), 32);
+					offset += 32;
+					htobe32buf (payload.data () + offset, lease.tunnelID);
+					offset += 4;
+					htobe64buf (payload.data () + offset, lease.endDate);
+					offset += 8;
+				}
+			}
+			else
+			{
+				payload.resize (2 /*sessionID*/ + 1 /*num leases*/
+					+ (32 + 4) * requested.count + 8 /*common endDate*/);
+				htobe16buf (payload.data (), sessionID);
+				payload[2] = static_cast<uint8_t> (requested.count);
+				size_t offset = 3;
+				for (size_t i = 0; i < requested.count; ++i)
+				{
+					const auto & lease = requested.leases[i];
+					memcpy (payload.data () + offset, lease.gateway.data (), 32);
+					offset += 32;
+					htobe32buf (payload.data () + offset, lease.tunnelID);
+					offset += 4;
+				}
+				htobe64buf (payload.data () + offset, commonEndDate);
+			}
 		}
-		// RequestVariableLeaseSet (37) is used for every native client;
-		// RequestLeaseSet (21) would require the handshake client version.
-		owner->SendI2CPMessage (I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE, payload.data (), payload.size ());
+		catch (const std::bad_alloc &)
+		{
+			LogPrint (eLogError, "I2CP: Can't allocate LeaseSet request payload");
+			return;
+		}
+		LeaseSetRequestReceipt receipt;
+		receipt.requested = requested;
+		receipt.requestVariable = variable;
+		receipt.commonEndDate = commonEndDate;
+		{
+			std::lock_guard lock (m_LeaseSetRequestMutex);
+			if (m_LeaseSetRequestStopped) return;
+			if (m_PendingLeaseSetRequest)
+			{
+				ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: LeaseSet is being created");
+				return;
+			}
+			receipt.generation = ++m_NextLeaseSetRequestGeneration;
+			receipt.deadline = std::chrono::steady_clock::now ()
+				+ std::chrono::seconds (I2CP_LEASESET_CREATION_TIMEOUT);
+			m_PendingLeaseSetRequest = receipt;
+			m_LeaseSetExpirationTime = requested.latestEndDate;
+			++m_LeaseSetRetrySerial;
+			m_LeaseSetRetryArmed = false;
+		}
+		m_LeaseSetRetryTimer.cancel ();
+		owner->SendI2CPMessage (
+			variable ? I2CP_REQUEST_VARIABLE_LEASESET_MESSAGE : I2CP_REQUEST_LEASESET_MESSAGE,
+			payload.data (), payload.size ());
 		m_LeaseSetCreationTimer.expires_at (receipt.deadline);
 		std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
 		const uint64_t generation = receipt.generation;
@@ -1967,6 +2064,11 @@ namespace client
 		if (m_LeaseSetRequestStopped) return false;
 		if (m_PendingLeaseSetRequest)
 		{
+			// I2CP responses carry no request generation. The fence
+			// rejects internal stale completions, but a late wire
+			// response arriving during an active successor request
+			// is indistinguishable on the wire and settles that
+			// successor.
 			if (requestGeneration != m_PendingLeaseSetRequest->generation) return false;
 			fallbackExpiration = m_PendingLeaseSetRequest->requested.latestEndDate;
 		}
@@ -2562,6 +2664,7 @@ namespace client
 		, m_Socket (socket)
 		, m_Sessions (std::make_unique<ConnectionSessions> ())
 		, m_MessageID (std::make_shared<std::atomic<uint32_t>> (0))
+		, m_ClientVersion (std::make_shared<ClientVersionState> ())
 		, m_BlindingStore (std::make_shared<I2CPBlindingStore> ())
 		, m_SessionID (0xFFFF)
 		, m_IsSendAccepted (true)
@@ -2847,6 +2950,7 @@ namespace client
 		struct GetDatePayload
 		{
 			bool hasVersion = false, hasOptions = false;
+			size_t versionOffset = 0, versionSize = 0;
 			size_t optionsOffset = 0, optionsSize = 0;
 		};
 
@@ -2862,6 +2966,8 @@ namespace client
 			const size_t versionLen = buf[0];
 			if (versionLen > len - 1) return false;
 			parsed.hasVersion = true;
+			parsed.versionOffset = 1;
+			parsed.versionSize = versionLen;
 			size_t offset = 1 + versionLen;
 			if (offset == len) return true;
 			if (len - offset < 2) return false;
@@ -3187,6 +3293,31 @@ namespace client
 		if (terminate) TerminateInOwnerThread ();
 	}
 
+	bool I2CPSession::SetClientVersion (std::string_view version)
+	{
+		if (version.size () > I2CP_MAX_CLIENT_VERSION_LENGTH) return false;
+		std::string copy (version);
+		std::lock_guard lock (m_ClientVersion->mutex);
+		m_ClientVersion->value = std::move (copy);
+		m_ClientVersion->hasVersion = true;
+		return true;
+	}
+
+	std::optional<std::string> I2CPSession::GetClientVersion () const
+	{
+		std::lock_guard lock (m_ClientVersion->mutex);
+		if (!m_ClientVersion->hasVersion) return std::nullopt;
+		return m_ClientVersion->value;
+	}
+
+	bool I2CPSession::SupportsVariableLeaseSet () const
+	{
+		auto version = GetClientVersion ();
+		if (!version) return false;
+		return I2CPClientSupportsVariableLeaseSet (
+			std::optional<std::string_view> (std::string_view (*version)));
+	}
+
 	void I2CPSession::GetDateMessageHandler (const uint8_t * buf, size_t len)
 	{
 		GetDatePayload date;
@@ -3202,6 +3333,20 @@ namespace client
 			if (!options.Parse (buf + date.optionsOffset, date.optionsSize))
 			{
 				LogPrint (eLogWarning, "I2CP: GetDate options are malformed");
+				TerminateInOwnerThread ();
+				return;
+			}
+		}
+		// Java setClientVersion runs only after the full request and
+		// options parse, and only when a version field was present.
+		// A later versionless GetDate leaves the stored version intact.
+		if (date.hasVersion)
+		{
+			const std::string_view clientVersion (
+				reinterpret_cast<const char *> (buf + date.versionOffset), date.versionSize);
+			if (!SetClientVersion (clientVersion))
+			{
+				LogPrint (eLogWarning, "I2CP: GetDate client version is too long");
 				TerminateInOwnerThread ();
 				return;
 			}
@@ -3229,6 +3374,7 @@ namespace client
 			child->m_Sessions.reset ();
 			child->m_Primary = shared_from_this ();
 			child->m_MessageID = m_MessageID;
+			child->m_ClientVersion = m_ClientVersion;
 			child->m_Principal = m_Principal;
 			child->m_BlindingStore = m_BlindingStore;
 			child->CreateSessionMessageHandler (buf, len);
