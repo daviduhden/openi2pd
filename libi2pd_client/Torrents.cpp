@@ -3454,10 +3454,10 @@ namespace torrents
 		std::string encodedWebSeeds;
 		if (!metadata.webSeeds.empty ())
 		{
-			std::vector<std::string> entries;
-			entries.reserve (metadata.webSeeds.size ());
-			for (const auto & seed : metadata.webSeeds) entries.push_back (CreateByteString (seed));
-			encodedWebSeeds = CreateList (entries);
+			std::vector<std::string> seedEntries;
+			seedEntries.reserve (metadata.webSeeds.size ());
+			for (const auto & seed : metadata.webSeeds) seedEntries.push_back (CreateByteString (seed));
+			encodedWebSeeds = CreateList (seedEntries);
 		}
 		std::vector<std::pair<std::string_view, std::string_view>> outer { { "info", info } };
 		if (!encodedComment.empty ()) outer.emplace_back ("comment", encodedComment);

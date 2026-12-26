@@ -6953,11 +6953,11 @@ namespace torrents
 		const auto trackerID = it->second.trackerID;
 		const auto generation = it->second.trackerGeneration;
 		const bool connect = it->second.connect;
-		const bool current = IsDatagramTrackerGeneration (trackerID, generation);
+		const bool currentGeneration = IsDatagramTrackerGeneration (trackerID, generation);
 		auto torrent = it->second.torrent;
 		auto pending = std::move (it->second.pending);
 		it = RetireDatagramRequest (it);
-		if (!current) return it;
+		if (!currentGeneration) return it;
 		if (incrementFailure) IncrementDatagramTrackerFailure (trackerID);
 		if (clearConnection) ClearDatagramTrackerConnection (trackerID);
 		std::vector<const Torrent *> notified;
@@ -7075,11 +7075,11 @@ namespace torrents
 		const auto trackerID = it->second.trackerID;
 		const auto generation = it->second.trackerGeneration;
 		const bool connect = it->second.connect;
-		const bool current = IsDatagramTrackerGeneration (trackerID, generation);
+		const bool currentGeneration = IsDatagramTrackerGeneration (trackerID, generation);
 		auto torrent = it->second.torrent;
 		auto pending = std::move (it->second.pending);
 		RetireDatagramRequest (it);
-		if (!current) return;
+		if (!currentGeneration) return;
 		// Java gotError() invalidates the connection ID as well as the
 		// announce and records one consecutive tracker failure.
 		IncrementDatagramTrackerFailure (trackerID);
@@ -7409,10 +7409,10 @@ namespace torrents
 		}
 		const auto trackerID = it->second.trackerID;
 		const auto generation = it->second.trackerGeneration;
-		const bool current = IsDatagramTrackerGeneration (trackerID, generation);
+		const bool currentGeneration = IsDatagramTrackerGeneration (trackerID, generation);
 		auto active = it->second.torrent.lock ();
 		RetireDatagramRequest (it);
-		if (!current) return;
+		if (!currentGeneration) return;
 		if ((len - 16) % i2p::data::IdentHash::len == 0) ResetDatagramTrackerFailure (trackerID);
 		if (active && !active->IsStopped () && !active->IsRemoved () && IsTorrentTracker (trackerID, *active))
 		{
