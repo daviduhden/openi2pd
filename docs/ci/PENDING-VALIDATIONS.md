@@ -25,6 +25,8 @@ approves and executes a lane.
 | VAL-008 | Bidirectional Java/native interoperability | next published `main` | `build-linux.yml` with `java_mixed_interop=true` | Loopback private netid 42 | P1 | Validate Java-to-native and native-to-Java I2CP exchange after approval | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-009 | Android API 29 UI/instrumentation | next published `main` | `build-android.yml` with `android_ui=true` | Emulator x86_64 | P2 | Validate device UI, accessibility, SAF and runtime administration | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-010 | Enforcing AppArmor/SELinux and real package installation | next published `main` | manual distribution/VM lanes | Hardened Linux VM | P2 | Validate enforcing policy, package lifecycle and service start/stop | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-011 | Local Gentoo, Nix/NixOS and GNU Guix template host validation | next published `main` | manual host lanes (no automation workflow) | Gentoo/NixOS/Guix hosts | P2 | Validate ebuild/emerge/pkgcheck, nix-build/nixos-rebuild, guix build/guix system and templates without publishing | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-012 | Windows compiled manual, installer upgrade/uninstall and runtime-licence staging | next published `main` | manual Windows packaging lane | Windows 10+ x86_64 | P2 | Validate openi2pd.chm input, installer/upgrade/uninstall/APPDATA preservation and runtime licence checks | AWAITING_SUPERVISOR_APPROVAL |
 
 ## Current batch coverage (December 25d static)
 
@@ -54,6 +56,23 @@ December 25e changes: `test-sybil-persistence`, `test-sybil-integration`,
 `RuntimeAdminParityTest`. Android UI/instrumentation and Linux/OpenBSD
 data-storage worker listing/Sybil artifact paths are specifically pending.
 These are Prepared / Pending CI tests, not dynamic validation evidence.
+
+## Current batch coverage (December 26 static)
+
+The next supervisor-approved matrix should additionally cover the
+December 26 changes: ratchet pending timestamp and RouterInfo cached-reply
+tests; Windows supervisor/monitor and capability tests; Android JNI role
+matrix, brokerized SAF creation JVM/instrumentation tests and SU3
+CheckJNI/device behavior; `test-mail`; `test-i2cp-session-lifecycle`;
+NetDb pending LeaseSet lookup/receipt tests; BlindCache and NetDb
+persistence/artifact/data-storage/protocol tests; SSU2 policy/control-plane
+tests; torrent scheduler/admission/tracker-dispatch/DHT-protocol/request
+tests; packaging inventory/service contracts; and the expanded
+`check-control-security.cmake` source pins. New local Gentoo/Nix/Guix
+templates and the Windows installer contract have no automated host lanes;
+they remain pending VAL-011/VAL-012. Static-only status is
+Implemented / static, Pending CI compilation and Pending CI tests; no
+current-worktree dynamic evidence exists.
 
 ## Evidence to retain per approved run
 

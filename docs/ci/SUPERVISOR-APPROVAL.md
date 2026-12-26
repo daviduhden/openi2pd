@@ -74,6 +74,10 @@ with read-only `gh api repos/<owner>/<repo>/code-scanning/default-setup`.
 If automatic scanning remains configured and the current instruction
 requires a push with no automatic execution, leave the commits local and
 document the pending push instead of claiming a manual-only guarantee.
+Rechecked read-only on 2026-12-26: default setup still reports
+`state=configured` with languages `actions`, `c-cpp`, `go`, `java-kotlin`
+and `ruby`, weekly schedule; the December 26 commits therefore remain
+local and no push was performed.
 
 ## Campaign approval record
 
