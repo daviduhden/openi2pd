@@ -131,8 +131,8 @@ snapshot and reports the connection error.
 
 Prepared tests cover protocol parsing, action serialization, empty/error
 states, key handling and long names. Live terminal tests (resize, Unicode,
-reconnect, large torrent lists) remain to be run by the user; see
-`docs/torrent/architecture.md` and `TODO.md` for status.
+reconnect, large torrent lists) still require verification. See the
+[engine architecture](architecture.md).
 
 Tracker editing: select a torrent, pause it, then press `t` to add an I2P
 tracker URL or `T` to remove one. Complete metadata is required. Resume after

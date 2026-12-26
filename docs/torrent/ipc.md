@@ -155,7 +155,7 @@ An explicit pause survives release of the hold. Monitor
 keeps immediate recovery. An unreadable policy holds recovered jobs.
 
 See the
-[payload admission rules](snark-compatibility.md#session-transfer-limits-prop-202-and-prop-203).
+[payload admission rules](snark-compatibility.md#session-transfer-limits).
 
 `TORRENT-REMOVE-ALL` removes every torrent of the selected session; the only
 accepted option is the exact token `files`, which also deletes local payload
