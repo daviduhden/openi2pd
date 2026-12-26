@@ -10,10 +10,28 @@ Documents project documentation.
 
 # Master TODO
 
+## DOC-SPLIT — Documentation ownership
+
+P5. Implemented / static. Review the [handoff](CONTINUATION.md) and
+[validation register](PENDING-VALIDATIONS.md). Require navigation,
+source policy, localized command consistency, man-page rendering and
+installed documentation checks. Preserve internal records in sources.
+
+### Findings outside the documentation change
+
+- CFG-BANDWIDTH (P1, Pending). Audit numeric conversion and scaling in
+  daemon/Daemon.cpp before accepting extreme rates. Check the L class
+  help in libi2pd/Config.cpp against RouterInfo.h and RouterContext.cpp
+  (32 versus 48 KB/s). Test limits and overflow before changing behavior.
+- UI-DESCRIPTIONS (P3, Pending). Review the read-only tui.enabled help
+  against administrative verbs, tui/main.cpp DrawHelp coverage and the
+  Android torrent_no_session message. Verify against available actions
+  in each language before revising catalogs.
+
 ## REL-420 — Blocked
 
 Publish the reviewed main commit only after resolving the configured
-automatic CodeQL scan under AGENTS.md. Run the [same-SHA campaign](docs/releases/RELEASE-CHECKLIST.md).
+automatic CodeQL scan under AGENTS.md. Run the [same-SHA campaign](../../docs/releases/RELEASE-CHECKLIST.md).
 Obtain fresh sanitizer, mixed network, Android signing, package upgrade
 and Homebrew ARM64 evidence before promoting assets.
 
@@ -90,7 +108,7 @@ and Homebrew ARM64 evidence before promoting assets.
 
 - REL-400 — Validated by CI. The complete manual matrix passed on
   `993377e84384c33cde1e343edfdc34dce2fcc51b`; see the
-  [4.0.0 readiness register](docs/release/4.0.0-readiness.md) for exact
+  [4.0.0 readiness register](../../docs/release/4.0.0-readiness.md) for exact
   runs, signing recovery and retained scope limitations.
 - REL-401 — Validated by CI. Signed annotated tag `v4.0.0` (tag object
   `fb72c5f3b4cbf0961fc3acc3f9b7ad767230045b`) points to that exact main
@@ -104,7 +122,7 @@ and Homebrew ARM64 evidence before promoting assets.
 
 PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
 PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
-are approved. See the [per-item register](docs/FEATURE-PARITY.md).
+are approved. See the [per-item register](../audits/FEATURE-PARITY.md).
 Keep implementation and CI evidence separate. Start with the P0 delivery,
 DHT, signing, hybrid transcript, TLS and SU3 contracts. Follow the
 dependency column for the remaining items. Status at approval is Pending.
@@ -128,7 +146,7 @@ Track optional torrent v2 persistence separately from v1 migration.
 A read-only comparison with Java 2.14.1 (`a1c317c7`) and the post-tag
 master tip (`a17a449b`, separately classified) approved
 PROP-1201..PROP-1220 in the
-[native audit register](docs/FEATURE-PARITY.md#native-audit-continuation-2026-12-21).
+[native audit register](../audits/FEATURE-PARITY.md#native-audit-continuation-2026-12-21).
 The rows track implementation, CI compilation and CI tests separately.
 PROP-1201, PROP-1202, PROP-1203, PROP-1204, PROP-1205, PROP-1206,
 PROP-1207, PROP-1208, PROP-1209, PROP-1210, PROP-1211, PROP-1212,
@@ -1484,7 +1502,7 @@ when there is no older ID.
   - Priority P0; Status Implemented / static; Pending CI compilation; Pending CI tests. RT-024: unrecognised SAM control lines are logged by length/field count only (a tab-separated `SESSION CREATE ... DESTINATION=` no longer writes private keys); `SESSION ADD`/`REMOVE` apply the shared name rule and quoted replies are sanitized; an all-invalid legacy `accesslist` now denies instead of opening the tunnel; `I2CPDestination::m_Owner` is mutex-guarded with shared copies and the unguarded `AddRoutingSession` is skipped without an owner; `DESTROY SESSION` flushes the terminal status before closing under the reply deadline; `I2PServerTunnel::m_Resolver` is mutex-guarded with a stale-completion fence. Regressions: SAM diagnostic/name rule, legacy accesslist, tunnel resolver stop/start.
   - Files: `libi2pd_client/{SAM.*,I2CP.*,I2PTunnel.*,I2PTunnelAccessFilter.*,ClientContext.cpp}`, `tests/{test-sam-control-framing,test-i2ptunnel-filter,test-i2ptunnel-stop}.cpp`.
 - [ ] **[CONC-031]** Add acceptor ownership tokens to streaming destinations.
-  - Priority P1; Status Pending. `I2PServerTunnel::DetachAcceptor` clears whatever acceptor is installed, so a displaced or second `defaultacceptor=true` tunnel can disable the live one on stop; `SAMSocket::Terminate` can leave a port-scoped forwarder installed when the session was already erased. The fix needs a token-returning `SetAcceptor`/`GetAcceptor` contract in `libi2pd/Streaming.{h,cpp}` and a removable registration for SAM forwards; do not add a partial `SetAcceptor(nullptr)` that could clear another tunnel. Also open: access-filter file I/O on the SYN path, `RunnableI2CPDestination::Stop` double-stop/detach, and `SendMessageStatusMessage` dropping nonce 0.
+  - Priority P1; Status Partially implemented / static; Pending CI compilation; Pending CI tests. `StreamingDestination::SetAcceptorWithToken`/`SetAcceptorPolicy`/`RemoveAcceptor(token, clearOwnerPolicy)` now bind persistent acceptors and their admission/HTTP/rejection policy to a monotonic owner token; `I2PServerTunnel` and SAM STREAM FORWARD/ACCEPT revoke only their exact registration and never clear a successor. Tests cover takeover, stop/restart, stale tokens, rollback and armed acceptors. Residual: access-filter file I/O on the SYN path, `RunnableI2CPDestination::Stop` double-stop/detach, and `SendMessageStatusMessage` dropping nonce 0.
 - [x] **[BUILD-036]** Correct the `4f76f65f` compile, script-policy and branch-verifier failures.
   - Priority P0; Status Implemented / static; Pending CI compilation; Pending CI tests. Runs 41359789894 (Linux OpenSSL 3.x), 41359792345 (Linux OpenSSL 4.x), 41359794983 (Linux and Android), 41359799518 (OpenBSD), 41359802036 (Fuzzing), 41359804259 (Packaging) and 41359797195 (Windows MSYS2) were read on SHA `4f76f65f`. CE-070: `RouterInfo.cpp` passed `IdentHash::data()` (const) as the writable `SHA256()` output; hash into a local array and `memcmp`. CE-071: `while(TRUE)` in `check-build-system.cmake` is false under CMake's CMP0012 OLD in `cmake -P` (the packaging service job), so the test-registration scan skipped and reported "registers no tests"; use `while(1)`. CI-003: the branch action called plain `brew` after the toolchain action's shell-local `brew shellenv`, so both OpenSSL lanes misreported a missing formula and never built; resolve the Homebrew binary explicitly. CW-010: the Android guard compiles out `DetectDataDir`'s only use of `isService`; mark it `[[maybe_unused]]`. Android/OpenBSD/Windows/Fuzzing/Packaging later targets remain unverified because each job stopped at CE-070.
   - Files: `libi2pd/RouterInfo.cpp`, `libi2pd/FS.cpp`, `tests/check-build-system.cmake`, `tests/check-binary-version.cmake`, `tools/test-tools-regressions.cmake`, `.github/actions/linux-openssl-build/action.yml`, `docs/ci/*`, `AGENTS.md`, owning skills.
@@ -1956,11 +1974,11 @@ target is 2.14.0; re-auditing these findings is pending under NET-026. Full inve
 - [x] **[PARITY-019]** Client-service parity: server-tunnel filters, proxy Digest, per-tunnel control.
   - Priority P1; Status Implemented / static; Pending CI compilation; Pending CI tests. The 2026-10-26 continuation added the bounded `filterDefinition` parser/evaluator (`default`, `explicit`, `file`, `record`, first match wins, mtime-cached file, 4096-entry counters), a pre-accept admission predicate on `StreamingDestination` with `limitAction=drop|reset`, `targetForPort.<port>` (443/22 reset without a mapping), `spoofedHost.<port>`, `rejectInproxy`/`rejectReferer`/`rejectUserAgents`, POST throttling (429), `enable`/`startOnLoad`, stable `name=`, per-tunnel `GetTunnelServices`/`StartTunnel`/`StopTunnel`, virtual handler teardown (stopped tunnels now close live connections), default-acceptor isolation and RFC 7616 Basic/Digest proxy authentication (MD5/SHA-256, nonce cache, failure delay). The HTTP proxy also rejects non-http(s) schemes, sanitizes proxied responses, escapes generated pages and never echoes an outproxy URL.
   - Files: `libi2pd_client/I2PTunnelAccessFilter.*`, `I2PTunnel.*`, `I2PService.*`, `ClientContext.*`, `HTTPProxy.*`, `SOCKS.*`, `libi2pd/Streaming.*`, `libi2pd/Config.cpp`, tests `test-i2ptunnel-{stop,filter,targets}`, `test-streaming-limitaction`, `test-socks-resolve`, `test-http-proxy-limits`, `test-proxy-auth`.
-  - Residual: HTTP client keep-alive/pipelining, IRC `ircclient` type, UDP/torrent tunnels in the start/stop registry, `advancedsettings` and arbitrary config writers stay unsupported; no live proxy/tunnel/Java peer run exists.
+  - Residual: Java `i2ptunnel.config` import/export and full option mapping, per-tunnel Digest/outproxy/auth-hash compatibility, `proxy.i2p` `/add`/`/b32`/theme pages, SOCKS per-port outproxies, IRC DCC opt-in, `delayOpen`, and arbitrary config writers stay open; Java type aliases (`httpclient`, `httpserver`, `sockstunnel`, `socksirctunnel`, `ircserver`), per-section auth isolation, `ipmapping.<ip>=<domain>`, asynchronous SOCKS upstream handoff and acceptor ownership are implemented statically; no live proxy/tunnel/Java peer run exists.
 - [ ] **[PARITY-021]** Application-service administration through typed TUI/Android verbs.
   - Priority P1; Status Implemented / static; Pending CI compilation; Pending CI tests. Adds `ADMIN TUNNEL-START/TUNNEL-STOP <name>` (outcome `started|stopped|already-running|already-stopped|unknown`, post-action `running`), `ADMIN ADDRESS-REPLACE` (plain `ADDRESS-ADD` now answers `exists` instead of re-pointing a curated name), a non-blocking `ADMIN RESEED` (`started|already-running|disabled`) with `netdb.reseed.*` phase/error/timestamps, `tunnel.service` rows in `SERVICES`, TUI services/netdb/destinations actions and Android JNI/screens for tunnel control, reseed status, add-vs-replace, subscriptions and NetDb ban/unban. All writes remain a closed typed set; no generic config writer and no web console.
   - Files: `libi2pd/TuiProtocol.h`, `daemon/{TuiServerCommon.*,Daemon.cpp}`, `tui/main.cpp`, `android/app/src/main/**`, `tests/test-tui-protocol.cpp`.
-  - Residual: no tunnel restart/enable-disable/create/edit verb, no reseed cancel verb; the new TUI strings still need es/ru/zh-Hans catalog entries (`I18N-004`); no Gradle/device run exists.
+  - Residual: no per-tunnel restart/enable-disable or external INI editor (managed profiles v1-v4 cover bounded create/edit/retire), no reseed cancel verb; newer TUI strings still need es/ru/zh-Hans catalog entries (`I18N-004`); no Gradle/device run exists.
 - [ ] **[RS-107]** Cancellable reseed lifecycle and status.
   - Priority P0/P1; Status Implemented / static; Pending CI compilation; Pending CI tests. Reseed no longer deletes cached RouterInfos when a downloaded bundle is stale (stale entries are skipped and counted), runs as an owned `std::jthread` with stop-token cancellation and per-phase/per-host I/O deadlines, and exposes `RequestReseed()` (non-blocking, single-flight) plus a bounded `ReseedState` (phase/enabled/attempts/last error/timestamps). `reseed.disable`/`i2p.noReseed` are honoured; proxy credentials are redacted from every log and from the status; `netid` URL composition matches a real query parameter.
   - Files: `libi2pd/Reseed.{h,cpp}`, `libi2pd/NetDb.{hpp,cpp}`, `libi2pd/Config.cpp`, `daemon/{Daemon.cpp,I2PControl.cpp}`, tests `test-reseed-{outdated-bundle,lifecycle,redaction,netid-url}`.
@@ -2597,7 +2615,7 @@ compilation and Pending CI tests.
 ## Source documentation and audit continuation (2026-10-26, static)
 
 - [ ] **[DOCS-013]** Review and document C++23, Java 25, Perl and shell source contracts progressively.
-  - Priority P1; Status Partially implemented / static; Pending CI compilation; Pending CI tests. The permanent source documentation policy is in `AGENTS.md`; conventions and the manual generation lane are in `docs/source-documentation.md`. The 2026-10-26/27 passes covered native protocols, crypto/netDb, IPC/daemon, torrent/client services, TUI/tools, Android service/SAF/JNI, Perl and service/packaging scripts. The 2026-10-31 continuation inventoried maintained source/config formats and reviewed native C++/headers, Java/AIDL/XML, tests, tools/scripts, platform support, CMake, workflows, OpenBSD port, service/package files and sample configuration. Existing comments were corrected or reflowed where they were inaccurate, ambiguous or overlong; useful contracts were added for ownership, locking, bounds, trust boundaries and failure behavior. Comment prose defaults to concise technical American English/ASCII and 72 columns. Continue reconciling the tracked findings and run the manual `source_docs` lane; static review does not validate generated Doxygen/Javadoc.
+  - Priority P1; Status Partially implemented / static; Pending CI compilation; Pending CI tests. The permanent source documentation policy is in `AGENTS.md`; conventions and the manual generation lane are in `docs/source-documentation.md`. The 2026-10-26/27 passes covered native protocols, crypto/netDb, IPC/daemon, torrent/client services, TUI/tools, Android service/SAF/JNI, Perl and service/packaging scripts. The 2026-10-31 continuation inventoried maintained source/config formats and reviewed native C++/headers, Java/AIDL/XML, tests, tools/scripts, platform support, CMake, workflows, OpenBSD port, service/package files and sample configuration. Existing comments were corrected or reflowed where they were inaccurate, ambiguous or overlong; useful contracts were added for ownership, locking, bounds, trust boundaries and failure behavior. Comment prose defaults to concise technical US English/ASCII and 72 columns. Continue reconciling the tracked findings and run the manual `source_docs` lane; static review does not validate generated Doxygen/Javadoc.
   - The current i18n source-comment reflow is Implemented / static:
     native/TUI, Android, Perl and CMake prose now uses natural paragraphs
     within 72 characters, including prefixes. Non-comment source was
@@ -3025,14 +3043,14 @@ static; Pending CI compilation; Pending CI tests.
 TF-115 tracks the readiness fixture deadline sentinel correction. Pending
 CI tests. The exact published batch passed five workflows. RT-087 remains
 open after matching KERNELBASE symbol loading. See
-[the test inventory](docs/ci/TEST-FAILURES.md) for history and job coverage.
+[the test inventory](../audits/ci/TEST-FAILURES.md) for history and job coverage.
 
 ## Android release signing
 
 The local identity and restored encrypted backup were verified. GitHub's
 main-only release environment is provisioned. The isolated workflow and
 `dev.uhden.i2pd` package change await the first published signing run and
-Developer Console registration. See [Android release signing](docs/android-release-signing.md).
+Developer Console registration. See [Android release signing](../../docs/android-release-signing.md).
 
 ## Published a5ebd51d CI follow-up
 
@@ -3042,7 +3060,7 @@ with the underlying condition unresolved. RP-A5-01 and RP-A5-02:
 Implemented / static; Pending CI tests. Android signing and API 29 device
 validation remain pending. OpenBSD identity and credentials need a non-root
 lane; storage remains blocked on exec-free provisioning. See
-[CI test outcomes](docs/ci/TEST-FAILURES.md#a5ebd51d-batch-outcomes).
+[CI test outcomes](../audits/ci/TEST-FAILURES.md#a5ebd51d-batch-outcomes).
 
 ## 7f563d3a manual CI follow-up
 
@@ -3050,7 +3068,7 @@ RT-7F-01 and CE-7F-01: bounded emulator diagnostics and documentation tool
 setup are Implemented / static; Pending CI tests. Emulator startup and
 RT-087 initializer attribution remain open. The optional Perl quality lane
 still fails TF-066; newline-delimited diagnostics are prepared.
-See [the batch outcome](docs/ci/TEST-FAILURES.md#7f563d3a-manual-batch).
+See [the batch outcome](../audits/ci/TEST-FAILURES.md#7f563d3a-manual-batch).
 
 Android cancellation evidence confirms ADB discovery exit 124 and an
 independent logcat stall. The startup liveness and serial guard and the
@@ -3062,14 +3080,14 @@ CE-7F-01 and the Windows diagnostic classification are Validated by CI.
 RT-087 remains CI failure. RT-36-01, CW-36-01 and the TF-066 catalog-checker
 increment are Implemented / static; Pending CI tests. API 29 instrumentation,
 Perl quality and full Windows worker initialization remain open.
-See [batch outcomes](docs/ci/TEST-FAILURES.md#36ae883e-manual-batch).
+See [batch outcomes](../audits/ci/TEST-FAILURES.md#36ae883e-manual-batch).
 
 ## 38a3debd manual CI follow-up
 
 AVD discovery and the Gradle property migration are Validated by CI.
 RT-38-01 KVM preflight and the TF-066 printf checker increment are
 Implemented / static; Pending CI tests. RT-087 remains CI failure.
-See [batch outcomes](docs/ci/TEST-FAILURES.md#38a3debd-manual-batch).
+See [batch outcomes](../audits/ci/TEST-FAILURES.md#38a3debd-manual-batch).
 
 ## Approved architecture audit implementation
 
@@ -3112,11 +3130,11 @@ See [batch outcomes](docs/ci/TEST-FAILURES.md#38a3debd-manual-batch).
 CE-076-01 and TF-076-01..03 corrections are Implemented / static; Pending
 CI tests. RT-076-01 fixes JNI conversion member lifetime and bounds the UI
 phase; exact completion evidence remains pending. RT-087 remains CI
-failure. See [batch outcomes](docs/ci/TEST-FAILURES.md#076ddcb7-manual-batch).
+failure. See [batch outcomes](../audits/ci/TEST-FAILURES.md#076ddcb7-manual-batch).
 
 ## 48680786 manual CI follow-up
 
-The [exact batch](docs/ci/TEST-FAILURES.md#48680786-manual-batch) supplies
+The [exact batch](../audits/ci/TEST-FAILURES.md#48680786-manual-batch) supplies
 native build, sanitizer, fuzz and packaging evidence. MSVC startup (RT-087),
 Android API 29 and optional Perl quality remain CI failure. Perl capture
 corrections are Implemented / static and Pending CI tests.
@@ -3131,7 +3149,7 @@ The common locale fixture failures (TF-029-01) are Implemented / static
 and Pending CI tests. API 29 dependency resolution (TF-029-02) blocked
 device evidence. Windows startup RT-087 still reports CI failure, and
 the optional Perl profile has no new execution evidence.
-[Batch inventory](docs/ci/TEST-FAILURES.md#029ffd46-manual-batch)
+[Batch inventory](../audits/ci/TEST-FAILURES.md#029ffd46-manual-batch)
 
 SAF v3 control endpoint and independent Linux/OpenBSD/Perl diagnostic
 phases are Implemented / static and Pending CI tests. Real Binder
@@ -3146,7 +3164,7 @@ Android API 29 validated SAF retirement/death/rebind and stale endpoint
 refusal. Positive cross-process provider cancellation remains Pending.
 RT-087 and the full Perl::Critic profile remain CI failure. Local focused
 Perl corrections and preventive diagnostics are Pending CI tests.
-[Batch inventory](docs/ci/TEST-FAILURES.md#652024d2-manual-batch)
+[Batch inventory](../audits/ci/TEST-FAILURES.md#652024d2-manual-batch)
 
 The Android handshake death fence and deadline review and Debian
 debug-symbol artifact collection are Implemented / static and
@@ -3164,7 +3182,7 @@ cancellation across processes remains Pending. RT-087 and the complete
 Perl::Critic profile remain CI failure. Focused Perl fixture cleanup
 and the SAF interruption-path correction are Implemented / static,
 Pending CI tests.
-[Exact batch](docs/ci/TEST-FAILURES.md#aa78fa46-manual-batch)
+[Exact batch](../audits/ci/TEST-FAILURES.md#aa78fa46-manual-batch)
 
 Debian's per-image DWZ mitigation for CW-029-01 is Implemented / static
 and Pending CI tests. Keep per-image debug information, check both
@@ -3217,7 +3235,7 @@ Implemented / static, Pending CI compilation and Pending CI tests.
 
 ## December 21 parity follow-up
 
-[Approved register](docs/FEATURE-PARITY.md#december-21-follow-up-approval)
+[Approved register](../audits/FEATURE-PARITY.md#december-21-follow-up-approval)
 covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
 PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
 Pending. Track each incremental requirement independently from previously delivered behavior.
@@ -3497,3 +3515,23 @@ for this continuation; historical 4.1.0/earlier runs remain historical only.
 | PARITY-DEC26-12 / PROP-2078 | Implemented / static; Pending CI compilation; Pending CI tests | Local Gentoo/Portage overlay metadata/account/one-service ebuild, Nix/NixOS package+disabled module, GNU Guix package+Shepherd service templates, Windows CHM/runtime-licence/`%APPDATA%` contract and blocked FreeBSD/macOS records; docs/nav/inventory/service checkers and mutation suite updated; no fabricated hashes/manifests/lockfiles/downloads. Residual host `emerge`/`nix-build`/`guix`/installer/runtime validation. |
 | PARITY-DEC26-13 / AUDIT-DEC26 | Implemented / static; Pending CI compilation; Pending CI tests | Static audit fixes: mail MIME `detail::` qualification, NetDb duplicate-order/RAR-protection separation, identity visual checker code-form regex and comment wording, `std::uintmax_t{1}` link counts, focused MSVC Sybil tests; Dec 26 source pins in `tests/check-control-security.cmake` and docs/IPC/process/capability updates. No local dynamic validation. |
 | PARITY-DEC26-14 | Pending | Manual matrix on published commit (Linux/OpenSSL3/4, OpenBSD, Windows, Android JVM/device signer/UI, Validation/sanitizers/fuzz, Packaging/distribution/host templates, Security/metadata/agent, Java interop). Push remains pending while remote CodeQL default setup is configured; no workflow was dispatched. |
+
+## Permanent autonomous development policy synchronization (2026-12-26, static)
+
+| ID | State | Scope and acceptance |
+|---|---|---|
+| GOV-012 | Implemented / static; Pending CI tests | Made the permanent autonomous-development policy explicit in `AGENTS.md` (several read-only reconnaissance subagents for every implementation change including small edits, mandatory TODO/ROADMAP/PROGRESS/AGENTS/skills/compatibility-matrix/Git/historical-`gh` preflight, direct justified implementation and deep refactors, static-only local execution including no project scripts/validators/generators/`-fsyntax-only`, active-prompt-scoped Git/workflow/publication authorization without carryover, latest-stable Java equivalence and bidirectional-evidence boundaries, security non-weakening, US English repository artifacts and Spanish final report, tracking/skill updates, and synchronization barrier). Updated the coordination skill/reference, discovery README, all 18 subsystem skills and affected checklists; extended `tests/check-agent-skills.cmake` and `.agent-knowledge-validator.toml` pins; synchronized `docs/testing.md`, `docs/source-documentation.md`, `docs/ci/SUPERVISOR-APPROVAL.md` and read-only CodeQL observation in `docs/security/github-security.md`. No compiler, configure, CTest, Gradle, sanitizer, fuzzer, project script, validator, workflow dispatch, commit or push ran for this policy increment. |
+| CI-DEC26-PREFLIGHT | Pending | Read-only `gh` preflight on 2026-12-26 confirmed remote CodeQL default setup remains `state=configured` (`actions`, `c-cpp`, `go`, `java-kotlin`, `ruby`, weekly) with successful push run `51827554483` on `3f38dff16`; the `6e9a06989` manual batch showed five successes, failed Android run `51821696306` (`Android JVM unit tests`) and Homebrew run `51821724284` (arm64 metadata verification), and twelve cancellations. Those failures are historical and untriaged by this policy-only prompt; fresh manual CI on a published revision remains required and no workflow was dispatched. |
+
+## I2PTunnel and proxy parity continuation (2026-12-26, static)
+
+All rows are **Implemented / static**, **Pending CI compilation** and
+**Pending CI tests** unless stated otherwise. No compiler, CTest, sanitizer,
+fuzzer, Gradle/device, Java peer, package, validator or workflow was run for
+this continuation.
+
+| ID | State | Scope and acceptance |
+|---|---|---|
+| PARITY-DEC26-15 / CONC-031 | Implemented / static; Pending CI compilation; Pending CI tests | Persistent streaming acceptors have owner tokens and owner-scoped admission/HTTP/rejection policies (`SetAcceptorWithToken`, `SetAcceptorWithPolicy`, `SetAcceptorPolicy`, `RemoveAcceptor(token, clearOwnerPolicy)`). Callback and policy publish atomically; replacement/reset clears owned policy so successors cannot inherit it; `I2PServerTunnel` and SAM STREAM FORWARD/ACCEPT revoke only their exact registration, preserve successors, and SAM clears consumed one-shot tokens before rearm. Start rollback removes only the tunnel's token. Tests extended in `test-i2ptunnel-stop`, `test-streaming-accept-race` and `test-sam-stream-lifecycle`. |
+| PARITY-DEC26-16 / PARITY-019 | Implemented / static; Pending CI compilation; Pending CI tests | HTTP/SOCKS per-section authentication is isolated from global `httpproxy.auth.*`/`socksproxy.auth.*`/`http.auth`; explicit sections read literal dotted `auth.enabled/type/username/password/realm/failuredelay` keys (Basic and Digest) while global proxies and paired `httpbidirserver` retain global behavior. SOCKS gained bounded canonical `ipmapping.<ip>=<domain>` mappings without DNS (malformed exact prefixes fail closed), Java type aliases (`httpclient`, `httpserver`, `sockstunnel`, `socksirctunnel`, `ircserver`), and asynchronous upstream-success response/payload handoff replacing synchronous send with deadline/error checks. Tests extended in `test-proxy-auth` (POSIX loopback async success/coalesced/auth-failure/timeout), `test-socks-resolve` and `test-i2ptunnel-targets` (actual config-load propagation); Java config import, DCC, `proxy.i2p` local pages and per-port outproxies remain open. |
+| PARITY-DEC26-17 / INT-011 | Implemented / static; Prepared / not executed | Added `tests/interop/I2PTunnelExchange.java`, `tests/interop/tunnel-proxy-exchange.sh` and `tests/interop/proxy-service-probe.pl` for isolated netid-42 loopback bidirectional tests: six positive native/Java HTTP proxy/SOCKS/client-tunnel directions and twelve negative loopback/private/documentation-clearnet controls (six per side, no outproxy configured). Java HTTP proxy uses a transient identity (helper leaves `persistentClientKey` unset); bounded failure logs go to stderr. Added manual `build-linux.yml` `tunnel-proxy-interop` job gated by `java_mixed_interop`, `buildI2PTunnelJars` build, shell-syntax registration, Perl/CMake inventory and static pins. Live execution remains pending supervisor-approved manual CI. |
