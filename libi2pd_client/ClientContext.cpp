@@ -13,6 +13,7 @@
  */
 
 #include <fstream>
+#include <charconv>
 #include <set>
 #include <limits>
 #include <type_traits>
@@ -3019,12 +3020,32 @@ namespace client
 							}
 							auto tun = std::make_shared<i2p::proxy::SOCKSProxy> (
 								name, address, port, !outproxy.empty (), outproxy, destinationPort, localDestination,
-								section.second.get ("outproxytype", "auto"));
+								section.second.get ("outproxytype", "auto"), i2p::proxy::ProxyAuthScope::Section);
 							tun->SetIpMappings (ipMappings);
 							if (socksIRC) tun->EnableIRCFilter ();
-							if (section.second.get<bool> ("auth.enabled", false))
-								tun->SetAuth (section.second.get<std::string> ("auth.username", ""),
-									section.second.get<std::string> ("auth.password", ""));
+							using Path = boost::property_tree::ptree::path_type;
+							auto literal = [&section] (const char * key) -> std::optional<std::string>
+							{
+								auto value = section.second.get_optional<std::string> (Path (key, '/'));
+								return value ? std::optional<std::string> (*value) : std::nullopt;
+							};
+							bool authEnabled = false;
+							if (auto value = literal ("auth.enabled"))
+							{
+								const auto setting = ToLowerCopy (*value);
+								if (setting == "true" || setting == "1")
+									authEnabled = true;
+								else if (setting != "false" && setting != "0")
+									throw std::invalid_argument ("Invalid SOCKS auth.enabled");
+							}
+							if (authEnabled)
+							{
+								if (auto authType = literal ("auth.type");
+									authType && ToLowerCopy (*authType) != "basic")
+									throw std::invalid_argument ("Unsupported SOCKS auth.type");
+								tun->SetAuth (literal ("auth.username").value_or (""),
+									literal ("auth.password").value_or (""));
+							}
 							clientTunnel = tun;
 							clientEndpoint = tun->GetLocalEndpoint ();
 						}
@@ -3042,12 +3063,51 @@ namespace client
 							auto tun = std::make_shared<i2p::proxy::HTTPProxy> (
 								name, address, port, outproxy, addresshelper, senduseragent, localDestination,
 								section.second.get<bool> ("outproxyaffinity", false),
-								group ("httpoutproxy"), group ("connectoutproxy"));
+								group ("httpoutproxy"), group ("connectoutproxy"), i2p::proxy::ProxyAuthScope::Section);
 							if (connectOnly) tun->SetConnectOnly ();
 							else if (section.second.get<bool> ("browserreuse", false)) tun->EnableBrowserReuse ();
-							if (section.second.get<bool> ("auth.enabled", false))
-								tun->SetBasicAuth (section.second.get<std::string> ("auth.username", ""),
-									section.second.get<std::string> ("auth.password", ""));
+							using Path = boost::property_tree::ptree::path_type;
+							auto literal = [&section] (const char * key) -> std::optional<std::string>
+							{
+								auto value = section.second.get_optional<std::string> (Path (key, '/'));
+								return value ? std::optional<std::string> (*value) : std::nullopt;
+							};
+							bool authEnabled = false;
+							if (auto value = literal ("auth.enabled"))
+							{
+								const auto setting = ToLowerCopy (*value);
+								if (setting == "true" || setting == "1")
+									authEnabled = true;
+								else if (setting != "false" && setting != "0")
+									throw std::invalid_argument ("Invalid HTTP proxy auth.enabled");
+							}
+							if (authEnabled)
+							{
+								const auto authType = ToLowerCopy (literal ("auth.type").value_or ("basic"));
+								tun->SetAuthRealm (literal ("auth.realm").value_or (std::string (i2p::proxy::HTTP_PROXY_AUTH_REALM)));
+								if (authType == "digest")
+								{
+									tun->SetDigestAuth (literal ("auth.username").value_or (""),
+										literal ("auth.password").value_or (""));
+								}
+								else if (authType == "basic")
+								{
+									tun->SetBasicAuth (literal ("auth.username").value_or (""),
+										literal ("auth.password").value_or (""));
+								}
+								else
+									throw std::invalid_argument ("Unsupported HTTP proxy auth.type");
+								if (auto delay = literal ("auth.failuredelay"))
+								{
+									std::uint32_t milliseconds = 0;
+									const auto parsed = std::from_chars (
+										delay->data (), delay->data () + delay->size (), milliseconds);
+									if (parsed.ec != std::errc () || parsed.ptr != delay->data () + delay->size ()
+										|| milliseconds > i2p::proxy::HTTP_PROXY_AUTH_MAX_FAILURE_DELAY_MS)
+										throw std::invalid_argument ("Invalid HTTP proxy auth.failuredelay");
+									tun->SetAuthFailureDelay (milliseconds);
+								}
+							}
 							if (section.second.get<bool> ("httpgzip", false)) tun->SetHTTPCompression (true);
 							clientTunnel = tun;
 							clientEndpoint = tun->GetLocalEndpoint ();

@@ -774,6 +774,22 @@ namespace proxy
 		std::shared_ptr<OutproxyPool> m_HTTP, m_Connect;
 	};
 
+	/*
+	 * Authentication configuration scope for a proxy listener.
+	 *
+	 * Global loads the process-wide `httpproxy.auth.*` /
+	 * `socksproxy.auth.*` options and, for HTTP, the shared `http.auth`
+	 * account policy. This preserves the built-in proxies and the paired
+	 * `httpbidirserver` listener. Section starts with authentication
+	 * disabled and no global accounts; explicit tunnel sections supply
+	 * their own `auth.*` values through SetBasicAuth()/SetAuth().
+	 */
+	enum class ProxyAuthScope
+	{
+		Global,
+		Section
+	};
+
 	/// HTTP forward proxy listener. Each accepted handler receives the
 	/// local authentication configuration and selects an I2P destination
 	/// or configured outproxy; the base acceptor owns the handler
@@ -784,7 +800,8 @@ namespace proxy
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port, const std::string & outproxy,
 			bool addresshelper, bool senduseragent, std::shared_ptr<i2p::client::ClientDestination> localDestination,
 			bool affinity = false, const std::optional<std::string> & http = {},
-			const std::optional<std::string> & connect = {});
+			const std::optional<std::string> & connect = {},
+			ProxyAuthScope authScope = ProxyAuthScope::Global);
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr)
 			: HTTPProxy (name, address, port, "", true, false, localDestination) { };
@@ -822,18 +839,25 @@ namespace proxy
 		}
 
 		/*
-		 * Local authentication state. The constructor reads
-		 * `httpproxy.auth.type` (basic|digest), `httpproxy.auth.enabled`,
-		 * `httpproxy.auth.username`, `httpproxy.auth.password`,
-		 * `httpproxy.auth.realm` and `httpproxy.auth.failuredelay`; a
-		 * programmatic caller may override the Basic credential with
-		 * SetBasicAuth() before Start() unless accounts are enabled.
-		 * New connections pick up the new
-		 * value; handlers already accepted keep the credential they started
-		 * with.
+		 * Local authentication state. In the default Global scope the
+		 * constructor reads `httpproxy.auth.type` (basic|digest),
+		 * `httpproxy.auth.enabled`, `httpproxy.auth.username`,
+		 * `httpproxy.auth.password`, `httpproxy.auth.realm` and
+		 * `httpproxy.auth.failuredelay`; a programmatic caller may
+		 * override the Basic credential with SetBasicAuth() before
+		 * Start() unless accounts are enabled. New connections pick up
+		 * the new value; handlers already accepted keep the credential
+		 * they started with.
 		 */
 		const ProxyBasicAuth & GetBasicAuth () const { return m_Auth; }
 		void SetBasicAuth (std::string username, std::string password);
+		/// Configure a single local Digest credential for a section.
+		/// Call SetAuthRealm() first when the default realm is not desired.
+		void SetDigestAuth (std::string username, std::string password);
+		/// Validate and set the Basic/Digest realm for future handlers.
+		void SetAuthRealm (std::string realm);
+		/// Set the bounded non-blocking authentication failure delay.
+		void SetAuthFailureDelay (std::uint32_t milliseconds);
 
 		/// Count shared HTTP accounts. Zero means no active policy.
 		static size_t AccountCount ();
@@ -857,6 +881,8 @@ namespace proxy
 		const char * GetName () const override { return m_Name.c_str (); }
 
 	private:
+		/// Load process-wide authentication and `http.auth` accounts.
+		void ConfigureGlobalAuth ();
 		std::string m_Name;
 		const OutproxyGroups m_Routes;
 		bool m_Addresshelper;

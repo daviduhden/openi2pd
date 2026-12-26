@@ -524,7 +524,8 @@ namespace proxy
 		SOCKSServer (const std::string & name, const std::string & address, uint16_t port, bool outEnable,
 			const std::string & outAddress, uint16_t outPort,
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr,
-			std::string_view outType = "auto");
+			std::string_view outType = "auto",
+			ProxyAuthScope authScope = ProxyAuthScope::Global);
 		~SOCKSServer () { };
 
 		/// Set only before publishing the listener. Restricts the
@@ -563,9 +564,12 @@ namespace proxy
 		std::size_t GetResolvedAddressCount () const { return m_ResolveCache.Size (); }
 
 		/*
-		 * Local SOCKS5 authentication state. The constructor reads
-		 * `socksproxy.auth.enabled`, `socksproxy.auth.username` and
-		 * `socksproxy.auth.password`; handlers snapshot it when accepted.
+		 * Local SOCKS5 authentication state. In the default Global scope
+		 * the constructor reads `socksproxy.auth.enabled`,
+		 * `socksproxy.auth.username` and `socksproxy.auth.password`;
+		 * explicit tunnel sections use Section scope and configure only
+		 * their own `auth.*` values through SetAuth(). Handlers snapshot
+		 * the state when accepted.
 		 */
 		const SOCKSUserPassAuth & GetAuth () const { return m_Auth; }
 		void SetAuth (std::string username, std::string password);

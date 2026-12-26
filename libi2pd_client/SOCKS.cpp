@@ -2105,7 +2105,8 @@ namespace proxy
 
 	SOCKSServer::SOCKSServer (const std::string & name, const std::string & address, uint16_t port, bool outEnable,
 		const std::string & outAddress, uint16_t outPort,
-		std::shared_ptr<i2p::client::ClientDestination> localDestination, std::string_view outType)
+		std::shared_ptr<i2p::client::ClientDestination> localDestination, std::string_view outType,
+		ProxyAuthScope authScope)
 		: TCPIPAcceptor (
 			  address, port, localDestination ? localDestination : i2p::client::context.GetSharedLocalDestination ())
 		, m_Name (name)
@@ -2118,30 +2119,36 @@ namespace proxy
 		i2p::crypto::FillRandomBytes (resolveKey);
 		m_ResolveCache.SetKey (resolveKey);
 
-		// Local SOCKS5 authentication. Keys (see libi2pd/Config.cpp):
+		// Local SOCKS5 authentication in Global scope. Keys (see
+		// libi2pd/Config.cpp):
 		//   socksproxy.auth.enabled  - require RFC 1929 credentials
 		//   socksproxy.auth.username - accepted username, 1..255 bytes
 		//   socksproxy.auth.password - accepted password, 1..255 bytes
 		// An enabled listener with an empty or oversized field denies every
 		// client (fail closed), and SOCKS4 is rejected while it is enabled.
-		bool authEnabled = false;
-		i2p::config::GetOption ("socksproxy.auth.enabled", authEnabled);
-		std::string authUsername;
-		std::string authPassword;
-		i2p::config::GetOption ("socksproxy.auth.username", authUsername);
-		i2p::config::GetOption ("socksproxy.auth.password", authPassword);
-		m_Auth.enabled = authEnabled;
-		m_Auth.username = std::move (authUsername);
-		m_Auth.password = std::move (authPassword);
-		if (m_Auth.enabled)
+		// Explicit tunnel sections use Section scope and never inherit
+		// these process-wide values.
+		if (authScope == ProxyAuthScope::Global)
 		{
-			if (m_Auth.HasUsableCredentials ())
-				LogPrint (eLogInfo, "SOCKS: Local username/password authentication enabled for ", m_Name);
-			else
-				LogPrint (eLogCritical,
-					"SOCKS: socksproxy.auth.enabled is set but socksproxy.auth.username/password are "
-					"empty or longer than ",
-					SOCKS_AUTH_MAX_FIELD_SIZE, " bytes; every request will be rejected");
+			bool authEnabled = false;
+			i2p::config::GetOption ("socksproxy.auth.enabled", authEnabled);
+			std::string authUsername;
+			std::string authPassword;
+			i2p::config::GetOption ("socksproxy.auth.username", authUsername);
+			i2p::config::GetOption ("socksproxy.auth.password", authPassword);
+			m_Auth.enabled = authEnabled;
+			m_Auth.username = std::move (authUsername);
+			m_Auth.password = std::move (authPassword);
+			if (m_Auth.enabled)
+			{
+				if (m_Auth.HasUsableCredentials ())
+					LogPrint (eLogInfo, "SOCKS: Local username/password authentication enabled for ", m_Name);
+				else
+					LogPrint (eLogCritical,
+						"SOCKS: socksproxy.auth.enabled is set but socksproxy.auth.username/password are "
+						"empty or longer than ",
+						SOCKS_AUTH_MAX_FIELD_SIZE, " bytes; every request will be rejected");
+			}
 		}
 	}
 

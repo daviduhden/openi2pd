@@ -13,19 +13,34 @@
  *
  */
 
+#include <array>
 #include <cassert>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <future>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
+#include <boost/asio.hpp>
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+#include <boost/asio/local/stream_protocol.hpp>
+#endif
+
+#include "Config.h"
+#include "Destination.h"
 #include "HTTP.h"
 #include "I2PService.h"
 #include "HTTPProxy.h"
+#include "Identity.h"
 #include "SOCKS.h"
+#include "io-context-drain.h"
 
 namespace
 {
@@ -114,6 +129,156 @@ ProxyBasicAuth MakeAuth (std::string user, std::string password)
 	auth.username = std::move (user);
 	auth.password = std::move (password);
 	return auth;
+}
+
+void SetStringOption (const char * name, const std::string & value)
+{
+	i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false));
+}
+
+void SetBoolOption (const char * name, bool value)
+{
+	i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false));
+}
+
+struct ProxyAuthFixture
+{
+	boost::asio::io_context service;
+	std::shared_ptr<i2p::client::ClientDestination> destination;
+
+	ProxyAuthFixture ()
+	{
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD,
+			true);
+		destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	}
+
+	~ProxyAuthFixture ()
+	{
+		service.stop ();
+		destination->Stop ();
+		destination.reset ();
+		i2p::test::DrainReadyHandlers (service);
+	}
+};
+
+void TestProxyAuthScopeMatrix ()
+{
+	ProxyAuthFixture fixture;
+
+	SetBoolOption ("httpproxy.auth.enabled", true);
+	SetStringOption ("httpproxy.auth.type", "basic");
+	SetStringOption ("httpproxy.auth.username", "global-http");
+	SetStringOption ("httpproxy.auth.password", "global-http-pass");
+	SetStringOption ("httpproxy.auth.realm", "global-realm");
+	SetStringOption ("httpproxy.auth.failuredelay", "250");
+	SetBoolOption ("httpproxy.auth.accounts", false);
+
+	// Global scope (built-in proxy and paired httpbidirserver) keeps
+	// reading httpproxy.auth.*.
+	{
+		i2p::proxy::HTTPProxy global ("global-http", "127.0.0.1", 0, "", false, false, fixture.destination);
+		assert (global.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::Basic);
+		assert (global.GetBasicAuth ().IsEnabled ());
+		assert (global.GetBasicAuth ().username == "global-http");
+		assert (global.GetBasicAuth ().password == "global-http-pass");
+		assert (global.GetAuthRealm () == "global-realm");
+		assert (global.GetAuthFailureDelayMs () == 250);
+	}
+
+	// A section with auth.enabled=false starts unauthenticated and does
+	// not inherit global credentials, realm or failure delay.
+	{
+		i2p::proxy::HTTPProxy section ("section-http", "127.0.0.1", 0, "", false, false, fixture.destination,
+			false, std::nullopt, std::nullopt, i2p::proxy::ProxyAuthScope::Section);
+		assert (section.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::None);
+		assert (!section.GetBasicAuth ().IsEnabled ());
+		assert (section.GetBasicAuth ().username.empty ());
+		assert (section.GetBasicAuth ().password.empty ());
+		assert (section.GetAuthRealm () == HTTP_PROXY_AUTH_REALM);
+		assert (section.GetAuthFailureDelayMs () == 0);
+
+		// auth.enabled=true with section credentials uses only those.
+		section.SetAuthRealm ("section-realm");
+		section.SetAuthFailureDelay (120);
+		section.SetBasicAuth ("section-http", "section-http-pass");
+		assert (section.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::Basic);
+		assert (section.GetBasicAuth ().IsEnabled ());
+		assert (section.GetBasicAuth ().username == "section-http");
+		assert (section.GetBasicAuth ().password == "section-http-pass");
+		assert (section.GetAuthRealm () == "section-realm");
+		assert (section.GetAuthFailureDelayMs () == 120);
+
+		i2p::proxy::HTTPProxy digestSection ("section-digest", "127.0.0.1", 0, "", false, false,
+			fixture.destination, false, std::nullopt, std::nullopt,
+			i2p::proxy::ProxyAuthScope::Section);
+		digestSection.SetAuthRealm ("digest-realm");
+		digestSection.SetDigestAuth ("digest-user", "digest-pass");
+		assert (digestSection.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::Digest);
+		assert (digestSection.GetDigestAuth ());
+		assert (digestSection.GetDigestAuth ()->HasUsableCredentials ());
+		assert (digestSection.GetAuthRealm () == "digest-realm");
+	}
+
+	// Conflicting global account configuration must not affect a section
+	// listener or block its explicit Basic credential. Global scope still
+	// rejects the conflicting configuration as before.
+	SetBoolOption ("httpproxy.auth.accounts", true);
+	SetStringOption ("httpproxy.auth.username", "conflict");
+	{
+		bool rejected = false;
+		try
+		{
+			i2p::proxy::HTTPProxy global ("global-accounts", "127.0.0.1", 0, "", false, false,
+				fixture.destination);
+		}
+		catch (const std::invalid_argument &)
+		{
+			rejected = true;
+		}
+		assert (rejected);
+	}
+	{
+		i2p::proxy::HTTPProxy section ("section-accounts", "127.0.0.1", 0, "", false, false,
+			fixture.destination, false, std::nullopt, std::nullopt, i2p::proxy::ProxyAuthScope::Section);
+		assert (section.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::None);
+		assert (!section.GetBasicAuth ().IsEnabled ());
+		section.SetBasicAuth ("section-http", "section-http-pass");
+		assert (section.GetAuthScheme () == i2p::proxy::ProxyAuthScheme::Basic);
+		assert (section.GetBasicAuth ().username == "section-http");
+	}
+
+	SetBoolOption ("socksproxy.auth.enabled", true);
+	SetStringOption ("socksproxy.auth.username", "global-socks");
+	SetStringOption ("socksproxy.auth.password", "global-socks-pass");
+	{
+		i2p::proxy::SOCKSServer global ("global-socks", "127.0.0.1", 0, false, "", 0, fixture.destination);
+		assert (global.GetAuth ().IsEnabled ());
+		assert (global.GetAuth ().username == "global-socks");
+		assert (global.GetAuth ().password == "global-socks-pass");
+	}
+	{
+		i2p::proxy::SOCKSServer section ("section-socks", "127.0.0.1", 0, false, "", 0,
+			fixture.destination, "auto", i2p::proxy::ProxyAuthScope::Section);
+		assert (!section.GetAuth ().IsEnabled ());
+		assert (section.GetAuth ().username.empty ());
+		assert (section.GetAuth ().password.empty ());
+		section.SetAuth ("section-socks", "section-socks-pass");
+		assert (section.GetAuth ().IsEnabled ());
+		assert (section.GetAuth ().username == "section-socks");
+		assert (section.GetAuth ().password == "section-socks-pass");
+		i2p::proxy::SocksIpMapping mappings;
+		assert (mappings.Add ("192.0.2.1", "mapped.i2p"));
+		section.SetIpMappings (mappings);
+		assert (section.GetIpMappings ().Lookup ("192.0.2.1") == "mapped.i2p");
+	}
+
+	for (const char * name : { "httpproxy.auth.enabled", "httpproxy.auth.type", "httpproxy.auth.username",
+			 "httpproxy.auth.password", "httpproxy.auth.realm", "httpproxy.auth.failuredelay",
+			 "httpproxy.auth.accounts", "socksproxy.auth.enabled", "socksproxy.auth.username",
+			 "socksproxy.auth.password" })
+		i2p::config::m_Options.erase (name);
 }
 
 void TestConstantTimeComparison ()
@@ -927,6 +1092,7 @@ void TestDigestCredentialParser ()
 int main ()
 {
 	TestConstantTimeComparison ();
+	TestProxyAuthScopeMatrix ();
 	TestHttpBasicAccepted ();
 	TestHttpBasicRejected ();
 	TestHttpNotConfiguredAndFailClosed ();

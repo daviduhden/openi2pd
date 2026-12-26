@@ -3541,7 +3541,8 @@ namespace proxy
 	HTTPProxy::HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 		const std::string & outproxy, bool addresshelper, bool senduseragent,
 		std::shared_ptr<i2p::client::ClientDestination> localDestination, bool affinity,
-		const std::optional<std::string> & http, const std::optional<std::string> & connect)
+		const std::optional<std::string> & http, const std::optional<std::string> & connect,
+		ProxyAuthScope authScope)
 		: TCPIPAcceptor (
 			  address, port, localDestination ? localDestination : i2p::client::context.GetSharedLocalDestination ())
 		, m_Name (name)
@@ -3549,16 +3550,22 @@ namespace proxy
 		, m_Addresshelper (addresshelper)
 		, m_UserAgents (ConfiguredUserAgents (senduseragent))
 	{
+		if (authScope == ProxyAuthScope::Global) ConfigureGlobalAuth ();
+	}
+
+	void HTTPProxy::ConfigureGlobalAuth ()
+	{
 		// Local HTTP proxy authentication. Keys (see libi2pd/Config.cpp):
-		//   httpproxy.auth.enabled     - require credentials on this listener
-		//   httpproxy.auth.type        - `basic` (default) or `digest`
-		//   httpproxy.auth.username    - accepted username, 1..255 bytes
-		//   httpproxy.auth.password    - accepted password, 1..255 bytes
-		//   httpproxy.auth.realm       - Digest realm, default "openi2pd"
+		//   httpproxy.auth.enabled      - require credentials on this listener
+		//   httpproxy.auth.type         - `basic` (default) or `digest`
+		//   httpproxy.auth.username     - accepted username, 1..255 bytes
+		//   httpproxy.auth.password     - accepted password, 1..255 bytes
+		//   httpproxy.auth.realm        - Digest realm, default "openi2pd"
 		//   httpproxy.auth.failuredelay - non-blocking delay before 407, ms
 		// An enabled listener with an empty or oversized field, an unknown
 		// scheme, or invalid realm denies every request (fail closed) instead
-		// of exposing an open proxy.
+		// of exposing an open proxy. Only Global scope reads these keys; an
+		// explicit tunnel section must not inherit them or the accounts.
 		bool authEnabled = false;
 		i2p::config::GetOption ("httpproxy.auth.enabled", authEnabled);
 		std::string authType = "basic";
@@ -3678,13 +3685,55 @@ namespace proxy
 		m_Auth.username = std::move (username);
 		m_Auth.password = std::move (password);
 		// An explicit programmatic credential selects Basic; a Digest
-		// configuration is installed only through the constructor.
+		// configuration is installed only through the constructor or
+		// SetDigestAuth().
 		m_DigestAuth.reset ();
 		m_AuthScheme = ProxyAuthScheme::Basic;
 		if (!m_Auth.HasUsableCredentials ())
 			LogPrint (eLogCritical,
 				"HTTPProxy: Local authentication configured without usable credentials; every request will be "
 				"rejected");
+	}
+
+	void HTTPProxy::SetDigestAuth (std::string username, std::string password)
+	{
+		if (m_DigestAuth && m_DigestAuth->UsesAccounts ())
+			throw std::invalid_argument ("HTTP account policy cannot be overridden");
+		CleanseString (m_Auth.password);
+		m_Auth.enabled = false;
+		m_Auth.username.clear ();
+		m_Auth.password.clear ();
+		auto digest = std::make_shared<ProxyDigestAuth> ();
+		digest->enabled = true;
+		digest->username = std::move (username);
+		digest->password = std::move (password);
+		digest->realm = m_AuthRealm;
+		if (!digest->Prepare ())
+			LogPrint (eLogCritical,
+				"HTTPProxy: Digest authentication configured without usable credentials or realm; every request "
+				"will be rejected");
+		m_DigestAuth = std::move (digest);
+		m_AuthScheme = ProxyAuthScheme::Digest;
+	}
+
+	void HTTPProxy::SetAuthRealm (std::string realm)
+	{
+		if (m_DigestAuth && m_DigestAuth->UsesAccounts ())
+			throw std::invalid_argument ("HTTP account policy cannot be overridden");
+		if (realm.empty () || realm.size () > 64)
+			throw std::invalid_argument ("Invalid HTTP proxy authentication realm");
+		for (const char ch : realm)
+			if (ch == '"' || ch == '\\' || ch == ',' || static_cast<unsigned char> (ch) < 0x20
+				|| static_cast<unsigned char> (ch) == 0x7f)
+				throw std::invalid_argument ("Invalid HTTP proxy authentication realm");
+		m_AuthRealm = std::move (realm);
+	}
+
+	void HTTPProxy::SetAuthFailureDelay (std::uint32_t milliseconds)
+	{
+		if (milliseconds > HTTP_PROXY_AUTH_MAX_FAILURE_DELAY_MS)
+			throw std::invalid_argument ("Invalid HTTP proxy authentication failure delay");
+		m_AuthFailureDelayMs = milliseconds;
 	}
 
 	OutproxyGroups::OutproxyGroups (const std::string & common, bool affinity,
