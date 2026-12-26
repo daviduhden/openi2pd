@@ -14,6 +14,8 @@
  */
 
 #include <algorithm>
+#include <charconv>
+#include <limits>
 #include <cstdio>
 #include <cstdlib>
 #include <iostream>
@@ -23,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <system_error>
 #if defined(_WIN32)
 // GetStdHandle/GetFileType/SetLastError/WriteFile for the inherited
 // standard-handle informational path; the SDK macros come from the
@@ -49,6 +52,24 @@ namespace config
 {
 	options_description m_OptionsDesc;
 	variables_map m_Options;
+
+	std::optional<int> ParseBandwidthLimit (std::string_view text) noexcept
+	{
+		if (text.empty ()) return std::nullopt;
+		std::uint64_t value = 0;
+		const auto end = text.data () + text.size ();
+		const auto [suffix, error] = std::from_chars (text.data (), end, value);
+		if (error != std::errc{}) return std::nullopt;
+		const auto unit = text.substr (static_cast<std::size_t> (suffix - text.data ()));
+		std::uint64_t scale = 1;
+		if (unit == "b") value /= 1000;
+		else if (unit == "mb") scale = 1000;
+		else if (unit == "gb") scale = 1000000;
+		else if (!unit.empty () && unit != "kb") return std::nullopt;
+		constexpr std::uint64_t maxLimit = (std::numeric_limits<int>::max) ();
+		if (!value || value > maxLimit / scale) return std::nullopt;
+		return static_cast<int> (value * scale);
+	}
 
 #if defined(_WIN32)
 #define path_to_file(file) "%appdata%\\i2pd\\" #file
@@ -130,7 +151,7 @@ namespace config
 			"trafficarchive", bool_switch ()->default_value (false),
 			"Keep local six-hour and daily traffic averages. Disable and restart to purge") (
 			"bandwidth", value<std::string> ()->default_value (""),
-			"Transit traffic bandwidth limit: integer in KBps or letters: L (32), O (256), P (2048), X (>9000)") (
+			"Router bandwidth in KB/s or class: K (12), L (48), M (64), N (128), O (256), P (2048), X (1000000)") (
 			"transport.inboundkib", value<uint32_t> ()->default_value (0), "Receive budget in KiB/s (0 unlimited)") (
 			"transport.outboundkib", value<uint32_t> ()->default_value (0), "Send budget in KiB/s (0 unlimited)") (
 			"transport.burstkib", value<uint32_t> ()->default_value (DEFAULT_TRANSPORT_BURST_KIB),

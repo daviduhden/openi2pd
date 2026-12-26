@@ -611,10 +611,11 @@ namespace tunnel
 					i2p::util::Mapping buildOptions;
 					buildOptions.FromBuffer (clearText + SHORT_REQUEST_RECORD_TUNNEL_BUILD_OPTIONS_OFFSET,
 						SHORT_REQUEST_RECORD_CLEAR_TEXT_SIZE - SHORT_REQUEST_RECORD_TUNNEL_BUILD_OPTIONS_OFFSET);
-					uint32_t bw = 0, bwLimit = 0, bwUse = 0;
+					uint32_t bw = 0, bwUse = 0;
+					uint64_t bwLimit = 0;
 					if (buildOptions.Get (TRANSIT_TUNNEL_MINIMUM_BANDWIDTH, bw))
 					{
-						bwLimit = static_cast<uint32_t> (i2p::context.GetBandwidthLimit () * 1024); // in bytes
+						bwLimit = i2p::context.GetBandwidthLimit () * 1024;
 						bwUse = i2p::transport::transports.GetTransitBandwidth ();
 						if ((uint64_t)bw * 1024 + bwUse
 							> bwLimit) // bw comes from the request, 32-bit product overflows
@@ -623,15 +624,13 @@ namespace tunnel
 					if (!retCode && buildOptions.Get (TRANSIT_TUNNEL_REQUESTED_BANDWIDTH, bw))
 					{
 						if (!bwLimit)
-							bwLimit = static_cast<uint32_t> (i2p::context.GetBandwidthLimit () * 1024); // in bytes
+							bwLimit = i2p::context.GetBandwidthLimit () * 1024;
 						if (!bwUse) bwUse = i2p::transport::transports.GetTransitBandwidth ();
 						if (bwUse < bwLimit)
 						{
-							availableBandwidth = bwLimit - bwUse;
-							if ((uint64_t)bw * 1024 > availableBandwidth)
-								availableBandwidth /= 1024;
-							else
-								availableBandwidth = bw; // reply with requested bandwidth
+							// Bound by the request before narrowing to the wire field.
+							availableBandwidth = static_cast<uint32_t> (
+								std::min<uint64_t> (bw, (bwLimit - bwUse) / 1024));
 						}
 						else
 							retCode = 30;

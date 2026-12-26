@@ -15,7 +15,9 @@
 #define CONFIG_H
 
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <boost/program_options/options_description.hpp>
 #include <boost/program_options/variables_map.hpp>
 
@@ -36,6 +38,10 @@ namespace config
 {
 	extern boost::program_options::variables_map m_Options;
 	inline constexpr std::uint32_t DEFAULT_TRANSPORT_BURST_KIB = 256;
+
+	/// Parse a positive numeric router limit in KB/s. Class letters
+	/// are handled separately. Reject sub-unit and oversized rates.
+	std::optional<int> ParseBandwidthLimit (std::string_view text) noexcept;
 
 	/// Bounds for addressbook.updateintervalhours, in hours.
 	inline constexpr int ADDRESSBOOK_UPDATE_INTERVAL_HOURS_MIN = 1;

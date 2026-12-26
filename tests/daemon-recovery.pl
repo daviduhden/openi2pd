@@ -428,16 +428,18 @@ sub exercise_upgrade {
     # Keep the clean-install and damaged-key controls independent.
     $data = "$root/upgrade";
     mkdir $data, 0700 or die "cannot create upgrade directory\n";
-    write_fixture( "$data/i2pd.conf", "# Preserve operator settings\nipv4 = true\n" );
+    write_fixture( "$data/i2pd.conf", "# Preserve operator settings\nbandwidth = 137\n" );
     my %snapshot = ( 'i2pd.conf' => fingerprint("$data/i2pd.conf") );
-    start_ready( 'baseline', $previous );
+    my $baseline_log = start_ready( 'baseline', $previous );
+    await_marker( 'Bandwidth set to 137 KBps', $baseline_log );
     shutdown_cleanly('baseline');
     for my $file (qw(router.keys ntcp2.keys ssu2.keys)) {
         $snapshot{$file} = fingerprint("$data/$file");
     }
     check_snapshot( \%snapshot );
     for my $phase (qw(upgrade upgraded-restart)) {
-        start_ready($phase);
+        my $log = start_ready($phase);
+        await_marker( 'Bandwidth set to 137 KBps', $log );
         check_snapshot( \%snapshot );
         shutdown_cleanly($phase);
         check_snapshot( \%snapshot );

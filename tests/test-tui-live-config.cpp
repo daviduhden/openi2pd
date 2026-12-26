@@ -362,6 +362,15 @@ void TestPreviewAndApply ()
 
 int main ()
 {
+	using i2p::config::ParseBandwidthLimit;
+	assert (ParseBandwidthLimit ("48") == 48);
+	assert (ParseBandwidthLimit ("1999b") == 1);
+	assert (ParseBandwidthLimit ("256kb") == 256);
+	assert (ParseBandwidthLimit ("100mb") == 100000);
+	assert (ParseBandwidthLimit ("2147gb") == 2147000000);
+	assert (ParseBandwidthLimit ("2147483647000b") == 2147483647);
+	for (const auto value : {"", "0", "999b", "-1", "1kb!", "2148gb", "2147483648", "18446744073709551616b"})
+		assert (!ParseBandwidthLimit (value));
 	char arg0[] = "test-tui-live-config";
 	char * argv[] = { arg0 };
 	i2p::config::Init ();
