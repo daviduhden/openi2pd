@@ -3746,6 +3746,12 @@ namespace stream
 		m_HTTPConfig = config;
 	}
 
+	bool StreamingDestination::IsHTTPRejectionPredicateSet () const
+	{
+		std::lock_guard lock (m_AcceptorMutex);
+		return m_HTTPRejection != nullptr;
+	}
+
 	namespace
 	{
 		std::string BuildJava429Response (uint32_t retryAfter)
@@ -4879,18 +4885,39 @@ namespace stream
 		return true;
 	}
 
+	StreamingDestination::AcceptorToken StreamingDestination::AllocateAcceptorToken ()
+	{
+		AcceptorToken token = m_NextAcceptorToken.fetch_add (1);
+		if (!token) token = m_NextAcceptorToken.fetch_add (1);
+		return token;
+	}
+
 	StreamingDestination::Acceptor StreamingDestination::SetAcceptor (const Acceptor & acceptor)
 	{
-		// Copy before touching the live registration. Posting can
-		// fail after publication. Keep the same admission lock
-		// until the wake is queued or the previous owner restored.
-		// post never invokes the handler inline.
+		Acceptor replaced;
+		SetAcceptorWithToken (acceptor, &replaced);
+		// Hand the previous registration back: the caller owns exactly
+		// what it displaced and can tell whether it took over another
+		// tunnel's acceptor.
+		return replaced;
+	}
+
+	StreamingDestination::AcceptorToken StreamingDestination::SetAcceptorWithToken (
+		const Acceptor & acceptor, Acceptor * replacedOut)
+	{
+		// Copy and allocate before touching the live registration.
+		// Posting can fail after publication. Keep the same admission
+		// lock until the wake is queued or the previous owner and token
+		// are restored. post never invokes the handler inline.
 		Acceptor prepared (acceptor);
+		const AcceptorToken token = prepared ? AllocateAcceptorToken () : 0;
 		Acceptor replaced;
 		{
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+			const AcceptorToken previousToken = m_AcceptorToken;
 			replaced.swap (m_Acceptor);
 			m_Acceptor.swap (prepared);
+			m_AcceptorToken = token;
 			if (m_Acceptor)
 			{
 				try
@@ -4901,14 +4928,138 @@ namespace stream
 				catch (...)
 				{
 					m_Acceptor.swap (replaced);
+					m_AcceptorToken = previousToken;
 					throw;
 				}
 			}
+			// A successor without its own policy must not inherit an
+			// earlier owner's admission or rejection rules, including one
+			// whose token was removed earlier without clearing it.
+			if (m_AcceptorPolicyOwned)
+			{
+				ClearAcceptorPolicyLocked ();
+				m_AcceptorPolicyOwned = false;
+			}
 		}
-		// Hand the previous registration back: the caller owns exactly what
-		// it displaced and can tell whether it took over another tunnel's
-		// acceptor.
-		return replaced;
+		if (replacedOut) *replacedOut = std::move (replaced);
+		return token;
+	}
+
+	StreamingDestination::Acceptor StreamingDestination::GetAcceptor () const
+	{
+		std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+		return m_Acceptor;
+	}
+
+	StreamingDestination::AcceptorToken StreamingDestination::GetAcceptorToken () const
+	{
+		std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+		return m_AcceptorToken;
+	}
+
+	void StreamingDestination::ApplyAcceptorPolicyLocked (
+		std::shared_ptr<const AdmissionPredicate> admission, bool authenticateAdmission,
+		std::shared_ptr<const HTTPRejectionPredicate> http, HTTPRejectionConfig config,
+		std::optional<StreamAdmission> rejectionAction)
+	{
+		m_AdmissionPredicate = std::move (admission);
+		m_AuthenticateAdmission = authenticateAdmission;
+		m_HTTPRejection = std::move (http);
+		m_HTTPConfig = std::move (config);
+		if (rejectionAction)
+		{
+			m_RejectionAction = *rejectionAction;
+			m_RejectionActionOverride = true;
+		}
+		else
+		{
+			m_RejectionActionOverride = false;
+			m_RejectionAction = m_DestinationRejectionPolicy.action;
+		}
+	}
+
+	bool StreamingDestination::SetAcceptorPolicy (AcceptorToken token, const AcceptorPolicy & policy)
+	{
+		if (!token) return false;
+		// Prepare copies before locking: allocation or copy failure
+		// leaves the installed owner and policy untouched.
+		std::shared_ptr<const AdmissionPredicate> admission;
+		if (policy.admission)
+			admission = std::make_shared<const AdmissionPredicate> (policy.admission);
+		std::shared_ptr<const HTTPRejectionPredicate> http;
+		if (policy.httpAllow)
+			http = std::make_shared<const HTTPRejectionPredicate> (policy.httpAllow);
+		HTTPRejectionConfig config (policy.httpConfig);
+		std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+		if (!m_Acceptor || m_AcceptorToken != token) return false;
+		ApplyAcceptorPolicyLocked (std::move (admission), policy.authenticateAdmission, std::move (http),
+			std::move (config), policy.rejectionAction);
+		m_AcceptorPolicyOwned = true;
+		return true;
+	}
+
+	StreamingDestination::AcceptorToken StreamingDestination::SetAcceptorWithPolicy (
+		const Acceptor & acceptor, const AcceptorPolicy & policy, Acceptor * replacedOut)
+	{
+		// Prepare every fallible copy/allocation before touching the live
+		// registration. The callback and its policy become visible under
+		// the same admission lock, so a SYN cannot observe one without the
+		// other.
+		Acceptor prepared (acceptor);
+		const AcceptorToken token = prepared ? AllocateAcceptorToken () : 0;
+		std::shared_ptr<const AdmissionPredicate> admission;
+		if (policy.admission)
+			admission = std::make_shared<const AdmissionPredicate> (policy.admission);
+		std::shared_ptr<const HTTPRejectionPredicate> http;
+		if (policy.httpAllow)
+			http = std::make_shared<const HTTPRejectionPredicate> (policy.httpAllow);
+		HTTPRejectionConfig config (policy.httpConfig);
+		Acceptor replaced;
+		{
+			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+			const AcceptorToken previousToken = m_AcceptorToken;
+			replaced.swap (m_Acceptor);
+			m_Acceptor.swap (prepared);
+			m_AcceptorToken = token;
+			if (m_Acceptor)
+			{
+				try
+				{
+					auto self = shared_from_this ();
+					boost::asio::post (m_Owner->GetService (), [self] () { self->DispatchPendingIncoming (); });
+				}
+				catch (...)
+				{
+					m_Acceptor.swap (replaced);
+					m_AcceptorToken = previousToken;
+					throw;
+				}
+			}
+			if (token)
+			{
+				ApplyAcceptorPolicyLocked (std::move (admission), policy.authenticateAdmission, std::move (http),
+					std::move (config), policy.rejectionAction);
+				m_AcceptorPolicyOwned = true;
+			}
+			else
+			{
+				if (m_AcceptorPolicyOwned) ClearAcceptorPolicyLocked ();
+				m_AcceptorPolicyOwned = false;
+			}
+		}
+		if (replacedOut) *replacedOut = std::move (replaced);
+		return token;
+	}
+
+	void StreamingDestination::ClearAcceptorPolicyLocked ()
+	{
+		m_AdmissionPredicate = nullptr;
+		m_AuthenticateAdmission = false;
+		m_HTTPRejection = nullptr;
+		m_HTTPConfig = HTTPRejectionConfig { };
+		m_RejectionActionOverride = false;
+		m_RejectionAction = m_DestinationRejectionPolicy.action;
+		m_AcceptorPolicyOwned = false;
 	}
 
 	void StreamingDestination::SetAdmissionPredicate (const AdmissionPredicate & predicate, bool authenticate)
@@ -4938,8 +5089,11 @@ namespace stream
 		Acceptor persistent;
 		{
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+			const bool ownedPolicy = m_AcceptorPolicyOwned;
 			persistent = std::move (m_Acceptor);
 			m_Acceptor = nullptr;
+			m_AcceptorToken = 0;
+			if (ownedPolicy) ClearAcceptorPolicyLocked ();
 			registrations.reserve (m_ArmedAcceptors.size ());
 			// Newest first, the order the old lazy AcceptOnce chain unwound in.
 			for (auto it = m_ArmedAcceptors.rbegin (); it != m_ArmedAcceptors.rend (); ++it)
@@ -4962,12 +5116,36 @@ namespace stream
 
 	bool StreamingDestination::RemoveAcceptor (AcceptorToken token)
 	{
-		std::lock_guard<std::mutex> lock (m_AcceptorMutex);
-		auto it = std::find_if (m_ArmedAcceptors.begin (), m_ArmedAcceptors.end (),
-			[token] (const AcceptorRegistration & registration) { return registration.id == token; });
-		if (it == m_ArmedAcceptors.end ()) return false;
-		m_ArmedAcceptors.erase (it);
-		return true;
+		return RemoveAcceptor (token, false);
+	}
+
+	bool StreamingDestination::RemoveAcceptor (AcceptorToken token, bool clearOwnerPolicy)
+	{
+		if (!token) return false;
+		Acceptor persistent;
+		bool removed = false;
+		{
+			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
+			auto it = std::find_if (m_ArmedAcceptors.begin (), m_ArmedAcceptors.end (),
+				[token] (const AcceptorRegistration & registration) { return registration.id == token; });
+			if (it != m_ArmedAcceptors.end ())
+			{
+				m_ArmedAcceptors.erase (it);
+				return true;
+			}
+			if (m_Acceptor && m_AcceptorToken == token)
+			{
+				persistent = std::move (m_Acceptor);
+				m_Acceptor = nullptr;
+				m_AcceptorToken = 0;
+				if (clearOwnerPolicy) ClearAcceptorPolicyLocked ();
+				removed = true;
+			}
+		}
+		// Complete the removed persistent callback outside the lock. A
+		// stale token never touches a successor or its policy.
+		if (removed && persistent) persistent (nullptr);
+		return removed;
 	}
 
 	StreamingDestination::Acceptor StreamingDestination::TakeArmedAcceptorForTesting (AcceptorToken token)
@@ -5073,8 +5251,7 @@ namespace stream
 
 	StreamingDestination::AcceptorToken StreamingDestination::AcceptOnce (const Acceptor & acceptor)
 	{
-		AcceptorToken token = m_NextAcceptorToken.fetch_add (1);
-		if (!token) token = m_NextAcceptorToken.fetch_add (1);
+		AcceptorToken token = AllocateAcceptorToken ();
 		{
 			// Publish the registration before returning: a concurrent SYN on the
 			// service thread either sees it or the posted dispatch below feeds a

@@ -15,6 +15,7 @@
 #include <cassert>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 
 #include <boost/asio.hpp>
 
@@ -146,5 +147,246 @@ int main ()
 	assert (!destination.RemoveAcceptor (firstToken + 1000));
 
 	f.service.poll ();
+
+	// Persistent acceptor ownership: a token identifies exactly one
+	// registration, stale tokens cannot revoke or rewrite a
+	// successor, and owner-scoped policy publication/revocation is
+	// atomic.
+	{
+		using i2p::stream::StreamAdmission;
+		using i2p::stream::StreamingDestination;
+		Fixture owned;
+		auto & ownedDestination = *owned.destination;
+		i2p::data::IdentHash peer;
+		peer.Fill (0x5a);
+
+		int firstResets = 0;
+		auto first = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream> stream)
+			{
+				if (!stream) ++firstResets;
+			});
+		assert (first != 0);
+		assert (ownedDestination.GetAcceptorToken () == first);
+		assert (ownedDestination.GetAcceptor ());
+
+		// Legacy SetAcceptor keeps its previous return contract
+		// while advancing the persistent ownership token.
+		int secondResets = 0;
+		auto displaced = ownedDestination.SetAcceptor (
+			[&] (std::shared_ptr<Stream> stream)
+			{
+				if (!stream) ++secondResets;
+			});
+		assert (displaced);
+		assert (firstResets == 0 && secondResets == 0);
+		auto second = ownedDestination.GetAcceptorToken ();
+		assert (second != 0 && second != first);
+
+		using Policy = StreamingDestination::AcceptorPolicy;
+		Policy allowPolicy;
+		allowPolicy.rejectionAction = StreamAdmission::eReset;
+		allowPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t)
+		{
+			return StreamAdmission::eAllow;
+		};
+		assert (ownedDestination.SetAcceptorPolicy (second, allowPolicy));
+		assert (ownedDestination.IsAdmissionPredicateSet ());
+		assert (ownedDestination.EvaluateAdmissionForTesting (peer) == StreamAdmission::eAllow);
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eReset);
+		assert (!ownedDestination.IsHTTPRejectionPredicateSet ());
+
+		Policy dropPolicy;
+		dropPolicy.rejectionAction = StreamAdmission::eDrop;
+		dropPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t)
+		{
+			return StreamAdmission::eDrop;
+		};
+		dropPolicy.httpAllow = [] (const i2p::data::IdentHash &, uint16_t) { return true; };
+		dropPolicy.httpConfig.kind = i2p::stream::HTTPRejectionConfig::Kind::e503;
+		// The stale first token cannot rewrite or remove the
+		// successor.
+		assert (!ownedDestination.SetAcceptorPolicy (first, dropPolicy));
+		assert (!ownedDestination.RemoveAcceptor (first, true));
+		assert (ownedDestination.IsAcceptorSet ());
+		assert (ownedDestination.GetAcceptorToken () == second);
+		assert (ownedDestination.EvaluateAdmissionForTesting (peer) == StreamAdmission::eAllow);
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eReset);
+		assert (!ownedDestination.IsHTTPRejectionPredicateSet ());
+
+		// The current owner publishes admission, HTTP and rejection
+		// policy together, and its removal clears all of them outside
+		// the lock.
+		bool callbackSawCleared = false;
+		int clearResets = 0;
+		Policy dropAndHttp;
+		dropAndHttp.rejectionAction = StreamAdmission::eDrop;
+		dropAndHttp.admission = [] (const i2p::data::IdentHash &, uint16_t)
+		{
+			return StreamAdmission::eDrop;
+		};
+		dropAndHttp.httpAllow = [] (const i2p::data::IdentHash &, uint16_t) { return true; };
+		auto owner = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream> stream)
+			{
+				if (!stream)
+				{
+					++clearResets;
+					callbackSawCleared = !ownedDestination.IsAcceptorSet ();
+				}
+			});
+		assert (owner != 0 && owner != second);
+		assert (ownedDestination.SetAcceptorPolicy (owner, dropAndHttp));
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eDrop);
+		assert (ownedDestination.EvaluateAdmissionForTesting (peer) == StreamAdmission::eDrop);
+		assert (ownedDestination.IsHTTPRejectionPredicateSet ());
+
+		// A token-returning replacement reports the displaced
+		// callback.
+		StreamingDestination::Acceptor replacedPersistent;
+		int successorResets = 0;
+		auto successor = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream> stream)
+			{
+				if (!stream)
+				{
+					++successorResets;
+					callbackSawCleared = !ownedDestination.IsAcceptorSet ();
+				}
+			},
+			&replacedPersistent);
+		assert (successor != 0 && successor != owner);
+		assert (replacedPersistent);
+		assert (!ownedDestination.RemoveAcceptor (owner, true));
+		assert (ownedDestination.IsAcceptorSet ());
+		assert (ownedDestination.GetAcceptorToken () == successor);
+		// A disparate legacy successor without a policy does not inherit
+		// the displaced owner's admission or rejection rules.
+		assert (!ownedDestination.IsAdmissionPredicateSet ());
+		assert (!ownedDestination.IsHTTPRejectionPredicateSet ());
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eReset);
+		assert (clearResets == 0);
+
+		Policy successorPolicy;
+		successorPolicy.rejectionAction = StreamAdmission::eReset;
+		successorPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t)
+		{
+			return StreamAdmission::eAllow;
+		};
+		assert (ownedDestination.SetAcceptorPolicy (successor, successorPolicy));
+		assert (!ownedDestination.SetAcceptorPolicy (owner, dropAndHttp));
+		assert (ownedDestination.EvaluateAdmissionForTesting (peer) == StreamAdmission::eAllow);
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eReset);
+		assert (!ownedDestination.IsHTTPRejectionPredicateSet ());
+
+		// Atomic acceptor+policy publication closes the window where a SYN
+		// could observe a new callback with the displaced policy.
+		StreamingDestination::Acceptor atomicReplaced;
+		Policy atomicPolicy = dropAndHttp;
+		atomicPolicy.rejectionAction = StreamAdmission::eDrop;
+		auto atomicOwner = ownedDestination.SetAcceptorWithPolicy (
+			[&] (std::shared_ptr<Stream> stream)
+			{
+				if (!stream)
+				{
+					++clearResets;
+					callbackSawCleared = !ownedDestination.IsAcceptorSet ();
+				}
+			},
+			atomicPolicy, &atomicReplaced);
+		assert (atomicOwner != 0 && atomicOwner != successor);
+		assert (atomicReplaced);
+		assert (ownedDestination.GetAcceptorToken () == atomicOwner);
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eDrop);
+		assert (ownedDestination.EvaluateAdmissionForTesting (peer) == StreamAdmission::eDrop);
+		assert (ownedDestination.IsHTTPRejectionPredicateSet ());
+		assert (!ownedDestination.SetAcceptorPolicy (successor, allowPolicy));
+		assert (ownedDestination.RemoveAcceptor (atomicOwner, true));
+		assert (clearResets == 1 && callbackSawCleared);
+		assert (!ownedDestination.IsAcceptorSet ());
+		assert (ownedDestination.GetAcceptorToken () == 0);
+		assert (!ownedDestination.GetAcceptor ());
+		assert (!ownedDestination.IsAdmissionPredicateSet ());
+		assert (!ownedDestination.IsHTTPRejectionPredicateSet ());
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eReset);
+
+		// Revocation without policy clearing preserves the policy for an
+		// explicit reset, but a later owner installed without its own policy
+		// cannot inherit it.
+		auto preservedOwner = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream>) {});
+		assert (preservedOwner != 0);
+		assert (ownedDestination.SetAcceptorPolicy (preservedOwner, dropAndHttp));
+		assert (ownedDestination.RemoveAcceptor (preservedOwner, false));
+		assert (!ownedDestination.IsAcceptorSet ());
+		assert (ownedDestination.IsAdmissionPredicateSet ());
+		assert (ownedDestination.IsHTTPRejectionPredicateSet ());
+		auto replacementOwner = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream>) {});
+		assert (replacementOwner != 0 && replacementOwner != preservedOwner);
+		assert (!ownedDestination.IsAdmissionPredicateSet ());
+		assert (!ownedDestination.IsHTTPRejectionPredicateSet ());
+		assert (ownedDestination.GetRejectionAction () == StreamAdmission::eReset);
+		assert (ownedDestination.RemoveAcceptor (replacementOwner, true));
+
+		// Armed one-shot registrations and the persistent token live
+		// in the same token space and revoking one never disturbs the
+		// other.
+		int armedCalls = 0;
+		auto armed = ownedDestination.AcceptOnce (
+			[&] (std::shared_ptr<Stream> stream)
+			{
+				if (stream) ++armedCalls;
+			});
+		auto persistent = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream>) {});
+		assert (armed != 0 && persistent != 0 && armed != persistent);
+		assert (ownedDestination.RemoveAcceptor (persistent, true));
+		assert (ownedDestination.IsAcceptorSet ());
+		assert (ownedDestination.GetNumArmedAcceptorsForTesting () == 1);
+		assert (ownedDestination.GetAcceptorToken () == 0);
+		assert (armedCalls == 0);
+		assert (ownedDestination.RemoveAcceptor (armed));
+		assert (!ownedDestination.IsAcceptorSet ());
+
+		// Clearing with an empty acceptor returns the displaced
+		// callback and leaves no token; copy failure rolls back to the
+		// live owner/token.
+		auto volatileOwner = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream>) {});
+		assert (volatileOwner != 0);
+		StreamingDestination::Acceptor cleared;
+		assert (ownedDestination.SetAcceptorWithToken (nullptr, &cleared) == 0);
+		assert (cleared);
+		assert (!ownedDestination.IsAcceptorSet ());
+		assert (ownedDestination.GetAcceptorToken () == 0);
+
+		auto stable = ownedDestination.SetAcceptorWithToken (
+			[&] (std::shared_ptr<Stream>) {});
+		assert (stable != 0);
+		struct CopyFailure
+		{
+			CopyFailure () = default;
+			CopyFailure (CopyFailure &&) noexcept = default;
+			CopyFailure (const CopyFailure &) { throw std::runtime_error ("acceptor copy"); }
+			void operator() (std::shared_ptr<Stream>) const {}
+		};
+		const StreamingDestination::Acceptor failing { CopyFailure { } };
+		bool failed = false;
+		try
+		{
+			ownedDestination.SetAcceptorWithToken (failing);
+		}
+		catch (const std::runtime_error &)
+		{
+			failed = true;
+		}
+		assert (failed);
+		assert (ownedDestination.IsAcceptorSet ());
+		assert (ownedDestination.GetAcceptorToken () == stable);
+		assert (ownedDestination.RemoveAcceptor (stable, true));
+		assert (!ownedDestination.IsAcceptorSet ());
+	}
+
 	return 0;
 }

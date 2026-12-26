@@ -922,6 +922,20 @@ namespace stream
 		// silently disable another tunnel's acceptor without knowing about
 		// it.
 		Acceptor SetAcceptor (const Acceptor & acceptor);
+		// Installs a persistent acceptor and returns the non-zero
+		// ownership token identifying it. An empty acceptor clears the
+		// current registration and returns zero. Copy and dispatch-post
+		// failures leave the previous acceptor and token untouched; a
+		// displaced callback, when requested, is returned outside the
+		// lock. Replacing or clearing an acceptor clears any owner-scoped
+		// policy that was installed for the displaced persistent owner.
+		AcceptorToken SetAcceptorWithToken (
+			const Acceptor & acceptor, Acceptor * replaced = nullptr);
+		// Snapshot of the current persistent acceptor, if any.
+		Acceptor GetAcceptor () const;
+		// Current persistent acceptor token, or zero when none is
+		// installed.
+		AcceptorToken GetAcceptorToken () const;
 		// Remove every armed acceptor (one-shot registrations first, then the
 		// persistent one). Each registration is completed with nullptr so a
 		// waiter such as a SAM socket cannot hang forever.
@@ -939,9 +953,35 @@ namespace stream
 		/// validates peer and port after SYN authentication. Clearing
 		/// it disables HTTP for subsequent attempts.
 		using HTTPRejectionPredicate = std::function<bool (const i2p::data::IdentHash &, uint16_t)>;
+		/// Owner-scoped policy published atomically with a persistent
+		/// acceptor token. An empty predicate clears that predicate; a
+		/// missing rejection action removes the per-port override.
+		struct AcceptorPolicy
+		{
+			std::optional<StreamAdmission> rejectionAction;
+			HTTPRejectionPredicate httpAllow;
+			HTTPRejectionConfig httpConfig;
+			AdmissionPredicate admission;
+			bool authenticateAdmission = false;
+		};
+		// Atomically publishes owner-scoped policy only while `token`
+		// still identifies the current persistent acceptor. Returns false
+		// and leaves the successor's policy untouched when the token is
+		// stale. Copies are prepared before locking and no callback runs
+		// locked.
+		bool SetAcceptorPolicy (AcceptorToken token, const AcceptorPolicy & policy);
+		// Atomically installs a persistent acceptor and publishes its
+		// owner-scoped policy under one lock, closing the SYN admission
+		// window between callback replacement and policy replacement.
+		// Copy and dispatch-post failures leave the previous acceptor,
+		// token and policy untouched.
+		AcceptorToken SetAcceptorWithPolicy (
+			const Acceptor & acceptor, const AcceptorPolicy & policy,
+			Acceptor * replaced = nullptr);
 		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, bool unavailable = false);
 		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, const HTTPRejectionConfig & config);
 		void ResetHTTPRejectionPredicate () { SetHTTPRejectionPredicate ({}); }
+		bool IsHTTPRejectionPredicateSet () const;
 		// Fallback action for a refused SYN. Java
 		// i2ptunnel's `limitAction` selects `drop` (silence) or `reset` (one
 		// signed RESET); the default keeps the historical RESET. Explicit
@@ -962,10 +1002,19 @@ namespace stream
 		// registration owns every object it needs, so a late invocation after
 		// the caller gave up cannot touch a dead stack frame.
 		AcceptorToken AcceptOnce (const Acceptor & acceptor);
-		// Unlinks one armed registration. Returns false when it was already
-		// consumed for delivery or removed, so the caller knows that a
-		// delivery may be in flight.
+		// Unlinks one armed registration or revokes the persistent
+		// acceptor only when `token` identifies the current owner. A
+		// persistent removal completes its callback with nullptr outside
+		// the lock. Returns false when the token was consumed, removed or
+		// replaced, so the caller knows a delivery may be in flight.
 		bool RemoveAcceptor (AcceptorToken token);
+		// Persistent revocation with optional owner-policy clearing in
+		// one critical section. A stale token changes nothing, including
+		// the successor's admission, HTTP and rejection policy. When
+		// `clearOwnerPolicy` is false an owner-scoped policy remains
+		// installed until ResetAcceptor() or a later acceptor replaces
+		// it; those paths never let a new owner inherit it.
+		bool RemoveAcceptor (AcceptorToken token, bool clearOwnerPolicy);
 		// Blocking accept for the C API. On timeout this unlinks exactly its
 		// own registration (RemoveAcceptor), so other armed acceptors keep
 		// working; the wait state lives on the heap and outlives the caller's
@@ -1034,6 +1083,12 @@ namespace stream
 		void DispatchPendingIncoming ();
 		bool AddPendingIncomingStream (std::shared_ptr<Stream> stream, bool * admitted = nullptr);
 		AcceptorToken ArmSyncAccept (const std::shared_ptr<SyncAcceptState> & state);
+		AcceptorToken AllocateAcceptorToken ();
+		void ApplyAcceptorPolicyLocked (
+			std::shared_ptr<const AdmissionPredicate> admission, bool authenticateAdmission,
+			std::shared_ptr<const HTTPRejectionPredicate> http, HTTPRejectionConfig config,
+			std::optional<StreamAdmission> rejectionAction);
+		void ClearAcceptorPolicyLocked ();
 		// Service thread only.
 		SynAdmissionDecision DecideSynAdmissionDetail (uint32_t receiveStreamID,
 			i2p::garlic::ECIESX25519AEADRatchetSession * from,
@@ -1156,6 +1211,8 @@ namespace stream
 			Acceptor acceptor;
 		};
 		Acceptor m_Acceptor;
+		AcceptorToken m_AcceptorToken = 0;
+		bool m_AcceptorPolicyOwned = false;
 		std::shared_ptr<const AdmissionPredicate> m_AdmissionPredicate;
 		bool m_AuthenticateAdmission = false;
 		std::shared_ptr<const HTTPRejectionPredicate> m_HTTPRejection;
