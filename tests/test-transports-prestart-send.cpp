@@ -540,6 +540,14 @@ void CheckTrustedRouterSnapshot ()
 
 int main ()
 {
+	using i2p::transport::BandwidthCongestion;
+	using i2p::transport::SampleBandwidth;
+	static_assert (SampleBandwidth (15000, 15000) == 1000);
+	static_assert (SampleBandwidth (UINT64_C (1) << 32, 1000) == UINT32_MAX);
+	static_assert (SampleBandwidth (UINT64_MAX, 300000) == UINT32_MAX);
+	static_assert (BandwidthCongestion (50U << 20, 50U << 20) == 100);
+	static_assert (BandwidthCongestion (75U << 20, 50U << 20) == 150);
+	static_assert (BandwidthCongestion (0, 0) == 100);
 	i2p::util::OperationLatencyTestAccess::Check ();
 	i2p::transport::PeerLookupTestAccess::Check ();
 	i2p::transport::EphemeralSupplierTestAccess::Check ();

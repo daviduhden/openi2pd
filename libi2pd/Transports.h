@@ -518,6 +518,22 @@ namespace transport
 	const int BAN_LIST_CLEANUP_INTERVAL_VARIANCE = 20; // in seconds
 
 	const int TRAFFIC_SAMPLE_COUNT = 301; // seconds
+	/// Convert a counter difference to bytes per second. Saturate
+	/// the 32-bit telemetry field instead of wrapping to idle.
+	constexpr uint32_t SampleBandwidth (uint64_t bytes, uint64_t elapsedMs) noexcept
+	{
+		if (!elapsedMs) return 0;
+		if (bytes > UINT64_MAX / 1000) return UINT32_MAX;
+		return static_cast<uint32_t> (std::min<uint64_t> (UINT32_MAX, bytes * 1000 / elapsedMs));
+	}
+
+	/// Keep overloads above 100 percent visible to admission policy.
+	/// Nonzero limits are whole KB/s converted to bytes per second.
+	constexpr uint64_t BandwidthCongestion (uint32_t rate, uint64_t limit) noexcept
+	{
+		return limit ? uint64_t { CONGESTION_LEVEL_FULL } * rate / limit : CONGESTION_LEVEL_FULL;
+	}
+
 	struct TrafficSample
 	{
 		uint64_t Timestamp;
@@ -750,7 +766,8 @@ namespace transport
 		void HandlePeerTestTimer (const boost::system::error_code & ecode);
 		void HandleUpdateBandwidthTimer (const boost::system::error_code & ecode);
 		void HandleBanListCleanupTimer (const boost::system::error_code & ecode);
-		void UpdateBandwidthValues (int interval, uint32_t & in, uint32_t & out, uint32_t & transit);
+		void UpdateBandwidthValues (int interval, std::atomic<uint32_t> & in, std::atomic<uint32_t> & out,
+			std::atomic<uint32_t> & transit);
 
 		void DetectExternalIP ();
 
@@ -813,12 +830,12 @@ namespace transport
 		TransportBudget m_InBudget, m_OutBudget;
 		int m_TrafficSamplePtr;
 
-		// Bandwidth per second
-		uint32_t m_InBandwidth, m_OutBandwidth, m_TransitBandwidth;
+		// Each rate is sampled independently by other threads.
+		std::atomic<uint32_t> m_InBandwidth, m_OutBandwidth, m_TransitBandwidth;
 		// Bandwidth during last 15 seconds
-		uint32_t m_InBandwidth15s, m_OutBandwidth15s, m_TransitBandwidth15s;
+		std::atomic<uint32_t> m_InBandwidth15s, m_OutBandwidth15s, m_TransitBandwidth15s;
 		// Bandwidth during last 5 minutes
-		uint32_t m_InBandwidth5m, m_OutBandwidth5m, m_TransitBandwidth5m;
+		std::atomic<uint32_t> m_InBandwidth5m, m_OutBandwidth5m, m_TransitBandwidth5m;
 
 		/* which router families to trust for first hops */
 		std::vector<i2p::data::FamilyID> m_TrustedFamilies;

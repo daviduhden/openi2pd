@@ -433,6 +433,25 @@ namespace transport
 			}
 		}
 
+		uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
+		// Totals survive restart. Seed every window from one snapshot
+		// so the previous run is never billed as new traffic.
+		const auto received = m_TotalReceivedBytes.load ();
+		const auto sent = m_TotalSentBytes.load ();
+		const auto forwarded = m_TotalTransitTransmittedBytes.load ();
+		for (int i = 0; i < TRAFFIC_SAMPLE_COUNT; i++)
+		{
+			m_TrafficSamples[i].Timestamp = ts - (TRAFFIC_SAMPLE_COUNT - i - 1) * 1000;
+			m_TrafficSamples[i].TotalReceivedBytes = received;
+			m_TrafficSamples[i].TotalSentBytes = sent;
+			m_TrafficSamples[i].TotalTransitTransmittedBytes = forwarded;
+		}
+		m_TrafficSamplePtr = TRAFFIC_SAMPLE_COUNT - 1;
+		m_History.Reset ();
+		m_InBandwidth = m_OutBandwidth = m_TransitBandwidth = 0;
+		m_InBandwidth15s = m_OutBandwidth15s = m_TransitBandwidth15s = 0;
+		m_InBandwidth5m = m_OutBandwidth5m = m_TransitBandwidth5m = 0;
+
 		// Every member a handler can observe (both servers, the bound
 		// addresses and the MTU) is published before the transports thread
 		// exists. A handler left over from the previous instance therefore
@@ -447,17 +466,6 @@ namespace transport
 
 		m_PeerCleanupTimer->expires_after (std::chrono::seconds (5 * SESSION_CREATION_TIMEOUT));
 		m_PeerCleanupTimer->async_wait (std::bind (&Transports::HandlePeerCleanupTimer, this, std::placeholders::_1));
-
-		uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
-		for (int i = 0; i < TRAFFIC_SAMPLE_COUNT; i++)
-		{
-			m_TrafficSamples[i].Timestamp = ts - (TRAFFIC_SAMPLE_COUNT - i - 1) * 1000;
-			m_TrafficSamples[i].TotalReceivedBytes = 0;
-			m_TrafficSamples[i].TotalSentBytes = 0;
-			m_TrafficSamples[i].TotalTransitTransmittedBytes = 0;
-		}
-		m_TrafficSamplePtr = TRAFFIC_SAMPLE_COUNT - 1;
-		m_History.Reset ();
 
 		m_UpdateBandwidthTimer->expires_after (std::chrono::seconds (1));
 		m_UpdateBandwidthTimer->async_wait (
@@ -551,7 +559,8 @@ namespace transport
 		}
 	}
 
-	void Transports::UpdateBandwidthValues (int interval, uint32_t & in, uint32_t & out, uint32_t & transit)
+	void Transports::UpdateBandwidthValues (int interval, std::atomic<uint32_t> & in, std::atomic<uint32_t> & out,
+		std::atomic<uint32_t> & transit)
 	{
 		TrafficSample & sample1 = m_TrafficSamples[m_TrafficSamplePtr];
 		TrafficSample & sample2
@@ -563,10 +572,10 @@ namespace transport
 				eLogError, "Transports: Backward clock jump detected, got ", delta, " instead of ", interval * 1000);
 			return;
 		}
-		in = static_cast<uint32_t> ((sample1.TotalReceivedBytes - sample2.TotalReceivedBytes) * 1000 / delta);
-		out = static_cast<uint32_t> ((sample1.TotalSentBytes - sample2.TotalSentBytes) * 1000 / delta);
-		transit = static_cast<uint32_t> (
-			(sample1.TotalTransitTransmittedBytes - sample2.TotalTransitTransmittedBytes) * 1000 / delta);
+		const auto elapsed = static_cast<uint64_t> (delta);
+		in = SampleBandwidth (sample1.TotalReceivedBytes - sample2.TotalReceivedBytes, elapsed);
+		out = SampleBandwidth (sample1.TotalSentBytes - sample2.TotalSentBytes, elapsed);
+		transit = SampleBandwidth (sample1.TotalTransitTransmittedBytes - sample2.TotalTransitTransmittedBytes, elapsed);
 	}
 
 	void Transports::HandleUpdateBandwidthTimer (const boost::system::error_code & ecode)
@@ -611,16 +620,16 @@ namespace transport
 		uint32_t tbw;
 		if (longTerm)
 		{
-			bw = std::max (m_InBandwidth5m, m_OutBandwidth5m);
+			bw = std::max (m_InBandwidth5m.load (), m_OutBandwidth5m.load ());
 			tbw = m_TransitBandwidth5m;
 		}
 		else
 		{
-			bw = std::max (m_InBandwidth15s, m_OutBandwidth15s);
+			bw = std::max (m_InBandwidth15s.load (), m_OutBandwidth15s.load ());
 			tbw = m_TransitBandwidth;
 		}
-		auto bwCongestionLevel = CONGESTION_LEVEL_FULL * bw / bwLimit;
-		auto tbwCongestionLevel = CONGESTION_LEVEL_FULL * tbw / tbwLimit;
+		auto bwCongestionLevel = BandwidthCongestion (bw, bwLimit);
+		auto tbwCongestionLevel = BandwidthCongestion (tbw, tbwLimit);
 		return static_cast<int> (std::max (bwCongestionLevel, tbwCongestionLevel));
 	}
 
