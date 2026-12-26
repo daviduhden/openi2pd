@@ -15,13 +15,13 @@ Glossary
 An internal component in i2pd that manages service destinations for the I2P network, mapping Base64 hashes to human-readable names (e.g., .i2p domains). Destinations can be added manually or via subscriptions to hosts.txt files.
 
 `Base32 (B32) / Base64 (B64)`  
-A Base32 address (which always ends with .b32.i2p) is a hash of a Base64 destination. For services on the I2P network, the Base64 hash is often mapped to an .i2p domain in the addressbook.
+A conventional .b32.i2p address encodes the hash of the binary Destination. Base64 encodes the full Destination. An address book maps names to destinations.
 
 `BOB`  
 BOB (Basic Open Bridge) is a simple application-to-router protocol that is still supported in i2pd.
 
 `Destination`  
-The unique cryptographic identity of the inbound endpoint of a tunnel providing access to a service on the I2P network, represented as a Base32 or Base64 hash of the public key. Equivalent to an IP address and port.
+A cryptographic endpoint for an application. Its private keys allow the owner to keep the same identity across tunnel changes.
 
 `Eepsite`  
 A website hosted on the I2P network. In i2pd, you can host one by configuring an HTTP server tunnel in tunnels.conf and pointing it to your local web server.

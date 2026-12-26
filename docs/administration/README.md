@@ -1,0 +1,131 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+-->
+
+# Administering a router
+
+Use this guide for an installed router. For a personal instance, see
+[running openi2pd](../user-guide/run.md). For a new host, first choose
+an [installation method](../user-guide/install.md#supported-platforms).
+The executable and service names retain the spelling `i2pd`.
+
+## Identify the instance
+
+Before changing a service, find the account that owns its process and
+the arguments passed at startup. For example, on systemd use
+`systemctl cat i2pd.service` to see the unit and local overrides. Inspect
+the output privately. Explicit options can override file settings.
+
+| Installation | Account and state | Configuration and access |
+|---|---|---|
+| Packaged Linux service | `i2pd`, usually group `i2pd`, state in `/var/lib/i2pd` | `/etc/i2pd/i2pd.conf`, `/etc/i2pd/tunnels.conf`. The systemd unit reads additional files from `/etc/i2pd/tunnels.conf.d`. |
+| OpenBSD port template | `_i2pd`, login class `i2pd`, state in `/var/i2pd` | Use the installed rc.d arguments. The template contains paths that the port substitutes during installation. |
+| Personal Unix process | Login user, normally `~/.i2pd` | The default files live in the data directory. An explicit `--datadir` changes the lookup root. |
+| [Linux Homebrew](../packaging/HOMEBREW.md) | Login user, under the Homebrew prefix | Check prefix-relative `etc/i2pd` and `var` paths before moving the service. |
+| [Windows](../packaging/WINDOWS.md) | Desktop user or separately configured service account | Desktop state normally lives in `%APPDATA%\i2pd`. Check the service arguments before using a desktop profile. |
+
+Keep site configuration administrator-owned and readable by the intended
+service. Give only the owner access to private state directories (0700)
+and secret files (0600) on Unix. A separate worker may own its delegated
+directory. Avoid recursive permission changes. The default TUI socket
+under the data directory grants administrative access. Protect it like a
+credential. Keep PID files in a private directory owned by the daemon.
+The packaged systemd unit creates `/run/i2pd` on startup.
+
+## Operate one service manager
+
+Use the row matching the installed service. The examples assume the
+standard service name and, for s6, a live directory at `/run/service/i2pd`.
+Use the appropriate administrative account for system services.
+
+| Manager | Start | Inspect | Stop |
+|---|---|---|---|
+| systemd | `sudo systemctl start i2pd` | `systemctl status i2pd` | `sudo systemctl stop i2pd` |
+| GNU Shepherd | `sudo herd start i2pd` | `sudo herd status i2pd` | `sudo herd stop i2pd` |
+| OpenRC | `sudo rc-service i2pd start` | `sudo rc-service i2pd status` | `sudo rc-service i2pd stop` |
+| runit | `sudo sv up i2pd` | `sudo sv status i2pd` | `sudo sv down i2pd` |
+| s6 | `sudo s6-svc -u /run/service/i2pd` | `sudo s6-svstat /run/service/i2pd` | `sudo s6-svc -d /run/service/i2pd` |
+| s6-rc | `sudo s6-rc -u change i2pd` | `s6-rc -a list` | `sudo s6-rc -d change i2pd` |
+| dinit | `sudo dinitctl start i2pd` | `dinitctl status i2pd` | `sudo dinitctl stop i2pd` |
+| SysVinit | `sudo service i2pd start` | `sudo service i2pd status` | `sudo service i2pd stop` |
+| OpenBSD rc.d | `doas rcctl start i2pd` | `doas rcctl check i2pd` | `doas rcctl stop i2pd` |
+| Windows Service (if registered) | `Start-Service i2pdService` | `Get-Service i2pdService` | `Stop-Service i2pdService` |
+| Linux Homebrew as the login user | `brew services start openi2pd` | `brew services info openi2pd` | `brew services stop openi2pd` |
+
+The Windows installer does not register a service. The current build
+excludes [FreeBSD](../packaging/FREEBSD.md) and [macOS](../packaging/MACOS.md).
+There is no supported FreeBSD rc.d or macOS launchd recipe.
+
+After startup, inspect the log and connect to the TUI as the daemon user.
+For packaged Linux defaults use `sudo -u i2pd i2pd-tui --service`. On
+OpenBSD use `doas -u _i2pd i2pd-tui --service` when the client is installed.
+Check for connected peers and established exploratory tunnels. A successful
+start command alone cannot confirm network readiness.
+
+For a restart use the manager's restart action or stop, wait for the daemon
+and workers to exit, then start. Allow the service's full stop budget.
+The systemd and OpenBSD definitions allow 660 seconds including a possible
+600-second transit drain. See the [manager matrix](../service-management.md#manager-matrix)
+for signal behavior, supervision differences and boot integration.
+
+## Change configuration and monitor resources
+
+1. Save a private copy of the active file. Make one change using the
+   [configuration reference](../user-guide/configuration.md). For example,
+   `bandwidth = O` selects 256 KB/s and `share = 50` assigns up to half
+   of the limit to transit traffic. Both belong before the first section.
+2. Restart after main file changes. For changes confined to existing
+   [tunnel files](../user-guide/tunnels.md), use the manager's tunnel reload
+   action, for example `sudo systemctl reload i2pd`. A new filesystem path
+   can require a full restart to update sandbox access.
+3. Check effective settings in the TUI and look for rejected entries or
+   listener errors. If behavior changes unexpectedly, restore the saved
+   copy and repeat the same restart or reload.
+4. For systemd, use `journalctl -u i2pd.service -f` to follow startup.
+   Its explicit `--log=stdout` overrides a file sink in the configuration.
+   Other packages may use syslog or private files. After file rotation,
+   request a log reopen with SIGUSR1 on the main Unix process. See
+   [service logging and overrides](../service-management.md#systemd).
+5. If logs show descriptor exhaustion, inspect both the service's limit
+   and `limits.openfiles`. The daemon cannot raise its soft limit above
+   the existing hard limit. Avoid collecting core dumps on shared storage.
+   Remove temporary debug settings after investigation.
+
+## Network and storage boundaries
+
+Expose only the intended peer ports. NTCP2 uses TCP and SSU2 uses UDP.
+Review IPv4 and IPv6 separately, including the configured local addresses,
+advertised ports, upstream NAT and any UPnP mappings. Keep proxies, SAM,
+I2CP and I2PControl local unless you have a separate protected access plan.
+A router port forward should never include these client listeners.
+
+Enable optional workers only after checking their [capabilities](../security/process-capabilities.md),
+identities and filesystem roots. In particular, isolated logging on Unix
+requires a suitable file or syslog sink. Check the service command line
+for a forced stdout sink. Treat a worker refusal as a failed operation.
+Before retrying a write after a lost reply, inspect the resulting state.
+See the [security model](../security/threat-model.md), [OpenBSD policy](../security/openbsd-validation.md),
+[AppArmor](../packaging/APPARMOR.md) and [SELinux](../packaging/SELINUX.md).
+
+## Backup, migration and removal
+
+Before an upgrade or move, follow the [backup and recovery checklist](../user-guide/install.md#upgrade-and-recovery).
+Keep an encrypted offline copy of configuration, all state and external
+payloads. Record separate mounts, worker roots, local service overrides and
+file ownership. Exclude live sockets and PID files from a restore. Never
+delete a lock file to bypass a live owner. Start only one copy of an
+identity. Verify destination continuity, tunnel status and access to
+existing payloads before retiring the old host.
+
+If startup fails, check the selected directory, ownership, available
+space, worker diagnostics and configuration syntax before restoring the
+matching binary and backup. A new identity after a move can indicate
+a different data directory. Stop the new instance before troubleshooting.
+
+To retire an installation, first stop and disable the service. On Debian,
+`sudo apt remove i2pd i2pd-tui` preserves configuration and router data.
+**Purge can delete router data.** Check [Debian removal behavior](../service-management.md#debian-and-ubuntu)
+before cleaning up. On other platforms use the original installer or
+package manager. Review retained state and backups separately before
+deleting keys or payloads.

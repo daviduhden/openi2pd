@@ -29,7 +29,24 @@ repo_url: https://github.com/daviduhden/openi2pd
 
 nav:
   - Home: index.md
-  - Fork documentation:
+  - User Guide:
+      - Getting started: user-guide/getting-started.md
+      - Installing: user-guide/install.md
+      - Running: user-guide/run.md
+      - Service management: service-management.md
+      - Configuring: user-guide/configuration.md
+      - Terminal interface: user-guide/terminal-interface.md
+      - Client services: user-guide/services.md
+      - Android: user-guide/android.md
+      - Torrents: user-guide/torrents.md
+      - Troubleshooting: user-guide/troubleshooting.md
+      - I2P tunnels: user-guide/tunnels.md
+      - Browser proxy auto-configuration: user-guide/proxy-pac.md
+      - Family: user-guide/family.md
+      - FAQ: user-guide/FAQ.md
+  - Glossary: glossary.md
+  - Administration: administration/README.md
+  - Technical reference:
       - Branding:
           - Overview: branding/README.md
           - Logo usage: branding/logo-usage.md
@@ -110,15 +127,6 @@ nav:
       - Attribution audit: attribution-audit.md
       - Rebranding audit: REBRANDING.md
       - Upstream synchronization: upstream-sync.md
-  - User Guide:
-      - Installing: user-guide/install.md
-      - Running: user-guide/run.md
-      - Service management: service-management.md
-      - Configuring: user-guide/configuration.md
-      - I2P tunnels: user-guide/tunnels.md
-      - Browser proxy auto-configuration: user-guide/proxy-pac.md
-      - Family: user-guide/family.md
-      - FAQ: user-guide/FAQ.md
   - Packaging:
       - Overview: packaging/README.md
       - Debian: packaging/DEBIAN.md
@@ -155,7 +163,7 @@ nav:
       - RetroShare: tutorials/retroshare.md
       - Yggdrasil-only mode: tutorials/yggdrasil-only-mode.md
       - Encrypted LeaseSet2: tutorials/blinded-addresse.md
-      - Glossary: tutorials/glossary.md
+      - Additional terms: tutorials/glossary.md
   - Tools:
       - Overview: tools/README.md
       - Provenance and inventory: tools/provenance.md
