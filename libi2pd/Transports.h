@@ -762,6 +762,22 @@ namespace transport
 			const i2p::data::IdentHash & ident, std::list<std::shared_ptr<i2p::I2NPMessage>> & msgs);
 		bool ConnectToPeer (const i2p::data::IdentHash & ident, std::shared_ptr<Peer> peer, size_t bytes = 0);
 		void SetPriority (std::shared_ptr<Peer> peer);
+		// Stop joins the executor, but a completed wait may still be
+		// queued when Start restarts it. Only this run may rearm.
+		template <typename Handler> auto BindRunTimer (Handler handler)
+		{
+			const std::weak_ptr<PeerEventTarget> target = m_LifetimeToken;
+			const auto generation = m_RunGeneration.load ();
+			return [target, generation, handler] (const boost::system::error_code & ec)
+			{
+				const auto owner = target.lock ();
+				if (!owner || ec == boost::asio::error::operation_aborted) return;
+				auto & manager = owner->get ();
+				if (!manager.IsRunning () || generation != manager.m_RunGeneration.load ()) return;
+				std::invoke (handler, manager, ec);
+			};
+		}
+
 		void HandlePeerCleanupTimer (const boost::system::error_code & ecode);
 		void HandlePeerTestTimer (const boost::system::error_code & ecode);
 		void HandleUpdateBandwidthTimer (const boost::system::error_code & ecode);

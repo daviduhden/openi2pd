@@ -465,22 +465,22 @@ namespace transport
 		if (m_SSU2Server) DetectExternalIP ();
 
 		m_PeerCleanupTimer->expires_after (std::chrono::seconds (5 * SESSION_CREATION_TIMEOUT));
-		m_PeerCleanupTimer->async_wait (std::bind (&Transports::HandlePeerCleanupTimer, this, std::placeholders::_1));
+		m_PeerCleanupTimer->async_wait (BindRunTimer (&Transports::HandlePeerCleanupTimer));
 
 		m_UpdateBandwidthTimer->expires_after (std::chrono::seconds (1));
 		m_UpdateBandwidthTimer->async_wait (
-			std::bind (&Transports::HandleUpdateBandwidthTimer, this, std::placeholders::_1));
+			BindRunTimer (&Transports::HandleUpdateBandwidthTimer));
 
 		if (m_IsNAT)
 		{
 			m_PeerTestTimer->expires_after (
 				std::chrono::seconds (PEER_TEST_INTERVAL + m_Rng () % PEER_TEST_INTERVAL_VARIANCE));
-			m_PeerTestTimer->async_wait (std::bind (&Transports::HandlePeerTestTimer, this, std::placeholders::_1));
+			m_PeerTestTimer->async_wait (BindRunTimer (&Transports::HandlePeerTestTimer));
 		}
 		m_BanListCleanupTimer->expires_after (
 			std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + m_Rng () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
 		m_BanListCleanupTimer->async_wait (
-			std::bind (&Transports::HandleBanListCleanupTimer, this, std::placeholders::_1));
+			BindRunTimer (&Transports::HandleBanListCleanupTimer));
 	}
 
 	void Transports::Stop ()
@@ -605,7 +605,7 @@ namespace transport
 
 			m_UpdateBandwidthTimer->expires_after (std::chrono::seconds (1));
 			m_UpdateBandwidthTimer->async_wait (
-				std::bind (&Transports::HandleUpdateBandwidthTimer, this, std::placeholders::_1));
+				BindRunTimer (&Transports::HandleUpdateBandwidthTimer));
 		}
 	}
 
@@ -1828,7 +1828,7 @@ namespace transport
 			m_PeerCleanupTimer->expires_after (
 				std::chrono::seconds (2 * SESSION_CREATION_TIMEOUT + m_Rng () % SESSION_CREATION_TIMEOUT));
 			m_PeerCleanupTimer->async_wait (
-				std::bind (&Transports::HandlePeerCleanupTimer, this, std::placeholders::_1));
+				BindRunTimer (&Transports::HandlePeerCleanupTimer));
 			// cleanup and delete sessionsToRemove and peersToRemove here
 			for (auto & it : peersToRemove) it->Done ();
 		}
@@ -1841,7 +1841,7 @@ namespace transport
 			PeerTest ();
 			m_PeerTestTimer->expires_after (
 				std::chrono::seconds (PEER_TEST_INTERVAL + m_Rng () % PEER_TEST_INTERVAL_VARIANCE));
-			m_PeerTestTimer->async_wait (std::bind (&Transports::HandlePeerTestTimer, this, std::placeholders::_1));
+			m_PeerTestTimer->async_wait (BindRunTimer (&Transports::HandlePeerTestTimer));
 		}
 	}
 
@@ -1866,7 +1866,7 @@ namespace transport
 			m_BanListCleanupTimer->expires_after (
 				std::chrono::seconds (BAN_LIST_CLEANUP_INTERVAL + m_Rng () % BAN_LIST_CLEANUP_INTERVAL_VARIANCE));
 			m_BanListCleanupTimer->async_wait (
-				std::bind (&Transports::HandleBanListCleanupTimer, this, std::placeholders::_1));
+				BindRunTimer (&Transports::HandleBanListCleanupTimer));
 		}
 	}
 
