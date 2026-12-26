@@ -617,3 +617,13 @@ native mask implementation exchange the protected 16-byte header.
 Both receivers reject changes to either half and the tag before accepting
 the original at the same sequence. Pipes exclude UDP delivery and
 handshake header protection.
+
+## Mixed process shutdown
+
+Both Linux drivers source `stop-process.sh` and wait for each child.
+The native daemon must return zero after TERM. Java and the fixture
+backends may return zero or the Linux TERM status 143. Forced termination
+or an unexpected status fails the exchange before the success marker.
+The exit trap performs best-effort cleanup after a failure.
+`mixed-child-status` checks the different TERM policies with synthetic
+children. A JVM signal exit alone cannot establish durable state recovery.

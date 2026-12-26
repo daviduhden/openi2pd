@@ -156,33 +156,19 @@ java_pid=
 serve_http_pid=
 serve_tcp_pid=
 
-stop_process() {
-	sp_pid=$1
-	[ -n "$sp_pid" ] || return 0
-	if kill -0 "$sp_pid" 2>/dev/null; then
-		kill -TERM "$sp_pid" 2>/dev/null || true
-		sp_i=0
-		while kill -0 "$sp_pid" 2>/dev/null && [ "$sp_i" -lt 200 ]; do
-			sleep 0.1
-			sp_i=$((sp_i + 1))
-		done
-		if kill -0 "$sp_pid" 2>/dev/null; then
-			kill -KILL "$sp_pid" 2>/dev/null || true
-		fi
-	fi
-	wait "$sp_pid" 2>/dev/null || true
-}
+# shellcheck source=tests/interop/stop-process.sh
+. "$script_dir/stop-process.sh"
 
 on_exit() {
 	oe_status=$?
 	trap - EXIT INT TERM
-	stop_process "$serve_http_pid"
+	stop_process "$serve_http_pid" backend || true
 	serve_http_pid=
-	stop_process "$serve_tcp_pid"
+	stop_process "$serve_tcp_pid" backend || true
 	serve_tcp_pid=
-	stop_process "$native_pid"
+	stop_process "$native_pid" native || true
 	native_pid=
-	stop_process "$java_pid"
+	stop_process "$java_pid" java || true
 	java_pid=
 	if [ "$oe_status" -ne 0 ]; then
 		for oe_log in "$work"/native-*.log "$work"/seed-*.log "$work"/b32-*.log; do
@@ -216,7 +202,9 @@ on_exit() {
 	rm -rf "$work"
 	exit "$oe_status"
 }
-trap on_exit EXIT INT TERM
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 start_native() {
 	sn_label=$1
@@ -298,7 +286,7 @@ done
 	exit 1
 }
 sleep 2
-stop_process "$native_pid"
+stop_process "$native_pid" native || { native_pid=; exit 1; }
 native_pid=
 
 native_http_b32=$("$java" -cp "$classpath" I2PTunnelExchange b32 \
@@ -341,7 +329,7 @@ done
 	exit 1
 }
 sleep 2
-stop_process "$java_pid"
+stop_process "$java_pid" java || { java_pid=; exit 1; }
 java_pid=
 
 "$java" -cp "$classpath" I2PTunnelExchange seed \
@@ -601,12 +589,12 @@ run_probe java-socks-reject-private socks-negative \
 run_probe java-socks-reject-clearnet socks-negative \
 	127.0.0.1 "$java_socks" 192.0.2.1 80 30 java
 
-stop_process "$serve_http_pid"
+stop_process "$serve_http_pid" backend || { serve_http_pid=; exit 1; }
 serve_http_pid=
-stop_process "$serve_tcp_pid"
+stop_process "$serve_tcp_pid" backend || { serve_tcp_pid=; exit 1; }
 serve_tcp_pid=
-stop_process "$native_pid"
+stop_process "$native_pid" native || { native_pid=; exit 1; }
 native_pid=
-stop_process "$java_pid"
+stop_process "$java_pid" java || { java_pid=; exit 1; }
 java_pid=
 printf '%s\n' 'TUNNEL_PROXY_OK'

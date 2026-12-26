@@ -183,9 +183,15 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/client-auth.t")
       set_tests_properties(perl-client-auth PROPERTIES LABELS "perl;tools;security" TIMEOUT 30)
       find_program(I2PD_POSIX_SHELL NAMES sh REQUIRED)
+      if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME mixed-child-status
+          COMMAND "${I2PD_POSIX_SHELL}" "${PROJECT_ROOT}/tests/interop/test-stop-process.sh")
+        set_tests_properties(mixed-child-status PROPERTIES LABELS "interop;ci" TIMEOUT 60)
+      endif()
       foreach(shell_source IN ITEMS build/make-driver.sh debian/build-driver.sh
           contrib/static/debian/install-payload.sh contrib/openbsd/port/install-examples.sh
-          tests/interop/mixed-router-exchange.sh tests/interop/tunnel-proxy-exchange.sh)
+          tests/interop/stop-process.sh tests/interop/mixed-router-exchange.sh
+          tests/interop/tunnel-proxy-exchange.sh)
         string(REPLACE "/" "-" shell_name "${shell_source}")
         add_test(NAME "shell-syntax-${shell_name}"
           COMMAND "${I2PD_POSIX_SHELL}" -n "${PROJECT_ROOT}/${shell_source}")

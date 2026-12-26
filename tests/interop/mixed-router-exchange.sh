@@ -21,6 +21,7 @@ i2pd=$1
 reference=$2
 classpath=$3
 java=${4:-java}
+script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 [ -x "$i2pd" ] || {
 	printf 'native router is not executable: %s\n' "$i2pd" >&2
@@ -64,28 +65,14 @@ printf '%s\n' \
 native_pid=
 java_pid=
 
-stop_process() {
-	pid=$1
-	[ -n "$pid" ] || return 0
-	if kill -0 "$pid" 2>/dev/null; then
-		kill -TERM "$pid" 2>/dev/null || true
-		i=0
-		while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 200 ]; do
-			sleep 0.1
-			i=$((i + 1))
-		done
-		if kill -0 "$pid" 2>/dev/null; then
-			kill -KILL "$pid" 2>/dev/null || true
-		fi
-	fi
-	wait "$pid" 2>/dev/null || true
-}
+# shellcheck source=tests/interop/stop-process.sh
+. "$script_dir/stop-process.sh"
 
 on_exit() {
 	status=$?
 	trap - EXIT INT TERM
-	stop_process "$native_pid"
-	stop_process "$java_pid"
+	stop_process "$native_pid" native || true
+	stop_process "$java_pid" java || true
 	if [ "$status" -ne 0 ]; then
 		for log in "$work"/native-*.log; do
 			[ -f "$log" ] || continue
@@ -114,7 +101,9 @@ on_exit() {
 	rm -rf "$work"
 	exit "$status"
 }
-trap on_exit EXIT INT TERM
+trap on_exit EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 start_native() {
 	label=$1
@@ -163,11 +152,11 @@ done
 	exit 1
 }
 sleep 2
-stop_process "$native_pid"
+stop_process "$native_pid" native || { native_pid=; exit 1; }
 native_pid=
 start_java_server prepare
 sleep 2
-stop_process "$java_pid"
+stop_process "$java_pid" java || { java_pid=; exit 1; }
 java_pid=
 
 "$java" -cp "$classpath" MixedRouterExchange seed "$java_root/router.info" "$native_root" \
@@ -214,8 +203,8 @@ if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	exit 1
 fi
 cat "$work/client.log"
-stop_process "$native_pid"
+stop_process "$native_pid" native || { native_pid=; exit 1; }
 native_pid=
-stop_process "$java_pid"
+stop_process "$java_pid" java || { java_pid=; exit 1; }
 java_pid=
 printf '%s\n' 'MIXED_NETWORK_OK'
