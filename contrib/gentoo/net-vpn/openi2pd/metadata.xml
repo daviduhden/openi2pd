@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+  <!-- See the LICENSE file at the top of the project tree for copyright
+       and license details. -->
+  <maintainer type="person">
+    <email>daviduhden@users.noreply.github.com</email>
+    <name>openi2pd maintainers</name>
+  </maintainer>
+  <longdescription>
+    openi2pd is a C++ I2P router with a native terminal interface, an
+    integrated BitTorrent client and auxiliary tools. The installed
+    technical identifiers remain i2pd, i2pd-tui, i2pd.service and the
+    /etc/i2pd, /var/lib/i2pd, /run/i2pd and /usr/share/i2pd paths.
+  </longdescription>
+  <use>
+    <flag name="systemd">Install the native systemd unit through the CMake Service component; leave disabled for the default OpenRC runscript.</flag>
+  </use>
+  <upstream>
+    <remote-id type="github">daviduhden/openi2pd</remote-id>
+  </upstream>
+</pkgmetadata>

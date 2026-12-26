@@ -32,6 +32,12 @@ the [compatibility matrix](../packaging/COMPATIBILITY.md):
   [Fedora Atomic and bootc](../packaging/FEDORA-ATOMIC.md) and the
   [SELinux policy](../packaging/SELINUX.md);
 - [Homebrew on Linux](../packaging/HOMEBREW.md);
+- [Gentoo Linux overlay template](../packaging/GENTOO.md),
+  [Nix and NixOS templates](../packaging/NIX.md) and
+  [GNU Guix templates](../packaging/GUIX.md);
+- the [Windows packaging contract](../packaging/WINDOWS.md), plus the blocked
+  [FreeBSD](../packaging/FREEBSD.md) and [macOS](../packaging/MACOS.md)
+  portability records;
 - [Reproducibility and reproducible builds](../packaging/REPRODUCIBILITY.md)
   and [init systems](../packaging/INIT-SYSTEMS.md).
 
@@ -99,6 +105,11 @@ router identity. Verify provider support before upgrading.
 2. Back up the entire configuration, data directory and payloads privately.
    Preserve ownership and permissions. Include router and destination keys,
    torrent metadata, settings, resume data and address book files.
+   Include the hashed I2PControl credential artifact `i2pcontrol.passwd`
+   and opt-in `sybil-analysis/` files (`blocklist-sybil.txt` and
+   `results/sybil-<epoch>.txt.gz`) when present; treat them as private
+   secrets and never place them in logs, issues or package artifacts. On
+   Windows the user data directory is `%APPDATA%\i2pd`.
    Record Android provider access separately. Copying a URI grants no access.
 3. Upgrade the matching daemon, libraries, tools and TUI together.
    On Debian/Devuan/Ubuntu retain local conffiles and install the matching
@@ -106,8 +117,10 @@ router identity. Verify provider support before upgrading.
    packages, merge `.pacnew` files and keep `.pacsave` backups. On Fedora
    preserve `%config(noreplace)` files under `/etc/i2pd` and upgrade the
    matching `i2pd`, `i2pd-tui`, `i2pd-tools`, `i2pd-selinux` and
-   `i2pd-doc` subpackages together. On Windows check
-   runtime DLLs and offline help. Android upgrades require the same package
+   `i2pd-doc` subpackages together. On Windows check runtime DLLs, the
+   compiled `openi2pd.chm`, preserved `%APPDATA%\i2pd` configuration and
+   note that the release helper does not package `i2pdctl` or require
+   Perl. Android upgrades require the same package
    `dev.uhden.i2pd`, the same production signing identity and an increasing
    version code; 4.1.0 arm64 uses versionCode `4010003` over 4.0.0's
    `4000003`.
@@ -122,9 +135,9 @@ router identity. Verify provider support before upgrading.
 
 | Platform | Supported installation path |
 |---|---|
-| Linux | Build from source; native service definitions; maintained Debian/Devuan/Ubuntu (`debian/`), Arch/Artix (`contrib/arch/`, `contrib/artix/`), Fedora RPM (`contrib/rpm/`), Fedora Atomic/bootc and Linux Homebrew/Linuxbrew packages; AppArmor and SELinux policy |
+| Linux | Build from source; native service definitions; maintained Debian/Devuan/Ubuntu (`debian/`), Arch/Artix (`contrib/arch/`, `contrib/artix/`), Fedora RPM (`contrib/rpm/`), Fedora Atomic/bootc and Linux Homebrew/Linuxbrew packages; static local Gentoo/Nix/NixOS/GNU Guix templates (`contrib/gentoo/`, `contrib/nix/`, `contrib/guix/`); AppArmor and SELinux policy |
 | OpenBSD | Build from source or use the local `contrib/openbsd/` service recipe |
-| Windows | Build with CMake/MSVC or MSYS2/Clang64, or use a fork release artifact |
+| Windows | Build with CMake/MSVC or MSYS2/Clang64, or use a fork release artifact; see the [Windows packaging contract](../packaging/WINDOWS.md) |
 | Android | Build the integrated app under `android/` with OpenJDK 25 |
 | Docker | Build the local image from `contrib/docker/Dockerfile` |
 
@@ -138,7 +151,10 @@ macOS, FreeBSD and Solaris are **not supported** by the CMake entry point,
 which rejects them before configuring targets. Use upstream i2pd for those
 platforms; do not treat upstream packages as openi2pd binaries. In particular,
 the Linux-only `daviduhden/homebrew-openi2pd` tap is not supported on macOS;
-the Homebrew core `i2pd` formula on macOS is upstream PurpleI2P i2pd.
+the Homebrew core `i2pd` formula on macOS is upstream PurpleI2P i2pd. The
+blocked portability, service and sandbox prerequisites are recorded in
+[FreeBSD status](../packaging/FREEBSD.md) and
+[macOS status](../packaging/MACOS.md); no recipe or support claim exists.
 
 ## Building from source
 
@@ -181,8 +197,13 @@ dependencies do not support it.
 The optional TUI is built as `i2pd-tui.exe` next to `i2pd.exe` and uses a local
 named pipe; it does not need ncurses or a network port. See
 [TUI on Windows](../TUI-WINDOWS.md) for terminal, service-account and DACL
-requirements. The manual Windows CI lane exercises the build and tests; full
-offline installer/upgrade validation remains a release-readiness item.
+requirements and the [Windows packaging contract](../packaging/WINDOWS.md)
+for the required compiled `openi2pd.chm`, runtime DLL/licence staging,
+`%APPDATA%\i2pd` preservation, upgrade/uninstall checklist and the fact
+that the release helper does not package `i2pdctl` or a Perl runtime. The
+manual Windows CI lane exercises the build, tests and compiled manual; full
+offline installer/upgrade validation remains pending and has no dedicated
+opt-in lane yet.
 
 ## Android
 
@@ -196,9 +217,10 @@ package has a different application ID and is not an update path for this fork.
 
 Build from source using the [Unix guide](../devs/building/unix.md), or use the
 maintained Debian/Devuan/Ubuntu, Arch/Artix, Fedora RPM, Fedora Atomic/bootc or
-Linux Homebrew packaging recipes. All packaging additions are **Implemented /
-static** and await manual CI validation; the published 4.1.0 artifacts remain
-the historical validated release set. See the
+Linux Homebrew packaging recipes, or the static local Gentoo/Nix/NixOS/GNU
+Guix templates. All packaging additions are **Implemented / static** and await
+manual CI compilation and tests; the published 4.1.0 artifacts remain the
+historical release set. See the
 [packaging overview](../packaging/README.md) and
 [compatibility matrix](../packaging/COMPATIBILITY.md) for status. Native
 service definitions are available for systemd, GNU Shepherd, OpenRC, runit,
@@ -369,6 +391,26 @@ historical manual run `51415543679` reported seven formula style offenses
 that were fixed statically and await fresh CI. The formula conflicts with the
 core `i2pd` formula. See [Homebrew on Linux](../packaging/HOMEBREW.md) for
 paths, services semantics, bottle status and troubleshooting.
+
+### Gentoo, Nix/NixOS and GNU Guix templates
+
+Local templates live under `contrib/gentoo/`, `contrib/nix/` and
+`contrib/guix/`. They are **Implemented / static**, **Pending CI compilation**
+and **Pending CI tests**, are not published to a distribution repository,
+channel or cache, and have no local build, install or service result for this
+revision. The Gentoo ebuild uses EAPI 8, CMake/Ninja, `KEYWORDS=""`, a
+`!net-vpn/i2pd` blocker and one service selection (OpenRC default, systemd
+via USE) with no checked-in Manifest or checksum; verify the release archive
+and generate a local Manifest on a Gentoo host. The Nix template takes
+`src`/`version` parameters, sets `WITH_LIBRARY=OFF`, owns no `/etc` or `/var`
+paths and provides a disabled-by-default `services.openi2pd` module for
+`i2pd.service` with `KillSignal=SIGINT`, `KillMode=mixed` and
+`TimeoutStopSec=660`. The Guix template uses `cmake-build-system`/Ninja and
+a `shepherd-root-service-type` service with `SIGINT`/660-second grace and a
+process-group stop caveat. All preserve the `i2pd` account, service and
+paths and must not be installed or enabled alongside upstream `i2pd`; read
+[Gentoo Linux](../packaging/GENTOO.md), [Nix and NixOS](../packaging/NIX.md)
+and [GNU Guix](../packaging/GUIX.md) before using them.
 
 ## OpenBSD
 

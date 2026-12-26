@@ -13,13 +13,18 @@ for the package-level matrix and validation statuses.
 
 | Platform | Build | Tests | Privilege/isolation | Packaging | Current evidence |
 |---|---|---|---|---|---|
-| Linux (glibc, OpenSSL 3.x/4.x) | Static | Manual CI | Landlock/seccomp/capabilities, workers | deb, rpm, pacman, AppArmor/SELinux | Historical 4.1.0 matrix; current changes pending CI |
+| Linux (glibc, OpenSSL 3.x/4.x) | Static | Manual CI | Landlock/seccomp/capabilities, workers | deb, rpm, pacman, Gentoo/Nix/NixOS/Guix templates, AppArmor/SELinux | Historical 4.1.0 matrix; current changes and new templates pending CI |
 | OpenBSD (amd64) | Static | Manual CI | pledge/unveil, imsg, rc.d | port template | Priority platform; pending CI after current changes |
-| Windows (MSVC/MinGW) | Static | Manual CI | Named Pipe, tokens, Job Objects | installer/zip | Historical 4.1.0 matrix; pending CI after current changes |
+| Windows (MSVC/MinGW) | Static | Manual CI | Named Pipe, tokens, Job Objects | ZIP/Inno Setup installer contract + compiled CHM | Historical 4.1.0 matrix; installer/upgrade/current-tree validation pending CI |
 | Android | Static | Manual CI | same-UID router/storage processes, SAF, Binder, seccomp | APK | Historical 4.1.0 matrix; pending current CI/device UI |
-| macOS | Under audit | Pending | launchd/UNIX IPC and sandbox design pending | Homebrew tap (Linux currently) | No validated macOS claim |
-| FreeBSD and other BSD | Pending research | Pending | rc.d and jail/sandbox design pending | None | No support claim |
+| macOS | Blocked (CMake rejects Darwin) | Pending | launchd/UNIX IPC and sandbox design pending | Homebrew tap (Linux only); no macOS recipe | No macOS support claim; see [macOS portability status](../packaging/MACOS.md) |
+| FreeBSD and other BSD | Blocked (CMake rejects FreeBSD) | Pending | rc.d and jail/sandbox design pending | None; no FreeBSD recipe | No support claim; see [FreeBSD portability status](../packaging/FREEBSD.md) |
 
-macOS source portability is under investigation in the packaging
-program; until the CMake/source audit and a manual macOS build pass,
-Homebrew remains Linux-only and no macOS compatibility is claimed.
+macOS and FreeBSD source portability remains blocked by the CMake platform
+gate and the missing launchd/rc.d, account/path and sandbox designs; until
+those audits and manual builds pass, Homebrew remains Linux-only and no
+macOS or FreeBSD compatibility is claimed. The local Gentoo/Nix/NixOS/GNU
+Guix templates and Windows packaging contract are **Implemented / static**,
+**Pending CI compilation** and **Pending CI tests**; see the
+[packaging compatibility matrix](../packaging/COMPATIBILITY.md) and
+[Windows packaging contract](../packaging/WINDOWS.md).

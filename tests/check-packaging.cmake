@@ -1242,6 +1242,42 @@ foreach(parity_entry IN LISTS parity_data)
   endif()
 endforeach()
 
+# New static packaging templates/design docs are source contracts too:
+# every page carries the static-only status wording and the key platform
+# facts pinned by the inventory checker's mutation suite.
+foreach(new_packaging_doc IN ITEMS
+    GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md)
+  read_file("${PROJECT_ROOT}/docs/packaging/${new_packaging_doc}"
+    new_packaging_doc_text)
+  foreach(required IN ITEMS
+      "Implemented / static" "Pending CI compilation" "Pending CI tests")
+    assert_contains("${new_packaging_doc_text}" "${required}"
+      "new packaging documentation must carry static-only status wording")
+  endforeach()
+  assert_absent("${new_packaging_doc_text}" "validated by CI"
+    "new packaging documentation must not claim CI validation")
+  assert_absent("${new_packaging_doc_text}" "live validation passed"
+    "new packaging documentation must not claim live validation")
+endforeach()
+read_file("${PROJECT_ROOT}/docs/packaging/WINDOWS.md" windows_packaging_doc)
+foreach(required IN ITEMS
+    "openi2pd.chm" "i2pdctl" "runtime-licenses" "%APPDATA%"
+    "build_mingw.cmd" "Windows 10" "x86_64")
+  assert_contains("${windows_packaging_doc}" "${required}"
+    "Windows packaging contract")
+endforeach()
+read_file("${PROJECT_ROOT}/build/windows-runtime.sh" windows_runtime)
+assert_contains("${windows_runtime}" "runtime-licenses" "Windows runtime staging")
+assert_contains("${windows_runtime}" "PACKAGES" "Windows runtime package licences")
+assert_contains("${windows_runtime}" "SHA256SUMS" "Windows runtime checksums")
+assert_absent("${windows_runtime}" "curl " "Windows runtime helper must not download")
+assert_absent("${windows_runtime}" "wget " "Windows runtime helper must not download")
+assert_contains("${installer}" "#error Pass the generated openi2pd.chm path as I2Pd_Manual"
+  "Windows installer must require the compiled manual")
+assert_contains("${helper}" "openi2pd.chm" "Windows helper must stage the compiled manual")
+assert_absent("${helper}" "i2pdctl" "Windows release helper must not package i2pdctl")
+assert_absent("${installer}" "i2pdctl" "Windows installer must not package i2pdctl")
+
 # The OpenBSD PLIST ships the certificate tree file by file. A new
 # certificate must not silently break pkg_create with an unlisted file.
 file(GLOB_RECURSE openbsd_certificate_files RELATIVE "${PROJECT_ROOT}/contrib/certificates"

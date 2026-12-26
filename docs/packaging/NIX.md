@@ -1,0 +1,125 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: packaging/NIX.
+
+Documents the local Nix package and NixOS module templates, preserved
+identities and pending validation.
+-->
+
+# Nix and NixOS templates
+
+The Nix and NixOS templates live under [`contrib/nix/`](../../contrib/nix):
+[`openi2pd.nix`](../../contrib/nix/openi2pd.nix) is a local-source
+package expression and [`nixos-module.nix`](../../contrib/nix/nixos-module.nix)
+defines `services.openi2pd`. They target openi2pd 4.1.0 and are local
+templates rather than a published nixpkgs package, flake, binary cache
+or NixOS module.
+
+The templates are **Implemented / static**, **Pending CI compilation**
+and **Pending CI tests**. No `nix-build`, `nixos-rebuild`, NixOS VM boot,
+service start or binary-cache publication has run for this revision.
+The historical 4.1.0 release evidence in the
+[4.1.0 readiness register](../release/4.1.0-readiness.md) does not
+validate these templates or create a new release.
+
+## Package expression
+
+`openi2pd.nix` takes `src` and `version` parameters. `src` defaults to
+this checkout (`../..` relative to the expression) and `version`
+defaults to `"4.1.0"`; callers that use a published archive must supply
+their own verified `src` and matching `version` through `callPackage`
+or an overlay. The template contains no fetcher call, fetch hash or
+`flake.lock`; do not invent a hash or commit a lockfile for an
+unverified source.
+
+The build uses `stdenv.mkDerivation` with `cmake` and `ninja`, plus
+Boost, OpenSSL, zlib, MiniUPnPc and ncurses inputs. It passes
+`WITH_LIBRARY=OFF`, `WITH_BINARY=ON`, `I2PD_BUILD_TUI=ON`,
+`I2PD_BUILD_TOOLS=ON`, `I2PD_INSTALL_DOCS=ON`,
+`I2PD_INSTALL_CONFIG=OFF`, `-DI2PD_SERVICE_MANAGER=none` and
+`BUILD_TESTING=OFF`. The package therefore owns only Nix store paths
+under its output prefix, not `/etc` or `/var` paths. `i2pdctl` is a Perl
+script; the template includes Perl in the build inputs for shebang
+handling, and any runtime wrapper or module path update must be
+verified on a real Nix host.
+
+Build and install locally only in a disposable Nix environment or
+authorized manual CI. A local evaluation looks like:
+
+```sh
+nix-build -E '
+  let pkgs = import <nixpkgs> { };
+  in pkgs.callPackage ./contrib/nix/openi2pd.nix { }
+'
+```
+
+This command is illustrative and has not run on this revision. Do not
+add a fetcher hash to make it evaluate against an unverified archive;
+verify a release archive outside the template and pass it explicitly.
+
+## NixOS module and service identity
+
+`nixos-module.nix` adds the option namespace `services.openi2pd`, kept
+separate from the upstream `services.i2pd` interface, but the created
+systemd unit remains `i2pd.service` (`systemd.services.i2pd`). The
+module is disabled by default through `lib.mkEnableOption` and guarded
+by `lib.mkIf cfg.enable`; installing the package never enables or
+starts a service. A user must set `services.openi2pd.enable = true` and
+supply a package, for example through an overlay or
+`services.openi2pd.package = pkgs.callPackage ./contrib/nix/openi2pd.nix { };`.
+
+The module creates the `i2pd` group and system user (home
+`/var/lib/i2pd`) if enabled and runs the foreground daemon with
+`--service --foreground`, command-line configuration paths
+`/etc/i2pd/i2pd.conf`, `/etc/i2pd/tunnels.conf`,
+`/etc/i2pd/tunnels.conf.d`, certificate path from the package
+`share/i2pd/certificates`, data path `/var/lib/i2pd`, pidfile
+`/run/i2pd/i2pd.pid` and `--log=stdout`. `StateDirectory`,
+`RuntimeDirectory` and `LogsDirectory` use `i2pd` with modes `0700`,
+`UMask=0077`, `User=i2pd`, `Group=i2pd` and working directory
+`/var/lib/i2pd`.
+
+The unit contract matches the canonical packaged service for the
+relevant controls: `Type=exec`, `KillSignal=SIGINT`, `KillMode=mixed`,
+`TimeoutStopSec=660`, `Restart=on-failure`, `RestartSec=5`,
+`LimitNOFILE=8192`, `NoNewPrivileges`, `ProtectSystem=strict`,
+`ProtectHome`, `PrivateTmp`, and the frozen journal identifier
+`open-i2pd`. It has no readiness notification and does not claim that a
+successful start means the router joined the network. Configuration
+under `/etc/i2pd` is operator-managed and is not package-owned; state
+under `/var/lib/i2pd` persists outside the Nix store. Keep the
+configured directories private and back up keys, `i2pcontrol.passwd`
+and `sybil-analysis/` blocklist/reports when those opt-in features are
+used.
+
+The template does not install an AppArmor or SELinux policy, a sysusers
+or tmpfiles snippet, or a desktop environment integration. On NixOS,
+the module itself creates the account and directories when enabled;
+service hardening beyond the listed systemd settings remains pending
+manual validation.
+
+## Upstream `i2pd` conflicts
+
+Nixpkgs and NixOS may already provide an upstream `i2pd` package and
+`services.i2pd` module. Both projects install `/usr`-style binaries or
+store paths named `i2pd`/`i2pd-tui` and the same Linux configuration and
+state paths; never enable both modules or install both packages in one
+system profile. Stop the other service, back up `/etc/i2pd` and
+`/var/lib/i2pd` privately, and remove the other package or module entry
+before switching. The option namespace `services.openi2pd` does not
+make the `i2pd.service` unit compatible with simultaneous enablement of
+upstream `services.i2pd`. No upstream package or module is modified by
+this repository, and no NixOS channel or nixpkgs pull request is
+implied.
+
+## Pending validation
+
+Pending evidence includes evaluation against a pinned nixpkgs revision,
+build/install of the local-source and verified-archive paths, the
+`i2pdctl` Perl runtime path, NixOS module evaluation, `nixos-rebuild`
+test, systemd service enable/start/stop/restart, 660-second stop
+behavior, `0700` directory ownership, upgrade/rollback with persistent
+state and a conflict test against upstream `i2pd`. No result is claimed
+for the current revision.

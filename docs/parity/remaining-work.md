@@ -75,8 +75,13 @@ applications and administrative operations.
 
 - TUI advanced graphs/filters/accessibility and Android/Localization
   completion.
-- macOS portability audit and Homebrew bottles; Guix/Nix/NixOS/Gentoo
-  packaging tracks (maintained in their packaging program).
+- macOS/FreeBSD portability audits, launchd/rc.d and sandbox prerequisites,
+  and Homebrew bottles; static local Gentoo/Portage, Nix/NixOS and GNU Guix
+  packaging templates and the Windows installer/upgrade contract are
+  **Implemented / static**, **Pending CI compilation** and **Pending CI tests**
+  with no distribution publication or support claim; see
+  [packaging overview](../packaging/README.md) and
+  [Windows packaging](../packaging/WINDOWS.md).
 - Performance benchmarks and long-running recovery evidence.
 
 ## Completed static slices (2026-12-25)

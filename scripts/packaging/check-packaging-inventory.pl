@@ -5,10 +5,12 @@
 # openi2pd: check packaging inventory.
 #
 # Compile-free, read-only structural validation of the maintained
-# Debian, Devuan, Ubuntu, RPM, Homebrew, OpenBSD, AppArmor, Arch and
-# Artix packaging metadata. The checker never builds, installs, writes,
-# downloads or invokes a package manager; missing files are reported as
-# diagnostics and return exit status 1 rather than aborting.
+# Debian, Devuan, Ubuntu, RPM, Homebrew, OpenBSD, AppArmor, Arch,
+# Artix, Gentoo, Nix/NixOS and GNU Guix packaging templates plus the
+# Windows/FreeBSD/macOS distribution documentation. The checker never
+# builds, installs, writes, downloads or invokes a package manager;
+# missing files are reported as diagnostics and return exit status 1
+# rather than aborting.
 #
 
 use 5.016;
@@ -34,6 +36,18 @@ my $FORMULA = 'contrib/homebrew/Formula/openi2pd.rb';
 my $OPENBSD_MAKEFILE = 'contrib/openbsd/port/Makefile';
 my $OPENBSD_PLIST = 'contrib/openbsd/port/PLIST';
 my $OPENBSD_INSTALLER = 'contrib/openbsd/port/install-examples.sh';
+my $GENTOO_ROOT = 'contrib/gentoo';
+my $GENTOO_EBUILD_DIR = 'contrib/gentoo/net-vpn/openi2pd';
+my $GENTOO_METADATA = 'contrib/gentoo/net-vpn/openi2pd/metadata.xml';
+my $GENTOO_GROUP = 'contrib/gentoo/acct-group/i2pd/i2pd-0.ebuild';
+my $GENTOO_USER = 'contrib/gentoo/acct-user/i2pd/i2pd-0.ebuild';
+my $NIX_PACKAGE = 'contrib/nix/openi2pd.nix';
+my $NIX_MODULE = 'contrib/nix/nixos-module.nix';
+my $GUIX_PACKAGE = 'contrib/guix/openi2pd.scm';
+my $GUIX_SERVICE = 'contrib/guix/openi2pd-service.scm';
+my @NEW_PACKAGING_DOCS = qw(
+  GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md
+);
 my $I2PDCTL = 'tools/scripts/i2pdctl';
 my $DEBIAN_CHANGELOG = 'debian/changelog';
 my $DEBIAN_CONTROL = 'debian/control';
@@ -50,6 +64,7 @@ my @REQUIRED_PACKAGING_DOCS = qw(
   README.md DEBIAN.md DEVUAN.md UBUNTU.md APPARMOR.md ARCH.md ARTIX.md
   PACMAN.md FEDORA.md FEDORA-ATOMIC.md SELINUX.md HOMEBREW.md
   REPRODUCIBILITY.md COMPATIBILITY.md INIT-SYSTEMS.md
+  GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md
 );
 my @REQUIRED_PACKAGING_FILES = qw(
   LICENSE NOTICE tools/LICENSE docs/LICENSE
@@ -63,6 +78,16 @@ my @REQUIRED_PACKAGING_FILES = qw(
   contrib/apparmor/usr.bin.i2pd
   contrib/apparmor/usr.bin.i2pd-tui
   contrib/apparmor/docker-i2pd docs/mkdocs.yml
+  contrib/gentoo/metadata/layout.conf
+  contrib/gentoo/profiles/repo_name
+  contrib/gentoo/net-vpn/openi2pd/metadata.xml
+  contrib/gentoo/acct-group/i2pd/i2pd-0.ebuild
+  contrib/gentoo/acct-user/i2pd/i2pd-0.ebuild
+  contrib/gentoo/README.md
+  contrib/nix/openi2pd.nix contrib/nix/nixos-module.nix
+  contrib/nix/README.md
+  contrib/guix/openi2pd.scm contrib/guix/openi2pd-service.scm
+  contrib/guix/README.md
 );
 my @WEEKDAY_NAMES = qw(Sun Mon Tue Wed Thu Fri Sat);
 my @MONTH_NAMES   = qw(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec);
@@ -97,6 +122,14 @@ sub usage_error {
 sub add_error {
     my ($relative, $message) = @_;
     push @diagnostics, "$relative: $message";
+    return;
+}
+
+sub require_token {
+    my ($relative, $text, $token, $description) = @_;
+    return if !defined $text;
+    add_error($relative, "missing $description: $token")
+      if index($text, $token) < 0;
     return;
 }
 
@@ -2901,6 +2934,383 @@ sub validate_arch_artix {
     return;
 }
 
+sub validate_recipe_hygiene {
+    my ($relative, $text, $kind) = @_;
+    return unless defined $text;
+    my $python_kind = $kind eq 'guile' ? 'source' : 'recipe';
+    check_no_python_or_inline($relative, $text, $python_kind);
+    my @lines = split /\n/, $text, -1;
+    for my $line_index (0 .. $#lines) {
+        my $line = $lines[$line_index];
+        my $code = $line;
+        if ($kind eq 'guile') {
+            $code =~ s/;.*\z//;
+        }
+        else {
+            $code = strip_hash_comment($line);
+        }
+        next unless $code =~ /\S/;
+        my $line_no = $line_index + 1;
+        if ($code =~ /(?:\A|[;&|]\s*|\s)(?:emake|gmake|make)(?=\s|\z)/x)
+        {
+            add_error($relative,
+                "line $line_no: GNU make invocation is forbidden");
+        }
+        if ($code =~ /\b(?:curl|wget)\b/x) {
+            add_error($relative,
+                "line $line_no: network download command is forbidden");
+        }
+        if ($code
+            =~ /\b(?:fetchurl|fetchgit|fetchTarball|fetchFromGitHub|fetchzip|url-fetch|git-fetch)\b/x
+            || $code =~ /\bgit\s+(?:clone|fetch|pull)\b/x
+            || $code =~ /\b(?:pip|pip3|cpanm|npm|yarn|cargo)\b/x)
+        {
+            add_error($relative,
+                "line $line_no: hidden network fetch or package download is forbidden");
+        }
+        if ($kind eq 'ebuild'
+            && $code
+            =~ /\b(?:sha(?:1|256|512)|md5|blake2[bs]?|checksum|digest)\b/ix)
+        {
+            add_error($relative,
+                "line $line_no: embedded checksum metadata is forbidden");
+        }
+        if ($kind eq 'nix'
+            && $code =~ /\b(?:sha(?:1|256|512)|hash|outputHash)\s*=/x)
+        {
+            add_error($relative,
+                "line $line_no: embedded fetch hash is forbidden");
+        }
+        if ($kind eq 'guile'
+            && ($code =~ /\(\s*(?:sha(?:1|256|512)|base32|url-fetch|git-fetch)\b/x
+                || $code =~ /\bbase32\b/x))
+        {
+            add_error($relative,
+                "line $line_no: embedded base32 origin hash is forbidden");
+        }
+        if ($code =~ /(?<![0-9a-fA-F])[0-9a-fA-F]{64}(?![0-9a-fA-F])/x
+            || $code =~ /(?<![0-9a-fA-F])[0-9a-fA-F]{128}(?![0-9a-fA-F])/x)
+        {
+            add_error($relative,
+                "line $line_no: embedded hexadecimal digest is forbidden");
+        }
+        if ($code =~ /\b[0-9a-z]{32,}\b/x) {
+            add_error($relative,
+                "line $line_no: embedded base32-like digest is forbidden");
+        }
+    }
+    return;
+}
+
+sub validate_new_recipe_artifacts {
+    for my $root_name (qw(contrib/gentoo contrib/nix contrib/guix)) {
+        my @files;
+        list_files_recursive($root_name, undef, \@files);
+        for my $relative (sort @files) {
+            my $name = basename($relative);
+            if ($name eq 'Manifest'
+                || $name eq 'distinfo'
+                || $name =~ /\.lock\z/x)
+            {
+                add_error($relative,
+                    'fabricated manifest, distinfo or lockfile is forbidden');
+            }
+            next unless $name =~ /\.(ebuild|nix|scm)\z/x;
+            my $kind =
+                $name =~ /\.ebuild\z/x ? 'ebuild'
+              : $name =~ /\.nix\z/x ? 'nix'
+              : 'guile';
+            my $text = read_required($relative);
+            validate_recipe_hygiene($relative, $text, $kind)
+              if defined $text;
+        }
+    }
+    return;
+}
+
+sub validate_gentoo {
+    my ($version) = @_;
+    my $layout = read_required("$GENTOO_ROOT/metadata/layout.conf");
+    if (defined $layout) {
+        add_error("$GENTOO_ROOT/metadata/layout.conf",
+            'masters must be gentoo')
+          unless $layout =~ m{^\s*masters\s*=\s*gentoo\s*$}m;
+        add_error("$GENTOO_ROOT/metadata/layout.conf",
+            'thin-manifests must be true')
+          unless $layout =~ m{^\s*thin-manifests\s*=\s*true\s*$}m;
+    }
+    my $repo = read_required("$GENTOO_ROOT/profiles/repo_name");
+    if (defined $repo) {
+        add_error("$GENTOO_ROOT/profiles/repo_name",
+            'repo_name must be openi2pd')
+          unless $repo =~ m{\A\s*openi2pd\s*\z};
+    }
+    my $metadata = read_required($GENTOO_METADATA);
+    if (defined $metadata) {
+        for my $token (
+            '<pkgmetadata>', '<longdescription>', '<upstream>',
+            '<flag name="systemd">',
+            '<remote-id type="github">daviduhden/openi2pd</remote-id>',
+            '<email>'
+          )
+        {
+            require_token($GENTOO_METADATA, $metadata, $token,
+                'package metadata element');
+        }
+    }
+    my $group = read_required($GENTOO_GROUP);
+    if (defined $group) {
+        for my $token ('EAPI=8', 'inherit acct-group',
+            'ACCT_GROUP_ID=-1')
+        {
+            require_token($GENTOO_GROUP, $group, $token,
+                'account-group contract');
+        }
+    }
+    my $user = read_required($GENTOO_USER);
+    if (defined $user) {
+        for my $token (
+            'EAPI=8', 'inherit acct-user', 'ACCT_USER_ID=-1',
+            'ACCT_USER_GROUPS=( i2pd )', 'ACCT_USER_HOME=/var/lib/i2pd'
+          )
+        {
+            require_token($GENTOO_USER, $user, $token,
+                'account-user contract');
+        }
+    }
+    my $ebuild_relative = "$GENTOO_EBUILD_DIR/openi2pd-$version.ebuild";
+    my $ebuild = read_required($ebuild_relative);
+    if (defined $ebuild) {
+        for my $token (
+            'EAPI=8', 'inherit cmake', 'CMAKE_MAKEFILES_GENERATOR=Ninja',
+            'dev-build/ninja', 'IUSE="systemd"', 'KEYWORDS=""',
+            'SLOT="0"', 'LICENSE="BSD-3-Clause"',
+            'SRC_URI="https://github.com/daviduhden/openi2pd/releases/download/v${PV}/openi2pd-${PV}-source.tar.gz"',
+            '!net-vpn/i2pd', 'acct-group/i2pd', 'acct-user/i2pd',
+            'dev-lang/perl', 'dev-libs/boost', 'dev-libs/openssl',
+            'net-libs/miniupnpc', 'sys-libs/ncurses', 'sys-libs/zlib',
+            'local service_manager="openrc"',
+            'use systemd && service_manager="systemd"',
+            '-DI2PD_SERVICE_MANAGER=${service_manager}',
+            '-DI2PD_INSTALL_CONFIG=ON', '-DWITH_BINARY=ON',
+            '-DWITH_LIBRARY=OFF', '-DI2PD_BUILD_TUI=ON',
+            '-DI2PD_BUILD_TOOLS=ON', 'cmake_src_configure',
+            'cmake_src_install'
+          )
+        {
+            require_token($ebuild_relative, $ebuild, $token,
+                'Gentoo ebuild contract');
+        }
+        add_error($ebuild_relative,
+            'ebuild must not enable or start a service during installation')
+          if $ebuild =~ /\b(?:systemctl\s+enable|rc-update\s+add|rc-service\s+start)\b/x;
+    }
+    my @found;
+    list_files_recursive($GENTOO_EBUILD_DIR, qr/\.ebuild\z/x, \@found);
+    for my $relative (sort @found) {
+        my $name = basename($relative);
+        add_error($relative,
+            "unexpected versioned ebuild $name; expected openi2pd-$version.ebuild")
+          if $name =~ /\Aopeni2pd-/x
+          && $name ne "openi2pd-$version.ebuild";
+    }
+    return;
+}
+
+sub validate_nix {
+    my ($version) = @_;
+    my $package = read_required($NIX_PACKAGE);
+    if (defined $package) {
+        for my $token (
+            'stdenv.mkDerivation', 'pname = "openi2pd"', 'src ? ../..',
+            'inherit version src', 'nativeBuildInputs', 'cmake', 'ninja',
+            'perl', 'buildInputs', 'boost', 'openssl', 'zlib',
+            'miniupnpc', 'ncurses', 'licenses.bsd3', 'platforms.linux',
+            '-DWITH_BINARY=ON', '-DWITH_LIBRARY=OFF',
+            '-DI2PD_BUILD_TUI=ON', '-DI2PD_BUILD_TOOLS=ON',
+            '-DI2PD_INSTALL_DOCS=ON', '-DI2PD_INSTALL_CONFIG=OFF',
+            '-DI2PD_SERVICE_MANAGER=none', '-DBUILD_TESTING=OFF'
+          )
+        {
+            require_token($NIX_PACKAGE, $package, $token,
+                'Nix package contract');
+        }
+        my @versions =
+          $package =~ /\bversion\s*\?\s*"([0-9]+\.[0-9]+\.[0-9]+)"/g;
+        add_error($NIX_PACKAGE,
+            'missing or duplicate version parameter default')
+          unless @versions == 1;
+        if (@versions == 1 && $versions[0] ne $version) {
+            add_error($NIX_PACKAGE,
+                "version $versions[0] does not match $version");
+        }
+        add_error($NIX_PACKAGE,
+            'package expression must not own /etc or /var paths')
+          if index($package, '/etc/') >= 0 || index($package, '/var/') >= 0;
+    }
+    my $module = read_required($NIX_MODULE);
+    if (defined $module) {
+        for my $token (
+            'options.services.openi2pd',
+            'enable = lib.mkEnableOption', 'lib.mkIf cfg.enable',
+            'package = lib.mkOption', 'systemd.services.i2pd',
+            'description = "openi2pd I2P router"',
+            'wantedBy = [ "multi-user.target" ]',
+            'users.groups.i2pd', 'users.users.i2pd',
+            'isSystemUser = true', 'group = "i2pd"',
+            'home = "/var/lib/i2pd"',
+            'Type = "exec"', 'User = "i2pd"', 'Group = "i2pd"',
+            'WorkingDirectory = "/var/lib/i2pd"',
+            'StateDirectory = "i2pd"', 'StateDirectoryMode = "0700"',
+            'RuntimeDirectory = "i2pd"', 'RuntimeDirectoryMode = "0700"',
+            'LogsDirectory = "i2pd"', 'LogsDirectoryMode = "0700"',
+            'UMask = "0077"', '--conf=/etc/i2pd/i2pd.conf',
+            '--tunconf=/etc/i2pd/tunnels.conf',
+            '--tunnelsdir=/etc/i2pd/tunnels.conf.d',
+            '--certsdir=${cfg.package}/share/i2pd/certificates',
+            '--datadir=/var/lib/i2pd', '--pidfile=/run/i2pd/i2pd.pid',
+            '--service', '--foreground', '--log=stdout',
+            'KillSignal = "SIGINT"', 'KillMode = "mixed"',
+            'TimeoutStopSec = 660', 'Restart = "on-failure"',
+            'LimitNOFILE = 8192', 'NoNewPrivileges = true',
+            'ProtectSystem = "strict"',
+            'ReadWritePaths = [ "/var/lib/i2pd" "/run/i2pd" ]',
+            'SyslogIdentifier = "open-i2pd"'
+          )
+        {
+            require_token($NIX_MODULE, $module, $token,
+                'NixOS module contract');
+        }
+        for my $forbidden ('--daemon', 'sd_notify', 'NOTIFY_SOCKET',
+            'Type = "notify"', 'READY=1', 'systemctl enable',
+            'PrivateDevices = true')
+        {
+            add_error($NIX_MODULE, "forbidden service option '$forbidden'")
+              if index($module, $forbidden) >= 0;
+        }
+    }
+    return;
+}
+
+sub validate_guix {
+    my ($version) = @_;
+    my $package = read_required($GUIX_PACKAGE);
+    if (defined $package) {
+        for my $token (
+            '(guix build-system cmake)', 'cmake-build-system',
+            'define* (openi2pd-package', 'define-public openi2pd',
+            '(name "openi2pd")', '(source source)',
+            'local-file', '#:tests? #f', 'native-inputs',
+            'cmake', 'ninja', 'perl', 'inputs', 'boost', 'miniupnpc',
+            'ncurses', 'openssl', 'zlib', 'bsd-3-clause',
+            '"-GNinja"', '"-DWITH_BINARY=ON"', '"-DWITH_LIBRARY=OFF"',
+            '"-DI2PD_BUILD_TUI=ON"', '"-DI2PD_BUILD_TOOLS=ON"',
+            '"-DI2PD_INSTALL_DOCS=ON"',
+            '"-DI2PD_INSTALL_CONFIG=OFF"',
+            '"-DI2PD_SERVICE_MANAGER=none"'
+          )
+        {
+            require_token($GUIX_PACKAGE, $package, $token,
+                'Guix package contract');
+        }
+        my @versions =
+          $package =~ /\(version\s+"([0-9]+\.[0-9]+\.[0-9]+)"\)/g;
+        add_error($GUIX_PACKAGE,
+            'missing or duplicate version default')
+          unless @versions == 1;
+        if (@versions == 1 && $versions[0] ne $version) {
+            add_error($GUIX_PACKAGE,
+                "version $versions[0] does not match $version");
+        }
+        add_error($GUIX_PACKAGE,
+            'package expression must not own /etc or /var paths')
+          if index($package, '/etc/') >= 0 || index($package, '/var/') >= 0;
+    }
+    my $service = read_required($GUIX_SERVICE);
+    if (defined $service) {
+        for my $token (
+            'shepherd-root-service-type', 'service-type',
+            'shepherd-service', 'openi2pd-service-type',
+            'openi2pd-configuration', '(provision \'(i2pd))',
+            'user-account', 'user-group', '(name "i2pd")',
+            '(group "i2pd")',
+            'activation-service-type',
+            '/etc/i2pd/i2pd.conf', '/etc/i2pd/tunnels.conf',
+            '/etc/i2pd/tunnels.conf.d', '/var/lib/i2pd',
+            '/run/i2pd', '/var/log/i2pd', 'share/i2pd/certificates',
+            '#:user "i2pd"', '#:group "i2pd"',
+            '--service', '--foreground', '--log=syslog',
+            'make-kill-destructor SIGINT', '#:grace-period 660',
+            '#o700'
+          )
+        {
+            require_token($GUIX_SERVICE, $service, $token,
+                'Guix service contract');
+        }
+        for my $forbidden ('--daemon', 'sd_notify', 'NOTIFY_SOCKET',
+            'systemctl enable', 'register-services')
+        {
+            add_error($GUIX_SERVICE,
+                "forbidden service option '$forbidden'")
+              if index($service, $forbidden) >= 0;
+        }
+    }
+    return;
+}
+
+sub validate_new_packaging_docs {
+    my %required_tokens = (
+        'GENTOO.md' => [
+            'contrib/gentoo', 'KEYWORDS=""', 'Manifest',
+            'acct-user/i2pd', '!net-vpn/i2pd',
+            '-DI2PD_SERVICE_MANAGER', 'OpenRC', 'systemd'
+        ],
+        'NIX.md' => [
+            'contrib/nix', 'WITH_LIBRARY=OFF', 'services.openi2pd',
+            'i2pd.service', 'KillMode=mixed', 'TimeoutStopSec=660',
+            'flake.lock'
+        ],
+        'GUIX.md' => [
+            'contrib/guix', 'cmake-build-system',
+            'shepherd-root-service-type', 'SIGINT', '660',
+            'local-file', '0700'
+        ],
+        'WINDOWS.md' => [
+            'openi2pd.chm', 'i2pdctl', 'runtime-licenses', '%APPDATA%',
+            'build_mingw.cmd', 'Windows 10', 'x86_64'
+        ],
+        'FREEBSD.md' => [
+            'CMake', 'FreeBSD', 'rc.d', 'pledge', 'Blocked',
+            'not supported'
+        ],
+        'MACOS.md' => [
+            'CMake', 'Darwin', 'launchd', 'depends_on :linux',
+            'Blocked', 'not supported'
+        ],
+    );
+    for my $name (@NEW_PACKAGING_DOCS) {
+        my $relative = "docs/packaging/$name";
+        my $text = read_required($relative);
+        next unless defined $text;
+        for my $status ('Implemented / static',
+            'Pending CI compilation', 'Pending CI tests')
+        {
+            require_token($relative, $text, $status, 'static-only status');
+        }
+        add_error($relative,
+            'must not claim validated by CI')
+          if $text =~ /validated\s+by\s+CI/ix;
+        add_error($relative,
+            'must not claim live validation passed')
+          if $text =~ /live\s+validation\s+passed/ix;
+        for my $token (@{ $required_tokens{$name} // [] }) {
+            require_token($relative, $text, $token,
+                'required packaging contract token');
+        }
+    }
+    return;
+}
+
 sub parse_markdown_links {
     my ($text) = @_;
     my @links;
@@ -3171,6 +3581,11 @@ validate_homebrew($version, $source_digest);
 validate_openbsd($version);
 validate_apparmor_profiles();
 validate_arch_artix($version, $source_digest);
+validate_new_recipe_artifacts();
+validate_gentoo($version);
+validate_nix($version);
+validate_guix($version);
+validate_new_packaging_docs();
 validate_docs();
 validate_man_and_cli($version);
 validate_android($version);
@@ -3201,10 +3616,14 @@ installing anything. The checker parses Debian control, changelog, install and
 rules metadata; RPM spec fields, subpackages, scriptlets and file lists;
 Homebrew formula assignments; OpenBSD port assignments, PLIST samples and
 install mirrors; AppArmor profile headers, local includes and rule policy;
-Arch and Artix PKGBUILD and .SRCINFO metadata; version parity with
-F<libi2pd/version.h>; documentation inventory, navigation and relative links;
-and license/notice installation paths. It also rejects Python sources or
-invocations and inline interpreter source in maintained packaging files.
+Arch and Artix PKGBUILD and .SRCINFO metadata; Gentoo overlay metadata,
+account ebuilds and one-service ebuild contract; Nix/NixOS package and module
+templates; GNU Guix package and Shepherd service templates; version parity
+with F<libi2pd/version.h>; documentation inventory, navigation, status
+wording and relative links; and license/notice installation paths. It also
+rejects Python sources or invocations, inline interpreter source, GNU make
+and hidden network downloads, fabricated hashes, Manifests, distinfo and
+lockfiles in maintained packaging files.
 
 Missing files are reported as diagnostics with exit status 1 so partially
 assembled trees fail with clear paths rather than an execution error. The

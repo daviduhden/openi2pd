@@ -34,10 +34,12 @@ FreeBSD and Solaris are outside the CMake support matrix; use upstream i2pd
 there. Linux packaging documentation covers Debian/Devuan/Ubuntu, AppArmor
 profiles, Arch/Artix (OpenRC/runit/s6/dinit), Fedora 44/45/Rawhide RPMs,
 Fedora Atomic/bootc, the SELinux policy, the Linux-only Homebrew/Linuxbrew
-tap, reproducibility and a compatibility matrix in
-[docs/packaging](docs/packaging/README.md). The default manual packaging
-matrix on `79cf34a95` passed historically (including the recorded Debian
-derivative, Fedora, Arch/Artix, Homebrew and reproducibility runs); current
+tap, local Gentoo/Nix/NixOS/GNU Guix templates, the Windows packaging
+contract, blocked FreeBSD/macOS portability records, reproducibility and a
+compatibility matrix in [docs/packaging](docs/packaging/README.md). The
+default manual packaging matrix on `79cf34a95` passed historically (including
+the recorded Debian derivative, Fedora, Arch/Artix, Homebrew and
+reproducibility runs); current
 follow-up corrections in this tree remain **Implemented / static**,
 **Pending CI compilation** and **Pending CI tests** until a fresh manual
 dispatch passes. No Debian/Devuan/Ubuntu/Arch/Artix/Fedora/COPR repository,
@@ -124,6 +126,14 @@ and current corrections await fresh manual CI compilation and tests:
 - [Homebrew on Linux](docs/packaging/HOMEBREW.md) for the Linux-only
   `daviduhden/homebrew-openi2pd` tap and `brew services` usage; macOS Apple
   Silicon/Intel remains unsupported by openi2pd.
+- Static local templates for [Gentoo Linux](docs/packaging/GENTOO.md)
+  (`contrib/gentoo/`), [Nix and NixOS](docs/packaging/NIX.md)
+  (`contrib/nix/`) and [GNU Guix](docs/packaging/GUIX.md) (`contrib/guix/`);
+  none is published to a distribution repository or dynamically validated.
+- The [Windows packaging contract](docs/packaging/WINDOWS.md) covering the
+  ZIP release helper, Inno Setup installer, compiled `openi2pd.chm` manual
+  and `%APPDATA%` preservation, and the blocked portability records for
+  [FreeBSD](docs/packaging/FREEBSD.md) and [macOS](docs/packaging/MACOS.md).
 - [Reproducibility notes](docs/packaging/REPRODUCIBILITY.md),
   [compatibility matrix](docs/packaging/COMPATIBILITY.md) and
   [init systems](docs/packaging/INIT-SYSTEMS.md).
@@ -132,8 +142,10 @@ These packaging additions are maintained statically. Manual runs on
 `79cf34a95` passed the default packaging matrix, but follow-up corrections
 (strict Arch/Artix namcap/package-set/prefix-map/!debug changes, Debian
 metadata/fixture fixes, docs TSV install filter and Homebrew current-tree
-source coverage) have not yet been revalidated and remain **Pending CI
-compilation** and **Pending CI tests**. Local VM service starts,
+source coverage) and the new Gentoo/Nix/NixOS/GNU Guix, Windows, FreeBSD
+and macOS templates/design records have not yet been revalidated and remain
+**Implemented / static**, **Pending CI compilation** and **Pending CI tests**.
+Local VM service starts,
 AppArmor/SELinux enforcing, clean-chroot, Fedora Atomic/bootc VM and opted-in
 lanes, and Homebrew bottles remain pending or blocked as detailed in the
 packaging pages. The published 4.1.0 artifacts, not the current tree,

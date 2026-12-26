@@ -22,7 +22,13 @@ split and prefix-map changes with strict namcap/package-set/payload checks;
 Debian metadata, NEWS and policy-rc.d fixture corrections; docs TSV install
 filter and Homebrew documentation wording) remain **Implemented / static**,
 **Pending CI compilation** and **Pending CI tests** until a fresh manual
-dispatch passes. Unselected opt-in/VM, service-start and enforcing-security
+dispatch passes. The new local Gentoo/Portage overlay template, Nix/NixOS
+and GNU Guix package/service templates, the Windows ZIP/installer contract
+and the blocked FreeBSD/macOS portability records are **Implemented / static**,
+**Pending CI compilation** and **Pending CI tests**; they do not
+change any platform to supported and no recipe is published to a
+distribution repository, channel, cache or bottle store. Unselected
+opt-in/VM, service-start, Windows installer/upgrade and enforcing-security
 cells remain **Pending CI**, **Pending research** or **Blocked** as noted
 below. A separate docs-only tracking commit may follow the validated code
 revision; each cell names the evidence run.
@@ -79,8 +85,14 @@ support more architectures without this matrix claiming them.
 | Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
 | Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
 | Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated (published v4.1.0 source via formula; 79cf34a95) | Install validated (published v4.1.0 source via formula; 79cf34a95) | Pending CI | Pending CI |
+| Gentoo Linux | rolling | amd64 | Portage overlay ebuild (Implemented; statically reviewed) | OpenRC default; systemd via USE (Implemented; statically reviewed) | Pending research (no packaged MAC policy) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Nix / NixOS | nixpkgs/unstable | x86_64 (template) | Nix expression/NixOS module (Implemented; statically reviewed) | systemd i2pd.service via module (Implemented; statically reviewed) | Pending research (module hardening only) | Pending CI | Pending CI | Pending CI | Pending CI |
+| GNU Guix | rolling | x86_64 (template) | Guix package/service template (Implemented; statically reviewed) | GNU Shepherd (Implemented; statically reviewed) | Pending research (process-group stop caveat) | Pending CI | Pending CI | Pending CI | Pending CI |
+| Windows | 10/11 | x86_64 | ZIP + Inno Setup installer (Implemented; statically reviewed) | Manual/Windows service; installer does not register or start it (Pending research) | Named Pipe, tokens, Job Objects (Implemented; statically reviewed; runtime Pending CI) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Static musl / container | 4.1.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
 | OpenBSD | 8.0 (port template) | amd64 | pkg/PLIST template (Implemented) | rc.d (Implemented) | pledge/unveil (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
+| FreeBSD | pending research | amd64 | None (Blocked: CMake rejects FreeBSD) | rc.d design pending (Blocked) | Pending research (no sandbox backend) | Blocked (CMake platform gate) | Pending research | Pending research | Pending research |
+| macOS | pending research | arm64/x86_64 design | None (Blocked: CMake rejects Darwin; Homebrew formula Linux-only) | launchd design pending (Blocked) | Pending research (no sandbox backend) | Blocked (CMake platform gate) | Pending research | Pending research | Pending research |
 
 ## Distribution notes and evidence gaps
 
@@ -242,6 +254,61 @@ validation remain **Pending CI**. See
 [OpenBSD validation](../security/openbsd-validation.md) and the
 [OpenBSD port template](../../contrib/openbsd/port/).
 
+### Gentoo Linux, Nix/NixOS and GNU Guix templates
+
+The Gentoo overlay template under `contrib/gentoo/` provides
+`net-vpn/openi2pd` with `KEYWORDS=""`, a `!net-vpn/i2pd` blocker,
+`acct-group/i2pd`/`acct-user/i2pd`, EAPI 8 with CMake/Ninja and one
+CMake `Service` selection: OpenRC by default, or systemd with
+`USE=systemd`. It deliberately carries no Manifest or checksum; verify the
+published release archive and generate a local Manifest on a Gentoo host.
+The Nix/NixOS templates under `contrib/nix/` use a local `src`/`version`
+parameter, `WITH_LIBRARY=OFF`, no `/etc` or `/var` package ownership, and
+a disabled-by-default `services.openi2pd` module that creates
+`i2pd.service` with the `i2pd` account, `SIGINT`, `KillMode=mixed`,
+`TimeoutStopSec=660` and `0700` directories. The GNU Guix templates under
+`contrib/guix/` use `cmake-build-system`/Ninja with a local-file or
+caller source (no invented base32 hash), and a service type extending
+`shepherd-root-service-type` with the `i2pd` account, foreground service,
+`0700` directories and `SIGINT`/660-second Shepherd stop (process-group
+caveat). All three are **Implemented / static**, **Pending CI
+compilation** and **Pending CI tests**; no Gentoo repository/overlay,
+Nix channel/cache or Guix channel/substitute is published, and no build,
+account, service or upgrade result is claimed. See
+[Gentoo Linux](GENTOO.md), [Nix and NixOS](NIX.md) and
+[GNU Guix](GUIX.md).
+
+### Windows packaging contract
+
+The Windows contract is documented in [Windows packaging](WINDOWS.md) and
+implemented by `build/win_installer.iss`, `build/build_mingw.cmd`,
+`build/windows-runtime.sh` and `build/windows-manual/`. The maintained
+target is Windows 10+ x86_64 (x86 remains source-only), the release ZIP
+must carry the verified `openi2pd.chm` and staged runtime DLL licences
+(`runtime-licenses/PACKAGES` and `SHA256SUMS`), and the release helper
+does not package `i2pdctl` or a Perl runtime. Installer userappdata seeds
+under `%APPDATA%\i2pd` are `onlyifdoesntexist uninsneveruninstall` so
+operator configuration and sensitive runtime state survive upgrade and
+uninstall. Historical 4.1.0 Windows release artifacts are recorded in
+the readiness register; the current tree's installer build, clean
+install, upgrade, uninstall, CHM walkthrough, `%APPDATA%` preservation
+and service/AppContainer runtime validation have no dedicated opt-in
+lane and remain **Pending CI**. No installer or runtime support beyond
+that historical artifact is claimed.
+
+### FreeBSD and macOS portability records
+
+FreeBSD and macOS are **Blocked** and **not supported**: the CMake
+platform gate rejects them before target configuration, the Homebrew
+formula is Linux-only (`depends_on :linux`), no rc.d or launchd service
+definition exists, and neither platform has a ported sandbox/privilege
+separation backend or package recipe. Their design records in
+[FreeBSD status](FREEBSD.md) and [macOS status](MACOS.md) list the
+platform gates, path/account/service, sandbox and build/dependency
+prerequisites that must be satisfied before a recipe or support claim.
+No `contrib/freebsd/` skeleton, launchd plist, macOS bottle or package
+exists.
+
 ## Preserved identifiers and transition notes
 
 - Package/binary/service names remain `i2pd`, `i2pd-tui` and
@@ -264,6 +331,14 @@ validation remain **Pending CI**. See
   (`DataDirPath` / `addressbook.subscriptions`). Do not describe the
   `/etc` sample as live daemon subscription configuration without pointing
   the configuration at it explicitly.
+- Sensitive runtime state lives under the data directory, not in packaged
+  files: keys, netDb, torrent state, the hashed `i2pcontrol.passwd`
+  credential artifact and opt-in `sybil-analysis/` blocklist/reports
+  (`blocklist-sybil.txt`, `results/sybil-<epoch>.txt.gz`). Back up the
+  complete private data directory and never include secrets in logs,
+  package payloads or issue reports. Windows uses `%APPDATA%\i2pd`; Nix
+  and Guix package outputs own only their store paths and the module/service
+  creates or preserves the system paths at runtime.
 - `SELinux openi2pd_core_state_writes=false` previously conflicted with
   mandatory lock/TUI socket writes; the policy now grants the `i2pd.lock`
   and TUI-socket writes separately from the legacy state-write tunable.
@@ -279,7 +354,11 @@ upgrade, except that `/var` package payload is prohibited on Fedora and
 state directories remain unowned. `conffiles` (Debian/Devuan/Ubuntu),
 `%config(noreplace)` (RPM) and `backup=()` plus `.pacnew`/`.pacsave`
 (pacman) preserve operator edits; review package updates before replacing
-defaults. Removing a package must not delete router keys/state; only an
-explicit purge (Debian `postrm purge`) or manual operator removal deletes
-data. No distribution repository channel exists, so upgrades are explicit
-local operations using verified packages.
+defaults. The Gentoo template has no Manifest or service enablement hook;
+Nix/Guix package outputs own no `/etc` or `/var`; Windows userappdata
+entries are `uninsneveruninstall`; all preserve configuration and state
+until an explicit operator purge/removal. Removing a package must not
+delete router keys/state; only an explicit purge (Debian `postrm purge`)
+or manual operator removal deletes data. No distribution repository
+channel exists, so upgrades are explicit local operations using verified
+packages.

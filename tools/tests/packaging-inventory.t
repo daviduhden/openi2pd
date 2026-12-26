@@ -666,6 +666,210 @@ INSTALLER
         write_file($tree, $sample, "fixture sample\n");
     }
 
+    write_file($tree, 'contrib/gentoo/metadata/layout.conf', <<'LAYOUT');
+# fixture overlay layout
+masters = gentoo
+thin-manifests = true
+LAYOUT
+    write_file($tree, 'contrib/gentoo/profiles/repo_name', "openi2pd\n");
+    write_file($tree, 'contrib/gentoo/README.md', "Gentoo fixture\n");
+    write_file($tree, 'contrib/gentoo/net-vpn/openi2pd/metadata.xml', <<'GENTOOMETA');
+<?xml version="1.0" encoding="UTF-8"?>
+<pkgmetadata>
+  <longdescription>fixture</longdescription>
+  <use><flag name="systemd">fixture</flag></use>
+  <upstream><remote-id type="github">daviduhden/openi2pd</remote-id></upstream>
+  <maintainer type="person"><email>fixture@example.invalid</email></maintainer>
+</pkgmetadata>
+GENTOOMETA
+    write_file($tree, 'contrib/gentoo/acct-group/i2pd/i2pd-0.ebuild', <<'ACCTGROUP');
+EAPI=8
+inherit acct-group
+ACCT_GROUP_ID=-1
+ACCTGROUP
+    write_file($tree, 'contrib/gentoo/acct-user/i2pd/i2pd-0.ebuild', <<'ACCTUSER');
+EAPI=8
+inherit acct-user
+ACCT_USER_ID=-1
+ACCT_USER_GROUPS=( i2pd )
+ACCT_USER_HOME=/var/lib/i2pd
+ACCTUSER
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", <<'EBUILD');
+EAPI=8
+inherit cmake
+DESCRIPTION="fixture"
+HOMEPAGE="https://github.com/daviduhden/openi2pd"
+SRC_URI="https://github.com/daviduhden/openi2pd/releases/download/v${PV}/openi2pd-${PV}-source.tar.gz"
+LICENSE="BSD-3-Clause"
+SLOT="0"
+KEYWORDS=""
+IUSE="systemd"
+BDEPEND="dev-build/ninja"
+RDEPEND="!net-vpn/i2pd acct-group/i2pd acct-user/i2pd dev-lang/perl >=dev-libs/boost-1.81 >=dev-libs/openssl-3.0.2:0= >=net-libs/miniupnpc-2.2.6 sys-libs/ncurses:0= sys-libs/zlib"
+CMAKE_MAKEFILES_GENERATOR=Ninja
+src_configure() {
+	local service_manager="openrc"
+	use systemd && service_manager="systemd"
+	local mycmakeargs=(
+		-DWITH_BINARY=ON
+		-DWITH_LIBRARY=OFF
+		-DI2PD_BUILD_TUI=ON
+		-DI2PD_BUILD_TOOLS=ON
+		-DI2PD_INSTALL_CONFIG=ON
+		-DI2PD_SERVICE_MANAGER=${service_manager}
+	)
+	cmake_src_configure
+}
+src_install() {
+	cmake_src_install
+}
+EBUILD
+    write_file($tree, 'contrib/nix/openi2pd.nix', <<"NIXPKG");
+{ lib, stdenv, cmake, ninja, perl, boost, openssl, zlib, miniupnpc, ncurses
+, src ? ../.., version ? "$SAMPLE_VERSION" }:
+stdenv.mkDerivation {
+  pname = "openi2pd";
+  inherit version src;
+  nativeBuildInputs = [ cmake ninja perl ];
+  buildInputs = [ boost openssl zlib miniupnpc ncurses ];
+  cmakeFlags = [
+    "-DBUILD_TESTING=OFF"
+    "-DWITH_BINARY=ON"
+    "-DWITH_LIBRARY=OFF"
+    "-DI2PD_BUILD_TUI=ON"
+    "-DI2PD_BUILD_TOOLS=ON"
+    "-DI2PD_INSTALL_DOCS=ON"
+    "-DI2PD_INSTALL_CONFIG=OFF"
+    "-DI2PD_SERVICE_MANAGER=none"
+  ];
+  meta = with lib; { license = licenses.bsd3; platforms = platforms.linux; };
+}
+NIXPKG
+    write_file($tree, 'contrib/nix/nixos-module.nix', <<'NIXMOD');
+{ config, lib, pkgs, ... }:
+let cfg = config.services.openi2pd; in {
+  options.services.openi2pd = {
+    enable = lib.mkEnableOption "fixture";
+    package = lib.mkOption { type = lib.types.package; default = pkgs.openi2pd; };
+  };
+  config = lib.mkIf cfg.enable {
+    users.groups.i2pd = { };
+    users.users.i2pd = { isSystemUser = true; group = "i2pd"; home = "/var/lib/i2pd"; };
+    systemd.services.i2pd = {
+      description = "openi2pd I2P router";
+      wantedBy = [ "multi-user.target" ];
+      serviceConfig = {
+        Type = "exec";
+        User = "i2pd";
+        Group = "i2pd";
+        WorkingDirectory = "/var/lib/i2pd";
+        StateDirectory = "i2pd";
+        StateDirectoryMode = "0700";
+        RuntimeDirectory = "i2pd";
+        RuntimeDirectoryMode = "0700";
+        LogsDirectory = "i2pd";
+        LogsDirectoryMode = "0700";
+        UMask = "0077";
+        ExecStart = "${cfg.package}/bin/i2pd --conf=/etc/i2pd/i2pd.conf --tunconf=/etc/i2pd/tunnels.conf --tunnelsdir=/etc/i2pd/tunnels.conf.d --certsdir=${cfg.package}/share/i2pd/certificates --datadir=/var/lib/i2pd --pidfile=/run/i2pd/i2pd.pid --service --foreground --log=stdout";
+        KillSignal = "SIGINT";
+        KillMode = "mixed";
+        TimeoutStopSec = 660;
+        Restart = "on-failure";
+        LimitNOFILE = 8192;
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ReadWritePaths = [ "/var/lib/i2pd" "/run/i2pd" ];
+        SyslogIdentifier = "open-i2pd";
+      };
+    };
+  };
+}
+NIXMOD
+    write_file($tree, 'contrib/nix/README.md', "Nix fixture\n");
+    write_file($tree, 'contrib/guix/openi2pd.scm', <<"GUIXPKG");
+(define-module (openi2pd)
+  #:use-module (guix gexp)
+  #:use-module (guix licenses)
+  #:use-module (guix packages)
+  #:use-module (guix build-system cmake)
+  #:use-module (gnu packages boost)
+  #:use-module (gnu packages cmake)
+  #:use-module (gnu packages compression)
+  #:use-module (gnu packages ncurses)
+  #:use-module (gnu packages ninja)
+  #:use-module (gnu packages perl)
+  #:use-module (gnu packages tls)
+  #:use-module (gnu packages upnp)
+  #:export (openi2pd openi2pd-package))
+(define* (openi2pd-package
+          #:key
+          (source (local-file "../../" "openi2pd-checkout" #:recursive? #t))
+          (version "$SAMPLE_VERSION"))
+  (package
+    (name "openi2pd")
+    (version version)
+    (source source)
+    (build-system cmake-build-system)
+    (arguments
+     (list #:tests? #f
+           #:configure-flags
+           #~(list "-GNinja"
+                   "-DWITH_BINARY=ON"
+                   "-DWITH_LIBRARY=OFF"
+                   "-DI2PD_BUILD_TUI=ON"
+                   "-DI2PD_BUILD_TOOLS=ON"
+                   "-DI2PD_INSTALL_DOCS=ON"
+                   "-DI2PD_INSTALL_CONFIG=OFF"
+                   "-DI2PD_SERVICE_MANAGER=none")))
+    (native-inputs (list cmake ninja perl))
+    (inputs (list boost miniupnpc ncurses openssl zlib))
+    (license bsd-3-clause)))
+(define-public openi2pd (openi2pd-package))
+GUIXPKG
+    write_file($tree, 'contrib/guix/openi2pd-service.scm', <<'GUIXSVC');
+(define-module (openi2pd-service)
+  #:use-module (guix gexp)
+  #:use-module (guix records)
+  #:use-module (gnu services)
+  #:use-module (gnu services shepherd)
+  #:export (openi2pd-service-type))
+(define openi2pd-service-type
+  (service-type
+   (name 'openi2pd)
+   (extensions
+    (list (service-extension shepherd-root-service-type
+                             (lambda (config)
+                               (list (shepherd-service
+                                      (provision '(i2pd))
+                                      (start
+                                       #~(make-forkexec-constructor
+                                          (list "/bin/i2pd"
+                                                "--service"
+                                                "--foreground"
+                                                "--conf=/etc/i2pd/i2pd.conf"
+                                                "--tunconf=/etc/i2pd/tunnels.conf"
+                                                "--tunnelsdir=/etc/i2pd/tunnels.conf.d"
+                                                "--certsdir=/usr/share/i2pd/certificates"
+                                                "--datadir=/var/lib/i2pd"
+                                                "--pidfile=/run/i2pd/i2pd.pid"
+                                                "--log=syslog")
+                                          #:user "i2pd"
+                                          #:group "i2pd"))
+                                      (stop #~(make-kill-destructor SIGINT
+                                                                   #:grace-period 660))))))
+          (service-extension account-service-type
+                             (const (list (user-group (name "i2pd"))
+                                          (user-account (name "i2pd")
+                                                        (group "i2pd")))))
+          (service-extension activation-service-type
+                             (const #~(begin (chmod "/var/lib/i2pd" #o700)
+                                             (chmod "/run/i2pd" #o700)
+                                             (chmod "/var/log/i2pd" #o700))))))
+   (default-value (openi2pd-configuration))
+   (description "fixture"))))
+GUIXSVC
+    write_file($tree, 'contrib/guix/README.md', "Guix fixture\n");
+
     write_file($tree, 'contrib/apparmor/usr.bin.i2pd', <<'APPARMOR');
 #include <tunables/global>
 
@@ -761,6 +965,21 @@ CTL
       README.md DEBIAN.md DEVUAN.md UBUNTU.md APPARMOR.md ARCH.md ARTIX.md
       PACMAN.md FEDORA.md FEDORA-ATOMIC.md SELINUX.md HOMEBREW.md
       REPRODUCIBILITY.md COMPATIBILITY.md INIT-SYSTEMS.md
+      GENTOO.md NIX.md GUIX.md WINDOWS.md FREEBSD.md MACOS.md
+    );
+    my %new_doc_tokens = (
+        'GENTOO.md' =>
+          'Implemented / static Pending CI compilation Pending CI tests contrib/gentoo KEYWORDS="" Manifest acct-user/i2pd !net-vpn/i2pd -DI2PD_SERVICE_MANAGER OpenRC systemd',
+        'NIX.md' =>
+          'Implemented / static Pending CI compilation Pending CI tests contrib/nix WITH_LIBRARY=OFF services.openi2pd i2pd.service KillMode=mixed TimeoutStopSec=660 flake.lock',
+        'GUIX.md' =>
+          'Implemented / static Pending CI compilation Pending CI tests contrib/guix cmake-build-system shepherd-root-service-type SIGINT 660 local-file 0700',
+        'WINDOWS.md' =>
+          'Implemented / static Pending CI compilation Pending CI tests openi2pd.chm i2pdctl runtime-licenses %APPDATA% build_mingw.cmd Windows 10 x86_64',
+        'FREEBSD.md' =>
+          'Implemented / static Pending CI compilation Pending CI tests CMake FreeBSD rc.d pledge Blocked not supported',
+        'MACOS.md' =>
+          'Implemented / static Pending CI compilation Pending CI tests CMake Darwin launchd depends_on :linux Blocked not supported',
     );
     write_file($tree, 'docs/index.md', "# Fixture documentation\n");
     my @nav = (
@@ -775,6 +994,9 @@ CTL
             $doc eq 'README.md'
           ? "# $doc\n\nSee [Fedora](FEDORA.md).\n"
           : "# $doc\n\nSee [overview](README.md).\n";
+        if (exists $new_doc_tokens{$doc}) {
+            $body .= "\n" . $new_doc_tokens{$doc} . "\n";
+        }
         write_file($tree, "docs/packaging/$doc", $body);
     }
     write_file($tree, 'docs/mkdocs.yml', join("\n", @nav) . "\n");
@@ -1394,6 +1616,254 @@ like($stderr, qr/missing [.]SRCINFO options = !debug/,
 is($exit_code, 1, 'missing .SRCINFO TUI hicolor dependency exits 1');
 like($stderr, qr/openi2pd-tui [.]SRCINFO depends must include hicolor-icon-theme/,
     '.SRCINFO parser requires the TUI icon theme dependency');
+
+# Gentoo overlay, Nix/NixOS and GNU Guix template contracts.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $old = "$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild";
+    my $new = "$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-9.9.9.ebuild";
+    rename $old, $new or die "rename ebuild fixture: $!\n";
+});
+is($exit_code, 1, 'Gentoo ebuild filename version mismatch exits 1');
+like($stderr, qr/openi2pd-1[.]2[.]3[.]ebuild: missing file/,
+    'Gentoo checker requires the versioned ebuild filename');
+like($stderr, qr/unexpected versioned ebuild openi2pd-9[.]9[.]9[.]ebuild/,
+    'Gentoo checker diagnoses an unexpected versioned ebuild');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
+    $text =~ s/^KEYWORDS=""$/KEYWORDS="amd64"/m;
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
+});
+is($exit_code, 1, 'Gentoo stable keyword claim exits 1');
+like($stderr, qr/KEYWORDS=""/,
+    'Gentoo checker requires an empty KEYWORDS value');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
+    $text =~ s/!net-vpn\/i2pd/net-vpn\/i2pd/m;
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
+});
+is($exit_code, 1, 'Gentoo missing upstream conflict exits 1');
+like($stderr, qr/!net-vpn\/i2pd/,
+    'Gentoo checker requires the upstream i2pd blocker');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
+    $text =~ s/-DI2PD_SERVICE_MANAGER=\$\{service_manager\}/-DI2PD_SERVICE_MANAGER=systemd/m;
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
+});
+is($exit_code, 1, 'Gentoo one-service selection mutation exits 1');
+like($stderr, qr/-DI2PD_SERVICE_MANAGER=\$\{service_manager\}/,
+    'Gentoo checker requires the CMake Service selection');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    write_file($tree, 'contrib/gentoo/Manifest', "DIST fixture\n");
+});
+is($exit_code, 1, 'Gentoo checked-in Manifest exits 1');
+like($stderr, qr/contrib\/gentoo\/Manifest: fabricated manifest, distinfo or lockfile is forbidden/,
+    'Gentoo checker rejects a checked-in Manifest');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
+    $text .= "SHA256=\"deadbeef\"\n";
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
+});
+is($exit_code, 1, 'Gentoo invented checksum exits 1');
+like($stderr, qr/contrib\/gentoo\/net-vpn\/openi2pd\/openi2pd-1[.]2[.]3[.]ebuild: line .*embedded checksum metadata is forbidden/,
+    'Gentoo checker rejects embedded checksum metadata');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
+    $text .= "src_prepare() {\n\tmake install\n}\n";
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
+});
+is($exit_code, 1, 'Gentoo GNU make invocation exits 1');
+like($stderr, qr/contrib\/gentoo\/net-vpn\/openi2pd\/openi2pd-1[.]2[.]3[.]ebuild: line .*GNU make invocation is forbidden/,
+    'Gentoo checker rejects GNU make calls');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
+    $text .= "python3 helper\n";
+    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
+});
+is($exit_code, 1, 'Gentoo Python invocation exits 1');
+like($stderr, qr/contrib\/gentoo\/net-vpn\/openi2pd\/openi2pd-1[.]2[.]3[.]ebuild: line .*Python invocation is forbidden/,
+    'Gentoo checker rejects Python calls');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+    $text .= "  fetchurl = null;\n";
+    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
+});
+is($exit_code, 1, 'Nix hidden fetch exits 1');
+like($stderr, qr/contrib\/nix\/openi2pd[.]nix: line .*hidden network fetch or package download is forbidden/,
+    'Nix checker rejects fetcher calls');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+    $text =~ s/version \? "1[.]2[.]3"/version ? "9.9.9"/m;
+    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
+});
+is($exit_code, 1, 'Nix package version mismatch exits 1');
+like($stderr, qr/contrib\/nix\/openi2pd[.]nix: version 9[.]9[.]9 does not match 1[.]2[.]3/,
+    'Nix checker diagnoses version drift');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+    $text =~ s/^\s*"-DWITH_LIBRARY=OFF"\n//m;
+    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
+});
+is($exit_code, 1, 'Nix missing WITH_LIBRARY=OFF exits 1');
+like($stderr, qr/Nix package contract: -DWITH_LIBRARY=OFF/,
+    'Nix checker requires WITH_LIBRARY=OFF');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+    $text .= "  system = \"mkdir /etc/i2pd\";\n";
+    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
+});
+is($exit_code, 1, 'Nix package /etc ownership exits 1');
+like($stderr, qr/contrib\/nix\/openi2pd[.]nix: package expression must not own \/etc or \/var paths/,
+    'Nix checker rejects /etc and /var package paths');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    write_file($tree, 'contrib/nix/flake.lock', "{}\n");
+});
+is($exit_code, 1, 'Nix checked-in flake.lock exits 1');
+like($stderr, qr/contrib\/nix\/flake[.]lock: fabricated manifest, distinfo or lockfile is forbidden/,
+    'Nix checker rejects a checked-in lockfile');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+    $text .= "  sha256 = \"0000\";\n";
+    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
+});
+is($exit_code, 1, 'Nix invented fetch hash exits 1');
+like($stderr, qr/contrib\/nix\/openi2pd[.]nix: line .*embedded fetch hash is forbidden/,
+    'Nix checker rejects an embedded fetch hash');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/nix/nixos-module.nix");
+    $text =~ s/KillMode = "mixed";/KillMode = "control-group";/m;
+    write_file($tree, 'contrib/nix/nixos-module.nix', $text);
+});
+is($exit_code, 1, 'NixOS module stop-mode mutation exits 1');
+like($stderr, qr/NixOS module contract: KillMode = "mixed"/,
+    'NixOS module checker requires KillMode=mixed');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/nix/nixos-module.nix");
+    $text =~ s/StateDirectoryMode = "0700";/StateDirectoryMode = "0755";/m;
+    write_file($tree, 'contrib/nix/nixos-module.nix', $text);
+});
+is($exit_code, 1, 'NixOS module directory mode mutation exits 1');
+like($stderr, qr/NixOS module contract: StateDirectoryMode = "0700"/,
+    'NixOS module checker requires private state directories');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/guix/openi2pd.scm");
+    $text =~ s/\(version "1[.]2[.]3"\)/(version "9.9.9")/m;
+    write_file($tree, 'contrib/guix/openi2pd.scm', $text);
+});
+is($exit_code, 1, 'Guix package version mismatch exits 1');
+like($stderr, qr/contrib\/guix\/openi2pd[.]scm: version 9[.]9[.]9 does not match 1[.]2[.]3/,
+    'Guix checker diagnoses version drift');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/guix/openi2pd.scm");
+    $text =~ s/"-GNinja"/"-GUnix Makefiles"/m;
+    write_file($tree, 'contrib/guix/openi2pd.scm', $text);
+});
+is($exit_code, 1, 'Guix missing Ninja generator exits 1');
+like($stderr, qr/Guix package contract: "-GNinja"/,
+    'Guix checker requires the Ninja generator flag');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/guix/openi2pd.scm");
+    $text .= "(sha256 (base32 \"abc\"))\n";
+    write_file($tree, 'contrib/guix/openi2pd.scm', $text);
+});
+is($exit_code, 1, 'Guix invented base32 hash exits 1');
+like($stderr, qr/contrib\/guix\/openi2pd[.]scm: line .*embedded base32 origin hash is forbidden/,
+    'Guix checker rejects embedded base32 hashes');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/guix/openi2pd-service.scm");
+    $text =~ s/#:grace-period 660/#:grace-period 30/m;
+    write_file($tree, 'contrib/guix/openi2pd-service.scm', $text);
+});
+is($exit_code, 1, 'Guix service stop budget mutation exits 1');
+like($stderr, qr/Guix service contract: #:grace-period 660/,
+    'Guix checker requires the 660-second stop budget');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/contrib/guix/openi2pd-service.scm");
+    $text =~ s/#o700/#o755/g;
+    write_file($tree, 'contrib/guix/openi2pd-service.scm', $text);
+});
+is($exit_code, 1, 'Guix service 0700 directory mode mutation exits 1');
+like($stderr, qr/Guix service contract: #o700/,
+    'Guix checker requires 0700 runtime directories');
+
+# Static-only documentation contracts.
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/docs/packaging/NIX.md");
+    $text .= "\nvalidated by CI\n";
+    write_file($tree, 'docs/packaging/NIX.md', $text);
+});
+is($exit_code, 1, 'new packaging doc validation claim exits 1');
+like($stderr, qr/docs\/packaging\/NIX[.]md: must not claim validated by CI/,
+    'documentation checker rejects a validation claim');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/docs/packaging/NIX.md");
+    $text =~ s/TimeoutStopSec=660/TimeoutStopSec=30/m;
+    write_file($tree, 'docs/packaging/NIX.md', $text);
+});
+is($exit_code, 1, 'new packaging doc missing stop-budget token exits 1');
+like($stderr, qr/docs\/packaging\/NIX[.]md: missing required packaging contract token: TimeoutStopSec=660/,
+    'documentation checker requires the Nix stop-budget token');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    my $text = read_file("$tree/docs/packaging/WINDOWS.md");
+    $text =~ s/%APPDATA%/AppData/m;
+    write_file($tree, 'docs/packaging/WINDOWS.md', $text);
+});
+is($exit_code, 1, 'Windows doc missing APPDATA token exits 1');
+like($stderr, qr/docs\/packaging\/WINDOWS[.]md: missing required packaging contract token: %APPDATA%/,
+    'documentation checker requires the Windows APPDATA contract');
+
+($exit_code, $stdout, $stderr) = mutated_check(sub {
+    my ($tree) = @_;
+    unlink "$tree/docs/packaging/GUIX.md" or die "remove Guix doc: $!\n";
+});
+is($exit_code, 1, 'missing new packaging doc exits 1');
+like($stderr, qr/docs\/packaging\/GUIX[.]md: missing required packaging documentation file/,
+    'documentation checker diagnoses a missing Guix page');
 
 done_testing();
 

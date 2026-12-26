@@ -133,6 +133,8 @@ set(service_doc "${PROJECT_ROOT}/docs/service-management.md")
 set(init_systems_doc "${PROJECT_ROOT}/docs/packaging/INIT-SYSTEMS.md")
 set(top_cmake "${PROJECT_ROOT}/build/CMakeLists.txt")
 set(systemd_readme "${PROJECT_ROOT}/contrib/systemd/README.md")
+set(nix_module "${PROJECT_ROOT}/contrib/nix/nixos-module.nix")
+set(guix_service "${PROJECT_ROOT}/contrib/guix/openi2pd-service.scm")
 
 read_required("${systemd_unit}" systemd_text)
 read_required("${debian_systemd}" debian_systemd_text)
@@ -173,6 +175,8 @@ read_required("${service_doc}" service_doc_text)
 read_required("${init_systems_doc}" init_systems_doc_text)
 read_required("${top_cmake}" top_cmake_text)
 read_required("${systemd_readme}" systemd_readme_text)
+read_required("${nix_module}" nix_module_text)
+read_required("${guix_service}" guix_service_text)
 
 # No service file may request the removed self-daemonising mode, claim
 # notification readiness or assert full privilege separation. Those
@@ -749,6 +753,103 @@ foreach(required IN ITEMS
     "/var/lib/i2pd/i2pd.pid" "0.10.5")
   require_text("${shepherd_readme_text}" "${required}" "shepherd README")
 endforeach()
+
+# NixOS module: services.openi2pd is disabled by default and preserves the
+# i2pd.service unit name, the i2pd account/group and the canonical stop
+# contract. The package itself owns no /etc or /var paths.
+foreach(required IN ITEMS
+    "options.services.openi2pd = {"
+    "enable = lib.mkEnableOption"
+    "config = lib.mkIf cfg.enable"
+    "systemd.services.i2pd = {"
+    "description = \"openi2pd I2P router\""
+    "wantedBy = [ \"multi-user.target\" ]"
+    "users.groups.i2pd = { };"
+    "users.users.i2pd = {"
+    "isSystemUser = true;"
+    "group = \"i2pd\";"
+    "home = \"/var/lib/i2pd\";"
+    "Type = \"exec\";"
+    "User = \"i2pd\";"
+    "Group = \"i2pd\";"
+    "WorkingDirectory = \"/var/lib/i2pd\";"
+    "StateDirectory = \"i2pd\";"
+    "StateDirectoryMode = \"0700\";"
+    "RuntimeDirectory = \"i2pd\";"
+    "RuntimeDirectoryMode = \"0700\";"
+    "LogsDirectory = \"i2pd\";"
+    "LogsDirectoryMode = \"0700\";"
+    "UMask = \"0077\";"
+    "--conf=/etc/i2pd/i2pd.conf"
+    "--tunconf=/etc/i2pd/tunnels.conf"
+    "--tunnelsdir=/etc/i2pd/tunnels.conf.d"
+    "--certsdir=\${cfg.package}/share/i2pd/certificates"
+    "--datadir=/var/lib/i2pd"
+    "--pidfile=/run/i2pd/i2pd.pid"
+    "--service"
+    "--foreground"
+    "--log=stdout"
+    "KillSignal = \"SIGINT\";"
+    "KillMode = \"mixed\";"
+    "TimeoutStopSec = 660;"
+    "Restart = \"on-failure\";"
+    "LimitNOFILE = 8192;"
+    "NoNewPrivileges = true;"
+    "ProtectSystem = \"strict\";"
+    "ReadWritePaths = [ \"/var/lib/i2pd\" \"/run/i2pd\" ];"
+    "SyslogIdentifier = \"open-i2pd\";")
+  require_text("${nix_module_text}" "${required}" "NixOS module")
+endforeach()
+foreach(forbidden IN ITEMS
+    "--daemon" "sd_notify" "NOTIFY_SOCKET" "Type = \"notify\""
+    "READY=1" "systemctl enable" "PrivateDevices = true")
+  forbid_text("${nix_module_text}" "${forbidden}" "NixOS module")
+endforeach()
+
+# GNU Guix service type: the Shepherd service preserves i2pd identity and
+# paths, creates 0700 runtime directories, and uses SIGINT/660. Shepherd
+# signals the process group, which is documented as a caveat rather than
+# equated with systemd's main-process-only KillMode=mixed.
+foreach(required IN ITEMS
+    "shepherd-root-service-type"
+    "service-type"
+    "shepherd-service"
+    "openi2pd-service-type"
+    "openi2pd-configuration"
+    "(provision '(i2pd))"
+    "user-account"
+    "user-group"
+    "(name \"i2pd\")"
+    "(group \"i2pd\")"
+    "activation-service-type"
+    "/etc/i2pd/i2pd.conf"
+    "/etc/i2pd/tunnels.conf"
+    "/etc/i2pd/tunnels.conf.d"
+    "/var/lib/i2pd"
+    "/run/i2pd"
+    "/var/log/i2pd"
+    "share/i2pd/certificates"
+    "#:user \"i2pd\""
+    "#:group \"i2pd\""
+    "--service"
+    "--foreground"
+    "--log=syslog"
+    "make-kill-destructor SIGINT"
+    "#:grace-period 660"
+    "#o700")
+  require_text("${guix_service_text}" "${required}" "GNU Guix service")
+endforeach()
+foreach(forbidden IN ITEMS
+    "--daemon" "sd_notify" "NOTIFY_SOCKET" "Type=notify"
+    "READY=1" "systemctl enable" "register-services")
+  forbid_text("${guix_service_text}" "${forbidden}" "GNU Guix service")
+endforeach()
+require_text("${init_systems_doc_text}" "Gentoo Linux" "init systems documentation")
+require_text("${init_systems_doc_text}" "Nix / NixOS" "init systems documentation")
+require_text("${init_systems_doc_text}" "GNU Guix" "init systems documentation")
+require_text("${init_systems_doc_text}" "Windows" "init systems documentation")
+require_text("${init_systems_doc_text}" "FreeBSD" "init systems documentation")
+require_text("${init_systems_doc_text}" "macOS" "init systems documentation")
 
 # Cross-manager parity: every Linux definition uses the foreground flag
 # and the /run/i2pd pidfile. GNU Shepherd and the unselected Upstart

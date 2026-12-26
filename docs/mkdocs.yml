@@ -130,6 +130,12 @@ nav:
       - Fedora Atomic and bootc: packaging/FEDORA-ATOMIC.md
       - SELinux policy: packaging/SELINUX.md
       - Homebrew on Linux: packaging/HOMEBREW.md
+      - Gentoo Linux: packaging/GENTOO.md
+      - Nix and NixOS: packaging/NIX.md
+      - GNU Guix: packaging/GUIX.md
+      - Windows packaging: packaging/WINDOWS.md
+      - FreeBSD status: packaging/FREEBSD.md
+      - macOS status: packaging/MACOS.md
       - Reproducibility: packaging/REPRODUCIBILITY.md
       - Compatibility matrix: packaging/COMPATIBILITY.md
       - Init systems: packaging/INIT-SYSTEMS.md
