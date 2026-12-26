@@ -13,6 +13,7 @@ daemon-recovery.pl - exercise Linux router recovery after a crash
 
     perl tests/daemon-recovery.pl /absolute/path/to/i2pd 60
     perl tests/daemon-recovery.pl /absolute/path/to/i2pd 1800
+    perl tests/daemon-recovery.pl /absolute/path/to/i2pd 1800 /previous/i2pd
 
 =head1 DESCRIPTION
 
@@ -24,6 +25,10 @@ after SIGKILL with the same keys, orderly shutdown and PID cleanup.
 After shutdown, each damaged key fixture must produce exit status 1
 within 30 seconds. The driver checks the bytes left on disk, restores
 the original file and finally starts the intact router again.
+
+With a previous executable, also create a fresh router with that version
+and check that upgrading and restarting preserve its configuration and
+all three key files. RouterInfo may be republished during the upgrade.
 
 The private temporary directory holds all daemon output and keys.
 Never archive it. An external kill of the driver can prevent cleanup.
@@ -50,10 +55,18 @@ use Digest::SHA qw(sha256);
 use Fcntl qw(O_RDONLY O_EXCL O_WRONLY O_CREAT LOCK_EX LOCK_NB);
 use File::Temp qw(tempdir);
 
-my ( $binary, $seconds ) = @ARGV;
-die "usage: daemon-recovery.pl /absolute/path/to/i2pd 60|1800\n"
-  unless @ARGV == 2 && $binary =~ m{ \A/ }x && -f $binary && -x _
+my ( $binary, $seconds, $previous ) = @ARGV;
+die "usage: daemon-recovery.pl /absolute/path/to/i2pd 60|1800 [previous]\n"
+  unless ( @ARGV == 2 || @ARGV == 3 ) && $binary =~ m{ \A/ }x && -f $binary && -x _
   && $seconds =~ / \A(?:60|1800)\z /x;
+if ( defined $previous ) {
+    die "invalid previous executable\n"
+      unless $previous =~ m{ \A/ }x && -f $previous && -x _;
+    my @old = stat $previous;
+    my @new = stat $binary;
+    die "distinct executables required\n"
+      unless @old && @new && ( $old[0] != $new[0] || $old[1] != $new[1] );
+}
 die "Linux unprivileged user required\n" if $^O ne 'linux' || $> == 0;
 # The syntax inventory also runs on Windows. Resolve Linux-only
 # clock and process primitives after the platform check.
@@ -109,7 +122,8 @@ END {
 }
 
 sub launch {
-    my ($phase) = @_;
+    my ( $phase, $program ) = @_;
+    $program //= $binary;
     die "overlapping daemon child\n" if defined $child;
     my $log = "$root/$phase.log";
     my $directory = $phase eq 'unsafe' ? "$root/unsafe" : $data;
@@ -130,7 +144,7 @@ sub launch {
       '--httpproxy.enabled=false', '--socksproxy.enabled=false'
     );
     # A failed exec must not run the parent directory cleanup.
-    return ( ( exec {$binary} $binary, @args ) || POSIX::_exit(127) );
+    return ( ( exec {$program} $program, @args ) || POSIX::_exit(127) );
 }
 
 sub read_private {
@@ -353,8 +367,8 @@ sub check_directory_guard {
 }
 
 sub start_ready {
-    my ($phase) = @_;
-    my $log = launch($phase);
+    my ( $phase, $program ) = @_;
+    my $log = launch( $phase, $program );
     await_marker( 'Startup complete', $log );
     check_pid($child);
     return $log;
@@ -410,8 +424,31 @@ sub exercise_key_refusals {
     return;
 }
 
+sub exercise_upgrade {
+    # Keep the clean-install and damaged-key controls independent.
+    $data = "$root/upgrade";
+    mkdir $data, 0700 or die "cannot create upgrade directory\n";
+    write_fixture( "$data/i2pd.conf", "# Preserve operator settings\nipv4 = true\n" );
+    my %snapshot = ( 'i2pd.conf' => fingerprint("$data/i2pd.conf") );
+    start_ready( 'baseline', $previous );
+    shutdown_cleanly('baseline');
+    for my $file (qw(router.keys ntcp2.keys ssu2.keys)) {
+        $snapshot{$file} = fingerprint("$data/$file");
+    }
+    check_snapshot( \%snapshot );
+    for my $phase (qw(upgrade upgraded-restart)) {
+        start_ready($phase);
+        check_snapshot( \%snapshot );
+        shutdown_cleanly($phase);
+        check_snapshot( \%snapshot );
+    }
+    print "daemon upgrade passed\n" or die "cannot report upgrade\n";
+    return;
+}
+
 check_pid_alias();
 check_directory_guard();
 exercise_crash_recovery();
 exercise_key_refusals();
+exercise_upgrade() if defined $previous;
 print "daemon recovery passed ($seconds seconds)\n" or die "cannot report recovery\n";
