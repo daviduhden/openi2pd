@@ -44,6 +44,9 @@ nav:
       - Browser proxy auto-configuration: user-guide/proxy-pac.md
       - Family: user-guide/family.md
       - FAQ: user-guide/FAQ.md
+      - Español: es/README.md
+      - Русский: ru/README.md
+      - 简体中文: zh-Hans/README.md
   - Glossary: glossary.md
   - Administration: administration/README.md
   - Technical reference:
