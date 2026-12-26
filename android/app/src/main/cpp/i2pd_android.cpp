@@ -3220,6 +3220,8 @@ class SafPayload final : public i2p::torrents::TorrentPayloadStorage
 	std::string tunnel, hash;
 	jlong rootId = 0;
 	std::mutex lock;
+	// Java assigns process-wide IDs. Only this payload's live
+	// registrations authorize use under the same lock as detach.
 	std::set<uint64_t> handles;
 	void DropHandleLocked (SafEnv & e, uint64_t handle)
 	{
@@ -3360,6 +3362,7 @@ public:
 	bool Read (uint64_t handle, uint64_t offset, std::span<uint8_t> bytes, std::string & error) override
 	{
 		std::lock_guard guard (lock);
+		if (!handles.contains (handle)) return false;
 		SafEnv e (bridge->vm);
 		if (!e.env || e.failed || !Valid (handle, offset, bytes.size ()))
 		{
@@ -3392,6 +3395,7 @@ public:
 	bool Write (uint64_t handle, uint64_t offset, std::span<const uint8_t> bytes, std::string & error) override
 	{
 		std::lock_guard guard (lock);
+		if (!handles.contains (handle)) return false;
 		SafEnv e (bridge->vm);
 		if (!e.env || e.failed || !Valid (handle, offset, bytes.size ()))
 		{
@@ -3441,6 +3445,7 @@ public:
 	bool Close (uint64_t handle, std::string & error) override
 	{
 		std::lock_guard guard (lock);
+		if (!handles.contains (handle)) return false;
 		SafEnv e (bridge->vm);
 		if (!e.env || e.failed || !handle || handle > INT64_MAX) return false;
 		e.env->CallStaticVoidMethod (bridge->type, bridge->close, static_cast<jlong> (handle));
