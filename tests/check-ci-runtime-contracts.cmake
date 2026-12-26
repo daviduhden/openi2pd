@@ -591,11 +591,24 @@ require_runtime_source("tests/test-i2p-service-readiness.cpp"
   "TestDestinationIdleStateAcrossThreads ();")
 require_runtime_source("tests/CMakeLists.txt" "test-tunnel-destination-cache")
 require_runtime_source("tests/CMakeLists.txt" "test-destination-leaseset-session")
+# Expiry must unlink the selected entry from both indexes while
+# the caller still owns its LeaseSet and holds the cache lock.
+require_runtime_order("libi2pd/Destination.cpp"
+  "void LeaseSetDestination::EraseRemoteLeaseSetLocked ("
+  "void LeaseSetDestination::InstallRemoteLeaseSetLocked ("
+  "auto it = m_RemoteLeaseSets.find (ident)"
+  "if (it == m_RemoteLeaseSets.end ()) return"
+  "m_RemoteLeaseSetOrder.erase (std::make_pair (it->second.sequence, ident))"
+  "m_RemoteLeaseSets.erase (it)")
 require_runtime_order("libi2pd/Destination.cpp"
   "LeaseSetDestination::FindLeaseSet (" "LeaseSetDestination::GetLeaseSet ()"
-  "lock (m_RemoteLeaseSetsMutex);" "remoteLS = it->second;"
-  "expired = remoteLS->IsExpired ();" "if (expired) m_RemoteLeaseSets.erase (it);"
-  "\n\t\t}\n\t\tif (expired)" "RequestDestination (ident);")
+  "std::shared_ptr<i2p::data::LeaseSet> remoteLS"
+  "lock (m_RemoteLeaseSetsMutex)" "auto it = m_RemoteLeaseSets.find (ident)"
+  "remoteLS = it->second.leaseSet" "expired = remoteLS->IsExpired ()"
+  "if (expired) EraseRemoteLeaseSetLocked (ident)"
+  "\n\t\t}\n\t\tif (expired)" "return nullptr"
+  "remoteLS->ExpiresSoon ()" "ls2->IsStoreKey (ident) && ls2->GetIdentHash () == ident"
+  "RequestDestination (ident)")
 require_runtime_order("libi2pd/Destination.cpp"
   "bool LeaseSetDestination::SendLeaseSetRequest (" "bool LeaseSetDestination::IsCurrentLeaseSetAttempt ("
   "const auto attempt = ++request->attempt;" "std::weak_ptr<LeaseSetRequest> weakRequest = request;"
