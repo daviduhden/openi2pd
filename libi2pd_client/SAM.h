@@ -1300,6 +1300,16 @@ namespace client
 		// socket revokes the generation and cancels the resolver.
 		std::shared_ptr<boost::asio::ip::tcp::resolver> m_ForwardResolver;
 		uint64_t m_ForwardGeneration = 0;
+		// Exact destination and token for the persistent STREAM
+		// FORWARD acceptor. The weak owner avoids a cycle while the
+		// installed callback retains this socket; a stale token never
+		// clears a successor's registration.
+		std::weak_ptr<i2p::stream::StreamingDestination> m_ForwardAcceptorDestination;
+		i2p::stream::StreamingDestination::AcceptorToken m_ForwardAcceptorToken = 0;
+		// Exact destination and token for the armed one-shot STREAM
+		// ACCEPT.
+		std::weak_ptr<i2p::stream::StreamingDestination> m_ArmedAcceptorDestination;
+		i2p::stream::StreamingDestination::AcceptorToken m_ArmedAcceptorToken = 0;
 		// Admission slot of this control connection: a shared counter so the
 		// release is safe even if the bridge is already gone, and an atomic
 		// flag so the slot is released exactly once.

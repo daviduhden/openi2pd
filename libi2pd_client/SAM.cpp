@@ -237,6 +237,20 @@ namespace client
 		ReleaseControlConnection ();
 		m_Wire.CancelWrite ();
 
+		// Revoke only the registrations this socket installed. A token
+		// that was already replaced belongs to a live successor and
+		// must stay untouched even when the session was erased first.
+		auto armedToken = m_ArmedAcceptorToken;
+		auto armedDestination = m_ArmedAcceptorDestination.lock ();
+		m_ArmedAcceptorToken = 0;
+		m_ArmedAcceptorDestination.reset ();
+		if (armedToken && armedDestination) armedDestination->RemoveAcceptor (armedToken);
+		auto forwardToken = m_ForwardAcceptorToken;
+		auto forwardDestination = m_ForwardAcceptorDestination.lock ();
+		m_ForwardAcceptorToken = 0;
+		m_ForwardAcceptorDestination.reset ();
+		if (forwardToken && forwardDestination) forwardDestination->RemoveAcceptor (forwardToken);
+
 		if (m_Stream)
 		{
 			m_Stream->AsyncClose ();
@@ -256,12 +270,14 @@ namespace client
 				m_IsAccepting = false;
 				session->RemoveAccept (shared_from_this ());
 				if (previousType == SAMSocketType::eSAMSocketTypeForward) session->RemoveForwardAcceptor (m_ListenPort);
-				if (wasArmed && session->GetLocalDestination ())
-					session->GetLocalDestination ()->StopAcceptingStreams (m_ListenPort);
-				// Only the socket that actually owned the armed acceptor may
-				// re-arm the next queued ACCEPT on that port. Terminating a
-				// merely queued socket must not arm a second acceptor while
-				// the current one is still live.
+				// The exact registration was revoked above by
+				// token, so no destination-wide reset can clear a
+				// successor's acceptor or admission policy.
+				// Only the socket that actually owned the armed
+				// acceptor may re-arm the next queued ACCEPT on
+				// that port. Terminating a merely queued socket
+				// must not arm a second acceptor while the current
+				// one is still live.
 				if (wasArmed) RearmQueuedAccept (m_ListenPort);
 			}
 			else
@@ -1669,8 +1685,10 @@ namespace client
 			{
 				try
 				{
-					streamDest->AcceptOnce (
+					const auto token = streamDest->AcceptOnce (
 						std::bind (&SAMSocket::HandleI2PAccept, shared_from_this (), std::placeholders::_1));
+					m_ArmedAcceptorDestination = streamDest;
+					m_ArmedAcceptorToken = token;
 				}
 				catch (const std::exception &)
 				{
@@ -1931,9 +1949,10 @@ namespace client
 		if (silent) m_IsSilent = true;
 
 		session->AddForwardAcceptor (listenPort);
+		i2p::stream::StreamingDestination::AcceptorToken token = 0;
 		try
 		{
-			streamDest->SetAcceptor (
+			token = streamDest->SetAcceptorWithToken (
 				std::bind (&SAMSocket::HandleI2PForward, shared_from_this (), std::placeholders::_1, ep));
 		}
 		catch (const std::exception &)
@@ -1943,6 +1962,15 @@ namespace client
 			SendStreamI2PError ("Forwarding failed");
 			return;
 		}
+		if (!token)
+		{
+			m_IsAccepting = false;
+			session->RemoveForwardAcceptor (listenPort);
+			SendStreamI2PError ("Forwarding failed");
+			return;
+		}
+		m_ForwardAcceptorDestination = streamDest;
+		m_ForwardAcceptorToken = token;
 
 		SendMessageReply (SAM_STREAM_STATUS_OK, false);
 	}
@@ -2870,7 +2898,10 @@ namespace client
 		if (streamDest->IsAcceptorSet ()) return false;
 		try
 		{
-			streamDest->AcceptOnce (std::bind (&SAMSocket::HandleI2PAccept, socket, std::placeholders::_1));
+			const auto token = streamDest->AcceptOnce (
+				std::bind (&SAMSocket::HandleI2PAccept, socket, std::placeholders::_1));
+			socket->m_ArmedAcceptorDestination = streamDest;
+			socket->m_ArmedAcceptorToken = token;
 		}
 		catch (const std::exception &)
 		{
@@ -2909,6 +2940,11 @@ namespace client
 
 	void SAMSocket::HandleI2PAcceptOnService (std::shared_ptr<i2p::stream::Stream> stream)
 	{
+		// The one-shot registration has been consumed (or reset) before
+		// this callback runs; clear its stale token so a later Terminate
+		// cannot look up a reused identity.
+		m_ArmedAcceptorToken = 0;
+		m_ArmedAcceptorDestination.reset ();
 		if (stream && (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated || !m_Socket.is_open ()))
 		{
 			LogPrint (eLogWarning, "SAM: Incoming stream arrived for a closed acceptor");

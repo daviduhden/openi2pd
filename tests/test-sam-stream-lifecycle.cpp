@@ -113,6 +113,30 @@ struct SAMDatagramTestAccess
 		socket.HandleI2PAcceptOnService (std::move (stream));
 	}
 
+	static bool ArmAcceptorOnService (
+		const std::shared_ptr<SAMSession> & session, const std::shared_ptr<SAMSocket> & socket)
+	{
+		return SAMSocket::ArmAcceptorOnService (session, socket);
+	}
+
+	static i2p::stream::StreamingDestination::AcceptorToken ArmedToken (const SAMSocket & socket)
+	{
+		return socket.m_ArmedAcceptorToken;
+	}
+
+	static bool HasArmedDestination (const SAMSocket & socket)
+	{
+		return !socket.m_ArmedAcceptorDestination.expired ();
+	}
+
+	static void SetArmedAcceptor (SAMSocket & socket,
+		const std::shared_ptr<i2p::stream::StreamingDestination> & destination,
+		i2p::stream::StreamingDestination::AcceptorToken token)
+	{
+		socket.m_ArmedAcceptorDestination = destination;
+		socket.m_ArmedAcceptorToken = token;
+	}
+
 	static void AttachStream (SAMSocket & socket, std::shared_ptr<i2p::stream::Stream> stream)
 	{
 		socket.m_SocketType = SAMSocketType::eSAMSocketTypeStream;
@@ -911,6 +935,109 @@ void TestSAMAcceptOwnership ()
 	assert (session->GetAcceptQueueSize () == 0);
 }
 
+void TestSAMAcceptorRefresh ()
+{
+	using Access = SAMDatagramTestAccess;
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	bridge.Start ();
+	std::shared_ptr<SAMSession> session;
+	RunOnSAMService (bridge,
+		[&bridge, &session] ()
+		{
+			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			i2p::util::Mapping params;
+			auto created = bridge.CreateSession ("refresh", SAMSessionType::eSAMSessionTypeStream,
+				keys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (created);
+			session = *created;
+		});
+	std::shared_ptr<i2p::stream::StreamingDestination> streaming;
+	std::shared_ptr<SAMSocket> queued;
+	RunOnSAMService (bridge,
+		[&bridge, session, &streaming, &queued] ()
+		{
+			auto destination = session->GetLocalDestination ();
+			assert (destination);
+			streaming = destination->CreateStreamingDestination (77);
+			assert (streaming);
+			streaming->Start ();
+
+			// An armed one-shot ACCEPT and a queued ACCEPT coexist with
+			// the persistent forward slot; consuming the armed callback
+			// through HandleI2PAcceptOnService clears its stale token and
+			// posts the queued rearm.
+			auto armed = std::make_shared<SAMSocket> (bridge);
+			Access::ConfigureAcceptor (*armed, "refresh", 77);
+			Access::OpenSocket (*armed);
+			bridge.AddSocket (armed);
+			assert (Access::ArmAcceptorOnService (session, armed));
+			const auto armedToken = Access::ArmedToken (*armed);
+			assert (armedToken != 0 && Access::HasArmedDestination (*armed));
+			queued = std::make_shared<SAMSocket> (bridge);
+			Access::ConfigureAcceptor (*queued, "refresh", 77);
+			Access::OpenSocket (*queued);
+			bridge.AddSocket (queued);
+			assert (session->EnqueueAccept (queued, 0));
+			auto taken = streaming->TakeArmedAcceptorForTesting (armedToken);
+			assert (taken);
+			Access::AcceptOnService (*armed, nullptr);
+			assert (Access::ArmedToken (*armed) == 0);
+			assert (!Access::HasArmedDestination (*armed));
+		});
+	bool rearmed = false;
+	auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (!rearmed && std::chrono::steady_clock::now () < deadline)
+	{
+		RunOnSAMService (bridge,
+			[&queued, &streaming, &rearmed] ()
+			{
+				rearmed = queued && Access::ArmedToken (*queued) != 0
+					&& streaming->GetNumArmedAcceptorsForTesting () == 1;
+			});
+		if (!rearmed) std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	}
+	assert (rearmed);
+	RunOnSAMService (bridge, [&queued] () { if (queued) queued->Terminate (nullptr); });
+
+	// A consumed callback whose stale token happens to equal a
+	// persistent successor must not revoke that successor during
+	// termination.
+	RunOnSAMService (bridge,
+		[&bridge, session] ()
+		{
+			auto destination = session->GetLocalDestination ();
+			assert (destination);
+			auto successorDestination = std::make_shared<i2p::stream::StreamingDestination> (destination);
+			auto successorToken = successorDestination->SetAcceptorWithToken (
+				[] (std::shared_ptr<i2p::stream::Stream>) {});
+			assert (successorToken != 0);
+			auto stale = std::make_shared<SAMSocket> (bridge);
+			Access::ConfigureAcceptor (*stale, "refresh", 78);
+			Access::OpenSocket (*stale);
+			bridge.AddSocket (stale);
+			Access::SetArmedAcceptor (*stale, successorDestination, successorToken);
+			Access::AcceptOnService (*stale, nullptr);
+			assert (Access::ArmedToken (*stale) == 0);
+			assert (!Access::HasArmedDestination (*stale));
+			assert (successorDestination->GetAcceptorToken () == successorToken);
+			assert (successorDestination->IsAcceptorSet ());
+			assert (successorDestination->RemoveAcceptor (successorToken, true));
+		});
+	RunOnSAMService (bridge,
+		[&bridge, session, &streaming, &queued] ()
+		{
+			streaming.reset ();
+			queued.reset ();
+			auto destination = session->GetLocalDestination ();
+			if (destination) destination->Stop ();
+			bridge.CloseSession ("refresh");
+			if (destination && destination->GetRefCounter () == 0) context.DeleteLocalDestination (destination);
+		});
+	bridge.Stop ();
+}
+
 void TestSAMForwardRejectsBusySocket ()
 {
 	using Access = SAMDatagramTestAccess;
@@ -1428,6 +1555,7 @@ int main ()
 	TestSAMControlErrors ();
 	TestSAMStreamDirection ();
 	TestSAMAcceptOwnership ();
+	TestSAMAcceptorRefresh ();
 	TestSAMForwardRejectsBusySocket ();
 	TestSAMForwardOptions ();
 	TestSAMMultiThreadStream ();
