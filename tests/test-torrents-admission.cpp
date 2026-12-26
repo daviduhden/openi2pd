@@ -50,6 +50,12 @@ struct TorrentPeerIDTestAccess
 	static bool CapacityManaged (const Torrent & torrent) { return torrent.m_CapacityManaged; }
 	static bool AnnounceAfterCapacity (const Torrent & torrent) { return torrent.m_AnnounceAfterCapacity; }
 	static bool HasResumePersistence (const Torrent & torrent) { return static_cast<bool> (torrent.m_ResumePersistence); }
+	static bool LayeredDownloadLimited (const Torrent & torrent) { return torrent.m_LayeredDownloadBudget.Limited (); }
+	static bool LayeredDownloadReady (const Torrent & torrent) { return torrent.m_LayeredDownloadBudget.Ready (); }
+	static bool ChargeLayeredDownload (Torrent & torrent, size_t bytes)
+	{
+		return torrent.m_LayeredDownloadBudget.Charge (bytes);
+	}
 };
 
 struct AdmissionCountingStorage final : TorrentPayloadStorage
@@ -2707,6 +2713,117 @@ struct TorrentAdmissionTestAccess
 		assert (!result.success && result.message.find ("source must be") != std::string::npos);
 	}
 
+	static void LayeredLimits ()
+	{
+		const LayeredTransferLimits defaults;
+		assert (!defaults.Limited () && !defaults.torrentDownloadKiB && !defaults.torrentUploadKiB
+			&& !defaults.peerDownloadKiB && !defaults.peerUploadKiB);
+		const auto absent = LayeredTransferLimits::Parse ("0", "0", "0", "0");
+		assert (absent && !absent->Limited ());
+		const auto configured = LayeredTransferLimits::Parse ("16", "8", "4", "2");
+		assert (configured && configured->torrentDownloadKiB == 16 && configured->torrentUploadKiB == 8
+			&& configured->peerDownloadKiB == 4 && configured->peerUploadKiB == 2);
+		const auto maxed = LayeredTransferLimits::Parse (
+			"1048576", "1048576", "1048576", "1048576");
+		assert (maxed && maxed->torrentDownloadKiB == LayeredTransferLimits::MaxKiB
+			&& maxed->torrentUploadKiB == LayeredTransferLimits::MaxKiB
+			&& maxed->peerDownloadKiB == LayeredTransferLimits::MaxKiB
+			&& maxed->peerUploadKiB == LayeredTransferLimits::MaxKiB);
+		for (const auto & bad : { std::array<std::string_view, 4> { "", "0", "0", "0" },
+				 std::array<std::string_view, 4> { "0", "-1", "0", "0" },
+				 std::array<std::string_view, 4> { "0", "0", "10x", "0" },
+				 std::array<std::string_view, 4> { "0", "0", "0", "1048577" },
+				 std::array<std::string_view, 4> { "00000000000", "0", "0", "0" } })
+			assert (!LayeredTransferLimits::Parse (bad[0], bad[1], bad[2], bad[3]));
+
+		// Existing session limits and limits-v1 stay unchanged.
+		const TransferLimits sessionDefaults;
+		assert (!sessionDefaults.downloadKiB && !sessionDefaults.uploadKiB && sessionDefaults.uploadSlots == 20);
+		assert (TransferLimits::RecordSize == 11);
+		const auto encoded = sessionDefaults.Encode ();
+		assert (encoded.size () == TransferLimits::RecordSize);
+		const auto decoded = TransferLimits::Decode (encoded);
+		assert (decoded && decoded->downloadKiB == 0 && decoded->uploadKiB == 0
+			&& decoded->uploadSlots == sessionDefaults.uploadSlots);
+
+		boost::asio::io_context service;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		TransferLimits sessionLimits;
+		sessionLimits.uploadSlots = 20;
+		LayeredTransferLimits layered;
+		layered.torrentDownloadKiB = 16;
+		layered.torrentUploadKiB = 16;
+		layered.peerDownloadKiB = 8;
+		layered.peerUploadKiB = 4;
+		auto tunnel = std::make_shared<TorrentsTunnel> ("layered-limits", owner, "/unused-authority", "", false, "",
+			false, sessionLimits, false, layered);
+		assert (tunnel->m_ConfiguredLayeredLimits.Limited ());
+		assert (tunnel->m_ConfiguredLayeredLimits.torrentDownloadKiB == 16
+			&& tunnel->m_ConfiguredLayeredLimits.torrentUploadKiB == 16
+			&& tunnel->m_ConfiguredLayeredLimits.peerDownloadKiB == 8
+			&& tunnel->m_ConfiguredLayeredLimits.peerUploadKiB == 4);
+		assert (tunnel->m_ConfiguredLimits.downloadKiB == 0 && tunnel->m_ConfiguredLimits.uploadKiB == 0);
+		auto torrent = Torrent::CreateV1 ("layered-test", { { "", 8 } }, MIN_PIECE_LENGTH, { Hash (9) });
+		assert (torrent && torrent->IsValid ());
+		tunnel->m_Torrents.emplace (torrent->GetInfoHash (), torrent);
+		tunnel->m_TorrentsByID.emplace (1, torrent);
+		tunnel->ConfigureTorrentLayeredLimits (*torrent);
+		assert (TorrentPeerIDTestAccess::LayeredDownloadLimited (*torrent));
+		assert (TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+		assert (TorrentPeerIDTestAccess::ChargeLayeredDownload (*torrent, REQUEST_BLOCK_SIZE));
+		assert (!TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+
+		// Runtime session edits and failed persistence never rewrite the
+		// config-only layered state or reset its credit.
+		TorrentCommand limits { TorrentCommandKind::SetLimits };
+		limits.downloadKiB = 8;
+		limits.uploadKiB = 8;
+		limits.uploadSlots = 20;
+		limits.maxPeersPerTorrent = MAX_PEERS_PER_TORRENT;
+		limits.policyRevision = tunnel->m_LimitsRevision;
+		assert (tunnel->ExecuteControlCommandOnService (limits).success);
+		assert (tunnel->m_TransferLimits.downloadKiB == 8 && tunnel->m_TransferLimits.uploadKiB == 8);
+		assert (!TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+		assert (tunnel->m_ConfiguredLayeredLimits.torrentDownloadKiB == 16
+			&& tunnel->m_ConfiguredLayeredLimits.peerDownloadKiB == 8);
+		auto snapshot = tunnel->BuildControlSnapshot ({ PageSection::Session });
+		assert (snapshot && snapshot->session.downloadKiB == 8 && snapshot->session.uploadKiB == 8);
+		limits.persistLimits = true;
+		limits.downloadKiB = 16;
+		limits.uploadKiB = 16;
+		limits.policyRevision = snapshot->session.limitsRevision;
+		assert (tunnel->ExecuteControlCommandOnService (limits).success);
+		assert (tunnel->m_LimitsWrite && tunnel->m_TransferLimits.downloadKiB == 8);
+		tunnel->m_LimitsWrite->store (-1);
+		tunnel->RunTransfers ();
+		assert (tunnel->m_LimitsError && tunnel->m_TransferLimits.downloadKiB == 8);
+		assert (!TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+		assert (tunnel->m_ConfiguredLayeredLimits.torrentDownloadKiB == 16);
+		limits.policyRevision = tunnel->m_LimitsRevision;
+		assert (tunnel->ExecuteControlCommandOnService (limits).success);
+		tunnel->m_LimitsWrite->store (1);
+		tunnel->RunTransfers ();
+		assert (tunnel->m_LimitsPersisted && tunnel->m_TransferLimits.downloadKiB == 16);
+		assert (!TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+		tunnel->RestoreLimits (std::string ("invalid"));
+		assert (tunnel->m_LimitsConfigured && tunnel->m_LimitsError);
+		assert (tunnel->m_ConfiguredLayeredLimits.peerDownloadKiB == 8);
+		assert (!TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+		tunnel->RestoreLimits (std::string { });
+		assert (tunnel->m_LimitsConfigured && !tunnel->m_LimitsError);
+		assert (tunnel->m_TransferLimits.downloadKiB == 0);
+		assert (!TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+		// Stop resets per-torrent credit at the configured layered rate.
+		torrent->SetStopped (true);
+		assert (TorrentPeerIDTestAccess::LayeredDownloadLimited (*torrent));
+		assert (TorrentPeerIDTestAccess::LayeredDownloadReady (*torrent));
+		tunnel->m_Torrents.clear ();
+		tunnel->m_TorrentsByID.clear ();
+		tunnel->m_AdminState.clear ();
+	}
+
 	static void PaddingFiles ()
 	{
 		const auto file = [] (std::string_view path, size_t length, bool padding)
@@ -2800,5 +2917,6 @@ int main ()
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanScratchAndResume ();
 	i2p::torrents::TorrentAdmissionTestAccess::InitPlanDocumentCleanup ();
 	i2p::torrents::TorrentAdmissionTestAccess::CreationWebSeedAdmission ();
+	i2p::torrents::TorrentAdmissionTestAccess::LayeredLimits ();
 	i2p::torrents::TorrentAdmissionTestAccess::PaddingFiles ();
 }

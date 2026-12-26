@@ -3370,7 +3370,12 @@ namespace client
 						section.second.get<std::string> ("downloadkib", "0"),
 						section.second.get<std::string> ("uploadkib", "0"),
 						section.second.get<std::string> ("uploadslots", "20"));
-					if (!limits)
+					auto layeredLimits = i2p::torrents::LayeredTransferLimits::Parse (
+						section.second.get<std::string> ("torrentdownloadkib", "0"),
+						section.second.get<std::string> ("torrentuploadkib", "0"),
+						section.second.get<std::string> ("peerdownloadkib", "0"),
+						section.second.get<std::string> ("peeruploadkib", "0"));
+					if (!limits || !layeredLimits)
 					{
 						LogPrint (eLogError, "Clients: Invalid torrent transfer limits");
 						continue;
@@ -3421,7 +3426,7 @@ namespace client
 					}
 					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name, localDestination,
 						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false),
-						*limits, keys == "transient");
+						*limits, keys == "transient", *layeredLimits);
 					bool inserted = false;
 					{
 						std::lock_guard<std::mutex> l (m_TorrentsTunnelsMutex);

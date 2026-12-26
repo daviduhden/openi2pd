@@ -49,6 +49,7 @@
 #include "TorrentPayloadStorage.h"
 #include "Streaming.h"
 #include "I2PService.h"
+#include "TorrentsBudget.h"
 
 namespace i2p
 {
@@ -111,6 +112,7 @@ namespace torrents
 	}
 
 	constexpr size_t REQUEST_BLOCK_SIZE = 16384;
+	static_assert (REQUEST_BLOCK_SIZE == TORRENT_BUDGET_BLOCK_SIZE, "layered budget block size must match");
 	/// Remove a service-thread registry entry only for its current owner.
 	/// Retire before posting teardown: a delayed close of an older peer
 	/// must not erase a replacement registered under the same identity.
@@ -1357,6 +1359,7 @@ namespace torrents
 		friend class TorrentsTunnel;
 		friend class PeerConnection;
 		friend struct PeerRequestLedgerTestAccess;
+		friend struct TorrentShapingTestAccess;
 		std::optional<RequestedBlockLease> SelectEndGameBlock (const PeerConnection & peer);
 		void CancelSiblingRequests (const PeerConnection * winner, const RequestedBlockLease & lease);
 		void CancelSiblingRequests (const PeerConnection & winner, const RequestedBlockLease & lease)
@@ -1988,6 +1991,12 @@ namespace torrents
 
 	private:
 		friend struct TorrentPeerIDTestAccess;
+		// Service-thread layered shaping state. Configured at insertion
+		// from the tunnel's config-only rates; stop resets retained
+		// credit while preserving the configured rates.
+		void ConfigureLayeredBudgets (const LayeredTransferLimits & limits);
+		void ResetLayeredBudgets ();
+		void RefillLayeredBudgets (uint64_t now);
 		enum class Purpose { Transfer, PreviewOnly };
 		explicit Torrent (Purpose purpose = Purpose::Transfer);
 		Torrent (std::string_view buf, Purpose purpose);
@@ -2077,6 +2086,8 @@ namespace torrents
 		// preserve empty files without inventing payload fragments.
 		std::vector<size_t> m_FileEnds;
 		size_t m_Uploaded, m_Downloaded;
+		// Layered session -> torrent -> peer shaping state (service only).
+		LayeredTransferBudget m_LayeredDownloadBudget, m_LayeredUploadBudget;
 		uint64_t m_NextUpdateStatusTime, m_NextReconnectTime, m_NextDHTUpdateTime,
 			m_LastDHTAnnounceTime; // in monotonic seconds
 		std::atomic<TorrentError> m_Error;
@@ -2107,6 +2118,7 @@ namespace torrents
 		static std::optional<TransferLimits> Parse (
 			std::string_view download, std::string_view upload, std::string_view slots);
 	};
+	static_assert (TransferLimits::MaxKiB == TORRENT_BUDGET_MAX_KIB, "layered limit range must match");
 
 	/// Service-thread token bucket. Charge payload before issuing a
 	/// request or starting upload work, even if canceled afterwards.
@@ -2121,6 +2133,8 @@ namespace torrents
 		void SetLimit (uint32_t kib, uint64_t now);
 		void Refill (uint64_t now);
 		bool Ready () const { return !Limited () || m_Credit >= REQUEST_BLOCK_SIZE * 1000; }
+		/// Pure check used by the layered staged-debit helper.
+		bool CanCharge (size_t length) const;
 		bool Charge (size_t length);
 
 	private:
@@ -2176,6 +2190,7 @@ namespace torrents
 	{
 		friend struct PeerExtendedHandshakeTestAccess;
 		friend struct PeerRequestLedgerTestAccess;
+		friend struct TorrentShapingTestAccess;
 		using ExtendedMessageHandler = void (PeerConnection::*) (const uint8_t * buf, size_t len);
 
 	public:
@@ -2311,6 +2326,13 @@ namespace torrents
 		void AddExtendedMsgHandler (std::string_view extensionName, int64_t msgID);
 		void HandleUtMetadataExtension (const uint8_t * buf, size_t len); // BEP9
 		void ReplyMetadata (size_t index, TransferBudget & upload);
+		// Production upload path: session -> torrent -> peer layers.
+		void ReplyMetadataLayered (size_t index, TorrentsTunnel & tunnel);
+		template <typename Charge> void ReplyMetadataWithCharge (size_t index, Charge && charge);
+		// Service-thread layered shaping state; reset on disconnect.
+		void ConfigureLayeredBudgets (const LayeredTransferLimits & limits);
+		void ResetLayeredBudgets ();
+		void RefillLayeredBudgets (uint64_t now);
 		void RequestUtMetadata (); // BEP9
 		void HandleCommentExtension (const uint8_t * buf, size_t len);
 		void RequestComments ();
@@ -2423,6 +2445,8 @@ namespace torrents
 		uint64_t m_DownloadRate, m_UploadRate; // B/sec at the last block
 		uint64_t m_LastBlockDownloadTimestamp, m_LastBlockUploadTimestamp; // monotonic milliseconds
 		size_t m_Downloaded, m_Uploaded; // bytes
+		// Per-peer shaping state; reset on exact connection teardown.
+		LayeredTransferBudget m_LayeredDownloadBudget, m_LayeredUploadBudget;
 	};
 }
 }

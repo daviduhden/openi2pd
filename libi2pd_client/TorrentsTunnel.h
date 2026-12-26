@@ -493,7 +493,7 @@ namespace torrents
 		TorrentsTunnel (std::string_view name, std::shared_ptr<i2p::client::ClientDestination> localDestination,
 			std::string_view torrentsDir, std::string_view trackers = "", bool dht = true,
 			std::string_view dhtFileName = "", bool isolatedStorage = false, TransferLimits limits = { },
-			bool dedicatedTransient = false);
+			bool dedicatedTransient = false, LayeredTransferLimits layeredLimits = { });
 		~TorrentsTunnel () override;
 
 		/// Start the tunnel service: load persisted DHT state, begin
@@ -972,6 +972,11 @@ namespace torrents
 		size_t PendingFor (const Torrent & torrent) const;
 		size_t PeerRoom (Torrent & torrent) const;
 		void ApplyPeerLimit (Torrent & torrent) const;
+		// Service-thread layered shaping wiring. Config-only rates are
+		// fixed at tunnel construction; per-torrent and per-peer buckets
+		// stay on their owning service objects and are never persisted.
+		void ConfigureTorrentLayeredLimits (Torrent & torrent) const;
+		void ConfigurePeerLayeredLimits (PeerConnection & peer) const;
 		bool CanDial (Torrent & torrent);
 		void FinishDial (uint64_t dial);
 		void ExpireDials (uint64_t now);
@@ -1088,6 +1093,7 @@ namespace torrents
 		void ApplyLimits (TransferLimits limits, bool persisted, bool clamped);
 		void RestoreLimits (const std::optional<std::string> & record);
 		const TransferLimits m_ConfiguredLimits;
+		const LayeredTransferLimits m_ConfiguredLayeredLimits;
 		TransferLimits m_TransferLimits, m_ProposedLimits;
 		std::shared_ptr<std::atomic<int>> m_LimitsWrite;
 		bool m_LimitsError = false, m_LimitsPersisted = false, m_LimitsClamped = false;

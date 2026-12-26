@@ -213,12 +213,17 @@ namespace torrents
 		m_Last = now;
 	}
 
-	bool TransferBudget::Charge (size_t length)
+	bool TransferBudget::CanCharge (size_t length) const
 	{
 		if (!length || length > REQUEST_BLOCK_SIZE) return false;
 		if (!Limited ()) return true;
-		if (length * 1000 > m_Credit) return false;
-		m_Credit -= length * 1000;
+		return length * 1000 <= m_Credit;
+	}
+
+	bool TransferBudget::Charge (size_t length)
+	{
+		if (!CanCharge (length)) return false;
+		if (Limited ()) m_Credit -= length * 1000;
 		return true;
 	}
 
@@ -5202,6 +5207,24 @@ namespace torrents
 	// Peer-candidate table (service thread only)
 	//------------------------------
 
+	void Torrent::ConfigureLayeredBudgets (const LayeredTransferLimits & limits)
+	{
+		m_LayeredDownloadBudget.Configure (limits.torrentDownloadKiB);
+		m_LayeredUploadBudget.Configure (limits.torrentUploadKiB);
+	}
+
+	void Torrent::ResetLayeredBudgets ()
+	{
+		m_LayeredDownloadBudget.Reset ();
+		m_LayeredUploadBudget.Reset ();
+	}
+
+	void Torrent::RefillLayeredBudgets (uint64_t now)
+	{
+		m_LayeredDownloadBudget.Refill (now);
+		m_LayeredUploadBudget.Refill (now);
+	}
+
 	void Torrent::SetStopped (bool stopped)
 	{
 		// Administrative resume cannot repair failed identity
@@ -5213,6 +5236,7 @@ namespace torrents
 		// only accumulate and survive into the next start.
 		if (stopped)
 		{
+			ResetLayeredBudgets ();
 			ClearPeerCandidates ();
 			m_MetadataDownload.Reset ();
 			for (auto & piece : m_Pieces)
@@ -5486,6 +5510,7 @@ namespace torrents
 	void PeerConnection::Terminate ()
 	{
 		if (Kill ()) return;
+		ResetLayeredBudgets ();
 		m_IsEstablished = false;
 		m_UploadClosing.store (true, std::memory_order_release);
 		m_UploadLoads.Close ();
@@ -5507,6 +5532,24 @@ namespace torrents
 			m_HandshakeReceiveTimer = nullptr;
 		}
 		Done (shared_from_this ());
+	}
+
+	void PeerConnection::ConfigureLayeredBudgets (const LayeredTransferLimits & limits)
+	{
+		m_LayeredDownloadBudget.Configure (limits.peerDownloadKiB);
+		m_LayeredUploadBudget.Configure (limits.peerUploadKiB);
+	}
+
+	void PeerConnection::ResetLayeredBudgets ()
+	{
+		m_LayeredDownloadBudget.Reset ();
+		m_LayeredUploadBudget.Reset ();
+	}
+
+	void PeerConnection::RefillLayeredBudgets (uint64_t now)
+	{
+		m_LayeredDownloadBudget.Refill (now);
+		m_LayeredUploadBudget.Refill (now);
 	}
 
 	void PeerConnection::ResetStats ()
@@ -6466,9 +6509,11 @@ namespace torrents
 			}
 			// A deferred request remains cancellable in the bounded
 			// queue. Charge before either a cache hit or disk work.
-			if (tunnel->m_UploadBudget.Limited ()
+			if (AnyTorrentBudgetLimited (tunnel->m_UploadBudget, m_Torrent->m_LayeredUploadBudget,
+					m_LayeredUploadBudget)
 				&& (!std::exchange (m_UploadDemand.admitted, false)
-					|| !tunnel->m_UploadBudget.Charge (requestLength)))
+					|| !TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), requestLength,
+						tunnel->m_UploadBudget, m_Torrent->m_LayeredUploadBudget, m_LayeredUploadBudget)))
 			{
 				m_UploadDemand.waiting = true;
 				return;
@@ -7153,7 +7198,8 @@ namespace torrents
 		}
 	}
 
-	void PeerConnection::ReplyMetadata (size_t index, TransferBudget & upload)
+	template <typename Charge>
+	void PeerConnection::ReplyMetadataWithCharge (size_t index, Charge && charge)
 	{
 		if (!m_Torrent || !m_RemoteMsgIDUtMetadata || !m_IsEstablished || m_UploadClosing.load ()
 			|| m_UploadDispatchFailed.load () || (!m_Stream && !m_WriteObserverForTesting)
@@ -7172,7 +7218,7 @@ namespace torrents
 		if (m_MetadataRequests < limit)
 		{
 			++m_MetadataRequests;
-			if (length && torrent->IsValid () && upload.Charge (length))
+			if (length && torrent->IsValid () && charge (length))
 			{
 				SendExtendedMsg (m_RemoteMsgIDUtMetadata,
 					CreateDictionary ({ { "msg_type", CreateInteger (1) }, { "piece", CreateInteger (index) },
@@ -7188,6 +7234,21 @@ namespace torrents
 		SendExtendedMsg (m_RemoteMsgIDUtMetadata,
 			CreateDictionary ({ { "msg_type", CreateInteger (2) }, { "piece", CreateInteger (index) } }));
 		++torrent->m_MetadataRejected;
+	}
+
+	void PeerConnection::ReplyMetadata (size_t index, TransferBudget & upload)
+	{
+		ReplyMetadataWithCharge (index, [&upload] (size_t length) { return upload.Charge (length); });
+	}
+
+	void PeerConnection::ReplyMetadataLayered (size_t index, TorrentsTunnel & tunnel)
+	{
+		ReplyMetadataWithCharge (index,
+			[this, &tunnel] (size_t length)
+			{
+				return TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), length,
+					tunnel.m_UploadBudget, m_Torrent->m_LayeredUploadBudget, m_LayeredUploadBudget);
+			});
 	}
 
 	void PeerConnection::HandleUtMetadataExtension (const uint8_t * buf, size_t len)
@@ -7236,7 +7297,7 @@ namespace torrents
 		if (msgType == 0)
 		{
 			if (payloadLen != len) return;
-			if (auto tunnel = GetTorrentsTunnel ()) ReplyMetadata (index, tunnel->m_UploadBudget);
+			if (auto tunnel = GetTorrentsTunnel ()) ReplyMetadataLayered (index, *tunnel);
 			return;
 		}
 		if (m_Torrent->IsValid ()) return;
@@ -7459,11 +7520,14 @@ namespace torrents
 			});
 		const auto tunnel = GetTorrentsTunnel ();
 		if (!tunnel && !m_WriteObserverForTesting) return false;
+		const bool limited = tunnel
+			&& AnyTorrentBudgetLimited (tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget,
+				m_LayeredDownloadBudget);
 		while (m_NumRequests < m_MaxNumRequests)
 		{
 			// Wait without holding a piece lease. A grant covers
 			// one block, including a short final block.
-			if (tunnel && tunnel->m_DownloadBudget.Limited () && !std::exchange (m_DownloadDemand.admitted, false))
+			if (limited && !std::exchange (m_DownloadDemand.admitted, false))
 			{
 				m_DownloadDemand.waiting = true;
 				break;
@@ -7483,7 +7547,9 @@ namespace torrents
 					{ return request.index == index && request.offset == offset; }))
 				break;
 			if (m_BeforeRequestAdmissionForTesting) m_BeforeRequestAdmissionForTesting ();
-			if (tunnel && !tunnel->m_DownloadBudget.Charge (len))
+			if (tunnel
+				&& !TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), len,
+					tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget, m_LayeredDownloadBudget))
 			{
 				m_DownloadDemand.waiting = true;
 				break;

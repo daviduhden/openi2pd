@@ -34,6 +34,28 @@
 
 #ifndef NO_TORRENTS
 
+namespace i2p
+{
+namespace torrents
+{
+struct TorrentShapingTestAccess
+{
+	static void ConfigureTorrent (Torrent & torrent, const LayeredTransferLimits & limits)
+	{
+		torrent.ConfigureLayeredBudgets (limits);
+	}
+	static void ConfigurePeer (PeerConnection & peer, const LayeredTransferLimits & limits)
+	{
+		peer.ConfigureLayeredBudgets (limits);
+	}
+	static LayeredTransferBudget & TorrentDownload (Torrent & torrent) { return torrent.m_LayeredDownloadBudget; }
+	static LayeredTransferBudget & PeerDownload (PeerConnection & peer) { return peer.m_LayeredDownloadBudget; }
+	static void ResetPeer (PeerConnection & peer) { peer.ResetLayeredBudgets (); }
+	static void ResetTorrent (Torrent & torrent) { torrent.ResetLayeredBudgets (); }
+};
+}
+}
+
 namespace
 {
 using namespace i2p::torrents;
@@ -435,6 +457,202 @@ void TestSessionBudgets ()
 	assert (fast.Charge (REQUEST_BLOCK_SIZE - 7) && !fast.Charge (1));
 }
 
+void TestLayeredLimits ()
+{
+	const LayeredTransferLimits defaults;
+	assert (!defaults.Limited ());
+	assert (!defaults.torrentDownloadKiB && !defaults.torrentUploadKiB && !defaults.peerDownloadKiB
+		&& !defaults.peerUploadKiB);
+	const auto parsed = LayeredTransferLimits::Parse ("1", "2", "3", "4");
+	assert (parsed && parsed->torrentDownloadKiB == 1 && parsed->torrentUploadKiB == 2
+		&& parsed->peerDownloadKiB == 3 && parsed->peerUploadKiB == 4 && parsed->Limited ());
+	const auto zero = LayeredTransferLimits::Parse ("0", "0", "0", "0");
+	assert (zero && !zero->Limited ());
+	const auto maxed = LayeredTransferLimits::Parse (
+		"1048576", "1048576", "1048576", "1048576");
+	assert (maxed && maxed->torrentDownloadKiB == LayeredTransferLimits::MaxKiB
+		&& maxed->peerUploadKiB == LayeredTransferLimits::MaxKiB);
+	for (const auto & bad : { std::array<std::string_view, 4> { "", "0", "0", "0" },
+			 std::array<std::string_view, 4> { "0", "-1", "0", "0" },
+			 std::array<std::string_view, 4> { "0", "0", "10x", "0" },
+			 std::array<std::string_view, 4> { "0", "0", "0", "1048577" },
+			 std::array<std::string_view, 4> { "00000000000", "0", "0", "0" } })
+		assert (!LayeredTransferLimits::Parse (bad[0], bad[1], bad[2], bad[3]));
+}
+
+void TestLayeredBudgets ()
+{
+	LayeredTransferBudget unlimited;
+	assert (!unlimited.Limited () && unlimited.Ready ());
+	assert (unlimited.Charge (REQUEST_BLOCK_SIZE) && unlimited.Charge (REQUEST_BLOCK_SIZE));
+	assert (!unlimited.Charge (0) && !unlimited.Charge (REQUEST_BLOCK_SIZE + 1));
+	assert (!unlimited.Charge (std::numeric_limits<size_t>::max ()));
+
+	LayeredTransferBudget slow (1);
+	slow.Refill (100);
+	assert (slow.Ready () && slow.Charge (REQUEST_BLOCK_SIZE) && !slow.Ready ());
+	assert (!slow.Charge (1));
+	slow.Refill (99);
+	assert (!slow.Charge (1));
+	for (uint64_t t = 101; t < 1100; ++t) slow.Refill (t);
+	assert (!slow.Charge (1024));
+	slow.Refill (1100);
+	assert (slow.Charge (1024));
+	slow.Refill (17099);
+	assert (!slow.Ready ());
+	slow.Refill (17100);
+	assert (slow.Ready () && slow.Charge (REQUEST_BLOCK_SIZE));
+	slow.Refill (std::numeric_limits<uint64_t>::max ());
+	assert (slow.Charge (REQUEST_BLOCK_SIZE) && !slow.Charge (1));
+
+	// Rate edits refill under the old rate then cap retained credit.
+	LayeredTransferBudget edited (1);
+	edited.Refill (0);
+	assert (edited.Charge (REQUEST_BLOCK_SIZE));
+	edited.SetLimit (2, 1000);
+	assert (!edited.Charge (1025) && edited.Charge (1024));
+	edited.SetLimit (2, 1000);
+	assert (!edited.Charge (1));
+	edited.SetLimit (0, 1000);
+	assert (edited.Ready () && edited.Charge (REQUEST_BLOCK_SIZE));
+	edited.SetLimit (16, 2000);
+	assert (!edited.Ready ());
+	edited.Refill (3000);
+	assert (edited.Ready ());
+
+	// A shrink retains bounded prior credit and never mints new credit.
+	LayeredTransferBudget shrink (64);
+	shrink.Refill (0);
+	assert (shrink.Charge (REQUEST_BLOCK_SIZE));
+	shrink.SetLimit (32, 100);
+	assert (shrink.Ready () && shrink.Charge (REQUEST_BLOCK_SIZE));
+	assert (shrink.Ready () && shrink.Charge (REQUEST_BLOCK_SIZE) && !shrink.Ready ());
+	LayeredTransferBudget drained (64);
+	drained.Refill (0);
+	for (int i = 0; i < 4; ++i) assert (drained.Charge (REQUEST_BLOCK_SIZE));
+	assert (!drained.Ready ());
+	drained.SetLimit (16, 100);
+	assert (!drained.Ready () && !drained.Charge (REQUEST_BLOCK_SIZE));
+
+	// Configuration bounds and saturation exercise max-rate overflow paths.
+	LayeredTransferBudget saturated (LayeredTransferLimits::MaxKiB);
+	saturated.Refill (0);
+	saturated.Refill (std::numeric_limits<uint64_t>::max ());
+	assert (saturated.Ready () && saturated.Charge (REQUEST_BLOCK_SIZE));
+	for (int i = 0; i < 16; ++i) assert (saturated.Charge (REQUEST_BLOCK_SIZE));
+	assert (saturated.Charge (7));
+}
+
+void TestLayeredBudgetChain ()
+{
+	constexpr size_t block = REQUEST_BLOCK_SIZE;
+	constexpr uint64_t epoch = 1000;
+	{
+		// Stage session -> torrent -> peer; a lower-layer refusal debits
+		// nothing at any layer.
+		TransferBudget session (32);
+		LayeredTransferBudget torrent (32), exhaustedPeer (16), peerB (16), peerC (16), freshPeer (16);
+		assert (exhaustedPeer.Charge (block));
+		assert (!TryChargeTorrentBudgets (epoch, block, session, torrent, exhaustedPeer));
+		assert (TryChargeTorrentBudgets (epoch, block, session, torrent, peerB));
+		assert (TryChargeTorrentBudgets (epoch, block, session, torrent, peerC));
+		assert (!TryChargeTorrentBudgets (epoch, block, session, torrent, freshPeer));
+		assert (freshPeer.Ready () && freshPeer.Charge (block));
+	}
+	{
+		// A short final block debits its actual length, not a full block.
+		TransferBudget session (1);
+		LayeredTransferBudget torrent (1), peer (1);
+		constexpr size_t shortLength = 8192;
+		assert (TryChargeTorrentBudgets (epoch, shortLength, session, torrent, peer));
+		assert (!session.Ready () && !torrent.Ready () && !peer.Ready ());
+		assert (TryChargeTorrentBudgets (epoch, shortLength, session, torrent, peer));
+		assert (!TryChargeTorrentBudgets (epoch, 1, session, torrent, peer));
+	}
+	{
+		// Invalid lengths fail closed before any debit.
+		TransferBudget session (16);
+		LayeredTransferBudget torrent (16), peer (16);
+		assert (!TryChargeTorrentBudgets (epoch, 0, session, torrent, peer));
+		assert (!TryChargeTorrentBudgets (epoch, block + 1, session, torrent, peer));
+		assert (!TryChargeTorrentBudgets (epoch, std::numeric_limits<size_t>::max (), session, torrent, peer));
+		assert (TryChargeTorrentBudgets (epoch, block, session, torrent, peer));
+	}
+	{
+		// Cancellation retains admission credit until the clock refills it.
+		TransferBudget session (1);
+		LayeredTransferBudget torrent (1), peer (1);
+		assert (TryChargeTorrentBudgets (1000, block, session, torrent, peer));
+		assert (!TryChargeTorrentBudgets (1000, 1, session, torrent, peer));
+		assert (!TryChargeTorrentBudgets (1200, block, session, torrent, peer));
+		assert (TryChargeTorrentBudgets (17000, block, session, torrent, peer));
+	}
+	{
+		// Two torrents and two peers isolate spending at each lower layer.
+		TransferBudget session (32);
+		LayeredTransferBudget torrentA (16), torrentB (16), peerA (16), peerB (16);
+		assert (TryChargeTorrentBudgets (epoch, block, session, torrentA, peerA));
+		assert (!TryChargeTorrentBudgets (epoch, block, session, torrentA, peerA));
+		assert (TryChargeTorrentBudgets (epoch, block, session, torrentB, peerB));
+		assert (!TryChargeTorrentBudgets (epoch, block, session, torrentA, peerA));
+		TransferBudget shared (32);
+		LayeredTransferBudget sharedTorrent (32), firstPeer (16), secondPeer (16);
+		assert (TryChargeTorrentBudgets (epoch, block, shared, sharedTorrent, firstPeer));
+		assert (TryChargeTorrentBudgets (epoch, block, shared, sharedTorrent, secondPeer));
+		assert (!TryChargeTorrentBudgets (epoch, block, shared, sharedTorrent, firstPeer));
+	}
+	{
+		// Web sources debit session and torrent only; there is no peer
+		// layer and a torrent refusal leaves session credit intact.
+		TransferBudget session (32);
+		LayeredTransferBudget torrent (16), otherTorrent (16);
+		assert (TryChargeTorrentBudgets (epoch, block, session, torrent));
+		assert (session.Ready () && !torrent.Ready ());
+		assert (!TryChargeTorrentBudgets (epoch, block, session, torrent));
+		assert (TryChargeTorrentBudgets (epoch, block, session, otherTorrent));
+	}
+	{
+		// Monotonic regressions and clock jumps never mint or wrap credit.
+		TransferBudget session (1);
+		LayeredTransferBudget torrent (1), peer (1);
+		assert (TryChargeTorrentBudgets (1000, block, session, torrent, peer));
+		RefillTorrentBudgets (999, session, torrent, peer);
+		assert (!TryChargeTorrentBudgets (1000, 1, session, torrent, peer));
+		RefillTorrentBudgets (std::numeric_limits<uint64_t>::max (), session, torrent, peer);
+		assert (TorrentBudgetsReady (session, torrent, peer));
+		assert (TryChargeTorrentBudgets (std::numeric_limits<uint64_t>::max (), block, session, torrent, peer));
+	}
+}
+
+void TestLayeredBudgetLifecycle ()
+{
+	auto torrent = Torrent::CreateV1 ("layered", { { "", 1 } }, MIN_PIECE_LENGTH, { HashBytes ("a", 1) });
+	assert (torrent && torrent->IsValid ());
+	LayeredTransferLimits limits;
+	limits.torrentDownloadKiB = 16;
+	limits.torrentUploadKiB = 16;
+	limits.peerDownloadKiB = 16;
+	limits.peerUploadKiB = 16;
+	TorrentShapingTestAccess::ConfigureTorrent (*torrent, limits);
+	auto & torrentDownload = TorrentShapingTestAccess::TorrentDownload (*torrent);
+	assert (torrentDownload.Limited () && torrentDownload.Ready ());
+	assert (torrentDownload.Charge (REQUEST_BLOCK_SIZE) && !torrentDownload.Ready ());
+	torrent->SetStopped (true);
+	assert (torrentDownload.Limited () && torrentDownload.Ready ());
+	assert (torrentDownload.Charge (REQUEST_BLOCK_SIZE) && !torrentDownload.Ready ());
+
+	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	TorrentShapingTestAccess::ConfigurePeer (*peer, limits);
+	auto & peerDownload = TorrentShapingTestAccess::PeerDownload (*peer);
+	assert (peerDownload.Limited () && peerDownload.Ready ());
+	assert (peerDownload.Charge (REQUEST_BLOCK_SIZE) && !peerDownload.Ready ());
+	TorrentShapingTestAccess::ResetPeer (*peer);
+	assert (peerDownload.Limited () && peerDownload.Ready ());
+	assert (!torrentDownload.Ready ()); // Peer reset does not refill a torrent.
+	TorrentShapingTestAccess::ResetTorrent (*torrent);
+	assert (torrentDownload.Ready () && torrentDownload.Limited ());
+}
+
 void TestSessionTurns ()
 {
 	TransferOrder order;
@@ -594,6 +812,10 @@ int main ()
 	TestFileLayout ();
 	TestUploadSlotPolicy ();
 	TestSessionBudgets ();
+	TestLayeredLimits ();
+	TestLayeredBudgets ();
+	TestLayeredBudgetChain ();
+	TestLayeredBudgetLifecycle ();
 	TestSessionTurns ();
 	// --- request expiry boundaries
 	// -----------------------------------------

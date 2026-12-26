@@ -301,7 +301,7 @@ namespace torrents
 	TorrentsTunnel::TorrentsTunnel (std::string_view name,
 		std::shared_ptr<i2p::client::ClientDestination> localDestination, std::string_view torrentsDir,
 		std::string_view trackers, bool dht, std::string_view dhtFileName, bool isolatedStorage, TransferLimits limits,
-		bool dedicatedTransient)
+		bool dedicatedTransient, LayeredTransferLimits layeredLimits)
 		: i2p::client::I2PService (localDestination)
 		, m_Name (name)
 		, m_TorrentsDir (torrentsDir)
@@ -312,6 +312,7 @@ namespace torrents
 		, m_TorrentsStatusUpdateTimer (GetService ())
 		, m_TransferTimer (GetService ())
 		, m_ConfiguredLimits (limits)
+		, m_ConfiguredLayeredLimits (layeredLimits)
 		, m_TransferLimits (limits)
 		, m_DownloadBudget (limits.downloadKiB)
 		, m_UploadBudget (limits.uploadKiB)
@@ -480,7 +481,8 @@ namespace torrents
 			{
 				const auto self = owner.lock ();
 				if (!self || generation != self->m_TransferGeneration.load ()) return;
-				self->ScheduleTransfers (self->m_DownloadBudget.Limited () || self->m_UploadBudget.Limited ());
+				self->ScheduleTransfers (self->m_DownloadBudget.Limited () || self->m_UploadBudget.Limited ()
+					|| self->m_ConfiguredLayeredLimits.Limited ());
 			});
 	}
 
@@ -4250,6 +4252,7 @@ namespace torrents
 			torrent->m_FileRevision = NextPageRevision ();
 			torrent->m_PolicyRevision = NextPageRevision ();
 			admittedID = id;
+			ConfigureTorrentLayeredLimits (*torrent);
 			ApplyPeerLimit (*torrent);
 			if (torrent->IsValid ()) LoadTorrentAdminState (torrent);
 			// Reference the announce URL and every tier once, keyed by this
@@ -4819,6 +4822,7 @@ namespace torrents
 			}
 			self->WakePool ();
 			auto connection = std::make_shared<PeerConnection> (self, stream);
+			self->ConfigurePeerLayeredLimits (*connection);
 			if (!self->AddHandler (connection))
 			{
 				admission.unlock ();
@@ -4865,6 +4869,16 @@ namespace torrents
 	{
 		torrent.m_PeerLimit.store (Torrent::PeerLimitFor (
 			torrent.GetNumPieces (), m_TransferLimits.downloadKiB, PeerCeiling ()));
+	}
+
+	void TorrentsTunnel::ConfigureTorrentLayeredLimits (Torrent & torrent) const
+	{
+		torrent.ConfigureLayeredBudgets (m_ConfiguredLayeredLimits);
+	}
+
+	void TorrentsTunnel::ConfigurePeerLayeredLimits (PeerConnection & peer) const
+	{
+		peer.ConfigureLayeredBudgets (m_ConfiguredLayeredLimits);
 	}
 
 	size_t TorrentsTunnel::PendingFor (const Torrent & torrent) const
@@ -5726,6 +5740,7 @@ namespace torrents
 			{
 				torrent->MarkPeerCandidateConnected (peer);
 				auto connection = std::make_shared<PeerConnection> (self, stream, torrent, origin);
+				self->ConfigurePeerLayeredLimits (*connection);
 				if (!self->AddHandler (connection))
 				{
 					admission.unlock ();
@@ -5983,9 +5998,11 @@ namespace torrents
 	void TorrentsTunnel::ApplyLimits (TransferLimits limits, bool persisted, bool clamped)
 	{
 		const auto torrents = GetTorrents ();
-		const bool limited = limits.downloadKiB || limits.uploadKiB;
-		if (limited != (m_DownloadBudget.Limited () || m_UploadBudget.Limited ()))
-			ScheduleTransfers (limited);
+		const bool wasLimited = m_DownloadBudget.Limited () || m_UploadBudget.Limited ()
+			|| m_ConfiguredLayeredLimits.Limited ();
+		const bool limited
+			= limits.downloadKiB || limits.uploadKiB || m_ConfiguredLayeredLimits.Limited ();
+		if (limited != wasLimited) ScheduleTransfers (limited);
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
 		m_DownloadBudget.SetLimit (limits.downloadKiB, now);
 		m_UploadBudget.SetLimit (limits.uploadKiB, now);
@@ -6073,7 +6090,10 @@ namespace torrents
 		{
 			auto & peer = *peers[i];
 			const auto & torrent = peer.m_Torrent;
-			if (!torrent || torrent->IsStopped () || torrent->IsRemoved ()
+			if (!torrent) continue;
+			peer.RefillLayeredBudgets (now);
+			torrent->RefillLayeredBudgets (now);
+			if (torrent->IsStopped () || torrent->IsRemoved ()
 				|| !peer.IsEstablished ()
 				|| peer.m_UploadClosing.load () || FindTorrent (torrent->GetInfoHash ()) != torrent)
 				continue;
@@ -6112,19 +6132,37 @@ namespace torrents
 			if (peer.IsUploading ()) ++m_ActiveUploadSlots;
 		}
 
+		auto downloadReady = [&] (const PeerConnection & peer)
+		{
+			return peer.m_Torrent
+				&& TorrentBudgetsReady (peer.m_Torrent->m_LayeredDownloadBudget, peer.m_LayeredDownloadBudget);
+		};
+		auto uploadReady = [&] (const PeerConnection & peer)
+		{
+			return peer.m_Torrent
+				&& TorrentBudgetsReady (peer.m_Torrent->m_LayeredUploadBudget, peer.m_LayeredUploadBudget);
+		};
 		auto pump = [&] (TransferBudget & budget, TransferOrder & order, bool upload)
 		{
 			if (!budget.Ready ()) return;
 			auto demand = [upload] (PeerConnection & peer) -> auto &
 			{ return upload ? peer.m_UploadDemand : peer.m_DownloadDemand; };
-			for (size_t i = 0; i < count; ++i)
+			auto refresh = [&] ()
 			{
-				auto & peer = *peers[i];
-				auto & request = demand (peer);
-				rows[i].lastTurn = request.lastTurn;
-				// Downloads can recover a failed payload write.
-				rows[i].eligible = live[i] && request.waiting && (upload ? peer.IsUploading () : peer.IsDownloading ());
-			}
+				for (size_t i = 0; i < count; ++i)
+				{
+					auto & peer = *peers[i];
+					auto & request = demand (peer);
+					rows[i].lastTurn = request.lastTurn;
+					// Downloads can recover a failed payload write. A
+					// spent lower-layer budget yields to another peer or
+					// torrent instead of waiting behind it.
+					rows[i].eligible = live[i] && request.waiting
+						&& (upload ? peer.IsUploading () : peer.IsDownloading ())
+						&& (upload ? uploadReady (peer) : downloadReady (peer));
+				}
+			};
+			refresh ();
 			// A fully utilized peer budget must not starve
 			// another torrent whose only source is HTTP.
 			auto web = upload ? std::shared_ptr<Torrent> { } : NextWebTorrent ();
@@ -6133,11 +6171,13 @@ namespace torrents
 			{
 				alternative.hash = web->GetInfoHash ();
 				alternative.lastTurn = web->m_WebLastTurn;
-				alternative.eligible = true;
+				alternative.eligible = web->m_LayeredDownloadBudget.Ready ();
 			}
 			// Bound work even for tiny requests.
 			for (size_t turn = 0; turn < MAX_TOTAL_PEERS && budget.Ready (); ++turn)
 			{
+				refresh ();
+				if (web && alternative.eligible) alternative.eligible = web->m_LayeredDownloadBudget.Ready ();
 				const auto next = order.Next (rows, false, web ? &alternative : nullptr);
 				if (!next) break;
 				if (*next == rows.size ())
@@ -6200,17 +6240,23 @@ namespace torrents
 	{
 		if (m_WebBlock || m_WebQueue.empty () || m_Stopping || !m_DownloadBudget.Ready ()) return { };
 		const auto now = i2p::util::GetMonotonicSeconds ();
+		const auto nowMs = i2p::util::GetMonotonicMilliseconds ();
 		if (now < m_WebNext) return { };
 		// Leave an eligible candidate at the front until it gets
 		// a turn, including across ticks with only one block.
 		for (size_t n = 0; n < m_WebQueue.size (); ++n)
 		{
 			auto torrent = m_WebQueue.front ().lock ();
-			if (torrent && torrent->m_WebEnabled && !torrent->IsPrivate () && !torrent->IsComplete ()
-				&& torrent->m_WebSelection < torrent->m_WebSources.size ()
-				&& torrent->m_WebSources[torrent->m_WebSelection].retry->load () <= now
-				&& !torrent->IsLocalVerificationRequested ()
-				&& CanDiscoverTorrent (torrent)) return torrent;
+			if (torrent)
+			{
+				torrent->RefillLayeredBudgets (nowMs);
+				if (torrent->m_LayeredDownloadBudget.Ready () && torrent->m_WebEnabled && !torrent->IsPrivate ()
+					&& !torrent->IsComplete ()
+					&& torrent->m_WebSelection < torrent->m_WebSources.size ()
+					&& torrent->m_WebSources[torrent->m_WebSelection].retry->load () <= now
+					&& !torrent->IsLocalVerificationRequested ()
+					&& CanDiscoverTorrent (torrent)) return torrent;
+			}
 			std::rotate (m_WebQueue.begin (), m_WebQueue.begin () + 1, m_WebQueue.end ());
 		}
 		return { };
@@ -6249,7 +6295,12 @@ namespace torrents
 				}
 				for (const auto & part : job->parts)
 					if (!part.padding) job->networkBytes += part.range.length;
-				if (job->networkBytes && !m_DownloadBudget.Charge (job->networkBytes)) return;
+				// Web sources debit the session and torrent download
+				// layers; there is no peer layer for an HTTP source.
+				if (job->networkBytes
+					&& !TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), job->networkBytes,
+						m_DownloadBudget, torrent->m_LayeredDownloadBudget))
+					return;
 				m_WebBlock = job;
 				release.dismiss ();
 				torrent->m_WebActive = true;
