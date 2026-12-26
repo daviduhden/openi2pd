@@ -296,6 +296,10 @@ workflow, build or test.
   policy is a coverage limitation rather than proof of full sandboxing.
 
 ## Known issues and decisions
+
+When adding an MSVC test, align the build targets, literal filter,
+parser inventory and omission fixtures. Check the service contracts job
+even when the Windows compiler has yet to reach the new target.
 - The ten-row Arch/Artix container matrix is the long pole (~80 minutes)
   because each row builds the full split package in a disposable image;
   dispatch it early and verify both `namcap` diagnostics and the self-test

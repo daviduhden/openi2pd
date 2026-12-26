@@ -12,6 +12,15 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+The first matrix on 1af14ff83 includes Dependabot #4 and #5.
+Android 52022621752 stopped on untranslated identity titles (2c4b6b6c).
+Validation 52022615226 and packaging 52022638855 exposed stale Sybil
+checks (7509ef2e and fe533deb), Perl fixture and quality failures.
+Agent maintenance passed on 541c66b0b in 52023076436. The service
+contract job 160852515570 passed on bde9d14d1. The native compiler
+failure in DataStorage.cpp:1192 also appears in Fedora mock 52022652414.
+55fb97e7 corrects the invalid dereference. Revalidate every target.
+
 Implemented / static. cd99bf64 checks Android run and artifact metadata
 before download. 689ff64e applies the transit share to tunnel offers.
 Review the new mutation cases and rounding limits in manual CI. Managed

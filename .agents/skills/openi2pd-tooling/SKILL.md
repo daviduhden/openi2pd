@@ -124,6 +124,11 @@ a TUI client.
   Never let it execute repository code.
 
 ## Known issues and decisions
+
+In extended Perl patterns, preserve literal spaces and hash marks with
+character classes or quoted operands. Review interpolated variables next
+to brackets for accidental array access. Check both the positive fixture
+and its mutations after splitting a parser into smaller functions.
 - `update-packaging-metadata.pl` validates/updates Arch/Artix
   `PKGBUILD`/paired `.SRCINFO` alongside RPM, Homebrew, OpenBSD, man pages
   and `i2pdctl`, including version-derived `.SRCINFO` `depends`/`provides`
