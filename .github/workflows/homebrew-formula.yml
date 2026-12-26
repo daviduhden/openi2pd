@@ -119,7 +119,9 @@ jobs:
               print major "." minor "." micro
             }
           ' libi2pd/version.h)
-          router=$(command -v i2pd)
+          router="$(brew --prefix openi2pd)/bin/i2pd"
+          test -x "$router"
+          test "$router" -ef "$(command -v i2pd)"
           {
             uname -m
             LC_ALL=C lscpu
