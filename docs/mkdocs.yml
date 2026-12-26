@@ -102,6 +102,8 @@ nav:
       - Pending validations: ci/PENDING-VALIDATIONS.md
       - Validation matrix: ci/VALIDATION-MATRIX.md
       - Regression history: ci/REGRESSION-HISTORY.md
+      - 4.2.0 release notes: releases/4.2.0.md
+      - Stable release checklist: releases/RELEASE-CHECKLIST.md
       - 4.1.0 release readiness: release/4.1.0-readiness.md
       - 4.0.0 release readiness: release/4.0.0-readiness.md
       - Files changed: files-changed.md

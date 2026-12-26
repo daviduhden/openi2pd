@@ -21,6 +21,9 @@ record](docs/release/4.0.0-readiness.md) before deploying a build.
 Development stays on `main`; stable versions use immutable `vX.Y.Z` tags on
 validated main commits, with no version branches.
 
+The [4.2.0 changes](docs/releases/4.2.0.md) are awaiting validation.
+See the [release checklist](docs/releases/RELEASE-CHECKLIST.md).
+
 openi2pd is an independent fork of [i2pd](https://github.com/PurpleI2P/i2pd),
 a C++ implementation of the I2P router. I2P provides encrypted, anonymous
 communication for applications and services.

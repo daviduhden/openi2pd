@@ -148,6 +148,11 @@ skill without abandoning pending tasks.
 
 ## Known issues and decisions
 
+Follow [the candidate checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
+For 4.2.0, record the isolated tunnel exchange separately from router
+startup and static vectors. The 4.1.0 Android signing evidence supplies
+the certificate baseline only. Require a new signed arm64 artifact.
+
 - openi2pd 4.1.0 is published at
   <https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0> with 24
   assets; immutable signed annotated tag `v4.1.0` (tag object

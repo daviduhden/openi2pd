@@ -156,7 +156,7 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   manifests, direct static sysusers/tmpfiles install (do not pass
   `--no-scripts` to `dh_installsysusers` or call `dh_installtmpfiles`), and
   standard `dh_installsystemd` snippets while preserving non-systemd SysV
-  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.1.0-2`:
+  support. `debian/` serves Debian, Devuan and Ubuntu revision `4.2.0-1`:
   Devuan uses SysVinit/`/etc/default/i2pd`, lacks the `systemd` package and
   uses the adapted DEP-8 `systemd | sysvinit-core` dependency; its runit
   paths are `update-service --add /etc/sv/i2pd`/`/etc/service`/`/etc/runit/runsvdir/default`,
@@ -222,6 +222,12 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
   manifest/lockfile artifacts in these templates.
 
 ## Known issues and decisions
+
+For the 4.2.0 transition, check the exact predecessor digest in the
+CMake packaging contract, inventory and metadata updater together.
+After publication, advance the RPM digest, Homebrew and Pacman records
+as one reviewed change. Point local templates at the build/ source
+directory and give generated files a separate directory.
 
 - For Homebrew verification failures, compare the PATH executable
   with the installed keg, retain image and CPU metadata and isolate

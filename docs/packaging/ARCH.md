@@ -35,7 +35,7 @@ Fresh manual CI on this revision remains **Pending CI compilation** and
 **Pending CI tests**; clean-chroot/VM and booted service validation also
 remain pending. No AUR submission, official Arch Linux repository package
 or binary repository is published by this repository. The product version
-remains 4.1.0; the published 4.1.0 release assets and readiness register
+under review is 4.2.0; the published 4.1.0 release assets and readiness register
 remain historical evidence.
 
 The checked-in stable `PKGBUILD` declares

@@ -9,6 +9,25 @@ openi2pd: Changelog.
 
 ## Unreleased
 
+### 4.2.0 release scope
+
+- **Router and clients.** Advertise I2P 0.9.71, check reply tunnel IDs,
+  persist blinded lookup data and correlate I2CP delivery receipts.
+  Verify HTTPS subscriptions and recheck each pipelined HTTP request.
+- **Operations.** Preview supported live changes, inspect Sybil reports
+  and compare identity patterns in native interfaces. Upgrade daemon
+  and workers together for IPC 8. Back up credentials before upgrading
+  because I2PControl can migrate the legacy password on first use.
+- **Torrents and Android.** Configure tunnel and peer rates, choose
+  ordered tracker tiers and cancel brokered torrent creation. Use the
+  existing application ID and a higher build code for in-place updates.
+- **Distribution.** Prepare Debian 4.2.0-1, Fedora specs, OpenBSD port
+  metadata and local Gentoo, Guix and Nix templates. Keep the published
+  archive digest separate from temporary CI source archives.
+
+See the [upgrade instructions and known limits](docs/releases/4.2.0.md).
+Release validation and publication remain pending.
+
 ### Database routing and Android storage (Implemented / static)
 
 - Reject invalid reply tunnels, bound LeaseSet store serialization

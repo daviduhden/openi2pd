@@ -10,6 +10,11 @@ Documents project documentation.
 
 # Subagent operating instructions
 
+For release preparation, compare the product version, last public
+archive and installed formula independently. A passing formula test
+before publication can exercise older sources. Keep the exact source
+digest with the result and repeat after the archive transition.
+
 ## Reply routing and storage authority
 
 Review absent routes separately from explicitly invalid tunnel IDs.

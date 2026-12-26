@@ -10,6 +10,11 @@ and update compatibility with explicit static/pending statuses.
 
 # Packaging compatibility matrix
 
+For 4.2.0, distinguish the candidate source used by distribution CI
+from the 4.1.0 archive still pinned by Homebrew and Pacman. RPM checks
+the manifest filename before digest verification. No existing result
+establishes upgrade safety for the [candidate](../releases/4.2.0.md).
+
 This matrix records the status of the maintained distribution packaging.
 A recipe existing in the tree does **not** make a distribution supported:
 only a manual CI run on the exact published revision can change a cell to
@@ -140,7 +145,7 @@ binary package; the common DEP-8 control now uses `systemd | sysvinit-core`,
 policy directly (no generated systemd dependency), installs tmpfiles
 directly instead of calling `dh_installtmpfiles`, and lets
 `dh_installsystemd` generate the standard systemd snippets. The Debian
-package revision is `4.1.0-2`. Devuan runit enablement uses
+candidate package revision is `4.2.0-1`. Devuan runit enablement uses
 `update-service --add /etc/sv/i2pd` or the active
 `/etc/service`/`/etc/runit/runsvdir/default` link, not `/var/service`; the
 Debian package does not ship a native runit service, and OpenRC works via
