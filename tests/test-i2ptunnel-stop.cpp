@@ -461,10 +461,13 @@ int main ()
 			void operator() (std::shared_ptr<i2p::stream::Stream>) const {}
 		};
 		const i2p::stream::StreamingDestination::Acceptor failing { CopyFailure {} };
+		const auto tokenBeforeFailure = defaultDestination->GetAcceptorToken ();
 		refused = false;
 		try { defaultDestination->SetAcceptor (failing); }
 		catch (const std::runtime_error &) { refused = true; }
 		assert (refused && defaultDestination->IsAcceptorSet ());
+		assert (tokenBeforeFailure != 0);
+		assert (defaultDestination->GetAcceptorToken () == tokenBeforeFailure);
 		TCP::acceptor released (fixture.service, endpoint, false);
 		released.close ();
 		sibling->Stop ();
@@ -641,6 +644,152 @@ int main ()
 		assert (namedDestination->IsAcceptorSet ());
 		namedTunnel->Stop ();
 		assert (!namedDestination->IsAcceptorSet ());
+	}
+
+	// Two defaultacceptor tunnels own distinct registrations.
+	// Stopping the displaced tunnel keeps the successor's acceptor
+	// and policy; stopping the owner removes its own registration
+	// and policy.
+	{
+		assert (!defaultDestination->IsAcceptorSet ());
+		i2p::data::IdentHash peer;
+		peer.Fill (0x33);
+		const auto allowAll = i2p::client::FilterDefinition::AllowAll ();
+		const auto denyAll = i2p::client::FilterDefinition::DenyAll ();
+		auto first = std::make_shared<i2p::client::I2PServerTunnelHTTP> (
+			"default-owner", "127.0.0.1", 8085, fixture.destination, "", 9401, false);
+		first->SetDefaultAcceptor (true);
+		first->SetAccessFilter (denyAll, "drop");
+		first->Start ();
+		assert (first->IsRunning ());
+		auto firstPort = destination.GetStreamingDestination (9401);
+		assert (firstPort && firstPort->IsAcceptorSet ());
+		auto firstDefaultToken = defaultDestination->GetAcceptorToken ();
+		assert (firstDefaultToken != 0);
+		assert (defaultDestination->IsAcceptorSet ());
+		assert (defaultDestination->IsAdmissionPredicateSet ());
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eDrop);
+		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eDrop);
+		assert (!defaultDestination->IsHTTPRejectionPredicateSet ());
+
+		auto second = std::make_shared<i2p::client::I2PServerTunnelHTTP> (
+			"default-successor", "127.0.0.1", 8086, fixture.destination, "", 9402, false);
+		second->SetDefaultAcceptor (true);
+		second->SetAccessFilter (allowAll, "http");
+		second->Start ();
+		assert (second->IsRunning ());
+		auto secondPort = destination.GetStreamingDestination (9402);
+		assert (secondPort && secondPort->IsAcceptorSet ());
+		auto secondPortToken = secondPort->GetAcceptorToken ();
+		auto secondDefaultToken = defaultDestination->GetAcceptorToken ();
+		assert (secondDefaultToken != 0 && secondDefaultToken != firstDefaultToken);
+		assert (defaultDestination->IsAdmissionPredicateSet ());
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eAllow);
+		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eDrop);
+		assert (defaultDestination->IsHTTPRejectionPredicateSet ());
+
+		first->Stop ();
+		assert (!first->IsRunning ());
+		assert (!firstPort->IsAcceptorSet ());
+		assert (defaultDestination->IsAcceptorSet ());
+		assert (defaultDestination->GetAcceptorToken () == secondDefaultToken);
+		assert (defaultDestination->IsAdmissionPredicateSet ());
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eAllow);
+		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eDrop);
+		assert (defaultDestination->IsHTTPRejectionPredicateSet ());
+		assert (secondPort->IsAcceptorSet ());
+		assert (secondPort->GetAcceptorToken () == secondPortToken);
+
+		second->Stop (true);
+		assert (!secondPort->IsAcceptorSet ());
+		assert (!defaultDestination->IsAcceptorSet ());
+		assert (defaultDestination->GetAcceptorToken () == 0);
+		assert (!defaultDestination->IsAdmissionPredicateSet ());
+		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eReset);
+		assert (!defaultDestination->IsHTTPRejectionPredicateSet ());
+
+		second->Start ();
+		assert (second->IsRunning ());
+		auto restartedToken = defaultDestination->GetAcceptorToken ();
+		assert (restartedToken != 0 && restartedToken != secondDefaultToken);
+		assert (defaultDestination->IsAdmissionPredicateSet ());
+		assert (defaultDestination->IsHTTPRejectionPredicateSet ());
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eAllow);
+
+		first->Start ();
+		assert (first->IsRunning ());
+		auto firstRestartToken = defaultDestination->GetAcceptorToken ();
+		assert (firstRestartToken != 0 && firstRestartToken != restartedToken);
+		assert (firstPort->IsAcceptorSet ());
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eDrop);
+		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eDrop);
+		assert (!defaultDestination->IsHTTPRejectionPredicateSet ());
+
+		second->Stop ();
+		assert (!secondPort->IsAcceptorSet ());
+		assert (defaultDestination->IsAcceptorSet ());
+		assert (defaultDestination->GetAcceptorToken () == firstRestartToken);
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eDrop);
+		assert (!defaultDestination->IsHTTPRejectionPredicateSet ());
+
+		first->Stop ();
+		assert (!defaultDestination->IsAcceptorSet ());
+		assert (defaultDestination->GetAcceptorToken () == 0);
+		assert (!defaultDestination->IsAdmissionPredicateSet ());
+		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eReset);
+	}
+
+	// An armed one-shot acceptor survives stopping a persistent
+	// tunnel, and a failed start rollback leaves another owner's
+	// token and policy.
+	{
+		assert (!defaultDestination->IsAcceptorSet ());
+		i2p::data::IdentHash peer;
+		peer.Fill (0x44);
+		int armedStreams = 0;
+		auto armedToken = defaultDestination->AcceptOnce (
+			[&] (std::shared_ptr<i2p::stream::Stream> stream)
+			{
+				if (stream) ++armedStreams;
+			});
+		assert (armedToken != 0);
+		auto owner = std::make_shared<I2PServerTunnel> (
+			"armed-owner", "127.0.0.1", 8087, fixture.destination, 0, false);
+		owner->SetAccessFilter (i2p::client::FilterDefinition::DenyAll (), "drop");
+		owner->Start ();
+		assert (owner->IsRunning ());
+		auto persistentToken = defaultDestination->GetAcceptorToken ();
+		assert (persistentToken != 0 && persistentToken != armedToken);
+		assert (defaultDestination->IsAdmissionPredicateSet ());
+		owner->Stop ();
+		assert (defaultDestination->IsAcceptorSet ());
+		assert (defaultDestination->GetAcceptorToken () == 0);
+		assert (defaultDestination->GetNumArmedAcceptorsForTesting () == 1);
+		assert (!defaultDestination->IsAdmissionPredicateSet ());
+		assert (armedStreams == 0);
+		assert (defaultDestination->RemoveAcceptor (armedToken));
+		assert (!defaultDestination->IsAcceptorSet ());
+
+		auto winner = std::make_shared<I2PServerTunnel> (
+			"winner", "127.0.0.1", 8088, fixture.destination, 0, false);
+		winner->SetAccessFilter (i2p::client::FilterDefinition::AllowAll (), "reset");
+		winner->Start ();
+		auto winnerToken = defaultDestination->GetAcceptorToken ();
+		assert (winnerToken != 0);
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eAllow);
+		auto loser = std::make_shared<I2PServerTunnel> (
+			"loser", "127.0.0.1", 8089, fixture.destination, 0, false);
+		loser->SetAccessFilter (i2p::client::FilterDefinition::DenyAll (), "drop");
+		bool loserRefused = false;
+		try { loser->Start (); }
+		catch (const std::runtime_error &) { loserRefused = true; }
+		assert (loserRefused && !loser->IsRunning ());
+		assert (defaultDestination->IsAcceptorSet ());
+		assert (defaultDestination->GetAcceptorToken () == winnerToken);
+		assert (defaultDestination->EvaluateAdmissionForTesting (peer) == i2p::stream::StreamAdmission::eAllow);
+		assert (defaultDestination->GetRejectionAction () == i2p::stream::StreamAdmission::eReset);
+		winner->Stop ();
+		assert (!defaultDestination->IsAcceptorSet ());
 	}
 
 	return 0;

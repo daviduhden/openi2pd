@@ -667,7 +667,9 @@ namespace client
 		void DetachAcceptor (); // called before the tunnels are read again on reload
 
 	protected:
-		bool HasInstalledAcceptor () const { return m_HasAcceptor; }
+		// True only while this tunnel's main acceptor token is still
+		// the installed registration on its destination.
+		bool HasInstalledAcceptor () const;
 		virtual bool SupportsHTTPRejection () const { return false; }
 		virtual void HandleAccept (std::shared_ptr<i2p::stream::Stream> stream);
 		void Connect (std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target);
@@ -675,6 +677,19 @@ namespace client
 			std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target);
 
 	private:
+		// Exact destination and ownership token installed by this
+		// tunnel. A stale token never authorizes detaching a successor
+		// acceptor.
+		struct AcceptorInstallation
+		{
+			std::shared_ptr<i2p::stream::StreamingDestination> destination;
+			i2p::stream::StreamingDestination::AcceptorToken token = 0;
+			void Reset ()
+			{
+				destination.reset ();
+				token = 0;
+			}
+		};
 		bool Resolve (std::shared_ptr<i2p::stream::Stream> stream);
 		// Cancels and releases the in-flight address resolver. Its completion
 		// handler runs on the destination's io_context and clears the same
@@ -682,11 +697,13 @@ namespace client
 		void CancelResolver ();
 		void HandleResolve (const boost::system::error_code & ecode,
 			boost::asio::ip::tcp::resolver::results_type endpoints, std::shared_ptr<i2p::stream::Stream> stream);
-		// Registers the acceptor and admission predicate on one streaming
-		// destination. The lambda holds a weak owner plus the start
-		// generation.
+		// Registers the acceptor and its owner-scoped admission policy
+		// atomically on one streaming destination. The lambda holds a
+		// weak owner plus the start generation. Copy or post failure
+		// leaves the previous owner and policy untouched.
 		void InstallAcceptor (const std::shared_ptr<i2p::stream::StreamingDestination> & destination);
-		void InstallAdmissionPolicy (const std::shared_ptr<i2p::stream::StreamingDestination> & destination);
+		// Builds this tunnel's owner-scoped policy before publication.
+		i2p::stream::StreamingDestination::AcceptorPolicy BuildAdmissionPolicy ();
 		// Resolves `targetForPort` hostnames asynchronously; a nameless (IP
 		// literal) entry is installed immediately.
 		void ResolveTargets ();
@@ -697,14 +714,16 @@ namespace client
 	private:
 		bool m_IsUniqueLocal;
 		bool m_IsDefaultAcceptor; // this tunnel is the one accepting on the destination
-		bool m_HasAcceptor;
 		std::string m_Name, m_Address;
 		uint16_t m_Port;
 		boost::asio::ip::tcp::endpoint m_Endpoint;
 		std::shared_ptr<i2p::stream::StreamingDestination> m_PortDestination;
-		// The default streaming destination when `defaultacceptor=true` made
-		// a port-specific tunnel take it over as well.
-		std::shared_ptr<i2p::stream::StreamingDestination> m_DefaultAcceptorDestination;
+		// Main registration: the port-specific destination, or the
+		// default destination when this tunnel accepts on port zero.
+		AcceptorInstallation m_PortAcceptor;
+		// The default streaming destination when `defaultacceptor=true`
+		// made a port-specific tunnel take it over as well.
+		AcceptorInstallation m_DefaultAcceptor;
 		std::set<i2p::data::IdentHash> m_AccessList;
 		bool m_IsAccessList;
 		std::shared_ptr<const FilterDefinition> m_AccessFilterDefinition;

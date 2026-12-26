@@ -3282,7 +3282,6 @@ namespace client
 		: I2PService (localDestination)
 		, m_IsUniqueLocal (true)
 		, m_IsDefaultAcceptor (false)
-		, m_HasAcceptor (false)
 		, m_Name (name)
 		, m_Address (address)
 		, m_Port (port)
@@ -3316,39 +3315,46 @@ namespace client
 		}
 		ResolveTargets ();
 		I2PService::Start ();
-		Accept ();
-		// IsRunning alone does not prove that the streaming
-		// listener was acquired. Never publish a replacement
-		// that lost admission to an existing default listener.
-		if (!HasInstalledAcceptor ())
+		try
 		{
-			Stop (true);
-			throw std::runtime_error ("Server listener unavailable");
+			Accept ();
+			// IsRunning alone does not prove that the streaming
+			// listener was acquired. Never publish a replacement
+			// that lost admission to an existing default
+			// listener.
+			if (!HasInstalledAcceptor ())
+				throw std::runtime_error ("Server listener unavailable");
 		}
+		catch (...)
+		{
+			// Roll back only this tunnel's own registrations and
+			// handlers; a successor or pre-existing owner stays
+			// untouched.
+			Stop (true);
+			throw;
+		}
+	}
+
+	bool I2PServerTunnel::HasInstalledAcceptor () const
+	{
+		return m_PortAcceptor.token != 0 && m_PortAcceptor.destination
+			&& m_PortAcceptor.destination->GetAcceptorToken () == m_PortAcceptor.token;
 	}
 
 	void I2PServerTunnel::DetachAcceptor ()
 	{
-		if (m_PortDestination && m_HasAcceptor)
+		auto detach = [] (AcceptorInstallation & installation)
 		{
-			// Only this tunnel's registration is removed. A port-specific tunnel
-			// is never installed on the default streaming destination, so
-			// stopping it cannot disable another tunnel that shares the
-			// destination.
-			m_PortDestination->SetAcceptor (nullptr);
-			m_PortDestination->SetHTTPRejectionPredicate ({});
-			m_PortDestination->ResetAdmissionPredicate ();
-			m_PortDestination->ResetRejectionAction ();
-		}
-		if (m_DefaultAcceptorDestination)
-		{
-			m_DefaultAcceptorDestination->SetAcceptor (nullptr);
-			m_DefaultAcceptorDestination->SetHTTPRejectionPredicate ({});
-			m_DefaultAcceptorDestination->ResetAdmissionPredicate ();
-			m_DefaultAcceptorDestination->ResetRejectionAction ();
-			m_DefaultAcceptorDestination = nullptr;
-		}
-		m_HasAcceptor = false;
+			// Only this tunnel's token is removed. A displaced
+			// registration belongs to its successor, including the
+			// admission, HTTP and rejection policy installed with
+			// it.
+			if (installation.token && installation.destination)
+				installation.destination->RemoveAcceptor (installation.token, true);
+			installation.Reset ();
+		};
+		detach (m_PortAcceptor);
+		detach (m_DefaultAcceptor);
 	}
 
 	void I2PServerTunnel::Stop ()
@@ -3790,7 +3796,11 @@ namespace client
 			}
 			return;
 		}
-		if (!m_HasAcceptor && !m_IsDefaultAcceptor && m_PortDestination->IsAcceptorSet ())
+		// Armed one-shot acceptors do not occupy the persistent owner
+		// slot: a server tunnel may install its own persistent callback
+		// while an ACCEPT waiter is queued.
+		if (!m_PortAcceptor.token && !m_IsDefaultAcceptor
+			&& m_PortDestination->GetAcceptorToken () != 0)
 		{
 			LogPrint (
 				eLogWarning, "I2PTunnel: ", m_Name, " does not take over an acceptor that another tunnel already owns");
@@ -3808,7 +3818,10 @@ namespace client
 		// memory.
 		std::weak_ptr<I2PServerTunnel> weakSelf = std::static_pointer_cast<I2PServerTunnel> (weak_from_this ().lock ());
 		const auto generation = m_Generation.load ();
-		auto replaced = destination->SetAcceptor (
+		AcceptorInstallation * slot = destination == m_PortDestination ? &m_PortAcceptor : &m_DefaultAcceptor;
+		i2p::stream::StreamingDestination::Acceptor replaced;
+		auto policy = BuildAdmissionPolicy ();
+		auto token = destination->SetAcceptorWithPolicy (
 			[weakSelf, generation] (std::shared_ptr<i2p::stream::Stream> stream)
 			{
 				auto self = weakSelf.lock ();
@@ -3818,29 +3831,29 @@ namespace client
 					return;
 				}
 				self->HandleAccept (stream);
-			});
-		// Record exactly what SetAcceptor acquired before policy
-		// setup or diagnostics can throw. Stop can now detach both.
-		if (destination == m_PortDestination) m_HasAcceptor = true;
-		else m_DefaultAcceptorDestination = destination;
+			},
+			policy, &replaced);
+		if (!token)
+		{
+			slot->Reset ();
+			return;
+		}
+		slot->destination = destination;
+		slot->token = token;
 		if (replaced)
 			LogPrint (eLogDebug, "I2PTunnel: ", m_Name, " took over an existing acceptor on port ",
 				destination->GetLocalPort ());
-		InstallAdmissionPolicy (destination);
 	}
 
-	void I2PServerTunnel::InstallAdmissionPolicy (
-		const std::shared_ptr<i2p::stream::StreamingDestination> & destination)
+	i2p::stream::StreamingDestination::AcceptorPolicy I2PServerTunnel::BuildAdmissionPolicy ()
 	{
-		if (!destination) return;
+		i2p::stream::StreamingDestination::AcceptorPolicy policy;
 		auto filter = m_AccessFilter;
 		const auto filterAction = m_AccessRejectAction == TunnelAccessRejectAction::eReset
 			? i2p::stream::StreamAdmission::eReset
 			: i2p::stream::StreamAdmission::eDrop;
 		if (m_LimitActionConfigured)
-			destination->SetRejectionAction (filterAction);
-		else
-			destination->ResetRejectionAction ();
+			policy.rejectionAction = filterAction;
 		if (m_HTTPRejection)
 		{
 			// Only tunnel lifecycle authority gates the HTTP reply. Filter
@@ -3848,28 +3861,28 @@ namespace client
 			// admission path, so a filter denial still follows the
 			// configured HTTP limitAction with Retry-After zero.
 			std::weak_ptr<I2PServerTunnel> weak = std::static_pointer_cast<I2PServerTunnel> (shared_from_this ());
-			destination->SetHTTPRejectionPredicate ([weak, generation = m_Generation.load ()]
+			policy.httpAllow = [weak, generation = m_Generation.load ()]
 				(const i2p::data::IdentHash &, uint16_t)
 				{
 					auto tunnel = weak.lock ();
 					return tunnel && tunnel->IsRunning () && tunnel->m_Generation.load () == generation;
-				}, m_HTTPConfig);
+				};
+			policy.httpConfig = m_HTTPConfig;
 		}
-		else
-			destination->SetHTTPRejectionPredicate ({});
-		if (!filter)
+		if (filter)
 		{
-			destination->ResetAdmissionPredicate ();
-			return;
+			policy.admission =
+				[filter, filterAction] (const i2p::data::IdentHash & peer, uint16_t) -> i2p::stream::StreamAdmission
+				{
+					// Only the outcome is visible to the log; the
+					// definition, the file entries and the peer
+					// identity stay out of it.
+					auto decision = filter->EvaluateNow (peer);
+					return decision.allow ? i2p::stream::StreamAdmission::eAllow : filterAction;
+				};
+			policy.authenticateAdmission = filter->GetDefinition ()->IsJavaV1 ();
 		}
-		destination->SetAdmissionPredicate (
-			[filter, filterAction] (const i2p::data::IdentHash & peer, uint16_t) -> i2p::stream::StreamAdmission
-			{
-				// Only the outcome is visible to the log; the definition, the
-				// file entries and the peer identity stay out of it.
-				auto decision = filter->EvaluateNow (peer);
-				return decision.allow ? i2p::stream::StreamAdmission::eAllow : filterAction;
-			}, filter->GetDefinition ()->IsJavaV1 ());
+		return policy;
 	}
 
 	// Server-side admission of one accepted I2P stream. The filter
