@@ -13,11 +13,18 @@ import static org.junit.Assert.*;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class TorrentMetadataJniTest {
+    @BeforeClass
+    public static void claimRouterNativeRole() {
+        I2PD_JNI.loadLibraries();
+        I2PD_JNI.claimRouterProcessRole();
+    }
+
     private static byte[] utf8(String value) {
         return value.getBytes(StandardCharsets.UTF_8);
     }

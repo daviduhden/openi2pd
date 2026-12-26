@@ -132,8 +132,11 @@ public final class RuntimeAdminParityTest {
         org.junit.Assume.assumeFalse("router already running", RouterService.isRouterRunning());
         // The library is loaded here only to prove the JNI entry points
         // fail closed while no daemon is running; nothing is
-        // initialised or started.
+        // initialised or started. Router-only entry points still require
+        // the router process role before they read state or return a
+        // stopped-state result.
         I2PD_JNI.loadLibraries();
+        I2PD_JNI.claimRouterProcessRole();
         assertEquals("unavailable", I2PD_JNI.requestReseed());
         assertEquals("unavailable", I2PD_JNI.setTransit(true));
         assertEquals("unavailable", I2PD_JNI.setBandwidth("K"));
@@ -162,6 +165,7 @@ public final class RuntimeAdminParityTest {
         // when no daemon is available to process valid arguments.
         org.junit.Assume.assumeFalse("router already running", RouterService.isRouterRunning());
         I2PD_JNI.loadLibraries();
+        I2PD_JNI.claimRouterProcessRole();
         // A supplementary character uses two UTF-16 units and four
         // UTF-8 bytes. This input fits the cap exactly and needs heap
         // storage in the native converter.

@@ -24,10 +24,40 @@ using i2p::android::CurrentProcessRole;
 using i2p::android::DaemonLifecycle;
 using i2p::android::DaemonStartResult;
 using i2p::android::HasProcessRole;
+using i2p::android::IsKnownProcessRole;
 using i2p::android::PROCESS_ROLE_CONFLICT;
 using i2p::android::ProcessRole;
+using i2p::android::ProcessRoleAllows;
 using i2p::android::START_CANCELED_RESULT;
 using i2p::android::StartDaemonLifecycle;
+
+/*
+ * Pure admission matrix: every role authorizes only itself, and an
+ * unclaimed or unknown role authorizes nothing. The JNI helper uses the
+ * same predicate before touching router, document or verifier state.
+ */
+static void TestProcessRoleMatrix ()
+{
+	constexpr ProcessRole roles[] = { ProcessRole::None, ProcessRole::Router, ProcessRole::StorageBroker,
+		ProcessRole::Su3Verifier, static_cast<ProcessRole> (-1), static_cast<ProcessRole> (99) };
+	for (const auto claimed : roles)
+		for (const auto required : roles)
+		{
+			const bool expected = IsKnownProcessRole (required) && claimed == required
+				&& IsKnownProcessRole (claimed);
+			assert (ProcessRoleAllows (claimed, required) == expected);
+		}
+	assert (!ProcessRoleAllows (ProcessRole::None, ProcessRole::None));
+	assert (!ProcessRoleAllows (ProcessRole::Router, ProcessRole::StorageBroker));
+	assert (!ProcessRoleAllows (ProcessRole::StorageBroker, ProcessRole::Router));
+	assert (!ProcessRoleAllows (ProcessRole::Su3Verifier, ProcessRole::Router));
+	assert (ProcessRoleAllows (ProcessRole::Router, ProcessRole::Router));
+	assert (ProcessRoleAllows (ProcessRole::StorageBroker, ProcessRole::StorageBroker));
+	assert (ProcessRoleAllows (ProcessRole::Su3Verifier, ProcessRole::Su3Verifier));
+	assert (!IsKnownProcessRole (ProcessRole::None));
+	assert (!IsKnownProcessRole (static_cast<ProcessRole> (99)));
+	assert (!HasProcessRole (ProcessRole::None));
+}
 
 /*
  * Process-role contract: one claim per process, irreversible,
@@ -44,6 +74,8 @@ static void TestProcessRoles ()
 	assert (CurrentProcessRole () == ProcessRole::None);
 	assert (!HasProcessRole (ProcessRole::Router));
 	assert (!HasProcessRole (ProcessRole::StorageBroker));
+	assert (!HasProcessRole (ProcessRole::Su3Verifier));
+	assert (!HasProcessRole (ProcessRole::None));
 	assert (!ClaimProcessRole (ProcessRole::None));
 	assert (!ClaimProcessRole (static_cast<ProcessRole> (99)));
 	assert (CurrentProcessRole () == ProcessRole::None);
@@ -54,12 +86,16 @@ static void TestProcessRoles ()
 	assert (ClaimProcessRole (ProcessRole::Router));
 	assert (HasProcessRole (ProcessRole::Router));
 	assert (!HasProcessRole (ProcessRole::StorageBroker));
+	assert (!HasProcessRole (ProcessRole::Su3Verifier));
+	assert (!HasProcessRole (ProcessRole::None));
 	assert (!ClaimProcessRole (ProcessRole::StorageBroker));
+	assert (!ClaimProcessRole (ProcessRole::Su3Verifier));
 	assert (CurrentProcessRole () == ProcessRole::Router);
 }
 
 int main ()
 {
+	TestProcessRoleMatrix ();
 	TestProcessRoles ();
 
 	std::atomic<DaemonLifecycle> lifecycle { DaemonLifecycle::Stopped };

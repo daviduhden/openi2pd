@@ -29,12 +29,21 @@ namespace android
 	 * opt-in SAF storage broker in different processes of the same UID, so
 	 * the role cannot be inferred from credentials, arguments or the
 	 * loaded library: every process claims exactly one role before it
-	 * reaches its first router or document entry point. The SU3
-	 * worker uses a distinct isolated UID and an exclusive role.
+	 * reaches its first router, document or verifier entry point. The
+	 * SU3 worker uses a distinct isolated UID and an exclusive role.
+	 *
+	 * Every router-only JNI entry point refuses a wrong or unclaimed role
+	 * before touching router state, documents or secrets: false, null or
+	 * zero, or the documented PROCESS_ROLE_CONFLICT token from
+	 * startDaemon. Role claim/query, the read-only ABI diagnostic, SAF
+	 * broker callbacks and isolated SU3 calls are the closed exemptions;
+	 * role-bound exemptions still require their role.
 	 *
 	 * A claim is process memory only. It never appears on a command line,
 	 * in the environment, in a log record or in a persisted file, and it
-	 * is not inherited across a deliberate process restart.
+	 * is not inherited across a deliberate process restart. The host
+	 * regression pins the pure admission matrix; Binder and sandbox
+	 * behavior require the manual Android device lane.
 	 */
 	enum class ProcessRole : int
 	{
@@ -81,6 +90,26 @@ namespace android
 	}
 
 	/*
+	 * True for the three concrete process roles. None and unknown values
+	 * never authorize an entry point.
+	 */
+	inline bool IsKnownProcessRole (ProcessRole role) noexcept
+	{
+		return role == ProcessRole::Router || role == ProcessRole::StorageBroker
+			|| role == ProcessRole::Su3Verifier;
+	}
+
+	/*
+	 * Pure role admission predicate shared by the JNI helpers and the
+	 * host lifecycle regression. A process never authorizes another
+	 * role, and an unclaimed or unknown role authorizes nothing.
+	 */
+	inline bool ProcessRoleAllows (ProcessRole claimed, ProcessRole required) noexcept
+	{
+		return IsKnownProcessRole (required) && claimed == required;
+	}
+
+	/*
 	 * Claim `role` exactly once per process.
 	 *
 	 * @return true when this call claimed the role or this process already
@@ -90,8 +119,7 @@ namespace android
 	 */
 	inline bool ClaimProcessRole (ProcessRole role) noexcept
 	{
-		if (role != ProcessRole::Router && role != ProcessRole::StorageBroker
-			&& role != ProcessRole::Su3Verifier) return false;
+		if (!IsKnownProcessRole (role)) return false;
 		auto & slot = detail::ProcessRoleSlot ();
 		int expected = static_cast<int> (ProcessRole::None);
 		if (slot.compare_exchange_strong (
@@ -100,10 +128,13 @@ namespace android
 		return expected == static_cast<int> (role);
 	}
 
-	/* True when this process has already claimed exactly `role`. */
+	/*
+	 * True when this process has already claimed exactly `role`.
+	 * ProcessRole::None and unknown values always return false.
+	 */
 	inline bool HasProcessRole (ProcessRole role) noexcept
 	{
-		return CurrentProcessRole () == role;
+		return ProcessRoleAllows (CurrentProcessRole (), role);
 	}
 
 	/*

@@ -10,8 +10,10 @@
  * using NewStringUTF, pending JNI exceptions are cleared and turned
  * into fallbacks, and every returned string is bounded. Each process
  * claims one role (router, isolated SU3 or SAF storage) before
- * reaching a router- or document-capable entry point, and a lock-free
- * cancel token lets a stop abort an in-progress start.
+ * reaching a router-, document- or verifier-capable entry point; a
+ * wrong or unclaimed role gets a fixed non-secret false/nullptr/zero
+ * refusal before state access. A lock-free cancel token lets a stop
+ * abort an in-progress start.
  *
  */
 
@@ -42,6 +44,19 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#ifdef __ANDROID__
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <linux/audit.h>
+#include <dirent.h>
+#include <sys/socket.h>
+#include <cstdlib>
+#include <climits>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#include <cerrno>
+#endif
 #include "DaemonAndroid.h"
 #include "Reseed.h"
 #include "SybilAnalysis.h"
@@ -357,6 +372,105 @@ inline void ClearJniException (JNIEnv * env) noexcept
 {
 	if (env && env->ExceptionCheck ()) env->ExceptionClear ();
 }
+
+/*
+ * Process-role admission for JNI entry points.
+ *
+ * A router-only, storage-broker or SU3 entry point calls this before
+ * any JNI conversion, decryption, mutation or state read. A wrong or
+ * unclaimed role gets the caller's fixed false/nullptr/zero refusal,
+ * with no private detail. The helper is noexcept, clears a pending JNI
+ * exception and neither allocates nor logs.
+ */
+inline bool AdmitProcessRole (JNIEnv * env, i2p::android::ProcessRole required) noexcept
+{
+	if (i2p::android::HasProcessRole (required)) return true;
+	ClearJniException (env);
+	return false;
+}
+
+#ifdef __ANDROID__
+/*
+ * Install the Android no_new_privs and TSYNC seccomp filter shared by
+ * the SAF storage broker and the isolated SU3 verifier. It denies
+ * external-network creation and process-inspection syscalls while
+ * leaving Binder, ART and local file descriptors intact. The filter is
+ * built without allocation; any failure must make the caller fail
+ * closed before it parses untrusted bytes or initializes crypto. Live
+ * seccomp and Binder behavior require the manual Android device lane.
+ */
+bool InstallAndroidProcessSandbox () noexcept
+{
+	const sock_filter filter[] = { BPF_STMT (BPF_LD | BPF_W | BPF_ABS, offsetof (seccomp_data, arch)),
+#if defined(__aarch64__)
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0),
+#elif defined(__arm__)
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_ARM, 1, 0),
+#elif defined(__x86_64__)
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
+#elif defined(__i386__)
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_I386, 1, 0),
+#else
+#error Unsupported Android seccomp architecture
+#endif
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_KILL),
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, offsetof (seccomp_data, nr)),
+#if defined(__x86_64__)
+		BPF_JUMP (BPF_JMP | BPF_JSET | BPF_K, 0x40000000, 0, 1),
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+#endif
+#define I2PD_ANDROID_DENY(number)                                                                                       \
+	BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, number, 0, 1), BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
+#ifdef __NR_socketcall
+		I2PD_ANDROID_DENY (__NR_socketcall),
+#endif
+		I2PD_ANDROID_DENY (__NR_socket), I2PD_ANDROID_DENY (__NR_connect), I2PD_ANDROID_DENY (__NR_sendto),
+		I2PD_ANDROID_DENY (__NR_sendmsg), I2PD_ANDROID_DENY (__NR_ptrace),
+#ifdef __NR_sendmmsg
+		I2PD_ANDROID_DENY (__NR_sendmmsg),
+#endif
+#ifdef __NR_io_uring_setup
+		I2PD_ANDROID_DENY (__NR_io_uring_setup),
+#endif
+#ifdef __NR_io_uring_enter
+		I2PD_ANDROID_DENY (__NR_io_uring_enter),
+#endif
+#ifdef __NR_io_uring_register
+		I2PD_ANDROID_DENY (__NR_io_uring_register),
+#endif
+#ifdef __NR_open_by_handle_at
+		I2PD_ANDROID_DENY (__NR_open_by_handle_at),
+#endif
+#ifdef __NR_process_vm_readv
+		I2PD_ANDROID_DENY (__NR_process_vm_readv),
+#endif
+#ifdef __NR_process_vm_writev
+		I2PD_ANDROID_DENY (__NR_process_vm_writev),
+#endif
+#ifdef __NR_bpf
+		I2PD_ANDROID_DENY (__NR_bpf),
+#endif
+#ifdef __NR_perf_event_open
+		I2PD_ANDROID_DENY (__NR_perf_event_open),
+#endif
+#ifdef __NR_userfaultfd
+		I2PD_ANDROID_DENY (__NR_userfaultfd),
+#endif
+#ifdef __NR_kcmp
+		I2PD_ANDROID_DENY (__NR_kcmp),
+#endif
+#ifdef __NR_pidfd_getfd
+		I2PD_ANDROID_DENY (__NR_pidfd_getfd),
+#endif
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+#undef I2PD_ANDROID_DENY
+	};
+	sock_fprog program { static_cast<unsigned short> (sizeof (filter) / sizeof (filter[0])),
+		const_cast<sock_filter *> (filter) };
+	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return false;
+	return syscall (__NR_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program) == 0;
+}
+#endif
 
 /* Common try/catch frontier for JNI entries returning void. */
 template <typename Callback> void JniVoidCall (JNIEnv * env, Callback && callback) noexcept
@@ -1260,23 +1374,52 @@ namespace i2p::android
 }
 
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_initializeSu3Verifier (
-	JNIEnv *, jclass) noexcept
+	JNIEnv * env, jclass) noexcept
 {
 	try
 	{
-		if (!i2p::android::ClaimProcessRole (i2p::android::ProcessRole::Su3Verifier)) return JNI_FALSE;
+		if (!i2p::android::ClaimProcessRole (i2p::android::ProcessRole::Su3Verifier))
+		{
+			ClearJniException (env);
+			return JNI_FALSE;
+		}
+#ifdef __ANDROID__
+		// Seal the isolated process before loading provider crypto or
+		// parsing untrusted SU3 bytes. A failed seal is terminal.
+		static const bool sandboxed = InstallAndroidProcessSandbox ();
+		if (!sandboxed)
+		{
+			su3WorkerReady.store (false);
+			ClearJniException (env);
+			return JNI_FALSE;
+		}
 		static const bool initialized = i2p::crypto::InitCrypto (false);
 		su3WorkerReady.store (initialized);
+		if (!initialized) ClearJniException (env);
 		return initialized ? JNI_TRUE : JNI_FALSE;
+#else
+		su3WorkerReady.store (false);
+		ClearJniException (env);
+		return JNI_FALSE;
+#endif
 	}
-	catch (...) { return JNI_FALSE; }
+	catch (...)
+	{
+		su3WorkerReady.store (false);
+		ClearJniException (env);
+		return JNI_FALSE;
+	}
 }
 
 extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_extractSu3 (
 	JNIEnv * env, jclass, jbyteArray signer, jbyteArray key, jbyteArray archive, jboolean fresh) noexcept
 {
-	if (!su3WorkerReady.load ()
-		|| !i2p::android::HasProcessRole (i2p::android::ProcessRole::Su3Verifier)) return nullptr;
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Su3Verifier)) return nullptr;
+	if (!su3WorkerReady.load ())
+	{
+		ClearJniException (env);
+		return nullptr;
+	}
 	i2p::modern::ScopeExit clear ([&] () noexcept { ClearJniException (env); });
 	try
 	{
@@ -1304,6 +1447,11 @@ extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_e
 	catch (...) { return nullptr; }
 }
 
+/*
+ * Read-only library identity for bootstrap diagnostics. It is allowed
+ * before a role claim and touches no router, document or verifier
+ * state.
+ */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getABICompiledWith (JNIEnv * env, jclass) noexcept
 {
 #if defined(__arm__)
@@ -1405,17 +1553,19 @@ extern "C" JNIEXPORT jint JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_processRo
 	 * native lock: a start transition owns the native-call guard for its
 	 * whole duration, so a guarded stop request could never reach it.
 	 */
-extern "C" JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestStopNative (JNIEnv *, jclass) noexcept
+extern "C" JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestStopNative (
+	JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	i2p::android::RequestStartCancel ();
 }
 
 /// Publish a hint for the active router only. The service owner
 /// performs the normal shutdown sequence on an emergency.
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_memoryPressureNative (
-	JNIEnv *, jclass, jboolean low) noexcept
+	JNIEnv * env, jclass, jboolean low) noexcept
 {
-	if (!i2p::android::HasProcessRole (i2p::android::ProcessRole::Router)) return JNI_FALSE;
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	try
 	{
 		i2p::android::NativeCallGuard call;
@@ -1439,6 +1589,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_memor
  */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getDataDir (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] ()
@@ -1462,6 +1613,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getDataDir (JNIEn
  */
 JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopDaemon (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	JniVoidCall (env,
 		[] ()
 		{
@@ -1482,6 +1634,7 @@ JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopDaemon (JNIEnv *
 
 JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopAcceptingTunnels (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	JniVoidCall (env,
 		[] ()
 		{
@@ -1493,6 +1646,7 @@ JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopAcceptingTunnels
 
 JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startAcceptingTunnels (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	JniVoidCall (env,
 		[] ()
 		{
@@ -1504,6 +1658,7 @@ JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startAcceptingTunnel
 
 JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_reloadTunnelsConfigs (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	JniVoidCall (env,
 		[] ()
 		{
@@ -1525,6 +1680,7 @@ JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_reloadTunnelsConfigs
 	 */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestReseed (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1541,6 +1697,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_requestReseed (JN
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importLease (
 	JNIEnv * env, jclass, jbyteArray data, jint length) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (env, [&] () -> jstring
 	{
 		if (!data || length <= 0 || length > 512) return nullptr;
@@ -1560,6 +1717,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importLease (
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_leaseAccess (
 	JNIEnv * env, jclass, jstring ticket) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (env, [&] () -> jstring
 	{
 		if (!ticket || !JavaStringWithin (env, ticket, 32)) return nullptr;
@@ -1581,6 +1739,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_leaseAccess (
 
 JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_exportReseed (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	try
 	{
 		i2p::android::NativeCallGuard call;
@@ -1614,6 +1773,7 @@ JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_exportReseed (
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importReseed (
 	JNIEnv * env, jclass, jbyteArray data) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (env, [&] () -> jstring
 	{
 		const auto length = data ? env->GetArrayLength (data) : 0;
@@ -1636,6 +1796,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importReseed (
 /* Change transit acceptance through the daemon-owned typed queue. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setTransit (JNIEnv * env, jclass, jboolean enabled) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1652,6 +1813,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setTransit (JNIEn
 /* Apply one closed bandwidth class without writing configuration. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setBandwidth (JNIEnv * env, jclass, jstring bandwidth) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1672,6 +1834,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setBandwidth (JNI
 /* Apply a bounded share ratio without writing config. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setShareRatio (JNIEnv * env, jclass, jint percent) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1696,6 +1859,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setShareRatio (JN
 	 */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getReseedStatus (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1737,6 +1901,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getReseedStatus (
 	 */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getTunnelServices (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1770,6 +1935,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getTunnelServices
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 	JNIEnv * env, jclass, jstring action, jstring argument, jint revision) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1882,6 +2048,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_tunnelAdmin (
 /* Start one configured tunnel by its bounded service name. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startTunnel (JNIEnv * env, jclass, jstring name) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1900,6 +2067,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_startTunnel (JNIE
 /* Stop one configured tunnel by its bounded service name. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopTunnel (JNIEnv * env, jclass, jstring name) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1933,6 +2101,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_stopTunnel (JNIEn
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addAddressWithResult (
 	JNIEnv * env, jclass, jstring name, jstring destination, jboolean replace) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1963,6 +2132,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addAddressWithRes
 /* Address-book subscription sources, one bounded URL per line. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSubscriptions (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -1984,6 +2154,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSubscriptions 
 /* Add a validated subscription source through a typed daemon verb. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addSubscription (JNIEnv * env, jclass, jstring url) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2002,6 +2173,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addSubscription (
 /* Remove one subscription source by its exact URL. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeSubscription (JNIEnv * env, jclass, jstring url) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2020,6 +2192,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeSubscriptio
 /* Ban one router identity (base64) until the router restarts. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_banRouter (JNIEnv * env, jclass, jstring hash) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2038,6 +2211,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_banRouter (JNIEnv
 /* Remove one in-memory router ban. */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unbanRouter (JNIEnv * env, jclass, jstring hash) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2063,6 +2237,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unbanRouter (JNIE
 	 */
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setRuntimeLogLevel (JNIEnv * env, jclass, jstring jlevel) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[&] () -> jboolean
@@ -2095,6 +2270,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setRuntimeLogLev
 JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_onNetworkStateChanged (
 	JNIEnv * env, jclass, jboolean isConnected) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	JniVoidCall (env,
 		[isConnected] ()
 		{
@@ -2117,6 +2293,7 @@ JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_onNetworkStateChange
  */
 JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setDataDir (JNIEnv * env, jclass, jstring jdataDir) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return;
 	JniVoidCall (env,
 		[&] ()
 		{
@@ -2134,6 +2311,7 @@ JNIEXPORT void JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_setDataDir (JNIEnv *
 
 JNIEXPORT jint JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getTransitTunnelsCount (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return 0;
 	return JniScalarCall<jint> (
 		env,
 		[] ()
@@ -2147,6 +2325,7 @@ JNIEXPORT jint JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getTransitTunnelsCou
 
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getStatusSummary (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2186,6 +2365,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getStatusSummary 
 
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getStatusSnapshot (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2215,6 +2395,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getStatusSnapshot
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getRecentLogs (
 	JNIEnv * env, jclass, jlong afterSequence, jint limit) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2232,6 +2413,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getRecentLogs (
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 	JNIEnv * env, jclass, jstring input) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (env, [&] () -> jstring
 	{
 		if (!JavaStringWithin (env, input, 1024)) return NewStringChecked (env, "");
@@ -2317,6 +2499,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_addressReview (
 
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getAddressBook (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] ()
@@ -2342,6 +2525,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getAddressBook (J
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeAddress (JNIEnv * env, jclass, jstring name) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[&] ()
@@ -2361,6 +2545,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_removeAddress (J
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_blockAddress (JNIEnv * env, jclass, jstring name) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[&] ()
@@ -2380,6 +2565,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_blockAddress (JN
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unblockAddress (JNIEnv * env, jclass, jstring name) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[&] ()
@@ -2399,6 +2585,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_unblockAddress (
 
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getBlockedAddresses (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] ()
@@ -2431,6 +2618,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getBlockedAddress
  */
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (JNIEnv * env, jclass, jbyteArray request) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2513,6 +2701,7 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_torrentCommand (J
 JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importTorrent (
 	JNIEnv * env, jclass, jint tunnelIndex, jbyteArray metadata) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 	return JniStringCall (
 		env,
 		[&] () -> jstring
@@ -2537,9 +2726,10 @@ JNIEXPORT jstring JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_importTorrent (
 // service, creating files, or publishing identities.
 JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_previewInbox (JNIEnv * env, jclass, jbyteArray metadata) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::StorageBroker)) return 0;
 	return JniScalarCall<jlong> (env, [&] () -> jlong
 	{
-		if (!metadata || !i2p::android::HasProcessRole (i2p::android::ProcessRole::StorageBroker)) return 0;
+		if (!metadata) return 0;
 #ifndef NO_TORRENTS
 		const auto size = env->GetArrayLength (metadata);
 		if (size <= 0 || size > 8 * 1024 * 1024) return 0;
@@ -2558,6 +2748,7 @@ JNIEXPORT jlong JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_previewInbox (JNIEn
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getHTTPProxyState (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[] ()
@@ -2570,6 +2761,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getHTTPProxyStat
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSOCKSProxyState (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[] ()
@@ -2582,6 +2774,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSOCKSProxySta
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getBOBState (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[] ()
@@ -2594,6 +2787,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getBOBState (JNI
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSAMState (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[] ()
@@ -2606,6 +2800,7 @@ JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getSAMState (JNI
 
 JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_getI2CPState (JNIEnv * env, jclass) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return JNI_FALSE;
 	return JniScalarCall<jboolean> (
 		env,
 		[] ()
@@ -2620,6 +2815,7 @@ extern "C" JNIEXPORT jbyteArray JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_bui
 	jbyteArray name, jobjectArray paths, jlongArray lengths, jint pieceLength, jbyteArray hashes, jobjectArray trackers,
 	jboolean privateTorrent, jbyteArray comment, jbyteArray createdBy, jobjectArray webSeeds) noexcept
 {
+	if (!AdmitProcessRole (env, i2p::android::ProcessRole::Router)) return nullptr;
 #ifndef NO_TORRENTS
 	try
 	{
@@ -3264,7 +3460,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_insta
 		// then be able to drive document IO from the process that is supposed
 		// to expose no router state) and an unclaimed process must first
 		// claim Router.
-		if (!i2p::android::HasProcessRole (i2p::android::ProcessRole::Router)) return JNI_FALSE;
+		if (!i2p::android::HasProcessRole (i2p::android::ProcessRole::Router))
+		{
+			ClearJniException (env);
+			return JNI_FALSE;
+		}
 		// Construct the JNI lifetime guard late (once), so it is destroyed
 		// before program-initialized statics that may own payload backends.
 		static SafJniLifetimeGuard lifetimeGuard;
@@ -3396,20 +3596,6 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_insta
 #endif
 }
 
-#ifdef __ANDROID__
-#include <linux/filter.h>
-#include <linux/seccomp.h>
-#include <linux/audit.h>
-#include <dirent.h>
-#include <sys/socket.h>
-#include <cstdlib>
-#include <climits>
-#include <sys/prctl.h>
-#include <sys/syscall.h>
-#include <unistd.h>
-#include <cerrno>
-#include <cstddef>
-#endif
 extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_restrictSafStorageProcess (
 	JNIEnv * env, jclass) noexcept
 {
@@ -3432,7 +3618,11 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_restr
 	// Unix sockets. Only close inherited external-network sockets; do not
 	// disturb Binder or local runtime FDs.
 	DIR * descriptors = opendir ("/proc/self/fd");
-	if (!descriptors) return JNI_FALSE;
+	if (!descriptors)
+	{
+		ClearJniException (env);
+		return JNI_FALSE;
+	}
 	while (auto * entry = readdir (descriptors))
 	{
 		char * end = nullptr;
@@ -3445,74 +3635,14 @@ extern "C" JNIEXPORT jboolean JNICALL Java_dev_uhden_i2pd_router_I2PD_1JNI_restr
 			close (static_cast<int> (value));
 	}
 	closedir (descriptors);
-	const sock_filter filter[] = { BPF_STMT (BPF_LD | BPF_W | BPF_ABS, offsetof (seccomp_data, arch)),
-#if defined(__aarch64__)
-		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_AARCH64, 1, 0),
-#elif defined(__arm__)
-		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_ARM, 1, 0),
-#elif defined(__x86_64__)
-		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
-#elif defined(__i386__)
-		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_I386, 1, 0),
+	if (!InstallAndroidProcessSandbox ())
+	{
+		ClearJniException (env);
+		return JNI_FALSE;
+	}
+	return JNI_TRUE;
 #else
-#error Unsupported Android seccomp architecture
-#endif
-		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_KILL), BPF_STMT (BPF_LD | BPF_W | BPF_ABS, offsetof (seccomp_data, nr)),
-#if defined(__x86_64__)
-		BPF_JUMP (BPF_JMP | BPF_JSET | BPF_K, 0x40000000, 0, 1), BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
-#endif
-#define SAF_DENY(number)                                                                                               \
-	BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, number, 0, 1), BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM)
-#ifdef __NR_socketcall
-		SAF_DENY (__NR_socketcall),
-#endif
-		SAF_DENY (__NR_socket), SAF_DENY (__NR_connect), SAF_DENY (__NR_sendto), SAF_DENY (__NR_sendmsg),
-		SAF_DENY (__NR_ptrace),
-#ifdef __NR_sendmmsg
-		SAF_DENY (__NR_sendmmsg),
-#endif
-#ifdef __NR_io_uring_setup
-		SAF_DENY (__NR_io_uring_setup),
-#endif
-#ifdef __NR_io_uring_enter
-		SAF_DENY (__NR_io_uring_enter),
-#endif
-#ifdef __NR_io_uring_register
-		SAF_DENY (__NR_io_uring_register),
-#endif
-#ifdef __NR_open_by_handle_at
-		SAF_DENY (__NR_open_by_handle_at),
-#endif
-#ifdef __NR_process_vm_readv
-		SAF_DENY (__NR_process_vm_readv),
-#endif
-#ifdef __NR_process_vm_writev
-		SAF_DENY (__NR_process_vm_writev),
-#endif
-#ifdef __NR_bpf
-		SAF_DENY (__NR_bpf),
-#endif
-#ifdef __NR_perf_event_open
-		SAF_DENY (__NR_perf_event_open),
-#endif
-#ifdef __NR_userfaultfd
-		SAF_DENY (__NR_userfaultfd),
-#endif
-#ifdef __NR_kcmp
-		SAF_DENY (__NR_kcmp),
-#endif
-#ifdef __NR_pidfd_getfd
-		SAF_DENY (__NR_pidfd_getfd),
-#endif
-		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
-#undef SAF_DENY
-	};
-	sock_fprog program { static_cast<unsigned short> (sizeof (filter) / sizeof (filter[0])),
-		const_cast<sock_filter *> (filter) };
-	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return JNI_FALSE;
-	return syscall (__NR_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program) == 0 ? JNI_TRUE
-																									 : JNI_FALSE;
-#else
+	ClearJniException (env);
 	return JNI_FALSE;
 #endif
 }
