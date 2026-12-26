@@ -10,9 +10,9 @@ Documents project documentation.
 
 # Java 25 on Android (openi2pd)
 
-Status: toolchain verification and static audit, updated for the current 4.1.0
+Status: toolchain verification and static audit, updated for the 4.2.0
 code line. This document covers the Android build toolchain and Java 25
-language/class-file compatibility only. The latest completed default Android
+language/class-file compatibility only. A historical default Android
 run `51612689906` on `79cf34a95` passed arm64-v8a/x86_64 builds, 294 JVM tests,
 Lint, Javadoc/JNI and DEX checks; API 29 UI and signing were skipped there,
 with their latest executed evidence in run `51190994599` on `ebc9f39c1`.
