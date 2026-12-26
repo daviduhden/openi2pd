@@ -617,7 +617,7 @@ my $rpm_source = 'v%{version}/openi2pd-%{version}-source.tar.gz';
 my $git_source = 'archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz';
 my $release_url = "$releases_url/v1.2.4/openi2pd-1.2.4-source.tar.gz";
 my $release_author = 'openi2pd maintainers <daviduhden@users.noreply.github.com>';
-my $release_entry = "* Fri Jan 10 2025 $release_author - 1.2.4-1";
+my $release_entry = "* Fri Jan 10 2025 $release_author - $NEW_VERSION-1";
 my $pkg_template = $releases_url . '/v$pkgver/openi2pd-$pkgver-source.tar.gz';
 my $new_rpm = read_file($write_rpm);
 like($new_rpm, qr/^Version:[ \t]+1[.]2[.]4$/xm, 'RPM version updated');
@@ -905,7 +905,7 @@ is(read_file($validate_formula), $broken_formula,
     is($err, '', 'SOURCE_DATE_EPOCH write emits no stderr');
     like(
         read_file("$epoch_fixture->{tree}/contrib/rpm/i2pd.spec"),
-        qr/^\*[ ]Fri[ ]Jan[ ]10[ ]2025[ ]openi2pd[ ]maintainers[ ].*[ ]-[ ]\Q$NEW_VERSION\E-1$/mx,
+        qr/^\Q$release_entry\E$/mx,
         'SOURCE_DATE_EPOCH selects the UTC changelog date'
     );
 }
@@ -918,9 +918,10 @@ is(read_file($validate_formula), $broken_formula,
         '--version', $NEW_VERSION, '--source-sha256', $NEW_SHA
     );
     is($code, 0, 'write without explicit date succeeds deterministically');
+    my $default_entry = "* Wed Jan 08 2025 $release_author - $NEW_VERSION-1";
     like(
         read_file("$source_date_fixture->{tree}/contrib/rpm/i2pd.spec"),
-        qr/^\*[ ]Wed[ ]Jan[ ]08[ ]2025[ ]openi2pd[ ]maintainers[ ].*[ ]-[ ]\Q$NEW_VERSION\E-1$/mx,
+        qr/^\Q$default_entry\E$/mx,
         'default date derives from the top Debian changelog UTC date'
     );
 }
