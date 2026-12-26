@@ -591,14 +591,15 @@ struct SSU2CloseTestAccess
 			session->SetLastActivityTimestamp (oldActivity);
 			session->m_IsDataReceived = false;
 			const std::vector<uint8_t> padding { eSSU2BlkPadding, 0, 5, 0, 0, 0, 0, 0 };
-			const auto pingPacket = buildInbound (server, *session, 0, 0, padding);
+			// ProcessData decrypts each inbound packet in place.
+			auto pingPacket = buildInbound (server, *session, 0, 0, padding);
 			const size_t receivedBefore = session->GetNumReceivedBytes ();
 			session->ProcessData (pingPacket.data (), pingPacket.size (), remote);
 			assert (session->GetLastActivityTimestamp () == oldActivity);
 			assert (!session->m_IsDataReceived);
 			assert (session->GetNumReceivedBytes () == receivedBefore);
 
-			const auto keepAlivePacket
+			auto keepAlivePacket
 				= buildInbound (server, *session, 1, SSU2_FLAG_IMMEDIATE_ACK_REQUESTED, padding);
 			const auto nowBefore = i2p::util::GetSecondsSinceEpoch ();
 			session->ProcessData (keepAlivePacket.data (), keepAlivePacket.size (), remote);
@@ -611,7 +612,7 @@ struct SSU2CloseTestAccess
 			session->SetLastActivityTimestamp (oldActivity);
 			session->m_IsDataReceived = false;
 			const std::vector<uint8_t> ackBlock { eSSU2BlkAck, 0, 5, 0, 0, 0, 1, 0 };
-			const auto ackPacket = buildInbound (server, *session, 2, 0, ackBlock);
+			auto ackPacket = buildInbound (server, *session, 2, 0, ackBlock);
 			const size_t ackSize = ackPacket.size ();
 			session->ProcessData (ackPacket.data (), ackPacket.size (), remote);
 			assert (session->GetLastActivityTimestamp () >= nowBefore);
