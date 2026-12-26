@@ -120,10 +120,7 @@ OpenBSD base interpreter is newer.
 - The daemon has no Perl runtime dependency.
 
 ## Validation commands
-
-These are CI procedures. Under the repository's static-only local policy,
-prepare syntax, suite and style execution without running them locally;
-read-only consistency checkers remain subject to AGENTS.md.
+The following commands reproduce the corresponding Perl checks in CI.
 
 ```sh
 perl -c tools/scripts/i2pdctl

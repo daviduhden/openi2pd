@@ -49,6 +49,7 @@ nav:
       - 简体中文: zh-Hans/README.md
   - Glossary: glossary.md
   - Administration: administration/README.md
+  - Development: development/README.md
   - Technical reference:
       - Branding:
           - Overview: branding/README.md

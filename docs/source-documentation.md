@@ -9,9 +9,8 @@ Documents the in-source comment conventions and the manual API-doc lane.
 
 # Source documentation
 
-This page is the implementation guide for the permanent
-[source documentation policy](../AGENTS.md) in `AGENTS.md`. It covers the
-comments that live next to the code, not the Markdown guides.
+Document the contracts developers need when changing a component.
+Keep implementation details close to the code that enforces them.
 
 ## What to document
 
@@ -45,7 +44,7 @@ When reflowing a C-style or Doxygen block, preserve its single opening
 delimiter and matching `*/`. Continuation lines begin with `*`; do not emit a
 new `/*` marker for each wrapped line.
 
-Write for a human maintainer in technical American English; use ASCII unless
+Write for a human maintainer in technical US English; use ASCII unless
 an identifier or source format requires otherwise. Keep comment lines to 72
 characters or fewer, except where a tool or format imposes a documented
 constraint. Explain verified intent and contracts, not the next statement.
@@ -233,10 +232,11 @@ written as `{@code TORRENT-DETAIL <tunnel> <id>}`, whose body is rendered
 verbatim, or as `&lt;tunnel&gt;`. The same split applies to Doxygen, which
 parses Markdown, so protocol shapes there belong in backticks instead.
 
-Local work is limited to source inspection, link/reference checks that do not
-invoke a compiler, and `git diff --check`. Do not run Doxygen, Javadoc, a
-compiler or any project test locally. Record generated-documentation evidence
-and unresolved warnings as `Pending CI` until the manual lane passes.
+Local work is limited to static source inspection, documentation reading and
+read-only Git checks such as `git diff --check`. Do not execute project
+scripts, link/reference checkers, validators, Doxygen, Javadoc, a compiler or
+any project test locally. Record generated-documentation evidence and
+unresolved warnings as `Pending CI` until the manual lane passes.
 
 ## Review checklist
 
@@ -250,7 +250,7 @@ and unresolved warnings as `Pending CI` until the manual lane passes.
 - No `*/` appears inside comment prose.
 - Comment lines are at most 72 characters, except documented format/tool
   constraints.
-- Wording is concise, technically precise, American English and ASCII by
+- Wording is concise, technically precise, US English and ASCII by
   default; it adds information instead of narrating code.
 - No TODO/FIXME marker is added without a tracked task or an explicit
   "unfinished" statement.

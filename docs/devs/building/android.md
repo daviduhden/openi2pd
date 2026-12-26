@@ -10,7 +10,7 @@ Documents project documentation.
 
 # Building the Android app
 
-The Android app is part of this repository under `../../android/`. It does not
+The Android app is part of this repository under `../../../android/`. It does not
 use a Git submodule and it does not contain a second copy of the router.
 
 ## Requirements
@@ -108,5 +108,4 @@ validate post-tag changes or physical devices. CI must run
 `:i2pd:lintRelease` and the JNI/NDK link with OpenJDK 25 for each subsequent
 revision. Device/FGS/rotation/boot/SAF-provider tests remain manual. The
 Android router and UI processes still share an app UID;
-see [Android modernization](../../android-modernization.md) and TODO
-`PRIVSEP-012`/`AND-013`.
+see [Android modernization](../../android-modernization.md).

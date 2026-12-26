@@ -1,50 +1,41 @@
 <!--
 See the LICENSE file at the top of the project tree for copyright
 and license details.
-
-openi2pd: README.
-
-Documents project documentation.
-
 -->
 
 # Developer guide
 
-This is the entry point for the integrated developer documentation. The
-upstream building/API material is kept under `../devs/` to preserve links.
+For a first build, follow [Build and test openi2pd](../development/README.md).
+For a code change, read [How the router works](../architecture.md) and
+the [contribution guide](../../CONTRIBUTING.md).
 
-## Refactoring reports
+## Choose an integration boundary
 
-- [Source documentation conventions](../source-documentation.md)
-- [Architecture](../architecture.md)
-- [C++23 migration](../cpp23-migration.md)
-- [Build requirements](../devs/building/requirements.md)
-- [CMake and POSIX Make](../build-system.md)
-- [Dependencies and minimum versions](../dependencies.md)
-- [TUI/IPC design](../tui-ipc.md)
-- [Multiprocess IPC and privilege separation](../security/privilege-separation.md)
-- [Internal IPC protocol](../security/ipc-protocol.md)
-- [Process capabilities](../security/process-capabilities.md)
-- [Native BitTorrent architecture](../torrent/architecture.md)
-- [Native BitTorrent TUI](../torrent/tui.md)
-- [Perl migration](../development/perl-migration.md)
-- [Android modernization](../android-modernization.md)
-- [OpenBSD validation](../security/openbsd-validation.md)
-- [Upstream documentation and synchronization](../upstream-sync.md)
-- [Security audit](../security-audit.md)
-- [Testing and validation](../testing.md)
-- [Files changed](../files-changed.md)
+| Goal | Start here | Check before shipping |
+|---|---|---|
+| Use an existing HTTP or SOCKS application | [User guide](../user-guide/getting-started.md) | Proxy settings and where names are resolved |
+| Open streams or exchange messages from another process | [SAM](../devs/api/SAM.md) | Session style, negotiated version and error replies |
+| Integrate a client protocol implementation | [I2CP](../devs/api/I2CP.md) | Destination ownership and supported messages |
+| Maintain a legacy tunnel client | [BOB](../devs/api/BOB.md) | Enabled listener and command subset |
+| Manage a router | [I2PControl](../devs/api/I2PControl.md) | Authentication and supported methods |
+| Embed the native router | [libi2pd](../devs/api/libi2pd.md) | Startup order, callback lifetime and shutdown |
 
-## Upstream developer section
+The [upstream API introduction](../devs/api/index.md) and
+[protocol notes](../devs/i2pd-specifics.md) provide background. Check the
+fork's [interoperability matrix](../INTEROPERABILITY.md) for differences and
+evidence. The terminal's [local protocol](../tui-ipc.md) and the daemon's
+[worker protocol](../security/ipc-protocol.md) serve different trust
+boundaries. Neither is a general application API.
 
-- [Building requirements](../devs/building/requirements.md)
-- [Building on Unix](../devs/building/unix.md)
-- [Building on Windows](../devs/building/windows.md)
-- [Building on Android](../devs/building/android.md)
-- [Cross compilation](../devs/building/cross.md)
-- [Hacking the code](../devs/hacking.md)
-- [i2pd-specific protocol changes](../devs/i2pd-specifics.md)
-- [API selection](../devs/api/index.md)
-- [SAM](../devs/api/SAM.md), [BOB](../devs/api/BOB.md),
-  [I2CP](../devs/api/I2CP.md), [I2PControl](../devs/api/I2PControl.md),
-  [libi2pd](../devs/api/libi2pd.md)
+## Change a component
+
+- Trace cross-process changes through [architecture decisions](../architecture/README.md)
+  and [process capabilities](../security/process-capabilities.md).
+- Follow [torrent architecture](../torrent/architecture.md) from control
+  requests to storage. See [torrent tests](../torrent/testing.md) for fixtures.
+- Check [Android native integration](../android-jni-status.md) before changing
+  Java or native method signatures.
+- Follow [source documentation conventions](../source-documentation.md) and
+  [localization guidance](../i18n.md) for public interfaces and messages.
+- Consult [upstream synchronization](../upstream-sync.md) when adapting a
+  change from another implementation.

@@ -182,9 +182,8 @@ assumed on OpenBSD libc++.
 
 ## Validation status
 
-Historical Linux/GCC 16 build and TUI test results in `testing.md` predate the
-current static-only policy and the current uncommitted tree. They are not
-attributed to the latest ownership or memory/concurrency changes.
+Earlier Linux/GCC 16 builds and TUI tests predate the latest ownership
+and concurrency changes.
 Behavioral compatibility of the modernized code remains subject to manual CI.
 
 ## Ownership/RAII continuation validation
