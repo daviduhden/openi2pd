@@ -1161,11 +1161,11 @@ sub android_provenance_errors {
     my $input_body = android_step_body( $sign, $input ) // '';
     my $proof = android_step_body( $sign, $verify ) // '';
     my $first = index( $sign, "- name: $input" );
-    my $second = index( $sign, "- name: $verify" );
+    my $verify_at = index( $sign, "- name: $verify" );
     my $download = index( $sign, 'uses: actions/download-artifact@' );
     my @violations;
     push @violations, 'build-android.yml: check APK provenance before download'
-      unless $first >= 0 && $second > $first && $download > $second;
+      if $first < 0 || $verify_at <= $first || $download <= $verify_at;
     push @violations, 'build-android.yml: missing APK provenance commit check'
       if index( $input_body, q{[[ "$INPUT_EXPECTED_COMMIT" == "$GITHUB_SHA" ]]} ) < 0;
     for my $marker (
@@ -1362,13 +1362,13 @@ sub android_split_errors {
           if index( $apk, $required ) < 0;
     }
     my $api_floor_check = q{grep -Fxq "minSdkVersion:'29'" <<<"$badging"};
-    my $assemble_floors = () = $apk =~ /\Q$api_floor_check\E/g;
+    my $assemble_floors = () = $apk =~ /\Q$api_floor_check\E/gx;
     push @violations,
       'build-android.yml: APK verification must check API 29 floor on every produced APK'
       if $assemble_floors != 3;
     my $unsigned = android_step_body( $main,
         'Verify the unsigned APK product and ABI version' ) // q{};
-    my $unsigned_floors = () = $unsigned =~ /\Q$api_floor_check\E/g;
+    my $unsigned_floors = () = $unsigned =~ /\Q$api_floor_check\E/gx;
     push @violations,
       'build-android.yml: unsigned APK verification must check API 29 floor on every produced APK'
       if $unsigned_floors != 3;
@@ -1765,7 +1765,8 @@ sub action_pin_errors {
         next unless $line =~ /^\s*(?:-\s+)?uses:\s*(\S+)/x;
         my $uses = $1;
         next if $uses =~ m{\A\./}x;
-        if ( $uses !~ m{\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\@[0-9a-f]{40}\z}x ) {
+        my $segment = qr/[A-Za-z0-9_.-]+/x;
+        if ( $uses !~ m{\A$segment/$segment(?:/$segment)*\@[0-9a-f]{40}\z}x ) {
             push @violations,
               "$path: action reference must be pinned to a full 40-hex commit SHA: $uses";
         }
@@ -1803,6 +1804,9 @@ sub checkout_credential_errors {
 sub permission_errors {
     my ( $path, $text ) = @_;
     my @violations;
+    my $scope = qr/[A-Za-z0-9_-]+/x;
+    my $key = qr/(?:$scope|['"]$scope['"])/x;
+    my $write = qr/(?:write|['"]write['"])/x;
     ( my $active = $text ) =~ s/^[ \t]*[#].*$//mgx;
     push @violations,
       "$path: write GitHub Actions permissions are forbidden"
@@ -1810,7 +1814,7 @@ sub permission_errors {
       || $active =~ /^\s*[A-Za-z0-9_-]+\s*:\s*write\s*$/mx
       || $active =~ /\bpermissions\s*:\s*\{[^\r\n\}]*\bwrite-all\b/x
       || $active =~
-      /\bpermissions\s*:\s*\{[^\r\n\}]*(?:[A-Za-z0-9_-]+|['"][A-Za-z0-9_-]+['"])\s*:\s*(?:write|['"]write['"])(?=\s|,|\})/x;
+      /\bpermissions\s*:\s*\{[^\r\n\}]*$key\s*:\s*$write(?=\s|,|\})/x;
     if ( $path =~ m{[\\/]workflows[\\/]}x
         && $active !~ /^permissions:\n[ ]{2}contents:[ ]read\b/mx )
     {
@@ -1881,11 +1885,15 @@ sub publish_command_errors {
     # publication command split across physical lines cannot hide.
     ( my $joined = $text ) =~ s/\\\r?\n[ \t]*/ /gx;
     $joined =~ s/`\r?\n[ \t]*/ /gx;
+    my $push = qr/(?:git|docker|podman)\s+push|gh\s+release/x;
+    my $repo = qr/twine\s+upload|aptly\s+[^\n]*\bpublish\b/x;
+    my $package = qr/(?:npm|yarn|pnpm|gem|cargo)\s+publish/x;
+    my $other = qr/osc\s+(?:commit|submit)|mvn\s+deploy|skopeo\s+copy|dput/x;
     for my $line ( split /\n/x, $joined ) {
         next if $line =~ /^\s*[#]/x;
         ( my $active = $line ) =~ s/\s+#.*$//x;
         if ( $active =~
-/\b(?:git\s+push|gh\s+release|docker\s+push|podman\s+push|twine\s+upload|aptly\s+[^\n]*\bpublish\b|osc\s+(?:commit|submit)|(?:npm|yarn|pnpm)\s+publish|gem\s+publish|cargo\s+publish|mvn\s+deploy|skopeo\s+copy|dput)\b/x
+          /\b(?:$push|$repo|$package|$other)\b/x
           )
         {
             push @violations,
@@ -1901,8 +1909,9 @@ sub run_input_interpolation_errors {
     my @violations;
     my $interpolation =
       qr/ \$\{\{\s*(?:inputs\.|github\.event\.inputs\.) /x;
+    my $indicator = qr/(?:[+-][1-9]?|[1-9][+-]?)/x;
     my $block_header =
-      qr/^([ \t]*)(?:-[ \t]+)?run:[ \t]*[>|](?:(?:[+-][1-9]?)|(?:[1-9][+-]?))?(?:[ \t]+[^\n]*)?$/x;
+      qr/^([ \t]*)(?:-[ \t]+)?run:[ \t]*[>|]$indicator?(?:[ \t]+[^\n]*)?$/x;
     my ( $in_run, $run_indent ) = ( 0, 0 );
     for my $line (@lines) {
         if ($in_run) {
@@ -2050,6 +2059,14 @@ sub rpm_contract_errors {
           boolean_input_default_false_errors( 'rpm-distribution.yml',
             $rpm, $name );
     }
+    push @violations, rpm_vm_errors($blocks_for);
+    push @violations, rpm_build_errors($blocks_for);
+    return @violations;
+}
+
+sub rpm_vm_errors {
+    my ($blocks_for) = @_;
+    my @violations;
     my $capability = $blocks_for->{'rpm-distribution.yml'}{'vm-capability'}
       // q{};
     for my $required (
@@ -2084,6 +2101,12 @@ sub rpm_contract_errors {
         push @violations,
           "rpm-distribution.yml: Fedora Atomic VM job must be opt-in and require KVM unless atomic_tcg is enabled; bootc images must be pinned";
     }
+    return @violations;
+}
+
+sub rpm_build_errors {
+    my ($blocks_for) = @_;
+    my @violations;
     my $rpm_build = $blocks_for->{'rpm-distribution.yml'}{'rpm-build'} // q{};
     for my $required (
         'contrib/ci/prepare-source-archive.sh dist',

@@ -45,7 +45,7 @@ probe=${5:-"$script_dir/proxy-service-probe.pl"}
 	printf 'probe is not readable: %s\n' "$probe" >&2
 	exit 2
 }
-command -v perl >/dev/null 2>&1 || {
+perl --version >/dev/null 2>&1 || {
 	printf '%s\n' 'perl is required' >&2
 	exit 2
 }

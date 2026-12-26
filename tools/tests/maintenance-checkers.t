@@ -422,6 +422,16 @@ sub trigger_fixtures {
     return;
 }
 
+sub resolver_script {
+    my ($source) = @_;
+    my $name = q{Resolve review revision inputs to full commit SHAs};
+    my $end = qr/^[ ]{6}(?:-[ ]name:|uses:)|\z/mx;
+    my ($step) = $source =~ /^[ ]{6}-[ ]name:[ ]\Q$name\E\n(.*?)(?=$end)/msx;
+    return if !defined $step;
+    my ($body) = $step =~ /^[ ]{8}run:[ ]\|\n(.*)\z/msx;
+    return $body;
+}
+
 sub security_workflow_fixtures {
     my ( $tmp, $checker ) = @_;
     my $security = File::Spec->catfile( $tmp, '.github', 'workflows',
@@ -444,11 +454,7 @@ sub security_workflow_fixtures {
     );
     write_file( $security, $security_source );
 
-    my ($step) = $security_source =~
-      /^[ ]{6}- name: Resolve review revision inputs to full commit SHAs\n(.*?)(?=^[ ]{6}- name:|^[ ]{6}uses:|\z)/ms;
-    my ($script_text) = defined($step)
-      ? ( $step =~ /^[ ]{8}run: \|\n(.*)\z/ms )
-      : ();
+    my $script_text = resolver_script($security_source);
     ok( defined $script_text,
         'security workflow contains an extractable reference resolver' );
     if ( !defined $script_text ) {
@@ -859,7 +865,7 @@ q{Android AVD producer and emulator must share a verified lookup directory};
     }
     for my $entry (
         [ 1, qr/APK[ ]verification[ ]must[ ]check[ ]API[ ]29[ ]floor/x ],
-        [ 4, qr/unsigned[ ]APK[ ]verification[ ]must[ ]check[ ]API[ ]29[ ]floor/x ]
+        [ 4, qr/\Qunsigned APK verification must check API 29 floor\E/x ]
       )
     {
         my ( $mutated_check, $diagnostic ) = @{$entry};
@@ -1999,8 +2005,9 @@ sub packaging_workflow_fixtures {
     {
         my ( $name, $diagnostic ) = @{$entry};
         my $candidate = $rpm_source;
+        my $body = qr/(?:[ ]{8}[^\n]*\n)*?/x;
         my $pattern =
-          qr/(^[ ]{6}\Q$name\E:\n(?:[ ]{8}[^\n]*\n)*?[ ]{8}default:[ ])false/mx;
+          qr/(^[ ]{6}\Q$name\E:\n${body}[ ]{8}default:[ ])false/mx;
         ok( $candidate =~ s/$pattern/${1}true/x,
             "rpm fixture changes $name default" );
         write_file( $rpm, $candidate );
@@ -2165,7 +2172,7 @@ sub packaging_workflow_fixtures {
     }
 
     my $inline_write = $arch_source;
-    ok( $inline_write =~ s/^permissions:\n  contents: read$/permissions: { contents: write }/m,
+    ok( $inline_write =~ s/^permissions:\n[ ]{2}contents:[ ]read$/permissions: { contents: write }/mx,
         'workflow fixture adds an inline write permissions mapping' );
     write_file( $arch, $inline_write );
     ( $code, $out ) = run_checker($checker);
@@ -2225,7 +2232,7 @@ sub packaging_workflow_fixtures {
     is( $code, 1, 'continued publication commands are rejected' );
     like(
         $out,
-        qr/automatic[ ]package\/repository[ ]publication[ ]is[ ]forbidden/x,
+        qr{\Qautomatic package/repository publication is forbidden\E}x,
         'continued publication diagnostic is explicit'
     );
     write_file( $arch, $arch_source );
@@ -2241,7 +2248,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $arch_source );
 
     my $cancelling = $arch_source;
-    ok( $cancelling =~ s/^  cancel-in-progress: false$/  cancel-in-progress: true/m,
+    ok( $cancelling =~ s/^[ ]{2}cancel-in-progress:[ ]false$/  cancel-in-progress: true/mx,
         'workflow fixture enables cancelling concurrency' );
     write_file( $arch, $cancelling );
     ( $code, $out ) = run_checker($checker);
@@ -2251,7 +2258,7 @@ sub packaging_workflow_fixtures {
     write_file( $arch, $arch_source );
 
     my $missing_timeout = $arch_source;
-    ok( $missing_timeout =~ s/^    timeout-minutes: 300\n//m,
+    ok( $missing_timeout =~ s/^[ ]{4}timeout-minutes:[ ]300\n//mx,
         'workflow fixture removes a job timeout' );
     write_file( $arch, $missing_timeout );
     ( $code, $out ) = run_checker($checker);
@@ -2264,14 +2271,14 @@ sub packaging_workflow_fixtures {
         'brew-toolchain', 'action.yml' );
     my $action_shell_source = read_fixture_file($action_shell);
     my $without_shell = $action_shell_source;
-    ok( $without_shell =~ s/^      shell: bash\n//m,
+    ok( $without_shell =~ s/^[ ]{6}shell:[ ]bash\n//mx,
         'action fixture removes an explicit shell declaration' );
     write_file( $action_shell, $without_shell );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'composite action run steps require an explicit shell' );
     like(
         $out,
-        qr/composite[ ]action[ ]run[ ]step[ ]must[ ]declare[ ]an[ ]explicit[ ]shell/x,
+        qr/\Qcomposite action run step must declare an explicit shell\E/x,
         'composite action shell diagnostic is explicit'
     );
     write_file( $action_shell, $action_shell_source );

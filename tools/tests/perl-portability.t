@@ -249,11 +249,20 @@ my %maintained_module = map { module_namespace($_) => 1 } @perl_modules;
 sub source_modules {
     my ($source) = @_;
 
+    # A quoted fixture may itself contain shell or ebuild commands.
+    my $here = qr/ << '([A-Z][A-Z0-9_]*)' [^\n]* \n /x;
+    $source =~ s/ $here .*? ^\1$ /\n/gmsx;
     # POD begins with a column-one directive and continues through =cut.
     $source =~
       s/ ^=[A-Za-z]\w*\b[^\n]*\n.*?(?:^=cut\b[^\n]*(?:\n|\z)|\z) //gmsx;
     return $source =~ / ^[ \t]*(?:use|require)\s+([A-Za-z_][A-Za-z0-9_:]*) /mgx;
 }
+
+is_deeply(
+    [ source_modules("use strict;\nprint <<'DATA';\nuse systemd && foo\nDATA\nrequire Carp;\n") ],
+    [qw(strict Carp)],
+    'module scan resumes after a literal fixture'
+);
 
 is_deeply(
     [
