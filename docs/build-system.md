@@ -217,7 +217,7 @@ Staging can select one CMake install component at a time:
 | `Libraries` | `libi2pd`, `libi2pdclient`, `libi2pdlang` and the internal privilege-separation archive |
 | `Development` | Public headers, the exported `privsep/` headers, `i2pd-targets.cmake`, `i2pdConfig.cmake` and the version file |
 | `Tools` | Native auxiliary tools, `i2pdctl`, its manual, the shared native-tool reference and command aliases, and the renamed `LICENSE.i2pd-tools` when `I2PD_INSTALL_DOCS=OFF` (otherwise `Documentation` owns the shared licence path) |
-| `Documentation` | Source `ChangeLog` installed as `changelog`, `LICENSE`, `NOTICE`, `README.md`, `LICENSE.i2pd-tools`, the filtered documentation tree (Markdown, images, CSS/SVG and parity TSV data) and the branding assets |
+| `Documentation` | Source `ChangeLog` installed as `changelog`, `LICENSE`, `NOTICE`, `README.md`, `LICENSE.i2pd-tools`, the filtered documentation tree (Markdown, images, CSS and SVG) and the branding assets |
 | `Service` | The selected native service definition plus sysusers/tmpfiles policy (automatic for `systemd`, or explicit `I2PD_INSTALL_SYSUSERS`/`I2PD_INSTALL_TMPFILES`); requires `WITH_BINARY=ON` and `I2PD_INSTALL_CONFIG=ON` |
 | `Security` | The Linux AppArmor daemon profile `usr.bin.i2pd` and, when the TUI target is built, the client profile `usr.bin.i2pd-tui`, when `I2PD_INSTALL_APPARMOR=ON`; rejected outside Linux. It does not install the container-only `docker-i2pd` sample |
 
@@ -570,26 +570,22 @@ release and its manual CI runs validate that immutable `v4.1.0` commit only,
 not these later local changes. The default manual packaging matrix on
 `79cf34a95` passed historically, but current follow-up packaging corrections
 (Arch/Artix strict recipe/helper changes, Debian metadata/fixture fixes, docs
-TSV install filter and Homebrew current-tree source) remain **Pending CI
+public guide install filter and Homebrew current-tree source) remain **Pending CI
 compilation** and **Pending CI tests** until a fresh dispatch passes.
 
 ## Validation status
 
-Under the permanent static-only development policy, no local configure,
-build, install, CMake generate, CTest or `bmake -n` run is performed by agents.
-The checks above are prepared for manual GitHub Actions execution. Historical
-Linux results from earlier revisions do not validate the current worktree; no
-Windows, OpenBSD or Android configure/build was executed in this environment.
+Check the [validation matrix](ci/VALIDATION-MATRIX.md) for platform scope.
 Manual packaging run `51612650351` on `79cf34a95` passed historical service
 contracts and Debian package checks; local VM service starts,
 `systemd-analyze verify`, manager start/stop smoke tests, AppArmor/SELinux
 enforcing, clean-chroot and Homebrew current-tree source checks remain
-pending manual CI for the current revision. See `testing.md`, `AGENTS.md` and
+pending manual CI for the current revision. See [testing](testing.md) and
 [Service management](service-management.md#validation-status).
 
 ## Static integration audit
 
-The [static compilation and linkage audit](static-build-audit.md) records
+The [regression guide](BUILD-REGRESSIONS.md) helps diagnose build issues. Recent changes include
 corrections to compiled Boost.JSON/URL dependency discovery and installed
 exports, Windows SDK usage requirements and PE hardening, plus native source
 errors and Android API review. The Windows target probes and enables the CMake RC language when a resource

@@ -135,9 +135,9 @@ Prepared but unexecuted:
   and predicate wiring, address-conflict sidecar/TUI verbs, blind-cache
   bounds/no-IO and TUI conflict command grammar.
 - Required campaign order and approval rules are in
-  [SUPERVISOR-APPROVAL.md](../ci/SUPERVISOR-APPROVAL.md),
-  [PENDING-VALIDATIONS.md](../ci/PENDING-VALIDATIONS.md) and
-  [VALIDATION-MATRIX.md](../ci/VALIDATION-MATRIX.md).
+  [SUPERVISOR-APPROVAL.md](../../workflows/SUPERVISOR-APPROVAL.md),
+  [PENDING-VALIDATIONS.md](../../tracking/PENDING-VALIDATIONS.md) and
+  [VALIDATION-MATRIX.md](../../../docs/ci/VALIDATION-MATRIX.md).
 
 The blind-cache integration additionally extends `test-i2cp-blinding-info`,
 `test-i2cp-b33-lookup` and `test-leaseset-encrypted-freshness` for shared

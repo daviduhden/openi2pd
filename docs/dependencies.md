@@ -203,7 +203,7 @@ packaging recipes. The default manual packaging matrix on `79cf34a95`
 Homebrew lanes as recorded in the [packaging overview](packaging/README.md);
 the current follow-up packaging corrections (including Arch/Artix strict
 helper/metadata changes, Debian metadata/fixture corrections and the docs
-TSV install filter) remain Implemented / static, Pending CI compilation and
+public guide install filter) remain Implemented / static, Pending CI compilation and
 Pending CI tests until a fresh manual run passes. The new
 Debian/Devuan/Ubuntu, Arch/Artix, AppArmor and dinit CMake contracts above
 are also Implemented / static, Pending CI compilation and Pending CI tests.

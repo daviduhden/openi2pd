@@ -31,7 +31,7 @@ static service-contract results in
 [4.1.0 readiness](release/4.1.0-readiness.md)); those results are historical
 evidence for those commits. Current packaging and service corrections,
 including strict Arch/Artix metadata/helper checks, Debian metadata/fixture
-fixes, the docs TSV install filter, native dinit selection, Artix/Devuan
+fixes, the public documentation filter, native dinit selection, Artix/Devuan
 layouts, Fedora/SELinux/Homebrew packaging and the reviewed init-script
 corrections, remain **Implemented / static**, **Pending CI compilation** and
 **Pending CI tests** until a fresh manual dispatch passes. Distribution
@@ -860,8 +860,8 @@ make, and service selection does not add a runtime build dependency.
 
 ## Validation status
 
-This page and the service definitions are static-only; no daemon, service
-manager or package is run locally. The validated 4.1.0 baseline on commit
+Service definitions require separate runtime checks for each manager.
+The validated 4.1.0 baseline on commit
 `ebc9f39c1` (run `51190999793`) recorded service static contracts, the
 service-install matrix, Debian package lifecycle, static musl and container
 results in [4.1.0 readiness](release/4.1.0-readiness.md); historical run
@@ -870,7 +870,7 @@ results in [4.1.0 readiness](release/4.1.0-readiness.md); historical run
 packaging and service corrections, including native dinit selection, the
 optional s6-rc base dependency, the OpenRC/runit/SysV corrections,
 Artix/Devuan layout guidance, strict Arch/Artix recipe/helper changes,
-Debian metadata/fixture fixes, the docs TSV install filter and
+Debian metadata/fixture fixes, the public documentation filter and
 Fedora/SELinux/Homebrew packaging, are **Implemented / static**, **Pending
 CI compilation** and **Pending CI tests** until a fresh manual run on the
 current revision passes. The following remain open for later changes or live

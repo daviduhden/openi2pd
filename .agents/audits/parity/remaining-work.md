@@ -80,8 +80,8 @@ applications and administrative operations.
   packaging templates and the Windows installer/upgrade contract are
   **Implemented / static**, **Pending CI compilation** and **Pending CI tests**
   with no distribution publication or support claim; see
-  [packaging overview](../packaging/README.md) and
-  [Windows packaging](../packaging/WINDOWS.md).
+  [packaging overview](../../../docs/packaging/README.md) and
+  [Windows packaging](../../../docs/packaging/WINDOWS.md).
 - Performance benchmarks and long-running recovery evidence.
 
 ## Completed static slices (2026-12-25)

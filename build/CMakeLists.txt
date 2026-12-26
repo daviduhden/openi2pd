@@ -1370,10 +1370,13 @@ if(I2PD_INSTALL_DOCS)
     DESTINATION ${CMAKE_INSTALL_DOCDIR}
     RENAME LICENSE.i2pd-tools
     COMPONENT Documentation)
+  # Install public guides only. Keep the audit tables and operational
+  # records in the source tree for maintainers and repository checks.
   install(DIRECTORY "${PROJECT_ROOT}/docs/"
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs
     COMPONENT Documentation
-    FILES_MATCHING PATTERN "*.md" PATTERN "*.png" PATTERN "*.ico" PATTERN "*.css" PATTERN "*.svg" PATTERN "*.tsv")
+    FILES_MATCHING PATTERN "*.md" PATTERN "*.png" PATTERN "*.ico" PATTERN "*.css" PATTERN "*.svg"
+    PATTERN ".agents" EXCLUDE PATTERN "AGENTS.md" EXCLUDE)
   install(DIRECTORY "${PROJECT_ROOT}/assets/branding/"
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/assets/branding
     COMPONENT Documentation)

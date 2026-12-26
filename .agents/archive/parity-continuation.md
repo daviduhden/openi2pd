@@ -9,7 +9,7 @@ openi2pd: Functional parity continuation.
 
 ## REL-420 — Release preparation
 
-The [4.2.0 checklist](../releases/RELEASE-CHECKLIST.md) records the
+The [4.2.0 checklist](../../docs/releases/RELEASE-CHECKLIST.md) records the
 campaign. Review committed main separately from local proxy changes.
 The tunnel matrix uses the existing HTTP, SOCKS and client section
 types. The new job requires isolated Linux networking and both OpenSSL
@@ -31,10 +31,10 @@ quota. Read Java objects by commit. No Java build ran.
 | SNARK-009 | TorrentSafStorage fences uncertain mappings. SafPayload limits operations to owned IDs. | TorrentSafStorageTest, source mutations and real provider recovery |
 | BREW-DEC26 | Homebrew verification captures the installed image and probe status | Diagnose recurrent ARM64 exit 132 before closing |
 
-These are static changes. See [pending approvals](../ci/PENDING-VALIDATIONS.md).
+These are static changes. See [pending approvals](../tracking/PENDING-VALIDATIONS.md).
 The preexisting proxy and tunnel work remains outside this snapshot.
 Continue with live-equivalent synthetic delivery fixtures, SAF recovery
-after process death and the [remaining work](remaining-work.md).
+after process death and the [remaining work](../audits/parity/remaining-work.md).
 
 ## Objective
 
@@ -66,7 +66,7 @@ policy and no-desktop-JVM rule.
   (decaying peer transfer rates) is adopted statically with actual-length
   accounting and `528eb669` is already implemented locally. The
   remaining commits have per-commit dispositions in
-  [upstream-sync.md](../upstream-sync.md). No merge, cherry-pick,
+  [upstream-sync.md](../audits/upstream-sync.md). No merge, cherry-pick,
   source import or dynamic upstream comparison is claimed.
 
 ## Current baseline

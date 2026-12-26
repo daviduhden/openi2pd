@@ -1228,24 +1228,34 @@ assert_contains("${selinux_readme}" "privilege separation"
 unset(_version)
 unset(_rpm_source_digest)
 
-# Documentation install filtering must include the parity TSV data linked
-# from the installed Markdown pages instead of creating an empty directory.
-assert_contains("${top_cmake}" "PATTERN \"*.tsv\""
-  "documentation install must include referenced TSV data")
-foreach(parity_tsv IN ITEMS features proposals tests regressions)
-  if(NOT EXISTS "${PROJECT_ROOT}/docs/parity/data/${parity_tsv}.tsv")
-    message(FATAL_ERROR
-      "missing parity TSV referenced by documentation: docs/parity/data/${parity_tsv}.tsv")
-  endif()
-  assert_contains("${parity_readme}" "data/${parity_tsv}.tsv"
-    "parity documentation must reference data/${parity_tsv}.tsv")
+# The public guide must stand alone in binary packages. Keep the
+# underlying evidence in source distributions for repository checks.
+assert_contains("${top_cmake}" "install(DIRECTORY \"\${PROJECT_ROOT}/docs/\""
+  "documentation must install the public guides")
+assert_contains("${top_cmake}" "FILES_MATCHING PATTERN \"*.md\""
+  "documentation must include Markdown pages")
+foreach(internal IN ITEMS ".agents" "AGENTS.md")
+  assert_contains("${top_cmake}" "PATTERN \"${internal}\" EXCLUDE"
+    "documentation must exclude agent instructions")
+  assert_absent("${top_cmake}" "\${PROJECT_ROOT}/${internal}"
+    "agent files must remain outside the installation manifest")
+  assert_absent("${parity_readme}" "${internal}"
+    "the public guide must not depend on operational instructions")
 endforeach()
-file(GLOB parity_data RELATIVE "${PROJECT_ROOT}/docs/parity/data"
-  "${PROJECT_ROOT}/docs/parity/data/*")
+assert_absent("${top_cmake}" "PATTERN \"*.tsv\""
+  "documentation must not install internal audit tables")
+assert_absent("${parity_readme}" ".tsv"
+  "the public guide must not reference uninstalled audit tables")
+set(parity_root "${PROJECT_ROOT}/.agents/audits/parity/data")
+foreach(parity_tsv IN ITEMS features proposals tests regressions)
+  if(NOT EXISTS "${parity_root}/${parity_tsv}.tsv")
+    message(FATAL_ERROR "missing source audit table: ${parity_tsv}.tsv")
+  endif()
+endforeach()
+file(GLOB parity_data RELATIVE "${parity_root}" "${parity_root}/*")
 foreach(parity_entry IN LISTS parity_data)
   if(NOT parity_entry MATCHES "[.]tsv$")
-    message(FATAL_ERROR
-      "documentation install must cover parity data file: docs/parity/data/${parity_entry}")
+    message(FATAL_ERROR "unexpected parity audit data file: ${parity_entry}")
   endif()
 endforeach()
 

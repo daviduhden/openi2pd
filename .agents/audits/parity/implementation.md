@@ -132,7 +132,7 @@ TUI/IPC reconciliation) and `PROP-2005` partial (bounded BlindCache core).
 Test rows `TEST-2050`..`TEST-2058` are prepared/extended. Source
 contracts and skills were synchronized. No current-worktree dynamic
 validation exists; remaining residuals stay explicit in
-[remaining-work.md](remaining-work.md) and [TODO.md](../../TODO.md).
+[remaining-work.md](remaining-work.md) and [TODO.md](../../tracking/TODO.md).
 
 NetDb/Destination/I2CP blind-cache integration was subsequently completed
 in the same static continuation (`PROP-2005` partial, `TEST-2059`):
