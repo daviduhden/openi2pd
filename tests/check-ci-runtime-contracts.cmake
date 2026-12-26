@@ -686,8 +686,14 @@ if(live_body MATCHES "return 77|assert *\\(|RequireSnapshot")
 endif()
 require_runtime_source("tests/test-privsep-windows-supervisor.cpp"
   "ClassifyJobAssignment (0xc0000142u, true) == FixtureOutcome::Failed")
-require_runtime_source("tests/test-privsep-windows-supervisor.cpp"
-  "const int outcome = FixtureExitCode (killOnClose, terminate, live);")
+# A capability denial cannot mask failure of either live worker.
+require_runtime_order("tests/test-privsep-windows-supervisor.cpp"
+  "const auto killOnClose = TestJobObjectKillOnClose ();" "if (outcome == 77)"
+  "const auto terminate = TestTerminateJobObject ()"
+  "const int live = TestLiveWorker ()"
+  "const int liveMonitor = TestLiveMonitorWorker ()"
+  "const int liveOutcome = live == 0 && liveMonitor == 0 ? 0 : 1"
+  "const int outcome = FixtureExitCode (killOnClose, terminate, liveOutcome)")
 
 # Compatibility derivation cannot authorize an unrelated supplied key.
 require_runtime_source("libi2pd/Signature.cpp"
