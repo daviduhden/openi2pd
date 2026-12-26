@@ -4021,3 +4021,71 @@ include("${PROJECT_ROOT}/tests/check-registration-diagnostics.cmake")
 include("${PROJECT_ROOT}/tests/check-torrent-upload-slots.cmake")
 include("${PROJECT_ROOT}/tests/check-android-dialog-authority.cmake")
 include("${PROJECT_ROOT}/tests/check-ci-runtime-contracts.cmake")
+
+# I2PTunnel/proxy ownership and isolation contracts.
+file(READ "${PROJECT_ROOT}/libi2pd/Streaming.h" i2ptunnel_streaming_header)
+file(READ "${PROJECT_ROOT}/libi2pd_client/I2PTunnel.cpp" i2ptunnel_core_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/SAM.cpp" i2ptunnel_sam_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/SOCKS.cpp" i2ptunnel_socks_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/HTTPProxy.cpp" i2ptunnel_http_source)
+file(READ "${PROJECT_ROOT}/libi2pd_client/ClientContext.cpp" i2ptunnel_context_source)
+foreach(required IN ITEMS
+    "SetAcceptorWithToken"
+    "SetAcceptorWithPolicy"
+    "SetAcceptorPolicy"
+    "m_AcceptorPolicyOwned"
+    "RemoveAcceptor (AcceptorToken token, bool clearOwnerPolicy)")
+  string(FIND "${i2ptunnel_streaming_header}" "${required}" i2ptunnel_position)
+  if(i2ptunnel_position EQUAL -1)
+    message(FATAL_ERROR "Missing streaming acceptor ownership contract: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "RemoveAcceptor (installation.token, true)"
+    "SetAcceptorWithPolicy"
+    "BuildAdmissionPolicy")
+  string(FIND "${i2ptunnel_core_source}" "${required}" i2ptunnel_position)
+  if(i2ptunnel_position EQUAL -1)
+    message(FATAL_ERROR "Missing I2PTunnel acceptor ownership contract: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "m_ForwardAcceptorDestination"
+    "m_ArmedAcceptorDestination")
+  string(FIND "${i2ptunnel_sam_source}" "${required}" i2ptunnel_position)
+  if(i2ptunnel_position EQUAL -1)
+    message(FATAL_ERROR "Missing SAM acceptor ownership contract: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "HandleUpstreamSuccessWritten"
+    "CompleteUpstreamHandover"
+    "SocksIpMapping::Lookup")
+  string(FIND "${i2ptunnel_socks_source}" "${required}" i2ptunnel_position)
+  if(i2ptunnel_position EQUAL -1)
+    message(FATAL_ERROR "Missing SOCKS asynchronous/ipmapping contract: ${required}")
+  endif()
+endforeach()
+string(FIND "${i2ptunnel_socks_source}" "m_sock->send (response);" socks_sync_send)
+if(NOT socks_sync_send EQUAL -1)
+  message(FATAL_ERROR "SOCKS upstream success must not use synchronous send")
+endif()
+foreach(required IN ITEMS
+    "ConfigureGlobalAuth"
+    "ProxyAuthScope::Global")
+  string(FIND "${i2ptunnel_http_source}" "${required}" i2ptunnel_position)
+  if(i2ptunnel_position EQUAL -1)
+    message(FATAL_ERROR "Missing HTTP proxy auth scope contract: ${required}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "NormalizeTunnelSectionType"
+    "ProxyAuthScope::Section"
+    "SetIpMappings"
+    "ptree::path_type"
+    "auth.failuredelay")
+  string(FIND "${i2ptunnel_context_source}" "${required}" i2ptunnel_position)
+  if(i2ptunnel_position EQUAL -1)
+    message(FATAL_ERROR "Missing I2PTunnel config/alias contract: ${required}")
+  endif()
+endforeach()
