@@ -111,6 +111,10 @@ namespace data
 	// insertion after purging expired entries and evicting the oldest.
 	const size_t NETDB_MAX_LEASESETS_FLOODFILL = 1250;
 	const size_t NETDB_MAX_LEASESETS = 750;
+	// Main netDb LeaseSet pending-lookup table bound. A leaf table
+	// owned by NetDb; expiry and capacity fail closed without replacing
+	// an active registration.
+	constexpr size_t MAX_NUM_PENDING_LEASESET_LOOKUPS = 4096;
 
 	constexpr size_t LeaseSetCacheLimit (bool floodfill) noexcept
 	{
@@ -585,6 +589,28 @@ namespace data
 		// changing pointer, order or expiry.
 		bool AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
 			const LeaseSetReceipt & receipt);
+		/// Main-netDb pending LeaseSet lookup table. The table is one
+		/// bounded leaf with its own mutex; that mutex never nests with
+		/// other NetDb locks, validation or store work. Generations are
+		/// monotonic, never zero and fail closed at exhaustion. Stop
+		/// clears entries while preserving the generation counter.
+		/// Begin purges expired entries before the capacity check. A
+		/// duplicate active key, expired deadline or full table returns
+		/// nullopt without changing active state. Get reports an active
+		/// generation before its deadline and never mutates. Complete
+		/// and Cancel remove only the exact active generation before
+		/// its deadline; stale replays cannot retire a successor.
+		/// Deadline equality is expired. No callback runs under lock.
+		std::optional<uint64_t> BeginPendingLeaseSetLookup (
+			const IdentHash & ident, std::chrono::steady_clock::time_point deadline);
+		std::optional<uint64_t> GetPendingLeaseSetLookupGeneration (
+			const IdentHash & ident,
+			std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now ()) const;
+		bool CompletePendingLeaseSetLookup (const IdentHash & ident, uint64_t generation,
+			std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now ());
+		bool CancelPendingLeaseSetLookup (const IdentHash & ident, uint64_t generation);
+		size_t ExpirePendingLeaseSetLookups (
+			std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now ());
 		/// Look up a router by identity hash.
 		/// @return A snapshot under shared ownership, or null when
 		///         absent or expired. Fresh entries without addresses
@@ -874,6 +900,22 @@ namespace data
 			std::shared_ptr<LeaseSet> leaseSet;
 			LeaseSetReceipt receipt;
 		};
+		struct PendingLeaseSetLookup
+		{
+			uint64_t generation = 0;
+			std::chrono::steady_clock::time_point deadline;
+		};
+		enum class LeaseSetStoreOutcome : uint8_t
+		{
+			Rejected = 0,
+			Installed,
+			Duplicate
+		};
+		struct LeaseSetStoreResult
+		{
+			LeaseSetStoreOutcome outcome = LeaseSetStoreOutcome::Rejected;
+			std::shared_ptr<LeaseSet> leaseSet;
+		};
 		using LeaseSetOrderKey = std::tuple<uint64_t, uint64_t, IdentHash>;
 		size_t GetLeaseSetCacheLimitLocked () const;
 		void EraseLeaseSetOrderLocked (const IdentHash & ident);
@@ -882,6 +924,17 @@ namespace data
 		void TrimLeaseSetsToCapLocked (size_t limit, const IdentHash * protectedKey);
 		bool InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet,
 			const LeaseSetReceipt & receipt, uint64_t now);
+		// Clear entries only; the monotonic generation persists across
+		// Stop/Start. Caller holds no other NetDb lock.
+		void ClearPendingLeaseSetLookups ();
+		// Validate before merge or install and report the cached/stored
+		// pointer to callers that need the exact outcome. Public bool
+		// overloads stay true only for Installed.
+		LeaseSetStoreResult StoreLeaseSet (const IdentHash & ident,
+			const uint8_t * buf, int len, const LeaseSetReceipt & receipt);
+		LeaseSetStoreResult StoreLeaseSet2 (const IdentHash & ident,
+			const uint8_t * buf, int len, uint8_t storeType,
+			const LeaseSetReceipt & receipt);
 		// Fetch pointer and receipt under one lock, then evaluate outside.
 		std::shared_ptr<LeaseSet> FindAnswerableLeaseSetForLookup (
 			const IdentHash & ident, uint64_t nowMs) const;
@@ -953,6 +1006,13 @@ namespace data
 		size_t m_LeaseSetCapOverride = 0;
 		std::atomic<uint64_t> m_LeaseSetEvictions { 0 };
 		std::atomic<uint64_t> m_LeaseSetExpired { 0 };
+		// Leaf pending-lookup state. Never take another NetDb lock or
+		// run callbacks while m_PendingLeaseSetLookupsMutex is held.
+		mutable std::mutex m_PendingLeaseSetLookupsMutex;
+		std::unordered_map<IdentHash, PendingLeaseSetLookup> m_PendingLeaseSetLookups;
+		// Guarded by m_PendingLeaseSetLookupsMutex; monotonic and not
+		// reset by Stop().
+		uint64_t m_PendingLeaseSetLookupGeneration = 0;
 		mutable std::mutex m_RouterInfosMutex;
 		std::unordered_map<IdentHash, std::shared_ptr<RouterInfo>> m_RouterInfos;
 		mutable std::mutex m_FloodfillsMutex;

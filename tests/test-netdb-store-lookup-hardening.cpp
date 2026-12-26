@@ -13,9 +13,11 @@
 
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -72,6 +74,56 @@ struct NetDbLifecycleTestAccess
 	{
 		return database.FindAnswerableLeaseSetForLookup (ident, nowMs);
 	}
+	static void SetPendingLeaseSetLookupDeadline (NetDb & database,
+		const IdentHash & ident, std::chrono::steady_clock::time_point deadline)
+	{
+		std::lock_guard lock (database.m_PendingLeaseSetLookupsMutex);
+		auto it = database.m_PendingLeaseSetLookups.find (ident);
+		assert (it != database.m_PendingLeaseSetLookups.end ());
+		it->second.deadline = deadline;
+	}
+	static void SetPendingLeaseSetLookupGeneration (NetDb & database, uint64_t generation)
+	{
+		std::lock_guard lock (database.m_PendingLeaseSetLookupsMutex);
+		database.m_PendingLeaseSetLookupGeneration = generation;
+	}
+	static uint64_t PendingLeaseSetLookupGeneration (NetDb & database)
+	{
+		std::lock_guard lock (database.m_PendingLeaseSetLookupsMutex);
+		return database.m_PendingLeaseSetLookupGeneration;
+	}
+	static size_t PendingLeaseSetLookupCount (NetDb & database)
+	{
+		std::lock_guard lock (database.m_PendingLeaseSetLookupsMutex);
+		return database.m_PendingLeaseSetLookups.size ();
+	}
+	static auto StoreLeaseSet (NetDb & database, const IdentHash & ident,
+		const uint8_t * buf, int len, const LeaseSetReceipt & receipt)
+	{
+		return database.StoreLeaseSet (ident, buf, len, receipt);
+	}
+	static auto StoreLeaseSet2 (NetDb & database, const IdentHash & ident,
+		const uint8_t * buf, int len, uint8_t storeType,
+		const LeaseSetReceipt & receipt)
+	{
+		return database.StoreLeaseSet2 (ident, buf, len, storeType, receipt);
+	}
+	static bool IsRejected (const auto & result)
+	{
+		return result.outcome == NetDb::LeaseSetStoreOutcome::Rejected;
+	}
+	static bool IsInstalled (const auto & result)
+	{
+		return result.outcome == NetDb::LeaseSetStoreOutcome::Installed;
+	}
+	static bool IsDuplicate (const auto & result)
+	{
+		return result.outcome == NetDb::LeaseSetStoreOutcome::Duplicate;
+	}
+	static std::shared_ptr<LeaseSet> ResultLeaseSet (const auto & result)
+	{
+		return result.leaseSet;
+	}
 };
 }
 
@@ -87,6 +139,8 @@ static_assert (NETDB_MIN_HIGHBANDWIDTH_VERSION == MAKE_VERSION_NUMBER (0, 9, 62)
 	"NETDB_MIN_HIGHBANDWIDTH_VERSION must remain 0.9.62");
 static_assert (LeaseSetCacheLimit (true) == 1250, "floodfill LeaseSet cap must match Java");
 static_assert (LeaseSetCacheLimit (false) == 750, "ordinary LeaseSet cap must match Java");
+static_assert (MAX_NUM_PENDING_LEASESET_LOOKUPS == 4096,
+	"main netDb pending LeaseSet lookup table must stay bounded");
 
 void AppendBe16 (std::vector<uint8_t> & out, uint16_t value)
 {
@@ -184,6 +238,23 @@ std::vector<uint8_t> BuildLeaseSet2 (
 	AppendBe32 (buffer, leaseEnd);
 	AppendSignature (buffer, keys);
 	return buffer;
+}
+
+std::shared_ptr<i2p::I2NPMessage> BuildLeaseSetDatabaseStoreMessage (
+	const IdentHash & ident, uint8_t storeType, const uint8_t * body, size_t bodyLen)
+{
+	std::vector<uint8_t> payload (i2p::DATABASE_STORE_HEADER_SIZE, 0);
+	std::memcpy (payload.data () + i2p::DATABASE_STORE_KEY_OFFSET, ident.data (), IdentHash::len);
+	payload[i2p::DATABASE_STORE_TYPE_OFFSET] = storeType;
+	if (bodyLen)
+	{
+		assert (body);
+		payload.insert (payload.end (), body, body + bodyLen);
+	}
+	auto message = i2p::CreateI2NPMessage (
+		i2p::eI2NPDatabaseStore, payload.data (), payload.size (), 0x6000);
+	assert (message);
+	return message;
 }
 
 struct MetaEntry
@@ -961,6 +1032,447 @@ void TestNonFloodfillLeaseSetStore ()
 	assert (receipt && receipt->receivedAsPublished && !receipt->receivedAsReply);
 }
 
+void TestPendingLeaseSetLookupLifecycle ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	using Clock = std::chrono::steady_clock;
+	const auto base = Clock::now ();
+	const auto minute = std::chrono::minutes (1);
+	IdentHash keyA, keyB, keyC;
+	keyA.Fill (0xA1);
+	keyB.Fill (0xB2);
+	keyC.Fill (0xC3);
+
+	NetDb db;
+	const auto deadlineA = base + 10 * minute;
+	auto genA = db.BeginPendingLeaseSetLookup (keyA, deadlineA);
+	assert (genA && *genA != 0);
+	// Duplicate active Begin keeps the generation and deadline.
+	assert (!db.BeginPendingLeaseSetLookup (keyA, base + 20 * minute));
+	assert (db.GetPendingLeaseSetLookupGeneration (keyA, base + minute) == genA);
+	assert (Access::PendingLeaseSetLookupCount (db) == 1);
+
+	// Deadline equality is expired; Get reports without mutating.
+	assert (!db.GetPendingLeaseSetLookupGeneration (keyA, deadlineA));
+	assert (db.GetPendingLeaseSetLookupGeneration (
+		keyA, deadlineA - std::chrono::seconds (1)) == genA);
+	assert (!db.CompletePendingLeaseSetLookup (keyA, *genA + 1, base + minute));
+	assert (!db.CancelPendingLeaseSetLookup (keyA, *genA + 1));
+	assert (!db.CompletePendingLeaseSetLookup (keyA, *genA, deadlineA));
+	assert (Access::PendingLeaseSetLookupCount (db) == 1);
+	assert (db.ExpirePendingLeaseSetLookups (deadlineA) == 1);
+	assert (!db.GetPendingLeaseSetLookupGeneration (keyA, base));
+
+	// Cancel is exact-generation; stale replay cannot clear a successor.
+	auto first = db.BeginPendingLeaseSetLookup (keyA, base + 10 * minute);
+	assert (first);
+	assert (db.CancelPendingLeaseSetLookup (keyA, *first));
+	assert (!db.CancelPendingLeaseSetLookup (keyA, *first));
+	auto successor = db.BeginPendingLeaseSetLookup (keyA, base + 10 * minute);
+	assert (successor && *successor > *first);
+	assert (!db.CompletePendingLeaseSetLookup (keyA, *first, base + minute));
+	assert (!db.CancelPendingLeaseSetLookup (keyA, *first));
+	assert (db.GetPendingLeaseSetLookupGeneration (keyA, base + minute) == successor);
+	assert (db.CompletePendingLeaseSetLookup (keyA, *successor, base + minute));
+	assert (!db.GetPendingLeaseSetLookupGeneration (keyA, base + minute));
+
+	// Cancel also refuses a deadline reached before completion.
+	auto expiredCancel = db.BeginPendingLeaseSetLookup (keyB, base + 10 * minute);
+	assert (expiredCancel);
+	Access::SetPendingLeaseSetLookupDeadline (db, keyB, Clock::now ());
+	assert (!db.CancelPendingLeaseSetLookup (keyB, *expiredCancel));
+	assert (db.ExpirePendingLeaseSetLookups (base + 20 * minute) == 1);
+
+	// Expire removes only entries at or before the supplied instant.
+	const auto d1 = base + 10 * minute;
+	const auto d2 = base + 20 * minute;
+	assert (db.BeginPendingLeaseSetLookup (keyA, d1));
+	assert (db.BeginPendingLeaseSetLookup (keyB, d2));
+	assert (db.ExpirePendingLeaseSetLookups (base + 5 * minute) == 0);
+	assert (db.ExpirePendingLeaseSetLookups (d1) == 1);
+	assert (!db.GetPendingLeaseSetLookupGeneration (keyA, base));
+	assert (db.GetPendingLeaseSetLookupGeneration (keyB, base));
+	assert (db.ExpirePendingLeaseSetLookups (d2) == 1);
+
+	// Capacity rejects one more active key; an expired entry is purged
+	// before the capacity check.
+	NetDb capacityDb;
+	const auto capacityDeadline = base + 30 * minute;
+	for (size_t i = 0; i < MAX_NUM_PENDING_LEASESET_LOOKUPS; ++i)
+	{
+		uint8_t raw[IdentHash::len] { };
+		raw[0] = static_cast<uint8_t> (i >> 24);
+		raw[1] = static_cast<uint8_t> (i >> 16);
+		raw[2] = static_cast<uint8_t> (i >> 8);
+		raw[3] = static_cast<uint8_t> (i);
+		IdentHash key (raw);
+		assert (capacityDb.BeginPendingLeaseSetLookup (key, capacityDeadline));
+	}
+	assert (Access::PendingLeaseSetLookupCount (capacityDb)
+		== MAX_NUM_PENDING_LEASESET_LOOKUPS);
+	IdentHash fullKey;
+	fullKey.Fill (0xEE);
+	assert (!capacityDb.BeginPendingLeaseSetLookup (fullKey, capacityDeadline));
+	uint8_t expiredRaw[IdentHash::len] { };
+	IdentHash expiredKey (expiredRaw);
+	Access::SetPendingLeaseSetLookupDeadline (capacityDb, expiredKey, Clock::now ());
+	assert (capacityDb.BeginPendingLeaseSetLookup (fullKey, capacityDeadline));
+	assert (!capacityDb.GetPendingLeaseSetLookupGeneration (expiredKey, base));
+	assert (capacityDb.GetPendingLeaseSetLookupGeneration (fullKey, base));
+
+	// Stop clears the table while the monotonic counter persists.
+	NetDb restartDb;
+	auto restartFirst = restartDb.BeginPendingLeaseSetLookup (keyC, base + 10 * minute);
+	assert (restartFirst);
+	restartDb.Stop ();
+	assert (!restartDb.GetPendingLeaseSetLookupGeneration (keyC, base));
+	assert (Access::PendingLeaseSetLookupCount (restartDb) == 0);
+	auto restartSecond = restartDb.BeginPendingLeaseSetLookup (keyC, base + 10 * minute);
+	assert (restartSecond && *restartSecond > *restartFirst);
+	assert (!restartDb.CompletePendingLeaseSetLookup (keyC, *restartFirst, base + minute));
+	assert (restartDb.GetPendingLeaseSetLookupGeneration (keyC, base) == restartSecond);
+	assert (restartDb.CancelPendingLeaseSetLookup (keyC, *restartSecond));
+
+	// Generation exhaustion fails closed without reusing a value.
+	NetDb exhaustedDb;
+	Access::SetPendingLeaseSetLookupGeneration (
+		exhaustedDb, std::numeric_limits<uint64_t>::max ());
+	assert (!exhaustedDb.BeginPendingLeaseSetLookup (keyC, base + 10 * minute));
+	assert (Access::PendingLeaseSetLookupGeneration (exhaustedDb)
+		== std::numeric_limits<uint64_t>::max ());
+	assert (Access::PendingLeaseSetLookupCount (exhaustedDb) == 0);
+}
+
+void TestLeaseSetPendingDatabaseStoreReceipts ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	using Clock = std::chrono::steady_clock;
+	auto routerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (routerKeys);
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto nowSec = static_cast<uint32_t> (nowMs / 1000);
+	const auto pendingDeadline = Clock::now () + std::chrono::minutes (10);
+
+	// A matched pending lookup stores a reply-only LS2.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto ls2 = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, ls2.data () + 1, ls2.size () - 1));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored && stored->IsValid ());
+		auto receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && !receipt->receivedAsPublished && receipt->receivedAsReply);
+		assert (!receipt->receivedBy);
+		assert (!Access::FindAnswerableLeaseSet (db, ident, nowMs));
+		assert (db.GetNumPublishedLeaseSets () == 0);
+		assert (!db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()));
+	}
+
+	// A matched pending lookup also stores a reply-only LS1.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto ls1 = BuildLeaseSet1 (keys, { nowMs + 5 * 60 * 1000, nowMs + 10 * 60 * 1000 });
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_LEASESET, ls1.data (), ls1.size ()));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored && stored->IsValid ());
+		auto receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && !receipt->receivedAsPublished && receipt->receivedAsReply);
+		assert (!receipt->receivedBy);
+		assert (!Access::FindAnswerableLeaseSet (db, ident, nowMs));
+		assert (db.GetNumPublishedLeaseSets () == 0);
+		assert (!db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()));
+	}
+
+	// Unsolicited LS1/LS2 stores publish and remain answerable.
+	{
+		NetDb db;
+		auto ls2Keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ls2Ident = ls2Keys.GetPublic ()->GetIdentHash ();
+		auto ls2 = BuildLeaseSet2 (ls2Keys, nowSec - 60, nowSec + 300);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ls2Ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, ls2.data () + 1, ls2.size () - 1));
+		auto storedLs2 = db.FindLeaseSet (ls2Ident);
+		assert (storedLs2 && storedLs2->IsValid ());
+		auto ls2Receipt = db.GetLeaseSetReceipt (ls2Ident);
+		assert (ls2Receipt && ls2Receipt->receivedAsPublished && !ls2Receipt->receivedAsReply);
+		assert (!ls2Receipt->receivedBy);
+		assert (Access::FindAnswerableLeaseSet (db, ls2Ident, nowMs) == storedLs2);
+		assert (!db.GetPendingLeaseSetLookupGeneration (ls2Ident, Clock::now ()));
+
+		auto ls1Keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ls1Ident = ls1Keys.GetPublic ()->GetIdentHash ();
+		auto ls1 = BuildLeaseSet1 (ls1Keys,
+			{ nowMs + 5 * 60 * 1000, nowMs + 10 * 60 * 1000 });
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ls1Ident,
+			NETDB_STORE_TYPE_LEASESET, ls1.data (), ls1.size ()));
+		auto storedLs1 = db.FindLeaseSet (ls1Ident);
+		assert (storedLs1 && storedLs1->IsValid ());
+		auto ls1Receipt = db.GetLeaseSetReceipt (ls1Ident);
+		assert (ls1Receipt && ls1Receipt->receivedAsPublished && !ls1Receipt->receivedAsReply);
+		assert (Access::FindAnswerableLeaseSet (db, ls1Ident, nowMs) == storedLs1);
+		assert (db.GetNumPublishedLeaseSets () == 2);
+	}
+
+	// A reply-only lookup reply is not answered (DSRM fallback); a
+	// published DatabaseStore is answerable with the cached pointer.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto ls2 = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, ls2.data () + 1, ls2.size () - 1));
+		auto replyStored = db.FindLeaseSet (ident);
+		assert (replyStored);
+		auto receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && !receipt->receivedAsPublished && receipt->receivedAsReply);
+		assert (!Access::FindAnswerableLeaseSet (db, ident, nowMs));
+		assert (db.GetNumPublishedLeaseSets () == 0);
+
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, ls2.data () + 1, ls2.size () - 1));
+		assert (db.FindLeaseSet (ident) == replyStored);
+		receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && receipt->receivedAsPublished && receipt->receivedAsReply);
+		assert (Access::FindAnswerableLeaseSet (db, ident, nowMs) == replyStored);
+		assert (db.GetNumPublishedLeaseSets () == 1);
+	}
+}
+
+void TestPendingLeaseSetRejectedStores ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	using Clock = std::chrono::steady_clock;
+	auto routerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (routerKeys);
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto nowSec = static_cast<uint32_t> (nowMs / 1000);
+	const auto pendingDeadline = Clock::now () + std::chrono::minutes (10);
+
+	// Invalid signature matching a pending lookup: rejected, no merge or
+	// completion; a later valid store completes.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto valid = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+		auto invalid = valid;
+		invalid.back () ^= 0x80;
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, invalid.data () + 1, invalid.size () - 1));
+		assert (!db.FindLeaseSet (ident));
+		assert (!db.GetLeaseSetReceipt (ident));
+		assert (db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()) == generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, valid.data () + 1, valid.size () - 1));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored && stored->IsValid ());
+		auto receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && !receipt->receivedAsPublished && receipt->receivedAsReply);
+		assert (!db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()));
+	}
+
+	// Unpublished LS2 matching a pending lookup keeps it pending.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto unpublished = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300,
+			LEASESET2_FLAG_UNPUBLISHED_LEASESET);
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, unpublished.data () + 1,
+			unpublished.size () - 1));
+		assert (!db.FindLeaseSet (ident));
+		assert (!db.GetLeaseSetReceipt (ident));
+		assert (db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()) == generation);
+		auto valid = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, valid.data () + 1, valid.size () - 1));
+		assert (db.FindLeaseSet (ident));
+		assert (!db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()));
+	}
+
+	// Wrong store key matching a pending lookup keeps it pending.
+	{
+		NetDb db;
+		auto targetKeys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		auto sourceKeys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto targetIdent = targetKeys.GetPublic ()->GetIdentHash ();
+		auto wrong = BuildLeaseSet2 (sourceKeys, nowSec - 60, nowSec + 300);
+		auto generation = db.BeginPendingLeaseSetLookup (targetIdent, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (targetIdent,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, wrong.data () + 1, wrong.size () - 1));
+		assert (!db.FindLeaseSet (targetIdent));
+		assert (!db.GetLeaseSetReceipt (targetIdent));
+		assert (db.GetPendingLeaseSetLookupGeneration (targetIdent, Clock::now ()) == generation);
+		auto valid = BuildLeaseSet2 (targetKeys, nowSec - 60, nowSec + 300);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (targetIdent,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, valid.data () + 1, valid.size () - 1));
+		assert (db.FindLeaseSet (targetIdent));
+		assert (!db.GetPendingLeaseSetLookupGeneration (targetIdent, Clock::now ()));
+	}
+}
+
+void TestPendingLeaseSetDuplicateAndOlder ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	using Clock = std::chrono::steady_clock;
+	auto routerKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPublicationTestAccess::Initialize (routerKeys);
+	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto nowSec = static_cast<uint32_t> (nowMs / 1000);
+	const auto pendingDeadline = Clock::now () + std::chrono::minutes (10);
+
+	// Older valid matching a pending lookup merges RAR and completes
+	// without changing pointer, order metadata or eviction counters.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto original = BuildLeaseSet2 (keys, nowSec - 180, nowSec + 300);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, original.data () + 1, original.size () - 1));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored);
+		auto receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && receipt->receivedAsPublished && !receipt->receivedAsReply);
+		const auto metadataBefore = db.GetLeaseMetadata (1);
+		const auto statusBefore = db.GetLeaseSetCacheStatus ();
+
+		auto older = BuildLeaseSet2 (keys, nowSec - 240, nowSec + 300);
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, older.data () + 1, older.size () - 1));
+		assert (db.FindLeaseSet (ident) == stored);
+		receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && receipt->receivedAsPublished && receipt->receivedAsReply);
+		assert (db.GetLeaseMetadata (1) == metadataBefore);
+		assert (db.GetLeaseSetCacheStatus ().evictions == statusBefore.evictions);
+		assert (!db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()));
+	}
+
+	// Equal duplicate matching a pending lookup also merges RAR and
+	// completes with unchanged cached object.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto ls2 = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, ls2.data () + 1, ls2.size () - 1));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored);
+		const auto metadataBefore = db.GetLeaseMetadata (1);
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, ls2.data () + 1, ls2.size () - 1));
+		assert (db.FindLeaseSet (ident) == stored);
+		auto receipt = db.GetLeaseSetReceipt (ident);
+		assert (receipt && receipt->receivedAsPublished && receipt->receivedAsReply);
+		assert (db.GetLeaseMetadata (1) == metadataBefore);
+		assert (!db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()));
+	}
+
+	// Store helper result carries the stored pointer for Installed and
+	// the cached pointer for Duplicate/older candidates.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto original = BuildLeaseSet2 (keys, nowSec - 180, nowSec + 300);
+		auto installed = Access::StoreLeaseSet2 (db, ident, original.data () + 1,
+			original.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2,
+			MakeLeaseSetDatabaseStoreReceipt (false));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored && Access::IsInstalled (installed)
+			&& Access::ResultLeaseSet (installed) == stored);
+		auto duplicate = Access::StoreLeaseSet2 (db, ident, original.data () + 1,
+			original.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2,
+			MakeLeaseSetDatabaseStoreReceipt (true));
+		assert (Access::IsDuplicate (duplicate)
+			&& Access::ResultLeaseSet (duplicate) == stored);
+		auto older = BuildLeaseSet2 (keys, nowSec - 240, nowSec + 300);
+		auto olderResult = Access::StoreLeaseSet2 (db, ident, older.data () + 1,
+			older.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2,
+			MakeLeaseSetDatabaseStoreReceipt (true));
+		assert (Access::IsDuplicate (olderResult)
+			&& Access::ResultLeaseSet (olderResult) == stored);
+		assert (db.FindLeaseSet (ident) == stored);
+	}
+
+	// Invalid older candidate matching a pending lookup is Rejected: no
+	// merge, no pointer change, pending remains active.
+	{
+		NetDb db;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto ident = keys.GetPublic ()->GetIdentHash ();
+		auto original = BuildLeaseSet2 (keys, nowSec - 180, nowSec + 300);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, original.data () + 1, original.size () - 1));
+		auto stored = db.FindLeaseSet (ident);
+		assert (stored);
+		auto receiptBefore = db.GetLeaseSetReceipt (ident);
+		assert (receiptBefore && receiptBefore->receivedAsPublished
+			&& !receiptBefore->receivedAsReply);
+		const auto metadataBefore = db.GetLeaseMetadata (1);
+		auto invalidOlder = BuildLeaseSet2 (keys, nowSec - 240, nowSec + 300);
+		invalidOlder.back () ^= 0x80;
+		auto generation = db.BeginPendingLeaseSetLookup (ident, pendingDeadline);
+		assert (generation);
+		Access::HandleDatabaseStore (db, BuildLeaseSetDatabaseStoreMessage (ident,
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, invalidOlder.data () + 1,
+			invalidOlder.size () - 1));
+		assert (db.FindLeaseSet (ident) == stored);
+		auto receiptAfter = db.GetLeaseSetReceipt (ident);
+		assert (receiptAfter && *receiptAfter == *receiptBefore);
+		assert (db.GetLeaseMetadata (1) == metadataBefore);
+		assert (db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()) == generation);
+		auto rejected = Access::StoreLeaseSet2 (db, ident, invalidOlder.data () + 1,
+			invalidOlder.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2,
+			MakeLeaseSetDatabaseStoreReceipt (true));
+		assert (Access::IsRejected (rejected) && !Access::ResultLeaseSet (rejected));
+		receiptAfter = db.GetLeaseSetReceipt (ident);
+		assert (receiptAfter && *receiptAfter == *receiptBefore);
+		assert (db.GetPendingLeaseSetLookupGeneration (ident, Clock::now ()) == generation);
+		assert (db.CancelPendingLeaseSetLookup (ident, *generation));
+	}
+}
+
 void TestRequestDestinationBuildsCompletion ()
 {
 	const auto keys
@@ -1131,6 +1643,10 @@ int main ()
 	TestLeaseSetCachePurgeAndOfflineCleanup ();
 	TestMetaLeaseSetNetDbAdmission ();
 	TestNonFloodfillLeaseSetStore ();
+	TestPendingLeaseSetLookupLifecycle ();
+	TestLeaseSetPendingDatabaseStoreReceipts ();
+	TestPendingLeaseSetRejectedStores ();
+	TestPendingLeaseSetDuplicateAndOlder ();
 	TestRequestDestinationBuildsCompletion ();
 	TestFloodfillGoAwayPredicates ();
 	TestCachedRouterInfoLookupGate ();

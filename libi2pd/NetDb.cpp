@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 #include <map>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <boost/asio.hpp>
@@ -822,6 +823,8 @@ namespace data
 			m_LeaseSetOrder.clear ();
 			m_LeaseSetOrderIndex.clear ();
 		}
+		// Leaf table: no LeaseSet or container lock is held here.
+		ClearPendingLeaseSetLookups ();
 		m_BlindCache.Clear ();
 		{
 			// Keep this separate from ClearRouterInfos(): the exploratory path
@@ -1485,12 +1488,20 @@ namespace data
 	bool NetDb::AddLeaseSet (
 		const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt)
 	{
+		return StoreLeaseSet (ident, buf, len, receipt).outcome
+			== LeaseSetStoreOutcome::Installed;
+	}
+
+	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet (
+		const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt)
+	{
+		LeaseSetStoreResult result;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
 		{
 			LogPrint (eLogWarning, "NetDb: LeaseSet rejected because NetDb is stopped: ", ident.ToBase32 ());
-			return false;
+			return result;
 		}
-		if (!buf || len <= 0) return false;
+		if (!buf || len <= 0) return result;
 		// Build and verify a candidate before touching the cached object or
 		// its receipt. Java merges DatabaseEntry metadata before validation;
 		// native validates first and merges only accepted candidates.
@@ -1500,7 +1511,7 @@ namespace data
 			|| !IsLeaseSet1Fresh (*leaseSet, now))
 		{
 			LogPrint (eLogError, "NetDb: LeaseSet is invalid or does not match store key: ", ident.ToBase32 ());
-			return false;
+			return result;
 		}
 
 		LeaseSetReceipt incoming = receipt;
@@ -1510,7 +1521,7 @@ namespace data
 		if (it != m_LeaseSets.end ())
 		{
 			if (!it->second.leaseSet)
-				return false;
+				return result;
 			if (!IsLeaseSetNewer (*leaseSet, *it->second.leaseSet))
 			{
 				// Java isNewer(): LS1 uses the earliest lease date; a valid
@@ -1518,12 +1529,16 @@ namespace data
 				// replacement, but its receipt flags still merge.
 				it->second.receipt = MergeLeaseSetReceipt (it->second.receipt, incoming);
 				if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: LeaseSet is older: ", ident.ToBase32 ());
-				return false;
+				result.outcome = LeaseSetStoreOutcome::Duplicate;
+				result.leaseSet = it->second.leaseSet;
+				return result;
 			}
 		}
-		if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now)) return false;
+		if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now)) return result;
 		if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: LeaseSet added: ", ident.ToBase32 ());
-		return true;
+		result.outcome = LeaseSetStoreOutcome::Installed;
+		result.leaseSet = leaseSet;
+		return result;
 	}
 
 	bool NetDb::SyncBlindingCache () const
@@ -1600,24 +1615,33 @@ namespace data
 	bool NetDb::AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
 		const LeaseSetReceipt & receipt)
 	{
+		return StoreLeaseSet2 (ident, buf, len, storeType, receipt).outcome
+			== LeaseSetStoreOutcome::Installed;
+	}
+
+	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet2 (
+		const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
+		const LeaseSetReceipt & receipt)
+	{
+		LeaseSetStoreResult result;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
 		{
 			LogPrint (eLogWarning, "NetDb: LeaseSet2 rejected because NetDb is stopped: ", ident.ToBase32 ());
-			return false;
+			return result;
 		}
-		if (!buf || len <= 0) return false;
+		if (!buf || len <= 0) return result;
 		if (storeType != NETDB_STORE_TYPE_STANDARD_LEASESET2 && storeType != NETDB_STORE_TYPE_ENCRYPTED_LEASESET2
 			&& storeType != NETDB_STORE_TYPE_META_LEASESET2)
 		{
 			LogPrint (eLogWarning, "NetDb: Unsupported LeaseSet2 store type ", (int)storeType);
-			return false;
+			return result;
 		}
 		auto leaseSet = std::make_shared<LeaseSet2> (storeType, buf, len, false); // we don't need leases in netdb
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		if (!leaseSet->IsValid ())
 		{
 			LogPrint (eLogError, "NetDb: New LeaseSet2 validation failed: ", ident.ToBase32 ());
-			return false;
+			return result;
 		}
 		// Standard LS2 is indexed by the destination hash; encrypted LS2 by
 		// SHA256(blinded sig type || blinded public key). Never accept a
@@ -1625,7 +1649,7 @@ namespace data
 		if (!leaseSet->IsStoreKey (ident))
 		{
 			LogPrint (eLogError, "NetDb: LeaseSet2 does not match store key: ", ident.ToBase32 ());
-			return false;
+			return result;
 		}
 		if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 		{
@@ -1641,7 +1665,7 @@ namespace data
 			{
 				LogPrint (eLogWarning,
 					"NetDb: Encrypted LeaseSet2 is expired, stale or too far in the future: ", ident.ToBase32 ());
-				return false;
+				return result;
 			}
 		}
 		// Validate public and freshness before merging receipt flags. Java
@@ -1650,7 +1674,7 @@ namespace data
 		if (!(leaseSet->IsPublic () && IsLeaseSetCurrentForNetDb (*leaseSet, now)))
 		{
 			LogPrint (eLogWarning, "NetDb: Unpublished or expired LeaseSet2 received: ", ident.ToBase32 ());
-			return false;
+			return result;
 		}
 		LeaseSetReceipt incoming = receipt;
 		if (!leaseSet->IsPublic ()) incoming.receivedAsPublished = false;
@@ -1691,12 +1715,18 @@ namespace data
 				// Valid duplicate or older candidate: merge receipt flags and
 				// retain the existing object, order entry and expiry.
 				if (it != m_LeaseSets.end () && it->second.leaseSet)
+				{
 					it->second.receipt = MergeLeaseSetReceipt (it->second.receipt, incoming);
-				return false;
+					result.outcome = LeaseSetStoreOutcome::Duplicate;
+					result.leaseSet = it->second.leaseSet;
+				}
+				return result;
 			}
 			if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now))
-				return false;
+				return result;
 			logUpdated = true;
+			result.outcome = LeaseSetStoreOutcome::Installed;
+			result.leaseSet = leaseSet;
 			if (storeType == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 			{
 				if (decrypted && decryptedInner)
@@ -1736,7 +1766,100 @@ namespace data
 			LogPrint (eLogInfo, "NetDb: Decrypted LeaseSet2 added: ", decryptedKey.ToBase32 ());
 		if (attachDestination)
 			SetBlindedDestination (std::move (attachDestination), createBlindingDestination);
+		return result;
+	}
+
+	std::optional<uint64_t> NetDb::BeginPendingLeaseSetLookup (
+		const IdentHash & ident, std::chrono::steady_clock::time_point deadline)
+	{
+		// Leaf lock only: no other NetDb lock, validation or callback.
+		const auto now = std::chrono::steady_clock::now ();
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		auto existing = m_PendingLeaseSetLookups.find (ident);
+		if (existing != m_PendingLeaseSetLookups.end ()
+			&& now < existing->second.deadline)
+			return std::nullopt;
+		if (deadline <= now) return std::nullopt;
+		for (auto it = m_PendingLeaseSetLookups.begin ();
+			it != m_PendingLeaseSetLookups.end ();)
+		{
+			if (now >= it->second.deadline)
+				it = m_PendingLeaseSetLookups.erase (it);
+			else
+				++it;
+		}
+		if (m_PendingLeaseSetLookups.size () >= MAX_NUM_PENDING_LEASESET_LOOKUPS)
+			return std::nullopt;
+		if (m_PendingLeaseSetLookupGeneration == std::numeric_limits<uint64_t>::max ())
+			return std::nullopt; // fail closed, never reuse a generation
+		const uint64_t generation = m_PendingLeaseSetLookupGeneration + 1;
+		auto [it, inserted] = m_PendingLeaseSetLookups.emplace (
+			ident, PendingLeaseSetLookup { generation, deadline });
+		(void) it;
+		if (!inserted) return std::nullopt;
+		m_PendingLeaseSetLookupGeneration = generation;
+		return generation;
+	}
+
+	std::optional<uint64_t> NetDb::GetPendingLeaseSetLookupGeneration (
+		const IdentHash & ident, std::chrono::steady_clock::time_point now) const
+	{
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		auto it = m_PendingLeaseSetLookups.find (ident);
+		if (it == m_PendingLeaseSetLookups.end () || now >= it->second.deadline)
+			return std::nullopt;
+		return it->second.generation;
+	}
+
+	bool NetDb::CompletePendingLeaseSetLookup (
+		const IdentHash & ident, uint64_t generation,
+		std::chrono::steady_clock::time_point now)
+	{
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		auto it = m_PendingLeaseSetLookups.find (ident);
+		if (it == m_PendingLeaseSetLookups.end ()
+			|| it->second.generation != generation || now >= it->second.deadline)
+			return false;
+		m_PendingLeaseSetLookups.erase (it);
 		return true;
+	}
+
+	bool NetDb::CancelPendingLeaseSetLookup (const IdentHash & ident, uint64_t generation)
+	{
+		const auto now = std::chrono::steady_clock::now ();
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		auto it = m_PendingLeaseSetLookups.find (ident);
+		if (it == m_PendingLeaseSetLookups.end ()
+			|| it->second.generation != generation || now >= it->second.deadline)
+			return false;
+		m_PendingLeaseSetLookups.erase (it);
+		return true;
+	}
+
+	size_t NetDb::ExpirePendingLeaseSetLookups (
+		std::chrono::steady_clock::time_point now)
+	{
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		size_t expired = 0;
+		for (auto it = m_PendingLeaseSetLookups.begin ();
+			it != m_PendingLeaseSetLookups.end ();)
+		{
+			if (now >= it->second.deadline)
+			{
+				it = m_PendingLeaseSetLookups.erase (it);
+				++expired;
+			}
+			else
+				++it;
+		}
+		return expired;
+	}
+
+	void NetDb::ClearPendingLeaseSetLookups ()
+	{
+		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
+		m_PendingLeaseSetLookups.clear ();
+		// m_PendingLeaseSetLookupGeneration is intentionally retained.
 	}
 
 	std::shared_ptr<RouterInfo> NetDb::FindRouter (const IdentHash & ident) const
@@ -2898,25 +3021,38 @@ namespace data
 			}
 			if (AcceptsUnsolicitedDatabaseStore (origin)) // any origin; only the ack is origin-gated
 			{
-				// NetDbRequests tracks only RouterInfo lookups. Without a
-				// LeaseSet request index a store is classified as an
-				// unsolicited publication (RAP=true, RAR=false); never infer
-				// receipt flags from the reply token, origin or wire flags.
-				// A LeaseSet request index remains a PROP-2006 residual.
-				const LeaseSetReceipt receipt = MakeLeaseSetDatabaseStoreReceipt (false);
+				// Snapshot the pending generation before validation. A
+				// matched reply is reply-only (RAR=true, RAP=false);
+				// unsolicited is RAP=true, RAR=false. Never infer RAR
+				// from the reply token, origin, flood state or type.
+				// Main lookup dispatch remains a PROP-2006 residual.
+				const auto pending = GetPendingLeaseSetLookupGeneration (ident);
+				const LeaseSetReceipt receipt
+					= MakeLeaseSetDatabaseStoreReceipt (pending.has_value ());
+				LeaseSetStoreResult result;
 				if (storeType == NETDB_STORE_TYPE_LEASESET) // 1
 				{
 					if (CheckLogLevel (eLogDebug))
 						LogPrint (eLogDebug, "NetDb: Store request: LeaseSet for ", ident.ToBase32 ());
-					updated = AddLeaseSet (ident, buf + offset, static_cast<int> (len - offset), receipt);
+					result = StoreLeaseSet (
+						ident, buf + offset, static_cast<int> (len - offset), receipt);
 				}
 				else // all others are considered as LeaseSet2
 				{
 					if (CheckLogLevel (eLogDebug))
 						LogPrint (eLogDebug, "NetDb: Store request: LeaseSet2 of type ", int (storeType), " for ",
 							ident.ToBase32 ());
-					updated = AddLeaseSet2 (ident, buf + offset, static_cast<int> (len - offset), storeType, receipt);
+					result = StoreLeaseSet2 (
+						ident, buf + offset, static_cast<int> (len - offset), storeType, receipt);
 				}
+				updated = result.outcome == LeaseSetStoreOutcome::Installed;
+				// Only installed or valid duplicate stores complete the
+				// pending lookup. The exact generation fences expiry or
+				// replacement during validation; rejected stores neither
+				// complete nor merge receipt state.
+				if (pending && (result.outcome == LeaseSetStoreOutcome::Installed
+						|| result.outcome == LeaseSetStoreOutcome::Duplicate))
+					CompletePendingLeaseSetLookup (ident, *pending);
 			}
 		}
 		else // RouterInfo
@@ -3819,6 +3955,8 @@ namespace data
 			// Also enforce a smaller cap after a floodfill role change.
 			TrimLeaseSetsToCapLocked (GetLeaseSetCacheLimitLocked (), nullptr);
 		}
+		// Expire pending lookups outside the LeaseSet container lock.
+		ExpirePendingLeaseSetLookups ();
 		m_LeasesPool.CleanUpMt ();
 	}
 
