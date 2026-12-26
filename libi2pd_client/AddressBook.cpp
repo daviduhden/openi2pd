@@ -1733,9 +1733,9 @@ namespace client
 		}
 	}
 
-	bool CreateSubscriptionTLSContext (std::shared_ptr<boost::asio::ssl::context> & context, std::string & error)
+	bool CreateSubscriptionTLSContext (std::shared_ptr<boost::asio::ssl::context> & outputContext, std::string & error)
 	{
-		context.reset ();
+		outputContext.reset ();
 		error.clear ();
 		try
 		{
@@ -1772,14 +1772,14 @@ namespace client
 				ERR_clear_error ();
 				return false;
 			}
-			context = std::move (ctx);
+			outputContext = std::move (ctx);
 			error.clear ();
 			return true;
 		}
 		catch (const std::exception &)
 		{
 			ERR_clear_error ();
-			context.reset ();
+			outputContext.reset ();
 			error = "subscription TLS context setup failed";
 			return false;
 		}
@@ -3437,7 +3437,7 @@ namespace client
 					},
 					addr->identHash, url.EffectivePort ());
 
-				std::shared_ptr<i2p::stream::Stream> stream;
+				std::shared_ptr<i2p::stream::Stream> requestStream;
 				{
 					std::unique_lock<std::mutex> guard (mutex);
 					const auto streamDeadline
@@ -3455,10 +3455,10 @@ namespace client
 					}
 					hasPendingIdentity = false;
 					streamReady = false;
-					stream = std::move (createdStream);
-					if (stream) this->stream = stream;
+					requestStream = std::move (createdStream);
+					if (requestStream) this->stream = requestStream;
 				}
-				if (!stream)
+				if (!requestStream)
 				{
 					local->CancelDestinationRequest (addr->identHash, false);
 					LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", url.host, " not found");
@@ -3489,7 +3489,7 @@ namespace client
 					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
 					return;
 				}
-				auto exchange = std::make_shared<Exchange> ();
+				auto requestExchange = std::make_shared<Exchange> ();
 				if (url.https)
 				{
 					if (!tlsContext)
@@ -3503,7 +3503,7 @@ namespace client
 						}
 					}
 					auto tls = std::make_shared<boost::asio::ssl::stream<i2p::client::BoostAsyncStream>> (
-						i2p::client::BoostAsyncStream (stream, SUBSCRIPTION_REQUEST_TIMEOUT), *tlsContext);
+						i2p::client::BoostAsyncStream (requestStream, SUBSCRIPTION_REQUEST_TIMEOUT), *tlsContext);
 					auto handshakeState = std::make_shared<HandshakeState> ();
 					{
 						std::lock_guard<std::mutex> guard (mutex);
@@ -3577,20 +3577,20 @@ namespace client
 					{
 						std::lock_guard<std::mutex> guard (mutex);
 						if (stopRequested || token.stop_requested () || !book) return;
-						this->exchange = exchange;
+						this->exchange = requestExchange;
 					}
-					BeginExchange (job, service, tls, req, exchange);
+					BeginExchange (job, service, tls, req, requestExchange);
 				}
 				else
 				{
 					auto httpStream
-						= std::make_shared<i2p::client::BoostAsyncStream> (stream, SUBSCRIPTION_REQUEST_TIMEOUT);
+						= std::make_shared<i2p::client::BoostAsyncStream> (requestStream, SUBSCRIPTION_REQUEST_TIMEOUT);
 					{
 						std::lock_guard<std::mutex> guard (mutex);
 						if (stopRequested || token.stop_requested () || !book) return;
-						this->exchange = exchange;
+						this->exchange = requestExchange;
 					}
-					BeginExchange (job, service, httpStream, req, exchange);
+					BeginExchange (job, service, httpStream, req, requestExchange);
 				}
 
 				std::shared_ptr<Response> response;
@@ -3603,24 +3603,24 @@ namespace client
 						[&]
 						{
 							return stopRequested || token.stop_requested () || !book
-								|| (exchange && exchange->complete);
+								|| (requestExchange && requestExchange->complete);
 						});
 					if (stopRequested || token.stop_requested () || !book) return;
-					if (!exchange || !exchange->complete)
+					if (!requestExchange || !requestExchange->complete)
 					{
-						if (this->exchange == exchange) this->exchange.reset ();
+						if (this->exchange == requestExchange) this->exchange.reset ();
 						guard.unlock ();
 						LogPrint (eLogWarning, "Addressbook: HTTP response from ", url.host, " was not received");
 						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
 						return;
 					}
-					writeFailed = exchange->writeFailed;
-					writeError = exchange->writeError;
-					writeBytes = exchange->writeBytes;
-					readError = exchange->readError;
-					readBytes = exchange->readBytes;
-					response = exchange->response;
-					if (this->exchange == exchange) this->exchange.reset ();
+					writeFailed = requestExchange->writeFailed;
+					writeError = requestExchange->writeError;
+					writeBytes = requestExchange->writeBytes;
+					readError = requestExchange->readError;
+					readBytes = requestExchange->readBytes;
+					response = requestExchange->response;
+					if (this->exchange == requestExchange) this->exchange.reset ();
 				}
 				if (writeFailed)
 				{
@@ -3669,7 +3669,7 @@ namespace client
 					}
 					++redirectsFollowed;
 					LogPrint (eLogInfo, "Addressbook: Redirecting subscription from ", url.host, " to ", next.host);
-					stream.reset ();
+					requestStream.reset ();
 					url = std::move (next);
 					CloseActiveStream ();
 					continue;
