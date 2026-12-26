@@ -1362,6 +1362,8 @@ assert_present("${assertion_regression}" "assert (++evaluations == 1);"
 read_required("${PROJECT_ROOT}/.github/workflows/build-windows.yml" assertion_workflow)
 assert_present("${assertion_workflow}" "test-profile-static-lifetime test-release-assertions"
   "Selective MSVC builds must produce the assertion regression")
+assert_present("${assertion_workflow}" "test-sybil-persistence test-sybil-integration"
+  "Selective MSVC builds must produce both Sybil regressions")
 # Resolve the closed literal grammar without evaluating PowerShell.
 include("${PROJECT_ROOT}/tests/read-msvc-test-pattern.cmake")
 read_msvc_test_pattern("${assertion_workflow}" assertion_filter filter_error)
@@ -1376,7 +1378,8 @@ foreach(required_test IN ITEMS
     test-child-stop-budget test-atomic-shared-ptr test-kad-dht test-udp-ack-lifecycle
     test-ssu2-proxy-lifecycle test-ssu2-socket-lifecycle test-ssu2-receive-lifecycle test-streaming-sendstate test-streaming-packet-ownership test-streaming-destination-packets test-streaming-registration test-ratchet-tag-publication test-ratchet-key-transaction test-torrents-admission test-torrents-requests test-eddsa
     test-signature-identity-hardening test-crypto-audit-bounds test-signed-data-bounds
-    test-command-line-policy test-release-assertions command-line-policy-rejections
+    test-command-line-policy test-release-assertions test-sybil-persistence
+    test-sybil-integration command-line-policy-rejections
     i2pd-command-line-policy)
   if(NOT "${required_test}" MATCHES "${assertion_filter}")
     message(FATAL_ERROR "Selective MSVC CTest excludes ${required_test}")
@@ -1384,12 +1387,13 @@ foreach(required_test IN ITEMS
 endforeach()
 
 # Prepared text-only parser regressions run with this contract in CI.
-set(valid_filter_fixture "$testPattern = '^' + '(test-(tui-protocol|tui-terminal|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-com-contracts|win32-shutdown-deadline|profile-static-lifetime|i2p-service-readiness|tunnel-destination-cache|destination-leaseset-session|deadline-mutex|child-stop-budget|atomic-shared-ptr|kad-dht|udp-ack-lifecycle|ssu2-proxy-lifecycle|ssu2-socket-lifecycle|ssu2-receive-lifecycle|streaming-sendstate|streaming-packet-ownership|streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrents-requests|eddsa|signature-identity-hardening|crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions)|command-line-policy-rejections|i2pd-command-line-policy)' + '$'\nctest -R $testPattern\n")
+set(valid_filter_fixture "$testPattern = '^' + '(test-(tui-protocol|tui-terminal|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-com-contracts|win32-shutdown-deadline|profile-static-lifetime|i2p-service-readiness|tunnel-destination-cache|destination-leaseset-session|deadline-mutex|child-stop-budget|atomic-shared-ptr|kad-dht|udp-ack-lifecycle|ssu2-proxy-lifecycle|ssu2-socket-lifecycle|ssu2-receive-lifecycle|streaming-sendstate|streaming-packet-ownership|streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrents-requests|eddsa|signature-identity-hardening|crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions|sybil-persistence|sybil-integration)|command-line-policy-rejections|i2pd-command-line-policy)' + '$'\nctest -R $testPattern\n")
 read_msvc_test_pattern("${valid_filter_fixture}" fixture_pattern fixture_error)
 if(fixture_error OR NOT fixture_pattern STREQUAL assertion_filter)
   message(FATAL_ERROR "MSVC literal concatenation fixture failed")
 endif()
-foreach(mutation IN ITEMS variable command no_consumer changed_member duplicate_consumer chained_consumer)
+foreach(mutation IN ITEMS variable command no_consumer release-assertions
+    sybil-persistence sybil-integration duplicate_consumer chained_consumer)
   set(mutated_filter "${valid_filter_fixture}")
   if(mutation STREQUAL variable)
     string(REPLACE " + '$'" " + $unexpected" mutated_filter "${mutated_filter}")
@@ -1397,8 +1401,8 @@ foreach(mutation IN ITEMS variable command no_consumer changed_member duplicate_
     string(REPLACE " + '$'" " + $(Get-Content secret)" mutated_filter "${mutated_filter}")
   elseif(mutation STREQUAL no_consumer)
     string(REPLACE "-R $testPattern" "-R '.*'" mutated_filter "${mutated_filter}")
-  elseif(mutation STREQUAL changed_member)
-    string(REPLACE "|release-assertions)" ")" mutated_filter "${mutated_filter}")
+  elseif(mutation MATCHES "^(release-assertions|sybil-persistence|sybil-integration)$")
+    string(REPLACE "|${mutation}" "" mutated_filter "${mutated_filter}")
   elseif(mutation STREQUAL duplicate_consumer)
     string(REPLACE "-R $testPattern" "-R $testPattern -R '.*'" mutated_filter "${mutated_filter}")
   else()
