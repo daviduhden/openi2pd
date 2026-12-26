@@ -218,8 +218,9 @@ style offenses that were corrected. Manual run `51614061005` on `79cf34a95`
 passed style, strict online audit, source build/install, formula test,
 linkage, services info and layout checks on both x86_64 and arm64 by
 building the formula's published v4.1.0 release source archive, not the
-current-tree source revision; an earlier arm64 run hit a transient `i2pd
---version` SIGILL and passed on the rerun. Current-tree source validation
+current-tree source revision. ARM64 verification exited with status 132
+again in `51821724284` after `51612713299`. See the
+[Homebrew evidence requirements](HOMEBREW.md). Current-tree source validation
 and formula changes remain **Pending CI**. No bottles are published and the
 service is not started. The workflow validates the tap copy with
 `--tap-formula` and requires canonical `etc/i2pd`, `share/i2pd` and

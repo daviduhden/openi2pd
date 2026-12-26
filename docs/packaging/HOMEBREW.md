@@ -23,10 +23,12 @@ checks on Linux x86_64 and arm64. That workflow builds the formula's
 published v4.1.0 release source archive, not the current-tree source
 revision; current-tree source validation remains **Pending CI compilation**
 and **Pending CI tests** after formula or packaging changes. No prebuilt
-bottles are published; bottle builds remain optional evidence. An earlier
-arm64 run (`51612713299`) failed with a transient `i2pd --version` SIGILL
-during verification and passed on the clean rerun; the failure was before
-any service or functional test. The source build remains the supported
+bottles are published. Bottle builds remain optional evidence.
+ARM64 verification exited with status 132 in runs `51612713299` and
+`51821724284`. The intervening pass leaves the cause open. The next
+manual run records CPU and ELF metadata, the executable digest and
+the bounded version probe's output and status before formula tests.
+The source build remains the supported
 path. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and

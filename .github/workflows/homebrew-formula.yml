@@ -107,7 +107,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo 'Resolving Homebrew environment'
           eval "$("$HOMEBREW_BIN" shellenv)"
+          echo 'Reading expected version'
           version=$(awk '
             /^#define I2PD_VERSION_MAJOR[[:space:]]/ { major=$3 }
             /^#define I2PD_VERSION_MINOR[[:space:]]/ { minor=$3 }
@@ -117,9 +119,23 @@ jobs:
               print major "." minor "." micro
             }
           ' libi2pd/version.h)
-          installed_version=$(i2pd --version)
-          printf '%s\n' "$installed_version" \
-            | tee brew-evidence/i2pd-version.txt
+          router=$(command -v i2pd)
+          {
+            uname -m
+            LC_ALL=C lscpu
+            sha256sum "$router"
+            readelf -n -d "$router"
+          } > brew-evidence/router-image.txt
+          echo 'Running installed i2pd version probe'
+          status=0
+          timeout --kill-after=5s 30s "$router" --version \
+            > brew-evidence/i2pd-version.txt \
+            2> brew-evidence/i2pd-version.stderr || status=$?
+          printf '%s\n' "$status" | tee brew-evidence/i2pd-version.status
+          if [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
+          installed_version=$(cat brew-evidence/i2pd-version.txt)
           if ! grep -Fq "openi2pd version $version " \
             <<<"$installed_version"; then
             echo "installed i2pd version does not match $version" >&2
