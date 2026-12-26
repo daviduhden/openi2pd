@@ -721,14 +721,23 @@ public class RuntimeAdminPolicyTest {
         var filtered = RuntimeAdminPolicy.parseRuntimeServices(
                 "sam|1|1\nsam|0|0\nunknown|1|1\nbob|2|0\nbob|0|1\n"
                         + "i2cp|1|0\ni2pcontrol|0|1\nextra|1|1\n");
-        assertEquals(3, filtered.size());
+        assertEquals(4, filtered.size());
         assertEquals("sam", filtered.get(0).id());
+        assertTrue(filtered.get(0).running());
+        assertTrue(filtered.get(0).configured());
         assertEquals("bob", filtered.get(1).id());
+        assertFalse(filtered.get(1).running());
+        assertTrue(filtered.get(1).configured());
         assertEquals("i2cp", filtered.get(2).id());
+        assertEquals("i2pcontrol", filtered.get(3).id());
         assertTrue(RuntimeAdminPolicy.parseRuntimeServices(null).isEmpty());
         assertTrue(RuntimeAdminPolicy.parseRuntimeServices("").isEmpty());
-        assertEquals(1, RuntimeAdminPolicy.parseRuntimeServices(
-                "sam|1|1\n".repeat(200)).size());
+        String atLimit = "sam|1|1\n".repeat(128);
+        assertEquals(1024, atLimit.length());
+        assertEquals(1, RuntimeAdminPolicy.parseRuntimeServices(atLimit).size());
+        assertTrue(RuntimeAdminPolicy.parseRuntimeServices(atLimit + "\n").isEmpty());
+        assertTrue(RuntimeAdminPolicy.parseRuntimeServices(
+                "sam|1|1\n".repeat(200)).isEmpty());
         assertTrue(RuntimeAdminPolicy.parseRuntimeServices(
                 "x".repeat(2048) + "sam|1|1").isEmpty());
     }
