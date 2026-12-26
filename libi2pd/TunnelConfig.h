@@ -15,7 +15,10 @@
 #define TUNNEL_CONFIG_H__
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 #include "Identity.h"
 #include "RouterContext.h"
@@ -26,6 +29,16 @@ namespace i2p
 {
 namespace tunnel
 {
+	/// Reserve zero for direct delivery. Propagate provider failures
+	/// and bound retries even if a source continually returns zero.
+	template <i2p::crypto::detail::RandomWordSource Next>
+	uint32_t GenerateTunnelID (Next && next)
+	{
+		for (int attempt = 0; attempt < 8; ++attempt)
+			if (const auto id = std::invoke (next)) return id;
+		throw std::runtime_error ("Nonzero tunnel ID unavailable");
+	}
+
 	/// One build record's keys and routing data for a configured hop.
 	/// next and prev are non-owning links into the owning TunnelConfig.
 	/// @see https://i2p.net/en/docs/specs/tunnel-creation/
@@ -199,10 +212,7 @@ namespace tunnel
 	class ZeroHopsTunnelConfig : public TunnelConfig
 	{
 	public:
-		ZeroHopsTunnelConfig ()
-		{
-			i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&m_TunnelID), sizeof (m_TunnelID) });
-		};
+		ZeroHopsTunnelConfig () : m_TunnelID (GenerateTunnelID (i2p::crypto::RandomUInt32)) {}
 
 		bool IsInbound () const { return true; }; // TODO:
 		uint32_t GetTunnelID () const { return m_TunnelID; };

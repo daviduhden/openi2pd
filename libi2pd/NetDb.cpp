@@ -3365,9 +3365,10 @@ namespace data
 	void NetDb::HandleDatabaseLookupMsg (std::shared_ptr<const I2NPMessage> msg)
 	{
 		const uint8_t * buf = msg->GetPayload ();
-		if (msg->GetPayloadLength () < 65)
+		const auto delivery = ParseDatabaseLookupReplyTunnel ({ buf, msg->GetPayloadLength () });
+		if (!delivery)
 		{
-			LogPrint (eLogWarning, "NetDb: DatabaseLookup message is too short ", msg->GetPayloadLength ());
+			LogPrint (eLogWarning, "NetDb: Invalid DatabaseLookup delivery prefix");
 			return;
 		}
 		IdentHash ident (buf);
@@ -3386,19 +3387,8 @@ namespace data
 
 		LogPrint (eLogDebug, "NetDb: DatabaseLookup for ", key, " received flags=", (int)flag);
 		uint8_t lookupType = flag & DATABASE_LOOKUP_TYPE_FLAGS_MASK;
-		size_t minLen = 65 + ((flag & DATABASE_LOOKUP_DELIVERY_FLAG) ? 4 : 0) + 2;
-		if (msg->GetPayloadLength () < minLen)
-		{
-			LogPrint (eLogWarning, "NetDb: DatabaseLookup message is too short for its flags");
-			return;
-		}
-		const uint8_t * excluded = buf + 65;
-		uint32_t replyTunnelID = 0;
-		if (flag & DATABASE_LOOKUP_DELIVERY_FLAG) //reply to tunnel
-		{
-			replyTunnelID = bufbe32toh (excluded);
-			excluded += 4;
-		}
+		const uint32_t replyTunnelID = *delivery;
+		const uint8_t * excluded = buf + (replyTunnelID ? 69 : 65);
 		uint16_t numExcluded = bufbe16toh (excluded);
 		excluded += 2;
 		if (numExcluded > DATABASE_LOOKUP_MAX_NUM_PEERS

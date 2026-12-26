@@ -110,8 +110,13 @@ namespace data
 		if (!local || (router && !router->GetIdentity ())) return nullptr;
 		std::shared_ptr<I2NPMessage> msg;
 		if (replyTunnel)
+		{
+			// A broken tunnel must never select direct delivery.
+			const auto id = replyTunnel->GetNextTunnelID ();
+			if (!id) return nullptr;
 			msg = i2p::CreateRouterInfoDatabaseLookupMsg (m_Destination, replyTunnel->GetNextIdentHash (),
-				replyTunnel->GetNextTunnelID (), m_IsExploratory, &m_ExcludedPeers);
+				id, m_IsExploratory, &m_ExcludedPeers);
+		}
 		else
 			msg = i2p::CreateRouterInfoDatabaseLookupMsg (
 				m_Destination, local->GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);

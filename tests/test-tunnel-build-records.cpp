@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include "Identity.h"
@@ -61,6 +62,29 @@ std::vector<std::shared_ptr<const IdentityEx>> MakePeers (int count)
 	std::vector<std::shared_ptr<const IdentityEx>> peers;
 	for (int i = 0; i < count; ++i) peers.push_back (MakePeer ());
 	return peers;
+}
+
+void TestTunnelIDs ()
+{
+	int calls = 0;
+	assert (GenerateTunnelID ([&] () -> uint32_t { return ++calls == 1 ? 0 : UINT32_MAX; }) == UINT32_MAX);
+	assert (calls == 2);
+	calls = 0;
+	try
+	{
+		GenerateTunnelID ([&] () -> uint32_t { ++calls; return 0; });
+		assert (false);
+	}
+	catch (const std::runtime_error &) { assert (calls == 8); }
+	calls = 0;
+	try
+	{
+		GenerateTunnelID ([&] () -> uint32_t { ++calls; throw std::runtime_error ("provider"); });
+		assert (false);
+	}
+	catch (const std::runtime_error &) { assert (calls == 1); }
+	const ZeroHopsTunnelConfig local;
+	assert (local.GetTunnelID () && local.GetTunnelID () == local.GetNextTunnelID ());
 }
 
 void TestRecordPlan ()
@@ -245,6 +269,7 @@ int main ()
 	// first; Transports::SendMessage() then drops the message instead of
 	// posting to the io_context that Start() would have created.
 	i2p::transport::transports.SetOnline (false);
+	TestTunnelIDs ();
 	TestRecordPlan ();
 	TestOversizedBuildFailsClosed ();
 	TestBuildEnvelopeAndDrop ();

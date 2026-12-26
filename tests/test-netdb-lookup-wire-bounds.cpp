@@ -98,6 +98,24 @@ void TestLookupFlagConstants ()
 	assert ((DATABASE_LOOKUP_RATCHET_FLAG & DATABASE_LOOKUP_DELIVERY_FLAG) == 0);
 }
 
+void TestLookupDeliveryPrefix ()
+{
+	// Java 2.14.1 TunnelId accepts 1 through 0xffffffff.
+	std::array<uint8_t, 71> payload { };
+	for (size_t size = 0; size < 67; ++size)
+		assert (!ParseDatabaseLookupReplyTunnel ({ payload.data (), size }));
+	assert (ParseDatabaseLookupReplyTunnel ({ payload.data (), 67 }) == 0u);
+	payload[64] = DATABASE_LOOKUP_DELIVERY_FLAG;
+	assert (!ParseDatabaseLookupReplyTunnel (payload));
+	payload[68] = 1;
+	for (size_t size = 0; size < payload.size (); ++size)
+		assert (!ParseDatabaseLookupReplyTunnel ({ payload.data (), size }));
+	assert (ParseDatabaseLookupReplyTunnel (payload) == 1u);
+	htobe32buf (payload.data () + 65, UINT32_MAX);
+	assert (ParseDatabaseLookupReplyTunnel (payload) == UINT32_MAX);
+	assert (!CreateLeaseSetDatabaseLookupMsg (MakeHash (1), {}, nullptr, payload.data (), 1));
+}
+
 void TestRouterInfoLookupDirectLayout ()
 {
 	std::array<uint8_t, 32> key { };
@@ -115,6 +133,7 @@ void TestRouterInfoLookupDirectLayout ()
 	assert (!memcmp (payload, key.data (), 32));
 	assert (!memcmp (payload + 32, from.data (), 32));
 	assert (payload[64] == DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP);
+	assert (ParseDatabaseLookupReplyTunnel ({ payload, msg->GetPayloadLength () }) == 0u);
 	assert (bufbe16toh (payload + 65) == excluded.size ());
 
 	std::unordered_set<IdentHash> emitted;
@@ -147,6 +166,7 @@ void TestRouterInfoLookupTunnelLayout ()
 	const uint8_t * payload = msg->GetPayload ();
 	assert (payload[64] == (DATABASE_LOOKUP_DELIVERY_FLAG | DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP));
 	assert (bufbe32toh (payload + 65) == tunnelID);
+	assert (ParseDatabaseLookupReplyTunnel ({ payload, msg->GetPayloadLength () }) == tunnelID);
 	assert (bufbe16toh (payload + 69) == excluded.size ());
 }
 
@@ -305,6 +325,7 @@ void TestDatabaseSearchReplySerialization ()
 int main ()
 {
 	TestLookupFlagConstants ();
+	TestLookupDeliveryPrefix ();
 	TestRouterInfoLookupDirectLayout ();
 	TestRouterInfoLookupTunnelLayout ();
 	TestExploratoryLookupDirectLayout ();

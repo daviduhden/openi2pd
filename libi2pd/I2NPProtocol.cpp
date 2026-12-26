@@ -178,6 +178,18 @@ std::shared_ptr<I2NPMessage> CreateDeliveryStatusMsg (uint32_t msgID)
 	return m;
 }
 
+std::optional<uint32_t> ParseDatabaseLookupReplyTunnel (std::span<const uint8_t> payload)
+{
+	// Java DatabaseLookupMessage constructs a TunnelId whenever
+	// bit 0 is set. Zero must never select the direct reply path.
+	if (payload.size () < 67) return std::nullopt;
+	if (!(payload[64] & DATABASE_LOOKUP_DELIVERY_FLAG)) return 0;
+	if (payload.size () < 71) return std::nullopt;
+	const auto tunnel = bufbe32toh (payload.data () + 65);
+	if (!tunnel) return std::nullopt;
+	return tunnel;
+}
+
 std::shared_ptr<I2NPMessage> CreateRouterInfoDatabaseLookupMsg (const uint8_t * key, const uint8_t * from,
 	uint32_t replyTunnelID, bool exploratory, std::unordered_set<i2p::data::IdentHash> * excludedPeers)
 {
@@ -235,6 +247,9 @@ std::shared_ptr<I2NPMessage> CreateLeaseSetDatabaseLookupMsg (const i2p::data::I
 	const std::unordered_set<i2p::data::IdentHash> & excludedFloodfills,
 	std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel, const uint8_t * replyKey, uint64_t replyTag)
 {
+	if (!replyTunnel || !replyKey) return nullptr;
+	const auto tunnelID = replyTunnel->GetNextTunnelID ();
+	if (!tunnelID) return nullptr;
 	size_t cnt = excludedFloodfills.size ();
 	if (cnt > DATABASE_LOOKUP_MAX_NUM_PEERS)
 	{
@@ -252,7 +267,7 @@ std::shared_ptr<I2NPMessage> CreateLeaseSetDatabaseLookupMsg (const i2p::data::I
 	// Ratchet-only reply: reply key followed by one 8-byte ECIES tag.
 	*buf = DATABASE_LOOKUP_DELIVERY_FLAG | DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP | DATABASE_LOOKUP_RATCHET_FLAG; // flags
 	buf++;
-	htobe32buf (buf, replyTunnel->GetNextTunnelID ()); // reply tunnel ID
+	htobe32buf (buf, tunnelID);
 	buf += 4;
 
 	// excluded

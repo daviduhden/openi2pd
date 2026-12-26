@@ -24,6 +24,7 @@
 #include <atomic>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <unordered_set>
 #include <memory>
@@ -656,9 +657,18 @@ std::shared_ptr<I2NPMessage> CopyI2NPMessage (std::shared_ptr<I2NPMessage> msg);
 
 std::shared_ptr<I2NPMessage> CreateTunnelTestMsg (uint32_t msgID);
 std::shared_ptr<I2NPMessage> CreateDeliveryStatusMsg (uint32_t msgID);
+/// Decode the delivery prefix through the excluded-peer count.
+/// Return zero only for direct delivery and nullopt for a short
+/// prefix or an explicitly zero tunnel ID. Callers must still check
+/// the excluded list, reply key and routing policy.
+[[nodiscard]] std::optional<uint32_t> ParseDatabaseLookupReplyTunnel (std::span<const uint8_t> payload);
+
+/// A zero reply tunnel ID requests direct delivery.
 std::shared_ptr<I2NPMessage> CreateRouterInfoDatabaseLookupMsg (const uint8_t * key, const uint8_t * from,
 	uint32_t replyTunnelID, bool exploratory = false,
 	std::unordered_set<i2p::data::IdentHash> * excludedPeers = nullptr);
+/// Require a nonzero reply tunnel and a 32-byte reply key. Return
+/// nullptr for missing inputs or an invalid tunnel ID.
 std::shared_ptr<I2NPMessage> CreateLeaseSetDatabaseLookupMsg (const i2p::data::IdentHash & dest,
 	const std::unordered_set<i2p::data::IdentHash> & excludedFloodfills,
 	std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel, const uint8_t * replyKey, uint64_t replyTag);

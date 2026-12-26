@@ -31,8 +31,7 @@ namespace tunnel
 {
 	TunnelHopConfig::TunnelHopConfig (std::shared_ptr<const i2p::data::IdentityEx> r)
 	{
-		i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&tunnelID), sizeof (tunnelID) });
-		if (!tunnelID) tunnelID = 1; // tunnelID can't be zero
+		tunnelID = GenerateTunnelID (i2p::crypto::RandomUInt32);
 		isGateway = true;
 		isEndpoint = true;
 		ident = r;
@@ -46,10 +45,9 @@ namespace tunnel
 
 	void TunnelHopConfig::SetNextIdent (const i2p::data::IdentHash & identHash)
 	{
+		nextTunnelID = GenerateTunnelID (i2p::crypto::RandomUInt32);
 		nextIdent = identHash;
 		isEndpoint = false;
-		i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&nextTunnelID), sizeof (nextTunnelID) });
-		if (!nextTunnelID) nextTunnelID = 1; // tunnelID can't be zero
 	}
 
 	void TunnelHopConfig::SetReplyHop (uint32_t replyTunnelID, const i2p::data::IdentHash & replyIdent)
