@@ -420,7 +420,7 @@ int main ()
 			invalidReply = std::move (leaseSet);
 		});
 	auto invalidStore = MakeStore (invalidKeys, expires + 6000);
-	assert (invalidStore.size () > DATABASE_STORE_HEADER_SIZE);
+	assert (invalidStore.size () > i2p::DATABASE_STORE_HEADER_SIZE);
 	invalidStore.back () ^= 0x80;
 	destination->Store (invalidStore, nullptr);
 	assert (invalidCompletions == 0);

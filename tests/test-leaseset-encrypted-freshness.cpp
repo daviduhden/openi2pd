@@ -729,7 +729,7 @@ void TestNetDbEncryptedLeaseSetCacheIntegration ()
 		assert (storedOuter->GetStoreType () == NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
 		auto outerReceipt = db.GetLeaseSetReceipt (outerHash);
 		assert (outerReceipt && outerReceipt->receivedAsPublished && !outerReceipt->receivedAsReply);
-		auto storedInner = db.FindLeaseSet (innerHash);
+		auto storedInner = std::dynamic_pointer_cast<LeaseSet2> (db.FindLeaseSet (innerHash));
 		assert (storedInner && storedInner->IsValid ());
 		assert (storedInner->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
 		assert (storedInner->GetIdentity ()
@@ -962,13 +962,13 @@ void TestDestinationEncryptedCacheFallback ()
 		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	auto pendingIdentity = pendingKeys.GetPublic ();
 	const auto pendingPsk = MakePsk (0x59);
-	auto pendingInner = BuildStandardLeaseSet2 (pendingKeys, now, 600, now + 300);
-	auto pendingOuter = SealEncryptedLeaseSet2 (
-		pendingKeys, pendingInner, now, 600, { }, pendingPsk.data ());
+	auto pendingInnerBytes = BuildStandardLeaseSet2 (pendingKeys, now, 600, now + 300);
+	auto pendingOuterBytes = SealEncryptedLeaseSet2 (
+		pendingKeys, pendingInnerBytes, now, 600, { }, pendingPsk.data ());
 	const IdentHash pendingStoreHash = CurrentStoreHash (pendingKeys, true, { }, now);
 	const IdentHash pendingInnerHash = pendingIdentity->GetIdentHash ();
 	auto pendingPayload = MakeDatabaseStorePayload (
-		pendingStoreHash, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, pendingOuter);
+		pendingStoreHash, NETDB_STORE_TYPE_ENCRYPTED_LEASESET2, pendingOuterBytes);
 	assert (AddBlindingCacheEntry (i2p::data::netdb, pendingKeys, { },
 		BLIND_CACHE_AUTH_PSK, &pendingPsk));
 	bool completed = false;

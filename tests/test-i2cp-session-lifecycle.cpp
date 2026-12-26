@@ -72,6 +72,11 @@ struct LeaseSetLookupTestAccess
 {
 	static auto Pin (I2CPSession & session) { return session.PinDestination (); }
 
+	static void Install (I2CPDestination & destination, std::shared_ptr<const data::LocalLeaseSet> leases)
+	{
+		destination.SetLeaseSet (std::move (leases));
+	}
+
 	// Retain the lookup while its own timer publishes expiration.
 	// Call the late completions only after observing that frame.
 	static uint32_t Reserve (I2CPDestination & destination, uint32_t nonce)
@@ -1759,7 +1764,7 @@ void TestLeaseSetUnchangedAndRefresh ()
 		memcpy (encryptionKey.data (), key, encryptionKey.size ());
 	auto installed = std::make_shared<LocalLeaseSet> (destination->GetIdentity (), encryptionKey.data (), list1);
 	assert (installed->GetBuffer () && installed->GetBufferLen ());
-	destination->SetLeaseSet (installed);
+	LeaseSetLookupTestAccess::Install (*destination, installed);
 
 	// Same ordered tunnels and a fresh installed LeaseSet: no request is
 	// sent (GET_DATE returns before any unexpected frame).
@@ -2120,7 +2125,7 @@ void TestLegacyLeaseSetRequestLS2Fudge ()
 	const uint64_t expectedCommon = installedEnd + 1000;
 	htobe64buf (buffer + leaseOffset + 1 + 36, installedEnd);
 	installed->SetExpirationTime (installedEnd);
-	destination->SetLeaseSet (installed);
+	LeaseSetLookupTestAccess::Install (*destination, installed);
 	auto requestedTunnel = MakeInboundTunnel ();
 	const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> requestedList { requestedTunnel };
 	RunOnService (destination->GetService (),
