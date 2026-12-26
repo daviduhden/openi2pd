@@ -146,8 +146,8 @@ workflow, build or test.
   (v6.1.0), `actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880`
   (v6.3.0), `actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec`
   (v5.0.1), `cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18`
-  (v7.0.0), `msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c`
-  (v2.34.0), and `vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3`
+  (v7.0.0), `msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e`
+  (v2.35.0), and `vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3`
   (v1.4.9). Resolve a replacement tag with
   `git ls-remote https://github.com/OWNER/REPO refs/tags/TAG`, review the
   upstream release notes, and change the SHA and comment together. Do not
@@ -155,7 +155,7 @@ workflow, build or test.
   the documented Visual Studio 2022 generator. Use `ubuntu-latest` for
   Linux hosts. The system OpenSSL floor job runs inside an Ubuntu 24.04
   container to keep GCC 13, Clang 17 and system OpenSSL 3.0 available.
-- Android signing downloads one exact same-run artifact by ID via
+- Android signing downloads one verified same-commit artifact by ID via
   `actions/download-artifact`. Keep digest mismatch fatal and verify the
   extracted `SHA256SUMS` before inspecting or signing the APK.
 - Invoke the SDK-pinned CMake by absolute path in both Android native lanes.
@@ -163,7 +163,7 @@ workflow, build or test.
   log even when configuration fails before tests or APK creation.
 - The optional `packaging.yml` static digest input still names the reviewed
   `alpine:3.24.4` digest, while the Dockerfile builder and runtime stages use
-  `alpine:3.25.0`; rotate the reviewed digest separately after validation.
+  `alpine:3.25.1`; rotate the reviewed digest separately after validation.
   Keep builder and runtime stages on the same Alpine tag so the linked Boost,
   OpenSSL and zlib set stays consistent. Android SDK components stay aligned
   with `android/app/build.gradle`: `build-tools;37.0.0`,

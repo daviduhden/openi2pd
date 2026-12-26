@@ -173,7 +173,7 @@ The static build path has known pinning limitations:
   wall clock; the manual workflow does not export it to the static package
   step by default. The script also creates a temporary `mktemp` workspace,
   and package payload/debug metadata are not normalized across builds.
-- The container image uses `alpine:3.25.0` tags with `apk add --no-cache`;
+- The container image uses `alpine:3.25.1` tags with `apk add --no-cache`;
   there is no digest pin, repository snapshot or two-build image digest
   comparison. The static and container jobs build local artifacts only;
   no package/image reproducibility claim follows from a successful build.
