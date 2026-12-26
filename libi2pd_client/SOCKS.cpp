@@ -1984,6 +1984,9 @@ namespace proxy
 			Terminate ();
 			return;
 		}
+		// The timer may have expired while this completion was queued.
+		// Both writes share the deadline set at client admission.
+		if (std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ()) return Terminate ();
 		LogPrint (eLogInfo, "SOCKS: Upstream success");
 		boost::asio::const_buffer response (nullptr, 0);
 		switch (m_socksv)
@@ -2012,10 +2015,6 @@ namespace proxy
 		auto self = shared_from_this ();
 		try
 		{
-			// Re-arm the handshake deadline around the success reply and any
-			// coalesced payload write so a stalled client is cancelled instead
-			// of pinning the handler forever.
-			ArmHandshakeDeadline ();
 			boost::asio::async_write (*m_sock, boost::asio::buffer (*payload), boost::asio::transfer_all (),
 				[self, upstreamSock, payload] (const boost::system::error_code & ecode, std::size_t transferred)
 				{ self->HandleUpstreamSuccessWritten (ecode, transferred, payload->size (), upstreamSock); });
