@@ -906,12 +906,6 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	zeroDate.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
 	zeroDate.date = 0;
 	assert (source.AddOrUpdate (zeroDate));
-	BlindCacheUpdate emptyMarker;
-	emptyMarker.unblindedKey = { c.type, c.publicKey };
-	emptyMarker.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
-	emptyMarker.secretRequired = true;
-	emptyMarker.date = 42;
-	assert (source.AddOrUpdate (emptyMarker));
 
 	SecureBytes serialized;
 	assert (source.SerializePersisted (serialized));
@@ -926,7 +920,7 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	assert (text.find ("\n\n") == std::string::npos);
 	size_t lineCount = 0;
 	size_t pos = firstNewline + 1;
-	std::array<std::string, 3> lines;
+	std::array<std::string, 2> lines;
 	while (pos < text.size ())
 	{
 		const size_t end = text.find ('\n', pos);
@@ -944,19 +938,19 @@ void TestPersistedCodecFormatAndRoundTrip ()
 		lines[lineCount++] = line;
 		pos = lineEnd == text.size () ? text.size () : lineEnd + 1;
 	}
-	assert (lineCount == 3);
+	assert (lineCount == 2);
 
 	// Deterministic output regardless of insertion order.
 	BlindCache reordered;
 	populate (reordered);
-	assert (reordered.AddOrUpdate (emptyMarker));
-	assert (reordered.AddOrUpdate (rich));
 	assert (reordered.AddOrUpdate (zeroDate));
+	assert (reordered.AddOrUpdate (rich));
 	SecureBytes second;
 	assert (reordered.SerializePersisted (second));
 	assert (second.as_string_view () == serialized.as_string_view ());
 
-	// Field 5 is empty for the empty marker; timestamp 0 is explicit.
+	// Timestamp 0 is explicit; an unsecreted entry has empty optional
+	// fields; expiration is negative with an auth key and destination.
 	bool sawZeroDate = false;
 	bool sawEmptySecret = false;
 	bool sawNegativeExpiration = false;
@@ -988,9 +982,8 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	}
 	assert (sawZeroDate && sawEmptySecret && sawNegativeExpiration);
 
-	// Load accepts comments and CRLF, preserves the explicit date 0,
-	// converts timestamps to whole seconds and exposes exact markers.
-	// A marker with an empty secret cannot round-trip.
+	// Load accepts comments and CRLF, preserves the explicit date 0 and
+	// converts timestamps to whole seconds.
 	std::string crlf = text;
 	size_t crlfPos = 0;
 	while ((crlfPos = crlf.find ('\n', crlfPos)) != std::string::npos)
@@ -1005,11 +998,12 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	const uint64_t beforeLoad = loaded.StateRevision ();
 	const auto result = loaded.LoadPersisted (withComment, loadedNow);
 	assert (!result.rejected);
-	assert (result.loaded == 3 && result.expired == 0);
+	assert (result.loaded == 2 && result.expired == 0);
 	assert (result.malformed == 0 && result.unsupported == 0);
 	assert (result.overflow == 0 && result.oversizedLines == 0);
+	assert (result.revision == loaded.StateRevision ());
 	assert (loaded.StateRevision () > beforeLoad);
-	assert (loaded.Size () == 3);
+	assert (loaded.Size () == 2);
 
 	auto loadedRich = loaded.GetBySigningKey (a.type, Span (a.publicKey));
 	assert (loadedRich.has_value ());
@@ -1035,13 +1029,26 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	assert (loadedZero->date == 0 && loadedZero->expiration == 0);
 	assert (!loadedZero->blindedStoreHash.IsZero ());
 
-	auto loadedMarker = loaded.GetBySigningKey (c.type, Span (c.publicKey));
-	assert (loadedMarker.has_value ());
-	assert (!loadedMarker->secretRequired && loadedMarker->secret.empty ());
-	assert (loadedMarker->date == 42 && loadedMarker->expiration == 0);
-	// The Java file cannot represent an empty required marker, so a
-	// round-tripped empty marker loads as an ordinary unsecreted entry.
-	assert (!loadedMarker->blindedStoreHash.IsZero ());
+	assert (!loaded.GetBySigningKey (c.type, Span (c.publicKey)));
+
+	// The Java format cannot represent a required-secret marker with
+	// no secret bytes. Serialization fails closed instead of emitting an
+	// ambiguous unsecreted line, and clears any previous output.
+	BlindCache unrepresentable;
+	assert (unrepresentable.Rollover ("20260101"));
+	BlindCacheUpdate emptyMarker;
+	emptyMarker.unblindedKey = { c.type, c.publicKey };
+	emptyMarker.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	emptyMarker.secretRequired = true;
+	emptyMarker.date = 42;
+	assert (unrepresentable.AddOrUpdate (emptyMarker));
+	SecureBytes rejectedOutput;
+	rejectedOutput.assign ("stale");
+	assert (!unrepresentable.SerializePersisted (rejectedOutput));
+	assert (rejectedOutput.empty ());
+	auto markerSnapshot = unrepresentable.CapturePersistedSnapshot ();
+	assert (!unrepresentable.SerializePersisted (markerSnapshot, rejectedOutput));
+	assert (rejectedOutput.empty ());
 
 	// Empty cache serializes only the header and loads as empty.
 	BlindCache empty;
@@ -1363,6 +1370,58 @@ void TestPersistedCodecValidationAndLimits ()
 	}
 }
 
+void TestPersistedSnapshotRevision ()
+{
+	const auto a = MakeIdentityKey (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	const auto b = MakeIdentityKey (SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
+	BlindCache cache;
+	assert (cache.Rollover ("20260101"));
+	BlindCacheUpdate first;
+	first.unblindedKey = { a.type, a.publicKey };
+	first.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	first.secretRequired = true;
+	first.secret.assign ("snapshot-secret-a");
+	first.date = 100;
+	assert (cache.AddOrUpdate (first));
+
+	const auto snapshot = cache.CapturePersistedSnapshot ();
+	assert (snapshot.revision == cache.StateRevision ());
+	assert (snapshot.entries.size () == 1);
+	assert (snapshot.entries[0].secret.as_string_view () == "snapshot-secret-a");
+	assert (snapshot.entries[0].unblindedKey == first.unblindedKey);
+
+	// A later mutation must not change the captured revision or entries.
+	BlindCacheUpdate second;
+	second.unblindedKey = { b.type, b.publicKey };
+	second.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	second.secretRequired = true;
+	second.secret.assign ("snapshot-secret-b");
+	second.date = 100;
+	assert (cache.AddOrUpdate (second));
+	assert (cache.StateRevision () > snapshot.revision);
+
+	SecureBytes oldBytes;
+	assert (cache.SerializePersisted (snapshot, oldBytes));
+	BlindCache restoredOld;
+	assert (restoredOld.Rollover ("20260101"));
+	const auto oldResult = restoredOld.LoadPersisted (
+		oldBytes.as_string_view (), 1700000000);
+	assert (!oldResult.rejected && oldResult.loaded == 1);
+	assert (oldResult.revision == restoredOld.StateRevision ());
+	assert (restoredOld.GetBySigningKey (a.type, Span (a.publicKey)));
+	assert (!restoredOld.GetBySigningKey (b.type, Span (b.publicKey)));
+
+	SecureBytes currentBytes;
+	assert (cache.SerializePersisted (currentBytes));
+	BlindCache restoredCurrent;
+	assert (restoredCurrent.Rollover ("20260101"));
+	const auto currentResult = restoredCurrent.LoadPersisted (
+		currentBytes.as_string_view (), 1700000000);
+	assert (!currentResult.rejected && currentResult.loaded == 2);
+	assert (restoredCurrent.GetBySigningKey (a.type, Span (a.publicKey)));
+	assert (restoredCurrent.GetBySigningKey (b.type, Span (b.publicKey)));
+}
+
 void TestPersistedCodecCleansing ()
 {
 	const std::string secretMarker = "CODEC-SECRET-MARKER-5a7e";
@@ -1463,6 +1522,7 @@ int main ()
 	TestStateRevision ();
 	TestPersistedCodecFormatAndRoundTrip ();
 	TestPersistedCodecValidationAndLimits ();
+	TestPersistedSnapshotRevision ();
 	TestPersistedCodecCleansing ();
 	TestSecretCleansingAndLogRedaction ();
 	return 0;

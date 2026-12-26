@@ -4,13 +4,13 @@
  *
  * openi2pd: BlindCache.
  *
- * Bounded memory-only cache for reverse and forward destination
- * blinding data. Key-only entries and full IdentityEx destinations
- * share daily blinded store-hash derivation, with explicit UTC-day
- * rollover and deterministic oldest-entry eviction. A pure bounded
- * Java-compatible line codec is provided for a later persistence
- * slice; this translation unit performs no file I/O and no logging.
- * Secret/auth material lives in SecureBytes.
+ * Bounded cache for reverse and forward destination blinding data.
+ * Key-only entries and full IdentityEx destinations share daily
+ * blinded store-hash derivation, with explicit UTC-day rollover and
+ * deterministic oldest-entry eviction. A pure bounded Java-compatible
+ * line codec is provided for the NetDb persistence lifecycle; this
+ * translation unit performs no file I/O and no logging. Secret/auth
+ * material lives in SecureBytes.
  */
 
 #ifndef BLIND_CACHE_H__
@@ -106,7 +106,8 @@ namespace data
 
 	/// Result of LoadPersisted(). Counts are per input line; rejected
 	/// means the input exceeded the file cap or the cache changed
-	/// concurrently on every retry and was left unchanged.
+	/// concurrently on every retry and was left unchanged. revision
+	/// is the committed StateRevision on success and zero on rejection.
 	struct BlindCachePersistedLoadResult
 	{
 		size_t loaded = 0;
@@ -115,16 +116,29 @@ namespace data
 		size_t unsupported = 0;
 		size_t overflow = 0;
 		size_t oversizedLines = 0;
+		uint64_t revision = 0;
 		bool rejected = false;
 	};
 
-	/// Memory-only bounded blind-data cache modeled on Java 2.14.1
+	/// Consistent persisted snapshot: owning entry copies and the
+	/// exact StateRevision captured together under one lock
+	/// acquisition. Serialization and artifact I/O run outside the
+	/// cache lock using these owned copies.
+	struct BlindCachePersistedSnapshot
+	{
+		uint64_t revision = 0;
+		std::vector<BlindCacheEntry> entries;
+	};
+
+	/// Bounded blind-data cache modeled on Java 2.14.1
 	/// BlindData/BlindCache. It maps unblinded signing keys and full
 	/// destination hashes to entries, plus the current UTC day's
 	/// blinded store hashes back to their entry. Unlike Java's
 	/// unbounded ConcurrentHashMaps this cache has a hard 64-entry
 	/// default bound with deterministic oldest-inserted eviction
-	/// (updates keep insertion order) and no file I/O.
+	/// (updates keep insertion order). Artifact persistence is
+	/// scheduled by NetDb outside the cache lock; this class performs
+	/// no file I/O.
 	///
 	/// Lock discipline: m_Mutex protects only maps and metadata.
 	/// Validation, curve-point checks, alpha/blinded-key derivation,
@@ -234,12 +248,20 @@ namespace data
 		/// Remove all entries and indexes. Active date is preserved.
 		void Clear ();
 
+		/// Capture entries and StateRevision together under one lock.
+		/// Returned SecureBytes entries own independent secret copies.
+		BlindCachePersistedSnapshot CapturePersistedSnapshot () const;
+
 		/// Serialize the Java router.blindcache.dat text format: exact
 		/// header, 8 comma-separated fields, LF endings and entries in
 		/// deterministic unblinded-key order. Empty cache emits only
-		/// the header line; persistence callers remove stale files.
-		/// Returns false and clears output on an invariant violation
-		/// or a 2048-byte line / 64 KiB file bound violation.
+		/// the header line. Returns false and clears output on an
+		/// invariant violation, a 2048-byte line or 64 KiB file bound
+		/// violation, or an entry that cannot be represented in the
+		/// Java format (an empty required-secret marker).
+		bool SerializePersisted (const BlindCachePersistedSnapshot & snapshot,
+			SecureBytes & output) const;
+		/// Capture and serialize under one lifecycle call.
 		bool SerializePersisted (SecureBytes & output) const;
 
 		/// Replace cache contents from Java-format bytes without file

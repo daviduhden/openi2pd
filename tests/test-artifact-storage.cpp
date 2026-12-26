@@ -20,6 +20,7 @@
 #include <cassert>
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -119,6 +120,7 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 	case StorageArtifact::TrafficArchive:
 	case StorageArtifact::FamilyReference:
 	case StorageArtifact::I2PControlCredential:
+	case StorageArtifact::BlindCacheFile:
 	case StorageArtifact::NetworkPlan:
 	case StorageArtifact::Subscriptions: return root / name;
 	case StorageArtifact::SybilBlocklist:
@@ -266,9 +268,35 @@ void TestNameFormats ()
 	// Unknown kinds and names are rejected by every authority.
 	assert (UsesArtifactChunks (StorageArtifact::I2PControlCredential));
 	assert (StorageArtifactName (StorageArtifact::I2PControlCredential) != nullptr);
-	assert (StorageArtifactName (static_cast<StorageArtifact> (17)) == nullptr);
-	assert (!IsValidArtifactName (static_cast<StorageArtifact> (17), "i2pcontrol.passwd"));
-	assert (!ValidArtifactSize (static_cast<StorageArtifact> (17), "i2pcontrol.passwd", 1));
+	assert (StorageArtifactName (static_cast<StorageArtifact> (18)) == nullptr);
+	assert (!IsValidArtifactName (static_cast<StorageArtifact> (18), "router.blindcache.dat"));
+	assert (!ValidArtifactSize (static_cast<StorageArtifact> (18), "router.blindcache.dat", 1));
+
+	// Fixed blind-cache leaf: private sensitive data, bounded 64 KiB and
+	// chunk-framed with a single absence marker.
+	assert (std::string_view (BLIND_CACHE_STORAGE_LEAF) == "router.blindcache.dat");
+	assert (std::string_view (BLIND_CACHE_STORAGE_SELECTOR) == "router.blindcache.dat");
+	assert (BLIND_CACHE_STORAGE_MAX == 64 * 1024);
+	assert (std::string_view (BLIND_CACHE_STORAGE_ABSENT) == "BLC0");
+	assert (StorageArtifactName (StorageArtifact::BlindCacheFile) != nullptr);
+	assert (std::string_view (StorageArtifactName (StorageArtifact::BlindCacheFile))
+		!= std::string_view (StorageArtifactName (StorageArtifact::I2PControlCredential)));
+	assert (UsesArtifactChunks (StorageArtifact::BlindCacheFile));
+	assert (IsValidArtifactName (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF));
+	assert (!IsValidArtifactName (StorageArtifact::BlindCacheFile, "../router.blindcache.dat"));
+	assert (!IsValidArtifactName (StorageArtifact::BlindCacheFile, "router.blindcache.dat/"));
+	assert (!IsValidArtifactName (StorageArtifact::BlindCacheFile, "blindcache.dat"));
+	assert (ValidArtifactSize (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, 1));
+	assert (ValidArtifactSize (
+		StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, BLIND_CACHE_STORAGE_MAX));
+	assert (!ValidArtifactSize (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, 0));
+	assert (!ValidArtifactSize (
+		StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, BLIND_CACHE_STORAGE_MAX + 1));
+	assert (ClassifyPrivateInput (BLIND_CACHE_STORAGE_SELECTOR).kind == 24);
+	assert (ClassifyPrivateInput (BLIND_CACHE_STORAGE_SELECTOR).limit
+		== BLIND_CACHE_STORAGE_MAX);
+	assert (!ClassifyPrivateInput ("../router.blindcache.dat").kind);
+	assert (!ClassifyPrivateInput ("router.blindcache.dat/").kind);
 
 	// Sybil artifacts: fixed blocklist leaf and canonical report names.
 	assert (std::string_view (SYBIL_STORAGE_DIR) == "sybil-analysis");
@@ -410,6 +438,17 @@ void TestWriterReceivesArtifact ()
 	assert (write.name == I2P_CONTROL_CREDENTIAL_LEAF && write.bytes == credential);
 	assert (!WriteArtifact (StorageArtifact::I2PControlCredential, I2P_CONTROL_CREDENTIAL_LEAF,
 		std::vector<uint8_t> (I2P_CONTROL_CREDENTIAL_MAX + 1, 0x12)));
+	write = RecordedWrite ();
+	const std::vector<uint8_t> blindCache (20000, 0x5a);
+	const std::vector<uint8_t> blindOversize (
+		BLIND_CACHE_STORAGE_MAX + 1, 0x5a);
+	assert (WriteArtifact (StorageArtifact::BlindCacheFile,
+		BLIND_CACHE_STORAGE_LEAF, blindCache));
+	assert (write.called && write.kind == StorageArtifact::BlindCacheFile);
+	assert (write.name == BLIND_CACHE_STORAGE_LEAF && write.bytes == blindCache);
+	assert (!WriteArtifact (StorageArtifact::BlindCacheFile, "blindcache.dat", blindCache));
+	assert (!WriteArtifact (StorageArtifact::BlindCacheFile,
+		BLIND_CACHE_STORAGE_LEAF, blindOversize));
 
 	ClearArtifactStorage ();
 	assert (!IsArtifactStorageInstalled ());
@@ -1049,6 +1088,123 @@ void TestSybilDirectFallback ()
 	assert (epochs.front () == 1025 && epochs.back () == 2);
 	fs::remove_all (root);
 }
+
+void TestBlindCacheArtifact ()
+{
+	const auto root = MakeRoot ("blindcache");
+	InitialiseConfig (root, false);
+	ClearArtifactStorage ();
+	i2p::fs::DetectDataDir (root.string (), false);
+	const std::string leaf (BLIND_CACHE_STORAGE_LEAF);
+	const auto path = root / leaf;
+	std::vector<uint8_t> payload (20000);
+	for (size_t i = 0; i < payload.size (); ++i)
+		payload[i] = static_cast<uint8_t> (i);
+	std::vector<uint8_t> readBytes;
+
+	// Missing direct leaf is absence; invalid or oversize writes never
+	// create a file.
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Absent);
+	assert (readBytes.empty () && !fs::exists (path));
+	const std::vector<uint8_t> emptyPayload;
+	const std::vector<uint8_t> oversizePayload (
+		BLIND_CACHE_STORAGE_MAX + 1, 0x5a);
+	assert (!WriteArtifact (StorageArtifact::BlindCacheFile, leaf, emptyPayload));
+	assert (!WriteArtifact (
+		StorageArtifact::BlindCacheFile, leaf, oversizePayload));
+	assert (!fs::exists (path));
+	assert (WriteArtifact (StorageArtifact::BlindCacheFile, leaf, payload));
+#ifndef _WIN32
+	const auto permissions = fs::status (path).permissions ();
+	assert ((permissions & (fs::perms::group_all | fs::perms::others_all))
+		== fs::perms::none);
+#endif
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Loaded);
+	assert (readBytes == payload);
+	readBytes.clear ();
+
+	// A stored absence marker cannot spoof a missing leaf.
+	assert (i2p::fs::AtomicWritePrivate (
+		path.string (), std::string (BLIND_CACHE_STORAGE_ABSENT)));
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
+	assert (readBytes.empty ());
+	assert (fs::remove (path));
+
+	// Symlink, hardlink, loose mode and oversize targets fail closed.
+#ifndef _WIN32
+	fs::create_symlink ("absent", path);
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
+	assert (fs::remove (path));
+#endif
+	assert (i2p::fs::AtomicWritePrivate (path.string (),
+		std::string_view (reinterpret_cast<const char *> (payload.data ()),
+			payload.size ())));
+	fs::create_hard_link (path, root / "blindcache-alias");
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
+	assert (!RemoveArtifact (StorageArtifact::BlindCacheFile, leaf));
+	assert (fs::exists (path));
+	assert (fs::remove (root / "blindcache-alias"));
+	assert (RemoveArtifact (StorageArtifact::BlindCacheFile, leaf));
+	assert (!fs::exists (path));
+	assert (WriteArtifact (StorageArtifact::BlindCacheFile, leaf, payload));
+#ifndef _WIN32
+	fs::permissions (path, fs::perms::group_read, fs::perm_options::add);
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
+	fs::permissions (path, fs::perms::group_read, fs::perm_options::remove);
+#endif
+	assert (fs::remove (path));
+	assert (i2p::fs::AtomicWritePrivate (path.string (),
+		std::string (BLIND_CACHE_STORAGE_MAX + 1, 'x')));
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
+	assert (readBytes.empty ());
+	assert (fs::remove (path));
+
+	// Delegated reader: marker means absent, bytes load, refusal errors.
+	RecordedWrite write;
+	RecordedRemove remove;
+	bool markerRead = true;
+	bool denyRead = false;
+	std::vector<uint8_t> delegatedBytes = payload;
+	InstallArtifactStorage (
+		RecordingWriter (write, true), RecordingRemover (remove, true),
+		[&] (std::string_view selector, std::span<char> output) -> size_t
+		{
+			assert (selector == BLIND_CACHE_STORAGE_SELECTOR);
+			if (denyRead) return 0;
+			if (markerRead)
+			{
+				const auto marker = BLIND_CACHE_STORAGE_ABSENT;
+				if (output.size () < marker.size ()) return 0;
+				memcpy (output.data (), marker.data (), marker.size ());
+				return marker.size ();
+			}
+			if (delegatedBytes.empty ()
+				|| delegatedBytes.size () > output.size ())
+				return 0;
+			memcpy (output.data (), delegatedBytes.data (),
+				delegatedBytes.size ());
+			return delegatedBytes.size ();
+		});
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Absent);
+	assert (readBytes.empty ());
+	markerRead = false;
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Loaded);
+	assert (readBytes == payload);
+	denyRead = true;
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
+	assert (readBytes.empty ());
+	ClearArtifactStorage ();
+
+	// An installed capability without its private reader fails closed
+	// and never reads the direct file that exists beside it.
+	assert (i2p::fs::AtomicWritePrivate (path.string (), "direct-bytes"));
+	InstallArtifactStorage (RecordingWriter (write, true), { });
+	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
+	assert (readBytes.empty ());
+	ClearArtifactStorage ();
+	assert (fs::remove (path));
+	fs::remove_all (root);
+}
 }
 
 int main ()
@@ -1081,5 +1237,6 @@ int main ()
 	TestDestinationKeyArtifact ();
 	TestSybilListerDispatch ();
 	TestSybilDirectFallback ();
+	TestBlindCacheArtifact ();
 	return 0;
 }

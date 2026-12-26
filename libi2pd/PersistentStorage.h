@@ -77,7 +77,8 @@ enum class StorageArtifact : uint8_t
 	FamilyReference,
 	I2PControlCredential,
 	SybilBlocklist = 15,
-	SybilReport = 16
+	SybilReport = 16,
+	BlindCacheFile = 17
 };
 inline constexpr char FAMILY_REFERENCE_LEAF[] = "family-membership-v1";
 inline constexpr size_t FAMILY_REFERENCE_MAX = 4 + 32 + 1 + 64;
@@ -91,6 +92,15 @@ inline constexpr std::string_view TRAFFIC_ARCHIVE_ABSENT = "OIH0";
 inline constexpr char I2P_CONTROL_CREDENTIAL_LEAF[] = "i2pcontrol.passwd";
 inline constexpr size_t I2P_CONTROL_CREDENTIAL_MAX = 1024;
 inline constexpr std::string_view I2P_CONTROL_CREDENTIAL_ABSENT = "I2P0";
+/// Fixed blind-cache leaf. Persisted entries may carry secret and
+/// client-auth key material, so writes are private and atomic. The
+/// worker synthesizes the absence marker only for ENOENT at this leaf
+/// and rejects a stored file with that exact content.
+inline constexpr char BLIND_CACHE_STORAGE_LEAF[] = "router.blindcache.dat";
+inline constexpr size_t BLIND_CACHE_STORAGE_MAX = 64 * 1024;
+inline constexpr std::string_view BLIND_CACHE_STORAGE_ABSENT = "BLC0";
+inline constexpr std::string_view BLIND_CACHE_STORAGE_SELECTOR =
+	"router.blindcache.dat";
 /// Sybil analysis artifacts share one fixed directory and canonical
 /// timestamp leaf. Names stay synchronized with SybilPersistence.h
 /// without creating a storage-module dependency.
@@ -172,7 +182,7 @@ constexpr size_t PROFILE_CACHE_LIMIT = 16384;
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
 {
-	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::SybilReport;
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::BlindCacheFile;
 }
 
 /// Managed identities and profile tombstones survive retirement.
@@ -221,6 +231,8 @@ constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 		&& IsCanonicalSybilStorageReportName (name.substr (
 			SYBIL_STORAGE_REPORT_SELECTOR_PREFIX.size ())))
 		return { 23, SYBIL_STORAGE_REPORT_MAX };
+	if (name == BLIND_CACHE_STORAGE_SELECTOR)
+		return { 24, BLIND_CACHE_STORAGE_MAX };
 	if (name == I2P_CONTROL_CREDENTIAL_LEAF) return { 21, I2P_CONTROL_CREDENTIAL_MAX };
 	if (name == FAMILY_REFERENCE_LEAF) return { 20, FAMILY_REFERENCE_MAX };
 	if (name == TRAFFIC_ARCHIVE_LEAF) return { 19, TRAFFIC_ARCHIVE_SIZE };
@@ -264,6 +276,22 @@ using PrivateInputReader = std::function<size_t (std::string_view name, std::spa
 /// The caller owns and scrubs output, including after a failed read.
 std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char> output);
 
+enum class BlindCacheStorageReadStatus : uint8_t
+{
+	Loaded = 0,
+	Absent,
+	Error
+};
+
+/// Read the fixed blind-cache leaf through the installed private-input
+/// reader, or directly while no delegated capability is present. The
+/// returned bytes may contain secret auth material; the caller must
+/// cleanse them after use. Missing bytes and the worker-synthesized
+/// absence marker are Absent. A stored marker, link, foreign file,
+/// loose mode, oversize payload, refusal or unavailable delegated
+/// reader is Error and never reads or overwrites a direct replacement.
+BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes);
+
 /// Closed path inventory shared by both ends of the channel.
 constexpr bool IsAddressBookState (std::string_view name)
 {
@@ -295,6 +323,9 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF && size == TRAFFIC_ARCHIVE_SIZE;
 	case StorageArtifact::I2PControlCredential:
 		return name == I2P_CONTROL_CREDENTIAL_LEAF && size > 0 && size <= I2P_CONTROL_CREDENTIAL_MAX;
+	case StorageArtifact::BlindCacheFile:
+		return name == BLIND_CACHE_STORAGE_LEAF && size > 0
+			&& size <= BLIND_CACHE_STORAGE_MAX;
 	case StorageArtifact::SybilBlocklist:
 		return name == SYBIL_STORAGE_BLOCKLIST_LEAF && size > 0 && size <= SYBIL_STORAGE_BLOCKLIST_MAX;
 	case StorageArtifact::SybilReport:

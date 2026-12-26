@@ -179,19 +179,25 @@ int main ()
 		assert (Decode (v6Frame (8, MessageType::PrivateInputReply, 8305)).has_value ());
 		const auto base = "managed-" + std::string (32, '9');
 		const auto hash = std::string (43, 'A') + '=';
-		const std::array<std::string, 23> valid { "lease-access", "managed-server-ports",
+		const std::array<std::string, 24> valid { "lease-access", "managed-server-ports",
 			base + ".profile", base + ".identity", "sam.auth", "i2cp.auth", "sam.crt",
 			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key",
 			"ri-" + hash, "pp-" + hash, "tunnel-filter.b32", "addressbook/notes-v1.txt", "addressbook/private-v1.txt",
 			"traffic-history-v1", "family-membership-v1", "i2pcontrol.passwd",
 			"sybil-analysis/blocklist-sybil.txt",
-			"sybil-analysis/results/sybil-18446744073709551615.txt.gz" };
-		constexpr std::array<size_t, 23> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
+			"sybil-analysis/results/sybil-18446744073709551615.txt.gz",
+			"router.blindcache.dat" };
+		constexpr std::array<size_t, 24> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
 			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024,
-			1024 * 1024, 1024 * 1024 };
+			1024 * 1024, 1024 * 1024, 64 * 1024 };
 		assert (!i2p::data::ClassifyPrivateInput ("../family-membership-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../traffic-history-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../i2pcontrol.passwd").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("../router.blindcache.dat").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("router.blindcache.dat/").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("I2P-control/router.blindcache.dat").kind);
+		assert (i2p::data::ClassifyPrivateInput ("router.blindcache.dat").limit
+			== i2p::data::BLIND_CACHE_STORAGE_MAX);
 		assert (!i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd/").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("I2Pcontrol.passwd").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("sub/i2pcontrol.passwd").kind);
@@ -252,8 +258,8 @@ int main ()
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::PeerProfile)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::DestinationKeys)));
 	assert (!IsKnownArtifactKind (0));
-	for (uint8_t kind = 4; kind <= 16; ++kind) assert (IsKnownArtifactKind (kind));
-	assert (!IsKnownArtifactKind (17));
+	for (uint8_t kind = 4; kind <= 17; ++kind) assert (IsKnownArtifactKind (kind));
+	assert (!IsKnownArtifactKind (18));
 	assert (ArtifactRelativePath (StorageArtifact::FamilyReference, "family-membership-v1") == "family-membership-v1");
 	assert (!IsCanonicalArtifactName (StorageArtifact::FamilyReference, "family/team.key"));
 	assert (ArtifactRelativePath (StorageArtifact::TrafficArchive, "traffic-history-v1") == "traffic-history-v1");
@@ -265,6 +271,14 @@ int main ()
 	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "../i2pcontrol.passwd"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd/"));
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::I2PControlCredential)) == ".");
+	assert (ArtifactRelativePath (StorageArtifact::BlindCacheFile, "router.blindcache.dat")
+		== "router.blindcache.dat");
+	assert (IsCanonicalArtifactName (StorageArtifact::BlindCacheFile, "router.blindcache.dat"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::BlindCacheFile, "blindcache.dat"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::BlindCacheFile, "../router.blindcache.dat"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::BlindCacheFile, "router.blindcache.dat/"));
+	assert (std::string_view (ArtifactDirectory (StorageArtifact::BlindCacheFile)) == ".");
+	assert (ArtifactSubdirectory (StorageArtifact::BlindCacheFile) == nullptr);
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::SybilBlocklist)) == "sybil-analysis");
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::SybilReport)) == "sybil-analysis");
 	assert (ArtifactSubdirectory (StorageArtifact::SybilBlocklist) == nullptr);
@@ -548,6 +562,11 @@ int main ()
 			&& blocklistDecoded->name == "sybil-analysis/blocklist-sybil.txt");
 		auto report = EncodeReadPrivateInput (1, 0, 23, selector);
 		assert (report && DecodeReadPrivateInput (*report));
+		auto blindCache = EncodeReadPrivateInput (1, 0, 24, "router.blindcache.dat");
+		assert (blindCache);
+		auto blindCacheDecoded = DecodeReadPrivateInput (*blindCache);
+		assert (blindCacheDecoded && blindCacheDecoded->kind == 24
+			&& blindCacheDecoded->name == "router.blindcache.dat");
 		assert (!EncodeReadPrivateInput (0, 0, 22, maximum));
 		assert (!EncodeReadPrivateInput (1, 0, 0, maximum));
 		assert (!EncodeReadPrivateInput (1, 0, 22, ""));

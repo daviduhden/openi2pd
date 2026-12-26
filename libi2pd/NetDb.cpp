@@ -24,6 +24,7 @@
 #include <optional>
 #include <utility>
 #include <boost/asio.hpp>
+#include <openssl/crypto.h>
 #include <stdexcept>
 #include "Random.h"
 
@@ -572,8 +573,6 @@ namespace data
 		// thread.
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
 		if (m_IsRunning.load (std::memory_order_relaxed) || m_Thread) return;
-		m_BlindCache.Clear ();
-		m_BlindCache.RolloverToCurrentDate ();
 		{
 			// A standalone administrative import may predate Start.
 			// Join it before opening a new generation of cache state.
@@ -591,6 +590,9 @@ namespace data
 			// The worker provisions the root and creates shards on write.
 			if (!RequiresArtifactStorage ()) m_Storage.Init (i2p::data::GetBase64SubstitutionTable ());
 		}
+		// Storage readiness is established; load the fixed blind-cache
+		// artifact before any maintenance writer can run.
+		StartBlindingCachePersistence ();
 		bool automatic = false, manual = false;
 		i2p::config::GetOption ("floodfillauto", automatic);
 		i2p::config::GetOption ("floodfill", manual);
@@ -615,6 +617,7 @@ namespace data
 		auto revokeOnFailure = modern::ScopeExit ([this]
 		{
 			if (this == &netdb) StopOperatorBlocklist ();
+			StopBlindingCachePersistence ();
 		});
 		if (this == &netdb) LoadOperatorBlocklist ();
 		Load ();
@@ -701,6 +704,7 @@ namespace data
 			CancelReseedJob ();
 			m_ReseedVerifier.reset ();
 			m_Bootstrap.store (BootstrapPhase::Stopped, std::memory_order_release);
+			StopBlindingCachePersistence ();
 			throw;
 		}
 		{
@@ -825,7 +829,9 @@ namespace data
 		}
 		// Leaf table: no LeaseSet or container lock is held here.
 		ClearPendingLeaseSetLookups ();
-		m_BlindCache.Clear ();
+		// Clear memory and tracking without I/O; a stopped generation
+		// never writes, including from the destructor.
+		StopBlindingCachePersistence ();
 		{
 			// Keep this separate from ClearRouterInfos(): the exploratory path
 			// takes m_ExploratorySelectionMutex before m_RouterInfosMutex, so
@@ -950,6 +956,7 @@ namespace data
 				 nextDowntimeCheck = 0;
 		uint64_t lastProfilesCleanup = i2p::util::GetMonotonicMilliseconds (),
 				 lastObsoleteProfilesCleanup = lastProfilesCleanup, lastApplyingProfileUpdates = lastProfilesCleanup;
+		uint64_t lastBlindCachePersist = lastProfilesCleanup;
 		int16_t profilesCleanupVariance = 0, obsoleteProfilesCleanVariance = 0, applyingProfileUpdatesVariance = 0;
 
 		std::list<std::shared_ptr<const I2NPMessage>> msgs;
@@ -1028,6 +1035,13 @@ namespace data
 					// offline as well.
 					if (lastLeaseSetManage) ManageLeaseSets ();
 					lastLeaseSetManage = mts;
+				}
+				if (mts >= lastBlindCachePersist + NETDB_BLIND_CACHE_PERSIST_INTERVAL_MS)
+				{
+					// Coalesced dirty-revision save; the helper captures
+					// the snapshot under the cache lock and writes unlocked.
+					PersistBlindingCacheIfDirty ();
+					lastBlindCachePersist = mts;
 				}
 
 				if (mts >= lastProfilesCleanup
@@ -1551,6 +1565,120 @@ namespace data
 			if (!m_BlindCache.Rollover (currentDate)) return false;
 		}
 		m_BlindCache.Prune (i2p::util::GetSecondsSinceEpoch ());
+		return true;
+	}
+
+	void NetDb::StartBlindingCachePersistence ()
+	{
+		m_BlindCache.Clear ();
+		m_BlindCachePersistenceActive = true;
+		m_BlindCacheWriteSuppressed = false;
+		m_BlindCachePersistedRevision = 0;
+		m_BlindCacheLastSerializeFailureRevision = ~uint64_t { 0 };
+		if (!m_BlindCache.RolloverToCurrentDate ())
+		{
+			m_BlindCacheWriteSuppressed = true;
+			m_BlindCachePersistedRevision = m_BlindCache.StateRevision ();
+			LogPrint (eLogWarning, "NetDb: Blind cache date rollover failed; persistence disabled");
+			return;
+		}
+		std::vector<uint8_t> bytes;
+		auto wipe = modern::ScopeExit ([&bytes] () noexcept
+		{
+			if (!bytes.empty ())
+				OPENSSL_cleanse (bytes.data (), bytes.size ());
+		});
+		const auto status = ReadBlindCacheStorage (bytes);
+		const uint64_t nowSeconds = i2p::util::GetSecondsSinceEpoch ();
+		BlindCachePersistedLoadResult result;
+		if (status == BlindCacheStorageReadStatus::Absent)
+		{
+			result = m_BlindCache.LoadPersisted ({ }, nowSeconds);
+			if (result.rejected)
+			{
+				m_BlindCache.Clear ();
+				m_BlindCacheWriteSuppressed = true;
+				m_BlindCachePersistedRevision = m_BlindCache.StateRevision ();
+				LogPrint (eLogWarning, "NetDb: Empty blind cache load failed; persistence disabled");
+				return;
+			}
+			m_BlindCachePersistedRevision = result.revision;
+			return;
+		}
+		if (status == BlindCacheStorageReadStatus::Error)
+		{
+			m_BlindCache.Clear ();
+			m_BlindCacheWriteSuppressed = true;
+			m_BlindCachePersistedRevision = m_BlindCache.StateRevision ();
+			LogPrint (eLogWarning, "NetDb: Blind cache read failed; persistence disabled");
+			return;
+		}
+		result = m_BlindCache.LoadPersisted (
+			std::string_view (reinterpret_cast<const char *> (bytes.data ()),
+				bytes.size ()),
+			nowSeconds);
+		const bool invalid = result.rejected || result.malformed
+			|| result.unsupported || result.oversizedLines || result.overflow;
+		if (invalid)
+		{
+			// Fail closed: discard parsed state and never overwrite the
+			// damaged file with a partial replacement during this run.
+			m_BlindCache.Clear ();
+			m_BlindCacheWriteSuppressed = true;
+			m_BlindCachePersistedRevision = m_BlindCache.StateRevision ();
+			LogPrint (eLogWarning, "NetDb: Blind cache persistence disabled: ",
+				result.malformed, " malformed, ", result.unsupported,
+				" unsupported, ", result.oversizedLines, " oversized, ",
+				result.overflow, " overflow");
+			return;
+		}
+		m_BlindCachePersistedRevision = result.revision;
+		if (result.loaded || result.expired)
+			LogPrint (eLogInfo, "NetDb: Loaded ", result.loaded,
+				" blind cache entries (", result.expired, " expired)");
+	}
+
+	void NetDb::StopBlindingCachePersistence ()
+	{
+		// No I/O: the maintenance thread is joined before Stop clears
+		// state, so a stopped or destructor generation cannot write.
+		m_BlindCache.Clear ();
+		m_BlindCachePersistenceActive = false;
+		m_BlindCacheWriteSuppressed = false;
+		m_BlindCachePersistedRevision = 0;
+		m_BlindCacheLastSerializeFailureRevision = ~uint64_t { 0 };
+	}
+
+	bool NetDb::PersistBlindingCacheIfDirty ()
+	{
+		if (!m_BlindCachePersistenceActive || m_BlindCacheWriteSuppressed)
+			return false;
+		const uint64_t expected = m_BlindCache.StateRevision ();
+		if (expected == m_BlindCachePersistedRevision) return false;
+		// Revision and entries are captured together under the cache
+		// lock; serialization, validation and artifact I/O run unlocked.
+		auto snapshot = m_BlindCache.CapturePersistedSnapshot ();
+		if (snapshot.revision == m_BlindCachePersistedRevision) return false;
+		SecureBytes serialized;
+		if (!m_BlindCache.SerializePersisted (snapshot, serialized))
+		{
+			if (m_BlindCacheLastSerializeFailureRevision != snapshot.revision)
+			{
+				m_BlindCacheLastSerializeFailureRevision = snapshot.revision;
+				LogPrint (eLogWarning, "NetDb: Blind cache persistence skipped: "
+					"an entry cannot be represented");
+			}
+			return false;
+		}
+		if (serialized.empty ()
+			|| serialized.size () > BLIND_CACHE_STORAGE_MAX)
+			return false;
+		if (!WriteArtifact (StorageArtifact::BlindCacheFile,
+				BLIND_CACHE_STORAGE_LEAF, serialized.view ()))
+			return false;
+		m_BlindCacheLastSerializeFailureRevision = ~uint64_t { 0 };
+		if (snapshot.revision > m_BlindCachePersistedRevision)
+			m_BlindCachePersistedRevision = snapshot.revision;
 		return true;
 	}
 

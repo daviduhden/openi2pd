@@ -19,6 +19,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <list>
 #include <memory>
@@ -134,6 +135,30 @@ struct NetDbLifecycleTestAccess
 		std::list<std::string> && remove)
 	{
 		database.PersistRouters (std::move (update), std::move (remove));
+	}
+	static void StartBlindingCache (NetDb & database)
+	{
+		database.StartBlindingCachePersistence ();
+	}
+	static bool PersistBlindingCache (NetDb & database)
+	{
+		return database.PersistBlindingCacheIfDirty ();
+	}
+	static bool BlindingCacheActive (const NetDb & database)
+	{
+		return database.m_BlindCachePersistenceActive;
+	}
+	static bool BlindingCacheWriteSuppressed (const NetDb & database)
+	{
+		return database.m_BlindCacheWriteSuppressed;
+	}
+	static uint64_t BlindingCachePersistedRevision (const NetDb & database)
+	{
+		return database.m_BlindCachePersistedRevision;
+	}
+	static uint64_t BlindingCacheRevision (const NetDb & database)
+	{
+		return database.m_BlindCache.StateRevision ();
 	}
 };
 }
@@ -545,6 +570,400 @@ void TestArtifactRoutedPersistence ()
 	database.Stop ();
 	std::filesystem::remove_all (root);
 }
+
+struct BlindingKeyMaterial
+{
+	SigningKeyType type = SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
+	std::array<uint8_t, BLIND_CACHE_SIGNING_KEY_LENGTH> publicKey { };
+};
+
+BlindingKeyMaterial MakeBlindingKey ()
+{
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	auto identity = keys.GetPublic ();
+	assert (identity && identity->IsValid ());
+	const uint8_t * buffer = identity->GetSigningPublicKeyBuffer ();
+	const size_t length = identity->GetSigningPublicKeyLen ();
+	assert (buffer && length == BLIND_CACHE_SIGNING_KEY_LENGTH);
+	BlindingKeyMaterial result;
+	result.type = identity->GetSigningKeyType ();
+	memcpy (result.publicKey.data (), buffer, length);
+	return result;
+}
+
+std::span<const uint8_t> BlindingSpan (const BlindingKeyMaterial & material)
+{
+	return std::span<const uint8_t> (
+		material.publicKey.data (), material.publicKey.size ());
+}
+
+BlindCacheUpdate MakeBlindingUpdate (const BlindingKeyMaterial & material,
+	std::string_view secret, bool secretRequired)
+{
+	BlindCacheUpdate update;
+	update.unblindedKey = { material.type, material.publicKey };
+	update.blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519;
+	update.secretRequired = secretRequired;
+	if (!secret.empty ())
+		update.secret.assign (
+			reinterpret_cast<const uint8_t *> (secret.data ()),
+			secret.size ());
+	update.date = 100;
+	update.expiration = 0;
+	return update;
+}
+
+std::string PersistedBlindingBytes (const BlindCacheUpdate & update)
+{
+	BlindCache cache;
+	assert (cache.Rollover ("20260101"));
+	assert (cache.AddOrUpdate (update));
+	SecureBytes output;
+	assert (cache.SerializePersisted (output));
+	return std::string (output.as_string_view ());
+}
+
+struct BlindCacheStorageRecorder
+{
+	bool present = false;
+	std::string bytes;
+	bool readFailure = false;
+	bool writeResult = true;
+	unsigned reads = 0;
+	unsigned writes = 0;
+	std::function<void ()> onRead;
+	std::function<void ()> onWrite;
+};
+
+class BlindCacheStorageGuard
+{
+public:
+	explicit BlindCacheStorageGuard (BlindCacheStorageRecorder & recorder)
+	{
+		InstallArtifactStorage (
+			[&recorder] (StorageArtifact kind, std::string_view name,
+				std::span<const uint8_t> bytes)
+			{
+				assert (kind == StorageArtifact::BlindCacheFile);
+				assert (name == BLIND_CACHE_STORAGE_LEAF);
+				++recorder.writes;
+				if (recorder.onWrite) recorder.onWrite ();
+				if (!recorder.writeResult) return false;
+				if (bytes.empty ())
+					recorder.bytes.clear ();
+				else
+					recorder.bytes.assign (
+						reinterpret_cast<const char *> (bytes.data ()),
+						bytes.size ());
+				recorder.present = true;
+				return true;
+			},
+			{ },
+			[&recorder] (std::string_view selector, std::span<char> output) -> size_t
+			{
+				assert (selector == BLIND_CACHE_STORAGE_SELECTOR);
+				++recorder.reads;
+				if (recorder.onRead) recorder.onRead ();
+				if (recorder.readFailure) return 0;
+				if (!recorder.present)
+				{
+					const auto marker = BLIND_CACHE_STORAGE_ABSENT;
+					if (output.size () < marker.size ()) return 0;
+					memcpy (output.data (), marker.data (), marker.size ());
+					return marker.size ();
+				}
+				if (recorder.bytes.empty ()
+					|| recorder.bytes.size () > output.size ())
+					return 0;
+				memcpy (output.data (), recorder.bytes.data (),
+					recorder.bytes.size ());
+				return recorder.bytes.size ();
+			});
+	}
+	~BlindCacheStorageGuard () { ClearArtifactStorage (); }
+	BlindCacheStorageGuard (const BlindCacheStorageGuard &) = delete;
+	BlindCacheStorageGuard & operator= (const BlindCacheStorageGuard &) = delete;
+};
+
+void TestBlindingCacheLoadAfterStart ()
+{
+	const auto a = MakeBlindingKey ();
+	const auto update = MakeBlindingUpdate (a, "persist-secret", true);
+	BlindCacheStorageRecorder recorder;
+	recorder.present = true;
+	recorder.bytes = PersistedBlindingBytes (update);
+	BlindCacheStorageGuard guard (recorder);
+	NetDb database;
+	// Constructor and const reads never load or write blind cache data.
+	assert (database.GetBlindingInfoCount () == 0);
+	assert (!database.FindBlindingInfoBySigningKey (a.type, BlindingSpan (a)));
+	assert (recorder.reads == 0 && recorder.writes == 0);
+	assert (!NetDbLifecycleTestAccess::BlindingCacheActive (database));
+	assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+	assert (recorder.writes == 0);
+	NetDbLifecycleTestAccess::StartBlindingCache (database);
+	assert (recorder.reads == 1 && recorder.writes == 0);
+	assert (NetDbLifecycleTestAccess::BlindingCacheActive (database));
+	assert (!NetDbLifecycleTestAccess::BlindingCacheWriteSuppressed (database));
+	auto found = database.FindBlindingInfoBySigningKey (a.type, BlindingSpan (a));
+	assert (found.has_value ());
+	assert (found->secretRequired);
+	assert (found->secret.as_string_view () == "persist-secret");
+	assert (NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database)
+		== NetDbLifecycleTestAccess::BlindingCacheRevision (database));
+	database.Stop ();
+	assert (database.GetBlindingInfoCount () == 0);
+	assert (!NetDbLifecycleTestAccess::BlindingCacheActive (database));
+	assert (recorder.writes == 0);
+}
+
+void TestBlindingCacheAbsentAndSuppression ()
+{
+	{
+		const auto a = MakeBlindingKey ();
+		BlindCacheStorageRecorder recorder;
+		BlindCacheStorageGuard guard (recorder);
+		NetDb database;
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		assert (recorder.reads == 1 && recorder.writes == 0);
+		assert (!NetDbLifecycleTestAccess::BlindingCacheWriteSuppressed (database));
+		assert (database.GetBlindingInfoCount () == 0);
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (a, "absent-secret", true)));
+		assert (NetDbLifecycleTestAccess::BlindingCacheRevision (database)
+			> NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database));
+		assert (NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 1 && recorder.present);
+		assert (NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database)
+			== NetDbLifecycleTestAccess::BlindingCacheRevision (database));
+		database.Stop ();
+	}
+	{
+		const auto a = MakeBlindingKey ();
+		BlindCacheStorageRecorder recorder;
+		recorder.readFailure = true;
+		BlindCacheStorageGuard guard (recorder);
+		NetDb database;
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		assert (recorder.reads == 1);
+		assert (NetDbLifecycleTestAccess::BlindingCacheWriteSuppressed (database));
+		assert (database.GetBlindingInfoCount () == 0);
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (a, "memory-only-secret", true)));
+		assert (database.GetBlindingInfoCount () == 1);
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 0);
+		database.Stop ();
+	}
+	{
+		const auto a = MakeBlindingKey ();
+		BlindCacheStorageRecorder recorder;
+		recorder.present = true;
+		recorder.bytes = "not-a-valid-blind-cache-line\n";
+		BlindCacheStorageGuard guard (recorder);
+		NetDb database;
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		assert (recorder.reads == 1);
+		assert (NetDbLifecycleTestAccess::BlindingCacheWriteSuppressed (database));
+		assert (database.GetBlindingInfoCount () == 0);
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (a, "malformed-secret", true)));
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		database.ClearBlindingInfos ();
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 0);
+		database.Stop ();
+	}
+	{
+		const auto a = MakeBlindingKey ();
+		BlindCacheStorageRecorder recorder;
+		recorder.present = true;
+		recorder.bytes = std::string (BLIND_CACHE_STORAGE_MAX + 1, 'x');
+		BlindCacheStorageGuard guard (recorder);
+		NetDb database;
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		assert (recorder.reads == 1);
+		assert (NetDbLifecycleTestAccess::BlindingCacheWriteSuppressed (database));
+		assert (database.GetBlindingInfoCount () == 0);
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (a, "oversized-secret", true)));
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 0);
+		database.Stop ();
+	}
+}
+
+void TestBlindingCacheCoalescedPersistence ()
+{
+	const auto a = MakeBlindingKey ();
+	const auto b = MakeBlindingKey ();
+	const auto c = MakeBlindingKey ();
+	const auto d = MakeBlindingKey ();
+	BlindCacheStorageRecorder recorder;
+	BlindCacheStorageGuard guard (recorder);
+	NetDb database;
+	NetDbLifecycleTestAccess::StartBlindingCache (database);
+	assert (recorder.reads == 1);
+	assert (database.AddBlindingInfo (MakeBlindingUpdate (a, "secret-a", true)));
+	assert (database.AddBlindingInfo (MakeBlindingUpdate (c, "secret-c", true)));
+	const auto dirty = NetDbLifecycleTestAccess::BlindingCacheRevision (database);
+	assert (dirty > NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database));
+	assert (NetDbLifecycleTestAccess::PersistBlindingCache (database));
+	assert (recorder.writes == 1);
+	assert (NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database)
+		== dirty);
+	assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+	assert (recorder.writes == 1);
+	{
+		BlindCache snapshot;
+		assert (snapshot.Rollover ("20260101"));
+		const auto result = snapshot.LoadPersisted (recorder.bytes, 1700000000);
+		assert (!result.rejected && result.loaded == 2);
+		assert (snapshot.GetBySigningKey (a.type, BlindingSpan (a)));
+		assert (snapshot.GetBySigningKey (c.type, BlindingSpan (c)));
+	}
+
+	// A mutation during artifact I/O must not enter the already
+	// captured snapshot or be lost. The writer runs without the cache
+	// lock held and the successful write advances only to the captured
+	// revision, leaving the newer mutation dirty for the next save.
+	bool mutated = false;
+	recorder.onWrite = [&] ()
+	{
+		if (mutated) return;
+		mutated = true;
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (b, "secret-b", true)));
+		assert (database.GetBlindingInfoCount () >= 1);
+	};
+	assert (database.AddBlindingInfo (MakeBlindingUpdate (d, "secret-d", true)));
+	assert (NetDbLifecycleTestAccess::PersistBlindingCache (database));
+	assert (mutated && recorder.writes == 2);
+	const auto afterSnapshot
+		= NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database);
+	assert (afterSnapshot
+		< NetDbLifecycleTestAccess::BlindingCacheRevision (database));
+	{
+		BlindCache mid;
+		assert (mid.Rollover ("20260101"));
+		const auto result = mid.LoadPersisted (recorder.bytes, 1700000000);
+		assert (!result.rejected && result.loaded == 3);
+		assert (mid.GetBySigningKey (a.type, BlindingSpan (a)));
+		assert (mid.GetBySigningKey (c.type, BlindingSpan (c)));
+		assert (mid.GetBySigningKey (d.type, BlindingSpan (d)));
+		assert (!mid.GetBySigningKey (b.type, BlindingSpan (b)));
+	}
+	recorder.onWrite = nullptr;
+	assert (NetDbLifecycleTestAccess::PersistBlindingCache (database));
+	assert (recorder.writes == 3);
+	assert (NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database)
+		== NetDbLifecycleTestAccess::BlindingCacheRevision (database));
+	{
+		BlindCache finalCache;
+		assert (finalCache.Rollover ("20260101"));
+		const auto result = finalCache.LoadPersisted (recorder.bytes, 1700000000);
+		assert (!result.rejected && result.loaded == 4);
+		assert (finalCache.GetBySigningKey (b.type, BlindingSpan (b)));
+	}
+	assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+	assert (recorder.writes == 3);
+	database.Stop ();
+}
+
+void TestBlindingCacheWriteFailureAndMarker ()
+{
+	{
+		const auto a = MakeBlindingKey ();
+		BlindCacheStorageRecorder recorder;
+		BlindCacheStorageGuard guard (recorder);
+		NetDb database;
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (a, "retry-secret", true)));
+		const auto revision = NetDbLifecycleTestAccess::BlindingCacheRevision (database);
+		recorder.writeResult = false;
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 1);
+		assert (NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database)
+			< revision);
+		recorder.writeResult = true;
+		assert (NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 2);
+		assert (NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database)
+			== revision);
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 2);
+		database.Stop ();
+	}
+	{
+		const auto a = MakeBlindingKey ();
+		BlindCacheStorageRecorder recorder;
+		BlindCacheStorageGuard guard (recorder);
+		NetDb database;
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		// A required-secret marker with no secret bytes cannot be
+		// represented in the Java format; serialization fails closed.
+		assert (database.AddBlindingInfo (MakeBlindingUpdate (a, { }, true)));
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 0);
+		assert (NetDbLifecycleTestAccess::BlindingCachePersistedRevision (database)
+			< NetDbLifecycleTestAccess::BlindingCacheRevision (database));
+		assert (database.GetBlindingInfoCount () == 1);
+		assert (database.RemoveBlindingInfo (a.type, BlindingSpan (a)));
+		assert (NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 1);
+		BlindCache empty;
+		assert (empty.Rollover ("20260101"));
+		const auto result = empty.LoadPersisted (recorder.bytes, 1700000000);
+		assert (!result.rejected && result.loaded == 0);
+		database.Stop ();
+	}
+}
+
+void TestBlindingCacheRestartAndDestructor ()
+{
+	const auto a = MakeBlindingKey ();
+	const auto b = MakeBlindingKey ();
+	BlindCacheStorageRecorder recorder;
+	BlindCacheStorageGuard guard (recorder);
+	{
+		NetDb database;
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (a, "restart-secret", true)));
+		assert (NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == 1);
+		database.Stop ();
+		assert (!NetDbLifecycleTestAccess::BlindingCacheActive (database));
+		assert (database.GetBlindingInfoCount () == 0);
+		const auto writesAfterStop = recorder.writes;
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (b, "stopped-secret", true)));
+		assert (!NetDbLifecycleTestAccess::PersistBlindingCache (database));
+		assert (recorder.writes == writesAfterStop);
+		// Restart clears memory, reloads only persisted contents and
+		// never writes through Stop.
+		NetDbLifecycleTestAccess::StartBlindingCache (database);
+		assert (recorder.reads == 2);
+		assert (database.FindBlindingInfoBySigningKey (a.type, BlindingSpan (a)));
+		assert (!database.FindBlindingInfoBySigningKey (b.type, BlindingSpan (b)));
+		assert (database.GetBlindingInfoCount () == 1);
+		assert (database.AddBlindingInfo (
+			MakeBlindingUpdate (b, "dirty-secret", true)));
+		database.Stop ();
+		assert (recorder.writes == writesAfterStop);
+	}
+	const unsigned writesBeforeDestructor = recorder.writes;
+	{
+		NetDb destructorDatabase;
+		NetDbLifecycleTestAccess::StartBlindingCache (destructorDatabase);
+		assert (destructorDatabase.AddBlindingInfo (
+			MakeBlindingUpdate (a, "destructor-secret", true)));
+	}
+	// The destructor joined no running generation and writes nothing.
+	assert (recorder.writes == writesBeforeDestructor);
+}
 }
 
 int main ()
@@ -564,5 +983,10 @@ int main ()
 	TestStopFlushesUpdatedRouterInfo ();
 	TestArtifactRoutedPersistence ();
 	TestDelegatedCache ();
+	TestBlindingCacheLoadAfterStart ();
+	TestBlindingCacheAbsentAndSuppression ();
+	TestBlindingCacheCoalescedPersistence ();
+	TestBlindingCacheWriteFailureAndMarker ();
+	TestBlindingCacheRestartAndDestructor ();
 	return 0;
 }

@@ -314,6 +314,7 @@ namespace
 		case i2p::data::StorageArtifact::NetworkPlan:
 		case i2p::data::StorageArtifact::Subscriptions:
 		case i2p::data::StorageArtifact::I2PControlCredential:
+		case i2p::data::StorageArtifact::BlindCacheFile:
 			out = { ".", { }, { }, base };
 			return true;
 		case i2p::data::StorageArtifact::SybilBlocklist:
@@ -663,6 +664,7 @@ namespace
 				&& (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
 					|| selector == i2p::data::FAMILY_REFERENCE_LEAF
 					|| selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
+					|| selector == i2p::data::BLIND_CACHE_STORAGE_SELECTOR
 					|| selector == i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR))
 			{
 				const auto absent = selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
@@ -671,7 +673,9 @@ namespace
 							? i2p::data::FAMILY_REFERENCE_ABSENT
 							: (selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
 									? i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT
-									: i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT));
+									: (selector == i2p::data::BLIND_CACHE_STORAGE_SELECTOR
+											? i2p::data::BLIND_CACHE_STORAGE_ABSENT
+											: i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT)));
 				bytes.assign (absent.begin (), absent.end ());
 				return true;
 			}
@@ -728,6 +732,9 @@ namespace
 			if (selector == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF
 				&& equalsAbsent (i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT))
 				return false;
+			if (selector == i2p::data::BLIND_CACHE_STORAGE_SELECTOR
+				&& equalsAbsent (i2p::data::BLIND_CACHE_STORAGE_ABSENT))
+				return false;
 			if (selector == i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR
 				&& equalsAbsent (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT))
 				return false;
@@ -773,9 +780,11 @@ namespace
 
 		~PendingArtifact ()
 		{
+			// Blind-cache entries may contain secret auth material.
 			if (kind == static_cast<uint8_t> (i2p::data::StorageArtifact::GarlicTags)
 				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::TunnelIdentity)
-				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::I2PControlCredential))
+				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::I2PControlCredential)
+				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::BlindCacheFile))
 			{
 				volatile char * p = data.get ();
 				for (size_t i = 0; i < used; ++i) p[i] = 0;
@@ -861,6 +870,7 @@ bool IsKnownArtifactKind (uint8_t kind)
 	case i2p::data::StorageArtifact::I2PControlCredential:
 	case i2p::data::StorageArtifact::SybilBlocklist:
 	case i2p::data::StorageArtifact::SybilReport:
+	case i2p::data::StorageArtifact::BlindCacheFile:
 	case i2p::data::StorageArtifact::DestinationKeys: return true;
 	}
 	return false;
@@ -885,7 +895,8 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::TrafficArchive:
 	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions:
-	case i2p::data::StorageArtifact::I2PControlCredential: return ".";
+	case i2p::data::StorageArtifact::I2PControlCredential:
+	case i2p::data::StorageArtifact::BlindCacheFile: return ".";
 	}
 	return nullptr;
 }
@@ -925,6 +936,8 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 	case i2p::data::StorageArtifact::TrafficArchive: return name == i2p::data::TRAFFIC_ARCHIVE_LEAF;
 	case i2p::data::StorageArtifact::I2PControlCredential:
 		return name == i2p::data::I2P_CONTROL_CREDENTIAL_LEAF;
+	case i2p::data::StorageArtifact::BlindCacheFile:
+		return name == i2p::data::BLIND_CACHE_STORAGE_LEAF;
 	case i2p::data::StorageArtifact::SybilBlocklist:
 		return name == i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF;
 	case i2p::data::StorageArtifact::SybilReport:

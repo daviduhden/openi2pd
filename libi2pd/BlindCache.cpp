@@ -7,10 +7,10 @@
  * Implements the bounded blind-data cache: forward unblinded-key and
  * destination-hash lookups, current-day reverse store-hash lookup,
  * explicit UTC-day rollover and deterministic eviction, plus a pure
- * bounded line codec for later persistence. Crypto and derivation
- * always run outside the cache lock; secret-sensitive output stays
- * in SecureBytes. This translation unit performs no file I/O or
- * logging.
+ * bounded line codec for the NetDb persistence lifecycle. Crypto and
+ * derivation always run outside the cache lock; secret-sensitive
+ * output stays in SecureBytes. This translation unit performs no
+ * file I/O or logging.
  */
 
 #include <algorithm>
@@ -989,8 +989,14 @@ namespace data
 
 	bool BlindCache::SerializePersisted (SecureBytes & output) const
 	{
+		return SerializePersisted (CapturePersistedSnapshot (), output);
+	}
+
+	bool BlindCache::SerializePersisted (
+		const BlindCachePersistedSnapshot & snapshot, SecureBytes & output) const
+	{
 		output.clear ();
-		const auto entries = Snapshot ();
+		const auto & entries = snapshot.entries;
 		if (entries.size () > MAX_ENTRIES) return false;
 		try
 		{
@@ -1006,6 +1012,7 @@ namespace data
 						!= SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519
 					|| !IsValidSecretMarker (entry.secretRequired,
 						entry.secret.size ())
+					|| (entry.secretRequired && entry.secret.empty ())
 					|| !IsValidAuth (entry.authType,
 						entry.authKey.view ()))
 					return false;
@@ -1237,6 +1244,7 @@ namespace data
 			m_NextSequence = sequence;
 			++m_Generation;
 			++m_StateRevision;
+			counts.revision = m_StateRevision;
 			return counts;
 		}
 		result.rejected = true;
@@ -1249,14 +1257,20 @@ namespace data
 		return m_StateRevision;
 	}
 
+	BlindCachePersistedSnapshot BlindCache::CapturePersistedSnapshot () const
+	{
+		BlindCachePersistedSnapshot result;
+		std::lock_guard lock (m_Mutex);
+		result.revision = m_StateRevision;
+		result.entries.reserve (m_Entries.size ());
+		for (const auto & item : m_Entries)
+			result.entries.push_back (item.second.snapshot);
+		return result;
+	}
+
 	std::vector<BlindCacheEntry> BlindCache::Snapshot () const
 	{
-		std::lock_guard lock (m_Mutex);
-		std::vector<BlindCacheEntry> result;
-		result.reserve (m_Entries.size ());
-		for (const auto & item : m_Entries)
-			result.push_back (item.second.snapshot);
-		return result;
+		return CapturePersistedSnapshot ().entries;
 	}
 
 	size_t BlindCache::Size () const

@@ -31,6 +31,7 @@
 #include "privsep/Channel.h"
 #include "privsep/Protocol.h"
 #include "privsep/Network.h"
+#include "PersistentStorage.h"
 
 using namespace i2p::privsep;
 
@@ -639,6 +640,13 @@ int main ()
 		auto decodedRead = DecodeReadPrivateInput (*privateRead);
 		assert (decodedRead && decodedRead->generation == 5 && decodedRead->offset == 0
 			&& decodedRead->kind == 23 && decodedRead->name == sybilSelector);
+		const std::string blindSelector (i2p::data::BLIND_CACHE_STORAGE_SELECTOR);
+		auto blindRead = EncodeReadPrivateInput (5, 0, 24, blindSelector);
+		assert (blindRead.has_value ());
+		auto decodedBlindRead = DecodeReadPrivateInput (*blindRead);
+		assert (decodedBlindRead && decodedBlindRead->generation == 5
+			&& decodedBlindRead->offset == 0 && decodedBlindRead->kind == 24
+			&& decodedBlindRead->name == blindSelector);
 		assert (!EncodeReadPrivateInput (0, 0, 23, sybilSelector).has_value ());
 		assert (!EncodeReadPrivateInput (5, 0, 23,
 			std::string (MAX_PRIVATE_INPUT_SELECTOR_SIZE + 1, 'a')).has_value ());

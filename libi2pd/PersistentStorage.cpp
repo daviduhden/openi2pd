@@ -19,6 +19,7 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <openssl/crypto.h>
 #include <string>
 #include <utility>
 #include <vector>
@@ -51,7 +52,7 @@ namespace
 	// a failing worker cannot turn a persistence pass into unbounded log
 	// output.
 	constexpr uint64_t ARTIFACT_LOG_INTERVAL_MS = 60 * 1000;
-	std::array<std::atomic<uint64_t>, 16> artifactLogNotBefore { };
+	std::array<std::atomic<uint64_t>, 17> artifactLogNotBefore { };
 
 	uint64_t SteadyMilliseconds ()
 	{
@@ -80,6 +81,7 @@ namespace
 		case StorageArtifact::I2PControlCredential: return 13;
 		case StorageArtifact::SybilBlocklist: return 14;
 		case StorageArtifact::SybilReport: return 15;
+		case StorageArtifact::BlindCacheFile: return 16;
 		}
 		return 0;
 	}
@@ -103,6 +105,7 @@ namespace
 		case StorageArtifact::I2PControlCredential:
 		case StorageArtifact::SybilBlocklist:
 		case StorageArtifact::SybilReport:
+		case StorageArtifact::BlindCacheFile:
 		case StorageArtifact::DestinationKeys: return true;
 		}
 		return false;
@@ -459,7 +462,8 @@ namespace
 		case StorageArtifact::TrafficArchive:
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions:
-		case StorageArtifact::I2PControlCredential: return i2p::fs::DataDirPath (encoded);
+		case StorageArtifact::I2PControlCredential:
+		case StorageArtifact::BlindCacheFile: return i2p::fs::DataDirPath (encoded);
 		case StorageArtifact::SybilBlocklist:
 			return i2p::fs::DataDirPath (SYBIL_STORAGE_DIR, encoded);
 		case StorageArtifact::SybilReport:
@@ -494,10 +498,12 @@ namespace
 				return false;
 		}
 		const std::string_view contents (bytes.empty () ? "" : reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
-		// Destination keys and the credential artifact are secret
-		// material: the direct fallback keeps the private mode the
-		// worker uses and replaces the file atomically.
-		if (kind == StorageArtifact::DestinationKeys || kind == StorageArtifact::I2PControlCredential
+		// Destination keys, credentials and blind-cache data are secret
+		// material: the direct path keeps the private mode the worker
+		// uses and replaces the file atomically.
+		if (kind == StorageArtifact::DestinationKeys
+			|| kind == StorageArtifact::I2PControlCredential
+			|| kind == StorageArtifact::BlindCacheFile
 			|| UsesArtifactChunks (kind))
 			return i2p::fs::AtomicWritePrivate (path, contents);
 		return i2p::fs::AtomicWrite (path, contents);
@@ -532,19 +538,22 @@ namespace
 			const auto status = std::filesystem::symlink_status (target, ec);
 			if (status.type () == std::filesystem::file_type::not_found) return true;
 			if (ec || !std::filesystem::is_regular_file (status)
-				|| std::filesystem::hard_link_count (target, ec) != 1 || ec)
+				|| std::filesystem::hard_link_count (target, ec)
+					!= std::uintmax_t { 1 } || ec)
 				return false;
 			return std::filesystem::remove (target, ec) && !ec;
 #endif
 		}
 		if (kind == StorageArtifact::TrafficArchive || kind == StorageArtifact::FamilyReference
-			|| kind == StorageArtifact::I2PControlCredential)
+			|| kind == StorageArtifact::I2PControlCredential
+			|| kind == StorageArtifact::BlindCacheFile)
 		{
 			std::error_code ec;
 			const auto status = std::filesystem::symlink_status (path, ec);
 			if (status.type () == std::filesystem::file_type::not_found) return true;
 			if (ec || !std::filesystem::is_regular_file (status)
-				|| std::filesystem::hard_link_count (path, ec) != 1 || ec) return false;
+				|| std::filesystem::hard_link_count (path, ec)
+					!= std::uintmax_t { 1 } || ec) return false;
 		}
 		else if (!i2p::fs::Exists (path)) return true;
 		return i2p::fs::Remove (path);
@@ -616,6 +625,7 @@ const char * StorageArtifactName (StorageArtifact kind)
 	case StorageArtifact::I2PControlCredential: return "i2pcontrol-credential";
 	case StorageArtifact::SybilBlocklist: return "sybil-blocklist";
 	case StorageArtifact::SybilReport: return "sybil-report";
+	case StorageArtifact::BlindCacheFile: return "blind-cache";
 	case StorageArtifact::NetworkPlan: return "network-plan";
 	case StorageArtifact::Subscriptions: return "subscriptions";
 	}
@@ -636,6 +646,7 @@ bool IsValidArtifactName (StorageArtifact kind, std::string_view name)
 	case StorageArtifact::FamilyReference: return name == FAMILY_REFERENCE_LEAF;
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF;
 	case StorageArtifact::I2PControlCredential: return name == I2P_CONTROL_CREDENTIAL_LEAF;
+	case StorageArtifact::BlindCacheFile: return name == BLIND_CACHE_STORAGE_LEAF;
 	case StorageArtifact::SybilBlocklist: return name == SYBIL_STORAGE_BLOCKLIST_LEAF;
 	case StorageArtifact::SybilReport: return IsCanonicalSybilStorageReportName (name);
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1";
@@ -668,6 +679,112 @@ std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char>
 	if (!policy.kind || output.empty () || output.size () > policy.limit) return 0;
 	const auto count = reader (name, output);
 	return count <= output.size () ? count : 0;
+}
+BlindCacheStorageReadStatus ReadBlindCacheStorage (std::vector<uint8_t> & bytes)
+{
+	if (!bytes.empty ()) OPENSSL_cleanse (bytes.data (), bytes.size ());
+	bytes.clear ();
+	std::vector<char> scratch (BLIND_CACHE_STORAGE_MAX + 1);
+	auto wipe = i2p::modern::ScopeExit ([&scratch] () noexcept
+		{ OPENSSL_cleanse (scratch.data (), scratch.size ()); });
+	if (auto count = ReadDelegatedInput (BLIND_CACHE_STORAGE_SELECTOR,
+			std::span<char> (scratch.data (), BLIND_CACHE_STORAGE_MAX)))
+	{
+		if (!*count || *count > BLIND_CACHE_STORAGE_MAX)
+			return BlindCacheStorageReadStatus::Error;
+		const std::string_view data (scratch.data (), *count);
+		if (data == BLIND_CACHE_STORAGE_ABSENT)
+			return BlindCacheStorageReadStatus::Absent;
+		bytes.assign (scratch.begin (), scratch.begin () + *count);
+		return BlindCacheStorageReadStatus::Loaded;
+	}
+	// Direct read only runs in direct mode: ReadDelegatedInput returned
+	// nullopt. Any present delegated capability without a reader was
+	// refused above.
+	const std::string path = i2p::fs::DataDirPath (BLIND_CACHE_STORAGE_LEAF);
+#ifndef _WIN32
+	const int file = ::open (path.c_str (),
+		O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+	if (file < 0)
+		return errno == ENOENT ? BlindCacheStorageReadStatus::Absent
+							   : BlindCacheStorageReadStatus::Error;
+	auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
+	struct stat before { };
+	if (::fstat (file, &before) != 0 || !S_ISREG (before.st_mode)
+		|| before.st_nlink != 1
+		|| (before.st_uid != ::geteuid () && before.st_uid != 0)
+		|| (before.st_mode & 0077) || before.st_size <= 0
+		|| before.st_size > static_cast<off_t> (BLIND_CACHE_STORAGE_MAX))
+		return BlindCacheStorageReadStatus::Error;
+	size_t used = 0;
+	while (used < scratch.size ())
+	{
+		const auto count = ::read (file, scratch.data () + used, scratch.size () - used);
+		if (count < 0 && errno == EINTR) continue;
+		if (count < 0) return BlindCacheStorageReadStatus::Error;
+		if (count == 0) break;
+		used += static_cast<size_t> (count);
+	}
+	if (used == 0 || used > BLIND_CACHE_STORAGE_MAX
+		|| used != static_cast<size_t> (before.st_size))
+		return BlindCacheStorageReadStatus::Error;
+	struct stat after { };
+	if (::fstat (file, &after) != 0 || after.st_dev != before.st_dev
+		|| after.st_ino != before.st_ino || after.st_size != before.st_size
+		|| after.st_nlink != 1
+		|| (after.st_uid != ::geteuid () && after.st_uid != 0)
+		|| (after.st_mode & 0077)
+#ifdef __APPLE__
+		|| after.st_mtimespec.tv_sec != before.st_mtimespec.tv_sec
+		|| after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec
+		|| after.st_ctimespec.tv_sec != before.st_ctimespec.tv_sec
+		|| after.st_ctimespec.tv_nsec != before.st_ctimespec.tv_nsec
+#else
+		|| after.st_mtim.tv_sec != before.st_mtim.tv_sec
+		|| after.st_mtim.tv_nsec != before.st_mtim.tv_nsec
+		|| after.st_ctim.tv_sec != before.st_ctim.tv_sec
+		|| after.st_ctim.tv_nsec != before.st_ctim.tv_nsec
+#endif
+	)
+		return BlindCacheStorageReadStatus::Error;
+#else
+	const auto widePath = std::filesystem::path (path).wstring ();
+	const HANDLE file = CreateFileW (widePath.c_str (), GENERIC_READ, FILE_SHARE_READ,
+		nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	if (file == INVALID_HANDLE_VALUE)
+	{
+		const auto error = GetLastError ();
+		return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+			? BlindCacheStorageReadStatus::Absent
+			: BlindCacheStorageReadStatus::Error;
+	}
+	auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { CloseHandle (file); });
+	BY_HANDLE_FILE_INFORMATION before { };
+	if (GetFileType (file) != FILE_TYPE_DISK
+		|| !GetFileInformationByHandle (file, &before)
+		|| (before.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+		|| before.nNumberOfLinks != 1 || before.nFileSizeHigh || !before.nFileSizeLow
+		|| before.nFileSizeLow > BLIND_CACHE_STORAGE_MAX
+		|| !i2p::fs::IsPrivateLeaseInput (file))
+		return BlindCacheStorageReadStatus::Error;
+	DWORD count = 0;
+	if (!ReadFile (file, scratch.data (), static_cast<DWORD> (scratch.size ()), &count, nullptr)
+		|| !count || count > BLIND_CACHE_STORAGE_MAX || count != before.nFileSizeLow)
+		return BlindCacheStorageReadStatus::Error;
+	BY_HANDLE_FILE_INFORMATION after { };
+	if (!GetFileInformationByHandle (file, &after) || after.nNumberOfLinks != 1
+		|| after.nFileSizeHigh || after.nFileSizeLow != count
+		|| (after.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+		|| !i2p::fs::IsPrivateLeaseInput (file))
+		return BlindCacheStorageReadStatus::Error;
+	const size_t used = static_cast<size_t> (count);
+#endif
+	// A stored absence marker cannot spoof a missing leaf.
+	const std::string_view data (scratch.data (), used);
+	if (data == BLIND_CACHE_STORAGE_ABSENT)
+		return BlindCacheStorageReadStatus::Error;
+	bytes.assign (scratch.begin (), scratch.begin () + used);
+	return BlindCacheStorageReadStatus::Loaded;
 }
 void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader,
 	ArtifactLister lister)

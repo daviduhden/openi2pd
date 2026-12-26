@@ -89,6 +89,8 @@ namespace data
 	const int NETDB_NEXT_DAY_LEASESET_THRESHOLD = 10; // in minutes
 	const int NETDB_MIN_PERSIST_INTERVAL = 15; // 15 secs in seconds
 	const int NETDB_MAX_PERSIST_INTERVAL = 7200; // 2 hours in seconds
+	// Coalesced blind-cache persistence tick on the netDb thread.
+	constexpr uint64_t NETDB_BLIND_CACHE_PERSIST_INTERVAL_MS = 1000;
 	// Java LookupThrottler: a floodfill serves more lookups than an
 	// ordinary router. Both limits share the same 120-second
 	// per-reply-tunnel window.
@@ -881,6 +883,15 @@ namespace data
 		// Roll the blind cache to the current UTC day and drop expired
 		// entries. Returns false only when the date rollover fails.
 		bool SyncBlindingCache () const;
+		// Blind-cache persistence lifecycle. Start loads the fixed
+		// artifact only after storage readiness and fails closed to a
+		// memory-only cache on read or parse damage. Stop clears memory
+		// and tracking without I/O. Persist captures a revisioned
+		// snapshot and writes outside the cache lock; it runs only on
+		// the active netDb maintenance generation.
+		void StartBlindingCachePersistence ();
+		void StopBlindingCachePersistence ();
+		bool PersistBlindingCacheIfDirty ();
 		// Check the expected shard under the storage lock. Release
 		// it before calling the data worker or parsing the record.
 		std::shared_ptr<RouterInfo> ReadStoredRouterInfo (const std::string & path, const std::string & ident);
@@ -1077,10 +1088,17 @@ namespace data
 		mutable std::mutex m_RequestsMutex;
 		std::shared_ptr<NetDbRequests> m_Requests;
 
-		// Memory-only bounded blind-data cache. BlindCache owns its own
-		// leaf mutex and never persists; NetDb only performs lazy UTC
-		// rollover/prune outside every netDb container lock.
+		// Bounded blind-data cache. BlindCache owns its leaf mutex and
+		// never performs I/O; NetDb performs lazy UTC rollover/prune,
+		// Start-time load and coalesced maintenance persistence outside
+		// every netDb container lock. Persistence fields below are
+		// touched only by the lifecycle owner under m_LifecycleMutex
+		// and by the joined netDb maintenance thread.
 		mutable BlindCache m_BlindCache;
+		bool m_BlindCachePersistenceActive = false;
+		bool m_BlindCacheWriteSuppressed = false;
+		uint64_t m_BlindCachePersistedRevision = 0;
+		uint64_t m_BlindCacheLastSerializeFailureRevision = ~uint64_t { 0 };
 
 		// Start()/Stop() may run on different threads (daemon and
 		// I2PControl).

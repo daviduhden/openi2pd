@@ -283,6 +283,67 @@ int main (int argc, char ** argv)
 		assert (::chmod (path.c_str (), 0600) == 0);
 	};
 	{
+		const auto kind = StorageArtifact::BlindCacheFile;
+		const auto name = std::string (i2p::data::BLIND_CACHE_STORAGE_LEAF);
+		const auto marker = i2p::data::BLIND_CACHE_STORAGE_ABSENT;
+		const auto path = root / name;
+		std::vector<char> record (i2p::data::BLIND_CACHE_STORAGE_MAX);
+		const auto readPrivate = [&] ()
+		{ return client.ReadPrivate (name, std::span<char> (record)); };
+		assert (readPrivate () == marker.size ());
+		assert (std::string_view (record.data (), marker.size ()) == marker);
+		assert (!client.Write (kind, "router.blindcache", Bytes (1, 10)));
+		assert (!client.Write (kind, "../router.blindcache.dat", Bytes (1, 10)));
+		assert (!client.Write (kind, name, {}));
+		assert (!client.Write (kind, name,
+			Bytes (1, i2p::data::BLIND_CACHE_STORAGE_MAX + 1)));
+		const auto payload = Bytes (26, 40000);
+		assert (client.Write (kind, name, payload));
+		struct stat status { };
+		assert (::stat (path.c_str (), &status) == 0);
+		assert ((status.st_mode & 0777) == 0600);
+		assert (status.st_nlink == 1);
+		std::vector<uint8_t> read;
+		assert (ReadBack (path, read) && read == payload);
+		assert (readPrivate () == payload.size ());
+		assert (std::equal (payload.begin (), payload.end (), record.begin (),
+			[] (uint8_t left, char right)
+			{ return left == static_cast<uint8_t> (right); }));
+		assert (!::chmod (path.c_str (), 0644));
+		std::fill (record.begin (), record.end (), 'x');
+		assert (!readPrivate ());
+		assert (std::all_of (record.begin (), record.end (),
+			[] (char byte) { return byte == '\0'; }));
+		assert (!::chmod (path.c_str (), 0600));
+		assert (client.Remove (kind, name));
+		assert (!std::filesystem::exists (path));
+		assert (readPrivate () == marker.size ());
+		// A stored marker, zero-size file, symlink or hardlink is refused.
+		writePrivate (path, marker);
+		std::fill (record.begin (), record.end (), 'x');
+		assert (!readPrivate ());
+		assert (std::all_of (record.begin (), record.end (),
+			[] (char byte) { return byte == '\0'; }));
+		assert (client.Remove (kind, name));
+		writePrivate (path, "");
+		assert (!readPrivate ());
+		assert (client.Remove (kind, name));
+		std::filesystem::create_symlink ("absent", path);
+		assert (!client.Write (kind, name, payload));
+		assert (!readPrivate ());
+		std::filesystem::remove (path);
+		assert (client.Write (kind, name, payload));
+		std::filesystem::create_hard_link (path, root / "blindcache-alias");
+		std::fill (record.begin (), record.end (), 'x');
+		assert (!readPrivate ());
+		assert (std::all_of (record.begin (), record.end (),
+			[] (char byte) { return byte == '\0'; }));
+		assert (!client.Remove (kind, name));
+		std::filesystem::remove (root / "blindcache-alias");
+		assert (client.Remove (kind, name));
+		assert (!std::filesystem::exists (path));
+	}
+	{
 		const auto kind = StorageArtifact::SybilBlocklist;
 		const auto name = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF);
 		const auto selector = std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR);

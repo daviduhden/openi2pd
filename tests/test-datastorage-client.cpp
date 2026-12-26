@@ -155,6 +155,25 @@ int main (int argc, char ** argv)
 		assert (std::string_view (record.data (), marker.size ()) == marker);
 	}
 
+	// The fixed blind-cache leaf shares chunked framing and the same
+	// generation-fenced client with a single absence marker.
+	{
+		const auto blindName = std::string (i2p::data::BLIND_CACHE_STORAGE_LEAF);
+		const auto blind = Bytes (22, 20000);
+		assert (client.Write (StorageArtifact::BlindCacheFile, blindName, blind));
+		assert (client.LastStatus () == DataStorageStatus::Ok);
+		std::vector<char> record (i2p::data::BLIND_CACHE_STORAGE_MAX);
+		assert (client.ReadPrivate (blindName, std::span<char> (record)) == blind.size ());
+		assert (std::equal (blind.begin (), blind.end (), record.begin (),
+			[] (uint8_t left, char right)
+			{ return left == static_cast<uint8_t> (right); }));
+		assert (client.Remove (StorageArtifact::BlindCacheFile, blindName));
+		const auto marker = i2p::data::BLIND_CACHE_STORAGE_ABSENT;
+		assert (client.ReadPrivate (blindName, std::span<char> (record))
+			== marker.size ());
+		assert (std::string_view (record.data (), marker.size ()) == marker);
+	}
+
 	// Sybil artifacts use chunked writes and the report lister shares
 	// the same generation-fenced client.
 	{
