@@ -17,3 +17,4 @@ current stable and security-supported release under the openi2pd name;
 version 4.0.0 was the first stable release under this name. No version
 branches are maintained; fixes are delivered through new immutable
 `vX.Y.Z` tags on validated `main` commits.
+The 4.2.0 source version is pending release validation.

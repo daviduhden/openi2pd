@@ -12,8 +12,8 @@ Documents responsible vulnerability disclosure and supported versions.
 ## Supported versions
 
 Security fixes are developed and integrated on the `main` branch. The
-current stable product version is `4.1.0`, as defined in
-`libi2pd/version.h` and mirrored in the release metadata.
+current stable release is `4.1.0`. The `4.2.0` version in
+`libi2pd/version.h` identifies the next build under review.
 
 | Version / branch | Security updates |
 | --- | --- |

@@ -7,6 +7,13 @@ openi2pd: Build regressions.
 
 # Build and runtime regressions
 
+## 4.2.0 release gates
+
+Track [TF-1010](ci/TEST-FAILURES.md) through the repeated sanitizer
+failure and the subsequent lifetime correction. The Android service
+fixture and Homebrew Linux ARM64 exit 132 also require fresh evidence.
+A successful install does not establish that the installed command ran.
+
 ## December 26 static follow-up
 
 - AND-DEC26 corrects the [Android service fixture](ci/TEST-FAILURES.md).

@@ -104,6 +104,11 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+Publish Java destination addresses before starting a one-hop server
+that needs the native peer. Keep final tunnel readiness separate.
+Inspect the network namespace, privilege drop and exact proxy refusal
+codes in both mixed jobs before accepting a negative result.
+
 - DatabaseLookup bit 0 requires a nonzero TunnelId. DatabaseStore
   with a reply token encodes zero for an intentional direct route.
   Test the absent route and a supplied invalid tunnel separately.

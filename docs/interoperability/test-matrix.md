@@ -7,6 +7,13 @@ openi2pd: interoperability test matrix.
 
 # Test matrix
 
+The 4.2.0 Linux dispatch must select `java_mixed_interop=true`.
+Keep separate results per OpenSSL major for the mixed router job and
+the [tunnel and proxy cases](../../tests/interop/README.md).
+The first Java destination marker only permits peer startup. Require
+all six end-to-end transfers, twelve specific refusals and the final
+success marker. These cases do not cover Java I2PSnark transfer.
+
 Every scenario is prepared for supervisor-approved manual CI. No
 execution is implied by this table.
 

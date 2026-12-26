@@ -9,6 +9,9 @@ Documents repository security features, local configuration and administrator ac
 
 # GitHub security integration
 
+The planned `v4.2.0` tag has no release evidence yet. Preserve
+the published tag and APK signing history during preparation.
+
 This page records the audited GitHub security configuration and the local
 integration added to the repository. Local configuration is versioned here;
 repository settings that require an administrator are listed separately and
