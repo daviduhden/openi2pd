@@ -92,12 +92,138 @@ namespace transport
 	// expires; stale evidence must not be averaged with a later report.
 	const uint64_t SSU2_TIME_OFFSET_PENDING_TIMEOUT = 10 * 60 * 1000; // milliseconds
 
+	// SSU2 firewall keepalive policy mirrors Java ExpirePeerEvent: while a
+	// family is Unknown/Firewalled, ping a fixed slice of established
+	// sessions only when neither activity nor a previous firewall ping
+	// occurred within the cutoff. The ping path never updates session
+	// activity, so idle termination remains authoritative.
+	constexpr uint64_t SSU2_FIREWALL_PING_WINDOW_MS = 30 * 1000;
+	constexpr uint64_t SSU2_FIREWALL_PING_CUTOFF_MS = SSU2_FIREWALL_PING_WINDOW_MS / 2;
+	constexpr unsigned SSU2_FIREWALL_KEEPALIVE_SLICES = 4;
+	constexpr int SSU2_FIREWALL_KEEPALIVE_SHORT_INTERVAL_MS = 3000;
+	constexpr int SSU2_FIREWALL_KEEPALIVE_LONG_INTERVAL_MS = 25 * 1000;
+	constexpr int SSU2_FIREWALL_KEEPALIVE_INITIAL_DELAY_MS = 25 * 1000;
+	constexpr size_t SSU2_FIREWALL_KEEPALIVE_MAX_PER_TICK = 256;
+	constexpr size_t SSU2_FIREWALL_KEEPALIVE_LOW_CAPACITY_PERCENT = 33;
+
+	/// Unknown and Firewalled need mapping keepalives; OK, Proxy, Mesh and
+	/// Stan do not. Pure status mapping used by both family gates.
+	constexpr bool ShouldPingSSU2Firewall (i2p::RouterStatus status) noexcept
+	{
+		return status == eRouterStatusUnknown || status == eRouterStatusFirewalled;
+	}
+
+	/// A family participates only when its SSU2 socket/worker port is open
+	/// and its own reachability status still needs firewall detection.
+	constexpr bool IsSSU2FirewallPingFamilyActive (i2p::RouterStatus status, uint16_t listenPort) noexcept
+	{
+		return listenPort > 0 && ShouldPingSSU2Firewall (status);
+	}
+
+	/// Four slices: one quarter of sessions per firewall loop, keyed by a
+	/// stable per-session value such as the connection ID.
+	constexpr bool IsSSU2FirewallPingSlice (uint64_t runCount, uint64_t sliceKey) noexcept
+	{
+		return ((runCount ^ sliceKey) & 3) == 0;
+	}
+
+	/// Strict cutoff: equality is still inside the recent interval, so
+	/// neither ordinary activity nor a previous firewall ping may equal
+	/// now - cutoff. now <= cutoff never selects (Java signed comparison).
+	constexpr bool IsSSU2FirewallPingCutoffReached (uint64_t lastMs, uint64_t nowMs) noexcept
+	{
+		return nowMs > SSU2_FIREWALL_PING_CUTOFF_MS && lastMs < nowMs - SSU2_FIREWALL_PING_CUTOFF_MS;
+	}
+
+	/// Approximate Java haveCapacity(33): low capacity once at least 33%
+	/// of the configured SSU2 session budget is occupied.
+	constexpr bool IsSSU2FirewallKeepAliveLowCapacity (size_t occupied, size_t limit) noexcept
+	{
+		if (!limit) return true;
+		return occupied >= limit * SSU2_FIREWALL_KEEPALIVE_LOW_CAPACITY_PERCENT / 100;
+	}
+
+	/// Short loops refresh mappings quickly; long loops idle otherwise.
+	constexpr int GetSSU2FirewallKeepAliveIntervalMs (
+		bool shouldPingFirewall, bool lowCapacity, bool floodfill) noexcept
+	{
+		return (shouldPingFirewall || lowCapacity || floodfill) ? SSU2_FIREWALL_KEEPALIVE_SHORT_INTERVAL_MS
+																: SSU2_FIREWALL_KEEPALIVE_LONG_INTERVAL_MS;
+	}
+
+	/// Global skip while offline, proxied, route-restricted or in limited
+	/// connectivity. The server supplies snapshots of those global flags.
+	constexpr bool ShouldRunSSU2FirewallKeepAlive (
+		bool online, bool proxy, bool restricted, bool limitedConnectivity) noexcept
+	{
+		return online && !proxy && !restricted && !limitedConnectivity;
+	}
+
+	/// Single-IPv4 firewall ping collapse. Enabled only for active IPv4
+	/// firewall pinging outside symmetric NAT (a stale true value still
+	/// disables conservatively), with a known published SSU2 v4 address
+	/// whose valid v4 host and positive port exactly equal the listening
+	/// port. Configuration or requested-port fallbacks are never used.
+	inline bool ShouldCollapseSSU2IPv4FirewallPing (bool shouldPingFirewall, bool symmetricNat,
+		const i2p::data::RouterInfo::Address * address, uint16_t listenPort) noexcept
+	{
+		if (!shouldPingFirewall || symmetricNat || !listenPort || !address) return false;
+		if (address->transportStyle != i2p::data::RouterInfo::eTransportSSU2) return false;
+		if (!address->published || address->port <= 0 || address->port != static_cast<int> (listenPort))
+			return false;
+		return address->host.is_v4 () && !address->host.is_unspecified ();
+	}
+
+	/// Pure inputs for one session's firewall-keepalive eligibility.
+	/// The server gathers these on the SSU2 service thread and rechecks
+	/// live session state; the predicate touches no mutable global state.
+	struct SSU2FirewallKeepAliveCandidate
+	{
+		uint64_t runCount = 0;
+		uint64_t sliceKey = 0;
+		uint64_t nowMs = 0;
+		uint64_t lastActivityMs = 0;
+		uint64_t lastFirewallPingMs = 0;
+		uint16_t familyPort = 0;
+		i2p::RouterStatus familyStatus = eRouterStatusUnknown;
+		bool isV4 = false;
+		bool established = false;
+		bool expired = false;
+		bool terminated = false;
+		bool closing = false;
+		bool migrating = false;
+		bool retiredByBan = false;
+		bool blocked = false;
+		bool operatorBanned = false;
+		bool runtimeBanned = false;
+		bool ipBanned = false;
+		bool endpointPresent = false;
+		bool pingedIPv4 = false;
+	};
+
+	/// One bounded-keepalive eligibility decision. IPv6 peers remain
+	/// eligible after an IPv4 ping; only IPv4 peers consume that quota.
+	constexpr bool ShouldPingSSU2FirewallSession (const SSU2FirewallKeepAliveCandidate & candidate) noexcept
+	{
+		if (!candidate.established || candidate.expired || candidate.terminated || candidate.closing
+			|| candidate.migrating || candidate.retiredByBan || candidate.blocked || candidate.operatorBanned
+			|| candidate.runtimeBanned || candidate.ipBanned || !candidate.endpointPresent)
+			return false;
+		if (!IsSSU2FirewallPingFamilyActive (candidate.familyStatus, candidate.familyPort)) return false;
+		if (candidate.isV4 && candidate.pingedIPv4) return false;
+		if (!IsSSU2FirewallPingSlice (candidate.runCount, candidate.sliceKey)) return false;
+		if (!IsSSU2FirewallPingCutoffReached (candidate.lastActivityMs, candidate.nowMs)) return false;
+		if (!IsSSU2FirewallPingCutoffReached (candidate.lastFirewallPingMs, candidate.nowMs)) return false;
+		return true;
+	}
+
 	/// UDP transport manager and socket owner for SSU2.
 	///
 	/// It owns the v4/v6 sockets, the session and pending-handshake maps,
 	/// the token/relay/peer-test caches and the periodic termination,
-	/// cleanup, resend and introducer-update timers. Unless a method
-	/// documents otherwise, entries in `m_Sessions` are created, mutated
+	/// cleanup, resend, firewall-keepalive and introducer timers. Unless
+	/// a method documents otherwise, entries in `m_Sessions` are created,
+	/// mutated
 	/// and removed on the SSU2 service thread only; administrative readers
 	/// must use `GetSSU2Sessions()`, which posts the copy onto that
 	/// thread. The receive service only parses and queues packets.
@@ -299,6 +425,12 @@ namespace transport
 		void ScheduleResend (bool more);
 		void HandleResendTimer (const boost::system::error_code & ecode);
 
+		// Service-thread firewall keepalive. The handler rescans a bounded
+		// snapshot with a rotating cursor and never terminates sessions or
+		// expires inbound messages.
+		void ScheduleFirewallKeepAlive (int delayMs);
+		void HandleFirewallKeepAliveTimer (const boost::system::error_code & ecode);
+
 		bool CheckPendingOutgoingSession (const boost::asio::ip::udp::endpoint & ep, bool peerTest);
 		// Count of non-established inbound handshakes in m_Sessions. Service
 		// thread only.
@@ -462,7 +594,10 @@ namespace transport
 		std::list<std::pair<i2p::data::IdentHash, uint32_t>> m_Introducers,
 			m_IntroducersV6; // introducers we are connected to
 		boost::asio::steady_timer m_TerminationTimer, m_CleanupTimer, m_ResendTimer, m_IntroducersUpdateTimer,
-			m_IntroducersUpdateTimerV6;
+			m_IntroducersUpdateTimerV6, m_FirewallKeepAliveTimer;
+		// Service-thread only firewall loop state; cleared after Stop().
+		uint64_t m_FirewallKeepAliveRunCount = 0;
+		size_t m_FirewallKeepAliveCursor = 0;
 		std::shared_ptr<SSU2Session> m_LastSession;
 		bool m_IsPublished; // if we maintain introducers
 		bool m_IsSyncClockFromPeers;

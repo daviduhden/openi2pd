@@ -199,6 +199,7 @@ namespace transport
 		m_LastResendTime (0)
 		, m_LastResendAttemptTime (0)
 		, m_NextRouterInfoResendTime (0)
+		, m_LastFirewallPingTimestamp (0)
 		, m_NumRanges (0)
 	{
 		if (in_RemoteRouter && m_Address)
@@ -493,6 +494,21 @@ namespace transport
 			size_t payloadSize = CreatePaddingBlock (payload, 20, 8);
 			SendData (payload, payloadSize, SSU2_FLAG_IMMEDIATE_ACK_REQUESTED);
 		}
+	}
+
+	bool SSU2Session::SendFirewallPing (uint64_t nowMs)
+	{
+		// One Padding block, no immediate-ACK flag, no reliable state and
+		// no retransmission. recordActivity=false keeps idle termination
+		// authoritative even though the packet consumes a packet number
+		// and normal server send budget.
+		if (!IsEstablished () || !m_Address) return false;
+		uint8_t payload[20];
+		const size_t payloadSize = CreatePaddingBlock (payload, sizeof (payload), 8);
+		if (!payloadSize) return false;
+		if (!SendData (payload, payloadSize, 0, nullptr, nullptr, false, false)) return false;
+		m_LastFirewallPingTimestamp = nowMs;
+		return true;
 	}
 
 	void SSU2Session::Terminate ()
@@ -2847,14 +2863,14 @@ namespace transport
 		return false;
 	}
 
-	bool SSU2Session::SendData (
-		const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted)
+	bool SSU2Session::SendData (const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum,
+		const SSU2SentPacket * retry, bool granted, bool recordActivity)
 	{
-		return SendDataTo (GetRemoteEndpoint (), buf, len, flags, packetNum, retry, granted);
+		return SendDataTo (GetRemoteEndpoint (), buf, len, flags, packetNum, retry, granted, recordActivity);
 	}
 
 	bool SSU2Session::SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len,
-		uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted)
+		uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted, bool recordActivity)
 	{
 		// Once the cache owns the next nonce even a queued retry
 		// must never seal data using the old session.
@@ -2908,8 +2924,9 @@ namespace transport
 								  : m_Server.Send (header.buf, 16, payload, len + 16, to);
 		if (packetNum) *packetNum = sealedNumber;
 		// Treat local UDP loss like network loss for reliable data.
-		// Never reuse a packet number after sealing the payload.
-		if (sent) UpdateNumSentBytes (len + 32);
+		// Never reuse a packet number after sealing the payload. Firewall
+		// keepalive pings opt out of activity/byte accounting.
+		if (sent && recordActivity) UpdateNumSentBytes (len + 32);
 		return true;
 	}
 
@@ -2952,8 +2969,17 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: Data AEAD verification failed ");
 			return;
 		}
-		UpdateNumReceivedBytes (len);
-		if (header.h.flags[0] & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED) m_IsDataReceived = true;
+		// Established pure-padding pings without immediate-ACK (firewall
+		// keepalives) must not refresh activity or idle termination.
+		// Nonconforming ACK-only replies and all normal packets keep the
+		// existing broad activity accounting.
+		const bool firewallPing
+			= IsSSU2FirewallPingPayload (m_State.load (), payload, payloadSize, header.h.flags[0]);
+		if (!firewallPing)
+		{
+			UpdateNumReceivedBytes (len);
+			if (header.h.flags[0] & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED) m_IsDataReceived = true;
+		}
 		bool acceptPacket = false;
 		if (packetNum == 0 && !m_ReceivedPacketZero)
 		{

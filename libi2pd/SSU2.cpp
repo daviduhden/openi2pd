@@ -44,6 +44,7 @@ namespace transport
 		, m_ResendTimer (GetService ())
 		, m_IntroducersUpdateTimer (GetService ())
 		, m_IntroducersUpdateTimerV6 (GetService ())
+		, m_FirewallKeepAliveTimer (GetService ())
 		, m_IsPublished (true)
 		, m_IsSyncClockFromPeers (true)
 		, m_PendingTimeOffset (0)
@@ -234,6 +235,7 @@ namespace transport
 			ScheduleTermination ();
 			ScheduleCleanup ();
 			ScheduleResend (false);
+			ScheduleFirewallKeepAlive (SSU2_FIREWALL_KEEPALIVE_INITIAL_DELAY_MS);
 		}
 	}
 
@@ -325,6 +327,7 @@ namespace transport
 			m_ResendTimer.cancel ();
 			m_IntroducersUpdateTimer.cancel ();
 			m_IntroducersUpdateTimerV6.cancel ();
+			m_FirewallKeepAliveTimer.cancel ();
 
 			// Stop() is normally called from the transports thread while the
 			// SSU2 service thread is still running. Shut the sessions down on
@@ -376,6 +379,8 @@ namespace transport
 		m_LastSession = nullptr;
 		m_Closing.clear ();
 		m_LastCloseSweep = 0;
+		m_FirewallKeepAliveRunCount = 0;
+		m_FirewallKeepAliveCursor = 0;
 
 		CloseSocket (m_SocketV4);
 		CloseSocket (m_SocketV6);
@@ -2024,6 +2029,103 @@ namespace transport
 			for (const auto & session : pendingSessions) session->Resend (ts);
 			ScheduleResend (resentPacketsNum > SSU2_MAX_RESEND_PACKETS);
 		}
+	}
+
+	void SSU2Server::ScheduleFirewallKeepAlive (int delayMs)
+	{
+		if (!IsRunning ()) return;
+		m_FirewallKeepAliveTimer.expires_after (std::chrono::milliseconds (delayMs));
+		m_FirewallKeepAliveTimer.async_wait (
+			std::bind (&SSU2Server::HandleFirewallKeepAliveTimer, this, std::placeholders::_1));
+	}
+
+	void SSU2Server::HandleFirewallKeepAliveTimer (const boost::system::error_code & ecode)
+	{
+		if (ecode == boost::asio::error::operation_aborted || !IsRunning ()) return;
+		const uint64_t runCount = ++m_FirewallKeepAliveRunCount;
+		const bool proxy = UsesProxy () || i2p::context.GetStatus () == eRouterStatusProxy
+			|| i2p::context.GetStatusV6 () == eRouterStatusProxy;
+		const bool limited
+			= i2p::context.IsLimitedConnectivity () || i2p::context.GetStatusV6 () == eRouterStatusStan;
+		if (!ShouldRunSSU2FirewallKeepAlive (
+				transports.IsOnline (), proxy, transports.RoutesRestricted (), limited))
+		{
+			ScheduleFirewallKeepAlive (SSU2_FIREWALL_KEEPALIVE_LONG_INTERVAL_MS);
+			return;
+		}
+		const uint16_t v4Port = GetPort (true);
+		const uint16_t v6Port = GetPort (false);
+		const bool v4Active = IsSSU2FirewallPingFamilyActive (i2p::context.GetStatus (), v4Port);
+		const bool v6Active = IsSSU2FirewallPingFamilyActive (i2p::context.GetStatusV6 (), v6Port);
+		const bool shouldPingFirewall = v4Active || v6Active;
+		const auto usage = m_Capacity.GetUsage ();
+		const bool lowCapacity = IsSSU2FirewallKeepAliveLowCapacity (usage.occupied, usage.limit);
+		const bool floodfill = i2p::context.IsFloodfill ();
+		const int intervalMs
+			= GetSSU2FirewallKeepAliveIntervalMs (shouldPingFirewall, lowCapacity, floodfill);
+		if (shouldPingFirewall && !m_Sessions.empty ())
+		{
+			auto localV4Address = i2p::context.GetRouterInfo ().GetSSU2V4Address ();
+			const bool collapseIPv4 = ShouldCollapseSSU2IPv4FirewallPing (v4Active,
+				i2p::context.GetError () == eRouterErrorSymmetricNAT, localV4Address.get (), v4Port);
+			const size_t total = m_Sessions.size ();
+			const size_t start = m_FirewallKeepAliveCursor % total;
+			const size_t cap = std::min (total, SSU2_FIREWALL_KEEPALIVE_MAX_PER_TICK);
+			std::vector<std::shared_ptr<SSU2Session>> snapshot;
+			snapshot.reserve (cap);
+			size_t scanned = 0;
+			size_t index = 0;
+			for (const auto & item : m_Sessions)
+			{
+				if ((index + total - start) % total < cap)
+				{
+					++scanned;
+					if (item.second) snapshot.push_back (item.second);
+				}
+				++index;
+			}
+			m_FirewallKeepAliveCursor = (start + scanned) % total;
+			const uint64_t nowMs = i2p::util::GetMillisecondsSinceEpoch ();
+			const uint64_t nowSeconds = nowMs / 1000;
+			bool pingedIPv4 = false;
+			for (const auto & session : snapshot)
+			{
+				if (!session) continue;
+				const auto endpoint = session->GetRemoteEndpoint ();
+				const auto address = endpoint.address ();
+				const bool isV4 = address.is_v4 ();
+				const auto identity = session->GetRemoteIdentity ();
+				SSU2FirewallKeepAliveCandidate candidate;
+				candidate.runCount = runCount;
+				candidate.sliceKey = session->GetConnID ();
+				candidate.nowMs = nowMs;
+				candidate.lastActivityMs = session->GetLastActivityTimestamp () * 1000ULL;
+				candidate.lastFirewallPingMs = session->GetLastFirewallPingTimestamp ();
+				candidate.familyPort = isV4 ? v4Port : v6Port;
+				candidate.familyStatus = isV4 ? i2p::context.GetStatus () : i2p::context.GetStatusV6 ();
+				candidate.isV4 = isV4;
+				candidate.established = session->IsEstablished ();
+				candidate.expired = session->IsTerminationTimeoutExpired (nowSeconds);
+				candidate.terminated = session->IsTerminated ();
+				const auto state = session->GetState ();
+				candidate.closing = state == eSSU2SessionStateClosing
+					|| state == eSSU2SessionStateClosingConfirmed;
+				candidate.migrating = session->IsMigrating ();
+				candidate.retiredByBan = session->RetiredByBan ();
+				candidate.blocked = i2p::data::IsBlockedAddress (address);
+				candidate.operatorBanned
+					= identity && i2p::data::IsOperatorBlockedRouter (identity->GetIdentHash ());
+				candidate.runtimeBanned
+					= identity && i2p::data::IsRuntimeRouterBanned (identity->GetIdentHash ());
+				candidate.ipBanned = transports.IsBanned (address);
+				candidate.endpointPresent = endpoint.port () != 0 && !address.is_unspecified ();
+				candidate.pingedIPv4 = pingedIPv4;
+				if (!ShouldPingSSU2FirewallSession (candidate)) continue;
+				const bool sent = session->SendFirewallPing (nowMs);
+				if (sent && collapseIPv4 && isV4) pingedIPv4 = true;
+			}
+		}
+		ScheduleFirewallKeepAlive (intervalMs);
 	}
 
 	void SSU2Server::EvictIncomingToken (uint64_t now)

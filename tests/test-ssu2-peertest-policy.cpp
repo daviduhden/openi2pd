@@ -260,6 +260,242 @@ void TestOutOfSessionVersion ()
 	assert (!IsSSU2OutOfSessionVersionAccepted (255));
 }
 
+void TestFirewallKeepAlivePolicy ()
+{
+	static_assert (SSU2_FIREWALL_PING_WINDOW_MS == 30000ULL);
+	static_assert (SSU2_FIREWALL_PING_CUTOFF_MS == 15000ULL);
+	static_assert (SSU2_FIREWALL_KEEPALIVE_SLICES == 4u);
+	static_assert (SSU2_FIREWALL_KEEPALIVE_SHORT_INTERVAL_MS == 3000);
+	static_assert (SSU2_FIREWALL_KEEPALIVE_LONG_INTERVAL_MS == 25000);
+	static_assert (SSU2_FIREWALL_KEEPALIVE_INITIAL_DELAY_MS == 25000);
+	assert (SSU2_FIREWALL_KEEPALIVE_MAX_PER_TICK == 256u);
+
+	// Only Unknown and Firewalled need firewall keepalive pings.
+	assert (ShouldPingSSU2Firewall (i2p::eRouterStatusUnknown));
+	assert (ShouldPingSSU2Firewall (i2p::eRouterStatusFirewalled));
+	assert (!ShouldPingSSU2Firewall (i2p::eRouterStatusOK));
+	assert (!ShouldPingSSU2Firewall (i2p::eRouterStatusProxy));
+	assert (!ShouldPingSSU2Firewall (i2p::eRouterStatusMesh));
+	assert (!ShouldPingSSU2Firewall (i2p::eRouterStatusStan));
+
+	// Per-family activation also needs a live port (GetPort true/false).
+	assert (IsSSU2FirewallPingFamilyActive (i2p::eRouterStatusUnknown, 1));
+	assert (IsSSU2FirewallPingFamilyActive (i2p::eRouterStatusFirewalled, 65535));
+	assert (!IsSSU2FirewallPingFamilyActive (i2p::eRouterStatusFirewalled, 0));
+	assert (!IsSSU2FirewallPingFamilyActive (i2p::eRouterStatusOK, 12345));
+	assert (!IsSSU2FirewallPingFamilyActive (i2p::eRouterStatusMesh, 12345));
+
+	// Global skip: offline, proxy, restricted routes or limited status.
+	assert (ShouldRunSSU2FirewallKeepAlive (true, false, false, false));
+	assert (!ShouldRunSSU2FirewallKeepAlive (false, false, false, false));
+	assert (!ShouldRunSSU2FirewallKeepAlive (true, true, false, false));
+	assert (!ShouldRunSSU2FirewallKeepAlive (true, false, true, false));
+	assert (!ShouldRunSSU2FirewallKeepAlive (true, false, false, true));
+
+	// Approximately Java haveCapacity(33): at least 33% used is low.
+	assert (!IsSSU2FirewallKeepAliveLowCapacity (0, 100));
+	assert (!IsSSU2FirewallKeepAliveLowCapacity (32, 100));
+	assert (IsSSU2FirewallKeepAliveLowCapacity (33, 100));
+	assert (IsSSU2FirewallKeepAliveLowCapacity (100, 100));
+	assert (!IsSSU2FirewallKeepAliveLowCapacity (336, 1024));
+	assert (IsSSU2FirewallKeepAliveLowCapacity (337, 1024));
+	assert (IsSSU2FirewallKeepAliveLowCapacity (0, 0));
+
+	// Short loops for any firewall/capacity/floodfill trigger; else long.
+	assert (GetSSU2FirewallKeepAliveIntervalMs (false, false, false) == 25000);
+	assert (GetSSU2FirewallKeepAliveIntervalMs (true, false, false) == 3000);
+	assert (GetSSU2FirewallKeepAliveIntervalMs (false, true, false) == 3000);
+	assert (GetSSU2FirewallKeepAliveIntervalMs (false, false, true) == 3000);
+	assert (GetSSU2FirewallKeepAliveIntervalMs (true, true, true) == 3000);
+
+	// Slice predicate covers all low-bit combinations and one quarter.
+	for (uint64_t run = 0; run < 16; ++run)
+		for (uint64_t key = 0; key < 16; ++key)
+			assert (IsSSU2FirewallPingSlice (run, key) == (((run ^ key) & 3) == 0));
+	unsigned hits = 0;
+	for (uint64_t run = 0; run < 4; ++run)
+		if (IsSSU2FirewallPingSlice (run, 5)) ++hits;
+	assert (hits == 1u);
+
+	// Strict cutoff: equality with now - cutoff is not outside yet.
+	assert (!IsSSU2FirewallPingCutoffReached (85000, 100000));
+	assert (IsSSU2FirewallPingCutoffReached (84999, 100000));
+	assert (!IsSSU2FirewallPingCutoffReached (85001, 100000));
+	assert (!IsSSU2FirewallPingCutoffReached (0, 15000));
+	assert (!IsSSU2FirewallPingCutoffReached (15000, 15000));
+	assert (IsSSU2FirewallPingCutoffReached (0, 15001));
+
+	// Collapse requires active IPv4 firewall pinging, no symmetric NAT,
+	// and a published SSU2 v4 address matching the listening port.
+	auto address = std::make_shared<i2p::data::RouterInfo::Address> ();
+	address->transportStyle = i2p::data::RouterInfo::eTransportSSU2;
+	address->published = true;
+	address->host = boost::asio::ip::make_address ("8.8.8.8");
+	address->port = 12345;
+	assert (ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 12345));
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (false, false, address.get (), 12345));
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, true, address.get (), 12345));
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, nullptr, 12345));
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 0));
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 12346));
+	address->published = false;
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 12345));
+	address->published = true;
+	address->port = 0;
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 12345));
+	address->port = 12345;
+	address->transportStyle = i2p::data::RouterInfo::eTransportNTCP2;
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 12345));
+	address->transportStyle = i2p::data::RouterInfo::eTransportSSU2;
+	address->host = boost::asio::ip::address ();
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 12345));
+	address->host = boost::asio::ip::make_address ("2001:db8::1");
+	assert (!ShouldCollapseSSU2IPv4FirewallPing (true, false, address.get (), 12345));
+	address->host = boost::asio::ip::make_address ("8.8.8.8");
+
+	// Candidate truth table, including every skip condition.
+	auto base = [] ()
+	{
+		SSU2FirewallKeepAliveCandidate candidate;
+		candidate.runCount = 0;
+		candidate.sliceKey = 0;
+		candidate.nowMs = 100000;
+		candidate.lastActivityMs = 80000;
+		candidate.lastFirewallPingMs = 80000;
+		candidate.familyPort = 12345;
+		candidate.familyStatus = i2p::eRouterStatusFirewalled;
+		candidate.isV4 = true;
+		candidate.established = true;
+		candidate.endpointPresent = true;
+		return candidate;
+	};
+	assert (ShouldPingSSU2FirewallSession (base ()));
+	{
+		auto candidate = base ();
+		candidate.expired = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.terminated = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.closing = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.migrating = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.retiredByBan = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.blocked = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.operatorBanned = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.runtimeBanned = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.ipBanned = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.established = false;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.endpointPresent = false;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.lastActivityMs = 85000;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+		candidate.lastActivityMs = 84999;
+		assert (ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.lastFirewallPingMs = 85000;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+		candidate.lastFirewallPingMs = 84999;
+		assert (ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.sliceKey = 1;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+		candidate.runCount = 1;
+		assert (ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.familyStatus = i2p::eRouterStatusOK;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+		candidate.familyStatus = i2p::eRouterStatusUnknown;
+		assert (ShouldPingSSU2FirewallSession (candidate));
+		candidate.familyPort = 0;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+	}
+	{
+		auto candidate = base ();
+		candidate.isV4 = true;
+		candidate.pingedIPv4 = true;
+		assert (!ShouldPingSSU2FirewallSession (candidate));
+		// IPv6 remains eligible and does not consume the IPv4 quota.
+		candidate.isV4 = false;
+		assert (ShouldPingSSU2FirewallSession (candidate));
+	}
+}
+
+void TestFirewallKeepAlivePayload ()
+{
+	const uint8_t padding[] = { eSSU2BlkPadding, 0, 5, 0, 0, 0, 0, 0 };
+	const uint8_t zeroPadding[] = { eSSU2BlkPadding, 0, 0 };
+	assert (IsSSU2FirewallPingPayload (eSSU2SessionStateEstablished, padding, sizeof (padding), 0));
+	assert (IsSSU2FirewallPingPayload (eSSU2SessionStateEstablished, zeroPadding, sizeof (zeroPadding), 0));
+	assert (!IsSSU2FirewallPingPayload (
+		eSSU2SessionStateEstablished, padding, sizeof (padding), SSU2_FLAG_IMMEDIATE_ACK_REQUESTED));
+	assert (!IsSSU2FirewallPingPayload (eSSU2SessionStateSessionConfirmedSent, padding, sizeof (padding), 0));
+	assert (!IsSSU2FirewallPingPayload (eSSU2SessionStateClosing, padding, sizeof (padding), 0));
+	assert (!IsSSU2FirewallPingPayload (eSSU2SessionStateEstablished, nullptr, 0, 0));
+	assert (!IsSSU2FirewallPingPayload (eSSU2SessionStateEstablished, nullptr, sizeof (padding), 0));
+	assert (!IsSSU2FirewallPingPayload (eSSU2SessionStateEstablished, padding, 0, 0));
+
+	const uint8_t ackBlock[] = { eSSU2BlkAck, 0, 5, 0, 0, 0, 1, 0 };
+	assert (!IsSSU2FirewallPingPayload (eSSU2SessionStateEstablished, ackBlock, sizeof (ackBlock), 0));
+	const uint8_t trailing[] = { eSSU2BlkPadding, 0, 0, 0 };
+	assert (!IsSSU2FirewallPingPayload (eSSU2SessionStateEstablished, trailing, sizeof (trailing), 0));
+	const uint8_t doublePadding[]
+		= { eSSU2BlkPadding, 0, 0, eSSU2BlkPadding, 0, 0 };
+	assert (!IsSSU2FirewallPingPayload (
+		eSSU2SessionStateEstablished, doublePadding, sizeof (doublePadding), 0));
+	const uint8_t truncated[] = { eSSU2BlkPadding, 0, 5, 0, 0 };
+	assert (!IsSSU2FirewallPingPayload (
+		eSSU2SessionStateEstablished, truncated, sizeof (truncated), 0));
+	const uint8_t shortHeader[] = { eSSU2BlkPadding, 0 };
+	assert (!IsSSU2FirewallPingPayload (
+		eSSU2SessionStateEstablished, shortHeader, sizeof (shortHeader), 0));
+}
+
 std::vector<uint8_t> MakePeerTest1Fields (uint32_t nonce, uint64_t timestamp, uint8_t asz = 6)
 {
 	std::vector<uint8_t> fields (10 + asz);
@@ -510,6 +746,8 @@ int main ()
 	TestRelayTagMinting ();
 	TestAckZeroPredicate ();
 	TestOutOfSessionVersion ();
+	TestFirewallKeepAlivePolicy ();
+	TestFirewallKeepAlivePayload ();
 	TestPeerTestMsg1Verification ();
 	TestPeerTestStateExpiry ();
 	TestOutOfSessionBlockBuildFailure ();

@@ -442,6 +442,183 @@ struct SSU2CloseTestAccess
 		server.Stop ();
 		assert (server.m_Closing.empty ());
 	}
+
+	static void CheckFirewallKeepAlive ()
+	{
+		using Endpoint = boost::asio::ip::udp::endpoint;
+		const Endpoint remote (boost::asio::ip::make_address ("8.8.8.8"), 12345);
+		auto makeSession = [remote] (SSU2Server & server, uint64_t sourceId, uint64_t destId)
+		{
+			auto session = std::make_shared<SSU2Session> (server);
+			auto address = std::make_shared<data::RouterInfo::Address> ();
+			address->transportStyle = data::RouterInfo::eTransportSSU2;
+			address->caps = static_cast<uint8_t> (data::RouterInfo::AddressCaps::eV4);
+			address->host = remote.address ();
+			address->port = remote.port ();
+			address->published = true;
+			address->i.Fill (7);
+			address->s.Fill (8);
+			session->SetAddress (address);
+			session->SetRemoteEndpoint (remote);
+			session->m_SourceConnID = sourceId;
+			session->m_DestConnID = destId;
+			session->m_SendPacketNum = 5;
+			session->m_ReceivePacketNum = 0;
+			session->m_ReceivedPacketZero = false;
+			session->m_IsFirstReceivePacket = true;
+			std::fill (session->m_KeyDataSend, session->m_KeyDataSend + sizeof (session->m_KeyDataSend), 0x33);
+			std::fill (session->m_KeyDataReceive,
+				session->m_KeyDataReceive + sizeof (session->m_KeyDataReceive), 0x44);
+			session->SetState (eSSU2SessionStateEstablished);
+			session->SetTerminationTimeout (SSU2_TERMINATION_TIMEOUT);
+			return session;
+		};
+
+		// Decrypt one outgoing data packet from the capture transport.
+		auto decryptOutgoing = [&] (SSU2Server & server, SSU2Session & session,
+			const std::vector<uint8_t> & packet, SSU2Session::Header & header, std::vector<uint8_t> & plain)
+		{
+			assert (packet.size () >= 40);
+			header = SSU2Session::Header { };
+			std::memcpy (header.buf, packet.data (), 16);
+			header.ll[0] ^= CreateHeaderMask (session.m_Address->i, packet.data () + packet.size () - 24);
+			header.ll[1] ^= CreateHeaderMask (session.m_KeyDataSend + 32, packet.data () + packet.size () - 12);
+			const auto number = bufbe32toh (header.buf + 8);
+			uint8_t nonce[12];
+			CreateNonce (number, nonce);
+			plain.resize (packet.size () - 32);
+			assert (server.AEADChaCha20Poly1305Decrypt (packet.data () + 16, plain.size (), header.buf, 16,
+				session.m_KeyDataSend, nonce, plain.data (), plain.size ()));
+		};
+
+		// Build one inbound established data packet using the session keys.
+		auto buildInbound = [&] (SSU2Server & server, SSU2Session & session, uint32_t number, uint8_t flags,
+			const std::vector<uint8_t> & plain)
+		{
+			SSU2Session::Header header { };
+			header.ll[0] = session.m_SourceConnID;
+			header.h.packetNum = htobe32 (number);
+			header.h.type = eSSU2Data;
+			header.h.flags[0] = flags;
+			uint8_t nonce[12];
+			CreateNonce (number, nonce);
+			std::vector<uint8_t> packet (16 + plain.size () + 16);
+			assert (server.AEADChaCha20Poly1305Encrypt (plain.data (), plain.size (), header.buf, 16,
+				session.m_KeyDataReceive, nonce, packet.data () + 16, packet.size () - 16));
+			header.ll[1] ^= CreateHeaderMask (
+				session.m_KeyDataReceive + 32, packet.data () + packet.size () - 12);
+			std::memcpy (packet.data (), header.buf, 16);
+			return packet;
+		};
+
+		{
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 100, 200);
+			const uint64_t oldActivity = i2p::util::GetSecondsSinceEpoch () - 100;
+			session->SetLastActivityTimestamp (oldActivity);
+			const uint64_t pingTime = 1700000000000ULL;
+			assert (session->GetLastFirewallPingTimestamp () == 0);
+			assert (session->m_SentPackets.empty ());
+			assert (session->SendFirewallPing (pingTime));
+			assert (wire->sent == 1);
+			assert (session->m_SendPacketNum == 6);
+			assert (session->m_SentPackets.empty ());
+			assert (session->GetLastActivityTimestamp () == oldActivity);
+			assert (session->GetLastFirewallPingTimestamp () == pingTime);
+			assert (session->IsTerminationTimeoutExpired (oldActivity + SSU2_TERMINATION_TIMEOUT));
+			SSU2Session::Header header;
+			std::vector<uint8_t> plain;
+			decryptOutgoing (server, *session, wire->last, header, plain);
+			assert (header.h.type == eSSU2Data);
+			assert (header.h.connID == 200ULL);
+			assert (bufbe32toh (header.buf + 8) == 5u);
+			assert (header.h.flags[0] == 0u);
+			assert ((header.h.flags[0] & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED) == 0u);
+			assert (IsSSU2FirewallPingPayload (
+				eSSU2SessionStateEstablished, plain.data (), plain.size (), header.h.flags[0]));
+			assert (plain[0] == eSSU2BlkPadding);
+			assert (static_cast<size_t> (bufbe16toh (plain.data () + 1)) + 3 == plain.size ());
+			assert (plain.size () >= 8u);
+		}
+		{
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 101, 201);
+			const uint64_t oldActivity = i2p::util::GetSecondsSinceEpoch () - 100;
+			session->SetLastActivityTimestamp (oldActivity);
+			session->SendKeepAlive ();
+			assert (wire->sent == 1);
+			assert (session->m_SendPacketNum == 6);
+			assert (session->m_SentPackets.empty ());
+			assert (session->GetLastActivityTimestamp () >= i2p::util::GetSecondsSinceEpoch () - 1);
+			assert (session->GetLastFirewallPingTimestamp () == 0);
+			SSU2Session::Header header;
+			std::vector<uint8_t> plain;
+			decryptOutgoing (server, *session, wire->last, header, plain);
+			assert (header.h.type == eSSU2Data);
+			assert (header.h.flags[0] & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED);
+			assert (!IsSSU2FirewallPingPayload (
+				eSSU2SessionStateEstablished, plain.data (), plain.size (), header.h.flags[0]));
+			assert (plain[0] == eSSU2BlkPadding);
+		}
+		{
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 102, 202);
+			const uint64_t before = session->m_SendPacketNum;
+			session->SetState (eSSU2SessionStateClosing);
+			assert (!session->SendFirewallPing (123456));
+			assert (wire->sent == 0);
+			assert (session->m_SendPacketNum == before);
+			assert (session->GetLastFirewallPingTimestamp () == 0);
+			session->SetState (eSSU2SessionStateEstablished);
+			session->m_Address.reset ();
+			assert (!session->SendFirewallPing (123456));
+			assert (wire->sent == 0);
+			assert (session->m_SendPacketNum == before);
+			assert (session->GetLastFirewallPingTimestamp () == 0);
+		}
+		{
+			auto wire = std::make_shared<Capture> ();
+			SSU2Server server;
+			server.SetNetworkTransport (wire);
+			auto session = makeSession (server, 103, 203);
+			const uint64_t oldActivity = i2p::util::GetSecondsSinceEpoch () - 100;
+			session->SetLastActivityTimestamp (oldActivity);
+			session->m_IsDataReceived = false;
+			const std::vector<uint8_t> padding { eSSU2BlkPadding, 0, 5, 0, 0, 0, 0, 0 };
+			const auto pingPacket = buildInbound (server, *session, 0, 0, padding);
+			const size_t receivedBefore = session->GetNumReceivedBytes ();
+			session->ProcessData (pingPacket.data (), pingPacket.size (), remote);
+			assert (session->GetLastActivityTimestamp () == oldActivity);
+			assert (!session->m_IsDataReceived);
+			assert (session->GetNumReceivedBytes () == receivedBefore);
+
+			const auto keepAlivePacket
+				= buildInbound (server, *session, 1, SSU2_FLAG_IMMEDIATE_ACK_REQUESTED, padding);
+			const auto nowBefore = i2p::util::GetSecondsSinceEpoch ();
+			session->ProcessData (keepAlivePacket.data (), keepAlivePacket.size (), remote);
+			assert (session->GetLastActivityTimestamp () >= nowBefore);
+			assert (session->m_IsDataReceived);
+			assert (session->GetNumReceivedBytes () == receivedBefore + keepAlivePacket.size ());
+
+			// Nonconforming ACK-only replies still refresh activity under
+			// the existing broad accounting (documented residual).
+			session->SetLastActivityTimestamp (oldActivity);
+			session->m_IsDataReceived = false;
+			const std::vector<uint8_t> ackBlock { eSSU2BlkAck, 0, 5, 0, 0, 0, 1, 0 };
+			const auto ackPacket = buildInbound (server, *session, 2, 0, ackBlock);
+			const size_t ackSize = ackPacket.size ();
+			session->ProcessData (ackPacket.data (), ackPacket.size (), remote);
+			assert (session->GetLastActivityTimestamp () >= nowBefore);
+			assert (!session->m_IsDataReceived);
+			assert (session->GetNumReceivedBytes () == receivedBefore + keepAlivePacket.size () + ackSize);
+		}
+	}
 };
 }
 
@@ -969,6 +1146,7 @@ int main ()
 	i2p::transport::SSU2CloseTestAccess::CheckAckBlock ();
 	i2p::transport::SSU2CloseTestAccess::CheckTokenRequestRetransmit ();
 	i2p::transport::SSU2CloseTestAccess::Exercise (keys.GetPublic ());
+	i2p::transport::SSU2CloseTestAccess::CheckFirewallKeepAlive ();
 	TestDualFamilyAddressSplit (keys);
 	TestUnpublishedAddressWithoutEndpointIsNotReachable ();
 	TestPQPublicationUsesPerFamilyMTU (keys);

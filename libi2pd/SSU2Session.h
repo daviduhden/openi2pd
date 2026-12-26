@@ -763,6 +763,26 @@ namespace transport
 		return offset == len;
 	}
 
+	/*
+	 * Pure classifier for an established firewall keepalive ping.
+	 *
+	 * Java PacketBuilder2.buildPing sends one Padding block without the
+	 * immediate-ACK flag. Only that exact shape is a non-activity ping:
+	 * the single block must cover the complete payload with no trailing
+	 * bytes, and established state plus no immediate-ACK flag are
+	 * required. Normal data, ACKs and immediate-ACK keepalives return
+	 * false and keep their existing activity accounting.
+	 */
+	inline bool IsSSU2FirewallPingPayload (
+		SSU2SessionState state, const uint8_t * buf, size_t len, uint8_t flags)
+	{
+		if (state != eSSU2SessionStateEstablished) return false;
+		if (flags & SSU2_FLAG_IMMEDIATE_ACK_REQUESTED) return false;
+		if (!buf || len < 3 || buf[0] != eSSU2BlkPadding) return false;
+		const size_t size = ((size_t)buf[1] << 8) | buf[2];
+		return size + 3 == len;
+	}
+
 	enum SSU2PeerTestCode
 	{
 		eSSU2PeerTestCodeAccept = 0,
@@ -1237,6 +1257,13 @@ namespace transport
 		void WaitForIntroduction ();
 		void SendPeerTest (); // Alice, Data message
 		void SendKeepAlive ();
+		/// Send one padding-only firewall keepalive without the immediate-ACK
+		/// flag, reliable state, retransmission or activity accounting. The
+		/// packet still consumes a packet number and normal server send
+		/// budget. @a nowMs is recorded as the firewall ping timestamp only
+		/// after a successful build/encrypt/send admission; false leaves it
+		/// unchanged.
+		bool SendFirewallPing (uint64_t nowMs);
 		/// On the service thread, send one authenticated close
 		/// for an established session. Late replies belong only
 		/// to the server's bounded cache. Never wait for an ACK.
@@ -1255,8 +1282,14 @@ namespace transport
 		uint32_t GetRelayTag () const override { return m_RelayTag; };
 		size_t Resend (uint64_t ts); // return number of resent packets
 		uint64_t GetLastResendTime () const { return m_LastResendTime; };
+		/// Last firewall keepalive transmission in milliseconds. Separate
+		/// from GetLastActivityTimestamp() so pings never extend idle state.
+		uint64_t GetLastFirewallPingTimestamp () const { return m_LastFirewallPingTimestamp; };
 		bool IsEstablished () const override { return m_State == eSSU2SessionStateEstablished; };
 		bool IsTerminated () const { return m_Terminated.load (std::memory_order_acquire); }
+		/// Service thread only. A pending PathChallenge migration must not
+		/// receive firewall keepalives on the old endpoint.
+		bool IsMigrating () const { return static_cast<bool> (m_PathChallenge); }
 		i2p::data::RouterInfo::SupportedTransports GetTransportType () const override;
 		boost::asio::ip::address GetRemoteAddress () const override
 		{
@@ -1345,11 +1378,13 @@ namespace transport
 		// number 0 is a valid data packet number, so it is never used as an
 		// error sentinel.
 		bool SendData (const uint8_t * buf, size_t len, uint8_t flags = 0, uint32_t * packetNum = nullptr,
-			const SSU2SentPacket * retry = nullptr, bool granted = false);
+			const SSU2SentPacket * retry = nullptr, bool granted = false, bool recordActivity = true);
 		// Send to an explicit endpoint without publishing a migration.
+		// recordActivity=false preserves session activity/byte counters
+		// for firewall keepalive pings while still using server budget.
 		bool SendDataTo (const boost::asio::ip::udp::endpoint & to, const uint8_t * buf, size_t len,
 			uint8_t flags = 0, uint32_t * packetNum = nullptr, const SSU2SentPacket * retry = nullptr,
-			bool granted = false);
+			bool granted = false, bool recordActivity = true);
 		struct WaitingPacket
 		{
 			std::shared_ptr<SSU2SentPacket> packet;
@@ -1479,6 +1514,8 @@ namespace transport
 		std::unique_ptr<SSU2PathChallengeState> m_PathChallenge;
 		std::unordered_map<uint32_t, uint32_t> m_ReceivedI2NPMsgIDs; // msgID -> timestamp in seconds
 		uint64_t m_LastResendTime, m_LastResendAttemptTime, m_NextRouterInfoResendTime; // in milliseconds
+		// Firewall keepalive ping time in milliseconds; service-thread owned.
+		uint64_t m_LastFirewallPingTimestamp;
 		int m_NumRanges;
 		uint8_t m_Ranges[(SSU2_MAX_NUM_ACK_RANGES + 1) * 2]; // ranges sent with previous Ack if any
 	};
