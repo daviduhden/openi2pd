@@ -602,6 +602,45 @@ void TestLifecycleSynchronization ()
 }
 
 /*
+ * Background monitor preconditions: it is opt-in after a successful
+ * Start, refuses a terminal or stopped supervisor and the one-shot
+ * reseed verifier role, and leaves no monitor thread or handle behind.
+ */
+void TestMonitorStartRequirements ()
+{
+	const DWORD baseline = HandleCount ();
+	{
+		SupervisorStatus status;
+		WindowsWorkerSupervisorConfig config;
+		WindowsWorkerSupervisor supervisor ("test-monitor-not-started", config, status);
+		auto early = supervisor.StartMonitor ();
+		assert (!early.has_value ());
+		assert (!early.error ().empty ());
+		assert (!supervisor.IsMonitorRunning ());
+		auto started = supervisor.Start ();
+		assert (!started.has_value ());
+		assert (supervisor.IsTerminal ());
+		auto terminal = supervisor.StartMonitor ();
+		assert (!terminal.has_value ());
+		assert (!terminal.error ().empty ());
+		assert (!supervisor.IsMonitorRunning ());
+		assert (supervisor.Stop (100));
+		assert (!supervisor.IsMonitorRunning ());
+	}
+	{
+		SupervisorStatus status;
+		WindowsWorkerSupervisorConfig config;
+		config.role = WindowsWorkerRole::ReseedVerifier;
+		WindowsWorkerSupervisor supervisor ("test-reseed-monitor", config, status);
+		auto monitor = supervisor.StartMonitor ();
+		assert (!monitor.has_value ());
+		assert (monitor.error ().find ("one-shot") != std::string::npos);
+		assert (!supervisor.IsMonitorRunning ());
+	}
+	assert (HandleCount () == baseline);
+}
+
+/*
  * Start and Stop racing on one supervisor must serialize through the
  * lifecycle mutex while readers take snapshots; both orders are legal
  * and neither may leave state or handles behind.
@@ -1047,6 +1086,9 @@ int TestLiveWorker ()
 			const auto destructorChannel = destructorSupervisor.ChannelSnapshot ();
 			if (!destructorChannel || !destructorChannel->open || !destructorChannel->coreSide)
 				return 1;
+			auto destructorMonitor = destructorSupervisor.StartMonitor ();
+			if (!destructorMonitor) return 1;
+			if (!destructorSupervisor.IsMonitorRunning ()) return 1;
 		}
 		return 0;
 	}();
@@ -1056,6 +1098,124 @@ int TestLiveWorker ()
 	if (HandleCount () != baseline)
 	{
 		std::printf ("handle count %lu != baseline %lu after the live worker\n",
+			static_cast<unsigned long> (HandleCount ()), static_cast<unsigned long> (baseline));
+		return 1;
+	}
+	return outcome;
+}
+
+/*
+ * Background monitor: an idle worker death must be observed and
+ * replaced without traffic or an explicit PumpOnce. Stop joins the
+ * monitor before clearing the worker, channel, pipe name and process
+ * id, and refuses to restart the monitor afterwards.
+ */
+int TestLiveMonitorWorker ()
+{
+	const std::wstring self = SelfExecutable ();
+	if (self.empty ()) return 1;
+
+	SupervisorStatus status;
+	WindowsWorkerSupervisorConfig config;
+	config.executable = self;
+	config.role = WindowsWorkerRole::Supervisor;
+	config.acceptTimeoutMs = 10000;
+	config.stopBudgetMs = 10000;
+	config.pollIntervalMs = 50;
+
+	const DWORD baseline = HandleCount ();
+	const int outcome = [&] () -> int
+	{
+		WindowsWorkerSupervisor supervisor ("test-live-monitor", config, status);
+		auto started = supervisor.Start ();
+		if (!started)
+		{
+			std::printf ("failure: cannot start monitor worker (%s)\n", supervisor.Diagnostic ().c_str ());
+			return 1;
+		}
+		auto monitor = supervisor.StartMonitor ();
+		if (!monitor)
+		{
+			std::printf ("failure: cannot start worker monitor (%s)\n", monitor.error ().c_str ());
+			(void)supervisor.Stop (5000);
+			return 1;
+		}
+		if (!supervisor.IsMonitorRunning ()) return 1;
+		const auto duplicate = supervisor.StartMonitor ();
+		if (duplicate || duplicate.error ().empty ()) return 1;
+		if (!PingPong (supervisor, 11, 5000))
+		{
+			std::printf ("failure: the monitored worker did not answer Ping\n");
+			(void)supervisor.Stop (5000);
+			return 1;
+		}
+
+		const DWORD workerPid = supervisor.WorkerProcessId ();
+		if (workerPid == 0) return 1;
+		HANDLE victim = OpenProcess (PROCESS_TERMINATE, FALSE, workerPid);
+		if (!victim)
+		{
+			std::printf ("failure: cannot open the monitored worker process\n");
+			(void)supervisor.Stop (5000);
+			return 1;
+		}
+		const BOOL terminated = TerminateProcess (victim, 0x56u);
+		CloseHandle (victim);
+		if (!terminated) return 1;
+
+		// No traffic and no PumpOnce: only the background monitor may
+		// observe the exit, publish Restarting and authenticate generation 2.
+		bool sawRestarting = false;
+		bool ready = false;
+		const auto deadline = Clock::now () + milliseconds (10000);
+		while (Clock::now () < deadline)
+		{
+			if (supervisor.State () == SupervisorWorkerState::Restarting) sawRestarting = true;
+			const auto snapshot = status.Get ("test-live-monitor");
+			if (snapshot && snapshot->state == SupervisorWorkerState::Restarting) sawRestarting = true;
+			if (supervisor.Generation () == 2 && supervisor.State () == SupervisorWorkerState::Ready
+				&& supervisor.IsRunning ())
+			{
+				ready = true;
+				break;
+			}
+			if (supervisor.IsTerminal ()) break;
+			Sleep (5);
+		}
+		if (!ready)
+		{
+			std::printf ("failure: the monitor did not replace an idle dead worker\n");
+			(void)supervisor.Stop (5000);
+			return 1;
+		}
+		if (!sawRestarting)
+		{
+			std::printf ("failure: the monitor skipped the Restarting status\n");
+			(void)supervisor.Stop (5000);
+			return 1;
+		}
+		const auto readySnapshot = status.Get ("test-live-monitor");
+		if (!readySnapshot || readySnapshot->state != SupervisorWorkerState::Ready
+			|| readySnapshot->generation != 2 || readySnapshot->restarts != 1)
+			return 1;
+		if (supervisor.Restarts () != 1) return 1;
+		if (!PingPong (supervisor, 12, 5000)) return 1;
+
+		if (!supervisor.Stop (10000)) return 1;
+		if (supervisor.IsMonitorRunning ()) return 1;
+		if (supervisor.IsRunning () || supervisor.WorkerProcessId () != 0 || !supervisor.PipeName ().empty ()
+			|| supervisor.ChannelSnapshot ().has_value ())
+			return 1;
+		if (!supervisor.Stop (100)) return 1;
+		if (supervisor.IsMonitorRunning ()) return 1;
+		const auto afterStop = supervisor.StartMonitor ();
+		if (afterStop || afterStop.error ().empty ()) return 1;
+		return 0;
+	}();
+
+	if (HandleCount () != baseline)
+	{
+		std::printf ("handle count %lu != baseline %lu after the live monitor\n",
 			static_cast<unsigned long> (HandleCount ()), static_cast<unsigned long> (baseline));
 		return 1;
 	}
@@ -1136,6 +1296,7 @@ int main (int argc, char ** argv)
 	TestRoleIdentityPolicy ();
 	TestFailClosedSetup ();
 	TestLifecycleSynchronization ();
+	TestMonitorStartRequirements ();
 	TestStartStopRace ();
 	TestDestructorStop ();
 	TestFailedSpawnLeavesNoHandles ();
@@ -1148,7 +1309,9 @@ int main (int argc, char ** argv)
 	const auto killOnClose = TestJobObjectKillOnClose ();
 	const auto terminate = TestTerminateJobObject ();
 	const int live = TestLiveWorker ();
-	const int outcome = FixtureExitCode (killOnClose, terminate, live);
+	const int liveMonitor = TestLiveMonitorWorker ();
+	const int liveOutcome = live == 0 && liveMonitor == 0 ? 0 : 1;
+	const int outcome = FixtureExitCode (killOnClose, terminate, liveOutcome);
 	if (outcome == 77)
 	{
 		std::printf ("skip: nested Job Object assignment was denied\n");

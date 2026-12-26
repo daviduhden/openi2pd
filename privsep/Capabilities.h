@@ -93,6 +93,7 @@ enum class ProcessRole : uint8_t
 	Network,
 	Crypto,
 	ReseedVerifier,
+	Admin,
 	Count
 };
 
@@ -112,6 +113,7 @@ constexpr const char * ProcessRoleName (ProcessRole role)
 	case ProcessRole::Network: return "network";
 	case ProcessRole::Crypto: return "crypto";
 	case ProcessRole::ReseedVerifier: return "reseed-verifier";
+	case ProcessRole::Admin: return "admin";
 	case ProcessRole::Count: break;
 	}
 	return "unknown";
@@ -199,11 +201,19 @@ inline constexpr CapabilityMask STORAGE_BROKER_CAPABILITIES = CapabilityMask ()
 																  .With (Capability::FdPassSend)
 																  .With (Capability::FdPassReceive)
 																  .With (Capability::Ipc);
-inline constexpr CapabilityMask NETWORK_CAPABILITIES
-	= CapabilityMask ().With (Capability::ExternalNetwork).With (Capability::Ipc);
+/*
+ * The Linux stream relay requires descriptor handoff for its local
+ * stream transport. OpenBSD and Windows network backends remain
+ * unimplemented, so this target mask does not describe their policies.
+ */
+inline constexpr CapabilityMask NETWORK_CAPABILITIES = CapabilityMask ()
+														 .With (Capability::ExternalNetwork)
+														 .With (Capability::FdPassSend)
+														 .With (Capability::Ipc);
 inline constexpr CapabilityMask CRYPTO_CAPABILITIES = CapabilityMask ().With (Capability::Ipc);
+inline constexpr CapabilityMask ADMIN_CAPABILITIES = CapabilityMask ().With (Capability::Ipc);
 
-inline constexpr std::array<RoleCapabilityRow, 11> ROLE_CAPABILITY_MATRIX {
+inline constexpr std::array<RoleCapabilityRow, 12> ROLE_CAPABILITY_MATRIX {
 	RoleCapabilityRow { ProcessRole::ReseedVerifier, false, CapabilityMask ().With (Capability::Ipc),
 		"Signed public bootstrap in memory only. No path, network or signing key." },
 	RoleCapabilityRow { ProcessRole::Core, true, CORE_LEGACY_CAPABILITIES,
@@ -228,9 +238,13 @@ inline constexpr std::array<RoleCapabilityRow, 11> ROLE_CAPABILITY_MATRIX {
 		"OpenBSD on-demand broker disabled because it required exec. Target "
 		"row for future exec-free provisioning, not a live Linux broker." },
 	RoleCapabilityRow { ProcessRole::Network, false, NETWORK_CAPABILITIES,
-		"Transport worker: external sockets only, no durable write." },
+		"Transport worker: external sockets and local descriptor handoff; no "
+		"durable write." },
 	RoleCapabilityRow {
-		ProcessRole::Crypto, false, CRYPTO_CAPABILITIES, "RouterInfo and optional SSU2 control signer. No network, writes or exec." }
+		ProcessRole::Crypto, false, CRYPTO_CAPABILITIES, "RouterInfo and optional SSU2 control signer. No network, writes or exec." },
+	RoleCapabilityRow { ProcessRole::Admin, false, ADMIN_CAPABILITIES,
+		"Control-plane administration worker. IPC only; no network, "
+		"persistent write or exec." }
 };
 
 inline constexpr size_t ROLE_CAPABILITY_ROW_COUNT = ROLE_CAPABILITY_MATRIX.size ();
@@ -324,6 +338,15 @@ static_assert (!SatisfiesCapabilityInvariant (CORE_LEGACY_CAPABILITIES),
 	"the recorded core legacy mask no longer exceeds the target");
 static_assert (!SatisfiesCapabilityInvariant (NETWORK_CAPABILITIES.With (Capability::PersistentWrite)),
 	"the invariant must reject a network role with durable writes");
+static_assert (NETWORK_CAPABILITIES.Has (Capability::FdPassSend),
+	"the network target needs descriptor handoff for the Linux stream relay");
+static_assert (!NETWORK_CAPABILITIES.Has (Capability::FdPassReceive),
+	"the network target receives no descriptors");
+static_assert (ADMIN_CAPABILITIES == CapabilityMask ().With (Capability::Ipc),
+	"the admin role is Ipc-only");
+static_assert (!ADMIN_CAPABILITIES.Has (Capability::ExternalNetwork)
+		&& !ADMIN_CAPABILITIES.Has (Capability::PersistentWrite) && !ADMIN_CAPABILITIES.Has (Capability::Exec),
+	"the admin role has no network, persistent write or exec");
 
 /*
  * Windows worker roles. The names and order mirror `WindowsWorkerRole`
@@ -381,10 +404,7 @@ constexpr std::optional<ProcessRole> WindowsRoleToProcessRole (WindowsIsolationR
 	case WindowsIsolationRole::Network: return ProcessRole::Network;
 	case WindowsIsolationRole::Crypto: return ProcessRole::Crypto;
 	case WindowsIsolationRole::ReseedVerifier: return ProcessRole::ReseedVerifier;
-	// The administration worker has no documented process row yet: it is
-	// control-plane only. Report that instead of inventing a capability
-	// set.
-	case WindowsIsolationRole::Admin: return std::nullopt;
+	case WindowsIsolationRole::Admin: return ProcessRole::Admin;
 	case WindowsIsolationRole::Count: break;
 	}
 	return std::nullopt;
@@ -394,8 +414,8 @@ struct WindowsRoleMapping
 {
 	WindowsIsolationRole role;
 	/*
-	 * Target capability row, or nullopt when no process role exists
-	 * yet. */
+	 * Target capability row. Validation rejects a Windows role without
+	 * a mapping; every current role has one. */
 	std::optional<ProcessRole> processRole;
 	std::string_view rationale;
 };
@@ -408,11 +428,11 @@ inline constexpr std::array<WindowsRoleMapping, WINDOWS_ISOLATION_ROLE_COUNT> WI
 			"Writes one delegated root; no network. Router, data and torrent "
 			"storage declare the same mask." },
 		{ WindowsIsolationRole::Network, ProcessRole::Network,
-			"External sockets only; never a persistent-write root." },
+			"External sockets and local descriptor handoff; never a write root." },
 		{ WindowsIsolationRole::Crypto, ProcessRole::Crypto, "No network, no durable write, no exec." },
-		{ WindowsIsolationRole::Admin, std::nullopt,
-			"Control-plane administration worker; no process capability row exists "
-			"yet, so it stays Ipc-only and is tracked as a mapping backlog item." },
+		{ WindowsIsolationRole::Admin, ProcessRole::Admin,
+			"Control-plane administration worker; IPC only, with no network, "
+			"persistent write or exec." },
 		{ WindowsIsolationRole::ReseedVerifier, ProcessRole::ReseedVerifier,
 			"Authenticated SU3 batches only. No signing, network, or write root." } }
 };
@@ -434,7 +454,7 @@ constexpr CapabilityValidation ValidateWindowsRoleMapping ()
 		}
 		if (rows != 1) return CapabilityValidation { false, "every Windows role needs exactly one mapping row" };
 		const auto mapped = WindowsRoleToProcessRole (role);
-		if (!mapped) continue;
+		if (!mapped) return CapabilityValidation { false, "a Windows role has no process capability mapping" };
 		if (!IsRoleCapabilitySafe (*mapped))
 			return CapabilityValidation { false, "a Windows role maps to an unsafe capability row" };
 	}
@@ -448,11 +468,8 @@ constexpr CapabilityValidation ValidateWindowsRoleMapping ()
 }
 
 static_assert (ValidateWindowsRoleMapping ().valid, "the Windows role mapping is not internally consistent");
-// The admin worker is the single documented mapping gap; pin it so a
-// later ProcessRole addition is a deliberate change and not a silent
-// default.
-static_assert (!WindowsRoleToProcessRole (WindowsIsolationRole::Admin).has_value (),
-	"the admin worker mapping must stay explicit until a process role exists");
+static_assert (WindowsRoleToProcessRole (WindowsIsolationRole::Admin) == ProcessRole::Admin,
+	"the Windows admin worker must map to the admin capability row");
 static_assert (WindowsRoleToProcessRole (WindowsIsolationRole::Network) == ProcessRole::Network,
 	"the Windows network worker must map to the network capability row");
 }

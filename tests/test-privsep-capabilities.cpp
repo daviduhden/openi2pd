@@ -45,6 +45,10 @@ void TestMatrixValidates ()
 	assert (validation.valid);
 	assert (validation.error.empty ());
 	assert (ROLE_CAPABILITY_ROW_COUNT >= PROCESS_ROLE_COUNT);
+	const auto windows = ValidateWindowsRoleMapping ();
+	assert (windows.valid);
+	assert (windows.error.empty ());
+	assert (WindowsRoleToProcessRole (WindowsIsolationRole::Admin) == ProcessRole::Admin);
 }
 
 void TestNamesCoverEveryEnumerator ()
@@ -116,9 +120,10 @@ void TestCoreMigrationState ()
 
 void TestNetworkFreeRoles ()
 {
-	// Storage, log, supervisor, broker and crypto never reach the network.
+	// Storage, log, supervisor, broker, crypto and admin never reach the
+	// network.
 	const ProcessRole networkFree[] = { ProcessRole::Log, ProcessRole::RouterStorage, ProcessRole::DataStorage,
-		ProcessRole::TorrentStorage, ProcessRole::StorageBroker, ProcessRole::Crypto };
+		ProcessRole::TorrentStorage, ProcessRole::StorageBroker, ProcessRole::Crypto, ProcessRole::Admin };
 	for (const auto role : networkFree)
 	{
 		const auto mask = TargetMask (role);
@@ -126,12 +131,13 @@ void TestNetworkFreeRoles ()
 		assert (!mask->Has (Capability::ExternalNetwork));
 	}
 
-	// The network worker may not write anything durably, and the crypto
-	// worker
-	// holds IPC only.
+	// The network worker may not write anything durably; the Linux stream
+	// relay also needs local descriptor handoff, not descriptor receive.
 	const auto network = TargetMask (ProcessRole::Network);
 	assert (network.has_value ());
 	assert (network->Has (Capability::ExternalNetwork));
+	assert (network->Has (Capability::FdPassSend));
+	assert (!network->Has (Capability::FdPassReceive));
 	assert (!network->Has (Capability::PersistentWrite));
 	const auto verifier = TargetMask (ProcessRole::ReseedVerifier);
 	assert (verifier && verifier->Bits () == CapabilityMask::Bit (Capability::Ipc));
@@ -139,6 +145,13 @@ void TestNetworkFreeRoles ()
 	assert (crypto.has_value ());
 	assert (*crypto == CRYPTO_CAPABILITIES);
 	assert (crypto->Bits () == CapabilityMask::Bit (Capability::Ipc));
+	const auto admin = TargetMask (ProcessRole::Admin);
+	assert (admin.has_value ());
+	assert (*admin == ADMIN_CAPABILITIES);
+	assert (admin->Bits () == CapabilityMask::Bit (Capability::Ipc));
+	assert (!admin->Has (Capability::ExternalNetwork));
+	assert (!admin->Has (Capability::PersistentWrite));
+	assert (!admin->Has (Capability::Exec));
 
 	// No role may carry the Exec capability: OpenBSD pledge(2) never
 	// grants exec, and every worker is created before its first pledge.
@@ -162,13 +175,25 @@ void TestNetworkFreeRoles ()
 		assert (*mask == STORAGE_CAPABILITIES);
 	}
 
-	// The broker is the only role allowed to hand a descriptor to a child.
+	// The broker may send and receive descriptors; only the Linux stream
+	// relay on Network may also send one, and no other role passes them.
 	for (size_t index = 0; index < PROCESS_ROLE_COUNT; ++index)
 	{
 		const auto role = static_cast<ProcessRole> (index);
 		const auto mask = TargetMask (role);
 		assert (mask.has_value ());
-		if (role == ProcessRole::StorageBroker) continue;
+		if (role == ProcessRole::StorageBroker)
+		{
+			assert (mask->Has (Capability::FdPassSend));
+			assert (mask->Has (Capability::FdPassReceive));
+			continue;
+		}
+		if (role == ProcessRole::Network)
+		{
+			assert (mask->Has (Capability::FdPassSend));
+			assert (!mask->Has (Capability::FdPassReceive));
+			continue;
+		}
 		assert (!mask->Has (Capability::FdPassSend));
 		assert (!mask->Has (Capability::FdPassReceive));
 	}
@@ -190,9 +215,10 @@ void TestMasksAreDistinctAndDocumented ()
 		if (!known) distinct.push_back (row.mask.Bits ());
 	}
 	// core-legacy, core-target, supervisor, log, storage, broker, network
-	// and crypto are eight distinct capability sets. The three storage
-	// roles share one on purpose: they differ in their delegated root and
-	// protocol, not in what they may do.
+	// and crypto are eight distinct capability sets. Admin, reseed
+	// verification and crypto share the Ipc-only set, and the three
+	// storage roles share one on purpose: they differ in their delegated
+	// root and protocol, not in what they may do.
 	assert (distinct.size () == 8);
 
 	// Exec remains representable so forbidden grants can be rejected, but

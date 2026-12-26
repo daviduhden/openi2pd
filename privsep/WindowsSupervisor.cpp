@@ -8,10 +8,12 @@
  * validation and AppContainer setup, a fresh private listener per
  * generation, spawn and authenticated accept bound to the spawned
  * PID/session/role/nonce, restart under the shared ladder with a
- * bounded backoff, and a stop that sends the advisory Shutdown frame,
- * closes the channel, terminates the Job Object and waits with the
- * caller's budget. Every failure releases its handles before it
- * returns, so a refused spawn leaves no process and no handle behind.
+ * bounded backoff, an opt-in background monitor that observes idle
+ * worker death, and a stop that signals and joins the monitor before
+ * sending the advisory Shutdown frame, closing the channel, terminating
+ * the Job Object and waiting with the caller's budget. Every failure
+ * releases its handles before it returns, so a refused spawn leaves no
+ * process and no handle behind.
  */
 
 #include "WindowsSupervisor.h"
@@ -40,6 +42,13 @@ namespace i2p::privsep
 namespace
 {
 	using Clock = std::chrono::steady_clock;
+
+	/*
+	 * Identifies the monitor thread of the owning supervisor so Stop can
+	 * refuse a self-join defensively. The monitor never calls Stop; this
+	 * guard only prevents undefined behavior if a future path does.
+	 */
+	thread_local const WindowsWorkerSupervisor * currentMonitorOwner = nullptr;
 
 	std::string Win32ErrorText (DWORD error)
 	{
@@ -145,6 +154,29 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 	}
 	const uint32_t generation = m_Policy.BeginGeneration ();
 	return SpawnGeneration (generation);
+}
+
+i2p::expected<void, std::string> WindowsWorkerSupervisor::StartMonitor ()
+{
+	std::lock_guard<std::mutex> monitorLock (m_MonitorMutex);
+	if (m_Monitor.joinable ()) return i2p::unexpected ("windows worker monitor already running");
+	std::lock_guard<std::mutex> lifecycleLock (m_LifecycleMutex);
+	if (m_Config.role == WindowsWorkerRole::ReseedVerifier)
+		return i2p::unexpected ("reseed verifier supervisor is one-shot");
+	if (StopRequested () || IsTerminal ())
+		return i2p::unexpected ("windows worker supervisor is stopped");
+	if (!m_StartAttempted) return i2p::unexpected ("windows worker supervisor has not started");
+	m_MonitorRunning.store (true, std::memory_order_release);
+	try
+	{
+		m_Monitor = std::jthread ([this] (std::stop_token token) { RunMonitorThread (std::move (token)); });
+	}
+	catch (...)
+	{
+		m_MonitorRunning.store (false, std::memory_order_release);
+		return i2p::unexpected ("windows worker monitor thread creation failed");
+	}
+	return { };
 }
 
 // One generation owns exactly one listener and one nonce: the pipe is
@@ -283,6 +315,36 @@ void WindowsWorkerSupervisor::RunMonitor ()
 	}
 }
 
+void WindowsWorkerSupervisor::RunMonitorThread (std::stop_token token)
+{
+	const auto previousOwner = currentMonitorOwner;
+	currentMonitorOwner = this;
+	auto restoreOwner = i2p::modern::ScopeExit (
+		[previousOwner] () noexcept { currentMonitorOwner = previousOwner; });
+	auto clearRunning = i2p::modern::ScopeExit (
+		[this] () noexcept { m_MonitorRunning.store (false, std::memory_order_release); });
+	// A zero configured interval would spin; use the default bounded
+	// slice instead.
+	const uint32_t interval
+		= m_Config.pollIntervalMs > 0 ? m_Config.pollIntervalMs : WINDOWS_WORKER_POLL_MS;
+	while (!token.stop_requested () && !StopRequested () && !IsTerminal ())
+	{
+		if (!PumpOnce (interval)) break;
+	}
+}
+
+void WindowsWorkerSupervisor::SignalStopEvent () noexcept
+{
+	std::lock_guard<std::mutex> lock (m_StopEventMutex);
+	if (m_StopEvent.IsValid ()) SetEvent (m_StopEvent.Native ());
+}
+
+void WindowsWorkerSupervisor::ResetStopEvent () noexcept
+{
+	std::lock_guard<std::mutex> lock (m_StopEventMutex);
+	m_StopEvent.Reset ();
+}
+
 bool WindowsWorkerSupervisor::PumpOnce (uint32_t maxWaitMs)
 {
 	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
@@ -361,7 +423,7 @@ void WindowsWorkerSupervisor::HandleWorkerExit ()
 	{
 		m_LogFile.Reset ();
 		m_RouterFiles.reset ();
-		m_StopEvent.Reset ();
+		ResetStopEvent ();
 		if (m_Container) m_Container.reset ();
 		m_Terminal.store (true, std::memory_order_release);
 		m_Running.store (false, std::memory_order_release);
@@ -428,7 +490,7 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::FailTerminal (
 	m_Server.reset ();
 	m_LogFile.Reset ();
 	m_RouterFiles.reset ();
-	m_StopEvent.Reset ();
+	ResetStopEvent ();
 	if (m_Container) m_Container.reset ();
 	m_ProcessId = 0;
 	m_RestartPending = false;
@@ -454,21 +516,41 @@ void WindowsWorkerSupervisor::PublishFailedOnce (const WindowsWorkerFailureOutco
 		m_Status, m_Name, SupervisorWorkerState::Failed, outcome.generation, outcome.restarts, outcome.reason);
 }
 
-// Stop supports two callers at once (a control thread and the monitor
-// loop) and is idempotent: the stop flag is published and the stop
-// event signalled before anything else, so a monitor waiting on it
-// leaves its slice. The ordering is intentional: advisory Shutdown
-// frame, short graceful window with the channel still open, channel
-// close, Job Object termination, bounded wait. The Job Object remains
-// the authority; a worker that ignores the frame is terminated. After
-// lifecycle ownership is acquired, child waits share one deadline.
-// Kernel cancellation/reaping can outlast the wait budget when needed
-// to retain the lifetime of an outstanding operation's storage.
+// Stop is idempotent and serialized by m_MonitorMutex. The stop flag
+// and event are published before monitor join so a waiting slice wakes;
+// the monitor thread is joined before lifecycle state is reset. The
+// teardown order remains: advisory Shutdown frame, short graceful
+// window with the channel still open, channel close, Job Object
+// termination, bounded wait. The Job Object remains the authority; a
+// worker that ignores the frame is terminated. After lifecycle
+// ownership is acquired, child waits share one deadline. Kernel
+// cancellation and reaping can outlast the wait budget when needed to
+// retain the lifetime of an outstanding operation's storage.
 bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 {
+	if (currentMonitorOwner == this)
+	{
+		// The monitor never calls Stop. Refuse a self-join and leave
+		// state cleanup to an external owner.
+		m_StopRequested.store (true, std::memory_order_release);
+		SignalStopEvent ();
+		return false;
+	}
+
+	m_StopRequested.store (true, std::memory_order_release);
+	SignalStopEvent ();
+	std::lock_guard<std::mutex> monitorLock (m_MonitorMutex);
+	if (m_Monitor.joinable ())
+	{
+		if (m_Monitor.get_id () == std::this_thread::get_id ()) return false;
+		m_Monitor.request_stop ();
+		m_Monitor.join ();
+		m_MonitorRunning.store (false, std::memory_order_release);
+	}
+
 	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
 	m_StopRequested.store (true, std::memory_order_release);
-	if (m_StopEvent.IsValid ()) SetEvent (m_StopEvent.Native ());
+	SignalStopEvent ();
 
 	const auto started = Clock::now ();
 	const auto deadline = started + std::chrono::milliseconds (budgetMs);
@@ -522,7 +604,7 @@ bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 	m_Server.reset ();
 	m_LogFile.Reset ();
 	m_RouterFiles.reset ();
-	m_StopEvent.Reset ();
+	ResetStopEvent ();
 	if (m_Container) m_Container.reset ();
 	m_PipeName.clear ();
 	m_ProcessId = 0;

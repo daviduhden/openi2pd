@@ -219,9 +219,10 @@ void TestCapabilityMapping ()
 		assert (WindowsRoleToProcessRole (windowsRole) == WINDOWS_ROLE_MAPPING[index].processRole);
 
 		const auto mapped = WindowsRoleToProcessRole (windowsRole);
+		assert (mapped.has_value ());
 		if (!mapped) continue;
-		// Every mapped Windows role names a documented target row that keeps
-		// the project invariant.
+		// Every Windows role names a documented target row that keeps the
+		// project invariant.
 		assert (IsRoleCapabilitySafe (*mapped));
 		const auto mask = TargetMask (*mapped);
 		assert (mask.has_value ());
@@ -233,9 +234,16 @@ void TestCapabilityMapping ()
 		assert (isolation.persistentWrites == mask->Has (Capability::PersistentWrite));
 	}
 
-	// The admin worker has no process capability row yet; the gap is
-	// explicit instead of being hidden by a default.
-	assert (!WindowsRoleToProcessRole (WindowsIsolationRole::Admin).has_value ());
+	// The admin worker maps to its explicit Ipc-only row, never network,
+	// persistent writes or exec.
+	assert (WindowsRoleToProcessRole (WindowsIsolationRole::Admin) == ProcessRole::Admin);
+	const auto admin = TargetMask (ProcessRole::Admin);
+	assert (admin.has_value ());
+	assert (*admin == ADMIN_CAPABILITIES);
+	assert (admin->Bits () == CapabilityMask::Bit (Capability::Ipc));
+	assert (!admin->Has (Capability::ExternalNetwork));
+	assert (!admin->Has (Capability::PersistentWrite));
+	assert (!admin->Has (Capability::Exec));
 	assert (WindowsRoleToProcessRole (WindowsIsolationRole::ReseedVerifier) == ProcessRole::ReseedVerifier);
 }
 

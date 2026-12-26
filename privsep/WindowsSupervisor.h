@@ -25,8 +25,10 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "Supervisor.h"
 // Both headers are self-guarded by _WIN32; including them here keeps
@@ -349,26 +351,36 @@ struct WindowsWorkerChannelSnapshot
  * authenticated channel through serialized operation methods and
  * snapshots.
  * Lifecycle: `Start()` publishes Starting, authenticates generation 1
- * and publishes Ready. `RunMonitor()` (or repeated `PumpOnce()`)
- * replaces an exited worker under the restart ladder, publishing
- * Restarting with the next generation, and publishes Failed once when
- * the budget is spent or a setup step fails. `Stop()` wakes the
- * monitor, sends the advisory Shutdown frame, closes the channel,
- * terminates the Job Object and waits within the supplied budget;
- * KILL_ON_JOB_CLOSE remains the backstop if the wait expires.
+ * and publishes Ready. `RunMonitor()` or repeated `PumpOnce()` slices
+ * replace an exited worker under the restart ladder, publishing
+ * Restarting with the next generation, and publish Failed once when
+ * the budget is spent or a setup step fails. `StartMonitor()` is the
+ * opt-in background driver for daemon-owned supervisors; one-shot
+ * callers such as the reseed verifier keep synchronous channel use and
+ * never start it. The monitor pumps bounded slices and observes idle
+ * worker death without waiting for traffic. `Stop()` signals and wakes
+ * the monitor, joins its thread before resetting worker, channel,
+ * container, pipe or name state, then sends the advisory Shutdown
+ * frame, closes the channel, terminates the Job Object and waits
+ * within the supplied budget; KILL_ON_JOB_CLOSE remains the backstop
+ * if the wait expires.
  * Threading: status accessors are lock-free (atomics), while mutable
  * policy, channel and worker observations return lock-guarded
  * snapshots. Start/PumpOnce/RunMonitor/Stop/Send/SendUntil/Receive/
- * ReceiveUntil/CloseChannel, router-file and log operations share one
- * lifecycle mutex, so a control thread may Stop a supervisor whose
- * monitor loop runs on another thread. Stop first waits for the slice
- * that is currently running, and a slice can be inside the accept of a
- * replacement generation or a bounded worker release, so the caller's
- * budget starts after that wait and should be sized above one slice.
- * The type never posts a callback and never captures `this`, so no
- * completion can outlive the object. The caller must not invoke methods
- * concurrently with destruction; the destructor serializes its Stop
- * through the same lifecycle mutex.
+ * ReceiveUntil/CloseChannel, router-file, log and monitor operations
+ * share one lifecycle mutex, so channel or worker state is never used
+ * concurrently outside these guarded snapshots. Monitor start and join
+ * are serialized by a separate monitor mutex; the lock order is monitor
+ * mutex then lifecycle mutex. The monitor thread never takes the
+ * monitor mutex and must never call Stop on itself. Stop waits for a
+ * running slice, and a slice can be inside the accept of a replacement
+ * generation or a bounded worker release, so the caller's budget starts
+ * after that wait and should be sized above one slice. The type posts
+ * no callback; its owned monitor thread captures `this` only until
+ * Stop() or the destructor joins it, so no completion can outlive the
+ * object. The caller must not invoke methods concurrently with
+ * destruction; the destructor stops and joins the monitor through the
+ * same path.
  */
 class WindowsWorkerSupervisor
 {
@@ -391,8 +403,21 @@ public:
 	i2p::expected<void, std::string> Start ();
 
 	/*
+	 * Start the opt-in background monitor thread. Single-use, so a
+	 * duplicate call is refused. Requires a successful Start and a
+	 * supervisor that is neither stopped nor terminal. The thread pumps
+	 * bounded slices and restarts an exited worker without traffic.
+	 */
+	i2p::expected<void, std::string> StartMonitor ();
+	bool IsMonitorRunning () const noexcept
+	{
+		return m_MonitorRunning.load (std::memory_order_acquire);
+	}
+
+	/*
 	 * Drain until Stop() or a terminal failure. Bounded by
-	 * pollIntervalMs. */
+	 * pollIntervalMs. Synchronous callers keep exclusive channel use and
+	 * do not call StartMonitor concurrently. */
 	void RunMonitor ();
 
 	/*
@@ -481,6 +506,9 @@ private:
 	/*
 	 * The generation helpers below require m_LifecycleMutex to be held.
 	 */
+	void RunMonitorThread (std::stop_token token);
+	void SignalStopEvent () noexcept;
+	void ResetStopEvent () noexcept;
 	i2p::expected<void, std::string> SpawnGeneration (uint32_t generation);
 	void HandleWorkerExit ();
 	/*
@@ -537,6 +565,20 @@ private:
 	 * Serialises the generation state between start, the monitor, channel
 	 * operations and a control stop. */
 	mutable std::mutex m_LifecycleMutex;
+	/*
+	 * Serializes monitor thread start and join. Lock order is
+	 * m_MonitorMutex before m_LifecycleMutex; the monitor thread never
+	 * takes m_MonitorMutex.
+	 */
+	mutable std::mutex m_MonitorMutex;
+	std::jthread m_Monitor;
+	std::atomic<bool> m_MonitorRunning { false };
+	/*
+	 * Guards SignalStopEvent against a concurrent reset under
+	 * m_LifecycleMutex. All resets happen under m_LifecycleMutex; a
+	 * signal may run before Stop acquires it.
+	 */
+	mutable std::mutex m_StopEventMutex;
 };
 
 /* Dynamic Job Object topology probe used by the spawn preflight. */

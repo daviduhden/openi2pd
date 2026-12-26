@@ -2076,6 +2076,11 @@ namespace util
 					workerConfig.persistentWriteRoot = root.make_preferred ().native ();
 					auto worker = std::make_shared<WindowsWorkerSupervisor> ("windows-storage", std::move (workerConfig));
 					if (!worker->Start ()) return false;
+					if (!worker->StartMonitor ())
+					{
+						LogPrint (eLogError, "Daemon: Windows router storage monitor unavailable");
+						return false;
+					}
 					d->windowsStorage = worker;
 					i2p::data::InstallRouterPersistenceReader (
 						[target = std::weak_ptr (worker)] (auto file, auto output) -> std::optional<size_t>
@@ -2407,6 +2412,11 @@ namespace util
 			workerConfig.persistentWriteRoot = d->windowsLogPath;
 			auto sink = std::make_shared<WindowsWorkerSupervisor> ("windows-log", std::move (workerConfig));
 			if (!sink->Start ()) return false;
+			if (!sink->StartMonitor ())
+			{
+				LogPrint (eLogError, "Daemon: Windows log monitor unavailable");
+				return false;
+			}
 			d->windowsLog = sink;
 			// The logger's bounded consumer queue serializes deliveries.
 			// An ambiguous send is dropped, never retried or redirected.
@@ -2525,6 +2535,7 @@ namespace util
 			{
 				i2p::log::Logger ().Stop ();
 				i2p::log::Logger ().SetSink (nullptr);
+				d->windowsLog->Stop ();
 				d->windowsLog.reset ();
 			}
 #endif
@@ -2873,7 +2884,11 @@ namespace util
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->privsepLog) StopPrivsepLogWorker ();
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-		d->windowsLog.reset ();
+		if (d->windowsLog)
+		{
+			d->windowsLog->Stop ();
+			d->windowsLog.reset ();
+		}
 #endif
 		d->directoryLock.reset ();
 		return persisted;
