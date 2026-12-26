@@ -22,13 +22,15 @@ coordinator.
 
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. The static-only policy
 applies: an implementation agent may edit workflows and prepare tests, but may
-not compile, configure, run CTest or invoke sanitizers/fuzzers locally.
-Read-only `gh` inspection of historical runs, jobs, logs and artifacts is part
-of mandatory triage, including successful-job warnings; never dispatch,
-rerun, cancel or mutate remote state without explicit authorization.
+not compile, configure, run CTest, invoke sanitizers/fuzzers, execute project
+scripts/validators or invoke compiler `-fsyntax-only` locally. Read-only `gh`
+inspection of historical runs, jobs, logs and artifacts is part of mandatory
+triage, including successful-job warnings; never dispatch, rerun, cancel,
+publish or mutate remote state without explicit authorization in the active
+prompt for that operation.
 
 For coordinated multi-step or parallel work, follow the
-[sequential prompt execution and subagent coordination policy](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+[sequential prompt execution and subagent coordination policy](../../workflows/SUBAGENT-COORDINATION.md#sequential-prompt-execution-and-subagent-coordination)
 and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) skill.
 
 ## Inspect first
@@ -62,25 +64,22 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 - [`../../../docs/ci.md`](../../../docs/ci.md),
   [`../../../docs/testing.md`](../../../docs/testing.md) and
   [`../../../docs/build-system.md`](../../../docs/build-system.md).
-- Current `CI-*`/`GOV-*` rows in `TODO.md` and the last `PROGRESS.md` entry.
+- Current `CI-*`/`GOV-*` rows in `.agents/tracking/TODO.md` and the last `.agents/tracking/PROGRESS.md` entry.
 
 ## Reference sources
 
-- [`../../../docs/ci.md`](../../../docs/ci.md) — manual-only policy, hardening,
-  validation commands, dispatch audit and pending work.
-- [`../../../docs/testing.md`](../../../docs/testing.md) — test labels, manual
-  matrix, sanitizer/fuzz and evidence rules.
+- [Public CI overview](../../../docs/ci.md) and [test guide](../../../docs/testing.md) cover developer-facing workflows and targets.
+- [CI triage](../../workflows/CI-POLICY.md), [job history](../../audits/ci.md)
+  and [test inventory](../../audits/testing.md) preserve operational evidence.
 - [`references/ci-matrix.md`](references/ci-matrix.md) — jobs, labels and triage
   checklist.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. every workflow trigger, permission, action pin and checkout credential;
 2. the configure/build/test commands and platform/toolchain assumptions;
@@ -106,6 +105,15 @@ workflow, build or test.
 
 ## Conventions
 
+- Before modifying related code, inspect relevant historical runs, jobs,
+  logs and artifacts read-only with `gh`, including failed, cancelled and
+  successful sibling jobs. Record exact SHA/run/job IDs and outcomes; never
+  treat a cancelled run as validation or claim no workflow was dispatched
+  without checking history. Before any authorized push, check
+  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only; if
+  CodeQL default setup remains configured and automatic verification is
+  outside the authorized scope, leave commits local and document the pending
+  push.
 - If a run-level log download is empty, query job IDs and retrieve each
   `gh run view RUN_ID --job JOB_ID --log` before declaring a retention gap.
   Keep partial artifacts and full logs distinct; large debug archives can
@@ -250,8 +258,9 @@ workflow, build or test.
 
 ## Authorization and triage
 
-- Do not run `gh workflow run`, `gh run watch` or any remote action without
-  explicit coordinator authorization.
+- Do not run `gh workflow run`, `gh run watch` or any remote mutation without
+  explicit coordinator authorization in the active prompt for that specific
+  operation; authorization does not carry over.
 - When authorized, dispatch only the published revision and record workflow
   name, ref, run id and revision.
 - Download logs to a private temporary path; classify failures by job/step and
@@ -264,9 +273,12 @@ workflow, build or test.
   before changing CMake component assignments or Debian file expectations.
   Keep generated-output assertions tied to discovered artifacts rather than
   assuming a build-tool output directory.
-- Fix causes, not symptoms. Re-run after the correction only when authorized.
-- Use `gh` for reading runs/logs only after authorization; never for commits,
-  releases or secrets.
+- Fix causes, not symptoms. Re-run after the correction only with explicit
+  authorization in the active prompt for that rerun.
+- Use `gh` read-only for relevant historical runs, jobs, logs and artifacts
+  before modifying related code and during triage; never use it to mutate
+  commits, releases, secrets or remote state without active-prompt
+  authorization for that specific operation.
 - A CTest job that reaches the end can still report sanitizer defects in
   failed tests. Read every named failure and its adjacent stack before
   classifying the suite; keep assertion failures, ASan/UBSan/TSan findings,
@@ -291,19 +303,22 @@ workflow, build or test.
   metadata, record production-source validation at its exact code commit
   and rerun the affected Arch/Packaging/Validation/Agent/Security lanes on
   the helper commit rather than attributing earlier results to it.
-- The Linux mixed-router jobs are opt-in through the `java_mixed_interop`
-  workflow input (default false). A plain `gh workflow run Linux --ref main`
-  skips both jobs and is not mixed-interoperability evidence; dispatch the
-  final matrix with `-f java_mixed_interop=true` when claiming bidirectional
-  Java/native validation, and keep the separate default dispatch only for
-  the standard lanes.
+- The Linux mixed-router and I2PTunnel/proxy jobs are opt-in through the
+  `java_mixed_interop` workflow input (default false). A plain
+  `gh workflow run Linux --ref main` skips those jobs and is not
+  mixed-interoperability evidence; dispatch the final matrix with
+  `-f java_mixed_interop=true` when claiming bidirectional Java/native
+  validation, and keep the separate default dispatch only for the standard
+  lanes. `tunnel-proxy-interop` builds Java `buildI2PTunnelJars` and runs the
+  loopback-only HTTP/SOCKS/client-tunnel matrix with a 1200 s outer deadline;
+  a skipped matrix is not evidence for it.
 - Packaging continuation historical runs: `51415543404` metadata check
   succeeded; `51415543679` Homebrew failed with seven formula style offenses
   fixed statically; `51415543068` Fedora failed missing `pkgconfig(systemd)`,
   SELinux `portcon` compile, Mock timeout/exit 137 and Atomic VM missing
   `/dev/kvm`; `51415564251` hit the service-contracts SELinux checker CMake
   regex error; `51415562961` failed the Agent Skills perlcritic inventory.
-  Record these as historical evidence in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md`,
+  Record these as historical evidence in `.agents/audits/ci.md`/`.agents/audits/BUILD-REGRESSIONS.md`,
   require fresh runs on the published revision after static corrections, and
   never invent outcomes for in-progress/unavailable runs or treat a successful
   sibling/metadata job as package validation. The complete default manual
@@ -379,7 +394,8 @@ must verify that checked-out HEAD and BUILDINFO match that exact commit.
 Run release-preparation.yml with long_soak enabled and never retain the
 private daemon directory from tests/daemon-recovery.pl. Publication stays
 separate from every build workflow and is performed manually by the
-coordinator after explicit authorization.
+coordinator after explicit authorization in the active prompt for that
+publication operation.
 
 - When Android Lint stalls, inspect the arm64 JUnit XML separately.
   Compare both delayed samples in `android-lint-stacks.txt` for repeated
@@ -475,7 +491,7 @@ and termination stack still do not identify the failing initializer.
 
 
 - TF-109 follows the reactor-observation policy in
-  [AGENTS.md](../../../AGENTS.md#ci-is-the-only-dynamic-validator).
+  [AGENTS.md](../../workflows/CI-POLICY.md#ci-is-the-only-dynamic-validator).
   The UDP fixture observes m_LocalReceive replacement; the new SSU2 fixture
   observes a partial callback before supplying remaining bytes. Distinguish
   these from polls that drain already-posted work or canceled operations.
@@ -768,7 +784,7 @@ and termination stack still do not identify the failing initializer.
   `OPENI2PD_TEST_LOG_LEVEL` (default `info`).
 
 - The first batch that actually executed the new suites is more informative
-  than any earlier green build: see `docs/ci/TEST-FAILURES.md` TF-001..TF-035.
+  than any earlier green build: see `.agents/audits/ci/TEST-FAILURES.md` TF-001..TF-035.
   A lane that stopped at compile time proves nothing about its CTest targets.
 - A Windows GUI-subsystem binary launched by headless CTest can block with no
   output. Use `tests/check-binary-version.cmake` (bounded wait, captured
@@ -783,7 +799,7 @@ and termination stack still do not identify the failing initializer.
 - Retained run logs may outlive neither the run metadata nor its artifacts.
   Record inaccessible job IDs and artifact retention explicitly; missing
   evidence does not establish a clean target. The current multi-run coverage
-  and missing-log IDs are summarized in `docs/ci/COMPILATION-WARNINGS.md`.
+  and missing-log IDs are summarized in `.agents/audits/ci/COMPILATION-WARNINGS.md`.
 - For package Lintian failures in generated maintainer scripts, download the
   exact-run package artifact and inspect its `control.tar.*` script before
   changing source hooks. The regular and static Debian package trees have
@@ -862,7 +878,7 @@ and termination stack still do not identify the failing initializer.
 - Start a compile-failure triage with the real manual runs:
   `gh run list`, `gh run view RUN_ID`, `gh run view RUN_ID --log-failed`,
   `gh run view --job JOB_ID --log`. Record the run ID, SHA and first
-  diagnostic in `docs/ci/COMPILATION-ERRORS.md`; do not count cancelled jobs or
+  diagnostic in `.agents/audits/ci/COMPILATION-ERRORS.md`; do not count cancelled jobs or
   cascaded messages as independent causes.
 - The source-docs lane runs Doxygen with warnings as errors and needs
   `mkdir -p docs/generated/source-api` first. The service-contract job runs
@@ -879,7 +895,7 @@ and termination stack still do not identify the failing initializer.
 
 - After fixing first errors, re-filter the same logs by warning class; a
   failed build hides warnings from translation units that never compiled.
-  Keep the warning inventory in `docs/ci/COMPILATION-ERRORS.md` and do not
+  Keep the warning inventory in `.agents/audits/ci/COMPILATION-ERRORS.md` and do not
   call a build warning-free until a new manual run on the corrected revision
   reports it.
 - `boost::program_options::variables_map::operator[]` exposes a const mapped
@@ -948,9 +964,10 @@ and termination stack still do not identify the failing initializer.
   needles, and Linux component smoke tests must assert the current
   `i2pd.conf` sysusers/tmpfiles names. Skill/tooling contracts must allow the
   exact Fedora package token without admitting interpreter invocations.
-- A source-contract failure is not compiler evidence: fix script syntax and
-  regexes first, rerun compile-free checks locally, then dispatch manual
-  workflows. Keep cancelled or early-stopped lanes open.
+- A source-contract failure is not compiler evidence: inspect script syntax
+  and regexes statically, prepare the compile-free checks for manual CI and
+  await authorized supervisor dispatch rather than executing them locally.
+  Keep cancelled or early-stopped lanes open.
 
 - 2026-12-24 audit records: successful logs can still contain first-party
   warnings and capability skips; scan full successful job logs and report
@@ -966,20 +983,24 @@ and termination stack still do not identify the failing initializer.
   static command manifest; `maintenance-checkers.t` carries negative fixtures.
 
 - Opt-in gates are source contracts: `build-linux.yml` `system-openssl-floor`
-  requires `linux_floor_toolchains`, `mixed-interop` requires
-  `java_mixed_interop` (default false); `build-android.yml` `android-ui`/
-  `android-sign` require `android_ui`/`sign_release`; `validation.yml`
-  `perl-quality` requires `perl_style`. `check-workflows.pl` pins these
-  gates; never remove an `if:` or enable an opt-in lane by default.
+  requires `linux_floor_toolchains`, `mixed-interop` and
+  `tunnel-proxy-interop` require `java_mixed_interop` (default false);
+  `build-android.yml` `android-ui`/`android-sign` require `android_ui`/
+  `sign_release`; `validation.yml` `perl-quality` requires `perl_style`.
+  `check-workflows.pl` pins these gates; never remove an `if:` or enable an
+  opt-in lane by default.
 - The Linux `interop` job builds `interop-vector-peer`, runs the pinned
   reference/vector/identity/Hybrid/SU3 CTest set, and runs
   `tests/interop/check-ctest-verdicts.pl` to require exactly the named
   testcases with `status=run` and no failure/error/skipped/disabled element.
   The opt-in `mixed-interop` job compiles pinned Java 2.14.1 and native
-  `i2pd`, then invokes `mixed-router-exchange.sh` under a 300 s timeout on
+  `i2pd`, then invokes `mixed-router-exchange.sh` under a 900 s timeout on
   private netid 42 loopback with exact bidirectional I2CP payloads; it has no
-  credential or public-network access. A skipped opt-in job is not evidence
-  of the lane passing.
+  credential or public-network access. The opt-in `tunnel-proxy-interop` job
+  builds `buildI2PTunnelJars` and runs the prepared loopback HTTP proxy,
+  SOCKS and client-tunnel matrix with per-side negative loopback/clearnet
+  controls under a 1200 s outer deadline. A skipped opt-in job is not
+  evidence of the lane passing.
 - `interop-reference-vectors` now passes `--binary interop-vector-peer`, so
   fixture provenance checks and production-parser expectations compile in
   the same manual job. Keep `FAIL_REGULAR_EXPRESSION` on interop tests and
@@ -1014,8 +1035,8 @@ and termination stack still do not identify the failing initializer.
   target/source/label entries synchronized with any new daemon-owned test
   and leave its execution Pending CI until the manual matrix passes.
 - Supervisor approval and pending validation tracking live in
-  `docs/ci/SUPERVISOR-APPROVAL.md`, `docs/ci/PENDING-VALIDATIONS.md`,
-  `docs/ci/VALIDATION-MATRIX.md` and `docs/ci/REGRESSION-HISTORY.md`.
+  `.agents/workflows/SUPERVISOR-APPROVAL.md`, `.agents/tracking/PENDING-VALIDATIONS.md`,
+  `docs/ci/VALIDATION-MATRIX.md` and `.agents/audits/ci/REGRESSION-HISTORY.md`.
   Environment rules (required reviewers/branch policy) are external
   GitHub settings that static files cannot prove; workflows remain
   `workflow_dispatch` and agents never dispatch, rerun or watch runs.
@@ -1030,13 +1051,17 @@ and termination stack still do not identify the failing initializer.
 
 ## Do not
 
-- Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic
-  project tests locally. Compile-free structural checks required by
-  `AGENTS.md` may run locally.
-- Do not dispatch, rerun, cancel or watch a workflow, or otherwise mutate
-  GitHub state, without explicit coordinator authorization. Read-only `gh`
-  examination of historical errors, warnings and failures is required for
-  triage and must not copy secrets or full logs into the tree.
+- Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle, project
+  scripts, validators or compiler `-fsyntax-only` locally. Prepare
+  compile-free structural checks for manual-only CI and use only static source
+  inspection and read-only Git checks locally.
+- Do not dispatch, rerun, cancel, watch or otherwise mutate workflows or
+  GitHub state, or publish artifacts/packages, without explicit authorization
+  in the active prompt for that specific operation. Read-only `gh`
+  examination of relevant historical errors, warnings, failures, cancellations
+  and successful jobs is required before modifying related code and during
+  triage; never copy secrets or full logs into the tree. Record failed,
+  cancelled and successful runs distinctly; cancelled runs are not validation.
 - Do not add `push`, `pull_request`, `schedule`, `repository_dispatch` or
   other automatic triggers. Keep entry workflows `workflow_dispatch`-only and
   restrict `workflow_call` to dedicated `reusable-*.yml` files referenced by a

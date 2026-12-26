@@ -42,7 +42,7 @@ translations.
   `tests/test-i18n-locale.cpp`, `tests/check-i18n.cmake`,
   `i18n/check-i18n-catalogs.pl` (key/plural coverage authority) and
   `android/tools/check-android-locales.pl`.
-- Current `TODO.md`, `ROADMAP.md` and `PROGRESS.md` rows for this subsystem.
+- Current `.agents/tracking/TODO.md`, `ROADMAP.md` and `.agents/tracking/PROGRESS.md` rows for this subsystem.
 
 ## Reference sources
 
@@ -59,12 +59,10 @@ translations.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for the exact visible
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for the exact visible
 strings, their call sites, placeholders, plural needs, layout width, and whether
 the text crosses a protocol/IPC boundary.
 
@@ -81,6 +79,10 @@ the text crosses a protocol/IPC boundary.
 
 ## Conventions
 
+- Keep English, Spanish, Russian and Simplified Chinese (`zh-Hans`) as the
+  permanent official languages; repository documentation and comments stay US
+  English and final coordinator reports to the user are Spanish, not UI
+  translations.
 - English source strings are the native catalog keys; translations must preserve
   every printf conversion in count and type. Use positional Android tokens
   (`%1$s`, `%2$d`) and never add a bare `%s`.
@@ -304,9 +306,10 @@ affirmative keys in localized confirmation prompts.
   `one`/`few`/`many`/`other` for ru,
   and `other` only for zh-CN. Keep Chinese catalogs free of synthetic
   quantities that Android Lint reports as unused.
-- Documentation is English-only; store metadata is English-only unless a
-  reviewed translation is added. UI catalogs and protocol identifiers remain
-  separate.
+- English is the documentation source. Maintain docs/es/README.md,
+  docs/ru/README.md and docs/zh-Hans/README.md with the English quick
+  start. Keep command names, arguments and protocol keys unchanged.
+  Store metadata requires separate translation review.
 
 
 - A single-argument `tr()` returns `std::string_view`; binary `+` with a
@@ -340,10 +343,12 @@ affirmative keys in localized confirmation prompts.
 
 - Register a new C++ test in `tests/CMakeLists.txt`; add static catalog checks
   to `tests/check-i18n.cmake` and the compile-free labels.
-- Run only compile-free source/XML/UTF-8 inspection locally:
-  `perl i18n/check-i18n-catalogs.pl`, `perl android/tools/check-android-locales.pl`,
-  `cmake -P tests/check-i18n.cmake` and text/XML parsing are allowed. Do not
-  run Gradle, AAPT2, Lint, CTest, a device or the full manual workflow.
+- Use only static source/XML/UTF-8 inspection and read-only Git locally.
+  Prepare `perl i18n/check-i18n-catalogs.pl`,
+  `perl android/tools/check-android-locales.pl`,
+  `cmake -P tests/check-i18n.cmake` and text/XML checks for manual CI; do not
+  execute local project scripts, validators or compiler `-fsyntax-only`, nor
+  run Gradle, AAPT2, Lint, CTest, a device or the full manual workflow locally.
 - Keep the Android guard path in `tools/CMakeLists.txt`, `tools/tests/`,
   `tests/CMakeLists.txt` and `.github/workflows/build-android.yml` synchronized.
 - Record Android translation coverage as prepared until AAPT2/Lint/device
@@ -359,7 +364,7 @@ affirmative keys in localized confirmation prompts.
 
 ## Tracking
 
-Use `I18N-*`/`ANDROID-*` rows and the exact status vocabulary in `TODO.md`.
+Use `I18N-*`/`ANDROID-*` rows and the exact status vocabulary in `.agents/tracking/TODO.md`.
 Record the source catalog, translated catalogs, checker result and pending
 manual lanes. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 

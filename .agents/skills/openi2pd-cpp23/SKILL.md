@@ -41,7 +41,7 @@ limits live in
 - Shared interfaces: `libi2pd/Log.h`, `libi2pd/RouterContext.h`,
   `libi2pd/Expected.h`, `libi2pd/AtomicSharedPtr.h`,
   `libi2pd/TuiProtocol.h` and `privsep/Protocol.h`.
-- Existing task rows in `TODO.md` and the current state in `PROGRESS.md`.
+- Existing task rows in `.agents/tracking/TODO.md` and the current state in `.agents/tracking/PROGRESS.md`.
 - The C++23 rules and applied patterns in
   [`../../../docs/cpp23-migration.md`](../../../docs/cpp23-migration.md) and
   the component map in [`../../../docs/architecture.md`](../../../docs/architecture.md).
@@ -61,13 +61,9 @@ limits live in
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For a broad refactor, launch two in parallel.
-For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks.
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
 
 1. Inventory current ownership, raw buffers, callbacks, thread affinity and
    call sites for the target files.
@@ -82,7 +78,7 @@ compile, run tests or run project scripts.
 - Split by independent translation units or components. Do not let two agents
   edit a shared header, CMake target or the same source file.
 - Shared interfaces require coordinator review. The authoritative list is in
-  `AGENTS.md` `## Coordinator / ownership`; link it instead of keeping a
+  [ownership](../../workflows/SUBAGENT-COORDINATION.md#coordinator--ownership); link it instead of keeping a
   partial local copy.
 - Preserve existing user changes. Use `git status` and `git diff` before
   editing; do not overwrite unrelated modifications.
@@ -116,7 +112,7 @@ compile, run tests or run project scripts.
   the first meaningful diagnostic, inspect declarations and consumers, then
   search semantic variants in all platform branches before editing. Keep
   warnings and their historical disposition in
-  `docs/ci/COMPILATION-WARNINGS.md`; static fixes remain pending until the
+  `.agents/audits/ci/COMPILATION-WARNINGS.md`; static fixes remain pending until the
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
@@ -512,9 +508,10 @@ rejected session can increase the ticket count after a status read.
 
 ## Do not
 
-- Do not compile, configure, build, run CTest, sanitizers, fuzzers or
-  dynamic project scripts locally. Compile-free checks required by
-  `AGENTS.md` may run locally.
+- Do not compile, configure, build, run CTest, sanitizers, fuzzers, project
+  scripts, validators or compiler `-fsyntax-only` locally. Prepare
+  compile-free checks for manual-only CI and use only static source inspection
+  and read-only Git checks locally.
 - Do not copy Java architecture or accidental behavior into C++.
 - Do not weaken bounds checks, signature/AEAD verification, `pledge`/`unveil`,
   sandbox policy or untrusted-input limits.
@@ -544,7 +541,7 @@ rejected session can increase the ticket count after a status read.
 
 ## Tracking
 
-Use the owning area in `TODO.md` (normally `CPP`/B) and the status vocabulary
+Use the owning area in `.agents/tracking/TODO.md` (normally `CPP`/B) and the status vocabulary
 from `AGENTS.md`. Record files, decisions, static review, tests prepared and
 the exact CI lanes still required. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 

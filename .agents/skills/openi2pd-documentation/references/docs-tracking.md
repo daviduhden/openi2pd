@@ -61,7 +61,7 @@ Do not convert “source exists” into “validated”.
 
 ## Tracking update
 
-`TODO.md` row:
+`.agents/tracking/TODO.md` row:
 
 ```text
 - [ ] **[AREA-NNN]** Short task.
@@ -73,7 +73,7 @@ Do not convert “source exists” into “validated”.
 `ROADMAP.md`: update the owning workstream or add a concise dated section with
 scope, exit criteria and remaining blockers.
 
-`PROGRESS.md`: append a dated entry with scope, files, decisions, tests
+`.agents/tracking/PROGRESS.md`: append a dated entry with scope, files, decisions, tests
 prepared and validations *not* run. Never rewrite earlier chronology to make
 the current state look better.
 
@@ -84,8 +84,9 @@ the current state look better.
 - `android-locale-policy`, branding validator and palette/docs copy checks
 - `agent-skills-static` when `.agents/skills/` is touched
 - Markdown/XML/YAML inspection where applicable
-- compile-free checkers required by `AGENTS.md` may run locally; dynamic
-  builds, tests and generators remain in manual GitHub Actions CI
+- compile-free checkers, scripts and generators are prepared for manual
+  GitHub Actions CI; local execution is limited to source inspection and
+  read-only Git checks such as `git diff --check`
 
 ## Source-comment pass
 
@@ -99,6 +100,7 @@ the current state look better.
    literal `*/` inside prose.
 5. Keep the diff comment-only unless a separately reviewed bounded defect fix
    is included; report other findings to the coordinator for a tracking row.
-6. Verify with `git diff --check` and the owning compile-free checker. Do not
-   run Doxygen, Javadoc, `podchecker`, a compiler or any test locally; the
-   manual `source_docs` lane is the generator of record.
+6. Inspect the source and use read-only `git diff --check`; prepare the owning
+   compile-free checker for manual CI. Do not run Doxygen, Javadoc,
+   `podchecker`, project scripts/validators, compiler `-fsyntax-only` or any
+   test locally; the manual `source_docs` lane is the generator of record.

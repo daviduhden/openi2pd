@@ -53,12 +53,10 @@ bridge.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. the presentation model and terminal/backend split;
 2. every TUI request/response type, bound and authorization rule;
@@ -512,8 +510,9 @@ display pending or failed settings writes alongside the applied values.
 ## Do not
 
 - Do not compile, configure, build, run CTest, the console, sanitizers,
-  fuzzers or dynamic validators locally. Compile-free checks required by
-  `AGENTS.md` may run locally.
+  fuzzers, project scripts, validators or compiler `-fsyntax-only` locally.
+  Prepare compile-free checks for manual-only CI and use only static source
+  inspection and read-only Git checks locally.
 - Do not reintroduce an HTTP admin console, web assets, HTML/CSS/JS, Node/V8,
   QuickJS or a browser bridge.
 - Do not install the TUI as a service, start a second router instance or let it

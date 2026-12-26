@@ -42,7 +42,7 @@ separated.
   that crosses the process boundary.
 - [`../../../docs/security/privilege-separation.md`](../../../docs/security/privilege-separation.md)
   and [`../../../docs/security/ipc-protocol.md`](../../../docs/security/ipc-protocol.md).
-- The current `PRIVSEP-*` rows in `TODO.md`; many are still implementation
+- The current `PRIVSEP-*` rows in `.agents/tracking/TODO.md`; many are still implementation
   tasks, not test-only work.
 
 ## Reference sources
@@ -60,13 +60,10 @@ separated.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful: one for the supervisor/worker lifecycle and one for the protocol and
-callers. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. who creates, authorizes, descriptors and reaps each child;
 2. every message type, direction, request-id rule and bound;
@@ -798,9 +795,10 @@ the direct file as a fallback.
   and tests synchronized when adding another address-book leaf.
 ## Do not
 
-- Do not compile, configure, build, run CTest, sanitizers, process tests
-  or dynamic validators locally. Compile-free checks required by `AGENTS.md`
-  may run locally.
+- Do not compile, configure, build, run CTest, sanitizers, process tests,
+  project scripts, validators or compiler `-fsyntax-only` locally. Prepare
+  compile-free checks for manual-only CI and use only static source inspection
+  and read-only Git checks locally.
 - Do not weaken `pledge`/`unveil`, seccomp/Landlock, DACLs, peer checks,
   descriptor closure or worker authorization.
 - Do not add a generic privileged RPC surface, an inherited directory fd after

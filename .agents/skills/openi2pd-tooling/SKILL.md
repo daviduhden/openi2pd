@@ -60,12 +60,10 @@ include auxiliary modules under `scripts/lib/` without requiring a shebang.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. CLI parsing, input validation and output formats;
 2. firewall endpoint/rule generation and platform backends;
@@ -556,14 +554,15 @@ a false positive. This checker does not resolve C++ symbol tables.
   CTest `-j` and security ref resolution) and `maintenance-checkers.t` carries
   negative fixtures for each rule. `arch-build-test.sh --self-test` covers
   namcap/package-set/temporary-path failures; packaging inventory enforces
-  only 64-bit Android ABI offsets and `*.tsv` documentation installation.
+  only 64-bit Android ABI offsets and source-only audit tables.
   Never suppress a checker failure with a broad regex, uneven fixture, or
   host-relative path assumption.
 ## Do not
 
 - Do not compile, run tools, Perl/prove/shell tests, firewall commands,
-  sanitizers or dynamic project tests locally. Compile-free structural checks
-  required by `AGENTS.md` may run locally.
+  sanitizers, project scripts, validators or compiler `-fsyntax-only`
+  locally. Prepare compile-free structural checks for manual-only CI and use
+  only static source inspection and read-only Git checks locally.
 - Do not add Python, CPAN, Node, a runtime download or a hidden checkout.
 - Do not add an HTTP/web admin console or cleartext torrent/RPC path.
 - Do not execute generated firewall rules or require root in a test.

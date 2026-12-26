@@ -172,5 +172,5 @@ compatibility symlinks/dual-read and tests.
   omit AppArmor/SELinux policy pending decision.
 
 All dynamic checks are pending unless the packaging/manual CI run actually
-passes; historical run outcomes are recorded in `docs/ci.md` and
+passes; historical run outcomes are recorded in `.agents/audits/ci.md` and
 `docs/BUILD-REGRESSIONS.md` and never validate local changes.

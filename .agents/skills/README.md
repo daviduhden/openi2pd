@@ -9,6 +9,9 @@ Lists the project's reusable, task-specific agent procedures.
 
 # openi2pd Agent Skills
 
+Start with [the internal reading order](../README.md) for task recovery.
+Use the [maintenance procedure](../workflows/MAINTENANCE.md) when changing a skill.
+
 This directory contains reusable Agent Skills in the open
 `<name>/SKILL.md` layout. Each frontmatter declares a unique `name` and a
 `description` that tells an agent when to load it. The canonical permanent
@@ -18,9 +21,10 @@ Continuous Learning` section that applies this policy after task changes.
 
 ## Selection
 
-For significant multi-step, parallel or delegated work, also load
-`openi2pd-agent-coordination` for the operational procedures and scenario
-checklist that implement the active-prompt policy in `AGENTS.md`.
+For every implementation change with delegated, parallel or multi-step work,
+the permanent policy requires several read-only reconnaissance subagents;
+also load `openi2pd-agent-coordination` for the operational procedures and
+scenario checklist that implement the active-prompt policy in `AGENTS.md`.
 
 Load the smallest set that covers the change:
 
@@ -42,8 +46,9 @@ Load the smallest set that covers the change:
    development.
 7. Use `openi2pd-release` for version metadata, release validation, tags,
    artifacts, checksums and publication. The coordinator owns all Git/tag
-   and GitHub Release operations under explicit authorization; subagents
-   never perform them.
+   and GitHub Release operations only under explicit authorization in the
+   active prompt for that specific operation; authorization does not carry
+   over and subagents never perform them.
 
 Do not load all skills for every task. Combine them when a change crosses
 subsystems, but keep one owner per file. Shared interfaces (`Log.h`,
@@ -86,46 +91,64 @@ by `openi2pd-tui`.
 
 ## Working contract
 
-- Read `AGENTS.md` `## Mandatory operating policy`, the selected `SKILL.md`
-  and only the referenced material needed for the task. Consult `TODO.md`,
-  `ROADMAP.md`, `PROGRESS.md` and applicable instructions before editing.
+- Read [`AGENTS.md`](../../AGENTS.md), including `## Mandatory operating
+  policy` and the
+  [permanent autonomous development policy](../../AGENTS.md#permanent-autonomous-development-policy),
+  the selected `SKILL.md` and only the referenced material needed for the
+  task. Consult `.agents/tracking/TODO.md`, `ROADMAP.md`, `.agents/tracking/PROGRESS.md`, applicable
+  compatibility matrices/registers, current `git status`/`git diff` and
+  relevant historical GitHub Actions results (read-only `gh`) before editing.
 - Follow the strict active-prompt coordination and mandatory synchronization
-  policy in `AGENTS.md`: process one independent user prompt at a time,
-  use specialized subagents from the start for non-trivial work, keep
+  policy in `AGENTS.md`: process one independent user prompt at a time, launch
+  several read-only investigation subagents before every implementation change
+  including small edits, distribute independent implementation units, keep
   explicit disjoint write scopes, and do not finalize while delegated or
   internal work is active. If subagents are unavailable, report the
   limitation and continue authorized static work directly without
   abandoning pending tasks. Load `openi2pd-agent-coordination` for the
   operational procedure.
-- Implement real fixes and prepared regressions instead of stopping at a
-  descriptive audit unless the task is explicitly read-only. Search the
-  repository for equivalent patterns whenever a defect or warning is found.
+- Implement justified in-scope fixes, hardening, parity improvements and
+  prepared regressions directly instead of stopping at a report or proposal
+  unless the task is explicitly read-only. Search the repository for
+  equivalent patterns whenever a defect or warning is found.
 - Every repository change performs the mandatory `Continuous Agent & Skills
   Maintenance` procedure in `AGENTS.md`, updates affected instructions or
-  skills with substantive reusable knowledge, and keeps tracking documents
-  coherent. The manual maintenance gate checks structure, changed paths and
-  local references; semantic relevance remains an explicit review obligation.
+  skills with substantive reusable knowledge, and keeps tracking documents and
+  compatibility matrices coherent. The manual maintenance gate checks
+  structure, changed paths and local references; semantic relevance remains an
+  explicit review obligation.
 - Never duplicate normative policy. Link the single `AGENTS.md` owner and keep
   only the subsystem procedure, file map, invariant or review step here. A
   rule change updates the owner and removes stale copies in the same
   increment; generated lists and values owned by another skill are not
   restated.
-- Do not compile, configure a build, run CTest, Gradle, sanitizers, fuzzers or
-  dynamic project tests locally. Compile-free structural checks required by
-  `AGENTS.md` may and should run locally. Inspect historical GitHub Actions
-  evidence read-only with `gh` during triage; never dispatch or mutate remote
-  state without explicit authorization.
-- Git, worktree, commit, tag, push and release rules are owned by
+- Do not compile, configure a build, run CTest, Gradle, sanitizers, fuzzers,
+  compiler `-fsyntax-only`, project scripts, validators or generators locally.
+  Use only static analysis, source/documentation inspection, read-only Git and
+  existing GitHub Actions results; prepare compile-free checks and focused
+  regressions for manual-only CI. Inspect relevant historical GitHub Actions
+  evidence read-only with `gh` before modifying related code; never dispatch,
+  rerun, cancel, publish or mutate remote state without explicit authorization
+  in the active prompt for that operation.
+- Preserve C++23, Java 25, ncursesw, Material Design 3 Views, Perl, OpenBSD,
+  LibreSSL, OpenSSL, privilege separation, native IPC and the official
+  languages English, Spanish, Russian and Simplified Chinese (`zh-Hans`).
+  Repository docs/comments/agent instructions remain technical US English;
+  the coordinator's final user-facing report is Spanish. Never declare
+  compatibility without sufficient evidence or weaken security for it.
+- Git, worktree, commit, tag, push, publication and release rules are owned by
   `AGENTS.md` Hard rules and Stable releases; subagents never perform those
-  operations, and only the coordinator may do so with explicit user
-  authorization using the configured Git identity. Inspect `git status`/`git diff`
-  and preserve existing worktree changes.
+  operations, and only the coordinator may do so with explicit authorization
+  for that specific operation in the active prompt using the configured Git
+  identity. Never attribute authorship or co-authorship to an agent. Inspect
+  `git status`/`git diff` and preserve existing worktree changes.
 - Do not install dependencies or fetch/vendor code locally to enable a build,
   test or inspection; no hidden downloads. Preserve LICENSE/NOTICE/provenance
   and technical identifiers/paths unless an approved migration exists.
 - Record code as implemented by static analysis separately from pending CI
-  compilation, pending CI tests and validated-by-CI states.
-- Keep `TODO.md`, `ROADMAP.md` and `PROGRESS.md` coherent. Subagents report
+  compilation, pending CI tests, functional equivalence and validated
+  interoperability/CI states.
+- Keep `.agents/tracking/TODO.md`, `ROADMAP.md` and `.agents/tracking/PROGRESS.md` coherent. Subagents report
   proposed tracking rows to the coordinator; the coordinator owns shared
   tracking-file edits.
 - After changes to a skill, agent definition or this index, validate the
@@ -144,12 +167,15 @@ Before considering a skill change complete:
    review; `agent-skills-static` enforces `references/` link/orphan closure and
    the LICENSE header. Preserve the LICENSE reference.
 4. Keep `## Reconnaissance`, `## Known issues and decisions`, `## Do not` and
-   `## Tracking`; require read-only subagents, AGENTS.md limits, reusable
-   decisions/pitfalls, and coordinator-owned tracking edits.
-5. Run compile-free checks locally only as allowed by `AGENTS.md`.
-   `agent-skills-static` and `language-modernization-static` are source
-   contracts; dynamic validation remains manual CI work. Never claim a check
-   passed unless it was executed.
+   `## Tracking`; require several read-only investigation subagents, a link to
+   `AGENTS.md#permanent-autonomous-development-policy`, explicit
+   `-fsyntax-only`/script/validator limits, reusable decisions/pitfalls and
+   coordinator-owned tracking edits.
+5. Prepare `agent-skills-static`, `language-modernization-static` and other
+   compile-free checks for manual-only GitHub Actions CI; do not execute
+   project scripts, validators, checkers or compiler `-fsyntax-only` locally
+   under the static-only policy. Dynamic validation remains manual CI work.
+   Never claim a check passed unless it was executed there.
 6. If a pinned policy phrase, seam name or required section changes, update
    `AGENTS.md`, the owning skill/reference, the technical doc and the checker in
    the same increment.

@@ -11,8 +11,14 @@ not a claim of compatibility.
 
 ## Reference pin
 
-- Product: I2P Java
-- Current target: `i2p-2.14.1`
+Functional equivalence and bidirectional interoperability with the latest
+stable I2P Java release are priority objectives. Compare both caller directions
+and producer/consumer formats; never declare compatibility from source
+inspection or parser vectors alone, and never weaken security for parity.
+
+- Product: latest stable I2P Java
+- Current target: `i2p-2.14.1` (re-check the latest stable tag read-only and
+  update provenance before changing the target)
 - For PROP-302 run the Java peer only in the manual Linux lane.
   Keep the class output outside the checkout. Require both split
   directions for each pattern and initiator. Transport framing,
@@ -46,6 +52,7 @@ not a claim of compatibility.
 | Streaming | `libi2pd/Streaming.*` | `client/streaming` | `test-streaming-*` |
 | Datagram | `libi2pd/Datagram.*` | `client/datagram` | `test-datagram-*` |
 | Tunnels/Garlic | `Tunnel*`, `Garlic.*`, `TransitTunnel.*` | `router/tunnel`, `router/garlic` | tunnel/garlic tests |
+| I2PTunnel/proxies | `libi2pd_client/I2PTunnel.*`, `HTTPProxy.*`, `SOCKS.*` | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/*` | `test-i2ptunnel-*`, `test-proxy-auth`, `test-socks-*`, prepared `tunnel-proxy-exchange.sh` |
 | Crypto/ratchet | `ECIESX25519AEADRatchetSession.*`, `Signature.*` | `crypto`, `router/crypto` | crypto/ratchet tests |
 
 ## Differential checklist
@@ -77,5 +84,9 @@ not a claim of compatibility.
 A controlled run needs a Java router on an isolated host/namespace, explicit
 peer exchange and no public-network dependency. It should cover both transport
 directions, tunnel builds, LeaseSet2/EncryptedLeaseSet, SSU2 peer test/relay,
-IPv6/MTU and LibreSSL/no-PQ/PQ combinations where applicable. This run is
-manual CI evidence, not something a reconnaissance subagent may execute.
+IPv6/MTU and LibreSSL/no-PQ/PQ combinations where applicable. For I2PTunnel
+and proxies run `tests/interop/tunnel-proxy-exchange.sh` only in the opt-in
+manual Linux job, with loopback/private-netid isolation and negative
+loopback/clearnet checks; the script is never a local validation step. This
+run is manual CI evidence, not something a reconnaissance subagent may
+execute.

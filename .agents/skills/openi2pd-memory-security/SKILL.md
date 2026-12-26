@@ -51,13 +51,10 @@ control to make a test or build pass.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful: one for the target surface and a second for tests and callers.
-For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. Every path from untrusted bytes, a remote peer, a local IPC peer or a
    provider document to allocation, indexing, arithmetic and persistence.
@@ -1374,9 +1371,10 @@ so asynchronous lookups complete even when registration is refused.
 
 ## Do not
 
-- Do not compile, configure, build, run CTest, sanitizers, fuzzers,
-  Gradle or dynamic project validators locally. Compile-free checks required
-  by `AGENTS.md`, including the shared agent-knowledge validator, may run
+- Do not compile, configure, build, run CTest, sanitizers, fuzzers, Gradle,
+  project scripts, validators or compiler `-fsyntax-only` locally. Prepare
+  compile-free checks, including the shared agent-knowledge validator, for
+  manual-only CI and use only static source inspection and read-only Git
   locally.
 - Do not weaken bounds, signature/AEAD checks, `pledge`/`unveil`, sandbox
   policy, credential checks or resource limits.

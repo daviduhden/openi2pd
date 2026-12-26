@@ -31,6 +31,11 @@ relabel old findings, fixtures or runs as 2.14.1 evidence.
 
 ## Inspect first
 
+- Read the [detailed parity register](../../audits/FEATURE-PARITY.md) and
+  [exchange evidence](../../audits/INTEROPERABILITY.md) for task IDs and
+  historical findings. Keep the public pages focused on observed behavior,
+  version pins, gaps and client requirements.
+
 - The exact C++ parser/serializer and all of its call sites.
 - The matching Java class/function in the read-only reference checkout, if it
   is available to the coordinator.
@@ -43,7 +48,7 @@ relabel old findings, fixtures or runs as 2.14.1 evidence.
 
 ## Reference sources
 
-- [`../../../docs/INTEROPERABILITY.md`](../../../docs/INTEROPERABILITY.md) —
+- [`../../audits/INTEROPERABILITY.md`](../../audits/INTEROPERABILITY.md) —
   Java class/function references, confirmed findings and open work.
 - [`../../../docs/FEATURE-PARITY.md`](../../../docs/FEATURE-PARITY.md) —
   functional matrices for router, crypto, client services, torrents and
@@ -56,14 +61,10 @@ relabel old findings, fixtures or runs as 2.14.1 evidence.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful: one for the C++ path and one for the matching Java reference and
-existing fixtures.
-For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. the Java source path, tag/commit and relevant method;
 2. the C++ parser/serializer, error behavior and callers;
@@ -115,6 +116,26 @@ codes in both mixed jobs before accepting a negative result.
   Include the two-byte offset and I2NP header in capacity checks.
 For NTCP2 Options, seed a nondefault policy before testing short or
 absent blocks. Compare pointer and span failure outputs separately.
+
+- I2PTunnel/proxy interoperability is separate from I2CP route tests. Use
+  `tests/interop/tunnel-proxy-exchange.sh` with `I2PTunnelExchange.java` and
+  `proxy-service-probe.pl` for the prepared loopback matrix: native HTTP
+  proxy/SOCKS/client tunnel -> Java HTTP/TCP services and Java HTTP proxy/
+  SOCKS/client tunnel -> native services, plus negative loopback/clearnet
+  refusal controls. Both routers use private netid 42, seeded RouterInfo
+  files, native address-book persistence/subscriptions and
+  reseed/outproxies/SAM/BOB/TUI/I2PControl disabled (Java uses empty
+  hosts/clients config without subscriptions or console), and temporary
+  0700/0600 keys; `.b32.i2p` targets avoid public DNS. Negative controls cover
+  loopback, private `10.0.0.1` and documentation clearnet `192.0.2.1` with no
+  configured outproxy; failure log heads/tails go to stderr. Java 2.14.1
+  requires ElGamal destination certificates for session creation while
+  `option.i2cp.leaseSetEncType=4` restricts LeaseSet2 to ECIES X25519;
+  Java `startHttpClient()` does not pass a private key file to
+  `runHttpClient()`, so the Java HTTP proxy identity is transient and the
+  helper leaves `persistentClientKey` unset for that tunnel.
+  The matrix is prepared, not dynamically validated; inspect the manual
+  `tunnel-proxy-interop` job and its isolation pins before claiming evidence.
 
 - Compare I2CP BandwidthLimits fields 3 and 5 under asymmetric
   transport snapshots. Equal startup credits can conceal reuse of
@@ -1189,9 +1210,10 @@ a new advertised network capability.
 
 ## Do not
 
-- Do not compile, configure, build, run CTest, interop scripts, Java
-  peers or dynamic validators locally. Compile-free checks required by
-  `AGENTS.md` may run locally.
+- Do not compile, configure, build, run CTest, interop scripts, Java peers,
+  project scripts, validators or compiler `-fsyntax-only` locally. Prepare
+  compile-free checks for manual-only CI and use only static source inspection
+  and read-only Git checks locally.
 - Do not touch the public I2P network from tests or examples.
 - Do not change I2P wire/persisted formats without a specification reference
   and migration/compatibility test.
@@ -1218,7 +1240,7 @@ dynamic validation. Follow the coordinator-owned tracking rules and status vocab
 ## References
 
 - [Wire review and differential matrix](references/wire-review.md)
-- [Interoperability audit](../../../docs/INTEROPERABILITY.md)
+- [Interoperability audit](../../audits/INTEROPERABILITY.md)
 - [Feature parity](../../../docs/FEATURE-PARITY.md)
 - [Global policy](../../../AGENTS.md)
 

@@ -41,9 +41,11 @@ or test procedure.
 
 ## Reconnaissance prompt
 
-Use an `explore` subagent with a prompt shaped like:
+Use several read-only `explore` subagents over independent areas with prompts
+shaped like:
 
-> Read-only reconnaissance. Do not edit, build, test or run project scripts.
+> Read-only reconnaissance. Do not edit, build, test, run project scripts or
+> validators, or invoke compiler `-fsyntax-only`.
 > Inspect `<paths>` and report: owning objects, raw/owning pointers, callback
 > capture, thread affinity, lock/snapshot boundaries, destructor ordering,
 > external callers, tests and docs. Give file and line references. Identify
@@ -72,5 +74,5 @@ Use an `explore` subagent with a prompt shaped like:
 - `build-system-static` when source lists, options or labels change.
 - Windows, OpenBSD and Android only when the touched code is compiled there.
 
-No local compilation or test execution is permitted. A static review is not a
-CI pass.
+No local compilation, test execution, project scripts, validators or compiler
+`-fsyntax-only` is permitted. A static review is not a CI pass.

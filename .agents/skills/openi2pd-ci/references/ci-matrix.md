@@ -14,7 +14,7 @@ Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
 |---|---|---|
 | `build-linux-openssl3.yml` | Linux Clang/GCC | latest Homebrew `openssl@3` bottle, full graph/CTest + labels; branch/version verified before build |
 | `build-linux-openssl4.yml` | Linux Clang/GCC | latest Homebrew `openssl@4` bottle, full graph/CTest + labels; branch/version verified before build |
-| `build-linux.yml` | system-openssl-floor (opt-in), no-torrents, install-components, interop | distribution floor + unprivileged worker cases; reduced `WITH_TORRENTS=OFF` build/CTest; component staging/consumer; pinned Java reference |
+| `build-linux.yml` | system-openssl-floor (opt-in), no-torrents, install-components, interop, mixed-interop (opt-in), tunnel-proxy-interop (opt-in) | distribution floor + unprivileged worker cases; reduced `WITH_TORRENTS=OFF` build/CTest; component staging/consumer; pinned Java reference/vectors; isolated loopback Java/native I2CP and I2PTunnel/proxy matrices |
 | `build-android.yml` | android, android-ui (opt-in), android-sign (opt-in) | Java 25/JNI/APK, unit/Lint, Javadoc; API 29 emulator UI/accessibility; isolated signing |
 | `validation.yml` | source-docs, skills-static, perl-quality (opt-in), sanitizers, fuzz-smoke | Doxygen; compile-free skills/workflow/service/packaging/legal/upstream checks; optional Perl::Critic; ASan+UBSan, UBSan-only and TSan; fifteen libFuzzer targets + bounded smoke |
 | `crypto-tsan.yml` | crypto-tsan | shared tsan-openssl composite builds pinned crypto/providers with Clang TSan; focused registry test, linked paths and images retained; full sanitizer TSan row reuses the composite |
@@ -40,9 +40,12 @@ controls version updates for `github-actions`, `gradle`, `docker`, and `vcpkg`;
 alerts and security updates are separate repository settings. Dependabot
 version-update PRs have no automatic CI and require manual workflow dispatch
 on the published revision. CodeQL default setup is remote-managed with
-`actions`, `c-cpp`, `go` and `java-kotlin`; do not add an advanced CodeQL
-workflow while it is configured. Actions SHA pinning is required and a
-minimal main ruleset blocks deletion and non-fast-forward updates. Security
+`actions`, `c-cpp`, `go`, `java-kotlin` and `ruby`; do not add an advanced
+CodeQL workflow while it is configured. Before any authorized push, verify
+`gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only and leave
+commits local if automatic scanning remains configured outside the authorized
+scope. Actions SHA pinning is required and a minimal main ruleset blocks
+deletion and non-fast-forward updates. Security
 reporting uses `.github/SECURITY.md` and GitHub Private Vulnerability
 Reporting; maintainer procedures and administrator decisions are in
 [`../docs/security/github-security.md`](../../../../docs/security/github-security.md)
@@ -103,7 +106,7 @@ service unit, RPM integration and README; it does not compile or load policy.
   SELinux `portcon`, Mock timeout/exit 137, Atomic missing KVM),
   `51415543679` (seven Homebrew style offenses), `51415564251` (service-contract
   SELinux checker CMake regex), `51415562961` (Agent Skills Perl inventory)
-  and `51415543404` (metadata success) are recorded in `docs/ci.md` and
+  and `51415543404` (metadata success) are recorded in `.agents/audits/ci.md` and
   `docs/BUILD-REGRESSIONS.md`; they predate the static corrections and do not
   validate the current tree.
 
@@ -121,8 +124,9 @@ and compares whole-buffer versus fragmented delivery. Registration does not
 mean these checks have run.
 
 - Workflow is present on the published revision.
-- The tree is committed/pushed only if the coordinator explicitly authorized
-  it; local changes are not remotely tested.
+- The tree is committed/pushed only if the coordinator is explicitly
+  authorized for that specific operation in the active prompt; authorization
+  does not carry over. Local changes are not remotely tested.
 - Required tools/dependencies are pinned and available.
 - Trigger is still manual; no `continue-on-error`; no suppressed failure.
 - Artifacts are staged inside the workspace and uploaded with short retention.
@@ -139,13 +143,18 @@ mean these checks have run.
 4. Compare with the current tree; do not attribute an old-revision failure to
    local changes.
 5. Fix the cause in the owning subsystem; add a regression or static check.
-6. Re-run only after explicit authorization.
+6. Re-run only after explicit authorization in the active prompt for that
+   rerun.
 7. Record result and evidence; update status only when the relevant job passes.
 
 ## Prohibited
 
-- Local compile/CTest/sanitizer/fuzz/Gradle execution.
-- Dispatched workflows without explicit authorization.
+- Local compile/CTest/sanitizer/fuzz/Gradle execution, project scripts,
+  validators, generators or compiler `-fsyntax-only`; prepare checks for
+  manual CI and inspect sources read-only.
+- Dispatched workflows, reruns, cancellations, publications or remote mutations
+  without explicit authorization for that operation in the active prompt.
 - Hidden downloads, mutable action tags, persisted checkout credentials,
   cleartext secrets or full log dumps in tracked files.
-- Claiming “CI green” from a subset of jobs or an older revision.
+- Claiming “CI green” from a subset of jobs, cancelled runs or an older
+  revision.

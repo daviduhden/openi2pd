@@ -62,12 +62,10 @@ for the source/class-file/runtime distinction.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. Activity/Fragment/ViewModel/service ownership and lifecycle;
 2. JNI calls, worker threads, lifetimes and error paths;
@@ -598,7 +596,7 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   resource/UI edits address 34 instances by static review; the remaining
   ChromeOS ABI, branded vector-path, nested-weight and background-overdraw
   findings need dependency or design review. The exact run and unresolved
-  groups are tracked in `docs/ci/COMPILATION-WARNINGS.md`; none is validated
+  groups are tracked in `.agents/audits/ci/COMPILATION-WARNINGS.md`; none is validated
   until Android Lint runs on the corrected revision.
 - Torrent SAF creation reports progress bytes separately from its terminal
   result. The terminal value carries encoded torrent metadata or a localized
@@ -1117,8 +1115,10 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 
 ## Do not
 
-- Do not compile, run Gradle, unit/instrumentation tests, Lint, an emulator or
-  a device locally.
+- Do not compile, run Gradle, unit/instrumentation tests, Lint, an emulator,
+  a device, project scripts, validators or compiler `-fsyntax-only` locally.
+  Prepare checks for manual-only CI and use only static source inspection and
+  read-only Git locally.
 - Do not bundle a JDK, add Kotlin/Compose, enable cleartext, export the service
   or reintroduce broad storage permissions.
 - Do not add main-thread JNI, unbounded snapshots, raw native pointers, raw

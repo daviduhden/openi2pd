@@ -53,13 +53,10 @@ pass.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful: one for the startup/sandbox order and one for tests/service files.
-For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. when `pledge`/`unveil` is installed relative to worker spawn and config;
 2. every inherited fd and descriptor handoff;
@@ -242,8 +239,9 @@ skill without abandoning pending tasks. Ask for:
 ## Do not
 
 - Do not compile, configure, build, run CTest, `systemd-analyze`, rc.d,
-  packages or dynamic validators locally. Compile-free checks required by
-  `AGENTS.md` may run locally.
+  packages, project scripts, validators or compiler `-fsyntax-only` locally.
+  Prepare compile-free checks for manual-only CI and use only static source
+  inspection and read-only Git checks locally.
 - Do not add promises or unveiled paths merely to silence a failure.
 - Do not replace a failed sandbox with an unsandboxed fallback.
 - Do not claim OpenBSD runtime validation without the manual VM/CI evidence.

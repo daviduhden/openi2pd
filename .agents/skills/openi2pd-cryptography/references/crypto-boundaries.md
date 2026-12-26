@@ -58,4 +58,5 @@ CI lanes:
 - Fuzzers for DER, protocol bounds and torrent parsers.
 - Android JNI only when the Android graph links the changed code.
 
-No local crypto execution, key generation or test run is allowed.
+No local crypto execution, key generation, test run, project scripts,
+validators or compiler `-fsyntax-only` is allowed.

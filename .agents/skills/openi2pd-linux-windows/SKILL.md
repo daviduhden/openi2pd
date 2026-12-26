@@ -50,13 +50,10 @@ DACL or credential check to make a cross-platform build pass.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent per
-platform before editing when subagents are available, split across independent
-areas when useful.
-For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. the exact kernel/API mechanism and its failure path;
 2. credential/peer identity checks and what happens on lookup failure;
@@ -527,8 +524,9 @@ worker exit; retain both without removing containment to change results.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, console/pipe
-  tests or dynamic validators locally. Compile-free checks required by
-  `AGENTS.md` may run locally.
+  tests, project scripts, validators or compiler `-fsyntax-only` locally.
+  Prepare compile-free checks for manual-only CI and use only static source
+  inspection and read-only Git checks locally.
 - Do not lower DACL protection, disable peer checks, inherit arbitrary handles
   or fall back to a weaker transport.
 - Do not add a service that runs the TUI, a second router instance or an

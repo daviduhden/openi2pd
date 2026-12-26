@@ -42,12 +42,18 @@ runs only in manually dispatched GitHub Actions.
 
 ## 2. Commit and publish the candidate
 
-- Review `git status`, stage only release work, run `git diff --cached
-  --check`, verify no secrets or generated artifacts, and create small
-  coherent commits using the configured user identity. Do not add agent
-  authorship or co-author trailers.
-- Push only `main` with a normal fast-forward push (`git push origin main`).
-  Never force-push, create a version branch or rewrite published history.
+- After explicit authorization in the active prompt for that commit
+  operation, review `git status`, stage only release work, inspect `git diff
+  --cached --check`, verify no secrets or generated artifacts, and create
+  small coherent commits using the configured user identity. Do not add agent
+  authorship or co-author trailers; authorization does not carry over.
+- Before any authorized push, check
+  `gh api repos/<owner>/<repo>/code-scanning/default-setup` read-only; if
+  CodeQL default setup remains configured and automatic analysis is outside
+  the authorized scope, leave commits local and record the pending push. Push
+  only `main` with a normal fast-forward push (`git push origin main`) after
+  explicit active-prompt authorization. Never force-push, create a version
+  branch or rewrite published history.
 - Record the exact candidate SHA and leave `main` at that SHA while
   validation runs.
 
@@ -168,6 +174,6 @@ original CI artifact identity in provenance or release notes.
 Record the release URL, tag, exact SHA, run links, artifact names,
 checksums, provider/platform coverage, skipped/omitted items, remaining
 limitations and confirmation that no new branch was created. Update
-`PROGRESS.md`, `TODO.md`, `ROADMAP.md`, `docs/ci.md` and the readiness
+`.agents/tracking/PROGRESS.md`, `.agents/tracking/TODO.md`, `ROADMAP.md`, `docs/ci.md` and the readiness
 register on `main`; do not move the published tag. Future fixes follow a
 new `vX.Y.(Z+1)` release on `main`.

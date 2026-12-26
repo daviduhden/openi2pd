@@ -27,6 +27,10 @@ clearnet fallback paths.
 
 ## Inspect first
 
+- Read the [Snark inventory](../../audits/interoperability/snark-compatibility.md)
+  for historical proposal mappings. Keep the public compatibility page
+  focused on peer behavior, limits and tested versions.
+
 - Engine and surfaces: `Torrents.*`, `TorrentsTunnel.*`, `TorrentsControl.*`,
   `TorrentsDHT.*`, `TorrentsCreator.*`, `TorrentsComments.*`,
   `TorrentsState.*`, `TorrentsRPC.*`.
@@ -38,7 +42,7 @@ clearnet fallback paths.
   AIDL/JNI and process implementation; do not edit it from this skill.
 - [`../../../docs/torrent/architecture.md`](../../../docs/torrent/architecture.md)
   and the other torrent documents listed below.
-- Current `SNARK-*`, `TORRENT-*` and `PARITY-*` rows in `TODO.md`.
+- Current `SNARK-*`, `TORRENT-*` and `PARITY-*` rows in `.agents/tracking/TODO.md`.
 
 ## Reference sources
 
@@ -65,12 +69,10 @@ clearnet fallback paths.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. engine/control ownership, service-thread snapshots and command queueing;
 2. parsing, path containment, piece verification and persistence;
@@ -792,7 +794,7 @@ A typed null completion and an allocation exception are separate paths.
   the `AssetFileDescriptor`. Broker/process recovery stays generation-fenced.
 - Isolated payload/router persistence is opt-in and not global separation.
   `SNARK-011`/`SNARK-012` remain `Implemented / static` or open as marked in
-  `TODO.md`; live tracker/DHT/peer and device tests remain pending.
+  `.agents/tracking/TODO.md`; live tracker/DHT/peer and device tests remain pending.
 - DHT heard-from state is keyed by `NodeID`, while a pending query stores the
   destination peer `IdentHash`. A ping timeout must resolve the peer through
   `RoutingTable::FindNodeByPeer` before checking `m_HeardFrom`; the comparator
@@ -1196,9 +1198,10 @@ A typed null completion and an allocation exception are separate paths.
 
 ## Do not
 
-- Do not compile, run CTest, sanitizers, fuzzers, Gradle or dynamic project
-  tests locally. Compile-free structural checks required by `AGENTS.md` may
-  run locally.
+- Do not compile, run CTest, sanitizers, fuzzers, Gradle, project scripts,
+  validators or compiler `-fsyntax-only` locally. Prepare compile-free
+  structural checks for manual-only CI and use only static source inspection
+  and read-only Git checks locally.
 - Do not reintroduce the web console, HTML/CSS/JS, Node/V8/QuickJS, Python or a
   cleartext torrent path.
 - Do not weaken bencode/path/piece/identity checks or resource caps.

@@ -13,7 +13,8 @@
 # - name matches the directory name;
 # - description starts with "Use when";
 # - the required procedural sections are present;
-# - every skill links to AGENTS.md;
+# - every skill links to AGENTS.md and the permanent policy and records the
+#   local-execution boundary;
 # - every references/*.md link resolves; and
 # - each skill has at least one reference file.
 
@@ -224,6 +225,16 @@ foreach(skill_file IN LISTS skill_files)
   if(agents_position EQUAL -1)
     message(FATAL_ERROR "Skill does not reference AGENTS.md: ${skill_file}")
   endif()
+  foreach(required_skill_policy IN ITEMS
+      "AGENTS.md#permanent-autonomous-development-policy"
+      "several"
+      "compiler `-fsyntax-only`")
+    string(FIND "${content}" "${required_skill_policy}" policy_position)
+    if(policy_position EQUAL -1)
+      message(FATAL_ERROR
+        "Skill lacks permanent policy guard '${required_skill_policy}': ${skill_file}")
+    endif()
+  endforeach()
 
   foreach(section IN LISTS required_sections)
     string(FIND "${content}" "## ${section}" section_position)
@@ -315,6 +326,17 @@ foreach(required_policy IN ITEMS
   endif()
 endforeach()
 
+foreach(required_readme_rule IN ITEMS
+    "AGENTS.md#permanent-autonomous-development-policy"
+    "several read-only investigation subagents"
+    "compiler `-fsyntax-only`"
+    "final user-facing report is Spanish")
+  string(FIND "${readme_text}" "${required_readme_rule}" readme_position)
+  if(readme_position EQUAL -1)
+    message(FATAL_ERROR "Agent Skills README policy drift: ${required_readme_rule}")
+  endif()
+endforeach()
+
 file(READ "${skills_root}/openi2pd-memory-security/SKILL.md" memory_security_skill)
 foreach(required_skill_rule IN ITEMS
     "Treat logs and error strings as persistence boundaries"
@@ -349,6 +371,10 @@ endforeach()
 file(READ "${skills_root}/openi2pd-agent-coordination/SKILL.md" coordination_skill)
 foreach(required_skill_rule IN ITEMS
     "coordination-procedures.md"
+    "AGENTS.md#permanent-autonomous-development-policy"
+    "several read-only investigation subagents"
+    "final user-facing report in Spanish per"
+    "compiler `-fsyntax-only`"
     "Sequential prompt execution and subagent coordination"
     "synchronization barrier"
     "context compaction"
@@ -367,6 +393,9 @@ file(READ
   "${skills_root}/openi2pd-agent-coordination/references/coordination-procedures.md"
   coordination_reference)
 foreach(required_reference_rule IN ITEMS
+    "Several read-only subagents discover independent areas"
+    "Spanish user-facing report"
+    "compiler -fsyntax-only"
     "1. Query the state of every created subagent."
     "10. Close subagents that are no longer needed"
     "17 items in"

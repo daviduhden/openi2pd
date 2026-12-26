@@ -51,7 +51,8 @@ and LibreSSL runtime checks remain separate manual evidence.
 ## Validation checklist
 
 These dynamic checks run only in manually dispatched GitHub Actions CI on
-the published revision; never compile or execute them locally.
+the published revision; never compile, execute them or run project
+scripts/validators/compiler `-fsyntax-only` locally.
 
 1. Build with the CMake/Ninja graph on OpenBSD and run full CTest.
 2. Verify rc.d start/stop/restart/status/reload and foreground behavior.

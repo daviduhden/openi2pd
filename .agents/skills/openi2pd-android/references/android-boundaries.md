@@ -83,4 +83,5 @@ Use with `SKILL.md`. This is a static boundary map.
 - `check-config.sh` enforces JDK/toolchain/minSdk constraints.
 - `:i2pd:testDebugUnitTest`, `lintDebug`, arm64 JNI link and debug APK.
 - Instrumentation requires an emulator/device; keep it separate and manual.
-- No local Gradle/NDK/APK execution; record pending until the manual job passes.
+- No local Gradle/NDK/APK execution, project scripts, validators or compiler
+  `-fsyntax-only`; record pending until the manual job passes.

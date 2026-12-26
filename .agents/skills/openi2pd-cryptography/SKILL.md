@@ -49,13 +49,10 @@ is never an acceptable workaround.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful: one for the primitive and another for trust decisions/callers.
-For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. key/certificate parsing and length assumptions;
 2. every verify/decrypt success path and its fallback behavior;
@@ -647,8 +644,9 @@ cannot establish successful export of its private scalar.
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers, Java
-  peers or dynamic validators locally. Compile-free checks required by
-  `AGENTS.md` may run locally.
+  peers, project scripts, validators or compiler `-fsyntax-only` locally.
+  Prepare compile-free checks for manual-only CI and use only static source
+  inspection and read-only Git checks locally.
 - Do not disable signature/AEAD verification, lower key sizes, reuse nonces,
   accept unknown critical fields or add a cleartext fallback.
 - Do not add a new cryptographic dependency or runtime download without an

@@ -109,12 +109,10 @@ migration exists.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. package manifests and installed file ownership;
 2. each init script's start/stop/reload/user/path semantics;
@@ -130,7 +128,7 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 - Split Debian, RPM/static, and init definitions by independent files.
   `build/CMakeLists.txt` service selection is coordinator-owned; obtain review
   before integration. Do not edit `debian/rules` concurrently with another
-  package workstream (AGENTS.md `Coordinator / ownership`).
+  package workstream ([ownership](../../workflows/SUBAGENT-COORDINATION.md#coordinator--ownership)).
 - One owner per service name; do not create competing definitions.
 - Keep TUI packaging separate: the interactive client is not a service.
 - Packaging owns install manifests/units and man-page *installation*.
@@ -508,7 +506,7 @@ of manager startup and of the existing start-limit settings.
   `51415543679` Homebrew seven style offenses, `51415543068` Fedora
   `pkgconfig(systemd)`/SELinux `portcon`/Mock timeout exit 137/Atomic VM
   missing KVM, `51415564251` service-contract SELinux checker CMake regex,
-  `51415562961` Agent Skills Perl inventory) are recorded in `docs/ci.md`
+  `51415562961` Agent Skills Perl inventory) are recorded in `.agents/audits/ci.md`
   and `docs/BUILD-REGRESSIONS.md`. The default manual transport on
   `79cf34a95` (2026-12-24) subsequently passed: Arch/Artix all ten rows
   `51612639313`, Fedora 44/45/Rawhide plus Mock/SELinux compile
@@ -659,7 +657,7 @@ of manager startup and of the existing start-limit settings.
   paths and has `--self-test`. Debian metadata uses a standalone Apache-2.0
   DEP-5 paragraph, no obsolete `Testsuite: autopkgtest`, top-changelog
   maintainer identity matching, aligned Boost 1.81 floors, and deterministic
-  policy-rc.d/NEWS upgrade fixtures. CMake Documentation installs `*.tsv`.
+  policy-rc.d/NEWS upgrade fixtures. Internal parity tables stay outside the Documentation component.
   Homebrew evidence from `51614061005` built the published v4.1.0 archive, not
   current-tree source; Lintian/namcap/rpmlint external notices remain classified
   separately.
@@ -667,8 +665,10 @@ of manager startup and of the existing start-limit settings.
 ## Do not
 
 - Do not compile, build a package, run `lintian`, `autopkgtest`, `systemctl`,
-  `rcctl`, `runit`, `s6`, Docker or dynamic project tests locally.
-  Compile-free structural checks required by `AGENTS.md` may run locally.
+  `rcctl`, `runit`, `s6`, Docker, project scripts, validators or compiler
+  `-fsyntax-only` locally. Prepare compile-free structural checks for
+  manual-only CI and use only static source inspection and read-only Git
+  checks locally.
 - Do not change binary/config/data paths without a migration and
   compatibility test.
 - Do not weaken service hardening, sandbox paths, user separation or file
@@ -699,14 +699,15 @@ of manager startup and of the existing start-limit settings.
   `check-doc-links.pl`, `check-doc-nav.pl`, `check-workflows.pl` and the
   packaging checkers in the manual static jobs; keep dynamic lanes pending
   until a manual run passes, and record exact historical run failures/fixes
-  in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md` without inventing outcomes.
+  in `.agents/audits/ci.md`/`.agents/audits/BUILD-REGRESSIONS.md` without inventing outcomes.
   No AUR, COPR, PPA, Arch/Artix/Fedora repository or bottle publication is
-  allowed without explicit authorization.
+  allowed without explicit authorization in the active prompt for that
+  specific publication; authorization does not carry over.
 - Check `systemd-analyze verify`, start/stop/restart/status/reload, pidfile,
   tmpfiles, user/group and no-duplicate-daemon behavior.
 - Verify package contents with `dpkg -L`/manifest inspection and that
   `i2pd-tui` installs no service or `/etc` policy.
-- Record the exact AGENTS.md tracking state and state which validations were
+- Record the exact [CI policy](../../workflows/CI-POLICY.md#tracking-states) tracking state and state which validations were
   not run; package/service results remain pending until the manual job passes.
 
 - Alpine no longer publishes a `miniupnpc-static` package. `miniupnpc-dev`

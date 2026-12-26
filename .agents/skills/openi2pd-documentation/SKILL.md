@@ -17,15 +17,15 @@ and license details.
 
 Use this skill for `docs/`, `README.md`, manuals, licensing/provenance,
 branding metadata, in-source documentation conventions (C++ Doxygen, Android
-Javadoc, Perl POD, POSIX shell), or a coordinated update of `TODO.md`,
-`ROADMAP.md` and `PROGRESS.md`. Use the technical owner skill for design claims; this skill
+Javadoc, Perl POD, POSIX shell), or a coordinated update of `.agents/tracking/TODO.md`,
+`ROADMAP.md` and `.agents/tracking/PROGRESS.md`. Use the technical owner skill for design claims; this skill
 owns coherence, attribution and tracking format.
 
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. It remains the source of
 permanent policy; do not copy it wholesale into docs or skills.
 
 For coordinated multi-step or parallel work, follow the
-[sequential prompt execution and subagent coordination policy](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+[sequential prompt execution and subagent coordination policy](../../workflows/SUBAGENT-COORDINATION.md#sequential-prompt-execution-and-subagent-coordination)
 and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) skill.
 
 ## Inspect first
@@ -34,15 +34,15 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 - `docs/source-documentation.md`, `docs/Doxyfile.source` and the manual
   `source_docs` lane when source comments or generated API docs change.
 - `docs/file-headers.md`, `docs/attribution-audit.md`,
-  `docs/files-changed.md`, `docs/REBRANDING.md`, `docs/branding/*`.
+  `.agents/audits/files-changed.md`, `docs/REBRANDING.md`, `docs/branding/*`.
 - `assets/branding/colors.md` and the SVG masters; do not redesign the mark.
 - `docs/mkdocs.yml`, `man/*.1`, `README.md`, `AGENTS.md`. Documentation owns man-page
   *content*; `openi2pd-packaging` owns install manifests and service files.
 - `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`,
   `docs/security/vulnerability-management.md` and
   `docs/security/github-security.md` for reporting or disclosure changes.
-- The current status vocabulary and task IDs in `TODO.md`; the historical
-  chronology in `PROGRESS.md`; the workstreams in `ROADMAP.md`.
+- The current status vocabulary and task IDs in `.agents/tracking/TODO.md`; the historical
+  chronology in `.agents/tracking/PROGRESS.md`; the workstreams in `ROADMAP.md`.
 
 ## Reference sources
 
@@ -63,12 +63,10 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. authoritative code/docs for every factual claim;
 2. inbound links, anchors and duplicated instructions;
@@ -91,8 +89,8 @@ branding validators or a build.
 - `AGENTS.md` is shared policy: coordinator review required. Keep it concise;
   link to skills rather than duplicating procedures.
 - Tracking-file edits are coordinator-owned. Subagents report proposed rows and
-  a dated progress entry; they do not edit `TODO.md`/`ROADMAP.md`/
-  `PROGRESS.md` concurrently.
+  a dated progress entry; they do not edit `.agents/tracking/TODO.md`/`ROADMAP.md`/
+  `.agents/tracking/PROGRESS.md` concurrently.
 
 ## Conventions
 
@@ -103,9 +101,11 @@ branding validators or a build.
   Distinguish an export or capability probe from actual enforcement, and
   a borrowed handle from a generation-independent ownership transfer.
 - Inspect the implementation before writing source comments. Prefer concise
-  technical American English and ASCII; keep comment lines within 72 columns
-  unless the source format or documentation tool requires otherwise. Review
-  existing comments for correctness as well as additions.
+  technical US English and ASCII; keep comment lines within 72 columns unless
+  the source format or documentation tool requires otherwise. Repository
+  documentation, comments and agent instructions remain US English; the
+  coordinator's final user-facing report is Spanish. Review existing comments
+  for correctness as well as additions.
 
 - Use the short project license reference for first-party source/config/script
   headers:
@@ -142,7 +142,14 @@ branding validators or a build.
   than rewriting history without cause.
 
 ## Known issues and decisions
-Keep docs/BUILD-REGRESSIONS.md as an index into docs/ci. Preserve
+
+- Keep user procedures, developer contracts and release evidence in
+  docs/. Put task IDs, proposal tables and operational handoffs under
+  .agents/ as indexed in .agents/README.md. Rebase relative links from
+  the new owner. Inspect installed links separately from repository links,
+  including docs/mkdocs.yml, CMake filters and manual packaging checks.
+  Update the three localized quick starts when user commands change.
+Keep docs/BUILD-REGRESSIONS.md focused on portable diagnostics. Preserve
 historical filenames and link to jobs for the revision that emitted
 each diagnostic. Identify later path migrations separately.
 Separate per-proposal implementation evidence from the results of
@@ -184,7 +191,7 @@ available.
 - The PROP register in docs/FEATURE-PARITY.md owns the ID inventory.
   Count rows instead of expanding a continuous range. The bootstrap
   review was merged into PROP-013 before approval. Cross-link status
-  changes to the exact code revision and manual run in PROGRESS.md.
+  changes to the exact code revision and manual run in .agents/tracking/PROGRESS.md.
 
 - Windows Help is generated from the canonical manual sources under
   `man/`. When editing a manual or its aliases, review the generated
@@ -285,7 +292,7 @@ available.
   normative spec. Reconcile current-state rows when later native work closes
   an older gap; preserve dated history as historical evidence. Source review
   is not a Java/native differential result.
-- Documentation stays Markdown/MkDocs-compatible and English-only. The
+- Documentation stays Markdown/MkDocs-compatible with English as the source. The
   `assets/branding/` tree is mirrored at `docs/assets/branding/`; update both
   and let `validate-branding.pl` compare them. Do not replace the official
   mark, palette or `openi2pd` name; `open-i2pd` is a frozen technical token.
@@ -300,17 +307,15 @@ available.
   `X-Forwarded-* and *-IP`; a malformed block can turn the remaining prose
   into code (`libi2pd_client/HTTPProxy.cpp` had this defect).
 - Source comments are English, contracts and "why", not a narration of the
-  next statement. Track unfinished guarantees in `TODO.md`; never describe a
+  next statement. Track unfinished guarantees in `.agents/tracking/TODO.md`; never describe a
   planned protection as implemented.
 - Code-oriented checkers also scan comments. A prose word such as "until " in a
   Shepherd file can trip a forbidden-wait-loop rule; reword the comment,
-  never weaken the checker. Run the owning compile-free checker after a
-  comment pass.
-- For a broad comment pass, verify comment-only changes by stripping C/C++,
-  Java, Perl, shell, CMake, YAML, XML and man-page comments from both the
-  baseline and worktree and comparing the remaining tokens; inspect files
-  whose format requires manual review separately. Run
-  `perl tools/scripts/check-doxygen-params.pl --root .` because a new
+  never weaken the checker. Prepare the owning compile-free checker for manual
+  CI after a comment pass; do not execute it locally.
+- For a broad comment pass, prepare any token-stripping helper and
+  `perl tools/scripts/check-doxygen-params.pl --root .` for manual CI rather
+  than executing local scripts; inspect source text and diffs directly. A new
   documentation block that names only some parameters (for example one new
   `@param`) fails the manual Doxygen lane even when the rest of the file is
   unchanged. Keep `@param` on the declaration, never its `.cpp` definition,
@@ -327,8 +332,8 @@ available.
   `security-integration-static` contract checks the linked files and docs
   navigation; remote GitHub settings remain pending administrator validation.
 
-- Historical CI inventories (`docs/ci/*.md`, `docs/BUILD-REGRESSIONS.md`,
-  `docs/testing.md`, parity TSV) must separate static corrections from
+- Historical CI inventories (`.agents/audits/ci/*.md`, `.agents/audits/BUILD-REGRESSIONS.md`,
+  `.agents/audits/testing.md`, parity TSV) must separate static corrections from
   validated runs, scan successful jobs for warnings/skips, never turn a
   malformed input or test fixture failure into a compiler diagnosis, and keep
   `CW-DEC24-*`/`TF-DEC24-*` exact run evidence with pending CI status. Service
@@ -367,9 +372,10 @@ available.
 ## Do not
 
 - Do not compile, configure, build, run CTest, `mkdocs`, Doxygen or
-  Javadoc generation, man-page formatters or dynamic project scripts locally.
-  Compile-free source/link/branding checks required by `AGENTS.md` may and
-  should run locally.
+  Javadoc generation, man-page formatters, project scripts, validators or
+  compiler `-fsyntax-only` locally. Prepare compile-free source/link/branding
+  checks for manual-only CI and use only static source inspection and read-only
+  Git locally.
 - Do not claim CI, package, device, interoperability or sanitizer validation
   from documentation/source inspection.
 - Do not change protocol names, binary names, config/data paths or persisted
@@ -385,17 +391,17 @@ available.
 ## Prepare for CI
 
 - Keep `perl tools/scripts/check-doc-links.pl docs` and the branding validator
-  in the Linux CI job. They are compile-free checks and may run locally when
-  enabled by `AGENTS.md`; generated docs (`mkdocs`, Doxygen/Javadoc, man-page
-  formatters) remain manual CI only.
+  in the Linux CI job. Prepare them for manual-only CI; do not execute project
+  scripts or validators locally under the static-only policy. Generated docs
+  (`mkdocs`, Doxygen/Javadoc, man-page formatters) remain manual CI only.
 - Check Markdown anchors, relative paths and `docs/mkdocs.yml` navigation by
   inspection.
 - Keep `docs/file-headers.md` exceptions current for new binary/generated
   files.
-- Propose the `TODO.md` (stable ID/status/files/validation), `ROADMAP.md`
-  (workstream/exit criteria) and `PROGRESS.md` (dated, append-only) rows to the
+- Propose the `.agents/tracking/TODO.md` (stable ID/status/files/validation), `ROADMAP.md`
+  (workstream/exit criteria) and `.agents/tracking/PROGRESS.md` (dated, append-only) rows to the
   coordinator; write them only when explicitly assigned.
-- Keep `agent-skills-static` coherent and record the exact AGENTS.md tracking
+- Keep `agent-skills-static` coherent and record the exact [CI policy](../../workflows/CI-POLICY.md#tracking-states) tracking
   state; documentation/link checks remain pending until the manual Linux job
   runs.
 - Doxygen warnings are errors in the source API lane. Every documented public

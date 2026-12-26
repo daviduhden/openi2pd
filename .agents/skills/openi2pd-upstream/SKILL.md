@@ -27,9 +27,12 @@ upstream synchronization is selective.
 ## Inspect first
 
 - The exact upstream repository, branch and commit range under review.
+- [Disposition ledger](../../audits/upstream-sync.md). Record the range and
+  decisions here. Publish only current source pins, import instructions
+  and user-visible effects in the human guides.
 - [`../../../docs/upstream-sync.md`](../../../docs/upstream-sync.md),
   [`../../../docs/UPSTREAM-README.md`](../../../docs/UPSTREAM-README.md) and
-  [`../../../docs/files-changed.md`](../../../docs/files-changed.md).
+  [`../../../.agents/audits/files-changed.md`](../../../.agents/audits/files-changed.md).
 - `contrib/upstream/sync.sh` and its path/file manifests; the script is for
   comparison/import workflow, not local execution by this skill.
 - The local files that already implement the same behavior; avoid duplicating
@@ -50,19 +53,16 @@ upstream synchronization is selective.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful: one for upstream and one for the local implementation.
-For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. exact upstream commit/date/files and the behavior change;
 2. whether the local tree already implements or rejects it;
 3. architecture conflicts (C++20 fallback, browser console, GNU make, release
    metadata, vendored code, privilege assumptions);
-4. required local tests/docs/provenance updates;
+4. required in-tree tests/docs/provenance updates;
 5. license/provenance risk.
 
 Do not let a subagent execute `sync.sh`, clone into the source tree, build or
@@ -89,7 +89,7 @@ run tests.
   license/provenance or architecture. Record the decision.
 - Keep I2P wire/persisted formats compatible; add a specification reference and
   regression for any change.
-- Update `docs/upstream-sync.md` with commit, date, disposition (applied,
+- Update `.agents/audits/upstream-sync.md` with commit, date, disposition (applied,
   already present, adapted, omitted, deferred) and reason.
 - Preserve upstream notices and first-party license headers; do not relicense
   imported files.
@@ -143,7 +143,7 @@ upstream tag.
 - Browser-console, obsolete GNU make and incompatible packaging changes remain
   intentionally omitted.
 - Reviewed `openssl` windows and their exact high-water marks live in
-  `docs/upstream-sync.md`. Resolve the branch again before claiming the last
+  `.agents/audits/upstream-sync.md`. Resolve the branch again before claiming the last
   recorded mark is still the tip; preserve earlier window dispositions.
 - Upstream torrent `cancel` replies are unconditional; keep the fork's
   `m_IsFast` gate. Upstream `Makefile.linux` and the Debian quilt series have no
@@ -170,7 +170,7 @@ upstream tag.
   120 s resume throttle and `piecesAvailable` are adapted; connection
   replacement is deferred pending identity-keyed removal; the intrusive
   receive queue and browser display commit are rejected. Keep
-  `docs/upstream-sync.md`, TODO and the latest audited window together.
+  `.agents/audits/upstream-sync.md`, TODO and the latest audited window together.
 - Browser-console, legacy Makefile and Haiku changes remain incompatible with
   the fork. Never copy an upstream pooled-packet ownership change without
   proving the source owner is released.
@@ -181,7 +181,7 @@ upstream tag.
   claimed. The `e44dd08` decaying peer-rate change now uses actual block
   length, monotonic timestamps and overflow-safe helpers in `Torrents.h`
   rather than upstream's nominal block size. Put detailed per-commit
-  dispositions in `docs/upstream-sync.md` and keep `TODO.md` synchronized
+  dispositions in `.agents/audits/upstream-sync.md` and keep `.agents/tracking/TODO.md` synchronized
   through the coordinator.
 - The 2026-12-26 follow-up reviewed `PurpleI2P/i2pd:openssl` through
   `a45a0000` (`7ef6f67f` pending NEXT_KEY 30-second replacement with
@@ -190,13 +190,14 @@ upstream tag.
   matches `a45a0000`; `fc56ea57`/`506520df` already equivalent and
   `76f23415` not applicable). Keep these as future/hardening dispositions
   separate from the stable `i2p-2.14.1` target and record them in
-  `docs/upstream-sync.md`.
+  `.agents/audits/upstream-sync.md`.
 
 ## Do not
 
-- Do not run `sync.sh`, clone/fetch into the tree, build, test, fuzz or run
-  dynamic project tests locally. Compile-free structural checks required by
-  `AGENTS.md` may run locally.
+- Do not run `sync.sh`, clone/fetch into the tree, build, test, fuzz, run
+  project scripts, validators or compiler `-fsyntax-only` locally. Prepare
+  compile-free structural checks for manual-only CI and use only static source
+  inspection and read-only Git checks locally.
 - Do not merge an upstream branch, copy a whole directory or import code with
   unclear licensing.
 - Do not reintroduce GNU make, the HTTP console, web assets, submodules or
@@ -217,7 +218,7 @@ upstream tag.
 
 ## Tracking
 
-Use `UPSTREAM-*` in `TODO.md` and the upstream sync document. Record the exact
+Use `UPSTREAM-*` in `.agents/tracking/TODO.md` and the upstream sync document. Record the exact
 commit range, disposition per commit, local files, tests and omitted changes.
 Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 

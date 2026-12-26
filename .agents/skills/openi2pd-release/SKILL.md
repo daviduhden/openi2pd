@@ -21,14 +21,17 @@ artifacts, checksums, signatures or GitHub Release publication. Read
 [`../../../AGENTS.md`](../../../AGENTS.md#stable-releases-on-main) first;
 it owns the permanent main-only version policy.
 
-Only the coordinator performs commits, pushes, tags or GitHub Release
-operations, and only after explicit user authorization for that release.
-Subagents may inspect or prepare changes but report them without creating
-any Git object or remote operation. Local compilation, packaging and tests
-remain forbidden; use manually dispatched GitHub Actions only.
+Only the coordinator performs commits, pushes, tags, publications or GitHub
+Release operations, and only after explicit user authorization for that
+specific operation in the active prompt; authorization does not carry over.
+Subagents may inspect or prepare changes but report them without creating any
+Git object or remote operation, and never attribute authorship or
+co-authorship to an agent. Local compilation, packaging, tests, project
+scripts, validators and compiler `-fsyntax-only` remain forbidden; prepare
+validation for manually dispatched GitHub Actions only.
 
 For coordinated multi-step or parallel work, follow the
-[sequential prompt execution and subagent coordination policy](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+[sequential prompt execution and subagent coordination policy](../../workflows/SUBAGENT-COORDINATION.md#sequential-prompt-execution-and-subagent-coordination)
 and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) skill.
 
 ## Inspect first
@@ -39,7 +42,7 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
   `android/tools/java25-probe/check-config.sh`.
 - `RELEASE.md`, `CHANGELOG.md`, `ChangeLog`, `SECURITY.md`,
   `.github/SECURITY.md`, `README.md`, `docs/release/4.1.0-readiness.md`,
-  `docs/release/4.0.0-readiness.md`, `docs/ci.md`, `docs/ci/*`,
+  `docs/release/4.0.0-readiness.md`, `docs/ci.md`, `.agents/audits/ci/*`,
   `docs/INTEROPERABILITY.md`, `docs/FEATURE-PARITY.md` and
   `docs/upstream-sync.md`.
 - `.github/workflows/release-preparation.yml`, the platform build and
@@ -71,17 +74,24 @@ and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md) s
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing or publishing when subagents are available, split across independent
-areas when useful. At minimum cover version/metadata consistency, historical
-compilation warnings and failures, test/runtime stability, provider and
-platform coverage, interoperability, IPC/security, torrent/storage,
-Android/SAF, packaging and documentation. Ask each for exact commits,
-run IDs, job names, file paths and evidence; do not let them compile,
-test, dispatch workflows, or modify tracked files.
+Before implementing any change, including editing or publishing
+preparation, follow the permanent preflight and multi-subagent
+reconnaissance policy in
+[AGENTS.md](../../../AGENTS.md#permanent-autonomous-development-policy):
+consult .agents/tracking/TODO.md, ROADMAP.md, .agents/tracking/PROGRESS.md, AGENTS.md, applicable skills,
+compatibility matrices/registers, current git status/diff and relevant
+historical GitHub Actions results with read-only `gh`; launch several
+read-only `explore` investigation subagents over independent areas when
+subagents are available. At minimum cover version/metadata consistency,
+historical compilation warnings and failures, test/runtime stability,
+provider and platform coverage, interoperability, IPC/security,
+torrent/storage, Android/SAF, packaging and documentation. Ask each for
+exact commits, run IDs, job names, file paths and evidence; do not let them
+compile, test, run project scripts/validators, use `-fsyntax-only`, dispatch
+workflows, or modify tracked files.
 
 For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
+[AGENTS.md](../../workflows/SUBAGENT-COORDINATION.md#sequential-prompt-execution-and-subagent-coordination)
 and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
 skill without abandoning pending tasks.
 
@@ -166,12 +176,11 @@ the certificate baseline only. Require a new signed arm64 artifact.
   `51191011450`, Instrumented OpenSSL TSan `51191016554` and Agent
   Knowledge `51191021513`. At the published 4.1.0 tag, `libi2pd/version.h`
   defined 4.1.0 and I2P 0.9.70 with network ID 2, IPC version 6 and
-  unchanged persisted/wire formats. The current post-release worktree uses
-  an unpublished state: `I2P_VERSION` is 0.9.71 to match Java 2.14.1's
-  published netdb/API version and IPC is protocol 7 (v7 fixed router-file
-  reads, with v1..v7 decodable); the immutable 4.1.0 release tag and assets
-  remain historical and are not rewritten.
-  Android keeps `dev.uhden.i2pd` and namespace `dev.uhden.i2pd.router`
+  unchanged persisted/wire formats. The 4.2.0 candidate uses network ID 2,
+  I2P 0.9.71, IPC 8 and Android base versionCode 4020000. Check the ABI
+  offsets and existing production certificate before accepting an upgrade.
+  The following Android evidence belongs to the published 4.1.0 release.
+  Android retained `dev.uhden.i2pd` and namespace `dev.uhden.i2pd.router`
   with versionName 4.1.0, arm64-v8a signed versionCode 4010003, x86_64
   4010004 and universal 4010005 (verified but not published), and
   certificate `7d601c2b...`. The signed APK SHA-256 is
@@ -254,8 +263,10 @@ the certificate baseline only. Require a new signed arm64 artifact.
   move a published tag, or create a prerelease for a stable version.
 - Do not modify `user.name`, `user.email`, signing settings, licenses or
   copyright notices to complete publication.
-- Do not compile, run tests, Gradle, sanitizers or packaging locally; do
-  not dispatch automatic triggers or expose secrets in logs/artifacts.
+- Do not compile, run tests, Gradle, sanitizers, packaging, project scripts,
+  validators or compiler `-fsyntax-only` locally; do not dispatch automatic
+  triggers, publish without active-prompt authorization or expose secrets in
+  logs/artifacts.
 - Do not upload test executables, build caches, private keys, credentials
   or unsigned APKs as release assets.
 
@@ -270,7 +281,7 @@ annotated signed tag and generate release assets from that exact commit.
 ## Tracking
 
 Record candidate commits, run IDs/results, release decisions and remaining
-blockers in `PROGRESS.md`, `TODO.md`, `ROADMAP.md`, `docs/ci/` and
+blockers in `.agents/tracking/PROGRESS.md`, `.agents/tracking/TODO.md`, `ROADMAP.md`, `.agents/audits/ci/` and
 `docs/release/4.1.0-readiness.md` and historical
 `docs/release/4.0.0-readiness.md`. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
 

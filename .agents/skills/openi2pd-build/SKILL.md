@@ -50,12 +50,10 @@ source of build rules; the root Makefile is a POSIX front-end using Ninja.
 
 ## Reconnaissance
 
-For non-trivial work, launch at least one read-only `explore` subagent before
-editing when subagents are available, split across independent areas when
-useful. For unavailable-subagent or concurrency-limit handling, follow
-[AGENTS.md](../../../AGENTS.md#sequential-prompt-execution-and-subagent-coordination)
-and the [openi2pd-agent-coordination](../openi2pd-agent-coordination/SKILL.md)
-skill without abandoning pending tasks. Ask for:
+Apply [the preflight](../../../AGENTS.md#permanent-autonomous-development-policy)
+and [coordination rules](../../workflows/SUBAGENT-COORDINATION.md).
+Use several read-only specialists. Local compiler `-fsyntax-only` is prohibited.
+Ask for:
 
 1. target/component membership and explicit source lists;
 2. option defaults, dependency checks and platform conditionals;
@@ -107,8 +105,8 @@ build.
   remove suppressions only by diagnosing newly exposed warnings; do not add a
   global warnings-as-errors gate while supported first-party lanes still have
   unresolved warnings. Keep the run/SHA and disposition in
-  `docs/ci/COMPILATION-WARNINGS.md` and follow the repo-wide search procedure
-  in `docs/ci/COMPILATION-PATTERNS.md`.
+  `.agents/audits/ci/COMPILATION-WARNINGS.md` and follow the repo-wide search procedure
+  in `.agents/audits/ci/COMPILATION-PATTERNS.md`.
 - Install exactly one service manager through the `Service` component; do not
   let packaging install competing definitions.
 
@@ -592,7 +590,7 @@ the prepared target count from the exact published run count.
   paragraph.
 
 - December 2026 audit follow-up: `test-tools-getopt` links `i2pd_warnings`
-  like other first-party targets; `Documentation` install includes `*.tsv`;
+  like other first-party targets; the `Documentation` component excludes internal TSV tables;
   Android Gradle accepts only `arm64-v8a`/`x86_64`; fuzzer inventory checks
   parse build-target and run-loop lists separately; OpenSSL 4.1 is recorded
   in moving 4.x lanes while 4.0.x remains a coverage gap. Expected negative
@@ -602,8 +600,9 @@ the prepared target count from the exact published run count.
 ## Do not
 
 - Do not configure, build, run CTest, `make`, Ninja, Gradle, sanitizers,
-  fuzzers or dynamic project tests locally. Compile-free structural checks
-  required by `AGENTS.md` may run locally.
+  fuzzers, project scripts, validators or compiler `-fsyntax-only` locally.
+  Prepare compile-free structural checks for manual-only CI and use only
+  static source inspection and read-only Git checks locally.
 - Do not reintroduce GNU make, the HTTP console, web assets, submodules or
   hidden downloads.
 - Do not weaken hardening/sanitizer checks or suppress warnings to force a
