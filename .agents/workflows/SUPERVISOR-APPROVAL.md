@@ -9,7 +9,8 @@ openi2pd: CI supervisor approval model.
 
 All repository-owned GitHub Actions workflows are manual-only. A
 `workflow_dispatch` run is an explicit human decision; agent sessions do
-not dispatch, rerun, cancel or watch workflows. Repository workflows
+not dispatch, rerun, cancel or watch workflows unless the active prompt
+explicitly authorizes that specific operation for that run. Repository workflows
 have no automatic push trigger, but GitHub-managed features such as
 CodeQL default setup can still react to a push; check that external
 configuration before publishing (see below). Dedicated `reusable-*.yml`
@@ -19,10 +20,13 @@ invokes them.
 ## Roles
 
 - **Development agents** investigate, implement, review statically, write
-  regression tests and workflows, update documentation, and may create
-  authorized commits and pushes. They never run compilers, build
-  configuration, tests, sanitizers, fuzzers, Gradle, package managers,
-  project scripts, or validation workflows.
+  regression tests and workflows and update documentation. Commits, pushes,
+  tags, publications and workflow mutations require explicit authorization in
+  the active prompt for that specific operation; authorization never carries
+  over to another prompt. They never run compilers (including
+  `-fsyntax-only`), build configuration, tests, sanitizers, fuzzers, Gradle,
+  package managers, project scripts, validators, generators or validation
+  workflows locally.
 - **Supervisor** selects the workflow, exact commit SHA, inputs,
   platform matrix, external Java reference revision and timeout, then
   approves and evaluates the dynamic evidence. An earlier approval is

@@ -264,7 +264,7 @@ after correction so repeated patterns can be recognized; annotate their
 current disposition rather than deleting their evidence.
 
 The normative requirement is owned by
-[`AGENTS.md`](../../AGENTS.md#permanent-priority-policy-static-only-local-work).
+[`AGENTS.md`](../../../AGENTS.md#permanent-autonomous-development-policy).
 This document provides the diagnostic-family search procedure only.
 
 ## Patterns from the `63c42ca4` batch

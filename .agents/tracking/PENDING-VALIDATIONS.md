@@ -7,11 +7,23 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## DOC-SPLIT
+
+The working changes have no commit yet. Replace the base with the
+actual published revision before running any approved check.
+
+| ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
+|---|---|---|---|---|---|---|---|
+| DOC-SPLIT-1 | Policies and skills | Uncommitted on bbd3d25fd | agent-maintenance.yml | Linux | P1 | Validator worktree and range scopes, Perl contract suite | AWAITING_SUPERVISOR_APPROVAL |
+| DOC-SPLIT-2 | Guides and references | Uncommitted on bbd3d25fd | validation.yml | Linux | P1 | Links, navigation, branding, upstream pins, skills, legal and language contracts | AWAITING_SUPERVISOR_APPROVAL |
+| DOC-SPLIT-3 | Installed documentation | Uncommitted on bbd3d25fd | packaging.yml, build-linux.yml | Linux | P1 | File inventory, notices, public Markdown and absence of operational tables | AWAITING_SUPERVISOR_APPROVAL |
+| DOC-SPLIT-4 | Native manuals | Uncommitted on bbd3d25fd | build-openbsd.yml, build-windows.yml | OpenBSD and Windows | P2 | Review mandoc and HTML Help rendering separately | AWAITING_SUPERVISOR_APPROVAL |
+
 ## REL-420
 
-Manual dispatch is authorized for this campaign only. The local SHA
+Past dispatch authorization expired with that campaign. The local SHA
 below precedes tracking edits. Use the final published main SHA for
-every [required workflow](../releases/RELEASE-CHECKLIST.md).
+every [required workflow](../../docs/releases/RELEASE-CHECKLIST.md).
 The managed CodeQL push restriction remains in effect.
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
@@ -53,7 +65,7 @@ approves and executes a lane.
 | VAL-005 | Sanitizers and bounded fuzzing | next published `main` | `validation.yml`, `crypto-tsan.yml` | Linux ASan/UBSan/TSan | P1 | Validate lifetime, concurrency, secret cleansing and fuzzer regressions | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-006 | Packaging and service contracts | next published `main` | `packaging.yml`, `debian-derivatives.yml`, `arch-artix.yml`, `rpm-distribution.yml`, `homebrew-formula.yml`, `apparmor-reproducibility.yml` | Distribution matrix | P1 | Validate manifests, services, static package and AppArmor/SELinux compilation | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-007 | Agent knowledge and security checks | next published `main` | `agent-maintenance.yml`, `security.yml` | GitHub runner | P2 | Validate instruction, documentation, workflow and legal/security contracts | AWAITING_SUPERVISOR_APPROVAL |
-| VAL-008 | Bidirectional Java/native interoperability | next published `main` | `build-linux.yml` with `java_mixed_interop=true` | Loopback private netid 42 | P1 | Validate Java-to-native and native-to-Java I2CP exchange after approval | AWAITING_SUPERVISOR_APPROVAL |
+| VAL-008 | Bidirectional Java/native interoperability | next published `main` | `build-linux.yml` with `java_mixed_interop=true` | Loopback private netid 42 | P1 | Validate Java-to-native and native-to-Java I2CP exchange and the prepared I2PTunnel/proxy HTTP/SOCKS/client-tunnel matrix after approval | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-009 | Android API 29 UI/instrumentation | next published `main` | `build-android.yml` with `android_ui=true` | Emulator x86_64 | P2 | Validate device UI, accessibility, SAF and runtime administration | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-010 | Enforcing AppArmor/SELinux and real package installation | next published `main` | manual distribution/VM lanes | Hardened Linux VM | P2 | Validate enforcing policy, package lifecycle and service start/stop | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-011 | Local Gentoo, Nix/NixOS and GNU Guix template host validation | next published `main` | manual host lanes (no automation workflow) | Gentoo/NixOS/Guix hosts | P2 | Validate ebuild/emerge/pkgcheck, nix-build/nixos-rebuild, guix build/guix system and templates without publishing | AWAITING_SUPERVISOR_APPROVAL |
@@ -122,6 +134,6 @@ current-worktree dynamic evidence exists.
 The published 4.1.0 release and the historical `79cf34a95`,
 `b41a608d2` and `129e44979` manual matrices remain separate historical
 records. They do not validate later worktree changes. See
-[the 4.1.0 readiness register](../release/4.1.0-readiness.md),
-[validation history](../parity/validation.md) and
-[the regression index](../BUILD-REGRESSIONS.md).
+[the 4.1.0 readiness register](../../docs/release/4.1.0-readiness.md),
+[validation history](../audits/parity/validation.md) and
+[the regression index](../audits/BUILD-REGRESSIONS.md).

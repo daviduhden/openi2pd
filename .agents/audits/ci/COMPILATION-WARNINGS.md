@@ -14,7 +14,7 @@ OpenBSD 50738391747 job 156567730774 recorded SSH guest host-key
 notices and expected unsupported OpenSSL capability probes on LibreSSL.
 Both builds completed. The runner notices are external.
 
-The [run table](../release/4.0.0-readiness.md) identifies the exact
+The [run table](../../../docs/release/4.0.0-readiness.md) identifies the exact
 revision and matrix. No project C++ compiler warning was identified in
 the reviewed GCC, Clang and MSVC logs. Keep these diagnostics separate.
 

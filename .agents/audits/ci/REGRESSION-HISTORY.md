@@ -42,3 +42,22 @@ the original diagnostic disappeared. A correction is statically
 complete only after consumers, tests, documentation and tracking are
 synchronized; dynamic validation remains a supervisor-approved manual
 CI decision.
+Current worktree additions from the December 25e static batch are
+included in every lane's pending scope: protocol v8 storage listing/private
+selectors, Sybil persistence/config/artifact tests, LeaseSet receipt/cache
+regressions, blind-cache codec/marker tests, torrent V3/web-seed/Android
+SAF v2/JNI paths, Android conflict and identity visual UI, and TUI
+RandomArt.
+
+December 26 static additions are also pending in every lane: upstream
+ratchet/RouterInfo tests, Windows monitor/capability tests, Android JNI
+role matrix and brokerized SAF v5 creation/device tests, mail POP3/MIME,
+I2CP legacy selection, NetDb pending LeaseSet lookups, BlindCache
+kind 17/class 24 persistence, SSU2 keepalive, torrent layered budgets,
+ordered tracker/DHT propagation, AIMD pipeline, expanded packaging
+inventory/checkers and Android/Windows host contracts. The I2PTunnel/proxy
+continuation adds token-owned streaming acceptors, per-section proxy auth
+isolation, SOCKS `ipmapping`, Java aliases, asynchronous SOCKS handoff and
+the prepared Java/native tunnel-proxy matrix; all remain Pending CI. New
+Gentoo/Nix/Guix host validation and Windows installer/upgrade checks have no
+automated lane and need separate host validation.

@@ -3,9 +3,9 @@
 These notes cover the manual packaging validation helpers in this
 directory and the workflows that call them. All of the workflows are
 manual-only (`workflow_dispatch`); they create artifacts and evidence
-only and never tag, sign, publish, commit or push. Agents must not
-dispatch workflows or run builds, tests, package tools or VM jobs
-locally. Local work is static review plus compile-free checks.
+only. Package publication is a separate release step. For platform
+requirements and the scope of each check, see the
+[packaging guide](../../docs/packaging/README.md).
 
 ## Workflows and helpers
 
@@ -322,21 +322,15 @@ not claim reproducible packages from source-archive evidence. Pinned
 image digests reduce, but do not eliminate, mutable in-image package
 repositories.
 
-## Pending validation
+## Interpreting results
 
-No workflow or package build in this tree has been executed for the
-current local changes; every lane is **Implemented / static**,
-**Pending CI compilation** and/or **Pending CI tests**. Historical
-manual runs `51415543068` (Fedora `pkgconfig(systemd)`, SELinux
-`portcon`, Mock timeout/exit 137, Atomic VM missing KVM),
-`51415564251` (service-contract checker), `51415562961` (Agent Skills
-inventory) and `51415543679` (Homebrew style) are recorded
-in `docs/ci.md`/`docs/BUILD-REGRESSIONS.md` and do not validate the
-current revision. Helper scripts are maintained with executable mode and
-workflows invoke them through `bash` where a shell is required. Dispatch
-the manual packaging workflows only after
-the tree is published and review every run, artifact checksum and
-capability report; do not invent outcomes for in-progress, skipped or
-unavailable jobs. The `docs/packaging/` pages are owned by the
-documentation workstream; proposed documentation cross-links should be
-coordinated there without changing these evidence boundaries.
+Record the source revision, recipe digest, distribution image and job
+for each package. Check the capability report before recording VM
+coverage. If the runner lacks KVM, a successful package build still
+leaves boot and service behavior unverified. For Homebrew and Pacman,
+also record the archive digest selected by the recipe.
+
+Compare results against the [packaging matrix](../../docs/packaging/COMPATIBILITY.md)
+and [regression guide](../../docs/BUILD-REGRESSIONS.md). Keep a failed
+build separate from a skipped service check and retain the first
+diagnostic along with the logs and artifact checksums.
