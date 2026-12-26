@@ -955,6 +955,7 @@ void TestReasonSanitization ()
 	assert (SanitizeSybilReason (std::string (200, 'A')).size ()
 		== SYBIL_MAX_REASON_LENGTH);
 }
+} // namespace
 
 int main ()
 {

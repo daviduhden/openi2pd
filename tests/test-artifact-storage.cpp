@@ -354,7 +354,9 @@ void TestNameFormats ()
 	assert (!ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt/").kind);
 	assert (!ClassifyPrivateInput ("/sybil-analysis/blocklist-sybil.txt").kind);
 	assert (!ClassifyPrivateInput ("sybil-analysis/results/../sybil-0.txt.gz").kind);
-	assert (!ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt\0", 35).kind);
+	// Include the terminating NUL in the selector under test.
+	constexpr char blocklistName[] = "sybil-analysis/blocklist-sybil.txt";
+	assert (!ClassifyPrivateInput (std::string_view (blocklistName, sizeof (blocklistName))).kind);
 	const auto prefix = "managed-" + std::string (32, 'f');
 	assert (IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".profile"));
 	assert (!IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".identity"));
