@@ -986,7 +986,8 @@ sub pkgbuild_sources {
 }
 
 sub check_git_sources {
-    my ($label, $source_values, $source_records, $vcs_indices, $errors, $mismatches) = @_;
+    my ($diagnostics, $source_values, $source_records, $vcs_indices) = @_;
+    my ($label, $errors, $mismatches) = @{$diagnostics}{qw(label errors mismatches)};
     if (!defined $source_values) {
         push @{$errors}, "$label: git recipe is missing source array";
     }
@@ -1031,7 +1032,8 @@ sub check_git_sources {
 }
 
 sub check_stable_sources {
-    my ($label, $version, $checksum, $source_records, $release_index, $errors, $mismatches) = @_;
+    my ($diagnostics, $version, $checksum, $source_records, $release_index) = @_;
+    my ($label, $errors, $mismatches) = @{$diagnostics}{qw(label errors mismatches)};
     my $expected_url = expected_release_url($version);
     my $expected_name = "openi2pd-$version-source.tar.gz";
     if (!defined $release_index) {
@@ -1162,10 +1164,12 @@ sub inspect_pkgbuild {
         $expanded_sources, $source_records, $release_index, $vcs_indices) =
       pkgbuild_sources($label, $scan, \%variables, \@errors);
     $git_like = 1 if @{$vcs_indices} && !defined $release_index;
+    my $diagnostics = {
+        label => $label, errors => \@errors, mismatches => \@mismatches,
+    };
 
     if ($git_like) {
-        check_git_sources($label, $source_values, $source_records,
-            $vcs_indices, \@errors, \@mismatches);
+        check_git_sources($diagnostics, $source_values, $source_records, $vcs_indices);
     }
     elsif ($init_like && !defined $release_index) {
         if (defined $source_values) {
@@ -1184,8 +1188,8 @@ sub inspect_pkgbuild {
         }
     }
     else {
-        check_stable_sources($label, $version, $checksum, $source_records,
-            $release_index, \@errors, \@mismatches);
+        check_stable_sources($diagnostics, $version, $checksum, $source_records,
+            $release_index);
     }
     check_pkgbuild_metadata($label, $scan, \@errors);
     my $version_fields =
@@ -1363,7 +1367,8 @@ sub expand_srcinfo_text {
 }
 
 sub srcinfo_fields {
-    my ($label, $records, $version, $pkgrel_value, $errors, $mismatches) = @_;
+    my ($diagnostics, $records, $version, $pkgrel_value) = @_;
+    my ($label, $errors, $mismatches) = @{$diagnostics}{qw(label errors mismatches)};
     my $block = 'base';
     my @blocks = ($block);
     my @seen_pkgnames;
@@ -1400,11 +1405,12 @@ sub srcinfo_fields {
 }
 
 sub check_srcinfo_identity {
-    my ($label, $analysis, $records, $fields, $names, $errors, $mismatches) = @_;
+    my ($diagnostics, $analysis, $records, $fields, $names) = @_;
+    my ($label, $errors, $mismatches) = @{$diagnostics}{qw(label errors mismatches)};
     my @expected_pkgnames = @{ $analysis->{package_names} };
     my @seen_pkgnames = @{$names};
-    my $bases = $fields->{base}{pkgbase} // [];
-    my $pkgbase_value = @{$bases} ? $bases->[-1]{value} : undef;
+    my $pkgbase_rows = $fields->{base}{pkgbase} // [];
+    my $pkgbase_value = @{$pkgbase_rows} ? $pkgbase_rows->[-1]{value} : undef;
     for my $key (qw(pkgver pkgrel)) {
         push @{$errors}, "$label: missing $key field"
           unless grep { defined $_->{key} && $_->{key} eq $key } @{$records};
@@ -1605,12 +1611,13 @@ sub transform_srcinfo {
     my @errors;
     my @mismatches;
     my $records = parse_srcinfo_records($text);
+    my $diagnostics = {
+        label => $label, errors => \@errors, mismatches => \@mismatches,
+    };
     my ($fields, $blocks, $names) = srcinfo_fields(
-        $label, $records, $version, $analysis->{pkgrel}, \@errors, \@mismatches
+        $diagnostics, $records, $version, $analysis->{pkgrel}
     );
-    check_srcinfo_identity(
-        $label, $analysis, $records, $fields, $names, \@errors, \@mismatches
-    );
+    check_srcinfo_identity($diagnostics, $analysis, $records, $fields, $names);
     for my $name (@{$blocks}) {
         my $sources = $fields->{$name}{source} // [];
         my $checksums = $fields->{$name}{sha256sums} // [];
@@ -1637,8 +1644,9 @@ sub check_debian_changelog {
     my ($label, $text, $version) = @_;
     my @mismatches;
     my ($first_line) = $text =~ /\A([^\n]*)/x;
+    my $package_release = qr/i2pd[ ]\(\Q$version\E-([1-9][0-9]*)\)/x;
     if (!defined $first_line
-        || $first_line !~ /\Ai2pd[ ]\(\Q$version\E-([1-9][0-9]*)\)[ ](\S+);[ ]urgency=(\S+)\z/x)
+        || $first_line !~ /\A${package_release}[ ](\S+);[ ]urgency=(\S+)\z/x)
     {
         my $shown = defined $first_line ? $first_line : '(missing)';
         push @mismatches,
