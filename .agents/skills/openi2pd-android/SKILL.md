@@ -129,6 +129,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+AIDL array parameters require direction even for strings and primitives.
+Check each creation input against the broker implementation. Array return
+values have no direction qualifier.
+
 - SharedPreferences can expose edits in memory before commit returns.
   Exercise failed replacement and detach while readers query cached
   roots. Check local handle membership under the payload lock before

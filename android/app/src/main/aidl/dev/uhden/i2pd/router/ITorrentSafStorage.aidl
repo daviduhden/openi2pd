@@ -163,8 +163,8 @@ interface ITorrentSafStorage {
     // stall timeout and the broker's io lock. At most two live jobs, an
     // 8 MiB result and 16 KiB chunks. No descriptor crosses Binder.
     long beginCreation(String source, boolean tree, int pieceLength, boolean privateTorrent,
-            String[] trackers, int[] trackerTiers, String comment, String createdBy,
-            String[] webSeeds, long operation);
+            in String[] trackers, in int[] trackerTiers, String comment, String createdBy,
+            in String[] webSeeds, long operation);
 
     // Returns {state, hashedBytes, resultLength} for a token owned by the
     // caller. state: 0 running, 1 ready, 2 failed. Null on canceled,

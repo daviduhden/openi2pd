@@ -1567,6 +1567,8 @@ foreach(required IN ITEMS
     "long prepareExport(String uri, long length, long operation);"
     "long openExport(long token, long operation);"
     "long beginCreation(String source, boolean tree, int pieceLength, boolean privateTorrent,"
+    "in String[] trackers, in int[] trackerTiers, String comment, String createdBy,"
+    "in String[] webSeeds, long operation);"
     "long[] creationStatus(long token, long operation);"
     "byte[] readCreation(long token, int offset, int count, long operation);"
     "boolean finishCreation(long token, long operation);"
