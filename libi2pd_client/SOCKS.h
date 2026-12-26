@@ -408,6 +408,46 @@ namespace proxy
 	};
 
 	/*
+	 * Java-compatible `ipmapping.<ip>=<domain>` mappings.
+	 *
+	 * An entry maps one canonical dotted-decimal IPv4 address to a
+	 * validated ASCII host name. The mapping is an operator routing hint
+	 * like I2P Java `SOCKSServer.getMappedDomainNameForIP()`; it performs
+	 * no lookup, DNS query or name-resolution side effect. Entries are
+	 * bounded, duplicate keys replace the previous value and invalid
+	 * input is rejected without changing the table.
+	 */
+	inline constexpr std::size_t SOCKS_IP_MAPPING_MAX_ENTRIES = 256;
+	inline constexpr std::string_view SOCKS_IP_MAPPING_PREFIX = "ipmapping.";
+
+	/// Parse a strict canonical dotted-decimal IPv4 address.
+	bool ParseSocksMappingIpv4 (std::string_view ip, std::uint32_t & address) noexcept;
+	/// Validate a mapped host name without resolving it.
+	bool IsValidSocksMappingDomain (std::string_view domain) noexcept;
+
+	class SocksIpMapping
+	{
+	public:
+		/// Add or replace one mapping. Returns false on invalid input or
+		/// when the entry table is already full.
+		bool Add (std::string_view ip, std::string_view domain);
+		/*
+		 * Consume one section option. `matched` reports whether @a key
+		 * carries the `ipmapping.` prefix; when false the option is left
+		 * to another consumer. A matched invalid entry returns false.
+		 */
+		bool AddOption (std::string_view key, std::string_view value, bool & matched);
+		/// Return the mapped domain for a canonical IPv4 string, or empty.
+		std::string Lookup (std::string_view ip) const;
+		std::size_t Size () const noexcept { return m_Entries.size (); }
+		bool Empty () const noexcept { return m_Entries.empty (); }
+		void Clear () noexcept { m_Entries.clear (); }
+
+	private:
+		std::map<std::uint32_t, std::string> m_Entries;
+	};
+
+	/*
 	 * @return true when an RFC 1929 field length (taken from ULEN/PLEN or
 	 *         from the configured credential) is acceptable: 1..255 bytes.
 	 */
@@ -493,6 +533,10 @@ namespace proxy
 		bool FiltersIRC () const { return m_FilterIRC; }
 		/// Configure only before Start. Throws on an invalid mode.
 		void SetUpstreamProxy (const std::string & addr, uint16_t port, std::string_view type = "auto");
+		/// Install Java-compatible IPv4-to-domain mappings before Start.
+		/// Changing mappings on a running listener throws.
+		void SetIpMappings (const SocksIpMapping & mappings);
+		const SocksIpMapping & GetIpMappings () const noexcept { return m_IpMappings; }
 		SocksExitMode ExitMode () const noexcept { return m_ExitMode; }
 		/// Allocate a local UDP port for a UDP ASSOCIATE relay. The scan
 		/// starts at the listener's own port and takes the first port not
@@ -539,6 +583,7 @@ namespace proxy
 		SocksExitMode m_ExitMode = SocksExitMode::Disabled;
 		bool m_FilterIRC = false;
 		SOCKSUserPassAuth m_Auth;
+		SocksIpMapping m_IpMappings;
 		std::set<uint16_t> m_UDPPorts;
 		SocksResolveCache m_ResolveCache;
 	};

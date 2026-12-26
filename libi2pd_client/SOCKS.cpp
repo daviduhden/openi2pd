@@ -111,6 +111,116 @@ namespace proxy
 		}
 	} // namespace
 
+	bool ParseSocksMappingIpv4 (std::string_view ip, std::uint32_t & address) noexcept
+	{
+		address = 0;
+		if (ip.empty () || ip.size () > 15) return false;
+		std::size_t position = 0;
+		for (int part = 0; part < 4; ++part)
+		{
+			if (position >= ip.size ()) return false;
+			const auto dot = ip.find ('.', position);
+			const auto token = ip.substr (position, dot == std::string_view::npos ? std::string_view::npos : dot - position);
+			if (token.empty () || token.size () > 3) return false;
+			if (token.size () > 1 && token.front () == '0') return false;
+			unsigned int value = 0;
+			for (const char ch : token)
+			{
+				if (ch < '0' || ch > '9') return false;
+				value = value * 10 + static_cast<unsigned int> (ch - '0');
+			}
+			if (value > 255) return false;
+			address = (address << 8) | static_cast<std::uint32_t> (value);
+			if (part < 3)
+			{
+				if (dot == std::string_view::npos) return false;
+				position = dot + 1;
+			}
+			else if (dot != std::string_view::npos)
+				return false;
+		}
+		return true;
+	}
+
+	bool IsValidSocksMappingDomain (std::string_view domain) noexcept
+	{
+		if (domain.empty () || domain.size () > SOCKS_MAX_HOSTNAME_SIZE) return false;
+		bool hasNonDigit = false;
+		std::size_t labelLength = 0;
+		bool lastHyphen = false;
+		for (const char ch : domain)
+		{
+			const auto byte = static_cast<unsigned char> (ch);
+			if (byte <= 0x20 || byte >= 0x7f) return false;
+			if (ch == '.')
+			{
+				if (!labelLength || lastHyphen) return false;
+				labelLength = 0;
+				lastHyphen = false;
+				continue;
+			}
+			if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
+					|| ch == '-'))
+				return false;
+			if (ch == '-')
+			{
+				if (!labelLength) return false;
+				lastHyphen = true;
+				hasNonDigit = true;
+			}
+			else
+			{
+				lastHyphen = false;
+				if (!(ch >= '0' && ch <= '9')) hasNonDigit = true;
+			}
+			if (++labelLength > 63) return false;
+		}
+		if (!labelLength || lastHyphen) return false;
+		// Reject all-numeric literals so a mapping names a host, not an
+		// alternate spelling of an address.
+		if (!hasNonDigit) return false;
+		return true;
+	}
+
+	bool SocksIpMapping::Add (std::string_view ip, std::string_view domain)
+	{
+		std::uint32_t address = 0;
+		if (!ParseSocksMappingIpv4 (ip, address) || !IsValidSocksMappingDomain (domain)) return false;
+		auto existing = m_Entries.find (address);
+		if (existing == m_Entries.end ())
+		{
+			if (m_Entries.size () >= SOCKS_IP_MAPPING_MAX_ENTRIES) return false;
+			m_Entries.emplace (address, std::string (domain));
+			return true;
+		}
+		existing->second.assign (domain);
+		return true;
+	}
+
+	bool SocksIpMapping::AddOption (std::string_view key, std::string_view value, bool & matched)
+	{
+		matched = false;
+		if (key.size () < SOCKS_IP_MAPPING_PREFIX.size ()) return true;
+		for (std::size_t i = 0; i < SOCKS_IP_MAPPING_PREFIX.size (); ++i)
+		{
+			char ch = key[i];
+			if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch + ('a' - 'A'));
+			if (ch != SOCKS_IP_MAPPING_PREFIX[i]) return true;
+		}
+		matched = true;
+		if (key.size () == SOCKS_IP_MAPPING_PREFIX.size ()) return false;
+		return Add (key.substr (SOCKS_IP_MAPPING_PREFIX.size ()), value);
+	}
+
+	std::string SocksIpMapping::Lookup (std::string_view ip) const
+	{
+		std::uint32_t address = 0;
+		if (!ParseSocksMappingIpv4 (ip, address)) return { };
+		const auto found = m_Entries.find (address);
+		if (found == m_Entries.end ()) return { };
+		return found->second;
+	}
+
 	bool ParseSocksUDPRequest (std::span<const std::uint8_t> packet, SocksUDPRequest & request)
 	{
 		request = SocksUDPRequest ();
@@ -528,6 +638,8 @@ namespace proxy
 		// Local RFC 1929 credential, snapshotted from the acceptor at accept
 		// time.
 		SOCKSUserPassAuth m_Auth;
+		// Section-configured IPv4-to-domain mappings, snapshotted at accept.
+		SocksIpMapping m_IpMappings;
 		const bool m_FilterIRC;
 		std::array<char, SOCKS_AUTH_BUFFER_SIZE> m_authUser { };
 		std::array<char, SOCKS_AUTH_BUFFER_SIZE> m_authPassword { };
@@ -587,6 +699,7 @@ namespace proxy
 			, m_UpstreamProxyAddress (upstreamAddr)
 			, m_UpstreamProxyPort (upstreamPort)
 			, m_Auth (std::static_pointer_cast<SOCKSServer> (parent)->GetAuth ())
+			, m_IpMappings (std::static_pointer_cast<SOCKSServer> (parent)->GetIpMappings ())
 			, m_FilterIRC (std::static_pointer_cast<SOCKSServer> (parent)->FiltersIRC ())
 		{
 			m_address.ip = 0;
@@ -1143,24 +1256,25 @@ namespace proxy
 	// because it maps the name to a fake 255/8 address and opens nothing.
 	bool SOCKSHandler::ValidateSOCKSRequest ()
 	{
-		if (m_FilterIRC && (m_cmd != CMD_CONNECT || !m_port || m_addrtype != ADDR_DNS
-			|| !i2p::client::IsI2PHost (m_address.dns.GetString ())))
-		{
-			SocksRequestFailed (SOCKS5_CMD_UNSUP);
-			return false;
-		}
 		if (m_cmd != CMD_CONNECT && m_cmd != CMD_UDP && m_cmd != CMD_RESOLVE)
 		{
 			LogPrint (eLogError, "SOCKS: Unsupported command: ", m_cmd);
 			SocksRequestFailed (SOCKS5_CMD_UNSUP);
 			return false;
 		}
-		// Convert IP literals to their textual form. The request path already
-		// supports name-based upstream forwarding, and this matches Java's
-		// SOCKS4/5 IP-literal handling.
+		// Convert IP literals to their textual form before classification.
+		// Section-configured Java `ipmapping.<ip>=<domain>` entries replace a
+		// canonical IPv4 destination before any filter or target check, and
+		// never trigger a DNS lookup. This matches Java SOCKS4/4a/5.
 		if (m_addrtype == ADDR_IPV4)
 		{
 			auto value = i2p::util::net::FormatAddress (boost::asio::ip::address_v4 (m_address.ip));
+			std::string mapped = m_IpMappings.Lookup (value);
+			if (!mapped.empty ())
+			{
+				LogPrint (eLogDebug, "SOCKS: Applied configured IPv4-to-domain mapping");
+				value = std::move (mapped);
+			}
 			if (!m_address.dns.SetString (value))
 			{
 				SocksRequestFailed (SOCKS5_ADDR_UNSUP);
@@ -1183,6 +1297,11 @@ namespace proxy
 		if (m_addrtype != ADDR_DNS)
 		{
 			SocksRequestFailed (SOCKS5_ADDR_UNSUP);
+			return false;
+		}
+		if (m_FilterIRC && (m_cmd != CMD_CONNECT || !m_port || !i2p::client::IsI2PHost (m_address.dns.GetString ())))
+		{
+			SocksRequestFailed (SOCKS5_CMD_UNSUP);
 			return false;
 		}
 		const auto host = m_address.dns.GetString ();
@@ -2024,6 +2143,12 @@ namespace proxy
 					"empty or longer than ",
 					SOCKS_AUTH_MAX_FIELD_SIZE, " bytes; every request will be rejected");
 		}
+	}
+
+	void SOCKSServer::SetIpMappings (const SocksIpMapping & mappings)
+	{
+		if (IsRunning ()) throw std::invalid_argument ("Cannot change SOCKS IP mappings while running");
+		m_IpMappings = mappings;
 	}
 
 	void SOCKSServer::SetAuth (std::string username, std::string password)

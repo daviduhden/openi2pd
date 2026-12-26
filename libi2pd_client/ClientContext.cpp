@@ -891,6 +891,19 @@ namespace client
 				throw std::invalid_argument ("Streaming payload profile conflicts with existing destination");
 		}
 
+		bool ReadTunnelSocksIpMappings (
+			const boost::property_tree::ptree & section, i2p::proxy::SocksIpMapping & mappings)
+		{
+			for (const auto & property : section)
+			{
+				if (!property.second.empty ()) continue; // not a leaf value
+				bool matched = false;
+				if (!mappings.AddOption (property.first, property.second.get_value<std::string> (), matched))
+					return false;
+			}
+			return true;
+		}
+
 		// Bounded decimal port parser for the dotted tunnel option keys.
 		bool ParseLocalPort (std::string_view text, uint16_t & port)
 		{
@@ -2588,6 +2601,11 @@ namespace client
 						const auto name = MakeTunnelServiceName (
 							section.second.get<std::string> (I2P_TUNNEL_NAME, ""), section.first, type, "");
 						if (!IsValidTunnelServiceName (name) || desired.size () >= 1024) return false;
+						if (type == I2P_TUNNELS_SECTION_TYPE_SOCKS || type == I2P_TUNNELS_SECTION_TYPE_SOCKSIRC)
+						{
+							i2p::proxy::SocksIpMapping mappings;
+							if (!ReadTunnelSocksIpMappings (section.second, mappings)) return false;
+						}
 						const auto stamp = SectionDigest (section.second);
 						if (!desired.emplace (name, stamp).second) return false;
 						const auto current = m_ActiveSections.find (name);
@@ -2993,9 +3011,16 @@ namespace client
 								LogPrint (eLogError, "Clients: SOCKS IRC does not allow an outproxy");
 								continue;
 							}
+							i2p::proxy::SocksIpMapping ipMappings;
+							if (!ReadTunnelSocksIpMappings (section.second, ipMappings))
+							{
+								LogPrint (eLogError, "Clients: invalid SOCKS ipmapping entry in tunnel ", name);
+								continue;
+							}
 							auto tun = std::make_shared<i2p::proxy::SOCKSProxy> (
 								name, address, port, !outproxy.empty (), outproxy, destinationPort, localDestination,
 								section.second.get ("outproxytype", "auto"));
+							tun->SetIpMappings (ipMappings);
 							if (socksIRC) tun->EnableIRCFilter ();
 							if (section.second.get<bool> ("auth.enabled", false))
 								tun->SetAuth (section.second.get<std::string> ("auth.username", ""),

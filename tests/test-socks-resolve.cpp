@@ -38,9 +38,14 @@ using i2p::proxy::SOCKS_UDP_HEADER_MAX_SIZE;
 using i2p::proxy::SOCKS_UDP_MAX_PACKET_SIZE;
 using i2p::proxy::SOCKS_UDP_MAX_REPLY_MAPPINGS;
 using i2p::proxy::SOCKS_UDP_REPLY_MAPPING_TTL_MS;
+using i2p::proxy::IsValidSocksMappingDomain;
+using i2p::proxy::ParseSocksMappingIpv4;
 using i2p::proxy::SocksFakeIPv4Address;
+using i2p::proxy::SocksIpMapping;
 using i2p::proxy::SocksResolveCache;
 using i2p::proxy::SocksUDPReplyMap;
+using i2p::proxy::SOCKS_IP_MAPPING_MAX_ENTRIES;
+using i2p::proxy::SOCKS_IP_MAPPING_PREFIX;
 using i2p::proxy::SocksUDPRequest;
 using i2p::proxy::BuildSocksUDPReply;
 using i2p::proxy::IsSocksUDPAssociateTargetAllowed;
@@ -149,6 +154,83 @@ void TestBoundAndEviction ()
 	// entries.
 	cache.Insert ("fresh.i2p", NOW + SOCKS_RESOLVE_CACHE_TTL_MS * 4);
 	assert (cache.Size () == 1);
+}
+
+void TestIpMapping ()
+{
+	// Canonical dotted-decimal IPv4 only; shorthand, leading zeros,
+	// whitespace, IPv6 and out-of-range parts are rejected without any
+	// name lookup.
+	std::uint32_t address = 0;
+	assert (ParseSocksMappingIpv4 ("192.0.2.1", address));
+	assert (address == 0xc0000201u);
+	assert (ParseSocksMappingIpv4 ("0.0.0.0", address));
+	assert (ParseSocksMappingIpv4 ("255.255.255.255", address));
+	for (const char * bad : { "", "192.0.2", "192.0.2.256", "192.0.02.1", "192.0.2.1.",
+			 " 192.0.2.1", "192.0.2.1 ", "::1", "127.1", "2130706433", "192.0.2.1:80" })
+		assert (!ParseSocksMappingIpv4 (bad, address));
+
+	// Domains are validated syntactically and never resolved.
+	assert (IsValidSocksMappingDomain ("example.i2p"));
+	assert (IsValidSocksMappingDomain ("Sub.Example.I2P"));
+	assert (IsValidSocksMappingDomain ("a-b.c0.i2p"));
+	for (const char * bad : { "", ".example.i2p", "example.i2p.", "example..i2p", "exa mple.i2p",
+			 "example.i2p\n", "example/i2p", "example:80", "192.0.2.1", "123", "-bad.i2p",
+			 "bad-.i2p", "a..b" })
+		assert (!IsValidSocksMappingDomain (bad));
+	assert (!IsValidSocksMappingDomain (std::string (64, 'a') + ".i2p"));
+	assert (!IsValidSocksMappingDomain (std::string (256, 'a')));
+
+	SocksIpMapping mappings;
+	assert (mappings.Empty ());
+	assert (mappings.Add ("192.0.2.1", "first.i2p"));
+	assert (mappings.Add ("198.51.100.7", "second.i2p"));
+	assert (mappings.Size () == 2);
+	assert (mappings.Lookup ("192.0.2.1") == "first.i2p");
+	assert (mappings.Lookup ("198.51.100.7") == "second.i2p");
+	assert (mappings.Lookup ("203.0.113.9").empty ());
+	assert (mappings.Lookup ("192.0.02.1").empty ());
+
+	// A duplicate key replaces the value without growing the table. An
+	// invalid update leaves the previous entry intact.
+	assert (mappings.Add ("192.0.2.1", "replacement.i2p"));
+	assert (mappings.Size () == 2);
+	assert (mappings.Lookup ("192.0.2.1") == "replacement.i2p");
+	assert (!mappings.Add ("192.0.2.1", "bad domain"));
+	assert (mappings.Lookup ("192.0.2.1") == "replacement.i2p");
+
+	// Section option handling is case-insensitive on the prefix, ignores
+	// unrelated options and rejects malformed matched values.
+	bool matched = true;
+	assert (mappings.AddOption ("unrelated", "value", matched));
+	assert (!matched);
+	assert (mappings.AddOption ("IPMapping.203.0.113.9", "third.i2p", matched));
+	assert (matched && mappings.Lookup ("203.0.113.9") == "third.i2p");
+	assert (!mappings.AddOption (std::string (SOCKS_IP_MAPPING_PREFIX) + "203.0.113.10",
+		"bad domain", matched));
+	assert (matched && mappings.Lookup ("203.0.113.10").empty ());
+	assert (!mappings.AddOption ("ipmapping.", "example.i2p", matched));
+	assert (matched);
+	assert (SOCKS_IP_MAPPING_PREFIX == "ipmapping.");
+
+	// The table is bounded; replacing an existing entry still succeeds
+	// while full.
+	SocksIpMapping bounded;
+	for (std::size_t i = 0; i < SOCKS_IP_MAPPING_MAX_ENTRIES; ++i)
+	{
+		const std::string ip = "10." + std::to_string ((i >> 16) & 0xff) + "."
+			+ std::to_string ((i >> 8) & 0xff) + "." + std::to_string (i & 0xff);
+		assert (bounded.Add (ip, "host" + std::to_string (i) + ".i2p"));
+	}
+	assert (bounded.Size () == SOCKS_IP_MAPPING_MAX_ENTRIES);
+	assert (!bounded.Add ("192.0.2.1", "overflow.i2p"));
+	assert (bounded.Add ("10.0.0.0", "updated.i2p"));
+	assert (bounded.Size () == SOCKS_IP_MAPPING_MAX_ENTRIES);
+	assert (bounded.Lookup ("10.0.0.0") == "updated.i2p");
+
+	mappings.Clear ();
+	assert (mappings.Empty ());
+	assert (mappings.Lookup ("203.0.113.9").empty ());
 }
 
 void TestSuccessReplies ()
@@ -414,6 +496,7 @@ int main ()
 	TestInsertAndLookup ();
 	TestExpiry ();
 	TestBoundAndEviction ();
+	TestIpMapping ();
 	TestSuccessReplies ();
 	TestSocksUDPRequestParser ();
 	TestSocksUDPReplyWrapper ();
