@@ -5,43 +5,22 @@ and license details.
 openi2pd: interoperability program index.
 -->
 
-# Interoperability program
+# Interoperability with I2P Java
 
-This directory is the topic-oriented index for bidirectional
-interoperability with stable I2P Java. The detailed static audit and
-historical evidence remain in
-[INTEROPERABILITY.md](../INTEROPERABILITY.md); the feature and proposal
-registers live in [docs/parity](../parity/README.md).
+Start with the [protocol matrix](protocols.md) to identify the interface
+a client or router uses. For example, a successful SAM negotiation proves
+that the local bridge understands a command. A cross-router stream also
+depends on destination lookup, tunnels, and remote delivery.
 
-## Reference and rules
+The [reference](reference.md) identifies the Java code used for comparison.
+The [test matrix](test-matrix.md) separates byte-level comparisons from
+live transfers. See the [compatibility overview](../INTEROPERABILITY.md)
+for release scope.
 
-- Stable comparison target: I2P Java `2.14.1`, peeled commit
-  `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (network ID 2, wire/API
-  version `0.9.71`).
-- Every contract is reviewed in both directions: Java producer to
-  native consumer and native producer to Java consumer.
-- Static source alignment is not demonstrated interoperability. Live
-  differential evidence requires supervisor-approved manual CI.
-- No Java desktop runtime, web console or non-I2P fallback may be
-  introduced for interoperability.
-
-## Pages
-
-| Area | Document |
+| Question | Read |
 |---|---|
-| Reference and provenance | [reference.md](reference.md) |
-| Protocol overview | [protocols.md](protocols.md) |
-| Transports | [transports.md](transports.md) |
-| Wire messages | [messages.md](messages.md) |
-| Identities and keys | [identities.md](identities.md) |
-| netDb | [netdb.md](netdb.md) |
-| Tunnels | [tunnels.md](tunnels.md) |
-| Client protocols | [clients.md](clients.md) |
-| Router applications | [applications.md](applications.md) |
-| I2PSnark | [torrents.md](torrents.md) |
-| Formats and persistence | [formats.md](formats.md) |
-| Version matrix | [versions.md](versions.md) |
-| Platforms | [platforms.md](platforms.md) |
-| Differential test matrix | [test-matrix.md](test-matrix.md) |
-| Known differences | [known-differences.md](known-differences.md) |
-| Validation status | [validation.md](validation.md) |
+| Can my application connect? | [Client protocols](clients.md), [applications](applications.md), [I2PSnark](torrents.md) |
+| How do routers exchange messages? | [Transports](transports.md), [I2NP](messages.md), [tunnels](tunnels.md) |
+| How are destinations identified and found? | [Identities](identities.md), [netDb](netdb.md) |
+| Can I reuse existing data? | [Formats](formats.md), [known differences](known-differences.md) |
+| Which versions and environments matter? | [Versions](versions.md), [platforms](platforms.md), [validation](validation.md) |

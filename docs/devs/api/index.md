@@ -23,5 +23,6 @@ keeping all administration local and bounded.
 
 SAM, BOB, I2CP and I2PControl are optional services. Enable only the services
 you need and keep their listeners on loopback unless a separate, reviewed
-network boundary exists. The HTTP/SOCKS proxies and torrent client are I2P-only;
-there is no browser administration console.
+network boundary exists. HTTP and SOCKS can use configured outproxies.
+The torrent engine restricts peer and tracker traffic to I2P.
+Administration uses native interfaces.

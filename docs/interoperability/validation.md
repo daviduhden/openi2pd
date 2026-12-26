@@ -5,23 +5,22 @@ and license details.
 openi2pd: interoperability validation status.
 -->
 
-# Validation
+# Reading interoperability results
 
-Static review is complete for the contracts recorded in
-[protocols.md](protocols.md), with per-item evidence in
-[INTEROPERABILITY.md](../INTEROPERABILITY.md) and the parity TSV
-registers. Dynamic interoperability is **not** claimed for the current
-worktree.
+The 4.2.0 descriptions summarize source inspection and prepared scenarios.
+A result from v4.1.0 or a different commit cannot establish compatibility
+for the current source tree.
 
-- Historical releases (`v4.1.0`, commits `79cf34a95`, `b41a608d2`,
-  `129e44979`) have separate validated evidence that does not apply to
-  later edits.
-- Current prepared lanes include parser vectors, Java/native identity
-  signing, isolated loopback mixed-router I2CP exchange on netid 42,
-  and platform/sanitizer/packaging workflows.
-- Every manual campaign requires supervisor approval and exact-SHA
-  recording. See [SUPERVISOR-APPROVAL.md](../ci/SUPERVISOR-APPROVAL.md)
-  and [PENDING-VALIDATIONS.md](../ci/PENDING-VALIDATIONS.md).
-- Do not promote a row from `STATICALLY_ALIGNED` or
-  `BIDIRECTIONAL_STATIC_REVIEW` to dynamic `BIDIRECTIONAL_VERIFIED`
-  without recorded run evidence on that commit.
+A useful report identifies both revisions, the Java tag, platform, crypto
+provider, topology, test case, direction, expected result and actual
+result. Include the run and job links. Remove private keys, session tokens
+and user destinations from excerpts.
+
+A parser result establishes how one implementation treats a particular
+byte sequence. An identity exchange covers the selected keys and signature
+formats. A live exchange establishes only the roles and payloads that
+completed. Report timeouts, missing cases and skipped jobs separately.
+Bidirectional evidence requires successful exchanges with the roles reversed
+on the same revisions.
+
+See the [test matrix](test-matrix.md) and [CI coverage](../ci/VALIDATION-MATRIX.md).

@@ -5,38 +5,29 @@ and license details.
 openi2pd: interoperability reference.
 -->
 
-# Reference
+# Reference implementations
 
-## Stable Java reference
+## I2P Java
 
-- Repository: `https://github.com/i2p/i2p.i2p` and
-  `https://i2pgit.org/I2P_Developers/i2p.i2p.git`.
-- Release: `i2p-2.14.1`, annotated tag object
-  `1e85daffd1d5ab4add91a0fc7af30525dcca2808`, peeled commit
-  `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`.
-- Publication date: 2026-11-06. Read-only analysis checkout:
-  `/tmp/opencode/i2p-java-2.14.1` during audit sessions; never vendored,
-  compiled or linked.
-- Router/API version `0.9.71` on network ID 2.
+The comparison uses [i2p-2.14.1](https://github.com/i2p/i2p.i2p/tree/i2p-2.14.1),
+published November 6, 2026. Its annotated tag object is
+`1e85daffd1d5ab4add91a0fc7af30525dcca2808` and its commit is
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. The [upstream repository](https://i2pgit.org/I2P_Developers/i2p.i2p)
+provides the Java implementation. The desktop router runs independently
+of Java.
 
-## Native reference
+Some checked-in fixtures originate from `i2p-2.13.0`. Keep that provenance
+when comparing them with newer implementations. See the
+[fixture inventory](../../tests/interop/README.md).
 
-openi2pd `4.1.0` is the latest published stable release and remains
-the historical validated artifact. The current `main` worktree is
-implemented statically with Pending CI compilation and Pending CI tests
-until a fresh manual matrix passes on its commit.
+## Native implementations
 
-## Upstream i2pd comparison
+openi2pd 4.2.0 is under development. The published v4.1.0 release is a
+historical baseline. See the [version table](versions.md).
 
-`PurpleI2P/i2pd:openssl` is reviewed read-only through
-`faa91061690f7f404bc018d1d5c02379f6a3b83f`; per-commit dispositions and
-the adopted peer-rate decay live in
-[upstream-sync.md](../upstream-sync.md). No upstream source tree is
-merged or built automatically.
-
-## Authority order
-
-Specifications and accepted proposals take precedence over Java source
-behavior, followed by the stable Java 2.14.1 implementation, historical
-authorized evidence, upstream i2pd and the current fork. Record every
-intentional divergence in [known-differences.md](known-differences.md).
+The separate [upstream i2pd review](../upstream-sync.md) covers
+`PurpleI2P/i2pd` on the `openssl` branch through
+`a45a00000d22be160018bb94393f0770a806f09c`.
+Use the [I2P specifications](../protocols/README.md) to interpret message
+formats and [known differences](known-differences.md) to identify local
+policy choices.

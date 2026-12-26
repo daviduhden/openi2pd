@@ -1,16 +1,11 @@
 <!--
 See the LICENSE file at the top of the project tree for copyright
 and license details.
-
-openi2pd: README.
-
-Documents project documentation.
-
 -->
 
 # Protocol documentation
 
-The wire specifications are maintained by the I2P project:
+The I2P project maintains the following wire specifications.
 
 - [I2P specifications](https://i2p.net/en/docs/specs/)
 - [Common structures](https://i2p.net/en/docs/specs/common-structures/)
@@ -26,10 +21,17 @@ The wire specifications are maintained by the I2P project:
 - [I2CP](https://i2p.net/en/docs/specs/i2cp/)
 - [SU3](https://i2p.net/en/docs/specs/su3/)
 
-The fork-specific comparison with I2P Java, including known gaps and pending
-live tests, is in the [I2P Java interoperability audit](../INTEROPERABILITY.md).
-The earlier high-level `interop-matrix.md` was a duplicate and was removed.
+## Following a message through openi2pd
 
-Protocol formats were not changed during the refactoring. The local TUI
-protocol is an administrative channel, not an I2P wire protocol; see
-[TUI/IPC](../tui-ipc.md).
+1. An application uses [SAM or I2CP](../interoperability/clients.md) to
+   reach its local router. Streaming and datagrams carry application data.
+2. The router uses [netDb](../interoperability/netdb.md) to find a
+   destination's published LeaseSet and its inbound tunnel gateways.
+3. [I2NP messages](../interoperability/messages.md) carry payloads and
+   routing instructions. [Tunnels](../interoperability/tunnels.md)
+   separate application endpoints from intermediate routers.
+4. Adjacent routers exchange frames over [NTCP2 or SSU2](../interoperability/transports.md).
+
+Consult the [Java compatibility matrix](../interoperability/protocols.md)
+for implementation boundaries. [Terminal administration](../tui-ipc.md)
+uses a separate local protocol.

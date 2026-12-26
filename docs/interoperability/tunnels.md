@@ -8,18 +8,18 @@ openi2pd: interoperable tunnels.
 # Tunnels
 
 - Build records map configured hop counts onto the 4/8-entry short
-  build table through one planner; invalid paths fail before writing a
+  build table through one planner. Invalid paths fail before writing a
   record byte.
 - IV replay filters, clove freshness, transit build replay keys and
-  encrypted layers are core-only; never delegate crypto or tag lookup
+  encrypted layers are handled by the router core. These operations are never delegated
   to the storage worker.
-- Peer selection applies usability, diversity and family rules;
-  custom selectors are weak-owned for the whole call.
+- Peer selection applies usability, diversity and family rules.
+  The pool holds a weak reference to its custom selector.
 - Renewal uses the bounded failure ladder, per-path test deadlines and
-  strike accounting; failed/test-struck paths are never selected.
-- Tunnel test messages persist across management ticks and are never
-  published in LeaseSets while failed.
+  strike accounting. Failed/test-struck paths are never selected.
+- Tunnel test state persists across management ticks. Failed paths are excluded from
+  LeaseSet publication.
 
 Prepared mixed-router scenarios are listed in
-[test-matrix.md](test-matrix.md). Historical static details are in
+[test-matrix.md](test-matrix.md). See also
 [INTEROPERABILITY.md](../INTEROPERABILITY.md).

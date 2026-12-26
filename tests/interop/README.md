@@ -22,12 +22,9 @@ validator is registered as the static CTest test `interop-static`; the
 pure-parser binary `interop-vector-peer` is registered as `interop-vectors`
 and, with a separate historical fixture checkout, `interop-reference-vectors`.
 The pinned Java checkout and the mixed-router exchange remain opt-in because
-they require an external, read-only reference tree. No differential test has
-been executed for the current revision in this local static pass.
-
-All validation and build/run commands below are manual CI runbooks. The
-repository's static-only local policy prohibits executing these validators,
-building Java/C++ or running peers locally.
+they require an external, read-only reference tree. Use an isolated
+network with synthetic identities and content for peer tests. Record
+fixture results separately from live transfers in each direction.
 
 ## Current target and historical fixture provenance
 

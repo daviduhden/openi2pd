@@ -12,3 +12,5 @@ SAM interface
 =============
 
 SAM interface is documented [here](https://geti2p.net/en/docs/api/samv3)
+
+See [client compatibility](../../interoperability/clients.md) for session and port behavior.

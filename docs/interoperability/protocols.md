@@ -5,25 +5,22 @@ and license details.
 openi2pd: interoperability protocols.
 -->
 
-# Protocols
+# Protocol support and limits
 
-| Contract | Direction reviewed | Specification / Java evidence | Native status |
-|---|---|---|---|
-| NTCP2 | Java<->native handshake and data phase | Proposal 111; Java `NTCP2Transport` | Implemented / static, residuals in `NET-172` |
-| SSU2 | Java<->native handshake, relay, PeerTest, fragments | Proposal 111; Java `SSU2Transport` | Implemented / static, residuals tracked |
-| I2NP | Both producers and consumers | I2NP message table; Java 2.14.1 wire `0.9.71` | Implemented / static |
-| Garlic / tunnels | Both directions | Proposal 123/tunnel build records | Implemented / static; core-only keys |
-| netDb | Store, lookup, search reply, floodfill | Java Kademlia/NetDb jobs | Implemented / static; receipt/sub-DB residuals |
-| SAM | Client command/reply and stream/datagram | Java SAM v3 handlers | Implemented / static |
-| I2CP | Client messages and status codes | Java client protocol tables | Implemented / static |
-| Streaming | Both directions, reset, limits | Java ConnectionManager/Connection | Implemented / static |
-| Datagram1/2/3/RAW | Wire and SAM defaults | Java datagram classes | Implemented / static |
-| I2PTunnel/proxies | HTTP, SOCKS, IRC, Streamr | Java I2PTunnel handlers | Implemented / static; live validation pending |
-| Address book / reseed | Formats, trust and updates | Java addressbook/reseed | Implemented / static; TLS stricter than Java |
-| I2PControl | Management JSON | Java I2PControl | Implemented / static; hashed credential native format |
-| I2PSnark | BitTorrent over I2P | Java I2PSnark/BEPs | Implemented / static; durable magnet/endgame residual |
+The table describes code paths in openi2pd 4.2.0 under development.
+Each row names a separate question for a mixed network. See the
+[wire specifications](../protocols/README.md) and [validation status](validation.md).
 
-Every row requires bidirectional static review and a prepared
-differential scenario before it can be called interoperable. See
-[test-matrix.md](test-matrix.md) and
-[The detailed audit](../INTEROPERABILITY.md).
+| Interface | Native implementation | What to check with Java |
+|---|---|---|
+| [NTCP2](transports.md) | TCP handshake, padding negotiation, encrypted frames | Swap initiator and responder and compare negotiated options |
+| [SSU2](transports.md) | UDP sessions, relay, peer tests, fragments and acknowledgments | Exercise loss, retransmission and both address families |
+| [I2NP](messages.md) | Full and compact headers, database and delivery messages | Compare parsing and expiration across header conversions |
+| [Garlic and tunnels](tunnels.md) | Clove processing, build records, renewal | Switch gateway and endpoint roles and replace tunnels under load |
+| [netDb](netdb.md) | Store, lookup, search replies and floodfill handling | Distinguish replies from publications in both stores |
+| [SAM and I2CP](clients.md) | Local bridge and binary client protocol | Connect the same client to both routers and compare replies |
+| [Streaming and datagrams](clients.md) | Streams, Datagram1/2/3 and RAW | Exchange payloads, ports and protocol identifiers in each direction |
+| [I2PTunnel and proxies](clients.md) | HTTP, SOCKS, IRC and Streamr handlers | Verify delivery to the intended service and rejection of disallowed targets |
+| [Address book and reseed](applications.md) | Subscription and signed bootstrap formats | Check trust stores and stricter HTTPS handling |
+| [I2PControl](applications.md) | JSON management requests | Compare errors and metrics separately from password storage |
+| [I2PSnark](torrents.md) | I2P peer, metadata and tracker messages | Swap seeder and downloader, including private torrents |

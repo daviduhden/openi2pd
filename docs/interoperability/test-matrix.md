@@ -5,32 +5,24 @@ and license details.
 openi2pd: interoperability test matrix.
 -->
 
-# Test matrix
+# Differential test matrix
 
-The 4.2.0 Linux dispatch must select `java_mixed_interop=true`.
-Keep separate results per OpenSSL major for the mixed router job and
-the [tunnel and proxy cases](../../tests/interop/README.md).
-The first Java destination marker only permits peer startup. Require
-all six end-to-end transfers, twelve specific refusals and the final
-success marker. These cases do not cover Java I2PSnark transfer.
+| Participants | Scope | Evidence to look for |
+|---|---|---|
+| Native parser and checked-in fixtures | Serialized structures and invalid input | Per-vector results and the fixture source revision |
+| Native peers | Internal behavior | Native test results, including error paths |
+| Java and native identity tools | Signing and verification in each direction | Accepted original and rejected tampered data for each key type |
+| Java and native routers | Isolated loopback exchange on network ID 42 | Received application data from each sender |
+| Java and native tunnel endpoints | HTTP, SOCKS and TCP services | Six transfers, twelve expected refusals and final completion |
 
-Every scenario is prepared for supervisor-approved manual CI. No
-execution is implied by this table.
+The [mixed router harness](../../tests/interop/mixed-router-exchange.sh)
+and [tunnel and proxy harness](../../tests/interop/tunnel-proxy-exchange.sh)
+use synthetic peers. The Linux workflow exposes `java_mixed_interop`.
+Keep results separate for each OpenSSL major. A destination readiness
+message allows the peer to start. The proxy harness emits `TUNNEL_PROXY_OK`
+after the transfer and refusal checks.
 
-| ID | Emitter | Receiver | Purpose | Prepared evidence |
-|---|---|---|---|---|
-| INT-001 | Java | Java | Reference behavior | `tests/interop` vectors and mixed scenario |
-| INT-002 | native | native | Internal health | Native CTest suites |
-| INT-003 | Java | native | Inbound parsing/output | `interop-vectors`, mixed I2CP job |
-| INT-004 | native | Java | Outbound wire compatibility | `interop-identity`, mixed I2CP job |
-| INT-005 | Java floodfill | native client | LeaseSet lookup/store | Mixed router scenario |
-| INT-006 | native floodfill | Java client | LeaseSet serving | Mixed router scenario |
-| INT-007 | Java/native peers | mixed path | Multi-hop tunnel transport | Prepared topology scenarios |
-| INT-008 | Java I2PSnark | native seeder | Torrent transfer/metadata | Prepared torrent scenarios |
-| INT-009 | native I2PSnark | Java leecher | Torrent transfer/comments | Prepared torrent scenarios |
-| INT-010 | Android client | desktop Java service | End-to-end mobile service | Device lane pending |
-
-The infrastructure lives under `tests/interop/` with checked-in
-fixtures, topology helpers and verdict validators. See
-[validation.md](validation.md) and the manual
-[validation matrix](../ci/VALIDATION-MATRIX.md).
+These cases leave separate questions about Java-only baseline behavior,
+floodfill role reversal, multi-hop renewal, mobile services and I2PSnark
+metadata, comments and piece transfer. See the [fixture inventory](../../tests/interop/README.md)
+and [interpretation guide](validation.md).

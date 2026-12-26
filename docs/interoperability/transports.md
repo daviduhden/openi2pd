@@ -9,7 +9,7 @@ openi2pd: interoperable transports.
 
 ## NTCP2
 
-- TCP transport with obfuscated handshake, Noise XK/XX variants and
+- TCP transport with obfuscated handshake, Noise XK and
   optional hybrid post-quantum negotiation.
 - Leading-zero obfuscated length, handshake deadline, padding table and
   rejection of foreign netID must match Java.
@@ -20,16 +20,16 @@ openi2pd: interoperable transports.
 
 - UDP transport with SessionRequest/Created/Confirmed, retry tokens,
   fragments, ACKs, RelayIntro/RelayResponse, PeerTest and HolePunch.
-- Wire version and `pq` option use comma-separated capability values;
-  RouterInfo options are one length-prefixed value.
-- IPv4 and IPv6 addresses are independent; loopback, private, multicast
+- Wire version and `pq` option use comma-separated capability values.
+  Each RouterInfo option is one length-prefixed value.
+- IPv4 and IPv6 addresses are independent. Loopback, private, multicast
   and reserved peer-test targets remain refused.
-- Shared socket ownership and PeerTest coverage retain open residual
-  tracking in `NET-172`/`SEC-025`.
+- Check shared socket lifetime during simultaneous session teardown
+  and peer tests. Session establishment alone gives no evidence about
+  relay or hole punching.
 
-## Local transports
+## Local channels
 
-SAM/I2CP local listeners, the native TUI socket and IPC worker channels
-use bounded local transports with authentication, deadlines and
-closed typed grammars. They are not substitutes for I2P transport
-interoperability. See [IPC protocol](../security/ipc-protocol.md).
+[SAM and I2CP](clients.md) connect applications to a router. The
+[worker protocol](../security/ipc-protocol.md) coordinates local
+processes. Test these separately from router-to-router traffic.

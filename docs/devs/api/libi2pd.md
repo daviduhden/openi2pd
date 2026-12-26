@@ -1,15 +1,26 @@
 <!--
 See the LICENSE file at the top of the project tree for copyright
 and license details.
-
-openi2pd: libi2pd.
-
-Documents project documentation.
-
 -->
 
-libi2pd
-=======
+# Embedding the native router
 
-i2pd can be built in any application with libi2pd.
-Join IRC #dev for more info.
+Use [libi2pd/api.h](https://github.com/daviduhden/openi2pd/blob/main/libi2pd/api.h)
+when the application owns router startup and shutdown. Choose
+[SAM](SAM.md) to connect to a separately managed process.
+
+1. Call `InitI2P` before `StartI2P`. Initialization can throw on provider
+   failure and option misuse can exit the process. Select the log sink
+   before handing control to the router.
+2. Call `CreateLocalDestination` with existing private keys for a stable
+   identity or use the fresh-key overload for a transient endpoint.
+   Retain the shared handle while its service is active.
+3. Register an incoming callback with `AcceptStream` or request a remote
+   LeaseSet with `RequestLeaseSet`. A lookup is asynchronous.
+   `CreateStream` can return null on a cache miss or creation failure.
+   A non-null handle can still be connecting. Bound retries and retain
+   callback state until outstanding work has completed.
+4. Close streams with `DestroyStream`, then call `DestroyLocalDestination`
+   for each endpoint and allow its service to stop before releasing it.
+   Call `StopI2P` before `TerminateI2P`. The latter releases process-wide
+   cryptographic resources.
