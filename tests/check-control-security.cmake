@@ -2601,6 +2601,28 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Private input nested-path/max-limit contract missing: ${required}")
   endif()
 endforeach()
+# PrivateInput owns direct leaf reads. Require independent evidence
+# for each platform and reject a stored absence marker in both modes.
+string(REGEX REPLACE "\n[ \t]+" "\n" sybil_direct "${private_input_header}")
+string(REGEX REPLACE "\n[ \t]+" "\n" sybil_worker "${data_storage_source}")
+foreach(condition IN ITEMS
+    "sybilBlocklist && GetLastError () == ERROR_FILE_NOT_FOUND"
+    "file < 0 && errno == ENOENT && sybilBlocklist")
+  string(FIND "${sybil_direct}"
+    "if (${condition})\nreturn consume (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT)"
+    sybil_absent_leaf)
+  if(sybil_absent_leaf EQUAL -1)
+    message(FATAL_ERROR "Direct Sybil absence contract missing: ${condition}")
+  endif()
+endforeach()
+foreach(required IN ITEMS
+    "sybilBlocklist && used == i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT.size ()"
+    "i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT.begin ()))\ninvalid ()")
+  string(FIND "${sybil_direct}" "${required}" sybil_marker_guard)
+  if(sybil_marker_guard EQUAL -1)
+    message(FATAL_ERROR "Direct Sybil marker rejection missing: ${required}")
+  endif()
+endforeach()
 foreach(required IN ITEMS
     "ListReports"
     "ListSybilReports")
@@ -2613,9 +2635,10 @@ foreach(required IN ITEMS
     "DataStorageListRequest"
     "DataStorageListReply"
     "ListSybilReportsInDirectory"
+    "equalsAbsent (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT))\nreturn false"
     "ArtifactSubdirectory"
     "ParseSybilStorageReportEpoch")
-  string(FIND "${data_storage_source}" "${required}" data_storage_source_list_contract)
+  string(FIND "${sybil_worker}" "${required}" data_storage_source_list_contract)
   if(data_storage_source_list_contract EQUAL -1)
     message(FATAL_ERROR "Data storage list/artifact source contract missing: ${required}")
   endif()
@@ -2623,7 +2646,6 @@ endforeach()
 foreach(required IN ITEMS
     "DirectListSybilReports"
     "OpenDirectChildDirectory"
-    "SYBIL_STORAGE_BLOCKLIST_ABSENT"
     "ListSybilReports (std::vector<uint64_t> & epochs, bool & truncated)")
   string(FIND "${persistent_storage_source}" "${required}" persistent_storage_list_source_contract)
   if(persistent_storage_list_source_contract EQUAL -1)
@@ -2700,7 +2722,8 @@ foreach(required IN ITEMS
     "std::jthread m_Thread"
     "RequestRun"
     "ComputeInitialDelayMs"
-    "ComputeScheduledDelayMs"
+    "SybilService::ComputeScheduledDelayMs"
+    "return ComputeScheduledDelayMs (config, uptimeMs, nowMs)"
     "latestPersistedReportMs"
     "persistReports"
     "loadBlocklist"
@@ -3234,7 +3257,6 @@ foreach(required IN ITEMS
     "IsSybilAddressBanEligible"
     "AddSybilAddressBan"
     "timed address ban"
-    "ComputeScheduledDelayMs"
     "LoadPersistedSybilBlocklist"
     "ApplySybilBlocklistRecords"
     "BuildMergedSybilBlocklistDocument"
