@@ -158,6 +158,12 @@ skill without abandoning pending tasks.
 
 ## Known issues and decisions
 
+Pin the previous release by its peeled commit in the recovery job.
+Review both versions' startup markers and numeric bandwidth logs before
+changing the fixture. Verify applied settings separately from file
+digests across the first upgraded launch and the following restart.
+Keep package and APK upgrades separate from the daemon-only result.
+
 Follow [the candidate checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
 For 4.2.0, record the isolated tunnel exchange separately from router
 startup and static vectors. The 4.1.0 Android signing evidence supplies
@@ -282,8 +288,9 @@ annotated signed tag and generate release assets from that exact commit.
 
 Record candidate commits, run IDs/results, release decisions and remaining
 blockers in `.agents/tracking/PROGRESS.md`, `.agents/tracking/TODO.md`, `ROADMAP.md`, `.agents/audits/ci/` and
-`docs/release/4.1.0-readiness.md` and historical
-`docs/release/4.0.0-readiness.md`. Follow the coordinator-owned tracking rules and status vocabulary in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance); subagents report proposed rows to the coordinator.
+the [current checklist](../../../docs/releases/RELEASE-CHECKLIST.md).
+Keep earlier readiness registers historical. Follow the coordinator-owned
+tracking rules in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance).
 
 ## References
 

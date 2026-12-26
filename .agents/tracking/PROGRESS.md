@@ -10,6 +10,27 @@ Documents project documentation.
 
 # Progress log
 
+## REL-420 — December 26 stabilization
+
+Implemented / static. The previous stable release is v4.1.0 with 24
+assets. Java i2p-2.14.1 (2026-11-06) still resolves to
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` on both official remotes.
+The DOC-SPLIT changes were committed through 99235842d.
+
+- REL-420-UPGRADE (82bafeb9e, 37c8f40e5) adds an isolated previous
+  daemon, nondefault configuration and key preservation checks.
+- REL-420-SOCKS (7ca927c03, 2619a4b3a) checks reply framing and deadline
+  handling. UI-DESCRIPTIONS (d5c0b058c) corrects daemon and Android help.
+- CFG-BANDWIDTH (37c8f40e5, 99a1e8b97) checks scaling and rate publication.
+  c0a54ae21 guards periodic timers across restart.
+  1955e4240 keeps admission at full width above the telemetry ceiling.
+
+No campaign dispatch. The managed CodeQL check returned configured.
+Homebrew ARM artifact 17862782987 contains install evidence but no
+version probe status. The previous exit 132 remains unattributed.
+Android run 51821696306 predates the 3921ec20e test correction.
+See [pending validations](PENDING-VALIDATIONS.md).
+
 ## DOC-SPLIT — Audience separation
 
 Implemented / static on top of bbd3d25fd. Moved task and audit records

@@ -116,6 +116,11 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+
+For rate limits, trace units from configuration through percentage
+calculations and wire replies. Widen before multiplying, bound against
+the request before narrowing, and test high rates. Individual atomic
+rate readings do not form one consistent multi-counter snapshot.
 - Qualify free functions at each test entry point. A using directive
   inside a helper does not cover main, and a span of bytes cannot
   supply a transport namespace by argument-dependent lookup.

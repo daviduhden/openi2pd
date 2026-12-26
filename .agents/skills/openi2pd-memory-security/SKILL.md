@@ -108,6 +108,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+Check signedness at each SOCKS5 reply boundary. Exercise lengths 127,
+128 and 255 with a trailing application byte and truncate the port in
+negative controls. Trace the initial deadline through both success
+writes. For transport timers, review first registration and rearm
+together. A queued successful wait can outlive a stopped executor.
+
 - For IncomingGarlicQueue review a throwing wake, eviction with a
   reentrant deleter, duplicate delivery and Stop inside a consumer.
   Retain a generation across restart to test explicit revocation.

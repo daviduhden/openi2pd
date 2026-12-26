@@ -9,28 +9,32 @@ openi2pd: pending manual validation campaign.
 
 ## DOC-SPLIT
 
-The working changes have no commit yet. Replace the base with the
-actual published revision before running any approved check.
+Local implementation through 99235842d. Include these checks in the
+release matrix on the final published revision.
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
 |---|---|---|---|---|---|---|---|
-| DOC-SPLIT-1 | Policies and skills | Uncommitted on bbd3d25fd | agent-maintenance.yml | Linux | P1 | Validator worktree and range scopes, Perl contract suite | AWAITING_SUPERVISOR_APPROVAL |
-| DOC-SPLIT-2 | Guides and references | Uncommitted on bbd3d25fd | validation.yml | Linux | P1 | Links, navigation, branding, upstream pins, skills, legal and language contracts | AWAITING_SUPERVISOR_APPROVAL |
-| DOC-SPLIT-3 | Installed documentation | Uncommitted on bbd3d25fd | packaging.yml, build-linux.yml | Linux | P1 | File inventory, notices, public Markdown and absence of operational tables | AWAITING_SUPERVISOR_APPROVAL |
-| DOC-SPLIT-4 | Native manuals | Uncommitted on bbd3d25fd | build-openbsd.yml, build-windows.yml | OpenBSD and Windows | P2 | Review mandoc and HTML Help rendering separately | AWAITING_SUPERVISOR_APPROVAL |
+| DOC-SPLIT-1 | Policies and skills | 99235842d | agent-maintenance.yml | Linux | P1 | Validator worktree and range scopes, Perl contract suite | BLOCKED |
+| DOC-SPLIT-2 | Guides and references | 99235842d | validation.yml | Linux | P1 | Links, navigation, branding, upstream pins, skills, legal and language contracts | BLOCKED |
+| DOC-SPLIT-3 | Installed documentation | 99235842d | packaging.yml, build-linux.yml | Linux | P1 | File inventory, notices, public Markdown and absence of operational tables | BLOCKED |
+| DOC-SPLIT-4 | Native manuals | 99235842d | build-openbsd.yml, build-windows.yml | OpenBSD and Windows | P2 | Review mandoc and HTML Help rendering separately | BLOCKED |
 
 ## REL-420
 
-Past dispatch authorization expired with that campaign. The local SHA
-below precedes tracking edits. Use the final published main SHA for
+Manual dispatch is authorized for the current 4.2.0 campaign only.
+The SHA below identifies the implementation before tracking edits.
+Use the final published main SHA for
 every [required workflow](../../docs/releases/RELEASE-CHECKLIST.md).
 The managed CodeQL push restriction remains in effect.
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
 |---|---|---|---|---|---|---|---|
-| REL-420 | Full release | e94a2311cef74c2b85dd28c52ba0ccca998635fb | All 18 checklist workflows | All maintained targets | P0 | Published SHA required | BLOCKED |
-| REL-420-INT | Mixed exchange | e94a2311cef74c2b85dd28c52ba0ccca998635fb | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | BLOCKED |
-| REL-420-APK | Production signing | e94a2311cef74c2b85dd28c52ba0ccca998635fb | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | BLOCKED |
+| REL-420 | Full release | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | All 18 checklist workflows | All maintained targets | P0 | Published SHA required | BLOCKED |
+| REL-420-INT | Mixed exchange | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | BLOCKED |
+| REL-420-APK | Production signing | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | BLOCKED |
+| REL-420-UPGRADE | Daemon recovery | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | release-preparation.yml | Linux | P0 | Verify baseline keys and applied bandwidth after two candidate starts | BLOCKED |
+| REL-420-SOCKS | Proxy reply and deadline | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | validation.yml, build-linux-openssl3.yml | Linux | P0 | Check long bound names, port truncation and deadline handling | BLOCKED |
+| CFG-BANDWIDTH | Rate limits and generation guards | 1955e42405969cfbfc7f9683a0409119bd2d3ebe | validation.yml, build-linux-openssl4.yml | Linux | P1 | Test conversions, congestion above 4 GiB/s and stale timer callbacks | BLOCKED |
 
 ## December 26 follow-up
 

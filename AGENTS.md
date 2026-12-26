@@ -132,6 +132,8 @@ authorized Git writes. Verify origin, main, identity, hooks and automatic
 scanning. No AI attribution, force pushes, release branches or tag
 replacement. See [Git policy](.agents/workflows/GIT-POLICY.md) and
 [release procedure](.agents/workflows/RELEASE-POLICY.md).
+For upgrade evidence, record both the previous release commit and
+the candidate SHA. Keep all synthetic identities out of artifacts.
 
 ## Source documentation policy
 

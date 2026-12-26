@@ -5,11 +5,12 @@ and license details.
 
 # Resume work
 
-Start at [AGENTS.md](../../AGENTS.md). At the documentation split,
-local main was `bbd3d25fd41d04f616defe53c167ef22cb728f48`, 46 commits
-ahead of the local origin/main ref. Compare status and diffs again.
-Preserve existing uncommitted proxy, tunnel, Streaming, test and policy
-changes. This snapshot has no release or validation authority.
+Start at [AGENTS.md](../../AGENTS.md). The documentation split and
+proxy changes are committed locally. The release code review reached
+`1955e42405969cfbfc7f9683a0409119bd2d3ebe` before documentation updates.
+Remote main was `3f38dff16d1916c29094efae1b3ec6c03f5dc54a`.
+Recheck both heads, managed CodeQL and current authorization before
+publishing or dispatching anything.
 
 - **DOC-SPLIT** moves internal histories out of the installation tree.
   Review [public navigation](../../docs/index.md), docs/mkdocs.yml,

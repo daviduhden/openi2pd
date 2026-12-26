@@ -19,14 +19,11 @@ installed documentation checks. Preserve internal records in sources.
 
 ### Findings outside the documentation change
 
-- CFG-BANDWIDTH (P1, Pending). Audit numeric conversion and scaling in
-  daemon/Daemon.cpp before accepting extreme rates. Check the L class
-  help in libi2pd/Config.cpp against RouterInfo.h and RouterContext.cpp
-  (32 versus 48 KB/s). Test limits and overflow before changing behavior.
-- UI-DESCRIPTIONS (P3, Pending). Review the read-only tui.enabled help
-  against administrative verbs, tui/main.cpp DrawHelp coverage and the
-  Android torrent_no_session message. Verify against available actions
-  in each language before revising catalogs.
+- CFG-BANDWIDTH (P1, Implemented / static). Verify numeric limits,
+  congestion, restart and class L help in the release campaign.
+- UI-DESCRIPTIONS (P3, Implemented / static). Check daemon help and
+  Android refresh guidance in all four locales. DrawHelp appends the
+  localized description after the literal b / % shortcuts.
 
 ## REL-420 — Blocked
 
