@@ -54,6 +54,7 @@ DEPEND="
 
 # Select Ninja explicitly for the CMake/Ninja build contract.
 CMAKE_MAKEFILES_GENERATOR=Ninja
+CMAKE_USE_DIR="${S}/build"
 
 src_configure() {
 	local service_manager="openrc"

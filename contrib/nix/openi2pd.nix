@@ -26,6 +26,8 @@
 stdenv.mkDerivation {
   pname = "openi2pd";
   inherit version src;
+  cmakeBuildDir = "build-nix";
+  cmakeDir = "../build";
 
   nativeBuildInputs = [ cmake ninja perl ];
   buildInputs = [ boost openssl zlib miniupnpc ncurses ];

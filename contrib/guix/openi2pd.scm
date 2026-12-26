@@ -36,6 +36,19 @@
     (arguments
      (list
       #:tests? #f
+      #:phases
+      #~(modify-phases %standard-phases
+          ;; The repository's build directory contains the sources.
+          (replace 'configure
+            (lambda* (#:key outputs configure-flags #:allow-other-keys)
+              (mkdir "build-guix")
+              (chdir "build-guix")
+              (apply invoke "cmake" "../build"
+                     (string-append "-DCMAKE_INSTALL_PREFIX="
+                                    (assoc-ref outputs "out"))
+                     configure-flags)))
+          (replace 'build (lambda _ (invoke "ninja")))
+          (replace 'install (lambda _ (invoke "ninja" "install"))))
       #:configure-flags
       #~(list "-GNinja"
               "-DCMAKE_BUILD_TYPE=Release"

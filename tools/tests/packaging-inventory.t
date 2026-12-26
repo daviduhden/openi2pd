@@ -711,6 +711,7 @@ IUSE="systemd"
 BDEPEND="dev-build/ninja"
 RDEPEND="!net-vpn/i2pd acct-group/i2pd acct-user/i2pd dev-lang/perl >=dev-libs/boost-1.81 >=dev-libs/openssl-3.0.2:0= >=net-libs/miniupnpc-2.2.6 sys-libs/ncurses:0= sys-libs/zlib"
 CMAKE_MAKEFILES_GENERATOR=Ninja
+CMAKE_USE_DIR="${S}/build"
 src_configure() {
 	local service_manager="openrc"
 	use systemd && service_manager="systemd"
@@ -734,6 +735,8 @@ EBUILD
 stdenv.mkDerivation {
   pname = "openi2pd";
   inherit version src;
+  cmakeBuildDir = "build-nix";
+  cmakeDir = "../build";
   nativeBuildInputs = [ cmake ninja perl ];
   buildInputs = [ boost openssl zlib miniupnpc ncurses ];
   cmakeFlags = [
@@ -816,6 +819,10 @@ NIXMOD
     (build-system cmake-build-system)
     (arguments
      (list #:tests? #f
+           #:phases #~(modify-phases %standard-phases
+                       (replace 'configure
+                         (lambda _ (apply invoke "cmake" "../build" '())))
+                       (replace 'install (lambda _ (invoke "ninja" "install"))))
            #:configure-flags
            #~(list "-GNinja"
                    "-DWITH_BINARY=ON"

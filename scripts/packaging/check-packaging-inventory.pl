@@ -3090,6 +3090,7 @@ sub validate_gentoo {
     if (defined $ebuild) {
         for my $token (
             'EAPI=8', 'inherit cmake', 'CMAKE_MAKEFILES_GENERATOR=Ninja',
+            'CMAKE_USE_DIR="${S}/build"',
             'dev-build/ninja', 'IUSE="systemd"', 'KEYWORDS=""',
             'SLOT="0"', 'LICENSE="BSD-3-Clause"',
             'SRC_URI="https://github.com/daviduhden/openi2pd/releases/download/v${PV}/openi2pd-${PV}-source.tar.gz"',
@@ -3131,6 +3132,7 @@ sub validate_nix {
         for my $token (
             'stdenv.mkDerivation', 'pname = "openi2pd"', 'src ? ../..',
             'inherit version src', 'nativeBuildInputs', 'cmake', 'ninja',
+            'cmakeBuildDir = "build-nix"', 'cmakeDir = "../build"',
             'perl', 'buildInputs', 'boost', 'openssl', 'zlib',
             'miniupnpc', 'ncurses', 'licenses.bsd3', 'platforms.linux',
             '-DWITH_BINARY=ON', '-DWITH_LIBRARY=OFF',
@@ -3205,6 +3207,7 @@ sub validate_guix {
     if (defined $package) {
         for my $token (
             '(guix build-system cmake)', 'cmake-build-system',
+            'apply invoke "cmake" "../build"', 'invoke "ninja" "install"',
             'define* (openi2pd-package', 'define-public openi2pd',
             '(name "openi2pd")', '(source source)',
             'local-file', '#:tests? #f', 'native-inputs',
