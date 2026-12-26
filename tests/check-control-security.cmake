@@ -2632,6 +2632,7 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 foreach(required IN ITEMS
+    "!decodedRead || decodedRead->generation != generation"
     "DataStorageListRequest"
     "DataStorageListReply"
     "ListSybilReportsInDirectory"

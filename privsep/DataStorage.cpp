@@ -1189,7 +1189,7 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			auto decodedRead = DecodeReadPrivateInput (request.payload);
 			const auto spec = i2p::data::ClassifyPrivateInput (
 				decodedRead ? std::string_view (decodedRead->name) : std::string_view {});
-			if (!decodedRead || *decodedRead->generation != generation || !spec.kind
+			if (!decodedRead || decodedRead->generation != generation || !spec.kind
 				|| spec.kind != decodedRead->kind
 				|| (decodedRead->offset && (!snapshot || snapshot->last + 1 != request.requestId
 					|| snapshot->offset != decodedRead->offset || snapshot->name != decodedRead->name
