@@ -11,6 +11,15 @@ openi2pd: Changelog.
 
 ### 4.2.0 release scope
 
+- **Proxy connections.** Handle long SOCKS5 bound names without
+  consuming application data. Reject invalid versions and reserved
+  fields. Keep one deadline through the upstream success reply.
+- **Traffic limits.** Check numeric bandwidth settings before scaling,
+  preserve wide transit limits and compute congestion without 32-bit
+  multiplication overflow. Invalid nonempty rates fall back to class L.
+- **Interface guidance.** Describe TUI administrative access in daemon help
+  and direct Android users to refresh unavailable torrent sessions
+  before checking startup and storage logs.
 - **Router and clients.** Advertise I2P 0.9.71, check reply tunnel IDs,
   persist blinded lookup data and correlate I2CP delivery receipts.
   Verify HTTPS subscriptions and recheck each pipelined HTTP request.
@@ -27,6 +36,7 @@ openi2pd: Changelog.
 
 See the [upgrade instructions and known limits](docs/releases/4.2.0.md).
 Release validation and publication remain pending.
+
 ## 4.1.0 — 2026-12-23
 
 A hardening and stability release on the 4.0.0 baseline. Product version

@@ -12,6 +12,8 @@ and license details.
 | Installed consumer fails to link | Installed package config and link line | Compare static library order and transitive dependencies with the producer. |
 | A test hangs or crashes | JUnit, last completed operation and symbolized stack | Trace pending callbacks, timers and shutdown ordering. A timeout alone cannot identify the cause. |
 | Package loses a file | Staged install manifest and archive listing | Compare component selection, destination prefix and package split. |
+| Upgrade appears to lose settings | Check the version pair, startup marker and applied bandwidth in each isolated run. | Separate changed file bytes from a configuration path or precedence change. Keep keys and private logs out of artifacts. |
+| Homebrew verification exits 132 | Inspect the last completed step, CPU features, executable hash and version probe status. | A completed install alone cannot identify the failing command. Compare the same published archive on both architectures. |
 
 Keep the exact revision and toolchain with each report. Add a focused
 regression and repeat the failing configuration and its successful siblings.

@@ -13,6 +13,8 @@ describe planned work without promising a release date.
 Verify recovery from interrupted storage writes and worker exits. Exercise
 long-running routers, preserve existing identities and paused downloads
 during upgrades, and expand Android storage-provider coverage.
+Extend the Linux daemon upgrade check to cover package-managed state,
+address-book changes and partial torrent downloads.
 
 ## I2P compatibility
 

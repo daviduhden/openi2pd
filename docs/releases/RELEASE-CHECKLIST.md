@@ -7,7 +7,7 @@ and license details.
 
 ## Freeze the candidate
 
-- [ ] Record the latest public stable tag, peeled commit and release
+- [x] Record the latest public stable tag, peeled commit and release
   inventory. For 4.2.0 the baseline is v4.1.0 at
   `ebc9f39c1506e5052de67c0719190cdfd6dcc0fa` with 24 assets.
 - [ ] Inspect staged content and review required branch protections and
@@ -50,6 +50,12 @@ Review successful jobs and failures. Missing evidence keeps the gate open.
 - [ ] `release-preparation.yml` with `long_soak=true` and `security.yml`
   from the previous tag to the candidate. Confirm source archive commit,
   reproducibility, notices, SBOM scope and recovery results.
+  Require both the upgrade and recovery success markers. The upgrade
+  runs a build of the pinned 4.1.0 commit, then the candidate twice in
+  the same isolated data directory. Check that the nondefault bandwidth
+  takes effect and that configuration and router, NTCP2 and SSU2 keys
+  remain intact. This leaves package migrations, paused downloads and
+  Android in-place updates to separate checks.
 
 Track experimental templates, optional bottles and platform-specific VM
 coverage separately under the [support matrix](../packaging/COMPATIBILITY.md).
