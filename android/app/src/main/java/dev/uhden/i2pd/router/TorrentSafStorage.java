@@ -1164,18 +1164,7 @@ final class TorrentSafStorage {
                 android.os.SystemClock.elapsedRealtime() + OPERATION_TIMEOUT_MS, true);
     }
 
-    /**
-     * Submit one broker-owned creation job and assemble its bounded
-     * metadata result. Only Binder transactions run here; provider
-     * enumeration, reads and hashing stay in the broker under ioLock.
-     * The job is begun once, chunk offsets are exact, and a lost or
-     * ambiguous reply cancels the original binding instead of replaying
-     * provider work. The caller holds the temporary URI grant lease for
-     * the job lifetime.
-     *
-     * @return complete metadata bytes, or null on refusal, failure,
-     *                 cancellation, broker death or protocol mismatch
-     */
+    /** Validated metadata and flattened tracker tiers for one job. */
     private record CreationSpec(String[] trackers, int[] tierIndexes, String[] webSeeds,
             String comment, String createdBy) {}
 
@@ -1195,6 +1184,16 @@ final class TorrentSafStorage {
         }
     }
 
+    /**
+     * Submit one broker-owned creation job and assemble its bounded
+     * metadata result from consecutive chunks. The broker enumerates
+     * and reads documents and computes piece hashes. A lost reply
+     * never triggers a replay. The caller holds the temporary URI
+     * grant lease for the job lifetime.
+     *
+     * @return complete metadata bytes, or null on refusal, failure,
+     *     cancellation, broker death or protocol mismatch
+     */
     static byte[] createTorrent(Uri source, boolean tree, int pieceLength, boolean privateTorrent,
             List<List<String>> trackerTiers, String comment, String createdBy, String[] webSeeds,
             java.util.function.LongConsumer progress, Creation owner) {
