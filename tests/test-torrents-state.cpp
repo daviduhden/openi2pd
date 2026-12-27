@@ -51,8 +51,8 @@ void TestLimits ()
 	auto bytes = policy.Encode ();
 	assert (bytes.size () == 11 && bytes[2] == 16);
 	const auto saved = TransferLimits::Decode (bytes);
-	assert (saved && saved->downloadKiB == TransferLimits::MaxKiB && saved->uploadKiB == 0
-		&& saved->uploadSlots == 200 && saved->peerCeiling == 1);
+	assert (saved && saved->downloadKiB == TransferLimits::MaxKiB && saved->uploadKiB == 0 && saved->uploadSlots == 200
+		&& saved->peerCeiling == 1);
 	assert (!TransferLimits::Decode (bytes + "x"));
 	for (size_t i = 0; i < bytes.size (); ++i) assert (!TransferLimits::Decode (bytes.substr (0, i)));
 	for (const auto offset : { 0, 1, 5, 9, 10 })
@@ -72,8 +72,8 @@ void TestLimits ()
 void TestStartupPolicy ()
 {
 	using namespace i2p::torrents;
-	for (const auto policy : { TorrentStartupPolicy { }, TorrentStartupPolicy { true, 0 },
-			 TorrentStartupPolicy { false, 1440 } })
+	for (const auto policy :
+		{ TorrentStartupPolicy { }, TorrentStartupPolicy { true, 0 }, TorrentStartupPolicy { false, 1440 } })
 	{
 		auto encoded = policy.Encode ();
 		assert (encoded.size () == 4 && TorrentStartupPolicy::Decode (encoded) == policy);
@@ -277,11 +277,13 @@ int main ()
 	rejectWithoutChanges (Envelope ("i0e", defaults));
 	for (const auto invalid : { "i-1e", "i4e", "i01e", "1:1" })
 		rejectWithoutChanges (Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" },
-			{ "version", "i2e" }, { "view", invalid } }), defaults));
-	rejectWithoutChanges (Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" },
-		{ "version", "i2e" } }), defaults));
-	rejectWithoutChanges (Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" },
-		{ "version", "i1e" }, { "view", "i2e" } }), defaults));
+											{ "version", "i2e" }, { "view", invalid } }),
+			defaults));
+	rejectWithoutChanges (
+		Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" }, { "version", "i2e" } }), defaults));
+	rejectWithoutChanges (Envelope (
+		CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" }, { "version", "i1e" }, { "view", "i2e" } }),
+		defaults));
 	rejectWithoutChanges (
 		Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i2e" }, { "version", "i1e" } }), defaults));
 	rejectWithoutChanges (
@@ -369,13 +371,12 @@ int main ()
 			"legacy " + std::to_string (i), static_cast<int64_t> (100 + i)));
 	legacyEntries.push_back (CommentEntry (20, "dup", "same text", 300));
 	legacyEntries.push_back (CommentEntry (21, " dup ", "same  text", 400));
-	const auto legacyState = Envelope (CommentState (legacyEntries), CreateByteString (std::string (1, '\1')),
-		"i1e", "i1e");
+	const auto legacyState
+		= Envelope (CommentState (legacyEntries), CreateByteString (std::string (1, '\1')), "i1e", "i1e");
 	TorrentLocalState migrated;
 	assert (DecodeTorrentLocalState (legacyState, now, migrated, error) && error.empty ());
 	assert (migrated.stopped && migrated.priorities == std::vector<uint8_t> ({ 1 })
-		&& migrated.comments.VisibleCount () == MAX_COMMENT_PER_OWNER + 1
-		&& migrated.comments.HiddenCount () == 2);
+		&& migrated.comments.VisibleCount () == MAX_COMMENT_PER_OWNER + 1 && migrated.comments.HiddenCount () == 2);
 	size_t duplicateEntries = 0;
 	for (const auto & entry : migrated.comments.Snapshot ())
 		if (entry.text == "same text" || entry.text == "same  text") ++duplicateEntries;

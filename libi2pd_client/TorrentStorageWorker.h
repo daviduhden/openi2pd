@@ -85,9 +85,14 @@ public:
 	void Stop ();
 
 private:
-	enum class Scan { None, Visit, Close };
-	bool ReadRegistered (const std::filesystem::path & relative, std::vector<uint8_t> & bytes,
-		std::string & error, Scan scan);
+	enum class Scan
+	{
+		None,
+		Visit,
+		Close
+	};
+	bool ReadRegistered (
+		const std::filesystem::path & relative, std::vector<uint8_t> & bytes, std::string & error, Scan scan);
 	struct Impl;
 	std::unique_ptr<Impl> m_Impl;
 };

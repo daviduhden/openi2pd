@@ -227,8 +227,7 @@ namespace torrents
 		return true;
 	}
 
-	std::optional<size_t> TransferOrder::Next (
-		std::span<const Candidate> peers, bool reciprocal, const Candidate * web)
+	std::optional<size_t> TransferOrder::Next (std::span<const Candidate> peers, bool reciprocal, const Candidate * web)
 	{
 		if (peers.size () > MAX_TOTAL_PEERS) return std::nullopt;
 		std::optional<size_t> best;
@@ -255,8 +254,8 @@ namespace torrents
 		uint32_t count = 0;
 		for (auto & peer : peers)
 		{
-			peer.granted = peer.granted && peer.eligible && count < limit && now >= peer.since
-				&& now - peer.since < duration;
+			peer.granted
+				= peer.granted && peer.eligible && count < limit && now >= peer.since && now - peer.since < duration;
 			if (peer.granted)
 			{
 				peer.eligible = false;
@@ -268,8 +267,9 @@ namespace torrents
 			// Toggle on a full torrent cycle. Clock parity can
 			// starve one swarm's optimistic peers indefinitely
 			// with two torrents competing for one slot.
-			const bool wrap = m_Last && std::none_of (peers.begin (), peers.end (),
-				[&] (const auto & peer) { return peer.eligible && peer.hash > *m_Last; });
+			const bool wrap = m_Last
+				&& std::none_of (peers.begin (), peers.end (),
+					[&] (const auto & peer) { return peer.eligible && peer.hash > *m_Last; });
 			const bool reciprocal = m_ReciprocalRound != wrap;
 			const auto next = Next (peers, reciprocal);
 			if (!next) break;
@@ -407,8 +407,8 @@ namespace torrents
 			}
 			const DWORD mode = access == FileAccess::eRead ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE;
 			const DWORD creation = (flags & _O_EXCL) ? CREATE_NEW : (flags & _O_CREAT) ? OPEN_ALWAYS : OPEN_EXISTING;
-			HANDLE file = CreateFileW (fullPath.c_str (), mode, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-				creation, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			HANDLE file = CreateFileW (fullPath.c_str (), mode, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, creation,
+				FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 			if (file == INVALID_HANDLE_VALUE) return -1;
 			const int fd = _open_osfhandle (reinterpret_cast<intptr_t> (file), flags & ~(_O_CREAT | _O_EXCL));
 			if (fd < 0) CloseHandle (file);
@@ -572,7 +572,7 @@ namespace torrents
 		{
 #ifdef _WIN32
 			struct _stat64 status;
-			BY_HANDLE_FILE_INFORMATION info {};
+			BY_HANDLE_FILE_INFORMATION info { };
 			return _fstat64 (fd, &status) == 0 && (status.st_mode & _S_IFMT) == _S_IFREG
 				&& GetFileInformationByHandle (reinterpret_cast<HANDLE> (_get_osfhandle (fd)), &info)
 				&& info.nNumberOfLinks == 1 && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
@@ -818,11 +818,11 @@ namespace torrents
 			error = "unsafe removal path";
 			return false;
 		}
-		HANDLE leaf = CreateFileW (target.c_str (), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		HANDLE leaf = CreateFileW (target.c_str (), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (leaf != INVALID_HANDLE_VALUE)
 		{
-			BY_HANDLE_FILE_INFORMATION info {};
+			BY_HANDLE_FILE_INFORMATION info { };
 			FILE_DISPOSITION_INFO removal { TRUE };
 			const bool safe = GetFileInformationByHandle (leaf, &info) && info.nNumberOfLinks == 1
 				&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
@@ -857,7 +857,7 @@ namespace torrents
 			}
 			directory = next;
 		}
-		struct stat status {};
+		struct stat status { };
 		if (::fstatat (directory, relativePath.filename ().c_str (), &status, AT_SYMLINK_NOFOLLOW))
 		{
 			const bool missing = errno == ENOENT;
@@ -867,8 +867,10 @@ namespace torrents
 		}
 		// Metadata cleanup may unlink a symlink itself. A shared
 		// regular inode has no exclusive deletion authority.
-		if ((expectedLength || !S_ISLNK (status.st_mode)) && (!S_ISREG (status.st_mode) || status.st_nlink != 1
-			|| (expectedLength && (status.st_size < 0 || static_cast<uint64_t> (status.st_size) != *expectedLength))))
+		if ((expectedLength || !S_ISLNK (status.st_mode))
+			&& (!S_ISREG (status.st_mode) || status.st_nlink != 1
+				|| (expectedLength
+					&& (status.st_size < 0 || static_cast<uint64_t> (status.st_size) != *expectedLength))))
 		{
 			::close (directory);
 			error = "unsafe removal target";
@@ -1000,8 +1002,8 @@ namespace torrents
 #endif
 	}
 
-	bool PromoteFileNoFollow (const std::filesystem::path & root,
-		const std::filesystem::path & relative, uint64_t length, bool recoverOnly)
+	bool PromoteFileNoFollow (
+		const std::filesystem::path & root, const std::filesystem::path & relative, uint64_t length, bool recoverOnly)
 	{
 		if (!IsSafeRelativePath (relative)) return false;
 		auto part = relative;
@@ -1033,10 +1035,8 @@ namespace torrents
 		}
 		const auto from = part.filename (), to = relative.filename ();
 		auto valid = [length] (const struct stat & info)
-		{
-			return S_ISREG (info.st_mode) && info.st_size >= 0 && static_cast<uint64_t> (info.st_size) == length;
-		};
-		struct stat source {}, target {}, current {};
+		{ return S_ISREG (info.st_mode) && info.st_size >= 0 && static_cast<uint64_t> (info.st_size) == length; };
+		struct stat source { }, target { }, current { };
 		const int fd = ::openat (directory, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0)
 			return !recoverOnly && errno == ENOENT && !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW)
@@ -1049,9 +1049,7 @@ namespace torrents
 		// to this exact sibling. Do not create a third name.
 		if (source.st_nlink == 1 && ::linkat (directory, from.c_str (), directory, to.c_str (), 0)) return false;
 		auto matches = [&source, valid] (const struct stat & info)
-		{
-			return valid (info) && info.st_nlink == 2 && info.st_dev == source.st_dev && info.st_ino == source.st_ino;
-		};
+		{ return valid (info) && info.st_nlink == 2 && info.st_dev == source.st_dev && info.st_ino == source.st_ino; };
 		return !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW) && matches (target)
 			&& !::fstatat (directory, from.c_str (), &current, AT_SYMLINK_NOFOLLOW) && matches (current)
 			&& !::fsync (directory) && !::unlinkat (directory, from.c_str (), 0) && !::fsync (directory);
@@ -1787,8 +1785,8 @@ namespace torrents
 		return true;
 	}
 
-	std::shared_ptr<PieceScratch> PieceScratch::Open (const std::filesystem::path & root,
-		std::shared_ptr<TorrentStorageWorker> worker, Dispatch dispatch)
+	std::shared_ptr<PieceScratch> PieceScratch::Open (
+		const std::filesystem::path & root, std::shared_ptr<TorrentStorageWorker> worker, Dispatch dispatch)
 	{
 		auto slot = std::shared_ptr<PieceScratch> (new PieceScratch);
 		slot->m_Dispatch = std::move (dispatch);
@@ -1851,8 +1849,9 @@ namespace torrents
 
 	bool PieceScratch::Transfer (size_t offset, std::span<uint8_t> bytes, bool write)
 	{
-		if (offset > MAX_PIECE_LENGTH || bytes.size () > MAX_PIECE_LENGTH - offset
-			|| bytes.empty () || bytes.size () > REQUEST_BLOCK_SIZE) return false;
+		if (offset > MAX_PIECE_LENGTH || bytes.size () > MAX_PIECE_LENGTH - offset || bytes.empty ()
+			|| bytes.size () > REQUEST_BLOCK_SIZE)
+			return false;
 		if (m_Worker)
 		{
 			std::string error;
@@ -1869,8 +1868,7 @@ namespace torrents
 #endif
 	}
 
-	bool PieceScratch::Queue (const std::shared_ptr<Claim> & claim, size_t offset,
-		std::span<const uint8_t> block)
+	bool PieceScratch::Queue (const std::shared_ptr<Claim> & claim, size_t offset, std::span<const uint8_t> block)
 	try
 	{
 		struct Pending
@@ -1881,28 +1879,34 @@ namespace torrents
 		auto pending = std::make_shared<Pending> ();
 		if (!pending->credit.Reserve (block.size ())) return false;
 		pending->bytes.assign (block.begin (), block.end ());
-		return m_Dispatch ([weak = weak_from_this (), ticket = std::weak_ptr<Claim> (claim), pending, offset]
-		{
-			auto active = ticket.lock ();
-			auto slot = weak.lock ();
-			if (!active || !slot || active->failed) return;
-			try
+		return m_Dispatch (
+			[weak = weak_from_this (), ticket = std::weak_ptr<Claim> (claim), pending, offset]
 			{
-				if (slot->Transfer (offset, pending->bytes, true))
-					active->written += pending->bytes.size ();
-				else
+				auto active = ticket.lock ();
+				auto slot = weak.lock ();
+				if (!active || !slot || active->failed) return;
+				try
+				{
+					if (slot->Transfer (offset, pending->bytes, true))
+						active->written += pending->bytes.size ();
+					else
+						active->failed = true;
+				}
+				catch (...)
+				{
 					active->failed = true;
-			}
-			catch (...) { active->failed = true; }
-		});
+				}
+			});
 	}
-	catch (...) { return false; }
+	catch (...)
+	{
+		return false;
+	}
 
 	void Piece::SetScratch (const std::shared_ptr<PieceScratch> & scratch)
 	{
 		std::lock_guard lock (m_Mutex);
-		if (m_Size > PieceScratch::Threshold && !m_IsRequested && !m_Data && !m_Claim && m_Blocks)
-			m_Scratch = scratch;
+		if (m_Size > PieceScratch::Threshold && !m_IsRequested && !m_Data && !m_Claim && m_Blocks) m_Scratch = scratch;
 	}
 
 	bool Piece::HasScratch () const
@@ -2217,8 +2221,8 @@ namespace torrents
 		return BlockReceived (block, len, offset, std::nullopt, shared);
 	}
 
-	bool Piece::BlockReceived (const uint8_t * block, size_t len, size_t offset,
-		std::optional<uint64_t> expectedEpoch, bool & shared)
+	bool Piece::BlockReceived (
+		const uint8_t * block, size_t len, size_t offset, std::optional<uint64_t> expectedEpoch, bool & shared)
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
 		shared = false;
@@ -2273,8 +2277,7 @@ namespace torrents
 		return false;
 	}
 
-	bool Piece::WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
-		bool * hashMismatch)
+	bool Piece::WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch, bool * hashMismatch)
 	try
 	{
 		if (hashMismatch) *hashMismatch = false;
@@ -2299,8 +2302,7 @@ namespace torrents
 			std::array<uint8_t, REQUEST_BLOCK_SIZE> buffer;
 			for (bool copy : { false, true })
 			{
-				std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> digest (
-					EVP_MD_CTX_new (), EVP_MD_CTX_free);
+				std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> digest (EVP_MD_CTX_new (), EVP_MD_CTX_free);
 				if (!digest || EVP_DigestInit_ex (digest.get (), EVP_sha1 (), nullptr) != 1) return false;
 				for (const auto & fragment : fragments)
 				{
@@ -2311,8 +2313,8 @@ namespace torrents
 						if (GetBlockEpoch () != epoch) return false;
 						if (padding)
 							std::fill_n (buffer.data (), count, uint8_t { 0 });
-						else if (!scratch->Transfer (fragment.fragmentOffset + read,
-									 std::span<uint8_t> (buffer).first (count), false))
+						else if (!scratch->Transfer (
+									 fragment.fragmentOffset + read, std::span<uint8_t> (buffer).first (count), false))
 							return false;
 						if (EVP_DigestUpdate (digest.get (), buffer.data (), count) != 1) return false;
 						if (copy && !padding
@@ -2355,13 +2357,12 @@ namespace torrents
 				}
 				continue;
 			}
-			if (!fragment.file->Save (fragment.fileOffset, bytes.get () + fragment.fragmentOffset,
-					fragment.fragmentSize))
+			if (!fragment.file->Save (
+					fragment.fileOffset, bytes.get () + fragment.fragmentOffset, fragment.fragmentSize))
 				return false;
 		}
 		std::lock_guard lock (m_Mutex);
-		if (epoch != m_BlockEpoch || !m_IsSaving || !m_IsVerified || m_Blocks || m_IsVerificationPending)
-			return false;
+		if (epoch != m_BlockEpoch || !m_IsSaving || !m_IsVerified || m_Blocks || m_IsVerificationPending) return false;
 		if (m_CacheCredit.Reserve (m_Size)) m_Data = std::move (bytes);
 		m_IsSaving = false;
 		return true;
@@ -2378,8 +2379,7 @@ namespace torrents
 		return static_cast<bool> (m_Data);
 	}
 
-	bool Piece::CopyBlock (size_t offset, size_t len, std::vector<uint8_t> & out,
-		std::optional<uint64_t> epoch) const
+	bool Piece::CopyBlock (size_t offset, size_t len, std::vector<uint8_t> & out, std::optional<uint64_t> epoch) const
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
 		if (epoch && *epoch != m_BlockEpoch) return false;
@@ -2559,7 +2559,8 @@ namespace torrents
 		(*m_Blocks)[block] = BlockStatus::Missing;
 		m_IsRequested = std::any_of (
 			m_Blocks->begin (), m_Blocks->end (), [] (BlockStatus item) { return item >= BlockStatus::Requested; });
-		if (!m_IsRequested && !m_Data && (!m_Claim
+		if (!m_IsRequested && !m_Data
+			&& (!m_Claim
 				|| std::find (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Available) == m_Blocks->end ()))
 			DeleteDataBufferLocked ();
 	}
@@ -2810,9 +2811,9 @@ namespace torrents
 
 	std::optional<Torrent::Preview> Torrent::PreviewMetainfo (std::string_view buf)
 	{
-		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE) return {};
+		if (buf.empty () || buf.size () > MAX_TORRENT_METADATA_SIZE) return { };
 		Torrent parsed (buf, Purpose::PreviewOnly);
-		if (parsed.m_Error || parsed.m_Name.empty () || !parsed.m_PieceLength || !parsed.m_Length) return {};
+		if (parsed.m_Error || parsed.m_Name.empty () || !parsed.m_PieceLength || !parsed.m_Length) return { };
 		return Preview { parsed.m_Length, parsed.m_IsPrivate };
 	}
 
@@ -2930,8 +2931,7 @@ namespace torrents
 					if (!rawLen) return 0;
 					size_t total = 0;
 					for (const auto & [unused, value] : m_TopLevelExtras) total += value.size ();
-					if (m_TopLevelExtras.size () >= 16
-						|| total + rawLen > MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES)
+					if (m_TopLevelExtras.size () >= 16 || total + rawLen > MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES)
 						m_MetaInfoComplete = false;
 					else
 						m_TopLevelExtras.emplace_back (std::string (key), std::string (buf.substr (0, rawLen)));
@@ -2984,13 +2984,16 @@ namespace torrents
 				if (raw.starts_with ('l'))
 				{
 					bool valid = true;
-					const auto used = ParseList (raw, [&] (std::string_view entry)
-					{
-						const auto [url, length] = ExtractByteString (entry);
-						if (!length) valid = false;
-						else if (valid) add (url);
-						return length;
-					});
+					const auto used = ParseList (raw,
+						[&] (std::string_view entry)
+						{
+							const auto [url, length] = ExtractByteString (entry);
+							if (!length)
+								valid = false;
+							else if (valid)
+								add (url);
+							return length;
+						});
 					if (!valid || used != raw.size ()) m_WebSources.clear ();
 				}
 				else
@@ -3302,8 +3305,8 @@ namespace torrents
 		return CreateTorrentFileContent (m_TrackerTiers, m_Announce, m_HasExplicitTrackers);
 	}
 
-	std::string Torrent::CreateTorrentFileContent (const TrackerTiers & candidate,
-		std::string_view primary, bool explicitTrackers) const
+	std::string Torrent::CreateTorrentFileContent (
+		const TrackerTiers & candidate, std::string_view primary, bool explicitTrackers) const
 	{
 		if (m_Info.empty () || !m_MetaInfoComplete) return "";
 		// std::deque keeps earlier values stable while add() appends more, so
@@ -3396,8 +3399,7 @@ namespace torrents
 		const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers, bool privateTorrent,
 		const CreationMetadata & metadata)
 	{
-		if (!IsValidTorrentMetaText (metadata.comment, 1024)
-			|| !IsValidTorrentMetaText (metadata.createdBy, 255)
+		if (!IsValidTorrentMetaText (metadata.comment, 1024) || !IsValidTorrentMetaText (metadata.createdBy, 255)
 			|| !IsValidTorrentCreationWebSeeds (metadata.webSeeds, privateTorrent)
 			|| (metadata.creationDate && *metadata.creationDate < 0))
 			return nullptr;
@@ -3445,8 +3447,8 @@ namespace torrents
 			{ "name", encodedName }, { "piece length", encodedLength }, { "pieces", encodedHashes } };
 		if (privateTorrent) fields.emplace_back ("private", encodedPrivate);
 		auto info = CreateDictionary (fields);
-		const auto creationDate = metadata.creationDate.value_or (
-			static_cast<int64_t> (i2p::util::GetSecondsSinceEpoch ()));
+		const auto creationDate
+			= metadata.creationDate.value_or (static_cast<int64_t> (i2p::util::GetSecondsSinceEpoch ()));
 		if (creationDate < 0) return nullptr;
 		auto encodedComment = metadata.comment.empty () ? std::string { } : CreateByteString (metadata.comment);
 		auto encodedCreatedBy = metadata.createdBy.empty () ? std::string { } : CreateByteString (metadata.createdBy);
@@ -4051,8 +4053,7 @@ namespace torrents
 		// Never echo it or reuse its peer set after a slot change.
 		m_TrackerIDs.erase (trackerID);
 		if (trackerID >= m_TrackerStats.size ()) return;
-		auto & [peers, interval, next, seeders, leechers, updated, error, minimum, backoff]
-			= m_TrackerStats[trackerID];
+		auto & [peers, interval, next, seeders, leechers, updated, error, minimum, backoff] = m_TrackerStats[trackerID];
 		peers.clear ();
 		interval = minimum = MIN_TRACKER_REQUESTS_INTERVAL;
 		next = updated = 0;
@@ -4429,8 +4430,8 @@ namespace torrents
 	{
 		std::lock_guard lock (m_VerificationMutex);
 		auto & job = m_Verification;
-		if (!job.active || generation != job.generation || job.checked >= job.total || IsRemoved ()
-			|| index < 0 || static_cast<size_t> (index) >= m_Pieces.size ())
+		if (!job.active || generation != job.generation || job.checked >= job.total || IsRemoved () || index < 0
+			|| static_cast<size_t> (index) >= m_Pieces.size ())
 			return false;
 		auto & piece = GetPiece (index);
 		if (!piece.IsVerificationPending () || piece.GetBlockEpoch () != epoch) return false;
@@ -4441,8 +4442,10 @@ namespace torrents
 		else
 		{
 			if (!InvalidatePiece (static_cast<size_t> (index), epoch)) return false;
-			if (mismatch) ++job.invalid;
-			else ++job.errors;
+			if (mismatch)
+				++job.invalid;
+			else
+				++job.errors;
 		}
 		++job.checked;
 		return true;
@@ -4495,7 +4498,8 @@ namespace torrents
 	bool Torrent::SetSelectedPriorities (std::span<const std::pair<uint32_t, uint32_t>> selection, bool folder)
 	{
 		if (selection.empty () || selection.size () > (folder ? 1u : 128u)
-			|| m_FilePriorities.size () != m_Files.size ()) return false;
+			|| m_FilePriorities.size () != m_Files.size ())
+			return false;
 		auto pending = m_FilePriorities;
 		std::set<uint32_t> seen;
 		for (const auto & [index, priority] : selection)
@@ -4644,14 +4648,14 @@ namespace torrents
 	{
 		if (!m_History.enabled) return;
 		if (m_HistoryInvalidated.exchange (false)) m_History.completedHour = 0;
-		if ((!m_History.completedHour && !m_HistoryDownloaded) || m_CapacityPending
-			|| IsLocalVerificationRequested () || m_LocalVerificationActive.load ()) return;
+		if ((!m_History.completedHour && !m_HistoryDownloaded) || m_CapacityPending || IsLocalVerificationRequested ()
+			|| m_LocalVerificationActive.load ())
+			return;
 		if (!AreAllPiecesVerified ())
 			m_History.completedHour = 0;
 		else if (m_HistoryDownloaded && GetError () == eTorrentErrorNoError)
 		{
-			if (!m_History.completedHour)
-				m_History.completedHour = i2p::util::GetSecondsSinceEpoch () / 3600;
+			if (!m_History.completedHour) m_History.completedHour = i2p::util::GetSecondsSinceEpoch () / 3600;
 			m_HistoryDownloaded = false;
 		}
 	}
@@ -4750,7 +4754,8 @@ namespace torrents
 		// Java PeerCoordinator.wantPiece bounds endgame to eight
 		// wanted pieces and four holders. Check all remaining work
 		// after ordinary selection, including lower priorities.
-		if (m_Connections.size () < 2 || std::none_of (m_Connections.begin (), m_Connections.end (),
+		if (m_Connections.size () < 2
+			|| std::none_of (m_Connections.begin (), m_Connections.end (),
 				[&peer] (const auto & entry) { return entry.second.lock ().get () == &peer; }))
 			return { };
 		size_t remaining = 0;
@@ -4796,7 +4801,8 @@ namespace torrents
 			auto peer = entry.second.lock ();
 			if (!peer || peer.get () == winner) continue;
 			auto & ledger = peer->m_OutgoingRequests;
-			auto found = std::find_if (ledger.begin (), ledger.end (), [&lease] (const auto & request)
+			auto found = std::find_if (ledger.begin (), ledger.end (),
+				[&lease] (const auto & request)
 				{
 					return !request.cancelled && request.epoch == lease.epoch && request.index == lease.index
 						&& request.offset == lease.offset && request.length == lease.length;
@@ -4814,8 +4820,10 @@ namespace torrents
 			}
 			// Endgame sibling cancellation backs off the retired pipeline.
 			peer->m_RequestPipeline.Backoff ();
-			if (count < cancelled.size ()) cancelled[count++] = std::move (peer);
-			else peer->m_RequestRetirementTimedOut = true;
+			if (count < cancelled.size ())
+				cancelled[count++] = std::move (peer);
+			else
+				peer->m_RequestRetirementTimedOut = true;
 		}
 		for (size_t i = 0; i < count; ++i)
 		{
@@ -5650,8 +5658,8 @@ namespace torrents
 		else
 		{
 			if (const auto ident = GetRemoteIdentHash ())
-				LogPrint (eLogWarning, "Torrents: Connection with peer ",
-					i2p::data::GetIdentHashAbbreviation (*ident), " already exists");
+				LogPrint (eLogWarning, "Torrents: Connection with peer ", i2p::data::GetIdentHashAbbreviation (*ident),
+					" already exists");
 			else
 				LogPrint (eLogWarning, "Torrents: Refusing a connection without a remote identity");
 			Terminate ();
@@ -5694,8 +5702,8 @@ namespace torrents
 			// Java PeerCheckerTask disconnects when max(lastSent,
 			// lastRcvd) silence exceeds MAX_SEED_INACTIVE for a seed we do
 			// not want, otherwise MAX_INACTIVE.
-			if (IsPeerInactive (ts, m_LastSendTime, m_LastReceiveTime,
-					PeerInactiveTimeout (IsRemoteSeed (), m_IsInterested)))
+			if (IsPeerInactive (
+					ts, m_LastSendTime, m_LastReceiveTime, PeerInactiveTimeout (IsRemoteSeed (), m_IsInterested)))
 			{
 				LogPrint (eLogInfo, "Torrent: Peer timeout expired");
 				Close (); // Terminate shouldn't be called from IterateHandler directly
@@ -6229,8 +6237,7 @@ namespace torrents
 						LogPrint (eLogError, "Torrents: Piece storage failed; piece remains unavailable");
 						return;
 					}
-					if (current->GetError () == eTorrentErrorFilesystem)
-						current->SetError (eTorrentErrorNoError);
+					if (current->GetError () == eTorrentErrorFilesystem) current->SetError (eTorrentErrorNoError);
 					current->UpdateTorrentResumeFile ();
 					boost::asio::post (session->GetService (),
 						[torrent, weakTunnel, infoHash, index, epoch] ()
@@ -6238,10 +6245,10 @@ namespace torrents
 							auto live = weakTunnel.lock ();
 							auto item = torrent.lock ();
 							if (!live || !item || item->IsStopped () || item->IsRemoved ()
-								|| live->FindTorrent (infoHash) != item || item->GetPiece (index).GetBlockEpoch () != epoch)
+								|| live->FindTorrent (infoHash) != item
+								|| item->GetPiece (index).GetBlockEpoch () != epoch)
 								return;
-							for (auto & connection : item->GetConnections ())
-								connection->SendHaveMsg (index);
+							for (auto & connection : item->GetConnections ()) connection->SendHaveMsg (index);
 						});
 				});
 		}
@@ -6279,7 +6286,10 @@ namespace torrents
 		}
 		const auto active = std::find_if (m_OutgoingRequests.begin (), m_OutgoingRequests.end (),
 			[index, offset, len] (const OutgoingRequest & request)
-			{ return !request.cancelled && request.index == index && request.offset == offset && request.length == len; });
+			{
+				return !request.cancelled && request.index == index && request.offset == offset
+					&& request.length == len;
+			});
 		if (active == m_OutgoingRequests.end ()) return;
 		const RequestedBlockLease lease { index, offset, active->length, active->epoch };
 		if (len && index < m_Torrent->GetNumPieces ())
@@ -6304,7 +6314,8 @@ namespace torrents
 					piece.SetIsSaving (true);
 					if (piece.NeedsDiskHash () || piece.VerifyHash ())
 					{
-						if (auto tunnel = GetTorrentsTunnel ()) SaveVerifiedPiece (tunnel, m_Torrent, index);
+						if (auto tunnel = GetTorrentsTunnel ())
+							SaveVerifiedPiece (tunnel, m_Torrent, index);
 						else
 							m_Torrent->InvalidatePiece (index);
 					}
@@ -6347,8 +6358,7 @@ namespace torrents
 		m_Downloaded += accounted;
 		m_Torrent->AddDownloaded (accounted);
 		const auto ts = i2p::util::GetMonotonicMilliseconds ();
-		m_DownloadRate = AddPeerRateSample (m_DownloadRate,
-			m_LastBlockDownloadTimestamp, ts, accounted);
+		m_DownloadRate = AddPeerRateSample (m_DownloadRate, m_LastBlockDownloadTimestamp, ts, accounted);
 		m_LastBlockDownloadTimestamp = ts;
 		// The receipt and its rate sample feed one Java addRequest step
 		// before refilling to the updated target.
@@ -6378,8 +6388,8 @@ namespace torrents
 					// Charge the actual sent block length to the decaying
 					// upload rate rather than the nominal request size.
 					const auto ts = i2p::util::GetMonotonicMilliseconds ();
-					s->m_UploadRate = AddPeerRateSample (s->m_UploadRate,
-						s->m_LastBlockUploadTimestamp, ts, blockLength);
+					s->m_UploadRate
+						= AddPeerRateSample (s->m_UploadRate, s->m_LastBlockUploadTimestamp, ts, blockLength);
 					s->m_LastBlockUploadTimestamp = ts;
 				}
 				else
@@ -6533,8 +6543,8 @@ namespace torrents
 			}
 			// A deferred request remains cancellable in the bounded
 			// queue. Charge before either a cache hit or disk work.
-			if (AnyTorrentBudgetLimited (tunnel->m_UploadBudget, m_Torrent->m_LayeredUploadBudget,
-					m_LayeredUploadBudget)
+			if (AnyTorrentBudgetLimited (
+					tunnel->m_UploadBudget, m_Torrent->m_LayeredUploadBudget, m_LayeredUploadBudget)
 				&& (!std::exchange (m_UploadDemand.admitted, false)
 					|| !TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), requestLength,
 						tunnel->m_UploadBudget, m_Torrent->m_LayeredUploadBudget, m_LayeredUploadBudget)))
@@ -7152,8 +7162,7 @@ namespace torrents
 			// same connection so keep-alive ticks do not inflate the count.
 			if (m_Torrent->IsComplete () && !m_Torrent->IsStopped () && !m_Torrent->IsRemoved ())
 			{
-				if (auto tunnel = GetTorrentsTunnel ())
-					tunnel->NoteCommentDiscoveryUnsupported (m_Torrent, now);
+				if (auto tunnel = GetTorrentsTunnel ()) tunnel->NoteCommentDiscoveryUnsupported (m_Torrent, now);
 				m_LastCommentRequest = now;
 				m_LastCommentRequestRevision = revision;
 			}
@@ -7225,12 +7234,11 @@ namespace torrents
 		}
 	}
 
-	template <typename Charge>
-	void PeerConnection::ReplyMetadataWithCharge (size_t index, Charge && charge)
+	template <typename Charge> void PeerConnection::ReplyMetadataWithCharge (size_t index, Charge && charge)
 	{
 		if (!m_Torrent || !m_RemoteMsgIDUtMetadata || !m_IsEstablished || m_UploadClosing.load ()
-			|| m_UploadDispatchFailed.load () || (!m_Stream && !m_WriteObserverForTesting)
-			|| m_Torrent->IsStopped () || m_Torrent->IsRemoved () || m_Torrent->IsPrivate ()
+			|| m_UploadDispatchFailed.load () || (!m_Stream && !m_WriteObserverForTesting) || m_Torrent->IsStopped ()
+			|| m_Torrent->IsRemoved () || m_Torrent->IsPrivate ()
 			|| index > std::numeric_limits<size_t>::max () / REQUEST_BLOCK_SIZE)
 			return;
 		// Hold the session object across possible stream teardown.
@@ -7273,8 +7281,8 @@ namespace torrents
 		ReplyMetadataWithCharge (index,
 			[this, &tunnel] (size_t length)
 			{
-				return TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), length,
-					tunnel.m_UploadBudget, m_Torrent->m_LayeredUploadBudget, m_LayeredUploadBudget);
+				return TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), length, tunnel.m_UploadBudget,
+					m_Torrent->m_LayeredUploadBudget, m_LayeredUploadBudget);
 			});
 	}
 
@@ -7503,7 +7511,7 @@ namespace torrents
 		if (block) return block;
 		// try to get block from requested by another connection piece
 		auto block1 = m_Torrent->m_InOrder ? std::optional<RequestedBlockLease> { }
-			: m_Torrent->SelectNextBlockToRequest (shared_from_this (), false);
+										   : m_Torrent->SelectNextBlockToRequest (shared_from_this (), false);
 		if (block1) return block1;
 		if (auto shared = m_Torrent->SelectEndGameBlock (*this)) return shared;
 		if (m_LastRequestedPieceIndex >= 0)
@@ -7518,8 +7526,8 @@ namespace torrents
 	{
 		const auto tunnel = GetTorrentsTunnel ();
 		return tunnel && m_Torrent
-			&& AnyTorrentBudgetLimited (tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget,
-				m_LayeredDownloadBudget);
+			&& AnyTorrentBudgetLimited (
+				tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget, m_LayeredDownloadBudget);
 	}
 
 	uint64_t PeerConnection::GetRequestPipelineLimitRate () const
@@ -7543,8 +7551,8 @@ namespace torrents
 			return;
 		m_RequestPipeline.SetMaximum (std::min<size_t> (m_MaxNumRequests, MAX_NUM_REQUESTS));
 		if (!nowMilliseconds) nowMilliseconds = i2p::util::GetMonotonicMilliseconds ();
-		m_RequestPipeline.OnRequestOpportunity (nowMilliseconds, GetDownloadRate (),
-			GetRequestPipelineLimitRate (), false);
+		m_RequestPipeline.OnRequestOpportunity (
+			nowMilliseconds, GetDownloadRate (), GetRequestPipelineLimitRate (), false);
 	}
 
 	bool PeerConnection::RequestNextBlocks ()
@@ -7567,13 +7575,12 @@ namespace torrents
 		if (!m_MaxNumRequests) return false;
 		// Bootstrap only a zero target; explicit block/unchoke events
 		// advance the controller before calling the refill-only path.
-		if (allowBootstrap && m_RequestPipeline.Target () == 0)
-			AdvanceRequestPipeline (nowMilliseconds);
+		if (allowBootstrap && m_RequestPipeline.Target () == 0) AdvanceRequestPipeline (nowMilliseconds);
 		const auto tunnel = GetTorrentsTunnel ();
 		if (!tunnel && !m_WriteObserverForTesting) return false;
 		const bool limited = tunnel
-			&& AnyTorrentBudgetLimited (tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget,
-				m_LayeredDownloadBudget);
+			&& AnyTorrentBudgetLimited (
+				tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget, m_LayeredDownloadBudget);
 		const size_t target = m_RequestPipeline.Target ();
 		if (!target)
 		{
@@ -7624,8 +7631,8 @@ namespace torrents
 				break;
 			if (m_BeforeRequestAdmissionForTesting) m_BeforeRequestAdmissionForTesting ();
 			if (tunnel
-				&& !TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), len,
-					tunnel->m_DownloadBudget, m_Torrent->m_LayeredDownloadBudget, m_LayeredDownloadBudget))
+				&& !TryChargeTorrentBudgets (i2p::util::GetMonotonicMilliseconds (), len, tunnel->m_DownloadBudget,
+					m_Torrent->m_LayeredDownloadBudget, m_LayeredDownloadBudget))
 			{
 				m_DownloadDemand.waiting = true;
 				// Budget refusal is throttled progress; floor at zero.

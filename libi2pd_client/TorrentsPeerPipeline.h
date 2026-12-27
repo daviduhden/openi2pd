@@ -54,10 +54,7 @@ namespace torrents
 		/// Hard protocol ceiling matching MAX_NUM_REQUESTS.
 		static constexpr size_t AbsoluteMaximum = 24;
 
-		explicit PeerRequestPipeline (size_t maximum = 0) noexcept
-		{
-			SetMaximum (maximum);
-		}
+		explicit PeerRequestPipeline (size_t maximum = 0) noexcept { SetMaximum (maximum); }
 
 		/// Set the negotiated maximum. Values above AbsoluteMaximum are
 		/// clamped. A changed maximum resets the AIMD target to zero so
@@ -156,8 +153,7 @@ namespace torrents
 	private:
 		bool AcceptTime (uint64_t nowMilliseconds) noexcept
 		{
-			if (m_HasObservationTime && nowMilliseconds < m_LastObservationTime)
-				return false;
+			if (m_HasObservationTime && nowMilliseconds < m_LastObservationTime) return false;
 			m_LastObservationTime = nowMilliseconds;
 			m_HasObservationTime = true;
 			return true;
@@ -172,8 +168,7 @@ namespace torrents
 				return std::numeric_limits<uint64_t>::max ();
 			const uint64_t whole = wholePart * factor;
 			const uint64_t remainder = (value % 10) * factor / 10;
-			if (whole > std::numeric_limits<uint64_t>::max () - remainder)
-				return std::numeric_limits<uint64_t>::max ();
+			if (whole > std::numeric_limits<uint64_t>::max () - remainder) return std::numeric_limits<uint64_t>::max ();
 			return whole + remainder;
 		}
 

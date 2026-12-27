@@ -159,31 +159,18 @@ struct PeerRequestLedgerTestAccess
 		std::vector<uint8_t> payload (8 + length);
 		peer.HandlePieceMsg (payload.data (), payload.size ());
 	}
-	static size_t Target (const PeerConnection & peer)
-	{
-		return peer.m_RequestPipeline.Target ();
-	}
-	static size_t PipelineMaximum (const PeerConnection & peer)
-	{
-		return peer.m_RequestPipeline.Maximum ();
-	}
+	static size_t Target (const PeerConnection & peer) { return peer.m_RequestPipeline.Target (); }
+	static size_t PipelineMaximum (const PeerConnection & peer) { return peer.m_RequestPipeline.Maximum (); }
 	static size_t MaxRequests (const PeerConnection & peer) { return peer.m_MaxNumRequests; }
-	static void SetMaxRequests (PeerConnection & peer, size_t maximum)
-	{
-		peer.m_MaxNumRequests = maximum;
-	}
-	static void SetInterested (PeerConnection & peer, bool interested)
-	{
-		peer.m_IsInterested = interested;
-	}
+	static void SetMaxRequests (PeerConnection & peer, size_t maximum) { peer.m_MaxNumRequests = maximum; }
+	static void SetInterested (PeerConnection & peer, bool interested) { peer.m_IsInterested = interested; }
 	static void SetChoked (PeerConnection & peer, bool choked) { peer.m_IsChoked = choked; }
 	static void PrimePipeline (PeerConnection & peer, size_t target)
 	{
 		assert (target <= peer.m_MaxNumRequests);
 		peer.m_RequestPipeline.SetMaximum (peer.m_MaxNumRequests);
 		peer.m_RequestPipeline.Reset ();
-		for (size_t i = 0; i < target; ++i)
-			peer.m_RequestPipeline.OnRequestOpportunity (i + 1, 0, 0, false);
+		for (size_t i = 0; i < target; ++i) peer.m_RequestPipeline.OnRequestOpportunity (i + 1, 0, 0, false);
 		assert (peer.m_RequestPipeline.Target () == target);
 	}
 	static void AdvancePipeline (PeerConnection & peer, uint64_t nowMilliseconds)
@@ -295,7 +282,8 @@ void TestMetadataBudget ()
 	Access::Metadata (peer, 0, shared);
 	assert (Access::MetadataBytes (*torrent) == REQUEST_BLOCK_SIZE && !shared.Charge (1));
 	assert (frames.size () == 1 && frames.back ()[5] == 5 && frames.back ().size () > REQUEST_BLOCK_SIZE);
-	assert (std::equal (frames.back ().end () - REQUEST_BLOCK_SIZE, frames.back ().end (), torrent->GetInfo ().begin ()));
+	assert (
+		std::equal (frames.back ().end () - REQUEST_BLOCK_SIZE, frames.back ().end (), torrent->GetInfo ().begin ()));
 	Access::Metadata (peer, 1, shared);
 	assert (Access::MetadataRejects (*torrent) == 1 && Access::MetadataBytes (*torrent) == REQUEST_BLOCK_SIZE);
 	const std::string rejection (frames.back ().begin () + 6, frames.back ().end ());
@@ -402,7 +390,8 @@ void TestEndGameCancelFailure ()
 	Access::Register (fixture.peerOwner, 1);
 	auto winner = Join (fixture, 2);
 	auto fault = Join (fixture, 3);
-	Access::Prepare (*fault, true, [] (std::span<const uint8_t> frame)
+	Access::Prepare (*fault, true,
+		[] (std::span<const uint8_t> frame)
 		{
 			if (frame.size () >= 5 && frame[4] == eMessageTypeCancel) throw std::bad_alloc ();
 		});
@@ -426,8 +415,8 @@ void TestSequentialWindow ()
 	}
 	assert (!fixture.torrent->SelectNextBlockToRequest (fixture.peerOwner, false));
 
-	auto torrent = Torrent::CreateV1 ("mixed", { { "a", 8192 }, { "b", 16384 }, { "c", 24576 },
-		{ "d", 16384 } }, MIN_PIECE_LENGTH, std::vector<Torrent::InfoHash> (4));
+	auto torrent = Torrent::CreateV1 ("mixed", { { "a", 8192 }, { "b", 16384 }, { "c", 24576 }, { "d", 16384 } },
+		MIN_PIECE_LENGTH, std::vector<Torrent::InfoHash> (4));
 	assert (torrent && torrent->SetFilePriorities ({ 0, 1, 2, 0 }));
 	Access::Sequential (*torrent);
 	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
@@ -680,8 +669,8 @@ std::shared_ptr<PeerConnection> PreparePipelinePeer (const std::shared_ptr<Torre
 {
 	torrent->SetStopped (false);
 	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
-	Access::Prepare (*peer, false, [&frames] (std::span<const uint8_t> bytes)
-		{ frames.emplace_back (bytes.begin (), bytes.end ()); });
+	Access::Prepare (*peer, false,
+		[&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); });
 	Access::SetInterested (*peer, true);
 	Access::SetMaxRequests (*peer, maxRequests);
 	return peer;
@@ -692,8 +681,7 @@ std::string ExtendedHandshake (int64_t reqq)
 	auto metadata = CreateDictionary ({ { "ut_metadata", CreateInteger (1) } });
 	auto requests = CreateInteger (reqq);
 	auto version = CreateByteString ("pipeline");
-	auto dictionary = CreateDictionary ({
-		{ "m", metadata }, { "reqq", requests }, { "v", version } });
+	auto dictionary = CreateDictionary ({ { "m", metadata }, { "reqq", requests }, { "v", version } });
 	return std::string (1, '\0') + dictionary;
 }
 
@@ -807,9 +795,8 @@ void TestPipelineIntegrationRampAndClamp ()
 	assert (frames.back ()[4] == eMessageTypeRequest);
 
 	// Negotiated reqq clamps and a changed handshake restarts slow start.
-	const std::array<std::pair<int64_t, size_t>, 7> reqqRows { {
-		{ -2, MIN_NUM_REQUESTS }, { 0, MIN_NUM_REQUESTS }, { 8, MIN_NUM_REQUESTS },
-		{ 17, 17 }, { 24, MAX_NUM_REQUESTS }, { 25, MAX_NUM_REQUESTS },
+	const std::array<std::pair<int64_t, size_t>, 7> reqqRows { { { -2, MIN_NUM_REQUESTS }, { 0, MIN_NUM_REQUESTS },
+		{ 8, MIN_NUM_REQUESTS }, { 17, 17 }, { 24, MAX_NUM_REQUESTS }, { 25, MAX_NUM_REQUESTS },
 		{ 100, MAX_NUM_REQUESTS } } };
 	for (const auto & [reqq, expected] : reqqRows)
 	{
@@ -947,16 +934,16 @@ void TestPipelineBudgetChargeInteraction ()
 	session.uploadSlots = 20;
 	LayeredTransferLimits layered;
 	layered.peerDownloadKiB = 1;
-	auto tunnel = std::make_shared<TorrentsTunnel> ("pipeline-budget", nullptr,
-		"/unused-authority", "", false, "", false, session, false, layered);
+	auto tunnel = std::make_shared<TorrentsTunnel> (
+		"pipeline-budget", nullptr, "/unused-authority", "", false, "", false, session, false, layered);
 	auto torrent = CreatePipelineTorrent (4);
 	Access::ConfigureTorrentLayers (*torrent, layered);
 	std::vector<std::vector<uint8_t>> frames;
 	torrent->SetStopped (false);
 	auto peerOwner = std::make_shared<PeerConnection> (tunnel, nullptr, torrent);
 	auto & peer = *peerOwner;
-	Access::Prepare (peer, false, [&frames] (std::span<const uint8_t> bytes)
-		{ frames.emplace_back (bytes.begin (), bytes.end ()); });
+	Access::Prepare (peer, false,
+		[&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); });
 	Access::SetInterested (peer, true);
 	Access::ConfigurePeerLayers (peer, layered);
 	Access::SetMaxRequests (peer, 4);

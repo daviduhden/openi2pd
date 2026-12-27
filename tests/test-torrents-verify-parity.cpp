@@ -248,7 +248,8 @@ size_t RunLocalVerification (Torrent & torrent)
 		assert (before.active && before.checked < before.total);
 		const auto epoch = piece.GetBlockEpoch ();
 		bool mismatch = false;
-		const bool valid = piece.VerifyPendingPayload (torrent.GetPieceFileFragments (index), epoch, stopping, &mismatch);
+		const bool valid
+			= piece.VerifyPendingPayload (torrent.GetPieceFileFragments (index), epoch, stopping, &mismatch);
 		assert (!torrent.ApplyVerification (before.generation, index, epoch + 1, valid, mismatch));
 		assert (torrent.ApplyVerification (before.generation, index, epoch, valid, mismatch));
 		assert (!torrent.ApplyVerification (before.generation, index, epoch, valid, mismatch));
@@ -519,8 +520,8 @@ static void TestTrackerPeerForms ()
 
 	// List of bare 32-byte hashes (Java TrackerInfo Case 2), with
 	// malformed and zero entries skipped individually.
-	const std::string byteList = "l" + Bytes (raw0) + Bytes ("short") + Bytes (std::string (32, '\0'))
-		+ Bytes (raw1) + "e";
+	const std::string byteList
+		= "l" + Bytes (raw0) + Bytes ("short") + Bytes (std::string (32, '\0')) + Bytes (raw1) + "e";
 	torrent.ParseTrackerResponse (4, Dict ({ { "peers", byteList } }));
 	assert (torrent.GetNumPeers (4) == 2);
 	assert (torrent.GetNonConnectedPeers (4).contains (
@@ -549,8 +550,8 @@ static void TestTrackerPeerForms ()
 		bytes[0] = static_cast<char> (marker);
 		std::array<uint8_t, i2p::data::IdentHash::len> digest { };
 		SHA256 (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size (), digest.data ());
-		return std::make_pair (bytes,
-			i2p::data::ByteStreamToBase64 (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ()));
+		return std::make_pair (
+			bytes, i2p::data::ByteStreamToBase64 (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ()));
 	};
 	const auto [destBytes0, dest0] = makeDestination (0x31);
 	const auto [destBytes1, dest1] = makeDestination (0x32);
@@ -764,15 +765,14 @@ static void TestExtendedHandshakeFieldTypes ()
 	{
 		auto torrent = MakeVerifiedTorrent ("handshake-size", false).torrent;
 		PeerConnection peer (nullptr, nullptr, torrent);
-		PeerExtendedHandshakeTestAccess::Parse (peer,
-			Dict ({ { "m", Dict ({ { "ut_metadata", "i1e" } }) }, { "metadata_size", invalid } }));
+		PeerExtendedHandshakeTestAccess::Parse (
+			peer, Dict ({ { "m", Dict ({ { "ut_metadata", "i1e" } }) }, { "metadata_size", invalid } }));
 		assert (PeerExtendedHandshakeTestAccess::RemoteMetadataSize (peer) == 0);
 	}
 	auto boundary = MakeVerifiedTorrent ("handshake-size-boundary", false).torrent;
 	PeerConnection accepted (nullptr, nullptr, boundary);
-	PeerExtendedHandshakeTestAccess::Parse (accepted,
-		Dict ({ { "m", Dict ({ { "ut_metadata", "i1e" } }) },
-			{ "metadata_size", "i1638400e" } }));
+	PeerExtendedHandshakeTestAccess::Parse (
+		accepted, Dict ({ { "m", Dict ({ { "ut_metadata", "i1e" } }) }, { "metadata_size", "i1638400e" } }));
 	assert (PeerExtendedHandshakeTestAccess::RemoteMetadataSize (accepted) == MAX_PEER_METADATA_SIZE);
 }
 
@@ -939,8 +939,7 @@ static void TestPeerBitfieldInitialization ()
 	// BITFIELD/HAVE_ALL cannot rewrite availability.
 	PeerConnection haveFirst (nullptr, nullptr, torrent);
 	PeerExtendedHandshakeTestAccess::Have (haveFirst, 1);
-	assert (haveFirst.IsRemoteBitfieldReceived () && !haveFirst.IsPieceAvailable (0)
-		&& haveFirst.IsPieceAvailable (1));
+	assert (haveFirst.IsRemoteBitfieldReceived () && !haveFirst.IsPieceAvailable (0) && haveFirst.IsPieceAvailable (1));
 	PeerExtendedHandshakeTestAccess::Bitfield (haveFirst, { 0x80 });
 	PeerExtendedHandshakeTestAccess::HaveAll (haveFirst);
 	assert (!haveFirst.IsPieceAvailable (0) && haveFirst.IsPieceAvailable (1));
@@ -957,8 +956,7 @@ static void TestPeerBitfieldInitialization ()
 	// bitfield arrives, and preserves the suggestion hint for request policy.
 	PeerConnection suggested (nullptr, nullptr, torrent);
 	PeerExtendedHandshakeTestAccess::Suggest (suggested, 1);
-	assert (suggested.IsRemoteBitfieldReceived () && !suggested.IsPieceAvailable (0)
-		&& suggested.IsPieceAvailable (1));
+	assert (suggested.IsRemoteBitfieldReceived () && !suggested.IsPieceAvailable (0) && suggested.IsPieceAvailable (1));
 	assert (suggested.ResetSuggestedPieceIndex () == 1 && suggested.ResetSuggestedPieceIndex () == -1);
 	PeerExtendedHandshakeTestAccess::Bitfield (suggested, { 0x80 });
 	PeerExtendedHandshakeTestAccess::HaveAll (suggested);

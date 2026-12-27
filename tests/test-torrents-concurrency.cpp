@@ -178,7 +178,8 @@ void TestTorrentTunnelStopCompletion ()
 		boost::asio::io_context service;
 		service.stop ();
 		auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
-		auto tunnel = std::make_shared<TorrentsTunnel> ("stop-stopped-service", destination, "/unused-torrents", "", false);
+		auto tunnel
+			= std::make_shared<TorrentsTunnel> ("stop-stopped-service", destination, "/unused-torrents", "", false);
 		assert (!tunnel->IsStopComplete ());
 		const auto started = std::chrono::steady_clock::now ();
 		tunnel->Stop ();

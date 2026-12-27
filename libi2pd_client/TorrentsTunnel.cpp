@@ -68,9 +68,9 @@ namespace torrents
 			using Identity = std::pair<uint64_t, uint64_t>;
 			std::error_code ec;
 			auto absolute = std::filesystem::absolute (root.empty () ? Path (".") : root, ec);
-			if (ec) return {};
+			if (ec) return { };
 			auto canonical = std::filesystem::weakly_canonical (absolute, ec);
-			if (ec || canonical.empty ()) return {};
+			if (ec || canonical.empty ()) return { };
 			auto key = std::make_shared<const Path> (std::move (canonical));
 			Identity id;
 #ifdef _WIN32
@@ -81,22 +81,23 @@ namespace torrents
 			{
 				const auto code = GetLastError ();
 				if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return key;
-				return {};
+				return { };
 			}
-			BY_HANDLE_FILE_INFORMATION info {};
+			BY_HANDLE_FILE_INFORMATION info { };
 			const bool ok = GetFileInformationByHandle (directory, &info) != 0;
 			CloseHandle (directory);
 			if (!ok || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-				|| (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
+				|| (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+				return { };
 			id = { info.dwVolumeSerialNumber, (uint64_t (info.nFileIndexHigh) << 32) | info.nFileIndexLow };
 #else
-			struct stat info {};
+			struct stat info { };
 			if (::lstat (absolute.c_str (), &info))
 			{
 				if (errno == ENOENT) return key;
-				return {};
+				return { };
 			}
-			if (!S_ISDIR (info.st_mode)) return {};
+			if (!S_ISDIR (info.st_mode)) return { };
 			id = { static_cast<uint64_t> (info.st_dev), static_cast<uint64_t> (info.st_ino) };
 #endif
 			static std::mutex mutex;
@@ -244,8 +245,7 @@ namespace torrents
 				}
 				const uint64_t next
 					= (static_cast<uint64_t> (pendingBytes + bytes) << 16) | static_cast<uint64_t> (frames + 1);
-				if (m_State.compare_exchange_weak (
-						state, next, std::memory_order_acq_rel, std::memory_order_relaxed))
+				if (m_State.compare_exchange_weak (state, next, std::memory_order_acq_rel, std::memory_order_relaxed))
 				{
 					m_Accepted.fetch_add (1, std::memory_order_relaxed);
 					return Reservation (self, bytes);
@@ -280,8 +280,7 @@ namespace torrents
 				if (!frames || pendingBytes < bytes) return;
 				const uint64_t next
 					= (static_cast<uint64_t> (pendingBytes - bytes) << 16) | static_cast<uint64_t> (frames - 1);
-				if (m_State.compare_exchange_weak (
-						state, next, std::memory_order_acq_rel, std::memory_order_relaxed))
+				if (m_State.compare_exchange_weak (state, next, std::memory_order_acq_rel, std::memory_order_relaxed))
 					return;
 			}
 		}
@@ -481,7 +480,8 @@ namespace torrents
 		ScheduleKeepAliveCheck ();
 		ScheduleStatusUpdate ();
 		const std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
-		boost::asio::post (GetService (), [owner, generation = m_TransferGeneration.load ()]
+		boost::asio::post (GetService (),
+			[owner, generation = m_TransferGeneration.load ()]
 			{
 				const auto self = owner.lock ();
 				if (!self || generation != self->m_TransferGeneration.load ()) return;
@@ -804,8 +804,8 @@ namespace torrents
 		{
 			std::lock_guard lock (m_TorrentsMutex);
 			// Failed or pending removals keep their names quarantined.
-			std::erase_if (m_PathLeases,
-				[this] (const auto & entry) { return !m_RemovingTorrents.contains (entry.first); });
+			std::erase_if (
+				m_PathLeases, [this] (const auto & entry) { return !m_RemovingTorrents.contains (entry.first); });
 		}
 		m_InboxEnabled = m_InboxError = m_InboxClose = false;
 		m_InboxCursor.reset ();
@@ -840,9 +840,10 @@ namespace torrents
 		if (ec || !std::filesystem::is_regular_file (status)) return { };
 		std::vector<uint8_t> bytes;
 		std::string error;
-		const bool ok = m_StorageWorker ? m_StorageWorker->ReadMetadata (path, bytes, error)
-			: ReadFileBoundedNoFollow (m_TorrentsDir, path,
-				file == SessionFile::Limits ? TransferLimits::RecordSize : 4, bytes, error);
+		const bool ok = m_StorageWorker
+			? m_StorageWorker->ReadMetadata (path, bytes, error)
+			: ReadFileBoundedNoFollow (
+				  m_TorrentsDir, path, file == SessionFile::Limits ? TransferLimits::RecordSize : 4, bytes, error);
 		if (!ok || bytes.empty ()) return { };
 		return std::string (bytes.begin (), bytes.end ());
 	}
@@ -853,8 +854,8 @@ namespace torrents
 		if (!self || content.empty ()) return { };
 		auto outcome = std::make_shared<std::atomic<int>> (0);
 		boost::asio::post (GetDiskIOService (),
-			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (),
-				outcome, file, content = std::move (content)]
+			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (), outcome, file,
+				content = std::move (content)]
 			{
 				auto tunnel = owner.lock ();
 				if (!tunnel || tunnel->m_Stopping || generation != tunnel->m_TransferGeneration.load ()) return;
@@ -865,13 +866,16 @@ namespace torrents
 					const auto path = SessionPath (file);
 					if (!path.empty ())
 						saved = tunnel->m_StorageWorker
-							? tunnel->m_StorageWorker->ReplaceMetadata (path,
-								  { reinterpret_cast<const uint8_t *> (content.data ()), content.size () }, error)
+							? tunnel->m_StorageWorker->ReplaceMetadata (
+								  path, { reinterpret_cast<const uint8_t *> (content.data ()), content.size () }, error)
 							: CreateDirectoriesWithinRootNoFollow (tunnel->m_TorrentsDir, path.parent_path ())
-								&& WriteFileAtomicNoFollow (tunnel->m_TorrentsDir, path, content.data (),
-									content.size (), error);
+								&& WriteFileAtomicNoFollow (
+									tunnel->m_TorrentsDir, path, content.data (), content.size (), error);
 				}
-				catch (...) { saved = false; }
+				catch (...)
+				{
+					saved = false;
+				}
 				outcome->store (saved ? 1 : -1);
 			});
 		return outcome;
@@ -1078,8 +1082,7 @@ namespace torrents
 										{
 											self->m_ApplyingRecovery = false;
 											self->m_MagnetRecoveryPause.clear ();
-											self->m_StartupRecoveryPending.store (
-												false, std::memory_order_release);
+											self->m_StartupRecoveryPending.store (false, std::memory_order_release);
 										});
 									const auto policy = startup && startup->empty ()
 										? std::optional { TorrentStartupPolicy { } }
@@ -1122,8 +1125,10 @@ namespace torrents
 									{
 										auto slots = self->ReserveCatalog (std::string_view (
 											reinterpret_cast<const char *> (catalog.data ()), catalog.size ()));
-										if (slots) self->PublishCatalog (std::move (*slots), true);
-										else self->m_CatalogError = true;
+										if (slots)
+											self->PublishCatalog (std::move (*slots), true);
+										else
+											self->m_CatalogError = true;
 									}
 									self->m_StartupRecoveryPending.store (false, std::memory_order_release);
 									for (const auto & torrent : self->GetTorrents ())
@@ -1275,7 +1280,11 @@ namespace torrents
 			while (held) registry->names.erase (names[--held]);
 		}
 
-		enum class Kind { State, Payload };
+		enum class Kind
+		{
+			State,
+			Payload
+		};
 		bool Acquire (const Path & base, Kind kind)
 		{
 			auto key = std::filesystem::absolute (base).lexically_normal ();
@@ -1288,16 +1297,18 @@ namespace torrents
 			if (text.size () > static_cast<size_t> (std::numeric_limits<int>::max ())) return false;
 			const auto length = static_cast<int> (text.size ());
 			std::wstring folded (text.size (), L'\0');
-			if (LCMapStringEx (LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, text.data (), length,
-					folded.data (), length, nullptr, nullptr, 0) != length) return false;
+			if (LCMapStringEx (LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, text.data (), length, folded.data (), length,
+					nullptr, nullptr, 0)
+				!= length)
+				return false;
 			key = std::move (folded);
-			if (key.filename () == L".OPENI2PD-STATE"
-				|| key.filename ().native ().starts_with (L".OPENI2PD-PENDING-")) return false;
+			if (key.filename () == L".OPENI2PD-STATE" || key.filename ().native ().starts_with (L".OPENI2PD-PENDING-"))
+				return false;
 			constexpr std::array dataSuffixes = { L"", L".PART", L".TORRENT", L".RESUME" };
 			constexpr std::array stateSuffixes = { L".STATE", L".MAGNET" };
 #else
-			if (key.filename () == ".openi2pd-state"
-				|| key.filename ().native ().starts_with (".openi2pd-pending-")) return false;
+			if (key.filename () == ".openi2pd-state" || key.filename ().native ().starts_with (".openi2pd-pending-"))
+				return false;
 			constexpr std::array dataSuffixes = { "", ".part", ".torrent", ".resume" };
 			constexpr std::array stateSuffixes = { ".state", ".magnet" };
 #endif
@@ -1360,7 +1371,8 @@ namespace torrents
 	{
 		if (path.empty ()) return "";
 		auto relative = path.lexically_relative (m_TorrentsDir);
-		const bool safe = !relative.empty () && !relative.is_absolute () && relative != "." && *relative.begin () != "..";
+		const bool safe
+			= !relative.empty () && !relative.is_absolute () && relative != "." && *relative.begin () != "..";
 		// The Windows narrow encoding need not be UTF-8.
 		const auto utf8 = (safe ? relative : path.filename ()).generic_u8string ();
 		std::string label (reinterpret_cast<const char *> (utf8.data ()), utf8.size ());
@@ -1375,7 +1387,8 @@ namespace torrents
 	bool TorrentsTunnel::SaveTorrentFile (std::shared_ptr<Torrent> torrent, const std::string & content)
 	{
 		if (!torrent || torrent->IsRemoved () || torrent->GetFullPath ().empty ()
-			|| FindTorrent (torrent->GetInfoHash ()) != torrent) return false;
+			|| FindTorrent (torrent->GetInfoHash ()) != torrent)
+			return false;
 		auto torrentFilePath = torrent->GetFullPath ();
 		torrentFilePath += ".torrent";
 		if (!IsContainedPath (torrentFilePath, false))
@@ -1404,8 +1417,14 @@ namespace torrents
 		{
 			// A later magnet cleanup failure cannot roll back an
 			// acknowledged metainfo replacement.
-			try { RecordResolvedPersistence (torrent, true); }
-			catch (...) { LogPrint (eLogWarning, "TorrentsTunnel: Magnet cleanup deferred"); }
+			try
+			{
+				RecordResolvedPersistence (torrent, true);
+			}
+			catch (...)
+			{
+				LogPrint (eLogWarning, "TorrentsTunnel: Magnet cleanup deferred");
+			}
 		}
 		return saved;
 	}
@@ -1436,8 +1455,7 @@ namespace torrents
 		payloadFactory = std::move (factory);
 	}
 
-	TorrentsTunnel::TorrentInitPlan TorrentsTunnel::BuildTorrentInitPlan (
-		const std::shared_ptr<Torrent> & torrent)
+	TorrentsTunnel::TorrentInitPlan TorrentsTunnel::BuildTorrentInitPlan (const std::shared_ptr<Torrent> & torrent)
 	{
 		TorrentInitPlan plan;
 		if (!torrent) return plan;
@@ -1776,14 +1794,15 @@ namespace torrents
 			plan.generation = m_TransferGeneration.load (std::memory_order_acquire);
 			plan.error = true;
 		}
-		const auto owner = std::weak_ptr<TorrentsTunnel> (
-			std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ()));
+		const auto owner
+			= std::weak_ptr<TorrentsTunnel> (std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ()));
 		try
 		{
-			boost::asio::post (GetService (), [owner, torrent, plan = std::move (plan)] () mutable
-			{
-				if (auto tunnel = owner.lock ()) tunnel->CommitTorrentInitPlan (torrent, std::move (plan));
-			});
+			boost::asio::post (GetService (),
+				[owner, torrent, plan = std::move (plan)] () mutable
+				{
+					if (auto tunnel = owner.lock ()) tunnel->CommitTorrentInitPlan (torrent, std::move (plan));
+				});
 		}
 		catch (const std::exception &)
 		{
@@ -1827,8 +1846,8 @@ namespace torrents
 			return;
 		}
 
-		const auto owner = std::weak_ptr<TorrentsTunnel> (
-			std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ()));
+		const auto owner
+			= std::weak_ptr<TorrentsTunnel> (std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ()));
 		const auto queueResumeCleanup = [this, owner, torrent, hash, generation = plan.generation,
 											relativeResume = plan.relativeResumePath] (bool complete)
 		{
@@ -1836,8 +1855,7 @@ namespace torrents
 			try
 			{
 				boost::asio::post (GetDiskIOService (),
-					[owner, relativeResume, hash, generation, complete,
-						instance = std::weak_ptr<Torrent> (torrent)] ()
+					[owner, relativeResume, hash, generation, complete, instance = std::weak_ptr<Torrent> (torrent)] ()
 					{
 						auto active = owner.lock ();
 						auto current = instance.lock ();
@@ -1851,9 +1869,10 @@ namespace torrents
 							? active->m_StorageWorker->RemoveMetadata (relativeResume, removeError)
 							: RemoveFileNoFollow (active->m_TorrentsDir, relativeResume, removeError);
 						if (!removed && !removeError.empty ())
-							LogPrint (eLogWarning, complete
-								? "TorrentsTunnel: Resume removal failed: "
-								: "TorrentsTunnel: Can't remove invalid resume file: ", removeError);
+							LogPrint (eLogWarning,
+								complete ? "TorrentsTunnel: Resume removal failed: "
+										 : "TorrentsTunnel: Can't remove invalid resume file: ",
+								removeError);
 					});
 			}
 			catch (const std::exception &)
@@ -1919,8 +1938,7 @@ namespace torrents
 				scratch = m_PieceScratch;
 			}
 			const bool adopted = scratch && scratch == plan.scratch;
-			if (plan.scratchCreated && plan.scratch && !adopted)
-				releaseUnusedScratch (std::move (plan.scratch));
+			if (plan.scratchCreated && plan.scratch && !adopted) releaseUnusedScratch (std::move (plan.scratch));
 			if (scratch)
 				for (size_t i = 0; i < torrent->GetNumPieces (); ++i)
 					torrent->GetPiece (static_cast<int> (i)).SetScratch (scratch);
@@ -2195,93 +2213,114 @@ namespace torrents
 		auto wanted = torrent->SelectedStorageBytes ();
 		torrent->m_CapacityPending = true;
 		auto rollback = i2p::modern::ScopeExit ([&] { torrent->m_CapacityPending = false; });
-		boost::asio::post (GetDiskIOService (), [owner, active, torrent, wanted = std::move (wanted)]
-		{
-			auto self = owner.lock ();
-			if (!self || !active ()) return;
-			bool deficit = false, failed = false;
-			try
+		boost::asio::post (GetDiskIOService (),
+			[owner, active, torrent, wanted = std::move (wanted)]
 			{
-				uint64_t needed = 0;
-				std::vector<std::pair<std::filesystem::path, size_t>> missing;
-				const auto & files = torrent->GetFiles ();
-				for (size_t i = 0; i < files.size (); ++i)
+				auto self = owner.lock ();
+				if (!self || !active ()) return;
+				bool deficit = false, failed = false;
+				try
 				{
-					if (files[i]->IsPadding ()) continue;
-					const auto length = files[i]->GetFileLength ();
-					if (!wanted[i] && length) continue;
-					auto path = files[i]->GetFullFilePath ();
-					if (!self->IsContainedPath (path, false)) { failed = true; break; }
-					if (!std::filesystem::exists (path))
+					uint64_t needed = 0;
+					std::vector<std::pair<std::filesystem::path, size_t>> missing;
+					const auto & files = torrent->GetFiles ();
+					for (size_t i = 0; i < files.size (); ++i)
 					{
-						path += ".part";
-						if (!self->IsContainedPath (path, false)) { failed = true; break; }
+						if (files[i]->IsPadding ()) continue;
+						const auto length = files[i]->GetFileLength ();
+						if (!wanted[i] && length) continue;
+						auto path = files[i]->GetFullFilePath ();
+						if (!self->IsContainedPath (path, false))
+						{
+							failed = true;
+							break;
+						}
 						if (!std::filesystem::exists (path))
 						{
-							needed += wanted[i];
-							missing.emplace_back (std::move (path), length);
-							continue;
+							path += ".part";
+							if (!self->IsContainedPath (path, false))
+							{
+								failed = true;
+								break;
+							}
+							if (!std::filesystem::exists (path))
+							{
+								needed += wanted[i];
+								missing.emplace_back (std::move (path), length);
+								continue;
+							}
 						}
-					}
-					// Sparse extension is not allocated storage.
-					uint64_t allocated = std::filesystem::file_size (path);
+						// Sparse extension is not allocated storage.
+						uint64_t allocated = std::filesystem::file_size (path);
 #ifndef _WIN32
-					struct stat status { };
-					if (!::lstat (path.c_str (), &status) && status.st_blocks >= 0)
-						allocated = std::min<uint64_t> (allocated, static_cast<uint64_t> (status.st_blocks) * 512);
+						struct stat status { };
+						if (!::lstat (path.c_str (), &status) && status.st_blocks >= 0)
+							allocated = std::min<uint64_t> (allocated, static_cast<uint64_t> (status.st_blocks) * 512);
 #endif
-					if (allocated < wanted[i]) needed += wanted[i] - allocated;
-				}
-				std::optional<uint64_t> available;
-				if (self->m_StorageWorker)
-				{
-					available = self->m_StorageWorker->AvailableBytes ();
-					// Compare only complete MiB. A partial MiB
-					// is not proof of a shortfall.
-					needed = (needed >> 20) << 20;
-				}
-				else
-				{
-					std::error_code ec;
-					const auto space = std::filesystem::space (self->m_TorrentsDir, ec);
-					if (!ec && space.available != std::numeric_limits<uintmax_t>::max ()) available = space.available;
-				}
-				deficit = Torrent::InsufficientSpace (needed, available);
-				if (!failed && !deficit)
-					for (const auto & [path, size] : missing)
-					{
-						if (!active ()) return;
-						if (!self->CreateAndReserveFile (path, size)) { failed = true; break; }
+						if (allocated < wanted[i]) needed += wanted[i] - allocated;
 					}
-			}
-			catch (...) { failed = true; }
-			boost::asio::post (self->GetService (), [owner, active, torrent, deficit, failed]
-			{
-				auto live = owner.lock ();
-				if (!live || !active ()) return;
-				torrent->m_CapacityPending = false;
-				if (std::exchange (torrent->m_CapacityAgain, false))
-					return live->QueueCapacityCheck (torrent);
-				torrent->m_SpaceDeficit = deficit || failed;
-				const bool announce = std::exchange (torrent->m_AnnounceAfterCapacity, false);
-				auto state = live->m_AdminState.find (torrent->GetInfoHash ());
-				const bool initial = state != live->m_AdminState.end () && state->second.initialDiscoveryPending;
-				if (deficit || failed)
-				{
-					if (initial) torrent->SetStopped (true);
-					else if (!torrent->IsStopped ()) live->StopTorrent (torrent);
-					LogPrint (eLogWarning, deficit ? "Torrents: Insufficient payload space"
-												   : "Torrents: Payload preparation failed");
-					return;
+					std::optional<uint64_t> available;
+					if (self->m_StorageWorker)
+					{
+						available = self->m_StorageWorker->AvailableBytes ();
+						// Compare only complete MiB. A partial MiB
+						// is not proof of a shortfall.
+						needed = (needed >> 20) << 20;
+					}
+					else
+					{
+						std::error_code ec;
+						const auto space = std::filesystem::space (self->m_TorrentsDir, ec);
+						if (!ec && space.available != std::numeric_limits<uintmax_t>::max ())
+							available = space.available;
+					}
+					deficit = Torrent::InsufficientSpace (needed, available);
+					if (!failed && !deficit)
+						for (const auto & [path, size] : missing)
+						{
+							if (!active ()) return;
+							if (!self->CreateAndReserveFile (path, size))
+							{
+								failed = true;
+								break;
+							}
+						}
 				}
-				if (torrent->IsStopped ()) return;
-				if (initial)
-					live->DiscoverAddedTorrent (torrent);
-				else if (announce)
-					live->RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
-				for (const auto & peer : torrent->GetConnections ()) peer->RefreshFileSelection ();
+				catch (...)
+				{
+					failed = true;
+				}
+				boost::asio::post (self->GetService (),
+					[owner, active, torrent, deficit, failed]
+					{
+						auto live = owner.lock ();
+						if (!live || !active ()) return;
+						torrent->m_CapacityPending = false;
+						if (std::exchange (torrent->m_CapacityAgain, false)) return live->QueueCapacityCheck (torrent);
+						torrent->m_SpaceDeficit = deficit || failed;
+						const bool announce = std::exchange (torrent->m_AnnounceAfterCapacity, false);
+						auto state = live->m_AdminState.find (torrent->GetInfoHash ());
+						const bool initial
+							= state != live->m_AdminState.end () && state->second.initialDiscoveryPending;
+						if (deficit || failed)
+						{
+							if (initial)
+								torrent->SetStopped (true);
+							else if (!torrent->IsStopped ())
+								live->StopTorrent (torrent);
+							LogPrint (eLogWarning,
+								deficit ? "Torrents: Insufficient payload space"
+										: "Torrents: Payload preparation failed");
+							return;
+						}
+						if (torrent->IsStopped ()) return;
+						if (initial)
+							live->DiscoverAddedTorrent (torrent);
+						else if (announce)
+							live->RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+						for (const auto & peer : torrent->GetConnections ()) peer->RefreshFileSelection ();
+					});
 			});
-		});
 		rollback.dismiss ();
 	}
 
@@ -2562,7 +2601,8 @@ namespace torrents
 						{
 							auto self = weakSelf.lock ();
 							if (!self || self->m_Stopping || torrent->IsRemoved ()
-								|| self->FindTorrent (hash) != torrent || torrent->Verification ().generation != generation)
+								|| self->FindTorrent (hash) != torrent
+								|| torrent->Verification ().generation != generation)
 								return;
 							// Selection can change while persistence is running.
 							// Its priority vectors belong to this service thread.
@@ -2582,8 +2622,7 @@ namespace torrents
 			{
 				auto retire = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (generation); });
 				auto self = weakSelf.lock ();
-				if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent)
-					return;
+				if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent) return;
 				const auto job = torrent->Verification ();
 				if (!job.active || job.generation != generation) return;
 				Piece & piece = torrent->GetPiece (index);
@@ -2695,16 +2734,17 @@ namespace torrents
 		if (page.section != PageSection::List || page.torrentId || page.limit == 0 || page.limit > 16
 			|| (order != "id" && order != "name" && order != "size" && order != "status" && order != "progress"
 				&& order != "ratio" && order != "down" && order != "up" && order != "peers")
-			|| page.filter.size () > 256 || std::ranges::any_of (page.filter,
-				[] (unsigned char c) { return c < 32 || c == 127; })) return false;
+			|| page.filter.size () > 256
+			|| std::ranges::any_of (page.filter, [] (unsigned char c) { return c < 32 || c == 127; }))
+			return false;
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		OrderedList * list = nullptr;
 		if (page.cursor)
 		{
 			if (!page.filter.empty () || !page.revision) return false;
 			for (auto & current : m_OrderedLists)
-				if (current.cursor == page.cursor && current.revision == page.revision
-					&& now - current.created < 120 && order == current.order && page.descending == current.descending)
+				if (current.cursor == page.cursor && current.revision == page.revision && now - current.created < 120
+					&& order == current.order && page.descending == current.descending)
 					list = &current;
 		}
 		else
@@ -2726,8 +2766,7 @@ namespace torrents
 				if (m_TorrentsByID.size () > 8192) return false;
 				next.revision = m_ListRevision;
 				owners.reserve (m_TorrentsByID.size ());
-				for (const auto & [id, weak] : m_TorrentsByID)
-					owners.emplace_back (id, weak.lock ());
+				for (const auto & [id, weak] : m_TorrentsByID) owners.emplace_back (id, weak.lock ());
 			}
 			struct Key
 			{
@@ -2758,15 +2797,22 @@ namespace torrents
 					nameBudget -= name.size ();
 					auto folded = lower (std::string (name));
 					if (!filter.empty () && folded.find (filter) == std::string::npos
-						&& ToHexString (torrent->GetInfoHash ()).find (filter) == std::string::npos) continue;
+						&& ToHexString (torrent->GetInfoHash ()).find (filter) == std::string::npos)
+						continue;
 					if (order == "name") key.text = std::move (folded);
 				}
-				if (order == "id") key.value = static_cast<uint64_t> (id);
-				else if (order == "size") key.value = torrent->GetLength ();
-				else if (order == "status") key.text = TorrentStatusToken (torrent->GetStatus ());
-				else if (order == "down") key.value = torrent->GetDownloadRate ();
-				else if (order == "up") key.value = torrent->GetUploadRate ();
-				else if (order == "peers") key.value = torrent->GetConnections ().size ();
+				if (order == "id")
+					key.value = static_cast<uint64_t> (id);
+				else if (order == "size")
+					key.value = torrent->GetLength ();
+				else if (order == "status")
+					key.text = TorrentStatusToken (torrent->GetStatus ());
+				else if (order == "down")
+					key.value = torrent->GetDownloadRate ();
+				else if (order == "up")
+					key.value = torrent->GetUploadRate ();
+				else if (order == "peers")
+					key.value = torrent->GetConnections ().size ();
 				else if (order == "ratio")
 				{
 					const auto down = torrent->GetDownloaded ();
@@ -2778,18 +2824,21 @@ namespace torrents
 					if (units > progressBudget) return false;
 					progressBudget -= units;
 					const auto wanted = torrent->GetSelectedWantedBytes ();
-					key.fraction = wanted ? std::min (1.0, static_cast<double> (torrent->GetSelectedVerifiedBytes ())
-						/ static_cast<double> (wanted)) : (torrent->IsComplete () ? 1.0 : 0.0);
+					key.fraction = wanted
+						? std::min (1.0,
+							  static_cast<double> (torrent->GetSelectedVerifiedBytes ()) / static_cast<double> (wanted))
+						: (torrent->IsComplete () ? 1.0 : 0.0);
 				}
 				keys.push_back (std::move (key));
 			}
-			std::ranges::sort (keys, [&page] (const Key & a, const Key & b)
-			{
-				const auto left = std::tie (a.text, a.value, a.fraction);
-				const auto right = std::tie (b.text, b.value, b.fraction);
-				if (left == right) return a.id < b.id;
-				return page.descending ? right < left : left < right;
-			});
+			std::ranges::sort (keys,
+				[&page] (const Key & a, const Key & b)
+				{
+					const auto left = std::tie (a.text, a.value, a.fraction);
+					const auto right = std::tie (b.text, b.value, b.fraction);
+					if (left == right) return a.id < b.id;
+					return page.descending ? right < left : left < right;
+				});
 			next.ids.reserve (keys.size ());
 			for (const auto & key : keys) next.ids.push_back (key.id);
 			next.cursor = NextPageRevision ();
@@ -2826,16 +2875,14 @@ namespace torrents
 		{
 			// Slot numbers are reusable. Authorize the complete
 			// selection against one live tracker generation.
-			if (page.section != PageSection::Trackers || !page.revision || page.offset
-				|| page.magnetSlots.size () > 16) return snapshot;
-			auto torrent = FindTorrentByID (page.torrentId);
-			if (!torrent || torrent->m_TrackerRevision != page.revision || EditingTrackers (torrent))
+			if (page.section != PageSection::Trackers || !page.revision || page.offset || page.magnetSlots.size () > 16)
 				return snapshot;
+			auto torrent = FindTorrentByID (page.torrentId);
+			if (!torrent || torrent->m_TrackerRevision != page.revision || EditingTrackers (torrent)) return snapshot;
 			std::vector<std::string> urls;
 			for (auto slot : page.magnetSlots)
 			{
-				if (!slot || slot > m_Trackers.size () || !IsTorrentTracker (slot - 1, *torrent))
-					return snapshot;
+				if (!slot || slot > m_Trackers.size () || !IsTorrentTracker (slot - 1, *torrent)) return snapshot;
 				auto endpoint = GetTrackerAnnounce (slot - 1);
 				if (!ResolveCatalogTracker (endpoint, false)) return snapshot;
 				urls.push_back (std::move (endpoint));
@@ -2943,8 +2990,10 @@ namespace torrents
 					if (!snapshot.session.minEffective || bound < snapshot.session.minEffective)
 						snapshot.session.minEffective = bound;
 					snapshot.session.maxEffective = std::max (snapshot.session.maxEffective, bound);
-					if (torrent->IsStopped ()) ++snapshot.session.paused;
-					else ++snapshot.session.active;
+					if (torrent->IsStopped ())
+						++snapshot.session.paused;
+					else
+						++snapshot.session.active;
 					if (page.section == PageSection::List && snapshot.page.Includes (index))
 						selected.emplace_back (id, torrent);
 					++index;
@@ -3081,8 +3130,8 @@ namespace torrents
 					auto host = source->host;
 					if (source->port != 80) host += ":" + std::to_string (source->port);
 					const auto retry = item.retry->load ();
-					info.webSources.push_back ({ static_cast<uint32_t> (index + 1), std::move (host),
-						retry > seconds ? retry - seconds : 0 });
+					info.webSources.push_back (
+						{ static_cast<uint32_t> (index + 1), std::move (host), retry > seconds ? retry - seconds : 0 });
 				}
 			}
 			const auto fileTotal = torrent->GetFiles ().size ();
@@ -3136,8 +3185,9 @@ namespace torrents
 					TorrentPeerInfo peer { };
 					auto ident = connection->GetRemoteIdentHash ();
 					if (ident) peer.ident = ident->ToBase64 ();
-					peer.client = connection->GetRemoteName ().empty () ? PeerClientName (connection->GetRemotePeerID ())
-																		: std::string (connection->GetRemoteName ());
+					peer.client = connection->GetRemoteName ().empty ()
+						? PeerClientName (connection->GetRemotePeerID ())
+						: std::string (connection->GetRemoteName ());
 					peer.flags = PeerFlags (*connection);
 					const auto & bitfield = connection->GetRemoteBitfield ();
 					peer.progress = bitfield.size ()
@@ -3163,8 +3213,8 @@ namespace torrents
 					TorrentTrackerInfo tracker { };
 					const auto address = GetTrackerAnnounce (trackerID);
 					tracker.announce = TrackerLabel (address);
-					tracker.shareable = !info.trackerPending && !info.magnet.empty ()
-						&& CanShareTracker (*torrent, address);
+					tracker.shareable
+						= !info.trackerPending && !info.magnet.empty () && CanShareTracker (*torrent, address);
 					tracker.slot = static_cast<uint32_t> (trackerID + 1);
 					tracker.primary = !torrent->GetAnnounce ().empty ()
 						&& i2p::http::URL (torrent->GetAnnounce ()).to_string () == address;
@@ -3177,7 +3227,8 @@ namespace torrents
 					tracker.lastAnnounce = torrent->GetLastTrackerUpdateTime (trackerID);
 					auto nextRequestTime = torrent->GetNextTrackerRequestTime (trackerID);
 					tracker.nextAnnounce
-						= (nextRequestTime > nowMonotonic ? nowEpoch + (nextRequestTime - nowMonotonic) : nowEpoch) / 1000;
+						= (nextRequestTime > nowMonotonic ? nowEpoch + (nextRequestTime - nowMonotonic) : nowEpoch)
+						/ 1000;
 					info.trackers.push_back (std::move (tracker));
 				}
 			}
@@ -3396,8 +3447,10 @@ namespace torrents
 					fail ("missing");
 					continue;
 				}
-				if (m_Stopping || (torrent->IsValid () && (!m_AdminState.contains (torrent->GetInfoHash ())
-					|| !m_AdminState.at (torrent->GetInfoHash ()).loaded)))
+				if (m_Stopping
+					|| (torrent->IsValid ()
+						&& (!m_AdminState.contains (torrent->GetInfoHash ())
+							|| !m_AdminState.at (torrent->GetInfoHash ()).loaded)))
 				{
 					fail ("busy");
 					continue;
@@ -3410,7 +3463,8 @@ namespace torrents
 						result.outcomes.emplace_back (id, "unchanged");
 						continue;
 					}
-					if (stop) StopTorrent (torrent);
+					if (stop)
+						StopTorrent (torrent);
 					else
 					{
 						ResumeWithCapacity (torrent);
@@ -3485,11 +3539,13 @@ namespace torrents
 					uint64_t slot = torrent->m_WebSelection + 1;
 					if (action.starts_with ("web-select ") && !number (std::string_view (action).substr (11), slot))
 						return { false, "invalid web source", command.torrentId };
-					if (enable && (torrent->IsPrivate () || torrent->IsRemoved () || !slot
-						|| slot > torrent->m_WebSources.size ()))
+					if (enable
+						&& (torrent->IsPrivate () || torrent->IsRemoved () || !slot
+							|| slot > torrent->m_WebSources.size ()))
 						return { false, "no I2P web seed", command.torrentId };
 					const auto next = NextPageRevision ();
-					std::erase_if (m_WebQueue, [&torrent, enable] (const auto & weak)
+					std::erase_if (m_WebQueue,
+						[&torrent, enable] (const auto & weak)
 						{
 							auto entry = weak.lock ();
 							return !entry || entry->IsRemoved () || (!enable && entry == torrent);
@@ -3502,7 +3558,8 @@ namespace torrents
 					// Retire the exact old reader and lease before
 					// granting authority to another source.
 					if ((!enable || slot != torrent->m_WebSelection + 1) && m_WebBlock
-						&& m_WebBlock->torrent == torrent) CancelWebBlock (false);
+						&& m_WebBlock->torrent == torrent)
+						CancelWebBlock (false);
 					if (enable) torrent->m_WebSelection = static_cast<size_t> (slot - 1);
 					torrent->m_WebEnabled = enable;
 					torrent->m_PolicyRevision = next;
@@ -3521,8 +3578,8 @@ namespace torrents
 					const auto split = fields.find (' ');
 					uint64_t id = 0, rating = 0;
 					if (torrent->IsPrivate () || split == std::string_view::npos
-						|| !number (fields.substr (0, split), id) || !id
-						|| !number (fields.substr (split + 1), rating) || rating > 5
+						|| !number (fields.substr (0, split), id) || !id || !number (fields.substr (split + 1), rating)
+						|| rating > 5
 						|| !torrent->GetCommentStore ().SetLocalRating (id, static_cast<uint8_t> (rating)))
 						return { false, "visible local comment and rating 0-5 required", command.torrentId };
 					torrent->PublishComments ();
@@ -3562,7 +3619,8 @@ namespace torrents
 			}
 			else if (command.kind == TorrentCommandKind::FilePriority)
 			{
-				if (command.fileRevision && (command.fileRevision != torrent->m_FileRevision
+				if (command.fileRevision
+					&& (command.fileRevision != torrent->m_FileRevision
 						|| torrent->m_PageFileCount != torrent->GetFiles ().size ()))
 					return { false, "stale file page", command.torrentId, true };
 				if (!command.filePriorities.empty () || command.fileFolder)
@@ -3638,8 +3696,7 @@ namespace torrents
 					(void)torrent->SetCreatedBy (previous);
 				return { false, "torrent metadata cannot be rewritten safely", command.torrentId };
 			}
-			std::weak_ptr<TorrentsTunnel> owner
-				= std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
+			std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
 			const auto generation = m_TransferGeneration.load ();
 			boost::asio::post (GetDiskIOService (),
 				[owner, generation, torrent, content = std::move (content)] ()
@@ -3710,8 +3767,7 @@ namespace torrents
 	{
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		if (m_FetchExpiry && now >= m_FetchExpiry) ClearFetch ();
-		if (!command.policyRevision || command.policyRevision != m_Fetch.job)
-			return { false, "stale import", 0 };
+		if (!command.policyRevision || command.policyRevision != m_Fetch.job) return { false, "stale import", 0 };
 		if (command.kind != TorrentCommandKind::Fetch)
 		{
 			if (command.kind == TorrentCommandKind::FetchCancel)
@@ -3740,7 +3796,8 @@ namespace torrents
 			auto reader = std::make_shared<TorrentHttpReader> (GetService ());
 			m_FetchReader = reader;
 			std::weak_ptr<TorrentsTunnel> weak = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
-			reader->Start (*this, *resource, [weak, job] (std::string bytes)
+			reader->Start (*this, *resource,
+				[weak, job] (std::string bytes)
 				{
 					if (auto self = weak.lock ()) self->PreviewMetadata (job, std::move (bytes));
 				});
@@ -3760,10 +3817,8 @@ namespace torrents
 		// Creation metadata and web seeds are validated at admission,
 		// before queueing any disk hashing or publishing a job. Errors stay
 		// generic and never echo the supplied comment, created-by or URLs.
-		if (!IsValidTorrentMetaText (command.createComment, 1024))
-			return { false, "invalid creation comment", 0 };
-		if (!IsValidTorrentMetaText (command.createCreatedBy, 255))
-			return { false, "invalid creation created-by", 0 };
+		if (!IsValidTorrentMetaText (command.createComment, 1024)) return { false, "invalid creation comment", 0 };
+		if (!IsValidTorrentMetaText (command.createCreatedBy, 255)) return { false, "invalid creation created-by", 0 };
 		if (!IsValidTorrentCreationWebSeeds (command.createWebSeeds, command.createPrivate))
 			return { false, "invalid creation web seeds", 0 };
 		std::filesystem::path relative { std::string (source) };
@@ -3848,7 +3903,8 @@ namespace torrents
 								self->m_Creation.torrentId = id;
 								self->m_Creation.message = torrent && id
 									? "torrent created; metainfo persistence queued"
-									: locationFailure ? "Torrent storage location unavailable" : "unable to add created torrent";
+									: locationFailure ? "Torrent storage location unavailable"
+													  : "unable to add created torrent";
 							}
 							catch (...)
 							{
@@ -3867,8 +3923,7 @@ namespace torrents
 	}
 
 	template <typename F>
-	static std::invoke_result_t<F &> RunAddOnService (
-		const std::shared_ptr<TorrentsTunnel> & self, F && operation)
+	static std::invoke_result_t<F &> RunAddOnService (const std::shared_ptr<TorrentsTunnel> & self, F && operation)
 	{
 		auto promise = std::make_shared<std::promise<std::invoke_result_t<F &>>> ();
 		auto future = promise->get_future ();
@@ -3906,7 +3961,8 @@ namespace torrents
 	{
 		auto self = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		std::string content (torrentFileContent);
-		return RunAddOnService (self, [self, content = std::move (content)] () { return self->ImportOnService (content); });
+		return RunAddOnService (
+			self, [self, content = std::move (content)] () { return self->ImportOnService (content); });
 	}
 
 	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddMagnetFromRpc (std::string_view magnet)
@@ -4059,16 +4115,14 @@ namespace torrents
 		if (!CanDiscoverTorrent (torrent)) return false;
 		// Java PeerCoordinator keeps two connection slots free for
 		// ordinary peers and skips checking storage.
-		if (PeerRoom (*torrent) <= 2 || CountPeerHandlers () + m_PendingDials.size () >= MAX_TOTAL_PEERS)
-			return false;
+		if (PeerRoom (*torrent) <= 2 || CountPeerHandlers () + m_PendingDials.size () >= MAX_TOTAL_PEERS) return false;
 		auto state = m_CommentDiscovery.find (torrent->GetInfoHash ());
 		if (state == m_CommentDiscovery.end () || !state->second.lastRequested) return true;
 		if (nowSeconds < state->second.lastRequested) return false;
 		return nowSeconds - state->second.lastRequested >= COMMENT_DISCOVERY_INTERVAL;
 	}
 
-	void TorrentsTunnel::MarkCommentDiscoveryRequested (
-		const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds)
+	void TorrentsTunnel::MarkCommentDiscoveryRequested (const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds)
 	{
 		if (!torrent) return;
 		auto & state = m_CommentDiscovery[torrent->GetInfoHash ()];
@@ -4076,8 +4130,7 @@ namespace torrents
 		state.unsupported = 0;
 	}
 
-	void TorrentsTunnel::NoteCommentDiscoveryUnsupported (
-		const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds)
+	void TorrentsTunnel::NoteCommentDiscoveryUnsupported (const std::shared_ptr<Torrent> & torrent, uint64_t nowSeconds)
 	{
 		if (!torrent || !torrent->IsComplete () || torrent->IsPrivate () || torrent->IsStopped ()
 			|| torrent->IsRemoved () || !torrent->GetCommentStore ().IsEnabled ())
@@ -4122,8 +4175,7 @@ namespace torrents
 			});
 	}
 
-	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddMagnet (
-		std::string_view magnet, bool * duplicate)
+	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddMagnet (std::string_view magnet, bool * duplicate)
 	{
 		if (duplicate) *duplicate = false;
 		if (m_Stopping) return { nullptr, 0 };
@@ -4427,8 +4479,9 @@ namespace torrents
 						}
 						file->Close ();
 						const auto name = file->GetFullFilePath ().lexically_relative (self->m_TorrentsDir);
-						if (!IsSafeRelativePath (name) || (torrent->IsSingleFile () ? name != relative
-								: !IsPathLexicallyWithinRoot (relative, name)))
+						if (!IsSafeRelativePath (name)
+							|| (torrent->IsSingleFile () ? name != relative
+														 : !IsPathLexicallyWithinRoot (relative, name)))
 						{
 							cleanupFailed = true;
 							continue;
@@ -4758,7 +4811,8 @@ namespace torrents
 		Fault * freeSlot = nullptr;
 		for (auto & fault : faults)
 		{
-			if (!fault.strikes) freeSlot = &fault;
+			if (!fault.strikes)
+				freeSlot = &fault;
 			else if (fault.peer == peer)
 			{
 				fault.strikes = std::min (6u, fault.strikes + 1);
@@ -4878,8 +4932,8 @@ namespace torrents
 
 	void TorrentsTunnel::ApplyPeerLimit (Torrent & torrent) const
 	{
-		torrent.m_PeerLimit.store (Torrent::PeerLimitFor (
-			torrent.GetNumPieces (), m_TransferLimits.downloadKiB, PeerCeiling ()));
+		torrent.m_PeerLimit.store (
+			Torrent::PeerLimitFor (torrent.GetNumPieces (), m_TransferLimits.downloadKiB, PeerCeiling ()));
 	}
 
 	void TorrentsTunnel::ConfigureTorrentLayeredLimits (Torrent & torrent) const
@@ -4911,7 +4965,8 @@ namespace torrents
 	bool TorrentsTunnel::CanDial (Torrent & torrent)
 	{
 		if (m_PendingDials.size () >= MAX_TOTAL_DIALS || PendingFor (torrent) >= MAX_DIALS_PER_TORRENT
-			|| !PeerRoom (torrent)) return false;
+			|| !PeerRoom (torrent))
+			return false;
 		return CountPeerHandlers () + m_PendingDials.size () < MAX_TOTAL_PEERS;
 	}
 
@@ -4965,14 +5020,13 @@ namespace torrents
 				auto url = std::get<0> (m_Trackers[i]).to_string ();
 				if (url.empty ()) continue;
 				const bool open = m_TrackerSlots[i].isCommon
-					|| std::ranges::any_of (m_Catalog, [i] (const TrackerCatalogEntry & entry)
-						{ return entry.scope == "common" && entry.slot == i; });
+					|| std::ranges::any_of (m_Catalog,
+						[i] (const TrackerCatalogEntry & entry) { return entry.scope == "common" && entry.slot == i; });
 				live.push_back (LiveSlot { i, std::move (url), open });
 			}
 		}
 		std::unordered_map<std::string, size_t> byUrl;
-		for (const auto & slot : live)
-			byUrl.try_emplace (slot.url, slot.id);
+		for (const auto & slot : live) byUrl.try_emplace (slot.url, slot.id);
 		std::set<size_t> seen;
 		std::vector<std::vector<size_t>> tiers;
 		const auto pushTier = [&tiers] (std::vector<size_t> & slots)
@@ -4981,8 +5035,8 @@ namespace torrents
 			tiers.push_back (std::move (slots));
 			slots.clear ();
 		};
-		const bool explicitOrConfigured
-			= torrent.HasExplicitTrackers () || !torrent.GetAnnounce ().empty () || !torrent.GetTrackerTiers ().empty ();
+		const bool explicitOrConfigured = torrent.HasExplicitTrackers () || !torrent.GetAnnounce ().empty ()
+			|| !torrent.GetTrackerTiers ().empty ();
 		if (explicitOrConfigured)
 		{
 			const auto addUrls = [&] (const std::vector<std::string> & urls)
@@ -5424,7 +5478,8 @@ namespace torrents
 	{
 		std::lock_guard lock (m_TrackerRegistryMutex);
 		if (!IsTrackerSlotLive (m_TrackerSlots, trackerID)
-			|| m_TrackerSlots[trackerID].references == std::numeric_limits<uint32_t>::max ()) return false;
+			|| m_TrackerSlots[trackerID].references == std::numeric_limits<uint32_t>::max ())
+			return false;
 		AcquireTrackerSlotReference (m_TrackerSlots, trackerID);
 		return true;
 	}
@@ -5577,8 +5632,7 @@ namespace torrents
 			{
 				auto self = std::static_pointer_cast<TorrentsTunnel> (weakSelf.lock ());
 				if (!self) return;
-				self->HandleTrackerResponseRead (
-					ecode, bytesRead, httpStream, torrent, parser, buf, key, authority);
+				self->HandleTrackerResponseRead (ecode, bytesRead, httpStream, torrent, parser, buf, key, authority);
 			});
 	}
 
@@ -5632,14 +5686,13 @@ namespace torrents
 			if (parserError == boost::beast::http::error::need_more) break;
 			if (parserError)
 			{
-				LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", trackerID,
-					" response rejected: ", parserError.message ());
+				LogPrint (
+					eLogWarning, "TorrentsTunnel: Tracker ", trackerID, " response rejected: ", parserError.message ());
 				FinishTrackerResponse (key, authority, httpStream, torrent, *parser, false);
 				return;
 			}
 			if (parser->is_done () || !consumed) break;
-		}
-		while (!buf->pending.empty ());
+		} while (!buf->pending.empty ());
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
 		if (state->phase == TrackerHttpPhase::Connect && parser->is_header_done ())
 			state->phase = TrackerHttpPhase::Body;
@@ -5649,13 +5702,13 @@ namespace torrents
 			FinishTrackerResponse (key, authority, httpStream, torrent, *parser, true);
 			return;
 		}
-		ReadTrackerResponse (key, authority, std::move (httpStream), std::move (torrent), std::move (parser),
-			std::move (buf));
+		ReadTrackerResponse (
+			key, authority, std::move (httpStream), std::move (torrent), std::move (parser), std::move (buf));
 	}
 
 	void TorrentsTunnel::FinishTrackerResponse (const TrackerRequestKey & key, uint64_t authority,
-		const std::shared_ptr<i2p::client::BoostAsyncStream> & httpStream,
-		const std::shared_ptr<Torrent> & torrent, const TrackerResponseParser & parser, bool accepted)
+		const std::shared_ptr<i2p::client::BoostAsyncStream> & httpStream, const std::shared_ptr<Torrent> & torrent,
+		const TrackerResponseParser & parser, bool accepted)
 	{
 		const size_t trackerID = key.trackerID;
 		// Retire only this admission, including its deadline. A stale
@@ -5698,8 +5751,8 @@ namespace torrents
 		if (!PinTrackerSlot (key.trackerID)) return false;
 		auto unpin = i2p::modern::ScopeExit ([&] { ReleaseTrackerSlot (key.trackerID); });
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
-		const auto admission = m_TrackerRequests.TryAcquire (key,
-			TrackerRequestState { nullptr, { }, torrent, now, now, TrackerHttpPhase::Connect, false });
+		const auto admission = m_TrackerRequests.TryAcquire (
+			key, TrackerRequestState { nullptr, { }, torrent, now, now, TrackerHttpPhase::Connect, false });
 		if (admission != TrackerInflightRegistry<TrackerRequestState>::Admission::Accepted) return false;
 		unpin.dismiss ();
 		const auto authority = m_TrackerRequests.Authority (key);
@@ -5763,8 +5816,7 @@ namespace torrents
 				const auto trackerID = it->second.trackerID;
 				const auto generation = it->second.trackerGeneration;
 				it = RetireDatagramRequest (it);
-				if (IsDatagramTrackerGeneration (trackerID, generation))
-					ClearDatagramTrackerConnection (trackerID);
+				if (IsDatagramTrackerGeneration (trackerID, generation)) ClearDatagramTrackerConnection (trackerID);
 				continue;
 			}
 			auto owner = it->second.torrent.lock ();
@@ -5792,8 +5844,7 @@ namespace torrents
 			const auto trackerID = m_DatagramTrackerTransactions.begin ()->second.trackerID;
 			const auto generation = m_DatagramTrackerTransactions.begin ()->second.trackerGeneration;
 			RetireDatagramRequest (m_DatagramTrackerTransactions.begin ());
-			if (IsDatagramTrackerGeneration (trackerID, generation))
-				ClearDatagramTrackerConnection (trackerID);
+			if (IsDatagramTrackerGeneration (trackerID, generation)) ClearDatagramTrackerConnection (trackerID);
 		}
 		// Shutdown also retires a previously established common-tracker
 		// connection id; a later run starts from a fresh handshake.
@@ -5807,8 +5858,8 @@ namespace torrents
 		if (!state) return;
 		if (m_RegistryCheckpointForTesting) m_RegistryCheckpointForTesting (RegistryCheckpoint::TrackerTimer);
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
-		const auto remaining = TrackerHttpRemainingWaitMs (
-			state->phase, state->fastStopped, state->started, state->lastActivity, now);
+		const auto remaining
+			= TrackerHttpRemainingWaitMs (state->phase, state->fastStopped, state->started, state->lastActivity, now);
 		if (state->deadline) state->deadline->cancel ();
 		auto deadline = std::make_shared<boost::asio::steady_timer> (GetService ());
 		deadline->expires_after (std::chrono::milliseconds (std::max<uint64_t> (remaining, 1)));
@@ -5851,8 +5902,8 @@ namespace torrents
 			return;
 		}
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
-		const auto remaining = TrackerHttpRemainingWaitMs (
-			state->phase, state->fastStopped, state->started, state->lastActivity, now);
+		const auto remaining
+			= TrackerHttpRemainingWaitMs (state->phase, state->fastStopped, state->started, state->lastActivity, now);
 		if (remaining)
 		{
 			// The header/body phase is still within its inactivity budget;
@@ -5878,11 +5929,10 @@ namespace torrents
 		const bool fastStopped = state->fastStopped;
 		ReleaseTrackerRequest (key, authority);
 		if (phase == TrackerHttpPhase::Body)
-			LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", key.trackerID,
-				" response body timed out after ", TRACKER_HTTP_INACTIVITY_TIMEOUT, " seconds of inactivity");
+			LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", key.trackerID, " response body timed out after ",
+				TRACKER_HTTP_INACTIVITY_TIMEOUT, " seconds of inactivity");
 		else
-			LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", key.trackerID,
-				" connect/header timed out after ",
+			LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", key.trackerID, " connect/header timed out after ",
 				TrackerHttpPhaseTimeoutSeconds (TrackerHttpPhase::Connect, fastStopped), " seconds");
 		if (torrent && !torrent->IsStopped () && IsTorrentTracker (key.trackerID, *torrent))
 			NoteTrackerFailure (torrent, key.trackerID, "No response");
@@ -5895,11 +5945,11 @@ namespace torrents
 		if (!torrent || torrent->IsStopped () || torrent->IsConnectedToPeer (peer)
 			|| (torrent->IsPrivate () && origin != ePeerConnectionOriginTracker))
 			return;
-		if (torrent->IsComplete () && !NeedsCommentDiscovery (torrent, i2p::util::GetMonotonicSeconds ()))
-			return;
+		if (torrent->IsComplete () && !NeedsCommentDiscovery (torrent, i2p::util::GetMonotonicSeconds ())) return;
 		if (!CanDial (*torrent))
 		{
-			ComponentEvent (DiagnosticComponent::Torrent, eLogDebug, "TorrentsTunnel: Peer dial limit reached; deferring connection");
+			ComponentEvent (DiagnosticComponent::Torrent, eLogDebug,
+				"TorrentsTunnel: Peer dial limit reached; deferring connection");
 			return;
 		}
 		LogPrint (eLogDebug, "TorrentsTunnel: Connecting to peer ", peer.ToBase32 () + ".b32.i2p");
@@ -6080,7 +6130,8 @@ namespace torrents
 		// The table returns candidates whose per-origin TTL and retry backoff
 		// allow another attempt. ConnectToPeer re-checks the torrent/private
 		// state and the per-torrent dial budget.
-		for (const auto & peer : torrent->GetPeerCandidatesToConnect (now, std::min (PeerRoom (*torrent), MAX_TOTAL_DIALS)))
+		for (const auto & peer :
+			torrent->GetPeerCandidatesToConnect (now, std::min (PeerRoom (*torrent), MAX_TOTAL_DIALS)))
 			ConnectToPeer (torrent, peer, torrent->GetPeerCandidateOrigin (peer));
 	}
 
@@ -6091,8 +6142,7 @@ namespace torrents
 		const auto generation = m_TransferGeneration.load ();
 		const std::weak_ptr<TorrentsTunnel> owner
 			= std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
-		return [owner, index, wait, generation, action = std::move (action)] (
-				   const boost::system::error_code & ec)
+		return [owner, index, wait, generation, action = std::move (action)] (const boost::system::error_code & ec)
 		{
 			auto self = owner.lock ();
 			if (!self) return;
@@ -6106,8 +6156,8 @@ namespace torrents
 		};
 	}
 
-	void TorrentsTunnel::ScheduleTimer (boost::asio::steady_timer & timer, std::chrono::milliseconds delay,
-		TimerSlot slot, TimerAction action)
+	void TorrentsTunnel::ScheduleTimer (
+		boost::asio::steady_timer & timer, std::chrono::milliseconds delay, TimerSlot slot, TimerAction action)
 	{
 		if (m_Stopping.load (std::memory_order_acquire)) return;
 		timer.expires_after (delay);
@@ -6138,8 +6188,7 @@ namespace torrents
 			if (!torrent->GetNextTrackerRequestTime (i))
 			{
 				auto initialInterval = rng () % TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE;
-				if (initialInterval <= TRACKER_REQUESTS_CHECK_TIMEOUT)
-					initialInterval = 0; // request immeditely
+				if (initialInterval <= TRACKER_REQUESTS_CHECK_TIMEOUT) initialInterval = 0; // request immeditely
 				torrent->SetNextTrackerRequestTime (i, ts + initialInterval);
 			}
 			if (ts >= torrent->GetNextTrackerRequestTime (i))
@@ -6261,8 +6310,7 @@ namespace torrents
 			for (auto torrent : GetTorrents ())
 				if (ts > torrent->GetNextReconnectTime ())
 				{
-					if (!torrent->IsStopped ()
-						&& (!torrent->IsComplete () || NeedsCommentDiscovery (torrent, ts)))
+					if (!torrent->IsStopped () && (!torrent->IsComplete () || NeedsCommentDiscovery (torrent, ts)))
 					{
 						auto numPeers = ConnectToPeers (torrent);
 						DrainPeerCandidates (torrent, ts);
@@ -6290,10 +6338,9 @@ namespace torrents
 	void TorrentsTunnel::ApplyLimits (TransferLimits limits, bool persisted, bool clamped)
 	{
 		const auto torrents = GetTorrents ();
-		const bool wasLimited = m_DownloadBudget.Limited () || m_UploadBudget.Limited ()
-			|| m_ConfiguredLayeredLimits.Limited ();
-		const bool limited
-			= limits.downloadKiB || limits.uploadKiB || m_ConfiguredLayeredLimits.Limited ();
+		const bool wasLimited
+			= m_DownloadBudget.Limited () || m_UploadBudget.Limited () || m_ConfiguredLayeredLimits.Limited ();
+		const bool limited = limits.downloadKiB || limits.uploadKiB || m_ConfiguredLayeredLimits.Limited ();
 		if (limited != wasLimited) ScheduleTransfers (limited);
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
 		m_DownloadBudget.SetLimit (limits.downloadKiB, now);
@@ -6318,7 +6365,8 @@ namespace torrents
 		const std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		boost::asio::steady_timer replacement (GetService ());
 		replacement.expires_after (std::chrono::milliseconds (limited ? 100 : 1000));
-		replacement.async_wait ([owner, generation, wait, limited] (const boost::system::error_code & ec)
+		replacement.async_wait (
+			[owner, generation, wait, limited] (const boost::system::error_code & ec)
 			{
 				const auto self = owner.lock ();
 				if (ec || !self || self->m_Stopping || generation != self->m_TransferGeneration.load ()
@@ -6338,7 +6386,8 @@ namespace torrents
 		{
 			if (const auto outcome = m_LimitsWrite->load ())
 			{
-				if (outcome > 0) ApplyLimits (m_ProposedLimits, true, m_ProposedClamped);
+				if (outcome > 0)
+					ApplyLimits (m_ProposedLimits, true, m_ProposedClamped);
 				else
 				{
 					m_LimitsError = true;
@@ -6366,9 +6415,11 @@ namespace torrents
 		// and final releases belong outside that critical section.
 		std::array<std::shared_ptr<PeerConnection>, MAX_TOTAL_PEERS> peers;
 		size_t count = 0;
-		IterateHandlers ([&] (const auto & handler)
+		IterateHandlers (
+			[&] (const auto & handler)
 			{
-				if (handler && count < peers.size ()) peers[count++] = std::static_pointer_cast<PeerConnection> (handler);
+				if (handler && count < peers.size ())
+					peers[count++] = std::static_pointer_cast<PeerConnection> (handler);
 			});
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
 		m_DownloadBudget.Refill (now);
@@ -6385,9 +6436,8 @@ namespace torrents
 			if (!torrent) continue;
 			peer.RefillLayeredBudgets (now);
 			torrent->RefillLayeredBudgets (now);
-			if (torrent->IsStopped () || torrent->IsRemoved ()
-				|| !peer.IsEstablished ()
-				|| peer.m_UploadClosing.load () || FindTorrent (torrent->GetInfoHash ()) != torrent)
+			if (torrent->IsStopped () || torrent->IsRemoved () || !peer.IsEstablished () || peer.m_UploadClosing.load ()
+				|| FindTorrent (torrent->GetInfoHash ()) != torrent)
 				continue;
 			live[i] = true;
 			auto & row = rows[i];
@@ -6513,8 +6563,8 @@ namespace torrents
 	{
 		if (!torrent || index >= torrent->m_WebSources.size ()) return;
 		torrent->m_WebSources[index].retry->store (WEB_SEED_PERMANENT_RETRY);
-		if (torrent->IsPrivate () || torrent->IsRemoved () || !torrent->m_WebEnabled
-			|| torrent->m_WebSelection != index || torrent->m_WebSources.size () < 2)
+		if (torrent->IsPrivate () || torrent->IsRemoved () || !torrent->m_WebEnabled || torrent->m_WebSelection != index
+			|| torrent->m_WebSources.size () < 2)
 			return;
 		for (size_t step = 1; step < torrent->m_WebSources.size (); ++step)
 		{
@@ -6543,11 +6593,10 @@ namespace torrents
 			{
 				torrent->RefillLayeredBudgets (nowMs);
 				if (torrent->m_LayeredDownloadBudget.Ready () && torrent->m_WebEnabled && !torrent->IsPrivate ()
-					&& !torrent->IsComplete ()
-					&& torrent->m_WebSelection < torrent->m_WebSources.size ()
+					&& !torrent->IsComplete () && torrent->m_WebSelection < torrent->m_WebSources.size ()
 					&& torrent->m_WebSources[torrent->m_WebSelection].retry->load () <= now
-					&& !torrent->IsLocalVerificationRequested ()
-					&& CanDiscoverTorrent (torrent)) return torrent;
+					&& !torrent->IsLocalVerificationRequested () && CanDiscoverTorrent (torrent))
+					return torrent;
 			}
 			std::rotate (m_WebQueue.begin (), m_WebQueue.begin () + 1, m_WebQueue.end ());
 		}
@@ -6614,15 +6663,17 @@ namespace torrents
 			auto reader = std::make_shared<TorrentHttpReader> (GetService ());
 			job->reader = reader;
 			std::weak_ptr<TorrentsTunnel> weak = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
-			reader->Start (*this, part.source,
-				[weak, pending = std::weak_ptr<WebBlock> (job),
-					operation = std::weak_ptr<TorrentHttpReader> (reader)] (std::string bytes)
+			reader->Start (
+				*this, part.source,
+				[weak, pending = std::weak_ptr<WebBlock> (job), operation = std::weak_ptr<TorrentHttpReader> (reader)] (
+					std::string bytes)
 				{
 					auto self = weak.lock ();
 					auto current = pending.lock ();
 					auto completed = operation.lock ();
-					if (!self || self->m_Stopping || !current || !completed
-						|| self->m_WebBlock != current || current->reader != completed) return;
+					if (!self || self->m_Stopping || !current || !completed || self->m_WebBlock != current
+						|| current->reader != completed)
+						return;
 					try
 					{
 						if (bytes.empty () && completed->IsPermanentFailure ())
@@ -6635,10 +6686,17 @@ namespace torrents
 						}
 						self->FinishWebPart (current, std::move (bytes));
 					}
-					catch (...) { if (self->m_WebBlock == current) self->CancelWebBlock (true); }
-				}, part.range, job->deadline);
+					catch (...)
+					{
+						if (self->m_WebBlock == current) self->CancelWebBlock (true);
+					}
+				},
+				part.range, job->deadline);
 		}
-		catch (...) { if (m_WebBlock == job) CancelWebBlock (true); }
+		catch (...)
+		{
+			if (m_WebBlock == job) CancelWebBlock (true);
+		}
 	}
 
 	void TorrentsTunnel::FinishWebPart (std::shared_ptr<WebBlock> job, std::string bytes)
@@ -6648,16 +6706,17 @@ namespace torrents
 		const auto & lease = job->lease;
 		if (TorrentHttpReader::Clock::now () >= job->deadline || job->sourceIndex != torrent->m_WebSelection
 			|| job->sourceIndex >= torrent->m_WebSources.size () || job->next >= job->parts.size ()
-			|| bytes.size () != job->parts[job->next].range.length || !torrent->m_WebEnabled
-			|| torrent->IsPrivate () || !CanDiscoverTorrent (torrent) || !torrent->GetPiecePriority (lease.index)
+			|| bytes.size () != job->parts[job->next].range.length || !torrent->m_WebEnabled || torrent->IsPrivate ()
+			|| !CanDiscoverTorrent (torrent) || !torrent->GetPiecePriority (lease.index)
 			|| !torrent->CanAcceptPieceBlock (lease.index, lease.offset, lease.length))
 			return CancelWebBlock (true);
 		job->bytes += bytes;
 		if (++job->next < job->parts.size ()) return ReadWebPart ();
 		auto & piece = torrent->GetPiece (static_cast<int> (lease.index));
 		bool shared = false;
-		if (job->bytes.size () != lease.length || !piece.BlockReceived (
-				reinterpret_cast<const uint8_t *> (job->bytes.data ()), lease.length, lease.offset, lease.epoch, shared))
+		if (job->bytes.size () != lease.length
+			|| !piece.BlockReceived (reinterpret_cast<const uint8_t *> (job->bytes.data ()), lease.length, lease.offset,
+				lease.epoch, shared))
 			return CancelWebBlock (true);
 		m_WebBlock.reset ();
 		torrent->m_WebActive = false;
@@ -6671,8 +6730,8 @@ namespace torrents
 			torrent->m_WebSources[job->sourceIndex].retry->store (i2p::util::GetMonotonicSeconds () + 300);
 			return;
 		}
-		PeerConnection::SaveVerifiedPiece (std::static_pointer_cast<TorrentsTunnel> (shared_from_this ()),
-			torrent, lease.index, torrent->m_WebSources[job->sourceIndex].retry);
+		PeerConnection::SaveVerifiedPiece (std::static_pointer_cast<TorrentsTunnel> (shared_from_this ()), torrent,
+			lease.index, torrent->m_WebSources[job->sourceIndex].retry);
 		rollback.dismiss ();
 	}
 
@@ -6700,11 +6759,10 @@ namespace torrents
 		if (!destination) return;
 		auto streams = destination->GetStreamingDestination ();
 		const bool busy = m_StartupRecoveryPending || m_Creation.pending || m_FetchReader || m_WebBlock
-			|| !m_PendingDials.empty ()
-			|| m_TrackerRequests.Size () || !m_DatagramTrackerTransactions.empty () || GetNumHandlers ()
-			|| !streams || streams->GetNumStreams ();
-		const bool running = std::ranges::any_of (GetTorrents (),
-			[] (const auto & torrent) { return !torrent->IsStopped (); });
+			|| !m_PendingDials.empty () || m_TrackerRequests.Size () || !m_DatagramTrackerTransactions.empty ()
+			|| GetNumHandlers () || !streams || streams->GetNumStreams ();
+		const bool running
+			= std::ranges::any_of (GetTorrents (), [] (const auto & torrent) { return !torrent->IsStopped (); });
 		const auto pool = destination->GetTunnelPool ();
 		if (!pool) return;
 		if (busy || (running && (m_Waking || pool->GetDemand () == TorrentIdlePolicy::Demand::Suspended)))
@@ -6742,8 +6800,8 @@ namespace torrents
 				// while a pass is already chained.
 				if (!m_Stopping && torrent->IsLocalVerificationRequested ()) ScheduleLocalVerification (torrent);
 				DiscoverAddedTorrent (torrent);
-				if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ()
-					&& state->second.announceOnWake && CanDiscoverTorrent (torrent))
+				if (auto state = m_AdminState.find (torrent->GetInfoHash ());
+					state != m_AdminState.end () && state->second.announceOnWake && CanDiscoverTorrent (torrent))
 					RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
 				if (ts > torrent->GetNextUpdateStatusTime ())
 				{
@@ -6805,8 +6863,7 @@ namespace torrents
 		if (owner.expired ()) return;
 		const auto generation = m_TransferGeneration.load (std::memory_order_acquire);
 		m_RawDatagramReceiver = destination->SetRawReceiver (
-			[owner, generation] (
-				uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
+			[owner, generation] (uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
 			{
 				auto self = owner.lock ();
 				if (!self || self->m_Stopping.load (std::memory_order_acquire)
@@ -6905,14 +6962,12 @@ namespace torrents
 		request.event = event;
 		request.trackerGeneration = generation;
 		request.transactionID = id;
-		const uint64_t connectDeadline
-			= now + static_cast<uint64_t> (DatagramTrackerConnectWait (fast));
-		const uint64_t announceDeadline
-			= now + static_cast<uint64_t> (DatagramTrackerAnnounceWait (fast));
+		const uint64_t connectDeadline = now + static_cast<uint64_t> (DatagramTrackerConnectWait (fast));
+		const uint64_t announceDeadline = now + static_cast<uint64_t> (DatagramTrackerAnnounceWait (fast));
 		request.deadline = isConnect ? connectDeadline : announceDeadline;
 		request.requestDeadline = isConnect ? announceDeadline : request.deadline;
-		request.nextResend = now
-			+ static_cast<uint64_t> (DatagramTrackerResendTimeout (DatagramTrackerFailureCount (trackerID)));
+		request.nextResend
+			= now + static_cast<uint64_t> (DatagramTrackerResendTimeout (DatagramTrackerFailureCount (trackerID)));
 		if (!m_DatagramTrackerTransactions.emplace (id, std::move (request)).second) return false;
 		rollback.dismiss ();
 		return true;
@@ -6931,8 +6986,7 @@ namespace torrents
 		auto session = dgramDest->GetSession (request.destination);
 		if (!session) return false;
 		dgramDest->SendDatagram (session, request.payload.data (), request.payload.size (), request.fromPort,
-			request.toPort, nullptr,
-			request.connect ? i2p::datagram::eDatagramV2 : i2p::datagram::eDatagramV3);
+			request.toPort, nullptr, request.connect ? i2p::datagram::eDatagramV2 : i2p::datagram::eDatagramV3);
 		dgramDest->FlushSendQueue (session);
 		return true;
 	}
@@ -6946,8 +7000,8 @@ namespace torrents
 		return next;
 	}
 
-	TorrentsTunnel::DatagramRequests::iterator TorrentsTunnel::FailDatagramTrackerRequest (DatagramRequests::iterator it,
-		bool incrementFailure, bool clearConnection, std::string_view reason)
+	TorrentsTunnel::DatagramRequests::iterator TorrentsTunnel::FailDatagramTrackerRequest (
+		DatagramRequests::iterator it, bool incrementFailure, bool clearConnection, std::string_view reason)
 	{
 		if (it == m_DatagramTrackerTransactions.end ()) return it;
 		const auto trackerID = it->second.trackerID;
@@ -7173,8 +7227,8 @@ namespace torrents
 			fail ();
 			return;
 		}
-		auto rollback = i2p::modern::ScopeExit ([&]
-			{ RetireDatagramRequest (m_DatagramTrackerTransactions.find (transactionID)); });
+		auto rollback = i2p::modern::ScopeExit (
+			[&] { RetireDatagramRequest (m_DatagramTrackerTransactions.find (transactionID)); });
 		auto current = m_DatagramTrackerTransactions.find (transactionID);
 		if (current == m_DatagramTrackerTransactions.end ())
 		{
@@ -7236,20 +7290,18 @@ namespace torrents
 		ResetDatagramTrackerFailure (trackerID);
 		auto queued = std::move (it->second.pending);
 		const bool hadPendingOwner = !it->second.torrent.expired ()
-			|| std::any_of (queued.begin (), queued.end (), [] (const auto & entry)
-				{ return !entry.first.expired (); });
+			|| std::any_of (
+				queued.begin (), queued.end (), [] (const auto & entry) { return !entry.first.expired (); });
 		std::vector<std::pair<std::shared_ptr<Torrent>, TrackerAnnounceEvent>> announces;
 		const auto consider = [&] (const std::weak_ptr<Torrent> & owner, TrackerAnnounceEvent event)
 		{
 			auto current = owner.lock ();
 			if (!current) return;
 			const bool stoppedEvent = event == eTrackerAnnounceEventStopped;
-			const bool authorized
-				= stoppedEvent
-					? (!current->IsPrivate () || IsTorrentTracker (trackerID, *current))
-					: (!current->IsStopped () && !current->IsRemoved ()
-						&& FindTorrent (current->GetInfoHash ()) == current
-						&& IsTorrentTracker (trackerID, *current));
+			const bool authorized = stoppedEvent
+				? (!current->IsPrivate () || IsTorrentTracker (trackerID, *current))
+				: (!current->IsStopped () && !current->IsRemoved () && FindTorrent (current->GetInfoHash ()) == current
+					  && IsTorrentTracker (trackerID, *current));
 			if (authorized) announces.emplace_back (std::move (current), event);
 		};
 		consider (it->second.torrent, it->second.event);
@@ -7257,8 +7309,7 @@ namespace torrents
 			if (!entry.first.expired ()) consider (entry.first, entry.second);
 		if (hadPendingOwner && announces.empty ())
 		{
-			if (IsDatagramTrackerGeneration (trackerID, generation))
-				ClearDatagramTrackerConnection (trackerID);
+			if (IsDatagramTrackerGeneration (trackerID, generation)) ClearDatagramTrackerConnection (trackerID);
 			RetireDatagramRequest (it);
 			return;
 		}
@@ -7363,8 +7414,8 @@ namespace torrents
 		htobe32buf (announce + 92, numWant); // num_want
 		htobe16buf (announce + 96, fromPort); // from port
 		if (!AdmitDatagramRequest (transactionID, trackerID, fromPort, torrent, false, event)) return false;
-		auto rollback = i2p::modern::ScopeExit ([&]
-			{ RetireDatagramRequest (m_DatagramTrackerTransactions.find (transactionID)); });
+		auto rollback = i2p::modern::ScopeExit (
+			[&] { RetireDatagramRequest (m_DatagramTrackerTransactions.find (transactionID)); });
 		auto current = m_DatagramTrackerTransactions.find (transactionID);
 		if (current == m_DatagramTrackerTransactions.end ()) return false;
 		auto & request = current->second;
@@ -7375,8 +7426,7 @@ namespace torrents
 		if (requestDeadline)
 		{
 			const auto now = i2p::util::GetMonotonicMilliseconds ();
-			if (DatagramTrackerRemainingWait (requestDeadline, now) < DATAGRAM_TRACKER_MIN_WAIT)
-				return false;
+			if (DatagramTrackerRemainingWait (requestDeadline, now) < DATAGRAM_TRACKER_MIN_WAIT) return false;
 			request.deadline = requestDeadline;
 			request.requestDeadline = requestDeadline;
 		}
@@ -7472,15 +7522,16 @@ namespace torrents
 			// Pin both ancestors without delete sharing while reading.
 			const auto directory = root / ".openi2pd-state" / "inbox";
 			HANDLE state = INVALID_HANDLE_VALUE, inbox = INVALID_HANDLE_VALUE;
-			auto close = i2p::modern::ScopeExit ([&]
+			auto close = i2p::modern::ScopeExit (
+				[&]
 				{
 					if (inbox != INVALID_HANDLE_VALUE) CloseHandle (inbox);
 					if (state != INVALID_HANDLE_VALUE) CloseHandle (state);
 				});
 			auto pin = [] (const std::filesystem::path & path, HANDLE & handle)
 			{
-				handle = CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-					nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+				handle = CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+					OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 				BY_HANDLE_FILE_INFORMATION info { };
 				return handle != INVALID_HANDLE_VALUE && GetFileInformationByHandle (handle, &info)
 					&& (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
@@ -7526,8 +7577,7 @@ namespace torrents
 				offset += static_cast<size_t> (count);
 			}
 			struct stat status { };
-			return !::fstat (fd, &status) && status.st_nlink == 1
-				&& static_cast<uint64_t> (status.st_size) == length;
+			return !::fstat (fd, &status) && status.st_nlink == 1 && static_cast<uint64_t> (status.st_size) == length;
 #endif
 		}
 	};
@@ -7549,7 +7599,8 @@ namespace torrents
 
 	void TorrentsTunnel::StageInbox (std::vector<uint8_t> bytes)
 	{
-		if (!m_InboxEnabled || m_Stopping || InboxFull () || bytes.empty () || bytes.size () > MAX_TORRENT_METADATA_SIZE)
+		if (!m_InboxEnabled || m_Stopping || InboxFull () || bytes.empty ()
+			|| bytes.size () > MAX_TORRENT_METADATA_SIZE)
 			return;
 		size_t used = bytes.size ();
 		for (const auto & item : m_Inbox) used += item.bytes.size ();
@@ -7578,8 +7629,7 @@ namespace torrents
 				if (!m_InboxJob->done.load ()) return;
 				auto job = std::exchange (m_InboxJob, nullptr);
 				m_InboxError = !job->ok;
-				if (job->ok && job->visit && m_InboxEnabled && !m_InboxClose)
-					StageInbox (std::move (job->bytes));
+				if (job->ok && job->visit && m_InboxEnabled && !m_InboxClose) StageInbox (std::move (job->bytes));
 			}
 			const auto now = i2p::util::GetMonotonicSeconds ();
 			if (!m_InboxClose && (!m_InboxEnabled || InboxFull () || now < m_InboxNext)) return;
@@ -7596,16 +7646,22 @@ namespace torrents
 					{
 						std::string error;
 						job->ok = worker ? worker->ReadInbox (job->visit, job->bytes, error)
-							: !job->visit || cursor->Read (root, job->bytes);
+										 : !job->visit || cursor->Read (root, job->bytes);
 					}
-					catch (...) { job->ok = false; }
+					catch (...)
+					{
+						job->ok = false;
+					}
 					job->done.store (true);
 				});
 			if (m_InboxClose) m_InboxCursor.reset ();
 			m_InboxClose = false;
 			m_InboxJob = std::move (job);
 		}
-		catch (...) { m_InboxError = true; }
+		catch (...)
+		{
+			m_InboxError = true;
+		}
 	}
 
 	TorrentCommandResult TorrentsTunnel::EditInbox (const TorrentCommand & command)
@@ -7660,20 +7716,20 @@ namespace torrents
 	{
 		const auto id = command.torrentId;
 		auto torrent = FindTorrentByID (id);
-		if (!torrent || !torrent->IsValid () || torrent->IsPrivate () || !torrent->IsStopped ()
-			|| torrent->IsRemoved () || torrent->m_RecoveryHeld || m_TrackerEdit)
+		if (!torrent || !torrent->IsValid () || torrent->IsPrivate () || !torrent->IsStopped () || torrent->IsRemoved ()
+			|| torrent->m_RecoveryHeld || m_TrackerEdit)
 			return { false, "paused public torrent required", id };
 		const auto hash = torrent->GetInfoHash ();
 		const auto admin = m_AdminState.find (hash);
-		if (admin == m_AdminState.end () || !admin->second.loaded)
-			return { false, "torrent settings are loading", id };
+		if (admin == m_AdminState.end () || !admin->second.loaded) return { false, "torrent settings are loading", id };
 		const bool indexed = command.kind == TorrentCommandKind::EditTracker;
 		if (indexed && (!command.policyRevision || command.policyRevision != torrent->m_TrackerRevision))
 			return { false, "stale tracker page", id, true };
 		const bool remove = indexed ? command.trackerDelete : command.kind == TorrentCommandKind::RemoveTracker;
 		const bool add = indexed ? !command.trackerSlot : !remove;
 		if (command.trackerSlot > MAX_NUM_TRACKERS || command.trackerTier > MAX_NUM_TRACKERS
-			|| (remove && (add || command.trackerPrimary || command.trackerTier || (indexed && !command.argument.empty ()))))
+			|| (remove
+				&& (add || command.trackerPrimary || command.trackerTier || (indexed && !command.argument.empty ()))))
 			return { false, "invalid tracker operation", id };
 
 		std::string endpoint;
@@ -7697,11 +7753,11 @@ namespace torrents
 				if (IsTorrentTracker (i, *torrent)) edit->tiers.push_back ({ GetTrackerAnnounce (i) });
 		if (command.trackerTier > edit->tiers.size () + 1) return { false, "invalid tracker tier", id };
 		const std::string source = add ? std::string { }
-			: indexed ? GetTrackerAnnounce (command.trackerSlot - 1) : endpoint;
+			: indexed				   ? GetTrackerAnnounce (command.trackerSlot - 1)
+									   : endpoint;
 		if (!add && source.empty ()) return { false, "tracker not found", id };
 		if (endpoint.empty ()) endpoint = source;
-		if (!torrent->GetAnnounce ().empty ())
-			edit->primary = i2p::http::URL (torrent->GetAnnounce ()).to_string ();
+		if (!torrent->GetAnnounce ().empty ()) edit->primary = i2p::http::URL (torrent->GetAnnounce ()).to_string ();
 		const auto target = command.trackerTier ? command.trackerTier - 1 : edit->tiers.size ();
 		bool found = false;
 		for (auto & tier : edit->tiers)
@@ -7743,7 +7799,11 @@ namespace torrents
 		// candidate slot before dispatch. The live membership
 		// remains untouched until the disk reply.
 		const auto [membership, inserted] = m_TrackerMemberships.try_emplace (hash);
-		auto rollback = i2p::modern::ScopeExit ([&] { if (inserted) m_TrackerMemberships.erase (membership); });
+		auto rollback = i2p::modern::ScopeExit (
+			[&]
+			{
+				if (inserted) m_TrackerMemberships.erase (membership);
+			});
 		std::lock_guard lock (m_TrackerRegistryMutex);
 		auto trackers = m_Trackers;
 		auto slots = m_TrackerSlots;
@@ -7761,8 +7821,8 @@ namespace torrents
 			}
 		if (!edit->primary.empty () && edit->primaryID < 0) return { false, "missing primary tracker", id };
 		boost::asio::post (GetDiskIOService (),
-			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (),
-				edit, content = std::move (content)]
+			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (), edit,
+				content = std::move (content)]
 			{
 				bool saved = false;
 				try
@@ -7771,7 +7831,10 @@ namespace torrents
 					if (live && !live->m_Stopping && generation == live->m_TransferGeneration.load ())
 						saved = live->SaveTorrentFile (edit->owner, content);
 				}
-				catch (...) { saved = false; }
+				catch (...)
+				{
+					saved = false;
+				}
 				edit->outcome.store (saved ? 1 : -1);
 			});
 		m_Trackers.swap (trackers);
@@ -7868,8 +7931,7 @@ namespace torrents
 		{
 			std::lock_guard lock (m_TrackerRegistryMutex);
 			for (size_t i = 0; i < m_TrackerSlots.size (); ++i)
-				if (m_TrackerSlots[i].isCommon && SameCatalogEndpoint (url, std::get<0> (m_Trackers[i])))
-					return false;
+				if (m_TrackerSlots[i].isCommon && SameCatalogEndpoint (url, std::get<0> (m_Trackers[i]))) return false;
 		}
 		return true;
 	}
@@ -7881,7 +7943,8 @@ namespace torrents
 		input.remove_prefix (3);
 		Catalog slots;
 		slots.reserve (16);
-		auto rollback = i2p::modern::ScopeExit ([&]
+		auto rollback = i2p::modern::ScopeExit (
+			[&]
 			{
 				for (const auto & entry : slots) ReleaseTrackerSlot (entry.slot);
 			});
@@ -7892,14 +7955,13 @@ namespace torrents
 			auto endpoint = input.substr (0, end);
 			input.remove_prefix (end + 1);
 			uint64_t id = slots.size () + 1;
-			if (!legacy && (!CatalogNumber (CatalogToken (endpoint), id) || !id || id > 16))
-				return std::nullopt;
+			if (!legacy && (!CatalogNumber (CatalogToken (endpoint), id) || !id || id > 16)) return std::nullopt;
 			const auto scope = legacy ? std::string_view ("common") : CatalogToken (endpoint);
 			const auto label = legacy ? "tracker-" + std::to_string (id) : std::string (CatalogToken (endpoint));
-			if ((scope != "manual" && scope != "common" && scope != "private")
-				|| label.empty () || !IsValidTorrentMetaText (label, 48)
-				|| label.find_first_of ("@?#=:\t\r\n/\\") != std::string::npos
-				|| endpoint.empty () || endpoint.size () > 384) return std::nullopt;
+			if ((scope != "manual" && scope != "common" && scope != "private") || label.empty ()
+				|| !IsValidTorrentMetaText (label, 48) || label.find_first_of ("@?#=:\t\r\n/\\") != std::string::npos
+				|| endpoint.empty () || endpoint.size () > 384)
+				return std::nullopt;
 			// Reject C1 and Unicode direction/line controls before
 			// a label can become part of a confirmation.
 			for (size_t i = 0; i < label.size (); ++i)
@@ -7907,15 +7969,15 @@ namespace torrents
 				const auto tail = std::string_view (label).substr (i);
 				if ((tail.size () >= 2 && tail.starts_with ("\xC2") && static_cast<unsigned char> (tail[1]) <= 0xA0)
 					|| tail.starts_with ("\xE2\x80") || tail.starts_with ("\xE2\x81")
-					|| tail.starts_with ("\xEF\xBB\xBF") || tail.starts_with ("\xD8\x9C")) return std::nullopt;
+					|| tail.starts_with ("\xEF\xBB\xBF") || tail.starts_with ("\xD8\x9C"))
+					return std::nullopt;
 			}
 			i2p::http::URL url;
 			if (!url.parse (endpoint) || !IsI2PTrackerURL (url) || url.hasquery || !url.frag.empty ()
 				|| (url.path != "/announce" && url.path != "/") || url.to_string () != endpoint)
 				return std::nullopt;
 			for (const auto & entry : slots)
-				if (entry.id == id || entry.label == label
-					|| entry.endpoint == endpoint
+				if (entry.id == id || entry.label == label || entry.endpoint == endpoint
 					|| (entry.scope != scope && SameCatalogEndpoint (url, i2p::http::URL (entry.endpoint))))
 					return std::nullopt;
 			if (scope != "common")
@@ -7925,7 +7987,8 @@ namespace torrents
 					if (m_TrackerSlots[i].isCommon && SameCatalogEndpoint (url, std::get<0> (m_Trackers[i])))
 						return std::nullopt;
 			}
-			TrackerCatalogEntry entry { static_cast<size_t> (id), 0, std::string (scope), label, std::string (endpoint) };
+			TrackerCatalogEntry entry { static_cast<size_t> (id), 0, std::string (scope), label,
+				std::string (endpoint) };
 			auto slot = ResolveTrackerSlot (endpoint, false, true);
 			if (!slot || m_TrackerSlots[*slot].isCommon) return std::nullopt;
 			entry.slot = *slot;
@@ -7950,7 +8013,8 @@ namespace torrents
 
 	TorrentCommandResult TorrentsTunnel::EditCatalog (const TorrentCommand & command)
 	{
-		if (m_StartupRecoveryPending || m_CatalogWrite || !m_CatalogRevision || command.policyRevision != m_CatalogRevision)
+		if (m_StartupRecoveryPending || m_CatalogWrite || !m_CatalogRevision
+			|| command.policyRevision != m_CatalogRevision)
 			return { false, "refresh tracker catalog", 0, true };
 		auto action = std::string_view (command.argument);
 		if (action.size () > 460 || action.find_first_of ("\r\n") != std::string_view::npos)
@@ -7971,8 +8035,10 @@ namespace torrents
 			auto id = replace;
 			if (!id)
 			{
-				for (id = 1; id <= 16 && std::ranges::find (m_Catalog, id, &TrackerCatalogEntry::id)
-					!= m_Catalog.end (); ++id) { }
+				for (id = 1;
+					id <= 16 && std::ranges::find (m_Catalog, id, &TrackerCatalogEntry::id) != m_Catalog.end (); ++id)
+				{
+				}
 			}
 			else if (std::ranges::find (m_Catalog, id, &TrackerCatalogEntry::id) == m_Catalog.end ())
 				return { false, "unknown catalog ID", 0 };
@@ -7980,16 +8046,19 @@ namespace torrents
 			if (!named) row += "common tracker-" + std::to_string (id) + " ";
 			row.append (action).push_back ('\n');
 		}
-		else if (action != "reset") return { false, "invalid catalog action", 0 };
+		else if (action != "reset")
+			return { false, "invalid catalog action", 0 };
 		std::string content = "v2\n";
 		if (!row.empty () || action != "reset")
 			for (size_t i = 0; i < m_Catalog.size (); ++i)
 			{
 				const auto & entry = m_Catalog[i];
 				if (i == remove) continue;
-				if (entry.id == replace) content += row;
-				else content += std::to_string (entry.id) + " " + entry.scope + " " + entry.label + " "
-					+ entry.endpoint + "\n";
+				if (entry.id == replace)
+					content += row;
+				else
+					content += std::to_string (entry.id) + " " + entry.scope + " " + entry.label + " " + entry.endpoint
+						+ "\n";
 			}
 		if (!replace) content += row;
 		auto self = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
@@ -7997,13 +8066,14 @@ namespace torrents
 		auto outcome = std::make_shared<std::atomic<int>> (0);
 		auto slots = ReserveCatalog (content);
 		if (!slots) return { false, "invalid or full tracker catalog", 0 };
-		auto rollback = i2p::modern::ScopeExit ([&]
+		auto rollback = i2p::modern::ScopeExit (
+			[&]
 			{
 				for (const auto & entry : *slots) ReleaseTrackerSlot (entry.slot);
 			});
 		boost::asio::post (GetDiskIOService (),
-			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (),
-				outcome, content = std::move (content)]
+			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (), outcome,
+				content = std::move (content)]
 			{
 				auto tunnel = owner.lock ();
 				if (!tunnel || tunnel->m_Stopping || generation != tunnel->m_TransferGeneration.load ()) return;
@@ -8013,12 +8083,16 @@ namespace torrents
 					std::string error;
 					const auto path = std::filesystem::path (".openi2pd-state/catalog-v1");
 					saved = tunnel->m_StorageWorker
-						? tunnel->m_StorageWorker->ReplaceMetadata (path,
-							  { reinterpret_cast<const uint8_t *> (content.data ()), content.size () }, error)
+						? tunnel->m_StorageWorker->ReplaceMetadata (
+							  path, { reinterpret_cast<const uint8_t *> (content.data ()), content.size () }, error)
 						: CreateDirectoriesWithinRootNoFollow (tunnel->m_TorrentsDir, path.parent_path ())
-							&& WriteFileAtomicNoFollow (tunnel->m_TorrentsDir, path, content.data (), content.size (), error);
+							&& WriteFileAtomicNoFollow (
+								tunnel->m_TorrentsDir, path, content.data (), content.size (), error);
 				}
-				catch (...) { saved = false; }
+				catch (...)
+				{
+					saved = false;
+				}
 				outcome->store (saved ? 1 : -1);
 			});
 		m_ReservedCatalog.swap (*slots);
@@ -8053,15 +8127,16 @@ namespace torrents
 				wanted.insert (*slot);
 			}
 		};
-		if (initial && !torrent.IsPrivate () && !torrent.HasExplicitTrackers ()
-			&& torrent.GetAnnounce ().empty () && torrent.GetTrackerTiers ().empty ())
+		if (initial && !torrent.IsPrivate () && !torrent.HasExplicitTrackers () && torrent.GetAnnounce ().empty ()
+			&& torrent.GetTrackerTiers ().empty ())
 		{
 			// Snapshot defaults exactly once, including an empty
 			// catalog. RPC updates cannot expand an existing swarm.
 			std::lock_guard lock (m_TrackerRegistryMutex);
 			for (size_t slot = 0; slot < m_TrackerSlots.size (); ++slot)
-				if (m_TrackerSlots[slot].isCommon || std::ranges::any_of (m_Catalog, [slot] (const auto & entry)
-					{ return entry.scope == "common" && entry.slot == slot; }))
+				if (m_TrackerSlots[slot].isCommon
+					|| std::ranges::any_of (m_Catalog,
+						[slot] (const auto & entry) { return entry.scope == "common" && entry.slot == slot; }))
 				{
 					wanted.insert (slot);
 					AcquireTrackerSlotReference (m_TrackerSlots, slot);
@@ -8107,8 +8182,7 @@ namespace torrents
 
 	void TorrentsTunnel::SendDHTPingQuery (const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
-		std::weak_ptr<TorrentsTunnel> owner
-			= std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
+		std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
 		boost::asio::post (GetService (),
 			[owner, generation = m_TransferGeneration.load (), toIdent, toPort] ()
 			{

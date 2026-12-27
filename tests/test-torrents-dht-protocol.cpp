@@ -40,8 +40,7 @@ namespace i2p::torrents
 // Persistence still uses the production queue and revocation gate.
 struct DHTLifecycleTestAccess
 {
-	static void PrivateTransition (TorrentsDHT & dht, const DHTIncomingToken & token,
-		const Torrent::InfoHash & other)
+	static void PrivateTransition (TorrentsDHT & dht, const DHTIncomingToken & token, const Torrent::InfoHash & other)
 	{
 		auto source = std::make_shared<Torrent> (token.infoHash);
 		auto request = std::make_shared<RequestInfo> (source, 1);
@@ -134,8 +133,8 @@ struct TorrentAdmissionTestAccess
 	{
 		tunnel.m_Torrents.emplace (torrent->GetInfoHash (), torrent);
 	}
-	static void RawDatagram (TorrentsTunnel & tunnel, uint8_t protocol, uint16_t fromPort, uint16_t toPort,
-		const uint8_t * data, size_t len)
+	static void RawDatagram (
+		TorrentsTunnel & tunnel, uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * data, size_t len)
 	{
 		tunnel.HandleRecvFromI2PRaw (protocol, fromPort, toPort, data, len);
 	}
@@ -836,8 +835,8 @@ void TestPersistenceGeneration ()
 	{
 		TorrentsDHT privacy (tunnel, 1234, "privacy.dht");
 		const auto peer = MakePeer (0x31);
-		DHTLifecycleTestAccess::PrivateTransition (privacy,
-			MakeToken (0x55, MakeNodeID (peer, 1234, 1), peer, MakeInfoHash (1), 1234, 42), MakeInfoHash (2));
+		DHTLifecycleTestAccess::PrivateTransition (
+			privacy, MakeToken (0x55, MakeNodeID (peer, 1234, 1), peer, MakeInfoHash (1), 1234, 42), MakeInfoHash (2));
 	}
 	TorrentsDHT dht (tunnel, 1234, "generation.dht");
 	assert (dht.IsInitialized ());
@@ -1033,8 +1032,7 @@ void TestRawDatagramAdmission ()
 			{
 				while (!start.load (std::memory_order_acquire)) std::this_thread::yield ();
 				for (size_t n = 0; n < perThread; ++n)
-					TorrentAdmissionTestAccess::RawDatagram (
-						*tunnel, 0, 1, otherPort, small.data (), small.size ());
+					TorrentAdmissionTestAccess::RawDatagram (*tunnel, 0, 1, otherPort, small.data (), small.size ());
 			});
 	start.store (true, std::memory_order_release);
 	for (auto & thread : threads) thread.join ();
@@ -1081,8 +1079,7 @@ void TestRawDatagramAdmission ()
 	std::array<uint8_t, 8> trackerFrame { };
 	htobe32buf (trackerFrame.data (), eDatagramTrackerActionError);
 	htobe32buf (trackerFrame.data () + 4, trackerTransaction);
-	TorrentAdmissionTestAccess::RawDatagram (
-		*tunnel, 0, 6969, trackerPort, trackerFrame.data (), trackerFrame.size ());
+	TorrentAdmissionTestAccess::RawDatagram (*tunnel, 0, 6969, trackerPort, trackerFrame.data (), trackerFrame.size ());
 	DrainService (service);
 	assert (TorrentAdmissionTestAccess::PendingRawTrackerTransactions (*tunnel) == 0);
 	stats = tunnel->GetRawDatagramStats ();
@@ -1104,14 +1101,13 @@ void TestRawDatagramAdmission ()
 std::vector<uint8_t> StoredRawPayload (const uint8_t * payload, size_t len)
 {
 	std::vector<uint8_t> compressed (len + 23);
-	const auto stored = i2p::data::GzipNoCompression (
-		payload, static_cast<uint16_t> (len), compressed.data (), compressed.size ());
+	const auto stored
+		= i2p::data::GzipNoCompression (payload, static_cast<uint16_t> (len), compressed.data (), compressed.size ());
 	assert (stored == compressed.size ());
 	return compressed;
 }
 
-std::span<const i2p::data::IdentHash> FirstPeers (
-	const std::vector<i2p::data::IdentHash> & peers, size_t count)
+std::span<const i2p::data::IdentHash> FirstPeers (const std::vector<i2p::data::IdentHash> & peers, size_t count)
 {
 	return std::span<const i2p::data::IdentHash> (peers.data (), std::min (count, peers.size ()));
 }
@@ -1123,8 +1119,8 @@ void TestTrackerPeerAdmission ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
 	TorrentsTunnel tunnel ("tracker-peer-admission", destination, "/unused-authority", "", false);
-	auto torrent = Torrent::CreateV1 (
-		"tracker-peer-admission", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x90) });
+	auto torrent
+		= Torrent::CreateV1 ("tracker-peer-admission", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x90) });
 	assert (torrent && torrent->HasPeerID ());
 	torrent->SetStopped (false);
 	TorrentAdmissionTestAccess::Register (tunnel, torrent);
@@ -1183,8 +1179,7 @@ void TestTrackerPeerAdmission ()
 	assert (swarm->GetPeers ().size () == MAX_DHT_TRACKER_ADMIT_PEERS);
 	// A larger caller limit is clamped to the tracker-admission cap.
 	std::vector<i2p::data::IdentHash> secondBatch;
-	for (uint32_t i = 0; i < MAX_DHT_TRACKER_ADMIT_PEERS + 8; ++i)
-		secondBatch.push_back (makePeer (0x5000 + i));
+	for (uint32_t i = 0; i < MAX_DHT_TRACKER_ADMIT_PEERS + 8; ++i) secondBatch.push_back (makePeer (0x5000 + i));
 	for (auto & peer : secondBatch)
 		if (peer == self) peer[30] ^= 1;
 	assert (dht.AdmitTrackerPeers (torrent, secondBatch, 1000) == MAX_DHT_TRACKER_ADMIT_PEERS);
@@ -1201,8 +1196,8 @@ void TestTrackerPeerAdmission ()
 	assert (dht.AdmitTrackerPeers (privateTorrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
 	assert (!DHTLifecycleTestAccess::HasSwarm (dht, privateTorrent->GetInfoHash ()));
 
-	auto stoppedTorrent = Torrent::CreateV1 (
-		"tracker-stopped", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x92) });
+	auto stoppedTorrent
+		= Torrent::CreateV1 ("tracker-stopped", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x92) });
 	assert (stoppedTorrent && stoppedTorrent->HasPeerID ());
 	stoppedTorrent->SetStopped (true);
 	TorrentAdmissionTestAccess::Register (tunnel, stoppedTorrent);
@@ -1210,8 +1205,8 @@ void TestTrackerPeerAdmission ()
 	assert (dht.AdmitTrackerPeers (stoppedTorrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
 	assert (!DHTLifecycleTestAccess::HasSwarm (dht, stoppedTorrent->GetInfoHash ()));
 
-	auto removedTorrent = Torrent::CreateV1 (
-		"tracker-removed", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x93) });
+	auto removedTorrent
+		= Torrent::CreateV1 ("tracker-removed", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x93) });
 	assert (removedTorrent && removedTorrent->HasPeerID ());
 	removedTorrent->SetStopped (false);
 	TorrentAdmissionTestAccess::Register (tunnel, removedTorrent);
@@ -1229,8 +1224,7 @@ void TestTrackerPeerAdmission ()
 	assert (dht.AdmitTrackerPeers (torrent, FirstPeers (valid, 4), MAX_DHT_TRACKER_ADMIT_PEERS) == 0);
 
 	// Normal TTL cleanup and explicit removal purge tracker-seeded peers.
-	auto expiryTorrent = Torrent::CreateV1 (
-		"tracker-expiry", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x94) });
+	auto expiryTorrent = Torrent::CreateV1 ("tracker-expiry", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x94) });
 	assert (expiryTorrent && expiryTorrent->HasPeerID ());
 	expiryTorrent->SetStopped (false);
 	TorrentAdmissionTestAccess::Register (tunnel, expiryTorrent);
@@ -1240,8 +1234,7 @@ void TestTrackerPeerAdmission ()
 		dht, expiryTorrent->GetInfoHash (), i2p::util::GetMonotonicSeconds () + DHT_TORRENT_PEER_EXPIRATION_TIME + 1);
 	assert (!DHTLifecycleTestAccess::HasSwarm (dht, expiryTorrent->GetInfoHash ()));
 
-	auto removeTorrent = Torrent::CreateV1 (
-		"tracker-remove", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x95) });
+	auto removeTorrent = Torrent::CreateV1 ("tracker-remove", { { "", 5 } }, MIN_PIECE_LENGTH, { MakeInfoHash (0x95) });
 	assert (removeTorrent && removeTorrent->HasPeerID ());
 	removeTorrent->SetStopped (false);
 	TorrentAdmissionTestAccess::Register (tunnel, removeTorrent);
@@ -1262,8 +1255,8 @@ void TestTrackerPeerAdmission ()
 									  { "token", CreateByteString (rawToken) } }) },
 			{ "q", CreateByteString ("announce_peer") }, { "t", CreateByteString ("raw1") },
 			{ "y", CreateByteString ("q") } });
-	dht.HandleRawDatagram (reinterpret_cast<const uint8_t *> (rawAnnounce.data ()), rawAnnounce.size (), 4000,
-		dht.GetRPort ());
+	dht.HandleRawDatagram (
+		reinterpret_cast<const uint8_t *> (rawAnnounce.data ()), rawAnnounce.size (), 4000, dht.GetRPort ());
 	assert (dht.GetNumTorrents () == beforeTorrents);
 	assert (!DHTLifecycleTestAccess::HasSwarm (dht, rawInfoHash));
 }
@@ -1274,8 +1267,8 @@ void TestRawReceiverWeakLifetime ()
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
-	auto datagram = std::make_shared<i2p::datagram::DatagramDestination> (
-		destination, false, i2p::datagram::eDatagramV1);
+	auto datagram
+		= std::make_shared<i2p::datagram::DatagramDestination> (destination, false, i2p::datagram::eDatagramV1);
 	std::weak_ptr<TorrentsTunnel> weak;
 	{
 		auto tunnel = std::make_shared<TorrentsTunnel> ("raw-weak", destination, "/unused-authority", "", false);

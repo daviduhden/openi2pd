@@ -444,9 +444,9 @@ std::string MakeTorrentInfoWithSize (size_t target)
 	const std::string hashes (SHA_DIGEST_LENGTH, 'A');
 	const auto make = [&] (size_t payload)
 	{
-		return Dict ({ { "length", "i16384e" }, { "name", Bytes ("file.bin") },
-			{ "pad", Bytes (std::string (payload, 'z')) }, { "piece length", "i16384e" },
-			{ "pieces", Bytes (hashes) } });
+		return Dict (
+			{ { "length", "i16384e" }, { "name", Bytes ("file.bin") }, { "pad", Bytes (std::string (payload, 'z')) },
+				{ "piece length", "i16384e" }, { "pieces", Bytes (hashes) } });
 	};
 	size_t payload = target;
 	for (unsigned i = 0; i < 16; ++i)
@@ -527,8 +527,8 @@ std::string MakePaddingPieceTorrent ()
 	const std::string piece2 = std::string (8192, 'c') + zero4;
 	const std::string hashes = HashToBytes (piece0) + HashToBytes (piece1) + HashToBytes (piece2);
 	const auto files = "l" + file ("real1.bin", 8192, false) + file ("pad-mixed.bin", 8192, true)
-		+ file ("pad-whole.bin", 16384, true) + file ("real2.bin", 8192, false)
-		+ file ("pad-tail.bin", 4096, true) + "e";
+		+ file ("pad-whole.bin", 16384, true) + file ("real2.bin", 8192, false) + file ("pad-tail.bin", 4096, true)
+		+ "e";
 	return Dict ({ { "announce", Bytes ("http://tracker.i2p/announce") },
 		{ "info",
 			Dict ({ { "files", files }, { "name", Bytes ("padding-contract") }, { "piece length", "i16384e" },
@@ -813,8 +813,8 @@ void CheckMetadataAdvertisement (TorrentsTunnel & tunnel, const std::shared_ptr<
 {
 	std::vector<std::vector<uint8_t>> frames;
 	auto peer = std::make_shared<PeerConnection> (tunnel.shared_from_this (), nullptr, torrent);
-	TorrentInboundAcceptTestAccess::ObserveWrites (*peer,
-		[&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); });
+	TorrentInboundAcceptTestAccess::ObserveWrites (
+		*peer, [&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); });
 	TorrentInboundAcceptTestAccess::SendExtendedHandshake (*peer);
 	assert (frames.size () == 1);
 	const auto & frame = frames.front ();
@@ -846,11 +846,9 @@ void TestPeerMetadataCeilingSplit ()
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
 	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
-	auto tunnel = std::make_shared<TorrentsTunnel> (
-		"peer-metadata-limits", destination, dir.path.string (), "", false);
+	auto tunnel = std::make_shared<TorrentsTunnel> ("peer-metadata-limits", destination, dir.path.string (), "", false);
 
-	const auto oversizedContent
-		= MakeTorrentFromInfo (MakeTorrentInfoWithSize (MAX_PEER_METADATA_SIZE + 1));
+	const auto oversizedContent = MakeTorrentFromInfo (MakeTorrentInfoWithSize (MAX_PEER_METADATA_SIZE + 1));
 	auto oversized = std::make_shared<Torrent> (oversizedContent);
 	assert (oversized->GetError () == eTorrentErrorNoError && oversized->IsValid ());
 	assert (oversized->GetInfo ().size () == MAX_PEER_METADATA_SIZE + 1);
@@ -859,8 +857,8 @@ void TestPeerMetadataCeilingSplit ()
 	assert (preview && preview->length == 16384);
 
 	std::vector<std::vector<uint8_t>> frames;
-	const auto observe = [&frames] (std::span<const uint8_t> bytes)
-	{ frames.emplace_back (bytes.begin (), bytes.end ()); };
+	const auto observe
+		= [&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); };
 	auto peer = std::make_shared<PeerConnection> (tunnel, nullptr, oversized);
 	TorrentInboundAcceptTestAccess::ObserveWrites (*peer, observe);
 	TorrentInboundAcceptTestAccess::EstablishPeer (*peer, "fixture-peer");
@@ -897,8 +895,8 @@ void TestLocalHttpMetainfoCeiling ()
 		TorrentHttpReader::Parser parser;
 		parser.eager (true);
 		parser.body_limit (limit);
-		const std::string response = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string (bodySize)
-			+ "\r\n\r\n" + std::string (bodySize, 'x');
+		const std::string response = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string (bodySize) + "\r\n\r\n"
+			+ std::string (bodySize, 'x');
 		boost::system::error_code ec;
 		const auto used = parser.put (boost::asio::buffer (response), ec);
 		return !ec && used == response.size () && TorrentHttpReader::Valid (parser);
@@ -1162,8 +1160,8 @@ void TestPaddingPayloadContract ()
 	// Real files use their .part staging paths; padding stays synthetic.
 	assert (files[0]->Save (0, reinterpret_cast<const uint8_t *> (dataA.data ()), dataA.size ()));
 	assert (files[3]->Save (0, reinterpret_cast<const uint8_t *> (dataC.data ()), dataC.size ()));
-	assert (std::filesystem::exists (dir.path / "real1.bin.part")
-		&& std::filesystem::exists (dir.path / "real2.bin.part"));
+	assert (
+		std::filesystem::exists (dir.path / "real1.bin.part") && std::filesystem::exists (dir.path / "real2.bin.part"));
 	paddingAbsent ();
 	// Padding is backed even when its present flag is false; whole and
 	// mixed pieces verify from real bytes plus synthetic zeros.
@@ -1187,7 +1185,8 @@ void TestPaddingPayloadContract ()
 	// A padding entry never selects a piece even when its own priority stays 1.
 	assert (torrent.SetFilePriorities ({ 0, 1, 0, 0, 1 }));
 	assert (torrent.GetSelectedWantedBytes () == 0 && torrent.GetSelectedVerifiedBytes () == 0);
-	assert (torrent.GetPiecePriority (0) == 0 && torrent.GetPiecePriority (1) == 0 && torrent.GetPiecePriority (2) == 0);
+	assert (
+		torrent.GetPiecePriority (0) == 0 && torrent.GetPiecePriority (1) == 0 && torrent.GetPiecePriority (2) == 0);
 	assert (torrent.IsSelectedComplete () && torrent.SetFilePriorities ({ 1, 1, 1, 1, 1 }));
 	// Write path: mixed piece saves only the real fragment.
 	auto & mixedWrite = torrent.GetPiece (0);
@@ -1535,12 +1534,15 @@ void TestInboundAcceptAuthority ()
 	auto current = TorrentInboundAcceptTestAccess::Begin (*tunnel);
 	assertRejected (copied);
 	TorrentInboundAcceptTestAccess::CheckBackoff ();
-	TorrentInboundAcceptTestAccess::CheckFaults (tunnel, [&]
-	{
-		auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
-		i2p::stream::StreamReceiveTestAccess::SetIdentity (*stream, keys.GetPublic ());
-		return stream;
-	}, current);
+	TorrentInboundAcceptTestAccess::CheckFaults (
+		tunnel,
+		[&]
+		{
+			auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
+			i2p::stream::StreamReceiveTestAccess::SetIdentity (*stream, keys.GetPublic ());
+			return stream;
+		},
+		current);
 	auto live = std::make_shared<i2p::stream::Stream> (service, streaming);
 	current (live);
 	assert (TorrentInboundAcceptTestAccess::Handlers (*tunnel) == 1);
@@ -1982,8 +1984,7 @@ void TestRPCMetadataFields ()
 	const auto trackerSplit = trackerResponse.find ("\r\n\r\n");
 	assert (trackerSplit != std::string::npos);
 	const auto trackerJson = boost::json::parse (trackerResponse.substr (trackerSplit + 4));
-	const auto & trackerEntries
-		= trackerJson.as_object ().at ("arguments").as_object ().at ("torrents").as_array ();
+	const auto & trackerEntries = trackerJson.as_object ().at ("arguments").as_object ().at ("torrents").as_array ();
 	assert (trackerEntries.size () == 1);
 	for (const auto * field : { "trackers", "trackerStats" })
 	{
@@ -2062,8 +2063,8 @@ void TestRPCNullPeerIdentity ()
 	boost::asio::io_context clients;
 	boost::asio::ip::tcp::socket client (clients);
 	client.connect (server.GetEndpoint ());
-	const auto body = "{\"method\":\"torrent-get\",\"arguments\":{\"fields\":[\"peers\"],\"ids\":["
-		+ std::to_string (id) + "]}}";
+	const auto body
+		= "{\"method\":\"torrent-get\",\"arguments\":{\"fields\":[\"peers\"],\"ids\":[" + std::to_string (id) + "]}}";
 	boost::asio::write (client, boost::asio::buffer (RpcPost (body)));
 	const auto response = ReadClosedRPC (client);
 	const auto split = response.find ("\r\n\r\n");
@@ -2100,8 +2101,7 @@ void TestNullPeerIdentityConnectionPaths ()
 	// the null identity.
 	auto outgoingStream = std::make_shared<i2p::stream::Stream> (service, streaming);
 	i2p::stream::StreamReceiveTestAccess::SetIdentity (*outgoingStream, nullptr);
-	auto outgoing
-		= std::make_shared<PeerConnection> (tunnel, outgoingStream, torrent, ePeerConnectionOriginTracker);
+	auto outgoing = std::make_shared<PeerConnection> (tunnel, outgoingStream, torrent, ePeerConnectionOriginTracker);
 	outgoing->Connect ();
 	assert (torrent->GetConnections ().empty ());
 
@@ -2549,12 +2549,12 @@ void TestResumeWriteAndRead ()
 // Keep a direct stderr progress marker before every case. CTest captures
 // it and prints it on failure, so a crash without a stack still identifies
 // the executing case on platforms such as OpenBSD.
-#define RUN_TEST(name) \
-	do \
-	{ \
-		std::fprintf (stderr, "[test] %s\n", #name); \
-		std::fflush (stderr); \
-		name (); \
+#define RUN_TEST(name)                                                                                                 \
+	do                                                                                                                 \
+	{                                                                                                                  \
+		std::fprintf (stderr, "[test] %s\n", #name);                                                                   \
+		std::fflush (stderr);                                                                                          \
+		name ();                                                                                                       \
 	} while (false)
 
 int main ()

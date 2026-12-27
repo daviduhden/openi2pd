@@ -312,10 +312,11 @@ bool TorrentCommentStore::Add (TorrentComment comment)
 	if (!fits ()) return false;
 	// Grow before committing counters. With victims the vector
 	// already has space after erasure and comment moves cannot throw.
-	static_assert (std::is_nothrow_move_constructible_v<TorrentComment>
-		&& std::is_nothrow_move_assignable_v<TorrentComment>);
+	static_assert (
+		std::is_nothrow_move_constructible_v<TorrentComment> && std::is_nothrow_move_assignable_v<TorrentComment>);
 	for (auto it = m_Comments.begin (); victims;)
-		if (it->local || it->hidden) ++it;
+		if (it->local || it->hidden)
+			++it;
 		else
 		{
 			it = m_Comments.erase (it);
@@ -326,8 +327,7 @@ bool TorrentCommentStore::Add (TorrentComment comment)
 	m_Comments.push_back (std::move (comment));
 	++m_NextId;
 	m_TextUnits = retainedUnits + textUnits;
-	if (m_Comments.back ().local && m_Comments.back ().rating)
-		RetireOtherVotes (m_Comments.back ().localId);
+	if (m_Comments.back ().local && m_Comments.back ().rating) RetireOtherVotes (m_Comments.back ().localId);
 	TrimHidden ();
 	++m_Revision;
 	return true;
@@ -339,8 +339,10 @@ void TorrentCommentStore::RetireOtherVotes (uint64_t keep)
 		if (entry.local && !entry.hidden && entry.rating && entry.localId != keep)
 		{
 			// A bare vote has no text to retain in the feed.
-			if (entry.text.empty ()) entry.hidden = true;
-			else entry.rating = 0;
+			if (entry.text.empty ())
+				entry.hidden = true;
+			else
+				entry.rating = 0;
 		}
 }
 
@@ -495,8 +497,7 @@ bool TorrentCommentStore::Restore (bool enabled, const std::vector<TorrentCommen
 		if (!comment.hidden)
 		{
 			const auto textUnits = TextUnits (comment.text);
-			if (units > MAX_COMMENT_TEXT_TOTAL_UNITS || textUnits > MAX_COMMENT_TEXT_TOTAL_UNITS - units)
-				return false;
+			if (units > MAX_COMMENT_TEXT_TOTAL_UNITS || textUnits > MAX_COMMENT_TEXT_TOTAL_UNITS - units) return false;
 			units += textUnits;
 		}
 	m_Comments = std::move (merged);
@@ -603,7 +604,8 @@ TorrentCommentStore::Presentation TorrentCommentStore::Present () const
 	if (m_View & Ratings)
 	{
 		size_t sum = 0;
-		ForEachRating (m_Comments, [&] (uint8_t rating)
+		ForEachRating (m_Comments,
+			[&] (uint8_t rating)
 			{
 				sum += rating;
 				++view.votes;
@@ -645,8 +647,9 @@ std::string EncodeTorrentCommentState (const TorrentCommentStore & store)
 			{ "text", CreateByteString (comment.text) }, { "time", CreateInteger (comment.time) } }));
 	}
 	if (store.View () != TorrentCommentStore::Both)
-		return CreateDictionary ({ { "comments", CreateList (entries) }, { "enabled", CreateInteger (store.IsEnabled ()) },
-			{ "version", CreateInteger (2) }, { "view", CreateInteger (store.View ()) } });
+		return CreateDictionary (
+			{ { "comments", CreateList (entries) }, { "enabled", CreateInteger (store.IsEnabled ()) },
+				{ "version", CreateInteger (2) }, { "view", CreateInteger (store.View ()) } });
 	return CreateDictionary ({ { "comments", CreateList (entries) }, { "enabled", CreateInteger (store.IsEnabled ()) },
 		{ "version", CreateInteger (1) } });
 }
@@ -658,8 +661,8 @@ bool DecodeTorrentCommentState (std::string_view encoded, uint64_t now, TorrentC
 	int64_t version = 0, enabled = -1, view = TorrentCommentStore::Both;
 	if (!size || size != encoded.size () || !Integer (fields, "version", version)
 		|| !((version == 1 && fields.size () == 3)
-			|| (version == 2 && fields.size () == 4 && Integer (fields, "view", view)
-				&& view >= 0 && view <= TorrentCommentStore::Both))
+			|| (version == 2 && fields.size () == 4 && Integer (fields, "view", view) && view >= 0
+				&& view <= TorrentCommentStore::Both))
 		|| !Integer (fields, "enabled", enabled) || (enabled != 0 && enabled != 1) || !fields.count ("comments"))
 		return false;
 	std::vector<TorrentComment> comments;

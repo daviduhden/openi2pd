@@ -84,8 +84,7 @@ int main ()
 	assert (MAX_COMMENT_MESSAGE_COUNT == MAX_COMMENT_COUNT);
 	// A request without "num" keeps Java's default of 20; an explicit zero
 	// is a valid request for no comments; a negative count is malformed.
-	auto defaultRequest = DecodeTorrentComments (
-		CreateDictionary ({ { "msg_type", CreateInteger (0) } }), now);
+	auto defaultRequest = DecodeTorrentComments (CreateDictionary ({ { "msg_type", CreateInteger (0) } }), now);
 	assert (defaultRequest && defaultRequest->request && defaultRequest->requested == DEFAULT_COMMENT_REQUEST_COUNT
 		&& DEFAULT_COMMENT_REQUEST_COUNT == 20);
 	auto zeroRequest = DecodeTorrentComments (
@@ -104,9 +103,8 @@ int main ()
 	for (size_t i = 0; i < MAX_COMMENT_COUNT + 4; ++i)
 	{
 		const auto owner = "u" + std::to_string (i);
-		manyEntries.push_back (CreateDictionary ({ { "like", CreateInteger (0) },
-			{ "owner", CreateByteString (owner) }, { "text", CreateByteString ("x") },
-			{ "timestamp", CreateInteger (0) } }));
+		manyEntries.push_back (CreateDictionary ({ { "like", CreateInteger (0) }, { "owner", CreateByteString (owner) },
+			{ "text", CreateByteString ("x") }, { "timestamp", CreateInteger (0) } }));
 	}
 	auto manyReply = DecodeTorrentComments (
 		CreateDictionary ({ { "comments", CreateList (manyEntries) }, { "msg_type", CreateInteger (1) } }), now);
@@ -122,9 +120,8 @@ int main ()
 	assert (manyEncoded->comments.front ().owner == "u0" && manyEncoded->comments.back ().owner == "u255");
 	// An age greater than the local clock floors the time at epoch 0
 	// instead of underflowing; encoding at a small clock emits age=now.
-	const auto agedEntry = CreateDictionary ({ { "like", CreateInteger (0) },
-		{ "owner", CreateByteString ("clock") }, { "text", CreateByteString ("old") },
-		{ "timestamp", CreateInteger (1000) } });
+	const auto agedEntry = CreateDictionary ({ { "like", CreateInteger (0) }, { "owner", CreateByteString ("clock") },
+		{ "text", CreateByteString ("old") }, { "timestamp", CreateInteger (1000) } });
 	auto agedReply = DecodeTorrentComments (
 		CreateDictionary ({ { "comments", CreateList ({ agedEntry }) }, { "msg_type", CreateInteger (1) } }), 1);
 	assert (agedReply && agedReply->comments.size () == 1 && agedReply->comments.front ().time == 0);
@@ -598,7 +595,9 @@ int main ()
 	{
 		TorrentComment c;
 		c.owner = (i % 2) ? " Alice " : "Alice";
-		if (i % 3 == 0) c.owner = "\xE2\x80\x8B" "Alice";
+		if (i % 3 == 0)
+			c.owner = "\xE2\x80\x8B"
+					  "Alice";
 		c.text = "quota " + std::to_string (i);
 		assert (normalizedQuota.Add (c));
 	}
@@ -657,7 +656,9 @@ int main ()
 	localVote.local = true;
 	assert (normalizedRatings.Add (localVote));
 	TorrentComment peerPadded { " Alice ", "peer padded", 5, now, false };
-	TorrentComment peerExact { "\xE2\x80\x8B" "Alice", "peer exact", 3, now, false };
+	TorrentComment peerExact { "\xE2\x80\x8B"
+							   "Alice",
+		"peer exact", 3, now, false };
 	assert (normalizedRatings.Add (peerPadded) && normalizedRatings.Add (peerExact));
 	assert (normalizedRatings.RatingCount () == 1 && normalizedRatings.AverageRating () == 2.0);
 
@@ -708,8 +709,7 @@ int main ()
 		anonymousLegacy.push_back (c);
 	}
 	assert (legacyAnonymous.Restore (true, anonymousLegacy));
-	assert (legacyAnonymous.VisibleCount () == MAX_COMMENT_ANONYMOUS_VISIBLE
-		&& legacyAnonymous.HiddenCount () == 2);
+	assert (legacyAnonymous.VisibleCount () == MAX_COMMENT_ANONYMOUS_VISIBLE && legacyAnonymous.HiddenCount () == 2);
 	// Extreme legacy ids retain a monotonic generator and refuse new entries
 	// once the next id would exceed the signed state representation.
 	TorrentCommentStore extremeIds;
@@ -754,8 +754,8 @@ int main ()
 	switched.GetCommentStore ().SetEnabled (true);
 	assert (switched.GetCommentStore ().IsEnabled ());
 	const auto & privateInfo = privateTorrent->GetInfo ();
-	assert (switched.ParseInfo (std::string_view (
-				reinterpret_cast<const char *> (privateInfo.data ()), privateInfo.size ()))
+	assert (switched.ParseInfo (
+				std::string_view (reinterpret_cast<const char *> (privateInfo.data ()), privateInfo.size ()))
 		!= 0);
 	assert (switched.IsPrivate () && !switched.GetCommentStore ().IsEnabled ());
 	assert (!switched.GetCommentStore ().Add (privateNew));
@@ -773,8 +773,7 @@ int main ()
 			{
 				entries.push_back (CreateDictionary ({ { "like", CreateInteger (1) },
 					{ "owner", CreateByteString ("peer" + std::to_string (i)) },
-					{ "text", CreateByteString ("text " + std::to_string (i)) },
-					{ "timestamp", CreateInteger (0) } }));
+					{ "text", CreateByteString ("text " + std::to_string (i)) }, { "timestamp", CreateInteger (0) } }));
 			}
 			return CreateDictionary ({ { "comments", CreateList (entries) }, { "msg_type", CreateInteger (1) } });
 		};
@@ -791,8 +790,7 @@ int main ()
 		PeerConnection peer (nullptr, nullptr, torrent);
 		PeerExtendedHandshakeTestAccess::EnableComments (peer);
 		size_t frames = 0;
-		PeerExtendedHandshakeTestAccess::Observe (peer,
-			[&frames] (std::span<const uint8_t>) { ++frames; });
+		PeerExtendedHandshakeTestAccess::Observe (peer, [&frames] (std::span<const uint8_t>) { ++frames; });
 		auto zero = CreateDictionary ({ { "msg_type", CreateInteger (0) }, { "num", CreateInteger (0) } });
 		PeerExtendedHandshakeTestAccess::Comment (peer, zero);
 		PeerExtendedHandshakeTestAccess::Comment (peer, EncodeTorrentCommentRequest (5));

@@ -49,7 +49,10 @@ struct TorrentPeerIDTestAccess
 	static bool CapacityPending (const Torrent & torrent) { return torrent.m_CapacityPending; }
 	static bool CapacityManaged (const Torrent & torrent) { return torrent.m_CapacityManaged; }
 	static bool AnnounceAfterCapacity (const Torrent & torrent) { return torrent.m_AnnounceAfterCapacity; }
-	static bool HasResumePersistence (const Torrent & torrent) { return static_cast<bool> (torrent.m_ResumePersistence); }
+	static bool HasResumePersistence (const Torrent & torrent)
+	{
+		return static_cast<bool> (torrent.m_ResumePersistence);
+	}
 	static bool LayeredDownloadLimited (const Torrent & torrent) { return torrent.m_LayeredDownloadBudget.Limited (); }
 	static bool LayeredDownloadReady (const Torrent & torrent) { return torrent.m_LayeredDownloadBudget.Ready (); }
 	static bool ChargeLayeredDownload (Torrent & torrent, size_t bytes)
@@ -267,9 +270,9 @@ struct TorrentAdmissionTestAccess
 		const auto beforeConnect = i2p::util::GetMonotonicMilliseconds ();
 		tunnel.HandleConnectResponse (connect, sizeof (connect), 6969, 6000);
 		const auto afterConnect = i2p::util::GetMonotonicMilliseconds ();
-		assert (datagramHookCalls == 2 && datagramHookTracker == slot
-			&& datagramHookConnection == 0x1122334455667788ULL && datagramHookTorrent == torrent.get ()
-			&& datagramHookFromPort == 6000 && datagramHookEvent == eTrackerAnnounceEventNone);
+		assert (datagramHookCalls == 2 && datagramHookTracker == slot && datagramHookConnection == 0x1122334455667788ULL
+			&& datagramHookTorrent == torrent.get () && datagramHookFromPort == 6000
+			&& datagramHookEvent == eTrackerAnnounceEventNone);
 		assert (datagramHookEvents.size () == 2 && datagramHookEvents[0] == eTrackerAnnounceEventStarted
 			&& datagramHookEvents[1] == eTrackerAnnounceEventNone);
 		assert (tunnel.m_DatagramTrackerTransactions.empty ());
@@ -429,8 +432,8 @@ struct TorrentAdmissionTestAccess
 		assert (tunnel.AcquireTrackerRequest (key, torrent));
 		const auto authority = tunnel.m_TrackerRequests.Authority (key);
 		auto * state = tunnel.m_TrackerRequests.Find (key, authority);
-		assert (state && state->phase == TrackerHttpPhase::Connect && !state->fastStopped
-			&& state->deadline && state->lastActivity == state->started);
+		assert (state && state->phase == TrackerHttpPhase::Connect && !state->fastStopped && state->deadline
+			&& state->lastActivity == state->started);
 		state->started = i2p::util::GetMonotonicMilliseconds ()
 			- (static_cast<uint64_t> (TRACKER_HTTP_CONNECT_TIMEOUT) * 1000 + 1);
 		tunnel.HandleTrackerRequestTimeout (key, authority);
@@ -448,8 +451,7 @@ struct TorrentAdmissionTestAccess
 		assert (fastState && fastState->fastStopped && fastState->phase == TrackerHttpPhase::Connect);
 		const auto fastRemaining = TrackerHttpRemainingWaitMs (fastState->phase, fastState->fastStopped,
 			fastState->started, fastState->lastActivity, i2p::util::GetMonotonicMilliseconds ());
-		assert (fastRemaining <= static_cast<uint64_t> (TRACKER_HTTP_FAST_STOPPED_TIMEOUT) * 1000
-			&& fastRemaining > 0);
+		assert (fastRemaining <= static_cast<uint64_t> (TRACKER_HTTP_FAST_STOPPED_TIMEOUT) * 1000 && fastRemaining > 0);
 
 		fastState->phase = TrackerHttpPhase::Body;
 		fastState->lastActivity = i2p::util::GetMonotonicMilliseconds ();
@@ -521,8 +523,7 @@ struct TorrentAdmissionTestAccess
 		assert (torrent->GetTrackerError (0).empty ());
 		tunnel.ExpireDatagramRequests (connectStarted + 15000);
 		assert (tunnel.m_DatagramTrackerTransactions.size () == 1 && datagramSendPayloads.size () == 2);
-		assert (datagramSendTransactions.back () == connectTid
-			&& datagramSendPayloads.back () == connectPayload);
+		assert (datagramSendTransactions.back () == connectTid && datagramSendPayloads.back () == connectPayload);
 		assert (tunnel.m_DatagramTrackerTransactions.begin ()->second.resends == 1u);
 		assert (torrent->GetTrackerError (0).empty ());
 		tunnel.ExpireDatagramRequests (connectStarted + 30000);
@@ -573,8 +574,7 @@ struct TorrentAdmissionTestAccess
 		assert (announce.deadline == overallDeadline && announce.requestDeadline == overallDeadline);
 		assert (announce.deadline - afterConnect <= 30000 && announce.deadline > afterConnect);
 		assert (std::get<2> (tracker) == 0x1122334455667788ULL);
-		assert (std::get<3> (tracker) >= beforeConnect + 120000
-			&& std::get<3> (tracker) <= afterConnect + 120000);
+		assert (std::get<3> (tracker) >= beforeConnect + 120000 && std::get<3> (tracker) <= afterConnect + 120000);
 		assert (std::get<4> (tracker) == secondFromPort);
 		assert (std::get<5> (tracker) == 0u); // connect resets consecutive failures
 		const auto announceTid = announce.transactionID;
@@ -712,8 +712,8 @@ struct TorrentAdmissionTestAccess
 		assert (tunnel.NeedsCommentDiscovery (torrent, now));
 
 		// Private swarms stay blocked.
-		auto privateTorrent = Torrent::CreateV1 ("private", { { "", 5 } }, MIN_PIECE_LENGTH, { Hash (3) },
-			{ { "http://tracker.i2p/a" } }, true);
+		auto privateTorrent = Torrent::CreateV1 (
+			"private", { { "", 5 } }, MIN_PIECE_LENGTH, { Hash (3) }, { { "http://tracker.i2p/a" } }, true);
 		assert (privateTorrent);
 		privateTorrent->SetComplete ();
 		privateTorrent->SetCommentsEnabled (true);
@@ -767,8 +767,8 @@ struct TorrentAdmissionTestAccess
 	{
 		const auto make = [] (std::initializer_list<std::string_view> urls)
 		{
-			auto created = Torrent::CreateV1 ("web-failover", { { "a", 5 } }, MIN_PIECE_LENGTH, { Hash (4) },
-				{ { "http://tracker.i2p/a" } });
+			auto created = Torrent::CreateV1 (
+				"web-failover", { { "a", 5 } }, MIN_PIECE_LENGTH, { Hash (4) }, { { "http://tracker.i2p/a" } });
 			assert (created);
 			auto bytes = created->CreateTorrentFileContent ();
 			assert (!bytes.empty () && bytes.back () == 'e');
@@ -823,8 +823,8 @@ struct TorrentAdmissionTestAccess
 		assert (detail && detail->torrents.size () == 1);
 		disable.policyRevision = detail->torrents.front ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (disable).success);
-		auto privateTorrent = Torrent::CreateV1 ("private-web", { { "a", 5 } }, MIN_PIECE_LENGTH, { Hash (5) },
-			{ { "http://tracker.i2p/a" } }, true);
+		auto privateTorrent = Torrent::CreateV1 (
+			"private-web", { { "a", 5 } }, MIN_PIECE_LENGTH, { Hash (5) }, { { "http://tracker.i2p/a" } }, true);
 		assert (privateTorrent && privateTorrent->IsPrivate () && privateTorrent->GetWebSeed ().empty ());
 		tunnel.MarkWebSourceUnusable (privateTorrent, 0);
 		assert (privateTorrent->GetWebSeed ().empty ());
@@ -909,9 +909,9 @@ struct TorrentAdmissionTestAccess
 	{
 		auto site = TorrentHttpResource::Parse ("http://test.i2p:8080/a%20file");
 		assert (site && site->host == "test.i2p" && site->port == 8080 && site->path == "/a%20file");
-		for (auto bad : { "http://a.i2p.evil/x", "http://127.0.0.1/x", "http://a.i2p:0/x",
-			"http://a.i2p:65536/x", "http://user@a.i2p/x", "http://a.i2p//b", "http://a.i2p/a\r\nX",
-			"http://a.i2p/x?query", "http://a.i2p/x#fragment", "http://a.i2p/x%zz" })
+		for (auto bad : { "http://a.i2p.evil/x", "http://127.0.0.1/x", "http://a.i2p:0/x", "http://a.i2p:65536/x",
+				 "http://user@a.i2p/x", "http://a.i2p//b", "http://a.i2p/a\r\nX", "http://a.i2p/x?query",
+				 "http://a.i2p/x#fragment", "http://a.i2p/x%zz" })
 			assert (!TorrentHttpResource::Parse (bad));
 		const auto valid = [] (const std::string & response)
 		{
@@ -957,8 +957,8 @@ struct TorrentAdmissionTestAccess
 		{
 			Torrent::InfoHash digest { };
 			assert (SHA1 (reinterpret_cast<const unsigned char *> ("xyabc"), 5, digest.data ()));
-			const auto created = Torrent::CreateV1 ("root", { { "a b", 2 }, { "sub/c", 3 } },
-				MIN_PIECE_LENGTH, { digest }, { { "http://tracker.i2p/a" } }, privateTorrent);
+			const auto created = Torrent::CreateV1 ("root", { { "a b", 2 }, { "sub/c", 3 } }, MIN_PIECE_LENGTH,
+				{ digest }, { { "http://tracker.i2p/a" } }, privateTorrent);
 			assert (created);
 			auto bytes = created->CreateTorrentFileContent ();
 			assert (!bytes.empty () && bytes.back () == 'e');
@@ -1025,11 +1025,14 @@ struct TorrentAdmissionTestAccess
 		// Expired shared authority refuses before stream lookup.
 		auto reader = std::make_shared<TorrentHttpReader> (tunnel.GetService ());
 		auto expired = std::make_shared<unsigned> (0);
-		reader->Start (tunnel, *source, [expired] (std::string bytes)
+		reader->Start (
+			tunnel, *source,
+			[expired] (std::string bytes)
 			{
 				assert (bytes.empty ());
 				++*expired;
-			}, parts.front ().range, TorrentHttpReader::Clock::now ());
+			},
+			parts.front ().range, TorrentHttpReader::Clock::now ());
 		assert (*expired == 1);
 		tunnel.m_Torrents.emplace (torrent->GetInfoHash (), torrent);
 		tunnel.m_TorrentsByID.emplace (1, torrent);
@@ -1184,10 +1187,8 @@ struct TorrentAdmissionTestAccess
 
 	static void Catalog (TorrentsTunnel & tunnel)
 	{
-		auto make = [] (unsigned tag)
-		{
-			return Torrent::CreateV1 ("test", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (tag) });
-		};
+		auto make
+			= [] (unsigned tag) { return Torrent::CreateV1 ("test", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (tag) }); };
 		auto previous = make (1), next = make (2);
 		assert (previous && next);
 		tunnel.RegisterTorrentTrackers (*previous, true);
@@ -1202,8 +1203,9 @@ struct TorrentAdmissionTestAccess
 		assert (!tunnel.ReserveCatalog (first + "5 private Test http://manual.i2p/passkey/announce\n"));
 		assert (!tunnel.ReserveCatalog (first + "5 auto Test http://manual.i2p/\n"));
 		CheckReferences (tunnel, baseline);
-		auto named = tunnel.ReserveCatalog (first + "5 manual Test http://manual.i2p/\n"
-			"6 common Public http://public.i2p/\n");
+		auto named = tunnel.ReserveCatalog (first
+			+ "5 manual Test http://manual.i2p/\n"
+			  "6 common Public http://public.i2p/\n");
 		assert (named && named->size () == 3);
 		const auto restricted = named->front ().slot;
 		const auto manual = named->at (1).slot;
@@ -1232,8 +1234,7 @@ struct TorrentAdmissionTestAccess
 		tunnel.PublishCatalog ({ }, true);
 		CheckReferences (tunnel, baseline);
 		std::string full = "v1\n";
-		for (int i = 0; i < 17; ++i)
-			full += "http://tracker" + std::to_string (i) + ".i2p/announce\n";
+		for (int i = 0; i < 17; ++i) full += "http://tracker" + std::to_string (i) + ".i2p/announce\n";
 		assert (!tunnel.ReserveCatalog (full));
 		CheckReferences (tunnel, baseline);
 		const auto sixteen = full.substr (0, full.find ("http://tracker16."));
@@ -1253,8 +1254,8 @@ struct TorrentAdmissionTestAccess
 		const Torrent::TrackerTiers tiers { { "http://first.i2p/announce" } };
 		for (bool privateTorrent : { false, true })
 		{
-			auto separate = Torrent::CreateV1 ("other", { { "", 1 } }, MIN_PIECE_LENGTH,
-				{ Hash (3) }, tiers, privateTorrent);
+			auto separate
+				= Torrent::CreateV1 ("other", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (3) }, tiers, privateTorrent);
 			assert (separate && separate->IsPrivate () == privateTorrent && separate->HasExplicitTrackers ());
 			tunnel.RegisterTorrentTrackers (*separate, true);
 			assert (tunnel.IsTorrentTracker (0, *separate) && !tunnel.IsTorrentTracker (slot, *separate));
@@ -1362,13 +1363,11 @@ struct TorrentAdmissionTestAccess
 			unsigned calls = 0;
 			try
 			{
-				detail::PageRevisionSequence<> unavailable {
-					[&] () -> uint32_t
+				detail::PageRevisionSequence<> unavailable { [&] () -> uint32_t
 					{
 						if (++calls == failed) throw std::runtime_error ("provider unavailable");
 						return 0;
-					}
-				};
+					} };
 				(void)unavailable.Next ();
 				assert (false);
 			}
@@ -1383,9 +1382,8 @@ struct TorrentAdmissionTestAccess
 
 		// Different origins for otherwise identical sessions.
 		unsigned calls = 0;
-		detail::PageRevisionSequence<> boundary {
-			[&calls] () -> uint32_t { return ++calls == 1 ? 0x7fffffffu : 0xfffffffeu; }
-		};
+		detail::PageRevisionSequence<> boundary { [&calls] () -> uint32_t
+			{ return ++calls == 1 ? 0x7fffffffu : 0xfffffffeu; } };
 		const auto maximum = boundary.Next ();
 		assert (calls == 2 && maximum == detail::MaxPageRevision);
 		assert (std::to_string (maximum) == "9223372036854775807");
@@ -1402,7 +1400,9 @@ struct TorrentAdmissionTestAccess
 				(void)tiny.Next ();
 				assert (false);
 			}
-			catch (const std::overflow_error &) {}
+			catch (const std::overflow_error &)
+			{
+			}
 		}
 	}
 
@@ -1415,8 +1415,7 @@ struct TorrentAdmissionTestAccess
 		const auto label = tunnel.GetDisplayFilePath (displayPath / "leaf1");
 		assert (label.size () == 2046 && label.starts_with ("...") && label.ends_with ("/leaf1"));
 		assert ((static_cast<unsigned char> (label[3]) & 0xc0) != 0x80);
-		for (unsigned i = 1; i <= 201; ++i)
-			assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (i))).second);
+		for (unsigned i = 1; i <= 201; ++i) assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (i))).second);
 		auto first = tunnel.BuildControlSnapshot ({ PageSection::List, 0, 0, 16 });
 		assert (first && first->page.total == 201 && first->torrents.size () == 16);
 		const ControlPage last { PageSection::List, 0, 200, 16, first->page.revision };
@@ -1453,8 +1452,7 @@ struct TorrentAdmissionTestAccess
 			ranked.offset += ordered->page.count;
 			if (ranked.offset >= ordered->page.total) break;
 			ordered = tunnel.BuildControlSnapshot (ranked);
-		}
-		while (true);
+		} while (true);
 		assert (expectedID == -1);
 		ranked.offset = 16;
 		auto wrong = ranked;
@@ -1494,10 +1492,9 @@ struct TorrentAdmissionTestAccess
 		}
 		auto result = tunnel.ExecuteControlCommandOnService (batch);
 		assert (result.success && result.failed.size () == 1 && result.failed.front () == 202);
-		assert (result.outcomes.size () == 3 && result.outcomes[0].first == 1
-			&& result.outcomes[0].second == "accepted" && result.outcomes[1].first == 201
-			&& result.outcomes[1].second == "accepted" && result.outcomes[2].first == 202
-			&& result.outcomes[2].second == "missing");
+		assert (result.outcomes.size () == 3 && result.outcomes[0].first == 1 && result.outcomes[0].second == "accepted"
+			&& result.outcomes[1].first == 201 && result.outcomes[1].second == "accepted"
+			&& result.outcomes[2].first == 202 && result.outcomes[2].second == "missing");
 		result = tunnel.ExecuteControlCommandOnService (batch);
 		assert (result.outcomes.size () == 3 && result.outcomes[0].second == "unchanged"
 			&& result.outcomes[1].second == "unchanged" && result.outcomes[2].second == "missing");
@@ -1609,7 +1606,8 @@ struct TorrentAdmissionTestAccess
 		setting.policyRevision = detail ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (setting).success && detail ().inOrder);
 		assert (tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentsEnable, 1, false, "ON" }).success);
-		assert (tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentAdd, 1, false, "4 |mine" }).success);
+		assert (
+			tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentAdd, 1, false, "4 |mine" }).success);
 		setting.argument = "rating 1 3";
 		setting.policyRevision = detail ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (setting).success);
@@ -1649,7 +1647,8 @@ struct TorrentAdmissionTestAccess
 			assert (store.Revision () == exchange && store.IsEnabled ());
 			assert (store.Visible ().size () == 1 && store.Visible ().front ().rating == 3);
 		}
-		assert (tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentsEnable, 1, false, "OFF" }).success);
+		assert (
+			tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentsEnable, 1, false, "OFF" }).success);
 		setting.argument = "comment-view 2";
 		setting.policyRevision = detail ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (setting).success);
@@ -1763,8 +1762,8 @@ struct TorrentAdmissionTestAccess
 		const std::string third = "http://new.i2p/announce";
 		assert (TorrentsTunnel::TrackerLabel (second) == "http://two.i2p/...");
 		assert (TorrentsTunnel::TrackerLabel ("http://user:fixture@two.i2p/announce").empty ());
-		auto item = Torrent::CreateV1 ("trackers", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) },
-			{ { first }, { second } });
+		auto item
+			= Torrent::CreateV1 ("trackers", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) }, { { first }, { second } });
 		assert (item);
 		const auto hash = item->GetInfoHash ();
 		item->SetStopped (true);
@@ -1798,21 +1797,23 @@ struct TorrentAdmissionTestAccess
 		const auto publicItem = Torrent::CreateV1 (label, { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) }, { sources });
 		assert (publicItem && !CanShareTracker (*publicItem, second));
 		const auto extended = BuildTorrentMagnet (*publicItem, sources);
-		assert (extended.find ("&dn=A%26B%20%2B%20%C3%B1&xl=1&tr=http%3A%2F%2Fone.i2p%2Fannounce") != std::string::npos);
+		assert (
+			extended.find ("&dn=A%26B%20%2B%20%C3%B1&xl=1&tr=http%3A%2F%2Fone.i2p%2Fannounce") != std::string::npos);
 		const auto reimported = ParseTorrentMagnet (extended);
-		assert (reimported && reimported->infoHash == publicItem->GetInfoHash ()
-			&& reimported->trackers == sources && reimported->name == label);
+		assert (reimported && reimported->infoHash == publicItem->GetInfoHash () && reimported->trackers == sources
+			&& reimported->name == label);
 		const auto bareMagnet = BuildTorrentMagnet (*publicItem);
 		assert (bareMagnet.find ("&tr=") == std::string::npos);
 		assert (bareMagnet.find ("&xl=1") != std::string::npos);
-		assert (ParseTorrentMagnet (bareMagnet) && ParseTorrentMagnet (bareMagnet)->infoHash == publicItem->GetInfoHash ());
+		assert (
+			ParseTorrentMagnet (bareMagnet) && ParseTorrentMagnet (bareMagnet)->infoHash == publicItem->GetInfoHash ());
 		assert (BuildTorrentMagnet (*publicItem, std::vector<std::string> { first, first }).empty ());
-		const auto privateItem = Torrent::CreateV1 ("closed", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) },
-			{ sources }, true);
+		const auto privateItem
+			= Torrent::CreateV1 ("closed", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) }, { sources }, true);
 		assert (privateItem && BuildTorrentMagnet (*privateItem, sources).empty ());
-		for (const std::string unsafe : { "http://user:fixture@two.i2p/announce", "http://two.i2p/announce?key=x",
-				"http://two.i2p/abc/announce", "http://two.i2p/announce#x", "http://abc%40two.i2p/announce",
-				"http://tracker.example/announce" })
+		for (const std::string unsafe :
+			{ "http://user:fixture@two.i2p/announce", "http://two.i2p/announce?key=x", "http://two.i2p/abc/announce",
+				"http://two.i2p/announce#x", "http://abc%40two.i2p/announce", "http://tracker.example/announce" })
 		{
 			const std::vector<std::string> endpoints { unsafe };
 			assert (publicItem->SetTrackerTiers ({ endpoints }));
@@ -1820,8 +1821,8 @@ struct TorrentAdmissionTestAccess
 		}
 		std::vector<std::string> many;
 		for (int i = 0; i < 16; ++i)
-			many.push_back ("http://" + std::to_string (i) + std::string (55, 'a') + "." + std::string (55, 'b')
-				+ ".i2p/announce");
+			many.push_back (
+				"http://" + std::to_string (i) + std::string (55, 'a') + "." + std::string (55, 'b') + ".i2p/announce");
 		assert (publicItem->SetTrackerTiers ({ many }));
 		bool tooLong = false;
 		assert (BuildTorrentMagnet (*publicItem, many, &tooLong).empty () && tooLong);
@@ -1889,8 +1890,8 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_TrackerEdit->outcome.store (1);
 		tunnel.PublishTrackerEdit ();
 		assert (item->GetAnnounce () == first && item->GetTrackerTiers ().front ().size () == 1);
-		auto hidden = Torrent::CreateV1 ("private-edit", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) },
-			{ { first } }, true);
+		auto hidden
+			= Torrent::CreateV1 ("private-edit", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) }, { { first } }, true);
 		assert (hidden && hidden->IsPrivate ());
 		hidden->SetStopped (true);
 		tunnel.m_Torrents.emplace (hidden->GetInfoHash (), hidden);
@@ -1963,8 +1964,7 @@ struct TorrentAdmissionTestAccess
 		assert (tunnel.m_StartupPolicy.pause && tunnel.m_StartupError);
 		tunnel.m_StartupWrite = std::make_shared<std::atomic<int>> (1);
 		tunnel.PumpRecovery (223);
-		for (size_t i = 0; i < restored.size (); ++i)
-			assert (restored[i]->IsStopped () == (!i || i == 6));
+		for (size_t i = 0; i < restored.size (); ++i) assert (restored[i]->IsStopped () == (!i || i == 6));
 		assert (!tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::SetStartup }).success);
 		tunnel.m_Torrents.clear ();
 		tunnel.m_TorrentsByID.clear ();
@@ -2304,8 +2304,8 @@ struct TorrentAdmissionTestAccess
 		}
 	}
 
-	static std::shared_ptr<TorrentsTunnel> MakeInitTunnel (boost::asio::io_context & service, std::string_view name,
-		const std::filesystem::path & root)
+	static std::shared_ptr<TorrentsTunnel> MakeInitTunnel (
+		boost::asio::io_context & service, std::string_view name, const std::filesystem::path & root)
 	{
 		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
@@ -2346,8 +2346,8 @@ struct TorrentAdmissionTestAccess
 			[storage] (const std::string &, const std::string &) -> std::shared_ptr<TorrentPayloadStorage>
 			{ return storage; });
 		tunnel->m_StorageWorker = std::make_shared<TorrentStorageWorker> ();
-		auto torrent = Torrent::CreateV1 (
-			"barrier-root", { { "file.bin", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (20) });
+		auto torrent
+			= Torrent::CreateV1 ("barrier-root", { { "file.bin", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (20) });
 		assert (torrent);
 		torrent->SetFullPath (dir.path / "barrier-root");
 		TorrentPeerIDTestAccess::SetCapacity (*torrent, true, true);
@@ -2379,14 +2379,11 @@ struct TorrentAdmissionTestAccess
 		service.poll ();
 		const auto expectedPath = dir.path / "barrier-root" / "file.bin";
 		assert (initCheckpoints.size () == 3);
-		assert (initCheckpoints[0]
-			== static_cast<unsigned> (TorrentsTunnel::TorrentInitCheckpoint::ResumeInstalled));
-		assert (initCheckpoints[1]
-			== static_cast<unsigned> (TorrentsTunnel::TorrentInitCheckpoint::FilesApplied));
-		assert (initCheckpoints[2]
-			== static_cast<unsigned> (TorrentsTunnel::TorrentInitCheckpoint::ScratchInstalled));
-		assert (initResumeAtInstall && !initPayloadBeforeFiles && initPartBeforeFiles
-			&& initPathAtInstall == initialPath);
+		assert (initCheckpoints[0] == static_cast<unsigned> (TorrentsTunnel::TorrentInitCheckpoint::ResumeInstalled));
+		assert (initCheckpoints[1] == static_cast<unsigned> (TorrentsTunnel::TorrentInitCheckpoint::FilesApplied));
+		assert (initCheckpoints[2] == static_cast<unsigned> (TorrentsTunnel::TorrentInitCheckpoint::ScratchInstalled));
+		assert (
+			initResumeAtInstall && !initPayloadBeforeFiles && initPartBeforeFiles && initPathAtInstall == initialPath);
 		assert (initPathAfterFiles == expectedPath && initPayloadAfterFiles && !initPartAfterFiles);
 		assert (torrent->GetFiles ().front ()->GetFullFilePath () == expectedPath);
 		assert (torrent->GetFiles ().front ()->HasPayloadStorage ());
@@ -2409,8 +2406,7 @@ struct TorrentAdmissionTestAccess
 		InitTempDir dir;
 		boost::asio::io_context service;
 		auto tunnel = MakeInitTunnel (service, "init-owner", dir.path);
-		auto torrent = Torrent::CreateV1 (
-			"owner-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (19) });
+		auto torrent = Torrent::CreateV1 ("owner-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (19) });
 		assert (torrent);
 		torrent->SetFullPath (dir.path / "owner-root");
 		TorrentPeerIDTestAccess::SetCapacity (*torrent, true, true);
@@ -2435,8 +2431,8 @@ struct TorrentAdmissionTestAccess
 		auto tunnel = MakeInitTunnel (service, "init-fail", dir.path);
 		int id = 1;
 
-		auto contained = Torrent::CreateV1 (
-			"fail-contained", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (21) });
+		auto contained
+			= Torrent::CreateV1 ("fail-contained", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (21) });
 		assert (contained);
 		contained->SetFullPath (dir.path / ".." / "outside-init");
 		TorrentPeerIDTestAccess::SetCapacity (*contained, true, true);
@@ -2466,8 +2462,8 @@ struct TorrentAdmissionTestAccess
 
 		const auto unsafeResumeDirectory = dir.path / "unsafe-resume.resume";
 		std::filesystem::create_directories (unsafeResumeDirectory);
-		auto unsafeResume = Torrent::CreateV1 (
-			"unsafe-resume", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (22) });
+		auto unsafeResume
+			= Torrent::CreateV1 ("unsafe-resume", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (22) });
 		assert (unsafeResume);
 		unsafeResume->SetFullPath (dir.path / "unsafe-resume");
 		TorrentPeerIDTestAccess::SetCapacity (*unsafeResume, true, true);
@@ -2490,8 +2486,8 @@ struct TorrentAdmissionTestAccess
 		std::filesystem::create_hard_link (linkedPath, dir.path / "hl-link", linkError);
 		if (!linkError)
 		{
-			auto hardlink = Torrent::CreateV1 (
-				"hl-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (23) });
+			auto hardlink
+				= Torrent::CreateV1 ("hl-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (23) });
 			assert (hardlink);
 			hardlink->SetFullPath (linkedPath);
 			TorrentPeerIDTestAccess::SetCapacity (*hardlink, true, true);
@@ -2512,10 +2508,8 @@ struct TorrentAdmissionTestAccess
 		InitTempDir dir;
 		boost::asio::io_context service;
 		auto tunnel = MakeInitTunnel (service, "init-stale", dir.path);
-		auto first = Torrent::CreateV1 (
-			"stale-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (24) });
-		auto second = Torrent::CreateV1 (
-			"stale-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (24) });
+		auto first = Torrent::CreateV1 ("stale-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (24) });
+		auto second = Torrent::CreateV1 ("stale-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (24) });
 		assert (first && second && first->GetInfoHash () == second->GetInfoHash ());
 		first->SetFullPath (dir.path / "slot-a");
 		second->SetFullPath (dir.path / "slot-b");
@@ -2552,8 +2546,7 @@ struct TorrentAdmissionTestAccess
 		assert (TorrentPeerIDTestAccess::CapacityPending (*second));
 		assert (TorrentPeerIDTestAccess::AnnounceAfterCapacity (*second));
 
-		auto third = Torrent::CreateV1 (
-			"gen-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (25) });
+		auto third = Torrent::CreateV1 ("gen-root", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { Hash (25) });
 		assert (third);
 		third->SetFullPath (dir.path / "slot-c");
 		TorrentPeerIDTestAccess::SetCapacity (*third, true, true);
@@ -2723,8 +2716,7 @@ struct TorrentAdmissionTestAccess
 		const auto configured = LayeredTransferLimits::Parse ("16", "8", "4", "2");
 		assert (configured && configured->torrentDownloadKiB == 16 && configured->torrentUploadKiB == 8
 			&& configured->peerDownloadKiB == 4 && configured->peerUploadKiB == 2);
-		const auto maxed = LayeredTransferLimits::Parse (
-			"1048576", "1048576", "1048576", "1048576");
+		const auto maxed = LayeredTransferLimits::Parse ("1048576", "1048576", "1048576", "1048576");
 		assert (maxed && maxed->torrentDownloadKiB == LayeredTransferLimits::MaxKiB
 			&& maxed->torrentUploadKiB == LayeredTransferLimits::MaxKiB
 			&& maxed->peerDownloadKiB == LayeredTransferLimits::MaxKiB
@@ -2757,8 +2749,8 @@ struct TorrentAdmissionTestAccess
 		layered.torrentUploadKiB = 16;
 		layered.peerDownloadKiB = 8;
 		layered.peerUploadKiB = 4;
-		auto tunnel = std::make_shared<TorrentsTunnel> ("layered-limits", owner, "/unused-authority", "", false, "",
-			false, sessionLimits, false, layered);
+		auto tunnel = std::make_shared<TorrentsTunnel> (
+			"layered-limits", owner, "/unused-authority", "", false, "", false, sessionLimits, false, layered);
 		assert (tunnel->m_ConfiguredLayeredLimits.Limited ());
 		assert (tunnel->m_ConfiguredLayeredLimits.torrentDownloadKiB == 16
 			&& tunnel->m_ConfiguredLayeredLimits.torrentUploadKiB == 16
@@ -2841,8 +2833,8 @@ struct TorrentAdmissionTestAccess
 			for (const auto & entry : files) list += entry;
 			list += "e";
 			const std::string hashes (pieces * SHA_DIGEST_LENGTH, 'A');
-			const auto info = "d5:files" + list + "4:name" + CreateByteString (name)
-				+ "12:piece lengthi16384e6:pieces" + std::to_string (hashes.size ()) + ":" + hashes + "e";
+			const auto info = "d5:files" + list + "4:name" + CreateByteString (name) + "12:piece lengthi16384e6:pieces"
+				+ std::to_string (hashes.size ()) + ":" + hashes + "e";
 			return "d4:info" + info + "e";
 		};
 		boost::asio::io_context service;
@@ -2869,13 +2861,12 @@ struct TorrentAdmissionTestAccess
 		assert (storage->opens == 0 && storage->removes == 0);
 		assert (onlyPadding->GetError () == eTorrentErrorNoError);
 		const auto fragments = onlyPadding->GetPieceFileFragments (0);
-		assert (fragments.size () == 1 && fragments.front ().file == padding
-			&& fragments.front ().fileOffset == 0 && fragments.front ().fragmentOffset == 0
-			&& fragments.front ().fragmentSize == 16384);
+		assert (fragments.size () == 1 && fragments.front ().file == padding && fragments.front ().fileOffset == 0
+			&& fragments.front ().fragmentOffset == 0 && fragments.front ().fragmentSize == 16384);
 		UnregisterTorrent (*tunnel, onlyPadding, 1);
 
-		const auto mixedContent = makeTorrent ("padding-mixed",
-			{ file ("real.bin", 16384, false), file ("padding.bin", 16384, true) }, 2);
+		const auto mixedContent
+			= makeTorrent ("padding-mixed", { file ("real.bin", 16384, false), file ("padding.bin", 16384, true) }, 2);
 		auto mixed = std::make_shared<Torrent> (mixedContent);
 		assert (mixed->IsValid () && mixed->GetFiles ().size () == 2);
 		mixed->SetFullPath ("/unused-authority/padding-mixed");
@@ -2884,8 +2875,10 @@ struct TorrentAdmissionTestAccess
 		assert (storage->opens == 1); // Only real.bin is probed, never padding.bin.
 		for (const auto & entry : mixed->GetFiles ())
 		{
-			if (entry->IsPadding ()) assert (!entry->HasPayloadStorage ());
-			else assert (entry->HasPayloadStorage ());
+			if (entry->IsPadding ())
+				assert (!entry->HasPayloadStorage ());
+			else
+				assert (entry->HasPayloadStorage ());
 		}
 		const auto snapshot = tunnel->BuildControlSnapshot ({ PageSection::Files, 1, 0, 16 });
 		assert (snapshot && snapshot->torrents.size () == 1);

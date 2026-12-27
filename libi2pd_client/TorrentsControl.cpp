@@ -218,18 +218,17 @@ namespace torrents
 			|| endpoint.size () > MAX_CONTROL_ARGUMENT || endpoint.find_first_of ("@?#%") != std::string_view::npos)
 			return false;
 		i2p::http::URL url;
-		if (!url.parse (endpoint) || (url.schema != "http" && url.schema != "udp")
-			|| !url.user.empty () || !url.pass.empty () || url.ipv6 || !IsI2PTrackerHost (url.host)
+		if (!url.parse (endpoint) || (url.schema != "http" && url.schema != "udp") || !url.user.empty ()
+			|| !url.pass.empty () || url.ipv6 || !IsI2PTrackerHost (url.host)
 			|| (url.path != "/announce" && url.path != "/") || url.hasquery || !url.frag.empty ()
 			|| url.to_string () != endpoint || url.host.size () > 253 || url.host.front () == '.'
 			|| url.host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")
-				!= std::string::npos) return false;
+				!= std::string::npos)
+			return false;
 		const auto & tiers = torrent.GetTrackerTiers ();
 		if (tiers.empty ()) return torrent.GetAnnounce () == endpoint;
-		return std::ranges::any_of (tiers, [endpoint] (const auto & tier)
-		{
-			return std::ranges::find (tier, endpoint) != tier.end ();
-		});
+		return std::ranges::any_of (
+			tiers, [endpoint] (const auto & tier) { return std::ranges::find (tier, endpoint) != tier.end (); });
 	}
 
 	std::string BuildTorrentMagnet (const Torrent & torrent, std::span<const std::string> trackers, bool * tooLong)
@@ -258,8 +257,8 @@ namespace torrents
 			{
 				const auto & endpoint = trackers[i];
 				const auto previous = trackers.first (i);
-				if (!CanShareTracker (torrent, endpoint)
-					|| std::ranges::find (previous, endpoint) != previous.end ()) return { };
+				if (!CanShareTracker (torrent, endpoint) || std::ranges::find (previous, endpoint) != previous.end ())
+					return { };
 				magnet += "&tr=";
 				magnet += EncodeMagnetValue (endpoint);
 			}

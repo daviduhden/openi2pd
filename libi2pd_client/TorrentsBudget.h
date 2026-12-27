@@ -55,10 +55,8 @@ namespace torrents
 				return error == std::errc { } && ptr == end;
 			};
 			LayeredTransferLimits limits;
-			if (!read (torrentDownload, limits.torrentDownloadKiB)
-				|| !read (torrentUpload, limits.torrentUploadKiB)
-				|| !read (peerDownload, limits.peerDownloadKiB)
-				|| !read (peerUpload, limits.peerUploadKiB)
+			if (!read (torrentDownload, limits.torrentDownloadKiB) || !read (torrentUpload, limits.torrentUploadKiB)
+				|| !read (peerDownload, limits.peerDownloadKiB) || !read (peerUpload, limits.peerUploadKiB)
 				|| limits.torrentDownloadKiB > MaxKiB || limits.torrentUploadKiB > MaxKiB
 				|| limits.peerDownloadKiB > MaxKiB || limits.peerUploadKiB > MaxKiB)
 				return std::nullopt;
@@ -115,10 +113,7 @@ namespace torrents
 			}
 			m_Last = now;
 		}
-		bool Ready () const noexcept
-		{
-			return !Limited () || m_Credit >= TORRENT_BUDGET_BLOCK_SIZE * 1000;
-		}
+		bool Ready () const noexcept { return !Limited () || m_Credit >= TORRENT_BUDGET_BLOCK_SIZE * 1000; }
 		/// A valid block is 1..REQUEST_BLOCK_SIZE bytes. Unlimited budgets
 		/// accept it without accounting; limited ones require full credit.
 		bool CanCharge (size_t length) const noexcept
@@ -140,8 +135,7 @@ namespace torrents
 	};
 
 	template <typename Budget>
-	concept TorrentChargeableBudget = requires (const Budget & constant, Budget & mutableBudget, size_t length)
-	{
+	concept TorrentChargeableBudget = requires (const Budget & constant, Budget & mutableBudget, size_t length) {
 		{ constant.Limited () } -> std::same_as<bool>;
 		{ constant.Ready () } -> std::same_as<bool>;
 		{ constant.CanCharge (length) } -> std::same_as<bool>;
@@ -150,21 +144,21 @@ namespace torrents
 	};
 
 	template <typename... Budgets>
-	requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
+		requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
 	inline bool AnyTorrentBudgetLimited (const Budgets &... budgets) noexcept
 	{
 		return (budgets.Limited () || ...);
 	}
 
 	template <typename... Budgets>
-	requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
+		requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
 	inline bool TorrentBudgetsReady (const Budgets &... budgets) noexcept
 	{
 		return (budgets.Ready () && ...);
 	}
 
 	template <typename... Budgets>
-	requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
+		requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
 	inline void RefillTorrentBudgets (uint64_t now, Budgets &... budgets) noexcept
 	{
 		(budgets.Refill (now), ...);
@@ -175,7 +169,7 @@ namespace torrents
 	/// layer leaves all credits unchanged. Callers run on the tunnel
 	/// service thread; length is the actual applied block length.
 	template <typename... Budgets>
-	requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
+		requires (sizeof...(Budgets) > 0 && (TorrentChargeableBudget<Budgets> && ...))
 	inline bool TryChargeTorrentBudgets (uint64_t now, size_t length, Budgets &... budgets) noexcept
 	{
 		if (!length || length > TORRENT_BUDGET_BLOCK_SIZE) return false;

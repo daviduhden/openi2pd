@@ -75,13 +75,12 @@ struct TrackerPolicyTestAccess
 	{
 		tunnel.RegisterTorrentTrackers (torrent, initial);
 	}
-	static void RequestAll (
-		TorrentsTunnel & tunnel, std::shared_ptr<Torrent> torrent, TrackerAnnounceEvent event)
+	static void RequestAll (TorrentsTunnel & tunnel, std::shared_ptr<Torrent> torrent, TrackerAnnounceEvent event)
 	{
 		tunnel.RequestTorrentTrackers (std::move (torrent), event);
 	}
-	static void Process (TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent, uint64_t ts,
-		uint64_t nowEpoch)
+	static void Process (
+		TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent, uint64_t ts, uint64_t nowEpoch)
 	{
 		tunnel.ProcessTrackerRequestsForTorrent (torrent, ts, nowEpoch);
 	}
@@ -94,13 +93,11 @@ struct TrackerPolicyTestAccess
 	{
 		tunnel.NoteTrackerFailure (torrent, trackerID, reason);
 	}
-	static void NotePolicyFailure (
-		TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent, size_t trackerID)
+	static void NotePolicyFailure (TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent, size_t trackerID)
 	{
 		tunnel.NoteTrackerPolicyFailure (torrent, trackerID);
 	}
-	static std::vector<size_t> ActiveSlots (
-		TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent)
+	static std::vector<size_t> ActiveSlots (TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent)
 	{
 		tunnel.EnsureOrderedTrackerPolicy (torrent);
 		auto it = tunnel.m_TrackerPolicies.find (torrent->GetInfoHash ());
@@ -129,8 +126,8 @@ struct TrackerPolicyTestAccess
 	{
 		tunnel.m_TrackerPolicySeedForTesting = hook;
 	}
-	static void SetAnnounceHook (TorrentsTunnel & tunnel,
-		void (*hook) (size_t, uint64_t, const Torrent *, uint16_t, TrackerAnnounceEvent))
+	static void SetAnnounceHook (
+		TorrentsTunnel & tunnel, void (*hook) (size_t, uint64_t, const Torrent *, uint16_t, TrackerAnnounceEvent))
 	{
 		tunnel.m_DatagramAnnounceForTesting = hook;
 	}
@@ -599,12 +596,11 @@ void ResetPolicyAnnounces ()
 	g_policyAnnounceTorrent = nullptr;
 }
 
-std::shared_ptr<TorrentsTunnel> MakePolicyTunnel (
-	TrackerPolicyMode mode, bool openTrackers, std::string_view name)
+std::shared_ptr<TorrentsTunnel> MakePolicyTunnel (TrackerPolicyMode mode, bool openTrackers, std::string_view name)
 {
 	// Tracker edits acquire a weak reference to the owning tunnel.
-	auto tunnel = std::make_shared<TorrentsTunnel> (name, nullptr, "/unused-authority", std::string_view { }, false,
-		"", false, TransferLimits { }, false, LayeredTransferLimits { }, mode, openTrackers);
+	auto tunnel = std::make_shared<TorrentsTunnel> (name, nullptr, "/unused-authority", std::string_view { }, false, "",
+		false, TransferLimits { }, false, LayeredTransferLimits { }, mode, openTrackers);
 	TrackerPolicyTestAccess::SetSeedHook (*tunnel, &FixedPolicySeed);
 	TrackerPolicyTestAccess::SetAnnounceHook (*tunnel, &PolicyAnnounceHook);
 	return tunnel;
@@ -613,8 +609,8 @@ std::shared_ptr<TorrentsTunnel> MakePolicyTunnel (
 std::shared_ptr<Torrent> MakePolicyTorrent (
 	uint32_t tag, const Torrent::TrackerTiers & tiers, bool privateTorrent = false)
 {
-	auto torrent = Torrent::CreateV1 ("policy-" + std::to_string (tag), { { "", 5 } }, MIN_PIECE_LENGTH,
-		{ MakeHash (tag) }, tiers, privateTorrent);
+	auto torrent = Torrent::CreateV1 (
+		"policy-" + std::to_string (tag), { { "", 5 } }, MIN_PIECE_LENGTH, { MakeHash (tag) }, tiers, privateTorrent);
 	assert (torrent && torrent->HasPeerID ());
 	torrent->SetStopped (false);
 	return torrent;
@@ -722,13 +718,13 @@ void TestTrackerPolicyParsingAndPureTiers ()
 void TestFlatAndOrderedDispatch ()
 {
 	const uint64_t ts = 1'000'000'000ULL;
-	const std::array<std::string_view, 3> flatUrls {
-		"udp://flat0.i2p/announce", "udp://flat1.i2p/announce", "udp://flat2.i2p/announce" };
+	const std::array<std::string_view, 3> flatUrls { "udp://flat0.i2p/announce", "udp://flat1.i2p/announce",
+		"udp://flat2.i2p/announce" };
 
 	// Flat default preserves due-based announce-all behavior.
 	auto flat = MakePolicyTunnel (TrackerPolicyMode::Flat, false, "flat-dispatch");
-	auto flatTorrent = MakePolicyTorrent (0x101, { { std::string (flatUrls[0]), std::string (flatUrls[1]) },
-		{ std::string (flatUrls[2]) } });
+	auto flatTorrent = MakePolicyTorrent (
+		0x101, { { std::string (flatUrls[0]), std::string (flatUrls[1]) }, { std::string (flatUrls[2]) } });
 	RegisterPolicyTrackers (*flat, flatTorrent);
 	const auto flat0 = *TrackerPolicyTestAccess::SlotFor (*flat, flatUrls[0]);
 	const auto flat1 = *TrackerPolicyTestAccess::SlotFor (*flat, flatUrls[1]);
@@ -767,8 +763,7 @@ void TestFlatAndOrderedDispatch ()
 	assert (reference.ActiveSlots () == tier0);
 
 	// Due timer dispatch only touches the active tier.
-	for (const auto slot : { s0, s1, s2, s3 })
-		TrackerPolicyTestAccess::SetNextTime (*torrent, slot, ts - 1);
+	for (const auto slot : { s0, s1, s2, s3 }) TrackerPolicyTestAccess::SetNextTime (*torrent, slot, ts - 1);
 	ResetPolicyAnnounces ();
 	TrackerPolicyTestAccess::Process (*ordered, torrent, ts, 0);
 	assert (g_policyAnnounces.size () == 2);
@@ -779,8 +774,7 @@ void TestFlatAndOrderedDispatch ()
 	TrackerPolicyTestAccess::NoteSuccess (*ordered, torrent, tier0[0]);
 	TrackerPolicyTestAccess::NoteFailure (*ordered, torrent, tier0[1]);
 	assert (TrackerPolicyTestAccess::ActiveTier (*ordered, torrent) == 0);
-	for (const auto slot : { s0, s1, s2, s3 })
-		TrackerPolicyTestAccess::SetNextTime (*torrent, slot, ts - 1);
+	for (const auto slot : { s0, s1, s2, s3 }) TrackerPolicyTestAccess::SetNextTime (*torrent, slot, ts - 1);
 	ResetPolicyAnnounces ();
 	TrackerPolicyTestAccess::Process (*ordered, torrent, ts, 0);
 	assert (g_policyAnnounces.size () == 2);
@@ -793,8 +787,7 @@ void TestFlatAndOrderedDispatch ()
 	const auto tier1 = TrackerPolicyTestAccess::ActiveSlots (*ordered, torrent);
 	assert (std::set<size_t> (tier1.begin (), tier1.end ()) == (std::set<size_t> { s2, s3 }));
 	assert (tier1 == reference.Tiers ().at (1).slots);
-	for (const auto slot : { s0, s1, s2, s3 })
-		TrackerPolicyTestAccess::SetNextTime (*torrent, slot, ts - 1);
+	for (const auto slot : { s0, s1, s2, s3 }) TrackerPolicyTestAccess::SetNextTime (*torrent, slot, ts - 1);
 	ResetPolicyAnnounces ();
 	TrackerPolicyTestAccess::Process (*ordered, torrent, ts, 0);
 	assert (g_policyAnnounces.size () == 2);
@@ -893,13 +886,11 @@ void TestOpenTrackersAndPrivatePolicy ()
 	const auto q2Slot = *TrackerPolicyTestAccess::SlotFor (*orderedOpen, q2);
 	assert (TrackerPolicyTestAccess::TierCount (*orderedOpen, orderedTorrent) == 3);
 	const auto orderedActive = TrackerPolicyTestAccess::ActiveSlots (*orderedOpen, orderedTorrent);
-	assert (std::set<size_t> (orderedActive.begin (), orderedActive.end ())
-		== (std::set<size_t> { q0Slot, q1Slot }));
+	assert (std::set<size_t> (orderedActive.begin (), orderedActive.end ()) == (std::set<size_t> { q0Slot, q1Slot }));
 	TrackerPolicyTestAccess::NoteFailure (*orderedOpen, orderedTorrent, q0Slot);
 	TrackerPolicyTestAccess::NoteFailure (*orderedOpen, orderedTorrent, q1Slot);
 	assert (TrackerPolicyTestAccess::ActiveTier (*orderedOpen, orderedTorrent) == 1);
-	assert (TrackerPolicyTestAccess::ActiveSlots (*orderedOpen, orderedTorrent)
-		== std::vector<size_t> { q2Slot });
+	assert (TrackerPolicyTestAccess::ActiveSlots (*orderedOpen, orderedTorrent) == std::vector<size_t> { q2Slot });
 	TrackerPolicyTestAccess::NoteFailure (*orderedOpen, orderedTorrent, q2Slot);
 	assert (TrackerPolicyTestAccess::ActiveTier (*orderedOpen, orderedTorrent) == 2);
 	const auto openTier = TrackerPolicyTestAccess::ActiveSlots (*orderedOpen, orderedTorrent);
@@ -932,7 +923,9 @@ void TestTrackerPolicyResetLifecycle ()
 	TrackerPolicyTestAccess::StopTorrent (*tunnel, torrent);
 	auto & disk = tunnel->GetDiskIOService ();
 	disk.restart ();
-	while (disk.poll () != 0) { }
+	while (disk.poll () != 0)
+	{
+	}
 	assert (torrent->IsStopped ());
 	assert (!TrackerPolicyTestAccess::HasPolicy (*tunnel, torrent->GetInfoHash ()));
 	torrent->SetStopped (false);

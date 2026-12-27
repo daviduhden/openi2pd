@@ -51,8 +51,7 @@ int main (int argc, char ** argv)
 	std::string error;
 	const auto swarm = (root / "swarm").string ();
 	assert (!i2p::privsep::PrepareTorrentStorageSupervisor ((root / "redirect").string (), error));
-	for (unsigned i = 0; i < 5; ++i)
-		assert (i2p::privsep::PrepareTorrentStorageSupervisor (swarm, error));
+	for (unsigned i = 0; i < 5; ++i) assert (i2p::privsep::PrepareTorrentStorageSupervisor (swarm, error));
 	assert (i2p::privsep::AvailableTorrentStorageSlots () == 5);
 	i2p::privsep::ForbidProcessCreation ();
 	assert (::pledge ("stdio rpath wpath cpath fattr unix recvfd", nullptr) == 0);

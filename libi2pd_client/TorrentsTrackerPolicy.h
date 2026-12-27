@@ -62,7 +62,10 @@ namespace torrents
 	{
 		uint64_t state = 0;
 
-		explicit TrackerShuffleRng (uint64_t seed) : state (seed) {}
+		explicit TrackerShuffleRng (uint64_t seed)
+			: state (seed)
+		{
+		}
 
 		uint64_t Next ()
 		{
@@ -73,10 +76,7 @@ namespace torrents
 			return z ^ (z >> 31);
 		}
 
-		size_t Below (size_t bound)
-		{
-			return bound > 1 ? static_cast<size_t> (Next () % bound) : 0;
-		}
+		size_t Below (size_t bound) { return bound > 1 ? static_cast<size_t> (Next () % bound) : 0; }
 	};
 
 	/// Fisher-Yates shuffle of tracker slot IDs using the supplied
@@ -84,8 +84,7 @@ namespace torrents
 	inline void ShuffleTrackerSlots (std::vector<size_t> & slots, TrackerShuffleRng & rng)
 	{
 		if (slots.size () < 2) return;
-		for (size_t i = slots.size () - 1; i > 0; --i)
-			std::swap (slots[i], slots[rng.Below (i + 1)]);
+		for (size_t i = slots.size () - 1; i > 0; --i) std::swap (slots[i], slots[rng.Below (i + 1)]);
 	}
 
 	/// Pure ordered-tier state for one public torrent. Slot IDs are
@@ -194,8 +193,8 @@ namespace torrents
 			if (Exhausted ()) return false;
 			const auto & tier = m_Tiers[m_ActiveTier];
 			if (tier.slots.empty ()) return false;
-			return std::all_of (tier.states.begin (), tier.states.end (),
-				[] (SlotState state) { return state == SlotState::Failed; });
+			return std::all_of (
+				tier.states.begin (), tier.states.end (), [] (SlotState state) { return state == SlotState::Failed; });
 		}
 
 		/// Advance one tier when every tracker in the active tier failed.
@@ -222,10 +221,7 @@ namespace torrents
 		}
 
 		const std::vector<size_t> & UsedSlots () const { return m_Used; }
-		bool IsUsed (size_t slot) const
-		{
-			return std::find (m_Used.begin (), m_Used.end (), slot) != m_Used.end ();
-		}
+		bool IsUsed (size_t slot) const { return std::find (m_Used.begin (), m_Used.end (), slot) != m_Used.end (); }
 		const std::vector<Tier> & Tiers () const { return m_Tiers; }
 
 	private:

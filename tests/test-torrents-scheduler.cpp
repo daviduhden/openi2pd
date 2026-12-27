@@ -38,21 +38,21 @@ namespace i2p
 {
 namespace torrents
 {
-struct TorrentShapingTestAccess
-{
-	static void ConfigureTorrent (Torrent & torrent, const LayeredTransferLimits & limits)
+	struct TorrentShapingTestAccess
 	{
-		torrent.ConfigureLayeredBudgets (limits);
-	}
-	static void ConfigurePeer (PeerConnection & peer, const LayeredTransferLimits & limits)
-	{
-		peer.ConfigureLayeredBudgets (limits);
-	}
-	static LayeredTransferBudget & TorrentDownload (Torrent & torrent) { return torrent.m_LayeredDownloadBudget; }
-	static LayeredTransferBudget & PeerDownload (PeerConnection & peer) { return peer.m_LayeredDownloadBudget; }
-	static void ResetPeer (PeerConnection & peer) { peer.ResetLayeredBudgets (); }
-	static void ResetTorrent (Torrent & torrent) { torrent.ResetLayeredBudgets (); }
-};
+		static void ConfigureTorrent (Torrent & torrent, const LayeredTransferLimits & limits)
+		{
+			torrent.ConfigureLayeredBudgets (limits);
+		}
+		static void ConfigurePeer (PeerConnection & peer, const LayeredTransferLimits & limits)
+		{
+			peer.ConfigureLayeredBudgets (limits);
+		}
+		static LayeredTransferBudget & TorrentDownload (Torrent & torrent) { return torrent.m_LayeredDownloadBudget; }
+		static LayeredTransferBudget & PeerDownload (PeerConnection & peer) { return peer.m_LayeredDownloadBudget; }
+		static void ResetPeer (PeerConnection & peer) { peer.ResetLayeredBudgets (); }
+		static void ResetTorrent (Torrent & torrent) { torrent.ResetLayeredBudgets (); }
+	};
 }
 }
 
@@ -384,8 +384,9 @@ void TestFileLayout ()
 	// no storage authority. Only the middle piece spans files.
 	const std::string bytes (2 * MIN_PIECE_LENGTH + 1, 'f');
 	const auto hash = HashBytes (bytes.data (), MIN_PIECE_LENGTH);
-	auto torrent = Torrent::CreateV1 ("layout", { { "empty1", 0 }, { "first", MIN_PIECE_LENGTH },
-		{ "empty2", 0 }, { "second", 1 }, { "empty3", 0 }, { "third", MIN_PIECE_LENGTH }, { "empty4", 0 } },
+	auto torrent = Torrent::CreateV1 ("layout",
+		{ { "empty1", 0 }, { "first", MIN_PIECE_LENGTH }, { "empty2", 0 }, { "second", 1 }, { "empty3", 0 },
+			{ "third", MIN_PIECE_LENGTH }, { "empty4", 0 } },
 		MIN_PIECE_LENGTH, { hash, hash, HashBytes (bytes.data (), 1) });
 	assert (torrent && torrent->GetNumPieces () == 3);
 	const auto & files = torrent->GetFiles ();
@@ -464,12 +465,11 @@ void TestLayeredLimits ()
 	assert (!defaults.torrentDownloadKiB && !defaults.torrentUploadKiB && !defaults.peerDownloadKiB
 		&& !defaults.peerUploadKiB);
 	const auto parsed = LayeredTransferLimits::Parse ("1", "2", "3", "4");
-	assert (parsed && parsed->torrentDownloadKiB == 1 && parsed->torrentUploadKiB == 2
-		&& parsed->peerDownloadKiB == 3 && parsed->peerUploadKiB == 4 && parsed->Limited ());
+	assert (parsed && parsed->torrentDownloadKiB == 1 && parsed->torrentUploadKiB == 2 && parsed->peerDownloadKiB == 3
+		&& parsed->peerUploadKiB == 4 && parsed->Limited ());
 	const auto zero = LayeredTransferLimits::Parse ("0", "0", "0", "0");
 	assert (zero && !zero->Limited ());
-	const auto maxed = LayeredTransferLimits::Parse (
-		"1048576", "1048576", "1048576", "1048576");
+	const auto maxed = LayeredTransferLimits::Parse ("1048576", "1048576", "1048576", "1048576");
 	assert (maxed && maxed->torrentDownloadKiB == LayeredTransferLimits::MaxKiB
 		&& maxed->peerUploadKiB == LayeredTransferLimits::MaxKiB);
 	for (const auto & bad : { std::array<std::string_view, 4> { "", "0", "0", "0" },
@@ -709,8 +709,8 @@ void TestSessionTurns ()
 
 	// Each swarm gets an optimistic round even with one global slot.
 	TransferOrder alternating;
-	std::array competitors { Row { a, 1, 0, true }, Row { a, 0, 50, true },
-		Row { b, 1, 0, true }, Row { b, 0, 50, true } };
+	std::array competitors { Row { a, 1, 0, true }, Row { a, 0, 50, true }, Row { b, 1, 0, true },
+		Row { b, 0, 50, true } };
 	uint64_t now = 0;
 	for (const size_t expected : { 1u, 3u, 1u, 3u, 0u, 2u })
 	{
@@ -879,16 +879,13 @@ int main ()
 	assert (AddPeerRateSample (1000, 5000, 4000, 0) == 1000);
 	// Split multiplication keeps large rates representable without
 	// overflowing uint64_t.
-	const auto huge = DecayPeerRateByElapsed (
-		std::numeric_limits<uint64_t>::max (), PEER_RATE_DECAY_TIME / 2);
+	const auto huge = DecayPeerRateByElapsed (std::numeric_limits<uint64_t>::max (), PEER_RATE_DECAY_TIME / 2);
 	assert (huge > 0 && huge <= std::numeric_limits<uint64_t>::max () / 2);
 	// Very large byte counts also avoid overflowing the sample product.
-	const auto largeBlock = AddPeerRateSample (0, 0, 1000,
-		std::numeric_limits<size_t>::max () / 2000);
+	const auto largeBlock = AddPeerRateSample (0, 0, 1000, std::numeric_limits<size_t>::max () / 2000);
 	assert (largeBlock > 0);
 	// Compare durations, not the numeric milliseconds and seconds.
-	assert (
-		std::chrono::milliseconds (PEER_RATE_DECAY_TIME) == std::chrono::seconds (10));
+	assert (std::chrono::milliseconds (PEER_RATE_DECAY_TIME) == std::chrono::seconds (10));
 
 	// --- verified-completion rule
 	// ------------------------------------------
@@ -904,8 +901,7 @@ int main ()
 	// block size. That wire length is what a peer and the torrent must be
 	// charged.
 	std::string smallPayload (8192, 'x');
-	auto single = Torrent::CreateV1 (
-		"single", { { "", smallPayload.size () } }, MIN_PIECE_LENGTH,
+	auto single = Torrent::CreateV1 ("single", { { "", smallPayload.size () } }, MIN_PIECE_LENGTH,
 		{ HashBytes (smallPayload.data (), smallPayload.size ()) });
 	assert (single && single->GetNumPieces () == 1);
 

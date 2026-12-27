@@ -160,8 +160,8 @@ int main ()
 	assert (!CreateTorrentFromPath (root, "payload", metaOptions, error));
 	assert (error == "invalid creation created-by");
 
-	const std::string invalidComment[] = { std::string (1, '\x7f'), std::string (1, '\x01'),
-		std::string ("\xc2\x85", 2), std::string ("\xff", 1) };
+	const std::string invalidComment[]
+		= { std::string (1, '\x7f'), std::string (1, '\x01'), std::string ("\xc2\x85", 2), std::string ("\xff", 1) };
 	for (const auto & bad : invalidComment)
 	{
 		metaOptions.comment = bad;
@@ -192,28 +192,27 @@ int main ()
 		directMeta.creationDate = 1234567890;
 		directMeta.comment = "direct comment";
 		directMeta.createdBy = "direct creator";
-		auto direct = Torrent::CreateV1 ("payload",
-			{ { "a", first.size () }, { "b", second.size () }, { "empty", 0 } }, MIN_PIECE_LENGTH, hashes, { }, false,
-			directMeta);
+		auto direct = Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () }, { "empty", 0 } },
+			MIN_PIECE_LENGTH, hashes, { }, false, directMeta);
 		assert (direct && direct->GetCreationDate () == 1234567890);
 		assert (direct->GetMetaComment () == directMeta.comment && direct->GetCreatedBy () == directMeta.createdBy);
 		assert (direct->GetInfoHash () == torrent->GetInfoHash ());
 		Torrent::CreationMetadata badMeta;
 		badMeta.comment = std::string (1025, 'x');
-		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } },
-			MIN_PIECE_LENGTH, hashes, { }, false, badMeta));
+		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } }, MIN_PIECE_LENGTH,
+			hashes, { }, false, badMeta));
 		badMeta = { };
 		badMeta.createdBy = std::string (256, 'x');
-		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } },
-			MIN_PIECE_LENGTH, hashes, { }, false, badMeta));
+		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } }, MIN_PIECE_LENGTH,
+			hashes, { }, false, badMeta));
 		badMeta = { };
 		badMeta.comment = std::string ("\xc2\x85", 2);
-		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } },
-			MIN_PIECE_LENGTH, hashes, { }, false, badMeta));
+		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } }, MIN_PIECE_LENGTH,
+			hashes, { }, false, badMeta));
 		badMeta = { };
 		badMeta.creationDate = -1;
-		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } },
-			MIN_PIECE_LENGTH, hashes, { }, false, badMeta));
+		assert (!Torrent::CreateV1 ("payload", { { "a", first.size () }, { "b", second.size () } }, MIN_PIECE_LENGTH,
+			hashes, { }, false, badMeta));
 	}
 
 	// Optional BEP 19 web seeds are validated before traversal or hashing,
@@ -222,9 +221,8 @@ int main ()
 	{
 		const std::string seed = "http://seed.i2p/files";
 		const std::string nextSeed = "http://next.i2p:81/private";
-		const std::vector<std::pair<std::filesystem::path, size_t>> directFiles {
-			{ "a", first.size () }, { "b", second.size () }, { "empty", 0 }
-		};
+		const std::vector<std::pair<std::filesystem::path, size_t>> directFiles { { "a", first.size () },
+			{ "b", second.size () }, { "empty", 0 } };
 		TorrentCreateOptions webOptions;
 		webOptions.pieceLength = MIN_PIECE_LENGTH;
 		webOptions.creationDate = 1700000000;
@@ -273,7 +271,8 @@ int main ()
 		Torrent::CreationMetadata directWeb;
 		directWeb.creationDate = 1700000000;
 		directWeb.webSeeds = { seed };
-		auto directWithWeb = Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb);
+		auto directWithWeb
+			= Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb);
 		assert (directWithWeb && directWithWeb->GetWebSeed () == seed);
 		assert (directWithWeb->GetInfoHash () == webEmpty->GetInfoHash ());
 		assert (directWithWeb->CreateTorrentFileContent ().find ("8:url-list" + singleList) != std::string::npos);
@@ -336,8 +335,8 @@ int main ()
 		assert (!CreateTorrentFromPath (root, "payload", webOptions, error));
 		assert (error == "invalid creation web seeds" && privateProgress == 0);
 		webOptions.progress = { };
-		assert (!Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, webOptions.trackers, true,
-			directWeb));
+		assert (!Torrent::CreateV1 (
+			"payload", directFiles, MIN_PIECE_LENGTH, hashes, webOptions.trackers, true, directWeb));
 		webOptions.webSeeds.clear ();
 		auto privateNoWeb = CreateTorrentFromPath (root, "payload", webOptions, error);
 		assert (privateNoWeb && privateNoWeb->IsPrivate () && privateNoWeb->GetWebSeed ().empty ());
@@ -367,8 +366,8 @@ int main ()
 		assert (encodedSize == MAX_TORRENT_TOP_LEVEL_EXTRA_BYTES);
 		assert (IsValidTorrentCreationWebSeeds (boundarySeeds, false));
 		directWeb.webSeeds = boundarySeeds;
-		auto boundaryTorrent = Torrent::CreateV1 (
-			"payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb);
+		auto boundaryTorrent
+			= Torrent::CreateV1 ("payload", directFiles, MIN_PIECE_LENGTH, hashes, { }, false, directWeb);
 		assert (boundaryTorrent && boundaryTorrent->GetWebSeed () == boundarySeeds.front ());
 		{
 			const auto content = boundaryTorrent->CreateTorrentFileContent ();
@@ -394,8 +393,8 @@ int main ()
 	// Imported creation date and unknown extras survive rewrites exactly
 	// once and remain typed.
 	{
-		const std::string info (reinterpret_cast<const char *> (torrent->GetInfo ().data ()),
-			torrent->GetInfo ().size ());
+		const std::string info (
+			reinterpret_cast<const char *> (torrent->GetInfo ().data ()), torrent->GetInfo ().size ());
 		const auto withExtras = CreateDictionary ({ { "creation date", "i1700000000e" },
 			{ "url-list", CreateList ({ CreateByteString ("http://seed.i2p/file") }) }, { "x-extra", "i7e" },
 			{ "info", info } });

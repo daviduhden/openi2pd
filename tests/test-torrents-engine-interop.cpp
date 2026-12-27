@@ -119,8 +119,7 @@ void TestSharedMetadata ()
 	{
 		const auto owner = static_cast<MetadataDownload::Owner> (block + 1);
 		if (block) assert (download.Request (owner, MAX_PEER_METADATA_SIZE, now) == block);
-		const auto bytes
-			= std::span<const uint8_t> (maxInfo).subspan (block * REQUEST_BLOCK_SIZE, REQUEST_BLOCK_SIZE);
+		const auto bytes = std::span<const uint8_t> (maxInfo).subspan (block * REQUEST_BLOCK_SIZE, REQUEST_BLOCK_SIZE);
 		const auto result = download.Receive (owner, block, MAX_PEER_METADATA_SIZE, bytes, maxHash, now);
 		assert (result == (block + 1 == peerBlocks ? Result::Complete : Result::Accepted));
 	}

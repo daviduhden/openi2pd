@@ -19,10 +19,10 @@
 
 namespace i2p::torrents
 {
-	/// Local metainfo ceiling for control/startup file import, RPC
-	/// torrent-add, preview and delegated metadata persistence. BEP 9
-	/// peer exchange has a distinct Java-aligned ceiling.
-	inline constexpr size_t MAX_TORRENT_METADATA_SIZE = 8 * 1024 * 1024;
+/// Local metainfo ceiling for control/startup file import, RPC
+/// torrent-add, preview and delegated metadata persistence. BEP 9
+/// peer exchange has a distinct Java-aligned ceiling.
+inline constexpr size_t MAX_TORRENT_METADATA_SIZE = 8 * 1024 * 1024;
 }
 
 #ifndef NO_TORRENTS
@@ -64,8 +64,7 @@ namespace torrents
 		// The ordinal covers the full range once, even if the
 		// visible revision passes the numeric boundary early.
 		inline constexpr uint64_t MaxPageRevision = std::numeric_limits<int64_t>::max ();
-		template <uint64_t Count = MaxPageRevision>
-		class PageRevisionSequence
+		template <uint64_t Count = MaxPageRevision> class PageRevisionSequence
 		{
 			static_assert (Count > 0 && Count <= MaxPageRevision);
 
@@ -73,7 +72,10 @@ namespace torrents
 			/// Read both provider words synchronously. A throw
 			/// prevents publication. All-zero output is valid.
 			template <i2p::crypto::detail::RandomWordSource Word>
-			explicit PageRevisionSequence (Word word) : m_Origin (ReadOrigin (word)) {}
+			explicit PageRevisionSequence (Word word)
+				: m_Origin (ReadOrigin (word))
+			{
+			}
 
 			/// Concurrent calls reserve distinct ordinals. No
 			/// owner state is synchronized by this counter.
@@ -110,7 +112,16 @@ namespace torrents
 		return sequence.Next ();
 	}
 
-	enum class PageSection { List, Files, Peers, Trackers, Detail, Session, WebSeeds };
+	enum class PageSection
+	{
+		List,
+		Files,
+		Peers,
+		Trackers,
+		Detail,
+		Session,
+		WebSeeds
+	};
 
 	struct ControlPage
 	{
@@ -565,8 +576,8 @@ namespace torrents
 	/// source hints. On the service thread, return empty on any
 	/// refusal, setting tooLong only when the complete URI exceeds
 	/// the import limit.
-	std::string BuildTorrentMagnet (const Torrent & torrent,
-		std::span<const std::string> trackers = { }, bool * tooLong = nullptr);
+	std::string BuildTorrentMagnet (
+		const Torrent & torrent, std::span<const std::string> trackers = { }, bool * tooLong = nullptr);
 
 	// Reads a local .torrent file for TORRENT-ADD-FILE. The caller is the
 	// daemon; the TUI never reads the file. A leaf observed by

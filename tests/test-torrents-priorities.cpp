@@ -160,8 +160,8 @@ int main ()
 	torrent->MarkRemoved ();
 	assert (!rendezvous.HasPeers () && rendezvous.GetPeers ().empty ());
 	assert (DHTTorrent::AnnounceArguments (NodeID { }, *torrent, "fixture").empty ());
-	auto hidden = Torrent::CreateV1 ("private", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH,
-		{ hash }, { { "http://tracker.i2p/announce" } }, true);
+	auto hidden = Torrent::CreateV1 ("private", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { hash },
+		{ { "http://tracker.i2p/announce" } }, true);
 	assert (hidden && hidden->IsPrivate ());
 	assert (!rendezvous.AddLocalPeer (local, hidden));
 	assert (!rendezvous.HasPeers () && rendezvous.GetBEncodedPeers () == "le");
@@ -295,8 +295,7 @@ int main ()
 
 	// --- announce left withholds pending verification and writes --------
 	{
-		auto pending = Torrent::CreateV1 (
-			"announce-pending", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { hash });
+		auto pending = Torrent::CreateV1 ("announce-pending", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { hash });
 		assert (pending && pending->ApplyBitfield ({ 0x80 }));
 		pending->RequestLocalVerification (false);
 		assert (pending->GetPiece (0).IsComplete () && pending->GetPiece (0).IsSaving ());
@@ -305,8 +304,7 @@ int main ()
 		assert (pending->GetFullLeft () == MIN_PIECE_LENGTH);
 	}
 	{
-		auto saving = Torrent::CreateV1 (
-			"saving-announce", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { hash });
+		auto saving = Torrent::CreateV1 ("saving-announce", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { hash });
 		assert (saving);
 		auto & piece = saving->GetPiece (0);
 		piece.MarkCorrupt ();

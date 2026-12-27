@@ -239,8 +239,8 @@ int main ()
 	assert (pad->RemovePayload (padError));
 	pad->Complete ();
 	assert (!pad->IsPart ());
-	assert (padBackend->opens == 0 && padBackend->calls == 0 && padBackend->files.empty ()
-		&& padBackend->handles.empty ());
+	assert (
+		padBackend->opens == 0 && padBackend->calls == 0 && padBackend->files.empty () && padBackend->handles.empty ());
 
 	// Piece validation/write/read treat padding ranges as synthetic zeros.
 	auto mixedStorage = std::make_shared<MemoryStorage> ();
@@ -278,8 +278,7 @@ int main ()
 	mixedWrite.MarkCorrupt ();
 	auto mixedLease = mixedWrite.AcquireBlockRequest ();
 	assert (mixedLease && mixedLease->offset == 0 && mixedLease->length == mixedData.size ());
-	assert (mixedWrite.BlockReceived (
-		reinterpret_cast<const uint8_t *> (mixedData.data ()), mixedData.size (), 0));
+	assert (mixedWrite.BlockReceived (reinterpret_cast<const uint8_t *> (mixedData.data ()), mixedData.size (), 0));
 	assert (mixedWrite.VerifyHash ());
 	mixedWrite.SetIsSaving (true);
 	assert (mixedWrite.WriteVerifiedPayload (mixedLayout, mixedWrite.GetBlockEpoch ()));
@@ -300,8 +299,8 @@ int main ()
 	malformedPadding.MarkCorrupt ();
 	auto malformedLease = malformedPadding.AcquireBlockRequest ();
 	assert (malformedLease);
-	assert (malformedPadding.BlockReceived (
-		reinterpret_cast<const uint8_t *> (corruptPad.data ()), corruptPad.size (), 0));
+	assert (
+		malformedPadding.BlockReceived (reinterpret_cast<const uint8_t *> (corruptPad.data ()), corruptPad.size (), 0));
 	assert (malformedPadding.VerifyHash ());
 	malformedPadding.SetIsSaving (true);
 	bool hashMismatch = false;
@@ -329,8 +328,7 @@ int main ()
 	wholeWrite.MarkCorrupt ();
 	auto wholeLease = wholeWrite.AcquireBlockRequest ();
 	assert (wholeLease && wholeLease->length == 16384);
-	assert (wholeWrite.BlockReceived (
-		reinterpret_cast<const uint8_t *> (zeroPad.data ()), zeroPad.size (), 0));
+	assert (wholeWrite.BlockReceived (reinterpret_cast<const uint8_t *> (zeroPad.data ()), zeroPad.size (), 0));
 	assert (wholeWrite.VerifyHash ());
 	wholeWrite.SetIsSaving (true);
 	assert (wholeWrite.WriteVerifiedPayload (wholeLayout, wholeWrite.GetBlockEpoch ()));
@@ -356,8 +354,7 @@ int main ()
 	Piece tailRead (tailData.size (), tailHash.data ());
 	tailRead.Complete ();
 	mixedOut.clear ();
-	assert (tailRead.ReadVerifiedBlock (
-		tailLayout, 8192, 4096, tailRead.GetBlockEpoch (), paddingStopping, mixedOut));
+	assert (tailRead.ReadVerifiedBlock (tailLayout, 8192, 4096, tailRead.GetBlockEpoch (), paddingStopping, mixedOut));
 	assert (mixedOut == std::vector<uint8_t> (4096, 0));
 	assert (mixedStorage->files.contains ("mixed-real.bin") && mixedStorage->files.contains ("tail-real.bin")
 		&& !mixedStorage->files.contains ("mixed-pad.bin") && !mixedStorage->files.contains ("tail-pad.bin")

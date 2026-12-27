@@ -108,10 +108,7 @@ void TestInvalidPathsAfterMissing ()
 	assert ((**configured).message.type == MessageType::TorrentStorageReply);
 	assert ((**configured).message.payload == std::string (1, '\0'));
 
-	const auto encodePath = [] (PayloadWriter & writer, std::string_view path)
-	{
-		assert (writer.WritePath (path));
-	};
+	const auto encodePath = [] (PayloadWriter & writer, std::string_view path) { assert (writer.WritePath (path)); };
 	const auto removeRequest = [&] (std::string_view path, uint64_t length)
 	{
 		PayloadWriter fields;
@@ -131,8 +128,8 @@ void TestInvalidPathsAfterMissing ()
 		encodePath (fields, path);
 		return raw.Request (StorageOperation::MetadataRemove, fields.Data ());
 	};
-	const auto promoteRequest = [&] (std::string_view source, std::string_view target, uint64_t length,
-									  bool recoverOnly)
+	const auto promoteRequest
+		= [&] (std::string_view source, std::string_view target, uint64_t length, bool recoverOnly)
 	{
 		PayloadWriter fields;
 		encodePath (fields, source);
@@ -328,12 +325,13 @@ int main (int argc, char ** argv)
 		assert (file.Load (0, received.data (), received.size ()) && received == sent);
 		using namespace i2p::torrents;
 		std::function<void ()> held;
-		auto slot = PieceScratch::Open (root, backend, [&held] (std::function<void ()> job)
-		{
-			assert (!held);
-			held = std::move (job);
-			return true;
-		});
+		auto slot = PieceScratch::Open (root, backend,
+			[&held] (std::function<void ()> job)
+			{
+				assert (!held);
+				held = std::move (job);
+				return true;
+			});
 		assert (slot);
 		std::vector<uint8_t> data (PieceScratch::Threshold + 1, 0x66);
 		std::array<uint8_t, SHA_DIGEST_LENGTH> hash;

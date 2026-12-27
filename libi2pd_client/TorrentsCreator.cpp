@@ -207,8 +207,7 @@ size_t SelectTorrentPieceLength (uint64_t totalBytes, size_t requested)
 		selected = 128 * 1024;
 	else
 		selected = 256 * 1024;
-	const auto piecesFor = [totalBytes] (size_t length)
-	{ return totalBytes / length + (totalBytes % length != 0); };
+	const auto piecesFor = [totalBytes] (size_t length) { return totalBytes / length + (totalBytes % length != 0); };
 	uint64_t count = piecesFor (selected);
 	if (!requested)
 		while (count > MAX_NUM_TORRENT_PIECES / 3 && selected < MAX_PIECE_LENGTH)
@@ -233,12 +232,9 @@ try
 	};
 	// Validate creation metadata and web seeds before opening or hashing any
 	// source file.
-	if (!IsValidTorrentMetaText (options.comment, 1024))
-		return fail ("invalid creation comment");
-	if (!IsValidTorrentMetaText (options.createdBy, 255))
-		return fail ("invalid creation created-by");
-	if (options.creationDate && *options.creationDate < 0)
-		return fail ("invalid creation date");
+	if (!IsValidTorrentMetaText (options.comment, 1024)) return fail ("invalid creation comment");
+	if (!IsValidTorrentMetaText (options.createdBy, 255)) return fail ("invalid creation created-by");
+	if (options.creationDate && *options.creationDate < 0) return fail ("invalid creation date");
 	if (!IsValidTorrentCreationWebSeeds (options.webSeeds, options.privateTorrent))
 		return fail ("invalid creation web seeds");
 	if (root.empty () || !IsSafeRelativePath (relativePath))

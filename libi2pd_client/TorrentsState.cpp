@@ -38,13 +38,12 @@ bool TransferLimits::Constrain (const TransferLimits & configured)
 std::string TransferLimits::Encode () const
 {
 	static_assert (MAX_TOTAL_PEERS <= 255 && MAX_PEERS_PER_TORRENT <= 255);
-	if (downloadKiB > MaxKiB || uploadKiB > MaxKiB || !uploadSlots || uploadSlots > MAX_TOTAL_PEERS
-		|| !peerCeiling || peerCeiling > MAX_PEERS_PER_TORRENT)
+	if (downloadKiB > MaxKiB || uploadKiB > MaxKiB || !uploadSlots || uploadSlots > MAX_TOTAL_PEERS || !peerCeiling
+		|| peerCeiling > MAX_PEERS_PER_TORRENT)
 		return { };
 	std::string result (1, char (1));
 	for (const auto rate : { downloadKiB, uploadKiB })
-		for (int shift = 24; shift >= 0; shift -= 8)
-			result.push_back (static_cast<char> (rate >> shift));
+		for (int shift = 24; shift >= 0; shift -= 8) result.push_back (static_cast<char> (rate >> shift));
 	result.push_back (static_cast<char> (uploadSlots));
 	result.push_back (static_cast<char> (peerCeiling));
 	return result;
@@ -56,8 +55,7 @@ std::optional<TransferLimits> TransferLimits::Decode (std::string_view bytes)
 	TransferLimits result;
 	size_t pos = 1;
 	for (auto rate : { &result.downloadKiB, &result.uploadKiB })
-		for (int i = 0; i < 4; ++i)
-			*rate = (*rate << 8) | static_cast<uint8_t> (bytes[pos++]);
+		for (int i = 0; i < 4; ++i) *rate = (*rate << 8) | static_cast<uint8_t> (bytes[pos++]);
 	result.uploadSlots = static_cast<uint8_t> (bytes[pos++]);
 	result.peerCeiling = static_cast<uint8_t> (bytes[pos]);
 	if (result.Encode ().empty ()) return { };
@@ -118,8 +116,7 @@ std::string EncodeTorrentMagnetState (const TorrentMagnetState & state, std::str
 	for (const auto & hint : state.trackers)
 	{
 		i2p::http::URL url (hint);
-		if (hint.empty () || hint.size () > MAX_CONTROL_ARGUMENT
-			|| !IsValidTorrentMetaText (hint, MAX_CONTROL_ARGUMENT)
+		if (hint.empty () || hint.size () > MAX_CONTROL_ARGUMENT || !IsValidTorrentMetaText (hint, MAX_CONTROL_ARGUMENT)
 			|| std::any_of (hint.begin (), hint.end (), [] (unsigned char c) { return c <= 32 || c == 127; })
 			|| (url.schema != "http" && url.schema != "udp") || !IsI2PTrackerHost (url.host) || !url.user.empty ()
 			|| !url.pass.empty () || url.ipv6 || !unique.insert (url.to_string ()).second)
@@ -223,8 +220,9 @@ std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::strin
 	{
 		const auto & history = state.history;
 		const bool dated = history.enabled && (history.addedHour || history.completedHour);
-		if (history.enabled && std::max ({ history.activityHour, history.addedHour, history.completedHour })
-			> std::numeric_limits<uint64_t>::max () / 3600)
+		if (history.enabled
+			&& std::max ({ history.activityHour, history.addedHour, history.completedHour })
+				> std::numeric_limits<uint64_t>::max () / 3600)
 		{
 			error = "invalid history clock";
 			return { };
@@ -239,9 +237,8 @@ std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::strin
 		const auto uploaded = CreateByteString (std::to_string (history.enabled ? history.uploaded : 0));
 		const auto version = CreateInteger (dated ? 3 : 2);
 		std::vector<std::pair<std::string_view, std::string_view>> fields { { "activityHour", activity },
-			{ "comments", comments }, { "history", enabled },
-			{ "inOrder", order }, { "priorities", encodedPriorities }, { "stopped", stopped },
-			{ "uploaded", uploaded }, { "version", version } };
+			{ "comments", comments }, { "history", enabled }, { "inOrder", order }, { "priorities", encodedPriorities },
+			{ "stopped", stopped }, { "uploaded", uploaded }, { "version", version } };
 		if (dated)
 		{
 			fields.emplace_back ("addedHour", added);
@@ -272,8 +269,8 @@ bool DecodeTorrentLocalState (std::string_view encoded, uint64_t now, TorrentLoc
 	if (encoded.empty () || encoded.size () > MAX_TORRENT_LOCAL_STATE_BYTES)
 		return fail ("invalid local torrent state size");
 	auto [fields, consumed] = ExtractDictionary (encoded);
-	if (!consumed || consumed != encoded.size () || !fields.count ("comments")
-		|| !fields.count ("priorities") || !fields.count ("stopped") || !fields.count ("version"))
+	if (!consumed || consumed != encoded.size () || !fields.count ("comments") || !fields.count ("priorities")
+		|| !fields.count ("stopped") || !fields.count ("version"))
 		return fail ("invalid local torrent state dictionary");
 	int64_t version = 0, stopped = -1;
 	if (!IntegerField (fields, "version", version)

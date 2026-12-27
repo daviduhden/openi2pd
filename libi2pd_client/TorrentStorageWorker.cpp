@@ -345,8 +345,7 @@ std::optional<uint64_t> TorrentStorageWorker::AvailableBytes ()
 	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return { };
 	PayloadReader reader (reply);
 	auto amount = reader.ReadU64BE ();
-	if (amount && reader.Done () && *amount <= (std::numeric_limits<uint64_t>::max () >> 20))
-		return *amount << 20;
+	if (amount && reader.Done () && *amount <= (std::numeric_limits<uint64_t>::max () >> 20)) return *amount << 20;
 	m_Impl->RetireMalformedReply ("invalid storage capacity", error);
 #endif
 	return { };
@@ -505,9 +504,8 @@ bool TorrentStorageWorker::Release (uint32_t handle, std::string & error)
 // siblings and performs the no-replace promotion; recoverOnly asks it
 // to finish or validate a prior interrupted promotion without creating
 // a new link.
-bool TorrentStorageWorker::Promote (
-	const std::filesystem::path & source, const std::filesystem::path & target, uint64_t length,
-	std::string & error, bool recoverOnly)
+bool TorrentStorageWorker::Promote (const std::filesystem::path & source, const std::filesystem::path & target,
+	uint64_t length, std::string & error, bool recoverOnly)
 {
 	std::lock_guard lock (m_Impl->mutex);
 	error.clear ();
@@ -520,7 +518,8 @@ bool TorrentStorageWorker::Promote (
 		return false;
 	}
 	PayloadWriter request;
-	request.WriteU8 (static_cast<uint8_t> (recoverOnly ? StorageOperation::RecoverPromotion : StorageOperation::Promote));
+	request.WriteU8 (
+		static_cast<uint8_t> (recoverOnly ? StorageOperation::RecoverPromotion : StorageOperation::Promote));
 	if (!request.WritePath (from) || !request.WritePath (to))
 	{
 		error = "storage path exceeds the IPC bound";
@@ -667,9 +666,10 @@ bool TorrentStorageWorker::ReadRegistered (
 		return false;
 	}
 	PayloadWriter request;
-	request.WriteU8 (static_cast<uint8_t> (scan == Scan::None
-		? StorageOperation::MetadataOpen : StorageOperation::InboxNext));
-	if (scan != Scan::None) request.WriteU8 (scan == Scan::Visit ? 1 : 0);
+	request.WriteU8 (
+		static_cast<uint8_t> (scan == Scan::None ? StorageOperation::MetadataOpen : StorageOperation::InboxNext));
+	if (scan != Scan::None)
+		request.WriteU8 (scan == Scan::Visit ? 1 : 0);
 	else if (!request.WritePath (path))
 	{
 		error = "storage path exceeds the IPC bound";

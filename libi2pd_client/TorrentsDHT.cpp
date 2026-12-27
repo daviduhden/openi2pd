@@ -560,8 +560,7 @@ namespace torrents
 		return true;
 	}
 
-	bool DHTTorrent::AddLocalPeer (
-		const i2p::data::IdentHash & peer, const std::shared_ptr<Torrent> & torrent)
+	bool DHTTorrent::AddLocalPeer (const i2p::data::IdentHash & peer, const std::shared_ptr<Torrent> & torrent)
 	{
 		if (!torrent || !CanAnnounce (*torrent))
 		{
@@ -579,8 +578,8 @@ namespace torrents
 		return inserted;
 	}
 
-	bool DHTTorrent::Visible (const i2p::data::IdentHash & peer,
-		uint64_t now, uint64_t updated, bool seed, bool noSeeds) const
+	bool DHTTorrent::Visible (
+		const i2p::data::IdentHash & peer, uint64_t now, uint64_t updated, bool seed, bool noSeeds) const
 	{
 		if (m_Local && m_Local->peer == peer)
 		{
@@ -588,8 +587,8 @@ namespace torrents
 			if (!source || !CanAnnounce (*source)) return false;
 			// Incoming queries never scan the piece vector.
 			// Only a new local refresh can replace a stale epoch.
-			seed = seed && source->SwarmEpoch () == m_Local->epoch
-				&& source->GetError () == eTorrentErrorNoError && !source->IsLocalVerificationRequested ();
+			seed = seed && source->SwarmEpoch () == m_Local->epoch && source->GetError () == eTorrentErrorNoError
+				&& !source->IsLocalVerificationRequested ();
 		}
 		return IsFresh (now, updated, seed, noSeeds);
 	}
@@ -1728,8 +1727,8 @@ namespace torrents
 	}
 
 	void TorrentsDHT::HandleGetPeersResponsePeersAndAnnounce (std::shared_ptr<RequestInfo> info,
-		const std::vector<std::string_view> & peers, std::optional<GetPeersToken> token,
-		const i2p::data::IdentHash &, uint16_t)
+		const std::vector<std::string_view> & peers, std::optional<GetPeersToken> token, const i2p::data::IdentHash &,
+		uint16_t)
 	{
 		if (!info || !CanPublish (info->torrent)) return;
 		// A reply carrying both peers and a token still contributes to the
@@ -1991,8 +1990,7 @@ namespace torrents
 		return CreateDictionary (
 			{ { "id", CreateByteString ({ reinterpret_cast<const char *> (id.data ()), id.size () }) },
 				{ "info_hash", CreateByteString ({ reinterpret_cast<const char *> (hash.data ()), hash.size () }) },
-				{ "port", CreateInteger (TORRENT_PORT) },
-				{ "seed", CreateInteger (torrent.IsSwarmSeed () ? 1 : 0) },
+				{ "port", CreateInteger (TORRENT_PORT) }, { "seed", CreateInteger (torrent.IsSwarmSeed () ? 1 : 0) },
 				{ "token", CreateByteString (token) } });
 	}
 
@@ -2411,9 +2409,8 @@ namespace torrents
 		{
 			const auto & pending = it->second;
 			const auto & request = pending.request;
-			if ((pending.query == eKRPCQueryGetPeers || pending.query == eKRPCQueryAnnouncePeer)
-				&& request && request->torrent
-				&& request->torrent->GetInfoHash () == infoHash)
+			if ((pending.query == eKRPCQueryGetPeers || pending.query == eKRPCQueryAnnouncePeer) && request
+				&& request->torrent && request->torrent->GetInfoHash () == infoHash)
 				it = m_Queries.erase (it);
 			else
 				++it;
@@ -2439,8 +2436,8 @@ namespace torrents
 			&& m_Tunnel.FindTorrent (torrent->GetInfoHash ()) == torrent;
 	}
 
-	size_t TorrentsDHT::AdmitTrackerPeerHashes (const std::shared_ptr<Torrent> & torrent,
-		std::span<const uint8_t> compactHashes, size_t maxPeers)
+	size_t TorrentsDHT::AdmitTrackerPeerHashes (
+		const std::shared_ptr<Torrent> & torrent, std::span<const uint8_t> compactHashes, size_t maxPeers)
 	{
 		constexpr size_t peerWidth = i2p::data::IdentHash::len;
 		if (compactHashes.empty () || compactHashes.size () % peerWidth != 0) return 0;
@@ -2453,8 +2450,8 @@ namespace torrents
 		return AdmitTrackerPeers (torrent, peers, maxPeers);
 	}
 
-	size_t TorrentsDHT::AdmitTrackerPeers (const std::shared_ptr<Torrent> & torrent,
-		std::span<const i2p::data::IdentHash> peers, size_t maxPeers)
+	size_t TorrentsDHT::AdmitTrackerPeers (
+		const std::shared_ptr<Torrent> & torrent, std::span<const i2p::data::IdentHash> peers, size_t maxPeers)
 	{
 		// Service thread only. Tracker peers are local rendezvous hints for
 		// this public swarm; they never bypass the existing private-hash
@@ -2462,8 +2459,7 @@ namespace torrents
 		if (!m_RoutingTable || !torrent || peers.empty ()) return 0;
 		if (peers.size () > MAX_PEERS_PER_TRACKER_RESPONSE) return 0;
 		if (!torrent->IsValid () || torrent->GetError () != eTorrentErrorNoError || !CanPublish (torrent)) return 0;
-		const size_t limit
-			= std::min ({ maxPeers, MAX_DHT_TRACKER_ADMIT_PEERS, MAX_DHT_PEERS_PER_TORRENT });
+		const size_t limit = std::min ({ maxPeers, MAX_DHT_TRACKER_ADMIT_PEERS, MAX_DHT_PEERS_PER_TORRENT });
 		if (!limit) return 0;
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		std::unordered_set<i2p::data::IdentHash> candidates;

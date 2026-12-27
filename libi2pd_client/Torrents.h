@@ -243,8 +243,7 @@ namespace torrents
 	// The AIMD pipeline target is clamped to this negotiated ceiling.
 	constexpr size_t MIN_NUM_REQUESTS = 8;
 	constexpr size_t MAX_NUM_REQUESTS = 24;
-	static_assert (PeerRequestPipeline::AbsoluteMaximum == MAX_NUM_REQUESTS,
-		"pipeline ceiling must match request cap");
+	static_assert (PeerRequestPipeline::AbsoluteMaximum == MAX_NUM_REQUESTS, "pipeline ceiling must match request cap");
 	constexpr size_t MAX_NUM_PIECES = 6;
 	constexpr size_t MAX_INCOMING_REQUESTS_QUEUE_SIZE = 32;
 	// Per-request stall recovery. An outbound block request that the peer
@@ -331,15 +330,14 @@ namespace torrents
 
 	// Commit one received or sent block to a decaying rate. `bytes` must be
 	// the actual wire payload length, not the nominal block size.
-	constexpr uint64_t AddPeerRateSample (uint64_t rate, uint64_t lastTimestamp,
-		uint64_t now, size_t bytes)
+	constexpr uint64_t AddPeerRateSample (uint64_t rate, uint64_t lastTimestamp, uint64_t now, size_t bytes)
 	{
 		const uint64_t current = DecayPeerRateAt (rate, lastTimestamp, now);
 		if (!bytes) return current;
 		const auto amount = static_cast<uint64_t> (bytes);
 		// Split by the window to avoid overflowing bytes * 1000.
-		const uint64_t contribution = (amount / PEER_RATE_DECAY_TIME) * 1000
-			+ (amount % PEER_RATE_DECAY_TIME) * 1000 / PEER_RATE_DECAY_TIME;
+		const uint64_t contribution
+			= (amount / PEER_RATE_DECAY_TIME) * 1000 + (amount % PEER_RATE_DECAY_TIME) * 1000 / PEER_RATE_DECAY_TIME;
 		return current + contribution;
 	}
 
@@ -371,8 +369,8 @@ namespace torrents
 	/// MAX_TORRENT_METADATA_SIZE (8 MiB).
 	constexpr size_t MAX_PEER_METADATA_SIZE = MAX_NUM_TORRENT_PIECES * 20 * 5 / 4;
 	static_assert (MAX_PEER_METADATA_SIZE == 1638400, "BEP 9 peer metadata ceiling must match Java I2PSnark");
-	static_assert (MAX_PEER_METADATA_SIZE < MAX_TORRENT_METADATA_SIZE,
-		"peer metadata ceiling is distinct from local metainfo");
+	static_assert (
+		MAX_PEER_METADATA_SIZE < MAX_TORRENT_METADATA_SIZE, "peer metadata ceiling is distinct from local metainfo");
 
 	/// Service-thread BEP 9 assembly shared by all peers of one magnet.
 	/// Numeric owners identify connection lifetimes without borrowing peers.
@@ -551,13 +549,13 @@ namespace torrents
 	/// can unlink a POSIX symlink itself. Windows checks the leaf
 	/// through its handle but still trusts stable parent directories.
 	bool RemoveFileNoFollow (const std::filesystem::path & root, const std::filesystem::path & relativePath,
-		std::string & error, std::optional<uint64_t> expectedLength = {});
+		std::string & error, std::optional<uint64_t> expectedLength = { });
 	/// Promote only the matching .part sibling without replacing
 	/// another destination. Accept a lone completed file on retry.
 	/// POSIX recovery requires both names on one owned inode.
 	/// It never creates a link. Windows cannot enter this state.
-	bool PromoteFileNoFollow (const std::filesystem::path & root,
-		const std::filesystem::path & relative, uint64_t length, bool recoverOnly = false);
+	bool PromoteFileNoFollow (const std::filesystem::path & root, const std::filesystem::path & relative,
+		uint64_t length, bool recoverOnly = false);
 	// Creates path exclusively (O_EXCL) and reserves exactly `size` bytes.
 	bool CreateFileWithSizeNoFollow (const std::filesystem::path & path, size_t size);
 	// Anchored variants: `relativePath` is traversed from `root` one
@@ -624,8 +622,7 @@ namespace torrents
 		/// mutating this file. Padding succeeds without provider IO;
 		/// null storage/root or an unsafe relative path fails closed.
 		bool ProbePayload (const std::filesystem::path & fullPath,
-			const std::shared_ptr<TorrentPayloadStorage> & storage,
-			const std::filesystem::path & storageRoot) const;
+			const std::shared_ptr<TorrentPayloadStorage> & storage, const std::filesystem::path & storageRoot) const;
 
 		std::filesystem::path GetFullFilePath () const
 		{
@@ -761,14 +758,17 @@ namespace torrents
 	/// geometry before its first request, so later blocks cannot
 	/// deadlock against other partial pieces. Verified cache has a
 	/// separate, smaller allowance and cannot starve downloads.
-	template<size_t Limit> class PieceCredit final
+	template <size_t Limit> class PieceCredit final
 	{
 	public:
 		PieceCredit () = default;
 		PieceCredit (const PieceCredit &) = delete;
 		PieceCredit & operator= (const PieceCredit &) = delete;
 		~PieceCredit () { Release (); }
-		PieceCredit (PieceCredit && other) noexcept : m_Size (std::exchange (other.m_Size, 0)) { }
+		PieceCredit (PieceCredit && other) noexcept
+			: m_Size (std::exchange (other.m_Size, 0))
+		{
+		}
 		PieceCredit & operator= (PieceCredit && other) noexcept
 		{
 			if (this != &other)
@@ -821,8 +821,8 @@ namespace torrents
 		static constexpr size_t Threshold = 8 * 1024 * 1024;
 		/// Open on the disk queue. A delegated worker is the
 		/// sole authority when present. Null means no disk slot.
-		static std::shared_ptr<PieceScratch> Open (const std::filesystem::path & root,
-			std::shared_ptr<TorrentStorageWorker> worker, Dispatch dispatch);
+		static std::shared_ptr<PieceScratch> Open (
+			const std::filesystem::path & root, std::shared_ptr<TorrentStorageWorker> worker, Dispatch dispatch);
 		PieceScratch (const PieceScratch &) = delete;
 		PieceScratch & operator= (const PieceScratch &) = delete;
 		~PieceScratch ();
@@ -944,16 +944,16 @@ namespace torrents
 		/// Peer-wire application checks the selected epoch under
 		/// the same mutex as the copy. A successful shared block
 		/// requires cancellation of sibling wire tuples.
-		bool BlockReceived (const uint8_t * block, size_t len, size_t offset,
-			std::optional<uint64_t> expectedEpoch, bool & shared);
+		bool BlockReceived (
+			const uint8_t * block, size_t len, size_t offset, std::optional<uint64_t> expectedEpoch, bool & shared);
 		/// Consume a verified buffer or hash a disk claim on the
 		/// serialized disk queue. A digest mismatch before payload
 		/// mutation sets the optional borrowed hashMismatch flag.
 		/// Borrow fragments for the call. A matching successful write
 		/// clears saving. On failure the owner must invalidate only
 		/// this epoch. Earlier file fragments may have reached disk.
-		bool WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
-			bool * hashMismatch = nullptr);
+		bool WriteVerifiedPayload (
+			std::span<const PieceFileFragment> fragments, uint64_t epoch, bool * hashMismatch = nullptr);
 		/// Install only on idle, large pieces before download.
 		void SetScratch (const std::shared_ptr<PieceScratch> & scratch);
 		/// True when this piece currently holds a scratch capability.
@@ -964,8 +964,8 @@ namespace torrents
 		/// Copy verified cache bytes under the piece lock. Uploads
 		/// supply their admission epoch. A stale epoch or unavailable
 		/// range returns false and leaves the caller's output intact.
-		bool CopyBlock (size_t offset, size_t len, std::vector<uint8_t> & out,
-			std::optional<uint64_t> epoch = std::nullopt) const;
+		bool CopyBlock (
+			size_t offset, size_t len, std::vector<uint8_t> & out, std::optional<uint64_t> epoch = std::nullopt) const;
 		/// Read and hash one complete piece into private scratch, returning
 		/// only the requested block. The caller reserves GetSize() bytes
 		/// before dispatching IO. Exact fragment coverage and the captured
@@ -1448,8 +1448,8 @@ namespace torrents
 		// `creation date`; metadata is validated before hashing or building.
 		static std::shared_ptr<Torrent> CreateV1 (std::string_view name,
 			const std::vector<std::pair<std::filesystem::path, size_t>> & files, size_t pieceLength,
-			const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers = { },
-			bool privateTorrent = false, const CreationMetadata & metadata = { });
+			const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers = { }, bool privateTorrent = false,
+			const CreationMetadata & metadata = { });
 
 		struct Preview
 		{
@@ -1482,8 +1482,8 @@ namespace torrents
 		std::string CreateTorrentFileContent () const;
 		/// Serialize candidate outer fields without mutating the
 		/// published tiers. Borrow all inputs for this call only.
-		std::string CreateTorrentFileContent (const TrackerTiers & candidate,
-			std::string_view primary, bool explicitTrackers) const;
+		std::string CreateTorrentFileContent (
+			const TrackerTiers & candidate, std::string_view primary, bool explicitTrackers) const;
 		/// Parse one bounded HTTP tracker response: interval/min interval,
 		/// peer list, seeder/leecher counts and the opaque tracker id.
 		/// @warning A malformed or oversized response is never applied as a
@@ -1867,8 +1867,7 @@ namespace torrents
 			if (!pieces) return std::min<size_t> (limit, 6);
 			const size_t geometry = pieces <= 10 ? 4 : pieces <= 25 ? 10 : pieces <= 80 ? 16 : MAX_PEERS_PER_TORRENT;
 			limit = std::min (limit, geometry);
-			if (downloadKiB && downloadKiB < 32)
-				limit = std::min (limit, std::max<size_t> (6, 24 * downloadKiB / 32));
+			if (downloadKiB && downloadKiB < 32) limit = std::min (limit, std::max<size_t> (6, 24 * downloadKiB / 32));
 			return limit;
 		}
 		size_t PeerLimit () const { return m_PeerLimit.load (); }
@@ -2007,7 +2006,11 @@ namespace torrents
 		void ConfigureLayeredBudgets (const LayeredTransferLimits & limits);
 		void ResetLayeredBudgets ();
 		void RefillLayeredBudgets (uint64_t now);
-		enum class Purpose { Transfer, PreviewOnly };
+		enum class Purpose
+		{
+			Transfer,
+			PreviewOnly
+		};
 		explicit Torrent (Purpose purpose = Purpose::Transfer);
 		Torrent (std::string_view buf, Purpose purpose);
 		bool m_PreviewOnly = false;
@@ -2175,8 +2178,8 @@ namespace torrents
 		/// An optional web source competes for download turns only.
 		/// Its borrowed row has index peers.size() and consumes no
 		/// peer slot. A null pointer preserves peer-only selection.
-		std::optional<size_t> Next (std::span<const Candidate> peers, bool reciprocal = false,
-			const Candidate * web = nullptr);
+		std::optional<size_t> Next (
+			std::span<const Candidate> peers, bool reciprocal = false, const Candidate * web = nullptr);
 		/// Consume nominations in place and count selected grants.
 		/// Preserve unexpired incumbents under the current limit.
 		/// Use monotonic milliseconds and a session-owned turn counter.
@@ -2266,13 +2269,12 @@ namespace torrents
 		void TorrentComplete ();
 		uint64_t GetDownloadRate () const
 		{
-			return DecayPeerRateAt (m_DownloadRate, m_LastBlockDownloadTimestamp,
-				i2p::util::GetMonotonicMilliseconds ());
+			return DecayPeerRateAt (
+				m_DownloadRate, m_LastBlockDownloadTimestamp, i2p::util::GetMonotonicMilliseconds ());
 		}
 		uint64_t GetUploadRate () const
 		{
-			return DecayPeerRateAt (m_UploadRate, m_LastBlockUploadTimestamp,
-				i2p::util::GetMonotonicMilliseconds ());
+			return DecayPeerRateAt (m_UploadRate, m_LastBlockUploadTimestamp, i2p::util::GetMonotonicMilliseconds ());
 		}
 		bool IsDownloading () const { return m_IsInterested && !m_IsChoked; }
 		bool IsUploading () const { return m_IsRemoteInterested && !m_IsRemoteChoked; }
@@ -2307,9 +2309,8 @@ namespace torrents
 
 		void HandleHaveMsg (const uint8_t * buf, size_t len);
 		void SendHaveMsg (uint32_t index);
-		static void SaveVerifiedPiece (std::shared_ptr<TorrentsTunnel> tunnel,
-			const std::shared_ptr<Torrent> & torrent, uint32_t index,
-			std::shared_ptr<std::atomic<uint64_t>> sourceRetry = { });
+		static void SaveVerifiedPiece (std::shared_ptr<TorrentsTunnel> tunnel, const std::shared_ptr<Torrent> & torrent,
+			uint32_t index, std::shared_ptr<std::atomic<uint64_t>> sourceRetry = { });
 		void HandleBitfieldMsg (const uint8_t * buf, size_t len);
 		void SendBitfieldMsg (const uint8_t * bitfield, size_t bitfieldLen);
 		void HandleHaveAllMsg ();
@@ -2381,6 +2382,7 @@ namespace torrents
 		// until a terminal reply or another request deadline closes the peer.
 		// Never touches the incoming/upload queue.
 		bool ReleaseExpiredOutgoingRequests (uint64_t now);
+
 	private:
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
 		PeerConnectionOrigin m_Origin;

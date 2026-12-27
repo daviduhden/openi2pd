@@ -647,7 +647,8 @@ namespace torrents
 				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetDownloadRate ()); } },
 			{ "rateUpload",
 				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetUploadRate ()); } },
-			{ "peer-limit", [] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->PeerLimit ()); } },
+			{ "peer-limit",
+				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->PeerLimit ()); } },
 			{ "peersGettingFromUs", [] (std::shared_ptr<Torrent> torrent)
 				{ return boost::json::value (torrent->GetNumUploadingToPeers ()); } },
 			{ "peersSendingToUs", [] (std::shared_ptr<Torrent> torrent)
@@ -759,8 +760,8 @@ namespace torrents
 			{ "seedRatioLimit", [] (std::shared_ptr<Torrent>) { return boost::json::value (0); } },
 
 			{ "downloadDir", [] (std::shared_ptr<Torrent>) { return boost::json::value (""); } }, // TODO: torrentsdir
-			{ "webseedsSendingToUs",
-				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->IsWebSeedActive () ? 1 : 0); } },
+			{ "webseedsSendingToUs", [] (std::shared_ptr<Torrent> torrent)
+				{ return boost::json::value (torrent->IsWebSeedActive () ? 1 : 0); } },
 			{ "peers", &JSONRPCHandler::GetPeers },
 			{ "peersConnected", [] (std::shared_ptr<Torrent> torrent)
 				{ return boost::json::value (torrent->GetConnections ().size ()); } },

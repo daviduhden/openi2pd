@@ -59,10 +59,9 @@ extern "C" int LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 		(void)strings;
 	}
 
+	static_assert (i2p::torrents::MAX_PIECE_LENGTH == 64ULL * 1024 * 1024, "MAX_PIECE_LENGTH must match Java I2PSnark");
 	static_assert (
-		i2p::torrents::MAX_PIECE_LENGTH == 64ULL * 1024 * 1024, "MAX_PIECE_LENGTH must match Java I2PSnark");
-	static_assert (i2p::torrents::MAX_NUM_TORRENT_PIECES == 64ULL * 1024,
-		"MAX_NUM_TORRENT_PIECES must match Java I2PSnark");
+		i2p::torrents::MAX_NUM_TORRENT_PIECES == 64ULL * 1024, "MAX_NUM_TORRENT_PIECES must match Java I2PSnark");
 	static_assert (
 		i2p::torrents::MAX_TORRENT_LENGTH == (uint64_t { 4 } << 40), "MAX_TORRENT_LENGTH must be a 64-bit constant");
 	static_assert (i2p::torrents::MAX_PEER_MSG_LEN + 4 == i2p::torrents::PEER_CONNECTION_RECEIVE_BUFFER_SIZE,

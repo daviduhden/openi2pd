@@ -42,8 +42,8 @@ static_assert (MAX_TORRENT_METADATA_SIZE == 8 * 1024 * 1024, "metainfo ceiling i
 static_assert (MAX_PEER_METADATA_SIZE == 1638400, "BEP 9 peer metadata must match Java ExtensionHandler");
 static_assert (MAX_PEER_METADATA_SIZE == MAX_NUM_TORRENT_PIECES * 20 * 5 / 4,
 	"BEP 9 peer metadata must stay derived from Java piece cap");
-static_assert (MAX_PEER_METADATA_SIZE < MAX_TORRENT_METADATA_SIZE,
-	"peer metadata ceiling is distinct from local metainfo");
+static_assert (
+	MAX_PEER_METADATA_SIZE < MAX_TORRENT_METADATA_SIZE, "peer metadata ceiling is distinct from local metainfo");
 static_assert (MAX_CONTROL_FILE_BYTES == MAX_TORRENT_METADATA_SIZE, "control/startup shares the metainfo ceiling");
 
 static std::string Bytes (std::string_view value)
@@ -260,9 +260,9 @@ static void TestPrivateMarker ()
 
 	// Java treats every non-1 value as public. Reject malformed,
 	// oversized and wrong-type markers fail-closed instead.
-	const std::vector<std::string> malformed { Int (-1), Int (2), Int (100), Bytes (""), Bytes ("2"),
-		Bytes ("01"), Bytes ("true"), Bytes (" 1"), Bytes ("10"), Bytes (std::string (4096, '1')), List ({ }),
-		Dict ({ }), "i01e", "i1", "l1:1e", "1x" };
+	const std::vector<std::string> malformed { Int (-1), Int (2), Int (100), Bytes (""), Bytes ("2"), Bytes ("01"),
+		Bytes ("true"), Bytes (" 1"), Bytes ("10"), Bytes (std::string (4096, '1')), List ({ }), Dict ({ }), "i01e",
+		"i1", "l1:1e", "1x" };
 	for (const auto & encoded : malformed)
 	{
 		Torrent torrent (MakeTorrentFile (InfoWithPrivate (encoded)));
@@ -364,11 +364,11 @@ static void TestDepthAndBounds ()
 		const size_t blocksPerPiece = (MAX_PIECE_LENGTH + REQUEST_BLOCK_SIZE - 1) / REQUEST_BLOCK_SIZE;
 		const size_t maxPieces = MAX_TORRENT_BLOCKS / blocksPerPiece;
 		const uint64_t budgetLength = static_cast<uint64_t> (maxPieces) * MAX_PIECE_LENGTH;
-		const auto accepted = Torrent::PreviewMetainfo (
-			MakeTorrentFile (SingleFileInfo (budgetLength, MAX_PIECE_LENGTH, maxPieces)));
+		const auto accepted
+			= Torrent::PreviewMetainfo (MakeTorrentFile (SingleFileInfo (budgetLength, MAX_PIECE_LENGTH, maxPieces)));
 		assert (accepted && accepted->length == budgetLength);
-		const auto rejected = Torrent::PreviewMetainfo (MakeTorrentFile (
-			SingleFileInfo (budgetLength + MAX_PIECE_LENGTH, MAX_PIECE_LENGTH, maxPieces + 1)));
+		const auto rejected = Torrent::PreviewMetainfo (
+			MakeTorrentFile (SingleFileInfo (budgetLength + MAX_PIECE_LENGTH, MAX_PIECE_LENGTH, maxPieces + 1)));
 		assert (!rejected);
 	}
 

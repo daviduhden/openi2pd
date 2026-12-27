@@ -121,11 +121,10 @@ namespace torrents
 	/// Remaining milliseconds of the active phase budget; zero means the
 	/// phase has expired. A monotonic clock regression grants one full
 	/// phase budget instead of underflowing.
-	inline uint64_t TrackerHttpRemainingWaitMs (TrackerHttpPhase phase, bool fastStopped, uint64_t started,
-		uint64_t lastActivity, uint64_t now)
+	inline uint64_t TrackerHttpRemainingWaitMs (
+		TrackerHttpPhase phase, bool fastStopped, uint64_t started, uint64_t lastActivity, uint64_t now)
 	{
-		const uint64_t timeout
-			= static_cast<uint64_t> (TrackerHttpPhaseTimeoutSeconds (phase, fastStopped)) * 1000ULL;
+		const uint64_t timeout = static_cast<uint64_t> (TrackerHttpPhaseTimeoutSeconds (phase, fastStopped)) * 1000ULL;
 		const uint64_t base = phase == TrackerHttpPhase::Connect ? started : lastActivity;
 		if (now <= base) return timeout;
 		const uint64_t elapsed = now - base;
@@ -182,8 +181,7 @@ namespace torrents
 	inline int DatagramTrackerResendTimeout (uint32_t consecutiveFailures)
 	{
 		const uint32_t exponent = std::min<uint32_t> (consecutiveFailures, 3);
-		return std::min<int> (
-			DATAGRAM_TRACKER_TRANSACTION_TIMEOUT << exponent, DATAGRAM_TRACKER_MAX_RESEND_TIMEOUT);
+		return std::min<int> (DATAGRAM_TRACKER_TRANSACTION_TIMEOUT << exponent, DATAGRAM_TRACKER_MAX_RESEND_TIMEOUT);
 	}
 	inline int DatagramTrackerConnectWait (bool fast)
 	{
@@ -526,8 +524,7 @@ namespace torrents
 		/// @pre Call from another thread: this method posts to the service
 		///      and waits.
 		/// @return nullopt if posting, execution or the bounded wait fails.
-		std::optional<TorrentsSnapshot> GetControlSnapshot (
-			std::chrono::milliseconds timeout, ControlPage page = { });
+		std::optional<TorrentsSnapshot> GetControlSnapshot (std::chrono::milliseconds timeout, ControlPage page = { });
 		/// Post an administrative command to the tunnel service and wait at
 		/// most
 		/// @a timeout for its result. The posted closure owns the tunnel and
@@ -836,8 +833,7 @@ namespace torrents
 		void InitTorrentFiles (std::shared_ptr<Torrent> torrent);
 		void QueueCapacityCheck (const std::shared_ptr<Torrent> & torrent);
 		void ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent);
-		std::pair<int, bool> InsertTorrent (
-			std::shared_ptr<Torrent> torrent, bool * locationFailure = nullptr);
+		std::pair<int, bool> InsertTorrent (std::shared_ptr<Torrent> torrent, bool * locationFailure = nullptr);
 		TorrentCommandResult ImportOnService (std::string_view content);
 		void RemoveTorrent (std::shared_ptr<Torrent> torrent, bool deleteFiles);
 		int FindTorrentID (std::shared_ptr<Torrent> torrent) const; // 0 if not found
@@ -950,8 +946,8 @@ namespace torrents
 			std::shared_ptr<TrackerResponseParser> parser, std::shared_ptr<TrackerHttpReadBuffer> buf,
 			const TrackerRequestKey & key, uint64_t authority);
 		void FinishTrackerResponse (const TrackerRequestKey & key, uint64_t authority,
-			const std::shared_ptr<i2p::client::BoostAsyncStream> & httpStream,
-			const std::shared_ptr<Torrent> & torrent, const TrackerResponseParser & parser, bool accepted);
+			const std::shared_ptr<i2p::client::BoostAsyncStream> & httpStream, const std::shared_ptr<Torrent> & torrent,
+			const TrackerResponseParser & parser, bool accepted);
 
 		enum class TimerSlot : size_t
 		{
@@ -964,8 +960,8 @@ namespace torrents
 		using TimerAction = std::function<void (TorrentsTunnel &, const boost::system::error_code &)>;
 		using TimerCallback = std::function<void (const boost::system::error_code &)>;
 		TimerCallback MakeTimerCallback (TimerSlot slot, TimerAction action);
-		void ScheduleTimer (boost::asio::steady_timer & timer, std::chrono::milliseconds delay, TimerSlot slot,
-			TimerAction action);
+		void ScheduleTimer (
+			boost::asio::steady_timer & timer, std::chrono::milliseconds delay, TimerSlot slot, TimerAction action);
 
 		void ScheduleTrackerRequestsCheck ();
 		void HandleTrackerRequestsCheckTimer (const boost::system::error_code & ecode);
@@ -1013,8 +1009,7 @@ namespace torrents
 		void HandleRecvFromI2PRaw (
 			uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len);
 		void ConnectToDatagramTracker (size_t trackerID, std::string_view dest, uint16_t port,
-			std::shared_ptr<Torrent> torrent = nullptr,
-			TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
+			std::shared_ptr<Torrent> torrent = nullptr, TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
 		void HandleConnectResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
 		void HandleErrorResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
 		void HandleAnnounceResponse (const uint8_t * buf, size_t len, uint16_t fromPort, uint16_t toPort);
@@ -1056,13 +1051,13 @@ namespace torrents
 		void (*m_TrackerAppendCheckpointForTesting) () = nullptr;
 		// Test seam: observe a pending UDP tracker announce without a
 		// datagram destination or address-book lookup.
-		void (*m_DatagramAnnounceForTesting) (size_t, uint64_t, const Torrent *, uint16_t, TrackerAnnounceEvent) =
-			nullptr;
+		void (*m_DatagramAnnounceForTesting) (size_t, uint64_t, const Torrent *, uint16_t, TrackerAnnounceEvent)
+			= nullptr;
 		// Test seam: accept and observe each serialized UDP tracker datagram
 		// (including retransmissions) without a live destination. Returning
 		// false simulates a synchronous send failure.
-		bool (*m_DatagramSendForTesting) (size_t, bool, uint32_t, const uint8_t *, size_t, uint16_t, uint16_t) =
-			nullptr;
+		bool (*m_DatagramSendForTesting) (size_t, bool, uint32_t, const uint8_t *, size_t, uint16_t, uint16_t)
+			= nullptr;
 		enum class RegistryCheckpoint
 		{
 			WantedNode,
@@ -1187,8 +1182,8 @@ namespace torrents
 			TrackerAnnounceEvent event = eTrackerAnnounceEventNone);
 		bool SendDatagramTrackerTransaction (const DatagramTrackerRequest & request);
 		DatagramRequests::iterator RetireDatagramRequest (DatagramRequests::iterator it);
-		DatagramRequests::iterator FailDatagramTrackerRequest (DatagramRequests::iterator it,
-			bool incrementFailure, bool clearConnection, std::string_view reason);
+		DatagramRequests::iterator FailDatagramTrackerRequest (
+			DatagramRequests::iterator it, bool incrementFailure, bool clearConnection, std::string_view reason);
 		void ClearDatagramTrackerConnection (size_t trackerID);
 		bool IsDatagramTrackerGeneration (size_t trackerID, uint64_t generation) const;
 		uint32_t DatagramTrackerFailureCount (size_t trackerID) const;
@@ -1215,7 +1210,11 @@ namespace torrents
 		std::atomic<bool> m_StartupRecoveryPending { false };
 		mutable std::mutex m_StopCompletionMutex;
 		std::shared_ptr<StopCompletion> m_StopCompletion = std::make_shared<StopCompletion> ();
-		enum class SessionFile { Startup, Limits };
+		enum class SessionFile
+		{
+			Startup,
+			Limits
+		};
 		static std::filesystem::path SessionPath (SessionFile file);
 		std::optional<std::string> ReadSessionFile (SessionFile file);
 		std::shared_ptr<std::atomic<int>> SaveSessionFile (SessionFile file, std::string content);
@@ -1274,8 +1273,8 @@ namespace torrents
 			std::shared_ptr<Torrent> torrent;
 			RequestedBlockLease lease;
 			size_t sourceIndex = 0;
-			TorrentHttpReader::Clock::time_point deadline =
-				TorrentHttpReader::Clock::now () + TorrentHttpReader::Timeout;
+			TorrentHttpReader::Clock::time_point deadline
+				= TorrentHttpReader::Clock::now () + TorrentHttpReader::Timeout;
 			std::vector<TorrentWebPart> parts;
 			size_t next = 0;
 			size_t networkBytes = 0;

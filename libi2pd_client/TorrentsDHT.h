@@ -741,15 +741,13 @@ namespace torrents
 		/// mutating state. Returns the number of newly inserted peers
 		/// (existing entries are refreshed, not duplicated). Never logs
 		/// peer operands.
-		size_t AdmitTrackerPeers (const std::shared_ptr<Torrent> & torrent,
-			std::span<const i2p::data::IdentHash> peers,
+		size_t AdmitTrackerPeers (const std::shared_ptr<Torrent> & torrent, std::span<const i2p::data::IdentHash> peers,
 			size_t maxPeers = MAX_DHT_TRACKER_ADMIT_PEERS);
 		/// Decode whole 32-byte compact I2P destination hashes. A width
 		/// that is not a multiple of the destination hash length, or an
 		/// input above the bounded tracker peer count, is rejected before
 		/// any state mutation.
-		size_t AdmitTrackerPeerHashes (const std::shared_ptr<Torrent> & torrent,
-			std::span<const uint8_t> compactHashes,
+		size_t AdmitTrackerPeerHashes (const std::shared_ptr<Torrent> & torrent, std::span<const uint8_t> compactHashes,
 			size_t maxPeers = MAX_DHT_TRACKER_ADMIT_PEERS);
 		bool IsLocallyPrivate (const Torrent::InfoHash & infoHash) const
 		{
