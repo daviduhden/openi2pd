@@ -107,6 +107,10 @@ Ask for:
   worker is not global separation.
 
 ## Known issues and decisions
+- Verify a monitor restart through `lastRestartGeneration` in the
+  Ready snapshot. Polling a transient state can miss the whole backoff
+  while the lifecycle lock is busy. Check the authenticated replacement
+  separately with a live request.
 - Check typed refusals against request ID, operation and nonzero
   error code. Never forward arbitrary worker detail to a client.
   Validate successful configuration reply bodies separately.

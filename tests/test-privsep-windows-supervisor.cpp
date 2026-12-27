@@ -225,6 +225,7 @@ void TestRestartLadder ()
 	const auto published = RequireSnapshot (status, worker);
 	assert (published.state == SupervisorWorkerState::Ready);
 	assert (published.generation == 1);
+	assert (published.lastRestartGeneration == 0);
 
 	// Documented ladder: 250 ms doubling to the 30 s cap, one generation
 	// per
@@ -256,14 +257,18 @@ void TestRestartLadder ()
 		const auto restarting = RequireSnapshot (status, worker);
 		assert (restarting.state == SupervisorWorkerState::Restarting);
 		assert (restarting.generation == generation);
+		assert (restarting.lastRestartGeneration == generation);
 		assert (restarting.restarts == index + 1);
 
 		elapsed += outcome.delay.count ();
 		readyAt = elapsed;
+		PublishWindowsWorkerTransition (status, worker, SupervisorWorkerState::Starting, generation, outcome.restarts);
+		assert (RequireSnapshot (status, worker).lastRestartGeneration == generation);
 		policy.NoteReady (At (elapsed));
 		PublishWindowsWorkerTransition (status, worker, SupervisorWorkerState::Ready, generation, outcome.restarts);
 		const auto recovered = RequireSnapshot (status, worker);
 		assert (recovered.state == SupervisorWorkerState::Ready);
+		assert (recovered.lastRestartGeneration == generation);
 	}
 	// Each generation failed before its own stable period, so the restart
 	// counter has not been reset even though the backoff ladder spans over
@@ -1165,17 +1170,24 @@ int TestLiveMonitorWorker ()
 
 		// No traffic and no PumpOnce: only the background monitor may
 		// observe the exit, publish Restarting and authenticate generation 2.
-		bool sawRestarting = false;
+		// A reader may miss the entire backoff interval. Check the retained
+		// transition and Ready in the same mutex-protected snapshot.
 		bool ready = false;
 		const auto deadline = Clock::now () + milliseconds (10000);
 		while (Clock::now () < deadline)
 		{
-			if (supervisor.State () == SupervisorWorkerState::Restarting) sawRestarting = true;
-			const auto snapshot = status.Get ("test-live-monitor");
-			if (snapshot && snapshot->state == SupervisorWorkerState::Restarting) sawRestarting = true;
-			if (supervisor.Generation () == 2 && supervisor.State () == SupervisorWorkerState::Ready
-				&& supervisor.IsRunning ())
+			const auto readySnapshot = status.Get ("test-live-monitor");
+			if (readySnapshot && readySnapshot->state == SupervisorWorkerState::Ready
+				&& readySnapshot->generation == 2
+				&& supervisor.State () == SupervisorWorkerState::Ready && supervisor.IsRunning ())
 			{
+				if (readySnapshot->lastRestartGeneration != 2)
+				{
+					std::printf ("failure: the monitor skipped the Restarting status\n");
+					(void)supervisor.Stop (5000);
+					return 1;
+				}
+				if (readySnapshot->restarts != 1) return 1;
 				ready = true;
 				break;
 			}
@@ -1188,17 +1200,8 @@ int TestLiveMonitorWorker ()
 			(void)supervisor.Stop (5000);
 			return 1;
 		}
-		if (!sawRestarting)
-		{
-			std::printf ("failure: the monitor skipped the Restarting status\n");
-			(void)supervisor.Stop (5000);
-			return 1;
-		}
-		const auto readySnapshot = status.Get ("test-live-monitor");
-		if (!readySnapshot || readySnapshot->state != SupervisorWorkerState::Ready
-			|| readySnapshot->generation != 2 || readySnapshot->restarts != 1)
-			return 1;
-		if (supervisor.Restarts () != 1) return 1;
+		// Generation and Restarts take the lifecycle lock held during polling.
+		if (supervisor.Generation () != 2 || supervisor.Restarts () != 1) return 1;
 		if (!PingPong (supervisor, 12, 5000)) return 1;
 
 		if (!supervisor.Stop (10000)) return 1;

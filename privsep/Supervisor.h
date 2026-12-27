@@ -117,6 +117,9 @@ struct SupervisorWorkerSnapshot
 	uint32_t generation = 0;
 	/* Restarts performed since the worker was last stable. */
 	uint32_t restarts = 0;
+	/* Most recent Restarting publication, retained across Ready.
+	 * This is diagnostic history and grants no worker authority. */
+	uint32_t lastRestartGeneration = 0;
 	/* Records the client gave up on; 0 when the caller cannot know. */
 	uint64_t droppedRecords = 0;
 	/*
@@ -174,6 +177,7 @@ public:
 		if (!entry) return;
 		entry->state = SupervisorWorkerState::Restarting;
 		entry->generation = generation;
+		entry->lastRestartGeneration = generation;
 		entry->restarts = restarts;
 		SetReason (*entry, reason);
 	}

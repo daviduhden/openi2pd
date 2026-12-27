@@ -12,6 +12,12 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On 81429d129 Windows MSYS2 job 160927421683 missed the transient
+Restarting state despite a successful restart. SupervisorStatus now
+retains the last restart generation for the Ready snapshot. The live
+test still requires a generation change, one restart and a working
+replacement. Pending CI tests on Windows and the portable status suite.
+
 On 132220039 mixed I2CP and all 18 proxy and tunnel cases passed
 with OpenSSL 3 and 4 (52041400691). Android unsigned builds and API 29
 passed (52041400542). Signing was canceled after MSVC job 160910821490

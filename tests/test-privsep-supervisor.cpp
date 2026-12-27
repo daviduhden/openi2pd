@@ -146,6 +146,7 @@ void TestStatusTransitions ()
 	assert (entry->restarts == 0);
 	assert (entry->droppedRecords == 0);
 	assert (entry->reason == "configuring log worker");
+	assert (entry->lastRestartGeneration == 0);
 
 	status.NoteReady ("log", 1);
 	entry = status.Get ("log");
@@ -156,12 +157,14 @@ void TestStatusTransitions ()
 	entry = status.Get ("log");
 	assert (entry->state == SupervisorWorkerState::Restarting);
 	assert (entry->generation == 2);
+	assert (entry->lastRestartGeneration == 2);
 	assert (entry->restarts == 1);
 	assert (entry->reason == "log worker exited");
 
 	status.NoteRestarting ("log", 3, 2, "log worker exited");
 	entry = status.Get ("log");
 	assert (entry->generation == 3);
+	assert (entry->lastRestartGeneration == 3);
 	assert (entry->restarts == 2);
 	assert (status.Size () == 1); // transitions update one entry, never append
 
@@ -169,6 +172,10 @@ void TestStatusTransitions ()
 	entry = status.Get ("log");
 	assert (entry->droppedRecords == 42);
 	assert (entry->state == SupervisorWorkerState::Restarting);
+	status.NoteReady ("log", 3, 2);
+	entry = status.Get ("log");
+	assert (entry && entry->state == SupervisorWorkerState::Ready);
+	assert (entry->lastRestartGeneration == 3);
 }
 
 void TestStatusExhaustionIsPublishedOnce ()
