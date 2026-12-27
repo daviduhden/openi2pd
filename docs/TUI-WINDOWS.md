@@ -10,20 +10,19 @@ Documents project documentation.
 
 # TUI on Windows
 
-Status: **static integration**. The Windows terminal backend, named-pipe
-transport and CMake targets are present in this tree. The published 4.0.0
-final-candidate Windows lanes are recorded in
-[4.0.0 readiness](release/4.0.0-readiness.md); post-tag changes and interactive
-console, service-account, DACL and cross-user checks remain pending a Windows
-run. See [Verification](#verification).
+For keyboard shortcuts, see the [terminal guide](user-guide/terminal-interface.md).
+The [4.2.0 release record](releases/4.2.0.md#release-evidence) identifies
+the Windows build. Interactive rendering and access between service
+and desktop accounts require [separate checks](#verification).
 
 ## Design
 
-`i2pd-tui` remains a separate, optional process. It never links `libi2pd`,
-`libi2pdclient` or `libi2pdlang`, and the router never reads a terminal or
-depends on a console. Both backends speak the same bounded protocol:
+`i2pd-tui` runs in a separate process. Both terminal backends link
+`libi2pdlang` for translations. The client communicates with the router
+over a bounded local protocol without linking the router or client
+service libraries.
 
-```
+```text
 ┌──────────────────────┐                      ┌──────────────────────────┐
 │ i2pd-tui             │  local IPC transport │ i2p::tui server thread   │
 │ shared views/keys    │ ───────────────────> │ request validation       │

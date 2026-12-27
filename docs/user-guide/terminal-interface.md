@@ -58,6 +58,17 @@ selects a color mode automatically. Read the text labels and selection markers
 if color is hard to distinguish. Widen the terminal to see truncated names.
 Use `--lang en`, `--lang es`, `--lang ru` or `--lang zh-Hans` to select a language.
 For plain progress reports, use `i2pd-tui --watch-progress` in a separate terminal.
+For a [one-time status query](services.md#read-router-status-from-the-command-line),
+check whether your installation includes the separate I2PControl client.
+
+## Recover from an interrupted change
+
+If the console disconnects after you submit a form, reconnect to the same
+router and refresh that view. Look for the changed value or the operation
+result before repeating it. If the daemon says the list has changed,
+locate the item again by name and identity. Its old row number can now
+refer to a different item. For connection failures, check the
+[account and endpoint](troubleshooting.md).
 
 Press `q` to return from torrent details or leave the client. The router
 continues running. On Status, `s` requests a graceful shutdown, `c` cancels

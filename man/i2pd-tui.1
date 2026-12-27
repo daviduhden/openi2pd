@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the i2pd-tui terminal client.
 .\"
-.Dd December 26, 2026
+.Dd December 27, 2026
 .Dt I2PD-TUI 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -153,6 +153,16 @@ Remove all torrents in the session, optionally with local data.
 requires typing YES.
 .It Ql x , Ql z
 Start all torrents or stop all torrents.
+Clear the filter and marked rows with
+.Ql c
+before applying a session action.
+.It Ql Ctrl-R
+Reannounce all torrents in the selected session.
+.It Ql w , Ql W
+Fetch metainfo from an I2P HTTP address or cancel the fetch.
+Press
+.Ql w
+again to review a completed fetch before importing it.
 .It Ql s , Ql S
 Change torrent sorting or reverse its direction.
 .It Ql m , Ql M
@@ -163,6 +173,7 @@ Review starting or stopping marked transfers.
 Recheck the selected paused, complete torrent.
 .It Ql [ , ]
 Switch the selected torrent service tunnel.
+In transfer details these keys page through the current collection.
 .El
 .Sh FILES
 .Bl -tag -width Ds
