@@ -15,6 +15,12 @@ before applying a result to another configuration.
 
 ## Build and test lanes
 
+After 4.2.0, the Linux `linux_floor_toolchains` option also links
+`tests/cgo/main.go` with SWIG and the just-built core. The link requires
+`C_RunPeerTest` without executing it. For external Linux builds, set
+`CGO_LDFLAGS` to include the archive directory with `-L`.
+The historical results below predate this check.
+
 | Lane | Workflow | Scope | 4.2.0 workflow result |
 |---|---|---|---|
 | Linux full | `build-linux.yml` | GCC/Clang, reduced no-BitTorrent build, component install/consumer, optional system OpenSSL 3.0 | Passed |

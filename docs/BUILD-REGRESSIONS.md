@@ -21,3 +21,25 @@ and license details.
 Keep the exact revision and toolchain with each report. Add a focused
 regression and repeat the failing configuration and its successful siblings.
 Consult the [test guide](testing.md) and [CI matrix](ci/VALIDATION-MATRIX.md).
+
+## Regression history after 4.2.0
+
+The [release matrix](releases/4.2.0.md#release-evidence) records the last
+full run on `083c2f235`. Subsequent formula jobs used the published archive.
+The fixes below need fresh results on the revision containing them.
+
+| Evidence | Diagnosis and scope | Disposition |
+|---|---|---|
+| [Windows](https://github.com/daviduhden/openi2pd/actions/runs/52041400803) at `132220039` | MSVC C4456 became C2220 in the Sybil fixture. The MSVC test step was skipped. | Reused the serialized hash in `e8cdc37e0`. [Windows passed](https://github.com/daviduhden/openi2pd/actions/runs/52054829478) on the release revision. |
+| [Android](https://github.com/daviduhden/openi2pd/actions/runs/52034480355) at `4c6e7f2b8` | Javadoc rejected a return tag attached to the wrong SAF declaration. | Moved the documentation in `6d211cecf`. [Android passed](https://github.com/daviduhden/openi2pd/actions/runs/52054829465) on the release revision. |
+| [ARM64](https://github.com/daviduhden/openi2pd/actions/runs/52098542105) at `c22cd11dc` and [style](https://github.com/daviduhden/openi2pd/actions/runs/52099202757) at `544c2f298` | Exit 132 on Neoverse-V3. Homebrew subsequently rejected the runtime CPU detection setting. | Baseline ARMv8-A flags [passed](https://github.com/daviduhden/openi2pd/actions/runs/52099468814) on N2 and x86-64 at `52f4c4fcd`. V3 attribution remains open. Landlock ABI 8 limited the runner sandbox. |
+| [Go extraction](https://github.com/daviduhden/openi2pd/actions/runs/52100608796/job/161100431579) at `b5e405b5a` | Missing Boost header despite overall success. The C adapter included the entire destination API and cgo referenced an obsolete wrapper archive. | `57607effb` limits the header to lifecycle declarations. Check extraction separately from the Linux SWIG link. Both pending. |
+
+### Findings from source review
+
+| Fix | Regression coverage pending in CI |
+|---|---|
+| `f71d1c890`, `92d40c7fe`, `8040ce15b` | Stored gzip skipped trailer validation and scatter lengths could wrap. Exercise damaged headers, CRC, size, optional names and truncated buffers in `test-datagram-options`. Check complete RouterInfo output in SSU2, netDb and publication handling. Verify Streaming rejects oversized packets before narrowing in `test-streaming-destination-packets`. |
+| `54704998f` | The valid worker could connect first. Run `test-privsep-windows-ipc` with invalid clients connected through rejection and require successful rearming. |
+| `c8cb3653f` | Canceled SAF jobs could leave unlimited queued metadata. Check saturation, rejection and recovery in `TorrentSafTaskExecutorTest`, then repeat cancellation with a stalled provider on a device. |
+| `73188fde4` | The Homebrew version probe ran before the path check. Exercise empty and valid ELF path elements before launching the installed router. |
