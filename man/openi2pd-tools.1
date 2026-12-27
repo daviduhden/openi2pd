@@ -3,7 +3,7 @@
 .\"
 .\" openi2pd: native auxiliary tools reference.
 .\"
-.Dd December 26, 2026
+.Dd December 27, 2026
 .Dt OPENI2PD-TOOLS 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -51,18 +51,26 @@ Review the output before installation.
 The command does not start or reconfigure a running router.
 .Ss b33address
 .Bd -literal -offset indent
-b33address < destination.txt
+b33address [--secret-file file] < destination.txt
 .Ed
 Read a base64 public destination from standard input and print its
 blinded
 b33 address and the current day's store hash.
 The destination must use Ed25519 or RedDSA.
 Do not supply a private key serialization.
+For secret blinding, use
+.Fl -secret-file
+with a private file containing the base64 value of
+.Va i2cp.leaseSetSecret .
+The file is limited to 1024 bytes and the decoded value to 255 bytes.
+Keep both representations confidential.
 .Ss b33offlinekeys
 .Bd -literal -offset indent
-b33offlinekeys output-keys destination-keys [days]
+b33offlinekeys [--secret-file file] output-keys destination-keys [days]
 .Ed
 Generate per-day offline keys for an encrypted LeaseSet.
+For a secret-blinded destination, use the same secret file as
+.Cm b33address .
 The output file must differ from the destination key file.
 The destination must use Ed25519 or RedDSA.
 The default is 365 days; the accepted range is 1 through 65535.
@@ -112,7 +120,7 @@ Availability of other algorithms depends on the selected crypto library.
 The output contains private key material.
 .Ss keyinfo
 .Bd -literal -offset indent
-keyinfo [-v] [-d] [-p] [-b] privatekey.dat
+keyinfo [-v] [-d] [-p] [-b] [--secret-file file] privatekey.dat
 .Ed
 Inspect a destination private key file.
 The default output is its base32 address.
@@ -124,6 +132,10 @@ prints the private destination key in base64,
 prints identity details, and
 .Fl b
 prints b33 and offline-key information.
+The
+.Fl -secret-file
+option requires
+.Fl b .
 Never publish or retain diagnostic output from
 .Fl p .
 .Ss offlinekeys
@@ -262,6 +274,17 @@ and
 in I2P base64.
 Share only the public key.
 Do not capture the private key in logs or support reports.
+.Sh EXAMPLES
+Read a public destination from a file and inspect its blinded address:
+.Bd -literal -offset indent
+b33address < destination.txt
+.Ed
+.Pp
+To verify a signed hosts entry, pass the entire record as one argument.
+Variable expansion must preserve the record as a single string.
+.Bd -literal -offset indent
+verifyhost "$record"
+.Ed
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa /usr/share/doc/i2pd/docs/tools/
