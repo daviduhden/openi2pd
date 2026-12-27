@@ -1967,7 +1967,9 @@ public class TorrentSafStorageService extends Service {
             job.deadlineTask = watchdog.schedule(
                     () -> creationDeadline(job), Math.max(1L, job.deadline - now),
                     TimeUnit.MILLISECONDS);
-            job.stallTask = watchdog.scheduleAtFixedRate(
+            // Check elapsed time once after a process freeze.
+            // Replaying missed ticks would delay other watchdogs.
+            job.stallTask = watchdog.scheduleWithFixedDelay(
                     () -> checkCreationStall(job), CREATION_STALL_CHECK_MS,
                     CREATION_STALL_CHECK_MS, TimeUnit.MILLISECONDS);
         } catch (RejectedExecutionException gone) {
