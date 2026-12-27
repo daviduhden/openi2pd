@@ -237,3 +237,25 @@ tracking changes to the coordinator; the coordinator owns those shared edits.
 policy/seam phrases. A documentation edit must update the owning checker in
 the same change when it intentionally changes a pinned contract.
 
+
+## Diagnostic review
+
+For CI triage, distinguish source extraction, adapter linkage and runtime
+coverage. Inspect successful jobs for missing headers and compare the
+actual installed archive and CPU model before closing a platform issue.
+
+- Treat every compile or link error, warning (including warnings in
+  successful jobs), crash, test failure or sanitizer/fuzzer diagnostic as a
+  root-cause investigation trigger, not only a file-local symptom. Analyze
+  historical CI evidence and search the repository for semantically
+  equivalent patterns across consumers, overloads, templates, macros,
+  scripts, configurations, platform branches and similarly designed
+  components, and correct all justified instances before declaring the
+  change complete. Never consider a correction finished merely because the
+  original diagnostic disappeared. Prepare focused regressions, update the
+  CI and problem inventories, and keep static implementation distinct from
+  manual CI validation.
+- Reserve all of the following for manual CI.
+  Project scripts, source validators, generators and compile-free checkers;
+  prepare them for manual-only GitHub Actions CI instead of executing them
+  locally under the static-only local policy.

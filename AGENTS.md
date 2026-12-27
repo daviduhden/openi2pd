@@ -6,16 +6,17 @@ and license details.
 
 # openi2pd agent instructions
 
+openi2pd is a native C++23 I2P router with a terminal client and a Java 25
+Android app. Keep the desktop router independent of the JVM. Review the
+[architecture](.agents/context/ARCHITECTURE.md) before changing ownership
+or crossing a process boundary.
+
 Start with the [agent index](.agents/README.md) and
 [handoff](.agents/tracking/CONTINUATION.md). These instructions govern
 agents. Human build instructions do not grant agents execution rights.
 Paths in backticks are repository-relative unless stated otherwise.
 
 ## Mandatory operating policy
-
-For CI triage, distinguish source extraction, adapter linkage and runtime
-coverage. Inspect successful jobs for missing headers and compare the
-actual installed archive and CPU model before closing a platform issue.
 
 One active task at a time. Launch several read-only specialists before
 editing. Give each writer exclusive paths. Review changes independently,
@@ -105,22 +106,6 @@ applicable Agent Skills and documentation whenever reusable knowledge changes.
 
 Never run automated analysis or approve your own validation. Local
 commands in human guides are for developers only.
-
-- Treat every compile or link error, warning (including warnings in
-  successful jobs), crash, test failure or sanitizer/fuzzer diagnostic as a
-  root-cause investigation trigger, not only a file-local symptom. Analyze
-  historical CI evidence and search the repository for semantically
-  equivalent patterns across consumers, overloads, templates, macros,
-  scripts, configurations, platform branches and similarly designed
-  components, and correct all justified instances before declaring the
-  change complete. Never consider a correction finished merely because the
-  original diagnostic disappeared. Prepare focused regressions, update the
-  CI and problem inventories, and keep static implementation distinct from
-  manual CI validation.
-- Reserve all of the following for manual CI.
-  Project scripts, source validators, generators and compile-free checkers;
-  prepare them for manual-only GitHub Actions CI instead of executing them
-  locally under the static-only local policy.
 
 Respect [engineering constraints](.agents/context/CONSTRAINTS.md),
 [static development](.agents/workflows/STATIC-DEVELOPMENT.md) and

@@ -114,7 +114,8 @@ responsibility to a subagent.
   and `git diff` before editing, stay inside its assigned scope and MUST NOT
   revert or overwrite another agent's work without explicit authorization.
 - Subagents MUST NOT commit or push independently. Only the coordinator MAY
-  perform authorized Git or release operations under the Hard rules below.
+  perform authorized Git or release operations under the
+  [root instructions](../../AGENTS.md#hard-rules) and [Git policy](GIT-POLICY.md).
 
 ### Task registry and tracking
 
