@@ -180,6 +180,7 @@ sub _serve_connection {
     }
 
     my $json = JSON::PP->new->utf8->canonical->encode($response);
+
     # JSON::PP may leave the UTF-8 flag set on some Perl builds when
     # encoding a non-ASCII value; syswrite() requires octets so normalize
     # before measuring Content-Length or writing the response.
