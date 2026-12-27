@@ -84,6 +84,7 @@ use FindBin qw($Bin);
       sanitizer_evidence_errors( $blocks_for{'validation.yml'}{'sanitizers'} )
       if exists $blocks_for{'validation.yml'}{'sanitizers'};
     push @errors, opt_in_errors( \%blocks_for );
+
     if ( my $android = $blocks_for{'build-android.yml'} ) {
         push @errors, android_ui_errors( $android->{'android-ui'} // '' );
         push @errors, android_signing_errors($android);
@@ -91,8 +92,7 @@ use FindBin qw($Bin);
     push @errors, android_native_errors( $root, \%blocks_for );
     push @errors, android_java_probe_errors( $texts{'build-android.yml'} )
       if exists $texts{'build-android.yml'};
-    push @errors,
-      stage_candidate_errors( $root, $texts{'build-windows.yml'} );
+    push @errors, stage_candidate_errors( $root, $texts{'build-windows.yml'} );
 
     # Crash evidence must not collect process memory or argument values.
     # Keep the opt-in debugger command file to this code-location allowlist.
@@ -112,7 +112,9 @@ use FindBin qw($Bin);
         q!if (-not $debugger.WaitForExit((Remaining-ProbeMilliseconds))) {!,
 q!if (-not $process.WaitForExit(5000)) { throw 'startup probe cleanup deadline' }!
       ) if exists $texts{'build-windows.yml'};
-    push @errors, security_workflow_errors( $texts{'security.yml'}, $blocks_for{'security.yml'} );
+    push @errors,
+      security_workflow_errors( $texts{'security.yml'},
+        $blocks_for{'security.yml'} );
     push @errors, required_workflow_errors( $dir, \%texts, \%blocks_for );
     push @errors, packaging_contract_errors( \%texts, \%blocks_for );
     push @errors, packaging_workflow_contract_errors( \%texts );
@@ -137,6 +139,7 @@ sub trigger_errors {
     my $in_on   = 0;
     my $seen_on = 0;
     my @triggers;
+
     # Read physical YAML lines before joining shell continuations.
     for my $line ( split /\n/x, $text ) {
         next if $line =~ /^\s*(?:[#]|$)/x;
@@ -168,8 +171,7 @@ sub event_errors {
     my @triggers = @{$events};
     my @violations;
     my %seen;
-    my $reusable_file =
-      $file =~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x ? 1 : 0;
+    my $reusable_file = $file =~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x ? 1 : 0;
     if ( !$seen_on ) {
         push @violations, "$file: missing on: block";
     }
@@ -182,7 +184,8 @@ sub event_errors {
             push @violations, "$file: unsupported trigger '$trigger'";
         }
         if ($reusable_file) {
-            push @violations, "$file: reusable workflow must declare workflow_call"
+            push @violations,
+              "$file: reusable workflow must declare workflow_call"
               unless grep { $_ eq 'workflow_call' } @triggers;
             push @violations,
               "$file: reusable workflow must not declare workflow_dispatch"
@@ -208,9 +211,9 @@ sub secrets_inherit_errors {
 sub reusable_workflow_errors {
     my ( $jobs, $files ) = @_;
     my @violations;
-    my @manual = grep { $_ !~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files};
-    for my $file ( grep { /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files} )
-    {
+    my @manual =
+      grep { $_ !~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files};
+    for my $file ( grep { /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files} ) {
         my $reference = './.github/workflows/' . $file;
         my $called    = 0;
         for my $caller (@manual) {
@@ -252,26 +255,26 @@ sub workflow_perl_errors {
         );
         if ( $file eq 'validation.yml' ) {
             push @commands,
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-language-modernization.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-security.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-log-privacy.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-timer-cancellation.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -DBINARY_DIR="$RUNNER_TEMP/timer-contract" -P tests/test-timer-cancellation-contract.cmake},
-              q{cmake -DSOURCE_DIR="$PWD" -P tests/check-addressbook-rearm-lifetime.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-language-modernization.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-security.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-log-privacy.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-timer-cancellation.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -DBINARY_DIR="$RUNNER_TEMP/timer-contract" -P tests/test-timer-cancellation-contract.cmake},
+q{cmake -DSOURCE_DIR="$PWD" -P tests/check-addressbook-rearm-lifetime.cmake},
               'perl tools/tests/cpp-comment-integrity.t',
               q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-i18n.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-tools-inventory.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-security-integration.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-tools-inventory.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-security-integration.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake},
               'perl tests/i18n-catalog-fixtures.t',
               q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-upstream-pins.cmake},
               q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-services.cmake},
               q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-build-system.cmake},
-              q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake},
+q{cmake -DPROJECT_ROOT="$PWD" -P tests/check-selinux-policy.cmake},
               'perl tools/tests/packaging-inventory.t',
               'perl scripts/packaging/check-packaging-inventory.pl',
               'perl android/tools/check-android-locales.pl',
-              q{perl android/tools/check-android-javadoc.pl --root "$PWD/android"},
+q{perl android/tools/check-android-javadoc.pl --root "$PWD/android"},
               q{perl android/tools/check-android-jni-symbols.pl --root "$PWD"};
         }
         for my $command (@commands) {
@@ -636,7 +639,7 @@ sub action_shell_errors {
     my @lines = split /\n/x, $text;
     for my $index ( 0 .. $#lines ) {
         my $line = $lines[$index];
-        next if $line =~ /^\s*[#]/x;
+        next if $line     =~ /^\s*[#]/x;
         next unless $line =~ /^\s*(?:-\s+)?run:/x;
         my $shell_found = 0;
         for my $previous ( reverse 0 .. $index - 1 ) {
@@ -668,7 +671,7 @@ sub execution_errors {
               unless has_junit_path($args);
             push @violations, "$path: executing ctest invocation lacks -j"
               unless grep {
-                $_ eq '-j'
+                     $_ eq '-j'
                   || /^-j[0-9]+$/x
                   || $_ eq '--parallel'
                   || /^--parallel=[0-9]+$/x
@@ -687,14 +690,15 @@ sub has_junit_path {
         my $path = $args->[ $index + 1 ];
         return 0 if $path eq q{""} || $path eq q{''};
         return 0 if $path =~ /^-/x;
+
         # Shell redirections such as 2>&1, 1>log, report>log or
         # "report">log are not report paths. Remove quoted spans first
         # so a quoted report name remains legal while an unquoted
         # redirect after it is still refused.
-        return 0 if $path =~ /^[0-9]*[<>]/x;
+        return 0 if $path        =~ /^[0-9]*[<>]/x;
         ( my $unquoted = $path ) =~ s/ '[^']*' | "(?:\\.|[^"\\])*" //gx;
-        return 0 if $unquoted =~ /[<>]/x;
-        return $path =~ /^ [^<>-] /x;
+        return 0 if $unquoted    =~ /[<>]/x;
+        return $path             =~ /^ [^<>-] /x;
     }
     return 0;
 }
@@ -714,7 +718,7 @@ sub ctest_arguments {
         if ( $token =~ /^ [;|&] $ /x ) {
             $args = undef;
         }
-        elsif (defined $args) {
+        elsif ( defined $args ) {
             push @{$args}, $token;
         }
         elsif ( $token =~ m{ (?: ^ | [\\/] ) ctest (?:[.]exe)? $ }x ) {
@@ -903,9 +907,9 @@ sub split_job_errors {
         }
     }
 
-    if ( my $no_torrents = $blocks_for->{'build-linux.yml'}{'no-torrents'} )
-    {
-        for my $required ( '-DWITH_TORRENTS=OFF', 'ctest --test-dir build-no-torrents' )
+    if ( my $no_torrents = $blocks_for->{'build-linux.yml'}{'no-torrents'} ) {
+        for my $required ( '-DWITH_TORRENTS=OFF',
+            'ctest --test-dir build-no-torrents' )
         {
             push @violations,
               "build-linux.yml: no-torrents must include $required"
@@ -997,8 +1001,10 @@ sub sanitizer_evidence_errors {
 sub sanitizer_image_errors {
     my ( $active, $upload ) = @_;
     my @violations;
-    my $identity_step = indented_named_step( $active,
-        'Record sanitizer reproduction identities' ) // q{};
+    my $identity_step =
+      indented_named_step( $active, 'Record sanitizer reproduction identities' )
+      // q{};
+
     # Shell backslash-newline continuations join the real loop list.
     ( my $loop_step = $identity_step ) =~ s/\\\r?\n[ \t]*/ /gx;
     my ($list) = $loop_step =~ / for [ ] image [ ] in [ ] ([^;\n]+) ; [ ] do /x;
@@ -1012,15 +1018,19 @@ sub sanitizer_image_errors {
       )
     {
         my $path = "build-sanitizers/tests/$image";
-        if ( !$hashed{$image} || !defined $upload || $upload !~ /^[ ]+\Q$path\E[ ]*$/mx ) {
+        if (   !$hashed{$image}
+            || !defined $upload
+            || $upload !~ /^[ ]+\Q$path\E[ ]*$/mx )
+        {
             push @violations,
               "validation.yml: sanitizer executable evidence missing: $image";
         }
     }
+
     # Publishing the binaries alone loses the revision and hashes.
     if ( !defined $upload || $upload !~ /^[ ]+sanitizer-evidence[ ]*$/mx ) {
         push @violations,
-          'validation.yml: sanitizer identity evidence missing: upload directory';
+'validation.yml: sanitizer identity evidence missing: upload directory';
     }
     for my $marker (
         'if: always()',
@@ -1047,10 +1057,11 @@ sub opt_in_errors {
     # a Perl::Critic run on every dispatch is a cost regression, and an
     # accidental `if:` removal is otherwise invisible until the job starts.
     my %input_gate = (
-        'build-linux.yml' =>
-          { 'system-openssl-floor' => 'linux_floor_toolchains',
-            'mixed-interop' => 'java_mixed_interop',
-            'tunnel-proxy-interop' => 'java_mixed_interop' },
+        'build-linux.yml' => {
+            'system-openssl-floor' => 'linux_floor_toolchains',
+            'mixed-interop'        => 'java_mixed_interop',
+            'tunnel-proxy-interop' => 'java_mixed_interop'
+        },
         'build-android.yml' =>
           { 'android-ui' => 'android_ui', 'android-sign' => 'sign_release' },
         'validation.yml' => { 'perl-quality' => 'perl_style' },
@@ -1155,19 +1166,22 @@ q{timeout --kill-after=15s 30m ./gradlew :i2pd:connectedDebugAndroidTest}
 }
 
 sub android_provenance_errors {
-    my ($sign) = @_;
-    my $input = 'Require one build artifact ID';
-    my $verify = 'Verify unsigned APK provenance before download';
-    my $input_body = android_step_body( $sign, $input ) // '';
-    my $proof = android_step_body( $sign, $verify ) // '';
-    my $first = index( $sign, "- name: $input" );
-    my $verify_at = index( $sign, "- name: $verify" );
-    my $download = index( $sign, 'uses: actions/download-artifact@' );
+    my ($sign)     = @_;
+    my $input      = 'Require one build artifact ID';
+    my $verify     = 'Verify unsigned APK provenance before download';
+    my $input_body = android_step_body( $sign, $input )  // '';
+    my $proof      = android_step_body( $sign, $verify ) // '';
+    my $first      = index( $sign, "- name: $input" );
+    my $verify_at  = index( $sign, "- name: $verify" );
+    my $download   = index( $sign, 'uses: actions/download-artifact@' );
     my @violations;
     push @violations, 'build-android.yml: check APK provenance before download'
       if $first < 0 || $verify_at <= $first || $download <= $verify_at;
     push @violations, 'build-android.yml: missing APK provenance commit check'
-      if index( $input_body, q{[[ "$INPUT_EXPECTED_COMMIT" == "$GITHUB_SHA" ]]} ) < 0;
+      if
+      index( $input_body, q{[[ "$INPUT_EXPECTED_COMMIT" == "$GITHUB_SHA" ]]} )
+      < 0;
+
     for my $marker (
 q{APK_ARTIFACT_ID: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}},
         q{PRODUCER_RUN_ID: ${{ inputs.unsigned_run_id || github.run_id }}},
@@ -1192,7 +1206,8 @@ q{APK_ARTIFACT_ID: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsi
         q{.workflow_run.head_sha == $sha}
       )
     {
-        push @violations, "build-android.yml: missing APK provenance check $marker"
+        push @violations,
+          "build-android.yml: missing APK provenance check $marker"
           if $proof !~ /^[ ]+\Q$marker\E/mx;
     }
     return @violations;
@@ -1226,12 +1241,12 @@ q{artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigne
         push @violations, "build-android.yml: signing boundary lacks $marker"
           if index( $sign, $marker ) < 0;
     }
-    my ($permissions) =
-      $sign =~ /^([ ]{4}permissions:\n(?:[ ]{6}[^\n]*\n)*)/mx;
+    my ($permissions) = $sign =~ /^([ ]{4}permissions:\n(?:[ ]{6}[^\n]*\n)*)/mx;
     push @violations,
       'build-android.yml: signer must have only actions: read permission'
       if !defined($permissions)
-      || $permissions ne "    permissions:\n      actions: read\n";
+      || $permissions ne
+"    permissions:\n      actions: read  # Read the verified unsigned APK artifact.\n";
     push @violations, 'build-android.yml: signer must not run repository code'
       if $sign =~ /actions\/checkout|gradlew|uses:\s*\.\//x;
     my $package_check =
@@ -1298,7 +1313,7 @@ q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
     }
     $windows //= q{};
     my $checkout_marker = 'ref: ${{ inputs.source_ref || github.sha }}';
-    my $source_refs = () = $windows =~ /\Q$checkout_marker\E/gx;
+    my $source_refs     = () = $windows =~ /\Q$checkout_marker\E/gx;
     push @violations,
       'build-windows.yml: pinned rebuild checkout ref count must be three'
       if $source_refs != 3;
@@ -1311,7 +1326,8 @@ q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
         q{source_ref: ${{ inputs.source_ref }}}
       )
     {
-        push @violations, "build-windows.yml: pinned rebuild contract lacks $marker"
+        push @violations,
+          "build-windows.yml: pinned rebuild contract lacks $marker"
           if index( $windows, $marker ) < 0;
     }
     push @violations,
@@ -1323,31 +1339,38 @@ q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
 sub android_split_errors {
     my ($jobs) = @_;
     my @violations;
-    my $main = $jobs->{android} // q{};
-    my $ui = $jobs->{'android-ui'} // q{};
-    push @violations, 'build-android.yml: Android dependency boundary in emulator'
+    my $main = $jobs->{android}      // q{};
+    my $ui   = $jobs->{'android-ui'} // q{};
+    push @violations,
+      'build-android.yml: Android dependency boundary in emulator'
       if index( $ui, '-Pi2pd.abis=x86_64 ' ) < 0
       || index( $ui, '-Pandroid.injected.build.abi=x86_64 ' ) < 0
       || index( $ui, q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"} ) < 0;
-    push @violations, 'build-android.yml: Android dependency boundary narrowed by injection'
+    push @violations,
+      'build-android.yml: Android dependency boundary narrowed by injection'
       if index( $main, '-Pandroid.injected.build.abi=' ) >= 0;
     my $assemble = 'Build and verify both Android ABI splits';
-    for my $name ( 'Android JVM unit tests', 'Android Lint',
-        'Generate and check Android Javadoc', $assemble )
+    for my $name ( 'Android JVM unit tests',
+        'Android Lint', 'Generate and check Android Javadoc', $assemble )
     {
         my $step = android_step_body( $main, $name ) // q{};
         $step =~ s/^[ \t]*\#[^\n]*$//mgx;
         my @selection = $step =~ /-Pi2pd[.]abis=([^\s\\]+)/gx;
-        push @violations, "build-android.yml: Android dependency boundary in $name"
-          if @selection != 1 || $selection[0] ne 'arm64-v8a,x86_64'
+        push @violations,
+          "build-android.yml: Android dependency boundary in $name"
+          if @selection != 1
+          || $selection[0] ne 'arm64-v8a,x86_64'
           || index( $step, q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"} ) < 0;
     }
     my $apk = android_step_body( $main, $assemble ) // q{};
     for my $required (
-        'for variant in debug release;', 'for abi in arm64-v8a x86_64;',
-        q{-name "i2pd-$abi-$suffix.apk"}, q{test "$architectures" = "$abi"},
+        'for variant in debug release;',
+        'for abi in arm64-v8a x86_64;',
+        q{-name "i2pd-$abi-$suffix.apk"},
+        q{test "$architectures" = "$abi"},
         q{grep -Fq "$machine" <<<"$file_output"},
-        'verify_apk_zip_and_dex() {', q{unzip -tq "$apk" >/dev/null},
+        'verify_apk_zip_and_dex() {',
+        q{unzip -tq "$apk" >/dev/null},
         q{verify_apk_zip_and_dex "$apk" "$variant $abi"},
         'accepted_lint_ids=()',
         q{grep -oE '<issue[^>]*>' "$report"},
@@ -1358,33 +1381,42 @@ sub android_split_errors {
         q{verify_apk_zip_and_dex "$apk" "instrumentation"},
       )
     {
-        push @violations, "build-android.yml: Android dependency boundary lacks $required"
+        push @violations,
+          "build-android.yml: Android dependency boundary lacks $required"
           if index( $apk, $required ) < 0;
     }
     my $api_floor_check = q{grep -Fxq "minSdkVersion:'29'" <<<"$badging"};
     my $assemble_floors = () = $apk =~ /\Q$api_floor_check\E/gx;
     push @violations,
-      'build-android.yml: APK verification must check API 29 floor on every produced APK'
+'build-android.yml: APK verification must check API 29 floor on every produced APK'
       if $assemble_floors != 3;
     my $unsigned = android_step_body( $main,
         'Verify the unsigned APK product and ABI version' ) // q{};
     my $unsigned_floors = () = $unsigned =~ /\Q$api_floor_check\E/gx;
     push @violations,
-      'build-android.yml: unsigned APK verification must check API 29 floor on every produced APK'
+'build-android.yml: unsigned APK verification must check API 29 floor on every produced APK'
       if $unsigned_floors != 3;
     return @violations;
 }
 
 sub android_native_errors {
     my ( $root, $blocks_for ) = @_;
-    my @violations = android_split_errors( $blocks_for->{'build-android.yml'} // {} );
+    my @violations =
+      android_split_errors( $blocks_for->{'build-android.yml'} // {} );
 
     # Check each CMake invocation in its own step. A correctly
     # configured sibling cannot satisfy a missing dependency or ABI.
     for my $selection (
         [ 'android', 'arm64', 'arm64-android', 'arm64-v8a', 'build-android' ],
-        [ 'android', 'x86_64', 'x64-android', 'x86_64', 'build-android-x86_64' ],
-        [ 'android-ui', 'x86_64', 'x64-android', 'x86_64', 'build-android-x86_64' ],
+        [
+            'android', 'x86_64', 'x64-android', 'x86_64',
+            'build-android-x86_64'
+        ],
+        [
+            'android-ui',  'x86_64',
+            'x64-android', 'x86_64',
+            'build-android-x86_64'
+        ],
       )
     {
         my ( $job, $label, $triplet, $abi, $directory ) = @{$selection};
@@ -1414,11 +1446,14 @@ sub android_native_errors {
 "build-android.yml: Android dependency boundary has wrong triplet in $job"
               if $1 ne $triplet;
         }
-        my $prefix = q{=${{ github.workspace }}/} . "$directory/vcpkg_installed/$triplet";
-        my $mapped = $abi eq 'x86_64'
+        my $prefix =
+          q{=${{ github.workspace }}/} . "$directory/vcpkg_installed/$triplet";
+        my $mapped =
+          $abi eq 'x86_64'
           ? 'I2PD_ANDROID_X64_PREFIX'
           : 'I2PD_ANDROID_ARM64_PREFIX';
-        my @settings = $job eq 'android-ui' ? qw(CMAKE_PREFIX_PATH BOOST_ROOT) : $mapped;
+        my @settings =
+          $job eq 'android-ui' ? qw(CMAKE_PREFIX_PATH BOOST_ROOT) : $mapped;
         for my $setting (@settings) {
             push @violations,
 "build-android.yml: Android dependency boundary in $job lacks $setting"
@@ -1474,16 +1509,16 @@ sub android_java_probe_errors {
       'build-android.yml: Java 25 probe must not scan caches or SDKs'
       if defined($probe) && $probe =~ /\bfind\s/x;
     for my $required (
-        q{mapfile -t dex_entries < <(grep -E '^classes([0-9]+)?\.dex$' <<<"$listing")},
+q{mapfile -t dex_entries < <(grep -E '^classes([0-9]+)?\.dex$' <<<"$listing")},
         q{diff -u "$expected_jni" "$actual_jni"},
         q{strings "$dex_file" > "$strings_out"},
-        q{grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException'},
+q{grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException'},
         q{--require-unit-tests},
         q{--require-saf-broker --require-device-tests}
       )
     {
         push @violations,
-          'build-android.yml: APK verification lacks all-DEX or JNI-export contract'
+'build-android.yml: APK verification lacks all-DEX or JNI-export contract'
           if index( $text, $required ) < 0;
     }
     return @violations;
@@ -1761,14 +1796,14 @@ sub action_pin_errors {
     my ( $path, $text ) = @_;
     my @violations;
     for my $line ( split /\n/x, $text ) {
-        next if $line =~ /^\s*[#]/x;
+        next if $line     =~ /^\s*[#]/x;
         next unless $line =~ /^\s*(?:-\s+)?uses:\s*(\S+)/x;
         my $uses = $1;
         next if $uses =~ m{\A\./}x;
         my $segment = qr/[A-Za-z0-9_.-]+/x;
         if ( $uses !~ m{\A$segment/$segment(?:/$segment)*\@[0-9a-f]{40}\z}x ) {
             push @violations,
-              "$path: action reference must be pinned to a full 40-hex commit SHA: $uses";
+"$path: action reference must be pinned to a full 40-hex commit SHA: $uses";
         }
     }
     return @violations;
@@ -1805,17 +1840,16 @@ sub permission_errors {
     my ( $path, $text ) = @_;
     my @violations;
     my $scope = qr/[A-Za-z0-9_-]+/x;
-    my $key = qr/(?:$scope|['"]$scope['"])/x;
+    my $key   = qr/(?:$scope|['"]$scope['"])/x;
     my $write = qr/(?:write|['"]write['"])/x;
     ( my $active = $text ) =~ s/^[ \t]*[#].*$//mgx;
-    push @violations,
-      "$path: write GitHub Actions permissions are forbidden"
+    push @violations, "$path: write GitHub Actions permissions are forbidden"
       if $active =~ /\bpermissions\s*:\s*write-all\b/x
       || $active =~ /^\s*[A-Za-z0-9_-]+\s*:\s*write\s*$/mx
       || $active =~ /\bpermissions\s*:\s*\{[^\r\n\}]*\bwrite-all\b/x
       || $active =~
       /\bpermissions\s*:\s*\{[^\r\n\}]*$key\s*:\s*$write(?=\s|,|\})/x;
-    if ( $path =~ m{[\\/]workflows[\\/]}x
+    if (   $path =~ m{[\\/]workflows[\\/]}x
         && $active !~ /^permissions:\n[ ]{2}contents:[ ]read\b/mx )
     {
         push @violations,
@@ -1830,15 +1864,13 @@ sub workflow_metadata_errors {
     push @violations, "$file: workflow missing YAML document marker ---"
       unless $text =~ /^---[ \t]*$/mx;
     my ($concurrency) = $text =~ /^concurrency:\n((?:[ ]{2}[^\n]*\n)*)/mx;
-    push @violations,
-      "$file: workflow must declare non-cancelling concurrency"
+    push @violations, "$file: workflow must declare non-cancelling concurrency"
       if !defined $concurrency
       || $concurrency !~ /^[ ]{2}cancel-in-progress:[ ]+false[ \t]*$/mx;
     my $blocks = job_blocks( [ split /\n/x, $text ] );
     for my $job ( sort keys %{$blocks} ) {
         my $block = $blocks->{$job};
-        push @violations,
-          "$file: job '$job' must declare timeout-minutes"
+        push @violations, "$file: job '$job' must declare timeout-minutes"
           unless $block =~ /^[ ]{4}timeout-minutes:[ ]*[1-9][0-9]*[ \t]*$/mx;
     }
     return @violations;
@@ -1881,21 +1913,19 @@ sub security_workflow_errors {
 sub publish_command_errors {
     my ( $path, $text ) = @_;
     my @violations;
+
     # Join shell and PowerShell continuations before scanning so a
     # publication command split across physical lines cannot hide.
     ( my $joined = $text ) =~ s/\\\r?\n[ \t]*/ /gx;
     $joined =~ s/`\r?\n[ \t]*/ /gx;
-    my $push = qr/(?:git|docker|podman)\s+push|gh\s+release/x;
-    my $repo = qr/twine\s+upload|aptly\s+[^\n]*\bpublish\b/x;
+    my $push    = qr/(?:git|docker|podman)\s+push|gh\s+release/x;
+    my $repo    = qr/twine\s+upload|aptly\s+[^\n]*\bpublish\b/x;
     my $package = qr/(?:npm|yarn|pnpm|gem|cargo)\s+publish/x;
-    my $other = qr/osc\s+(?:commit|submit)|mvn\s+deploy|skopeo\s+copy|dput/x;
+    my $other   = qr/osc\s+(?:commit|submit)|mvn\s+deploy|skopeo\s+copy|dput/x;
     for my $line ( split /\n/x, $joined ) {
         next if $line =~ /^\s*[#]/x;
         ( my $active = $line ) =~ s/\s+#.*$//x;
-        if ( $active =~
-          /\b(?:$push|$repo|$package|$other)\b/x
-          )
-        {
+        if ( $active =~ /\b(?:$push|$repo|$package|$other)\b/x ) {
             push @violations,
               "$path: automatic package/repository publication is forbidden";
         }
@@ -1907,9 +1937,8 @@ sub run_input_interpolation_errors {
     my ( $path, $text ) = @_;
     my @lines = split /\n/x, $text;
     my @violations;
-    my $interpolation =
-      qr/ \$\{\{\s*(?:inputs\.|github\.event\.inputs\.) /x;
-    my $indicator = qr/(?:[+-][1-9]?|[1-9][+-]?)/x;
+    my $interpolation = qr/ \$\{\{\s*(?:inputs\.|github\.event\.inputs\.) /x;
+    my $indicator     = qr/(?:[+-][1-9]?|[1-9][+-]?)/x;
     my $block_header =
       qr/^([ \t]*)(?:-[ \t]+)?run:[ \t]*[>|]$indicator?(?:[ \t]+[^\n]*)?$/x;
     my ( $in_run, $run_indent ) = ( 0, 0 );
@@ -1922,7 +1951,7 @@ sub run_input_interpolation_errors {
                 }
             }
             if ($in_run) {
-                if ( $line !~ /^\s*[#]/x
+                if (   $line !~ /^\s*[#]/x
                     && $line =~ $interpolation )
                 {
                     push @violations,
@@ -1951,15 +1980,19 @@ sub required_workflow_errors {
     my ( $dir, $texts, $blocks_for ) = @_;
     my @violations;
     my %required = (
-        'debian-derivatives.yml' => [qw(debian-derivatives debian-upgrade-lifecycle piuparts)],
-        'arch-artix.yml'         => [qw(arch-artix arch-clean-chroot)],
-        'apparmor-reproducibility.yml' =>
-          [qw(apparmor debian-reproducibility)],
-        'rpm-distribution.yml' => [qw(vm-capability rpm-build selinux-policy
-          mock-build fedora-vm-validation fedora-atomic-vm)],
-        'packaging.yml' => [qw(service-contracts service-install-matrix
-          static-musl container-image debian)],
-        'homebrew-formula.yml' => [qw(formula-linux)],
+        'debian-derivatives.yml' =>
+          [qw(debian-derivatives debian-upgrade-lifecycle piuparts)],
+        'arch-artix.yml'               => [qw(arch-artix arch-clean-chroot)],
+        'apparmor-reproducibility.yml' => [qw(apparmor debian-reproducibility)],
+        'rpm-distribution.yml'         => [
+            qw(vm-capability rpm-build selinux-policy
+              mock-build fedora-vm-validation fedora-atomic-vm)
+        ],
+        'packaging.yml' => [
+            qw(service-contracts service-install-matrix
+              static-musl container-image debian)
+        ],
+        'homebrew-formula.yml'   => [qw(formula-linux)],
         'packaging-metadata.yml' => [qw(metadata)],
     );
     for my $file ( sort keys %required ) {
@@ -1979,8 +2012,7 @@ sub required_workflow_errors {
 sub packaging_contract_errors {
     my ( $texts, $blocks_for ) = @_;
     my @violations;
-    my $contracts = $blocks_for->{'packaging.yml'}{'service-contracts'}
-      // q{};
+    my $contracts = $blocks_for->{'packaging.yml'}{'service-contracts'} // q{};
     for my $required (
         'perl tools/scripts/check-workflows.pl',
         'perl scripts/packaging/check-packaging-inventory.pl',
@@ -1998,7 +2030,7 @@ sub packaging_contract_errors {
       )
     {
         push @violations,
-          "packaging.yml: service-contracts missing checker/shell validation: $required"
+"packaging.yml: service-contracts missing checker/shell validation: $required"
           if index( $contracts, $required ) < 0;
     }
     for my $helper (
@@ -2011,13 +2043,13 @@ sub packaging_contract_errors {
       )
     {
         push @violations,
-          "packaging.yml: service-contracts shellcheck list missing helper: $helper"
+"packaging.yml: service-contracts shellcheck list missing helper: $helper"
           if index( $contracts, $helper ) < 0;
     }
     my $matrix = $blocks_for->{'packaging.yml'}{'service-install-matrix'}
       // q{};
     for my $required (
-        'for manager in systemd openrc runit s6 s6-rc shepherd sysvinit dinit; do',
+'for manager in systemd openrc runit s6 s6-rc shepherd sysvinit dinit; do',
         'dinit)',
         'test -f "$prefix/etc/dinit.d/i2pd"',
         'test -f "$prefix/lib/sysusers.d/i2pd.conf"',
@@ -2026,7 +2058,7 @@ sub packaging_contract_errors {
       )
     {
         push @violations,
-          "packaging.yml: service-install-matrix missing manager contract: $required"
+"packaging.yml: service-install-matrix missing manager contract: $required"
           if index( $matrix, $required ) < 0;
     }
     push @violations,
@@ -2039,7 +2071,7 @@ sub boolean_input_default_false_errors {
     my ( $file, $text, $name ) = @_;
     my @violations;
     my ($body) = $text =~ /^[ ]{6}\Q$name\E:[ \t]*\n((?:[ ]{8}[^\n]*\n)+)/mx;
-    if ( !defined $body
+    if (   !defined $body
         || $body !~ /^[ ]{8}type:\s*boolean\s*$/mx
         || $body !~ /^[ ]{8}default:\s*false\s*$/mx )
     {
@@ -2070,36 +2102,40 @@ sub rpm_vm_errors {
     my $capability = $blocks_for->{'rpm-distribution.yml'}{'vm-capability'}
       // q{};
     for my $required (
-        'kvm_present', 'cloud_vm_mode', 'atomic_vm_ready',
-        'validation=capability-report-only', 'fedora-vm-capability'
+        'kvm_present',     'cloud_vm_mode',
+        'atomic_vm_ready', 'validation=capability-report-only',
+        'fedora-vm-capability'
       )
     {
         push @violations,
-          "rpm-distribution.yml: vm-capability missing runner capability evidence: $required"
+"rpm-distribution.yml: vm-capability missing runner capability evidence: $required"
           if index( $capability, $required ) < 0;
     }
     my $cloud = $blocks_for->{'rpm-distribution.yml'}{'fedora-vm-validation'}
       // q{};
-    if ( $cloud !~ /if:\s*\$\{\{\s*inputs\.run_vm\s*\}\}/x
+    if (   $cloud !~ /if:\s*\$\{\{\s*inputs\.run_vm\s*\}\}/x
         || index( $cloud, 'vm-evidence/fedora-45/vm-capability.txt' ) < 0
         || index( $cloud, 'contrib/ci/fedora-vm-test.sh' ) < 0 )
     {
         push @violations,
-          "rpm-distribution.yml: Fedora Cloud VM job must be opt-in with capability evidence";
+"rpm-distribution.yml: Fedora Cloud VM job must be opt-in with capability evidence";
     }
     my $atomic = $blocks_for->{'rpm-distribution.yml'}{'fedora-atomic-vm'}
       // q{};
-    if ( $atomic !~ /if:\s*\$\{\{\s*inputs\.run_atomic_vm\s*\}\}/x
-        || index( $atomic, 'atomic-vm-evidence/fedora-45/vm-capability.txt' ) < 0
+    if (
+        $atomic !~ /if:\s*\$\{\{\s*inputs\.run_atomic_vm\s*\}\}/x
+        || index( $atomic, 'atomic-vm-evidence/fedora-45/vm-capability.txt' ) <
+        0
         || index( $atomic, 'Require KVM access' ) < 0
         || index( $atomic, 'contrib/ci/fedora-atomic-vm-test.sh' ) < 0
         || index( $atomic, 'inputs.atomic_tcg' ) < 0
         || index( $atomic, 'quay.io/fedora/fedora-bootc:45@sha256:' ) < 0
         || index( $atomic,
-            'quay.io/centos-bootc/bootc-image-builder:latest@sha256:' ) < 0 )
+            'quay.io/centos-bootc/bootc-image-builder:latest@sha256:' ) < 0
+      )
     {
         push @violations,
-          "rpm-distribution.yml: Fedora Atomic VM job must be opt-in and require KVM unless atomic_tcg is enabled; bootc images must be pinned";
+"rpm-distribution.yml: Fedora Atomic VM job must be opt-in and require KVM unless atomic_tcg is enabled; bootc images must be pinned";
     }
     return @violations;
 }
@@ -2120,17 +2156,17 @@ sub rpm_build_errors {
       )
     {
         push @violations,
-          "rpm-distribution.yml: rpm-build missing source/date propagation: $required"
+"rpm-distribution.yml: rpm-build missing source/date propagation: $required"
           if index( $rpm_build, $required ) < 0;
     }
     my $selinux = $blocks_for->{'rpm-distribution.yml'}{'selinux-policy'}
       // q{};
-    if ( index( $selinux, 'tests/check-selinux-policy.cmake' ) < 0
+    if (   index( $selinux, 'tests/check-selinux-policy.cmake' ) < 0
         || index( $selinux, 'make -C contrib/selinux' ) < 0
         || index( $selinux, 'openi2pd.pp' ) < 0 )
     {
         push @violations,
-          "rpm-distribution.yml: SELinux job must compile the policy and run the static contract";
+"rpm-distribution.yml: SELinux job must compile the policy and run the static contract";
     }
     push @violations,
       "rpm-distribution.yml: rpm-build matrix must cover 44, 45 and rawhide"
@@ -2160,15 +2196,16 @@ sub homebrew_formula_contract_errors {
       )
     {
         push @violations,
-          "homebrew-formula.yml: formula maintenance contract missing '$required'"
+"homebrew-formula.yml: formula maintenance contract missing '$required'"
           if index( $homebrew, $required ) < 0;
     }
     for my $forbidden (
-        'etc/openi2pd', 'var/lib/openi2pd', 'share/openi2pd',
-        'var/log/openi2pd')
+        'etc/openi2pd',   'var/lib/openi2pd',
+        'share/openi2pd', 'var/log/openi2pd'
+      )
     {
         push @violations,
-          "homebrew-formula.yml: formula must not accept noncanonical path '$forbidden'"
+"homebrew-formula.yml: formula must not accept noncanonical path '$forbidden'"
           if index( $homebrew, $forbidden ) >= 0;
     }
     return @violations;
@@ -2199,7 +2236,7 @@ sub packaging_metadata_contract_errors {
       )
     {
         push @violations,
-          "packaging-metadata.yml: metadata maintenance contract missing '$required'"
+"packaging-metadata.yml: metadata maintenance contract missing '$required'"
           if index( $metadata, $required ) < 0;
     }
     push @violations,
@@ -2214,34 +2251,51 @@ sub packaging_workflow_contract_errors {
     my %required = (
         'debian-derivatives.yml' => [
             qw(contrib/ci/prepare-source-archive.sh
-            contrib/ci/debian-derivative-test.sh
-            contrib/ci/finalize-artifacts.sh)
+              contrib/ci/debian-derivative-test.sh
+              contrib/ci/finalize-artifacts.sh)
         ],
         'arch-artix.yml' => [
             qw(contrib/ci/prepare-source-archive.sh
-            contrib/ci/arch-build-test.sh
-            contrib/ci/finalize-artifacts.sh)
+              contrib/ci/arch-build-test.sh
+              contrib/ci/finalize-artifacts.sh)
         ],
         'apparmor-reproducibility.yml' => [
             qw(contrib/ci/prepare-source-archive.sh
-            contrib/ci/apparmor-validation.sh
-            /ci/debian-derivative-test.sh
-            contrib/ci/reproducibility-compare.sh)
+              contrib/ci/apparmor-validation.sh
+              /ci/debian-derivative-test.sh
+              contrib/ci/reproducibility-compare.sh)
         ],
     );
     my %tokens = (
         'debian-derivatives.yml' => [
-            'debian:stable', 'debian:testing', 'debian:unstable',
-            'devuan/devuan:stable', 'devuan/devuan:testing',
-            'devuan/devuan:unstable', 'ubuntu:24.04', 'ubuntu:26.04',
-            'ubuntu:26.10', 'actions: read', 'run_ubuntu_upgrade_lifecycle',
-            'ubuntu-upgrade-lifecycle', 'autopkgtest: "1"',
-            'SOURCE_DATE_EPOCH', 'SOURCE_REVISION', 'SOURCE_ARCHIVE',
-            'SOURCE_SHA256_FILE', 'I2PD_VERSION', 'GITHUB_SHA',
-            'MODE: upgrade-lifecycle', 'inputs.run_upgrade_lifecycle',
-            'piuparts', 'debootstrap', '--distribution',
-            '--no-upgrade-test', 'inputs.run_piuparts',
-            'inputs.piuparts_distribution', 'name: deb-${{ matrix.id }}',
+            'debian:stable',
+            'debian:testing',
+            'debian:unstable',
+            'devuan/devuan:stable',
+            'devuan/devuan:testing',
+            'devuan/devuan:unstable',
+            'ubuntu:24.04',
+            'ubuntu:26.04',
+            'ubuntu:26.10',
+            'actions: read',
+            'run_ubuntu_upgrade_lifecycle',
+            'ubuntu-upgrade-lifecycle',
+            'autopkgtest: "1"',
+            'SOURCE_DATE_EPOCH',
+            'SOURCE_REVISION',
+            'SOURCE_ARCHIVE',
+            'SOURCE_SHA256_FILE',
+            'I2PD_VERSION',
+            'GITHUB_SHA',
+            'MODE: upgrade-lifecycle',
+            'inputs.run_upgrade_lifecycle',
+            'piuparts',
+            'debootstrap',
+            '--distribution',
+            '--no-upgrade-test',
+            'inputs.run_piuparts',
+            'inputs.piuparts_distribution',
+            'name: deb-${{ matrix.id }}',
             'name: deb-debian-upgrade-lifecycle'
         ],
         'arch-artix.yml' => [
@@ -2250,24 +2304,46 @@ sub packaging_workflow_contract_errors {
             'artixlinux/artixlinux:base-runit',
             'artixlinux/artixlinux:base-s6',
             'artixlinux/artixlinux:base-dinit',
-            'contrib/arch/openi2pd', 'contrib/arch/openi2pd-git',
-            'contrib/artix/openi2pd', 'contrib/artix/openi2pd-git',
-            'contrib/artix/openi2pd-openrc', 'contrib/artix/openi2pd-runit',
-            'contrib/artix/openi2pd-s6', 'contrib/artix/openi2pd-dinit',
-            'HOST_UID', 'HOST_GID',
-            'INIT_SYSTEM', 'RECIPE_DIRS', 'VALIDATE_UPGRADE',
-            'BUILD_MODE: clean-chroot', '--privileged',
-            'inputs.run_clean_chroot', 'SOURCE_DATE_EPOCH',
-            'SOURCE_REVISION', 'SOURCE_ARCHIVE', 'SOURCE_SHA256_FILE',
-            'I2PD_VERSION', 'GITHUB_SHA', 'name: pkg-${{ matrix.id }}',
+            'contrib/arch/openi2pd',
+            'contrib/arch/openi2pd-git',
+            'contrib/artix/openi2pd',
+            'contrib/artix/openi2pd-git',
+            'contrib/artix/openi2pd-openrc',
+            'contrib/artix/openi2pd-runit',
+            'contrib/artix/openi2pd-s6',
+            'contrib/artix/openi2pd-dinit',
+            'HOST_UID',
+            'HOST_GID',
+            'INIT_SYSTEM',
+            'RECIPE_DIRS',
+            'VALIDATE_UPGRADE',
+            'BUILD_MODE: clean-chroot',
+            '--privileged',
+            'inputs.run_clean_chroot',
+            'SOURCE_DATE_EPOCH',
+            'SOURCE_REVISION',
+            'SOURCE_ARCHIVE',
+            'SOURCE_SHA256_FILE',
+            'I2PD_VERSION',
+            'GITHUB_SHA',
+            'name: pkg-${{ matrix.id }}',
             'name: pkg-arch-clean-chroot'
         ],
         'apparmor-reproducibility.yml' => [
-            'apparmor-out', 'repro-a/out', 'repro-b/out', 'repro-out',
-            'diffoscope', 'MODE=repro-build', 'SOURCE_DATE_EPOCH',
-            'SOURCE_REVISION', 'SOURCE_ARCHIVE', 'SOURCE_SHA256_FILE',
-            'I2PD_VERSION', 'GITHUB_SHA',
-            'HOST_UID', 'HOST_GID',
+            'apparmor-out',
+            'repro-a/out',
+            'repro-b/out',
+            'repro-out',
+            'diffoscope',
+            'MODE=repro-build',
+            'SOURCE_DATE_EPOCH',
+            'SOURCE_REVISION',
+            'SOURCE_ARCHIVE',
+            'SOURCE_SHA256_FILE',
+            'I2PD_VERSION',
+            'GITHUB_SHA',
+            'HOST_UID',
+            'HOST_GID',
             'name: apparmor-profiles-report',
             'name: reproducibility-debian',
             'name: reproducibility-source-archive'
@@ -2282,9 +2358,10 @@ sub packaging_workflow_contract_errors {
             }
         }
         my @digests = $text =~ /\@sha256:[0-9a-f]{64}/gx;
-        my $minimum = $file eq 'debian-derivatives.yml' ? 8
-          : $file eq 'arch-artix.yml' ? 5
-          : 2;
+        my $minimum =
+            $file eq 'debian-derivatives.yml' ? 8
+          : $file eq 'arch-artix.yml'         ? 5
+          :                                     2;
         if ( scalar(@digests) < $minimum ) {
             push @violations,
               "$file: reviewed container image digest inventory is incomplete";

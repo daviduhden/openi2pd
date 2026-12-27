@@ -634,7 +634,7 @@ jobs:
     timeout-minutes: 20
     environment: android-openi2pd-release
     permissions:
-      actions: read
+      actions: read  # Read the verified unsigned APK artifact.
     steps:
       - name: Require one build artifact ID
         shell: bash
