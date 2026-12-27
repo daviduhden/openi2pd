@@ -345,14 +345,13 @@ void TestReportGrammarAndSanitization ()
 	}
 	{
 		// Colon index contract and minimum length.
-		const std::string hash = hashText;
 		std::string text;
-		text += hash + "\n"; // no colon
-		text += hash.substr (0, 20) + ":" + hash.substr (21)
+		text += hashText + "\n"; // no colon
+		text += hashText.substr (0, 20) + ":" + hashText.substr (21)
 			+ ":1.0%1.00: earlier colon\n";
-		text += hash + ":"; // length 45
+		text += hashText + ":"; // length 45
 		text += "\n";
-		text += hash + ":1.0\n"; // no percent/default reason
+		text += hashText + ":1.0\n"; // no percent/default reason
 		std::vector<SybilPersistedEntry> entries;
 		SybilReportParseStats stats;
 		assert (ParseSybilReport (text, entries, &stats));
