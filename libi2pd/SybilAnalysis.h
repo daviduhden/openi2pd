@@ -116,12 +116,12 @@ namespace data
 	/// Immutable router facts for one analysis input item.
 	struct SybilRouterFacts
 	{
-		IdentHash hash {};
+		IdentHash hash { };
 		bool isFloodfill = false;
 		/// True when the Java RouterInfo capabilities include "R".
 		bool hasReachableCapability = false;
-		SybilVersion version {};
-		SybilFamilyFacts family {};
+		SybilVersion version { };
+		SybilFamilyFacts family { };
 		/// Candidate IPv4 or IPv6 address, if the caller knows one. The
 		/// analyzer applies the Java localhost/NAT64 filtering to IPv6.
 		std::optional<std::array<uint8_t, 4>> ipv4;
@@ -144,9 +144,9 @@ namespace data
 	/// a day key itself.
 	struct SybilLocalDestination
 	{
-		IdentHash hash {};
-		IdentHash routingKeyToday {};
-		IdentHash routingKeyTomorrow {};
+		IdentHash hash { };
+		IdentHash routingKeyToday { };
+		IdentHash routingKeyTomorrow { };
 		std::string label;
 	};
 
@@ -158,11 +158,11 @@ namespace data
 		/// Clamped to at least SYBIL_MIN_BLOCK_POINTS; non-finite
 		/// values also clamp to the minimum.
 		double threshold = SYBIL_DEFAULT_BLOCK_THRESHOLD;
-		IdentHash selfHash {};
+		IdentHash selfHash { };
 		std::optional<std::array<uint8_t, 4>> localIpv4;
 		std::optional<std::array<uint8_t, 16>> localIpv6;
-		IdentHash localRoutingKeyToday {};
-		IdentHash localRoutingKeyTomorrow {};
+		IdentHash localRoutingKeyToday { };
+		IdentHash localRoutingKeyTomorrow { };
 		std::string ourFamilyName;
 		SybilVersion ourVersion { 0, 9, 71 };
 		/// Opaque caller-supplied timestamp copied to the report. No
@@ -181,7 +181,7 @@ namespace data
 	/// values as 0.0.
 	struct SybilEntry
 	{
-		IdentHash hash {};
+		IdentHash hash { };
 		double points = 0.0;
 		std::vector<std::string> reasons;
 		std::vector<double> reasonPoints;
@@ -223,8 +223,7 @@ namespace data
 	/// The IP /32, /24, /16, /64 and /48 grouping formulas are included
 	/// here even though Java backgroundAnalysis comments them out while
 	/// SybilRenderer exposes them interactively.
-	SybilReport AnalyzeSybil (const SybilAnalysisRequest & request,
-		std::span<const SybilRouterFacts> routers);
+	SybilReport AnalyzeSybil (const SybilAnalysisRequest & request, std::span<const SybilRouterFacts> routers);
 
 	/// Java 2.14.1 Util.biLog2 over a big-endian 256-bit XOR distance.
 	/// Returns -1.0 for the all-zero Java BigInteger input.

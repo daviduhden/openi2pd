@@ -2620,7 +2620,10 @@ foreach(condition IN ITEMS
   string(FIND "${sybil_direct}"
     "if (${condition})\nreturn consume (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT)"
     sybil_absent_leaf)
-  if(sybil_absent_leaf EQUAL -1)
+  string(FIND "${sybil_direct}"
+    "if (${condition}) return consume (i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT)"
+    sybil_absent_inline)
+  if(sybil_absent_leaf EQUAL -1 AND sybil_absent_inline EQUAL -1)
     message(FATAL_ERROR "Direct Sybil absence contract missing: ${condition}")
   endif()
 endforeach()
@@ -3806,10 +3809,10 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "NetDb LeaseSet outcome contract missing: ${required}")
   endif()
 endforeach()
+string(REGEX REPLACE ",\n[ \t]+" ", " cached_ri_declaration "${dec26_netdb_header}")
 foreach(required IN ITEMS
-    "ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf,"
-    "bool requestedFloodfill, uint64_t timestampMs")
-  string(FIND "${dec26_netdb_header}" "${required}" dec26_cached_ri_contract)
+    "ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf, bool requestedFloodfill, uint64_t timestampMs")
+  string(FIND "${cached_ri_declaration}" "${required}" dec26_cached_ri_contract)
   if(dec26_cached_ri_contract EQUAL -1)
     message(FATAL_ERROR "cached RouterInfo gate contract missing: ${required}")
   endif()

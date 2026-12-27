@@ -61,8 +61,7 @@ namespace data
 
 	namespace
 	{
-		bool MatchesBlindingCacheKey (const std::shared_ptr<const IdentityEx> & identity,
-			const BlindCacheKey & key)
+		bool MatchesBlindingCacheKey (const std::shared_ptr<const IdentityEx> & identity, const BlindCacheKey & key)
 		{
 			if (!identity || !identity->IsValid ()) return false;
 			if (identity->GetSigningKeyType () != key.type) return false;
@@ -73,21 +72,17 @@ namespace data
 		}
 	}
 
-	bool BuildBlindingKeyFromCache (const BlindCacheEntry & entry,
-		std::shared_ptr<const BlindedPublicKey> & blinded,
-		SecureBytes & authSecret)
+	bool BuildBlindingKeyFromCache (
+		const BlindCacheEntry & entry, std::shared_ptr<const BlindedPublicKey> & blinded, SecureBytes & authSecret)
 	{
 		blinded.reset ();
 		authSecret.clear ();
-		if (entry.blindedSigType != SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
-			return false;
+		if (entry.blindedSigType != SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519) return false;
 		// Fail closed when a secret marker has no usable bytes and
 		// never derive an unsecreted key for a non-empty secret.
 		if (entry.secretRequired)
 		{
-			if (entry.secret.empty ()
-				|| entry.secret.size () > MAX_BLINDING_SECRET_LENGTH)
-				return false;
+			if (entry.secret.empty () || entry.secret.size () > MAX_BLINDING_SECRET_LENGTH) return false;
 		}
 		else if (!entry.secret.empty ())
 			return false;
@@ -96,8 +91,7 @@ namespace data
 		{
 			if (!entry.authKey.empty ()) return false;
 		}
-		else if (entry.authType != BLIND_CACHE_AUTH_DH
-			&& entry.authType != BLIND_CACHE_AUTH_PSK)
+		else if (entry.authType != BLIND_CACHE_AUTH_DH && entry.authType != BLIND_CACHE_AUTH_PSK)
 			return false;
 		else if (entry.authKey.size () != BLIND_CACHE_AUTH_KEY_LENGTH)
 			return false;
@@ -105,32 +99,25 @@ namespace data
 		if (entry.destination)
 		{
 			if (!entry.destination->IsValid ()) return false;
-			if (!MatchesBlindingCacheKey (entry.destination, entry.unblindedKey))
-				return false;
-			key = std::make_shared<BlindedPublicKey> (entry.destination,
-				clientAuth, entry.secret.as_string_view ());
+			if (!MatchesBlindingCacheKey (entry.destination, entry.unblindedKey)) return false;
+			key = std::make_shared<BlindedPublicKey> (entry.destination, clientAuth, entry.secret.as_string_view ());
 		}
 		else
 		{
 			key = std::make_shared<BlindedPublicKey> (entry.unblindedKey.type,
-				std::span<const uint8_t> (entry.unblindedKey.publicKey.data (),
-					entry.unblindedKey.publicKey.size ()),
+				std::span<const uint8_t> (entry.unblindedKey.publicKey.data (), entry.unblindedKey.publicKey.size ()),
 				clientAuth, entry.secret.as_string_view ());
 		}
 		if (!key || !key->IsValid ()) return false;
 		if (key->RequiresSecret () != entry.secretRequired) return false;
 		if (key->RequiresSecret () && !key->HasSecret ()) return false;
-		if (clientAuth)
-			authSecret.assign (entry.authKey.data (), entry.authKey.size ());
+		if (clientAuth) authSecret.assign (entry.authKey.data (), entry.authKey.size ());
 		blinded = std::move (key);
 		return true;
 	}
 
-	bool DecryptLeaseSet2FromCache (const uint8_t * buf, size_t len,
-		const BlindCacheEntry & entry,
-		std::shared_ptr<LeaseSet2> & decrypted,
-		std::shared_ptr<LeaseSet2> & inner,
-		CryptoKeyType preferredCrypto)
+	bool DecryptLeaseSet2FromCache (const uint8_t * buf, size_t len, const BlindCacheEntry & entry,
+		std::shared_ptr<LeaseSet2> & decrypted, std::shared_ptr<LeaseSet2> & inner, CryptoKeyType preferredCrypto)
 	{
 		decrypted.reset ();
 		inner.reset ();
@@ -138,26 +125,19 @@ namespace data
 		std::shared_ptr<const BlindedPublicKey> key;
 		SecureBytes authKey;
 		if (!BuildBlindingKeyFromCache (entry, key, authKey)) return false;
-		const uint8_t * auth = entry.authType == BLIND_CACHE_AUTH_NONE
-			? nullptr
-			: authKey.data ();
-		auto candidate = std::make_shared<LeaseSet2> (buf, len, key, nullptr, auth,
-			preferredCrypto, entry.authType);
+		const uint8_t * auth = entry.authType == BLIND_CACHE_AUTH_NONE ? nullptr : authKey.data ();
+		auto candidate = std::make_shared<LeaseSet2> (buf, len, key, nullptr, auth, preferredCrypto, entry.authType);
 		if (!candidate->IsValid ()) return false;
 		const uint8_t innerType = candidate->GetStoreType ();
-		if (innerType != NETDB_STORE_TYPE_STANDARD_LEASESET2
-			&& innerType != NETDB_STORE_TYPE_META_LEASESET2)
+		if (innerType != NETDB_STORE_TYPE_STANDARD_LEASESET2 && innerType != NETDB_STORE_TYPE_META_LEASESET2)
 			return false;
 		const auto decryptedIdentity = candidate->GetIdentity ();
-		if (!MatchesBlindingCacheKey (decryptedIdentity, entry.unblindedKey))
-			return false;
+		if (!MatchesBlindingCacheKey (decryptedIdentity, entry.unblindedKey)) return false;
 		if (!candidate->GetBuffer () || !candidate->GetBufferLen ()) return false;
-		auto freshInner = std::make_shared<LeaseSet2> (innerType,
-			candidate->GetBuffer (), candidate->GetBufferLen (), false);
-		if (!freshInner->IsValid () || freshInner->GetStoreType () != innerType)
-			return false;
-		if (!MatchesBlindingCacheKey (freshInner->GetIdentity (), entry.unblindedKey))
-			return false;
+		auto freshInner
+			= std::make_shared<LeaseSet2> (innerType, candidate->GetBuffer (), candidate->GetBufferLen (), false);
+		if (!freshInner->IsValid () || freshInner->GetStoreType () != innerType) return false;
+		if (!MatchesBlindingCacheKey (freshInner->GetIdentity (), entry.unblindedKey)) return false;
 		decrypted = std::move (candidate);
 		inner = std::move (freshInner);
 		return true;
@@ -342,7 +322,8 @@ namespace data
 			// Only remote cache entries have immutable endpoints.
 			if (&router == &context.GetRouterInfo ()) return false;
 			if (!regions && (!rules || (!rules->GetNumIPv4Ranges () && !rules->GetNumIPv6Addresses ()))
-				&& !HasSybilAddressBans ()) return false;
+				&& !HasSybilAddressBans ())
+				return false;
 			// Only published endpoints count: an internal/firewalled address
 			// entry with no host must not keep an otherwise blocked router
 			// alive.
@@ -355,8 +336,7 @@ namespace data
 				if (!address || address->host.is_unspecified ()) continue;
 				anyAddress = true;
 				const bool blocked = (regions && regions->Excludes (address->host))
-					|| (rules && rules->IsAddressBlocked (address->host))
-					|| IsSybilAddressBanned (address->host);
+					|| (rules && rules->IsAddressBlocked (address->host)) || IsSybilAddressBanned (address->host);
 				if (!blocked) return false;
 			}
 			return anyAddress;
@@ -510,12 +490,14 @@ namespace data
 		if (!required || m_Floodfills.GetSize () < required) return false;
 		// Traverse the live index without copying the RI table.
 		// Stop at the threshold. Neither load nor create profiles.
-		return m_Floodfills.FindClosest (start, [&] (const auto & peer)
-		{
-			return peer && peer->IsFloodfill () && (!local || peer->GetIdentHash () != local->GetIdentHash ())
-				&& policy.CanSelect (*peer)
-				&& IsProfileReachable (*peer) && !IsBlockedRouterInfo (*peer) && --required == 0;
-		}) != nullptr;
+		return m_Floodfills.FindClosest (start,
+				   [&] (const auto & peer)
+				   {
+					   return peer && peer->IsFloodfill ()
+						   && (!local || peer->GetIdentHash () != local->GetIdentHash ()) && policy.CanSelect (*peer)
+						   && IsProfileReachable (*peer) && !IsBlockedRouterInfo (*peer) && --required == 0;
+				   })
+			!= nullptr;
 	}
 
 	RouterAgeStatus NetDb::GetRouterAgeStatus () const
@@ -599,7 +581,7 @@ namespace data
 		m_AutomaticFloodfill.store (automatic && !manual, std::memory_order_relaxed);
 		{
 			std::lock_guard lock (m_FloodfillHealthMutex);
-			m_FloodfillHealth = {};
+			m_FloodfillHealth = { };
 			m_HealthSignal.store (FloodfillHealth::Signal::NotSampled, std::memory_order_relaxed);
 		}
 		m_LastFloodfillChange = 0;
@@ -614,11 +596,12 @@ namespace data
 		m_Families.LoadCertificates ();
 		// Java Router.runRouter() reads the operator blocklist before netDb
 		// startup. The process owner also controls explicit reloads.
-		auto revokeOnFailure = modern::ScopeExit ([this]
-		{
-			if (this == &netdb) StopOperatorBlocklist ();
-			StopBlindingCachePersistence ();
-		});
+		auto revokeOnFailure = modern::ScopeExit (
+			[this]
+			{
+				if (this == &netdb) StopOperatorBlocklist ();
+				StopBlindingCachePersistence ();
+			});
 		if (this == &netdb) LoadOperatorBlocklist ();
 		Load ();
 
@@ -742,7 +725,7 @@ namespace data
 		const bool wasRunning = m_IsRunning.exchange (false, std::memory_order_relaxed);
 		{
 			std::lock_guard lock (m_FloodfillHealthMutex);
-			m_FloodfillHealth = {};
+			m_FloodfillHealth = { };
 			m_HealthSignal.store (FloodfillHealth::Signal::NotSampled, std::memory_order_relaxed);
 		}
 		m_Queue.WakeForStop ();
@@ -874,15 +857,18 @@ namespace data
 		}
 		// A correction still being applied must not make a
 		// skewed clock eligible. A lone peer has no veto.
-		if (clock.appliedMs <= -10000 || clock.appliedMs >= 10000 || clock.targetMs <= -10000
-			|| clock.targetMs >= 10000 || votes == 3 || votes == -3) return Clock::Skewed;
+		if (clock.appliedMs <= -10000 || clock.appliedMs >= 10000 || clock.targetMs <= -10000 || clock.targetMs >= 10000
+			|| votes == 3 || votes == -3)
+			return Clock::Skewed;
 		return close == 3 || clock.HasRecentConsensus (nowMs) ? Clock::Healthy : Clock::Unknown;
 	}
 
 	bool FloodfillHealth::CheckTransit (uint64_t total, uint64_t now)
 	{
-		if (!m_Total || total < *m_Total || (m_LastTransit && now < *m_LastTransit)) m_LastTransit.reset ();
-		else if (total > *m_Total) m_LastTransit = now;
+		if (!m_Total || total < *m_Total || (m_LastTransit && now < *m_LastTransit))
+			m_LastTransit.reset ();
+		else if (total > *m_Total)
+			m_LastTransit = now;
 		m_Total = total;
 		return m_LastTransit && now - *m_LastTransit < 900;
 	}
@@ -952,8 +938,7 @@ namespace data
 	{
 		i2p::util::SetThreadName ("NetDB");
 
-		uint64_t lastManage = 0, lastLeaseSetManage = 0, nextFloodfillCheck = 0, nextTrim = 0,
-				 nextDowntimeCheck = 0;
+		uint64_t lastManage = 0, lastLeaseSetManage = 0, nextFloodfillCheck = 0, nextTrim = 0, nextDowntimeCheck = 0;
 		uint64_t lastProfilesCleanup = i2p::util::GetMonotonicMilliseconds (),
 				 lastObsoleteProfilesCleanup = lastProfilesCleanup, lastApplyingProfileUpdates = lastProfilesCleanup;
 		uint64_t lastBlindCachePersist = lastProfilesCleanup;
@@ -976,8 +961,7 @@ namespace data
 				if (!msgs.empty ())
 				{
 					NetDbMessageBatch batch;
-					while (!msgs.empty () && m_IsRunning.load (std::memory_order_relaxed)
-						&& batch.CanContinue ())
+					while (!msgs.empty () && m_IsRunning.load (std::memory_order_relaxed) && batch.CanContinue ())
 					{
 						auto msg = msgs.front ();
 						msgs.pop_front ();
@@ -1003,7 +987,8 @@ namespace data
 					std::lock_guard job (m_ReseedMutex);
 					if (!m_PriorPublicationMs) nextDowntimeCheck = UINT64_MAX;
 				}
-				if (seconds >= nextTrim && i2p::util::RouterMemoryPressure ().Current () >= i2p::util::MemoryPressure::Elevated)
+				if (seconds >= nextTrim
+					&& i2p::util::RouterMemoryPressure ().Current () >= i2p::util::MemoryPressure::Elevated)
 				{
 					// Only detach free cells, retaining all active owners.
 					m_RouterProfilesPool->CleanUpMt ();
@@ -1450,8 +1435,8 @@ namespace data
 		}
 	}
 
-	bool NetDb::InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet,
-		const LeaseSetReceipt & receipt, uint64_t now)
+	bool NetDb::InstallLeaseSetLocked (
+		const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet, const LeaseSetReceipt & receipt, uint64_t now)
 	{
 		if (!leaseSet) return false;
 		const auto limit = GetLeaseSetCacheLimitLocked ();
@@ -1464,8 +1449,7 @@ namespace data
 				// First reclaim invalid or expired entries, then retire the
 				// oldest non-RAR remote entries until the new key fits.
 				PurgeExpiredLeaseSetsLocked (now);
-				if (m_LeaseSets.size () >= limit)
-					TrimLeaseSetsToCapLocked (limit - 1, &ident);
+				if (m_LeaseSets.size () >= limit) TrimLeaseSetsToCapLocked (limit - 1, &ident);
 			}
 			if (m_LeaseSets.size () >= limit) return false;
 			it = m_LeaseSets.emplace (ident, LeaseSetCacheEntry { leaseSet, receipt }).first;
@@ -1487,8 +1471,7 @@ namespace data
 		}
 		const auto sequence = ++m_LeaseSetNextSequence;
 		const auto expiration = it->second.leaseSet->GetExpirationTime ();
-		auto [order, inserted] = m_LeaseSetOrder.emplace (
-			LeaseSetOrderKey { expiration, sequence, ident });
+		auto [order, inserted] = m_LeaseSetOrder.emplace (LeaseSetOrderKey { expiration, sequence, ident });
 		(void)inserted;
 		m_LeaseSetOrderIndex[ident] = order;
 		return true;
@@ -1499,11 +1482,9 @@ namespace data
 		return AddLeaseSet (ident, buf, len, MakeLeaseSetDatabaseStoreReceipt (false));
 	}
 
-	bool NetDb::AddLeaseSet (
-		const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt)
+	bool NetDb::AddLeaseSet (const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt)
 	{
-		return StoreLeaseSet (ident, buf, len, receipt).outcome
-			== LeaseSetStoreOutcome::Installed;
+		return StoreLeaseSet (ident, buf, len, receipt).outcome == LeaseSetStoreOutcome::Installed;
 	}
 
 	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet (
@@ -1533,8 +1514,7 @@ namespace data
 		auto it = m_LeaseSets.find (ident);
 		if (it != m_LeaseSets.end ())
 		{
-			if (!it->second.leaseSet)
-				return result;
+			if (!it->second.leaseSet) return result;
 			if (!IsLeaseSetNewer (*leaseSet, *it->second.leaseSet))
 			{
 				// Java isNewer(): LS1 uses the earliest lease date; a valid
@@ -1582,11 +1562,11 @@ namespace data
 			return;
 		}
 		std::vector<uint8_t> bytes;
-		auto wipe = modern::ScopeExit ([&bytes] () noexcept
-		{
-			if (!bytes.empty ())
-				OPENSSL_cleanse (bytes.data (), bytes.size ());
-		});
+		auto wipe = modern::ScopeExit (
+			[&bytes] () noexcept
+			{
+				if (!bytes.empty ()) OPENSSL_cleanse (bytes.data (), bytes.size ());
+			});
 		const auto status = ReadBlindCacheStorage (bytes);
 		const uint64_t nowSeconds = i2p::util::GetSecondsSinceEpoch ();
 		BlindCachePersistedLoadResult result;
@@ -1613,11 +1593,9 @@ namespace data
 			return;
 		}
 		result = m_BlindCache.LoadPersisted (
-			std::string_view (reinterpret_cast<const char *> (bytes.data ()),
-				bytes.size ()),
-			nowSeconds);
-		const bool invalid = result.rejected || result.malformed
-			|| result.unsupported || result.oversizedLines || result.overflow;
+			std::string_view (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()), nowSeconds);
+		const bool invalid
+			= result.rejected || result.malformed || result.unsupported || result.oversizedLines || result.overflow;
 		if (invalid)
 		{
 			// Fail closed: discard parsed state and never overwrite the
@@ -1625,16 +1603,14 @@ namespace data
 			m_BlindCache.Clear ();
 			m_BlindCacheWriteSuppressed = true;
 			m_BlindCachePersistedRevision = m_BlindCache.StateRevision ();
-			LogPrint (eLogWarning, "NetDb: Blind cache persistence disabled: ",
-				result.malformed, " malformed, ", result.unsupported,
-				" unsupported, ", result.oversizedLines, " oversized, ",
-				result.overflow, " overflow");
+			LogPrint (eLogWarning, "NetDb: Blind cache persistence disabled: ", result.malformed, " malformed, ",
+				result.unsupported, " unsupported, ", result.oversizedLines, " oversized, ", result.overflow,
+				" overflow");
 			return;
 		}
 		m_BlindCachePersistedRevision = result.revision;
 		if (result.loaded || result.expired)
-			LogPrint (eLogInfo, "NetDb: Loaded ", result.loaded,
-				" blind cache entries (", result.expired, " expired)");
+			LogPrint (eLogInfo, "NetDb: Loaded ", result.loaded, " blind cache entries (", result.expired, " expired)");
 	}
 
 	void NetDb::StopBlindingCachePersistence ()
@@ -1650,8 +1626,7 @@ namespace data
 
 	bool NetDb::PersistBlindingCacheIfDirty ()
 	{
-		if (!m_BlindCachePersistenceActive || m_BlindCacheWriteSuppressed)
-			return false;
+		if (!m_BlindCachePersistenceActive || m_BlindCacheWriteSuppressed) return false;
 		const uint64_t expected = m_BlindCache.StateRevision ();
 		if (expected == m_BlindCachePersistedRevision) return false;
 		// Revision and entries are captured together under the cache
@@ -1664,20 +1639,17 @@ namespace data
 			if (m_BlindCacheLastSerializeFailureRevision != snapshot.revision)
 			{
 				m_BlindCacheLastSerializeFailureRevision = snapshot.revision;
-				LogPrint (eLogWarning, "NetDb: Blind cache persistence skipped: "
+				LogPrint (eLogWarning,
+					"NetDb: Blind cache persistence skipped: "
 					"an entry cannot be represented");
 			}
 			return false;
 		}
-		if (serialized.empty ()
-			|| serialized.size () > BLIND_CACHE_STORAGE_MAX)
-			return false;
-		if (!WriteArtifact (StorageArtifact::BlindCacheFile,
-				BLIND_CACHE_STORAGE_LEAF, serialized.view ()))
+		if (serialized.empty () || serialized.size () > BLIND_CACHE_STORAGE_MAX) return false;
+		if (!WriteArtifact (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, serialized.view ()))
 			return false;
 		m_BlindCacheLastSerializeFailureRevision = ~uint64_t { 0 };
-		if (snapshot.revision > m_BlindCachePersistedRevision)
-			m_BlindCachePersistedRevision = snapshot.revision;
+		if (snapshot.revision > m_BlindCachePersistedRevision) m_BlindCachePersistedRevision = snapshot.revision;
 		return true;
 	}
 
@@ -1694,30 +1666,26 @@ namespace data
 		return m_BlindCache.GetBySigningKey (unblindedSigType, unblindedPublicKey);
 	}
 
-	std::optional<BlindCacheEntry> NetDb::FindBlindingInfoByDestinationHash (
-		const IdentHash & destinationHash) const
+	std::optional<BlindCacheEntry> NetDb::FindBlindingInfoByDestinationHash (const IdentHash & destinationHash) const
 	{
 		if (!SyncBlindingCache ()) return std::nullopt;
 		return m_BlindCache.GetByDestinationHash (destinationHash);
 	}
 
-	std::optional<BlindCacheEntry> NetDb::FindBlindingInfoByBlindedStoreHash (
-		const IdentHash & storeHash) const
+	std::optional<BlindCacheEntry> NetDb::FindBlindingInfoByBlindedStoreHash (const IdentHash & storeHash) const
 	{
 		if (!SyncBlindingCache ()) return std::nullopt;
 		return m_BlindCache.GetByBlindedStoreHash (storeHash);
 	}
 
-	bool NetDb::SetBlindedDestination (std::shared_ptr<const IdentityEx> destination,
-		bool createIfMissing, uint64_t date, uint64_t expiration)
+	bool NetDb::SetBlindedDestination (
+		std::shared_ptr<const IdentityEx> destination, bool createIfMissing, uint64_t date, uint64_t expiration)
 	{
 		if (!SyncBlindingCache ()) return false;
-		return m_BlindCache.SetBlindedDestination (
-			std::move (destination), createIfMissing, date, expiration);
+		return m_BlindCache.SetBlindedDestination (std::move (destination), createIfMissing, date, expiration);
 	}
 
-	bool NetDb::RemoveBlindingInfo (SigningKeyType unblindedSigType,
-		std::span<const uint8_t> unblindedPublicKey)
+	bool NetDb::RemoveBlindingInfo (SigningKeyType unblindedSigType, std::span<const uint8_t> unblindedPublicKey)
 	{
 		if (!SyncBlindingCache ()) return false;
 		return m_BlindCache.Remove (unblindedSigType, unblindedPublicKey);
@@ -1725,7 +1693,7 @@ namespace data
 
 	size_t NetDb::GetBlindingInfoCount () const
 	{
-		(void) SyncBlindingCache ();
+		(void)SyncBlindingCache ();
 		return m_BlindCache.Size ();
 	}
 
@@ -1739,16 +1707,14 @@ namespace data
 		return AddLeaseSet2 (ident, buf, len, storeType, MakeLeaseSetDatabaseStoreReceipt (false));
 	}
 
-	bool NetDb::AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
-		const LeaseSetReceipt & receipt)
+	bool NetDb::AddLeaseSet2 (
+		const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType, const LeaseSetReceipt & receipt)
 	{
-		return StoreLeaseSet2 (ident, buf, len, storeType, receipt).outcome
-			== LeaseSetStoreOutcome::Installed;
+		return StoreLeaseSet2 (ident, buf, len, storeType, receipt).outcome == LeaseSetStoreOutcome::Installed;
 	}
 
 	NetDb::LeaseSetStoreResult NetDb::StoreLeaseSet2 (
-		const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
-		const LeaseSetReceipt & receipt)
+		const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType, const LeaseSetReceipt & receipt)
 	{
 		LeaseSetStoreResult result;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -1814,8 +1780,7 @@ namespace data
 		{
 			if (auto entry = FindBlindingInfoByBlindedStoreHash (ident))
 			{
-				if (!DecryptLeaseSet2FromCache (buf, static_cast<size_t> (len), *entry,
-						decrypted, decryptedInner))
+				if (!DecryptLeaseSet2FromCache (buf, static_cast<size_t> (len), *entry, decrypted, decryptedInner))
 				{
 					decrypted.reset ();
 					decryptedInner.reset ();
@@ -1849,8 +1814,7 @@ namespace data
 				}
 				return result;
 			}
-			if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now))
-				return result;
+			if (!InstallLeaseSetLocked (ident, leaseSet, incoming, now)) return result;
 			logUpdated = true;
 			result.outcome = LeaseSetStoreOutcome::Installed;
 			result.leaseSet = leaseSet;
@@ -1872,8 +1836,7 @@ namespace data
 							|| IsLeaseSetNewer (*decryptedInner, *innerIt->second.leaseSet);
 						// The decrypted inner entry is a fresh local derivative,
 						// not a received DatabaseStore: default all-false receipt.
-						if (innerReplace
-							&& InstallLeaseSetLocked (innerKey, decryptedInner, LeaseSetReceipt { }, now))
+						if (innerReplace && InstallLeaseSetLocked (innerKey, decryptedInner, LeaseSetReceipt { }, now))
 						{
 							logDecrypted = true;
 							decryptedKey = innerKey;
@@ -1891,8 +1854,7 @@ namespace data
 			LogPrint (eLogInfo, "NetDb: LeaseSet2 updated: ", ident.ToBase32 ());
 		if (logDecrypted && CheckLogLevel (eLogInfo))
 			LogPrint (eLogInfo, "NetDb: Decrypted LeaseSet2 added: ", decryptedKey.ToBase32 ());
-		if (attachDestination)
-			SetBlindedDestination (std::move (attachDestination), createBlindingDestination);
+		if (attachDestination) SetBlindedDestination (std::move (attachDestination), createBlindingDestination);
 		return result;
 	}
 
@@ -1903,26 +1865,21 @@ namespace data
 		const auto now = std::chrono::steady_clock::now ();
 		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
 		auto existing = m_PendingLeaseSetLookups.find (ident);
-		if (existing != m_PendingLeaseSetLookups.end ()
-			&& now < existing->second.deadline)
-			return std::nullopt;
+		if (existing != m_PendingLeaseSetLookups.end () && now < existing->second.deadline) return std::nullopt;
 		if (deadline <= now) return std::nullopt;
-		for (auto it = m_PendingLeaseSetLookups.begin ();
-			it != m_PendingLeaseSetLookups.end ();)
+		for (auto it = m_PendingLeaseSetLookups.begin (); it != m_PendingLeaseSetLookups.end ();)
 		{
 			if (now >= it->second.deadline)
 				it = m_PendingLeaseSetLookups.erase (it);
 			else
 				++it;
 		}
-		if (m_PendingLeaseSetLookups.size () >= MAX_NUM_PENDING_LEASESET_LOOKUPS)
-			return std::nullopt;
+		if (m_PendingLeaseSetLookups.size () >= MAX_NUM_PENDING_LEASESET_LOOKUPS) return std::nullopt;
 		if (m_PendingLeaseSetLookupGeneration == std::numeric_limits<uint64_t>::max ())
 			return std::nullopt; // fail closed, never reuse a generation
 		const uint64_t generation = m_PendingLeaseSetLookupGeneration + 1;
-		auto [it, inserted] = m_PendingLeaseSetLookups.emplace (
-			ident, PendingLeaseSetLookup { generation, deadline });
-		(void) it;
+		auto [it, inserted] = m_PendingLeaseSetLookups.emplace (ident, PendingLeaseSetLookup { generation, deadline });
+		(void)it;
 		if (!inserted) return std::nullopt;
 		m_PendingLeaseSetLookupGeneration = generation;
 		return generation;
@@ -1933,19 +1890,16 @@ namespace data
 	{
 		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
 		auto it = m_PendingLeaseSetLookups.find (ident);
-		if (it == m_PendingLeaseSetLookups.end () || now >= it->second.deadline)
-			return std::nullopt;
+		if (it == m_PendingLeaseSetLookups.end () || now >= it->second.deadline) return std::nullopt;
 		return it->second.generation;
 	}
 
 	bool NetDb::CompletePendingLeaseSetLookup (
-		const IdentHash & ident, uint64_t generation,
-		std::chrono::steady_clock::time_point now)
+		const IdentHash & ident, uint64_t generation, std::chrono::steady_clock::time_point now)
 	{
 		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
 		auto it = m_PendingLeaseSetLookups.find (ident);
-		if (it == m_PendingLeaseSetLookups.end ()
-			|| it->second.generation != generation || now >= it->second.deadline)
+		if (it == m_PendingLeaseSetLookups.end () || it->second.generation != generation || now >= it->second.deadline)
 			return false;
 		m_PendingLeaseSetLookups.erase (it);
 		return true;
@@ -1956,20 +1910,17 @@ namespace data
 		const auto now = std::chrono::steady_clock::now ();
 		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
 		auto it = m_PendingLeaseSetLookups.find (ident);
-		if (it == m_PendingLeaseSetLookups.end ()
-			|| it->second.generation != generation || now >= it->second.deadline)
+		if (it == m_PendingLeaseSetLookups.end () || it->second.generation != generation || now >= it->second.deadline)
 			return false;
 		m_PendingLeaseSetLookups.erase (it);
 		return true;
 	}
 
-	size_t NetDb::ExpirePendingLeaseSetLookups (
-		std::chrono::steady_clock::time_point now)
+	size_t NetDb::ExpirePendingLeaseSetLookups (std::chrono::steady_clock::time_point now)
 	{
 		std::lock_guard lock (m_PendingLeaseSetLookupsMutex);
 		size_t expired = 0;
-		for (auto it = m_PendingLeaseSetLookups.begin ();
-			it != m_PendingLeaseSetLookups.end ();)
+		for (auto it = m_PendingLeaseSetLookups.begin (); it != m_PendingLeaseSetLookups.end ();)
 		{
 			if (now >= it->second.deadline)
 			{
@@ -2030,14 +1981,12 @@ namespace data
 		size_t count = 0;
 		for (const auto & entry : m_LeaseSets)
 		{
-			if (entry.second.leaseSet && IsLeaseSetPublished (*entry.second.leaseSet, entry.second.receipt))
-				++count;
+			if (entry.second.leaseSet && IsLeaseSetPublished (*entry.second.leaseSet, entry.second.receipt)) ++count;
 		}
 		return count;
 	}
 
-	std::shared_ptr<LeaseSet> NetDb::FindAnswerableLeaseSetForLookup (
-		const IdentHash & ident, uint64_t nowMs) const
+	std::shared_ptr<LeaseSet> NetDb::FindAnswerableLeaseSetForLookup (const IdentHash & ident, uint64_t nowMs) const
 	{
 		std::shared_ptr<LeaseSet> leaseSet;
 		LeaseSetReceipt receipt;
@@ -2117,21 +2066,21 @@ namespace data
 			std::lock_guard lock (m_FloodfillHealthMutex);
 			health = m_FloodfillHealth.CheckClock (clock, i2p::util::GetMonotonicMilliseconds ());
 		}
-		const bool permitted = transports.IsOnline () && !transports.RoutesRestricted ()
-			&& !context.IsHidden () && !context.IsLimitedConnectivity ();
-		AssessDowntime (steady, i2p::util::GetMillisecondsSinceEpoch (),
-			transports.GetNumConnectedPeers () != 0, permitted, health);
+		const bool permitted = transports.IsOnline () && !transports.RoutesRestricted () && !context.IsHidden ()
+			&& !context.IsLimitedConnectivity ();
+		AssessDowntime (steady, i2p::util::GetMillisecondsSinceEpoch (), transports.GetNumConnectedPeers () != 0,
+			permitted, health);
 	}
 
-	void NetDb::AssessDowntime (uint64_t steady, uint64_t wallMs, bool progress,
-		bool permitted, FloodfillHealth::Clock clock)
+	void NetDb::AssessDowntime (
+		uint64_t steady, uint64_t wallMs, bool progress, bool permitted, FloodfillHealth::Clock clock)
 	{
 		constexpr uint64_t minimum = 60ULL * 24 * 60 * 60 * 1000;
 		std::lock_guard job (m_ReseedMutex);
 		if (!m_PriorPublicationMs) return;
-		if (progress || m_DowntimeProgress.load () || !permitted || steady < m_DowntimeStart ||
-			steady - m_DowntimeStart > 120 || GetBootstrapPhase () != BootstrapPhase::Ready ||
-			!m_AcceptUpdates.load () || !IsReseedEnabled ())
+		if (progress || m_DowntimeProgress.load () || !permitted || steady < m_DowntimeStart
+			|| steady - m_DowntimeStart > 120 || GetBootstrapPhase () != BootstrapPhase::Ready
+			|| !m_AcceptUpdates.load () || !IsReseedEnabled ())
 		{
 			m_PriorPublicationMs = 0;
 			return;
@@ -2282,7 +2231,7 @@ namespace data
 		{
 			m_Reseeder = std::make_unique<Reseeder> (m_ReseedVerifier);
 			m_Reseeder->m_OwnedJob = true;
-			std::array<uint8_t, 16> random {};
+			std::array<uint8_t, 16> random { };
 			i2p::crypto::FillRandomBytes (random);
 			std::string request;
 			constexpr std::string_view hex = "0123456789abcdef";
@@ -2302,7 +2251,7 @@ namespace data
 				m_ReseedState.phase = ReseedPhase::Running;
 				m_ReseedState.request = std::move (request);
 				m_ReseedCancelled = false;
-				m_ReseedTrust = {};
+				m_ReseedTrust = { };
 				m_ReseedState.source = source;
 				m_ReseedState.isolated = static_cast<bool> (m_ReseedVerifier);
 				m_ReseedState.imported = m_ReseedState.skippedStale = 0;
@@ -2314,13 +2263,19 @@ namespace data
 			m_IsReseeding.store (true, std::memory_order_relaxed);
 			auto * reseeder = m_Reseeder.get ();
 			m_ReseedThread = std::make_unique<std::jthread> (
-				[this, reseeder, source, document = std::move (document),
-					before = m_ReseedHooks.beforeImport] (std::stop_token token) mutable
+				[this, reseeder, source, document = std::move (document), before = m_ReseedHooks.beforeImport] (
+					std::stop_token token) mutable
 				{
 					if (before)
 					{
-						try { before (token); }
-						catch (...) { reseeder = nullptr; }
+						try
+						{
+							before (token);
+						}
+						catch (...)
+						{
+							reseeder = nullptr;
+						}
 					}
 					RunReseedJob (reseeder, std::move (token), source, std::move (document));
 				});
@@ -2352,7 +2307,8 @@ namespace data
 					std::lock_guard lock (m_ReseedStateMutex);
 					m_ReseedTrust = reseeder->GetTrustInventory ();
 				}
-				result = source == ReseedSource::Configured ? reseeder->Bootstrap (token)
+				result = source == ReseedSource::Configured
+					? reseeder->Bootstrap (token)
 					: reseeder->ImportLocal (source, std::move (document), token);
 			}
 			catch (const std::exception &)
@@ -2510,8 +2466,7 @@ namespace data
 		if (!r) return true;
 		auto removeCacheFile = [&path, &fileIdent] () -> bool
 		{
-			if (RequiresArtifactStorage ())
-				return RemoveArtifact (StorageArtifact::RouterInfoCache, fileIdent);
+			if (RequiresArtifactStorage ()) return RemoveArtifact (StorageArtifact::RouterInfoCache, fileIdent);
 			return i2p::fs::Remove (path);
 		};
 		// Java's no-address grace period (ROUTER_INFO_EXPIRATION_INTRODUCED,
@@ -2660,8 +2615,7 @@ namespace data
 			std::string ident;
 			if (ClassifyRouterInfoFile (filename, ident) != RouterInfoFileKind::Load) continue;
 			auto ri = ReadStoredRouterInfo (filename, ident);
-			if (ri && ri->GetRouterIdentity () && !ri->IsUnreachable () && ri->GetIdentHashBase64 () == ident)
-				v (ri);
+			if (ri && ri->GetRouterIdentity () && !ri->IsUnreachable () && ri->GetIdentHashBase64 () == ident) v (ri);
 		}
 	}
 
@@ -2722,8 +2676,8 @@ namespace data
 		LogPrint (eLogInfo, "NetDb: ", GetNumRouters (), " routers loaded (", GetNumFloodfills (), " floodfils)");
 	}
 
-	bool NetDb::RemoveForPressure (const std::shared_ptr<RouterInfo> & candidate, size_t lostFloodfills,
-		std::list<std::string> & removals)
+	bool NetDb::RemoveForPressure (
+		const std::shared_ptr<RouterInfo> & candidate, size_t lostFloodfills, std::list<std::string> & removals)
 	{
 		const auto & ident = candidate->GetIdentHash ();
 		// Never nest transport locks under either database lock.
@@ -2733,7 +2687,8 @@ namespace data
 		std::lock_guard lock (m_RouterInfosMutex);
 		auto current = m_RouterInfos.find (ident);
 		if (current == m_RouterInfos.end () || current->second != candidate || candidate->IsUpdated ()
-			|| m_RouterInfos.size () <= NETDB_MIN_ROUTERS || IsReseeding () || IsBootstrapping ()) return false;
+			|| m_RouterInfos.size () <= NETDB_MIN_ROUTERS || IsReseeding () || IsBootstrapping ())
+			return false;
 		if (candidate->IsFloodfill ())
 		{
 			std::lock_guard floodLock (m_FloodfillsMutex);
@@ -2853,8 +2808,7 @@ namespace data
 				}
 				else if (checkForExpiration)
 				{
-					if (ts > r->GetTimestamp () + expirationTimeout)
-						r->SetUnreachable (true);
+					if (ts > r->GetTimestamp () + expirationTimeout) r->SetUnreachable (true);
 				}
 			}
 			// make router reachable back if connected now or trusted router
@@ -2878,8 +2832,7 @@ namespace data
 		const bool floodfill = i2p::context.IsFloodfill ();
 		RouterExpiryPressure pressure { total - static_cast<size_t> (deletedCount), floodfill, ts };
 		if (checkForExpiration && !isOffline && !isLowRate && !IsBootstrapping () && !IsReseeding ()
-			&& m_IsRunning.load (std::memory_order_relaxed)
-			&& pressure.Weight ())
+			&& m_IsRunning.load (std::memory_order_relaxed) && pressure.Weight ())
 		{
 			const RouterInfoUsePolicy policy { ts, uptime, total, floodfill };
 			const auto & local = i2p::context.GetIdentHash ();
@@ -2897,12 +2850,18 @@ namespace data
 					|| !pressure.OldEnough (router->GetTimestamp (), router->GetCaps () & RouterInfo::eUnreachable))
 					continue;
 				uint32_t draw;
-				try { draw = i2p::crypto::RandomBelow (128); }
-				catch (const std::runtime_error &) { break; }
+				try
+				{
+					draw = i2p::crypto::RandomBelow (128);
+				}
+				catch (const std::runtime_error &)
+				{
+					break;
+				}
 				if (draw >= pressure.Weight ()) continue;
 				const uint8_t today = floodfill ? (CreateRoutingKey (ident) ^ local).metric[0] : 0;
-				const uint8_t tomorrow = floodfill && pressure.NearMidnight ()
-					? (CreateRoutingKey (ident, true) ^ local).metric[0] : 0;
+				const uint8_t tomorrow
+					= floodfill && pressure.NearMidnight () ? (CreateRoutingKey (ident, true) ^ local).metric[0] : 0;
 				if (pressure.Selected (draw, today, tomorrow)
 					&& RemoveForPressure (router, static_cast<size_t> (deletedFloodfillsCount), removeFromDisk))
 				{
@@ -3003,8 +2962,14 @@ namespace data
 		{
 			if (requestComplete)
 			{
-				try { requestComplete (local); }
-				catch (...) { LogPrint (eLogError, "NetDb: Request completion callback failed"); }
+				try
+				{
+					requestComplete (local);
+				}
+				catch (...)
+				{
+					LogPrint (eLogError, "NetDb: Request completion callback failed");
+				}
 			}
 			return;
 		}
@@ -3020,8 +2985,14 @@ namespace data
 		// Never leave a waiter without a completion when the request manager
 		// is unavailable (stopped or never started).
 		if (!requestComplete) return;
-		try { requestComplete (nullptr); }
-		catch (...) { LogPrint (eLogError, "NetDb: Request completion callback failed"); }
+		try
+		{
+			requestComplete (nullptr);
+		}
+		catch (...)
+		{
+			LogPrint (eLogError, "NetDb: Request completion callback failed");
+		}
 	}
 
 	bool NetDb::SendDatabaseStoreReply (
@@ -3084,7 +3055,8 @@ namespace data
 		const bool keepReplyToken = KeepsDatabaseStoreReplyToken (origin, wireReplyToken);
 		const uint32_t replyToken = keepReplyToken ? wireReplyToken : 0;
 		if (wireReplyToken && !keepReplyToken)
-			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store reply token cleared for tunnel origin");
+			ComponentEvent (
+				DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store reply token cleared for tunnel origin");
 		bool directAcknowledgement = false;
 		bool hasAcknowledgementPeer = false;
 		IdentHash acknowledgementPeer;
@@ -3115,8 +3087,7 @@ namespace data
 					LogPrint (eLogError, "NetDb: Failed to create DatabaseStore acknowledgement");
 				else
 				{
-					const bool sent
-						= SendDatabaseStoreReply (replyIdent, tunnelID, std::move (deliveryStatus));
+					const bool sent = SendDatabaseStoreReply (replyIdent, tunnelID, std::move (deliveryStatus));
 					if (!tunnelID) directAcknowledgement = sent;
 				}
 			}
@@ -3126,7 +3097,8 @@ namespace data
 		if (ident == i2p::context.GetIdentHash ())
 		{
 			i2p::context.ObservePublication (*m);
-			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with own RouterInfo received, dropped");
+			ComponentEvent (
+				DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with own RouterInfo received, dropped");
 			return;
 		}
 		bool updated = false;
@@ -3154,30 +3126,28 @@ namespace data
 				// from the reply token, origin, flood state or type.
 				// Main lookup dispatch remains a PROP-2006 residual.
 				const auto pending = GetPendingLeaseSetLookupGeneration (ident);
-				const LeaseSetReceipt receipt
-					= MakeLeaseSetDatabaseStoreReceipt (pending.has_value ());
+				const LeaseSetReceipt receipt = MakeLeaseSetDatabaseStoreReceipt (pending.has_value ());
 				LeaseSetStoreResult result;
 				if (storeType == NETDB_STORE_TYPE_LEASESET) // 1
 				{
 					if (CheckLogLevel (eLogDebug))
 						LogPrint (eLogDebug, "NetDb: Store request: LeaseSet for ", ident.ToBase32 ());
-					result = StoreLeaseSet (
-						ident, buf + offset, static_cast<int> (len - offset), receipt);
+					result = StoreLeaseSet (ident, buf + offset, static_cast<int> (len - offset), receipt);
 				}
 				else // all others are considered as LeaseSet2
 				{
 					if (CheckLogLevel (eLogDebug))
 						LogPrint (eLogDebug, "NetDb: Store request: LeaseSet2 of type ", int (storeType), " for ",
 							ident.ToBase32 ());
-					result = StoreLeaseSet2 (
-						ident, buf + offset, static_cast<int> (len - offset), storeType, receipt);
+					result = StoreLeaseSet2 (ident, buf + offset, static_cast<int> (len - offset), storeType, receipt);
 				}
 				updated = result.outcome == LeaseSetStoreOutcome::Installed;
 				// Only installed or valid duplicate stores complete the
 				// pending lookup. The exact generation fences expiry or
 				// replacement during validation; rejected stores neither
 				// complete nor merge receipt state.
-				if (pending && (result.outcome == LeaseSetStoreOutcome::Installed
+				if (pending
+					&& (result.outcome == LeaseSetStoreOutcome::Installed
 						|| result.outcome == LeaseSetStoreOutcome::Duplicate))
 					CompletePendingLeaseSetLookup (ident, *pending);
 			}
@@ -3204,8 +3174,7 @@ namespace data
 			{
 				auto requests = GetRequests ();
 				const bool matchedLookupReply = requests && requests->IsPendingRouterInfoLookup (ident);
-				const auto source
-					= ClassifyRouterInfoDatabaseStoreSource (origin, wireReplyToken, matchedLookupReply);
+				const auto source = ClassifyRouterInfoDatabaseStoreSource (origin, wireReplyToken, matchedLookupReply);
 				// Only a direct transport DatabaseStore has an
 				// authenticated sender identity. Tunnel and garlic
 				// origins stay unknown so RequestComplete uses its
@@ -3215,13 +3184,12 @@ namespace data
 				{
 					if (auto session = m->immediateTransport.lock ())
 					{
-						if (auto identity = session->GetRemoteIdentity ())
-							storeResponder = identity->GetIdentHash ();
+						if (auto identity = session->GetRemoteIdentity ()) storeResponder = identity->GetIdentHash ();
 					}
 				}
 				DatabaseStoreResponderScope responderScope (std::move (storeResponder));
-				acceptedRouter = AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated,
-					source);
+				acceptedRouter
+					= AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated, source);
 				// Limit Java sendAck's extra descriptor to verified
 				// updates with a direct acknowledgement. Never
 				// answer an unvalidated or ignored LeaseSet.
@@ -3378,8 +3346,7 @@ namespace data
 			return;
 		}
 		std::string key;
-		if (CheckLogLevel (eLogInfo) || CheckLogLevel (eLogWarning))
-			key = i2p::data::ByteStreamToBase64 (buf, 32);
+		if (CheckLogLevel (eLogInfo) || CheckLogLevel (eLogWarning)) key = i2p::data::ByteStreamToBase64 (buf, 32);
 
 		IdentHash replyIdent (buf + 32);
 		uint8_t flag = buf[64];
@@ -3538,8 +3505,8 @@ namespace data
 					const bool requestedFloodfill = router->IsFloodfill ();
 					uint64_t maxAge = (uint64_t)NETDB_FLOODFILL_EXPIRATION_TIMEOUT * 1000LL
 						+ (uint64_t)NETDB_EXPIRATION_TIMEOUT_THRESHOLD * 1000LL;
-					if (ShouldAnswerCachedRouterInfo (answerAllQueries, isSelf,
-							requestedFloodfill, router->GetTimestamp (), maxAge, nowMs))
+					if (ShouldAnswerCachedRouterInfo (
+							answerAllQueries, isSelf, requestedFloodfill, router->GetTimestamp (), maxAge, nowMs))
 					{
 						LogPrint (eLogDebug, "NetDb: Requested RouterInfo ", key, " found");
 						if (PopulateRouterInfoBuffer (router)) replyMsg = CreateDatabaseStoreMsg (router);
@@ -3547,8 +3514,8 @@ namespace data
 					else if (answerAllQueries || requestedFloodfill)
 						LogPrint (eLogDebug, "NetDb: Requested RouterInfo ", key, " is too old, not sent");
 					else
-						LogPrint (eLogDebug,
-							"NetDb: Non-floodfill does not answer cached non-floodfill RouterInfo ", key);
+						LogPrint (
+							eLogDebug, "NetDb: Non-floodfill does not answer cached non-floodfill RouterInfo ", key);
 				}
 			}
 
@@ -3645,8 +3612,8 @@ namespace data
 		}
 	}
 
-	void NetDb::Flood (const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay,
-		StoreTargetKind kind)
+	void NetDb::Flood (
+		const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay, StoreTargetKind kind)
 	{
 		if (!floodMsg) return;
 		std::unordered_set<IdentHash> excluded;
@@ -3881,8 +3848,8 @@ namespace data
 			// flood cannot amplify into a log flood.
 			const auto dropped = m_DroppedQueueMessages.fetch_add (1, std::memory_order_relaxed) + 1;
 			if (dropped == 1 || !(dropped % 256))
-				LogPrint (eLogWarning, "NetDb: Queue admission refused type ", (int)msg->GetTypeID (), " (",
-					dropped, " dropped)");
+				LogPrint (eLogWarning, "NetDb: Queue admission refused type ", (int)msg->GetTypeID (), " (", dropped,
+					" dropped)");
 		}
 	}
 
@@ -3896,7 +3863,7 @@ namespace data
 	std::shared_ptr<const RouterInfo> NetDb::GetClosestFloodfill (const IdentHash & destination,
 		const std::unordered_set<IdentHash> & excluded, bool nextDay, StoreTargetKind kind) const
 	{
-		return SelectFloodfill (destination, excluded, nextDay, {}, kind);
+		return SelectFloodfill (destination, excluded, nextDay, { }, kind);
 	}
 
 	std::shared_ptr<const RouterInfo> NetDb::SelectFloodfill (const IdentHash & destination,
@@ -3944,9 +3911,8 @@ namespace data
 		return first ? first : reserve;
 	}
 
-	std::vector<IdentHash> NetDb::GetClosestFloodfills (
-		const IdentHash & destination, size_t num, std::unordered_set<IdentHash> & excluded, bool closeThanUsOnly,
-		std::optional<StoreTargetKind> targetKind) const
+	std::vector<IdentHash> NetDb::GetClosestFloodfills (const IdentHash & destination, size_t num,
+		std::unordered_set<IdentHash> & excluded, bool closeThanUsOnly, std::optional<StoreTargetKind> targetKind) const
 	{
 		std::vector<IdentHash> res;
 		IdentHash destKey = CreateRoutingKey (destination);
@@ -3958,8 +3924,7 @@ namespace data
 				[&excluded, &policy, &targetKind] (const std::shared_ptr<RouterInfo> & r) -> bool
 				{
 					return r && policy.CanSelect (*r) && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
-						&& !IsBlockedRouterInfo (*r)
-						&& (!targetKind || IsUsableStoreTarget (*r, *targetKind));
+						&& !IsBlockedRouterInfo (*r) && (!targetKind || IsUsableStoreTarget (*r, *targetKind));
 				});
 		}
 		if (v.empty ()) return res;
@@ -4003,8 +3968,7 @@ namespace data
 				eligible.reserve (m_RouterInfos.size ());
 				for (const auto & it : m_RouterInfos)
 					if (it.second && !it.second->IsDeclaredFloodfill () && !it.second->IsUnreachable ()
-						&& !IsBlockedRouterInfo (*it.second)
-						&& (!checkIsReal || IsProfileRealOrUnknown (*it.second)))
+						&& !IsBlockedRouterInfo (*it.second) && (!checkIsReal || IsProfileRealOrUnknown (*it.second)))
 						eligible.push_back (it.second);
 			}
 			if (eligible.size () > NETDB_MAX_EXPLORATORY_SELECTION_SIZE)

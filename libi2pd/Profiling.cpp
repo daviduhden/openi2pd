@@ -80,8 +80,7 @@ namespace data
 	{
 		uint32_t SaturatingAdd32 (uint32_t left, uint32_t right) noexcept
 		{
-			if (left >= std::numeric_limits<uint32_t>::max () - right)
-				return std::numeric_limits<uint32_t>::max ();
+			if (left >= std::numeric_limits<uint32_t>::max () - right) return std::numeric_limits<uint32_t>::max ();
 			return left + right;
 		}
 
@@ -119,8 +118,8 @@ namespace data
 		// Strict unsigned decimal parser for scalar INI fields. Missing
 		// keys leave `value` unchanged and return true; present keys must
 		// be non-empty ASCII digits within maxValue.
-		bool ParseBoundedUnsigned (const boost::property_tree::ptree & pt, const char * key,
-			uint64_t maxValue, uint64_t & value, bool & present)
+		bool ParseBoundedUnsigned (const boost::property_tree::ptree & pt, const char * key, uint64_t maxValue,
+			uint64_t & value, bool & present)
 		{
 			present = false;
 			const auto text = pt.get_optional<std::string> (key);
@@ -130,10 +129,8 @@ namespace data
 			for (const char ch : *text)
 				if (ch < '0' || ch > '9') return false;
 			uint64_t parsed = 0;
-			const auto [end, ec]
-				= std::from_chars (text->data (), text->data () + text->size (), parsed);
-			if (ec != std::errc () || end != text->data () + text->size () || parsed > maxValue)
-				return false;
+			const auto [end, ec] = std::from_chars (text->data (), text->data () + text->size (), parsed);
+			if (ec != std::errc () || end != text->data () + text->size () || parsed > maxValue) return false;
 			value = parsed;
 			return true;
 		}
@@ -389,8 +386,8 @@ namespace data
 			// rather than trusted; absent fields keep safe defaults.
 			bool present = false;
 			uint64_t parsed = 0;
-			if (ParseBoundedUnsigned (pt, PEER_PROFILE_FIRST_HEARD_AT_MS,
-					std::numeric_limits<uint64_t>::max (), parsed, present)
+			if (ParseBoundedUnsigned (
+					pt, PEER_PROFILE_FIRST_HEARD_AT_MS, std::numeric_limits<uint64_t>::max (), parsed, present)
 				&& present && parsed)
 				firstHeardFromDisk = parsed;
 
@@ -400,16 +397,16 @@ namespace data
 			bool startPresent = false;
 			const bool valid = ParseBoundedUnsigned (pt, PEER_PROFILE_LOOKUP_BUCKET_START_MS,
 								   std::numeric_limits<uint64_t>::max (), bucketStart, startPresent)
-				&& ParseBoundedUnsigned (pt, PEER_PROFILE_LOOKUP_FAILURES,
-					std::numeric_limits<uint32_t>::max (), currentFailures, present)
-				&& ParseBoundedUnsigned (pt, PEER_PROFILE_LOOKUP_EVENTS,
-					std::numeric_limits<uint32_t>::max (), currentEvents, present)
+				&& ParseBoundedUnsigned (
+					pt, PEER_PROFILE_LOOKUP_FAILURES, std::numeric_limits<uint32_t>::max (), currentFailures, present)
+				&& ParseBoundedUnsigned (
+					pt, PEER_PROFILE_LOOKUP_EVENTS, std::numeric_limits<uint32_t>::max (), currentEvents, present)
 				&& ParseBoundedUnsigned (pt, PEER_PROFILE_PREVIOUS_LOOKUP_FAILURES,
 					std::numeric_limits<uint32_t>::max (), priorFailures, present)
-				&& ParseBoundedUnsigned (pt, PEER_PROFILE_PREVIOUS_LOOKUP_EVENTS,
-					std::numeric_limits<uint32_t>::max (), priorEvents, present);
-			if (valid && startPresent && bucketStart && !profileExpired
-				&& currentFailures <= currentEvents && priorFailures <= priorEvents)
+				&& ParseBoundedUnsigned (pt, PEER_PROFILE_PREVIOUS_LOOKUP_EVENTS, std::numeric_limits<uint32_t>::max (),
+					priorEvents, present);
+			if (valid && startPresent && bucketStart && !profileExpired && currentFailures <= currentEvents
+				&& priorFailures <= priorEvents)
 			{
 				lookupBucketInitialized = true;
 				lookupBucketStartMs = bucketStart;
@@ -512,8 +509,8 @@ namespace data
 			m_PreviousLookupFailures = m_PreviousLookupEvents = 0;
 			return;
 		}
-		RotateLookupBuckets (nowMs, m_LookupBucketStartMs, m_LookupFailures, m_LookupEvents,
-			m_PreviousLookupFailures, m_PreviousLookupEvents);
+		RotateLookupBuckets (nowMs, m_LookupBucketStartMs, m_LookupFailures, m_LookupEvents, m_PreviousLookupFailures,
+			m_PreviousLookupEvents);
 	}
 
 	void RouterProfile::RecordLookupOutcomeLocked (uint64_t nowMs, bool failure)
@@ -525,8 +522,7 @@ namespace data
 		if (m_LookupEvents < std::numeric_limits<uint32_t>::max ())
 		{
 			++m_LookupEvents;
-			if (failure && m_LookupFailures < std::numeric_limits<uint32_t>::max ())
-				++m_LookupFailures;
+			if (failure && m_LookupFailures < std::numeric_limits<uint32_t>::max ()) ++m_LookupFailures;
 		}
 		UpdateTime ();
 	}
@@ -627,12 +623,10 @@ namespace data
 	{
 		std::lock_guard lock (m_Mutex);
 		const auto recent = [now] (uint64_t then, uint64_t window)
-		{
-			return then && (now > then ? now - then : then - now) <= window;
-		};
+		{ return then && (now > then ? now - then : then - now) <= window; };
 		return { true, recent (m_LastUnreachableTime, PEER_PROFILE_UNREACHABLE_INTERVAL), m_IsDuplicated,
-			recent (m_LastDeclineTime, PEER_PROFILE_DECLINED_RECENTLY_INTERVAL), m_HasConnected,
-			m_NumTunnelsAgreed, m_NumTunnelsDeclined };
+			recent (m_LastDeclineTime, PEER_PROFILE_DECLINED_RECENTLY_INTERVAL), m_HasConnected, m_NumTunnelsAgreed,
+			m_NumTunnelsDeclined };
 	}
 
 	RouterProfile::Facts InspectProfile (const IdentHash & hash)
@@ -659,7 +653,11 @@ namespace data
 		std::lock_guard lock (m_Mutex);
 		const auto ts = i2p::util::GetSecondsSinceEpoch ();
 		using Reason = SelectionDecisions::Profile;
-		auto reject = [] (Reason reason) { SelectionDecisions::Record (reason); return true; };
+		auto reject = [] (Reason reason)
+		{
+			SelectionDecisions::Record (reason);
+			return true;
+		};
 		if (IsUnreachableLocked (ts)) return reject (Reason::Unreachable);
 		if (m_IsDuplicated) return reject (Reason::Duplicate);
 		if (IsDeclinedRecentlyLocked (ts)) return reject (Reason::Declined);
@@ -916,8 +914,8 @@ namespace data
 			return;
 		}
 		GetProfilingRuntime ().storage.SetPlace (requested);
-		if (!RequiresArtifactStorage () &&
-			!GetProfilingRuntime ().storage.Init (i2p::data::GetBase64SubstitutionTable ()))
+		if (!RequiresArtifactStorage ()
+			&& !GetProfilingRuntime ().storage.Init (i2p::data::GetBase64SubstitutionTable ()))
 			throw std::runtime_error ("Profiling: Failed to initialize storage root");
 		GetProfilingRuntime ().storagePlace = requested;
 		GetProfilingRuntime ().storageInitialized = true;

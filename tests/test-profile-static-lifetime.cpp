@@ -80,7 +80,7 @@ int main ()
 	{
 		using Windows = i2p::util::DiversityWindows;
 		Windows windows;
-		const auto at = [] (int seconds) { return Windows::Clock::time_point {} + std::chrono::seconds (seconds); };
+		const auto at = [] (int seconds) { return Windows::Clock::time_point { } + std::chrono::seconds (seconds); };
 		for (int i = 0; i < 3; ++i)
 		{
 			assert (windows.Begin (1, at (30 * i)));
@@ -95,10 +95,10 @@ int main ()
 		}
 		assert ((windows.Read ().trend == std::array<unsigned, 6> { 1, 0, 3, 10, 8, 3 }));
 		assert (windows.Begin (1, at (900)));
-		assert ((windows.Read ().trend == std::array<unsigned, 6> {}));
+		assert ((windows.Read ().trend == std::array<unsigned, 6> { }));
 		windows.Observe ({ 10, 10, 10, 10 });
 		assert (windows.Begin (2, at (901)));
-		assert ((windows.Read ().current == Windows::Shares {}));
+		assert ((windows.Read ().current == Windows::Shares { }));
 	}
 	// External ownership keeps the recycler alive even after its NetDb
 	// has destroyed every member. Releasing the profile exercises the

@@ -39,46 +39,35 @@ namespace data
 {
 	// Java 2.14.1 PersistSybil path and naming contract.
 	inline constexpr const char * SYBIL_ANALYSIS_DIR = "sybil-analysis";
-	inline constexpr const char * SYBIL_REPORT_DIR =
-		"sybil-analysis/results";
+	inline constexpr const char * SYBIL_REPORT_DIR = "sybil-analysis/results";
 	inline constexpr const char * SYBIL_REPORT_PREFIX = "sybil-";
 	inline constexpr const char * SYBIL_REPORT_SUFFIX = ".txt.gz";
 	inline constexpr const char * SYBIL_BLOCKLIST_FILE = "blocklist-sybil.txt";
 
 	// Hard parser and codec ceilings. Inputs above a ceiling are
 	// rejected explicitly; no allocation grows past them.
-	inline constexpr size_t SYBIL_PERSIST_MAX_REPORT_COMPRESSED_BYTES =
-		1024 * 1024;
-	inline constexpr size_t SYBIL_PERSIST_MAX_REPORT_UNCOMPRESSED_BYTES =
-		4 * 1024 * 1024;
-	inline constexpr size_t SYBIL_PERSIST_MAX_REPORT_LINE_BYTES =
-		64 * 1024;
+	inline constexpr size_t SYBIL_PERSIST_MAX_REPORT_COMPRESSED_BYTES = 1024 * 1024;
+	inline constexpr size_t SYBIL_PERSIST_MAX_REPORT_UNCOMPRESSED_BYTES = 4 * 1024 * 1024;
+	inline constexpr size_t SYBIL_PERSIST_MAX_REPORT_LINE_BYTES = 64 * 1024;
 	inline constexpr size_t SYBIL_PERSIST_MAX_REPORT_ENTRIES = 4096;
-	inline constexpr size_t SYBIL_PERSIST_MAX_REASONS_PER_ENTRY =
-		SYBIL_MAX_REASONS_PER_ROUTER;
-	inline constexpr size_t SYBIL_PERSIST_MAX_REASON_BYTES =
-		SYBIL_MAX_REASON_LENGTH;
-	inline constexpr size_t SYBIL_PERSIST_MAX_GZIP_INPUT_BYTES =
-		4 * 1024 * 1024;
+	inline constexpr size_t SYBIL_PERSIST_MAX_REASONS_PER_ENTRY = SYBIL_MAX_REASONS_PER_ROUTER;
+	inline constexpr size_t SYBIL_PERSIST_MAX_REASON_BYTES = SYBIL_MAX_REASON_LENGTH;
+	inline constexpr size_t SYBIL_PERSIST_MAX_GZIP_INPUT_BYTES = 4 * 1024 * 1024;
 	inline constexpr size_t SYBIL_PERSIST_MAX_GZIP_MEMBERS = 1024;
 
-	inline constexpr size_t SYBIL_PERSIST_MAX_BLOCKLIST_BYTES =
-		1024 * 1024;
+	inline constexpr size_t SYBIL_PERSIST_MAX_BLOCKLIST_BYTES = 1024 * 1024;
 	inline constexpr size_t SYBIL_PERSIST_MAX_BLOCKLIST_LINE_BYTES = 1024;
 	inline constexpr size_t SYBIL_PERSIST_MAX_BLOCKLIST_KEY_BYTES = 255;
 	inline constexpr size_t SYBIL_PERSIST_MAX_BLOCKLIST_ENTRIES = 16384;
 
 	// Java PersistSybil.readBlocklist keeps entries whose expiration
 	// is not older than now + 5 minutes. Equality is retained.
-	inline constexpr uint64_t SYBIL_PERSIST_LOAD_GRACE_MS =
-		5ULL * 60 * 1000;
+	inline constexpr uint64_t SYBIL_PERSIST_LOAD_GRACE_MS = 5ULL * 60 * 1000;
 
 	// Java Analysis retention properties and defaults. The caller
 	// chooses DEFAULT with a console and SHORT without one.
-	inline constexpr uint64_t SYBIL_RETENTION_DEFAULT_MS =
-		10ULL * 24 * 60 * 60 * 1000;
-	inline constexpr uint64_t SYBIL_RETENTION_SHORT_MS =
-		2ULL * 24 * 60 * 60 * 1000;
+	inline constexpr uint64_t SYBIL_RETENTION_DEFAULT_MS = 10ULL * 24 * 60 * 60 * 1000;
+	inline constexpr uint64_t SYBIL_RETENTION_SHORT_MS = 2ULL * 24 * 60 * 60 * 1000;
 	inline constexpr uint64_t SYBIL_RETENTION_MIN_MS = 60ULL * 1000;
 	inline constexpr size_t SYBIL_PERSIST_MAX_RETENTION_DELETIONS = 1024;
 
@@ -99,10 +88,8 @@ namespace data
 	// is cleared on failure. Compressing empty input emits a valid
 	// empty member; decompressing requires non-empty input and may
 	// succeed with empty output.
-	bool SybilGzipCompress (std::span<const uint8_t> input,
-		std::vector<uint8_t> & output, size_t maxOutputBytes);
-	bool SybilGzipDecompress (std::span<const uint8_t> input,
-		size_t maxOutputBytes, std::vector<uint8_t> & output);
+	bool SybilGzipCompress (std::span<const uint8_t> input, std::vector<uint8_t> & output, size_t maxOutputBytes);
+	bool SybilGzipDecompress (std::span<const uint8_t> input, size_t maxOutputBytes, std::vector<uint8_t> & output);
 
 	// One reason parsed from a report field. When hasPoints is true
 	// the field had the Java style "<finite double>: <text>" prefix
@@ -118,7 +105,7 @@ namespace data
 
 	struct SybilPersistedEntry
 	{
-		IdentHash hash {};
+		IdentHash hash { };
 		double totalPoints = 0.0;
 		std::vector<SybilPersistedReason> reasons;
 	};
@@ -133,8 +120,7 @@ namespace data
 	// Convert an analyzer report to persisted entries. Entries and
 	// reasons are capped at the persistence constants and reasons are
 	// sanitized. Missing reasonPoints values default to 0.0.
-	std::vector<SybilPersistedEntry> SybilPersistedEntriesFromReport (
-		const SybilReport & report);
+	std::vector<SybilPersistedEntry> SybilPersistedEntriesFromReport (const SybilReport & report);
 
 	// Serialize entries in ascending identity-hash order with the
 	// exact two Java header comment lines. Every percent sign in a
@@ -144,8 +130,7 @@ namespace data
 	// lines or output above SYBIL_PERSIST_MAX_REPORT_UNCOMPRESSED_BYTES
 	// reject the whole document and clear text. Reason counts and
 	// sanitized text lengths are capped to the constants above.
-	bool SerializeSybilEntries (std::span<const SybilPersistedEntry> entries,
-		std::string & text);
+	bool SerializeSybilEntries (std::span<const SybilPersistedEntry> entries, std::string & text);
 	bool SerializeSybilReport (const SybilReport & report, std::string & text);
 
 	// Parse report text using Java PersistSybil.load rules: '#' lines
@@ -162,18 +147,13 @@ namespace data
 	// Oversized file/line/entry-count input returns false and clears
 	// entries; reasons beyond the reason cap are dropped and counted,
 	// long reason text is sanitized/truncated.
-	bool ParseSybilReport (std::string_view text,
-		std::vector<SybilPersistedEntry> & entries,
-		SybilReportParseStats * stats = nullptr);
+	bool ParseSybilReport (
+		std::string_view text, std::vector<SybilPersistedEntry> & entries, SybilReportParseStats * stats = nullptr);
 
 	// Report-level gzip wrappers using the report ceilings above.
-	bool EncodeSybilEntriesGzip (
-		std::span<const SybilPersistedEntry> entries,
-		std::vector<uint8_t> & compressed);
-	bool EncodeSybilReportGzip (const SybilReport & report,
-		std::vector<uint8_t> & compressed);
-	bool DecodeSybilReportGzip (std::span<const uint8_t> compressed,
-		std::vector<SybilPersistedEntry> & entries,
+	bool EncodeSybilEntriesGzip (std::span<const SybilPersistedEntry> entries, std::vector<uint8_t> & compressed);
+	bool EncodeSybilReportGzip (const SybilReport & report, std::vector<uint8_t> & compressed);
+	bool DecodeSybilReportGzip (std::span<const uint8_t> compressed, std::vector<SybilPersistedEntry> & entries,
 		SybilReportParseStats * stats = nullptr);
 
 	// Blocklist key classification. No DNS or name resolution is ever
@@ -193,9 +173,9 @@ namespace data
 	struct SybilBlocklistKey
 	{
 		SybilBlocklistKeyKind kind = SybilBlocklistKeyKind::Invalid;
-		std::array<uint8_t, 4> ipv4 {};
-		std::array<uint8_t, 16> ipv6 {};
-		IdentHash routerHash {};
+		std::array<uint8_t, 4> ipv4 { };
+		std::array<uint8_t, 16> ipv6 { };
+		IdentHash routerHash { };
 
 		bool operator== (const SybilBlocklistKey & other) const;
 		bool operator< (const SybilBlocklistKey & other) const;
@@ -207,12 +187,11 @@ namespace data
 	// Format a parsed key canonically (dotted IPv4, compressed
 	// lowercase IPv6 or 44-character base64 hash). Invalid and
 	// HostnameSkipped keys are refused.
-	bool FormatSybilBlocklistKey (const SybilBlocklistKey & key,
-		std::string & text);
+	bool FormatSybilBlocklistKey (const SybilBlocklistKey & key, std::string & text);
 
 	struct SybilBlocklistRecord
 	{
-		SybilBlocklistKey key {};
+		SybilBlocklistKey key { };
 		int64_t expiresAtMs = 0;
 	};
 
@@ -234,16 +213,14 @@ namespace data
 	// line. The result is sorted by typed key. Hostnames and invalid
 	// keys are skipped and counted; no DNS is performed. Oversized
 	// file/line/entry-count input returns false and clears entries.
-	bool ParseSybilBlocklist (std::string_view text, uint64_t nowMs,
-		std::vector<SybilBlocklistRecord> & entries,
+	bool ParseSybilBlocklist (std::string_view text, uint64_t nowMs, std::vector<SybilBlocklistRecord> & entries,
 		SybilBlocklistParseStats * stats = nullptr);
 
 	// Serialize the exact two Java comment header lines followed by
 	// sorted "key,expiration" lines. All keys must be valid, unique
 	// and canonicalizable; duplicate or invalid keys, exceeding the
 	// entry cap or output cap reject the whole write and clear text.
-	bool FormatSybilBlocklist (std::span<const SybilBlocklistRecord> entries,
-		std::string & text);
+	bool FormatSybilBlocklist (std::span<const SybilBlocklistRecord> entries, std::string & text);
 
 	// Merge existing and newly blocked records by typed key, keeping
 	// the maximum expiration for duplicate keys and producing sorted
@@ -251,8 +228,7 @@ namespace data
 	// cap return false and clear merged. Grace filtering of existing
 	// entries belongs to ParseSybilBlocklist.
 	bool MergeSybilBlocklist (std::span<const SybilBlocklistRecord> existing,
-		std::span<const SybilBlocklistRecord> additions,
-		std::vector<SybilBlocklistRecord> & merged);
+		std::span<const SybilBlocklistRecord> additions, std::vector<SybilBlocklistRecord> & merged);
 
 	// Pure retention selection matching Java Analysis removeOld:
 	// configuredAgeMs <= 0 disables deletion; effectiveAge is
@@ -272,9 +248,8 @@ namespace data
 		bool truncated = false;
 	};
 
-	SybilRetentionPlan PlanSybilReportRetention (uint64_t nowMs,
-		int64_t configuredAgeMs, uint64_t frequencyMs,
-		std::span<const uint64_t> reportTimestamps);
+	SybilRetentionPlan PlanSybilReportRetention (
+		uint64_t nowMs, int64_t configuredAgeMs, uint64_t frequencyMs, std::span<const uint64_t> reportTimestamps);
 }
 }
 

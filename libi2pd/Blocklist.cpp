@@ -82,9 +82,8 @@ namespace data
 
 		uint64_t NowMilliseconds ()
 		{
-			return static_cast<uint64_t> (
-				std::chrono::duration_cast<std::chrono::milliseconds> (
-					std::chrono::system_clock::now ().time_since_epoch ())
+			return static_cast<uint64_t> (std::chrono::duration_cast<std::chrono::milliseconds> (
+				std::chrono::system_clock::now ().time_since_epoch ())
 					.count ());
 		}
 
@@ -451,15 +450,16 @@ namespace data
 		bool ReadSource (const std::filesystem::path & source, std::string & contents)
 		{
 #ifdef _WIN32
-			const auto file = CreateFileW (source.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
-				OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			const auto file = CreateFileW (source.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+				FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 			if (file == INVALID_HANDLE_VALUE) return false;
 			auto closeFile = modern::ScopeExit ([file] { CloseHandle (file); });
-			BY_HANDLE_FILE_INFORMATION info {};
-			if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info) ||
-				(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
-				info.nNumberOfLinks != 1 || info.nFileSizeHigh ||
-				!IsOperatorBlocklistFileSizeAllowed (info.nFileSizeLow)) return false;
+			BY_HANDLE_FILE_INFORMATION info { };
+			if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
+				|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+				|| info.nNumberOfLinks != 1 || info.nFileSizeHigh
+				|| !IsOperatorBlocklistFileSizeAllowed (info.nFileSizeLow))
+				return false;
 			contents.resize (info.nFileSizeLow);
 			DWORD used = 0;
 			return ReadFile (file, contents.data (), info.nFileSizeLow, &used, nullptr) && used == info.nFileSizeLow;
@@ -467,9 +467,9 @@ namespace data
 			const int file = ::open (source.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
 			if (file < 0) return false;
 			auto closeFile = modern::ScopeExit ([file] { ::close (file); });
-			struct stat before {}, after {};
-			if (fstat (file, &before) || !S_ISREG (before.st_mode) || before.st_nlink != 1 ||
-				before.st_size < 0 || !IsOperatorBlocklistFileSizeAllowed (static_cast<uint64_t> (before.st_size)))
+			struct stat before { }, after { };
+			if (fstat (file, &before) || !S_ISREG (before.st_mode) || before.st_nlink != 1 || before.st_size < 0
+				|| !IsOperatorBlocklistFileSizeAllowed (static_cast<uint64_t> (before.st_size)))
 				return false;
 			contents.resize (static_cast<size_t> (before.st_size));
 			for (size_t used = 0; used < contents.size ();)
@@ -479,14 +479,14 @@ namespace data
 				if (count <= 0) return false;
 				used += static_cast<size_t> (count);
 			}
-			if (fstat (file, &after) || after.st_nlink != 1 || after.st_size != before.st_size ||
-				after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime) return false;
+			if (fstat (file, &after) || after.st_nlink != 1 || after.st_size != before.st_size
+				|| after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime)
+				return false;
 #ifdef __APPLE__
-			return after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec &&
-				after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec;
+			return after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec
+				&& after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec;
 #else
-			return after.st_mtim.tv_nsec == before.st_mtim.tv_nsec &&
-				after.st_ctim.tv_nsec == before.st_ctim.tv_nsec;
+			return after.st_mtim.tv_nsec == before.st_mtim.tv_nsec && after.st_ctim.tv_nsec == before.st_ctim.tv_nsec;
 #endif
 #endif
 		}
@@ -509,10 +509,11 @@ namespace data
 				offset = end + 1;
 			}
 			auto snapshot = builder.Build ();
-			if (reload && !snapshot->GetNumIPv4Ranges () && !snapshot->GetNumIPv6Addresses () &&
-				!snapshot->GetNumRouterHashes ()) return false;
-			if (builder.GetSkippedHostnames () || builder.GetRejectedLines () || builder.GetRangeCapHits () ||
-				builder.GetHashCapHits () || builder.GetAddressCapHits ())
+			if (reload && !snapshot->GetNumIPv4Ranges () && !snapshot->GetNumIPv6Addresses ()
+				&& !snapshot->GetNumRouterHashes ())
+				return false;
+			if (builder.GetSkippedHostnames () || builder.GetRejectedLines () || builder.GetRangeCapHits ()
+				|| builder.GetHashCapHits () || builder.GetAddressCapHits ())
 				LogPrint (eLogWarning, "Blocklist: Skipped hostnames ", builder.GetSkippedHostnames (),
 					", rejected lines ", builder.GetRejectedLines (), ", over capacity ",
 					builder.GetRangeCapHits () + builder.GetHashCapHits () + builder.GetAddressCapHits ());
@@ -524,18 +525,17 @@ namespace data
 	std::shared_ptr<const RegionPolicy> RegionPolicy::Parse (std::string_view table, std::string_view codes)
 	{
 		const auto valid = [] (std::string_view code)
-		{
-			return code.size () == 2 && code.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == code.npos;
-		};
+		{ return code.size () == 2 && code.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == code.npos; };
 		if (codes.empty () || codes.size () > 767 || codes.back () == ',' || table.empty ()
 			|| table.size () > OPERATOR_BLOCKLIST_MAX_FILE_SIZE || table.back () != '\n'
-			|| table.find_first_of ("\r%") != table.npos || table.find ('\0') != table.npos) return {};
+			|| table.find_first_of ("\r%") != table.npos || table.find ('\0') != table.npos)
+			return { };
 		std::unordered_set<std::string_view> excluded;
 		while (!codes.empty ())
 		{
 			const auto comma = codes.find (',');
 			const auto code = codes.substr (0, comma);
-			if (!valid (code) || !excluded.insert (code).second) return {};
+			if (!valid (code) || !excluded.insert (code).second) return { };
 			if (comma == codes.npos) break;
 			codes.remove_prefix (comma + 1);
 		}
@@ -546,31 +546,33 @@ namespace data
 			const auto line = table.substr (0, table.find ('\n'));
 			table.remove_prefix (line.size () + 1);
 			if (line.size () > 64 || line.size () < 7 || line[2] != ' ' || !valid (line.substr (0, 2))
-				|| result->Count () >= 262144) return {};
+				|| result->Count () >= 262144)
+				return { };
 			const auto slash = line.find ('/');
-			if (slash == line.npos || slash <= 3) return {};
+			if (slash == line.npos || slash <= 3) return { };
 			const auto prefix = line.substr (slash + 1);
 			unsigned bits = 0;
 			const auto end = prefix.data () + prefix.size ();
 			auto parsed = std::from_chars (prefix.data (), end, bits);
-			if (parsed.ec != std::errc {} || parsed.ptr != end || !bits) return {};
+			if (parsed.ec != std::errc { } || parsed.ptr != end || !bits) return { };
 			boost::system::error_code ec;
 			const auto address = boost::asio::ip::make_address (std::string (line.substr (3, slash - 3)), ec);
-			if (ec) return {};
+			if (ec) return { };
 			const unsigned width = address.is_v4 () ? 32 : 128;
-			if (bits > width) return {};
-			Range range {};
+			if (bits > width) return { };
+			Range range { };
 			if (address.is_v4 ())
 			{
 				const auto bytes = address.to_v4 ().to_bytes ();
 				std::copy (bytes.begin (), bytes.end (), range.first.begin ());
 			}
-			else range.first = address.to_v6 ().to_bytes ();
+			else
+				range.first = address.to_v6 ().to_bytes ();
 			range.last = range.first;
 			for (auto bit = bits; bit < width; ++bit)
 			{
 				const auto mask = static_cast<uint8_t> (128U >> (bit % 8));
-				if (range.first[bit / 8] & mask) return {};
+				if (range.first[bit / 8] & mask) return { };
 				range.last[bit / 8] |= mask;
 			}
 			const auto code = line.substr (0, 2);
@@ -578,13 +580,13 @@ namespace data
 			unmatched.erase (code);
 			(address.is_v4 () ? result->m_V4 : result->m_V6).push_back (range);
 		}
-		if (!unmatched.empty ()) return {};
+		if (!unmatched.empty ()) return { };
 		for (auto * ranges : { &result->m_V4, &result->m_V6 })
 		{
-			std::sort (ranges->begin (), ranges->end (),
-				[] (const Range & a, const Range & b) { return a.first < b.first; });
+			std::sort (
+				ranges->begin (), ranges->end (), [] (const Range & a, const Range & b) { return a.first < b.first; });
 			for (size_t i = 1; i < ranges->size (); ++i)
-				if ((*ranges)[i].first <= (*ranges)[i - 1].last) return {};
+				if ((*ranges)[i].first <= (*ranges)[i - 1].last) return { };
 			std::erase_if (*ranges, [] (const Range & range) { return !range.excluded; });
 		}
 		return result;
@@ -592,7 +594,7 @@ namespace data
 
 	bool RegionPolicy::Excludes (const boost::asio::ip::address & address) const
 	{
-		Key key {};
+		Key key { };
 		bool v4 = address.is_v4 ();
 		if (v4)
 		{
@@ -615,7 +617,10 @@ namespace data
 		return it != ranges.end () && it->first <= key;
 	}
 
-	std::shared_ptr<const RegionPolicy> GetRegionPolicy () { return g_Regions.Load (); }
+	std::shared_ptr<const RegionPolicy> GetRegionPolicy ()
+	{
+		return g_Regions.Load ();
+	}
 
 	bool LoadRegionPolicy ()
 	{
@@ -630,10 +635,11 @@ namespace data
 		std::string table;
 		if (codes.empty () || digest.size () != 64 || !ReadSource (i2p::fs::DataDirPath ("regions.txt"), table))
 			return false;
-		std::array<unsigned char, 32> hash {};
+		std::array<unsigned char, 32> hash { };
 		unsigned size = 0;
 		if (EVP_Digest (table.data (), table.size (), hash.data (), &size, EVP_sha256 (), nullptr) != 1
-			|| size != hash.size ()) return false;
+			|| size != hash.size ())
+			return false;
 		constexpr std::string_view hex = "0123456789abcdef";
 		for (size_t i = 0; i < hash.size (); ++i)
 			if (digest[2 * i] != hex[hash[i] >> 4] || digest[2 * i + 1] != hex[hash[i] & 15]) return false;
@@ -717,8 +723,7 @@ namespace data
 	{
 		try
 		{
-			if (address.is_unspecified () || address.is_loopback () || address.is_multicast ())
-				return false;
+			if (address.is_unspecified () || address.is_loopback () || address.is_multicast ()) return false;
 			const auto normalized = NormalizeSybilAddress (address);
 			if (!normalized.is_v4 () && !normalized.is_v6 ()) return false;
 			// Project reserved ranges already include private, link-local,
@@ -804,8 +809,7 @@ namespace data
 				accepted = true;
 			}
 		}
-		g_SybilAddressBanCount.store (
-			g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+		g_SybilAddressBanCount.store (g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
 		return accepted;
 	}
 
@@ -819,8 +823,7 @@ namespace data
 		else if (normalized.is_v6 ())
 			removed = g_SybilIpv6Bans.erase (normalized.to_v6 ().to_bytes ()) > 0;
 		if (removed)
-			g_SybilAddressBanCount.store (
-				g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+			g_SybilAddressBanCount.store (g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
 		return removed;
 	}
 
@@ -846,8 +849,7 @@ namespace data
 		}
 		else
 			return false;
-		g_SybilAddressBanCount.store (
-			g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
+		g_SybilAddressBanCount.store (g_SybilIpv4Bans.size () + g_SybilIpv6Bans.size (), std::memory_order_release);
 		return false;
 	}
 

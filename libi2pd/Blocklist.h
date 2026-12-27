@@ -252,7 +252,11 @@ namespace data
 
 	private:
 		using Key = std::array<uint8_t, 16>;
-		struct Range { Key first, last; bool excluded; };
+		struct Range
+		{
+			Key first, last;
+			bool excluded;
+		};
 		std::vector<Range> m_V4, m_V6;
 	};
 
@@ -289,7 +293,7 @@ namespace data
 	 * equality) so automatic blocking never denies the local router.
 	 * No hostname, subnet or DNS lookup is accepted. */
 	bool AddSybilAddressBan (const boost::asio::ip::address & address, uint64_t expiresAtMs,
-		std::span<const boost::asio::ip::address> ownAddresses = std::span<const boost::asio::ip::address> {});
+		std::span<const boost::asio::ip::address> ownAddresses = std::span<const boost::asio::ip::address> { });
 	bool RemoveSybilAddressBan (const boost::asio::ip::address & address);
 	bool IsSybilAddressBanned (const boost::asio::ip::address & address);
 	/// Lock-free hint used by selection fast paths; true while the

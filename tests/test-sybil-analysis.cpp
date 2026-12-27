@@ -78,8 +78,7 @@ Ipv4Bytes V4 (uint8_t a, uint8_t b, uint8_t c, uint8_t d)
 
 Ipv6Bytes V6Base ()
 {
-	return { 0x20, 0x01, 0x0d, 0xb8, 0x00, 0x01, 0x00, 0x02,
-		0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x06 };
+	return { 0x20, 0x01, 0x0d, 0xb8, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x00, 0x05, 0x00, 0x06 };
 }
 
 SybilAnalysisRequest BaseRequest ()
@@ -410,7 +409,7 @@ void TestOurIpProximity ()
 	{
 		// Java skips ::1 and 64:ff9b::/96 in IPv6 extraction.
 		SybilAnalysisRequest request = BaseRequest ();
-		Ipv6Bytes localhost {};
+		Ipv6Bytes localhost { };
 		localhost[15] = 1;
 		request.localIpv6 = localhost;
 		SybilRouterFacts router = Router (MakeHash (0x10, 0));
@@ -419,7 +418,7 @@ void TestOurIpProximity ()
 		const SybilReport report = AnalyzeSybil (request, routers);
 		assert (FindEntry (report, router.hash) == nullptr);
 
-		Ipv6Bytes nat64 {};
+		Ipv6Bytes nat64 { };
 		nat64[1] = 0x64;
 		nat64[2] = 0xff;
 		nat64[3] = 0x9b;
@@ -462,16 +461,14 @@ void TestPairDistance ()
 	{
 		SybilAnalysisRequest request = BaseRequest ();
 		std::vector<SybilRouterFacts> routers;
-		for (uint8_t i = 0; i < 7; ++i)
-			routers.push_back (Router (MakeHash (0x00, i)));
+		for (uint8_t i = 0; i < 7; ++i) routers.push_back (Router (MakeHash (0x00, i)));
 		const SybilReport report = AnalyzeSybil (request, routers);
 		assert (report.pairCount == SYBIL_PAIR_MAX);
 		size_t reasonCount = 0;
 		for (const auto & entry : report.entries)
 		{
 			reasonCount += entry.reasons.size ();
-			for (const auto & reason : entry.reasons)
-				assert (reason.find ("Very close") != std::string::npos);
+			for (const auto & reason : entry.reasons) assert (reason.find ("Very close") != std::string::npos);
 		}
 		assert (reasonCount == 2 * SYBIL_PAIR_MAX);
 
@@ -661,8 +658,7 @@ void TestHardCaps ()
 		request.includeAll = true;
 		std::vector<SybilRouterFacts> routers;
 		routers.reserve (SYBIL_MAX_ROUTERS + 1);
-		for (size_t i = 0; i <= SYBIL_MAX_ROUTERS; ++i)
-			routers.push_back (Router (MakeIndexedHash (i), false, true));
+		for (size_t i = 0; i <= SYBIL_MAX_ROUTERS; ++i) routers.push_back (Router (MakeIndexedHash (i), false, true));
 		const SybilReport report = AnalyzeSybil (request, routers);
 		assert (report.inputTruncated);
 		assert (report.analyzedRouters == SYBIL_MAX_ROUTERS);
@@ -703,8 +699,7 @@ void TestHardCaps ()
 			destination.hash = MakeIndexedHash (i + 1000);
 			destination.routingKeyToday = closeKey;
 			destination.routingKeyTomorrow = MakeHash (0xFF, 0);
-			destination.label = i == 0 ? std::string ("<a href=\"x\">bad")
-				: std::string (200, 'A');
+			destination.label = i == 0 ? std::string ("<a href=\"x\">bad") : std::string (200, 'A');
 			request.localDestinations.push_back (std::move (destination));
 		}
 		const std::vector<SybilRouterFacts> routers { router };
@@ -844,8 +839,7 @@ void TestProfilePoints ()
 		router.lookupEvents = 100;
 		const std::vector<SybilRouterFacts> routers { router };
 		const SybilReport report = AnalyzeSybil (request, routers);
-		assert (Near (PointsFor (report, router.hash),
-			expectedNewPoints (1) + SYBIL_POINTS_BANLIST + 10.0));
+		assert (Near (PointsFor (report, router.hash), expectedNewPoints (1) + SYBIL_POINTS_BANLIST + 10.0));
 		const SybilEntry * entry = FindEntry (report, router.hash);
 		assert (entry != nullptr);
 		assert (HasReasonContaining (*entry, "Runtime banned"));
@@ -856,7 +850,13 @@ void TestProfilePoints ()
 	// Failed lookup rate: events == 0, exactly 40%, just above 40% and
 	// 100%. Reasons remain bounded plain text.
 	{
-		struct Case { uint32_t failures; uint32_t events; bool expect; double expected; };
+		struct Case
+		{
+			uint32_t failures;
+			uint32_t events;
+			bool expect;
+			double expected;
+		};
 		const Case cases[] = {
 			{ 0, 0, false, 0.0 },
 			{ 4, 10, false, 0.0 }, // avg == 40
@@ -901,8 +901,7 @@ void TestProfilePoints ()
 		const std::vector<SybilRouterFacts> routers { full, half };
 		const SybilReport report = AnalyzeSybil (request, routers);
 		assert (Near (PointsFor (report, full.hash), 10.0));
-		const double avg = 100.0 * static_cast<double> (half.lookupFailures)
-			/ static_cast<double> (half.lookupEvents);
+		const double avg = 100.0 * static_cast<double> (half.lookupFailures) / static_cast<double> (half.lookupEvents);
 		assert (Near (PointsFor (report, half.hash), (avg - 40.0) / 6.0));
 		assert (std::isfinite (PointsFor (report, half.hash)));
 	}
@@ -937,16 +936,15 @@ void TestReasonSanitization ()
 {
 	std::string controls = "a";
 	controls.push_back ('\0');
-	controls += "b\r\nc\x1f" "d";
+	controls += "b\r\nc\x1f"
+				"d";
 	controls.push_back ('\x7f');
 	controls += "e";
 	const std::string cleaned = SanitizeSybilReason (controls);
 	assert (cleaned == "a b  c d e");
-	for (char ch : cleaned)
-		assert (ch >= 0x20 && ch != 0x7f);
+	for (char ch : cleaned) assert (ch >= 0x20 && ch != 0x7f);
 
-	const std::string bidi
-		= "x\xE2\x80\xAEy\xE2\x81\xA6z\xD8\x9Cq\xC2\x85w\xEF\xBB\xBFv";
+	const std::string bidi = "x\xE2\x80\xAEy\xE2\x81\xA6z\xD8\x9Cq\xC2\x85w\xEF\xBB\xBFv";
 	assert (SanitizeSybilReason (bidi) == "xyzq wv");
 
 	assert (SanitizeSybilReason ("a\xFF") == "a_");
@@ -960,8 +958,7 @@ void TestReasonSanitization ()
 	splitLimit += "\xC3\xA9";
 	const std::string truncated = SanitizeSybilReason (splitLimit);
 	assert (truncated.size () == 159);
-	assert (SanitizeSybilReason (std::string (200, 'A')).size ()
-		== SYBIL_MAX_REASON_LENGTH);
+	assert (SanitizeSybilReason (std::string (200, 'A')).size () == SYBIL_MAX_REASON_LENGTH);
 }
 } // namespace
 

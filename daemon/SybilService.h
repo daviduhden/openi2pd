@@ -78,19 +78,16 @@ namespace daemon
 	/// Runs the pure analyzer on a worker thread. The callback must be
 	/// self-contained and must not access daemon state after Stop()
 	/// joins the worker. Returning nullopt reports a failed run.
-	using SybilAnalyzerFunction
-		= std::function<std::optional<i2p::data::SybilReport> (bool includeAll)>;
+	using SybilAnalyzerFunction = std::function<std::optional<i2p::data::SybilReport> (bool includeAll)>;
 
 	/// Applies optional timed bans for report entries at or above the
 	/// report threshold. It must not resolve hostnames. Called only
 	/// while the service is running and not stopped.
-	using SybilBlockFunction
-		= std::function<void (const i2p::data::SybilReport &, uint64_t nowMs, uint64_t blockMs)>;
+	using SybilBlockFunction = std::function<void (const i2p::data::SybilReport &, uint64_t nowMs, uint64_t blockMs)>;
 
 	/// Persists a successful analysis report when configured. Invoked on
 	/// the worker only after analysis and only when not stopped.
-	using SybilReportPersistFunction
-		= std::function<void (const i2p::data::SybilReport &)>;
+	using SybilReportPersistFunction = std::function<void (const i2p::data::SybilReport &)>;
 
 	/// Persists accepted blocklist additions after opt-in blocking.
 	/// Invoked on the worker only after successful blocking and only
@@ -101,10 +98,8 @@ namespace daemon
 	class SybilService
 	{
 	public:
-		explicit SybilService (SybilAnalyzerFunction analyzer,
-			SybilBlockFunction blocker = {},
-			SybilReportPersistFunction reportPersist = {},
-			SybilBlocklistPersistFunction blocklistPersist = {});
+		explicit SybilService (SybilAnalyzerFunction analyzer, SybilBlockFunction blocker = { },
+			SybilReportPersistFunction reportPersist = { }, SybilBlocklistPersistFunction blocklistPersist = { });
 		~SybilService ();
 
 		SybilService (const SybilService &) = delete;
@@ -114,8 +109,7 @@ namespace daemon
 		/// and start the worker when enabled. `uptimeMs` applies the Java
 		/// minimum-uptime delay; `nowMs` additionally resumes the
 		/// persisted report cadence without resetting it.
-		void Start (const SybilServiceConfig & config, uint64_t uptimeMs,
-			uint64_t nowMs);
+		void Start (const SybilServiceConfig & config, uint64_t uptimeMs, uint64_t nowMs);
 		/// Request worker termination and join it. Idempotent.
 		void Stop ();
 
@@ -129,15 +123,12 @@ namespace daemon
 		static uint64_t ClampIntervalMs (uint64_t requestedMs);
 		static uint64_t ClampBlockMs (uint64_t requestedMs);
 		/// Base startup delay from initialDelayMs and minimum uptime.
-		static uint64_t ComputeInitialDelayMs (const SybilServiceConfig & config,
-			uint64_t uptimeMs);
+		static uint64_t ComputeInitialDelayMs (const SybilServiceConfig & config, uint64_t uptimeMs);
 		/// Startup delay including a resumed persisted report cadence:
 		/// max(base delay, latestPersistedReportMs + interval - nowMs).
-		static uint64_t ComputeInitialDelayMs (const SybilServiceConfig & config,
-			uint64_t uptimeMs, uint64_t nowMs);
+		static uint64_t ComputeInitialDelayMs (const SybilServiceConfig & config, uint64_t uptimeMs, uint64_t nowMs);
 		/// Explicit alias of the persisted-cadence delay helper.
-		static uint64_t ComputeScheduledDelayMs (const SybilServiceConfig & config,
-			uint64_t uptimeMs, uint64_t nowMs);
+		static uint64_t ComputeScheduledDelayMs (const SybilServiceConfig & config, uint64_t uptimeMs, uint64_t nowMs);
 
 	private:
 		void Run ();
@@ -154,7 +145,7 @@ namespace daemon
 		std::jthread m_Thread;
 		SybilServiceConfig m_Config;
 		std::optional<i2p::data::SybilReport> m_Report;
-		std::chrono::steady_clock::time_point m_NextRun {};
+		std::chrono::steady_clock::time_point m_NextRun { };
 		uint64_t m_LastRunTimeMs = 0;
 		uint64_t m_Generation = 0;
 		bool m_Stopped = true;

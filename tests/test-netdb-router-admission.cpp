@@ -87,7 +87,7 @@ struct NetDbLifecycleTestAccess
 		std::list<std::string> removals;
 		const bool removed = database.RemoveForPressure (candidate, 0, removals);
 		assert (removed ? removals.size () == 1 && removals.front () == candidate->GetIdentHash ().ToBase64 ()
-			: removals.empty ());
+						: removals.empty ());
 		return removed;
 	}
 };
@@ -147,9 +147,8 @@ void AppendParam (std::string & out, std::string_view key, std::string_view valu
 }
 
 // A storage-only descriptor or a selectable SSU2 peer.
-std::vector<uint8_t> BuildRouterInfo (
-	const PrivateKeys & keys, uint64_t published, const char * caps, bool withAddress = false,
-	std::string_view host = "8.8.8.8", std::string_view version = "2.14.0")
+std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, uint64_t published, const char * caps,
+	bool withAddress = false, std::string_view host = "8.8.8.8", std::string_view version = "2.14.0")
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, published);
@@ -352,8 +351,8 @@ void TestRouterInfoStoreCap ()
 	victim->SetUpdated (false);
 	assert (!Access::Evict (database, victim));
 	Access::SetReseeding (database, false);
-	auto successor = std::make_shared<RouterInfo> (
-		netdb.NewRouterInfoBuffer (newer.data (), newer.size ()), newer.size ());
+	auto successor
+		= std::make_shared<RouterInfo> (netdb.NewRouterInfoBuffer (newer.data (), newer.size ()), newer.size ());
 	Access::InsertStored (database, successor);
 	assert (!Access::Evict (database, victim));
 	assert (!Access::Evict (database, successor));
@@ -518,7 +517,8 @@ void TestSelectionDoesNotLoadProfiles ()
 	SetRouterProfileLoadObserverForTesting (nullptr);
 	auto addPeer = [&] (std::string_view host)
 	{
-		auto pair = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		auto pair
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 		auto hash = pair.GetPublic ()->GetIdentHash ();
 		auto wire = BuildRouterInfo (pair, now, "O", true, host);
 		assert (database.AddRouterInfo (hash, wire.data (), wire.size ()));
@@ -566,7 +566,8 @@ void TestStoreTargetPredicateAndSelection ()
 		return router;
 	};
 	auto ed = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
-	auto edOld = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto edOld
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	auto dsa = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_DSA_SHA1, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	auto elg = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL);
 	auto p256 = PrivateKeys::CreateRandomKeys (
@@ -576,8 +577,7 @@ void TestStoreTargetPredicateAndSelection ()
 	auto dsaRouter = make (dsa, "2.14.0");
 	auto elgRouter = make (elg, "2.14.0");
 	auto p256Router = make (p256, "2.14.0");
-	for (auto kind : { StoreTargetKind::RouterInfo, StoreTargetKind::LeaseSet2,
-			 StoreTargetKind::EncryptedLeaseSet2 })
+	for (auto kind : { StoreTargetKind::RouterInfo, StoreTargetKind::LeaseSet2, StoreTargetKind::EncryptedLeaseSet2 })
 	{
 		assert (IsUsableStoreTarget (*valid, kind));
 		assert (IsUsableStoreTarget (*elgRouter, kind));
@@ -601,15 +601,13 @@ void TestStoreTargetPredicateAndSelection ()
 	std::unordered_set<IdentHash> rawExcluded, filteredExcluded;
 	auto raw = database.GetClosestFloodfills (target, 3, rawExcluded, false, std::nullopt);
 	const auto contains = [] (const auto & entries, const IdentHash & hash)
-	{
-		return std::find (entries.begin (), entries.end (), hash) != entries.end ();
-	};
+	{ return std::find (entries.begin (), entries.end (), hash) != entries.end (); };
 	const auto validHash = valid->GetIdentHash ();
 	const auto oldHash = old->GetIdentHash ();
 	const auto dsaHash = dsaRouter->GetIdentHash ();
 	assert (raw.size () == 3 && contains (raw, validHash) && contains (raw, oldHash) && contains (raw, dsaHash));
-	auto filtered = database.GetClosestFloodfills (
-		target, 3, filteredExcluded, false, StoreTargetKind::EncryptedLeaseSet2);
+	auto filtered
+		= database.GetClosestFloodfills (target, 3, filteredExcluded, false, StoreTargetKind::EncryptedLeaseSet2);
 	assert (filtered.size () == 1 && filtered.front () == validHash);
 }
 
@@ -630,8 +628,7 @@ void TestDatabaseStoreSourceClassification ()
 		== Source::UnsolicitedPublication);
 	// A matched lookup reply bypasses pdrop even with a token or tunnel.
 	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Direct, 0, true) == Source::LookupReply);
-	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Tunnel, 0x1234, true)
-		== Source::LookupReply);
+	assert (ClassifyRouterInfoDatabaseStoreSource (DatabaseStoreOrigin::Tunnel, 0x1234, true) == Source::LookupReply);
 	assert (ResolveRouterInfoStoreSource (Source::UnsolicitedPublication, false) == Source::UnsolicitedPublication);
 	assert (ResolveRouterInfoStoreSource (Source::UnsolicitedPublication, true) == Source::Update);
 	assert (ResolveRouterInfoStoreSource (Source::LookupReply, false) == Source::LookupReply);

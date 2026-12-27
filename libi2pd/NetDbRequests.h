@@ -88,7 +88,11 @@ namespace data
 		uint64_t Hits () const { return m_Hits.load (std::memory_order_relaxed); }
 
 	private:
-		struct Entry { Clock::time_point until; unsigned misses; };
+		struct Entry
+		{
+			Clock::time_point until;
+			unsigned misses;
+		};
 		std::unordered_map<IdentHash, Entry> m_Entries;
 		std::atomic<size_t> m_Size { 0 };
 		std::atomic<uint64_t> m_Hits { 0 };
@@ -186,8 +190,8 @@ namespace data
 		/// `responder` is the authenticated direct Store sender when
 		/// known; unknown/ambiguous multi-peer completions never guess
 		/// a peer for profile accounting.
-		void RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r,
-			std::optional<IdentHash> responder = std::nullopt);
+		void RequestComplete (
+			const IdentHash & ident, std::shared_ptr<RouterInfo> r, std::optional<IdentHash> responder = std::nullopt);
 		/// Thread-safe snapshot used by DatabaseStore source classification.
 		/// An active RouterInfo lookup makes a matching store a reply.
 		bool IsPendingRouterInfoLookup (const IdentHash & ident) const;
@@ -223,8 +227,7 @@ namespace data
 		void RefreshOneRouter ();
 		// Test sufficiency only at a new pass. Hidden or offline
 		// intervals must not consume the initial refresh.
-		template<typename Predicate>
-		bool RefreshDue (uint64_t now, bool online, bool hidden, Predicate sufficient)
+		template <typename Predicate> bool RefreshDue (uint64_t now, bool online, bool hidden, Predicate sufficient)
 		{
 			if (!online || hidden || now < m_NextRefreshMs) return false;
 			if (!m_RefreshQueue.empty () || !m_Refreshed || !sufficient ()) return true;

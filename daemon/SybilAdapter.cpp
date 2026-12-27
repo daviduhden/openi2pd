@@ -57,8 +57,7 @@ namespace daemon
 
 		uint64_t EffectiveNowMs (uint64_t nowMs)
 		{
-			return nowMs ? nowMs : static_cast<uint64_t> (
-				i2p::util::GetMillisecondsSinceEpoch ());
+			return nowMs ? nowMs : static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ());
 		}
 
 		// Direct mode may legitimately have no sybil-analysis directory
@@ -86,8 +85,8 @@ namespace daemon
 			return boost::asio::ip::address_v4 (v4);
 		}
 
-		bool ContainsAddress (const std::vector<boost::asio::ip::address> & addresses,
-			const boost::asio::ip::address & candidate)
+		bool ContainsAddress (
+			const std::vector<boost::asio::ip::address> & addresses, const boost::asio::ip::address & candidate)
 		{
 			return std::ranges::find (addresses, candidate) != addresses.end ();
 		}
@@ -106,16 +105,14 @@ namespace daemon
 					{
 						if (!address || address->host.is_unspecified ()) continue;
 						const auto normalized = NormalizeSybilAddress (address->host);
-						if (!ContainsAddress (ownAddresses, normalized))
-							ownAddresses.push_back (normalized);
+						if (!ContainsAddress (ownAddresses, normalized)) ownAddresses.push_back (normalized);
 					}
 				}
 			}
 			return ownAddresses;
 		}
 
-		i2p::data::SybilBlocklistKey MakeSybilBlocklistKey (
-			const boost::asio::ip::address & address)
+		i2p::data::SybilBlocklistKey MakeSybilBlocklistKey (const boost::asio::ip::address & address)
 		{
 			i2p::data::SybilBlocklistKey key;
 			if (address.is_v4 ())
@@ -135,11 +132,8 @@ namespace daemon
 
 		int64_t ClampRecordExpiry (uint64_t expiresAtMs)
 		{
-			const uint64_t maximum = static_cast<uint64_t> (
-				std::numeric_limits<int64_t>::max ());
-			return expiresAtMs > maximum
-				? std::numeric_limits<int64_t>::max ()
-				: static_cast<int64_t> (expiresAtMs);
+			const uint64_t maximum = static_cast<uint64_t> (std::numeric_limits<int64_t>::max ());
+			return expiresAtMs > maximum ? std::numeric_limits<int64_t>::max () : static_cast<int64_t> (expiresAtMs);
 		}
 
 		i2p::data::SybilVersion ParseVersionText (std::string_view text)
@@ -151,7 +145,8 @@ namespace daemon
 			while (offset <= text.size () && part < 3)
 			{
 				const auto dot = text.find ('.', offset);
-				const auto token = text.substr (offset, dot == std::string_view::npos ? std::string_view::npos : dot - offset);
+				const auto token
+					= text.substr (offset, dot == std::string_view::npos ? std::string_view::npos : dot - offset);
 				if (token.empty ()) return result;
 				uint32_t value = 0;
 				for (const char ch : token)
@@ -172,18 +167,19 @@ namespace daemon
 		{
 			switch (status)
 			{
-				case i2p::data::FamilyVerificationStatus::NoFamily: return i2p::data::SybilFamilyStatus::NoFamily;
-				case i2p::data::FamilyVerificationStatus::NoSignature: return i2p::data::SybilFamilyStatus::NoSignature;
-				case i2p::data::FamilyVerificationStatus::UnknownFamily: return i2p::data::SybilFamilyStatus::UnknownFamily;
-				case i2p::data::FamilyVerificationStatus::VerifiedKnownKey: return i2p::data::SybilFamilyStatus::VerifiedKnownKey;
-				case i2p::data::FamilyVerificationStatus::BadSignature: return i2p::data::SybilFamilyStatus::BadSignature;
-				case i2p::data::FamilyVerificationStatus::UnsupportedKey: return i2p::data::SybilFamilyStatus::UnsupportedKey;
+			case i2p::data::FamilyVerificationStatus::NoFamily: return i2p::data::SybilFamilyStatus::NoFamily;
+			case i2p::data::FamilyVerificationStatus::NoSignature: return i2p::data::SybilFamilyStatus::NoSignature;
+			case i2p::data::FamilyVerificationStatus::UnknownFamily: return i2p::data::SybilFamilyStatus::UnknownFamily;
+			case i2p::data::FamilyVerificationStatus::VerifiedKnownKey:
+				return i2p::data::SybilFamilyStatus::VerifiedKnownKey;
+			case i2p::data::FamilyVerificationStatus::BadSignature: return i2p::data::SybilFamilyStatus::BadSignature;
+			case i2p::data::FamilyVerificationStatus::UnsupportedKey:
+				return i2p::data::SybilFamilyStatus::UnsupportedKey;
 			}
 			return i2p::data::SybilFamilyStatus::UnknownFamily;
 		}
 
-		void ExtractAddresses (const i2p::data::RouterInfo & router,
-			std::optional<std::array<uint8_t, 4>> & ipv4,
+		void ExtractAddresses (const i2p::data::RouterInfo & router, std::optional<std::array<uint8_t, 4>> & ipv4,
 			std::optional<std::array<uint8_t, 16>> & ipv6)
 		{
 			auto addresses = router.GetAddresses ();
@@ -199,7 +195,7 @@ namespace daemon
 				else if (!ipv6 && address->host.is_v6 ())
 				{
 					const auto bytes = address->host.to_v6 ().to_bytes ();
-					std::array<uint8_t, 16> value {};
+					std::array<uint8_t, 16> value { };
 					std::copy (bytes.begin (), bytes.end (), value.begin ());
 					ipv6 = value;
 				}
@@ -216,10 +212,8 @@ namespace daemon
 			return version;
 		}
 
-		void ApplySybilBlockingCore (const i2p::data::SybilReport & report,
-			uint64_t nowMs, uint64_t blockMs,
-			std::vector<i2p::data::SybilBlocklistRecord> * accepted,
-			size_t & hashApplied, size_t & addressApplied)
+		void ApplySybilBlockingCore (const i2p::data::SybilReport & report, uint64_t nowMs, uint64_t blockMs,
+			std::vector<i2p::data::SybilBlocklistRecord> * accepted, size_t & hashApplied, size_t & addressApplied)
 		{
 			hashApplied = 0;
 			addressApplied = 0;
@@ -310,16 +304,14 @@ namespace daemon
 		i2p::config::GetOption ("sybil.retentionhours", retentionHours);
 		i2p::config::GetOption ("sybil.loadblocklist", config.loadBlocklist);
 		i2p::config::GetOption ("sybil.persistblocklist", config.persistBlocklist);
-		config.intervalMs = SybilService::ClampIntervalMs (
-			static_cast<uint64_t> (frequencyHours) * MILLISECONDS_PER_HOUR);
+		config.intervalMs
+			= SybilService::ClampIntervalMs (static_cast<uint64_t> (frequencyHours) * MILLISECONDS_PER_HOUR);
 		config.enabled = config.intervalMs != 0;
-		config.blockMs = SybilService::ClampBlockMs (
-			static_cast<uint64_t> (blockHours) * MILLISECONDS_PER_HOUR);
+		config.blockMs = SybilService::ClampBlockMs (static_cast<uint64_t> (blockHours) * MILLISECONDS_PER_HOUR);
 		config.retentionMs = retentionHours > 0
 			? static_cast<int64_t> (
-				static_cast<uint64_t> (
-					std::clamp<uint32_t> (retentionHours, 1, MAX_RETENTION_HOURS))
-				* MILLISECONDS_PER_HOUR)
+				  static_cast<uint64_t> (std::clamp<uint32_t> (retentionHours, 1, MAX_RETENTION_HOURS))
+				  * MILLISECONDS_PER_HOUR)
 			: 0;
 		config.minUptimeMs = 75ULL * 60 * 1000;
 		config.initialDelayMs = 15ULL * 1000;
@@ -327,8 +319,8 @@ namespace daemon
 		return config;
 	}
 
-	std::optional<i2p::data::SybilReport> RunSybilAnalysis (bool includeAll,
-		const SybilServiceConfig & config, uint64_t nowMs)
+	std::optional<i2p::data::SybilReport> RunSybilAnalysis (
+		bool includeAll, const SybilServiceConfig & config, uint64_t nowMs)
 	{
 		auto selfInfo = i2p::context.GetRouterInfoSnapshot ();
 		if (!selfInfo) return std::nullopt;
@@ -388,46 +380,38 @@ namespace daemon
 		return i2p::data::AnalyzeSybil (request, facts);
 	}
 
-	std::optional<i2p::data::SybilReport> RunSybilAnalysis (bool includeAll,
-		const SybilServiceConfig & config)
+	std::optional<i2p::data::SybilReport> RunSybilAnalysis (bool includeAll, const SybilServiceConfig & config)
 	{
-		return RunSybilAnalysis (includeAll, config,
-			static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+		return RunSybilAnalysis (includeAll, config, static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
 	}
 
-	size_t ApplySybilBlocking (const i2p::data::SybilReport & report,
-		uint64_t nowMs, uint64_t blockMs)
+	size_t ApplySybilBlocking (const i2p::data::SybilReport & report, uint64_t nowMs, uint64_t blockMs)
 	{
 		size_t hashApplied = 0;
 		size_t addressApplied = 0;
-		ApplySybilBlockingCore (report, nowMs, blockMs, nullptr,
-			hashApplied, addressApplied);
+		ApplySybilBlockingCore (report, nowMs, blockMs, nullptr, hashApplied, addressApplied);
 		// Report aggregate counts only: never log address operands,
 		// router hashes or RouterInfo contents.
 		if (hashApplied || addressApplied)
-			LogPrint (eLogWarning, "Sybil: Applied ", hashApplied, " timed hash ban(s), ",
-				addressApplied, " timed address ban(s)");
+			LogPrint (eLogWarning, "Sybil: Applied ", hashApplied, " timed hash ban(s), ", addressApplied,
+				" timed address ban(s)");
 		return hashApplied + addressApplied;
 	}
 
-	size_t ApplySybilBlocking (const i2p::data::SybilReport & report,
-		uint64_t nowMs, uint64_t blockMs,
+	size_t ApplySybilBlocking (const i2p::data::SybilReport & report, uint64_t nowMs, uint64_t blockMs,
 		std::vector<i2p::data::SybilBlocklistRecord> & accepted)
 	{
 		size_t hashApplied = 0;
 		size_t addressApplied = 0;
-		ApplySybilBlockingCore (report, nowMs, blockMs, &accepted,
-			hashApplied, addressApplied);
+		ApplySybilBlockingCore (report, nowMs, blockMs, &accepted, hashApplied, addressApplied);
 		if (hashApplied || addressApplied)
-			LogPrint (eLogWarning, "Sybil: Applied ", hashApplied, " timed hash ban(s), ",
-				addressApplied, " timed address ban(s)");
+			LogPrint (eLogWarning, "Sybil: Applied ", hashApplied, " timed hash ban(s), ", addressApplied,
+				" timed address ban(s)");
 		return hashApplied + addressApplied;
 	}
 
-	SybilBlocklistApplyResult ApplySybilBlocklistRecords (
-		std::span<const i2p::data::SybilBlocklistRecord> records,
-		uint64_t nowMs,
-		std::span<const boost::asio::ip::address> ownAddresses)
+	SybilBlocklistApplyResult ApplySybilBlocklistRecords (std::span<const i2p::data::SybilBlocklistRecord> records,
+		uint64_t nowMs, std::span<const boost::asio::ip::address> ownAddresses)
 	{
 		SybilBlocklistApplyResult result;
 		const uint64_t effectiveNow = EffectiveNowMs (nowMs);
@@ -444,15 +428,13 @@ namespace daemon
 				++result.invalid;
 				continue;
 			}
-			if (kind != i2p::data::SybilBlocklistKeyKind::Ipv4
-				&& kind != i2p::data::SybilBlocklistKeyKind::Ipv6
+			if (kind != i2p::data::SybilBlocklistKeyKind::Ipv4 && kind != i2p::data::SybilBlocklistKeyKind::Ipv6
 				&& kind != i2p::data::SybilBlocklistKeyKind::RouterHash)
 			{
 				++result.invalid;
 				continue;
 			}
-			if (record.expiresAtMs <= 0
-				|| static_cast<uint64_t> (record.expiresAtMs) <= effectiveNow)
+			if (record.expiresAtMs <= 0 || static_cast<uint64_t> (record.expiresAtMs) <= effectiveNow)
 			{
 				++result.expired;
 				continue;
@@ -494,15 +476,19 @@ namespace daemon
 			return result;
 		}
 		const uint64_t effectiveNow = EffectiveNowMs (nowMs);
-		enum class ReadState { Failed, Absent, Parsed };
+		enum class ReadState
+		{
+			Failed,
+			Absent,
+			Parsed
+		};
 		ReadState state = ReadState::Failed;
 		std::vector<i2p::data::SybilBlocklistRecord> records;
 		i2p::data::SybilBlocklistParseStats parseStats;
 		try
 		{
 			const std::string selector (i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR);
-			i2p::fs::ReadPrivateLeaf (selector.c_str (),
-				i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX,
+			i2p::fs::ReadPrivateLeaf (selector.c_str (), i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX,
 				[&] (std::string_view bytes) -> bool
 				{
 					if (bytes == i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT)
@@ -510,8 +496,7 @@ namespace daemon
 						state = ReadState::Absent;
 						return true;
 					}
-					if (i2p::data::ParseSybilBlocklist (
-						bytes, effectiveNow, records, &parseStats))
+					if (i2p::data::ParseSybilBlocklist (bytes, effectiveNow, records, &parseStats))
 						state = ReadState::Parsed;
 					return true;
 				});
@@ -519,8 +504,7 @@ namespace daemon
 		catch (...)
 		{
 			// Count-only diagnostics: never log blocklist operands.
-			LogPrint (eLogWarning,
-				"Sybil: Persisted blocklist read failed closed");
+			LogPrint (eLogWarning, "Sybil: Persisted blocklist read failed closed");
 			result.ioFailed = true;
 			return result;
 		}
@@ -531,48 +515,37 @@ namespace daemon
 		}
 		if (state != ReadState::Parsed)
 		{
-			LogPrint (eLogWarning,
-				"Sybil: Persisted blocklist rejected; applying nothing");
+			LogPrint (eLogWarning, "Sybil: Persisted blocklist rejected; applying nothing");
 			result.ioFailed = true;
 			return result;
 		}
 		const auto ownAddresses = CollectOwnSybilAddresses ();
 		const std::span<const boost::asio::ip::address> ownSpan (ownAddresses);
-		const auto applied = ApplySybilBlocklistRecords (
-			records, effectiveNow, ownSpan);
+		const auto applied = ApplySybilBlocklistRecords (records, effectiveNow, ownSpan);
 		result.hashesApplied = applied.hashesApplied;
 		result.addressesApplied = applied.addressesApplied;
-		result.skipped = parseStats.skippedLines
-			+ parseStats.hostnameSkipped + applied.skipped;
+		result.skipped = parseStats.skippedLines + parseStats.hostnameSkipped + applied.skipped;
 		result.expired = parseStats.expiredEntries + applied.expired;
 		result.invalid = parseStats.invalidKeys + applied.invalid;
-		LogPrint (eLogInfo, "Sybil: Loaded persisted blocklist: ",
-			result.hashesApplied, " hash ban(s), ",
-			result.addressesApplied, " address ban(s), ",
-			result.skipped, " skipped, ", result.expired, " expired, ",
+		LogPrint (eLogInfo, "Sybil: Loaded persisted blocklist: ", result.hashesApplied, " hash ban(s), ",
+			result.addressesApplied, " address ban(s), ", result.skipped, " skipped, ", result.expired, " expired, ",
 			result.invalid, " invalid");
 		return result;
 	}
 
-	bool BuildMergedSybilBlocklistDocument (std::string_view existingText,
-		uint64_t nowMs,
-		std::span<const i2p::data::SybilBlocklistRecord> additions,
-		std::string & serialized)
+	bool BuildMergedSybilBlocklistDocument (std::string_view existingText, uint64_t nowMs,
+		std::span<const i2p::data::SybilBlocklistRecord> additions, std::string & serialized)
 	{
 		serialized.clear ();
 		const uint64_t effectiveNow = EffectiveNowMs (nowMs);
 		std::vector<i2p::data::SybilBlocklistRecord> existing;
 		i2p::data::SybilBlocklistParseStats stats;
-		if (!i2p::data::ParseSybilBlocklist (
-			existingText, effectiveNow, existing, &stats))
-			return false;
+		if (!i2p::data::ParseSybilBlocklist (existingText, effectiveNow, existing, &stats)) return false;
 		// Refuse to rewrite a file containing lines this build cannot
 		// represent; only expired lines are dropped by the grace filter.
-		if (stats.skippedLines || stats.hostnameSkipped || stats.invalidKeys)
-			return false;
+		if (stats.skippedLines || stats.hostnameSkipped || stats.invalidKeys) return false;
 		std::vector<i2p::data::SybilBlocklistRecord> merged;
-		if (!i2p::data::MergeSybilBlocklist (existing, additions, merged))
-			return false;
+		if (!i2p::data::MergeSybilBlocklist (existing, additions, merged)) return false;
 		if (!i2p::data::FormatSybilBlocklist (merged, serialized))
 		{
 			serialized.clear ();
@@ -581,22 +554,23 @@ namespace daemon
 		return true;
 	}
 
-	bool PersistSybilBlocklistAdditions (
-		std::span<const i2p::data::SybilBlocklistRecord> additions,
-		uint64_t nowMs)
+	bool PersistSybilBlocklistAdditions (std::span<const i2p::data::SybilBlocklistRecord> additions, uint64_t nowMs)
 	{
 		if (additions.empty ()) return true;
-		enum class ReadState { Failed, Absent, Present };
-		ReadState state = IsDirectSybilBlocklistAbsent ()
-			? ReadState::Absent : ReadState::Failed;
+		enum class ReadState
+		{
+			Failed,
+			Absent,
+			Present
+		};
+		ReadState state = IsDirectSybilBlocklistAbsent () ? ReadState::Absent : ReadState::Failed;
 		std::string existing;
 		try
 		{
 			if (state != ReadState::Absent)
 			{
 				const std::string selector (i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR);
-				i2p::fs::ReadPrivateLeaf (selector.c_str (),
-					i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX,
+				i2p::fs::ReadPrivateLeaf (selector.c_str (), i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX,
 					[&] (std::string_view bytes) -> bool
 					{
 						if (bytes == i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT)
@@ -612,43 +586,36 @@ namespace daemon
 		}
 		catch (...)
 		{
-			LogPrint (eLogWarning,
-				"Sybil: Persisted blocklist read failed; refusing overwrite");
+			LogPrint (eLogWarning, "Sybil: Persisted blocklist read failed; refusing overwrite");
 			return false;
 		}
 		if (state == ReadState::Failed)
 		{
-			LogPrint (eLogWarning,
-				"Sybil: Persisted blocklist unavailable; refusing overwrite");
+			LogPrint (eLogWarning, "Sybil: Persisted blocklist unavailable; refusing overwrite");
 			return false;
 		}
 		const uint64_t effectiveNow = EffectiveNowMs (nowMs);
-		const std::string_view existingText = state == ReadState::Present
-			? std::string_view (existing) : std::string_view ();
+		const std::string_view existingText
+			= state == ReadState::Present ? std::string_view (existing) : std::string_view ();
 		std::string serialized;
-		if (!BuildMergedSybilBlocklistDocument (
-			existingText, effectiveNow, additions, serialized))
+		if (!BuildMergedSybilBlocklistDocument (existingText, effectiveNow, additions, serialized))
 		{
-			LogPrint (eLogWarning,
-				"Sybil: Persisted blocklist malformed; refusing overwrite");
+			LogPrint (eLogWarning, "Sybil: Persisted blocklist malformed; refusing overwrite");
 			return false;
 		}
 		const std::span<const uint8_t> bytes (
-			reinterpret_cast<const uint8_t *> (serialized.data ()),
-			serialized.size ());
-		if (!i2p::data::WriteArtifact (i2p::data::StorageArtifact::SybilBlocklist,
-			i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF, bytes))
+			reinterpret_cast<const uint8_t *> (serialized.data ()), serialized.size ());
+		if (!i2p::data::WriteArtifact (
+				i2p::data::StorageArtifact::SybilBlocklist, i2p::data::SYBIL_STORAGE_BLOCKLIST_LEAF, bytes))
 		{
 			LogPrint (eLogWarning, "Sybil: Persisted blocklist write failed");
 			return false;
 		}
-		LogPrint (eLogInfo, "Sybil: Persisted blocklist update (",
-			additions.size (), " accepted record(s))");
+		LogPrint (eLogInfo, "Sybil: Persisted blocklist update (", additions.size (), " accepted record(s))");
 		return true;
 	}
 
-	bool PersistSybilReport (const i2p::data::SybilReport & report,
-		uint64_t frequencyMs, int64_t retentionMs)
+	bool PersistSybilReport (const i2p::data::SybilReport & report, uint64_t frequencyMs, int64_t retentionMs)
 	{
 		if (report.entries.empty ()) return false;
 		if (!report.generatedAt)
@@ -656,59 +623,49 @@ namespace daemon
 			LogPrint (eLogWarning, "Sybil: Report has no valid timestamp");
 			return false;
 		}
-		const std::string name = i2p::data::FormatSybilStorageReportName (
-			report.generatedAt);
+		const std::string name = i2p::data::FormatSybilStorageReportName (report.generatedAt);
 		if (!i2p::data::IsCanonicalSybilStorageReportName (name))
 		{
 			LogPrint (eLogWarning, "Sybil: Report name rejected");
 			return false;
 		}
 		std::vector<uint8_t> compressed;
-		if (!i2p::data::EncodeSybilReportGzip (report, compressed)
-			|| compressed.empty ())
+		if (!i2p::data::EncodeSybilReportGzip (report, compressed) || compressed.empty ())
 		{
 			LogPrint (eLogWarning, "Sybil: Report encoding failed");
 			return false;
 		}
-		if (!i2p::data::WriteArtifact (i2p::data::StorageArtifact::SybilReport,
-			name, compressed))
+		if (!i2p::data::WriteArtifact (i2p::data::StorageArtifact::SybilReport, name, compressed))
 		{
 			LogPrint (eLogWarning, "Sybil: Report persistence failed");
 			return false;
 		}
-		LogPrint (eLogInfo, "Sybil: Persisted analysis report with ",
-			report.entries.size (), " entries");
+		LogPrint (eLogInfo, "Sybil: Persisted analysis report with ", report.entries.size (), " entries");
 		if (retentionMs > 0)
 		{
 			std::vector<uint64_t> epochs;
 			bool truncated = false;
 			if (!i2p::data::ListSybilReports (epochs, truncated))
 			{
-				LogPrint (eLogWarning,
-					"Sybil: Report listing failed; retention skipped");
+				LogPrint (eLogWarning, "Sybil: Report listing failed; retention skipped");
 				return false;
 			}
-			const auto plan = i2p::data::PlanSybilReportRetention (
-				report.generatedAt, retentionMs, frequencyMs, epochs);
+			const auto plan
+				= i2p::data::PlanSybilReportRetention (report.generatedAt, retentionMs, frequencyMs, epochs);
 			if (plan.deletionEnabled && !plan.deleteTimestamps.empty ())
 			{
 				size_t removed = 0;
 				for (const uint64_t epoch : plan.deleteTimestamps)
 				{
-					const std::string removeName
-						= i2p::data::FormatSybilStorageReportName (epoch);
-					if (!i2p::data::RemoveArtifact (
-						i2p::data::StorageArtifact::SybilReport, removeName))
+					const std::string removeName = i2p::data::FormatSybilStorageReportName (epoch);
+					if (!i2p::data::RemoveArtifact (i2p::data::StorageArtifact::SybilReport, removeName))
 					{
-						LogPrint (eLogWarning,
-							"Sybil: Report retention stopped after ",
-							removed, " removal(s)");
+						LogPrint (eLogWarning, "Sybil: Report retention stopped after ", removed, " removal(s)");
 						return false;
 					}
 					++removed;
 				}
-				LogPrint (eLogInfo, "Sybil: Removed ", removed,
-					" old analysis report(s)");
+				LogPrint (eLogInfo, "Sybil: Removed ", removed, " old analysis report(s)");
 			}
 		}
 		return true;

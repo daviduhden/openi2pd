@@ -28,8 +28,8 @@ namespace data
 		/// branch per shared leading bit and a binary split at the
 		/// first differing bit. The caller commits the result only
 		/// after every allocation succeeds.
-		std::unique_ptr<DHTNode> BuildSplitNode (const std::shared_ptr<RouterInfo> & existing,
-			const std::shared_ptr<RouterInfo> & incoming, int level)
+		std::unique_ptr<DHTNode> BuildSplitNode (
+			const std::shared_ptr<RouterInfo> & existing, const std::shared_ptr<RouterInfo> & incoming, int level)
 		{
 			const int existingBit = existing->GetIdentHash ().GetBit (level);
 			const int incomingBit = incoming->GetIdentHash ().GetBit (level);
@@ -220,8 +220,7 @@ namespace data
 	{
 		if (!root) return;
 		s << std::string (level, '-');
-		if (root->IsLeaf ())
-			s << '>' << GetIdentHashAbbreviation (root->GetRouter ()->GetIdentHash ());
+		if (root->IsLeaf ()) s << '>' << GetIdentHashAbbreviation (root->GetRouter ()->GetIdentHash ());
 		s << std::endl;
 		if (const auto * branch = root->GetBranch ())
 		{

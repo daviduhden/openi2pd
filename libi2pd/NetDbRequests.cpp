@@ -43,10 +43,14 @@ namespace data
 				m_Entries.emplace (key, Entry { now + Window, 1 });
 				m_Size.store (m_Entries.size (), std::memory_order_relaxed);
 			}
-			else if (now >= it->second.until) it->second = { now + Window, 1 };
-			else if (it->second.misses < 3) ++it->second.misses;
+			else if (now >= it->second.until)
+				it->second = { now + Window, 1 };
+			else if (it->second.misses < 3)
+				++it->second.misses;
 		}
-		catch (const std::bad_alloc &) { }
+		catch (const std::bad_alloc &)
+		{
+		}
 	}
 
 	bool RouterMissHistory::Suppressed (const IdentHash & key, Clock::time_point now)
@@ -93,8 +97,7 @@ namespace data
 	{
 		if (i2p::context.IsFloodfill ())
 		{
-			if (auto local = i2p::context.GetIdentity ())
-				m_ExcludedPeers.insert (local->GetIdentHash ());
+			if (auto local = i2p::context.GetIdentity ()) m_ExcludedPeers.insert (local->GetIdentHash ());
 		}
 	}
 
@@ -114,8 +117,8 @@ namespace data
 			// A broken tunnel must never select direct delivery.
 			const auto id = replyTunnel->GetNextTunnelID ();
 			if (!id) return nullptr;
-			msg = i2p::CreateRouterInfoDatabaseLookupMsg (m_Destination, replyTunnel->GetNextIdentHash (),
-				id, m_IsExploratory, &m_ExcludedPeers);
+			msg = i2p::CreateRouterInfoDatabaseLookupMsg (
+				m_Destination, replyTunnel->GetNextIdentHash (), id, m_IsExploratory, &m_ExcludedPeers);
 		}
 		else
 			msg = i2p::CreateRouterInfoDatabaseLookupMsg (
@@ -123,13 +126,13 @@ namespace data
 		if (!msg) return nullptr;
 		if (router)
 		{
-			if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
-				m_ExcludedPeers.insert (router->GetIdentHash ());
+			if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_ExcludedPeers.insert (router->GetIdentHash ());
 			if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
 				m_RequestedPeers.insert (router->GetIdentHash ());
 			m_LastPeer = router->GetIdentHash ();
 		}
-		else m_LastPeer.reset ();
+		else
+			m_LastPeer.reset ();
 		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
 		m_NumAttempts++;
 		m_IsSentDirectly = false;
@@ -148,10 +151,8 @@ namespace data
 		auto msg = i2p::CreateRouterInfoDatabaseLookupMsg (
 			m_Destination, local->GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
 		if (!msg) return nullptr;
-		if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
-			m_ExcludedPeers.insert (floodfill);
-		if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS)
-			m_RequestedPeers.insert (floodfill);
+		if (m_ExcludedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_ExcludedPeers.insert (floodfill);
+		if (m_RequestedPeers.size () < MAX_TRACKED_REQUESTED_PEERS) m_RequestedPeers.insert (floodfill);
 		m_LastPeer = floodfill;
 		m_NumAttempts++;
 		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
@@ -179,8 +180,14 @@ namespace data
 		for (auto & callback : callbacks)
 		{
 			if (!callback) continue;
-			try { callback (r); }
-			catch (...) { LogPrint (eLogError, "NetDbReq: Completion callback failed"); }
+			try
+			{
+				callback (r);
+			}
+			catch (...)
+			{
+				LogPrint (eLogError, "NetDbReq: Completion callback failed");
+			}
 		}
 	}
 
@@ -273,11 +280,12 @@ namespace data
 			std::lock_guard lock (m_SubmissionMutex);
 			if (m_Accepting.load ())
 			{
-				boost::asio::post (GetIOService (), [weak = weak_from_this (), task = std::move (task)]
-				{
-					auto service = weak.lock ();
-					task (service && service->m_Accepting.load () ? service.get () : nullptr);
-				});
+				boost::asio::post (GetIOService (),
+					[weak = weak_from_this (), task = std::move (task)]
+					{
+						auto service = weak.lock ();
+						task (service && service->m_Accepting.load () ? service.get () : nullptr);
+					});
 				return;
 			}
 		}
@@ -286,14 +294,15 @@ namespace data
 
 	void NetDbRequests::Wait (boost::asio::steady_timer & timer, TimerHandler handler)
 	{
-		timer.async_wait ([weak = weak_from_this (), handler, epoch = m_DiscoveryEpoch]
-			(const boost::system::error_code & error)
-		{
-			auto service = weak.lock ();
-			if (!service || !service->m_Accepting.load () || error) return;
-			if (handler == &NetDbRequests::HandleDiscoveredRoutersTimer && epoch != service->m_DiscoveryEpoch) return;
-			(service.get ()->*handler) (error);
-		});
+		timer.async_wait (
+			[weak = weak_from_this (), handler, epoch = m_DiscoveryEpoch] (const boost::system::error_code & error)
+			{
+				auto service = weak.lock ();
+				if (!service || !service->m_Accepting.load () || error) return;
+				if (handler == &NetDbRequests::HandleDiscoveredRoutersTimer && epoch != service->m_DiscoveryEpoch)
+					return;
+				(service.get ()->*handler) (error);
+			});
 	}
 
 	void NetDbRequests::ScheduleCleanup ()
@@ -358,45 +367,46 @@ namespace data
 		return dest;
 	}
 
-	void NetDbRequests::RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r,
-		std::optional<IdentHash> responder)
+	void NetDbRequests::RequestComplete (
+		const IdentHash & ident, std::shared_ptr<RouterInfo> r, std::optional<IdentHash> responder)
 	{
 		// A rejected store carries no attempt identifier. It cannot
 		// terminate a lookup. Local failures retire the exact request
 		// at the caller, while a valid store can satisfy any waiter.
 		if (!r || !r->GetIdentity () || r->GetIdentHash () != ident) return;
-		Submit ([ident, responder = std::move (responder)] (NetDbRequests * self)
-		{
-			if (!self) return;
-			// A replacement or expiry can win before dispatch.
-			auto current = netdb.FindRouter (ident);
-			if (!current) return;
-			self->m_Misses.Success (ident);
-			auto request = self->FindRequest (ident);
-			if (!request || !request->IsActive ()) return;
-			// Conservative lookup-success attribution: an authenticated
-			// direct sender must match a queried peer. Without a known
-			// responder only a single queried peer is unambiguous; a
-			// multi-peer lookup never guesses. Existing profiles only:
-			// completion paths never create or load profiles.
-			std::optional<IdentHash> authoritative;
-			if (responder)
+		Submit (
+			[ident, responder = std::move (responder)] (NetDbRequests * self)
 			{
-				if (request->IsRequestedPeer (*responder)) authoritative = *responder;
-			}
-			else if (!request->m_HadLocalDrop && request->m_RequestedPeers.size () == 1)
-			{
-				authoritative = *request->m_RequestedPeers.begin ();
-			}
-			if (authoritative)
-			{
-				if (auto profile = GetRouterProfileIfExists (*authoritative))
-					profile->RecordLookupSuccess (i2p::util::GetMillisecondsSinceEpoch ());
-			}
-			self->m_RequestedDestinations.erase (ident);
-			self->UnindexRequest (ident);
-			request->Success (current);
-		});
+				if (!self) return;
+				// A replacement or expiry can win before dispatch.
+				auto current = netdb.FindRouter (ident);
+				if (!current) return;
+				self->m_Misses.Success (ident);
+				auto request = self->FindRequest (ident);
+				if (!request || !request->IsActive ()) return;
+				// Conservative lookup-success attribution: an authenticated
+				// direct sender must match a queried peer. Without a known
+				// responder only a single queried peer is unambiguous; a
+				// multi-peer lookup never guesses. Existing profiles only:
+				// completion paths never create or load profiles.
+				std::optional<IdentHash> authoritative;
+				if (responder)
+				{
+					if (request->IsRequestedPeer (*responder)) authoritative = *responder;
+				}
+				else if (!request->m_HadLocalDrop && request->m_RequestedPeers.size () == 1)
+				{
+					authoritative = *request->m_RequestedPeers.begin ();
+				}
+				if (authoritative)
+				{
+					if (auto profile = GetRouterProfileIfExists (*authoritative))
+						profile->RecordLookupSuccess (i2p::util::GetMillisecondsSinceEpoch ());
+				}
+				self->m_RequestedDestinations.erase (ident);
+				self->UnindexRequest (ident);
+				request->Success (current);
+			});
 	}
 
 	bool NetDbRequests::IsPendingRouterInfoLookup (const IdentHash & ident) const
@@ -458,12 +468,11 @@ namespace data
 			for (const auto & peer : request->m_RequestedPeers)
 			{
 				if (request->m_RepliedPeers.contains (peer)) continue;
-				if (auto profile = GetRouterProfileIfExists (peer))
-					profile->RecordLookupFailure (nowMs);
+				if (auto profile = GetRouterProfileIfExists (peer)) profile->RecordLookupFailure (nowMs);
 			}
 		}
-		if (remote && !request->IsExploratory () && !request->m_HadLocalDrop
-			&& request->m_RequestedPeers.size () >= 3 && m_Accepting.load ())
+		if (remote && !request->IsExploratory () && !request->m_HadLocalDrop && request->m_RequestedPeers.size () >= 3
+			&& m_Accepting.load ())
 			m_Misses.Miss (key, RouterMissHistory::Clock::now ());
 		request->Fail ();
 	}
@@ -484,22 +493,26 @@ namespace data
 			}
 			if (dest->IsExploratory ())
 			{
-				if (ts >= dest->GetCreationTime () + MAX_EXPLORATORY_REQUEST_TIME)
-					FinishMiss (dest, false);
+				if (ts >= dest->GetCreationTime () + MAX_EXPLORATORY_REQUEST_TIME) FinishMiss (dest, false);
 				continue;
 			}
 			const bool expired = now >= dest->m_Deadline;
-			if (!expired && ts <= dest->GetLastRequestTime ()
-				+ (dest->IsSentDirectly () ? MIN_DIRECT_REQUEST_TIME : MIN_REQUEST_TIME)) continue;
+			if (!expired
+				&& ts <= dest->GetLastRequestTime ()
+						+ (dest->IsSentDirectly () ? MIN_DIRECT_REQUEST_TIME : MIN_REQUEST_TIME))
+				continue;
 			const bool exhausted = dest->GetNumAttempts () >= MAX_NUM_REQUEST_ATTEMPTS;
 			if (expired || exhausted)
 			{
 				auto pool = i2p::tunnel::tunnels.GetExploratoryPool ();
 				const bool online = i2p::transport::transports.IsOnline () && i2p::transport::transports.IsRunning ();
-				FinishMiss (dest, online && (dest->IsSentDirectly ()
-					|| (pool && pool->HasInboundTunnels () && pool->HasOutboundTunnels ())));
+				FinishMiss (dest,
+					online
+						&& (dest->IsSentDirectly ()
+							|| (pool && pool->HasInboundTunnels () && pool->HasOutboundTunnels ())));
 			}
-			else if (!SendNextRequest (dest)) FinishMiss (dest, false);
+			else if (!SendNextRequest (dest))
+				FinishMiss (dest, false);
 		}
 	}
 
@@ -512,15 +525,17 @@ namespace data
 		return [weak = weak_from_this (), pending, attempt = request->GetNumAttempts ()]
 		{
 			if (auto service = weak.lock (); service && !pending.expired ())
-				service->Submit ([pending, attempt] (NetDbRequests * self)
-				{
-					if (!self) return;
-					auto dest = pending.lock ();
-					if (!dest || !dest->IsActive () || dest->GetNumAttempts () != attempt
-						|| self->FindRequest (dest->GetDestination ()) != dest) return;
-					dest->m_HadLocalDrop = true;
-					if (!self->SendNextRequest (dest)) self->FinishMiss (dest, false);
-				});
+				service->Submit (
+					[pending, attempt] (NetDbRequests * self)
+					{
+						if (!self) return;
+						auto dest = pending.lock ();
+						if (!dest || !dest->IsActive () || dest->GetNumAttempts () != attempt
+							|| self->FindRequest (dest->GetDestination ()) != dest)
+							return;
+						dest->m_HadLocalDrop = true;
+						if (!self->SendNextRequest (dest)) self->FinishMiss (dest, false);
+					});
 		};
 	}
 
@@ -537,8 +552,8 @@ namespace data
 			if (dest->IsDirect ())
 				for (const auto & id : dest->m_Referrals)
 					if (i2p::transport::transports.IsConnected (id)) connected.push_back (id);
-			auto nextFloodfill = netdb.SelectFloodfill (dest->GetDestination (), dest->GetExcludedPeers (),
-				false, dest->IsDirect () ? connected : dest->m_Referrals, StoreTargetKind::RouterInfo);
+			auto nextFloodfill = netdb.SelectFloodfill (dest->GetDestination (), dest->GetExcludedPeers (), false,
+				dest->IsDirect () ? connected : dest->m_Referrals, StoreTargetKind::RouterInfo);
 			if (nextFloodfill)
 			{
 				bool direct = dest->IsDirect ();
@@ -634,14 +649,16 @@ namespace data
 			|| m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS / 2)
 			return;
 		const auto policy = netdb.GetRouterUsePolicy ();
-		if (!RefreshDue (now, i2p::transport::transports.IsOnline (), i2p::context.IsHidden (), [&]
-		{
-			// Java uses 3 * LOW_FFS (1500). The ordinary native
-			// table caps unsolicited admissions at 1000, so cap
-			// the target at half the applicable admission limit.
-			const auto limit = policy.floodfill ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS;
-			return netdb.HasUsableFloodfills (policy, std::min<size_t> (1500, limit / 2));
-		})) return;
+		if (!RefreshDue (now, i2p::transport::transports.IsOnline (), i2p::context.IsHidden (),
+				[&]
+				{
+					// Java uses 3 * LOW_FFS (1500). The ordinary native
+					// table caps unsolicited admissions at 1000, so cap
+					// the target at half the applicable admission limit.
+					const auto limit = policy.floodfill ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS;
+					return netdb.HasUsableFloodfills (policy, std::min<size_t> (1500, limit / 2));
+				}))
+			return;
 		// RefreshRoutersJob cadence. Use the existing service timer,
 		// with at most one tunneled request per interval. Never turn
 		// a rejected peer-selection candidate into a direct lookup.
@@ -672,10 +689,11 @@ namespace data
 
 	void NetDbRequests::PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)
 	{
-		Submit ([msg = std::move (msg), through = m_LastRegistration.load ()] (NetDbRequests * self)
-		{
-			if (self) self->HandleDatabaseSearchReplyMsg (msg, through);
-		});
+		Submit (
+			[msg = std::move (msg), through = m_LastRegistration.load ()] (NetDbRequests * self)
+			{
+				if (self) self->HandleDatabaseSearchReplyMsg (msg, through);
+			});
 	}
 
 	void NetDbRequests::HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg, uint64_t admittedThrough)
@@ -799,8 +817,8 @@ namespace data
 				// Discover unknown RIs through tunnels only. Independent
 				// bounded requests cannot recursively spawn more lookups
 				// or retain a pointer to a completed parent operation.
-				if (dest->m_DiscoveryBudget && !netdb.PauseDiscovery () && !netdb.FindRouter (router) && !FindRequest (router)
-					&& dest->GetNumAttempts () < MAX_NUM_REQUEST_ATTEMPTS)
+				if (dest->m_DiscoveryBudget && !netdb.PauseDiscovery () && !netdb.FindRouter (router)
+					&& !FindRequest (router) && dest->GetNumAttempts () < MAX_NUM_REQUEST_ATTEMPTS)
 				{
 					auto pool = i2p::tunnel::tunnels.GetExploratoryPool ();
 					if (!pool || !pool->HasInboundTunnels () || !pool->HasOutboundTunnels ()) continue;
@@ -824,7 +842,8 @@ namespace data
 		if ((reply.peers.empty () && dest->m_Referrals.empty () && dest->GetNumAttempts () >= 3)
 			|| dest->GetNumAttempts () >= MAX_NUM_REQUEST_ATTEMPTS)
 			FinishMiss (dest, true);
-		else if (!SendNextRequest (dest)) FinishMiss (dest, false);
+		else if (!SendNextRequest (dest))
+			FinishMiss (dest, false);
 	}
 
 	void NetDbRequests::RequestRouter (const IdentHash & router)
@@ -847,15 +866,23 @@ namespace data
 	void NetDbRequests::PostRequestDestination (
 		const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct)
 	{
-		Submit ([destination, requestComplete, direct] (NetDbRequests * self)
-		{
-			if (self) self->RequestDestination (destination, requestComplete, direct);
-			else if (requestComplete)
+		Submit (
+			[destination, requestComplete, direct] (NetDbRequests * self)
 			{
-				try { requestComplete (nullptr); }
-				catch (...) { LogPrint (eLogError, "NetDbReq: Refusal callback failed"); }
-			}
-		});
+				if (self)
+					self->RequestDestination (destination, requestComplete, direct);
+				else if (requestComplete)
+				{
+					try
+					{
+						requestComplete (nullptr);
+					}
+					catch (...)
+					{
+						LogPrint (eLogError, "NetDbReq: Refusal callback failed");
+					}
+				}
+			});
 	}
 
 	void NetDbRequests::RequestDestination (
@@ -888,8 +915,8 @@ namespace data
 				LogPrint (eLogWarning, "NetDbReq: Exploratory destination is requested already");
 				break; // still flush the preceding batch
 			}
-			auto floodfill = netdb.GetClosestFloodfill (
-				randomHash, dest->GetExcludedPeers (), false, StoreTargetKind::RouterInfo);
+			auto floodfill
+				= netdb.GetClosestFloodfill (randomHash, dest->GetExcludedPeers (), false, StoreTargetKind::RouterInfo);
 			if (floodfill)
 			{
 				if (throughTunnels && !i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()))
@@ -912,7 +939,8 @@ namespace data
 				}
 				else if (auto lookup = dest->CreateRequestMessage (floodfill->GetIdentHash ()))
 					i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), std::move (lookup));
-				else FinishMiss (dest, false);
+				else
+					FinishMiss (dest, false);
 			}
 			else
 			{

@@ -106,8 +106,7 @@ void TestLookupDeliveryPrefix ()
 {
 	// Java 2.14.1 TunnelId accepts 1 through 0xffffffff.
 	std::array<uint8_t, 71> payload { };
-	for (size_t size = 0; size < 67; ++size)
-		assert (!ParseDatabaseLookupReplyTunnel ({ payload.data (), size }));
+	for (size_t size = 0; size < 67; ++size) assert (!ParseDatabaseLookupReplyTunnel ({ payload.data (), size }));
 	assert (ParseDatabaseLookupReplyTunnel ({ payload.data (), 67 }) == 0u);
 	payload[64] = DATABASE_LOOKUP_DELIVERY_FLAG;
 	assert (!ParseDatabaseLookupReplyTunnel (payload));
@@ -117,7 +116,7 @@ void TestLookupDeliveryPrefix ()
 	assert (ParseDatabaseLookupReplyTunnel (payload) == 1u);
 	htobe32buf (payload.data () + 65, UINT32_MAX);
 	assert (ParseDatabaseLookupReplyTunnel (payload) == UINT32_MAX);
-	assert (!CreateLeaseSetDatabaseLookupMsg (MakeHash (1), {}, nullptr, payload.data (), 1));
+	assert (!CreateLeaseSetDatabaseLookupMsg (MakeHash (1), { }, nullptr, payload.data (), 1));
 }
 
 void TestStoreDeliveryBounds ()
@@ -127,9 +126,9 @@ void TestStoreDeliveryBounds ()
 		uint32_t GetNextTunnelID () const override { return 0; }
 	};
 	const auto invalid = std::make_shared<tunnel::InboundTunnel> (std::make_shared<InvalidPath> ());
-	std::array<uint8_t, 32> key {};
-	assert (!CreateLeaseSetDatabaseLookupMsg (MakeHash (1), {}, invalid, key.data (), 1));
-	assert (!CreateDatabaseStoreMsg (std::shared_ptr<const RouterInfo> {}, 1, invalid));
+	std::array<uint8_t, 32> key { };
+	assert (!CreateLeaseSetDatabaseLookupMsg (MakeHash (1), { }, invalid, key.data (), 1));
+	assert (!CreateDatabaseStoreMsg (std::shared_ptr<const RouterInfo> { }, 1, invalid));
 
 	// Use a synthetic body to exercise framing independently of
 	// the smaller production LeaseSet limit and signature checks.
@@ -141,8 +140,9 @@ void TestStoreDeliveryBounds ()
 		uint8_t * GetBuffer () const override { return bytes.data (); }
 		size_t GetBufferLen () const override { return declared; }
 	};
-	auto identity = PrivateKeys::CreateRandomKeys (
-		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD).GetPublic ();
+	auto identity
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+			  .GetPublic ();
 	auto record = std::make_shared<Record> (identity, nullptr, size_t { 0 });
 	assert (!CreateDatabaseStoreMsg (record));
 	auto path = std::make_shared<tunnel::ZeroHopsInboundTunnel> ();
@@ -157,7 +157,8 @@ void TestStoreDeliveryBounds ()
 		assert (bufbe32toh (route) == 0);
 		assert (!memcmp (route + 4, local->GetIdentHash (), 32));
 	}
-	else assert (!direct);
+	else
+		assert (!direct);
 	assert (!CreateDatabaseStoreMsg (record, 1, invalid));
 	auto msg = CreateDatabaseStoreMsg (record, 1, path);
 	assert (msg && msg->len == msg->maxLen);
@@ -379,8 +380,7 @@ void TestDatabaseSearchReplySerialization ()
 int main ()
 {
 	TestLookupFlagConstants ();
-	if (!context.GetRouterInfo ().GetIdentity ())
-		assert (!CreateDatabaseSearchReply (MakeHash (1), {}));
+	if (!context.GetRouterInfo ().GetIdentity ()) assert (!CreateDatabaseSearchReply (MakeHash (1), { }));
 	TestLookupDeliveryPrefix ();
 	TestStoreDeliveryBounds ();
 	TestRouterInfoLookupDirectLayout ();

@@ -320,11 +320,12 @@ void TestThrowingPredicateStateRestoration ()
 	bool threw = false;
 	try
 	{
-		(void)table.FindClosest (nodes[0].hash, [&calls] (const std::shared_ptr<RouterInfo> &) -> bool
-		{
-			++calls;
-			throw std::runtime_error ("find");
-		});
+		(void)table.FindClosest (nodes[0].hash,
+			[&calls] (const std::shared_ptr<RouterInfo> &) -> bool
+			{
+				++calls;
+				throw std::runtime_error ("find");
+			});
 	}
 	catch (const std::runtime_error &)
 	{
@@ -354,10 +355,7 @@ void TestThrowingPredicateStateRestoration ()
 	threw = false;
 	try
 	{
-		table.Cleanup ([] (const std::shared_ptr<RouterInfo> &) -> bool
-		{
-			throw std::runtime_error ("cleanup");
-		});
+		table.Cleanup ([] (const std::shared_ptr<RouterInfo> &) -> bool { throw std::runtime_error ("cleanup"); });
 	}
 	catch (const std::runtime_error &)
 	{
@@ -371,11 +369,12 @@ void TestThrowingPredicateStateRestoration ()
 	threw = false;
 	try
 	{
-		table.Cleanup ([&seen] (const std::shared_ptr<RouterInfo> &) -> bool
-		{
-			if (++seen == 2) throw std::runtime_error ("cleanup-partial");
-			return false;
-		});
+		table.Cleanup (
+			[&seen] (const std::shared_ptr<RouterInfo> &) -> bool
+			{
+				if (++seen == 2) throw std::runtime_error ("cleanup-partial");
+				return false;
+			});
 	}
 	catch (const std::runtime_error &)
 	{
@@ -387,9 +386,8 @@ void TestThrowingPredicateStateRestoration ()
 
 	table.Cleanup ([] (const std::shared_ptr<RouterInfo> &) { return true; });
 	assert (table.GetSize () == nodes.size () - 1);
-	assert (table.FindClosest (nodes[0].hash, nodes.size (),
-				[] (const std::shared_ptr<RouterInfo> &) { return true; })
-			.size ()
+	assert (table.FindClosest (nodes[0].hash, nodes.size (), [] (const std::shared_ptr<RouterInfo> &) { return true; })
+				.size ()
 		== nodes.size () - 1);
 }
 
@@ -406,25 +404,27 @@ void TestConstReentrantQueries ()
 	assert (expectedInner == nodes[11].router);
 
 	size_t predicateCalls = 0;
-	const auto outer = constTable.FindClosest (outerTarget, [&] (const std::shared_ptr<RouterInfo> & router)
-	{
-		++predicateCalls;
-		const auto inner = constTable.FindClosest (
-			innerTarget, [] (const std::shared_ptr<RouterInfo> &) { return true; });
-		assert (inner == expectedInner);
-		return router == nodes[3].router;
-	});
+	const auto outer = constTable.FindClosest (outerTarget,
+		[&] (const std::shared_ptr<RouterInfo> & router)
+		{
+			++predicateCalls;
+			const auto inner
+				= constTable.FindClosest (innerTarget, [] (const std::shared_ptr<RouterInfo> &) { return true; });
+			assert (inner == expectedInner);
+			return router == nodes[3].router;
+		});
 	assert (outer == nodes[3].router);
 	assert (predicateCalls == 1);
 
-	const auto list = constTable.FindClosest (outerTarget, 4, [&] (const std::shared_ptr<RouterInfo> &)
-	{
-		const auto innerList = constTable.FindClosest (
-			innerTarget, 2, [] (const std::shared_ptr<RouterInfo> &) { return true; });
-		assert (innerList.size () == 2);
-		assert (innerList.front () == nodes[11].router);
-		return true;
-	});
+	const auto list = constTable.FindClosest (outerTarget, 4,
+		[&] (const std::shared_ptr<RouterInfo> &)
+		{
+			const auto innerList
+				= constTable.FindClosest (innerTarget, 2, [] (const std::shared_ptr<RouterInfo> &) { return true; });
+			assert (innerList.size () == 2);
+			assert (innerList.front () == nodes[11].router);
+			return true;
+		});
 	assert (list.size () == 4);
 	assert (list.front () == nodes[3].router);
 }
@@ -436,8 +436,8 @@ void TestNoFilterAndZeroCount ()
 	for (const auto & node : nodes) table.Insert (node.router);
 
 	const auto target = nodes[2].hash;
-	const auto expected = table.FindClosest (target, nodes.size (),
-		[] (const std::shared_ptr<RouterInfo> &) { return true; });
+	const auto expected
+		= table.FindClosest (target, nodes.size (), [] (const std::shared_ptr<RouterInfo> &) { return true; });
 	assert (expected.size () == nodes.size ());
 
 	using Filter = std::function<bool (const std::shared_ptr<RouterInfo> &)>;
@@ -449,11 +449,12 @@ void TestNoFilterAndZeroCount ()
 	assert (table.FindClosest (target, nullptr) == expected.front ());
 
 	int invocations = 0;
-	const auto none = table.FindClosest (target, 0, [&invocations] (const std::shared_ptr<RouterInfo> &)
-	{
-		++invocations;
-		return true;
-	});
+	const auto none = table.FindClosest (target, 0,
+		[&invocations] (const std::shared_ptr<RouterInfo> &)
+		{
+			++invocations;
+			return true;
+		});
 	assert (none.empty ());
 	assert (invocations == 0);
 	assert (table.FindClosest (target, 0, nullptr).empty ());
@@ -475,8 +476,7 @@ void TestCleanupCollapse ()
 	table.Cleanup ([&keep] (const std::shared_ptr<RouterInfo> & r) { return r == keep.router; });
 	assert (table.GetSize () == 1);
 	assert (table.FindClosest (keep.hash) == keep.router);
-	for (const auto & node : nodes)
-		assert (table.FindClosest (node.hash) == keep.router);
+	for (const auto & node : nodes) assert (table.FindClosest (node.hash) == keep.router);
 	assert (table.FindClosest (keep.hash, 4).size () == 1);
 
 	std::stringstream collapsed;
@@ -498,10 +498,10 @@ void TestInsertionOrdering ()
 	{
 		assert (forward.FindClosest (probe.hash) == probe.router);
 		assert (reverse.FindClosest (probe.hash) == probe.router);
-		const auto all = forward.FindClosest (probe.hash, nodes.size (),
-			[] (const std::shared_ptr<RouterInfo> &) { return true; });
-		const auto reversed = reverse.FindClosest (probe.hash, nodes.size (),
-			[] (const std::shared_ptr<RouterInfo> &) { return true; });
+		const auto all = forward.FindClosest (
+			probe.hash, nodes.size (), [] (const std::shared_ptr<RouterInfo> &) { return true; });
+		const auto reversed = reverse.FindClosest (
+			probe.hash, nodes.size (), [] (const std::shared_ptr<RouterInfo> &) { return true; });
 		assert (all == reversed);
 		assert (all.size () == nodes.size ());
 		assert (all.front () == probe.router);
@@ -509,8 +509,7 @@ void TestInsertionOrdering ()
 
 	const auto & rejected = nodes[0].router;
 	const auto rejectFirst = [&rejected] (const std::shared_ptr<RouterInfo> & r) { return r != rejected; };
-	assert (forward.FindClosest (nodes[0].hash, rejectFirst)
-		== reverse.FindClosest (nodes[0].hash, rejectFirst));
+	assert (forward.FindClosest (nodes[0].hash, rejectFirst) == reverse.FindClosest (nodes[0].hash, rejectFirst));
 	assert (forward.FindClosest (nodes[0].hash, nodes.size (), rejectFirst)
 		== reverse.FindClosest (nodes[0].hash, nodes.size (), rejectFirst));
 }

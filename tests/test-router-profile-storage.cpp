@@ -173,11 +173,17 @@ int main ()
 		i2p::data::IdentHash satIdent;
 		satIdent.Fill (0x6E);
 		writeProfile (satIdent,
-			"lastupdatetimestamp=" + std::to_string (nowSeconds) + "\n"
-			"firstheardatms=12345\n"
-			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
-			"lookupfailures=" + maxCounter + "\nlookupevents=" + maxCounter + "\n"
-			"previouslookupfailures=" + maxCounter + "\npreviouslookupevents=" + maxCounter + "\n");
+			"lastupdatetimestamp=" + std::to_string (nowSeconds)
+				+ "\n"
+				  "firstheardatms=12345\n"
+				  "lookupbucketstartms="
+				+ std::to_string (nowMs)
+				+ "\n"
+				  "lookupfailures="
+				+ maxCounter + "\nlookupevents=" + maxCounter
+				+ "\n"
+				  "previouslookupfailures="
+				+ maxCounter + "\npreviouslookupevents=" + maxCounter + "\n");
 		i2p::data::RouterProfile saturated;
 		saturated.Load (satIdent);
 		auto snapshot = saturated.Snapshot (nowMs);
@@ -196,11 +202,14 @@ int main ()
 		i2p::data::IdentHash badIdent;
 		badIdent.Fill (0x6F);
 		writeProfile (badIdent,
-			"lastupdatetimestamp=" + std::to_string (nowSeconds) + "\n"
-			"firstheardatms=-5\n"
-			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
-			"lookupfailures=notanumber\nlookupevents=10\n"
-			"previouslookupfailures=5\npreviouslookupevents=5\n");
+			"lastupdatetimestamp=" + std::to_string (nowSeconds)
+				+ "\n"
+				  "firstheardatms=-5\n"
+				  "lookupbucketstartms="
+				+ std::to_string (nowMs)
+				+ "\n"
+				  "lookupfailures=notanumber\nlookupevents=10\n"
+				  "previouslookupfailures=5\npreviouslookupevents=5\n");
 		i2p::data::RouterProfile malformed;
 		malformed.Load (badIdent);
 		auto snapshot = malformed.Snapshot (nowMs);
@@ -210,10 +219,13 @@ int main ()
 		i2p::data::IdentHash inconsistentIdent;
 		inconsistentIdent.Fill (0x71);
 		writeProfile (inconsistentIdent,
-			"lastupdatetimestamp=" + std::to_string (nowSeconds) + "\n"
-			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
-			"lookupfailures=10\nlookupevents=5\n"
-			"previouslookupfailures=0\npreviouslookupevents=0\n");
+			"lastupdatetimestamp=" + std::to_string (nowSeconds)
+				+ "\n"
+				  "lookupbucketstartms="
+				+ std::to_string (nowMs)
+				+ "\n"
+				  "lookupfailures=10\nlookupevents=5\n"
+				  "previouslookupfailures=0\npreviouslookupevents=0\n");
 		i2p::data::RouterProfile inconsistent;
 		inconsistent.Load (inconsistentIdent);
 		snapshot = inconsistent.Snapshot (nowMs);
@@ -221,14 +233,16 @@ int main ()
 
 		i2p::data::IdentHash oldIdent;
 		oldIdent.Fill (0x70);
-		const auto staleSeconds = nowSeconds
-			- static_cast<uint64_t> (i2p::data::PEER_PROFILE_EXPIRATION_TIMEOUT) - 60;
+		const auto staleSeconds = nowSeconds - static_cast<uint64_t> (i2p::data::PEER_PROFILE_EXPIRATION_TIMEOUT) - 60;
 		writeProfile (oldIdent,
-			"lastupdatetimestamp=" + std::to_string (staleSeconds) + "\n"
-			"firstheardatms=777\n"
-			"lookupbucketstartms=" + std::to_string (nowMs) + "\n"
-			"lookupfailures=9\nlookupevents=10\n"
-			"previouslookupfailures=0\npreviouslookupevents=0\n");
+			"lastupdatetimestamp=" + std::to_string (staleSeconds)
+				+ "\n"
+				  "firstheardatms=777\n"
+				  "lookupbucketstartms="
+				+ std::to_string (nowMs)
+				+ "\n"
+				  "lookupfailures=9\nlookupevents=10\n"
+				  "previouslookupfailures=0\npreviouslookupevents=0\n");
 		i2p::data::RouterProfile expired;
 		expired.Load (oldIdent);
 		snapshot = expired.Snapshot (nowMs);

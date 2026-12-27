@@ -217,8 +217,20 @@ namespace data
 	class FloodfillHealth
 	{
 	public:
-		enum class Clock { Unknown, Healthy, Skewed };
-		enum class Signal : uint8_t { NotSampled, WaitingClock, Skewed, WaitingTransit, Ready };
+		enum class Clock
+		{
+			Unknown,
+			Healthy,
+			Skewed
+		};
+		enum class Signal : uint8_t
+		{
+			NotSampled,
+			WaitingClock,
+			Skewed,
+			WaitingTransit,
+			Ready
+		};
 
 		/// One vote per authenticated identity for 15 minutes.
 		void Observe (const IdentHash & peer, int64_t delta, uint64_t now);
@@ -228,8 +240,13 @@ namespace data
 		bool CheckTransit (uint64_t total, uint64_t now);
 
 	private:
-		struct Sample { IdentHash peer; uint64_t time; int band; };
-		std::array<std::optional<Sample>, 3> m_Samples {};
+		struct Sample
+		{
+			IdentHash peer;
+			uint64_t time;
+			int band;
+		};
+		std::array<std::optional<Sample>, 3> m_Samples { };
 		std::optional<uint64_t> m_Total, m_LastTransit;
 	};
 
@@ -398,7 +415,8 @@ namespace data
 	 * RouterInfo as a go-away only from a non-floodfill. A store ack for
 	 * our own router hash never includes a second copy of our RouterInfo.
 	 */
-	inline bool ShouldSendStoreGoAway (bool floodfillEnabled, const IdentHash & storedKey, const IdentHash & localHash) noexcept
+	inline bool ShouldSendStoreGoAway (
+		bool floodfillEnabled, const IdentHash & storedKey, const IdentHash & localHash) noexcept
 	{
 		return !floodfillEnabled && storedKey != localHash;
 	}
@@ -415,9 +433,8 @@ namespace data
 	 * floodfill answers cached RouterInfos within the RouterInfo expiry
 	 * delay. Native keeps the hidden/unreachable caller filter.
 	 */
-	inline bool ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf,
-		bool requestedFloodfill, uint64_t timestampMs, uint64_t maxAgeMs,
-		uint64_t nowMs) noexcept
+	inline bool ShouldAnswerCachedRouterInfo (bool floodfillEnabled, bool isSelf, bool requestedFloodfill,
+		uint64_t timestampMs, uint64_t maxAgeMs, uint64_t nowMs) noexcept
 	{
 		if (isSelf) return true;
 		if (!floodfillEnabled && !requestedFloodfill) return false;
@@ -497,8 +514,7 @@ namespace data
 	{
 		(void)origin;
 		(void)wireReplyToken;
-		return matchedLookupReply ? RouterInfoStoreSource::LookupReply
-								  : RouterInfoStoreSource::UnsolicitedPublication;
+		return matchedLookupReply ? RouterInfoStoreSource::LookupReply : RouterInfoStoreSource::UnsolicitedPublication;
 	}
 
 	inline constexpr RouterInfoStoreSource ResolveRouterInfoStoreSource (
@@ -507,7 +523,7 @@ namespace data
 		if (source == RouterInfoStoreSource::Reseed || source == RouterInfoStoreSource::Ordinary) return source;
 		if (hasExisting) return RouterInfoStoreSource::Update;
 		return source == RouterInfoStoreSource::LookupReply ? RouterInfoStoreSource::LookupReply
-														 : RouterInfoStoreSource::UnsolicitedPublication;
+															: RouterInfoStoreSource::UnsolicitedPublication;
 	}
 
 	/*
@@ -589,8 +605,8 @@ namespace data
 		// the default all-false receipt. A valid duplicate or older
 		// candidate merges receipt flags and returns false without
 		// changing pointer, order or expiry.
-		bool AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType,
-			const LeaseSetReceipt & receipt);
+		bool AddLeaseSet2 (
+			const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType, const LeaseSetReceipt & receipt);
 		/// Main-netDb pending LeaseSet lookup table. The table is one
 		/// bounded leaf with its own mutex; that mutex never nests with
 		/// other NetDb locks, validation or store work. Generations are
@@ -605,8 +621,7 @@ namespace data
 		/// Deadline equality is expired. No callback runs under lock.
 		std::optional<uint64_t> BeginPendingLeaseSetLookup (
 			const IdentHash & ident, std::chrono::steady_clock::time_point deadline);
-		std::optional<uint64_t> GetPendingLeaseSetLookupGeneration (
-			const IdentHash & ident,
+		std::optional<uint64_t> GetPendingLeaseSetLookupGeneration (const IdentHash & ident,
 			std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now ()) const;
 		bool CompletePendingLeaseSetLookup (const IdentHash & ident, uint64_t generation,
 			std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now ());
@@ -656,17 +671,12 @@ namespace data
 		/// is logged.
 		bool AddBlindingInfo (const BlindCacheUpdate & update);
 		std::optional<BlindCacheEntry> FindBlindingInfoBySigningKey (
-			SigningKeyType unblindedSigType,
-			std::span<const uint8_t> unblindedPublicKey) const;
-		std::optional<BlindCacheEntry> FindBlindingInfoByDestinationHash (
-			const IdentHash & destinationHash) const;
-		std::optional<BlindCacheEntry> FindBlindingInfoByBlindedStoreHash (
-			const IdentHash & storeHash) const;
-		bool SetBlindedDestination (std::shared_ptr<const IdentityEx> destination,
-			bool createIfMissing = false, uint64_t date = 0,
-			uint64_t expiration = 0);
-		bool RemoveBlindingInfo (SigningKeyType unblindedSigType,
-			std::span<const uint8_t> unblindedPublicKey);
+			SigningKeyType unblindedSigType, std::span<const uint8_t> unblindedPublicKey) const;
+		std::optional<BlindCacheEntry> FindBlindingInfoByDestinationHash (const IdentHash & destinationHash) const;
+		std::optional<BlindCacheEntry> FindBlindingInfoByBlindedStoreHash (const IdentHash & storeHash) const;
+		bool SetBlindedDestination (std::shared_ptr<const IdentityEx> destination, bool createIfMissing = false,
+			uint64_t date = 0, uint64_t expiration = 0);
+		bool RemoveBlindingInfo (SigningKeyType unblindedSigType, std::span<const uint8_t> unblindedPublicKey);
 		size_t GetBlindingInfoCount () const;
 		void ClearBlindingInfos ();
 		/// Look up the profile attached to a stored router.
@@ -763,7 +773,7 @@ namespace data
 		bool HasRequestedDowntimeReseed () const { return m_DowntimeRequested.load (); }
 		/// Submit one manual SU3 source. Admission uses the same
 		/// single-flight worker and shutdown fence as network reseed.
-		bool RequestLocalReseed (ReseedSource source, std::string document = {});
+		bool RequestLocalReseed (ReseedSource source, std::string document = { });
 		/// Cancel only the named running request before first delivery.
 		/// Success closes admission without waiting for worker exit.
 		bool CancelReseed (std::string_view request);
@@ -865,10 +875,7 @@ namespace data
 		};
 		/// Keep recycling authority alive with every returned profile.
 		/// Cached or external profile owners may outlive this NetDb.
-		std::shared_ptr<RouterProfile> NewRouterProfile ()
-		{
-			return m_RouterProfilesPool->AcquireSharedMt ();
-		}
+		std::shared_ptr<RouterProfile> NewRouterProfile () { return m_RouterProfilesPool->AcquireSharedMt (); }
 
 	private:
 		// Keep the request manager alive for the duration of a call even if
@@ -933,36 +940,34 @@ namespace data
 		void RemoveLeaseSetLocked (const IdentHash & ident);
 		void PurgeExpiredLeaseSetsLocked (uint64_t now, const IdentHash * protectedKey = nullptr);
 		void TrimLeaseSetsToCapLocked (size_t limit, const IdentHash * protectedKey);
-		bool InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet,
-			const LeaseSetReceipt & receipt, uint64_t now);
+		bool InstallLeaseSetLocked (
+			const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet, const LeaseSetReceipt & receipt, uint64_t now);
 		// Clear entries only; the monotonic generation persists across
 		// Stop/Start. Caller holds no other NetDb lock.
 		void ClearPendingLeaseSetLookups ();
 		// Validate before merge or install and report the cached/stored
 		// pointer to callers that need the exact outcome. Public bool
 		// overloads stay true only for Installed.
-		LeaseSetStoreResult StoreLeaseSet (const IdentHash & ident,
-			const uint8_t * buf, int len, const LeaseSetReceipt & receipt);
-		LeaseSetStoreResult StoreLeaseSet2 (const IdentHash & ident,
-			const uint8_t * buf, int len, uint8_t storeType,
-			const LeaseSetReceipt & receipt);
+		LeaseSetStoreResult StoreLeaseSet (
+			const IdentHash & ident, const uint8_t * buf, int len, const LeaseSetReceipt & receipt);
+		LeaseSetStoreResult StoreLeaseSet2 (
+			const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType, const LeaseSetReceipt & receipt);
 		// Fetch pointer and receipt under one lock, then evaluate outside.
-		std::shared_ptr<LeaseSet> FindAnswerableLeaseSetForLookup (
-			const IdentHash & ident, uint64_t nowMs) const;
+		std::shared_ptr<LeaseSet> FindAnswerableLeaseSetForLookup (const IdentHash & ident, uint64_t nowMs) const;
 
 		void ReseedFromFloodfill (const RouterInfo & ri, int numRouters = 40, int numFloodfills = 20);
 
 		// Reseed internals. StartReseedLocked() requires m_ReseedMutex and
 		// returns false when reseed is disabled or already running.
-		bool StartReseedLocked (ReseedSource source = ReseedSource::Configured, std::string document = {});
+		bool StartReseedLocked (ReseedSource source = ReseedSource::Configured, std::string document = { });
 		void RunReseedJob (Reseeder * reseeder, std::stop_token token, ReseedSource source, std::string document);
 		void PublishReseedCompletion (const ReseedResult & result, bool cancelled);
 		void CancelReseedJob ();
 		void CloseUpdates ();
 		bool AdmitReseedDelivery ();
 		void CheckDowntimeReseed (uint64_t steady);
-		void AssessDowntime (uint64_t steady, uint64_t wallMs, bool progress,
-			bool permitted, FloodfillHealth::Clock clock);
+		void AssessDowntime (
+			uint64_t steady, uint64_t wallMs, bool progress, bool permitted, FloodfillHealth::Clock clock);
 		bool ImportReseedRouter (const uint8_t * buf, int len);
 
 		std::shared_ptr<const RouterInfo> AddRouterInfo (const IdentHash & ident, const uint8_t * buf, int len,
@@ -995,8 +1000,8 @@ namespace data
 		friend struct NetDbLifecycleTestAccess;
 		friend class NetDbRequests;
 		bool HasUsableFloodfills (const RouterInfoUsePolicy & policy, size_t required) const;
-		bool RemoveForPressure (const std::shared_ptr<RouterInfo> & candidate, size_t lostFloodfills,
-			std::list<std::string> & removals);
+		bool RemoveForPressure (
+			const std::shared_ptr<RouterInfo> & candidate, size_t lostFloodfills, std::list<std::string> & removals);
 		friend class Reseeder;
 		i2p::util::MemoryPoolMt<RouterInfo::Buffer> m_RouterInfoBuffersPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Address> m_RouterInfoAddressesPool;
@@ -1124,19 +1129,16 @@ namespace data
 	/// required auth or secret material is absent or the key is
 	/// unusable; a secret marker with empty bytes never derives the
 	/// unsecreted key. The secret view is never logged.
-	bool BuildBlindingKeyFromCache (const BlindCacheEntry & entry,
-		std::shared_ptr<const BlindedPublicKey> & blinded,
-		SecureBytes & authSecret);
+	bool BuildBlindingKeyFromCache (
+		const BlindCacheEntry & entry, std::shared_ptr<const BlindedPublicKey> & blinded, SecureBytes & authSecret);
 
 	/// Decrypt a type-5 LeaseSet2 body with cached blind data. Returns
 	/// the verified decrypted object and a fresh standalone inner
 	/// LeaseSet2 (standard or Meta) whose store key is the inner
 	/// destination hash. Returns false on missing material, signature,
 	/// blinding, identity mismatch or inner parse failure.
-	bool DecryptLeaseSet2FromCache (const uint8_t * buf, size_t len,
-		const BlindCacheEntry & entry,
-		std::shared_ptr<LeaseSet2> & decrypted,
-		std::shared_ptr<LeaseSet2> & inner,
+	bool DecryptLeaseSet2FromCache (const uint8_t * buf, size_t len, const BlindCacheEntry & entry,
+		std::shared_ptr<LeaseSet2> & decrypted, std::shared_ptr<LeaseSet2> & inner,
 		CryptoKeyType preferredCrypto = CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 
 	extern NetDb netdb;

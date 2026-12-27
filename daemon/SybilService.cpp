@@ -37,9 +37,8 @@ namespace daemon
 
 	uint64_t SybilService::NowMilliseconds ()
 	{
-		return static_cast<uint64_t> (
-			std::chrono::duration_cast<std::chrono::milliseconds> (
-				std::chrono::system_clock::now ().time_since_epoch ())
+		return static_cast<uint64_t> (std::chrono::duration_cast<std::chrono::milliseconds> (
+			std::chrono::system_clock::now ().time_since_epoch ())
 				.count ());
 	}
 
@@ -56,39 +55,31 @@ namespace daemon
 		return std::clamp<uint64_t> (requestedMs, 60ULL * 1000, MAX_BLOCK_MS);
 	}
 
-	uint64_t SybilService::ComputeInitialDelayMs (const SybilServiceConfig & config,
-		uint64_t uptimeMs)
+	uint64_t SybilService::ComputeInitialDelayMs (const SybilServiceConfig & config, uint64_t uptimeMs)
 	{
-		const uint64_t uptimeDelay
-			= config.minUptimeMs > uptimeMs ? config.minUptimeMs - uptimeMs : 0;
+		const uint64_t uptimeDelay = config.minUptimeMs > uptimeMs ? config.minUptimeMs - uptimeMs : 0;
 		return std::max (config.initialDelayMs, uptimeDelay);
 	}
 
-	uint64_t SybilService::ComputeScheduledDelayMs (const SybilServiceConfig & config,
-		uint64_t uptimeMs, uint64_t nowMs)
+	uint64_t SybilService::ComputeScheduledDelayMs (
+		const SybilServiceConfig & config, uint64_t uptimeMs, uint64_t nowMs)
 	{
 		const uint64_t baseDelay = ComputeInitialDelayMs (config, uptimeMs);
-		if (!config.persistReports || !config.latestPersistedReportMs
-			|| !config.intervalMs)
-			return baseDelay;
+		if (!config.persistReports || !config.latestPersistedReportMs || !config.intervalMs) return baseDelay;
 		// Resume the persisted cadence at latest + interval instead of
 		// restarting a full interval from process start.
-		const uint64_t nextRun = SaturatingAdd (
-			config.latestPersistedReportMs, config.intervalMs);
+		const uint64_t nextRun = SaturatingAdd (config.latestPersistedReportMs, config.intervalMs);
 		if (nextRun <= nowMs) return baseDelay;
 		return std::max (baseDelay, nextRun - nowMs);
 	}
 
-	uint64_t SybilService::ComputeInitialDelayMs (const SybilServiceConfig & config,
-		uint64_t uptimeMs, uint64_t nowMs)
+	uint64_t SybilService::ComputeInitialDelayMs (const SybilServiceConfig & config, uint64_t uptimeMs, uint64_t nowMs)
 	{
 		return ComputeScheduledDelayMs (config, uptimeMs, nowMs);
 	}
 
-	SybilService::SybilService (SybilAnalyzerFunction analyzer,
-		SybilBlockFunction blocker,
-		SybilReportPersistFunction reportPersist,
-		SybilBlocklistPersistFunction blocklistPersist)
+	SybilService::SybilService (SybilAnalyzerFunction analyzer, SybilBlockFunction blocker,
+		SybilReportPersistFunction reportPersist, SybilBlocklistPersistFunction blocklistPersist)
 		: m_Analyze (std::move (analyzer))
 		, m_Block (std::move (blocker))
 		, m_PersistReport (std::move (reportPersist))
@@ -101,8 +92,7 @@ namespace daemon
 		Stop ();
 	}
 
-	void SybilService::Start (const SybilServiceConfig & config, uint64_t uptimeMs,
-		uint64_t nowMs)
+	void SybilService::Start (const SybilServiceConfig & config, uint64_t uptimeMs, uint64_t nowMs)
 	{
 		Stop ();
 		std::lock_guard<std::mutex> lock (m_Mutex);
@@ -120,8 +110,7 @@ namespace daemon
 		m_Stopped = !m_Config.enabled;
 		if (!m_Config.enabled) return;
 		const auto delay = ComputeInitialDelayMs (m_Config, uptimeMs, nowMs);
-		m_NextRun = std::chrono::steady_clock::now ()
-			+ std::chrono::milliseconds (delay);
+		m_NextRun = std::chrono::steady_clock::now () + std::chrono::milliseconds (delay);
 		m_Thread = std::jthread ([this] () { Run (); });
 	}
 
@@ -180,9 +169,9 @@ namespace daemon
 		status.lastRunTimeMs = m_LastRunTimeMs;
 		if (status.enabled && !m_Running)
 		{
-			const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (
-				m_NextRun - std::chrono::steady_clock::now ())
-									   .count ();
+			const auto remaining
+				= std::chrono::duration_cast<std::chrono::milliseconds> (m_NextRun - std::chrono::steady_clock::now ())
+					  .count ();
 			if (remaining > 0) status.nextRunInMs = static_cast<uint64_t> (remaining);
 		}
 		if (m_Report)
@@ -208,10 +197,8 @@ namespace daemon
 			bool scheduled = false;
 			{
 				std::unique_lock<std::mutex> lock (m_Mutex);
-				m_Condition.wait_until (lock, m_NextRun, [this] () {
-					return m_Stopped || m_ManualPending
-						|| std::chrono::steady_clock::now () >= m_NextRun;
-				});
+				m_Condition.wait_until (lock, m_NextRun, [this] ()
+					{ return m_Stopped || m_ManualPending || std::chrono::steady_clock::now () >= m_NextRun; });
 				if (m_Stopped) break;
 				if (m_ManualPending)
 				{
@@ -266,8 +253,7 @@ namespace daemon
 					LogPrint (eLogWarning, "Sybil: Blocking callback failed");
 				}
 			}
-			if (applyBlocking && report && blockingSucceeded
-				&& m_PersistBlocklist && !IsStopped ())
+			if (applyBlocking && report && blockingSucceeded && m_PersistBlocklist && !IsStopped ())
 			{
 				try
 				{
@@ -305,8 +291,7 @@ namespace daemon
 				// Manual and scheduled runs both restart the cadence from
 				// completion so a long analysis cannot immediately rearm.
 				if (scheduled || manual)
-					m_NextRun = std::chrono::steady_clock::now ()
-						+ std::chrono::milliseconds (m_Config.intervalMs);
+					m_NextRun = std::chrono::steady_clock::now () + std::chrono::milliseconds (m_Config.intervalMs);
 				m_Condition.notify_all ();
 			}
 		}

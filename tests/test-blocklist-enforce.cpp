@@ -139,8 +139,7 @@ void TestSybilBans ()
 {
 	assert (GetSybilRouterBanCount () == 0);
 	const auto now = static_cast<uint64_t> (
-		std::chrono::duration_cast<std::chrono::milliseconds> (
-			std::chrono::system_clock::now ().time_since_epoch ())
+		std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::system_clock::now ().time_since_epoch ())
 			.count ());
 	const auto first = MakeHash (0x101);
 	const auto second = MakeHash (0x102);
@@ -163,8 +162,7 @@ void TestSybilBans ()
 uint64_t NowMilliseconds ()
 {
 	return static_cast<uint64_t> (
-		std::chrono::duration_cast<std::chrono::milliseconds> (
-			std::chrono::system_clock::now ().time_since_epoch ())
+		std::chrono::duration_cast<std::chrono::milliseconds> (std::chrono::system_clock::now ().time_since_epoch ())
 			.count ());
 }
 
@@ -178,9 +176,22 @@ void TestSybilAddressBans ()
 	// Reserved, local, multicast and unspecified addresses are refused;
 	// no DNS/hostname or subnet syntax exists in this API.
 	const char * rejected[] = {
-		"0.0.0.0", "127.0.0.1", "10.0.0.1", "169.254.1.1", "172.16.0.1",
-		"192.168.1.1", "192.0.2.1", "224.0.0.1", "240.0.0.1", "255.255.255.255",
-		"::", "::1", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1",
+		"0.0.0.0",
+		"127.0.0.1",
+		"10.0.0.1",
+		"169.254.1.1",
+		"172.16.0.1",
+		"192.168.1.1",
+		"192.0.2.1",
+		"224.0.0.1",
+		"240.0.0.1",
+		"255.255.255.255",
+		"::",
+		"::1",
+		"fc00::1",
+		"fe80::1",
+		"ff02::1",
+		"2001:db8::1",
 		"::ffff:192.168.1.1",
 	};
 	for (const char * value : rejected)
@@ -192,9 +203,7 @@ void TestSybilAddressBans ()
 
 	// The caller's own addresses are rejected after IPv4-mapped
 	// normalization.
-	const std::array<boost::asio::ip::address, 2> own {
-		address ("8.8.8.8"), address ("2606:4700:4700::1111")
-	};
+	const std::array<boost::asio::ip::address, 2> own { address ("8.8.8.8"), address ("2606:4700:4700::1111") };
 	assert (!AddSybilAddressBan (address ("8.8.8.8"), now + 60000, own));
 	assert (!AddSybilAddressBan (address ("::ffff:8.8.8.8"), now + 60000, own));
 	assert (!AddSybilAddressBan (address ("2606:4700:4700::1111"), now + 60000, own));
@@ -237,8 +246,8 @@ void TestSybilAddressBans ()
 
 	// Family caps refuse new entries without evicting unexpired bans.
 	for (size_t i = 0; i < OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS; ++i)
-		assert (AddSybilAddressBan (boost::asio::ip::address_v4 (static_cast<uint32_t> (0x0B000001u + i)),
-			NowMilliseconds () + 600000));
+		assert (AddSybilAddressBan (
+			boost::asio::ip::address_v4 (static_cast<uint32_t> (0x0B000001u + i)), NowMilliseconds () + 600000));
 	assert (GetSybilAddressBanCount () == OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS);
 	const auto overflowV4 = boost::asio::ip::address_v4 (0x0C000001u);
 	assert (!AddSybilAddressBan (overflowV4, NowMilliseconds () + 600000));
@@ -251,8 +260,7 @@ void TestSybilAddressBans ()
 
 	auto v6 = [] (uint32_t suffix)
 	{
-		std::array<uint8_t, 16> bytes { 0x26, 0x06, 0x47, 0x00, 0, 0, 0, 0,
-			0, 0, 0, 0, 0, 0, 0, 0 };
+		std::array<uint8_t, 16> bytes { 0x26, 0x06, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
 		bytes[12] = static_cast<uint8_t> ((suffix >> 24) & 0xFF);
 		bytes[13] = static_cast<uint8_t> ((suffix >> 16) & 0xFF);
 		bytes[14] = static_cast<uint8_t> ((suffix >> 8) & 0xFF);
@@ -302,15 +310,15 @@ void TestUnloadedStats ()
 void TestReload ()
 {
 	namespace fs = std::filesystem;
-	const auto dir = fs::temp_directory_path () /
-		("openi2pd-reload-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+	const auto dir = fs::temp_directory_path ()
+		/ ("openi2pd-reload-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
 	assert (fs::create_directory (dir));
 	const auto list = dir / "operators.txt";
 	const auto alternative = dir / "elsewhere.txt";
 	auto configure = [] (const fs::path & file)
 	{
-		i2p::config::m_Options.insert_or_assign ("blocklist.file",
-			boost::program_options::variable_value (file.string (), false));
+		i2p::config::m_Options.insert_or_assign (
+			"blocklist.file", boost::program_options::variable_value (file.string (), false));
 	};
 	configure (list);
 	assert (!ReloadOperatorBlocklist ());
@@ -362,21 +370,22 @@ void TestReload ()
 	std::promise<void> retained;
 	auto ready = retained.get_future ();
 	std::atomic<bool> done { false };
-	std::jthread reader ([&]
-	{
-		const auto old = GetOperatorBlocklistSnapshot ();
-		assert (old == snapshot);
-		retained.set_value ();
-		while (!done.load ())
+	std::jthread reader (
+		[&]
 		{
-			const auto stats = GetOperatorBlocklistStats ();
-			assert (stats.loaded && stats.enabled);
-			assert ((stats.ipv4Ranges == 1 && stats.routerHashes == 1) ||
-				(stats.ipv4Ranges == 2 && !stats.routerHashes));
-			std::this_thread::yield ();
-		}
-		assert (old->ContainsRouter (banned));
-	});
+			const auto old = GetOperatorBlocklistSnapshot ();
+			assert (old == snapshot);
+			retained.set_value ();
+			while (!done.load ())
+			{
+				const auto stats = GetOperatorBlocklistStats ();
+				assert (stats.loaded && stats.enabled);
+				assert ((stats.ipv4Ranges == 1 && stats.routerHashes == 1)
+					|| (stats.ipv4Ranges == 2 && !stats.routerHashes));
+				std::this_thread::yield ();
+			}
+			assert (old->ContainsRouter (banned));
+		});
 	assert (ready.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
 	assert (replace (second));
 	done.store (true);
@@ -386,8 +395,7 @@ void TestReload ()
 	StopOperatorBlocklist ();
 	assert (!GetOperatorBlocklistStats ().enabled);
 	assert (!replace (first));
-	i2p::config::m_Options.insert_or_assign ("blocklist.enable",
-		boost::program_options::variable_value (false, false));
+	i2p::config::m_Options.insert_or_assign ("blocklist.enable", boost::program_options::variable_value (false, false));
 	assert (LoadOperatorBlocklist ());
 	assert (!ReloadOperatorBlocklist ());
 	assert (!GetOperatorBlocklistSnapshot ());

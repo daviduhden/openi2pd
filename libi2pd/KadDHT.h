@@ -58,10 +58,7 @@ namespace data
 
 	public:
 		DHTNode () = default;
-		explicit DHTNode (std::shared_ptr<RouterInfo> router)
-		{
-			SetRouter (std::move (router));
-		}
+		explicit DHTNode (std::shared_ptr<RouterInfo> router) { SetRouter (std::move (router)); }
 		~DHTNode () = default;
 
 		DHTNode (const DHTNode &) = delete;
@@ -71,14 +68,8 @@ namespace data
 		bool IsLeaf () const { return std::holds_alternative<Leaf> (m_State); }
 		bool IsBranch () const { return std::holds_alternative<Branch> (m_State); }
 
-		const std::shared_ptr<RouterInfo> & GetRouter () const
-		{
-			return std::get<Leaf> (m_State).router;
-		}
-		std::shared_ptr<RouterInfo> & GetRouter ()
-		{
-			return std::get<Leaf> (m_State).router;
-		}
+		const std::shared_ptr<RouterInfo> & GetRouter () const { return std::get<Leaf> (m_State).router; }
+		std::shared_ptr<RouterInfo> & GetRouter () { return std::get<Leaf> (m_State).router; }
 
 		const Branch * GetBranch () const { return std::get_if<Branch> (&m_State); }
 		Branch * GetBranch () { return std::get_if<Branch> (&m_State); }
@@ -107,7 +98,7 @@ namespace data
 			m_State = Branch { std::move (zero), std::move (one) };
 		}
 
-		void Clear () noexcept { m_State = std::monostate {}; }
+		void Clear () noexcept { m_State = std::monostate { }; }
 		void MoveRouterUp (bool fromOne) noexcept;
 	};
 
@@ -141,7 +132,7 @@ namespace data
 		/// exception propagates without leaving query state behind.
 		std::shared_ptr<RouterInfo> FindClosest (const IdentHash & h, const Filter & filter = nullptr) const;
 		template <typename Predicate>
-		requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
+			requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
 			&& (!std::same_as<std::remove_cvref_t<Predicate>, Filter>)
 		std::shared_ptr<RouterInfo> FindClosest (const IdentHash & h, Predicate && filter) const
 		{
@@ -153,14 +144,13 @@ namespace data
 		std::vector<std::shared_ptr<RouterInfo>> FindClosest (
 			const IdentHash & h, size_t num, const Filter & filter = nullptr) const;
 		template <typename Predicate>
-		requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
+			requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
 			&& (!std::same_as<std::remove_cvref_t<Predicate>, Filter>)
 		std::vector<std::shared_ptr<RouterInfo>> FindClosest (
 			const IdentHash & h, size_t num, Predicate && filter) const
 		{
 			std::vector<std::shared_ptr<RouterInfo>> hashes;
-			if (num > 0)
-				FindClosest (h, num, m_Root.get (), 0, hashes, filter);
+			if (num > 0) FindClosest (h, num, m_Root.get (), 0, hashes, filter);
 			return hashes;
 		}
 
@@ -175,7 +165,7 @@ namespace data
 		/// behind.
 		void Cleanup (const Filter & filter);
 		template <typename Predicate>
-		requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
+			requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
 			&& (!std::same_as<std::remove_cvref_t<Predicate>, Filter>)
 		void Cleanup (Predicate && filter)
 		{
@@ -187,7 +177,7 @@ namespace data
 		bool Remove (const IdentHash & h, DHTNode * root, int level);
 
 		template <typename Predicate>
-		requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
+			requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
 		std::shared_ptr<RouterInfo> FindClosest (
 			const IdentHash & h, const DHTNode * root, int level, Predicate & filter) const
 		{
@@ -247,7 +237,7 @@ namespace data
 		}
 
 		template <typename Predicate>
-		requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
+			requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
 		void FindClosest (const IdentHash & h, size_t num, const DHTNode * root, int level,
 			std::vector<std::shared_ptr<RouterInfo>> & hashes, Predicate & filter) const
 		{
@@ -294,7 +284,7 @@ namespace data
 		}
 
 		template <typename Predicate>
-		requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
+			requires std::predicate<Predicate &, const std::shared_ptr<RouterInfo> &>
 		void Cleanup (DHTNode * root, Predicate & filter)
 		{
 			if (!root) return;

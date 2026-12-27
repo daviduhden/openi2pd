@@ -73,16 +73,17 @@ public:
 	{
 		for (const auto & [name, value] : m_Saved)
 		{
-			if (value) i2p::config::m_Options.insert_or_assign (name, *value);
-			else i2p::config::m_Options.erase (name);
+			if (value)
+				i2p::config::m_Options.insert_or_assign (name, *value);
+			else
+				i2p::config::m_Options.erase (name);
 		}
 	}
 
 	template <typename T> void Set (const char * name, const T & value)
 	{
 		Save (name);
-		i2p::config::m_Options.insert_or_assign (name,
-			boost::program_options::variable_value (value, false));
+		i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false));
 	}
 
 private:
@@ -107,11 +108,9 @@ struct TempRoot
 
 	explicit TempRoot (const char * label)
 	{
-		const auto stamp = std::chrono::steady_clock::now ()
-			.time_since_epoch ().count ();
+		const auto stamp = std::chrono::steady_clock::now ().time_since_epoch ().count ();
 		path = fs::temp_directory_path ()
-			/ (std::string ("openi2pd-sybil-") + label + "-"
-				+ std::to_string (static_cast<long long> (stamp)));
+			/ (std::string ("openi2pd-sybil-") + label + "-" + std::to_string (static_cast<long long> (stamp)));
 		std::error_code ec;
 		fs::create_directories (path, ec);
 		assert (!ec && fs::is_directory (path));
@@ -124,11 +123,9 @@ struct TempRoot
 	}
 };
 
-bool WriteTextArtifact (StorageArtifact kind, std::string_view name,
-	std::string_view text)
+bool WriteTextArtifact (StorageArtifact kind, std::string_view name, std::string_view text)
 {
-	const std::span<const uint8_t> bytes (
-		reinterpret_cast<const uint8_t *> (text.data ()), text.size ());
+	const std::span<const uint8_t> bytes (reinterpret_cast<const uint8_t *> (text.data ()), text.size ());
 	return WriteArtifact (kind, name, bytes);
 }
 
@@ -139,8 +136,7 @@ bool ReadBlocklistViaLeaf (std::string & text, bool & absent)
 	try
 	{
 		const std::string selector (SYBIL_STORAGE_BLOCKLIST_SELECTOR);
-		i2p::fs::ReadPrivateLeaf (selector.c_str (),
-			SYBIL_STORAGE_BLOCKLIST_MAX,
+		i2p::fs::ReadPrivateLeaf (selector.c_str (), SYBIL_STORAGE_BLOCKLIST_MAX,
 			[&] (std::string_view bytes) -> bool
 			{
 				if (bytes == SYBIL_STORAGE_BLOCKLIST_ABSENT)
@@ -170,10 +166,9 @@ SybilBlocklistRecord MakeRecord (std::string_view keyText, int64_t expiry)
 void TestConfigOptions ()
 {
 	ScopedOptions options;
-	for (const char * name : { "sybil.frequencyhours", "sybil.threshold",
-			 "sybil.analyzeall", "sybil.enableblocking", "sybil.blockhours",
-			 "sybil.persistreports", "sybil.retentionhours",
-			 "sybil.loadblocklist", "sybil.persistblocklist" })
+	for (const char * name :
+		{ "sybil.frequencyhours", "sybil.threshold", "sybil.analyzeall", "sybil.enableblocking", "sybil.blockhours",
+			"sybil.persistreports", "sybil.retentionhours", "sybil.loadblocklist", "sybil.persistblocklist" })
 		assert (i2p::config::IsDefault (name));
 
 	const auto defaults = i2p::daemon::LoadSybilServiceConfig ();
@@ -204,26 +199,23 @@ void TestConfigOptions ()
 	assert (configured.intervalMs == 2ULL * 60 * 60 * 1000);
 	assert (configured.includeAll && configured.enableBlocking);
 	assert (configured.blockMs == 4ULL * 60 * 60 * 1000);
-	assert (configured.persistReports && configured.loadBlocklist
-		&& configured.persistBlocklist);
+	assert (configured.persistReports && configured.loadBlocklist && configured.persistBlocklist);
 	assert (configured.retentionMs == 2LL * 60 * 60 * 1000);
 
 	options.Set ("sybil.retentionhours", static_cast<uint32_t> (0));
 	assert (i2p::daemon::LoadSybilServiceConfig ().retentionMs == 0);
 	options.Set ("sybil.retentionhours", static_cast<uint32_t> (99999));
-	assert (i2p::daemon::LoadSybilServiceConfig ().retentionMs
-		== 8760LL * 60 * 60 * 1000);
+	assert (i2p::daemon::LoadSybilServiceConfig ().retentionMs == 8760LL * 60 * 60 * 1000);
 	options.Set ("sybil.retentionhours", static_cast<uint32_t> (1));
-	assert (i2p::daemon::LoadSybilServiceConfig ().retentionMs
-		== 60LL * 60 * 1000);
+	assert (i2p::daemon::LoadSybilServiceConfig ().retentionMs == 60LL * 60 * 1000);
 	options.Set ("sybil.blockhours", static_cast<uint32_t> (0));
 	assert (i2p::daemon::LoadSybilServiceConfig ().blockMs == 60ULL * 1000);
 }
 
 void TestServiceSchedulingAndCallbacks ()
 {
-	using i2p::daemon::SybilService;
 	using i2p::daemon::SybilRunResult;
+	using i2p::daemon::SybilService;
 	using i2p::daemon::SybilServiceConfig;
 
 	SybilServiceConfig config;
@@ -231,31 +223,22 @@ void TestServiceSchedulingAndCallbacks ()
 	config.intervalMs = 60ULL * 60 * 1000;
 	config.initialDelayMs = 15ULL * 1000;
 	config.minUptimeMs = 75ULL * 60 * 1000;
-	assert (SybilService::ComputeInitialDelayMs (config, 0)
-		== config.minUptimeMs);
-	assert (SybilService::ComputeInitialDelayMs (config, config.minUptimeMs)
-		== config.initialDelayMs);
-	assert (SybilService::ComputeScheduledDelayMs (config,
-		config.minUptimeMs, 1000000) == config.initialDelayMs);
+	assert (SybilService::ComputeInitialDelayMs (config, 0) == config.minUptimeMs);
+	assert (SybilService::ComputeInitialDelayMs (config, config.minUptimeMs) == config.initialDelayMs);
+	assert (SybilService::ComputeScheduledDelayMs (config, config.minUptimeMs, 1000000) == config.initialDelayMs);
 
 	config.persistReports = true;
 	const uint64_t now = 10000000ULL;
 	config.latestPersistedReportMs = now - 1000;
-	const uint64_t expected = config.latestPersistedReportMs
-		+ config.intervalMs - now;
+	const uint64_t expected = config.latestPersistedReportMs + config.intervalMs - now;
 	assert (expected > config.initialDelayMs);
-	assert (SybilService::ComputeScheduledDelayMs (config,
-		config.minUptimeMs, now) == expected);
+	assert (SybilService::ComputeScheduledDelayMs (config, config.minUptimeMs, now) == expected);
 	config.latestPersistedReportMs = now - config.intervalMs - 1;
-	assert (SybilService::ComputeScheduledDelayMs (config,
-		config.minUptimeMs, now) == config.initialDelayMs);
-	assert (SybilService::ComputeScheduledDelayMs (config, 0, now)
-		== config.minUptimeMs);
-	config.latestPersistedReportMs
-		= std::numeric_limits<uint64_t>::max () - 10;
+	assert (SybilService::ComputeScheduledDelayMs (config, config.minUptimeMs, now) == config.initialDelayMs);
+	assert (SybilService::ComputeScheduledDelayMs (config, 0, now) == config.minUptimeMs);
+	config.latestPersistedReportMs = std::numeric_limits<uint64_t>::max () - 10;
 	config.intervalMs = 60ULL * 60 * 1000;
-	assert (SybilService::ComputeScheduledDelayMs (config,
-		config.minUptimeMs, now)
+	assert (SybilService::ComputeScheduledDelayMs (config, config.minUptimeMs, now)
 		== std::numeric_limits<uint64_t>::max () - now);
 
 	// Start honors the persisted cadence instead of restarting it.
@@ -268,8 +251,7 @@ void TestServiceSchedulingAndCallbacks ()
 		cadence.persistReports = true;
 		const uint64_t startNow = NowMs ();
 		cadence.latestPersistedReportMs = startNow - 1000;
-		SybilService idle ([] (bool)
-			{ return std::optional<SybilReport> (); });
+		SybilService idle ([] (bool) { return std::optional<SybilReport> (); });
 		idle.Start (cadence, 0, startNow);
 		const auto status = idle.GetStatus ();
 		assert (status.enabled);
@@ -332,8 +314,7 @@ void TestServiceSchedulingAndCallbacks ()
 		service.Start (runConfig, 0, NowMs ());
 		{
 			std::unique_lock lock (mutex);
-			assert (condition.wait_for (lock, std::chrono::seconds (5),
-				[&] { return reportDone; }));
+			assert (condition.wait_for (lock, std::chrono::seconds (5), [&] { return reportDone; }));
 		}
 		service.Stop ();
 		assert (blockCalls == 1);
@@ -363,8 +344,7 @@ void TestServiceSchedulingAndCallbacks ()
 				report.threshold = SYBIL_DEFAULT_BLOCK_THRESHOLD;
 				return std::optional<SybilReport> (report);
 			},
-			[&] (const SybilReport &, uint64_t, uint64_t)
-			{ throw std::runtime_error ("fixture failure"); },
+			[&] (const SybilReport &, uint64_t, uint64_t) { throw std::runtime_error ("fixture failure"); },
 			[&] (const SybilReport &)
 			{
 				std::lock_guard lock (mutex);
@@ -380,8 +360,7 @@ void TestServiceSchedulingAndCallbacks ()
 		service.Start (runConfig, 0, NowMs ());
 		{
 			std::unique_lock lock (mutex);
-			assert (condition.wait_for (lock, std::chrono::seconds (5),
-				[&] { return reportDone; }));
+			assert (condition.wait_for (lock, std::chrono::seconds (5), [&] { return reportDone; }));
 		}
 		service.Stop ();
 		assert (reportCalls == 1);
@@ -414,21 +393,15 @@ void TestServiceSchedulingAndCallbacks ()
 				report.threshold = SYBIL_DEFAULT_BLOCK_THRESHOLD;
 				return std::optional<SybilReport> (report);
 			},
-			[&] (const SybilReport &, uint64_t, uint64_t)
-			{ ++callbacks; },
-			[&] (const SybilReport &) { ++callbacks; },
-			[&] (const SybilReport &, uint64_t, uint64_t)
-			{ ++callbacks; });
+			[&] (const SybilReport &, uint64_t, uint64_t) { ++callbacks; }, [&] (const SybilReport &) { ++callbacks; },
+			[&] (const SybilReport &, uint64_t, uint64_t) { ++callbacks; });
 		service.Start (stopConfig, 0, NowMs ());
 		{
 			std::unique_lock lock (mutex);
-			assert (condition.wait_for (lock, std::chrono::seconds (5),
-				[&] { return entered; }));
+			assert (condition.wait_for (lock, std::chrono::seconds (5), [&] { return entered; }));
 		}
 		std::thread stopper ([&] { service.Stop (); });
-		for (int spin = 0; spin < 1000000
-			&& service.GetStatus ().enabled; ++spin)
-			std::this_thread::yield ();
+		for (int spin = 0; spin < 1000000 && service.GetStatus ().enabled; ++spin) std::this_thread::yield ();
 		assert (!service.GetStatus ().enabled);
 		{
 			std::lock_guard lock (mutex);
@@ -477,8 +450,7 @@ void TestAdapterLoadAndApply ()
 	text += "bad_key," + std::to_string (expiry) + "\n";
 	text += "8.8.4.4," + std::to_string (shortExpiry) + "\n";
 	text += hash.ToBase64 () + "," + std::to_string (expiry) + "\n";
-	assert (WriteTextArtifact (StorageArtifact::SybilBlocklist,
-		SYBIL_STORAGE_BLOCKLIST_LEAF, text));
+	assert (WriteTextArtifact (StorageArtifact::SybilBlocklist, SYBIL_STORAGE_BLOCKLIST_LEAF, text));
 	const auto loaded = LoadPersistedSybilBlocklist (now);
 	assert (!loaded.ioFailed && !loaded.absent);
 	assert (loaded.hashesApplied == 1);
@@ -487,20 +459,14 @@ void TestAdapterLoadAndApply ()
 	assert (loaded.invalid == 1);
 	assert (loaded.expired == 1);
 	assert (IsSybilRouterBanned (hash));
-	assert (IsBlockedAddress (
-		boost::asio::ip::make_address ("8.8.8.8")));
-	assert (IsBlockedAddress (
-		boost::asio::ip::make_address ("1.1.1.1")));
-	assert (IsBlockedAddress (
-		boost::asio::ip::make_address ("2606:4700:4700::1111")));
-	assert (!IsSybilAddressBanned (
-		boost::asio::ip::make_address ("192.0.2.1")));
-	assert (!IsSybilAddressBanned (
-		boost::asio::ip::make_address ("8.8.4.4")));
+	assert (IsBlockedAddress (boost::asio::ip::make_address ("8.8.8.8")));
+	assert (IsBlockedAddress (boost::asio::ip::make_address ("1.1.1.1")));
+	assert (IsBlockedAddress (boost::asio::ip::make_address ("2606:4700:4700::1111")));
+	assert (!IsSybilAddressBanned (boost::asio::ip::make_address ("192.0.2.1")));
+	assert (!IsSybilAddressBanned (boost::asio::ip::make_address ("8.8.4.4")));
 
 	// Genuine absence is empty; malformed/oversized input fails closed.
-	assert (RemoveArtifact (StorageArtifact::SybilBlocklist,
-		SYBIL_STORAGE_BLOCKLIST_LEAF));
+	assert (RemoveArtifact (StorageArtifact::SybilBlocklist, SYBIL_STORAGE_BLOCKLIST_LEAF));
 	const auto absent = LoadPersistedSybilBlocklist (now);
 	assert (absent.absent && !absent.ioFailed);
 	assert (absent.hashesApplied == 0 && absent.addressesApplied == 0);
@@ -508,12 +474,9 @@ void TestAdapterLoadAndApply ()
 	ClearSybilRouterBans ();
 	ClearSybilAddressBans ();
 	const auto otherHash = MakeHash (0xA2);
-	std::string malformed = otherHash.ToBase64 () + ","
-		+ std::to_string (NowMs () + 900000) + "\n";
-	malformed += std::string (
-		SYBIL_PERSIST_MAX_BLOCKLIST_LINE_BYTES + 1, '#');
-	assert (WriteTextArtifact (StorageArtifact::SybilBlocklist,
-		SYBIL_STORAGE_BLOCKLIST_LEAF, malformed));
+	std::string malformed = otherHash.ToBase64 () + "," + std::to_string (NowMs () + 900000) + "\n";
+	malformed += std::string (SYBIL_PERSIST_MAX_BLOCKLIST_LINE_BYTES + 1, '#');
+	assert (WriteTextArtifact (StorageArtifact::SybilBlocklist, SYBIL_STORAGE_BLOCKLIST_LEAF, malformed));
 	const auto rejected = LoadPersistedSybilBlocklist (NowMs ());
 	assert (rejected.ioFailed && !rejected.absent);
 	assert (rejected.hashesApplied == 0 && rejected.addressesApplied == 0);
@@ -522,9 +485,7 @@ void TestAdapterLoadAndApply ()
 	// Delegated absence marker and worker refusal handling.
 	{
 		bool markerRead = false;
-		InstallArtifactStorage (
-			[] (StorageArtifact, std::string_view,
-				std::span<const uint8_t>) { return false; },
+		InstallArtifactStorage ([] (StorageArtifact, std::string_view, std::span<const uint8_t>) { return false; },
 			[] (StorageArtifact, std::string_view) { return false; },
 			[&] (std::string_view name, std::span<char> output) -> size_t
 			{
@@ -539,9 +500,7 @@ void TestAdapterLoadAndApply ()
 		assert (markerRead);
 		assert (delegatedAbsent.absent && !delegatedAbsent.ioFailed);
 		ClearArtifactStorage ();
-		InstallArtifactStorage (
-			[] (StorageArtifact, std::string_view,
-				std::span<const uint8_t>) { return false; },
+		InstallArtifactStorage ([] (StorageArtifact, std::string_view, std::span<const uint8_t>) { return false; },
 			[] (StorageArtifact, std::string_view) { return false; },
 			[] (std::string_view, std::span<char>) -> size_t { return 0; });
 		const auto refused = LoadPersistedSybilBlocklist (NowMs ());
@@ -557,45 +516,32 @@ void TestAdapterLoadAndApply ()
 		const uint64_t applyNow = NowMs ();
 		const uint64_t future = applyNow + 900000;
 		const auto recordHash = MakeHash (0xB1);
-		std::vector<boost::asio::ip::address> own {
-			boost::asio::ip::make_address ("8.8.8.8")
-		};
+		std::vector<boost::asio::ip::address> own { boost::asio::ip::make_address ("8.8.8.8") };
 		std::vector<SybilBlocklistRecord> records;
-		records.push_back (MakeRecord ("8.8.8.8",
-			static_cast<int64_t> (future)));
-		records.push_back (MakeRecord ("1.1.1.1",
-			static_cast<int64_t> (future)));
-		records.push_back (MakeRecord ("192.0.2.1",
-			static_cast<int64_t> (future)));
-		records.push_back (MakeRecord ("2606:4700:4700::1111",
-			static_cast<int64_t> (future)));
-		records.push_back (MakeRecord (recordHash.ToBase64 (),
-			static_cast<int64_t> (future)));
-		records.push_back (MakeRecord ("example.com",
-			static_cast<int64_t> (future)));
+		records.push_back (MakeRecord ("8.8.8.8", static_cast<int64_t> (future)));
+		records.push_back (MakeRecord ("1.1.1.1", static_cast<int64_t> (future)));
+		records.push_back (MakeRecord ("192.0.2.1", static_cast<int64_t> (future)));
+		records.push_back (MakeRecord ("2606:4700:4700::1111", static_cast<int64_t> (future)));
+		records.push_back (MakeRecord (recordHash.ToBase64 (), static_cast<int64_t> (future)));
+		records.push_back (MakeRecord ("example.com", static_cast<int64_t> (future)));
 		SybilBlocklistRecord zero;
 		zero.key = ParseSybilBlocklistKey ("9.9.9.9");
 		zero.expiresAtMs = 0;
 		records.push_back (zero);
 		SybilBlocklistRecord invalid;
-		invalid.key = SybilBlocklistKey {};
+		invalid.key = SybilBlocklistKey { };
 		invalid.expiresAtMs = static_cast<int64_t> (future);
 		records.push_back (invalid);
-		const auto applied = ApplySybilBlocklistRecords (
-			records, applyNow, own);
+		const auto applied = ApplySybilBlocklistRecords (records, applyNow, own);
 		assert (applied.addressesApplied == 2);
 		assert (applied.hashesApplied == 1);
 		assert (applied.skipped == 3);
 		assert (applied.expired == 1);
 		assert (applied.invalid == 1);
-		assert (!IsSybilAddressBanned (
-			boost::asio::ip::make_address ("8.8.8.8")));
-		assert (IsSybilAddressBanned (
-			boost::asio::ip::make_address ("1.1.1.1")));
-		assert (IsSybilAddressBanned (
-			boost::asio::ip::make_address ("2606:4700:4700::1111")));
-		assert (!IsSybilAddressBanned (
-			boost::asio::ip::make_address ("192.0.2.1")));
+		assert (!IsSybilAddressBanned (boost::asio::ip::make_address ("8.8.8.8")));
+		assert (IsSybilAddressBanned (boost::asio::ip::make_address ("1.1.1.1")));
+		assert (IsSybilAddressBanned (boost::asio::ip::make_address ("2606:4700:4700::1111")));
+		assert (!IsSybilAddressBanned (boost::asio::ip::make_address ("192.0.2.1")));
 		assert (IsSybilRouterBanned (recordHash));
 	}
 	ClearSybilRouterBans ();
@@ -605,23 +551,14 @@ void TestAdapterLoadAndApply ()
 	{
 		const uint64_t future = NowMs () + 900000;
 		for (size_t i = 0; i < OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS; ++i)
-			assert (AddSybilAddressBan (
-				boost::asio::ip::address_v4 (
-					static_cast<uint32_t> (0x0B000001u + i)),
-				future));
-		assert (GetSybilAddressBanCount ()
-			== OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS);
-		const std::vector<SybilBlocklistRecord> overflow {
-			MakeRecord ("12.0.0.1", static_cast<int64_t> (future))
-		};
-		const auto capped = ApplySybilBlocklistRecords (
-			overflow, NowMs ());
+			assert (AddSybilAddressBan (boost::asio::ip::address_v4 (static_cast<uint32_t> (0x0B000001u + i)), future));
+		assert (GetSybilAddressBanCount () == OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS);
+		const std::vector<SybilBlocklistRecord> overflow { MakeRecord ("12.0.0.1", static_cast<int64_t> (future)) };
+		const auto capped = ApplySybilBlocklistRecords (overflow, NowMs ());
 		assert (capped.addressesApplied == 0);
 		assert (capped.skipped == 1);
-		assert (!IsSybilAddressBanned (
-			boost::asio::ip::make_address ("12.0.0.1")));
-		assert (ClearSybilAddressBans ()
-			== OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS);
+		assert (!IsSybilAddressBanned (boost::asio::ip::make_address ("12.0.0.1")));
+		assert (ClearSybilAddressBans () == OPERATOR_BLOCKLIST_MAX_SYBIL_IPV4_BANS);
 	}
 	ClearArtifactStorage ();
 }
@@ -642,17 +579,13 @@ void TestBlocklistPersistence ()
 	const uint64_t baseExpiry = now + 600000;
 	const uint64_t laterExpiry = now + 1200000;
 	const auto hash = MakeHash (0xC1);
-	std::vector<SybilBlocklistRecord> additions {
-		MakeRecord ("8.8.8.8", static_cast<int64_t> (laterExpiry)),
-		MakeRecord (hash.ToBase64 (), static_cast<int64_t> (laterExpiry))
-	};
-	std::string existing
-		= "# Format (one per line)\n"
-		  "# IP or Base64 router hash,expiration (ms)\n";
+	std::vector<SybilBlocklistRecord> additions { MakeRecord ("8.8.8.8", static_cast<int64_t> (laterExpiry)),
+		MakeRecord (hash.ToBase64 (), static_cast<int64_t> (laterExpiry)) };
+	std::string existing = "# Format (one per line)\n"
+						   "# IP or Base64 router hash,expiration (ms)\n";
 	existing += "8.8.8.8," + std::to_string (baseExpiry) + "\n";
 	existing += "9.9.9.9," + std::to_string (baseExpiry) + "\n";
-	assert (WriteTextArtifact (StorageArtifact::SybilBlocklist,
-		SYBIL_STORAGE_BLOCKLIST_LEAF, existing));
+	assert (WriteTextArtifact (StorageArtifact::SybilBlocklist, SYBIL_STORAGE_BLOCKLIST_LEAF, existing));
 	assert (PersistSybilBlocklistAdditions (additions, now));
 
 	std::string mergedText;
@@ -688,12 +621,10 @@ void TestBlocklistPersistence ()
 	assert (foundV4 && foundOther && foundHash);
 
 	// Malformed or unrepresentable existing content is never overwritten.
-	for (const std::string & bad : {
-			 std::string ("malformed-line-without-comma\n"),
-			 "example.com," + std::to_string (baseExpiry) + "\n" })
+	for (const std::string & bad :
+		{ std::string ("malformed-line-without-comma\n"), "example.com," + std::to_string (baseExpiry) + "\n" })
 	{
-		assert (WriteTextArtifact (StorageArtifact::SybilBlocklist,
-			SYBIL_STORAGE_BLOCKLIST_LEAF, bad));
+		assert (WriteTextArtifact (StorageArtifact::SybilBlocklist, SYBIL_STORAGE_BLOCKLIST_LEAF, bad));
 		assert (!PersistSybilBlocklistAdditions (additions, now));
 		std::string after;
 		bool afterAbsent = false;
@@ -702,11 +633,8 @@ void TestBlocklistPersistence ()
 	}
 
 	// Absence starts empty and creates the canonical document.
-	assert (RemoveArtifact (StorageArtifact::SybilBlocklist,
-		SYBIL_STORAGE_BLOCKLIST_LEAF));
-	const std::vector<SybilBlocklistRecord> single {
-		MakeRecord ("1.1.1.1", static_cast<int64_t> (laterExpiry))
-	};
+	assert (RemoveArtifact (StorageArtifact::SybilBlocklist, SYBIL_STORAGE_BLOCKLIST_LEAF));
+	const std::vector<SybilBlocklistRecord> single { MakeRecord ("1.1.1.1", static_cast<int64_t> (laterExpiry)) };
 	assert (PersistSybilBlocklistAdditions (single, now));
 	std::string createdText;
 	bool createdAbsent = false;
@@ -721,20 +649,17 @@ void TestBlocklistPersistence ()
 	assert (created[0].expiresAtMs == static_cast<int64_t> (laterExpiry));
 
 	// Delegated writes fail closed without a direct filesystem fallback.
-	assert (RemoveArtifact (StorageArtifact::SybilBlocklist,
-		SYBIL_STORAGE_BLOCKLIST_LEAF));
+	assert (RemoveArtifact (StorageArtifact::SybilBlocklist, SYBIL_STORAGE_BLOCKLIST_LEAF));
 	ClearArtifactStorage ();
 	options.Set ("privsep.artifacts", true);
 	assert (!PersistSybilBlocklistAdditions (single, now));
-	const auto directPath = root.path / "sybil-analysis"
-		/ std::filesystem::path (SYBIL_STORAGE_BLOCKLIST_LEAF);
+	const auto directPath = root.path / "sybil-analysis" / std::filesystem::path (SYBIL_STORAGE_BLOCKLIST_LEAF);
 	assert (!fs::exists (directPath));
 
 	// A refused delegated read prevents any overwrite attempt.
 	bool writerCalled = false;
 	InstallArtifactStorage (
-		[&] (StorageArtifact, std::string_view,
-			std::span<const uint8_t>)
+		[&] (StorageArtifact, std::string_view, std::span<const uint8_t>)
 		{
 			writerCalled = true;
 			return true;
@@ -747,8 +672,7 @@ void TestBlocklistPersistence ()
 
 	// A delegated write failure never falls back to a direct file.
 	InstallArtifactStorage (
-		[&] (StorageArtifact, std::string_view,
-			std::span<const uint8_t>)
+		[&] (StorageArtifact, std::string_view, std::span<const uint8_t>)
 		{
 			writerCalled = true;
 			return false;
@@ -786,8 +710,7 @@ void TestReportPersistenceAndRetention ()
 	bool listerResult = true;
 	bool removerResult = true;
 	InstallArtifactStorage (
-		[&] (StorageArtifact kind, std::string_view name,
-			std::span<const uint8_t> bytes)
+		[&] (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
 		{
 			++writeCalls;
 			lastKind = kind;
@@ -838,8 +761,7 @@ void TestReportPersistenceAndRetention ()
 	assert (PersistSybilReport (report, 60ULL * 60 * 1000, 0));
 	assert (writeCalls == 1);
 	assert (lastKind == StorageArtifact::SybilReport);
-	assert (lastName
-		== FormatSybilStorageReportName (report.generatedAt));
+	assert (lastName == FormatSybilStorageReportName (report.generatedAt));
 	assert (listerCalls == 0 && removerCalls == 0);
 	std::vector<SybilPersistedEntry> decoded;
 	assert (DecodeSybilReportGzip (lastBytes, decoded));
@@ -863,15 +785,13 @@ void TestReportPersistenceAndRetention ()
 	// Retention selects old epochs oldest-first and uses artifact removal.
 	{
 		reset ();
-		mockEpochs = { report.generatedAt, report.generatedAt - 50000,
-			report.generatedAt - 100000 };
+		mockEpochs = { report.generatedAt, report.generatedAt - 50000, report.generatedAt - 100000 };
 		assert (PersistSybilReport (report, 1000, 60000));
 		assert (writeCalls == 1);
 		assert (listerCalls == 1);
 		assert (removerCalls == 1);
 		assert (removed.size () == 1);
-		assert (removed[0]
-			== FormatSybilStorageReportName (report.generatedAt - 100000));
+		assert (removed[0] == FormatSybilStorageReportName (report.generatedAt - 100000));
 	}
 
 	// Listing failures and removal failures fail closed.
@@ -886,14 +806,12 @@ void TestReportPersistenceAndRetention ()
 	{
 		reset ();
 		removerResult = false;
-		mockEpochs = { report.generatedAt, report.generatedAt - 100000,
-			report.generatedAt - 120000 };
+		mockEpochs = { report.generatedAt, report.generatedAt - 100000, report.generatedAt - 120000 };
 		assert (!PersistSybilReport (report, 1000, 60000));
 		assert (writeCalls == 1);
 		assert (removerCalls == 1);
 		assert (removed.size () == 1);
-		assert (removed[0]
-			== FormatSybilStorageReportName (report.generatedAt - 120000));
+		assert (removed[0] == FormatSybilStorageReportName (report.generatedAt - 120000));
 	}
 
 	// Latest epoch resumption helper fails closed.

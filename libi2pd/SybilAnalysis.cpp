@@ -38,11 +38,11 @@ namespace data
 
 		struct NormalizedRouter
 		{
-			IdentHash hash {};
+			IdentHash hash { };
 			bool isFloodfill = false;
 			bool hasReachableCapability = false;
 			bool runtimeBanned = false;
-			SybilVersion version {};
+			SybilVersion version { };
 			SybilFamilyStatus familyStatus = SybilFamilyStatus::NoFamily;
 			std::string familyRaw;
 			std::string familyDisplay;
@@ -55,9 +55,9 @@ namespace data
 
 		struct NormalizedDestination
 		{
-			IdentHash hash {};
-			IdentHash today {};
-			IdentHash tomorrow {};
+			IdentHash hash { };
+			IdentHash today { };
+			IdentHash tomorrow { };
 			std::string label;
 		};
 
@@ -65,7 +65,7 @@ namespace data
 		{
 			size_t first = 0;
 			size_t second = 0;
-			XorBytes distance {};
+			XorBytes distance { };
 		};
 
 		struct Accumulator
@@ -90,8 +90,8 @@ namespace data
 			for (size_t i = 0; i < limit; ++i)
 			{
 				const unsigned char ch = static_cast<unsigned char> (value[i]);
-				const bool safe = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z')
-					|| (ch >= 'a' && ch <= 'z') || ch == '.' || ch == '_' || ch == '-';
+				const bool safe = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+					|| ch == '.' || ch == '_' || ch == '-';
 				result.push_back (safe ? static_cast<char> (ch) : '_');
 			}
 			return result;
@@ -117,17 +117,16 @@ namespace data
 
 		XorBytes XorHashes (const IdentHash & left, const IdentHash & right)
 		{
-			XorBytes result {};
+			XorBytes result { };
 			const uint8_t * leftBytes = left.data ();
 			const uint8_t * rightBytes = right.data ();
-			for (size_t i = 0; i < result.size (); ++i)
-				result[i] = static_cast<uint8_t> (leftBytes[i] ^ rightBytes[i]);
+			for (size_t i = 0; i < result.size (); ++i) result[i] = static_cast<uint8_t> (leftBytes[i] ^ rightBytes[i]);
 			return result;
 		}
 
 		IdentHash ToIdentHash (const XorBytes & bytes)
 		{
-			IdentHash result {};
+			IdentHash result { };
 			result.Fill (0);
 			std::memcpy (result (), bytes.data (), bytes.size ());
 			return result;
@@ -138,8 +137,8 @@ namespace data
 			return std::memcmp (left.data (), right.data (), left.size ());
 		}
 
-		bool PairLess (const PairCandidate & left, const PairCandidate & right,
-			const std::vector<NormalizedRouter> & routers)
+		bool PairLess (
+			const PairCandidate & left, const PairCandidate & right, const std::vector<NormalizedRouter> & routers)
 		{
 			const int distance = CompareXor (left.distance, right.distance);
 			if (distance != 0) return distance < 0;
@@ -178,11 +177,9 @@ namespace data
 		std::string FormatAge (uint64_t ageMs)
 		{
 			const uint64_t seconds = ageMs / 1000;
-			if (seconds < 60)
-				return std::to_string (seconds) + "s";
+			if (seconds < 60) return std::to_string (seconds) + "s";
 			const uint64_t minutes = seconds / 60;
-			if (minutes < 60)
-				return std::to_string (minutes) + "m " + std::to_string (seconds % 60) + "s";
+			if (minutes < 60) return std::to_string (minutes) + "m " + std::to_string (seconds % 60) + "s";
 			const uint64_t hours = minutes / 60;
 			return std::to_string (hours) + "h " + std::to_string (minutes % 60) + "m";
 		}
@@ -219,12 +216,11 @@ namespace data
 			else
 			{
 				const bool bounded = rawName.size () <= SYBIL_MAX_FAMILY_NAME_LENGTH;
-				if (!bounded || rawName.empty ())
-					status = SybilFamilyStatus::UnknownFamily;
+				if (!bounded || rawName.empty ()) status = SybilFamilyStatus::UnknownFamily;
 				result.familyStatus = status;
 				if (bounded) result.familyRaw.assign (rawName);
-				result.familyDisplay = SanitizeIdentifier (TrimTo (rawName, SYBIL_MAX_FAMILY_NAME_LENGTH),
-					SYBIL_MAX_FAMILY_NAME_LENGTH);
+				result.familyDisplay
+					= SanitizeIdentifier (TrimTo (rawName, SYBIL_MAX_FAMILY_NAME_LENGTH), SYBIL_MAX_FAMILY_NAME_LENGTH);
 				if (result.familyRaw.empty () && !result.familyDisplay.empty ())
 					result.familyRaw = result.familyDisplay;
 			}
@@ -234,22 +230,19 @@ namespace data
 			return result;
 		}
 
-		std::vector<NormalizedRouter> SelectRouters (const SybilAnalysisRequest & request,
-			std::span<const SybilRouterFacts> facts, bool & inputTruncated)
+		std::vector<NormalizedRouter> SelectRouters (
+			const SybilAnalysisRequest & request, std::span<const SybilRouterFacts> facts, bool & inputTruncated)
 		{
 			inputTruncated = facts.size () > SYBIL_MAX_ROUTERS;
 			const size_t copyCount = std::min (facts.size (), SYBIL_MAX_ROUTERS);
 			std::vector<NormalizedRouter> normalized;
 			normalized.reserve (copyCount);
-			for (size_t i = 0; i < copyCount; ++i)
-				normalized.push_back (NormalizeRouter (facts[i]));
+			for (size_t i = 0; i < copyCount; ++i) normalized.push_back (NormalizeRouter (facts[i]));
 
 			// Deterministic order and duplicate removal. Duplicate
 			// hashes keep the first supplied item.
 			std::stable_sort (normalized.begin (), normalized.end (),
-				[] (const NormalizedRouter & left, const NormalizedRouter & right) {
-					return left.hash < right.hash;
-				});
+				[] (const NormalizedRouter & left, const NormalizedRouter & right) { return left.hash < right.hash; });
 			std::vector<NormalizedRouter> unique;
 			unique.reserve (normalized.size ());
 			for (auto & router : normalized)
@@ -262,8 +255,7 @@ namespace data
 			return unique;
 		}
 
-		std::vector<NormalizedDestination> SelectDestinations (const SybilAnalysisRequest & request,
-			bool & truncated)
+		std::vector<NormalizedDestination> SelectDestinations (const SybilAnalysisRequest & request, bool & truncated)
 		{
 			truncated = request.localDestinations.size () > SYBIL_MAX_LOCAL_DESTINATIONS;
 			const size_t copyCount = std::min (request.localDestinations.size (), SYBIL_MAX_LOCAL_DESTINATIONS);
@@ -276,25 +268,23 @@ namespace data
 				normalized.hash = destination.hash;
 				normalized.today = destination.routingKeyToday;
 				normalized.tomorrow = destination.routingKeyTomorrow;
-				normalized.label = SanitizeIdentifier (TrimTo (destination.label, SYBIL_MAX_LABEL_LENGTH),
-					SYBIL_MAX_LABEL_LENGTH);
-				if (normalized.label.empty ())
-					normalized.label = destination.hash.ToBase64 ().substr (0, 4);
+				normalized.label
+					= SanitizeIdentifier (TrimTo (destination.label, SYBIL_MAX_LABEL_LENGTH), SYBIL_MAX_LABEL_LENGTH);
+				if (normalized.label.empty ()) normalized.label = destination.hash.ToBase64 ().substr (0, 4);
 				result.push_back (std::move (normalized));
 			}
 			std::stable_sort (result.begin (), result.end (),
-				[] (const NormalizedDestination & left, const NormalizedDestination & right) {
-					return left.hash < right.hash;
-				});
+				[] (const NormalizedDestination & left, const NormalizedDestination & right)
+				{ return left.hash < right.hash; });
 			return result;
 		}
 
-		void AddFamilyPoints (const SybilAnalysisRequest & request,
-			const std::vector<NormalizedRouter> & routers, std::vector<Accumulator> & accumulators)
+		void AddFamilyPoints (const SybilAnalysisRequest & request, const std::vector<NormalizedRouter> & routers,
+			std::vector<Accumulator> & accumulators)
 		{
 			const std::string_view ourFamily = request.ourFamilyName.size () <= SYBIL_MAX_FAMILY_NAME_LENGTH
 				? std::string_view (request.ourFamilyName)
-				: std::string_view {};
+				: std::string_view { };
 			const std::string ourDisplay = SanitizeIdentifier (
 				TrimTo (request.ourFamilyName, SYBIL_MAX_FAMILY_NAME_LENGTH), SYBIL_MAX_FAMILY_NAME_LENGTH);
 
@@ -349,14 +339,13 @@ namespace data
 						break;
 					}
 				}
-				if (others > 0 && !reason.empty ())
-					reason += " with " + FormatCount (others);
+				if (others > 0 && !reason.empty ()) reason += " with " + FormatCount (others);
 				AddPoints (accumulators[i], points, std::move (reason));
 			}
 		}
 
-		void AddOurIpPoints (const SybilAnalysisRequest & request,
-			const std::vector<NormalizedRouter> & routers, std::vector<Accumulator> & accumulators)
+		void AddOurIpPoints (const SybilAnalysisRequest & request, const std::vector<NormalizedRouter> & routers,
+			std::vector<Accumulator> & accumulators)
 		{
 			std::optional<Ipv6Bytes> localIpv6;
 			if (request.localIpv6 && IsUsableIpv6 (*request.localIpv6)) localIpv6 = request.localIpv6;
@@ -397,8 +386,7 @@ namespace data
 			}
 		}
 
-		void AddIpGroupPoints (const std::vector<NormalizedRouter> & routers,
-			std::vector<Accumulator> & accumulators)
+		void AddIpGroupPoints (const std::vector<NormalizedRouter> & routers, std::vector<Accumulator> & accumulators)
 		{
 			std::map<uint32_t, size_t> ipv4Counts;
 			std::map<uint32_t, size_t> ipv4_24Counts;
@@ -411,9 +399,8 @@ namespace data
 				if (router.ipv4)
 				{
 					const auto & ip = *router.ipv4;
-					const uint32_t value = (static_cast<uint32_t> (ip[0]) << 24)
-						| (static_cast<uint32_t> (ip[1]) << 16) | (static_cast<uint32_t> (ip[2]) << 8)
-						| static_cast<uint32_t> (ip[3]);
+					const uint32_t value = (static_cast<uint32_t> (ip[0]) << 24) | (static_cast<uint32_t> (ip[1]) << 16)
+						| (static_cast<uint32_t> (ip[2]) << 8) | static_cast<uint32_t> (ip[3]);
 					++ipv4Counts[value];
 					++ipv4_24Counts[value & 0xFFFFFF00u];
 					const uint16_t value16 = static_cast<uint16_t> ((static_cast<uint16_t> (ip[0]) << 8) | ip[1]);
@@ -422,8 +409,8 @@ namespace data
 				if (router.ipv6)
 				{
 					const auto & ip = *router.ipv6;
-					std::array<uint8_t, 8> key64 {};
-					std::array<uint8_t, 6> key48 {};
+					std::array<uint8_t, 8> key64 { };
+					std::array<uint8_t, 6> key48 { };
 					std::copy_n (ip.begin (), key64.size (), key64.begin ());
 					std::copy_n (ip.begin (), key48.size (), key48.begin ());
 					++ipv6_64Counts[key64];
@@ -510,8 +497,8 @@ namespace data
 			}
 		}
 
-		void AddPairPoints (const std::vector<NormalizedRouter> & routers,
-			std::vector<Accumulator> & accumulators, SybilReport & report)
+		void AddPairPoints (const std::vector<NormalizedRouter> & routers, std::vector<Accumulator> & accumulators,
+			SybilReport & report)
 		{
 			std::vector<PairCandidate> pairs;
 			pairs.reserve (SYBIL_PAIR_MAX);
@@ -538,24 +525,21 @@ namespace data
 					{
 						pairs.push_back (candidate);
 						std::sort (pairs.begin (), pairs.end (),
-							[&routers] (const PairCandidate & left, const PairCandidate & right) {
-								return PairLess (left, right, routers);
-							});
+							[&routers] (const PairCandidate & left, const PairCandidate & right)
+							{ return PairLess (left, right, routers); });
 					}
 					else if (PairLess (candidate, pairs.back (), routers))
 					{
 						pairs.back () = candidate;
 						std::sort (pairs.begin (), pairs.end (),
-							[&routers] (const PairCandidate & left, const PairCandidate & right) {
-								return PairLess (left, right, routers);
-							});
+							[&routers] (const PairCandidate & left, const PairCandidate & right)
+							{ return PairLess (left, right, routers); });
 					}
 				}
 			}
 			std::sort (pairs.begin (), pairs.end (),
-				[&routers] (const PairCandidate & left, const PairCandidate & right) {
-					return PairLess (left, right, routers);
-				});
+				[&routers] (const PairCandidate & left, const PairCandidate & right)
+				{ return PairLess (left, right, routers); });
 			report.pairCount = pairs.size ();
 			for (const auto & pair : pairs)
 			{
@@ -579,13 +563,14 @@ namespace data
 			std::vector<size_t> order (routers.size ());
 			std::iota (order.begin (), order.end (), 0);
 			std::vector<XorBytes> distances (routers.size ());
-			for (size_t i = 0; i < routers.size (); ++i)
-				distances[i] = XorHashes (key, routers[i].hash);
-			std::sort (order.begin (), order.end (), [&] (size_t left, size_t right) {
-				const int cmp = CompareXor (distances[left], distances[right]);
-				if (cmp != 0) return cmp < 0;
-				return routers[left].hash < routers[right].hash;
-			});
+			for (size_t i = 0; i < routers.size (); ++i) distances[i] = XorHashes (key, routers[i].hash);
+			std::sort (order.begin (), order.end (),
+				[&] (size_t left, size_t right)
+				{
+					const int cmp = CompareXor (distances[left], distances[right]);
+					if (cmp != 0) return cmp < 0;
+					return routers[left].hash < routers[right].hash;
+				});
 			const size_t count = std::min (SYBIL_CLOSE_MAX, order.size ());
 			const std::string keyText = key.ToBase64 ();
 			for (size_t position = 0; position < count; ++position)
@@ -597,8 +582,8 @@ namespace data
 				if (points <= 0.0) break;
 				points *= SYBIL_OUR_KEY_FACTOR;
 				AddPoints (accumulators[index], points,
-					"Very close (" + SybilFormatFixed2 (distance) + ") to our key " + std::string (label)
-						+ ": " + keyText);
+					"Very close (" + SybilFormatFixed2 (distance) + ") to our key " + std::string (label) + ": "
+						+ keyText);
 			}
 		}
 
@@ -606,15 +591,14 @@ namespace data
 		// to every selected router. Profile age and lookup-failure points
 		// apply only to floodfill routers. request.generatedAt is the only
 		// clock; this function performs no profile lookup or I/O.
-		void AddProfilePoints (const SybilAnalysisRequest & request,
-			const std::vector<NormalizedRouter> & routers, std::vector<Accumulator> & accumulators)
+		void AddProfilePoints (const SybilAnalysisRequest & request, const std::vector<NormalizedRouter> & routers,
+			std::vector<Accumulator> & accumulators)
 		{
 			const uint64_t now = request.generatedAt;
 			for (size_t i = 0; i < routers.size (); ++i)
 			{
 				const auto & router = routers[i];
-				if (router.runtimeBanned)
-					AddPoints (accumulators[i], SYBIL_POINTS_BANLIST, "Runtime banned");
+				if (router.runtimeBanned) AddPoints (accumulators[i], SYBIL_POINTS_BANLIST, "Runtime banned");
 				if (!router.isFloodfill) continue;
 
 				if (router.firstHeardAtMs > 0)
@@ -626,10 +610,9 @@ namespace data
 					if (age < SYBIL_PROFILE_NEW_AGE_MS)
 					{
 						const double window = static_cast<double> (SYBIL_PROFILE_NEW_AGE_MS);
-						const double points = std::min (SYBIL_POINTS_NEW,
-							(window - static_cast<double> (age)) / (window / SYBIL_POINTS_NEW));
-						AddPoints (accumulators[i], points,
-							"First heard about: " + FormatAge (age) + " ago");
+						const double points = std::min (
+							SYBIL_POINTS_NEW, (window - static_cast<double> (age)) / (window / SYBIL_POINTS_NEW));
+						AddPoints (accumulators[i], points, "First heard about: " + FormatAge (age) + " ago");
 					}
 				}
 
@@ -641,15 +624,14 @@ namespace data
 					{
 						const double points = (avg - 40.0) / 6.0;
 						const auto display = static_cast<uint64_t> (avg);
-						AddPoints (accumulators[i], points,
-							"Lookup fail rate " + std::to_string (display) + '%');
+						AddPoints (accumulators[i], points, "Lookup fail rate " + std::to_string (display) + '%');
 					}
 				}
 			}
 		}
 
-		void AddVersionPoints (const SybilAnalysisRequest & request,
-			const std::vector<NormalizedRouter> & routers, std::vector<Accumulator> & accumulators)
+		void AddVersionPoints (const SybilAnalysisRequest & request, const std::vector<NormalizedRouter> & routers,
+			std::vector<Accumulator> & accumulators)
 		{
 			if (request.ourVersion.major != 0 || request.ourVersion.minor != 9) return;
 			for (size_t i = 0; i < routers.size (); ++i)
@@ -657,20 +639,19 @@ namespace data
 				const auto & router = routers[i];
 				if (!router.hasReachableCapability)
 					AddPoints (accumulators[i], SYBIL_POINTS_UNREACHABLE, "Unreachable");
-				if (!router.isFloodfill)
-					AddPoints (accumulators[i], SYBIL_POINTS_NONFF, "Non-floodfill");
+				if (!router.isFloodfill) AddPoints (accumulators[i], SYBIL_POINTS_NONFF, "Non-floodfill");
 				if (router.version.major == 0 && router.version.minor == 9)
 				{
-					const int64_t howOld = static_cast<int64_t> (request.ourVersion.micro)
-						- static_cast<int64_t> (router.version.micro);
+					const int64_t howOld
+						= static_cast<int64_t> (request.ourVersion.micro) - static_cast<int64_t> (router.version.micro);
 					if (howOld >= 3)
 						AddPoints (accumulators[i], SYBIL_VERSION_FACTOR * static_cast<double> (howOld),
 							std::to_string (howOld) + " versions behind");
 				}
 				else if (router.version.major != 1)
 				{
-					AddPoints (accumulators[i], SYBIL_POINTS_BAD_VERSION,
-						"Strange version " + FormatVersion (router.version));
+					AddPoints (
+						accumulators[i], SYBIL_POINTS_BAD_VERSION, "Strange version " + FormatVersion (router.version));
 				}
 			}
 		}
@@ -678,8 +659,7 @@ namespace data
 
 	namespace
 	{
-		bool DecodeUtf8 (std::string_view value, size_t index,
-			uint32_t & codePoint, size_t & length)
+		bool DecodeUtf8 (std::string_view value, size_t index, uint32_t & codePoint, size_t & length)
 		{
 			const uint8_t lead = static_cast<uint8_t> (value[index]);
 			if (lead < 0x80)
@@ -711,18 +691,14 @@ namespace data
 			}
 			else
 				return false;
-			if (index > value.size () || need > value.size () - index)
-				return false;
+			if (index > value.size () || need > value.size () - index) return false;
 			for (size_t i = 1; i < need; ++i)
 			{
 				const uint8_t next = static_cast<uint8_t> (value[index + i]);
-				if ((next & 0xC0) != 0x80)
-					return false;
+				if ((next & 0xC0) != 0x80) return false;
 				result = (result << 6) | (next & 0x3F);
 			}
-			if (result < minimum || result > 0x10FFFF
-				|| (result >= 0xD800 && result <= 0xDFFF))
-				return false;
+			if (result < minimum || result > 0x10FFFF || (result >= 0xD800 && result <= 0xDFFF)) return false;
 			codePoint = result;
 			length = need;
 			return true;
@@ -730,16 +706,13 @@ namespace data
 
 		bool IsStrippedBidi (uint32_t codePoint)
 		{
-			return codePoint == 0x061C || codePoint == 0x200E
-				|| codePoint == 0x200F || codePoint == 0xFEFF
-				|| (codePoint >= 0x202A && codePoint <= 0x202E)
-				|| (codePoint >= 0x2066 && codePoint <= 0x2069);
+			return codePoint == 0x061C || codePoint == 0x200E || codePoint == 0x200F || codePoint == 0xFEFF
+				|| (codePoint >= 0x202A && codePoint <= 0x202E) || (codePoint >= 0x2066 && codePoint <= 0x2069);
 		}
 
 		bool IsControlCodePoint (uint32_t codePoint)
 		{
-			return codePoint < 0x20 || codePoint == 0x7F
-				|| (codePoint >= 0x80 && codePoint <= 0x9F)
+			return codePoint < 0x20 || codePoint == 0x7F || (codePoint >= 0x80 && codePoint <= 0x9F)
 				|| codePoint == 0x2028 || codePoint == 0x2029;
 		}
 	}
@@ -749,15 +722,13 @@ namespace data
 		std::string result;
 		result.reserve (std::min (text.size (), SYBIL_MAX_REASON_LENGTH));
 		size_t index = 0;
-		while (index < text.size ()
-			&& result.size () < SYBIL_MAX_REASON_LENGTH)
+		while (index < text.size () && result.size () < SYBIL_MAX_REASON_LENGTH)
 		{
 			uint32_t codePoint = 0;
 			size_t length = 0;
 			if (!DecodeUtf8 (text, index, codePoint, length))
 			{
-				if (result.size () < SYBIL_MAX_REASON_LENGTH)
-					result.push_back ('_');
+				if (result.size () < SYBIL_MAX_REASON_LENGTH) result.push_back ('_');
 				++index;
 				continue;
 			}
@@ -768,13 +739,11 @@ namespace data
 			}
 			if (IsControlCodePoint (codePoint))
 			{
-				if (result.size () < SYBIL_MAX_REASON_LENGTH)
-					result.push_back (' ');
+				if (result.size () < SYBIL_MAX_REASON_LENGTH) result.push_back (' ');
 				index += length;
 				continue;
 			}
-			if (length > SYBIL_MAX_REASON_LENGTH - result.size ())
-				break;
+			if (length > SYBIL_MAX_REASON_LENGTH - result.size ()) break;
 			result.append (text.data () + index, length);
 			index += length;
 		}
@@ -796,8 +765,7 @@ namespace data
 		if (highestByte < 0) return -1.0;
 		const uint8_t first = bytes[highestByte];
 		int bitInByte = 7;
-		while (bitInByte > 0 && ((first >> bitInByte) & 1u) == 0)
-			--bitInByte;
+		while (bitInByte > 0 && ((first >> bitInByte) & 1u) == 0) --bitInByte;
 		const int b = (31 - highestByte) * 8 + bitInByte;
 		double fraction = 0.0;
 		double weight = 0.5;
@@ -805,8 +773,7 @@ namespace data
 		{
 			const int byteIndex = 31 - (bit / 8);
 			const int bitIndex = bit % 8;
-			if ((bytes[byteIndex] & (1u << bitIndex)) != 0)
-				fraction += weight;
+			if ((bytes[byteIndex] & (1u << bitIndex)) != 0) fraction += weight;
 			weight /= 2.0;
 		}
 		return static_cast<double> (b) + fraction;
@@ -831,8 +798,7 @@ namespace data
 		return result;
 	}
 
-	SybilReport AnalyzeSybil (const SybilAnalysisRequest & request,
-		std::span<const SybilRouterFacts> routerFacts)
+	SybilReport AnalyzeSybil (const SybilAnalysisRequest & request, std::span<const SybilRouterFacts> routerFacts)
 	{
 		SybilReport report;
 		report.generatedAt = request.generatedAt;
@@ -873,11 +839,13 @@ namespace data
 			if (accumulators[i].points >= report.threshold) ++report.overThresholdCount;
 		}
 		report.scoredRouters = scored.size ();
-		std::sort (scored.begin (), scored.end (), [&] (size_t left, size_t right) {
-			if (accumulators[left].points != accumulators[right].points)
-				return accumulators[left].points > accumulators[right].points;
-			return routers[left].hash < routers[right].hash;
-		});
+		std::sort (scored.begin (), scored.end (),
+			[&] (size_t left, size_t right)
+			{
+				if (accumulators[left].points != accumulators[right].points)
+					return accumulators[left].points > accumulators[right].points;
+				return routers[left].hash < routers[right].hash;
+			});
 		report.entriesTruncated = scored.size () > SYBIL_MAX_REPORT_ENTRIES;
 		const size_t entryCount = std::min (scored.size (), SYBIL_MAX_REPORT_ENTRIES);
 		report.entries.reserve (entryCount);

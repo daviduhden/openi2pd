@@ -38,9 +38,39 @@ namespace data
 	class SelectionDecisions
 	{
 	public:
-		enum class Profile { Missing, Unreachable, Duplicate, Declined, Unproven, Ratio, Timeout, Accepted };
-		enum class Tunnel { Identity, Blocked, Banned, Policy, Version, Congestion, Incompatible, Diversity };
-		enum class Transport { Disconnected, Ineligible, Bandwidth, Queue, Slow, Quota, Subnet, Accepted };
+		enum class Profile
+		{
+			Missing,
+			Unreachable,
+			Duplicate,
+			Declined,
+			Unproven,
+			Ratio,
+			Timeout,
+			Accepted
+		};
+		enum class Tunnel
+		{
+			Identity,
+			Blocked,
+			Banned,
+			Policy,
+			Version,
+			Congestion,
+			Incompatible,
+			Diversity
+		};
+		enum class Transport
+		{
+			Disconnected,
+			Ineligible,
+			Bandwidth,
+			Queue,
+			Slow,
+			Quota,
+			Subnet,
+			Accepted
+		};
 		using Rows = std::array<std::array<uint64_t, 8>, 3>;
 
 		static void Record (Profile reason) noexcept { Add (0, static_cast<size_t> (reason)); }
@@ -49,10 +79,9 @@ namespace data
 		/// Independent samples without profile lookup or mutation.
 		static Rows Read () noexcept
 		{
-			Rows rows {};
+			Rows rows { };
 			for (size_t i = 0; i < rows.size (); ++i)
-				for (size_t j = 0; j < rows[i].size (); ++j)
-					rows[i][j] = s_Rows[i][j].load (std::memory_order_relaxed);
+				for (size_t j = 0; j < rows[i].size (); ++j) rows[i][j] = s_Rows[i][j].load (std::memory_order_relaxed);
 			return rows;
 		}
 
@@ -61,7 +90,7 @@ namespace data
 		{
 			if (index < s_Rows[row].size ()) s_Rows[row][index].fetch_add (1, std::memory_order_relaxed);
 		}
-		inline static std::array<std::array<std::atomic<uint64_t>, 8>, 3> s_Rows {};
+		inline static std::array<std::array<std::atomic<uint64_t>, 8>, 3> s_Rows { };
 	};
 
 	// sections
@@ -109,7 +138,13 @@ namespace data
 	class TunnelPerformance
 	{
 	public:
-		enum class Tier : uint8_t { Slow, Unknown, Reliable, Fast };
+		enum class Tier : uint8_t
+		{
+			Slow,
+			Unknown,
+			Reliable,
+			Fast
+		};
 		static constexpr uint64_t Epoch = 60, Lifetime = 20 * Epoch;
 
 		/// Reserve one in four client draws for ordinary selection.

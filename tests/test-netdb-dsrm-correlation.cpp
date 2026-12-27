@@ -48,7 +48,7 @@ struct RouterPublicationTestAccess
 
 	static void WithdrawKeys ()
 	{
-		context.m_Keys = data::PrivateKeys {};
+		context.m_Keys = data::PrivateKeys { };
 		assert (!context.GetIdentity () && context.GetRouterInfo ().GetIdentity ());
 	}
 };
@@ -61,8 +61,10 @@ struct NetDbLifecycleTestAccess
 	static void PublishLocal (bool present)
 	{
 		std::lock_guard lock (netdb.m_RouterInfosMutex);
-		if (present) netdb.m_RouterInfos.emplace (context.GetIdentHash (), context.GetSharedRouterInfo ());
-		else netdb.m_RouterInfos.erase (context.GetIdentHash ());
+		if (present)
+			netdb.m_RouterInfos.emplace (context.GetIdentHash (), context.GetSharedRouterInfo ());
+		else
+			netdb.m_RouterInfos.erase (context.GetIdentHash ());
 	}
 };
 
@@ -74,7 +76,11 @@ struct NetDbRequestTestAccess
 		service->m_Accepting.store (true);
 		auto & io = service->GetIOService ();
 		unsigned failures = 0;
-		auto fail = [&] (auto router) { assert (!router); ++failures; };
+		auto fail = [&] (auto router)
+		{
+			assert (!router);
+			++failures;
+		};
 		for (unsigned attempt = 0; attempt < 4; ++attempt)
 		{
 			auto request = service->CreateRequest (key, false, true, fail);
@@ -86,10 +92,10 @@ struct NetDbRequestTestAccess
 				assert (!service->GetMissHistory ().Size ());
 				continue;
 			}
-			auto reply = CreateDatabaseSearchReply (key, {});
+			auto reply = CreateDatabaseSearchReply (key, { });
 			assert (reply && reply->GetPayloadLength () >= IdentHash::len);
-			std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len,
-				peers.back ().data (), IdentHash::len);
+			std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len, peers.back ().data (),
+				IdentHash::len);
 			reply->UpdateChks ();
 			service->PostDatabaseSearchReplyMsg (std::move (reply));
 			assert (io.poll () == 1 && !request->IsActive () && !service->FindRequest (key));
@@ -111,7 +117,11 @@ struct NetDbRequestTestAccess
 		NetDbRequests service;
 		service.m_Accepting.store (true);
 		int probes = 0;
-		auto enough = [&] { ++probes; return true; };
+		auto enough = [&]
+		{
+			++probes;
+			return true;
+		};
 		assert (!service.RefreshDue (10, false, false, enough));
 		assert (!service.RefreshDue (10, true, true, enough));
 		assert (service.RefreshDue (10, true, false, enough));
@@ -130,8 +140,8 @@ struct NetDbRequestTestAccess
 		assert (probes == 1 && !service.GetSkippedRefreshes ());
 	}
 
-	static void CheckReferrals (const IdentHash & key, const IdentHash & first, const IdentHash & second,
-		const IdentHash & hint)
+	static void CheckReferrals (
+		const IdentHash & key, const IdentHash & first, const IdentHash & second, const IdentHash & hint)
 	{
 		auto service = std::make_shared<NetDbRequests> ();
 		service->m_Accepting.store (true);
@@ -140,8 +150,8 @@ struct NetDbRequestTestAccess
 		{
 			auto reply = CreateDatabaseSearchReply (key, std::move (peers));
 			assert (reply && reply->GetPayloadLength () >= IdentHash::len);
-			std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len,
-				from.data (), IdentHash::len);
+			std::memcpy (
+				reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len, from.data (), IdentHash::len);
 			reply->UpdateChks ();
 			service->PostDatabaseSearchReplyMsg (std::move (reply));
 		};
@@ -173,11 +183,12 @@ struct NetDbRequestTestAccess
 		service->m_RequestedDestinations.erase (key);
 		request.reset ();
 		unsigned failures = 0;
-		auto replacement = service->CreateRequest (key, false, false, [&] (auto router)
-		{
-			assert (!router);
-			++failures;
-		});
+		auto replacement = service->CreateRequest (key, false, false,
+			[&] (auto router)
+			{
+				assert (!router);
+				++failures;
+			});
 		assert (replacement->CreateRequestMessage (second));
 		assert (io.poll () == 1);
 		assert (replacement->m_RepliedPeers.empty () && replacement->m_Referrals.empty ());
@@ -222,8 +233,7 @@ struct NetDbRequestTestAccess
 		for (size_t i = firstWindowUnique; i < unique.size (); ++i) peers.push_back (unique[i]);
 		auto reply = CreateDatabaseSearchReply (key, std::move (peers));
 		assert (reply && reply->GetPayloadLength () >= IdentHash::len);
-		std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len,
-			peer.data (), IdentHash::len);
+		std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len, peer.data (), IdentHash::len);
 		reply->UpdateChks ();
 		service->PostDatabaseSearchReplyMsg (std::move (reply));
 		assert (io.poll () == 1);
@@ -285,8 +295,7 @@ struct NetDbRequestTestAccess
 		// that has a resident profile.
 		auto key = makePeer (0x9201);
 		auto request = service->CreateRequest (key, false, true);
-		assert (request && request->CreateRequestMessage (queriedA)
-			&& request->CreateRequestMessage (queriedB));
+		assert (request && request->CreateRequestMessage (queriedA) && request->CreateRequestMessage (queriedB));
 		service->FinishMiss (request, true);
 		const auto afterFailureA = profileA->Snapshot (now ());
 		const auto afterFailureB = profileB->Snapshot (now ());
@@ -341,8 +350,7 @@ struct NetDbRequestTestAccess
 		const auto beforeMultiA = profileMultiA->Snapshot (now ());
 		const auto beforeMultiB = profileMultiB->Snapshot (now ());
 		auto ambiguous = service->CreateRequest (selfIdent, false, true);
-		assert (ambiguous && ambiguous->CreateRequestMessage (multiA)
-			&& ambiguous->CreateRequestMessage (multiB));
+		assert (ambiguous && ambiguous->CreateRequestMessage (multiA) && ambiguous->CreateRequestMessage (multiB));
 		service->RequestComplete (selfIdent, context.GetSharedRouterInfo ());
 		assert (io.poll () == 1 && !ambiguous->IsActive ());
 		assert (profileMultiA->Snapshot (now ()).lookupEvents == beforeMultiA.lookupEvents);
@@ -351,10 +359,8 @@ struct NetDbRequestTestAccess
 		// A known authenticated responder matching a queried peer is
 		// authoritative. A responder outside the queried set is not.
 		auto known = service->CreateRequest (selfIdent, false, true);
-		assert (known && known->CreateRequestMessage (multiA)
-			&& known->CreateRequestMessage (multiB));
-		service->RequestComplete (selfIdent, context.GetSharedRouterInfo (),
-			std::optional<IdentHash> (multiB));
+		assert (known && known->CreateRequestMessage (multiA) && known->CreateRequestMessage (multiB));
+		service->RequestComplete (selfIdent, context.GetSharedRouterInfo (), std::optional<IdentHash> (multiB));
 		assert (io.poll () == 1 && !known->IsActive ());
 		assert (profileMultiA->Snapshot (now ()).lookupEvents == beforeMultiA.lookupEvents);
 		const auto afterKnownB = profileMultiB->Snapshot (now ());
@@ -363,8 +369,7 @@ struct NetDbRequestTestAccess
 
 		auto wrongResponder = service->CreateRequest (selfIdent, false, true);
 		assert (wrongResponder && wrongResponder->CreateRequestMessage (multiA));
-		service->RequestComplete (selfIdent, context.GetSharedRouterInfo (),
-			std::optional<IdentHash> (multiB));
+		service->RequestComplete (selfIdent, context.GetSharedRouterInfo (), std::optional<IdentHash> (multiB));
 		assert (io.poll () == 1 && !wrongResponder->IsActive ());
 		const auto afterWrongA = profileMultiA->Snapshot (now ());
 		const auto afterWrongB = profileMultiB->Snapshot (now ());
@@ -393,11 +398,12 @@ struct NetDbRequestTestAccess
 		stale ();
 		service->m_RequestedDestinations.erase (key);
 		unsigned failures = 0;
-		auto replacement = service->CreateRequest (key, false, true, [&] (auto router)
-		{
-			assert (!router);
-			++failures;
-		});
+		auto replacement = service->CreateRequest (key, false, true,
+			[&] (auto router)
+			{
+				assert (!router);
+				++failures;
+			});
 		service->RequestComplete (key, nullptr); // rejected store
 		assert (io.poll () == 1 && request->IsActive () && replacement->IsActive ());
 		service->CreateRequest (key, false, true, [] (auto) { throw 1; });
@@ -416,21 +422,25 @@ struct NetDbRequestTestAccess
 		replacement.reset ();
 
 		unsigned refused = 0;
-		auto live = service->CreateRequest (first, false, true, [&] (auto result)
-		{
-			assert (!result);
-			++refused;
-		});
+		auto live = service->CreateRequest (first, false, true,
+			[&] (auto result)
+			{
+				assert (!result);
+				++refused;
+			});
 		assert (live->CreateRequestMessage (second));
 		auto late = service->MakeDrop (live);
 		std::weak_ptr<RequestedDestination> old = live;
 		live.reset ();
 		late ();
-		service->PostRequestDestination (second, [&] (auto result)
-		{
-			assert (!result);
-			++refused;
-		}, true);
+		service->PostRequestDestination (
+			second,
+			[&] (auto result)
+			{
+				assert (!result);
+				++refused;
+			},
+			true);
 		service->m_DiscoveredRouterHashes.push_back (first);
 		service->ScheduleDiscoveredRoutersRequest ();
 		service->Stop ();
@@ -524,7 +534,7 @@ void TestDirectExploratoryLookupType ()
 void TestMissBounds ()
 {
 	RouterMissHistory history;
-	const RouterMissHistory::Clock::time_point start {};
+	const RouterMissHistory::Clock::time_point start { };
 	const auto key = MakeHash (0);
 	for (uint32_t i = 0; i <= RouterMissHistory::Capacity; ++i) history.Miss (MakeHash (i), start);
 	assert (history.Size () == RouterMissHistory::Capacity);
