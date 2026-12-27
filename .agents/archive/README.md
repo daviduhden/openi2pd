@@ -16,3 +16,8 @@ review. Use the [current handoff](../tracking/CONTINUATION.md) first.
   work items and their original chronology.
 - [Earlier handoff](parity-continuation.md) retains the prior audit
   sequence and historical implementation boundaries.
+- [Development reference history](dev-reference-history.md) locates
+  retired build, dependency, Android, ownership and migration reviews.
+- [Torrent test history](torrent-testing.md) preserves earlier coverage
+  claims. Use [current test guidance](../../docs/torrent/testing.md)
+  when selecting scenarios.
