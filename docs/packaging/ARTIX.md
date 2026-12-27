@@ -27,7 +27,7 @@ same release archive. The base package ships
 repository); their pacman hooks create the `i2pd` account and private
 directories without systemd.
 
-The stable recipe selects 4.1.0. The Git variant builds a reviewed
+The stable recipe selects 4.2.0. The Git variant builds a reviewed
 revision from `main`. Install one init package alongside the router.
 The project does not operate a binary repository. See the
 [Pacman guide](PACMAN.md) for the common package checks.
@@ -148,12 +148,15 @@ a clean Artix chroot/VM for the matching init (`artix-chroot` or the
 `devtools`/`makechrootpkg` workflow configured for the Artix repository).
 Install local archives with `sudo pacman -U`, inspect with `pacman -Ql`/
 `pacman -Qkk`, then start the service through the selected init only. Do
-not enable or start a different init's service. A representative validation
-sequence for each init is:
+not enable or start a different init's service. For
+[4.2.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0),
+keep the same prefix on every package in the transaction. Choose
+`artix-openrc-`, `artix-runit-`, `artix-s6-` or `artix-dinit-` to match
+your host. The following example uses locally built OpenRC packages.
 
 ```sh
-sudo pacman -U ./openi2pd-4.1.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-openrc-4.1.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.2.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-openrc-4.2.0-1-any.pkg.tar.zst
 sudo rc-update add i2pd default
 sudo rc-service i2pd start
 sudo rc-service i2pd status
@@ -195,7 +198,9 @@ runit, s6 and dinit stable/git rows through `makepkg`,
 remove/purge, account/directory checks and static init assets; its namcap
 step only logged output without enforcing `E:` diagnostics or the package
 set, so it does not validate the stricter helper or corrected recipes on
-this revision. The `perl-packaging-inventory` and
+this revision. [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
+passed the eight Artix container rows with the stricter checks on
+`083c2f235`. The `perl-packaging-inventory` and
 `update-packaging-metadata.pl --check` contracts validate Artix metadata,
 versioned `depends`/`provides`, TUI `hicolor-icon-theme` and `.SRCINFO`
 pairing, and the packaging service-contract job shell-checks every

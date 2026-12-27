@@ -22,7 +22,7 @@ Each directory contains a `PKGBUILD`, its generated `.SRCINFO` and a
 maintainer `README.md`. The recipes use CMake and Ninja, install the
 systemd unit, sysusers/tmpfiles snippets, configuration and notices under
 the preserved `i2pd` identifiers, and use `backup=()` for configuration
-files. The stable recipe selects 4.1.0. Use the Git variant to package a
+files. The stable recipe selects 4.2.0. Use the Git variant to package a
 reviewed commit from `main`. See the [Pacman guide](PACMAN.md) for the
 package split and the [compatibility matrix](COMPATIBILITY.md) for the
 limits of the container tests. This project does not publish an AUR entry
@@ -54,12 +54,12 @@ extracted package payload that still embeds the temporary build path.
 The stable recipe uses the published release source asset:
 
 ```text
-https://github.com/daviduhden/openi2pd/releases/download/v4.1.0/openi2pd-4.1.0-source.tar.gz
+https://github.com/daviduhden/openi2pd/releases/download/v4.2.0/openi2pd-4.2.0-source.tar.gz
 ```
 
 Its `sha256sums=()` value must be the real SHA-256 of that published asset,
 matching `contrib/rpm/source.sha256`, the Homebrew formula and the
-[4.1.0 readiness register](../release/4.1.0-readiness.md). Never invent or
+[release checksums](https://github.com/daviduhden/openi2pd/releases/download/v4.2.0/SHA256SUMS). Never invent or
 copy a checksum from a different version or a locally generated archive.
 The rolling `openi2pd-git` recipe uses a pinned
 `openi2pd::git+https://github.com/daviduhden/openi2pd.git#commit=<reviewed-sha>`
@@ -112,13 +112,15 @@ from the developer's installed system.
 
 ## Install, upgrade and removal
 
-Install only locally built packages:
+The [4.2.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0)
+for Arch use the `arch-` prefix. Keep that prefix when verifying and
+installing downloaded files. Locally built packages use these names.
 
 ```sh
-sudo pacman -U ./openi2pd-4.1.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tui-4.1.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-tools-4.1.0-1-x86_64.pkg.tar.zst \
-  ./openi2pd-doc-4.1.0-1-any.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.2.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tui-4.2.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-tools-4.2.0-1-x86_64.pkg.tar.zst \
+  ./openi2pd-doc-4.2.0-1-any.pkg.tar.zst
 ```
 
 Use the exact filenames printed by `makepkg --packagelist` for the split
@@ -214,7 +216,9 @@ Arch rows and all Artix rows through `makepkg`, generated/checked-in
 account/directory checks and static init assets; its namcap step only
 logged output without enforcing `E:` diagnostics or the package set, so it
 does not validate the strict helper or the corrected recipes on the current
-revision. Fresh manual CI is required. The opt-in `arch-clean-chroot` job
+revision. [Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
+passed both Arch container rows with the stricter checks on `083c2f235`.
+The opt-in `arch-clean-chroot` job
 was not selected and remains pending. No init-manager service start/stop,
 sysusers manager runtime, `.pacnew` interactive merge or booted-host runtime
 test has run; no AUR or official Arch repository submission exists. See the

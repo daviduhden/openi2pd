@@ -170,16 +170,14 @@ build jobs.
 
 The manual RPM/Atomic workflow builds a deterministic `git archive` source
 archive from the checked-out main revision, writes a temporary matching
-checksum manifest, and never downloads or
-re-points the published v4.1.0 asset. The stable and git spec `%prep` blocks
+checksum manifest and leaves the published source asset unchanged.
+The stable and git spec `%prep` blocks
 explicitly fail with a clear diagnostic if the source archive lacks
-`contrib/selinux/openi2pd.{te,if,fc}` or `docs/packaging/SELINUX.md`; the
-published v4.1.0 asset predates them, so official stable builds require a
-new release archive containing these files. Before 4.2.0 publication, the
-tracked manifest still identifies 4.1.0. The stable spec rejects it even
-when both archives are present. After publication, update the manifest,
-Homebrew formula and Pacman recipes together using the verified 4.2.0
-source digest. Keep the SELinux subpackage and checksum check enabled. See
+`contrib/selinux/openi2pd.{te,if,fc}` or `docs/packaging/SELINUX.md`.
+The 4.2.0 source archive contains both. Use the post-release
+`source.sha256` from `main` for that archive. The manifest in the tagged
+tree still identifies 4.1.0 and fails the stable spec's filename check.
+Keep the SELinux subpackage and checksum check enabled. See
 `docs/packaging/FEDORA.md` and `contrib/ci/README.md`. The Mock job uses a
 larger timeout and captures container/mock build logs and an explicit
 no-RPMs diagnostic on failure; its tracked `source.sha256` is not modified
@@ -200,17 +198,12 @@ default manual packaging job; no local build, install or validation is
 implied by these notes, and it is not a Fedora submission-compliance
 claim.
 
-## Static validation status
+## Validation status
 
 The historical manual Fedora run `51415543068` failed on the loadable
 SELinux port label syntax, the missing `pkgconfig(systemd)` build dependency
 for `%{?selinux_requires}`, and the absence of KVM on the hosted runner.
-Those findings are corrected statically in the policy, specs, build
-helper and VM diagnostics; fresh manual Fedora, SELinux compilation,
-packaging and bootc VM runs remain pending. The published 4.1.0 source
-archive predates the new SELinux policy and packaging files; official
-stable RPM builds must use a release asset that contains them, while
-pre-release CI continues to supply the deterministic checkout archive
-without changing the tracked checksum. Do not claim package,
-enforcing-mode, VM or Atomic validation until a new dispatch on the
-exact revision passes.
+[Run 52054829416](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
+passed the Fedora 44, 45 and Rawhide builds, Mock rebuild and SELinux
+policy compilation on `083c2f235`. The Cloud and bootc VM jobs were
+skipped. Enforcement, booted upgrades and rollback remain unverified.

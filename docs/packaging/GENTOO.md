@@ -43,7 +43,7 @@ source checksum. The ebuild source URI uses the release template with
 https://github.com/daviduhden/openi2pd/releases/download/v${PV}/openi2pd-${PV}-source.tar.gz
 ```
 
-Wait for the 4.2.0 archive and verify it against the matching published
+Download the 4.2.0 archive and verify it against the matching published
 `SHA256SUMS`. Place the verified archive in the local `DISTDIR` and
 generate the Manifest with Gentoo tooling in the distribution job.
 Do not commit a fabricated hash or a Manifest made

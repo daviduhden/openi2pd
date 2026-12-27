@@ -11,13 +11,10 @@ configuration file and data paths retain the `i2pd` name for compatibility.
 Distribution packages named `i2pd` may still point at the upstream PurpleI2P
 project and are not automatically an update path for this fork.
 
-For a published binary, choose a file from the
-[4.1.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0).
-The examples below also cover local builds from the 4.2.0 development
-tree. Those filenames refer to build outputs. Availability of a recipe
-does not establish publication in a distribution archive, COPR, PPA or
-AUR. Check the [platform table](#supported-platforms) before following
-instructions for a particular package.
+Choose an installation method from the [platform table](#supported-platforms).
+The project distributes packages through GitHub Releases. A recipe in
+this repository does not establish availability in a distribution archive,
+COPR, PPA or AUR.
 
 The packaged Linux system services use the traditional `i2pd` account and
 paths `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and
@@ -25,11 +22,11 @@ paths `/etc/i2pd`, `/var/lib/i2pd`, `/run/i2pd`, `/var/log/i2pd` and
 Check the live subscription file under the data directory and the
 `addressbook.subscriptions` setting before changing sources.
 
-## Installing the stable release (4.1.0)
+## Installing the stable release (4.2.0)
 
-Read the [release notes](../../RELEASE.md) and [changelog](../../CHANGELOG.md).
+Read the [release notes](../releases/4.2.0.md) and [changelog](../../CHANGELOG.md).
 Choose a file for your platform and architecture from the
-[4.1.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.1.0).
+[4.2.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
 Get `SHA256SUMS` and `SHA512SUMS` from the same release. Verify any detached
 signature against the expected signing identity. Compare the digest of
 the **downloaded file before extraction** with the corresponding entry
@@ -44,19 +41,15 @@ sha512sum -c SHA512SUMS
 If you only have one asset, run `sha256sum FILE` and `sha512sum FILE`
 with its actual filename and compare both entries manually. On Windows
 use PowerShell `Get-FileHash -Algorithm SHA256 -Path FILE` and repeat with
-`SHA512`. Stop on any mismatch or missing entry. After extraction compare
-the bundle’s BUILDINFO with the [tagged commit](../release/4.1.0-readiness.md).
+`SHA512`. Stop on any mismatch or missing entry. Compare the revision in
+the matching `BUILDINFO` file with the
+[tagged commit](https://github.com/daviduhden/openi2pd/commit/083c2f2357a6ffb9a871787410053f7f80e20a60).
 
-Upgrading from 4.0.0 preserves the existing configuration, router and
-destination keys, netDb data, tunnel definitions and I2PSnark
-metadata/settings/resume data; no format migration is required. The
-zero-length `i2pd.lock` file remains in use. Android 4.1.0 keeps
-applicationId `dev.uhden.i2pd` and the production signing certificate; the
-arm64-v8a production APK uses versionName `4.1.0` and versionCode `4010003`
-(up from `4000003` in 4.0.0), with Java/AIDL/JNI namespace
-`dev.uhden.i2pd.router`. Existing app data and Intent vocabulary remain
-compatible; Android upgrades still require the same signing identity and an
-increasing version code.
+The [4.1.0 upgrade and recovery check](https://github.com/daviduhden/openi2pd/actions/runs/52054829405)
+verified that the 4.2.0 daemon retained its configuration and router,
+NTCP2 and SSU2 keys. Check application data and paused downloads
+separately. For the earlier upgrade from 4.0.0 to 4.1.0, see the
+[4.1.0 release record](../release/4.1.0-readiness.md).
 
 ### Upgrade and recovery
 
@@ -94,8 +87,8 @@ router identity. Verify provider support before upgrading.
    note that the release helper does not package `i2pdctl` or require
    Perl. Android upgrades require the same package
    `dev.uhden.i2pd`, the same production signing identity and an increasing
-   version code; 4.1.0 arm64 uses versionCode `4010003` over 4.0.0's
-   `4000003`.
+   version code. The arm64-v8a code increased from `4000003` in 4.0.0
+   to `4010003` in 4.1.0 and `4020003` in 4.2.0.
 4. Verify `i2pd --version`, service startup, the existing router identity,
    configured clients, tunnel health and storage access. Recheck incomplete
    payloads before resuming uploads. Never disclose key material in reports.
@@ -107,13 +100,13 @@ router identity. Verify provider support before upgrading.
 
 | Platform | Supported installation path |
 |---|---|
-| Debian, Devuan, Ubuntu | [Local DEB builds](#debian-devuan-and-ubuntu). Select the service manager installed on the host. |
-| Fedora | [Local RPM builds](#fedora-rpm), including optional SELinux policy. |
+| Debian, Devuan, Ubuntu | [DEB downloads and local builds](#debian-devuan-and-ubuntu). Select the service manager installed on the host. |
+| Fedora | [RPM downloads and local builds](#fedora-rpm), including optional SELinux policy. |
 | Fedora Atomic, Secureblue and bootc | [Deployment options](#fedora-atomic-and-bootc). Validate the booted deployment separately. |
-| Arch and Artix | [Local Pacman recipes](#arch-linux-and-artix-linux). Select the correct init package. |
+| Arch and Artix | [Pacman downloads and recipes](#arch-linux-and-artix-linux). Select the correct init package. |
 | Gentoo, Nix, NixOS, GNU Guix and Guix System | [Experimental templates](#gentoo-nixnixos-and-gnu-guix-templates). Review dependencies before building. |
 | Homebrew on Linux | [Tap formula](#linux-homebrew-linuxbrew) built from source. |
-| OpenBSD | [Source build and local port template](#openbsd). |
+| OpenBSD | [amd64 archive, source build and local port template](#openbsd). |
 | Windows | [Release ZIP or source build](#windows). Check architecture and runtime DLLs. |
 | Android | [Signed arm64-v8a APK or source build](#android). |
 | Docker | [Local image](#docker). Preserve the data volume. |
@@ -181,8 +174,8 @@ opt-in lane yet.
 
 ## Android
 
-For an existing installation, use the signed arm64-v8a APK from the
-4.1.0 downloads. Check the application ID and signing identity before
+For an existing installation, use `openi2pd-4.2.0-android-arm64-v8a.apk`.
+Check the application ID and [signing identity](../android-release-signing.md) before
 installing over the previous version. If Android rejects the update, keep
 the installed app and its data while investigating the mismatch.
 
@@ -213,8 +206,13 @@ service.
 The maintained `debian/` package set is shared by Debian, Devuan and Ubuntu
 and provides `i2pd` (router, configuration, service definitions, man pages and
 native tools) and `i2pd-tui` (interactive ncurses client plus its desktop
-launcher/icons). No repository, PPA or archive is published; build local
-packages with debhelper, CMake and Ninja and install the resulting files:
+launcher/icons). Choose the amd64 files with the same distribution and
+release suffix before `.deb`. Install both with `sudo apt install` using
+their local paths prefixed with `./`. The separate `linux-all` package
+is a static build. Avoid installing it alongside the regular packages.
+
+To build locally instead, use debhelper, CMake and Ninja from the
+source tree and install the resulting files.
 
 ```sh
 dpkg-buildpackage -us -uc -b
@@ -275,13 +273,23 @@ allowed. Add site-specific paths to
 
 Arch and Artix recipes live under `contrib/arch/` and `contrib/artix/` and
 use `PKGBUILD`/`.SRCINFO` with `openi2pd` package names that provide/conflict
-with upstream `i2pd`. Build and install local packages only (no AUR or
-distribution repository publication exists):
+with upstream `i2pd`. For downloaded packages, choose a single filename
+prefix matching your distribution and service manager. Use `arch-` on
+Arch or one of `artix-openrc-`, `artix-runit-`, `artix-s6-` and
+`artix-dinit-` on Artix. For example, install the router and OpenRC
+service on Artix together.
+
+```sh
+sudo pacman -U ./artix-openrc-openi2pd-4.2.0-1-x86_64.pkg.tar.zst \
+  ./artix-openrc-openi2pd-openrc-4.2.0-1-any.pkg.tar.zst
+```
+
+For a local Arch build, use the recipe from the updated source checkout.
 
 ```sh
 cd contrib/arch/openi2pd
 makepkg --syncdeps --cleanbuild
-sudo pacman -U ./openi2pd-4.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U ./openi2pd-4.2.0-1-x86_64.pkg.tar.zst
 ```
 
 Regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO` after editing
@@ -296,8 +304,9 @@ start i2pd`). Verify exact package names in the checked-in `PKGBUILD`. Merge
 `.pacnew` files after upgrades and keep `.pacsave` backups; `/etc/i2pd` is
 listed in `backup=()`. See [Arch Linux packages](../packaging/ARCH.md),
 [Artix Linux packages](../packaging/ARTIX.md) and [Pacman package
-contract](../packaging/PACMAN.md). No clean-chroot, pacman install or init
-service run exists yet.
+contract](../packaging/PACMAN.md). The [container checks](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
+covered package installation and upgrades. Clean-chroot builds and live
+service startup require separate verification.
 
 ### Fedora RPM
 
@@ -309,10 +318,18 @@ configuration under `/etc/i2pd` with `%config(noreplace)`, use declarative
 (`/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf`), avoid
 package-owned `/var` payload or service start on install, and run
 unit-labeled tests in `%check` with a temporary OpenSSL configuration
-allowing SHA-1 signatures for the legacy DSA-SHA1 fixtures. No Fedora
-package repository or published RPM
-assets are currently available; build local RPMs with `rpmbuild` or Mock as
-described in [Fedora RPM packages](../packaging/FEDORA.md). Confirm the
+allowing SHA-1 signatures for the legacy DSA-SHA1 fixtures. Select RPMs
+for the same Fedora release and architecture. Include the matching
+policy package on systems with `selinux-policy-targeted`. For example,
+on Fedora 45 x86_64, install the two downloaded packages together.
+
+```sh
+sudo dnf install ./i2pd-4.2.0-1.fc45.x86_64.rpm \
+  ./i2pd-selinux-4.2.0-1.fc45.noarch.rpm
+```
+
+For a source build, use `rpmbuild` or Mock as described in
+[Fedora RPM packages](../packaging/FEDORA.md). Confirm the
 policy loads on the target machine before relying on SELinux confinement.
 Installation does not enable the `i2pd.service` unit; enable it explicitly
 after verifying configuration and SELinux status.
@@ -348,11 +365,11 @@ The Linux-only Homebrew tap is
 installation, install as your normal user (never with `sudo`):
 
 ```sh
-brew tap daviduhden/homebrew-openi2pd
+brew tap daviduhden/openi2pd
 brew install daviduhden/openi2pd/openi2pd
 ```
 
-The bundled formula builds from the v4.1.0 source archive with CMake/Ninja and
+The tap formula builds from the published source archive with CMake/Ninja and
 Homebrew dependencies, keeps configuration under the prefix `etc/i2pd` and
 state/logs under prefix `var`, and manages the router as a logged-in user
 service through `brew services`. macOS Apple Silicon/Intel is not supported by
@@ -381,6 +398,7 @@ and [GNU Guix](../packaging/GUIX.md) before using them.
 
 ## OpenBSD
 
+On amd64, download `openi2pd-4.2.0-openbsd-amd64.tar.gz` for OpenBSD 8.0.
 Build from source with the [Unix guide](../devs/building/unix.md), or use the
 local service files and sandbox notes in `contrib/openbsd/`. The upstream
 `net/i2pd` port is separate from this fork, and the openi2pd port template

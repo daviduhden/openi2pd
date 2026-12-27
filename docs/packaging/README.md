@@ -17,8 +17,9 @@ each build, installation, service and upgrade, including untested paths.
 
 ## Choosing a source
 
-The repository targets [4.2.0](../releases/4.2.0.md). The stable Homebrew
-formula and Pacman recipes still use the published 4.1.0 source archive.
+For [4.2.0](../releases/4.2.0.md), use the post-release recipes on
+`main` for Homebrew, Pacman and RPM. The tagged tree predates the final
+source archive digest and still references the 4.1.0 archive.
 Check the recipe URL and digest before comparing results with a local
 checkout. See the [4.1.0 release record](../release/4.1.0-readiness.md)
 for the scope of the historical binaries. A local template does not
@@ -78,7 +79,7 @@ never include them in logs, reports or package payloads.
 | Debian family | [Debian](DEBIAN.md), [Devuan](DEVUAN.md), [Ubuntu](UBUNTU.md) | Common Debian source package with distribution-specific service and upgrade checks |
 | Fedora | [RPM](FEDORA.md), [Atomic and bootc](FEDORA-ATOMIC.md) | RPMs and source RPMs. Image deployment and rollback require separate testing. |
 | Arch and Artix | [Arch](ARCH.md), [Artix](ARTIX.md), [Pacman](PACMAN.md) | Stable and Git variants with separate Artix init packages |
-| Homebrew | [Linux formula](HOMEBREW.md) | Source installation on Linux. See the arm64 limitation before deployment. |
+| Homebrew | [Linux formula](HOMEBREW.md) | Source installation on Linux x86_64 and arm64 |
 | Local templates | [Gentoo](GENTOO.md), [Nix and NixOS](NIX.md), [GNU Guix](GUIX.md) | Local packaging and service definitions pending platform testing |
 | OpenBSD | [Validation](../security/openbsd-validation.md), [installation](../user-guide/install.md) | Port template and rc.d integration |
 | Windows | [ZIP and installer](WINDOWS.md) | Staging tools, runtime libraries, offline help and upgrade checklist |
@@ -107,7 +108,8 @@ never include them in logs, reports or package payloads.
   directory is intended for the stable `openi2pd` and rolling
   `openi2pd-git` packages.
 - `contrib/artix/` contains the Artix packages with OpenRC, runit, s6 and
-  dinit init variants; no Artix package is published.
+  dinit init variants. Choose one matching prefix for all files from the
+  [release downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
 - `contrib/homebrew/` contains the Linux-only Homebrew formula and its
   maintainer notes.
 - `contrib/gentoo/` contains the local Gentoo/Portage overlay template

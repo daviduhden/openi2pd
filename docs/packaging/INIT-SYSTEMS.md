@@ -63,7 +63,7 @@ never a service.
 
 | Distribution or packaging | Init system and selection | Installed definition/layout | Notes and pending evidence |
 |---|---|---|---|
-| Debian (common `debian/`) | systemd default; SysV compatibility script also packaged | Package builds with `I2PD_SERVICE_MANAGER=none`; debhelper installs `i2pd.service` (with standard `dh_installsystemd` snippets), `/etc/init.d/i2pd` and `/etc/default/i2pd`, plus direct sysusers/tmpfiles policy | Candidate revision `4.2.0-1` awaits CI. For `4.1.0-2`, run `51612707008` passed container install/reinstall/remove/purge and Debian upgrade lifecycle, and `51612650351` passed the Debian packaging/autopkgtest job; live systemd/SysV service start remains pending. Only one manager should own the service. |
+| Debian (common `debian/`) | systemd default; SysV compatibility script also packaged | Package builds with `I2PD_SERVICE_MANAGER=none`; debhelper installs `i2pd.service` (with standard `dh_installsystemd` snippets), `/etc/init.d/i2pd` and `/etc/default/i2pd`, plus direct sysusers/tmpfiles policy | Run `52054832981` passed container checks and the Debian stable revision upgrade for `4.2.0-1`. Live systemd/SysV service start remains pending. Only one manager should own the service. |
 | Devuan | SysVinit default; systemd unit inert | Same common package: `/etc/init.d/i2pd` and `/etc/default/i2pd`; no `systemd` package required at runtime | SysV `start`/`stop`/`restart`/`reload` require root because `/run/i2pd` is created on root start. Devuan runit uses `update-service --add /etc/sv/i2pd` (or `/etc/service`/`/etc/runit/runsvdir/default`), not `/var/service`; Devuan packages can select OpenRC/runit/dinit with matching `I2PD_SERVICE_DIR` values. OpenRC can run an LSB script through compatibility, but enable one definition only. Run `51612707008` passed Devuan container install/autopkgtest/smoke checks; booted SysV service start remains pending. |
 | Ubuntu | systemd default | Same common Debian package and systemd/SysV paths | 24.04, 26.04 and 26.10 passed container build/install/remove/purge in `51612707008`; no PPA or Ubuntu-specific service change; live service start/upgrade lifecycle remain pending. |
 | Fedora 44/45/Rawhide | systemd | `I2PD_SERVICE_MANAGER=systemd`; `i2pd.service`, `/usr/lib/sysusers.d/i2pd.conf` and `/usr/lib/tmpfiles.d/i2pd.conf` in the `i2pd` package | Declarative account/directory policy, no `/var` payload, no automatic enable/start on install; SELinux policy is the separate `i2pd-selinux` package. Run `51612645099` passed RPM builds, Mock and SELinux policy compile; VM install/service/enforcing remain pending; see [Fedora RPM packages](FEDORA.md). |
@@ -113,9 +113,8 @@ static init-asset checks for OpenRC, runit, s6/s6-rc and dinit; run
 `51612707008` passed Debian/Devuan/Ubuntu container package lifecycle and
 Debian stable upgrade lifecycle; run `51612645099` passed Fedora RPM/Mock/
 SELinux policy compile and `51614061005` passed Homebrew validation of the
-formula's published v4.1.0 source archive (not current-tree source). Current
-packaging and helper corrections still await fresh manual CI. Pending manual
-evidence includes:
+formula pinned to 4.1.0. The [4.2.0 release record](../releases/4.2.0.md#release-evidence)
+links the newer package and service checks. Remaining checks include
 
 - live `systemctl`, `rc-service`, `sv`, `s6-svc`/`s6-rc`, `dinitctl`, `herd`,
   `service`/`update-rc.d`, `rcctl`, Gentoo `openrc`/systemd, NixOS

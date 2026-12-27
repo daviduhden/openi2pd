@@ -16,12 +16,13 @@ maintained recipes live under [`contrib/arch/`](../../contrib/arch) and
 [`contrib/artix/`](../../contrib/artix); distribution-specific instructions
 are in [Arch Linux packages](ARCH.md) and [Artix Linux packages](ARTIX.md).
 
-The stable recipes select 4.1.0 while this checkout targets 4.2.0.
+Use the stable recipes updated after the [4.2.0 release](../releases/4.2.0.md).
+The tagged tree still references the previous archive because the final
+source digest became available only after the archive was built.
 The TUI depends on `hicolor-icon-theme`. The recipes use
 `options=('!debug')` to avoid an implicit debug package and map temporary
 build paths to stable prefixes. The validation helper rejects namcap
-errors, unexpected packages and embedded build paths. These checks
-require a fresh run on the revised recipes.
+errors, unexpected packages and embedded build paths.
 
 ## Release and update contract
 
@@ -85,8 +86,8 @@ perl tools/scripts/update-packaging-metadata.pl --write \
 
 The script validates every target before atomic replacement and updates
 the paired `.SRCINFO` values consistently, including version-derived
-`depends`/`provides` entries such as `openi2pd=4.1.0-1` and
-`openi2pd-git=4.1.0`. Its default RPM changelog date
+`depends`/`provides` entries such as `openi2pd=4.2.0-1` and
+`openi2pd-git=4.2.0`. Its default RPM changelog date
 prefers `SOURCE_DATE_EPOCH` in UTC when set, then the top `debian/changelog`
 UTC date, and finally a fixed epoch fallback; an invalid `SOURCE_DATE_EPOCH`
 is rejected. The read-only inventory checker
@@ -224,7 +225,12 @@ historical run `51612639313` on `79cf34a95` passed all Arch and Artix
 stable/git recipe rows through makepkg, `.SRCINFO` comparison, pacman
 install/reinstall/upgrade/remove and static init-file validation, but its
 namcap step did not fail on `E:` diagnostics or enforce the package set.
-The stricter helper and corrected recipes still need a new build. The
+[Run 52054829482](https://github.com/daviduhden/openi2pd/actions/runs/52054829482)
+passed all ten container rows on `083c2f235` with the stricter checks.
+The source archive SHA-256 was
+`23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1`.
+The workflow used local archive inputs, so it did not test a download
+from the post-release recipes. The
 opt-in clean-chroot job and booted init service/start tests were not
 executed and remain pending. See
 [ARCH.md](ARCH.md), [ARTIX.md](ARTIX.md) and
