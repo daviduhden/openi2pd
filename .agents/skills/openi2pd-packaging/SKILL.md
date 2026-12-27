@@ -221,6 +221,11 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+- Consult [distribution history](../../audits/packaging/distribution-history.md)
+  for earlier job IDs. Use the public compatibility matrix for support
+  limits. Check documentation links from the installed package root,
+  including split documentation packages and README-only installs.
+
 Check installed ELF search paths before the first direct version probe.
 Exercise leading, trailing and interior empty components. A successful
 run on another ARM core leaves the original CPU case open.

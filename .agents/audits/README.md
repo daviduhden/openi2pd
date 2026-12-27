@@ -17,6 +17,6 @@ These reports preserve findings and earlier decisions. Use
 | Torrent exchanges | [I2PSnark evidence and historical comparisons](interoperability/snark-compatibility.md) |
 | Ownership, concurrency and platform design | [Architecture](architecture/initial-review.md), [memory safety](architecture/memory-safety-2026.md), [security](security-audit.md) |
 | Compilation, dependency compatibility and regressions | [Build register](BUILD-REGRESSIONS.md), [static review](static-build-audit.md), [CI history](ci/REGRESSION-HISTORY.md) |
-| Packaging, platform gaps and imports | [Platforms](parity/platforms.md), [upstream review](upstream-sync.md), [file inventory](files-changed.md) |
+| Packaging, platform gaps and imports | [Distribution history](packaging/distribution-history.md), [Platforms](parity/platforms.md), [upstream review](upstream-sync.md), [file inventory](files-changed.md) |
 
 Use sanitized excerpts and revision identifiers. This is a public repository.
