@@ -108,6 +108,10 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+Exercise empty wire fields with a default-constructed string view.
+Even for zero bytes, a null source violates the memcpy contract.
+Preserve the field length prefix and guard the payload copy.
+
 For SAM administration, retaining a socket owner does not serialize
 Asio operations with close. Read the peer snapshot and atomic type.
 Accepted sockets publish the endpoint before registration. Forwarded

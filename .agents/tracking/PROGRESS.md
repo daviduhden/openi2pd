@@ -12,6 +12,14 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On 63e07d946, MSYS2 passed with the I2PControl socket skip. Android
+API 29 passed but JVM job 160879291511 mixed up two tracker inputs.
+MSVC 160879291496 found a shadowed cursor. UBSan 160879292362
+reported a null source for an empty Mapping field in I2CP lifecycle.
+The fixes need fresh CI. Both proxy jobs stopped at Java SOCKS startup
+after the HTTP proxy started. Staggering builds across the transit
+window is a fixture change whose effect remains unverified.
+
 On 45a4ff2dc, both mixed I2CP exchanges passed. Tunnel controllers
 stalled before proxy probes (160871138996 and 160871139139). The
 two-router fixture now requests one exploratory hop per direction.
