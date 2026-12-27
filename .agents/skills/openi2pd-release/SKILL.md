@@ -204,9 +204,10 @@ can have different bytes. Exclude upgrade fixtures and debug packages.
   assets; immutable signed tag `v4.0.0` points to
   `993377e84384c33cde1e343edfdc34dce2fcc51b`. Post-tag workflow-only
   fixes on `main` corrected the Android signer without moving that tag.
-  Future corrections require a new immutable version tag. README,
-  `docs/index.md`, both security policies and install guidance now name
-  4.1.0 as current stable and 4.0.0 as historical/no longer updated.
+  Future corrections require a new immutable version tag. Reconcile the
+  README, public security policies and install guide against the
+  [4.2.0 evidence](../../../docs/releases/4.2.0.md#release-evidence)
+  before using any earlier APK code or package list.
 - The manual `Release preparation` workflow reproduces the source archive
   and runs a bounded recovery soak; it does not publish or create a tag.
 - Android production signing is opt-in through the protected

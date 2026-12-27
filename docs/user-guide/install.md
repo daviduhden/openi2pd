@@ -24,7 +24,8 @@ Check the live subscription file under the data directory and the
 
 ## Installing the stable release (4.2.0)
 
-Read the [release notes](../releases/4.2.0.md) and [changelog](../../CHANGELOG.md).
+Read the [release notes](../releases/4.2.0.md) and
+[changelog](https://github.com/daviduhden/openi2pd/blob/v4.2.0/CHANGELOG.md).
 Choose a file for your platform and architecture from the
 [4.2.0 downloads](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
 Get `SHA256SUMS` and `SHA512SUMS` from the same release. Verify any detached
@@ -42,7 +43,8 @@ If you only have one asset, run `sha256sum FILE` and `sha512sum FILE`
 with its actual filename and compare both entries manually. On Windows
 use PowerShell `Get-FileHash -Algorithm SHA256 -Path FILE` and repeat with
 `SHA512`. Stop on any mismatch or missing entry. Compare the revision in
-the matching `BUILDINFO` file with the
+the matching `.BUILDINFO` file (for example,
+`openi2pd-4.2.0-android-arm64-v8a.BUILDINFO`) with the
 [tagged commit](https://github.com/daviduhden/openi2pd/commit/083c2f2357a6ffb9a871787410053f7f80e20a60).
 
 The [4.1.0 upgrade and recovery check](https://github.com/daviduhden/openi2pd/actions/runs/52054829405)
@@ -259,7 +261,7 @@ from those unmaintained channels.
 ### AppArmor on Debian, Devuan and Ubuntu
 
 The Debian packages install the router profile with `i2pd` and the
-[`contrib/apparmor/usr.bin.i2pd-tui`](../../contrib/apparmor/usr.bin.i2pd-tui)
+[`contrib/apparmor/usr.bin.i2pd-tui`](https://github.com/daviduhden/openi2pd/blob/main/contrib/apparmor/usr.bin.i2pd-tui)
 profile with `i2pd-tui` through `dh_apparmor` (`apparmor` is
 optional/Suggests); enforcing validation remains pending manual CI. The
 router profile allows anchored worker re-exec (`mixr`) in the same profile
@@ -310,7 +312,7 @@ service startup require separate verification.
 
 ### Fedora RPM
 
-The maintained [`contrib/rpm/`](../../contrib/rpm) recipes target Fedora 44,
+The maintained [`contrib/rpm/`](https://github.com/daviduhden/openi2pd/tree/main/contrib/rpm) recipes target Fedora 44,
 Fedora 45 and Rawhide and provide the `i2pd`, `i2pd-tui`, `i2pd-tools`,
 `i2pd-selinux` and `i2pd-doc` subpackages. They build with CMake/Ninja, keep
 configuration under `/etc/i2pd` with `%config(noreplace)`, use declarative
