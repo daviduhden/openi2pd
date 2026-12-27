@@ -518,7 +518,6 @@ Defines native Android application resources.
     <string name="torrent_payload_action">Download / seed document tree</string>
     <string name="torrent_payload_message">%1$s\n\nSelect an existing payload tree or an empty download directory. Existing pieces will be verified; running handles are replaced after a failed access.</string>
     <string name="torrent_select_directory">Select directory</string>
-    <string name="torrent_trackers_hint">I2P trackers (one per line, each as a failover tier)</string>
     <string name="torrent_private_hint">Private torrent (requires tracker; disables DHT/PEX)</string>
     <string name="torrent_piece_size_title">Piece size</string>
     <string name="torrent_piece_size_value">Piece size: %1$d KiB</string>

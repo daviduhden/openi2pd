@@ -506,7 +506,6 @@ Defines native Android application resources.
     <string name="torrent_payload_action">Дерево документов для загрузки и раздачи</string>
     <string name="torrent_payload_message">%1$s\n\nВыберите существующее дерево данных или пустой каталог загрузки. Существующие части будут проверены; активные дескрипторы заменяются после неудачного доступа.</string>
     <string name="torrent_select_directory">Выбрать каталог</string>
-    <string name="torrent_trackers_hint">Трекеры I2P (по одному в строке, каждый как уровень отработки отказа)</string>
     <string name="torrent_private_hint">Приватный торрент (требуется трекер; отключает DHT/PEX)</string>
     <string name="torrent_piece_size_title">Размер части</string>
     <string name="torrent_piece_size_value">Размер части: %1$d KiB</string>

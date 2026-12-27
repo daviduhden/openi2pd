@@ -504,7 +504,6 @@ Defines native Android application resources.
     <string name="torrent_payload_action">Descargar / sembrar árbol de documentos</string>
     <string name="torrent_payload_message">%1$s\n\nSelecciona un árbol de carga útil existente o un directorio de descarga vacío. Las piezas existentes se verificarán; los manejadores en ejecución se sustituyen tras un fallo de acceso.</string>
     <string name="torrent_select_directory">Seleccionar directorio</string>
-    <string name="torrent_trackers_hint">Trackers de I2P (uno por línea, cada uno como nivel de conmutación por error)</string>
     <string name="torrent_private_hint">Torrent privado (requiere tracker; desactiva DHT/PEX)</string>
     <string name="torrent_piece_size_title">Tamaño de pieza</string>
     <string name="torrent_piece_size_value">Tamaño de pieza: %1$d KiB</string>

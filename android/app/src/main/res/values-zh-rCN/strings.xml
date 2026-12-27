@@ -508,7 +508,6 @@ Defines native Android application resources.
     <string name="torrent_payload_action">下载 / 为数据树做种</string>
     <string name="torrent_payload_message">%1$s\n\n请选择现有的数据树或空的下载目录。将校验现有分片；访问失败后，使用中的句柄会被替换。</string>
     <string name="torrent_select_directory">选择目录</string>
-    <string name="torrent_trackers_hint">I2P Tracker（每行一个，各自作为一层故障转移）</string>
     <string name="torrent_private_hint">私有种子任务（需要 Tracker；禁用 DHT/PEX）</string>
     <string name="torrent_piece_size_title">分片大小</string>
     <string name="torrent_piece_size_value">分片大小：%1$d KiB</string>
