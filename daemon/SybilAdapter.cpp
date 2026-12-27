@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -67,10 +68,12 @@ namespace daemon
 		{
 			if (i2p::data::RequiresArtifactStorage ()) return false;
 			std::error_code ec;
-			const auto path = i2p::fs::DataDirPath (
-				std::string (i2p::data::SYBIL_STORAGE_BLOCKLIST_SELECTOR));
+			// Only probe the parent. ReadPrivateLeaf validates existing
+			// directories and handles an absent leaf without following links.
+			const auto path = i2p::fs::DataDirPath (i2p::data::SYBIL_STORAGE_DIR);
 			const auto status = std::filesystem::symlink_status (path, ec);
-			return !ec && status.type () == std::filesystem::file_type::not_found;
+			return status.type () == std::filesystem::file_type::not_found
+				&& (!ec || ec == std::errc::no_such_file_or_directory);
 		}
 
 		boost::asio::ip::address NormalizeSybilAddress (const boost::asio::ip::address & address)

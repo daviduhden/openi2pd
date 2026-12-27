@@ -459,6 +459,12 @@ void TestAdapterLoadAndApply ()
 	// that is genuine absence rather than a read failure.
 	const auto freshAbsent = LoadPersistedSybilBlocklist (now);
 	assert (freshAbsent.absent && !freshAbsent.ioFailed);
+	// A regular file in place of the directory must fail closed.
+	const auto parentPath = i2p::fs::DataDirPath (SYBIL_STORAGE_DIR);
+	assert (i2p::fs::AtomicWritePrivate (parentPath, "invalid parent"));
+	const auto invalidParent = LoadPersistedSybilBlocklist (now);
+	assert (!invalidParent.absent && invalidParent.ioFailed);
+	assert (fs::remove (parentPath));
 	const uint64_t expiry = now + 600000;
 	const uint64_t shortExpiry = now + 60000;
 	const auto hash = MakeHash (0xA1);
