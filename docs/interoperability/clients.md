@@ -9,7 +9,7 @@ openi2pd: interoperable client protocols.
 
 ## SAM
 
-The [SAM bridge](../../libi2pd_client/SAM.h) negotiates versions 3.0
+The [SAM bridge](https://github.com/daviduhden/openi2pd/blob/main/libi2pd_client/SAM.h) negotiates versions 3.0
 through 3.3. On a configured listener, send a newline-terminated greeting
 and read the reply before issuing session commands. For example,
 
@@ -28,11 +28,11 @@ its replies.
 From 3.2 onward, account for `FROM_PORT` and `TO_PORT` in peer headers.
 RAW sessions can request protocol and port headers. Subsession commands
 require 3.3. Parse payloads by length so embedded newlines remain data.
-See [SAM command handlers](../../libi2pd_client/SAM.cpp).
+See [SAM command handlers](https://github.com/daviduhden/openi2pd/blob/main/libi2pd_client/SAM.cpp).
 
 ## I2CP
 
-The [binary client interface](../../libi2pd_client/I2CP.cpp) handles
+The [binary client interface](https://github.com/daviduhden/openi2pd/blob/main/libi2pd_client/I2CP.cpp) handles
 session configuration, HostLookup, BlindingInfo, LeaseSet signing requests
 and application messages. The reported client version affects LeaseSet
 creation. Clients reporting 0.9.7 or later can receive variable lease

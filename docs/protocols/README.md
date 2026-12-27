@@ -35,3 +35,17 @@ The I2P project maintains the following wire specifications.
 Consult the [Java compatibility matrix](../interoperability/protocols.md)
 for implementation boundaries. [Terminal administration](../tui-ipc.md)
 uses a separate local protocol.
+
+## Choose the right compatibility check
+
+| Observation | What to check next |
+|---|---|
+| A local client receives a SAM greeting | Check the negotiated version, session style and listen port in the [client reference](../interoperability/clients.md). Verify session creation separately. |
+| A destination resolves but a connection stalls | Inspect the [LeaseSet and lookup rules](../interoperability/netdb.md), lease expiry, tunnel construction and delivery to the intended port. |
+| A peer accepts a transport handshake | Exchange application bytes in both directions. Reconnect and verify fresh session state before attributing a failure to an application. |
+| Java and native parsers accept a fixture | Record the fixture revision. Repeat with independent live endpoints in the [isolated test matrix](../interoperability/test-matrix.md). |
+
+Use the [Java revision and known differences](../INTEROPERABILITY.md)
+when choosing test identities. Check the [release results](../ci/VALIDATION-MATRIX.md)
+for the exact scenarios exercised. In a negative case, the expected
+refusal counts toward policy coverage, not successful data transfers.

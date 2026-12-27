@@ -13,7 +13,7 @@ openi2pd: interoperability versions.
 | openi2pd | 4.2.0 | [Stable release](../releases/4.2.0.md#release-evidence) at `083c2f235` |
 | Router wire/API version | `0.9.71` | Network compatibility advertised by this source tree |
 | Network ID | 2 | Public I2P network. The isolated mixed test uses 42 |
-| Internal IPC | 8 | Local worker protocol in [Protocol.h](../../privsep/Protocol.h) |
+| Internal IPC | 8 | Local worker protocol in [Protocol.h](https://github.com/daviduhden/openi2pd/blob/main/privsep/Protocol.h) |
 | Historical release | v4.1.0 | Used wire version `0.9.70` |
 
 A product release number alone does not determine the wire version.

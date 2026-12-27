@@ -18,7 +18,7 @@ of Java.
 
 Some checked-in fixtures originate from `i2p-2.13.0`. Keep that provenance
 when comparing them with newer implementations. See the
-[fixture inventory](../../tests/interop/README.md).
+[fixture inventory](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/README.md).
 
 ## Native implementations
 

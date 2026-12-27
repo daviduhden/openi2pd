@@ -23,6 +23,6 @@ The wire inventory follows the I2NP message table published with Java
   payload.
 
 The production parser harness and checked-in vectors live under
-[tests/interop](../../tests/interop/README.md). Additional
+[tests/interop](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/README.md). Additional
 findings are in
 [INTEROPERABILITY.md](../INTEROPERABILITY.md).

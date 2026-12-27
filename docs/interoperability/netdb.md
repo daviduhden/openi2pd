@@ -46,7 +46,7 @@ the four outcomes independently of the parser tests.
 
 ## Lookup state and persistence
 
-[NetDb.cpp](../../libi2pd/NetDb.cpp) indexes pending LeaseSet lookups
+[NetDb.cpp](https://github.com/daviduhden/openi2pd/blob/main/libi2pd/NetDb.cpp) indexes pending LeaseSet lookups
 by identity. Each registration carries a generation and deadline. A
 matching store can complete that generation without canceling a newer
 request for the same identity. Test the publication and reply flags
