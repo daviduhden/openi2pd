@@ -7771,10 +7771,10 @@ void App::DrawNetDb (int top, int height, int width)
 		{
 			show ("Sybil analysis", m_SybilState);
 			size_t shown = 0;
-			for (const auto & row : m_SybilRows)
+			for (const auto & sybilRow : m_SybilRows)
 			{
 				if (shown++ >= 8) break;
-				lines.push_back ({ "  " + SanitizeText (row), 0 });
+				lines.push_back ({ "  " + SanitizeText (sybilRow), 0 });
 			}
 		}
 		hint ("  " + std::string (i2p::i18n::tr ("e reseed now, b/u ban or unban a router hash")));
