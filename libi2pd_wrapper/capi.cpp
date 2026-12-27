@@ -12,12 +12,8 @@
  *
  */
 
-#include "../libi2pd/api.h"
+#include "../libi2pd/RouterAPI.h"
 #include "capi.h"
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <assert.h>
 
 #ifdef __cplusplus
 extern "C"
@@ -26,7 +22,6 @@ extern "C"
 
 	void C_InitI2P (int argc, char * argv[], const char * appName)
 	{
-		std::cout << argv;
 		return i2p::api::InitI2P (argc, argv, appName);
 	}
 
