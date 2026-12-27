@@ -16,14 +16,9 @@ Fedora systems. That includes Silverblue, Kinoite, Sway Atomic, Budgie Atomic,
 Fedora CoreOS, Universal Blue and Secureblue-style images, using `rpm-ostree`
 or `bootc` image builds.
 
-The base Fedora RPM set, `%check`, rpmlint, Mock rebuild and SELinux policy
-compilation passed in manual run `51612645099` on `79cf34a95`; the opt-in
-Cloud VM and bootc/Atomic VM lanes were skipped, so Atomic/bootc runtime and
-update behavior remain **Pending CI**/**Blocked**. Historical run
-`51415543068` failed in the Fedora build/SELinux paths, the Mock rebuild
-timed out, and the Atomic VM lane lacked `/dev/kvm` on the hosted runner.
-No Fedora Atomic or bootc image has been booted and verified for these
-changes, and the current single-boot
+The [Fedora release jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
+covered package builds and policy compilation. Plan a separate boot,
+upgrade and rollback exercise for the image you intend to deploy. The
 bootc helper does not validate rpm-ostree layering/override/rollback or bootc
 upgrade/rollback. The manual workflow pins the Fedora bootc and builder
 image digests when `pinned_images` is selected, and offers an explicit
@@ -89,10 +84,10 @@ Use `rpm-ostree` from a non-root account with `sudo`. Layer the locally built
 RPMs and reboot into the new deployment:
 
 ```sh
-sudo rpm-ostree install ./i2pd-4.1.0-1.fc44.x86_64.rpm \
-  ./i2pd-tui-4.1.0-1.fc44.x86_64.rpm \
-  ./i2pd-tools-4.1.0-1.fc44.x86_64.rpm \
-  ./i2pd-doc-4.1.0-1.fc44.noarch.rpm
+sudo rpm-ostree install ./i2pd-4.2.0-1.fc44.x86_64.rpm \
+  ./i2pd-tui-4.2.0-1.fc44.x86_64.rpm \
+  ./i2pd-tools-4.2.0-1.fc44.x86_64.rpm \
+  ./i2pd-doc-4.2.0-1.fc44.noarch.rpm
 sudo systemctl reboot
 ```
 
@@ -106,7 +101,7 @@ than layering a second copy. `override replace` substitutes the base package
 with the locally built replacement:
 
 ```sh
-sudo rpm-ostree override replace ./i2pd-4.1.0-1.fc44.x86_64.rpm
+sudo rpm-ostree override replace ./i2pd-4.2.0-1.fc44.x86_64.rpm
 sudo rpm-ostree status
 sudo systemctl reboot
 ```
@@ -137,7 +132,8 @@ new deployment, override, rebase or rollback becomes the running system.
 ## bootc image builds
 
 With `bootc`, the packages are baked into a bootable container image. Build a
-Containerfile in a temporary directory, keeping the RPMs and the image build
+Containerfile in a temporary directory. Verify every local RPM against the
+[release checksums](../user-guide/install.md) first. Keep the RPMs and image build
 context together. The image-install layer must clean package-manager and
 runtime residue before `bootc container lint --fatal-warnings`; do not add a
 local validation script or systemd unit under `/usr/local` to the shipped
@@ -145,13 +141,13 @@ image:
 
 ```dockerfile
 FROM quay.io/fedora/fedora-bootc:44
-COPY i2pd-4.1.0-1.fc44.x86_64.rpm \
-     i2pd-tui-4.1.0-1.fc44.x86_64.rpm \
-     i2pd-tools-4.1.0-1.fc44.x86_64.rpm \
-     i2pd-doc-4.1.0-1.fc44.noarch.rpm \
-     i2pd-selinux-4.1.0-1.fc44.noarch.rpm /tmp/rpms/
+COPY i2pd-4.2.0-1.fc44.x86_64.rpm \
+     i2pd-tui-4.2.0-1.fc44.x86_64.rpm \
+     i2pd-tools-4.2.0-1.fc44.x86_64.rpm \
+     i2pd-doc-4.2.0-1.fc44.noarch.rpm \
+     i2pd-selinux-4.2.0-1.fc44.noarch.rpm /tmp/rpms/
 RUN dnf install -y --setopt=install_weak_deps=False \
-      --setopt=localpkg_gpgcheck=False --nogpgcheck /tmp/rpms/i2pd-*.rpm \
+      /tmp/rpms/i2pd-*.rpm \
     && dnf clean all \
     && rm -rf /tmp/rpms /var/cache/dnf /var/cache/libdnf5 /var/lib/dnf \
        /var/log/dnf5.log* /run/dnf /run/selinux-policy \
@@ -167,20 +163,24 @@ inactive until enabled; a distribution vendor preset can change that
 behavior, so inspect `systemctl is-enabled i2pd` in the built image. A
 build-time enable is optional and not performed by the RPM scriptlets.
 
-Build and switch to the image with the usual bootc workflow:
+Build the image in rootful Podman storage. Keep package signature checks
+enabled. If your policy requires signed local packages, obtain trusted
+signed RPMs before proceeding.
 
 ```sh
-sudo podman build -t localhost/openi2pd-bootc:4.1.0 .
-sudo bootc switch localhost/openi2pd-bootc:4.1.0
-sudo bootc upgrade
-sudo bootc rollback
+sudo podman build -t localhost/openi2pd-bootc:4.2.0 .
 ```
 
-The exact image reference used with `bootc switch` depends on where the image
-is published; when switching to an image available only in local podman
-storage, select the local containers-storage transport as appropriate for
-your bootc version. `bootc upgrade` pulls a newer image for the same
-reference; `bootc rollback` selects the previous deployment.
+Choose the operation that fits your deployment.
+
+- To switch images, use `sudo bootc switch IMAGE` with a trusted registry
+  reference. For a local image, check `bootc switch --help` for support
+  for the containers-storage transport. A Podman tag alone does not
+  publish an image to a registry.
+- To fetch an update from the configured registry, use `sudo bootc upgrade`.
+- To select the previous deployment, use `sudo bootc rollback`.
+
+Inspect `bootc status` before rebooting into a staged deployment.
 `bootc container lint` checks the built image for bootc compatibility; it is
 not a substitute for a real VM boot and service/SELinux test.
 
@@ -275,14 +275,8 @@ unvalidated until dedicated multi-deployment VM tests pass.
 - A container build alone is not proof of Atomic or bootc correctness. SELinux
   enforcement, policy installation, first-boot sysusers/tmpfiles creation,
   service enablement, stop budgets and rollback behavior require a real VM
-  boot test. Historical run `51415543068` failed in the Fedora RPM/SELinux
-  compile jobs, the Mock rebuild timed out, and the Atomic VM lane lacked
-  `/dev/kvm` on the hosted runner; the Cloud VM was not reached after the
-  build failures. The base Fedora RPM, Mock and SELinux compile corrections
-  passed in run `51612645099` on `79cf34a95`; a booted Atomic/bootc VM,
-  rpm-ostree/bootc transaction and enforcing policy test remain unexecuted
-  because the opt-in VM jobs were skipped.
-- `rpm-ostree` and bootc policy installation relies on the package's SELinux
+  boot test.
+- Installing the policy on rpm-ostree and bootc systems requires the SELinux
   policy subpackage, its Fedora SELinux macro scriptlets and the image
   transaction's policy rebuild. Those policy scriptlets must be supported by
   the deployment transaction; they are not expected to modify a live running
@@ -292,11 +286,8 @@ unvalidated until dedicated multi-deployment VM tests pass.
   confuse the package name with the policy module name `openi2pd` or the
   product name openi2pd. Do not author `/usr/etc` defaults or write `/usr`
   at runtime; no `/var` package payload or SELinux ghost entry is intended.
-- The local RPMs and bootc Containerfile in this repository are implemented
-  statically. No Atomic/bootc VM, rpm-ostree transaction, SELinux enforcing
-  test, `bootc container lint` run or multi-deployment upgrade/rollback test
-  has been performed for them. The current bootc helper validates only one
-  booted deployment and does not establish rpm-ostree layering/override or
-  bootc upgrade/rollback behavior, nor `etc.transient` persistence. Manual CI
-  packaging workflows are prepared, and the published 4.1.0 artifacts remain
-  the validated release set in the [4.1.0 readiness register](../release/4.1.0-readiness.md).
+- The [4.2.0 Fedora jobs](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
+  built RPMs and compiled the policy. Both VM jobs were skipped. Before
+  deploying, verify enforcement, service startup and state preservation
+  on the target image. A single boot cannot establish rollback behavior
+  or persistence with `etc.transient`.

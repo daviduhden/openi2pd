@@ -11,12 +11,12 @@ operating instructions.
 
 # Fedora RPM packages
 
-The RPM recipes in [`contrib/rpm`](../../contrib/rpm) provide a Fedora package
+The RPM recipes in [`contrib/rpm`](https://github.com/daviduhden/openi2pd/tree/main/contrib/rpm) provide a Fedora package
 set for openi2pd 4.2.0. They target Fedora 44, Fedora 45 and Rawhide and use
 the distribution CMake/Ninja macros rather than invoking a generator
 directly. The stable spec is
-[`i2pd.spec`](../../contrib/rpm/i2pd.spec); the rolling snapshot spec is
-[`i2pd-git.spec`](../../contrib/rpm/i2pd-git.spec).
+[`i2pd.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd.spec); the rolling snapshot spec is
+[`i2pd-git.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd-git.spec).
 
 Download matching binary and source RPMs from the
 [4.2.0 release](https://github.com/daviduhden/openi2pd/releases/tag/v4.2.0).
@@ -92,7 +92,7 @@ The stable spec consumes the verified 4.2.0 release source asset
 absent. The 4.2.0 archive includes the policy. Use the post-release
 `contrib/rpm/source.sha256` manifest from `main` because the tagged tree
 predates the final checksum.
-[`contrib/rpm/README.md`](../../contrib/rpm/README.md) is the
+[`contrib/rpm/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/README.md) is the
 authoritative procedure for placing the source, selecting Fedora 44/45/Rawhide
 and passing the rolling hash. Both specs use `%autosetup`, the CMake/Ninja
 `%cmake`/`%cmake_build`/`%cmake_install` flow, `RelWithDebInfo` builds with
@@ -155,7 +155,7 @@ rpmbuild --define "git_hash <full-reviewed-main-sha>" \
 Manual CI pre-release validation may build a deterministic source archive
 from the current `main` commit and use that archive as the RPM build input.
 That validation archive is separate from the release recipe: the stable
-[`i2pd.spec`](../../contrib/rpm/i2pd.spec) `Source0` continues to point to the
+[`i2pd.spec`](https://github.com/daviduhden/openi2pd/blob/main/contrib/rpm/i2pd.spec) `Source0` continues to point to the
 published release source asset (`openi2pd-<version>-source.tar.gz`), and
 `contrib/rpm/source.sha256` pins and verifies that published asset in
 `%prep`. A pre-release validation archive therefore does not replace or
@@ -361,54 +361,15 @@ active; the source build requires both compiled libraries.
 
 ## Validation status
 
-The spec files, subpackage split, declarative account/directory handling,
-test check, SELinux policy and documentation are maintained statically.
-Historical manual CI run `51612645099` on `79cf34a95` passed the Fedora 44/45/Rawhide
-RPM builds, 211 selected tests in each `%check` (203 passed + 8 capability skips; no clean-group rerun), rpmlint, Mock rebuild and
-SELinux policy compile; the Cloud VM and bootc/Atomic VM jobs were skipped
-by default. No local `rpmbuild`, Mock, `dnf`, systemd service start or
-SELinux enforcing run has been performed; VM installation, service
-lifecycle, upgrade and enforcing-mode behavior remain pending.
+The [4.2.0 Fedora run](https://github.com/daviduhden/openi2pd/actions/runs/52054829416)
+built RPMs on Fedora 44, 45 and Rawhide, rebuilt in Mock and compiled
+the SELinux policy. Both VM jobs were skipped. Verify installation,
+service startup, upgrades and SELinux enforcement on a booted target.
+See the [distribution matrix](COMPATIBILITY.md) and
+[Atomic deployment guide](FEDORA-ATOMIC.md).
 
-Historical manual run `51415543068` (Fedora RPM and Atomic validation) did
-not complete successfully. Recorded failures were the missing RPM
-`pkgconfig(systemd)` build dependency, the SELinux policy `portcon` module
-compile error, the Mock rebuild timeout/exit 137, and the Fedora Atomic
-validation lane lacking `/dev/kvm` on the hosted runner; the Fedora Cloud VM
-was not independently validated because the earlier build lanes failed.
-Static corrections now add explicit `pkgconfig(systemd)` (provided by the
-Fedora `systemd` package for `%{?selinux_requires}`) and `systemd-devel`
-headers plus policycoreutils/desktop-file tooling, replace tunable
-`logging_send_syslog_msg` attribute assignment with direct AF_UNIX syslog
-rules, remove
-`portcon` statements from the loadable module and apply/remove the default
-port labels idempotently from the `i2pd-selinux` scriptlet using `semanage
-port` when SELinux is enabled, preserve the `%selinux_modules_install`
-failure status, avoid destructive source-tree `bzip2` and duplicate
-port-label definitions, and make the VM jobs explicit opt-in with a runner
-capability report, derived Cloud boot timeouts and an opt-in Atomic TCG
-fallback. The Mock job has a larger timeout and captures container/build
-logs with an explicit no-RPMs diagnostic. The 4.2.0 container builds
-and Mock rebuild passed. The VM paths remain unverified.
-See the [compatibility matrix](COMPATIBILITY.md) for separate build,
-installation, service and upgrade results.
-
-The spec files also received static alignment for `%tmpfiles_create
-i2pd.conf`, `%{sysusersdir}/i2pd.conf`/`i2pd.conf` tmpfiles file lists,
-explicit systemd scriptlet `Requires`, `desktop-file-validate` in `%check`,
-`perl-interpreter`, `%{?_isa}`/`hicolor-icon-theme`, subpackage conflicts and
-co-owned docdirs, tools `LICENSE.openi2pd`/`NOTICE`, `Requires(post)` for
-SELinux policy tooling, `%config(noreplace)` for the tunnel README,
-`--no-tests=error`, and no `/var` ghost payload. The stable and git specs'
-`Version`/`Release` scheme and the `i2pd-git` snapshot versioning caveat
-remain a local convention coordinated with the metadata updater, not a
-Fedora submission versioning claim. The prebuilt static RPM
-(`contrib/static/i2pd.spec`) is not a Fedora policy-compliance claim: it is
-untested, its bundled-component notices now include Boost.Container and its
-license field aggregates bundled licenses, and static packages may omit
-SELinux/AppArmor policy (pending decision rather than security parity). No
-`/usr/local` or `/usr/etc` paths belong in the package; configuration lives
-under `/etc/i2pd` and state under `/var`.
-
-The [4.1.0 readiness register](../release/4.1.0-readiness.md) preserves
-the earlier release evidence.
+For a spec update, keep the systemd scriptlet dependencies, sysusers and
+tmpfiles lists, policy tools and desktop file checks aligned across both
+specs. Keep configuration under `/etc/i2pd` and runtime state under
+`/var`. Review the bundled licenses and policy files of the separate
+static RPM independently.
