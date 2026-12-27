@@ -121,8 +121,28 @@ jobs:
             uname -m
             LC_ALL=C lscpu
             sha256sum "$router"
-            readelf -n -d "$router"
+            LC_ALL=C readelf -W -n -d "$router"
           } > brew-evidence/router-image.txt
+          # Reject empty search components before loading the image.
+          check_paths() {
+            awk '
+              /\((RUNPATH|RPATH)\)/ {
+                if (!match($0, /\[[^][]*\]$/)) exit 2
+                path = substr($0, RSTART + 1, RLENGTH - 2)
+                if (path ~ /(^|[:;])([:;]|$)/) exit 1
+              }
+            '
+          }
+          check_paths <<< '(RUNPATH) Library runpath: [/lib:/opt/lib]'
+          for bad in '' ':/lib' '/lib:' '/lib::/usr/lib' '/lib;;/usr/lib'; do
+            result=0
+            check_paths <<< "(RPATH) Library rpath: [$bad]" || result=$?
+            test "$result" -eq 1
+          done
+          if ! check_paths < brew-evidence/router-image.txt; then
+            echo 'Empty or unreadable library search path component' >&2
+            exit 1
+          fi
           echo 'Running installed i2pd version probe'
           status=0
           timeout --kill-after=5s 30s "$router" --version \
@@ -135,18 +155,13 @@ jobs:
               -iex 'set auto-load off' -iex 'set debuginfod enabled off' \
               -ex 'set print frame-arguments none' -ex run \
               -ex 'x/4i $pc' -ex 'info symbol $pc' \
-              -ex 'info sharedlibrary' -ex 'bt 12' \
+              -ex 'info sharedlibrary' -ex 'info proc mappings' -ex 'bt 12' \
               --args "$router" --version \
               > brew-evidence/version-diagnostic.txt 2>&1 || \
               echo "Version diagnostic incomplete" >&2
           fi
           if [ "$status" -ne 0 ]; then
             exit "$status"
-          fi
-          if grep -E '\((RUNPATH|RPATH)\).*\[(:|\])|\((RUNPATH|RPATH)\).*:(:|\])' \
-            brew-evidence/router-image.txt; then
-            echo 'Empty library search path component' >&2
-            exit 1
           fi
           installed_version=$(cat brew-evidence/i2pd-version.txt)
           if ! grep -Fq "openi2pd version $version " \
