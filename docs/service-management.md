@@ -167,7 +167,7 @@ consistent with the daemon command line.
 
 A user process uses `~/.i2pd` and `~/.i2pd/i2pd.pid` instead. OpenBSD services
 keep the existing `/var/i2pd` layout and are described separately in
-[OpenBSD configuration](../contrib/openbsd/README.md). Override paths through
+[OpenBSD configuration](https://github.com/daviduhden/openi2pd/blob/main/contrib/openbsd/README.md). Override paths through
 the manager's own configuration: a systemd drop-in, OpenRC's
 `/etc/conf.d/i2pd`, the SysV `/etc/default/i2pd` file, the runit/s6 `run`
 script, the dinit description, or the Shepherd service definition.
@@ -617,7 +617,7 @@ ordering lines `depends-on = local.target`, `after = network.target` and
 adjust them on a system without those targets. dinit does not rotate the log
 file; add `logrotate`/`newsyslog` handling retaining the `0700`/`0600` policy.
 The unselected Upstart sample remains in `contrib/upstart` only. See
-[contrib/dinit/README.md](../contrib/dinit/README.md) for commands and the
+[contrib/dinit/README.md](https://github.com/daviduhden/openi2pd/blob/main/contrib/dinit/README.md) for commands and the
 dinit-specific limitations.
 
 ## SysVinit
@@ -686,7 +686,7 @@ transit-tunnel drain and waits up to 660 s; with no transit tunnels it exits
 promptly. `rcctl start` returns once rc.subr started the foreground process:
 `rc_bg=YES` has no readiness pipe, so a later startup failure is visible only
 in the log/pidfile, not in the start exit status. The foreground definition
-avoids the legacy self-daemonizing readiness ambiguity. See [OpenBSD configuration](../contrib/openbsd/README.md) and the
+avoids the legacy self-daemonizing readiness ambiguity. See [OpenBSD configuration](https://github.com/daviduhden/openi2pd/blob/main/contrib/openbsd/README.md) and the
 [OpenBSD validation checklist](security/openbsd-validation.md) for the
 pledge/unveil and runtime evidence that is still pending.
 

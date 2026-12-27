@@ -100,6 +100,32 @@ advertised ports, upstream NAT and any UPnP mappings. Keep proxies, SAM,
 I2CP and I2PControl local unless you have a separate protected access plan.
 A router port forward should never include these client listeners.
 
+### Review firewall changes
+
+1. Record the current rules and the router's effective TCP and UDP
+   ports privately. Check the global `port` and any `ntcp2.port` or
+   `ssu2.port` overrides. A zero value requests automatic selection,
+   so do not open port zero. Check the active listeners after startup.
+2. For inbound traffic, compare the local firewall rule with the
+   advertised address and any gateway mapping. Confirm that TCP and
+   UDP reach their respective transports. An IPv4 forward says
+   nothing about IPv6 filtering.
+3. For an outbound allowlist, preview the selected peer addresses
+   with `routerinfo -6 -p router.info` from a directory containing a
+   **peer's** RouterInfo. For example, on Linux review
+   `routerinfo -6 --firewall=nftables router.info` as text. This
+   command prints rules. It does not configure the host or cover
+   other peers and bootstrap services. Protect the output as a record
+   of peer selection.
+4. Before applying changes through the site firewall manager, record
+   the rules or dedicated chain you intend to add. Check connectivity
+   and confirm that client listeners have not become externally
+   reachable. To roll back, remove only those additions and restore
+   the previous gateway mappings. See the [firewall examples](../tools/routerinfo.md)
+   for iptables, nftables, Windows Defender Firewall and OpenBSD PF.
+
+### Check worker prerequisites
+
 Enable optional workers only after checking their [capabilities](../security/process-capabilities.md),
 identities and filesystem roots. In particular, isolated logging on Unix
 requires a suitable file or syslog sink. Check the service command line
