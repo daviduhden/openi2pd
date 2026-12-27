@@ -11,15 +11,16 @@ import java.lang.reflect.Proxy;
 
 /** Exercise the pinned codec without changing its visibility. */
 public final class RatchetRecord {
-    private RatchetRecord() {}
+    private RatchetRecord() {
+    }
 
     /** Encode a padding record or the final termination. */
     public static byte[] encode(int length, boolean close) {
         byte[] record = new byte[length];
-        RatchetPayload.Block block = close
-                ? new RatchetPayload.TerminationBlock(0)
-                : new RatchetPayload.PaddingBlock(length - 3);
-        if (block.write(record, 0) != length) throw new AssertionError();
+        RatchetPayload.Block block = close ? new RatchetPayload.TerminationBlock(0)
+                                           : new RatchetPayload.PaddingBlock(length - 3);
+        if (block.write(record, 0) != length)
+            throw new AssertionError();
         return record;
     }
 
@@ -39,6 +40,7 @@ public final class RatchetRecord {
                     return null;
                 });
         if (RatchetPayload.processPayload(null, callback, record, 0, record.length, false) != 1
-                || terminated[0] != close) throw new AssertionError();
+                || terminated[0] != close)
+            throw new AssertionError();
     }
 }

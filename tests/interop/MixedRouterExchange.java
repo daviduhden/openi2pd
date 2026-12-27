@@ -52,7 +52,8 @@ public final class MixedRouterExchange {
     private static final int NETWORK_ID = 42;
 
     private static void require(boolean condition, String phase) {
-        if (!condition) throw new IllegalStateException(phase);
+        if (!condition)
+            throw new IllegalStateException(phase);
     }
 
     private static Properties baseProperties(Path root, Path base) {
@@ -102,8 +103,8 @@ public final class MixedRouterExchange {
         return props;
     }
 
-    private static Properties loadRouterProperties(Path root, Path base, int ntcpPort, int udpPort, int i2cpPort)
-            throws IOException {
+    private static Properties loadRouterProperties(
+            Path root, Path base, int ntcpPort, int udpPort, int i2cpPort) throws IOException {
         var props = new Properties();
         var config = root.resolve("router.config");
         if (Files.isRegularFile(config)) {
@@ -133,7 +134,8 @@ public final class MixedRouterExchange {
             info.readBytes(input);
         }
         require(info.verifySignature(), "RouterInfo signature");
-        require(info.getIdentity() != null && info.getIdentity().calculateHash() != null, "RouterInfo identity");
+        require(info.getIdentity() != null && info.getIdentity().calculateHash() != null,
+                "RouterInfo identity");
         return info;
     }
 
@@ -148,9 +150,13 @@ public final class MixedRouterExchange {
     private static String describeTransports(RouterInfo info) {
         var text = new StringBuilder();
         for (var address : info.getAddresses()) {
-            if (text.length() > 0) text.append(',');
-            text.append(address.getTransportStyle()).append(':')
-                .append(address.getHost()).append(':').append(address.getPort());
+            if (text.length() > 0)
+                text.append(',');
+            text.append(address.getTransportStyle())
+                    .append(':')
+                    .append(address.getHost())
+                    .append(':')
+                    .append(address.getPort());
         }
         return text.toString();
     }
@@ -195,24 +201,24 @@ public final class MixedRouterExchange {
             boolean servicesStarted = router.getContext().commSystem().isRunning()
                     && router.getContext().clientManager().isAlive();
             if (servicesStarted && parsed != null && Files.isRegularFile(keysPath)
-                    && Files.size(keysPath) > 0
-                    && parsed.getNetworkId() == NETWORK_ID
+                    && Files.size(keysPath) > 0 && parsed.getNetworkId() == NETWORK_ID
                     && parsed.getAddresses() != null
                     && hasPublishedTransport(parsed, "NTCP2", ntcpPort)
                     && hasPublishedTransport(parsed, "SSU2", udpPort)) {
                 Files.writeString(ready, parsed.getIdentity().calculateHash().toBase64() + "\n");
                 System.out.println("ROUTER_READY " + parsed.getIdentity().calculateHash().toBase64()
-                        + " " + describeTransports(parsed)
-                        + " caps=" + parsed.getCapabilities());
+                        + " " + describeTransports(parsed) + " caps=" + parsed.getCapabilities());
                 System.out.flush();
                 break;
             }
             Thread.sleep(500);
         }
-        if (!Files.isRegularFile(ready)) throw new IllegalStateException("Java router did not become ready");
+        if (!Files.isRegularFile(ready))
+            throw new IllegalStateException("Java router did not become ready");
         // Stay alive until the supervisor stops the process; the Router
         // shutdown hook performs an orderly close on SIGTERM.
-        while (true) Thread.sleep(1000);
+        while (true)
+            Thread.sleep(1000);
     }
 
     private static void runSeed(String[] args) throws Exception {
@@ -230,7 +236,8 @@ public final class MixedRouterExchange {
         String b64 = info.getIdentity().calculateHash().toBase64();
         var shard = targetRoot.resolve("netDb").resolve("r" + b64.charAt(0));
         Files.createDirectories(shard);
-        Files.copy(source, shard.resolve("routerInfo-" + b64 + ".dat"), StandardCopyOption.REPLACE_EXISTING);
+        Files.copy(source, shard.resolve("routerInfo-" + b64 + ".dat"),
+                StandardCopyOption.REPLACE_EXISTING);
         System.out.println("SEEDED " + b64 + " caps=" + info.getCapabilities()
                 + " addresses=" + describeTransports(info));
     }
@@ -262,7 +269,8 @@ public final class MixedRouterExchange {
         public void messageAvailable(I2PSession session, int msgId, long size) {
             try {
                 byte[] data = session.receiveMessage(msgId);
-                if (data == null) throw new IOException("null payload");
+                if (data == null)
+                    throw new IOException("null payload");
                 payload.set(data);
                 received.countDown();
             } catch (Throwable error) {
@@ -307,7 +315,8 @@ public final class MixedRouterExchange {
         return Math.max(1L, Math.min(capSeconds, seconds));
     }
 
-    private static I2PSession connectWithin(I2PSession session, long deadlineNanos) throws Exception {
+    private static I2PSession connectWithin(I2PSession session, long deadlineNanos)
+            throws Exception {
         ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
             var thread = new Thread(runnable, "MixedClientConnect");
             thread.setDaemon(true);
@@ -339,19 +348,23 @@ public final class MixedRouterExchange {
         }
     }
 
-    private static Connected openSession(int port, String label, long overallDeadline) throws Exception {
+    private static Connected openSession(int port, String label, long overallDeadline)
+            throws Exception {
         I2PClient client = I2PClientFactory.createClient();
         Exception lastFailure = null;
         while (System.nanoTime() < overallDeadline) {
             I2PSession session = null;
             try {
                 var keys = new ByteArrayOutputStream();
-                Destination destination = client.createDestination(keys, SigType.EdDSA_SHA512_Ed25519);
-                session = client.createSession(new ByteArrayInputStream(keys.toByteArray()), sessionOptions(port));
+                Destination destination =
+                        client.createDestination(keys, SigType.EdDSA_SHA512_Ed25519);
+                session = client.createSession(
+                        new ByteArrayInputStream(keys.toByteArray()), sessionOptions(port));
                 var receiver = new Receiver();
                 session.addSessionListener(receiver, I2PSession.PROTO_ANY, I2PSession.PORT_ANY);
                 connectWithin(session, overallDeadline);
-                System.out.println(label + " I2CP session connected " + session.getMyDestination().calculateHash().toBase64());
+                System.out.println(label + " I2CP session connected "
+                        + session.getMyDestination().calculateHash().toBase64());
                 return new Connected(session, destination, receiver);
             } catch (Exception failure) {
                 lastFailure = failure;
@@ -390,8 +403,10 @@ public final class MixedRouterExchange {
             javaSession = openSession(javaPort, "java-router", overallDeadline);
             final Connected javaPeer = javaSession;
             final Connected nativePeer = nativeSession;
-            var toNative = "openi2pd-mixed-java-to-native-0123456789".getBytes(StandardCharsets.UTF_8);
-            var toJava = "openi2pd-mixed-native-to-java-9876543210".getBytes(StandardCharsets.UTF_8);
+            var toNative =
+                    "openi2pd-mixed-java-to-native-0123456789".getBytes(StandardCharsets.UTF_8);
+            var toJava =
+                    "openi2pd-mixed-native-to-java-9876543210".getBytes(StandardCharsets.UTF_8);
             final long exchangeDeadline = overallDeadline;
             final AtomicReference<Throwable> lastSendFailure = new AtomicReference<>();
             var sendThread = new Thread(() -> {
@@ -402,25 +417,31 @@ public final class MixedRouterExchange {
                             && (nativePeer.receiver.received.getCount() > 0
                                     || javaPeer.receiver.received.getCount() > 0)) {
                         if (javaPeer.receiver.failure.get() != null)
-                            throw new IllegalStateException("java destination error", javaPeer.receiver.failure.get());
+                            throw new IllegalStateException(
+                                    "java destination error", javaPeer.receiver.failure.get());
                         if (nativePeer.receiver.failure.get() != null)
-                            throw new IllegalStateException("native destination error", nativePeer.receiver.failure.get());
+                            throw new IllegalStateException(
+                                    "native destination error", nativePeer.receiver.failure.get());
                         try {
                             if (!javaPeer.session.sendMessage(nativePeer.destination, toNative,
-                                    I2PSession.PROTO_DATAGRAM, 1234, 2345))
-                                lastSendFailure.set(new IOException("Java I2CP send returned false"));
+                                        I2PSession.PROTO_DATAGRAM, 1234, 2345))
+                                lastSendFailure.set(
+                                        new IOException("Java I2CP send returned false"));
                         } catch (Throwable failure) {
                             lastSendFailure.set(failure);
                         }
                         try {
                             if (!nativePeer.session.sendMessage(javaPeer.destination, toJava,
-                                    I2PSession.PROTO_DATAGRAM, 1234, 2345))
-                                lastSendFailure.set(new IOException("native I2CP send returned false"));
+                                        I2PSession.PROTO_DATAGRAM, 1234, 2345))
+                                lastSendFailure.set(
+                                        new IOException("native I2CP send returned false"));
                         } catch (Throwable failure) {
                             lastSendFailure.set(failure);
                         }
-                        long pause = Math.min(1500L, Math.max(1L,
-                                TimeUnit.NANOSECONDS.toMillis(remainingNanos(exchangeDeadline))));
+                        long pause = Math.min(1500L,
+                                Math.max(1L,
+                                        TimeUnit.NANOSECONDS.toMillis(
+                                                remainingNanos(exchangeDeadline))));
                         Thread.sleep(pause);
                     }
                 } catch (Throwable failure) {
@@ -435,13 +456,16 @@ public final class MixedRouterExchange {
             sendThread.start();
             String timeoutDetail = "";
             var sendFailure = lastSendFailure.get();
-            if (sendFailure != null) timeoutDetail = " (" + sendFailure.getClass().getSimpleName() + ")";
+            if (sendFailure != null)
+                timeoutDetail = " (" + sendFailure.getClass().getSimpleName() + ")";
             long waitMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos(overallDeadline));
-            if (waitMillis <= 0) throw new IllegalStateException("exchange deadline exhausted" + timeoutDetail);
+            if (waitMillis <= 0)
+                throw new IllegalStateException("exchange deadline exhausted" + timeoutDetail);
             require(javaPeer.receiver.received.await(waitMillis, TimeUnit.MILLISECONDS),
                     "Java-router destination payload timeout" + timeoutDetail);
             waitMillis = TimeUnit.NANOSECONDS.toMillis(remainingNanos(overallDeadline));
-            if (waitMillis <= 0) throw new IllegalStateException("exchange deadline exhausted" + timeoutDetail);
+            if (waitMillis <= 0)
+                throw new IllegalStateException("exchange deadline exhausted" + timeoutDetail);
             require(nativePeer.receiver.received.await(waitMillis, TimeUnit.MILLISECONDS),
                     "native-router destination payload timeout" + timeoutDetail);
             require(javaPeer.receiver.failure.get() == null, "Java-router receive error");
@@ -467,13 +491,14 @@ public final class MixedRouterExchange {
     }
 
     public static void main(String[] args) throws Exception {
-        if (args.length == 0) throw new IllegalArgumentException("missing mode");
+        if (args.length == 0)
+            throw new IllegalArgumentException("missing mode");
         try {
             switch (args[0]) {
-                case "server" -> runServer(args);
-                case "seed" -> runSeed(args);
-                case "client" -> runClient(args);
-                default -> throw new IllegalArgumentException("unknown mode");
+            case "server" -> runServer(args);
+            case "seed" -> runSeed(args);
+            case "client" -> runClient(args);
+            default -> throw new IllegalArgumentException("unknown mode");
             }
         } catch (Throwable failure) {
             System.err.println("MixedRouterExchange failed: " + failure.getClass().getName());
@@ -481,6 +506,7 @@ public final class MixedRouterExchange {
             Runtime.getRuntime().halt(1);
             throw failure;
         }
-        if (args[0].equals("client") || args[0].equals("seed")) Runtime.getRuntime().halt(0);
+        if (args[0].equals("client") || args[0].equals("seed"))
+            Runtime.getRuntime().halt(0);
     }
 }

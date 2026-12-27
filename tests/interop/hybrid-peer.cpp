@@ -43,7 +43,7 @@ void Transfer (bool send, Bytes bytes)
 
 template <size_t Size> struct Secret
 {
-	uint8_t bytes[Size] {};
+	uint8_t bytes[Size] { };
 	~Secret () { OPENSSL_cleanse (bytes, Size); }
 };
 
@@ -51,7 +51,7 @@ template <size_t Size> struct Secret
 // native state and provider without creating network sockets.
 void Exchange ()
 {
-	std::array<uint8_t, 4> spec {};
+	std::array<uint8_t, 4> spec { };
 	Transfer (false, spec);
 	const auto [family, rank, initiate, padded] = spec;
 	Require (family <= 2 && rank <= 2 && !(family == 1 && rank == 2) && initiate <= 1 && padded <= 1);
@@ -61,13 +61,13 @@ void Exchange ()
 	Require (kem && CanPublishPQ (3 + rank));
 	X25519Keys local, ephemeral;
 	Require (local.GenerateKeys () && ephemeral.GenerateKeys ());
-	std::array<uint8_t, 32> bob {}, remote {}, peerStatic {};
+	std::array<uint8_t, 32> bob { }, remote { }, peerStatic { };
 	if (!alice) std::memcpy (bob.data (), local.GetPublicKey (), bob.size ());
 	Transfer (!alice, bob);
 	NoiseSymmetricState state;
-	Require (ik ? InitNoiseIKStateMLKEM (state, type, bob.data ())
-				: family ? InitNoiseXKStateMLKEM1 (state, type, bob.data ())
-						 : InitNoiseXKStateMLKEM (state, type, bob.data ()));
+	Require (ik		 ? InitNoiseIKStateMLKEM (state, type, bob.data ())
+			: family ? InitNoiseXKStateMLKEM1 (state, type, bob.data ())
+					 : InitNoiseXKStateMLKEM (state, type, bob.data ()));
 	auto agree = [&] (X25519Keys & pair, const uint8_t * key)
 	{
 		Secret<32> shared;
@@ -86,7 +86,7 @@ void Exchange ()
 		const bool send = (step != 2) == alice;
 		if (step <= 2)
 		{
-			std::array<uint8_t, 32> key {};
+			std::array<uint8_t, 32> key { };
 			if (send) std::memcpy (key.data (), ephemeral.GetPublicKey (), key.size ());
 			Transfer (send, key);
 			if (!send) remote = key;
@@ -116,10 +116,9 @@ void Exchange ()
 			field (send, peerStatic);
 			if (ik) agree (local, alice ? bob.data () : peerStatic.data ());
 		}
-		if (step == (ik ? 2 : 3))
-			agree (alice ? local : ephemeral, alice ? remote.data () : peerStatic.data ());
+		if (step == (ik ? 2 : 3)) agree (alice ? local : ephemeral, alice ? remote.data () : peerStatic.data ());
 
-		std::array<uint8_t, 16> payload {};
+		std::array<uint8_t, 16> payload { };
 		const auto marker = static_cast<uint8_t> (step);
 		if (send) payload.fill (marker);
 		field (send, payload);
@@ -138,20 +137,20 @@ void Exchange ()
 		const bool send = alice == (direction == 0);
 		const auto * key = split.bytes + 32 * direction;
 		Secret<64> ssu;
-		std::array<uint8_t, 32> intro {};
-		std::vector<size_t> sizes {3, 16, 1024, ik ? 4U : 12U};
+		std::array<uint8_t, 32> intro { };
+		std::vector<size_t> sizes { 3, 16, 1024, ik ? 4U : 12U };
 		if (family == 1)
 		{
 			i2p::transport::SSU2PathMtu path;
 			// SSU2 uses two 12-byte samples including the 16-byte tag.
-			sizes = {8};
+			sizes = { 8 };
 			Require (HKDF (key, nullptr, 0, "HKDFSSU2DataKeys", ssu.bytes));
 			key = ssu.bytes;
 			intro.fill (static_cast<uint8_t> (1 + direction));
 			const auto version = static_cast<uint8_t> (3 + rank);
 			// Compare actual Java payload delivery at each native
 			// plateau, not identical timing or congestion algorithms.
-			for (bool ipv6 : {true, false})
+			for (bool ipv6 : { true, false })
 			{
 				path.Reset (1500, ipv6, version, 0, false);
 				const auto ceiling = path.Current ();
@@ -180,7 +179,7 @@ void Exchange ()
 		for (size_t sequence = 0; sequence < sizes.size (); ++sequence)
 		{
 			// Noise uses four zero bytes and a little-endian counter.
-			uint8_t nonce[12] {};
+			uint8_t nonce[12] { };
 			i2p::transport::CreateNonce (sequence, nonce);
 			std::vector<uint8_t> expected (sizes[sequence]);
 			const bool close = sequence + 1 == sizes.size ();
@@ -190,7 +189,7 @@ void Exchange ()
 			if (close && !ik) expected[10] = static_cast<uint8_t> (sequence);
 			std::vector<uint8_t> plain (expected.size ());
 			if (send) plain = expected;
-			std::array<uint8_t, 16> header {};
+			std::array<uint8_t, 16> header { };
 			header[7] = static_cast<uint8_t> (1 + direction);
 			header[11] = static_cast<uint8_t> (sequence);
 			header[12] = i2p::transport::eSSU2Data;
@@ -198,23 +197,21 @@ void Exchange ()
 			auto encoded = header;
 			std::vector<uint8_t> wire (plain.size () + 16);
 			if (send)
-				Require (AEADChaCha20Poly1305 (plain.data (), plain.size (), header.data (), adSize,
-					key, nonce, wire.data (), wire.size (), true));
+				Require (AEADChaCha20Poly1305 (plain.data (), plain.size (), header.data (), adSize, key, nonce,
+					wire.data (), wire.size (), true));
 			if (!send && adSize) Transfer (false, encoded);
 			if (!send) Transfer (false, wire);
 			if (adSize)
 			{
 				Require (wire.size () >= 24);
 				const auto * tail = wire.data () + wire.size ();
-				const std::array masks {
-					i2p::transport::CreateHeaderMask (intro.data (), tail - 24),
+				const std::array masks { i2p::transport::CreateHeaderMask (intro.data (), tail - 24),
 					i2p::transport::CreateHeaderMask (ssu.bytes + 32, tail - 12) };
 				Require (masks[0] && masks[1]);
 				auto transform = [&masks] (std::array<uint8_t, 16> value)
 				{
 					const auto bytes = std::as_bytes (std::span (masks));
-					for (size_t i = 0; i < value.size (); ++i)
-						value[i] ^= std::to_integer<uint8_t> (bytes[i]);
+					for (size_t i = 0; i < value.size (); ++i) value[i] ^= std::to_integer<uint8_t> (bytes[i]);
 					return value;
 				};
 				if (send)
@@ -224,29 +221,30 @@ void Exchange ()
 				}
 				else
 				{
-					for (auto offset : {0U, 15U})
+					for (auto offset : { 0U, 15U })
 					{
 						auto modified = encoded;
 						modified[offset] ^= 1;
 						const auto trial = transform (modified);
 						Require (trial != header);
-						Require (!AEADChaCha20Poly1305 (wire.data (), plain.size (), trial.data (), adSize,
-							key, nonce, plain.data (), plain.size (), false));
+						Require (!AEADChaCha20Poly1305 (wire.data (), plain.size (), trial.data (), adSize, key, nonce,
+							plain.data (), plain.size (), false));
 					}
 					const auto recovered = transform (encoded);
 					Require (recovered == header);
 					header = recovered;
 				}
 			}
-			if (send) Transfer (true, wire);
+			if (send)
+				Transfer (true, wire);
 			else
 			{
 				auto damaged = wire;
 				damaged.back () ^= 1;
-				Require (!AEADChaCha20Poly1305 (damaged.data (), plain.size (), header.data (), adSize,
-					key, nonce, plain.data (), plain.size (), false));
-				Require (AEADChaCha20Poly1305 (wire.data (), plain.size (), header.data (), adSize,
-					key, nonce, plain.data (), plain.size (), false));
+				Require (!AEADChaCha20Poly1305 (damaged.data (), plain.size (), header.data (), adSize, key, nonce,
+					plain.data (), plain.size (), false));
+				Require (AEADChaCha20Poly1305 (wire.data (), plain.size (), header.data (), adSize, key, nonce,
+					plain.data (), plain.size (), false));
 				Require (plain == expected);
 				if (ik) Require (i2p::garlic::ValidateRatchetPayload (plain.data (), plain.size ()));
 			}

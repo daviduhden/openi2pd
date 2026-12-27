@@ -42,14 +42,16 @@ public final class SSU2Record implements AutoCloseable {
         } finally {
             Arrays.fill(chain, (byte) 0);
             Arrays.fill(data, (byte) 0);
-            for (byte[] key : keys) Arrays.fill(key, (byte) 0);
+            for (byte[] key : keys)
+                Arrays.fill(key, (byte) 0);
         }
     }
 
     /** Mask or recover one short header using the sealed packet tail. */
     public byte[] header(int direction, byte[] header, byte[] sealed, boolean send) {
         if (header.length != SSU2Util.SHORT_HEADER_SIZE
-                || sealed.length < SSU2Util.TOTAL_PROT_SAMPLE_LEN) throw new AssertionError();
+                || sealed.length < SSU2Util.TOTAL_PROT_SAMPLE_LEN)
+            throw new AssertionError();
         // Public per-receiver introduction keys for this fixture only.
         byte[] intro = new byte[32];
         Arrays.fill(intro, (byte) (direction + 1));
@@ -65,24 +67,27 @@ public final class SSU2Record implements AutoCloseable {
                 return Arrays.copyOf(bytes, header.length);
             }
             var trial = SSU2Header.trialDecryptShortHeader(packet, intro, headers[direction]);
-            if (trial == null) throw new AssertionError();
+            if (trial == null)
+                throw new AssertionError();
             return trial.data;
         } finally {
             packet.release();
         }
     }
 
-    @Override public void close() {
-        for (byte[] key : headers) Arrays.fill(key, (byte) 0);
+    @Override
+    public void close() {
+        for (byte[] key : headers)
+            Arrays.fill(key, (byte) 0);
     }
 
     /** Encode a padding record or the final termination. */
     public static byte[] encode(int length, boolean close) {
         byte[] record = new byte[length];
-        SSU2Payload.Block block = close
-                ? new SSU2Payload.TerminationBlock(0, 9L)
-                : new SSU2Payload.PaddingBlock(length - 3);
-        if (block.write(record, 0) != length) throw new AssertionError();
+        SSU2Payload.Block block = close ? new SSU2Payload.TerminationBlock(0, 9L)
+                                        : new SSU2Payload.PaddingBlock(length - 3);
+        if (block.write(record, 0) != length)
+            throw new AssertionError();
         return record;
     }
 
@@ -102,6 +107,7 @@ public final class SSU2Record implements AutoCloseable {
                     return null;
                 });
         if (SSU2Payload.processPayload(null, callback, record, 0, record.length, false, null) != 1
-                || terminated[0] != close) throw new AssertionError();
+                || terminated[0] != close)
+            throw new AssertionError();
     }
 }

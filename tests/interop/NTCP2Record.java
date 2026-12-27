@@ -11,15 +11,16 @@ import java.lang.reflect.Proxy;
 
 /** Exercise the pinned codec without changing its visibility. */
 public final class NTCP2Record {
-    private NTCP2Record() {}
+    private NTCP2Record() {
+    }
 
     /** Encode a padding record or the final termination. */
     public static byte[] encode(int length, boolean close) {
         byte[] record = new byte[length];
-        NTCP2Payload.Block block = close
-                ? new NTCP2Payload.TerminationBlock(0, 3L)
-                : new NTCP2Payload.PaddingBlock(length - 3);
-        if (block.write(record, 0) != length) throw new AssertionError();
+        NTCP2Payload.Block block = close ? new NTCP2Payload.TerminationBlock(0, 3L)
+                                         : new NTCP2Payload.PaddingBlock(length - 3);
+        if (block.write(record, 0) != length)
+            throw new AssertionError();
         return record;
     }
 
@@ -39,6 +40,7 @@ public final class NTCP2Record {
                     return null;
                 });
         if (NTCP2Payload.processPayload(null, callback, record, 0, record.length, false) != 1
-                || terminated[0] != close) throw new AssertionError();
+                || terminated[0] != close)
+            throw new AssertionError();
     }
 }

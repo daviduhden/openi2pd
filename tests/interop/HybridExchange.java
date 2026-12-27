@@ -22,30 +22,33 @@ import net.i2p.router.crypto.pqc.MLKEM;
 /** Use the pinned router's state machine, independently of native lengths. */
 public final class HybridExchange {
     private static final PatternID[][] PATTERNS = {
-        {PatternID.XKHFS_512, PatternID.XKHFS_768, PatternID.XKHFS_1024},
-        {PatternID.XKHFS_512_SSU2, PatternID.XKHFS_768_SSU2},
-        {PatternID.IKHFS_512, PatternID.IKHFS_768, PatternID.IKHFS_1024}
-    };
+            {PatternID.XKHFS_512, PatternID.XKHFS_768, PatternID.XKHFS_1024},
+            {PatternID.XKHFS_512_SSU2, PatternID.XKHFS_768_SSU2},
+            {PatternID.IKHFS_512, PatternID.IKHFS_768, PatternID.IKHFS_1024}};
     private static final KeyFactory[] FACTORIES = {
-        MLKEM.MLKEM512KeyFactory, MLKEM.MLKEM768KeyFactory, MLKEM.MLKEM1024KeyFactory
-    };
+            MLKEM.MLKEM512KeyFactory, MLKEM.MLKEM768KeyFactory, MLKEM.MLKEM1024KeyFactory};
     private static final int[] REQUEST = {880, 1264, 1648};
     private static final int[] RESPONSE = {848, 1168, 1648};
 
     private static void require(boolean valid) {
-        if (!valid) throw new IllegalStateException("Hybrid transcript mismatch");
+        if (!valid)
+            throw new IllegalStateException("Hybrid transcript mismatch");
     }
 
     private static void exchange(String binary, int family, int rank, boolean alice, int padded)
             throws Exception {
         var pattern = PATTERNS[family][rank];
-        System.out.printf("Java 2.14.1 %s Java initiator=%b max padding=%d%n", pattern, alice, padded);
+        System.out.printf(
+                "Java 2.14.1 %s Java initiator=%b max padding=%d%n", pattern, alice, padded);
         var state = new HandshakeState(pattern,
                 alice ? HandshakeState.INITIATOR : HandshakeState.RESPONDER,
-                () -> KeyGenerator.getInstance().generatePKIKeys(EncType.ECIES_X25519), FACTORIES[rank]);
-        var peer = new ProcessBuilder(binary).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+                ()
+                        -> KeyGenerator.getInstance().generatePKIKeys(EncType.ECIES_X25519),
+                FACTORIES[rank]);
+        var peer =
+                new ProcessBuilder(binary).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         try (var input = new DataInputStream(peer.getInputStream());
-             var output = new DataOutputStream(peer.getOutputStream())) {
+                var output = new DataOutputStream(peer.getOutputStream())) {
             output.writeByte(family);
             output.writeByte(rank);
             output.writeByte(alice ? 0 : 1);
@@ -81,7 +84,8 @@ public final class HybridExchange {
                     var wire = new byte[length];
                     input.readFully(wire);
                     require(state.readMessage(wire, 0, length, payload, 0) == payload.length);
-                    for (byte value : payload) require(value == step);
+                    for (byte value : payload)
+                        require(value == step);
                 }
                 if (padded != 0 && step <= 2) {
                     var padding = new byte[length];
@@ -98,9 +102,9 @@ public final class HybridExchange {
             var pair = ssu != null ? ssu.split(state.getChainingKey(), alice) : state.split();
             try (ssu) {
                 for (int direction = 0; direction < 2; ++direction) {
-                    int[] sizes = family == 1 ? new int[] {
-                            8, 1408, 1344, rank == 1 ? 1258 : 1200, 1300,
-                            1440, 1376, rank == 1 ? 1258 : 1220, 1300, 12}
+                    int[] sizes = family == 1
+                            ? new int[] {8, 1408, 1344, rank == 1 ? 1258 : 1200, 1300, 1440, 1376,
+                                      rank == 1 ? 1258 : 1220, 1300, 12}
                             : new int[] {3, 16, 1024, ik ? 4 : 12};
                     for (int sequence = 0; sequence < sizes.length; ++sequence) {
                         var plain = new byte[sizes[sequence]];
@@ -112,13 +116,18 @@ public final class HybridExchange {
                             default -> RatchetRecord.encode(plain.length, close);
                         };
                         byte[] ad = family == 1 ? java.nio.ByteBuffer.allocate(16)
-                                .putLong(1L + direction).putInt(sequence).putInt(6 << 24).array()
-                                : new byte[0];
+                                                          .putLong(1L + direction)
+                                                          .putInt(sequence)
+                                                          .putInt(6 << 24)
+                                                          .array()
+                                                : new byte[0];
                         if (alice == (direction == 0)) {
                             plain = canonical;
-                            require(pair.getSender().encryptWithAd(ad, 0, ad.length, plain, 0, wire, 0,
-                                    plain.length) == wire.length);
-                            if (ssu != null) output.write(ssu.header(direction, ad, wire, true));
+                            require(pair.getSender().encryptWithAd(
+                                            ad, 0, ad.length, plain, 0, wire, 0, plain.length)
+                                    == wire.length);
+                            if (ssu != null)
+                                output.write(ssu.header(direction, ad, wire, true));
                             output.write(wire);
                             output.flush();
                         } else {
@@ -148,19 +157,20 @@ public final class HybridExchange {
                             var damaged = wire.clone();
                             damaged[damaged.length - 1] ^= 1;
                             try {
-                                pair.getReceiver().decryptWithAd(ad, 0, ad.length,
-                                        damaged, 0, plain, 0, damaged.length);
+                                pair.getReceiver().decryptWithAd(
+                                        ad, 0, ad.length, damaged, 0, plain, 0, damaged.length);
                                 throw new AssertionError("Accepted modified record");
                             } catch (javax.crypto.BadPaddingException expected) {
                                 // Authenticate the original at the same nonce.
                             }
-                            require(pair.getReceiver().decryptWithAd(ad, 0, ad.length, wire, 0, plain, 0,
-                                    wire.length) == plain.length);
+                            require(pair.getReceiver().decryptWithAd(
+                                            ad, 0, ad.length, wire, 0, plain, 0, wire.length)
+                                    == plain.length);
                             require(Arrays.equals(plain, canonical));
                             switch (family) {
-                                case 0 -> NTCP2Record.verify(plain, close);
-                                case 1 -> SSU2Record.verify(plain, close);
-                                default -> RatchetRecord.verify(plain, close);
+                            case 0 -> NTCP2Record.verify(plain, close);
+                            case 1 -> SSU2Record.verify(plain, close);
+                            default -> RatchetRecord.verify(plain, close);
                             }
                         }
                     }
@@ -168,7 +178,8 @@ public final class HybridExchange {
             } finally {
                 pair.destroy();
             }
-            require(peer.waitFor(5, TimeUnit.SECONDS) && peer.exitValue() == 0 && input.read() == -1);
+            require(peer.waitFor(5, TimeUnit.SECONDS) && peer.exitValue() == 0
+                    && input.read() == -1);
             System.out.println("Both split directions authenticated");
         } finally {
             peer.destroyForcibly();

@@ -28,10 +28,12 @@ import net.i2p.data.SigningPublicKey;
 /** Exercise the stream and array APIs independently on signed native bytes. */
 public final class IdentityExchange {
     private static void require(boolean valid, String phase) {
-        if (!valid) throw new IllegalStateException(phase);
+        if (!valid)
+            throw new IllegalStateException(phase);
     }
 
-    private static void compare(ByteArrayInputStream input, SigType type, int size) throws Exception {
+    private static void compare(ByteArrayInputStream input, SigType type, int size)
+            throws Exception {
         byte[] wire = input.readNBytes(size);
         var signature = new Signature(type, input.readNBytes(type.getSigLen()));
         byte[] framed = Arrays.copyOf(wire, size + 1);
@@ -58,15 +60,19 @@ public final class IdentityExchange {
         try {
             int length = destination.writeBytes(array, 1);
             require(length == size && array[0] == 0 && array[size + 1] == 0
-                    && Arrays.equals(wire, Arrays.copyOfRange(array, 1, size + 1)), "array serialization");
+                            && Arrays.equals(wire, Arrays.copyOfRange(array, 1, size + 1)),
+                    "array serialization");
             System.out.println(type + " array matched");
         } catch (ArrayIndexOutOfBoundsException error) {
             var site = error.getStackTrace();
             int i = site.length > 0 && site[0].getClassName().equals("java.lang.System")
-                    && site[0].getMethodName().equals("arraycopy") ? 1 : 0;
+                            && site[0].getMethodName().equals("arraycopy")
+                    ? 1
+                    : 0;
             require(destination.getPublicKey().length() == 32 && site.length > i
-                    && site[i].getClassName().equals(Destination.class.getName())
-                    && site[i].getMethodName().equals("writeBytes") && site[i].getLineNumber() == 123,
+                            && site[i].getClassName().equals(Destination.class.getName())
+                            && site[i].getMethodName().equals("writeBytes")
+                            && site[i].getLineNumber() == 123,
                     "unexpected array exception");
             System.out.println(type + " Java array divergence at Destination.java:123");
         }
@@ -85,8 +91,8 @@ public final class IdentityExchange {
         random.nextBytes(seed);
         byte[] publicKeyBytes = new byte[PublicKey.KEYSIZE_BYTES];
         for (int i = 0; i < publicKeyBytes.length; i += seed.length) {
-            System.arraycopy(seed, 0, publicKeyBytes, i,
-                    Math.min(seed.length, publicKeyBytes.length - i));
+            System.arraycopy(
+                    seed, 0, publicKeyBytes, i, Math.min(seed.length, publicKeyBytes.length - i));
         }
         destination.setPublicKey(new PublicKey(publicKeyBytes));
         destination.setSigningPublicKey(signingPublicKey);
@@ -107,13 +113,12 @@ public final class IdentityExchange {
     }
 
     private static void verifyJavaToNative(String binary, Path root) throws Exception {
-        SigType[] types = {
-            SigType.EdDSA_SHA512_Ed25519, SigType.ECDSA_SHA512_P521,
-            SigType.ECDSA_SHA256_P256, SigType.ECDSA_SHA384_P384,
-            SigType.RSA_SHA256_2048
-        };
-        var process = new ProcessBuilder(binary, "--verify").directory(root.toFile())
-                .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        SigType[] types = {SigType.EdDSA_SHA512_Ed25519, SigType.ECDSA_SHA512_P521,
+                SigType.ECDSA_SHA256_P256, SigType.ECDSA_SHA384_P384, SigType.RSA_SHA256_2048};
+        var process = new ProcessBuilder(binary, "--verify")
+                              .directory(root.toFile())
+                              .redirectError(ProcessBuilder.Redirect.INHERIT)
+                              .start();
         try (var output = new DataOutputStream(process.getOutputStream())) {
             for (var type : types) {
                 var generated = createSignedDestination(type);
@@ -122,7 +127,8 @@ public final class IdentityExchange {
                 byte[] wire = wireStream.toByteArray();
                 var signature = DSAEngine.getInstance().sign(wire, generated.privateKey());
                 require(signature != null && signature.length() == type.getSigLen()
-                        && generated.destination().size() == wire.length, "Java sign " + type);
+                                && generated.destination().size() == wire.length,
+                        "Java sign " + type);
                 output.writeInt(wire.length + signature.length());
                 output.write(wire);
                 output.write(signature.getData());
@@ -132,23 +138,28 @@ public final class IdentityExchange {
             require(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0,
                     "native verifier for Java destinations");
         } finally {
-            if (process.isAlive()) process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+            if (process.isAlive())
+                process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
         }
-        System.out.println("Native router verified " + types.length + " Java-signed destination types");
+        System.out.println(
+                "Native router verified " + types.length + " Java-signed destination types");
     }
 
     public static void main(String[] args) throws Exception {
-        var permissions = PosixFilePermissions.asFileAttribute(
-                PosixFilePermissions.fromString("rwx------"));
+        var permissions =
+                PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"));
         Path root = Files.createTempDirectory("identity-", permissions);
         try {
             System.setProperty("i2p.dir.base", root.toString());
             System.setProperty("i2p.dir.config", root.toString());
             verifyJavaToNative(args[0], root);
-            var process = new ProcessBuilder(args[0]).directory(root.toFile())
-                    .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+            var process = new ProcessBuilder(args[0])
+                                  .directory(root.toFile())
+                                  .redirectError(ProcessBuilder.Redirect.INHERIT)
+                                  .start();
             try (var frames = process.getInputStream()) {
-                require(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0, "native producer");
+                require(process.waitFor(30, TimeUnit.SECONDS) && process.exitValue() == 0,
+                        "native producer");
                 int expected = (391 + 64) + (395 + 132);
                 var input = new ByteArrayInputStream(frames.readNBytes(expected + 1));
                 require(input.available() == expected, "public frame lengths");
@@ -156,11 +167,13 @@ public final class IdentityExchange {
                 compare(input, SigType.ECDSA_SHA512_P521, 395);
                 require(input.available() == 0, "unconsumed data");
             } finally {
-                if (process.isAlive()) process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
+                if (process.isAlive())
+                    process.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
             }
         } finally {
             try (var files = Files.walk(root)) {
-                for (Path path : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(path);
+                for (Path path : files.sorted(Comparator.reverseOrder()).toList())
+                    Files.delete(path);
             }
         }
     }

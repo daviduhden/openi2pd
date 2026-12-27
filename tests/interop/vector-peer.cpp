@@ -54,22 +54,22 @@ std::string JsonString (std::string_view value)
 	{
 		switch (ch)
 		{
-			case '"': out += "\\\""; break;
-			case '\\': out += "\\\\"; break;
-			case '\b': out += "\\b"; break;
-			case '\f': out += "\\f"; break;
-			case '\n': out += "\\n"; break;
-			case '\r': out += "\\r"; break;
-			case '\t': out += "\\t"; break;
-			default:
-				if (ch < 0x20)
-				{
-					char buffer[7];
-					std::snprintf (buffer, sizeof (buffer), "\\u%04x", ch);
-					out += buffer;
-				}
-				else
-					out.push_back (static_cast<char> (ch));
+		case '"': out += "\\\""; break;
+		case '\\': out += "\\\\"; break;
+		case '\b': out += "\\b"; break;
+		case '\f': out += "\\f"; break;
+		case '\n': out += "\\n"; break;
+		case '\r': out += "\\r"; break;
+		case '\t': out += "\\t"; break;
+		default:
+			if (ch < 0x20)
+			{
+				char buffer[7];
+				std::snprintf (buffer, sizeof (buffer), "\\u%04x", ch);
+				out += buffer;
+			}
+			else
+				out.push_back (static_cast<char> (ch));
 		}
 	}
 	out.push_back ('"');
@@ -96,10 +96,10 @@ const char * LookupTypeName (uint8_t type)
 {
 	switch (type)
 	{
-		case DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP: return "LS";
-		case DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP: return "RI";
-		case DATABASE_LOOKUP_TYPE_EXPLORATORY_LOOKUP: return "EXPL";
-		default: return "ANY";
+	case DATABASE_LOOKUP_TYPE_LEASESET_LOOKUP: return "LS";
+	case DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP: return "RI";
+	case DATABASE_LOOKUP_TYPE_EXPLORATORY_LOOKUP: return "EXPL";
+	default: return "ANY";
 	}
 }
 
@@ -149,8 +149,7 @@ bool BuildDatabaseLookup (const uint8_t * payload, size_t len, std::string & out
 	{
 		// The production handler rejects 0x12 (derived-key ratchet)
 		// fail-closed; ParseDatabaseLookupReplyKey models that decision.
-		if (!data::ParseDatabaseLookupReplyKey (replyBlock, replyAvailable, flags, replyKey))
-			return false;
+		if (!data::ParseDatabaseLookupReplyKey (replyBlock, replyAvailable, flags, replyKey)) return false;
 	}
 	out += "{\"excluded_peers\":";
 	AppendHexArray (out, peers);
@@ -191,9 +190,8 @@ bool BuildI2NP (const std::vector<uint8_t> & bytes, std::string & out)
 	const uint64_t expiration = bufbe64toh (bytes.data () + I2NP_HEADER_EXPIRATION_OFFSET);
 	const uint8_t * payload = bytes.data () + I2NP_HEADER_SIZE;
 	const size_t payloadLen = bytes.size () - I2NP_HEADER_SIZE;
-	uint8_t digest[SHA256_DIGEST_LENGTH] {};
-	const bool checksumValid
-		= SHA256 (payload, payloadLen, digest) && digest[0] == bytes[I2NP_HEADER_CHKS_OFFSET];
+	uint8_t digest[SHA256_DIGEST_LENGTH] { };
+	const bool checksumValid = SHA256 (payload, payloadLen, digest) && digest[0] == bytes[I2NP_HEADER_CHKS_OFFSET];
 	const std::string checksum = checksumValid ? "true" : "false";
 	std::string trailer = ",\"expiration\":" + std::to_string (expiration)
 		+ ",\"message_id\":" + std::to_string (messageID) + ",\"size\":" + std::to_string (declared)
@@ -206,8 +204,8 @@ bool BuildI2NP (const std::vector<uint8_t> & bytes, std::string & out)
 			out = "{\"ok\":false}";
 			return true;
 		}
-		out = "{\"ok\":true,\"value\":{\"checksum_valid\":" + checksum + ",\"database_lookup\":" + lookup
-			+ trailer + "}";
+		out = "{\"ok\":true,\"value\":{\"checksum_valid\":" + checksum + ",\"database_lookup\":" + lookup + trailer
+			+ "}";
 		return true;
 	}
 	if (type == eI2NPDatabaseSearchReply)
@@ -244,19 +242,17 @@ bool BuildI2CP (const std::vector<uint8_t> & bytes, std::string & out)
 			return true;
 		}
 		out = "{\"ok\":true,\"value\":{\"host_lookup\":{\"hash\":\"" + Hex (request.hash.data (), 32)
-			+ "\",\"lookup_type\":" + std::to_string (request.lookupType)
-			+ ",\"request_id\":" + std::to_string (request.requestID)
-			+ ",\"session_id\":" + std::to_string (request.sessionID)
-			+ ",\"timeout\":" + std::to_string (request.timeout)
-			+ "},\"length\":" + std::to_string (length) + ",\"type\":" + std::to_string (type) + "}}";
+			+ "\",\"lookup_type\":" + std::to_string (request.lookupType) + ",\"request_id\":"
+			+ std::to_string (request.requestID) + ",\"session_id\":" + std::to_string (request.sessionID)
+			+ ",\"timeout\":" + std::to_string (request.timeout) + "},\"length\":" + std::to_string (length)
+			+ ",\"type\":" + std::to_string (type) + "}}";
 		return true;
 	}
 	if (type == client::I2CP_BLINDING_INFO_MESSAGE)
 	{
 		client::I2CPBlindingInfo info;
 		std::string error;
-		if (client::ParseI2CPBlindingInfoMessage (payload, length, info, error)
-			!= client::eI2CPBlindingInfoOk)
+		if (client::ParseI2CPBlindingInfoMessage (payload, length, info, error) != client::eI2CPBlindingInfoOk)
 		{
 			out = "{\"ok\":false}";
 			return true;
@@ -271,8 +267,8 @@ bool BuildI2CP (const std::vector<uint8_t> & bytes, std::string & out)
 			+ std::to_string (static_cast<unsigned> (info.authType))
 			+ ",\"blind_type\":" + std::to_string (static_cast<unsigned> (info.blindType))
 			+ ",\"endpoint_type\":" + std::to_string (static_cast<unsigned> (info.endpointType))
-			+ ",\"expiration_seconds\":" + std::to_string (info.expiration / 1000)
-			+ ",\"hash\":\"" + Hex (payload + 10, 32) + "\",\"session_id\":" + std::to_string (sessionID)
+			+ ",\"expiration_seconds\":" + std::to_string (info.expiration / 1000) + ",\"hash\":\""
+			+ Hex (payload + 10, 32) + "\",\"session_id\":" + std::to_string (sessionID)
 			+ "},\"length\":" + std::to_string (length) + ",\"type\":" + std::to_string (type) + "}}";
 		return true;
 	}
