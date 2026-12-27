@@ -29,13 +29,13 @@ The historical results below predate this check.
 | OpenBSD | `build-openbsd.yml` | Clang/libc++, LibreSSL, pledge/unveil | Passed |
 | Windows | `build-windows.yml` | MSVC/MSYS2, Win32 IPC, manual Windows documentation | Passed |
 | Android | `build-android.yml` | arm64/x86_64 build, JVM tests, Lint, opt-in API 29 UI | Passed |
-| Validation | `validation.yml` | Source docs, agent checks, ASan/UBSan, TSan, fuzzing | Passed |
+| Validation | `validation.yml` | Source docs, repository checks, ASan/UBSan, TSan, fuzzing | Passed |
 | Crypto TSan | `crypto-tsan.yml` | Instrumented OpenSSL TSan diagnostic | Passed |
 | Packaging | `packaging.yml`, `debian-derivatives.yml`, `arch-artix.yml`, `rpm-distribution.yml`, `homebrew-formula.yml`, `apparmor-reproducibility.yml` | Package definitions, service contracts and static artifacts | Passed with optional skips. The tagged Homebrew formula used 4.1.0. |
 | Metadata | `packaging-metadata.yml` | Synchronized version/checksum/recipe metadata | Passed |
 | Release preparation | `release-preparation.yml` | Deterministic source archives, soak and staging | Passed |
 | Security | `security.yml` | Dependency review, SBOM and policy contracts | Passed |
-| Agent knowledge | `agent-maintenance.yml` | Compile-free validator and skill contracts | Passed |
+| Repository maintenance | `agent-maintenance.yml` | Compile-free validator and skill contracts | Passed |
 
 Gentoo, Nix and Guix host installs and
 Windows installer upgrades require separate host validation.
@@ -53,8 +53,14 @@ Windows installer upgrades require separate host validation.
 | Enforcing AppArmor/SELinux | Privileged/VM manual lanes | Pending real enforcing evidence |
 | Package install/upgrade/service | Manual distribution and VM lanes | See [package coverage](../packaging/COMPATIBILITY.md) for container and service limits. |
 
-## Status rules
+## Reading a result
 
-Do not mark a lane `Validated by CI` from a local build, a source
-contract or an earlier commit. Record exact run IDs and artifact digests
-in the readiness register after reviewing the completed run.
+Match the run to the commit and inspect the selected inputs, matrix entries
+and job conclusions. For example, an Android run with `android_ui` off can
+still produce an APK without exercising an emulator. An interop job that
+checks a fixture alone cannot establish that two routers exchanged data.
+
+For each release asset, record the producing run and job, target platform,
+build inputs and digest. Compare the published file with that digest.
+See the [release checklist](../releases/RELEASE-CHECKLIST.md) for the
+remaining distribution checks.

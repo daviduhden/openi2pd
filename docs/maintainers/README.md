@@ -39,3 +39,21 @@ Verify the APK certificate and package signatures where applicable.
 Compute SHA256SUMS and SHA512SUMS over final asset bytes. Download them
 again and compare before updating downstream recipes. Preserve prior
 releases and issue corrections under a new version.
+
+## Review a dependency change
+
+1. Locate the declaration, lock or checksum and each consumer. Check the
+   [platform floors](../dependencies.md) before updating the dependency.
+   A compiler upgrade can also change the selected C++ standard library.
+2. Compare the upstream release with the previous pin. Review new license
+   terms, removed APIs, minimum runtime versions and transitive dependencies.
+   Preserve the source revision and notices for imported code.
+3. Reconfigure in a fresh directory. For compiled dependencies, repeat with
+   an installed consumer and verify link order, exported targets and runtime
+   library discovery. Check the smallest supported configuration separately.
+4. For Android, compare Gradle, AGP, NDK, vcpkg and SDK selections with the
+   [Android build](../android-modernization.md). Record the APK ABI and DEX
+   evidence separately from JVM results.
+5. Inspect each changed [distribution recipe](../packaging/README.md).
+   Check staged ownership and configuration preservation. Record whether
+   the workflow built a release archive or the development checkout.
