@@ -9,6 +9,11 @@ automatically. Use an application with an I2P or local proxy setting.
 
 ## Install or update
 
+The 4.2.0 APK is for `arm64-v8a` devices. Its package ID is
+`dev.uhden.i2pd`. Compare its signing certificate with the
+[published SHA-256 fingerprint](../releases/4.2.0.md#public-download-verification).
+The APK file checksum and certificate fingerprint identify different things.
+
 1. Open the project's [releases](https://github.com/daviduhden/openi2pd/releases)
    and check whether the selected release includes a signed APK for your
    device. Compare the downloaded file's digest with that release's checksum
@@ -66,8 +71,9 @@ session before importing or managing data.
 - Use **Add magnet** or **Import torrent file**. Choose a readable metainfo
   document of at most 8 MiB. If another app offers a torrent, review the
   session and the proposed import before confirming.
-- To store payloads outside private storage, use **Select directory** for
-  the transfer. Android's Storage Access Framework (SAF) asks you to grant
+- To store payloads outside private storage, open the transfer's
+  **Download / seed document tree** action and choose **Select directory**.
+  Android's Storage Access Framework (SAF) asks you to grant
   access to a folder. Choose a dedicated folder on a provider that supports
   persistent read/write access and random access within files. Verify the
   storage status before relying on it for downloads.
@@ -77,8 +83,23 @@ session before importing or managing data.
   directory does not move your previous files.
 - Under **Create torrent**, distinguish a private file from a **SAF document**
   or **SAF folder**. Creating from a SAF source exports metainfo. It does
-  not start seeding that source. Save the resulting document with the
+  not start seeding that source. Choose **Export generated torrent** and save it with the
   picker. Metainfo contains names and hashes, not the file contents.
+
+## Resume an interrupted transfer
+
+1. Choose **Refresh torrents** after the router starts. If there are several
+   sessions, check the session and transfer name before making changes.
+2. Open **Torrent details** and review the storage status. Use **Files and
+   priorities** to check for files set to **Skip**. Select **Normal** or
+   **High** to include them again.
+3. If a complete transfer needs verification, choose **Pause**, then
+   **Force recheck (paused torrent)**. Wait for verification to finish.
+   Choose **Resume** to continue receiving missing pieces or to seed.
+
+**Remove torrent** keeps the downloaded files. **Remove torrent and
+delete data** can permanently delete them. Keep copies outside the
+selected folder before deleting a transfer.
 
 If the folder grant expires, reselect the original directory. Allow a
 reconnection or verification to finish before retrying. Do not remove a
