@@ -821,10 +821,10 @@ void TestProfilePoints ()
 		nonFloodfill.firstHeardAtMs = NOW;
 		nonFloodfill.lookupFailures = 100;
 		nonFloodfill.lookupEvents = 100;
-		const std::vector<SybilRouterFacts> single { nonFloodfill };
+		std::vector<SybilRouterFacts> single { nonFloodfill };
 		assert (FindEntry (AnalyzeSybil (request, single), nonFloodfill.hash) == nullptr);
 
-		nonFloodfill.runtimeBanned = true;
+		single.front ().runtimeBanned = true;
 		const SybilReport banned = AnalyzeSybil (request, single);
 		assert (Near (PointsFor (banned, nonFloodfill.hash), SYBIL_POINTS_BANLIST));
 		const SybilEntry * entry = FindEntry (banned, nonFloodfill.hash);
