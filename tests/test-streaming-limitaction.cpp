@@ -88,25 +88,26 @@ void BuildSignedSyn (Fixture & fixture, i2p::stream::Packet & syn, uint32_t rece
 	const auto id = keys.GetPublic ();
 	const auto signature = keys.GetSignatureLen ();
 	const auto size = id->GetFullLen ();
-	syn = Packet {};
+	syn = Packet { };
 	syn.len = 24 + size + signature;
 	assert (syn.len <= sizeof (syn.buf));
 	std::memset (syn.buf, 0, syn.len);
 	htobe32buf (syn.buf + 4, receiveStreamID);
-	htobe16buf (syn.buf + 18, PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_FROM_INCLUDED
-		| PACKET_FLAG_DELAY_REQUESTED | PACKET_FLAG_SIGNATURE_INCLUDED);
+	htobe16buf (syn.buf + 18,
+		PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_FROM_INCLUDED | PACKET_FLAG_DELAY_REQUESTED
+			| PACKET_FLAG_SIGNATURE_INCLUDED);
 	htobe16buf (syn.buf + 20, static_cast<uint16_t> (syn.len - 22));
 	assert (id->ToBuffer (syn.buf + 24, size) == size);
 	assert (keys.SignVerified ({ syn.buf, syn.len }, { syn.buf + 24 + size, signature }));
 }
 
-void BuildEcho (const i2p::data::PrivateKeys & keys, i2p::stream::Packet & echo, uint32_t sendStreamID,
-	uint32_t receiveStreamID)
+void BuildEcho (
+	const i2p::data::PrivateKeys & keys, i2p::stream::Packet & echo, uint32_t sendStreamID, uint32_t receiveStreamID)
 {
 	using namespace i2p::stream;
 	const auto id = keys.GetPublic ();
 	const auto size = id->GetFullLen ();
-	echo = Packet {};
+	echo = Packet { };
 	echo.len = 22 + size;
 	assert (echo.len <= sizeof (echo.buf));
 	std::memset (echo.buf, 0, echo.len);
@@ -181,11 +182,13 @@ void TestHTTPResponse (Fixture & fixture)
 	assert (id->Verify (response->buf, response->len, saved.data ()));
 
 	unsigned charged = 0;
-	destination.SetAdmissionPredicate ([&charged] (const auto &, uint16_t)
+	destination.SetAdmissionPredicate (
+		[&charged] (const auto &, uint16_t)
 		{
 			++charged;
 			return StreamAdmission::eAllow;
-		}, true);
+		},
+		true);
 	assert (destination.EvaluateIncomingForTesting (syn) == StreamAdmission::eAllow);
 	syn.buf[syn.len - 1] ^= 1;
 	assert (destination.EvaluateIncomingForTesting (syn) == StreamAdmission::eDrop);
@@ -228,8 +231,8 @@ void TestHTTPResponse (Fixture & fixture)
 		assert (!DecodeHTTPRejectionResponse ("HTTP/1.1 200 OK\r\n\r\n", decoded, error));
 		assert (!DecodeHTTPRejectionResponse (std::string (MAX_HTTP_REJECTION_RESPONSE_SIZE + 1, 'a'), decoded, error));
 		assert (!DecodeHTTPRejectionResponse (
-			"HTTP/1.1 200 OK\\r\\nX: " + std::string (MAX_HTTP_REJECTION_RESPONSE_SIZE, 'a') + "\\r\\n\\r\\n",
-			decoded, error));
+			"HTTP/1.1 200 OK\\r\\nX: " + std::string (MAX_HTTP_REJECTION_RESPONSE_SIZE, 'a') + "\\r\\n\\r\\n", decoded,
+			error));
 		HTTPRejectionConfig config;
 		config.kind = HTTPRejectionConfig::Kind::eCustom;
 		config.custom = expectedDecoded;
@@ -249,8 +252,8 @@ void TestHTTPResponse (Fixture & fixture)
 		const uint32_t rejectedID = 0x0BAD9999;
 		resetDestination->RejectSynForTesting (second, rejectedID, 120);
 		assert (resetDestination->GetNumRejectionResetsForTesting () == 1);
-		assert (resetDestination->AdmitSynForTesting (rejectedID)
-			== StreamingDestination::SynAdmission::eRecentlyClosed);
+		assert (
+			resetDestination->AdmitSynForTesting (rejectedID) == StreamingDestination::SynAdmission::eRecentlyClosed);
 	}
 
 	// DROP_OVER_LIMIT suppresses the response before any action/reply.
@@ -278,8 +281,7 @@ void TestHTTPResponse (Fixture & fixture)
 		assert (throttleDestination->RecordThrottleRejectionForTesting (peer, 60, 1003));
 		assert (!throttleDestination->RecordThrottleRejectionForTesting (peer, 60, 1061));
 		auto totalOnly = std::make_shared<StreamingDestination> (fixture.owner, 7006);
-		for (int i = 0; i < 8; ++i)
-			assert (!totalOnly->RecordThrottleRejectionForTesting (peer, 60, 1000 + i));
+		for (int i = 0; i < 8; ++i) assert (!totalOnly->RecordThrottleRejectionForTesting (peer, 60, 1000 + i));
 	}
 
 	assert (!destination.GetNumStreams ());
@@ -294,10 +296,7 @@ void TestPeerListParsing ()
 	const std::string b32 = hash.ToBase32 ();
 	const std::string b64 = hash.ToBase64 ();
 	const std::string destination = keys.GetPublic ()->ToBase64 ();
-	auto same = [&hash] (const std::optional<i2p::data::IdentHash> & value)
-	{
-		return value && *value == hash;
-	};
+	auto same = [&hash] (const std::optional<i2p::data::IdentHash> & value) { return value && *value == hash; };
 	assert (same (ParseStreamingPeerToken (b64)));
 	assert (same (ParseStreamingPeerToken (b32)));
 	assert (same (ParseStreamingPeerToken (b32 + ".b32.i2p")));
@@ -332,8 +331,7 @@ void TestPeerListParsing ()
 	const auto otherKeys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	const auto other = otherKeys.GetPublic ()->GetIdentHash ();
-	const std::string list
-		= b32 + ", " + other.ToBase64 () + ";" + b32 + "\tbad\n" + other.ToBase32 () + ".b32.i2p";
+	const std::string list = b32 + ", " + other.ToBase64 () + ";" + b32 + "\tbad\n" + other.ToBase32 () + ".b32.i2p";
 	const auto parsed = ParseStreamingPeerList (list);
 	assert (parsed.peers.size () == 2 && parsed.invalidEntries == 1 && !parsed.oversized);
 	assert (parsed.peers.contains (hash) && parsed.peers.contains (other));
@@ -361,8 +359,7 @@ void TestAccessPolicySemantics ()
 	assert (access.IsActive ());
 	assert (access.Check (hash) == StreamRejectionReason::eNone);
 	assert (access.Check (other) == StreamRejectionReason::eAccessListDenied);
-	assert (ParseStreamingAccessPolicy (true, false, "").Check (hash)
-		== StreamRejectionReason::eAccessListDenied);
+	assert (ParseStreamingAccessPolicy (true, false, "").Check (hash) == StreamRejectionReason::eAccessListDenied);
 	assert (ParseStreamingAccessPolicy (false, true, "").Check (hash) == StreamRejectionReason::eNone);
 	auto blacklist = ParseStreamingAccessPolicy (false, true, token);
 	assert (blacklist.Check (hash) == StreamRejectionReason::eBlackListDenied);
@@ -372,7 +369,8 @@ void TestAccessPolicySemantics ()
 	assert (both.Check (other) == StreamRejectionReason::eAccessListDenied);
 	assert (!ParseStreamingAccessPolicy (false, false, token).IsActive ());
 	const auto invalidAccess = ParseStreamingAccessPolicy (true, false, "not-a-peer");
-	assert (invalidAccess.invalidEntries == 1 && invalidAccess.Check (hash) == StreamRejectionReason::eAccessListDenied);
+	assert (
+		invalidAccess.invalidEntries == 1 && invalidAccess.Check (hash) == StreamRejectionReason::eAccessListDenied);
 	const auto invalidBlack = ParseStreamingAccessPolicy (false, true, "not-a-peer");
 	assert (invalidBlack.invalidEntries == 1 && invalidBlack.Check (hash) == StreamRejectionReason::eNone);
 	std::string many;
@@ -465,8 +463,8 @@ void TestDestinationOptionsAndReconfigure ()
 		syn, 0x0BAD0003, StreamRejectionReason::eFilterDenied, 0, false, StreamAdmission::eDrop);
 	assert (restored.http && restored.payload.starts_with ("HTTP/1.1 429 Denied\r\n"));
 	// A partial reconfigure keeps the existing access policy.
-	assert (fixture.owner->Reconfigure (
-		i2p::util::Mapping { { i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, "drop" } }));
+	assert (
+		fixture.owner->Reconfigure (i2p::util::Mapping { { i2p::client::I2CP_PARAM_STREAMING_LIMIT_ACTION, "drop" } }));
 	assert (defaultDestination.EvaluateAccessForTesting (other) == StreamRejectionReason::eBlackListDenied);
 	assert (defaultDestination.GetRejectionAction () == StreamAdmission::eDrop);
 }
@@ -477,8 +475,8 @@ void TestAccessDeniedBeforeCounters ()
 	i2p::data::IdentHash blocked, allowed;
 	blocked.Fill (0x51);
 	allowed.Fill (0x52);
-	static const char * const actions[] = { "drop", "reset", "http",
-		"HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n" };
+	static const char * const actions[]
+		= { "drop", "reset", "http", "HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n" };
 	for (const char * action : actions)
 	{
 		i2p::util::Mapping params {
@@ -557,10 +555,8 @@ void TestAccessDeniedBeforeCounters ()
 void TestFilterRejectionActions ()
 {
 	using namespace i2p::stream;
-	const std::string custom
-		= "HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n";
-	const std::string expectedCustom
-		= "HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+	const std::string custom = "HTTP/1.1 418 Teapot\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n";
+	const std::string expectedCustom = "HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 	const std::string actions[] = { "drop", "reset", "http", "http503", custom };
 	for (size_t index = 0; index < std::size (actions); ++index)
 	{

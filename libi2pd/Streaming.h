@@ -104,8 +104,9 @@ namespace stream
 		size_t bytes = 0;
 		const auto end = text.data () + text.size ();
 		const auto result = std::from_chars (text.data (), end, bytes);
-		if (result.ec != std::errc {} || result.ptr != end || bytes < STREAMING_MIN_MTU
-			|| bytes > STREAMING_MTU_RATCHETS) return std::nullopt;
+		if (result.ec != std::errc { } || result.ptr != end || bytes < STREAMING_MIN_MTU
+			|| bytes > STREAMING_MTU_RATCHETS)
+			return std::nullopt;
 		return bytes;
 	}
 
@@ -113,8 +114,8 @@ namespace stream
 	/// the route. Switching to ratchets cannot raise either.
 	constexpr size_t StreamingPayloadLimit (bool ratchet, size_t profile, size_t peer) noexcept
 	{
-		return std::min ({ ratchet ? STREAMING_MTU_RATCHETS : STREAMING_MTU,
-			profile, std::max (peer, STREAMING_MIN_MTU) });
+		return std::min (
+			{ ratchet ? STREAMING_MTU_RATCHETS : STREAMING_MTU, profile, std::max (peer, STREAMING_MIN_MTU) });
 	}
 
 	const size_t COMPRESSION_THRESHOLD_SIZE = 66;
@@ -162,7 +163,7 @@ namespace stream
 	struct PathEstimate
 	{
 		using Clock = std::chrono::steady_clock;
-		Clock::time_point sampled {};
+		Clock::time_point sampled { };
 		std::weak_ptr<i2p::tunnel::OutboundTunnel> tunnel;
 		std::weak_ptr<const i2p::data::Lease> lease;
 		int rtt = 0, deviation = 0, window = 0;
@@ -175,10 +176,8 @@ namespace stream
 		void Observe (int delay, int jitter, int packets, Clock::time_point now)
 		{
 			const bool smooth = Fresh (now);
-			const auto blend = [smooth] (int previous, int sample)
-			{
-				return smooth ? (3 * previous + sample) / 4 : sample;
-			};
+			const auto blend
+				= [smooth] (int previous, int sample) { return smooth ? (3 * previous + sample) / 4 : sample; };
 			rtt = blend (rtt, std::clamp (delay, MIN_RTO, INITIAL_RTT * 2));
 			deviation = blend (deviation, std::clamp (jitter, 5, INITIAL_RTT));
 			window = blend (window, std::clamp (packets, MIN_WINDOW_SIZE, INITIAL_WINDOW_SIZE * 2));
@@ -389,8 +388,7 @@ namespace stream
 
 	/// Resolve a non-literal .i2p host token (the caller provides the
 	/// local address-book lookup; no clearnet resolver is used).
-	using StreamingPeerResolver
-		= std::function<std::optional<i2p::data::IdentHash> (std::string_view host)>;
+	using StreamingPeerResolver = std::function<std::optional<i2p::data::IdentHash> (std::string_view host)>;
 
 	struct StreamingPeerList
 	{
@@ -408,15 +406,13 @@ namespace stream
 
 	/// Split on comma, semicolon and ASCII whitespace. Invalid tokens are
 	/// counted and skipped; an over-limit list sets `oversized`.
-	StreamingPeerList ParseStreamingPeerList (
-		std::string_view value, const StreamingPeerResolver & resolveHost = { });
+	StreamingPeerList ParseStreamingPeerList (std::string_view value, const StreamingPeerResolver & resolveHost = { });
 
 	/// Canonicalize literal tokens and locally resolvable .i2p names to
 	/// base32 hashes while preserving separators for the destination
 	/// parser. Invalid tokens are kept so its aggregate count includes
 	/// them.
-	std::string CanonicalizeStreamingPeerList (
-		std::string_view value, const StreamingPeerResolver & resolveHost);
+	std::string CanonicalizeStreamingPeerList (std::string_view value, const StreamingPeerResolver & resolveHost);
 
 	StreamingAccessPolicy ParseStreamingAccessPolicy (bool accessListEnabled, bool blacklistEnabled,
 		std::string_view value, const StreamingPeerResolver & resolveHost = { });
@@ -426,10 +422,7 @@ namespace stream
 	{
 		std::unordered_set<i2p::data::IdentHash> peers;
 		bool blockAll = false; // oversized startup list fails closed
-		bool Contains (const i2p::data::IdentHash & peer) const noexcept
-		{
-			return blockAll || peers.contains (peer);
-		}
+		bool Contains (const i2p::data::IdentHash & peer) const noexcept { return blockAll || peers.contains (peer); }
 		bool IsActive () const noexcept { return blockAll || !peers.empty (); }
 	};
 
@@ -535,7 +528,7 @@ namespace stream
 		}
 
 	private:
-		std::array<i2p::data::IdentHash, 8> m_Replies {};
+		std::array<i2p::data::IdentHash, 8> m_Replies { };
 		size_t m_Used = 0;
 		Clock::time_point m_Next = Clock::time_point::min ();
 		unsigned m_Remaining = 0;
@@ -627,7 +620,7 @@ namespace stream
 		void AsyncSend (const uint8_t * buf, size_t len, SendHandler && handler);
 		void AsyncSend (std::span<const uint8_t> buf, SendHandler && handler);
 		void Send (std::shared_ptr<i2p::stream::SendBuffer> && buf);
-		bool SendPing (std::span<const uint8_t> echo = {});
+		bool SendPing (std::span<const uint8_t> echo = { });
 		// Resume a send after an asynchronous LeaseSet lookup completed.
 		void ResumeSend () { SendBuffer (); }
 
@@ -842,9 +835,9 @@ namespace stream
 		typedef std::function<void (const i2p::data::IdentHash *)> PongHandler;
 		struct ProbeReply
 		{
-			std::array<uint8_t, 32> echo {};
+			std::array<uint8_t, 32> echo { };
 			size_t size = 0;
-			std::chrono::milliseconds elapsed {};
+			std::chrono::milliseconds elapsed { };
 		};
 		using ProbeHandler = std::function<void (std::optional<ProbeReply>)>;
 
@@ -852,10 +845,12 @@ namespace stream
 		/// On admission return a cancellation capability. Complete
 		/// once with an unauthenticated echo or null on timeout,
 		/// cancellation or stop. Refusal has no callback.
-		struct ProbeToken {};
+		struct ProbeToken
+		{
+		};
 		using ProbeHandle = std::shared_ptr<const ProbeToken>;
-		ProbeHandle Probe (std::shared_ptr<const i2p::data::LeaseSet> remote,
-			std::span<const uint8_t> echo, std::chrono::milliseconds timeout, ProbeHandler handler);
+		ProbeHandle Probe (std::shared_ptr<const i2p::data::LeaseSet> remote, std::span<const uint8_t> echo,
+			std::chrono::milliseconds timeout, ProbeHandler handler);
 		/// Retire only the matching admission on this executor.
 		void CancelProbe (const ProbeHandle & handle);
 		// Access-filter seam: consulted for a first SYN before the stream is
@@ -929,8 +924,7 @@ namespace stream
 		// displaced callback, when requested, is returned outside the
 		// lock. Replacing or clearing an acceptor clears any owner-scoped
 		// policy that was installed for the displaced persistent owner.
-		AcceptorToken SetAcceptorWithToken (
-			const Acceptor & acceptor, Acceptor * replaced = nullptr);
+		AcceptorToken SetAcceptorWithToken (const Acceptor & acceptor, Acceptor * replaced = nullptr);
 		// Snapshot of the current persistent acceptor, if any.
 		Acceptor GetAcceptor () const;
 		// Current persistent acceptor token, or zero when none is
@@ -976,11 +970,10 @@ namespace stream
 		// Copy and dispatch-post failures leave the previous acceptor,
 		// token and policy untouched.
 		AcceptorToken SetAcceptorWithPolicy (
-			const Acceptor & acceptor, const AcceptorPolicy & policy,
-			Acceptor * replaced = nullptr);
+			const Acceptor & acceptor, const AcceptorPolicy & policy, Acceptor * replaced = nullptr);
 		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, bool unavailable = false);
 		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, const HTTPRejectionConfig & config);
-		void ResetHTTPRejectionPredicate () { SetHTTPRejectionPredicate ({}); }
+		void ResetHTTPRejectionPredicate () { SetHTTPRejectionPredicate ({ }); }
 		bool IsHTTPRejectionPredicateSet () const;
 		// Fallback action for a refused SYN. Java
 		// i2ptunnel's `limitAction` selects `drop` (silence) or `reset` (one
@@ -1033,9 +1026,8 @@ namespace stream
 		// port, toPort is the destination port selected by the Data message.
 		void HandleDataMessagePayload (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
 			i2p::garlic::ECIESX25519AEADRatchetSession * from);
-		std::shared_ptr<I2NPMessage> CreateDataMessage (
-			const uint8_t * payload, size_t len, uint16_t toPort, bool checksum = true, bool gzip = false,
-			std::optional<uint16_t> replyPort = std::nullopt);
+		std::shared_ptr<I2NPMessage> CreateDataMessage (const uint8_t * payload, size_t len, uint16_t toPort,
+			bool checksum = true, bool gzip = false, std::optional<uint16_t> replyPort = std::nullopt);
 
 		Packet * NewPacket () { return m_PacketsPool.Acquire (); }
 		void DeletePacket (Packet * p) { return m_PacketsPool.Release (p); }
@@ -1084,8 +1076,7 @@ namespace stream
 		bool AddPendingIncomingStream (std::shared_ptr<Stream> stream, bool * admitted = nullptr);
 		AcceptorToken ArmSyncAccept (const std::shared_ptr<SyncAcceptState> & state);
 		AcceptorToken AllocateAcceptorToken ();
-		void ApplyAcceptorPolicyLocked (
-			std::shared_ptr<const AdmissionPredicate> admission, bool authenticateAdmission,
+		void ApplyAcceptorPolicyLocked (std::shared_ptr<const AdmissionPredicate> admission, bool authenticateAdmission,
 			std::shared_ptr<const HTTPRejectionPredicate> http, HTTPRejectionConfig config,
 			std::optional<StreamAdmission> rejectionAction);
 		void ClearAcceptorPolicyLocked ();
@@ -1104,8 +1095,7 @@ namespace stream
 		size_t CountActiveStreamsLocked () const;
 		bool WithinConcurrentStreamLimitLocked () const;
 		bool RegisterOutgoingStream (const std::shared_ptr<Stream> & stream);
-		bool NoteThrottleRejection (
-			const i2p::data::Tag<32> & peer, uint32_t retryAfter, uint64_t now);
+		bool NoteThrottleRejection (const i2p::data::Tag<32> & peer, uint32_t retryAfter, uint64_t now);
 		// Consumes `packet`, answers it with one signed RESET when it
 		// authenticates, and leaves no stream behind. Returns true when a
 		// RESET was built.
@@ -1117,9 +1107,12 @@ namespace stream
 		struct FinalExchange
 		{
 			using Clock = std::chrono::steady_clock;
-			explicit FinalExchange (boost::asio::io_context & service) : timer (service) {}
+			explicit FinalExchange (boost::asio::io_context & service)
+				: timer (service)
+			{
+			}
 			boost::asio::steady_timer timer;
-			Clock::time_point deadline, nextAck {};
+			Clock::time_point deadline, nextAck { };
 			std::unique_ptr<Packet> fin;
 			std::shared_ptr<const i2p::data::IdentityEx> peer;
 			std::shared_ptr<const i2p::crypto::Verifier> verifier;
@@ -1183,7 +1176,10 @@ namespace stream
 		std::unordered_map<uint32_t, std::shared_ptr<FinalExchange>> m_FinalExchanges;
 		struct PendingProbe
 		{
-			explicit PendingProbe (boost::asio::io_context & service) : timer (service) {}
+			explicit PendingProbe (boost::asio::io_context & service)
+				: timer (service)
+			{
+			}
 			ProbeHandle token = std::make_shared<ProbeToken> ();
 			boost::asio::steady_timer timer;
 			std::chrono::steady_clock::time_point start;
@@ -1298,8 +1294,7 @@ namespace stream
 		std::unique_ptr<Packet> BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
 			const HTTPRejectionPredicate & allow, bool unavailable = false, uint32_t retryAfter = 60);
 		std::unique_ptr<Packet> BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
-			const HTTPRejectionPredicate & allow, const HTTPRejectionConfig & config,
-			uint32_t retryAfter = 60);
+			const HTTPRejectionPredicate & allow, const HTTPRejectionConfig & config, uint32_t retryAfter = 60);
 		// Runs the installed admission predicate exactly as the SYN path
 		// does.
 		StreamAdmission EvaluateIncomingForTesting (Packet & syn) { return EvaluateIncoming (syn); }
@@ -1315,8 +1310,8 @@ namespace stream
 		{
 			return EvaluatePeerAccess (peer);
 		}
-		SynAdmissionDecision EvaluateSynAdmissionForTesting (uint32_t receiveStreamID,
-			const i2p::data::IdentHash & peer, const i2p::data::Tag<32> & remoteKey)
+		SynAdmissionDecision EvaluateSynAdmissionForTesting (
+			uint32_t receiveStreamID, const i2p::data::IdentHash & peer, const i2p::data::Tag<32> & remoteKey)
 		{
 			return DecideSynAdmissionDetail (receiveStreamID, nullptr, peer, &remoteKey);
 		}
@@ -1347,10 +1342,9 @@ namespace stream
 			m_LastToPort = to;
 		}
 		// Runs the real SYN rejection path with a pool-owned copy of syn.
-		void RejectSynForTesting (Packet & syn, uint32_t receiveStreamID, uint32_t retryAfter = 0,
-			bool dropOverLimit = false);
-		bool RecordThrottleRejectionForTesting (
-			const i2p::data::Tag<32> & peer, uint32_t retryAfter, uint64_t now)
+		void RejectSynForTesting (
+			Packet & syn, uint32_t receiveStreamID, uint32_t retryAfter = 0, bool dropOverLimit = false);
+		bool RecordThrottleRejectionForTesting (const i2p::data::Tag<32> & peer, uint32_t retryAfter, uint64_t now)
 		{
 			return NoteThrottleRejection (peer, retryAfter, now);
 		}

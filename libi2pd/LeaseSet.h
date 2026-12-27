@@ -247,8 +247,7 @@ namespace data
 	// sub-DB callers always pass published=false so a store job never
 	// marks a client entry as published.
 	inline LeaseSetReceipt MakeLeaseSetDatabaseStoreReceipt (
-		bool matchedLookupReply, bool published = true,
-		std::optional<IdentHash> receivedBy = std::nullopt) noexcept
+		bool matchedLookupReply, bool published = true, std::optional<IdentHash> receivedBy = std::nullopt) noexcept
 	{
 		LeaseSetReceipt receipt;
 		receipt.receivedBy = receivedBy;
@@ -262,18 +261,15 @@ namespace data
 	// LeaseSet2 UNPUBLISHED overrides publication for the unsolicited
 	// store receipt; a matched lookup reply remains reply-only.
 	inline LeaseSetReceipt MakeLeaseSetDatabaseStoreReceipt (
-		const LeaseSet & leaseSet, bool matchedLookupReply,
-		std::optional<IdentHash> receivedBy = std::nullopt) noexcept
+		const LeaseSet & leaseSet, bool matchedLookupReply, std::optional<IdentHash> receivedBy = std::nullopt) noexcept
 	{
-		return MakeLeaseSetDatabaseStoreReceipt (
-			matchedLookupReply, leaseSet.IsPublic (), receivedBy);
+		return MakeLeaseSetDatabaseStoreReceipt (matchedLookupReply, leaseSet.IsPublic (), receivedBy);
 	}
 
 	// True only when a cached entry may be served as published:
 	// valid, public (LeaseSet2 unpublished clears this) and received as
 	// a publication. Callers also check freshness.
-	inline bool IsLeaseSetPublished (
-		const LeaseSet & leaseSet, const LeaseSetReceipt & receipt) noexcept
+	inline bool IsLeaseSetPublished (const LeaseSet & leaseSet, const LeaseSetReceipt & receipt) noexcept
 	{
 		return receipt.receivedAsPublished && leaseSet.IsValid () && leaseSet.IsPublic ();
 	}
@@ -309,8 +305,8 @@ namespace data
 		void PopulateLeases () override { }
 		LeaseSet2 (const uint8_t * buf, size_t len, std::shared_ptr<const BlindedPublicKey> key,
 			std::shared_ptr<LocalDestination> dest = nullptr, const uint8_t * secret = nullptr,
-			CryptoKeyType preferredCrypto
-			= CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, uint8_t expectedAuth = 0); // store type 5, called from local netdb only
+			CryptoKeyType preferredCrypto = CRYPTO_KEY_TYPE_ECIES_X25519_AEAD,
+			uint8_t expectedAuth = 0); // store type 5, called from local netdb only
 		uint8_t GetStoreType () const override { return m_StoreType; };
 		uint32_t GetPublishedTimestamp () const override { return m_PublishedTimestamp; };
 		bool IsPublic () const override { return m_IsPublic; };
@@ -545,7 +541,7 @@ namespace data
 		LocalLeaseSet2 (uint8_t storeType, const i2p::data::PrivateKeys & keys, const EncryptionKeys & encryptionKeys,
 			const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> & tunnels, bool isPublic,
 			uint64_t publishedTimestamp, bool isPublishedEncrypted = false,
-			const LeaseSetServiceRecords & records = {});
+			const LeaseSetServiceRecords & records = { });
 
 		LocalLeaseSet2 (uint8_t storeType, std::shared_ptr<const IdentityEx> identity, const uint8_t * buf,
 			size_t len); // from I2CP
@@ -584,10 +580,10 @@ namespace data
 		/// BlindedPublicKey's wiped owner.
 		LocalEncryptedLeaseSet2 (std::shared_ptr<const LocalLeaseSet2> ls, const i2p::data::PrivateKeys & keys,
 			int authType = ENCRYPTED_LEASESET_AUTH_TYPE_NONE,
-			std::shared_ptr<std::vector<AuthPublicKey>> authKeys = nullptr, std::string_view secret = {});
+			std::shared_ptr<std::vector<AuthPublicKey>> authKeys = nullptr, std::string_view secret = { });
 
 		LocalEncryptedLeaseSet2 (std::shared_ptr<const IdentityEx> identity, const uint8_t * buf, size_t len,
-			std::string_view secret = {}); // from I2CP
+			std::string_view secret = { }); // from I2CP
 
 		const IdentHash & GetStoreHash () const { return m_StoreHash; };
 		std::shared_ptr<const LocalLeaseSet> GetInnerLeaseSet () const { return m_InnerLeaseSet; };

@@ -136,10 +136,7 @@ void TestExactOptions ()
 		const size_t header = (signedFrame ? fixture.keys.GetPublic ()->GetFullLen () : 32) + 2;
 		const auto capacity = signedFrame ? DATAGRAM2_OPTIONS_CAPACITY : DATAGRAM3_OPTIONS_CAPACITY;
 		i2p::util::Mapping options;
-		auto send = [&]
-		{
-			fixture.destination->SendDatagram (fixture.session, nullptr, 0, 1, 2, &options, version);
-		};
+		auto send = [&] { fixture.destination->SendDatagram (fixture.session, nullptr, 0, 1, 2, &options, version); };
 		fixture.sent.clear ();
 		send ();
 		assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
@@ -160,7 +157,7 @@ void TestExactOptions ()
 		send ();
 		assert (fixture.sent.size () == 2 && GetDatagramOptionRejections () == rejected + 1);
 	}
-	fixture.session->SetSendObserverForTesting ({});
+	fixture.session->SetSendObserverForTesting ({ });
 }
 
 void TestInflatedLimit ()
@@ -181,16 +178,14 @@ void TestInflatedLimit ()
 	assert (!DatagramPayloadLimit (eDatagramV3, fixture.keys, identity, SIZE_MAX));
 	i2p::util::Mapping options { { "a", "b" } };
 	const auto signature = fixture.keys.GetSignatureLen ();
-	assert (DatagramPayloadLimit (eDatagramV1, fixture.keys, identity)
-		== DATAGRAM_MAX_WIRE_SIZE - identity - signature);
+	assert (
+		DatagramPayloadLimit (eDatagramV1, fixture.keys, identity) == DATAGRAM_MAX_WIRE_SIZE - identity - signature);
 	assert (DatagramPayloadLimit (eDatagramV2, fixture.keys, identity)
 		== DATAGRAM_MAX_WIRE_SIZE - identity - 2 - signature);
 	assert (DatagramPayloadLimit (eDatagramV2, fixture.keys, identity, 8)
 		== DATAGRAM_MAX_WIRE_SIZE - identity - 2 - 8 - signature);
-	assert (DatagramPayloadLimit (eDatagramV3, fixture.keys, identity)
-		== DATAGRAM_MAX_WIRE_SIZE - 32 - 2);
-	assert (DatagramPayloadLimit (eDatagramV3, fixture.keys, identity, 8)
-		== DATAGRAM_MAX_WIRE_SIZE - 32 - 2 - 8);
+	assert (DatagramPayloadLimit (eDatagramV3, fixture.keys, identity) == DATAGRAM_MAX_WIRE_SIZE - 32 - 2);
+	assert (DatagramPayloadLimit (eDatagramV3, fixture.keys, identity, 8) == DATAGRAM_MAX_WIRE_SIZE - 32 - 2 - 8);
 	for (auto version : { eDatagramV1, eDatagramV2, eDatagramV3 })
 	{
 		auto map = version == eDatagramV1 ? nullptr : &options;
@@ -199,8 +194,7 @@ void TestInflatedLimit ()
 		// The 33-61 KiB payload range is accepted when the complete
 		// encoded frame fits the Java 61 KiB wire ceiling.
 		fixture.sent.clear ();
-		fixture.destination->SendDatagram (
-			fixture.session, bytes.data (), size_t (33 * 1024), 1, 2, map, version);
+		fixture.destination->SendDatagram (fixture.session, bytes.data (), size_t (33 * 1024), 1, 2, map, version);
 		assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
 		assert (fixture.sent.back ().content.size () > size_t (33 * 1024));
 		assert (fixture.sent.back ().content.size () <= DATAGRAM_MAX_WIRE_SIZE);

@@ -174,7 +174,7 @@ namespace datagram
 	{
 		using Clock = std::chrono::steady_clock;
 		Clock::time_point deadline = Clock::time_point::max ();
-		i2p::garlic::GarlicDeliveryOptions garlic {};
+		i2p::garlic::GarlicDeliveryOptions garlic { };
 
 		bool Expired (Clock::time_point now = Clock::now ()) const noexcept
 		{
@@ -280,7 +280,7 @@ namespace datagram
 
 		/// Queue the message and policy together. Expired and
 		/// excess messages are dropped, including during lookup.
-		void SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = {});
+		void SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = { });
 		void FlushSendQueue (bool waitForLeaseSet = true);
 		/*
 		 * get the last time in milliseconds for when we used this datagram
@@ -347,7 +347,7 @@ namespace datagram
 		// FlushSendQueue through the LeaseSet request callback only after the
 		// lock is released.
 		std::shared_ptr<i2p::garlic::GarlicRoutingPath> GetSharedRoutingPath ();
-		void SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = {});
+		void SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = { });
 		void PruneExpiredLocked (DatagramDelivery::Clock::time_point now);
 		friend struct DatagramQueueTestAccess;
 		void FlushSendQueueLocked (bool waitForLeaseSet);
@@ -405,8 +405,8 @@ namespace datagram
 	/// sender, flags, options (including their length), offline
 	/// certificate and signature. Returns nullopt for unsupported
 	/// framing. A successful size check cannot guarantee delivery.
-	[[nodiscard]] std::optional<size_t> DatagramPayloadLimit (DatagramVersion version,
-		const i2p::data::PrivateKeys & keys, size_t identityBytes, size_t optionsBytes = 0);
+	[[nodiscard]] std::optional<size_t> DatagramPayloadLimit (
+		DatagramVersion version, const i2p::data::PrivateKeys & keys, size_t identityBytes, size_t optionsBytes = 0);
 
 	/// Process-wide count of rejected outbound option sets.
 	[[nodiscard]] uint64_t GetDatagramOptionRejections ();
@@ -495,10 +495,10 @@ namespace datagram
 		// invalid null/nonempty input is refused before session admission.
 		void SendDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint16_t fromPort = 0, uint16_t toPort = 0, DatagramVersion version = eDatagramDefault,
-			DatagramDelivery delivery = {});
+			DatagramDelivery delivery = { });
 		void SendRawDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint16_t fromPort = 0, uint16_t toPort = 0, uint8_t protocol = DATAGRAM_RAW_PROTOCOL,
-			DatagramDelivery delivery = {});
+			DatagramDelivery delivery = { });
 		// Send-time entry points may be called from SAM socket threads. The
 		// session send queue and routing state are mutex-guarded; the message
 		// pool is thread-safe and the gzip deflator is serialized.
@@ -507,10 +507,10 @@ namespace datagram
 		// Direct send overloads share the same null/empty payload contract.
 		void SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
 			uint16_t fromPort, uint16_t toPort, const i2p::util::Mapping * options = nullptr,
-			DatagramVersion version = eDatagramDefault, DatagramDelivery delivery = {});
+			DatagramVersion version = eDatagramDefault, DatagramDelivery delivery = { });
 		void SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
 			uint16_t fromPort, uint16_t toPort, uint8_t protocol = DATAGRAM_RAW_PROTOCOL,
-			DatagramDelivery delivery = {});
+			DatagramDelivery delivery = { });
 		void FlushSendQueue (std::shared_ptr<DatagramSession> session);
 
 		void HandleDataMessagePayload (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,

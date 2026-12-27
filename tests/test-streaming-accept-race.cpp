@@ -186,10 +186,7 @@ int main ()
 		using Policy = StreamingDestination::AcceptorPolicy;
 		Policy allowPolicy;
 		allowPolicy.rejectionAction = StreamAdmission::eReset;
-		allowPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t)
-		{
-			return StreamAdmission::eAllow;
-		};
+		allowPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eAllow; };
 		assert (ownedDestination.SetAcceptorPolicy (second, allowPolicy));
 		assert (ownedDestination.IsAdmissionPredicateSet ());
 		assert (ownedDestination.EvaluateAdmissionForTesting (peer) == StreamAdmission::eAllow);
@@ -198,10 +195,7 @@ int main ()
 
 		Policy dropPolicy;
 		dropPolicy.rejectionAction = StreamAdmission::eDrop;
-		dropPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t)
-		{
-			return StreamAdmission::eDrop;
-		};
+		dropPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eDrop; };
 		dropPolicy.httpAllow = [] (const i2p::data::IdentHash &, uint16_t) { return true; };
 		dropPolicy.httpConfig.kind = i2p::stream::HTTPRejectionConfig::Kind::e503;
 		// The stale first token cannot rewrite or remove the
@@ -221,10 +215,7 @@ int main ()
 		int clearResets = 0;
 		Policy dropAndHttp;
 		dropAndHttp.rejectionAction = StreamAdmission::eDrop;
-		dropAndHttp.admission = [] (const i2p::data::IdentHash &, uint16_t)
-		{
-			return StreamAdmission::eDrop;
-		};
+		dropAndHttp.admission = [] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eDrop; };
 		dropAndHttp.httpAllow = [] (const i2p::data::IdentHash &, uint16_t) { return true; };
 		auto owner = ownedDestination.SetAcceptorWithToken (
 			[&] (std::shared_ptr<Stream> stream)
@@ -269,10 +260,7 @@ int main ()
 
 		Policy successorPolicy;
 		successorPolicy.rejectionAction = StreamAdmission::eReset;
-		successorPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t)
-		{
-			return StreamAdmission::eAllow;
-		};
+		successorPolicy.admission = [] (const i2p::data::IdentHash &, uint16_t) { return StreamAdmission::eAllow; };
 		assert (ownedDestination.SetAcceptorPolicy (successor, successorPolicy));
 		assert (!ownedDestination.SetAcceptorPolicy (owner, dropAndHttp));
 		assert (ownedDestination.EvaluateAdmissionForTesting (peer) == StreamAdmission::eAllow);
@@ -313,16 +301,14 @@ int main ()
 		// Revocation without policy clearing preserves the policy for an
 		// explicit reset, but a later owner installed without its own policy
 		// cannot inherit it.
-		auto preservedOwner = ownedDestination.SetAcceptorWithToken (
-			[&] (std::shared_ptr<Stream>) {});
+		auto preservedOwner = ownedDestination.SetAcceptorWithToken ([&] (std::shared_ptr<Stream>) { });
 		assert (preservedOwner != 0);
 		assert (ownedDestination.SetAcceptorPolicy (preservedOwner, dropAndHttp));
 		assert (ownedDestination.RemoveAcceptor (preservedOwner, false));
 		assert (!ownedDestination.IsAcceptorSet ());
 		assert (ownedDestination.IsAdmissionPredicateSet ());
 		assert (ownedDestination.IsHTTPRejectionPredicateSet ());
-		auto replacementOwner = ownedDestination.SetAcceptorWithToken (
-			[&] (std::shared_ptr<Stream>) {});
+		auto replacementOwner = ownedDestination.SetAcceptorWithToken ([&] (std::shared_ptr<Stream>) { });
 		assert (replacementOwner != 0 && replacementOwner != preservedOwner);
 		assert (!ownedDestination.IsAdmissionPredicateSet ());
 		assert (!ownedDestination.IsHTTPRejectionPredicateSet ());
@@ -338,8 +324,7 @@ int main ()
 			{
 				if (stream) ++armedCalls;
 			});
-		auto persistent = ownedDestination.SetAcceptorWithToken (
-			[&] (std::shared_ptr<Stream>) {});
+		auto persistent = ownedDestination.SetAcceptorWithToken ([&] (std::shared_ptr<Stream>) { });
 		assert (armed != 0 && persistent != 0 && armed != persistent);
 		assert (ownedDestination.RemoveAcceptor (persistent, true));
 		assert (ownedDestination.IsAcceptorSet ());
@@ -352,8 +337,7 @@ int main ()
 		// Clearing with an empty acceptor returns the displaced
 		// callback and leaves no token; copy failure rolls back to the
 		// live owner/token.
-		auto volatileOwner = ownedDestination.SetAcceptorWithToken (
-			[&] (std::shared_ptr<Stream>) {});
+		auto volatileOwner = ownedDestination.SetAcceptorWithToken ([&] (std::shared_ptr<Stream>) { });
 		assert (volatileOwner != 0);
 		StreamingDestination::Acceptor cleared;
 		assert (ownedDestination.SetAcceptorWithToken (nullptr, &cleared) == 0);
@@ -361,15 +345,14 @@ int main ()
 		assert (!ownedDestination.IsAcceptorSet ());
 		assert (ownedDestination.GetAcceptorToken () == 0);
 
-		auto stable = ownedDestination.SetAcceptorWithToken (
-			[&] (std::shared_ptr<Stream>) {});
+		auto stable = ownedDestination.SetAcceptorWithToken ([&] (std::shared_ptr<Stream>) { });
 		assert (stable != 0);
 		struct CopyFailure
 		{
 			CopyFailure () = default;
 			CopyFailure (CopyFailure &&) noexcept = default;
 			CopyFailure (const CopyFailure &) { throw std::runtime_error ("acceptor copy"); }
-			void operator() (std::shared_ptr<Stream>) const {}
+			void operator() (std::shared_ptr<Stream>) const { }
 		};
 		const StreamingDestination::Acceptor failing { CopyFailure { } };
 		bool failed = false;

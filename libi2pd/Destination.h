@@ -127,8 +127,7 @@ namespace client
 		/// Schedule must defer execution and never reenter this
 		/// queue inline. A throwing post leaves the queue unchanged.
 		/// Return the cumulative eviction count only on overflow.
-		template<typename Schedule>
-		uint64_t Push (Message message, Schedule && schedule)
+		template <typename Schedule> uint64_t Push (Message message, Schedule && schedule)
 		{
 			Message retired;
 			std::lock_guard lock (m_Mutex);
@@ -152,8 +151,7 @@ namespace client
 		/// Consume a posted batch once on the service executor.
 		/// New arrivals schedule a separate turn even if a consumer
 		/// throws. Unprocessed members of a failed batch are released.
-		template<typename Consume>
-		void Drain (Ticket ticket, Consume && consume)
+		template <typename Consume> void Drain (Ticket ticket, Consume && consume)
 		{
 			const auto run = ticket.run.lock ();
 			if (!run) return;
@@ -183,8 +181,7 @@ namespace client
 		// Caller holds m_Mutex and supplies an empty batch.
 		size_t Detach (Batch & batch) noexcept
 		{
-			for (size_t i = 0; i < m_Size; ++i)
-				batch[i] = std::move (m_Items[(m_Head + i) % m_Items.size ()]);
+			for (size_t i = 0; i < m_Size; ++i) batch[i] = std::move (m_Items[(m_Head + i) % m_Items.size ()]);
 			m_Head = 0;
 			return std::exchange (m_Size, 0);
 		}
@@ -484,8 +481,16 @@ namespace client
 		std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt () const;
 		// Run identity fences posts from tunnel threads. Each wait
 		// has a separate identity, even within the same run.
-		struct PublicationRun { };
-		enum class PublishPhase { Retry, Pending, Verify, Lookup };
+		struct PublicationRun
+		{
+		};
+		enum class PublishPhase
+		{
+			Retry,
+			Pending,
+			Verify,
+			Lookup
+		};
 		struct Publication
 		{
 			PublishPhase phase;
@@ -533,11 +538,9 @@ namespace client
 		size_t GetRemoteLeaseSetCapLocked () const;
 		void EraseRemoteLeaseSetLocked (const i2p::data::IdentHash & ident);
 		void InstallRemoteLeaseSetLocked (const i2p::data::IdentHash & ident,
-			std::shared_ptr<i2p::data::LeaseSet> leaseSet,
-			const i2p::data::LeaseSetReceipt & receipt);
+			std::shared_ptr<i2p::data::LeaseSet> leaseSet, const i2p::data::LeaseSetReceipt & receipt);
 		void MergeRemoteLeaseSetReceiptLocked (const i2p::data::IdentHash & ident,
-			const i2p::data::LeaseSetReceipt & incoming,
-			const std::shared_ptr<i2p::data::LeaseSet> & leaseSet);
+			const i2p::data::LeaseSetReceipt & incoming, const std::shared_ptr<i2p::data::LeaseSet> & leaseSet);
 		void PurgeRemoteLeaseSetsLocked (uint64_t ts);
 		void TrimRemoteLeaseSetsLocked ();
 		boost::asio::io_context & m_Service;
@@ -601,8 +604,7 @@ namespace client
 		}
 		/// Return the client sub-DB receipt copied under the cache lock,
 		/// or null when @a ident is not cached.
-		std::optional<i2p::data::LeaseSetReceipt> GetRemoteLeaseSetReceipt (
-			const i2p::data::IdentHash & ident) const
+		std::optional<i2p::data::LeaseSetReceipt> GetRemoteLeaseSetReceipt (const i2p::data::IdentHash & ident) const
 		{
 			std::lock_guard<std::mutex> lock (m_RemoteLeaseSetsMutex);
 			auto it = m_RemoteLeaseSets.find (ident);
@@ -628,14 +630,8 @@ namespace client
 		bool IsLeaseSetSecretInvalid () const { return m_LeaseSetSecretInvalid; };
 		// Administrative view: garlic messages dropped because the incoming
 		// queue was full.
-		uint64_t GetNumDroppedIncomingMsgs () const
-		{
-			return m_IncomingMsgsQueue.Dropped ();
-		}
-		size_t GetNumQueuedIncomingMsgs () const
-		{
-			return m_IncomingMsgsQueue.Size ();
-		}
+		uint64_t GetNumDroppedIncomingMsgs () const { return m_IncomingMsgsQueue.Dropped (); }
+		size_t GetNumQueuedIncomingMsgs () const { return m_IncomingMsgsQueue.Size (); }
 		std::future<std::vector<i2p::garlic::ECIESX25519AEADRatchetSessionPtr>> GetECIESx25519SessionsList () const
 		{
 			auto weak = weak_from_this ();
@@ -777,9 +773,8 @@ namespace client
 		/// StreamingDestination.
 		std::shared_ptr<const i2p::stream::StreamingAccessPolicy> GetStreamingAccessPolicy () const;
 		i2p::stream::StreamingRejectionPolicy GetStreamingRejectionPolicy () const;
-		std::pair<std::shared_ptr<const i2p::stream::StreamingAccessPolicy>,
-			i2p::stream::StreamingRejectionPolicy>
-			GetStreamingAdmissionPolicy () const;
+		std::pair<std::shared_ptr<const i2p::stream::StreamingAccessPolicy>, i2p::stream::StreamingRejectionPolicy>
+		GetStreamingAdmissionPolicy () const;
 		bool ShareEstimates () const { return m_ShareEstimates; }
 		int GetStreamingMaxWindowSize () const { return m_StreamingMaxWindowSize; }
 		/// Immutable ceiling for all ports on this destination.
@@ -797,7 +792,10 @@ namespace client
 		// implements LocalDestination
 		bool Decrypt (
 			const uint8_t * encrypted, uint8_t * data, i2p::data::CryptoKeyType preferredCrypto) const override;
-		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Keys.Load ()->GetPublic (); }
+		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override
+		{
+			return m_Keys.Load ()->GetPublic ();
+		}
 		bool SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const override;
 		const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override;
 

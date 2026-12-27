@@ -35,7 +35,7 @@ struct StreamingRegistrationTestAccess
 	static void Run (const std::shared_ptr<StreamingDestination> & destination)
 	{
 		PathEstimate hint;
-		const PathEstimate::Clock::time_point epoch {};
+		const PathEstimate::Clock::time_point epoch { };
 		assert (!hint.Fresh (epoch));
 		hint.Observe (9000, 9000, 500, epoch);
 		assert (hint.rtt == 3000 && hint.deviation == 1500 && hint.window == 20);
@@ -191,7 +191,8 @@ struct StreamingRegistrationTestAccess
 			state->timer.expires_after (60s);
 			state->handler = [&, length] (std::optional<StreamingDestination::ProbeReply> result)
 			{
-				if (!result) ++canceled;
+				if (!result)
+					++canceled;
 				else
 				{
 					assert (result->size == length);
@@ -203,12 +204,12 @@ struct StreamingRegistrationTestAccess
 		};
 		auto emptyProbe = probe (71, 0);
 		auto fullProbe = probe (72, 32);
-		destination->MatchProbe (73, nullptr, {});
-		destination->MatchProbe (72, nullptr, {});
+		destination->MatchProbe (73, nullptr, { });
+		destination->MatchProbe (72, nullptr, { });
 		assert (!matched && !canceled);
 		destination->MatchProbe (72, nullptr, fullProbe->reply.echo);
 		destination->MatchProbe (72, nullptr, fullProbe->reply.echo);
-		destination->MatchProbe (71, nullptr, {});
+		destination->MatchProbe (71, nullptr, { });
 		assert (matched == 2 && !canceled);
 		auto successorProbe = probe (71, 0);
 		destination->FinishProbe (71, emptyProbe->token, false);
@@ -217,7 +218,7 @@ struct StreamingRegistrationTestAccess
 		destination->CancelProbe (successorProbe->token);
 		assert (canceled == 1);
 		probe (74, 0)->timer.expires_after (0s);
-		destination->MatchProbe (74, nullptr, {});
+		destination->MatchProbe (74, nullptr, { });
 		assert (canceled == 2);
 		probe (75, 0);
 		auto first = retain ();
@@ -225,8 +226,14 @@ struct StreamingRegistrationTestAccess
 		destination->TickFinal (first, first->deadline - 10s);
 		assert (first->retries == 2);
 		bool reserved = false;
-		try { destination->RegisterStream (Make (destination, 29, 33), 33); }
-		catch (const StreamingDestination::RegistrationError &) { reserved = true; }
+		try
+		{
+			destination->RegisterStream (Make (destination, 29, 33), 33);
+		}
+		catch (const StreamingDestination::RegistrationError &)
+		{
+			reserved = true;
+		}
 		assert (reserved);
 		Packet reply;
 		reply.len = 22;

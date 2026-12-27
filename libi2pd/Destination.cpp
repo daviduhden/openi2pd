@@ -109,7 +109,7 @@ namespace client
 			if (text.empty () || text.size () > 10) return false;
 			int parsed = 0;
 			const auto result = std::from_chars (text.data (), text.data () + text.size (), parsed);
-			if (result.ec != std::errc {} || result.ptr != text.data () + text.size ()) return false;
+			if (result.ec != std::errc { } || result.ptr != text.data () + text.size ()) return false;
 			value = parsed != 0;
 			return true;
 		}
@@ -172,8 +172,7 @@ namespace client
 				if ((length == 3 && codePoint < 0x800) || (length == 4 && codePoint < 0x10000)
 					|| (codePoint >= 0xD800 && codePoint <= 0xDFFF) || codePoint > 0x10FFFF)
 					return false;
-				if (codePoint < 0x20 || codePoint == 0x7F || (codePoint >= 0x80 && codePoint <= 0x9F))
-					return false;
+				if (codePoint < 0x20 || codePoint == 0x7F || (codePoint >= 0x80 && codePoint <= 0x9F)) return false;
 				i += length;
 			}
 			return true;
@@ -250,21 +249,19 @@ namespace client
 			return false;
 		}
 		std::array<uint8_t, i2p::data::MAX_BLINDING_SECRET_LENGTH> decoded { };
-		auto cleanseDecoded = i2p::modern::ScopeExit (
-			[&decoded] () { OPENSSL_cleanse (decoded.data (), decoded.size ()); });
+		auto cleanseDecoded
+			= i2p::modern::ScopeExit ([&decoded] () { OPENSSL_cleanse (decoded.data (), decoded.size ()); });
 		const size_t len = i2p::data::Base64ToByteStream (encoded, decoded.data (), decoded.size ());
 		if (!len || len > i2p::data::MAX_BLINDING_SECRET_LENGTH)
 		{
-			LogPrint (eLogWarning,
-				"Destination: i2cp.leaseSetSecret is not valid base64 of at most ",
+			LogPrint (eLogWarning, "Destination: i2cp.leaseSetSecret is not valid base64 of at most ",
 				i2p::data::MAX_BLINDING_SECRET_LENGTH, " bytes; parameter rejected");
 			return false;
 		}
 		const std::string_view text (reinterpret_cast<const char *> (decoded.data ()), len);
 		if (!IsValidLeaseSetSecretText (text))
 		{
-			LogPrint (eLogWarning,
-				"Destination: i2cp.leaseSetSecret is not printable UTF-8 text; parameter rejected");
+			LogPrint (eLogWarning, "Destination: i2cp.leaseSetSecret is not printable UTF-8 text; parameter rejected");
 			return false;
 		}
 		secret.assign (text);
@@ -280,8 +277,7 @@ namespace client
 		}
 		SecureBytes parsed;
 		if (!ParseLeaseSetSecretOption (encoded, parsed)) return false;
-		if (!parsed.empty ())
-			secret.assign (reinterpret_cast<const char *> (parsed.data ()), parsed.size ());
+		if (!parsed.empty ()) secret.assign (reinterpret_cast<const char *> (parsed.data ()), parsed.size ());
 		return true;
 	}
 
@@ -551,8 +547,7 @@ namespace client
 	}
 
 	void LeaseSetDestination::InstallRemoteLeaseSetLocked (const i2p::data::IdentHash & ident,
-		std::shared_ptr<i2p::data::LeaseSet> leaseSet,
-		const i2p::data::LeaseSetReceipt & receipt)
+		std::shared_ptr<i2p::data::LeaseSet> leaseSet, const i2p::data::LeaseSetReceipt & receipt)
 	{
 		const uint64_t sequence = ++m_RemoteLeaseSetNextSequence;
 		auto it = m_RemoteLeaseSets.find (ident);
@@ -571,8 +566,7 @@ namespace client
 	}
 
 	void LeaseSetDestination::MergeRemoteLeaseSetReceiptLocked (const i2p::data::IdentHash & ident,
-		const i2p::data::LeaseSetReceipt & incoming,
-		const std::shared_ptr<i2p::data::LeaseSet> & leaseSet)
+		const i2p::data::LeaseSetReceipt & incoming, const std::shared_ptr<i2p::data::LeaseSet> & leaseSet)
 	{
 		auto it = m_RemoteLeaseSets.find (ident);
 		if (it != m_RemoteLeaseSets.end () && it->second.leaseSet)
@@ -674,7 +668,7 @@ namespace client
 	std::shared_ptr<const i2p::data::LocalLeaseSet> LeaseSetDestination::GetLeaseSetMt () const
 	{
 		std::lock_guard<std::mutex> l (m_LeaseSetMutex);
-		if (m_SignedUntil && m_SignedUntil <= i2p::util::GetSecondsSinceEpoch ()) return {};
+		if (m_SignedUntil && m_SignedUntil <= i2p::util::GetSecondsSinceEpoch ()) return { };
 		return m_LeaseSet;
 	}
 
@@ -692,7 +686,8 @@ namespace client
 			!= m_RecentPublishTokens.end ();
 	}
 
-	void LeaseSetDestination::SetLeaseSet (std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet, uint32_t signedUntil)
+	void LeaseSetDestination::SetLeaseSet (
+		std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet, uint32_t signedUntil)
 	{
 		{
 			std::lock_guard<std::mutex> l (m_LeaseSetMutex);
@@ -775,11 +770,12 @@ namespace client
 		const auto dropped = m_IncomingMsgsQueue.Push (std::move (msg),
 			[&] (IncomingGarlicQueue::Ticket ticket)
 			{
-				boost::asio::post (m_Service, [weak, ticket]
+				boost::asio::post (m_Service,
+					[weak, ticket]
 					{
 						if (auto self = weak.lock ())
-							self->m_IncomingMsgsQueue.Drain (ticket,
-								[&self] (auto message) { self->HandleGarlicMessage (std::move (message)); });
+							self->m_IncomingMsgsQueue.Drain (
+								ticket, [&self] (auto message) { self->HandleGarlicMessage (std::move (message)); });
 					});
 			});
 		if (dropped && queueDropLogs.Record ())
@@ -833,7 +829,8 @@ namespace client
 		case eI2NPDeliveryStatus:
 			// Java DeliveryStatusMessage is exactly msgID (4) + timestamp (8).
 			if (len == DELIVERY_STATUS_SIZE)
-				HandleDeliveryStatusMessage (bufbe32toh (payload + DELIVERY_STATUS_MSGID_OFFSET), m_Publication.Load ());
+				HandleDeliveryStatusMessage (
+					bufbe32toh (payload + DELIVERY_STATUS_MSGID_OFFSET), m_Publication.Load ());
 			else if (g_CloveParseDrops.Record ())
 				LogPrint (eLogWarning, "Destination: DeliveryStatus clove is ", len, " bytes instead of ",
 					DELIVERY_STATUS_SIZE);
@@ -932,8 +929,8 @@ namespace client
 
 				const auto remoteKey = from ? from->GetRemoteStaticKeyIdentity ()
 											: i2p::garlic::RatchetSessionKey { GetPreferredCryptoType (), nullptr };
-				auto ls = std::make_shared<i2p::data::LeaseSet2> (storeType, buf + offset, len - offset, true,
-					shared_from_this (), remoteKey.keyType);
+				auto ls = std::make_shared<i2p::data::LeaseSet2> (
+					storeType, buf + offset, len - offset, true, shared_from_this (), remoteKey.keyType);
 				if (from && !ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 				{
 					LogPrint (eLogError, "Destination: Remote LeaseSet static key mismatch");
@@ -943,8 +940,7 @@ namespace client
 			};
 
 			auto candidate = makeLeaseSet ();
-			if (!candidate || !candidate->IsValid () || candidate->GetIdentHash () != key
-				|| candidate->IsExpired ())
+			if (!candidate || !candidate->IsValid () || candidate->GetIdentHash () != key || candidate->IsExpired ())
 			{
 				// Invalid candidates never merge receipt flags or complete a
 				// pending lookup with a null reply; keep the previous snapshot.
@@ -1005,12 +1001,11 @@ namespace client
 		case i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2: // 5
 		{
 			std::shared_ptr<const i2p::data::IdentityEx> attachDestination;
-			auto installEncrypted = [&] (const std::shared_ptr<i2p::data::LeaseSet2> & ls2,
-				const i2p::data::LeaseSetReceipt & receipt)
+			auto installEncrypted
+				= [&] (const std::shared_ptr<i2p::data::LeaseSet2> & ls2, const i2p::data::LeaseSetReceipt & receipt)
 			{
 				// Validate before merging receipt flags into cache wrappers.
-				if (!ls2 || !ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ())
-					return false;
+				if (!ls2 || !ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ()) return false;
 				const bool isMeta = ls2->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2;
 				bool notNewer = false;
 				bool installed = false;
@@ -1027,8 +1022,7 @@ namespace client
 						&& cached->second.leaseSet->GetPublishedTimestamp () >= ls2->GetPublishedTimestamp ())
 					{
 						notNewer = true;
-						if (!isMeta)
-							MergeRemoteLeaseSetReceiptLocked (key, receipt, cached->second.leaseSet);
+						if (!isMeta) MergeRemoteLeaseSetReceiptLocked (key, receipt, cached->second.leaseSet);
 						leaseSet = cached->second.leaseSet;
 					}
 					else if (isMeta)
@@ -1036,8 +1030,7 @@ namespace client
 						// MetaLeaseSet is pending-only; never cache indirect
 						// destinations in the client sub-DB.
 						leaseSet = ls2;
-						if (const auto identity = ls2->GetIdentity ())
-							attachDestination = identity;
+						if (const auto identity = ls2->GetIdentity ()) attachDestination = identity;
 						installed = true;
 					}
 					else
@@ -1079,19 +1072,18 @@ namespace client
 						installed = true;
 					}
 				}
-				if (notNewer)
-					LogPrint (eLogDebug, "Destination: Remote encrypted LeaseSet2 is not newer. Not updated");
+				if (notNewer) LogPrint (eLogDebug, "Destination: Remote encrypted LeaseSet2 is not newer. Not updated");
 				return installed;
 			};
-			auto decryptFromCache = [&] (std::shared_ptr<i2p::data::LeaseSet2> & result,
-				std::shared_ptr<i2p::data::LeaseSet2> & inner)
+			auto decryptFromCache
+				= [&] (std::shared_ptr<i2p::data::LeaseSet2> & result, std::shared_ptr<i2p::data::LeaseSet2> & inner)
 			{
 				result.reset ();
 				inner.reset ();
 				auto entry = i2p::data::netdb.FindBlindingInfoByBlindedStoreHash (key);
 				if (!entry) return false;
-				if (!i2p::data::DecryptLeaseSet2FromCache (buf + offset, len - offset, *entry,
-						result, inner, GetPreferredCryptoType ()))
+				if (!i2p::data::DecryptLeaseSet2FromCache (
+						buf + offset, len - offset, *entry, result, inner, GetPreferredCryptoType ()))
 				{
 					result.reset ();
 					inner.reset ();
@@ -1119,7 +1111,8 @@ namespace client
 						authSecret = (const uint8_t *)*m_LeaseSetPrivKey;
 					else
 					{
-						access = i2p::data::GetLeaseAccess ().Acquire (GetIdentHash (), *request->requestedBlindedKey, key);
+						access = i2p::data::GetLeaseAccess ().Acquire (
+							GetIdentHash (), *request->requestedBlindedKey, key);
 						if (access) authSecret = access->secret.data ();
 					}
 					auto ls2 = std::make_shared<i2p::data::LeaseSet2> (buf + offset, len - offset,
@@ -1134,8 +1127,7 @@ namespace client
 							std::shared_ptr<i2p::data::LeaseSet2> cached, inner;
 							if (decryptFromCache (cached, inner)) ls2 = std::move (cached);
 						}
-						if (!ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ())
-							return;
+						if (!ls2->IsValid () || !ls2->IsStoreKey (key) || ls2->IsExpired ()) return;
 					}
 					installEncrypted (ls2, i2p::data::MakeLeaseSetDatabaseStoreReceipt (true, false));
 				}
@@ -1145,7 +1137,8 @@ namespace client
 					auto localLeaseSet = GetLeaseSetMt ();
 					if (!localLeaseSet || localLeaseSet->GetStoreType () != storeType
 						|| localLeaseSet->GetStoreHash () != key || localLeaseSet->GetBufferLen () != len - offset
-						|| !localLeaseSet->GetBuffer () || std::memcmp (localLeaseSet->GetBuffer (), buf + offset, len - offset))
+						|| !localLeaseSet->GetBuffer ()
+						|| std::memcmp (localLeaseSet->GetBuffer (), buf + offset, len - offset))
 						return;
 					auto ls = std::make_shared<i2p::data::LeaseSet2> (storeType, buf + offset, len - offset, false);
 					if (!ls->IsValid () || !ls->IsStoreKey (key) || ls->IsExpired ()) return;
@@ -1161,8 +1154,7 @@ namespace client
 				else
 					LogPrint (eLogWarning, "Destination: Couldn't find request for encrypted LeaseSet2");
 			}
-			if (attachDestination)
-				i2p::data::netdb.SetBlindedDestination (std::move (attachDestination), false);
+			if (attachDestination) i2p::data::netdb.SetBlindedDestination (std::move (attachDestination), false);
 			break;
 		}
 		default:
@@ -1176,8 +1168,7 @@ namespace client
 			if (leaseSet->GetIdentity ())
 			{
 				m_NegativeCache.RecordSuccess (leaseSet->GetIdentity ()->GetIdentHash ());
-				if (leaseSet->IsIncompatibleCrypto ())
-					m_NegativeCache.RecordBadDestination (*leaseSet->GetIdentity ());
+				if (leaseSet->IsIncompatibleCrypto ()) m_NegativeCache.RecordBadDestination (*leaseSet->GetIdentity ());
 			}
 		}
 		if (!request)
@@ -1249,9 +1240,8 @@ namespace client
 		const i2p::data::IdentHash & key, std::shared_ptr<LeaseSetRequest> request)
 	{
 		bool found = false;
-		const auto storeTargetKind = request->requestedBlindedKey
-			? i2p::data::StoreTargetKind::EncryptedLeaseSet2
-			: i2p::data::StoreTargetKind::LeaseSet2;
+		const auto storeTargetKind = request->requestedBlindedKey ? i2p::data::StoreTargetKind::EncryptedLeaseSet2
+																  : i2p::data::StoreTargetKind::LeaseSet2;
 		if (request->excluded.size () < MAX_NUM_FLOODFILLS_PER_REQUEST)
 		{
 			auto floodfill = i2p::data::netdb.GetClosestFloodfill (key, request->excluded, false, storeTargetKind);
@@ -1296,8 +1286,9 @@ namespace client
 			std::lock_guard lock (m_PublishMutex);
 			if (received != m_Publication.Load ()) return;
 			m_ExcludedFloodfills.clear ();
-			ArmPublication (PublishPhase::Verify, std::chrono::seconds (
-				PUBLISH_VERIFICATION_TIMEOUT + GetRng () () % PUBLISH_VERIFICATION_TIMEOUT_VARIANCE));
+			ArmPublication (PublishPhase::Verify,
+				std::chrono::seconds (
+					PUBLISH_VERIFICATION_TIMEOUT + GetRng () () % PUBLISH_VERIFICATION_TIMEOUT_VARIANCE));
 			return;
 		}
 		i2p::garlic::GarlicDestination::HandleDeliveryStatusMessage (msgID);
@@ -1395,7 +1386,8 @@ namespace client
 		publishConfirmationTimeout += outbound->LatencyIsKnown ()
 			? (uint64_t)(outbound->GetMeanLatency ()) / 1000LL
 			: outbound->GetNumHops () * (uint64_t)(i2p::tunnel::HIGH_LATENCY_PER_HOP) / 1000LL;
-		auto msg = PreparePublication (token, i2p::CreateDatabaseStoreMsg (leaseSet, token, inbound),
+		auto msg = PreparePublication (
+			token, i2p::CreateDatabaseStoreMsg (leaseSet, token, inbound),
 			[this, &floodfill] (auto store) { return WrapMessageForRouter (floodfill, std::move (store)); },
 			std::chrono::milliseconds (publishConfirmationTimeout));
 		if (!msg) return;
@@ -1497,7 +1489,8 @@ namespace client
 				std::lock_guard guard (s->m_PublishMutex);
 				if (lookup != s->m_Publication.Load ()) return;
 				if (s->m_IsPublic && ls == s->GetLeaseSetMt () && leaseSet && *ls == *leaseSet)
-					s->ArmPublication (PublishPhase::Verify, std::chrono::seconds (PUBLISH_REGULAR_VERIFICATION_INTERNAL));
+					s->ArmPublication (
+						PublishPhase::Verify, std::chrono::seconds (PUBLISH_REGULAR_VERIFICATION_INTERNAL));
 				else
 				{
 					s->m_Publication.Store (nullptr);
@@ -1512,8 +1505,7 @@ namespace client
 		return RequestDestinationForSend (dest, { std::move (requestComplete), { } });
 	}
 
-	bool LeaseSetDestination::RequestDestinationForSend (
-		const i2p::data::IdentHash & dest, LookupCompletion completion,
+	bool LeaseSetDestination::RequestDestinationForSend (const i2p::data::IdentHash & dest, LookupCompletion completion,
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, SecureBytes && secret)
 	{
 		const bool ready = !m_IsStopped.load (std::memory_order_acquire) && m_Pool && IsReady ();
@@ -1552,12 +1544,10 @@ namespace client
 					// Key-only entries are not indexed by destination hash.
 					if (!blinded && authKey.empty ())
 					{
-						if (auto entry
-							= i2p::data::netdb.FindBlindingInfoByDestinationHash (dest))
+						if (auto entry = i2p::data::netdb.FindBlindingInfoByDestinationHash (dest))
 						{
 							std::shared_ptr<const i2p::data::BlindedPublicKey> mapped;
-							if (!i2p::data::BuildBlindingKeyFromCache (
-									*entry, mapped, authKey))
+							if (!i2p::data::BuildBlindingKeyFromCache (*entry, mapped, authKey))
 							{
 								if (completion.complete)
 									completion.complete (nullptr);
@@ -1577,9 +1567,8 @@ namespace client
 							blinded = std::move (mapped);
 						}
 					}
-					self->RequestLeaseSet (lookupDest, std::move (completion.complete),
-						std::move (blinded), std::move (authKey), std::move (completion.onMeta),
-						std::move (completion.onNoTunnels));
+					self->RequestLeaseSet (lookupDest, std::move (completion.complete), std::move (blinded),
+						std::move (authKey), std::move (completion.onMeta), std::move (completion.onNoTunnels));
 				}
 				else if (completion.onNoTunnels)
 					completion.onNoTunnels ();
@@ -1624,8 +1613,7 @@ namespace client
 		}
 		// Copy only an exact DH private key or PSK on cache miss.
 		std::unique_ptr<SecureBytes> queuedKey;
-		if (secret && secretLen == 32)
-			queuedKey = std::make_unique<SecureBytes> (secret, secretLen);
+		if (secret && secretLen == 32) queuedKey = std::make_unique<SecureBytes> (secret, secretLen);
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
 		boost::asio::post (m_Service,
 			[weak, storeHash, requestComplete = std::move (requestComplete), dest,
@@ -1641,8 +1629,8 @@ namespace client
 					{
 						SecureBytes authKey;
 						if (queuedKey) authKey.swap (*queuedKey);
-						self->RequestLeaseSet (storeHash, std::move (requestComplete),
-							std::move (dest), std::move (authKey));
+						self->RequestLeaseSet (
+							storeHash, std::move (requestComplete), std::move (dest), std::move (authKey));
 					}
 				}
 				else if (requestComplete)
@@ -1698,9 +1686,8 @@ namespace client
 			return;
 		}
 		std::unordered_set<i2p::data::IdentHash> excluded;
-		const auto storeTargetKind = requestedBlindedKey
-			? i2p::data::StoreTargetKind::EncryptedLeaseSet2
-			: i2p::data::StoreTargetKind::LeaseSet2;
+		const auto storeTargetKind = requestedBlindedKey ? i2p::data::StoreTargetKind::EncryptedLeaseSet2
+														 : i2p::data::StoreTargetKind::LeaseSet2;
 		auto floodfill = i2p::data::netdb.GetClosestFloodfill (dest, excluded, false, storeTargetKind);
 		if (floodfill)
 		{
@@ -1722,8 +1709,7 @@ namespace client
 					LogPrint (eLogWarning, "Destination: Couldn't send LeaseSet request to ",
 						floodfill->GetIdentHash ().ToBase64 (), ". Trying another");
 					request->excluded.insert (floodfill->GetIdentHash ());
-					floodfill = i2p::data::netdb.GetClosestFloodfill (
-						dest, request->excluded, false, storeTargetKind);
+					floodfill = i2p::data::netdb.GetClosestFloodfill (dest, request->excluded, false, storeTargetKind);
 					if (!SendLeaseSetRequest (dest, floodfill, request))
 					{
 						// request failed
@@ -1799,8 +1785,8 @@ namespace client
 				LogPrint (eLogError, "Destination: Lookup randomness unavailable");
 				return false;
 			}
-			auto lookup = CreateLeaseSetDatabaseLookupMsg (
-				dest, request->excluded, request->replyTunnel, replyKey, replyTag);
+			auto lookup
+				= CreateLeaseSetDatabaseLookupMsg (dest, request->excluded, request->replyTunnel, replyKey, replyTag);
 			if (!lookup) return false;
 			auto msg = WrapMessageForRouter (nextFloodfill, std::move (lookup));
 			if (!msg) return false;
@@ -1871,8 +1857,8 @@ namespace client
 					const auto storeTargetKind = it->second->requestedBlindedKey
 						? i2p::data::StoreTargetKind::EncryptedLeaseSet2
 						: i2p::data::StoreTargetKind::LeaseSet2;
-					auto floodfill = i2p::data::netdb.GetClosestFloodfill (
-						dest, it->second->excluded, false, storeTargetKind);
+					auto floodfill
+						= i2p::data::netdb.GetClosestFloodfill (dest, it->second->excluded, false, storeTargetKind);
 					if (floodfill)
 					{
 						// reset tunnels, because one them might fail
@@ -1898,8 +1884,7 @@ namespace client
 				if (done)
 				{
 					auto requestComplete = it->second;
-					if (remoteFailure)
-						m_NegativeCache.RecordFailure (dest, i2p::util::GetMonotonicMilliseconds ());
+					if (remoteFailure) m_NegativeCache.RecordFailure (dest, i2p::util::GetMonotonicMilliseconds ());
 					m_LeaseSetRequests.erase (it);
 					if (requestComplete) requestComplete->Complete (nullptr);
 				}
@@ -1971,8 +1956,8 @@ namespace client
 		, m_LastPublishedTimestamp (0)
 		, m_ReadyChecker (service)
 	{
-		if (!m_ServiceRecords.Empty () && GetLeaseSetType () != i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2 &&
-			GetLeaseSetType () != i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+		if (!m_ServiceRecords.Empty () && GetLeaseSetType () != i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2
+			&& GetLeaseSetType () != i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 			throw std::invalid_argument ("Service records require a standard or encrypted LeaseSet2");
 		if (params && params->Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE))
 		{
@@ -2136,8 +2121,7 @@ namespace client
 		return m_StreamingRejectionPolicy;
 	}
 
-	std::pair<std::shared_ptr<const i2p::stream::StreamingAccessPolicy>,
-		i2p::stream::StreamingRejectionPolicy>
+	std::pair<std::shared_ptr<const i2p::stream::StreamingAccessPolicy>, i2p::stream::StreamingRejectionPolicy>
 	ClientDestination::GetStreamingAdmissionPolicy () const
 	{
 		std::lock_guard<std::mutex> lock (m_StreamingPolicyMutex);
@@ -2218,8 +2202,7 @@ namespace client
 				m_StreamingAccessList = std::move (accessList);
 				m_StreamingAccessPolicy = std::move (policy);
 			}
-			if (rejectionChanged)
-				m_StreamingRejectionPolicy = std::move (rejection);
+			if (rejectionChanged) m_StreamingRejectionPolicy = std::move (rejection);
 			accessCopy = m_StreamingAccessPolicy;
 			rejectionCopy = m_StreamingRejectionPolicy;
 		}
@@ -2404,17 +2387,18 @@ namespace client
 		std::lock_guard lock (m_PublishMutex);
 		if (m_PublicationRun.Load () != run || successor->OfflineExpiration () <= i2p::util::GetSecondsSinceEpoch ())
 			return false;
-		boost::asio::post (GetService (), [weak, run, authority]
-		{
-			auto self = weak.lock ();
-			if (!self) return;
+		boost::asio::post (GetService (),
+			[weak, run, authority]
 			{
-				std::lock_guard gate (self->m_PublishMutex);
-				if (run != self->m_PublicationRun.Load () || authority.lock () != self->GetPrivateKeysSnapshot ())
-					return;
-			}
-			self->UpdateLeaseSet ();
-		});
+				auto self = weak.lock ();
+				if (!self) return;
+				{
+					std::lock_guard gate (self->m_PublishMutex);
+					if (run != self->m_PublicationRun.Load () || authority.lock () != self->GetPrivateKeysSnapshot ())
+						return;
+				}
+				self->UpdateLeaseSet ();
+			});
 		return m_Keys.CompareExchangeStrong (current, std::move (successor));
 	}
 
@@ -2602,16 +2586,16 @@ namespace client
 				m_Aborted.store (true, std::memory_order_release);
 				m_Changed.notify_all ();
 			}
-			template <typename Lock, typename Predicate>
-			void wait (Lock & l, Predicate done)
+			template <typename Lock, typename Predicate> void wait (Lock & l, Predicate done)
 			{
 				while (!done ())
 				{
 					if (m_Aborted.load (std::memory_order_acquire) || m_Service.stopped ()
 						|| std::chrono::steady_clock::now () >= m_Deadline)
 						return;
-					m_Changed.wait_until (l, std::min (m_Deadline,
-						std::chrono::steady_clock::now () + std::chrono::milliseconds (100)), done);
+					m_Changed.wait_until (l,
+						std::min (m_Deadline, std::chrono::steady_clock::now () + std::chrono::milliseconds (100)),
+						done);
 				}
 			}
 
@@ -2644,8 +2628,8 @@ namespace client
 			bool done = false;
 			std::shared_ptr<i2p::stream::Stream> stream;
 		};
-		auto state = std::make_shared<State> (
-			GetService (), std::chrono::steady_clock::now () + std::chrono::milliseconds (MAX_LEASESET_REQUEST_TIMEOUT + 1000));
+		auto state = std::make_shared<State> (GetService (),
+			std::chrono::steady_clock::now () + std::chrono::milliseconds (MAX_LEASESET_REQUEST_TIMEOUT + 1000));
 		CreateStream (
 			[state] (std::shared_ptr<i2p::stream::Stream> s)
 			{
@@ -2852,8 +2836,7 @@ namespace client
 			if (len == 512)
 			{
 				std::array<uint8_t, 256> pub { }, priv { };
-				auto wipePriv = i2p::modern::ScopeExit (
-					[&priv] { OPENSSL_cleanse (priv.data (), priv.size ()); });
+				auto wipePriv = i2p::modern::ScopeExit ([&priv] { OPENSSL_cleanse (priv.data (), priv.size ()); });
 				f.read (reinterpret_cast<char *> (pub.data ()), pub.size ());
 				memcpy (keys->pub.data (), pub.data (), keys->pub.size ());
 				f.read (reinterpret_cast<char *> (priv.data ()), priv.size ());
@@ -2990,8 +2973,9 @@ namespace client
 				publishedTimestamp++; // force newer timestamp
 			}
 			bool isPublishedEncrypted = GetLeaseSetType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
-			auto ls2 = std::make_shared<i2p::data::LocalLeaseSet2> (i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2,
-				*signing, keySections, tunnels, IsPublic (), publishedTimestamp, isPublishedEncrypted, m_ServiceRecords);
+			auto ls2
+				= std::make_shared<i2p::data::LocalLeaseSet2> (i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2, *signing,
+					keySections, tunnels, IsPublic (), publishedTimestamp, isPublishedEncrypted, m_ServiceRecords);
 			if (isPublishedEncrypted) // encrypt if type 5
 			{
 				if (m_LeaseSetSecretInvalid)
@@ -3095,20 +3079,17 @@ namespace client
 		for (const auto & option : options)
 		{
 			if (!option.first.starts_with (prefix)) continue;
-			const std::string_view suffix (option.first.data () + prefix.size (),
-				option.first.size () - prefix.size ());
-			if (suffix.empty () || suffix.size () > 2
-				|| (suffix.size () > 1 && suffix[0] == '0')
-				|| std::any_of (suffix.begin (), suffix.end (),
-					[] (char c) { return c < '0' || c > '9'; }))
+			const std::string_view suffix (
+				option.first.data () + prefix.size (), option.first.size () - prefix.size ());
+			if (suffix.empty () || suffix.size () > 2 || (suffix.size () > 1 && suffix[0] == '0')
+				|| std::any_of (suffix.begin (), suffix.end (), [] (char c) { return c < '0' || c > '9'; }))
 			{
 				LogPrint (eLogWarning, "Destination: Unexpected auth key option suffix");
 				return;
 			}
 			const unsigned index = (suffix.size () == 2
-				? 10u * static_cast<unsigned> (suffix[0] - '0')
-					+ static_cast<unsigned> (suffix[1] - '0')
-				: static_cast<unsigned> (suffix[0] - '0'));
+					? 10u * static_cast<unsigned> (suffix[0] - '0') + static_cast<unsigned> (suffix[1] - '0')
+					: static_cast<unsigned> (suffix[0] - '0'));
 			if (index >= MAX_AUTH_KEYS)
 			{
 				LogPrint (eLogWarning, "Destination: Auth key option index exceeds the bound");
@@ -3124,8 +3105,7 @@ namespace client
 			const auto colon = value.find (':');
 			if (colon != std::string_view::npos) value = value.substr (colon + 1);
 			i2p::data::AuthPublicKey pubKey { };
-			if (value.empty ()
-				|| pubKey.FromBase64 (value) != i2p::data::AuthPublicKey::len)
+			if (value.empty () || pubKey.FromBase64 (value) != i2p::data::AuthPublicKey::len)
 			{
 				// Reject the complete auth-key set: silently dropping one
 				// entry would publish a different authorization set.

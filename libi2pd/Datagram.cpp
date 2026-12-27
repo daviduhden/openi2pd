@@ -108,13 +108,13 @@ namespace datagram
 		}
 		static_assert (DATAGRAM_MAX_WIRE_SIZE + 23 + DATAGRAM_DATA_MESSAGE_HEADER <= I2NP_MAX_MESSAGE_SIZE,
 			"The direct datagram wire ceiling must fit the stored DataMessage envelope");
-		static_assert (DATAGRAM_DEFLATE_BOUND (DATAGRAM_MAX_WIRE_SIZE) + DATAGRAM_DATA_MESSAGE_HEADER
-				<= I2NP_MAX_MESSAGE_SIZE,
+		static_assert (
+			DATAGRAM_DEFLATE_BOUND (DATAGRAM_MAX_WIRE_SIZE) + DATAGRAM_DATA_MESSAGE_HEADER <= I2NP_MAX_MESSAGE_SIZE,
 			"The direct datagram wire ceiling must fit the compressed DataMessage envelope");
 	}
 
-	std::optional<size_t> DatagramPayloadLimit (DatagramVersion version,
-		const i2p::data::PrivateKeys & keys, size_t identityBytes, size_t optionsBytes)
+	std::optional<size_t> DatagramPayloadLimit (
+		DatagramVersion version, const i2p::data::PrivateKeys & keys, size_t identityBytes, size_t optionsBytes)
 	{
 		// Every framing is checked against the complete encoded wire
 		// datagram ceiling, not just the payload length. Java checks the
@@ -126,8 +126,7 @@ namespace datagram
 		{
 			if (optionsBytes > DATAGRAM3_OPTIONS_CAPACITY) return std::nullopt;
 			constexpr size_t header = 32 + 2; // fromHash + flags
-			if (header > DATAGRAM_MAX_WIRE_SIZE || optionsBytes > DATAGRAM_MAX_WIRE_SIZE - header)
-				return std::nullopt;
+			if (header > DATAGRAM_MAX_WIRE_SIZE || optionsBytes > DATAGRAM_MAX_WIRE_SIZE - header) return std::nullopt;
 			return DATAGRAM_MAX_WIRE_SIZE - header - optionsBytes;
 		}
 		if (version != eDatagramV1 && version != eDatagramV2) return std::nullopt;
@@ -157,7 +156,10 @@ namespace datagram
 		return DATAGRAM_MAX_WIRE_SIZE - overhead;
 	}
 
-	uint64_t GetDatagramOptionRejections () { return g_InvalidOptions.GetCount (); }
+	uint64_t GetDatagramOptionRejections ()
+	{
+		return g_InvalidOptions.GetCount ();
+	}
 
 	// Datagram2/3 options are a Mapping prefixed by its 16-bit length. A
 	// zero-length Mapping is valid (Java reads the length, then only
@@ -713,8 +715,8 @@ namespace datagram
 				remoteKey = from->GetRemoteStaticKeyIdentity ();
 				if (!ls->IsEncryptionKey (remoteKey->keyType, remoteKey->publicKey.data ()))
 				{
-					LogPrint (
-						eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram3 from ", ident.ToBase32 ());
+					LogPrint (eLogError, "Datagram: Remote LeaseSet static key mismatch for datagram3 from ",
+						ident.ToBase32 ());
 					return;
 				}
 			}
@@ -785,7 +787,10 @@ namespace datagram
 			const auto inserted = m_RawReceiversByProtocolPorts.emplace (key, plain);
 			if (port)
 			{
-				try { m_ReceiversByProtocolPorts.emplace (key, slot); }
+				try
+				{
+					m_ReceiversByProtocolPorts.emplace (key, slot);
+				}
 				catch (...)
 				{
 					m_RawReceiversByProtocolPorts.erase (inserted.first);
@@ -1092,8 +1097,8 @@ namespace datagram
 		bool inflated;
 		{
 			std::lock_guard<std::mutex> lock (m_InflatorMutex);
-			inflated = m_Inflator.InflateChecked (
-				buf, len, uncompressed.data (), uncompressed.size (), uncompressedLen);
+			inflated
+				= m_Inflator.InflateChecked (buf, len, uncompressed.data (), uncompressed.size (), uncompressedLen);
 		}
 		if (!inflated || uncompressedLen > DATAGRAM_MAX_WIRE_SIZE)
 		{
@@ -1604,7 +1609,7 @@ namespace datagram
 		{
 			// A later wrap or tunnel handoff may throw. Detach the
 			// batch first so accepted messages can never be replayed.
-			auto outgoing = std::exchange (m_SendQueue, {});
+			auto outgoing = std::exchange (m_SendQueue, { });
 			const bool defaults = std::all_of (outgoing.begin (), outgoing.end (),
 				[] (const QueuedMessage & item) { return item.delivery.IsDefault (); });
 			if (defaults && m_Version.load (std::memory_order_relaxed) == eDatagramV3)

@@ -214,8 +214,7 @@ namespace data
 		if (!candidate.IsValid ()) return;
 		const auto identity = GetIdentity ();
 		const auto candidateIdentity = candidate.GetIdentity ();
-		if (identity && (!candidateIdentity || candidateIdentity->GetIdentHash () != identity->GetIdentHash ()))
-			return;
+		if (identity && (!candidateIdentity || candidateIdentity->GetIdentHash () != identity->GetIdentHash ())) return;
 		CommitUpdate (candidate);
 	}
 
@@ -300,8 +299,8 @@ namespace data
 		const size_t identityLen = m_Identity->GetFullLen ();
 		if (identityLen > m_BufferLen || identityLen + 256 > m_BufferLen)
 		{
-			LogPrint (eLogError, "LeaseSet: Identity length ", int (identityLen), " exceeds buffer size ",
-				int (m_BufferLen));
+			LogPrint (
+				eLogError, "LeaseSet: Identity length ", int (identityLen), " exceeds buffer size ", int (m_BufferLen));
 			return;
 		}
 		size_t size = identityLen + 256 + m_Identity->GetSigningPublicKeyLen (); // keys
@@ -590,7 +589,8 @@ namespace data
 	}
 
 	LeaseSet2::LeaseSet2 (const uint8_t * buf, size_t len, std::shared_ptr<const BlindedPublicKey> key,
-		std::shared_ptr<LocalDestination> dest, const uint8_t * secret, CryptoKeyType preferredCrypto, uint8_t expectedAuth)
+		std::shared_ptr<LocalDestination> dest, const uint8_t * secret, CryptoKeyType preferredCrypto,
+		uint8_t expectedAuth)
 		: LeaseSet (true)
 		, m_StoreType (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 		, m_EncryptionType (0)
@@ -631,7 +631,8 @@ namespace data
 			// A floodfill cannot decrypt type 5 and has no secret/blinded key
 			// here. Validate and keep the outer layer instead of leaving the
 			// previous buffer's validity and leases in place.
-			candidate.ReadFromBufferEncrypted (candidate.GetBuffer (), candidate.GetBufferLen (), nullptr, dest, nullptr);
+			candidate.ReadFromBufferEncrypted (
+				candidate.GetBuffer (), candidate.GetBufferLen (), nullptr, dest, nullptr);
 		else
 			candidate.ReadFromBuffer (candidate.GetBuffer (), candidate.GetBufferLen (), dest, false, verifySignature);
 		if (!candidate.IsValid ())
@@ -641,8 +642,7 @@ namespace data
 		}
 		if (encryptedOuter)
 		{
-			if (m_HasStoreHash
-				&& (!candidate.m_HasStoreHash || candidate.m_StoreHash != m_StoreHash))
+			if (m_HasStoreHash && (!candidate.m_HasStoreHash || candidate.m_StoreHash != m_StoreHash))
 			{
 				LogPrint (eLogWarning, "LeaseSet2: Updated encrypted LeaseSet has another store key. Not changed");
 				return;
@@ -652,8 +652,7 @@ namespace data
 		{
 			const auto identity = GetIdentity ();
 			const auto candidateIdentity = candidate.GetIdentity ();
-			if (identity
-				&& (!candidateIdentity || candidateIdentity->GetIdentHash () != identity->GetIdentHash ()))
+			if (identity && (!candidateIdentity || candidateIdentity->GetIdentHash () != identity->GetIdentHash ()))
 			{
 				LogPrint (eLogWarning, "LeaseSet2: Updated LeaseSet belongs to another destination. Not changed");
 				return;
@@ -1110,7 +1109,8 @@ namespace data
 	}
 
 	void LeaseSet2::ReadFromBufferEncrypted (const uint8_t * buf, size_t len,
-		std::shared_ptr<const BlindedPublicKey> key, std::shared_ptr<LocalDestination> dest, const uint8_t * secret, uint8_t expectedAuth)
+		std::shared_ptr<const BlindedPublicKey> key, std::shared_ptr<LocalDestination> dest, const uint8_t * secret,
+		uint8_t expectedAuth)
 	{
 		// Reused objects (Update) must not keep the previous outer validity,
 		// leases, keys or flags while parsing a new encrypted buffer.
@@ -1486,8 +1486,7 @@ namespace data
 			memcpy (authInput + 32, subcredential, 36);
 			uint8_t okm[64]; // 52 actual data
 			auto cleanseOKM = i2p::modern::ScopeExit ([&okm] () { OPENSSL_cleanse (okm, sizeof (okm)); });
-			if (TakeClientAuthHKDFFailureForTesting ()
-				|| !i2p::crypto::HKDF (authSalt, authInput, 68, "ELS2PSKA", okm))
+			if (TakeClientAuthHKDFFailureForTesting () || !i2p::crypto::HKDF (authSalt, authInput, 68, "ELS2PSKA", okm))
 				return AUTH_DATA_FAILED;
 			if (!GetAuthCookie (authClients, numClients, okm, authCookie))
 			{
@@ -1775,9 +1774,8 @@ namespace data
 		{
 			if (!option.starts_with (Prefix)) continue;
 			const auto split = pair.find ('=');
-			if (index >= 10 || option.size () != Prefix.size () + 1 ||
-				option.back () != static_cast<char> ('0' + index) ||
-				!split || split == pair.npos || pair.size () > 255)
+			if (index >= 10 || option.size () != Prefix.size () + 1 || option.back () != static_cast<char> ('0' + index)
+				|| !split || split == pair.npos || pair.size () > 255)
 				throw std::invalid_argument ("Invalid LeaseSet service record");
 			++index;
 			const auto key = std::string_view (pair).substr (0, split);
@@ -1791,9 +1789,9 @@ namespace data
 			}
 			for (unsigned char c : value)
 				if (c < 0x20 || c == 0x7f) throw std::invalid_argument ("Invalid LeaseSet service value");
-			if (lower.starts_with ("i2cp.") || lower.starts_with ("sam.") || lower.find ("password") != lower.npos ||
-				lower.find ("secret") != lower.npos || lower.find ("token") != lower.npos ||
-				lower.find ("privatekey") != lower.npos || !records.Insert (key, value))
+			if (lower.starts_with ("i2cp.") || lower.starts_with ("sam.") || lower.find ("password") != lower.npos
+				|| lower.find ("secret") != lower.npos || lower.find ("token") != lower.npos
+				|| lower.find ("privatekey") != lower.npos || !records.Insert (key, value))
 				throw std::invalid_argument ("Reserved or duplicate LeaseSet service key");
 		}
 		if (!index) return;
@@ -1856,8 +1854,8 @@ namespace data
 		for (const auto & section : keySections) keySectionsLen += 2 /*key type*/ + 2 /*key len*/ + section.len /*key*/;
 		auto numKeys = keySections.size ();
 		m_BufferLen = identity->GetFullLen ()
-			+ 4 /*published*/ + 2 /*expires*/ + 2 /*flag*/ + records.Encoded ().size () + 1 /*num keys*/ + keySectionsLen
-			+ 1 /*num leases*/ + num * LEASE2_SIZE + keys.GetSignatureLen ();
+			+ 4 /*published*/ + 2 /*expires*/ + 2 /*flag*/ + records.Encoded ().size ()
+			+ 1 /*num keys*/ + keySectionsLen + 1 /*num leases*/ + num * LEASE2_SIZE + keys.GetSignatureLen ();
 		uint16_t flags = 0;
 		if (keys.IsOfflineSignature ())
 		{
@@ -2008,8 +2006,7 @@ namespace data
 			return;
 		}
 		const uint8_t innerStoreType = ls->GetStoreType ();
-		if (innerStoreType != NETDB_STORE_TYPE_STANDARD_LEASESET2
-			&& innerStoreType != NETDB_STORE_TYPE_META_LEASESET2)
+		if (innerStoreType != NETDB_STORE_TYPE_STANDARD_LEASESET2 && innerStoreType != NETDB_STORE_TYPE_META_LEASESET2)
 		{
 			LogPrint (eLogError, "LeaseSet2: Unsupported inner LeaseSet type ", (int)innerStoreType);
 			return;
@@ -2073,8 +2070,8 @@ namespace data
 				= blindedKey.GetBlindedKey (date, blindedPub); // the transient is authorized by it, not blinded from it
 		else if (!keys.IsOfflineSignature ())
 		{
-			auto clearPrivate = i2p::modern::ScopeExit (
-				[&blindedPriv] { OPENSSL_cleanse (blindedPriv, sizeof (blindedPriv)); });
+			auto clearPrivate
+				= i2p::modern::ScopeExit ([&blindedPriv] { OPENSSL_cleanse (blindedPriv, sizeof (blindedPriv)); });
 			publicKeyLen = blindedKey.BlindPrivateKey (keys.GetSigningPrivateKey (), date, blindedPriv, blindedPub);
 			if (!publicKeyLen) return;
 			blindedSigner.reset (i2p::data::PrivateKeys::CreateSigner (blindedKey.GetBlindedSigType (), blindedPriv));
@@ -2129,8 +2126,7 @@ namespace data
 		htobe32buf (subcredential + 32, static_cast<uint32_t> (timestamp));
 		// keys = HKDF(outerSalt, outerInput, "ELS2_L1K", 44)
 		uint8_t keys1[64] { }; // 44 bytes actual data
-		auto cleanseKeys1
-			= i2p::modern::ScopeExit ([&keys1] () { OPENSSL_cleanse (keys1, sizeof (keys1)); });
+		auto cleanseKeys1 = i2p::modern::ScopeExit ([&keys1] () { OPENSSL_cleanse (keys1, sizeof (keys1)); });
 		if (RAND_bytes (m_Buffer.get () + offset, 32) != 1) // outerSalt = CSRNG(32)
 		{
 			LogPrint (eLogError, "LeaseSet2: Can't generate the outer salt");
@@ -2174,8 +2170,7 @@ namespace data
 		// Layer 2
 		// keys = HKDF(outerSalt, outerInput, "ELS2_L2K", 44)
 		uint8_t keys2[64] { }; // 44 bytes actual data
-		auto cleanseKeys2
-			= i2p::modern::ScopeExit ([&keys2] () { OPENSSL_cleanse (keys2, sizeof (keys2)); });
+		auto cleanseKeys2 = i2p::modern::ScopeExit ([&keys2] () { OPENSSL_cleanse (keys2, sizeof (keys2)); });
 		if (RAND_bytes (m_Buffer.get () + offset, 32) != 1) // innerSalt = CSRNG(32)
 		{
 			LogPrint (eLogError, "LeaseSet2: Can't generate the inner salt");
@@ -2207,12 +2202,14 @@ namespace data
 		auto signature = record.subspan (body.size ());
 		if (blindedSigner)
 		{
-			std::unique_ptr<i2p::crypto::Verifier> verifier (IdentityEx::CreateVerifier (blindedKey.GetBlindedSigType ()));
+			std::unique_ptr<i2p::crypto::Verifier> verifier (
+				IdentityEx::CreateVerifier (blindedKey.GetBlindedSigType ()));
 			if (!verifier || verifier->GetPublicKeyLen () != publicKeyLen) return;
 			verifier->SetPublicKey (blindedPub);
 			if (!blindedSigner->SignVerified (body, signature, *verifier)) return;
 		}
-		else if (!offlineKeys.SignVerified (body, signature)) return;
+		else if (!offlineKeys.SignVerified (body, signature))
+			return;
 		// store hash
 		m_StoreHash = blindedKey.GetStoreHash (date);
 		discardIncomplete.dismiss ();
@@ -2227,7 +2224,8 @@ namespace data
 		auto blindedKey = std::make_shared<BlindedPublicKey> (identity, false, secret);
 		if (!blindedKey->IsValid () || (blindedKey->RequiresSecret () && !blindedKey->HasSecret ()))
 		{
-			LogPrint (eLogError, "LeaseSet2: Encrypted LeaseSet destination cannot be blinded with the configured secret");
+			LogPrint (
+				eLogError, "LeaseSet2: Encrypted LeaseSet destination cannot be blinded with the configured secret");
 			return;
 		}
 		i2p::data::LeaseSet2 ls (buf, len, blindedKey); // inner layer

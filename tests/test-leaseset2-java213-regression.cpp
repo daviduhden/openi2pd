@@ -214,8 +214,7 @@ void TestTruncatedSignatureWithSkipVerify ()
 
 	auto leaseSet = ParseLeaseSet2 (buffer, true);
 	assert (leaseSet.IsValid () && leaseSet.GetNonExpiredLeases ().size () == 1);
-	const std::vector<uint8_t> oldBuffer (
-		leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
+	const std::vector<uint8_t> oldBuffer (leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
 	const auto oldExpiration = leaseSet.GetExpirationTime ();
 	leaseSet.Update (buffer.data () + 1, buffer.size () - 2, nullptr, false);
 	assert (leaseSet.IsValid ());
@@ -235,8 +234,7 @@ void TestUpdateTransactionAndFreshness ()
 	auto first = BuildLeaseSet2 (keys, now - 60, 300, 0, sections, { now + 300 });
 	LeaseSet2 leaseSet = ParseLeaseSet2 (first, true);
 	assert (leaseSet.IsValid () && leaseSet.GetNonExpiredLeases ().size () == 1);
-	const std::vector<uint8_t> oldBuffer (
-		leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
+	const std::vector<uint8_t> oldBuffer (leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
 	const auto oldExpiration = leaseSet.GetExpirationTime ();
 	const auto oldEarliest = leaseSet.GetEarliestLeaseDate ();
 	assert (leaseSet.GetEncryptionType () == CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
@@ -287,8 +285,7 @@ void TestLeaseSet1UpdateTransaction ()
 	auto first = BuildLeaseSet1 (keys, { now + 300000 });
 	LeaseSet leaseSet (first.data (), first.size (), true);
 	assert (leaseSet.IsValid ());
-	const std::vector<uint8_t> oldBuffer (
-		leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
+	const std::vector<uint8_t> oldBuffer (leaseSet.GetBuffer (), leaseSet.GetBuffer () + leaseSet.GetBufferLen ());
 	const auto oldEarliest = leaseSet.GetEarliestLeaseDate ();
 	auto checkPreserved = [&] ()
 	{

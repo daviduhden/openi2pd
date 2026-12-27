@@ -64,14 +64,12 @@ int main ()
 
 		auto first = destination.CreateStreamForTesting ();
 		assert (first && destination.GetNumStreams () == 1);
-		assert (destination.AdmitSynForTesting (receiveStreamID)
-			== StreamingDestination::SynAdmission::eOverLimit);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eOverLimit);
 
 		// Explicit max+1 regression: an extra active stream still rejects.
 		auto second = destination.CreateStreamForTesting ();
 		assert (second && destination.GetNumStreams () == 2);
-		assert (destination.AdmitSynForTesting (receiveStreamID)
-			== StreamingDestination::SynAdmission::eOverLimit);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eOverLimit);
 
 		// Closing/closed/reset/terminated streams release their slot.
 		first->SetStatusForTesting (i2p::stream::eStreamStatusClosing);
@@ -81,8 +79,7 @@ int main ()
 		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
 
 		first->SetStatusForTesting (i2p::stream::eStreamStatusOpen);
-		assert (destination.AdmitSynForTesting (receiveStreamID)
-			== StreamingDestination::SynAdmission::eOverLimit);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eOverLimit);
 		first->SetStatusForTesting (i2p::stream::eStreamStatusReset);
 		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
 		first->SetStatusForTesting (i2p::stream::eStreamStatusTerminated);
@@ -91,14 +88,12 @@ int main ()
 		// Outbound streams share the Java ConnectionManager cap.
 		auto outgoing = destination.CreateOutgoingStreamForTesting ();
 		assert (outgoing);
-		assert (destination.AdmitSynForTesting (receiveStreamID)
-			== StreamingDestination::SynAdmission::eOverLimit);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eOverLimit);
 		assert (!destination.CreateOutgoingStreamForTesting ());
 		outgoing->SetStatusForTesting (i2p::stream::eStreamStatusClosing);
 		auto successor = destination.CreateOutgoingStreamForTesting ();
 		assert (successor);
-		assert (destination.AdmitSynForTesting (receiveStreamID)
-			== StreamingDestination::SynAdmission::eOverLimit);
+		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eOverLimit);
 		successor->SetStatusForTesting (i2p::stream::eStreamStatusClosed);
 		assert (destination.AdmitSynForTesting (receiveStreamID) == StreamingDestination::SynAdmission::eAccept);
 		destination.DeleteStream (outgoing);
@@ -131,8 +126,7 @@ int main ()
 		auto two = destination.CreateOutgoingStreamForTesting ();
 		assert (one && two);
 		assert (destination.GetNumStreams () == 2);
-		assert (destination.AdmitSynForTesting (0x01020304)
-			== StreamingDestination::SynAdmission::eOverLimit);
+		assert (destination.AdmitSynForTesting (0x01020304) == StreamingDestination::SynAdmission::eOverLimit);
 		one->SetStatusForTesting (i2p::stream::eStreamStatusClosed);
 		assert (destination.AdmitSynForTesting (0x01020304) == StreamingDestination::SynAdmission::eAccept);
 		destination.StopForTesting ();

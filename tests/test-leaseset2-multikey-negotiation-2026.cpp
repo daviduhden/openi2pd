@@ -420,16 +420,14 @@ void TestLocalKeySectionPublishing ()
 	auto tunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
 	tunnel->SetCreationTime (now);
 	std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { tunnel };
-	i2p::data::LocalLeaseSet2 publishable (
-		NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, tunnels, false, now);
+	i2p::data::LocalLeaseSet2 publishable (NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, tunnels, false, now);
 	const uint8_t * publishableBuf = publishable.GetBuffer ();
 	assert (publishableBuf != nullptr);
 	assert (publishable.GetBufferLen () > local.GetBufferLen ());
 	assert (publishableBuf[keyCountOffset] == 2);
 	std::vector<uint8_t> publishableBuffer;
 	publishableBuffer.push_back (NETDB_STORE_TYPE_STANDARD_LEASESET2);
-	publishableBuffer.insert (
-		publishableBuffer.end (), publishableBuf, publishableBuf + publishable.GetBufferLen ());
+	publishableBuffer.insert (publishableBuffer.end (), publishableBuf, publishableBuf + publishable.GetBufferLen ());
 	auto leaseSet = ParseLeaseSet2 (publishableBuffer,
 		MakeLocal ({ CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD }),
 		CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false);

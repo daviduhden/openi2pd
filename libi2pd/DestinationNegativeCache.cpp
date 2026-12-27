@@ -62,8 +62,7 @@ namespace data
 	{
 		std::lock_guard lock (m_Mutex);
 		const auto it = m_Transient.find (lookupKey);
-		return it != m_Transient.end () && it->second.failures >= MAX_FAILURES
-			&& IsWindowActive (it->second, nowMs);
+		return it != m_Transient.end () && it->second.failures >= MAX_FAILURES && IsWindowActive (it->second, nowMs);
 	}
 
 	void DestinationNegativeCache::RecordFailure (const IdentHash & lookupKey, uint64_t nowMs)
@@ -125,8 +124,8 @@ namespace data
 		return StoreBadDestination (hash, std::move (identity));
 	}
 
-	bool DestinationNegativeCache::RecordBadDestination (const IdentHash & expectedIdentityHash,
-		const uint8_t * identityBytes, size_t identityLen)
+	bool DestinationNegativeCache::RecordBadDestination (
+		const IdentHash & expectedIdentityHash, const uint8_t * identityBytes, size_t identityLen)
 	{
 		if (expectedIdentityHash.IsZero ()) return false;
 		auto identity = ParseCanonicalIdentity (identityBytes, identityLen);
@@ -141,8 +140,8 @@ namespace data
 		return RecordBadDestination (bytes.data (), bytes.size ());
 	}
 
-	bool DestinationNegativeCache::RecordBadDestination (const IdentHash & expectedIdentityHash,
-		const IdentityEx & identity)
+	bool DestinationNegativeCache::RecordBadDestination (
+		const IdentHash & expectedIdentityHash, const IdentityEx & identity)
 	{
 		if (expectedIdentityHash.IsZero ()) return false;
 		std::vector<uint8_t> bytes;
@@ -150,8 +149,8 @@ namespace data
 		return RecordBadDestination (expectedIdentityHash, bytes.data (), bytes.size ());
 	}
 
-	bool DestinationNegativeCache::StoreBadDestination (const IdentHash & identityHash,
-		std::shared_ptr<const IdentityEx> identity)
+	bool DestinationNegativeCache::StoreBadDestination (
+		const IdentHash & identityHash, std::shared_ptr<const IdentityEx> identity)
 	{
 		std::lock_guard lock (m_Mutex);
 		if (m_BadDestinations.find (identityHash) != m_BadDestinations.end ()) return true;
@@ -165,8 +164,7 @@ namespace data
 			m_BadDestinations.erase (victim);
 		}
 		const uint64_t sequence = m_NextBadSequence++;
-		m_BadDestinations.emplace (
-			identityHash, BadDestinationEntry { sequence, std::move (identity) });
+		m_BadDestinations.emplace (identityHash, BadDestinationEntry { sequence, std::move (identity) });
 		return true;
 	}
 

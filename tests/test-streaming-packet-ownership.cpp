@@ -106,15 +106,16 @@ struct StreamPacketOwnershipTestAccess
 			assert (stream.m_ReceiveQueue.size () == (size == 512 ? 1u : 0u));
 		}
 
-		std::array<uint8_t, MAX_PACKET_SIZE + 1> raw {};
-		std::array<uint8_t, MAX_PACKET_SIZE + 24> wire {};
+		std::array<uint8_t, MAX_PACKET_SIZE + 1> raw { };
+		std::array<uint8_t, MAX_PACKET_SIZE + 24> wire { };
 		Packet scratch;
 		for (uint16_t size : { uint16_t (MAX_PACKET_SIZE), uint16_t (MAX_PACKET_SIZE + 1) })
 		{
 			const auto len = i2p::data::GzipNoCompression (raw.data (), size, wire.data (), wire.size ());
 			assert (len == size + 23u);
-			assert (destination.m_Inflator.InflateChecked (wire.data (), len, scratch.buf,
-				sizeof (scratch.buf), scratch.len) == (size == MAX_PACKET_SIZE));
+			assert (destination.m_Inflator.InflateChecked (
+						wire.data (), len, scratch.buf, sizeof (scratch.buf), scratch.len)
+				== (size == MAX_PACKET_SIZE));
 			assert (scratch.len == (size == MAX_PACKET_SIZE ? MAX_PACKET_SIZE : 0));
 		}
 	}

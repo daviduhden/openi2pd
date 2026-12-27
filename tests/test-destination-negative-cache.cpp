@@ -43,8 +43,7 @@ IdentHash MakeKey (uint32_t index, uint8_t tag)
 std::vector<uint8_t> MakeStandardIdentity (uint8_t seed)
 {
 	std::vector<uint8_t> bytes (i2p::data::DEFAULT_IDENTITY_SIZE, 0);
-	for (size_t i = 0; i + 3 < bytes.size (); ++i)
-		bytes[i] = static_cast<uint8_t> (seed + i * 17 + (i >> 1));
+	for (size_t i = 0; i + 3 < bytes.size (); ++i) bytes[i] = static_cast<uint8_t> (seed + i * 17 + (i >> 1));
 	return bytes;
 }
 
@@ -183,7 +182,7 @@ void TestKeySeparationAndClear ()
 	Cache cache;
 	IdentHash first = MakeKey (7, 0x66);
 	IdentHash second = first;
-	second()[31] ^= 0x01;
+	second ()[31] ^= 0x01;
 	assert (first != second);
 	cache.RecordFailure (first, 2000);
 	cache.RecordFailure (first, 2000);
@@ -271,8 +270,7 @@ void TestBadDestinationValidation ()
 	auto extendedCopy = cache.GetBadDestination (extendedParsed.GetIdentHash ());
 	assert (extendedCopy && extendedCopy->GetFullLen () == extended.size ());
 	std::vector<uint8_t> extendedCanonical (extendedCopy->GetFullLen ());
-	assert (extendedCopy->ToBuffer (extendedCanonical.data (), extendedCanonical.size ())
-		== extendedCanonical.size ());
+	assert (extendedCopy->ToBuffer (extendedCanonical.data (), extendedCanonical.size ()) == extendedCanonical.size ());
 	assert (extendedCanonical == extended);
 	assert (cache.BadDestinationSize () == 2);
 

@@ -144,10 +144,7 @@ struct StreamingDestinationPacketTestAccess
 		assert (destination.m_SavedPackets.empty ());
 	}
 	static void Save (StreamingDestination & destination) { destination.SaveIncomingPacket (31, Make (destination)); }
-	static size_t SavedCount (const StreamingDestination & destination)
-	{
-		return destination.m_SavedPackets.size ();
-	}
+	static size_t SavedCount (const StreamingDestination & destination) { return destination.m_SavedPackets.size (); }
 	static bool HasSaved (const StreamingDestination & destination, uint32_t receiveStreamID)
 	{
 		return destination.m_SavedPackets.contains (receiveStreamID);
@@ -191,8 +188,8 @@ Packet * MakeTestPacket (StreamingDestination & destination, uint32_t sendStream
 	return packet;
 }
 
-Packet * MakeSignedSyn (StreamingDestination & destination, const i2p::data::PrivateKeys & keys,
-	uint32_t receiveStreamID, uint32_t seqn)
+Packet * MakeSignedSyn (
+	StreamingDestination & destination, const i2p::data::PrivateKeys & keys, uint32_t receiveStreamID, uint32_t seqn)
 {
 	auto * packet = MakeTestPacket (destination, 0, receiveStreamID, seqn, PACKET_FLAG_SYNCHRONIZE, 0);
 	const auto identity = keys.GetPublic ();
@@ -245,7 +242,7 @@ void TestCompressedInputBounds (StreamingDestination & destination)
 
 	// A maximum-size packet in its stored gzip form is exactly within the
 	// pre-inflate ceiling and is still delivered.
-	const std::array<uint8_t, MAX_PACKET_SIZE + 1> tooLarge {};
+	const std::array<uint8_t, MAX_PACKET_SIZE + 1> tooLarge { };
 	for (bool gzip : { false, true })
 		assert (!destination.CreateDataMessage (tooLarge.data (), tooLarge.size (), 5678, true, gzip));
 	constexpr uint32_t maxID = 0x11110001;
@@ -407,9 +404,8 @@ void TestNonzeroSynSequence ()
 
 		// A nonzero SYN for the existing stream is dropped without touching
 		// its sequence, receive queue, saved packets, sent packets or status.
-		auto * existingSyn =
-			MakeTestPacket (*destination, existing->GetRecvStreamID (), 0x04000001, 1,
-				PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_NO_ACK, 0);
+		auto * existingSyn = MakeTestPacket (
+			*destination, existing->GetRecvStreamID (), 0x04000001, 1, PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_NO_ACK, 0);
 		Access::Dispatch (*destination, existingSyn);
 		assert (existing->GetStatus () == status);
 		assert (existing->GetSendStreamID () == sendStreamID);
@@ -429,8 +425,8 @@ void TestNonzeroSynSequence ()
 		assert (destination->GetNumPendingIncomingForTesting () == 0);
 
 		// Direct stream ingest of the same existing stream is also inert.
-		auto * directSyn = MakeTestPacket (*destination, existing->GetRecvStreamID (), 0x04000002, 1,
-			PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_NO_ACK, 0);
+		auto * directSyn = MakeTestPacket (
+			*destination, existing->GetRecvStreamID (), 0x04000002, 1, PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_NO_ACK, 0);
 		existing->HandleNextPacket (directSyn);
 		assert (existing->GetStatus () == status);
 		assert (existing->GetSendStreamID () == sendStreamID);

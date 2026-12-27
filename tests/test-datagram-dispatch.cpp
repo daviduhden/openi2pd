@@ -363,8 +363,8 @@ void TestLargeDatagramRoundTrip ()
 	assert (oversizedFrame.size () == DATAGRAM_MAX_WIRE_SIZE + 1);
 	auto compressedOversized = Store (oversizedFrame);
 	const auto oversizedCalls = datagram3Calls;
-	fixture.destination->HandleDataMessagePayload (
-		0, 9201, compressedOversized.data (), compressedOversized.size (), i2p::client::PROTOCOL_TYPE_DATAGRAM3, nullptr);
+	fixture.destination->HandleDataMessagePayload (0, 9201, compressedOversized.data (), compressedOversized.size (),
+		i2p::client::PROTOCOL_TYPE_DATAGRAM3, nullptr);
 	assert (datagram3Calls == oversizedCalls);
 	assert (receiver2.Reset ());
 	assert (receiver3.Reset ());

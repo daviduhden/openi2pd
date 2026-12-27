@@ -35,7 +35,7 @@ void TestStoredGzip ()
 {
 	using namespace i2p::data;
 	const std::array<uint8_t, 3> input { 1, 2, 3 };
-	std::array<uint8_t, 26> wire {};
+	std::array<uint8_t, 26> wire { };
 	std::vector<std::pair<const uint8_t *, size_t>> parts { { input.data (), 1 }, { nullptr, 0 },
 		{ input.data () + 1, 2 } };
 	assert (GzipNoCompression (parts, wire.data (), wire.size ()) == wire.size ());
@@ -44,7 +44,7 @@ void TestStoredGzip ()
 	wire[6] = 2;
 	wire[9] = 17;
 	GzipInflator decoder;
-	std::array<uint8_t, 3> output {};
+	std::array<uint8_t, 3> output { };
 	size_t written = 0;
 	// Magic, method, NLEN, body, CRC32 and ISIZE must all be checked.
 	for (const auto offset : std::array<size_t, 6> { 0, 2, 13, 15, 18, 22 })
@@ -82,8 +82,7 @@ std::vector<uint8_t> CompressGzip (const std::vector<uint8_t> & input)
 {
 	i2p::data::GzipDeflator deflator;
 	std::vector<uint8_t> output (input.size () + 4096);
-	const size_t written
-		= deflator.Deflate (input.data (), input.size (), output.data (), output.size ());
+	const size_t written = deflator.Deflate (input.data (), input.size (), output.data (), output.size ());
 	assert (written > 0);
 	output.resize (written);
 	return output;
@@ -131,7 +130,8 @@ void TestGzipInflatorReuseAndMalformed ()
 	size_t checkedLen = 0;
 	assert (!inflator.InflateChecked (corrupt.data (), corrupt.size (), output.data (), output.size (), checkedLen));
 	assert (checkedLen == 0);
-	assert (inflator.InflateChecked (compressed.data (), compressed.size (), output.data (), output.size (), checkedLen));
+	assert (
+		inflator.InflateChecked (compressed.data (), compressed.size (), output.data (), output.size (), checkedLen));
 	assert (checkedLen == payload.size ());
 	assert (std::memcmp (output.data (), payload.data (), payload.size ()) == 0);
 
@@ -205,7 +205,7 @@ int main ()
 	using namespace i2p::datagram;
 
 	i2p::util::Mapping options;
-	std::array<uint8_t, 8> output {};
+	std::array<uint8_t, 8> output { };
 	assert (options.ToBufferExact (output) == 2);
 	assert (!output[0] && !output[1]);
 	i2p::util::Mapping pair { { "a", "b" } };
@@ -227,8 +227,7 @@ int main ()
 		assert (large.front () == 0xcc);
 	}
 	i2p::util::Mapping full;
-	for (int i = 100; i < 355; ++i)
-		assert (full.Insert (std::to_string (i), std::string (250, 'v')));
+	for (int i = 100; i < 355; ++i) assert (full.Insert (std::to_string (i), std::string (250, 'v')));
 	assert (full.ToBufferExact (large) == 65537);
 	assert (large[0] == 255 && large[1] == 255 && large.back () == 0xcc);
 	assert (full.Insert ("z", ""));

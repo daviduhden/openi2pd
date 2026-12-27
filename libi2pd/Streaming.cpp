@@ -48,7 +48,8 @@ namespace stream
 
 		bool EndsWithIgnoreCase (std::string_view value, std::string_view suffix)
 		{
-			return value.size () >= suffix.size () && EqualsIgnoreCase (value.substr (value.size () - suffix.size ()), suffix);
+			return value.size () >= suffix.size ()
+				&& EqualsIgnoreCase (value.substr (value.size () - suffix.size ()), suffix);
 		}
 
 		bool StartsWithIgnoreCase (std::string_view value, std::string_view prefix)
@@ -60,8 +61,7 @@ namespace stream
 		{
 			std::string lower;
 			lower.reserve (value.size ());
-			for (char ch : value)
-				lower.push_back (ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch + ('a' - 'A')) : ch);
+			for (char ch : value) lower.push_back (ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch + ('a' - 'A')) : ch);
 			return lower;
 		}
 
@@ -112,7 +112,8 @@ namespace stream
 			{
 				const auto byte = static_cast<unsigned char> (ch);
 				if (byte <= 0x20 || byte >= 0x7f) return false;
-				if (ch == '/' || ch == ':' || ch == '@' || ch == '?' || ch == '#' || ch == '\\' || ch == '[' || ch == ']')
+				if (ch == '/' || ch == ':' || ch == '@' || ch == '?' || ch == '#' || ch == '\\' || ch == '['
+					|| ch == ']')
 					return false;
 			}
 			return true;
@@ -845,8 +846,8 @@ namespace stream
 		{
 			// The last data ACK may have triggered our own FIN.
 			if (packet->GetFlags () & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET))
-				m_LocalDestination.HandleFinal (*packet, m_LocalDestination.m_LastFromPort,
-					m_LocalDestination.m_LastToPort);
+				m_LocalDestination.HandleFinal (
+					*packet, m_LocalDestination.m_LastFromPort, m_LocalDestination.m_LastToPort);
 			return;
 		}
 		int32_t receivedSeqn = packet->GetSeqn ();
@@ -891,7 +892,8 @@ namespace stream
 		// peer's retransmission recovers it.
 		if (m_ReceiveQueue.size () > m_MaxWindowSize * 3)
 		{
-			ComponentEvent (DiagnosticComponent::Streaming, eLogDebug, "Streaming: ReceiveQueue is full, delete packet");
+			ComponentEvent (
+				DiagnosticComponent::Streaming, eLogDebug, "Streaming: ReceiveQueue is full, delete packet");
 			m_LocalDestination.DeletePacket (pending.release ());
 			m_IsChoking3 = true;
 			if (!m_IsAckSendScheduled)
@@ -1143,7 +1145,8 @@ namespace stream
 					}
 					else if (!m_IsClientChoked)
 					{
-						ComponentEvent (DiagnosticComponent::Streaming, eLogDebug, "Streaming: Client choked, set min. window size");
+						ComponentEvent (DiagnosticComponent::Streaming, eLogDebug,
+							"Streaming: Client choked, set min. window size");
 						if (delayRequested == DELAY_CHOKING_JAVA) // java detected
 						{
 							LogPrint (eLogDebug, "Streaming: limit window size for java client");
@@ -1598,8 +1601,8 @@ namespace stream
 			m_LastACKRecieveTime = 0;
 			m_ACKRecieveInterval = m_AckDelay;
 		}
-		if (acknowledged && !m_IsFirstACK && !m_PathLoss && rttSample != INT_MAX && !m_IsNAcked
-			&& !m_NumResendAttempts && !m_IsWinDropped && m_LocalDestination.GetOwner ()->ShareEstimates ())
+		if (acknowledged && !m_IsFirstACK && !m_PathLoss && rttSample != INT_MAX && !m_IsNAcked && !m_NumResendAttempts
+			&& !m_IsWinDropped && m_LocalDestination.GetOwner ()->ShareEstimates ())
 			m_LocalDestination.RecordPath (*this);
 		if (acknowledged && m_IsFirstACK)
 		{
@@ -1898,8 +1901,8 @@ namespace stream
 				size += 2; // options size
 				const auto room = PayloadRoom (size + 2, identityLen,
 					isOfflineSignature ? keys.GetOfflineSignature ().size () : 0, m_DontSign ? 0 : signatureLen);
-				if (!room || *room < STREAMING_MIN_MTU ||
-					keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen)
+				if (!room || *room < STREAMING_MIN_MTU
+					|| keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen)
 					return Terminate ();
 				m_MTU = std::min (m_MTU, *room);
 				m_AnnouncedMTU = m_MTU;
@@ -1916,8 +1919,7 @@ namespace stream
 				{
 					if (isOfflineSignature)
 					{
-						const auto & offlineSignature
-							= keys.GetOfflineSignature ();
+						const auto & offlineSignature = keys.GetOfflineSignature ();
 						memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
 						size += offlineSignature.size (); // offline signature
 					}
@@ -1927,8 +1929,7 @@ namespace stream
 					htobe16buf (
 						optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
 					size += m_SendBuffer.Get (packet + size, m_MTU); // payload
-					if (!keys.SignVerified (
-							{ packet, size }, { signature, signatureLen }))
+					if (!keys.SignVerified ({ packet, size }, { signature, signatureLen }))
 					{
 						Terminate (true);
 						return;
@@ -2172,7 +2173,7 @@ namespace stream
 		uint8_t * optionsSize = packet + size; // set options size later
 		size += 2; // options size
 		const auto room = PayloadRoom (size, identityLen, isOfflineSignature ? keys.GetOfflineSignature ().size () : 0,
-				m_DontSign ? 0 : keys.GetSignatureLen ());
+			m_DontSign ? 0 : keys.GetSignatureLen ());
 		if (!room || echo.size () > *room || echo.size () > 32
 			|| keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen)
 			return false;
@@ -2185,8 +2186,7 @@ namespace stream
 		{
 			if (isOfflineSignature)
 			{
-				const auto & offlineSignature
-					= keys.GetOfflineSignature ();
+				const auto & offlineSignature = keys.GetOfflineSignature ();
 				memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
 				size += offlineSignature.size (); // offline signature
 			}
@@ -2275,7 +2275,7 @@ namespace stream
 		constexpr size_t header = 22;
 		if (!m_SendStreamID || !m_RemoteIdentity.Load () || !m_SequenceNumber || !signatureSize
 			|| !PayloadRoom (header, identitySize, delegationSize, signatureSize))
-			return {};
+			return { };
 
 		auto fin = std::make_unique<Packet> ();
 		fin->len = header + identitySize + delegationSize + signatureSize;
@@ -2289,13 +2289,12 @@ namespace stream
 		if (offline)
 		{
 			flags |= PACKET_FLAG_OFFLINE_SIGNATURE | PACKET_FLAG_FROM_INCLUDED;
-			if (keys.GetPublic ()->ToBuffer (bytes + header, identitySize) != identitySize) return {};
+			if (keys.GetPublic ()->ToBuffer (bytes + header, identitySize) != identitySize) return { };
 			memcpy (bytes + header + identitySize, delegation.data (), delegationSize);
 		}
 		htobe16buf (bytes + 18, flags);
 		htobe16buf (bytes + 20, static_cast<uint16_t> (fin->len - header));
-		if (!keys.SignVerified ({ bytes, fin->len }, { bytes + fin->len - signatureSize, signatureSize }))
-			return {};
+		if (!keys.SignVerified ({ bytes, fin->len }, { bytes + fin->len - signatureSize, signatureSize })) return { };
 		return fin;
 	}
 
@@ -2339,14 +2338,14 @@ namespace stream
 			uint8_t * optionsSize = packet + size; // set options size later
 			size += 2; // options size
 			if (!PayloadRoom (size, isOfflineSignature ? keys.GetPublic ()->GetFullLen () : 0,
-				isOfflineSignature ? keys.GetOfflineSignature ().size () : 0, keys.GetSignatureLen ())) return nullptr;
+					isOfflineSignature ? keys.GetOfflineSignature ().size () : 0, keys.GetSignatureLen ()))
+				return nullptr;
 			if (isOfflineSignature)
 			{
 				size_t identityLen = keys.GetPublic ()->GetFullLen ();
 				if (keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen) return nullptr;
 				size += identityLen; // from
-				const auto & offlineSignature
-					= keys.GetOfflineSignature ();
+				const auto & offlineSignature = keys.GetOfflineSignature ();
 				memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
 				size += offlineSignature.size (); // offline signature
 			}
@@ -2355,9 +2354,7 @@ namespace stream
 			memset (signature, 0, signatureLen);
 			size += signatureLen;
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize));
-			if (!keys.SignVerified (
-					{ packet, size }, { signature, signatureLen }))
-				return nullptr;
+			if (!keys.SignVerified ({ packet, size }, { signature, signatureLen })) return nullptr;
 		}
 		p->len = size;
 		return pending.release ();
@@ -2562,9 +2559,8 @@ namespace stream
 			std::vector<i2p::tunnel::TunnelMessageBlock> msgs;
 			for (const auto & it : packets)
 			{
-				auto msg = m_LocalDestination.CreateDataMessage (
-					it->GetBuffer (), it->GetLength (), m_Port.load (std::memory_order_relaxed),
-					!m_RoutingSession->IsRatchets (), it->IsSYN (), replyPort);
+				auto msg = m_LocalDestination.CreateDataMessage (it->GetBuffer (), it->GetLength (),
+					m_Port.load (std::memory_order_relaxed), !m_RoutingSession->IsRatchets (), it->IsSYN (), replyPort);
 				if (msg) msg = m_RoutingSession->WrapSingleMessage (msg);
 				if (!msg)
 				{
@@ -3137,7 +3133,7 @@ namespace stream
 		}
 		auto & hint = m_PathEstimates[key];
 		if (hint.tunnel.lock () != stream.m_CurrentOutboundTunnel || hint.lease.lock () != stream.m_CurrentRemoteLease)
-			hint = {};
+			hint = { };
 		hint.tunnel = stream.m_CurrentOutboundTunnel;
 		hint.lease = stream.m_CurrentRemoteLease;
 		hint.Observe (stream.GetRTT (), static_cast<int> (std::min<double> (stream.m_Jitter, INITIAL_RTT)),
@@ -3462,9 +3458,9 @@ namespace stream
 		return true;
 	}
 
-	StreamingDestination::SynAdmissionDecision StreamingDestination::DecideSynAdmissionDetail (
-		uint32_t receiveStreamID, i2p::garlic::ECIESX25519AEADRatchetSession * from,
-		const std::optional<i2p::data::IdentHash> & peerIdentity, const i2p::data::Tag<32> * throttleKey)
+	StreamingDestination::SynAdmissionDecision StreamingDestination::DecideSynAdmissionDetail (uint32_t receiveStreamID,
+		i2p::garlic::ECIESX25519AEADRatchetSession * from, const std::optional<i2p::data::IdentHash> & peerIdentity,
+		const i2p::data::Tag<32> * throttleKey)
 	{
 		SynAdmissionDecision decision;
 		// Order matters: the cheap local checks run before the connection
@@ -3506,13 +3502,13 @@ namespace stream
 					if (m_AccessPolicy)
 					{
 						accessListActive = m_AccessPolicy->accessListEnabled;
-						blacklistActive = blacklistActive || m_AccessPolicy->blacklistEnabled
-							|| m_AccessPolicy->denyAll;
+						blacklistActive
+							= blacklistActive || m_AccessPolicy->blacklistEnabled || m_AccessPolicy->denyAll;
 					}
 				}
-				denied = accessListActive ? StreamRejectionReason::eAccessListDenied
-										  : (blacklistActive ? StreamRejectionReason::eBlackListDenied
-															 : StreamRejectionReason::eNone);
+				denied = accessListActive
+					? StreamRejectionReason::eAccessListDenied
+					: (blacklistActive ? StreamRejectionReason::eBlackListDenied : StreamRejectionReason::eNone);
 			}
 			if (denied != StreamRejectionReason::eNone)
 			{
@@ -3660,8 +3656,7 @@ namespace stream
 			}
 		}
 		decision.admission = (*predicate) (*peer, m_LocalPort);
-		if (decision.admission != StreamAdmission::eAllow)
-			decision.reason = StreamRejectionReason::eFilterDenied;
+		if (decision.admission != StreamAdmission::eAllow) decision.reason = StreamRejectionReason::eFilterDenied;
 		return decision;
 	}
 
@@ -3695,8 +3690,7 @@ namespace stream
 		if (action != StreamAdmission::eAllow)
 		{
 			auto effective = GetEffectiveRejectionPolicy ();
-			const bool predicateAction
-				= action == StreamAdmission::eDrop || action == StreamAdmission::eReset;
+			const bool predicateAction = action == StreamAdmission::eDrop || action == StreamAdmission::eReset;
 			if (effective.httpEnabled)
 				action = effective.action;
 			else if (effective.actionOverride && predicateAction && action == effective.action)
@@ -3758,45 +3752,44 @@ namespace stream
 		std::string BuildJava429Response (uint32_t retryAfter)
 		{
 			std::string response = "HTTP/1.1 429 Denied\r\n"
-				"Content-Type: text/html; charset=iso-8859-1\r\n"
-				"Cache-Control: no-cache\r\n"
-				"Connection: close\r\n";
-			if (retryAfter > 0)
-				response += "Retry-After: " + std::to_string (retryAfter) + "\r\n";
+								   "Content-Type: text/html; charset=iso-8859-1\r\n"
+								   "Cache-Control: no-cache\r\n"
+								   "Connection: close\r\n";
+			if (retryAfter > 0) response += "Retry-After: " + std::to_string (retryAfter) + "\r\n";
 			response += "\r\n"
-				"<html><head><title>429 Denied</title></head>"
-				"<body><h3>429 Denied</h3>"
-				"<p>Denied due to excessive requests. Please try again later."
-				"</body></html>";
+						"<html><head><title>429 Denied</title></head>"
+						"<body><h3>429 Denied</h3>"
+						"<p>Denied due to excessive requests. Please try again later."
+						"</body></html>";
 			return response;
 		}
 
 		std::string BuildLocal503Response (uint32_t retryAfter)
 		{
 			std::string response = "HTTP/1.1 503 Service Unavailable\r\n"
-				"Content-Type: text/html; charset=iso-8859-1\r\n"
-				"Cache-Control: no-cache\r\n"
-				"Connection: close\r\n";
-			if (retryAfter > 0)
-				response += "Retry-After: " + std::to_string (retryAfter) + "\r\n";
+								   "Content-Type: text/html; charset=iso-8859-1\r\n"
+								   "Cache-Control: no-cache\r\n"
+								   "Connection: close\r\n";
+			if (retryAfter > 0) response += "Retry-After: " + std::to_string (retryAfter) + "\r\n";
 			response += "\r\n"
-				"<html><head><title>503 Service Unavailable</title></head>"
-				"<body><h3>503 Service Unavailable</h3>"
-				"<p>This I2P service is unavailable. It may be down or undergoing maintenance. "
-				"Please try again later.</p></body></html>";
+						"<html><head><title>503 Service Unavailable</title></head>"
+						"<body><h3>503 Service Unavailable</h3>"
+						"<p>This I2P service is unavailable. It may be down or undergoing maintenance. "
+						"Please try again later.</p></body></html>";
 			return response;
 		}
 	} // namespace
 
-	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejection (Stream & stream, Packet & syn,
-		uint16_t port, const HTTPRejectionPredicate & allow, const HTTPRejectionConfig & config,
-		uint32_t retryAfter)
+	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejection (Stream & stream, Packet & syn, uint16_t port,
+		const HTTPRejectionPredicate & allow, const HTTPRejectionConfig & config, uint32_t retryAfter)
 	{
-		if (!allow || port == 443 || port == 22 || !ValidatePacket (&syn) || syn.offset ||
-			!syn.IsSYN () || syn.GetSeqn () || syn.GetSendStreamID () || !syn.GetReceiveStreamID ()) return nullptr;
+		if (!allow || port == 443 || port == 22 || !ValidatePacket (&syn) || syn.offset || !syn.IsSYN ()
+			|| syn.GetSeqn () || syn.GetSendStreamID () || !syn.GetReceiveStreamID ())
+			return nullptr;
 		const auto flags = syn.GetFlags ();
-		if ((flags & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET | PACKET_FLAG_ECHO))
-			|| !(flags & PACKET_FLAG_FROM_INCLUDED) || !(flags & PACKET_FLAG_SIGNATURE_INCLUDED)) return nullptr;
+		if ((flags & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET | PACKET_FLAG_ECHO)) || !(flags & PACKET_FLAG_FROM_INCLUDED)
+			|| !(flags & PACKET_FLAG_SIGNATURE_INCLUDED))
+			return nullptr;
 		if (syn.GetNACKCount () == 8 && memcmp (syn.GetNACKs (), m_Owner->GetIdentHash (), 32)) return nullptr;
 		// No ACK timer, SYNACK, stream registry or upstream accept.
 		stream.m_Status.store (eStreamStatusReset);
@@ -3810,16 +3803,13 @@ namespace stream
 		const std::string * response = &generated;
 		switch (config.kind)
 		{
-		case HTTPRejectionConfig::Kind::e429:
-			generated = BuildJava429Response (retryAfter);
-			break;
-		case HTTPRejectionConfig::Kind::e503:
-			generated = BuildLocal503Response (retryAfter);
-			break;
+		case HTTPRejectionConfig::Kind::e429: generated = BuildJava429Response (retryAfter); break;
+		case HTTPRejectionConfig::Kind::e503: generated = BuildLocal503Response (retryAfter); break;
 		case HTTPRejectionConfig::Kind::eCustom:
 			if (config.custom.empty () || config.custom.size () > MAX_HTTP_REJECTION_RESPONSE_SIZE
 				|| (!config.custom.starts_with ("HTTP/1.1 ") && !config.custom.starts_with ("HTTP/1.0 "))
-				|| config.custom.find ("\r\n\r\n") == std::string::npos) return nullptr;
+				|| config.custom.find ("\r\n\r\n") == std::string::npos)
+				return nullptr;
 			response = &config.custom;
 			break;
 		default: return nullptr;
@@ -3839,8 +3829,8 @@ namespace stream
 		std::memset (buf, 0, 22);
 		htobe32buf (buf, stream.m_SendStreamID);
 		htobe32buf (buf + 4, stream.m_RecvStreamID);
-		uint16_t replyFlags = PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_CLOSE
-			| PACKET_FLAG_FROM_INCLUDED | PACKET_FLAG_SIGNATURE_INCLUDED;
+		uint16_t replyFlags
+			= PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_CLOSE | PACKET_FLAG_FROM_INCLUDED | PACKET_FLAG_SIGNATURE_INCLUDED;
 		if (keys.IsOfflineSignature ()) replyFlags |= PACKET_FLAG_OFFLINE_SIGNATURE;
 		htobe16buf (buf + 18, replyFlags);
 		const auto options = identityLen + offline.size () + signatureLen;
@@ -3855,8 +3845,8 @@ namespace stream
 		return reply;
 	}
 
-	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
-		const HTTPRejectionPredicate & allow, bool unavailable, uint32_t retryAfter)
+	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejectionForTesting (
+		Packet & syn, uint16_t port, const HTTPRejectionPredicate & allow, bool unavailable, uint32_t retryAfter)
 	{
 		HTTPRejectionConfig config;
 		config.kind = unavailable ? HTTPRejectionConfig::Kind::e503 : HTTPRejectionConfig::Kind::e429;
@@ -3871,8 +3861,8 @@ namespace stream
 	}
 
 	void StreamingDestination::RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason,
-		StreamRejectionReason rejectionReason, uint32_t retryAfter, bool dropOverLimit,
-		StreamAdmission filterAction, RejectionOutcome * outcome)
+		StreamRejectionReason rejectionReason, uint32_t retryAfter, bool dropOverLimit, StreamAdmission filterAction,
+		RejectionOutcome * outcome)
 	{
 		std::unique_ptr<Packet> pending (packet);
 		LogSynRejection (reason, receiveStreamID);
@@ -3954,7 +3944,8 @@ namespace stream
 				allow = *effective.allow;
 			else
 				allow = [] (const i2p::data::IdentHash &, uint16_t) { return true; };
-			if (auto reply = BuildHTTPRejection (*stream, *pending, m_LastToPort, allow, effective.httpConfig, retryAfter))
+			if (auto reply
+				= BuildHTTPRejection (*stream, *pending, m_LastToPort, allow, effective.httpConfig, retryAfter))
 			{
 				RememberRecentlyClosed (receiveStreamID);
 				if (outcome)
@@ -3976,14 +3967,14 @@ namespace stream
 		RejectSynWithReset (pending.release (), receiveStreamID);
 	}
 
-	void StreamingDestination::RejectSynForTesting (Packet & syn, uint32_t receiveStreamID,
-		uint32_t retryAfter, bool dropOverLimit)
+	void StreamingDestination::RejectSynForTesting (
+		Packet & syn, uint32_t receiveStreamID, uint32_t retryAfter, bool dropOverLimit)
 	{
 		auto * packet = NewPacket ();
 		*packet = syn;
 		packet->from = nullptr;
-		RejectSyn (packet, receiveStreamID, "test rejection", StreamRejectionReason::eThrottled, retryAfter,
-			dropOverLimit);
+		RejectSyn (
+			packet, receiveStreamID, "test rejection", StreamRejectionReason::eThrottled, retryAfter, dropOverLimit);
 	}
 
 	RejectionOutcome StreamingDestination::RejectSynWithReasonForTesting (Packet & syn, uint32_t receiveStreamID,
@@ -3993,8 +3984,8 @@ namespace stream
 		*packet = syn;
 		packet->from = nullptr;
 		RejectionOutcome outcome;
-		RejectSyn (packet, receiveStreamID, "test rejection", reason, retryAfter, dropOverLimit, filterAction,
-			&outcome);
+		RejectSyn (
+			packet, receiveStreamID, "test rejection", reason, retryAfter, dropOverLimit, filterAction, &outcome);
 		return outcome;
 	}
 
@@ -4426,8 +4417,8 @@ namespace stream
 						decision.retryAfter);
 					return;
 				case SynAdmission::eBacklogFull:
-					RejectSyn (pending.release (), receiveStreamID, "pending incoming backlog full",
-						decision.reason, decision.retryAfter);
+					RejectSyn (pending.release (), receiveStreamID, "pending incoming backlog full", decision.reason,
+						decision.retryAfter);
 					return;
 				case SynAdmission::eThrottled:
 					RejectSyn (pending.release (), receiveStreamID, "connection throttle", decision.reason,
@@ -4557,16 +4548,15 @@ namespace stream
 		return s;
 	}
 
-	StreamingDestination::ProbeHandle StreamingDestination::Probe (
-		std::shared_ptr<const i2p::data::LeaseSet> remote, std::span<const uint8_t> echo,
-		std::chrono::milliseconds timeout, ProbeHandler handler)
+	StreamingDestination::ProbeHandle StreamingDestination::Probe (std::shared_ptr<const i2p::data::LeaseSet> remote,
+		std::span<const uint8_t> echo, std::chrono::milliseconds timeout, ProbeHandler handler)
 	{
 		if (!m_Started.load () || !remote || !remote->GetIdentity () || !handler || echo.size () > 32
 			|| timeout.count () <= 0 || timeout > std::chrono::minutes (1) || m_Probes.size () >= 64)
-			return {};
+			return { };
 		auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this (), remote, 0);
 		const auto id = stream->GetRecvStreamID ();
-		if (!id || m_Probes.contains (id)) return {};
+		if (!id || m_Probes.contains (id)) return { };
 		auto state = std::make_shared<PendingProbe> (m_Owner->GetService ());
 		state->handler = std::move (handler);
 		state->peer = remote->GetIdentHash ();
@@ -4577,12 +4567,12 @@ namespace stream
 		m_Probes.emplace (id, state);
 		try
 		{
-			state->timer.async_wait ([weak = weak_from_this (), id, token = state->token]
-				(const boost::system::error_code & ec)
-			{
-				if (!ec)
-					if (auto owner = weak.lock ()) owner->FinishProbe (id, token, false);
-			});
+			state->timer.async_wait (
+				[weak = weak_from_this (), id, token = state->token] (const boost::system::error_code & ec)
+				{
+					if (!ec)
+						if (auto owner = weak.lock ()) owner->FinishProbe (id, token, false);
+				});
 			if (stream->SendPing (echo)) return state->token;
 		}
 		catch (...)
@@ -4591,7 +4581,7 @@ namespace stream
 			throw;
 		}
 		m_Probes.erase (id);
-		return {};
+		return { };
 	}
 
 	void StreamingDestination::CancelProbe (const ProbeHandle & handle)
@@ -4604,14 +4594,15 @@ namespace stream
 			}
 	}
 
-	void StreamingDestination::MatchProbe (uint32_t id, const i2p::data::IdentHash * peer,
-		std::span<const uint8_t> echo)
+	void StreamingDestination::MatchProbe (
+		uint32_t id, const i2p::data::IdentHash * peer, std::span<const uint8_t> echo)
 	{
 		auto it = m_Probes.find (id);
 		if (it == m_Probes.end ()) return;
 		auto state = it->second;
 		if ((peer && *peer != state->peer) || echo.size () != state->reply.size
-			|| !std::equal (echo.begin (), echo.end (), state->reply.echo.begin ())) return;
+			|| !std::equal (echo.begin (), echo.end (), state->reply.echo.begin ()))
+			return;
 		FinishProbe (id, state->token, true);
 	}
 
@@ -4625,10 +4616,15 @@ namespace stream
 		state->reply.elapsed = std::chrono::duration_cast<std::chrono::milliseconds> (now - state->start);
 		try
 		{
-			if (matched && m_Started.load () && now < state->timer.expiry ()) state->handler (state->reply);
-			else state->handler (std::nullopt);
+			if (matched && m_Started.load () && now < state->timer.expiry ())
+				state->handler (state->reply);
+			else
+				state->handler (std::nullopt);
 		}
-		catch (...) { LogPrint (eLogError, "Streaming: Probe callback failed"); }
+		catch (...)
+		{
+			LogPrint (eLogError, "Streaming: Probe callback failed");
+		}
 	}
 
 	void StreamingDestination::SendPing (
@@ -4675,7 +4671,8 @@ namespace stream
 			const auto id = stream.GetRecvStreamID ();
 			const auto live = m_Streams.find (id);
 			if (live == m_Streams.end () || live->second.get () != &stream
-				|| m_FinalExchanges.size () >= MAX_RECENTLY_CLOSED_STREAMS) return;
+				|| m_FinalExchanges.size () >= MAX_RECENTLY_CLOSED_STREAMS)
+				return;
 			ArmFinal (state);
 			m_FinalExchanges.emplace (id, std::move (state));
 		}
@@ -4692,13 +4689,14 @@ namespace stream
 		if (state->retries && !state->confirmed)
 			next = std::min (next, FinalExchange::Clock::now () + std::chrono::milliseconds (INITIAL_RTO));
 		state->timer.expires_at (next);
-		state->timer.async_wait ([weak = weak_from_this (), ticket = std::weak_ptr<FinalExchange> (state)]
-			(const boost::system::error_code & ec)
-		{
-			auto owner = weak.lock ();
-			auto current = ticket.lock ();
-			if (!ec && owner && current) owner->TickFinal (current, FinalExchange::Clock::now ());
-		});
+		state->timer.async_wait (
+			[weak = weak_from_this (), ticket = std::weak_ptr<FinalExchange> (state)] (
+				const boost::system::error_code & ec)
+			{
+				auto owner = weak.lock ();
+				auto current = ticket.lock ();
+				if (!ec && owner && current) owner->TickFinal (current, FinalExchange::Clock::now ());
+			});
 	}
 
 	std::shared_ptr<Stream> StreamingDestination::FinalSender (const FinalExchange & state)
@@ -4733,7 +4731,10 @@ namespace stream
 			}
 			const bool retry = !state->confirmed && state->retries > 0;
 			if (retry) --state->retries;
-			try { ArmFinal (state); }
+			try
+			{
+				ArmFinal (state);
+			}
 			catch (...)
 			{
 				m_FinalExchanges.erase (found);
@@ -4805,7 +4806,8 @@ namespace stream
 	{
 		std::lock_guard<std::mutex> lock (m_StreamsMutex);
 		if (!stream->GetRecvStreamID () || (incomingID && !*incomingID)
-			|| m_FinalExchanges.contains (stream->GetRecvStreamID ())) throw RegistrationError { };
+			|| m_FinalExchanges.contains (stream->GetRecvStreamID ()))
+			throw RegistrationError { };
 		auto [position, inserted] = m_Streams.emplace (stream->GetRecvStreamID (), stream);
 		if (!inserted) throw RegistrationError { };
 		try
@@ -4958,9 +4960,8 @@ namespace stream
 		return m_AcceptorToken;
 	}
 
-	void StreamingDestination::ApplyAcceptorPolicyLocked (
-		std::shared_ptr<const AdmissionPredicate> admission, bool authenticateAdmission,
-		std::shared_ptr<const HTTPRejectionPredicate> http, HTTPRejectionConfig config,
+	void StreamingDestination::ApplyAcceptorPolicyLocked (std::shared_ptr<const AdmissionPredicate> admission,
+		bool authenticateAdmission, std::shared_ptr<const HTTPRejectionPredicate> http, HTTPRejectionConfig config,
 		std::optional<StreamAdmission> rejectionAction)
 	{
 		m_AdmissionPredicate = std::move (admission);
@@ -4985,11 +4986,9 @@ namespace stream
 		// Prepare copies before locking: allocation or copy failure
 		// leaves the installed owner and policy untouched.
 		std::shared_ptr<const AdmissionPredicate> admission;
-		if (policy.admission)
-			admission = std::make_shared<const AdmissionPredicate> (policy.admission);
+		if (policy.admission) admission = std::make_shared<const AdmissionPredicate> (policy.admission);
 		std::shared_ptr<const HTTPRejectionPredicate> http;
-		if (policy.httpAllow)
-			http = std::make_shared<const HTTPRejectionPredicate> (policy.httpAllow);
+		if (policy.httpAllow) http = std::make_shared<const HTTPRejectionPredicate> (policy.httpAllow);
 		HTTPRejectionConfig config (policy.httpConfig);
 		std::lock_guard<std::mutex> lock (m_AcceptorMutex);
 		if (!m_Acceptor || m_AcceptorToken != token) return false;
@@ -5009,11 +5008,9 @@ namespace stream
 		Acceptor prepared (acceptor);
 		const AcceptorToken token = prepared ? AllocateAcceptorToken () : 0;
 		std::shared_ptr<const AdmissionPredicate> admission;
-		if (policy.admission)
-			admission = std::make_shared<const AdmissionPredicate> (policy.admission);
+		if (policy.admission) admission = std::make_shared<const AdmissionPredicate> (policy.admission);
 		std::shared_ptr<const HTTPRejectionPredicate> http;
-		if (policy.httpAllow)
-			http = std::make_shared<const HTTPRejectionPredicate> (policy.httpAllow);
+		if (policy.httpAllow) http = std::make_shared<const HTTPRejectionPredicate> (policy.httpAllow);
 		HTTPRejectionConfig config (policy.httpConfig);
 		Acceptor replaced;
 		{
@@ -5369,9 +5366,8 @@ namespace stream
 			DeletePacket (pending.release ());
 	}
 
-	std::shared_ptr<I2NPMessage> StreamingDestination::CreateDataMessage (
-		const uint8_t * payload, size_t len, uint16_t toPort, bool checksum, bool gzip,
-		std::optional<uint16_t> replyPort)
+	std::shared_ptr<I2NPMessage> StreamingDestination::CreateDataMessage (const uint8_t * payload, size_t len,
+		uint16_t toPort, bool checksum, bool gzip, std::optional<uint16_t> replyPort)
 	{
 		// Apply the receive ceiling before compression or narrowing.
 		if (!payload || !len || len > MAX_PACKET_SIZE) return nullptr;

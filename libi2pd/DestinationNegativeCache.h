@@ -84,8 +84,8 @@ namespace data
 
 		/// Store a canonical destination identity only when its identity
 		/// hash equals @a expectedIdentityHash.
-		bool RecordBadDestination (const IdentHash & expectedIdentityHash,
-			const uint8_t * identityBytes, size_t identityLen);
+		bool RecordBadDestination (
+			const IdentHash & expectedIdentityHash, const uint8_t * identityBytes, size_t identityLen);
 
 		/// Canonicalize and store a valid identity snapshot under its
 		/// identity hash. Invalid or zero-hash objects are rejected.
@@ -93,8 +93,7 @@ namespace data
 
 		/// Canonicalize and store a valid identity snapshot only when
 		/// its identity hash equals @a expectedIdentityHash.
-		bool RecordBadDestination (const IdentHash & expectedIdentityHash,
-			const IdentityEx & identity);
+		bool RecordBadDestination (const IdentHash & expectedIdentityHash, const IdentityEx & identity);
 
 		/// Return a copy of the retained identity, or nullopt. The copy
 		/// is for identity and error classification only and must never
@@ -136,8 +135,7 @@ namespace data
 		static bool IsWindowActive (const TransientEntry & entry, uint64_t nowMs) noexcept;
 		void PruneLocked (uint64_t nowMs);
 		void EvictOldestTransientLocked ();
-		bool StoreBadDestination (const IdentHash & identityHash,
-			std::shared_ptr<const IdentityEx> identity);
+		bool StoreBadDestination (const IdentHash & identityHash, std::shared_ptr<const IdentityEx> identity);
 
 		mutable std::mutex m_Mutex;
 		std::map<IdentHash, TransientEntry> m_Transient;

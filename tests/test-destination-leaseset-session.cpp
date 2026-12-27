@@ -54,7 +54,8 @@ struct LeaseSetLookupTestAccess
 		auto prepare = [&] (uint32_t token, Message store, bool success)
 		{
 			std::lock_guard lock (destination.m_PublishMutex);
-			return destination.PreparePublication (token, std::move (store),
+			return destination.PreparePublication (
+				token, std::move (store),
 				[&] (Message input) -> Message
 				{
 					assert (input);
@@ -139,8 +140,8 @@ struct LeaseSetLookupTestAccess
 		destination.StopPublishing ();
 	}
 
-	static void CheckVerification (LeaseSetDestination & destination, const data::PrivateKeys & keys,
-		const std::vector<uint8_t> & payload)
+	static void CheckVerification (
+		LeaseSetDestination & destination, const data::PrivateKeys & keys, const std::vector<uint8_t> & payload)
 	{
 		using Phase = LeaseSetDestination::PublishPhase;
 		auto & service = destination.GetService ();
@@ -197,10 +198,7 @@ struct LeaseSetLookupTestAccess
 		destination.m_RemoteLeaseSetCapOverride = cap;
 	}
 
-	static void CleanupRemoteLeaseSets (LeaseSetDestination & destination)
-	{
-		destination.CleanupRemoteLeaseSets ();
-	}
+	static void CleanupRemoteLeaseSets (LeaseSetDestination & destination) { destination.CleanupRemoteLeaseSets (); }
 
 	static void Admit (
 		LeaseSetDestination & destination, const data::IdentHash & key, int & direct, int & meta, int & legacy)
@@ -279,8 +277,8 @@ int main ()
 	{
 		auto publisher = std::make_shared<DestinationFixture> (service, localKeys, true);
 		i2p::client::LeaseSetLookupTestAccess::CheckPublication (*publisher);
-		i2p::client::LeaseSetLookupTestAccess::CheckVerification (*publisher, localKeys,
-			MakeStore (localKeys, i2p::util::GetMillisecondsSinceEpoch () + 300000));
+		i2p::client::LeaseSetLookupTestAccess::CheckVerification (
+			*publisher, localKeys, MakeStore (localKeys, i2p::util::GetMillisecondsSinceEpoch () + 300000));
 	}
 	auto session = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (destination.get (), false);
 	const auto & remote = remoteKeys.GetPublic ()->GetIdentHash ();
@@ -329,8 +327,7 @@ int main ()
 	auto cached = destination->FindLeaseSet (remote);
 	assert (cached && cached->IsValid () && !cached->IsIncompatibleCrypto ());
 	auto unsolicitedReceipt = destination->GetRemoteLeaseSetReceipt (remote);
-	assert (unsolicitedReceipt && !unsolicitedReceipt->receivedAsPublished
-		&& !unsolicitedReceipt->receivedAsReply);
+	assert (unsolicitedReceipt && !unsolicitedReceipt->receivedAsPublished && !unsolicitedReceipt->receivedAsReply);
 	// A cached LeaseSet without a default streaming destination makes
 	// ClientDestination::CreateStream() return null; the embeddable API must
 	// propagate that failure instead of dereferencing the stream.
@@ -355,8 +352,7 @@ int main ()
 	auto successor = destination->FindLeaseSet (remote);
 	assert (successor && successor != cached && !successor->IsExpired ());
 	auto successorReceipt = destination->GetRemoteLeaseSetReceipt (remote);
-	assert (successorReceipt && !successorReceipt->receivedAsPublished
-		&& !successorReceipt->receivedAsReply);
+	assert (successorReceipt && !successorReceipt->receivedAsPublished && !successorReceipt->receivedAsReply);
 
 	// An equal valid store with a pending request merges RAR and completes
 	// the waiter with the existing cached LeaseSet.
@@ -377,8 +373,8 @@ int main ()
 
 	// An older valid store with a pending request also completes with the
 	// cached object and preserves its pointer.
-	auto olderKeys = PrivateKeys::CreateRandomKeys (
-		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto olderKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 	const auto olderIdent = olderKeys.GetPublic ()->GetIdentHash ();
 	auto olderCurrent = MakeStore (olderKeys, expires + 5000);
 	auto olderReplay = MakeStore (olderKeys, expires + 4000);
@@ -402,15 +398,14 @@ int main ()
 
 	// An invalid older candidate must not merge receipt flags or wrongly
 	// complete a pending request.
-	auto invalidKeys = PrivateKeys::CreateRandomKeys (
-		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto invalidKeys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 	const auto invalidIdent = invalidKeys.GetPublic ()->GetIdentHash ();
 	auto validForInvalid = MakeStore (invalidKeys, expires + 7000);
 	destination->Store (validForInvalid, nullptr);
 	auto validCached = destination->FindLeaseSet (invalidIdent);
 	auto invalidBefore = destination->GetRemoteLeaseSetReceipt (invalidIdent);
-	assert (validCached && invalidBefore && !invalidBefore->receivedAsPublished
-		&& !invalidBefore->receivedAsReply);
+	assert (validCached && invalidBefore && !invalidBefore->receivedAsPublished && !invalidBefore->receivedAsReply);
 	int invalidCompletions = 0;
 	std::shared_ptr<LeaseSet> invalidReply;
 	i2p::client::LeaseSetLookupTestAccess::AdmitWithCompletion (*destination, invalidIdent,
@@ -433,20 +428,19 @@ int main ()
 	assert (invalidCompletions == 1 && invalidReply && invalidReply != validCached);
 	assert (!i2p::client::LeaseSetLookupTestAccess::HasPendingRequest (*destination, invalidIdent));
 	auto completionReceipt = destination->GetRemoteLeaseSetReceipt (invalidIdent);
-	assert (completionReceipt && !completionReceipt->receivedAsPublished
-		&& completionReceipt->receivedAsReply);
+	assert (completionReceipt && !completionReceipt->receivedAsPublished && completionReceipt->receivedAsReply);
 
 	// Client sub-DB cap trimming protects RAR entries even when they are
 	// the oldest, and leaves an all-RAR cache over a lowered cap.
 	{
 		auto capDest = std::make_shared<DestinationFixture> (service, localKeys, false);
 		i2p::client::LeaseSetLookupTestAccess::SetRemoteLeaseSetCap (*capDest, 2);
-		auto capKeysA = PrivateKeys::CreateRandomKeys (
-			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
-		auto capKeysB = PrivateKeys::CreateRandomKeys (
-			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
-		auto capKeysC = PrivateKeys::CreateRandomKeys (
-			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto capKeysA
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto capKeysB
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto capKeysC
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 		const auto capIdentA = capKeysA.GetPublic ()->GetIdentHash ();
 		const auto capIdentB = capKeysB.GetPublic ()->GetIdentHash ();
 		const auto capIdentC = capKeysC.GetPublic ()->GetIdentHash ();
@@ -482,10 +476,10 @@ int main ()
 
 		auto allRarDest = std::make_shared<DestinationFixture> (service, localKeys, false);
 		i2p::client::LeaseSetLookupTestAccess::SetRemoteLeaseSetCap (*allRarDest, 2);
-		auto allRarKeysD = PrivateKeys::CreateRandomKeys (
-			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
-		auto allRarKeysE = PrivateKeys::CreateRandomKeys (
-			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto allRarKeysD
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto allRarKeysE
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 		const auto allRarIdentD = allRarKeysD.GetPublic ()->GetIdentHash ();
 		const auto allRarIdentE = allRarKeysE.GetPublic ()->GetIdentHash ();
 		int allRarDone = 0;
@@ -520,8 +514,8 @@ int main ()
 	{
 		boost::asio::io_context stoppedService;
 		stoppedService.stop ();
-		auto stoppedKeys = PrivateKeys::CreateRandomKeys (
-			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+		auto stoppedKeys
+			= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 		auto stopped = std::make_shared<DestinationFixture> (stoppedService, stoppedKeys, false);
 		int requestCompletions = 0;
 		const bool posted = stopped->RequestDestination (remote,
