@@ -41,7 +41,7 @@ on:
 
 permissions:
   contents: read
-  actions: read
+  actions: read  # Download the Debian package artifacts for piuparts.
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
