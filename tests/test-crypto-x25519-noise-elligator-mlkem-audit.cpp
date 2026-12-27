@@ -841,10 +841,8 @@ void TestMLKEM ()
 		// lengths that do not match the wire contract.
 		std::array<uint8_t, 32> spanShared1 { }, spanShared2 { };
 		std::vector<uint8_t> spanCiphertext (keys->GetCTLen ());
-		assert (encapsulator->Encaps (
-			std::span<uint8_t> (spanCiphertext), std::span<uint8_t> (spanShared1)));
-		assert (keys->Decaps (
-			std::span<const uint8_t> (spanCiphertext), std::span<uint8_t> (spanShared2)));
+		assert (encapsulator->Encaps (std::span<uint8_t> (spanCiphertext), std::span<uint8_t> (spanShared1)));
+		assert (keys->Decaps (std::span<const uint8_t> (spanCiphertext), std::span<uint8_t> (spanShared2)));
 		assert (spanShared1 == spanShared2);
 		assert (!IsAllZero (spanShared1.data (), spanShared1.size ()));
 		std::vector<uint8_t> shortCiphertext (keys->GetCTLen () - 1);
@@ -853,12 +851,10 @@ void TestMLKEM ()
 		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
 		std::array<uint8_t, 16> shortShared { };
 		shortShared.fill (0xAA);
-		assert (!encapsulator->Encaps (
-			std::span<uint8_t> (spanCiphertext), std::span<uint8_t> (shortShared)));
+		assert (!encapsulator->Encaps (std::span<uint8_t> (spanCiphertext), std::span<uint8_t> (shortShared)));
 		assert (IsAllZero (shortShared.data (), shortShared.size ()));
 		spanShared1.fill (0xAA);
-		assert (!keys->Decaps (
-			std::span<const uint8_t> (shortCiphertext), std::span<uint8_t> (spanShared1)));
+		assert (!keys->Decaps (std::span<const uint8_t> (shortCiphertext), std::span<uint8_t> (spanShared1)));
 		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
 		spanShared1.fill (0xAA);
 		assert (!keys->Decaps (nullptr, spanShared1.data ()));

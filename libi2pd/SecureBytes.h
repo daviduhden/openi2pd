@@ -103,8 +103,16 @@ public:
 
 	reference operator[] (std::size_t index) noexcept { return m_Data[index]; }
 	const_reference operator[] (std::size_t index) const noexcept { return m_Data[index]; }
-	reference at (std::size_t index) { CheckIndex (index); return m_Data[index]; }
-	const_reference at (std::size_t index) const { CheckIndex (index); return m_Data[index]; }
+	reference at (std::size_t index)
+	{
+		CheckIndex (index);
+		return m_Data[index];
+	}
+	const_reference at (std::size_t index) const
+	{
+		CheckIndex (index);
+		return m_Data[index];
+	}
 
 	/// Borrowed view of the logical bytes; empty for an empty buffer.
 	std::span<const uint8_t> view () const noexcept
@@ -127,10 +135,7 @@ public:
 	/// capacity is cleansed before the old allocation is released.
 	void assign (const uint8_t * data, std::size_t count) { AssignRaw (data, count); }
 	void assign (std::size_t count, uint8_t value) { AssignFill (count, value); }
-	void assign (std::string_view text)
-	{
-		AssignRaw (reinterpret_cast<const uint8_t *> (text.data ()), text.size ());
-	}
+	void assign (std::string_view text) { AssignRaw (reinterpret_cast<const uint8_t *> (text.data ()), text.size ()); }
 	template <typename InputIt>
 		requires std::forward_iterator<InputIt>
 	void assign (InputIt first, InputIt last)
@@ -230,8 +235,7 @@ public:
 
 	bool equals (std::span<const uint8_t> other) const noexcept
 	{
-		return m_Size == other.size ()
-			&& (!m_Size || std::memcmp (m_Data.get (), other.data (), m_Size) == 0);
+		return m_Size == other.size () && (!m_Size || std::memcmp (m_Data.get (), other.data (), m_Size) == 0);
 	}
 	friend bool operator== (const SecureBytes & lhs, const SecureBytes & rhs) noexcept
 	{
@@ -260,7 +264,7 @@ private:
 	static std::unique_ptr<uint8_t[]> AllocateZeroed (std::size_t count)
 	{
 		if (!count) return { };
-		return std::unique_ptr<uint8_t[]> (new uint8_t[count] ());
+		return std::unique_ptr<uint8_t[]> (new uint8_t[count]());
 	}
 	static void NotifyWipe (const uint8_t * data, std::size_t capacity) noexcept
 	{
@@ -300,8 +304,7 @@ private:
 		m_Size = count;
 		m_Capacity = count;
 	}
-	template <typename InputIt>
-	void AssignRange (InputIt first, InputIt last)
+	template <typename InputIt> void AssignRange (InputIt first, InputIt last)
 	{
 		if (first == last)
 		{
@@ -355,8 +358,7 @@ private:
 		}
 		auto fresh = AllocateZeroed (count);
 		if (m_Size) std::memcpy (fresh.get (), m_Data.get (), m_Size);
-		if (value != 0 && count > m_Size)
-			std::memset (fresh.get () + m_Size, value, count - m_Size);
+		if (value != 0 && count > m_Size) std::memset (fresh.get () + m_Size, value, count - m_Size);
 		WipeAndRelease ();
 		m_Data = std::move (fresh);
 		m_Size = count;
@@ -396,8 +398,7 @@ private:
 template <typename Allocator>
 bool operator== (const SecureBytes & lhs, const std::vector<uint8_t, Allocator> & rhs) noexcept
 {
-	return lhs.size () == rhs.size ()
-		&& (!lhs.size () || std::memcmp (lhs.data (), rhs.data (), lhs.size ()) == 0);
+	return lhs.size () == rhs.size () && (!lhs.size () || std::memcmp (lhs.data (), rhs.data (), lhs.size ()) == 0);
 }
 
 template <typename Allocator>

@@ -78,8 +78,7 @@ std::string Base64 (std::string_view bytes)
 // Independent implementation of Java Blinding.generateAlpha() plus
 // public-key blinding for the expected key. The date is exactly eight
 // ASCII bytes, followed by the UTF-8 secret bytes only when present.
-std::array<uint8_t, 32> ReferenceBlindedKey (
-	const IdentityEx & identity, const char * date, std::string_view secret)
+std::array<uint8_t, 32> ReferenceBlindedKey (const IdentityEx & identity, const char * date, std::string_view secret)
 {
 	const uint8_t * publicKey = identity.GetSigningPublicKeyBuffer ();
 	const size_t publicKeyLen = identity.GetSigningPublicKeyLen ();
@@ -90,8 +89,7 @@ std::array<uint8_t, 32> ReferenceBlindedKey (
 	static constexpr char label[] = "I2PGenerateAlpha";
 	input.insert (input.end (), label, label + sizeof (label) - 1);
 	input.insert (input.end (), publicKey, publicKey + publicKeyLen);
-	const uint8_t typeBytes[4]
-		= { (uint8_t)(stA >> 8), (uint8_t)stA, (uint8_t)(stA1 >> 8), (uint8_t)stA1 };
+	const uint8_t typeBytes[4] = { (uint8_t)(stA >> 8), (uint8_t)stA, (uint8_t)(stA1 >> 8), (uint8_t)stA1 };
 	input.insert (input.end (), typeBytes, typeBytes + sizeof (typeBytes));
 	uint8_t salt[32];
 	SHA256 (input.data (), input.size (), salt);
@@ -121,8 +119,8 @@ IdentHash ReferenceStoreHash (const std::array<uint8_t, 32> & blinded)
 	return hash;
 }
 
-void AssertStoreHashMatchesReference (const BlindedPublicKey & key, const IdentityEx & identity,
-	const char * date, std::string_view secret)
+void AssertStoreHashMatchesReference (
+	const BlindedPublicKey & key, const IdentityEx & identity, const char * date, std::string_view secret)
 {
 	const auto expectedKey = ReferenceBlindedKey (identity, date, secret);
 	uint8_t actualKey[32] { };
@@ -329,13 +327,13 @@ void TestEncryptedLeaseSetSecret ()
 	LocalLeaseSet2::EncryptionKeys sections { encryptionKey };
 	const auto nowMs = i2p::util::GetMillisecondsSinceEpoch ();
 	const auto now = static_cast<uint32_t> (nowMs / 1000);
-	char date[9] {};
+	char date[9] { };
 	i2p::util::GetDateString (now, date);
 	auto tunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
 	tunnel->SetCreationTime (now);
 	std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { tunnel };
-	auto inner = std::make_shared<LocalLeaseSet2> (
-		NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, tunnels, true, now);
+	auto inner
+		= std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, tunnels, true, now);
 	assert (inner->GetBuffer () && inner->GetBufferLen ());
 
 	LocalEncryptedLeaseSet2 withSecret (
@@ -353,8 +351,8 @@ void TestEncryptedLeaseSetSecret ()
 	LeaseSet2 parsed (withSecret.GetBuffer (), withSecret.GetBufferLen (),
 		std::make_shared<BlindedPublicKey> (identity, false, secret));
 	assert (parsed.IsValid ());
-	LeaseSet2 withoutSecret (withSecret.GetBuffer (), withSecret.GetBufferLen (),
-		std::make_shared<BlindedPublicKey> (identity));
+	LeaseSet2 withoutSecret (
+		withSecret.GetBuffer (), withSecret.GetBufferLen (), std::make_shared<BlindedPublicKey> (identity));
 	assert (!withoutSecret.IsValid ());
 
 	// The I2CP constructor takes the session secret and derives the same
@@ -422,20 +420,19 @@ void TestI2CPAuthSecretSeparation ()
 
 	// HostReply result distinguishes missing secret, missing auth key and
 	// both missing, matching Java LookupDestJob/HostReplyMessage.
-	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthNone, false, false, false, false)
-		== eI2CPHostReplySuccess);
+	assert (
+		GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthNone, false, false, false, false) == eI2CPHostReplySuccess);
 	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthNone, false, false, true, false)
 		== eI2CPHostReplySecretRequired);
 	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthDH, true, false, false, false)
 		== eI2CPHostReplyKeyRequired);
 	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthDH, true, false, true, false)
 		== eI2CPHostReplySecretAndKeyRequired);
-	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthDH, true, false, true, true)
-		== eI2CPHostReplyKeyRequired);
+	assert (
+		GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthDH, true, false, true, true) == eI2CPHostReplyKeyRequired);
 	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthDH, true, true, true, false)
 		== eI2CPHostReplySecretRequired);
-	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthPSK, true, true, true, true)
-		== eI2CPHostReplySuccess);
+	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthPSK, true, true, true, true) == eI2CPHostReplySuccess);
 	assert (GetI2CPHostReplyResultForBlinding (2, false, true, false, true) == eI2CPHostReplyFailure);
 	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthNone, true, false, false, false)
 		== eI2CPHostReplyKeyRequired);
@@ -450,12 +447,11 @@ void TestI2CPAuthSecretSeparation ()
 		== eI2CPBlindingInfoOk);
 	assert (emptyInfo.hasSecret && emptyInfo.secret.empty ());
 	assert (GetI2CPBlindingAuthSecret (emptyInfo) == auth);
-	assert (GetI2CPHostReplyResultForBlinding (
-				emptyInfo.authType, true, GetI2CPBlindingAuthSecret (emptyInfo).size () == 32, emptyInfo.hasSecret,
-				!emptyInfo.secret.empty ())
+	assert (GetI2CPHostReplyResultForBlinding (emptyInfo.authType, true,
+				GetI2CPBlindingAuthSecret (emptyInfo).size () == 32, emptyInfo.hasSecret, !emptyInfo.secret.empty ())
 		== eI2CPHostReplySecretRequired);
-	assert (GetI2CPHostReplyResultForBlinding (eI2CPBlindingAuthPSK, true, false, emptyInfo.hasSecret,
-				!emptyInfo.secret.empty ())
+	assert (GetI2CPHostReplyResultForBlinding (
+				eI2CPBlindingAuthPSK, true, false, emptyInfo.hasSecret, !emptyInfo.secret.empty ())
 		== eI2CPHostReplySecretAndKeyRequired);
 
 	// Destructive copy/move of secret-bearing records still wipes the

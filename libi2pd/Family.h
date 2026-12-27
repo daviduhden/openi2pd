@@ -35,7 +35,7 @@ namespace data
 	{
 		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> pkey { nullptr, EVP_PKEY_free };
 		FamilyID id = 0;
-		TrustEntry trust {};
+		TrustEntry trust { };
 		bool localIssuer = false;
 	};
 
@@ -62,8 +62,8 @@ namespace data
 		TrustInventory GetTrustInventory () const;
 		/// Classify an untrusted RouterInfo family claim without
 		/// weakening the compatibility semantics of VerifyFamily().
-		FamilyVerificationStatus ClassifyFamily (const std::string & family,
-			const IdentHash & ident, std::string_view signature) const;
+		FamilyVerificationStatus ClassifyFamily (
+			const std::string & family, const IdentHash & ident, std::string_view signature) const;
 		bool VerifyFamily (const std::string & family, const IdentHash & ident, std::string_view signature,
 			const char * key = nullptr) const;
 		FamilyID GetFamilyID (const std::string & family) const;
@@ -87,8 +87,8 @@ namespace data
 	/// Returns an empty string on any failure. No private export.
 	/// A supplied pin must match before signing. On success
 	/// observed receives the public certificate fingerprint.
-	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident,
-		std::string_view pin = {}, std::string * observed = nullptr);
+	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident, std::string_view pin = { },
+		std::string * observed = nullptr);
 }
 }
 

@@ -42,8 +42,7 @@ struct RatchetSessionKeyTestAccess
 		session.m_SessionCreatedTimestamp.store (timestampSeconds, std::memory_order_relaxed);
 		session.m_LastActivityTimestamp.store (timestampSeconds, std::memory_order_relaxed);
 		// Local send-activity deadlines use monotonic milliseconds.
-		session.m_LastSentTimestamp.store (
-			i2p::util::GetMonotonicMilliseconds (), std::memory_order_relaxed);
+		session.m_LastSentTimestamp.store (i2p::util::GetMonotonicMilliseconds (), std::memory_order_relaxed);
 	}
 	static void AddPendingAck (
 		ECIESX25519AEADRatchetSession & session, uint16_t tagsetID, int index, uint64_t timestampMs)
@@ -57,8 +56,7 @@ struct RatchetSessionKeyTestAccess
 		return session.m_AckRequests.size ();
 	}
 	static uint64_t MonotonicNow () { return i2p::util::GetMonotonicMilliseconds (); }
-	static bool CheckExpiredAt (
-		ECIESX25519AEADRatchetSession & session, uint64_t tsSeconds, uint64_t monotonicMs)
+	static bool CheckExpiredAt (ECIESX25519AEADRatchetSession & session, uint64_t tsSeconds, uint64_t monotonicMs)
 	{
 		return session.CheckExpiredImpl (tsSeconds, monotonicMs);
 	}
@@ -86,8 +84,8 @@ struct RatchetSessionKeyTestAccess
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		return session.m_AckRequestNumAttempts;
 	}
-	static void SetAckRequestState (ECIESX25519AEADRatchetSession & session, uint32_t msgID, int attempts,
-		uint64_t lastSendTimeMs)
+	static void SetAckRequestState (
+		ECIESX25519AEADRatchetSession & session, uint32_t msgID, int attempts, uint64_t lastSendTimeMs)
 	{
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		session.m_AckRequestMsgID = msgID;
@@ -98,8 +96,8 @@ struct RatchetSessionKeyTestAccess
 	{
 		session.m_SendTagsetExhausted.store (exhausted, std::memory_order_release);
 	}
-	static void SetEphemeralKeys (ECIESX25519AEADRatchetSession & session,
-		std::shared_ptr<i2p::crypto::X25519Keys> keys)
+	static void SetEphemeralKeys (
+		ECIESX25519AEADRatchetSession & session, std::shared_ptr<i2p::crypto::X25519Keys> keys)
 	{
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		session.m_EphemeralKeys = std::move (keys);
@@ -167,8 +165,7 @@ struct RatchetSessionKeyTestAccess
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		return session.WrapPayload (payload.data (), payload.size ());
 	}
-	static void SetTagsetExpiration (
-		i2p::garlic::ReceiveRatchetTagSet & tagset, uint64_t expirationTimestamp)
+	static void SetTagsetExpiration (i2p::garlic::ReceiveRatchetTagSet & tagset, uint64_t expirationTimestamp)
 	{
 		tagset.m_ExpirationTimestamp.store (expirationTimestamp, std::memory_order_release);
 	}
@@ -180,8 +177,7 @@ struct RatchetSessionKeyTestAccess
 	{
 		return session.m_NextInboundTagsetReceiveTime.load (std::memory_order_acquire);
 	}
-	static void SetNextInboundReceiveTime (
-		ECIESX25519AEADRatchetSession & session, uint64_t seconds)
+	static void SetNextInboundReceiveTime (ECIESX25519AEADRatchetSession & session, uint64_t seconds)
 	{
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		session.m_NextInboundTagsetReceiveTime.store (seconds, std::memory_order_release);
@@ -196,15 +192,13 @@ struct RatchetSessionKeyTestAccess
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		session.ResetInboundRatchetState ();
 	}
-	static std::shared_ptr<i2p::garlic::RatchetTagSet> SendTagset (
-		const ECIESX25519AEADRatchetSession & session)
+	static std::shared_ptr<i2p::garlic::RatchetTagSet> SendTagset (const ECIESX25519AEADRatchetSession & session)
 	{
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		return session.m_SendTagset;
 	}
 	static std::shared_ptr<i2p::garlic::RatchetTagSet> SwapSendTagset (
-		ECIESX25519AEADRatchetSession & session,
-		std::shared_ptr<i2p::garlic::RatchetTagSet> tagset)
+		ECIESX25519AEADRatchetSession & session, std::shared_ptr<i2p::garlic::RatchetTagSet> tagset)
 	{
 		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
 		auto previous = std::move (session.m_SendTagset);
@@ -572,8 +566,7 @@ void InteropLoop (CryptoKeyType type, const char * label)
 		using Access = i2p::garlic::RatchetSessionKeyTestAccess;
 		Access::MakeActive (*alice.session, now);
 		const uint64_t monotonic = 1000000000ULL;
-		const uint64_t timeoutMs
-			= i2p::garlic::ECIESX25519_INBOUND_ACK_OBLIGATION_TIMEOUT * 1000ULL;
+		const uint64_t timeoutMs = i2p::garlic::ECIESX25519_INBOUND_ACK_OBLIGATION_TIMEOUT * 1000ULL;
 		Access::AddPendingAck (*alice.session, 1, 2, monotonic - timeoutMs - 1);
 		Access::AddPendingAck (*alice.session, 1, 3, monotonic);
 		assert (Access::PendingAckCount (*alice.session) == 2);
@@ -758,8 +751,7 @@ void CheckAckObligationTimeout ()
 {
 	const auto type = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
 	using Access = i2p::garlic::RatchetSessionKeyTestAccess;
-	const uint64_t timeoutMs
-		= i2p::garlic::ECIESX25519_INBOUND_ACK_OBLIGATION_TIMEOUT * 1000ULL;
+	const uint64_t timeoutMs = i2p::garlic::ECIESX25519_INBOUND_ACK_OBLIGATION_TIMEOUT * 1000ULL;
 
 	Peer alice = MakePeer (type);
 	Peer bob = MakePeer (type);
@@ -834,9 +826,8 @@ void CheckAckCommitTransaction ()
 		assert (Access::AckRequestMsgID (*alice.session) == 0);
 		assert (Access::AckRequestNumAttempts (*alice.session) == 0);
 
-		std::vector<std::shared_ptr<const i2p::I2NPMessage>> batch {
-			MakeDataMessage ({ 0x25 }, 0x13000004), MakeDataMessage ({ 0x26 }, 0x13000005)
-		};
+		std::vector<std::shared_ptr<const i2p::I2NPMessage>> batch { MakeDataMessage ({ 0x25 }, 0x13000004),
+			MakeDataMessage ({ 0x26 }, 0x13000005) };
 		auto failedBatch = alice.session->WrapMultipleMessages (batch);
 		assert (failedBatch.size () == 2);
 		for (const auto & msg : failedBatch) assert (!msg);
@@ -870,8 +861,7 @@ void CheckAckCommitTransaction ()
 	{
 		Peer alice = MakePeer (type);
 		Peer bob = MakePeer (type);
-		auto session
-			= std::make_shared<ECIESX25519AEADRatchetSession> (alice.destination.get (), false);
+		auto session = std::make_shared<ECIESX25519AEADRatchetSession> (alice.destination.get (), false);
 		session->SetDestination (bob.destination->GetIdentHash ());
 		const uint64_t oldSent = 4711;
 		Access::SetLastSentTimestamp (*session, oldSent);
@@ -963,7 +953,7 @@ void CheckTagCleanupContracts ()
 					tagset->SetTrimBehind (i % 64);
 					tagset->Expire ();
 					uint8_t key[32] = { };
-					(void) tagset->GetSymmKey (i % 64, key);
+					(void)tagset->GetSymmKey (i % 64, key);
 					tagset->DeleteSymmKey ((i * 7) % 64);
 				}
 			});
@@ -974,8 +964,8 @@ void CheckTagCleanupContracts ()
 				for (int i = 0; i < 64; ++i)
 				{
 					const auto now = i2p::util::GetSecondsSinceEpoch ();
-					(void) tagset->IsExpired (now);
-					(void) tagset->IsIndexExpired (i % 64);
+					(void)tagset->IsExpired (now);
+					(void)tagset->IsIndexExpired (i % 64);
 					destination.CleanupExpiredTags ();
 				}
 			});
@@ -1124,10 +1114,8 @@ void CheckTypedSessionKeyRoutingAndCleanup ()
 	active4->SetDestination (destination.GetIdentity ()->GetIdentHash ());
 	i2p::garlic::RatchetSessionKeyTestAccess::MakeActive (*active4, now);
 	destination.AddECIESx25519Session (key4, active4);
-	auto routing4 = std::make_shared<TestRoutingDestination> (
-		destination.GetIdentity (), staticKey.data (), x25519);
-	auto routing6 = std::make_shared<TestRoutingDestination> (
-		destination.GetIdentity (), staticKey.data (), hybrid);
+	auto routing4 = std::make_shared<TestRoutingDestination> (destination.GetIdentity (), staticKey.data (), x25519);
+	auto routing6 = std::make_shared<TestRoutingDestination> (destination.GetIdentity (), staticKey.data (), hybrid);
 	assert (destination.GetRoutingSession (routing4, true) == active4);
 	assert (destination.GetRoutingSession (routing6, true) == active6);
 }
@@ -1294,7 +1282,7 @@ void CheckRemoteStaticKeySnapshot ()
 				// One Matches*() call is locked as a unit. Two calls against
 				// the two valid keys can legitimately straddle a transition,
 				// so the deterministic phase above pins the exact predicate.
-				(void) session->MatchesRemoteStaticKey (keyX);
+				(void)session->MatchesRemoteStaticKey (keyX);
 			}
 		});
 	start.store (true, std::memory_order_release);
@@ -1374,8 +1362,7 @@ void CompleteExistingSession (Peer & alice, Peer & bob, uint32_t & msgID)
 	bob.destination->ClearReceived ();
 }
 
-void AppendNextKeyBlock (
-	std::vector<uint8_t> & payload, uint8_t flag, uint16_t keyID, const uint8_t * key)
+void AppendNextKeyBlock (std::vector<uint8_t> & payload, uint8_t flag, uint16_t keyID, const uint8_t * key)
 {
 	const bool hasKey = flag & i2p::garlic::ECIESX25519_NEXT_KEY_KEY_PRESENT_FLAG;
 	const uint16_t size = hasKey ? 35 : 3;
@@ -1606,8 +1593,7 @@ void CheckNextKeyPendingReplacement ()
 	assert (alice.destination->Received ().back ().payload == std::vector<uint8_t> { 0x90 });
 	alice.destination->ClearReceived ();
 	assert (alice.session->GetSendTagsetID () == 1);
-	auto oldPendingMessage
-		= alice.session->WrapSingleMessage (MakeDataMessage ({ 0x91 }, ++msgID));
+	auto oldPendingMessage = alice.session->WrapSingleMessage (MakeDataMessage ({ 0x91 }, ++msgID));
 	assert (oldPendingMessage);
 	auto id1 = Access::SwapSendTagset (*alice.session, oldSend);
 	assert (id1 && id1->GetTagSetID () == 1);
@@ -1682,8 +1668,7 @@ void CheckNextKeyPendingReplacement ()
 	assert (alice.session->GetSendTagsetID () == 2);
 
 	// First new tag promotes the pending set and clears timestamp.
-	auto promotedMessage
-		= alice.session->WrapSingleMessage (MakeDataMessage ({ 0xb0 }, ++msgID));
+	auto promotedMessage = alice.session->WrapSingleMessage (MakeDataMessage ({ 0xb0 }, ++msgID));
 	assert (promotedMessage);
 	bob.destination->ProcessGarlicMessage (promotedMessage);
 	assert (bob.destination->Received ().back ().payload == std::vector<uint8_t> { 0xb0 });

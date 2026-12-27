@@ -133,11 +133,10 @@ namespace data
 		// Prove that a private RSA key signs and that the supplied
 		// verifier (configured for the Java byte[] DigestInfo mode)
 		// accepts the result before installing the signer.
-		bool ValidateRSASigningKeyPair (
-			const i2p::crypto::Signer & signer, const i2p::crypto::Verifier & verifier)
+		bool ValidateRSASigningKeyPair (const i2p::crypto::Signer & signer, const i2p::crypto::Verifier & verifier)
 		{
-			static constexpr uint8_t probe[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'r', 's', 'a', '-',
-				'k', 'e', 'y', '-', 'p', 'a', 'i', 'r' };
+			static constexpr uint8_t probe[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'r', 's', 'a', '-', 'k',
+				'e', 'y', '-', 'p', 'a', 'i', 'r' };
 			std::array<uint8_t, 512> proof { };
 			const bool ok = signer.Sign (probe, sizeof (probe), proof.data ())
 				&& verifier.Verify (probe, sizeof (probe), proof.data ());
@@ -599,8 +598,8 @@ namespace data
 		return false;
 	}
 
-	bool IdentityEx::Verify (const uint8_t * buf, size_t len, const uint8_t * signature,
-		i2p::crypto::RSASignatureMode rsaMode) const
+	bool IdentityEx::Verify (
+		const uint8_t * buf, size_t len, const uint8_t * signature, i2p::crypto::RSASignatureMode rsaMode) const
 	{
 		if (!m_Verifier) return false;
 		if (!IsRSA ()) return m_Verifier->Verify (buf, len, signature);
@@ -725,8 +724,7 @@ namespace data
 		if (!m_Verifier)
 		{
 			std::unique_ptr<i2p::crypto::Verifier> verifier (CreateVerifier (GetSigningKeyType ()));
-			if (verifier && ConfigureVerifier (*verifier))
-				m_Verifier = std::move (verifier);
+			if (verifier && ConfigureVerifier (*verifier)) m_Verifier = std::move (verifier);
 		}
 	}
 
@@ -803,8 +801,8 @@ namespace data
 		{
 			const uint8_t * key = buf + offset;
 			SigningKeyType transientSigType = bufbe16toh (key + 4);
-			std::unique_ptr<i2p::crypto::Verifier> transientVerifier (IdentityEx::CreateVerifier (
-				transientSigType, i2p::crypto::RSASignatureMode::DigestInfo));
+			std::unique_ptr<i2p::crypto::Verifier> transientVerifier (
+				IdentityEx::CreateVerifier (transientSigType, i2p::crypto::RSASignatureMode::DigestInfo));
 			if (!transientVerifier) break;
 			size_t signedLen = OFFLINE_SIGNATURE_HEADER_LENGTH + transientVerifier->GetPublicKeyLen ();
 			size_t offlineSignatureLen = signedLen + blindedVerifier->GetSignatureLen ();
@@ -988,8 +986,7 @@ namespace data
 			ret += keyLen;
 			auto offlineSignatureLen = m_Public->GetSignatureLen ();
 			if (ret > len || offlineSignatureLen > len - ret) return 0;
-			if (!m_Public->Verify (
-					offlineInfo, keyLen + 6, buf + ret, i2p::crypto::RSASignatureMode::DigestInfo))
+			if (!m_Public->Verify (offlineInfo, keyLen + 6, buf + ret, i2p::crypto::RSASignatureMode::DigestInfo))
 			{
 				LogPrint (eLogError, "Identity: Offline signature verification failed");
 				return 0;
@@ -1033,8 +1030,7 @@ namespace data
 	bool PrivateKeys::LoadRouterEncryptionPrefix (std::span<const uint8_t> prefix)
 	{
 		constexpr size_t identityBytes = DEFAULT_IDENTITY_SIZE + 4;
-		if (m_Public || m_Signer || !m_SigningPrivateKey.empty () || prefix.size () != identityBytes + 32)
-			return false;
+		if (m_Public || m_Signer || !m_SigningPrivateKey.empty () || prefix.size () != identityBytes + 32) return false;
 		auto pub = std::make_shared<IdentityEx> ();
 		if (pub->FromBuffer (prefix.data (), identityBytes) != identityBytes
 			|| pub->GetSigningKeyType () != SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
@@ -1128,14 +1124,13 @@ namespace data
 	{
 		if (!m_Public || !m_Public->m_Verifier || !m_Signer)
 			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
-		if (IsOfflineSignature ())
-			return SignTransient (*m_Signer, m_OfflineSignature.view (), message, signature);
+		if (IsOfflineSignature ()) return SignTransient (*m_Signer, m_OfflineSignature.view (), message, signature);
 		if (m_Public->IsRSA ())
 		{
 			// RSA production signatures use Java's byte[] DigestInfo mode
 			// and must not be accepted in the raw prehashed encoding.
-			std::unique_ptr<i2p::crypto::Verifier> verifier (IdentityEx::CreateVerifier (
-				m_Public->GetSigningKeyType (), i2p::crypto::RSASignatureMode::DigestInfo));
+			std::unique_ptr<i2p::crypto::Verifier> verifier (
+				IdentityEx::CreateVerifier (m_Public->GetSigningKeyType (), i2p::crypto::RSASignatureMode::DigestInfo));
 			if (!verifier || !m_Public->ConfigureVerifier (*verifier))
 				return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
 			return m_Signer->SignVerified (message, signature, *verifier);
@@ -1156,31 +1151,33 @@ namespace data
 	uint32_t PrivateKeys::OfflineExpiration () const noexcept
 	{
 		return IsOfflineSignature () && m_OfflineSignature.size () >= OFFLINE_SIGNATURE_HEADER_LENGTH
-			? bufbe32toh (m_OfflineSignature.data ()) : 0;
+			? bufbe32toh (m_OfflineSignature.data ())
+			: 0;
 	}
 
 	std::shared_ptr<const PrivateKeys> PrivateKeys::RenewOffline (const PrivateKeys & other, uint64_t now) const
 	{
 		const auto expires = other.OfflineExpiration ();
-		if (!m_Public || !other.m_Public || !OfflineExpiration () || expires <= now
-			|| expires <= OfflineExpiration () || m_Public->GetIdentHash () != other.m_Public->GetIdentHash ())
-			return {};
+		if (!m_Public || !other.m_Public || !OfflineExpiration () || expires <= now || expires <= OfflineExpiration ()
+			|| m_Public->GetIdentHash () != other.m_Public->GetIdentHash ())
+			return { };
 		const auto & block = other.m_OfflineSignature;
 		const auto length = GetPrivateKeyLen ();
 		if (!length || length > sizeof (m_PrivateKey) || length != other.GetPrivateKeyLen ()
-			|| CRYPTO_memcmp (m_PrivateKey, other.m_PrivateKey, length) != 0) return {};
+			|| CRYPTO_memcmp (m_PrivateKey, other.m_PrivateKey, length) != 0)
+			return { };
 		const auto signature = m_Public->GetSignatureLen ();
 		if (!signature || signature >= block.size () || block.size () - signature <= OFFLINE_SIGNATURE_HEADER_LENGTH
 			|| !m_Public->Verify (block.data (), block.size () - signature, block.data () + block.size () - signature,
 				i2p::crypto::RSASignatureMode::DigestInfo))
-			return {};
+			return { };
 		auto candidate = std::make_shared<PrivateKeys> (other);
 		candidate->m_Public = m_Public;
 		std::memcpy (candidate->m_PrivateKey, m_PrivateKey, sizeof (m_PrivateKey));
 		// A valid authorization does not prove that the private
 		// transient in the file corresponds to its delegated key.
 		std::vector<uint8_t> proof (candidate->GetSignatureLen ());
-		if (!candidate->SignVerified (block, proof)) return {};
+		if (!candidate->SignVerified (block, proof)) return { };
 		return candidate;
 	}
 
@@ -1235,8 +1232,8 @@ namespace data
 			std::unique_ptr<i2p::crypto::Signer> signer (CreateSigner (keyType, m_SigningPrivateKey.data ()));
 			if (signer && IsRSAKeyType (keyType) && !IsOfflineSignature ())
 			{
-				std::unique_ptr<i2p::crypto::Verifier> verifier (IdentityEx::CreateVerifier (
-					keyType, i2p::crypto::RSASignatureMode::DigestInfo));
+				std::unique_ptr<i2p::crypto::Verifier> verifier (
+					IdentityEx::CreateVerifier (keyType, i2p::crypto::RSASignatureMode::DigestInfo));
 				if (!verifier || !m_Public->ConfigureVerifier (*verifier)
 					|| !ValidateRSASigningKeyPair (*signer, *verifier))
 				{

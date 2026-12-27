@@ -65,18 +65,15 @@ std::span<const uint8_t> Span (const std::array<uint8_t, 32> & key)
 	return std::span<const uint8_t> (key.data (), key.size ());
 }
 
-BlindedPublicKey RawKey (const KeyMaterial & material, uint8_t authType = 0,
-	std::string_view secret = { })
+BlindedPublicKey RawKey (const KeyMaterial & material, uint8_t authType = 0, std::string_view secret = { })
 {
-	return BlindedPublicKey (material.type, Span (material.publicKey),
-		authType != BLIND_CACHE_AUTH_NONE, secret);
+	return BlindedPublicKey (material.type, Span (material.publicKey), authType != BLIND_CACHE_AUTH_NONE, secret);
 }
 
 std::array<uint8_t, 32> MakeAuthKey (uint8_t seed)
 {
 	std::array<uint8_t, 32> key { };
-	for (size_t i = 0; i < key.size (); ++i)
-		key[i] = static_cast<uint8_t> (seed + i);
+	for (size_t i = 0; i < key.size (); ++i) key[i] = static_cast<uint8_t> (seed + i);
 	return key;
 }
 
@@ -127,8 +124,7 @@ public:
 	bool HasFullWipe (size_t length) const
 	{
 		for (size_t i = 0; i < g_WipeCount; ++i)
-			if (g_Wipes[i].length == length && g_Wipes[i].allZero)
-				return true;
+			if (g_Wipes[i].length == length && g_Wipes[i].allZero) return true;
 		return false;
 	}
 };
@@ -162,13 +158,11 @@ void TestRawSigningKeyConstruction ()
 	assert (rawRed.RequiresClientAuth ());
 	assert (!rawRed.HasSecret () && !rawRed.RequiresSecret ());
 	assert (rawRed.ToB33 () == expectedRed.ToB33 ());
-	assert (rawRed.GetStoreHash ("20260101")
-		== expectedRed.GetStoreHash ("20260101"));
+	assert (rawRed.GetStoreHash ("20260101") == expectedRed.GetStoreHash ("20260101"));
 
 	// Unsupported signature types fail closed.
-	const SigningKeyType unsupported[] = { SIGNING_KEY_TYPE_DSA_SHA1,
-		SIGNING_KEY_TYPE_ECDSA_SHA256_P256,
-		SIGNING_KEY_TYPE_RSA_SHA256_2048 };
+	const SigningKeyType unsupported[]
+		= { SIGNING_KEY_TYPE_DSA_SHA1, SIGNING_KEY_TYPE_ECDSA_SHA256_P256, SIGNING_KEY_TYPE_RSA_SHA256_2048 };
 	for (SigningKeyType type : unsupported)
 	{
 		BlindedPublicKey invalid (type, Span (ed.publicKey));
@@ -180,14 +174,11 @@ void TestRawSigningKeyConstruction ()
 	// Wrong key lengths and null-backed spans fail closed.
 	std::array<uint8_t, 31> shortKey { };
 	std::array<uint8_t, 33> longKey { };
-	BlindedPublicKey shortRaw (ed.type,
-		std::span<const uint8_t> (shortKey.data (), shortKey.size ()));
+	BlindedPublicKey shortRaw (ed.type, std::span<const uint8_t> (shortKey.data (), shortKey.size ()));
 	assert (!shortRaw.IsValid ());
-	BlindedPublicKey longRaw (ed.type,
-		std::span<const uint8_t> (longKey.data (), longKey.size ()));
+	BlindedPublicKey longRaw (ed.type, std::span<const uint8_t> (longKey.data (), longKey.size ()));
 	assert (!longRaw.IsValid ());
-	BlindedPublicKey nullRaw (ed.type,
-		std::span<const uint8_t> (static_cast<const uint8_t *> (nullptr), 32));
+	BlindedPublicKey nullRaw (ed.type, std::span<const uint8_t> (static_cast<const uint8_t *> (nullptr), 32));
 	assert (!nullRaw.IsValid ());
 	assert (nullRaw.GetStoreHash ("20260101").IsZero ());
 
@@ -204,8 +195,7 @@ void TestRawSigningKeyConstruction ()
 	for (unsigned i = 0; i < 256; ++i)
 	{
 		offCurve[0] = static_cast<uint8_t> (i);
-		if (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ()))
-			break;
+		if (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ())) break;
 	}
 	assert (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ()));
 	BlindedPublicKey offCurveKey (ed.type, Span (offCurve));
@@ -226,14 +216,12 @@ void TestForwardDestinationAndReverseLookup ()
 	assert (cache.Rollover ("20260101"));
 	assert (cache.CurrentDate () == "20260101");
 	assert (cache.Capacity () == BlindCache::DEFAULT_MAX_ENTRIES);
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secret,
-		BLIND_CACHE_AUTH_PSK, Span (authKey),
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secret, BLIND_CACHE_AUTH_PSK, Span (authKey),
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, a.identity, 1000, 5000));
 	auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
 	assert (entry.has_value ());
 	assert (entry->unblindedKey.type == a.type);
-	assert (!memcmp (entry->unblindedKey.publicKey.data (), a.publicKey.data (),
-		a.publicKey.size ()));
+	assert (!memcmp (entry->unblindedKey.publicKey.data (), a.publicKey.data (), a.publicKey.size ()));
 	assert (entry->blindedSigType == SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
 	assert (entry->destination == a.identity);
 	assert (entry->destinationHash == a.identity->GetIdentHash ());
@@ -244,8 +232,7 @@ void TestForwardDestinationAndReverseLookup ()
 	assert (entry->date == 1000);
 	assert (entry->expiration == 5000);
 	assert (entry->derivationDate == "20260101");
-	const IdentHash expectedHash
-		= RawKey (a, BLIND_CACHE_AUTH_PSK, secret).GetStoreHash ("20260101");
+	const IdentHash expectedHash = RawKey (a, BLIND_CACHE_AUTH_PSK, secret).GetStoreHash ("20260101");
 	assert (!expectedHash.IsZero ());
 	assert (entry->blindedStoreHash == expectedHash);
 
@@ -285,20 +272,17 @@ void TestBlindedSigTypeSelection ()
 	assert (edEntry->blindedSigType == SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
 
 	// Explicit RedDSA selection is accepted.
-	assert (cache.AddOrUpdate (red.type, Span (red.publicKey), { },
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (red.type, Span (red.publicKey), { }, BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519));
 	auto redEntry = cache.GetBySigningKey (red.type, Span (red.publicKey));
 	assert (redEntry.has_value ());
 	assert (redEntry->blindedSigType == SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519);
 
 	// Unsupported custom blinded types are rejected without insertion.
-	assert (!cache.AddOrUpdate (other.type, Span (other.publicKey), { },
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519));
-	assert (!cache.AddOrUpdate (other.type, Span (other.publicKey), { },
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_DSA_SHA1));
+	assert (!cache.AddOrUpdate (other.type, Span (other.publicKey), { }, BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519));
+	assert (!cache.AddOrUpdate (other.type, Span (other.publicKey), { }, BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_DSA_SHA1));
 	assert (!cache.GetBySigningKey (other.type, Span (other.publicKey)));
 }
 
@@ -308,8 +292,7 @@ void TestUpdatePreservesDestination ()
 	const auto authKey = MakeAuthKey (0x51);
 	BlindCache cache;
 	assert (cache.Rollover ("20260101"));
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "first-secret",
-		BLIND_CACHE_AUTH_PSK, Span (authKey),
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "first-secret", BLIND_CACHE_AUTH_PSK, Span (authKey),
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, a.identity, 100, 200));
 	auto first = cache.GetBySigningKey (a.type, Span (a.publicKey));
 	assert (first.has_value ());
@@ -318,9 +301,8 @@ void TestUpdatePreservesDestination ()
 	// Updating key metadata without a destination preserves the existing
 	// destination/hash mapping and creation date; expiration is updated.
 	const std::string updatedSecret = "second-secret";
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), updatedSecret,
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 0, 300));
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), updatedSecret, BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 0, 300));
 	auto second = cache.GetBySigningKey (a.type, Span (a.publicKey));
 	assert (second.has_value ());
 	assert (second->destination == a.identity);
@@ -330,8 +312,7 @@ void TestUpdatePreservesDestination ()
 	assert (second->authKey.empty ());
 	assert (second->date == 100);
 	assert (second->expiration == 300);
-	const IdentHash newStoreHash
-		= RawKey (a, BLIND_CACHE_AUTH_NONE, updatedSecret).GetStoreHash ("20260101");
+	const IdentHash newStoreHash = RawKey (a, BLIND_CACHE_AUTH_NONE, updatedSecret).GetStoreHash ("20260101");
 	assert (newStoreHash != oldStoreHash);
 	assert (second->blindedStoreHash == newStoreHash);
 	assert (!cache.GetByBlindedStoreHash (oldStoreHash));
@@ -340,9 +321,8 @@ void TestUpdatePreservesDestination ()
 
 	// An explicit date updates the creation/update timestamp; expiration
 	// zero clears expiry.
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), updatedSecret,
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 400, 0));
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), updatedSecret, BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 400, 0));
 	auto third = cache.GetBySigningKey (a.type, Span (a.publicKey));
 	assert (third.has_value ());
 	assert (third->date == 400);
@@ -357,8 +337,7 @@ void TestSetBlindedDestination ()
 	BlindCache cache;
 	assert (cache.Rollover ("20260101"));
 	const std::string secret = "key-only-secret";
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secret,
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secret, BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 50, 0));
 
 	// No implicit creation when createIfMissing is false.
@@ -413,15 +392,12 @@ void TestDailyRollover ()
 	BlindCache cache;
 	assert (cache.Rollover ("20260101"));
 	const std::string secret = "roll-secret";
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secret,
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secret, BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, a.identity, 10, 0));
 	auto before = cache.GetBySigningKey (a.type, Span (a.publicKey));
 	assert (before.has_value ());
-	const IdentHash dayOneHash
-		= RawKey (a, BLIND_CACHE_AUTH_NONE, secret).GetStoreHash ("20260101");
-	const IdentHash dayTwoHash
-		= RawKey (a, BLIND_CACHE_AUTH_NONE, secret).GetStoreHash ("20260102");
+	const IdentHash dayOneHash = RawKey (a, BLIND_CACHE_AUTH_NONE, secret).GetStoreHash ("20260101");
+	const IdentHash dayTwoHash = RawKey (a, BLIND_CACHE_AUTH_NONE, secret).GetStoreHash ("20260102");
 	assert (dayOneHash != dayTwoHash);
 	assert (before->blindedStoreHash == dayOneHash);
 	assert (cache.GetByBlindedStoreHash (dayOneHash));
@@ -464,14 +440,11 @@ void TestRemovePruneClearAndCapacity ()
 	BlindCache cache (3);
 	assert (cache.Capacity () == 3);
 	assert (cache.Rollover ("20260101"));
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "a",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "a", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, a.identity, 1, 0));
-	assert (cache.AddOrUpdate (b.type, Span (b.publicKey), "b",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (b.type, Span (b.publicKey), "b", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, b.identity, 2, 100));
-	assert (cache.AddOrUpdate (c.type, Span (c.publicKey), "c",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (c.type, Span (c.publicKey), "c", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, c.identity, 3, 200));
 	assert (cache.Size () == 3);
 	auto bEntry = cache.GetBySigningKey (b.type, Span (b.publicKey));
@@ -483,9 +456,8 @@ void TestRemovePruneClearAndCapacity ()
 	const IdentHash cStoreHash = cEntry->blindedStoreHash;
 
 	// Updating an existing entry preserves its eviction order.
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "a-updated",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 0, 0));
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "a-updated", BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 0, 0));
 	auto updatedA = cache.GetBySigningKey (a.type, Span (a.publicKey));
 	assert (updatedA.has_value ());
 	assert (updatedA->date == 1);
@@ -493,8 +465,7 @@ void TestRemovePruneClearAndCapacity ()
 	const IdentHash updatedAStoreHash = updatedA->blindedStoreHash;
 
 	// Adding a fourth key evicts the oldest inserted entry (a).
-	assert (cache.AddOrUpdate (d.type, Span (d.publicKey), "d",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (d.type, Span (d.publicKey), "d", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, d.identity, 4, 0));
 	assert (cache.Size () == 3);
 	assert (!cache.GetBySigningKey (a.type, Span (a.publicKey)));
@@ -528,8 +499,7 @@ void TestRemovePruneClearAndCapacity ()
 	assert (!cache.GetBySigningKey (d.type, Span (d.publicKey)));
 
 	// Clear removes entries while preserving the active date.
-	assert (cache.AddOrUpdate (d.type, Span (d.publicKey), "d2",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (d.type, Span (d.publicKey), "d2", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, d.identity, 5, 0));
 	assert (cache.Size () == 1);
 	cache.Clear ();
@@ -554,25 +524,19 @@ void TestUnsupportedInputs ()
 	assert (cache.Rollover ("20260101"));
 	const std::string_view noSecret { };
 
-	assert (!cache.AddOrUpdate (SIGNING_KEY_TYPE_DSA_SHA1,
-		Span (a.publicKey)));
-	assert (!cache.AddOrUpdate (SIGNING_KEY_TYPE_ECDSA_SHA256_P256,
-		Span (a.publicKey)));
+	assert (!cache.AddOrUpdate (SIGNING_KEY_TYPE_DSA_SHA1, Span (a.publicKey)));
+	assert (!cache.AddOrUpdate (SIGNING_KEY_TYPE_ECDSA_SHA256_P256, Span (a.publicKey)));
 	std::array<uint8_t, 31> shortKey { };
 	std::array<uint8_t, 33> longKey { };
-	assert (!cache.AddOrUpdate (a.type,
-		std::span<const uint8_t> (shortKey.data (), shortKey.size ())));
-	assert (!cache.AddOrUpdate (a.type,
-		std::span<const uint8_t> (longKey.data (), longKey.size ())));
-	assert (!cache.AddOrUpdate (a.type,
-		std::span<const uint8_t> (static_cast<const uint8_t *> (nullptr), 32)));
+	assert (!cache.AddOrUpdate (a.type, std::span<const uint8_t> (shortKey.data (), shortKey.size ())));
+	assert (!cache.AddOrUpdate (a.type, std::span<const uint8_t> (longKey.data (), longKey.size ())));
+	assert (!cache.AddOrUpdate (a.type, std::span<const uint8_t> (static_cast<const uint8_t *> (nullptr), 32)));
 
 	std::array<uint8_t, 32> offCurve { };
 	for (unsigned i = 0; i < 256; ++i)
 	{
 		offCurve[0] = static_cast<uint8_t> (i);
-		if (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ()))
-			break;
+		if (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ())) break;
 	}
 	assert (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ()));
 	assert (!cache.AddOrUpdate (a.type, Span (offCurve)));
@@ -580,37 +544,27 @@ void TestUnsupportedInputs ()
 	const std::string oversized (MAX_BLINDING_SECRET_LENGTH + 1, 'x');
 	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), oversized));
 
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		static_cast<uint8_t> (2)));
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		static_cast<uint8_t> (4)));
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		BLIND_CACHE_AUTH_DH));
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		BLIND_CACHE_AUTH_PSK,
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, static_cast<uint8_t> (2)));
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, static_cast<uint8_t> (4)));
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, BLIND_CACHE_AUTH_DH));
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, BLIND_CACHE_AUTH_PSK,
 		std::span<const uint8_t> (authKey.data (), authKey.size () - 1)));
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		BLIND_CACHE_AUTH_NONE, Span (authKey)));
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519));
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, BLIND_CACHE_AUTH_NONE, Span (authKey)));
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519));
 
 	// Destination must match the signing key and be a valid IdentityEx.
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, other.identity));
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, other.identity));
 	auto invalidIdentity = std::make_shared<IdentityEx> ();
-	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret,
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, invalidIdentity));
+	assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), noSecret, BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, invalidIdentity));
 	assert (!cache.SetBlindedDestination (invalidIdentity, true));
 	std::shared_ptr<const IdentityEx> emptyIdentity;
 	assert (!cache.SetBlindedDestination (emptyIdentity, true));
 
-	assert (!cache.GetBySigningKey (SIGNING_KEY_TYPE_DSA_SHA1,
-		Span (a.publicKey)));
-	assert (!cache.GetBySigningKey (a.type,
-		std::span<const uint8_t> (shortKey.data (), shortKey.size ())));
+	assert (!cache.GetBySigningKey (SIGNING_KEY_TYPE_DSA_SHA1, Span (a.publicKey)));
+	assert (!cache.GetBySigningKey (a.type, std::span<const uint8_t> (shortKey.data (), shortKey.size ())));
 	assert (!cache.Remove (SIGNING_KEY_TYPE_DSA_SHA1, Span (a.publicKey)));
 	assert (!cache.Remove (BlindCacheKey { }));
 	assert (!cache.GetBySigningKey (*other.identity));
@@ -704,12 +658,10 @@ void TestSecretMarkerInvariants ()
 	// Replacing a non-empty secret with an empty marker clears the
 	// old reverse hash and secret bytes; replacing it again restores
 	// a marker with non-empty bytes and reverse lookup.
-	assert (cache.AddOrUpdate (d.type, Span (d.publicKey), "old-secret",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, d.identity, 1, 0));
+	assert (cache.AddOrUpdate (d.type, Span (d.publicKey), "old-secret", BLIND_CACHE_AUTH_NONE,
+		std::span<const uint8_t> { }, SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, d.identity, 1, 0));
 	auto dSecret = cache.GetBySigningKey (d.type, Span (d.publicKey));
-	assert (dSecret && dSecret->secretRequired
-		&& dSecret->secret.as_string_view () == "old-secret");
+	assert (dSecret && dSecret->secretRequired && dSecret->secret.as_string_view () == "old-secret");
 	const IdentHash oldHash = dSecret->blindedStoreHash;
 	assert (!oldHash.IsZero ());
 	BlindCacheUpdate dEmpty;
@@ -733,15 +685,13 @@ void TestSecretMarkerInvariants ()
 	assert (cache.AddOrUpdate (dNew));
 	auto dRestored = cache.GetBySigningKey (d.type, Span (d.publicKey));
 	assert (dRestored.has_value ());
-	assert (dRestored->secretRequired
-		&& dRestored->secret.as_string_view () == "new-secret");
+	assert (dRestored->secretRequired && dRestored->secret.as_string_view () == "new-secret");
 	assert (!dRestored->blindedStoreHash.IsZero ());
 	assert (cache.GetByBlindedStoreHash (dRestored->blindedStoreHash));
 
 	// Convenience overload sets the marker for non-empty secrets and
 	// accepts an explicit empty marker.
-	assert (cache.AddOrUpdate (e.type, Span (e.publicKey), { },
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (e.type, Span (e.publicKey), { }, BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 1, 0, true));
 	auto eEntry = cache.GetBySigningKey (e.type, Span (e.publicKey));
 	assert (eEntry && eEntry->secretRequired && eEntry->secret.empty ());
@@ -750,22 +700,19 @@ void TestSecretMarkerInvariants ()
 	BlindCacheUpdate oversized;
 	oversized.unblindedKey = { f.type, f.publicKey };
 	oversized.secretRequired = true;
-	oversized.secret.assign (
-		std::string (MAX_BLINDING_SECRET_LENGTH + 1, 'x'));
+	oversized.secret.assign (std::string (MAX_BLINDING_SECRET_LENGTH + 1, 'x'));
 	assert (!cache.AddOrUpdate (oversized));
 	std::array<uint8_t, 32> offCurve { };
 	for (unsigned i = 0; i < 256; ++i)
 	{
 		offCurve[0] = static_cast<uint8_t> (i);
-		if (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ()))
-			break;
+		if (!i2p::crypto::GetEd25519 ()->IsValidPublicKey (offCurve.data ())) break;
 	}
 	BlindCacheUpdate offCurveUpdate;
 	offCurveUpdate.unblindedKey = { f.type, offCurve };
 	offCurveUpdate.secretRequired = true;
 	assert (!cache.AddOrUpdate (offCurveUpdate));
-	assert (!cache.GetBySigningKey (f.type,
-		std::span<const uint8_t> (offCurve.data (), offCurve.size ())));
+	assert (!cache.GetBySigningKey (f.type, std::span<const uint8_t> (offCurve.data (), offCurve.size ())));
 	for (const auto & snapshot : cache.Snapshot ())
 	{
 		if (snapshot.unblindedKey == BlindCacheKey { b.type, b.publicKey })
@@ -782,13 +729,11 @@ void TestStateRevision ()
 	assert (cache.StateRevision () == 0);
 	assert (cache.Rollover ("20260101"));
 	assert (cache.StateRevision () == 0);
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r1",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r1", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 100, 200));
 	const uint64_t added = cache.StateRevision ();
 	assert (added == 1);
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r2",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r2", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 100, 200));
 	assert (cache.StateRevision () == added + 1);
 	assert (cache.Rollover ("20260102"));
@@ -806,8 +751,7 @@ void TestStateRevision ()
 	assert (cache.Prune (200) == 1);
 	assert (cache.StateRevision () == reattached + 1);
 	const uint64_t pruned = cache.StateRevision ();
-	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r3",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "r3", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, nullptr, 100, 0));
 	assert (cache.Remove (a.type, Span (a.publicKey)));
 	assert (cache.StateRevision () == pruned + 2);
@@ -867,8 +811,7 @@ std::string JoinFields (const std::vector<std::string> & fields)
 	return line;
 }
 
-std::string ReplaceField (const std::string & line, size_t index,
-	const std::string & value)
+std::string ReplaceField (const std::string & line, size_t index, const std::string & value)
 {
 	auto fields = SplitFields (line);
 	assert (fields.size () == 8);
@@ -885,10 +828,7 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	const auto authKey = MakeAuthKey (0x33);
 	const std::string secret = "codec-secret-\xC3\xA9";
 
-	auto populate = [] (BlindCache & cache)
-	{
-		assert (cache.Rollover ("20260101"));
-	};
+	auto populate = [] (BlindCache & cache) { assert (cache.Rollover ("20260101")); };
 	BlindCache source;
 	populate (source);
 	BlindCacheUpdate rich;
@@ -910,8 +850,7 @@ void TestPersistedCodecFormatAndRoundTrip ()
 
 	// A new update with date zero takes the current time. Only the
 	// persisted format treats zero as a literal creation timestamp.
-	auto serializeWithZeroDate = [&zeroDate] (const BlindCache & cache,
-		SecureBytes & output)
+	auto serializeWithZeroDate = [&zeroDate] (const BlindCache & cache, SecureBytes & output)
 	{
 		auto snapshot = cache.CapturePersistedSnapshot ();
 		for (auto & entry : snapshot.entries)
@@ -928,8 +867,7 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	assert (text.size () <= BlindCache::PERSISTED_MAX_FILE_SIZE);
 	const size_t firstNewline = text.find ('\n');
 	assert (firstNewline != std::string::npos);
-	assert (std::string_view (text).substr (0, firstNewline)
-		== BlindCache::PERSISTED_HEADER);
+	assert (std::string_view (text).substr (0, firstNewline) == BlindCache::PERSISTED_HEADER);
 	assert (text.ends_with ("\n"));
 	assert (text.find ('\r') == std::string::npos);
 	assert (text.find ("\n\n") == std::string::npos);
@@ -941,13 +879,11 @@ void TestPersistedCodecFormatAndRoundTrip ()
 		const size_t end = text.find ('\n', pos);
 		const size_t lineEnd = end == std::string::npos ? text.size () : end;
 		const std::string line = text.substr (pos, lineEnd - pos);
-		assert (!line.empty () && line.size ()
-			<= BlindCache::PERSISTED_MAX_LINE_LENGTH);
+		assert (!line.empty () && line.size () <= BlindCache::PERSISTED_MAX_LINE_LENGTH);
 		assert (line.front () != '#');
 		const auto fields = SplitFields (line);
 		assert (fields.size () == 8);
-		for (size_t i = 0; i < 4; ++i)
-			assert (!fields[i].empty ());
+		for (size_t i = 0; i < 4; ++i) assert (!fields[i].empty ());
 		assert (fields[4].size () == 44);
 		assert (lineCount < lines.size ());
 		lines[lineCount++] = line;
@@ -987,10 +923,9 @@ void TestPersistedCodecFormatAndRoundTrip ()
 			sawNegativeExpiration = true;
 			assert (fields[0] == "7" && fields[1] == "11");
 			assert (fields[2] == "3");
-			assert (fields[5] == ByteStreamToBase64 (
-				std::span<const uint8_t> (
-					reinterpret_cast<const uint8_t *> (secret.data ()),
-					secret.size ())));
+			assert (fields[5]
+				== ByteStreamToBase64 (
+					std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (secret.data ()), secret.size ())));
 			assert (fields[6].size () == 44);
 			assert (!fields[7].empty ());
 		}
@@ -1026,8 +961,7 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	assert (loadedRich->secret.as_string_view () == secret);
 	assert (loadedRich->authType == BLIND_CACHE_AUTH_PSK);
 	assert (loadedRich->authKey.equals (Span (authKey)));
-	assert (loadedRich->destination
-		&& loadedRich->destination->GetIdentHash () == a.identity->GetIdentHash ());
+	assert (loadedRich->destination && loadedRich->destination->GetIdentHash () == a.identity->GetIdentHash ());
 	assert (loadedRich->destinationHash == a.identity->GetIdentHash ());
 	assert (loadedRich->date == loadedNow);
 	assert (loadedRich->expiration == 1800000000);
@@ -1072,15 +1006,12 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	BlindCache empty;
 	SecureBytes headerOnly;
 	assert (empty.SerializePersisted (headerOnly));
-	const std::string expectedHeader
-		= std::string (BlindCache::PERSISTED_HEADER) + "\n";
+	const std::string expectedHeader = std::string (BlindCache::PERSISTED_HEADER) + "\n";
 	assert (headerOnly.as_string_view () == expectedHeader);
 	BlindCache cleared;
-	assert (cleared.AddOrUpdate (a.type, Span (a.publicKey), "old",
-		BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
+	assert (cleared.AddOrUpdate (a.type, Span (a.publicKey), "old", BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
 		SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519));
-	const auto emptyResult = cleared.LoadPersisted (
-		std::string_view (expectedHeader), loadedNow);
+	const auto emptyResult = cleared.LoadPersisted (std::string_view (expectedHeader), loadedNow);
 	assert (!emptyResult.rejected && emptyResult.loaded == 0);
 	assert (cleared.Size () == 0);
 }
@@ -1129,8 +1060,7 @@ void TestPersistedCodecValidationAndLimits ()
 	{
 		BlindCache cache;
 		assert (cache.Rollover ("20260101"));
-		const auto result = cache.LoadPersisted (
-			"# header\r\n" + base + "\r\n", now);
+		const auto result = cache.LoadPersisted ("# header\r\n" + base + "\r\n", now);
 		assert (!result.rejected && result.loaded == 1);
 		assert (result.malformed == 0 && result.expired == 0);
 		assert (cache.Size () == 1);
@@ -1193,11 +1123,10 @@ void TestPersistedCodecValidationAndLimits ()
 	// Auth key presence and exact 32-byte length.
 	{
 		const auto authBytes = MakeAuthKey (0x10);
-		const std::string authKey = ByteStreamToBase64 (
-			std::span<const uint8_t> (authBytes.data (), authBytes.size ()));
+		const std::string authKey
+			= ByteStreamToBase64 (std::span<const uint8_t> (authBytes.data (), authBytes.size ()));
 		assert (loadOne (ReplaceField (base, 2, "1")).malformed == 1);
-		assert (loadOne (ReplaceField (
-			ReplaceField (base, 2, "1"), 6, "AAAA")).malformed == 1);
+		assert (loadOne (ReplaceField (ReplaceField (base, 2, "1"), 6, "AAAA")).malformed == 1);
 		assert (loadOne (ReplaceField (base, 6, authKey)).malformed == 1);
 		auto withAuth = ReplaceField (ReplaceField (base, 2, "1"), 6, authKey);
 		{
@@ -1207,8 +1136,7 @@ void TestPersistedCodecValidationAndLimits ()
 			assert (!result.rejected && result.loaded == 1);
 			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
 			assert (entry && entry->authType == BLIND_CACHE_AUTH_DH);
-			assert (entry->authKey.equals (
-				std::span<const uint8_t> (authBytes.data (), authBytes.size ())));
+			assert (entry->authKey.equals (std::span<const uint8_t> (authBytes.data (), authBytes.size ())));
 		}
 		assert (loadOne (ReplaceField (withAuth, 2, "0")).malformed == 1);
 	}
@@ -1217,16 +1145,12 @@ void TestPersistedCodecValidationAndLimits ()
 	{
 		const std::string oversized (MAX_BLINDING_SECRET_LENGTH + 1, 's');
 		const std::string oversizedB64 = ByteStreamToBase64 (
-			std::span<const uint8_t> (
-				reinterpret_cast<const uint8_t *> (oversized.data ()),
-				oversized.size ()));
+			std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (oversized.data ()), oversized.size ()));
 		assert (loadOne (ReplaceField (base, 5, oversizedB64)).malformed == 1);
 		assert (loadOne (ReplaceField (base, 5, "%%%%")).malformed == 1);
 		const std::string secret = "codec-marker";
 		const std::string secretB64 = ByteStreamToBase64 (
-			std::span<const uint8_t> (
-				reinterpret_cast<const uint8_t *> (secret.data ()),
-				secret.size ()));
+			std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (secret.data ()), secret.size ()));
 		auto markedLine = ReplaceField (base, 5, secretB64);
 		BlindCache cache;
 		assert (cache.Rollover ("20260101"));
@@ -1244,8 +1168,7 @@ void TestPersistedCodecValidationAndLimits ()
 		{
 			BlindCache cache;
 			assert (cache.Rollover ("20260101"));
-			const auto result = cache.LoadPersisted (
-				ReplaceField (base, 3, "0"), now);
+			const auto result = cache.LoadPersisted (ReplaceField (base, 3, "0"), now);
 			assert (!result.rejected && result.loaded == 1);
 			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
 			assert (entry && entry->date == 0 && entry->expiration == 0);
@@ -1254,8 +1177,7 @@ void TestPersistedCodecValidationAndLimits ()
 		{
 			BlindCache cache;
 			assert (cache.Rollover ("20260101"));
-			const auto result = cache.LoadPersisted (
-				ReplaceField (base, 3, "1999"), now);
+			const auto result = cache.LoadPersisted (ReplaceField (base, 3, "1999"), now);
 			assert (!result.rejected && result.loaded == 1);
 			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
 			assert (entry && entry->date == 1 && entry->expiration == 0);
@@ -1265,8 +1187,7 @@ void TestPersistedCodecValidationAndLimits ()
 		{
 			BlindCache cache;
 			assert (cache.Rollover ("20260101"));
-			auto result = cache.LoadPersisted (
-				ReplaceField (base, 3, "-1000"), 1);
+			auto result = cache.LoadPersisted (ReplaceField (base, 3, "-1000"), 1);
 			assert (!result.rejected && result.loaded == 1);
 			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
 			assert (entry && entry->date == 1 && entry->expiration == 1);
@@ -1274,8 +1195,7 @@ void TestPersistedCodecValidationAndLimits ()
 		{
 			BlindCache cache;
 			assert (cache.Rollover ("20260101"));
-			auto result = cache.LoadPersisted (
-				ReplaceField (base, 3, "-1500"), 1);
+			auto result = cache.LoadPersisted (ReplaceField (base, 3, "-1500"), 1);
 			assert (!result.rejected && result.loaded == 1);
 			auto entry = cache.GetBySigningKey (a.type, Span (a.publicKey));
 			assert (entry && entry->date == 1 && entry->expiration == 2);
@@ -1283,22 +1203,16 @@ void TestPersistedCodecValidationAndLimits ()
 		{
 			BlindCache cache;
 			assert (cache.Rollover ("20260101"));
-			auto result = cache.LoadPersisted (
-				ReplaceField (base, 3, "-999"), 1);
-			assert (!result.rejected && result.loaded == 0
-				&& result.expired == 1);
+			auto result = cache.LoadPersisted (ReplaceField (base, 3, "-999"), 1);
+			assert (!result.rejected && result.loaded == 0 && result.expired == 1);
 		}
 		{
-			const auto expired = loadOne (
-				ReplaceField (base, 3, "-1999"), 2);
-			assert (!expired.rejected && expired.loaded == 0
-				&& expired.expired == 1);
+			const auto expired = loadOne (ReplaceField (base, 3, "-1999"), 2);
+			assert (!expired.rejected && expired.loaded == 0 && expired.expired == 1);
 		}
 		// INT64_MIN and overflow are malformed, not expired or date.
-		assert (loadOne (ReplaceField (base, 3,
-			"-9223372036854775808")).malformed == 1);
-		assert (loadOne (ReplaceField (base, 3,
-			"9223372036854775808")).malformed == 1);
+		assert (loadOne (ReplaceField (base, 3, "-9223372036854775808")).malformed == 1);
+		assert (loadOne (ReplaceField (base, 3, "9223372036854775808")).malformed == 1);
 	}
 
 	// Destination must be canonical, full-length and match the key.
@@ -1320,12 +1234,10 @@ void TestPersistedCodecValidationAndLimits ()
 		// Create two valid records before mismatching their fields.
 		const std::string otherDest = destLine (other, other);
 		assert (loadOne (otherDest).loaded == 1);
-		const std::string mismatched = ReplaceField (
-			goodDest, 7, SplitFields (otherDest)[7]);
+		const std::string mismatched = ReplaceField (goodDest, 7, SplitFields (otherDest)[7]);
 		assert (loadOne (mismatched).malformed == 1);
 		assert (loadOne (ReplaceField (goodDest, 7, "AAAA")).malformed == 1);
-		const std::string badKeyB64 = ReplaceField (
-			goodDest, 4, std::string (43, 'A') + "=");
+		const std::string badKeyB64 = ReplaceField (goodDest, 4, std::string (43, 'A') + "=");
 		assert (loadOne (badKeyB64).malformed == 1);
 	}
 
@@ -1334,10 +1246,8 @@ void TestPersistedCodecValidationAndLimits ()
 	{
 		BlindCache cache;
 		assert (cache.Rollover ("20260101"));
-		const auto result = cache.LoadPersisted (
-			base + "\n" + base + "\n", now);
-		assert (!result.rejected && result.loaded == 1
-			&& result.malformed == 1);
+		const auto result = cache.LoadPersisted (base + "\n" + base + "\n", now);
+		assert (!result.rejected && result.loaded == 1 && result.malformed == 1);
 	}
 	{
 		BlindCache three;
@@ -1352,26 +1262,21 @@ void TestPersistedCodecValidationAndLimits ()
 		assert (three.SerializePersisted (serialized));
 		BlindCache bounded (2);
 		assert (bounded.Rollover ("20260101"));
-		const auto result = bounded.LoadPersisted (
-			serialized.as_string_view (), now);
-		assert (!result.rejected && result.loaded == 2
-			&& result.overflow == 1);
+		const auto result = bounded.LoadPersisted (serialized.as_string_view (), now);
+		assert (!result.rejected && result.loaded == 2 && result.overflow == 1);
 		assert (bounded.Size () == 2);
 	}
 
 	// Line and file caps. Oversized lines are skipped and counted;
 	// an oversized file rejects the whole load and preserves state.
 	{
-		const std::string longLine (
-			BlindCache::PERSISTED_MAX_LINE_LENGTH + 1, 'A');
+		const std::string longLine (BlindCache::PERSISTED_MAX_LINE_LENGTH + 1, 'A');
 		const auto result = loadOne (longLine + "\n" + base + "\n", now);
-		assert (!result.rejected && result.loaded == 1
-			&& result.oversizedLines == 1);
+		assert (!result.rejected && result.loaded == 1 && result.oversizedLines == 1);
 		BlindCache cache;
 		assert (cache.Rollover ("20260101"));
-		assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "keep-me",
-			BLIND_CACHE_AUTH_NONE, std::span<const uint8_t> { },
-			SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519));
+		assert (cache.AddOrUpdate (a.type, Span (a.publicKey), "keep-me", BLIND_CACHE_AUTH_NONE,
+			std::span<const uint8_t> { }, SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519));
 		const uint64_t revision = cache.StateRevision ();
 		const std::string huge (BlindCache::PERSISTED_MAX_FILE_SIZE + 1, '#');
 		const auto rejected = cache.LoadPersisted (huge, now);
@@ -1431,8 +1336,7 @@ void TestPersistedSnapshotRevision ()
 	assert (cache.SerializePersisted (snapshot, oldBytes));
 	BlindCache restoredOld;
 	assert (restoredOld.Rollover ("20260101"));
-	const auto oldResult = restoredOld.LoadPersisted (
-		oldBytes.as_string_view (), 1700000000);
+	const auto oldResult = restoredOld.LoadPersisted (oldBytes.as_string_view (), 1700000000);
 	assert (!oldResult.rejected && oldResult.loaded == 1);
 	assert (oldResult.revision == restoredOld.StateRevision ());
 	assert (restoredOld.GetBySigningKey (a.type, Span (a.publicKey)));
@@ -1442,8 +1346,7 @@ void TestPersistedSnapshotRevision ()
 	assert (cache.SerializePersisted (currentBytes));
 	BlindCache restoredCurrent;
 	assert (restoredCurrent.Rollover ("20260101"));
-	const auto currentResult = restoredCurrent.LoadPersisted (
-		currentBytes.as_string_view (), 1700000000);
+	const auto currentResult = restoredCurrent.LoadPersisted (currentBytes.as_string_view (), 1700000000);
 	assert (!currentResult.rejected && currentResult.loaded == 2);
 	assert (restoredCurrent.GetBySigningKey (a.type, Span (a.publicKey)));
 	assert (restoredCurrent.GetBySigningKey (b.type, Span (b.publicKey)));
@@ -1471,19 +1374,16 @@ void TestPersistedCodecCleansing ()
 		assert (cache.SerializePersisted (serialized));
 		BlindCache loaded;
 		assert (loaded.Rollover ("20260101"));
-		const auto result = loaded.LoadPersisted (
-			serialized.as_string_view (), 1700000000);
+		const auto result = loaded.LoadPersisted (serialized.as_string_view (), 1700000000);
 		assert (!result.rejected && result.loaded == 1);
 		auto entry = loaded.GetBySigningKey (a.type, Span (a.publicKey));
 		assert (entry.has_value ());
-		assert (entry->secretRequired
-			&& entry->secret.as_string_view () == secretMarker);
+		assert (entry->secretRequired && entry->secret.as_string_view () == secretMarker);
 		assert (entry->authKey.equals (Span (authKey)));
 	}
 	assert (!wipes.Overflow ());
 	assert (wipes.Count () > 0);
-	for (size_t i = 0; i < wipes.Count (); ++i)
-		assert (wipes.At (i).allZero);
+	for (size_t i = 0; i < wipes.Count (); ++i) assert (wipes.At (i).allZero);
 	assert (wipes.HasFullWipe (secretMarker.size ()));
 	assert (wipes.HasFullWipe (BLIND_CACHE_AUTH_KEY_LENGTH));
 }
@@ -1508,19 +1408,16 @@ void TestSecretCleansingAndLogRedaction ()
 		assert (!before.empty ());
 		const uint64_t sequence = before.back ().sequence;
 
-		assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secretMarker,
-			BLIND_CACHE_AUTH_PSK, Span (authKey),
+		assert (cache.AddOrUpdate (a.type, Span (a.publicKey), secretMarker, BLIND_CACHE_AUTH_PSK, Span (authKey),
 			SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519, a.identity, 10, 0));
 		auto snapshot = cache.GetBySigningKey (a.type, Span (a.publicKey));
 		assert (snapshot.has_value ());
 		assert (cache.Rollover ("20260102"));
-		const std::string oversized
-			= secretMarker + std::string (MAX_BLINDING_SECRET_LENGTH, 'x');
+		const std::string oversized = secretMarker + std::string (MAX_BLINDING_SECRET_LENGTH, 'x');
 		assert (!cache.AddOrUpdate (a.type, Span (a.publicKey), oversized));
 		cache.Clear ();
 
-		for (const auto & record
-			: logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
+		for (const auto & record : logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY))
 		{
 			assert (record.text.find (secretMarker) == std::string::npos);
 			assert (record.text.find (authMarker) == std::string::npos);
@@ -1528,8 +1425,7 @@ void TestSecretCleansingAndLogRedaction ()
 	}
 	assert (!wipes.Overflow ());
 	assert (wipes.Count () > 0);
-	for (size_t i = 0; i < wipes.Count (); ++i)
-		assert (wipes.At (i).allZero);
+	for (size_t i = 0; i < wipes.Count (); ++i) assert (wipes.At (i).allZero);
 	assert (wipes.HasFullWipe (secretMarker.size ()));
 	assert (wipes.HasFullWipe (BLIND_CACHE_AUTH_KEY_LENGTH));
 }

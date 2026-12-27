@@ -164,9 +164,9 @@ namespace data
 		static constexpr size_t PERSISTED_MAX_ENTRIES = MAX_ENTRIES;
 		static constexpr size_t PERSISTED_MAX_FILE_SIZE = 64 * 1024;
 		static constexpr size_t PERSISTED_MAX_LINE_LENGTH = 2048;
-		static constexpr std::string_view PERSISTED_HEADER =
-			"# Blinding cache entries. Format is: "
-			"sigtype,bsigtype,authtype,time,key,[secret],[privkey],[dest]";
+		static constexpr std::string_view PERSISTED_HEADER
+			= "# Blinding cache entries. Format is: "
+			  "sigtype,bsigtype,authtype,time,key,[secret],[privkey],[dest]";
 
 		/// Requested capacity is clamped to 1..MAX_ENTRIES.
 		explicit BlindCache (size_t maxEntries = DEFAULT_MAX_ENTRIES);
@@ -184,52 +184,41 @@ namespace data
 		/// mapping; a different destination fails closed.
 		bool AddOrUpdate (const BlindCacheUpdate & update);
 		/// Byte-span helper; a non-empty secret implies the marker.
-		bool AddOrUpdate (SigningKeyType unblindedSigType,
-			std::span<const uint8_t> unblindedPublicKey,
-			std::string_view secret = { },
-			uint8_t authType = BLIND_CACHE_AUTH_NONE,
+		bool AddOrUpdate (SigningKeyType unblindedSigType, std::span<const uint8_t> unblindedPublicKey,
+			std::string_view secret = { }, uint8_t authType = BLIND_CACHE_AUTH_NONE,
 			std::span<const uint8_t> authKey = { },
 			SigningKeyType blindedSigType = SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519,
-			std::shared_ptr<const IdentityEx> destination = nullptr,
-			uint64_t date = 0, uint64_t expiration = 0,
+			std::shared_ptr<const IdentityEx> destination = nullptr, uint64_t date = 0, uint64_t expiration = 0,
 			bool secretRequired = false);
 
 		/// Forward lookup by unblinded signing key. Returns an owning
 		/// snapshot by value or nullopt; never creates an entry.
 		std::optional<BlindCacheEntry> GetBySigningKey (
-			SigningKeyType unblindedSigType,
-			std::span<const uint8_t> unblindedPublicKey) const;
-		std::optional<BlindCacheEntry> GetBySigningKey (
-			const BlindCacheKey & key) const;
-		std::optional<BlindCacheEntry> GetBySigningKey (
-			const IdentityEx & destination) const;
+			SigningKeyType unblindedSigType, std::span<const uint8_t> unblindedPublicKey) const;
+		std::optional<BlindCacheEntry> GetBySigningKey (const BlindCacheKey & key) const;
+		std::optional<BlindCacheEntry> GetBySigningKey (const IdentityEx & destination) const;
 
 		/// Destination-hash lookup for entries carrying a full
 		/// IdentityEx destination. Returns nullopt when absent or zero.
-		std::optional<BlindCacheEntry> GetByDestinationHash (
-			const IdentHash & hash) const;
+		std::optional<BlindCacheEntry> GetByDestinationHash (const IdentHash & hash) const;
 
 		/// Current-day reverse lookup by blinded store hash. Old-day
 		/// hashes fail after Rollover() until the date derives them
 		/// again. Returns nullopt when absent or zero.
-		std::optional<BlindCacheEntry> GetByBlindedStoreHash (
-			const IdentHash & storeHash) const;
+		std::optional<BlindCacheEntry> GetByBlindedStoreHash (const IdentHash & storeHash) const;
 
 		/// Attach/update a destination on an existing entry, or create
 		/// a default RedDSA key-only entry only when createIfMissing is
 		/// true (Java FLAG_BLINDED path). Ordinary lookups never create.
 		/// Existing destination mismatch fails closed. The optional
 		/// creation timestamp/expiration apply only when creating.
-		bool SetBlindedDestination (std::shared_ptr<const IdentityEx> destination,
-			bool createIfMissing = false, uint64_t date = 0,
-			uint64_t expiration = 0);
-		bool SetBlindedDestination (const IdentityEx & destination,
-			bool createIfMissing = false, uint64_t date = 0,
-			uint64_t expiration = 0);
+		bool SetBlindedDestination (std::shared_ptr<const IdentityEx> destination, bool createIfMissing = false,
+			uint64_t date = 0, uint64_t expiration = 0);
+		bool SetBlindedDestination (
+			const IdentityEx & destination, bool createIfMissing = false, uint64_t date = 0, uint64_t expiration = 0);
 
 		/// Remove one entry by unblinded signing key.
-		bool Remove (SigningKeyType unblindedSigType,
-			std::span<const uint8_t> unblindedPublicKey);
+		bool Remove (SigningKeyType unblindedSigType, std::span<const uint8_t> unblindedPublicKey);
 		bool Remove (const BlindCacheKey & key);
 
 		/// Remove entries with expiration != 0 and expiration <= now.
@@ -259,8 +248,7 @@ namespace data
 		/// invariant violation, a 2048-byte line or 64 KiB file bound
 		/// violation, or an entry that cannot be represented in the
 		/// Java format (an empty required-secret marker).
-		bool SerializePersisted (const BlindCachePersistedSnapshot & snapshot,
-			SecureBytes & output) const;
+		bool SerializePersisted (const BlindCachePersistedSnapshot & snapshot, SecureBytes & output) const;
 		/// Capture and serialize under one lifecycle call.
 		bool SerializePersisted (SecureBytes & output) const;
 
@@ -274,8 +262,7 @@ namespace data
 		/// floors, expiration rounds up to native seconds, persisted
 		/// date zero is kept as zero. An empty required-secret marker
 		/// is not representable in the Java file and loads as absent.
-		BlindCachePersistedLoadResult LoadPersisted (
-			std::string_view data, uint64_t nowSeconds);
+		BlindCachePersistedLoadResult LoadPersisted (std::string_view data, uint64_t nowSeconds);
 
 		/// Content revision for persistence dirty checks: advances on
 		/// add/update, destination attach/create, remove, prune removal,
@@ -296,19 +283,14 @@ namespace data
 			uint64_t sequence = 0;
 		};
 
-		void EraseEntryLocked (
-			std::map<BlindCacheKey, InternalEntry>::iterator it);
+		void EraseEntryLocked (std::map<BlindCacheKey, InternalEntry>::iterator it);
 		void EvictOldestLocked ();
-		bool AttachDestinationLocked (InternalEntry & entry,
-			const std::shared_ptr<const IdentityEx> & destination,
+		bool AttachDestinationLocked (InternalEntry & entry, const std::shared_ptr<const IdentityEx> & destination,
 			const IdentHash & destinationHash);
 
-		static bool DeriveStoreHash (const BlindCacheKey & key,
-			std::string_view secret, bool secretRequired,
-			uint8_t authType, SigningKeyType blindedSigType,
-			std::string_view date, IdentHash & storeHash);
-		static bool ValidateDestination (
-			const std::shared_ptr<const IdentityEx> & destination,
+		static bool DeriveStoreHash (const BlindCacheKey & key, std::string_view secret, bool secretRequired,
+			uint8_t authType, SigningKeyType blindedSigType, std::string_view date, IdentHash & storeHash);
+		static bool ValidateDestination (const std::shared_ptr<const IdentityEx> & destination,
 			const BlindCacheKey & key, IdentHash & destinationHash);
 
 		mutable std::mutex m_Mutex;

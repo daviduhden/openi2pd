@@ -68,14 +68,14 @@ namespace i2p
 {
 namespace crypto
 {
-	SigningResult Signer::SignVerified (std::span<const uint8_t> message, std::span<uint8_t> signature,
-		const Verifier & verifier) const
+	SigningResult Signer::SignVerified (
+		std::span<const uint8_t> message, std::span<uint8_t> signature, const Verifier & verifier) const
 	{
 		// RSA-4096 is the largest I2P signature. P-521 and all other
 		// signing suites fit inside the same fixed scratch extent.
 		struct Scratch
 		{
-			std::array<uint8_t, 512> bytes {};
+			std::array<uint8_t, 512> bytes { };
 			~Scratch () { OPENSSL_cleanse (bytes.data (), bytes.size ()); }
 		} scratch;
 		if (message.size () > static_cast<size_t> (std::numeric_limits<int>::max ()) || signature.empty ()
@@ -89,7 +89,7 @@ namespace crypto
 		if (!verifier.Verify (data, message.size (), scratch.bytes.data ()))
 			return i2p::unexpected (SigningError::VerificationFailed);
 		memcpy (signature.data (), scratch.bytes.data (), signature.size ());
-		return {};
+		return { };
 	}
 
 #ifndef LIBRESSL_VERSION_NUMBER // OpenSSL 3.0.2 is the minimum
@@ -481,8 +481,8 @@ namespace crypto
 		}
 		const BIGNUM *r = nullptr, *s = nullptr;
 		if (sig) ECDSA_SIG_get0 (sig, &r, &s);
-		const bool encoded = r && s && bn2buf (r, signature, m_KeyLen / 2)
-			&& bn2buf (s, signature + m_KeyLen / 2, m_KeyLen / 2);
+		const bool encoded
+			= r && s && bn2buf (r, signature, m_KeyLen / 2) && bn2buf (s, signature + m_KeyLen / 2, m_KeyLen / 2);
 		if (!encoded)
 		{
 			memset (signature, 0, m_KeyLen);
@@ -549,8 +549,7 @@ namespace crypto
 			EVP_PKEY_CTX * ctx = params ? EVP_PKEY_CTX_new_from_name (nullptr, "RSA", nullptr) : nullptr;
 			EVP_PKEY * pkey = nullptr;
 			const bool ok = ctx && EVP_PKEY_fromdata_init (ctx) > 0
-				&& EVP_PKEY_fromdata (ctx, &pkey, d ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, params) > 0
-				&& pkey;
+				&& EVP_PKEY_fromdata (ctx, &pkey, d ? EVP_PKEY_KEYPAIR : EVP_PKEY_PUBLIC_KEY, params) > 0 && pkey;
 			if (!ok && pkey)
 			{
 				EVP_PKEY_free (pkey);
@@ -631,8 +630,7 @@ namespace crypto
 		// PKCS#1 v1.5 DigestInfo wrapper using the configured digest.
 		MDCtxPtr ctx (EVP_MD_CTX_new ());
 		EVP_PKEY_CTX * pctx = nullptr;
-		const bool verified
-			= ctx && EVP_DigestVerifyInit (ctx.get (), &pctx, m_Hash, nullptr, m_PublicKey.get ()) == 1
+		const bool verified = ctx && EVP_DigestVerifyInit (ctx.get (), &pctx, m_Hash, nullptr, m_PublicKey.get ()) == 1
 			&& pctx && EVP_PKEY_CTX_set_rsa_padding (pctx, RSA_PKCS1_PADDING) > 0
 			&& EVP_DigestVerify (ctx.get (), signature, m_KeyLen, data, len) == 1;
 		return verified;
@@ -672,20 +670,19 @@ namespace crypto
 		return verified;
 	}
 
-	RSASigner::RSASigner (size_t keyLen, const EVP_MD * hash, const uint8_t * signingPrivateKey,
-		RSASignatureMode mode)
+	RSASigner::RSASigner (size_t keyLen, const EVP_MD * hash, const uint8_t * signingPrivateKey, RSASignatureMode mode)
 		: m_KeyLen (hash && IsSupportedRSAKeyLength (keyLen)
-				  && (mode == RSASignatureMode::RawDigest || mode == RSASignatureMode::DigestInfo)
-				? keyLen
-				: 0)
+					  && (mode == RSASignatureMode::RawDigest || mode == RSASignatureMode::DigestInfo)
+				  ? keyLen
+				  : 0)
 		, m_Hash (hash)
 		, m_Mode (mode)
 	{
 		if (!signingPrivateKey || !m_KeyLen) return;
 		BIGNUM * n = BN_bin2bn (signingPrivateKey, static_cast<int> (m_KeyLen), nullptr);
 		BIGNUM * d = BN_bin2bn (signingPrivateKey + m_KeyLen, static_cast<int> (m_KeyLen), nullptr);
-		bool valid = n && d && !BN_is_zero (n) && BN_is_odd (n)
-			&& BN_num_bytes (n) == static_cast<int> (m_KeyLen) && !BN_is_zero (d) && BN_cmp (d, n) < 0;
+		bool valid = n && d && !BN_is_zero (n) && BN_is_odd (n) && BN_num_bytes (n) == static_cast<int> (m_KeyLen)
+			&& !BN_is_zero (d) && BN_cmp (d, n) < 0;
 		if (valid)
 		{
 			const BIGNUM * e = GetRSAE ();
@@ -715,7 +712,7 @@ namespace crypto
 		}
 		struct SignatureScratch
 		{
-			std::array<uint8_t, 512> bytes {};
+			std::array<uint8_t, 512> bytes { };
 			~SignatureScratch () { OPENSSL_cleanse (bytes.data (), bytes.size ()); }
 		} out;
 		const uint8_t empty = 0;
@@ -737,12 +734,9 @@ namespace crypto
 				MDCtxPtr verifyCtx (EVP_MD_CTX_new ());
 				EVP_PKEY_CTX * verifyPctx = nullptr;
 				ok = verifyCtx
-					&& EVP_DigestVerifyInit (
-						   verifyCtx.get (), &verifyPctx, m_Hash, nullptr, m_PublicKey.get ())
-						== 1
+					&& EVP_DigestVerifyInit (verifyCtx.get (), &verifyPctx, m_Hash, nullptr, m_PublicKey.get ()) == 1
 					&& verifyPctx && EVP_PKEY_CTX_set_rsa_padding (verifyPctx, RSA_PKCS1_PADDING) > 0
-					&& EVP_DigestVerify (verifyCtx.get (), out.bytes.data (), sigLen, data,
-						   static_cast<size_t> (len))
+					&& EVP_DigestVerify (verifyCtx.get (), out.bytes.data (), sigLen, data, static_cast<size_t> (len))
 						== 1;
 			}
 		}
@@ -754,10 +748,8 @@ namespace crypto
 				&& digestLength && digestLength + 11 <= m_KeyLen)
 			{
 				EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new (m_PrivateKey.get (), nullptr);
-				ok = ctx && EVP_PKEY_sign_init (ctx) > 0
-					&& EVP_PKEY_CTX_set_rsa_padding (ctx, RSA_PKCS1_PADDING) > 0
-					&& EVP_PKEY_sign (ctx, out.bytes.data (), &sigLen, digest, digestLength) == 1
-					&& sigLen == m_KeyLen;
+				ok = ctx && EVP_PKEY_sign_init (ctx) > 0 && EVP_PKEY_CTX_set_rsa_padding (ctx, RSA_PKCS1_PADDING) > 0
+					&& EVP_PKEY_sign (ctx, out.bytes.data (), &sigLen, digest, digestLength) == 1 && sigLen == m_KeyLen;
 				EVP_PKEY_CTX_free (ctx);
 				if (ok)
 				{
@@ -797,15 +789,13 @@ namespace crypto
 			&& EVP_PKEY_CTX_set_rsa_keygen_bits (ctx, static_cast<int> (keyLen * 8)) > 0
 			&& EVP_PKEY_keygen (ctx, &pkey) == 1 && pkey;
 		EVP_PKEY_CTX_free (ctx);
-		BIGNUM * n = nullptr, * e = nullptr, * d = nullptr;
-		bool ok = generated
-			&& EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_RSA_N, &n) == 1 && n
+		BIGNUM *n = nullptr, *e = nullptr, *d = nullptr;
+		bool ok = generated && EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_RSA_N, &n) == 1 && n
 			&& EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_RSA_E, &e) == 1 && e
-			&& EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_RSA_D, &d) == 1 && d
-			&& BN_cmp (e, GetRSAE ()) == 0 && BN_is_odd (n) && !BN_is_zero (n)
-			&& BN_num_bytes (n) == static_cast<int> (keyLen) && !BN_is_zero (d) && BN_cmp (d, n) < 0
-			&& bn2buf (n, signingPrivateKey, keyLen) && bn2buf (d, signingPrivateKey + keyLen, keyLen)
-			&& bn2buf (n, signingPublicKey, keyLen);
+			&& EVP_PKEY_get_bn_param (pkey, OSSL_PKEY_PARAM_RSA_D, &d) == 1 && d && BN_cmp (e, GetRSAE ()) == 0
+			&& BN_is_odd (n) && !BN_is_zero (n) && BN_num_bytes (n) == static_cast<int> (keyLen) && !BN_is_zero (d)
+			&& BN_cmp (d, n) < 0 && bn2buf (n, signingPrivateKey, keyLen)
+			&& bn2buf (d, signingPrivateKey + keyLen, keyLen) && bn2buf (n, signingPublicKey, keyLen);
 		BN_free (n);
 		BN_free (e);
 		BN_clear_free (d);
@@ -820,7 +810,7 @@ namespace crypto
 		BIGNUM * e = BN_dup (GetRSAE ());
 		bool generated = rsa && e && RSA_generate_key_ex (rsa, static_cast<int> (keyLen * 8), e, nullptr) == 1;
 		BN_free (e);
-		const BIGNUM * n = nullptr, * pub = nullptr, * d = nullptr;
+		const BIGNUM *n = nullptr, *pub = nullptr, *d = nullptr;
 		if (generated) RSA_get0_key (rsa, &n, &pub, &d);
 		bool ok = generated && n && d && BN_is_odd (n) && !BN_is_zero (n)
 			&& BN_num_bytes (n) == static_cast<int> (keyLen) && !BN_is_zero (d) && BN_cmp (d, n) < 0
@@ -838,11 +828,11 @@ namespace crypto
 		RSASigner signer (keyLen, hash, signingPrivateKey, RSASignatureMode::DigestInfo);
 		RSAVerifier verifier (keyLen, hash, RSASignatureMode::DigestInfo);
 		verifier.SetPublicKey (signingPublicKey);
-		static constexpr uint8_t probe[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'r', 's', 'a', '-',
-			'k', 'e', 'y', '-', 'v', 'e', 'r', 'i', 'f', 'y' };
+		static constexpr uint8_t probe[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'r', 's', 'a', '-', 'k', 'e',
+			'y', '-', 'v', 'e', 'r', 'i', 'f', 'y' };
 		std::array<uint8_t, 512> proof { };
-		const bool verified = signer.IsValid ()
-			&& signer.SignVerified (probe, std::span (proof).first (keyLen), verifier).has_value ();
+		const bool verified
+			= signer.IsValid () && signer.SignVerified (probe, std::span (proof).first (keyLen), verifier).has_value ();
 		OPENSSL_cleanse (proof.data (), proof.size ());
 		if (!verified)
 		{

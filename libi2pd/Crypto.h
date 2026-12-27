@@ -104,8 +104,8 @@ namespace crypto
 	/// wall-clock instant. Preserve the X.509 second-resolution UTC
 	/// encoding and inclusive start, exclusive end boundaries. Missing
 	/// fields, malformed dates and clock failures deny authorization.
-	inline bool X509TimeWindow (const ASN1_TIME * begin, const ASN1_TIME * end,
-		std::time_t now = std::time (nullptr)) noexcept
+	inline bool X509TimeWindow (
+		const ASN1_TIME * begin, const ASN1_TIME * end, std::time_t now = std::time (nullptr)) noexcept
 	{
 		auto valid = [] (const ASN1_TIME * value)
 		{
@@ -238,8 +238,7 @@ namespace crypto
 	/// Encrypt 222 bytes into the fixed 514-byte envelope. Null
 	/// arguments fail without touching the output; later failures
 	/// clear it. Invalid/trivial public keys are rejected.
-	bool ElGamalEncrypt (
-		const uint8_t * key, const uint8_t * data, uint8_t * encrypted);
+	bool ElGamalEncrypt (const uint8_t * key, const uint8_t * data, uint8_t * encrypted);
 	/**
 	 * Decrypt a 514-byte envelope using a 256-byte private key.
 	 * @param key Private key, borrowed for this call.

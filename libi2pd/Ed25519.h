@@ -133,14 +133,12 @@ namespace crypto
 		/// bytes. Returns false on an off-curve input, encoder/provider
 		/// failure or null output; the output is then all-zero and must
 		/// not derive a store key.
-		bool BlindPublicKey (const uint8_t * pub, const uint8_t * seed,
-			uint8_t * blinded);
+		bool BlindPublicKey (const uint8_t * pub, const uint8_t * seed, uint8_t * blinded);
 		/// Blind a private scalar and derive its public key. `priv` is
 		/// a 32-byte scalar (the first half of an expanded EdDSA key is
 		/// accepted); `seed` is the 64-byte little-endian blinding
 		/// seed. Both 32-byte outputs are zeroed on failure.
-		bool BlindPrivateKey (const uint8_t * priv, const uint8_t * seed, uint8_t * blindedPriv,
-			uint8_t * blindedPub);
+		bool BlindPrivateKey (const uint8_t * priv, const uint8_t * seed, uint8_t * blindedPriv, uint8_t * blindedPub);
 		/// Verify a 64-byte R||S signature against a decoded public
 		/// point and a 64-byte digest. Rejects an empty point, S >= L
 		/// and encoding or provider failures; the R compare is

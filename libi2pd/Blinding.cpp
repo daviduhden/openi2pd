@@ -61,8 +61,8 @@ namespace data
 		}
 	} // namespace
 
-	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, bool clientAuth,
-		std::string_view secret)
+	BlindedPublicKey::BlindedPublicKey (
+		std::shared_ptr<const IdentityEx> identity, bool clientAuth, std::string_view secret)
 		: m_IsClientAuth (clientAuth)
 	{
 		if (!secret.empty ())
@@ -97,21 +97,20 @@ namespace data
 			LogPrint (eLogError, "Blinding: Unsupported signature type ", (int)m_SigType);
 	}
 
-	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, std::string_view secret,
-		bool clientAuth)
+	BlindedPublicKey::BlindedPublicKey (
+		std::shared_ptr<const IdentityEx> identity, std::string_view secret, bool clientAuth)
 		: BlindedPublicKey (std::move (identity), clientAuth, secret)
 	{
 	}
 
-	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, const char * secret,
-		bool clientAuth)
-		: BlindedPublicKey (std::move (identity), clientAuth,
-			  secret ? std::string_view (secret) : std::string_view { })
+	BlindedPublicKey::BlindedPublicKey (
+		std::shared_ptr<const IdentityEx> identity, const char * secret, bool clientAuth)
+		: BlindedPublicKey (std::move (identity), clientAuth, secret ? std::string_view (secret) : std::string_view { })
 	{
 	}
 
-	BlindedPublicKey::BlindedPublicKey (SigningKeyType sigType,
-		std::span<const uint8_t> publicKey, bool clientAuth, std::string_view secret)
+	BlindedPublicKey::BlindedPublicKey (
+		SigningKeyType sigType, std::span<const uint8_t> publicKey, bool clientAuth, std::string_view secret)
 		: m_IsClientAuth (clientAuth)
 	{
 		// Key-only construction must enforce the same type, length and
@@ -125,16 +124,14 @@ namespace data
 		}
 		if (!publicKey.data () || publicKey.size () != m_PublicKey.size ())
 		{
-			LogPrint (eLogError, "Blinding: Signing key of type ", (int)sigType,
-				" has the wrong length");
+			LogPrint (eLogError, "Blinding: Signing key of type ", (int)sigType, " has the wrong length");
 			return;
 		}
 		if (!secret.empty ())
 		{
 			if (secret.size () > MAX_BLINDING_SECRET_LENGTH)
 			{
-				LogPrint (eLogError, "Blinding: Blinding secret is too long, length ",
-					secret.size ());
+				LogPrint (eLogError, "Blinding: Blinding secret is too long, length ", secret.size ());
 				return;
 			}
 			m_Secret.assign (secret.data (), secret.size ());
@@ -226,7 +223,8 @@ namespace data
 		return result;
 	}
 
-	BlindedPublicKey::BlindedPublicKey (std::string_view b33) : BlindedPublicKey (b33, std::string_view { })
+	BlindedPublicKey::BlindedPublicKey (std::string_view b33)
+		: BlindedPublicKey (b33, std::string_view { })
 	{
 	}
 

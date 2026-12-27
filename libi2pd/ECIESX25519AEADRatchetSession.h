@@ -242,15 +242,9 @@ namespace garlic
 		// once and promotes the matching pending outbound tagset then.
 		bool MarkFirstTagConsumed () { return !m_FirstTagConsumed.exchange (true, std::memory_order_acq_rel); }
 		/// Count one authenticated existing-session tag consumption.
-		void MarkTagConsumed () noexcept
-		{
-			m_ConsumedTags.fetch_add (1, std::memory_order_release);
-		}
+		void MarkTagConsumed () noexcept { m_ConsumedTags.fetch_add (1, std::memory_order_release); }
 		/// Consumed tags on this tagset; used before accepting a ratchet.
-		uint32_t GetConsumedTags () const noexcept
-		{
-			return m_ConsumedTags.load (std::memory_order_acquire);
-		}
+		uint32_t GetConsumedTags () const noexcept { return m_ConsumedTags.load (std::memory_order_acquire); }
 		// Keep expiry and the consumed counter observable across tag-map
 		// cleanup and session state transitions.
 		friend struct RatchetSessionKeyTestAccess;
@@ -386,7 +380,7 @@ namespace garlic
 		bool HandleNextMessage (
 			uint8_t * buf, size_t len, std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int index = 0);
 		std::shared_ptr<I2NPMessage> WrapSingleMessage (
-			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) override;
+			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = { }) override;
 		void CancelDeliveryAcknowledgement (uint32_t token) override;
 		std::vector<std::shared_ptr<I2NPMessage>> WrapMultipleMessages (
 			const std::vector<std::shared_ptr<const I2NPMessage>> & msgs) override;
@@ -684,8 +678,8 @@ namespace garlic
 		// Each established-session message requests an ACK for its own
 		// (tagsetID, index) pair, so several sends can be outstanding at once.
 		std::unordered_map<uint32_t, PendingDeliveryAck> m_DeliveryAcks;
-		PendingDeliveryAck m_NewSessionDelivery {};
-		std::array<PendingDeliveryAck, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> m_NSRDeliveries {};
+		PendingDeliveryAck m_NewSessionDelivery { };
+		std::array<PendingDeliveryAck, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> m_NSRDeliveries { };
 		size_t m_NSRDeliveryCount = 0;
 
 	public:

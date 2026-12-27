@@ -54,7 +54,8 @@ namespace data
 			if (length <= 0) return { };
 			std::string_view view (name.data (), static_cast<size_t> (length));
 			constexpr std::string_view suffix = ".family.i2p.net";
-			if (view.ends_with (suffix)) view.remove_suffix (suffix.size ());
+			if (view.ends_with (suffix))
+				view.remove_suffix (suffix.size ());
 			else if (const auto pos = view.find (".family"); pos != std::string_view::npos)
 				view = view.substr (0, pos);
 			return std::string (view);
@@ -65,11 +66,11 @@ namespace data
 			if (!name) return false;
 			const int first = X509_NAME_get_index_by_NID (name, NID_commonName, -1);
 			if (first < 0 || X509_NAME_get_index_by_NID (name, NID_commonName, first) >= 0) return false;
-			std::array<char, 256> cn {};
-			const int length = i2p::crypto::GetX509NameTextByNID (
-				name, NID_commonName, cn.data (), static_cast<int> (cn.size ()));
-			return length > 0 && std::string_view (cn.data (), static_cast<size_t> (length))
-				== family + ".family.i2p.net";
+			std::array<char, 256> cn { };
+			const int length
+				= i2p::crypto::GetX509NameTextByNID (name, NID_commonName, cn.data (), static_cast<int> (cn.size ()));
+			return length > 0
+				&& std::string_view (cn.data (), static_cast<size_t> (length)) == family + ".family.i2p.net";
 		}
 	}
 
@@ -119,8 +120,7 @@ namespace data
 			return;
 		}
 
-		const bool local = IsLocalFamilyName (family)
-			&& MatchesLocalName (X509_get_subject_name (cert.get ()), family)
+		const bool local = IsLocalFamilyName (family) && MatchesLocalName (X509_get_subject_name (cert.get ()), family)
 			&& MatchesLocalName (X509_get_issuer_name (cert.get ()), family)
 			&& X509_verify (cert.get (), pkey.get ()) == 1;
 		FamilySigningKey entry { std::move (pkey), static_cast<FamilyID> (m_SigningKeys.size () + 1),
@@ -242,11 +242,9 @@ namespace data
 		const std::string & family, const IdentHash & ident, std::string_view signature, const char * /* key */) const
 	{
 		const auto status = ClassifyFamily (family, ident, signature);
-		if (status == FamilyVerificationStatus::UnknownFamily
-			|| status == FamilyVerificationStatus::NoFamily)
+		if (status == FamilyVerificationStatus::UnknownFamily || status == FamilyVerificationStatus::NoFamily)
 			return true;
-		if (status == FamilyVerificationStatus::UnsupportedKey
-			|| status == FamilyVerificationStatus::NoSignature)
+		if (status == FamilyVerificationStatus::UnsupportedKey || status == FamilyVerificationStatus::NoSignature)
 			return false;
 		return status == FamilyVerificationStatus::VerifiedKnownKey;
 	}
@@ -263,55 +261,60 @@ namespace data
 	{
 		std::shared_lock lock (m_SigningKeysMutex);
 		auto it = m_SigningKeys.find (family);
-		return m_Trust.complete && it != m_SigningKeys.end () && it->second.localIssuer
-			&& it->second.trust.current && !it->second.trust.fingerprint.empty ();
+		return m_Trust.complete && it != m_SigningKeys.end () && it->second.localIssuer && it->second.trust.current
+			&& !it->second.trust.fingerprint.empty ();
 	}
 
 	std::string Families::MatchingAnchor (const std::string & family, EVP_PKEY * key) const
 	{
 		std::shared_lock lock (m_SigningKeysMutex);
 		auto it = m_SigningKeys.find (family);
-		if (!key || !m_Trust.complete || it == m_SigningKeys.end () || !it->second.localIssuer
-			|| !it->second.pkey) return {};
+		if (!key || !m_Trust.complete || it == m_SigningKeys.end () || !it->second.localIssuer || !it->second.pkey)
+			return { };
 		auto entry = it->second.trust;
 		entry.Refresh (std::time (nullptr));
-		if (!entry.current || entry.fingerprint.size () != 64) return {};
+		if (!entry.current || entry.fingerprint.size () != 64) return { };
 #ifdef LIBRESSL_VERSION_NUMBER
 		const auto * ec = EVP_PKEY_get0_EC_KEY (key);
-		if (!ec || EVP_PKEY_cmp (key, it->second.pkey.get ()) != 1 || EC_KEY_check_key (ec) != 1) return {};
+		if (!ec || EVP_PKEY_cmp (key, it->second.pkey.get ()) != 1 || EC_KEY_check_key (ec) != 1) return { };
 #else
-		if (EVP_PKEY_eq (key, it->second.pkey.get ()) != 1) return {};
+		if (EVP_PKEY_eq (key, it->second.pkey.get ()) != 1) return { };
 		std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> check (
 			EVP_PKEY_CTX_new_from_pkey (nullptr, key, nullptr), EVP_PKEY_CTX_free);
-		if (!check || EVP_PKEY_pairwise_check (check.get ()) != 1) return {};
+		if (!check || EVP_PKEY_pairwise_check (check.get ()) != 1) return { };
 #endif
 		return entry.fingerprint;
 	}
 
-	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident,
-		std::string_view pin, std::string * observed)
+	std::string CreateFamilySignature (
+		const std::string & family, const IdentHash & ident, std::string_view pin, std::string * observed)
 	{
-		if (!IsLocalFamilyName (family)) return {};
+		if (!IsLocalFamilyName (family)) return { };
 		// Publication must use the current on-disk anchors. The
 		// remote verification cache deliberately retains old keys.
 		Families installed;
 		installed.LoadCertificates ();
-		if (!installed.CanPublish (family)) return {};
+		if (!installed.CanPublish (family)) return { };
 		PkeyPtr pkey (nullptr, EVP_PKEY_free);
 		try
 		{
 			// Private input selectors use '/' even on Windows.
 			const auto leaf = "family/" + family + ".key";
-			pkey = i2p::fs::ReadPrivateLeaf (leaf.c_str (), 16384, [] (std::string_view key)
+			pkey = i2p::fs::ReadPrivateLeaf (leaf.c_str (), 16384,
+				[] (std::string_view key)
 				{
 					BioPtr bio (BIO_new_mem_buf (key.data (), static_cast<int> (key.size ())), BIO_free);
 					auto refusePassword = [] (char *, int, int, void *) { return 0; };
-					return PkeyPtr (bio ? PEM_read_bio_PrivateKey (
-						bio.get (), nullptr, refusePassword, nullptr) : nullptr, EVP_PKEY_free);
+					return PkeyPtr (
+						bio ? PEM_read_bio_PrivateKey (bio.get (), nullptr, refusePassword, nullptr) : nullptr,
+						EVP_PKEY_free);
 				});
 		}
-		catch (const std::runtime_error &) { return {}; }
-		if (!pkey) return {};
+		catch (const std::runtime_error &)
+		{
+			return { };
+		}
+		if (!pkey) return { };
 		const int curve = GetFamilyKeyCurve (pkey.get ());
 		if (curve != NID_X9_62_prime256v1)
 		{
@@ -320,7 +323,7 @@ namespace data
 		}
 
 		const auto anchor = installed.MatchingAnchor (family, pkey.get ());
-		if (anchor.empty () || (!pin.empty () && anchor != pin)) return {};
+		if (anchor.empty () || (!pin.empty () && anchor != pin)) return { };
 		std::array<uint8_t, 100> buf { };
 		std::memcpy (buf.data (), family.data (), family.size ());
 		std::memcpy (buf.data () + family.size (), ident.data (), IdentHash::len);
@@ -345,7 +348,7 @@ namespace data
 			|| !i2p::crypto::bn2buf (s, signature.data () + 32, 32))
 			return { };
 		auto encoded = ByteStreamToBase64 (signature.data (), signature.size ());
-		if (!installed.VerifyFamily (family, ident, encoded)) return {};
+		if (!installed.VerifyFamily (family, ident, encoded)) return { };
 		if (observed) *observed = anchor;
 		return encoded;
 	}

@@ -223,8 +223,8 @@ namespace garlic
 		uint64_t current = m_ExpirationTimestamp.load (std::memory_order_acquire);
 		while (current == 0 || expiration < current)
 		{
-			if (m_ExpirationTimestamp.compare_exchange_weak (current, expiration, std::memory_order_acq_rel,
-					std::memory_order_acquire))
+			if (m_ExpirationTimestamp.compare_exchange_weak (
+					current, expiration, std::memory_order_acq_rel, std::memory_order_acquire))
 				break;
 		}
 	}
@@ -413,10 +413,8 @@ namespace garlic
 	void ECIESX25519AEADRatchetSession::PruneDeliveryAcks (uint64_t monotonicMs)
 	{
 		std::erase_if (m_DeliveryAcks,
-			[monotonicMs] (const auto & entry)
-			{ return entry.second.expires && monotonicMs >= entry.second.expires; });
-		if (m_NewSessionDelivery.expires && monotonicMs >= m_NewSessionDelivery.expires)
-			m_NewSessionDelivery = { };
+			[monotonicMs] (const auto & entry) { return entry.second.expires && monotonicMs >= entry.second.expires; });
+		if (m_NewSessionDelivery.expires && monotonicMs >= m_NewSessionDelivery.expires) m_NewSessionDelivery = { };
 		size_t write = 0;
 		for (size_t i = 0; i < m_NSRDeliveryCount; ++i)
 		{
@@ -438,9 +436,9 @@ namespace garlic
 		if (!timeoutMs) timeoutMs = ECIESX25519_DEFAULT_DELIVERY_TIMEOUT_MS;
 		if (timeoutMs < 1000) timeoutMs = 1000;
 		if (timeoutMs > 120000) timeoutMs = 120000;
-		const uint64_t expiry
-			= now > std::numeric_limits<uint64_t>::max () - timeoutMs ? std::numeric_limits<uint64_t>::max ()
-																	   : now + timeoutMs;
+		const uint64_t expiry = now > std::numeric_limits<uint64_t>::max () - timeoutMs
+			? std::numeric_limits<uint64_t>::max ()
+			: now + timeoutMs;
 		try
 		{
 			m_DeliveryAcks.emplace (ackId, PendingDeliveryAck { token, expiry });
@@ -458,8 +456,7 @@ namespace garlic
 		if (it != m_DeliveryAcks.end () && it->second.token == token) m_DeliveryAcks.erase (it);
 	}
 
-	bool ECIESX25519AEADRatchetSession::ReserveSessionDelivery (
-		int sessionState, uint32_t token, uint64_t timeoutMs)
+	bool ECIESX25519AEADRatchetSession::ReserveSessionDelivery (int sessionState, uint32_t token, uint64_t timeoutMs)
 	{
 		if (!token) return false;
 		const uint64_t now = i2p::util::GetMonotonicMilliseconds ();
@@ -467,9 +464,9 @@ namespace garlic
 		if (!timeoutMs) timeoutMs = ECIESX25519_DEFAULT_DELIVERY_TIMEOUT_MS;
 		if (timeoutMs < 1000) timeoutMs = 1000;
 		if (timeoutMs > 120000) timeoutMs = 120000;
-		const uint64_t expiry
-			= now > std::numeric_limits<uint64_t>::max () - timeoutMs ? std::numeric_limits<uint64_t>::max ()
-																	   : now + timeoutMs;
+		const uint64_t expiry = now > std::numeric_limits<uint64_t>::max () - timeoutMs
+			? std::numeric_limits<uint64_t>::max ()
+			: now + timeoutMs;
 		if (sessionState == eSessionStateNew)
 		{
 			if (m_NewSessionDelivery.token) return false;
@@ -493,8 +490,7 @@ namespace garlic
 			if (m_NewSessionDelivery.token == token) m_NewSessionDelivery = { };
 			return;
 		}
-		if (sessionState == eSessionStateNewSessionReceived
-			|| sessionState == eSessionStateNewSessionReplySent)
+		if (sessionState == eSessionStateNewSessionReceived || sessionState == eSessionStateNewSessionReplySent)
 		{
 			size_t write = 0;
 			for (size_t i = 0; i < m_NSRDeliveryCount; ++i)
@@ -510,9 +506,8 @@ namespace garlic
 
 	void ECIESX25519AEADRatchetSession::NotifyNewSessionDelivery (uint64_t monotonicMs)
 	{
-		const uint32_t token
-			= m_NewSessionDelivery.token && (!m_NewSessionDelivery.expires
-				   || monotonicMs < m_NewSessionDelivery.expires)
+		const uint32_t token = m_NewSessionDelivery.token
+				&& (!m_NewSessionDelivery.expires || monotonicMs < m_NewSessionDelivery.expires)
 			? m_NewSessionDelivery.token
 			: 0;
 		m_NewSessionDelivery = { };
@@ -522,7 +517,7 @@ namespace garlic
 
 	void ECIESX25519AEADRatchetSession::NotifyNSRDeliveries (uint64_t monotonicMs)
 	{
-		std::array<uint32_t, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> tokens {};
+		std::array<uint32_t, ECIESX25519_MAX_NSR_DELIVERY_TOKENS> tokens { };
 		size_t count = 0;
 		for (size_t i = 0; i < m_NSRDeliveryCount; ++i)
 		{
@@ -698,8 +693,7 @@ namespace garlic
 				continue;
 #endif
 			}
-			if (!owner->SupportsEncryptionType (cryptoType) || !owner->GetEncryptionPublicKey (cryptoType))
-				continue;
+			if (!owner->SupportsEncryptionType (cryptoType) || !owner->GetEncryptionPublicKey (cryptoType)) continue;
 			hasCandidates = true;
 			if (HandleNewIncomingSessionCandidate (cryptoType, buf, len)) return true;
 		}
@@ -1168,23 +1162,19 @@ namespace garlic
 			}
 			const auto pending = m_NextInboundTagset.lock ();
 			const bool hasPending = m_HasPendingInboundTagset || pending;
-			const uint64_t now = m_NextInboundClockOverrideForTesting
-				? m_NextInboundClockOverrideForTesting
-				: i2p::util::GetMonotonicSeconds ();
+			const uint64_t now = m_NextInboundClockOverrideForTesting ? m_NextInboundClockOverrideForTesting
+																	  : i2p::util::GetMonotonicSeconds ();
 			if (hasPending)
 			{
-				const uint64_t receiveTime
-					= m_NextInboundTagsetReceiveTime.load (std::memory_order_acquire);
+				const uint64_t receiveTime = m_NextInboundTagsetReceiveTime.load (std::memory_order_acquire);
 				if (receiveTime == 0 || now <= receiveTime
-					|| now - receiveTime
-						<= static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT))
+					|| now - receiveTime <= static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT))
 				{
 					LogPrint (eLogWarning, "Garlic: Inbound next key is still pending");
 					return;
 				}
 			}
-			if (current->GetConsumedTags ()
-				< static_cast<uint32_t> (ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY))
+			if (current->GetConsumedTags () < static_cast<uint32_t> (ECIESX25519_MIN_CONSUMED_TAGS_BEFORE_NEXT_KEY))
 			{
 				LogPrint (eLogWarning, "Garlic: Forward next key received before enough tags were consumed");
 				return;
@@ -1239,8 +1229,7 @@ namespace garlic
 			if (hasPending && pending)
 			{
 				pending->Expire ();
-				LogPrint (eLogDebug, "Garlic: Replaced stale pending receive tagset ",
-					pending->GetTagSetID ());
+				LogPrint (eLogDebug, "Garlic: Replaced stale pending receive tagset ", pending->GetTagSetID ());
 			}
 			m_NextReceiveRatchet->keyID = keyID;
 			m_NextReceiveRatchet->key = key;
@@ -1276,8 +1265,7 @@ namespace garlic
 			if (pending && receiveTagset == pending)
 			{
 				if (current && current != receiveTagset)
-					current->ExpireAfter (
-						static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT));
+					current->ExpireAfter (static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT));
 				m_CurrentInboundTagset = receiveTagset;
 				m_NextInboundTagset.reset ();
 				m_HasPendingInboundTagset = false;
@@ -1291,9 +1279,7 @@ namespace garlic
 		else if (!current || current != receiveTagset)
 		{
 			// First use of an NSR split or replacement inbound tagset.
-			if (current)
-				current->ExpireAfter (
-					static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT));
+			if (current) current->ExpireAfter (static_cast<uint64_t> (ECIESX25519_PREVIOUS_TAGSET_EXPIRATION_TIMEOUT));
 			m_CurrentInboundTagset = receiveTagset;
 		}
 		// Java RatchetSKM.consumeTag() calls firstTagConsumed() for the first
@@ -1323,8 +1309,7 @@ namespace garlic
 		m_SendReverseKey = false;
 	}
 
-	void ECIESX25519AEADRatchetSession::NewNextSendRatchet (
-		std::shared_ptr<i2p::crypto::X25519Keys> (*acquire) ())
+	void ECIESX25519AEADRatchetSession::NewNextSendRatchet (std::shared_ptr<i2p::crypto::X25519Keys> (*acquire) ())
 	{
 		// A later payload retries the same transition after a
 		// supplier failure. Do not skip a key ID or lose the old key.
@@ -1335,8 +1320,10 @@ namespace garlic
 			LogPrint (eLogError, "Garlic: Can't create new X25519 keys pair for send ratchet");
 			return;
 		}
-		if (!m_NextSendRatchet) m_NextSendRatchet = std::make_unique<DHRatchet> ();
-		else if (fresh) ++m_NextSendRatchet->keyID;
+		if (!m_NextSendRatchet)
+			m_NextSendRatchet = std::make_unique<DHRatchet> ();
+		else if (fresh)
+			++m_NextSendRatchet->keyID;
 		m_NextSendRatchet->key = std::move (key);
 		m_NextSendRatchet->newKey = fresh;
 		m_SendForwardKey = true;
@@ -2304,8 +2291,7 @@ namespace garlic
 		}
 		auto leaseSetStatus = GetLeaseSetUpdateStatus ();
 		bool leaseSetExpired = false;
-		if (leaseSetStatus == eLeaseSetSubmitted
-			&& ts > GetLeaseSetSubmissionTime () + LEASESET_CONFIRMATION_TIMEOUT)
+		if (leaseSetStatus == eLeaseSetSubmitted && ts > GetLeaseSetSubmissionTime () + LEASESET_CONFIRMATION_TIMEOUT)
 		{
 			// Stage the expired-submission transition; commit it only after
 			// the payload is wrapped.
@@ -2376,9 +2362,7 @@ namespace garlic
 		}
 		uint8_t paddingSize = 0;
 		if (payloadLen
-			|| monotonicTs
-					> m_LastSentTimestamp.load (std::memory_order_relaxed)
-						+ ECIESX25519_SEND_INACTIVITY_TIMEOUT)
+			|| monotonicTs > m_LastSentTimestamp.load (std::memory_order_relaxed) + ECIESX25519_SEND_INACTIVITY_TIMEOUT)
 		{
 			paddingSize = GetNextPaddingSize (payloadLen);
 			if (paddingSize) payloadLen += paddingSize + 3;
@@ -2549,8 +2533,7 @@ namespace garlic
 		// Caller holds m_StateMutex. No allocation or fallible operation runs
 		// here, so committing a successfully wrapped packet cannot throw.
 		m_LastSentTimestamp.store (prepared.localTimestamp, std::memory_order_relaxed);
-		for (size_t i = 0; i < prepared.numAcks && !m_AckRequests.empty (); ++i)
-			m_AckRequests.pop_front ();
+		for (size_t i = 0; i < prepared.numAcks && !m_AckRequests.empty (); ++i) m_AckRequests.pop_front ();
 		if (prepared.sendAckRequest) m_LastAckRequestSendTime = prepared.localTimestamp;
 		m_AckRequestMsgID = prepared.ackRequestMsgID;
 		m_AckRequestNumAttempts = prepared.ackRequestNumAttempts;
@@ -2727,8 +2710,7 @@ namespace garlic
 		}
 		const uint64_t sendExpirationMs = ECIESX25519_SEND_EXPIRATION_TIMEOUT * 1000ULL;
 		const uint64_t lastSent = m_LastSentTimestamp.load (std::memory_order_relaxed);
-		const bool sendExpired
-			= monotonicMs > lastSent && monotonicMs - lastSent > sendExpirationMs;
+		const bool sendExpired = monotonicMs > lastSent && monotonicMs - lastSent > sendExpirationMs;
 		if (ts > m_LastActivityTimestamp + ECIESX25519_RECEIVE_EXPIRATION_TIMEOUT // seconds
 			&& sendExpired) // monotonic milliseconds
 		{

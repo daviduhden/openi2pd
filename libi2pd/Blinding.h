@@ -45,15 +45,13 @@ namespace data
 		/// Construct from an identity. A non-empty @a secret sets the b33
 		/// secret-required flag and changes daily alpha derivation; empty
 		/// leaves the historical unsecreted behaviour.
-		BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, bool clientAuth = false,
-			std::string_view secret = {});
+		BlindedPublicKey (
+			std::shared_ptr<const IdentityEx> identity, bool clientAuth = false, std::string_view secret = { });
 		/// Convenience overload for a secret without client auth.
-		BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, std::string_view secret,
-			bool clientAuth = false);
+		BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, std::string_view secret, bool clientAuth = false);
 		/// Convenience overload so a string literal secret is not treated as
 		/// the boolean clientAuth argument.
-		BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, const char * secret,
-			bool clientAuth = false);
+		BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, const char * secret, bool clientAuth = false);
 		/// Construct from a raw unblinded signing public key without a
 		/// full IdentityEx destination. Only 32-byte EdDSA/RedDSA keys
 		/// that are valid Ed25519 points are accepted; unsupported
@@ -62,8 +60,8 @@ namespace data
 		/// RedDSA, and a non-empty secret follows the same alpha rule
 		/// and bounds as the identity constructor. Secret bytes are
 		/// wiped on replacement and destruction, never logged.
-		BlindedPublicKey (SigningKeyType sigType, std::span<const uint8_t> publicKey,
-			bool clientAuth = false, std::string_view secret = {});
+		BlindedPublicKey (SigningKeyType sigType, std::span<const uint8_t> publicKey, bool clientAuth = false,
+			std::string_view secret = { });
 		/// Parse a b33 address without an explicit secret. A b33 carrying
 		/// FLAG_SECRET fails closed as invalid.
 		BlindedPublicKey (std::string_view b33); // from b33 without .b32.i2p
@@ -103,21 +101,19 @@ namespace data
 		/// ASCII digits "YYYYMMDD" in UTC; @a blindedKey receives 32 bytes.
 		/// @return 32 on success, or 0 for a null/malformed date or an
 		///         invalid/unblindable key. The output is zeroed on failure.
-		size_t GetBlindedKey (
-			const char * date, uint8_t * blindedKey) const;
+		size_t GetBlindedKey (const char * date, uint8_t * blindedKey) const;
 		/// Blind a private key and derive its matching public key for
 		/// @a date. `priv` is a 32-byte RedDSA scalar or Ed25519 seed
 		/// (expanded internally). Both outputs are 32 bytes and cleared
 		/// after argument checks on validation, malformed date or provider
 		/// failure.
 		/// @return 32 on success, zero otherwise.
-		size_t BlindPrivateKey (const uint8_t * priv, const char * date, uint8_t * blindedPriv,
-			uint8_t * blindedPub) const;
+		size_t BlindPrivateKey (
+			const uint8_t * priv, const char * date, uint8_t * blindedPriv, uint8_t * blindedPub) const;
 		/// Store hash = SHA256(be16(blindedSigType) || blindedKey).
 		/// A null date selects the current UTC day. Returns the all-zero
 		/// hash when the key is invalid or derivation fails.
-		i2p::data::IdentHash GetStoreHash (
-			const char * date = nullptr) const;
+		i2p::data::IdentHash GetStoreHash (const char * date = nullptr) const;
 
 	private:
 		void GetCredential (uint8_t * credential) const; // 32 bytes

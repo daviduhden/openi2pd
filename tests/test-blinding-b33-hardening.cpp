@@ -174,8 +174,7 @@ void TestOffCurveAndIdentityKeys ()
 	memset (blindedPriv, 0xA5, sizeof (blindedPriv));
 	memset (blindedPub, 0xA5, sizeof (blindedPub));
 	memset (output, 0xA5, sizeof (output));
-	assert (offCurveKey.BlindPrivateKey (keys.GetSigningPrivateKey (), "20260101",
-		blindedPriv, blindedPub) == 0);
+	assert (offCurveKey.BlindPrivateKey (keys.GetSigningPrivateKey (), "20260101", blindedPriv, blindedPub) == 0);
 	for (auto byte : blindedPriv) assert (byte == 0);
 	for (auto byte : blindedPub) assert (byte == 0);
 	assert (offCurveKey.GetBlindedKey ("20260101", output) == 0);

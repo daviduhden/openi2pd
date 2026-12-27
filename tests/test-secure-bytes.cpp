@@ -125,7 +125,14 @@ void TestBasics ()
 	bytes.assign (values, values + 4);
 	assert (bytes.size () == 4 && bytes[0] == 1 && bytes[3] == 4);
 	bool threw = false;
-	try { (void) bytes.at (4); } catch (const std::out_of_range &) { threw = true; }
+	try
+	{
+		(void)bytes.at (4);
+	}
+	catch (const std::out_of_range &)
+	{
+		threw = true;
+	}
 	assert (threw);
 	assert (bytes.at (2) == 3);
 
@@ -189,7 +196,7 @@ void TestResizeWipe ()
 	{
 		i2p::SecureBytes bytes;
 		SeedPadded (bytes, 48, 80, 0x51);
-		std::array<uint8_t, 17> prefix {};
+		std::array<uint8_t, 17> prefix { };
 		std::memcpy (prefix.data (), bytes.data (), prefix.size ());
 		const uint8_t * old = bytes.data ();
 		WipeRecorder recorder;
@@ -203,7 +210,7 @@ void TestResizeWipe ()
 	{
 		i2p::SecureBytes bytes;
 		SeedPadded (bytes, 8, 8, 0x61);
-		std::array<uint8_t, 8> prefix {};
+		std::array<uint8_t, 8> prefix { };
 		std::memcpy (prefix.data (), bytes.data (), prefix.size ());
 		WipeRecorder recorder;
 		recorder.Reset ();
@@ -227,7 +234,7 @@ void TestResizeWipe ()
 	{
 		i2p::SecureBytes bytes;
 		SeedPadded (bytes, 10, 50, 0x81);
-		std::array<uint8_t, 10> prefix {};
+		std::array<uint8_t, 10> prefix { };
 		std::memcpy (prefix.data (), bytes.data (), prefix.size ());
 		WipeRecorder recorder;
 		recorder.Reset ();
@@ -243,7 +250,7 @@ void TestAssignmentWipe ()
 {
 	i2p::SecureBytes source;
 	SeedPadded (source, 9, 9, 0xA1);
-	std::array<uint8_t, 9> expected {};
+	std::array<uint8_t, 9> expected { };
 	std::memcpy (expected.data (), source.data (), expected.size ());
 
 	i2p::SecureBytes target;
@@ -280,7 +287,7 @@ void TestMoveWipe ()
 	{
 		i2p::SecureBytes source;
 		SeedPadded (source, 15, 44, 0xC1);
-		std::array<uint8_t, 15> expected {};
+		std::array<uint8_t, 15> expected { };
 		std::memcpy (expected.data (), source.data (), expected.size ());
 		WipeRecorder recorder;
 		recorder.Reset ();
@@ -297,7 +304,7 @@ void TestMoveWipe ()
 	{
 		i2p::SecureBytes source;
 		SeedPadded (source, 12, 40, 0xD1);
-		std::array<uint8_t, 12> expected {};
+		std::array<uint8_t, 12> expected { };
 		std::memcpy (expected.data (), source.data (), expected.size ());
 		i2p::SecureBytes target;
 		SeedPadded (target, 7, 30, 0xE1);
@@ -318,7 +325,7 @@ void TestReallocationWipe ()
 	{
 		i2p::SecureBytes bytes;
 		SeedPadded (bytes, 8, 8, 0xF1);
-		std::array<uint8_t, 8> expected {};
+		std::array<uint8_t, 8> expected { };
 		std::memcpy (expected.data (), bytes.data (), expected.size ());
 		const uint8_t tail[] = { 0x11, 0x22, 0x33, 0x44 };
 		WipeRecorder recorder;
@@ -333,7 +340,7 @@ void TestReallocationWipe ()
 	{
 		i2p::SecureBytes bytes;
 		SeedPadded (bytes, 5, 8, 0x12);
-		std::array<uint8_t, 5> expected {};
+		std::array<uint8_t, 5> expected { };
 		std::memcpy (expected.data (), bytes.data (), expected.size ());
 		WipeRecorder recorder;
 		recorder.Reset ();
@@ -364,8 +371,8 @@ void TestSwapAndFailurePaths ()
 	SeedPadded (first, 4, 12, 0x23);
 	i2p::SecureBytes second;
 	SeedPadded (second, 6, 20, 0x34);
-	std::array<uint8_t, 4> firstValue {};
-	std::array<uint8_t, 6> secondValue {};
+	std::array<uint8_t, 4> firstValue { };
+	std::array<uint8_t, 6> secondValue { };
 	std::memcpy (firstValue.data (), first.data (), firstValue.size ());
 	std::memcpy (secondValue.data (), second.data (), secondValue.size ());
 	WipeRecorder recorder;
@@ -378,7 +385,7 @@ void TestSwapAndFailurePaths ()
 
 	i2p::SecureBytes bytes;
 	SeedPadded (bytes, 9, 16, 0x45);
-	std::array<uint8_t, 9> expected {};
+	std::array<uint8_t, 9> expected { };
 	std::memcpy (expected.data (), bytes.data (), expected.size ());
 
 	auto assertUnchanged = [&] (const WipeRecorder & rec)
@@ -390,7 +397,10 @@ void TestSwapAndFailurePaths ()
 
 	recorder.Reset ();
 	bool threw = false;
-	try { bytes.reserve (i2p::SecureBytes::MAX_CAPACITY + 1); }
+	try
+	{
+		bytes.reserve (i2p::SecureBytes::MAX_CAPACITY + 1);
+	}
 	catch (const std::length_error & error)
 	{
 		assert (std::string_view (error.what ()).find ("SecureBytes") != std::string_view::npos);
@@ -401,29 +411,53 @@ void TestSwapAndFailurePaths ()
 
 	recorder.Reset ();
 	threw = false;
-	try { bytes.resize (i2p::SecureBytes::MAX_CAPACITY + 1); }
-	catch (const std::length_error &) { threw = true; }
+	try
+	{
+		bytes.resize (i2p::SecureBytes::MAX_CAPACITY + 1);
+	}
+	catch (const std::length_error &)
+	{
+		threw = true;
+	}
 	assert (threw);
 	assertUnchanged (recorder);
 
 	recorder.Reset ();
 	threw = false;
-	try { bytes.append (bytes.data (), i2p::SecureBytes::MAX_CAPACITY); }
-	catch (const std::length_error &) { threw = true; }
+	try
+	{
+		bytes.append (bytes.data (), i2p::SecureBytes::MAX_CAPACITY);
+	}
+	catch (const std::length_error &)
+	{
+		threw = true;
+	}
 	assert (threw);
 	assertUnchanged (recorder);
 
 	recorder.Reset ();
 	threw = false;
-	try { bytes.assign (static_cast<const uint8_t *> (nullptr), 1); }
-	catch (const std::invalid_argument &) { threw = true; }
+	try
+	{
+		bytes.assign (static_cast<const uint8_t *> (nullptr), 1);
+	}
+	catch (const std::invalid_argument &)
+	{
+		threw = true;
+	}
 	assert (threw);
 	assertUnchanged (recorder);
 
 	recorder.Reset ();
 	threw = false;
-	try { bytes.append (nullptr, 1); }
-	catch (const std::invalid_argument &) { threw = true; }
+	try
+	{
+		bytes.append (nullptr, 1);
+	}
+	catch (const std::invalid_argument &)
+	{
+		threw = true;
+	}
 	assert (threw);
 	assertUnchanged (recorder);
 }
@@ -433,7 +467,7 @@ void TestB33OfflineKeysWipe ()
 	using namespace i2p::data;
 	IdentHash ident;
 	ident.Fill (0x5A);
-	std::array<uint8_t, B33_OFFLINE_KEYS_HEADER_LENGTH> header {};
+	std::array<uint8_t, B33_OFFLINE_KEYS_HEADER_LENGTH> header { };
 	header[0] = B33_OFFLINE_KEYS_VERSION;
 	std::memcpy (header.data () + 1, ident.data (), IdentHash::len);
 	// The two count bytes remain zero.
@@ -466,8 +500,7 @@ void TestLocalEncryptionKeyWipe ()
 	using namespace i2p::data;
 	auto key = std::make_unique<i2p::crypto::LocalEncryptionKey> (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	assert (key->priv.size () == 32 && key->priv.capacity () == 32);
-	for (size_t i = 0; i < key->priv.capacity (); ++i)
-		key->priv.data ()[i] = static_cast<uint8_t> (0x80 + i);
+	for (size_t i = 0; i < key->priv.capacity (); ++i) key->priv.data ()[i] = static_cast<uint8_t> (0x80 + i);
 	WipeRecorder recorder;
 	recorder.Reset ();
 	key.reset ();
@@ -476,8 +509,7 @@ void TestLocalEncryptionKeyWipe ()
 
 	auto other = std::make_shared<i2p::crypto::LocalEncryptionKey> (CRYPTO_KEY_TYPE_ELGAMAL);
 	assert (other->priv.size () == 256);
-	for (size_t i = 0; i < other->priv.capacity (); ++i)
-		other->priv.data ()[i] = static_cast<uint8_t> (i);
+	for (size_t i = 0; i < other->priv.capacity (); ++i) other->priv.data ()[i] = static_cast<uint8_t> (i);
 	recorder.Reset ();
 	other->priv.clear ();
 	assert (recorder.Count () == 1);
@@ -501,8 +533,7 @@ void TestPrivateKeysCleansing ()
 		encoded = keys.ToBase64 ();
 		assert (!recorder.Overflow ());
 		assert (recorder.HasFullWipe (fullLen));
-		for (size_t i = 0; i < recorder.Count (); ++i)
-			assert (recorder.At (i).allZero);
+		for (size_t i = 0; i < recorder.Count (); ++i) assert (recorder.At (i).allZero);
 	}
 	assert (!encoded.empty ());
 
@@ -513,8 +544,7 @@ void TestPrivateKeysCleansing ()
 		assert (parsed.FromBase64 (encoded) == fullLen);
 		assert (!recorder.Overflow ());
 		assert (recorder.HasFullWipe (encoded.size ()));
-		for (size_t i = 0; i < recorder.Count (); ++i)
-			assert (recorder.At (i).allZero);
+		for (size_t i = 0; i < recorder.Count (); ++i) assert (recorder.At (i).allZero);
 	}
 	assert (parsed.GetPublic () && parsed.GetPublic ()->GetIdentHash () == keys.GetPublic ()->GetIdentHash ());
 
@@ -532,13 +562,12 @@ void TestPrivateKeysCleansing ()
 		assert (!recorder.Overflow ());
 		assert (recorder.HasFullWipe (offlineLen));
 		assert (recorder.HasFullWipe (signingLen));
-		for (size_t i = 0; i < recorder.Count (); ++i)
-			assert (recorder.At (i).allZero);
+		for (size_t i = 0; i < recorder.Count (); ++i) assert (recorder.At (i).allZero);
 	}
 
 	// Container destructor also wipes both secure members.
-	auto temporary = std::make_unique<PrivateKeys> (
-		keys.CreateOfflineKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, UINT32_MAX));
+	auto temporary
+		= std::make_unique<PrivateKeys> (keys.CreateOfflineKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, UINT32_MAX));
 	const size_t temporaryOfflineLen = temporary->GetOfflineSignature ().size ();
 	assert (temporaryOfflineLen > 0 && signingLen > 0);
 	WipeRecorder recorder;
@@ -547,8 +576,7 @@ void TestPrivateKeysCleansing ()
 	assert (!recorder.Overflow ());
 	assert (recorder.HasFullWipe (temporaryOfflineLen));
 	assert (recorder.HasFullWipe (signingLen));
-	for (size_t i = 0; i < recorder.Count (); ++i)
-		assert (recorder.At (i).allZero);
+	for (size_t i = 0; i < recorder.Count (); ++i) assert (recorder.At (i).allZero);
 	recorder.Reset ();
 }
 

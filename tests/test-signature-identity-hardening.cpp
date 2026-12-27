@@ -248,7 +248,7 @@ void TestVerifiedSigning ()
 		}
 	};
 	auto keys = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
-	std::array<uint8_t, EDDSA25519_SIGNATURE_LENGTH> output {};
+	std::array<uint8_t, EDDSA25519_SIGNATURE_LENGTH> output { };
 	output.fill (0xa5);
 	const auto unchanged = output;
 	EDDSA25519Verifier verifier;
@@ -270,7 +270,7 @@ void TestVerifiedSigning ()
 	auto offline = keys.CreateOfflineKeys (SIGNING_KEY_TYPE_ECDSA_SHA384_P384, UINT32_MAX);
 	assert (offline.IsOfflineSignature () && offline.GetSignatureLen () == ECDSAP384_KEY_LENGTH);
 	assert (!offline.SignVerified (TEST_MESSAGE, output));
-	std::array<uint8_t, ECDSAP384_KEY_LENGTH> transient {};
+	std::array<uint8_t, ECDSAP384_KEY_LENGTH> transient { };
 	assert (offline.SignVerified (TEST_MESSAGE, transient));
 	ECDSAP384Verifier temporary;
 	temporary.SetPublicKey (offline.GetOfflineSignature ().data () + OFFLINE_SIGNATURE_HEADER_LENGTH);
@@ -523,10 +523,10 @@ void TestRsaRawSignatureVerification ()
 	// Identity default verification is Java byte[] DigestInfo mode, so the
 	// raw prehashed bytes require an explicit RawDigest selection.
 	assert (!identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data ()));
-	assert (identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data (),
-		i2p::crypto::RSASignatureMode::RawDigest));
-	assert (!identity.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), tampered.data (),
-		i2p::crypto::RSASignatureMode::RawDigest));
+	assert (identity.Verify (
+		TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data (), i2p::crypto::RSASignatureMode::RawDigest));
+	assert (!identity.Verify (
+		TEST_MESSAGE, sizeof (TEST_MESSAGE), tampered.data (), i2p::crypto::RSASignatureMode::RawDigest));
 }
 } // namespace
 

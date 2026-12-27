@@ -52,7 +52,13 @@ namespace crypto
 		virtual void SetPublicKey (const uint8_t * signingKey) = 0;
 	};
 
-	enum class SigningError { InvalidSize, Unavailable, VerificationFailed, ProviderFailed };
+	enum class SigningError
+	{
+		InvalidSize,
+		Unavailable,
+		VerificationFailed,
+		ProviderFailed
+	};
 	using SigningResult = i2p::expected<void, SigningError>;
 
 	class Signer
@@ -63,8 +69,8 @@ namespace crypto
 		/// the supplied authority. Input and output may overlap. On failure
 		/// the caller's output is unchanged. Borrow all arguments for this
 		/// call only. Callers must serialize changes to the key material.
-		[[nodiscard]] SigningResult SignVerified (std::span<const uint8_t> message,
-			std::span<uint8_t> signature, const Verifier & verifier) const;
+		[[nodiscard]] SigningResult SignVerified (
+			std::span<const uint8_t> message, std::span<uint8_t> signature, const Verifier & verifier) const;
 		/// Raw suite primitive for compatibility and provider fixtures.
 		/// Return false on provider or encoding failure. The caller
 		/// supplies SignatureSize() writable bytes.
@@ -363,10 +369,9 @@ namespace crypto
 			const BIGNUM *r = nullptr, *s = nullptr;
 			if (sig) ECDSA_SIG_get0 (sig, &r, &s);
 			// signatureLen = keyLen
-			const bool encoded = r && s && bn2buf (r, signature, keyLen / 2)
-				&& bn2buf (s, signature + keyLen / 2, keyLen / 2);
-			if (!encoded)
-				memset (signature, 0, keyLen);
+			const bool encoded
+				= r && s && bn2buf (r, signature, keyLen / 2) && bn2buf (s, signature + keyLen / 2, keyLen / 2);
+			if (!encoded) memset (signature, 0, keyLen);
 			ECDSA_SIG_free (sig);
 			return encoded;
 		}

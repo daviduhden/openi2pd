@@ -157,8 +157,8 @@ namespace data
 		/// byte-array SHA*withRSA DigestInfo mode; pass explicit RawDigest
 		/// only for the SU3/hash-operand path.
 		bool Verify (const uint8_t * buf, size_t len, const uint8_t * signature) const;
-		bool Verify (const uint8_t * buf, size_t len, const uint8_t * signature,
-			i2p::crypto::RSASignatureMode rsaMode) const;
+		bool Verify (
+			const uint8_t * buf, size_t len, const uint8_t * signature, i2p::crypto::RSASignatureMode rsaMode) const;
 		SigningKeyType GetSigningKeyType () const;
 		bool IsRSA () const; // signing key type
 		CryptoKeyType GetCryptoKeyType () const;
@@ -166,8 +166,8 @@ namespace data
 		bool operator== (const IdentityEx & other) const { return GetIdentHash () == other.GetIdentHash (); }
 		void RecalculateIdentHash (uint8_t * buff = nullptr);
 
-		static i2p::crypto::Verifier * CreateVerifier (SigningKeyType keyType,
-			i2p::crypto::RSASignatureMode rsaMode = i2p::crypto::RSASignatureMode::DigestInfo);
+		static i2p::crypto::Verifier * CreateVerifier (
+			SigningKeyType keyType, i2p::crypto::RSASignatureMode rsaMode = i2p::crypto::RSASignatureMode::DigestInfo);
 		static std::shared_ptr<i2p::crypto::CryptoKeyEncryptor> CreateEncryptor (
 			CryptoKeyType keyType, const uint8_t * key);
 

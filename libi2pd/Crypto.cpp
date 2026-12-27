@@ -1904,13 +1904,11 @@ namespace crypto
 
 			// Native signing and verification import raw keys instead of
 			// using a generated EVP_PKEY directly, so probe that path too.
-			PkeyOwner signer (
-				EVP_PKEY_new_raw_private_key (EVP_PKEY_ED25519, nullptr, material.privateKey,
-					sizeof (material.privateKey)),
+			PkeyOwner signer (EVP_PKEY_new_raw_private_key (
+								  EVP_PKEY_ED25519, nullptr, material.privateKey, sizeof (material.privateKey)),
 				&EVP_PKEY_free);
-			PkeyOwner verifier (
-				EVP_PKEY_new_raw_public_key (EVP_PKEY_ED25519, nullptr, material.publicKey,
-					sizeof (material.publicKey)),
+			PkeyOwner verifier (EVP_PKEY_new_raw_public_key (
+									EVP_PKEY_ED25519, nullptr, material.publicKey, sizeof (material.publicKey)),
 				&EVP_PKEY_free);
 			if (!signer || !verifier) return false;
 			size_t derivedLen = sizeof (material.derivedPublicKey);
@@ -1919,22 +1917,21 @@ namespace crypto
 				&& CRYPTO_memcmp (material.derivedPublicKey, material.publicKey, sizeof (material.publicKey)) == 0;
 			if (!ok) return false;
 
-			static constexpr uint8_t probeMessage[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'e', 'd', '2',
-				'5', '5', '1', '9', '-', 'p', 'r', 'o', 'b', 'e' };
+			static constexpr uint8_t probeMessage[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'e', 'd', '2', '5',
+				'5', '1', '9', '-', 'p', 'r', 'o', 'b', 'e' };
 			MdCtxOwner signCtx (EVP_MD_CTX_new (), &EVP_MD_CTX_free);
 			size_t signatureLen = sizeof (material.signature);
 			ok = signCtx && EVP_DigestSignInit (signCtx.get (), nullptr, nullptr, nullptr, signer.get ()) == 1
-				&& EVP_DigestSign (signCtx.get (), material.signature, &signatureLen, probeMessage,
-					   sizeof (probeMessage))
+				&& EVP_DigestSign (
+					   signCtx.get (), material.signature, &signatureLen, probeMessage, sizeof (probeMessage))
 					== 1
 				&& signatureLen == sizeof (material.signature);
 			if (!ok) return false;
 
 			MdCtxOwner verifyCtx (EVP_MD_CTX_new (), &EVP_MD_CTX_free);
-			ok = verifyCtx
-				&& EVP_DigestVerifyInit (verifyCtx.get (), nullptr, nullptr, nullptr, verifier.get ()) == 1
-				&& EVP_DigestVerify (verifyCtx.get (), material.signature, signatureLen, probeMessage,
-					   sizeof (probeMessage))
+			ok = verifyCtx && EVP_DigestVerifyInit (verifyCtx.get (), nullptr, nullptr, nullptr, verifier.get ()) == 1
+				&& EVP_DigestVerify (
+					   verifyCtx.get (), material.signature, signatureLen, probeMessage, sizeof (probeMessage))
 					== 1;
 			if (!ok) return false;
 
@@ -1942,11 +1939,10 @@ namespace crypto
 			// that reports verification success unconditionally.
 			material.signature[0] ^= 0x01;
 			MdCtxOwner rejectCtx (EVP_MD_CTX_new (), &EVP_MD_CTX_free);
-			return rejectCtx
-				&& EVP_DigestVerifyInit (rejectCtx.get (), nullptr, nullptr, nullptr, verifier.get ()) == 1
-				&& EVP_DigestVerify (rejectCtx.get (), material.signature, signatureLen, probeMessage,
-					   sizeof (probeMessage))
-					== 0;
+			return rejectCtx && EVP_DigestVerifyInit (rejectCtx.get (), nullptr, nullptr, nullptr, verifier.get ()) == 1
+				&& EVP_DigestVerify (
+					   rejectCtx.get (), material.signature, signatureLen, probeMessage, sizeof (probeMessage))
+				== 0;
 		}
 
 		/// @brief Probe X25519 with a real key-generation round trip.

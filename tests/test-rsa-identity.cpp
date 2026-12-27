@@ -32,8 +32,8 @@
 
 namespace
 {
-constexpr uint8_t TEST_MESSAGE[] = { 0x49, 0x32, 0x50, 0x20, 0x52, 0x53, 0x41, 0x20, 0x69, 0x64, 0x65, 0x6e, 0x74,
-	0x69, 0x74, 0x79, 0x20, 0x73, 0x69, 0x67, 0x6e, 0x69, 0x6e, 0x67, 0x20, 0x76, 0x65, 0x63, 0x74, 0x6f, 0x72 };
+constexpr uint8_t TEST_MESSAGE[] = { 0x49, 0x32, 0x50, 0x20, 0x52, 0x53, 0x41, 0x20, 0x69, 0x64, 0x65, 0x6e, 0x74, 0x69,
+	0x74, 0x79, 0x20, 0x73, 0x69, 0x67, 0x6e, 0x69, 0x6e, 0x67, 0x20, 0x76, 0x65, 0x63, 0x74, 0x6f, 0x72 };
 
 struct RsaType
 {
@@ -62,12 +62,12 @@ std::vector<uint8_t> DigestInfoOf (size_t keyLen, const std::vector<uint8_t> & d
 {
 	// RFC 8017 SHA-256/384/512 DigestInfo prefixes used by Java
 	// SHA256withRSA/SHA384withRSA/SHA512withRSA.
-	static constexpr uint8_t SHA256_PREFIX[] = { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
-		0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20 };
-	static constexpr uint8_t SHA384_PREFIX[] = { 0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
-		0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30 };
-	static constexpr uint8_t SHA512_PREFIX[] = { 0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65,
-		0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40 };
+	static constexpr uint8_t SHA256_PREFIX[] = { 0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+		0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20 };
+	static constexpr uint8_t SHA384_PREFIX[] = { 0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+		0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30 };
+	static constexpr uint8_t SHA512_PREFIX[] = { 0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03,
+		0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40 };
 	const uint8_t * prefix = nullptr;
 	size_t prefixLen = 0;
 	if (keyLen == 256)
@@ -87,8 +87,7 @@ std::vector<uint8_t> DigestInfoOf (size_t keyLen, const std::vector<uint8_t> & d
 	}
 	std::vector<uint8_t> tail (prefixLen + digest.size ());
 	memcpy (tail.data (), prefix, prefixLen);
-	if (!digest.empty ())
-		memcpy (tail.data () + prefixLen, digest.data (), digest.size ());
+	if (!digest.empty ()) memcpy (tail.data () + prefixLen, digest.data (), digest.size ());
 	return tail;
 }
 
@@ -205,8 +204,7 @@ void TestRsaKeyRoundTrip (const RsaType & suite)
 	assert (legacyVerifier.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), rawSig.data ()));
 
 	// SignVerified rejects wrong output extents without touching output.
-	auto badSize = digestSigner.SignVerified (
-		TEST_MESSAGE, std::span (output).first (keyLen - 1), digestVerifier);
+	auto badSize = digestSigner.SignVerified (TEST_MESSAGE, std::span (output).first (keyLen - 1), digestVerifier);
 	assert (!badSize && badSize.error () == SigningError::InvalidSize && output == unchanged);
 
 	// A corrupted private exponent must not produce a published signature;
@@ -271,19 +269,16 @@ void TestRsaIdentity (const RsaType & suite)
 	std::array<uint8_t, 512> signature { };
 	const std::span sig (signature.data (), keyLen);
 	assert (parsed.SignVerified (TEST_MESSAGE, sig).has_value ());
-	assert (identity->Verify (
-		TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data (), RSASignatureMode::DigestInfo));
+	assert (identity->Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data (), RSASignatureMode::DigestInfo));
 	assert (identity->Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), signature.data ()));
 	// A raw signature is a different Java mode and must not verify under
 	// the strict DigestInfo mode of the identity.
-	RSASigner rawSigner (
-		keyLen, hash, parsed.GetSigningPrivateKey (), RSASignatureMode::RawDigest);
+	RSASigner rawSigner (keyLen, hash, parsed.GetSigningPrivateKey (), RSASignatureMode::RawDigest);
 	std::array<uint8_t, 512> rawSignature { };
 	assert (rawSigner.Sign (TEST_MESSAGE, static_cast<int> (sizeof (TEST_MESSAGE)), rawSignature.data ()));
-	assert (!identity->Verify (
-		TEST_MESSAGE, sizeof (TEST_MESSAGE), rawSignature.data (), RSASignatureMode::DigestInfo));
-	assert (identity->Verify (
-		TEST_MESSAGE, sizeof (TEST_MESSAGE), rawSignature.data (), RSASignatureMode::RawDigest));
+	assert (
+		!identity->Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), rawSignature.data (), RSASignatureMode::DigestInfo));
+	assert (identity->Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), rawSignature.data (), RSASignatureMode::RawDigest));
 
 	// Corrupting the stored private exponent must fail closed on parse and
 	// leave no partially usable key object behind.

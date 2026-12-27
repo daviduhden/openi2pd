@@ -24,7 +24,7 @@ struct RatchetKeyTransactionTestAccess
 	static void CheckSendKey ()
 	{
 		using Pair = i2p::crypto::X25519Keys;
-		auto refuse = [] { return std::shared_ptr<Pair> {}; };
+		auto refuse = [] { return std::shared_ptr<Pair> { }; };
 		auto fresh = []
 		{
 			auto pair = std::make_shared<Pair> ();

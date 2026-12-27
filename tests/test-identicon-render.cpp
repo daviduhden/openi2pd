@@ -43,8 +43,7 @@ void TestJavaArraysHashCode ()
 	std::array<uint8_t, 32> ff;
 	ff.fill (0xff);
 	std::array<uint8_t, 32> sequence { };
-	for (size_t i = 0; i < sequence.size (); ++i)
-		sequence[i] = static_cast<uint8_t> (i);
+	for (size_t i = 0; i < sequence.size (); ++i) sequence[i] = static_cast<uint8_t> (i);
 	std::array<uint8_t, 32> highBytes;
 	highBytes.fill (0x80);
 
@@ -59,24 +58,11 @@ void TestPatchTable ()
 	const auto definitions = GetIdenticonPatchDefinitions ();
 	assert (definitions.size () == 16);
 
-	const std::array<std::array<uint8_t, 7>, 16> expectedVertices { {
-		{ 0, 4, 24, 20, 0, 0, 0 },
-		{ 0, 4, 20, 0, 0, 0, 0 },
-		{ 2, 24, 20, 0, 0, 0, 0 },
-		{ 0, 2, 20, 22, 0, 0, 0 },
-		{ 2, 14, 22, 10, 0, 0, 0 },
-		{ 0, 14, 24, 22, 0, 0, 0 },
-		{ 2, 24, 22, 13, 11, 22, 20 },
-		{ 0, 14, 22, 0, 0, 0, 0 },
-		{ 6, 8, 18, 16, 0, 0, 0 },
-		{ 4, 20, 10, 12, 2, 0, 0 },
-		{ 0, 2, 12, 10, 0, 0, 0 },
-		{ 10, 14, 22, 0, 0, 0, 0 },
-		{ 20, 12, 24, 0, 0, 0, 0 },
-		{ 10, 2, 12, 0, 0, 0, 0 },
-		{ 0, 2, 10, 0, 0, 0, 0 },
-		{ 0, 4, 24, 20, 0, 0, 0 }
-	} };
+	const std::array<std::array<uint8_t, 7>, 16> expectedVertices { { { 0, 4, 24, 20, 0, 0, 0 },
+		{ 0, 4, 20, 0, 0, 0, 0 }, { 2, 24, 20, 0, 0, 0, 0 }, { 0, 2, 20, 22, 0, 0, 0 }, { 2, 14, 22, 10, 0, 0, 0 },
+		{ 0, 14, 24, 22, 0, 0, 0 }, { 2, 24, 22, 13, 11, 22, 20 }, { 0, 14, 22, 0, 0, 0, 0 }, { 6, 8, 18, 16, 0, 0, 0 },
+		{ 4, 20, 10, 12, 2, 0, 0 }, { 0, 2, 12, 10, 0, 0, 0 }, { 10, 14, 22, 0, 0, 0, 0 }, { 20, 12, 24, 0, 0, 0, 0 },
+		{ 10, 2, 12, 0, 0, 0, 0 }, { 0, 2, 10, 0, 0, 0, 0 }, { 0, 4, 24, 20, 0, 0, 0 } } };
 	const std::array<uint8_t, 16> expectedCounts { 4, 3, 3, 4, 4, 4, 7, 3, 4, 5, 4, 3, 3, 3, 3, 4 };
 	const std::array<uint8_t, 16> expectedFlags { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3 };
 	for (size_t i = 0; i < definitions.size (); ++i)
@@ -301,33 +287,37 @@ void TestSvg ()
 void TestRandomArt ()
 {
 	std::array<uint8_t, 32> sequence { };
-	for (size_t i = 0; i < sequence.size (); ++i)
-		sequence[i] = static_cast<uint8_t> (i);
+	for (size_t i = 0; i < sequence.size (); ++i) sequence[i] = static_cast<uint8_t> (i);
 
-	const std::string expectedAscii =
-		"+--[ SHA  256]----+\n"
-		"|^^O@@E.          |\n"
-		"|@@O++..          |\n"
-		"|o+.. ..          |\n"
-		"|       .         |\n"
-		"|        S        |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"+-----------------+\n";
-	const std::string expectedUnicode =
-		"\xE2\x94\x8C\xE2\x94\x80\xE2\x94\x80[ SHA  256]\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x90\n"
-		"\xE2\x94\x82\xE2\x98\x8D\xE2\x98\x8D\xE2\x98\x86\xE2\x98\x88\xE2\x98\x88\xE2\x98\x8F\xE2\x98\x80          \xE2\x94\x82\n"
-		"\xE2\x94\x82\xE2\x98\x88\xE2\x98\x88\xE2\x98\x86\xE2\x98\x82\xE2\x98\x82\xE2\x98\x80\xE2\x98\x80          \xE2\x94\x82\n"
-		"\xE2\x94\x82\xE2\x98\x81\xE2\x98\x82\xE2\x98\x80\xE2\x98\x80 \xE2\x98\x80\xE2\x98\x80          \xE2\x94\x82\n"
-		"\xE2\x94\x82       \xE2\x98\x80         \xE2\x94\x82\n"
-		"\xE2\x94\x82        \xE2\x98\x8E        \xE2\x94\x82\n"
-		"\xE2\x94\x82                 \xE2\x94\x82\n"
-		"\xE2\x94\x82                 \xE2\x94\x82\n"
-		"\xE2\x94\x82                 \xE2\x94\x82\n"
-		"\xE2\x94\x82                 \xE2\x94\x82\n"
-		"\xE2\x94\x94\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x98\n";
+	const std::string expectedAscii = "+--[ SHA  256]----+\n"
+									  "|^^O@@E.          |\n"
+									  "|@@O++..          |\n"
+									  "|o+.. ..          |\n"
+									  "|       .         |\n"
+									  "|        S        |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "+-----------------+\n";
+	const std::string expectedUnicode
+		= "\xE2\x94\x8C\xE2\x94\x80\xE2\x94\x80[ SHA  "
+		  "256]\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x90\n"
+		  "\xE2\x94\x82\xE2\x98\x8D\xE2\x98\x8D\xE2\x98\x86\xE2\x98\x88\xE2\x98\x88\xE2\x98\x8F\xE2\x98\x80          "
+		  "\xE2\x94\x82\n"
+		  "\xE2\x94\x82\xE2\x98\x88\xE2\x98\x88\xE2\x98\x86\xE2\x98\x82\xE2\x98\x82\xE2\x98\x80\xE2\x98\x80          "
+		  "\xE2\x94\x82\n"
+		  "\xE2\x94\x82\xE2\x98\x81\xE2\x98\x82\xE2\x98\x80\xE2\x98\x80 \xE2\x98\x80\xE2\x98\x80          "
+		  "\xE2\x94\x82\n"
+		  "\xE2\x94\x82       \xE2\x98\x80         \xE2\x94\x82\n"
+		  "\xE2\x94\x82        \xE2\x98\x8E        \xE2\x94\x82\n"
+		  "\xE2\x94\x82                 \xE2\x94\x82\n"
+		  "\xE2\x94\x82                 \xE2\x94\x82\n"
+		  "\xE2\x94\x82                 \xE2\x94\x82\n"
+		  "\xE2\x94\x82                 \xE2\x94\x82\n"
+		  "\xE2\x94\x94\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80"
+		  "\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80\xE2\x94\x80"
+		  "\xE2\x94\x98\n";
 	assert (expectedAscii.size () == 220);
 	assert (expectedUnicode.size () > expectedAscii.size ());
 
@@ -342,75 +332,69 @@ void TestRandomArt ()
 	assert (unicode->find ("<pre") == std::string::npos);
 
 	std::array<uint8_t, 32> zeros { };
-	const std::string expectedZero =
-		"+--[ SHA  256]----+\n"
-		"|E....            |\n"
-		"|     .           |\n"
-		"|      .          |\n"
-		"|       .         |\n"
-		"|        S        |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"+-----------------+\n";
+	const std::string expectedZero = "+--[ SHA  256]----+\n"
+									 "|E....            |\n"
+									 "|     .           |\n"
+									 "|      .          |\n"
+									 "|       .         |\n"
+									 "|        S        |\n"
+									 "|                 |\n"
+									 "|                 |\n"
+									 "|                 |\n"
+									 "|                 |\n"
+									 "+-----------------+\n";
 	const auto zeroArt = RenderRandomArt (zeros);
 	assert (zeroArt && *zeroArt == expectedZero);
 
 	const std::array<uint8_t, 0> emptyDigest { };
-	const std::string expectedEmpty =
-		"+--[ SHA  256]----+\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|        E        |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"|                 |\n"
-		"+-----------------+\n";
+	const std::string expectedEmpty = "+--[ SHA  256]----+\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "|        E        |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "|                 |\n"
+									  "+-----------------+\n";
 	const auto emptyArt = RenderRandomArt (emptyDigest);
 	assert (emptyArt && *emptyArt == expectedEmpty);
 
 	std::array<uint8_t, 64> digest64 { };
-	for (size_t i = 0; i < digest64.size (); ++i)
-		digest64[i] = static_cast<uint8_t> ((i * 37) & 0xff);
-	const std::string expected64 =
-		"+--[ SHA  256]----+\n"
-		"| .oo=**+         |\n"
-		"|o.++BXOoo        |\n"
-		"|.=.*X&oo..       |\n"
-		"|o ==/=o+=        |\n"
-		"| o.#B#*=S.       |\n"
-		"|  .+^X&o         |\n"
-		"|  o=.#E+         |\n"
-		"|  .oo =.         |\n"
-		"|     ...         |\n"
-		"+-----------------+\n";
+	for (size_t i = 0; i < digest64.size (); ++i) digest64[i] = static_cast<uint8_t> ((i * 37) & 0xff);
+	const std::string expected64 = "+--[ SHA  256]----+\n"
+								   "| .oo=**+         |\n"
+								   "|o.++BXOoo        |\n"
+								   "|.=.*X&oo..       |\n"
+								   "|o ==/=o+=        |\n"
+								   "| o.#B#*=S.       |\n"
+								   "|  .+^X&o         |\n"
+								   "|  o=.#E+         |\n"
+								   "|  .oo =.         |\n"
+								   "|     ...         |\n"
+								   "+-----------------+\n";
 	const auto art64 = RenderRandomArt (digest64);
 	assert (art64 && *art64 == expected64);
 
 	const std::array<uint8_t, 4> small { 1, 2, 3, 4 };
-	const std::string expectedPrefix =
-		"> +--[XYZAB]---+\n"
-		"> |Eoo.. .          |\n"
-		"> |   . . .         |\n"
-		"> |        .        |\n"
-		"> |         .       |\n"
-		"> |        S        |\n"
-		"> |                 |\n"
-		"> |                 |\n"
-		"> |                 |\n"
-		"> |                 |\n"
-		"> +-----------------+\n";
+	const std::string expectedPrefix = "> +--[XYZAB]---+\n"
+									   "> |Eoo.. .          |\n"
+									   "> |   . . .         |\n"
+									   "> |        .        |\n"
+									   "> |         .       |\n"
+									   "> |        S        |\n"
+									   "> |                 |\n"
+									   "> |                 |\n"
+									   "> |                 |\n"
+									   "> |                 |\n"
+									   "> +-----------------+\n";
 	const auto prefixed = RenderRandomArt (small, "XYZAB", 0, false, "> ");
 	assert (prefixed && *prefixed == expectedPrefix);
 	const auto noSize = RenderRandomArt (small, "XYZAB", -1, false, "> ");
 	assert (noSize && *noSize == expectedPrefix);
 
-	const std::string expectedKey16Header =
-		"\xE2\x94\x8C\xE2\x94\x80\xE2\x94\x80[ABCDEFGHIJKLMNOP  384]\xE2\x94\x90\n";
+	const std::string expectedKey16Header = "\xE2\x94\x8C\xE2\x94\x80\xE2\x94\x80[ABCDEFGHIJKLMNOP  384]\xE2\x94\x90\n";
 	const auto key16 = RenderRandomArt (small, "ABCDEFGHIJKLMNOP", 384, true, { });
 	assert (key16 && key16->starts_with (expectedKey16Header));
 	assert (key16->size () <= RANDOMART_MAX_OUTPUT_BYTES);
