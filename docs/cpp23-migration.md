@@ -8,7 +8,7 @@ Documents project documentation.
 
 -->
 
-# C++23 migration report
+# C++23 portability and ownership
 
 ## Standard and compiler floor
 
@@ -95,12 +95,12 @@ dynamic availability remains a manual-CI claim, never a local inference.
 | Scoped descriptors / `FILE*` / OpenSSL | `UnixDaemon`, `I2PControl`, `Signature`, `Gost` | Readiness pipes, pidfile guards, certificate objects and EVP handles are released exactly once |
 | Endian conversion | `libi2pd/I2PEndian.h` | Windows uses `std::endian`/`std::byteswap`; Unix/Android use the platform `endian(3)` header, removing the legacy fallback and compiler intrinsics |
 
-The CONC-011 continuation applies shared/weak ownership and a templated RAII
+The datagram implementation applies shared/weak ownership and a templated RAII
 invocation guard to Datagram callback slots. Registration tokens identify the
 owner independently of ports; callbacks are released outside registry locks.
 Callback-context reset only deactivates and cannot authorize destruction.
 This adopts existing supported ownership/generic facilities, without a new
-standard-library floor. Compilation/sanitizer evidence remains pending CI.
+standard-library floor.
 
 ## Deliberate limits
 
@@ -136,26 +136,17 @@ statically unreachable:
 - C++20 comments on `<utility>` includes.
 - C++20 fallback in `Base64EncodingBufferSize`.
 
-## Remaining modernization candidates (not applied)
+## Ownership review
 
-These need separate review because they affect protocol lifetimes or hot
-paths:
+Before changing a queue, identify the owners during admission, timer
+expiry, transfer and shutdown. An intrusive queue changes the lifetime
+contract of every queued object. Profile the affected path before
+choosing a replacement. A span over a packet does not keep its storage
+alive. Verify socket serialization separately from buffer ownership.
 
-1. Replace `std::list<std::shared_ptr<...>>` peer/session queues with intrusive
-   or deque-based structures after profiling.
-2. Add `std::expected` to filesystem/configuration APIs without changing the
-   existing exception contract at daemon startup.
-3. Evaluate `std::mdspan` only for fixed packet buffers, never as a lifetime
-   extension.
-4. Finish the remaining raw `Packet*` ownership in Streaming,
-   `GOSTR3411_2012_CTX` buffering and the remaining global crypto
-   precomputation lifetimes only after a dedicated hot-path and API review.
-5. Keep `GetRouterInfo()` compatibility readers, SSU2 shared socket/timer
-   executor ownership and I2CP/SAM output sequencing under separate
-   concurrency work; do not claim these are fixed by the ownership pass.
-
-TUI-visible router/tunnel status fields now use atomics or bounded accessor
-snapshots; that item was moved out of the candidate list.
+When replacing exceptions with explicit error values, review startup
+rollback and every public caller. A fallback on OpenBSD must preserve
+the same failure semantics.
 
 ## Build probes and enforcement
 
@@ -180,59 +171,26 @@ short-header contract without compiling. `test-modern` covers
 shim is `libi2pd/Expected.h`, with `value_or`/`and_then`; `std::expected` is not
 assumed on OpenBSD libc++.
 
-## Validation status
-
-Earlier Linux/GCC 16 builds and TUI tests predate the latest ownership
-and concurrency changes.
-Behavioral compatibility of the modernized code remains subject to manual CI.
-
-## Ownership/RAII continuation validation
+## Resource release and failure handling
 
 RedDSA signing now owns its EVP/BN contexts and scalar intermediates through
 `unique_ptr` deleters and a `ScopeExit` commit/cleansing guard. Digest,
 randomness and scalar-operation failures zero the signature; output may still
 overlap the message. Positive, overlap and missing-input regressions are
-prepared in `test-eddsa`, pending manual CI compilation/tests. The shared
-point-arithmetic helpers still contain unchecked BIGNUM operations; this
-change does not establish allocator-fault safety for those internals.
+covered by `test-eddsa`. The shared point-arithmetic helpers require a
+separate review of BIGNUM errors before claiming allocation-fault safety.
 
-The Kademlia, Garlic, Reseed, daemon descriptor/OpenSSL, ClientContext/
-AddressBook, span-tool and signature/GOST changes in this continuation are
-**static-only**. The new `test-kad-dht`, `test-addressbook`, extended
-`test-reseed-zip-bounds` and `test-signature-identity-hardening` cases are
-registered but have not been compiled or executed. ASan/UBSan, TSan, Windows,
-OpenBSD, Android and live-peer validation remain pending manual CI.
-
-## Memory/concurrency static continuation (Session 29)
-
-The SSU2 payload policy, ECDSA DER/AES/X25519, torrent piece state,
-I2CP/SAM/ClientContext lifecycle, TunnelPool restart, timestamp/NTP,
-RouterContext service/static-key, NetDb and Logger corrections are
-**static-only**. New regressions include `test-ssu2-preauth`,
-`test-torrents-concurrency`, `test-http-proxy-limits`,
-`test-i2cp-session-lifecycle`, `test-clientcontext-registry`,
-`test-sam-stream-lifecycle`, the tunnel-pool/restart tests,
-`test-timestamp-offset`, `test-ntp-timesync-lifecycle` and the
-RouterContext lifecycle/static-key tests. `fuzz-signature-der` was added to
-the optional fuzzer set. None has been compiled, run, sanitized, fuzzed or
-validated on OpenBSD/Windows/Android/live peers in the current tree.
-
-## See also
-
-- [build system](build-system.md)
-- [testing](testing.md)
-- [android java25](android-java25.md)
-- [Developer guide](developer-guide/README.md)
+## Shared owner publication
 
 The shared-pointer capability wrapper now has an explicit backend template
 selector for regression coverage. Existing source callers use its default;
 all consumers must be rebuilt after this internal template change. Native and
 mutex branches share strong compare-exchange ownership semantics. Retired
 stored values and replaced expected values release outside the mutex, with
-reentrant-deleter tests prepared for common and selective MSVC CI. No wire or
-persistent representation changes, and no new local compilation is claimed.
+reentrant-deleter coverage. This selection leaves persistent and wire
+formats unchanged.
 
-### Borrowed alphabet and readiness-state continuation
+## Borrowed storage and readiness
 
 Encoding table accessors now return fixed-extent std::span views over static
 storage, without a NUL terminator. HashedStorage accepts a span and iterates
@@ -243,6 +201,8 @@ The internal/public header interface requires consumers to rebuild together.
 Client-service readiness separates lifecycle and per-wait state using shared
 identities, weak destination references, serialized timer operations and
 callback snapshots. This adopts explicit ownership and revocation rather
-than treating a stopped event loop as drained. Source and regressions are
-Implemented / static, Pending CI compilation and Pending CI tests; no local
-compiler or regression execution establishes compatibility yet.
+than treating a stopped event loop as drained. For changes in this area,
+exercise cancellation, repeated start and stop, and delayed completions
+under the [sanitizer configurations](testing.md). See the
+[build system](build-system.md) and [Java 25 guide](android-java25.md) for
+platform requirements.

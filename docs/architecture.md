@@ -29,6 +29,13 @@ flowchart TD
     C --> A[Administration]
 ```
 
+The arrows show the order of service startup in `Daemon_Singleton::start`.
+Initialization runs earlier. The daemon initializes cryptography
+and installs the selected storage handlers before initializing the router
+context. This is when it needs access to persisted router identity. A failure
+at this point belongs to initialization, even if a transport appears later
+in the log.
+
 Starting a subsystem allows work to begin. It does not imply that peer
 discovery has completed or that tunnels already exist. Check the first
 startup error before investigating dependent services. Transport startup
