@@ -700,9 +700,12 @@ public class TorrentControlTest {
         assertEquals(6,
                 java.util.Set.of(pieceRes, sourceRes, trackerRes, commentRes, createdRes,
                         tooLongRes).size());
-        assertEquals("TORRENT-CREATE-V2 0 0 public 1 0:" + longestUrl + " 61 62 " + source,
-                TorrentControl.createV2(0, 0, false,
-                        java.util.List.of(java.util.List.of(tracker)), "a", "b", source));
+        // A maximum-length tracker still fits with short metadata.
+        for (String url : java.util.List.of(tracker, longestUrl)) {
+            assertEquals("TORRENT-CREATE-V2 0 0 public 1 0:" + url + " 61 62 " + source,
+                    TorrentControl.createV2(0, 0, false,
+                            java.util.List.of(java.util.List.of(url)), "a", "b", source));
+        }
     }
 
     @Test
