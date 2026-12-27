@@ -113,7 +113,10 @@
 #include "I18N.h"
 
 #ifdef __ANDROID__
-namespace i2p::android { bool PrepareReseedVerifier (); }
+namespace i2p::android
+{
+bool PrepareReseedVerifier ();
+}
 #endif
 
 namespace i2p
@@ -159,7 +162,7 @@ namespace util
 #ifdef _WIN32
 			m_Handle = CreateFileW (path.c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
 				FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-			BY_HANDLE_FILE_INFORMATION info {};
+			BY_HANDLE_FILE_INFORMATION info { };
 			return m_Handle != INVALID_HANDLE_VALUE && GetFileType (m_Handle) == FILE_TYPE_DISK
 				&& GetFileInformationByHandle (m_Handle, &info) && info.nNumberOfLinks == 1
 				&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
@@ -174,11 +177,10 @@ namespace util
 				close (reserved);
 				if (m_Fd < 0) return false;
 			}
-			struct stat st {}, named {};
-			return fstat (m_Fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_uid == geteuid ()
-				&& st.st_nlink == 1 && st.st_size == 0 && flock (m_Fd, LOCK_EX | LOCK_NB) == 0
-				&& lstat (path.c_str (), &named) == 0 && named.st_nlink == 1
-				&& st.st_dev == named.st_dev && st.st_ino == named.st_ino;
+			struct stat st { }, named { };
+			return fstat (m_Fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_uid == geteuid () && st.st_nlink == 1
+				&& st.st_size == 0 && flock (m_Fd, LOCK_EX | LOCK_NB) == 0 && lstat (path.c_str (), &named) == 0
+				&& named.st_nlink == 1 && st.st_dev == named.st_dev && st.st_ino == named.st_ino;
 #endif
 		}
 
@@ -202,34 +204,35 @@ namespace util
 		i2p::config::GetOption ("trafficarchive", enabled);
 		if (!enabled)
 		{
-			if (!i2p::data::RemoveArtifact (kind, leaf))
-				LogPrint (eLogError, "Daemon: Traffic history purge failed");
-			return {};
+			if (!i2p::data::RemoveArtifact (kind, leaf)) LogPrint (eLogError, "Daemon: Traffic history purge failed");
+			return { };
 		}
 		std::optional<Record::Bytes> previous;
 		try
 		{
 			const bool delegated = i2p::data::RequiresArtifactStorage ();
 			std::error_code ec;
-			if (!delegated && std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf), ec).type ()
-				== std::filesystem::file_type::not_found)
-				i2p::transport::transports.EnableTrafficArchive ({});
+			if (!delegated
+				&& std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf), ec).type ()
+					== std::filesystem::file_type::not_found)
+				i2p::transport::transports.EnableTrafficArchive ({ });
 			else
 			{
-				const bool ok = i2p::fs::ReadPrivateLeaf (leaf, Record::Size, [&] (std::string_view bytes)
-				{
-					if (delegated && bytes == i2p::data::TRAFFIC_ARCHIVE_ABSENT)
-						return i2p::transport::transports.EnableTrafficArchive ({});
-					if (bytes.size () != Record::Size || !i2p::transport::transports.EnableTrafficArchive (bytes))
-						return false;
-					auto & record = previous.emplace ();
-					std::memcpy (record.data (), bytes.data (), record.size ());
-					return true;
-				});
+				const bool ok = i2p::fs::ReadPrivateLeaf (leaf, Record::Size,
+					[&] (std::string_view bytes)
+					{
+						if (delegated && bytes == i2p::data::TRAFFIC_ARCHIVE_ABSENT)
+							return i2p::transport::transports.EnableTrafficArchive ({ });
+						if (bytes.size () != Record::Size || !i2p::transport::transports.EnableTrafficArchive (bytes))
+							return false;
+						auto & record = previous.emplace ();
+						std::memcpy (record.data (), bytes.data (), record.size ());
+						return true;
+					});
 				if (!ok)
 				{
 					LogPrint (eLogWarning, "Daemon: Traffic history record rejected");
-					return {};
+					return { };
 				}
 			}
 		}
@@ -237,37 +240,38 @@ namespace util
 		{
 			// A refused or interrupted read grants no replacement.
 			LogPrint (eLogWarning, "Daemon: Traffic history unavailable");
-			return {};
+			return { };
 		}
-		return std::jthread ([previous] (std::stop_token stop) mutable
-		{
-			for (;;)
+		return std::jthread (
+			[previous] (std::stop_token stop) mutable
 			{
-				const bool last = stop.stop_requested ();
-				const auto next = i2p::transport::transports.GetHistory ().ArchiveRecord ();
-				if (next != previous)
+				for (;;)
 				{
-					try
+					const bool last = stop.stop_requested ();
+					const auto next = i2p::transport::transports.GetHistory ().ArchiveRecord ();
+					if (next != previous)
 					{
-						constexpr auto target = i2p::data::StorageArtifact::TrafficArchive;
-						constexpr const char * name = i2p::data::TRAFFIC_ARCHIVE_LEAF;
-						// A lost acknowledgment does not prove a
-						// failed write. Wait for a new snapshot.
-						previous = next;
-						if (!(next ? i2p::data::WriteArtifact (target, name, *next)
-							: i2p::data::RemoveArtifact (target, name)))
-							LogPrint (eLogError, "Daemon: Traffic history update was not confirmed");
+						try
+						{
+							constexpr auto target = i2p::data::StorageArtifact::TrafficArchive;
+							constexpr const char * name = i2p::data::TRAFFIC_ARCHIVE_LEAF;
+							// A lost acknowledgment does not prove a
+							// failed write. Wait for a new snapshot.
+							previous = next;
+							if (!(next ? i2p::data::WriteArtifact (target, name, *next)
+									   : i2p::data::RemoveArtifact (target, name)))
+								LogPrint (eLogError, "Daemon: Traffic history update was not confirmed");
+						}
+						catch (const std::exception &)
+						{
+							LogPrint (eLogError, "Daemon: Traffic history update failed");
+						}
 					}
-					catch (const std::exception &)
-					{
-						LogPrint (eLogError, "Daemon: Traffic history update failed");
-					}
+					if (last) break;
+					for (int tick = 0; tick < 60 && !stop.stop_requested (); ++tick)
+						std::this_thread::sleep_for (std::chrono::seconds (1));
 				}
-				if (last) break;
-				for (int tick = 0; tick < 60 && !stop.stop_requested (); ++tick)
-					std::this_thread::sleep_for (std::chrono::seconds (1));
-			}
-		});
+			});
 	}
 
 	class Daemon_Singleton::Daemon_Singleton_Private
@@ -378,17 +382,19 @@ namespace util
 			{
 				auto & ring = i2p::data::GetLeaseAccess ();
 				bool applied = false;
-				if (!command.enabled)
-					applied = ring.Revoke (BoundedAdminText (command.name, sizeof (command.name)));
+				if (!command.enabled) applied = ring.Revoke (BoundedAdminText (command.name, sizeof (command.name)));
 #ifndef __ANDROID__
 				else if (ring.Consume (BoundedAdminText (command.name, sizeof (command.name))))
 				{
 					try
 					{
-						applied = i2p::fs::ReadPrivateLeaf ("lease-access", 512,
-							[&ring] (std::string_view input) { return ring.Import (input); });
+						applied = i2p::fs::ReadPrivateLeaf (
+							"lease-access", 512, [&ring] (std::string_view input) { return ring.Import (input); });
 					}
-					catch (const std::exception &) { applied = false; }
+					catch (const std::exception &)
+					{
+						applied = false;
+					}
 				}
 #endif
 				if (!applied) result.code = AdminResultCode::Failed;
@@ -413,17 +419,22 @@ namespace util
 					SetAdminResultMessage (result, "invalid admin service");
 					break;
 				}
-				enum class Change { Started, Stopped, AlreadyRunning, AlreadyStopped, Failed };
+				enum class Change
+				{
+					Started,
+					Stopped,
+					AlreadyRunning,
+					AlreadyStopped,
+					Failed
+				};
 				auto mapClientChange = [] (i2p::client::RuntimeServiceTransition change)
 				{
 					switch (change)
 					{
 					case i2p::client::RuntimeServiceTransition::Started: return Change::Started;
 					case i2p::client::RuntimeServiceTransition::Stopped: return Change::Stopped;
-					case i2p::client::RuntimeServiceTransition::AlreadyRunning:
-						return Change::AlreadyRunning;
-					case i2p::client::RuntimeServiceTransition::AlreadyStopped:
-						return Change::AlreadyStopped;
+					case i2p::client::RuntimeServiceTransition::AlreadyRunning: return Change::AlreadyRunning;
+					case i2p::client::RuntimeServiceTransition::AlreadyStopped: return Change::AlreadyStopped;
 					case i2p::client::RuntimeServiceTransition::Failed: return Change::Failed;
 					}
 					return Change::Failed;
@@ -434,10 +445,8 @@ namespace util
 					{
 					case Daemon_Singleton::RuntimeServiceChange::Started: return Change::Started;
 					case Daemon_Singleton::RuntimeServiceChange::Stopped: return Change::Stopped;
-					case Daemon_Singleton::RuntimeServiceChange::AlreadyRunning:
-						return Change::AlreadyRunning;
-					case Daemon_Singleton::RuntimeServiceChange::AlreadyStopped:
-						return Change::AlreadyStopped;
+					case Daemon_Singleton::RuntimeServiceChange::AlreadyRunning: return Change::AlreadyRunning;
+					case Daemon_Singleton::RuntimeServiceChange::AlreadyStopped: return Change::AlreadyStopped;
 					case Daemon_Singleton::RuntimeServiceChange::Failed: return Change::Failed;
 					}
 					return Change::Failed;
@@ -702,23 +711,29 @@ namespace util
 					break;
 				}
 				const auto & v = edit->values;
-				const auto ticket = i2p::client::context.PreviewPool (
-					edit->ticket, { v[0], v[1], v[2], v[3], v[4], v[5] });
-				if (ticket.empty ()) result.code = AdminResultCode::Failed;
-				else SetAdminResultMessage (result, ticket.c_str ());
+				const auto ticket
+					= i2p::client::context.PreviewPool (edit->ticket, { v[0], v[1], v[2], v[3], v[4], v[5] });
+				if (ticket.empty ())
+					result.code = AdminResultCode::Failed;
+				else
+					SetAdminResultMessage (result, ticket.c_str ());
 				break;
 			}
 			case AdminCommandKind::HTTPAgent:
 			{
-				const auto operation = i2p::tui::HTTPAgent::Parse (BoundedAdminText (command.name, sizeof (command.name)));
+				const auto operation
+					= i2p::tui::HTTPAgent::Parse (BoundedAdminText (command.name, sizeof (command.name)));
 				if (!operation)
 				{
 					result.code = AdminResultCode::Invalid;
 					break;
 				}
-				const auto state = i2p::client::context.HTTPAgentState (operation->ticket, operation->first, operation->second);
-				if (state.empty ()) result.code = AdminResultCode::Failed;
-				else SetAdminResultMessage (result, state.c_str ());
+				const auto state
+					= i2p::client::context.HTTPAgentState (operation->ticket, operation->first, operation->second);
+				if (state.empty ())
+					result.code = AdminResultCode::Failed;
+				else
+					SetAdminResultMessage (result, state.c_str ());
 				break;
 			}
 			case AdminCommandKind::HTTPGzip:
@@ -736,8 +751,10 @@ namespace util
 					target = target.substr (split + 1);
 				}
 				const auto state = i2p::client::context.HTTPCompressionState (target, edit);
-				if (state.empty ()) result.code = AdminResultCode::Failed;
-				else SetAdminResultMessage (result, state.c_str ());
+				if (state.empty ())
+					result.code = AdminResultCode::Failed;
+				else
+					SetAdminResultMessage (result, state.c_str ());
 				break;
 			}
 			case AdminCommandKind::PreviewListenerTLS:
@@ -750,8 +767,10 @@ namespace util
 					break;
 				}
 				const auto preview = i2p::client::context.PreviewListenerTLS (ticket);
-				if (preview.size () != 96) result.code = AdminResultCode::Failed;
-				else SetAdminResultMessage (result, preview.c_str ());
+				if (preview.size () != 96)
+					result.code = AdminResultCode::Failed;
+				else
+					SetAdminResultMessage (result, preview.c_str ());
 				break;
 			}
 			case AdminCommandKind::BatchTunnels:
@@ -764,11 +783,14 @@ namespace util
 					break;
 				}
 				using Action = i2p::client::ClientContext::TunnelAction;
-				const auto outcomes = i2p::client::context.ApplyTunnelBatch (
-					{ batch->tickets.data (), batch->count },
-					batch->action == "start" ? Action::Start : batch->action == "stop" ? Action::Stop : Action::Restart);
-				if (outcomes.size () != batch->count) result.code = AdminResultCode::Failed;
-				else SetAdminResultMessage (result, outcomes.c_str ());
+				const auto outcomes = i2p::client::context.ApplyTunnelBatch ({ batch->tickets.data (), batch->count },
+					batch->action == "start"	  ? Action::Start
+						: batch->action == "stop" ? Action::Stop
+												  : Action::Restart);
+				if (outcomes.size () != batch->count)
+					result.code = AdminResultCode::Failed;
+				else
+					SetAdminResultMessage (result, outcomes.c_str ());
 				break;
 			}
 			case AdminCommandKind::SetTunnel:
@@ -776,7 +798,8 @@ namespace util
 				const auto ticket = BoundedAdminText (command.name, sizeof (command.name));
 				if (!i2p::client::context.SetTunnelState (ticket, command.enabled))
 					result.code = AdminResultCode::Failed;
-				else result.outcome = command.enabled ? AdminOutcome::Started : AdminOutcome::Stopped;
+				else
+					result.outcome = command.enabled ? AdminOutcome::Started : AdminOutcome::Stopped;
 				break;
 			}
 			case AdminCommandKind::SaveTunnel:
@@ -852,8 +875,8 @@ namespace util
 				{
 					if (!i2p::context.SaveFamily (before, after)) result.code = AdminResultCode::Failed;
 				}
-				else if (!i2p::context.SetFamily (after == "-" ? std::string {} : std::string (after),
-					before == "-" ? std::string_view {} : before))
+				else if (!i2p::context.SetFamily (after == "-" ? std::string { } : std::string (after),
+							 before == "-" ? std::string_view { } : before))
 					result.code = AdminResultCode::Failed;
 				SetAdminResultMessage (result, result.code == AdminResultCode::Ok ? "applied" : "refused");
 				break;
@@ -861,15 +884,17 @@ namespace util
 			case AdminCommandKind::NetworkPolicy:
 			{
 				const auto plan = NetworkPlan::Parse (command.name);
-				if (!plan) result.code = AdminResultCode::Invalid;
+				if (!plan)
+					result.code = AdminResultCode::Invalid;
 				else if (!NetworkPlanStore::Instance ().Save (*plan))
 					result.code = AdminResultCode::Failed;
-				SetAdminResultMessage (result, result.code == AdminResultCode::Ok
-					? "saved for restart" : "not confirmed, check policy state");
+				SetAdminResultMessage (result,
+					result.code == AdminResultCode::Ok ? "saved for restart" : "not confirmed, check policy state");
 				break;
 			}
 			case AdminCommandKind::PeerTest:
-				if (command.value != 4 && command.value != 6) result.code = AdminResultCode::Invalid;
+				if (command.value != 4 && command.value != 6)
+					result.code = AdminResultCode::Invalid;
 				else if (!i2p::transport::transports.RequestPeerTest (command.value == 4))
 					result.code = AdminResultCode::Unavailable;
 				SetAdminResultMessage (result, result.code == AdminResultCode::Ok ? "scheduled" : "unavailable");
@@ -889,8 +914,8 @@ namespace util
 			{
 				const auto code = static_cast<unsigned> (command.value);
 				const auto level = code / 1000u % 10u;
-				if (code >= 80000u || level < 3 || level > 5 ||
-					!i2p::log::Logger ().SetOverride (code / 10000u, static_cast<LogLevel> (level), code % 1000u))
+				if (code >= 80000u || level < 3 || level > 5
+					|| !i2p::log::Logger ().SetOverride (code / 10000u, static_cast<LogLevel> (level), code % 1000u))
 					result.code = AdminResultCode::Invalid;
 				break;
 			}
@@ -959,11 +984,13 @@ namespace util
 				{
 				case AdminCommandKind::HostsCommit:
 					outcome = book.CommitHosts (BoundedAdminText (command.destination, sizeof (command.destination)),
-						BoundedAdminText (command.name, sizeof (command.name)))
-						? i2p::client::AddressBookMutationResult::Ok : i2p::client::AddressBookMutationResult::Unavailable;
+								  BoundedAdminText (command.name, sizeof (command.name)))
+						? i2p::client::AddressBookMutationResult::Ok
+						: i2p::client::AddressBookMutationResult::Unavailable;
 					break;
 				case AdminCommandKind::AddressReview:
-					outcome = book.ResolveHostAction (BoundedAdminText (command.name, sizeof (command.name)), command.enabled);
+					outcome = book.ResolveHostAction (
+						BoundedAdminText (command.name, sizeof (command.name)), command.enabled);
 					break;
 				case AdminCommandKind::PrivateBinding:
 				{
@@ -973,14 +1000,15 @@ namespace util
 						? book.RemovePrivate (name, command.addressRevision, command.enabled)
 						: book.PutPrivate (name, value, command.addressRevision, command.enabled);
 					outcome = changed ? i2p::client::AddressBookMutationResult::Ok
-						: i2p::client::AddressBookMutationResult::Unavailable;
+									  : i2p::client::AddressBookMutationResult::Unavailable;
 					break;
 				}
 				case AdminCommandKind::AddressNote:
 				{
 					const auto data = BoundedAdminText (command.destination, sizeof (command.destination));
 					const auto name = BoundedAdminText (command.name, sizeof (command.name));
-					outcome = data.size () < 52 ? i2p::client::AddressBookMutationResult::InvalidDestination
+					outcome = data.size () < 52
+						? i2p::client::AddressBookMutationResult::InvalidDestination
 						: book.SetNote (name, data.substr (0, 52), command.addressRevision, data.substr (52));
 					break;
 				}
@@ -991,8 +1019,9 @@ namespace util
 					if (pair.size () != 105 || pair.front () != (command.enabled ? 'S' : 'D'))
 						outcome = i2p::client::AddressBookMutationResult::InvalidDestination;
 					else
-						outcome = command.enabled ? book.SelectPrimary (name, pair.substr (1, 52), pair.substr (53))
-												  : book.RemoveAlternative (name, pair.substr (1, 52), pair.substr (53));
+						outcome = command.enabled
+							? book.SelectPrimary (name, pair.substr (1, 52), pair.substr (53))
+							: book.RemoveAlternative (name, pair.substr (1, 52), pair.substr (53));
 					break;
 				}
 				case AdminCommandKind::AddressConflict:
@@ -1185,7 +1214,7 @@ namespace util
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->verifierPrepared)
 		{
-			i2p::data::netdb.SetReseedVerifier ({});
+			i2p::data::netdb.SetReseedVerifier ({ });
 			d->verifierPrepared = false;
 		}
 		// Unix startup can fail after init() has installed these backends.
@@ -1208,7 +1237,7 @@ namespace util
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->verifierPrepared)
 		{
-			i2p::data::netdb.SetReseedVerifier ({});
+			i2p::data::netdb.SetReseedVerifier ({ });
 			d->verifierPrepared = false;
 		}
 		if (d->windowsStorage)
@@ -1322,8 +1351,7 @@ namespace util
 				// A dead supervisor cannot be replaced without widening the
 				// core's capability set, and logging is terminal without a local
 				// fallback.
-				std::cerr << "Daemon: supervisor exited; core cannot replace it under the active sandbox"
-						  << std::endl;
+				std::cerr << "Daemon: supervisor exited; core cannot replace it under the active sandbox" << std::endl;
 				return;
 			}
 			std::cerr << "Daemon: supervisor " << (running ? "channel closed" : "exited") << "; restarting"
@@ -1379,7 +1407,8 @@ namespace util
 	{
 		std::lock_guard lock (m_DrainMutex);
 		if (!SupportsGracefulShutdown () || !running || GetGracefulShutdownInterval () > 0
-			|| !RestartPolicy ().Arm (generation)) return false;
+			|| !RestartPolicy ().Arm (generation))
+			return false;
 		StartDrainLocked (immediate);
 		return true;
 	}
@@ -1446,8 +1475,7 @@ namespace util
 		return state;
 	}
 
-	Daemon_Singleton::RuntimeServiceChange Daemon_Singleton::SetI2PControlRuntime (
-		bool enabled, std::string & error)
+	Daemon_Singleton::RuntimeServiceChange Daemon_Singleton::SetI2PControlRuntime (bool enabled, std::string & error)
 	{
 		error.clear ();
 		std::lock_guard lock (d->i2pControlMutex);
@@ -1496,7 +1524,7 @@ namespace util
 	i2p::daemon::SybilServiceStatus Daemon_Singleton::GetSybilStatus () const
 	{
 		std::lock_guard lock (d->sybilMutex);
-		if (!d->sybilService) return {};
+		if (!d->sybilService) return { };
 		return d->sybilService->GetStatus ();
 	}
 
@@ -1514,8 +1542,7 @@ namespace util
 	{
 		std::lock_guard lock (d->sybilMutex);
 		if (!d->sybilService) return i2p::daemon::SybilRunResult::Stopped;
-		return d->sybilService->RequestRun (includeAll ? std::optional<bool> (true)
-														: std::optional<bool> ());
+		return d->sybilService->RequestRun (includeAll ? std::optional<bool> (true) : std::optional<bool> ());
 	}
 
 	void Daemon_Singleton::setDataDir (std::string_view path)
@@ -2038,7 +2065,7 @@ namespace util
 		if (routerStorage)
 			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
 		else
-			i2p::data::InstallRouterPersistenceReader ({});
+			i2p::data::InstallRouterPersistenceReader ({ });
 #endif
 		if (routerStorage)
 		{
@@ -2178,8 +2205,8 @@ namespace util
 			return false;
 #endif
 		}
-		initTransaction.Run (DaemonInitPhase::RouterContext,
-			[&routerSigner] { i2p::context.Init (std::move (routerSigner)); });
+		initTransaction.Run (
+			DaemonInitPhase::RouterContext, [&routerSigner] { i2p::context.Init (std::move (routerSigner)); });
 
 		i2p::transport::InitTransports ();
 
@@ -2344,11 +2371,13 @@ namespace util
 			// The sink object lives until the logger thread is stopped, so the
 			// callback below never observes a replaced or freed sink.
 			auto * sink = d->logSink.get ();
-			i2p::log::Logger ().SetSink ([sink] (LogLevel level, std::time_t timestamp, std::string_view text)
+			i2p::log::Logger ().SetSink (
+				[sink] (LogLevel level, std::time_t timestamp, std::string_view text)
 				{
 					const auto slot = sink->Write (static_cast<uint8_t> (level), timestamp, text);
 					auto & logger = i2p::log::Logger ();
-					if (!slot) logger.RecordWorkerDrop ();
+					if (!slot)
+						logger.RecordWorkerDrop ();
 					else
 					{
 						logger.RecordWorkerDelivery (slot != 3);
@@ -2378,12 +2407,15 @@ namespace util
 			d->windowsLog = sink;
 			// The logger's bounded consumer queue serializes deliveries.
 			// An ambiguous send is dropped, never retried or redirected.
-			i2p::log::Logger ().SetSink ([sink] (LogLevel level, std::time_t timestamp, std::string_view text)
+			i2p::log::Logger ().SetSink (
+				[sink] (LogLevel level, std::time_t timestamp, std::string_view text)
 				{
 					using Delivery = i2p::privsep::WindowsWorkerSupervisor::Delivery;
 					const auto delivery = sink->WriteLog (static_cast<uint8_t> (level), timestamp, text);
-					if (delivery == Delivery::Rejected) i2p::log::Logger ().RecordWorkerDrop ();
-					else i2p::log::Logger ().RecordWorkerDelivery (delivery == Delivery::Confirmed);
+					if (delivery == Delivery::Rejected)
+						i2p::log::Logger ().RecordWorkerDrop ();
+					else
+						i2p::log::Logger ().RecordWorkerDelivery (delivery == Delivery::Confirmed);
 				});
 		}
 #endif
@@ -2445,7 +2477,8 @@ namespace util
 			if ((!delegateUDP || network) && (!delegateTCP || stream))
 			{
 				i2p::transport::transports.Start (ntcp2, ssu2, network, stream);
-				started = network ? (network->Port (false) || network->Port (true))
+				started = network
+					? (network->Port (false) || network->Port (true))
 					: (i2p::transport::transports.IsBoundSSU2 () || i2p::transport::transports.IsBoundNTCP2 ());
 				if (stream && !stream->Running ()) started = false;
 			}
@@ -2454,10 +2487,8 @@ namespace util
 		{
 			if (!delegateUDP && !delegateTCP) throw;
 		}
-		if (delegateTCP && !started)
-			LogPrint (eLogCritical, "Daemon: Isolated direct NTCP2 unavailable");
-		if (delegateUDP && !started)
-			LogPrint (eLogCritical, "Daemon: Isolated direct SSU2 unavailable");
+		if (delegateTCP && !started) LogPrint (eLogCritical, "Daemon: Isolated direct NTCP2 unavailable");
+		if (delegateUDP && !started) LogPrint (eLogCritical, "Daemon: Isolated direct SSU2 unavailable");
 		if (started)
 			LogPrint (eLogInfo, "Daemon: Transports started");
 		else
@@ -2561,8 +2592,7 @@ namespace util
 		try
 		{
 			auto sybilConfig = i2p::daemon::LoadSybilServiceConfig ();
-			const uint64_t sybilNowMs = static_cast<uint64_t> (
-				i2p::util::GetMillisecondsSinceEpoch ());
+			const uint64_t sybilNowMs = static_cast<uint64_t> (i2p::util::GetMillisecondsSinceEpoch ());
 			// Explicit load applies even when scheduled analysis is
 			// disabled; failures leave the in-memory tables unchanged.
 			if (sybilConfig.loadBlocklist)
@@ -2573,50 +2603,38 @@ namespace util
 				}
 				catch (...)
 				{
-					LogPrint (eLogWarning,
-						"Daemon: Sybil persisted blocklist load failed closed");
+					LogPrint (eLogWarning, "Daemon: Sybil persisted blocklist load failed closed");
 				}
 			}
 			if (sybilConfig.persistReports && sybilConfig.enabled)
 			{
 				try
 				{
-					if (auto latest
-						= i2p::daemon::GetLatestPersistedSybilReportMs ())
+					if (auto latest = i2p::daemon::GetLatestPersistedSybilReportMs ())
 						sybilConfig.latestPersistedReportMs = *latest;
 				}
 				catch (...)
 				{
-					LogPrint (eLogWarning,
-						"Daemon: Sybil persisted report listing failed");
+					LogPrint (eLogWarning, "Daemon: Sybil persisted report listing failed");
 				}
 			}
 			i2p::daemon::SybilReportPersistFunction reportPersist;
 			if (sybilConfig.persistReports)
 			{
 				reportPersist = [sybilConfig] (const i2p::data::SybilReport & report)
-				{
-					i2p::daemon::PersistSybilReport (report,
-						sybilConfig.intervalMs, sybilConfig.retentionMs);
-				};
+				{ i2p::daemon::PersistSybilReport (report, sybilConfig.intervalMs, sybilConfig.retentionMs); };
 			}
-			auto service = std::make_unique<i2p::daemon::SybilService> (
-				[sybilConfig] (bool includeAll)
+			auto service = std::make_unique<i2p::daemon::SybilService> ([sybilConfig] (bool includeAll)
 				{ return i2p::daemon::RunSybilAnalysis (includeAll, sybilConfig); },
-				[sybilConfig] (const i2p::data::SybilReport & report,
-					uint64_t nowMs, uint64_t blockMs)
+				[sybilConfig] (const i2p::data::SybilReport & report, uint64_t nowMs, uint64_t blockMs)
 				{
 					std::vector<i2p::data::SybilBlocklistRecord> accepted;
-					i2p::daemon::ApplySybilBlocking (
-						report, nowMs, blockMs, accepted);
+					i2p::daemon::ApplySybilBlocking (report, nowMs, blockMs, accepted);
 					if (sybilConfig.persistBlocklist && !accepted.empty ())
-						i2p::daemon::PersistSybilBlocklistAdditions (
-							accepted, nowMs);
+						i2p::daemon::PersistSybilBlocklistAdditions (accepted, nowMs);
 				},
 				std::move (reportPersist));
-			service->Start (sybilConfig,
-				static_cast<uint64_t> (i2p::context.GetUptime ()) * 1000ULL,
-				sybilNowMs);
+			service->Start (sybilConfig, static_cast<uint64_t> (i2p::context.GetUptime ()) * 1000ULL, sybilNowMs);
 			{
 				std::lock_guard lock (d->sybilMutex);
 				d->sybilService = std::move (service);
@@ -2671,71 +2689,76 @@ namespace util
 #endif
 		using Executor = boost::asio::io_context;
 		d->trafficArchive = StartTrafficArchive ();
-		d->progress = std::jthread ([network, stream] (std::stop_token stop)
-		{
-			using Clock = ProgressProbe::Clock;
-			std::array<ProgressProbe, 3> probes;
-			std::array<Executor *, 3> previousExecutors { nullptr, nullptr, nullptr };
-			std::array<std::optional<QueueHealth>, 4> previous {};
-			std::array<Clock::time_point, 4> changed {};
-			auto last = Clock::now ();
-			while (!stop.stop_requested ())
+		d->progress = std::jthread (
+			[network, stream] (std::stop_token stop)
 			{
-				if (RouterMemoryPressure ().Current () == MemoryPressure::Emergency
-					|| (stream && !stream->Running ()) || (network && !network->Port (false) && !network->Port (true)))
+				using Clock = ProgressProbe::Clock;
+				std::array<ProgressProbe, 3> probes;
+				std::array<Executor *, 3> previousExecutors { nullptr, nullptr, nullptr };
+				std::array<std::optional<QueueHealth>, 4> previous { };
+				std::array<Clock::time_point, 4> changed { };
+				auto last = Clock::now ();
+				while (!stop.stop_requested ())
 				{
-					Daemon.RequestImmediateShutdown ();
-					break;
-				}
-				const auto now = Clock::now ();
-				const std::array<Executor *, 3> executors { &i2p::transport::transports.GetService (),
-					i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
-				unsigned flags = 0;
-				for (size_t i = 0; i < probes.size (); ++i)
-				{
-					if (executors[i] != previousExecutors[i])
+					if (RouterMemoryPressure ().Current () == MemoryPressure::Emergency
+						|| (stream && !stream->Running ())
+						|| (network && !network->Port (false) && !network->Port (true)))
 					{
-						probes[i] = ProgressProbe { };
-						previousExecutors[i] = executors[i];
+						Daemon.RequestImmediateShutdown ();
+						break;
 					}
-					if (!executors[i]) continue;
-					const auto state = probes[i].Observe (now,
-						[io = executors[i]] (auto receipt) { boost::asio::post (*io, std::move (receipt)); });
-					if (state != ProgressProbe::State::Waiting)
-						flags |= 1U << (i + 8U * (static_cast<unsigned> (state) - 1U));
-				}
-				const auto & tunnels = i2p::tunnel::tunnels;
-				const std::array current { i2p::data::netdb.GetQueueHealth (), tunnels.GetQueueHealth (),
-					tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
-				auto pressure = MemoryPressure::Normal;
-				bool complete = true;
-				for (size_t i = 0; i < current.size (); ++i)
-				{
-					const auto bit = 1U << (i + 3);
-					if (!current[i])
+					const auto now = Clock::now ();
+					const std::array<Executor *, 3> executors { &i2p::transport::transports.GetService (),
+						i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
+					unsigned flags = 0;
+					for (size_t i = 0; i < probes.size (); ++i)
 					{
-						flags |= bit << 16;
-						complete = false;
-						continue;
+						if (executors[i] != previousExecutors[i])
+						{
+							probes[i] = ProgressProbe { };
+							previousExecutors[i] = executors[i];
+						}
+						if (!executors[i]) continue;
+						const auto state = probes[i].Observe (
+							now, [io = executors[i]] (auto receipt) { boost::asio::post (*io, std::move (receipt)); });
+						if (state != ProgressProbe::State::Waiting)
+							flags |= 1U << (i + 8U * (static_cast<unsigned> (state) - 1U));
 					}
-					pressure = std::max (pressure, MemoryPressure::Occupancy (current[i]->depth, current[i]->limit));
-					if (!previous[i] || current[i]->polls != previous[i]->polls
-						|| current[i]->completed != previous[i]->completed || now - last > std::chrono::seconds (6))
-						changed[i] = now;
-					previous[i] = current[i];
-					if (!current[i]->polls && !current[i]->depth) continue;
-					const auto age = now - changed[i];
-					if (age >= std::chrono::seconds (30)) flags |= bit << 8;
-					else if (age >= std::chrono::seconds (15)) flags |= bit;
+					const auto & tunnels = i2p::tunnel::tunnels;
+					const std::array current { i2p::data::netdb.GetQueueHealth (), tunnels.GetQueueHealth (),
+						tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
+					auto pressure = MemoryPressure::Normal;
+					bool complete = true;
+					for (size_t i = 0; i < current.size (); ++i)
+					{
+						const auto bit = 1U << (i + 3);
+						if (!current[i])
+						{
+							flags |= bit << 16;
+							complete = false;
+							continue;
+						}
+						pressure
+							= std::max (pressure, MemoryPressure::Occupancy (current[i]->depth, current[i]->limit));
+						if (!previous[i] || current[i]->polls != previous[i]->polls
+							|| current[i]->completed != previous[i]->completed || now - last > std::chrono::seconds (6))
+							changed[i] = now;
+						previous[i] = current[i];
+						if (!current[i]->polls && !current[i]->depth) continue;
+						const auto age = now - changed[i];
+						if (age >= std::chrono::seconds (30))
+							flags |= bit << 8;
+						else if (age >= std::chrono::seconds (15))
+							flags |= bit;
+					}
+					last = now;
+					RouterMemoryPressure ().Observe (pressure, complete);
+					progressFlags.store (flags, std::memory_order_release);
+					progressSequence.fetch_add (1, std::memory_order_release);
+					for (int tick = 0; tick < 10 && !stop.stop_requested (); ++tick)
+						std::this_thread::sleep_for (std::chrono::milliseconds (200));
 				}
-				last = now;
-				RouterMemoryPressure ().Observe (pressure, complete);
-				progressFlags.store (flags, std::memory_order_release);
-				progressSequence.fetch_add (1, std::memory_order_release);
-				for (int tick = 0; tick < 10 && !stop.stop_requested (); ++tick)
-					std::this_thread::sleep_for (std::chrono::milliseconds (200));
-			}
-		});
+			});
 		return true;
 	}
 

@@ -134,16 +134,14 @@ namespace win32
 		nid.hIcon = LoadIcon (GetModuleHandle (NULL), MAKEINTRESOURCE (MAINICON));
 		CopyFixedString (nid.szTip, sizeof (nid.szTip), "openi2pd");
 		if (notify) CopyFixedString (nid.szInfo, sizeof (nid.szInfo), "openi2pd is starting");
-		if (!Shell_NotifyIcon (NIM_ADD, &nid))
-			LogPrint (eLogWarning, "Win32App: Unable to add tray icon");
+		if (!Shell_NotifyIcon (NIM_ADD, &nid)) LogPrint (eLogWarning, "Win32App: Unable to add tray icon");
 	}
 
 	static void RemoveTrayIcon (HWND hWnd)
 	{
 		NOTIFYICONDATA nid;
 		InitializeNotifyIconData (nid, hWnd);
-		if (!Shell_NotifyIcon (NIM_DELETE, &nid))
-			LogPrint (eLogWarning, "Win32App: Unable to remove tray icon");
+		if (!Shell_NotifyIcon (NIM_DELETE, &nid)) LogPrint (eLogWarning, "Win32App: Unable to remove tray icon");
 	}
 
 	/*

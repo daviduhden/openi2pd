@@ -48,7 +48,7 @@ static void CheckPressureCache ()
 	auto & state = RouterMemoryPressure ();
 	state.Reset ();
 	auto active = cache.AcquireUnique ();
-	std::array<Cell *, 70> freeList {};
+	std::array<Cell *, 70> freeList { };
 	for (auto & slot : freeList) slot = cache.Acquire ();
 	for (auto slot : freeList) cache.Release (slot);
 	assert (cache.Count () == freeList.size ());
@@ -64,8 +64,14 @@ static void CheckPressureCache ()
 	MemoryPoolMt<Cell> shared;
 	shared.ReleaseMt (shared.AcquireMt ());
 	bool threw = false;
-	try { shared.ReleaseMt (shared.AcquireMt (true)); }
-	catch (const std::runtime_error &) { threw = true; }
+	try
+	{
+		shared.ReleaseMt (shared.AcquireMt (true));
+	}
+	catch (const std::runtime_error &)
+	{
+		threw = true;
+	}
 	assert (threw && shared.AcquireSharedMt ()->marker == 17);
 }
 
@@ -99,7 +105,7 @@ static void CheckPoolOutlivesPoolOwner ()
 		auto extra = pool.Acquire ();
 		pool.Release (extra);
 		return owned;
-	} ();
+	}();
 	assert (destroyed == 0 && shared && unique);
 	shared.reset ();
 	assert (destroyed == 1);
@@ -139,7 +145,10 @@ static void CheckMemoryPressure ()
 	std::atomic<unsigned> winners { 0 };
 	auto fail = [&]
 	{
-		try { throw std::bad_alloc (); }
+		try
+		{
+			throw std::bad_alloc ();
+		}
 		catch (const std::bad_alloc &)
 		{
 			if (state.AllocationFailed ()) ++winners;
@@ -213,7 +222,7 @@ int main ()
 	Probe observed;
 	std::vector<std::function<void ()>> pending;
 	auto submit = [&] (auto receipt) { pending.emplace_back (std::move (receipt)); };
-	Probe::Clock::time_point now {};
+	Probe::Clock::time_point now { };
 	auto observe = [&] (int seconds)
 	{
 		now += std::chrono::seconds (seconds);
@@ -227,13 +236,13 @@ int main ()
 	assert (observe (5) == Probe::State::Stalled && pending.size () == 1);
 	pending.front () ();
 	assert (observe (1) == Probe::State::Waiting && pending.size () == 2);
-	observed = Probe {};
+	observed = Probe { };
 	assert (observe (1) == Probe::State::Waiting && pending.size () == 3);
-	pending[1] ();
+	pending[1]();
 	assert (observe (1) == Probe::State::Waiting && pending.size () == 3);
 	pending.back () ();
-	assert (observed.Observe (now, [] (auto) { throw std::runtime_error ("submission"); })
-		== Probe::State::Unavailable);
+	assert (
+		observed.Observe (now, [] (auto) { throw std::runtime_error ("submission"); }) == Probe::State::Unavailable);
 	std::vector<DaemonInitPhase> released;
 	int loggingResources = 0;
 	int cryptoResources = 0;

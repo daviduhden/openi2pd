@@ -64,8 +64,7 @@ namespace transport
 		UPnPStatusReason reason, int error)
 	{
 		std::lock_guard<std::mutex> lock (m_StatusMutex);
-		RecordUPnPPortStatus (
-			m_Status, protocol, internalPort, externalPort, mapped, reason, error);
+		RecordUPnPPortStatus (m_Status, protocol, internalPort, externalPort, mapped, reason, error);
 		if (m_Status.enabled) PublishObservation (m_Status.mapped);
 	}
 
@@ -105,8 +104,8 @@ namespace transport
 	{
 		std::lock_guard<std::mutex> lifecycleLock (m_LifecycleMutex);
 		uint8_t expected = UPNP_STATE_RUNNING;
-		if (!m_State.compare_exchange_strong (expected, UPNP_STATE_STOPPING, std::memory_order_acq_rel,
-				std::memory_order_acquire))
+		if (!m_State.compare_exchange_strong (
+				expected, UPNP_STATE_STOPPING, std::memory_order_acq_rel, std::memory_order_acquire))
 			return;
 		LogPrint (eLogInfo, "UPnP: Stopping");
 		if (m_Thread && m_Thread->joinable ())
@@ -154,8 +153,8 @@ namespace transport
 	{
 		std::lock_guard<std::mutex> lifecycleLock (m_LifecycleMutex);
 		uint8_t expected = UPNP_STATE_STOPPED;
-		if (!m_State.compare_exchange_strong (expected, UPNP_STATE_RUNNING, std::memory_order_acq_rel,
-				std::memory_order_acquire))
+		if (!m_State.compare_exchange_strong (
+				expected, UPNP_STATE_RUNNING, std::memory_order_acq_rel, std::memory_order_acquire))
 			return;
 		LogPrint (eLogInfo, "UPnP: Starting");
 		{
@@ -229,8 +228,7 @@ namespace transport
 			[this, generation] (const boost::system::error_code & ecode)
 			{
 				if (ecode == boost::asio::error::operation_aborted) return;
-				if (m_State.load (std::memory_order_acquire) != UPNP_STATE_RUNNING
-					|| generation != m_RunGeneration)
+				if (m_State.load (std::memory_order_acquire) != UPNP_STATE_RUNNING || generation != m_RunGeneration)
 					return;
 				if (ecode)
 				{
@@ -251,8 +249,9 @@ namespace transport
 		else
 			mappingFailed = true;
 		const auto now = MappingSeconds ();
-		if (DecideUPnPRevalidation (m_upnpUrlsInitialized, mappingFailed, now, m_LastDiscoveryAttemptSeconds,
-				m_LastDiscoverySuccessSeconds) == UPnPRevalidationDecision::Rediscover)
+		if (DecideUPnPRevalidation (
+				m_upnpUrlsInitialized, mappingFailed, now, m_LastDiscoveryAttemptSeconds, m_LastDiscoverySuccessSeconds)
+			== UPnPRevalidationDecision::Rediscover)
 		{
 			LogPrint (eLogInfo, "UPnP: Revalidating Internet Gateway Device");
 			SetReason (UPnPStatusReason::RediscoveryPending);
@@ -334,8 +333,7 @@ namespace transport
 			return;
 		}
 #if (MINIUPNPC_API_VERSION < 18)
-		err = UPNP_GetExternalIPAddress (
-			m_upnpUrls.controlURL, m_upnpData.first.servicetype, m_externalIPAddress);
+		err = UPNP_GetExternalIPAddress (m_upnpUrls.controlURL, m_upnpData.first.servicetype, m_externalIPAddress);
 		if (m_State.load (std::memory_order_acquire) != UPNP_STATE_RUNNING)
 		{
 			Close ();
@@ -354,8 +352,7 @@ namespace transport
 		if (externalClass == UPnPExternalAddressClass::Empty)
 		{
 			LogPrint (eLogError, "UPnP: Found Internet Gateway Device doesn't know our external address");
-			SetExternalAddressStatus (
-				externalClass, UPnPStatusReason::ExternalAddressUnavailable, 0);
+			SetExternalAddressStatus (externalClass, UPnPStatusReason::ExternalAddressUnavailable, 0);
 			Close ();
 			ScheduleTick (std::chrono::minutes (UPNP_PORT_FORWARDING_INTERVAL));
 			return;
@@ -363,8 +360,7 @@ namespace transport
 		if (externalClass == UPnPExternalAddressClass::Invalid)
 		{
 			LogPrint (eLogWarning, "UPnP: Ignoring an invalid IGD external address");
-			SetExternalAddressStatus (
-				externalClass, UPnPStatusReason::InvalidExternalAddress, 0);
+			SetExternalAddressStatus (externalClass, UPnPStatusReason::InvalidExternalAddress, 0);
 			Close ();
 			ScheduleTick (std::chrono::minutes (UPNP_PORT_FORWARDING_INTERVAL));
 			return;
@@ -375,8 +371,7 @@ namespace transport
 		if (IsSameHostIGD (m_externalIPAddress, m_NetworkAddr))
 		{
 			LogPrint (eLogWarning, "UPnP: Refusing a same-host Internet Gateway Device");
-			SetExternalAddressStatus (
-				externalClass, UPnPStatusReason::SameHostIGD, UPNP_IGD_INVALID);
+			SetExternalAddressStatus (externalClass, UPnPStatusReason::SameHostIGD, UPNP_IGD_INVALID);
 			Close ();
 			ScheduleTick (std::chrono::minutes (UPNP_PORT_FORWARDING_INTERVAL));
 			return;
@@ -398,8 +393,7 @@ namespace transport
 				return;
 			}
 			LogPrint (eLogDebug, "UPnP: IGD external address is publicly routable");
-			SetExternalAddressStatus (
-				externalClass, UPnPStatusReason::PublicAddress, 0);
+			SetExternalAddressStatus (externalClass, UPnPStatusReason::PublicAddress, 0);
 			boost::system::error_code addressError;
 			const auto parsed
 				= boost::asio::ip::make_address (std::string (TrimUPnPValue (m_externalIPAddress)), addressError);
@@ -478,7 +472,7 @@ namespace transport
 		};
 		if (hasOwned) appendCandidate (ownedExternalPort);
 		for (size_t attempt = 0; attempt < UPNP_MAX_EXTERNAL_PORT_ATTEMPTS && candidateCount < candidates.size ();
-				++attempt)
+			++attempt)
 		{
 			const auto candidate = SelectUPnPExternalPort (internalPort, attempt);
 			if (!candidate) break;
@@ -486,8 +480,7 @@ namespace transport
 		}
 		if (!candidateCount)
 		{
-			SetPortResult (
-				protocol, internalPort, 0, false, UPnPStatusReason::MappingFailed, UPNPCOMMAND_INVALID_ARGS);
+			SetPortResult (protocol, internalPort, 0, false, UPnPStatusReason::MappingFailed, UPNPCOMMAND_INVALID_ARGS);
 			return false;
 		}
 
@@ -503,12 +496,11 @@ namespace transport
 			char enabled[4] = { 0 };
 			char leaseDuration[16] = { 0 };
 			const int queryError = UPNP_GetSpecificPortMappingEntry (m_upnpUrls.controlURL,
-				m_upnpData.first.servicetype, strExternalPort.c_str (), strType.c_str (),
-				UPNP_MAPPING_REMOTE_HOST, intClient, intPort, description, enabled, leaseDuration);
+				m_upnpData.first.servicetype, strExternalPort.c_str (), strType.c_str (), UPNP_MAPPING_REMOTE_HOST,
+				intClient, intPort, description, enabled, leaseDuration);
 			const bool found = queryError == UPNPCOMMAND_SUCCESS;
 			const bool hasAlternate = (i + 1) < candidateCount;
-			const auto decision
-				= DecideUPnPMapping (found, intClient, intPort, host, strPort, hasAlternate);
+			const auto decision = DecideUPnPMapping (found, intClient, intPort, host, strPort, hasAlternate);
 			if (decision == UPnPMappingDecision::ChooseAlternateExternalPort)
 			{
 				LogPrint (eLogWarning, "UPnP: External port ", strExternalPort,
@@ -529,8 +521,8 @@ namespace transport
 					std::lock_guard<std::mutex> lock (m_MappingMutex);
 					m_OwnedMappings.Remove (protocol, externalPort, host, internalPort);
 				}
-				SetPortResult (protocol, internalPort, externalPort, false,
-					UPnPStatusReason::MappingConflict, UPNP_MAPPING_CONFLICT_ERROR);
+				SetPortResult (protocol, internalPort, externalPort, false, UPnPStatusReason::MappingConflict,
+					UPNP_MAPPING_CONFLICT_ERROR);
 				return false;
 			}
 			const auto lease = FormatUPnPLeaseDuration ();
@@ -549,14 +541,13 @@ namespace transport
 				if (!recorded)
 				{
 					LogPrint (eLogError, "UPnP: Mapping ownership snapshot is full; removing new mapping");
-					const int deleteError = UPNP_DeletePortMapping (m_upnpUrls.controlURL,
-						m_upnpData.first.servicetype, strExternalPort.c_str (), strType.c_str (),
-						UPNP_MAPPING_REMOTE_HOST);
+					const int deleteError = UPNP_DeletePortMapping (m_upnpUrls.controlURL, m_upnpData.first.servicetype,
+						strExternalPort.c_str (), strType.c_str (), UPNP_MAPPING_REMOTE_HOST);
 					if (deleteError != UPNPCOMMAND_SUCCESS && deleteError != UPNP_MAPPING_NO_SUCH_ENTRY_ERROR)
 						LogPrint (eLogError, "UPnP: DeletePortMapping failed for external port ", strExternalPort,
 							": return code ", deleteError);
-					SetPortResult (protocol, internalPort, externalPort, false,
-						UPnPStatusReason::MappingLimit, UPNPCOMMAND_UNKNOWN_ERROR);
+					SetPortResult (protocol, internalPort, externalPort, false, UPnPStatusReason::MappingLimit,
+						UPNPCOMMAND_UNKNOWN_ERROR);
 					return false;
 				}
 				LogPrint (eLogInfo, "UPnP: Port successfully forwarded (external ", strExternalPort, " type ", strType,
@@ -570,27 +561,26 @@ namespace transport
 				// refuse it rather than weakening the lease policy.
 				LogPrint (eLogWarning,
 					"UPnP: Internet Gateway Device supports permanent leases only; refusing a permanent mapping");
-				SetPortResult (protocol, internalPort, externalPort, false,
-					UPnPStatusReason::PermanentLeaseUnsupported, UPNP_MAPPING_PERMANENT_LEASE_ERROR);
+				SetPortResult (protocol, internalPort, externalPort, false, UPnPStatusReason::PermanentLeaseUnsupported,
+					UPNP_MAPPING_PERMANENT_LEASE_ERROR);
 				return false;
 			}
 			if (result == UPnPMappingResult::ConflictInMappingEntry)
 			{
-				LogPrint (eLogWarning, "UPnP: External port ", strExternalPort,
-					" mapping conflict; trying another port");
+				LogPrint (
+					eLogWarning, "UPnP: External port ", strExternalPort, " mapping conflict; trying another port");
 				lastConflict = UPNP_MAPPING_CONFLICT_ERROR;
 				if (hasAlternate) continue;
-				SetPortResult (protocol, internalPort, externalPort, false,
-					UPnPStatusReason::MappingConflict, UPNP_MAPPING_CONFLICT_ERROR);
+				SetPortResult (protocol, internalPort, externalPort, false, UPnPStatusReason::MappingConflict,
+					UPNP_MAPPING_CONFLICT_ERROR);
 				return false;
 			}
-			LogPrint (eLogError, "UPnP: Port forwarding failed for external port ", strExternalPort, " type ",
-				strType, ": return code ", addError);
+			LogPrint (eLogError, "UPnP: Port forwarding failed for external port ", strExternalPort, " type ", strType,
+				": return code ", addError);
 			SetPortResult (protocol, internalPort, externalPort, false, UPnPStatusReason::MappingFailed, addError);
 			return false;
 		}
-		SetPortResult (protocol, internalPort, candidates[candidateCount - 1], false,
-			UPnPStatusReason::MappingConflict,
+		SetPortResult (protocol, internalPort, candidates[candidateCount - 1], false, UPnPStatusReason::MappingConflict,
 			lastConflict != 0 ? lastConflict : UPNP_MAPPING_CONFLICT_ERROR);
 		return false;
 	}
@@ -623,13 +613,13 @@ namespace transport
 		char description[80] = { 0 };
 		char enabled[4] = { 0 };
 		char leaseDuration[16] = { 0 };
-		const int queryError = UPNP_GetSpecificPortMappingEntry (m_upnpUrls.controlURL,
-			m_upnpData.first.servicetype, strExternalPort.c_str (), strType.c_str (), UPNP_MAPPING_REMOTE_HOST,
-			intClient, intPort, description, enabled, leaseDuration);
+		const int queryError = UPNP_GetSpecificPortMappingEntry (m_upnpUrls.controlURL, m_upnpData.first.servicetype,
+			strExternalPort.c_str (), strType.c_str (), UPNP_MAPPING_REMOTE_HOST, intClient, intPort, description,
+			enabled, leaseDuration);
 		if (queryError == UPNP_MAPPING_NO_SUCH_ENTRY_ERROR)
 		{
-			SetPortResult (mapping.protocol, mapping.internalPort, mapping.externalPort, false,
-				UPnPStatusReason::NotMapped, 0);
+			SetPortResult (
+				mapping.protocol, mapping.internalPort, mapping.externalPort, false, UPnPStatusReason::NotMapped, 0);
 			return true;
 		}
 		if (queryError != UPNPCOMMAND_SUCCESS)
@@ -653,18 +643,18 @@ namespace transport
 		if (deleteError == UPNPCOMMAND_SUCCESS)
 		{
 			LogPrint (eLogInfo, "UPnP: Removed port mapping for external port ", strExternalPort, " type ", strType);
-			SetPortResult (mapping.protocol, mapping.internalPort, mapping.externalPort, false,
-				UPnPStatusReason::NotMapped, 0);
+			SetPortResult (
+				mapping.protocol, mapping.internalPort, mapping.externalPort, false, UPnPStatusReason::NotMapped, 0);
 			return true;
 		}
 		if (deleteError == UPNP_MAPPING_NO_SUCH_ENTRY_ERROR)
 		{
-			SetPortResult (mapping.protocol, mapping.internalPort, mapping.externalPort, false,
-				UPnPStatusReason::NotMapped, 0);
+			SetPortResult (
+				mapping.protocol, mapping.internalPort, mapping.externalPort, false, UPnPStatusReason::NotMapped, 0);
 			return true;
 		}
-		LogPrint (eLogError, "UPnP: DeletePortMapping failed for external port ", strExternalPort, " type ",
-			strType, ": return code ", deleteError);
+		LogPrint (eLogError, "UPnP: DeletePortMapping failed for external port ", strExternalPort, " type ", strType,
+			": return code ", deleteError);
 		SetPortResult (mapping.protocol, mapping.internalPort, mapping.externalPort, false,
 			UPnPStatusReason::MappingFailed, deleteError);
 		return false;

@@ -54,7 +54,7 @@ template <typename T> void SetConfig (const char * name, const T & value)
 
 template <typename T> T GetConfig (const char * name)
 {
-	T value {};
+	T value { };
 	i2p::config::GetOption (name, value);
 	return value;
 }
@@ -146,7 +146,7 @@ void TestServiceSetParser ()
 }
 
 std::mutex g_CaptureMutex;
-AdminCommand g_LastCommand {};
+AdminCommand g_LastCommand { };
 unsigned g_CaptureCount = 0;
 
 void CapturingExecutor (const AdminCommand & command, AdminCommandResult & result)
@@ -196,8 +196,8 @@ std::map<std::string, std::string> Fields (const std::string & payload)
 	while (start < payload.size ())
 	{
 		const auto end = payload.find ('\n', start);
-		const auto line = std::string_view (payload).substr (
-			start, end == std::string::npos ? std::string::npos : end - start);
+		const auto line
+			= std::string_view (payload).substr (start, end == std::string::npos ? std::string::npos : end - start);
 		const auto equals = line.find ('=');
 		if (equals != std::string_view::npos && equals != 0)
 			fields[std::string (line.substr (0, equals))] = UnescapeValue (line.substr (equals + 1));
@@ -210,8 +210,7 @@ std::map<std::string, std::string> Fields (const std::string & payload)
 bool HasRuntimeRow (const std::string & payload, std::string_view id, bool running, bool configured)
 {
 	const std::string expected
-		= "runtime.service=" + std::string (id) + "|" + (running ? "1" : "0") + "|"
-		+ (configured ? "1" : "0");
+		= "runtime.service=" + std::string (id) + "|" + (running ? "1" : "0") + "|" + (configured ? "1" : "0");
 	size_t start = 0;
 	while (start < payload.size ())
 	{
@@ -260,19 +259,18 @@ void TestClientContextLifecycle ()
 	assert (!states.sam.running && !states.bob.running && !states.i2cp.running);
 	assert (states.sam.configured && states.bob.configured && states.i2cp.configured);
 
-	for (const auto service : { i2p::client::RuntimeService::Sam, i2p::client::RuntimeService::Bob,
-			 i2p::client::RuntimeService::I2CP })
+	for (const auto service :
+		{ i2p::client::RuntimeService::Sam, i2p::client::RuntimeService::Bob, i2p::client::RuntimeService::I2CP })
 	{
 		error = "sentinel";
 		assert (registry.SetRuntimeService (service, true, error) == i2p::client::RuntimeServiceTransition::Started);
 		assert (error.empty ());
 		states = registry.GetRuntimeServiceStates ();
 		assert (Running (states, service));
-		assert (registry.SetRuntimeService (service, true, error)
-			== i2p::client::RuntimeServiceTransition::AlreadyRunning);
+		assert (
+			registry.SetRuntimeService (service, true, error) == i2p::client::RuntimeServiceTransition::AlreadyRunning);
 		assert (Running (registry.GetRuntimeServiceStates (), service));
-		assert (registry.SetRuntimeService (service, false, error)
-			== i2p::client::RuntimeServiceTransition::Stopped);
+		assert (registry.SetRuntimeService (service, false, error) == i2p::client::RuntimeServiceTransition::Stopped);
 		states = registry.GetRuntimeServiceStates ();
 		assert (!Running (states, service));
 		if (service == i2p::client::RuntimeService::Sam) assert (registry.GetSAMBridge () == nullptr);
@@ -325,13 +323,14 @@ void TestClientContextLifecycle ()
 	std::string workerError;
 	{
 		std::unique_lock<std::mutex> held (i2p::client::RuntimeServiceTestAccess::Lifecycle (registry));
-		std::thread worker ([&]
-		{
-			entered.store (true, std::memory_order_release);
-			workerError.clear ();
-			transition = registry.SetRuntimeService (i2p::client::RuntimeService::Bob, true, workerError);
-			done.store (true, std::memory_order_release);
-		});
+		std::thread worker (
+			[&]
+			{
+				entered.store (true, std::memory_order_release);
+				workerError.clear ();
+				transition = registry.SetRuntimeService (i2p::client::RuntimeService::Bob, true, workerError);
+				done.store (true, std::memory_order_release);
+			});
 		while (!entered.load (std::memory_order_acquire)) std::this_thread::yield ();
 		std::this_thread::sleep_for (std::chrono::milliseconds (50));
 		assert (!done.load (std::memory_order_acquire));

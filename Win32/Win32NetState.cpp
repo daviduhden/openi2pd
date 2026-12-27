@@ -20,68 +20,68 @@
 
 namespace
 {
-	std::mutex g_Mutex;
-	bool g_ComInitialized = false;
-	DWORD g_ComThreadId = 0;
-	bool g_Subscribed = false;
+std::mutex g_Mutex;
+bool g_ComInitialized = false;
+DWORD g_ComThreadId = 0;
+bool g_Subscribed = false;
 
-	IUnknown * pUnknown = nullptr;
-	INetworkListManager * pNetworkListManager = nullptr;
-	IConnectionPointContainer * pCPContainer = nullptr;
-	IConnectionPoint * pConnectPoint = nullptr;
-	CNetworkListManagerEvent * pNetEvent = nullptr;
-	DWORD Cookie = 0;
+IUnknown * pUnknown = nullptr;
+INetworkListManager * pNetworkListManager = nullptr;
+IConnectionPointContainer * pCPContainer = nullptr;
+IConnectionPoint * pConnectPoint = nullptr;
+CNetworkListManagerEvent * pNetEvent = nullptr;
+DWORD Cookie = 0;
 
-	/*
+/*
 	 * Release every owned COM pointer exactly once. Each global is
 	 * cleared before its Release(), and the sink is unadvised before its
 	 * own reference is dropped. Caller holds g_Mutex.
 	 */
-	void ReleaseComObjectsLocked ()
+void ReleaseComObjectsLocked ()
+{
+	if (pConnectPoint)
 	{
-		if (pConnectPoint)
+		if (Cookie != 0)
 		{
-			if (Cookie != 0)
-			{
-				HRESULT Result = pConnectPoint->Unadvise (Cookie);
-				if (FAILED (Result))
-					LogPrint (eLogError, "NetState: Unable to unsubscribe from NetworkListManagerEvent messages");
-			}
-			auto * connectPoint = std::exchange (pConnectPoint, nullptr);
-			connectPoint->Release ();
+			HRESULT Result = pConnectPoint->Unadvise (Cookie);
+			if (FAILED (Result))
+				LogPrint (eLogError, "NetState: Unable to unsubscribe from NetworkListManagerEvent messages");
 		}
-		Cookie = 0;
-
-		auto * sink = std::exchange (pNetEvent, nullptr);
-		if (sink) sink->Release ();
-
-		auto * container = std::exchange (pCPContainer, nullptr);
-		if (container) container->Release ();
-
-		auto * manager = std::exchange (pNetworkListManager, nullptr);
-		if (manager) manager->Release ();
-
-		auto * unknown = std::exchange (pUnknown, nullptr);
-		if (unknown) unknown->Release ();
-
-		g_Subscribed = false;
+		auto * connectPoint = std::exchange (pConnectPoint, nullptr);
+		connectPoint->Release ();
 	}
+	Cookie = 0;
 
-	/*
+	auto * sink = std::exchange (pNetEvent, nullptr);
+	if (sink) sink->Release ();
+
+	auto * container = std::exchange (pCPContainer, nullptr);
+	if (container) container->Release ();
+
+	auto * manager = std::exchange (pNetworkListManager, nullptr);
+	if (manager) manager->Release ();
+
+	auto * unknown = std::exchange (pUnknown, nullptr);
+	if (unknown) unknown->Release ();
+
+	g_Subscribed = false;
+}
+
+/*
 	 * Roll back a failed subscription attempt and balance the COM
 	 * initialization acquired by this attempt. Caller holds g_Mutex and
 	 * runs on the initializing thread.
 	 */
-	void RollbackSubscriptionLocked ()
+void RollbackSubscriptionLocked ()
+{
+	ReleaseComObjectsLocked ();
+	if (g_ComInitialized)
 	{
-		ReleaseComObjectsLocked ();
-		if (g_ComInitialized)
-		{
-			CoUninitialize ();
-			g_ComInitialized = false;
-			g_ComThreadId = 0;
-		}
+		CoUninitialize ();
+		g_ComInitialized = false;
+		g_ComThreadId = 0;
 	}
+}
 }
 
 void SubscribeToEvents ()
@@ -114,8 +114,7 @@ void SubscribeToEvents ()
 			return;
 		}
 
-		Result = pUnknown->QueryInterface (
-			IID_INetworkListManager, reinterpret_cast<void **> (&pNetworkListManager));
+		Result = pUnknown->QueryInterface (IID_INetworkListManager, reinterpret_cast<void **> (&pNetworkListManager));
 		if (FAILED (Result))
 		{
 			LogPrint (eLogError, "NetState: Unable to query INetworkListManager interface");
@@ -187,8 +186,8 @@ void UnSubscribeFromEvents ()
 	std::lock_guard<std::mutex> lock (g_Mutex);
 	try
 	{
-		if (!g_ComInitialized && !g_Subscribed && !pConnectPoint && !pNetEvent
-			&& !pCPContainer && !pNetworkListManager && !pUnknown)
+		if (!g_ComInitialized && !g_Subscribed && !pConnectPoint && !pNetEvent && !pCPContainer && !pNetworkListManager
+			&& !pUnknown)
 			return;
 
 		if (g_ComInitialized && GetCurrentThreadId () != g_ComThreadId)

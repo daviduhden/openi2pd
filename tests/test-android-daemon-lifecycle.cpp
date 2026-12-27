@@ -43,8 +43,7 @@ static void TestProcessRoleMatrix ()
 	for (const auto claimed : roles)
 		for (const auto required : roles)
 		{
-			const bool expected = IsKnownProcessRole (required) && claimed == required
-				&& IsKnownProcessRole (claimed);
+			const bool expected = IsKnownProcessRole (required) && claimed == required && IsKnownProcessRole (claimed);
 			assert (ProcessRoleAllows (claimed, required) == expected);
 		}
 	assert (!ProcessRoleAllows (ProcessRole::None, ProcessRole::None));

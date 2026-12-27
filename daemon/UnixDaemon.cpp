@@ -145,7 +145,7 @@ static void WarnBeforeLogger (const std::string & message)
 // A handler may run on a different thread from the daemon loop.
 // Only lock-free atomic operations are safe inside a signal handler.
 static_assert (std::atomic<bool>::is_always_lock_free);
-static constinit std::atomic<bool> g_PendingSignals[NSIG] {};
+static constinit std::atomic<bool> g_PendingSignals[NSIG] { };
 
 /*
  * Async-signal-safe handler shared by the daemon's installed
@@ -181,12 +181,12 @@ static bool RemovePidFile (int fd, const std::string & path)
 // empty file or a complete decimal record emitted by the daemon.
 static bool CanReusePidFile (int fd, const struct stat & named)
 {
-	struct stat guard {};
+	struct stat guard { };
 	const auto path = i2p::fs::DataDirPath ("i2pd.lock");
-	if (lstat (path.c_str (), &guard) != 0
-		|| (guard.st_dev == named.st_dev && guard.st_ino == named.st_ino)) return false;
+	if (lstat (path.c_str (), &guard) != 0 || (guard.st_dev == named.st_dev && guard.st_ino == named.st_ino))
+		return false;
 	if (named.st_size == 0) return true;
-	char previous[16] {};
+	char previous[16] { };
 	if (named.st_size < 2 || named.st_size > static_cast<off_t> (sizeof (previous))) return false;
 	const auto size = static_cast<size_t> (named.st_size);
 	if (pread (fd, previous, size, 0) != named.st_size || previous[size - 1] != '\n') return false;
@@ -546,8 +546,8 @@ namespace util
 
 			// Never chmod or truncate another owner's file or an alias.
 			struct stat pidStat;
-			if (fstat (pidFile.Get (), &pidStat) != 0 || !S_ISREG (pidStat.st_mode)
-				|| pidStat.st_uid != geteuid () || pidStat.st_nlink != 1)
+			if (fstat (pidFile.Get (), &pidStat) != 0 || !S_ISREG (pidStat.st_mode) || pidStat.st_uid != geteuid ()
+				|| pidStat.st_nlink != 1)
 			{
 				LogPrint (eLogError, "Daemon: Unsafe pid file");
 				std::cerr << "i2pd: Unsafe pid file" << std::endl;
@@ -557,7 +557,7 @@ namespace util
 #ifndef ANDROID
 			if (lockf (pidFile.Get (), F_TLOCK, 0) != 0)
 #else
-			struct flock fl {};
+			struct flock fl { };
 			fl.l_len = 0;
 			fl.l_type = F_WRLCK;
 			fl.l_whence = SEEK_SET;
@@ -572,9 +572,9 @@ namespace util
 				return false;
 			}
 
-			struct stat named {};
-			if (lstat (pidfile.c_str (), &named) != 0 || !S_ISREG (named.st_mode)
-				|| named.st_nlink != 1 || named.st_dev != pidStat.st_dev || named.st_ino != pidStat.st_ino
+			struct stat named { };
+			if (lstat (pidfile.c_str (), &named) != 0 || !S_ISREG (named.st_mode) || named.st_nlink != 1
+				|| named.st_dev != pidStat.st_dev || named.st_ino != pidStat.st_ino
 				|| !CanReusePidFile (pidFile.Get (), named) || fchmod (pidFile.Get (), 0600) != 0)
 			{
 				std::cerr << "i2pd: Could not secure locked pid file" << std::endl;
@@ -609,8 +609,8 @@ namespace util
 		// its invocation identifier to the presentation channel.
 		const char * mode = std::getenv ("OPENI2PD_RESTART");
 		const char * invocation = std::getenv ("INVOCATION_ID");
-		if (mode && invocation && SupervisedRestart::SystemdContract (
-			!isDaemon && IsService (), getppid () == 1, mode, invocation))
+		if (mode && invocation
+			&& SupervisedRestart::SystemdContract (!isDaemon && IsService (), getppid () == 1, mode, invocation))
 		{
 			const uint64_t high = i2p::crypto::RandomUInt32 ();
 			RestartPolicy ().Enable ((high << 32) | i2p::crypto::RandomUInt32 ());
@@ -839,8 +839,7 @@ namespace util
 		// active runtime sandbox: with both pledge and unveil disabled the
 		// daemon keeps its bounded supervisor restart path, matching
 		// Daemon's privsepCanRestart decision.
-		if (usePledge || useUnveil)
-			i2p::privsep::ForbidProcessCreation ();
+		if (usePledge || useUnveil) i2p::privsep::ForbidProcessCreation ();
 		if (usePledge && pledge (startupPromises.c_str (), i2p::privsep::OPENBSD_PLEDGE_EXECPROMISES) == -1)
 		{
 			fail (std::string ("Daemon: first pledge: ") + strerror (errno));
@@ -1076,7 +1075,8 @@ namespace util
 						running = false;
 						break;
 					}
-					g_PendingSignals[(received > 0 && received < NSIG) ? received : sig].store (true, std::memory_order_relaxed);
+					g_PendingSignals[(received > 0 && received < NSIG) ? received : sig].store (
+						true, std::memory_order_relaxed);
 					if (!running) break;
 				}
 			if (!running) break;

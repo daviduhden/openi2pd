@@ -49,8 +49,7 @@ int main ()
 		Check (FormatUPnPLeaseDuration (UPNP_MAX_LEASE_DURATION_SECONDS + 1000)
 				== std::to_string (UPNP_MAX_LEASE_DURATION_SECONDS),
 			"lease above the maximum is clamped");
-		Check (FormatUPnPLeaseDuration (static_cast<unsigned> (-1))
-				== std::to_string (UPNP_MAX_LEASE_DURATION_SECONDS),
+		Check (FormatUPnPLeaseDuration (static_cast<unsigned> (-1)) == std::to_string (UPNP_MAX_LEASE_DURATION_SECONDS),
 			"overflowing lease input is clamped");
 	}
 
@@ -78,15 +77,15 @@ int main ()
 		Check (ClassifyUPnPExternalAddress ("   ") == Class::Empty, "whitespace external address is empty");
 		Check (ClassifyUPnPExternalAddress ("example.com") == Class::Invalid,
 			"an IGD-supplied hostname is not parsed as an address");
-		Check (ClassifyUPnPExternalAddress ("not-an-address") == Class::Invalid,
-			"malformed external address is invalid");
+		Check (
+			ClassifyUPnPExternalAddress ("not-an-address") == Class::Invalid, "malformed external address is invalid");
 		Check (ClassifyUPnPExternalAddress ("192.168.1.10") == Class::Private, "RFC1918 is private");
 		Check (ClassifyUPnPExternalAddress ("10.1.2.3") == Class::Private, "10/8 is private");
 		Check (ClassifyUPnPExternalAddress ("172.16.0.1") == Class::Private, "172.16/12 is private");
 		Check (ClassifyUPnPExternalAddress ("172.31.255.255") == Class::Private, "172.31 is private");
 		Check (ClassifyUPnPExternalAddress ("100.64.0.1") == Class::CarrierGradeNat, "CGNAT is detected");
-		Check (ClassifyUPnPExternalAddress ("100.127.255.255") == Class::CarrierGradeNat,
-			"upper CGNAT bound is detected");
+		Check (
+			ClassifyUPnPExternalAddress ("100.127.255.255") == Class::CarrierGradeNat, "upper CGNAT bound is detected");
 		Check (ClassifyUPnPExternalAddress ("127.0.0.1") == Class::Loopback, "IPv4 loopback is detected");
 		Check (ClassifyUPnPExternalAddress ("169.254.1.2") == Class::LinkLocal, "IPv4 link-local is detected");
 		Check (ClassifyUPnPExternalAddress ("0.0.0.0") == Class::Unspecified, "IPv4 unspecified is detected");
@@ -94,8 +93,7 @@ int main ()
 		Check (ClassifyUPnPExternalAddress ("255.255.255.255") == Class::Reserved, "broadcast is reserved");
 		Check (ClassifyUPnPExternalAddress ("192.0.2.1") == Class::Reserved, "documentation IPv4 is reserved");
 		Check (ClassifyUPnPExternalAddress ("198.18.0.1") == Class::Reserved, "benchmark IPv4 is reserved");
-		Check (ClassifyUPnPExternalAddress ("198.51.100.1") == Class::Reserved,
-			"documentation IPv4 /24 is reserved");
+		Check (ClassifyUPnPExternalAddress ("198.51.100.1") == Class::Reserved, "documentation IPv4 /24 is reserved");
 		Check (ClassifyUPnPExternalAddress ("203.0.113.1") == Class::Reserved,
 			"second documentation IPv4 /24 is reserved");
 		Check (ClassifyUPnPExternalAddress ("::1") == Class::Loopback, "IPv6 loopback is detected");
@@ -104,14 +102,12 @@ int main ()
 		Check (ClassifyUPnPExternalAddress ("fc00::1") == Class::Private, "IPv6 ULA is private");
 		Check (ClassifyUPnPExternalAddress ("fd12:3456::1") == Class::Private, "IPv6 ULA fd00::/8 is private");
 		Check (ClassifyUPnPExternalAddress ("ff02::1") == Class::Multicast, "IPv6 multicast is detected");
-		Check (ClassifyUPnPExternalAddress ("2001:db8::1") == Class::Reserved,
-			"IPv6 documentation address is reserved");
-		Check (ClassifyUPnPExternalAddress ("64:ff9b::808:808") == Class::Nat64,
-			"NAT64 well-known prefix is refused");
+		Check (
+			ClassifyUPnPExternalAddress ("2001:db8::1") == Class::Reserved, "IPv6 documentation address is reserved");
+		Check (ClassifyUPnPExternalAddress ("64:ff9b::808:808") == Class::Nat64, "NAT64 well-known prefix is refused");
 		Check (ClassifyUPnPExternalAddress ("64:ff9b::192.168.0.1") == Class::Nat64,
 			"NAT64 embedding a private address is refused");
-		Check (ClassifyUPnPExternalAddress ("64:ff9b:1::1") == Class::Nat64,
-			"NAT64 local-use prefix is refused");
+		Check (ClassifyUPnPExternalAddress ("64:ff9b:1::1") == Class::Nat64, "NAT64 local-use prefix is refused");
 		Check (ClassifyUPnPExternalAddress ("::ffff:192.168.0.1") == Class::Ipv4Mapped,
 			"IPv4-mapped private address is detected");
 		Check (ClassifyUPnPExternalAddress ("::ffff:8.8.8.8") == Class::Ipv4Mapped,
@@ -119,16 +115,15 @@ int main ()
 		Check (ClassifyUPnPExternalAddress ("::127.0.0.1") == Class::Ipv4Compatible,
 			"IPv4-compatible loopback is detected");
 
-		for (const char * address : { "1.1.1.1", "8.8.8.8", "93.184.216.34", "2606:4700:4700::1111",
-				 "2001:4860:4860::8888" })
-			Check (IsPubliclyRoutableUPnPExternalAddress (address),
-				std::string ("public address accepted: ") + address);
+		for (const char * address :
+			{ "1.1.1.1", "8.8.8.8", "93.184.216.34", "2606:4700:4700::1111", "2001:4860:4860::8888" })
+			Check (
+				IsPubliclyRoutableUPnPExternalAddress (address), std::string ("public address accepted: ") + address);
 		Check (IsPubliclyRoutableUPnPExternalAddress ("  8.8.8.8  "),
 			"surrounding whitespace is trimmed before validation");
-		for (const char * address : { "", "example.com", "0.0.0.0", "10.0.0.1", "100.64.0.1",
-				 "127.0.0.1", "169.254.1.1", "172.16.0.1", "192.168.1.1", "198.18.0.1",
-				 "224.0.0.1", "255.255.255.255", "::", "::1", "fe80::1", "fc00::1", "ff02::1",
-				 "2001:db8::1", "64:ff9b::808:808", "64:ff9b:1::1", "::ffff:8.8.8.8",
+		for (const char * address : { "", "example.com", "0.0.0.0", "10.0.0.1", "100.64.0.1", "127.0.0.1",
+				 "169.254.1.1", "172.16.0.1", "192.168.1.1", "198.18.0.1", "224.0.0.1", "255.255.255.255", "::", "::1",
+				 "fe80::1", "fc00::1", "ff02::1", "2001:db8::1", "64:ff9b::808:808", "64:ff9b:1::1", "::ffff:8.8.8.8",
 				 "::ffff:10.0.0.1", "::127.0.0.1" })
 			Check (!IsPubliclyRoutableUPnPExternalAddress (address),
 				std::string ("non-public address refused: ") + address);
@@ -152,8 +147,7 @@ int main ()
 	// --- mapping decisions and alternate ports
 	// -----------------------------
 	{
-		Check (DecideUPnPMapping (false, "", "", "192.168.1.10", "28080", false)
-				== UPnPMappingDecision::AddNew,
+		Check (DecideUPnPMapping (false, "", "", "192.168.1.10", "28080", false) == UPnPMappingDecision::AddNew,
 			"absent mapping is added");
 		Check (DecideUPnPMapping (true, "192.168.1.10", "28080", "192.168.1.10", "28080", false)
 				== UPnPMappingDecision::RenewOwned,
@@ -185,8 +179,8 @@ int main ()
 			const auto candidate = SelectUPnPExternalPort (28080, attempt);
 			Check (candidate.has_value (), "all bounded candidate attempts exist");
 			if (!candidate) continue;
-			Check (*candidate >= UPNP_MIN_ALTERNATE_EXTERNAL_PORT || attempt == 0,
-				"alternate candidate is a user port");
+			Check (
+				*candidate >= UPNP_MIN_ALTERNATE_EXTERNAL_PORT || attempt == 0, "alternate candidate is a user port");
 			if (attempt > 0)
 				Check (*candidate != SelectUPnPExternalPort (28080, attempt - 1).value_or (*candidate),
 					"successive candidates are distinct");
@@ -197,8 +191,8 @@ int main ()
 	// --------------------------------
 	{
 		Check (ClassifyUPnPMappingResult (0) == UPnPMappingResult::Success, "zero is success");
-		Check (ClassifyUPnPMappingResult (718) == UPnPMappingResult::ConflictInMappingEntry,
-			"718 is a mapping conflict");
+		Check (
+			ClassifyUPnPMappingResult (718) == UPnPMappingResult::ConflictInMappingEntry, "718 is a mapping conflict");
 		Check (ClassifyUPnPMappingResult (725) == UPnPMappingResult::PermanentLeaseUnsupported,
 			"725 reports permanent-lease-only refusal");
 		Check (ClassifyUPnPMappingResult (724) == UPnPMappingResult::Failed, "724 is a general failure");
@@ -215,21 +209,15 @@ int main ()
 		Check (!owned.Record (UPnPProtocol::Udp, 28080, "192.168.1.10", 0), "zero internal port is rejected");
 		Check (!owned.Record (UPnPProtocol::Udp, 28080, "this-host-is-too-long", 28080),
 			"oversized host is rejected by the bounded snapshot");
-		Check (owned.Record (UPnPProtocol::Udp, 28080, " 192.168.1.10 ", 28080),
-			"owned mapping is recorded");
-		Check (owned.Record (UPnPProtocol::Udp, 28080, "192.168.1.10", 28080),
-			"duplicate record is idempotent");
+		Check (owned.Record (UPnPProtocol::Udp, 28080, " 192.168.1.10 ", 28080), "owned mapping is recorded");
+		Check (owned.Record (UPnPProtocol::Udp, 28080, "192.168.1.10", 28080), "duplicate record is idempotent");
 		Check (owned.Size () == 1, "duplicate does not consume capacity");
 		Check (owned.Contains (UPnPProtocol::Udp, 28080, "192.168.1.10", 28080), "exact key is found");
-		Check (!owned.Contains (UPnPProtocol::Tcp, 28080, "192.168.1.10", 28080),
-			"protocol is part of the key");
-		Check (!owned.Contains (UPnPProtocol::Udp, 28081, "192.168.1.10", 28080),
-			"external port is part of the key");
-		Check (!owned.Contains (UPnPProtocol::Udp, 28080, "192.168.1.11", 28080),
-			"internal host is part of the key");
+		Check (!owned.Contains (UPnPProtocol::Tcp, 28080, "192.168.1.10", 28080), "protocol is part of the key");
+		Check (!owned.Contains (UPnPProtocol::Udp, 28081, "192.168.1.10", 28080), "external port is part of the key");
+		Check (!owned.Contains (UPnPProtocol::Udp, 28080, "192.168.1.11", 28080), "internal host is part of the key");
 		uint16_t externalPort = 0;
-		Check (owned.FindByTarget (UPnPProtocol::Udp, "192.168.1.10", 28080, externalPort)
-				&& externalPort == 28080,
+		Check (owned.FindByTarget (UPnPProtocol::Udp, "192.168.1.10", 28080, externalPort) && externalPort == 28080,
 			"owned target resolves to its external port");
 		Check (!owned.FindByTarget (UPnPProtocol::Udp, "192.168.1.10", 28081, externalPort),
 			"unknown target is not owned");
@@ -244,7 +232,7 @@ int main ()
 		UPnPOwnedMappings full;
 		for (size_t i = 0; i < UPNP_MAX_OWNED_MAPPINGS; ++i)
 			Check (full.Record (UPnPProtocol::Udp, static_cast<uint16_t> (40000 + i), "192.168.1.10",
-					  static_cast<uint16_t> (40000 + i)),
+					   static_cast<uint16_t> (40000 + i)),
 				"capacity fill succeeds");
 		Check (full.Size () == UPNP_MAX_OWNED_MAPPINGS, "snapshot reaches its bound");
 		Check (!full.Record (UPnPProtocol::Udp, 50000, "192.168.1.10", 50000),
@@ -277,8 +265,8 @@ int main ()
 				&& udpStatus->reason == UPnPStatusReason::Mapped && udpStatus->error == 0,
 			"per-port mapped details are stored");
 
-		Check (RecordUPnPPortStatus (status, UPnPProtocol::Tcp, 28081, 30081, false,
-				  UPnPStatusReason::PermanentLeaseUnsupported, 725),
+		Check (RecordUPnPPortStatus (
+				   status, UPnPProtocol::Tcp, 28081, 30081, false, UPnPStatusReason::PermanentLeaseUnsupported, 725),
 			"failed port status is recorded");
 		Check (status.mapped && status.portCount == 2 && status.mappedPortCount == 1,
 			"a second port failure does not clear the mapped summary of another port");
@@ -288,8 +276,8 @@ int main ()
 				&& tcpStatus->reason == UPnPStatusReason::PermanentLeaseUnsupported,
 			"725 failure details are retained per port");
 
-		Check (RecordUPnPPortStatus (status, UPnPProtocol::Udp, 28080, 28080, false,
-				  UPnPStatusReason::MappingFailed, 501),
+		Check (
+			RecordUPnPPortStatus (status, UPnPProtocol::Udp, 28080, 28080, false, UPnPStatusReason::MappingFailed, 501),
 			"existing mapped port can transition to failed");
 		Check (!status.mapped && status.portCount == 2 && status.mappedPortCount == 0,
 			"all failed ports clear the global mapped summary");
@@ -301,12 +289,10 @@ int main ()
 
 		for (size_t i = 0; i < UPNP_MAX_STATUS_PORTS + 2; ++i)
 			Check (RecordUPnPPortStatus (status, UPnPProtocol::Udp, static_cast<uint16_t> (30000 + i),
-					  static_cast<uint16_t> (30000 + i), true, UPnPStatusReason::Mapped, 0),
+					   static_cast<uint16_t> (30000 + i), true, UPnPStatusReason::Mapped, 0),
 				"status entry is recorded within bound");
-		Check (status.portCount == UPNP_MAX_STATUS_PORTS,
-			"status port snapshot remains bounded");
-		Check (status.mappedPortCount <= status.portCount
-				&& status.mappedPortCount <= UPNP_MAX_STATUS_PORTS,
+		Check (status.portCount == UPNP_MAX_STATUS_PORTS, "status port snapshot remains bounded");
+		Check (status.mappedPortCount <= status.portCount && status.mappedPortCount <= UPNP_MAX_STATUS_PORTS,
 			"mapped port count remains bounded");
 	}
 

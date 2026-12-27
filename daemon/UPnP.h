@@ -136,20 +136,20 @@ namespace transport
 	{
 		switch (value)
 		{
-			case UPnPExternalAddressClass::Unknown: return "unknown";
-			case UPnPExternalAddressClass::Public: return "public";
-			case UPnPExternalAddressClass::Empty: return "empty";
-			case UPnPExternalAddressClass::Invalid: return "invalid";
-			case UPnPExternalAddressClass::Unspecified: return "unspecified";
-			case UPnPExternalAddressClass::Loopback: return "loopback";
-			case UPnPExternalAddressClass::Private: return "private";
-			case UPnPExternalAddressClass::CarrierGradeNat: return "cgnat";
-			case UPnPExternalAddressClass::LinkLocal: return "link-local";
-			case UPnPExternalAddressClass::Multicast: return "multicast";
-			case UPnPExternalAddressClass::Reserved: return "reserved";
-			case UPnPExternalAddressClass::Nat64: return "nat64";
-			case UPnPExternalAddressClass::Ipv4Mapped: return "ipv4-mapped";
-			case UPnPExternalAddressClass::Ipv4Compatible: return "ipv4-compatible";
+		case UPnPExternalAddressClass::Unknown: return "unknown";
+		case UPnPExternalAddressClass::Public: return "public";
+		case UPnPExternalAddressClass::Empty: return "empty";
+		case UPnPExternalAddressClass::Invalid: return "invalid";
+		case UPnPExternalAddressClass::Unspecified: return "unspecified";
+		case UPnPExternalAddressClass::Loopback: return "loopback";
+		case UPnPExternalAddressClass::Private: return "private";
+		case UPnPExternalAddressClass::CarrierGradeNat: return "cgnat";
+		case UPnPExternalAddressClass::LinkLocal: return "link-local";
+		case UPnPExternalAddressClass::Multicast: return "multicast";
+		case UPnPExternalAddressClass::Reserved: return "reserved";
+		case UPnPExternalAddressClass::Nat64: return "nat64";
+		case UPnPExternalAddressClass::Ipv4Mapped: return "ipv4-mapped";
+		case UPnPExternalAddressClass::Ipv4Compatible: return "ipv4-compatible";
 		}
 		return "unknown";
 	}
@@ -176,10 +176,10 @@ namespace transport
 			if (v4.is_loopback ()) return UPnPExternalAddressClass::Loopback;
 			if (v4.is_multicast ()) return UPnPExternalAddressClass::Multicast;
 			if (bytes[0] == 0) return UPnPExternalAddressClass::Reserved;
-			if (bytes[0] == 10 || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) || (bytes[0] == 192 && bytes[1] == 168))
+			if (bytes[0] == 10 || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+				|| (bytes[0] == 192 && bytes[1] == 168))
 				return UPnPExternalAddressClass::Private;
-			if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
-				return UPnPExternalAddressClass::CarrierGradeNat;
+			if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127) return UPnPExternalAddressClass::CarrierGradeNat;
 			if (bytes[0] == 169 && bytes[1] == 254) return UPnPExternalAddressClass::LinkLocal;
 			// 198.18.0.0/15 benchmark range; checked explicitly here so
 			// classification stays correct even if the shared table changes.
@@ -335,8 +335,8 @@ namespace transport
 			for (size_t i = 0; i < m_Count; ++i)
 			{
 				const auto & entry = m_Entries[i];
-				if (entry.protocol == protocol && entry.externalPort == externalPort && entry.internalPort == internalPort
-					&& UPnPOwnedMappingHost (entry) == host)
+				if (entry.protocol == protocol && entry.externalPort == externalPort
+					&& entry.internalPort == internalPort && UPnPOwnedMappingHost (entry) == host)
 				{
 					RemoveAt (i);
 					return true;
@@ -365,22 +365,22 @@ namespace transport
 			return removed;
 		}
 
-		bool Contains (UPnPProtocol protocol, uint16_t externalPort, std::string_view internalHost,
-			uint16_t internalPort) const
+		bool Contains (
+			UPnPProtocol protocol, uint16_t externalPort, std::string_view internalHost, uint16_t internalPort) const
 		{
 			const auto host = TrimUPnPValue (internalHost);
 			for (size_t i = 0; i < m_Count; ++i)
 			{
 				const auto & entry = m_Entries[i];
-				if (entry.protocol == protocol && entry.externalPort == externalPort && entry.internalPort == internalPort
-					&& UPnPOwnedMappingHost (entry) == host)
+				if (entry.protocol == protocol && entry.externalPort == externalPort
+					&& entry.internalPort == internalPort && UPnPOwnedMappingHost (entry) == host)
 					return true;
 			}
 			return false;
 		}
 
-		bool FindByTarget (UPnPProtocol protocol, std::string_view internalHost, uint16_t internalPort,
-			uint16_t & externalPort) const
+		bool FindByTarget (
+			UPnPProtocol protocol, std::string_view internalHost, uint16_t internalPort, uint16_t & externalPort) const
 		{
 			const auto host = TrimUPnPValue (internalHost);
 			for (size_t i = 0; i < m_Count; ++i)
@@ -473,8 +473,8 @@ namespace transport
 		status.mapped = mapped != 0;
 	}
 
-	inline const UPnPPortStatus * FindUPnPPortStatus (const UPnPStatus & status, UPnPProtocol protocol,
-		uint16_t internalPort) noexcept
+	inline const UPnPPortStatus * FindUPnPPortStatus (
+		const UPnPStatus & status, UPnPProtocol protocol, uint16_t internalPort) noexcept
 	{
 		for (const auto & port : status.ports)
 		{
@@ -534,8 +534,9 @@ namespace transport
 #endif
 	inline uint64_t MappingSeconds ()
 	{
-		return static_cast<uint64_t> (std::chrono::duration_cast<std::chrono::seconds> (
-			std::chrono::steady_clock::now ().time_since_epoch ()).count ());
+		return static_cast<uint64_t> (
+			std::chrono::duration_cast<std::chrono::seconds> (std::chrono::steady_clock::now ().time_since_epoch ())
+				.count ());
 	}
 }
 }
