@@ -411,8 +411,10 @@ public final class I2PTunnelExchange {
             String phase) {
         var controller = new TunnelController(props, "");
         controllers.add(controller);
+        System.out.println("TUNNEL_START " + phase);
         controller.startTunnel();
         require(controller.getIsRunning(), phase);
+        System.out.println("TUNNEL_RUNNING " + phase);
         return controller;
     }
 
@@ -637,12 +639,12 @@ public final class I2PTunnelExchange {
             writeProperties(root.resolve("state/java-services.properties"), serviceMarker);
             System.out.println("JAVA_DESTINATIONS_READY " + javaHttpB32 + " " + javaTcpB32);
             System.out.flush();
-            startTunnel(controllers, httpServerProps, "java httpserver start");
-            startTunnel(controllers, tcpServerProps, "java tcp server start");
-
+            // Synchronous startup needs the sole transit peer online.
             var controlFile = root.resolve("control/native-targets.properties");
             NativeTargets targets = waitForNativeTargets(controlFile,
                     System.nanoTime() + TimeUnit.SECONDS.toNanos(600));
+            startTunnel(controllers, httpServerProps, "java httpserver start");
+            startTunnel(controllers, tcpServerProps, "java tcp server start");
 
             var httpProxyProps = tunnelProperties("httpclient", "openi2pd-java-http-proxy",
                     i2cpPort, keys.resolve("unused-http-proxy.dat"));

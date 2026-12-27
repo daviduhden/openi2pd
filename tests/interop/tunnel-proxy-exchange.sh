@@ -483,6 +483,15 @@ if [ "$elapsed" -lt 100 ]; then
 fi
 
 start_native run --trust.enabled=true --trust.routers="$java_hash"
+i=0
+while ! grep -Fq 'Daemon: Startup complete' "$work/native-run.log"; do
+	if ! kill -0 "$native_pid" 2>/dev/null || [ "$i" -ge 60 ]; then
+		printf '%s\n' 'Native startup marker missing before Java tunnel creation' >&2
+		exit 1
+	fi
+	sleep 1
+	i=$((i + 1))
+done
 kill -0 "$native_pid" 2>/dev/null || {
 	printf '%s\n' 'native router exited during run startup' >&2
 	exit 1
@@ -501,7 +510,7 @@ printf '%s\n' \
 mv "$control_tmp" "$java_root/control/native-targets.properties"
 
 wait_for_state "$java_root/state/java-tunnels.properties" ready \
-	"$java_pid" 180 || {
+	"$java_pid" 480 || {
 	printf '%s\n' 'Java proxy and client tunnels did not become ready' >&2
 	exit 1
 }
