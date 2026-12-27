@@ -136,7 +136,7 @@ namespace client
 				OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 			if (file == INVALID_HANDLE_VALUE) return false;
 			auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
-			BY_HANDLE_FILE_INFORMATION info {};
+			BY_HANDLE_FILE_INFORMATION info { };
 			if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
 				|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 				|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow > limit)
@@ -154,9 +154,9 @@ namespace client
 				}
 				offset += count;
 			}
-			BY_HANDLE_FILE_INFORMATION after {};
-			if (!GetFileInformationByHandle (file, &after) || after.nNumberOfLinks != 1
-				|| after.nFileSizeHigh || after.nFileSizeLow != info.nFileSizeLow
+			BY_HANDLE_FILE_INFORMATION after { };
+			if (!GetFileInformationByHandle (file, &after) || after.nNumberOfLinks != 1 || after.nFileSizeHigh
+				|| after.nFileSizeLow != info.nFileSizeLow
 				|| (after.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
 			{
 				out.clear ();
@@ -171,7 +171,7 @@ namespace client
 			const int file = ::open (path.c_str (), flags);
 			if (file < 0) return false;
 			auto closeFile = i2p::modern::ScopeExit ([file] { ::close (file); });
-			struct stat before {};
+			struct stat before { };
 			if (fstat (file, &before) || !S_ISREG (before.st_mode) || before.st_nlink != 1 || before.st_size < 0
 				|| static_cast<uint64_t> (before.st_size) > limit)
 				return false;
@@ -187,7 +187,7 @@ namespace client
 				}
 				used += static_cast<size_t> (count);
 			}
-			struct stat after {};
+			struct stat after { };
 			if (fstat (file, &after) || after.st_nlink != 1 || after.st_size != before.st_size
 				|| after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime)
 			{
@@ -202,8 +202,7 @@ namespace client
 				return false;
 			}
 #else
-			if (after.st_mtim.tv_nsec != before.st_mtim.tv_nsec
-				|| after.st_ctim.tv_nsec != before.st_ctim.tv_nsec)
+			if (after.st_mtim.tv_nsec != before.st_mtim.tv_nsec || after.st_ctim.tv_nsec != before.st_ctim.tv_nsec)
 			{
 				out.clear ();
 				return false;
@@ -254,10 +253,8 @@ namespace client
 			static constexpr std::string_view domain = "openi2pd-subscription-fetched-v1:";
 			std::string input (domain);
 			input.append (subscription.ToBase32 ());
-			std::array<uint8_t, 32> digest {};
-			if (!SHA256 (
-					reinterpret_cast<const uint8_t *> (input.data ()), input.size (), digest.data ()))
-				return {};
+			std::array<uint8_t, 32> digest { };
+			if (!SHA256 (reinterpret_cast<const uint8_t *> (input.data ()), input.size (), digest.data ())) return { };
 			return i2p::data::ByteStreamToBase32 (digest.data (), digest.size ());
 		}
 
@@ -271,7 +268,7 @@ namespace client
 				if (ch < '0' || ch > '9') return false;
 			uint64_t parsed = 0;
 			const auto result = std::from_chars (contents.data (), contents.data () + contents.size (), parsed);
-			if (result.ec != std::errc {} || result.ptr != contents.data () + contents.size () || !parsed)
+			if (result.ec != std::errc { } || result.ptr != contents.data () + contents.size () || !parsed)
 				return false;
 			timestamp = parsed;
 			return true;
@@ -295,9 +292,7 @@ namespace client
 				delta /= PUNYCODE_BASE - PUNYCODE_TMIN;
 				bias += PUNYCODE_BASE;
 			}
-			return bias
-				+ static_cast<uint32_t> (
-					(PUNYCODE_BASE - PUNYCODE_TMIN + 1) * delta / (delta + PUNYCODE_SKEW));
+			return bias + static_cast<uint32_t> ((PUNYCODE_BASE - PUNYCODE_TMIN + 1) * delta / (delta + PUNYCODE_SKEW));
 		}
 
 		char EncodePunycodeDigit (uint32_t digit)
@@ -387,13 +382,11 @@ namespace client
 		bool IsDangerousUnicodeCodePoint (uint32_t code)
 		{
 			if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return true;
-			if (code == 0xa0 || code == 0xad || code == 0x061c || code == 0x1680 || code == 0x180e)
-				return true;
+			if (code == 0xa0 || code == 0xad || code == 0x061c || code == 0x1680 || code == 0x180e) return true;
 			if (code >= 0x2000 && code <= 0x200f) return true;
 			if (code >= 0x2028 && code <= 0x202f) return true;
 			if (code == 0x205f || (code >= 0x2060 && code <= 0x206f)) return true;
-			if (code == 0x3000 || code == 0x3002 || code == 0xfeff || code == 0xff0e || code == 0xff61)
-				return true;
+			if (code == 0x3000 || code == 0x3002 || code == 0xfeff || code == 0xff0e || code == 0xff61) return true;
 			if (code >= 0xfdd0 && code <= 0xfdef) return true;
 			if ((code & 0xffff) == 0xfffe || (code & 0xffff) == 0xffff) return true;
 			if (code >= 0xe000 && code <= 0xf8ff) return true;
@@ -431,8 +424,7 @@ namespace client
 			{
 				if (code < 0x80)
 				{
-					if (!((code >= 'a' && code <= 'z') || (code >= '0' && code <= '9') || code == '-'))
-						return false;
+					if (!((code >= 'a' && code <= 'z') || (code >= '0' && code <= '9') || code == '-')) return false;
 				}
 				else
 				{
@@ -442,8 +434,7 @@ namespace client
 				if (IsRightToLeftCodePoint (code)) hasRtl = true;
 				if (IsLeftToRightLetter (code)) hasLtr = true;
 				if (code >= '0' && code <= '9') hasEuropeanDigit = true;
-				if ((code >= 0x0660 && code <= 0x0669) || (code >= 0x06f0 && code <= 0x06f9))
-					hasArabicDigit = true;
+				if ((code >= 0x0660 && code <= 0x0669) || (code >= 0x06f0 && code <= 0x06f9)) hasArabicDigit = true;
 			}
 			if (!hasNonAscii) return false;
 			if (hasRtl)
@@ -481,8 +472,7 @@ namespace client
 				for (uint32_t code : points)
 					if (code >= n && code < m) m = code;
 				if (m == std::numeric_limits<uint32_t>::max ()) return false;
-				if (static_cast<uint64_t> (m - n)
-					> (std::numeric_limits<uint64_t>::max () - delta) / (handled + 1))
+				if (static_cast<uint64_t> (m - n) > (std::numeric_limits<uint64_t>::max () - delta) / (handled + 1))
 					return false;
 				delta += static_cast<uint64_t> (m - n) * (handled + 1);
 				n = m;
@@ -499,12 +489,10 @@ namespace client
 						for (uint32_t k = PUNYCODE_BASE;; k += PUNYCODE_BASE)
 						{
 							if (payload.size () >= idn::MAX_LABEL_ASCII_LENGTH) return false;
-							const uint32_t t = k <= bias
-								? PUNYCODE_TMIN
-								: (k >= bias + PUNYCODE_TMAX ? PUNYCODE_TMAX : k - bias);
+							const uint32_t t
+								= k <= bias ? PUNYCODE_TMIN : (k >= bias + PUNYCODE_TMAX ? PUNYCODE_TMAX : k - bias);
 							if (q < t) break;
-							const uint32_t digit = t
-								+ static_cast<uint32_t> ((q - t) % (PUNYCODE_BASE - t));
+							const uint32_t digit = t + static_cast<uint32_t> ((q - t) % (PUNYCODE_BASE - t));
 							payload.push_back (EncodePunycodeDigit (digit));
 							q = (q - t) / (PUNYCODE_BASE - t);
 						}
@@ -550,12 +538,10 @@ namespace client
 					if (pos >= payload.size ()) return false;
 					const int digit = DecodePunycodeDigit (payload[pos++]);
 					if (digit < 0) return false;
-					if (static_cast<uint64_t> (digit) > (std::numeric_limits<uint64_t>::max () - i) / w)
-						return false;
+					if (static_cast<uint64_t> (digit) > (std::numeric_limits<uint64_t>::max () - i) / w) return false;
 					i += static_cast<uint64_t> (digit) * w;
-					const uint32_t t = k <= bias
-						? PUNYCODE_TMIN
-						: (k >= bias + PUNYCODE_TMAX ? PUNYCODE_TMAX : k - bias);
+					const uint32_t t
+						= k <= bias ? PUNYCODE_TMIN : (k >= bias + PUNYCODE_TMAX ? PUNYCODE_TMAX : k - bias);
 					if (static_cast<uint32_t> (digit) < t) break;
 					if (w > std::numeric_limits<uint64_t>::max () / (PUNYCODE_BASE - t)) return false;
 					w *= PUNYCODE_BASE - t;
@@ -576,8 +562,7 @@ namespace client
 
 		bool DecodePunycodeLabel (std::string_view ascii, std::vector<uint32_t> & points)
 		{
-			if (!ascii.starts_with ("xn--") || ascii.size () <= 4
-				|| ascii.size () > idn::MAX_LABEL_ASCII_LENGTH)
+			if (!ascii.starts_with ("xn--") || ascii.size () <= 4 || ascii.size () > idn::MAX_LABEL_ASCII_LENGTH)
 				return false;
 			for (char ch : ascii)
 				if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-')) return false;
@@ -628,8 +613,7 @@ namespace client
 			return true;
 		}
 
-		std::optional<i2p::data::IdentHash> ResolveSubscriptionIdentity (
-			AddressBook & book, std::string_view link)
+		std::optional<i2p::data::IdentHash> ResolveSubscriptionIdentity (AddressBook & book, std::string_view link)
 		{
 			std::string host;
 			if (!ParseSubscriptionURLHost (link, host)) return std::nullopt;
@@ -690,7 +674,7 @@ namespace client
 			std::string_view Get (std::string_view key) const
 			{
 				auto it = properties.find (key);
-				return it == properties.end () ? std::string_view {} : it->second;
+				return it == properties.end () ? std::string_view { } : it->second;
 			}
 
 			// Java String.trim() removes chars <= U+0020 from both ends.
@@ -724,8 +708,8 @@ namespace client
 				for (;;)
 				{
 					const auto end = text.find ('#', start);
-					const auto pair = text.substr (
-						start, end == std::string_view::npos ? std::string_view::npos : end - start);
+					const auto pair
+						= text.substr (start, end == std::string_view::npos ? std::string_view::npos : end - start);
 					if (pair.empty ()) return false;
 					const auto eq = pair.find ('=');
 					if (eq == std::string_view::npos || !eq || eq + 1 >= pair.size ()) return false;
@@ -739,8 +723,8 @@ namespace client
 
 			static bool IsActionProperty (std::string_view key)
 			{
-				return key == "action" || key == "date" || key == "expires" || key == "sig"
-					|| key == "oldsig" || key == "olddest" || key == "oldname" || key == "name" || key == "dest";
+				return key == "action" || key == "date" || key == "expires" || key == "sig" || key == "oldsig"
+					|| key == "olddest" || key == "oldname" || key == "name" || key == "dest";
 			}
 
 			bool HasActionProperty () const
@@ -834,7 +818,8 @@ namespace client
 				return output;
 			}
 
-			static bool Verify (const i2p::data::IdentityEx & identity, std::string_view body, std::string_view signature)
+			static bool Verify (
+				const i2p::data::IdentityEx & identity, std::string_view body, std::string_view signature)
 			{
 				const auto size = identity.GetSignatureLen ();
 				if (!size || size > 512 || signature.size () != 4 * ((size + 2) / 3)) return false;
@@ -874,29 +859,26 @@ namespace client
 		// parser; only a bounded canonical printable host label survives.
 		std::string SanitizeMergeSource (std::string_view source)
 		{
-			if (source.empty ()) return {};
-			if (source.size () > 4096) return {};
+			if (source.empty ()) return { };
+			if (source.size () > 4096) return { };
 			std::string host;
-			if (!ParseSubscriptionURLHost (source, host)) return {};
-			if (host.empty () || host.size () > MAX_MERGE_CONFLICT_SOURCE_LENGTH)
-				return {};
-			if (host.front () == '.' || host.back () == '.' || host.find ("..") != std::string::npos)
-				return {};
+			if (!ParseSubscriptionURLHost (source, host)) return { };
+			if (host.empty () || host.size () > MAX_MERGE_CONFLICT_SOURCE_LENGTH) return { };
+			if (host.front () == '.' || host.back () == '.' || host.find ("..") != std::string::npos) return { };
 			for (char & ch : host)
 			{
 				const auto byte = static_cast<unsigned char> (ch);
-				if (byte <= 0x20 || byte >= 0x7f) return {};
+				if (byte <= 0x20 || byte >= 0x7f) return { };
 				if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch - 'A' + 'a');
-				if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.'
-					|| ch == '_')
+				if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '.' || ch == '_')
 					continue;
-				return {};
+				return { };
 			}
 			return host;
 		}
 
-		bool ParseMergeConflictFile (std::string_view contents,
-			std::vector<AddressBookStorage::ConflictRecord> & conflicts)
+		bool ParseMergeConflictFile (
+			std::string_view contents, std::vector<AddressBookStorage::ConflictRecord> & conflicts)
 		{
 			conflicts.clear ();
 			constexpr auto header = i2p::data::MERGE_CONFLICTS_HEADER;
@@ -922,8 +904,7 @@ namespace client
 				const auto name = line.substr (0, first);
 				const auto destination = line.substr (first + 1, second - first - 1);
 				const auto sourceText = line.substr (second + 1);
-				if (name.size () > 67 || !IsValidHostName (name) || NormalizeHostName (name) != name)
-					return false;
+				if (name.size () > 67 || !IsValidHostName (name) || NormalizeHostName (name) != name) return false;
 				auto identity = HostLine::Decode (destination);
 				if (!identity) return false;
 				auto source = SanitizeMergeSource (sourceText);
@@ -1091,7 +1072,8 @@ namespace client
 		while (true)
 		{
 			const auto dot = name.find ('.', start);
-			const auto label = name.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
+			const auto label
+				= name.substr (start, dot == std::string_view::npos ? std::string_view::npos : dot - start);
 			std::string encoded;
 			if (!idn::EncodeLabel (label, encoded)) return false;
 			if (!result.empty ()) result.push_back ('.');
@@ -1379,16 +1361,14 @@ namespace client
 						if (!std::isspace (static_cast<unsigned char> (trailing[i]))) return false;
 				}
 			}
-			if (!i2p::crypto::X509TimeWindow (
-					X509_get0_notBefore (cert.get ()), X509_get0_notAfter (cert.get ())))
+			if (!i2p::crypto::X509TimeWindow (X509_get0_notBefore (cert.get ()), X509_get0_notAfter (cert.get ())))
 				return false;
 			const int derLength = i2d_X509 (cert.get (), nullptr);
 			if (derLength <= 0) return false;
 			std::vector<unsigned char> der (static_cast<size_t> (derLength));
 			unsigned char * cursor = der.data ();
-			if (i2d_X509 (cert.get (), &cursor) != derLength || cursor != der.data () + der.size ())
-				return false;
-			std::array<unsigned char, 32> digest {};
+			if (i2d_X509 (cert.get (), &cursor) != derLength || cursor != der.data () + der.size ()) return false;
+			std::array<unsigned char, 32> digest { };
 			if (!SHA256 (der.data (), der.size (), digest.data ())) return false;
 			if (std::find (seen.begin (), seen.end (), digest) != seen.end ()) return true;
 			if (!store || X509_STORE_add_cert (store, cert.get ()) != 1) return false;
@@ -1446,8 +1426,7 @@ namespace client
 				if (filename.empty () || filename.front () == '.') continue;
 				std::error_code statusError;
 				const auto status = std::filesystem::symlink_status (path, statusError);
-				if (statusError || std::filesystem::is_symlink (status)
-					|| !std::filesystem::is_regular_file (status))
+				if (statusError || std::filesystem::is_symlink (status) || !std::filesystem::is_regular_file (status))
 				{
 					error = "subscription TLS trust directory contains an unsafe entry";
 					return false;
@@ -1584,8 +1563,8 @@ namespace client
 		return true;
 	}
 
-	bool ResolveSubscriptionRedirect (std::string_view currentUrl, std::string_view location,
-		size_t redirectsFollowed, std::string & nextUrl, std::string & error)
+	bool ResolveSubscriptionRedirect (std::string_view currentUrl, std::string_view location, size_t redirectsFollowed,
+		std::string & nextUrl, std::string & error)
 	{
 		nextUrl.clear ();
 		error.clear ();
@@ -1629,23 +1608,22 @@ namespace client
 		std::string target;
 		bool absolute = false;
 		size_t cursor = 0;
-		if (!location.empty () && ((location[0] >= 'a' && location[0] <= 'z')
-									  || (location[0] >= 'A' && location[0] <= 'Z')))
+		if (!location.empty ()
+			&& ((location[0] >= 'a' && location[0] <= 'z') || (location[0] >= 'A' && location[0] <= 'Z')))
 		{
 			cursor = 1;
 			while (cursor < location.size ())
 			{
 				const char ch = location[cursor];
-				if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')
-					|| ch == '+' || ch == '-' || ch == '.')
+				if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '+'
+					|| ch == '-' || ch == '.')
 					++cursor;
 				else
 					break;
 			}
 			if (cursor < location.size () && location[cursor] == ':')
 			{
-				if (cursor + 2 < location.size () && location[cursor + 1] == '/'
-					&& location[cursor + 2] == '/')
+				if (cursor + 2 < location.size () && location[cursor + 1] == '/' && location[cursor + 2] == '/')
 				{
 					const auto targetScheme = location.substr (0, cursor);
 					if (!SchemeIs (targetScheme, "http") && !SchemeIs (targetScheme, "https"))
@@ -1741,9 +1719,9 @@ namespace client
 		{
 			auto ctx = std::make_shared<boost::asio::ssl::context> (boost::asio::ssl::context::tls_client);
 			boost::system::error_code ec;
-			ctx->set_options (boost::asio::ssl::context::default_workarounds
-					| boost::asio::ssl::context::no_sslv2 | boost::asio::ssl::context::no_sslv3
-					| boost::asio::ssl::context::no_tlsv1 | boost::asio::ssl::context::no_tlsv1_1,
+			ctx->set_options (boost::asio::ssl::context::default_workarounds | boost::asio::ssl::context::no_sslv2
+					| boost::asio::ssl::context::no_sslv3 | boost::asio::ssl::context::no_tlsv1
+					| boost::asio::ssl::context::no_tlsv1_1,
 				ec);
 			if (ec)
 			{
@@ -2011,8 +1989,8 @@ namespace client
 		{
 			if (!valid) break;
 			const auto source = SanitizeMergeSource (row.source);
-			if (row.name.size () > 67 || !IsValidHostName (row.name)
-				|| NormalizeHostName (row.name) != row.name || source != row.source)
+			if (row.name.size () > 67 || !IsValidHostName (row.name) || NormalizeHostName (row.name) != row.name
+				|| source != row.source)
 			{
 				valid = false;
 				break;
@@ -2051,8 +2029,7 @@ namespace client
 	}
 
 	bool AddressBook::AddMergeConflictLocked (const std::string & name,
-		const std::shared_ptr<const i2p::data::IdentityEx> & identity,
-		std::string_view source, bool & capacityWarned)
+		const std::shared_ptr<const i2p::data::IdentityEx> & identity, std::string_view source, bool & capacityWarned)
 	{
 		if (!identity) return false;
 		const auto hash = identity->GetIdentHash ();
@@ -2061,13 +2038,11 @@ namespace client
 		size_t perName = 0;
 		for (const auto & item : m_MergeConflicts)
 			if (item.first.first == name) ++perName;
-		if (m_MergeConflicts.size () >= MAX_MERGE_CONFLICTS
-			|| perName >= MAX_MERGE_CONFLICTS_PER_NAME)
+		if (m_MergeConflicts.size () >= MAX_MERGE_CONFLICTS || perName >= MAX_MERGE_CONFLICTS_PER_NAME)
 		{
 			if (!capacityWarned)
 			{
-				LogPrint (eLogWarning,
-					"Addressbook: Merge conflict record limit reached; keeping earlier offers");
+				LogPrint (eLogWarning, "Addressbook: Merge conflict record limit reached; keeping earlier offers");
 				capacityWarned = true;
 			}
 			return false;
@@ -2090,8 +2065,8 @@ namespace client
 			const auto & name = it->first.first;
 			const auto & offered = it->first.second;
 			auto binding = m_Addresses.find (name);
-			const bool stale = IsDeletedHostLocked (name) || binding == m_Addresses.end ()
-				|| !binding->second || binding->second->References (offered);
+			const bool stale = IsDeletedHostLocked (name) || binding == m_Addresses.end () || !binding->second
+				|| binding->second->References (offered);
 			if (stale)
 				it = m_MergeConflicts.erase (it);
 			else
@@ -2253,7 +2228,10 @@ namespace client
 		int Load (Addresses & addresses) override;
 		int LoadLocal (Addresses & addresses) override;
 		int Save (const Addresses & addresses) override { return SaveIndex (addresses, false); }
-		bool SaveImport (const Addresses & addresses) override { return m_IsPersist && SaveIndex (addresses, true) >= 0; }
+		bool SaveImport (const Addresses & addresses) override
+		{
+			return m_IsPersist && SaveIndex (addresses, true) >= 0;
+		}
 
 		void SaveEtag (const i2p::data::IdentHash & subscription, const std::string & etag,
 			const std::string & lastModified) override;
@@ -2287,8 +2265,8 @@ namespace client
 		std::string m_LastIndex;
 		static std::string IndexFooter (std::string_view text)
 		{
-			std::array<uint8_t, 32> digest {};
-			if (!SHA256 (reinterpret_cast<const uint8_t *> (text.data ()), text.size (), digest.data ())) return {};
+			std::array<uint8_t, 32> digest { };
+			if (!SHA256 (reinterpret_cast<const uint8_t *> (text.data ()), text.size (), digest.data ())) return { };
 			return "#end " + i2p::data::ByteStreamToBase64 (digest) + "\n";
 		}
 
@@ -2391,13 +2369,12 @@ namespace client
 		if (address->ToBuffer (buf.data (), len) != len) return false;
 		if (m_IsPersist)
 		{
-			if (!i2p::data::WriteArtifact (
-					StorageArtifact::AddressIdentity, address->GetIdentHash ().ToBase32 (), buf))
+			if (!i2p::data::WriteArtifact (StorageArtifact::AddressIdentity, address->GetIdentHash ().ToBase32 (), buf))
 				return false;
 		}
 		std::lock_guard lock (m_FullAddressCacheMutex);
-		m_FullAddressCache.insert_or_assign (address->GetIdentHash (),
-			std::make_pair (std::move (buf), i2p::util::GetMonotonicSeconds ()));
+		m_FullAddressCache.insert_or_assign (
+			address->GetIdentHash (), std::make_pair (std::move (buf), i2p::util::GetMonotonicSeconds ()));
 		return true;
 	}
 
@@ -2432,7 +2409,8 @@ namespace client
 		{
 			const auto end = text.rfind ("#end ");
 			if (end == text.npos || end < Header.size () || text[end - 1] != '\n'
-				|| IndexFooter (text.substr (0, end)) != text.substr (end)) return -2;
+				|| IndexFooter (text.substr (0, end)) != text.substr (end))
+				return -2;
 			text = text.substr (Header.size (), end - Header.size ());
 		}
 		std::shared_ptr<Address> current;
@@ -2450,18 +2428,21 @@ namespace client
 				const auto label = line.substr (5);
 				i2p::data::IdentHash hash;
 				if (label.size () != 52 || hash.FromBase32 (label) != hash.len || hash.ToBase32 () != label
-					|| current->References (hash)) return -2;
+					|| current->References (hash))
+					return -2;
 				current->alternatives.push_back (hash);
 				continue;
 			}
 			const auto pos = line.find (',');
 			if (pos == line.npos || pos == 0 || pos > 255 || line.find_first_of ("#\r") != line.npos
-				|| line.find ('\0') != line.npos || line.size () > 1024) return -2;
+				|| line.find ('\0') != line.npos || line.size () > 1024)
+				return -2;
 			const auto name = NormalizeHostName (line.substr (0, pos));
 			const auto label = line.substr (pos + 1);
 			current = std::make_shared<Address> (label);
 			if (!current->IsValid () || (versioned && current->ToBase32 () != label)
-				|| !candidate.emplace (name, current).second) return -2;
+				|| !candidate.emplace (name, current).second)
+				return -2;
 		}
 		if (filename == indexPath) m_LastIndex.swap (bytes);
 		addresses.swap (candidate);
@@ -2475,7 +2456,7 @@ namespace client
 		std::shared_ptr<const i2p::data::IdentityEx> ReviewedIdentity (std::string_view text)
 		{
 			auto identity = HostLine::Decode (text);
-			if (!identity || identity->GetFullLen () < MIN_IDENTITY_LENGTH) return {};
+			if (!identity || identity->GetFullLen () < MIN_IDENTITY_LENGTH) return { };
 			return identity;
 		}
 
@@ -2499,39 +2480,47 @@ namespace client
 		{
 			std::error_code ec;
 			const auto directory = i2p::fs::DataDirPath ("addressbook");
-			if (!fs_lib::is_directory (fs_lib::symlink_status (directory, ec)) || ec) return {};
+			if (!fs_lib::is_directory (fs_lib::symlink_status (directory, ec)) || ec) return { };
 			const auto status = fs_lib::symlink_status (i2p::fs::DataDirPath (leaf), ec);
 			if (status.type () == fs_lib::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory))
 				return entries;
-			if (ec || !fs_lib::is_regular_file (status)) return {};
+			if (ec || !fs_lib::is_regular_file (status)) return { };
 		}
 		try
 		{
-			if (!i2p::fs::ReadPrivateLeaf (leaf, i2p::data::PRIVATE_BOOK_LIMIT, [&] (std::string_view bytes)
-			{
-				if (!bytes.starts_with (header)) return false;
-				if (bytes == header) return true;
-				const auto end = bytes.rfind ("\n#end ");
-				if (end == bytes.npos || end + 1 <= header.size () ||
-					IndexFooter (bytes.substr (0, end + 1)) != bytes.substr (end + 1)) return false;
-				bytes = bytes.substr (header.size (), end + 1 - header.size ());
-				while (!bytes.empty ())
-				{
-					const auto length = bytes.find ('\n');
-					if (length == bytes.npos) return false;
-					const auto line = bytes.substr (0, length);
-					bytes.remove_prefix (length + 1);
-					const auto split = line.find ('=');
-					const auto name = line.substr (0, split);
-					if (split == line.npos || !ReviewedName (name) || NormalizeHostName (name) != name) return false;
-					auto identity = ReviewedIdentity (line.substr (split + 1));
-					if (!identity || !entries.emplace (std::string (name), std::move (identity)).second) return false;
-				}
-				return true;
-			})) return {};
+			if (!i2p::fs::ReadPrivateLeaf (leaf, i2p::data::PRIVATE_BOOK_LIMIT,
+					[&] (std::string_view bytes)
+					{
+						if (!bytes.starts_with (header)) return false;
+						if (bytes == header) return true;
+						const auto end = bytes.rfind ("\n#end ");
+						if (end == bytes.npos || end + 1 <= header.size ()
+							|| IndexFooter (bytes.substr (0, end + 1)) != bytes.substr (end + 1))
+							return false;
+						bytes = bytes.substr (header.size (), end + 1 - header.size ());
+						while (!bytes.empty ())
+						{
+							const auto length = bytes.find ('\n');
+							if (length == bytes.npos) return false;
+							const auto line = bytes.substr (0, length);
+							bytes.remove_prefix (length + 1);
+							const auto split = line.find ('=');
+							const auto name = line.substr (0, split);
+							if (split == line.npos || !ReviewedName (name) || NormalizeHostName (name) != name)
+								return false;
+							auto identity = ReviewedIdentity (line.substr (split + 1));
+							if (!identity || !entries.emplace (std::string (name), std::move (identity)).second)
+								return false;
+						}
+						return true;
+					}))
+				return { };
 			return entries;
 		}
-		catch (const std::exception &) { return {}; }
+		catch (const std::exception &)
+		{
+			return { };
+		}
 	}
 
 	bool AddressBookFilesystemStorage::SavePrivate (const Personal & entries)
@@ -2545,8 +2534,9 @@ namespace client
 		{
 			if (!identity || !ReviewedName (name)) return false;
 			const auto text = identity->ToBase64 ();
-			if (!IsValidDestinationLength (text) ||
-				bytes.size () + name.size () + text.size () + 2 > i2p::data::PRIVATE_BOOK_LIMIT) return false;
+			if (!IsValidDestinationLength (text)
+				|| bytes.size () + name.size () + text.size () + 2 > i2p::data::PRIVATE_BOOK_LIMIT)
+				return false;
 			bytes.append (name).append ("=").append (text).push_back ('\n');
 		}
 		if (!entries.empty ())
@@ -2606,7 +2596,8 @@ namespace client
 						const auto text = row.substr (split + 54);
 						const Address address (label);
 						if (!IsValidHostName (name) || NormalizeHostName (name) != name || !address.IsIdentHash ()
-							|| address.ToBase32 () != label || !AddressBook::ValidNote (text)) return false;
+							|| address.ToBase32 () != label || !AddressBook::ValidNote (text))
+							return false;
 						if (!candidate.emplace (NoteKey { std::string (name), address.identHash }, text).second)
 							return false;
 					}
@@ -2616,18 +2607,22 @@ namespace client
 			m_Notes.emplace (std::move (candidate));
 			PruneNotes (addresses);
 		}
-		catch (...) { m_Notes.reset (); }
+		catch (...)
+		{
+			m_Notes.reset ();
+		}
 	}
 
 	void AddressBookFilesystemStorage::PruneNotes (const Addresses & addresses)
 	{
 		if (!m_Notes) return;
-		auto removed = std::erase_if (*m_Notes, [&] (const auto & item)
-		{
-			const auto & [name, hash] = item.first;
-			const auto it = addresses.find (name);
-			return it == addresses.end () || !it->second || !it->second->References (hash);
-		});
+		auto removed = std::erase_if (*m_Notes,
+			[&] (const auto & item)
+			{
+				const auto & [name, hash] = item.first;
+				const auto it = addresses.find (name);
+				return it == addresses.end () || !it->second || !it->second->References (hash);
+			});
 		if (removed) m_PendingPrune = true;
 	}
 
@@ -2641,7 +2636,12 @@ namespace client
 		for (const auto & [key, text] : notes)
 		{
 			if (bytes.size () + key.first.size () + text.size () + 55 > i2p::data::ADDRESS_NOTES_LIMIT) return false;
-			bytes.append (key.first).append ("\t").append (key.second.ToBase32 ()).append ("\t").append (text).append ("\n");
+			bytes.append (key.first)
+				.append ("\t")
+				.append (key.second.ToBase32 ())
+				.append ("\t")
+				.append (text)
+				.append ("\n");
 		}
 		if (!notes.empty ())
 		{
@@ -2663,8 +2663,10 @@ namespace client
 	{
 		if (!m_Notes || !AddressBook::ValidNote (text)) return false;
 		auto next = *m_Notes;
-		if (text.empty ()) next.erase (key);
-		else next.insert_or_assign (key, std::string (text));
+		if (text.empty ())
+			next.erase (key);
+		else
+			next.insert_or_assign (key, std::string (text));
 		if (!SaveNotes (next)) return false;
 		m_Notes->swap (next);
 		m_PendingPrune = false;
@@ -2707,14 +2709,16 @@ namespace client
 		int num = 0;
 		// Build the complete new index in memory first: a partial write must
 		// never reach the live file, and the replacement below is atomic.
-		const bool versioned = m_LastIndex.starts_with (Header) || std::ranges::any_of (addresses,
-			[] (const auto & entry) { return entry.second && !entry.second->alternatives.empty (); });
+		const bool versioned = m_LastIndex.starts_with (Header)
+			|| std::ranges::any_of (
+				addresses, [] (const auto & entry) { return entry.second && !entry.second->alternatives.empty (); });
 		std::string index;
 		if (versioned) index.append (Header);
 		for (const auto & it : addresses)
 		{
 			if (it.first.empty () || it.first.size () > 255 || it.first.find_first_of ("#,\r\n") != it.first.npos
-				|| it.first.find ('\0') != it.first.npos || !it.second || !it.second->IsValid ()) return -1;
+				|| it.first.find ('\0') != it.first.npos || !it.second || !it.second->IsValid ())
+				return -1;
 			if (it.second->alternatives.size () > Address::MaxAlternatives) return -1;
 			index.append (it.first);
 			index.push_back (',');
@@ -2731,7 +2735,9 @@ namespace client
 			if (footer.empty () || index.size () + footer.size () > MaxIndexSize) return -1;
 			index.append (footer);
 			// A repeated shutdown save must not rotate the backup.
-			if (index != m_LastIndex && !WriteBook (StorageArtifact::AddressBookState, "addresses.csv.previous", m_LastIndex)) return -1;
+			if (index != m_LastIndex
+				&& !WriteBook (StorageArtifact::AddressBookState, "addresses.csv.previous", m_LastIndex))
+				return -1;
 		}
 
 		std::optional<std::string> prepared;
@@ -2756,7 +2762,8 @@ namespace client
 					}
 				}
 			}
-			if (importing) prepared.emplace (std::move (hosts));
+			if (importing)
+				prepared.emplace (std::move (hosts));
 			else if (!i2p::fs::AtomicWrite (m_HostsFile, hosts))
 			{
 				LogPrint (eLogWarning, "Addressbook: Could not write ", m_HostsFile);
@@ -2775,8 +2782,13 @@ namespace client
 		if (prepared)
 		{
 			bool written = false;
-			try { written = i2p::fs::AtomicWrite (m_HostsFile, *prepared); }
-			catch (const std::exception &) {}
+			try
+			{
+				written = i2p::fs::AtomicWrite (m_HostsFile, *prepared);
+			}
+			catch (const std::exception &)
+			{
+			}
 			if (!written) LogPrint (eLogWarning, "Addressbook: External copy pending");
 		}
 		// A refused index write leaves all old notes intact.
@@ -2784,8 +2796,14 @@ namespace client
 		PruneNotes (addresses);
 		if (m_PendingPrune)
 		{
-			try { m_PendingPrune = !SaveNotes (*m_Notes); }
-			catch (...) { m_PendingPrune = true; }
+			try
+			{
+				m_PendingPrune = !SaveNotes (*m_Notes);
+			}
+			catch (...)
+			{
+				m_PendingPrune = true;
+			}
 			if (m_PendingPrune) LogPrint (eLogWarning, "Addressbook: Note cleanup pending");
 		}
 		LogPrint (eLogInfo, "Addressbook: ", num, " addresses saved");
@@ -2801,7 +2819,8 @@ namespace client
 		contents.push_back ('\n');
 		contents.append (lastModified);
 		contents.push_back ('\n');
-		if (!WriteBook (StorageArtifact::AddressEtag, subscription.ToBase32 (), contents)) LogPrint (eLogError, "Addressbook: Could not write ", fname);
+		if (!WriteBook (StorageArtifact::AddressEtag, subscription.ToBase32 (), contents))
+			LogPrint (eLogError, "Addressbook: Could not write ", fname);
 	}
 
 	bool AddressBookFilesystemStorage::GetEtag (
@@ -2828,7 +2847,7 @@ namespace client
 		LogPrint (eLogError, "Addressbook: Resetting eTags");
 		std::error_code error;
 		for (fs_lib::directory_iterator it (etagsPath, error); !error && it != fs_lib::directory_iterator ();
-			 it.increment (error))
+			it.increment (error))
 		{
 			if (!fs_lib::is_regular_file (it->symlink_status (error)) || it->path ().extension () != ".txt") continue;
 			const auto name = it->path ().stem ().string ();
@@ -2931,7 +2950,8 @@ namespace client
 		std::string contents;
 		if (!ReadRegularSnapshot (sourcesPath, MAX_ADDRESS_SOURCE_FILE, contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: ", sourcesPath, " is unavailable or exceeds its size bound; entry origins ignored");
+			LogPrint (eLogWarning, "Addressbook: ", sourcesPath,
+				" is unavailable or exceeds its size bound; entry origins ignored");
 			return false;
 		}
 		size_t offset = 0, lines = 0;
@@ -2994,16 +3014,15 @@ namespace client
 		return true;
 	}
 
-	bool AddressBookFilesystemStorage::LoadMergeConflicts (
-		std::vector<AddressBookStorage::ConflictRecord> & conflicts)
+	bool AddressBookFilesystemStorage::LoadMergeConflicts (std::vector<AddressBookStorage::ConflictRecord> & conflicts)
 	{
 		conflicts.clear ();
 		if (!IsRegularArtifact (mergeConflictsPath)) return false;
 		std::string contents;
 		if (!ReadRegularSnapshot (mergeConflictsPath, i2p::data::MERGE_CONFLICTS_LIMIT, contents))
 		{
-			LogPrint (eLogWarning,
-				"Addressbook: merge-conflicts.txt is unavailable or exceeds its size bound; ignored");
+			LogPrint (
+				eLogWarning, "Addressbook: merge-conflicts.txt is unavailable or exceeds its size bound; ignored");
 			return false;
 		}
 		if (!ParseMergeConflictFile (contents, conflicts))
@@ -3024,16 +3043,14 @@ namespace client
 		std::map<std::pair<std::string, i2p::data::IdentHash>, bool> seen;
 		for (const auto & row : conflicts)
 		{
-			if (row.name.size () > 67 || !IsValidHostName (row.name)
-				|| NormalizeHostName (row.name) != row.name)
+			if (row.name.size () > 67 || !IsValidHostName (row.name) || NormalizeHostName (row.name) != row.name)
 				return false;
 			auto identity = HostLine::Decode (row.destination);
 			if (!identity) return false;
 			const auto source = SanitizeMergeSource (row.source);
 			if (source != row.source) return false;
 			if (++perName[row.name] > MAX_MERGE_CONFLICTS_PER_NAME) return false;
-			const std::pair<std::string, i2p::data::IdentHash> key { row.name,
-				identity->GetIdentHash () };
+			const std::pair<std::string, i2p::data::IdentHash> key { row.name, identity->GetIdentHash () };
 			if (!seen.emplace (key, true).second) return false;
 			if (contents.size () + row.name.size () + row.destination.size () + row.source.size () + 3
 				> i2p::data::MERGE_CONFLICTS_LIMIT)
@@ -3084,8 +3101,8 @@ namespace client
 			// expected "secret required" error on a successful lookup. The
 			// placeholder is ignored for a non-secret b33 and replaced below
 			// before the key is exposed.
-			blindedPublicKey = std::make_shared<i2p::data::BlindedPublicKey> (
-				b32, std::string_view ("addressbook-b33-probe"));
+			blindedPublicKey
+				= std::make_shared<i2p::data::BlindedPublicKey> (b32, std::string_view ("addressbook-b33-probe"));
 			if (blindedPublicKey->RequiresSecret ())
 			{
 				bool bound = false;
@@ -3162,7 +3179,6 @@ namespace client
 		return false;
 	}
 
-
 	namespace
 	{
 		thread_local const void * g_ActiveAddressBookLookupAdmission = nullptr;
@@ -3231,7 +3247,7 @@ namespace client
 			if (!stream) return;
 			stream->AsyncClose ();
 			auto & streamService = stream->GetService ();
-			boost::asio::post (streamService, [release = std::move (stream)] () {});
+			boost::asio::post (streamService, [release = std::move (stream)] () { });
 		}
 
 		template <typename StreamType>
@@ -3239,73 +3255,75 @@ namespace client
 			boost::asio::io_context & service, const std::shared_ptr<StreamType> & io,
 			const std::shared_ptr<Request> & req, const std::shared_ptr<Exchange> & exchange)
 		{
-			boost::asio::post (service, [job, io, req, exchange] () mutable
-			{
+			boost::asio::post (service,
+				[job, io, req, exchange] () mutable
 				{
-					std::lock_guard<std::mutex> guard (job->mutex);
-					if (job->stopRequested || job->completed || job->finished || !job->book
-						|| job->exchange != exchange)
-						return;
-				}
-				boost::beast::http::async_write (*io, *req,
-					[job, io, req, exchange] (const boost::system::error_code & ec, size_t bytes)
 					{
-						(void)req;
-						if (ec || !bytes)
-						{
-							{
-								std::lock_guard<std::mutex> guard (job->mutex);
-								if (job->exchange == exchange && !exchange->complete)
-								{
-									exchange->writeFailed = true;
-									exchange->writeError = ec;
-									exchange->writeBytes = bytes;
-									exchange->complete = true;
-								}
-							}
-							job->changed.notify_all ();
+						std::lock_guard<std::mutex> guard (job->mutex);
+						if (job->stopRequested || job->completed || job->finished || !job->book
+							|| job->exchange != exchange)
 							return;
-						}
-						auto buffer
-							= std::make_shared<boost::beast::flat_buffer> (MAX_SUBSCRIPTION_BODY + 128 * 1024);
-						auto parser = std::make_shared<
-							boost::beast::http::response_parser<boost::beast::http::string_body>> ();
-						parser->body_limit (MAX_SUBSCRIPTION_BODY);
-						parser->header_limit (64 * 1024);
-						boost::beast::http::async_read (*io, *buffer, *parser,
-							[job, io, buffer, parser, exchange] (const boost::system::error_code & readEcode,
-								size_t readBytes)
+					}
+					boost::beast::http::async_write (*io, *req,
+						[job, io, req, exchange] (const boost::system::error_code & ec, size_t bytes)
+						{
+							(void)req;
+							if (ec || !bytes)
 							{
-								(void)io;
-								(void)buffer;
 								{
 									std::lock_guard<std::mutex> guard (job->mutex);
 									if (job->exchange == exchange && !exchange->complete)
 									{
-										if (!readEcode && readBytes)
-										{
-											try
-											{
-												exchange->response = std::make_shared<Response> (parser->release ());
-											}
-											catch (...)
-											{
-												exchange->readError = boost::asio::error::make_error_code (
-													boost::asio::error::eof);
-											}
-										}
-										else
-											exchange->readError = readEcode ? readEcode
-																		 : boost::asio::error::make_error_code (
-																			   boost::asio::error::eof);
-										exchange->readBytes = readBytes;
+										exchange->writeFailed = true;
+										exchange->writeError = ec;
+										exchange->writeBytes = bytes;
 										exchange->complete = true;
 									}
 								}
 								job->changed.notify_all ();
-							});
-					});
-			});
+								return;
+							}
+							auto buffer
+								= std::make_shared<boost::beast::flat_buffer> (MAX_SUBSCRIPTION_BODY + 128 * 1024);
+							auto parser = std::make_shared<
+								boost::beast::http::response_parser<boost::beast::http::string_body>> ();
+							parser->body_limit (MAX_SUBSCRIPTION_BODY);
+							parser->header_limit (64 * 1024);
+							boost::beast::http::async_read (*io, *buffer, *parser,
+								[job, io, buffer, parser, exchange] (
+									const boost::system::error_code & readEcode, size_t readBytes)
+								{
+									(void)io;
+									(void)buffer;
+									{
+										std::lock_guard<std::mutex> guard (job->mutex);
+										if (job->exchange == exchange && !exchange->complete)
+										{
+											if (!readEcode && readBytes)
+											{
+												try
+												{
+													exchange->response
+														= std::make_shared<Response> (parser->release ());
+												}
+												catch (...)
+												{
+													exchange->readError
+														= boost::asio::error::make_error_code (boost::asio::error::eof);
+												}
+											}
+											else
+												exchange->readError = readEcode
+													? readEcode
+													: boost::asio::error::make_error_code (boost::asio::error::eof);
+											exchange->readBytes = readBytes;
+											exchange->complete = true;
+										}
+									}
+									job->changed.notify_all ();
+								});
+						});
+				});
 		}
 
 		void CloseActiveStream ()
@@ -3343,7 +3361,7 @@ namespace client
 			if (!ParseSubscriptionURL (linkCopy, url, urlError))
 			{
 				LogPrint (eLogError, "Addressbook: Invalid subscription URL");
-				CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+				CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 				return;
 			}
 			// The original source label and resolved identity own metadata,
@@ -3367,7 +3385,7 @@ namespace client
 				if (!addr || !addr->IsIdentHash ())
 				{
 					LogPrint (eLogError, "Addressbook: Can't resolve ", url.host);
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				{
@@ -3404,7 +3422,7 @@ namespace client
 				if (!local)
 				{
 					LogPrint (eLogWarning, "Addressbook: No local destination for subscription");
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				{
@@ -3440,8 +3458,8 @@ namespace client
 				std::shared_ptr<i2p::stream::Stream> requestStream;
 				{
 					std::unique_lock<std::mutex> guard (mutex);
-					const auto streamDeadline
-						= std::min (overallDeadline, std::chrono::steady_clock::now () + SUBSCRIPTION_STREAM_WAIT_TIMEOUT);
+					const auto streamDeadline = std::min (
+						overallDeadline, std::chrono::steady_clock::now () + SUBSCRIPTION_STREAM_WAIT_TIMEOUT);
 					changed.wait_until (guard, streamDeadline,
 						[&] { return stopRequested || token.stop_requested () || !book || streamReady; });
 					if (stopRequested || token.stop_requested () || !book)
@@ -3462,12 +3480,12 @@ namespace client
 				{
 					local->CancelDestinationRequest (addr->identHash, false);
 					LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", url.host, " not found");
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 
-				auto req = std::make_shared<Request> (
-					boost::beast::http::verb::get, url.RequestTarget (), 11); // HTTP 1.1
+				auto req
+					= std::make_shared<Request> (boost::beast::http::verb::get, url.RequestTarget (), 11); // HTTP 1.1
 				req->set (boost::beast::http::field::host, url.HostHeader ());
 				req->set (boost::beast::http::field::user_agent, "Wget/1.11.4");
 				req->set (boost::beast::http::field::accept_encoding, "gzip");
@@ -3486,7 +3504,7 @@ namespace client
 				if (service.stopped ())
 				{
 					LogPrint (eLogWarning, "Addressbook: HTTP request to ", url.host, " was not sent");
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				auto requestExchange = std::make_shared<Exchange> ();
@@ -3497,8 +3515,9 @@ namespace client
 						std::string tlsError;
 						if (!CreateSubscriptionTLSContext (tlsContext, tlsError))
 						{
-							LogPrint (eLogWarning, "Addressbook: HTTPS subscription TLS setup failed for ", sourceLabel);
-							CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+							LogPrint (
+								eLogWarning, "Addressbook: HTTPS subscription TLS setup failed for ", sourceLabel);
+							CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 							return;
 						}
 					}
@@ -3512,41 +3531,42 @@ namespace client
 						this->exchange.reset ();
 					}
 					const std::string host = url.host;
-					boost::asio::post (service, [job, tls, handshakeState, host] () mutable
-					{
-						{
-							std::lock_guard<std::mutex> guard (job->mutex);
-							if (job->stopRequested || job->completed || job->finished || !job->book
-								|| job->handshake != handshakeState)
-								return;
-						}
-						if (!ConfigureSubscriptionTLSHost (tls->native_handle (), host))
+					boost::asio::post (service,
+						[job, tls, handshakeState, host] () mutable
 						{
 							{
 								std::lock_guard<std::mutex> guard (job->mutex);
-								if (job->handshake == handshakeState && !handshakeState->complete)
-								{
-									handshakeState->setupFailed = true;
-									handshakeState->complete = true;
-								}
+								if (job->stopRequested || job->completed || job->finished || !job->book
+									|| job->handshake != handshakeState)
+									return;
 							}
-							job->changed.notify_all ();
-							return;
-						}
-						tls->async_handshake (boost::asio::ssl::stream_base::client,
-							[job, tls, handshakeState] (const boost::system::error_code & ec)
+							if (!ConfigureSubscriptionTLSHost (tls->native_handle (), host))
 							{
 								{
 									std::lock_guard<std::mutex> guard (job->mutex);
 									if (job->handshake == handshakeState && !handshakeState->complete)
 									{
-										handshakeState->error = ec;
+										handshakeState->setupFailed = true;
 										handshakeState->complete = true;
 									}
 								}
 								job->changed.notify_all ();
-							});
-					});
+								return;
+							}
+							tls->async_handshake (boost::asio::ssl::stream_base::client,
+								[job, tls, handshakeState] (const boost::system::error_code & ec)
+								{
+									{
+										std::lock_guard<std::mutex> guard (job->mutex);
+										if (job->handshake == handshakeState && !handshakeState->complete)
+										{
+											handshakeState->error = ec;
+											handshakeState->complete = true;
+										}
+									}
+									job->changed.notify_all ();
+								});
+						});
 					{
 						std::unique_lock<std::mutex> guard (mutex);
 						changed.wait_until (guard, overallDeadline,
@@ -3564,13 +3584,13 @@ namespace client
 						if (!done)
 						{
 							LogPrint (eLogWarning, "Addressbook: TLS handshake timed out for ", url.host);
-							CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+							CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 							return;
 						}
 						if (setupFailed || handshakeError)
 						{
 							LogPrint (eLogWarning, "Addressbook: TLS handshake failed for ", url.host);
-							CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+							CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 							return;
 						}
 					}
@@ -3611,7 +3631,7 @@ namespace client
 						if (this->exchange == requestExchange) this->exchange.reset ();
 						guard.unlock ();
 						LogPrint (eLogWarning, "Addressbook: HTTP response from ", url.host, " was not received");
-						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
 					writeFailed = requestExchange->writeFailed;
@@ -3628,7 +3648,7 @@ namespace client
 						LogPrint (eLogWarning, "Addressbook: Send HTTP request exception: ", writeError.message ());
 					else
 						LogPrint (eLogWarning, "Addressbook: HTTP request to ", url.host, " was not sent");
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				if (readError || !readBytes || !response)
@@ -3637,7 +3657,7 @@ namespace client
 						LogPrint (eLogWarning, "Addressbook: Receive HTTP response exception: ", readError.message ());
 					else
 						LogPrint (eLogWarning, "Addressbook: HTTP response from ", url.host, " was not received");
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				const auto & res = *response;
@@ -3648,23 +3668,23 @@ namespace client
 					if (fields.count (boost::beast::http::field::location) != 1u)
 					{
 						LogPrint (eLogWarning, "Addressbook: Redirect from ", url.host, " has no single Location");
-						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
 					const std::string location (res[boost::beast::http::field::location]);
 					std::string nextUrl, redirectError;
-					if (!ResolveSubscriptionRedirect (url.ToString (), location, redirectsFollowed, nextUrl,
-							redirectError))
+					if (!ResolveSubscriptionRedirect (
+							url.ToString (), location, redirectsFollowed, nextUrl, redirectError))
 					{
 						LogPrint (eLogWarning, "Addressbook: Rejected redirect from ", url.host, ": ", redirectError);
-						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
 					SubscriptionURL next;
 					if (!ParseSubscriptionURL (nextUrl, next, redirectError))
 					{
 						LogPrint (eLogWarning, "Addressbook: Invalid redirect target from ", url.host);
-						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
 					++redirectsFollowed;
@@ -3677,13 +3697,13 @@ namespace client
 				if (action == SubscriptionResponseAction::NotModified)
 				{
 					LogPrint (eLogInfo, "Addressbook: No updates from ", url.host, ", code 304");
-					CompleteDownload (AddressBookDownloadResult::NotModified, {}, {});
+					CompleteDownload (AddressBookDownloadResult::NotModified, { }, { });
 					return;
 				}
 				if (action != SubscriptionResponseAction::Success)
 				{
 					LogPrint (eLogWarning, "Addressbook: Response code ", res.result_int (), " from ", url.host);
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				const std::string newEtag (res[boost::beast::http::field::etag]);
@@ -3700,7 +3720,7 @@ namespace client
 							unzipped.data (), unzipped.size (), unzippedLen))
 					{
 						LogPrint (eLogError, "Addressbook: Can't gunzip http response");
-						CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+						CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 						return;
 					}
 					std::lock_guard<std::mutex> guard (mutex);
@@ -3719,7 +3739,7 @@ namespace client
 				if (!parsed)
 				{
 					LogPrint (eLogWarning, "Addressbook: Malformed or truncated hosts database from ", sourceLabel);
-					CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+					CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 					return;
 				}
 				CompleteDownload (AddressBookDownloadResult::Updated, newEtag, newLastModified);
@@ -3727,8 +3747,8 @@ namespace client
 			}
 		}
 
-		void CompleteDownload (AddressBookDownloadResult result, const std::string & newEtag,
-			const std::string & newLastModified)
+		void CompleteDownload (
+			AddressBookDownloadResult result, const std::string & newEtag, const std::string & newLastModified)
 		{
 			std::shared_ptr<i2p::stream::Stream> leftover, extra;
 			AddressBook * owner = nullptr;
@@ -3779,7 +3799,7 @@ namespace client
 				active = !completed && !stopRequested && book != nullptr;
 			}
 			if (active) LogPrint (eLogWarning, "Addressbook: Subscription download failed");
-			CompleteDownload (AddressBookDownloadResult::Failed, {}, {});
+			CompleteDownload (AddressBookDownloadResult::Failed, { }, { });
 		}
 
 		void Cancel ()
@@ -4116,12 +4136,11 @@ namespace client
 		{
 			std::lock_guard lock (m_AddressBookMutex);
 			// A damaged layer could be shadowing the public name.
-			if (!m_Private) return {};
+			if (!m_Private) return { };
 			auto found = m_Private->find (name);
 			if (found == m_Private->end () && name.starts_with ("www.") && !m_Addresses.contains (name))
 				found = m_Private->find (std::string_view (name).substr (4));
-			if (found != m_Private->end ())
-				return std::make_shared<const Address> (found->second->GetIdentHash ());
+			if (found != m_Private->end ()) return std::make_shared<const Address> (found->second->GetIdentHash ());
 		}
 		return GetAddress (address);
 	}
@@ -4147,7 +4166,8 @@ namespace client
 			i2p::data::IdentHash identHash;
 			const auto label = std::string_view (jump).substr (0, jump.size () - 8);
 			if (label.size () == B32_HASH_LABEL_LENGTH && identHash.FromBase32 (label) == identHash.len
-				&& identHash == addr->identHash) return true;
+				&& identHash == addr->identHash)
+				return true;
 		}
 		else if (auto ident = HostLine::Decode (jump); ident && ident->GetIdentHash () == addr->identHash)
 			return true;
@@ -4161,8 +4181,9 @@ namespace client
 		// original spelling.
 		auto key = NormalizeHostName (address);
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		if (auto it = m_Addresses.find (key); it != m_Addresses.end ()
-			&& (!confirmed || !it->second || !it->second->alternatives.empty ())) return;
+		if (auto it = m_Addresses.find (key);
+			it != m_Addresses.end () && (!confirmed || !it->second || !it->second->alternatives.empty ()))
+			return;
 		if (IsDeletedHostLocked (key))
 		{
 			LogPrint (eLogInfo, "Addressbook: Refusing blocked host ", address);
@@ -4249,8 +4270,8 @@ namespace client
 				if ((part & 0xc0) != 0x80) return false;
 				code = (code << 6) | (part & 0x3f);
 			}
-			if (code < 0xa0 || (count == 2 && code < 0x800) || (count == 3 && code < 0x10000)
-				|| code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) || (code >= 0x2028 && code <= 0x202e)
+			if (code < 0xa0 || (count == 2 && code < 0x800) || (count == 3 && code < 0x10000) || code > 0x10ffff
+				|| (code >= 0xd800 && code <= 0xdfff) || (code >= 0x2028 && code <= 0x202e)
 				|| (code >= 0x2066 && code <= 0x2069) || code == 0x200e || code == 0x200f || code == 0x061c)
 				return false;
 		}
@@ -4263,8 +4284,9 @@ namespace client
 		if (!IsValidHostName (name) || label.size () != 52) return std::nullopt;
 		const Address address (label);
 		auto it = m_Addresses.find (NormalizeHostName (name));
-		if (!address.IsIdentHash () || address.ToBase32 () != label || it == m_Addresses.end ()
-			|| !it->second || !it->second->References (address.identHash)) return std::nullopt;
+		if (!address.IsIdentHash () || address.ToBase32 () != label || it == m_Addresses.end () || !it->second
+			|| !it->second->References (address.identHash))
+			return std::nullopt;
 		return AddressBookStorage::NoteKey { it->first, address.identHash };
 	}
 
@@ -4311,25 +4333,26 @@ namespace client
 		std::string_view label, char source, uint64_t revision, std::string_view after)
 	{
 		if ((source != 'a' && source != 'f' && source != 'u') || label.size () != 52 || after.size () > 255
-			|| (!revision && !after.empty ())) return {};
+			|| (!revision && !after.empty ()))
+			return { };
 		const Address target (label);
-		if (!target.IsIdentHash () || target.ToBase32 () != label) return {};
+		if (!target.IsIdentHash () || target.ToBase32 () != label) return { };
 		std::lock_guard lock (m_AddressBookMutex);
 		if (m_Storage && revision && revision != m_SearchRevision) return Page::Stale ();
-		if (!m_Storage || !EnsureRevisionLocked (revision)) return {};
+		if (!m_Storage || !EnsureRevisionLocked (revision)) return { };
 		if (!m_Aliases)
 		{
 			// Materialize once per queried revision. Names are
 			// owned once, even with seven alternate destinations.
 			constexpr size_t maxBindings = (32 * 1024 * 1024) / 52;
-			if (m_Addresses.size () > maxBindings) return {};
+			if (m_Addresses.size () > maxBindings) return { };
 			auto next = std::make_unique<AliasIndex> ();
 			next->names.reserve (m_Addresses.size ());
 			next->bindings.reserve (m_Addresses.size ());
 			for (const auto & [name, address] : m_Addresses)
 			{
 				if (!address || !address->IsIdentHash ()) continue;
-				if (address->alternatives.size () >= maxBindings - next->bindings.size ()) return {};
+				if (address->alternatives.size () >= maxBindings - next->bindings.size ()) return { };
 				const auto ordinal = next->names.size ();
 				next->names.emplace_back (name, m_AddressSources.contains (name));
 				next->bindings.emplace_back (address->identHash, ordinal);
@@ -4349,10 +4372,10 @@ namespace client
 		{
 			auto name = std::lower_bound (names.begin (), names.end (), after,
 				[] (const auto & entry, auto value) { return entry.first < value; });
-			if (name == names.end () || name->first != after || !matches (name->second)) return {};
+			if (name == names.end () || name->first != after || !matches (name->second)) return { };
 			const auto cursor = std::pair { target.identHash, static_cast<size_t> (name - names.begin ()) };
 			pos = std::lower_bound (pos, rows.end (), cursor);
-			if (pos == rows.end () || *pos != cursor) return {};
+			if (pos == rows.end () || *pos != cursor) return { };
 			++pos;
 		}
 		Page page;
@@ -4374,16 +4397,17 @@ namespace client
 	AddressBook::Page AddressBook::Search (
 		std::string_view prefix, char source, uint64_t revision, std::string_view after)
 	{
-		if ((source != 'a' && source != 'f' && source != 'u') || prefix.size () > 255 ||
-			after.size () > 255 || (!revision && !after.empty ())) return {};
+		if ((source != 'a' && source != 'f' && source != 'u') || prefix.size () > 255 || after.size () > 255
+			|| (!revision && !after.empty ()))
+			return { };
 		const auto key = NormalizeHostName (prefix);
-		if (!after.empty () && !after.starts_with (key)) return {};
+		if (!after.empty () && !after.starts_with (key)) return { };
 		std::lock_guard lock (m_AddressBookMutex);
 		if (revision && revision != m_SearchRevision) return Page::Stale ();
 		// A scan cursor may be a skipped row of another origin.
 		// It must still be a real key of this exact generation.
-		if (!after.empty () && !m_Addresses.contains (after)) return {};
-		if (!EnsureRevisionLocked (revision)) return {};
+		if (!after.empty () && !m_Addresses.contains (after)) return { };
+		if (!EnsureRevisionLocked (revision)) return { };
 		Page page;
 		page.revision = m_SearchRevision;
 		auto it = after.empty () ? m_Addresses.lower_bound (key) : m_Addresses.upper_bound (after);
@@ -4405,8 +4429,9 @@ namespace client
 
 	bool AddressBook::PublicFallbackLocked (std::string_view name) const
 	{
-		return m_Addresses.contains (name) || (name.starts_with ("www.") &&
-			!m_Private->contains (name.substr (4)) && m_Addresses.contains (name.substr (4)));
+		return m_Addresses.contains (name)
+			|| (name.starts_with ("www.") && !m_Private->contains (name.substr (4))
+				&& m_Addresses.contains (name.substr (4)));
 	}
 
 	bool AddressBook::PrivateRevisionLocked (uint64_t revision)
@@ -4425,14 +4450,15 @@ namespace client
 
 	AddressBook::Page AddressBook::SearchPrivate (std::string_view prefix, uint64_t revision, std::string_view after)
 	{
-		if (prefix.size () > 67 || after.size () > 67 || (!revision && !after.empty ())) return {};
+		if (prefix.size () > 67 || after.size () > 67 || (!revision && !after.empty ())) return { };
 		const auto key = NormalizeHostName (prefix);
 		std::lock_guard lock (m_AddressBookMutex);
-		if (m_Storage && m_Private && revision &&
-			(revision != m_PrivateRevision || m_PrivatePublicRevision != m_SearchRevision))
+		if (m_Storage && m_Private && revision
+			&& (revision != m_PrivateRevision || m_PrivatePublicRevision != m_SearchRevision))
 			return Page::Stale ();
-		if (!PrivateRevisionLocked (revision) || (!after.empty () &&
-			(!after.starts_with (key) || !m_Private->contains (after)))) return {};
+		if (!PrivateRevisionLocked (revision)
+			|| (!after.empty () && (!after.starts_with (key) || !m_Private->contains (after))))
+			return { };
 		Page page;
 		page.revision = m_PrivateRevision;
 		auto it = after.empty () ? m_Private->lower_bound (key) : m_Private->upper_bound (after);
@@ -4449,7 +4475,8 @@ namespace client
 		return page;
 	}
 
-	bool AddressBook::PutPrivate (std::string_view name, std::string_view destination, uint64_t revision, bool allowShadow)
+	bool AddressBook::PutPrivate (
+		std::string_view name, std::string_view destination, uint64_t revision, bool allowShadow)
 	{
 		if (!revision || !ReviewedName (name)) return false;
 		auto identity = ReviewedIdentity (destination);
@@ -4457,7 +4484,8 @@ namespace client
 		const auto key = NormalizeHostName (name);
 		std::lock_guard lock (m_AddressBookMutex);
 		if (!PrivateRevisionLocked (revision) || m_Private->contains (key) || IsDeletedHostLocked (key)
-			|| (PublicFallbackLocked (key) && !allowShadow)) return false;
+			|| (PublicFallbackLocked (key) && !allowShadow))
+			return false;
 		auto next = *m_Private;
 		next.emplace (key, std::move (identity));
 		if (!m_Storage->SavePrivate (next)) return false;
@@ -4472,7 +4500,8 @@ namespace client
 		const auto key = NormalizeHostName (name);
 		std::lock_guard lock (m_AddressBookMutex);
 		if (!PrivateRevisionLocked (revision) || !m_Private->contains (key)
-			|| (PublicFallbackLocked (key) && !revealPublic)) return false;
+			|| (PublicFallbackLocked (key) && !revealPublic))
+			return false;
 		auto next = *m_Private;
 		next.erase (key);
 		if (!m_Storage->SavePrivate (next)) return false;
@@ -4490,15 +4519,17 @@ namespace client
 	bool AddressBook::AdmitPlanLocked (std::string_view owner)
 	{
 		ExpirePlansLocked ();
-		return m_Storage && !owner.empty () && owner.size () <= 64 && m_HostsPlans.size () < 8 &&
-			std::count_if (m_HostsPlans.begin (), m_HostsPlans.end (),
-				[owner] (const auto & item) { return item.second.owner == owner; }) < 2;
+		return m_Storage && !owner.empty () && owner.size () <= 64 && m_HostsPlans.size () < 8
+			&& std::count_if (
+				   m_HostsPlans.begin (), m_HostsPlans.end (),
+				   [owner] (const auto & item) { return item.second.owner == owner; })
+			< 2;
 	}
 
 	AddressBook::HostsReview AddressBook::PublishPlanLocked (HostsPlan && plan, HostsReview review)
 	{
-		std::array<unsigned char, 16> random {};
-		if (RAND_bytes (random.data (), static_cast<int> (random.size ())) != 1) return {};
+		std::array<unsigned char, 16> random { };
+		if (RAND_bytes (random.data (), static_cast<int> (random.size ())) != 1) return { };
 		constexpr std::string_view hex = "0123456789abcdef";
 		for (auto byte : random)
 		{
@@ -4506,7 +4537,7 @@ namespace client
 			review.ticket.push_back (hex[byte & 15]);
 		}
 		plan.deadline = std::chrono::steady_clock::now () + std::chrono::seconds (120);
-		if (!m_HostsPlans.emplace (review.ticket, std::move (plan)).second) return {};
+		if (!m_HostsPlans.emplace (review.ticket, std::move (plan)).second) return { };
 		return review;
 	}
 
@@ -4523,29 +4554,30 @@ namespace client
 
 	AddressBook::HostsReview AddressBook::BeginHosts (std::string_view owner, size_t size)
 	{
-		if (!size || size > 256 * 1024) return {};
+		if (!size || size > 256 * 1024) return { };
 		std::lock_guard lock (m_AddressBookMutex);
-		if (!AdmitPlanLocked (owner)) return {};
+		if (!AdmitPlanLocked (owner)) return { };
 		HostsPlan plan;
 		plan.owner = owner;
 		plan.upload = std::make_unique<HostsUpload> ();
 		plan.upload->input.resize (size);
-		return PublishPlanLocked (std::move (plan), {});
+		return PublishPlanLocked (std::move (plan), { });
 	}
 
 	AddressBook::HostsReview AddressBook::AppendHosts (
 		std::string_view owner, std::string_view ticket, size_t offset, std::string_view part)
 	{
 		if (owner.empty () || owner.size () > 64 || ticket.size () != 32 || part.empty () || part.size () > 448)
-			return {};
+			return { };
 		std::lock_guard lock (m_AddressBookMutex);
 		ExpirePlansLocked ();
 		auto found = m_HostsPlans.find (ticket);
-		if (found == m_HostsPlans.end () || found->second.owner != owner || !found->second.upload ||
-			found->second.offset != offset) return {};
+		if (found == m_HostsPlans.end () || found->second.owner != owner || !found->second.upload
+			|| found->second.offset != offset)
+			return { };
 		auto & plan = found->second;
 		auto & input = plan.upload->input;
-		if (part.size () != std::min<size_t> (448, input.size () - offset)) return {};
+		if (part.size () != std::min<size_t> (448, input.size () - offset)) return { };
 		std::memcpy (input.data () + offset, part.data (), part.size ());
 		plan.offset += part.size ();
 		if (plan.offset < input.size ())
@@ -4562,8 +4594,8 @@ namespace client
 
 	AddressBook::HostsReview AddressBook::PreviewHostsLocked (std::string_view owner, std::string_view text)
 	{
-		if (text.empty () || text.size () > 256 * 1024 || text.find ('\0') != text.npos) return {};
-		if (!AdmitPlanLocked (owner) || !EnsureRevisionLocked (0)) return {};
+		if (text.empty () || text.size () > 256 * 1024 || text.find ('\0') != text.npos) return { };
+		if (!AdmitPlanLocked (owner) || !EnsureRevisionLocked (0)) return { };
 		HostsPlan plan;
 		plan.owner = owner;
 		plan.revision = m_SearchRevision;
@@ -4576,13 +4608,13 @@ namespace client
 			auto line = text.substr (0, end);
 			text.remove_prefix (end == text.npos ? text.size () : end + 1);
 			if (line.ends_with ('\r') && end != text.npos) line.remove_suffix (1);
-			if (++lines > 2048 || line.size () > 1024 || line.find ('\r') != line.npos ||
-				line.find ("#!") != line.npos) return {};
+			if (++lines > 2048 || line.size () > 1024 || line.find ('\r') != line.npos || line.find ("#!") != line.npos)
+				return { };
 			if (line.empty () || line.starts_with ('#')) continue;
 			const auto split = line.find ('=');
-			if (++records > 512 || split == line.npos || !ReviewedName (line.substr (0, split))) return {};
+			if (++records > 512 || split == line.npos || !ReviewedName (line.substr (0, split))) return { };
 			auto identity = ReviewedIdentity (line.substr (split + 1));
-			if (!identity) return {};
+			if (!identity) return { };
 			const auto key = NormalizeHostName (line.substr (0, split));
 			if (IsDeletedHostLocked (key))
 			{
@@ -4592,8 +4624,10 @@ namespace client
 			const auto prior = m_Addresses.find (key);
 			if (prior != m_Addresses.end ())
 			{
-				if (prior->second && prior->second->References (identity->GetIdentHash ())) ++review.duplicates;
-				else ++review.conflicts;
+				if (prior->second && prior->second->References (identity->GetIdentHash ()))
+					++review.duplicates;
+				else
+					++review.conflicts;
 				continue;
 			}
 			// Java's single-file importer keeps the last value.
@@ -4601,12 +4635,14 @@ namespace client
 			auto [it, added] = plan.additions.try_emplace (key, identity);
 			if (!added)
 			{
-				if (it->second->GetIdentHash () == identity->GetIdentHash ()) ++review.duplicates;
-				else ++review.conflicts;
+				if (it->second->GetIdentHash () == identity->GetIdentHash ())
+					++review.duplicates;
+				else
+					++review.conflicts;
 				it->second = std::move (identity);
 			}
 		}
-		if (!records) return {};
+		if (!records) return { };
 		review.records = plan.additions.size ();
 		return PublishPlanLocked (std::move (plan), std::move (review));
 	}
@@ -4624,8 +4660,9 @@ namespace client
 		if (plan.additions.empty ()) return true;
 		auto next = m_Addresses;
 		for (const auto & [name, identity] : plan.additions)
-			if (IsDeletedHostLocked (name) || m_AddressSources.contains (name) ||
-				!next.emplace (name, std::make_shared<Address> (identity->GetIdentHash ())).second) return false;
+			if (IsDeletedHostLocked (name) || m_AddressSources.contains (name)
+				|| !next.emplace (name, std::make_shared<Address> (identity->GetIdentHash ())).second)
+				return false;
 		// Content-addressed staging may leave an unreferenced file.
 		// Never remove it after an ambiguous storage acknowledgment.
 		for (const auto & [name, identity] : plan.additions)
@@ -4642,15 +4679,15 @@ namespace client
 	AddressBook::HostsReview AddressBook::PreviewExport (
 		std::string_view owner, std::string_view prefix, char source, bool alternatives)
 	{
-		if (prefix.size () > 255 || (source != 'a' && source != 'u' && source != 'f')) return {};
+		if (prefix.size () > 255 || (source != 'a' && source != 'u' && source != 'f')) return { };
 		std::unique_lock single (m_ExportMutex, std::try_to_lock);
-		if (!single.owns_lock ()) return {};
+		if (!single.owns_lock ()) return { };
 		std::vector<std::pair<std::string, i2p::data::IdentHash>> selected;
 		HostsReview review;
 		uint64_t revision;
 		{
 			std::lock_guard lock (m_AddressBookMutex);
-			if (!AdmitPlanLocked (owner) || !EnsureRevisionLocked (0)) return {};
+			if (!AdmitPlanLocked (owner) || !EnsureRevisionLocked (0)) return { };
 			revision = m_SearchRevision;
 			const auto key = NormalizeHostName (prefix);
 			for (auto it = m_Addresses.lower_bound (key); it != m_Addresses.end () && it->first.starts_with (key); ++it)
@@ -4658,7 +4695,7 @@ namespace client
 				const auto & [name, address] = *it;
 				const bool feed = m_AddressSources.contains (name);
 				if ((source == 'u' && feed) || (source == 'f' && !feed)) continue;
-				if (selected.size () + review.missing >= 2048) return {};
+				if (selected.size () + review.missing >= 2048) return { };
 				if (!address || !address->IsIdentHash () || !ReviewedName (name))
 				{
 					++review.missing;
@@ -4666,7 +4703,7 @@ namespace client
 				}
 				if (alternatives)
 				{
-					if (selected.size () + review.missing + address->alternatives.size () >= 2048) return {};
+					if (selected.size () + review.missing + address->alternatives.size () >= 2048) return { };
 					for (auto alt = address->alternatives.rbegin (); alt != address->alternatives.rend (); ++alt)
 						selected.emplace_back (name, *alt);
 				}
@@ -4683,7 +4720,7 @@ namespace client
 			std::shared_ptr<const i2p::data::IdentityEx> identity;
 			{
 				std::lock_guard lock (m_AddressBookMutex);
-				if (!m_Storage || m_SearchRevision != revision) return {};
+				if (!m_Storage || m_SearchRevision != revision) return { };
 				identity = m_Storage->GetAddress (hash);
 			}
 			if (!identity || identity->GetIdentHash () != hash || identity->IsRSA ()
@@ -4693,25 +4730,27 @@ namespace client
 				continue;
 			}
 			const auto text = identity->ToBase64 ();
-			if (!IsValidDestinationLength (text) || plan.snapshot.size () + name.size () + text.size () + 2 > 1024 * 1024)
-				return {};
+			if (!IsValidDestinationLength (text)
+				|| plan.snapshot.size () + name.size () + text.size () + 2 > 1024 * 1024)
+				return { };
 			plan.snapshot.append (name).append ("=").append (text).push_back ('\n');
 			++review.records;
 		}
 		review.bytes = plan.snapshot.size ();
 		std::lock_guard lock (m_AddressBookMutex);
-		if (m_SearchRevision != revision || !AdmitPlanLocked (owner)) return {};
+		if (m_SearchRevision != revision || !AdmitPlanLocked (owner)) return { };
 		return PublishPlanLocked (std::move (plan), std::move (review));
 	}
 
 	std::optional<std::string> AddressBook::ReadExport (std::string_view owner, std::string_view ticket, size_t offset)
 	{
-		if (ticket.size () != 32 || owner.empty () || owner.size () > 64) return {};
+		if (ticket.size () != 32 || owner.empty () || owner.size () > 64) return { };
 		std::lock_guard lock (m_AddressBookMutex);
 		ExpirePlansLocked ();
 		auto found = m_HostsPlans.find (ticket);
-		if (found == m_HostsPlans.end () || found->second.owner != owner || found->second.upload || found->second.revision ||
-			found->second.offset != offset) return {};
+		if (found == m_HostsPlans.end () || found->second.owner != owner || found->second.upload
+			|| found->second.revision || found->second.offset != offset)
+			return { };
 		auto & plan = found->second;
 		auto result = plan.snapshot.substr (offset, 4096);
 		plan.offset += result.size ();
@@ -4773,7 +4812,7 @@ namespace client
 		limit = std::min<size_t> (limit, MAX_MERGE_CONFLICTS);
 		AddressBookConflictPage page;
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		if (!EnsureRevisionLocked (0)) return {};
+		if (!EnsureRevisionLocked (0)) return { };
 		page.revision = m_SearchRevision;
 		std::vector<AddressBookConflict> rows;
 		rows.reserve (std::min (limit, m_MergeConflicts.size ()));
@@ -4787,15 +4826,15 @@ namespace client
 				row.current = current->second->identHash.ToBase32 ();
 			row.offeredSource = record.source;
 			auto origin = m_AddressSources.find (key.first);
-			if (origin != m_AddressSources.end ())
-				row.currentSource = SanitizeMergeSource (origin->second);
+			if (origin != m_AddressSources.end ()) row.currentSource = SanitizeMergeSource (origin->second);
 			rows.push_back (std::move (row));
 		}
-		std::sort (rows.begin (), rows.end (), [] (const auto & a, const auto & b)
-		{
-			if (a.name != b.name) return a.name < b.name;
-			return a.offered < b.offered;
-		});
+		std::sort (rows.begin (), rows.end (),
+			[] (const auto & a, const auto & b)
+			{
+				if (a.name != b.name) return a.name < b.name;
+				return a.offered < b.offered;
+			});
 		if (rows.size () > limit)
 		{
 			page.truncated = true;
@@ -4805,15 +4844,14 @@ namespace client
 		return page;
 	}
 
-	AddressBookMutationResult AddressBook::ResolveConflict (std::string_view name,
-		std::string_view offered, uint64_t revision, bool adopt)
+	AddressBookMutationResult AddressBook::ResolveConflict (
+		std::string_view name, std::string_view offered, uint64_t revision, bool adopt)
 	{
 		using Result = AddressBookMutationResult;
 		if (!IsValidHostName (name)) return Result::InvalidName;
 		if (offered.size () != B32_HASH_LABEL_LENGTH) return Result::NotFound;
 		const Address offeredAddress (offered);
-		if (!offeredAddress.IsIdentHash () || offeredAddress.ToBase32 () != offered)
-			return Result::NotFound;
+		if (!offeredAddress.IsIdentHash () || offeredAddress.ToBase32 () != offered) return Result::NotFound;
 		const auto keyName = NormalizeHostName (name);
 		const auto offeredHash = offeredAddress.identHash;
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
@@ -4837,8 +4875,7 @@ namespace client
 			return Result::Ok;
 		}
 		auto binding = m_Addresses.find (keyName);
-		if (binding == m_Addresses.end () || !binding->second
-			|| binding->second->References (offeredHash))
+		if (binding == m_Addresses.end () || !binding->second || binding->second->References (offeredHash))
 			return Result::NotFound;
 		const auto outcome = AddAddressCheckedLocked (keyName, identity, true, revision);
 		if (outcome != AddressAddResult::Ok)
@@ -4884,8 +4921,8 @@ namespace client
 		if (it == m_Addresses.end () || !it->second || !it->second->IsIdentHash ()) return Result::NotFound;
 		if (current != it->second->identHash.ToBase32 ()) return Result::Exists;
 		auto replacement = std::make_shared<Address> (*it->second);
-		auto pos = std::ranges::find_if (replacement->alternatives,
-			[choice] (const auto & hash) { return hash.ToBase32 () == choice; });
+		auto pos = std::ranges::find_if (
+			replacement->alternatives, [choice] (const auto & hash) { return hash.ToBase32 () == choice; });
 		if (pos == replacement->alternatives.end ()) return Result::NotFound;
 		if (select)
 			std::swap (replacement->identHash, *pos);
@@ -5179,8 +5216,10 @@ namespace client
 		std::ifstream f (i2p::fs::DataDirPath ("hosts.txt"), std::ifstream::in); // in text mode
 		if (f.is_open ())
 		{
-			if (LoadHostsFromStream (std::move (f), false)) m_IsLoaded = true;
-			else LogPrint (eLogWarning, "Addressbook: hosts.txt is truncated or unreadable");
+			if (LoadHostsFromStream (std::move (f), false))
+				m_IsLoaded = true;
+			else
+				LogPrint (eLogWarning, "Addressbook: hosts.txt is truncated or unreadable");
 		}
 		if (m_IsLoaded)
 			LoadMergeConflicts ();
@@ -5197,12 +5236,13 @@ namespace client
 
 	void AddressBook::ExpireHostActionsLocked (uint64_t now)
 	{
-		std::erase_if (m_PendingActions, [now] (const auto & item)
-			{ return item.second.review.expires <= now || item.second.issued > now + 300; });
+		std::erase_if (m_PendingActions,
+			[now] (const auto & item) { return item.second.review.expires <= now || item.second.issued > now + 300; });
 		std::erase_if (m_ReviewedActions, [now] (const auto & item) { return item.second <= now; });
 	}
 
-	bool AddressBook::MatchHostActionLocked (const VerifiedHostAction & action, std::vector<std::string> & removals) const
+	bool AddressBook::MatchHostActionLocked (
+		const VerifiedHostAction & action, std::vector<std::string> & removals) const
 	{
 		const auto & row = action.review;
 		const auto & hash = action.identity->GetIdentHash ();
@@ -5227,11 +5267,9 @@ namespace client
 					|| address.alternatives.size () < Address::MaxAlternatives);
 		}
 		case HostActionType::AddSubdomain:
-			return vacant && row.name.ends_with ("." + row.previousName)
-				&& action.previous && matches (row.previousName, action.previous->GetIdentHash ());
-		case HostActionType::ChangeName:
-			removals.push_back (row.previousName);
-			[[fallthrough]];
+			return vacant && row.name.ends_with ("." + row.previousName) && action.previous
+				&& matches (row.previousName, action.previous->GetIdentHash ());
+		case HostActionType::ChangeName: removals.push_back (row.previousName); [[fallthrough]];
 		case HostActionType::AddName: return vacant && matches (row.previousName, hash);
 		case HostActionType::Remove:
 			removals.push_back (row.name);
@@ -5259,29 +5297,40 @@ namespace client
 		VerifiedHostAction action;
 		auto & row = action.review;
 		const auto verb = parsed.Get ("action");
-		if (verb.empty ()) row.action = HostActionType::Add;
-		else if (verb == "update") row.action = HostActionType::Update;
-		else if (verb == "adddest") row.action = HostActionType::AddDestination;
-		else if (verb == "addname") row.action = HostActionType::AddName;
-		else if (verb == "addsubdomain") row.action = HostActionType::AddSubdomain;
-		else if (verb == "changedest") row.action = HostActionType::ChangeDestination;
-		else if (verb == "changename") row.action = HostActionType::ChangeName;
-		else if (verb == "remove") row.action = HostActionType::Remove;
-		else if (verb == "removeall") row.action = HostActionType::RemoveAll;
-		else return;
+		if (verb.empty ())
+			row.action = HostActionType::Add;
+		else if (verb == "update")
+			row.action = HostActionType::Update;
+		else if (verb == "adddest")
+			row.action = HostActionType::AddDestination;
+		else if (verb == "addname")
+			row.action = HostActionType::AddName;
+		else if (verb == "addsubdomain")
+			row.action = HostActionType::AddSubdomain;
+		else if (verb == "changedest")
+			row.action = HostActionType::ChangeDestination;
+		else if (verb == "changename")
+			row.action = HostActionType::ChangeName;
+		else if (verb == "remove")
+			row.action = HostActionType::Remove;
+		else if (verb == "removeall")
+			row.action = HostActionType::RemoveAll;
+		else
+			return;
 		const bool remove = row.action == HostActionType::Remove || row.action == HostActionType::RemoveAll;
 		const bool rotate = row.action == HostActionType::ChangeDestination
 			|| row.action == HostActionType::AddDestination || row.action == HostActionType::AddSubdomain;
 		const bool alias = row.action == HostActionType::AddName || row.action == HostActionType::ChangeName
 			|| row.action == HostActionType::AddSubdomain;
 		if (remove == parsed.hasPrefix || rotate != !parsed.Get ("olddest").empty ()
-			|| rotate != !parsed.Get ("oldsig").empty () || alias != !parsed.Get ("oldname").empty ()) return;
+			|| rotate != !parsed.Get ("oldsig").empty () || alias != !parsed.Get ("oldname").empty ())
+			return;
 		auto date = [] (std::string_view value, uint64_t & number)
 		{
 			if (value.empty () || value.size () > 12) return false;
 			auto end = value.data () + value.size ();
 			const auto result = std::from_chars (value.data (), end, number);
-			return result.ec == std::errc {} && result.ptr == end;
+			return result.ec == std::errc { } && result.ptr == end;
 		};
 		if (!date (parsed.Get ("date"), action.issued) || action.issued > now + 300) return;
 		row.expires = action.issued + SIGNED_LIFETIME;
@@ -5292,7 +5341,8 @@ namespace client
 			row.expires = std::min (row.expires, end);
 		}
 		if (row.expires <= now) return;
-		if ((!parsed.name.empty () || row.action != HostActionType::RemoveAll) && !IsValidHostName (parsed.name)) return;
+		if ((!parsed.name.empty () || row.action != HostActionType::RemoveAll) && !IsValidHostName (parsed.name))
+			return;
 		if (alias && !IsValidHostName (parsed.Get ("oldname"))) return;
 		row.name = NormalizeHostName (parsed.name);
 		if (alias) row.previousName = NormalizeHostName (parsed.Get ("oldname"));
@@ -5304,7 +5354,7 @@ namespace client
 			if (!action.previous) return;
 		}
 		const auto canonical = parsed.Canonical (true);
-		std::array<uint8_t, 32> digest {};
+		std::array<uint8_t, 32> digest { };
 		if (!SHA256 (reinterpret_cast<const uint8_t *> (canonical.data ()), canonical.size (), digest.data ())) return;
 		auto key = i2p::data::ByteStreamToBase64 (digest.data (), digest.size ());
 		if (m_ReviewedActions.contains (key)) return;
@@ -5313,7 +5363,7 @@ namespace client
 		action.wasPresent = m_Addresses.contains (row.name);
 		if (!MatchHostActionLocked (action, action.removals)) return;
 		row.affected = action.removals.size () + (remove ? 0 : 1);
-		std::array<uint8_t, 16> random {};
+		std::array<uint8_t, 16> random { };
 		try
 		{
 			i2p::crypto::FillRandomBytes (random);
@@ -5478,8 +5528,8 @@ namespace client
 
 			HostLine parsed;
 			const auto firstHash = s.find ('#');
-			const bool legacyDelete = firstHash != s.npos
-				&& std::string_view (s).substr (firstHash) == "#!action=delete";
+			const bool legacyDelete
+				= firstHash != s.npos && std::string_view (s).substr (firstHash) == "#!action=delete";
 			if (!parsed.Parse (s))
 			{
 				if (s.find ('=') == s.npos) incomplete = f.eof ();
@@ -5517,7 +5567,8 @@ namespace client
 				const auto claimed = HostLine::Decode (parsed.destination);
 				const auto entry = m_Addresses.find (key);
 				if (!claimed || entry == m_Addresses.end () || !entry->second || !entry->second->IsIdentHash ()
-					|| entry->second->identHash != claimed->GetIdentHash ()) continue;
+					|| entry->second->identHash != claimed->GetIdentHash ())
+					continue;
 				if (ApplyFeedDeleteLocked (key, name))
 					deletions++;
 				else
@@ -5590,8 +5641,7 @@ namespace client
 			auto it = m_Addresses.find (key);
 			if (it != m_Addresses.end ()) // already exists ?
 			{
-				const bool sameDestination
-					= it->second && it->second->References (ident->GetIdentHash ());
+				const bool sameDestination = it->second && it->second->References (ident->GetIdentHash ());
 				if (!batchNames.contains (key))
 				{
 					// The name was known before this merge: keep it. Only an
@@ -5603,19 +5653,21 @@ namespace client
 						if (AddMergeConflictLocked (key, ident, conflictSource, conflictCapacityWarned))
 							conflictRowsChanged = true;
 						if (conflictLogs++ < MAX_CONFLICT_LOG_LINES)
-							LogPrint (eLogWarning, "Addressbook: ", sourceLabel,
-								" offers another destination for ", name, "; keeping the existing entry");
+							LogPrint (eLogWarning, "Addressbook: ", sourceLabel, " offers another destination for ",
+								name, "; keeping the existing entry");
 					}
 				}
-				else if (!sameDestination && it->second && it->second->IsIdentHash () && // address changed inside this source?
+				else if (!sameDestination && it->second && it->second->IsIdentHash ()
+					&& // address changed inside this source?
 					ident->GetSigningKeyType () != i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) // don't replace by DSA
 				{
 					const auto old = it->second->identHash;
 					if (m_Storage && !m_Storage->StoreIdentity (ident)) continue;
 					m_SearchRevision = 0;
 					it->second = std::make_shared<Address> (ident->GetIdentHash ());
-					if (m_Storage && std::ranges::none_of (m_Addresses, [&old] (const auto & item)
-						{ return item.second && item.second->References (old); }))
+					if (m_Storage
+						&& std::ranges::none_of (m_Addresses,
+							[&old] (const auto & item) { return item.second && item.second->References (old); }))
 						m_Storage->RemoveAddress (old);
 					LogPrint (eLogInfo, "Addressbook: Updated host: ", name);
 				}
@@ -5639,8 +5691,7 @@ namespace client
 		if (f.bad ()) incomplete = true;
 		if (conflicts > MAX_CONFLICT_LOG_LINES)
 			LogPrint (eLogWarning, "Addressbook: ", conflicts, " subscription entries for ",
-				conflictSource.empty () ? "this source" : conflictSource,
-				" were declined; local destinations kept");
+				conflictSource.empty () ? "this source" : conflictSource, " were declined; local destinations kept");
 		if (deletions > 0)
 			LogPrint (eLogInfo, "Addressbook: ", deletions, " entries retracted by ",
 				conflictSource.empty () ? "this source" : conflictSource);
@@ -5907,8 +5958,7 @@ namespace client
 			});
 	}
 
-	bool AddressBook::ArmSubscriptionsUpdateTimerLocked (
-		std::chrono::seconds delay, boost::asio::io_context * service)
+	bool AddressBook::ArmSubscriptionsUpdateTimerLocked (std::chrono::seconds delay, boost::asio::io_context * service)
 	{
 		if (!m_ReloadAlive || !m_ReloadAlive->load (std::memory_order_relaxed)) return false;
 		if (!m_SubscriptionsUpdateTimer)
@@ -6024,8 +6074,7 @@ namespace client
 		m_SubscriptionFetchTimes[subscription] = SubscriptionFetchRecord { fetchedAt, persisted };
 	}
 
-	bool AddressBook::GetSubscriptionLastFetched (
-		const i2p::data::IdentHash & subscription, uint64_t & fetchedAt)
+	bool AddressBook::GetSubscriptionLastFetched (const i2p::data::IdentHash & subscription, uint64_t & fetchedAt)
 	{
 		fetchedAt = 0;
 		if (subscription.IsZero ()) return false;
@@ -6036,8 +6085,7 @@ namespace client
 		return true;
 	}
 
-	bool AddressBook::SaveSubscriptionLastFetched (
-		const i2p::data::IdentHash & subscription, uint64_t fetchedAt)
+	bool AddressBook::SaveSubscriptionLastFetched (const i2p::data::IdentHash & subscription, uint64_t fetchedAt)
 	{
 		if (!m_Storage || subscription.IsZero () || !fetchedAt) return false;
 		return m_Storage->SaveSubscriptionFetched (subscription, fetchedAt);
@@ -6099,9 +6147,8 @@ namespace client
 	}
 
 	std::shared_ptr<AddressBookSubscription> AddressBook::SelectSubscriptionForUpdate (
-		const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions,
-		const std::string & forcedURL, bool bootstrap, const std::string & defaultSubURL,
-		std::chrono::seconds & nextDelay, bool & waitingForDue)
+		const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions, const std::string & forcedURL,
+		bool bootstrap, const std::string & defaultSubURL, std::chrono::seconds & nextDelay, bool & waitingForDue)
 	{
 		waitingForDue = false;
 		if (!forcedURL.empty ())
@@ -6135,8 +6182,7 @@ namespace client
 				if (delay && delay < earliestDelay) earliestDelay = delay;
 			}
 		}
-		if (!due.empty ())
-			return due[i2p::crypto::RandomBelow (static_cast<uint32_t> (due.size ()))];
+		if (!due.empty ()) return due[i2p::crypto::RandomBelow (static_cast<uint32_t> (due.size ()))];
 		waitingForDue = true;
 		const uint64_t delay = earliestDelay == std::numeric_limits<uint64_t>::max () ? intervalSeconds : earliestDelay;
 		nextDelay = std::chrono::seconds (static_cast<int64_t> (delay ? delay : 1));
@@ -6148,12 +6194,14 @@ namespace client
 	{
 		const bool succeeded = result != AddressBookDownloadResult::Failed;
 		const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
-		const uint64_t configured = intervalSeconds ? intervalSeconds
-												   : static_cast<uint64_t> (CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
+		const uint64_t configured = intervalSeconds
+			? intervalSeconds
+			: static_cast<uint64_t> (CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
 		std::chrono::seconds nextDelay (static_cast<int64_t> (configured));
 		const int attempts = m_NumRetries.fetch_add (1) + 1;
 		if (!succeeded)
-			nextDelay = std::chrono::seconds (static_cast<int64_t> (SubscriptionRetryDelaySeconds (attempts, configured)));
+			nextDelay
+				= std::chrono::seconds (static_cast<int64_t> (SubscriptionRetryDelaySeconds (attempts, configured)));
 		else
 		{
 			// "Not Modified" is not a failure: the source answered and the
@@ -6437,8 +6485,7 @@ namespace client
 		const bool bootstrap = !m_IsLoaded;
 		const bool forcedMatches = !forcedURL.empty ()
 			&& std::any_of (subscriptions.begin (), subscriptions.end (),
-				[&] (const auto & subscription)
-				{ return subscription && subscription->GetLink () == forcedURL; });
+				[&] (const auto & subscription) { return subscription && subscription->GetLink () == forcedURL; });
 		std::string defaultSubURL;
 		if (canStart && bootstrap && !forcedMatches)
 		{
@@ -6479,9 +6526,9 @@ namespace client
 				// are caught and reported with a redacted retry completion.
 				const int retries = m_NumRetries.load () + 1;
 				const uint64_t intervalSeconds = GetSubscriptionUpdateIntervalSeconds ();
-				const uint64_t configured = intervalSeconds ? intervalSeconds
-														   : static_cast<uint64_t> (
-															   CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
+				const uint64_t configured = intervalSeconds
+					? intervalSeconds
+					: static_cast<uint64_t> (CONTINIOUS_SUBSCRIPTION_UPDATE_TIMEOUT) * 60ULL;
 				const auto watchdog = SubscriptionRetryDelaySeconds (retries, configured);
 				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
 				ArmSubscriptionsUpdateTimerLocked (std::chrono::seconds (watchdog), &dest->GetService ());
@@ -6524,7 +6571,8 @@ namespace client
 					}
 					const void * previous = std::exchange (
 						g_ActiveAddressBookLookupAdmission, static_cast<const void *> (admission.get ()));
-					auto release = i2p::modern::ScopeExit ([admission, previous] ()
+					auto release = i2p::modern::ScopeExit (
+						[admission, previous] ()
 						{
 							g_ActiveAddressBookLookupAdmission = previous;
 							{
@@ -6544,7 +6592,7 @@ namespace client
 		// Reset deactivates the receiver even when it returns false inside a
 		// receiver callback; the admission gate below supplies the actual
 		// lifetime barrier for callbacks already admitted to the book.
-		(void) m_LookupReceiver.Reset ();
+		(void)m_LookupReceiver.Reset ();
 		const bool fromOwnLookup = g_ActiveAddressBookLookupAdmission == m_LookupAdmission.get ();
 		{
 			std::unique_lock<std::mutex> lock (m_LookupAdmission->mutex);
@@ -6553,8 +6601,7 @@ namespace client
 			// the owner alive until it releases. Waiting here is a destruction
 			// barrier; it is skipped only for a reentrant call from the same
 			// book callback where waiting would deadlock on itself.
-			if (!fromOwnLookup)
-				m_LookupAdmission->drained.wait (lock, [&] { return m_LookupAdmission->active == 0; });
+			if (!fromOwnLookup) m_LookupAdmission->drained.wait (lock, [&] { return m_LookupAdmission->active == 0; });
 		}
 		m_Lookups.Clear ();
 	}
@@ -6626,8 +6673,7 @@ namespace client
 					LogPrint (eLogInfo, "Addressbook: Ignoring blocked lookup response for ", *address);
 				else
 				{
-					if (m_Addresses.try_emplace (key, std::make_shared<Address> (hash)).second)
-						m_SearchRevision = 0;
+					if (m_Addresses.try_emplace (key, std::make_shared<Address> (hash)).second) m_SearchRevision = 0;
 				}
 			}
 			else
@@ -6680,11 +6726,9 @@ namespace client
 			if (!datagram) datagram = destination->CreateDatagramDestination ();
 			auto state = m_State;
 			m_RequestReceiver = datagram->SetReceiver (
-				[state] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort,
-					const uint8_t * buf, size_t len, const i2p::util::Mapping *)
-				{
-					AddressResolver::HandleRequest (state, from, fromPort, toPort, buf, len);
-				},
+				[state] (const i2p::data::IdentityEx & from, uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
+					size_t len, const i2p::util::Mapping *)
+				{ AddressResolver::HandleRequest (state, from, fromPort, toPort, buf, len); },
 				ADDRESS_RESOLVER_DATAGRAM_PORT);
 		}
 	}
@@ -6695,7 +6739,7 @@ namespace client
 		// returning false means it ran inside a receiver callback; that only
 		// deactivates the slot, and the in-flight invocation keeps the state
 		// alive after this destructor returns.
-		(void) m_RequestReceiver.Reset ();
+		(void)m_RequestReceiver.Reset ();
 	}
 
 	void AddressResolver::HandleRequest (const std::shared_ptr<detail::AddressResolverState> & state,

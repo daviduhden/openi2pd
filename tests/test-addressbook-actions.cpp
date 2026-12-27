@@ -320,8 +320,7 @@ void TestSignedActions ()
 	const auto child = "sub.one.i2p=" + Base64 (second) + "#!action=addsubdomain#date=" + now
 		+ "#olddest=" + Base64 (first) + "#oldname=one.i2p";
 	approve (child + "#oldsig=" + SignRecord (first, child), second, Action::AddSubdomain);
-	const auto rotate = "one.i2p=" + Base64 (second) + "#!action=changedest#date=" + now
-		+ "#olddest=" + Base64 (first);
+	const auto rotate = "one.i2p=" + Base64 (second) + "#!action=changedest#date=" + now + "#olddest=" + Base64 (first);
 	const auto forged = rotate + "#oldsig=" + SignRecord (second, rotate);
 	assert (feed (forged + "#sig=" + SignRecord (second, forged)).empty ());
 	approve (rotate + "#oldsig=" + SignRecord (first, rotate), second, Action::ChangeDestination);
@@ -374,28 +373,27 @@ void TestSignedCanonicalizationAndBounds ()
 
 	// Expired actions and unknown/duplicate properties are refused before
 	// review.
-	const auto expiredCanonical = "expired.i2p=" + Base64 (second) + "#!action=update#date=" + now
-		+ "#expires=" + now;
+	const auto expiredCanonical = "expired.i2p=" + Base64 (second) + "#!action=update#date=" + now + "#expires=" + now;
 	const auto expiredLine = expiredCanonical + "#sig=" + SignRecord (second, expiredCanonical);
 	assert (feed (expiredLine).empty ());
 	assert (!book.FindAddress ("expired.i2p"));
-	const auto liveCanonical = "live-expiry.i2p=" + Base64 (second) + "#!date=" + now
-		+ "#expires=" + std::to_string (nowValue + 3600);
+	const auto liveCanonical
+		= "live-expiry.i2p=" + Base64 (second) + "#!date=" + now + "#expires=" + std::to_string (nowValue + 3600);
 	const auto liveLine = liveCanonical + "#sig=" + SignRecord (second, liveCanonical);
 	rows = feed (liveLine);
 	assert (rows.size () == 1 && rows[0].action == Action::Add && rows[0].name == "live-expiry.i2p");
 	assert (book.ResolveHostAction (rows[0].id, false) == Result::Ok);
 	assert (!book.FindAddress ("live-expiry.i2p"));
-	const auto unknownLine = "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now
-		+ "#extra=1#sig=" + SignRecord (second, "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now + "#extra=1");
+	const auto unknownLine = "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now + "#extra=1#sig="
+		+ SignRecord (second, "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now + "#extra=1");
 	assert (feed (unknownLine).empty ());
 	assert (!book.FindAddress ("unknown.i2p"));
 	assert (feed ("dupe-prop.i2p=" + Base64 (second) + "#!date=" + now + "#date=" + now).empty ());
 	assert (!book.FindAddress ("dupe-prop.i2p"));
 
 	// Alias action with mixed case and unsorted properties.
-	const auto aliasCanonical = "alias.example.i2p=" + Base64 (first) + "#!action=addname#date=" + now
-		+ "#oldname=canon.example.i2p";
+	const auto aliasCanonical
+		= "alias.example.i2p=" + Base64 (first) + "#!action=addname#date=" + now + "#oldname=canon.example.i2p";
 	const auto aliasLine = " Alias.Example.I2P = " + Base64 (first) + " #!oldname=canon.example.i2p#date=" + now
 		+ "#action=addname#sig=" + SignRecord (first, aliasCanonical);
 	rows = feed (aliasLine);
@@ -405,8 +403,7 @@ void TestSignedCanonicalizationAndBounds ()
 
 	// Command-only removal with outer whitespace and a property order that
 	// differs from the sorted signed form.
-	const auto removeCanonical = "#!action=remove#date=" + now + "#dest=" + Base64 (first)
-		+ "#name=canon.example.i2p";
+	const auto removeCanonical = "#!action=remove#date=" + now + "#dest=" + Base64 (first) + "#name=canon.example.i2p";
 	const auto removeLine = "#!  name=canon.example.i2p#dest=" + Base64 (first) + "#date=" + now
 		+ "#action=remove#sig=" + SignRecord (first, removeCanonical) + "  ";
 	rows = feed (removeLine);
@@ -419,15 +416,14 @@ void TestSignedCanonicalizationAndBounds ()
 	// forms and a raw line with another case, order and outer spaces.
 	const auto alternate = MakeKeys ();
 	const auto alternateDest = Base64 (alternate);
-	const auto addInner = "alias.example.i2p=" + alternateDest + "#!action=adddest#date=" + now
-		+ "#olddest=" + Base64 (first);
+	const auto addInner
+		= "alias.example.i2p=" + alternateDest + "#!action=adddest#date=" + now + "#olddest=" + Base64 (first);
 	const auto addOuter = addInner + "#oldsig=" + SignRecord (first, addInner);
 	const auto addLine = " Alias.Example.I2P = " + alternateDest + " #!oldsig=" + SignRecord (first, addInner)
-		+ "#olddest=" + Base64 (first) + "#date=" + now + "#action=adddest#sig="
-		+ SignRecord (alternate, addOuter) + "  ";
+		+ "#olddest=" + Base64 (first) + "#date=" + now + "#action=adddest#sig=" + SignRecord (alternate, addOuter)
+		+ "  ";
 	rows = feed (addLine);
-	assert (rows.size () == 1 && rows[0].action == Action::AddDestination
-		&& rows[0].name == "alias.example.i2p");
+	assert (rows.size () == 1 && rows[0].action == Action::AddDestination && rows[0].name == "alias.example.i2p");
 	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
 	assert (book.GetDestinations ("alias.example.i2p", 0, 8).size () == 2);
 
@@ -439,7 +435,7 @@ void TestSignedCanonicalizationAndBounds ()
 	assert (!book.FindAddress ("canon.example.i2p"));
 	assert (book.UnblockAddress ("canon.example.i2p") == Result::Ok);
 	rows = feed (blockedLine);
-	assert (rows.size() == 1 && rows[0].action == Action::Add && rows[0].name == "canon.example.i2p");
+	assert (rows.size () == 1 && rows[0].action == Action::Add && rows[0].name == "canon.example.i2p");
 	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
 	assert (book.FindAddress ("canon.example.i2p")->identHash == Hash (second));
 }
@@ -452,9 +448,7 @@ void TestOrdinaryPropertiesAndBounds ()
 	auto storage = std::make_unique<FakeStorage> ();
 	i2p::client::AddressBook book (std::move (storage));
 	auto load = [&] (const std::string & line)
-	{
-		return book.LoadHostsFromStream (std::istringstream (line + "\n"), true, "source.i2p");
-	};
+	{ return book.LoadHostsFromStream (std::istringstream (line + "\n"), true, "source.i2p"); };
 
 	// Ordinary (#!k=v) entries merge as plain names; their properties are
 	// validated and then ignored, never trusted as metadata.
@@ -556,23 +550,22 @@ void TestChangeDestinationClearsAlternatives ()
 	const auto now = std::to_string (i2p::util::GetSecondsSinceEpoch ());
 	auto storage = std::make_unique<FakeStorage> ();
 	i2p::client::AddressBook book (std::move (storage));
-	assert (book.AddAddressChecked ("rotate-multi.i2p", Base64 (first), false)
-		== i2p::client::AddressAddResult::Ok);
+	assert (book.AddAddressChecked ("rotate-multi.i2p", Base64 (first), false) == i2p::client::AddressAddResult::Ok);
 	auto feed = [&] (const std::string & text)
 	{
 		assert (book.LoadHostsFromStream (std::istringstream (text + "\n"), true, "source.i2p"));
 		return book.GetPendingHostActions (10);
 	};
-	const auto addInner = "rotate-multi.i2p=" + Base64 (second) + "#!action=adddest#date=" + now
-		+ "#olddest=" + Base64 (first);
+	const auto addInner
+		= "rotate-multi.i2p=" + Base64 (second) + "#!action=adddest#date=" + now + "#olddest=" + Base64 (first);
 	const auto addOuter = addInner + "#oldsig=" + SignRecord (first, addInner);
 	auto rows = feed (addOuter + "#sig=" + SignRecord (second, addOuter));
 	assert (rows.size () == 1 && rows[0].action == Action::AddDestination);
 	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
 	assert (book.GetDestinations ("rotate-multi.i2p", 0, 8).size () == 2);
 
-	const auto rotateInner = "rotate-multi.i2p=" + Base64 (third) + "#!action=changedest#date=" + now
-		+ "#olddest=" + Base64 (first);
+	const auto rotateInner
+		= "rotate-multi.i2p=" + Base64 (third) + "#!action=changedest#date=" + now + "#olddest=" + Base64 (first);
 	const auto rotateOuter = rotateInner + "#oldsig=" + SignRecord (first, rotateInner);
 	rows = feed (rotateOuter + "#sig=" + SignRecord (third, rotateOuter));
 	assert (rows.size () == 1 && rows[0].action == Action::ChangeDestination);

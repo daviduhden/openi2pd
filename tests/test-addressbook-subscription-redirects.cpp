@@ -30,21 +30,18 @@ namespace
 class FakeStorage final : public i2p::client::AddressBookStorage
 {
 public:
-	std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash &) override
-	{
-		return nullptr;
-	}
+	std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash &) override { return nullptr; }
 
-	void AddAddress (std::shared_ptr<const i2p::data::IdentityEx>) override {}
-	void RemoveAddress (const i2p::data::IdentHash &) override {}
-	void CleanUpCache () override {}
+	void AddAddress (std::shared_ptr<const i2p::data::IdentityEx>) override { }
+	void RemoveAddress (const i2p::data::IdentHash &) override { }
+	void CleanUpCache () override { }
 	bool Init () override { return true; }
 	int Load (Addresses &) override { return 0; }
 	int LoadLocal (Addresses &) override { return 0; }
 	int Save (const Addresses &) override { return 0; }
-	void SaveEtag (const i2p::data::IdentHash &, const std::string &, const std::string &) override {}
+	void SaveEtag (const i2p::data::IdentHash &, const std::string &, const std::string &) override { }
 	bool GetEtag (const i2p::data::IdentHash &, std::string &, std::string &) override { return false; }
-	void ResetEtags () override {}
+	void ResetEtags () override { }
 };
 
 void TestResponseClassification ()
@@ -84,9 +81,8 @@ void TestURLParsing ()
 	assert (url.EffectivePort () == 80 && url.RequestTarget () == "/?x=1");
 	assert (url.ToString () == "http://stats.i2p/?x=1");
 
-	for (const char * invalid : { "", "stats.i2p/hosts", "ftp://stats.i2p/hosts",
-			 "http://user@stats.i2p/hosts", "http://stats.i2p:0/hosts", "http://example.com/hosts",
-			 "http://stats.i2p/hosts#frag" })
+	for (const char * invalid : { "", "stats.i2p/hosts", "ftp://stats.i2p/hosts", "http://user@stats.i2p/hosts",
+			 "http://stats.i2p:0/hosts", "http://example.com/hosts", "http://stats.i2p/hosts#frag" })
 	{
 		assert (!ParseSubscriptionURL (invalid, url, error));
 		assert (!error.empty ());
@@ -159,8 +155,7 @@ void TestRedirectResolution ()
 		assert (error.empty ());
 		current = std::move (resolved);
 	}
-	assert (!ResolveSubscriptionRedirect (
-		current, "/" + std::to_string (i2p::client::MAX_SUBSCRIPTION_REDIRECTS + 1),
+	assert (!ResolveSubscriptionRedirect (current, "/" + std::to_string (i2p::client::MAX_SUBSCRIPTION_REDIRECTS + 1),
 		i2p::client::MAX_SUBSCRIPTION_REDIRECTS, next, error));
 	assert (next.empty () && !error.empty ());
 
@@ -172,8 +167,7 @@ void TestRedirectResolution ()
 		assert (ResolveSubscriptionRedirect (current, "/loop", hop, resolved, error));
 		current = std::move (resolved);
 	}
-	assert (!ResolveSubscriptionRedirect (
-		current, "/loop", i2p::client::MAX_SUBSCRIPTION_REDIRECTS, next, error));
+	assert (!ResolveSubscriptionRedirect (current, "/loop", i2p::client::MAX_SUBSCRIPTION_REDIRECTS, next, error));
 }
 
 void TestLogRedaction ()

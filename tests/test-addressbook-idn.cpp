@@ -112,7 +112,9 @@ void TestPunycodeHelpers ()
 	assert (!EncodeLabel ("\001", ascii));
 	assert (!EncodeLabel ("\303\251\001", ascii));
 	assert (!EncodeLabel ("\342\200\256", ascii)); // right-to-left override
-	assert (!EncodeLabel ("\330\247" "a", ascii)); // Arabic alef + Latin
+	assert (!EncodeLabel ("\330\247"
+						  "a",
+		ascii)); // Arabic alef + Latin
 	assert (!EncodeLabel ("\303", ascii)); // truncated UTF-8
 	assert (!EncodeLabel ("\300\257", ascii)); // overlong UTF-8
 	assert (!EncodeLabel ("\355\240\200", ascii)); // surrogate
@@ -189,8 +191,10 @@ void TestCanonicalStorageAndConflicts ()
 	assert (mergeBook.FindAddress ("xn--bcher-kva.i2p")->identHash == hashA);
 	assert (mergeBook.GetMergeConflicts () == 1);
 
-	std::istringstream accepted ("XN--CAF-DMA.I2P=" + Base64 (keyA) + "\n"
-		"xn--a.i2p=" + Base64 (keyB) + "\n");
+	std::istringstream accepted ("XN--CAF-DMA.I2P=" + Base64 (keyA)
+		+ "\n"
+		  "xn--a.i2p="
+		+ Base64 (keyB) + "\n");
 	assert (mergeBook.LoadHostsFromStream (std::move (accepted), true, "feed.i2p"));
 	assert (mergeBook.FindAddress ("xn--caf-dma.i2p")->identHash == hashA);
 	assert (!mergeBook.FindAddress ("xn--a.i2p"));

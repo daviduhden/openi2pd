@@ -45,8 +45,7 @@ struct AddressBookCadenceTestAccess
 {
 	static int Retries (const AddressBook & book) { return book.m_NumRetries.load (); }
 	static std::chrono::seconds ApplyDownload (AddressBook & book, AddressBookDownloadResult result,
-		const i2p::data::IdentHash & identity, const std::string & etag = {},
-		const std::string & lastModified = {})
+		const i2p::data::IdentHash & identity, const std::string & etag = { }, const std::string & lastModified = { })
 	{
 		return book.ApplyDownloadResult (result, identity, etag, lastModified);
 	}
@@ -55,9 +54,8 @@ struct AddressBookCadenceTestAccess
 		return book.ComputeNextSubscriptionUpdateDelaySeconds (now, &dueNow);
 	}
 	static std::shared_ptr<AddressBookSubscription> Select (AddressBook & book,
-		const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions,
-		const std::string & forcedURL, bool bootstrap, const std::string & defaultSubURL,
-		std::chrono::seconds & nextDelay, bool & waitingForDue)
+		const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions, const std::string & forcedURL,
+		bool bootstrap, const std::string & defaultSubURL, std::chrono::seconds & nextDelay, bool & waitingForDue)
 	{
 		return book.SelectSubscriptionForUpdate (
 			subscriptions, forcedURL, bootstrap, defaultSubURL, nextDelay, waitingForDue);
@@ -79,7 +77,7 @@ struct AddressBookCadenceTestAccess
 	}
 	static void HandleSubscriptionTimer (AddressBook & book)
 	{
-		book.HandleSubscriptionsUpdateTimer (boost::system::error_code {});
+		book.HandleSubscriptionsUpdateTimer (boost::system::error_code { });
 	}
 	static std::chrono::steady_clock::time_point TimerExpiry (const AddressBook & book)
 	{
@@ -137,7 +135,7 @@ fs::path FindFetchSidecar (const fs::path & etagsPath, const std::string & etagN
 	std::error_code error;
 	for (const auto & entry : fs::directory_iterator (etagsPath, error))
 		if (entry.is_regular_file () && entry.path ().filename ().string () != etagName) return entry.path ();
-	return {};
+	return { };
 }
 
 void InitializeConfig (const fs::path & root, const std::string & intervalLine)
@@ -173,20 +171,17 @@ std::string MakeSubscriptionURL (const i2p::data::PrivateKeys & keys)
 class TestStorage : public i2p::client::AddressBookStorage
 {
 public:
-	std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash &) override
-	{
-		return nullptr;
-	}
-	void AddAddress (std::shared_ptr<const i2p::data::IdentityEx>) override {}
-	void RemoveAddress (const i2p::data::IdentHash &) override {}
-	void CleanUpCache () override {}
+	std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash &) override { return nullptr; }
+	void AddAddress (std::shared_ptr<const i2p::data::IdentityEx>) override { }
+	void RemoveAddress (const i2p::data::IdentHash &) override { }
+	void CleanUpCache () override { }
 	bool Init () override { return true; }
 	int Load (Addresses &) override { return -1; } // no index: m_IsLoaded stays false
 	int LoadLocal (Addresses &) override { return 0; }
 	int Save (const Addresses &) override { return 0; }
-	void SaveEtag (const i2p::data::IdentHash &, const std::string &, const std::string &) override {}
+	void SaveEtag (const i2p::data::IdentHash &, const std::string &, const std::string &) override { }
 	bool GetEtag (const i2p::data::IdentHash &, std::string &, std::string &) override { return false; }
-	void ResetEtags () override {}
+	void ResetEtags () override { }
 	bool LoadSubscriptionFetched (const i2p::data::IdentHash & subscription, uint64_t & fetchedAt) override
 	{
 		fetchedAt = 0;
@@ -291,14 +286,12 @@ void TestPersistenceAndGating (const fs::path & root)
 	{
 		i2p::client::AddressBook book;
 		book.Start ();
-		assert (book.AddAddressChecked ("Stats.I2P", Base64 (keys), false)
-			== i2p::client::AddressAddResult::Ok);
+		assert (book.AddAddressChecked ("Stats.I2P", Base64 (keys), false) == i2p::client::AddressAddResult::Ok);
 		std::string error;
 		assert (book.AddSubscription (mixedSubscription, error));
 		assert (error.empty ());
 
-		book.DownloadComplete (i2p::client::AddressBookDownloadResult::Updated, hash, "\"etag-1\"",
-			"last-modified-1");
+		book.DownloadComplete (i2p::client::AddressBookDownloadResult::Updated, hash, "\"etag-1\"", "last-modified-1");
 		assert (CountStagingFiles (storageRoot) == 0);
 		assert (CountStagingFiles (etagsPath) == 0);
 		const auto etagPath = etagsPath / (hashB32 + ".txt");
@@ -325,8 +318,7 @@ void TestPersistenceAndGating (const fs::path & root)
 
 		// A 304 keeps the stored validators and refresh cadence, resets the
 		// retry ladder and refreshes the successful fetch timestamp.
-		book.DownloadComplete (i2p::client::AddressBookDownloadResult::NotModified, hash, "\"ignored\"",
-			"ignored");
+		book.DownloadComplete (i2p::client::AddressBookDownloadResult::NotModified, hash, "\"ignored\"", "ignored");
 		uint64_t secondFetched = 0;
 		assert (book.GetSubscriptionLastFetched (hash, secondFetched) && secondFetched >= firstFetched);
 		etag.clear ();
@@ -341,8 +333,7 @@ void TestPersistenceAndGating (const fs::path & root)
 		uint64_t failedFetched = 0;
 		assert (book.GetSubscriptionLastFetched (hash, failedFetched) && failedFetched == secondFetched);
 		assert (i2p::client::AddressBookCadenceTestAccess::Retries (book) == 1);
-		book.DownloadComplete (i2p::client::AddressBookDownloadResult::NotModified, hash, "\"ignored\"",
-			"ignored");
+		book.DownloadComplete (i2p::client::AddressBookDownloadResult::NotModified, hash, "\"ignored\"", "ignored");
 		assert (i2p::client::AddressBookCadenceTestAccess::Retries (book) == 0);
 		book.Stop ();
 	}
@@ -538,8 +529,7 @@ void TestDownloadExceptionRearmsRetry (const fs::path & root)
 	while (std::chrono::steady_clock::now () < deadline)
 	{
 		service.poll ();
-		if (!AddressBookCadenceTestAccess::HasDownloading (book)
-			&& AddressBookCadenceTestAccess::Retries (book) == 1
+		if (!AddressBookCadenceTestAccess::HasDownloading (book) && AddressBookCadenceTestAccess::Retries (book) == 1
 			&& AddressBookCadenceTestAccess::TimerExpiry (book) - armedAt >= expectedRetry)
 			break;
 		std::this_thread::sleep_for (std::chrono::milliseconds (5));
@@ -569,8 +559,8 @@ void TestHttpsSubscriptionCancellation (const fs::path & root)
 	const auto dir = root / "https-cancellation";
 	fs::create_directories (dir);
 	auto keys = MakeKeys ();
-	const std::string url = "https://" + keys.GetPublic ()->GetIdentHash ().ToBase32 ()
-		+ ".b32.i2p/SECRETPATH?token=SECRET123";
+	const std::string url
+		= "https://" + keys.GetPublic ()->GetIdentHash ().ToBase32 () + ".b32.i2p/SECRETPATH?token=SECRET123";
 	InitializeSubscriptionConfig (dir, "addressbook.updateintervalhours = 12\n", { url });
 	i2p::fs::DetectDataDir (dir.string (), false);
 	auto & logger = i2p::log::Logger ();
@@ -619,8 +609,8 @@ void TestMetadataKeyedToOriginalIdentity (const fs::path & root)
 	i2p::fs::DetectDataDir (dir.string (), false);
 	AddressBook book;
 	book.Start ();
-	const auto scheduled = AddressBookCadenceTestAccess::ApplyDownload (book,
-		AddressBookDownloadResult::Updated, originalHash, "\"redirect-target-etag\"", "redirect-target-lm");
+	const auto scheduled = AddressBookCadenceTestAccess::ApplyDownload (
+		book, AddressBookDownloadResult::Updated, originalHash, "\"redirect-target-etag\"", "redirect-target-lm");
 	assert (scheduled.count () >= 1);
 	std::string etag, lastModified;
 	assert (book.GetEtag (originalHash, etag, lastModified));

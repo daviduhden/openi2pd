@@ -123,9 +123,9 @@ void TestSearchPages ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	i2p::client::AddressBook book (std::make_unique<FakeStorage> ());
 	for (int i = 0; i < 12; ++i)
-		assert (book.AddAddressChecked ("prefix" + std::to_string (i) + ".i2p", Base64 (key), false) ==
-			i2p::client::AddressAddResult::Ok);
-	auto first = book.Search ("PRE", 'u', 0, {});
+		assert (book.AddAddressChecked ("prefix" + std::to_string (i) + ".i2p", Base64 (key), false)
+			== i2p::client::AddressAddResult::Ok);
+	auto first = book.Search ("PRE", 'u', 0, { });
 	assert (first.entries.size () == 10 && first.next == first.entries.back ().first.name);
 	auto second = book.Search ("pre", 'u', first.revision, first.next);
 	assert (second.entries.size () == 2 && second.next.empty ());
@@ -133,21 +133,21 @@ void TestSearchPages ()
 	const auto unknown = book.Search ("pre", 'u', first.revision, "prefix-forged.i2p");
 	assert (!unknown.revision && !unknown.stale);
 	const auto label = key.GetPublic ()->GetIdentHash ().ToBase32 ();
-	auto aliases = book.ReverseLookup (label, 'a', first.revision, {});
+	auto aliases = book.ReverseLookup (label, 'a', first.revision, { });
 	assert (aliases.entries.size () == 10 && aliases.next == first.next);
 	auto tail = book.ReverseLookup (label, 'a', aliases.revision, aliases.next);
 	assert (tail.entries.size () == 2 && tail.next.empty ());
 	assert (tail.entries.front ().first.name > aliases.next);
-	assert (book.ReverseLookup (label, 'f', aliases.revision, {}).entries.empty ());
+	assert (book.ReverseLookup (label, 'f', aliases.revision, { }).entries.empty ());
 	assert (!book.ReverseLookup (label, 'f', aliases.revision, aliases.next).revision);
 	assert (!book.ReverseLookup (label, 'a', aliases.revision, "unknown.i2p").revision);
-	assert (!book.ReverseLookup (label + ".b32.i2p", 'a', 0, {}).revision);
+	assert (!book.ReverseLookup (label + ".b32.i2p", 'a', 0, { }).revision);
 	assert (book.RemoveAddress (aliases.next) == i2p::client::AddressBookMutationResult::Ok);
 	const auto staleAliases = book.ReverseLookup (label, 'a', aliases.revision, aliases.next);
 	assert (!staleAliases.revision && staleAliases.stale && staleAliases.entries.empty ());
 	const auto stale = book.Search ("pre", 'u', first.revision, first.next);
 	assert (!stale.revision && stale.stale && stale.entries.empty () && stale.next.empty ());
-	auto fresh = book.ReverseLookup (label, 'u', 0, {});
+	auto fresh = book.ReverseLookup (label, 'u', 0, { });
 	assert (fresh.entries.size () == 10 && fresh.next != aliases.next);
 	assert (book.ReverseLookup (label, 'u', fresh.revision, fresh.next).entries.size () == 1);
 	// A subscription update interleaved between read requests
@@ -155,21 +155,20 @@ void TestSearchPages ()
 	std::istringstream update ("prefix-feed.i2p=" + Base64 (key) + "\n");
 	assert (book.LoadHostsFromStream (std::move (update), true, "source.i2p"));
 	assert (book.Search ("pre", 'u', fresh.revision, fresh.next).stale);
-	const auto feeds = book.Search ("pre", 'f', 0, {});
+	const auto feeds = book.Search ("pre", 'f', 0, { });
 	assert (feeds.revision && feeds.entries.size () == 1 && feeds.entries.front ().second);
 	assert (feeds.entries.front ().first.name == "prefix-feed.i2p");
-	const auto unknowns = book.Search ("pre", 'u', 0, {});
+	const auto unknowns = book.Search ("pre", 'u', 0, { });
 	assert (unknowns.revision == feeds.revision && unknowns.entries.size () == 10);
 	for (const auto & row : unknowns.entries) assert (!row.second);
 	// Sparse origins can have an empty first scan. Its continuation
 	// points to an actual key without the selected origin.
 	std::string batch;
 	const auto identity = Base64 (key);
-	for (int i = 0; i < 256; ++i)
-		batch += "scan" + std::to_string (i) + ".i2p=" + identity + "\n";
+	for (int i = 0; i < 256; ++i) batch += "scan" + std::to_string (i) + ".i2p=" + identity + "\n";
 	assert (book.LoadHostsFromStream (std::istringstream (batch), true));
 	assert (book.LoadHostsFromStream (std::istringstream ("scanz.i2p=" + identity + "\n"), true, "source.i2p"));
-	const auto sparse = book.Search ("scan", 'f', 0, {});
+	const auto sparse = book.Search ("scan", 'f', 0, { });
 	assert (sparse.revision && sparse.entries.empty () && !sparse.next.empty ());
 	const auto match = book.Search ("scan", 'f', sparse.revision, sparse.next);
 	assert (match.revision == sparse.revision && match.next.empty () && match.entries.size () == 1);
@@ -197,10 +196,10 @@ void TestAddReplaceRemove ()
 	auto entries = book.GetEntries (10);
 	assert (entries.size () == 1 && entries[0].name == "site.i2p");
 	assert (!entries[0].blinded);
-	auto page = book.Search ("SiT", 'a', 0, {});
+	auto page = book.Search ("SiT", 'a', 0, { });
 	assert (page.revision && page.entries.size () == 1 && page.entries[0].first.name == "site.i2p");
 	assert (!page.entries[0].second && page.next.empty ());
-	assert (book.Search ("", 'f', page.revision, {}).entries.empty ());
+	assert (book.Search ("", 'f', page.revision, { }).entries.empty ());
 	assert (!book.Search ("", 'a', 0, "site.i2p").revision);
 
 	// Same destination is a no-op; a different destination requires
@@ -210,9 +209,9 @@ void TestAddReplaceRemove ()
 	assert (fake->saveCount == 1);
 	assert (book.AddAddress ("site.i2p", Base64 (keyB), true) == Result::Ok);
 	assert (fake->saveCount == 2);
-	assert (!book.Search ("", 'a', page.revision, {}).revision);
-	assert (book.ReverseLookup (hashA.ToBase32 (), 'a', 0, {}).entries.empty ());
-	assert (book.ReverseLookup (hashB.ToBase32 (), 'a', 0, {}).entries.size () == 1);
+	assert (!book.Search ("", 'a', page.revision, { }).revision);
+	assert (book.ReverseLookup (hashA.ToBase32 (), 'a', 0, { }).entries.empty ());
+	assert (book.ReverseLookup (hashB.ToBase32 (), 'a', 0, { }).entries.size () == 1);
 	assert (book.AddAddressChecked ("site.i2p", Base64 (keyA), true, page.revision)
 		== i2p::client::AddressAddResult::Unavailable);
 	assert (book.FindAddress ("site.i2p")->identHash == hashB);
@@ -363,8 +362,9 @@ void TestReviewedImport ()
 	assert (book.PreviewHosts ("one", "old.i2p=" + Base64 (a) + "#!action=delete").ticket.empty ());
 	assert (book.PreviewHosts ("one", text + "broken.i2p=malformed").ticket.empty ());
 	assert (book.PreviewHosts ("one", text + '\0').ticket.empty ());
-	const auto accepted = book.PreviewHosts ("one", "# source\n" + text + text +
-		"old.i2p=" + Base64 (b) + "\nblocked.i2p=" + Base64 (b) + "\nNew.i2p=" + Base64 (b));
+	const auto accepted = book.PreviewHosts ("one",
+		"# source\n" + text + text + "old.i2p=" + Base64 (b) + "\nblocked.i2p=" + Base64 (b)
+			+ "\nNew.i2p=" + Base64 (b));
 	assert (accepted.ticket.size () == 32 && accepted.records == 1 && accepted.duplicates == 1);
 	assert (accepted.conflicts == 2 && accepted.blocked == 1);
 	assert (!book.FindAddress ("new.i2p") && !book.FindAddress ("blocked.i2p"));
@@ -455,11 +455,10 @@ void TestConflictResolution ()
 	AddressBook book (std::move (storage));
 
 	// A feed-supplied entry has a persisted origin that dismissal must keep.
-	assert (book.LoadHostsFromStream (
-		std::istringstream ("feedname.i2p=" + Base64 (local) + "\n"), true, "feed.i2p"));
+	assert (book.LoadHostsFromStream (std::istringstream ("feedname.i2p=" + Base64 (local) + "\n"), true, "feed.i2p"));
 	assert (book.FindAddress ("feedname.i2p")->identHash == localHash);
-	assert (book.LoadHostsFromStream (
-		std::istringstream ("feedname.i2p=" + Base64 (remote) + "\n"), true, "other.i2p"));
+	assert (
+		book.LoadHostsFromStream (std::istringstream ("feedname.i2p=" + Base64 (remote) + "\n"), true, "other.i2p"));
 	auto page = book.GetConflicts (10);
 	assert (page.revision && page.entries.size () == 1);
 	const auto & row = page.entries.front ();
@@ -470,8 +469,9 @@ void TestConflictResolution ()
 
 	// Stale, zero and wrong-offer resolutions refuse without mutation.
 	assert (book.ResolveConflict ("feedname.i2p", remoteLabel, 0, false) == Result::Unavailable);
-	assert (book.ResolveConflict ("feedname.i2p", wrong.GetPublic ()->GetIdentHash ().ToBase32 (),
-				initialRevision, false) == Result::NotFound);
+	assert (
+		book.ResolveConflict ("feedname.i2p", wrong.GetPublic ()->GetIdentHash ().ToBase32 (), initialRevision, false)
+		== Result::NotFound);
 	assert (book.ResolveConflict ("missing.i2p", remoteLabel, initialRevision, false) == Result::NotFound);
 	assert (book.ResolveConflict ("bad name", remoteLabel, initialRevision, false) == Result::InvalidName);
 
@@ -490,7 +490,7 @@ void TestConflictResolution ()
 	assert (book.GetDeletedHosts (10).empty ());
 	assert (book.GetConflicts (10).entries.empty ());
 	assert (fake->conflictRows.empty ());
-	const auto feed = book.Search ("feedname", 'f', 0, {});
+	const auto feed = book.Search ("feedname", 'f', 0, { });
 	assert (feed.revision && feed.entries.size () == 1);
 	assert (book.LoadHostsFromStream (
 		std::istringstream ("feedname.i2p=" + Base64 (local) + "#!action=delete\n"), true, "feed.i2p"));
@@ -503,8 +503,8 @@ void TestConflictResolution ()
 	const auto adoptLocalHash = adoptLocal.GetPublic ()->GetIdentHash ();
 	const auto adoptRemoteHash = adoptRemote.GetPublic ()->GetIdentHash ();
 	assert (book.AddAddress ("pick.i2p", Base64 (adoptLocal), false) == Result::Ok);
-	assert (book.LoadHostsFromStream (
-		std::istringstream ("pick.i2p=" + Base64 (adoptRemote) + "\n"), true, "offer.i2p"));
+	assert (
+		book.LoadHostsFromStream (std::istringstream ("pick.i2p=" + Base64 (adoptRemote) + "\n"), true, "offer.i2p"));
 	page = book.GetConflicts (10);
 	assert (page.revision && page.entries.size () == 1);
 	assert (book.ResolveConflict ("pick.i2p", adoptRemoteHash.ToBase32 (), page.revision, true) == Result::Ok);
@@ -512,7 +512,7 @@ void TestConflictResolution ()
 	assert (fake->identities.contains (adoptRemoteHash));
 	assert (!fake->identities.contains (adoptLocalHash));
 	assert (book.GetConflicts (10).entries.empty ());
-	assert (book.Search ("pick", 'f', 0, {}).entries.empty ());
+	assert (book.Search ("pick", 'f', 0, { }).entries.empty ());
 
 	// Adopt succeeds after the binding/index commit even when the sidecar
 	// replacement fails.
@@ -524,8 +524,9 @@ void TestConflictResolution ()
 	page = book.GetConflicts (10);
 	assert (page.entries.size () == 1);
 	fake->refuseConflictSave = true;
-	assert (book.ResolveConflict ("sidecar.i2p", sidecarRemote.GetPublic ()->GetIdentHash ().ToBase32 (),
-				page.revision, true) == Result::Ok);
+	assert (book.ResolveConflict (
+				"sidecar.i2p", sidecarRemote.GetPublic ()->GetIdentHash ().ToBase32 (), page.revision, true)
+		== Result::Ok);
 	assert (book.FindAddress ("sidecar.i2p")->identHash == sidecarRemote.GetPublic ()->GetIdentHash ());
 	assert (book.GetConflicts (10).entries.empty ());
 	fake->refuseConflictSave = false;
@@ -536,13 +537,13 @@ void TestConflictResolution ()
 	const auto failureLocalHash = failureLocal.GetPublic ()->GetIdentHash ();
 	const auto failureRemoteHash = failureRemote.GetPublic ()->GetIdentHash ();
 	assert (book.AddAddress ("fail.i2p", Base64 (failureLocal), false) == Result::Ok);
-	assert (book.LoadHostsFromStream (
-		std::istringstream ("fail.i2p=" + Base64 (failureRemote) + "\n"), true, "offer.i2p"));
+	assert (
+		book.LoadHostsFromStream (std::istringstream ("fail.i2p=" + Base64 (failureRemote) + "\n"), true, "offer.i2p"));
 	page = book.GetConflicts (10);
 	assert (page.entries.size () == 1);
 	fake->refuseSave = true;
-	assert (book.ResolveConflict ("fail.i2p", failureRemoteHash.ToBase32 (), page.revision, true)
-		== Result::Unavailable);
+	assert (
+		book.ResolveConflict ("fail.i2p", failureRemoteHash.ToBase32 (), page.revision, true) == Result::Unavailable);
 	fake->refuseSave = false;
 	assert (book.FindAddress ("fail.i2p")->identHash == failureLocalHash);
 	assert (!fake->identities.contains (failureRemoteHash));
@@ -555,8 +556,8 @@ void TestConflictResolution ()
 	const auto pruneLocal = keys ();
 	const auto pruneRemote = keys ();
 	assert (book.AddAddress ("prune.i2p", Base64 (pruneLocal), false) == Result::Ok);
-	assert (book.LoadHostsFromStream (
-		std::istringstream ("prune.i2p=" + Base64 (pruneRemote) + "\n"), true, "offer.i2p"));
+	assert (
+		book.LoadHostsFromStream (std::istringstream ("prune.i2p=" + Base64 (pruneRemote) + "\n"), true, "offer.i2p"));
 	assert (book.GetConflicts (10).entries.size () == 1);
 	assert (book.RemoveAddress ("prune.i2p") == Result::Ok);
 	assert (book.GetConflicts (10).entries.empty ());
@@ -566,8 +567,8 @@ void TestConflictResolution ()
 	const auto blockLocal = keys ();
 	const auto blockRemote = keys ();
 	assert (book.AddAddress ("block.i2p", Base64 (blockLocal), false) == Result::Ok);
-	assert (book.LoadHostsFromStream (
-		std::istringstream ("block.i2p=" + Base64 (blockRemote) + "\n"), true, "offer.i2p"));
+	assert (
+		book.LoadHostsFromStream (std::istringstream ("block.i2p=" + Base64 (blockRemote) + "\n"), true, "offer.i2p"));
 	assert (book.GetConflicts (10).entries.size () == 1);
 	assert (book.BlockAddress ("block.i2p") == Result::Ok);
 	assert (book.GetConflicts (10).entries.empty ());

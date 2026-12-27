@@ -252,8 +252,8 @@ namespace client
 	/// Resolve a single Location value against the current source. The
 	/// caller passes how many redirects were already followed; the sixth
 	/// redirect is refused. Errors never echo the Location or URL path.
-	bool ResolveSubscriptionRedirect (std::string_view currentUrl, std::string_view location,
-		size_t redirectsFollowed, std::string & nextUrl, std::string & error);
+	bool ResolveSubscriptionRedirect (std::string_view currentUrl, std::string_view location, size_t redirectsFollowed,
+		std::string & nextUrl, std::string & error);
 	SubscriptionResponseAction ClassifySubscriptionResponse (unsigned status) noexcept;
 
 	/// Build the subscription HTTPS client context: TLS 1.2 minimum,
@@ -261,8 +261,7 @@ namespace client
 	/// optional bounded operator anchors from &lt;certsdir&gt;/ssl. Returns
 	/// false when the system store or operator directory is unsafe or
 	/// malformed. The context is never a cleartext fallback.
-	bool CreateSubscriptionTLSContext (std::shared_ptr<boost::asio::ssl::context> & context,
-		std::string & error);
+	bool CreateSubscriptionTLSContext (std::shared_ptr<boost::asio::ssl::context> & context, std::string & error);
 	/// Install SNI and hostname verification for one .i2p peer.
 	bool ConfigureSubscriptionTLSHost (SSL * ssl, std::string_view host);
 
@@ -304,7 +303,15 @@ namespace client
 	/// Typed review rows omit key material and raw signed lines.
 	enum class HostActionType : uint8_t
 	{
-		Add, Update, AddDestination, AddName, AddSubdomain, ChangeDestination, ChangeName, Remove, RemoveAll
+		Add,
+		Update,
+		AddDestination,
+		AddName,
+		AddSubdomain,
+		ChangeDestination,
+		ChangeName,
+		Remove,
+		RemoveAll
 	};
 
 	struct PendingHostAction
@@ -402,7 +409,7 @@ namespace client
 		typedef std::map<std::string, std::shared_ptr<Address>, std::less<>> Addresses;
 		/// This layer owns full identities outside public storage.
 		using Personal = std::map<std::string, std::shared_ptr<const i2p::data::IdentityEx>, std::less<>>;
-		virtual std::optional<Personal> LoadPrivate () { return Personal {}; }
+		virtual std::optional<Personal> LoadPrivate () { return Personal { }; }
 		virtual bool SavePrivate (const Personal &) { return false; }
 
 		virtual ~AddressBookStorage () { };
@@ -583,7 +590,7 @@ namespace client
 			/// Only a superseded revision may restart a read.
 			/// Invalid input and unavailable storage stay terminal.
 			bool stale = false;
-			static Page Stale () { return { 0, {}, {}, true }; }
+			static Page Stale () { return { 0, { }, { }, true }; }
 		};
 		/// Prefix search never starts a resolver. The flag records
 		/// subscription provenance, not proof of authorship.
@@ -647,8 +654,8 @@ namespace client
 		/// Require the current nonzero revision. Empty text erases
 		/// the note. Text must be safe single-line UTF-8 up to
 		/// 255 bytes. Successful edits invalidate all book cursors.
-		AddressBookMutationResult SetNote (std::string_view name, std::string_view label,
-			uint64_t revision, std::string_view text);
+		AddressBookMutationResult SetNote (
+			std::string_view name, std::string_view label, uint64_t revision, std::string_view text);
 		static bool ValidNote (std::string_view text);
 		std::vector<AddressBookEntry> GetEntries (size_t limit);
 		/// Absolute position zero is the sole active destination.
@@ -675,15 +682,15 @@ namespace client
 		/// the row; dismiss only removes the row and never writes a
 		/// tombstone, binding or origin. Stale revisions return
 		/// Unavailable; missing rows return NotFound.
-		AddressBookMutationResult ResolveConflict (std::string_view name, std::string_view offered,
-			uint64_t revision, bool adopt);
+		AddressBookMutationResult ResolveConflict (
+			std::string_view name, std::string_view offered, uint64_t revision, bool adopt);
 		// Administrative add. The rejected destination value is never logged;
 		// only the reason and the name are. AddAddress() keeps the historical
 		// AddressBookMutationResult contract for the existing callers and is
 		// equivalent to AddAddressChecked(); replace=false never touches an
 		// existing entry and reports Exists instead.
-		AddressAddResult AddAddressChecked (std::string_view name, std::string_view destination, bool replace,
-			uint64_t revision = 0);
+		AddressAddResult AddAddressChecked (
+			std::string_view name, std::string_view destination, bool replace, uint64_t revision = 0);
 		AddressBookMutationResult AddAddress (std::string_view name, std::string_view destination, bool replace);
 		AddressBookMutationResult RemoveAddress (std::string_view name);
 		// Diagnostics only: number of live negative-cache entries. It never
@@ -801,14 +808,13 @@ namespace client
 			std::string source;
 		};
 		bool AddMergeConflictLocked (const std::string & name,
-			const std::shared_ptr<const i2p::data::IdentityEx> & identity,
-			std::string_view source, bool & capacityWarned);
+			const std::shared_ptr<const i2p::data::IdentityEx> & identity, std::string_view source,
+			bool & capacityWarned);
 		bool PruneMergeConflictsLocked ();
 		bool SaveMergeConflictsLocked ();
 		void PruneAndPersistMergeConflictsLocked ();
 		AddressAddResult AddAddressCheckedLocked (const std::string & key,
-			const std::shared_ptr<const i2p::data::IdentityEx> & identity,
-			bool replace, uint64_t revision);
+			const std::shared_ptr<const i2p::data::IdentityEx> & identity, bool replace, uint64_t revision);
 
 		static bool IsValidDeletedPattern (std::string_view pattern);
 		static bool MatchesDeletedPattern (std::string_view pattern, std::string_view name);
@@ -831,8 +837,7 @@ namespace client
 		// runs from Start() (off the io_context); successful downloads update
 		// the cache on the worker thread before posting the next timer.
 		void RefreshSubscriptionFetchCache ();
-		void RememberSubscriptionFetch (
-			const i2p::data::IdentHash & subscription, uint64_t fetchedAt, bool persisted);
+		void RememberSubscriptionFetch (const i2p::data::IdentHash & subscription, uint64_t fetchedAt, bool persisted);
 		// Returns the next delay in seconds. Sets dueNow when a known source is
 		// due or a forced refresh is pending; unresolved identities and missing
 		// timestamps contribute the configured interval/backoff instead of a
@@ -841,14 +846,12 @@ namespace client
 		// Applies one download result, updates metadata/cache and returns the
 		// delay to arm. DownloadComplete() posts that delay to the io_context.
 		std::chrono::seconds ApplyDownloadResult (AddressBookDownloadResult result,
-			const i2p::data::IdentHash & subscription, const std::string & etag,
-			const std::string & lastModified);
+			const i2p::data::IdentHash & subscription, const std::string & etag, const std::string & lastModified);
 		// Pure selection helper used by HandleSubscriptionsUpdateTimer:
 		// forced URLs take precedence over bootstrap/default and due sources.
 		std::shared_ptr<AddressBookSubscription> SelectSubscriptionForUpdate (
-			const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions,
-			const std::string & forcedURL, bool bootstrap, const std::string & defaultSubURL,
-			std::chrono::seconds & nextDelay, bool & waitingForDue);
+			const std::vector<std::shared_ptr<AddressBookSubscription>> & subscriptions, const std::string & forcedURL,
+			bool bootstrap, const std::string & defaultSubURL, std::chrono::seconds & nextDelay, bool & waitingForDue);
 
 		void StartLookups ();
 		void StopLookups ();

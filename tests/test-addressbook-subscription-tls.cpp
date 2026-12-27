@@ -65,9 +65,8 @@ void AddExtension (X509 * cert, int nid, std::string value)
 	assert (extension && X509_add_ext (cert, extension.get (), -1) == 1);
 }
 
-Cert MakeCert (const std::string & commonName, EVP_PKEY * subjectKey, X509 * issuerCert,
-	EVP_PKEY * issuerKey, long notBeforeOffset, long notAfterOffset, bool isCA, long serial,
-	const std::string & dnsName = {})
+Cert MakeCert (const std::string & commonName, EVP_PKEY * subjectKey, X509 * issuerCert, EVP_PKEY * issuerKey,
+	long notBeforeOffset, long notAfterOffset, bool isCA, long serial, const std::string & dnsName = { })
 {
 	Cert cert (X509_new (), X509_free);
 	assert (cert && X509_set_version (cert.get (), 2) == 1);
@@ -77,13 +76,12 @@ Cert MakeCert (const std::string & commonName, EVP_PKEY * subjectKey, X509 * iss
 	assert (X509_set_pubkey (cert.get (), subjectKey) == 1);
 	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
 	assert (name);
-	assert (X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC,
-				reinterpret_cast<const unsigned char *> (commonName.data ()),
-				static_cast<int> (commonName.size ()), -1, 0)
+	assert (
+		X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC,
+			reinterpret_cast<const unsigned char *> (commonName.data ()), static_cast<int> (commonName.size ()), -1, 0)
 		== 1);
 	assert (X509_set_subject_name (cert.get (), name.get ()) == 1);
-	assert (X509_set_issuer_name (cert.get (), issuerCert ? X509_get_subject_name (issuerCert) : name.get ())
-		== 1);
+	assert (X509_set_issuer_name (cert.get (), issuerCert ? X509_get_subject_name (issuerCert) : name.get ()) == 1);
 	if (isCA)
 	{
 		AddExtension (cert.get (), NID_basic_constraints, "critical,CA:TRUE");
@@ -331,8 +329,7 @@ void TestTrustDirectorySafety (const Cert & ca, const Cert & expiredLeaf)
 	{
 		reset ();
 		std::string oversized = caPem;
-		oversized.append (
-			i2p::client::MAX_SUBSCRIPTION_TLS_TRUST_FILE_BYTES + 1 - oversized.size (), ' ');
+		oversized.append (i2p::client::MAX_SUBSCRIPTION_TLS_TRUST_FILE_BYTES + 1 - oversized.size (), ' ');
 		WriteText (sslDir / "large.pem", oversized);
 		expectRejected ();
 	}
@@ -341,8 +338,7 @@ void TestTrustDirectorySafety (const Cert & ca, const Cert & expiredLeaf)
 		WriteText (sslDir / "ca.crt", caPem);
 		std::string padded = caPem;
 		padded.append (i2p::client::MAX_SUBSCRIPTION_TLS_TRUST_FILE_BYTES - caPem.size (), ' ');
-		for (size_t i = 0; i < 5; ++i)
-			WriteText (sslDir / ("anchor" + std::to_string (i) + ".pem"), padded);
+		for (size_t i = 0; i < 5; ++i) WriteText (sslDir / ("anchor" + std::to_string (i) + ".pem"), padded);
 		expectRejected ();
 	}
 	{
@@ -400,11 +396,10 @@ int main ()
 	Cert leafFuture
 		= MakeCert ("stats.i2p", leafKey.get (), ca.get (), caKey.get (), 3600, 7200, false, 4, "stats.i2p");
 	Key otherCaKey = GenerateKey ();
-	Cert otherCa = MakeCert (
-		"OpenI2PD other test CA", otherCaKey.get (), nullptr, nullptr, -86400, 86400, true, 5);
+	Cert otherCa = MakeCert ("OpenI2PD other test CA", otherCaKey.get (), nullptr, nullptr, -86400, 86400, true, 5);
 
-	TestValidAnchorAndHandshake (ca, caKey.get (), leaf, leafKey.get (), leafExpired, leafFuture, otherCa,
-		otherCaKey.get ());
+	TestValidAnchorAndHandshake (
+		ca, caKey.get (), leaf, leafKey.get (), leafExpired, leafFuture, otherCa, otherCaKey.get ());
 	TestTrustDirectorySafety (ca, leafExpired);
 	return 0;
 }

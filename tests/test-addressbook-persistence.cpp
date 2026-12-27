@@ -241,13 +241,13 @@ int main ()
 		// A conflicting subscription offer stores only sanitized source host
 		// metadata and atomically replaces the conflict sidecar.
 		std::istringstream conflictOffer ("artifact.i2p=" + Base64 (conflictKeys) + "\n");
-		assert (book.LoadHostsFromStream (std::move (conflictOffer), true,
-			"https://user:secret@Feed.Example.I2P:8443/hosts?token=1"));
+		assert (book.LoadHostsFromStream (
+			std::move (conflictOffer), true, "https://user:secret@Feed.Example.I2P:8443/hosts?token=1"));
 		assert (!fs::is_symlink (conflictsPath));
 		const auto conflicts = ReadFile (conflictsPath);
 		assert (conflicts.starts_with (i2p::data::MERGE_CONFLICTS_HEADER));
-		assert (conflicts.find ("artifact.i2p\t" + Base64 (conflictKeys) + "\tfeed.example.i2p\n")
-			!= std::string::npos);
+		assert (
+			conflicts.find ("artifact.i2p\t" + Base64 (conflictKeys) + "\tfeed.example.i2p\n") != std::string::npos);
 		assert (conflicts.find ("secret") == std::string::npos);
 		assert (conflicts.find ("token") == std::string::npos);
 		assert (conflicts.find ("/hosts") == std::string::npos);
@@ -285,8 +285,8 @@ int main ()
 		assert (conflictPage.entries.front ().current == b32);
 		assert (conflictPage.entries.front ().offeredSource == "feed.example.i2p");
 		assert (conflictPage.entries.front ().currentSource.empty ());
-		assert (book.ResolveConflict ("artifact.i2p",
-					conflictKeys.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, false)
+		assert (book.ResolveConflict ("artifact.i2p", conflictKeys.GetPublic ()->GetIdentHash ().ToBase32 (),
+					conflictPage.revision, false)
 			== i2p::client::AddressBookMutationResult::Ok);
 		assert (book.GetConflicts (10).entries.empty ());
 		auto deleted = book.GetDeletedHosts (10);
@@ -343,20 +343,20 @@ int main ()
 			std::istringstream ("multi.i2p=" + Base64 (conflictOffer) + "\n"), true, "offer.i2p"));
 		const auto conflictPage = book.GetConflicts (10);
 		assert (conflictPage.revision && conflictPage.entries.size () == 1);
-		assert (book.ResolveConflict ("multi.i2p",
-					conflictOffer.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, true)
+		assert (book.ResolveConflict (
+					"multi.i2p", conflictOffer.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, true)
 			== Result::Exists);
 		assert (book.FindAddress ("multi.i2p")->ToBase32 () == b32);
 		assert (book.GetConflicts (10).entries.size () == 1);
-		assert (book.ResolveConflict ("multi.i2p",
-					conflictOffer.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, false)
+		assert (book.ResolveConflict (
+					"multi.i2p", conflictOffer.GetPublic ()->GetIdentHash ().ToBase32 (), conflictPage.revision, false)
 			== Result::Ok);
 		assert (book.GetConflicts (10).entries.empty ());
 		const auto empty = book.GetNote ("multi.i2p", b32, 0);
 		assert (empty && empty->text.empty () && empty->revision);
 		assert (book.SetNote ("multi.i2p", b32, 0, note) == Result::Unavailable);
 		assert (book.SetNote ("multi.i2p", b32, empty->revision, note) == Result::Ok);
-		assert (book.SetNote ("multi.i2p", b32, empty->revision, {}) == Result::Unavailable);
+		assert (book.SetNote ("multi.i2p", b32, empty->revision, { }) == Result::Unavailable);
 		assert (!book.GetNote ("multi.i2p", b32, empty->revision));
 		assert (ReadFile (notes).find (note) != std::string::npos);
 		assert (ReadFile (indexPath).find (note) == std::string::npos);
@@ -390,14 +390,14 @@ int main ()
 		const auto shared = book.GetNote ("artifact.i2p", b32, saved->revision);
 		assert (shared && shared->text.empty ());
 		assert (book.ValidNote (std::string (255, 'x')) && !book.ValidNote (std::string (256, 'x')));
-		for (const auto invalid : { "\n", "\x1b", "\xc0\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80",
-			"\xe2\x80\xae", "\xc2\x80", "\xe4\xb8" })
+		for (const auto invalid :
+			{ "\n", "\x1b", "\xc0\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xe2\x80\xae", "\xc2\x80", "\xe4\xb8" })
 			assert (book.SetNote ("multi.i2p", b32, saved->revision, invalid) == Result::InvalidDestination);
-		const auto aliases = book.ReverseLookup (choice, 'a', 0, {});
+		const auto aliases = book.ReverseLookup (choice, 'a', 0, { });
 		assert (aliases.entries.size () == 1 && aliases.entries.front ().first.name == "multi.i2p");
 		const auto previous = book.FindAddress ("multi.i2p");
 		assert (book.SelectPrimary ("multi.i2p", b32, choice) == Result::Ok);
-		assert (!book.ReverseLookup (choice, 'a', aliases.revision, {}).revision);
+		assert (!book.ReverseLookup (choice, 'a', aliases.revision, { }).revision);
 		assert (previous && previous->ToBase32 () == b32);
 		assert (book.RemoveAlternative ("multi.i2p", b32, choice) == Result::Exists);
 		book.Stop ();
@@ -406,15 +406,15 @@ int main ()
 		i2p::client::AddressBook book;
 		book.Start ();
 		assert (book.FindAddress ("multi.i2p")->ToBase32 () == choice);
-		const auto aliases = book.ReverseLookup (b32, 'a', 0, {});
+		const auto aliases = book.ReverseLookup (b32, 'a', 0, { });
 		assert (aliases.revision && !aliases.entries.empty ());
 		const auto inactive = book.GetNote ("multi.i2p", b32, aliases.revision);
 		assert (inactive && inactive->text == note);
 		assert (book.RemoveAlternative ("multi.i2p", choice, b32) == Result::Ok);
 		assert (!book.GetNote ("multi.i2p", b32, 0));
 		assert (ReadFile (notes).find (note) == std::string::npos);
-		assert (!book.ReverseLookup (b32, 'a', aliases.revision, {}).revision);
-		for (const auto & entry : book.ReverseLookup (b32, 'a', 0, {}).entries)
+		assert (!book.ReverseLookup (b32, 'a', aliases.revision, { }).revision);
+		for (const auto & entry : book.ReverseLookup (b32, 'a', 0, { }).entries)
 			assert (entry.first.name != "multi.i2p");
 		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 1);
 		assert (fs::exists (identityPath));
@@ -447,7 +447,7 @@ int main ()
 		assert (detail && book.SetNote ("single.i2p", choice, detail->revision, note) == Result::Ok);
 		detail = book.GetNote ("single.i2p", choice, 0);
 		assert (detail && detail->text == note);
-		assert (book.SetNote ("single.i2p", choice, detail->revision, {}) == Result::Ok);
+		assert (book.SetNote ("single.i2p", choice, detail->revision, { }) == Result::Ok);
 		assert (ReadFile (notes).find (note) == std::string::npos);
 		book.Stop ();
 	}
@@ -458,7 +458,7 @@ int main ()
 	{
 		i2p::client::AddressBook book;
 		book.Start ();
-		const auto first = book.SearchPrivate ("", 0, {});
+		const auto first = book.SearchPrivate ("", 0, { });
 		assert (first.revision && first.entries.empty ());
 		assert (!book.PutPrivate ("single.i2p", destination, first.revision, false));
 		assert (book.PutPrivate ("single.i2p", destination, first.revision, true));
@@ -466,7 +466,7 @@ int main ()
 		assert (book.GetAddress ("single.i2p")->ToBase32 () == choice);
 		assert (book.GetTunnelAddress ("SINGLE.i2p.alt")->ToBase32 () == b32);
 		assert (!book.GetAddress ("private.i2p"));
-		const auto next = book.SearchPrivate ("", 0, {});
+		const auto next = book.SearchPrivate ("", 0, { });
 		assert (next.entries.size () == 1 && next.entries.front ().second);
 		assert (book.PutPrivate ("private.i2p", destination, next.revision, false));
 		const auto stale = book.SearchPrivate ("", next.revision, "single.i2p");
@@ -487,12 +487,12 @@ int main ()
 		book.Start ();
 		assert (book.GetTunnelAddress ("www.private.i2p")->ToBase32 () == b32);
 		assert (book.GetTunnelAddress ("single.i2p")->ToBase32 () == b32);
-		const auto page = book.SearchPrivate ("single", 0, {});
+		const auto page = book.SearchPrivate ("single", 0, { });
 		assert (!book.RemovePrivate ("single.i2p", page.revision, false));
 		assert (book.AddAddress ("private.i2p", Base64 (alternate), false) == Result::Ok);
 		assert (!book.RemovePrivate ("single.i2p", page.revision, true));
 		assert (book.GetTunnelAddress ("private.i2p")->ToBase32 () == b32);
-		assert (book.RemovePrivate ("single.i2p", book.SearchPrivate ("", 0, {}).revision, true));
+		assert (book.RemovePrivate ("single.i2p", book.SearchPrivate ("", 0, { }).revision, true));
 		assert (book.GetTunnelAddress ("single.i2p")->ToBase32 () == choice);
 		book.Stop ();
 	}
@@ -501,7 +501,7 @@ int main ()
 	{
 		i2p::client::AddressBook book;
 		book.Start ();
-		assert (!book.SearchPrivate ("", 0, {}).revision);
+		assert (!book.SearchPrivate ("", 0, { }).revision);
 		assert (!book.GetTunnelAddress ("private.i2p"));
 		assert (book.GetAddress ("private.i2p")->ToBase32 () == choice);
 		book.Stop ();
@@ -514,7 +514,7 @@ int main ()
 	{
 		i2p::client::AddressBook book;
 		book.Start ();
-		const auto page = book.Search ("single", 'a', 0, {});
+		const auto page = book.Search ("single", 'a', 0, { });
 		assert (page.revision && !page.entries.empty ());
 		assert (!book.GetNote ("single.i2p", choice, page.revision));
 		assert (book.SetNote ("single.i2p", choice, page.revision, note) == Result::Unavailable);
@@ -533,28 +533,27 @@ int main ()
 	{
 		i2p::client::AddressBook book;
 		book.Start ();
-		assert (book.AddAddressChecked ("Stats.I2P", subscriptionDest, false)
-			== i2p::client::AddressAddResult::Ok);
+		assert (book.AddAddressChecked ("Stats.I2P", subscriptionDest, false) == i2p::client::AddressAddResult::Ok);
 		const auto initialSubscriptions = book.GetSubscriptions (4);
 		std::string error;
 		assert (book.AddSubscription (mixedSubscription, error));
 		assert (error.empty ());
 		const auto subscriptions = book.GetSubscriptions (4);
-		assert (subscriptions.size () == initialSubscriptions.size () + 1
-			&& subscriptions.back () == mixedSubscription);
+		assert (
+			subscriptions.size () == initialSubscriptions.size () + 1 && subscriptions.back () == mixedSubscription);
 		i2p::http::URL parsed (mixedSubscription);
 		assert (parsed.host == "STATS.I2P");
 		const auto resolved = book.GetAddress (parsed.host);
 		assert (resolved && resolved->IsIdentHash () && resolved->identHash == subscriptionHash);
 		const auto etagPath = etagsPath / (subscriptionHash.ToBase32 () + ".txt");
-		book.DownloadComplete (i2p::client::AddressBookDownloadResult::Updated, resolved->identHash,
-			"\"etag-mixed\"", "last-mod-mixed");
+		book.DownloadComplete (
+			i2p::client::AddressBookDownloadResult::Updated, resolved->identHash, "\"etag-mixed\"", "last-mod-mixed");
 		assert (ReadFile (etagPath) == "\"etag-mixed\"\nlast-mod-mixed\n");
 		std::string etag, lastModified;
 		assert (book.GetEtag (subscriptionHash, etag, lastModified));
 		assert (etag == "\"etag-mixed\"" && lastModified == "last-mod-mixed");
-		book.DownloadComplete (i2p::client::AddressBookDownloadResult::NotModified, resolved->identHash,
-			"\"ignored\"", "ignored");
+		book.DownloadComplete (
+			i2p::client::AddressBookDownloadResult::NotModified, resolved->identHash, "\"ignored\"", "ignored");
 		etag.clear ();
 		lastModified.clear ();
 		assert (book.GetEtag (subscriptionHash, etag, lastModified));
