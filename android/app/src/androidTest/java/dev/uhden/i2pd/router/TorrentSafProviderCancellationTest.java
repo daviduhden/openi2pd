@@ -44,8 +44,7 @@ public final class TorrentSafProviderCancellationTest {
         TorrentSafFixtureProvider provider = provider();
         android.net.Uri document = DocumentsContract.buildDocumentUri(
                 TorrentSafFixtureProvider.AUTHORITY, TorrentSafFixtureProvider.PART_ONE);
-        for (int mode : new int[] {
-                     TorrentSafFixtureProvider.QUERY_THROWS,
+        for (int mode : new int[] {TorrentSafFixtureProvider.QUERY_THROWS,
                      TorrentSafFixtureProvider.QUERY_NULL}) {
             provider.configure(mode, "open");
             // The descriptor path still succeeds in this fault mode.
@@ -53,10 +52,11 @@ public final class TorrentSafProviderCancellationTest {
                          TorrentSafFixtureProvider.PART_ONE, "r", new CancellationSignal())) {
                 assertNotNull(fd);
             }
-            String observed = TorrentSafStorageService.observedDocumentId(document,
-                    new CancellationSignal(),
-                    (uri, columns, signal) -> provider.queryDocument(
-                            DocumentsContract.getDocumentId(uri), columns));
+            String observed =
+                    TorrentSafStorageService.observedDocumentId(document, new CancellationSignal(),
+                            (uri, columns, signal)
+                                    -> provider.queryDocument(
+                                            DocumentsContract.getDocumentId(uri), columns));
             assertNull("Provider identity query " + mode + " must fail closed", observed);
         }
         // Positive control: a healthy provider query still reports the
@@ -64,8 +64,9 @@ public final class TorrentSafProviderCancellationTest {
         provider.configure(TorrentSafFixtureProvider.NORMAL, "open");
         assertEquals(TorrentSafFixtureProvider.PART_ONE,
                 TorrentSafStorageService.observedDocumentId(document, new CancellationSignal(),
-                        (uri, columns, signal) -> provider.queryDocument(
-                                DocumentsContract.getDocumentId(uri), columns)));
+                        (uri, columns, signal)
+                                -> provider.queryDocument(
+                                        DocumentsContract.getDocumentId(uri), columns)));
     }
 
     @Test
@@ -156,12 +157,11 @@ public final class TorrentSafProviderCancellationTest {
                      TorrentSafFixtureProvider.EMPTY, "r", new CancellationSignal())) {
             assertEquals(0, TorrentSafCreator.requireRegularSeekable(fd).st_size);
         }
-        for (int mode : new int[] {
-                     TorrentSafFixtureProvider.PIPE,
-                     TorrentSafFixtureProvider.NO_SEEK}) {
+        for (int mode :
+                new int[] {TorrentSafFixtureProvider.PIPE, TorrentSafFixtureProvider.NO_SEEK}) {
             provider.configure(mode, "open");
-            try (ParcelFileDescriptor fd = provider.openDocument(
-                         "payload", "r", new CancellationSignal())) {
+            try (ParcelFileDescriptor fd =
+                            provider.openDocument("payload", "r", new CancellationSignal())) {
                 try {
                     TorrentSafCreator.requireRegularSeekable(fd);
                     fail("Creation must reject non-regular or non-seekable providers: " + mode);

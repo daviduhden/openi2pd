@@ -73,9 +73,9 @@ public final class ServiceOwnerEpochTest {
         long owner = ServiceOwnerEpoch.acquire();
         int[] stops = {0};
         try {
-            ServiceOwnerEpoch.retireAndQueueStop(
-                    owner, wasCurrent -> { throw new IllegalStateException("bookkeeping"); },
-                    () -> stops[0]++);
+            ServiceOwnerEpoch.retireAndQueueStop(owner, wasCurrent -> {
+                throw new IllegalStateException("bookkeeping");
+            }, () -> stops[0]++);
             fail("bookkeeping failure must propagate");
         } catch (IllegalStateException expected) {
             // The caller still observes the retirement failure, but the

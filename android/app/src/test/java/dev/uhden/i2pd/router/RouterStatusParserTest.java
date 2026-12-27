@@ -29,7 +29,8 @@ public class RouterStatusParserTest {
     public void samplerRequiresContinuousReceipts() throws Exception {
         var watch = new SamplerWatch();
         var value = parse("progress.sequence=7");
-        long receipt = RouterControlCodec.snapshot(RouterControlCodec.snapshot(value)).progressSequence();
+        long receipt =
+                RouterControlCodec.snapshot(RouterControlCodec.snapshot(value)).progressSequence();
         assertEquals(7L, receipt);
         for (long now = 0; now < 30000; now += 5000)
             assertEquals(false, watch.observe(now, receipt));
@@ -53,7 +54,8 @@ public class RouterStatusParserTest {
         for (int i = 0; i < seconds.length; ++i) {
             int value = RouterSnapshot.intervalSeconds(i);
             assertEquals(seconds[i], value);
-            assertEquals(Integer.toString(value), String.format(java.util.Locale.ROOT, "%1$d", value));
+            assertEquals(
+                    Integer.toString(value), String.format(java.util.Locale.ROOT, "%1$d", value));
         }
     }
 
@@ -65,12 +67,14 @@ public class RouterStatusParserTest {
         assertEquals(counts, decoded.metrics().get(10));
         assertEquals(-1L, decoded.rates(0, 0)[0]);
         assertEquals("-", parse("").metrics().get(10));
-        var extra = parse("latency.0=1/2/3/4/5/6\nlatency.1=0/0/0/1/5/8\nssu2.closed=1/2/3/4/5\nconnectivity=10/1");
+        var extra = parse("latency.0=1/2/3/4/5/6\nlatency.1=0/0/0/1/5/8\nssu2.closed=1/2/3/4/"
+                + "5\nconnectivity=10/1");
         assertEquals("1/2/3/4/5/6", extra.metrics().get(15));
         assertEquals("0/0/0/1/5/8", extra.metrics().get(16));
         assertEquals("1/2/3/4/5", extra.metrics().get(17));
         assertEquals("10/1", extra.metrics().get(18));
-        var choices = parse("selection.0=1/2/3/4/5/6/7/8\nselection.1=1/2\nselection.2=9/0/1/2/3/4/5/6");
+        var choices =
+                parse("selection.0=1/2/3/4/5/6/7/8\nselection.1=1/2\nselection.2=9/0/1/2/3/4/5/6");
         assertEquals("1/2/3/4/5/6/7/8", choices.metrics().get(19));
         assertEquals("-", choices.metrics().get(20));
         assertEquals("9/0/1/2/3/4/5/6", choices.metrics().get(21));
@@ -98,7 +102,8 @@ public class RouterStatusParserTest {
         assertEquals(9L, RouterStatusParser.parseEvents(events, 0, "ipv4@17").get(0).sequence());
         assertEquals(0, RouterStatusParser.parseEvents(events, 9, "@16").size());
         assertEquals(0, RouterStatusParser.parseEvents(events, 0, "start@bad").size());
-        assertEquals(0, RouterStatusParser.parseEvents(events.replace("10/", "11/"), 0, "ipv4@0").size());
+        assertEquals(0,
+                RouterStatusParser.parseEvents(events.replace("10/", "11/"), 0, "ipv4@0").size());
         assertEquals(0, parse("memory.pressure=4").memoryPressure());
     }
 
@@ -110,8 +115,8 @@ public class RouterStatusParserTest {
         assertEquals(new RouterSnapshot.Listener(false, true, true, "0"), snapshot.listener(false));
         assertEquals(new RouterSnapshot.Listener(false, false, false, "0"),
                 parse("metric.3=0/0/0/0").listener(true));
-        for (String invalid : new String[] {"", "0/0/1/0", "0/1/1/1", "1/2/0/0",
-                "1/0/0/00", "1/1/1/18446744073709551616", "1/1/1/1/1"}) {
+        for (String invalid : new String[] {"", "0/0/1/0", "0/1/1/1", "1/2/0/0", "1/0/0/00",
+                     "1/1/1/18446744073709551616", "1/1/1/1/1"}) {
             org.junit.Assert.assertNull(parse("metric.4=" + invalid).listener(false));
         }
     }
@@ -259,9 +264,9 @@ public class RouterStatusParserTest {
 
     @Test
     public void parsesBoundedClockDiagnostics() throws java.io.IOException {
-        RouterSnapshot snapshot = parse(String.join("\n",
-                "clock.synchronized=1", "clock.applied_ms=-1500", "clock.target_ms=2500",
-                "clock.consensus=1", "clock.consensus_age_s=60"));
+        RouterSnapshot snapshot =
+                parse(String.join("\n", "clock.synchronized=1", "clock.applied_ms=-1500",
+                        "clock.target_ms=2500", "clock.consensus=1", "clock.consensus_age_s=60"));
         assertEquals(new RouterSnapshot.ClockInfo(true, true, -1500L, 2500L, true, 60L),
                 snapshot.clock());
         assertEquals(RouterSnapshot.ClockInfo.UNKNOWN, parse("").clock());
@@ -272,23 +277,27 @@ public class RouterStatusParserTest {
         assertEquals(new RouterSnapshot.ClockInfo(true, false, 0L, 0L, false, 0L),
                 parse("clock.synchronized=0\nclock.applied_ms=99\nclock.target_ms=-99\n").clock());
         assertEquals(new RouterSnapshot.ClockInfo(true, true, 0L, 0L, false, 0L),
-                parse("clock.synchronized=1\nclock.applied_ms=0\nclock.target_ms=0\nclock.consensus=1\nclock.consensus_age_s=bad").clock());
-        assertEquals(new RouterSnapshot.ClockInfo(true, true, -259200000L, 259200000L, true, 345600L),
+                parse("clock.synchronized=1\nclock.applied_ms=0\nclock.target_ms=0\nclock."
+                        + "consensus=1\nclock.consensus_age_s=bad")
+                        .clock());
+        assertEquals(
+                new RouterSnapshot.ClockInfo(true, true, -259200000L, 259200000L, true, 345600L),
                 parse("clock.synchronized=1\nclock.applied_ms=-999999999999999999999999\n"
                         + "clock.target_ms=999999999999999999999999\n"
-                        + "clock.consensus=1\nclock.consensus_age_s=999999999999999999999999").clock());
+                        + "clock.consensus=1\nclock.consensus_age_s=999999999999999999999999")
+                        .clock());
 
         var decoded = RouterControlCodec.snapshot(
                 RouterControlCodec.snapshot(parse("clock.synchronized=1\nclock.applied_ms=-5\n"
                         + "clock.target_ms=7\nclock.consensus=1\nclock.consensus_age_s=9")));
-        assertEquals(new RouterSnapshot.ClockInfo(true, true, -5L, 7L, true, 9L),
-                decoded.clock());
+        assertEquals(new RouterSnapshot.ClockInfo(true, true, -5L, 7L, true, 9L), decoded.clock());
         assertEquals(RouterSnapshot.METRIC_ROWS, decoded.metrics().size());
         assertEquals(RouterSnapshot.ClockInfo.UNKNOWN, parse("").clock());
         assertEquals(RouterSnapshot.METRIC_ROWS, parse("").metrics().size());
-        assertEquals(new RouterSnapshot.ClockInfo(true, true, -259200000L, 259200000L, true, 345600L),
-                new RouterSnapshot.ClockInfo(true, true, Long.MIN_VALUE, Long.MAX_VALUE, true,
-                        Long.MAX_VALUE));
+        assertEquals(
+                new RouterSnapshot.ClockInfo(true, true, -259200000L, 259200000L, true, 345600L),
+                new RouterSnapshot.ClockInfo(
+                        true, true, Long.MIN_VALUE, Long.MAX_VALUE, true, Long.MAX_VALUE));
         assertEquals(new RouterSnapshot.ClockInfo(false, false, 0L, 0L, false, 0L),
                 new RouterSnapshot.ClockInfo(false, true, 5L, -5L, true, 9L));
     }

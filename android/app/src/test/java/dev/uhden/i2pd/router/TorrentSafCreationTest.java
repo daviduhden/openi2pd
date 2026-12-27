@@ -45,15 +45,14 @@ public class TorrentSafCreationTest {
         TorrentSafStorageService.Creations jobs = serviceJobs();
         long now = 1000;
         long deadline = now + TorrentSafStorageService.CREATION_DEADLINE_MS;
-        TorrentSafStorageService.CreationJob first =
-                admit(jobs, 11, 7, OWNER, 101, now, deadline);
+        TorrentSafStorageService.CreationJob first = admit(jobs, 11, 7, OWNER, 101, now, deadline);
         assertNotNull(first);
         assertEquals(first, jobs.owned(11, 7, OWNER, CONTROL));
         assertNull(jobs.owned(11, 7, OWNER, OTHER_CONTROL));
         assertNull(jobs.owned(11, 7, OWNER, null));
         assertNull(jobs.owned(11, 7, SIBLING, CONTROL));
-        assertNull(jobs.owned(
-                11, 7, new TorrentSafStorageService.Caller(APP_UID + 1, 4242), CONTROL));
+        assertNull(
+                jobs.owned(11, 7, new TorrentSafStorageService.Caller(APP_UID + 1, 4242), CONTROL));
         assertNull(jobs.owned(11, 8, OWNER, CONTROL));
         assertNull(jobs.owned(12, 7, OWNER, CONTROL));
         assertNull(admit(jobs, 11, 7, OWNER, 102, now, deadline));
@@ -83,9 +82,9 @@ public class TorrentSafCreationTest {
         assertNull(jobs.findByOperation(812, control, OWNER, 7));
         assertNull(jobs.findByOperation(811, null, OWNER, 7));
         assertNull(jobs.findByOperation(811, control, OWNER, 8));
-        assertNull(jobs.admit(82, 7, OWNER, null, 812, SOURCE,
-                false, 16384, false, new String[] {"http://a.i2p/announce"}, new int[] {0}, "", "",
-                new String[0], now + 10_000, now));
+        assertNull(jobs.admit(82, 7, OWNER, null, 812, SOURCE, false, 16384, false,
+                new String[] {"http://a.i2p/announce"}, new int[] {0}, "", "", new String[0],
+                now + 10_000, now));
         assertTrue(jobs.cancelForControl(other, now).isEmpty());
         assertEquals(1, jobs.size());
         assertEquals(1, jobs.cancelForControl(control, now).size());
@@ -102,17 +101,17 @@ public class TorrentSafCreationTest {
         assertNull(admit(jobs, 1, 7, null, 1, now, deadline));
         assertNull(admit(jobs, 1, 7, OWNER, 0, now, deadline));
         assertNull(admit(jobs, 1, 7, OWNER, 1, now, now));
-        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, null, false, 16384, false,
-                new String[0], new int[0], "", "", new String[0], deadline, now));
-        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, SOURCE, false, 8192, false,
-                new String[0], new int[0], "", "", new String[0], deadline, now));
+        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, null, false, 16384, false, new String[0],
+                new int[0], "", "", new String[0], deadline, now));
+        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, SOURCE, false, 8192, false, new String[0],
+                new int[0], "", "", new String[0], deadline, now));
         assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, SOURCE, false, 16384, false,
                 new String[] {"http://a.i2p/announce"}, new int[] {0, 1}, "", "", new String[0],
                 deadline, now));
-        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, SOURCE, false, 16384, false,
-                new String[0], new int[0], null, "", new String[0], deadline, now));
-        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, SOURCE, false, 16384, false,
-                new String[0], new int[0], "", "", null, deadline, now));
+        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, SOURCE, false, 16384, false, new String[0],
+                new int[0], null, "", new String[0], deadline, now));
+        assertNull(jobs.admit(1, 7, OWNER, CONTROL, 1, SOURCE, false, 16384, false, new String[0],
+                new int[0], "", "", null, deadline, now));
         assertEquals(0, jobs.size());
         assertNotNull(admit(jobs, 1, 7, OWNER, 1, now, deadline));
     }
@@ -122,16 +121,14 @@ public class TorrentSafCreationTest {
         TorrentSafStorageService.Creations jobs = serviceJobs();
         long now = 1000;
         long deadline = now + 10_000;
-        TorrentSafStorageService.CreationJob job =
-                admit(jobs, 21, 7, OWNER, 201, now, deadline);
+        TorrentSafStorageService.CreationJob job = admit(jobs, 21, 7, OWNER, 201, now, deadline);
         assertNotNull(job);
         assertFalse(jobs.publishResult(job, new byte[] {1}, now));
         assertTrue(jobs.markRunning(job, now));
         jobs.progress(job, 4096, now + 1);
         jobs.progress(job, 2048, now + 2);
         long[] status = jobs.status(job);
-        assertArrayEquals(new long[] {TorrentSafStorageService.CREATION_RUNNING, 4096, 0},
-                status);
+        assertArrayEquals(new long[] {TorrentSafStorageService.CREATION_RUNNING, 4096, 0}, status);
         assertFalse(jobs.publishResult(job, new byte[0], now + 3));
         assertFalse(jobs.publishResult(
                 job, new byte[TorrentSafStorageService.MAX_CREATION_RESULT + 1], now + 3));
@@ -164,16 +161,15 @@ public class TorrentSafCreationTest {
         byte[] first = jobs.read(job, 0, TorrentSafPolicy.MAX_TRANSFER);
         assertNotNull(first);
         assertEquals(TorrentSafPolicy.MAX_TRANSFER, first.length);
-        assertArrayEquals(java.util.Arrays.copyOfRange(
-                                  result, 0, TorrentSafPolicy.MAX_TRANSFER),
-                first);
+        assertArrayEquals(
+                java.util.Arrays.copyOfRange(result, 0, TorrentSafPolicy.MAX_TRANSFER), first);
         assertNull("a replayed offset must not return bytes again",
                 jobs.read(job, 0, TorrentSafPolicy.MAX_TRANSFER));
         assertNull("oversize final chunk must be refused",
                 jobs.read(job, TorrentSafPolicy.MAX_TRANSFER, 6));
         byte[] tail = jobs.read(job, TorrentSafPolicy.MAX_TRANSFER, 5);
-        assertArrayEquals(java.util.Arrays.copyOfRange(result, TorrentSafPolicy.MAX_TRANSFER,
-                                  result.length),
+        assertArrayEquals(
+                java.util.Arrays.copyOfRange(result, TorrentSafPolicy.MAX_TRANSFER, result.length),
                 tail);
         assertNull(jobs.read(job, result.length, 1));
         assertTrue(jobs.finish(job, now + 2));
@@ -232,24 +228,23 @@ public class TorrentSafCreationTest {
                 stalled, now + TorrentSafStorageService.CREATION_STALL_CANCEL_MS));
         assertFalse(jobs.requestStallCancel(
                 stalled, now + TorrentSafStorageService.CREATION_STALL_CANCEL_MS + 1));
-        assertFalse(jobs.markStalled(
-                stalled, now + TorrentSafStorageService.CREATION_STALL_CANCEL_MS));
-        assertTrue(jobs.markStalled(
-                stalled, now + TorrentSafStorageService.CREATION_STALL_FENCE_MS));
+        assertFalse(
+                jobs.markStalled(stalled, now + TorrentSafStorageService.CREATION_STALL_CANCEL_MS));
+        assertTrue(
+                jobs.markStalled(stalled, now + TorrentSafStorageService.CREATION_STALL_FENCE_MS));
         // The sibling keeps running and remains publishable.
         assertTrue(jobs.activity(sibling, now + TorrentSafStorageService.CREATION_STALL_FENCE_MS));
         assertTrue(jobs.publishResult(sibling, new byte[] {9},
                 now + TorrentSafStorageService.CREATION_STALL_FENCE_MS + 1));
-        assertTrue(jobs.finish(sibling,
-                now + TorrentSafStorageService.CREATION_STALL_FENCE_MS + 2));
+        assertTrue(
+                jobs.finish(sibling, now + TorrentSafStorageService.CREATION_STALL_FENCE_MS + 2));
         TorrentSafStorageService.CreationJob expiring =
                 admit(jobs, 53, 7, OWNER, 503, now, now + 100);
         assertNotNull(expiring);
         assertTrue(jobs.markRunning(expiring, now));
         assertFalse(jobs.activity(expiring, now + 100));
         assertTrue(jobs.markExpired(expiring, now + 100));
-        assertEquals(TorrentSafStorageService.CREATION_FAILED,
-                jobs.status(expiring)[0]);
+        assertEquals(TorrentSafStorageService.CREATION_FAILED, jobs.status(expiring)[0]);
         // Both failed tombstones prune after their terminal TTL.
         assertEquals(2, jobs.size());
         long prunedAt = now + TorrentSafStorageService.CREATION_TERMINAL_TTL_MS
@@ -306,8 +301,7 @@ public class TorrentSafCreationTest {
         assertNull(TorrentSafStorage.CreationAssembly.create(0));
         assertNull(TorrentSafStorage.CreationAssembly.create(
                 TorrentSafStorageService.MAX_CREATION_RESULT + 1));
-        var assembly = TorrentSafStorage.CreationAssembly.create(
-                TorrentSafPolicy.MAX_TRANSFER + 3);
+        var assembly = TorrentSafStorage.CreationAssembly.create(TorrentSafPolicy.MAX_TRANSFER + 3);
         assertNotNull(assembly);
         byte[] first = new byte[TorrentSafPolicy.MAX_TRANSFER];
         java.util.Arrays.fill(first, (byte) 3);
@@ -349,5 +343,4 @@ public class TorrentSafCreationTest {
                      64 * 1024 * 1024 + 1, Integer.MIN_VALUE, Integer.MAX_VALUE})
             assertFalse("size " + invalid, TorrentSafCreator.validPieceLength(invalid));
     }
-
 }

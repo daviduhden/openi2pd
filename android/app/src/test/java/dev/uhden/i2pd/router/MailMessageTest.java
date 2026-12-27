@@ -31,9 +31,12 @@ public final class MailMessageTest {
         assertEquals("привет\nmundo", mail.body);
         assertArrayEquals(file, mail.attachment);
         assertFalse(MailMessage.account("bob@invalid"));
-        assertThrows(IOException.class, () -> MailMessage.compose("a", "b", "x\r\nTo: c", "ok", null));
-        assertThrows(IOException.class, () -> MailMessage.parse(wire.substring(0, wire.lastIndexOf("--mail-part"))));
-        assertThrows(IOException.class, () -> MailMessage.parse(wire.replace("boundary=mail-part", "boundary=x")));
+        assertThrows(
+                IOException.class, () -> MailMessage.compose("a", "b", "x\r\nTo: c", "ok", null));
+        assertThrows(IOException.class,
+                () -> MailMessage.parse(wire.substring(0, wire.lastIndexOf("--mail-part"))));
+        assertThrows(IOException.class,
+                () -> MailMessage.parse(wire.replace("boundary=mail-part", "boundary=x")));
         assertThrows(IOException.class, () -> MailMessage.parse("x".repeat(MailMessage.LIMIT + 1)));
     }
 
@@ -42,14 +45,18 @@ public final class MailMessageTest {
         String html = "Content-Type: text/html\r\n\r\n<img src=\"http://invalid/\">";
         assertThrows(IOException.class, () -> MailMessage.parse(html));
         String multipart = "Content-Type: multipart/alternative; boundary=Z\r\n\r\n--Z\r\n" + html
-                + "\r\n--Z\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n"
+                + ("\r\n--Z\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: "
+                        + "quoted-printable\r\n")
                 + "\r\nhello=20there=1B\r\n--Z--\r\n";
         var mail = MailMessage.parse(multipart);
         assertEquals("hello there ", mail.body);
         assertNull(mail.attachment);
         assertThrows(IOException.class, () -> MailMessage.parse(multipart.replace("=1B", "=XX")));
-        assertThrows(IOException.class, () -> MailMessage.parse("Content-Type: multipart/mixed; boundary=z\r\n\r\n"
-                + "--z\r\nContent-Type: text/plain\r\n\r\nok\r\n".repeat(32) + "--z--\r\n"));
+        assertThrows(IOException.class,
+                ()
+                        -> MailMessage.parse("Content-Type: multipart/mixed; boundary=z\r\n\r\n"
+                                + "--z\r\nContent-Type: text/plain\r\n\r\nok\r\n".repeat(32)
+                                + "--z--\r\n"));
     }
 
     @Test
@@ -57,12 +64,15 @@ public final class MailMessageTest {
         byte[] text = new byte[MailMessage.ATTACHMENT];
         Arrays.fill(text, (byte) 'a');
         assertArrayEquals(text, MailMessage.readAttachment(new ByteArrayInputStream(text)));
-        assertThrows(IOException.class, () -> MailMessage.readAttachment(new ByteArrayInputStream(
-                Arrays.copyOf(text, text.length + 1))));
+        assertThrows(IOException.class,
+                ()
+                        -> MailMessage.readAttachment(
+                                new ByteArrayInputStream(Arrays.copyOf(text, text.length + 1))));
         assertThrows(IOException.class, () -> MailMessage.validate(new byte[0]));
         assertThrows(IOException.class, () -> MailMessage.validate(new byte[] {(byte) 0xff}));
         assertThrows(IOException.class, () -> MailMessage.validate(new byte[] {'a', 0}));
-        assertThrows(IOException.class, () -> MailMessage.validate("<html>".getBytes(StandardCharsets.UTF_8)));
+        assertThrows(IOException.class,
+                () -> MailMessage.validate("<html>".getBytes(StandardCharsets.UTF_8)));
         assertThrows(IOException.class, () -> MailClient.password("a\n"));
         assertThrows(IOException.class, () -> MailClient.password("a".repeat(129)));
     }
@@ -71,12 +81,15 @@ public final class MailMessageTest {
     public void missingStoppedOrWrongListenerCannotAuthorizeMail() {
         var read = MailClient.Service.READ;
         String ticket = "ab".repeat(16);
-        String page = "offset=0\ntotal=1\ntunnel.service=pop|client|1|127.0.0.1:7660||" + ticket + "|1\n";
+        String page =
+                "offset=0\ntotal=1\ntunnel.service=pop|client|1|127.0.0.1:7660||" + ticket + "|1\n";
         assertEquals(ticket, read.ticket(RuntimeAdminPolicy.inventory(page, 0)));
         assertNull(read.ticket(null));
         assertNull(MailClient.Service.SEND.ticket(RuntimeAdminPolicy.inventory(page, 0)));
-        assertNull(read.ticket(RuntimeAdminPolicy.inventory(page.replace("client|1", "client|0"), 0)));
+        assertNull(
+                read.ticket(RuntimeAdminPolicy.inventory(page.replace("client|1", "client|0"), 0)));
         assertNull(read.ticket(RuntimeAdminPolicy.inventory(page.replace("client", "server"), 0)));
-        assertNull(read.ticket(RuntimeAdminPolicy.inventory(page.replace("127.0.0.1", "0.0.0.0"), 0)));
+        assertNull(
+                read.ticket(RuntimeAdminPolicy.inventory(page.replace("127.0.0.1", "0.0.0.0"), 0)));
     }
 }

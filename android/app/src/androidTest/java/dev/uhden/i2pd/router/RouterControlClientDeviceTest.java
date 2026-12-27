@@ -42,31 +42,39 @@ public final class RouterControlClientDeviceTest {
         var secondResult = new AtomicReference<String>();
         var clientRef = new AtomicReference<RouterControlClient>();
         var control = new IRouterControl.Stub() {
-            @Override public long open(int version, IRouterObserver observer) {
+            @Override
+            public long open(int version, IRouterObserver observer) {
                 return 7;
             }
 
-            @Override public boolean submit(long session, long request, int op, int number,
-                    int flags, String[] args) {
+            @Override
+            public boolean submit(
+                    long session, long request, int op, int number, int flags, String[] args) {
                 submits.incrementAndGet();
                 throw new IllegalStateException("endpoint died");
             }
 
-            @Override public byte[] readPage(long session, long id, int offset) {
+            @Override
+            public byte[] readPage(long session, long id, int offset) {
                 return null;
             }
 
-            @Override public void release(long session, long id) {}
+            @Override
+            public void release(long session, long id) {
+            }
 
-            @Override public void close(long session) {}
+            @Override
+            public void close(long session) {
+            }
         };
         try {
             main.runOnMainSync(() -> {
                 var client = new RouterControlClient(control, disconnected::countDown);
                 clientRef.set(client);
-                client.open(() -> client.importLease(
-                        Uri.parse("content://provider/lease"), outcome -> {
-                            if ("failed".equals(outcome)) results.incrementAndGet();
+                client.open(
+                        () -> client.importLease(Uri.parse("content://provider/lease"), outcome -> {
+                            if ("failed".equals(outcome))
+                                results.incrementAndGet();
                             completed.countDown();
                         }));
             });
@@ -83,7 +91,8 @@ public final class RouterControlClientDeviceTest {
             assertEquals(1, submits.get());
         } finally {
             RouterControlClient client = clientRef.get();
-            if (client != null) main.runOnMainSync(client::close);
+            if (client != null)
+                main.runOnMainSync(client::close);
         }
     }
 }

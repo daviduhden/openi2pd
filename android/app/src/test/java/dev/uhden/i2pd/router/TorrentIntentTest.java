@@ -42,8 +42,8 @@ public final class TorrentIntentTest {
         assertNotNull(incoming);
         assertFalse(incoming.magnet());
         assertEquals(uri, incoming.value());
-        assertNotNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW, uri,
-                " application/x-bittorrent "));
+        assertNotNull(
+                TorrentIntent.parse(TorrentIntent.ACTION_VIEW, uri, " application/x-bittorrent "));
     }
 
     @Test
@@ -66,25 +66,29 @@ public final class TorrentIntentTest {
         assertNull(TorrentIntent.parse(null, MAGNET, null));
         assertNull(TorrentIntent.parse("android.intent.action.SEND", MAGNET, null));
         assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW, "", null));
-        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "file:///sdcard/example.torrent", TorrentIntent.MIME_TORRENT));
-        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "content://provider/example.torrent", "text/plain"));
-        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "content://provider/example.torrent", null));
-        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "content:///missing-authority", TorrentIntent.MIME_TORRENT));
+        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW, "file:///sdcard/example.torrent",
+                TorrentIntent.MIME_TORRENT));
+        assertNull(TorrentIntent.parse(
+                TorrentIntent.ACTION_VIEW, "content://provider/example.torrent", "text/plain"));
+        assertNull(TorrentIntent.parse(
+                TorrentIntent.ACTION_VIEW, "content://provider/example.torrent", null));
+        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW, "content:///missing-authority",
+                TorrentIntent.MIME_TORRENT));
         assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
                 "content://provider/example.torrent\nnext", TorrentIntent.MIME_TORRENT));
+        assertNull(TorrentIntent.parse(
+                TorrentIntent.ACTION_VIEW, "content://provider/a b", TorrentIntent.MIME_TORRENT));
         assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "content://provider/a b", TorrentIntent.MIME_TORRENT));
+                "content://"
+                        + "a".repeat(4096),
+                TorrentIntent.MIME_TORRENT));
+        assertNull(TorrentIntent.parse(
+                TorrentIntent.ACTION_VIEW, "magnet:?xt=urn:btih:" + HASH + "\n", null));
+        assertNull(TorrentIntent.parse(
+                TorrentIntent.ACTION_VIEW, "magnet:?xt=urn:btih:" + HASH + "\u00e9", null));
         assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "content://" + "a".repeat(4096), TorrentIntent.MIME_TORRENT));
-        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "magnet:?xt=urn:btih:" + HASH + "\n", null));
-        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "magnet:?xt=urn:btih:" + HASH + "\u00e9", null));
-        assertNull(TorrentIntent.parse(TorrentIntent.ACTION_VIEW,
-                "magnet:?xt=urn:btih:" + HASH + "&x=" + "a".repeat(2048), null));
+                "magnet:?xt=urn:btih:" + HASH + "&x="
+                        + "a".repeat(2048),
+                null));
     }
 }

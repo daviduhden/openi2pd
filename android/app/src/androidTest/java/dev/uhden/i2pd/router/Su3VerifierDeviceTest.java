@@ -29,7 +29,8 @@ import org.junit.runner.RunWith;
 /** Isolated native extraction only. Test records never enter netDb. */
 @RunWith(AndroidJUnit4.class)
 public final class Su3VerifierDeviceTest {
-    @Test public void isolatedSignedArchiveIsExtractedButNeverPublished() throws Exception {
+    @Test
+    public void isolatedSignedArchiveIsExtractedButNeverPublished() throws Exception {
         Su3Bridge.configure(ApplicationProvider.getApplicationContext());
         var buffer = new ByteArrayOutputStream();
         try (var zip = new ZipOutputStream(buffer)) {
@@ -63,7 +64,9 @@ public final class Su3VerifierDeviceTest {
         signature.initSign(pair.getPrivate());
         signature.update(MessageDigest.getInstance("SHA-256").digest(signed.array()));
         byte[] archive = ByteBuffer.allocate(signed.capacity() + 256)
-                .put(signed.array()).put(signature.sign()).array();
+                                 .put(signed.array())
+                                 .put(signature.sign())
+                                 .array();
         byte[] key = pair.getPublic().getEncoded();
         byte[][] records = Su3Bridge.extract(name, key, archive, false);
         assertNotNull(records);
@@ -77,7 +80,8 @@ public final class Su3VerifierDeviceTest {
         assertNull(Su3Bridge.extract(name, key, archive, false));
     }
 
-    @Test public void bindRefuseAndRebind() {
+    @Test
+    public void bindRefuseAndRebind() {
         Su3Bridge.configure(ApplicationProvider.getApplicationContext());
         assertTrue(Su3Bridge.ready());
         assertNull(Su3Bridge.extract(new byte[] {1}, new byte[] {2}, new byte[8193], true));

@@ -24,10 +24,8 @@ public final class AndroidAbiPolicyTest {
         // x86_64; reject 32-bit selections fail closed in Gradle.
         assertFalse(text.contains("armeabi-v7a"));
         assertFalse(text.contains("'x86'"));
-        assertTrue(text.contains(
-                "def i2pdAbiCodes = ['arm64-v8a': 3, 'x86_64': 4]"));
-        String selector =
-                "['arm64-v8a', 'x86_64'].intersect(i2pdAbis)";
+        assertTrue(text.contains("def i2pdAbiCodes = ['arm64-v8a': 3, 'x86_64': 4]"));
+        String selector = "['arm64-v8a', 'x86_64'].intersect(i2pdAbis)";
         assertTrue(text.contains("abiFilters(*" + selector + ")"));
         assertTrue(text.contains("include(*" + selector + ")"));
         // Split offsets stay 3/4 and universal stays max + 1 (5).

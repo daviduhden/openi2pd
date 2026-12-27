@@ -42,8 +42,7 @@ public final class TorrentSafGrantLeasesTest {
         var leases = new TorrentSafGrantLeases();
         var provider = new Provider();
         var transientToken = leases.acquireTransient(URI, 1,
-                () -> true,
-                released -> fail("transient lease must not release a persisted grant"));
+                () -> true, released -> fail("transient lease must not release a persisted grant"));
         assertNotNull(transientToken);
         assertTrue(provider.takes.isEmpty());
         assertTrue(provider.releases.isEmpty());

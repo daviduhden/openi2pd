@@ -46,18 +46,29 @@ public final class TorrentSafStorageTest {
         var worker = java.util.concurrent.Executors.newSingleThreadExecutor();
         String[] cached = {"old"};
         try {
-            var result = worker.submit(() -> authority.run(() -> authority.commit("key", () -> {
-                entered.countDown();
-                try {
-                    return leave.await(5, java.util.concurrent.TimeUnit.SECONDS);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    return false;
-                }
-            }, () -> {
-                assertEquals("", authority.read("key", "", () -> cached[0]));
-                cached[0] = "new";
-            })));
+            var result = worker.submit(
+                    ()
+                            -> authority.run(
+                                    ()
+                                            -> authority.commit("key",
+                                                    ()
+                                                            -> {
+                                                        entered.countDown();
+                                                        try {
+                                                            return leave.await(5,
+                                                                    java.util.concurrent.TimeUnit
+                                                                            .SECONDS);
+                                                        } catch (InterruptedException interrupted) {
+                                                            Thread.currentThread().interrupt();
+                                                            return false;
+                                                        }
+                                                    },
+                                                    () -> {
+                                                        assertEquals("",
+                                                                authority.read("key", "",
+                                                                        () -> cached[0]));
+                                                        cached[0] = "new";
+                                                    })));
             assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
             assertEquals("", authority.read("key", "", () -> cached[0]));
             leave.countDown();

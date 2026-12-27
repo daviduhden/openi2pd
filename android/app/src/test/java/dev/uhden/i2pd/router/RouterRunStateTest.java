@@ -151,14 +151,14 @@ public final class RouterRunStateTest {
     @Test
     public void postedDrainTimerFollowsTheDurablePhaseNotTheNativeSchedule() {
         RouterRunState draining = RouterRunState.stopped().running(NOW).draining(NOW + 60_000L);
-        assertEquals(RouterRunState.DrainTimerDecision.Reschedule,
-                draining.drainTimerDecision(NOW));
+        assertEquals(
+                RouterRunState.DrainTimerDecision.Reschedule, draining.drainTimerDecision(NOW));
         assertEquals(RouterRunState.DrainTimerDecision.Reschedule,
                 draining.drainTimerDecision(NOW + 59_999L));
-        assertEquals(RouterRunState.DrainTimerDecision.Stop,
-                draining.drainTimerDecision(NOW + 60_000L));
-        assertEquals(RouterRunState.DrainTimerDecision.Stop,
-                draining.drainTimerDecision(NOW + 61_000L));
+        assertEquals(
+                RouterRunState.DrainTimerDecision.Stop, draining.drainTimerDecision(NOW + 60_000L));
+        assertEquals(
+                RouterRunState.DrainTimerDecision.Stop, draining.drainTimerDecision(NOW + 61_000L));
 
         // A cancel or explicit new run leaves a stale timer with no
         // authority to stop the successor, even if the native wrapper
@@ -199,8 +199,7 @@ public final class RouterRunStateTest {
     public void expiredDrainIsNotARequestedRunForBroadcastRestore() {
         RouterRunState expired = RouterRunState.stopped().running(NOW).draining(NOW - 1L);
         assertTrue("the phase still needs reconciliation", expired.shouldRun());
-        assertFalse("a broadcast must not wake an already expired drain",
-                expired.shouldRunAt(NOW));
+        assertFalse("a broadcast must not wake an already expired drain", expired.shouldRunAt(NOW));
 
         RouterRunState live = RouterRunState.stopped().running(NOW).draining(NOW + 1L);
         assertTrue(live.shouldRunAt(NOW));

@@ -69,14 +69,18 @@ public final class RouterServiceLifecycleTest {
         }
 
         @Override
-        public void progress(long id, long request, long bytes) {}
+        public void progress(long id, long request, long bytes) {
+        }
     }
 
     @Test
     public void remoteControlRejectsStaleSessionsAndForeignPages() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         assertTrue(context.getSharedPreferences("router_state", Context.MODE_PRIVATE)
-                .edit().putBoolean("should_run", false).putString("run_phase", "stopped").commit());
+                        .edit()
+                        .putBoolean("should_run", false)
+                        .putString("run_phase", "stopped")
+                        .commit());
         IBinder binder = serviceRule.bindService(new Intent(context, RouterService.class));
         assertNotNull(binder);
         try {
@@ -129,9 +133,7 @@ public final class RouterServiceLifecycleTest {
                             .commit());
             assertFalse("an expired drain is already terminal",
                     RouterService.isStartRequested(context));
-            assertTrue(state.edit()
-                            .putLong("graceful_deadline_epoch_ms", now + 60_000L)
-                            .commit());
+            assertTrue(state.edit().putLong("graceful_deadline_epoch_ms", now + 60_000L).commit());
             assertTrue("a live drain still requests its remaining window",
                     RouterService.isStartRequested(context));
         } finally {
@@ -210,36 +212,47 @@ public final class RouterServiceLifecycleTest {
             }
 
             @Override
-            public byte[] readPage(long session, long id, int offset) { return null; }
+            public byte[] readPage(long session, long id, int offset) {
+                return null;
+            }
 
             @Override
-            public void release(long session, long id) {}
+            public void release(long session, long id) {
+            }
 
             @Override
-            public void close(long session) {}
+            public void close(long session) {
+            }
         };
         var context = new ContextWrapper(ApplicationProvider.getApplicationContext()) {
             android.content.ServiceConnection original;
 
             @Override
-            public Context getApplicationContext() { return this; }
+            public Context getApplicationContext() {
+                return this;
+            }
 
             @Override
-            public boolean bindService(Intent intent, android.content.ServiceConnection connection,
-                    int flags) {
-                if (original == null) original = connection;
+            public boolean bindService(
+                    Intent intent, android.content.ServiceConnection connection, int flags) {
+                if (original == null)
+                    original = connection;
                 connection.onServiceConnected(intent.getComponent(), control);
                 return true;
             }
 
             @Override
-            public void unbindService(android.content.ServiceConnection connection) {}
+            public void unbindService(android.content.ServiceConnection connection) {
+            }
         };
         var repository = new RouterRepository(context);
         androidx.lifecycle.Observer<Boolean> listener = active -> {
-            if (!Boolean.TRUE.equals(active)) return;
-            if (generations.get() == 1) connected.countDown();
-            else replacement.countDown();
+            if (!Boolean.TRUE.equals(active))
+                return;
+            if (generations.get() == 1)
+                connected.countDown();
+            else
+                replacement.countDown();
         };
         try {
             main.runOnMainSync(() -> {
@@ -249,7 +262,8 @@ public final class RouterServiceLifecycleTest {
             assertTrue(connected.await(10, TimeUnit.SECONDS));
             main.runOnMainSync(() -> {
                 repository.onRouterSnapshot(RouterSnapshot.empty(null, "", "", 0));
-                repository.onRouterLogs(java.util.Collections.singletonList(new LogEntry(1, 1, "info", "old")));
+                repository.onRouterLogs(
+                        java.util.Collections.singletonList(new LogEntry(1, 1, "info", "old")));
                 assertNotNull(repository.getSnapshot().getValue());
                 assertEquals(1, repository.getLogs().getValue().size());
                 repository.clearLogs();

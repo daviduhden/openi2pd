@@ -36,18 +36,21 @@ public class RuntimeAdminPolicyTest {
         String base = "v4|new|0|app|client|12000|80|example.i2p|0|1|64|3|3|5|5|0|off|";
         for (String valid : new String[] {"0|0", "30|0", "0|86400", "30|31", "86399|86400"})
             assertEquals(base + valid, RuntimeAdminPolicy.managed(base + valid, true).encode());
-        for (String bad : new String[] {"0", "29|60", "60|60", "61|60", "30|86401", "030|60", "30|60|"})
+        for (String bad :
+                new String[] {"0", "29|60", "60|60", "61|60", "30|86401", "030|60", "30|60|"})
             assertNull(RuntimeAdminPolicy.managed(base + bad, true));
         String proxy = "v4|new|0|proxy|socks|12000|0|-|1|0|64|3|3|5|5|0|off|30|60";
         assertEquals(proxy, RuntimeAdminPolicy.managed(proxy, true).encode());
-        assertNull(RuntimeAdminPolicy.managed(proxy.replace("socks|12000|0", "http|12000|80"), true));
+        assertNull(
+                RuntimeAdminPolicy.managed(proxy.replace("socks|12000|0", "http|12000|80"), true));
     }
 
     @Test
     public void publishedProfileBindsServiceRecordsAndPostLimits() {
-        String record = "v3|new|0|web|http|8080|80|-|1|0|64|3|3|5|5|0|off|6|1|60|1200|0|port=80,tls=off";
+        String record =
+                "v3|new|0|web|http|8080|80|-|1|0|64|3|3|5|5|0|off|6|1|60|1200|0|port=80,tls=off";
         assertEquals(record, RuntimeAdminPolicy.managed(record, true).encode());
-        for (String bad : new String[]{"token=a", "a=1,a=2", "i2cp.a=1", "a=x|0", "a=x,"})
+        for (String bad : new String[] {"token=a", "a=1,a=2", "i2cp.a=1", "a=x|0", "a=x,"})
             assertNull(RuntimeAdminPolicy.managed(record.replace("port=80,tls=off", bad), true));
         assertNull(RuntimeAdminPolicy.managed(record.replace("|60|", "|0|"), true));
         assertNull(RuntimeAdminPolicy.managed(record.replace("|http|", "|irc|"), true));
@@ -57,8 +60,8 @@ public class RuntimeAdminPolicyTest {
     public void confirmedPagesPreserveResultsAndFenceUncertainDelivery() {
         var entries = new java.util.ArrayList<RuntimeAdminPolicy.Entry>();
         for (int i = 0; i < 33; ++i) {
-            entries.add(new RuntimeAdminPolicy.Entry("item" + i, "client", true, "",
-                    "", Integer.toString(i), true));
+            entries.add(new RuntimeAdminPolicy.Entry(
+                    "item" + i, "client", true, "", "", Integer.toString(i), true));
         }
         var review = new RuntimeAdminPolicy.ServiceReview(entries.subList(0, 17));
         assertEquals(16, review.page().size());
@@ -71,12 +74,16 @@ public class RuntimeAdminPolicyTest {
         var partial = new RuntimeAdminPolicy.ServiceReview(entries);
         assertTrue(partial.record(0, "asfasfasfasfasfa"));
         assertFalse(partial.record(16, "a"));
-        assertEquals("asfasfasfasfasfa" + "u".repeat(16) + "n", partial.results());
+        assertEquals("asfasfasfasfasfa"
+                        + "u".repeat(16) + "n",
+                partial.results());
         assertTrue(partial.page().isEmpty());
         assertFalse(partial.record(32, "a"));
 
-        entries.set(0, new RuntimeAdminPolicy.Entry("udp1", "udpserver", true, "", "group", "a", true));
-        entries.set(16, new RuntimeAdminPolicy.Entry("udp2", "udpserver", true, "", "group", "b", true));
+        entries.set(
+                0, new RuntimeAdminPolicy.Entry("udp1", "udpserver", true, "", "group", "a", true));
+        entries.set(16,
+                new RuntimeAdminPolicy.Entry("udp2", "udpserver", true, "", "group", "b", true));
         var grouped = new RuntimeAdminPolicy.ServiceReview(entries.subList(0, 17));
         assertEquals(15, grouped.page().size());
         assertFalse(grouped.record(0, "accepted"));
@@ -88,19 +95,19 @@ public class RuntimeAdminPolicyTest {
         var access = RouterControlOp.LEASE_ACCESS;
         var load = RouterControlOp.LEASE_IMPORT;
         String ticket = "0123456789abcdef".repeat(2);
-        assertEquals(access, RouterControlOp.decode(access.code, 0, 0, new String[]{ticket}));
-        assertEquals(access, RouterControlOp.decode(access.code, 0, 0, new String[]{"list"}));
-        assertEquals(load, RouterControlOp.decode(load.code, 0, 0, new String[]{"content://p/f"}));
-        assertTrue(RouterControlOp.decode(load.code, 0, 0, new String[]{"file:///a"}) == null);
-        assertTrue(RouterControlOp.decode(access.code, 0, 0, new String[]{"a"}) == null);
-        assertTrue(RouterControlOp.decode(access.code, 0, 1, new String[]{ticket}) == null);
+        assertEquals(access, RouterControlOp.decode(access.code, 0, 0, new String[] {ticket}));
+        assertEquals(access, RouterControlOp.decode(access.code, 0, 0, new String[] {"list"}));
+        assertEquals(load, RouterControlOp.decode(load.code, 0, 0, new String[] {"content://p/f"}));
+        assertTrue(RouterControlOp.decode(load.code, 0, 0, new String[] {"file:///a"}) == null);
+        assertTrue(RouterControlOp.decode(access.code, 0, 0, new String[] {"a"}) == null);
+        assertTrue(RouterControlOp.decode(access.code, 0, 1, new String[] {ticket}) == null);
         String line = "team|DH|1900000000|" + ticket + "\n";
         assertEquals("team", RuntimeAdminPolicy.accessList("v1\n" + line).get(0).alias());
         assertEquals("LeaseAccess", RuntimeAdminPolicy.accessList("v1\n" + line).get(0).toString());
         assertTrue(RuntimeAdminPolicy.accessList("v1\n").isEmpty());
-        for (String invalid : new String[]{line + line, line.replace("DH", "other"),
-                line.replace("team", "team|extra"), line.replace("team", "team\r"),
-                line.replace("1900000000", "18446744073709551616"), line.strip()})
+        for (String invalid : new String[] {line + line, line.replace("DH", "other"),
+                     line.replace("team", "team|extra"), line.replace("team", "team\r"),
+                     line.replace("1900000000", "18446744073709551616"), line.strip()})
             assertTrue(RuntimeAdminPolicy.accessList("v1\n" + invalid) == null);
     }
 
@@ -128,7 +135,7 @@ public class RuntimeAdminPolicyTest {
         byte[][] seen = new byte[1][];
         byte[] source = new byte[513];
         java.util.Arrays.fill(source, (byte) 7);
-        for (int length : new int[]{0, 512, 513}) {
+        for (int length : new int[] {0, 512, 513}) {
             seen[0] = null;
             var input = new java.io.ByteArrayInputStream(source, 0, length);
             String outcome = LeaseDocument.consume(input, () -> false, (bytes, count) -> {
@@ -138,12 +145,15 @@ public class RuntimeAdminPolicyTest {
                 return "ok";
             });
             assertEquals(length == 512 ? "ok" : "failed", outcome);
-            if (length == 512) org.junit.Assert.assertArrayEquals(new byte[513], seen[0]);
-            else assertTrue(seen[0] == null);
+            if (length == 512)
+                org.junit.Assert.assertArrayEquals(new byte[513], seen[0]);
+            else
+                assertTrue(seen[0] == null);
         }
         var input = new java.io.ByteArrayInputStream(source, 0, 32);
-        assertEquals("failed", LeaseDocument.consume(input, () -> input.available() == 0,
-                (bytes, count) -> "unexpected"));
+        assertEquals("failed",
+                LeaseDocument.consume(
+                        input, () -> input.available() == 0, (bytes, count) -> "unexpected"));
         try {
             LeaseDocument.consume(new java.io.ByteArrayInputStream(source, 0, 32),
                     () -> false, (bytes, count) -> {
@@ -158,16 +168,16 @@ public class RuntimeAdminPolicyTest {
 
     @Test
     public void backendShowsOnlyTrustProfileAndClosedStatus() {
-        for (String token : new String[]{"idle", "setup", "connect", "timeout",
-                "handshake", "trust", "time", "identity", "verified"}) {
+        for (String token : new String[] {"idle", "setup", "connect", "timeout", "handshake",
+                     "trust", "time", "identity", "verified"}) {
             var status = RuntimeAdminPolicy.backendTLS("backend|private|" + token);
             assertEquals("private", status.source());
             assertEquals(token, status.result());
         }
         assertEquals("off", RuntimeAdminPolicy.backendTLS("backend|off|idle").source());
         assertEquals("system", RuntimeAdminPolicy.backendTLS("backend|system|trust").source());
-        for (String bad : new String[]{"backend|off|verified", "backend|private|error",
-                "backend|/ca.pem|setup", "backend|system|identity|example", "backend|system|"})
+        for (String bad : new String[] {"backend|off|verified", "backend|private|error",
+                     "backend|/ca.pem|setup", "backend|system|identity|example", "backend|system|"})
             assertTrue(RuntimeAdminPolicy.backendTLS(bad) == null);
         assertTrue(RuntimeAdminPolicy.certificate("backend|system|verified") == null);
     }
@@ -185,13 +195,14 @@ public class RuntimeAdminPolicyTest {
     public void agentEditsAreRouteScopedAndCannotForwardOriginal() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String ticket = "ab".repeat(16);
-        for (String edit : new String[] {"main", ticket, ticket + ":i2p:anonymous", ticket + ":exit:omit"}) {
+        for (String edit :
+                new String[] {"main", ticket, ticket + ":i2p:anonymous", ticket + ":exit:omit"}) {
             String[] args = {"http-agent", edit};
             assertEquals(op, RouterControlOp.decode(op.code, 0, 0, args));
             assertNull(RouterControlOp.decode(op.code, 0, 1, args));
         }
-        for (String edit : new String[] {"main:exit:omit", ticket + ":i2p:original", ticket + ":exit:default",
-                ticket + ":proxy:browser", ticket + ":exit:omit\n"})
+        for (String edit : new String[] {"main:exit:omit", ticket + ":i2p:original",
+                     ticket + ":exit:default", ticket + ":proxy:browser", ticket + ":exit:omit\n"})
             assertNull(RouterControlOp.decode(op.code, 0, 0, new String[] {"http-agent", edit}));
         assertEquals(new RuntimeAdminPolicy.AgentReport(ticket, "original", "browser"),
                 RuntimeAdminPolicy.agentReport(ticket + "|original|browser"));
@@ -214,7 +225,8 @@ public class RuntimeAdminPolicyTest {
         String max = "18446744073709551615";
         assertEquals(new RuntimeAdminPolicy.GzipReport(ticket, true, max, max),
                 RuntimeAdminPolicy.gzipReport(ticket + "|1|" + max + "|" + max));
-        for (String suffix : new String[] {"|0|0|18446744073709551616", "|0|01|0", "|2|0|0", "|1|1|2|"})
+        for (String suffix :
+                new String[] {"|0|0|18446744073709551616", "|0|01|0", "|2|0|0", "|1|1|2|"})
             assertNull(RuntimeAdminPolicy.gzipReport(ticket + suffix));
     }
 
@@ -241,12 +253,12 @@ public class RuntimeAdminPolicyTest {
     public void serviceBatchRejectsDuplicatesAndUnknownActions() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String id = "0123456789abcdef0123456789abcdef";
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
-                new String[] {"batch", "restart:" + id}));
+        assertEquals(
+                op, RouterControlOp.decode(op.code, 0, 0, new String[] {"batch", "restart:" + id}));
         for (String invalid : new String[] {"start:", "stop:" + id + ",", "delete:" + id,
-                "start:" + id + "," + id, "restart:web", "stop:" + id + " "})
-            assertTrue(RouterControlOp.decode(op.code, 0, 0,
-                    new String[] {"batch", invalid}) == null);
+                     "start:" + id + "," + id, "restart:web", "stop:" + id + " "})
+            assertTrue(
+                    RouterControlOp.decode(op.code, 0, 0, new String[] {"batch", invalid}) == null);
     }
 
     @Test
@@ -254,9 +266,9 @@ public class RuntimeAdminPolicyTest {
         var op = RouterControlOp.RESEED_EXPORT;
         String target = "content://test/export";
         String ack = "ACK-CACHE-DISCLOSURE";
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[]{target, ack}));
-        for (String[] bad : new String[][]{{target}, {target, "yes"}, {"file:///test", ack},
-                {target + "\n", ack}, {null, ack}, {"content://", ack}}) {
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {target, ack}));
+        for (String[] bad : new String[][] {{target}, {target, "yes"}, {"file:///test", ack},
+                     {target + "\n", ack}, {null, ack}, {"content://", ack}}) {
             assertTrue(RouterControlOp.decode(op.code, 0, 0, bad) == null);
         }
     }
@@ -267,8 +279,10 @@ public class RuntimeAdminPolicyTest {
         var read = new RuntimeAdminPolicy.ReseedRead(() -> stops[0]++);
         String old = read.pending();
         var op = RouterControlOp.TUNNEL_ADMIN;
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"reseed-cancel", old}));
-        assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"reseed-cancel", "0"}) == null);
+        assertEquals(
+                op, RouterControlOp.decode(op.code, 0, 0, new String[] {"reseed-cancel", old}));
+        assertTrue(
+                RouterControlOp.decode(op.code, 0, 0, new String[] {"reseed-cancel", "0"}) == null);
         assertTrue(read.cancel(old));
         assertTrue(!read.handoff() && !read.cancel(old));
         var next = new RuntimeAdminPolicy.ReseedRead(() -> stops[0]++);
@@ -282,10 +296,13 @@ public class RuntimeAdminPolicyTest {
     public void routerQueriesRejectChangedRevisionsAndUnexpectedIdentities() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String cursor = "18446744073709551615";
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
-                new String[] {"router-types", "ff:7:4 200 " + cursor}));
-        for (String bad : new String[] {"all:*:* 1 4", "v4:7:4 200 0", "v4:07:4 0 0", "ff:7:4 200 " + cursor + "0"})
-            assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"router-types", bad}) == null);
+        assertEquals(op,
+                RouterControlOp.decode(
+                        op.code, 0, 0, new String[] {"router-types", "ff:7:4 200 " + cursor}));
+        for (String bad : new String[] {
+                     "all:*:* 1 4", "v4:7:4 200 0", "v4:07:4 0 0", "ff:7:4 200 " + cursor + "0"})
+            assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"router-types", bad})
+                    == null);
         String raw = "page.revision=" + cursor + "\npage.partial=1\npage.stale=0\npage.total=201\n"
                 + "netdb.routers.listed=1\ntypes=7/4/255\n";
         var page = RuntimeAdminPolicy.routerTypes(raw, 200, cursor);
@@ -293,8 +310,11 @@ public class RuntimeAdminPolicyTest {
         assertEquals("7/4/255", page.rows().get(0));
         assertTrue(RuntimeAdminPolicy.routerTypes(raw, 200, "1") == null);
         assertTrue(RuntimeAdminPolicy.routerTypes(raw, 0, "0") == null);
-        assertTrue(RuntimeAdminPolicy.routerTypes(raw.replace("stale=0", "stale=1"), 200, cursor) == null);
-        assertTrue(RuntimeAdminPolicy.routerTypes(raw.replace("7/4/255", "hash|7/4/255"), 200, cursor) == null);
+        assertTrue(RuntimeAdminPolicy.routerTypes(raw.replace("stale=0", "stale=1"), 200, cursor)
+                == null);
+        assertTrue(
+                RuntimeAdminPolicy.routerTypes(raw.replace("7/4/255", "hash|7/4/255"), 200, cursor)
+                == null);
     }
 
     @Test
@@ -307,11 +327,15 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RuntimeAdminPolicy.pools(page, 16) == null);
         assertTrue(RuntimeAdminPolicy.pools(page.replace("count=1", "count=2"), 0) == null);
         assertTrue(RuntimeAdminPolicy.pools(page.replace("|1|1|", "|0|1|"), 0) == null);
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"pool-preview", id + ":" + shape}));
+        assertEquals(op,
+                RouterControlOp.decode(
+                        op.code, 0, 0, new String[] {"pool-preview", id + ":" + shape}));
         assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"pool-apply", id}));
-        for (String invalid : new String[] {"7,8,1,0,1,1", "1,8,0,1,1,1", "1,1,0,-1,1,1", "3,3,0,0,2,17"})
-            assertTrue(RouterControlOp.decode(op.code, 0, 0,
-                    new String[] {"pool-preview", id + ":" + invalid}) == null);
+        for (String invalid :
+                new String[] {"7,8,1,0,1,1", "1,8,0,1,1,1", "1,1,0,-1,1,1", "3,3,0,0,2,17"})
+            assertTrue(RouterControlOp.decode(
+                               op.code, 0, 0, new String[] {"pool-preview", id + ":" + invalid})
+                    == null);
     }
 
     @Test
@@ -322,10 +346,12 @@ public class RuntimeAdminPolicyTest {
         String raw = "offset=16\ntotal=17\n" + row;
         assertTrue(RuntimeAdminPolicy.inventory(raw, 16).services().get(0).controllable());
         String urgent = raw.replace("|1\n", "|1|urgent\n");
-        assertEquals("urgent", RuntimeAdminPolicy.inventory(urgent, 16).services().get(0).offline());
+        assertEquals(
+                "urgent", RuntimeAdminPolicy.inventory(urgent, 16).services().get(0).offline());
         assertEquals(-1L, RuntimeAdminPolicy.inventory(raw, 16).services().get(0).postDenied());
         for (String demand : new String[] {"active", "reduced", "suspended"}) {
-            String client = urgent.replace("udpclient", "tlsircclient").replace("urgent", "urgent|" + demand);
+            String client = urgent.replace("udpclient", "tlsircclient")
+                                    .replace("urgent", "urgent|" + demand);
             var service = RuntimeAdminPolicy.inventory(client, 16).services().get(0);
             assertEquals(demand, service.demand());
             assertEquals(-1L, service.postDenied());
@@ -337,10 +363,12 @@ public class RuntimeAdminPolicyTest {
         var entry = RuntimeAdminPolicy.inventory(http, 16).services().get(0);
         assertEquals(4294967295L, entry.postDenied());
         assertEquals("urgent", entry.offline());
-        String paired = http.replace("|http|", "|httpbidirserver|").replace("urgent|4294967295", "online|0");
+        String paired = http.replace("|http|", "|httpbidirserver|")
+                                .replace("urgent|4294967295", "online|0");
         assertEquals(0L, RuntimeAdminPolicy.inventory(paired, 16).services().get(0).postDenied());
         for (String invalid : new String[] {"", "-1", "01", "4294967296", "0|2"})
-            assertTrue(RuntimeAdminPolicy.inventory(http.replace("4294967295", invalid), 16) == null);
+            assertTrue(
+                    RuntimeAdminPolicy.inventory(http.replace("4294967295", invalid), 16) == null);
         assertTrue(RuntimeAdminPolicy.inventory(http.replace("|http|", "|server|"), 16) == null);
         assertTrue(RuntimeAdminPolicy.inventory(urgent.replace("urgent", "other"), 16) == null);
         assertTrue(RuntimeAdminPolicy.inventory(raw, 0) == null);
@@ -363,12 +391,13 @@ public class RuntimeAdminPolicyTest {
         assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"save", create}));
         assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"retire", existing}));
         assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"retire", create}) == null);
-        assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"profile", "../test"}) == null);
+        assertTrue(
+                RouterControlOp.decode(op.code, 0, 0, new String[] {"profile", "../test"}) == null);
         assertEquals(existing, RuntimeAdminPolicy.managed(existing, false).encode());
         for (String invalid : new String[] {existing.replace("|2|", "|2147483648|"),
-                existing.replace("|2|", "|02|"), existing.replace("8080", "22"),
-                existing.replace("8080", "65536"), existing.replace("example.i2p", "../x.i2p"),
-                existing.replace("client", "server"), existing + "|"}) {
+                     existing.replace("|2|", "|02|"), existing.replace("8080", "22"),
+                     existing.replace("8080", "65536"), existing.replace("example.i2p", "../x.i2p"),
+                     existing.replace("client", "server"), existing + "|"}) {
             assertTrue(RuntimeAdminPolicy.managed(invalid, true) == null);
         }
         String server = "v1|new|0|web|http|8080|80|-|1|0";
@@ -384,7 +413,8 @@ public class RuntimeAdminPolicyTest {
         for (String action : new String[] {"sam-reload", "http-reload", "block-reload"}) {
             assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {action, "0"}) == op);
             assertTrue(RouterControlOp.decode(op.code, 1, 0, new String[] {action, "0"}) == null);
-            assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {action, "path"}) == null);
+            assertTrue(
+                    RouterControlOp.decode(op.code, 0, 0, new String[] {action, "path"}) == null);
         }
         assertTrue(RouterControlOp.decode(op.code, 7, 0, new String[] {"preview", "0"}) == null);
         assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"apply", "0"}) == null);
@@ -401,9 +431,10 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RuntimeAdminPolicy.reloadPage(list, 10, true, 0) == null);
         assertTrue(RuntimeAdminPolicy.reloadPage(list, 42, false, 0) == null);
         assertTrue(RuntimeAdminPolicy.reloadPage(list, 42, true, 1) == null);
-        for (String invalid : List.of(list.replace("add", "applied"), list.replace("add", "unknown"),
-                list.replace("42", "4294967295"), list.replace("total=1", "total=2"),
-                list.replace("first", "a|b"), list.replace("first", "a\u202eb")))
+        for (String invalid :
+                List.of(list.replace("add", "applied"), list.replace("add", "unknown"),
+                        list.replace("42", "4294967295"), list.replace("total=1", "total=2"),
+                        list.replace("first", "a|b"), list.replace("first", "a\u202eb")))
             assertTrue(RuntimeAdminPolicy.reloadPage(invalid, 0, true, 0) == null);
         String result = list.replace("preview=1", "preview=0").replace("add", "recovery-failed");
         assertEquals("recovery-failed",
@@ -420,7 +451,8 @@ public class RuntimeAdminPolicyTest {
         assertEquals(primary, choices.get(0).label());
         assertTrue(choices.get(0).accept().isEmpty());
         assertEquals(next, choices.get(1).label());
-        assertEquals("ADMIN ADDRESS-SELECT site.i2p " + primary + " " + next, choices.get(1).accept());
+        assertEquals(
+                "ADMIN ADDRESS-SELECT site.i2p " + primary + " " + next, choices.get(1).accept());
         assertTrue(RuntimeAdminPolicy.decisions("site.i2p", rows + "\nchoice=" + next).isEmpty());
         assertTrue(RuntimeAdminPolicy.decisions("site.i2p", "choice=bad\n" + rows).isEmpty());
         String id = "a".repeat(32);
@@ -456,7 +488,8 @@ public class RuntimeAdminPolicyTest {
 
     @Test
     public void privateNoteIsBoundedCanonicalAndAbsentFromDiagnostics() {
-        String text = " 注 " + "x".repeat(250);
+        String text = " 注 "
+                + "x".repeat(250);
         String encoded = RuntimeAdminPolicy.noteToken(text);
         assertEquals(510, encoded.length());
         String raw = "revision=34\nnote=" + encoded + "\n";
@@ -470,8 +503,10 @@ public class RuntimeAdminPolicyTest {
         assertEquals(null, RuntimeAdminPolicy.noteToken("\ud800"));
         assertEquals(null, RuntimeAdminPolicy.addressNote(raw + "note=*\n"));
         assertEquals(null, RuntimeAdminPolicy.addressNote("revision=0\nnote=*\n"));
-        for (String invalid : List.of("00", "0a", "C1", "f", "ff", "e280ae", "c280", "20".repeat(256)))
-            assertEquals(null, RuntimeAdminPolicy.addressNote("revision=1\nnote=" + invalid + "\n"));
+        for (String invalid :
+                List.of("00", "0a", "C1", "f", "ff", "e280ae", "c280", "20".repeat(256)))
+            assertEquals(
+                    null, RuntimeAdminPolicy.addressNote("revision=1\nnote=" + invalid + "\n"));
     }
 
     @Test
@@ -531,7 +566,7 @@ public class RuntimeAdminPolicyTest {
         assertEquals("closed", RuntimeAdminPolicy.BanProgress.parse("8|closed|0|0").phase());
         assertEquals("failed", RuntimeAdminPolicy.BanProgress.parse("9|failed|1|1").phase());
         for (String bad : new String[] {"none", "0|closed|0|0", "7|closed|1|2", "7|pending|2|1",
-                "7|pending|0|0|extra", "8|ok|0|0", "18446744073709551616|closed|2|2"})
+                     "7|pending|0|0|extra", "8|ok|0|0", "18446744073709551616|closed|2|2"})
             assertNull(RuntimeAdminPolicy.BanProgress.parse(bad));
     }
 
@@ -624,7 +659,8 @@ public class RuntimeAdminPolicyTest {
         assertEquals("2", local.skipped());
         assertFalse(local.isolated());
         assertTrue(RuntimeAdminPolicy.parseReseedStatus("running|1|0|0|1|0||isolated").isolated());
-        assertTrue(RuntimeAdminPolicy.parseReseedStatus("succeeded|1|1|1|1|2||17|2|isolated").isolated());
+        assertTrue(RuntimeAdminPolicy.parseReseedStatus("succeeded|1|1|1|1|2||17|2|isolated")
+                        .isolated());
         assertFalse(RuntimeAdminPolicy.parseReseedStatus("running|1|0|0|1|0||worker").isKnown());
         assertFalse(RuntimeAdminPolicy.parseReseedStatus("failed|1|1|0|1|0|file|bad|2").isKnown());
 
@@ -661,9 +697,8 @@ public class RuntimeAdminPolicyTest {
 
         assertTrue(RuntimeAdminPolicy.isValidBlockedPattern("*.site.i2p"));
         assertTrue(RuntimeAdminPolicy.isValidBlockedPattern("Sub.Example.I2P"));
-        for (String bad : new String[] {"site.i2p ", "site.i2p\n", ".site.i2p",
-                "-site.i2p", "a..b.i2p", "a.-b.i2p", "a-.b.i2p", "a.i2",
-                "*.example.com", "a/b.i2p", null})
+        for (String bad : new String[] {"site.i2p ", "site.i2p\n", ".site.i2p", "-site.i2p",
+                     "a..b.i2p", "a.-b.i2p", "a-.b.i2p", "a.i2", "*.example.com", "a/b.i2p", null})
             assertFalse(RuntimeAdminPolicy.isValidBlockedPattern(bad));
 
         assertTrue(RuntimeAdminPolicy.isRuntimeLogLevel("debug"));
@@ -675,12 +710,12 @@ public class RuntimeAdminPolicyTest {
         for (String bad : new String[] {"0", "01", "18446744073709551616", "1\n", "", null})
             assertFalse(RuntimeAdminPolicy.validRevision(bad));
 
-        var note = RuntimeAdminPolicy.addressNote(
-                "revision=18446744073709551615\nnote=*\n");
+        var note = RuntimeAdminPolicy.addressNote("revision=18446744073709551615\nnote=*\n");
         assertEquals("18446744073709551615", note.revision());
-        assertEquals(null, RuntimeAdminPolicy.addressNote(
-                "revision=18446744073709551616\nnote=*\n"));
-        assertFalse(RuntimeAdminPolicy.parseReseedStatus("p".repeat(2000) + "|1|1|0|0|0|").isKnown());
+        assertEquals(
+                null, RuntimeAdminPolicy.addressNote("revision=18446744073709551616\nnote=*\n"));
+        assertFalse(
+                RuntimeAdminPolicy.parseReseedStatus("p".repeat(2000) + "|1|1|0|0|0|").isKnown());
     }
 
     @Test
@@ -690,24 +725,25 @@ public class RuntimeAdminPolicyTest {
             for (String mode : new String[] {"on", "off"}) {
                 String operand = id + " " + mode;
                 assertTrue(RuntimeAdminPolicy.validServiceSet(operand));
-                assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
-                        new String[] {"service-set", operand}));
-                assertNull(RouterControlOp.decode(op.code, 0, 1,
-                        new String[] {"service-set", operand}));
-                assertNull(RouterControlOp.decode(op.code, 1, 0,
-                        new String[] {"service-set", operand}));
+                assertEquals(op,
+                        RouterControlOp.decode(
+                                op.code, 0, 0, new String[] {"service-set", operand}));
+                assertNull(RouterControlOp.decode(
+                        op.code, 0, 1, new String[] {"service-set", operand}));
+                assertNull(RouterControlOp.decode(
+                        op.code, 1, 0, new String[] {"service-set", operand}));
             }
         }
-        for (String bad : new String[] {"", "sam", "sam ", " sam on", "sam  on", "sam on ",
-                "sam ON", "SAM on", "sam yes", "sam\ton", "sam on\n", "i2pcontrol off\n", null})
+        for (String bad :
+                new String[] {"", "sam", "sam ", " sam on", "sam  on", "sam on ", "sam ON",
+                        "SAM on", "sam yes", "sam\ton", "sam on\n", "i2pcontrol off\n", null})
             assertFalse(RuntimeAdminPolicy.validServiceSet(bad));
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
-                new String[] {"runtime-services", "0"}));
-        for (String[] bad : new String[][] {{"runtime-services", "1"},
-                {"runtime-services", "0\n"}, {"service-set", "sam maybe"}})
+        assertEquals(
+                op, RouterControlOp.decode(op.code, 0, 0, new String[] {"runtime-services", "0"}));
+        for (String[] bad : new String[][] {{"runtime-services", "1"}, {"runtime-services", "0\n"},
+                     {"service-set", "sam maybe"}})
             assertNull(RouterControlOp.decode(op.code, 0, 0, bad));
-        assertNull(RouterControlOp.decode(op.code, 1, 0,
-                new String[] {"runtime-services", "0"}));
+        assertNull(RouterControlOp.decode(op.code, 1, 0, new String[] {"runtime-services", "0"}));
 
         var rows = RuntimeAdminPolicy.parseRuntimeServices(
                 "sam|1|1\nbob|0|0\ni2cp|1|0\ni2pcontrol|0|1\n");
@@ -720,7 +756,7 @@ public class RuntimeAdminPolicyTest {
         assertTrue(rows.get(3).configured());
         var filtered = RuntimeAdminPolicy.parseRuntimeServices(
                 "sam|1|1\nsam|0|0\nunknown|1|1\nbob|2|0\nbob|0|1\n"
-                        + "i2cp|1|0\ni2pcontrol|0|1\nextra|1|1\n");
+                + "i2cp|1|0\ni2pcontrol|0|1\nextra|1|1\n");
         assertEquals(4, filtered.size());
         assertEquals("sam", filtered.get(0).id());
         assertTrue(filtered.get(0).running());
@@ -736,34 +772,27 @@ public class RuntimeAdminPolicyTest {
         assertEquals(1024, atLimit.length());
         assertEquals(1, RuntimeAdminPolicy.parseRuntimeServices(atLimit).size());
         assertTrue(RuntimeAdminPolicy.parseRuntimeServices(atLimit + "\n").isEmpty());
-        assertTrue(RuntimeAdminPolicy.parseRuntimeServices(
-                "sam|1|1\n".repeat(200)).isEmpty());
-        assertTrue(RuntimeAdminPolicy.parseRuntimeServices(
-                "x".repeat(2048) + "sam|1|1").isEmpty());
+        assertTrue(RuntimeAdminPolicy.parseRuntimeServices("sam|1|1\n".repeat(200)).isEmpty());
+        assertTrue(RuntimeAdminPolicy.parseRuntimeServices("x".repeat(2048) + "sam|1|1").isEmpty());
     }
 
     @Test
     public void sybilLimitsRowsAndSanitizationStayBounded() {
         var op = RouterControlOp.TUNNEL_ADMIN;
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
-                new String[] {"sybil", "8"}));
-        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
-                new String[] {"sybil", "200"}));
-        for (String bad : new String[] {"0", "201", "01", "001", "-1", "+1", "1 ",
-                " 1", "1\n", "", null}) {
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"sybil", "8"}));
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"sybil", "200"}));
+        for (String bad :
+                new String[] {"0", "201", "01", "001", "-1", "+1", "1 ", " 1", "1\n", "", null}) {
             assertFalse(RuntimeAdminPolicy.validSybilLimit(bad));
-            assertNull(RouterControlOp.decode(op.code, 0, 0,
-                    new String[] {"sybil", bad}));
+            assertNull(RouterControlOp.decode(op.code, 0, 0, new String[] {"sybil", bad}));
         }
-        assertNull(RouterControlOp.decode(op.code, 0, 1,
-                new String[] {"sybil", "8"}));
-        assertNull(RouterControlOp.decode(op.code, 1, 0,
-                new String[] {"sybil", "8"}));
+        assertNull(RouterControlOp.decode(op.code, 0, 1, new String[] {"sybil", "8"}));
+        assertNull(RouterControlOp.decode(op.code, 1, 0, new String[] {"sybil", "8"}));
 
         String first = "A".repeat(43) + "=";
         String second = "B".repeat(43) + "=";
-        var status = RuntimeAdminPolicy.parseSybil(sybilHeader()
-                + "sybil.entry=" + first + "|61.25|Same IP as us|Bad family \"router\"\n"
+        var status = RuntimeAdminPolicy.parseSybil(sybilHeader() + "sybil.entry=" + first
+                + "|61.25|Same IP as us|Bad family \"router\"\n"
                 + "sybil.entry=" + second + "|12.01|safe\u0007\u202etext\n"
                 + "sybil.secret=hidden\n");
         assertTrue(status.available());
@@ -787,8 +816,8 @@ public class RuntimeAdminPolicyTest {
         assertFalse(status.toString().contains("hidden"));
 
         // Plain HTML-looking text is never converted or interpreted.
-        var literal = RuntimeAdminPolicy.parseSybil(sybilHeader()
-                + "sybil.entry=" + first + "|1.00|<b>plain</b>\n");
+        var literal = RuntimeAdminPolicy.parseSybil(
+                sybilHeader() + "sybil.entry=" + first + "|1.00|<b>plain</b>\n");
         assertEquals("<b>plain</b>", literal.rows().get(0).reasons().get(0));
 
         // Row, reason and reason-length caps are enforced.
@@ -807,10 +836,10 @@ public class RuntimeAdminPolicyTest {
         assertEquals(160, capped.rows().get(0).reasons().get(0).length());
 
         // Malformed rows are skipped; malformed headers reject the record.
-        var skipped = RuntimeAdminPolicy.parseSybil(sybilHeader()
-                + "sybil.entry=short|1.00|reason\n"
-                + "sybil.entry=" + first + "|notapoint|reason\n"
-                + "sybil.entry=" + first + "|1.00|ok\n");
+        var skipped =
+                RuntimeAdminPolicy.parseSybil(sybilHeader() + "sybil.entry=short|1.00|reason\n"
+                        + "sybil.entry=" + first + "|notapoint|reason\n"
+                        + "sybil.entry=" + first + "|1.00|ok\n");
         assertEquals(1, skipped.rows().size());
         assertEquals("ok", skipped.rows().get(0).reasons().get(0));
 
@@ -820,14 +849,18 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RuntimeAdminPolicy.parseSybil(null) == null);
         assertTrue(RuntimeAdminPolicy.parseSybil("sybil.available=2\n") == null);
         assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
-                .replace("sybil.threshold=50.00\n", "")
-                .replace("sybil.listed=2\n", "")) == null);
-        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
-                .replace("sybil.generation=7\n", "sybil.generation=07\n")) == null);
-        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
-                .replace("sybil.enabled=1\n", "sybil.enabled=1\nsybil.enabled=0\n")) == null);
-        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader()
-                .replace("sybil.threshold=50.00\n", "sybil.threshold=50\n")) == null);
+                                   .replace("sybil.threshold=50.00\n", "")
+                                   .replace("sybil.listed=2\n", ""))
+                == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(
+                           sybilHeader().replace("sybil.generation=7\n", "sybil.generation=07\n"))
+                == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(sybilHeader().replace(
+                           "sybil.enabled=1\n", "sybil.enabled=1\nsybil.enabled=0\n"))
+                == null);
+        assertTrue(RuntimeAdminPolicy.parseSybil(
+                           sybilHeader().replace("sybil.threshold=50.00\n", "sybil.threshold=50\n"))
+                == null);
         assertTrue(RuntimeAdminPolicy.parseSybil("x".repeat(300 * 1024)) == null);
     }
 
@@ -835,16 +868,12 @@ public class RuntimeAdminPolicyTest {
     public void sybilRunUsesOnlyTheClosedOperandSet() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         for (String operand : new String[] {"0", "all"})
-            assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
-                    new String[] {"sybil-run", operand}));
-        for (String bad : new String[] {"", "ALL", "1", "on", "all ", " 0",
-                "0\n", "all\n", null})
-            assertNull(RouterControlOp.decode(op.code, 0, 0,
-                    new String[] {"sybil-run", bad}));
-        assertNull(RouterControlOp.decode(op.code, 1, 0,
-                new String[] {"sybil-run", "0"}));
-        assertNull(RouterControlOp.decode(op.code, 0, 1,
-                new String[] {"sybil-run", "all"}));
+            assertEquals(
+                    op, RouterControlOp.decode(op.code, 0, 0, new String[] {"sybil-run", operand}));
+        for (String bad : new String[] {"", "ALL", "1", "on", "all ", " 0", "0\n", "all\n", null})
+            assertNull(RouterControlOp.decode(op.code, 0, 0, new String[] {"sybil-run", bad}));
+        assertNull(RouterControlOp.decode(op.code, 1, 0, new String[] {"sybil-run", "0"}));
+        assertNull(RouterControlOp.decode(op.code, 0, 1, new String[] {"sybil-run", "all"}));
     }
 
     @Test
@@ -853,8 +882,8 @@ public class RuntimeAdminPolicyTest {
         String current = "b".repeat(51) + "q";
         var page = RuntimeAdminPolicy.addressConflicts(
                 "revision=18446744073709551615\nconflict.count=1\n"
-                        + "conflict.truncated=0\nconflict=site.i2p|" + offered
-                        + "|" + current + "|feed.example.i2p|-\n");
+                + "conflict.truncated=0\nconflict=site.i2p|" + offered + "|" + current
+                + "|feed.example.i2p|-\n");
         assertEquals("18446744073709551615", page.revision());
         assertFalse(page.truncated());
         assertEquals(1, page.rows().size());
@@ -876,7 +905,7 @@ public class RuntimeAdminPolicyTest {
 
         var missing = RuntimeAdminPolicy.addressConflicts(
                 "revision=3\nconflict.count=1\nconflict.truncated=0\n"
-                        + "conflict=site.i2p|" + offered + "|-|-|-\n");
+                + "conflict=site.i2p|" + offered + "|-|-|-\n");
         assertEquals("", missing.rows().get(0).current());
         assertEquals("", missing.rows().get(0).offeredSource());
         assertEquals("", missing.rows().get(0).currentSource());
@@ -884,18 +913,20 @@ public class RuntimeAdminPolicyTest {
         String longestName = "a".repeat(63) + ".i2p";
         String longestSource = "x".repeat(256);
         var boundary = RuntimeAdminPolicy.addressConflicts(
-                "revision=4\nconflict.count=1\nconflict.truncated=0\nconflict="
-                        + longestName + "|" + offered + "|-|" + longestSource + "|-\n");
+                "revision=4\nconflict.count=1\nconflict.truncated=0\nconflict=" + longestName + "|"
+                + offered + "|-|" + longestSource + "|-\n");
         assertEquals(longestName, boundary.rows().get(0).name());
         assertEquals(longestSource, boundary.rows().get(0).offeredSource());
 
-        StringBuilder full = new StringBuilder(
-                "revision=7\nconflict.count=200\nconflict.truncated=0\n");
+        StringBuilder full =
+                new StringBuilder("revision=7\nconflict.count=200\nconflict.truncated=0\n");
         String alphabet = "abcdefghijklmnopqrstuvwxyz234567";
         for (int i = 0; i < 200; ++i) {
-            String label = "" + alphabet.charAt(i / 32)
-                    + alphabet.charAt(i % 32) + "a".repeat(50);
-            full.append("conflict=site").append(i).append(".i2p|").append(label)
+            String label = "" + alphabet.charAt(i / 32) + alphabet.charAt(i % 32) + "a".repeat(50);
+            full.append("conflict=site")
+                    .append(i)
+                    .append(".i2p|")
+                    .append(label)
                     .append("|-|feed.example.i2p|-\n");
         }
         var fullPage = RuntimeAdminPolicy.addressConflicts(full.toString());
@@ -909,69 +940,66 @@ public class RuntimeAdminPolicyTest {
         String secondOffered = "b".repeat(51) + "q";
         var multi = RuntimeAdminPolicy.addressConflicts(
                 "revision=9\nconflict.count=2\nconflict.truncated=0\n"
-                        + "conflict=site.i2p|" + offered + "|-|-|-\n"
-                        + "conflict=site.i2p|" + secondOffered + "|-|-|-\n");
+                + "conflict=site.i2p|" + offered + "|-|-|-\n"
+                + "conflict=site.i2p|" + secondOffered + "|-|-|-\n");
         assertEquals(2, multi.rows().size());
 
         var escapedSlash = RuntimeAdminPolicy.addressConflicts(
                 "revision=5\nconflict.count=1\nconflict.truncated=0\n"
-                        + "conflict=site.i2p|" + offered + "|-|feed\\\\example.i2p|-\n");
+                + "conflict=site.i2p|" + offered + "|-|feed\\\\example.i2p|-\n");
         assertEquals("feed\\example.i2p", escapedSlash.rows().get(0).offeredSource());
 
         String valid = "revision=42\nconflict.count=1\nconflict.truncated=0\n"
                 + "conflict=site.i2p|" + offered + "|-|feed.example.i2p|-\n";
-        for (String invalid : new String[] {
-                null, "", "revision=1\nconflict.count=0\n",
-                valid.substring(0, valid.length() - 1),
-                valid.replace("revision=42", "revision=0"),
-                valid.replace("revision=42", "revision=042"),
-                valid.replace("revision=42", "revision=18446744073709551616"),
-                valid.replace("conflict.count=1", "conflict.count=0"),
-                valid.replace("conflict.count=1", "conflict.count=2"),
-                valid.replace("conflict.count=1", "conflict.count=01"),
-                valid.replace("conflict.count=1", "conflict.count=201"),
-                valid.replace("conflict.truncated=0", "conflict.truncated=2"),
-                valid.replace("conflict.truncated=0\n", ""),
-                valid.replace("conflict.count=1\n", ""),
-                valid.replace("revision=42\n", ""),
-                valid + "revision=43\n",
-                valid + "conflict.count=1\n",
-                valid + "conflict.truncated=0\n",
-                valid + "unknown=1\n",
-                valid.replace("revision=42\n", "revision=42\n\n"),
-                valid.replace("conflict.count=1\n", "conflict.count=1\nbroken\n"),
-                valid.replace("|-|feed.example.i2p|-", "|-|feed.example.i2p"),
-                valid.replace("site.i2p", "a".repeat(64) + ".i2p"),
-                valid.replace("site.i2p", "site.i2p."),
-                valid.replace("site.i2p", "site.b32.i2p"),
-                valid.replace("site.i2p", "proxy.i2p"),
-                valid.replace("site.i2p", "a--b.i2p"),
-                valid.replace("site.i2p", "-site.i2p"),
-                valid.replace("site.i2p", "site.i2p\n"),
-                valid.replace(offered, "a".repeat(51) + "b"),
-                valid.replace(offered, "A".repeat(52)),
-                valid.replace(offered, "a".repeat(51) + "1"),
-                valid.replace(offered, offered + "a"),
-                valid.replace(offered, offered.substring(1)),
-                valid.replace("|feed.example.i2p|", "|" + "x".repeat(257) + "|"),
-                valid.replace("|feed.example.i2p|", "|feed\u0001.example.i2p|"),
-                valid.replace("|feed.example.i2p|", "|feed\u202e.example.i2p|"),
-                valid.replace("|feed.example.i2p|", "|feed\u2028.example.i2p|"),
-                valid.replace("|feed.example.i2p|", "|feed\ud800.example.i2p|"),
-                valid.replace("|feed.example.i2p|", "||"),
-                valid.replace("|-|feed.example.i2p|-", "|not-a-label|feed.example.i2p|-"),
-                valid.replace("|-|feed.example.i2p|-", "||feed.example.i2p|-"),
-                valid.replace("|feed.example.i2p|-", "|feed.example.i2p|-|extra"),
-                "revision=42\nconflict.count=2\nconflict.truncated=0\n"
-                        + "conflict=site.i2p|" + offered + "|-|-|-\n"
-                        + "conflict=site.i2p|" + offered + "|-|-|-\n",
-                "revision=42\nconflict.count=2\nconflict.truncated=0\n"
-                        + "conflict=site.i2p|" + offered + "|-|-|-\n"
-                        + "conflict=bad|" + offered + "|-|-|-\n",
-                "revision=42\nconflict.count=1\nconflict.truncated=0\n"
-                        + "conflict=site.i2p|" + offered + "|-|feed\\.example.i2p|-\n",
-                "revision=42\nconflict.count=0\nconflict.truncated=0\n"
-                        + "x".repeat(256 * 1024)})
+        for (String invalid : new String[] {null, "", "revision=1\nconflict.count=0\n",
+                     valid.substring(0, valid.length() - 1),
+                     valid.replace("revision=42", "revision=0"),
+                     valid.replace("revision=42", "revision=042"),
+                     valid.replace("revision=42", "revision=18446744073709551616"),
+                     valid.replace("conflict.count=1", "conflict.count=0"),
+                     valid.replace("conflict.count=1", "conflict.count=2"),
+                     valid.replace("conflict.count=1", "conflict.count=01"),
+                     valid.replace("conflict.count=1", "conflict.count=201"),
+                     valid.replace("conflict.truncated=0", "conflict.truncated=2"),
+                     valid.replace("conflict.truncated=0\n", ""),
+                     valid.replace("conflict.count=1\n", ""), valid.replace("revision=42\n", ""),
+                     valid + "revision=43\n", valid + "conflict.count=1\n",
+                     valid + "conflict.truncated=0\n", valid + "unknown=1\n",
+                     valid.replace("revision=42\n", "revision=42\n\n"),
+                     valid.replace("conflict.count=1\n", "conflict.count=1\nbroken\n"),
+                     valid.replace("|-|feed.example.i2p|-", "|-|feed.example.i2p"),
+                     valid.replace("site.i2p", "a".repeat(64) + ".i2p"),
+                     valid.replace("site.i2p", "site.i2p."),
+                     valid.replace("site.i2p", "site.b32.i2p"),
+                     valid.replace("site.i2p", "proxy.i2p"), valid.replace("site.i2p", "a--b.i2p"),
+                     valid.replace("site.i2p", "-site.i2p"),
+                     valid.replace("site.i2p", "site.i2p\n"),
+                     valid.replace(offered, "a".repeat(51) + "b"),
+                     valid.replace(offered, "A".repeat(52)),
+                     valid.replace(offered, "a".repeat(51) + "1"),
+                     valid.replace(offered, offered + "a"),
+                     valid.replace(offered, offered.substring(1)),
+                     valid.replace("|feed.example.i2p|",
+                             "|"
+                                     + "x".repeat(257) + "|"),
+                     valid.replace("|feed.example.i2p|", "|feed\u0001.example.i2p|"),
+                     valid.replace("|feed.example.i2p|", "|feed\u202e.example.i2p|"),
+                     valid.replace("|feed.example.i2p|", "|feed\u2028.example.i2p|"),
+                     valid.replace("|feed.example.i2p|", "|feed\ud800.example.i2p|"),
+                     valid.replace("|feed.example.i2p|", "||"),
+                     valid.replace("|-|feed.example.i2p|-", "|not-a-label|feed.example.i2p|-"),
+                     valid.replace("|-|feed.example.i2p|-", "||feed.example.i2p|-"),
+                     valid.replace("|feed.example.i2p|-", "|feed.example.i2p|-|extra"),
+                     "revision=42\nconflict.count=2\nconflict.truncated=0\n"
+                             + "conflict=site.i2p|" + offered + "|-|-|-\n"
+                             + "conflict=site.i2p|" + offered + "|-|-|-\n",
+                     "revision=42\nconflict.count=2\nconflict.truncated=0\n"
+                             + "conflict=site.i2p|" + offered + "|-|-|-\n"
+                             + "conflict=bad|" + offered + "|-|-|-\n",
+                     "revision=42\nconflict.count=1\nconflict.truncated=0\n"
+                             + "conflict=site.i2p|" + offered + "|-|feed\\.example.i2p|-\n",
+                     "revision=42\nconflict.count=0\nconflict.truncated=0\n"
+                             + "x".repeat(256 * 1024)})
             assertNull(RuntimeAdminPolicy.addressConflicts(invalid));
     }
 
@@ -988,7 +1016,8 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RuntimeAdminPolicy.validAddressConflictCommand(keep, false));
         assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(keep, true));
         assertNull(RuntimeAdminPolicy.conflictCommand("0", "site.i2p", label, true));
-        assertNull(RuntimeAdminPolicy.conflictCommand("18446744073709551616", "site.i2p", label, true));
+        assertNull(RuntimeAdminPolicy.conflictCommand(
+                "18446744073709551616", "site.i2p", label, true));
         assertNull(RuntimeAdminPolicy.conflictCommand("42", "site", label, true));
         assertNull(RuntimeAdminPolicy.conflictCommand("42", "site.i2p", "A".repeat(52), true));
         assertFalse(RuntimeAdminPolicy.validAddressConflictCommand(adopt + " extra", true));
@@ -999,8 +1028,10 @@ public class RuntimeAdminPolicyTest {
 
     private static String sampleIdentityArt(String subject, String identity) {
         String line = "+--[ SHA  256]----+";
-        String middle = "|" + ".".repeat(17) + "|";
-        String bottom = "+" + "-".repeat(17) + "+";
+        String middle = "|"
+                + ".".repeat(17) + "|";
+        String bottom = "+"
+                + "-".repeat(17) + "+";
         StringBuilder payload = new StringBuilder();
         payload.append("art.subject=").append(subject).append('\n');
         payload.append("art.identity=").append(identity).append('\n');
@@ -1021,7 +1052,8 @@ public class RuntimeAdminPolicyTest {
         payload.append("icon.foreground=123456\n");
         payload.append("icon.background=ffffff\n");
         payload.append("icon.stroke=").append(stroke ? '1' : '0').append('\n');
-        if (stroke) payload.append("icon.strokecolor=edcba9\n");
+        if (stroke)
+            payload.append("icon.strokecolor=edcba9\n");
         for (int i = 0; i < 9; ++i)
             payload.append("icon.patch.").append(i).append('=').append(row).append('\n');
         return payload.toString();
@@ -1037,38 +1069,38 @@ public class RuntimeAdminPolicyTest {
         assertEquals(service, parsed.identity());
         assertEquals(11, parsed.lines().size());
         assertEquals("+--[ SHA  256]----+", parsed.lines().get(0));
-        assertEquals("+" + "-".repeat(17) + "+", parsed.lines().get(10));
+        assertEquals("+"
+                        + "-".repeat(17) + "+",
+                parsed.lines().get(10));
         assertThrows(UnsupportedOperationException.class, () -> parsed.lines().set(0, "x"));
-        assertEquals(router, RuntimeAdminPolicy.identityArt(
-                sampleIdentityArt("router", router)).identity());
+        assertEquals(router,
+                RuntimeAdminPolicy.identityArt(sampleIdentityArt("router", router)).identity());
 
-        for (String bad : new String[] {
-                null, "", payload.substring(0, payload.length() - 1),
-                payload.replace("art.count=11\n", ""),
-                payload.replace("art.count=11\n", "art.count=12\n"),
-                payload.replace("art.count=11\n", "art.count=011\n"),
-                payload.replace("art.subject=service\n", "art.subject=bad\n"),
-                payload.replace("art.subject=service\n", "art.subject=router\n"),
-                payload.replace(service, "A".repeat(52)),
-                payload.replace(service, "a".repeat(51) + "b"),
-                payload.replace("art.line.0=", "art.line.00="),
-                payload.replace("art.line.0=", "art.line.9="),
-                payload.replace("art.line.10=", "art.line.11="),
-                payload + "unknown=1\n",
-                payload.replace("art.subject=service\n",
-                        "art.subject=service\nart.subject=service\n"),
-                payload.replace("art.line.0=", "extra=1\nart.line.0="),
-                payload.replace("art.line.0=+--[ SHA  256]----+",
-                        "art.line.0=+--[ SHA  256]---"),
-                payload.replace("art.line.0=+--[ SHA  256]----+",
-                        "art.line.0=+--[ SHA  256]----+" + "x"),
-                payload.replace("art.line.1=|", "art.line.1=\u001b"),
-                payload.replace("art.line.1=|", "art.line.1=\u202e"),
-                payload.replace("\n", "\r\n"),
-                payload.replace("art.subject=service\n", "art.subject=service\r\n"),
-                payload + "\n",
-                "x".repeat(RuntimeAdminPolicy.IDENTITY_ART_MAX_BYTES + 1),
-                payload.replace("art.identity=" + service, "art.identity=" + service + " ")})
+        for (String bad : new String[] {null, "", payload.substring(0, payload.length() - 1),
+                     payload.replace("art.count=11\n", ""),
+                     payload.replace("art.count=11\n", "art.count=12\n"),
+                     payload.replace("art.count=11\n", "art.count=011\n"),
+                     payload.replace("art.subject=service\n", "art.subject=bad\n"),
+                     payload.replace("art.subject=service\n", "art.subject=router\n"),
+                     payload.replace(service, "A".repeat(52)),
+                     payload.replace(service, "a".repeat(51) + "b"),
+                     payload.replace("art.line.0=", "art.line.00="),
+                     payload.replace("art.line.0=", "art.line.9="),
+                     payload.replace("art.line.10=", "art.line.11="), payload + "unknown=1\n",
+                     payload.replace(
+                             "art.subject=service\n", "art.subject=service\nart.subject=service\n"),
+                     payload.replace("art.line.0=", "extra=1\nart.line.0="),
+                     payload.replace(
+                             "art.line.0=+--[ SHA  256]----+", "art.line.0=+--[ SHA  256]---"),
+                     payload.replace("art.line.0=+--[ SHA  256]----+",
+                             "art.line.0=+--[ SHA  256]----+"
+                                     + "x"),
+                     payload.replace("art.line.1=|", "art.line.1=\u001b"),
+                     payload.replace("art.line.1=|", "art.line.1=\u202e"),
+                     payload.replace("\n", "\r\n"),
+                     payload.replace("art.subject=service\n", "art.subject=service\r\n"),
+                     payload + "\n", "x".repeat(RuntimeAdminPolicy.IDENTITY_ART_MAX_BYTES + 1),
+                     payload.replace("art.identity=" + service, "art.identity=" + service + " ")})
             assertNull(RuntimeAdminPolicy.identityArt(bad));
     }
 
@@ -1094,11 +1126,13 @@ public class RuntimeAdminPolicyTest {
         assertTrue(patch.stroked());
         assertEquals(3, patch.vertexCount());
         assertEquals(List.of(new RuntimeAdminPolicy.IdentityIconPoint(0, 4),
-                new RuntimeAdminPolicy.IdentityIconPoint(4, 0),
-                new RuntimeAdminPolicy.IdentityIconPoint(0, 0)), patch.vertices());
+                             new RuntimeAdminPolicy.IdentityIconPoint(4, 0),
+                             new RuntimeAdminPolicy.IdentityIconPoint(0, 0)),
+                patch.vertices());
         assertThrows(UnsupportedOperationException.class, () -> patch.vertices().clear());
-        assertEquals(router, RuntimeAdminPolicy.identityIcon(
-                sampleIdentityIcon("router", router, false)).identity());
+        assertEquals(router,
+                RuntimeAdminPolicy.identityIcon(sampleIdentityIcon("router", router, false))
+                        .identity());
         String plainPayload = sampleIdentityIcon("service", service, false);
         var plain = RuntimeAdminPolicy.identityIcon(plainPayload);
         assertFalse(plain.stroke());
@@ -1106,68 +1140,66 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RuntimeAdminPolicy.identityIcon(payload).patches().get(8).stroked());
 
         String patchRow = "1,2,1,1,3,0:4,4:0,0:0";
-        for (String bad : new String[] {
-                null, "", payload.substring(0, payload.length() - 1),
-                payload.replace("icon.subject=service\n", ""),
-                payload.replace("icon.identity=" + service + "\n", ""),
-                payload.replace("icon.size=128\n", ""),
-                payload.replace("icon.foreground=123456\n", ""),
-                payload.replace("icon.background=ffffff\n", ""),
-                payload.replace("icon.stroke=1\n", ""),
-                payload.replace("icon.stroke=1\n", "icon.stroke=2\n"),
-                payload.replace("icon.stroke=1\n", "icon.stroke=0\n"),
-                payload.replace("icon.strokecolor=edcba9\n", ""),
-                payload.replace("icon.size=128\n", "icon.size=15\n"),
-                payload.replace("icon.size=128\n", "icon.size=513\n"),
-                payload.replace("icon.size=128\n", "icon.size=0128\n"),
-                payload.replace("icon.size=128\n", "icon.size=128 \n"),
-                payload.replace("icon.subject=service\n", "icon.subject=router\n"),
-                payload.replace("icon.subject=service\n", "icon.subject=bad\n"),
-                payload.replace(service, "A".repeat(52)),
-                payload.replace(service, "a".repeat(51) + "b"),
-                payload.replace(service, "a".repeat(51) + "1"),
-                payload.replace(service, "a".repeat(53)),
-                payload.replace("icon.foreground=123456\n", "icon.foreground=ABCDEF\n"),
-                payload.replace("icon.foreground=123456\n", "icon.foreground=12345\n"),
-                payload.replace("icon.foreground=123456\n", "icon.foreground=#12345\n"),
-                payload.replace("icon.foreground=123456\n", "icon.foreground=1234567\n"),
-                payload.replace("icon.background=ffffff\n", "icon.background=GGGGGG\n"),
-                payload.replace("icon.strokecolor=edcba9\n", "icon.strokecolor=edcba\n"),
-                payload.replace("icon.patch.0=", "icon.patch.9="),
-                payload.replace("icon.patch.0=", "icon.patch.00="),
-                payload.replace("icon.patch.8=", "icon.patch.09="),
-                payload.replace("icon.patch.8=" + patchRow + "\n", ""),
-                payload + "icon.patch.0=" + patchRow + "\n",
-                payload + "unknown=1\n",
-                payload.replace("icon.subject=service\n",
-                        "icon.subject=service\nicon.subject=service\n"),
-                payload.replace(patchRow, "1,2,1,1,3,0:4,4:0,5:0"),
-                payload.replace(patchRow, "1,2,1,1,3,0:4,4:0"),
-                payload.replace(patchRow, patchRow + ",0:0"),
-                payload.replace(patchRow, "1,2,1,1,2,0:4,4:0"),
-                payload.replace(patchRow, "1,2,1,1,8,0:4,4:0,0:0,1:1,2:2,3:3,4:4,0:0"),
-                payload.replace(patchRow, "16,2,1,1,3,0:4,4:0,0:0"),
-                payload.replace(patchRow, "1,4,1,1,3,0:4,4:0,0:0"),
-                payload.replace(patchRow, "1,2,2,1,3,0:4,4:0,0:0"),
-                payload.replace(patchRow, "1,2,1,0,3,0:4,4:0,0:0"),
-                payload.replace(patchRow, "1,2,1,1,3,0,4:4:0,0:0"),
-                payload.replace(patchRow, "1,2,1,1,3,00:4,4:0,0:0"),
-                payload.replace("\n", "\r\n"),
-                payload.replace("icon.subject=service\n", "icon.subject=service\r\n"),
-                payload.replace("icon.subject=service\n", "icon.subject=\u001b\n"),
-                payload.replace("icon.identity=" + service, "icon.identity=" + service + "\u202e"),
-                payload + "\n",
-                "x".repeat(RuntimeAdminPolicy.IDENTITY_ICON_MAX_BYTES + 1)})
+        for (String bad : new String[] {null, "", payload.substring(0, payload.length() - 1),
+                     payload.replace("icon.subject=service\n", ""),
+                     payload.replace("icon.identity=" + service + "\n", ""),
+                     payload.replace("icon.size=128\n", ""),
+                     payload.replace("icon.foreground=123456\n", ""),
+                     payload.replace("icon.background=ffffff\n", ""),
+                     payload.replace("icon.stroke=1\n", ""),
+                     payload.replace("icon.stroke=1\n", "icon.stroke=2\n"),
+                     payload.replace("icon.stroke=1\n", "icon.stroke=0\n"),
+                     payload.replace("icon.strokecolor=edcba9\n", ""),
+                     payload.replace("icon.size=128\n", "icon.size=15\n"),
+                     payload.replace("icon.size=128\n", "icon.size=513\n"),
+                     payload.replace("icon.size=128\n", "icon.size=0128\n"),
+                     payload.replace("icon.size=128\n", "icon.size=128 \n"),
+                     payload.replace("icon.subject=service\n", "icon.subject=router\n"),
+                     payload.replace("icon.subject=service\n", "icon.subject=bad\n"),
+                     payload.replace(service, "A".repeat(52)),
+                     payload.replace(service, "a".repeat(51) + "b"),
+                     payload.replace(service, "a".repeat(51) + "1"),
+                     payload.replace(service, "a".repeat(53)),
+                     payload.replace("icon.foreground=123456\n", "icon.foreground=ABCDEF\n"),
+                     payload.replace("icon.foreground=123456\n", "icon.foreground=12345\n"),
+                     payload.replace("icon.foreground=123456\n", "icon.foreground=#12345\n"),
+                     payload.replace("icon.foreground=123456\n", "icon.foreground=1234567\n"),
+                     payload.replace("icon.background=ffffff\n", "icon.background=GGGGGG\n"),
+                     payload.replace("icon.strokecolor=edcba9\n", "icon.strokecolor=edcba\n"),
+                     payload.replace("icon.patch.0=", "icon.patch.9="),
+                     payload.replace("icon.patch.0=", "icon.patch.00="),
+                     payload.replace("icon.patch.8=", "icon.patch.09="),
+                     payload.replace("icon.patch.8=" + patchRow + "\n", ""),
+                     payload + "icon.patch.0=" + patchRow + "\n", payload + "unknown=1\n",
+                     payload.replace("icon.subject=service\n",
+                             "icon.subject=service\nicon.subject=service\n"),
+                     payload.replace(patchRow, "1,2,1,1,3,0:4,4:0,5:0"),
+                     payload.replace(patchRow, "1,2,1,1,3,0:4,4:0"),
+                     payload.replace(patchRow, patchRow + ",0:0"),
+                     payload.replace(patchRow, "1,2,1,1,2,0:4,4:0"),
+                     payload.replace(patchRow, "1,2,1,1,8,0:4,4:0,0:0,1:1,2:2,3:3,4:4,0:0"),
+                     payload.replace(patchRow, "16,2,1,1,3,0:4,4:0,0:0"),
+                     payload.replace(patchRow, "1,4,1,1,3,0:4,4:0,0:0"),
+                     payload.replace(patchRow, "1,2,2,1,3,0:4,4:0,0:0"),
+                     payload.replace(patchRow, "1,2,1,0,3,0:4,4:0,0:0"),
+                     payload.replace(patchRow, "1,2,1,1,3,0,4:4:0,0:0"),
+                     payload.replace(patchRow, "1,2,1,1,3,00:4,4:0,0:0"),
+                     payload.replace("\n", "\r\n"),
+                     payload.replace("icon.subject=service\n", "icon.subject=service\r\n"),
+                     payload.replace("icon.subject=service\n", "icon.subject=\u001b\n"),
+                     payload.replace(
+                             "icon.identity=" + service, "icon.identity=" + service + "\u202e"),
+                     payload + "\n", "x".repeat(RuntimeAdminPolicy.IDENTITY_ICON_MAX_BYTES + 1)})
             assertNull(RuntimeAdminPolicy.identityIcon(bad));
 
         assertNull(RuntimeAdminPolicy.identityIcon(plainPayload.replace(
                 "icon.stroke=0\n", "icon.stroke=0\nicon.strokecolor=000000\n")));
-        assertNull(RuntimeAdminPolicy.identityIcon(plainPayload.replace(
-                "icon.stroke=0\n", "icon.stroke=1\n")));
-        assertNull(RuntimeAdminPolicy.identityIcon(payload.replace(
-                "icon.strokecolor=edcba9\n", "")));
-        assertNull(RuntimeAdminPolicy.identityIcon(payload.replace(
-                "icon.strokecolor=edcba9\n", "icon.strokecolor=edcba9\nicon.strokecolor=edcba9\n")));
+        assertNull(RuntimeAdminPolicy.identityIcon(
+                plainPayload.replace("icon.stroke=0\n", "icon.stroke=1\n")));
+        assertNull(
+                RuntimeAdminPolicy.identityIcon(payload.replace("icon.strokecolor=edcba9\n", "")));
+        assertNull(RuntimeAdminPolicy.identityIcon(payload.replace("icon.strokecolor=edcba9\n",
+                "icon.strokecolor=edcba9\nicon.strokecolor=edcba9\n")));
     }
 
     private static String sybilHeader() {

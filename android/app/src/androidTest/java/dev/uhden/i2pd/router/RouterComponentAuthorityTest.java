@@ -44,40 +44,40 @@ public final class RouterComponentAuthorityTest {
         assertEquals("dev.uhden.i2pd.router.RouterService", RouterService.class.getName());
         assertEquals("dev.uhden.i2pd.router.I2PD_JNI", I2PD_JNI.class.getName());
 
-        ServiceInfo router = manager.getServiceInfo(
-                new ComponentName(context, RouterService.class), 0);
+        ServiceInfo router =
+                manager.getServiceInfo(new ComponentName(context, RouterService.class), 0);
         assertFalse("RouterService must remain non-exported", router.exported);
         assertEquals(packageName + ":router", router.processName);
-        assertEquals("RouterService must keep stopWithTask=false",
-                0, router.flags & ServiceInfo.FLAG_STOP_WITH_TASK);
+        assertEquals("RouterService must keep stopWithTask=false", 0,
+                router.flags & ServiceInfo.FLAG_STOP_WITH_TASK);
 
         ServiceInfo broker = manager.getServiceInfo(
                 new ComponentName(context, TorrentSafStorageService.class), 0);
         assertFalse("SAF broker must remain non-exported", broker.exported);
         assertEquals(packageName + ":torrent_storage", broker.processName);
-        assertEquals("SAF broker must keep stopWithTask=false",
-                0, broker.flags & ServiceInfo.FLAG_STOP_WITH_TASK);
+        assertEquals("SAF broker must keep stopWithTask=false", 0,
+                broker.flags & ServiceInfo.FLAG_STOP_WITH_TASK);
 
-        ServiceInfo verifier = manager.getServiceInfo(
-                new ComponentName(context, Su3VerifierService.class), 0);
+        ServiceInfo verifier =
+                manager.getServiceInfo(new ComponentName(context, Su3VerifierService.class), 0);
         assertFalse("SU3 verifier must remain non-exported", verifier.exported);
 
-        ServiceInfo tile = manager.getServiceInfo(
-                new ComponentName(context, I2PdQSTileService.class), 0);
+        ServiceInfo tile =
+                manager.getServiceInfo(new ComponentName(context, I2PdQSTileService.class), 0);
         assertTrue("the system needs the permission-protected tile", tile.exported);
         assertEquals("android.permission.BIND_QUICK_SETTINGS_TILE", tile.permission);
-        assertEquals("the tile reads the same-process router flag",
-                packageName + ":router", tile.processName);
+        assertEquals("the tile reads the same-process router flag", packageName + ":router",
+                tile.processName);
 
-        ActivityInfo receiver = manager.getReceiverInfo(
-                new ComponentName(context, BootUpReceiver.class), 0);
+        ActivityInfo receiver =
+                manager.getReceiverInfo(new ComponentName(context, BootUpReceiver.class), 0);
         assertFalse("boot receiver must remain non-exported", receiver.exported);
         assertEquals("android.permission.RECEIVE_BOOT_COMPLETED", receiver.permission);
-        assertEquals("boot receiver reads the router-owned run state",
-                packageName + ":router", receiver.processName);
+        assertEquals("boot receiver reads the router-owned run state", packageName + ":router",
+                receiver.processName);
 
-        ActivityInfo launcher = manager.getActivityInfo(
-                new ComponentName(context, MainActivity.class), 0);
+        ActivityInfo launcher =
+                manager.getActivityInfo(new ComponentName(context, MainActivity.class), 0);
         assertTrue("launcher activity must stay exported", launcher.exported);
     }
 

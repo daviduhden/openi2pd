@@ -56,28 +56,34 @@ public final class RuntimeAdminParityTest {
         var source = new com.google.zxing.RGBLuminanceSource(width, height, pixels);
         var input = new com.google.zxing.BinaryBitmap(
                 new com.google.zxing.common.HybridBinarizer(source));
-        assertEquals(hash + ".b32.i2p", new com.google.zxing.qrcode.QRCodeReader()
-                .decode(input, java.util.Collections.singletonMap(
-                        com.google.zxing.DecodeHintType.PURE_BARCODE, Boolean.TRUE)).getText());
+        assertEquals(hash + ".b32.i2p",
+                new com.google.zxing.qrcode.QRCodeReader()
+                        .decode(input,
+                                java.util.Collections.singletonMap(
+                                        com.google.zxing.DecodeHintType.PURE_BARCODE, Boolean.TRUE))
+                        .getText());
         assertTrue(RuntimeAdminFragment.addressCode(new RuntimeAdminPolicy.Entry(
-                "client", "client", true, "", hash, "", true)) == null);
+                           "client", "client", true, "", hash, "", true))
+                == null);
         assertTrue(RuntimeAdminFragment.addressCode(new RuntimeAdminPolicy.Entry(
-                "site", "server", true, "", hash.substring(0, 51) + "b", "", true)) == null);
+                           "site", "server", true, "", hash.substring(0, 51) + "b", "", true))
+                == null);
         assertTrue(RuntimeAdminFragment.addressCode(new RuntimeAdminPolicy.Entry(
-                "site", "server", true, "", "https://example.invalid", "", true)) == null);
+                           "site", "server", true, "", "https://example.invalid", "", true))
+                == null);
     }
 
     @Test
     public void identiconCanvasIsDeterministic() {
         String identity = repeat('a', 52);
         StringBuilder payload = new StringBuilder();
-        payload.append("icon.subject=service\nicon.identity=").append(identity)
+        payload.append("icon.subject=service\nicon.identity=")
+                .append(identity)
                 .append("\nicon.size=128\nicon.foreground=123456\n")
                 .append("icon.background=ffffff\nicon.stroke=1\n")
                 .append("icon.strokecolor=edcba9\n");
         for (int i = 0; i < 9; ++i)
-            payload.append("icon.patch.").append(i)
-                    .append("=1,2,1,1,3,0:4,4:0,0:0\n");
+            payload.append("icon.patch.").append(i).append("=1,2,1,1,3,0:4,4:0,0:0\n");
         var icon = RuntimeAdminPolicy.identityIcon(payload.toString());
         assertTrue(icon != null);
         Context context = ApplicationProvider.getApplicationContext();
@@ -89,11 +95,11 @@ public final class RuntimeAdminParityTest {
             view.measure(spec, spec);
             view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
             assertTrue(view.getMeasuredWidth() > 0);
-            Bitmap first = Bitmap.createBitmap(view.getMeasuredWidth(),
-                    view.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
+            Bitmap first = Bitmap.createBitmap(
+                    view.getMeasuredWidth(), view.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
             view.draw(new Canvas(first));
-            Bitmap second = Bitmap.createBitmap(view.getMeasuredWidth(),
-                    view.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
+            Bitmap second = Bitmap.createBitmap(
+                    view.getMeasuredWidth(), view.getMeasuredHeight(), Bitmap.Config.ARGB_8888);
             view.draw(new Canvas(second));
             assertTrue(first.sameAs(second));
             rendered[0] = first;

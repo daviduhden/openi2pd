@@ -9,8 +9,10 @@ import org.junit.Test;
 import java.util.Arrays;
 
 public class NetworkPlanTest {
-    @Test public void revisionAndBoundaries() {
-        String data = "policy.active=0/0/0/128/1/1/1/1\npolicy.pending=4/0/0/128/7/8/16/16\npolicy.locked=0\n";
+    @Test
+    public void revisionAndBoundaries() {
+        String data = "policy.active=0/0/0/128/1/1/1/1\npolicy.pending=4/0/0/128/7/8/16/"
+                + "16\npolicy.locked=0\n";
         var snapshot = NetworkPlan.snapshot(data);
         assertNotNull(snapshot);
         assertNull(snapshot.rollback());

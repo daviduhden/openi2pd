@@ -70,7 +70,8 @@ public final class TorrentRowTest {
         fields.remove("torrent.0.private");
         assertEquals("", TorrentRow.from(fields, "torrent.0.").magnet());
         fields.put("torrent.0.private", "0");
-        assertEquals(fields.get("torrent.0.magnet"), TorrentRow.from(fields, "torrent.0.").magnet());
+        assertEquals(
+                fields.get("torrent.0.magnet"), TorrentRow.from(fields, "torrent.0.").magnet());
     }
 
     @Test

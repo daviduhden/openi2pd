@@ -59,8 +59,8 @@ public class TorrentSafProtocolTest {
         // Creation jobs have their own bounded registry and deadline
         // stages distinct from the payload watchdog.
         assertEquals(2, TorrentSafStorageService.MAX_CREATION_JOBS);
-        assertEquals(TorrentSafStorageService.MAX_EXPORT,
-                TorrentSafStorageService.MAX_CREATION_RESULT);
+        assertEquals(
+                TorrentSafStorageService.MAX_EXPORT, TorrentSafStorageService.MAX_CREATION_RESULT);
         assertTrue(TorrentSafStorageService.CREATION_STALL_CANCEL_MS
                 < TorrentSafStorageService.CREATION_STALL_FENCE_MS);
         assertTrue(TorrentSafStorageService.CREATION_STALL_FENCE_MS
