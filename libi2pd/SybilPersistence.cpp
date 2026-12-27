@@ -31,6 +31,7 @@
 #include <boost/asio/ip/address.hpp>
 #include <boost/system/error_code.hpp>
 
+#include "AddressFormat.h"
 #include "SybilPersistence.h"
 
 namespace i2p
@@ -837,7 +838,7 @@ namespace data
 			{
 				// Winsock can expand abbreviated numbers or consume a
 				// port. Accept only the literal dotted-decimal address.
-				if (address.to_v4 ().to_string () != key) return result;
+				if (i2p::util::net::FormatAddress (address) != key) return result;
 				result.kind = SybilBlocklistKeyKind::Ipv4;
 				result.ipv4 = address.to_v4 ().to_bytes ();
 				return result;
@@ -883,11 +884,11 @@ namespace data
 		switch (key.kind)
 		{
 		case SybilBlocklistKeyKind::Ipv4:
-			text = boost::asio::ip::address_v4 (key.ipv4).to_string ();
-			return true;
+			text = i2p::util::net::FormatAddress (boost::asio::ip::address_v4 (key.ipv4));
+			return !text.empty ();
 		case SybilBlocklistKeyKind::Ipv6:
-			text = boost::asio::ip::address_v6 (key.ipv6).to_string ();
-			return true;
+			text = i2p::util::net::FormatAddress (boost::asio::ip::address_v6 (key.ipv6));
+			return !text.empty ();
 		case SybilBlocklistKeyKind::RouterHash:
 			text = key.routerHash.ToBase64 ();
 			return text.size () == 44;

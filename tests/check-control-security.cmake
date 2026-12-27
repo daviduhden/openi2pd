@@ -3215,6 +3215,9 @@ foreach(required IN ITEMS
 endforeach()
 file(READ "${PROJECT_ROOT}/libi2pd/SybilPersistence.h" sybil_persistence_header)
 file(READ "${PROJECT_ROOT}/libi2pd/SybilPersistence.cpp" sybil_persistence_source)
+if(sybil_persistence_source MATCHES "[.]to_string[ \t]*[(]")
+  message(FATAL_ERROR "Use FormatAddress for Sybil keys to avoid the Asio strcat path on OpenBSD")
+endif()
 foreach(required IN ITEMS
     "SYBIL_PERSIST_MAX_REPORT_COMPRESSED_BYTES"
     "SYBIL_PERSIST_MAX_REPORT_UNCOMPRESSED_BYTES"

@@ -189,9 +189,10 @@ Ask for:
 - The OpenBSD linker warning for `strcat()` originates in Boost.Asio's
   inline `socket_ops::inet_ntop` formatter. Avoid instantiating Asio
   address/endpoint formatting on POSIX; use `FormatAddress`/`FormatEndpoint`
-  and the typed `LogPrint` overloads. Published OpenBSD runs after
-  `ffeb657b` were warning-free, including strict-warnings runs. Do not
-  suppress the linker warning or patch installed Boost.
+  and the typed `LogPrint` overloads. Check canonical address comparisons
+  and persisted keys as well as logging. Inspect successful link steps
+  because this diagnostic survives strict compiler warnings. Reject an
+  empty formatted key. Never suppress the warning or patch installed Boost.
 - Unsupported sandbox paths must return CTest SKIP (77), never a false pass.
 - OpenBSD compilation, service lifecycle, TUI and storage-broker runtime
   evidence remain pending manual CI.

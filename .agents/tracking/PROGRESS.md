@@ -12,6 +12,12 @@ Documents project documentation.
 
 ## REL-420 — December 27 candidate
 
+On 45f85ec22 the Windows monitor passed in both compiler jobs.
+OpenBSD job 160938038253 passed with a linker warning from the Asio
+address formatter in SybilPersistence. Canonical parsing and both IP
+serializers now use FormatAddress. Pending CI compilation and tests,
+including inspection of successful OpenBSD link steps.
+
 On 81429d129 Windows MSYS2 job 160927421683 missed the transient
 Restarting state despite a successful restart. SupervisorStatus now
 retains the last restart generation for the Ready snapshot. The live
