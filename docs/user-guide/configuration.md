@@ -65,7 +65,7 @@ tunnelsdir | Directory for additional `.conf` files. Defaults to `<datadir>/tunn
 certsdir                               | Path to certificates used for verifying .su3, families (default under `<datadir>/certificates`). Reseed signer certificates live under `certificates/reseed`; revocation lists live under `certificates/revocations` (legacy CRLs under `certificates/reseed` are still accepted).
 pidfile                                | Where to write pidfile (default: `<datadir>/i2pd.pid`, not used in Windows; packaged services pass `/run/i2pd/i2pd.pid`)
 log | Destination for logs. Unix foreground mode defaults to `stdout`. Daemon mode redirects an empty value or `stdout` to `file`. Unix also supports `syslog`. The Windows GUI uses `file`.
-logfile                                | Path to logfile (default - autodetect)
+logfile | File path used with `log = file`. An empty path selects `<datadir>/i2pd.log`. For a packaged service, check the account's write access and the service arguments first.
 loglevel | Minimum severity to record. Choose `debug`, `info`, `warn` (default), `error`, `critical` or `none`.
 lang                                   | Native UI/daemon language: en, es, ru, zh-Hans; empty follows the process locale (see [language policy](../i18n.md))
 logclftime                             | Write full CLF-formatted date and time to log (default: false (write only time))
@@ -73,7 +73,7 @@ datadir | Path to private router state, including identity keys. Set it on the c
 host                                   | Router external IP for incoming connections (default: auto if SSU2 is enabled)
 port                                   | Port to listen for incoming connections (default: auto (random))
 daemon                                 | Router will go to background after start (default: false; service managers should leave it false so they can supervise the foreground process)
-foreground                             | Override daemon mode and stay in the foreground; native service definitions pass this flag so a local daemon=true setting cannot detach the supervised process
+foreground | Stay in the foreground even if `daemon=true`. Service managers can pass `--foreground` to supervise the process directly. Default false.
 service                                | Router will use system folders like '/var/lib/i2pd' (on Unix) or 'C:\ProgramData\i2pd' (on Windows). Ignored on Android; macOS is not a supported platform (default: false)
 ifname                                 | Network interface to bind to
 ifname4                                | Network interface to bind to for IPv4
@@ -97,14 +97,14 @@ transport.inboundkib                   | Received NTCP2 frames and SSU2 datagram
 transport.outboundkib                  | Outgoing transport budget in KiB/s. Same range and default as inbound.
 transport.burstkib                     | Initial and maximum credit per enabled direction, clamped to 128–65536 KiB (default 256).
 privsep.enabled                        | Enable optional isolated worker processes for logging and delegated roles (default: false). See [process capabilities](../security/process-capabilities.md).
-privsep.log                            | Isolate log writing in a worker process (default: true when `privsep.enabled` allows it). Worker failure never falls back to a weaker logging path. Requires `log = file` or `log = syslog`; foreground/stdout is rejected at startup because worker stdio is `/dev/null`.
-privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). Includes the hashed I2PControl credential (`i2pcontrol.passwd`, kind 14/read class 21) and Sybil artifacts (`sybil-analysis/blocklist-sybil.txt`, kind 15/class 22; canonical `sybil-analysis/results/sybil-<epoch>.txt.gz`, kind 16/class 23 plus protocol-v8 report listing). An enabled but unavailable writer/reader/lister fails closed with no direct fallback. The I2PControl TLS certificate/key pair is a separate pre-provisioned input.
+privsep.log | Boolean, default true when workers are enabled. Unix requires a file or syslog sink. Windows requires a dedicated file. A forced stdout sink prevents isolated logging. Set the destination with the global `log` option before the first section.
+privsep.artifacts | Boolean, default false. Delegate supported files, including `i2pcontrol.passwd` and Sybil reports, to the data-storage worker. Prepare the separate I2PControl TLS key and certificate before startup. A missing worker operation cannot fall back to direct access. See the [IPC file inventory](../security/ipc-protocol.md).
 privsep.routerstorage                  | Delegate `router.keys`, `router.info`, `ntcp2.keys` and `ssu2.keys` to the router-storage worker (default: false); requires the configured worker identity and storage policy.
-privsep.torrentroots                   | OpenBSD pre-provisioned worker reservations relative to the data directory's `torrents` folder; missing or foreign roots are refused.
+privsep.torrentroots | OpenBSD only. Comma-separated worker reservations relative to the data directory's `torrents` folder. Empty by default. Provision each root first. Missing or foreign roots are refused.
 privsep.user                           | Unprivileged worker account; root cores with worker isolation require a non-root identity. The core itself is not dropped or chrooted by this option.
 privsep.group                          | Worker group; requires `privsep.user` and defaults to that account's primary group.
 privsep.reseedverifier                 | Require the [signed reseed verifier](../security/ipc-protocol.md#signed-reseed-verifier) on Linux, OpenBSD, Windows or Android. A worker rechecks SU3 and extracts records. Windows requires LPAC. Android binds a dedicated isolated service per exchange and discards incomplete batches. Unsigned ZIP import and local fallback are disabled. Off by default.
-privsep.logrotate                      | Optional isolated POSIX file logging with a second 64 MiB file named by appending `.next`. Requires privsep.enabled, privsep.log and file mode. Existing secondary content selects the secondary on restart. Both files are append-only. Archive both while stopped before reuse. No automatic deletion.
+privsep.logrotate | Enable a second 64 MiB log file with the suffix `.next` (default false). Requires POSIX, `privsep.enabled=true`, `privsep.log=true` and file logging. A nonempty secondary file remains active after restart. Both files are append-only. Stop the router and archive both before reuse.
 privsep.routersigner                   | Linux only. Enable the [RouterInfo signer](../security/ipc-protocol.md#routerinfo-signer) for pre-provisioned Ed25519/X25519 routers on the default network without a family. Requires `privsep.routerstorage=true` and the v7 router-file read capability; enabled SSU2 requires a separately authorized control signer. No local signing fallback. Disabled by default.
 privsep.network                        | Opt in to the [direct SSU2 worker](../security/ipc-protocol.md#direct-udp-worker) on Linux with Landlock and seccomp. Requires SSU2 without a proxy and an unprivileged worker identity. Failure stops the router without falling back to core UDP sockets. NTCP2 delegation is independent. Disabled by default.
 privsep.ntcp2                          | Opt in to the [direct TCP worker](../security/ipc-protocol.md#direct-tcp-worker) on Linux with Landlock, seccomp and an unprivileged worker identity. Requires direct NTCP2 without proxy, mesh, interface or local address overrides. Up to 1024 connecting and active streams per worker. Startup and worker failure stop the router without direct TCP fallback. Disabled by default.
@@ -152,11 +152,11 @@ cannot select its own location.
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 ntcp2.enabled                          | Enable NTCP2 (default: true)
-ntcp2.published                        | Enable incoming NTCP2 connections (default: true)
+ntcp2.published | Advertise the NTCP2 address in RouterInfo (default true).
 ntcp2.port                             | Port to listen for incoming NTCP2 connections (default: auto - port from general section)
-ntcp2.addressv6                        | External IPv6 for incoming connections
+ntcp2.addressv6 | IPv6 address to publish for NTCP2. Leave unset for normal address selection. The registered default is `::`. An explicit setting follows the override path.
 ntcp2.maxsessions                      | Limit on NTCP2 peer identities, including direct and proxied outbound attempts (default 1024, clamped to 1–8192 at startup). The last 5% of slots, rounded down, admit only new outbound identities. An authenticated inbound replacement reuses its identity's slot. Pending incoming handshakes have a separate limit of 512 source prefixes.
-ntcp2.proxy                            | Specify proxy server for NTCP2. Should be http://address:port or socks://address:port
+ntcp2.proxy | Optional proxy URL for NTCP2. Use `http://address:port` or `socks://address:port`. Empty by default.
 ntcp2.version                          | Protocol version. 2 - standard crypto, 3 - ML-KEM-512, 4 - ML-KEM-768, 5 - ML-KEM-1024 (default: 4 with post-quantum support and 2 without post-quantum support) 
 
 Pending NTCP2 handshake admission uses IPv4 `/32` and ordinary IPv6 `/64`
@@ -170,11 +170,11 @@ Option                                 | Description
 ssu2.enabled                           | Enable SSU2 (default: true)
 ssu2.bytewindow                        | Experimental byte-based congestion control (default false). Credits newly acknowledged first transmissions on the current path. Reduces once per loss flight and resets on migration. Compare latency, throughput and fairness before deployment.
 ssu2.maxsessions                       | Limit pending and registered SSU2 sessions across both IP families (default 1024, range 1–8192). The last 5% rounded down are reserved for outbound sessions. Pending promotion uses one slot. Retained sessions count until destruction.
-ssu2.published                         | Enable incoming SSU2 connections. (default: true)
+ssu2.published | Advertise the SSU2 address in RouterInfo (default true).
 ssu2.port                              | Port to listen for incoming SSU2 connections (default: auto - 'port' from general section)
-ssu2.proxy                             | Specify UDP socks5 proxy server for SSU2. Should be socks://address:port
-ssu2.mtu4                              | MTU for local ipv4. (default: auto)
-ssu2.mtu6                              | MTU for local ipv6. (default: auto)
+ssu2.proxy | Optional SOCKS5 proxy URL for SSU2. Use `socks://address:port` with a proxy that supports UDP. Empty by default.
+ssu2.mtu4 | IPv4 maximum transmission unit in bytes. Unsigned 16-bit integer, default 0 for detection.
+ssu2.mtu6 | IPv6 maximum transmission unit in bytes. Unsigned 16-bit integer, default 0 for detection.
 ssu2.firewalled4                       | Set ipv4 network status to Firewalled even if OK (default: false)
 ssu2.firewalled6                       | Set ipv6 network status to Firewalled even if OK (default: false)
 ssu2.version                           | Protocol version. 2 - standard crypto, 3 - ML-KEM-512, 4 - ML-KEM-768 (default: 4 with post-quantum support, 2 without)
@@ -552,9 +552,9 @@ Option                                 | Description
 reseed.verify                          | SU3 signatures are mandatory. Remove the option or set it to true. A legacy false setting prevents startup. This applies to local and downloaded SU3 bundles.
 reseed.urls                            | Reseed URLs, separated by comma; the built-in mainline list is used when unset and begins with `https://reseed.tidepeers.org/`
 reseed.yggurls                         | Reseed Yggdrasil's URLs, separated by comma; the built-in list is used when unset
-reseed.file                            | Path to local .su3 file or HTTPS URL to reseed from
-reseed.zipfile                         | Path to local .zip file to reseed from
-reseed.threshold                       | Minimum number of known routers before requesting reseed. (default: 25)
+reseed.file | Local `.su3` path or HTTPS URL for reseeding. Empty by default.
+reseed.zipfile | Local `.zip` path for reseeding. Empty by default.
+reseed.threshold | Request a reseed below this number of known routers. Unsigned 16-bit integer, default 25.
 reseed.disable                         | Disable reseed: no automatic or administrative RouterInfo bootstrap. (default: false)
 i2p.noReseed                           | Alias for `reseed.disable`. (default: false)
 reseed.proxy | Optional proxy URL, empty by default. Use `http://` (default port 80) or `socks://` (default port 1080). The HTTPS reseed connection runs through this proxy.
@@ -619,10 +619,6 @@ blocklist.file                         | Blocklist path, relative to the data di
 blocklist.detail                       | Sample rejected lines in memory during parsing. Log only aggregate counts. (default: false)
 blocklist.regions                      | Comma-separated uppercase region codes from the local licensed `regions.txt` table; no network lookup is performed (default: empty/disabled).
 blocklist.regionsha256                 | Lowercase SHA-256 of the entire `regions.txt` table; mismatch, malformed rows or a missing selected code fail closed at startup.
-openbsd.pledge_enabled                 | Apply the OpenBSD pledge policy to the daemon/workers (default: true on OpenBSD).
-openbsd.unveil_enabled                 | Apply the OpenBSD unveil policy (default: true on OpenBSD).
-openbsd.pledge_file                    | Optional bounded runtime subset selector; tokens must already belong to the runtime base, required promises for enabled features must be retained, and unknown, empty, forbidden (`exec`, `error`, `id`, etc.) or malformed selections fail closed. `proc` is selectable only when the configured runtime base already includes it.
-openbsd.unveil_file                    | Optional unveil path list; the applied paths must be absolute, NUL-free and not `/` or an alias.
 
 Runtime router bans added from the TUI (`ADMIN NETDB-BAN`) are held in memory
 only and are cleared when the daemon restarts.
@@ -650,7 +646,7 @@ tables and never modify the operator blocklist.
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 sybil.frequencyhours                   | Hours between bounded periodic analyses; `0` disables and any nonzero value is clamped to at least 1 hour (default: 24).
-sybil.threshold                        | Minimum score for report/opt-in blocking; clamped to at least 12.01 (default: 50).
+sybil.threshold | Minimum score for reporting and optional blocking. Decimal number, default 50. Values below 12.01 are raised to 12.01.
 sybil.analyzeall                       | Score all known routers instead of floodfills only (default: false).
 sybil.enableblocking                   | Opt in to timed router-hash and exact-address bans for entries at/above threshold; the in-memory tables are bounded and never write the operator blocklist (default: false).
 sybil.blockhours                       | Sybil ban duration in hours, clamped to 1-720 (default: 168).
@@ -665,9 +661,11 @@ initialize conservatively on load. The exact-address ban tables are
 bounded separately (1024 IPv4, 256 IPv6) and never evict unexpired bans.
 The first run waits at least 15 s and the 75-minute minimum-uptime delay
 from Java scheduling; persisted reports resume the latest epoch plus the
-configured interval rather than restarting a full interval. `ADMIN SYBIL-RUN` (or `ALL`) triggers a single-flight
-manual run without blocking the admin thread. Use `SYBIL [limit]` for the
-bounded plain-text report; no analysis files are persisted.
+configured interval. The TUI requests a background analysis with
+`ADMIN SYBIL-RUN` or `ADMIN SYBIL-RUN ALL`. Only one analysis can run at a
+time. The `SYBIL [limit]` request returns a bounded plain-text report.
+These are control protocol messages. Report and blocklist files are
+written only when their respective persistence options are enabled.
 
 ### Addressbook options
 
@@ -709,19 +707,36 @@ adopt/keep actions through its closed review allowlist.
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-limits.transittunnels                  | Override maximum number of transit tunnels. (default: 25000)
-limits.openfiles                       | Limit number of open file descriptors (default: 0 - use system limit)
-limits.coresize | Unix core dump limit in KiB. Zero leaves the system setting in effect. Dumps may include private keys.
-limits.zombies                         | Minimum percentage of successfully created tunnels under which tunnel cleanup is paused (default [%]: 0.00)
+limits.transittunnels | Unsigned 32-bit count. Startup uses 25000 by default, doubled for a floodfill only when the option is absent. Explicit values below 2 become 2. To refuse transit tunnels at startup, set the global `notransit = true`.
+limits.openfiles | Unix soft descriptor limit, integer 0–65535. Default 0 keeps the inherited setting. Values above the hard limit produce a log error and leave the limit unchanged.
+limits.coresize | Unix soft core dump limit in KiB, unsigned 32-bit integer. Default 0 keeps the inherited setting. To prohibit dumps, also check the service manager's policy. Dumps may include private keys.
+limits.zombies | Decimal tunnel creation success percentage, default 0. Below this threshold netDb retains more peer records and skips pressure-based expiry. This setting does not set a tunnel lifetime.
+
+For example, to request 8192 file descriptors on Unix, first verify
+that the service's hard limit permits it. Add the following setting to
+the existing section or create the section once.
+
+```ini
+[limits]
+openfiles = 8192
+```
+
+Restart and check the log for limit errors. Restore `openfiles = 0` and
+restart to return control to the service manager.
 
 ### Trust options
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-trust.enabled                          | Enable explicit trust options. (default: false)
-trust.family                           | Make direct I2P connections only to routers in specified Family.
-trust.routers                          | Make direct I2P connections only to routers specified here. Comma separated list of base64 identities.
-trust.hidden                           | Should we hide our router from other routers? (default: false)
+trust.enabled | Boolean, default false. Enable the following startup settings.
+trust.family | Comma-separated family names, default empty. Use names known to the local family registry, without spaces around commas.
+trust.routers | Comma-separated I2P Base64 router identity hashes, default empty. These identify routers rather than application destinations.
+trust.hidden | Boolean, default false. Request hidden router mode. This does not conceal all network activity.
+
+Check the selected families and hashes before relying on restricted
+routes. A direct peer may match either list. If neither list resolves
+to any entries, the transport treats routes as unrestricted. An empty
+list cannot serve as a deny-all policy.
 
 ### Exploratory tunnels
 
@@ -794,7 +809,7 @@ persist.netdbinterval                  | NetDb persist interval in seconds, clam
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 meshnets.yggdrasil                     | Support transports through the Yggdrasil (default: false)
-meshnets.yggaddress                    | Local Yggdrasil's address to publish
+meshnets.yggaddress | Local Yggdrasil address to publish when `meshnets.yggdrasil=true`. Empty by default.
 
 ### Legacy keys
 
@@ -815,17 +830,27 @@ Option                                 | Description
 insomnia | Request that Windows stay awake while the router runs. Defaults to false.
 close | GUI close action. Choose `minimize`, `exit` or `ask` (default).
 
-### UNIX-specific options
+### OpenBSD sandbox
+
+Keep both protections enabled. Review the [OpenBSD sandbox checks](../security/openbsd-validation.md)
+before customizing a policy. Invalid policy files can prevent startup.
+
+Option | Description
+--- | ---
+openbsd.pledge_enabled | Apply the pledge policy (default true).
+openbsd.unveil_enabled | Restrict filesystem access with unveil (default true). Requires `openbsd.pledge_enabled=true`.
+openbsd.pledge_file | Optional policy file path, empty by default. Select a subset of the runtime promises while retaining those required by enabled features. Empty, malformed, unknown or forbidden selections such as `exec`, `error` and `id` prevent startup. Select `proc` only if already in the runtime set.
+openbsd.unveil_file | Optional path to an additional unveil list, empty by default. Each listed path must be absolute, contain no NUL bytes and never resolve to `/`.
+
+### Linux and OpenBSD job control
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 unix.handle_sigtstp                    | Handle SIGTSTP and SIGCONT signals. (default: false)
 
-`handle_sigtstp` enables handling of SIGTSTP and SIGCONT signals (*since 2.43.0*).
-
-SIGTSTP can be called using Ctrl+Z in terminal with running i2pd in it or by `kill` command. When signal received, i2pd will switch to offline mode and stop sending traffic and cleaning of netDb. All active tunnels will be frozen.
-
-To restore network connectivity you need to send SIGCONT signal to the process. Tunnels will be cleared if they should expire during the frozen state and new ones will be built.
+With `unix.handle_sigtstp=true`, sending `SIGTSTP` (usually Ctrl+Z in the
+foreground terminal) takes the transports offline. Send `SIGCONT` to the
+same process to bring them back online. Allow time to rebuild expired tunnels.
 
 Local address book
 -----------------

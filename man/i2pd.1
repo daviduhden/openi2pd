@@ -5,7 +5,7 @@
 .\"
 .\" Man page source for the openi2pd router daemon.
 .\"
-.Dd December 26, 2026
+.Dd December 27, 2026
 .Dt I2PD 1
 .Os openi2pd 4.2.0
 .Sh NAME
@@ -146,6 +146,8 @@ Bind I2PControl to a local address.
 .It Fl -i2pcontrol.port Ar port
 Bind I2PControl to a local port.
 .It Fl -i2pcontrol.password Ar password
+Keep passwords out of command lines and shell history.
+Use a private configuration file for initial setup.
 Set the legacy plaintext I2PControl password used only when the private
 hashed credential artifact
 .Pa i2pcontrol.passwd
@@ -231,7 +233,9 @@ Restore network operation after
 The daemon must run as an unprivileged user.
 On Unix the local TUI socket has mode 0600 and accepts only peers with the
 daemon's effective UID.
-The router exposes no administrative HTTP interface.
+The terminal client does not require a web console or I2PControl.
+If you enable I2PControl, keep the listener private and use a unique
+password.
 .Pp
 On .Ox the daemon uses
 .Xr pledge 2
@@ -247,7 +251,7 @@ default; it is not a web console.
 .Sh EXAMPLES
 Run a foreground router with a private data directory:
 .Bd -literal -offset indent
-i2pd --datadir "$HOME/.i2pd" --log stdout
+i2pd --foreground --datadir "$HOME/.i2pd" --log=stdout
 .Ed
 .Pp
 Start the .Ox service:
