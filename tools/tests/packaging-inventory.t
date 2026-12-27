@@ -14,33 +14,34 @@ use 5.016;
 use strict;
 use warnings;
 
-use Errno        qw(EINTR);
+use Errno          qw(EINTR);
 use File::Basename qw(basename dirname);
-use File::Path   qw(make_path);
+use File::Path     qw(make_path);
 use File::Spec;
-use File::Temp   qw(tempdir tempfile);
-use FindBin      qw($Bin);
-use IPC::Open3   qw(open3);
+use File::Temp qw(tempdir tempfile);
+use FindBin    qw($Bin);
+use IPC::Open3 qw(open3);
 use Test::More;
 
 my $script = File::Spec->rel2abs(
     File::Spec->catfile(
-        $Bin, File::Spec->updir, File::Spec->updir,
-        'scripts', 'packaging', 'check-packaging-inventory.pl'
+        $Bin,              File::Spec->updir,
+        File::Spec->updir, 'scripts',
+        'packaging',       'check-packaging-inventory.pl'
     )
 );
-my $temporary = tempdir(CLEANUP => 1);
+my $temporary      = tempdir( CLEANUP => 1 );
 my $SAMPLE_VERSION = '1.2.3';
 my $SAMPLE_SHA     = '0123456789abcdef' x 4;
 my $NEW_SHA        = 'fedcba9876543210' x 4;
 
 sub write_file {
-    my ($root, $relative, $contents) = @_;
-    my $path = File::Spec->catfile($root, split m{/}x, $relative);
-    make_path(dirname($path));
+    my ( $root, $relative, $contents ) = @_;
+    my $path = File::Spec->catfile( $root, split m{/}x, $relative );
+    make_path( dirname($path) );
     open my $handle, '>:raw', $path or die "open $path: $!\n";
     print {$handle} $contents or die "write $path: $!\n";
-    close $handle or die "close $path: $!\n";
+    close $handle             or die "close $path: $!\n";
     return;
 }
 
@@ -55,10 +56,10 @@ sub read_file {
 
 sub invoke {
     my (@arguments) = @_;
-    my ($out_handle, $out_path) =
-      tempfile('inventory-out-XXXXXX', DIR => $temporary);
-    my ($err_handle, $err_path) =
-      tempfile('inventory-err-XXXXXX', DIR => $temporary);
+    my ( $out_handle, $out_path ) =
+      tempfile( 'inventory-out-XXXXXX', DIR => $temporary );
+    my ( $err_handle, $err_path ) =
+      tempfile( 'inventory-err-XXXXXX', DIR => $temporary );
     my $pid = open3(
         my $input,
         '>&' . fileno($out_handle),
@@ -82,16 +83,18 @@ sub invoke {
         $status < 0 ? 255
       : $signal     ? 128 + $signal
       :               $status >> 8;
-    return ($code, $out, $err);
+    return ( $code, $out, $err );
 }
 
 sub make_rpm_spec {
-    my ($name, $version, $git) = @_;
-    my $source = $git
+    my ( $name, $version, $git ) = @_;
+    my $source =
+      $git
       ? 'https://github.com/daviduhden/openi2pd/archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz'
       : 'https://github.com/daviduhden/openi2pd/releases/download/v%{version}/openi2pd-%{version}-source.tar.gz';
     my $release = $git ? 'git%{git_hash}%{?dist}' : '1%{?dist}';
-    my $extra = $git
+    my $extra =
+      $git
       ? "%{!?git_hash:%{error:Define git_hash with the full source commit}}\n%prep\n%autosetup -n openi2pd-%{git_hash}\n"
       : "Source1: source.sha256\n\n%prep\n(cd \"\$(dirname \"%{SOURCE0}\")\" && sha256sum -c \"%{SOURCE1}\")\n%autosetup -n openi2pd-%{version}\nfor required in contrib/selinux/openi2pd.te contrib/selinux/openi2pd.if contrib/selinux/openi2pd.fc docs/packaging/SELINUX.md; do\n  test -f \"\$required\" || exit 1\ndone\n";
     return <<"SPEC";
@@ -167,7 +170,7 @@ SPEC
 }
 
 sub make_pkgbuild_stable {
-    my ($pkgname, $version, $checksum) = @_;
+    my ( $pkgname, $version, $checksum ) = @_;
     return <<"PKGBUILD";
 pkgname=('${pkgname}' '${pkgname}-tui')
 pkgver=$version
@@ -197,7 +200,7 @@ PKGBUILD
 }
 
 sub make_srcinfo_stable {
-    my ($pkgname, $version, $checksum) = @_;
+    my ( $pkgname, $version, $checksum ) = @_;
     return <<"SRCINFO";
 pkgbase = $pkgname
 \tpkgdesc = openi2pd fixture
@@ -216,7 +219,7 @@ SRCINFO
 }
 
 sub make_pkgbuild_git {
-    my ($pkgname, $version) = @_;
+    my ( $pkgname, $version ) = @_;
     return <<"PKGBUILD";
 pkgname=('${pkgname}' '${pkgname}-tui')
 pkgver=$version
@@ -246,7 +249,7 @@ PKGBUILD
 }
 
 sub make_srcinfo_git {
-    my ($pkgname, $version) = @_;
+    my ( $pkgname, $version ) = @_;
     return <<"SRCINFO";
 pkgbase = $pkgname
 \tpkgdesc = openi2pd git fixture
@@ -265,7 +268,7 @@ SRCINFO
 }
 
 sub make_pkgbuild_init {
-    my ($pkgname, $version) = @_;
+    my ( $pkgname, $version ) = @_;
     return <<"PKGBUILD";
 pkgname=$pkgname
 pkgver=$version
@@ -285,7 +288,7 @@ PKGBUILD
 }
 
 sub make_srcinfo_init {
-    my ($pkgname, $version) = @_;
+    my ( $pkgname, $version ) = @_;
     return <<"SRCINFO";
 pkgbase = $pkgname
 \tpkgdesc = openi2pd init fixture
@@ -301,13 +304,13 @@ SRCINFO
 }
 
 sub make_fixture {
-    my ($product, $published, $digest) = @_;
-    $product //= $SAMPLE_VERSION;
+    my ( $product, $published, $digest ) = @_;
+    $product   //= $SAMPLE_VERSION;
     $published //= $product;
-    $digest //= $SAMPLE_SHA;
-    my $tree = tempdir(DIR => $temporary);
-    my ($major, $minor, $micro) = split /\./x, $product, 3;
-    write_file($tree, 'libi2pd/version.h', <<"HEADER");
+    $digest    //= $SAMPLE_SHA;
+    my $tree = tempdir( DIR => $temporary );
+    my ( $major, $minor, $micro ) = split /\./x, $product, 3;
+    write_file( $tree, 'libi2pd/version.h', <<"HEADER" );
 #ifndef _VERSION_H_
 #define _VERSION_H_
 #define I2PD_VERSION_MAJOR $major
@@ -319,12 +322,12 @@ sub make_fixture {
 #define I2P_VERSION_MICRO 70
 #endif
 HEADER
-    write_file($tree, 'LICENSE', "BSD-3-Clause fixture license\n");
-    write_file($tree, 'NOTICE', "BSD-3-Clause fixture notice\n");
-    write_file($tree, 'tools/LICENSE', "BSD-3-Clause tools license\n");
-    write_file($tree, 'docs/LICENSE', "BSD-3-Clause docs license\n");
+    write_file( $tree, 'LICENSE',       "BSD-3-Clause fixture license\n" );
+    write_file( $tree, 'NOTICE',        "BSD-3-Clause fixture notice\n" );
+    write_file( $tree, 'tools/LICENSE', "BSD-3-Clause tools license\n" );
+    write_file( $tree, 'docs/LICENSE',  "BSD-3-Clause docs license\n" );
 
-    write_file($tree, 'debian/control', <<"CONTROL");
+    write_file( $tree, 'debian/control', <<"CONTROL" );
 Source: i2pd
 Section: net
 Priority: optional
@@ -362,7 +365,7 @@ Replaces: i2pd (<< 2.61.0-3)
 Description: TUI for i2pd
  Fixture description.
 CONTROL
-    write_file($tree, 'debian/changelog', <<"CHANGELOG");
+    write_file( $tree, 'debian/changelog', <<"CHANGELOG" );
 i2pd ($product-1) unstable; urgency=medium
 
   * Fixture release.
@@ -375,7 +378,7 @@ i2pd (1.2.2-1) unstable; urgency=medium
 
  -- Fixture <fixture\@example.invalid>  Thu, 09 Jan 2025 00:00:00 +0000
 CHANGELOG
-    write_file($tree, 'debian/rules', <<'RULES');
+    write_file( $tree, 'debian/rules', <<'RULES' );
 #!/usr/bin/make -f
 %:
 	dh $@
@@ -416,7 +419,7 @@ override_dh_dwz:
 override_dh_missing:
 	dh_missing --fail-missing
 RULES
-    write_file($tree, 'debian/build-driver.sh', <<'DRIVER');
+    write_file( $tree, 'debian/build-driver.sh', <<'DRIVER' );
 #!/bin/sh
 set -eu
 c_flags=$(dpkg-buildflags --get CFLAGS)
@@ -454,18 +457,17 @@ usr/share/man/man1/i2pdctl.1
 usr/share/man/man1/openi2pd-tools.1
 INSTALL
     $daemon_install .=
-      join("\n", map { "usr/share/man/man1/$_.1" } @tools) . "\n";
-    $daemon_install .=
-      "contrib/apparmor/usr.bin.i2pd etc/apparmor.d\n";
-    write_file($tree, 'debian/i2pd.install', $daemon_install);
-    write_file($tree, 'debian/i2pd-tui.install', <<'TUIINSTALL');
+      join( "\n", map { "usr/share/man/man1/$_.1" } @tools ) . "\n";
+    $daemon_install .= "contrib/apparmor/usr.bin.i2pd etc/apparmor.d\n";
+    write_file( $tree, 'debian/i2pd.install',     $daemon_install );
+    write_file( $tree, 'debian/i2pd-tui.install', <<'TUIINSTALL' );
 usr/bin/i2pd-tui
 usr/share/man/man1/i2pd-tui.1
 usr/share/applications/openi2pd.desktop
 usr/share/icons/hicolor/scalable/apps/openi2pd.svg
 usr/share/icons/hicolor/256x256/apps/openi2pd.png
 TUIINSTALL
-    write_file($tree, 'debian/copyright', <<'COPYRIGHT');
+    write_file( $tree, 'debian/copyright', <<'COPYRIGHT' );
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: openi2pd
 
@@ -481,13 +483,13 @@ License: Apache-2.0
  On Debian systems, the complete text of the Apache License 2.0 can be
  found in /usr/share/common-licenses/Apache-2.0.
 COPYRIGHT
-    write_file($tree, 'debian/tests/control', <<'TESTCONTROL');
+    write_file( $tree, 'debian/tests/control', <<'TESTCONTROL' );
 Tests: smoke
 Depends: @, i2pd-tui, perl, openssl, apparmor-utils, desktop-file-utils,
  systemd | sysvinit-core
 Restrictions: allow-stderr
 TESTCONTROL
-    write_file($tree, 'debian/tests/smoke', <<'SMOKE');
+    write_file( $tree, 'debian/tests/smoke', <<'SMOKE' );
 #!/bin/sh
 set -eu
 require_file /etc/apparmor.d/usr.bin.i2pd
@@ -497,16 +499,16 @@ check_changelog /usr/share/doc/i2pd/changelog.gz
 desktop-file-validate /usr/share/applications/openi2pd.desktop
 apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd
 SMOKE
-    write_file($tree, 'debian/i2pd.sysusers', "u i2pd - \"i2pd\"\n");
-    write_file($tree, 'debian/source/format', "3.0 (quilt)\n");
+    write_file( $tree, 'debian/i2pd.sysusers', "u i2pd - \"i2pd\"\n" );
+    write_file( $tree, 'debian/source/format', "3.0 (quilt)\n" );
 
-    write_file($tree, 'contrib/rpm/i2pd.spec',
-        make_rpm_spec('i2pd', $product, 0));
-    write_file($tree, 'contrib/rpm/i2pd-git.spec',
-        make_rpm_spec('i2pd-git', $product, 1));
-    write_file($tree, 'contrib/rpm/source.sha256',
-        "$digest  openi2pd-$published-source.tar.gz\n");
-    write_file($tree, 'contrib/static/i2pd.spec', <<'STATIC');
+    write_file( $tree, 'contrib/rpm/i2pd.spec',
+        make_rpm_spec( 'i2pd', $product, 0 ) );
+    write_file( $tree, 'contrib/rpm/i2pd-git.spec',
+        make_rpm_spec( 'i2pd-git', $product, 1 ) );
+    write_file( $tree, 'contrib/rpm/source.sha256',
+        "$digest  openi2pd-$published-source.tar.gz\n" );
+    write_file( $tree, 'contrib/static/i2pd.spec', <<'STATIC' );
 Name: i2pd
 Version: %{ver}
 Release: %{rel}
@@ -537,7 +539,7 @@ install -D -m 0644 NOTICE %{buildroot}%{_licensedir}/i2pd/NOTICE
 %{_sysusersdir}/i2pd.conf
 %{_tmpfilesdir}/i2pd.conf
 STATIC
-    write_file($tree, 'contrib/homebrew/Formula/openi2pd.rb', <<"FORMULA");
+    write_file( $tree, 'contrib/homebrew/Formula/openi2pd.rb', <<"FORMULA" );
 class Openi2pd < Formula
   desc "Fixture"
   homepage "https://github.com/daviduhden/openi2pd"
@@ -583,7 +585,7 @@ class Openi2pd < Formula
 end
 FORMULA
 
-    write_file($tree, 'contrib/openbsd/port/Makefile', <<"PORT");
+    write_file( $tree, 'contrib/openbsd/port/Makefile', <<"PORT" );
 GH_ACCOUNT = daviduhden
 GH_PROJECT = openi2pd
 GH_TAGNAME = v$product
@@ -612,7 +614,7 @@ post-install:
 \tsh "\${.CURDIR}/install-examples.sh" data "\${WRKDIST}" "\${PREFIX}" "\${WRKINST}" "\${.CURDIR}" \${INSTALL_DATA}
 \tsh "\${.CURDIR}/install-examples.sh" script "\${WRKDIST}" "\${PREFIX}" "\${WRKINST}" "\${.CURDIR}" \${INSTALL_SCRIPT}
 PORT
-    write_file($tree, 'contrib/openbsd/port/PLIST', <<'PLIST');
+    write_file( $tree, 'contrib/openbsd/port/PLIST', <<'PLIST' );
 @newgroup _i2pd:838
 @newuser _i2pd:838:838:i2pd:0:0:i2pd account:/var/i2pd:/sbin/nologin
 @rcscript ${RCDIR}/i2pd
@@ -638,7 +640,8 @@ share/icons/hicolor/scalable/apps/openi2pd.svg
 man/man1/i2pd.1
 man/man1/i2pd-tui.1
 PLIST
-    write_file($tree, 'contrib/openbsd/port/install-examples.sh', <<'INSTALLER');
+    write_file( $tree, 'contrib/openbsd/port/install-examples.sh',
+        <<'INSTALLER' );
 #!/bin/sh
 set -eu
 phase=$1
@@ -665,26 +668,36 @@ script)
 	;;
 esac
 INSTALLER
-    write_file($tree, 'contrib/openbsd/port/pkg/DESCR',
-        "C++ implementation fixture\n");
-    write_file($tree, 'contrib/openbsd/port/pkg/var-i2pd.README',
-        "state marker\n");
-    for my $sample (qw(
+    write_file(
+        $tree,
+        'contrib/openbsd/port/pkg/DESCR',
+        "C++ implementation fixture\n"
+    );
+    write_file(
+        $tree,
+        'contrib/openbsd/port/pkg/var-i2pd.README',
+        "state marker\n"
+    );
+
+    for my $sample (
+        qw(
         contrib/openbsd/i2pd.conf contrib/tunnels.conf
         contrib/tunnels.d/README contrib/openbsd/i2pd.login
-    ))
+        )
+      )
     {
-        write_file($tree, $sample, "fixture sample\n");
+        write_file( $tree, $sample, "fixture sample\n" );
     }
 
-    write_file($tree, 'contrib/gentoo/metadata/layout.conf', <<'LAYOUT');
+    write_file( $tree, 'contrib/gentoo/metadata/layout.conf', <<'LAYOUT' );
 # fixture overlay layout
 masters = gentoo
 thin-manifests = true
 LAYOUT
-    write_file($tree, 'contrib/gentoo/profiles/repo_name', "openi2pd\n");
-    write_file($tree, 'contrib/gentoo/README.md', "Gentoo fixture\n");
-    write_file($tree, 'contrib/gentoo/net-vpn/openi2pd/metadata.xml', <<'GENTOOMETA');
+    write_file( $tree, 'contrib/gentoo/profiles/repo_name', "openi2pd\n" );
+    write_file( $tree, 'contrib/gentoo/README.md', "Gentoo fixture\n" );
+    write_file( $tree, 'contrib/gentoo/net-vpn/openi2pd/metadata.xml',
+        <<'GENTOOMETA' );
 <?xml version="1.0" encoding="UTF-8"?>
 <pkgmetadata>
   <longdescription>fixture</longdescription>
@@ -693,19 +706,23 @@ LAYOUT
   <maintainer type="person"><email>fixture@example.invalid</email></maintainer>
 </pkgmetadata>
 GENTOOMETA
-    write_file($tree, 'contrib/gentoo/acct-group/i2pd/i2pd-0.ebuild', <<'ACCTGROUP');
+    write_file( $tree, 'contrib/gentoo/acct-group/i2pd/i2pd-0.ebuild',
+        <<'ACCTGROUP' );
 EAPI=8
 inherit acct-group
 ACCT_GROUP_ID=-1
 ACCTGROUP
-    write_file($tree, 'contrib/gentoo/acct-user/i2pd/i2pd-0.ebuild', <<'ACCTUSER');
+    write_file( $tree, 'contrib/gentoo/acct-user/i2pd/i2pd-0.ebuild',
+        <<'ACCTUSER' );
 EAPI=8
 inherit acct-user
 ACCT_USER_ID=-1
-ACCT_USER_GROUPS=( i2pd )
+ACCT_USER_GROUPS=(i2pd)
 ACCT_USER_HOME=/var/lib/i2pd
 ACCTUSER
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$product.ebuild", <<'EBUILD');
+    write_file( $tree,
+        "contrib/gentoo/net-vpn/openi2pd/openi2pd-$product.ebuild",
+        <<'EBUILD' );
 EAPI=8
 inherit cmake
 DESCRIPTION="fixture"
@@ -736,7 +753,7 @@ src_install() {
 	cmake_src_install
 }
 EBUILD
-    write_file($tree, 'contrib/nix/openi2pd.nix', <<"NIXPKG");
+    write_file( $tree, 'contrib/nix/openi2pd.nix', <<"NIXPKG" );
 { lib, stdenv, cmake, ninja, perl, boost, openssl, zlib, miniupnpc, ncurses
 , src ? ../.., version ? "$product" }:
 stdenv.mkDerivation {
@@ -759,7 +776,7 @@ stdenv.mkDerivation {
   meta = with lib; { license = licenses.bsd3; platforms = platforms.linux; };
 }
 NIXPKG
-    write_file($tree, 'contrib/nix/nixos-module.nix', <<'NIXMOD');
+    write_file( $tree, 'contrib/nix/nixos-module.nix', <<'NIXMOD' );
 { config, lib, pkgs, ... }:
 let cfg = config.services.openi2pd; in {
   options.services.openi2pd = {
@@ -799,8 +816,8 @@ let cfg = config.services.openi2pd; in {
   };
 }
 NIXMOD
-    write_file($tree, 'contrib/nix/README.md', "Nix fixture\n");
-    write_file($tree, 'contrib/guix/openi2pd.scm', <<"GUIXPKG");
+    write_file( $tree, 'contrib/nix/README.md',     "Nix fixture\n" );
+    write_file( $tree, 'contrib/guix/openi2pd.scm', <<"GUIXPKG" );
 (define-module (openi2pd)
   #:use-module (guix gexp)
   #:use-module (guix licenses)
@@ -844,7 +861,7 @@ NIXMOD
     (license bsd-3-clause)))
 (define-public openi2pd (openi2pd-package))
 GUIXPKG
-    write_file($tree, 'contrib/guix/openi2pd-service.scm', <<'GUIXSVC');
+    write_file( $tree, 'contrib/guix/openi2pd-service.scm', <<'GUIXSVC' );
 (define-module (openi2pd-service)
   #:use-module (guix gexp)
   #:use-module (guix records)
@@ -886,9 +903,9 @@ GUIXPKG
    (default-value (openi2pd-configuration))
    (description "fixture"))))
 GUIXSVC
-    write_file($tree, 'contrib/guix/README.md', "Guix fixture\n");
+    write_file( $tree, 'contrib/guix/README.md', "Guix fixture\n" );
 
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', <<'APPARMOR');
+    write_file( $tree, 'contrib/apparmor/usr.bin.i2pd', <<'APPARMOR' );
 #include <tunables/global>
 
 profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected) {
@@ -908,7 +925,7 @@ profile i2pd /{usr/,}bin/i2pd flags=(attach_disconnected) {
   #include if exists <local/usr.bin.i2pd>
 }
 APPARMOR
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd-tui', <<'APPARMOR');
+    write_file( $tree, 'contrib/apparmor/usr.bin.i2pd-tui', <<'APPARMOR' );
 #include <tunables/global>
 
 profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
@@ -924,7 +941,7 @@ profile i2pd-tui /{usr/,}bin/i2pd-tui flags=(attach_disconnected) {
   #include if exists <local/usr.bin.i2pd-tui>
 }
 APPARMOR
-    write_file($tree, 'contrib/apparmor/docker-i2pd', <<'APPARMOR');
+    write_file( $tree, 'contrib/apparmor/docker-i2pd', <<'APPARMOR' );
 #include <tunables/global>
 
 profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
@@ -940,26 +957,50 @@ profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
 }
 APPARMOR
 
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD',
-        make_pkgbuild_stable('openi2pd', $published, $digest));
-    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO',
-        make_srcinfo_stable('openi2pd', $published, $digest));
-    write_file($tree, 'contrib/arch/openi2pd-git/PKGBUILD',
-        make_pkgbuild_git('openi2pd-git', $published));
-    write_file($tree, 'contrib/arch/openi2pd-git/.SRCINFO',
-        make_srcinfo_git('openi2pd-git', $published));
-    write_file($tree, 'contrib/artix/openi2pd/PKGBUILD',
-        make_pkgbuild_stable('openi2pd', $published, $digest));
-    write_file($tree, 'contrib/artix/openi2pd/.SRCINFO',
-        make_srcinfo_stable('openi2pd', $published, $digest));
-    write_file($tree, 'contrib/artix/openi2pd-openrc/PKGBUILD',
-        make_pkgbuild_init('openi2pd-openrc', $published));
-    write_file($tree, 'contrib/artix/openi2pd-openrc/.SRCINFO',
-        make_srcinfo_init('openi2pd-openrc', $published));
+    write_file(
+        $tree,
+        'contrib/arch/openi2pd/PKGBUILD',
+        make_pkgbuild_stable( 'openi2pd', $published, $digest )
+    );
+    write_file(
+        $tree,
+        'contrib/arch/openi2pd/.SRCINFO',
+        make_srcinfo_stable( 'openi2pd', $published, $digest )
+    );
+    write_file(
+        $tree,
+        'contrib/arch/openi2pd-git/PKGBUILD',
+        make_pkgbuild_git( 'openi2pd-git', $published )
+    );
+    write_file(
+        $tree,
+        'contrib/arch/openi2pd-git/.SRCINFO',
+        make_srcinfo_git( 'openi2pd-git', $published )
+    );
+    write_file(
+        $tree,
+        'contrib/artix/openi2pd/PKGBUILD',
+        make_pkgbuild_stable( 'openi2pd', $published, $digest )
+    );
+    write_file(
+        $tree,
+        'contrib/artix/openi2pd/.SRCINFO',
+        make_srcinfo_stable( 'openi2pd', $published, $digest )
+    );
+    write_file(
+        $tree,
+        'contrib/artix/openi2pd-openrc/PKGBUILD',
+        make_pkgbuild_init( 'openi2pd-openrc', $published )
+    );
+    write_file(
+        $tree,
+        'contrib/artix/openi2pd-openrc/.SRCINFO',
+        make_srcinfo_init( 'openi2pd-openrc', $published )
+    );
 
     for my $page (qw(i2pd i2pd-tui i2pdctl openi2pd-tools)) {
-        (my $upper = uc $page) =~ s/[^A-Z0-9]/_/gx;
-        write_file($tree, "man/$page.1", <<"MAN");
+        ( my $upper = uc $page ) =~ s/[^A-Z0-9]/_/gx;
+        write_file( $tree, "man/$page.1", <<"MAN" );
 .\\" fixture
 .Dd January 10, 2025
 .Dt $upper 1
@@ -969,10 +1010,9 @@ APPARMOR
 MAN
     }
     for my $tool (@tools) {
-        write_file($tree, "man/$tool.1",
-            ".so man1/openi2pd-tools.1\n");
+        write_file( $tree, "man/$tool.1", ".so man1/openi2pd-tools.1\n" );
     }
-    write_file($tree, 'tools/scripts/i2pdctl', <<"CTL");
+    write_file( $tree, 'tools/scripts/i2pdctl', <<"CTL" );
 #!/usr/bin/env perl
 use strict;
 use warnings;
@@ -987,37 +1027,38 @@ CTL
     );
     my %new_doc_tokens = (
         'GENTOO.md' =>
-          'Source review only. Build and runtime tests are pending. contrib/gentoo KEYWORDS="" Manifest acct-user/i2pd !net-vpn/i2pd -DI2PD_SERVICE_MANAGER OpenRC systemd',
+'Source review only. Build and runtime tests are pending. contrib/gentoo KEYWORDS="" Manifest acct-user/i2pd !net-vpn/i2pd -DI2PD_SERVICE_MANAGER OpenRC systemd',
         'NIX.md' =>
-          'Source review only. Build and runtime tests are pending. contrib/nix WITH_LIBRARY=OFF services.openi2pd i2pd.service KillMode=mixed TimeoutStopSec=660 flake.lock',
+'Source review only. Build and runtime tests are pending. contrib/nix WITH_LIBRARY=OFF services.openi2pd i2pd.service KillMode=mixed TimeoutStopSec=660 flake.lock',
         'GUIX.md' =>
-          'Source review only. Build and runtime tests are pending. contrib/guix cmake-build-system shepherd-root-service-type SIGINT 660 local-file 0700',
+'Source review only. Build and runtime tests are pending. contrib/guix cmake-build-system shepherd-root-service-type SIGINT 660 local-file 0700',
         'WINDOWS.md' =>
-          'Source review only. Build and runtime tests are pending. openi2pd.chm i2pdctl runtime-licenses %APPDATA% build_mingw.cmd Windows 10 x86_64',
+'Source review only. Build and runtime tests are pending. openi2pd.chm i2pdctl runtime-licenses %APPDATA% build_mingw.cmd Windows 10 x86_64',
         'FREEBSD.md' =>
-          'Source review only. Build and runtime tests are blocked. CMake FreeBSD rc.d pledge Blocked not supported',
+'Source review only. Build and runtime tests are blocked. CMake FreeBSD rc.d pledge Blocked not supported',
         'MACOS.md' =>
-          'Source review only. Build and runtime tests are blocked. CMake Darwin launchd depends_on :linux Blocked not supported',
+'Source review only. Build and runtime tests are blocked. CMake Darwin launchd depends_on :linux Blocked not supported',
     );
-    write_file($tree, 'docs/index.md', "# Fixture documentation\n");
+    write_file( $tree, 'docs/index.md', "# Fixture documentation\n" );
     my @nav = (
         "site_name: fixture",
         "nav:",
         "  - Home: index.md",
         "  - Packaging:",
     );
+
     for my $doc (@docs) {
         push @nav, "      - $doc: packaging/$doc";
         my $body =
-            $doc eq 'README.md'
+          $doc eq 'README.md'
           ? "# $doc\n\nSee [Fedora](FEDORA.md).\n"
           : "# $doc\n\nSee [overview](README.md).\n";
-        if (exists $new_doc_tokens{$doc}) {
+        if ( exists $new_doc_tokens{$doc} ) {
             $body .= "\n" . $new_doc_tokens{$doc} . "\n";
         }
-        write_file($tree, "docs/packaging/$doc", $body);
+        write_file( $tree, "docs/packaging/$doc", $body );
     }
-    write_file($tree, 'docs/mkdocs.yml', join("\n", @nav) . "\n");
+    write_file( $tree, 'docs/mkdocs.yml', join( "\n", @nav ) . "\n" );
     return $tree;
 }
 
@@ -1026,910 +1067,1437 @@ sub snapshot_tree {
     my @entries;
     my $walk;
     $walk = sub {
-        my ($directory, $relative) = @_;
+        my ( $directory, $relative ) = @_;
         opendir my $handle, $directory or die "opendir $directory: $!\n";
         my @names = sort grep { $_ ne '.' && $_ ne '..' } readdir $handle;
         closedir $handle;
         for my $name (@names) {
-            my $path = File::Spec->catfile($directory, $name);
-            my $key = length $relative ? "$relative/$name" : $name;
-            if (-d $path && !-l $path) {
+            my $path = File::Spec->catfile( $directory, $name );
+            my $key  = length $relative ? "$relative/$name" : $name;
+            if ( -d $path && !-l $path ) {
                 push @entries, "D $key";
-                $walk->($path, $key);
+                $walk->( $path, $key );
             }
-            elsif (-f $path) {
+            elsif ( -f $path ) {
                 my $contents = read_file($path);
                 push @entries,
-                  "F $key " . length($contents) . ' '
-                  . unpack('H*', $contents);
+                    "F $key "
+                  . length($contents) . ' '
+                  . unpack( 'H*', $contents );
             }
         }
     };
-    $walk->($root, '');
+    $walk->( $root, '' );
     return join "\n", @entries;
 }
 
-my ($code, $out, $err);
+my ( $code, $out, $err );
 
-($code, $out, $err) = invoke('--help');
-is($code, 0, '--help exits 0');
+( $code, $out, $err ) = invoke('--help');
+is( $code, 0, '--help exits 0' );
+
 sub literal_pattern {
-    my ($text, $suffix) = @_;
+    my ( $text, $suffix ) = @_;
     return qr/\Q$text\E.*\Q$suffix\E/x if defined $suffix;
     return qr/\Q$text\E/x;
 }
 
-like($out, literal_pattern('check-packaging-inventory.pl'),
-    '--help prints usage to stdout');
-is($err, '', '--help writes no stderr');
+like(
+    $out,
+    literal_pattern('check-packaging-inventory.pl'),
+    '--help prints usage to stdout'
+);
+is( $err, '', '--help writes no stderr' );
 
-($code, $out, $err) = invoke('--definitely-unknown');
-is($code, 2, 'unknown option exits 2');
-is($out, '', 'unknown option writes no stdout');
-like($err, qr/invalid arguments/, 'unknown option reports usage');
+( $code, $out, $err ) = invoke('--definitely-unknown');
+is( $code, 2,  'unknown option exits 2' );
+is( $out,  '', 'unknown option writes no stdout' );
+like( $err, qr/invalid arguments/, 'unknown option reports usage' );
 
-($code, $out, $err) = invoke('--root', "$temporary/missing-root");
-is($code, 2, 'missing root exits 2');
-like($err, literal_pattern('--root'), 'missing root diagnostic names option');
+( $code, $out, $err ) = invoke( '--root', "$temporary/missing-root" );
+is( $code, 2, 'missing root exits 2' );
+like( $err, literal_pattern('--root'), 'missing root diagnostic names option' );
 
 my $baseline = make_fixture();
 my $published_digest =
   'c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3';
 for my $case (
     [ '4.1.0', $published_digest, 0, 'pinned predecessor' ],
-    [ '4.1.0', $NEW_SHA, 1, 'unknown predecessor digest' ],
+    [ '4.1.0', $NEW_SHA,          1, 'unknown predecessor digest' ],
     [ '4.2.0', $published_digest, 1, 'relabeled predecessor' ],
-    [ '4.2.0', $NEW_SHA, 0, 'synchronized new archive' ],
-) {
-    my ($published, $digest, $expected, $label) = @{$case};
-    my $tree = make_fixture('4.2.0', $published, $digest);
-    ($code, $out, $err) = invoke('--root', $tree);
-    is($code, $expected, "inventory transition: $label");
-    like($err, literal_pattern('source version ', ' does not match'), $label) if $expected;
+    [ '4.2.0', $NEW_SHA,          0, 'synchronized new archive' ],
+  )
+{
+    my ( $published, $digest, $expected, $label ) = @{$case};
+    my $tree = make_fixture( '4.2.0', $published, $digest );
+    ( $code, $out, $err ) = invoke( '--root', $tree );
+    is( $code, $expected, "inventory transition: $label" );
+    like( $err, literal_pattern( 'source version ', ' does not match' ),
+        $label )
+      if $expected;
 }
 my $before = snapshot_tree($baseline);
-($code, $out, $err) = invoke('--root', $baseline);
-is($code, 0, 'baseline fixture passes');
-is($err, '', 'baseline fixture emits no diagnostics');
-like($out, literal_pattern('packaging inventory is consistent for 1.2.3'),
-    'baseline summary names product version');
-is(snapshot_tree($baseline), $before,
-    'checker leaves the complete fixture tree byte-for-byte unchanged');
+( $code, $out, $err ) = invoke( '--root', $baseline );
+is( $code, 0,  'baseline fixture passes' );
+is( $err,  '', 'baseline fixture emits no diagnostics' );
+like(
+    $out,
+    literal_pattern('packaging inventory is consistent for 1.2.3'),
+    'baseline summary names product version'
+);
+is( snapshot_tree($baseline),
+    $before,
+    'checker leaves the complete fixture tree byte-for-byte unchanged' );
 
 my $missing_fixture = make_fixture();
 unlink "$missing_fixture/debian/control"
   or die "remove control fixture: $!\n";
-($code, $out, $err) = invoke('--root', $missing_fixture);
-is($code, 1, 'missing required file exits 1');
-like($err, literal_pattern('debian/control: missing'),
-    'missing required file diagnostic names the path');
+( $code, $out, $err ) = invoke( '--root', $missing_fixture );
+is( $code, 1, 'missing required file exits 1' );
+like(
+    $err,
+    literal_pattern('debian/control: missing'),
+    'missing required file diagnostic names the path'
+);
 
 sub mutated_check {
-    my ($mutate) = @_;
-    my $tree = make_fixture();
+    my ($mutate)        = @_;
+    my $tree            = make_fixture();
     my $before_mutation = snapshot_tree($tree);
     $mutate->($tree);
     my $after_mutation = snapshot_tree($tree);
-    isnt($after_mutation, $before_mutation,
-        'fixture mutation changed the witnessed tree');
-    my ($exit_code, $stdout, $stderr) = invoke('--root', $tree);
-    is(snapshot_tree($tree), $after_mutation,
-        'checker leaves a mutated tree unchanged');
-    return ($exit_code, $stdout, $stderr);
+    isnt( $after_mutation, $before_mutation,
+        'fixture mutation changed the witnessed tree' );
+    my ( $exit_code, $stdout, $stderr ) = invoke( '--root', $tree );
+    is( snapshot_tree($tree), $after_mutation,
+        'checker leaves a mutated tree unchanged' );
+    return ( $exit_code, $stdout, $stderr );
 }
 
 # Version parity and strict header parsing.
-my ($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/openbsd/port/Makefile");
-    $text =~ s/^GH_TAGNAME[ ]=[ ]v1[.]2[.]3$/GH_TAGNAME = v9.9.9/mx;
-    write_file($tree, 'contrib/openbsd/port/Makefile', $text);
-});
-is($exit_code, 1, 'OpenBSD tag mismatch exits 1');
-like($stderr, literal_pattern('contrib/openbsd/port/Makefile', 'GH_TAGNAME'),
-    'OpenBSD tag mismatch names the Makefile assignment');
+my ( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openbsd/port/Makefile");
+        $text =~ s/^GH_TAGNAME[ ]=[ ]v1[.]2[.]3$/GH_TAGNAME = v9.9.9/mx;
+        write_file( $tree, 'contrib/openbsd/port/Makefile', $text );
+    }
+);
+is( $exit_code, 1, 'OpenBSD tag mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern( 'contrib/openbsd/port/Makefile', 'GH_TAGNAME' ),
+    'OpenBSD tag mismatch names the Makefile assignment'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/libi2pd/version.h");
-    $text .= "#define I2PD_VERSION_MAJOR 1\n";
-    write_file($tree, 'libi2pd/version.h', $text);
-});
-is($exit_code, 1, 'duplicate product version declaration exits 1');
-like($stderr, literal_pattern('libi2pd/version.h', 'duplicate product MAJOR'),
-    'duplicate header declaration diagnostic names the field');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/libi2pd/version.h");
+        $text .= "#define I2PD_VERSION_MAJOR 1\n";
+        write_file( $tree, 'libi2pd/version.h', $text );
+    }
+);
+is( $exit_code, 1, 'duplicate product version declaration exits 1' );
+like(
+    $stderr,
+    literal_pattern( 'libi2pd/version.h', 'duplicate product MAJOR' ),
+    'duplicate header declaration diagnostic names the field'
+);
 
 # Debian control, changelog, install and rules structure.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/control");
-    $text =~ s/^[ ]{15}dh-apparmor,\n//mx;
-    write_file($tree, 'debian/control', $text);
-});
-is($exit_code, 1, 'missing Build-Depends field exits 1');
-like($stderr, literal_pattern('debian/control: Build-Depends missing dh-apparmor'),
-    'control parser diagnoses missing AppArmor build dependency');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/control");
+        $text =~ s/^[ ]{15}dh-apparmor,\n//mx;
+        write_file( $tree, 'debian/control', $text );
+    }
+);
+is( $exit_code, 1, 'missing Build-Depends field exits 1' );
+like(
+    $stderr,
+    literal_pattern('debian/control: Build-Depends missing dh-apparmor'),
+    'control parser diagnoses missing AppArmor build dependency'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/control");
-    my $pre = 'Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>= 1.54~)';
-    $text =~ s/\Q$pre\E/Pre-Depends: \${misc:Pre-Depends}, adduser/mx;
-    write_file($tree, 'debian/control', $text);
-});
-is($exit_code, 1, 'forbidden Pre-Depends adduser exits 1');
-like($stderr, literal_pattern('Pre-Depends must not include adduser'),
-    'control parser diagnoses adduser in Pre-Depends');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/control");
+        my $pre =
+          'Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>= 1.54~)';
+        $text =~ s/\Q$pre\E/Pre-Depends: \${misc:Pre-Depends}, adduser/mx;
+        write_file( $tree, 'debian/control', $text );
+    }
+);
+is( $exit_code, 1, 'forbidden Pre-Depends adduser exits 1' );
+like(
+    $stderr,
+    literal_pattern('Pre-Depends must not include adduser'),
+    'control parser diagnoses adduser in Pre-Depends'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/changelog");
-    $text =~ s/\Ai2pd[ ]\(1[.]2[.]3-1\)/i2pd (9.9.9-1)/mx;
-    write_file($tree, 'debian/changelog', $text);
-});
-is($exit_code, 1, 'Debian changelog version mismatch exits 1');
-like($stderr, literal_pattern('debian/changelog: first entry version 9.9.9-1'),
-    'changelog parser names the mismatched first entry');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/changelog");
+        $text =~ s/\Ai2pd[ ]\(1[.]2[.]3-1\)/i2pd (9.9.9-1)/mx;
+        write_file( $tree, 'debian/changelog', $text );
+    }
+);
+is( $exit_code, 1, 'Debian changelog version mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern('debian/changelog: first entry version 9.9.9-1'),
+    'changelog parser names the mismatched first entry'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/changelog");
-    $text =~ s/Fri,[ ]10[ ]Jan[ ]2025/Tue, 10 Jan 2025/mx;
-    write_file($tree, 'debian/changelog', $text);
-});
-is($exit_code, 1, 'invalid top changelog weekday exits 1');
-like($stderr, literal_pattern('top entry date is invalid: weekday'),
-    'changelog parser validates actual calendar weekday');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/changelog");
+        $text =~ s/Fri,[ ]10[ ]Jan[ ]2025/Tue, 10 Jan 2025/mx;
+        write_file( $tree, 'debian/changelog', $text );
+    }
+);
+is( $exit_code, 1, 'invalid top changelog weekday exits 1' );
+like(
+    $stderr,
+    literal_pattern('top entry date is invalid: weekday'),
+    'changelog parser validates actual calendar weekday'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/i2pd.install");
-    $text .= "docs usr/share/doc/i2pd\n";
-    write_file($tree, 'debian/i2pd.install', $text);
-});
-is($exit_code, 1, 'unfiltered source docs install entry exits 1');
-like($stderr, qr/unfiltered source tree docs must not be installed/,
-    'install manifest parser rejects the source docs tree');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/i2pd.install");
+        $text .= "docs usr/share/doc/i2pd\n";
+        write_file( $tree, 'debian/i2pd.install', $text );
+    }
+);
+is( $exit_code, 1, 'unfiltered source docs install entry exits 1' );
+like(
+    $stderr,
+    qr/unfiltered source tree docs must not be installed/,
+    'install manifest parser rejects the source docs tree'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/rules");
-    $text =~ s/^\tdh_apparmor[ ]--profile-name=usr\.bin\.i2pd[ ]-pi2pd\n//mx;
-    write_file($tree, 'debian/rules', $text);
-});
-is($exit_code, 1, 'missing dh_apparmor rule exits 1');
-like($stderr, literal_pattern('debian/rules: target override_dh_install does not run'),
-    'rules parser diagnoses the missing AppArmor command');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/rules");
+        $text =~
+          s/^\tdh_apparmor[ ]--profile-name=usr\.bin\.i2pd[ ]-pi2pd\n//mx;
+        write_file( $tree, 'debian/rules', $text );
+    }
+);
+is( $exit_code, 1, 'missing dh_apparmor rule exits 1' );
+like(
+    $stderr,
+    literal_pattern('debian/rules: target override_dh_install does not run'),
+    'rules parser diagnoses the missing AppArmor command'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/rules");
-    my $install = "\tinstall -D -m 0644 debian/i2pd.tmpfiles \\\n"
-      . "\t\tdebian/i2pd/usr/lib/tmpfiles.d/i2pd.conf";
-    $text =~ s/^\Q$install\E$/\tdh_installtmpfiles/mx;
-    write_file($tree, 'debian/rules', $text);
-});
-is($exit_code, 1, 'Debian tmpfiles helper invocation exits 1');
-like($stderr, literal_pattern('override_dh_installtmpfiles must install the static policy directly'),
-    'rules parser rejects dh_installtmpfiles helper');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree)  = @_;
+        my $text    = read_file("$tree/debian/rules");
+        my $install = "\tinstall -D -m 0644 debian/i2pd.tmpfiles \\\n"
+          . "\t\tdebian/i2pd/usr/lib/tmpfiles.d/i2pd.conf";
+        $text =~ s/^\Q$install\E$/\tdh_installtmpfiles/mx;
+        write_file( $tree, 'debian/rules', $text );
+    }
+);
+is( $exit_code, 1, 'Debian tmpfiles helper invocation exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'override_dh_installtmpfiles must install the static policy directly'),
+    'rules parser rejects dh_installtmpfiles helper'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/rules");
-    $text =~ s/^\tdh_installsystemd$/\tdh_installsystemd --no-start/mx;
-    write_file($tree, 'debian/rules', $text);
-});
-is($exit_code, 1, 'Debian systemd --no-start exits 1');
-like($stderr, literal_pattern('override_dh_installsystemd must not pass --no-start'),
-    'rules parser rejects dh_installsystemd --no-start');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/rules");
+        $text =~ s/^\tdh_installsystemd$/\tdh_installsystemd --no-start/mx;
+        write_file( $tree, 'debian/rules', $text );
+    }
+);
+is( $exit_code, 1, 'Debian systemd --no-start exits 1' );
+like(
+    $stderr,
+    literal_pattern('override_dh_installsystemd must not pass --no-start'),
+    'rules parser rejects dh_installsystemd --no-start'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/rules");
-    my $install = "\tinstall -D -m 0644 debian/i2pd.sysusers \\\n"
-      . "\t\tdebian/i2pd/usr/lib/sysusers.d/i2pd.conf";
-    $text =~ s/^\Q$install\E$/\tdh_installsysusers --name i2pd/mx;
-    write_file($tree, 'debian/rules', $text);
-});
-is($exit_code, 1, 'Debian sysusers helper invocation exits 1');
-like($stderr, literal_pattern('override_dh_installsysusers must install the static policy directly'),
-    'rules parser rejects dh_installsysusers helper');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree)  = @_;
+        my $text    = read_file("$tree/debian/rules");
+        my $install = "\tinstall -D -m 0644 debian/i2pd.sysusers \\\n"
+          . "\t\tdebian/i2pd/usr/lib/sysusers.d/i2pd.conf";
+        $text =~ s/^\Q$install\E$/\tdh_installsysusers --name i2pd/mx;
+        write_file( $tree, 'debian/rules', $text );
+    }
+);
+is( $exit_code, 1, 'Debian sysusers helper invocation exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'override_dh_installsysusers must install the static policy directly'),
+    'rules parser rejects dh_installsysusers helper'
+);
 
 # AppArmor profile restrictions.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
-    $text =~ s/flags=\(attach_disconnected\)/flags=(complain,attach_disconnected)/mx;
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
-});
-is($exit_code, 1, 'AppArmor complain mode exits 1');
-like($stderr, literal_pattern('contrib/apparmor/usr.bin.i2pd:', 'complain mode is forbidden'),
-    'AppArmor parser diagnoses complain mode');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+        $text =~
+s/flags=\(attach_disconnected\)/flags=(complain,attach_disconnected)/mx;
+        write_file( $tree, 'contrib/apparmor/usr.bin.i2pd', $text );
+    }
+);
+is( $exit_code, 1, 'AppArmor complain mode exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/apparmor/usr.bin.i2pd:',
+        'complain mode is forbidden'
+    ),
+    'AppArmor parser diagnoses complain mode'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
-    $text =~ s/[ ][ ]\/etc\/i2pd\/\*\*[ ]r,\n/  \/etc\/i2pd\/** r,\n  \/** rw,\n/mx;
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
-});
-is($exit_code, 1, 'AppArmor global filesystem rule exits 1');
-like($stderr, qr/global filesystem rule is forbidden/,
-    'AppArmor parser diagnoses a global filesystem rule');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+        $text =~
+s/[ ][ ]\/etc\/i2pd\/\*\*[ ]r,\n/  \/etc\/i2pd\/** r,\n  \/** rw,\n/mx;
+        write_file( $tree, 'contrib/apparmor/usr.bin.i2pd', $text );
+    }
+);
+is( $exit_code, 1, 'AppArmor global filesystem rule exits 1' );
+like(
+    $stderr,
+    qr/global filesystem rule is forbidden/,
+    'AppArmor parser diagnoses a global filesystem rule'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
-    $text =~ s/^\s*\#include[ ]if[ ]exists[ ]<local\/usr[.]bin[.]i2pd>\n//mx;
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
-});
-is($exit_code, 1, 'AppArmor missing local include exits 1');
-like($stderr, literal_pattern('missing #include if exists <local/usr.bin.i2pd>'),
-    'AppArmor parser requires the local include');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+        $text =~
+          s/^\s*\#include[ ]if[ ]exists[ ]<local\/usr[.]bin[.]i2pd>\n//mx;
+        write_file( $tree, 'contrib/apparmor/usr.bin.i2pd', $text );
+    }
+);
+is( $exit_code, 1, 'AppArmor missing local include exits 1' );
+like(
+    $stderr,
+    literal_pattern('missing #include if exists <local/usr.bin.i2pd>'),
+    'AppArmor parser requires the local include'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
-    $text =~ s/\{usr\/,\}bin\/i2pd[ ]mixr,/{usr\/,\}bin\/i2pd mr,/mx;
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
-});
-is($exit_code, 1, 'AppArmor mr instead of mixr exits 1');
-like($stderr, qr/must not use mr instead of mixr/,
-    'AppArmor parser rejects mr for worker re-exec');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+        $text =~ s/\{usr\/,\}bin\/i2pd[ ]mixr,/{usr\/,\}bin\/i2pd mr,/mx;
+        write_file( $tree, 'contrib/apparmor/usr.bin.i2pd', $text );
+    }
+);
+is( $exit_code, 1, 'AppArmor mr instead of mixr exits 1' );
+like(
+    $stderr,
+    qr/must not use mr instead of mixr/,
+    'AppArmor parser rejects mr for worker re-exec'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
-    $text =~ s/^[ ][ ]\#include[ ]<abstractions\/ssl_certs>\n/  #include <abstractions\/ssl_certs>\n  dontaudit \/etc\/shadow r,\n/mx;
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
-});
-is($exit_code, 1, 'AppArmor dontaudit rule exits 1');
-like($stderr, literal_pattern('permissive, unconfined_domain or dontaudit rule is forbidden'),
-    'AppArmor parser rejects dontaudit rules');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+        $text =~
+s/^[ ][ ]\#include[ ]<abstractions\/ssl_certs>\n/  #include <abstractions\/ssl_certs>\n  dontaudit \/etc\/shadow r,\n/mx;
+        write_file( $tree, 'contrib/apparmor/usr.bin.i2pd', $text );
+    }
+);
+is( $exit_code, 1, 'AppArmor dontaudit rule exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'permissive, unconfined_domain or dontaudit rule is forbidden'),
+    'AppArmor parser rejects dontaudit rules'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
-    $text .= "}\n";
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd', $text);
-});
-is($exit_code, 1, 'AppArmor unbalanced braces exit 1');
-like($stderr, qr/profile braces are unbalanced/,
-    'AppArmor parser rejects unbalanced braces');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd");
+        $text .= "}\n";
+        write_file( $tree, 'contrib/apparmor/usr.bin.i2pd', $text );
+    }
+);
+is( $exit_code, 1, 'AppArmor unbalanced braces exit 1' );
+like(
+    $stderr,
+    qr/profile braces are unbalanced/,
+    'AppArmor parser rejects unbalanced braces'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd-tui");
-    $text =~ s/^[ ][ ]\/etc\/i2pd\/[ ]r,\n//mx;
-    write_file($tree, 'contrib/apparmor/usr.bin.i2pd-tui', $text);
-});
-is($exit_code, 1, 'TUI AppArmor missing config directory traversal exits 1');
-like($stderr, literal_pattern('TUI profile missing required rule /etc/i2pd/ r'),
-    'AppArmor parser requires TUI config directory traversal');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/apparmor/usr.bin.i2pd-tui");
+        $text =~ s/^[ ][ ]\/etc\/i2pd\/[ ]r,\n//mx;
+        write_file( $tree, 'contrib/apparmor/usr.bin.i2pd-tui', $text );
+    }
+);
+is( $exit_code, 1, 'TUI AppArmor missing config directory traversal exits 1' );
+like(
+    $stderr,
+    literal_pattern('TUI profile missing required rule /etc/i2pd/ r'),
+    'AppArmor parser requires TUI config directory traversal'
+);
 
 # RPM spec structure and immutable-system payload policy.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
-    $text =~ s/^Version:[ ]1[.]2[.]3$/Version: 9.9.9/mx;
-    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
-});
-is($exit_code, 1, 'RPM version mismatch exits 1');
-like($stderr, literal_pattern('contrib/rpm/i2pd.spec: Version must match version.h'),
-    'RPM parser diagnoses version mismatch');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+        $text =~ s/^Version:[ ]1[.]2[.]3$/Version: 9.9.9/mx;
+        write_file( $tree, 'contrib/rpm/i2pd.spec', $text );
+    }
+);
+is( $exit_code, 1, 'RPM version mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern('contrib/rpm/i2pd.spec: Version must match version.h'),
+    'RPM parser diagnoses version mismatch'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
-    $text =~ s{contrib/selinux/openi2pd[.]te}{contrib/selinux/missing.te}x;
-    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
-});
-is($exit_code, 1, 'stable RPM source guard without SELinux policy exits 1');
-like($stderr, literal_pattern('stable %prep must verify the source archive contains SELinux policy and documentation files'),
-    'RPM parser diagnoses a missing SELinux source guard');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+        $text =~ s{contrib/selinux/openi2pd[.]te}{contrib/selinux/missing.te}x;
+        write_file( $tree, 'contrib/rpm/i2pd.spec', $text );
+    }
+);
+is( $exit_code, 1, 'stable RPM source guard without SELinux policy exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'stable %prep must verify the source archive contains SELinux policy and documentation files'
+    ),
+    'RPM parser diagnoses a missing SELinux source guard'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
-    $text =~ s/^Requires\(postun\):[ ]libselinux-utils\n//mx;
-    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
-});
-is($exit_code, 1, 'SELinux scriptlet without its runtime dependency exits 1');
-like($stderr, literal_pattern('SELinux subpackage missing Requires(postun): libselinux-utils'),
-    'RPM parser checks the SELinux uninstall dependencies');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+        $text =~ s/^Requires\(postun\):[ ]libselinux-utils\n//mx;
+        write_file( $tree, 'contrib/rpm/i2pd.spec', $text );
+    }
+);
+is( $exit_code, 1, 'SELinux scriptlet without its runtime dependency exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'SELinux subpackage missing Requires(postun): libselinux-utils'),
+    'RPM parser checks the SELinux uninstall dependencies'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
-    $text =~ s/^%files\n/%files\n%dir %{_sharedstatedir}\/i2pd\n/mx;
-    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
-});
-is($exit_code, 1, 'RPM /var payload exits 1');
-like($stderr, literal_pattern('owns /var payload'),
-    'RPM parser diagnoses a packaged /var payload');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+        $text =~ s/^%files\n/%files\n%dir %{_sharedstatedir}\/i2pd\n/mx;
+        write_file( $tree, 'contrib/rpm/i2pd.spec', $text );
+    }
+);
+is( $exit_code, 1, 'RPM /var payload exits 1' );
+like(
+    $stderr,
+    literal_pattern('owns /var payload'),
+    'RPM parser diagnoses a packaged /var payload'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/static/i2pd.spec");
-    $text =~ s/^\t?License:[ ].*$/License: BSD-3-Clause/mx;
-    write_file($tree, 'contrib/static/i2pd.spec', $text);
-});
-is($exit_code, 1, 'static RPM flat license exits 1');
-like($stderr, qr/static License must be the bundled aggregated expression/,
-    'RPM parser diagnoses a flat static license expression');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/static/i2pd.spec");
+        $text =~ s/^\t?License:[ ].*$/License: BSD-3-Clause/mx;
+        write_file( $tree, 'contrib/static/i2pd.spec', $text );
+    }
+);
+is( $exit_code, 1, 'static RPM flat license exits 1' );
+like(
+    $stderr,
+    qr/static License must be the bundled aggregated expression/,
+    'RPM parser diagnoses a flat static license expression'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/rpm/i2pd.spec");
-    $text =~ s/^%post\n/%pre\nuseradd -r i2pd\n\n%post\n/mx;
-    write_file($tree, 'contrib/rpm/i2pd.spec', $text);
-});
-is($exit_code, 1, 'RPM useradd scriptlet exits 1');
-like($stderr, qr/scriptlet must not create users or groups/,
-    'RPM parser diagnoses user creation in a scriptlet');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/rpm/i2pd.spec");
+        $text =~ s/^%post\n/%pre\nuseradd -r i2pd\n\n%post\n/mx;
+        write_file( $tree, 'contrib/rpm/i2pd.spec', $text );
+    }
+);
+is( $exit_code, 1, 'RPM useradd scriptlet exits 1' );
+like(
+    $stderr,
+    qr/scriptlet must not create users or groups/,
+    'RPM parser diagnoses user creation in a scriptlet'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/rpm/i2pd-git.spec");
-    $text =~ s/^Source0:[ ].*$/Source0: source.tar.gz\nSource1: source.sha256/mx;
-    write_file($tree, 'contrib/rpm/i2pd-git.spec', $text);
-});
-is($exit_code, 1, 'git RPM invented checksum exits 1');
-like($stderr, literal_pattern('git recipe must not declare Source1/source.sha256 checksum'),
-    'git RPM parser rejects Source1 checksum metadata');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/rpm/i2pd-git.spec");
+        $text =~
+          s/^Source0:[ ].*$/Source0: source.tar.gz\nSource1: source.sha256/mx;
+        write_file( $tree, 'contrib/rpm/i2pd-git.spec', $text );
+    }
+);
+is( $exit_code, 1, 'git RPM invented checksum exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'git recipe must not declare Source1/source.sha256 checksum'),
+    'git RPM parser rejects Source1 checksum metadata'
+);
 
 # Homebrew and OpenBSD structural checks.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/homebrew/Formula/openi2pd.rb");
-    $text =~ s/\Q$SAMPLE_SHA\E/$NEW_SHA/x;
-    write_file($tree, 'contrib/homebrew/Formula/openi2pd.rb', $text);
-});
-is($exit_code, 1, 'Homebrew checksum mismatch exits 1');
-like($stderr, literal_pattern('contrib/homebrew/Formula/openi2pd.rb: sha256'),
-    'formula parser diagnoses checksum mismatch');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/homebrew/Formula/openi2pd.rb");
+        $text =~ s/\Q$SAMPLE_SHA\E/$NEW_SHA/x;
+        write_file( $tree, 'contrib/homebrew/Formula/openi2pd.rb', $text );
+    }
+);
+is( $exit_code, 1, 'Homebrew checksum mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern('contrib/homebrew/Formula/openi2pd.rb: sha256'),
+    'formula parser diagnoses checksum mismatch'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/homebrew/Formula/openi2pd.rb");
-    $text =~ s/^[ ][ ]depends_on[ ]:linux\n//mx;
-    write_file($tree, 'contrib/homebrew/Formula/openi2pd.rb', $text);
-});
-is($exit_code, 1, 'Homebrew missing Linux-only dependency exits 1');
-like($stderr, literal_pattern('must declare depends_on :linux'),
-    'formula parser requires :linux');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/homebrew/Formula/openi2pd.rb");
+        $text =~ s/^[ ][ ]depends_on[ ]:linux\n//mx;
+        write_file( $tree, 'contrib/homebrew/Formula/openi2pd.rb', $text );
+    }
+);
+is( $exit_code, 1, 'Homebrew missing Linux-only dependency exits 1' );
+like(
+    $stderr,
+    literal_pattern('must declare depends_on :linux'),
+    'formula parser requires :linux'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/openbsd/port/Makefile");
-    $text =~ s/boost_json-mt[ ]//mx;
-    write_file($tree, 'contrib/openbsd/port/Makefile', $text);
-});
-is($exit_code, 1, 'OpenBSD WANTLIB missing library exits 1');
-like($stderr, literal_pattern('WANTLIB missing boost_json-mt'),
-    'OpenBSD Makefile parser diagnoses WANTLIB');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openbsd/port/Makefile");
+        $text =~ s/boost_json-mt[ ]//mx;
+        write_file( $tree, 'contrib/openbsd/port/Makefile', $text );
+    }
+);
+is( $exit_code, 1, 'OpenBSD WANTLIB missing library exits 1' );
+like(
+    $stderr,
+    literal_pattern('WANTLIB missing boost_json-mt'),
+    'OpenBSD Makefile parser diagnoses WANTLIB'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/openbsd/port/PLIST");
-    $text =~ s/^share\/examples\/etc\/i2pd\/i2pd\.conf\n//mx;
-    write_file($tree, 'contrib/openbsd/port/PLIST', $text);
-});
-is($exit_code, 1, 'OpenBSD missing sample mirror exits 1');
-like($stderr, literal_pattern('missing required payload entry share/examples/etc/i2pd/i2pd.conf'),
-    'OpenBSD PLIST parser diagnoses missing sample mirror');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/openbsd/port/PLIST");
+        $text =~ s/^share\/examples\/etc\/i2pd\/i2pd\.conf\n//mx;
+        write_file( $tree, 'contrib/openbsd/port/PLIST', $text );
+    }
+);
+is( $exit_code, 1, 'OpenBSD missing sample mirror exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'missing required payload entry share/examples/etc/i2pd/i2pd.conf'),
+    'OpenBSD PLIST parser diagnoses missing sample mirror'
+);
 
 # Arch and Artix PKGBUILD/.SRCINFO metadata.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
-    $text =~ s/^pkgver=1[.]2[.]3$/pkgver=9.9.9/mx;
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
-});
-is($exit_code, 1, 'Arch pkgver mismatch exits 1');
-like($stderr, literal_pattern('contrib/arch/openi2pd/PKGBUILD: pkgver is 9.9.9, expected 1.2.3'),
-    'PKGBUILD parser diagnoses pkgver mismatch');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+        $text =~ s/^pkgver=1[.]2[.]3$/pkgver=9.9.9/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'Arch pkgver mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/arch/openi2pd/PKGBUILD: pkgver is 9.9.9, expected 1.2.3'),
+    'PKGBUILD parser diagnoses pkgver mismatch'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
-    $text =~ s/^pkgrel=1$/pkgrel=0/mx;
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
-});
-is($exit_code, 1, 'Arch pkgrel format error exits 1');
-like($stderr, literal_pattern('contrib/arch/openi2pd/PKGBUILD: pkgrel \'0\' must be a positive integer'),
-    'PKGBUILD parser diagnoses pkgrel format');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+        $text =~ s/^pkgrel=1$/pkgrel=0/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'Arch pkgrel format error exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'contrib/arch/openi2pd/PKGBUILD: pkgrel \'0\' must be a positive integer'
+    ),
+    'PKGBUILD parser diagnoses pkgrel format'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
-    $text =~ s/^sha256sums=\('\Q$SAMPLE_SHA\E'\)$/sha256sums=('SKIP')/mx;
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
-});
-is($exit_code, 1, 'Arch stable SKIP checksum exits 1');
-like($stderr, qr/stable release sha256sums must not be SKIP/,
-    'PKGBUILD parser rejects SKIP for stable releases');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+        $text =~ s/^sha256sums=\('\Q$SAMPLE_SHA\E'\)$/sha256sums=('SKIP')/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'Arch stable SKIP checksum exits 1' );
+like(
+    $stderr,
+    qr/stable release sha256sums must not be SKIP/,
+    'PKGBUILD parser rejects SKIP for stable releases'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
-    my $url = 'https://github.com/daviduhden/openi2pd/releases/download/v$pkgver/openi2pd-$pkgver-source.tar.gz';
-    $text =~ s{\Q$url\E}{https://example.invalid/openi2pd-\$pkgver-source.tar.gz}x;
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
-});
-is($exit_code, 1, 'Arch stable source URL mismatch exits 1');
-like($stderr, literal_pattern('source URL is ', 'expected https://github.com/daviduhden'),
-    'PKGBUILD parser diagnoses the source URL');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+        my $url =
+'https://github.com/daviduhden/openi2pd/releases/download/v$pkgver/openi2pd-$pkgver-source.tar.gz';
+        $text =~
+          s{\Q$url\E}{https://example.invalid/openi2pd-\$pkgver-source.tar.gz}x;
+        write_file( $tree, 'contrib/arch/openi2pd/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'Arch stable source URL mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'source URL is ',
+        'expected https://github.com/daviduhden'
+    ),
+    'PKGBUILD parser diagnoses the source URL'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd-git/PKGBUILD");
-    $text =~ s/^sha256sums=\('SKIP'\)$/sha256sums=('$NEW_SHA')/mx;
-    write_file($tree, 'contrib/arch/openi2pd-git/PKGBUILD', $text);
-});
-is($exit_code, 1, 'Arch git invented checksum exits 1');
-like($stderr, qr/VCS source checksum must be SKIP/,
-    'PKGBUILD parser rejects invented VCS checksum');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd-git/PKGBUILD");
+        $text =~ s/^sha256sums=\('SKIP'\)$/sha256sums=('$NEW_SHA')/mx;
+        write_file( $tree, 'contrib/arch/openi2pd-git/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'Arch git invented checksum exits 1' );
+like(
+    $stderr,
+    qr/VCS source checksum must be SKIP/,
+    'PKGBUILD parser rejects invented VCS checksum'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
-    $text =~ s/^\tpkgver[ ]=[ ]1[.]2[.]3$/\tpkgver = 9.9.9/mx;
-    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
-});
-is($exit_code, 1, 'stale .SRCINFO pkgver exits 1');
-like($stderr, literal_pattern('.SRCINFO: line 3: pkgver is 9.9.9, expected 1.2.3'),
-    '.SRCINFO parser diagnoses stale pkgver');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+        $text =~ s/^\tpkgver[ ]=[ ]1[.]2[.]3$/\tpkgver = 9.9.9/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/.SRCINFO', $text );
+    }
+);
+is( $exit_code, 1, 'stale .SRCINFO pkgver exits 1' );
+like(
+    $stderr,
+    literal_pattern('.SRCINFO: line 3: pkgver is 9.9.9, expected 1.2.3'),
+    '.SRCINFO parser diagnoses stale pkgver'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
-    $text =~ s/^\tsource[ ]=[ ].*$/\tsource = https:\/\/github.com\/daviduhden\/openi2pd\/releases\/download\/v9.9.9\/openi2pd-9.9.9-source.tar.gz/mx;
-    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
-});
-is($exit_code, 1, 'stale .SRCINFO source exits 1');
-like($stderr, literal_pattern('.SRCINFO: line 9: source is ', 'expected'),
-    '.SRCINFO parser diagnoses stale source');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+        $text =~
+s/^\tsource[ ]=[ ].*$/\tsource = https:\/\/github.com\/daviduhden\/openi2pd\/releases\/download\/v9.9.9\/openi2pd-9.9.9-source.tar.gz/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/.SRCINFO', $text );
+    }
+);
+is( $exit_code, 1, 'stale .SRCINFO source exits 1' );
+like(
+    $stderr,
+    literal_pattern( '.SRCINFO: line 9: source is ', 'expected' ),
+    '.SRCINFO parser diagnoses stale source'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
-    $text =~ s/^\tsha256sums[ ]=[ ]\Q$SAMPLE_SHA\E$/\tsha256sums = $NEW_SHA/mx;
-    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
-});
-is($exit_code, 1, 'stale .SRCINFO checksum exits 1');
-like($stderr, qr/\.SRCINFO:[ ]line[ ]10:[ ]sha256sums[ ]is[ ]\Q$NEW_SHA\E/x,
-    '.SRCINFO parser diagnoses stale checksum');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+        $text =~
+          s/^\tsha256sums[ ]=[ ]\Q$SAMPLE_SHA\E$/\tsha256sums = $NEW_SHA/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/.SRCINFO', $text );
+    }
+);
+is( $exit_code, 1, 'stale .SRCINFO checksum exits 1' );
+like(
+    $stderr,
+    qr/\.SRCINFO:[ ]line[ ]10:[ ]sha256sums[ ]is[ ]\Q$NEW_SHA\E/x,
+    '.SRCINFO parser diagnoses stale checksum'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
-    $text .= "pkgver=1.2.3\n";
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
-});
-is($exit_code, 1, 'duplicate PKGBUILD field exits 1');
-like($stderr, qr/duplicate pkgver assignment/,
-    'PKGBUILD parser diagnoses duplicate assignment');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+        $text .= "pkgver=1.2.3\n";
+        write_file( $tree, 'contrib/arch/openi2pd/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'duplicate PKGBUILD field exits 1' );
+like(
+    $stderr,
+    qr/duplicate pkgver assignment/,
+    'PKGBUILD parser diagnoses duplicate assignment'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/artix/openi2pd-openrc/.SRCINFO");
-    $text =~ s/^\tpkgver[ ]=[ ]1[.]2[.]3$/\tpkgver = 9.9.9/mx;
-    write_file($tree, 'contrib/artix/openi2pd-openrc/.SRCINFO', $text);
-});
-is($exit_code, 1, 'Artix init stale .SRCINFO exits 1');
-like($stderr, literal_pattern('contrib/artix/openi2pd-openrc/.SRCINFO: line 3: pkgver'),
-    'Artix .SRCINFO diagnostic names path, line and field');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/artix/openi2pd-openrc/.SRCINFO");
+        $text =~ s/^\tpkgver[ ]=[ ]1[.]2[.]3$/\tpkgver = 9.9.9/mx;
+        write_file( $tree, 'contrib/artix/openi2pd-openrc/.SRCINFO', $text );
+    }
+);
+is( $exit_code, 1, 'Artix init stale .SRCINFO exits 1' );
+like(
+    $stderr,
+    literal_pattern('contrib/artix/openi2pd-openrc/.SRCINFO: line 3: pkgver'),
+    'Artix .SRCINFO diagnostic names path, line and field'
+);
 
 # Documentation inventory, navigation and relative links.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    unlink "$tree/docs/packaging/DEBIAN.md" or die "remove doc: $!\n";
-});
-is($exit_code, 1, 'missing required packaging doc exits 1');
-like($stderr, literal_pattern('docs/packaging/DEBIAN.md: missing required packaging documentation file'),
-    'documentation checker diagnoses missing required page');
-like($stderr, literal_pattern('docs/mkdocs.yml:', 'docs/packaging/DEBIAN.md is missing'),
-    'navigation checker diagnoses missing nav target');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        unlink "$tree/docs/packaging/DEBIAN.md" or die "remove doc: $!\n";
+    }
+);
+is( $exit_code, 1, 'missing required packaging doc exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'docs/packaging/DEBIAN.md: missing required packaging documentation file'
+    ),
+    'documentation checker diagnoses missing required page'
+);
+like(
+    $stderr,
+    literal_pattern(
+        'docs/mkdocs.yml:', 'docs/packaging/DEBIAN.md is missing'
+    ),
+    'navigation checker diagnoses missing nav target'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/docs/mkdocs.yml");
-    $text =~ s/^[ ]{6}-[ ]FEDORA[.]md:[ ]packaging\/FEDORA[.]md\n//mx;
-    write_file($tree, 'docs/mkdocs.yml', $text);
-});
-is($exit_code, 1, 'unlisted packaging doc exits 1');
-like($stderr, literal_pattern('docs/packaging/FEDORA.md: packaging document is not listed'),
-    'navigation checker diagnoses an unlisted packaging page');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/docs/mkdocs.yml");
+        $text =~ s/^[ ]{6}-[ ]FEDORA[.]md:[ ]packaging\/FEDORA[.]md\n//mx;
+        write_file( $tree, 'docs/mkdocs.yml', $text );
+    }
+);
+is( $exit_code, 1, 'unlisted packaging doc exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'docs/packaging/FEDORA.md: packaging document is not listed'),
+    'navigation checker diagnoses an unlisted packaging page'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    write_file($tree, 'docs/packaging/ARCH.md',
-        "# ARCH.md\n\nSee [missing](NOT-THERE.md).\n");
-});
-is($exit_code, 1, 'broken packaging doc link exits 1');
-like($stderr, literal_pattern('docs/packaging/ARCH.md: relative link target NOT-THERE.md is missing'),
-    'documentation checker diagnoses a broken relative link');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        write_file( $tree, 'docs/packaging/ARCH.md',
+            "# ARCH.md\n\nSee [missing](NOT-THERE.md).\n" );
+    }
+);
+is( $exit_code, 1, 'broken packaging doc link exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'docs/packaging/ARCH.md: relative link target NOT-THERE.md is missing'),
+    'documentation checker diagnoses a broken relative link'
+);
 
 # License/notice paths and Python/inline interpreter prohibitions.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/i2pd.install");
-    $text =~ s/^usr\/share\/doc\/i2pd\/NOTICE\n//mx;
-    write_file($tree, 'debian/i2pd.install', $text);
-});
-is($exit_code, 1, 'missing Debian NOTICE install entry exits 1');
-like($stderr, literal_pattern('missing required payload entry usr/share/doc/i2pd/NOTICE'),
-    'license/notice manifest validation names NOTICE');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/i2pd.install");
+        $text =~ s/^usr\/share\/doc\/i2pd\/NOTICE\n//mx;
+        write_file( $tree, 'debian/i2pd.install', $text );
+    }
+);
+is( $exit_code, 1, 'missing Debian NOTICE install entry exits 1' );
+like(
+    $stderr,
+    literal_pattern('missing required payload entry usr/share/doc/i2pd/NOTICE'),
+    'license/notice manifest validation names NOTICE'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    write_file($tree, 'debian/helper.py', "print('fixture')\n");
-});
-is($exit_code, 1, 'Python source in packaging tree exits 1');
-like($stderr, literal_pattern('debian/helper.py: maintained Python source is forbidden'),
-    'Python file scan diagnostics name the source');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        write_file( $tree, 'debian/helper.py', "print('fixture')\n" );
+    }
+);
+is( $exit_code, 1, 'Python source in packaging tree exits 1' );
+like(
+    $stderr,
+    literal_pattern('debian/helper.py: maintained Python source is forbidden'),
+    'Python file scan diagnostics name the source'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/rules");
-    $text .= "\noverride_dh_auto_test:\n\tperl -e 'print 1'\n";
-    write_file($tree, 'debian/rules', $text);
-});
-is($exit_code, 1, 'inline interpreter source exits 1');
-like($stderr, literal_pattern('debian/rules: line ', 'inline interpreter source is forbidden'),
-    'inline interpreter scanner names path and line');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/rules");
+        $text .= "\noverride_dh_auto_test:\n\tperl -e 'print 1'\n";
+        write_file( $tree, 'debian/rules', $text );
+    }
+);
+is( $exit_code, 1, 'inline interpreter source exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'debian/rules: line ',
+        'inline interpreter source is forbidden'
+    ),
+    'inline interpreter scanner names path and line'
+);
 
 # Debian metadata, Arch debug split and TUI icon dependency contracts.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/control");
-    $text =~ s/libboost-program-options-dev[ ]\(>=[ ]1[.]81\)/libboost-program-options-dev (>= 1.74)/mx;
-    write_file($tree, 'debian/control', $text);
-});
-is($exit_code, 1, 'stale Boost program_options floor exits 1');
-like($stderr,
-    literal_pattern('Build-Depends missing libboost-program-options-dev (>= 1.81)'),
-    'control parser diagnoses the Boost 1.81 package floor');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/control");
+        $text =~
+s/libboost-program-options-dev[ ]\(>=[ ]1[.]81\)/libboost-program-options-dev (>= 1.74)/mx;
+        write_file( $tree, 'debian/control', $text );
+    }
+);
+is( $exit_code, 1, 'stale Boost program_options floor exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'Build-Depends missing libboost-program-options-dev (>= 1.81)'),
+    'control parser diagnoses the Boost 1.81 package floor'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/control");
-    $text =~ s/^Rules-Requires-Root:[ ]no$/Rules-Requires-Root: no\nTestsuite: autopkgtest/mx;
-    write_file($tree, 'debian/control', $text);
-});
-is($exit_code, 1, 'obsolete Testsuite control field exits 1');
-like($stderr, qr/Testsuite field is obsolete/,
-    'control parser rejects the obsolete Testsuite field');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/control");
+        $text =~
+s/^Rules-Requires-Root:[ ]no$/Rules-Requires-Root: no\nTestsuite: autopkgtest/mx;
+        write_file( $tree, 'debian/control', $text );
+    }
+);
+is( $exit_code, 1, 'obsolete Testsuite control field exits 1' );
+like(
+    $stderr,
+    qr/Testsuite field is obsolete/,
+    'control parser rejects the obsolete Testsuite field'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/tests/control");
-    $text =~ s/^Tests:[ ]smoke$/Tests: other/mx;
-    write_file($tree, 'debian/tests/control', $text);
-});
-is($exit_code, 1, 'missing DEP-8 smoke test exits 1');
-like($stderr, literal_pattern('missing DEP-8 Tests: smoke stanza'),
-    'tests/control parser requires the smoke stanza');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/tests/control");
+        $text =~ s/^Tests:[ ]smoke$/Tests: other/mx;
+        write_file( $tree, 'debian/tests/control', $text );
+    }
+);
+is( $exit_code, 1, 'missing DEP-8 smoke test exits 1' );
+like(
+    $stderr,
+    literal_pattern('missing DEP-8 Tests: smoke stanza'),
+    'tests/control parser requires the smoke stanza'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/changelog");
-    my $signature = ' -- Fixture <fixture@example.invalid>  Fri, 10 Jan 2025';
-    $text =~ s/^\Q$signature\E/ -- openi2pd maintainers <daviduhden\@users.noreply.github.com>  Fri, 10 Jan 2025/mx;
-    write_file($tree, 'debian/changelog', $text);
-});
-is($exit_code, 1, 'top changelog maintainer mismatch exits 1');
-like($stderr, qr/first entry maintainer is/,
-    'changelog parser compares the top trailer with Maintainer');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/changelog");
+        my $signature =
+          ' -- Fixture <fixture@example.invalid>  Fri, 10 Jan 2025';
+        $text =~
+s/^\Q$signature\E/ -- openi2pd maintainers <daviduhden\@users.noreply.github.com>  Fri, 10 Jan 2025/mx;
+        write_file( $tree, 'debian/changelog', $text );
+    }
+);
+is( $exit_code, 1, 'top changelog maintainer mismatch exits 1' );
+like(
+    $stderr,
+    qr/first entry maintainer is/,
+    'changelog parser compares the top trailer with Maintainer'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/debian/copyright");
-    $text =~ s/License:[ ]Apache-2[.]0\n[ ]On[ ]Debian[ ]systems/License: MIT\n On Debian systems/mx;
-    write_file($tree, 'debian/copyright', $text);
-});
-is($exit_code, 1, 'missing Apache-2.0 license paragraph exits 1');
-like($stderr, literal_pattern('missing stand-alone License: Apache-2.0 paragraph'),
-    'copyright parser requires the Apache-2.0 stand-alone paragraph');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/debian/copyright");
+        $text =~
+s/License:[ ]Apache-2[.]0\n[ ]On[ ]Debian[ ]systems/License: MIT\n On Debian systems/mx;
+        write_file( $tree, 'debian/copyright', $text );
+    }
+);
+is( $exit_code, 1, 'missing Apache-2.0 license paragraph exits 1' );
+like(
+    $stderr,
+    literal_pattern('missing stand-alone License: Apache-2.0 paragraph'),
+    'copyright parser requires the Apache-2.0 stand-alone paragraph'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
-    $text =~ s/^options=\('!debug'\)\n//mx;
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
-});
-is($exit_code, 1, 'missing PKGBUILD !debug option exits 1');
-like($stderr, qr/options must disable the implicit debug package/,
-    'PKGBUILD parser requires the non-debug split');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+        $text =~ s/^options=\('!debug'\)\n//mx;
+        write_file( $tree, 'contrib/arch/openi2pd/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'missing PKGBUILD !debug option exits 1' );
+like(
+    $stderr,
+    qr/options must disable the implicit debug package/,
+    'PKGBUILD parser requires the non-debug split'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
-    $text =~ s/^[ ][ ]depends=\('hicolor-icon-theme'\)$/  depends=('glibc')/mx;
-    write_file($tree, 'contrib/arch/openi2pd/PKGBUILD', $text);
-});
-is($exit_code, 1, 'missing TUI hicolor dependency exits 1');
-like($stderr, literal_pattern('openi2pd-tui depends must include hicolor-icon-theme'),
-    'PKGBUILD parser requires the TUI icon theme dependency');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/PKGBUILD");
+        $text =~
+          s/^[ ][ ]depends=\('hicolor-icon-theme'\)$/  depends=('glibc')/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/PKGBUILD', $text );
+    }
+);
+is( $exit_code, 1, 'missing TUI hicolor dependency exits 1' );
+like(
+    $stderr,
+    literal_pattern('openi2pd-tui depends must include hicolor-icon-theme'),
+    'PKGBUILD parser requires the TUI icon theme dependency'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
-    $text =~ s/^\toptions[ ]=[ ]!debug$/\toptions = strip/mx;
-    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
-});
-is($exit_code, 1, 'missing .SRCINFO !debug option exits 1');
-like($stderr, literal_pattern('missing .SRCINFO options = !debug'),
-    '.SRCINFO parser requires the non-debug split');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+        $text =~ s/^\toptions[ ]=[ ]!debug$/\toptions = strip/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/.SRCINFO', $text );
+    }
+);
+is( $exit_code, 1, 'missing .SRCINFO !debug option exits 1' );
+like(
+    $stderr,
+    literal_pattern('missing .SRCINFO options = !debug'),
+    '.SRCINFO parser requires the non-debug split'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
-    $text =~ s/^\tdepends[ ]=[ ]hicolor-icon-theme$/\tdepends = glibc/mx;
-    write_file($tree, 'contrib/arch/openi2pd/.SRCINFO', $text);
-});
-is($exit_code, 1, 'missing .SRCINFO TUI hicolor dependency exits 1');
-like($stderr, literal_pattern('openi2pd-tui .SRCINFO depends must include hicolor-icon-theme'),
-    '.SRCINFO parser requires the TUI icon theme dependency');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/arch/openi2pd/.SRCINFO");
+        $text =~ s/^\tdepends[ ]=[ ]hicolor-icon-theme$/\tdepends = glibc/mx;
+        write_file( $tree, 'contrib/arch/openi2pd/.SRCINFO', $text );
+    }
+);
+is( $exit_code, 1, 'missing .SRCINFO TUI hicolor dependency exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'openi2pd-tui .SRCINFO depends must include hicolor-icon-theme'),
+    '.SRCINFO parser requires the TUI icon theme dependency'
+);
 
 # Gentoo overlay, Nix/NixOS and GNU Guix template contracts.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $old = "$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild";
-    my $new = "$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-9.9.9.ebuild";
-    rename $old, $new or die "rename ebuild fixture: $!\n";
-});
-is($exit_code, 1, 'Gentoo ebuild filename version mismatch exits 1');
-like($stderr, literal_pattern('openi2pd-1.2.3.ebuild: missing file'),
-    'Gentoo checker requires the versioned ebuild filename');
-like($stderr, literal_pattern('unexpected versioned ebuild openi2pd-9.9.9.ebuild'),
-    'Gentoo checker diagnoses an unexpected versioned ebuild');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $old =
+"$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild";
+        my $new = "$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-9.9.9.ebuild";
+        rename $old, $new or die "rename ebuild fixture: $!\n";
+    }
+);
+is( $exit_code, 1, 'Gentoo ebuild filename version mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern('openi2pd-1.2.3.ebuild: missing file'),
+    'Gentoo checker requires the versioned ebuild filename'
+);
+like(
+    $stderr,
+    literal_pattern('unexpected versioned ebuild openi2pd-9.9.9.ebuild'),
+    'Gentoo checker diagnoses an unexpected versioned ebuild'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
-    $text =~ s/^KEYWORDS=""$/KEYWORDS="amd64"/mx;
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
-});
-is($exit_code, 1, 'Gentoo stable keyword claim exits 1');
-like($stderr, literal_pattern('KEYWORDS=""'),
-    'Gentoo checker requires an empty KEYWORDS value');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file(
+"$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild"
+        );
+        $text =~ s/^KEYWORDS=""$/KEYWORDS="amd64"/mx;
+        write_file( $tree,
+            "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild",
+            $text );
+    }
+);
+is( $exit_code, 1, 'Gentoo stable keyword claim exits 1' );
+like(
+    $stderr,
+    literal_pattern('KEYWORDS=""'),
+    'Gentoo checker requires an empty KEYWORDS value'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
-    $text =~ s/!net-vpn\/i2pd/net-vpn\/i2pd/mx;
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
-});
-is($exit_code, 1, 'Gentoo missing upstream conflict exits 1');
-like($stderr, literal_pattern('!net-vpn/i2pd'),
-    'Gentoo checker requires the upstream i2pd blocker');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file(
+"$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild"
+        );
+        $text =~ s/!net-vpn\/i2pd/net-vpn\/i2pd/mx;
+        write_file( $tree,
+            "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild",
+            $text );
+    }
+);
+is( $exit_code, 1, 'Gentoo missing upstream conflict exits 1' );
+like(
+    $stderr,
+    literal_pattern('!net-vpn/i2pd'),
+    'Gentoo checker requires the upstream i2pd blocker'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
-    $text =~ s/-DI2PD_SERVICE_MANAGER=\$\{service_manager\}/-DI2PD_SERVICE_MANAGER=systemd/mx;
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
-});
-is($exit_code, 1, 'Gentoo one-service selection mutation exits 1');
-like($stderr, literal_pattern('-DI2PD_SERVICE_MANAGER=${service_manager}'),
-    'Gentoo checker requires the CMake Service selection');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file(
+"$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild"
+        );
+        $text =~
+s/-DI2PD_SERVICE_MANAGER=\$\{service_manager\}/-DI2PD_SERVICE_MANAGER=systemd/mx;
+        write_file( $tree,
+            "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild",
+            $text );
+    }
+);
+is( $exit_code, 1, 'Gentoo one-service selection mutation exits 1' );
+like(
+    $stderr,
+    literal_pattern('-DI2PD_SERVICE_MANAGER=${service_manager}'),
+    'Gentoo checker requires the CMake Service selection'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    write_file($tree, 'contrib/gentoo/Manifest', "DIST fixture\n");
-});
-is($exit_code, 1, 'Gentoo checked-in Manifest exits 1');
-like($stderr, literal_pattern('contrib/gentoo/Manifest: fabricated manifest, distinfo or lockfile is forbidden'),
-    'Gentoo checker rejects a checked-in Manifest');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        write_file( $tree, 'contrib/gentoo/Manifest', "DIST fixture\n" );
+    }
+);
+is( $exit_code, 1, 'Gentoo checked-in Manifest exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'contrib/gentoo/Manifest: fabricated manifest, distinfo or lockfile is forbidden'
+    ),
+    'Gentoo checker rejects a checked-in Manifest'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
-    $text .= "SHA256=\"deadbeef\"\n";
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
-});
-is($exit_code, 1, 'Gentoo invented checksum exits 1');
-like($stderr, literal_pattern('contrib/gentoo/net-vpn/openi2pd/openi2pd-1.2.3.ebuild: line ', 'embedded checksum metadata is forbidden'),
-    'Gentoo checker rejects embedded checksum metadata');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file(
+"$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild"
+        );
+        $text .= "SHA256=\"deadbeef\"\n";
+        write_file( $tree,
+            "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild",
+            $text );
+    }
+);
+is( $exit_code, 1, 'Gentoo invented checksum exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/gentoo/net-vpn/openi2pd/openi2pd-1.2.3.ebuild: line ',
+        'embedded checksum metadata is forbidden'
+    ),
+    'Gentoo checker rejects embedded checksum metadata'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
-    $text .= "src_prepare() {\n\tmake install\n}\n";
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
-});
-is($exit_code, 1, 'Gentoo GNU make invocation exits 1');
-like($stderr, literal_pattern('contrib/gentoo/net-vpn/openi2pd/openi2pd-1.2.3.ebuild: line ', 'GNU make invocation is forbidden'),
-    'Gentoo checker rejects GNU make calls');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file(
+"$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild"
+        );
+        $text .= "src_prepare() {\n\tmake install\n}\n";
+        write_file( $tree,
+            "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild",
+            $text );
+    }
+);
+is( $exit_code, 1, 'Gentoo GNU make invocation exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/gentoo/net-vpn/openi2pd/openi2pd-1.2.3.ebuild: line ',
+        'GNU make invocation is forbidden'
+    ),
+    'Gentoo checker rejects GNU make calls'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild");
-    $text .= "python3 helper\n";
-    write_file($tree, "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild", $text);
-});
-is($exit_code, 1, 'Gentoo Python invocation exits 1');
-like($stderr, literal_pattern('contrib/gentoo/net-vpn/openi2pd/openi2pd-1.2.3.ebuild: line ', 'Python invocation is forbidden'),
-    'Gentoo checker rejects Python calls');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file(
+"$tree/contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild"
+        );
+        $text .= "python3 helper\n";
+        write_file( $tree,
+            "contrib/gentoo/net-vpn/openi2pd/openi2pd-$SAMPLE_VERSION.ebuild",
+            $text );
+    }
+);
+is( $exit_code, 1, 'Gentoo Python invocation exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/gentoo/net-vpn/openi2pd/openi2pd-1.2.3.ebuild: line ',
+        'Python invocation is forbidden'
+    ),
+    'Gentoo checker rejects Python calls'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
-    $text .= "  fetchurl = null;\n";
-    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
-});
-is($exit_code, 1, 'Nix hidden fetch exits 1');
-like($stderr, literal_pattern('contrib/nix/openi2pd.nix: line ', 'hidden network fetch or package download is forbidden'),
-    'Nix checker rejects fetcher calls');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+        $text .= "  fetchurl = null;\n";
+        write_file( $tree, 'contrib/nix/openi2pd.nix', $text );
+    }
+);
+is( $exit_code, 1, 'Nix hidden fetch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/nix/openi2pd.nix: line ',
+        'hidden network fetch or package download is forbidden'
+    ),
+    'Nix checker rejects fetcher calls'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
-    $text =~ s/version[ ]\?[ ]"1[.]2[.]3"/version ? "9.9.9"/mx;
-    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
-});
-is($exit_code, 1, 'Nix package version mismatch exits 1');
-like($stderr, literal_pattern('contrib/nix/openi2pd.nix: version 9.9.9 does not match 1.2.3'),
-    'Nix checker diagnoses version drift');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+        $text =~ s/version[ ]\?[ ]"1[.]2[.]3"/version ? "9.9.9"/mx;
+        write_file( $tree, 'contrib/nix/openi2pd.nix', $text );
+    }
+);
+is( $exit_code, 1, 'Nix package version mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/nix/openi2pd.nix: version 9.9.9 does not match 1.2.3'),
+    'Nix checker diagnoses version drift'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
-    $text =~ s/^\s*"-DWITH_LIBRARY=OFF"\n//mx;
-    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
-});
-is($exit_code, 1, 'Nix missing WITH_LIBRARY=OFF exits 1');
-like($stderr, literal_pattern('Nix package contract: -DWITH_LIBRARY=OFF'),
-    'Nix checker requires WITH_LIBRARY=OFF');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+        $text =~ s/^\s*"-DWITH_LIBRARY=OFF"\n//mx;
+        write_file( $tree, 'contrib/nix/openi2pd.nix', $text );
+    }
+);
+is( $exit_code, 1, 'Nix missing WITH_LIBRARY=OFF exits 1' );
+like(
+    $stderr,
+    literal_pattern('Nix package contract: -DWITH_LIBRARY=OFF'),
+    'Nix checker requires WITH_LIBRARY=OFF'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
-    $text .= "  system = \"mkdir /etc/i2pd\";\n";
-    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
-});
-is($exit_code, 1, 'Nix package /etc ownership exits 1');
-like($stderr, literal_pattern('contrib/nix/openi2pd.nix: package expression must not own /etc or /var paths'),
-    'Nix checker rejects /etc and /var package paths');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+        $text .= "  system = \"mkdir /etc/i2pd\";\n";
+        write_file( $tree, 'contrib/nix/openi2pd.nix', $text );
+    }
+);
+is( $exit_code, 1, 'Nix package /etc ownership exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'contrib/nix/openi2pd.nix: package expression must not own /etc or /var paths'
+    ),
+    'Nix checker rejects /etc and /var package paths'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    write_file($tree, 'contrib/nix/flake.lock', "{}\n");
-});
-is($exit_code, 1, 'Nix checked-in flake.lock exits 1');
-like($stderr, literal_pattern('contrib/nix/flake.lock: fabricated manifest, distinfo or lockfile is forbidden'),
-    'Nix checker rejects a checked-in lockfile');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        write_file( $tree, 'contrib/nix/flake.lock', "{}\n" );
+    }
+);
+is( $exit_code, 1, 'Nix checked-in flake.lock exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'contrib/nix/flake.lock: fabricated manifest, distinfo or lockfile is forbidden'
+    ),
+    'Nix checker rejects a checked-in lockfile'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/nix/openi2pd.nix");
-    $text .= "  sha256 = \"0000\";\n";
-    write_file($tree, 'contrib/nix/openi2pd.nix', $text);
-});
-is($exit_code, 1, 'Nix invented fetch hash exits 1');
-like($stderr, literal_pattern('contrib/nix/openi2pd.nix: line ', 'embedded fetch hash is forbidden'),
-    'Nix checker rejects an embedded fetch hash');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/openi2pd.nix");
+        $text .= "  sha256 = \"0000\";\n";
+        write_file( $tree, 'contrib/nix/openi2pd.nix', $text );
+    }
+);
+is( $exit_code, 1, 'Nix invented fetch hash exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/nix/openi2pd.nix: line ',
+        'embedded fetch hash is forbidden'
+    ),
+    'Nix checker rejects an embedded fetch hash'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/nix/nixos-module.nix");
-    $text =~ s/KillMode[ ]=[ ]"mixed";/KillMode = "control-group";/mx;
-    write_file($tree, 'contrib/nix/nixos-module.nix', $text);
-});
-is($exit_code, 1, 'NixOS module stop-mode mutation exits 1');
-like($stderr, literal_pattern('NixOS module contract: KillMode = "mixed"'),
-    'NixOS module checker requires KillMode=mixed');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/nixos-module.nix");
+        $text =~ s/KillMode[ ]=[ ]"mixed";/KillMode = "control-group";/mx;
+        write_file( $tree, 'contrib/nix/nixos-module.nix', $text );
+    }
+);
+is( $exit_code, 1, 'NixOS module stop-mode mutation exits 1' );
+like(
+    $stderr,
+    literal_pattern('NixOS module contract: KillMode = "mixed"'),
+    'NixOS module checker requires KillMode=mixed'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/nix/nixos-module.nix");
-    $text =~ s/StateDirectoryMode[ ]=[ ]"0700";/StateDirectoryMode = "0755";/mx;
-    write_file($tree, 'contrib/nix/nixos-module.nix', $text);
-});
-is($exit_code, 1, 'NixOS module directory mode mutation exits 1');
-like($stderr, literal_pattern('NixOS module contract: StateDirectoryMode = "0700"'),
-    'NixOS module checker requires private state directories');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/nix/nixos-module.nix");
+        $text =~
+          s/StateDirectoryMode[ ]=[ ]"0700";/StateDirectoryMode = "0755";/mx;
+        write_file( $tree, 'contrib/nix/nixos-module.nix', $text );
+    }
+);
+is( $exit_code, 1, 'NixOS module directory mode mutation exits 1' );
+like(
+    $stderr,
+    literal_pattern('NixOS module contract: StateDirectoryMode = "0700"'),
+    'NixOS module checker requires private state directories'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/guix/openi2pd.scm");
-    $text =~ s/\(version[ ]"1[.]2[.]3"\)/(version "9.9.9")/mx;
-    write_file($tree, 'contrib/guix/openi2pd.scm', $text);
-});
-is($exit_code, 1, 'Guix package version mismatch exits 1');
-like($stderr, literal_pattern('contrib/guix/openi2pd.scm: version 9.9.9 does not match 1.2.3'),
-    'Guix checker diagnoses version drift');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/guix/openi2pd.scm");
+        $text =~ s/\(version[ ]"1[.]2[.]3"\)/(version "9.9.9")/mx;
+        write_file( $tree, 'contrib/guix/openi2pd.scm', $text );
+    }
+);
+is( $exit_code, 1, 'Guix package version mismatch exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/guix/openi2pd.scm: version 9.9.9 does not match 1.2.3'),
+    'Guix checker diagnoses version drift'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/guix/openi2pd.scm");
-    $text =~ s/"-GNinja"/"-GUnix Makefiles"/mx;
-    write_file($tree, 'contrib/guix/openi2pd.scm', $text);
-});
-is($exit_code, 1, 'Guix missing Ninja generator exits 1');
-like($stderr, literal_pattern('Guix package contract: "-GNinja"'),
-    'Guix checker requires the Ninja generator flag');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/guix/openi2pd.scm");
+        $text =~ s/"-GNinja"/"-GUnix Makefiles"/mx;
+        write_file( $tree, 'contrib/guix/openi2pd.scm', $text );
+    }
+);
+is( $exit_code, 1, 'Guix missing Ninja generator exits 1' );
+like(
+    $stderr,
+    literal_pattern('Guix package contract: "-GNinja"'),
+    'Guix checker requires the Ninja generator flag'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/guix/openi2pd.scm");
-    $text .= "(sha256 (base32 \"abc\"))\n";
-    write_file($tree, 'contrib/guix/openi2pd.scm', $text);
-});
-is($exit_code, 1, 'Guix invented base32 hash exits 1');
-like($stderr, literal_pattern('contrib/guix/openi2pd.scm: line ', 'embedded base32 origin hash is forbidden'),
-    'Guix checker rejects embedded base32 hashes');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/guix/openi2pd.scm");
+        $text .= "(sha256 (base32 \"abc\"))\n";
+        write_file( $tree, 'contrib/guix/openi2pd.scm', $text );
+    }
+);
+is( $exit_code, 1, 'Guix invented base32 hash exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'contrib/guix/openi2pd.scm: line ',
+        'embedded base32 origin hash is forbidden'
+    ),
+    'Guix checker rejects embedded base32 hashes'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/guix/openi2pd-service.scm");
-    $text =~ s/\#:grace-period[ ]660/#:grace-period 30/mx;
-    write_file($tree, 'contrib/guix/openi2pd-service.scm', $text);
-});
-is($exit_code, 1, 'Guix service stop budget mutation exits 1');
-like($stderr, literal_pattern('Guix service contract: #:grace-period 660'),
-    'Guix checker requires the 660-second stop budget');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/guix/openi2pd-service.scm");
+        $text =~ s/\#:grace-period[ ]660/#:grace-period 30/mx;
+        write_file( $tree, 'contrib/guix/openi2pd-service.scm', $text );
+    }
+);
+is( $exit_code, 1, 'Guix service stop budget mutation exits 1' );
+like(
+    $stderr,
+    literal_pattern('Guix service contract: #:grace-period 660'),
+    'Guix checker requires the 660-second stop budget'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/contrib/guix/openi2pd-service.scm");
-    $text =~ s/\#o700/#o755/gx;
-    write_file($tree, 'contrib/guix/openi2pd-service.scm', $text);
-});
-is($exit_code, 1, 'Guix service 0700 directory mode mutation exits 1');
-like($stderr, literal_pattern('Guix service contract: #o700'),
-    'Guix checker requires 0700 runtime directories');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/contrib/guix/openi2pd-service.scm");
+        $text =~ s/\#o700/#o755/gx;
+        write_file( $tree, 'contrib/guix/openi2pd-service.scm', $text );
+    }
+);
+is( $exit_code, 1, 'Guix service 0700 directory mode mutation exits 1' );
+like(
+    $stderr,
+    literal_pattern('Guix service contract: #o700'),
+    'Guix checker requires 0700 runtime directories'
+);
 
 # Static-only documentation contracts.
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/docs/packaging/MACOS.md");
-    $text =~ s/Build and runtime tests are blocked/Build and runtime tests are pending/
-      or die "missing blocked platform status\n";
-    write_file($tree, 'docs/packaging/MACOS.md', $text);
-});
-is($exit_code, 1, 'blocked platform relabeled as pending exits 1');
-like($stderr, literal_pattern('docs/packaging/MACOS.md: missing static-only status: Build and runtime tests are blocked'),
-    'portability notes must distinguish blocked from pending tests');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/docs/packaging/MACOS.md");
+        $text =~
+s/Build and runtime tests are blocked/Build and runtime tests are pending/
+          or die "missing blocked platform status\n";
+        write_file( $tree, 'docs/packaging/MACOS.md', $text );
+    }
+);
+is( $exit_code, 1, 'blocked platform relabeled as pending exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'docs/packaging/MACOS.md: missing static-only status: Build and runtime tests are blocked'
+    ),
+    'portability notes must distinguish blocked from pending tests'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/docs/packaging/NIX.md");
-    $text .= "\nvalidated by CI\n";
-    write_file($tree, 'docs/packaging/NIX.md', $text);
-});
-is($exit_code, 1, 'new packaging doc validation claim exits 1');
-like($stderr, literal_pattern('docs/packaging/NIX.md: must not claim validated by CI'),
-    'documentation checker rejects a validation claim');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/docs/packaging/NIX.md");
+        $text .= "\nvalidated by CI\n";
+        write_file( $tree, 'docs/packaging/NIX.md', $text );
+    }
+);
+is( $exit_code, 1, 'new packaging doc validation claim exits 1' );
+like(
+    $stderr,
+    literal_pattern('docs/packaging/NIX.md: must not claim validated by CI'),
+    'documentation checker rejects a validation claim'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/docs/packaging/NIX.md");
-    $text =~ s/TimeoutStopSec=660/TimeoutStopSec=30/mx;
-    write_file($tree, 'docs/packaging/NIX.md', $text);
-});
-is($exit_code, 1, 'new packaging doc missing stop-budget token exits 1');
-like($stderr, literal_pattern('docs/packaging/NIX.md: missing required packaging contract token: TimeoutStopSec=660'),
-    'documentation checker requires the Nix stop-budget token');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/docs/packaging/NIX.md");
+        $text =~ s/TimeoutStopSec=660/TimeoutStopSec=30/mx;
+        write_file( $tree, 'docs/packaging/NIX.md', $text );
+    }
+);
+is( $exit_code, 1, 'new packaging doc missing stop-budget token exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'docs/packaging/NIX.md: missing required packaging contract token: TimeoutStopSec=660'
+    ),
+    'documentation checker requires the Nix stop-budget token'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    my $text = read_file("$tree/docs/packaging/WINDOWS.md");
-    $text =~ s/%APPDATA%/AppData/mx;
-    write_file($tree, 'docs/packaging/WINDOWS.md', $text);
-});
-is($exit_code, 1, 'Windows doc missing APPDATA token exits 1');
-like($stderr, literal_pattern('docs/packaging/WINDOWS.md: missing required packaging contract token: %APPDATA%'),
-    'documentation checker requires the Windows APPDATA contract');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        my $text = read_file("$tree/docs/packaging/WINDOWS.md");
+        $text =~ s/%APPDATA%/AppData/mx;
+        write_file( $tree, 'docs/packaging/WINDOWS.md', $text );
+    }
+);
+is( $exit_code, 1, 'Windows doc missing APPDATA token exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+'docs/packaging/WINDOWS.md: missing required packaging contract token: %APPDATA%'
+    ),
+    'documentation checker requires the Windows APPDATA contract'
+);
 
-($exit_code, $stdout, $stderr) = mutated_check(sub {
-    my ($tree) = @_;
-    unlink "$tree/docs/packaging/GUIX.md" or die "remove Guix doc: $!\n";
-});
-is($exit_code, 1, 'missing new packaging doc exits 1');
-like($stderr, literal_pattern('docs/packaging/GUIX.md: missing required packaging documentation file'),
-    'documentation checker diagnoses a missing Guix page');
+( $exit_code, $stdout, $stderr ) = mutated_check(
+    sub {
+        my ($tree) = @_;
+        unlink "$tree/docs/packaging/GUIX.md" or die "remove Guix doc: $!\n";
+    }
+);
+is( $exit_code, 1, 'missing new packaging doc exits 1' );
+like(
+    $stderr,
+    literal_pattern(
+        'docs/packaging/GUIX.md: missing required packaging documentation file'
+    ),
+    'documentation checker diagnoses a missing Guix page'
+);
 
 done_testing();
 

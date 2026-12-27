@@ -12,6 +12,6 @@ EAPI=8
 inherit acct-user
 
 ACCT_USER_ID=-1
-ACCT_USER_GROUPS=( i2pd )
+ACCT_USER_GROUPS=(i2pd)
 ACCT_USER_HOME=/var/lib/i2pd
 ACCT_USER_SHELL=/sbin/nologin

@@ -73,7 +73,7 @@ src_configure() {
 		-DI2PD_BUILD_TOOLS=ON
 		-DI2PD_INSTALL_DOCS=ON
 		-DI2PD_INSTALL_CONFIG=ON
-		-DI2PD_SERVICE_MANAGER=${service_manager}
+		"-DI2PD_SERVICE_MANAGER=${service_manager}"
 		-DBUILD_TESTING=OFF
 	)
 	cmake_src_configure
