@@ -16,6 +16,7 @@
 
 #include <inttypes.h>
 #include <iostream>
+#include <utility>
 #include <zlib.h>
 #include <vector>
 
@@ -31,6 +32,8 @@ namespace data
 	public:
 		GzipInflator ();
 		~GzipInflator ();
+		GzipInflator (const GzipInflator &) = delete;
+		GzipInflator & operator= (const GzipInflator &) = delete;
 
 		/// Inflate one gzip stream into a fixed output buffer. Null input
 		/// or output returns 0; reusable after prior calls.
@@ -56,6 +59,8 @@ namespace data
 		void Inflate (std::istream & in, std::ostream & out);
 
 	private:
+		bool InflateFixed (const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen,
+			size_t & resultLen, bool allowStoredPrefix);
 		z_stream m_Inflator;
 		bool m_IsDirty;
 	};
@@ -68,6 +73,8 @@ namespace data
 	public:
 		GzipDeflator ();
 		~GzipDeflator ();
+		GzipDeflator (const GzipDeflator &) = delete;
+		GzipDeflator & operator= (const GzipDeflator &) = delete;
 
 		void SetCompressionLevel (int level);
 		size_t Deflate (const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen);

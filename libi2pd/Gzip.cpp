@@ -61,51 +61,36 @@ namespace data
 
 	size_t GzipInflator::Inflate (const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen)
 	{
-		if (!in || !out || inLen < 20) return 0; // min 20 if compressed and 23 in not compressed
-		if (in[10] == 0x01) // non compressed
-		{
-			size_t len = bufle16toh (in + 11);
-			if (len + 23 > inLen)
-			{
-				LogPrint (eLogError, "Gzip: Incorrect length");
-				return 0;
-			}
-			if (len > outLen) len = outLen;
-			memcpy (out, in + 15, len);
-			return len;
-		}
-		if (!IsZlibLength (inLen) || !IsZlibLength (outLen))
-		{
-			LogPrint (eLogError, "Gzip: Buffer is too large");
-			return 0;
-		}
-		if (m_IsDirty && !ResetInflator (m_Inflator)) return 0;
-		m_IsDirty = true;
-		m_Inflator.next_in = const_cast<uint8_t *> (in);
-		m_Inflator.avail_in = static_cast<uInt> (inLen);
-		m_Inflator.next_out = out;
-		m_Inflator.avail_out = static_cast<uInt> (outLen);
-		int err = inflate (&m_Inflator, Z_NO_FLUSH);
-		if (err == Z_STREAM_END) return outLen - m_Inflator.avail_out;
-		if (err) LogPrint (eLogError, "Gzip: Inflate error ", err);
-		return 0;
+		size_t written = 0;
+		return InflateFixed (in, inLen, out, outLen, written, true) ? written : 0;
 	}
 
 	bool GzipInflator::InflateChecked (
 		const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen, size_t & resultLen)
 	{
+		return InflateFixed (in, inLen, out, outLen, resultLen, false);
+	}
+
+	bool GzipInflator::InflateFixed (
+		const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen, size_t & resultLen, bool allowStoredPrefix)
+	{
 		resultLen = 0;
 		if (!in || !out || inLen < 20) return false; // min 20 compressed, 23 uncompressed
-		if (in[10] == 0x01) // non compressed
+		// I2CP puts ports and protocol in MTIME and OS. Leave those fields
+		// unrestricted and let zlib handle headers with optional fields.
+		if (in[3] == 0 && in[10] == 0x01)
 		{
-			size_t len = bufle16toh (in + 11);
-			if (len + 23 > inLen || len > outLen)
+			const uint16_t len = bufle16toh (in + 11);
+			if (in[0] != 0x1f || in[1] != 0x8b || in[2] != Z_DEFLATED ||
+				inLen < 23U + len || (!allowStoredPrefix && len > outLen) ||
+				bufle16toh (in + 13) != 0xffff - len || bufle32toh (in + 19 + len) != len ||
+				bufle32toh (in + 15 + len) != crc32 (0, in + 15, len))
 			{
-				LogPrint (eLogError, "Gzip: Incorrect length");
+				LogPrint (eLogError, "Gzip: Invalid stored member or insufficient output space");
 				return false;
 			}
-			if (len) memcpy (out, in + 15, len);
-			resultLen = len;
+			resultLen = len > outLen ? outLen : len;
+			if (resultLen) memcpy (out, in + 15, resultLen);
 			return true;
 		}
 		if (!IsZlibLength (inLen) || !IsZlibLength (outLen))
@@ -264,7 +249,8 @@ namespace data
 
 	size_t GzipDeflator::Deflate (const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen)
 	{
-		if (m_IsDirty) deflateReset (&m_Deflator);
+		if (!out || (!in && inLen)) return 0;
+		if (m_IsDirty && deflateReset (&m_Deflator) != Z_OK) return 0;
 		m_IsDirty = true;
 		if (!IsZlibLength (inLen) || !IsZlibLength (outLen))
 		{
@@ -289,7 +275,8 @@ namespace data
 	size_t GzipDeflator::Deflate (
 		const std::vector<std::pair<const uint8_t *, size_t>> & bufs, uint8_t * out, size_t outLen)
 	{
-		if (m_IsDirty) deflateReset (&m_Deflator);
+		if (!out) return 0;
+		if (m_IsDirty && deflateReset (&m_Deflator) != Z_OK) return 0;
 		m_IsDirty = true;
 		if (!IsZlibLength (outLen))
 		{
@@ -302,6 +289,7 @@ namespace data
 		{
 			if (it.second > 0)
 			{
+				if (!it.first) return 0;
 				if (!IsZlibLength (it.second))
 				{
 					LogPrint (eLogError, "Gzip: Input is too large");
@@ -340,14 +328,14 @@ namespace data
 	size_t GzipNoCompression (const uint8_t * in, uint16_t inLen, uint8_t * out, size_t outLen)
 	{
 		static constexpr uint8_t gzipHeader[11] = { 0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x01 };
-		if (outLen < (size_t)inLen + 23) return 0;
+		if (!out || (!in && inLen) || outLen < 23U + inLen) return 0;
 		memcpy (out, gzipHeader, 11);
 		htole16buf (out + 11, inLen);
 		htole16buf (out + 13, 0xffff - inLen);
 		if (inLen > 0)
 		{
 			memcpy (out + 15, in, inLen);
-			htole32buf (out + inLen + 15, crc32 (0, in, inLen));
+			htole32buf (out + inLen + 15, static_cast<uint32_t> (crc32 (0, in, inLen)));
 			htole32buf (out + inLen + 19, inLen);
 		}
 		else
@@ -359,24 +347,23 @@ namespace data
 		const std::vector<std::pair<const uint8_t *, size_t>> & bufs, uint8_t * out, size_t outLen)
 	{
 		static constexpr uint8_t gzipHeader[11] = { 0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0x01 };
-		if (outLen < 23) return 0;
+		if (!out || outLen < 23) return 0;
 		memcpy (out, gzipHeader, 11);
-		uint32_t crc = 0;
+		uLong crc = 0;
 		size_t len = 0;
 		for (const auto & it : bufs)
 		{
 			if (it.second > 0)
 			{
-				auto len1 = len;
-				len += it.second;
-				if (outLen < len + 23) return 0;
-				if (!IsZlibLength (it.second)) return 0; // crc32() length is 32-bit
-				memcpy (out + 15 + len1, it.first, it.second);
+				// Check the remaining block and output space before adding
+				// the next length, including on 32-bit targets.
+				if (!it.first || it.second > 0xffffU - len || it.second > outLen - 23 - len) return 0;
+				memcpy (out + 15 + len, it.first, it.second);
 				crc = crc32 (crc, it.first, static_cast<uInt> (it.second));
+				len += it.second;
 			}
 		}
-		if (len > 0xffff) return 0;
-		htole32buf (out + len + 15, crc);
+		htole32buf (out + len + 15, static_cast<uint32_t> (crc));
 		htole32buf (out + len + 19, static_cast<uint32_t> (len));
 		htole16buf (out + 11, static_cast<uint16_t> (len));
 		htole16buf (out + 13, static_cast<uint16_t> (0xffff - len));

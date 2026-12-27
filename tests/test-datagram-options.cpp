@@ -18,12 +18,66 @@
 #include <vector>
 #include <cstdint>
 #include <cstring>
+#include <limits>
+#include <type_traits>
 
 #include "Datagram.h"
 #include "Gzip.h"
 
 namespace
 {
+static_assert (!std::is_copy_constructible_v<i2p::data::GzipInflator>);
+static_assert (!std::is_copy_assignable_v<i2p::data::GzipInflator>);
+static_assert (!std::is_copy_constructible_v<i2p::data::GzipDeflator>);
+static_assert (!std::is_copy_assignable_v<i2p::data::GzipDeflator>);
+
+void TestStoredGzip ()
+{
+	using namespace i2p::data;
+	const std::array<uint8_t, 3> input { 1, 2, 3 };
+	std::array<uint8_t, 26> wire {};
+	std::vector<std::pair<const uint8_t *, size_t>> parts { { input.data (), 1 }, { nullptr, 0 },
+		{ input.data () + 1, 2 } };
+	assert (GzipNoCompression (parts, wire.data (), wire.size ()) == wire.size ());
+	// I2CP embeds the ports and protocol in these header bytes.
+	wire[4] = 1;
+	wire[6] = 2;
+	wire[9] = 17;
+	GzipInflator decoder;
+	std::array<uint8_t, 3> output {};
+	size_t written = 0;
+	// Magic, method, NLEN, body, CRC32 and ISIZE must all be checked.
+	for (const auto offset : std::array<size_t, 6> { 0, 2, 13, 15, 18, 22 })
+	{
+		auto bad = wire;
+		bad[offset] ^= 1;
+		written = 42;
+		assert (!decoder.InflateChecked (bad.data (), bad.size (), output.data (), output.size (), written));
+		assert (written == 0);
+		assert (decoder.Inflate (bad.data (), bad.size (), output.data (), 1) == 0);
+	}
+	assert (!decoder.InflateChecked (wire.data (), wire.size () - 1, output.data (), output.size (), written));
+	assert (!decoder.InflateChecked (wire.data (), wire.size (), output.data (), 1, written));
+	assert (decoder.Inflate (wire.data (), wire.size (), output.data (), 1) == 1 && output[0] == input[0]);
+	assert (decoder.InflateChecked (wire.data (), wire.size (), output.data (), output.size (), written));
+	assert (written == input.size () && output == input);
+	// A one-byte name starting with 0x01 is not a stored block header.
+	std::vector<uint8_t> named (wire.begin (), wire.end ());
+	named[3] = 8;
+	named.insert (named.begin () + 10, { 1, 0 });
+	assert (decoder.InflateChecked (named.data (), named.size (), output.data (), output.size (), written));
+	assert (written == input.size () && output == input);
+
+	assert (!GzipNoCompression (parts, wire.data (), wire.size () - 1));
+	parts.back ().second = std::numeric_limits<size_t>::max ();
+	assert (!GzipNoCompression (parts, wire.data (), wire.size ()));
+	parts.back () = { nullptr, 1 };
+	assert (!GzipNoCompression (parts, wire.data (), wire.size ()));
+	assert (!GzipNoCompression (nullptr, 1, wire.data (), wire.size ()));
+	assert (GzipNoCompression (nullptr, 0, wire.data (), wire.size ()) == 23);
+	assert (decoder.InflateChecked (wire.data (), 23, output.data (), 0, written) && written == 0);
+}
+
 std::vector<uint8_t> CompressGzip (const std::vector<uint8_t> & input)
 {
 	i2p::data::GzipDeflator deflator;
@@ -235,6 +289,7 @@ int main ()
 	assert (uncompressedLen == 0);
 	assert (uncompressed[0] == 0xaa);
 
+	TestStoredGzip ();
 	TestGzipInflatorReuseAndMalformed ();
 
 	return 0;
