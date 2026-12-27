@@ -149,13 +149,9 @@ components and options.
   `-DI2PD_INSTALL_TMPFILES=ON` without selecting systemd, and set
   `-DI2PD_S6RC_BASE_DEPENDENCY=OFF` when the s6-rc `base` bundle comes from the
   init package. `-DI2PD_INSTALL_APPARMOR=ON` installs the daemon and TUI
-  profiles in the `Security` component. The default manual Arch/Artix
-  matrix passed on `79cf34a95`; the current recipes add
+  profiles in the `Security` component. The split recipes include
   `hicolor-icon-theme`, `options=('!debug')`, stable prefix-map flags and
-  strict namcap/package-set/payload checks, so they and these CMake
-  packaging contracts remain Implemented / static, Pending CI compilation
-  and Pending CI tests until fresh manual CI; clean-chroot validation
-  remains pending.
+  strict namcap, package inventory and payload checks.
 - **Fedora and derived systems:** see the RPM requirements and package split
   below. SELinux policy continues to be built and installed by the RPM
   subpackage, not by CMake.
@@ -197,18 +193,9 @@ required even for the `Service` component; init-only packages should stage
 
 ## Packaging dependencies
 
-These lists describe the dependency declarations used by the maintained Linux
-packaging recipes. The default manual packaging matrix on `79cf34a95`
-(2026-12-24) passed the Arch/Artix, Fedora, Debian/Devuan/Ubuntu and
-Homebrew lanes as recorded in the [packaging overview](packaging/README.md);
-the current follow-up packaging corrections (including Arch/Artix strict
-helper/metadata changes, Debian metadata/fixture corrections and the docs
-public guide install filter) remain Implemented / static, Pending CI compilation and
-Pending CI tests until a fresh manual run passes. The new
-Debian/Devuan/Ubuntu, Arch/Artix, AppArmor and dinit CMake contracts above
-are also Implemented / static, Pending CI compilation and Pending CI tests.
-The published openi2pd 4.1.0 release and its manual CI evidence cover that
-immutable `v4.1.0` commit only, not these later changes. See [Fedora RPM
+Compare the recipe for your target with the [package matrix](packaging/COMPATIBILITY.md).
+A dependency declaration alone cannot establish clean-chroot availability.
+See [Fedora RPM
 packages](packaging/FEDORA.md), [Fedora Atomic and
 bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
 [Homebrew on Linux](packaging/HOMEBREW.md) for installation details.
@@ -239,18 +226,12 @@ bootc](packaging/FEDORA-ATOMIC.md), [SELinux policy](packaging/SELINUX.md) and
   including compiled JSON/URL, `openssl@4`, `miniupnpc`, `ncurses`,
   `zlib-ng-compat` (Homebrew Linux's zlib compatibility package, also linked
   by Boost; plain `zlib` causes a linkage mismatch) and the runtime `perl`
-  needed by `i2pdctl`. It builds with CMake/Ninja from the published v4.1.0
-  release source asset and adds no Java, Python or GNU Make dependency. The
-  manual workflow validation on `79cf34a95` built that published archive, not
-  the current-tree source revision; current-tree source validation remains
-  Pending CI. No Homebrew bottles are published or validated yet; macOS Apple
-  Silicon and Intel remain unsupported by the upstream CMake entry point and
-  should use the Homebrew core upstream `i2pd` formula instead.
-- **Debian, Devuan, Ubuntu and Arch/Artix:** the maintained `debian/` package
-  and the distribution package layouts are described above; their dependency
-  lists, AppArmor/dinit/init-system options and reproducible CMake contract
-  remain Implemented / static pending manual CI for the current corrections.
-  No package started from this worktree has been built or installed locally.
+  needed by `i2pdctl`. The formula builds the published v4.2.0 source
+  archive with CMake and Ninja. Source installation and prebuilt bottles
+  require separate checks. The native CMake platform check rejects macOS.
+- **Debian, Devuan, Ubuntu and Arch/Artix:** see the
+  [distribution layouts](#linux-distribution-package-layouts) above for
+  dependencies and service selection.
 
 ## OpenBSD notes
 

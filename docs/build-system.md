@@ -8,24 +8,28 @@ Documents project documentation.
 
 -->
 
-# CMake and POSIX Make migration
+# CMake and POSIX Make
+
+For a first build, follow the [developer guide](development/README.md).
+Use this reference to select targets, generators and install components.
+
+## Configuration and API documentation
 
 OpenSSL capability-cache identity now includes exact selected SSL/Crypto files,
 required compile/link inputs, compiler/target/sysroots, runtime and per-config
 flags. A versioned length-prefixed hash invalidates all old answers together.
 `build/cmake/OpenSSLProbeStamp.cmake` is exercised by a pure prepared contract
 within build-system-static; it does not itself compile or access libraries.
-Real reconfiguration/link validation remains pending manual CI.
+Reconfigure and link with the selected provider to exercise real libraries.
 
 Source API documentation runs with the manual CI lanes. The `Validation`
 workflow's `source-docs` job always generates the C++ API from
 `docs/Doxyfile.source`; Android's `:i2pd:sourceJavadoc` task runs with the
 Android lane and uses the debug compiler classpath and generated classes.
 There is no `source_docs` dispatch input. The outputs are CI artifacts and do
-not alter the install components. See [CI policy](ci.md) for the checks and
-recorded runs; local changes still require a new manual dispatch.
+not alter the install components. See [CI](ci.md) for workflow selection.
 
-## Result
+## Build entry points
 
 - CMake is the single source of build rules, tests, installation and options.
 - The native build and its POSIX front-end do not require GNU make. Debian's
@@ -267,7 +271,7 @@ compiled archive verification. Generated topics and their ordering are
 deterministic. HTML Help Workshop can add compiler metadata to the CHM,
 so identical topics alone do not establish identical CHM bytes.
 
-The [MinGW release helper](../build/build_mingw.cmd) generates the manual
+The [MinGW release helper](https://github.com/daviduhden/openi2pd/blob/main/build/build_mingw.cmd) generates the manual
 once and supplies it to the 32-bit ZIP, 64-bit ZIP and Inno Setup installer.
 Put command-line tools in `PATH` before invoking the helper if CMake
 cannot discover their installation directories. If invoking `ISCC.exe`
@@ -285,7 +289,7 @@ Review runtime-licenses/PACKAGES in each architecture before distribution.
 
 For the rolling RPM spec supply the same full reviewed main SHA as the
 git_hash macro to both spectool and rpmbuild. The stable RPM uses the
-published immutable `v4.1.0` source asset; the OpenBSD port template requires
+published immutable `v4.2.0` source asset; the OpenBSD port template requires
 the matching immutable version tag when packaged.
 
 Open **openi2pd Manual** from the Start menu or open
@@ -412,7 +416,7 @@ daemon always compiles `daemon/TuiServerCommon.cpp`; it adds
 
 The OpenBSD port recipe is maintained outside this repository; the local
 service/sandbox files and validation notes are in
-[`contrib/openbsd/README.md`](../contrib/openbsd/README.md) and
+[`contrib/openbsd/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/openbsd/README.md) and
 [OpenBSD validation](security/openbsd-validation.md). The recipe should:
 
 1. Build with CMake and Ninja (or run `bmake` through the POSIX front-end).
@@ -430,7 +434,7 @@ service/sandbox files and validation notes are in
    and that every `contrib/certificates/*.crt` file is represented in the
    PLIST.
 
-## Packaging changes in this tree
+## Packaging contracts
 
 - Debian `rules` now configures and builds with CMake/Ninja and installs via
   `cmake --install`. Obsolete Makefile patches and EOL-distribution packaging
@@ -442,7 +446,7 @@ service/sandbox files and validation notes are in
   `I2PD_INSTALL_SYSUSERS` and `I2PD_INSTALL_TMPFILES` at their default `OFF`:
   `debian/rules` owns the profile through `dh_apparmor` and installs the
   sysusers/tmpfiles policies directly, and CMake installing second copies
-  would make `dh_missing` complain. The Debian revision is `4.1.0-2`.
+  would make `dh_missing` complain. See `debian/changelog` for the package revision.
   Devuan and Ubuntu use the same CMake/Ninja Debian-format flow;
   Devuan packages can select `openrc`, `runit` or `dinit` with the matching
   `I2PD_SERVICE_MANAGER` and `I2PD_SERVICE_DIR` values. The Devuan runit
@@ -460,12 +464,9 @@ service/sandbox files and validation notes are in
   `I2PD_S6RC_BASE_DEPENDENCY=OFF` when the s6-rc `base` bundle is supplied by
   the init package rather than the router package. AppArmor is optional there
   through `I2PD_INSTALL_APPARMOR=ON` (`Security` component) or direct source
-  installation. The default manual Arch/Artix matrix passed on `79cf34a95`;
-  the current recipe/helper corrections (including namcap error enforcement,
-  package-set matching, `!debug`, prefix maps and payload build-path scans)
-  and clean-chroot validation remain **Implemented / static**, **Pending CI
-  compilation** and **Pending CI tests** until fresh manual CI.
-- Fedora RPM packaging under [`contrib/rpm`](../contrib/rpm) targets Fedora 44,
+  installation. Check the [package matrix](packaging/COMPATIBILITY.md)
+  for clean-chroot and platform coverage.
+- Fedora RPM packaging under [`contrib/rpm`](https://github.com/daviduhden/openi2pd/tree/main/contrib/rpm) targets Fedora 44,
   Fedora 45 and Rawhide. The specs use `%autosetup` and the CMake/Ninja
   `%cmake`/`%cmake_build`/`%cmake_install` flow, build with RelWithDebInfo and
   debuginfo/debugsource, run unit-labeled `%check` tests (with a test-only
@@ -504,10 +505,8 @@ service/sandbox files and validation notes are in
   Run `52099468814` validated the updated formula against the published
   4.2.0 source on Linux x86_64 and ARM64. Bottle checks remain separate.
 - The Windows helper builds with CMake/Ninja; the Windows XP path was removed.
-- Build/test/package CI workflows use Ninja explicitly and remain
-  **manual-only** (`workflow_dispatch`, with `workflow_call` only in dedicated
-  reusable workflows invoked manually); the compile-free agent-maintenance
-  gate is a manual workflow. Linux native, sanitizer and
+- Build, test and package workflows use manual entry points.
+  Linux native, sanitizer and
   fuzz jobs install the latest GCC, LLVM, CMake, Ninja, Boost, OpenSSL, zlib,
   MiniUPnPc and ncurses from Homebrew. The Debian package job deliberately
   retains the distribution toolchain so the produced package is validated
@@ -563,51 +562,19 @@ unbounded
 `build-system-static` and is part of the manual CI suite.
 `tests/check-services.cmake` separately checks the foreground/service-manager
 contract, forbidden readiness claims, ownership and log-directory wiring, and
-is registered as `services-static`. Both checks are compile-free; the new
-dinit/AppArmor/Artix packaging options remain Implemented / static and
-Pending CI compilation and Pending CI tests. The published openi2pd 4.1.0
-release and its manual CI runs validate that immutable `v4.1.0` commit only,
-not these later local changes. The default manual packaging matrix on
-`79cf34a95` passed historically, but current follow-up packaging corrections
-(Arch/Artix strict recipe/helper changes, Debian metadata/fixture fixes, docs
-public guide install filter and Homebrew current-tree source) remain **Pending CI
-compilation** and **Pending CI tests** until a fresh dispatch passes.
+is registered as `services-static`.
 
-## Validation status
+## Verify an installation
 
-Check the [validation matrix](ci/VALIDATION-MATRIX.md) for platform scope.
-Manual packaging run `51612650351` on `79cf34a95` passed historical service
-contracts and Debian package checks; local VM service starts,
-`systemd-analyze verify`, manager start/stop smoke tests, AppArmor/SELinux
-enforcing, clean-chroot and Homebrew current-tree source checks remain
-pending manual CI for the current revision. See [testing](testing.md) and
-[Service management](service-management.md#validation-status).
+Use [component installation](#install-components) to stage files into a
+clean directory. Configure an independent consumer against that prefix.
+Check that the imported libraries select the same SSL provider, compiled
+Boost components and platform definitions as the producer. On Windows,
+check the icon and product version in the resulting executable as well as
+the availability of the resource compiler.
 
-## Static integration audit
-
-The [regression guide](BUILD-REGRESSIONS.md) helps diagnose build issues. Recent changes include
-corrections to compiled Boost.JSON/URL dependency discovery and installed
-exports, Windows SDK usage requirements and PE hardening, plus native source
-errors and Android API review. The Windows target probes and enables the CMake RC language when a resource
-compiler exists, so `Win32/Resource.rc` supplies the icon and version block. `test-boost-linkage`
-and the installed-consumer manual job exercise both Boost implementations. All
-compilation and tests for these changes remain pending manual CI.
-
-The prepared MSVC selection includes `test-ssu2-proxy-lifecycle` and
-`test-torrents-requests` in its build, CTest filter and diagnostic artifacts.
-The additional `test-ssu2-socket-lifecycle` brings the local selection from
-25 to 28 targets; the published
-`e1d1b7a6` run exercised the earlier 25-target selection only.
-
-The prepared follow-up adds `test-ssu2-receive-lifecycle` to common suites,
-sanitizer labels and MSVC's explicit build/filter/artifact list (29 targets,
-versus 28 in published 5fafdcf1). Independent Validation skills-static steps
-run the existing timer API checker and mutation contract before any native
-compilation can conceal that guard. Their execution remains pending CI.
-
-Probe identity v3 omits empty configuration names before list operations.
-A prepared child runs without native policy setup and treats developer
-warnings as errors, covering the successful-job CMP0007 finding. The new
-Streaming reinjection fault cases use the existing streaming-sendstate target,
-now also in MSVC's explicit 30-target selection; published 35da66ad ran 29.
-These local changes remain pending manual CI compilation/tests.
+Consult the [validation matrix](ci/VALIDATION-MATRIX.md) for platform scope
+and the [regression guide](BUILD-REGRESSIONS.md) for failure diagnosis.
+Package installation, service startup and enforcing sandbox checks each
+require their own evidence. See [testing](testing.md) and
+[service management](service-management.md).

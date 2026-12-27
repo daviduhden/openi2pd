@@ -74,7 +74,7 @@ portability notes before adapting instructions from upstream.
 
 Use OpenJDK 25, Android SDK 37, the pinned NDK and CMake versions, and native
 dependencies built for the target ABI. Set the SDK and NDK paths as described
-in the [Android build guide](../../android/README.md). Replace the example
+in the [Android build guide](https://github.com/daviduhden/openi2pd/blob/main/android/README.md). Replace the example
 prefix below with the directory containing the Android headers and libraries.
 
 ```sh
@@ -103,10 +103,30 @@ time cannot appear as a failure.
   `-DI2PD_INTEROP_HYBRID=ON` or `-DI2PD_INTEROP_SU3=ON` as appropriate.
   Build before running `ctest --test-dir out/native -L interop --output-on-failure`
   against that configured tree.
-- For integration work, follow the [interoperability scenarios](../../tests/interop/README.md)
+- For integration work, follow the [interoperability scenarios](https://github.com/daviduhden/openi2pd/blob/main/tests/interop/README.md)
   in an isolated network with synthetic identities. Record each sender and
   receiver separately. Fixture agreement does not establish a successful
   end-to-end transfer.
 
 Continue with the [developer guide](../developer-guide/README.md) for APIs
 and the [architecture overview](../architecture.md) for service ownership.
+
+## Trace a failure
+
+Build a separate `RelWithDebInfo` tree to retain symbols. In the failing
+tree, first list tests with `ctest --test-dir out/native -N`. To isolate
+the compile-free build contract, for example, run the following command.
+
+```sh
+ctest --test-dir out/native -R '^build-system-static$' --output-on-failure --no-tests=error
+```
+
+If no test matches, inspect `BUILD_TESTING` and the platform and feature
+conditions in `tests/CMakeLists.txt`. For link errors compare the command
+from `cmake --build out/native --verbose` with the library versions
+selected at configure time. For a runtime failure, keep the exact image,
+symbols and input together. Remove credentials and local identifiers from
+the reproduction before sharing it.
+
+See the [regression guide](../BUILD-REGRESSIONS.md) and
+[Perl tools](perl-migration.md) for specific checks.

@@ -1031,8 +1031,8 @@ foreach(_source IN LISTS _registered_fuzzers)
   endif()
 endforeach()
 
-# Test-registration contract. AGENTS.md requires an explicit TIMEOUT for
-# every registered test and a parallel-safety decision for every fixture:
+# Each registered test needs an explicit timeout. Fixtures that share
+# resources must also specify how concurrent runs are isolated.
 # `i2pd_add_test()` owns the shared budget while each direct
 # registration states its own. A test that creates a fixed path below the
 # system temporary directory (no per-run suffix and no mkdtemp template)

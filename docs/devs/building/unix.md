@@ -192,7 +192,7 @@ cmake --build build-output --parallel
 ```
 
 The OpenBSD service layout and `pledge`/`unveil` notes are in
-[`contrib/openbsd/README.md`](../../../contrib/openbsd/README.md). Do not use
+[`contrib/openbsd/README.md`](https://github.com/daviduhden/openi2pd/blob/main/contrib/openbsd/README.md). Do not use
 `gmake`: it is not required by this tree. Runtime evidence, including the TUI
 socket, pidfile, log worker and SIGHUP/SIGUSR1 checks, is described in
 [OpenBSD validation](../../security/openbsd-validation.md). The optional Perl
