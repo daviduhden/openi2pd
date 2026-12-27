@@ -14,72 +14,77 @@
 
 namespace
 {
-	using namespace i2p::mail;
+using namespace i2p::mail;
 
-	// The fake tunnel never records command operands. Only count
-	// framing and observe which protocol states were reached.
-	struct Script
+// The fake tunnel never records command operands. Only count
+// framing and observe which protocol states were reached.
+struct Script
+{
+	std::deque<std::string> replies;
+	unsigned sends = 0;
+	bool retrieved = false, submitted = false;
+	bool capa = false, stat = false, list = false, listOne = false;
+	bool uidl = false, top = false, retr = false, rset = false;
+	bool quit = false, dele = false;
+	void Send (std::string_view input)
 	{
-		std::deque<std::string> replies;
-		unsigned sends = 0;
-		bool retrieved = false, submitted = false;
-		bool capa = false, stat = false, list = false, listOne = false;
-		bool uidl = false, top = false, retr = false, rset = false;
-		bool quit = false, dele = false;
-		void Send (std::string_view input)
-		{
-			++sends;
-			if (input == "CAPA\r\n") capa = true;
-			if (input == "STAT\r\n") stat = true;
-			if (input == "LIST\r\n") list = true;
-			if (input.starts_with ("LIST ")) listOne = true;
-			if (input == "UIDL\r\n") uidl = true;
-			if (input.starts_with ("TOP ")) top = true;
-			if (input == "RETR 2\r\n") retrieved = true;
-			if (input.starts_with ("RETR ")) retr = true;
-			if (input == "RSET\r\n") rset = true;
-			if (input == "QUIT\r\n") quit = true;
-			if (input.starts_with ("DELE")) dele = true;
-			if (input == ".\r\n") submitted = true;
-		}
-		std::string Line ()
-		{
-			if (replies.empty ()) throw Failure {};
-			auto line = std::move (replies.front ());
-			replies.pop_front ();
-			return line;
-		}
-	};
-
-	Script LoggedIn (const std::vector<std::string> & caps = {})
-	{
-		Script script;
-		script.replies.push_back ("+OK");
-		script.replies.push_back ("+OK");
-		for (const auto & line : caps) script.replies.push_back (line);
-		script.replies.push_back (".");
-		script.replies.push_back ("+OK");
-		script.replies.push_back ("+OK");
-		return script;
+		++sends;
+		if (input == "CAPA\r\n") capa = true;
+		if (input == "STAT\r\n") stat = true;
+		if (input == "LIST\r\n") list = true;
+		if (input.starts_with ("LIST ")) listOne = true;
+		if (input == "UIDL\r\n") uidl = true;
+		if (input.starts_with ("TOP ")) top = true;
+		if (input == "RETR 2\r\n") retrieved = true;
+		if (input.starts_with ("RETR ")) retr = true;
+		if (input == "RSET\r\n") rset = true;
+		if (input == "QUIT\r\n") quit = true;
+		if (input.starts_with ("DELE")) dele = true;
+		if (input == ".\r\n") submitted = true;
 	}
-
-	template<class Operation>
-	bool Refused (Operation operation)
+	std::string Line ()
 	{
-		try { operation (); }
-		catch (const Failure &) { return true; }
-		return false;
+		if (replies.empty ()) throw Failure { };
+		auto line = std::move (replies.front ());
+		replies.pop_front ();
+		return line;
 	}
+};
+
+Script LoggedIn (const std::vector<std::string> & caps = { })
+{
+	Script script;
+	script.replies.push_back ("+OK");
+	script.replies.push_back ("+OK");
+	for (const auto & line : caps) script.replies.push_back (line);
+	script.replies.push_back (".");
+	script.replies.push_back ("+OK");
+	script.replies.push_back ("+OK");
+	return script;
+}
+
+template <class Operation> bool Refused (Operation operation)
+{
+	try
+	{
+		operation ();
+	}
+	catch (const Failure &)
+	{
+		return true;
+	}
+	return false;
+}
 }
 
 int main ()
 {
 	const std::string prefix = "From: local\r\nContent-Type: multipart/mixed;\r\n boundary=\"Outer\"\r\n\r\n";
 	const std::string parts = "--Outer\r\nContent-Type: text/html\r\n\r\n<img src=\"http://invalid/\">\r\n"
-		"--Outer\r\nContent-Disposition: attachment\r\nContent-Type: text/plain\r\n\r\nhidden\r\n"
-		"--Outer\r\nContent-Type: multipart/alternative; boundary=alt\r\n\r\n"
-		"--alt\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
-		"hel=\r\nlo=20world=1B\r\n--alt--\r\n";
+							  "--Outer\r\nContent-Disposition: attachment\r\nContent-Type: text/plain\r\n\r\nhidden\r\n"
+							  "--Outer\r\nContent-Type: multipart/alternative; boundary=alt\r\n\r\n"
+							  "--alt\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n"
+							  "hel=\r\nlo=20world=1B\r\n--alt--\r\n";
 	auto multipart = Message::Parse (prefix + parts + "--Outer--\r\n");
 	assert (multipart && multipart->body == "hello world " && multipart->from == "local");
 	assert (multipart->headers.from == "local" && multipart->headers.contentType == "multipart/mixed");
@@ -105,16 +110,15 @@ int main ()
 	assert (Refused ([] { Draft ("a", "b", "bad\r\nCc: other", "body"); }));
 
 	// Bounded header metadata, folding, duplicates and control scrubbing.
-	const std::string headerBlock =
-		"Date: Sat, 26 Dec 2026 12:00:00 +0000\r\n"
-		"From: Alice <alice@mail.i2p>\r\n"
-		"To: Bob <bob@mail.i2p>\r\n"
-		"Cc: Carol <carol@mail.i2p>\r\n"
-		"Reply-To: Alice <alice@mail.i2p>\r\n"
-		"Message-ID: <abc@mail.i2p>\r\n"
-		"Subject: part one\r\n part two\r\n\tpart three\r\n"
-		"Content-Type: text/plain; charset=UTF-8\r\n"
-		"X-Ignored: value\r\n\r\n";
+	const std::string headerBlock = "Date: Sat, 26 Dec 2026 12:00:00 +0000\r\n"
+									"From: Alice <alice@mail.i2p>\r\n"
+									"To: Bob <bob@mail.i2p>\r\n"
+									"Cc: Carol <carol@mail.i2p>\r\n"
+									"Reply-To: Alice <alice@mail.i2p>\r\n"
+									"Message-ID: <abc@mail.i2p>\r\n"
+									"Subject: part one\r\n part two\r\n\tpart three\r\n"
+									"Content-Type: text/plain; charset=UTF-8\r\n"
+									"X-Ignored: value\r\n\r\n";
 	auto headers = Headers::Parse (headerBlock);
 	assert (headers);
 	assert (headers->date == "Sat, 26 Dec 2026 12:00:00 +0000");
@@ -160,22 +164,21 @@ int main ()
 	assert (!Headers::Parse (oversizedHeader));
 
 	// Attachment descriptors are bounded metadata, never paths or data.
-	const std::string withAttachments =
-		"From: sender\r\n"
-		"Content-Type: multipart/mixed; boundary=Attach\r\n\r\n"
-		"--Attach\r\n"
-		"Content-Type: text/plain\r\n\r\n"
-		"visible\r\n"
-		"--Attach\r\n"
-		"Content-Disposition: attachment; filename=\"../../secret.txt\"\r\n"
-		"Content-Type: text/plain; name=ignored.txt\r\n"
-		"Content-Transfer-Encoding: base64\r\n\r\n"
-		"aGk=\r\n"
-		"--Attach\r\n"
-		"Content-Type: application/octet-stream; name=\"other.bin\"\r\n"
-		"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
-		"h=69\r\n"
-		"--Attach--\r\n";
+	const std::string withAttachments = "From: sender\r\n"
+										"Content-Type: multipart/mixed; boundary=Attach\r\n\r\n"
+										"--Attach\r\n"
+										"Content-Type: text/plain\r\n\r\n"
+										"visible\r\n"
+										"--Attach\r\n"
+										"Content-Disposition: attachment; filename=\"../../secret.txt\"\r\n"
+										"Content-Type: text/plain; name=ignored.txt\r\n"
+										"Content-Transfer-Encoding: base64\r\n\r\n"
+										"aGk=\r\n"
+										"--Attach\r\n"
+										"Content-Type: application/octet-stream; name=\"other.bin\"\r\n"
+										"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+										"h=69\r\n"
+										"--Attach--\r\n";
 	auto attached = Message::Parse (withAttachments);
 	assert (attached && attached->from == "sender" && attached->body == "visible");
 	assert (attached->attachments.size () == 2);
@@ -186,29 +189,29 @@ int main ()
 	assert (attached->attachments[1].contentType == "application/octet-stream");
 	assert (attached->attachments[1].size == 2);
 	std::string longName (200, 'a');
-	const std::string longAttachment =
-		"Content-Type: multipart/mixed; boundary=L\r\n\r\n"
-		"--L\r\nContent-Type: text/plain\r\n\r\nbody\r\n"
-		"--L\r\nContent-Disposition: attachment; filename=\"" + longName + "\"\r\n"
-		"Content-Type: text/plain\r\n\r\nx\r\n"
-		"--L--\r\n";
+	const std::string longAttachment = "Content-Type: multipart/mixed; boundary=L\r\n\r\n"
+									   "--L\r\nContent-Type: text/plain\r\n\r\nbody\r\n"
+									   "--L\r\nContent-Disposition: attachment; filename=\""
+		+ longName
+		+ "\"\r\n"
+		  "Content-Type: text/plain\r\n\r\nx\r\n"
+		  "--L--\r\n";
 	auto longParsed = Message::Parse (longAttachment);
 	assert (longParsed && longParsed->attachments.size () == 1);
 	assert (longParsed->attachments[0].filename.size () == MaxFilename);
-	const std::string badAttachment =
-		"Content-Type: multipart/mixed; boundary=Bad\r\n\r\n"
-		"--Bad\r\nContent-Type: text/plain\r\n\r\nbody\r\n"
-		"--Bad\r\nContent-Disposition: attachment\r\nContent-Transfer-Encoding: base64\r\n\r\n====\r\n"
-		"--Bad--\r\n";
+	const std::string badAttachment
+		= "Content-Type: multipart/mixed; boundary=Bad\r\n\r\n"
+		  "--Bad\r\nContent-Type: text/plain\r\n\r\nbody\r\n"
+		  "--Bad\r\nContent-Disposition: attachment\r\nContent-Transfer-Encoding: base64\r\n\r\n====\r\n"
+		  "--Bad--\r\n";
 	assert (!Message::Parse (badAttachment));
 
 	// Synthetic, non-secret protocol operands only.
-	Script down {};
+	Script down { };
 	assert (Refused ([&] { Read (down, "a", "x", 0); }));
 	assert (Refused ([&] { Send (down, "a", "x", "b", "hello", "body"); }));
 	assert (down.sends == 0);
-	Script inbox { { "+OK", "+OK", "+OK", "+OK 2 300", "+OK 2 70", "+OK",
-		"Subject: hi", "", "..hello", "." } };
+	Script inbox { { "+OK", "+OK", "+OK", "+OK 2 300", "+OK 2 70", "+OK", "Subject: hi", "", "..hello", "." } };
 	auto [number, item] = Read (inbox, "a", "x", 0);
 	assert (number == 2 && inbox.retrieved && item.body == ".hello\n");
 	assert (!inbox.capa && inbox.stat && inbox.listOne && inbox.retr && inbox.quit && !inbox.dele);
@@ -272,7 +275,7 @@ int main ()
 	Script truncatedCapa { { "+OK", "+OK" } };
 	Pop3Session truncatedCapaSession (truncatedCapa);
 	assert (Refused ([&] { truncatedCapaSession.Login ("a", "x"); }));
-	Script invalidCredentials {};
+	Script invalidCredentials { };
 	Pop3Session invalidCredentialSession (invalidCredentials);
 	assert (Refused ([&] { invalidCredentialSession.Login ("a", ""); }));
 	assert (Refused ([&] { invalidCredentialSession.Login (".a", "x"); }));
@@ -306,7 +309,7 @@ int main ()
 		script.replies.push_back (reply);
 		Pop3Session session (script);
 		session.Login ("a", "x");
-		return Refused ([&] { (void) session.Stat (); });
+		return Refused ([&] { (void)session.Stat (); });
 	};
 	assert (BadStat ("-ERR no"));
 	assert (BadStat ("+OK"));
@@ -343,7 +346,7 @@ int main ()
 		for (const auto & line : lines) script.replies.push_back (line);
 		Pop3Session session (script);
 		session.Login ("a", "x");
-		return Refused ([&] { (void) session.List (); });
+		return Refused ([&] { (void)session.List (); });
 	};
 	assert (BadList ({ "-ERR no" }));
 	assert (BadList ({ "+OK", "1" }));
@@ -389,7 +392,7 @@ int main ()
 		for (const auto & line : lines) script.replies.push_back (line);
 		Pop3Session session (script);
 		session.Login ("a", "x");
-		return Refused ([&] { (void) session.Uidl (); });
+		return Refused ([&] { (void)session.Uidl (); });
 	};
 	assert (BadUidl ({ "-ERR no" }));
 	assert (BadUidl ({ "+OK", "1" }));
@@ -440,7 +443,7 @@ int main ()
 	badTop.replies.push_back ("+BAD");
 	Pop3Session badTopSession (badTop);
 	badTopSession.Login ("a", "x");
-	assert (Refused ([&] { (void) badTopSession.FetchHeaders (1); }));
+	assert (Refused ([&] { (void)badTopSession.FetchHeaders (1); }));
 	assert (!badTop.retr);
 	Script badTopHeaders = LoggedIn ({ "TOP" });
 	badTopHeaders.replies.push_back ("+OK");
@@ -448,24 +451,24 @@ int main ()
 	badTopHeaders.replies.push_back (".");
 	Pop3Session badTopHeadersSession (badTopHeaders);
 	badTopHeadersSession.Login ("a", "x");
-	assert (Refused ([&] { (void) badTopHeadersSession.FetchHeaders (1); }));
+	assert (Refused ([&] { (void)badTopHeadersSession.FetchHeaders (1); }));
 	Script truncatedTop = LoggedIn ({ "TOP" });
 	truncatedTop.replies.push_back ("+OK");
 	truncatedTop.replies.push_back ("From: x");
 	Pop3Session truncatedTopSession (truncatedTop);
 	truncatedTopSession.Login ("a", "x");
-	assert (Refused ([&] { (void) truncatedTopSession.FetchHeaders (1); }));
+	assert (Refused ([&] { (void)truncatedTopSession.FetchHeaders (1); }));
 	Script oversizeHeaders = LoggedIn ({ "TOP" });
 	oversizeHeaders.replies.push_back ("-ERR unsupported");
 	oversizeHeaders.replies.push_back ("+OK 1 " + std::to_string (MaxMessage + 1));
 	Pop3Session oversizeHeadersSession (oversizeHeaders);
 	oversizeHeadersSession.Login ("a", "x");
-	assert (Refused ([&] { (void) oversizeHeadersSession.FetchHeaders (1); }));
+	assert (Refused ([&] { (void)oversizeHeadersSession.FetchHeaders (1); }));
 	assert (!oversizeHeaders.retr);
 	Script zeroHeaders = LoggedIn ({ "TOP" });
 	Pop3Session zeroHeadersSession (zeroHeaders);
 	zeroHeadersSession.Login ("a", "x");
-	assert (Refused ([&] { (void) zeroHeadersSession.FetchHeaders (0); }));
+	assert (Refused ([&] { (void)zeroHeadersSession.FetchHeaders (0); }));
 	assert (!zeroHeaders.top);
 
 	// RETR advertised/actual caps, dot-only body, EOF and line bounds.
@@ -500,19 +503,21 @@ int main ()
 	bigAdvert.replies.push_back ("+OK 1 " + std::to_string (MaxMessage + 1));
 	Pop3Session bigAdvertSession (bigAdvert);
 	bigAdvertSession.Login ("a", "x");
-	assert (Refused ([&] { (void) bigAdvertSession.Retrieve (1); }));
+	assert (Refused ([&] { (void)bigAdvertSession.Retrieve (1); }));
 	assert (!bigAdvert.retr);
-	assert (Refused ([&] { (void) RetrieveLines ({ "Subject: x", "", "body" }, normalList); }));
-	assert (Refused ([&] { (void) RetrieveLines ({ "Subject: x", "", ".bad", "." }, normalList); }));
-	assert (Refused ([&] { (void) RetrieveLines ({ "Subject: x", "", std::string (MaxLine + 1, 'a'), "." }, normalList); }));
+	assert (Refused ([&] { (void)RetrieveLines ({ "Subject: x", "", "body" }, normalList); }));
+	assert (Refused ([&] { (void)RetrieveLines ({ "Subject: x", "", ".bad", "." }, normalList); }));
+	assert (
+		Refused ([&] { (void)RetrieveLines ({ "Subject: x", "", std::string (MaxLine + 1, 'a'), "." }, normalList); }));
 	auto maxLine = RetrieveLines ({ "Subject: x", "", std::string (MaxLine, 'a'), "." }, normalList);
 	assert (maxLine.body == std::string (MaxLine, 'a') + "\n");
-	assert (Refused ([&] { (void) RetrieveLines ({ "Subject: x", "", "bad\nline", "." }, normalList); }));
-	assert (Refused ([&] { (void) RetrieveLines ({ "Subject: x", "", std::string ("bad\0line", 8), "." }, normalList); }));
+	assert (Refused ([&] { (void)RetrieveLines ({ "Subject: x", "", "bad\nline", "." }, normalList); }));
+	assert (
+		Refused ([&] { (void)RetrieveLines ({ "Subject: x", "", std::string ("bad\0line", 8), "." }, normalList); }));
 	std::vector<std::string> hugeMessage { "Subject: huge", "" };
 	for (unsigned i = 0; i < 131; ++i) hugeMessage.push_back (std::string (2000, 'a'));
 	hugeMessage.push_back (".");
-	assert (Refused ([&] { (void) RetrieveLines (hugeMessage, normalList); }));
+	assert (Refused ([&] { (void)RetrieveLines (hugeMessage, normalList); }));
 	std::vector<std::string> capLines { "Subject: cap", "" };
 	for (unsigned i = 0; i < 130; ++i) capLines.push_back (std::string (2000, 'a'));
 	capLines.push_back (std::string (1866, 'a'));
@@ -521,7 +526,7 @@ int main ()
 	auto capped = RetrieveLines (capLines, maxList);
 	assert (capped.body.size () == 261997);
 	capLines[capLines.size () - 2] += 'a';
-	assert (Refused ([&] { (void) RetrieveLines (capLines, maxList); }));
+	assert (Refused ([&] { (void)RetrieveLines (capLines, maxList); }));
 
 	// RSET/QUIT are bounded acknowledgements; DELE is never sent.
 	Script control = LoggedIn ();
@@ -592,7 +597,7 @@ int main ()
 	countMismatch.replies.push_back (".");
 	Pop3Session countMismatchSession (countMismatch);
 	countMismatchSession.Login ("a", "x");
-	assert (Refused ([&] { (void) countMismatchSession.Summaries (false); }));
+	assert (Refused ([&] { (void)countMismatchSession.Summaries (false); }));
 	Script uidMismatch = LoggedIn ({ "UIDL" });
 	uidMismatch.replies.push_back ("+OK 2 40");
 	uidMismatch.replies.push_back ("+OK");
@@ -604,9 +609,9 @@ int main ()
 	uidMismatch.replies.push_back (".");
 	Pop3Session uidMismatchSession (uidMismatch);
 	uidMismatchSession.Login ("a", "x");
-	assert (Refused ([&] { (void) uidMismatchSession.Summaries (false); }));
-	Script noLogin {};
-	assert (Refused ([&] { (void) ListMailbox (noLogin, "a", ""); }));
+	assert (Refused ([&] { (void)uidMismatchSession.Summaries (false); }));
+	Script noLogin { };
+	assert (Refused ([&] { (void)ListMailbox (noLogin, "a", ""); }));
 	assert (noLogin.sends == 0);
 	return 0;
 }
