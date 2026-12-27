@@ -1166,10 +1166,16 @@ void TestPersistedCodecValidationAndLimits ()
 			fields[4][charIndex] = table[value + 1];
 			assert (loadOne (JoinFields (fields)).malformed == 1);
 		}
-		// All-zero off-curve key has canonical base64 but fails curve check.
+		// Canonical base64 cannot make an empty signing key usable.
 		const std::string zeroKey = std::string (43, 'A') + "=";
 		assert (zeroKey.size () == 44);
 		assert (loadOne (ReplaceField (base, 4, zeroKey)).malformed == 1);
+		BlindCache cache;
+		BlindCacheUpdate missingKey;
+		missingKey.unblindedKey.type = a.type;
+		assert (!cache.AddOrUpdate (missingKey));
+		assert (!cache.AddOrUpdate (a.type, Span (missingKey.unblindedKey.publicKey)));
+		assert (cache.Size () == 0);
 	}
 
 	// Unsupported type codes versus malformed input.
@@ -1311,8 +1317,11 @@ void TestPersistedCodecValidationAndLimits ()
 		};
 		const std::string goodDest = destLine (a, a);
 		assert (loadOne (goodDest).loaded == 1);
+		// Create two valid records before mismatching their fields.
+		const std::string otherDest = destLine (other, other);
+		assert (loadOne (otherDest).loaded == 1);
 		const std::string mismatched = ReplaceField (
-			goodDest, 7, SplitFields (destLine (a, other))[7]);
+			goodDest, 7, SplitFields (otherDest)[7]);
 		assert (loadOne (mismatched).malformed == 1);
 		assert (loadOne (ReplaceField (goodDest, 7, "AAAA")).malformed == 1);
 		const std::string badKeyB64 = ReplaceField (

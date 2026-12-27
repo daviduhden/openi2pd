@@ -66,6 +66,15 @@ namespace data
 			}
 		}
 
+		// An uninitialized signing key must never acquire a cache entry.
+		// This check is independent of the provider's point validation.
+		bool HasSigningKey (const BlindCacheKey & key) noexcept
+		{
+			return IsBlindableType (key.type) && std::any_of (
+				key.publicKey.begin (), key.publicKey.end (),
+				[] (uint8_t byte) { return byte != 0; });
+		}
+
 		bool BuildKey (SigningKeyType type,
 			std::span<const uint8_t> publicKey, BlindCacheKey & key) noexcept
 		{
@@ -76,7 +85,7 @@ namespace data
 			key.type = type;
 			memcpy (key.publicKey.data (), publicKey.data (),
 				key.publicKey.size ());
-			return true;
+			return HasSigningKey (key);
 		}
 
 		bool IsValidSecretMarker (bool secretRequired,
@@ -504,7 +513,7 @@ namespace data
 	bool BlindCache::AddOrUpdate (const BlindCacheUpdate & update)
 	{
 		const BlindCacheKey & key = update.unblindedKey;
-		if (!IsBlindableType (key.type)) return false;
+		if (!HasSigningKey (key)) return false;
 		if (update.blindedSigType != SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
 			return false;
 		if (!IsValidSecretMarker (update.secretRequired,
@@ -1007,7 +1016,7 @@ namespace data
 			for (const auto & entry : entries)
 			{
 				const BlindCacheKey & key = entry.unblindedKey;
-				if (!IsBlindableType (key.type)
+				if (!HasSigningKey (key)
 					|| entry.blindedSigType
 						!= SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519
 					|| !IsValidSecretMarker (entry.secretRequired,
