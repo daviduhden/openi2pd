@@ -10,6 +10,15 @@ Documents project documentation.
 
 # Progress log
 
+## DOC-SPLIT — Audience and distribution follow-up
+
+Implemented / static against `2d41b35c2`. Reconciled user commands and
+configuration with the source, separated development, torrent and package
+review history from public references, and distinguished repository links
+from installed paths. See [archives](../archive/README.md), [audits](../audits/README.md)
+and [pending checks](PENDING-VALIDATIONS.md). CFG-TRUST and CLI-STATUS
+remain separate investigations.
+
 ## FMT-01 — Source and workflow formatting
 
 ShellCheck 0.12.0 follow-up covered the same 51 shell inputs.

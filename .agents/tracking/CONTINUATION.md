@@ -7,8 +7,14 @@ and license details.
 
 Start at [AGENTS.md](../../AGENTS.md). The signed release tag
 `v4.2.0` fixes the baseline at `083c2f2357a6ffb9a871787410053f7f80e20a60`.
-Check both heads before continuing. Post-release recipe changes belong
-on main. The managed CodeQL exception applied only to this campaign.
+Current documentation work starts from main at
+`2d41b35c2bec1c03a0dc0b78d74fe653c83c72d3`. Recheck HEAD and the diff.
+Post-release recipe changes belong on main.
+Earlier Git, lint and CodeQL permissions have expired.
+
+- **FMT-01 and REG-421**. Review the [validation register](PENDING-VALIDATIONS.md)
+  before claiming coverage of the reformatted sources. Trace CFG-TRUST
+  and CLI-STATUS separately in [TODO](TODO.md).
 
 - **DOC-SPLIT** moves internal histories out of the installation tree.
   Review [public navigation](../../docs/index.md), docs/mkdocs.yml,

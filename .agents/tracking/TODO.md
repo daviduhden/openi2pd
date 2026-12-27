@@ -40,6 +40,16 @@ installed documentation checks. Preserve internal records in sources.
 
 ### Findings outside the documentation change
 
+- CFG-TRUST (P0, Pending). In `daemon/Daemon.cpp`, startup counts family
+  strings before resolution. In `libi2pd/Transports.cpp`, only known IDs
+  enter the list. With both lists empty, `RoutesRestricted` returns false.
+  Review startup behavior for explicit unknown names. Require regression
+  cases for absent, unknown, mixed and valid entries before changing policy.
+- CLI-STATUS (P2, Compatibility review). `tools/scripts/i2pdctl` retains
+  exit zero for unsupported `raw_info` methods and invalid `exec` parameter
+  objects. Preserve this documented behavior unless migration is approved.
+  Review consumers and `tools/tests/i2pdctl.t` before proposing a change.
+
 - CFG-BANDWIDTH (P1, Validated by CI). See the release checks for numeric limits,
   congestion, partial transit shares, restart and class L help in the release campaign.
 - UI-DESCRIPTIONS (P3, Implemented / static). Check daemon help and

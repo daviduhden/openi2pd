@@ -7,6 +7,17 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
+## Documentation and formatting follow-up
+
+The documentation edits are uncommitted on top of `2d41b35c2`. Select
+the actual review SHA before dispatch. No execution is authorized here.
+
+| ID | Pending CI tests | Acceptance evidence |
+|---|---|---|
+| DOC-SPLIT | Agent maintenance and Validation | Instruction contracts, worktree and range checks, navigation, links and locale examples |
+| DOC-SPLIT | Packaging, Linux, OpenBSD and Windows | Installed guide and notice inventory, no internal ledgers, mandoc output and offline CHM topics |
+| FMT-01 | Validation and package jobs | Formatted source fixtures and negative controls, service profiles, cleanup and package callbacks listed in TODO |
+
 ## REG-421
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
@@ -85,7 +96,7 @@ approves and executes a lane.
 | VAL-011 | Local Gentoo, Nix/NixOS and GNU Guix template host validation | next published `main` | manual host lanes (no automation workflow) | Gentoo/NixOS/Guix hosts | P2 | Validate ebuild/emerge/pkgcheck, nix-build/nixos-rebuild, guix build/guix system and templates without publishing | AWAITING_SUPERVISOR_APPROVAL |
 | VAL-012 | Windows compiled manual, installer upgrade/uninstall and runtime-licence staging | next published `main` | manual Windows packaging lane | Windows 10+ x86_64 | P2 | Validate openi2pd.chm input, installer/upgrade/uninstall/APPDATA preservation and runtime licence checks | AWAITING_SUPERVISOR_APPROVAL |
 
-## Current batch coverage (December 25d static)
+## Historical batch coverage (December 25d static)
 
 Prepared tests awaiting manual execution include new `test-blind-cache`;
 extended `test-torrents-creator`, `test-torrents-scheduler`,
@@ -98,7 +109,7 @@ Android `TorrentControlTest`/`TorrentMetadataJniTest`. Static source
 pins are in `tests/check-control-security.cmake`; these are compile-free
 checks, not dynamic validation.
 
-## Current batch coverage (December 25e static)
+## Historical batch coverage (December 25e static)
 
 The next supervisor-approved matrix should additionally cover the
 December 25e changes: `test-sybil-persistence`, `test-sybil-integration`,
@@ -114,7 +125,7 @@ December 25e changes: `test-sybil-persistence`, `test-sybil-integration`,
 data-storage worker listing/Sybil artifact paths are specifically pending.
 These are Prepared / Pending CI tests, not dynamic validation evidence.
 
-## Current batch coverage (December 26 static)
+## Historical batch coverage (December 26 static)
 
 The next supervisor-approved matrix should additionally cover the
 December 26 changes: ratchet pending timestamp and RouterInfo cached-reply

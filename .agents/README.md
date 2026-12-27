@@ -32,3 +32,16 @@ private reports out of this tree.
 The [archive](archive/README.md) contains historical evidence. If it
 disagrees with current code, inspect the relevant revision and update
 the current owner. Leave the historical outcome intact.
+
+## Where to record a change
+
+| Question | Primary record | What to keep |
+|---|---|---|
+| What remains to implement? | [TODO](tracking/TODO.md) | Stable ID, priority, owner path, dependencies and acceptance criteria |
+| What changed? | [Progress](tracking/PROGRESS.md) | Revision, decision and evidence for the same ID |
+| What still needs execution? | [Pending validations](tracking/PENDING-VALIDATIONS.md) | Exact revision, job, platform and uncovered scenarios |
+| Where should work resume? | [Continuation](tracking/CONTINUATION.md) | First unresolved decision and links to the records above |
+
+Keep file assignments and temporary reviewer states in the task registry.
+After all reviewers finish, transfer durable findings to their owners.
+Keep unresolved hypotheses separate from confirmed behavior in public guides.
