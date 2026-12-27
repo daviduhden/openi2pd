@@ -219,15 +219,10 @@ int main (int argc, char * argv[])
 	bool print_blinded = false;
 	bool verbose = false;
 	std::string secretFile;
-	const struct option longOptions[] = {
-		{ "help", no_argument, nullptr, 'h' },
-		{ "verbose", no_argument, nullptr, 'v' },
-		{ "destination", no_argument, nullptr, 'd' },
-		{ "private", no_argument, nullptr, 'p' },
-		{ "blinded", no_argument, nullptr, 'b' },
-		{ "secret-file", required_argument, nullptr, 's' },
-		{ nullptr, 0, nullptr, 0 }
-	};
+	const struct option longOptions[] = { { "help", no_argument, nullptr, 'h' },
+		{ "verbose", no_argument, nullptr, 'v' }, { "destination", no_argument, nullptr, 'd' },
+		{ "private", no_argument, nullptr, 'p' }, { "blinded", no_argument, nullptr, 'b' },
+		{ "secret-file", required_argument, nullptr, 's' }, { nullptr, 0, nullptr, 0 } };
 	while ((opt = getopt_long (argc, argv, "hvdpbs:", longOptions, nullptr)) != -1)
 	{
 		switch (opt)
@@ -293,7 +288,8 @@ int main (int argc, char * argv[])
 		return 3;
 	}
 	std::string secret;
-	i2p::modern::ScopeExit wipeSecret ([&]
+	i2p::modern::ScopeExit wipeSecret (
+		[&]
 		{
 			if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
 			secret.clear ();

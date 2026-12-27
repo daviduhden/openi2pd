@@ -37,8 +37,7 @@ namespace i2p::tools
  * @param secret receives the decoded UTF-8 bytes; caller must wipe.
  * @return success, or a non-secret diagnostic.
  */
-inline i2p::expected<void, std::string> LoadLeaseSetSecretFile (
-	const std::string & path, std::string & secret)
+inline i2p::expected<void, std::string> LoadLeaseSetSecretFile (const std::string & path, std::string & secret)
 {
 	secret.clear ();
 	if (path.empty ()) return i2p::unexpected ("leaseSetSecret file path is empty");

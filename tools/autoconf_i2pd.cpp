@@ -105,12 +105,12 @@ bool AskYN (void) noexcept
 		{
 			return false;
 		}
-		if (answ == "y" || answ == "Y" || answ == "s" || answ == "S" || answ == "sí" || answ == "Sí"
-			|| answ == "SÍ" || answ == "si" || answ == "Si" || answ == "SI" || answ == "д" || answ == "Д"
-			|| answ == "да" || answ == "Да" || answ == "ДА")
+		if (answ == "y" || answ == "Y" || answ == "s" || answ == "S" || answ == "sí" || answ == "Sí" || answ == "SÍ"
+			|| answ == "si" || answ == "Si" || answ == "SI" || answ == "д" || answ == "Д" || answ == "да"
+			|| answ == "Да" || answ == "ДА")
 			return true;
-		if (answ == "n" || answ == "N" || answ == "no" || answ == "No" || answ == "NO" || answ == "н"
-			|| answ == "Н" || answ == "нет" || answ == "Нет" || answ == "НЕТ")
+		if (answ == "n" || answ == "N" || answ == "no" || answ == "No" || answ == "NO" || answ == "н" || answ == "Н"
+			|| answ == "нет" || answ == "Нет" || answ == "НЕТ")
 			return false;
 		// keep asking instead of consuming the stack with recursion
 	}
@@ -285,8 +285,7 @@ int main (void)
 	// getline counts the delimiter unless EOF ended a nonempty line.
 	// Keep embedded NULs visible until the entire name has been checked.
 	std::string outFileName (nameBuffer.data (), std::cin.eof () ? count : count - 1);
-	if (!std::cin.eof () && !outFileName.empty () && outFileName.back () == '\r')
-		outFileName.pop_back ();
+	if (!std::cin.eof () && !outFileName.empty () && outFileName.back () == '\r') outFileName.pop_back ();
 	if (outFileName.size () > AutoConf::MAX_INPUT_LENGTH)
 	{
 		std::cerr << i2p::i18n::tr ("file name too long") << std::endl;

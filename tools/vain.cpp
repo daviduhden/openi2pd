@@ -551,8 +551,8 @@ ParseResult ParseArguments (int argc, char ** argv, Options & options)
 		case 'r': options.reg = true; break;
 		case 't':
 		{
-			const auto value = ParseBounded<int> (optarg ? std::string_view (optarg) : std::string_view (), 1,
-				static_cast<int> (MAX_THREADS));
+			const auto value = ParseBounded<int> (
+				optarg ? std::string_view (optarg) : std::string_view (), 1, static_cast<int> (MAX_THREADS));
 			if (!value)
 			{
 				std::cerr << "Invalid thread count" << std::endl;

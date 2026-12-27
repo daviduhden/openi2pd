@@ -197,7 +197,9 @@ int ExportSample (const char * cache, const char * output)
 			return 0;
 		}
 	}
-	catch (...) { } // Avoid reporting paths or peer identities.
+	catch (...)
+	{
+	} // Avoid reporting paths or peer identities.
 	std::cerr << "routerinfo: export failed (check cache, sample size and new destination)\n";
 	return 1;
 }

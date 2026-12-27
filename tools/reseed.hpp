@@ -67,26 +67,28 @@ namespace detail
 	{
 		Bytes bytes;
 #ifdef _WIN32
-		auto file = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
-			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-		if (file == INVALID_HANDLE_VALUE) return {};
+		auto file = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		if (file == INVALID_HANDLE_VALUE) return { };
 		auto cleanup = modern::ScopeExit ([file] { CloseHandle (file); });
-		BY_HANDLE_FILE_INFORMATION info {};
+		BY_HANDLE_FILE_INFORMATION info { };
 		if (!GetFileInformationByHandle (file, &info) || GetFileType (file) != FILE_TYPE_DISK
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
-			|| info.nFileSizeLow > data::MAX_RI_BUFFER_SIZE) return {};
+			|| info.nFileSizeLow > data::MAX_RI_BUFFER_SIZE)
+			return { };
 		bytes.resize (info.nFileSizeLow);
 		DWORD readCount = 0;
-		if (!::ReadFile (file, bytes.data (), info.nFileSizeLow, &readCount, nullptr)
-			|| readCount != info.nFileSizeLow) return {};
+		if (!::ReadFile (file, bytes.data (), info.nFileSizeLow, &readCount, nullptr) || readCount != info.nFileSizeLow)
+			return { };
 #else
 		int file = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-		if (file < 0) return {};
+		if (file < 0) return { };
 		auto cleanup = modern::ScopeExit ([file] { close (file); });
-		struct stat info {};
+		struct stat info { };
 		if (fstat (file, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1 || info.st_size <= 0
-			|| static_cast<uint64_t> (info.st_size) > data::MAX_RI_BUFFER_SIZE) return {};
+			|| static_cast<uint64_t> (info.st_size) > data::MAX_RI_BUFFER_SIZE)
+			return { };
 		bytes.resize (static_cast<size_t> (info.st_size));
 		size_t offset = 0;
 		while (offset < bytes.size ())
@@ -95,9 +97,9 @@ namespace detail
 			if (count < 0)
 			{
 				if (errno == EINTR) continue;
-				return {};
+				return { };
 			}
-			if (count == 0) return {};
+			if (count == 0) return { };
 			offset += static_cast<size_t> (count);
 		}
 #endif
@@ -106,16 +108,18 @@ namespace detail
 
 	using Archive = data::bootstrap::Archive;
 
-	inline bool Eligible (const data::RouterInfo & peer, const Bytes & bytes, uint64_t now,
-		std::set<std::string> & hosts)
+	inline bool Eligible (
+		const data::RouterInfo & peer, const Bytes & bytes, uint64_t now, std::set<std::string> & hosts)
 	{
-		return data::bootstrap::Eligible (peer, bytes, now, hosts, [] (const auto & address)
-		{
-			firewall::Endpoint endpoint {};
-			const auto transport = address.IsNTCP2 () ? firewall::Transport::NTCP2 : firewall::Transport::SSU2;
-			return firewall::ValidateEndpoint (util::net::FormatAddress (address.host), address.port,
-				transport, endpoint) == firewall::EndpointRejection::None;
-		});
+		return data::bootstrap::Eligible (peer, bytes, now, hosts,
+			[] (const auto & address)
+			{
+				firewall::Endpoint endpoint { };
+				const auto transport = address.IsNTCP2 () ? firewall::Transport::NTCP2 : firewall::Transport::SSU2;
+				return firewall::ValidateEndpoint (
+						   util::net::FormatAddress (address.host), address.port, transport, endpoint)
+					== firewall::EndpointRejection::None;
+			});
 	}
 }
 
@@ -128,8 +132,9 @@ inline size_t Export (const fs::path & root, const fs::path & destination)
 {
 	const auto cache = root / "netDb";
 	const auto parent = destination.has_parent_path () ? destination.parent_path () : fs::path (".");
-	if (destination.extension () != ".zip" || !detail::Directory (root)
-		|| !detail::Directory (cache) || !detail::Directory (parent)) return 0;
+	if (destination.extension () != ".zip" || !detail::Directory (root) || !detail::Directory (cache)
+		|| !detail::Directory (parent))
+		return 0;
 	const auto local = detail::Read (root / "router.info");
 	if (local.empty ()) return 0;
 	data::RouterInfo self (local.data (), local.size ());
@@ -175,11 +180,17 @@ inline size_t Export (const fs::path & root, const fs::path & destination)
 
 	// Link only the finished private archive. An existing output,
 	// including a symlink, can never be replaced by this operation.
-	const auto stage = parent / (".reseed-" + std::to_string (crypto::RandomUInt32 ()) + "-"
-		+ std::to_string (crypto::RandomUInt32 ()) + "-" + std::to_string (crypto::RandomUInt32 ()));
+	const auto stage = parent
+		/ (".reseed-" + std::to_string (crypto::RandomUInt32 ()) + "-" + std::to_string (crypto::RandomUInt32 ()) + "-"
+			+ std::to_string (crypto::RandomUInt32 ()));
 	if (fs::exists (fs::symlink_status (stage))) return 0;
 	if (!i2p::fs::AtomicWritePrivate (stage.string (), std::move (zip).Finish ())) return 0;
-	auto cleanup = modern::ScopeExit ([&] { std::error_code ignored; fs::remove (stage, ignored); });
+	auto cleanup = modern::ScopeExit (
+		[&]
+		{
+			std::error_code ignored;
+			fs::remove (stage, ignored);
+		});
 	std::error_code error;
 	fs::create_hard_link (stage, destination, error);
 	return error ? 0 : count;

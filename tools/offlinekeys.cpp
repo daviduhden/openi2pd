@@ -116,8 +116,7 @@ int main (int argc, char * argv[])
 		return 2;
 	}
 
-	const uint64_t expires64
-		= i2p::util::GetSecondsSinceEpoch () + static_cast<uint64_t> (days) * 24u * 60u * 60u;
+	const uint64_t expires64 = i2p::util::GetSecondsSinceEpoch () + static_cast<uint64_t> (days) * 24u * 60u * 60u;
 	if (expires64 > std::numeric_limits<uint32_t>::max ())
 	{
 		std::cerr << "Days must be 1..3650" << std::endl;
@@ -138,7 +137,8 @@ int main (int argc, char * argv[])
 	}
 	i2p::tools::SecureBuffer buffer (offlineKeys.GetFullLen ());
 	const size_t len = offlineKeys.ToBuffer (buffer.data (), buffer.size ());
-	const bool written = len && len == buffer.size () && i2p::tools::SavePrivateKeys (argv[1], buffer.span ().first (len));
+	const bool written
+		= len && len == buffer.size () && i2p::tools::SavePrivateKeys (argv[1], buffer.span ().first (len));
 	if (!written)
 	{
 		std::cerr << "Can't create " << argv[1] << ": the path must be a writable regular file" << std::endl;

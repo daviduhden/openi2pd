@@ -175,8 +175,7 @@ int main (int argc, char * argv[])
 
 		const std::string_view hostNoOldSig = std::string_view (record).substr (0, oldSig->prefixEnd);
 		std::vector<uint8_t> oldSignature (oldIdentity.GetSignatureLen ());
-		if (oldSignature.empty ()
-			|| i2p::data::Base64ToByteStream (oldSig->value, oldSignature) != oldSignature.size ()
+		if (oldSignature.empty () || i2p::data::Base64ToByteStream (oldSig->value, oldSignature) != oldSignature.size ()
 			|| i2p::data::ByteStreamToBase64 (oldSignature.data (), oldSignature.size ()) != oldSig->value
 			|| !oldIdentity.Verify (
 				reinterpret_cast<const uint8_t *> (hostNoOldSig.data ()), hostNoOldSig.size (), oldSignature.data ()))

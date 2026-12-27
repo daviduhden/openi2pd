@@ -566,8 +566,7 @@ int main (int argc, char * argv[])
 			{
 				if (keyData && keyLen > 0) OPENSSL_cleanse (keyData, static_cast<size_t> (keyLen));
 			});
-		i2p::tools::SecureBuffer keyPem (
-			keyData && keyLen > 0 ? static_cast<size_t> (keyLen) : 0);
+		i2p::tools::SecureBuffer keyPem (keyData && keyLen > 0 ? static_cast<size_t> (keyLen) : 0);
 		if (!keyPem.empty ()) std::memcpy (keyPem.data (), keyData, keyPem.size ());
 		std::string certPem (certData ? certData : "", certLen > 0 ? static_cast<size_t> (certLen) : 0);
 		const std::string_view keyView = keyPem.empty ()

@@ -71,7 +71,8 @@ int main (int argc, char * argv[])
 	{
 		const std::string signedPart = out.str ();
 		std::vector<uint8_t> signature (keys.GetPublic ()->GetSignatureLen ());
-		if (keys.IsOfflineSignature () || !keys.SignVerified (
+		if (keys.IsOfflineSignature ()
+			|| !keys.SignVerified (
 				{ reinterpret_cast<const uint8_t *> (signedPart.data ()), signedPart.size () }, signature))
 			return false;
 		out << marker << i2p::data::ByteStreamToBase64 (signature.data (), signature.size ());

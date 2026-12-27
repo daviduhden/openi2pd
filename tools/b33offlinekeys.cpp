@@ -79,7 +79,8 @@ static std::vector<uint8_t> createB33OfflineKeys (const i2p::data::PrivateKeys &
 	const uint64_t midnight
 		= (i2p::util::GetSecondsSinceEpoch () / i2p::data::SECONDS_PER_DAY) * i2p::data::SECONDS_PER_DAY;
 	if (midnight > std::numeric_limits<uint32_t>::max ()
-		|| static_cast<uint64_t> (days) > (std::numeric_limits<uint32_t>::max () - midnight) / i2p::data::SECONDS_PER_DAY)
+		|| static_cast<uint64_t> (days)
+			> (std::numeric_limits<uint32_t>::max () - midnight) / i2p::data::SECONDS_PER_DAY)
 		return buf;
 
 	buf.resize (i2p::data::B33_OFFLINE_KEYS_HEADER_LENGTH + static_cast<size_t> (days) * keyLen);
@@ -120,7 +121,8 @@ static std::vector<uint8_t> createB33OfflineKeys (const i2p::data::PrivateKeys &
 		}
 		blindedVerifier->SetPublicKey (blindedPub.data ());
 		if (!i2p::data::PrivateKeys::GenerateSigningKeyPair (transientSigType,
-				signedData + signedDataLen + blindedSignatureLen, signedData + i2p::data::OFFLINE_SIGNATURE_HEADER_LENGTH)
+				signedData + signedDataLen + blindedSignatureLen,
+				signedData + i2p::data::OFFLINE_SIGNATURE_HEADER_LENGTH)
 			|| !blindedSigner->SignVerified (
 				{ signedData, signedDataLen }, { signedData + signedDataLen, blindedSignatureLen }, *blindedVerifier))
 		{
@@ -205,7 +207,8 @@ int main (int argc, char * argv[])
 		return 1;
 	}
 	std::string secret;
-	i2p::modern::ScopeExit wipeSecret ([&]
+	i2p::modern::ScopeExit wipeSecret (
+		[&]
 		{
 			if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
 			secret.clear ();

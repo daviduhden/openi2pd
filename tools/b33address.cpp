@@ -113,7 +113,8 @@ int main (int argc, char * argv[])
 		return 1;
 	}
 	std::string secret;
-	i2p::modern::ScopeExit wipeSecret ([&]
+	i2p::modern::ScopeExit wipeSecret (
+		[&]
 		{
 			if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
 			secret.clear ();
