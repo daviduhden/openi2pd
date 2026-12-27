@@ -431,6 +431,14 @@ void TestOurIpProximity ()
 		const std::vector<SybilRouterFacts> nat64Routers { nat64Router };
 		const SybilReport nat64Report = AnalyzeSybil (nat64Request, nat64Routers);
 		assert (FindEntry (nat64Report, nat64Router.hash) == nullptr);
+
+		// The last prefix bit must still participate in the comparison.
+		nat64[11] = 1;
+		nat64Request.localIpv6 = nat64;
+		nat64Router.ipv6 = nat64;
+		const std::vector<SybilRouterFacts> adjacentRouters { nat64Router };
+		const SybilReport adjacentReport = AnalyzeSybil (nat64Request, adjacentRouters);
+		assert (Near (PointsFor (adjacentReport, nat64Router.hash), 12.5));
 	}
 }
 

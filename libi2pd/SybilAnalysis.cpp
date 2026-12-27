@@ -110,7 +110,8 @@ namespace data
 				}
 			if (localhost && bytes[15] == 1) return false;
 
-			constexpr Ipv6Bytes nat64Prefix = { 0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0 };
+			// The final four bytes carry the embedded IPv4 address.
+			constexpr std::array<uint8_t, 12> nat64Prefix = { 0x00, 0x64, 0xff, 0x9b };
 			return std::memcmp (bytes.data (), nat64Prefix.data (), nat64Prefix.size ()) != 0;
 		}
 
