@@ -21,7 +21,7 @@ i2pd=$1
 reference=$2
 classpath=$3
 java=${4:-java}
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 [ -x "$i2pd" ] || {
 	printf 'native router is not executable: %s\n' "$i2pd" >&2
@@ -152,11 +152,15 @@ done
 	exit 1
 }
 sleep 2
-stop_process "$native_pid" native || { native_pid=; exit 1; }
+stop_process "$native_pid" native || {
+	native_pid=; exit 1
+}
 native_pid=
 start_java_server prepare
 sleep 2
-stop_process "$java_pid" java || { java_pid=; exit 1; }
+stop_process "$java_pid" java || {
+	java_pid=; exit 1
+}
 java_pid=
 
 "$java" -cp "$classpath" MixedRouterExchange seed "$java_root/router.info" "$native_root" \
@@ -178,7 +182,7 @@ java_hash=$(tr -d '\r\n' <"$java_root/ready")
 	exit 1
 }
 java_started_at=$(date +%s)
-elapsed=$(( $(date +%s) - java_started_at ))
+elapsed=$(($(date +%s) - java_started_at))
 if [ "$elapsed" -lt 100 ]; then
 	printf '%s\n' 'Waiting for Java router startup tunnel throttle window...'
 	sleep $((100 - elapsed))
@@ -203,8 +207,12 @@ if ! timeout --kill-after=10s 480s "$java" -Xmx512m -Djava.io.tmpdir="$work" \
 	exit 1
 fi
 cat "$work/client.log"
-stop_process "$native_pid" native || { native_pid=; exit 1; }
+stop_process "$native_pid" native || {
+	native_pid=; exit 1
+}
 native_pid=
-stop_process "$java_pid" java || { java_pid=; exit 1; }
+stop_process "$java_pid" java || {
+	java_pid=; exit 1
+}
 java_pid=
 printf '%s\n' 'MIXED_NETWORK_OK'

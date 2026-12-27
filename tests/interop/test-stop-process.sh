@@ -4,7 +4,7 @@
 #
 # openi2pd: verify Linux child status handling without a router.
 set -eu
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=tests/interop/stop-process.sh
 . "$script_dir/stop-process.sh"
 

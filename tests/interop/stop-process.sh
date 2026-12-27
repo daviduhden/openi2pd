@@ -28,7 +28,7 @@ stop_process() {
 	wait "$sp_pid" 2>/dev/null || sp_status=$?
 	if [ "$sp_sent" = yes ] && [ "$sp_forced" = no ]; then
 		case "$sp_role:$sp_status" in
-			native:0|java:0|java:143|backend:0|backend:143) return 0 ;;
+		native:0 | java:0 | java:143 | backend:0 | backend:143) return 0 ;;
 		esac
 	fi
 	printf 'Unexpected %s shutdown (TERM=%s forced=%s exit=%s)\n' \
