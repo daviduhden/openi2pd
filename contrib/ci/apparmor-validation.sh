@@ -96,8 +96,8 @@ for needle in \
   grep -Fq -- "$needle" "$tui" ||
     fail "TUI profile lacks contract: $needle"
 done
-if strip_profile_comments "$tui" |
-  grep -Eq '(^|[[:space:]])(network|inet6?)([[:space:],]|$)'; then
+tui_rules=$(strip_profile_comments "$tui")
+if grep -Eq '(^|[[:space:]])(network|inet6?)([[:space:],]|$)' <<<"$tui_rules"; then
   fail "TUI profile must not grant network access"
 fi
 for needle in \
@@ -113,13 +113,16 @@ for needle in \
     fail "container profile lacks contract: $needle"
 done
 for profile in "$packaged" "$tui" "$container"; do
-  if strip_profile_comments "$profile" |
-    grep -Eq '(^|[[:space:]])(permissive|unconfined_domain|complain|unconfined|dontaudit)([[:space:];{]|$)'; then
+  stripped="$(strip_profile_comments "$profile")"
+  if grep -Eq '(^|[[:space:]])(permissive|unconfined_domain|complain|unconfined|dontaudit)([[:space:];{]|$)' <<<"$stripped"; then
     fail "profile contains a permissive, complain, unconfined or dontaudit rule: $profile"
   fi
+  opens=$(printf '%s\n' "$stripped" | tr -cd '{' | wc -c)
+  closes=$(printf '%s\n' "$stripped" | tr -cd '}' | wc -c)
+  [ "$opens" -eq "$closes" ] ||
+    fail "profile has unbalanced braces: $profile"
 done
-if strip_profile_comments "$tui" |
-  grep -Eq '(^|[[:space:]])(/var/lib/i2pd/\*\*|abstractions/nameservice)'; then
+if grep -Eq '(^|[[:space:]])(/var/lib/i2pd/\*\*|abstractions/nameservice)' <<<"$tui_rules"; then
   fail "TUI profile must not grant router state or nameservice access"
 fi
 if strip_profile_comments "$packaged" | awk '
@@ -133,13 +136,6 @@ if strip_profile_comments "$packaged" | awk '
 '; then
   fail "packaged profile must use mixr, not mr, for the worker re-exec"
 fi
-for profile in "$packaged" "$tui" "$container"; do
-  stripped="$(strip_profile_comments "$profile")"
-  opens=$(printf '%s\n' "$stripped" | tr -cd '{' | wc -c)
-  closes=$(printf '%s\n' "$stripped" | tr -cd '}' | wc -c)
-  [ "$opens" -eq "$closes" ] ||
-    fail "profile has unbalanced braces: $profile"
-done
 
 os_release=unknown
 if [ -r /etc/os-release ]; then
