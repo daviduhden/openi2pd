@@ -526,8 +526,8 @@ namespace data
 	{
 		constexpr size_t prefix = DEFAULT_IDENTITY_SIZE + 4;
 		if (!identity || identity->GetSigningKeyType () != SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
-			|| identity->GetCryptoKeyType () != CRYPTO_KEY_TYPE_ECIES_X25519_AEAD
-			|| body.size () < prefix + 9 || body.size () > MAX_RI_BUFFER_SIZE - 64)
+			|| identity->GetCryptoKeyType () != CRYPTO_KEY_TYPE_ECIES_X25519_AEAD || body.size () < prefix + 9
+			|| body.size () > MAX_RI_BUFFER_SIZE - 64)
 			return false;
 		std::array<uint8_t, prefix> expected { };
 		if (identity->ToBuffer (expected.data (), expected.size ()) != prefix
@@ -1111,8 +1111,7 @@ namespace data
 				valid = false;
 			}
 		}
-		if (family.size () > 64 && !family.empty ())
-			familyStatus = FamilyVerificationStatus::UnknownFamily;
+		if (family.size () > 64 && !family.empty ()) familyStatus = FamilyVerificationStatus::UnknownFamily;
 
 		// Java accepts a fresh signature-valid RouterInfo with no addresses
 		// (or only an address style it does not use) for up to 54 minutes;
@@ -1341,7 +1340,8 @@ namespace data
 			// Never hold the buffer lock during IPC or verification.
 			const auto snapshot = ReadFromArtifact (GetIdentHashBase64 ());
 			if (!snapshot || snapshot->IsUnreachable () || !snapshot->GetRouterIdentity ()
-				|| snapshot->GetIdentHash () != GetIdentHash ()) return nullptr;
+				|| snapshot->GetIdentHash () != GetIdentHash ())
+				return nullptr;
 			auto verified = snapshot->GetSharedBuffer ();
 			if (!verified) return nullptr;
 			std::lock_guard lock (m_BufferMutex);
@@ -1411,8 +1411,7 @@ namespace data
 		// trusting the caller: the name must decode to a 32-byte hash and
 		// the descriptor's identity prefix must hash to it.
 		IdentHash expected { };
-		if (expected.FromBase64 (identBase64) != IdentHash::len
-			|| expected.ToBase64 () != identBase64)
+		if (expected.FromBase64 (identBase64) != IdentHash::len || expected.ToBase64 () != identBase64)
 		{
 			LogPrint (eLogError, "RouterInfo: Artifact name is not a canonical identity hash");
 			return false;
@@ -1920,7 +1919,8 @@ namespace data
 			case eNTCP2V6MeshIdx: family = eV6; break;
 			default: continue;
 			}
-			const uint8_t caps = static_cast<uint8_t> ((addr->caps & ~(eV4 | eV6)) | ((transports & family) ? family : 0));
+			const uint8_t caps
+				= static_cast<uint8_t> ((addr->caps & ~(eV4 | eV6)) | ((transports & family) ? family : 0));
 			if (caps != addr->caps)
 			{
 				addr->caps = caps;
@@ -1947,10 +1947,10 @@ namespace data
 		auto current = GetAddresses ();
 		if (!current) return;
 		const auto reachable = m_ReachableTransports.load ();
-		const bool checkV4 = (reachable & eSSU2V4) && (*current)[eSSU2V4Idx]
-			&& (*current)[eSSU2V4Idx]->UsesIntroducer ();
-		const bool checkV6 = (reachable & eSSU2V6) && (*current)[eSSU2V6Idx]
-			&& (*current)[eSSU2V6Idx]->UsesIntroducer ();
+		const bool checkV4
+			= (reachable & eSSU2V4) && (*current)[eSSU2V4Idx] && (*current)[eSSU2V4Idx]->UsesIntroducer ();
+		const bool checkV6
+			= (reachable & eSSU2V6) && (*current)[eSSU2V6Idx] && (*current)[eSSU2V6Idx]->UsesIntroducer ();
 		if (!checkV4 && !checkV6) return;
 		auto addresses = CloneAddresses ();
 		if (!addresses) return;
@@ -2182,12 +2182,13 @@ namespace data
 		return false;
 	}
 
-	bool LocalRouterInfo::CommitFamily (const PrivateKeys & keys, const std::string & family,
-		const std::string & signature, FamilyID id)
+	bool LocalRouterInfo::CommitFamily (
+		const PrivateKeys & keys, const std::string & family, const std::string & signature, FamilyID id)
 	{
 		if (family.empty () != signature.empty ()) return false;
-		if (!family.empty () && (!IsLocalFamilyName (family) || !keys.GetPublic ()
-			|| !netdb.GetFamilies ().VerifyFamily (family, keys.GetPublic ()->GetIdentHash (), signature)))
+		if (!family.empty ()
+			&& (!IsLocalFamilyName (family) || !keys.GetPublic ()
+				|| !netdb.GetFamilies ().VerifyFamily (family, keys.GetPublic ()->GetIdentHash (), signature)))
 			return false;
 		auto candidate = m_Properties;
 		candidate.erase ("family.key");
@@ -2203,7 +2204,8 @@ namespace data
 		}
 		const auto timestamp = GetTimestamp ();
 		m_Properties.swap (candidate);
-		auto restore = i2p::modern::ScopeExit ([&] () noexcept
+		auto restore = i2p::modern::ScopeExit (
+			[&] () noexcept
 			{
 				m_Properties.swap (candidate);
 				SetTimestamp (timestamp);

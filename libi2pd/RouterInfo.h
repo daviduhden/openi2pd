@@ -329,8 +329,8 @@ namespace data
 		/// Check one unsigned RouterInfo against its provisioned
 		/// Ed25519 identity, netId and the worker's wall clock.
 		/// Never install the parsed temporary in the router database.
-		static bool ValidSigningBody (std::shared_ptr<const IdentityEx> identity,
-			std::span<const uint8_t> body, uint64_t now);
+		static bool ValidSigningBody (
+			std::shared_ptr<const IdentityEx> identity, std::span<const uint8_t> body, uint64_t now);
 		int GetVersion () const { return m_Version.load (); };
 		virtual void SetProperty (std::string_view /* key */, std::string_view /* value */) { };
 		virtual void ClearProperties () { };
@@ -708,8 +708,8 @@ namespace data
 		/// The caller must hold the local descriptor lock and verify
 		/// the pair against installed material before signing. An empty
 		/// pair leaves the family. Failure retains the prior snapshot.
-		bool CommitFamily (const PrivateKeys & keys, const std::string & family,
-			const std::string & signature, FamilyID id);
+		bool CommitFamily (
+			const PrivateKeys & keys, const std::string & family, const std::string & signature, FamilyID id);
 		void WriteToStream (std::ostream & s) const;
 		void UpdateCapsProperty ();
 		void WriteString (const std::string & str, std::ostream & s) const;

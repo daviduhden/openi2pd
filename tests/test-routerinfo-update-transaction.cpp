@@ -251,8 +251,8 @@ int main ()
 		auto mutatedIdentity = IdentityBuffer (keys);
 		assert (!mutatedIdentity.empty ());
 		mutatedIdentity[0] ^= 0x01;
-		const auto badPrefix = SignRouterInfo (
-			keys, BuildBody (MakeSpec (timestamp + 35, "55555", "OP")), &mutatedIdentity);
+		const auto badPrefix
+			= SignRouterInfo (keys, BuildBody (MakeSpec (timestamp + 35, "55555", "OP")), &mutatedIdentity);
 		assert (!router.Update (badPrefix.data (), badPrefix.size ()));
 		assert (!router.IsUpdated ());
 		ExpectSameState (router, timestamp + 10, 22222, 25000);
@@ -723,18 +723,14 @@ int main ()
 					introducer.iTag = static_cast<uint32_t> (i + 1);
 					introducer.iExp = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + 3600);
 					introducer.iH.Fill (static_cast<uint8_t> (0x40 + i));
-					if (!local.AddSSU2Introducer (introducer, true))
-						failed.store (true, std::memory_order_relaxed);
+					if (!local.AddSSU2Introducer (introducer, true)) failed.store (true, std::memory_order_relaxed);
 					auto snap = local.GetAddresses ();
-					if (!snap || !(*snap)[RouterInfo::eSSU2V4Idx]
-						|| !(*snap)[RouterInfo::eSSU2V4Idx]->ssu)
+					if (!snap || !(*snap)[RouterInfo::eSSU2V4Idx] || !(*snap)[RouterInfo::eSSU2V4Idx]->ssu)
 						failed.store (true, std::memory_order_relaxed);
-					if (!local.UpdateSSU2Introducer (introducer.iH, true, introducer.iTag + 100,
-						introducer.iExp))
+					if (!local.UpdateSSU2Introducer (introducer.iH, true, introducer.iTag + 100, introducer.iExp))
 						failed.store (true, std::memory_order_relaxed);
 					auto updated = local.GetAddresses ();
-					if (!updated || !(*updated)[RouterInfo::eSSU2V4Idx]
-						|| !(*updated)[RouterInfo::eSSU2V4Idx]->ssu
+					if (!updated || !(*updated)[RouterInfo::eSSU2V4Idx] || !(*updated)[RouterInfo::eSSU2V4Idx]->ssu
 						|| (*updated)[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () != 1)
 						failed.store (true, std::memory_order_relaxed);
 					if (!local.RemoveSSU2Introducer (introducer.iH, true))

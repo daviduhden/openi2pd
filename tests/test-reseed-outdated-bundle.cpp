@@ -291,8 +291,7 @@ int main ()
 	assert (!i2p::tools::reseed::Export (directory, output));
 	assert (!std::filesystem::exists (output));
 	std::vector<std::string> accepted;
-	for (size_t i = 1; i <= 50; ++i)
-		accepted.push_back (makeRecord ("8.112.0." + std::to_string (i), false, false));
+	for (size_t i = 1; i <= 50; ++i) accepted.push_back (makeRecord ("8.112.0." + std::to_string (i), false, false));
 	{
 		const auto own = resident.front ()->GetIdentHash ();
 		const auto stamp = i2p::util::GetMillisecondsSinceEpoch ();

@@ -63,12 +63,12 @@ struct RouterPersistenceTestAccess
 		const auto & local = router.GetIdentHash ();
 		const std::span<const uint8_t> self (local.data (), local.len);
 		const auto now = i2p::util::GetSecondsSinceEpoch ();
-		std::array<uint8_t, 42> reply {};
+		std::array<uint8_t, 42> reply { };
 		std::copy (self.begin (), self.end (), reply.begin ());
 		htobe32buf (reply.data () + 36, static_cast<uint32_t> (now));
 		reply[40] = 2;
 		const auto input = Input::Decode (Purpose::BobReject, reply, self, now);
-		std::array<uint8_t, 64> signature {};
+		std::array<uint8_t, 64> signature { };
 		assert (input && router.SignSSU2 (*input, signature));
 		assert (router.GetIdentity ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
 		signature.front () ^= 1;
@@ -85,7 +85,7 @@ struct RouterPersistenceTestAccess
 				std::fill (out.begin (), out.end (), 7);
 				return success;
 			}
-			void Stop () noexcept override {}
+			void Stop () noexcept override { }
 			bool success = true;
 		};
 		auto broken = std::make_shared<Broken> ();
@@ -105,22 +105,26 @@ struct RouterPersistenceTestAccess
 		{
 			RouterContext router;
 			unsigned count = 0;
-			data::InstallRouterPersistenceReader ([&] (File file, std::span<uint8_t> bytes) -> std::optional<size_t>
-			{
-				assert (++count == static_cast<unsigned> (file));
-				assert (bytes.empty () == (file != File::RouterKeys));
-				if (failure == count) return std::nullopt;
-				if (failure == 5 && file == File::RouterInfo) return 32;
-				return 0;
-			});
+			data::InstallRouterPersistenceReader (
+				[&] (File file, std::span<uint8_t> bytes) -> std::optional<size_t>
+				{
+					assert (++count == static_cast<unsigned> (file));
+					assert (bytes.empty () == (file != File::RouterKeys));
+					if (failure == count) return std::nullopt;
+					if (failure == 5 && file == File::RouterInfo) return 32;
+					return 0;
+				});
 			bool failed = false;
 			try
 			{
 				const bool loaded = router.Load ();
 				assert (!loaded);
 			}
-			catch (const std::runtime_error &) { failed = true; }
-			data::InstallRouterPersistenceReader ({});
+			catch (const std::runtime_error &)
+			{
+				failed = true;
+			}
+			data::InstallRouterPersistenceReader ({ });
 			assert (failed == (failure != 0));
 			assert (count == (failure == 5 ? 2u : failure ? failure : 4u));
 		}
@@ -130,7 +134,7 @@ struct RouterPersistenceTestAccess
 	{
 		using File = data::RouterPersistentFile;
 		InitDefaultConfig ();
-		data::InstallRouterPersistenceReader ({});
+		data::InstallRouterPersistenceReader ({ });
 		const auto expectFailure = [&] (const char * option)
 		{
 			assert (i2p::config::SetOption (option, true));
@@ -151,18 +155,19 @@ struct RouterPersistenceTestAccess
 		expectFailure ("privsep.routersigner");
 		// An installed reader satisfies the delegation gate; the empty
 		// answer is accepted as absence, not replaced by a direct read.
-		data::InstallRouterPersistenceReader ([] (File file, std::span<uint8_t> bytes) -> std::optional<size_t>
-		{
-			assert (bytes.empty () == (file != File::RouterKeys));
-			return 0;
-		});
+		data::InstallRouterPersistenceReader (
+			[] (File file, std::span<uint8_t> bytes) -> std::optional<size_t>
+			{
+				assert (bytes.empty () == (file != File::RouterKeys));
+				return 0;
+			});
 		assert (i2p::config::SetOption ("privsep.routerstorage", true));
 		{
 			RouterContext delegated;
 			assert (!delegated.Load ());
 		}
 		assert (i2p::config::SetOption ("privsep.routerstorage", false));
-		data::InstallRouterPersistenceReader ({});
+		data::InstallRouterPersistenceReader ({ });
 	}
 
 	static void CheckDrain ()
@@ -187,20 +192,21 @@ struct RouterPersistenceTestAccess
 		auto ready = blocked.get_future ();
 		auto resume = release.get_future ();
 		std::vector<Bytes> attempts;
-		data::InstallRouterPersistenceWriter ([&] (File file, std::span<const uint8_t> bytes)
-		{
-			assert (file == File::RouterInfo);
-			attempts.emplace_back (bytes.begin (), bytes.end ());
-			if (attempts.size () == 1)
+		data::InstallRouterPersistenceWriter (
+			[&] (File file, std::span<const uint8_t> bytes)
 			{
-				blocked.set_value ();
-				assert (resume.wait_for (15s) == std::future_status::ready);
-				return false;
-			}
-			// A drain may not hold the router lock during storage.
-			assert (router.GetFamily ().empty ());
-			return true;
-		});
+				assert (file == File::RouterInfo);
+				attempts.emplace_back (bytes.begin (), bytes.end ());
+				if (attempts.size () == 1)
+				{
+					blocked.set_value ();
+					assert (resume.wait_for (15s) == std::future_status::ready);
+					return false;
+				}
+				// A drain may not hold the router lock during storage.
+				assert (router.GetFamily ().empty ());
+				return true;
+			});
 		const auto first = Publish (router, "first");
 		assert (ready.wait_for (10s) == std::future_status::ready);
 		const auto latest = Publish (router, "latest");
@@ -217,13 +223,14 @@ struct RouterPersistenceTestAccess
 		// Exception, refusal and explicit recovery all observe the
 		// same pending bytes. No rejected write falls back to disk.
 		attempts.clear ();
-		data::InstallRouterPersistenceWriter ([&] (File file, std::span<const uint8_t> bytes)
-		{
-			assert (file == File::RouterInfo);
-			attempts.emplace_back (bytes.begin (), bytes.end ());
-			if (attempts.size () <= 2) throw std::runtime_error ("injected writer failure");
-			return attempts.size () == 4;
-		});
+		data::InstallRouterPersistenceWriter (
+			[&] (File file, std::span<const uint8_t> bytes)
+			{
+				assert (file == File::RouterInfo);
+				attempts.emplace_back (bytes.begin (), bytes.end ());
+				if (attempts.size () <= 2) throw std::runtime_error ("injected writer failure");
+				return attempts.size () == 4;
+			});
 		const auto pending = Publish (router, "retry");
 		assert (!router.DrainPersistence () && attempts.size () == 2);
 		assert (!router.DrainPersistence () && attempts.size () == 3);
@@ -235,7 +242,7 @@ struct RouterPersistenceTestAccess
 		router.ResetAfterFailedInit ();
 		assert (attempts.size () == 5 && attempts.back () == rejected);
 		assert (router.DrainPersistence () && attempts.size () == 5);
-		data::InstallRouterPersistenceWriter ({});
+		data::InstallRouterPersistenceWriter ({ });
 	}
 
 	static void CheckForcedFirewalled ()
@@ -253,10 +260,8 @@ struct RouterPersistenceTestAccess
 			info.SetProperty ("caps", "L");
 			const uint8_t staticKey[32] = { 0x11 };
 			const uint8_t introKey[32] = { 0x22 };
-			info.AddSSU2Address (
-				staticKey, introKey, boost::asio::ip::make_address ("8.8.4.4"), 12345);
-			info.AddSSU2Address (
-				staticKey, introKey, boost::asio::ip::make_address ("2606:4700:4700::1111"), 12345);
+			info.AddSSU2Address (staticKey, introKey, boost::asio::ip::make_address ("8.8.4.4"), 12345);
+			info.AddSSU2Address (staticKey, introKey, boost::asio::ip::make_address ("2606:4700:4700::1111"), 12345);
 			info.UpdateSupportedTransports ();
 			std::lock_guard lock (router.m_RouterInfoMutex);
 			assert (router.UpdateRouterInfoLocked ());
@@ -394,14 +399,14 @@ struct RouterPersistenceTestAccess
 			assert (router.GetRouterInfo ().GetSSU2V6Address ()->published);
 			assert (router.DrainPersistence ());
 		}
-		data::InstallRouterPersistenceWriter ({});
+		data::InstallRouterPersistenceWriter ({ });
 	}
 
 	using Fingerprint = std::array<uint64_t, static_cast<size_t> (data::RouterInfo::eNumTransports)>;
 
 	static Fingerprint HashAddresses (const data::RouterInfo::Addresses & addresses)
 	{
-		Fingerprint result {};
+		Fingerprint result { };
 		for (size_t i = 0; i < result.size (); ++i)
 		{
 			uint64_t hash = 1469598103934665603ULL;
@@ -460,8 +465,8 @@ struct RouterPersistenceTestAccess
 			data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 		assert (router.m_Keys.GetPublic ());
 		assert (router.GetNTCP2StaticPublicKey () == nullptr);
-		(void) router.GetNTCP2StaticKeys ();
-		(void) router.GetSSU2StaticKeys ();
+		(void)router.GetNTCP2StaticKeys ();
+		(void)router.GetSSU2StaticKeys ();
 		auto & info = router.m_RouterInfo;
 		info.SetRouterIdentity (router.m_Keys.GetPublic ());
 		info.SetProperty ("netId", std::to_string (router.GetNetID ()));
@@ -519,8 +524,8 @@ struct RouterPersistenceTestAccess
 			const auto original = info.GetAddresses ();
 			assert (original);
 			const auto originalHash = HashAddresses (*original);
-			const auto verifyRetained = [&] (const data::RouterInfo::AddressesPtr & snapshot,
-				const Fingerprint & snapshotHash)
+			const auto verifyRetained
+				= [&] (const data::RouterInfo::AddressesPtr & snapshot, const Fingerprint & snapshotHash)
 			{
 				assert (HashAddresses (*original) == originalHash);
 				assert (snapshot && HashAddresses (*snapshot) == snapshotHash);
@@ -534,7 +539,8 @@ struct RouterPersistenceTestAccess
 				verifyRetained (previous, previousHash);
 				auto current = info.GetAddresses ();
 				assert (current && current != previous);
-				for (const auto & address : *current) if (address) assert (address->port == 23456);
+				for (const auto & address : *current)
+					if (address) assert (address->port == 23456);
 				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->port == 12345);
 			}
 			{
@@ -687,8 +693,8 @@ struct RouterPersistenceTestAccess
 				assert (current && current != previous);
 				const auto ssu4 = (*current)[data::RouterInfo::eSSU2V4Idx];
 				const auto ssu6 = (*current)[data::RouterInfo::eSSU2V6Idx];
-				assert (ssu4 && ssu4->port == 25678 && ssu4->published && ssu4->IsPeerTesting ()
-					&& ssu4->IsIntroducer ());
+				assert (
+					ssu4 && ssu4->port == 25678 && ssu4->published && ssu4->IsPeerTesting () && ssu4->IsIntroducer ());
 				assert (ssu6 && ssu6->port == 23456);
 				assert ((*previous)[data::RouterInfo::eSSU2V4Idx]->port == 23456);
 			}
@@ -749,7 +755,7 @@ struct RouterPersistenceTestAccess
 			}
 			assert (router.DrainPersistence ());
 		}
-		data::InstallRouterPersistenceWriter ({});
+		data::InstallRouterPersistenceWriter ({ });
 	}
 
 	static void CheckAddressSnapshotConcurrency ()
@@ -772,7 +778,7 @@ struct RouterPersistenceTestAccess
 				{
 					auto snapshot = info.GetAddresses ();
 					if (!snapshot) failed.store (true, std::memory_order_relaxed);
-					Fingerprint before {};
+					Fingerprint before { };
 					if (snapshot) before = HashAddresses (*snapshot);
 					phase.arrive_and_wait ();
 					while (!mutationDone.load (std::memory_order_acquire))
@@ -781,8 +787,7 @@ struct RouterPersistenceTestAccess
 							failed.store (true, std::memory_order_relaxed);
 						std::this_thread::yield ();
 					}
-					if (snapshot && HashAddresses (*snapshot) != before)
-						failed.store (true, std::memory_order_relaxed);
+					if (snapshot && HashAddresses (*snapshot) != before) failed.store (true, std::memory_order_relaxed);
 					phase.arrive_and_wait ();
 				}
 			};
@@ -799,31 +804,22 @@ struct RouterPersistenceTestAccess
 					switch (i % 7)
 					{
 					case 0:
-						router.UpdateAddress (boost::asio::ip::make_address (
-							(cycle % 2 == 0) ? "9.9.9.9" : "8.8.4.4"));
+						router.UpdateAddress (boost::asio::ip::make_address ((cycle % 2 == 0) ? "9.9.9.9" : "8.8.4.4"));
 						break;
 					case 1:
 						router.UpdateAddress (boost::asio::ip::make_address (
 							(cycle % 2 == 0) ? "2001:4860:4860::8888" : "2606:4700:4700::1111"));
 						break;
-					case 2:
-						router.SetMTU ((cycle % 2 == 0) ? 1400 : 1420, true);
-						break;
-					case 3:
-						UpdateTransportKeys (router);
-						break;
+					case 2: router.SetMTU ((cycle % 2 == 0) ? 1400 : 1420, true); break;
+					case 3: UpdateTransportKeys (router); break;
 					case 4:
 						if (cycle % 2 == 0)
 							router.SetUnreachable (true, false);
 						else
 							router.SetReachable (true, false);
 						break;
-					case 5:
-						router.SetFloodfill (cycle % 2 == 0);
-						break;
-					default:
-						router.UpdatePort ((cycle % 2 == 0) ? 23456 : 23457);
-						break;
+					case 5: router.SetFloodfill (cycle % 2 == 0); break;
+					default: router.UpdatePort ((cycle % 2 == 0) ? 23456 : 23457); break;
 					}
 				}
 				catch (...)
@@ -837,7 +833,7 @@ struct RouterPersistenceTestAccess
 			assert (!failed.load (std::memory_order_relaxed));
 			assert (router.DrainPersistence ());
 		}
-		data::InstallRouterPersistenceWriter ({});
+		data::InstallRouterPersistenceWriter ({ });
 	}
 };
 }
@@ -895,8 +891,7 @@ int main ()
 	mutator.join ();
 	reader.join ();
 	snapshotter.join ();
-	if (failed.load (std::memory_order_relaxed))
-		return 1;
+	if (failed.load (std::memory_order_relaxed)) return 1;
 
 	i2p::RouterPersistenceTestAccess::CheckAddressSnapshotIsolation ();
 	i2p::RouterPersistenceTestAccess::CheckAddressSnapshotConcurrency ();

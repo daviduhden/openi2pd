@@ -74,7 +74,12 @@ namespace data
 	constexpr size_t MAX_LOCAL_RESEED_BYTES = 8 * 1024 * 1024;
 
 	/// Manual imports never select a URL, a ZIP or a caller path.
-	enum class ReseedSource : uint8_t { Configured, Inbox, Document };
+	enum class ReseedSource : uint8_t
+	{
+		Configured,
+		Inbox,
+		Document
+	};
 
 	enum class ReseedPhase : uint8_t
 	{
@@ -147,7 +152,7 @@ namespace data
 		std::function<uint64_t ()> nowMs;
 		std::vector<std::string> sources;
 		bool overrideSources { false };
-		std::function<void (const std::stop_token &)> beforeImport {};
+		std::function<void (const std::stop_token &)> beforeImport { };
 	};
 
 	using ReseedBatch = std::vector<std::vector<uint8_t>>;
@@ -163,8 +168,8 @@ namespace data
 	public:
 		virtual ~ReseedVerifier () = default;
 		virtual std::optional<ReseedBatch> Extract (std::string_view signer, std::span<const uint8_t> publicKey,
-			std::string_view signedBytes, std::span<const uint8_t> signature, bool fresh,
-			const std::stop_token & token) = 0;
+			std::string_view signedBytes, std::span<const uint8_t> signature, bool fresh, const std::stop_token & token)
+			= 0;
 	};
 
 	/// Imports bootstrap RouterInfos from configured local or remote
@@ -179,12 +184,12 @@ namespace data
 
 	public:
 		/// An installed verifier is mandatory for this job's lifetime.
-		explicit Reseeder (std::shared_ptr<ReseedVerifier> verifier = {});
+		explicit Reseeder (std::shared_ptr<ReseedVerifier> verifier = { });
 		/// Reverify and extract into memory only. The caller supplies
 		/// exactly one pinned public key (DER SubjectPublicKeyInfo).
 		/// This entry point never consults files or publishes records.
-		static std::optional<ReseedBatch> ExtractSigned (std::string signer, std::string_view publicKey,
-			std::string bytes, bool fresh);
+		static std::optional<ReseedBatch> ExtractSigned (
+			std::string signer, std::string_view publicKey, std::string bytes, bool fresh);
 		~Reseeder ();
 
 		// One bootstrap pass: a configured local file/URL when present,
@@ -246,8 +251,8 @@ namespace data
 		static void LoadCertificate (const std::string & pem, SigningKeys & keys);
 
 		ReseedResult ProcessSU3Stream (std::istream & s, const std::stop_token & token, bool requireFresh = false);
-		ReseedResult ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token,
-			bool authenticated = false);
+		ReseedResult ProcessZIPStream (
+			std::istream & s, uint64_t contentLength, const std::stop_token & token, bool authenticated = false);
 
 		bool FindZipDataDescriptor (std::istream & s, const std::stop_token & token);
 		size_t LoadJobCertificates (const std::stop_token & token);

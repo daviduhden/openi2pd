@@ -145,7 +145,7 @@ namespace data
 		// rejected or removed, never retained in an authority.
 		bool ParseSimpleReseedUrl (std::string_view text, SimpleReseedUrl & out, bool stripUserInfo)
 		{
-			out = {};
+			out = { };
 			if (text.empty () || HasUrlControlByte (text)) return false;
 			const auto schemeEnd = text.find ("://");
 			if (schemeEnd == std::string_view::npos || !schemeEnd) return false;
@@ -153,8 +153,8 @@ namespace data
 			for (char ch : scheme)
 			{
 				const auto byte = static_cast<unsigned char> (ch);
-				if (!((byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
-						|| (byte >= '0' && byte <= '9') || ch == '+' || ch == '-' || ch == '.'))
+				if (!((byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') || (byte >= '0' && byte <= '9')
+						|| ch == '+' || ch == '-' || ch == '.'))
 					return false;
 			}
 			out.scheme = AsciiLower (scheme);
@@ -210,7 +210,7 @@ namespace data
 			source = TrimAscii (source);
 			if (source.empty () || HasUrlControlByte (source) || source.find ('#') != std::string_view::npos
 				|| source.find ('?') != std::string_view::npos)
-				return {};
+				return { };
 			std::string result (source);
 			if (result.back () != '/') result.push_back ('/');
 			return result;
@@ -363,15 +363,15 @@ namespace data
 	{
 		isHttps = false;
 		auto reference = TrimAscii (location);
-		if (reference.empty () || HasUrlControlByte (reference)) return {};
+		if (reference.empty () || HasUrlControlByte (reference)) return { };
 		if (const auto fragment = reference.find ('#'); fragment != std::string_view::npos)
 			reference = reference.substr (0, fragment);
-		if (reference.empty ()) return {};
+		if (reference.empty ()) return { };
 		auto compose = [&] (const SimpleReseedUrl & target)
 		{
-			if (target.scheme != "http" && target.scheme != "https") return std::string {};
+			if (target.scheme != "http" && target.scheme != "https") return std::string { };
 			const auto host = AuthorityHostLower (target.authority);
-			if (host.empty ()) return std::string {};
+			if (host.empty ()) return std::string { };
 			std::string result = target.scheme + "://" + target.authority + target.path;
 			if (target.hasQuery)
 			{
@@ -384,17 +384,17 @@ namespace data
 		if (reference.find ("://") != std::string_view::npos)
 		{
 			SimpleReseedUrl target;
-			if (!ParseSimpleReseedUrl (reference, target, false)) return {};
+			if (!ParseSimpleReseedUrl (reference, target, false)) return { };
 			return compose (target);
 		}
 		SimpleReseedUrl parsedBase;
-		if (!ParseSimpleReseedUrl (base, parsedBase, true)) return {};
-		if (parsedBase.scheme != "http" && parsedBase.scheme != "https") return {};
+		if (!ParseSimpleReseedUrl (base, parsedBase, true)) return { };
+		if (parsedBase.scheme != "http" && parsedBase.scheme != "https") return { };
 		if (reference.starts_with ("//"))
 		{
 			SimpleReseedUrl target;
 			const std::string combined = parsedBase.scheme + ":" + std::string (reference);
-			if (!ParseSimpleReseedUrl (combined, target, false)) return {};
+			if (!ParseSimpleReseedUrl (combined, target, false)) return { };
 			return compose (target);
 		}
 		std::string targetPath;
@@ -405,8 +405,9 @@ namespace data
 		else
 		{
 			const auto slash = parsedBase.path.rfind ('/');
-			const std::string_view directory
-				= slash == std::string::npos ? std::string_view ("/") : std::string_view (parsedBase.path).substr (0, slash + 1);
+			const std::string_view directory = slash == std::string::npos
+				? std::string_view ("/")
+				: std::string_view (parsedBase.path).substr (0, slash + 1);
 			targetPath.assign (directory);
 			targetPath.append (reference);
 		}
@@ -428,24 +429,28 @@ namespace data
 		return compose (target);
 	}
 
-	Reseeder::Reseeder (std::shared_ptr<ReseedVerifier> verifier): m_Verifier (std::move (verifier)) { }
-
-	std::optional<ReseedBatch> Reseeder::ExtractSigned (std::string signer, std::string_view publicKey,
-		std::string bytes, bool fresh)
+	Reseeder::Reseeder (std::shared_ptr<ReseedVerifier> verifier)
+		: m_Verifier (std::move (verifier))
 	{
-		if (signer.empty () || signer.size () > 255 || publicKey.empty () || publicKey.size () > 1024
-			|| bytes.empty () || bytes.size () > MAX_SIGNED_RESEED_BYTES) return {};
+	}
+
+	std::optional<ReseedBatch> Reseeder::ExtractSigned (
+		std::string signer, std::string_view publicKey, std::string bytes, bool fresh)
+	{
+		if (signer.empty () || signer.size () > 255 || publicKey.empty () || publicKey.size () > 1024 || bytes.empty ()
+			|| bytes.size () > MAX_SIGNED_RESEED_BYTES)
+			return { };
 		const auto * cursor = reinterpret_cast<const unsigned char *> (publicKey.data ());
 		const auto * end = cursor + publicKey.size ();
-		std::shared_ptr<EVP_PKEY> key (d2i_PUBKEY (nullptr, &cursor, static_cast<long> (publicKey.size ())),
-			EVP_PKEY_free);
-		if (!key || cursor != end) return {};
+		std::shared_ptr<EVP_PKEY> key (
+			d2i_PUBKEY (nullptr, &cursor, static_cast<long> (publicKey.size ())), EVP_PKEY_free);
+		if (!key || cursor != end) return { };
 		Reseeder worker;
 		worker.m_Extraction.emplace ();
-		worker.m_SigningKeys.emplace (std::move (signer), Anchor { {}, std::move (key) });
+		worker.m_SigningKeys.emplace (std::move (signer), Anchor { { }, std::move (key) });
 		std::istringstream input (std::move (bytes));
-		auto result = worker.ProcessSU3Stream (input, {}, fresh);
-		if (!result.error.empty ()) return {};
+		auto result = worker.ProcessSU3Stream (input, { }, fresh);
+		if (!result.error.empty ()) return { };
 		return std::move (worker.m_Extraction);
 	}
 
@@ -686,7 +691,7 @@ namespace data
 					SimpleReseedUrl parsedBase;
 					const std::string host = ParseSimpleReseedUrl (reseedBase, parsedBase, true)
 						? AuthorityHostLower (parsedBase.authority)
-						: std::string {};
+						: std::string { };
 					if (!host.empty ())
 					{
 						const auto removeHost = [&host] (std::vector<std::string> & list)
@@ -790,20 +795,20 @@ namespace data
 
 	// The operator owns the data directory. Open one fixed leaf,
 	// verify the opened object, and retain no file across imports.
-	static bool ReadReseedLeaf (const std::filesystem::path & path, std::string & bytes,
-		size_t limit, std::chrono::steady_clock::time_point deadline, const std::stop_token & token,
-		bool * tooLarge = nullptr)
+	static bool ReadReseedLeaf (const std::filesystem::path & path, std::string & bytes, size_t limit,
+		std::chrono::steady_clock::time_point deadline, const std::stop_token & token, bool * tooLarge = nullptr)
 	{
 		if (tooLarge) *tooLarge = false;
 #ifdef _WIN32
-		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
-			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 		if (handle == INVALID_HANDLE_VALUE) return false;
 		auto closeFile = i2p::modern::ScopeExit ([handle] { CloseHandle (handle); });
-		BY_HANDLE_FILE_INFORMATION info {};
+		BY_HANDLE_FILE_INFORMATION info { };
 		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
-			|| info.nNumberOfLinks != 1) return false;
+			|| info.nNumberOfLinks != 1)
+			return false;
 		if (info.nFileSizeHigh || info.nFileSizeLow > limit)
 		{
 			if (tooLarge) *tooLarge = true;
@@ -815,7 +820,7 @@ namespace data
 		const int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
 		if (fd < 0) return false;
 		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
-		struct stat info {};
+		struct stat info { };
 		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1) return false;
 		if (info.st_size <= 0) return false;
 		if (static_cast<uint64_t> (info.st_size) > limit)
@@ -828,7 +833,7 @@ namespace data
 		for (size_t pos = 0; pos < bytes.size ();)
 		{
 			if (token.stop_requested () || std::chrono::steady_clock::now () >= deadline) return false;
-			const auto size = (std::min<size_t>) (16384, bytes.size () - pos);
+			const auto size = (std::min<size_t>)(16384, bytes.size () - pos);
 #ifdef _WIN32
 			DWORD count = 0;
 			if (!ReadFile (handle, bytes.data () + pos, static_cast<DWORD> (size), &count, nullptr) || !count)
@@ -855,7 +860,7 @@ namespace data
 		{
 			const auto path = std::filesystem::path (i2p::fs::GetDataDir ()) / "i2preseed.su3";
 			if (!ReadReseedLeaf (path, bytes, MAX_LOCAL_RESEED_BYTES,
-				std::chrono::steady_clock::now () + std::chrono::seconds (20), token))
+					std::chrono::steady_clock::now () + std::chrono::seconds (20), token))
 			{
 				result.cancelled = token.stop_requested ();
 				result.error = result.cancelled ? "cancelled" : "file";
@@ -887,7 +892,8 @@ namespace data
 		if (!ReadReseedLeaf (std::filesystem::path (filename), bytes, MAX_SIGNED_RESEED_BYTES,
 				std::chrono::steady_clock::now () + std::chrono::seconds (20), std::stop_token { }, &tooLarge))
 		{
-			if (tooLarge) SetReseedReason (result.error, "bounds");
+			if (tooLarge)
+				SetReseedReason (result.error, "bounds");
 			else
 			{
 				LogPrint (eLogCritical, "Reseed: Can't read SU3 file");
@@ -982,8 +988,8 @@ namespace data
 
 		// Java signs the precomputed digest. Convert fixed-width r||s
 		// to DER without rehashing or accepting a different curve.
-		bool VerifySU3EC (EVP_PKEY * key, int curve, const EVP_MD * md,
-			const uint8_t * signature, int width, const uint8_t * digest, unsigned int length)
+		bool VerifySU3EC (EVP_PKEY * key, int curve, const EVP_MD * md, const uint8_t * signature, int width,
+			const uint8_t * digest, unsigned int length)
 		{
 			if (EVP_PKEY_base_id (key) != EVP_PKEY_EC) return false;
 #ifdef LIBRESSL_VERSION_NUMBER
@@ -991,9 +997,9 @@ namespace data
 			const auto group = ec ? EC_KEY_get0_group (ec) : nullptr;
 			if (!group || EC_GROUP_get_curve_name (group) != curve) return false;
 #else
-			char group[80] {};
-			if (EVP_PKEY_get_group_name (key, group, sizeof (group), nullptr) != 1
-				|| OBJ_txt2nid (group) != curve) return false;
+			char group[80] { };
+			if (EVP_PKEY_get_group_name (key, group, sizeof (group), nullptr) != 1 || OBJ_txt2nid (group) != curve)
+				return false;
 #endif
 			std::unique_ptr<ECDSA_SIG, decltype (&ECDSA_SIG_free)> pair (ECDSA_SIG_new (), ECDSA_SIG_free);
 			std::unique_ptr<BIGNUM, decltype (&BN_free)> r (BN_bin2bn (signature, width, nullptr), BN_free);
@@ -1008,8 +1014,7 @@ namespace data
 			if (i2d_ECDSA_SIG (pair.get (), &out) != size) return false;
 			std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> ctx (
 				EVP_PKEY_CTX_new (key, nullptr), EVP_PKEY_CTX_free);
-			return ctx && EVP_PKEY_verify_init (ctx.get ()) == 1
-				&& EVP_PKEY_CTX_set_signature_md (ctx.get (), md) > 0
+			return ctx && EVP_PKEY_verify_init (ctx.get ()) == 1 && EVP_PKEY_CTX_set_signature_md (ctx.get (), md) > 0
 				&& EVP_PKEY_verify (ctx.get (), der.data (), der.size (), digest, length) == 1;
 		}
 
@@ -1145,9 +1150,9 @@ namespace data
 			const auto [tail, error] = std::from_chars (first, padding, epoch);
 			const auto now = NowMilliseconds () / 1000;
 			constexpr uint64_t MAX_FILE_AGE = 30ULL * 24 * 60 * 60;
-			if (error != std::errc {} || tail != padding
-				|| !std::all_of (padding, last, [] (char byte) { return !byte; })
-				|| epoch < 1400000000ULL || epoch > now + 300 || (epoch < now && now - epoch > MAX_FILE_AGE))
+			if (error != std::errc { } || tail != padding
+				|| !std::all_of (padding, last, [] (char byte) { return !byte; }) || epoch < 1400000000ULL
+				|| epoch > now + 300 || (epoch < now && now - epoch > MAX_FILE_AGE))
 			{
 				LogPrint (eLogError, "Reseed: Stale or invalid SU3 version");
 				return failure ("stale bundle");
@@ -1184,8 +1189,9 @@ namespace data
 							X509_CRL_get0_lastUpdate (list.get ()), X509_CRL_get0_nextUpdate (list.get ())))
 						return failure ("signature");
 				if ((eddsa && EVP_PKEY_base_id (key) != EVP_PKEY_ED25519)
-					|| (IsSU3RSAType (signatureType) && (EVP_PKEY_base_id (key) != EVP_PKEY_RSA
-						|| EVP_PKEY_bits (key) != static_cast<int> (signatureLength) * 8)))
+					|| (IsSU3RSAType (signatureType)
+						&& (EVP_PKEY_base_id (key) != EVP_PKEY_RSA
+							|| EVP_PKEY_bits (key) != static_cast<int> (signatureLength) * 8)))
 					return failure ("signature");
 				const auto curve = SU3Curve (signatureType);
 				if (!digestAlgorithm || (!eddsa && curve == NID_undef && !IsSU3RSAType (signatureType)))
@@ -1221,15 +1227,16 @@ namespace data
 					}
 
 					if (curve != NID_undef)
-						verified = VerifySU3EC (key, curve, digestAlgorithm, signature.data (),
-							signatureLength / 2, digest.data (), digestLength);
+						verified = VerifySU3EC (key, curve, digestAlgorithm, signature.data (), signatureLength / 2,
+							digest.data (), digestLength);
 					else if (eddsa)
 					{
 						std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> ctx (
 							EVP_MD_CTX_new (), EVP_MD_CTX_free);
 						verified = ctx && EVP_DigestVerifyInit (ctx.get (), nullptr, nullptr, nullptr, key) == 1
-							&& EVP_DigestVerify (ctx.get (), signature.data (), signature.size (),
-								digest.data (), digestLength) == 1;
+							&& EVP_DigestVerify (
+								   ctx.get (), signature.data (), signature.size (), digest.data (), digestLength)
+								== 1;
 					}
 					else
 					{
@@ -1239,8 +1246,9 @@ namespace data
 							EVP_PKEY_CTX_new (key, nullptr), EVP_PKEY_CTX_free);
 						verified = ctx && EVP_PKEY_verify_init (ctx.get ()) == 1
 							&& EVP_PKEY_CTX_set_rsa_padding (ctx.get (), RSA_PKCS1_PADDING) > 0
-							&& EVP_PKEY_verify (ctx.get (), signature.data (), signature.size (),
-								digest.data (), digestLength) == 1;
+							&& EVP_PKEY_verify (
+								   ctx.get (), signature.data (), signature.size (), digest.data (), digestLength)
+								== 1;
 					}
 					if (verified)
 					{
@@ -1248,14 +1256,14 @@ namespace data
 						{
 							// Bind this batch to the exact key and bytes just
 							// verified. Never reopen the file or re-fetch a URL.
-							std::array<uint8_t, 1024> der {};
+							std::array<uint8_t, 1024> der { };
 							const int length = i2d_PUBKEY (key, nullptr);
-							if (length <= 0 || static_cast<size_t> (length) > der.size ())
-								return failure ("signature");
+							if (length <= 0 || static_cast<size_t> (length) > der.size ()) return failure ("signature");
 							auto * output = der.data ();
 							if (i2d_PUBKEY (key, &output) != length) return failure ("signature");
-							auto batch = m_Verifier->Extract (it->first,
-								std::span (der).first (static_cast<size_t> (length)), tbs, signature, requireFresh, token);
+							auto batch
+								= m_Verifier->Extract (it->first, std::span (der).first (static_cast<size_t> (length)),
+									tbs, signature, requireFresh, token);
 							if (!batch) return failure (token.stop_requested () ? "cancelled" : "verifier");
 							return Publish (*batch, token);
 						}
@@ -1283,8 +1291,8 @@ namespace data
 	const uint32_t ZIP_HEADER_SIGNATURE = 0x04034B50;
 	const uint32_t ZIP_CENTRAL_DIRECTORY_HEADER_SIGNATURE = 0x02014B50;
 	const uint16_t ZIP_BIT_FLAG_DATA_DESCRIPTOR = 0x0008;
-	ReseedResult Reseeder::ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token,
-		bool authenticated)
+	ReseedResult Reseeder::ProcessZIPStream (
+		std::istream & s, uint64_t contentLength, const std::stop_token & token, bool authenticated)
 	{
 		ReseedResult result;
 		// Hold bounded candidate records until extraction has succeeded.
@@ -1471,7 +1479,8 @@ namespace data
 				}
 				else
 				{
-					if (authenticated && (uncompressedSize != compressed.size ()
+					if (authenticated
+						&& (uncompressedSize != compressed.size ()
 							|| crc32 (0, compressed.data (), static_cast<uInt> (compressed.size ())) != crc_32))
 						return stopWith ("crc");
 					addRouterInfo (compressed.data (), compressed.size ());
@@ -1481,13 +1490,11 @@ namespace data
 			}
 			else
 			{
-				if (signature != ZIP_CENTRAL_DIRECTORY_HEADER_SIGNATURE)
-					return stopWith ("protocol");
+				if (signature != ZIP_CENTRAL_DIRECTORY_HEADER_SIGNATURE) return stopWith ("protocol");
 				break; // no more files
 			}
 			const auto end = s.tellg ();
-			if (end < 0 || static_cast<size_t> (end) - contentPos > contentLength)
-				return stopWith ("protocol");
+			if (end < 0 || static_cast<size_t> (end) - contentPos > contentLength) return stopWith ("protocol");
 			if (static_cast<size_t> (end) - contentPos == contentLength)
 			{
 				if (authenticated) return stopWith ("protocol");
@@ -1506,8 +1513,9 @@ namespace data
 	ReseedResult Reseeder::Publish (const ReseedBatch & candidates, const std::stop_token & token)
 	{
 		ReseedResult result;
-		if (candidates.size () > MAX_RESEED_ENTRIES || std::any_of (candidates.begin (), candidates.end (),
-			[] (const auto & record) { return record.empty () || record.size () > MAX_RI_BUFFER_SIZE; }))
+		if (candidates.size () > MAX_RESEED_ENTRIES
+			|| std::any_of (candidates.begin (), candidates.end (),
+				[] (const auto & record) { return record.empty () || record.size () > MAX_RI_BUFFER_SIZE; }))
 		{
 			result.error = "bounds";
 			return result;
@@ -1518,8 +1526,8 @@ namespace data
 		// apply, but cancellation cannot split this extracted batch.
 		auto & database = TargetNetDb ();
 		std::lock_guard delivery (database.m_ReseedDeliveryMutex);
-		if (token.stop_requested () || !database.m_AcceptUpdates.load () ||
-			(m_OwnedJob && !database.AdmitReseedDelivery ()))
+		if (token.stop_requested () || !database.m_AcceptUpdates.load ()
+			|| (m_OwnedJob && !database.AdmitReseedDelivery ()))
 		{
 			result.cancelled = true;
 			result.error = "cancelled";
@@ -1581,8 +1589,8 @@ namespace data
 		if (!cert) return;
 		const auto subject = X509_get_subject_name (cert.get ());
 		char name[257] { };
-		const int len = i2p::crypto::GetX509NameTextByNID (
-			subject, NID_commonName, name, static_cast<int> (sizeof (name)));
+		const int len
+			= i2p::crypto::GetX509NameTextByNID (subject, NID_commonName, name, static_cast<int> (sizeof (name)));
 		if (len < 1 || len > 255 || std::memchr (name, 0, static_cast<size_t> (len))) return;
 		const int first = X509_NAME_get_index_by_NID (subject, NID_commonName, -1);
 		if (X509_NAME_get_index_by_NID (subject, NID_commonName, first) >= 0) return;
@@ -1593,23 +1601,23 @@ namespace data
 		// Record snapshot-time validity for inventory diagnostics
 		// and later filtering; ProcessSU3Stream checks the live window
 		// again.
-		const bool timeValid = i2p::crypto::X509TimeWindow (
-			X509_get0_notBefore (cert.get ()), X509_get0_notAfter (cert.get ()));
+		const bool timeValid
+			= i2p::crypto::X509TimeWindow (X509_get0_notBefore (cert.get ()), X509_get0_notAfter (cert.get ()));
 		// A conflict retires the subject for the entire snapshot.
 		auto [pos, inserted] = keys.try_emplace (name, Anchor { cert, key, timeValid });
 		if (!inserted && pos->second.certificate && X509_cmp (pos->second.certificate.get (), cert.get ()) != 0)
-			pos->second = {};
+			pos->second = { };
 	}
 
 	size_t Reseeder::LoadCertificates ()
 	{
-		return LoadJobCertificates ({});
+		return LoadJobCertificates ({ });
 	}
 
 	size_t Reseeder::LoadJobCertificates (const std::stop_token & token)
 	{
 		m_SigningKeys.clear ();
-		m_Trust = {};
+		m_Trust = { };
 		m_Trust.attempted = true;
 		m_Revocations.clear ();
 		SigningKeys loaded;
@@ -1630,7 +1638,7 @@ namespace data
 		{
 			size_t count = 0;
 			const auto scan = [&] (const std::filesystem::path & directory, const char * prefix, bool allowCrt,
-								   bool allowCrl, bool required)
+								  bool allowCrl, bool required)
 			{
 				std::error_code ec;
 				if (!required)
@@ -1650,14 +1658,13 @@ namespace data
 					if ((ext != ".crt" || !allowCrt) && (ext != ".crl" || !allowCrl)) continue;
 					std::string pem;
 					if (!ReadReseedLeaf (path, pem, 256 * 1024, deadline, token)) return false;
-					auto [entry, inserted]
-						= manifest.try_emplace (std::filesystem::path (prefix) / path.filename ());
+					auto [entry, inserted] = manifest.try_emplace (std::filesystem::path (prefix) / path.filename ());
 					unsigned int length = 0;
 					if (!inserted
-						|| EVP_Digest (pem.data (), pem.size (), entry->second.data (), &length, EVP_sha256 (),
-							nullptr)
+						|| EVP_Digest (pem.data (), pem.size (), entry->second.data (), &length, EVP_sha256 (), nullptr)
 							!= 1
-						|| length != entry->second.size ()) return false;
+						|| length != entry->second.size ())
+						return false;
 					if (!parse) continue;
 					if (ext == ".crt")
 					{
@@ -1674,8 +1681,10 @@ namespace data
 					if (!bio) return false;
 					std::shared_ptr<X509_CRL> list (
 						PEM_read_bio_X509_CRL (bio.get (), nullptr, nullptr, nullptr), X509_CRL_free);
-					if (!list || !i2p::crypto::X509TimeWindow (X509_CRL_get0_lastUpdate (list.get ()),
-							X509_CRL_get0_nextUpdate (list.get ()))) return false;
+					if (!list
+						|| !i2p::crypto::X509TimeWindow (
+							X509_CRL_get0_lastUpdate (list.get ()), X509_CRL_get0_nextUpdate (list.get ())))
+						return false;
 					lists.push_back (std::move (list));
 				}
 				return !ec && !token.stop_requested () && std::chrono::steady_clock::now () < deadline;
@@ -1685,40 +1694,40 @@ namespace data
 		};
 		if (!collect (first, true) || !collect (second, false) || first != second) return 0;
 		m_Revocations.swap (lists);
-		std::erase_if (loaded, [this] (const auto & pair)
-		{
-			const auto cert = pair.second.certificate.get ();
-			if (!cert) return true;
-			for (const auto & list : m_Revocations)
+		std::erase_if (loaded,
+			[this] (const auto & pair)
 			{
-				X509_REVOKED * entry = nullptr;
-				if (X509_NAME_cmp (X509_CRL_get_issuer (list.get ()), X509_get_issuer_name (cert)) == 0
-					&& X509_CRL_get0_by_serial (list.get (), &entry, X509_get_serialNumber (cert)) != 0)
+				const auto cert = pair.second.certificate.get ();
+				if (!cert) return true;
+				for (const auto & list : m_Revocations)
 				{
-					++m_Trust.revoked;
-					return true;
+					X509_REVOKED * entry = nullptr;
+					if (X509_NAME_cmp (X509_CRL_get_issuer (list.get ()), X509_get_issuer_name (cert)) == 0
+						&& X509_CRL_get0_by_serial (list.get (), &entry, X509_get_serialNumber (cert)) != 0)
+					{
+						++m_Trust.revoked;
+						return true;
+					}
 				}
-			}
-			return false;
-		});
+				return false;
+			});
 		// Observe every CRL-filtered certificate, including anchors
 		// outside their validity window, so TrustInventory can warn
 		// about them. Observation is never authorization; only current
 		// anchors below become usable signing keys.
-		for (const auto & item : loaded)
-			m_Trust.Add (TrustEntry::Observe (item.second.certificate.get ()));
+		for (const auto & item : loaded) m_Trust.Add (TrustEntry::Observe (item.second.certificate.get ()));
 		m_Trust.rejected -= loaded.size ();
 		const auto observed = loaded.size ();
-		std::erase_if (loaded, [] (const auto & pair)
-		{
-			const auto cert = pair.second.certificate.get ();
-			if (!cert || !pair.second.timeValid) return true;
-			return !i2p::crypto::X509TimeWindow (
-				X509_get0_notBefore (cert), X509_get0_notAfter (cert));
-		});
+		std::erase_if (loaded,
+			[] (const auto & pair)
+			{
+				const auto cert = pair.second.certificate.get ();
+				if (!cert || !pair.second.timeValid) return true;
+				return !i2p::crypto::X509TimeWindow (X509_get0_notBefore (cert), X509_get0_notAfter (cert));
+			});
 		if (observed > loaded.size ())
-			LogPrint (eLogWarning, "Reseed: ", observed - loaded.size (),
-				" signing certificates outside validity window");
+			LogPrint (
+				eLogWarning, "Reseed: ", observed - loaded.size (), " signing certificates outside validity window");
 		m_Trust.complete = true;
 		m_SigningKeys.swap (loaded);
 		LogPrint (eLogInfo, "Reseed: ", m_SigningKeys.size (), " signing identities loaded");
@@ -1903,7 +1912,7 @@ namespace data
 				constexpr size_t MAX_CONNECT_RESPONSE = 16 * 1024;
 				std::string connectResponse;
 				connectResponse.reserve (1024);
-				std::array<char, 4096> responseChunk {};
+				std::array<char, 4096> responseChunk { };
 				bool connectFailed = false;
 				while (connectResponse.find ("\r\n\r\n") == std::string::npos)
 				{
@@ -1929,8 +1938,7 @@ namespace data
 					if (!read)
 					{
 						sock.close ();
-						SetReseedReason (m_LastTransportError,
-							token.stop_requested () ? "cancelled" : "timeout");
+						SetReseedReason (m_LastTransportError, token.stop_requested () ? "cancelled" : "timeout");
 						LogPrint (eLogError, "Reseed: HTTP CONNECT read timed out");
 						return "";
 					}
@@ -1938,8 +1946,8 @@ namespace data
 					{
 						sock.close ();
 						SetReseedReason (m_LastTransportError, "proxy");
-						LogPrint (eLogError, "Reseed: HTTP CONNECT read error: ",
-							readError ? readError.message () : "no answer");
+						LogPrint (eLogError,
+							"Reseed: HTTP CONNECT read error: ", readError ? readError.message () : "no answer");
 						return "";
 					}
 					if (length > MAX_CONNECT_RESPONSE - connectResponse.size ())
@@ -2326,8 +2334,7 @@ namespace data
 				SetReseedReason (m_LastTransportError, "http");
 				return "";
 			}
-			LogPrint (eLogDebug, "Reseed: Got ", data.length (), "(", out.tellg (), ") bytes of data from ",
-				endpoint);
+			LogPrint (eLogDebug, "Reseed: Got ", data.length (), "(", out.tellg (), ") bytes of data from ", endpoint);
 			data = out.str ();
 		}
 		return data;

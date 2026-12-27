@@ -39,7 +39,10 @@
 
 namespace i2p
 {
-namespace tunnel { class InboundTunnel; }
+namespace tunnel
+{
+	class InboundTunnel;
+}
 namespace garlic
 {
 	class RouterIncomingRatchetSession;
@@ -140,7 +143,12 @@ public:
 
 	/// Last observed signing mode. Ready reports a verified result,
 	/// not a liveness probe. No identity data is exposed.
-	enum class SignerState : uint8_t { Local, Ready, Unavailable };
+	enum class SignerState : uint8_t
+	{
+		Local,
+		Ready,
+		Unavailable
+	};
 	SignerState GetSignerState () const { return m_SignerState.load (); }
 	uint64_t GetSignerRejections () const { return m_SignerRejections.load (); }
 	/// Stable between router initialization and transport shutdown.
@@ -256,7 +264,7 @@ public:
 	/// the signed snapshot only if the expected old name still
 	/// matches. Empty means leave. Persistence is asynchronous.
 	bool SetFamily (const std::string & family, std::optional<std::string_view> expected = std::nullopt,
-		std::string_view pin = {});
+		std::string_view pin = { });
 	std::string GetFamily () const;
 	/// During startup, honor explicit configuration first.
 	/// Otherwise revalidate the saved certificate and key.
@@ -347,8 +355,8 @@ private:
 	// changed.
 	bool PublishNTCP2AddressLocked (int port, bool publish, bool v4, bool v6, bool ygg, int version);
 	// Caller must hold m_RouterInfoMutex and pass an unpublished clone.
-	bool PublishNTCP2AddressSnapshotLocked (i2p::data::RouterInfo::Addresses & addresses, int port, bool publish,
-		bool v4, bool v6, bool ygg, int version);
+	bool PublishNTCP2AddressSnapshotLocked (
+		i2p::data::RouterInfo::Addresses & addresses, int port, bool publish, bool v4, bool v6, bool ygg, int version);
 	void UpdateCaps (uint8_t caps);
 	void NewNTCP2Keys ();
 	void NewSSU2Keys ();
@@ -382,9 +390,9 @@ private:
 	{
 		RouterContext & owner;
 		uint32_t replyToken = 0;
-		std::shared_ptr<const data::RouterInfo> snapshot {};
-		data::IdentHash recipient {};
-		data::IdentHash verifier {};
+		std::shared_ptr<const data::RouterInfo> snapshot { };
+		data::IdentHash recipient { };
+		data::IdentHash verifier { };
 	};
 	struct VerificationReceipt
 	{
@@ -447,8 +455,8 @@ private:
 	std::shared_ptr<PublishAttempt> m_Verification;
 	std::unique_ptr<boost::asio::steady_timer> m_VerifyTimer;
 	i2p::util::AtomicSharedPtr<VerificationReceipt> m_Receipt;
-	std::atomic<uint64_t> m_Acknowledged { 0 }, m_Verified { 0 }, m_VerifyUnavailable { 0 },
-		m_VerifyTimeouts { 0 }, m_VerifyResends { 0 };
+	std::atomic<uint64_t> m_Acknowledged { 0 }, m_Verified { 0 }, m_VerifyUnavailable { 0 }, m_VerifyTimeouts { 0 },
+		m_VerifyResends { 0 };
 	std::atomic<bool> m_VerifyPending { false };
 	bool m_VerifiedStartup = false;
 	std::atomic<bool> m_IsHiddenMode; // not publish

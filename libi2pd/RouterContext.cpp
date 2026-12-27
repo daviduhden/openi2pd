@@ -125,7 +125,7 @@ struct RouterContext::Persistence
 	PendingFixedWrite fixed;
 	std::mutex mutex;
 	std::shared_ptr<const i2p::data::RouterInfo::Buffer> latest;
-	util::OperationLatency::Clock::time_point queued {};
+	util::OperationLatency::Clock::time_point queued { };
 	util::OperationLatency latency;
 
 	// Exactly one consumer. Keep the candidate published until
@@ -144,8 +144,9 @@ struct RouterContext::Persistence
 			}
 			if (!candidate) return true;
 			util::OperationLatency::Operation timing (latency, submitted);
-			if (!i2p::data::WriteRouterPersistentFile (i2p::data::RouterPersistentFile::RouterInfo,
-					{ candidate->data (), candidate->GetBufferLen () })) return false;
+			if (!i2p::data::WriteRouterPersistentFile (
+					i2p::data::RouterPersistentFile::RouterInfo, { candidate->data (), candidate->GetBufferLen () }))
+				return false;
 			std::lock_guard lock (mutex);
 			if (latest == candidate) latest.reset ();
 		}
@@ -219,8 +220,14 @@ RouterContext::~RouterContext ()
 void RouterContext::JoinPersistence () noexcept
 {
 	if (!m_SavingRouterInfo.valid ()) return;
-	try { m_SavingRouterInfo.get (); }
-	catch (...) { LogPrint (eLogError, "Router: asynchronous persistence failed"); }
+	try
+	{
+		m_SavingRouterInfo.get ();
+	}
+	catch (...)
+	{
+		LogPrint (eLogError, "Router: asynchronous persistence failed");
+	}
 }
 
 bool RouterContext::DrainPersistence () noexcept
@@ -272,8 +279,7 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	{
 		bool useSSU2 = true;
 		i2p::config::GetOption ("ssu2.enabled", useSSU2);
-		if (useSSU2 != signer->AllowsSSU2 ())
-			throw std::runtime_error ("Router: mismatched SSU2 signing authority");
+		if (useSSU2 != signer->AllowsSSU2 ()) throw std::runtime_error ("Router: mismatched SSU2 signing authority");
 	}
 	m_RouterSigner = std::move (signer);
 	m_DelegatesSSU2.store (m_RouterSigner && m_RouterSigner->AllowsSSU2 ());
@@ -292,8 +298,7 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	if (!m_Decryptor || !m_TunnelDecryptor) throw std::runtime_error ("Router: key initialization failed");
 	{
 		std::lock_guard lock (m_RouterInfoMutex);
-		if (!UpdateRouterInfoLocked ())
-			throw std::runtime_error ("Router: startup signature failed");
+		if (!UpdateRouterInfoLocked ()) throw std::runtime_error ("Router: startup signature failed");
 	}
 	i2p::crypto::InitNoiseNState (m_InitialNoiseState, GetIdentity ()->GetEncryptionPublicKey ());
 	m_ECIESSession = std::make_shared<i2p::garlic::RouterIncomingRatchetSession> (m_InitialNoiseState);
@@ -346,7 +351,8 @@ void RouterContext::Start ()
 void RouterContext::Stop ()
 {
 	std::lock_guard<std::mutex> lifecycle (m_ServiceLifecycleMutex);
-	auto retireSigner = i2p::modern::ScopeExit ([this] () noexcept
+	auto retireSigner = i2p::modern::ScopeExit (
+		[this] () noexcept
 		{
 			if (m_RouterSigner)
 			{
@@ -590,8 +596,9 @@ bool RouterContext::SignSSU2 (const i2p::data::SSU2SignatureInput & input, std::
 	const auto identity = GetIdentity ();
 	if (!identity || signature.size () != identity->GetSignatureLen () || m_Keys.IsOfflineSignature ()) return false;
 	const auto & local = identity->GetIdentHash ();
-	if (!i2p::data::SSU2SignatureInput::Decode (input.Kind (), input.Payload (),
-			{ local.data (), local.len }, i2p::util::GetSecondsSinceEpoch ())) return false;
+	if (!i2p::data::SSU2SignatureInput::Decode (
+			input.Kind (), input.Payload (), { local.data (), local.len }, i2p::util::GetSecondsSinceEpoch ()))
+		return false;
 	const auto body = input.Body ();
 	if (!m_RouterSigner) return m_Keys.SignVerified (body, signature).has_value ();
 	const bool verified = m_RouterSigner->SignSSU2 (input, signature)
@@ -643,11 +650,12 @@ void RouterContext::SaveSignedRouterInfoLocked ()
 		JoinPersistence ();
 		try
 		{
-			m_SavingRouterInfo = std::async (std::launch::async, [state = m_Persistence]
-			{
-				if (!state->Flush ())
-					LogPrint (eLogError, "Router: persistence rejected, latest snapshot retained");
-			});
+			m_SavingRouterInfo = std::async (std::launch::async,
+				[state = m_Persistence]
+				{
+					if (!state->Flush ())
+						LogPrint (eLogError, "Router: persistence rejected, latest snapshot retained");
+				});
 		}
 		catch (...)
 		{
@@ -858,8 +866,7 @@ void RouterContext::UpdateReachabilityCapsLocked ()
 	};
 	const bool anySupported = v4Supported || v6Supported;
 	const bool anyReachable = (v4Supported && reachable (true)) || (v6Supported && reachable (false));
-	const bool allBlocked
-		= anySupported && (!v4Supported || blocked (true)) && (!v6Supported || blocked (false));
+	const bool allBlocked = anySupported && (!v4Supported || blocked (true)) && (!v6Supported || blocked (false));
 	uint8_t caps = m_RouterInfo.GetCaps ();
 	if (anyReachable)
 	{
@@ -921,14 +928,13 @@ bool RouterContext::PublishNTCP2AddressLocked (int port, bool publish, bool v4, 
 	if (!m_NTCP2Keys) return false;
 	auto addresses = m_RouterInfo.CloneAddresses ();
 	if (!addresses) return false;
-	const bool updated
-		= PublishNTCP2AddressSnapshotLocked (*addresses, port, publish, v4, v6, ygg, version);
+	const bool updated = PublishNTCP2AddressSnapshotLocked (*addresses, port, publish, v4, v6, ygg, version);
 	if (updated) m_RouterInfo.InstallAddresses (std::move (addresses));
 	return updated;
 }
 
-bool RouterContext::PublishNTCP2AddressSnapshotLocked (i2p::data::RouterInfo::Addresses & addresses, int port,
-	bool publish, bool v4, bool v6, bool ygg, int version)
+bool RouterContext::PublishNTCP2AddressSnapshotLocked (
+	i2p::data::RouterInfo::Addresses & addresses, int port, bool publish, bool v4, bool v6, bool ygg, int version)
 {
 	if (!m_NTCP2Keys) return false;
 	const bool publishV4 = publish && !m_ForcedFirewalled4.load (std::memory_order_relaxed);
@@ -1312,46 +1318,53 @@ bool RouterContext::RestoreFamily (const std::string & configured, bool explicit
 	constexpr auto leaf = i2p::data::FAMILY_REFERENCE_LEAF;
 	const bool delegated = i2p::data::RequiresArtifactStorage ();
 	std::error_code ec;
-	if (!delegated && std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf), ec).type ()
-		== std::filesystem::file_type::not_found)
+	if (!delegated
+		&& std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf), ec).type ()
+			== std::filesystem::file_type::not_found)
 	{
 		m_SavedFamily = "-";
-		return SetFamily ({});
+		return SetFamily ({ });
 	}
 	try
 	{
-		return i2p::fs::ReadPrivateLeaf (leaf, i2p::data::FAMILY_REFERENCE_MAX, [&] (std::string_view record)
-		{
-			if (delegated && record == i2p::data::FAMILY_REFERENCE_ABSENT)
+		return i2p::fs::ReadPrivateLeaf (leaf, i2p::data::FAMILY_REFERENCE_MAX,
+			[&] (std::string_view record)
 			{
-				m_SavedFamily = "-";
-				return SetFamily ({});
-			}
-			if (record.size () < 70 || !record.starts_with ("FAM1")) return false;
-			const auto delimiter = record.size () - 65;
-			const auto name = record.substr (4, delimiter - 4);
-			const auto pin = record.substr (delimiter + 1);
-			if (record[delimiter] != ':' || !i2p::data::IsLocalFamilyName (name)
-				|| pin.find_first_not_of ("0123456789abcdef") != pin.npos) return false;
-			// A stale enrollment remains removable after a key
-			// change. It cannot authorize a different certificate.
-			m_SavedFamily = name;
-			return SetFamily (m_SavedFamily, std::nullopt, pin);
-		});
+				if (delegated && record == i2p::data::FAMILY_REFERENCE_ABSENT)
+				{
+					m_SavedFamily = "-";
+					return SetFamily ({ });
+				}
+				if (record.size () < 70 || !record.starts_with ("FAM1")) return false;
+				const auto delimiter = record.size () - 65;
+				const auto name = record.substr (4, delimiter - 4);
+				const auto pin = record.substr (delimiter + 1);
+				if (record[delimiter] != ':' || !i2p::data::IsLocalFamilyName (name)
+					|| pin.find_first_not_of ("0123456789abcdef") != pin.npos)
+					return false;
+				// A stale enrollment remains removable after a key
+				// change. It cannot authorize a different certificate.
+				m_SavedFamily = name;
+				return SetFamily (m_SavedFamily, std::nullopt, pin);
+			});
 	}
-	catch (const std::runtime_error &) { return false; }
+	catch (const std::runtime_error &)
+	{
+		return false;
+	}
 }
 
 bool RouterContext::SaveFamily (std::string_view expected, std::string_view target)
 {
 	if (m_RouterSigner || expected.empty () || expected == target || SavedFamily () != expected
-		|| (target != "-" && !i2p::data::IsLocalFamilyName (target))) return false;
+		|| (target != "-" && !i2p::data::IsLocalFamilyName (target)))
+		return false;
 	std::string next (target), record;
 	if (target != "-")
 	{
 		if (!m_Keys.GetPublic ()) return false;
 		std::string pin;
-		if (i2p::data::CreateFamilySignature (next, GetIdentHash (), {}, &pin).empty () || pin.size () != 64)
+		if (i2p::data::CreateFamilySignature (next, GetIdentHash (), { }, &pin).empty () || pin.size () != 64)
 			return false;
 		record = "FAM1" + next + ":" + pin;
 	}
@@ -1368,15 +1381,16 @@ bool RouterContext::SaveFamily (std::string_view expected, std::string_view targ
 	{
 		if (!i2p::data::RemoveArtifact (kind, leaf)) return false;
 	}
-	else if (!i2p::data::WriteArtifact (kind, leaf,
-		{ reinterpret_cast<const uint8_t *> (record.data ()), record.size () })) return false;
+	else if (!i2p::data::WriteArtifact (
+				 kind, leaf, { reinterpret_cast<const uint8_t *> (record.data ()), record.size () }))
+		return false;
 	std::lock_guard lock (m_SavedFamilyMutex);
 	m_SavedFamily.swap (next);
 	return true;
 }
 
-bool RouterContext::SetFamily (const std::string & family, std::optional<std::string_view> expected,
-	std::string_view pin)
+bool RouterContext::SetFamily (
+	const std::string & family, std::optional<std::string_view> expected, std::string_view pin)
 {
 	std::string signature;
 	i2p::data::FamilyID id = 0;
@@ -1537,8 +1551,8 @@ void RouterContext::SetUnreachable (bool v4, bool v6)
 			if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
 #endif
 #endif
-			addressesUpdated |= PublishNTCP2AddressSnapshotLocked (
-				*addresses, port, false, v4, v6, false, ntcp2version);
+			addressesUpdated
+				|= PublishNTCP2AddressSnapshotLocked (*addresses, port, false, v4, v6, false, ntcp2version);
 		}
 		if (addressesUpdated) m_RouterInfo.InstallAddresses (std::move (addresses));
 	}
@@ -1569,8 +1583,7 @@ void RouterContext::SetReachable (bool v4, bool v6)
 		bool isSSU2Published;
 		i2p::config::GetOption ("ssu2.published", isSSU2Published);
 		for (auto & addr : *addresses)
-			if (addr && addr->ssu && isSSU2Published
-				&& ((allowV4 && addr->IsV4 ()) || (allowV6 && addr->IsV6 ())))
+			if (addr && addr->ssu && isSSU2Published && ((allowV4 && addr->IsV4 ()) || (allowV6 && addr->IsV6 ())))
 			{
 				addr->published = true;
 				UpdateSSU2AddressCapsIntroducer (addr, !m_IsFloodfill.load (std::memory_order_relaxed));
@@ -1962,10 +1975,11 @@ bool RouterContext::Load ()
 	auto loadTransport = [&]<typename Record> (Slot file, std::unique_ptr<Record> & installed)
 	{
 		auto record = std::make_unique<Record> ();
-		auto wipe = i2p::modern::ScopeExit ([&]
-		{
-			if (record) OPENSSL_cleanse (record.get (), sizeof (Record));
-		});
+		auto wipe = i2p::modern::ScopeExit (
+			[&]
+			{
+				if (record) OPENSSL_cleanse (record.get (), sizeof (Record));
+			});
 		const auto size = load (file, { reinterpret_cast<uint8_t *> (record.get ()), sizeof (Record) });
 		if (size)
 		{
@@ -1979,7 +1993,8 @@ bool RouterContext::Load ()
 			if (!size || CRYPTO_memcmp (installed.get (), record.get (), sizeof (Record)))
 				throw std::runtime_error ("Router: transport keys changed across restart");
 		}
-		else if (size) installed = std::move (record);
+		else if (size)
+			installed = std::move (record);
 	};
 	if (!m_RouterSigner)
 	{
@@ -1995,14 +2010,13 @@ bool RouterContext::Load ()
 			}
 			for (const auto file : { Slot::RouterInfo, Slot::NTCP2Keys, Slot::SSU2Keys })
 			{
-				if (load (file, {}))
-					throw std::runtime_error ("Router: missing identity in existing data directory");
+				if (load (file, { })) throw std::runtime_error ("Router: missing identity in existing data directory");
 			}
 			return false;
 		}
 		if (len == sizeof (i2p::data::Keys))
 		{
-			i2p::data::Keys legacy {};
+			i2p::data::Keys legacy { };
 			auto clear = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (&legacy, sizeof (legacy)); });
 			std::memcpy (&legacy, bytes.data (), sizeof (legacy));
 			m_Keys = legacy;
@@ -2040,10 +2054,11 @@ bool RouterContext::Load ()
 	// Both constructors verify the RouterInfo signature. Only a
 	// direct backend may open a pathname here.
 	std::optional<i2p::data::RouterInfo> routerInfo;
-	if (!reader) routerInfo.emplace (i2p::fs::DataDirPath (ROUTER_INFO));
+	if (!reader)
+		routerInfo.emplace (i2p::fs::DataDirPath (ROUTER_INFO));
 	else
 	{
-		std::array<uint8_t, i2p::data::MAX_RI_BUFFER_SIZE> bytes {};
+		std::array<uint8_t, i2p::data::MAX_RI_BUFFER_SIZE> bytes { };
 		const auto len = load (Slot::RouterInfo, bytes);
 		if (len) routerInfo.emplace (bytes.data (), len);
 	}
@@ -2052,13 +2067,14 @@ bool RouterContext::Load ()
 	const auto expected = oldIdentity ? oldIdentity : GetIdentity ();
 	// Read time evidence before rebuilding the descriptor, including
 	// when the signer owns the key. Never trust a file mtime.
-	if (routerInfo && !routerInfo->IsUnreachable () && routerInfo->GetIdentity () && expected &&
-		routerInfo->GetIdentHash () == expected->GetIdentHash ())
+	if (routerInfo && !routerInfo->IsUnreachable () && routerInfo->GetIdentity () && expected
+		&& routerInfo->GetIdentHash () == expected->GetIdentHash ())
 		m_PreviousPublicationMs.store (routerInfo->GetTimestamp ());
 	auto restore = [&] () -> bool
 	{
 		if (m_RouterSigner || !routerInfo || !expected || routerInfo->IsUnreachable () || !routerInfo->GetIdentity ()
-			|| routerInfo->GetIdentHash () != expected->GetIdentHash ()) return false;
+			|| routerInfo->GetIdentHash () != expected->GetIdentHash ())
+			return false;
 		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 		m_RouterInfo.SetRouterIdentity (expected);
 		if (!m_RouterInfo.Update (routerInfo->GetBuffer (), routerInfo->GetBufferLen ())) return false;
@@ -2262,8 +2278,8 @@ void RouterContext::PostDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg)
 		m_PublishExcluded.clear ();
 		auto acknowledged = std::exchange (m_PublishAttempt, nullptr);
 		SchedulePublish ();
-		if (!m_VerifiedStartup && m_VerifyTimer && acknowledged->snapshot &&
-			GetUptime () < 90 * 60 && !IsHidden () && !IsLimitedConnectivity ())
+		if (!m_VerifiedStartup && m_VerifyTimer && acknowledged->snapshot && GetUptime () < 90 * 60 && !IsHidden ()
+			&& !IsLimitedConnectivity ())
 		{
 			m_Verification = std::move (acknowledged);
 			m_VerifyPending.store (true);
@@ -2518,8 +2534,8 @@ uint64_t RouterContext::Publish ()
 
 RouterContext::PublicationStats RouterContext::GetPublicationStats () const
 {
-	return { m_Acknowledged.load (), m_Verified.load (), m_VerifyUnavailable.load (),
-		m_VerifyTimeouts.load (), m_VerifyResends.load (), m_VerifyPending.load () };
+	return { m_Acknowledged.load (), m_Verified.load (), m_VerifyUnavailable.load (), m_VerifyTimeouts.load (),
+		m_VerifyResends.load (), m_VerifyPending.load () };
 }
 
 void RouterContext::RetireVerification ()
@@ -2533,12 +2549,12 @@ void RouterContext::ScheduleVerification (std::chrono::milliseconds delay)
 {
 	m_VerifyTimer->expires_after (delay);
 	std::weak_ptr<PublishAttempt> authority = m_Verification;
-	m_VerifyTimer->async_wait ([authority] (const boost::system::error_code & ec)
-	{
-		if (!ec)
-			if (auto attempt = authority.lock ())
-				attempt->owner.VerifyPublication (attempt);
-	});
+	m_VerifyTimer->async_wait (
+		[authority] (const boost::system::error_code & ec)
+		{
+			if (!ec)
+				if (auto attempt = authority.lock ()) attempt->owner.VerifyPublication (attempt);
+		});
 }
 
 void RouterContext::VerifyPublication (const std::shared_ptr<PublishAttempt> & attempt)
@@ -2546,9 +2562,9 @@ void RouterContext::VerifyPublication (const std::shared_ptr<PublishAttempt> & a
 	if (m_Verification != attempt || !m_Service.Load ()) return;
 	// A rebuild can replace the signed bytes in the same millisecond.
 	const auto current = CopyRouterInfoBuffer ();
-	if (!current || !attempt->snapshot || current->GetBufferLen () != attempt->snapshot->GetBufferLen () ||
-		std::memcmp (current->data (), attempt->snapshot->GetBuffer (), current->GetBufferLen ()) ||
-		IsHidden () || IsLimitedConnectivity () || !transport::transports.IsOnline ())
+	if (!current || !attempt->snapshot || current->GetBufferLen () != attempt->snapshot->GetBufferLen ()
+		|| std::memcmp (current->data (), attempt->snapshot->GetBuffer (), current->GetBufferLen ()) || IsHidden ()
+		|| IsLimitedConnectivity () || !transport::transports.IsOnline ())
 	{
 		RetireVerification ();
 		return;
@@ -2568,8 +2584,10 @@ void RouterContext::VerifyPublication (const std::shared_ptr<PublishAttempt> & a
 			if (SendVerification (*attempt, true)) ++m_VerifyResends;
 		}
 	}
-	else if (SendVerification (*attempt, false)) return;
-	else ++m_VerifyUnavailable;
+	else if (SendVerification (*attempt, false))
+		return;
+	else
+		++m_VerifyUnavailable;
 	RetireVerification ();
 }
 
@@ -2618,33 +2636,34 @@ void RouterContext::ObservePublication (const I2NPMessage & message)
 	// evidence to the requested tunnel, signed identity and window.
 	// NetDb borrows no attempt, timer or router executor.
 	const auto receipt = m_Receipt.Load ();
-	if (!receipt || !message.from || message.fromClove || message.from != receipt->path.lock () ||
-		receipt->observed.load () || std::chrono::steady_clock::now () >= receipt->deadline) return;
+	if (!receipt || !message.from || message.fromClove || message.from != receipt->path.lock ()
+		|| receipt->observed.load () || std::chrono::steady_clock::now () >= receipt->deadline)
+		return;
 	const auto len = message.GetPayloadLength ();
 	const auto * buf = message.GetPayload ();
-	if (len < DATABASE_STORE_HEADER_SIZE + 2 ||
-		(buf[DATABASE_STORE_TYPE_OFFSET] & DATABASE_STORE_TYPE_MASK) ||
-		bufbe32toh (buf + DATABASE_STORE_REPLY_TOKEN_OFFSET) ||
-		data::IdentHash (buf + DATABASE_STORE_KEY_OFFSET) != receipt->snapshot->GetIdentHash ()) return;
+	if (len < DATABASE_STORE_HEADER_SIZE + 2 || (buf[DATABASE_STORE_TYPE_OFFSET] & DATABASE_STORE_TYPE_MASK)
+		|| bufbe32toh (buf + DATABASE_STORE_REPLY_TOKEN_OFFSET)
+		|| data::IdentHash (buf + DATABASE_STORE_KEY_OFFSET) != receipt->snapshot->GetIdentHash ())
+		return;
 	const size_t size = bufbe16toh (buf + DATABASE_STORE_HEADER_SIZE);
 	if (!size || size > data::MAX_RI_BUFFER_SIZE || size != len - DATABASE_STORE_HEADER_SIZE - 2) return;
 	uint8_t raw[data::MAX_RI_BUFFER_SIZE];
 	data::GzipInflator inflator;
 	size_t bytes = 0;
-	if (!inflator.InflateChecked (buf + DATABASE_STORE_HEADER_SIZE + 2, size, raw, sizeof (raw), bytes)
-		|| !bytes) return;
+	if (!inflator.InflateChecked (buf + DATABASE_STORE_HEADER_SIZE + 2, size, raw, sizeof (raw), bytes) || !bytes)
+		return;
 	const auto identitySize = receipt->snapshot->GetRouterIdentity ()->GetFullLen ();
 	if (bytes <= identitySize || std::memcmp (raw, receipt->snapshot->GetBuffer (), identitySize)) return;
 	const data::RouterInfo candidate (raw, bytes);
-	if (candidate.IsUnreachable () || !candidate.GetRouterIdentity () ||
-		candidate.GetIdentHash () != receipt->snapshot->GetIdentHash () ||
-		candidate.GetTimestamp () < receipt->snapshot->GetTimestamp () ||
-		candidate.GetTimestamp () > util::GetMillisecondsSinceEpoch () + 2 * 60 * 1000) return;
-	if (candidate.GetTimestamp () == receipt->snapshot->GetTimestamp () &&
-		(bytes != receipt->snapshot->GetBufferLen () ||
-			std::memcmp (raw, receipt->snapshot->GetBuffer (), bytes))) return;
-	if (std::chrono::steady_clock::now () < receipt->deadline)
-		receipt->observed.store (true);
+	if (candidate.IsUnreachable () || !candidate.GetRouterIdentity ()
+		|| candidate.GetIdentHash () != receipt->snapshot->GetIdentHash ()
+		|| candidate.GetTimestamp () < receipt->snapshot->GetTimestamp ()
+		|| candidate.GetTimestamp () > util::GetMillisecondsSinceEpoch () + 2 * 60 * 1000)
+		return;
+	if (candidate.GetTimestamp () == receipt->snapshot->GetTimestamp ()
+		&& (bytes != receipt->snapshot->GetBufferLen () || std::memcmp (raw, receipt->snapshot->GetBuffer (), bytes)))
+		return;
+	if (std::chrono::steady_clock::now () < receipt->deadline) receipt->observed.store (true);
 }
 
 std::function<void ()> RouterContext::MakePublishDrop () const
@@ -2667,10 +2686,11 @@ void RouterContext::SchedulePublishResend (uint64_t publishConfirmationTimeout)
 		m_PublishTimer->cancel ();
 		m_PublishTimer->expires_after (std::chrono::milliseconds (publishConfirmationTimeout));
 		const std::weak_ptr<PublishAttempt> attempt = m_PublishAttempt;
-		m_PublishTimer->async_wait ([attempt] (const boost::system::error_code & error)
-		{
-			if (!error) RetryPublish (attempt);
-		});
+		m_PublishTimer->async_wait (
+			[attempt] (const boost::system::error_code & error)
+			{
+				if (!error) RetryPublish (attempt);
+			});
 	}
 	else
 		LogPrint (eLogError, "Router: Publish timer is NULL");

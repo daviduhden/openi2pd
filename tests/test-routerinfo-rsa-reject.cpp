@@ -200,8 +200,8 @@ int main ()
 	// this raw RouterInfo fast-path signature requires the explicit
 	// RawDigest mode.
 	assert (!identity.Verify (buffer.data (), signedLen, buffer.data () + signedLen));
-	assert (identity.Verify (buffer.data (), signedLen, buffer.data () + signedLen,
-		i2p::crypto::RSASignatureMode::RawDigest));
+	assert (identity.Verify (
+		buffer.data (), signedLen, buffer.data () + signedLen, i2p::crypto::RSASignatureMode::RawDigest));
 
 	{
 		RouterInfo router (buffer.data (), buffer.size ());

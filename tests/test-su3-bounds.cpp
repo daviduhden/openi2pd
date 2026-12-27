@@ -140,12 +140,12 @@ TrustFixtureCertificate CreateTrustFixtureCertificate (const std::vector<std::st
 	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
 	assert (name);
 	for (const auto & cn : commonNames)
-		assert (X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC,
-					reinterpret_cast<const unsigned char *> (cn.c_str ()), -1, -1, 0)
+		assert (X509_NAME_add_entry_by_txt (
+					name.get (), "CN", MBSTRING_ASC, reinterpret_cast<const unsigned char *> (cn.c_str ()), -1, -1, 0)
 			== 1);
 	if (withOrganization)
-		assert (X509_NAME_add_entry_by_txt (name.get (), "O", MBSTRING_ASC,
-					reinterpret_cast<const unsigned char *> ("fixture"), -1, -1, 0)
+		assert (X509_NAME_add_entry_by_txt (
+					name.get (), "O", MBSTRING_ASC, reinterpret_cast<const unsigned char *> ("fixture"), -1, -1, 0)
 			== 1);
 	assert (X509_set_subject_name (result.cert.get (), name.get ()) == 1);
 	assert (X509_set_issuer_name (result.cert.get (), name.get ()) == 1);
@@ -185,8 +185,7 @@ std::vector<uint8_t> BuildSignedTestBundle (EVP_PKEY * key, const std::string & 
 	bytes.insert (bytes.end (), content, content + sizeof (content));
 	std::array<uint8_t, 64> digest { };
 	unsigned int digestLength = 0;
-	assert (EVP_Digest (bytes.data (), bytes.size (), digest.data (), &digestLength, EVP_sha512 (), nullptr)
-		== 1);
+	assert (EVP_Digest (bytes.data (), bytes.size (), digest.data (), &digestLength, EVP_sha512 (), nullptr) == 1);
 	assert (digestLength == digest.size ());
 	std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> ctx (EVP_MD_CTX_new (), EVP_MD_CTX_free);
 	assert (ctx && EVP_DigestSignInit (ctx.get (), nullptr, nullptr, nullptr, key) == 1);
@@ -206,8 +205,8 @@ std::string BundleDocument (const std::vector<uint8_t> & bytes)
 // Generate an ephemeral signer. Only its public certificate and
 // the signed fixture reach disk. A truncated ZIP header witnesses
 // entry into the extractor independently of netDb admission.
-void TestMandatorySignature (const std::filesystem::path & directory,
-	uint16_t type = 7, int curve = NID_undef, uint16_t width = 32, const EVP_MD * md = nullptr)
+void TestMandatorySignature (const std::filesystem::path & directory, uint16_t type = 7, int curve = NID_undef,
+	uint16_t width = 32, const EVP_MD * md = nullptr)
 {
 	const auto previous = i2p::fs::GetCertsDir ();
 	auto restore = i2p::modern::ScopeExit ([&] { i2p::fs::SetCertsDir (previous); });
@@ -313,7 +312,7 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 		assert (!router.SaveFamily ("-", "team"));
 		assert (router.SaveFamily ("team", "-") && !std::filesystem::exists (home / "family-membership-v1"));
 		assert (router.RestoreFamily ("", false) && router.SavedFamily () == "-");
-		assert (router.SetFamily ("team", std::string_view {}));
+		assert (router.SetFamily ("team", std::string_view { }));
 		assert (router.GetFamily () == "team");
 		i2p::data::Families loaded;
 		loaded.LoadCertificates ();
@@ -323,8 +322,8 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 		assert (EVP_PKEY_keygen (generator.get (), &otherRaw) == 1);
 		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> otherKey (otherRaw, EVP_PKEY_free);
 		assert (loaded.MatchingAnchor ("team", otherKey.get ()).empty ());
-		assert (loaded.VerifyFamily ("team", router.GetIdentity ()->GetIdentHash (),
-			router.GetRouterInfoProperty ("family.sig")));
+		assert (loaded.VerifyFamily (
+			"team", router.GetIdentity ()->GetIdentHash (), router.GetRouterInfoProperty ("family.sig")));
 		const auto previousBody = router.GetRouterInfo ().GetSharedBuffer ();
 		assert (previousBody);
 		assert (!router.SetFamily ("", "stale"));
@@ -366,7 +365,7 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	if (md)
 	{
 		// Sign the original message to detect double hashing.
-		unsigned char der[160] {};
+		unsigned char der[160] { };
 		size_t used = sizeof (der);
 		assert (EVP_DigestSign (ctx.get (), der, &used, bytes.data (), offset) == 1);
 		const unsigned char * cursor = der;
@@ -388,43 +387,43 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	const auto document = [&] { return std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()); };
 	reader.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
 	// A valid signature reaches the intentionally truncated ZIP.
-	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "protocol");
+	assert (reader.ImportLocal (ReseedSource::Document, document (), { }).error == "protocol");
 	// Only authenticated input may reach the installed verifier.
 	// Losing it cannot silently retry the ZIP in the caller.
 	struct Unavailable final : i2p::data::ReseedVerifier
 	{
 		int calls = 0;
 		std::optional<i2p::data::ReseedBatch> Extract (std::string_view identity, std::span<const uint8_t> der,
-			std::string_view payload, std::span<const uint8_t> sig, bool fresh,
-			const std::stop_token &) override
+			std::string_view payload, std::span<const uint8_t> sig, bool fresh, const std::stop_token &) override
 		{
 			assert (identity == "fixture" && !der.empty () && !payload.empty () && !sig.empty () && fresh);
 			++calls;
-			return {};
+			return { };
 		}
 	};
 	auto unavailable = std::make_shared<Unavailable> ();
 	i2p::data::Reseeder isolated (unavailable);
 	isolated.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
 	assert (isolated.LoadCertificates () == 1);
-	assert (isolated.ImportLocal (ReseedSource::Document, document (), {}).error == "verifier");
+	assert (isolated.ImportLocal (ReseedSource::Document, document (), { }).error == "verifier");
 	assert (isolated.ReadZIPFile (valid.c_str ()).error == "signature");
 	assert (unavailable->calls == 1);
-	assert (reader.ImportLocal (ReseedSource::Configured, document (), {}).error == "bounds");
-	assert (reader.ImportLocal (ReseedSource::Document, std::string (i2p::data::MAX_LOCAL_RESEED_BYTES + 1, 'x'),
-		{}).error == "bounds");
+	assert (reader.ImportLocal (ReseedSource::Configured, document (), { }).error == "bounds");
+	assert (
+		reader.ImportLocal (ReseedSource::Document, std::string (i2p::data::MAX_LOCAL_RESEED_BYTES + 1, 'x'), { }).error
+		== "bounds");
 	std::stop_source cancellation;
 	cancellation.request_stop ();
 	assert (reader.ImportLocal (ReseedSource::Document, document (), cancellation.get_token ()).cancelled);
 	reader.SetClockForTesting ([] { return uint64_t { 1703000000000ULL }; });
-	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "stale bundle");
+	assert (reader.ImportLocal (ReseedSource::Document, document (), { }).error == "stale bundle");
 	reader.SetClockForTesting ([] { return uint64_t { 1699999699000ULL }; });
-	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "stale bundle");
+	assert (reader.ImportLocal (ReseedSource::Document, document (), { }).error == "stale bundle");
 	reader.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
 	bytes.at (offset) ^= 1;
 	const auto invalid = WriteCase (directory, "bad-signature.su3", bytes);
-	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "signature");
-	assert (isolated.ImportLocal (ReseedSource::Document, document (), {}).error == "signature");
+	assert (reader.ImportLocal (ReseedSource::Document, document (), { }).error == "signature");
+	assert (isolated.ImportLocal (ReseedSource::Document, document (), { }).error == "signature");
 	assert (unavailable->calls == 1);
 	bytes.at (offset) ^= 1;
 	bytes.at (offset - 1) ^= 1;
@@ -461,15 +460,13 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	{
 		std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> other (X509_NAME_new (), X509_NAME_free);
 		constexpr unsigned char otherIssuer[] = "other-authority";
-		assert (other
-			&& X509_NAME_add_entry_by_txt (other.get (), "CN", MBSTRING_ASC, otherIssuer, -1, -1, 0) == 1);
+		assert (other && X509_NAME_add_entry_by_txt (other.get (), "CN", MBSTRING_ASC, otherIssuer, -1, -1, 0) == 1);
 		std::unique_ptr<X509_CRL, decltype (&X509_CRL_free)> wrong (X509_CRL_new (), X509_CRL_free);
 		assert (wrong && X509_CRL_set_issuer_name (wrong.get (), other.get ()) == 1);
 		assert (X509_CRL_set1_lastUpdate (wrong.get (), X509_getm_notBefore (cert.get ())) == 1);
 		assert (X509_CRL_set1_nextUpdate (wrong.get (), X509_getm_notAfter (cert.get ())) == 1);
 		auto otherEntry = X509_REVOKED_new ();
-		assert (otherEntry
-			&& X509_REVOKED_set_serialNumber (otherEntry, X509_get_serialNumber (cert.get ())) == 1);
+		assert (otherEntry && X509_REVOKED_set_serialNumber (otherEntry, X509_get_serialNumber (cert.get ())) == 1);
 		assert (X509_REVOKED_set_revocationDate (otherEntry, X509_getm_notBefore (cert.get ())) == 1);
 		assert (X509_CRL_add0_revoked (wrong.get (), otherEntry) == 1);
 		assert (X509_CRL_sign (wrong.get (), key.get (), md) > 0);
@@ -538,7 +535,7 @@ void TestTrustValidityPolicy (const std::filesystem::path & directory)
 		assert (inventory.revoked == 0 && inventory.warnings == 0);
 		assert (inventory.entries.size () == 1 && inventory.entries.front ().current);
 		assert (inventory.entries.front ().fingerprint.size () == 64);
-		assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "protocol");
+		assert (reseeder.ImportLocal (ReseedSource::Document, document, { }).error == "protocol");
 	}
 
 	// Expired and not-yet-valid anchors are still observed by the
@@ -559,7 +556,7 @@ void TestTrustValidityPolicy (const std::filesystem::path & directory)
 		assert (inventory.entries.size () == 1 && !inventory.entries.front ().current);
 		assert (inventory.entries.front ().fingerprint.size () == 64);
 		assert (std::filesystem::exists (path));
-		assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "signature");
+		assert (reseeder.ImportLocal (ReseedSource::Document, document, { }).error == "signature");
 	};
 	checkOutsideWindow ("expired", -7200, -3600);
 	checkOutsideWindow ("not-yet-valid", 3600, 7200);
@@ -580,13 +577,12 @@ void TestTrustValidityPolicy (const std::filesystem::path & directory)
 			const auto * start = X509_get0_notBefore (fixture.cert.get ());
 			const auto * end = X509_get0_notAfter (fixture.cert.get ());
 			const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (4);
-			while (i2p::crypto::X509TimeWindow (start, end)
-				&& std::chrono::steady_clock::now () < deadline)
+			while (i2p::crypto::X509TimeWindow (start, end) && std::chrono::steady_clock::now () < deadline)
 				std::this_thread::sleep_for (std::chrono::milliseconds (10));
 			assert (!i2p::crypto::X509TimeWindow (start, end));
 			const auto inventory = reseeder.GetTrustInventory ();
 			assert (inventory.complete && inventory.loaded == 1);
-			assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "signature");
+			assert (reseeder.ImportLocal (ReseedSource::Document, document, { }).error == "signature");
 			exercised = true;
 		}
 		assert (exercised);
@@ -596,7 +592,7 @@ void TestTrustValidityPolicy (const std::filesystem::path & directory)
 	// without deleting operator files.
 	{
 		const auto signers = selectTrust ("malformed-cn");
-		auto noCn = CreateTrustFixtureCertificate ({}, true, -60, 3600);
+		auto noCn = CreateTrustFixtureCertificate ({ }, true, -60, 3600);
 		WritePemCertificate (signers / "no-cn.crt", noCn.cert.get ());
 		auto duplicateCn = CreateTrustFixtureCertificate ({ "first", "second" }, false, -60, 3600);
 		WritePemCertificate (signers / "duplicate-cn.crt", duplicateCn.cert.get ());
@@ -637,8 +633,7 @@ void TestTrustValidityPolicy (const std::filesystem::path & directory)
 		auto fixture = CreateTrustFixtureCertificate ({ "fixture" }, false, -60, 3600);
 		WritePemCertificate (signers / "fixture.crt", fixture.cert.get ());
 		std::unique_ptr<X509_CRL, decltype (&X509_CRL_free)> list (X509_CRL_new (), X509_CRL_free);
-		assert (list
-			&& X509_CRL_set_issuer_name (list.get (), X509_get_subject_name (fixture.cert.get ())) == 1);
+		assert (list && X509_CRL_set_issuer_name (list.get (), X509_get_subject_name (fixture.cert.get ())) == 1);
 		const auto now = std::time (nullptr);
 		std::unique_ptr<ASN1_TIME, decltype (&ASN1_TIME_free)> last (
 			ASN1_TIME_set (nullptr, now - 7200), ASN1_TIME_free);
@@ -656,7 +651,7 @@ void TestTrustValidityPolicy (const std::filesystem::path & directory)
 		assert (!inventory.complete && inventory.loaded == 0);
 		assert (std::filesystem::exists (signers / "fixture.crt"));
 		assert (std::filesystem::exists (signers / "expired.crl"));
-		assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "signature");
+		assert (reseeder.ImportLocal (ReseedSource::Document, document, { }).error == "signature");
 	}
 }
 
@@ -708,31 +703,28 @@ void TestMandatoryRsaSignature (const std::filesystem::path & directory)
 	bytes.resize (56, 0);
 	bytes.insert (bytes.end (), signer, signer + sizeof (signer) - 1);
 	bytes.insert (bytes.end (), { 'P', 'K', 3, 4 });
-	std::array<uint8_t, 32> digest {};
+	std::array<uint8_t, 32> digest { };
 	unsigned int digestLength = 0;
 	assert (EVP_Digest (bytes.data (), bytes.size (), digest.data (), &digestLength, EVP_sha256 (), nullptr) == 1);
 	assert (digestLength == digest.size ());
 	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> signerContext (
 		EVP_PKEY_CTX_new (key.get (), nullptr), EVP_PKEY_CTX_free);
-	std::array<uint8_t, 256> signature {};
+	std::array<uint8_t, 256> signature { };
 	size_t signatureLength = signature.size ();
 	assert (signerContext && EVP_PKEY_sign_init (signerContext.get ()) == 1
 		&& EVP_PKEY_CTX_set_rsa_padding (signerContext.get (), RSA_PKCS1_PADDING) > 0
-		&& EVP_PKEY_sign (signerContext.get (), signature.data (), &signatureLength, digest.data (),
-			   digestLength)
-			== 1
+		&& EVP_PKEY_sign (signerContext.get (), signature.data (), &signatureLength, digest.data (), digestLength) == 1
 		&& signatureLength == signature.size ());
 	bytes.insert (bytes.end (), signature.begin (), signature.end ());
 
 	i2p::data::Reseeder reader;
 	assert (reader.LoadCertificates () == 1);
 	reader.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
-	const auto document
-		= std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
-	assert (reader.ImportLocal (ReseedSource::Document, document, {}).error == "protocol");
+	const auto document = std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+	assert (reader.ImportLocal (ReseedSource::Document, document, { }).error == "protocol");
 	std::string altered = document;
 	altered.back () ^= 1;
-	assert (reader.ImportLocal (ReseedSource::Document, std::move (altered), {}).error == "signature");
+	assert (reader.ImportLocal (ReseedSource::Document, std::move (altered), { }).error == "signature");
 }
 
 static void CheckTimeWindow ()
@@ -769,8 +761,8 @@ void TestBundledReseedAnchor (const char * path, const char * expectedSerial, co
 	BIO * raw = BIO_new_file (path, "rb");
 	assert (raw);
 	std::unique_ptr<BIO, decltype (&BIO_free)> bio (raw, BIO_free);
-	std::unique_ptr<X509, decltype (&X509_free)> cert (PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr),
-		X509_free);
+	std::unique_ptr<X509, decltype (&X509_free)> cert (
+		PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr), X509_free);
 	assert (cert);
 	const ASN1_INTEGER * serial = X509_get_serialNumber (cert.get ());
 	std::unique_ptr<BIGNUM, decltype (&BN_free)> number (ASN1_INTEGER_to_BN (serial, nullptr), BN_free);
@@ -792,10 +784,9 @@ void TestBundledReseedAnchor (const char * path, const char * expectedSerial, co
 int main ()
 {
 	CheckTimeWindow ();
-	TestBundledReseedAnchor (I2PD_TEST_RESEED_TIDEPEERS_CERT, "4C6BCE5AD82673D643B1BE271FC1BAD1",
-		"operator@tidepeers.org");
-	TestBundledReseedAnchor (I2PD_TEST_RESEED_CREATIVECOWPAT_CERT, "2324573B7F2FDF93A6",
-		"creativecowpat@mail.i2p");
+	TestBundledReseedAnchor (
+		I2PD_TEST_RESEED_TIDEPEERS_CERT, "4C6BCE5AD82673D643B1BE271FC1BAD1", "operator@tidepeers.org");
+	TestBundledReseedAnchor (I2PD_TEST_RESEED_CREATIVECOWPAT_CERT, "2324573B7F2FDF93A6", "creativecowpat@mail.i2p");
 	// A per-run directory name keeps two concurrent CTest workers (or a
 	// leftover fixture from an aborted run) from sharing this tree; the
 	// fixed name is what the openi2pd-fixed-tmp resource lock exists for.

@@ -83,15 +83,14 @@ int main ()
 	assert (ResolveReseedRedirect (base, "HTTPS://other.invalid", https) == "https://other.invalid/" && https);
 	assert (ResolveReseedRedirect (base, "//other.invalid/x", https) == "https://other.invalid/x" && https);
 	assert (ResolveReseedRedirect (base, "/next.su3", https) == "https://reseed.example.invalid/next.su3" && https);
-	assert (ResolveReseedRedirect (base, "next.su3", https)
-		== "https://reseed.example.invalid/dir/next.su3" && https);
-	assert (ResolveReseedRedirect (base, "?x=1", https)
-		== "https://reseed.example.invalid/dir/i2pseeds.su3?x=1"
-		&& https);
+	assert (ResolveReseedRedirect (base, "next.su3", https) == "https://reseed.example.invalid/dir/next.su3" && https);
+	assert (
+		ResolveReseedRedirect (base, "?x=1", https) == "https://reseed.example.invalid/dir/i2pseeds.su3?x=1" && https);
 	assert (ResolveReseedRedirect (base, "https://other.invalid/x#frag", https) == "https://other.invalid/x");
 	assert (ResolveReseedRedirect (base, "HTTP://mesh.invalid/x", https) == "http://mesh.invalid/x" && !https);
 	https = true;
-	assert (ResolveReseedRedirect ("http://mesh.invalid/base/", "/next", https) == "http://mesh.invalid/next" && !https);
+	assert (
+		ResolveReseedRedirect ("http://mesh.invalid/base/", "/next", https) == "http://mesh.invalid/next" && !https);
 	assert (ResolveReseedRedirect (base, "https://user:pass@other.invalid/x", https).empty ());
 	assert (ResolveReseedRedirect (base, "ftp://other.invalid/x", https).empty ());
 	assert (ResolveReseedRedirect (base, "https://other.invalid/a b", https).empty ());

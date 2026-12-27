@@ -116,7 +116,7 @@ int main ()
 	{
 		NetDb local;
 		local.SetReseedTestHooks (hooks);
-		assert (!local.RequestLocalReseed (ReseedSource::Document, {}));
+		assert (!local.RequestLocalReseed (ReseedSource::Document, { }));
 		assert (!local.RequestLocalReseed (ReseedSource::Inbox, "other"));
 		assert (local.RequestLocalReseed (ReseedSource::Document, "bad"));
 		assert (WaitFor ([&] { return !local.IsReseeding (); }, std::chrono::seconds (2)));
@@ -176,7 +176,7 @@ int main ()
 	}
 	assert (database.IsReseeding ());
 	assert (!database.RequestReseed ());
-	assert (!database.RequestLocalReseed (ReseedSource::Inbox, {}));
+	assert (!database.RequestLocalReseed (ReseedSource::Inbox, { }));
 	{
 		const auto state = database.GetReseedState ();
 		assert (state.phase == ReseedPhase::Running);
