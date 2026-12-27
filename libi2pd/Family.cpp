@@ -300,7 +300,8 @@ namespace data
 		PkeyPtr pkey (nullptr, EVP_PKEY_free);
 		try
 		{
-			const auto leaf = std::string ("family") + i2p::fs::dirSep + family + ".key";
+			// Private input selectors use '/' even on Windows.
+			const auto leaf = "family/" + family + ".key";
 			pkey = i2p::fs::ReadPrivateLeaf (leaf.c_str (), 16384, [] (std::string_view key)
 				{
 					BioPtr bio (BIO_new_mem_buf (key.data (), static_cast<int> (key.size ())), BIO_free);

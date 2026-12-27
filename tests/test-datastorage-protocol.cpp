@@ -194,6 +194,7 @@ int main ()
 			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024,
 			1024 * 1024, 1024 * 1024, 64 * 1024 };
 		assert (!i2p::data::ClassifyPrivateInput ("../family-membership-v1").kind);
+		assert (!i2p::data::ClassifyPrivateInput ("family\\member.key").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../traffic-history-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../i2pcontrol.passwd").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../router.blindcache.dat").kind);
