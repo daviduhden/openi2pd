@@ -908,8 +908,22 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	zeroDate.date = 0;
 	assert (source.AddOrUpdate (zeroDate));
 
+	// A new update with date zero takes the current time. Only the
+	// persisted format treats zero as a literal creation timestamp.
+	auto serializeWithZeroDate = [&zeroDate] (const BlindCache & cache,
+		SecureBytes & output)
+	{
+		auto snapshot = cache.CapturePersistedSnapshot ();
+		for (auto & entry : snapshot.entries)
+			if (entry.unblindedKey == zeroDate.unblindedKey)
+			{
+				assert (entry.date != 0);
+				entry.date = 0;
+			}
+		assert (cache.SerializePersisted (snapshot, output));
+	};
 	SecureBytes serialized;
-	assert (source.SerializePersisted (serialized));
+	serializeWithZeroDate (source, serialized);
 	const std::string text = SerializedView (serialized);
 	assert (text.size () <= BlindCache::PERSISTED_MAX_FILE_SIZE);
 	const size_t firstNewline = text.find ('\n');
@@ -947,7 +961,7 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	assert (reordered.AddOrUpdate (zeroDate));
 	assert (reordered.AddOrUpdate (rich));
 	SecureBytes second;
-	assert (reordered.SerializePersisted (second));
+	serializeWithZeroDate (reordered, second);
 	assert (second.as_string_view () == serialized.as_string_view ());
 
 	// Timestamp 0 is explicit; an unsecreted entry has empty optional
@@ -1029,6 +1043,9 @@ void TestPersistedCodecFormatAndRoundTrip ()
 	assert (!loadedZero->secretRequired && loadedZero->secret.empty ());
 	assert (loadedZero->date == 0 && loadedZero->expiration == 0);
 	assert (!loadedZero->blindedStoreHash.IsZero ());
+	SecureBytes roundTrip;
+	assert (loaded.SerializePersisted (roundTrip));
+	assert (roundTrip.as_string_view () == serialized.as_string_view ());
 
 	assert (!loaded.GetBySigningKey (c.type, Span (c.publicKey)));
 
