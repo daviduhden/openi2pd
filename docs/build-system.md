@@ -493,7 +493,7 @@ service/sandbox files and validation notes are in
   Arch/Artix packages may enable it or install the source profiles directly.
   Loading and enforcing the profiles remain pending manual CI and real-host
   validation.
-- The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds v4.1.0
+- The Linux-only Homebrew tap `daviduhden/homebrew-openi2pd` builds v4.2.0
   from the release source asset with CMake/Ninja, Homebrew Boost (including
   JSON/URL), OpenSSL, MiniUPnPc, ncurses, `zlib-ng-compat` and Perl, and keeps
   configuration/state under the Homebrew prefix rather than the Cellar. It is
@@ -501,8 +501,8 @@ service/sandbox files and validation notes are in
   run `51614061005` on `79cf34a95` validated the formula metadata, style,
   strict audit, source install and test by building the formula's published
   v4.1.0 release source archive, not the current-tree source revision.
-  Current-tree source builds and optional bottle workflow remain **Pending CI
-  compilation** and **Pending CI tests**.
+  Run `52099468814` validated the updated formula against the published
+  4.2.0 source on Linux x86_64 and ARM64. Bottle checks remain separate.
 - The Windows helper builds with CMake/Ninja; the Windows XP path was removed.
 - Build/test/package CI workflows use Ninja explicitly and remain
   **manual-only** (`workflow_dispatch`, with `workflow_call` only in dedicated

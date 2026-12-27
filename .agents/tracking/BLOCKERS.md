@@ -8,8 +8,7 @@ and license details.
 | Owner | Dependency | Evidence required to unblock |
 |---|---|---|
 | REL-420 | Managed CodeQL accepted for 4.2.0 only on December 27 | Recheck read-only against the correct fork and follow [Git policy](../workflows/GIT-POLICY.md). Never change repository settings as a workaround. |
-| Release validation | Final main SHA needs fresh evidence | Manual dispatch is authorized for this campaign only. Verify a published candidate before dispatch. |
-| Distribution | Signing and platform-specific checks | Confirm protected Android signer identity, installer upgrades, Homebrew ARM64 and package artifacts against one revision. |
+| Distribution | Optional platform coverage | Booted Fedora Atomic, installer upgrades and device migration need separate evidence. See [4.2.0](../../docs/releases/4.2.0.md#release-evidence) for the signed APK and package scope. |
 
 Review the [validation register](PENDING-VALIDATIONS.md) for individual
 jobs. A blocked publication does not prevent independent static work.

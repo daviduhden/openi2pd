@@ -7,7 +7,7 @@ openi2pd: pending manual validation campaign.
 
 # Pending validations
 
-## DOC-SPLIT
+## DOC-SPLIT (historical prepublication status)
 
 Local implementation through 99235842d. Include these checks in the
 release matrix on the final published revision.
@@ -21,22 +21,20 @@ release matrix on the final published revision.
 
 ## REL-420
 
-Manual dispatch is authorized for the current 4.2.0 campaign only.
-The SHA below identifies the implementation before tracking edits.
-Use the final published main SHA for
-every [required workflow](../../docs/releases/RELEASE-CHECKLIST.md).
-Managed CodeQL is authorized for this campaign only.
+The [4.2.0 release evidence](../../docs/releases/4.2.0.md#release-evidence)
+supersedes prepublication requests for the scenarios covered below.
+The managed CodeQL exception was limited to the release campaign.
 
 | ID | Component | SHA | Workflow | Platform | Priority | Reason | State |
 |---|---|---|---|---|---|---|---|
-| REL-420 | Full release | 689ff64e964d987f42127896873c90c763d15a40 | All 18 checklist workflows | All maintained targets | P0 | Published SHA required | REVALIDATION_REQUIRED |
-| REL-420-INT | Mixed exchange | 689ff64e964d987f42127896873c90c763d15a40 | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | REVALIDATION_REQUIRED |
-| REL-420-APK | Production signing | 689ff64e964d987f42127896873c90c763d15a40 | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | REVALIDATION_REQUIRED |
-| REL-420-UPGRADE | Daemon recovery | 689ff64e964d987f42127896873c90c763d15a40 | release-preparation.yml | Linux | P0 | Verify baseline keys and applied bandwidth after two candidate starts | REVALIDATION_REQUIRED |
-| REL-420-SOCKS | Proxy reply and deadline | 689ff64e964d987f42127896873c90c763d15a40 | validation.yml, build-linux-openssl3.yml | Linux | P0 | Check long bound names, port truncation and deadline handling | REVALIDATION_REQUIRED |
-| CFG-BANDWIDTH | Rate limits and generation guards | 689ff64e964d987f42127896873c90c763d15a40 | validation.yml, build-linux-openssl4.yml | Linux | P1 | Test conversions, congestion above 4 GiB/s and stale timer callbacks | REVALIDATION_REQUIRED |
+| REL-420 | Full release | 083c2f2357a6ffb9a871787410053f7f80e20a60 | All 18 checklist workflows | All maintained targets | P0 | Signed tag and release evidence | Validated by CI |
+| REL-420-INT | Mixed exchange | 083c2f2357a6ffb9a871787410053f7f80e20a60 | build-linux.yml | Linux OpenSSL 3 and 4 | P0 | Payloads, refusals and exit statuses | Validated by CI |
+| REL-420-APK | Production signing | 083c2f2357a6ffb9a871787410053f7f80e20a60 | build-android.yml | arm64-v8a | P0 | Published SHA and protected reviewer approval | Validated by CI |
+| REL-420-UPGRADE | Daemon recovery | 083c2f2357a6ffb9a871787410053f7f80e20a60 | release-preparation.yml | Linux | P0 | Verify baseline keys and applied bandwidth after two candidate starts | Validated by CI |
+| REL-420-SOCKS | Proxy reply and deadline | 083c2f2357a6ffb9a871787410053f7f80e20a60 | validation.yml, build-linux-openssl3.yml | Linux | P0 | Check long bound names, port truncation and deadline handling | Validated by CI |
+| CFG-BANDWIDTH | Rate limits and generation guards | 083c2f2357a6ffb9a871787410053f7f80e20a60 | validation.yml, build-linux-openssl4.yml | Linux | P1 | Test conversions, congestion above 4 GiB/s and stale timer callbacks | Validated by CI |
 
-## December 26 follow-up
+## December 26 follow-up (historical requests)
 
 The SHA identifies the integrated implementation before tracking edits.
 Record the actual published SHA separately when approved. A changed

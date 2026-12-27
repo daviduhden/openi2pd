@@ -10,7 +10,22 @@ Documents project documentation.
 
 # Progress log
 
-## REL-420 — December 27 candidate
+## REL-420 — December 27 publication
+
+Validated by CI on 083c2f2357a6ffb9a871787410053f7f80e20a60. The
+[release record](../../docs/releases/4.2.0.md#release-evidence) lists
+the manual workflows, protected Android signer and coverage limits.
+The signed tag v4.2.0 remains fixed. All 104 public assets were
+downloaded and both checksum lists verified all 102 payloads.
+Run 52098430937 generated the recipe update from the published archive.
+Run 52098546034 verified the metadata on c22cd11dc.
+Homebrew ARM64 job 161093812265 failed on Neoverse-V3 with SIGILL.
+Run 52099202757 rejected the runtime CPU detection option during audit.
+Run 52099468814 passed on x86_64 and Neoverse-N2 with the ARMv8-A
+target and Homebrew-managed RUNPATH. The tap now uses 749b1c6.
+Compare job CPU models before drawing conclusions about the V3 fault.
+
+## REL-420 — December 27 candidate history
 
 On 45f85ec22 the Windows monitor passed in both compiler jobs.
 OpenBSD job 160938038253 passed with a linker warning from the Asio

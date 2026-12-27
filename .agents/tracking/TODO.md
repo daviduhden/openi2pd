@@ -10,6 +10,12 @@ Documents project documentation.
 
 # Master TODO
 
+## REL-420 — Published
+
+Validated by CI on the [tagged commit](../../docs/releases/4.2.0.md#release-evidence).
+Track additional platform coverage in [blockers](BLOCKERS.md). Keep live
+Java torrent transfers and Android in-place migration open.
+
 ## DOC-SPLIT — Documentation ownership
 
 P5. Implemented / static. Review the [handoff](CONTINUATION.md) and
@@ -19,20 +25,13 @@ installed documentation checks. Preserve internal records in sources.
 
 ### Findings outside the documentation change
 
-- CFG-BANDWIDTH (P1, Implemented / static). Verify numeric limits,
+- CFG-BANDWIDTH (P1, Validated by CI). See the release checks for numeric limits,
   congestion, partial transit shares, restart and class L help in the release campaign.
 - UI-DESCRIPTIONS (P3, Implemented / static). Check daemon help and
   Android refresh guidance in all four locales. DrawHelp appends the
   localized description after the literal b / % shortcuts.
 
-## REL-420 — Blocked
-
-Publish the reviewed main commit only after resolving the configured
-automatic CodeQL scan under AGENTS.md. Run the [same-SHA campaign](../../docs/releases/RELEASE-CHECKLIST.md).
-Obtain fresh sanitizer, mixed network, Android signing, package upgrade
-and Homebrew ARM64 evidence before promoting assets.
-
-## December 26 lookup and storage follow-up
+## December 26 lookup and storage follow-up (historical)
 
 - DB-DEC26 and LS-DEC26 — Implemented / static. Pending CI compilation
   and Pending CI tests for routing, framing and lookup key retirement.

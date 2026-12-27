@@ -10,10 +10,11 @@ and update compatibility with explicit static/pending statuses.
 
 # Packaging compatibility matrix
 
-For 4.2.0, distinguish the candidate source used by distribution CI
-from the 4.1.0 archive still pinned by Homebrew and Pacman. RPM checks
-the manifest filename before digest verification. No existing result
-establishes upgrade safety for the [candidate](../releases/4.2.0.md).
+Start with the [4.2.0 release evidence](../releases/4.2.0.md#release-evidence).
+The tagged source and distribution jobs used the same commit. Check
+the published archive digest when updating recipes. The daemon upgrade
+check covers configuration and transport keys. See the package jobs
+for their separate installation and upgrade scope.
 
 Read the revision and scope in each row before using a result. The
 default packaging runs for `79cf34a95` on December 24, 2026 predate
@@ -75,17 +76,17 @@ support more architectures without this matrix claiming them.
 | Ubuntu | 24.04 Noble LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI (opt-in lifecycle skipped) |
 | Ubuntu | 26.04 Resolute LTS | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
 | Ubuntu | 26.10 Stonking | amd64 | DEB (Implemented) | systemd + SysV fallback (Implemented) | AppArmor (Parse validated; enforcing Pending CI) | Build validated | Install validated | Pending CI | Pending CI |
-| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
-| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
-| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
-| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
-| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated (79cf34a95; strict recipe pending) | Install validated (79cf34a95; strict recipe pending) | Pending CI | Install validated (pacman upgrade; 79cf34a95) |
-| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated (published v4.1.0 source via formula; 79cf34a95) | Install validated (published v4.1.0 source via formula; 79cf34a95) | Pending CI | Pending CI |
+| Arch Linux | rolling | x86_64 | Pacman (Implemented) | systemd (Implemented) | Pending research (no maintained MAC policy package) | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
+| Artix Linux | rolling (OpenRC) | x86_64 | Pacman (Implemented) | OpenRC (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
+| Artix Linux | rolling (runit) | x86_64 | Pacman (Implemented) | runit (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
+| Artix Linux | rolling (s6) | x86_64 | Pacman (Implemented) | s6 (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
+| Artix Linux | rolling (dinit) | x86_64 | Pacman (Implemented) | dinit (Implemented) | Pending research | Build validated (083c2f235; strict container checks) | Install validated (083c2f235; strict container checks) | Pending CI | Install validated (pacman revision upgrade; 083c2f235) |
+| Homebrew | Linux (Linuxbrew) | x86_64, arm64 | Homebrew formula (Implemented) | brew services user unit (Implemented) | Pending research (no packaged MAC policy) | Build validated (4.2.0 source via formula; 52f4c4fcd) | Install validated (4.2.0 source via formula; 52f4c4fcd) | Pending CI | Pending CI |
 | Gentoo Linux | rolling | amd64 | Portage overlay ebuild (Implemented; statically reviewed) | OpenRC default; systemd via USE (Implemented; statically reviewed) | Pending research (no packaged MAC policy) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Nix / NixOS | nixpkgs/unstable | x86_64 (template) | Nix expression/NixOS module (Implemented; statically reviewed) | systemd i2pd.service via module (Implemented; statically reviewed) | Pending research (module hardening only) | Pending CI | Pending CI | Pending CI | Pending CI |
 | GNU Guix | rolling | x86_64 (template) | Guix package/service template (Implemented; statically reviewed) | GNU Shepherd (Implemented; statically reviewed) | Pending research (process-group stop caveat) | Pending CI | Pending CI | Pending CI | Pending CI |
 | Windows | 10/11 | x86_64 | ZIP + Inno Setup installer (Implemented; statically reviewed) | Manual/Windows service; installer does not register or start it (Pending research) | Named Pipe, tokens, Job Objects (Implemented; statically reviewed; runtime Pending CI) | Pending CI | Pending CI | Pending CI | Pending CI |
-| Static musl / container | 4.1.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
+| Static musl / container | 4.2.0 source | x86_64 (static), amd64 container | static DEB/RPM + OCI image (Implemented) | systemd (Implemented) | Pending research (AppArmor/SELinux omitted in static packages) | Build validated | Pending CI | Pending CI | Pending CI |
 | OpenBSD | 8.0 (port template) | amd64 | pkg/PLIST template (Implemented) | rc.d (Implemented) | pledge/unveil (Implemented) | Pending CI | Pending CI | Pending CI | Pending CI |
 | FreeBSD | pending research | amd64 | None (Blocked: CMake rejects FreeBSD) | rc.d design pending (Blocked) | Pending research (no sandbox backend) | Blocked (CMake platform gate) | Pending research | Pending research | Pending research |
 | macOS | pending research | arm64/x86_64 design | None (Blocked: CMake rejects Darwin; Homebrew formula Linux-only) | launchd design pending (Blocked) | Pending research (no sandbox backend) | Blocked (CMake platform gate) | Pending research | Pending research | Pending research |
@@ -136,7 +137,7 @@ binary package; the common DEP-8 control now uses `systemd | sysvinit-core`,
 policy directly (no generated systemd dependency), installs tmpfiles
 directly instead of calling `dh_installtmpfiles`, and lets
 `dh_installsystemd` generate the standard systemd snippets. The Debian
-candidate package revision is `4.2.0-1`. Devuan runit enablement uses
+release package revision is `4.2.0-1`. Devuan runit enablement uses
 `update-service --add /etc/sv/i2pd` or the active
 `/etc/service`/`/etc/runit/runsvdir/default` link, not `/var/service`; the
 Debian package does not ship a native runit service, and OpenRC works via
@@ -196,8 +197,8 @@ ten Arch/Artix stable/git rows, including makepkg, `.SRCINFO`,
 install/reinstall, dotted-pkgrel upgrade, remove and static init checks;
 its namcap step only logged output without enforcing `E:` diagnostics or
 the exact package set. The current recipes add hicolor-icon-theme, disable
-the implicit debug split, map build paths and require fresh strict helper
-validation. Official container images set pacman `NoExtract` rules for
+the implicit debug split and map build paths. Run `52054829482` passed strict
+validation in all ten rows. Official container images set pacman `NoExtract` rules for
 `/usr/share/doc`, `/usr/share/man` and `/usr/share/info`, so validation
 checks those package-owned paths through pacman file lists and checks other
 payload on disk. No AUR, official Arch repository or Artix repository
@@ -216,8 +217,8 @@ linkage, services info and layout checks on both x86_64 and arm64 by
 building the formula's published v4.1.0 release source archive, not the
 current-tree source revision. ARM64 verification exited with status 132
 again in `51821724284` after `51612713299`. See the
-[Homebrew evidence requirements](HOMEBREW.md). Current-tree source validation
-and formula changes remain **Pending CI**. No bottles are published and the
+[Homebrew evidence requirements](HOMEBREW.md). Run `52099468814` passed
+both Linux architectures with the 4.2.0 release archive. The
 service is not started. The workflow validates the tap copy with
 `--tap-formula` and requires canonical `etc/i2pd`, `share/i2pd` and
 `var/lib/i2pd` paths; noncanonical `openi2pd` path spellings are rejected. `brew services` is a

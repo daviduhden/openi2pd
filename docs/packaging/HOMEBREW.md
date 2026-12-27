@@ -15,16 +15,10 @@ The Homebrew tap for openi2pd is
 **Linux-only** and is intended for Homebrew on Linux (Linuxbrew), including
 the standard `/home/linuxbrew/.linuxbrew` prefix and x86_64/arm64 Linux hosts.
 
-The formula still selects the published 4.1.0 archive. No prebuilt
-bottles are published. The source build passed on Linux x86_64 and
-arm64 in run `51614061005` on `79cf34a95`. This result covers the
-archive selected at the time.
-ARM64 verification exited with status 132 in runs `51612713299` and
-`51821724284`. The intervening pass leaves the cause open. The next
-manual run records CPU and ELF metadata, the executable digest and
-the bounded version probe's output and status before formula tests.
-The source build remains the supported
-path. See the [packaging overview](README.md),
+Check the version in the tap with `brew info daviduhden/openi2pd/openi2pd`
+before upgrading. The [4.2.0 release](../releases/4.2.0.md) and the
+tap update are separate steps. No prebuilt bottles are published.
+The Linux formula builds from source. See the [packaging overview](README.md),
 [compatibility matrix](COMPATIBILITY.md),
 [reproducibility notes](REPRODUCIBILITY.md) and
 [init systems](INIT-SYSTEMS.md).
@@ -34,7 +28,7 @@ path. See the [packaging overview](README.md),
 Install the tap and formula as the normal user, never with `sudo`:
 
 ```sh
-brew tap daviduhden/homebrew-openi2pd
+brew tap daviduhden/openi2pd
 brew install daviduhden/openi2pd/openi2pd
 ```
 
@@ -45,12 +39,11 @@ taps the repository as needed:
 brew install daviduhden/openi2pd/openi2pd
 ```
 
-The formula builds openi2pd 4.1.0 from the published release source asset and
-checks its SHA-256 (`c601f8efd91704612f5aa5cde4d1f575489a35f09d045e4676fbc8e709b0e6b3`
-for `openi2pd-4.1.0-source.tar.gz`; the maintained
+For 4.2.0, the
 [`contrib/homebrew/Formula/openi2pd.rb`](../../contrib/homebrew/Formula/openi2pd.rb)
-and [4.1.0 readiness register](../release/4.1.0-readiness.md) are the
-reference for the release archive metadata). It requires `:linux` and has no
+formula uses `openi2pd-4.2.0-source.tar.gz` with SHA-256
+`23693e28c34145a35689c4b5aca848095f22ec30347a81df55da2f90fac42cd1`.
+It requires `:linux` and has no
 macOS support. Until bottles are published, a normal install builds from
 source; to force that path explicitly use
 `brew install --build-from-source daviduhden/openi2pd/openi2pd`.
@@ -300,12 +293,18 @@ you no longer need the router identity. Do not delete the router keys or
 
 ## Validation status
 
-Historical run `51614061005` on `79cf34a95` validated the tap formula
-metadata, `brew style`, strict online audit, source build/install and
-formula test on Linux x86_64 and arm64 using the formula's published
-v4.1.0 source archive. It did not validate current-tree source, install or
-publish bottles, or start the service; `brew services` runtime behavior,
-enforcing policy and upgrade rollback remain unvalidated. Current formula or
-packaging changes would require a fresh manual run. macOS remains
-unsupported. The published 4.1.0 release artifacts and validation remain
-recorded in the [4.1.0 readiness register](../release/4.1.0-readiness.md).
+[Run 52054832762](https://github.com/daviduhden/openi2pd/actions/runs/52054832762)
+on `083c2f235` used the 4.1.0 source archive.
+[Run 52099468814](https://github.com/daviduhden/openi2pd/actions/runs/52099468814)
+on `52f4c4fcd` built the published 4.2.0 archive and passed the Linux
+x86_64 and ARM64 installation, version, linkage and formula tests. The
+[official tap](https://github.com/daviduhden/homebrew-openi2pd/commit/749b1c667afe3d52368fdf2cc1d2625f95058e00)
+uses the same formula. See the [tap checks](https://github.com/daviduhden/homebrew-openi2pd/actions/runs/52100509262)
+for the independent installation jobs.
+
+The earlier ARM64 job `161093812265` stopped with an illegal instruction
+on Neoverse-V3. The revised formula targets ARMv8-A and lets Homebrew
+set the library search path. The successful ARM64 job `161096759443`
+ran on Neoverse-N2. It cannot identify the original failing instruction.
+The workflow inspects service metadata without starting a service.
+Live service behavior, upgrades and bottle relocation need separate checks.

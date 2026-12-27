@@ -5,19 +5,17 @@ and license details.
 
 # Resume work
 
-Start at [AGENTS.md](../../AGENTS.md). The documentation split and
-proxy changes are committed locally. The release code review reached
-`689ff64e964d987f42127896873c90c763d15a40` before documentation updates.
-Remote main was `3f38dff16d1916c29094efae1b3ec6c03f5dc54a`.
-Recheck both heads, managed CodeQL and current authorization before
-publishing or dispatching anything.
+Start at [AGENTS.md](../../AGENTS.md). The signed release tag
+`v4.2.0` fixes the baseline at `083c2f2357a6ffb9a871787410053f7f80e20a60`.
+Check both heads before continuing. Post-release recipe changes belong
+on main. The managed CodeQL exception applied only to this campaign.
 
 - **DOC-SPLIT** moves internal histories out of the installation tree.
   Review [public navigation](../../docs/index.md), docs/mkdocs.yml,
   CMake Documentation filters, packaging contracts and the split policy
   checks together. Finish the [pending validations](PENDING-VALIDATIONS.md).
-- **REL-420** is blocked. 4.1.0 remains the published baseline. 4.2.0
-  is a source candidate. See [blockers](BLOCKERS.md) before any publication.
+- **REL-420**. See [release evidence](../../docs/releases/4.2.0.md#release-evidence)
+  for the exact runs and remaining platform and interoperability limits.
 - **Network and clients**. Inspect the latest [progress](PROGRESS.md)
   before changing per-section proxy authentication, SOCKS UDP mapping,
   accepted-stream ownership across reload, or pending LeaseSet lookups.
