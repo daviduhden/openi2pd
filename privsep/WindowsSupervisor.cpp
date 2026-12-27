@@ -163,8 +163,7 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::StartMonitor ()
 	std::lock_guard<std::mutex> lifecycleLock (m_LifecycleMutex);
 	if (m_Config.role == WindowsWorkerRole::ReseedVerifier)
 		return i2p::unexpected ("reseed verifier supervisor is one-shot");
-	if (StopRequested () || IsTerminal ())
-		return i2p::unexpected ("windows worker supervisor is stopped");
+	if (StopRequested () || IsTerminal ()) return i2p::unexpected ("windows worker supervisor is stopped");
 	if (!m_StartAttempted) return i2p::unexpected ("windows worker supervisor has not started");
 	m_MonitorRunning.store (true, std::memory_order_release);
 	try
@@ -319,14 +318,12 @@ void WindowsWorkerSupervisor::RunMonitorThread (std::stop_token token)
 {
 	const auto previousOwner = currentMonitorOwner;
 	currentMonitorOwner = this;
-	auto restoreOwner = i2p::modern::ScopeExit (
-		[previousOwner] () noexcept { currentMonitorOwner = previousOwner; });
-	auto clearRunning = i2p::modern::ScopeExit (
-		[this] () noexcept { m_MonitorRunning.store (false, std::memory_order_release); });
+	auto restoreOwner = i2p::modern::ScopeExit ([previousOwner] () noexcept { currentMonitorOwner = previousOwner; });
+	auto clearRunning
+		= i2p::modern::ScopeExit ([this] () noexcept { m_MonitorRunning.store (false, std::memory_order_release); });
 	// A zero configured interval would spin; use the default bounded
 	// slice instead.
-	const uint32_t interval
-		= m_Config.pollIntervalMs > 0 ? m_Config.pollIntervalMs : WINDOWS_WORKER_POLL_MS;
+	const uint32_t interval = m_Config.pollIntervalMs > 0 ? m_Config.pollIntervalMs : WINDOWS_WORKER_POLL_MS;
 	while (!token.stop_requested () && !StopRequested () && !IsTerminal ())
 	{
 		if (!PumpOnce (interval)) break;
@@ -616,28 +613,28 @@ bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 
 bool WindowsWorkerSupervisor::WriteRouterFile (uint8_t id, std::span<const uint8_t> bytes) noexcept
 {
-	return TransferRouterFile (id, bytes, {}, true).has_value ();
+	return TransferRouterFile (id, bytes, { }, true).has_value ();
 }
 
 std::optional<size_t> WindowsWorkerSupervisor::ReadRouterFile (uint8_t id, std::span<uint8_t> output) noexcept
 {
-	return TransferRouterFile (id, {}, output, false);
+	return TransferRouterFile (id, { }, output, false);
 }
 
-std::optional<size_t> WindowsWorkerSupervisor::TransferRouterFile (uint8_t id, std::span<const uint8_t> input,
-	std::span<uint8_t> output, bool write) noexcept
+std::optional<size_t> WindowsWorkerSupervisor::TransferRouterFile (
+	uint8_t id, std::span<const uint8_t> input, std::span<uint8_t> output, bool write) noexcept
 {
 	try
 	{
 		if (m_Config.role != WindowsWorkerRole::Storage || !PumpOnce (0)) return std::nullopt;
 		std::lock_guard lock (m_LifecycleMutex);
-		if (StopRequested () || !IsRunning () || !m_RouterFiles || !m_Worker || !m_Channel
-			|| !m_Channel->IsOpen () || m_NextRouterRequest == UINT32_MAX)
+		if (StopRequested () || !IsRunning () || !m_RouterFiles || !m_Worker || !m_Channel || !m_Channel->IsOpen ()
+			|| m_NextRouterRequest == UINT32_MAX)
 			return std::nullopt;
 		// On unwind, close admission before unlocking. A duplicated
 		// child handle might already exist when allocation fails.
-		auto revoke = i2p::modern::ScopeExit (
-			[this] () noexcept { m_StopRequested.store (true, std::memory_order_release); });
+		auto revoke
+			= i2p::modern::ScopeExit ([this] () noexcept { m_StopRequested.store (true, std::memory_order_release); });
 		const auto exchange = [this] (const Message & request)
 		{
 			const auto deadline = Clock::now () + std::chrono::seconds (5);
@@ -650,8 +647,10 @@ std::optional<size_t> WindowsWorkerSupervisor::TransferRouterFile (uint8_t id, s
 		const auto process = m_Worker->process.Native ();
 		const auto next = ++m_NextRouterRequest;
 		std::optional<size_t> result;
-		if (!write) result = m_RouterFiles->Read (id, output, process, next, exchange);
-		else if (m_RouterFiles->Commit (id, input, process, next, exchange)) result = input.size ();
+		if (!write)
+			result = m_RouterFiles->Read (id, output, process, next, exchange);
+		else if (m_RouterFiles->Commit (id, input, process, next, exchange))
+			result = input.size ();
 		if (result)
 		{
 			revoke.dismiss ();
@@ -662,23 +661,29 @@ std::optional<size_t> WindowsWorkerSupervisor::TransferRouterFile (uint8_t id, s
 	}
 	catch (...)
 	{
-		try { (void)Stop (); } catch (...) { }
+		try
+		{
+			(void)Stop ();
+		}
+		catch (...)
+		{
+		}
 	}
 	return std::nullopt;
 }
 
-WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept
+WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (
+	uint8_t level, int64_t timestamp, std::string_view text) noexcept
 {
 	auto result = Delivery::Rejected;
 	try
 	{
 		if (m_Config.role == WindowsWorkerRole::Log && level <= 5 && PumpOnce (0))
 		{
-			auto payload = EncodeLogRecord (level, timestamp,
-				SanitizeLogText (RedactLogSecrets (text.substr (0, MAX_TEXT_SIZE))));
+			auto payload = EncodeLogRecord (
+				level, timestamp, SanitizeLogText (RedactLogSecrets (text.substr (0, MAX_TEXT_SIZE))));
 			std::lock_guard lock (m_LifecycleMutex);
-			if (!StopRequested () && IsRunning () && m_Channel && m_Channel->IsOpen ()
-				&& m_LogBarrier != UINT32_MAX)
+			if (!StopRequested () && IsRunning () && m_Channel && m_Channel->IsOpen () && m_LogBarrier != UINT32_MAX)
 			{
 				const auto deadline = Clock::now () + std::chrono::milliseconds (100);
 				const auto barrier = ++m_LogBarrier;
@@ -686,7 +691,7 @@ WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (uint8_t lev
 					[this] () noexcept { m_StopRequested.store (true, std::memory_order_release); });
 				result = Delivery::Unconfirmed;
 				if (m_Channel->SendUntil ({ MessageType::LogRecord, 0, std::move (payload) }, deadline)
-					&& m_Channel->SendUntil ({ MessageType::Ping, barrier, {} }, deadline))
+					&& m_Channel->SendUntil ({ MessageType::Ping, barrier, { } }, deadline))
 				{
 					auto reply = m_Channel->ReceiveUntil (deadline);
 					if (reply && *reply && ConfirmsLog (**reply, barrier) && Clock::now () < deadline)
@@ -695,8 +700,8 @@ WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (uint8_t lev
 						return Delivery::Confirmed;
 					}
 				}
-				(void)FailTerminal (WindowsWorkerFailureKind::LogDelivery, m_Policy.Generation (),
-					"log write unconfirmed");
+				(void)FailTerminal (
+					WindowsWorkerFailureKind::LogDelivery, m_Policy.Generation (), "log write unconfirmed");
 			}
 		}
 	}
@@ -704,7 +709,13 @@ WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (uint8_t lev
 	{
 		// Avoid recursive logging. Revoke a partially configured
 		// replacement before another record can use its channel.
-		try { (void)Stop (); } catch (...) { }
+		try
+		{
+			(void)Stop ();
+		}
+		catch (...)
+		{
+		}
 	}
 	if (result == Delivery::Rejected) m_LogDrops.fetch_add (1, std::memory_order_relaxed);
 	return result;

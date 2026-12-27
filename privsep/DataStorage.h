@@ -30,8 +30,8 @@
 
 namespace i2p::privsep
 {
-static_assert (static_cast<uint8_t> (i2p::data::StorageArtifact::SybilReport)
-	== DATA_STORAGE_LIST_KIND_SYBIL_REPORT, "sybil report list kind mismatch");
+static_assert (static_cast<uint8_t> (i2p::data::StorageArtifact::SybilReport) == DATA_STORAGE_LIST_KIND_SYBIL_REPORT,
+	"sybil report list kind mismatch");
 /* True for the artifact kinds this worker is allowed to own. */
 bool IsKnownArtifactKind (uint8_t kind);
 /*

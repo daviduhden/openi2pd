@@ -112,8 +112,8 @@ namespace
 		}
 		return ::fsync (root) == 0;
 	}
-	void ReadFixedFile (int root, uint8_t id, uint32_t limit, RouterStorageReadStatus & status, uint32_t & length,
-		std::string & data)
+	void ReadFixedFile (
+		int root, uint8_t id, uint32_t limit, RouterStorageReadStatus & status, uint32_t & length, std::string & data)
 	{
 		status = RouterStorageReadStatus::Rejected;
 		length = 0;
@@ -129,15 +129,13 @@ namespace
 			return;
 		}
 		if (!S_ISREG (initial.st_mode) || initial.st_uid != ::geteuid () || initial.st_nlink != 1
-			|| initial.st_size <= 0
-			|| static_cast<uintmax_t> (initial.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE)
+			|| initial.st_size <= 0 || static_cast<uintmax_t> (initial.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE)
 			return;
 		Fd input { ::openat (root, name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK) };
 		if (input.value < 0) return;
 		struct stat info { };
-		if (::fstat (input.value, &info) || !S_ISREG (info.st_mode) || info.st_uid != ::geteuid ()
-			|| info.st_nlink != 1 || info.st_size <= 0
-			|| static_cast<uintmax_t> (info.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE
+		if (::fstat (input.value, &info) || !S_ISREG (info.st_mode) || info.st_uid != ::geteuid () || info.st_nlink != 1
+			|| info.st_size <= 0 || static_cast<uintmax_t> (info.st_size) > MAX_ROUTER_STORAGE_FILE_SIZE
 			|| info.st_dev != initial.st_dev || info.st_ino != initial.st_ino)
 			return;
 		const auto size = static_cast<uint32_t> (info.st_size);
@@ -149,7 +147,8 @@ namespace
 			return;
 		}
 		std::string bytes (size, '\0');
-		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+		auto wipe = i2p::modern::ScopeExit (
+			[&] () noexcept
 			{
 				if (!bytes.empty ()) OPENSSL_cleanse (bytes.data (), bytes.size ());
 			});
@@ -401,7 +400,8 @@ struct RouterStorageClient::Impl
 	{
 		std::lock_guard lock (mutex);
 		bool complete = false;
-		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+		auto wipe = i2p::modern::ScopeExit (
+			[&] () noexcept
 			{
 				if (!complete && !output.empty ()) OPENSSL_cleanse (output.data (), output.size ());
 			});
@@ -444,7 +444,8 @@ struct RouterStorageClient::Impl
 			frame.fd = -1;
 		}
 		auto & message = frame.message;
-		auto scrub = i2p::modern::ScopeExit ([&] () noexcept
+		auto scrub = i2p::modern::ScopeExit (
+			[&] () noexcept
 			{
 				if (!message.payload.empty ()) OPENSSL_cleanse (message.payload.data (), message.payload.size ());
 			});
@@ -458,7 +459,7 @@ struct RouterStorageClient::Impl
 			// A refusal or version mismatch cannot satisfy the read. Retire
 			// the channel instead of leaving a real reply queued behind it.
 			MarkRestart (IsCorrelatedError (message, MessageType::RouterStorageReadRequest, id) ? "read refused"
-																							  : "malformed reply",
+																								: "malformed reply",
 				false);
 			return std::nullopt;
 		}
@@ -612,8 +613,7 @@ bool RouterStorageClient::Write (i2p::data::RouterPersistentFile file, std::span
 	request.append (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
 	return m_Impl->Exchange (MessageType::RouterStorageRequest, std::move (request));
 }
-std::optional<size_t> RouterStorageClient::Read (
-	i2p::data::RouterPersistentFile file, std::span<uint8_t> output)
+std::optional<size_t> RouterStorageClient::Read (i2p::data::RouterPersistentFile file, std::span<uint8_t> output)
 {
 	return m_Impl->Read (file, output);
 }
@@ -758,20 +758,18 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 			const auto admission = sequence.Admit (request.requestId);
 			if (admission != StorageRequestSequence::Result::Admitted)
 			{
-				if (admission == StorageRequestSequence::Result::Stale
-					&& !channel.ChargeProtocolViolation ())
-					return 1;
+				if (admission == StorageRequestSequence::Result::Stale && !channel.ChargeProtocolViolation ()) return 1;
 				auto reply = EncodeRouterStorageReadReply (RouterStorageReadStatus::Rejected, decoded->file,
 					decoded->generation, 0, std::span<const uint8_t> { });
-				if (!reply
-					|| !channel.Send ({ MessageType::RouterStorageReadReply, request.requestId, *reply }, 5000))
+				if (!reply || !channel.Send ({ MessageType::RouterStorageReadReply, request.requestId, *reply }, 5000))
 					return 1;
 				continue;
 			}
 			RouterStorageReadStatus status = RouterStorageReadStatus::Rejected;
 			uint32_t length = 0;
 			std::string data;
-			auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+			auto wipe = i2p::modern::ScopeExit (
+				[&] () noexcept
 				{
 					if (!data.empty ()) OPENSSL_cleanse (data.data (), data.size ());
 				});
@@ -779,12 +777,12 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 			auto encoded = EncodeRouterStorageReadReply (status, decoded->file, decoded->generation, length,
 				std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (data.data ()), data.size ()));
 			if (!encoded) return 1;
-			auto scrubReply = i2p::modern::ScopeExit ([&] () noexcept
+			auto scrubReply = i2p::modern::ScopeExit (
+				[&] () noexcept
 				{
 					if (!encoded->empty ()) OPENSSL_cleanse (encoded->data (), encoded->size ());
 				});
-			if (!channel.Send ({ MessageType::RouterStorageReadReply, request.requestId, *encoded }, 5000))
-				return 1;
+			if (!channel.Send ({ MessageType::RouterStorageReadReply, request.requestId, *encoded }, 5000)) return 1;
 			continue;
 		}
 		if (request.type != MessageType::RouterStorageRequest || !request.requestId || request.payload.size () < 2
@@ -796,9 +794,7 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 		const auto admission = sequence.Admit (request.requestId);
 		if (admission != StorageRequestSequence::Result::Admitted)
 		{
-			if (admission == StorageRequestSequence::Result::Stale
-				&& !channel.ChargeProtocolViolation ())
-				return 1;
+			if (admission == StorageRequestSequence::Result::Stale && !channel.ChargeProtocolViolation ()) return 1;
 			if (!channel.Send ({ MessageType::RouterStorageReply, request.requestId, std::string (1, '\1') }, 5000))
 				return 1;
 			continue;

@@ -68,8 +68,7 @@ struct NetworkBatch
 	{
 		if (!address.port) return false;
 		const auto zero = [] (uint8_t b) { return b == 0; };
-		if (!address.v6)
-			return std::all_of (address.ip.begin () + 4, address.ip.end (), zero);
+		if (!address.v6) return std::all_of (address.ip.begin () + 4, address.ip.end (), zero);
 		return !(std::all_of (address.ip.begin (), address.ip.begin () + 10, zero) && address.ip[10] == 255
 			&& address.ip[11] == 255);
 	}

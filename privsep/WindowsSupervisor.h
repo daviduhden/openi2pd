@@ -409,10 +409,7 @@ public:
 	 * bounded slices and restarts an exited worker without traffic.
 	 */
 	i2p::expected<void, std::string> StartMonitor ();
-	bool IsMonitorRunning () const noexcept
-	{
-		return m_MonitorRunning.load (std::memory_order_acquire);
-	}
+	bool IsMonitorRunning () const noexcept { return m_MonitorRunning.load (std::memory_order_acquire); }
 
 	/*
 	 * Drain until Stop() or a terminal failure. Bounded by
@@ -441,7 +438,12 @@ public:
 	/// Zero means absent. Never retry a failed transaction.
 	std::optional<size_t> ReadRouterFile (uint8_t id, std::span<uint8_t> output) noexcept;
 
-	enum class Delivery { Rejected, Unconfirmed, Confirmed };
+	enum class Delivery
+	{
+		Rejected,
+		Unconfirmed,
+		Confirmed
+	};
 
 	/// Each batch contains one record. The same worker must process
 	/// its ordered barrier before the absolute deadline. An uncertain
@@ -450,8 +452,7 @@ public:
 
 	static bool ConfirmsLog (const Message & reply, uint32_t barrier) noexcept
 	{
-		return barrier > 2 && reply.type == MessageType::Pong &&
-			reply.requestId == barrier && reply.payload.empty ();
+		return barrier > 2 && reply.type == MessageType::Pong && reply.requestId == barrier && reply.payload.empty ();
 	}
 	uint64_t LogDrops () const noexcept { return m_LogDrops.load (std::memory_order_relaxed); }
 
@@ -501,8 +502,8 @@ public:
 	std::string JobDiagnostic () const;
 
 private:
-	std::optional<size_t> TransferRouterFile (uint8_t id, std::span<const uint8_t> input,
-		std::span<uint8_t> output, bool write) noexcept;
+	std::optional<size_t> TransferRouterFile (
+		uint8_t id, std::span<const uint8_t> input, std::span<uint8_t> output, bool write) noexcept;
 	/*
 	 * The generation helpers below require m_LifecycleMutex to be held.
 	 */

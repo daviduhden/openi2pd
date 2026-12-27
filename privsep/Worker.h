@@ -239,8 +239,8 @@ namespace detail
  * than block. A WaitAuthorityLost caller must retain unsignalled
  * ownership until a verified exit is available.
  */
-inline ChildWaitResult WaitForChildExitResult (pid_t pid, int pidFd, std::chrono::steady_clock::time_point deadline,
-	bool waitAuthorityLost = false) noexcept
+inline ChildWaitResult WaitForChildExitResult (
+	pid_t pid, int pidFd, std::chrono::steady_clock::time_point deadline, bool waitAuthorityLost = false) noexcept
 {
 	if (pid <= 0) return ChildWaitResult::Reaped;
 	bool usePidFd = pidFd >= 0;
@@ -273,8 +273,7 @@ inline ChildWaitResult WaitForChildExitResult (pid_t pid, int pidFd, std::chrono
 		}
 
 		const auto now = std::chrono::steady_clock::now ();
-		if (now >= deadline)
-			return lostWaitAuthority ? ChildWaitResult::WaitAuthorityLost : ChildWaitResult::TimedOut;
+		if (now >= deadline) return lostWaitAuthority ? ChildWaitResult::WaitAuthorityLost : ChildWaitResult::TimedOut;
 		const auto remainingMs = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ();
 
 		if (usePidFd)
@@ -353,8 +352,7 @@ namespace detail
 			(void)m_Slots[index].state.compare_exchange_strong (
 				expected, State::Free, std::memory_order_release, std::memory_order_relaxed);
 		}
-		void Retire (size_t index, worker_pid_t pid, int pidFd,
-			bool waitAuthorityLost = false) noexcept
+		void Retire (size_t index, worker_pid_t pid, int pidFd, bool waitAuthorityLost = false) noexcept
 		{
 			// A live child always owns its pre-fork reservation. Violating
 			// that internal invariant must not silently lose reap authority.

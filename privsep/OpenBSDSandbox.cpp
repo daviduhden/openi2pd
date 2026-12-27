@@ -426,8 +426,8 @@ i2p::expected<void, std::string> VerifyOpenBSDStorageRootPath (int directoryFd, 
 		|| path.find_first_not_of ('/') == std::string_view::npos)
 		return i2p::unexpected ("invalid storage root path");
 	struct stat inherited { };
-	if (::fstat (directoryFd, &inherited) != 0 || !S_ISDIR (inherited.st_mode)
-		|| inherited.st_uid != ::geteuid () || (inherited.st_mode & 0022))
+	if (::fstat (directoryFd, &inherited) != 0 || !S_ISDIR (inherited.st_mode) || inherited.st_uid != ::geteuid ()
+		|| (inherited.st_mode & 0022))
 		return i2p::unexpected ("unusable storage root descriptor");
 	const std::string copy (path);
 	const int namedFd = ::open (copy.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -436,8 +436,8 @@ i2p::expected<void, std::string> VerifyOpenBSDStorageRootPath (int directoryFd, 
 	const int status = ::fstat (namedFd, &named);
 	::close (namedFd);
 	if (status != 0 || !S_ISDIR (named.st_mode) || named.st_uid != ::geteuid () || (named.st_mode & 0022)
-		|| named.st_dev != inherited.st_dev || named.st_ino != inherited.st_ino
-		|| named.st_uid != inherited.st_uid || (named.st_mode & 07777) != (inherited.st_mode & 07777))
+		|| named.st_dev != inherited.st_dev || named.st_ino != inherited.st_ino || named.st_uid != inherited.st_uid
+		|| (named.st_mode & 07777) != (inherited.st_mode & 07777))
 		return i2p::unexpected ("storage root path does not match the inherited directory");
 	return { };
 }

@@ -285,8 +285,7 @@ namespace
 		// Crypto: key operations over the local channel only.
 		MakeIsolation (true, true, false, false, false),
 		// Reseed and admin use distinct capability-free profiles.
-		MakeIsolation (true, true, false, false, false),
-		MakeIsolation (true, true, false, false, false)
+		MakeIsolation (true, true, false, false, false), MakeIsolation (true, true, false, false, false)
 	};
 
 	constexpr bool ValidateRoleIsolationTable ()

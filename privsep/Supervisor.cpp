@@ -183,13 +183,17 @@ bool PrepareTorrentStorageSupervisor (const std::string & root, std::string & er
 	struct Directory
 	{
 		int fd;
-		~Directory () { if (fd >= 0) ::close (fd); }
+		~Directory ()
+		{
+			if (fd >= 0) ::close (fd);
+		}
 	} directory { ::open ("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
 	// Never traverse a symlink introduced between canonicalization
 	// and opening the delegated directory.
 	for (const auto & part : absolute.relative_path ())
 	{
-		const int next = directory.fd < 0 ? -1
+		const int next = directory.fd < 0
+			? -1
 			: ::openat (directory.fd, part.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 		if (next < 0)
 		{
@@ -200,8 +204,8 @@ bool PrepareTorrentStorageSupervisor (const std::string & root, std::string & er
 		directory.fd = next;
 	}
 	struct stat status { };
-	if (directory.fd < 0 || ::fstat (directory.fd, &status) || !S_ISDIR (status.st_mode)
-		|| !WorkerUid () || status.st_uid != WorkerUid () || (status.st_mode & 0022))
+	if (directory.fd < 0 || ::fstat (directory.fd, &status) || !S_ISDIR (status.st_mode) || !WorkerUid ()
+		|| status.st_uid != WorkerUid () || (status.st_mode & 0022))
 	{
 		error = "unsafe storage root";
 		return false;
@@ -336,8 +340,8 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 	if (!lock.try_lock_until (deadline)) return i2p::unexpected (std::string ("storage supervisor busy"));
 #if defined(__OpenBSD__)
 	struct stat requested { };
-	if (!IsProcessCreationForbidden () || rootFd < 0 || ::fstat (rootFd, &requested)
-		|| !S_ISDIR (requested.st_mode) || requested.st_uid != WorkerUid () || (requested.st_mode & 0022))
+	if (!IsProcessCreationForbidden () || rootFd < 0 || ::fstat (rootFd, &requested) || !S_ISDIR (requested.st_mode)
+		|| requested.st_uid != WorkerUid () || (requested.st_mode & 0022))
 		return i2p::unexpected (std::string ("invalid storage delegation"));
 	for (auto & slot : storageSlots)
 	{
@@ -472,18 +476,17 @@ void ClearPreparedTorrentStorage ()
 size_t AvailableTorrentStorageSlots ()
 {
 	std::lock_guard lock (storageSupervisorMutex);
-	return static_cast<size_t> (std::count_if (storageSlots.begin (), storageSlots.end (),
-		[] (const StorageSlot & slot) { return slot.channel.IsOpen (); }));
+	return static_cast<size_t> (std::count_if (
+		storageSlots.begin (), storageSlots.end (), [] (const StorageSlot & slot) { return slot.channel.IsOpen (); }));
 }
 
 std::string TorrentStorageSlotMap ()
 {
 	std::unique_lock lock (storageSupervisorMutex, std::try_to_lock);
-	if (!lock) return {};
+	if (!lock) return { };
 	std::string slots;
 	slots.reserve (storageSlots.size ());
-	for (const auto & slot : storageSlots)
-		slots += slot.channel.IsOpen () ? '+' : '-';
+	for (const auto & slot : storageSlots) slots += slot.channel.IsOpen () ? '+' : '-';
 	return slots;
 }
 #endif
@@ -1065,9 +1068,11 @@ int RunSupervisor (int fd)
 			protocolFailed = true;
 			break;
 		}
-		const auto slot = sink->Write (std::get<0> (*record), static_cast<std::time_t> (std::get<1> (*record)), std::get<2> (*record));
-		if (rotate && !control.Send ({ MessageType::LogDelivery, message.requestId,
-				std::string (1, static_cast<char> (slot)) }, 500))
+		const auto slot = sink->Write (
+			std::get<0> (*record), static_cast<std::time_t> (std::get<1> (*record)), std::get<2> (*record));
+		if (rotate
+			&& !control.Send (
+				{ MessageType::LogDelivery, message.requestId, std::string (1, static_cast<char> (slot)) }, 500))
 			return 1;
 		// Publish the client-side drop counter only when it moved, so the
 		// status mutex is not taken for every record.

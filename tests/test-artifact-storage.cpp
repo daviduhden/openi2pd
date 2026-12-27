@@ -123,10 +123,8 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 	case StorageArtifact::BlindCacheFile:
 	case StorageArtifact::NetworkPlan:
 	case StorageArtifact::Subscriptions: return root / name;
-	case StorageArtifact::SybilBlocklist:
-		return root / "sybil-analysis" / "blocklist-sybil.txt";
-	case StorageArtifact::SybilReport:
-		return root / "sybil-analysis" / "results" / name;
+	case StorageArtifact::SybilBlocklist: return root / "sybil-analysis" / "blocklist-sybil.txt";
+	case StorageArtifact::SybilReport: return root / "sybil-analysis" / "results" / name;
 	}
 	return { };
 }
@@ -260,11 +258,10 @@ void TestNameFormats ()
 	assert (ClassifyPrivateInput ("i2pcontrol.passwd").kind == 21);
 	assert (ClassifyPrivateInput ("i2pcontrol.passwd").limit == I2P_CONTROL_CREDENTIAL_MAX);
 	assert (ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd", 1));
-	assert (ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd",
-		I2P_CONTROL_CREDENTIAL_MAX));
+	assert (ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd", I2P_CONTROL_CREDENTIAL_MAX));
 	assert (!ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd", 0));
-	assert (!ValidArtifactSize (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd",
-		I2P_CONTROL_CREDENTIAL_MAX + 1));
+	assert (!ValidArtifactSize (
+		StorageArtifact::I2PControlCredential, "i2pcontrol.passwd", I2P_CONTROL_CREDENTIAL_MAX + 1));
 	// Unknown kinds and names are rejected by every authority.
 	assert (UsesArtifactChunks (StorageArtifact::I2PControlCredential));
 	assert (StorageArtifactName (StorageArtifact::I2PControlCredential) != nullptr);
@@ -287,14 +284,12 @@ void TestNameFormats ()
 	assert (!IsValidArtifactName (StorageArtifact::BlindCacheFile, "router.blindcache.dat/"));
 	assert (!IsValidArtifactName (StorageArtifact::BlindCacheFile, "blindcache.dat"));
 	assert (ValidArtifactSize (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, 1));
-	assert (ValidArtifactSize (
-		StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, BLIND_CACHE_STORAGE_MAX));
+	assert (ValidArtifactSize (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, BLIND_CACHE_STORAGE_MAX));
 	assert (!ValidArtifactSize (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, 0));
-	assert (!ValidArtifactSize (
-		StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, BLIND_CACHE_STORAGE_MAX + 1));
+	assert (
+		!ValidArtifactSize (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, BLIND_CACHE_STORAGE_MAX + 1));
 	assert (ClassifyPrivateInput (BLIND_CACHE_STORAGE_SELECTOR).kind == 24);
-	assert (ClassifyPrivateInput (BLIND_CACHE_STORAGE_SELECTOR).limit
-		== BLIND_CACHE_STORAGE_MAX);
+	assert (ClassifyPrivateInput (BLIND_CACHE_STORAGE_SELECTOR).limit == BLIND_CACHE_STORAGE_MAX);
 	assert (!ClassifyPrivateInput ("../router.blindcache.dat").kind);
 	assert (!ClassifyPrivateInput ("router.blindcache.dat/").kind);
 
@@ -326,17 +321,14 @@ void TestNameFormats ()
 	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "sybil-18446744073709551616.txt.gz"));
 	assert (!IsValidArtifactName (StorageArtifact::SybilReport, "../sybil-1.txt.gz"));
 	assert (ValidArtifactSize (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", 1));
-	assert (ValidArtifactSize (
-		StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", SYBIL_STORAGE_BLOCKLIST_MAX));
+	assert (ValidArtifactSize (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", SYBIL_STORAGE_BLOCKLIST_MAX));
 	assert (!ValidArtifactSize (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", 0));
-	assert (!ValidArtifactSize (
-		StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", SYBIL_STORAGE_BLOCKLIST_MAX + 1));
+	assert (
+		!ValidArtifactSize (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt", SYBIL_STORAGE_BLOCKLIST_MAX + 1));
 	assert (ValidArtifactSize (StorageArtifact::SybilReport, "sybil-1.txt.gz", 1));
-	assert (ValidArtifactSize (
-		StorageArtifact::SybilReport, "sybil-1.txt.gz", SYBIL_STORAGE_REPORT_MAX));
+	assert (ValidArtifactSize (StorageArtifact::SybilReport, "sybil-1.txt.gz", SYBIL_STORAGE_REPORT_MAX));
 	assert (!ValidArtifactSize (StorageArtifact::SybilReport, "sybil-1.txt.gz", 0));
-	assert (!ValidArtifactSize (
-		StorageArtifact::SybilReport, "sybil-1.txt.gz", SYBIL_STORAGE_REPORT_MAX + 1));
+	assert (!ValidArtifactSize (StorageArtifact::SybilReport, "sybil-1.txt.gz", SYBIL_STORAGE_REPORT_MAX + 1));
 	assert (FormatSybilStorageReportName (0) == "sybil-0.txt.gz");
 	assert (FormatSybilStorageReportName (18446744073709551615ULL) == "sybil-18446744073709551615.txt.gz");
 	assert (ParseSybilStorageReportEpoch ("sybil-0.txt.gz") == std::optional<uint64_t> (0));
@@ -372,13 +364,12 @@ void TestNameFormats ()
 	assert (!IsValidArtifactName (StorageArtifact::AddressBookState, "../merge-conflicts.txt"));
 	assert (!IsValidArtifactName (StorageArtifact::AddressBookState, "merge-conflicts"));
 	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt", 0));
-	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt",
-		MERGE_CONFLICTS_HEADER.size () - 1));
-	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt",
-		MERGE_CONFLICTS_HEADER.size ()));
+	assert (!ValidArtifactSize (
+		StorageArtifact::AddressBookState, "merge-conflicts.txt", MERGE_CONFLICTS_HEADER.size () - 1));
+	assert (
+		ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt", MERGE_CONFLICTS_HEADER.size ()));
 	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt", MERGE_CONFLICTS_LIMIT));
-	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt",
-		MERGE_CONFLICTS_LIMIT + 1));
+	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "merge-conflicts.txt", MERGE_CONFLICTS_LIMIT + 1));
 	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "deleted.txt", 0));
 	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "notes-v1.txt", 0));
 	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "notes-v1.txt", 65536));
@@ -442,15 +433,12 @@ void TestWriterReceivesArtifact ()
 		std::vector<uint8_t> (I2P_CONTROL_CREDENTIAL_MAX + 1, 0x12)));
 	write = RecordedWrite ();
 	const std::vector<uint8_t> blindCache (20000, 0x5a);
-	const std::vector<uint8_t> blindOversize (
-		BLIND_CACHE_STORAGE_MAX + 1, 0x5a);
-	assert (WriteArtifact (StorageArtifact::BlindCacheFile,
-		BLIND_CACHE_STORAGE_LEAF, blindCache));
+	const std::vector<uint8_t> blindOversize (BLIND_CACHE_STORAGE_MAX + 1, 0x5a);
+	assert (WriteArtifact (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, blindCache));
 	assert (write.called && write.kind == StorageArtifact::BlindCacheFile);
 	assert (write.name == BLIND_CACHE_STORAGE_LEAF && write.bytes == blindCache);
 	assert (!WriteArtifact (StorageArtifact::BlindCacheFile, "blindcache.dat", blindCache));
-	assert (!WriteArtifact (StorageArtifact::BlindCacheFile,
-		BLIND_CACHE_STORAGE_LEAF, blindOversize));
+	assert (!WriteArtifact (StorageArtifact::BlindCacheFile, BLIND_CACHE_STORAGE_LEAF, blindOversize));
 
 	ClearArtifactStorage ();
 	assert (!IsArtifactStorageInstalled ());
@@ -472,15 +460,14 @@ void CreateLeaseFixture (const fs::path & leaf, bool shared)
 	assert (CloseHandle (token));
 	LPWSTR sid = nullptr;
 	assert (ConvertSidToStringSidW (reinterpret_cast<TOKEN_USER *> (bytes.data ())->User.Sid, &sid));
-	const auto acl = L"O:" + std::wstring (sid) + L"D:P(A;;FA;;;" + sid + L")(A;;FA;;;SY)"
-		+ (shared ? L"(A;;FR;;;WD)" : L"");
+	const auto acl
+		= L"O:" + std::wstring (sid) + L"D:P(A;;FA;;;" + sid + L")(A;;FA;;;SY)" + (shared ? L"(A;;FR;;;WD)" : L"");
 	LocalFree (sid);
 	PSECURITY_DESCRIPTOR descriptor = nullptr;
-	assert (ConvertStringSecurityDescriptorToSecurityDescriptorW (
-		acl.c_str (), SDDL_REVISION_1, &descriptor, nullptr));
+	assert (ConvertStringSecurityDescriptorToSecurityDescriptorW (acl.c_str (), SDDL_REVISION_1, &descriptor, nullptr));
 	SECURITY_ATTRIBUTES attrs { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
-	HANDLE output = CreateFileW (leaf.c_str (), GENERIC_WRITE, 0, &attrs,
-		CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	HANDLE output
+		= CreateFileW (leaf.c_str (), GENERIC_WRITE, 0, &attrs, CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 	LocalFree (descriptor);
 	assert (output != INVALID_HANDLE_VALUE);
 	DWORD written = 0;
@@ -540,18 +527,21 @@ void TestNoFallbackOnWriterFailure ()
 			i2p::fs::ReadPrivateLeaf ("lease-access", 512, [&] (std::string_view) { consumed = true; });
 			assert (false);
 		}
-		catch (const std::runtime_error &) {}
+		catch (const std::runtime_error &)
+		{
+		}
 		assert (!consumed);
 	};
 	refused ();
 	for (const size_t count : { size_t { 0 }, size_t { 513 } })
 	{
 		bool called = false;
-		InstallArtifactStorage ({}, {}, [&] (std::string_view, std::span<char>)
-		{
-			called = true;
-			return count;
-		});
+		InstallArtifactStorage ({ }, { },
+			[&] (std::string_view, std::span<char>)
+			{
+				called = true;
+				return count;
+			});
 		refused ();
 		assert (called);
 		ClearArtifactStorage ();
@@ -580,8 +570,7 @@ void TestNoFallbackOnWriterFailure ()
 	assert (fs::remove (leaf));
 	CreateLeaseFixture (leaf, false);
 #endif
-	assert (i2p::fs::ReadPrivateLeaf ("lease-access", 512,
-		[] (std::string_view input) { return input == "fixture"; }));
+	assert (i2p::fs::ReadPrivateLeaf ("lease-access", 512, [] (std::string_view input) { return input == "fixture"; }));
 	fs::create_hard_link (leaf, root / "second-link");
 	refused ();
 	assert (fs::remove (root / "second-link"));
@@ -641,9 +630,9 @@ void TestDirectFallback ()
 		assert (ReadFile (path) == AsString (bytes));
 #ifndef _WIN32
 		const auto permissions = fs::status (path).permissions ();
-		assert ((permissions
-					& (fs::perms::group_read | fs::perms::group_write | fs::perms::others_read
-						| fs::perms::others_write))
+		assert (
+			(permissions
+				& (fs::perms::group_read | fs::perms::group_write | fs::perms::others_read | fs::perms::others_write))
 			== fs::perms::none);
 #endif
 		assert (RemoveArtifact (kind, leaf));
@@ -660,8 +649,7 @@ void TestDirectFallback ()
 		const std::string contents (MERGE_CONFLICTS_HEADER);
 		const std::vector<uint8_t> bytes (contents.begin (), contents.end ());
 		assert (!WriteArtifact (kind, leaf, std::vector<uint8_t> (MERGE_CONFLICTS_HEADER.size () - 1, 0x45)));
-		assert (!WriteArtifact (kind, leaf,
-			std::vector<uint8_t> (MERGE_CONFLICTS_LIMIT + 1, 0x45)));
+		assert (!WriteArtifact (kind, leaf, std::vector<uint8_t> (MERGE_CONFLICTS_LIMIT + 1, 0x45)));
 		assert (WriteArtifact (kind, leaf, bytes));
 		assert (ReadFile (path) == contents);
 		assert (RemoveArtifact (kind, leaf));
@@ -817,9 +805,9 @@ void TestSybilListerDispatch ()
 	RecordedRemove remove;
 	assert (!WriteArtifact (StorageArtifact::SybilReport, "sybil-30.txt.gz", payload));
 	assert (!RemoveArtifact (StorageArtifact::SybilReport, "sybil-10.txt.gz"));
-	std::array<char, 512> privateBytes {};
-	assert (i2p::data::ReadDelegatedInput ("lease-access", std::span<char> (privateBytes))
-		== std::optional<size_t> (0));
+	std::array<char, 512> privateBytes { };
+	assert (
+		i2p::data::ReadDelegatedInput ("lease-access", std::span<char> (privateBytes)) == std::optional<size_t> (0));
 	// Non-descending lister output is rejected as a corrupt response.
 	list.result = true;
 	list.epochs = { 10, 20 };
@@ -860,10 +848,16 @@ void TestSybilDirectFallback ()
 		try
 		{
 			i2p::fs::ReadPrivateLeaf (invalidName, 512,
-				[&] (std::string_view) { consumed = true; return true; });
+				[&] (std::string_view)
+				{
+					consumed = true;
+					return true;
+				});
 			assert (false);
 		}
-		catch (const std::runtime_error &) {}
+		catch (const std::runtime_error &)
+		{
+		}
 		assert (!consumed);
 	}
 	const auto sybilDir = root / "sybil-analysis";
@@ -879,8 +873,8 @@ void TestSybilDirectFallback ()
 	assert (epochs.empty () && !truncated);
 	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, "sybil-1.txt.gz", payload));
 	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, { }));
-	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf,
-		std::vector<uint8_t> (SYBIL_STORAGE_BLOCKLIST_MAX + 1, 0x41)));
+	assert (!WriteArtifact (
+		StorageArtifact::SybilBlocklist, blocklistLeaf, std::vector<uint8_t> (SYBIL_STORAGE_BLOCKLIST_MAX + 1, 0x41)));
 	assert (!fs::exists (sybilDir));
 	assert (WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, payload));
 	assert (ReadFile (blocklistPath) == AsString (payload));
@@ -902,16 +896,21 @@ void TestSybilDirectFallback ()
 	assert (i2p::fs::ReadPrivateLeaf (blocklistSelector.c_str (), SYBIL_STORAGE_BLOCKLIST_MAX,
 		[&] (std::string_view input) { return input == SYBIL_STORAGE_BLOCKLIST_ABSENT; }));
 	{
-		assert (i2p::fs::AtomicWritePrivate (blocklistPath.string (),
-			std::string (SYBIL_STORAGE_BLOCKLIST_ABSENT)));
+		assert (i2p::fs::AtomicWritePrivate (blocklistPath.string (), std::string (SYBIL_STORAGE_BLOCKLIST_ABSENT)));
 		bool consumed = false;
 		try
 		{
 			i2p::fs::ReadPrivateLeaf (blocklistSelector.c_str (), SYBIL_STORAGE_BLOCKLIST_MAX,
-				[&] (std::string_view) { consumed = true; return true; });
+				[&] (std::string_view)
+				{
+					consumed = true;
+					return true;
+				});
 			assert (false);
 		}
-		catch (const std::runtime_error &) {}
+		catch (const std::runtime_error &)
+		{
+		}
 		assert (!consumed);
 		assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
 	}
@@ -923,8 +922,7 @@ void TestSybilDirectFallback ()
 			{
 				return input.size () == large.size ()
 					&& std::equal (large.begin (), large.end (), input.begin (),
-						[] (uint8_t left, char right)
-						{ return left == static_cast<uint8_t> (right); });
+						[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); });
 			}));
 		assert (RemoveArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf));
 	}
@@ -935,8 +933,8 @@ void TestSybilDirectFallback ()
 	assert (reportPath == resultsDir / reportName);
 	assert (!WriteArtifact (StorageArtifact::SybilReport, "sybil-042.txt.gz", payload));
 	assert (!WriteArtifact (StorageArtifact::SybilReport, reportName, { }));
-	assert (!WriteArtifact (StorageArtifact::SybilReport, reportName,
-		std::vector<uint8_t> (SYBIL_STORAGE_REPORT_MAX + 1, 0x41)));
+	assert (!WriteArtifact (
+		StorageArtifact::SybilReport, reportName, std::vector<uint8_t> (SYBIL_STORAGE_REPORT_MAX + 1, 0x41)));
 	assert (WriteArtifact (StorageArtifact::SybilReport, reportName, payload));
 	assert (ReadFile (reportPath) == AsString (payload));
 	assert (i2p::fs::ReadPrivateLeaf (reportSelector.c_str (), SYBIL_STORAGE_REPORT_MAX,
@@ -947,10 +945,16 @@ void TestSybilDirectFallback ()
 		try
 		{
 			i2p::fs::ReadPrivateLeaf (missing.c_str (), SYBIL_STORAGE_REPORT_MAX,
-				[&] (std::string_view) { consumed = true; return true; });
+				[&] (std::string_view)
+				{
+					consumed = true;
+					return true;
+				});
 			assert (false);
 		}
-		catch (const std::runtime_error &) {}
+		catch (const std::runtime_error &)
+		{
+		}
 		assert (!consumed);
 	}
 	assert (WriteArtifact (StorageArtifact::SybilReport, "sybil-10.txt.gz", payload));
@@ -967,10 +971,16 @@ void TestSybilDirectFallback ()
 		try
 		{
 			i2p::fs::ReadPrivateLeaf (reportSelector.c_str (), SYBIL_STORAGE_REPORT_MAX,
-				[&] (std::string_view) { consumed = true; return true; });
+				[&] (std::string_view)
+				{
+					consumed = true;
+					return true;
+				});
 			assert (false);
 		}
-		catch (const std::runtime_error &) {}
+		catch (const std::runtime_error &)
+		{
+		}
 		assert (!consumed);
 	}
 	epochs = { 7 };
@@ -982,8 +992,7 @@ void TestSybilDirectFallback ()
 	fs::permissions (sybilDir, fs::perms::group_read, fs::perm_options::add);
 	assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, payload));
 	fs::permissions (sybilDir, fs::perms::group_read, fs::perm_options::remove);
-	if (::geteuid () == 0
-		&& ::chown (sybilDir.c_str (), 12345, static_cast<gid_t> (-1)) == 0)
+	if (::geteuid () == 0 && ::chown (sybilDir.c_str (), 12345, static_cast<gid_t> (-1)) == 0)
 	{
 		assert (!WriteArtifact (StorageArtifact::SybilBlocklist, blocklistLeaf, payload));
 		assert (::chown (sybilDir.c_str (), 0, static_cast<gid_t> (-1)) == 0);
@@ -998,10 +1007,16 @@ void TestSybilDirectFallback ()
 		try
 		{
 			i2p::fs::ReadPrivateLeaf (reportSelector.c_str (), SYBIL_STORAGE_REPORT_MAX,
-				[&] (std::string_view) { consumed = true; return true; });
+				[&] (std::string_view)
+				{
+					consumed = true;
+					return true;
+				});
 			assert (false);
 		}
-		catch (const std::runtime_error &) {}
+		catch (const std::runtime_error &)
+		{
+		}
 		assert (!consumed);
 	}
 	epochs = { 7 };
@@ -1100,8 +1115,7 @@ void TestBlindCacheArtifact ()
 	const std::string leaf (BLIND_CACHE_STORAGE_LEAF);
 	const auto path = root / leaf;
 	std::vector<uint8_t> payload (20000);
-	for (size_t i = 0; i < payload.size (); ++i)
-		payload[i] = static_cast<uint8_t> (i);
+	for (size_t i = 0; i < payload.size (); ++i) payload[i] = static_cast<uint8_t> (i);
 	std::vector<uint8_t> readBytes;
 
 	// Missing direct leaf is absence; invalid or oversize writes never
@@ -1109,25 +1123,21 @@ void TestBlindCacheArtifact ()
 	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Absent);
 	assert (readBytes.empty () && !fs::exists (path));
 	const std::vector<uint8_t> emptyPayload;
-	const std::vector<uint8_t> oversizePayload (
-		BLIND_CACHE_STORAGE_MAX + 1, 0x5a);
+	const std::vector<uint8_t> oversizePayload (BLIND_CACHE_STORAGE_MAX + 1, 0x5a);
 	assert (!WriteArtifact (StorageArtifact::BlindCacheFile, leaf, emptyPayload));
-	assert (!WriteArtifact (
-		StorageArtifact::BlindCacheFile, leaf, oversizePayload));
+	assert (!WriteArtifact (StorageArtifact::BlindCacheFile, leaf, oversizePayload));
 	assert (!fs::exists (path));
 	assert (WriteArtifact (StorageArtifact::BlindCacheFile, leaf, payload));
 #ifndef _WIN32
 	const auto permissions = fs::status (path).permissions ();
-	assert ((permissions & (fs::perms::group_all | fs::perms::others_all))
-		== fs::perms::none);
+	assert ((permissions & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
 #endif
 	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Loaded);
 	assert (readBytes == payload);
 	readBytes.clear ();
 
 	// A stored absence marker cannot spoof a missing leaf.
-	assert (i2p::fs::AtomicWritePrivate (
-		path.string (), std::string (BLIND_CACHE_STORAGE_ABSENT)));
+	assert (i2p::fs::AtomicWritePrivate (path.string (), std::string (BLIND_CACHE_STORAGE_ABSENT)));
 	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
 	assert (readBytes.empty ());
 	assert (fs::remove (path));
@@ -1138,9 +1148,8 @@ void TestBlindCacheArtifact ()
 	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
 	assert (fs::remove (path));
 #endif
-	assert (i2p::fs::AtomicWritePrivate (path.string (),
-		std::string_view (reinterpret_cast<const char *> (payload.data ()),
-			payload.size ())));
+	assert (i2p::fs::AtomicWritePrivate (
+		path.string (), std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ())));
 	fs::create_hard_link (path, root / "blindcache-alias");
 	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
 	assert (!RemoveArtifact (StorageArtifact::BlindCacheFile, leaf));
@@ -1155,8 +1164,7 @@ void TestBlindCacheArtifact ()
 	fs::permissions (path, fs::perms::group_read, fs::perm_options::remove);
 #endif
 	assert (fs::remove (path));
-	assert (i2p::fs::AtomicWritePrivate (path.string (),
-		std::string (BLIND_CACHE_STORAGE_MAX + 1, 'x')));
+	assert (i2p::fs::AtomicWritePrivate (path.string (), std::string (BLIND_CACHE_STORAGE_MAX + 1, 'x')));
 	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Error);
 	assert (readBytes.empty ());
 	assert (fs::remove (path));
@@ -1167,8 +1175,7 @@ void TestBlindCacheArtifact ()
 	bool markerRead = true;
 	bool denyRead = false;
 	std::vector<uint8_t> delegatedBytes = payload;
-	InstallArtifactStorage (
-		RecordingWriter (write, true), RecordingRemover (remove, true),
+	InstallArtifactStorage (RecordingWriter (write, true), RecordingRemover (remove, true),
 		[&] (std::string_view selector, std::span<char> output) -> size_t
 		{
 			assert (selector == BLIND_CACHE_STORAGE_SELECTOR);
@@ -1180,11 +1187,8 @@ void TestBlindCacheArtifact ()
 				memcpy (output.data (), marker.data (), marker.size ());
 				return marker.size ();
 			}
-			if (delegatedBytes.empty ()
-				|| delegatedBytes.size () > output.size ())
-				return 0;
-			memcpy (output.data (), delegatedBytes.data (),
-				delegatedBytes.size ());
+			if (delegatedBytes.empty () || delegatedBytes.size () > output.size ()) return 0;
+			memcpy (output.data (), delegatedBytes.data (), delegatedBytes.size ());
 			return delegatedBytes.size ();
 		});
 	assert (ReadBlindCacheStorage (readBytes) == BlindCacheStorageReadStatus::Absent);

@@ -234,10 +234,9 @@ void TestPolicyAndRoles ()
 		// Every worker accepts control frames. A handshake and a core
 		// reply are never receivable by a worker endpoint. The typed Error
 		// refusal is the one reply it must be able to read.
-		assert (WindowsAllowsOperation (role, MessageType::WindowsRouterRead)
-			== (role == WindowsWorkerRole::Storage));
-		for (auto type : { MessageType::ReseedBegin, MessageType::ReseedChunk,
-				 MessageType::ReseedExtract, MessageType::ReseedNext })
+		assert (WindowsAllowsOperation (role, MessageType::WindowsRouterRead) == (role == WindowsWorkerRole::Storage));
+		for (auto type :
+			{ MessageType::ReseedBegin, MessageType::ReseedChunk, MessageType::ReseedExtract, MessageType::ReseedNext })
 			assert (WindowsAllowsOperation (role, type) == (role == WindowsWorkerRole::ReseedVerifier));
 		assert (!WindowsAllowsOperation (role, MessageType::ReseedReply));
 		assert (!WindowsAllowsOperation (role, MessageType::ConfigureRotatingLog));
@@ -445,8 +444,7 @@ void TestBindRequiresExplicitIdentity ()
 	// Session zero is the valid service session: it passes identity
 	// validation and reaches the listener wait instead of being rejected
 	// as an omitted value. A zero-ms budget returns the timeout error.
-	auto zeroSession = server->AcceptBound (
-		0, GetCurrentProcessId (), 0, WindowsWorkerRole::Storage, nonce, nullptr);
+	auto zeroSession = server->AcceptBound (0, GetCurrentProcessId (), 0, WindowsWorkerRole::Storage, nonce, nullptr);
 	assert (!zeroSession.has_value ());
 	assert (zeroSession.error ().find ("requires the spawn PID") == std::string::npos);
 	assert (zeroSession.error ().find ("accept timeout") != std::string::npos);
@@ -919,8 +917,8 @@ void TestMaximumFrameBoundary ()
 			OVERLAPPED overlapped { };
 			overlapped.hEvent = writerEvent;
 			DWORD count = 0;
-			BOOL result = WriteFile (
-				clientPipe, record.data (), static_cast<DWORD> (record.size ()), &count, &overlapped);
+			BOOL result
+				= WriteFile (clientPipe, record.data (), static_cast<DWORD> (record.size ()), &count, &overlapped);
 			if (!result && GetLastError () == ERROR_IO_PENDING)
 				GetOverlappedResult (clientPipe, &overlapped, &count, TRUE);
 			CloseHandle (writerEvent);
@@ -941,21 +939,22 @@ void TestVerifierBatchClosure ()
 	auto server = WindowsServer::Create (name);
 	assert (server);
 	int status = -1;
-	std::thread worker ([&]
-	{
-		auto pipe = WindowsChannel::ConnectBound (name, GetCurrentProcessId (), CurrentSessionId (), 5000);
-		assert (pipe);
-		pipe->SetRole (WindowsWorkerRole::Crypto);
-		assert (RunWindowsReseedVerifier (*pipe) == 1);
-		pipe->SetRole (WindowsWorkerRole::ReseedVerifier);
-		status = RunWindowsReseedVerifier (*pipe);
-	});
+	std::thread worker (
+		[&]
+		{
+			auto pipe = WindowsChannel::ConnectBound (name, GetCurrentProcessId (), CurrentSessionId (), 5000);
+			assert (pipe);
+			pipe->SetRole (WindowsWorkerRole::Crypto);
+			assert (RunWindowsReseedVerifier (*pipe) == 1);
+			pipe->SetRole (WindowsWorkerRole::ReseedVerifier);
+			status = RunWindowsReseedVerifier (*pipe);
+		});
 	auto pipe = server->Accept (5000);
 	assert (pipe);
 	pipe->SetRole (WindowsWorkerRole::ReseedVerifier);
 	pipe->SetCoreRole ();
 	assert (RunWindowsReseedVerifier (*pipe) == 1);
-	assert (pipe->Send ({ MessageType::Ping, 1, {} }));
+	assert (pipe->Send ({ MessageType::Ping, 1, { } }));
 	auto pong = pipe->Receive (10000);
 	assert (pong && *pong && (**pong).type == MessageType::Pong);
 	uint32_t request = 1;
@@ -991,7 +990,8 @@ void TestVerifierBatchClosure ()
 		PayloadWriter terminal;
 		terminal.WriteU32 (epoch);
 		terminal.WriteU32 (epoch == 1 ? UINT32_MAX : 0U);
-		if (epoch == 1) exchange (MessageType::ReseedNext, terminal, true);
+		if (epoch == 1)
+			exchange (MessageType::ReseedNext, terminal, true);
 		else
 		{
 			assert (pipe->Send ({ MessageType::ReseedNext, ++request, terminal.Data () }));
@@ -1225,7 +1225,7 @@ static void TestRouterFileDelegation ()
 		};
 		uint8_t contents[4] { 0, 0, 0, 42 };
 		assert (!a.Read (1, contents, process, 6, inspect));
-		assert (!a.Read (1, {}, process, 6, inspect));
+		assert (!a.Read (1, { }, process, 6, inspect));
 		assert (fs::remove (root / "alias"));
 		assert (!a.Read (5, contents, process, 6, inspect));
 		assert (!a.Read (1, std::span<uint8_t> (contents, 2), process, 6, inspect));
@@ -1233,24 +1233,25 @@ static void TestRouterFileDelegation ()
 		assert (denied.IsValid ());
 		assert (!a.Read (1, contents, denied.Native (), 6, inspect));
 		assert (last == 4);
-		assert (a.Read (1, {}, process, 6, inspect) == 3);
+		assert (a.Read (1, { }, process, 6, inspect) == 3);
 		assert (a.Read (1, contents, process, 7, inspect) == 3);
 		assert (std::string (reinterpret_cast<char *> (contents), 4) == "new*");
-		assert (!b.Read (1, contents, process, 8, [&] (const Message & msg)
-		{
-			assert (inspect (msg));
-			return false;
-		}));
+		assert (!b.Read (1, contents, process, 8,
+			[&] (const Message & msg)
+			{
+				assert (inspect (msg));
+				return false;
+			}));
 		assert (std::string (reinterpret_cast<char *> (contents), 4) == "new*");
 		assert (b.Read (1, contents, process, 9, inspect) == 3);
 		assert (std::string (reinterpret_cast<char *> (contents), 4) == "old*");
 		assert (a.Read (2, contents, process, 10, inspect) == 0);
-		assert (!a.Read (2, {}, process, 11, [] (const Message &) { return false; }));
+		assert (!a.Read (2, { }, process, 11, [] (const Message &) { return false; }));
 		assert (std::string (reinterpret_cast<char *> (contents), 4) == "old*");
 		if (CreateSymbolicLinkW ((root / "router.info").c_str (), (second / "router.keys").c_str (), 0))
 		{
 			assert (!a.Read (2, contents, process, 12, inspect));
-			assert (!a.Read (2, {}, process, 12, inspect));
+			assert (!a.Read (2, { }, process, 12, inspect));
 			assert (fs::remove (root / "router.info"));
 		}
 		assert (last == 10);

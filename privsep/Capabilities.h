@@ -206,10 +206,8 @@ inline constexpr CapabilityMask STORAGE_BROKER_CAPABILITIES = CapabilityMask ()
  * stream transport. OpenBSD and Windows network backends remain
  * unimplemented, so this target mask does not describe their policies.
  */
-inline constexpr CapabilityMask NETWORK_CAPABILITIES = CapabilityMask ()
-														 .With (Capability::ExternalNetwork)
-														 .With (Capability::FdPassSend)
-														 .With (Capability::Ipc);
+inline constexpr CapabilityMask NETWORK_CAPABILITIES
+	= CapabilityMask ().With (Capability::ExternalNetwork).With (Capability::FdPassSend).With (Capability::Ipc);
 inline constexpr CapabilityMask CRYPTO_CAPABILITIES = CapabilityMask ().With (Capability::Ipc);
 inline constexpr CapabilityMask ADMIN_CAPABILITIES = CapabilityMask ().With (Capability::Ipc);
 
@@ -240,8 +238,8 @@ inline constexpr std::array<RoleCapabilityRow, 12> ROLE_CAPABILITY_MATRIX {
 	RoleCapabilityRow { ProcessRole::Network, false, NETWORK_CAPABILITIES,
 		"Transport worker: external sockets and local descriptor handoff; no "
 		"durable write." },
-	RoleCapabilityRow {
-		ProcessRole::Crypto, false, CRYPTO_CAPABILITIES, "RouterInfo and optional SSU2 control signer. No network, writes or exec." },
+	RoleCapabilityRow { ProcessRole::Crypto, false, CRYPTO_CAPABILITIES,
+		"RouterInfo and optional SSU2 control signer. No network, writes or exec." },
 	RoleCapabilityRow { ProcessRole::Admin, false, ADMIN_CAPABILITIES,
 		"Control-plane administration worker. IPC only; no network, "
 		"persistent write or exec." }
@@ -340,10 +338,8 @@ static_assert (!SatisfiesCapabilityInvariant (NETWORK_CAPABILITIES.With (Capabil
 	"the invariant must reject a network role with durable writes");
 static_assert (NETWORK_CAPABILITIES.Has (Capability::FdPassSend),
 	"the network target needs descriptor handoff for the Linux stream relay");
-static_assert (!NETWORK_CAPABILITIES.Has (Capability::FdPassReceive),
-	"the network target receives no descriptors");
-static_assert (ADMIN_CAPABILITIES == CapabilityMask ().With (Capability::Ipc),
-	"the admin role is Ipc-only");
+static_assert (!NETWORK_CAPABILITIES.Has (Capability::FdPassReceive), "the network target receives no descriptors");
+static_assert (ADMIN_CAPABILITIES == CapabilityMask ().With (Capability::Ipc), "the admin role is Ipc-only");
 static_assert (!ADMIN_CAPABILITIES.Has (Capability::ExternalNetwork)
 		&& !ADMIN_CAPABILITIES.Has (Capability::PersistentWrite) && !ADMIN_CAPABILITIES.Has (Capability::Exec),
 	"the admin role has no network, persistent write or exec");

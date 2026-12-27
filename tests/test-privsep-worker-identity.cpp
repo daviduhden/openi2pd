@@ -269,7 +269,7 @@ static void CheckStreamWorker ()
 	using i2p::transport::StreamHandle;
 	StreamHandle probe (socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
 	assert (probe.Get () >= 0);
-	sockaddr_in local {};
+	sockaddr_in local { };
 	local.sin_family = AF_INET;
 	local.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	auto endpoint = reinterpret_cast<sockaddr *> (&local);
@@ -285,7 +285,7 @@ static void CheckStreamWorker ()
 	assert (worker->Start ({ &address, 1 }));
 	assert (worker->Running ());
 	assert (!worker->Connect (0, address));
-	assert (!worker->Connect (1, {}));
+	assert (!worker->Connect (1, { }));
 	auto malformedPeer = address;
 	malformedPeer.ip[4] = 1;
 	assert (!worker->Connect (1, malformedPeer));
@@ -304,7 +304,7 @@ static void CheckStreamWorker ()
 		}
 		assert (event->peer.ip == address.ip && !event->peer.v6 && event->peer.port);
 		assert (event->attempt <= 1 && (!event->attempt || event->peer.port == address.port));
-		sockaddr_storage name {};
+		sockaddr_storage name { };
 		length = sizeof (name);
 		assert (!getpeername (event->handle.Get (), reinterpret_cast<sockaddr *> (&name), &length));
 		assert (name.ss_family == AF_UNIX);
@@ -315,7 +315,7 @@ static void CheckStreamWorker ()
 	assert (incoming.Get () >= 0 && outgoing.Get () >= 0);
 	auto transfer = [] (int from, int to)
 	{
-		std::array<char, 8193> data {}, received {};
+		std::array<char, 8193> data { }, received { };
 		for (size_t i = 0; i < data.size (); ++i) data[i] = static_cast<char> (i % 127);
 		assert (send (from, data.data (), data.size (), MSG_NOSIGNAL) == static_cast<ssize_t> (data.size ()));
 		size_t position = 0;
@@ -339,7 +339,7 @@ static void CheckStreamWorker ()
 	// connect is refused.
 	StreamHandle refusing (socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
 	assert (refusing.Get () >= 0);
-	sockaddr_in refused {};
+	sockaddr_in refused { };
 	refused.sin_family = AF_INET;
 	refused.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	auto refusedEndpoint = reinterpret_cast<sockaddr *> (&refused);
@@ -373,9 +373,9 @@ static void CheckStreamWorker ()
 	worker->Stop ();
 	char byte = 0;
 	assert (recv (incoming.Get (), &byte, 1, MSG_DONTWAIT) == 0);
-	assert (!worker->Start ({}));
+	assert (!worker->Start ({ }));
 	auto successor = MakeStreamTransport ();
-	assert (successor->Start ({}));
+	assert (successor->Start ({ }));
 	assert (successor->Running () && !successor->Next ());
 	successor->Stop ();
 }
@@ -384,7 +384,7 @@ static void CheckNetworkWorker ()
 {
 	const int probe = socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
 	assert (probe >= 0);
-	sockaddr_in local {};
+	sockaddr_in local { };
 	local.sin_family = AF_INET;
 	local.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	auto endpoint = reinterpret_cast<sockaddr *> (&local);
@@ -396,13 +396,14 @@ static void CheckNetworkWorker ()
 	std::memcpy (address.ip.data (), &local.sin_addr, 4);
 	close (probe);
 
-	std::array<uint8_t, 64> packet {};
+	std::array<uint8_t, 64> packet { };
 	packet.fill (0x51);
 	std::promise<bool> delivered;
 	auto ready = delivered.get_future ();
 	size_t sent = 0;
 	auto network = MakeNetworkTransport ();
-	assert (network->Start ({ &address, 1 },
+	assert (network->Start (
+		{ &address, 1 },
 		[&] (const auto & from, auto bytes)
 		{
 			if (from.ip == address.ip && from.port == address.port)
@@ -445,7 +446,8 @@ int main (int argc, char ** argv)
 		CheckNetworkWorker ();
 		CheckStreamWorker ();
 	}
-	else std::fprintf (stderr, "Network worker unavailable without Landlock\n");
+	else
+		std::fprintf (stderr, "Network worker unavailable without Landlock\n");
 #endif
 
 	// The role table and the hello codec are one contract: every spawnable
@@ -464,8 +466,7 @@ int main (int argc, char ** argv)
 	assert (!WorkerRoleFromName ("unknown").has_value ());
 	assert (!WorkerRoleName (static_cast<WorkerRole> (0)));
 	for (auto role : { WorkerRole::Log, WorkerRole::Supervisor, WorkerRole::RouterStorage, WorkerRole::DataStorage,
-			 WorkerRole::Network, WorkerRole::RouterSigner, WorkerRole::ReseedVerifier,
-			 WorkerRole::TorrentStorage })
+			 WorkerRole::Network, WorkerRole::RouterSigner, WorkerRole::ReseedVerifier, WorkerRole::TorrentStorage })
 		assert (!WorkerRoleTakesInheritedRoot (role));
 	for (auto role : { WorkerRole::RouterStorageInherited, WorkerRole::TorrentStorageInherited,
 			 WorkerRole::DataStorageInherited, WorkerRole::TorrentStorageSupervisor })

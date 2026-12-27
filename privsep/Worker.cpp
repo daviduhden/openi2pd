@@ -176,17 +176,16 @@ namespace
 		{
 			if (!SELinuxPolicyFilesystemPresent ()) return result;
 			result.state = SELinuxExecState::Error;
-			result.error = readFailed ? "cannot read SELinux current context"
+			result.error = readFailed
+				? "cannot read SELinux current context"
 				: (overflow ? "SELinux current context is too long" : "empty SELinux current context");
 			return result;
 		}
 		const std::string_view current (buffer.data (), length);
 		const auto first = current.find (':');
 		const auto second = first == std::string_view::npos ? std::string_view::npos : current.find (':', first + 1);
-		const auto third
-			= second == std::string_view::npos ? std::string_view::npos : current.find (':', second + 1);
-		if (first == std::string_view::npos || second == std::string_view::npos
-			|| third == std::string_view::npos)
+		const auto third = second == std::string_view::npos ? std::string_view::npos : current.find (':', second + 1);
+		if (first == std::string_view::npos || second == std::string_view::npos || third == std::string_view::npos)
 		{
 			if (!SELinuxPolicyFilesystemPresent ()) return result;
 			result.state = SELinuxExecState::Error;
@@ -1233,7 +1232,8 @@ static i2p::expected<ChildProcess, std::string> SpawnWorkerInternal (
 		// Restarts fork from the multi-threaded router. The child may only
 		// use async-signal-safe operations until execv: no allocation, no
 		// setenv, no stdio and no C++ objects with locks.
-		ExecWorkerChild (*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials, selinuxContext);
+		ExecWorkerChild (
+			*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials, selinuxContext);
 	}
 	// Parent
 	WipeBytes (nonce.data (), nonce.size ());
@@ -1324,7 +1324,8 @@ static i2p::expected<Channel, std::string> SpawnDetachedWorkerInternal (const ch
 		const pid_t broker = ::fork ();
 		if (broker < 0) _exit (127);
 		if (broker > 0) _exit (0);
-		ExecWorkerChild (*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials, selinuxContext);
+		ExecWorkerChild (
+			*roleId, executable, channelFd, parentChannelFd, inheritedRoot, nonce, credentials, selinuxContext);
 	}
 	WipeBytes (nonce.data (), nonce.size ());
 	if (inheritedRoot >= 0) ::close (inheritedRoot);

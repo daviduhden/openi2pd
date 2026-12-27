@@ -122,14 +122,15 @@ int main (int argc, char ** argv)
 	{
 		const auto selector = personal ? "addressbook/private-v1.txt" : "addressbook/notes-v1.txt";
 		const auto header = personal ? i2p::data::PRIVATE_BOOK_HEADER : i2p::data::ADDRESS_NOTES_HEADER;
-		std::array<char, 128> record {};
+		std::array<char, 128> record { };
 		assert (client.ReadPrivate (selector, record) == header.size ());
 		assert (std::string_view (record.data (), header.size ()) == header);
 		const auto payload = Bytes (17, record.size ());
-		assert (client.Write (StorageArtifact::AddressBookState, personal ? "private-v1.txt" : "notes-v1.txt", payload));
+		assert (
+			client.Write (StorageArtifact::AddressBookState, personal ? "private-v1.txt" : "notes-v1.txt", payload));
 		assert (client.ReadPrivate (selector, record) == payload.size ());
-		assert (std::string_view (record.data (), record.size ()) ==
-			std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
+		assert (std::string_view (record.data (), record.size ())
+			== std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
 		const auto path = root / selector;
 		assert (::chmod (path.c_str (), 0644) == 0);
 		assert (!client.ReadPrivate (selector, record));
@@ -180,10 +181,10 @@ int main (int argc, char ** argv)
 		assert (!client.Write (kind, name, Bytes (17, 391)));
 		assert (!client.Write (kind, name, Bytes (17, 393)));
 		assert (client.Write (kind, name, payload));
-		std::array<char, 392> archive {};
+		std::array<char, 392> archive { };
 		assert (client.ReadPrivate (name, archive) == archive.size ());
-		assert (std::string_view (archive.data (), archive.size ()) ==
-			std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
+		assert (std::string_view (archive.data (), archive.size ())
+			== std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
 		assert (client.Remove (kind, name));
 		assert (!std::filesystem::exists (root / name));
 		const auto absent = client.ReadPrivate (name, archive);
@@ -201,15 +202,15 @@ int main (int argc, char ** argv)
 		const auto kind = StorageArtifact::FamilyReference;
 		const auto name = "family-membership-v1";
 		const auto payload = Bytes (17, 101);
-		std::array<char, 101> record {};
+		std::array<char, 101> record { };
 		assert (client.ReadPrivate (name, record) == 4 && std::string_view (record.data (), 4) == "FAM0");
 		assert (!client.Write (kind, "family/team.key", payload));
 		assert (!client.Write (kind, name, Bytes (17, 69)));
 		assert (!client.Write (kind, name, Bytes (17, 102)));
 		assert (client.Write (kind, name, payload));
 		assert (client.ReadPrivate (name, record) == record.size ());
-		assert (std::string_view (record.data (), record.size ()) ==
-			std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
+		assert (std::string_view (record.data (), record.size ())
+			== std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
 		assert (client.Remove (kind, name));
 		assert (!std::filesystem::exists (root / name));
 		{
@@ -224,7 +225,7 @@ int main (int argc, char ** argv)
 		const auto kind = StorageArtifact::I2PControlCredential;
 		const auto name = i2p::data::I2P_CONTROL_CREDENTIAL_LEAF;
 		const auto payload = Bytes (23, 200);
-		std::array<char, i2p::data::I2P_CONTROL_CREDENTIAL_MAX> record {};
+		std::array<char, i2p::data::I2P_CONTROL_CREDENTIAL_MAX> record { };
 		const auto marker = i2p::data::I2P_CONTROL_CREDENTIAL_ABSENT;
 		assert (client.ReadPrivate (name, record) == marker.size ());
 		assert (std::string_view (record.data (), marker.size ()) == marker);
@@ -277,8 +278,7 @@ int main (int argc, char ** argv)
 	{
 		std::ofstream out (path, std::ios::binary);
 		assert (out);
-		if (!contents.empty ())
-			out.write (contents.data (), static_cast<std::streamsize> (contents.size ()));
+		if (!contents.empty ()) out.write (contents.data (), static_cast<std::streamsize> (contents.size ()));
 		out.close ();
 		assert (::chmod (path.c_str (), 0600) == 0);
 	};
@@ -288,15 +288,13 @@ int main (int argc, char ** argv)
 		const auto marker = i2p::data::BLIND_CACHE_STORAGE_ABSENT;
 		const auto path = root / name;
 		std::vector<char> record (i2p::data::BLIND_CACHE_STORAGE_MAX);
-		const auto readPrivate = [&] ()
-		{ return client.ReadPrivate (name, std::span<char> (record)); };
+		const auto readPrivate = [&] () { return client.ReadPrivate (name, std::span<char> (record)); };
 		assert (readPrivate () == marker.size ());
 		assert (std::string_view (record.data (), marker.size ()) == marker);
 		assert (!client.Write (kind, "router.blindcache", Bytes (1, 10)));
 		assert (!client.Write (kind, "../router.blindcache.dat", Bytes (1, 10)));
-		assert (!client.Write (kind, name, {}));
-		assert (!client.Write (kind, name,
-			Bytes (1, i2p::data::BLIND_CACHE_STORAGE_MAX + 1)));
+		assert (!client.Write (kind, name, { }));
+		assert (!client.Write (kind, name, Bytes (1, i2p::data::BLIND_CACHE_STORAGE_MAX + 1)));
 		const auto payload = Bytes (26, 40000);
 		assert (client.Write (kind, name, payload));
 		struct stat status { };
@@ -307,13 +305,11 @@ int main (int argc, char ** argv)
 		assert (ReadBack (path, read) && read == payload);
 		assert (readPrivate () == payload.size ());
 		assert (std::equal (payload.begin (), payload.end (), record.begin (),
-			[] (uint8_t left, char right)
-			{ return left == static_cast<uint8_t> (right); }));
+			[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); }));
 		assert (!::chmod (path.c_str (), 0644));
 		std::fill (record.begin (), record.end (), 'x');
 		assert (!readPrivate ());
-		assert (std::all_of (record.begin (), record.end (),
-			[] (char byte) { return byte == '\0'; }));
+		assert (std::all_of (record.begin (), record.end (), [] (char byte) { return byte == '\0'; }));
 		assert (!::chmod (path.c_str (), 0600));
 		assert (client.Remove (kind, name));
 		assert (!std::filesystem::exists (path));
@@ -322,8 +318,7 @@ int main (int argc, char ** argv)
 		writePrivate (path, marker);
 		std::fill (record.begin (), record.end (), 'x');
 		assert (!readPrivate ());
-		assert (std::all_of (record.begin (), record.end (),
-			[] (char byte) { return byte == '\0'; }));
+		assert (std::all_of (record.begin (), record.end (), [] (char byte) { return byte == '\0'; }));
 		assert (client.Remove (kind, name));
 		writePrivate (path, "");
 		assert (!readPrivate ());
@@ -336,8 +331,7 @@ int main (int argc, char ** argv)
 		std::filesystem::create_hard_link (path, root / "blindcache-alias");
 		std::fill (record.begin (), record.end (), 'x');
 		assert (!readPrivate ());
-		assert (std::all_of (record.begin (), record.end (),
-			[] (char byte) { return byte == '\0'; }));
+		assert (std::all_of (record.begin (), record.end (), [] (char byte) { return byte == '\0'; }));
 		assert (!client.Remove (kind, name));
 		std::filesystem::remove (root / "blindcache-alias");
 		assert (client.Remove (kind, name));
@@ -351,8 +345,7 @@ int main (int argc, char ** argv)
 		const auto path = root / ArtifactRelativePath (kind, name);
 		assert (path == root / "sybil-analysis" / "blocklist-sybil.txt");
 		std::vector<char> record (i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX);
-		const auto readPrivate = [&] ()
-		{ return client.ReadPrivate (selector, std::span<char> (record)); };
+		const auto readPrivate = [&] () { return client.ReadPrivate (selector, std::span<char> (record)); };
 		assert (readPrivate () == marker.size ());
 		assert (std::string_view (record.data (), marker.size ()) == marker);
 		assert (!client.Write (kind, "sybil-1.txt.gz", Bytes (1, 10)));
@@ -370,10 +363,10 @@ int main (int argc, char ** argv)
 		assert (readPrivate () == payload.size ());
 		assert (std::equal (payload.begin (), payload.end (), record.begin (),
 			[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); }));
-		i2p::data::InstallArtifactStorage ({ }, { }, [&client] (auto n, auto out)
-			{ return client.ReadPrivate (n, out); });
-		const bool delegatedRead = i2p::fs::ReadPrivateLeaf (selector.c_str (),
-			i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX, [&] (std::string_view input)
+		i2p::data::InstallArtifactStorage (
+			{ }, { }, [&client] (auto n, auto out) { return client.ReadPrivate (n, out); });
+		const bool delegatedRead = i2p::fs::ReadPrivateLeaf (selector.c_str (), i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX,
+			[&] (std::string_view input)
 			{
 				return input.size () == payload.size ()
 					&& std::equal (payload.begin (), payload.end (), input.begin (),
@@ -404,8 +397,8 @@ int main (int argc, char ** argv)
 		const auto name1000 = std::string ("sybil-1000.txt.gz");
 		const auto selector = "sybil-analysis/results/" + name0;
 		std::vector<char> record (i2p::data::SYBIL_STORAGE_REPORT_MAX);
-		const auto readReport = [&] (std::string_view key)
-		{ return client.ReadPrivate (key, std::span<char> (record)); };
+		const auto readReport
+			= [&] (std::string_view key) { return client.ReadPrivate (key, std::span<char> (record)); };
 		assert (!client.Write (kind, "sybil-01.txt.gz", Bytes (1, 10)));
 		assert (!client.Write (kind, "../sybil-1.txt.gz", Bytes (1, 10)));
 		assert (!client.Write (kind, name0, { }));
@@ -467,8 +460,7 @@ int main (int argc, char ** argv)
 		std::filesystem::rename (root / "results-held", resultsDir);
 		assert (readReport (selector) == payload.size ());
 		// Oversize on-disk report is ignored and refused on read.
-		writePrivate (resultsDir / "sybil-4242.txt.gz",
-			std::string (i2p::data::SYBIL_STORAGE_REPORT_MAX + 1, 'x'));
+		writePrivate (resultsDir / "sybil-4242.txt.gz", std::string (i2p::data::SYBIL_STORAGE_REPORT_MAX + 1, 'x'));
 		assert (!readReport ("sybil-analysis/results/sybil-4242.txt.gz"));
 		assert (client.ListReports (epochs, truncated));
 		assert ((epochs == std::vector<uint64_t> { 1000, 0 }) && !truncated);
@@ -668,8 +660,7 @@ int main (int argc, char ** argv)
 		assert (configReply && *configReply);
 		assert ((**configReply).type == MessageType::DataStorageReply);
 		auto configDecoded = DecodeDataStorageReply ((**configReply).payload);
-		assert (configDecoded
-			&& std::get<0> (*configDecoded) == static_cast<uint8_t> (DataStorageStatus::Ok)
+		assert (configDecoded && std::get<0> (*configDecoded) == static_cast<uint8_t> (DataStorageStatus::Ok)
 			&& std::get<2> (*configDecoded) == 77);
 		auto wrongGeneration = EncodeDataStorageListRequest (76, DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
 		assert (wrongGeneration);
@@ -679,8 +670,8 @@ int main (int argc, char ** argv)
 		assert ((**rejectedReply).type == MessageType::DataStorageListReply);
 		auto rejected = DecodeDataStorageListReply ((**rejectedReply).payload);
 		assert (rejected && rejected->status == DataStorageStatus::Rejected
-			&& rejected->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT
-			&& rejected->generation == 77 && rejected->epochs.empty () && !rejected->truncated);
+			&& rejected->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT && rejected->generation == 77
+			&& rejected->epochs.empty () && !rejected->truncated);
 		auto correctGeneration = EncodeDataStorageListRequest (77, DATA_STORAGE_LIST_KIND_SYBIL_REPORT);
 		assert (correctGeneration);
 		assert (channel.SendUntil ({ MessageType::DataStorageListRequest, 3, *correctGeneration }, deadline));
@@ -688,8 +679,7 @@ int main (int argc, char ** argv)
 		assert (listedReply && *listedReply);
 		assert ((**listedReply).type == MessageType::DataStorageListReply);
 		auto listed = DecodeDataStorageListReply ((**listedReply).payload);
-		assert (listed && listed->status == DataStorageStatus::Ok
-			&& listed->generation == 77
+		assert (listed && listed->status == DataStorageStatus::Ok && listed->generation == 77
 			&& listed->epochs.size () == i2p::data::SYBIL_STORAGE_REPORT_LIST_LIMIT && listed->truncated);
 		worker->Stop ();
 	}

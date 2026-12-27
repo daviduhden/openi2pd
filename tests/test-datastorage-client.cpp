@@ -145,7 +145,7 @@ int main (int argc, char ** argv)
 		const auto credential = Bytes (21, 180);
 		assert (client.Write (StorageArtifact::I2PControlCredential, credentialName, credential));
 		assert (client.LastStatus () == DataStorageStatus::Ok);
-		std::array<char, i2p::data::I2P_CONTROL_CREDENTIAL_MAX> record {};
+		std::array<char, i2p::data::I2P_CONTROL_CREDENTIAL_MAX> record { };
 		assert (client.ReadPrivate (credentialName, record) == credential.size ());
 		assert (std::string_view (record.data (), credential.size ())
 			== std::string_view (reinterpret_cast<const char *> (credential.data ()), credential.size ()));
@@ -165,12 +165,10 @@ int main (int argc, char ** argv)
 		std::vector<char> record (i2p::data::BLIND_CACHE_STORAGE_MAX);
 		assert (client.ReadPrivate (blindName, std::span<char> (record)) == blind.size ());
 		assert (std::equal (blind.begin (), blind.end (), record.begin (),
-			[] (uint8_t left, char right)
-			{ return left == static_cast<uint8_t> (right); }));
+			[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); }));
 		assert (client.Remove (StorageArtifact::BlindCacheFile, blindName));
 		const auto marker = i2p::data::BLIND_CACHE_STORAGE_ABSENT;
-		assert (client.ReadPrivate (blindName, std::span<char> (record))
-			== marker.size ());
+		assert (client.ReadPrivate (blindName, std::span<char> (record)) == marker.size ());
 		assert (std::string_view (record.data (), marker.size ()) == marker);
 	}
 
@@ -182,14 +180,12 @@ int main (int argc, char ** argv)
 		const auto blocklist = Bytes (31, 70000);
 		assert (client.Write (StorageArtifact::SybilBlocklist, blocklistName, blocklist));
 		std::vector<char> blocklistRead (i2p::data::SYBIL_STORAGE_BLOCKLIST_MAX);
-		assert (client.ReadPrivate (blocklistSelector, std::span<char> (blocklistRead))
-			== blocklist.size ());
+		assert (client.ReadPrivate (blocklistSelector, std::span<char> (blocklistRead)) == blocklist.size ());
 		assert (std::equal (blocklist.begin (), blocklist.end (), blocklistRead.begin (),
 			[] (uint8_t left, char right) { return left == static_cast<uint8_t> (right); }));
 		assert (client.Remove (StorageArtifact::SybilBlocklist, blocklistName));
 		const auto marker = i2p::data::SYBIL_STORAGE_BLOCKLIST_ABSENT;
-		assert (client.ReadPrivate (blocklistSelector, std::span<char> (blocklistRead))
-			== marker.size ());
+		assert (client.ReadPrivate (blocklistSelector, std::span<char> (blocklistRead)) == marker.size ());
 		assert (std::string_view (blocklistRead.data (), marker.size ()) == marker);
 
 		const auto reportA = "sybil-2000.txt.gz";

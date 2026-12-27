@@ -799,7 +799,8 @@ require_contains("${worker_norm}" "ApplySELinuxExecContext (selinuxContext)"
   "Worker.cpp child apply")
 require_contains("${worker}" "PrepareSELinuxExecContext" "Worker.cpp prepared context")
 require_count("${worker}" "PrepareSELinuxExecContext" 3 "Worker.cpp prepared context")
-require_count("${worker}" "ExecWorkerChild (*roleId" 2 "Worker.cpp spawn paths")
+string(REPLACE "ExecWorkerChild ( *roleId" "ExecWorkerChild (*roleId" worker_calls "${worker_norm}")
+require_count("${worker_calls}" "ExecWorkerChild (*roleId" 2 "Worker.cpp spawn paths")
 require_contains("${worker}" "if (credentials.uid == 0 || credentials.gid == 0)"
   "Worker.cpp spawn refuses uid or gid 0")
 require_count("${worker}" "if (credentials.uid == 0 || credentials.gid == 0)" 2

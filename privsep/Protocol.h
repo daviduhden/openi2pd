@@ -78,21 +78,18 @@ inline constexpr uint8_t MAX_ROUTER_STORAGE_FILE_ID = 4;
 inline constexpr size_t MAX_PRIVATE_INPUT_SELECTOR_SIZE = 96;
 inline constexpr size_t PRIVATE_INPUT_V6_MAX_SELECTOR_SIZE = 49;
 inline constexpr size_t DATA_STORAGE_CHUNK_SIZE = 8192;
-inline constexpr size_t MAX_PRIVATE_INPUT_REQUEST_SIZE =
-	4 + 4 + 1 + 4 + MAX_PRIVATE_INPUT_SELECTOR_SIZE;
-inline constexpr size_t PRIVATE_INPUT_V6_MAX_REQUEST_SIZE =
-	4 + 4 + 1 + 4 + PRIVATE_INPUT_V6_MAX_SELECTOR_SIZE;
-inline constexpr size_t MAX_PRIVATE_INPUT_REPLY_SIZE =
-	MAX_PRIVATE_INPUT_REQUEST_SIZE + 4 + DATA_STORAGE_CHUNK_SIZE;
-inline constexpr size_t PRIVATE_INPUT_V6_MAX_REPLY_SIZE =
-	PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 4 + DATA_STORAGE_CHUNK_SIZE;
+inline constexpr size_t MAX_PRIVATE_INPUT_REQUEST_SIZE = 4 + 4 + 1 + 4 + MAX_PRIVATE_INPUT_SELECTOR_SIZE;
+inline constexpr size_t PRIVATE_INPUT_V6_MAX_REQUEST_SIZE = 4 + 4 + 1 + 4 + PRIVATE_INPUT_V6_MAX_SELECTOR_SIZE;
+inline constexpr size_t MAX_PRIVATE_INPUT_REPLY_SIZE = MAX_PRIVATE_INPUT_REQUEST_SIZE + 4 + DATA_STORAGE_CHUNK_SIZE;
+inline constexpr size_t PRIVATE_INPUT_V6_MAX_REPLY_SIZE
+	= PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 4 + DATA_STORAGE_CHUNK_SIZE;
 /// Data-storage report list: u32 generation | u8 kind; reply fixed
 /// header 10 bytes plus count u64 epochs (0..1024).
 inline constexpr size_t MAX_DATA_STORAGE_LIST_ENTRIES = 1024;
 inline constexpr size_t DATA_STORAGE_LIST_REQUEST_SIZE = 5;
 inline constexpr size_t DATA_STORAGE_LIST_REPLY_HEADER_SIZE = 10;
-inline constexpr size_t MAX_DATA_STORAGE_LIST_REPLY_SIZE =
-	DATA_STORAGE_LIST_REPLY_HEADER_SIZE + 8 * MAX_DATA_STORAGE_LIST_ENTRIES;
+inline constexpr size_t MAX_DATA_STORAGE_LIST_REPLY_SIZE
+	= DATA_STORAGE_LIST_REPLY_HEADER_SIZE + 8 * MAX_DATA_STORAGE_LIST_ENTRIES;
 inline constexpr uint8_t DATA_STORAGE_LIST_KIND_SYBIL_REPORT = 16;
 
 enum class MessageType : uint16_t
@@ -456,8 +453,7 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 		DescriptorPolicy::None },
 	{ MessageType::StreamExchange, 6, MessageDirection::Request, RoleBit (EndpointRole::Network), 35,
 		DescriptorPolicy::None },
-	{ MessageType::StreamReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 16,
-		DescriptorPolicy::None },
+	{ MessageType::StreamReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 16, DescriptorPolicy::None },
 	{ MessageType::StreamSession, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 43,
 		DescriptorPolicy::RequiredSocket },
 	{ MessageType::ConfigureRotatingLog, 6, MessageDirection::Request,
@@ -991,12 +987,12 @@ inline i2p::expected<Message, ProtocolError> Decode (std::string_view frame)
 	{
 		if (*type == static_cast<uint16_t> (MessageType::ReadPrivateInput)
 			&& *length > PRIVATE_INPUT_V6_MAX_REQUEST_SIZE)
-			return i2p::unexpected (ProtocolError { ErrorCode::UnsupportedVersion,
-				"private input selector requires a newer version" });
+			return i2p::unexpected (
+				ProtocolError { ErrorCode::UnsupportedVersion, "private input selector requires a newer version" });
 		if (*type == static_cast<uint16_t> (MessageType::PrivateInputReply)
 			&& *length > PRIVATE_INPUT_V6_MAX_REPLY_SIZE)
-			return i2p::unexpected (ProtocolError { ErrorCode::UnsupportedVersion,
-				"private input reply requires a newer version" });
+			return i2p::unexpected (
+				ProtocolError { ErrorCode::UnsupportedVersion, "private input reply requires a newer version" });
 	}
 	// One SOCK_SEQPACKET record is one frame. A short/long frame is a
 	// framing error, not a size limit violation.
@@ -1239,9 +1235,9 @@ struct ReadPrivateInputRequestFrame
 inline i2p::expected<std::string, ProtocolError> EncodeReadPrivateInput (
 	uint32_t generation, uint32_t offset, uint8_t kind, std::string_view name)
 {
-	if (!generation || !kind) return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input request" });
-	if (name.empty () || name.size () > MAX_PRIVATE_INPUT_SELECTOR_SIZE
-		|| name.find ('\0') != std::string_view::npos)
+	if (!generation || !kind)
+		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input request" });
+	if (name.empty () || name.size () > MAX_PRIVATE_INPUT_SELECTOR_SIZE || name.find ('\0') != std::string_view::npos)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid private input selector" });
 	PayloadWriter writer;
 	writer.WriteU32 (generation);
@@ -1295,10 +1291,18 @@ inline std::string EncodeDataStorageReply (uint8_t status, uint8_t kind, uint32_
 class StorageRequestSequence final
 {
 public:
-	enum class Result { Admitted, Cancelled, Stale };
+	enum class Result
+	{
+		Admitted,
+		Cancelled,
+		Stale
+	};
 
 	/// Start after the acknowledged configuration request.
-	explicit constexpr StorageRequestSequence (uint32_t configured) noexcept : m_Last (configured) { }
+	explicit constexpr StorageRequestSequence (uint32_t configured) noexcept
+		: m_Last (configured)
+	{
+	}
 
 	/// Retain only the first live cancellation; later advice cannot
 	/// displace a pending cancellation or cancel a second future ID.
@@ -1414,12 +1418,12 @@ inline i2p::expected<RouterStorageReadRequestFrame, ProtocolError> DecodeRouterS
  * borrows its data view from the payload; keep the payload alive while
  * inspecting it.
  */
-inline i2p::expected<std::string, ProtocolError> EncodeRouterStorageReadReply (RouterStorageReadStatus status,
-	uint8_t file, uint32_t generation, uint32_t length, std::span<const uint8_t> data)
+inline i2p::expected<std::string, ProtocolError> EncodeRouterStorageReadReply (
+	RouterStorageReadStatus status, uint8_t file, uint32_t generation, uint32_t length, std::span<const uint8_t> data)
 {
 	const bool ok = status == RouterStorageReadStatus::Ok;
-	if (!IsKnownRouterStorageReadStatus (static_cast<uint8_t> (status)) || !file
-		|| file > MAX_ROUTER_STORAGE_FILE_ID || !generation)
+	if (!IsKnownRouterStorageReadStatus (static_cast<uint8_t> (status)) || !file || file > MAX_ROUTER_STORAGE_FILE_ID
+		|| !generation)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply" });
 	if (!ok && (length || !data.empty ()))
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "non-ok router read reply carries data" });
@@ -1465,9 +1469,8 @@ inline i2p::expected<RouterStorageReadReplyFrame, ProtocolError> DecodeRouterSto
 	auto data = reader.ReadRaw (*dataLength);
 	if (!data || !reader.Done ())
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid router storage read reply data" });
-	return RouterStorageReadReplyFrame {
-		static_cast<RouterStorageReadStatus> (*status), *file, *generation, *length, *data
-	};
+	return RouterStorageReadReplyFrame { static_cast<RouterStorageReadStatus> (*status), *file, *generation, *length,
+		*data };
 }
 
 inline i2p::expected<std::tuple<uint8_t, uint8_t, uint32_t>, ProtocolError> DecodeDataStorageReply (
@@ -1518,16 +1521,14 @@ inline i2p::expected<std::string, ProtocolError> EncodeDataStorageListRequest (u
 	return writer.Data ();
 }
 
-inline i2p::expected<DataStorageListRequestFrame, ProtocolError> DecodeDataStorageListRequest (
-	std::string_view payload)
+inline i2p::expected<DataStorageListRequestFrame, ProtocolError> DecodeDataStorageListRequest (std::string_view payload)
 {
 	if (payload.size () != DATA_STORAGE_LIST_REQUEST_SIZE)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list request length" });
 	PayloadReader reader (payload);
 	auto generation = reader.ReadU32 ();
 	auto kind = reader.ReadU8 ();
-	if (!generation || !kind || !reader.Done () || *generation == 0
-		|| *kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT)
+	if (!generation || !kind || !reader.Done () || *generation == 0 || *kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list request" });
 	return DataStorageListRequestFrame { *generation, *kind };
 }
@@ -1539,8 +1540,8 @@ inline i2p::expected<DataStorageListRequestFrame, ProtocolError> DecodeDataStora
  * epochs and truncated is false. The exact payload length follows
  * from count.
  */
-inline i2p::expected<std::string, ProtocolError> EncodeDataStorageListReply (DataStorageStatus status,
-	uint8_t kind, uint32_t generation, std::span<const uint64_t> epochs, bool truncated)
+inline i2p::expected<std::string, ProtocolError> EncodeDataStorageListReply (
+	DataStorageStatus status, uint8_t kind, uint32_t generation, std::span<const uint64_t> epochs, bool truncated)
 {
 	if (!IsKnownDataStorageStatus (static_cast<uint8_t> (status)) || !generation
 		|| kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT)
@@ -1551,8 +1552,7 @@ inline i2p::expected<std::string, ProtocolError> EncodeDataStorageListReply (Dat
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "non-ok list reply carries results" });
 	for (size_t i = 1; i < epochs.size (); ++i)
 		if (epochs[i] >= epochs[i - 1])
-			return i2p::unexpected (ProtocolError { ErrorCode::BadField,
-				"list epochs must be strictly descending" });
+			return i2p::unexpected (ProtocolError { ErrorCode::BadField, "list epochs must be strictly descending" });
 	PayloadWriter writer;
 	writer.WriteU8 (static_cast<uint8_t> (status));
 	writer.WriteU8 (kind);
@@ -1566,8 +1566,7 @@ inline i2p::expected<std::string, ProtocolError> EncodeDataStorageListReply (Dat
 	return writer.Data ();
 }
 
-inline i2p::expected<DataStorageListReplyFrame, ProtocolError> DecodeDataStorageListReply (
-	std::string_view payload)
+inline i2p::expected<DataStorageListReplyFrame, ProtocolError> DecodeDataStorageListReply (std::string_view payload)
 {
 	if (payload.size () < DATA_STORAGE_LIST_REPLY_HEADER_SIZE)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list reply length" });
@@ -1580,9 +1579,8 @@ inline i2p::expected<DataStorageListReplyFrame, ProtocolError> DecodeDataStorage
 	auto count = reader.ReadU16 ();
 	auto truncated = reader.ReadU8 ();
 	auto reserved = reader.ReadU8 ();
-	if (!status || !kind || !generation || !count || !truncated || !reserved
-		|| !IsKnownDataStorageStatus (*status) || *kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT
-		|| *generation == 0 || *truncated > 1 || *reserved != 0)
+	if (!status || !kind || !generation || !count || !truncated || !reserved || !IsKnownDataStorageStatus (*status)
+		|| *kind != DATA_STORAGE_LIST_KIND_SYBIL_REPORT || *generation == 0 || *truncated > 1 || *reserved != 0)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid data storage list reply" });
 	if (*count > MAX_DATA_STORAGE_LIST_ENTRIES)
 		return i2p::unexpected (ProtocolError { ErrorCode::TooLarge, "data storage list too large" });
@@ -1601,8 +1599,7 @@ inline i2p::expected<DataStorageListReplyFrame, ProtocolError> DecodeDataStorage
 		auto epoch = reader.ReadU64BE ();
 		if (!epoch) return i2p::unexpected (epoch.error ());
 		if (havePrevious && *epoch >= previous)
-			return i2p::unexpected (ProtocolError { ErrorCode::BadField,
-				"list epochs must be strictly descending" });
+			return i2p::unexpected (ProtocolError { ErrorCode::BadField, "list epochs must be strictly descending" });
 		previous = *epoch;
 		havePrevious = true;
 		frame.epochs.push_back (*epoch);

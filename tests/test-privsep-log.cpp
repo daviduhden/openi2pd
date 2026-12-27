@@ -890,7 +890,8 @@ int main ()
 					assert ((**response).type == MessageType::LogDelivery);
 					assert ((**response).payload == std::string (1, expected));
 					assert (channel.Send ({ MessageType::Shutdown, 3, { } }));
-				}, 0);
+				},
+				0);
 		};
 		exercise (2);
 		assert (stat (next.c_str (), &info) == 0 && info.st_size > 0);

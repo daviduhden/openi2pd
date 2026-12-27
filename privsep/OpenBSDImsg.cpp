@@ -300,8 +300,7 @@ i2p::expected<void, std::string> ImsgChannel::Send (const Message & message, int
 	if (!encoded) return i2p::unexpected (std::string (encoded.error ().text));
 	if (encoded->size () + IMSG_HEADER_SIZE > MAX_IMSGSIZE) return i2p::unexpected ("frame exceeds MAX_IMSGSIZE");
 	std::string descriptorError;
-	if (!ValidateRegistryDescriptor (message.type, fd, descriptorError))
-		return i2p::unexpected (descriptorError);
+	if (!ValidateRegistryDescriptor (message.type, fd, descriptorError)) return i2p::unexpected (descriptorError);
 	if (imsg_compose (m_Buffer, 0, message.requestId, getpid (), fd, encoded->data (), encoded->size ()) == -1)
 		return i2p::unexpected (std::string ("imsg_compose: ") + strerror (errno));
 

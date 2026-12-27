@@ -77,7 +77,7 @@ void ExerciseVerifier ()
 	body.append ("1700000000");
 	body.resize (56, 0);
 	body.append ("fixture").append (archive);
-	std::array<uint8_t, 64> digest {}, signature {};
+	std::array<uint8_t, 64> digest { }, signature { };
 	unsigned used = 0;
 	assert (EVP_Digest (body.data (), body.size (), digest.data (), &used, EVP_sha512 (), nullptr) == 1);
 	std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> sign (EVP_MD_CTX_new (), EVP_MD_CTX_free);
@@ -85,26 +85,25 @@ void ExerciseVerifier ()
 	size_t size = signature.size ();
 	assert (EVP_DigestSign (sign.get (), signature.data (), &size, digest.data (), digest.size ()) == 1);
 	assert (size == signature.size ());
-	assert (!verifier->Extract ("other", der, body, signature, false, {}));
-	assert (!verifier->Extract ("fixture", der, body.substr (0, body.size () - 1), signature, false, {}));
+	assert (!verifier->Extract ("other", der, body, signature, false, { }));
+	assert (!verifier->Extract ("fixture", der, body.substr (0, body.size () - 1), signature, false, { }));
 	signature.front () ^= 1;
-	assert (!verifier->Extract ("fixture", der, body, signature, false, {}));
+	assert (!verifier->Extract ("fixture", der, body, signature, false, { }));
 	signature.front () ^= 1;
 	std::stop_source cancelled;
 	cancelled.request_stop ();
 	assert (!verifier->Extract ("fixture", der, body, signature, false, cancelled.get_token ()));
 	// A second successful epoch requires the preceding terminal ACK.
-	for (int i = 0; i < 2; ++i)
-		assert (verifier->Extract ("fixture", der, body, signature, false, {}) == expected);
+	for (int i = 0; i < 2; ++i) assert (verifier->Extract ("fixture", der, body, signature, false, { }) == expected);
 	verifier.reset ();
 
 	// Interrupt an acknowledged partial batch. An early extract
 	// must close the worker with no record or count reply.
 	using namespace i2p::privsep;
-	auto child = SpawnWorker ("reseed-verifier", {});
+	auto child = SpawnWorker ("reseed-verifier", { });
 	assert (child);
 	auto & channel = child->ChannelFd ();
-	assert (channel.Send ({ MessageType::Ping, 1, {} }));
+	assert (channel.Send ({ MessageType::Ping, 1, { } }));
 	auto ready = channel.Receive (5000);
 	assert (ready && *ready && (**ready).type == MessageType::Pong);
 	PayloadWriter setup;
@@ -182,8 +181,8 @@ int main (int argc, char ** argv)
 			std::vector<uint8_t> file (keys.GetFullLen ());
 			assert (file.size () == DEFAULT_IDENTITY_SIZE + 68);
 			assert (keys.ToBuffer (file.data (), file.size ()) == file.size ());
-			assert (i2p::fs::AtomicWritePrivate (keyPath,
-				std::string_view (reinterpret_cast<const char *> (file.data ()), file.size ())));
+			assert (i2p::fs::AtomicWritePrivate (
+				keyPath, std::string_view (reinterpret_cast<const char *> (file.data ()), file.size ())));
 			OPENSSL_cleanse (file.data (), file.size ());
 		}
 		std::shared_ptr<i2p::data::RouterInfoSigner> noSigner;
@@ -316,9 +315,7 @@ int main (int argc, char ** argv)
 	const std::array<uint8_t, 5> bytes { 1, 0, 2, 0, 3 };
 	using File = i2p::data::RouterPersistentFile;
 	const auto cleared = [] (std::span<const uint8_t> data)
-	{
-		return std::all_of (data.begin (), data.end (), [] (uint8_t byte) { return !byte; });
-	};
+	{ return std::all_of (data.begin (), data.end (), [] (uint8_t byte) { return !byte; }); };
 	for (auto file : { File::RouterKeys, File::RouterInfo, File::NTCP2Keys, File::SSU2Keys })
 	{
 		assert (client.Write (file, bytes));
@@ -416,10 +413,10 @@ int main (int argc, char ** argv)
 	// a symlink leaf must not write through to its target.
 	i2p::fs::DetectDataDir (root.string (), false);
 	const auto directPath = root / "router.keys";
-	i2p::data::InstallRouterPersistenceReader ([] (File, std::span<uint8_t>) -> std::optional<size_t>
-		{ return std::nullopt; });
+	i2p::data::InstallRouterPersistenceReader (
+		[] (File, std::span<uint8_t>) -> std::optional<size_t> { return std::nullopt; });
 	assert (!i2p::data::WriteRouterPersistentFile (File::RouterKeys, bytes));
-	i2p::data::InstallRouterPersistenceReader ({});
+	i2p::data::InstallRouterPersistenceReader ({ });
 	const auto outsidePath = root / "outside-keys";
 	{
 		std::ofstream outside (outsidePath);

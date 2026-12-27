@@ -460,8 +460,7 @@ namespace
 				return false;
 			}
 			beneath.parent_fd = pathFd;
-			const int added
-				= static_cast<int> (LandlockAddRule (rulesetFd, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0));
+			const int added = static_cast<int> (LandlockAddRule (rulesetFd, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0));
 			if (added != 0) failureErrno = errno;
 			close (pathFd);
 			return added == 0;
@@ -511,8 +510,8 @@ namespace
 		}
 		close (rulesetFd);
 		if (!ok)
-			return i2p::unexpected (std::string ("landlock restriction: ")
-				+ strerror (failureErrno != 0 ? failureErrno : EINVAL));
+			return i2p::unexpected (
+				std::string ("landlock restriction: ") + strerror (failureErrno != 0 ? failureErrno : EINVAL));
 		return { };
 #endif
 	}
@@ -531,11 +530,29 @@ static bool SealNetworkWorker (bool stream)
 	// The datagram profile ends here. Neither profile can open
 	// files, launch a process or bind another listener.
 	constexpr uint32_t allowed[] {
-		SYS_sendmsg, SYS_recvmsg, SYS_sendto, SYS_recvfrom, SYS_getsockopt,
-		SYS_close, SYS_clock_gettime, SYS_exit, SYS_exit_group, SYS_futex,
-		SYS_rt_sigreturn, SYS_rt_sigprocmask, SYS_restart_syscall,
-		SYS_mmap, SYS_munmap, SYS_mprotect, SYS_brk, SYS_madvise,
-		SYS_getuid, SYS_geteuid, SYS_getpid, SYS_getgid, SYS_getegid,
+		SYS_sendmsg,
+		SYS_recvmsg,
+		SYS_sendto,
+		SYS_recvfrom,
+		SYS_getsockopt,
+		SYS_close,
+		SYS_clock_gettime,
+		SYS_exit,
+		SYS_exit_group,
+		SYS_futex,
+		SYS_rt_sigreturn,
+		SYS_rt_sigprocmask,
+		SYS_restart_syscall,
+		SYS_mmap,
+		SYS_munmap,
+		SYS_mprotect,
+		SYS_brk,
+		SYS_madvise,
+		SYS_getuid,
+		SYS_geteuid,
+		SYS_getpid,
+		SYS_getgid,
+		SYS_getegid,
 		SYS_ppoll,
 #ifdef SYS_poll
 		SYS_poll,
@@ -581,7 +598,7 @@ static bool SealNetworkWorker (bool stream)
 		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
 		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
 	};
-	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + 4 + std::size (extra) + 1> filter {};
+	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + 4 + std::size (extra) + 1> filter { };
 	size_t next = 0;
 	for (const auto & instruction : header) filter[next++] = instruction;
 	for (uint32_t nr : allowed)
@@ -606,9 +623,15 @@ static bool SealNetworkWorker (bool stream)
 	return prctl (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
 }
 
-bool SealDatagramWorker () { return SealNetworkWorker (false); }
+bool SealDatagramWorker ()
+{
+	return SealNetworkWorker (false);
+}
 
-bool SealStreamWorker () { return SealNetworkWorker (true); }
+bool SealStreamWorker ()
+{
+	return SealNetworkWorker (true);
+}
 
 LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 {

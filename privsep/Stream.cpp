@@ -56,8 +56,7 @@ namespace
 		if (!peer.port) return false;
 		const auto & ip = peer.ip;
 		const auto zero = [] (uint8_t b) { return !b; };
-		if (!peer.v6)
-			return ip[0] && ip[0] < 224 && std::all_of (ip.begin () + 4, ip.end (), zero);
+		if (!peer.v6) return ip[0] && ip[0] < 224 && std::all_of (ip.begin () + 4, ip.end (), zero);
 		return ip[0] != 255 && !std::all_of (ip.begin (), ip.end (), zero)
 			&& !(std::all_of (ip.begin (), ip.begin () + 10, zero) && ip[10] == 255 && ip[11] == 255)
 			&& !(ip[0] == 0xfe && (ip[1] & 0xc0) == 0x80);
@@ -85,17 +84,19 @@ namespace
 		int type = 0;
 		socklen_t length = sizeof (type);
 		if (getsockopt (fd, SOL_SOCKET, SO_TYPE, &type, &length) || type != SOCK_STREAM) return false;
-		sockaddr_un name {};
+		sockaddr_un name { };
 		length = sizeof (name);
-		if (getsockname (fd, reinterpret_cast<sockaddr *> (&name), &length)
-			|| name.sun_family != AF_UNIX || length != offsetof (sockaddr_un, sun_path)) return false;
+		if (getsockname (fd, reinterpret_cast<sockaddr *> (&name), &length) || name.sun_family != AF_UNIX
+			|| length != offsetof (sockaddr_un, sun_path))
+			return false;
 		length = sizeof (name);
-		if (getpeername (fd, reinterpret_cast<sockaddr *> (&name), &length)
-			|| name.sun_family != AF_UNIX || length != offsetof (sockaddr_un, sun_path)) return false;
-		ucred peer {};
+		if (getpeername (fd, reinterpret_cast<sockaddr *> (&name), &length) || name.sun_family != AF_UNIX
+			|| length != offsetof (sockaddr_un, sun_path))
+			return false;
+		ucred peer { };
 		length = sizeof (peer);
-		return !getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) && length == sizeof (peer)
-			&& peer.pid == pid && peer.uid == WorkerUid () && peer.gid == GetWorkerCredentials ().gid;
+		return !getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) && length == sizeof (peer) && peer.pid == pid
+			&& peer.uid == WorkerUid () && peer.gid == GetWorkerCredentials ().gid;
 	}
 
 	struct Pump
@@ -104,7 +105,7 @@ namespace
 		std::mutex mutex;
 		std::deque<std::pair<uint64_t, Address>> pending;
 		std::deque<Transport::Event> events;
-		std::array<bool, 2> listening {};
+		std::array<bool, 2> listening { };
 		std::map<uint64_t, Address> submitted;
 		std::atomic<bool> ready { false };
 		uint64_t generation = 0, lastAdmission = 0, lastSession = 0;
@@ -214,7 +215,7 @@ namespace
 				m_Run->listening[address.v6] = true;
 				config.entries[config.count++].address = address;
 			}
-			auto child = SpawnWorker ("network", {});
+			auto child = SpawnWorker ("network", { });
 			if (!child) return false;
 			m_Run->worker = std::move (*child);
 			const auto type = MessageType::ConfigureStream;
@@ -224,17 +225,22 @@ namespace
 				return false;
 			}
 			m_Run->ready.store (true);
-			m_Pump = std::jthread ([run = m_Run] (std::stop_token stop)
-			{
-				try
+			m_Pump = std::jthread (
+				[run = m_Run] (std::stop_token stop)
 				{
-					while (!stop.stop_requested () && run->Step ()) {}
-				}
-				catch (...) {}
-				run->ready.store (false);
-				run->worker.ChannelFd ().Close ();
-				run->worker.Stop ();
-			});
+					try
+					{
+						while (!stop.stop_requested () && run->Step ())
+						{
+						}
+					}
+					catch (...)
+					{
+					}
+					run->ready.store (false);
+					run->worker.ChannelFd ().Close ();
+					run->worker.Stop ();
+				});
 			return true;
 		}
 
@@ -242,7 +248,8 @@ namespace
 		{
 			std::lock_guard lock (m_Run->mutex);
 			if (!Running () || attempt <= m_Run->lastAdmission || !ValidPeer (remote)
-				|| m_Run->pending.size () >= MaxAttempts) return false;
+				|| m_Run->pending.size () >= MaxAttempts)
+				return false;
 			m_Run->pending.emplace_back (attempt, remote);
 			m_Run->lastAdmission = attempt;
 			return true;
@@ -253,7 +260,7 @@ namespace
 		std::optional<Event> Next () override
 		{
 			std::lock_guard lock (m_Run->mutex);
-			if (!Running () || m_Run->events.empty ()) return {};
+			if (!Running () || m_Run->events.empty ()) return { };
 			auto item = std::move (m_Run->events.front ());
 			m_Run->events.pop_front ();
 			return item;
@@ -283,17 +290,17 @@ namespace
 		std::jthread m_Pump;
 	};
 
-	template<typename Action> int WithPeer (const Address & peer, Action action)
+	template <typename Action> int WithPeer (const Address & peer, Action action)
 	{
 		if (peer.v6)
 		{
-			sockaddr_in6 ep {};
+			sockaddr_in6 ep { };
 			ep.sin6_family = AF_INET6;
 			ep.sin6_port = htons (peer.port);
 			std::memcpy (&ep.sin6_addr, peer.ip.data (), 16);
 			return action (reinterpret_cast<const sockaddr *> (&ep), sizeof (ep));
 		}
-		sockaddr_in ep {};
+		sockaddr_in ep { };
 		ep.sin_family = AF_INET;
 		ep.sin_port = htons (peer.port);
 		std::memcpy (&ep.sin_addr, peer.ip.data (), 4);
@@ -304,7 +311,7 @@ namespace
 	{
 		std::array<char, 4096> bytes;
 		size_t start = 0, size = 0;
-		Clock::time_point deadline {};
+		Clock::time_point deadline { };
 
 		bool Transfer (const pollfd & from, const pollfd & to)
 		{
@@ -338,7 +345,8 @@ namespace
 		void Watch (pollfd & wire, pollfd & core) const
 		{
 			wire = { tcp.Get (), static_cast<short> ((!inbound.size ? POLLIN : 0) | (outbound.size ? POLLOUT : 0)), 0 };
-			core = { local.Get (), static_cast<short> ((!outbound.size ? POLLIN : 0) | (inbound.size ? POLLOUT : 0)), 0 };
+			core = { local.Get (), static_cast<short> ((!outbound.size ? POLLIN : 0) | (inbound.size ? POLLOUT : 0)),
+				0 };
 			if (!wire.events) wire.fd = -1;
 			if (!core.events) core.fd = -1;
 		}
@@ -363,7 +371,9 @@ namespace
 	class Streams
 	{
 	public:
-		Streams (Channel & channel, uint64_t generation) : m_Channel (channel), m_Generation (generation)
+		Streams (Channel & channel, uint64_t generation)
+			: m_Channel (channel)
+			, m_Generation (generation)
 		{
 			m_Relays.reserve (MaxStreams);
 			m_Attempts.reserve (MaxAttempts);
@@ -393,7 +403,8 @@ namespace
 		bool Exchange (const Message & message)
 		{
 			if (message.type != MessageType::StreamExchange || m_Request == UINT32_MAX
-				|| message.requestId != ++m_Request) return false;
+				|| message.requestId != ++m_Request)
+				return false;
 			PayloadReader reader (message.payload);
 			auto generation = reader.ReadU64BE ();
 			auto attempt = reader.ReadU64BE ();
@@ -406,18 +417,18 @@ namespace
 				if (!Available () || m_Attempts.size () >= MaxAttempts) return Reply (*attempt);
 				Handle fd (socket (peer.v6 ? AF_INET6 : AF_INET, Flags, 0));
 				if (fd.Get () < 0) return Reply (*attempt);
-				const int result = WithPeer (peer, [&fd] (const sockaddr * ep, socklen_t len)
-					{ return connect (fd.Get (), ep, len); });
+				const int result = WithPeer (
+					peer, [&fd] (const sockaddr * ep, socklen_t len) { return connect (fd.Get (), ep, len); });
 				if (result && errno != EINPROGRESS) return Reply (*attempt);
 				m_Attempts.push_back ({ *attempt, peer, std::move (fd), Clock::now () + 10s });
 			}
-			else if (!reader.Done ()) return false;
+			else if (!reader.Done ())
+				return false;
 			const auto end = Clock::now () + 10ms;
 			do
 			{
 				m_Watch.clear ();
-				for (const auto & fd : m_Listeners)
-					m_Watch.push_back ({ Available () ? fd.Get () : -1, POLLIN, 0 });
+				for (const auto & fd : m_Listeners) m_Watch.push_back ({ Available () ? fd.Get () : -1, POLLIN, 0 });
 				for (const auto & item : m_Attempts) m_Watch.push_back ({ item.tcp.Get (), POLLOUT, 0 });
 				const auto offset = m_Watch.size ();
 				m_Watch.resize (offset + m_Relays.size () * 2);
@@ -464,15 +475,14 @@ namespace
 
 		bool Accept (int listener)
 		{
-			sockaddr_storage from {};
+			sockaddr_storage from { };
 			socklen_t length = sizeof (from);
-			Handle fd (accept4 (listener, reinterpret_cast<sockaddr *> (&from), &length,
-				SOCK_NONBLOCK | SOCK_CLOEXEC));
+			Handle fd (accept4 (listener, reinterpret_cast<sockaddr *> (&from), &length, SOCK_NONBLOCK | SOCK_CLOEXEC));
 			if (fd.Get () < 0) return Reply (0);
 			Address peer;
 			if (from.ss_family == AF_INET6 && length == sizeof (sockaddr_in6))
 			{
-				sockaddr_in6 ep {};
+				sockaddr_in6 ep { };
 				std::memcpy (&ep, &from, sizeof (ep));
 				if (ep.sin6_scope_id) return Reply (0);
 				peer.v6 = true;
@@ -481,12 +491,13 @@ namespace
 			}
 			else if (from.ss_family == AF_INET && length == sizeof (sockaddr_in))
 			{
-				sockaddr_in ep {};
+				sockaddr_in ep { };
 				std::memcpy (&ep, &from, sizeof (ep));
 				peer.port = ntohs (ep.sin_port);
 				std::memcpy (peer.ip.data (), &ep.sin_addr, 4);
 			}
-			else return Reply (0);
+			else
+				return Reply (0);
 			if (!ValidPeer (peer)) return Reply (0);
 			return Deliver (0, peer, std::move (fd));
 		}
@@ -506,8 +517,8 @@ namespace
 			writer.WriteU64BE (attempt);
 			writer.WriteU64BE (++m_Session);
 			EncodePeer (writer, peer);
-			return m_Channel.SendWithFd ({ MessageType::StreamSession, m_Request, writer.Data () },
-				remote.Get (), 1000).has_value ();
+			return m_Channel.SendWithFd ({ MessageType::StreamSession, m_Request, writer.Data () }, remote.Get (), 1000)
+				.has_value ();
 		}
 
 		Channel & m_Channel;

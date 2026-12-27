@@ -65,7 +65,8 @@ void SendAttributableMalformed (Channel & sender, uint32_t requestId)
 {
 	// Ping accepts no payload, but the known header is complete, so the
 	// frame is attributable and recoverable rather than fatal.
-	std::string raw = Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, static_cast<uint16_t> (MessageType::Ping), requestId, 1);
+	std::string raw
+		= Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, static_cast<uint16_t> (MessageType::Ping), requestId, 1);
 	raw += 'x';
 	assert (::send (sender.Fd (), raw.data (), raw.size (), 0) == static_cast<ssize_t> (raw.size ()));
 }
@@ -152,8 +153,7 @@ void CheckUnifiedProtocolViolationBudget ()
 		assert (valid.has_value () && valid->has_value ());
 		assert ((*valid)->message.type == MessageType::Ping);
 		assert ((*valid)->message.requestId == 2500);
-		for (unsigned attempt = 0; attempt < 4; ++attempt)
-			assert (receiver.ChargeProtocolViolation ());
+		for (unsigned attempt = 0; attempt < 4; ++attempt) assert (receiver.ChargeProtocolViolation ());
 		assert (receiver.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS);
 		assert (receiver.IsOpen ());
 		assert (!receiver.ChargeProtocolViolation ());
@@ -252,8 +252,8 @@ int main ()
 		auto header = EncodeHeader (empty);
 		assert (header.has_value ());
 		assert (header->size () == HEADER_SIZE);
-		const unsigned char expected[HEADER_SIZE] = { 0x49, 0x50, 0x32, 0x50, 0x00, static_cast<unsigned char> (PROTOCOL_VERSION),
-			0x00, 0x04, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00 };
+		const unsigned char expected[HEADER_SIZE] = { 0x49, 0x50, 0x32, 0x50, 0x00,
+			static_cast<unsigned char> (PROTOCOL_VERSION), 0x00, 0x04, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00 };
 		assert (*header == std::string (reinterpret_cast<const char *> (expected), sizeof (expected)));
 		auto combined = Encode (empty);
 		assert (combined.has_value () && *combined == *header);
@@ -498,20 +498,18 @@ int main ()
 		}
 
 		const std::array<uint8_t, 3> body { 0x11, 0x22, 0x33 };
-		auto metadata = EncodeRouterStorageReadReply (
-			RouterStorageReadStatus::Ok, 2, 5, 3, std::span<const uint8_t> { });
+		auto metadata
+			= EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 2, 5, 3, std::span<const uint8_t> { });
 		assert (metadata.has_value ());
 		auto decodedMetadata = DecodeRouterStorageReadReply (*metadata);
-		assert (decodedMetadata && decodedMetadata->status == RouterStorageReadStatus::Ok
-			&& decodedMetadata->file == 2 && decodedMetadata->generation == 5 && decodedMetadata->length == 3
-			&& decodedMetadata->data.empty ());
-		auto full = EncodeRouterStorageReadReply (
-			RouterStorageReadStatus::Ok, 2, 5, 3, std::span<const uint8_t> (body));
+		assert (decodedMetadata && decodedMetadata->status == RouterStorageReadStatus::Ok && decodedMetadata->file == 2
+			&& decodedMetadata->generation == 5 && decodedMetadata->length == 3 && decodedMetadata->data.empty ());
+		auto full
+			= EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 2, 5, 3, std::span<const uint8_t> (body));
 		assert (full.has_value ());
 		auto decodedFull = DecodeRouterStorageReadReply (*full);
-		assert (decodedFull && decodedFull->status == RouterStorageReadStatus::Ok
-			&& decodedFull->file == 2 && decodedFull->generation == 5 && decodedFull->length == 3
-			&& decodedFull->data.size () == 3
+		assert (decodedFull && decodedFull->status == RouterStorageReadStatus::Ok && decodedFull->file == 2
+			&& decodedFull->generation == 5 && decodedFull->length == 3 && decodedFull->data.size () == 3
 			&& std::equal (body.begin (), body.end (), decodedFull->data.begin ()));
 		for (auto status : { RouterStorageReadStatus::Missing, RouterStorageReadStatus::Rejected })
 		{
@@ -522,23 +520,19 @@ int main ()
 			assert (!EncodeRouterStorageReadReply (status, 2, 5, 1, std::span<const uint8_t> { }).has_value ());
 			assert (!EncodeRouterStorageReadReply (status, 2, 5, 0, std::span<const uint8_t> (body)).has_value ());
 		}
-		assert (!EncodeRouterStorageReadReply (
-					 RouterStorageReadStatus::Ok, 2, 5, 0, std::span<const uint8_t> { })
-					 .has_value ());
-		assert (!EncodeRouterStorageReadReply (
-					 RouterStorageReadStatus::Ok, 0, 5, 3, std::span<const uint8_t> { })
-					 .has_value ());
-		assert (!EncodeRouterStorageReadReply (
-					 RouterStorageReadStatus::Ok, 2, 0, 3, std::span<const uint8_t> { })
-					 .has_value ());
+		assert (!EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 2, 5, 0, std::span<const uint8_t> { })
+				.has_value ());
+		assert (!EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 0, 5, 3, std::span<const uint8_t> { })
+				.has_value ());
+		assert (!EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 2, 0, 3, std::span<const uint8_t> { })
+				.has_value ());
 		assert (!EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 2, 5, 4, std::span<const uint8_t> (body))
-					.has_value ());
+				.has_value ());
 		assert (!EncodeRouterStorageReadReply (
-					 static_cast<RouterStorageReadStatus> (3), 2, 5, 0, std::span<const uint8_t> { })
-					 .has_value ());
-		assert (!EncodeRouterStorageReadReply (
-					 RouterStorageReadStatus::Ok, 2, 5, 32769, std::span<const uint8_t> { })
-					 .has_value ());
+			static_cast<RouterStorageReadStatus> (3), 2, 5, 0, std::span<const uint8_t> { })
+				.has_value ());
+		assert (!EncodeRouterStorageReadReply (RouterStorageReadStatus::Ok, 2, 5, 32769, std::span<const uint8_t> { })
+				.has_value ());
 		assert (!DecodeRouterStorageReadReply ("").has_value ());
 		assert (!DecodeRouterStorageReadReply (metadata->substr (0, 13)).has_value ());
 		assert (!DecodeRouterStorageReadReply (*metadata + "x").has_value ());
@@ -586,9 +580,9 @@ int main ()
 		assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::DataStorageListReply));
 		assert (AllowsOperation (EndpointRole::Core, MessageType::DataStorageListReply));
 		assert (!AllowsOperation (EndpointRole::Core, MessageType::DataStorageListRequest));
-		for (auto role : { EndpointRole::Log, EndpointRole::Supervisor, EndpointRole::TorrentStorage,
-				 EndpointRole::StorageBroker, EndpointRole::Network, EndpointRole::RouterSigner,
-				 EndpointRole::ReseedVerifier })
+		for (auto role :
+			{ EndpointRole::Log, EndpointRole::Supervisor, EndpointRole::TorrentStorage, EndpointRole::StorageBroker,
+				EndpointRole::Network, EndpointRole::RouterSigner, EndpointRole::ReseedVerifier })
 		{
 			assert (!AllowsOperation (role, MessageType::DataStorageListRequest));
 			assert (!AllowsOperation (role, MessageType::DataStorageListReply));
@@ -611,53 +605,55 @@ int main ()
 		assert (!DecodeDataStorageListRequest (*listRequest + "x").has_value ());
 
 		const std::array<uint64_t, 3> epochs { 9, 5, 1 };
-		auto listReply = EncodeDataStorageListReply (DataStorageStatus::Ok,
-			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, epochs, true);
+		auto listReply
+			= EncodeDataStorageListReply (DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, epochs, true);
 		assert (listReply.has_value ());
 		auto decodedListReply = DecodeDataStorageListReply (*listReply);
 		assert (decodedListReply && decodedListReply->status == DataStorageStatus::Ok
-			&& decodedListReply->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT
-			&& decodedListReply->generation == 7 && decodedListReply->truncated
-			&& decodedListReply->epochs.size () == epochs.size ()
+			&& decodedListReply->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT && decodedListReply->generation == 7
+			&& decodedListReply->truncated && decodedListReply->epochs.size () == epochs.size ()
 			&& std::equal (epochs.begin (), epochs.end (), decodedListReply->epochs.begin ()));
 		const std::array<uint64_t, 2> duplicate { 5, 5 };
 		const std::array<uint64_t, 2> ascending { 1, 5 };
-		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
-			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, duplicate, false).has_value ());
-		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
-			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, ascending, false).has_value ());
-		assert (!EncodeDataStorageListReply (DataStorageStatus::Rejected,
-			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, epochs, false).has_value ());
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, duplicate, false)
+				.has_value ());
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, ascending, false)
+				.has_value ());
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Rejected, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, epochs, false)
+				.has_value ());
 		std::vector<uint64_t> tooMany (MAX_DATA_STORAGE_LIST_ENTRIES + 1);
 		for (size_t i = 0; i < tooMany.size (); ++i) tooMany[i] = tooMany.size () - i;
-		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
-			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, tooMany, true).has_value ());
+		assert (
+			!EncodeDataStorageListReply (DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 7, tooMany, true)
+				.has_value ());
 
 		const std::string sybilSelector = "sybil-analysis/results/sybil-18446744073709551615.txt.gz";
 		assert (sybilSelector.size () <= MAX_PRIVATE_INPUT_SELECTOR_SIZE);
 		auto privateRead = EncodeReadPrivateInput (5, 0, 23, sybilSelector);
 		assert (privateRead.has_value ());
 		auto decodedRead = DecodeReadPrivateInput (*privateRead);
-		assert (decodedRead && decodedRead->generation == 5 && decodedRead->offset == 0
-			&& decodedRead->kind == 23 && decodedRead->name == sybilSelector);
+		assert (decodedRead && decodedRead->generation == 5 && decodedRead->offset == 0 && decodedRead->kind == 23
+			&& decodedRead->name == sybilSelector);
 		const std::string blindSelector (i2p::data::BLIND_CACHE_STORAGE_SELECTOR);
 		auto blindRead = EncodeReadPrivateInput (5, 0, 24, blindSelector);
 		assert (blindRead.has_value ());
 		auto decodedBlindRead = DecodeReadPrivateInput (*blindRead);
-		assert (decodedBlindRead && decodedBlindRead->generation == 5
-			&& decodedBlindRead->offset == 0 && decodedBlindRead->kind == 24
-			&& decodedBlindRead->name == blindSelector);
+		assert (decodedBlindRead && decodedBlindRead->generation == 5 && decodedBlindRead->offset == 0
+			&& decodedBlindRead->kind == 24 && decodedBlindRead->name == blindSelector);
 		assert (!EncodeReadPrivateInput (0, 0, 23, sybilSelector).has_value ());
-		assert (!EncodeReadPrivateInput (5, 0, 23,
-			std::string (MAX_PRIVATE_INPUT_SELECTOR_SIZE + 1, 'a')).has_value ());
+		assert (
+			!EncodeReadPrivateInput (5, 0, 23, std::string (MAX_PRIVATE_INPUT_SELECTOR_SIZE + 1, 'a')).has_value ());
 		// Legacy v6/v7 headers retain the original 62/8258-byte ceilings.
-		ExpectDecodeError (Header (PROTOCOL_MAGIC, 7,
-			static_cast<uint16_t> (MessageType::ReadPrivateInput), 1, PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 1)
-			+ std::string (PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 1, 'x'),
+		ExpectDecodeError (Header (PROTOCOL_MAGIC, 7, static_cast<uint16_t> (MessageType::ReadPrivateInput), 1,
+							   PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 1)
+				+ std::string (PRIVATE_INPUT_V6_MAX_REQUEST_SIZE + 1, 'x'),
 			ErrorCode::UnsupportedVersion);
-		ExpectDecodeError (Header (PROTOCOL_MAGIC, 7,
-			static_cast<uint16_t> (MessageType::PrivateInputReply), 1, PRIVATE_INPUT_V6_MAX_REPLY_SIZE + 1)
-			+ std::string (PRIVATE_INPUT_V6_MAX_REPLY_SIZE + 1, 'x'),
+		ExpectDecodeError (Header (PROTOCOL_MAGIC, 7, static_cast<uint16_t> (MessageType::PrivateInputReply), 1,
+							   PRIVATE_INPUT_V6_MAX_REPLY_SIZE + 1)
+				+ std::string (PRIVATE_INPUT_V6_MAX_REPLY_SIZE + 1, 'x'),
 			ErrorCode::UnsupportedVersion);
 	}
 

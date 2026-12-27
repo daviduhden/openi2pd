@@ -145,8 +145,7 @@ inline int OpenTorrentScratch (int root)
 {
 #if defined(__OpenBSD__)
 	char path[] = ".piece-XXXXXXXXXXXXXXXX";
-	for (size_t i = 7; i < sizeof (path) - 1; ++i)
-		path[i] = "0123456789abcdef"[arc4random_uniform (16)];
+	for (size_t i = 7; i < sizeof (path) - 1; ++i) path[i] = "0123456789abcdef"[arc4random_uniform (16)];
 	int fd = ::openat (root, path, O_RDWR | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
 	if (fd < 0 || !::unlinkat (root, path, 0)) return fd;
 	::close (fd);

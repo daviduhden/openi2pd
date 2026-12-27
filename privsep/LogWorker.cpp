@@ -463,7 +463,7 @@ i2p::expected<void, std::string> LogSink::ConfigureChannel (
 	// supervisor proxy path have nothing to hand over and must use the
 	// descriptor-free ConfigureLog frame instead of failing the handshake.
 	const MessageType type = rotate ? MessageType::ConfigureRotatingLog
-		: (fd >= 0 ? MessageType::ConfigureLogFd : MessageType::ConfigureLog);
+									: (fd >= 0 ? MessageType::ConfigureLogFd : MessageType::ConfigureLog);
 	auto encoded = EncodeLogConfig (useSyslog, path, tag);
 	if (!encoded)
 		return i2p::unexpected (std::string ("invalid log configuration: ") + std::string (encoded.error ().text));
@@ -492,8 +492,7 @@ i2p::expected<void, std::string> LogSink::Configure (bool useSyslog, std::string
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	if (m_Configured) return i2p::unexpected ("log sink already configured");
 	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
-	if (!useSyslog && path.empty ())
-		return i2p::unexpected ("isolated log worker requires syslog or a file path");
+	if (!useSyslog && path.empty ()) return i2p::unexpected ("isolated log worker requires syslog or a file path");
 	int logFd = -1;
 	if (!useSyslog && !path.empty ())
 	{
@@ -515,13 +514,13 @@ i2p::expected<void, std::string> LogSink::Configure (bool useSyslog, std::string
 	return { };
 }
 
-i2p::expected<void, std::string> LogSink::ConfigureProxy (bool useSyslog, std::string_view path, std::string_view tag, bool rotate)
+i2p::expected<void, std::string> LogSink::ConfigureProxy (
+	bool useSyslog, std::string_view path, std::string_view tag, bool rotate)
 {
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	if (m_Configured) return i2p::unexpected ("log sink already configured");
 	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
-	if (!useSyslog && path.empty ())
-		return i2p::unexpected ("isolated log worker requires syslog or a file path");
+	if (!useSyslog && path.empty ()) return i2p::unexpected ("isolated log worker requires syslog or a file path");
 	if (rotate && (useSyslog || path.empty ())) return i2p::unexpected ("rotation requires file logging");
 	m_Rotate = rotate;
 	auto configured = ConfigureChannel (*m_Channel, useSyslog, path, tag, -1, rotate);
@@ -995,8 +994,9 @@ int RunLogWorker (int fd)
 				}
 				auto acknowledge = [&] (char slot)
 				{
-					return !rotate || channel.Send (
-						{ MessageType::LogDelivery, message.requestId, std::string (1, slot) }, 500).has_value ();
+					return !rotate
+						|| channel.Send ({ MessageType::LogDelivery, message.requestId, std::string (1, slot) }, 500)
+							   .has_value ();
 				};
 				if (!FitsLogSinkBudget (sinkBytes, record.size ()))
 				{

@@ -112,8 +112,7 @@ namespace
 				return ParentLookup::Opened;
 			}
 			Fd child { ::openat (parent.fd, part.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
-			if (child.fd < 0)
-				return errno == ENOENT ? ParentLookup::NotFound : ParentLookup::Failed;
+			if (child.fd < 0) return errno == ENOENT ? ParentLookup::NotFound : ParentLookup::Failed;
 			struct stat status { };
 			if (::fstat (child.fd, &status)) return ParentLookup::Failed;
 			if (status.st_uid != ::geteuid () || (status.st_mode & 0022))
@@ -140,8 +139,7 @@ namespace
 	{
 		return path == ".openi2pd-state" || path.starts_with (".openi2pd-state/");
 	}
-	bool PromotePayload (int root, std::string_view source, std::string_view target, uint64_t length,
-		bool recoverOnly)
+	bool PromotePayload (int root, std::string_view source, std::string_view target, uint64_t length, bool recoverOnly)
 	{
 		if (source == target || ReservedState (source) || ReservedState (target)) return false;
 		if (recoverOnly && (!source.ends_with (".part") || source.substr (0, source.size () - 5) != target))
@@ -674,7 +672,8 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		{
 			const auto visit = reader.ReadU8 ();
 			if (visit && *visit <= 1 && reader.Done ()
-				&& (!*visit || (files.size () < TorrentStorageHandles && next != std::numeric_limits<uint32_t>::max ())))
+				&& (!*visit
+					|| (files.size () < TorrentStorageHandles && next != std::numeric_limits<uint32_t>::max ())))
 			{
 				uint64_t length = 0;
 				if (!*visit) inbox.Reset ();
@@ -805,11 +804,12 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 					constexpr size_t header = 1 + 4 + 8 + 4;
 					// Revalidate cached descriptors. Scratch is a deliberately
 					// unlinked file and never names a payload.
-					struct stat current {};
-					const bool exclusive = found->first == scratch || (!::fstat (found->second.fd, &current)
-						&& ValidPayload (current, found->second.length) && current.st_nlink == 1);
-					if (exclusive && offset && length && *length <= TorrentStorageBlock && *offset <= found->second.length
-						&& *length <= found->second.length - *offset
+					struct stat current { };
+					const bool exclusive = found->first == scratch
+						|| (!::fstat (found->second.fd, &current) && ValidPayload (current, found->second.length)
+							&& current.st_nlink == 1);
+					if (exclusive && offset && length && *length <= TorrentStorageBlock
+						&& *offset <= found->second.length && *length <= found->second.length - *offset
 						&& ((reading && reader.Done ())
 							|| (writing && found->second.writable && request.payload.size () == header + *length)))
 					{

@@ -70,8 +70,8 @@ bool SupplementaryGroupsAllowed (gid_t expectedPrimary)
 	return true;
 }
 
-void CheckCredentialDrop (const WorkerCredentials & credentials, bool shouldDrop, const gid_t * seededGroups = nullptr,
-	int seededCount = 0)
+void CheckCredentialDrop (
+	const WorkerCredentials & credentials, bool shouldDrop, const gid_t * seededGroups = nullptr, int seededCount = 0)
 {
 	const pid_t pid = ::fork ();
 	assert (pid >= 0);
@@ -79,8 +79,7 @@ void CheckCredentialDrop (const WorkerCredentials & credentials, bool shouldDrop
 	{
 		if (seededGroups)
 		{
-			if (::setgroups (seededCount, seededGroups) != 0)
-				_exit (3);
+			if (::setgroups (seededCount, seededGroups) != 0) _exit (3);
 			if (seededCount > 0 && ::getgroups (0, nullptr) != seededCount) _exit (3);
 		}
 		const bool dropped = DropWorkerCredentialsInChild (credentials);
@@ -292,8 +291,7 @@ int main (int argc, char ** argv)
 	// seeds). Any foreign supplementary group must fail closed, for a
 	// configured identity and for the unconfigured daemon identity. Gid 0
 	// is always refused.
-	const bool currentSupplementaryAllowed
-		= SupplementaryGroupsAllowed (static_cast<gid_t> (::getegid ()));
+	const bool currentSupplementaryAllowed = SupplementaryGroupsAllowed (static_cast<gid_t> (::getegid ()));
 	const WorkerCredentials credentials { true, static_cast<uint32_t> (::geteuid ()),
 		static_cast<uint32_t> (::getegid ()) };
 	CheckCredentialDrop (credentials, currentSupplementaryAllowed);

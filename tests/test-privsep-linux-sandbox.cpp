@@ -54,7 +54,7 @@ struct ChildResult
 	int status = -1;
 };
 
-template<typename Body>
+template <typename Body>
 ChildResult RunChild (const LinuxSandboxProfile & profile, Body body, std::atomic<int> * sealedPhase = nullptr)
 {
 	pid_t pid = fork ();
@@ -86,7 +86,7 @@ int ExpectSealedUDP (std::atomic<int> & phase)
 	phase.store (2, std::memory_order_relaxed);
 	const int socketFd = socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	if (socketFd < 0) return 2;
-	sockaddr_in local {};
+	sockaddr_in local { };
 	local.sin_family = AF_INET;
 	local.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	auto endpoint = reinterpret_cast<sockaddr *> (&local);
@@ -94,7 +94,7 @@ int ExpectSealedUDP (std::atomic<int> & phase)
 	phase.store (3, std::memory_order_relaxed);
 	if (bind (socketFd, endpoint, length) || getsockname (socketFd, endpoint, &length)) return 3;
 	phase.store (4, std::memory_order_relaxed);
-	stack_t stack {};
+	stack_t stack { };
 	if (::syscall (SYS_sigaltstack, static_cast<const stack_t *> (nullptr), &stack)) return 4;
 	if (!SealDatagramWorker ()) return 4;
 	phase.store (5, std::memory_order_relaxed);
@@ -106,7 +106,7 @@ int ExpectSealedUDP (std::atomic<int> & phase)
 	pollfd ready { socketFd, POLLIN, 0 };
 	phase.store (8, std::memory_order_relaxed);
 	if (poll (&ready, 1, 1000) != 1) return 8;
-	char data[4] {};
+	char data[4] { };
 	phase.store (9, std::memory_order_relaxed);
 	if (recvfrom (socketFd, data, sizeof (data), MSG_DONTWAIT, nullptr, nullptr) != 4) return 9;
 	phase.store (10, std::memory_order_relaxed);
@@ -115,8 +115,7 @@ int ExpectSealedUDP (std::atomic<int> & phase)
 	if (std::memcmp (data, "test", 4)) return 11;
 	phase.store (12, std::memory_order_relaxed);
 	errno = 0;
-	if (::syscall (SYS_sigaltstack, static_cast<const stack_t *> (nullptr), &stack) != -1 || errno != EACCES)
-		return 12;
+	if (::syscall (SYS_sigaltstack, static_cast<const stack_t *> (nullptr), &stack) != -1 || errno != EACCES) return 12;
 	phase.store (13, std::memory_order_relaxed);
 	return 0;
 }
@@ -498,8 +497,8 @@ void RequireExitZero (ChildResult result, const char * name, int phase = 0)
 	// policy
 	// checks that must run when the kernel supports them.
 	if (!WIFEXITED (result.status) || WEXITSTATUS (result.status) != 0)
-		std::fprintf (stderr, "sandbox probe %s phase=%d signal=%d exit=%d status=%d\n",
-			name, phase, WIFSIGNALED (result.status) ? WTERMSIG (result.status) : 0,
+		std::fprintf (stderr, "sandbox probe %s phase=%d signal=%d exit=%d status=%d\n", name, phase,
+			WIFSIGNALED (result.status) ? WTERMSIG (result.status) : 0,
 			WIFEXITED (result.status) ? WEXITSTATUS (result.status) : -1, result.status);
 	assert (WIFEXITED (result.status));
 	assert (WEXITSTATUS (result.status) == 0);
@@ -571,8 +570,7 @@ int main ()
 	assert (verifier.writablePaths.empty () && verifier.restrictFilesystemReads);
 	RequireExitZero (RunChild (verifier, &ExpectStorageDeniesNetwork), "verifier network");
 	RequireExitZero (RunChild (verifier, &ExpectStorageDeniesOutsideRead), "verifier read");
-	RequireExitZero (RunChild (verifier, [&] { return ExpectStorageDeniesOutsideWrite (outside); }),
-		"verifier write");
+	RequireExitZero (RunChild (verifier, [&] { return ExpectStorageDeniesOutsideWrite (outside); }), "verifier write");
 
 	LinuxSandboxProfile storageProfile = storage;
 	storageProfile.writablePaths = { created };
@@ -634,19 +632,19 @@ int main ()
 		logWorkerProfile.readablePaths = { logFile };
 		if (hasLocaltime) logWorkerProfile.readablePaths.push_back ("/etc/localtime");
 		RequireExitZero (RunChild (logWorkerProfile,
-			[&] { return ExpectLogWorkerAllowsLogAndLocaltime (logFile, deniedKey, hasLocaltime); }),
+							 [&] { return ExpectLogWorkerAllowsLogAndLocaltime (logFile, deniedKey, hasLocaltime); }),
 			"log worker read/write");
 
 		LinuxSandboxProfile localtimeProfile = log;
 		if (hasLocaltime) localtimeProfile.readablePaths = { "/etc/localtime" };
-		RequireExitZero (RunChild (localtimeProfile,
-			[&] { return ExpectLocaltimeOnlyAllowsRead (deniedKey, hasLocaltime); }),
+		RequireExitZero (
+			RunChild (localtimeProfile, [&] { return ExpectLocaltimeOnlyAllowsRead (deniedKey, hasLocaltime); }),
 			"log localtime only");
 
 		LinuxSandboxProfile readableFileProfile = log;
 		readableFileProfile.readablePaths = { logFile };
-		RequireExitZero (RunChild (readableFileProfile,
-			[&] { return ExpectReadableFileAllowsOnlyListed (logFile, deniedKey); }),
+		RequireExitZero (
+			RunChild (readableFileProfile, [&] { return ExpectReadableFileAllowsOnlyListed (logFile, deniedKey); }),
 			"readable file allowlist");
 
 		const std::string readableDirectory = std::string (created) + "/readable-dir";
@@ -658,11 +656,9 @@ int main ()
 		close (insideFd);
 		LinuxSandboxProfile readableDirProfile = log;
 		readableDirProfile.readablePaths = { readableDirectory };
-		RequireExitZero (RunChild (readableDirProfile,
-			[&] {
-				return ExpectReadableDirectoryAllowsListed (
-					readableDirectory, "inside.txt", inside, deniedKey);
-			}),
+		RequireExitZero (
+			RunChild (readableDirProfile, [&]
+				{ return ExpectReadableDirectoryAllowsListed (readableDirectory, "inside.txt", inside, deniedKey); }),
 			"readable directory allowlist");
 
 		LinuxSandboxProfile missingReadProfile = log;
@@ -733,8 +729,7 @@ int main ()
 	// the parent before fork and sample it only after waitpid.
 	using Phase = std::atomic<int>;
 	static_assert (Phase::is_always_lock_free);
-	void * memory = mmap (nullptr, sizeof (Phase), PROT_READ | PROT_WRITE,
-		MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	void * memory = mmap (nullptr, sizeof (Phase), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	assert (memory != MAP_FAILED);
 	auto * phase = std::construct_at (static_cast<Phase *> (memory), 1);
 	const auto result = RunChild (networkProfile, [phase] { return ExpectSealedUDP (*phase); }, phase);

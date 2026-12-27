@@ -96,7 +96,8 @@ public:
 	 * the supervisor when the log worker itself owns the filesystem
 	 * capability; the supervisor never opens the log file.
 	 */
-	i2p::expected<void, std::string> ConfigureProxy (bool useSyslog, std::string_view path, std::string_view tag, bool rotate = false);
+	i2p::expected<void, std::string> ConfigureProxy (
+		bool useSyslog, std::string_view path, std::string_view tag, bool rotate = false);
 	/*
 	 * Attach a freshly spawned worker after re-sending the configuration.
 	 *

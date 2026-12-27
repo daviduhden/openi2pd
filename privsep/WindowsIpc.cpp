@@ -712,8 +712,7 @@ static i2p::expected<std::vector<WindowsHandle>, std::string> PinParents (const 
 {
 	if (path.size () < 8 || path.size () >= MAX_PATH || path[1] != L':' || path[2] != L'\\'
 		|| path.find (L'\0') != std::wstring::npos || path.find (L':', 2) != std::wstring::npos
-		|| path.find (L'/') != std::wstring::npos
-		|| GetDriveTypeW (path.substr (0, 3).c_str ()) != DRIVE_FIXED)
+		|| path.find (L'/') != std::wstring::npos || GetDriveTypeW (path.substr (0, 3).c_str ()) != DRIVE_FIXED)
 		return i2p::unexpected ("expected absolute local path");
 	// Keep every ancestor pinned against rename across leaf creation.
 	std::vector<WindowsHandle> pins;
@@ -723,9 +722,9 @@ static i2p::expected<std::vector<WindowsHandle>, std::string> PinParents (const 
 		if (end == pos || (end != std::wstring::npos && (path[end - 1] == L'.' || path[end - 1] == L' ')))
 			return i2p::unexpected ("noncanonical directory");
 		if (end == std::wstring::npos) break;
-		WindowsHandle directory (CreateFileW (path.substr (0, end).c_str (), FILE_READ_ATTRIBUTES,
-			FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
-			FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+		WindowsHandle directory (
+			CreateFileW (path.substr (0, end).c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+				nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
 		BY_HANDLE_FILE_INFORMATION info { };
 		if (!directory.IsValid () || !GetFileInformationByHandle (directory.Native (), &info)
 			|| !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
@@ -740,20 +739,19 @@ static i2p::expected<std::vector<WindowsHandle>, std::string> PinParents (const 
 static bool IsPrivateFile (HANDLE file, const std::wstring & sid)
 {
 	BY_HANDLE_FILE_INFORMATION info { };
-	if (GetFileType (file) != FILE_TYPE_DISK
-		|| !GetFileInformationByHandle (file, &info) || info.nNumberOfLinks != 1
+	if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info) || info.nNumberOfLinks != 1
 		|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
 		return false;
 	PSECURITY_DESCRIPTOR actual = nullptr;
 	PSID fileOwner = nullptr;
 	PACL acl = nullptr;
-	if (GetSecurityInfo (file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-			&fileOwner, nullptr, &acl, nullptr, &actual) != ERROR_SUCCESS)
+	if (GetSecurityInfo (file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &fileOwner,
+			nullptr, &acl, nullptr, &actual)
+		!= ERROR_SUCCESS)
 		return false;
 	LocalPtr fileSecurity (actual);
 	std::wstring name;
-	if (!acl || !SidToString (fileOwner, name) || name != sid)
-		return false;
+	if (!acl || !SidToString (fileOwner, name) || name != sid) return false;
 	for (DWORD i = 0; i < acl->AceCount; ++i)
 	{
 		void * raw = nullptr;
@@ -771,7 +769,8 @@ static i2p::expected<WindowsHandle, std::string> OpenPrivateFile (const std::wst
 	const auto sid = CurrentUserSid (error);
 	PSECURITY_DESCRIPTOR descriptor = nullptr;
 	const auto permissions = L"O:" + sid + L"D:P(A;;GA;;;" + sid + L")(A;;GA;;;SY)";
-	if (sid.empty () || !ConvertStringSecurityDescriptorToSecurityDescriptorW (
+	if (sid.empty ()
+		|| !ConvertStringSecurityDescriptorToSecurityDescriptorW (
 			permissions.c_str (), SDDL_REVISION_1, &descriptor, nullptr))
 		return i2p::unexpected ("cannot build private file ACL");
 	LocalPtr owner (descriptor);
@@ -826,8 +825,8 @@ bool WindowsRouterStorage::Commit (uint8_t id, std::span<const uint8_t> bytes, H
 	const auto sid = CurrentUserSid (error);
 	if (sid.empty ()) return false;
 	{
-		WindowsHandle previous (CreateFileW (finalName.c_str (), FILE_READ_ATTRIBUTES | READ_CONTROL,
-			FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+		WindowsHandle previous (CreateFileW (finalName.c_str (), FILE_READ_ATTRIBUTES | READ_CONTROL, FILE_SHARE_READ,
+			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
 		if (previous.IsValid () ? !IsPrivateFile (previous.Native (), sid) : GetLastError () != ERROR_FILE_NOT_FOUND)
 			return false;
 	}
@@ -835,19 +834,21 @@ bool WindowsRouterStorage::Commit (uint8_t id, std::span<const uint8_t> bytes, H
 	// residue requires offline inspection by the service operator.
 	auto stage = OpenPrivateFile (m_Root + L".openi2pd-" + name + L".new", true);
 	if (!stage) return false;
-	auto discard = i2p::modern::ScopeExit ([&] () noexcept
+	auto discard = i2p::modern::ScopeExit (
+		[&] () noexcept
 		{
 			FILE_DISPOSITION_INFO removal { TRUE };
 			(void)SetFileInformationByHandle (stage->Native (), FileDispositionInfo, &removal, sizeof (removal));
 		});
 	// Never place key bytes in a pipe frame. Only the worker gets a
 	// read-only view, closed before the correlated acknowledgement.
-	WindowsHandle section (CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE,
-		0, static_cast<DWORD> (bytes.size ()), nullptr));
+	WindowsHandle section (CreateFileMappingW (
+		INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, static_cast<DWORD> (bytes.size ()), nullptr));
 	if (!section.IsValid ()) return false;
 	auto memory = MapViewOfFile (section.Native (), FILE_MAP_WRITE, 0, 0, bytes.size ());
 	if (!memory) return false;
-	auto erase = i2p::modern::ScopeExit ([&] () noexcept
+	auto erase = i2p::modern::ScopeExit (
+		[&] () noexcept
 		{
 			SecureZeroMemory (memory, bytes.size ());
 			UnmapViewOfFile (memory);
@@ -856,8 +857,8 @@ bool WindowsRouterStorage::Commit (uint8_t id, std::span<const uint8_t> bytes, H
 	BY_HANDLE_FILE_INFORMATION info { };
 	HANDLE file = nullptr, view = nullptr;
 	if (!GetFileInformationByHandle (stage->Native (), &info) || info.nNumberOfLinks != 1
-		|| !DuplicateHandle (GetCurrentProcess (), stage->Native (), process, &file,
-			FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES, FALSE, 0)
+		|| !DuplicateHandle (
+			GetCurrentProcess (), stage->Native (), process, &file, FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES, FALSE, 0)
 		|| !DuplicateHandle (GetCurrentProcess (), section.Native (), process, &view, FILE_MAP_READ, FALSE, 0))
 		return false;
 	PayloadWriter payload;
@@ -869,8 +870,8 @@ bool WindowsRouterStorage::Commit (uint8_t id, std::span<const uint8_t> bytes, H
 	payload.WriteU64BE (static_cast<uint64_t> (reinterpret_cast<uintptr_t> (view)));
 	if (!exchange ({ MessageType::WindowsRouterWrite, request, payload.Data () })) return false;
 
-	if (!GetFileInformationByHandle (stage->Native (), &info) || info.nNumberOfLinks != 1
-		|| info.nFileSizeHigh || info.nFileSizeLow != bytes.size () || !IsPrivateFile (stage->Native (), sid))
+	if (!GetFileInformationByHandle (stage->Native (), &info) || info.nNumberOfLinks != 1 || info.nFileSizeHigh
+		|| info.nFileSizeLow != bytes.size () || !IsPrivateFile (stage->Native (), sid))
 		return false;
 	// Publish only the validated staging handle, never a path that
 	// could name another file after the worker acknowledged.
@@ -894,8 +895,8 @@ std::optional<size_t> WindowsRouterStorage::Read (uint8_t id, std::span<uint8_t>
 	if (m_Root.empty () || !name || !process || !request || !exchange) return std::nullopt;
 	const DWORD access = FILE_READ_ATTRIBUTES | SYNCHRONIZE | (bytes.empty () ? 0u : FILE_READ_DATA);
 	const auto path = m_Root + name;
-	WindowsHandle source (CreateFileW (path.c_str (), access | READ_CONTROL, FILE_SHARE_READ, nullptr,
-		OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+	WindowsHandle source (CreateFileW (path.c_str (), access | READ_CONTROL, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+		FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
 	if (!source.IsValid ())
 	{
 		if (GetLastError () != ERROR_FILE_NOT_FOUND) return std::nullopt;
@@ -908,16 +909,16 @@ std::optional<size_t> WindowsRouterStorage::Read (uint8_t id, std::span<uint8_t>
 	std::string error;
 	const auto sid = CurrentUserSid (error);
 	BY_HANDLE_FILE_INFORMATION info { };
-	if (sid.empty () || !IsPrivateFile (source.Native (), sid)
-		|| !GetFileInformationByHandle (source.Native (), &info) || info.nFileSizeHigh
-		|| !info.nFileSizeLow || info.nFileSizeLow > 32768
+	if (sid.empty () || !IsPrivateFile (source.Native (), sid) || !GetFileInformationByHandle (source.Native (), &info)
+		|| info.nFileSizeHigh || !info.nFileSizeLow || info.nFileSizeLow > 32768
 		|| (!bytes.empty () && info.nFileSizeLow > bytes.size ()))
 		return std::nullopt;
 
 	const auto length = info.nFileSizeLow;
 	WindowsHandle section;
 	void * memory = nullptr;
-	auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+	auto wipe = i2p::modern::ScopeExit (
+		[&] () noexcept
 		{
 			if (!memory) return;
 			SecureZeroMemory (memory, length);
@@ -929,8 +930,9 @@ std::optional<size_t> WindowsRouterStorage::Read (uint8_t id, std::span<uint8_t>
 		section.Reset (CreateFileMappingW (INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, length, nullptr));
 		if (!section.IsValid ()) return std::nullopt;
 		memory = MapViewOfFile (section.Native (), FILE_MAP_WRITE, 0, 0, length);
-		if (!memory || !DuplicateHandle (GetCurrentProcess (), section.Native (), process, &view,
-			FILE_MAP_WRITE, FALSE, 0)) return std::nullopt;
+		if (!memory
+			|| !DuplicateHandle (GetCurrentProcess (), section.Native (), process, &view, FILE_MAP_WRITE, FALSE, 0))
+			return std::nullopt;
 	}
 	if (!DuplicateHandle (GetCurrentProcess (), source.Native (), process, &file, access, FALSE, 0))
 		return std::nullopt;
@@ -942,9 +944,8 @@ std::optional<size_t> WindowsRouterStorage::Read (uint8_t id, std::span<uint8_t>
 	payload.WriteU64BE ((static_cast<uint64_t> (info.nFileIndexHigh) << 32) | info.nFileIndexLow);
 	payload.WriteU64BE (static_cast<uint64_t> (reinterpret_cast<uintptr_t> (view)));
 	if (!exchange ({ MessageType::WindowsRouterRead, request, payload.Data () })
-		|| !IsPrivateFile (source.Native (), sid)
-		|| !GetFileInformationByHandle (source.Native (), &info) || info.nFileSizeHigh
-		|| info.nFileSizeLow != length)
+		|| !IsPrivateFile (source.Native (), sid) || !GetFileInformationByHandle (source.Native (), &info)
+		|| info.nFileSizeHigh || info.nFileSizeLow != length)
 		return std::nullopt;
 	if (memory) std::memcpy (bytes.data (), memory, length);
 	return length;
@@ -953,8 +954,7 @@ std::optional<size_t> WindowsRouterStorage::Read (uint8_t id, std::span<uint8_t>
 bool WindowsRouterStorage::Serve (const Message & message, uint32_t & lastRequest)
 {
 	const bool reading = message.type == MessageType::WindowsRouterRead;
-	if ((!reading && message.type != MessageType::WindowsRouterWrite) || message.requestId <= lastRequest)
-		return false;
+	if ((!reading && message.type != MessageType::WindowsRouterWrite) || message.requestId <= lastRequest) return false;
 	PayloadReader reader (message.payload);
 	const auto id = reader.ReadU8 ();
 	const auto length = reader.ReadU16 ();
@@ -963,15 +963,15 @@ bool WindowsRouterStorage::Serve (const Message & message, uint32_t & lastReques
 	const auto index = reader.ReadU64BE ();
 	const auto view = reader.ReadU64BE ();
 	const auto valid = [] (uint64_t raw) { return raw && static_cast<uint64_t> (static_cast<uintptr_t> (raw)) == raw; };
-	if (!id || !RouterSlot (*id) || !length || *length > 32768 || !file || !volume || !index
-		|| !view || !reader.Done ()) return false;
+	if (!id || !RouterSlot (*id) || !length || *length > 32768 || !file || !volume || !index || !view
+		|| !reader.Done ())
+		return false;
 	if (reading && !*length && !*file && !*volume && !*index && !*view)
 	{
 		lastRequest = message.requestId;
 		return true;
 	}
-	if (!*length || !valid (*file) || ((!reading || *view) && !valid (*view)) || *file == *view)
-		return false;
+	if (!*length || !valid (*file) || ((!reading || *view) && !valid (*view)) || *file == *view) return false;
 	lastRequest = message.requestId;
 	WindowsHandle output (reinterpret_cast<HANDLE> (static_cast<uintptr_t> (*file)));
 	WindowsHandle section (reinterpret_cast<HANDLE> (static_cast<uintptr_t> (*view)));
@@ -992,8 +992,8 @@ bool WindowsRouterStorage::Serve (const Message & message, uint32_t & lastReques
 		return ReadFile (output.Native (), memory, *length, &received, nullptr) && received == *length;
 	}
 	DWORD written = 0;
-	return WriteFile (output.Native (), memory, *length, &written, nullptr)
-		&& written == *length && FlushFileBuffers (output.Native ());
+	return WriteFile (output.Native (), memory, *length, &written, nullptr) && written == *length
+		&& FlushFileBuffers (output.Native ());
 }
 
 bool WindowsLogSink::Configure (const Message & message)
@@ -1003,13 +1003,14 @@ bool WindowsLogSink::Configure (const Message & message)
 	auto value = reader.ReadU64BE ();
 	auto volume = reader.ReadU32 ();
 	auto index = reader.ReadU64BE ();
-	if (!value || !*value || static_cast<uint64_t> (static_cast<uintptr_t> (*value)) != *value
-		|| !volume || !index || !reader.Done ())
+	if (!value || !*value || static_cast<uint64_t> (static_cast<uintptr_t> (*value)) != *value || !volume || !index
+		|| !reader.Done ())
 		return false;
 	auto handle = reinterpret_cast<HANDLE> (static_cast<uintptr_t> (*value));
 	BY_HANDLE_FILE_INFORMATION info { };
 	if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
-		|| info.nNumberOfLinks != 1 || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+		|| info.nNumberOfLinks != 1
+		|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 		|| info.dwVolumeSerialNumber != *volume
 		|| ((static_cast<uint64_t> (info.nFileIndexHigh) << 32) | info.nFileIndexLow) != *index)
 		return false;
@@ -1316,8 +1317,7 @@ i2p::expected<WindowsChannel, std::string> WindowsServer::AcceptBound (DWORD tim
 	// process that guessed the pipe name. Session zero is the valid
 	// service session and is matched exactly rather than treated as
 	// unset.
-	if (expectedProcessId == 0)
-		return i2p::unexpected ("worker accept requires the spawn PID");
+	if (expectedProcessId == 0) return i2p::unexpected ("worker accept requires the spawn PID");
 	if (!IsKnownRole (role)) return i2p::unexpected ("worker accept requires a known worker role");
 	const auto nonceText = NarrowAscii (nonceHex);
 	if (!nonceText) return i2p::unexpected ("worker accept nonce is not ASCII hex");
@@ -1703,9 +1703,10 @@ i2p::expected<std::optional<Message>, std::string> WindowsChannel::ReceiveUntil 
 			&& ++m_ProtocolViolations <= MAX_WINDOWS_PROTOCOL_VIOLATIONS)
 		{
 			const auto offending = static_cast<MessageType> (inspection.rawType);
-			const auto sentRefusal = SendUntil ({ MessageType::Error, inspection.requestId,
-												 EncodeError (offending, decoded.error ().code, decoded.error ().text) },
-				std::min (deadline, DeadlineAfter (250)));
+			const auto sentRefusal
+				= SendUntil ({ MessageType::Error, inspection.requestId,
+								 EncodeError (offending, decoded.error ().code, decoded.error ().text) },
+					std::min (deadline, DeadlineAfter (250)));
 			if (!sentRefusal)
 			{
 				Close ();
@@ -1811,8 +1812,7 @@ bool WindowsAllowsOperation (WindowsWorkerRole role, MessageType type)
 		// storage classes must have distinct worker roles.
 		return AllowsOperation (EndpointRole::RouterStorage, type)
 			&& (type == MessageType::WindowsRouterWrite || type == MessageType::WindowsRouterRead
-				|| type == MessageType::Ping
-				|| type == MessageType::Shutdown || type == MessageType::Error);
+				|| type == MessageType::Ping || type == MessageType::Shutdown || type == MessageType::Error);
 	case WindowsWorkerRole::Network:
 	case WindowsWorkerRole::Crypto:
 	case WindowsWorkerRole::Admin:
@@ -2638,8 +2638,7 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 			break;
 		case MessageType::WindowsRouterRead:
 		case MessageType::WindowsRouterWrite:
-			if (*role != WindowsWorkerRole::Storage || !WindowsRouterStorage::Serve (message, storageRequest))
-				return 1;
+			if (*role != WindowsWorkerRole::Storage || !WindowsRouterStorage::Serve (message, storageRequest)) return 1;
 			if (!channel.Send ({ MessageType::RouterStorageReply, message.requestId, std::string (1, '\0') }, 1000))
 				return 1;
 			break;

@@ -41,9 +41,8 @@ namespace
 	{
 		struct stat info { };
 		const int flags = ::fcntl (fd, F_GETFL);
-		return flags >= 0 && (flags & O_ACCMODE) == O_RDONLY && !(flags & O_PATH)
-			&& !::fstat (fd, &info) && S_ISREG (info.st_mode) && info.st_nlink == 1
-			&& info.st_uid == WorkerUid () && !(info.st_mode & 0077)
+		return flags >= 0 && (flags & O_ACCMODE) == O_RDONLY && !(flags & O_PATH) && !::fstat (fd, &info)
+			&& S_ISREG (info.st_mode) && info.st_nlink == 1 && info.st_uid == WorkerUid () && !(info.st_mode & 0077)
 			&& info.st_size == static_cast<off_t> (KeyFileSize);
 	}
 
@@ -65,7 +64,11 @@ namespace
 	class SignerClient final : public i2p::data::RouterInfoSigner
 	{
 	public:
-		SignerClient (std::string path, bool allowSSU2): m_Path (std::move (path)), m_AllowSSU2 (allowSSU2) { }
+		SignerClient (std::string path, bool allowSSU2)
+			: m_Path (std::move (path))
+			, m_AllowSSU2 (allowSSU2)
+		{
+		}
 		~SignerClient () override { Stop (); }
 
 		bool Load (i2p::data::PrivateKeys & encryptionOnly) override
@@ -85,7 +88,8 @@ namespace
 			// object's generation. Roll back the channel/child and sequence
 			// state before any return or unwind so a later Load can retry
 			// with the next fresh generation.
-			auto rollback = i2p::modern::ScopeExit ([this, &spawned] () noexcept
+			auto rollback = i2p::modern::ScopeExit (
+				[this, &spawned] () noexcept
 				{
 					m_Ready = false;
 					if (spawned)
@@ -118,13 +122,15 @@ namespace
 			if (file < 0) return false;
 			auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
 			Secret<PrefixSize> prefix;
-			if (!ValidFile (file) || !prefix.Read (file, 0) || !encryptionOnly.LoadRouterEncryptionPrefix (prefix.bytes))
+			if (!ValidFile (file) || !prefix.Read (file, 0)
+				|| !encryptionOnly.LoadRouterEncryptionPrefix (prefix.bytes))
 				return false;
 			const auto & hash = encryptionOnly.GetPublic ()->GetIdentHash ();
 			PayloadWriter payload;
 			payload.WriteU32 (m_Generation);
 			payload.WriteBytes ({ hash.data (), hash.len });
-			const auto setup = m_AllowSSU2 ? MessageType::ConfigureRouterSignerSSU2 : MessageType::ConfigureRouterSigner;
+			const auto setup
+				= m_AllowSSU2 ? MessageType::ConfigureRouterSignerSSU2 : MessageType::ConfigureRouterSigner;
 			m_Ready = Exchange (setup, payload.Data (), file, { });
 			if (!m_Ready)
 			{
@@ -177,7 +183,9 @@ namespace
 					return false;
 				}
 			}
-			catch (...) { }
+			catch (...)
+			{
+			}
 			if (!signature.empty ()) OPENSSL_cleanse (signature.data (), signature.size ());
 			RetireWorkerLocked ();
 			return false;
@@ -223,16 +231,16 @@ namespace
 			}
 		}
 
-		bool Exchange (MessageType type, const std::string & data, int file, std::span<uint8_t> output,
-			bool * refused = nullptr)
+		bool Exchange (
+			MessageType type, const std::string & data, int file, std::span<uint8_t> output, bool * refused = nullptr)
 		{
 			if (m_Request == UINT32_MAX) return false;
 			auto & channel = m_Child.ChannelFd ();
 			const auto deadline = Clock::now () + (file >= 0 ? 5s : 1s);
 			if (!channel.SendWithFdUntil ({ type, ++m_Request, data }, file, deadline)) return false;
 			auto reply = channel.ReceiveUntil (deadline);
-			if (!reply || !*reply || (**reply).type != MessageType::RouterSignature
-				|| (**reply).requestId != m_Request || Clock::now () >= deadline)
+			if (!reply || !*reply || (**reply).type != MessageType::RouterSignature || (**reply).requestId != m_Request
+				|| Clock::now () >= deadline)
 				return false;
 			PayloadReader reader ((**reply).payload);
 			auto generation = reader.ReadU32 ();
@@ -293,7 +301,8 @@ int RunRouterSigner (int fd)
 		auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
 		const auto & setup = (**first).message;
 		allowSSU2 = setup.type == MessageType::ConfigureRouterSignerSSU2;
-		if ((!allowSSU2 && setup.type != MessageType::ConfigureRouterSigner) || setup.requestId != 1 || !ValidFile (file))
+		if ((!allowSSU2 && setup.type != MessageType::ConfigureRouterSigner) || setup.requestId != 1
+			|| !ValidFile (file))
 			return 1;
 		PayloadReader reader (setup.payload);
 		auto epoch = reader.ReadU32 ();
@@ -330,7 +339,8 @@ int RunRouterSigner (int fd)
 		if (!AllowsOperation (EndpointRole::RouterSigner, message.type)) return 1;
 		if (message.type == MessageType::Shutdown) return 0;
 		const bool control = allowSSU2 && message.type == MessageType::SignSSU2;
-		if ((!control && message.type != MessageType::SignRouterInfo) || last == UINT32_MAX || message.requestId != last + 1)
+		if ((!control && message.type != MessageType::SignRouterInfo) || last == UINT32_MAX
+			|| message.requestId != last + 1)
 			return 1;
 		++last;
 		const auto now = Clock::now ();
@@ -352,8 +362,8 @@ int RunRouterSigner (int fd)
 			if (!purpose || !fields) return 1;
 			const auto & local = identity->GetIdentHash ();
 			input = Input::Decode (static_cast<Input::Purpose> (*purpose),
-				{ reinterpret_cast<const uint8_t *> (fields->data ()), fields->size () },
-				{ local.data (), local.len }, i2p::util::GetSecondsSinceEpoch ());
+				{ reinterpret_cast<const uint8_t *> (fields->data ()), fields->size () }, { local.data (), local.len },
+				i2p::util::GetSecondsSinceEpoch ());
 			// Reserve half the shared budget for RouterInfo. A stale
 			// peer test must not retire the router's signing worker.
 			if (!input || attempts >= 32)

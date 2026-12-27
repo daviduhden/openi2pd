@@ -70,8 +70,7 @@ namespace
 	template <typename Lookup, typename Consume> int LookupBounded (Lookup && lookup, Consume && consume)
 	{
 		std::array<char, LOOKUP_BUFFER_SIZE> buffer { };
-		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
-			{ OPENSSL_cleanse (buffer.data (), buffer.size ()); });
+		auto wipe = i2p::modern::ScopeExit ([&] () noexcept { OPENSSL_cleanse (buffer.data (), buffer.size ()); });
 		int error = lookup (buffer.data (), buffer.size () / 2);
 		if (error == ERANGE) error = lookup (buffer.data (), buffer.size ());
 		if (error == 0) consume ();
@@ -237,8 +236,7 @@ bool DropWorkerCredentialsInChild (const WorkerCredentials & credentials)
 	// An unconfigured identity keeps the daemon's effective uid/gid, but
 	// a worker must still not inherit supplementary groups beyond that
 	// primary group. Check this even when no privilege drop is needed.
-	if (!credentials.configured)
-		return SupplementaryGroupsMatchPrimary (static_cast<gid_t> (::getegid ()));
+	if (!credentials.configured) return SupplementaryGroupsMatchPrimary (static_cast<gid_t> (::getegid ()));
 	// Already at the requested identity with only its primary group in
 	// the supplementary set: there is nothing to drop. Both real and
 	// effective ids must match; a saved/real identity difference is not

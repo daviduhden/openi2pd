@@ -474,9 +474,9 @@ void TestRoleIdentityPolicy ()
 	assert (WindowsRoleNeedsWriteRoot (WindowsWorkerRole::Storage));
 	assert (!WindowsRoleNeedsWriteRoot (WindowsWorkerRole::Network));
 
-	for (const auto role : { WindowsWorkerRole::Supervisor, WindowsWorkerRole::Log, WindowsWorkerRole::Storage,
-			 WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin,
-			 WindowsWorkerRole::ReseedVerifier })
+	for (const auto role :
+		{ WindowsWorkerRole::Supervisor, WindowsWorkerRole::Log, WindowsWorkerRole::Storage, WindowsWorkerRole::Network,
+			WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin, WindowsWorkerRole::ReseedVerifier })
 	{
 		const auto name = WindowsWorkerSupervisorName (role);
 		assert (!name.empty ());
@@ -661,35 +661,38 @@ void TestStartStopRace ()
 		std::atomic<bool> finished { false };
 		i2p::expected<void, std::string> startResult;
 		bool stopResult = false;
-		std::thread observer ([&] ()
-		{
-			while (!finished.load (std::memory_order_acquire))
+		std::thread observer (
+			[&] ()
 			{
-				(void)supervisor.IsRunning ();
-				(void)supervisor.IsTerminal ();
-				(void)supervisor.StopRequested ();
-				(void)supervisor.State ();
-				(void)supervisor.Generation ();
-				(void)supervisor.Restarts ();
-				(void)supervisor.Policy ();
-				(void)supervisor.PipeName ();
-				(void)supervisor.WorkerProcessId ();
-				(void)supervisor.ChannelSnapshot ();
-				(void)supervisor.Diagnostic ();
-				(void)supervisor.JobDiagnostic ();
-				std::this_thread::yield ();
-			}
-		});
-		std::thread starter ([&] ()
-		{
-			while (!go.load (std::memory_order_acquire)) std::this_thread::yield ();
-			startResult = supervisor.Start ();
-		});
-		std::thread stopper ([&] ()
-		{
-			while (!go.load (std::memory_order_acquire)) std::this_thread::yield ();
-			stopResult = supervisor.Stop (100);
-		});
+				while (!finished.load (std::memory_order_acquire))
+				{
+					(void)supervisor.IsRunning ();
+					(void)supervisor.IsTerminal ();
+					(void)supervisor.StopRequested ();
+					(void)supervisor.State ();
+					(void)supervisor.Generation ();
+					(void)supervisor.Restarts ();
+					(void)supervisor.Policy ();
+					(void)supervisor.PipeName ();
+					(void)supervisor.WorkerProcessId ();
+					(void)supervisor.ChannelSnapshot ();
+					(void)supervisor.Diagnostic ();
+					(void)supervisor.JobDiagnostic ();
+					std::this_thread::yield ();
+				}
+			});
+		std::thread starter (
+			[&] ()
+			{
+				while (!go.load (std::memory_order_acquire)) std::this_thread::yield ();
+				startResult = supervisor.Start ();
+			});
+		std::thread stopper (
+			[&] ()
+			{
+				while (!go.load (std::memory_order_acquire)) std::this_thread::yield ();
+				stopResult = supervisor.Stop (100);
+			});
 		go.store (true, std::memory_order_release);
 		starter.join ();
 		stopper.join ();
@@ -754,8 +757,7 @@ void TestSpawnAcceptsSessionZero ()
 	assert (spawned.has_value ());
 	assert (spawned->processId != 0);
 	assert (spawned->TerminateAndWait (2000));
-	auto refused = SpawnWindowsWorker (
-		executable, WindowsWorkerRole::Supervisor, pipeName, 0, 0, { }, nullptr, policy);
+	auto refused = SpawnWindowsWorker (executable, WindowsWorkerRole::Supervisor, pipeName, 0, 0, { }, nullptr, policy);
 	assert (!refused.has_value ());
 }
 
@@ -1083,14 +1085,13 @@ int TestLiveWorker ()
 			auto destructorStarted = destructorSupervisor.Start ();
 			if (!destructorStarted)
 			{
-				std::printf ("failure: cannot start destructor worker (%s)\n",
-					destructorSupervisor.Diagnostic ().c_str ());
+				std::printf (
+					"failure: cannot start destructor worker (%s)\n", destructorSupervisor.Diagnostic ().c_str ());
 				return 1;
 			}
 			if (!destructorSupervisor.IsRunning ()) return 1;
 			const auto destructorChannel = destructorSupervisor.ChannelSnapshot ();
-			if (!destructorChannel || !destructorChannel->open || !destructorChannel->coreSide)
-				return 1;
+			if (!destructorChannel || !destructorChannel->open || !destructorChannel->coreSide) return 1;
 			auto destructorMonitor = destructorSupervisor.StartMonitor ();
 			if (!destructorMonitor) return 1;
 			if (!destructorSupervisor.IsMonitorRunning ()) return 1;
@@ -1177,8 +1178,7 @@ int TestLiveMonitorWorker ()
 		while (Clock::now () < deadline)
 		{
 			const auto readySnapshot = status.Get ("test-live-monitor");
-			if (readySnapshot && readySnapshot->state == SupervisorWorkerState::Ready
-				&& readySnapshot->generation == 2
+			if (readySnapshot && readySnapshot->state == SupervisorWorkerState::Ready && readySnapshot->generation == 2
 				&& supervisor.State () == SupervisorWorkerState::Ready && supervisor.IsRunning ())
 			{
 				if (readySnapshot->lastRestartGeneration != 2)
@@ -1286,11 +1286,11 @@ int main (int argc, char ** argv)
 	}
 
 	TestRestartLadder ();
-	assert (WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, {} }, 3));
-	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 2, {} }, 2));
-	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, {} }, 4));
+	assert (WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, { } }, 3));
+	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 2, { } }, 2));
+	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, { } }, 4));
 	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, "extra" }, 3));
-	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Ping, 3, {} }, 3));
+	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Ping, 3, { } }, 3));
 	TestStablePeriodResetsLadder ();
 	TestFailureClassification ();
 	TestBudgets ();

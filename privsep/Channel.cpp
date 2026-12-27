@@ -347,8 +347,7 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 	if (m_EnforcementPolicy == EnforcementPolicy::Endpoint)
 	{
 		std::string descriptorFault;
-		if (!ValidateRegistryDescriptor (message.type, fd, descriptorFault))
-			return i2p::unexpected (descriptorFault);
+		if (!ValidateRegistryDescriptor (message.type, fd, descriptorFault)) return i2p::unexpected (descriptorFault);
 	}
 	auto header = EncodeHeader (message);
 	if (!header) return i2p::unexpected (std::string (header.error ().text));
@@ -761,8 +760,7 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 					::close (receivedFd);
 					receivedFd = -1;
 				}
-				if (!message->payload.empty ())
-					OPENSSL_cleanse (message->payload.data (), message->payload.size ());
+				if (!message->payload.empty ()) OPENSSL_cleanse (message->payload.data (), message->payload.size ());
 				if (!RejectFrame (*message, ErrorCode::BadField, descriptorFault, refusalDeadline ()))
 					return i2p::unexpected ("protocol: " + descriptorFault);
 				continue;

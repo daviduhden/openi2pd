@@ -99,8 +99,8 @@ int main ()
 			= Decode (Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (MessageType::DataStorageRequest), 1, 0));
 		assert (!refused && refused.error ().code == ErrorCode::UnsupportedVersion);
 	}
-	for (uint16_t version : { uint16_t { 3 }, uint16_t { 4 }, uint16_t { 5 }, uint16_t { 6 }, uint16_t { 7 },
-			 uint16_t { 8 } })
+	for (uint16_t version :
+		{ uint16_t { 3 }, uint16_t { 4 }, uint16_t { 5 }, uint16_t { 6 }, uint16_t { 7 }, uint16_t { 8 } })
 		assert (Decode (Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (MessageType::DataStorageRequest), 1, 0))
 				.has_value ());
 	// Cancel is version 4 only.
@@ -116,8 +116,7 @@ int main ()
 	assert (MAX_PRIVATE_INPUT_REPLY_SIZE == 8305);
 	assert (DATA_STORAGE_LIST_REQUEST_SIZE == 5);
 	assert (MAX_DATA_STORAGE_LIST_REPLY_SIZE == 8202);
-	assert (DATA_STORAGE_LIST_KIND_SYBIL_REPORT
-		== static_cast<uint8_t> (StorageArtifact::SybilReport));
+	assert (DATA_STORAGE_LIST_KIND_SYBIL_REPORT == static_cast<uint8_t> (StorageArtifact::SybilReport));
 	{
 		auto check = [] (MessageType type, size_t limit)
 		{
@@ -153,23 +152,19 @@ int main ()
 		checkMinimumVersion (MessageType::RouterStorageReadReply, 7);
 		checkMinimumVersion (MessageType::DataStorageListRequest, 8);
 		checkMinimumVersion (MessageType::DataStorageListReply, 8);
-		assert (Decode (Header (PROTOCOL_MAGIC, 7,
-			static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
-		assert (Decode (Header (PROTOCOL_MAGIC, 7,
-			static_cast<uint16_t> (MessageType::RouterStorageReadReply), 1, 0)));
-		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION,
-			static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
-		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION,
-			static_cast<uint16_t> (MessageType::RouterStorageReadReply), 1, 0)));
-		assert (Decode (Header (PROTOCOL_MAGIC, 8,
-			static_cast<uint16_t> (MessageType::DataStorageListRequest), 1, 0)));
-		assert (Decode (Header (PROTOCOL_MAGIC, 8,
-			static_cast<uint16_t> (MessageType::DataStorageListReply), 1, 0)));
+		assert (
+			Decode (Header (PROTOCOL_MAGIC, 7, static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
+		assert (Decode (Header (PROTOCOL_MAGIC, 7, static_cast<uint16_t> (MessageType::RouterStorageReadReply), 1, 0)));
+		assert (Decode (Header (
+			PROTOCOL_MAGIC, PROTOCOL_VERSION, static_cast<uint16_t> (MessageType::RouterStorageReadRequest), 1, 0)));
+		assert (Decode (Header (
+			PROTOCOL_MAGIC, PROTOCOL_VERSION, static_cast<uint16_t> (MessageType::RouterStorageReadReply), 1, 0)));
+		assert (Decode (Header (PROTOCOL_MAGIC, 8, static_cast<uint16_t> (MessageType::DataStorageListRequest), 1, 0)));
+		assert (Decode (Header (PROTOCOL_MAGIC, 8, static_cast<uint16_t> (MessageType::DataStorageListReply), 1, 0)));
 		// Legacy v6/v7 private-input frames keep the original ceilings.
 		const auto v6Frame = [] (uint16_t version, MessageType type, size_t size)
 		{
-			return Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (type), 1,
-					   static_cast<uint32_t> (size))
+			return Header (PROTOCOL_MAGIC, version, static_cast<uint16_t> (type), 1, static_cast<uint32_t> (size))
 				+ std::string (size, 'x');
 		};
 		assert (Decode (v6Frame (6, MessageType::ReadPrivateInput, 62)).has_value ());
@@ -182,17 +177,14 @@ int main ()
 		assert (Decode (v6Frame (8, MessageType::PrivateInputReply, 8305)).has_value ());
 		const auto base = "managed-" + std::string (32, '9');
 		const auto hash = std::string (43, 'A') + '=';
-		const std::array<std::string, 24> valid { "lease-access", "managed-server-ports",
-			base + ".profile", base + ".identity", "sam.auth", "i2cp.auth", "sam.crt",
-			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key",
-			"ri-" + hash, "pp-" + hash, "tunnel-filter.b32", "addressbook/notes-v1.txt", "addressbook/private-v1.txt",
-			"traffic-history-v1", "family-membership-v1", "i2pcontrol.passwd",
-			"sybil-analysis/blocklist-sybil.txt",
-			"sybil-analysis/results/sybil-18446744073709551615.txt.gz",
-			"router.blindcache.dat" };
-		constexpr std::array<size_t, 24> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
-			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024,
-			1024 * 1024, 1024 * 1024, 64 * 1024 };
+		const std::array<std::string, 24> valid { "lease-access", "managed-server-ports", base + ".profile",
+			base + ".identity", "sam.auth", "i2cp.auth", "sam.crt", "i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key",
+			"tunnel.key", "family/member.key", "ri-" + hash, "pp-" + hash, "tunnel-filter.b32",
+			"addressbook/notes-v1.txt", "addressbook/private-v1.txt", "traffic-history-v1", "family-membership-v1",
+			"i2pcontrol.passwd", "sybil-analysis/blocklist-sybil.txt",
+			"sybil-analysis/results/sybil-18446744073709551615.txt.gz", "router.blindcache.dat" };
+		constexpr std::array<size_t, 24> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536, 65536, 65536, 16384, 16384,
+			16384, 16384, 4096, 16384, 16384, 65536, 65536, 392, 101, 1024, 1024 * 1024, 1024 * 1024, 64 * 1024 };
 		assert (!i2p::data::ClassifyPrivateInput ("../family-membership-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("family\\member.key").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("../traffic-history-v1").kind);
@@ -200,13 +192,11 @@ int main ()
 		assert (!i2p::data::ClassifyPrivateInput ("../router.blindcache.dat").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("router.blindcache.dat/").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("I2P-control/router.blindcache.dat").kind);
-		assert (i2p::data::ClassifyPrivateInput ("router.blindcache.dat").limit
-			== i2p::data::BLIND_CACHE_STORAGE_MAX);
+		assert (i2p::data::ClassifyPrivateInput ("router.blindcache.dat").limit == i2p::data::BLIND_CACHE_STORAGE_MAX);
 		assert (!i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd/").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("I2Pcontrol.passwd").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("sub/i2pcontrol.passwd").kind);
-		assert (i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd").limit
-			== i2p::data::I2P_CONTROL_CREDENTIAL_MAX);
+		assert (i2p::data::ClassifyPrivateInput ("i2pcontrol.passwd").limit == i2p::data::I2P_CONTROL_CREDENTIAL_MAX);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../notes-v1.txt").kind);
@@ -217,17 +207,17 @@ int main ()
 		assert (!i2p::data::ClassifyPrivateInput ("sybil-analysis/results/sybil-1.txt.gz/").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("/sybil-analysis/blocklist-sybil.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("sybil-analysis/blocklist-sybil.txt/").kind);
-		for (const auto & bad : { "ri-" + std::string (42, 'A') + "B=", "pp-" + hash + "/",
-			"pp-" + hash.substr (1), "pp/" + hash, "ri-/" + hash.substr (1), "dk-" + hash })
+		for (const auto & bad : { "ri-" + std::string (42, 'A') + "B=", "pp-" + hash + "/", "pp-" + hash.substr (1),
+				 "pp/" + hash, "ri-/" + hash.substr (1), "dk-" + hash })
 			assert (!i2p::data::ClassifyPrivateInput (bad).kind);
 		for (size_t i = 0; i < valid.size (); ++i)
 		{
 			const auto spec = i2p::data::ClassifyPrivateInput (valid[i]);
 			assert (spec.kind == i + 1 && spec.limit == limits[i]);
 		}
-		for (const auto * invalid : { "router.keys", "sam.auth/", "family/.key", "family/../a.key",
-			"family/UPPER.key", "family/../sam.key", "family/aux.key", "managed-9.identity",
-			"managed-FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF.profile", "network-plan-v1", "/sam.auth" })
+		for (const auto * invalid : { "router.keys", "sam.auth/", "family/.key", "family/../a.key", "family/UPPER.key",
+				 "family/../sam.key", "family/aux.key", "managed-9.identity",
+				 "managed-FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF.profile", "network-plan-v1", "/sam.auth" })
 			assert (!i2p::data::ClassifyPrivateInput (invalid).kind);
 		assert (!i2p::data::ClassifyPrivateInput (std::string_view ("sam.auth\0extra", 14)).kind);
 	}
@@ -268,15 +258,13 @@ int main ()
 	assert (!IsCanonicalArtifactName (StorageArtifact::FamilyReference, "family/team.key"));
 	assert (ArtifactRelativePath (StorageArtifact::TrafficArchive, "traffic-history-v1") == "traffic-history-v1");
 	assert (!IsCanonicalArtifactName (StorageArtifact::TrafficArchive, "router.keys"));
-	assert (ArtifactRelativePath (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd")
-		== "i2pcontrol.passwd");
+	assert (ArtifactRelativePath (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd") == "i2pcontrol.passwd");
 	assert (IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.cert"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "../i2pcontrol.passwd"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::I2PControlCredential, "i2pcontrol.passwd/"));
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::I2PControlCredential)) == ".");
-	assert (ArtifactRelativePath (StorageArtifact::BlindCacheFile, "router.blindcache.dat")
-		== "router.blindcache.dat");
+	assert (ArtifactRelativePath (StorageArtifact::BlindCacheFile, "router.blindcache.dat") == "router.blindcache.dat");
 	assert (IsCanonicalArtifactName (StorageArtifact::BlindCacheFile, "router.blindcache.dat"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::BlindCacheFile, "blindcache.dat"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::BlindCacheFile, "../router.blindcache.dat"));
@@ -290,13 +278,11 @@ int main ()
 	assert (ArtifactSubdirectory (StorageArtifact::I2PControlCredential) == nullptr);
 	assert (ArtifactRelativePath (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt")
 		== "sybil-analysis/blocklist-sybil.txt");
-	const auto reportLeaf = std::string ("sybil-") + std::to_string (std::numeric_limits<uint64_t>::max ())
-		+ ".txt.gz";
+	const auto reportLeaf = std::string ("sybil-") + std::to_string (std::numeric_limits<uint64_t>::max ()) + ".txt.gz";
 	assert (reportLeaf == "sybil-18446744073709551615.txt.gz");
 	assert (ArtifactRelativePath (StorageArtifact::SybilReport, "sybil-0.txt.gz")
 		== "sybil-analysis/results/sybil-0.txt.gz");
-	assert (ArtifactRelativePath (StorageArtifact::SybilReport, reportLeaf)
-		== "sybil-analysis/results/" + reportLeaf);
+	assert (ArtifactRelativePath (StorageArtifact::SybilReport, reportLeaf) == "sybil-analysis/results/" + reportLeaf);
 	assert (IsCanonicalArtifactName (StorageArtifact::SybilBlocklist, "blocklist-sybil.txt"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::SybilBlocklist, "blocklist-sybil"));
 	assert (!IsCanonicalArtifactName (StorageArtifact::SybilBlocklist, "sybil-1.txt.gz"));
@@ -331,10 +317,9 @@ int main ()
 		assert (ArtifactRelativePath (StorageArtifact::GarlicTags, base32) == "tags/" + base32 + ".tags");
 		assert (ArtifactRelativePath (StorageArtifact::AddressIdentity, base32)
 			== "addressbook/b" + base32.substr (0, 1) + "/" + base32 + ".b32");
-		assert (ArtifactRelativePath (StorageArtifact::AddressEtag, base32)
-			== "addressbook/etags/" + base32 + ".txt");
-		assert (ArtifactRelativePath (StorageArtifact::AddressBookState, "addresses.csv")
-			== "addressbook/addresses.csv");
+		assert (ArtifactRelativePath (StorageArtifact::AddressEtag, base32) == "addressbook/etags/" + base32 + ".txt");
+		assert (
+			ArtifactRelativePath (StorageArtifact::AddressBookState, "addresses.csv") == "addressbook/addresses.csv");
 		assert (ArtifactRelativePath (StorageArtifact::Subscriptions, "subscriptions.txt") == "subscriptions.txt");
 		assert (!IsCanonicalArtifactName (StorageArtifact::AddressBookState, "local.csv"));
 		assert (!IsCanonicalArtifactName (StorageArtifact::Subscriptions, "router.keys"));
@@ -569,8 +554,8 @@ int main ()
 		auto blindCache = EncodeReadPrivateInput (1, 0, 24, "router.blindcache.dat");
 		assert (blindCache);
 		auto blindCacheDecoded = DecodeReadPrivateInput (*blindCache);
-		assert (blindCacheDecoded && blindCacheDecoded->kind == 24
-			&& blindCacheDecoded->name == "router.blindcache.dat");
+		assert (
+			blindCacheDecoded && blindCacheDecoded->kind == 24 && blindCacheDecoded->name == "router.blindcache.dat");
 		assert (!EncodeReadPrivateInput (0, 0, 22, maximum));
 		assert (!EncodeReadPrivateInput (1, 0, 0, maximum));
 		assert (!EncodeReadPrivateInput (1, 0, 22, ""));
@@ -611,14 +596,13 @@ int main ()
 		assert (!DecodeDataStorageListRequest (zeroGeneration.Data ()));
 
 		const std::vector<uint64_t> epochs { 30, 20, 10 };
-		auto reply = EncodeDataStorageListReply (
-			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, epochs, true);
+		auto reply
+			= EncodeDataStorageListReply (DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, epochs, true);
 		assert (reply && reply->size () == 10 + 3 * 8);
 		auto decodedReply = DecodeDataStorageListReply (*reply);
 		assert (decodedReply && decodedReply->status == DataStorageStatus::Ok
-			&& decodedReply->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT
-			&& decodedReply->generation == 9 && decodedReply->truncated
-			&& decodedReply->epochs == epochs);
+			&& decodedReply->kind == DATA_STORAGE_LIST_KIND_SYBIL_REPORT && decodedReply->generation == 9
+			&& decodedReply->truncated && decodedReply->epochs == epochs);
 		const std::vector<uint64_t> ascending { 10, 20 };
 		const std::vector<uint64_t> duplicate { 20, 20 };
 		assert (!EncodeDataStorageListReply (
@@ -627,20 +611,18 @@ int main ()
 			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, duplicate, false));
 		assert (!EncodeDataStorageListReply (
 			DataStorageStatus::Rejected, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, epochs, true));
-		assert (!EncodeDataStorageListReply (
-			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 0, epochs, false));
-		assert (!EncodeDataStorageListReply (
-			DataStorageStatus::Ok, 15, 9, epochs, false));
+		assert (
+			!EncodeDataStorageListReply (DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 0, epochs, false));
+		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok, 15, 9, epochs, false));
 		auto rejected = EncodeDataStorageListReply (
-			DataStorageStatus::Rejected, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9,
-			std::span<const uint64_t> { }, false);
+			DataStorageStatus::Rejected, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, std::span<const uint64_t> { }, false);
 		assert (rejected && rejected->size () == 10);
 		auto decodedRejected = DecodeDataStorageListReply (*rejected);
 		assert (decodedRejected && decodedRejected->status == DataStorageStatus::Rejected
 			&& decodedRejected->epochs.empty () && !decodedRejected->truncated);
 
-		auto rawReply = [] (uint8_t status, uint8_t kind, uint32_t generation, uint16_t count,
-					 uint8_t truncated, uint8_t reserved, const std::vector<uint64_t> & values)
+		auto rawReply = [] (uint8_t status, uint8_t kind, uint32_t generation, uint16_t count, uint8_t truncated,
+							uint8_t reserved, const std::vector<uint64_t> & values)
 		{
 			PayloadWriter writer;
 			writer.WriteU8 (status);
@@ -656,39 +638,37 @@ int main ()
 		assert (DecodeDataStorageListReply (validRaw).has_value ());
 		assert (!DecodeDataStorageListReply (validRaw.substr (0, 9)).has_value ());
 		assert (!DecodeDataStorageListReply (validRaw + "x").has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 3, 0, 0, { 20, 10 })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 0, { 20, 20 })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 0, { 10, 20 })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 2, 0, { 20, 10 })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 1, { 20, 10 })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (3, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 0, 0, { })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (0, 15, 9, 0, 0, 0, { })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 0, 0, 0, 0, { })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 1, 0, 0, { 20 })).has_value ());
-		assert (!DecodeDataStorageListReply (
-			rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 1, 0, { })).has_value ());
-		assert (DecodeDataStorageListReply (
-			rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 0, 0, { })).has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 3, 0, 0, { 20, 10 }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 0, { 20, 20 }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 0, { 10, 20 }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 2, 0, { 20, 10 }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 2, 0, 1, { 20, 10 }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (3, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 0, 0, { }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (0, 15, 9, 0, 0, 0, { })).has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (0, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 0, 0, 0, 0, { }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 1, 0, 0, { 20 }))
+				.has_value ());
+		assert (!DecodeDataStorageListReply (rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 1, 0, { }))
+				.has_value ());
+		assert (DecodeDataStorageListReply (rawReply (1, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, 0, 0, 0, { }))
+				.has_value ());
 		std::vector<uint64_t> maximumEpochs (MAX_DATA_STORAGE_LIST_ENTRIES);
-		for (size_t i = 0; i < maximumEpochs.size (); ++i)
-			maximumEpochs[i] = MAX_DATA_STORAGE_LIST_ENTRIES - i;
-		auto maximumReply = EncodeDataStorageListReply (DataStorageStatus::Ok,
-			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, maximumEpochs, true);
+		for (size_t i = 0; i < maximumEpochs.size (); ++i) maximumEpochs[i] = MAX_DATA_STORAGE_LIST_ENTRIES - i;
+		auto maximumReply = EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, maximumEpochs, true);
 		assert (maximumReply && maximumReply->size () == 8202);
 		auto maximumDecoded = DecodeDataStorageListReply (*maximumReply);
 		assert (maximumDecoded && maximumDecoded->epochs == maximumEpochs);
 		maximumEpochs.push_back (0);
-		assert (!EncodeDataStorageListReply (DataStorageStatus::Ok,
-			DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, maximumEpochs, true));
+		assert (!EncodeDataStorageListReply (
+			DataStorageStatus::Ok, DATA_STORAGE_LIST_KIND_SYBIL_REPORT, 9, maximumEpochs, true));
 	}
 
 	// Generation/id fencing: only the in-flight request of the current

@@ -47,9 +47,12 @@ namespace
 #else
 		using Owner = ChildProcess;
 #endif
-		explicit Client (Owner child): m_Child (std::move (child)) { }
-		i2p::expected<void, std::string> SendUntil (const Message & message,
-			std::chrono::steady_clock::time_point deadline)
+		explicit Client (Owner child)
+			: m_Child (std::move (child))
+		{
+		}
+		i2p::expected<void, std::string> SendUntil (
+			const Message & message, std::chrono::steady_clock::time_point deadline)
 		{
 #ifdef _WIN32
 			return m_Child->SendUntil (message, deadline);
@@ -57,8 +60,7 @@ namespace
 			return m_Child.ChannelFd ().SendUntil (message, deadline);
 #endif
 		}
-		i2p::expected<std::optional<Message>, std::string> ReceiveUntil (
-			std::chrono::steady_clock::time_point deadline)
+		i2p::expected<std::optional<Message>, std::string> ReceiveUntil (std::chrono::steady_clock::time_point deadline)
 		{
 #ifdef _WIN32
 			return m_Child->ReceiveUntil (deadline);
@@ -78,10 +80,10 @@ namespace
 		{
 			auto & channel = *this;
 			const auto deadline = Clock::now () + 5s;
-			if (!channel.SendUntil ({ MessageType::Ping, ++m_Request, {} }, deadline)) return false;
+			if (!channel.SendUntil ({ MessageType::Ping, ++m_Request, { } }, deadline)) return false;
 			auto reply = channel.ReceiveUntil (deadline);
-			return reply && *reply && (**reply).type == MessageType::Pong
-				&& (**reply).requestId == m_Request && (**reply).payload.empty ();
+			return reply && *reply && (**reply).type == MessageType::Pong && (**reply).requestId == m_Request
+				&& (**reply).payload.empty ();
 		}
 
 		std::optional<data::ReseedBatch> Extract (std::string_view signer, std::span<const uint8_t> key,
@@ -89,46 +91,49 @@ namespace
 			const std::stop_token & token) override
 		{
 			std::unique_lock lock (m_Mutex, std::try_to_lock);
-			if (!lock || m_Retired || m_Epoch == UINT32_MAX || token.stop_requested ()
-				|| body.empty () || body.size () > data::MAX_LOCAL_RESEED_BYTES
-				|| signature.empty () || signature.size () > 512 || signer.empty () || signer.size () > 255
-				|| key.empty () || key.size () > 1024) return {};
+			if (!lock || m_Retired || m_Epoch == UINT32_MAX || token.stop_requested () || body.empty ()
+				|| body.size () > data::MAX_LOCAL_RESEED_BYTES || signature.empty () || signature.size () > 512
+				|| signer.empty () || signer.size () > 255 || key.empty () || key.size () > 1024)
+				return { };
 			const auto deadline = Clock::now () + Budget;
 			++m_Epoch;
 			auto & channel = *this;
 			bool complete = false;
-			auto retire = modern::ScopeExit ([&] () noexcept
-			{
-				if (!complete)
+			auto retire = modern::ScopeExit (
+				[&] () noexcept
 				{
-					m_Retired = true;
-					channel.Close ();
-					// Close precedes reaping. Move assignment retires
-					// without another send or an allocation on unwind.
-					m_Child = Owner {};
-				}
-			});
+					if (!complete)
+					{
+						m_Retired = true;
+						channel.Close ();
+						// Close precedes reaping. Move assignment retires
+						// without another send or an allocation on unwind.
+						m_Child = Owner { };
+					}
+				});
 			auto exchange = [&] (MessageType type, const PayloadWriter & request) -> std::optional<std::string>
 			{
-				if (m_Request == UINT32_MAX || token.stop_requested () || Clock::now () >= deadline) return {};
-				if (!channel.SendUntil ({ type, ++m_Request, request.Data () },
-					std::min (deadline, Clock::now () + 1s))) return {};
+				if (m_Request == UINT32_MAX || token.stop_requested () || Clock::now () >= deadline) return { };
+				if (!channel.SendUntil (
+						{ type, ++m_Request, request.Data () }, std::min (deadline, Clock::now () + 1s)))
+					return { };
 				while (!token.stop_requested () && Clock::now () < deadline)
 				{
 					auto reply = channel.ReceiveUntil (std::min (deadline, Clock::now () + 100ms));
-					if (!reply) return {};
+					if (!reply) return { };
 					if (!*reply) continue;
 					const auto & message = **reply;
 					if (message.type != MessageType::ReseedReply || message.requestId != m_Request
-						|| Clock::now () >= deadline || token.stop_requested ()) return {};
+						|| Clock::now () >= deadline || token.stop_requested ())
+						return { };
 					PayloadReader fields (message.payload);
 					auto epoch = fields.ReadU32 ();
 					auto operation = fields.ReadU16 ();
 					if (!epoch || *epoch != m_Epoch || !operation || *operation != static_cast<uint16_t> (type))
-						return {};
+						return { };
 					return message.payload.substr (6);
 				}
-				return {};
+				return { };
 			};
 			PayloadWriter begin;
 			begin.WriteU32 (m_Epoch);
@@ -137,9 +142,10 @@ namespace
 			begin.WriteString (signer);
 			begin.WriteBytes (key);
 			auto ready = exchange (MessageType::ReseedBegin, begin);
-			if (!ready || !ready->empty ()) return {};
+			if (!ready || !ready->empty ()) return { };
 			size_t offset = 0;
-			for (auto part : { body, std::string_view (reinterpret_cast<const char *> (signature.data ()), signature.size ()) })
+			for (auto part :
+				{ body, std::string_view (reinterpret_cast<const char *> (signature.data ()), signature.size ()) })
 			{
 				while (!part.empty ())
 				{
@@ -149,7 +155,7 @@ namespace
 					chunk.WriteU32 (static_cast<uint32_t> (offset));
 					chunk.WriteRaw (block);
 					auto ack = exchange (MessageType::ReseedChunk, chunk);
-					if (!ack || !ack->empty ()) return {};
+					if (!ack || !ack->empty ()) return { };
 					offset += block.size ();
 					part.remove_prefix (block.size ());
 				}
@@ -157,13 +163,13 @@ namespace
 			PayloadWriter extract;
 			extract.WriteU32 (m_Epoch);
 			auto result = exchange (MessageType::ReseedExtract, extract);
-			if (!result) return {};
+			if (!result) return { };
 			PayloadReader fields (*result);
 			auto count = fields.ReadU32 ();
-			if (!count || !fields.Done ()) return {};
+			if (!count || !fields.Done ()) return { };
 			const bool refused = *count == UINT32_MAX;
 			const uint32_t size = refused ? 0 : *count;
-			if (size > data::MAX_RESEED_ENTRIES) return {};
+			if (size > data::MAX_RESEED_ENTRIES) return { };
 			data::ReseedBatch records;
 			records.reserve (size);
 			for (uint32_t index = 0; index < size; ++index)
@@ -172,11 +178,12 @@ namespace
 				next.WriteU32 (m_Epoch);
 				next.WriteU32 (index);
 				auto reply = exchange (MessageType::ReseedNext, next);
-				if (!reply) return {};
+				if (!reply) return { };
 				PayloadReader record (*reply);
 				auto position = record.ReadU32 ();
 				if (!position || *position != index || !record.Remaining ()
-					|| record.Remaining () > data::MAX_RI_BUFFER_SIZE) return {};
+					|| record.Remaining () > data::MAX_RI_BUFFER_SIZE)
+					return { };
 				records.emplace_back (reply->begin () + 4, reply->end ());
 			}
 			// Require a separate terminal acknowledgement, even for
@@ -185,12 +192,12 @@ namespace
 			close.WriteU32 (m_Epoch);
 			close.WriteU32 (*count);
 			auto ack = exchange (MessageType::ReseedNext, close);
-			if (!ack) return {};
+			if (!ack) return { };
 			PayloadReader terminal (*ack);
 			auto closed = terminal.ReadU32 ();
-			if (!closed || *closed != *count || !terminal.Done () || token.stop_requested ()) return {};
+			if (!closed || *closed != *count || !terminal.Done () || token.stop_requested ()) return { };
 			complete = true;
-			if (refused) return {};
+			if (refused) return { };
 			return records;
 		}
 
@@ -211,25 +218,26 @@ std::shared_ptr<data::ReseedVerifier> MakeReseedVerifier ()
 	WindowsWorkerSupervisorConfig config;
 	config.role = WindowsWorkerRole::ReseedVerifier;
 	config.executable.resize (32768);
-	const auto length = GetModuleFileNameW (nullptr, config.executable.data (),
-		static_cast<DWORD> (config.executable.size ()));
-	if (!length || length >= config.executable.size ()) return {};
+	const auto length
+		= GetModuleFileNameW (nullptr, config.executable.data (), static_cast<DWORD> (config.executable.size ()));
+	if (!length || length >= config.executable.size ()) return { };
 	config.executable.resize (length);
 	auto worker = std::make_unique<WindowsWorkerSupervisor> (
 		std::string (WindowsWorkerSupervisorName (config.role)), std::move (config));
-	if (!worker->Start ()) return {};
+	if (!worker->Start ()) return { };
 	const auto channel = worker->ChannelSnapshot ();
 	if (!channel || !channel->open || !channel->roleSet || !channel->coreSide
-		|| channel->role != WindowsWorkerRole::ReseedVerifier) return {};
+		|| channel->role != WindowsWorkerRole::ReseedVerifier)
+		return { };
 	// Only the owner may retire the authenticated generation. No
 	// concurrent supervisor pump can replace it during a batch.
 	auto client = std::make_shared<Client> (std::move (worker));
 #else
-	auto worker = SpawnWorker ("reseed-verifier", {});
-	if (!worker) return {};
+	auto worker = SpawnWorker ("reseed-verifier", { });
+	if (!worker) return { };
 	auto client = std::make_shared<Client> (std::move (*worker));
 #endif
-	if (!client->Ready ()) return {};
+	if (!client->Ready ()) return { };
 	return client;
 }
 
@@ -237,7 +245,8 @@ std::shared_ptr<data::ReseedVerifier> MakeReseedVerifier ()
 int RunWindowsReseedVerifier (WindowsChannel & channel)
 {
 	if (!channel.IsOpen () || !channel.RoleSet () || channel.IsCoreSide ()
-		|| channel.Role () != WindowsWorkerRole::ReseedVerifier) return 1;
+		|| channel.Role () != WindowsWorkerRole::ReseedVerifier)
+		return 1;
 #else
 int RunReseedVerifier (int fd)
 {
@@ -249,8 +258,8 @@ int RunReseedVerifier (int fd)
 	if (!crypto::InitCrypto (false)) return 1;
 	auto terminate = modern::ScopeExit ([] () noexcept { crypto::TerminateCrypto (); });
 #ifdef __linux__
-	if (::prctl (PR_SET_DUMPABLE, 0, 0, 0, 0)
-		|| !ApplyLinuxSandbox (GetLinuxSandboxProfile (WorkerClass::Crypto))) return 1;
+	if (::prctl (PR_SET_DUMPABLE, 0, 0, 0, 0) || !ApplyLinuxSandbox (GetLinuxSandboxProfile (WorkerClass::Crypto)))
+		return 1;
 #elif defined(__OpenBSD__)
 	// Only the already connected endpoint is needed. No descriptor
 	// transfer, new socket, filesystem or process authority survives.
@@ -258,13 +267,20 @@ int RunReseedVerifier (int fd)
 #endif
 	auto hello = channel.Receive (5000);
 	if (!hello || !*hello || (**hello).type != MessageType::Ping || (**hello).requestId != 1
-		|| !channel.Send ({ MessageType::Pong, 1, {} }, 1000)) return 1;
+		|| !channel.Send ({ MessageType::Pong, 1, { } }, 1000))
+		return 1;
 	uint32_t last = 1, generation = 0, total = 0, index = 0;
 	std::string signer, key, bundle;
 	bool fresh = false;
 	data::ReseedBatch records;
 	uint32_t count = 0;
-	enum class Phase { Idle, Receiving, Sending, Closing };
+	enum class Phase
+	{
+		Idle,
+		Receiving,
+		Sending,
+		Closing
+	};
 	Phase phase = Phase::Idle;
 	auto end = Clock::time_point::max ();
 	for (;;)
@@ -289,9 +305,9 @@ int RunReseedVerifier (int fd)
 			auto requireFresh = fields.ReadU8 ();
 			auto name = fields.ReadString ();
 			auto der = fields.ReadRaw (fields.Remaining ());
-			if (!length || !*length || *length > data::MAX_SIGNED_RESEED_BYTES
-				|| !requireFresh || *requireFresh > 1 || !name || name->empty () || name->size () > 255
-				|| !der || der->empty () || der->size () > 1024) return 1;
+			if (!length || !*length || *length > data::MAX_SIGNED_RESEED_BYTES || !requireFresh || *requireFresh > 1
+				|| !name || name->empty () || name->size () > 255 || !der || der->empty () || der->size () > 1024)
+				return 1;
 			generation = *epoch;
 			total = *length;
 			fresh = *requireFresh != 0;
@@ -302,14 +318,15 @@ int RunReseedVerifier (int fd)
 			phase = Phase::Receiving;
 			end = Clock::now () + Budget;
 		}
-		else if (*epoch != generation) return 1;
+		else if (*epoch != generation)
+			return 1;
 		else if (message.type == MessageType::ReseedChunk)
 		{
 			auto start = fields.ReadU32 ();
 			auto bytes = fields.ReadRaw (fields.Remaining ());
-			if (phase != Phase::Receiving || !start || *start != bundle.size ()
-				|| !bytes || bytes->empty () || bytes->size () > Chunk
-				|| bytes->size () > total - bundle.size ()) return 1;
+			if (phase != Phase::Receiving || !start || *start != bundle.size () || !bytes || bytes->empty ()
+				|| bytes->size () > Chunk || bytes->size () > total - bundle.size ())
+				return 1;
 			bundle.append (*bytes);
 		}
 		else if (message.type == MessageType::ReseedExtract)
@@ -343,9 +360,12 @@ int RunReseedVerifier (int fd)
 				if (++index == records.size ()) phase = Phase::Closing;
 			}
 		}
-		else return 1;
-		if (Clock::now () >= end || !channel.SendUntil ({ MessageType::ReseedReply, last, reply.Data () },
-			std::min (end, Clock::now () + 1s))) return 1;
+		else
+			return 1;
+		if (Clock::now () >= end
+			|| !channel.SendUntil (
+				{ MessageType::ReseedReply, last, reply.Data () }, std::min (end, Clock::now () + 1s)))
+			return 1;
 		if (phase == Phase::Idle) end = Clock::time_point::max ();
 	}
 }
