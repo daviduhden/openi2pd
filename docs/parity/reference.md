@@ -17,7 +17,7 @@ openi2pd: Functional parity reference.
 | Commit date | 2026-11-04T11:20:56-05:00 |
 | Release publication | 2026-11-06T00:19:24Z (GitHub release API) |
 | Published I2P API/netdb version | `0.9.71` (`CoreVersion.PUBLISHED_VERSION`) |
-| Native wire version | `0.9.71` in the 4.2.0 development tree, network ID 2 |
+| Native wire version | `0.9.71` in the 4.2.0 release, network ID 2 |
 
 Compare the [official repository](https://i2pgit.org/I2P_Developers/i2p.i2p)
 and [GitHub mirror](https://github.com/i2p/i2p.i2p) at the peeled commit.
@@ -25,5 +25,5 @@ Java development snapshots are separate experimental references.
 Earlier vectors from 2.13.0 and 2.14.0 retain their original provenance.
 
 The 4.1.0 release used wire version 0.9.70 and local IPC version 6.
-The development tree uses IPC version 8. Local worker frames and
+The 4.2.0 release uses IPC version 8. Local worker frames and
 the network version evolve independently. See [upstream sources](../upstream-sync.md).

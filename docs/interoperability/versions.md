@@ -10,7 +10,7 @@ openi2pd: interoperability versions.
 | Identifier | Value | Meaning |
 |---|---|---|
 | Java reference | [2.14.1](reference.md) | Stable implementation selected for comparison |
-| openi2pd | 4.2.0 | Development version pending validation |
+| openi2pd | 4.2.0 | [Stable release](../releases/4.2.0.md#release-evidence) at `083c2f235` |
 | Router wire/API version | `0.9.71` | Network compatibility advertised by this source tree |
 | Network ID | 2 | Public I2P network. The isolated mixed test uses 42 |
 | Internal IPC | 8 | Local worker protocol in [Protocol.h](../../privsep/Protocol.h) |

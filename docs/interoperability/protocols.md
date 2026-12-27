@@ -7,7 +7,7 @@ openi2pd: interoperability protocols.
 
 # Protocol support and limits
 
-The table describes code paths in openi2pd 4.2.0 under development.
+The table describes code paths in openi2pd 4.2.0.
 Each row names a separate question for a mixed network. See the
 [wire specifications](../protocols/README.md) and [validation status](validation.md).
 

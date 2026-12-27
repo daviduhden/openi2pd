@@ -14,14 +14,11 @@ Source baseline: PurpleI2P/i2pd-android commit
 `f8633c6edc0246db310f98df3a178d19dff40810` (2.61.0), imported under
 `android/`. No Android code is fetched at build time and no submodule is used.
 
-Status: **source-level implementation complete for the current scope.** The
-latest completed default Android run `51612689906` on `79cf34a95` passed
-arm64-v8a/x86_64 debug and unsigned-release builds, 294 JVM tests in 37 suites,
-Lint, Javadoc/JNI and DEX/JNI verification; API 29 UI and signing were
-optional/skipped there. The last executed API 29 UI and production-signing
-evidence remains the 4.1.0 run `51190994599` on `ebc9f39c1`. Physical-device/
-provider checks and the December 2026 worktree fixes remain pending manual CI
-and device validation.
+The [4.2.0 Android build](https://github.com/daviduhden/openi2pd/actions/runs/52054829465)
+covered arm64-v8a and x86_64, JVM tests, Lint, JNI checks and the API 29
+emulator. The [production signer](https://github.com/daviduhden/openi2pd/actions/runs/52060925355)
+signed the arm64 APK with the existing certificate. Physical devices,
+third-party document providers and in-place updates need separate checks.
 
 ## Toolchain
 

@@ -9,14 +9,15 @@ Documents repository security features, local configuration and administrator ac
 
 # GitHub security integration
 
-The planned `v4.2.0` tag has no release evidence yet. Preserve
-the published tag and APK signing history during preparation.
+The [4.2.0 release record](../releases/4.2.0.md#release-evidence)
+identifies the signed `v4.2.0` tag, the Android signing job and the
+checksums for the source archive and signed APK.
 
 This page records the audited GitHub security configuration and the local
 integration added to the repository. Local configuration is versioned here;
 repository settings that require an administrator are listed separately and
 are not changed by repository files. Remote observations below were read on
-2026-12-19 and supplemented on 2026-12-24 and 2026-12-26; they can change
+2026-12-19 and supplemented on December 24–27, 2026. They can change
 without a local commit.
 
 ## Repository layout and dependency coverage
@@ -104,7 +105,7 @@ coverage is not claimed.
 | Repository rulesets | Active ruleset `Protect main from deletion and force pushes` blocks branch deletion and non-fast-forward updates on `refs/heads/main` | Keep normal pushes available for the sole maintainer. |
 | Branch protection on `main` | No classic branch protection; covered by the active repository ruleset | No additional required checks because CI is manual-only. |
 | Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, admin bypass allowed | Keep signing secrets only in this environment. |
-| Release tags/assets | `v4.1.0` published December 23, 2026 with 24 assets, signed Android arm64-v8a APK and aggregate `SHA256SUMS`/`SHA512SUMS`; `v4.0.0` (December 21, 2026, 23 assets, signed Android APK and SPDX SBOM) is historical evidence | No Artifact Attestation or independent SBOM signature is published; the signed tag and APK certificate are verified separately. |
+| Release tags/assets | `v4.2.0` published December 27, 2026 with 104 assets, including a signed Android arm64-v8a APK, an SPDX SBOM, `SHA256SUMS` and `SHA512SUMS`. Previous releases include `v4.1.0` (24 assets) and `v4.0.0` (23 assets). | No Artifact Attestation or independent SBOM signature is published. Verify the signed tag and APK certificate separately. |
 
 ## Security advisories and private reporting
 
@@ -309,19 +310,21 @@ follow-up is listed after them.
    Opt-in VM, service-start, enforcing AppArmor/SELinux, clean-chroot/piuparts,
    Android UI/signing and Ubuntu upgrade lanes remained pending. The 4.0.0
    candidate matrix completed on
-   `993377e84384c33cde1e343edfdc34dce2fcc51b`. Current HEAD
-   `a5361a4e0afafcd8ea3b89a0c8edd15f6bb6783b` has CodeQL-only status; later
-   documentation/tracking changes are not covered by the `79cf34a95` matrix.
+   `993377e84384c33cde1e343edfdc34dce2fcc51b`. The historical revision
+   `a5361a4e0afafcd8ea3b89a0c8edd15f6bb6783b` had CodeQL-only status.
+   For 4.2.0, [Security](https://github.com/daviduhden/openi2pd/actions/runs/52054832785)
+   and [CodeQL](https://github.com/daviduhden/openi2pd/actions/runs/52054815684)
+   passed on `083c2f235`. The Go extractor reported a missing Boost header
+   for the legacy wrapper.
 4. **Enable optional secret scanning features through the UI** only if the
    plan later offers them; do not add exclusions that hide credentials.
 5. **Custom patterns:** none configured; the provider patterns cover standard
    credentials, while a project-specific PEM/key regex would flag the
    documented synthetic family key example and test fixtures and needs a
    narrower validated design first.
-6. **Release supply chain:** the current `v4.1.0` release (24 assets) and the
-   historical `v4.0.0` release (23 assets) are published without Artifact
-   Attestations or independent SBOM signing; add those only with explicit
-   authorization for a future release.
+6. **Release supply chain.** The 4.2.0 checksum lists cover 102 files.
+   They provide integrity checks. The SBOM describes the dependency graph
+   and does not attest to the contents of each binary.
 
 ## Validation status
 

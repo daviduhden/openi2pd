@@ -22,8 +22,9 @@ when comparing them with newer implementations. See the
 
 ## Native implementations
 
-openi2pd 4.2.0 is under development. The published v4.1.0 release is a
-historical baseline. See the [version table](versions.md).
+The [4.2.0 release record](../releases/4.2.0.md#release-evidence) covers
+the mixed exchanges tested on `083c2f235`. The [version table](versions.md)
+distinguishes product versions from network and worker protocols.
 
 The separate [upstream i2pd review](../upstream-sync.md) covers
 `PurpleI2P/i2pd` on the `openssl` branch through

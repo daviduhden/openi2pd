@@ -7,7 +7,10 @@ openi2pd: interoperability validation status.
 
 # Reading interoperability results
 
-The 4.2.0 descriptions summarize source inspection and prepared scenarios.
+For 4.2.0, [run 52054829563](https://github.com/daviduhden/openi2pd/actions/runs/52054829563)
+exercised I2CP round trips and HTTP, SOCKS and TCP tunnel exchanges with
+Java 2.14.1 on OpenSSL 3 and 4. See the [release record](../releases/4.2.0.md#release-evidence)
+for coverage limits.
 A result from v4.1.0 or a different commit cannot establish compatibility
 for the current source tree.
 
