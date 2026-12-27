@@ -88,9 +88,15 @@ public final class TorrentMetadataJniTest {
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {-1}, 1024 * 1024, digest, new byte[0][], false, new byte[0],
                 new byte[0], new byte[0][]));
-        assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
-                new long[] {1}, 1024 * 1024, digest, new byte[19], new byte[0][], false,
+        // A single piece requires exactly one 20-byte digest.
+        assertNotNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                new long[] {1}, 1024 * 1024, digest, new byte[0][], false,
                 new byte[0], new byte[0], new byte[0][]));
+        for (int size : new int[] {19, 21, 40}) {
+            assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
+                    new long[] {1}, 1024 * 1024, java.util.Arrays.copyOf(digest, size),
+                    new byte[0][], false, new byte[0], new byte[0], new byte[0][]));
+        }
         assertNull(I2PD_JNI.buildTorrentMetadata(utf8("source"), new byte[][] {utf8("")},
                 new long[] {Long.MAX_VALUE}, 1024 * 1024, digest, new byte[0][], false,
                 new byte[0], new byte[0], new byte[0][]));
