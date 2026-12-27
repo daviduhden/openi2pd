@@ -44,7 +44,7 @@ persistent limits, per-peer limits and tracker policy.
 |---|---|---|
 | Import metainfo | Press `A` and enter an absolute path to a readable regular file ending in `.torrent`. Avoid symlinks. | The router reads the file using its own account. Check the name and info hash. |
 | Add a magnet | Press `a` and paste the link. Retain the intended I2P tracker parameters. | Metadata may remain pending until an I2P peer supplies it. |
-| Fetch metainfo | Use `w` for an I2P HTTP URL. Review the result before importing. `W` cancels a pending fetch. | A download of metainfo alone does not add a transfer until confirmed. |
+| Fetch metainfo | Use `w` for an I2P HTTP URL. Press `w` again when ready to review the hash, source and size. `W` cancels a pending fetch. | The transfer appears only after you confirm the import. |
 | Inspect progress | Press Enter and cycle through the details with Tab. | Check file completion, peers, tracker results, transfer rates and errors. |
 | Pause or resume | Return to the list and press `p` on the selected row. | Check that the state changed. An active complete torrent can seed. |
 | Verify local data | Pause a complete transfer, then press `V`. | Wait for verification to finish before resuming. Missing or invalid pieces need downloading again. |
@@ -54,6 +54,13 @@ In **Files**, press `f` and enter the displayed file index followed by
 raises file index 3 to high priority. Restore it with `3 1`. Pieces spanning
 files can still contain bytes from skipped files. Completing your selection
 does not give you every file in the swarm.
+
+In the transfer list, use `,` for the previous page and `.` for the next.
+Inside a transfer, `[` and `]` page through details instead of switching
+sessions. For a batch, mark up to 16 transfers with `m` and press `+` or
+`-` to review starting or stopping them. Read each result. Press Esc or
+Enter to close the report. Clear the filter and marks with `c` before
+using `x` to start or `z` to stop the whole session.
 
 ## Create and distribute a torrent
 

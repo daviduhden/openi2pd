@@ -134,7 +134,9 @@ states, key handling and long names. Live terminal tests (resize, Unicode,
 reconnect, large torrent lists) still require verification. See the
 [engine architecture](architecture.md).
 
-Tracker editing: select a torrent, pause it, then press `t` to add an I2P
+## Edit trackers and metadata
+
+Select a torrent, pause it, then press `t` to add an I2P
 tracker URL or `T` to remove one. Complete metadata is required. Resume after
 editing. Changes queue persistence; errors are reported through the bounded
 local IPC. Editing an endpoint means removing its old URL and adding its new
@@ -146,7 +148,7 @@ or created-by. Empty prompts are rejected; the daemon applies the same pause
 and UTF-8/size validation. Rewrites that would exceed the bounded unknown-key
 retention fail closed instead of silently dropping metadata.
 
-## Complete native controls in this increment
+## Create, recheck and prioritize files
 
 `n` creates from a file/directory directly below the authorized torrent root;
 the engine records an automatic `creation date`. `N` accepts advanced
