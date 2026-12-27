@@ -140,10 +140,7 @@ namespace client
 		};
 
 		Result Feed (std::string_view bytes);
-		bool HasCompleteLine () const
-		{
-			return m_HasCompletedLine || m_Pending.find ('\n') != std::string::npos;
-		}
+		bool HasCompleteLine () const { return m_HasCompletedLine || m_Pending.find ('\n') != std::string::npos; }
 		// Removes and returns the first complete line without its CR/LF
 		// ending.
 		std::string TakeLine ();
@@ -153,7 +150,10 @@ namespace client
 			m_CompletedLine.clear ();
 			m_HasCompletedLine = false;
 		}
-		size_t GetPendingSize () const { return m_Pending.size () + (m_HasCompletedLine ? m_CompletedLine.size () : 0); }
+		size_t GetPendingSize () const
+		{
+			return m_Pending.size () + (m_HasCompletedLine ? m_CompletedLine.size () : 0);
+		}
 
 	private:
 		std::string m_Pending;
@@ -390,7 +390,6 @@ namespace client
 		void SendRaw (std::string_view data);
 
 		std::string BuildStatusLine (bool currentTunnel, std::shared_ptr<BOBDestination> destination);
-
 
 	private:
 		BOBCommandChannel & m_Owner;

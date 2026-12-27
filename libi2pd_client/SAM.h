@@ -133,8 +133,8 @@ namespace client
 	/// Build one complete SAM naming response. Only verified public
 	/// properties belong here. Invalid names and oversize responses
 	/// yield an error line without echoing any client operands.
-	std::string MakeSAMNamingReply (std::string_view name, std::string_view base64,
-		const i2p::util::Mapping * properties = nullptr);
+	std::string MakeSAMNamingReply (
+		std::string_view name, std::string_view base64, const i2p::util::Mapping * properties = nullptr);
 	// SAM 3.2 adds the port fields. Do not advertise them when the
 	// negotiated version is older
 	// (SAMv1Handler.receiveDatagramBytes/receiveRawBytes).
@@ -259,15 +259,11 @@ namespace client
 	inline bool IsValidSAMDomainToken (std::string_view token)
 	{
 		if (token.empty () || token.size () > SAM_MAX_DOMAIN_TOKEN_LENGTH) return false;
-		auto isAlpha = [] (char ch)
-		{
-			return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
-		};
+		auto isAlpha = [] (char ch) { return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z'); };
 		if (!isAlpha (token.front ())) return false;
 		for (char ch : token)
 		{
-			if (isAlpha (ch) || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
-				continue;
+			if (isAlpha (ch) || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') continue;
 			return false;
 		}
 		return true;
@@ -386,10 +382,7 @@ namespace client
 	// rest of the line (including secrets) is never copied.
 	inline std::string MakeSAMUnknownCommandReply (std::string_view line)
 	{
-		auto isSeparator = [] (char ch)
-		{
-			return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
-		};
+		auto isSeparator = [] (char ch) { return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n'; };
 		size_t pos = 0;
 		while (pos < line.size () && isSeparator (line[pos])) ++pos;
 		const size_t start = pos;
@@ -439,10 +432,7 @@ namespace client
 	// maps both bare and empty fields to Java's "true".
 	inline std::string_view FindSAMParam (std::string_view params, std::string_view name)
 	{
-		auto isSeparator = [] (char ch)
-		{
-			return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
-		};
+		auto isSeparator = [] (char ch) { return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n'; };
 		size_t pos = 0;
 		while (pos < params.size ())
 		{
@@ -583,7 +573,8 @@ namespace client
 				else
 				{
 					const auto stored = CanonicalSAMParamKey (key);
-					if (!result.values.Insert (stored, value.empty () ? SAM_VALUE_TRUE : value)) result.duplicate = true;
+					if (!result.values.Insert (stored, value.empty () ? SAM_VALUE_TRUE : value))
+						result.duplicate = true;
 				}
 			}
 			key.clear ();
@@ -665,8 +656,7 @@ namespace client
 			else
 				value.push_back (ch);
 		}
-		if (escaped)
-			result.malformed = true;
+		if (escaped) result.malformed = true;
 		if (quoted)
 		{
 			result.malformed = true;
@@ -732,8 +722,7 @@ namespace client
 		const std::string * fallback = nullptr;
 		for (const auto & [key, value] : params.GetOptions ())
 		{
-			if (key.size () == name.size () && std::equal (key.begin (), key.end (), name.begin ()))
-				return &value;
+			if (key.size () == name.size () && std::equal (key.begin (), key.end (), name.begin ())) return &value;
 			if (!fallback && SAMCommandEquals (key, name)) fallback = &value;
 		}
 		return fallback;
@@ -749,8 +738,7 @@ namespace client
 	// Resolves BlindingInfo client-auth material for a b33 destination.
 	// Returns false only when the blinded address requires client auth and
 	// no usable 32-byte secret is registered; never logs key material.
-	bool ResolveSAMBlindedAuthSecret (
-		const i2p::data::BlindedPublicKey & blinded, std::vector<uint8_t> & secret);
+	bool ResolveSAMBlindedAuthSecret (const i2p::data::BlindedPublicKey & blinded, std::vector<uint8_t> & secret);
 	// Resolve both the secret-bound blind key and the separate 32-byte
 	// client-auth secret. Fails closed when the b33 requires a blinding
 	// secret or client authentication that is not registered; never logs
@@ -842,10 +830,7 @@ namespace client
 		// same way instead of requiring exactly one literal space.
 		auto nextToken = [] (std::string_view & rest, std::string_view & token)
 		{
-			auto isIgnorable = [] (char ch)
-			{
-				return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
-			};
+			auto isIgnorable = [] (char ch) { return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n'; };
 			while (!rest.empty () && isIgnorable (rest.front ())) rest.remove_prefix (1);
 			if (rest.empty ()) return false;
 			size_t pos = 0;
@@ -935,10 +920,7 @@ namespace client
 	// reported and the content never reaches a log record.
 	inline std::string MakeSAMUnexpectedMessageLogLine (std::string_view line)
 	{
-		auto isSeparator = [] (char ch)
-		{
-			return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
-		};
+		auto isSeparator = [] (char ch) { return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n'; };
 		size_t fields = 0, pos = 0;
 		while (pos < line.size ())
 		{
@@ -1044,7 +1026,7 @@ namespace client
 	{
 		using Clock = std::chrono::steady_clock;
 		std::string expected;
-		Clock::time_point expires {};
+		Clock::time_point expires { };
 		uint64_t sequence = 0;
 
 		static bool Enabled (uint16_t interval, int version, SAMSocketType type)
@@ -1148,8 +1130,7 @@ namespace client
 		// destination. Must run on the SAM service.
 		static bool ArmAcceptorOnService (
 			const std::shared_ptr<SAMSession> & session, const std::shared_ptr<SAMSocket> & socket);
-		static void ArmQueuedAcceptOnService (
-			const std::shared_ptr<SAMSession> & session, uint16_t listenPort);
+		static void ArmQueuedAcceptOnService (const std::shared_ptr<SAMSession> & session, uint16_t listenPort);
 		void RearmQueuedAccept (uint16_t listenPort);
 
 		void SendMessageReply (std::string_view msg, bool close);
@@ -1199,8 +1180,8 @@ namespace client
 		void ProcessStreamForward (std::string_view buf);
 		void CompleteStreamForward (const std::shared_ptr<SAMSession> & session, uint16_t listenPort,
 			const std::string & id, bool silent, const boost::asio::ip::tcp::endpoint & ep);
-		void HandleStreamForwardResolved (std::weak_ptr<SAMSession> session, uint16_t listenPort,
-			std::string id, bool silent, uint64_t generation, const boost::system::error_code & ec,
+		void HandleStreamForwardResolved (std::weak_ptr<SAMSession> session, uint16_t listenPort, std::string id,
+			bool silent, uint64_t generation, const boost::system::error_code & ec,
 			boost::asio::ip::tcp::resolver::results_type endpoints);
 		void ProcessDestGenerate (std::string_view buf);
 		void ProcessNamingLookup (std::string_view buf);
@@ -1230,8 +1211,8 @@ namespace client
 		void Connect (std::shared_ptr<const i2p::data::LeaseSet> remote, std::shared_ptr<SAMSession> session = nullptr);
 		void HandleConnectLeaseSetRequestComplete (
 			std::shared_ptr<i2p::data::LeaseSet> leaseSet, std::shared_ptr<SAMSession> session);
-		void SendNamingLookupReply (const std::string & name,
-			const std::shared_ptr<i2p::data::LeaseSet> & leaseSet, bool options);
+		void SendNamingLookupReply (
+			const std::string & name, const std::shared_ptr<i2p::data::LeaseSet> & leaseSet, bool options);
 		void HandleSessionReadinessCheckTimer (const boost::system::error_code & ecode);
 		void HandleStreamConnectTimer (const boost::system::error_code & ecode);
 		void SendSessionCreateReplyOk ();
@@ -1262,7 +1243,7 @@ namespace client
 		SAMSessionProbe m_Probe;
 		uint64_t m_ProbeGeneration = 0;
 		uint64_t m_DeadlineGeneration = 0;
-		std::chrono::steady_clock::time_point m_HandshakeDeadline {};
+		std::chrono::steady_clock::time_point m_HandshakeDeadline { };
 		const char * m_ControlDeadlineReason = nullptr;
 		// Scratch buffer for replies and for the STREAM CONNECT pre-connect
 		// payload (m_BufferOffset bytes).
@@ -1356,7 +1337,7 @@ namespace client
 	{
 		using Clock = i2p::datagram::DatagramDelivery::Clock;
 		uint64_t timeoutMillis = 0;
-		i2p::garlic::GarlicDeliveryOptions garlic {};
+		i2p::garlic::GarlicDeliveryOptions garlic { };
 
 		/// Apply normalized SAM session properties atomically.
 		bool ApplyDefaults (const i2p::util::Mapping & params);
@@ -1366,10 +1347,10 @@ namespace client
 
 	/// Invalid or repeated fields leave all defaults unchanged.
 	/// Only RAW can override the session protocol.
-	bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
-		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol, SAMDeliveryOptions & delivery);
-	inline bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
-		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol)
+	bool ResolveSAMDatagramOptions (std::string_view options, bool raw, uint16_t & fromPort, uint16_t & toPort,
+		uint8_t & protocol, SAMDeliveryOptions & delivery);
+	inline bool ResolveSAMDatagramOptions (
+		std::string_view options, bool raw, uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol)
 	{
 		SAMDeliveryOptions defaults;
 		return ResolveSAMDatagramOptions (options, raw, fromPort, toPort, protocol, defaults);
@@ -1429,8 +1410,7 @@ namespace client
 		return false;
 	}
 
-	inline bool ResolveSAMStreamDirection (
-		const i2p::util::Mapping & params, SAMStreamDirection & direction)
+	inline bool ResolveSAMStreamDirection (const i2p::util::Mapping & params, SAMStreamDirection & direction)
 	{
 		direction = SAMStreamDirection::eSAMStreamDirectionBoth;
 		if (!params.Contains (SAM_PARAM_DIRECTION)) return true;

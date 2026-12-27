@@ -523,8 +523,7 @@ void TestUnknownCommandReplies ()
 
 	// Unknown domain with an opcode: Java SAMv3Handler replies with
 	// unsupported command and keeps the connection open.
-	const std::string unknown = MakeSAMUnknownCommandReply (
-		"bogus op DESTINATION=privatekeymaterial PASSWORD=hunter2");
+	const std::string unknown = MakeSAMUnknownCommandReply ("bogus op DESTINATION=privatekeymaterial PASSWORD=hunter2");
 	assert (unknown == "BOGUS STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
 	assert (unknown.find ("privatekeymaterial") == std::string::npos);
 	assert (unknown.find ("PASSWORD") == std::string::npos);
@@ -557,10 +556,11 @@ void TestUnknownCommandReplies ()
 
 	// One-word unknown commands keep their original message and now share
 	// the domain sanitization.
-	const auto oneWord = MakeSAMControlReply (SAMControlCommand::eSAMControlCommandUnknown, std::string ("bad\x1bword", 8),
-		"");
-	assert (oneWord == "SAM STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
-						"for help\"\n");
+	const auto oneWord
+		= MakeSAMControlReply (SAMControlCommand::eSAMControlCommandUnknown, std::string ("bad\x1bword", 8), "");
+	assert (oneWord
+		== "SAM STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
+		   "for help\"\n");
 	assert (oneWord.find ('\x1b') == std::string::npos);
 }
 
@@ -576,7 +576,7 @@ void TestSessionProbe ()
 	assert (!Probe::Enabled (180, SAM_VERSION_33, SAMSocketType::eSAMSocketTypeUnknown));
 	assert (!Probe::Enabled (180, SAM_VERSION_33, SAMSocketType::eSAMSocketTypeTerminated));
 	Probe probe;
-	const auto now = Probe::Clock::time_point {};
+	const auto now = Probe::Clock::time_point { };
 	const auto limit = now + std::chrono::seconds (180);
 	assert (!probe.Accept ("", now));
 	assert (probe.Begin (limit));
@@ -604,15 +604,13 @@ void TestNamingOptions ()
 	assert (properties.Insert ("bad\nline", "invalid"));
 	const std::string plain = "NAMING REPLY RESULT=OK NAME=test.i2p VALUE=abcd";
 	assert (MakeSAMNamingReply ("test.i2p", "abcd") == plain + "\n");
-	assert (MakeSAMNamingReply ("test.i2p", "abcd", &properties) ==
-		plain + " OPTION:service=\"a\\\\b\\\"c  d \"\n");
-	assert (MakeSAMNamingReply ("abc.B32.I2P", "abcd", &properties).find (" OPTION:a=\"metadata\"") !=
-		std::string::npos);
+	assert (MakeSAMNamingReply ("test.i2p", "abcd", &properties) == plain + " OPTION:service=\"a\\\\b\\\"c  d \"\n");
+	assert (
+		MakeSAMNamingReply ("abc.B32.I2P", "abcd", &properties).find (" OPTION:a=\"metadata\"") != std::string::npos);
 	assert (MakeSAMNamingReply ("abc\nPING", "abcd") == "NAMING REPLY RESULT=INVALID_KEY NAME=\"\"\n");
-	assert (MakeSAMNamingReply ("test.i2p", {}, &properties) == "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=test.i2p\n");
+	assert (MakeSAMNamingReply ("test.i2p", { }, &properties) == "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=test.i2p\n");
 	i2p::util::Mapping large;
-	for (int i = 0; i < 128; ++i)
-		assert (large.Insert (std::to_string (i), std::string (255, '\\')));
+	for (int i = 0; i < 128; ++i) assert (large.Insert (std::to_string (i), std::string (255, '\\')));
 	assert (MakeSAMNamingReply ("test.i2p", "abcd", &large) == "NAMING REPLY RESULT=I2P_ERROR NAME=\"\"\n");
 }
 
@@ -631,9 +629,8 @@ void TestExactParameterGrammar ()
 {
 	// I2CP/streaming keys keep their case-sensitive spelling while the closed
 	// SAM parameter names remain case-insensitive.
-	auto options = ParseSAMParams (
-		"i2cp.leaseSetEncType=6,4 crypto.tagsToSend=125 clientMessageTimeout=750 "
-		"shouldBundleReplyInfo=false SECRET_TOKEN=value");
+	auto options = ParseSAMParams ("i2cp.leaseSetEncType=6,4 crypto.tagsToSend=125 clientMessageTimeout=750 "
+								   "shouldBundleReplyInfo=false SECRET_TOKEN=value");
 	assert (!options.duplicate && !options.malformed && !options.malformedQuote);
 	assert (options.values["i2cp.leaseSetEncType"] == "6,4");
 	assert (!options.values.Contains ("I2CP.LEASESETENCTYPE"));
@@ -645,9 +642,8 @@ void TestExactParameterGrammar ()
 	// Tabs, backspaces and form feeds separate fields and CR is ignored;
 	// escaped separators and quotes are literal; empty and bare values
 	// are "true".
-	auto grammar = ParseSAMParams (
-		"STYLE=RAW\tID=\"a b\" NAME=\"x\\\"y\\\\z\" PATH=a\\ b EMPTY= BARE \r\n"
-		"FROM_PORT=7");
+	auto grammar = ParseSAMParams ("STYLE=RAW\tID=\"a b\" NAME=\"x\\\"y\\\\z\" PATH=a\\ b EMPTY= BARE \r\n"
+								   "FROM_PORT=7");
 	assert (!grammar.duplicate && !grammar.malformed && !grammar.malformedQuote);
 	assert (grammar.values["STYLE"] == "RAW");
 	assert (grammar.values["ID"] == "a b");
@@ -711,8 +707,7 @@ void TestDestinationAndOfflineParsing ()
 	using i2p::data::PrivateKeys;
 
 	auto keys = PrivateKeys::CreateRandomKeys (
-		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	const std::string normal = keys.ToBase64 ();
 	PrivateKeys parsed;
 	assert (ParseSAMPrivateDestination (normal, parsed));
@@ -749,8 +744,7 @@ void TestDestinationAndOfflineParsing ()
 	std::vector<uint8_t> identityRaw (keys.GetPublic ()->GetFullLen ());
 	assert (keys.GetPublic ()->ToBuffer (identityRaw.data (), identityRaw.size ()) == identityRaw.size ());
 	identityRaw.push_back (0);
-	assert (!ParseSAMDestinationIdentity (
-		ByteStreamToBase64 (identityRaw.data (), identityRaw.size ()), identity));
+	assert (!ParseSAMDestinationIdentity (ByteStreamToBase64 (identityRaw.data (), identityRaw.size ()), identity));
 }
 
 void TestBlindingInfoResolution ()
@@ -758,8 +752,7 @@ void TestBlindingInfoResolution ()
 	using i2p::data::BlindedPublicKey;
 	ClearI2CPBlindingInfos ();
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
-		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	const auto identity = keys.GetPublic ();
 	BlindedPublicKey blinded (identity, true);
 	assert (blinded.IsValid () && blinded.RequiresClientAuth ());

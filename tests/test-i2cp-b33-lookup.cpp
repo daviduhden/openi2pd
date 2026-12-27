@@ -200,8 +200,7 @@ int main ()
 		// create a destination-hash forward mapping.
 		assert (i2p::data::netdb.FindBlindingInfoBySigningKey (
 			info.signingKeyType, std::span<const uint8_t> (info.signingKey.data (), info.signingKey.size ())));
-		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (
-			secretIdentity->GetIdentHash ()));
+		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (secretIdentity->GetIdentHash ()));
 
 		auto & logger = i2p::log::Logger ();
 		LogPrint (eLogWarning, "b33-lookup-redaction-capture-begin");
@@ -238,25 +237,21 @@ int main ()
 		info.secret.clear ();
 		i2p::client::StoreI2CPBlindingInfo (info);
 		auto marker = i2p::data::netdb.FindBlindingInfoBySigningKey (
-			info.signingKeyType,
-			std::span<const uint8_t> (info.signingKey.data (), info.signingKey.size ()));
+			info.signingKeyType, std::span<const uint8_t> (info.signingKey.data (), info.signingKey.size ()));
 		assert (marker.has_value ());
 		assert (marker->secretRequired && marker->secret.empty ());
 		assert (marker->blindedStoreHash.IsZero ());
 		i2p::client::I2CPBlindingInfo markerFound;
 		assert (i2p::client::FindI2CPBlindingInfoBySigningKey (
-			info.signingKeyType, info.signingKey.data (), info.signingKey.size (),
-			markerFound));
+			info.signingKeyType, info.signingKey.data (), info.signingKey.size (), markerFound));
 		assert (markerFound.hasSecret && markerFound.secret.empty ());
 		assert (i2p::client::GetI2CPHostReplyResultForBlinding (
-					markerFound.authType, false, false, markerFound.hasSecret,
-					!markerFound.secret.empty ())
+					markerFound.authType, false, false, markerFound.hasSecret, !markerFound.secret.empty ())
 			== i2p::client::eI2CPHostReplySecretRequired);
 		assert (book.GetAddress (secretB33 + ".b33.i2p") == nullptr);
 		assert (book.GetAddress (secretB33 + ".i2p") == nullptr);
 		i2p::client::ClearI2CPBlindingInfos ();
-		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (
-			secretIdentity->GetIdentHash ()));
+		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (secretIdentity->GetIdentHash ()));
 
 		// A destination-bearing record adds the forward destination-hash
 		// mapping while a key-only record never does.
@@ -271,8 +266,7 @@ int main ()
 		destinationInfo.hasSecret = true;
 		destinationInfo.secret = secret;
 		i2p::client::StoreI2CPBlindingInfo (destinationInfo);
-		auto byDestination = i2p::data::netdb.FindBlindingInfoByDestinationHash (
-			secretIdentity->GetIdentHash ());
+		auto byDestination = i2p::data::netdb.FindBlindingInfoByDestinationHash (secretIdentity->GetIdentHash ());
 		assert (byDestination.has_value ());
 		assert (byDestination->destination
 			&& byDestination->destination->GetIdentHash () == secretIdentity->GetIdentHash ());
@@ -282,36 +276,28 @@ int main ()
 		// before any cached identity shortcut or unsecreted derivation.
 		destinationInfo.secret.clear ();
 		i2p::client::StoreI2CPBlindingInfo (destinationInfo);
-		auto emptyDestination = i2p::data::netdb.FindBlindingInfoByDestinationHash (
-			secretIdentity->GetIdentHash ());
+		auto emptyDestination = i2p::data::netdb.FindBlindingInfoByDestinationHash (secretIdentity->GetIdentHash ());
 		assert (emptyDestination.has_value ());
-		assert (emptyDestination->secretRequired
-			&& emptyDestination->secret.empty ());
+		assert (emptyDestination->secretRequired && emptyDestination->secret.empty ());
 		assert (emptyDestination->destination
-			&& emptyDestination->destination->GetIdentHash ()
-				== secretIdentity->GetIdentHash ());
+			&& emptyDestination->destination->GetIdentHash () == secretIdentity->GetIdentHash ());
 		assert (emptyDestination->blindedStoreHash.IsZero ());
 		std::shared_ptr<const i2p::data::BlindedPublicKey> mapped;
 		i2p::SecureBytes mappedAuth;
-		assert (!i2p::data::BuildBlindingKeyFromCache (
-			*emptyDestination, mapped, mappedAuth));
+		assert (!i2p::data::BuildBlindingKeyFromCache (*emptyDestination, mapped, mappedAuth));
 		assert (!mapped && mappedAuth.empty ());
 		i2p::client::I2CPBlindingInfo cachedDestination;
-		assert (i2p::client::FindI2CPBlindingInfoBySigningKey (
-			destinationInfo.signingKeyType, destinationInfo.signingKey.data (),
-			destinationInfo.signingKey.size (), cachedDestination));
+		assert (i2p::client::FindI2CPBlindingInfoBySigningKey (destinationInfo.signingKeyType,
+			destinationInfo.signingKey.data (), destinationInfo.signingKey.size (), cachedDestination));
 		assert (cachedDestination.identity
-			&& cachedDestination.identity->GetIdentHash ()
-				== secretIdentity->GetIdentHash ());
+			&& cachedDestination.identity->GetIdentHash () == secretIdentity->GetIdentHash ());
 		assert (cachedDestination.hasSecret && cachedDestination.secret.empty ());
-		assert (i2p::client::GetI2CPHostReplyResultForBlinding (
-					cachedDestination.authType, false, false,
+		assert (i2p::client::GetI2CPHostReplyResultForBlinding (cachedDestination.authType, false, false,
 					cachedDestination.hasSecret, !cachedDestination.secret.empty ())
 			== i2p::client::eI2CPHostReplySecretRequired);
 		assert (book.GetAddress (secretB33 + ".b33.i2p") == nullptr);
 		i2p::client::ClearI2CPBlindingInfos ();
-		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (
-			secretIdentity->GetIdentHash ()));
+		assert (!i2p::data::netdb.FindBlindingInfoByDestinationHash (secretIdentity->GetIdentHash ()));
 	}
 
 	// A b33 name is decoded locally; a rejected b33 must not be remembered

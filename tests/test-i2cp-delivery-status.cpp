@@ -50,83 +50,82 @@ namespace i2p
 {
 namespace tunnel
 {
-// The test owns a real pool so I2CP readiness checks see explicit
-// established inbound/outbound tunnels without a running router.
-struct TunnelPoolTestAccess
-{
-	static void AddInbound (TunnelPool & pool, std::shared_ptr<InboundTunnel> tunnel)
+	// The test owns a real pool so I2CP readiness checks see explicit
+	// established inbound/outbound tunnels without a running router.
+	struct TunnelPoolTestAccess
 	{
-		std::lock_guard<std::mutex> l (pool.m_InboundTunnelsMutex);
-		pool.m_InboundTunnels.insert (std::move (tunnel));
-	}
-	static void AddOutbound (TunnelPool & pool, std::shared_ptr<OutboundTunnel> tunnel)
-	{
-		std::lock_guard<std::mutex> l (pool.m_OutboundTunnelsMutex);
-		pool.m_OutboundTunnels.insert (std::move (tunnel));
-	}
-};
+		static void AddInbound (TunnelPool & pool, std::shared_ptr<InboundTunnel> tunnel)
+		{
+			std::lock_guard<std::mutex> l (pool.m_InboundTunnelsMutex);
+			pool.m_InboundTunnels.insert (std::move (tunnel));
+		}
+		static void AddOutbound (TunnelPool & pool, std::shared_ptr<OutboundTunnel> tunnel)
+		{
+			std::lock_guard<std::mutex> l (pool.m_OutboundTunnelsMutex);
+			pool.m_OutboundTunnels.insert (std::move (tunnel));
+		}
+	};
 } // namespace tunnel
 
 namespace garlic
 {
-// Existing test access name is already a friend of the ratchet session.
-struct RatchetSessionKeyTestAccess
-{
-	static size_t DeliveryAckCount (const ECIESX25519AEADRatchetSession & session)
+	// Existing test access name is already a friend of the ratchet session.
+	struct RatchetSessionKeyTestAccess
 	{
-		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
-		return session.m_DeliveryAcks.size ();
-	}
-};
+		static size_t DeliveryAckCount (const ECIESX25519AEADRatchetSession & session)
+		{
+			std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+			return session.m_DeliveryAcks.size ();
+		}
+	};
 } // namespace garlic
 
 namespace client
 {
-struct LeaseSetLookupTestAccess
-{
-	static auto Pin (I2CPSession & session) { return session.PinDestination (); }
-
-	static void InstallLocalLeaseSet (I2CPDestination & destination)
+	struct LeaseSetLookupTestAccess
 	{
-		using namespace i2p::data;
-		auto identity = destination.GetIdentity ();
-		assert (identity);
-		std::array<uint8_t, 256> encryptionKey { };
-		if (const uint8_t * key = identity->GetEncryptionPublicKey ())
-			memcpy (encryptionKey.data (), key, encryptionKey.size ());
-		auto leaseSet = std::make_shared<LocalLeaseSet> (identity, encryptionKey.data (),
-			std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> { });
-		// Check the LS1 storage before publishing the base pointer.
-		assert (leaseSet->LocalLeaseSet::GetBuffer ());
-		assert (leaseSet->LocalLeaseSet::GetBufferLen ());
-		leaseSet->SetExpirationTime (
-			(static_cast<uint64_t> (i2p::util::GetSecondsSinceEpoch ()) + 300) * 1000ULL);
-		destination.SetPublic (false);
-		destination.SetLeaseSet (leaseSet);
-	}
+		static auto Pin (I2CPSession & session) { return session.PinDestination (); }
 
-	static void SetRoutingSession (I2CPSession & owner, const data::IdentHash & key,
-		std::shared_ptr<i2p::garlic::GarlicRoutingSession> session)
-	{
-		std::lock_guard lock (owner.m_RoutingSessionsMutex);
-		owner.m_RoutingSessions[key] = std::move (session);
-	}
+		static void InstallLocalLeaseSet (I2CPDestination & destination)
+		{
+			using namespace i2p::data;
+			auto identity = destination.GetIdentity ();
+			assert (identity);
+			std::array<uint8_t, 256> encryptionKey { };
+			if (const uint8_t * key = identity->GetEncryptionPublicKey ())
+				memcpy (encryptionKey.data (), key, encryptionKey.size ());
+			auto leaseSet = std::make_shared<LocalLeaseSet> (
+				identity, encryptionKey.data (), std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> { });
+			// Check the LS1 storage before publishing the base pointer.
+			assert (leaseSet->LocalLeaseSet::GetBuffer ());
+			assert (leaseSet->LocalLeaseSet::GetBufferLen ());
+			leaseSet->SetExpirationTime ((static_cast<uint64_t> (i2p::util::GetSecondsSinceEpoch ()) + 300) * 1000ULL);
+			destination.SetPublic (false);
+			destination.SetLeaseSet (leaseSet);
+		}
 
-	static void ClearRoutingSessions (I2CPSession & owner)
-	{
-		std::lock_guard lock (owner.m_RoutingSessionsMutex);
-		owner.m_RoutingSessions.clear ();
-	}
-};
+		static void SetRoutingSession (I2CPSession & owner, const data::IdentHash & key,
+			std::shared_ptr<i2p::garlic::GarlicRoutingSession> session)
+		{
+			std::lock_guard lock (owner.m_RoutingSessionsMutex);
+			owner.m_RoutingSessions[key] = std::move (session);
+		}
 
-struct I2CPDeliveryTestAccess
-{
-	static std::optional<I2CPMessageStatus> CheckRemote (
-		I2CPDestination & destination, const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected)
+		static void ClearRoutingSessions (I2CPSession & owner)
+		{
+			std::lock_guard lock (owner.m_RoutingSessionsMutex);
+			owner.m_RoutingSessions.clear ();
+		}
+	};
+
+	struct I2CPDeliveryTestAccess
 	{
-		return destination.CheckRemoteLeaseSetFailure (leaseSet, expected);
-	}
-};
+		static std::optional<I2CPMessageStatus> CheckRemote (
+			I2CPDestination & destination, const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected)
+		{
+			return destination.CheckRemoteLeaseSetFailure (leaseSet, expected);
+		}
+	};
 } // namespace client
 } // namespace i2p
 
@@ -149,8 +148,7 @@ bool WaitUntil (const std::function<bool ()> & predicate, std::chrono::milliseco
 
 PrivateKeys MakeKeys (CryptoKeyType crypto = CRYPTO_KEY_TYPE_ELGAMAL)
 {
-	return PrivateKeys::CreateRandomKeys (
-		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, crypto, true);
+	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, crypto, true);
 }
 
 void SendFrame (Socket & socket, uint8_t type, const uint8_t * data, size_t len)
@@ -162,7 +160,7 @@ void SendFrame (Socket & socket, uint8_t type, const uint8_t * data, size_t len)
 
 std::vector<uint8_t> ReadFrameOfType (Socket & socket, uint8_t expectedType)
 {
-	std::array<uint8_t, I2CP_HEADER_SIZE> header {};
+	std::array<uint8_t, I2CP_HEADER_SIZE> header { };
 	assert (WaitUntil ([&] { return socket.available () >= header.size (); }, std::chrono::seconds (3)));
 	boost::asio::read (socket, boost::asio::buffer (header));
 	assert (header[4] == expectedType);
@@ -194,7 +192,7 @@ void Barrier (Socket & socket)
 uint16_t CreateSession (Socket & socket, const PrivateKeys & keys, bool reliabilityNone = false, bool fast = false,
 	const uint8_t * sharedEncryptionKey = nullptr)
 {
-	std::array<uint8_t, 2048> body {};
+	std::array<uint8_t, 2048> body { };
 	auto size = keys.GetPublic ()->ToBuffer (body.data (), body.size ());
 	assert (size);
 	if (sharedEncryptionKey) memcpy (body.data (), sharedEncryptionKey, 256);
@@ -217,20 +215,20 @@ std::vector<uint8_t> MakeSendTo (uint16_t sessionID, const IdentityEx & target, 
 {
 	std::vector<uint8_t> message (2, 0);
 	htobe16buf (message.data (), sessionID);
-	std::array<uint8_t, 1024> identity {};
+	std::array<uint8_t, 1024> identity { };
 	const auto identityLen = target.ToBuffer (identity.data (), identity.size ());
 	assert (identityLen);
 	message.insert (message.end (), identity.data (), identity.data () + identityLen);
-	std::array<uint8_t, 4> length {};
+	std::array<uint8_t, 4> length { };
 	htobe32buf (length.data (), static_cast<uint32_t> (payload.size ()));
 	message.insert (message.end (), length.begin (), length.end ());
 	message.insert (message.end (), payload.begin (), payload.end ());
-	std::array<uint8_t, 4> nonceBuf {};
+	std::array<uint8_t, 4> nonceBuf { };
 	htobe32buf (nonceBuf.data (), nonce);
 	message.insert (message.end (), nonceBuf.begin (), nonceBuf.end ());
 	if (expires)
 	{
-		std::array<uint8_t, 2> flagBuf {};
+		std::array<uint8_t, 2> flagBuf { };
 		htobe16buf (flagBuf.data (), flags);
 		message.insert (message.end (), flagBuf.begin (), flagBuf.end ());
 		for (int i = 5; i >= 0; --i) message.push_back (static_cast<uint8_t> (expiration >> (i * 8)));
@@ -268,8 +266,7 @@ private:
 class CaptureRoutingSession final : public i2p::garlic::GarlicRoutingSession
 {
 public:
-	CaptureRoutingSession (i2p::garlic::GarlicDestination * owner,
-		std::shared_ptr<i2p::garlic::GarlicRoutingPath> path)
+	CaptureRoutingSession (i2p::garlic::GarlicDestination * owner, std::shared_ptr<i2p::garlic::GarlicRoutingPath> path)
 		: GarlicRoutingSession (owner, false)
 	{
 		SetSharedRoutingPath (std::move (path));
@@ -331,7 +328,7 @@ void InstallListener (I2CPDestination & destination)
 std::vector<uint8_t> BuildLeaseSet1 (const PrivateKeys & keys, uint64_t leaseEnd)
 {
 	std::vector<uint8_t> buffer;
-	std::array<uint8_t, 1024> identity {};
+	std::array<uint8_t, 1024> identity { };
 	const auto identityLen = keys.GetPublic ()->ToBuffer (identity.data (), identity.size ());
 	assert (identityLen);
 	buffer.insert (buffer.end (), identity.data (), identity.data () + identityLen);
@@ -341,10 +338,10 @@ std::vector<uint8_t> BuildLeaseSet1 (const PrivateKeys & keys, uint64_t leaseEnd
 	buffer.resize (buffer.size () + keys.GetPublic ()->GetSigningPublicKeyLen (), 0);
 	buffer.push_back (1);
 	buffer.resize (buffer.size () + 32, 0x21);
-	std::array<uint8_t, 4> tunnelID {};
+	std::array<uint8_t, 4> tunnelID { };
 	htobe32buf (tunnelID.data (), 0x2000);
 	buffer.insert (buffer.end (), tunnelID.begin (), tunnelID.end ());
-	std::array<uint8_t, 8> end {};
+	std::array<uint8_t, 8> end { };
 	htobe64buf (end.data (), leaseEnd);
 	buffer.insert (buffer.end (), end.begin (), end.end ());
 	std::vector<uint8_t> signature (keys.GetSignatureLen ());
@@ -389,8 +386,8 @@ public:
 
 protected:
 	void HandleI2NPMessage (const uint8_t *, size_t) override { }
-	bool HandleCloveI2NPMessage (i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t,
-		i2p::garlic::ECIESX25519AEADRatchetSession *) override
+	bool HandleCloveI2NPMessage (
+		i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t, i2p::garlic::ECIESX25519AEADRatchetSession *) override
 	{
 		return false;
 	}
@@ -410,7 +407,7 @@ public:
 	RatchetDestination ()
 	{
 		m_Keys.GenerateKeys ();
-		std::array<uint8_t, 32> signing {};
+		std::array<uint8_t, 32> signing { };
 		for (size_t i = 0; i < signing.size (); ++i) signing[i] = static_cast<uint8_t> (0x50 + i);
 		m_Identity = std::make_shared<IdentityEx> (m_Keys.GetPublicKey (), signing.data (),
 			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
@@ -457,8 +454,8 @@ public:
 
 protected:
 	void HandleI2NPMessage (const uint8_t *, size_t) override { }
-	bool HandleCloveI2NPMessage (i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t,
-		i2p::garlic::ECIESX25519AEADRatchetSession *) override
+	bool HandleCloveI2NPMessage (
+		i2p::I2NPMessageType, const uint8_t *, size_t, uint32_t, i2p::garlic::ECIESX25519AEADRatchetSession *) override
 	{
 		std::lock_guard lock (m_Mutex);
 		++m_Received;
@@ -577,7 +574,7 @@ void TestEnumAndImmediateChecks ()
 	auto makeRequest = [&] (uint64_t expiration, uint16_t flags, size_t payloadLen)
 	{
 		std::vector<uint8_t> buf;
-		std::array<uint8_t, 16> tmp {};
+		std::array<uint8_t, 16> tmp { };
 		htobe16buf (tmp.data (), 0x0102);
 		buf.insert (buf.end (), tmp.begin (), tmp.begin () + 2);
 		const auto identityLen = target->GetFullLen ();
@@ -639,8 +636,7 @@ void TestReliabilityNoneAndNonceZero ()
 	auto childIdentity = child->GetDestination () ? child->GetDestination ()->GetIdentity () : nullptr;
 	assert (childIdentity);
 	const uint8_t payload[] { 1, 2, 3 };
-	auto message = MakeSendTo (
-		primaryID, *childIdentity, std::vector<uint8_t> (payload, payload + 3), 50);
+	auto message = MakeSendTo (primaryID, *childIdentity, std::vector<uint8_t> (payload, payload + 3), 50);
 	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, message.data (), message.size ());
 	auto frame = ReadFrameOfType (socket, I2CP_MESSAGE_PAYLOAD_MESSAGE);
 	assert (frame.size () == 13 && bufbe16toh (frame.data ()) == childID);
@@ -761,8 +757,8 @@ void TestWireDeliveryStatuses ()
 	auto badSession = MakeSendTo (id + 1, *remote.GetPublic (), std::vector<uint8_t> (payload, payload + 3), 2);
 	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, badSession.data (), badSession.size ());
 	auto status = ReadFrameOfType (socket, I2CP_MESSAGE_STATUS_MESSAGE);
-	assert (status.size () == 15 && bufbe16toh (status.data ()) == id + 1 && status[6] == eI2CPMessageStatusBadSession &&
-		bufbe32toh (status.data () + 11) == 2);
+	assert (status.size () == 15 && bufbe16toh (status.data ()) == id + 1 && status[6] == eI2CPMessageStatusBadSession
+		&& bufbe32toh (status.data () + 11) == 2);
 
 	// Bad message: zero-length payload.
 	auto badMessage = MakeSendTo (id, *remote.GetPublic (), std::vector<uint8_t> { }, 3);
@@ -770,20 +766,20 @@ void TestWireDeliveryStatuses ()
 	ReadStatusFrame (socket, id, 3, eI2CPMessageStatusBadMessage);
 
 	// Bad options: reserved flag.
-	auto badOptions = MakeSendTo (id, *remote.GetPublic (), std::vector<uint8_t> (payload, payload + 3), 4,
-		true, 0x0800, 0);
+	auto badOptions
+		= MakeSendTo (id, *remote.GetPublic (), std::vector<uint8_t> (payload, payload + 3), 4, true, 0x0800, 0);
 	SendFrame (socket, I2CP_SEND_MESSAGE_EXPIRES_MESSAGE, badOptions.data (), badOptions.size ());
 	ReadStatusFrame (socket, id, 4, eI2CPMessageStatusBadOptions);
 
 	// Expired timestamp.
-	auto expired = MakeSendTo (id, *remote.GetPublic (), std::vector<uint8_t> (payload, payload + 3), 5,
-		true, 0, i2p::util::GetMillisecondsSinceEpoch () - 1000);
+	auto expired = MakeSendTo (id, *remote.GetPublic (), std::vector<uint8_t> (payload, payload + 3), 5, true, 0,
+		i2p::util::GetMillisecondsSinceEpoch () - 1000);
 	SendFrame (socket, I2CP_SEND_MESSAGE_EXPIRES_MESSAGE, expired.data (), expired.size ());
 	ReadStatusFrame (socket, id, 5, eI2CPMessageStatusSendFailureExpired);
 
 	// Destination failure: a length-consistent key certificate that is
 	// structurally invalid (extended length 2 < 4).
-	std::array<uint8_t, 1024> validIdentity {};
+	std::array<uint8_t, 1024> validIdentity { };
 	const auto identityLen = remote.GetPublic ()->ToBuffer (validIdentity.data (), validIdentity.size ());
 	assert (identityLen >= 389);
 	std::vector<uint8_t> badIdentity (validIdentity.begin (), validIdentity.begin () + 387);
@@ -794,11 +790,11 @@ void TestWireDeliveryStatuses ()
 	std::vector<uint8_t> crafted (2, 0);
 	htobe16buf (crafted.data (), id);
 	crafted.insert (crafted.end (), badIdentity.begin (), badIdentity.end ());
-	std::array<uint8_t, 4> plen {};
+	std::array<uint8_t, 4> plen { };
 	htobe32buf (plen.data (), 3);
 	crafted.insert (crafted.end (), plen.begin (), plen.end ());
 	crafted.insert (crafted.end (), payload, payload + 3);
-	std::array<uint8_t, 4> nonce {};
+	std::array<uint8_t, 4> nonce { };
 	htobe32buf (nonce.data (), 6);
 	crafted.insert (crafted.end (), nonce.begin (), nonce.end ());
 	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, crafted.data (), crafted.size ());
@@ -841,14 +837,13 @@ void TestReliabilityNoneAndAckE2E ()
 	assert (destination);
 	InstallListener (*destination);
 	auto pool = destination->GetTunnelPool ();
-	auto outboundCapture = std::static_pointer_cast<CaptureOutboundTunnel> (
-		pool->GetOutboundTunnelsList ().front ());
+	auto outboundCapture = std::static_pointer_cast<CaptureOutboundTunnel> (pool->GetOutboundTunnelsList ().front ());
 	auto remote = MakeKeys ();
 	std::vector<uint8_t> remoteBytes (remote.GetPublic ()->GetFullLen ());
 	assert (remote.GetPublic ()->ToBuffer (remoteBytes.data (), remoteBytes.size ()) == remoteBytes.size ());
 	const auto remoteIdent = GetI2CPRoutingSessionKey (remoteBytes.data (), remoteBytes.size ());
-	auto routingSession = std::make_shared<CaptureRoutingSession> (
-		destination.get (), MakeCapturePath (outboundCapture));
+	auto routingSession
+		= std::make_shared<CaptureRoutingSession> (destination.get (), MakeCapturePath (outboundCapture));
 	LeaseSetLookupTestAccess::SetRoutingSession (*session, remoteIdent, routingSession);
 
 	// reliability=none suppresses all statuses but still queues the
@@ -878,14 +873,12 @@ void TestAcceptedOnlyAckAndLocalDelivery ()
 	assert (destination);
 	InstallListener (*destination);
 	auto pool = destination->GetTunnelPool ();
-	auto outboundCapture = std::static_pointer_cast<CaptureOutboundTunnel> (
-		pool->GetOutboundTunnelsList ().front ());
+	auto outboundCapture = std::static_pointer_cast<CaptureOutboundTunnel> (pool->GetOutboundTunnelsList ().front ());
 	auto remote = MakeKeys ();
 	std::vector<uint8_t> remoteBytes (remote.GetPublic ()->GetFullLen ());
 	assert (remote.GetPublic ()->ToBuffer (remoteBytes.data (), remoteBytes.size ()) == remoteBytes.size ());
 	const auto remoteIdent = GetI2CPRoutingSessionKey (remoteBytes.data (), remoteBytes.size ());
-	auto routing = std::make_shared<CaptureRoutingSession> (
-		destination.get (), MakeCapturePath (outboundCapture));
+	auto routing = std::make_shared<CaptureRoutingSession> (destination.get (), MakeCapturePath (outboundCapture));
 	LeaseSetLookupTestAccess::SetRoutingSession (*session, remoteIdent, routing);
 
 	// Two concurrent sends: Accepted only, then each matching ACK emits
@@ -897,8 +890,7 @@ void TestAcceptedOnlyAckAndLocalDelivery ()
 	ReadStatusFrame (socket, id, 40, eI2CPMessageStatusAccepted);
 	ReadStatusFrame (socket, id, 41, eI2CPMessageStatusAccepted);
 	assert (routing->Wrapped () == 2 && routing->Tokens ().size () == 2);
-	assert (routing->Tokens ()[0] != 0 && routing->Tokens ()[1] != 0 &&
-		routing->Tokens ()[0] != routing->Tokens ()[1]);
+	assert (routing->Tokens ()[0] != 0 && routing->Tokens ()[1] != 0 && routing->Tokens ()[0] != routing->Tokens ()[1]);
 	Barrier (socket); // no immediate GuaranteedSuccess
 	destination->HandleDeliveryStatusAcknowledgement (routing->Tokens ()[1]);
 	ReadStatusFrame (socket, id, 41, eI2CPMessageStatusGuaranteedSuccess);
@@ -922,16 +914,15 @@ void TestAcceptedOnlyAckAndLocalDelivery ()
 	ReadStatusFrame (socket, id, 42, eI2CPMessageStatusAccepted);
 	// New primary/child deferred receive sends AVAILABLE on the child.
 	auto available = ReadFrameOfType (socket, I2CP_MESSAGE_STATUS_MESSAGE);
-	assert (available.size () == 15 && bufbe16toh (available.data ()) == childID &&
-		available[6] == eI2CPMessageStatusAvailable);
+	assert (available.size () == 15 && bufbe16toh (available.data ()) == childID
+		&& available[6] == eI2CPMessageStatusAvailable);
 	ReadStatusFrame (socket, id, 42, eI2CPMessageStatusLocalSuccess);
 	(void)child;
 
 	// Local failure: a registered local destination with no handler.
 	auto localKeys = MakeKeys ();
 	boost::asio::io_context localService;
-	auto localDestination
-		= i2p::client::context.CreateNewLocalDestination (localService, localKeys, false, nullptr);
+	auto localDestination = i2p::client::context.CreateNewLocalDestination (localService, localKeys, false, nullptr);
 	assert (localDestination);
 	localService.stop ();
 	std::vector<uint8_t> unhandled (10, 0);

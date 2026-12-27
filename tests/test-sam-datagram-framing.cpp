@@ -72,8 +72,8 @@ int main ()
 	// Any malformed override rejects the entire datagram, even if a
 	// preceding field was valid or a duplicate used another case.
 	for (const auto * bad : { "FROM_PORT=-1", "FROM_PORT=65536", "TO_PORT=", "FROM_PORT=1 TO_PORT=65536",
-		"FROM_PORT=1 TO_PORT=2 PROTOCOL=256", "PROTOCOL=18x", "TO_PORT", "FROM_PORT=1 from_port=2",
-		"PROTOCOL=1 protocol=1", "TO_PORT=\"4", "TO_PORT=\"4\"x" })
+			 "FROM_PORT=1 TO_PORT=2 PROTOCOL=256", "PROTOCOL=18x", "TO_PORT", "FROM_PORT=1 from_port=2",
+			 "PROTOCOL=1 protocol=1", "TO_PORT=\"4", "TO_PORT=\"4\"x" })
 	{
 		assert (!ResolveSAMDatagramOptions (bad, true, from, to, protocol));
 		assert (!ResolveSAMDatagramOptions (bad, false, from, to, protocol));
@@ -91,7 +91,7 @@ int main ()
 	assert (ResolveSAMDatagramOptions (
 		"SEND_TAGS=52 TAG_THRESHOLD=2 SEND_LEASESET=false EXPIRES=2", true, from, to, protocol, first));
 	assert (first.garlic.tags == 51 && first.garlic.threshold == 2 && !first.garlic.bundleLeaseSet);
-	const auto admitted = SAMDeliveryOptions::Clock::time_point {};
+	const auto admitted = SAMDeliveryOptions::Clock::time_point { };
 	// SAM EXPIRES seconds and clientMessageTimeout milliseconds feed the
 	// I2CPSendPolicy relative window, which clamps active deadlines to
 	// 8..90 seconds; zero remains disabled.
@@ -109,8 +109,8 @@ int main ()
 		"SEND_TAGS=0 SEND_LEASESET=true TAG_THRESHOLD=2147483647 EXPIRES=0", false, from, to, protocol, second));
 	assert (second.garlic.bundleLeaseSet && !second.garlic.tags && second.garlic.threshold == 192);
 	assert (!second.ForSend (admitted).Expired (SAMDeliveryOptions::Clock::time_point::max ()));
-	for (const auto * bad : { "SEND_TAGS=-2", "SEND_TAGS=3 SEND_TAGS=2", "EXPIRES=2147483648",
-		"TAG_THRESHOLD=5x", "TO_PORT=1 SEND_TAGS=1 SEND_LEASESET=no", "EXPIRES=" })
+	for (const auto * bad : { "SEND_TAGS=-2", "SEND_TAGS=3 SEND_TAGS=2", "EXPIRES=2147483648", "TAG_THRESHOLD=5x",
+			 "TO_PORT=1 SEND_TAGS=1 SEND_LEASESET=no", "EXPIRES=" })
 	{
 		assert (!ResolveSAMDatagramOptions (bad, true, from, to, protocol, defaults));
 		assert (!to && defaults.garlic.tags == 125 && defaults.timeoutMillis == 750);

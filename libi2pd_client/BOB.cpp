@@ -46,8 +46,7 @@ namespace client
 			// The caller normally takes a completed line before feeding
 			// again; if it does not, refuse input that would exceed the
 			// bounded tail rather than silently dropping bytes.
-			if (m_Pending.size () > capacity || bytes.size () > capacity - m_Pending.size ())
-				return Result::Overflow;
+			if (m_Pending.size () > capacity || bytes.size () > capacity - m_Pending.size ()) return Result::Overflow;
 			m_Pending.append (bytes);
 			return Result::Complete;
 		}
@@ -55,8 +54,7 @@ namespace client
 		const auto newline = bytes.find ('\n');
 		if (newline == std::string_view::npos)
 		{
-			if (m_Pending.size () > BOB_MAX_COMMAND_LINE
-				|| bytes.size () > BOB_MAX_COMMAND_LINE - m_Pending.size ())
+			if (m_Pending.size () > BOB_MAX_COMMAND_LINE || bytes.size () > BOB_MAX_COMMAND_LINE - m_Pending.size ())
 			{
 				// Keep the stored prefix bounded for diagnostics and tests.
 				const size_t room = m_Pending.size () < capacity ? capacity - m_Pending.size () : 0;
@@ -68,8 +66,7 @@ namespace client
 		}
 
 		// A line longer than the limit is rejected even if it does end.
-		if (m_Pending.size () > BOB_MAX_COMMAND_LINE
-			|| newline > BOB_MAX_COMMAND_LINE - m_Pending.size ())
+		if (m_Pending.size () > BOB_MAX_COMMAND_LINE || newline > BOB_MAX_COMMAND_LINE - m_Pending.size ())
 		{
 			const size_t room = m_Pending.size () < capacity ? capacity - m_Pending.size () : 0;
 			m_Pending.append (bytes.substr (0, std::min (room, bytes.size ())));
@@ -421,9 +418,12 @@ namespace client
 			if (!m_Stopped.load (std::memory_order_acquire))
 			{
 				LogPrint (eLogDebug, "BOB: New inbound connection");
-				auto candidate = std::make_shared<I2PTunnelConnection> (shared_from_this (), receiver->socket, leaseSet);
-				if (AddHandler (candidate)) connection = std::move (candidate);
-				else rejected = std::move (candidate);
+				auto candidate
+					= std::make_shared<I2PTunnelConnection> (shared_from_this (), receiver->socket, leaseSet);
+				if (AddHandler (candidate))
+					connection = std::move (candidate);
+				else
+					rejected = std::move (candidate);
 			}
 			m_Receivers.erase (receiver);
 		}
@@ -510,8 +510,10 @@ namespace client
 			{
 				auto candidate = std::make_shared<BOBI2PTunnelIncomingConnection> (
 					shared_from_this (), stream, m_Endpoint, m_IsQuiet);
-				if (AddHandler (candidate)) conn = std::move (candidate);
-				else rejected = std::move (candidate);
+				if (AddHandler (candidate))
+					conn = std::move (candidate);
+				else
+					rejected = std::move (candidate);
 			}
 		}
 		if (conn)
@@ -1228,28 +1230,33 @@ namespace client
 			auto timer = std::make_shared<Timer> (m_Owner.GetService ());
 			const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (BOB_PING_TIMEOUT);
 			timer->expires_at (deadline);
-			timer->async_wait ([self = shared_from_this (), timer] (const boost::system::error_code & ec)
-			{
-				if (!ec && self->m_IsOpen && timer->expiry () <= std::chrono::steady_clock::now ())
-					self->SendReplyError ("timeout");
-			});
+			timer->async_wait (
+				[self = shared_from_this (), timer] (const boost::system::error_code & ec)
+				{
+					if (!ec && self->m_IsOpen && timer->expiry () <= std::chrono::steady_clock::now ())
+						self->SendReplyError ("timeout");
+				});
 			using Destination = i2p::stream::StreamingDestination;
 			std::weak_ptr<Destination> weakStreaming = streaming;
 			std::weak_ptr<BOBCommandSession> weakSession = shared_from_this ();
 			auto complete = [weakSession, weakTimer = std::weak_ptr<Timer> (timer), deadline,
-				executor = timer->get_executor ()]
-				(std::optional<Destination::ProbeReply> result)
+								executor = timer->get_executor ()] (std::optional<Destination::ProbeReply> result)
 			{
 				if (!weakTimer.expired ())
-					boost::asio::post (executor, [weakSession, weakTimer, result, deadline]
-					{
-						auto session = weakSession.lock ();
-						auto alarm = weakTimer.lock ();
-						if (!session || !session->m_IsOpen || !alarm || std::chrono::steady_clock::now () >= deadline
-							|| !alarm->cancel ()) return;
-						if (!result) session->SendReplyError ("ping failed");
-						else session->SendReplyOK ({ "pong: time=", std::to_string (result->elapsed.count ()), " ms" });
-					});
+					boost::asio::post (executor,
+						[weakSession, weakTimer, result, deadline]
+						{
+							auto session = weakSession.lock ();
+							auto alarm = weakTimer.lock ();
+							if (!session || !session->m_IsOpen || !alarm
+								|| std::chrono::steady_clock::now () >= deadline || !alarm->cancel ())
+								return;
+							if (!result)
+								session->SendReplyError ("ping failed");
+							else
+								session->SendReplyOK (
+									{ "pong: time=", std::to_string (result->elapsed.count ()), " ms" });
+						});
 			};
 			auto requestCallback = [weakStreaming, deadline, complete] (std::shared_ptr<const i2p::data::LeaseSet> ls)
 			{
@@ -1259,18 +1266,22 @@ namespace client
 				if (remaining.count () <= 0) return;
 				try
 				{
-					std::array<uint8_t, 16> challenge {};
+					std::array<uint8_t, 16> challenge { };
 					i2p::crypto::FillRandomBytes (challenge);
 					if (destination && ls && destination->Probe (ls, challenge, remaining, complete)) return;
 				}
-				catch (...) { /* Refuse without exposing diagnostic data. */ }
+				catch (...)
+				{ /* Refuse without exposing diagnostic data. */
+				}
 				complete (std::nullopt);
 			};
 			if (addr->IsIdentHash ())
 			{
 				if (auto lease = localDestination->FindLeaseSet (addr->identHash))
-					boost::asio::post (localDestination->GetService (), [requestCallback, lease] { requestCallback (lease); });
-				else localDestination->RequestDestination (addr->identHash, requestCallback);
+					boost::asio::post (
+						localDestination->GetService (), [requestCallback, lease] { requestCallback (lease); });
+				else
+					localDestination->RequestDestination (addr->identHash, requestCallback);
 			}
 			else
 				localDestination->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, requestCallback);

@@ -230,8 +230,8 @@ namespace client
 	// requiresAuthKey reflects the b33 FLAG_AUTH; authType DH/PSK also
 	// requires a usable 32-byte key. hasUsableSecret refers to the
 	// i2cp.leaseSetSecret/blinding secret, not the auth key.
-	uint8_t GetI2CPHostReplyResultForBlinding (uint8_t authType, bool requiresAuthKey, bool hasUsableAuthKey,
-		bool requiresSecret, bool hasUsableSecret);
+	uint8_t GetI2CPHostReplyResultForBlinding (
+		uint8_t authType, bool requiresAuthKey, bool hasUsableAuthKey, bool requiresSecret, bool hasUsableSecret);
 
 	// Builds a complete HOST REPLY payload (without the I2CP header). A
 	// result other than success never carries an identity, and an identity
@@ -330,8 +330,7 @@ namespace client
 		size_t identityLen = 0;
 	};
 	/// Pure HOST LOOKUP type 0..4 parse and exact-length validation.
-	I2CPHostLookupParse ParseI2CPHostLookupMessage (
-		const uint8_t * buf, size_t len, I2CPHostLookupRequest & request);
+	I2CPHostLookupParse ParseI2CPHostLookupMessage (const uint8_t * buf, size_t len, I2CPHostLookupRequest & request);
 	/// Java LookupDestJob deadline: zero selects the 15 s default;
 	/// explicit values above 1.5 s subtract 500 ms so the reply precedes
 	/// the client timeout.
@@ -358,12 +357,12 @@ namespace client
 		inline static constexpr uint64_t MinimumTimeout = 8ull * 1000;
 		inline static constexpr uint64_t MaximumTimeout = 90ull * 1000;
 		Clock::time_point limit = Clock::time_point::max ();
-		i2p::garlic::GarlicDeliveryOptions delivery {};
+		i2p::garlic::GarlicDeliveryOptions delivery { };
 
-		static constexpr std::array<uint16_t, 16> TagCounts {
-			0, 2, 4, 6, 8, 12, 16, 24, 32, 40, 51, 64, 80, 100, 125, 160 };
-		static constexpr std::array<uint16_t, 16> TagThresholds {
-			0, 2, 3, 6, 9, 14, 20, 27, 35, 45, 57, 72, 92, 117, 147, 192 };
+		static constexpr std::array<uint16_t, 16> TagCounts { 0, 2, 4, 6, 8, 12, 16, 24, 32, 40, 51, 64, 80, 100, 125,
+			160 };
+		static constexpr std::array<uint16_t, 16> TagThresholds { 0, 2, 3, 6, 9, 14, 20, 27, 35, 45, 57, 72, 92, 117,
+			147, 192 };
 
 		/// Java SendMessageOptions uses independent code tables.
 		/// Reliability is session-scoped here. Ignore other bits.
@@ -372,8 +371,8 @@ namespace client
 			return { TagCounts[flags & 15], TagThresholds[(flags >> 4) & 15], !(flags & 0x0100) };
 		}
 
-		static I2CPSendPolicy FromEpoch (uint64_t expiration, uint64_t epoch, Clock::time_point admitted,
-			uint16_t flags = 0)
+		static I2CPSendPolicy FromEpoch (
+			uint64_t expiration, uint64_t epoch, Clock::time_point admitted, uint16_t flags = 0)
 		{
 			using std::chrono::milliseconds;
 			const auto options = Decode (flags);
@@ -391,7 +390,7 @@ namespace client
 			if (remaining < MinimumTimeout) remaining = MinimumTimeout;
 			if (remaining > MaximumTimeout) remaining = MaximumTimeout;
 			const auto last = Clock::time_point::max () - Clock::duration (1);
-			const auto base = admitted > Clock::time_point {} ? admitted : Clock::time_point {};
+			const auto base = admitted > Clock::time_point { } ? admitted : Clock::time_point { };
 			const auto room = std::chrono::duration_cast<milliseconds> (last - base).count ();
 			if (room < 0 || static_cast<uint64_t> (room) < remaining) return { last, options };
 			return { base + milliseconds (static_cast<milliseconds::rep> (remaining)), options };
@@ -541,8 +540,7 @@ namespace client
 		// entry is replaced atomically after validation; on failure the
 		// previous key map is left unchanged. Keys must be non-null, valid
 		// prepared objects with distinct types.
-		bool InstallEncryptionPrivateKeys (
-			const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> & keys);
+		bool InstallEncryptionPrivateKeys (const std::vector<std::shared_ptr<i2p::crypto::LocalEncryptionKey>> & keys);
 		// Called from I2CPSession. Nonzero expiration is the validated
 		// lease-set expiry in milliseconds; zero keeps the requested lease
 		// time. Updates are marshalled to the destination service when it
@@ -551,8 +549,7 @@ namespace client
 		// request exactly once. Zero is only a direct/untracked client
 		// publication while no request is pending; stale or repeated
 		// generations never overwrite the active request or installed set.
-		void LeaseSetCreated (
-			const uint8_t * buf, size_t len, uint64_t expiration = 0, uint64_t requestGeneration = 0);
+		void LeaseSetCreated (const uint8_t * buf, size_t len, uint64_t expiration = 0, uint64_t requestGeneration = 0);
 		void LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration = 0,
 			uint64_t requestGeneration = 0);
 		/// Decrypt and authenticate an encrypted LeaseSet2 for this
@@ -563,9 +560,9 @@ namespace client
 		/// outcome for nonzero nonce while its owner remains active.
 		/// Supply an empty vector or a 32-byte DH key or PSK. This
 		/// call scrubs its copy. Callers own any retained copies.
-		void SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
-			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr,
-			std::vector<uint8_t> secret = { }, I2CPSendPolicy policy = {});
+		void SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
+			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr, std::vector<uint8_t> secret = { },
+			I2CPSendPolicy policy = { });
 		/// Reserve one bounded pending-delivery token for @a nonce. Returns
 		/// false with a typed refusal when the policy is expired, the table
 		/// is full, or the same nonce is already unsettled in this owner
@@ -656,23 +653,21 @@ namespace client
 			uint32_t nonce = 0;
 			uint16_t sessionID = 0xFFFF;
 			uint64_t generation = 0;
-			I2CPSendPolicy::Clock::time_point deadline {};
+			I2CPSendPolicy::Clock::time_point deadline { };
 			bool sent = false;
 		};
-		LookupCompletion MakeSendCompletion (std::shared_ptr<I2NPMessage> msg,
-			const i2p::data::IdentHash & ident, uint32_t nonce, I2CPSendPolicy policy = {},
-			uint32_t deliveryToken = 0);
-		void SendMsgToTracked (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
-			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded,
-			SecureBytes && secret, I2CPSendPolicy policy, uint32_t deliveryToken);
-		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg,
-			std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy,
-			uint32_t deliveryToken = 0);
+		LookupCompletion MakeSendCompletion (std::shared_ptr<I2NPMessage> msg, const i2p::data::IdentHash & ident,
+			uint32_t nonce, I2CPSendPolicy policy = { }, uint32_t deliveryToken = 0);
+		void SendMsgToTracked (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
+			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, SecureBytes && secret, I2CPSendPolicy policy,
+			uint32_t deliveryToken);
+		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote,
+			I2CPSendPolicy policy, uint32_t deliveryToken = 0);
 		I2CPMessageStatus SendMsgTracked (const uint8_t * payload, size_t len,
 			std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy,
 			uint32_t deliveryToken);
 		bool SendMsg (std::shared_ptr<I2NPMessage> garlic, std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel,
-			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendPolicy policy = {});
+			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendPolicy policy = { });
 		std::optional<I2CPMessageStatus> CheckLocalSendFailure (bool requireAcknowledgement) const;
 		std::optional<I2CPMessageStatus> CheckRemoteLeaseSetFailure (
 			const i2p::data::LeaseSet & leaseSet, const i2p::data::IdentHash & expected);
@@ -685,16 +680,14 @@ namespace client
 		void ClearDeliveryState ();
 
 		void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels);
-		static bool ParseLeaseSetLeases (
-			const i2p::data::LocalLeaseSet & leaseSet, LeaseSetLeaseSnapshot & snapshot);
-		static bool AreSameRequestedLeases (
-			const LeaseSetLeaseSnapshot & first, const LeaseSetLeaseSnapshot & second);
-		static uint64_t ComputeLeaseSetRequestEndTime (bool isLeaseSet2, uint64_t requestedEarliest,
-			uint64_t currentEarliest, uint64_t nowMilliseconds);
+		static bool ParseLeaseSetLeases (const i2p::data::LocalLeaseSet & leaseSet, LeaseSetLeaseSnapshot & snapshot);
+		static bool AreSameRequestedLeases (const LeaseSetLeaseSnapshot & first, const LeaseSetLeaseSnapshot & second);
+		static uint64_t ComputeLeaseSetRequestEndTime (
+			bool isLeaseSet2, uint64_t requestedEarliest, uint64_t currentEarliest, uint64_t nowMilliseconds);
 		// Applies the fudge to every lease and returns the shared
 		// endTime computed once from the original earliest date.
-		static uint64_t ApplyLeaseSetRequestFudge (bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot,
-			uint64_t currentEarliest, uint64_t nowMilliseconds);
+		static uint64_t ApplyLeaseSetRequestFudge (
+			bool isLeaseSet2, LeaseSetLeaseSnapshot & snapshot, uint64_t currentEarliest, uint64_t nowMilliseconds);
 		static std::chrono::seconds GetLeaseSetRetryDelay (uint32_t consecutiveFailures);
 		uint64_t GetActiveLeaseSetRequestGeneration () const;
 		bool AcquireLeaseSetCompletion (uint64_t requestGeneration, uint64_t & fallbackExpiration);
@@ -825,10 +818,7 @@ namespace client
 		void AssignSessionID (uint16_t sessionID) { m_SessionID.store (sessionID); };
 		/// Pin the destination while a server snapshot is inspected.
 		/// A session being retired may already have detached it.
-		std::shared_ptr<const I2CPDestination> GetDestination () const
-		{
-			return PinDestination ();
-		}
+		std::shared_ptr<const I2CPDestination> GetDestination () const { return PinDestination (); }
 
 		// called from I2CPDestination
 		/// Queue one I2CP message to the client.
@@ -946,7 +936,7 @@ namespace client
 		// No session ID is reissued after DESTROY on this connection.
 		struct ConnectionSessions
 		{
-			std::array<std::shared_ptr<I2CPSession>, I2CP_MAX_SUBSESSIONS> children {};
+			std::array<std::shared_ptr<I2CPSession>, I2CP_MAX_SUBSESSIONS> children { };
 			std::bitset<65536> assigned;
 		};
 		std::unique_ptr<ConnectionSessions> m_Sessions;
@@ -1000,7 +990,7 @@ namespace client
 		// The first fully handled message ends the handshake; afterwards an
 		// idle connection is legal and header waits are not timed out.
 		bool m_HandshakeComplete = false;
-		std::chrono::steady_clock::time_point m_HandshakeDeadline {};
+		std::chrono::steady_clock::time_point m_HandshakeDeadline { };
 		uint64_t m_ReadGeneration = 0;
 		boost::asio::steady_timer m_ReadTimer;
 		// Set when a terminal reply must reach the client before the socket

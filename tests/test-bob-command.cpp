@@ -97,7 +97,8 @@ int main ()
 		{
 			BOBCommandLineReader nearLimit;
 			const std::string prefix (3500, 'p');
-			Check (nearLimit.Feed (prefix) == BOBCommandLineReader::Result::Incomplete, "near-limit prefix is incomplete");
+			Check (
+				nearLimit.Feed (prefix) == BOBCommandLineReader::Result::Incomplete, "near-limit prefix is incomplete");
 			const std::string nextLine = "next:" + std::string (1000, 'n');
 			const std::string read = "end\n" + nextLine + "\n";
 			Check (read.size () <= BOB_COMMAND_BUFFER_SIZE, "boundary fixture fits one read");
@@ -105,7 +106,8 @@ int main ()
 			Check (nearLimit.TakeLine () == prefix + "end", "near-limit line content is intact");
 			Check (nearLimit.HasCompleteLine (), "trailing next line is preserved");
 			Check (nearLimit.TakeLine () == nextLine, "trailing next line content is intact");
-			Check (!nearLimit.HasCompleteLine () && nearLimit.GetPendingSize () == 0, "boundary fixture drains cleanly");
+			Check (
+				!nearLimit.HasCompleteLine () && nearLimit.GetPendingSize () == 0, "boundary fixture drains cleanly");
 		}
 		{
 			BOBCommandLineReader splitTail;

@@ -45,10 +45,7 @@ namespace i2p::stream
 {
 struct StreamReceiveTestAccess
 {
-	static void Restore (Stream & stream, const uint8_t * data, size_t len)
-	{
-		stream.PushBackReceived (data, len);
-	}
+	static void Restore (Stream & stream, const uint8_t * data, size_t len) { stream.PushBackReceived (data, len); }
 	static void SetIdentity (Stream & stream, std::shared_ptr<const i2p::data::IdentityEx> identity)
 	{
 		stream.m_RemoteIdentity = std::move (identity);
@@ -124,10 +121,7 @@ struct SAMDatagramTestAccess
 		return socket.m_ArmedAcceptorToken;
 	}
 
-	static bool HasArmedDestination (const SAMSocket & socket)
-	{
-		return !socket.m_ArmedAcceptorDestination.expired ();
-	}
+	static bool HasArmedDestination (const SAMSocket & socket) { return !socket.m_ArmedAcceptorDestination.expired (); }
 
 	static void SetArmedAcceptor (SAMSocket & socket,
 		const std::shared_ptr<i2p::stream::StreamingDestination> & destination,
@@ -145,10 +139,7 @@ struct SAMDatagramTestAccess
 
 	static void CallI2PReceive (SAMSocket & socket) { socket.I2PReceive (); }
 
-	static void ForwardDirect (SAMSocket & socket, std::string_view params)
-	{
-		socket.ProcessStreamForward (params);
-	}
+	static void ForwardDirect (SAMSocket & socket, std::string_view params) { socket.ProcessStreamForward (params); }
 };
 }
 
@@ -199,7 +190,7 @@ struct SamTestClient
 				return line;
 			}
 			assert (std::chrono::steady_clock::now () < deadline);
-			std::array<char, 512> bytes {};
+			std::array<char, 512> bytes { };
 			boost::system::error_code ec;
 			const auto size = socket.read_some (boost::asio::buffer (bytes), ec);
 			if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again)
@@ -226,8 +217,7 @@ struct SamTestClient
 	}
 };
 
-template <typename F>
-void RunOnService (boost::asio::io_context & service, F && fn)
+template <typename F> void RunOnService (boost::asio::io_context & service, F && fn)
 {
 	auto done = std::make_shared<std::promise<void>> ();
 	auto future = done->get_future ();
@@ -240,8 +230,7 @@ void RunOnService (boost::asio::io_context & service, F && fn)
 	assert (future.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
 }
 
-template <typename F>
-void RunOnSAMService (SAMBridge & bridge, F && fn)
+template <typename F> void RunOnSAMService (SAMBridge & bridge, F && fn)
 {
 	RunOnService (bridge.GetService (), std::forward<F> (fn));
 }
@@ -249,7 +238,7 @@ void RunOnSAMService (SAMBridge & bridge, F && fn)
 std::string Verifier (const std::string & prefix, const std::string & token)
 {
 	const auto text = prefix + token;
-	std::array<unsigned char, 32> hash {};
+	std::array<unsigned char, 32> hash { };
 	assert (SHA256 (reinterpret_cast<const unsigned char *> (text.data ()), text.size (), hash.data ()));
 	std::string record = prefix;
 	constexpr char hex[] = "0123456789abcdef";
@@ -267,8 +256,14 @@ void TestListenerTLS ()
 	using Service = LocalClientAuth::Service;
 	auto rejected = [] (auto create)
 	{
-		try { create (); }
-		catch (const std::invalid_argument &) { return true; }
+		try
+		{
+			create ();
+		}
+		catch (const std::invalid_argument &)
+		{
+			return true;
+		}
 		return false;
 	};
 	assert (rejected ([] { SAMBridge bridge ("0.0.0.0", 0, 0, true); }));
@@ -309,12 +304,16 @@ void TestListenerTLS ()
 		return std::string_view (data, static_cast<size_t> (length));
 	};
 	auto identity = [&] (Service service)
-	{
-		return std::make_shared<LocalClientTLS> (service, pem (chain.get ()), pem (secret.get ()));
-	};
+	{ return std::make_shared<LocalClientTLS> (service, pem (chain.get ()), pem (secret.get ())); };
 	bool invalid = false;
-	try { LocalClientTLS bad (Service::SAM, pem (chain.get ()), "invalid"); }
-	catch (const std::runtime_error &) { invalid = true; }
+	try
+	{
+		LocalClientTLS bad (Service::SAM, pem (chain.get ()), "invalid");
+	}
+	catch (const std::runtime_error &)
+	{
+		invalid = true;
+	}
 	assert (invalid);
 
 	auto samTLS = identity (Service::SAM);
@@ -350,8 +349,8 @@ void TestListenerTLS ()
 		const auto observed = credentials->Certificate ();
 		assert (observed.current && observed.expiresSoon && observed.fingerprint.size () == 64);
 		assert (observed.fingerprint == i2p::data::TrustEntry::Observe (cert.get ()).fingerprint);
-		auto listener = std::make_shared<I2PClientTunnel> ("tls", local->GetIdentHash ().ToBase32 () + ".b32.i2p",
-			"127.0.0.1", 0, local, 80);
+		auto listener = std::make_shared<I2PClientTunnel> (
+			"tls", local->GetIdentHash ().ToBase32 () + ".b32.i2p", "127.0.0.1", 0, local, 80);
 		listener->SetConnectTimeout (60);
 		listener->SetListenerTLS (credentials);
 		listener->Start ();
@@ -360,8 +359,7 @@ void TestListenerTLS ()
 		auto await = [&] (auto ready, int seconds)
 		{
 			const auto end = std::chrono::steady_clock::now () + std::chrono::seconds (seconds);
-			while (!ready () && std::chrono::steady_clock::now () < end)
-				reactor.run_one_until (end);
+			while (!ready () && std::chrono::steady_clock::now () < end) reactor.run_one_until (end);
 			assert (ready ());
 		};
 		{
@@ -380,11 +378,12 @@ void TestListenerTLS ()
 		ssl::stream<ip::tcp::socket> client (reactor, trust);
 		client.next_layer ().connect (endpoint);
 		bool negotiated = false;
-		client.async_handshake (ssl::stream_base::client, [&] (auto ec)
-		{
-			assert (!ec);
-			negotiated = true;
-		});
+		client.async_handshake (ssl::stream_base::client,
+			[&] (auto ec)
+			{
+				assert (!ec);
+				negotiated = true;
+			});
 		await ([&] { return negotiated; }, 5);
 
 		// Hold the established handler through rotation. Only a
@@ -399,11 +398,18 @@ void TestListenerTLS ()
 		std::unique_ptr<BIO, decltype (&BIO_free)> nextChain (BIO_new (BIO_s_mem ()), BIO_free);
 		std::unique_ptr<BIO, decltype (&BIO_free)> nextSecret (BIO_new (BIO_s_mem ()), BIO_free);
 		assert (nextChain && PEM_write_bio_X509 (nextChain.get (), nextLeaf.get ()) == 1);
-		assert (nextSecret && PEM_write_bio_PrivateKey (
-			nextSecret.get (), nextKey.get (), nullptr, nullptr, 0, nullptr, nullptr) == 1);
+		assert (nextSecret
+			&& PEM_write_bio_PrivateKey (nextSecret.get (), nextKey.get (), nullptr, nullptr, 0, nullptr, nullptr)
+				== 1);
 		bool mismatch = false;
-		try { (void)TunnelListenerTLS (pem (nextChain.get ()), pem (secret.get ())); }
-		catch (const std::runtime_error &) { mismatch = true; }
+		try
+		{
+			(void)TunnelListenerTLS (pem (nextChain.get ()), pem (secret.get ()));
+		}
+		catch (const std::runtime_error &)
+		{
+			mismatch = true;
+		}
 		assert (mismatch && listener->ListenerTLS () == credentials);
 		auto next = std::make_shared<TunnelListenerTLS> (pem (nextChain.get ()), pem (nextSecret.get ()));
 		assert (next->ChainStamp () != credentials->ChainStamp ());
@@ -419,11 +425,12 @@ void TestListenerTLS ()
 		ssl::stream<ip::tcp::socket> renewed (reactor, nextTrust);
 		renewed.next_layer ().connect (endpoint);
 		bool newHandshake = false;
-		renewed.async_handshake (ssl::stream_base::client, [&] (auto ec)
-		{
-			assert (!ec);
-			newHandshake = true;
-		});
+		renewed.async_handshake (ssl::stream_base::client,
+			[&] (auto ec)
+			{
+				assert (!ec);
+				newHandshake = true;
+			});
 		await ([&] { return newHandshake; }, 5);
 		assert (!original.expired () && listener->GetNumHandlers () == 2);
 		ip::tcp::socket pending (reactor);
@@ -443,19 +450,22 @@ void TestListenerTLS ()
 		client.next_layer ().connect (ep);
 		std::string reply (expected, '\0');
 		bool received = false;
-		client.async_handshake (ssl::stream_base::client, [&] (auto ec)
-		{
-			assert (!ec);
-			async_write (client, buffer (request.data (), request.size ()), [&] (auto sent, size_t)
+		client.async_handshake (ssl::stream_base::client,
+			[&] (auto ec)
 			{
-				assert (!sent);
-				async_read (client, buffer (reply), [&] (auto readError, size_t size)
-				{
-					assert (!readError && size == expected);
-					received = true;
-				});
+				assert (!ec);
+				async_write (client, buffer (request.data (), request.size ()),
+					[&] (auto sent, size_t)
+					{
+						assert (!sent);
+						async_read (client, buffer (reply),
+							[&] (auto readError, size_t size)
+							{
+								assert (!readError && size == expected);
+								received = true;
+							});
+					});
 			});
-		});
 		io.run_for (std::chrono::seconds (10));
 		assert (received);
 		return reply;
@@ -479,12 +489,10 @@ void TestListenerTLS ()
 	assert (bridge.GetControlConnectionCount ());
 	bridge.Stop ();
 	assert (!bridge.GetControlConnectionCount ());
-	std::array<char, 1> trailing {};
+	std::array<char, 1> trailing { };
 	bool closed = false;
 	partial.async_read_some (buffer (trailing), [&] (const boost::system::error_code & ec, size_t count)
-	{
-		closed = !count && (ec == error::eof || ec == error::connection_reset || ec == error::connection_aborted);
-	});
+		{ closed = !count && (ec == error::eof || ec == error::connection_reset || ec == error::connection_aborted); });
 	io.run_for (std::chrono::seconds (5));
 	assert (closed);
 }
@@ -509,8 +517,14 @@ void TestSAMRotation ()
 	assert (bridge.AccountRevision () == 1 && bridge.AccountCount () == 2);
 	assert (policy->Verify ("one", oldToken) == session->principal && policy->Verify ("two", otherToken) == 2);
 	bool refused = false;
-	try { Access::Replace (bridge, second + second); }
-	catch (const std::runtime_error &) { refused = true; }
+	try
+	{
+		Access::Replace (bridge, second + second);
+	}
+	catch (const std::runtime_error &)
+	{
+		refused = true;
+	}
 	assert (refused && bridge.AccountRevision () == 1);
 	assert (bridge.FindSession ("test", session->principal) == session);
 	assert (Access::Replace (bridge, second + Verifier ("sam:one:", freshToken)));
@@ -533,8 +547,8 @@ void TestSAMAuth ()
 {
 	const std::string token (64, 'b');
 	auto first = Verifier ("sam:one:", token);
-	auto policy = std::make_shared<LocalClientAuth> (LocalClientAuth::Service::SAM,
-		first + Verifier ("sam:two:", std::string (64, 'c')));
+	auto policy = std::make_shared<LocalClientAuth> (
+		LocalClientAuth::Service::SAM, first + Verifier ("sam:two:", std::string (64, 'c')));
 	assert (policy->Verify ("one", token) == 1 && !policy->Verify ("two", token));
 	assert (policy->Verify ("two", std::string (64, 'c')) == 2);
 	auto wrongDomain = LocalClientAuth (LocalClientAuth::Service::I2CP, "i2cp:" + first.substr (4));
@@ -561,7 +575,7 @@ void TestSAMAuth ()
 		for (;;)
 		{
 			assert (std::chrono::steady_clock::now () < deadline);
-			std::array<char, 256> bytes {};
+			std::array<char, 256> bytes { };
 			boost::system::error_code ec;
 			auto size = socket.read_some (boost::asio::buffer (bytes), ec);
 			if (ec == boost::asio::error::eof || ec == boost::asio::error::connection_reset) break;
@@ -583,7 +597,7 @@ void TestSAMAuth ()
 	handshake ("HELLO VERSION USER=one PASSWORD=" + token + "\nHELLO VERSION\nPING\n", true);
 	bridge.Stop ();
 	assert (bridge.GetAuthenticationFailures () == 4);
-	for (unsigned i = 0; i < LocalClientAuth::MaxFailures; ++i) assert (!policy->Verify ("one", {}));
+	for (unsigned i = 0; i < LocalClientAuth::MaxFailures; ++i) assert (!policy->Verify ("one", { }));
 	assert (!policy->Verify ("one", token));
 }
 
@@ -602,8 +616,7 @@ void TestSAMUnknownCommands ()
 		assert (connected.front ()->GetConnectedPeer () == client.socket.local_endpoint ());
 		client.Write ("bogus op DESTINATION=privatekeymaterial PASSWORD=hunter2\nPING\n");
 		const auto first = client.ReadLine ();
-		assert (first
-			== "BOGUS STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
+		assert (first == "BOGUS STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
 		assert (first.find ("privatekeymaterial") == std::string::npos);
 		assert (first.find ("PASSWORD") == std::string::npos);
 		assert (first.find ("hunter2") == std::string::npos);
@@ -673,24 +686,21 @@ void TestSAMControlErrors ()
 		// Duplicate or malformed parameters answer with a fixed error and
 		// close the control connection without echoing the operands.
 		client.Write ("NAMING LOOKUP NAME=one NAME=two\n");
-		assert (client.ReadLine ()
-			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Duplicate parameter\"\n");
+		assert (client.ReadLine () == "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Duplicate parameter\"\n");
 	}
 	{
 		io_context io;
 		SamTestClient client (io, endpoint);
 		client.Handshake ();
 		client.Write ("NAMING LOOKUP NAME=\"unterminated\n");
-		assert (client.ReadLine ()
-			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Malformed parameter\"\n");
+		assert (client.ReadLine () == "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Malformed parameter\"\n");
 	}
 	{
 		io_context io;
 		SamTestClient client (io, endpoint);
 		client.Handshake ();
 		client.Write ("NAMING LOOKUP\n");
-		assert (client.ReadLine ()
-			== "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=\"\" MESSAGE=\"Must specify NAME\"\n");
+		assert (client.ReadLine () == "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=\"\" MESSAGE=\"Must specify NAME\"\n");
 		client.Write ("NAMING LOOKUP NAME=ME\n");
 		assert (client.ReadLine ()
 			== "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=\"\" "
@@ -719,8 +729,8 @@ void TestSAMStreamDirection ()
 
 	auto makeKeys = []
 	{
-		return i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-			i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		return i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	};
 	auto createSession = [&] (const std::string & id, const std::string & destination, SAMStreamDirection direction)
 	{
@@ -751,7 +761,8 @@ void TestSAMStreamDirection ()
 	// destination is created with publishing disabled.
 	{
 		const auto keys = makeKeys ();
-		auto session = createSession ("create-session", keys.ToBase64 (), SAMStreamDirection::eSAMStreamDirectionCreate);
+		auto session
+			= createSession ("create-session", keys.ToBase64 (), SAMStreamDirection::eSAMStreamDirectionCreate);
 		assert (session);
 		assert (session->Direction == SAMStreamDirection::eSAMStreamDirectionCreate);
 		const auto dest = session->GetLocalDestination ();
@@ -787,7 +798,8 @@ void TestSAMStreamDirection ()
 	// allowed, and the destination remains publishable.
 	{
 		const auto keys = makeKeys ();
-		auto session = createSession ("receive-session", keys.ToBase64 (), SAMStreamDirection::eSAMStreamDirectionReceive);
+		auto session
+			= createSession ("receive-session", keys.ToBase64 (), SAMStreamDirection::eSAMStreamDirectionReceive);
 		assert (session);
 		assert (session->Direction == SAMStreamDirection::eSAMStreamDirectionReceive);
 		const auto dest = session->GetLocalDestination ();
@@ -842,22 +854,19 @@ void TestSAMStreamDirection ()
 		{
 			i2p::util::Mapping params;
 			auto publicKeys = i2p::data::PrivateKeys::CreateRandomKeys (
-				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 			auto publicFirst = bridge.CreateSession ("share-public", SAMSessionType::eSAMSessionTypeStream,
 				publicKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (publicFirst);
 			auto publicDest = (*publicFirst)->GetLocalDestination ();
 			assert (publicDest && publicDest->IsPublic ());
-			auto publicConflict = bridge.CreateSession ("share-public-create",
-				SAMSessionType::eSAMSessionTypeStream, publicKeys.ToBase64 (), params, 0,
-				SAMStreamDirection::eSAMStreamDirectionCreate);
+			auto publicConflict = bridge.CreateSession ("share-public-create", SAMSessionType::eSAMSessionTypeStream,
+				publicKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionCreate);
 			assert (!publicConflict);
 			assert (publicConflict.error () == SAMSessionCreateError::DirectionConflict);
 			assert (publicDest->IsPublic ());
-			auto publicReceive = bridge.CreateSession ("share-public-receive",
-				SAMSessionType::eSAMSessionTypeStream, publicKeys.ToBase64 (), params, 0,
-				SAMStreamDirection::eSAMStreamDirectionReceive);
+			auto publicReceive = bridge.CreateSession ("share-public-receive", SAMSessionType::eSAMSessionTypeStream,
+				publicKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionReceive);
 			assert (publicReceive);
 			assert ((*publicReceive)->Direction == SAMStreamDirection::eSAMStreamDirectionReceive);
 			assert (publicDest->IsPublic ());
@@ -867,22 +876,19 @@ void TestSAMStreamDirection ()
 			context.DeleteLocalDestination (publicDest);
 
 			auto createKeys = i2p::data::PrivateKeys::CreateRandomKeys (
-				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 			auto createFirst = bridge.CreateSession ("share-create", SAMSessionType::eSAMSessionTypeStream,
 				createKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionCreate);
 			assert (createFirst);
 			auto createDest = (*createFirst)->GetLocalDestination ();
 			assert (createDest && !createDest->IsPublic ());
-			auto createConflict = bridge.CreateSession ("share-create-both",
-				SAMSessionType::eSAMSessionTypeStream, createKeys.ToBase64 (), params, 0,
-				SAMStreamDirection::eSAMStreamDirectionBoth);
+			auto createConflict = bridge.CreateSession ("share-create-both", SAMSessionType::eSAMSessionTypeStream,
+				createKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (!createConflict);
 			assert (createConflict.error () == SAMSessionCreateError::DirectionConflict);
 			assert (!createDest->IsPublic ());
-			auto createSecond = bridge.CreateSession ("share-create-2",
-				SAMSessionType::eSAMSessionTypeStream, createKeys.ToBase64 (), params, 0,
-				SAMStreamDirection::eSAMStreamDirectionCreate);
+			auto createSecond = bridge.CreateSession ("share-create-2", SAMSessionType::eSAMSessionTypeStream,
+				createKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionCreate);
 			assert (createSecond);
 			assert (!createDest->IsPublic ());
 			bridge.CloseSession ("share-create");
@@ -950,11 +956,10 @@ void TestSAMAcceptorRefresh ()
 		[&bridge, &session] ()
 		{
 			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
-				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 			i2p::util::Mapping params;
-			auto created = bridge.CreateSession ("refresh", SAMSessionType::eSAMSessionTypeStream,
-				keys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			auto created = bridge.CreateSession ("refresh", SAMSessionType::eSAMSessionTypeStream, keys.ToBase64 (),
+				params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (created);
 			session = *created;
 		});
@@ -998,13 +1003,17 @@ void TestSAMAcceptorRefresh ()
 		RunOnSAMService (bridge,
 			[&queued, &streaming, &rearmed] ()
 			{
-				rearmed = queued && Access::ArmedToken (*queued) != 0
-					&& streaming->GetNumArmedAcceptorsForTesting () == 1;
+				rearmed
+					= queued && Access::ArmedToken (*queued) != 0 && streaming->GetNumArmedAcceptorsForTesting () == 1;
 			});
 		if (!rearmed) std::this_thread::sleep_for (std::chrono::milliseconds (5));
 	}
 	assert (rearmed);
-	RunOnSAMService (bridge, [&queued] () { if (queued) queued->Terminate (nullptr); });
+	RunOnSAMService (bridge,
+		[&queued] ()
+		{
+			if (queued) queued->Terminate (nullptr);
+		});
 
 	// A consumed callback whose stale token happens to equal a
 	// persistent successor must not revoke that successor during
@@ -1015,8 +1024,8 @@ void TestSAMAcceptorRefresh ()
 			auto destination = session->GetLocalDestination ();
 			assert (destination);
 			auto successorDestination = std::make_shared<i2p::stream::StreamingDestination> (destination);
-			auto successorToken = successorDestination->SetAcceptorWithToken (
-				[] (std::shared_ptr<i2p::stream::Stream>) {});
+			auto successorToken
+				= successorDestination->SetAcceptorWithToken ([] (std::shared_ptr<i2p::stream::Stream>) { });
 			assert (successorToken != 0);
 			auto stale = std::make_shared<SAMSocket> (bridge);
 			Access::ConfigureAcceptor (*stale, "refresh", 78);
@@ -1053,29 +1062,25 @@ void TestSAMForwardRejectsBusySocket ()
 		[&bridge, &target] ()
 		{
 			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
-				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 			i2p::util::Mapping params;
-			auto created = bridge.CreateSession ("target", SAMSessionType::eSAMSessionTypeStream,
-				keys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			auto created = bridge.CreateSession ("target", SAMSessionType::eSAMSessionTypeStream, keys.ToBase64 (),
+				params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (created);
 			target = *created;
 		});
 	auto socket = std::make_shared<SAMSocket> (bridge);
 	Access::OpenSocket (*socket);
 	Access::ConfigureSession (*socket, "source");
-	RunOnSAMService (bridge, [&socket] ()
-		{
-			SAMDatagramTestAccess::ForwardDirect (*socket, "ID=target PORT=1234 HOST=127.0.0.1");
-		});
+	RunOnSAMService (
+		bridge, [&socket] () { SAMDatagramTestAccess::ForwardDirect (*socket, "ID=target PORT=1234 HOST=127.0.0.1"); });
 	// STREAM FORWARD on the session's own control socket is rejected before
 	// it can steal the ID or arm an acceptor on the target. The async
 	// error reply also closes the unconnected socket, so accept either
 	// Session or Terminated here and await the deterministic close below.
 	SAMSocketType observed = SAMSocketType::eSAMSocketTypeUnknown;
 	RunOnSAMService (bridge, [&socket, &observed] () { observed = socket->GetSocketType (); });
-	assert (observed == SAMSocketType::eSAMSocketTypeSession
-		|| observed == SAMSocketType::eSAMSocketTypeTerminated);
+	assert (observed == SAMSocketType::eSAMSocketTypeSession || observed == SAMSocketType::eSAMSocketTypeTerminated);
 	assert (observed != SAMSocketType::eSAMSocketTypeForward);
 	assert (!target->IsForwarding (target->ListenPort));
 	bool terminated = false;
@@ -1083,16 +1088,13 @@ void TestSAMForwardRejectsBusySocket ()
 	while (!terminated && std::chrono::steady_clock::now () < deadline)
 	{
 		RunOnSAMService (bridge, [&socket, &terminated] ()
-			{
-				terminated = socket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated;
-			});
+			{ terminated = socket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated; });
 		if (!terminated) std::this_thread::sleep_for (std::chrono::milliseconds (5));
 	}
 	RunOnSAMService (bridge,
 		[&socket] ()
 		{
-			if (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeTerminated)
-				socket->Terminate (nullptr);
+			if (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeTerminated) socket->Terminate (nullptr);
 		});
 	assert (terminated);
 	RunOnSAMService (bridge,
@@ -1108,10 +1110,7 @@ void TestSAMForwardRejectsBusySocket ()
 void TestSAMForwardOptions ()
 {
 	using namespace boost::asio;
-	auto ssl = [] (const char * params)
-	{
-		return ResolveSAMStreamForwardSSL (ParseSAMParams (params).values);
-	};
+	auto ssl = [] (const char * params) { return ResolveSAMStreamForwardSSL (ParseSAMParams (params).values); };
 	// SSL follows the SILENT boolean grammar: bare/true are true, false
 	// and malformed values stay false (Java Boolean.parseBoolean).
 	assert (!ssl ("ID=target PORT=1"));
@@ -1147,11 +1146,10 @@ void TestSAMForwardOptions ()
 		[&bridge, &target] ()
 		{
 			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
-				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
-				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 			i2p::util::Mapping params;
-			auto created = bridge.CreateSession ("target", SAMSessionType::eSAMSessionTypeStream,
-				keys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			auto created = bridge.CreateSession ("target", SAMSessionType::eSAMSessionTypeStream, keys.ToBase64 (),
+				params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (created);
 			target = *created;
 		});
@@ -1179,8 +1177,7 @@ void TestSAMForwardOptions ()
 		plain.bind (ip::tcp::endpoint (ip::address_v4::loopback (), 0));
 		plain.listen ();
 		const auto port = plain.local_endpoint ().port ();
-		const auto reply = forwardRequest (
-			"PORT=" + std::to_string (port) + " HOST=127.0.0.1 SSL=true");
+		const auto reply = forwardRequest ("PORT=" + std::to_string (port) + " HOST=127.0.0.1 SSL=true");
 		assert (reply == "STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"SSL forwarding is not supported\"\n");
 		assert (!forwarding ());
 		boost::system::error_code ec;
@@ -1244,8 +1241,8 @@ void TestSAMMultiThreadStream ()
 		[&bridge, &session, &keys] ()
 		{
 			i2p::util::Mapping params;
-			auto created = bridge.CreateSession ("sam-mt-stream", SAMSessionType::eSAMSessionTypeStream, keys.ToBase64 (),
-				params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			auto created = bridge.CreateSession ("sam-mt-stream", SAMSessionType::eSAMSessionTypeStream,
+				keys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
 			assert (created);
 			session = *created;
 		});
@@ -1364,7 +1361,7 @@ void TestSAMMultiThreadStream ()
 	auto readDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
 	while (received.size () < payload.size () && std::chrono::steady_clock::now () < readDeadline)
 	{
-		std::array<uint8_t, 64> buffer {};
+		std::array<uint8_t, 64> buffer { };
 		boost::system::error_code ec;
 		const auto n = peer.read_some (boost::asio::buffer (buffer), ec);
 		if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again)
@@ -1385,7 +1382,8 @@ void TestSAMMultiThreadStream ()
 	auto terminateDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
 	while (!terminated && std::chrono::steady_clock::now () < terminateDeadline)
 	{
-		RunOnSAMService (bridge, [&] () { terminated = socket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated; });
+		RunOnSAMService (
+			bridge, [&] () { terminated = socket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated; });
 		if (!terminated) std::this_thread::sleep_for (std::chrono::milliseconds (5));
 	}
 	assert (terminated);
@@ -1463,7 +1461,7 @@ void TestSAMMultiThreadStream ()
 	auto lateDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
 	while (!lateClosed && std::chrono::steady_clock::now () < lateDeadline)
 	{
-		std::array<uint8_t, 32> buffer {};
+		std::array<uint8_t, 32> buffer { };
 		boost::system::error_code ec;
 		const auto n = latePeer.read_some (boost::asio::buffer (buffer), ec);
 		if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again)
@@ -1496,7 +1494,7 @@ void TestSAMMultiThreadStream ()
 void TestDatagramAdmission ()
 {
 	const boost::asio::ip::udp::endpoint peer (boost::asio::ip::address_v4::loopback (), 1);
-	const std::array<uint8_t, 1> one {};
+	const std::array<uint8_t, 1> one { };
 	const std::vector<boost::asio::const_buffer> smallBuffers { boost::asio::buffer (one) };
 	{
 		// No network operation has started. Count posted callbacks
@@ -1525,7 +1523,7 @@ void TestDatagramAdmission ()
 	}
 	{
 		SAMBridge bridge ("127.0.0.1", 0, 0, true);
-		assert (!bridge.SendTo ({}, peer));
+		assert (!bridge.SendTo ({ }, peer));
 		std::vector<uint8_t> large (SAM_SOCKET_BUFFER_SIZE);
 		assert (!bridge.SendTo ({ boost::asio::buffer (large), smallBuffers.front () }, peer));
 		for (size_t i = 0; i < SAM_MAX_UDP_SENDS; ++i) assert (bridge.SendTo (smallBuffers, peer));
@@ -1587,8 +1585,8 @@ int main ()
 	static_assert (SAM_DATAGRAM_SEND_MAX_SIZE == 31744);
 	{
 		auto primary = std::make_shared<SAMMasterSession> (bridge, "primary", nullptr);
-		assert (primary->Delivery.ApplyDefaults (ParseSAMParams (
-			"crypto.tagsToSend=10 crypto.lowTagThreshold=29 clientMessageTimeout=1500").values));
+		assert (primary->Delivery.ApplyDefaults (
+			ParseSAMParams ("crypto.tagsToSend=10 crypto.lowTagThreshold=29 clientMessageTimeout=1500").values));
 		SAMSubSession child (primary, "raw", SAMSessionType::eSAMSessionTypeRaw, 27);
 		assert (child.Delivery.ApplyDefaults (ParseSAMParams ("crypto.tagsToSend=1").values));
 		assert (child.Delivery.garlic.tags == 2 && child.Delivery.garlic.threshold == 27);
