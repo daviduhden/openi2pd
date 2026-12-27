@@ -174,7 +174,8 @@ my @discovered = map { repo_relative($_) }
 
 # Both contracts and standalone workflow drivers live under tests.
 # Discover them independently of the CMake syntax inventory.
-push @discovered, map { repo_relative($_) }
+push @discovered,
+  map  { repo_relative($_) }
   grep { -f $_ } (
     glob( File::Spec->catfile( $root, 'tests', '*.t' ) ),
     glob( File::Spec->catfile( $root, 'tests', '*.pl' ) )
@@ -252,6 +253,7 @@ sub source_modules {
     # A quoted fixture may itself contain shell or ebuild commands.
     my $here = qr/ << '([A-Z][A-Z0-9_]*)' [^\n]* \n /x;
     $source =~ s/ $here .*? ^\1$ /\n/gmsx;
+
     # POD begins with a column-one directive and continues through =cut.
     $source =~
       s/ ^=[A-Za-z]\w*\b[^\n]*\n.*?(?:^=cut\b[^\n]*(?:\n|\z)|\z) //gmsx;
@@ -259,7 +261,11 @@ sub source_modules {
 }
 
 is_deeply(
-    [ source_modules("use strict;\nprint <<'DATA';\nuse systemd && foo\nDATA\nrequire Carp;\n") ],
+    [
+        source_modules(
+"use strict;\nprint <<'DATA';\nuse systemd && foo\nDATA\nrequire Carp;\n"
+        )
+    ],
     [qw(strict Carp)],
     'module scan resumes after a literal fixture'
 );
@@ -332,7 +338,8 @@ sub check_maintained_script {
 
     if (
         $^O ne 'MSWin32'
-        && (   $relative =~ m{ \A(?:tools/scripts|android/tools|i18n|scripts/packaging)/ }x
+        && ( $relative =~
+               m{ \A(?:tools/scripts|android/tools|i18n|scripts/packaging)/ }x
             || $relative eq 'scripts/validate-agent-knowledge.pl'
             || $relative eq 'tests/interop/check-vectors.pl'
             || $relative eq 'tests/interop/check-ctest-verdicts.pl' )
@@ -488,11 +495,12 @@ my @consumers = (
 # effective patterns are scanned; a real interpreter or package command
 # in a pattern is still rejected.
 my %comment_only_consumer = map { $_ => 1 } qw(.gitignore .dockerignore);
-my $python_command     = qr/ \bpython[0-9.]*\b|\bpip[0-9.]*\b|\bpy\s+-3\b /ix;
+my $python_command = qr/ \bpython[0-9.]*\b|\bpip[0-9.]*\b|\bpy\s+-3\b /ix;
+
 # policycoreutils-python-utils is the Fedora package that supplies semanage;
 # it is a dependency token, never an interpreter invocation.
-my $python_package_name = qr/ \bpolicycoreutils-python-utils\b /ix;
-my $python_environment = qr/ \bPYTHON(?:PATH|HOME)\b /ix;
+my $python_package_name     = qr/ \bpolicycoreutils-python-utils\b /ix;
+my $python_environment      = qr/ \bPYTHON(?:PATH|HOME)\b /ix;
 my $python_environment_tool = qr/ \b(?:virtualenv|venv|tox|poetry)\b /ix;
 for my $relative (@consumers) {
     my $path = File::Spec->catfile( $root, split m{ / }x, $relative );

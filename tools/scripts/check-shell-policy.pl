@@ -55,8 +55,7 @@ sub discover_sources {
       yaml yml cmake mk mak gradle conf cfg ini toml properties json spec md
       install);
     my $special_names  = join '|', qw(Makefile rules Doxyfile);
-    my $package_script =
-      qr{ (?:PKGBUILD|APKBUILD)(?:[.-][A-Za-z0-9._-]+)? }x;
+    my $package_script = qr{ (?:PKGBUILD|APKBUILD)(?:[.-][A-Za-z0-9._-]+)? }x;
     my $container_file = qr{ (?:Dockerfile|Containerfile)[^/]* }x;
     my $discovered     = eval {
         local $SIG{__WARN__} = sub { die "source discovery failed\n"; };
