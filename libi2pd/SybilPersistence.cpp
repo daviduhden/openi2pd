@@ -835,6 +835,9 @@ namespace data
 		{
 			if (address.is_v4 ())
 			{
+				// Winsock can expand abbreviated numbers or consume a
+				// port. Accept only the literal dotted-decimal address.
+				if (address.to_v4 ().to_string () != key) return result;
 				result.kind = SybilBlocklistKeyKind::Ipv4;
 				result.ipv4 = address.to_v4 ().to_bytes ();
 				return result;

@@ -646,6 +646,8 @@ void TestBlocklistClassification ()
 	withKind ("bad key", SybilBlocklistKeyKind::Invalid);
 	withKind ("999.1.1.1", SybilBlocklistKeyKind::Invalid);
 	withKind ("1.2.3", SybilBlocklistKeyKind::Invalid);
+	withKind ("127.1", SybilBlocklistKeyKind::Invalid);
+	withKind ("192.0.2.1:80", SybilBlocklistKeyKind::Invalid);
 	withKind ("fe80::1%eth0", SybilBlocklistKeyKind::Invalid);
 	withKind ("-bad.example", SybilBlocklistKeyKind::Invalid);
 	withKind ("bad.-example", SybilBlocklistKeyKind::Invalid);
